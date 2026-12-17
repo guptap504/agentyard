@@ -20,7 +20,16 @@ const stoppedByUser = "stopped by user"
 // to their senders as "stopped by user", its agent block is closed and its
 // VM stopped, and a Rex session that this leaves with no windows is
 // destroyed. Nothing restarts it except Up, Restart or a new task.
-func (b *Broker) Stop(addr string) error { return b.stopAs(addr, "user") }
+func (b *Broker) Stop(addr string) error {
+	b.mu.Lock()
+	a := b.agents[addr]
+	worker := a != nil && a.worker != nil
+	b.mu.Unlock()
+	if worker {
+		return b.Discard(addr) // stopping a worker discards it
+	}
+	return b.stopAs(addr, "user")
+}
 
 func (b *Broker) stopAs(addr, how string) error { return b.stopIf(addr, how, nil) }
 
@@ -224,6 +233,10 @@ func (b *Broker) Restart(addr string) error {
 	if a.spawning {
 		b.mu.Unlock()
 		return fmt.Errorf("%s is starting; try again once it's up", addr)
+	}
+	if err := b.workerRefusal(a); err != nil {
+		b.mu.Unlock()
+		return err
 	}
 	blk := a.block
 	rep := progress.NewReporter(b.sink(), addr, progress.OpRestart, b.clk.Now)

@@ -575,6 +575,7 @@ Personal `mesh.yaml` entries can override any spec key per project (e.g. `backen
 | `smolmesh remove <project> [--stop] [--purge]` | The agent must be stopped (`--stop` stops it). `--purge` deletes its VM, its state (logins, history) and a template nobody else uses. Otherwise it lists what's left for `clean` |
 | `smolmesh reset <project>` | Wipe agent state (logins, history) |
 | `smolmesh link --stdio` | Daemon-to-daemon link (run over ssh) |
+| `smolmesh git review <project> [--json]` / `git accept <project>` | What the agent changed in the project's `.git` (command-running config keys, hooks), with undo commands / take it as the new baseline (decision 8) |
 | `smolmesh a2a status [--json]` / `a2a token [--client C]` | The A2A endpoint (§4.3): its address, token source (never the value), clients and limits, and curl lines to try / print a token |
 
 ### 8.1 `smolmesh list`
@@ -642,6 +643,8 @@ smolmesh list --json --watch | websocat -s 8787
 ---
 
 ## 9. Safety notes
+
+- **Your own git in a project folder is watched, not protected** (decision 8). Don't run git there while `status` shows a `.git` warning.
 
 - **The A2A endpoint (§4.3)** is off by default.
   - **Where it listens:** loopback only, refused otherwise unless `allow_remote`. A `Host` check stops DNS rebinding.
@@ -820,7 +823,18 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
   - **The workspace:** a host `git clone --shared` per task (0.8 s for 10k files), with the main repo's objects mounted read-only. Not `git worktree`: that needs the main `.git` writable (decision 8).
   - **Results** come back as a git bundle fetched into `smolmesh/<task>`.
   - **The rest** (state, sockets `<project>--<task>.sock`, Rex windows, cleanup, limits) is in its README.
-- [ ] `lifecycle: ephemeral` (to the P10 spec), Codex harness, `smolmesh move` (needs a Linux host), Windows.
+- [x] `lifecycle: ephemeral` (to the P10 spec, `internal/broker/worker.go`).
+  - **Spec:** `ephemeral: { max_parallel: 4, base: head, keep_failed: false }` and `defaults.max_workers: 8`, with no new worker under 2 GB free. `session` is forced to fresh, and ports and `rex: vm` are dropped (with a warning).
+  - **Dispatch:** the project's own agent never starts and only dispatches. Each task gets a worker `p#t`, with VM `p-t` labelled `smolmesh.role=worker` and `smolmesh.task`, and socket `agents/p--t.sock`. Tasks over a limit queue, and the sender sees why (`held: workers`).
+  - **Workspace and state:** a `git clone --shared` at `work/<p>/<t>` on branch `smolmesh/<t>`, with the main repo's objects mounted read-only, plus `/out`. Each worker has its own state dir, seeded with a snapshot copy of the agent's Claude memory.
+  - **What a worker may call:** reply, get_task and check_inbox only.
+  - **Landing:** the reply is held until the turn ends. Then the VM makes a bundle, and the host verifies it (only `refs/heads/smolmesh/<t>`) and fetches it fast-forward only, with fsck. The reply carries `artifacts.branch` and `artifacts.commit`, and your checkout is never written.
+  - **Cleanup:** window, VM, clone, state, socket, and the Rex session once it's empty. A worker is kept if you touched it (until its window closes), if `keep_failed` applies, or if landing failed. `smolmesh discard p#t` removes a kept one.
+  - **Restart:** a label sweep at start removes worker VMs with no record and no clone.
+  - **CLI:** list and status show `p#t` rows of kind `worker` (`list --kind worker`). Progress has op `worker` with steps `workspace`, `land` and `cleanup`.
+  - **Real-VM test** (fake harness): clone 42 ms, VM create 0.56 s, delivered 0.86 s, land 0.13 s, cleanup 0.15 s; 1.85 s in all.
+  - **Left:** `rex: vm` workers; merging a worker's memory back; `clean` of leftover `work/` dirs; a run with real Claude.
+- [ ] Codex harness, `smolmesh move` (needs a Linux host), Windows.
 
 ---
 
@@ -851,7 +865,9 @@ Each one is settled at the point named in brackets.
    - **(c)** set per-platform paths through environment variables (`CARGO_TARGET_DIR`, `UV_PROJECT_ENVIRONMENT`), where the tool supports it.
 8. **An agent can write the project's `.git`** [P10]: it commits there. A repo's config and hooks can name commands (`core.fsmonitor`, `core.hooksPath`, `filter.<x>.clean`, `diff.<x>.textconv`, …), so an agent could plant one that runs on the Mac the next time anyone runs git in that folder.
    - **smolmesh's own git is safe (built).** Every host git call turns off each command-running key with `-c`. A test plants a hook, an fsmonitor and a filter, and checks that none runs; without the fix, a `reference-transaction` hook ran during a checkpoint.
-   - **Your own git in the project is still exposed.** Options:
-     - **(a)** mount `.git/config` and `.git/hooks` read-only into the VM, if smolvm can mount over a path inside another mount (needs a test);
-     - **(b)** watch for changes: record those keys and hooks when the agent starts, compare after each task, then warn in `status`, the log and progress until you accept the change;
-     - **(c)** both.
+   - **Your own git: Decided: (b), a watch, on by default.**
+     - **What it records:** each project's command-running config keys and hooks, at the agent's first start. That includes commondir, a `.git` file, includes, `config.worktree`, submodules and hooksPath folders, all read without running anything the repo controls.
+     - **When it compares:** at every task end, turn end and stop, and every 60 s while the agent runs.
+     - **A change** raises a `git.guard` warn event, an audit `git_config_changed`, and a `status` warning until `smolmesh git review` then `smolmesh git accept`. Accept only takes the exact state review showed. It never blocks a task.
+     - **(a), read-only mounts, is rejected** (P11). smolvm mounts only folders, and a read-only `.git/hooks` mount is bypassed by `core.hooksPath`, `.git/commondir`, or renaming `.git`.
+     - **Gaps:** nested repos the agent makes, other worktrees' `config.worktree`, and a change you make while the agent is stopped (it is blamed on the agent, and needs one accept).

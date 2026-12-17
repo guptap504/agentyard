@@ -205,6 +205,8 @@ func TestOfflineStateFromSmolvm(t *testing.T) {
 			{Name: "backend-agent", Exists: true, Running: true, Labels: map[string]string{spec.LabelAgent: "backend"}},
 			{Name: "frontend-agent", Exists: true, Running: false},
 			{Name: "tessera-agent", Exists: true, Running: true},
+			// An ephemeral worker's VM is labelled with its project, but isn't the project's agent.
+			{Name: "infra-t-3", Exists: true, Running: true, Labels: map[string]string{spec.LabelAgent: "infra", spec.LabelTask: "t-3", spec.LabelRole: spec.RoleWorker}},
 		}, nil
 	}
 	f.run("list")
@@ -520,5 +522,20 @@ func TestLogSentencesPhase3(t *testing.T) {
 		if got, _ := p.sentence(c.e); got != c.want {
 			t.Errorf("%s: %q, want %q", c.e.Kind, got, c.want)
 		}
+	}
+}
+
+func TestDiscardUsage(t *testing.T) {
+	f := newFixture(t)
+	for _, args := range [][]string{{"discard"}, {"discard", "backend"}, {"discard", "backend#x"}, {"discard", "-h"}} {
+		if code := f.run(args...); code != 2 {
+			t.Errorf("%v: exit %d, %s", args, code, f.err)
+		}
+	}
+	if code := f.run("discard", "nope#t-1"); code == 0 || !strings.Contains(f.err.String(), "nope") {
+		t.Errorf("unknown project: %d %s", code, f.err)
+	}
+	if code := f.run("list", "--kind", "worker"); code != 0 {
+		t.Errorf("list --kind worker: %d %s", code, f.err)
 	}
 }

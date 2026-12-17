@@ -31,6 +31,9 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 	if a.removed {
 		return fmt.Errorf("%s was removed from mesh.yaml: it runs until stopped, and isn't started again", addr)
 	}
+	if err := b.workerRefusal(a); err != nil {
+		return err
+	}
 	a.stoppedByUser = false
 	if a.m.State(b.clk.Now()) == state.Stopped && !a.spawning {
 		a.relaunch = true
@@ -128,11 +131,11 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	ctx := progress.With(b.ctx, rep) // the drivers report their own sub-steps
 	// 1. Resolve the spec afresh: a spawn always rebuilds from it.
 	rep.Begin(progress.StepSpec)
-	if s, err = b.cfg.Resolve(a.addr); err != nil {
+	if s, err = b.resolveFor(a); err != nil {
 		return
 	}
 	has := spec.HasConversation(s.StateDir(b.cfg.Dir), s.Workdir())
-	if p, err = spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, HasConversation: has}); err != nil {
+	if p, err = spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, HasConversation: has, GitObjects: b.gitObjectsOf(a)}); err != nil {
 		return
 	}
 	b.mu.Lock()
@@ -145,6 +148,10 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 		sdetail["changed"] = ch
 	}
 	rep.OK(progress.StepSpec, msg, sdetail)
+	// A worker's clone of the project (worker.go).
+	if p, err = b.workerWorkspace(ctx, a, s, p, rep); err != nil {
+		return
+	}
 	// 2. The template: build it if missing (about a minute; the sender's
 	// progress says building).
 	rep.Begin(progress.StepTemplate)

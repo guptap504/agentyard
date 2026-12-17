@@ -31,6 +31,10 @@ type Env struct {
 	// HostLogin says whether the host has a fresh login of a harness
 	// (agy's default auth); nil means the check SetHostLogin set.
 	HostLogin func(harness string) bool
+	// GitObjects is a worker's project object store (git rev-parse
+	// --git-common-dir + /objects), which its clone borrows from; ""
+	// means <project>/.git/objects.
+	GitObjects string
 }
 
 // EnvelopeArg is the placeholder for the first prompt, the last argument of
@@ -62,6 +66,9 @@ type Plan struct {
 	// here (AgyAuth), and AuthNote then says why.
 	AuthMode string `json:"auth_mode"`
 	AuthNote string `json:"auth_note,omitempty"`
+	// Worker is an ephemeral project's worker's workspace and result
+	// (worker.go); nil for any other agent.
+	Worker *WorkerPlan `json:"worker,omitempty"`
 }
 
 // Cmd is one command line. Dir, if set, is its working directory.
@@ -178,7 +185,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	}
 	agy := s.Harness == "agy"
 	hash := s.TemplateHash()
-	vm := s.Name + "-agent"
+	vm := s.VMName()
 	state := s.StateDir(env.Dir)
 	cfg := filepath.Join(state, "claude")
 	workdir := s.Workdir()
@@ -188,6 +195,20 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	}
 	p := &Plan{Address: s.Address()}
 	tplPath := s.TemplatePath(env.Dir)
+	if s.Worker() {
+		objects := env.GitObjects
+		if objects == "" {
+			objects = filepath.Join(s.Path, ".git", "objects")
+		}
+		p.Worker = &WorkerPlan{
+			Task: s.Task, Branch: WorkerBranch(s.Task),
+			Clone: WorkerClone(env.Dir, s.Name, s.Task), Objects: objects, Out: WorkerOut(env.Dir, s.Name, s.Task),
+			Socket: s.SocketPath(env.Dir),
+		}
+		if err := checkSocket(p.Worker.Socket); err != nil {
+			return nil, err
+		}
+	}
 
 	// 1. Template.
 	buildDir := filepath.Join(env.Dir, "templates", "build", hash)
@@ -264,8 +285,14 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	if s.Resources.Memory > 0 {
 		create = append(create, "--mem", fmt.Sprint(s.Resources.Memory))
 	}
-	if s.Kind == KindProject {
+	switch {
+	case s.Kind == KindProject:
 		create = append(create, "-v", s.Path+":/workspace")
+	case p.Worker != nil:
+		// The clone borrows the project's objects (alternates) at their
+		// host path, read-only: the worker can't touch the project's .git.
+		create = append(create, "-v", p.Worker.Clone+":/workspace",
+			"-v", p.Worker.Objects+":"+p.Worker.Objects+":ro", "-v", p.Worker.Out+":/out")
 	}
 	create = append(create, "-v", state+":/state", "-v", guestDir+":"+GuestMount+":ro")
 	for _, r := range s.Reads {
@@ -278,8 +305,8 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 			create = append(create, "-v", path+":/projects/"+c+":ro")
 		}
 	}
-	gitName := s.Name + " (smolmesh)"
-	gitEmail := s.Name + "-agent@smolmesh.invalid"
+	gitName := s.Address() + " (smolmesh)"
+	gitEmail := vm + "@smolmesh.invalid"
 	harnessEnv := claudeEnv
 	if agy {
 		harnessEnv = append([]string{"SMOLMESH_HARNESS=agy"}, agyEnv...)
@@ -287,7 +314,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		create = append(create, "-e", "CLAUDE_CONFIG_DIR=/state/claude")
 	}
 	create = append(create,
-		"-e", "USER=agent", "-e", "SMOLMESH_AGENT="+s.Name,
+		"-e", "USER=agent", "-e", "SMOLMESH_AGENT="+s.Address(),
 		"-e", "GIT_AUTHOR_NAME="+gitName, "-e", "GIT_AUTHOR_EMAIL="+gitEmail,
 		"-e", "GIT_COMMITTER_NAME="+gitName, "-e", "GIT_COMMITTER_EMAIL="+gitEmail)
 	for _, e := range harnessEnv {
@@ -309,7 +336,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	for _, port := range s.Ports {
 		create = append(create, "-p", port.String())
 	}
-	create = append(create, "--mount-socket", filepath.Join(env.Dir, "agents", s.Name+".sock")+":/run/smolmesh.sock")
+	create = append(create, "--mount-socket", s.SocketPath(env.Dir)+":/run/smolmesh.sock")
 	for _, c := range p.Credentials {
 		name := credName(c.Env)
 		if agy {
@@ -318,7 +345,12 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		create = append(create, "--secret-file", c.Env+"="+c.File, "--credential", name+"="+c.Env+"@"+strings.Join(c.Hosts, ","))
 	}
 	labels := map[string]string{LabelAgent: s.Name, LabelTemplate: hash, LabelCreate: argvHash(create)}
-	for _, k := range []string{LabelAgent, LabelTemplate, LabelCreate} {
+	keys := []string{LabelAgent, LabelTemplate, LabelCreate}
+	if s.Worker() {
+		labels[LabelTask], labels[LabelRole] = s.Task, RoleWorker
+		keys = append(keys, LabelTask, LabelRole)
+	}
+	for _, k := range keys {
 		create = append(create, "--label", k+"="+labels[k])
 	}
 	create = append(create, "--label", LabelHome+"="+HomeID(env.Dir))
@@ -361,8 +393,11 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		exec = harness
 	}
 	window := "agent"
-	if s.Kind == KindOrchestrator {
+	switch {
+	case s.Kind == KindOrchestrator:
 		window = s.Name
+	case s.Worker():
+		window = s.Task // one window per worker in the project's session
 	}
 	session := s.RexSession()
 	p.Rex = RexPlan{

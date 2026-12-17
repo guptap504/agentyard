@@ -82,6 +82,8 @@ type agentRecord struct {
 	// idle_timeout: started for a message, and touched by a person since.
 	ForMessage bool `json:"for_message,omitempty"`
 	Touched    bool `json:"touched,omitempty"`
+	// Worker: an ephemeral project's worker (worker.go).
+	Worker *workerRecord `json:"worker,omitempty"`
 }
 
 // pausedRecord is what smolmesh pause holds.
@@ -140,6 +142,9 @@ func (b *Broker) persistLocked() {
 		if a.cutOff.ID != "" {
 			cut := a.cutOff
 			rec.CutOff = &cut
+		}
+		if a.worker != nil {
+			rec.Worker = a.worker.record()
 		}
 		put(keyAgent+a.addr, rec)
 	}
@@ -266,6 +271,11 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 		default:
 			how = "vanished"
 		}
+	}
+	if how == "vanished" && a.worker != nil {
+		// A worker's window went while the daemon was down: its task goes
+		// on (P10), re-delivered with --continue in a new window.
+		how = "stopped"
 	}
 	sweep := (how == "stopped" || how == "vanished") && m.Running && b.ours(a, m, rec)
 

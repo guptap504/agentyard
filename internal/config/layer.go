@@ -60,11 +60,33 @@ type Layer struct {
 
 	// personal policy: mesh.yaml only
 	Lifecycle        Opt[string]
+	Ephemeral        Opt[Ephemeral]     // lifecycle: ephemeral's workers (P10)
 	IdleTimeout      Opt[time.Duration] // 0 = off
 	Inbound          Opt[string]
 	ApprovalRequired Opt[bool]
 	Auth             Opt[Auth]
 }
+
+// Ephemeral configures lifecycle: ephemeral, a fresh worker VM per task
+// (PLAN.md §2, P10). Zero values take the defaults.
+type Ephemeral struct {
+	// MaxParallel is how many of the project's workers may run at once;
+	// more tasks queue (default DefaultMaxParallel).
+	MaxParallel int `json:"max_parallel"`
+	// Base is what each worker's branch starts from: "head" (the current
+	// branch's HEAD, the default) or a ref.
+	Base string `json:"base"`
+	// KeepFailed keeps a failed or cancelled task's worker (VM, clone and
+	// state) until smolmesh discard removes it.
+	KeepFailed bool `json:"keep_failed"`
+}
+
+// Ephemeral defaults.
+const (
+	DefaultMaxParallel = 4
+	DefaultMaxWorkers  = 8 // per host, across projects (defaults.max_workers)
+	BaseHead           = "head"
+)
 
 // Permissions is the agent's permission setting.
 type Permissions struct {
@@ -200,15 +222,11 @@ var fields = []field{
 	{"windows", secTop, parseWindows},
 
 	{"lifecycle", meshOnly, func(d *decoder, n *yaml.Node, w string, l *Layer) {
-		v, ok := d.enum(n, w, lifecycles...)
-		if ok && v == "ephemeral" {
-			d.errorf(n, "%s: ephemeral agents aren't supported yet (PLAN.md Phase 5); use resident or on-demand", w)
-			return
-		}
-		if ok {
+		if v, ok := d.enum(n, w, lifecycles...); ok {
 			l.Lifecycle = some(v)
 		}
 	}},
+	{"ephemeral", meshOnly, parseEphemeral},
 	{"idle_timeout", meshOnly, parseIdleTimeout},
 	{"inbound", meshOnly, enumField(inbounds, func(l *Layer) *Opt[string] { return &l.Inbound })},
 	{"approval_required", meshOnly, func(d *decoder, n *yaml.Node, w string, l *Layer) {
@@ -475,6 +493,47 @@ func parseWindows(d *decoder, n *yaml.Node, w string, l *Layer) {
 		wins = append(wins, win)
 	})
 	l.Windows = some(wins)
+}
+
+// ephemeral: { max_parallel: N, base: head | <ref>, keep_failed: bool }
+func parseEphemeral(d *decoder, n *yaml.Node, w string, l *Layer) {
+	keys := []string{"max_parallel", "base", "keep_failed"}
+	e := Ephemeral{}
+	ok := true
+	d.mapping(n, w, func(key string, k, v *yaml.Node) {
+		what := w + "." + key
+		switch key {
+		case "max_parallel":
+			if i, good := d.int(v, what, 1); good {
+				e.MaxParallel = i
+			} else {
+				ok = false
+			}
+		case "base":
+			s, good := d.str(v, what)
+			switch {
+			case !good:
+				ok = false
+			case s == "" || strings.HasPrefix(s, "-") || strings.ContainsAny(s, " \t\n~^:?*[\\") || strings.Contains(s, ".."):
+				d.errorf(v, "%s: %q is not head or a git ref name", what, s)
+				ok = false
+			default:
+				e.Base = s
+			}
+		case "keep_failed":
+			if b, good := d.bool(v, what); good {
+				e.KeepFailed = b
+			} else {
+				ok = false
+			}
+		default:
+			d.unknownKey(k, w, keys, "")
+			ok = false
+		}
+	})
+	if ok {
+		l.Ephemeral = some(e)
+	}
 }
 
 // idle_timeout: off | <duration> (e.g. 30m)

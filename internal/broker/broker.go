@@ -54,6 +54,7 @@ type Options struct {
 	QuietSample    time.Duration // human active: the box must be unchanged across this gap (1 s)
 	MaxInline      int           // envelopes longer than this are pasted as a notice (16 KiB)
 	DeferQuiet     time.Duration // smolmesh defer: how long nobody must be at the pane before it's typed (1 min)
+	GitPoll        time.Duration // how often a running project's .git is compared with the accepted one (60 s; < 0: never, no git watch)
 }
 
 func (o *Options) defaults() {
@@ -69,6 +70,9 @@ func (o *Options) defaults() {
 	def(&o.MaxWait, 60*time.Minute)
 	def(&o.QuietSample, time.Second)
 	def(&o.DeferQuiet, time.Minute)
+	if o.GitPoll == 0 {
+		o.GitPoll = time.Minute
+	}
 	if o.MaxInline <= 0 {
 		o.MaxInline = 16 << 10
 	}
@@ -98,6 +102,9 @@ type Config struct {
 	// rebuilds it from the spec"). Default: spec.Resolve on the current
 	// mesh (Mesh, or the last SetMesh).
 	Resolve func(addr string) (*spec.Spec, error)
+	// FreeSpace measures the free space on a path's volume, for the floor
+	// under which no new ephemeral worker is made (default disk.Free).
+	FreeSpace func(path string) (int64, error)
 	// Progress gets the step-by-step account of every spawn and recovery
 	// (nil: none). It is called with the broker's lock held: it must not
 	// block or call back into the broker.
@@ -141,6 +148,8 @@ type Broker struct {
 	pausedTraces map[string]bool
 	// rs is the multi-host link's state (remote.go); nil until SetRemote.
 	rs *remoteState
+	// gg is the .git watch (gitguard.go); nil until Start, and when off.
+	gg *gitGuard
 }
 
 // New makes a broker for the mesh's local agents. Every agent starts
@@ -197,6 +206,9 @@ func (b *Broker) Mesh() *config.Mesh { return b.mesh() }
 func (b *Broker) Start() error {
 	b.mu.Lock()
 	recs, err := b.load()
+	if err == nil {
+		b.restoreWorkers(recs)
+	}
 	b.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("broker: loading state: %w", err)
@@ -219,12 +231,15 @@ func (b *Broker) Start() error {
 			return err
 		}
 	}
+	b.sweepWorkers()
 	b.mu.Lock()
 	b.requeue()
+	b.requeuedWorkers()
 	b.persistLocked()
 	b.mu.Unlock()
 	b.clk.AfterFunc(b.cfg.Options.PollEvery, b.tick)
 	b.publish()
+	b.startGitGuard()
 	return nil
 }
 
@@ -275,6 +290,7 @@ func (b *Broker) tick() {
 		b.idleCheck(a)
 		b.pump(a)
 	}
+	b.workerTick()
 	b.mu.Lock()
 	b.persistLocked()
 	b.remoteNudgeLocked()
@@ -347,6 +363,12 @@ func (b *Broker) Watch(ctx context.Context, cards []registry.Card, fn func(regis
 	errc := make(chan error, 1)
 	cancel := b.Subscribe(func(addr string, l registry.Live) {
 		c, ok := byAddr[addr]
+		if !ok && l.Worker != nil { // a worker made since the watch began
+			b.mu.Lock()
+			cs := registry.Build(nil, map[string]registry.Live{addr: l}, b.mesh().Home)
+			b.mu.Unlock()
+			c, ok = cs[0], len(cs) == 1
+		}
 		if !ok {
 			return
 		}
@@ -427,6 +449,7 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 		id, tr := t.ID, t.Trace
 		l.Task, l.Trace = &id, &tr
 	}
+	l.Worker = b.workerLive(a)
 	return l
 }
 
@@ -434,7 +457,7 @@ func sameLive(a, b registry.Live) bool {
 	eq := func(x, y *string) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
 	eqb := func(x, y *bool) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
 	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && eqb(a.Stale, b.Stale) &&
-		*a.Inbox == *b.Inbox && eq(a.Task, b.Task) && eq(a.Trace, b.Trace)
+		*a.Inbox == *b.Inbox && eq(a.Task, b.Task) && eq(a.Trace, b.Trace) && workerSame(a.Worker, b.Worker)
 }
 
-func vmName(s *spec.Spec) string { return s.Name + "-agent" }
+func vmName(s *spec.Spec) string { return s.VMName() }

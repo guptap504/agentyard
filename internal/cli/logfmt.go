@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/smolmesh/smolmesh/internal/audit"
+	"github.com/smolmesh/smolmesh/internal/gitguard"
 )
 
 // logPrinter renders audit entries as sentences for a person at a
@@ -308,6 +309,12 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 		return "forgotten: no longer in mesh.yaml", "2"
 	case "listen_failed":
 		return "couldn't open its agent socket" + reason(d, "error"), "31"
+	case "git_config_changed":
+		return "changed .git in a way that can run a command on the host: " + gitguard.Printable(detailStr(d, "summary")) + " (smolmesh git review " + e.Agent + ")", "33"
+	case "git_config_accepted":
+		return "its .git accepted as it is (smolmesh git accept): " + gitguard.Printable(detailStr(d, "summary")), "34"
+	case "git_config_restored":
+		return "its .git is back to the accepted state", "2"
 	}
 	// A kind this version doesn't know: its name and its details.
 	s := strings.ReplaceAll(e.Kind, "_", " ")

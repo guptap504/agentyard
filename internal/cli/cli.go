@@ -94,6 +94,7 @@ Start here
 Agents
   up [projects…]                     start the resident agents, or the named ones, showing each step
   stop <project>                     stop one agent; its in-flight tasks fail back as stopped by user
+  discard <project>#<task>           remove an ephemeral worker now: its window, VM and workspace (its task fails if open)
   restart <project>                  restart one agent to pick up spec changes (--continue)
   down                               stop every agent, then the daemon (the only bulk stop)
   spec <project> [--json]            resolved spec, template hash and the spawn plan
@@ -106,6 +107,7 @@ Tasks
   accept <task> / defer <task>       hand a held message to its agent now, or once nobody is at its pane
   approve <task> / deny <task>       let a task through to an approval_required agent, or refuse it
   rollback <agent> <task> [--yes]    show what undoing a task would remove; --yes restores the checkpoint
+  git review|accept <project>        what the agent changed in .git that could run a command on your Mac; accept it
   events [--json] [agents…]          stream the daemon's live progress (starts, builds, recovery)
   a2a status / a2a token             the A2A HTTP endpoint for outside agents and tools (a2a: in mesh.yaml)
 
@@ -195,6 +197,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		err = runShell(ctx, rest, env)
 	case "stop":
 		err = runOne(ctx, cmd, rest, env)
+	case "discard":
+		err = runDiscard(ctx, rest, env)
 	case "restart":
 		err = runRestart(ctx, rest, env)
 	case "events":
@@ -227,6 +231,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		err = runDetect(rest, env)
 	case "a2a":
 		err = runA2A(ctx, rest, env)
+	case "git":
+		err = runGit(ctx, rest, env)
 	case "link": // multi-host (link.go)
 		var code int
 		if code, err = runLink(ctx, rest, env); err == nil {

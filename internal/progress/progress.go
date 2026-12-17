@@ -34,6 +34,8 @@ const (
 	OpTasks   Op = "task"           // a delegated task's life: created, held, delivered, replied, returned, failed
 	OpState   Op = "state"          // the agent's state changed (idle, working, blocked, waiting, stopped)
 	OpTabs    Op = "tabs"           // a tab in the agent's session: opened (shell, windows:), or a plain tab replaced with a VM shell
+	OpWorker  Op = "worker"         // an ephemeral project's worker: its commits landed as smolmesh/<task>, kept, or removed
+	OpGit     Op = "git"            // the project's .git changed in a way that can run a command on the host (git.guard)
 )
 
 // Status is what an event says about its step.
@@ -45,6 +47,7 @@ const (
 	Fail  Status = "fail"  // the step failed: Detail has DetailError and DetailHint
 	Info  Status = "info"  // something worth knowing, mid-step
 	Skip  Status = "skip"  // nothing to do
+	Warn  Status = "warn"  // something to look at; nothing was stopped (git.guard)
 )
 
 // Step ids. Stable: consumers match on them. Sub-steps are dotted.
@@ -87,6 +90,18 @@ const (
 	StepIdle = "idle"
 	// Op stop: the agent stopped, and how its VM and session were left.
 	StepStopped = "stopped"
+	// A worker's spawn: its git clone --shared of the project.
+	StepWorkspace = "workspace"
+	// Op worker: its commits bundled in the VM and fetched into the
+	// project as smolmesh/<task> (land), and the worker kept or removed
+	// (cleanup).
+	StepLand    = "land"
+	StepCleanup = "cleanup"
+	// Op git: the project's .git now has a config key or hook that runs a
+	// command, different from what was accepted (Warn); back to it, or
+	// accepted with smolmesh git accept (OK). Detail has "changes" (names
+	// only), "summary" and "path".
+	StepGitGuard = "git.guard"
 )
 
 // Well-known Detail keys.

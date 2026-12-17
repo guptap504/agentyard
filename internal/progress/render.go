@@ -99,6 +99,8 @@ func Marker(st Status) string {
 		return "✗"
 	case Skip:
 		return "–"
+	case Warn:
+		return "!"
 	}
 	return "·"
 }
@@ -111,6 +113,8 @@ func markerStyle(st Status) string {
 		return green
 	case Fail:
 		return red
+	case Warn:
+		return yellow
 	}
 	return dim
 }

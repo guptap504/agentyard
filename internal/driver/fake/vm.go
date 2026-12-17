@@ -6,6 +6,7 @@ package fake
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
@@ -24,6 +25,9 @@ type VM struct {
 	creates  [][]string
 	// Fail makes the named op ("create", "start", …) fail once.
 	Fail map[string]error
+	// OnExec, if set, runs each Exec (without the lock) and is its result:
+	// a test plays what the command does in the VM.
+	OnExec func(name string, argv []string) error
 }
 
 // NewVM returns a smolvm with no machines.
@@ -155,13 +159,30 @@ func (v *VM) Delete(_ context.Context, name string) error {
 
 func (v *VM) Exec(_ context.Context, name string, argv []string) error {
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	m := v.machines[name]
 	if m == nil || !m.Running {
+		v.mu.Unlock()
 		return fmt.Errorf("fake smolvm: %s isn't running", name)
 	}
 	v.execs[name] = append(v.execs[name], append([]string(nil), argv...))
+	on := v.OnExec
+	v.mu.Unlock()
+	if on != nil {
+		return on(name, argv)
+	}
 	return nil
+}
+
+// List is every machine, sorted by name (smolvm machine ls).
+func (v *VM) List(_ context.Context) ([]driver.Machine, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	out := make([]driver.Machine, 0, len(v.machines))
+	for _, m := range v.machines {
+		out = append(out, *m)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
 }
 
 // Templates is a fake template cache.

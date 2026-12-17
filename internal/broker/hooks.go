@@ -163,6 +163,9 @@ func (b *Broker) harnessBrief(a *agent) string {
 // ToolSearch, so the names must be in context). It replaces any earlier
 // brief and holds no volatile state such as peer status. Callers hold mu.
 func (b *Broker) brief(a *agent) string {
+	if a.worker != nil {
+		return b.workerBrief(a)
+	}
 	s := a.spec
 	orch := s.Kind == spec.KindOrchestrator
 	mounted := func(name string) bool { _, ok := s.ReadPaths[name]; return ok }

@@ -116,6 +116,10 @@ type agent struct {
 	cutOff      driver.Block
 	restartVM   bool       // its server died with the VM up: the next start restarts the VM
 	winMu       sync.Mutex // one OpenWindows at a time (spawn and open both call it)
+
+	// worker: an ephemeral project's worker for one task (worker.go); nil
+	// for every other agent.
+	worker *workerState
 }
 
 // policy is the spec whose personal policy applies now: inbound,

@@ -76,6 +76,9 @@ func (b *Broker) newDelivery(kind, from string, t *Task, body string) *delivery 
 
 // taskDelivery is a new task for its target.
 func (b *Broker) taskDelivery(t *Task, land string) *delivery {
+	if w := b.agents[t.To]; w != nil && w.worker != nil {
+		return b.workerDelivery(w, t)
+	}
 	where := "Commit on your current branch, and put the commit SHA in the reply."
 	if land == "branch" {
 		where = fmt.Sprintf("Commit on a new branch smolmesh/%s from the current HEAD (git switch -c smolmesh/%s), leave it checked out, and name the branch and SHA in the reply.", t.ID, t.ID)
@@ -184,6 +187,10 @@ func (b *Broker) pump(a *agent) {
 // at once.
 func (b *Broker) pumpOnce(a *agent) bool {
 	b.mu.Lock()
+	if b.dispatches(a) { // an ephemeral project: its tasks go to workers
+		b.mu.Unlock()
+		return b.dispatchOnce(a)
+	}
 	now := b.clk.Now()
 	var d *delivery
 	if a.inflight == nil && !a.spawning && len(a.queue) > 0 {

@@ -80,6 +80,21 @@ type Live struct {
 	// Remote is what an agent's own host says about it, for an agent on
 	// another host: its host resolves its spec, so it knows best.
 	Remote *RemoteInfo `json:"remote,omitempty"`
+	// Worker is set for an ephemeral project's worker (project#task),
+	// which has no spec of its own: Build lists it after the mesh's agents.
+	Worker *WorkerInfo `json:"worker,omitempty"`
+}
+
+// WorkerInfo is what a worker's card needs beyond its live state.
+type WorkerInfo struct {
+	Project string `json:"project"`
+	Task    string `json:"task"`
+	From    string `json:"from,omitempty"` // who sent the task
+	Path    string `json:"path,omitempty"` // its workspace, ~-abbreviated
+	// Note is where the worker is in its life: "landing", "landed
+	// smolmesh/t-1 at 3f2a9c1", "done · touched: close its window to
+	// discard", "kept (keep_failed): smolmesh discard …".
+	Note string `json:"note,omitempty"`
 }
 
 // RemoteInfo is a remote agent's card fields as its host shares them.
@@ -152,7 +167,37 @@ func Build(specs []*spec.Spec, live map[string]Live, home string) []Card {
 		}
 		return cards[i].Address < cards[j].Address
 	})
-	return cards
+	return append(cards, workerCards(specs, live)...)
+}
+
+// workerCards are the cards of the workers in live (project#task), after
+// every other card so the mesh's lines keep their order. A worker shows
+// its project's harness and model, and its workspace as its path.
+func workerCards(specs []*spec.Spec, live map[string]Live) []Card {
+	var out []Card
+	for addr, l := range live {
+		w := l.Worker
+		if w == nil {
+			continue
+		}
+		c := Card{Address: addr, Name: w.Project, Kind: spec.KindWorker, State: state.Unknown, Lifecycle: "ephemeral", RexSession: w.Project}
+		for _, s := range specs {
+			if s.Address() == w.Project {
+				c.Harness, c.Model, c.Inbound, c.RexSession = s.Harness, ptr(s.Model), s.Inbound, s.RexSession()
+			}
+		}
+		desc := "worker for task " + w.Task
+		if w.From != "" {
+			desc += " from " + w.From
+		}
+		if w.Note != "" {
+			desc += " · " + w.Note
+		}
+		c.Description, c.Path = &desc, ptr(w.Path)
+		out = append(out, c.WithLive(l))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Address < out[j].Address })
+	return out
 }
 
 // AgentCard is what an agent sees of a peer through a2a_list_peers (§4.1):

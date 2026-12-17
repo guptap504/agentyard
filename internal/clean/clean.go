@@ -289,6 +289,12 @@ func (p *Plan) planVMs(ctx context.Context, machines []smolvm.MachineInfo, ag ag
 				it.Why = "left behind by a build that didn't finish"
 				p.Remove = append(p.Remove, it)
 			}
+		case m.Labels[spec.LabelRole] == spec.RoleWorker && m.Labels[spec.LabelTask] != "":
+			// An ephemeral worker's: the daemon removes it with its task,
+			// or at its next start; smolmesh discard removes a kept one.
+			addr := spec.WorkerAddress(agent, m.Labels[spec.LabelTask])
+			it.Why = "worker " + addr + "'s VM (smolmesh discard " + addr + " removes it)"
+			p.Kept = append(p.Kept, it)
 		case ag.names[agent]:
 			it.Why = agent + "'s VM"
 			if m.Running() {

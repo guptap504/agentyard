@@ -27,6 +27,9 @@ type Kind string
 const (
 	KindProject      Kind = "project"
 	KindOrchestrator Kind = "orchestrator"
+	// KindWorker is an ephemeral project's per-task worker (worker.go): it
+	// has no spec of its own, only the project's, made for one task.
+	KindWorker Kind = "worker"
 )
 
 // Source names the layer a resolved value came from.
@@ -65,14 +68,19 @@ type Spec struct {
 	Rex          string             `json:"rex"`  // config.RexHost or config.RexVM: where the session lives
 	Tabs         string             `json:"tabs"` // config.TabsVM or config.TabsHost: what a plain new tab runs (rex: host)
 	Lifecycle    string             `json:"lifecycle"`
-	IdleTimeout  Duration           `json:"idle_timeout"`
-	Inbound      string             `json:"inbound"`
-	Approval     bool               `json:"approval_required"`
-	Auth         Auth               `json:"auth"`
-	Peers        []string           `json:"peers"`
-	Coordinates  []string           `json:"coordinates,omitempty"`
-	Guardrails   config.Guardrails  `json:"guardrails"`
-	Sources      map[string]Source  `json:"sources"`
+	// Ephemeral is lifecycle: ephemeral's settings, defaults applied; nil
+	// for any other lifecycle.
+	Ephemeral *config.Ephemeral `json:"ephemeral,omitempty"`
+	// Task is the task a worker spec was made for (ForTask); "" otherwise.
+	Task        string            `json:"task,omitempty"`
+	IdleTimeout Duration          `json:"idle_timeout"`
+	Inbound     string            `json:"inbound"`
+	Approval    bool              `json:"approval_required"`
+	Auth        Auth              `json:"auth"`
+	Peers       []string          `json:"peers"`
+	Coordinates []string          `json:"coordinates,omitempty"`
+	Guardrails  config.Guardrails `json:"guardrails"`
+	Sources     map[string]Source `json:"sources"`
 	// EntrySources is the layer each entry of a unioned list came from:
 	// "egress", "ports" and "init" align by index with those fields, "mcp"
 	// with the sorted MCP slice.
@@ -135,15 +143,25 @@ func (d Duration) String() string {
 
 func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
 
-// Address is the agent's mesh address.
-func (s *Spec) Address() string { return config.Address{Name: s.Name, Host: s.Host}.String() }
+// Address is the agent's mesh address: project#task for a worker.
+func (s *Spec) Address() string {
+	if s.Task != "" {
+		return WorkerAddress(s.Name, s.Task)
+	}
+	return config.Address{Name: s.Name, Host: s.Host}.String()
+}
 
 // Local reports whether the agent runs on this host.
 func (s *Spec) Local() bool { return s.Host == "" }
 
 // StateDir is the agent's persistent state dir on the host (§2.1), under
-// the smolmesh home dir.
-func (s *Spec) StateDir(dir string) string { return filepath.Join(dir, "state", s.Name) }
+// the smolmesh home dir. A worker's is its task's, inside the project's.
+func (s *Spec) StateDir(dir string) string {
+	if s.Task != "" {
+		return WorkerStateDir(dir, s.Name, s.Task)
+	}
+	return filepath.Join(dir, "state", s.Name)
+}
 
 // Workdir is the agent's working directory in the VM: /workspace for a
 // project, /projects for an orchestrator.
@@ -348,6 +366,10 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 	}
 	s.Rex = get(s, layers, "rex", func(l *config.Layer) config.Opt[string] { return l.Rex })
 	s.Tabs = get(s, layers, "tabs", func(l *config.Layer) config.Opt[string] { return l.Tabs })
+	s.Lifecycle = get(s, layers, "lifecycle", func(l *config.Layer) config.Opt[string] { return l.Lifecycle })
+	if s.Lifecycle == "ephemeral" {
+		s.resolveEphemeral(layers)
+	}
 	if s.RexInVM() {
 		s.Toolchain.RexVersion = HostRexVersion()
 		s.Sources["rex_version"] = FromBuiltin
@@ -359,7 +381,6 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 			s.Warnings = append(s.Warnings, fmt.Sprintf("rex: vm: smolmesh has no pinned Linux package for this Mac's Rex %s (it knows %s), so the agent can't start; use rex: host until smolmesh is updated", s.Toolchain.RexVersion, strings.Join(knownRex(), ", ")))
 		}
 	}
-	s.Lifecycle = get(s, layers, "lifecycle", func(l *config.Layer) config.Opt[string] { return l.Lifecycle })
 	s.IdleTimeout = Duration(get(s, layers, "idle_timeout", func(l *config.Layer) config.Opt[time.Duration] { return l.IdleTimeout }))
 	s.Inbound = get(s, layers, "inbound", func(l *config.Layer) config.Opt[string] { return l.Inbound })
 	s.Approval = get(s, layers, "approval_required", func(l *config.Layer) config.Opt[bool] { return l.ApprovalRequired })

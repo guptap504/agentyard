@@ -73,8 +73,8 @@ func classify(step string, err error) (permanent bool, reason state.Reason) {
 		transient = transient || strings.Contains(msg, m)
 	}
 	switch step {
-	case progress.StepSpec:
-		return true, state.ReasonStartFailed // a bad spec, or no adapter for its harness
+	case progress.StepSpec, progress.StepWorkspace:
+		return true, state.ReasonStartFailed // a bad spec, no adapter for its harness, or a worker's clone that can't be made
 	case progress.StepTemplate, progress.StepTemplateStep, progress.StepTemplateOutput:
 		// init failed, pack failed, the marker is missing: the same
 		// minute-long build would fail the same way.

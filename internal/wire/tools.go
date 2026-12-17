@@ -95,4 +95,7 @@ type ReplyResult struct {
 	OK          bool   `json:"ok"`
 	TaskID      string `json:"task_id"`
 	DeliveredTo string `json:"delivered_to"`
+	// Note says what happens next, when it isn't simply delivered (an
+	// ephemeral worker's reply waits for its commits to land).
+	Note string `json:"note,omitempty"`
 }

@@ -246,7 +246,7 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		}
 	}
 	for _, a := range b.agentList() {
-		if seen[a.addr] || a.removed {
+		if seen[a.addr] || a.removed || a.worker != nil { // workers aren't in mesh.yaml
 			continue
 		}
 		a.removed = true

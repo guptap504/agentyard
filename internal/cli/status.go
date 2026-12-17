@@ -65,7 +65,7 @@ func runStatus(ctx context.Context, args []string, env Env) error {
 	if *asJSON {
 		return json.NewEncoder(env.Stdout).Encode(statusOutput{DaemonRunning: true, Status: st, Disk: du})
 	}
-	writeStatus(env.Stdout, st, du)
+	writeStatus(env.Stdout, st, du, env.UserHome)
 	return nil
 }
 
@@ -167,7 +167,7 @@ func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
 	return nil
 }
 
-func writeStatus(w io.Writer, st control.Status, du *diskUsage) {
+func writeStatus(w io.Writer, st control.Status, du *diskUsage, home string) {
 	if d := st.Daemon; d != nil {
 		rex := d.Rex
 		if rex == "" {
@@ -193,8 +193,10 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage) {
 	writeDisk(w, du)
 	writeLinks(w, st.Links, time.Now())
 	writePaused(w, st.Paused)
+	writeGitGuard(w, st.GitGuard, home)
 	writeHeld(w, st.Tasks)
 	writeAgents(w, st)
+	writeWorkers(w, st)
 	if len(st.Tasks) == 0 {
 		fmt.Fprintln(w, "\nno tasks")
 		return
@@ -373,4 +375,19 @@ func runHandOver(ctx context.Context, cmd string, args []string, env Env) error 
 		fmt.Fprintf(env.Stdout, "It's typed in by itself once the agent is idle and nobody has been at its pane for a minute; smolmesh accept %s hands it over sooner.\n", args[0])
 	}
 	return nil
+}
+
+// writeWorkers is a line for each ephemeral worker with something to say
+// (landed, kept and why), after the agents table.
+func writeWorkers(w io.Writer, st control.Status) {
+	names := make([]string, 0, len(st.Live))
+	for n, l := range st.Live {
+		if l.Worker != nil && l.Worker.Note != "" {
+			names = append(names, n)
+		}
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		fmt.Fprintf(w, "%s: %s\n", n, st.Live[n].Worker.Note)
+	}
 }

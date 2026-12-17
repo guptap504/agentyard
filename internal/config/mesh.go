@@ -27,10 +27,13 @@ type Mesh struct {
 	// Self is this host's name in the mesh: what the other hosts' mesh.yaml
 	// call it under hosts:, and what this daemon says it is when it links
 	// to them (§7). "" means SelfName's default, the short host name.
-	Self          string
-	Hosts         []Host
-	Defaults      Layer
-	Guardrails    Guardrails
+	Self       string
+	Hosts      []Host
+	Defaults   Layer
+	Guardrails Guardrails
+	// MaxWorkers caps the ephemeral workers running on this host at once,
+	// across projects (defaults.max_workers; DefaultMaxWorkers).
+	MaxWorkers    int
 	Projects      []*Project      // in file order
 	Orchestrators []*Orchestrator // in file order
 	Peers         map[string][]string
@@ -95,7 +98,7 @@ type Orchestrator struct {
 func LoadMesh(path, home string) (*Mesh, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return &Mesh{File: AbbrevPath(path, home), Home: home, Version: 1, Guardrails: DefaultGuardrails, Peers: map[string][]string{}}, nil
+		return &Mesh{File: AbbrevPath(path, home), Home: home, Version: 1, Guardrails: DefaultGuardrails, MaxWorkers: DefaultMaxWorkers, Peers: map[string][]string{}}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -109,7 +112,7 @@ func ParseMesh(file string, data []byte, home string) (*Mesh, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Mesh{File: file, Home: home, Version: 1, Guardrails: DefaultGuardrails, Peers: map[string][]string{}}
+	m := &Mesh{File: file, Home: home, Version: 1, Guardrails: DefaultGuardrails, MaxWorkers: DefaultMaxWorkers, Peers: map[string][]string{}}
 	d := &decoder{file: file}
 
 	// Collect the top-level sections first, then parse them in dependency
@@ -263,12 +266,16 @@ func (m *Mesh) parseDefaults(d *decoder, n *yaml.Node) {
 			allowed = append(allowed, f.key)
 		}
 	}
-	allowed = append(allowed, "guardrails")
+	allowed = append(allowed, "guardrails", "max_workers")
 	d.mapping(n, "defaults", func(key string, k, v *yaml.Node) {
 		what := "defaults." + key
 		switch {
 		case key == "guardrails":
 			m.parseGuardrails(d, v)
+		case key == "max_workers":
+			if i, ok := d.int(v, what, 1); ok {
+				m.MaxWorkers = i
+			}
 		case contains(allowed, key):
 			fieldByKey(key).parse(d, v, what, &m.Defaults)
 		case key == "description" || key == "reads" || (fieldByKey(key) != nil && fieldByKey(key).section == entryOnly):

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/smolmesh/smolmesh/internal/gitguard"
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/wire"
@@ -72,6 +73,10 @@ type Status struct {
 	// Links are the daemon's links to other hosts (§7), by host name
 	// (nil: no hosts:, or an older daemon).
 	Links []LinkInfo `json:"links,omitempty"`
+	// GitGuard is each project whose .git differs from the accepted
+	// snapshot (step git.guard): changes named, values cut (nil: none, or
+	// an older daemon).
+	GitGuard []gitguard.Warning `json:"git_guard,omitempty"`
 }
 
 // LinkInfo is one link to another host.
@@ -356,6 +361,11 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		if l, ok := d.(Linker); ok {
 			st.Links = l.Links()
 		}
+		if g, ok := d.(GitGuard); ok {
+			if ws := g.GitWarnings(); len(ws) > 0 {
+				st.GitGuard = ws
+			}
+		}
 		return st, nil
 	case MethodWatch:
 		stop := d.Subscribe(func(addr string, l registry.Live) {
@@ -438,6 +448,8 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 			ids = []string{}
 		}
 		return TasksResult{Tasks: ids}, err
+	case MethodGitReview, MethodGitAccept:
+		return handleGit(d, m)
 	case MethodReset:
 		rs, ok := d.(Resetter)
 		if !ok {

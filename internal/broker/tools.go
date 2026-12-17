@@ -31,9 +31,13 @@ func toolErr(format string, args ...any) error {
 func (b *Broker) Call(ctx context.Context, caller, method string, params json.RawMessage, report ProgressFunc) (any, error) {
 	b.mu.Lock()
 	_, ok := b.agents[caller]
+	werr := b.workerCall(caller, method)
 	b.mu.Unlock()
 	if !ok {
 		return nil, toolErr("no local agent %s", caller)
+	}
+	if werr != nil {
+		return nil, werr
 	}
 	msg := &wire.Message{Method: method, Params: params}
 	switch method {
@@ -498,6 +502,9 @@ func (b *Broker) reply(caller string, p wire.ReplyParams) (any, error) {
 	}
 	if strings.TrimSpace(p.Summary) == "" {
 		return nil, toolErr("summary is empty: say what you did, so %s can act on it", t.From)
+	}
+	if res, held := b.holdWorkerReply(caller, t, p); held {
+		return res, nil // sent once its commits have landed (worker.go)
 	}
 	t.Status, t.Summary, t.Artifact, t.Updated = wire.TaskCompleted, p.Summary, p.Artifacts, b.clk.Now()
 	if a := b.agents[caller]; a.current == t.ID {

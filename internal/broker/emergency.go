@@ -212,6 +212,9 @@ func (b *Broker) holdNote(t *Task) string {
 	if t.Status == wire.TaskAwaitingApproval {
 		return "waiting for your approval in smolmesh (smolmesh approve " + t.ID + ")"
 	}
+	if note := b.dispatchNote(t); note != "" {
+		return note // an ephemeral project's task waiting for a worker
+	}
 	a := b.agents[t.To]
 	if a == nil || t.Status != wire.TaskSubmitted {
 		return ""
@@ -240,6 +243,9 @@ func (b *Broker) holdNote(t *Task) string {
 func (b *Broker) heldKind(t *Task) string {
 	if t.Status == wire.TaskAwaitingApproval {
 		return "approval"
+	}
+	if b.dispatchNote(t) != "" {
+		return "workers" // queued for an ephemeral project's worker
 	}
 	a := b.agents[t.To]
 	if a == nil || t.Status != wire.TaskSubmitted {
@@ -290,6 +296,9 @@ func (b *Broker) Kinds() map[string]string {
 	out := map[string]string{}
 	for _, s := range b.specs {
 		out[s.Address()] = string(s.Kind)
+	}
+	for _, w := range b.workers("") {
+		out[w.addr] = "worker" // spec.KindWorker
 	}
 	return out
 }

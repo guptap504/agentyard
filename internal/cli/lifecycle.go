@@ -16,6 +16,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/daemon"
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/state"
 )
 
@@ -474,4 +475,28 @@ func SpawnDaemon(exe string, dial func(context.Context, string) (registry.Source
 		}
 		return startDaemon(ctx, dir, rexServer, spawn, dial)
 	}
+}
+
+// runDiscard is `smolmesh discard <project>#<task>`: remove an ephemeral
+// worker now, kept or not (its task fails if it's still open).
+func runDiscard(ctx context.Context, args []string, env Env) error {
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		return usagef("usage: smolmesh discard <project>#<task>")
+	}
+	project, _, ok := spec.ParseWorker(args[0])
+	if !ok {
+		return usagef("discard %q: takes a worker, <project>#<task> (smolmesh list --kind worker shows them)", args[0])
+	}
+	if err := env.checkAgents(project); err != nil {
+		return err
+	}
+	lc, _, err := env.daemon(ctx)
+	if err != nil {
+		return err
+	}
+	if err := lc.Stop(ctx, args[0]); err != nil { // stopping a worker discards it
+		return err
+	}
+	fmt.Fprintf(env.Stdout, "%s: discarded\n", args[0])
+	return nil
 }

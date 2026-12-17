@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -219,10 +220,14 @@ func (h *harness) onLaunch(l fake.Launch) {
 			name = l.Argv[2]
 		}
 	}
+	stateDir := filepath.Join(h.dir, "state", name)
+	if m := workerVMRE.FindStringSubmatch(name); m != nil { // an ephemeral worker's VM: project-t-N
+		name, stateDir = spec.WorkerAddress(m[1], m[2]), spec.WorkerStateDir(h.dir, m[1], m[2])
+	}
 	c := h.claude(name)
 	// Claude keeps a transcript in the state dir from its first start, so
 	// a later recovery passes --continue.
-	tdir := filepath.Join(h.dir, "state", name, "claude", "projects", "-workspace")
+	tdir := filepath.Join(stateDir, "claude", "projects", "-workspace")
 	os.MkdirAll(tdir, 0o700)
 	os.WriteFile(filepath.Join(tdir, "s.jsonl"), []byte("{}\n"), 0o600)
 	h.mu.Lock()
@@ -261,6 +266,9 @@ func (h *harness) onLaunch(l fake.Launch) {
 		}
 	})
 }
+
+// workerVMRE is a worker's VM name (spec.WorkerVM).
+var workerVMRE = regexp.MustCompile(`^(.+)-(t-[0-9]+)$`)
 
 // rexFor is the fake Rex server holding the block.
 func (h *harness) rexFor(block string) *fake.Rex {

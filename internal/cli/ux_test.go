@@ -349,8 +349,12 @@ func (r *fakeRex) AppClients(_ context.Context, server string) ([]RexClient, err
 	}
 	return r.clients, nil
 }
-func (r *fakeRex) Select(_ context.Context, server, client, id string) error {
-	r.calls = append(r.calls, "select "+server+" "+client+" "+id)
+func (r *fakeRex) Select(_ context.Context, server, client, id, window string) error {
+	c := "select " + server + " " + client + " " + id
+	if window != "" {
+		c += " " + window
+	}
+	r.calls = append(r.calls, c)
 	return r.selErr
 }
 func (r *fakeRex) Launch(context.Context) error {
@@ -449,7 +453,7 @@ func TestRexCLI(t *testing.T) {
 	if err != nil || len(cl) != 2 || cl[0].ID != "client:mac" || cl[1].Label != "studio" {
 		t.Errorf("clients = %+v, %v", cl, err)
 	}
-	err = r.Select(context.Background(), "unix:///x.sock", "client:mac", "session:9")
+	err = r.Select(context.Background(), "unix:///x.sock", "client:mac", "session:9", "")
 	if err == nil || err.Error() != "client.perform: refused" || !refusedByApp(err) {
 		t.Errorf("select err = %v", err)
 	}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -26,6 +27,7 @@ type lifeDaemon struct {
 	calls []string
 	polls int
 	quit  func()
+	rexVM bool // the agents' sessions are on their VMs' own servers (rex: vm)
 }
 
 func (d *lifeDaemon) Live(ctx context.Context) (map[string]registry.Live, error) {
@@ -86,7 +88,26 @@ func (d *lifeDaemon) Stop(_ context.Context, a string) error {
 func (d *lifeDaemon) Restart(_ context.Context, a string) error { d.record("restart " + a); return nil }
 func (d *lifeDaemon) Open(_ context.Context, a string) (control.OpenResult, error) {
 	d.record("open " + a)
-	return control.OpenResult{Session: a, SessionID: "session:1", Windows: []string{"agent", "shell"}}, nil
+	res := control.OpenResult{Session: a, SessionID: "session:1", Windows: []string{"agent", "shell"}}
+	if d.rexVM {
+		res.RexServer = "unix:///h/.smolmesh/rex/" + a + ".sock"
+	}
+	return res, nil
+}
+func (d *lifeDaemon) Shell(_ context.Context, p control.ShellParams) (control.ShellResult, error) {
+	d.record(fmt.Sprintf("shell %s host=%v %s", p.Agent, p.Host, strings.Join(p.Command, " ")))
+	label := "shell"
+	if len(p.Command) > 0 {
+		label = p.Command[0]
+	}
+	if p.Host {
+		label = "mac"
+	}
+	res := control.ShellResult{OpenResult: control.OpenResult{Session: p.Agent, SessionID: "session:1"}, Window: label, WindowID: "window:7", Block: "block:7", Host: p.Host}
+	if d.rexVM {
+		res.RexServer = "unix:///h/.smolmesh/rex/" + p.Agent + ".sock"
+	}
+	return res, nil
 }
 func (d *lifeDaemon) Shutdown() { d.record("shutdown") }
 

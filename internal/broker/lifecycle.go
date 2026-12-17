@@ -36,10 +36,11 @@ func (b *Broker) stopAs(addr, how string) error {
 	}
 	b.userStopped(a, how) // first, so the close's block_closed is no longer the agent's
 	vm := vmName(a.spec)
+	rex := b.rexOf(a)
 	b.mu.Unlock()
 	var errs []error
 	if blk.ID != "" {
-		if err := b.cfg.Rex.CloseBlock(b.ctx, blk.SessionID, blk.ID); err != nil {
+		if err := rex.CloseBlock(b.ctx, blk.SessionID, blk.ID); err != nil {
 			errs = append(errs, err)
 			b.mu.Lock()
 			b.audit(audit.Entry{Kind: "rex_close_failed", Agent: addr, Detail: map[string]any{"block": blk.ID, "error": err.Error()}})
@@ -84,8 +85,18 @@ var stopWords = map[string]string{
 // Called without the lock.
 func (b *Broker) finishStop(addr, vm, session string) error {
 	var errs []error
-	ran, err := b.stopVM(vm)
 	var parts []string
+	removed := false
+	b.mu.Lock()
+	a := b.agents[addr]
+	inVM := a != nil && a.vmRex != nil
+	b.mu.Unlock()
+	if inVM {
+		// rex: vm: the session lives on the VM's own server, so look at it
+		// before the VM goes down.
+		removed = b.dropEmptySession(addr, session, &errs, &parts)
+	}
+	ran, err := b.stopVM(vm)
 	switch {
 	case err != nil:
 		errs = append(errs, err)
@@ -96,35 +107,29 @@ func (b *Broker) finishStop(addr, vm, session string) error {
 		parts = append(parts, "its VM "+vm+" wasn't running")
 	}
 	b.mu.Lock()
-	a := b.agents[addr]
+	a = b.agents[addr]
 	label, why := "", ""
-	busy := false
 	if a != nil {
 		label, why = a.spec.RexSession(), stopWords[a.stopWhy]
-		// A start may have begun since: its window is in this session.
-		busy = a.spawning || (a.block.ID != "" && a.block.SessionID == session)
 	}
 	if err != nil {
 		b.audit(audit.Entry{Kind: "vm_stop_failed", Agent: addr, Detail: map[string]any{"vm": vm, "error": err.Error()}})
 	}
+	var unwatch []func()
+	if inVM && a != nil && !a.spawning && a.block.ID == "" {
+		// Its server went with the VM: stop following it until the next
+		// start subscribes afresh.
+		unwatch = append(unwatch, a.stopVMWatch, a.stopWatch)
+		a.stopVMWatch, a.stopWatch, a.watching = nil, nil, ""
+	}
 	b.mu.Unlock()
-	removed := false
-	if session != "" && !busy {
-		n, werr := b.cfg.Rex.Windows(b.ctx, session)
-		switch {
-		case errors.Is(werr, driver.ErrNoBlock): // gone already
-		case werr != nil:
-			errs = append(errs, werr)
-			parts = append(parts, "couldn't look at its Rex session: "+werr.Error())
-		case n == 0:
-			if derr := b.cfg.Rex.DestroySession(b.ctx, session); derr != nil {
-				errs = append(errs, derr)
-				parts = append(parts, "couldn't remove its emptied Rex session "+label+": "+derr.Error())
-			} else {
-				removed = true
-				parts = append(parts, "removed its Rex session "+label+", which had no windows left")
-			}
+	for _, f := range unwatch {
+		if f != nil {
+			f()
 		}
+	}
+	if !inVM {
+		removed = b.dropEmptySession(addr, session, &errs, &parts)
 	}
 	err = errors.Join(errs...)
 	msg := "stopped"
@@ -150,6 +155,45 @@ func (b *Broker) finishStop(addr, vm, session string) error {
 	return err
 }
 
+// dropEmptySession destroys the agent's Rex session if the stop left it
+// with no windows (B4). Only windows count, whoever's: a session holding
+// only VM or host tabs is not empty. It says whether it removed it.
+// Called without the lock.
+func (b *Broker) dropEmptySession(addr, session string, errs *[]error, parts *[]string) bool {
+	b.mu.Lock()
+	a := b.agents[addr]
+	if a == nil || session == "" {
+		b.mu.Unlock()
+		return false
+	}
+	label := a.spec.RexSession()
+	// A start may have begun since: its window is in this session.
+	busy := a.spawning || (a.block.ID != "" && a.block.SessionID == session)
+	rex := b.rexOf(a)
+	b.mu.Unlock()
+	if busy {
+		return false
+	}
+	n, werr := rex.Windows(b.ctx, session)
+	switch {
+	case errors.Is(werr, driver.ErrNoBlock): // gone already
+	case werr != nil:
+		*errs = append(*errs, werr)
+		*parts = append(*parts, "couldn't look at its Rex session: "+werr.Error())
+	case n == 0:
+		if derr := rex.DestroySession(b.ctx, session); derr != nil {
+			*errs = append(*errs, derr)
+			*parts = append(*parts, "couldn't remove its emptied Rex session "+label+": "+derr.Error())
+		} else {
+			*parts = append(*parts, "removed its Rex session "+label+", which had no windows left")
+			return true
+		}
+	default:
+		*parts = append(*parts, fmt.Sprintf("kept its Rex session %s: %d other window(s) are still open", label, n))
+	}
+	return false
+}
+
 // Restart stops an agent's harness and VM and starts it again from its spec
 // with --continue (smolmesh restart, to pick up spec changes). No task
 // fails: the turn that was cut off is re-delivered, as in recovery.
@@ -172,11 +216,12 @@ func (b *Broker) Restart(addr string) error {
 	}
 	a.spawning = true // no pump starts it until the VM is down
 	vm := vmName(a.spec)
+	rex := b.rexOf(a)
 	rep.Start(progress.StepStop, "stopping its harness and VM, to start again from the spec with --continue", map[string]any{"vm": vm})
 	b.mu.Unlock()
 	var errs []error
 	if blk.ID != "" {
-		errs = append(errs, b.cfg.Rex.CloseBlock(b.ctx, blk.SessionID, blk.ID))
+		errs = append(errs, rex.CloseBlock(b.ctx, blk.SessionID, blk.ID))
 	}
 	if _, err := b.stopVM(vm); err != nil {
 		errs = append(errs, err)
@@ -190,6 +235,7 @@ func (b *Broker) Restart(addr string) error {
 	}
 	a.rep, a.op = rep, progress.OpRestart
 	a.spawning, a.relaunch, a.retryAfter, a.stoppedByUser = false, true, b.clk.Now(), false
+	a.startFail = nil // a person asked: try now, whatever failed before
 	a.m.Apply(state.ChildExited{At: b.clk.Now()})
 	b.audit(audit.Entry{Kind: "restarted", Agent: addr})
 	b.mu.Unlock()
@@ -224,6 +270,7 @@ func (b *Broker) userStopped(a *agent, how string) {
 	a.block, a.badge, a.samples, a.tty, a.exiting, a.workingOn = driver.Block{}, "", nil, "", false, ""
 	a.inflight, a.turn, a.relaunch, a.current = nil, nil, false, ""
 	a.op, a.rep = "", nil
+	a.startFail = nil // stopped: a failed start no longer shows; the next start tries afresh
 	if rep := a.ready; rep != nil {
 		a.ready = nil
 		rep.FinalFail(progress.StepReady, "stopped ("+how+") before it was ready", "", map[string]any{progress.DetailState: string(state.Stopped)})

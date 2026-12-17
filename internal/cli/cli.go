@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/smolmesh/smolmesh/internal/clean"
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/registry"
@@ -45,6 +46,17 @@ type Env struct {
 	Machines func(ctx context.Context) ([]driver.Machine, error)
 	// RexApp asks Rex.app to show a session (open). nil: open doesn't try.
 	RexApp RexApp
+	// Smolvm is the smolvm that clean, remove and status's disk line use
+	// (machine list with mounts, delete). nil: they leave VMs alone.
+	Smolvm clean.VMs
+	// SmolvmCache is smolvm's cache dir, where VM disks and storage seeds
+	// are ("": none, so their sizes aren't known).
+	SmolvmCache string
+	// Free reports the free space on a path's volume (disk.Free). nil:
+	// status shows no disk line, and build runs no preflight.
+	Free func(path string) (int64, error)
+	// Size measures a path on disk (nil: disk.Allocated).
+	Size func(path string) int64
 }
 
 // Exit codes.
@@ -74,6 +86,7 @@ Start here
   add <path> [--name N] [--peer P]…  register a project folder; detects its toolchain (--no-detect skips)
   peer <a> <b> [--one-way]           let a and b message each other (--one-way: only a → b)
   open <project> [--no-focus]        the project's Rex session, its agent started if stopped; shown in Rex.app
+  shell <project> [--host] [-- cmd]  a new window in the session: a shell (or cmd) in its VM; --host: a Mac shell
   list [flags]                       one line per agent, for pipes (smolmesh list -h)
   status [--json]                    the daemon, each agent's state and inbox, tasks and traces
 
@@ -85,7 +98,7 @@ Agents
   spec <project> [--json]            resolved spec, template hash and the spawn plan
   detect <project> [--apply]         re-run toolchain detection and show (or write) what changed
   unpeer <a> <b> [--one-way]         take back what peer allowed
-  remove <project>                   unregister a project
+  remove <project> [--purge]         unregister a project (--stop stops it first; --purge deletes its VM and state)
 
 Tasks
   log [-f] [--trace T] …             the audit log (smolmesh log -h)
@@ -97,12 +110,17 @@ Tasks
 Maintenance
   build [project]                    build missing templates ahead of time
   reset <project> --yes              wipe an agent's state (logins, history); it must be stopped
+  clean [--yes] [--seeds] [--json]   list (or, with --yes, remove) unused templates, build leftovers and removed agents' VMs
   daemon [-S server]                 run the daemon in the foreground (other commands start it on demand)
   version
 
-Not built yet: defer, pause, resume, kill, link, shell.
+Not built yet: defer, pause, resume, kill, link.
 
-up, open, restart, build and events show progress step by step: coloured on a
+Every tab in a project's session runs in its VM: smolmesh shell, the spec's
+windows:, and a plain tab you open in Rex.app (it becomes a VM shell). Mac
+shells: smolmesh shell --host, host: true windows, or tabs: host in mesh.yaml.
+
+up, open, shell, restart, build and events show progress step by step: coloured on a
 terminal (--color auto|always|never, NO_COLOR), plain in a pipe, --json for
 JSON Lines; -q prints only the final line, -v adds the template build output.
 
@@ -127,7 +145,7 @@ func printUsage(w io.Writer, env Env) {
 	fmt.Fprint(w, usage)
 }
 
-var planned = []string{"defer", "pause", "resume", "kill", "link", "shell"}
+var planned = []string{"defer", "pause", "resume", "kill", "link"}
 
 // Run runs one smolmesh command and returns its exit code.
 func Run(ctx context.Context, args []string, env Env) int {
@@ -146,7 +164,7 @@ func Run(ctx context.Context, args []string, env Env) int {
 	case "add":
 		err = runAdd(rest, env)
 	case "remove", "rm":
-		err = runRemove(rest, env)
+		err = runRemove(ctx, rest, env)
 	case "list", "ls":
 		err = runList(ctx, rest, env)
 	case "spec":
@@ -163,6 +181,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		err = runDown(ctx, rest, env)
 	case "open":
 		err = runOpen(ctx, rest, env)
+	case "shell":
+		err = runShell(ctx, rest, env)
 	case "stop":
 		err = runOne(ctx, cmd, rest, env)
 	case "restart":
@@ -177,6 +197,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		err = runBuild(ctx, rest, env)
 	case "reset":
 		err = runReset(ctx, rest, env)
+	case "clean":
+		err = runClean(ctx, rest, env)
 	case "guest":
 		return runGuest(ctx, rest, env) // inside agent VMs; its own exit rules
 	case "version", "--version":

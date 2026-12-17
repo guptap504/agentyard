@@ -33,6 +33,7 @@ const (
 	OpStop    Op = "stop"           // the agent was stopped: smolmesh stop or down, its window or session closed, /exit
 	OpTasks   Op = "task"           // a delegated task's life: created, held, delivered, replied, returned, failed
 	OpState   Op = "state"          // the agent's state changed (idle, working, blocked, waiting, stopped)
+	OpTabs    Op = "tabs"           // a tab in the agent's session: opened (shell, windows:), or a plain tab replaced with a VM shell
 )
 
 // Status is what an event says about its step.
@@ -61,6 +62,7 @@ const (
 	StepStop           = "stop"            // restart: the old harness and VM stopped
 	StepRecover        = "recover"         // what recovery decided (relaunch, re-deliver, adopt)
 	StepOpen           = "open"            // smolmesh open: the session and its windows
+	StepTabs           = "tabs"            // a window opened in the VM or on the Mac, or a plain tab replaced (Detail "action")
 
 	// Op task: one task's life, reported under its target agent (task.returned
 	// under its sender). Detail always has DetailTask, "from", "to", "trace".
@@ -143,7 +145,7 @@ func (e *Event) UnmarshalJSON(b []byte) error {
 }
 
 // Final reports whether the event ends a start: ready (ok or fail), or
-// any failed step. Task, state and stop events never end a start.
+// any failed step. Task, state, stop and tabs events never end a start.
 func (e Event) Final() bool {
 	if !e.Spawn() {
 		return false
@@ -154,7 +156,7 @@ func (e Event) Final() bool {
 // Spawn reports whether the event is part of bringing an agent up (or
 // building its template), rather than news about tasks, state or a stop.
 func (e Event) Spawn() bool {
-	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop
+	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs
 }
 
 // Involves reports whether the event concerns agent: it's the event's

@@ -5,7 +5,7 @@
 #   workspace -> /workspace, ~/.smolmesh-spike/state/<name> -> /state (HOME=/state/home, so agy's
 #   ~/.gemini lives in host-visible agent state), guestbin -> /opt/smolmesh (ro), socket -> /run/smolmesh.sock
 # Egress: storage.googleapis.com while installing; then the allowlist in $EGRESS (space-separated,
-# default "p9-deny-all.invalid" = deny everything, log it).
+# default "p9-deny-all.invalid" = deny everything, log it). guestbin/ is built by build.sh if missing.
 set -eu
 [ $# -ge 2 ] || { sed -n '2,9p' "$0"; exit 2; }
 NAME="$1"; WS="$(cd "$2" && pwd)"; shift 2
@@ -13,6 +13,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 BASE="${BASE:-$HERE/../05-templates-state/out/agent-base.smolmachine}"
 SPIKE="$HOME/.smolmesh-spike"; STATE="$SPIKE/state/$NAME"; SOCK="$SPIKE/agents/$NAME.sock"
 EGRESS="${EGRESS:-p9-deny-all.invalid}"
+[ -x "$HERE/guestbin/shim" ] || "$HERE/build.sh" >/dev/null
 mkdir -p "$STATE/home"; chmod 700 "$STATE"
 [ -S "$SOCK" ] || { echo "no listener at $SOCK" >&2; exit 1; }
 smolvm machine delete --name "$NAME" -f >/dev/null 2>&1 || true

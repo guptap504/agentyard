@@ -78,8 +78,14 @@ type Config struct {
 	Mesh *config.Mesh // the mesh at start; SetMesh replaces it
 	TZ   string       // host time zone, passed to agents
 
-	VM          driver.VM
-	Rex         driver.Rex
+	VM  driver.VM
+	Rex driver.Rex
+	// VMRex makes the driver for a rex: vm agent's own Rex server, from its
+	// address (spec.RexServerAddr). nil: rex: vm agents can't start.
+	VMRex func(server string) driver.Rex
+	// LaunchArgv, if set, rewrites the agent window's rex argv before it
+	// runs (integration tests run a shell in place of the harness).
+	LaunchArgv  func(argv []string) []string
 	Templates   driver.Templates
 	Harness     driver.Harness
 	Checkpoints Checkpointer // default checkpoint.Git{}
@@ -163,7 +169,7 @@ func New(cfg Config) (*Broker, error) {
 		if !s.Local() {
 			continue // its own host's daemon runs it (§7)
 		}
-		a := &agent{addr: s.Address(), spec: s, m: state.New()}
+		a := &agent{addr: s.Address(), spec: s, m: state.New(), tabs: map[string]string{}}
 		a.want, a.wantPrint = s, b.printOf(s)
 		b.agents[s.Address()] = a
 	}
@@ -403,7 +409,11 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 	if a.spawning && st == state.Stopped {
 		st, why = state.Starting, state.ReasonNone
 	}
-	l := registry.Live{State: st, StateReason: why, Inbox: a.inbox()}
+	var startErr string
+	if f := a.startBlocked(); f != nil && st == state.Stopped && !a.spawning {
+		st, why, startErr = state.Error, f.reason, f.msg // a start that waits for a fix
+	}
+	l := registry.Live{State: st, StateReason: why, Inbox: a.inbox(), StartError: startErr}
 	if stale, known := a.stale(); st != state.Stopped && known {
 		l.Stale = &stale
 	}
@@ -417,7 +427,7 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 func sameLive(a, b registry.Live) bool {
 	eq := func(x, y *string) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
 	eqb := func(x, y *bool) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
-	return a.State == b.State && a.StateReason == b.StateReason && eqb(a.Stale, b.Stale) &&
+	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && eqb(a.Stale, b.Stale) &&
 		*a.Inbox == *b.Inbox && eq(a.Task, b.Task) && eq(a.Trace, b.Trace)
 }
 

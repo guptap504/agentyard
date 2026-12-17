@@ -35,7 +35,16 @@ const (
 	ReasonStartTimeout    Reason = "start_timeout"    // error: no SessionStart within StartTimeout of the spawn
 	ReasonStartDialog     Reason = "start_dialog"     // blocked: no input box within StartCheckFor of SessionStart
 	ReasonNoInputBox      Reason = "no_input_box"     // blocked: the screen shows a dialog or menu, whatever the hooks say
+	// error, with nothing running: the last start failed in a way that
+	// retrying won't fix, so it isn't retried until something changes
+	// (the spec, the template, free space, or smolmesh up/open/restart).
+	ReasonStartFailed Reason = "start_failed"
+	ReasonNoDiskSpace Reason = "no_disk_space" // start_failed, for want of disk space
 )
+
+// StartFailed reports whether r is a failed start's: the agent is shown
+// as error but nothing runs it, as if stopped.
+func (r Reason) StartFailed() bool { return r == ReasonStartFailed || r == ReasonNoDiskSpace }
 
 // Signal is one input to a Machine. Every signal carries the host time it
 // was received (guest clocks drift, so the host timestamps).

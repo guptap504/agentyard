@@ -69,6 +69,25 @@ type Block struct {
 	// After a server restart the block comes back as a plain shell, under
 	// a new instance, so a block from an older instance is stale.
 	Instance string
+	// Window is the block's window, when the call that made it says.
+	Window string `json:",omitempty"`
+}
+
+// Proc is what runs in a block (the terminal's process method).
+type Proc struct {
+	Started bool   // its program is known; false while it is still starting
+	Program string // the block's own program: login (a plain tab on macOS), smolvm, nvim, …
+	// Shell says the block runs the account's login shell with no command
+	// of its own: a plain new tab or split, as Rex's "new tab" opens.
+	Shell  bool
+	Exited bool
+}
+
+// Window is one window of a session, with its blocks.
+type Window struct {
+	ID     string
+	Label  string
+	Blocks []string
 }
 
 // Capture is a block's screen (`rex capture --format vt` with the cursor).
@@ -102,6 +121,16 @@ const (
 	// window an attached Rex app closes stays undoable for about a minute
 	// with the program still running; block_closed comes only after that.
 	EventBlockClosed EventKind = "block_closed"
+	// EventBlockCreated: a block appeared in the session (anyone's: a new
+	// tab, a split, smolmesh's own windows). EventWindowCreated: a window
+	// appeared, new or brought back by an undo, which sends no
+	// block_created for its blocks.
+	EventBlockCreated  EventKind = "block_created"
+	EventWindowCreated EventKind = "window_created"
+	// EventServerGone (server-level): the server stopped answering, e.g.
+	// its VM stopped (rex: vm). Sent once per outage; a server that comes
+	// back with a new instance then sends EventServerRestarted.
+	EventServerGone EventKind = "server_gone"
 )
 
 // Event is one Rex event.
@@ -110,6 +139,7 @@ type Event struct {
 	SessionID string
 	Label     string // session label, for session events
 	Block     string
+	Window    string        // for EventWindowCreated
 	Status    ProgramStatus // for EventProgramStatus
 	ExitCode  int           // for EventChildExited (-1 for a signal)
 	ByUser    bool          // for EventBlockClosed: closed by a person, not by its program exiting
@@ -162,4 +192,13 @@ type Rex interface {
 	// Adopt records a block launched by an earlier daemon (its session and
 	// instance), so captures of it notice a server restart.
 	Adopt(b Block)
+	// Process says what runs in a block, to tell a plain tab (the login
+	// shell) from one running a command.
+	Process(ctx context.Context, sessionID, block string) (Proc, error)
+	// Layout lists the session's windows and their blocks.
+	Layout(ctx context.Context, sessionID string) ([]Window, error)
+	// ReplaceBlock runs argv in a new block in block's place (a split
+	// beside it, then block closed for good, so it takes the whole spot),
+	// labelled label, and returns it. focus moves focus to it.
+	ReplaceBlock(ctx context.Context, sessionID, block string, argv []string, label string, focus bool) (Block, error)
 }

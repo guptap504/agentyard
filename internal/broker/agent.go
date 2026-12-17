@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"sync"
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/clock"
@@ -68,7 +69,8 @@ type agent struct {
 	launched   bool
 	sessionAt  time.Time
 
-	retryAfter time.Time // after a failed start, don't try again before this
+	retryAfter time.Time  // after a failed start, don't try again before this
+	startFail  *startFail // why the last start failed (startfail.go); nil after a success
 	pumping    bool
 	again      bool
 
@@ -78,6 +80,23 @@ type agent struct {
 	workingOn   string
 	stopWhy     string // how it last stopped, for the stopped state event
 	stopSession string // the Rex session it stopped in, for B4's empty-session cleanup
+
+	// Tabs other than the agent's in its session (tabs.go): block ID →
+	// tabVM, tabHost or tabOwn. opening counts windows smolmesh is opening
+	// (their block_created can come first); checking, the blocks being
+	// looked at.
+	tabs     map[string]string
+	opening  int
+	checking map[string]bool
+
+	// rex: vm (P8): the driver for the VM's own Rex server, its server-level
+	// subscription, and the agent block a VM stop cut off (it comes back as
+	// a plain shell at the next VM start, and is closed then).
+	vmRex       driver.Rex
+	stopVMWatch func()
+	cutOff      driver.Block
+	restartVM   bool       // its server died with the VM up: the next start restarts the VM
+	winMu       sync.Mutex // one OpenWindows at a time (spawn and open both call it)
 }
 
 // policy is the spec whose personal policy applies now: inbound,

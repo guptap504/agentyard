@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "smolmesh": {
+      "args": [
+        "p9"
+      ],
+      "command": "/opt/smolmesh/mcp-tee.sh",
+      "disabled": false,
+      "timeoutSeconds": 600,
+      "tools": {
+        "a2a_wait": {
+          "eager": true
+        },
+        "a2a_ping": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

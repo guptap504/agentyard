@@ -305,7 +305,7 @@ func (d *Driver) NewSession(ctx context.Context, argv []string) (driver.Block, e
 	if out.SessionID == "" || len(out.Windows) == 0 || len(out.Windows[0].BlockIDs) == 0 {
 		return driver.Block{}, fmt.Errorf("rex new: no session or block in %q", clip(stdout))
 	}
-	b := driver.Block{SessionID: out.SessionID, ID: out.Windows[0].BlockIDs[0]}
+	b := driver.Block{SessionID: out.SessionID, ID: out.Windows[0].BlockIDs[0], Window: out.Windows[0].WindowID}
 	d.mu.Lock()
 	if len(argv) > 2 {
 		d.labels[b.SessionID] = argv[2]
@@ -341,7 +341,7 @@ func (d *Driver) NewWindow(ctx context.Context, argv []string) (driver.Block, er
 	if err != nil {
 		return driver.Block{}, err
 	}
-	b := driver.Block{SessionID: session, ID: out.BlockIDs[0]}
+	b := driver.Block{SessionID: session, ID: out.BlockIDs[0], Window: out.WindowID}
 	b.Instance = d.launched(ctx, b)
 	return b, nil
 }
@@ -693,4 +693,100 @@ func (r execRunner) Run(ctx context.Context, args []string, stdin []byte) ([]byt
 		return nil, e
 	}
 	return stdout.Bytes(), nil
+}
+
+// --- tabs ---
+
+// terminalFlavor is the flavor Rex's own "new tab" and split create.
+const terminalFlavor = "com.superlogical.terminal.shell"
+
+type procInfo struct {
+	LastExit *struct {
+		Code int `json:"exit_code"`
+	} `json:"last_exit"`
+	Child *struct {
+		Name  string `json:"name"`
+		Path  string `json:"path"`
+		Argv0 string `json:"argv0"`
+	} `json:"child"`
+}
+
+// Process reads the terminal's process method. A plain tab is the login
+// shell Rex starts with no command: on macOS through login(1) (the child
+// is login), elsewhere the shell itself as a login shell (argv0 "-bash").
+// A tab started with a command runs that command as its child.
+func (d *Driver) Process(ctx context.Context, sessionID, block string) (driver.Proc, error) {
+	var p procInfo
+	if err := d.blockCall(ctx, sessionID, block, "process", nil, &p); err != nil {
+		return driver.Proc{}, err
+	}
+	out := driver.Proc{Exited: p.LastExit != nil}
+	if c := p.Child; c != nil && c.Name != "" {
+		out.Started, out.Program = true, c.Name
+		out.Shell = c.Name == "login" || strings.HasPrefix(c.Argv0, "-")
+	}
+	return out, nil
+}
+
+// Layout lists the session's windows and the blocks in each (every layer).
+func (d *Driver) Layout(ctx context.Context, sessionID string) ([]driver.Window, error) {
+	var v struct {
+		Windows []struct {
+			ID     string `json:"window_id"`
+			Label  string `json:"label"`
+			Layers []struct {
+				Blocks []struct {
+					ID string `json:"block_id"`
+				} `json:"blocks"`
+			} `json:"layers"`
+		} `json:"windows"`
+	}
+	if err := d.call(ctx, "session.view", map[string]any{"session_id": sessionID}, &v); err != nil {
+		return nil, err
+	}
+	out := make([]driver.Window, 0, len(v.Windows))
+	for _, w := range v.Windows {
+		win := driver.Window{ID: w.ID, Label: w.Label}
+		for _, l := range w.Layers {
+			for _, b := range l.Blocks {
+				win.Blocks = append(win.Blocks, b.ID)
+			}
+		}
+		out = append(out, win)
+	}
+	return out, nil
+}
+
+// ReplaceBlock starts argv in a new split beside block (session.new_split
+// anchored on it), then closes block with block.close, so the new block
+// takes its whole spot in the same window. Rex 1.0.1 has no way to change
+// a running block's command. The close is the daemon's, not a client's, so
+// Rex.app's undo never brings the old block back.
+func (d *Driver) ReplaceBlock(ctx context.Context, sessionID, block string, argv []string, label string, focus bool) (driver.Block, error) {
+	if len(argv) == 0 {
+		return driver.Block{}, errors.New("rex: replace a block with what? (no command)")
+	}
+	node := map[string]any{"flavor": terminalFlavor, "options": map[string]any{"command": argv}}
+	if label != "" {
+		node["label"] = label
+	}
+	var out struct {
+		BlockIDs []string `json:"block_ids"`
+	}
+	err := d.call(ctx, "session.new_split", map[string]any{
+		"session_id": sessionID, "anchor_id": block, "direction": "horizontal", "side": "after",
+		"focus": focus, "layout": map[string]any{"block": node},
+	}, &out)
+	if err != nil {
+		return driver.Block{}, err
+	}
+	if len(out.BlockIDs) == 0 {
+		return driver.Block{}, fmt.Errorf("rex session.new_split: no block in the reply")
+	}
+	nb := driver.Block{SessionID: sessionID, ID: out.BlockIDs[0]}
+	nb.Instance = d.launched(ctx, nb)
+	if err := d.CloseBlock(ctx, sessionID, block); err != nil {
+		return nb, fmt.Errorf("rex: started %s but couldn't close %s: %w", nb.ID, block, err)
+	}
+	return nb, nil
 }

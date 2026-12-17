@@ -216,6 +216,8 @@ func TestTemplateHash(t *testing.T) {
 		{"resources", base + "resources: { cpus: 8, memory: 8192 }\n", "", false},
 		{"egress_remove", base, ", egress_remove: [github.com]", false},
 		{"mcp packages", "toolchain: { init: [apk add go], mcp_packages: [x] }\n", "", true},
+		{"tabs: host", base, ", tabs: host", false},
+		{"rex: vm layers Rex in", base, ", rex: vm", true},
 	}
 	for _, tc := range cases {
 		m, _ := setup(t, "projects:\n  a: { path: $ROOT/a"+tc.mesh+" }\n", map[string]string{"a": tc.spec})
@@ -271,7 +273,7 @@ projects:
 	if strings.Count(create, "api.anthropic.com --allow-host") != 1 {
 		t.Errorf("egress not deduplicated: %s", create)
 	}
-	if got := be.Rex.NewSession.String(); got != "rex new backend --window agent --json -- smolvm machine exec -it -e COLORTERM=truecolor -e TZ=Asia/Kolkata --name backend-agent -- claude --model opus --permission-mode bypassPermissions --continue '<envelope>'" {
+	if got := be.Rex.NewSession.String(); got != "rex new backend --window agent --json -- smolvm machine exec -it -u agent -e COLORTERM=truecolor -e TZ=Asia/Kolkata --name backend-agent -- claude --model opus --permission-mode bypassPermissions --continue '<envelope>'" {
 		t.Errorf("rex = %s", got)
 	}
 	if !strings.HasPrefix(be.Rex.NewWindow.String(), "rex window new -s backend agent --json -- smolvm machine exec") {

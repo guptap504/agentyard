@@ -113,6 +113,23 @@ func (d *Driver) translate(line []byte, tr *sessionTrack) (evs []driver.Event, d
 			}
 			return evs, false
 		}
+	case "block_created":
+		var p struct {
+			BlockID string `json:"block_id"`
+		}
+		if json.Unmarshal(se.Event.Payload, &p) != nil || p.BlockID == "" {
+			return nil, false
+		}
+		return []driver.Event{{Kind: driver.EventBlockCreated, SessionID: se.SessionID, Block: p.BlockID}}, false
+	case "window_created":
+		var p struct {
+			WindowID string `json:"window_id"`
+			Label    string `json:"label"`
+		}
+		if json.Unmarshal(se.Event.Payload, &p) != nil || p.WindowID == "" {
+			return nil, false
+		}
+		return []driver.Event{{Kind: driver.EventWindowCreated, SessionID: se.SessionID, Window: p.WindowID, Label: p.Label}}, false
 	case "block_closed":
 		var p struct {
 			BlockID string `json:"block_id"`
@@ -258,6 +275,7 @@ func (d *Driver) WatchServer(ctx context.Context, fn func(driver.Event)) (func()
 	sub := &subscription{cancel: cancel}
 	started := make(chan error, 1)
 	go func() {
+		gone := false // EventServerGone sent for this outage
 		for attempt := 0; ; attempt++ {
 			out, wait, err := d.run.Stream(sctx, append(d.global(), "events", "--json"))
 			if attempt == 0 {
@@ -266,7 +284,14 @@ func (d *Driver) WatchServer(ctx context.Context, fn func(driver.Event)) (func()
 					return
 				}
 			}
+			if err != nil && !gone && sctx.Err() == nil {
+				gone = true
+				if !sub.emit(fn, driver.Event{Kind: driver.EventServerGone}) {
+					return
+				}
+			}
 			if err == nil {
+				gone = false
 				if attempt > 0 {
 					// Reconnected. Check the instance with the stream
 					// already open, so no event falls between the two.

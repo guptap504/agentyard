@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -159,6 +160,8 @@ func TestMeshErrors(t *testing.T) {
 		{"mcp both", "defaults:\n  mcp: { x: { command: [a], url: \"https://x\" } }\n", []string{"defaults.mcp.x: has both command and url"}},
 		{"mcp reserved", "defaults:\n  mcp: { smolmesh: { command: [a] } }\n", []string{"the name smolmesh is reserved"}},
 		{"window agent reserved", "defaults:\n  windows: { agent: [x] }\n", []string{"the window name agent is reserved"}},
+		{"rex mode", "defaults:\n  rex: guest\n", []string{`defaults.rex: "guest" is not one of host, vm`}},
+		{"tabs mode", "projects:\n  a: { path: /a, tabs: mac }\n", []string{`projects.a.tabs: "mac" is not one of vm, host`}},
 		{"guardrails unknown", "defaults:\n  guardrails: { max_hop: 3 }\n", []string{`defaults.guardrails: unknown key "max_hop" (did you mean "max_hops"?)`}},
 		{"several errors at once", "projects:\n  a: { path: rel }\n  b: { path: /b, lifecycle: forever }\n", []string{"projects.a.path", "projects.b.lifecycle"}},
 		{"wrong shape", "projects: [a, b]\n", []string{"mesh.yaml:1:11: projects: expected a mapping, got a list"}},
@@ -196,7 +199,11 @@ func TestRepoSpecErrors(t *testing.T) {
 		{"egress_remove refused", "access: { egress_remove: [github.com] }\n", `access: unknown key "egress_remove": egress_remove is personal policy: set it in your ~/.smolmesh/mesh.yaml entry`},
 		{"mcp unknown key", "agent:\n  mcp:\n    pg: { cmd: [x] }\n", `.smolmesh.yaml:3:11: agent.mcp.pg: unknown key "cmd"`},
 		{"mcp bad url", "agent:\n  mcp:\n    x: { url: ftp://x }\n", `agent.mcp.x.url: "ftp://x" is not an http(s) URL`},
-		{"window shape", "windows:\n  nvim: nvim\n", `windows.nvim: expected a command list like [nvim, .], or {} for a shell`},
+		{"window shape", "windows:\n  nvim: nvim\n", `windows.nvim: expected a command list like [nvim, .], {} for a shell, or { host: true, cmd: [...] }`},
+		{"window unknown key", "windows:\n  mac: { hots: true }\n", `windows.mac: unknown key "hots" (did you mean "host"?)`},
+		{"window host not a bool", "windows:\n  mac: { host: yes please }\n", `windows.mac.host`},
+		{"rex is personal", "rex: vm\n", `spec: unknown key "rex"`},
+		{"tabs is personal", "agent: { tabs: host }\n", `tabs is personal policy`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -283,5 +290,40 @@ func TestPathsAndAddresses(t *testing.T) {
 	}
 	if Dir(func(string) string { return "" }, home) != "/home/me/.smolmesh" || Dir(func(string) string { return "/t" }, home) != "/t" {
 		t.Error("Dir / SMOLMESH_HOME")
+	}
+}
+
+func TestWindowsHostAndRexKeys(t *testing.T) {
+	rs, err := ParseRepoSpec(".smolmesh.yaml", []byte("windows:\n  nvim: [nvim, .]\n  shell: {}\n  mac: { host: true }\n  logs: { host: true, cmd: [tail, -f, log.txt] }\n  top: { cmd: [htop] }\n  bare:\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Window{
+		{Name: "bare", Command: []string{}},
+		{Name: "logs", Command: []string{"tail", "-f", "log.txt"}, Host: true},
+		{Name: "mac", Command: []string{}, Host: true},
+		{Name: "nvim", Command: []string{"nvim", "."}},
+		{Name: "shell", Command: []string{}},
+		{Name: "top", Command: []string{"htop"}},
+	}
+	got := append([]Window(nil), rs.Layer.Windows.V...)
+	sort.Slice(got, func(i, j int) bool { return got[i].Name < got[j].Name })
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("windows =\n %+v\nwant\n %+v", got, want)
+	}
+
+	m, err := ParseMesh("mesh.yaml", []byte("defaults:\n  rex: vm\nprojects:\n  a: { path: /a, tabs: host, rex: host }\n  b: { path: /b }\n"), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Defaults.Rex != some(RexVM) || m.Defaults.Tabs.Set {
+		t.Errorf("defaults rex/tabs = %+v %+v", m.Defaults.Rex, m.Defaults.Tabs)
+	}
+	a := m.Project("a")
+	if a.Overrides.Tabs != some(TabsHost) || a.Overrides.Rex != some(RexHost) {
+		t.Errorf("a = %+v %+v", a.Overrides.Rex, a.Overrides.Tabs)
+	}
+	if b := m.Project("b"); b.Overrides.Rex.Set || b.Overrides.Tabs.Set {
+		t.Errorf("b sets rex/tabs: %+v", b.Overrides)
 	}
 }

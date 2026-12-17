@@ -14,7 +14,7 @@ Phase 2 is complete: scenario 1 runs end to end through the real `smolmesh` bina
 | the daemon (`smolmesh daemon`, started on demand by the commands that need it): one per home (pid lock), the agent sockets, the control socket, the real smolvm/Rex/template/Claude drivers, and the host login's token file kept fresh (it asks you to run `claude` on the host when nothing has refreshed it; it never refreshes the login itself) | multi-host delivery and `link` (Phase 4) |
 | the broker: a2a tools, the §3 delivery state machine and guards, spawn and recovery (exec or VM death, Rex restart), stops by `smolmesh stop`, a closed window or `/exit`, checkpoints, traces and guardrails, approvals, badges on the agent's own pty | other harnesses (Phase 3) |
 | persistence: tasks, traces, id counters and agent blocks live in the audit SQLite database, so a daemon restart loses no task; audit writes go through a queue | noticing repo spec changes between spawns (a file watcher) |
-| `add` (with toolchain detection), `remove`, `peer`, `unpeer`, `detect`, `list` (live, `--watch --json`), `spec`, `status`, `up`, `down`, `open` (shows the session in Rex.app), `stop`, `restart`, `accept`, `approve`, `deny`, `log`, `rollback`, `build`, `reset`, `events` | |
+| `add` (with toolchain detection), `remove` (`--stop`, `--purge`), `clean`, `peer`, `unpeer`, `detect`, `list` (live, `--watch --json`), `spec`, `status`, `up`, `down`, `open` (shows the session in Rex.app), `shell` (a VM or Mac shell in the session), `stop`, `restart`, `accept`, `approve`, `deny`, `log`, `rollback`, `build`, `reset`, `events` | |
 | step-by-step progress for every start (spec, template cached or built, credentials, VM, config, Rex, harness, ready), shown by `up`, `open`, `restart`, `build` and `events`, and written to the daemon log (JSON Lines in `smolmeshd.log`) | |
 
 **smolmesh never stops an agent on its own.** Stopping the daemon (Ctrl-C, SIGTERM) leaves every agent running; the next daemon adopts them (`unknown` until their next hook). Only `smolmesh stop <project>`, `smolmesh down`, closing the agent's window or `/exit` in it stops one.
@@ -47,6 +47,14 @@ bin/smolmesh open frontend          # its Rex session, the agent started if stop
 Then:
 
 ```sh
+bin/smolmesh shell frontend         # a new window in frontend's session: a login shell in its VM, as agent in /workspace
+bin/smolmesh shell frontend -- nvim .   # a command in the VM instead of a shell
+bin/smolmesh shell frontend --host  # a Mac shell in the project folder (no VM, the agent isn't started)
+```
+
+And:
+
+```sh
 bin/smolmesh peer frontend backend  # let them message each other (--one-way: only frontend → backend); unpeer takes it back
 bin/smolmesh detect backend         # re-run toolchain detection and show the diff; --apply writes it
 bin/smolmesh spec backend           # the resolved spec, template hash and spawn plan
@@ -71,13 +79,48 @@ bin/smolmesh down                   # stop every agent, then the daemon
 | `Cargo.toml` (+ `rust-toolchain.toml`) | rustup, minimal profile with rustfmt and clippy, pinned stable or the file's channel; build-essential | `index.crates.io`, `static.crates.io`, `crates.io` |
 | `Gemfile`, `pom.xml`, `build.gradle`, `CMakeLists.txt`, `Makefile` | Debian's ruby-full, default-jdk-headless (+ maven), cmake, make | `rubygems.org`; Maven Central; Gradle's hosts |
 
-It writes the `init` lines and the egress hosts into the project's entry in `mesh.yaml` (never into the repo's `.smolmesh.yaml`), with a comment saying where they came from, and says what it costs: the template builds once at the next start (about a minute plus the downloads). The template build itself has open network; only agents get an allowlist. Nothing is written if the repo spec sets its own `toolchain`, if your other `init` lines already install that toolchain, or if the image isn't Debian trixie (`detect --apply` writes it anyway). `--no-detect` skips it.
+It writes the `init` lines and the egress hosts into the project's entry in `mesh.yaml` (never into the repo's `.smolmesh.yaml`), with a comment saying where they came from, and says what it costs: the template builds once at the next start (about a minute plus the downloads). The template build itself has open network; only agents get an allowlist. Before packing, the build machine is set to `--outbound-localhost-only`, so a template (and anything created from it without its own egress flags) is closed to the network by default. Nothing is written if the repo spec sets its own `toolchain`, if your other `init` lines already install that toolchain, or if the image isn't Debian trixie (`detect --apply` writes it anyway). `--no-detect` skips it.
 
 **`open` and Rex.app.** After the daemon has the session, `open` asks Rex.app to show it (`rex -C <app> do session.select`). If the app isn't running and the server is your default one, it starts it (`open -a Rex`) and waits up to 5 s for it to connect. If the app refuses, turn on Rex.app › Settings › General › Remote Control (or press ⌘K S and pick the session). `--no-focus` skips all this; `--json` carries the session id and whether it worked.
 
-`up`, `open`, `restart`, `build` and `events` print each step as it happens: coloured on a terminal (`--color auto|always|never`, `NO_COLOR`), plain in a pipe, `--json` for JSON Lines (one event per line: `time`, `agent`, `op`, `step`, `status`, `msg`, `detail`, `elapsed_ms`; fields are only ever added). `-q` prints only each agent's final line, `-v` adds the template build's output. A failed step carries the error and the next command to run (`detail.hint`).
+**Every tab runs in the VM.** Claude runs on Linux in the project's VM, so the other tabs of its session do too: `smolmesh shell`, the spec's `windows:` (opened by `open` and when the agent starts, if the session lacks them) and, by default, a plain tab you open in the session from Rex.app (new tab or split). Rex starts that one with your Mac shell; the daemon sees it appear and, about 0.1 s later, before you type, puts a VM shell in its place (a split anchored on it, then a close of the Mac one: Rex 1.0.1 can't change a running block's command). A tab running a command of your own is left alone, and so is a tab opened while the agent is stopped (its VM is down; `smolmesh shell` starts it). Mac shells: `smolmesh shell --host`, a `windows:` entry with `host: true` (`mac: { host: true }`, `logs: { host: true, cmd: [tail, -f, log] }`), or `tabs: host` on the project in `mesh.yaml`, which turns the replacement off. None of these tabs is the agent's: closing one or its shell exiting isn't a stop or a crash, typing in one doesn't hold the agent's inbound tasks, and a stop keeps a session that has other windows. A VM tab ends when the VM stops.
+
+**`rex: vm` (opt-in, `mesh.yaml` only).** With `rex: vm` on a project (or in `defaults`), the project's Rex session lives on a Rex server inside its VM instead of your Mac's: every tab is a Linux shell by construction, with nothing to replace. The template gets the Rex .deb for the host's `rex version` (sha-pinned; the version is in the template hash), the VM runs `rex server run` as its workload (hardened: the server runs as root, its tabs drop to `agent` in `/workspace`, and the agent can't reach the server's socket), and the socket is exposed at `~/.smolmesh/rex/<project>.sock`. smolmesh never adds it to your Rex hosts: `open` and `shell` print the one-time `rex hosts add <project>-vm unix://…` and say which host and session to pick in Rex.app. `host: true` windows are skipped there.
+
+`up`, `open`, `shell`, `restart`, `build` and `events` print each step as it happens: coloured on a terminal (`--color auto|always|never`, `NO_COLOR`), plain in a pipe, `--json` for JSON Lines (one event per line: `time`, `agent`, `op`, `step`, `status`, `msg`, `detail`, `elapsed_ms`; fields are only ever added). `-q` prints only each agent's final line, `-v` adds the template build's output. A failed step carries the error and the next command to run (`detail.hint`).
 
 With no daemon running, `list` and `status` still work (§8.1: the registry is config, and live state is layered on top). One `smolvm machine ls` tells them which agents have a running VM: an agent with no VM or a stopped one is `stopped`, one whose VM runs is `unknown` (`state_reason: daemon_down`) until the daemon is back. `list` appends a `PEERS` column (and `peers` in `--json`); an empty `list` on a terminal says how to add an agent.
+
+## Disk use
+
+What smolmesh puts on disk, roughly:
+
+| What | Where | Size |
+|---|---|---|
+| a template (one per toolchain, shared by agents with the same one) | `~/.smolmesh/templates/<hash>.smolmachine` | about 0.3 GB |
+| its storage seed (macOS: smolvm prepares one per template at the first VM create from it) | `~/Library/Caches/smolvm/vms/_pack-storage-seeds/` | 0.6 to 0.9 GB |
+| an agent's VM | smolvm's cache, `vms/<hash of the name>/` | about 0.6 GB, growing with what the agent installs |
+| an agent's state (logins, conversation history) | `~/.smolmesh/state/<project>/` | MBs |
+| a template build while it runs | the build VM, the pack and its temp copy | about 3 × the template |
+
+smolvm caps its seed cache at 20 GiB and evicts the oldest seeds past that (`SMOLVM_PACK_CACHE_MAX_BYTES` sets a lower budget). Evicting a seed doesn't affect VMs already made from it: the next create from that template prepares it again.
+
+**Before a build or a VM create**, smolmesh checks the free space on the volumes of the home and of smolvm's cache. A build needs about 3 × the expected template size (at least 3 GB), a create about 1 GB. If there isn't enough, it fails at once, before any smolvm call: the `template` or `vm` step says how much is free, how much it needs, the biggest things smolmesh has, and what `smolmesh clean` would free. If less than 5 GB would be left afterwards, it goes ahead with a warning.
+
+**A start that fails is retried only if retrying can help.** Out of disk space, a bad spec or a failed template build (init, pack, the template's marker) won't fix itself: the agent shows `error` (`state_reason` `no_disk_space` or `start_failed`) in `list` and `status`, its queued tasks stay queued, and a sender waiting on it is told why (`backend: can't start: out of disk space …`). It starts again by itself when its spec or template inputs change, when its template appears (`smolmesh build`) or when there's room again (checked every 15 s, so after `smolmesh clean`), and at once on `smolmesh up`, `open` or `restart`. Anything else (smolvm busy, Rex unreachable, a VM that didn't boot) is retried after 30 s, 1 m, 2 m, then every 5 m.
+
+`status` has a disk line (`disk: templates 0.6 GB, VMs 2.9 GB, free 4.2 GB`) and warns under 5 GB free.
+
+`smolmesh clean` lists what nothing uses any more, with sizes and why, and removes nothing; `--yes` removes it, `--json` prints the plan (and what was done) as one object:
+
+- templates no agent's current plan uses (unless a running VM uses it, or a build holds it);
+- build leftovers: `templates/.build-*` and `templates/build/<hash>` with no build running, and build VMs (`smolmesh-build-<hash>`) left by a build that didn't finish;
+- VMs of agents no longer in `mesh.yaml`, and their state dirs (logins and history), if they're this home's: a `smolmesh.home` label (set at create since this version) or a mount under the home says so;
+- with `--seeds`, smolvm's storage seeds of templates nothing uses. A seed is tied to its template by the pack's SHA-256, which smolvm records in the seed's `seed.json` and caches in `.digests`; seeds of other packs are only counted.
+
+It never touches a running VM, a template a running VM or a plan uses, or a VM it can't tie to this home: other homes' VMs and unlabelled ones are listed under "Not ours, left alone".
+
+`smolmesh remove <project>` needs the agent stopped (`--stop` stops it). It says what it leaves behind (the VM, the state dir, the template if no other agent uses it), which `smolmesh clean` removes later; `--purge` deletes them at once (the state dir holds the agent's logins and conversation history).
 
 ## End to end
 
@@ -123,6 +166,8 @@ Two more runs passed but don't count as checks: smoke2 (the first pass) and kill
 | `internal/state` | The state model and a deterministic machine that combines hooks, Claude's OSC 7501 status, Rex `child_exited` and screen samples (§3). Tests replay excerpts of the recorded Phase 0/1 logs |
 | `internal/broker` | The daemon core (§3, §4): tasks, inboxes, the a2a tools (`Call`), hooks (`Hook`), the delivery decision (`policy.go`: the §3 table, inbound policies and guards as one pure function) and its pump (`deliver.go`), spawn and recovery (`spawn.go`), stops (`lifecycle.go`), persistence (`persist.go`), agent sockets (`listen.go`). It implements `registry.Watcher`. Scenario tests drive it on a fake clock against fake drivers, replaying the skeleton's runs |
 | `internal/driver` | Interfaces for smolvm (`VM`, `Templates`), the harness renderer and Rex (sessions, windows, writes, captures, focus, event streams, block close, server instance); `driver/smolvm` and `driver/rex` are the real ones (CLIs), `driver/fake` has scripted fakes. `internal/template` builds templates, `internal/harness/claude` renders Claude's config, `internal/creds` projects the host login |
+| `internal/disk` | Free space, sizes on disk, and the free-space preflight before builds and creates (`ErrNoSpace`: free, needed, what clean frees) |
+| `internal/clean` | `smolmesh clean` and `remove --purge`: what this home has on disk, what nothing uses, and whose each VM is (`smolmesh.home` label or mounts); smolvm's VM dirs and storage seeds are mapped in `driver/smolvm/inventory.go` |
 | `e2e/` | The end-to-end harness (scripts, the e2e `mesh.yaml`) and the logs of every run |
 | `internal/screen` | The input-box classifier, a port of spikes/02's `claude-box.py`, tested on real captures |
 | `internal/progress` | Progress events (`Event`: time, agent, op, step, status, msg, detail, elapsed), the `Reporter` the spawn path and drivers report through, the daemon's `Hub` (fan-out to control-socket subscribers and the log), and the `Renderer` (colour on a terminal, plain in a pipe, JSON Lines) |
@@ -139,6 +184,6 @@ Dependencies: `go.yaml.in/yaml/v3` (the maintained home of `gopkg.in/yaml.v3`) a
 
 ## Config in brief
 
-`~/.smolmesh/mesh.yaml` is personal. It says which projects exist, where they live, who may message whom (`peers`), what each may read (`reads`), and how each authenticates (`auth`). `<project>/.smolmesh.yaml` is checked in, and describes the agent: harness, model, permissions (default `skip`: the VM, egress allowlist and checkpoints are the boundary), MCP servers, toolchain (the template), resources (`cpus`/`memory`, create-time, not in the template hash), egress and windows. A mesh entry can override any spec key (`backend: { path: …, model: sonnet }`). `egress`, `ports`, `mcp` and `init` add up across mesh defaults, the repo spec and the mesh entry rather than replacing each other; a mesh entry can drop hosts with `egress_remove: [...]`, and `smolmesh spec` shows where every entry came from. `smolmesh add` prints the egress and MCP servers a repo asks for. A repo can never set `peers`, `auth`, `reads` or personal policy (`lifecycle`, `inbound`, `idle_timeout`, `approval_required`), so a cloned repo can't grant itself access. The full examples are in PLAN.md §8 and `internal/config/testdata/`.
+`~/.smolmesh/mesh.yaml` is personal. It says which projects exist, where they live, who may message whom (`peers`), what each may read (`reads`), and how each authenticates (`auth`). `<project>/.smolmesh.yaml` is checked in, and describes the agent: harness, model, permissions (default `skip`: the VM, egress allowlist and checkpoints are the boundary), MCP servers, toolchain (the template), resources (`cpus`/`memory`, create-time, not in the template hash), egress and windows (`name: [cmd…]`, `{}` for a shell, `{ host: true }` for a Mac one). A mesh entry can override any spec key (`backend: { path: …, model: sonnet }`). `egress`, `ports`, `mcp` and `init` add up across mesh defaults, the repo spec and the mesh entry rather than replacing each other; a mesh entry can drop hosts with `egress_remove: [...]`, and `smolmesh spec` shows where every entry came from. `smolmesh add` prints the egress and MCP servers a repo asks for. A repo can never set `peers`, `auth`, `reads` or personal policy (`lifecycle`, `inbound`, `idle_timeout`, `approval_required`, `rex`, `tabs`), so a cloned repo can't grant itself access. The full examples are in PLAN.md §8 and `internal/config/testdata/`.
 
 `auth: {}`, the default, reuses the host's existing login: the VM gets a placeholder, and the host swaps in the real token on egress (§6). An explicit key is a reference such as `keychain:anthropic`, `env:VAR` or `file:~/path`, never the key itself.

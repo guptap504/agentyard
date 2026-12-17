@@ -220,24 +220,3 @@ func printRequests(line func(key, value string), l config.Layer) {
 		line("mcp", "the repo asks for "+strings.Join(names, "; "))
 	}
 }
-
-func runRemove(args []string, env Env) error {
-	fs := newFlagSet("remove", "remove <project>", env)
-	pos, err := parseFlags(fs, args)
-	if err != nil {
-		return flagErr(err)
-	}
-	if len(pos) != 1 {
-		return usagef("remove takes one project name")
-	}
-	refs, err := config.RemoveProject(config.MeshFile(env.dir()), env.UserHome, pos[0])
-	if err != nil {
-		return err
-	}
-	if len(refs) > 0 {
-		fmt.Fprintf(env.Stdout, "removed %s (also from %s)\n", pos[0], strings.Join(refs, ", "))
-	} else {
-		fmt.Fprintf(env.Stdout, "removed %s\n", pos[0])
-	}
-	return nil
-}

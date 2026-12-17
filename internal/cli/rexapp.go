@@ -18,9 +18,10 @@ type RexApp interface {
 	// ("" = the default server), local ones first. It never starts a
 	// server.
 	AppClients(ctx context.Context, server string) ([]RexClient, error)
-	// Select asks the app client to show the session
-	// (`rex -C <client> do session.select session_id=<id>`).
-	Select(ctx context.Context, server, client, sessionID string) error
+	// Select asks the app client to show the session, and in it the
+	// window if one is given (`rex -C <client> do session.select
+	// session_id=<id> [window_id=<id>]`).
+	Select(ctx context.Context, server, client, sessionID, windowID string) error
 	// Launch starts Rex.app (macOS `open -a Rex`). It returns once the app
 	// is starting, not once it has connected.
 	Launch(ctx context.Context) error
@@ -119,9 +120,14 @@ func (r RexCLI) AppClients(ctx context.Context, server string) ([]RexClient, err
 	return append(local, remote...), nil
 }
 
-// Select runs `rex -C <client> do session.select session_id=<id>`.
-func (r RexCLI) Select(ctx context.Context, server, client, sessionID string) error {
-	_, err := r.rex(ctx, server, "-C", client, "do", "session.select", "session_id="+sessionID)
+// Select runs `rex -C <client> do session.select session_id=<id>
+// [window_id=<id>]`.
+func (r RexCLI) Select(ctx context.Context, server, client, sessionID, windowID string) error {
+	args := []string{"-C", client, "do", "session.select", "session_id=" + sessionID}
+	if windowID != "" {
+		args = append(args, "window_id="+windowID)
+	}
+	_, err := r.rex(ctx, server, args...)
 	return err
 }
 
@@ -140,9 +146,10 @@ func (r RexCLI) Launch(ctx context.Context) error {
 // connect to the server.
 var appConnectWait = 5 * time.Second
 
-// focusInRex asks Rex.app to show the agent's session. It returns whether
-// the app switched to it, and otherwise one line saying what to do instead.
-func focusInRex(ctx context.Context, env Env, session, sessionID string) (bool, string) {
+// focusInRex asks Rex.app to show the agent's session (and in it the
+// window, if given). It returns whether the app switched to it, and
+// otherwise one line saying what to do instead.
+func focusInRex(ctx context.Context, env Env, session, sessionID, windowID string) (bool, string) {
 	app := env.RexApp
 	if app == nil || sessionID == "" {
 		return false, ""
@@ -173,7 +180,7 @@ func focusInRex(ctx context.Context, env Env, session, sessionID string) (bool, 
 			return false, fmt.Sprintf("Rex.app didn't connect within %s: once it's up, %s", appConnectWait, pick)
 		}
 	}
-	err = app.Select(ctx, server, clients[0].ID, sessionID)
+	err = app.Select(ctx, server, clients[0].ID, sessionID, windowID)
 	switch {
 	case err == nil:
 		return true, ""

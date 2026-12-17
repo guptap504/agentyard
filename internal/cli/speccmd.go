@@ -146,9 +146,15 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 		if len(win.Command) > 0 {
 			cmd = spec.ShellJoin(win.Command)
 		}
-		wins = append(wins, win.Name+": "+cmd)
+		where := ""
+		if win.Host {
+			where = " (on the Mac)"
+		}
+		wins = append(wins, win.Name+": "+cmd+where)
 	}
 	kv.line("windows", strings.Join(wins, "; "))
+	kv.line("rex", s.Rex)
+	kv.line("tabs", s.Tabs)
 
 	if len(s.Warnings) > 0 {
 		fmt.Fprintln(w, "\nwarnings")

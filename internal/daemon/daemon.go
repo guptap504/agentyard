@@ -27,9 +27,11 @@ import (
 
 	"github.com/smolmesh/smolmesh/internal/audit"
 	"github.com/smolmesh/smolmesh/internal/broker"
+	"github.com/smolmesh/smolmesh/internal/clean"
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/control"
 	"github.com/smolmesh/smolmesh/internal/creds"
+	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/driver/rex"
 	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
 	"github.com/smolmesh/smolmesh/internal/harness/claude"
@@ -77,7 +79,6 @@ type Daemon struct {
 	o       Options
 	log     *slog.Logger
 	hub     *progress.Hub
-	rex     *rexCLI
 	started time.Time
 	quit    context.CancelFunc
 	ctx     context.Context // the daemon's; ends at shutdown
@@ -147,6 +148,11 @@ func Run(ctx context.Context, o Options) error {
 	defer q.Close()
 
 	vm := smolvm.New(o.Dir)
+	var d *Daemon
+	// The free-space preflight before builds and creates; its message says
+	// what smolmesh clean would free on the current mesh.
+	check := clean.DiskCheck(o.Dir, o.UserHome, smolvm.CacheDir(), func() *config.Mesh { return d.Broker.Mesh() }, vm)
+	vm.Disk = check
 	var rexOpts []rex.Option
 	if o.RexServer != "" {
 		rexOpts = append(rexOpts, rex.WithServer(o.RexServer))
@@ -154,10 +160,12 @@ func Run(ctx context.Context, o Options) error {
 	src := creds.FromEnv(o.Getenv, creds.HostRunner)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	d := &Daemon{o: o, log: lg, hub: hub, rex: &rexCLI{server: o.RexServer}, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
+	d = &Daemon{o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
 	b, err := broker.New(broker.Config{
 		Dir: o.Dir, Mesh: mesh, TZ: o.TZ,
-		VM: vm, Rex: rex.New(rexOpts...), Templates: &template.Builder{VM: vm},
+		VM: vm, Rex: rex.New(rexOpts...), Templates: &template.Builder{VM: vm, Disk: check},
+		// rex: vm: each such agent's own Rex server, in its VM.
+		VMRex:   func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
 		Harness: &claude.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Claude: src}},
 		Audit:   q, Store: q, Progress: hub,
 		// Every spawn resolves from mesh.yaml as it is now.
@@ -464,6 +472,9 @@ func orEmpty(s []string) []string {
 
 func (d *Daemon) stateOf(ctx context.Context, addr string) state.State {
 	live, _ := d.Live(ctx)
+	if l := live[addr]; l.State == state.Error && l.StateReason.StartFailed() {
+		return state.Stopped // its start failed and nothing runs it: up and open try again
+	}
 	return live[addr].State
 }
 
@@ -537,6 +548,35 @@ func (d *Daemon) Shutdown() {
 	go func() { time.Sleep(200 * time.Millisecond); d.quit() }()
 }
 
+// Shell opens a shell, or p.Command, in the project's session: in its VM
+// (starting the agent first, as open does), or with p.Host on the Mac in
+// the project folder (no agent needed). The new window has the focus.
+func (d *Daemon) Shell(ctx context.Context, p control.ShellParams) (control.ShellResult, error) {
+	s, err := d.specOf(p.Agent)
+	if err != nil {
+		return control.ShellResult{}, err
+	}
+	var res control.ShellResult
+	if p.Host {
+		if s.RexInVM() {
+			return res, fmt.Errorf("%s's Rex session lives in its VM (rex: vm), so a Mac shell can't open in it; open one in your own Rex session, or set rex: host", p.Agent)
+		}
+		res.Session = s.RexSession()
+	} else {
+		if res.OpenResult, err = d.Open(ctx, p.Agent); err != nil {
+			return res, err
+		}
+	}
+	o, err := d.Broker.OpenWindow(p.Agent, broker.WindowSpec{Command: p.Command, Host: p.Host, Focus: true})
+	if err != nil {
+		return res, err
+	}
+	d.log.Info("shell: opened", "agent", p.Agent, "window", o.Label, "block", o.Block.ID, "host", p.Host)
+	res.SessionID, res.RexServer = o.Block.SessionID, o.RexServer
+	res.Window, res.WindowID, res.Block, res.Host = o.Label, o.Block.Window, o.Block.ID, o.Host
+	return res, nil
+}
+
 // Open starts the agent if it's stopped, waits for its Rex block, and adds
 // the spec's other windows that the session lacks. A start that fails
 // fails the open (it is retried in the background).
@@ -558,26 +598,22 @@ func (d *Daemon) Open(ctx context.Context, agent string) (control.OpenResult, er
 	deadline := time.Now().Add(5 * time.Minute)
 	for {
 		if blk, ok := d.AgentBlock(agent); ok && blk.ID != "" {
-			wins, err := d.rex.windows(ctx, blk.SessionID)
-			if err != nil {
+			// The spec's windows: the ones the session lacks.
+			wins, err := d.Broker.OpenWindows(agent)
+			if err != nil && len(wins) == 0 {
 				return control.OpenResult{}, err
 			}
-			for _, w := range s.Windows {
-				if slices.Contains(wins, w.Name) {
-					continue
-				}
-				if err := d.rex.newWindow(ctx, blk.SessionID, w.Name, s.Path, w.Command); err != nil {
-					return control.OpenResult{}, err
-				}
-				wins = append(wins, w.Name)
+			if err != nil {
+				d.log.Warn("open: windows", "agent", agent, "err", err)
 			}
-			if i := slices.Index(wins, "agent"); i > 0 {
-				wins = append(append([]string{"agent"}, wins[:i]...), wins[i+1:]...)
+			res := control.OpenResult{Session: s.RexSession(), SessionID: blk.SessionID, Windows: wins, Started: started}
+			if s.RexInVM() {
+				res.RexServer = spec.RexServerAddr(d.o.Dir, s.Name)
 			}
-			return control.OpenResult{Session: s.RexSession(), SessionID: blk.SessionID, Windows: wins, Started: started}, nil
+			return res, nil
 		}
 		if n, spawning, failure := d.SpawnAttempt(agent); started && n > n0 && !spawning && failure != "" {
-			return control.OpenResult{}, fmt.Errorf("%s: %s (it tries again in 30 s; smolmesh log --agent %s)", agent, failure, agent)
+			return control.OpenResult{}, fmt.Errorf("%s: %s (%s)", agent, failure, d.RetryText(agent))
 		}
 		if time.Now().After(deadline) {
 			return control.OpenResult{}, errors.New(agent + " didn't start within 5 minutes; see smolmesh log --agent " + agent)

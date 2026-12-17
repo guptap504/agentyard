@@ -33,7 +33,8 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 	}
 	a.stoppedByUser = false
 	if a.m.State(b.clk.Now()) == state.Stopped && !a.spawning {
-		a.relaunch, a.retryAfter = true, time.Time{}
+		a.relaunch = true
+		a.forgetFailure() // a person asked: try now, whatever failed before
 		a.op, a.rep = op, progress.NewReporter(b.sink(), addr, op, b.clk.Now)
 		b.kick(a)
 	}
@@ -43,7 +44,8 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 // startFailed prefixes a failed start's agent.failure.
 const startFailed = "start failed: "
 
-// spawnRetry is how long a failed start waits before the next try.
+// spawnRetry is how long a transiently failed start first waits before
+// the next try (spawnBackoff has the rest).
 const spawnRetry = 30 * time.Second
 
 // spawn starts a stopped agent (§2.1 spawn sequence), with d's envelope as
@@ -87,22 +89,10 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	a.spawning = false
 	now := b.clk.Now()
 	if err != nil {
-		a.m.Apply(state.ChildExited{At: now}) // back to stopped, out of building
-		a.retryAfter = now.Add(spawnRetry)
-		a.failure = startFailed + err.Error()
-		a.ready, a.launched = nil, false
-		step := rep.Current()
-		if step == "" {
-			step = progress.StepSpec
-		}
-		rep.Fail(step, fmt.Sprintf("start failed (retrying in %s): %v", spawnRetry, err), err, failHint(step, a.addr, err), map[string]any{"retry_in_ms": spawnRetry.Milliseconds()})
-		if d != nil && a.inflight == d {
-			a.inflight = nil
-			b.enqueue(a, d, true)
-		}
-		b.audit(audit.Entry{Kind: "spawn_failed", Agent: a.addr, Detail: map[string]any{"error": err.Error()}})
+		b.failStart(a, d, rep, err, p) // retried with backoff, or not until something changes
 		return
 	}
+	a.startOK()
 	a.op = ""
 	a.spec, a.relaunch, a.failure = s, false, ""
 	a.want, a.wantPrint, a.specErr = s, planPrint(p), ""
@@ -180,6 +170,11 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	if err = os.MkdirAll(s.StateDir(b.cfg.Dir), 0o700); err != nil {
 		return
 	}
+	if s.RexInVM() {
+		if err = ensureRexDir(b.cfg.Dir); err != nil {
+			return
+		}
+	}
 	name := p.Instance.Name
 	m, err := b.cfg.VM.Machine(ctx, name)
 	if err != nil {
@@ -189,10 +184,23 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	vdetail := map[string]any{"name": name}
 	switch {
 	case m.Exists && labelsMatch(m.Labels, p.Instance.Labels):
-		if m.Running {
+		b.mu.Lock()
+		restart := a.restartVM
+		a.restartVM = false
+		b.mu.Unlock()
+		switch {
+		case m.Running && restart:
+			// rex: vm: its Rex server died with the VM up, and only a machine
+			// start runs the workload again.
+			if err = b.cfg.VM.Stop(ctx, name); err == nil {
+				err = b.cfg.VM.Start(ctx, name)
+			}
+			vmMsg = "restarted " + name + " to bring back the Rex server inside it"
+			vdetail["action"] = "restarted"
+		case m.Running:
 			vmMsg = name + " is already running (same template and create args as the plan)"
 			vdetail["action"] = "reused"
-		} else {
+		default:
 			err = b.cfg.VM.Start(ctx, name)
 			vmMsg = "started " + name + " (it was stopped; same template and create args as the plan)"
 			vdetail["action"] = "started"
@@ -231,6 +239,11 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 		hosts := egress(create)
 		rep.Info(progress.StepVM, egressMsg(hosts), map[string]any{"egress": hosts})
 	}
+	if s.RexInVM() {
+		if err = b.connectVMRex(ctx, a, p, rep); err != nil {
+			return
+		}
+	}
 	// 4. Render the harness config from the host, before the harness
 	// starts (the Claude adapter reports the credentials step itself).
 	rep.Begin(progress.StepRender)
@@ -244,7 +257,17 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	if d != nil {
 		envelope = d.text
 	}
-	_, exists, err := b.cfg.Rex.FindSession(ctx, p.Rex.Session)
+	b.mu.Lock()
+	var unwatch func()
+	if !s.RexInVM() && a.vmRex != nil { // moved from rex: vm to rex: host
+		unwatch, a.vmRex, a.stopVMWatch = a.stopVMWatch, nil, nil
+	}
+	rex := b.rexOf(a)
+	b.mu.Unlock()
+	if unwatch != nil {
+		unwatch()
+	}
+	_, exists, err := rex.FindSession(ctx, p.Rex.Session)
 	if err != nil {
 		return
 	}
@@ -258,10 +281,18 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	// Recovery continues the conversation that was cut off, if there is
 	// one: `claude --continue` with none to continue exits at once.
 	cont := recover && has
+	launch := p.Rex.NewSession.Argv
 	if exists {
-		blk, err = b.cfg.Rex.NewWindow(ctx, launchArgv(p.Rex.NewWindow.Argv, envelope, cont))
+		launch = p.Rex.NewWindow.Argv
+	}
+	launch = launchArgv(launch, envelope, cont)
+	if b.cfg.LaunchArgv != nil {
+		launch = b.cfg.LaunchArgv(launch)
+	}
+	if exists {
+		blk, err = rex.NewWindow(ctx, launch)
 	} else {
-		blk, err = b.cfg.Rex.NewSession(ctx, launchArgv(p.Rex.NewSession.Argv, envelope, cont))
+		blk, err = rex.NewSession(ctx, launch)
 	}
 	if err != nil {
 		return
@@ -290,6 +321,17 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	}
 	rep.Start(progress.StepHarness, launched+"; waiting for its SessionStart hook", map[string]any{"continue": cont, "task": task})
 	b.watch(a, blk.SessionID)
+	if len(s.Windows) > 0 {
+		// The spec's other windows, where the session lacks them.
+		addr := a.addr
+		b.clk.AfterFunc(0, func() {
+			if _, err := b.OpenWindows(addr); err != nil {
+				b.mu.Lock()
+				b.note(addr, progress.OpTabs, progress.StepTabs, "couldn't open every window of the spec: "+err.Error(), map[string]any{"action": "failed"})
+				b.mu.Unlock()
+			}
+		})
+	}
 	return
 }
 
@@ -341,11 +383,12 @@ func (b *Broker) watch(a *agent, sessionID string) {
 	}
 	old := a.stopWatch
 	a.watching, a.stopWatch = sessionID, nil
+	rex := b.rexOf(a)
 	b.mu.Unlock()
 	if old != nil {
 		old()
 	}
-	stop, err := b.cfg.Rex.Watch(b.ctx, sessionID, b.onRexEvent)
+	stop, err := rex.Watch(b.ctx, sessionID, b.onRexEvent)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err != nil {
@@ -362,11 +405,18 @@ func (b *Broker) onRexEvent(ev driver.Event) {
 	b.mu.Lock()
 	a := b.byBlock[ev.Block]
 	if a == nil || a.block.ID != ev.Block {
+		// Not the agent's block: another tab in its session (tabs.go).
+		if t := b.agentOfSession(ev.SessionID); t != nil {
+			b.onTabEvent(t, ev)
+		}
 		b.mu.Unlock()
 		return
 	}
 	now := b.clk.Now()
 	switch ev.Kind {
+	case driver.EventBlockCreated, driver.EventWindowCreated:
+		b.mu.Unlock()
+		return
 	case driver.EventProgramStatus:
 		if ev.Status.ID != "" || ev.Status.App != "claude-code" {
 			b.mu.Unlock()
@@ -398,9 +448,12 @@ func (b *Broker) onRexEvent(ev driver.Event) {
 // harness while the VMs keep running.
 func (b *Broker) onServerEvent(ev driver.Event) {
 	b.mu.Lock()
-	var resub, kicks []*agent
+	var resub, kicks, retab []*agent
 	var stale []driver.Block
 	for _, a := range b.agentList() {
+		if a.vmRex != nil {
+			continue // rex: vm: its session is on its VM's own server (rexvm.go)
+		}
 		switch ev.Kind {
 		case driver.EventSessionCreated:
 			if ev.Label == a.spec.RexSession() && a.watching != ev.SessionID {
@@ -421,6 +474,7 @@ func (b *Broker) onServerEvent(ev driver.Event) {
 		case driver.EventServerRestarted:
 			a.watching = "" // the old subscriptions are gone with the server
 			if a.block.ID != "" {
+				retab = append(retab, a)
 				stale = append(stale, a.block)
 				a.relaunch = true // relaunch claude --continue (P1)
 				a.op = progress.OpRecover
@@ -445,6 +499,12 @@ func (b *Broker) onServerEvent(ev driver.Event) {
 	}
 	for _, a := range kicks {
 		b.kick(a)
+	}
+	// Every tab came back as a plain Mac shell: the VM tabs become VM
+	// shells again (the VM kept running).
+	for i, a := range retab {
+		a, session := a, stale[i].SessionID
+		b.clk.AfterFunc(0, func() { b.restoreTabs(a, session) })
 	}
 }
 

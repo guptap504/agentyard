@@ -190,7 +190,8 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		d = a.queue[0]
 	}
 	st, why := a.m.State(now), a.m.Reason(now)
-	if d == nil && a.relaunch && a.inflight == nil && !a.spawning && st == state.Stopped && !now.Before(a.retryAfter) {
+	mayStart := b.mayStart(a, now) // no failed start holds it back (startfail.go)
+	if d == nil && a.relaunch && a.inflight == nil && !a.spawning && st == state.Stopped && mayStart {
 		b.mu.Unlock()
 		b.spawn(a, nil)
 		return false
@@ -204,16 +205,16 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		b.mu.Unlock()
 		return false
 	}
-	block := a.block
+	block, rex := a.block, b.rexOf(a)
 	b.mu.Unlock()
 
 	var capt driver.Capture
 	var view driver.View
 	var capErr, viewErr error
 	if needScreen {
-		capt, capErr = b.cfg.Rex.Capture(b.ctx, block.ID)
+		capt, capErr = rex.Capture(b.ctx, block.ID)
 		if d != nil && capErr == nil {
-			view, viewErr = b.cfg.Rex.View(b.ctx, block.SessionID)
+			view, viewErr = rex.View(b.ctx, block.SessionID)
 		}
 	}
 
@@ -243,7 +244,7 @@ func (b *Broker) pumpOnce(a *agent) bool {
 	act, reason := decide(decision{
 		Seen:             obsolete(d),
 		AwaitingApproval: d.kind == kindTask && d.task.Status == wire.TaskAwaitingApproval,
-		CanSpawn:         a.spec.Local() && !a.removed && !now.Before(a.retryAfter) && !a.exiting && d.task != nil && (d.kind == kindTask || !a.stoppedByUser),
+		CanSpawn:         a.spec.Local() && !a.removed && mayStart && !a.exiting && d.task != nil && (d.kind == kindTask || !a.stoppedByUser),
 		State:            st,
 		Reason:           why,
 		Policy:           policyFor(a, d),
@@ -282,7 +283,7 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		d.attempts++
 		d.sentAt, d.launch = now, false
 		b.mu.Unlock()
-		err := b.cfg.Rex.Write(b.ctx, block.ID, paste(d.text))
+		err := rex.Write(b.ctx, block.ID, paste(d.text))
 		b.mu.Lock()
 		if err != nil {
 			if a.inflight == d {

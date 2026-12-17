@@ -89,7 +89,22 @@ const (
 	LabelAgent    = "smolmesh.agent"
 	LabelTemplate = "smolmesh.template"
 	LabelCreate   = "smolmesh.create"
+	// LabelHome is HomeID of the smolmesh home that made the instance, so
+	// smolmesh clean tells its own VMs from another home's. It isn't in
+	// InstancePlan.Labels: an instance without it isn't recreated.
+	LabelHome = "smolmesh.home"
 )
+
+// HomeID identifies a smolmesh home dir: the first 12 hex digits of the
+// SHA-256 of its path, symlinks resolved.
+func HomeID(dir string) string {
+	p := filepath.Clean(dir)
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
+	}
+	sum := sha256.Sum256([]byte(p))
+	return hex.EncodeToString(sum[:])[:12]
+}
 
 // RenderedFile is a file smolmesh writes on the host before a spawn.
 type RenderedFile struct {
@@ -112,6 +127,9 @@ type Credential struct {
 // broker tracks the agent's block by the ID these print (--json), since
 // labels aren't unique.
 type RexPlan struct {
+	// Server is the Rex server the session lives on: "" for your own (rex:
+	// host), or the VM's exposed socket (rex: vm).
+	Server     string `json:"server,omitempty"`
 	Session    string `json:"session"`
 	Window     string `json:"window"`
 	NewSession Cmd    `json:"new_session"`
@@ -180,6 +198,11 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 			{Argv: []string{"smolvm", "machine", "create", "--name", buildVM, "--smolfile", filepath.Join(buildDir, "Smolfile")}},
 			{Argv: []string{"smolvm", "machine", "start", "--name", buildVM}},
 			{Argv: []string{"smolvm", "machine", "stop", "--name", buildVM}},
+			// Closed by default: a pack carries its build VM's egress policy
+			// (P8), so an instance missing its egress flags gets no network
+			// instead of the open internet. Every instance's --allow-host
+			// replaces it.
+			{Argv: []string{"smolvm", "machine", "update", "--name", buildVM, "--outbound-localhost-only"}},
 			{Argv: []string{"smolvm", "pack", "create", "--from-vm", buildVM, "-o", strings.TrimSuffix(tplPath, ".smolmachine")}},
 			{Argv: []string{"smolvm", "machine", "delete", "--name", buildVM, "-f"}},
 		},
@@ -205,7 +228,13 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	p.Credentials = []Credential{cred}
 
 	// 3. Instance: create argv. Runtime flags override what the pack carries.
-	create := []string{"smolvm", "machine", "create", "--name", vm, "--from", p.Template.Path, "-u", "agent", "-w", workdir}
+	// Under rex: vm the workload (the in-VM Rex server) runs as root, and
+	// root's login shell drops every terminal to agent (P8, hardened).
+	user := "agent"
+	if s.RexInVM() {
+		user = "root"
+	}
+	create := []string{"smolvm", "machine", "create", "--name", vm, "--from", p.Template.Path, "-u", user, "-w", workdir}
 	if s.Resources.CPUs > 0 {
 		create = append(create, "--cpus", fmt.Sprint(s.Resources.CPUs))
 	}
@@ -233,6 +262,12 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	for _, e := range claudeEnv {
 		create = append(create, "-e", e)
 	}
+	if s.RexInVM() {
+		// The workload's env is every tab's: the guest has no TZ of its own,
+		// and rex open from a tab must not reach the Mac.
+		create = append(create, "-e", "TZ="+env.TZ, "-e", "REX_BROWSER=off",
+			"--expose-socket", RexSocket+":"+RexSocketPath(env.Dir, s.Name))
+	}
 	for _, h := range dedupe(append([]string{claudeAPIHost}, s.Egress...)) {
 		create = append(create, "--allow-host", h)
 	}
@@ -246,6 +281,10 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	labels := map[string]string{LabelAgent: s.Name, LabelTemplate: hash, LabelCreate: argvHash(create)}
 	for _, k := range []string{LabelAgent, LabelTemplate, LabelCreate} {
 		create = append(create, "--label", k+"="+labels[k])
+	}
+	create = append(create, "--label", LabelHome+"="+HomeID(env.Dir))
+	if s.RexInVM() {
+		create = append(create, append([]string{"--"}, RexWorkload...)...) // last: the workload command
 	}
 	p.Instance = InstancePlan{
 		Name:   vm,
@@ -288,13 +327,19 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		claude = append(claude, "--continue")
 	}
 	claude = append(claude, EnvelopeArg)
-	exec := append([]string{"smolvm", "machine", "exec", "-it", "-e", "COLORTERM=truecolor", "-e", "TZ=" + env.TZ, "--name", vm, "--"}, claude...)
+	// rex: host runs it through smolvm exec; rex: vm as a plain child of the
+	// in-VM Rex server, which runs it as agent (root's login shell).
+	exec := VMExec(vm, env.TZ, "", claude)
+	if s.RexInVM() {
+		exec = claude
+	}
 	window := "agent"
 	if s.Kind == KindOrchestrator {
 		window = s.Name
 	}
 	session := s.RexSession()
 	p.Rex = RexPlan{
+		Server:     rexServer(s, env),
 		Session:    session,
 		Window:     window,
 		NewSession: Cmd{Argv: append([]string{"rex", "new", session, "--window", window, "--json", "--"}, exec...)},
@@ -428,3 +473,46 @@ func shellQuote(s string) string {
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
+
+// RexWorkload is a rex: vm instance's workload: the in-VM Rex server, which
+// smolvm restarts on every machine start and stops with SIGTERM (a clean
+// save).
+var RexWorkload = []string{"rex", "server", "run", "--log-format", "text"}
+
+// RexSocketPath is where the host reaches a rex: vm agent's Rex server:
+// smolvm --expose-socket bridges the guest's socket to this file.
+func RexSocketPath(dir, name string) string { return filepath.Join(dir, "rex", name+".sock") }
+
+// RexServerAddr is the rex -S address of a rex: vm agent's server.
+func RexServerAddr(dir, name string) string { return "unix://" + RexSocketPath(dir, name) }
+
+func rexServer(s *Spec, env Env) string {
+	if !s.RexInVM() {
+		return ""
+	}
+	return RexServerAddr(env.Dir, s.Name)
+}
+
+// VMExec is the smolvm command line that runs argv in the agent's VM as
+// agent, interactively (rex: host's agent window, smolmesh shell and
+// windows: entries). workdir "" keeps the instance's own (-w at create).
+// No argv: a login shell.
+func VMExec(vm, tz, workdir string, argv []string) []string {
+	out := []string{"smolvm", "machine", "exec", "-it", "-u", "agent"}
+	if workdir != "" {
+		out = append(out, "-w", workdir)
+	}
+	out = append(out, "-e", "COLORTERM=truecolor", "-e", "TZ="+tz)
+	if len(argv) == 0 {
+		out = append(out, "-e", "SHELL=/bin/bash")
+	}
+	out = append(out, "--name", vm, "--")
+	if len(argv) == 0 {
+		return append(out, LoginShell...)
+	}
+	return append(out, argv...)
+}
+
+// LoginShell is the agent user's login shell (the template makes agent
+// with /bin/bash).
+var LoginShell = []string{"/bin/bash", "-l"}

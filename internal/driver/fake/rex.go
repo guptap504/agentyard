@@ -23,6 +23,12 @@ type Rex struct {
 	instance int // the server's instance: bumped by RestartServer
 	closes   []string
 	destroys []string
+	replaced []Replacement
+	gone     bool // the server doesn't answer (Gone)
+
+	// ProcDelay is how many Process calls on a new block answer "not
+	// started yet" before its program is known.
+	ProcDelay int
 
 	// OnWrite is called after every Write, e.g. to play the harness's
 	// reaction to a paste.
@@ -45,8 +51,21 @@ type session struct {
 	watchers  map[int]func(driver.Event)
 }
 
+// Replacement is one ReplaceBlock.
+type Replacement struct {
+	Old, New string
+	Argv     []string
+	Label    string
+	Focus    bool
+}
+
 type fakeBlock struct {
 	id, session string
+	window      string // window ID
+	label       string // window label
+	argv        []string
+	shell       bool // a plain login shell (a person's new tab)
+	polls       int  // Process calls so far
 	exited      bool
 	closed      bool
 	box         string
@@ -57,6 +76,15 @@ type fakeBlock struct {
 // NewRex returns an empty Rex server.
 func NewRex() *Rex {
 	return &Rex{sessions: map[string]*session{}, blocks: map[string]*fakeBlock{}, server: map[int]func(driver.Event){}}
+}
+
+// StartIDsAt makes the fake's IDs count from n, so that two fake servers
+// (the host's and a VM's) never hand out the same IDs, as real ones don't.
+func (r *Rex) StartIDsAt(n int) *Rex {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.n = n
+	return r
 }
 
 func (r *Rex) id(prefix string) string {
@@ -116,8 +144,22 @@ func (r *Rex) NewWindow(_ context.Context, argv []string) (driver.Block, error) 
 	}
 	b := r.addBlock(s, argv)
 	r.mu.Unlock()
+	r.emit(b.ID, driver.Event{Kind: driver.EventBlockCreated})
 	r.launched(b, argv)
 	return b, nil
+}
+
+// cmdOf is the command after "--" in a rex argv (nil: none, a shell).
+func cmdOf(argv []string) []string {
+	for i, a := range argv {
+		if a == "--" {
+			if i+1 < len(argv) {
+				return argv[i+1:]
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 // AddShell opens a window that isn't an agent's (a person's shell tab) in
@@ -135,9 +177,18 @@ func (r *Rex) AddShell(label string) (driver.Block, error) {
 }
 
 func (r *Rex) addBlock(s *session, argv []string) driver.Block {
-	fb := &fakeBlock{id: r.id("b"), session: s.id}
+	fb := &fakeBlock{id: r.id("b"), session: s.id, window: r.id("w"), argv: append([]string(nil), argv...)}
+	switch {
+	case len(argv) > 1 && argv[1] == "new":
+		fb.label = flagValue(argv, "--window")
+	case len(argv) > 5 && argv[1] == "window":
+		fb.label = argv[5]
+	}
+	if cmdOf(argv) == nil {
+		fb.shell = true // no command: the account's shell
+	}
 	r.blocks[fb.id] = fb
-	b := driver.Block{SessionID: s.id, ID: fb.id, Instance: r.instanceID()}
+	b := driver.Block{SessionID: s.id, ID: fb.id, Instance: r.instanceID(), Window: fb.window}
 	r.launches = append(r.launches, Launch{Block: b, Argv: append([]string(nil), argv...)})
 	return b
 }
@@ -150,6 +201,9 @@ func (r *Rex) launched(b driver.Block, argv []string) {
 
 func flagValue(argv []string, flag string) string {
 	for i := 0; i+1 < len(argv); i++ {
+		if argv[i] == "--" {
+			break
+		}
 		if argv[i] == flag {
 			return argv[i+1]
 		}
@@ -394,11 +448,47 @@ func (r *Rex) Sessions() []string {
 
 func (r *Rex) instanceID() string { return fmt.Sprintf("inst-%d", r.instance) }
 
-// Instance is the server's instance id; RestartServer changes it.
+// Instance is the server's instance id; RestartServer changes it. A
+// server that's gone (Gone) doesn't answer.
 func (r *Rex) Instance(context.Context) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.gone {
+		return "", fmt.Errorf("fake rex: server not answering")
+	}
 	return r.instanceID(), nil
+}
+
+// Gone is the server going away (its VM stopped, or it died): every
+// block's process ends with no child_exited, and server watchers hear
+// EventServerGone. Back brings it back (as a new instance when restarted).
+func (r *Rex) Gone() {
+	r.mu.Lock()
+	r.gone = true
+	for _, b := range r.blocks {
+		b.exited = true
+	}
+	watchers := r.serverWatchers()
+	r.mu.Unlock()
+	for _, fn := range watchers {
+		fn(driver.Event{Kind: driver.EventServerGone})
+	}
+}
+
+// Back is the server answering again after Gone; restarted says it's a
+// new instance (its blocks came back as plain shells).
+func (r *Rex) Back(restarted bool) {
+	r.mu.Lock()
+	r.gone = false
+	if restarted {
+		r.instance++
+		for _, b := range r.blocks {
+			if !b.closed {
+				b.shell, b.exited = true, false
+			}
+		}
+	}
+	r.mu.Unlock()
 }
 
 // Adopt is a no-op: the fake knows every block it made.
@@ -450,6 +540,154 @@ func (r *Rex) RestartServer() {
 	for _, fn := range watchers {
 		fn(driver.Event{Kind: driver.EventServerRestarted})
 	}
+}
+
+// UserTab is a person opening a tab in the labelled session (Rex.app's
+// "new tab", or a split): plain runs the login shell, otherwise a command.
+// It sends block_created like Rex. No Launch is recorded.
+func (r *Rex) UserTab(label string, plain bool) (driver.Block, error) {
+	r.mu.Lock()
+	s := r.byLabel(label)
+	if s == nil {
+		r.mu.Unlock()
+		return driver.Block{}, fmt.Errorf("fake rex: no session %q", label)
+	}
+	fb := &fakeBlock{id: r.id("b"), session: s.id, window: r.id("w"), label: "Window", shell: plain}
+	if !plain {
+		fb.argv = []string{"htop"}
+	}
+	r.blocks[fb.id] = fb
+	b := driver.Block{SessionID: s.id, ID: fb.id, Instance: r.instanceID(), Window: fb.window}
+	r.mu.Unlock()
+	r.emit(b.ID, driver.Event{Kind: driver.EventBlockCreated})
+	return b, nil
+}
+
+// UndoClose is Rex.app's undo of a window close: the block comes back
+// with the same IDs, and only window_created is sent.
+func (r *Rex) UndoClose(block string) {
+	r.mu.Lock()
+	b := r.blocks[block]
+	if b == nil {
+		r.mu.Unlock()
+		return
+	}
+	b.closed, b.exited = false, false
+	win := b.window
+	r.mu.Unlock()
+	r.emit(block, driver.Event{Kind: driver.EventWindowCreated, Window: win})
+}
+
+// HideForUndo is Rex.app's undoable close: the window goes (window_closed
+// isn't modelled) while the block is held, out of every window, so a
+// split anchored on it fails. UndoClose brings it back.
+func (r *Rex) HideForUndo(block string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if b := r.blocks[block]; b != nil {
+		b.closed = true
+	}
+}
+
+// Process says what runs in the block: a plain shell, or its command.
+func (r *Rex) Process(_ context.Context, _, block string) (driver.Proc, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b := r.blocks[block]
+	if b == nil || b.closed {
+		return driver.Proc{}, fmt.Errorf("fake rex: block %s: %w", block, driver.ErrNoBlock)
+	}
+	b.polls++
+	if b.polls <= r.ProcDelay {
+		return driver.Proc{}, nil
+	}
+	p := driver.Proc{Started: true, Shell: b.shell, Exited: b.exited, Program: "login"}
+	if c := cmdOf(b.argv); c != nil {
+		p.Program = c[0]
+	} else if len(b.argv) > 0 && !b.shell {
+		p.Program = b.argv[0]
+	}
+	return p, nil
+}
+
+// Layout lists the session's open blocks, one window each.
+func (r *Rex) Layout(_ context.Context, sessionID string) ([]driver.Window, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.sessions[sessionID]
+	if s == nil || s.removed {
+		return nil, fmt.Errorf("fake rex: session %s: %w", sessionID, driver.ErrNoBlock)
+	}
+	byWin := map[string]*driver.Window{}
+	var order []string
+	for i := 1; i <= r.n; i++ { // creation order
+		for _, prefix := range []string{"b"} {
+			b := r.blocks[fmt.Sprintf("%s%d", prefix, i)]
+			if b == nil || b.session != s.id || b.closed {
+				continue
+			}
+			w := byWin[b.window]
+			if w == nil {
+				w = &driver.Window{ID: b.window, Label: b.label}
+				byWin[b.window] = w
+				order = append(order, b.window)
+			}
+			w.Blocks = append(w.Blocks, b.id)
+		}
+	}
+	out := []driver.Window{}
+	for _, id := range order {
+		out = append(out, *byWin[id])
+	}
+	return out, nil
+}
+
+// ReplaceBlock starts argv beside block in its window and closes block
+// (block_closed with no child_exited, like block.close).
+func (r *Rex) ReplaceBlock(_ context.Context, sessionID, block string, argv []string, label string, focus bool) (driver.Block, error) {
+	r.mu.Lock()
+	old := r.blocks[block]
+	if old == nil || old.closed || old.session != sessionID {
+		r.mu.Unlock()
+		return driver.Block{}, fmt.Errorf("fake rex: block %s: %w", block, driver.ErrNoBlock)
+	}
+	nb := &fakeBlock{id: r.id("b"), session: sessionID, window: old.window, label: old.label, argv: append([]string{"--"}, argv...)}
+	r.blocks[nb.id] = nb
+	r.replaced = append(r.replaced, Replacement{Old: block, New: nb.id, Argv: append([]string(nil), argv...), Label: label, Focus: focus})
+	if s := r.sessions[sessionID]; s != nil && focus {
+		s.focused = nb.id
+	}
+	b := driver.Block{SessionID: sessionID, ID: nb.id, Instance: r.instanceID(), Window: nb.window}
+	r.mu.Unlock()
+	r.emit(nb.id, driver.Event{Kind: driver.EventBlockCreated})
+	r.CloseByUser(block)
+	return b, nil
+}
+
+// Replacements lists every ReplaceBlock, in order.
+func (r *Rex) Replacements() []Replacement {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]Replacement(nil), r.replaced...)
+}
+
+// Has says whether the fake made the block.
+func (r *Rex) Has(block string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.blocks[block] != nil
+}
+
+// BlockArgv returns what the fake knows about a block: its argv and
+// whether it's open.
+func (r *Rex) BlockArgv(block string) (argv []string, open bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b := r.blocks[block]
+	if b == nil {
+		return nil, false
+	}
+	return append([]string(nil), b.argv...), !b.closed
 }
 
 // Writes returns everything written to the block.

@@ -275,7 +275,18 @@ Principles:
     - **VM stop:** the stream ends ("server went away") with no `child_exited`. Confirm with `smolvm machine status`, then mark the agent `stopped`.
     - **Server restart:** detected by a changed `instance_id`. Blocks come back as plain shells with no scrollback, and the daemon relaunches `claude --continue`. A server that dies with the VM still up gets a machine stop and start.
     - **Two caveats:** each project is a separate Rex **host** in the app, not a session on one host. And P8 couldn't check whether Rex.app attaches to a `unix://` host, or whether smolmesh can register hosts for you: `rex hosts add` writes to your synced Rex home.
-  - **`rex: host` (default until Rex.app attachment is checked by hand):** the session stays on the host server, with `smolmesh shell`. The daemon replaces any block it didn't open with a VM shell at the same spot.
+  - **`rex: host` (default until Rex.app attachment is checked by hand):** the session stays on the host server, with `smolmesh shell`. The daemon replaces any plain tab it didn't open with a VM shell. Measured on a real server:
+    - **How:** on `block_created` it polls `block.method process` until it sees a login shell (the child is `login` on macOS). It then splits anchored on that block, with the VM exec as the command and focus kept, and `block.close`s the plain one. Rex 1.0.1 can't change a running block's command.
+    - **Speed:** the replacement takes 66–75 ms, and a plain tab is gone 137–181 ms after it opens, before you can type.
+    - **What it leaves alone:** tabs running a command of their own, blocks smolmesh opens itself (agent, `windows:`, `shell --host`, `host: true`), and every tab under `tabs: host`.
+    - **Undo:** a tab you close and then bring back with Rex.app's undo is replaced on `window_created`.
+    - **Limits:**
+      - Tabs opened while the agent is stopped stay Mac shells, with a note pointing to `smolmesh shell`. A tab opened while the agent is starting waits up to about 2 s.
+      - Tabs opened while the daemon was down aren't scanned when it adopts the agent.
+      - Stopping the agent, or an idle exit, takes the VM down, and with it every VM tab.
+    - **`rex` and `tabs` are personal policy:** they can only be set in `mesh.yaml`.
+  - **`rex: vm` is built and opt-in.** Per agent there's a Rex driver and an event subscription on its VM's server, with P8's recovery rules. `host: true` windows are skipped and `shell --host` refuses. `open` prints the `rex hosts add` steps and never runs them. What's left is a check in Rex.app by hand: attaching over `unix://`, a new tab there, and real Claude through the wrapper.
+  - **Templates are closed by default.** Every template ends with `machine update --outbound-localhost-only` before `pack create`, and agents still get their allowlists (verified). `TemplateFormat` 4 rebuilds every template once.
   - **A pack inherits its build VM's egress policy** (P8). The last build layer therefore runs closed (`--outbound-localhost-only`), so an instance missing its egress flags gets no network rather than the open internet.
   - **Either way:** `smolmesh shell <project> [-- cmd]` opens a VM tab explicitly (`exec -it` as `agent`, cwd `/workspace`). Every `windows:` entry runs in the VM unless it says `host: true`. Tabs other than `agent` never count as the agent's block, so closing one isn't `stop`, and typing in one isn't human-active.
 - **A VM shell has the agent's access, no more.** It shares the egress allowlist and the token substitution for allowed hosts (§6), so a request from it to `api.anthropic.com` is signed with your login, the same exposure the agent already has. Tools must be in the template (`toolchain.init`), because egress blocks package installs at runtime. Your editor config isn't in the VM unless you opt in, e.g. a read-only `~/.config/nvim` mount.
@@ -310,7 +321,22 @@ Rules:
 - Interactive delivery (§3) means smolmesh only ever runs the official CLIs the way you would. No headless `-p` on subscriptions.
 - The egress allowlist limits where a secret held in the VM can go. Keep it short.
 - **Claude Code hosts:** `api.anthropic.com` only (P6). Set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_AUTOUPDATER=1`, `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1` (plugin auto-install otherwise tries `github.com` and `downloads.claude.ai` at every start) and `ENABLE_CLAUDEAI_MCP_SERVERS=false` (keeps your claude.ai connectors out of agents). `login` mode adds `platform.claude.com`, `claude.ai` and `claude.com`, only while logging in. smolvm reports denials with `machine egress-events --json`. Removing a host from a running machine blocks new connections only.
-- **agy hosts:** `accounts.google.com`, `oauth2.googleapis.com`, and the model endpoints. Not yet captured: P6 tested only Claude at runtime. agy is installed on this host, so it's the next harness to run through P6's checks, alongside the `agy` adapter in Phase 3.
+- **agy** (P9, `spikes/09-agy/`, Antigravity CLI 1.5.32):
+  - **The host login** is in the macOS Keychain: service `gemini`, account `antigravity`, stored as `go-keyring-base64:` + base64 of `{"token":{"access_token","token_type","refresh_token","expiry","expires_in"},"auth_method","id_token_email"}`. It reads without a dialog through `security`, like Claude's.
+  - **Token lifetime is 1 hour.** A running host agy refreshes it about 5 minutes before expiry. A closed one never does.
+  - **Inside the VM** (no D-Bus), agy keeps its login in `~/.gemini/antigravity-cli/antigravity-oauth-token`.
+  - **Modes:**
+    - **`api_key` (verified):** `GEMINI_API_KEY` plus `"modelProvider": "gemini"` in settings. The key goes out in the `x-goog-api-key` header, so `--credential` substitution applies, and egress is only `generativelanguage.googleapis.com`.
+    - **`reuse`:** a placeholder token file with no refresh token, and `--credential` on `daily-cloudcode-pa.googleapis.com` and `aicode.googleapis.com`. `oauth2.googleapis.com` stays denied, so a VM can never refresh.
+      - It works only while the host agy keeps the login fresh, at most about 1 h after you last ran it.
+      - Decision 6's prompt applies, with a 1 h window instead of 8 h, and `api_key` is the recommendation for always-on agy agents.
+      - It has to be proved end to end with the real login before it becomes the default.
+    - **`login`:** you log in inside the VM pane once. It's a separate grant held in agent state, which never touches the host login.
+  - **Denied, harmless:** `play.googleapis.com` (telemetry; there's no switch to turn it off), `www.gstatic.com` and `raw.githubusercontent.com`.
+  - **Launch:** `agy --model <id> -i "<prompt>" [--continue] --dangerously-skip-permissions`. The first-run screens are skipped by seeding `settings.json` (`modelProvider`, `trustedWorkspaces: ["/workspace"]`) and `cache/onboarding.json`.
+  - **Hooks** (`hooks.json`, named hooks whose handlers print JSON): SessionStart, PreInvocation (with `invocationNum` 0, it marks the submitted prompt, and its `lastUserInput` confirms delivery), Pre/PostToolUse, and Stop (`terminationReason`, `fullyIdle`). There are no prompt-submit, permission or end hooks. Blocked comes from agy's own OSC 7501 (`app: "antigravity"`), and Esc fires no hook.
+  - **MCP:** `~/.gemini/config/mcp_config.json`, protocol 2026-07-28, with progress tokens sent. Calls are cancelled at 3 minutes despite progress, and there's no background hand-off. So an agy `a2a_send_task(wait=true)` returns a task id at about 2 minutes, and the reply is typed in later. Declare the a2a tools `eager`.
+  - **Delivery:** one bracketed-paste write is one prompt (tested to 50 KB).
 - Never set both `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` (or a credentials file): the API key takes precedence.
 - Every agent on one subscription shares its usage limits. `smolmesh status` shows the active agents, and guardrails can pause on-demand workers before you hit the limit.
 - Check each provider's current terms for automated use of its CLI.
@@ -458,6 +484,16 @@ windows:                           # Rex windows besides `agent`; all run in the
 - **A Rex session left with no windows is reused** by spawn and `open`. After a Rex restart, the session is recreated if closing its stale block removed it.
 - **Hooks are at-least-once.** Replayed hooks are flagged `replayed` and applied idempotently, and order within one guest is kept. The broker stores each agent's pty (`tty` in the SessionStart hook) for badge writes. A SessionStart that was spooled while the broker was down got no brief, so on replay the broker sends the brief as a typed message at the next stable idle.
 - **`max_turns_per_task`** counts every main-session prompt while the task is current, and only fails the task. It never sends a key.
+- **Disk** (the user test ran the Mac down to 1.3 GB free):
+  - **Preflight before any smolvm call:** a build needs max(3 × the largest template, 3 GB) and a create needs 1 GB, on both the home's volume and smolvm's cache volume. It warns when under 5 GB would be left.
+  - **When it fails,** the message gives free space, what's needed, the biggest smolmesh items and what `clean` would free.
+  - **What it costs:** each template is about 0.3 GB, plus a 0.6–0.9 GB smolvm storage seed in `~/Library/Caches/smolvm/vms/_pack-storage-seeds/v2-<sha256 of the .smolmachine>-*`. That cache has a 20 GiB budget, set with `SMOLVM_PACK_CACHE_MAX_BYTES`, and `smolvm pack prune` doesn't touch it. Each VM is about 0.6 GB.
+  - **`status`** has a disk line.
+  - **Ownership label:** creates add `--label smolmesh.home=<id>`, outside the create hash. Follow-up: a same-named VM from another home should never be deleted by spawn's recreate path.
+- **Start failures:**
+  - **Deterministic ones are not retried:** out of disk space, a spec error, an init step, or the pack. The agent shows `error` (`no_disk_space` or `start_failed`, plus `start_error`). The retry happens once the plan changes, the template appears, space frees up (checked every 15 s), or you run `up`, `open` or `restart`.
+  - **Transient ones back off:** 30 s, 1 m, 2 m, then every 5 m.
+  - A sender waiting on the start is told why ("backend can't start: out of disk space …").
 - **Deferred:** structured `deviations`/`breaking`, and remote peers (Phase 4).
 
 Personal `mesh.yaml` entries can override any spec key per project (e.g. `backend: { path: …, model: sonnet }`), but they don't own the spec. Peers and auth always come from `mesh.yaml`, never from a repo, so a cloned repo can't grant itself access.
@@ -483,6 +519,8 @@ Personal `mesh.yaml` entries can override any spec key per project (e.g. `backen
 | `smolmesh build [project]` | Build or refresh the template ahead of time |
 | `smolmesh events [--json] [agents…]` | Stream the daemon's live progress (each start's steps: spec, template, credentials, VM, render, Rex, harness, ready; recovery decisions). `up`, `open`, `restart` and `build` show the same events for their own agents |
 | `smolmesh spec <project>` | Show the resolved spec and template hash, and what a spawn would run |
+| `smolmesh clean [--yes] [--seeds] [--json]` | Show, then with `--yes` remove, what this home no longer uses: templates no plan uses, unfinished build dirs and build VMs, and stopped VMs and state of agents not in the mesh. `--seeds` also removes smolvm's storage seeds of removed templates. It never touches a running VM, or another home's or an unlabelled VM |
+| `smolmesh remove <project> [--stop] [--purge]` | The agent must be stopped (`--stop` stops it). `--purge` deletes its VM, its state (logins, history) and a template nobody else uses. Otherwise it lists what's left for `clean` |
 | `smolmesh reset <project>` | Wipe agent state (logins, history) |
 | `smolmesh link --stdio` | Daemon-to-daemon link (run over ssh) |
 
@@ -704,7 +742,7 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
   - code the stop/restart rules above (vanished block = stopped, ignore an old session's hooks, `reset` cancels tasks, recreate an emptied session);
   - add the e2e as a repeatable `make e2e`;
   - one guest IT flake (a connection reset at the lost-mid-call step).
-- [ ] VM tabs (§2, §5): `smolmesh shell`, `windows:` opened in the VM (`host: true` opt-out), non-agent tabs kept out of stop and human-active detection, the `rex: host` tab replacement, and `rex: vm` (the P8 template layer, the hardened root workload, one Rex driver per VM server). `rex: vm` becomes the default once Rex.app attaches to a VM's server.
+- [x] VM tabs (§2, §5): `smolmesh shell`, `windows:` opened in the VM (`host: true` opt-out), non-agent tabs kept out of stop and human-active detection, the `rex: host` tab replacement, and `rex: vm` (the P8 template layer, the hardened root workload, one Rex driver per VM server). `rex: vm` becomes the default once Rex.app attaches to a VM's server.
 
 ### Phase 3: Lifecycle & coordination
 - [ ] `on-demand` start and stop, `wait=true` sync delegation (if P4 allows), `inbound: ask` with `accept`.

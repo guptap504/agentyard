@@ -17,7 +17,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/smolmesh/smolmesh/internal/disk"
 	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/smolmesh/smolmesh/internal/progress"
 )
 
 // Sentinel errors; match with errors.Is.
@@ -87,7 +89,14 @@ type CLI struct {
 	Home string
 	// Run replaces the real process runner in tests.
 	Run Runner
+	// Disk, if set, is the free-space preflight Create runs first: too
+	// little room fails it with a *disk.ErrNoSpace before smolvm runs.
+	Disk *disk.Check
 }
+
+// CreateNeeds is the free space a VM create needs: its storage seed (on
+// macOS, the first create from a template) and its own disk.
+const CreateNeeds = 1 * disk.GB
 
 // New returns a CLI for the smolvm on PATH.
 func New(home string) *CLI { return &CLI{Home: home} }
@@ -236,11 +245,28 @@ func (c *CLI) Create(ctx context.Context, argv []string) error {
 	if len(argv) < 3 || filepath.Base(argv[0]) != "smolvm" || argv[1] != "machine" || argv[2] != "create" {
 		return fmt.Errorf("%w: want smolvm machine create …, got %q", ErrBadArgv, first(argv, 3))
 	}
+	what := "create VM " + flagValue(argv, "--name")
+	warn, err := c.Disk.Need(ctx, what, CreateNeeds, CreateNeeds)
+	if err != nil {
+		return err
+	}
+	if warn != "" {
+		progress.From(ctx).Info(progress.StepVM, warn, map[string]any{"low_disk": true})
+	}
 	if err := c.ensureMountDirs(argv); err != nil {
 		return err
 	}
-	_, err := c.run(ctx, 2, argv[1:], nil)
+	_, err = c.run(ctx, 2, argv[1:], nil)
 	return err
+}
+
+func flagValue(argv []string, name string) string {
+	for i := 0; i+1 < len(argv); i++ {
+		if argv[i] == name {
+			return argv[i+1]
+		}
+	}
+	return ""
 }
 
 // Command runs a `smolvm <group> <verb> …` argv (a template build step,

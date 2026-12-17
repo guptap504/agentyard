@@ -286,6 +286,8 @@ func (b *Broker) peerState(t *Task) string {
 		s = "starting"
 	case st == state.Building:
 		s = "building its template…"
+	case st == state.Stopped && a.startNote(now) != "":
+		s = a.startNote(now) // its start failed: why, and whether it's retried
 	}
 	if msg := a.m.Msg(); msg != "" && (st == state.Working || st == state.Blocked) {
 		s += " · " + oneLine(msg, 100)

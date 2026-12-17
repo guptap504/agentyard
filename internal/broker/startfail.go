@@ -1,0 +1,250 @@
+package broker
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/audit"
+	"github.com/smolmesh/smolmesh/internal/disk"
+	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/smolmesh/smolmesh/internal/state"
+)
+
+// Failed starts (D3). A failure that trying again can't fix (no disk
+// space, a bad spec, a template build that failed) is deterministic: the
+// agent shows error and isn't started again until something changes (its
+// spec or template inputs, its template appearing, free space coming
+// back) or a person asks (smolmesh up, open, restart). Anything else is
+// transient (smolvm busy, Rex unreachable, a boot timeout) and is retried
+// with backoff. Queued tasks stay queued either way, and their senders
+// hear why.
+
+// spawnBackoff is how long a transiently failed start waits before the
+// next try, by consecutive failure; the last one repeats.
+var spawnBackoff = []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute}
+
+// spaceEvery is how often a start that failed for want of disk space
+// looks at the free space again.
+const spaceEvery = 15 * time.Second
+
+// startFail is why the agent's last start failed. Guarded by Broker.mu.
+type startFail struct {
+	msg       string
+	step      string
+	permanent bool         // deterministic: not retried until something changes
+	reason    state.Reason // start_failed or no_disk_space (permanent only)
+	attempts  int          // consecutive transient failures
+	retryIn   time.Duration
+	hint      string
+	short     string // what a waiting sender is told: "out of disk space (…)"
+
+	// What retries a permanent failure by itself.
+	print    string             // the plan's fingerprint then: a different one now retries
+	specErr  string             // the spec error then
+	template *spec.TemplatePlan // a build failed: the template existing now retries
+	room     func() bool        // free space is back
+	checked  time.Time
+}
+
+func backoff(n int) time.Duration {
+	return spawnBackoff[min(max(n, 1), len(spawnBackoff))-1]
+}
+
+// transientMarks are failures that go away by themselves.
+var transientMarks = []string{"busy", "locked", "timed out", "timeout", "deadline exceeded", "temporarily", "try again", "connection refused", "connection reset", "broken pipe"}
+
+// classify sorts a start failure at step into deterministic (permanent)
+// or transient.
+func classify(step string, err error) (permanent bool, reason state.Reason) {
+	if disk.IsNoSpace(err) {
+		return true, state.ReasonNoDiskSpace
+	}
+	msg := strings.ToLower(err.Error())
+	transient := false
+	for _, m := range transientMarks {
+		transient = transient || strings.Contains(msg, m)
+	}
+	switch step {
+	case progress.StepSpec:
+		return true, state.ReasonStartFailed // a bad spec, or no adapter for its harness
+	case progress.StepTemplate, progress.StepTemplateStep, progress.StepTemplateOutput:
+		// init failed, pack failed, the marker is missing: the same
+		// minute-long build would fail the same way.
+		if !transient {
+			return true, state.ReasonStartFailed
+		}
+	}
+	return false, ""
+}
+
+// failStart records a failed start and decides when it's tried again.
+// Callers hold mu.
+func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err error, p *spec.Plan) {
+	now := b.clk.Now()
+	a.m.Apply(state.ChildExited{At: now}) // back to stopped, out of building
+	a.failure = startFailed + err.Error()
+	a.ready, a.launched = nil, false
+	step := rep.Current()
+	if step == "" {
+		step = progress.StepSpec
+	}
+	f := &startFail{msg: err.Error(), step: step, print: a.wantPrint, specErr: a.specErr, checked: now}
+	f.permanent, f.reason = classify(step, err)
+	if p != nil {
+		f.print = planPrint(p)
+		if strings.HasPrefix(step, progress.StepTemplate) {
+			t := p.Template
+			f.template = &t
+		}
+	}
+	f.hint = failHint(step, a.addr, err)
+	var ns *disk.ErrNoSpace
+	detail := map[string]any{}
+	switch {
+	case errors.As(err, &ns):
+		f.room = ns.Enough
+		f.hint = ns.Hint() + "; " + a.addr + " starts by itself once there's room"
+		f.short = fmt.Sprintf("out of disk space (%s free, needs about %s)", disk.Human(ns.Free), disk.Human(ns.Need))
+		if ns.Frees > 0 {
+			f.short += "; smolmesh clean frees " + disk.Human(ns.Frees)
+		}
+		detail["free_bytes"], detail["need_bytes"], detail["clean_frees_bytes"] = ns.Free, ns.Need, ns.Frees
+	case f.reason == state.ReasonNoDiskSpace:
+		need := int64(disk.GB)
+		if strings.HasPrefix(step, progress.StepTemplate) {
+			need = 3 * disk.GB
+		}
+		dir := b.cfg.Dir
+		f.room = func() bool { free, err := disk.Free(dir); return err == nil && free >= need }
+		f.hint = "free some disk space (smolmesh clean shows what smolmesh can remove); " + a.addr + " starts by itself once there's room"
+		f.short = "out of disk space"
+	case f.permanent && step == progress.StepSpec:
+		f.short = "its spec doesn't resolve (smolmesh spec " + a.addr + ")"
+	case f.permanent:
+		f.short = "its template build failed (smolmesh build " + a.addr + " -v)"
+	}
+	if f.permanent {
+		a.retryAfter = time.Time{}
+		detail["retry"], detail["reason"] = false, string(f.reason)
+		rep.Fail(step, "start failed, not retried until that's fixed: "+err.Error(), err, f.hint, detail)
+	} else {
+		f.attempts = 1
+		if prev := a.startFail; prev != nil && !prev.permanent {
+			f.attempts = prev.attempts + 1
+		}
+		f.retryIn = backoff(f.attempts)
+		a.retryAfter = now.Add(f.retryIn)
+		f.short = "its start failed (" + oneLine(err.Error(), 120) + "); retrying in " + waitText(f.retryIn)
+		detail["retry_in_ms"], detail["attempt"] = f.retryIn.Milliseconds(), f.attempts
+		rep.Fail(step, fmt.Sprintf("start failed (retrying in %s): %v", waitText(f.retryIn), err), err, f.hint, detail)
+	}
+	a.startFail = f
+	if d != nil && a.inflight == d {
+		a.inflight = nil
+		b.enqueue(a, d, true)
+	}
+	b.audit(audit.Entry{Kind: "spawn_failed", Agent: a.addr, Detail: map[string]any{"error": err.Error(), "step": step, "retry": !f.permanent, "reason": string(f.reason)}})
+	// The senders of tasks waiting on this start hear why.
+	for _, q := range a.queue {
+		if q.kind != kindTask || q.task == nil || !q.task.open() {
+			continue
+		}
+		t := q.task
+		b.taskEvent(a.addr, t, progress.StepTaskQueued, progress.Info, fmt.Sprintf("%s from %s waits: %s can't start: %s", t.ID, t.From, a.addr, f.short),
+			map[string]any{"reason": string(f.reason), progress.DetailState: string(state.Error), "retry": !f.permanent, progress.DetailHint: f.hint}, 0)
+	}
+}
+
+// startOK forgets a failed start once one succeeds. Callers hold mu.
+func (a *agent) startOK() { a.startFail = nil }
+
+// startBlocked is the failed start the agent waits on, if it isn't
+// retried by itself: the agent shows error, with nothing running.
+func (a *agent) startBlocked() *startFail {
+	if f := a.startFail; f != nil && f.permanent {
+		return f
+	}
+	return nil
+}
+
+// forgetFailure clears a failed start: a person asked for a start (up,
+// open, restart), so it's tried now. Callers hold mu.
+func (a *agent) forgetFailure() {
+	a.startFail, a.retryAfter = nil, time.Time{}
+}
+
+// mayStart reports whether the agent may be started now: no failed start
+// holds it back. A deterministic failure is let go here once something
+// that could fix it has changed. Callers hold mu.
+func (b *Broker) mayStart(a *agent, now time.Time) bool {
+	f := a.startFail
+	if f == nil || !f.permanent {
+		return !now.Before(a.retryAfter)
+	}
+	why := ""
+	switch {
+	case f.specErr != a.specErr || (f.print != "" && a.wantPrint != "" && f.print != a.wantPrint):
+		why = "its spec changed"
+	case f.template != nil:
+		if have, err := b.cfg.Templates.Have(b.ctx, *f.template); err == nil && have {
+			why = "its template " + f.template.Hash + " exists now"
+		}
+	}
+	if why == "" && f.room != nil && now.Sub(f.checked) >= spaceEvery {
+		f.checked = now
+		if f.room() {
+			why = "there's enough disk space now"
+		}
+	}
+	if why == "" {
+		return false
+	}
+	a.forgetFailure()
+	b.note(a.addr, progress.OpRecover, progress.StepRecover, "its last start failed ("+oneLine(f.msg, 120)+"), but "+why+": it can start again", map[string]any{"why": why})
+	b.audit(audit.Entry{Kind: "spawn_unblocked", Agent: a.addr, Detail: map[string]any{"why": why}})
+	return true
+}
+
+// startNote is what a waiting sender's progress says about a target whose
+// start failed ("" if none did). Callers hold mu.
+func (a *agent) startNote(now time.Time) string {
+	f := a.startFail
+	switch {
+	case f == nil || a.spawning:
+		return ""
+	case f.permanent:
+		return "can't start: " + f.short
+	case now.Before(a.retryAfter):
+		return "its start failed; retrying in " + waitText(a.retryAfter.Sub(now).Round(time.Second))
+	}
+	return ""
+}
+
+// retryText says when a failed start is tried again, for smolmesh open.
+func (b *Broker) RetryText(addr string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a := b.agents[addr]
+	if a == nil || a.startFail == nil {
+		return ""
+	}
+	if f := a.startFail; f.permanent {
+		return "it isn't retried until that's fixed: " + f.hint
+	}
+	return "it tries again in " + waitText(a.startFail.retryIn) + "; smolmesh log --agent " + addr
+}
+
+// waitText is a backoff for people: 30s, 1m, 2m30s.
+func waitText(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+	m, s := int(d.Minutes()), int(d.Seconds())%60
+	if s == 0 {
+		return fmt.Sprintf("%dm", m)
+	}
+	return fmt.Sprintf("%dm%02ds", m, s)
+}

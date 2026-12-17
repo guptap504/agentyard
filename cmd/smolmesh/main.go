@@ -14,6 +14,7 @@ import (
 
 	"github.com/smolmesh/smolmesh/internal/cli"
 	"github.com/smolmesh/smolmesh/internal/control"
+	"github.com/smolmesh/smolmesh/internal/disk"
 	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
 	"github.com/smolmesh/smolmesh/internal/registry"
 )
@@ -44,6 +45,9 @@ func main() {
 		Dial:        dial,
 		StartDaemon: cli.SpawnDaemon(exe, dial),
 		Machines:    smolvm.New("").List,
+		Smolvm:      smolvm.New(""),
+		SmolvmCache: smolvm.CacheDir(),
+		Free:        disk.Free,
 		RexApp:      cli.RexCLI{},
 	}))
 }

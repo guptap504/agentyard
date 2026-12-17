@@ -54,6 +54,10 @@ type Layer struct {
 	// repo spec `windows:`
 	Windows Opt[[]Window]
 
+	// Where the project's tabs run (§5 "Tabs run in the VM"): mesh.yaml only
+	Rex  Opt[string] // RexHost or RexVM
+	Tabs Opt[string] // TabsVM or TabsHost
+
 	// personal policy: mesh.yaml only
 	Lifecycle        Opt[string]
 	IdleTimeout      Opt[time.Duration] // 0 = off
@@ -92,8 +96,23 @@ func (p Port) String() string { return fmt.Sprintf("%d:%d", p.Host, p.Guest) }
 // Window is a Rex window besides `agent`. An empty Command runs a shell.
 type Window struct {
 	Name    string   `json:"name"`
-	Command []string `json:"command"`
+	Command []string `json:"command"` // empty: a login shell
+	// Host runs it on the Mac, in the project folder, instead of in the
+	// project's VM (`host: true`).
+	Host bool `json:"host,omitempty"`
 }
+
+// Where a project's Rex session lives (rex:).
+const (
+	RexHost = "host" // on your own Rex server (the default); the daemon keeps its tabs in the VM
+	RexVM   = "vm"   // on a Rex server inside the VM (P8): every tab is Linux by construction
+)
+
+// Where tabs a person opens in the session run, under rex: host (tabs:).
+const (
+	TabsVM   = "vm"   // a plain new tab or split is replaced with a VM shell (the default)
+	TabsHost = "host" // left as Mac shells
+)
 
 // Auth is per-harness auth (§6). A harness with no entry reuses the host's
 // login.
@@ -121,6 +140,8 @@ var (
 	inbounds   = []string{"auto", "ask", "queue"}
 	sessions   = []string{"resume", "fresh"}
 	lands      = []string{"current", "branch"}
+	rexModes   = []string{RexHost, RexVM}
+	tabModes   = []string{TabsVM, TabsHost}
 )
 
 // field is one settable agent key. Every key has one flat name, used in
@@ -190,6 +211,8 @@ var fields = []field{
 		}
 	}},
 	{"auth", meshOnly, parseAuth},
+	{"rex", meshOnly, enumField(rexModes, func(l *Layer) *Opt[string] { return &l.Rex })},
+	{"tabs", meshOnly, enumField(tabModes, func(l *Layer) *Opt[string] { return &l.Tabs })},
 }
 
 func fieldByKey(key string) *field {
@@ -391,7 +414,10 @@ func parseReads(d *decoder, n *yaml.Node, w string, l *Layer) {
 	}
 }
 
-// windows: { name: [argv…] | {} | null, … }. {} or null runs a shell.
+// windows: { name: [argv…] | {} | null | { host: true, cmd: [argv…] }, … }.
+// {} or null runs a login shell. Every window runs in the project's VM
+// unless it says host: true, which runs it on the Mac in the project
+// folder.
 func parseWindows(d *decoder, n *yaml.Node, w string, l *Layer) {
 	wins := []Window{}
 	d.mapping(n, w, func(name string, k, v *yaml.Node) {
@@ -408,13 +434,36 @@ func parseWindows(d *decoder, n *yaml.Node, w string, l *Layer) {
 		v = resolve(v)
 		switch {
 		case isNull(v):
-		case v.Kind == yaml.MappingNode && len(v.Content) == 0:
 		case v.Kind == yaml.SequenceNode:
 			if argv, ok := d.strList(v, what); ok {
 				win.Command = argv
 			}
+		case v.Kind == yaml.MappingNode:
+			good := true
+			d.mapping(v, what, func(key string, kk, vv *yaml.Node) {
+				switch key {
+				case "host":
+					if b, ok := d.bool(vv, what+".host"); ok {
+						win.Host = b
+					} else {
+						good = false
+					}
+				case "cmd", "command":
+					if argv, ok := d.strList(vv, what+"."+key); ok {
+						win.Command = argv
+					} else {
+						good = false
+					}
+				default:
+					d.unknownKey(kk, what, []string{"host", "cmd"}, "")
+					good = false
+				}
+			})
+			if !good {
+				return
+			}
 		default:
-			d.errorf(v, "%s: expected a command list like [nvim, .], or {} for a shell", what)
+			d.errorf(v, "%s: expected a command list like [nvim, .], {} for a shell, or { host: true, cmd: [...] }", what)
 			return
 		}
 		wins = append(wins, win)

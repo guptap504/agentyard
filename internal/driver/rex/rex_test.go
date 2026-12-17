@@ -199,7 +199,7 @@ func TestSpawnArgv(t *testing.T) {
 	s.answer("server.status", `{"instance_id":"`+inst1+`"}`)
 	d := New(WithRunner(s), WithServer("unix:///tmp/x.sock"))
 	b, err := d.NewSession(context.Background(), []string{"rex", "new", "backend", "--window", "agent", "--json", "--", "smolvm", "machine", "exec", "-it", "--", "claude", "--json"})
-	if err != nil || b != (driver.Block{SessionID: sid, ID: blkA, Instance: inst1}) {
+	if err != nil || b != (driver.Block{SessionID: sid, ID: blkA, Instance: inst1, Window: winA}) {
 		t.Fatalf("NewSession = %+v, %v", b, err)
 	}
 	want := []string{"-S", "unix:///tmp/x.sock", "--autostart=false", "new", "backend", "--window", "agent", "--json", "--", "smolvm", "machine", "exec", "-it", "--", "claude", "--json"}
@@ -228,7 +228,7 @@ func TestNewWindowFindsSession(t *testing.T) {
 	})
 	d := New(WithRunner(s))
 	b, err := d.NewWindow(context.Background(), []string{"rex", "window", "new", "-s", "backend", "agent", "--json", "--", "claude"})
-	if err != nil || b != (driver.Block{SessionID: sid, ID: blkA, Instance: inst1}) {
+	if err != nil || b != (driver.Block{SessionID: sid, ID: blkA, Instance: inst1, Window: winA}) {
 		t.Fatalf("NewWindow = %+v, %v", b, err)
 	}
 }
@@ -445,6 +445,7 @@ func TestWatchServerRestart(t *testing.T) {
 	want := []driver.Event{
 		{Kind: driver.EventSessionCreated, SessionID: "session:new", Label: "frontend"},
 		{Kind: driver.EventSessionRemoved, SessionID: sid, Label: "backend"},
+		{Kind: driver.EventServerGone}, // once per outage, however many reconnects fail
 		{Kind: driver.EventServerRestarted},
 		{Kind: driver.EventSessionCreated, SessionID: "session:n2", Label: "x"},
 	}

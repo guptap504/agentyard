@@ -74,6 +74,9 @@ type Live struct {
 	Task        *string      `json:"task,omitempty"` // the inbound task it's working on
 	Trace       *string      `json:"trace,omitempty"`
 	UpdatedAt   *time.Time   `json:"updated_at,omitempty"`
+	// StartError is why the last start failed, while the agent waits for
+	// that to be fixed (state error, reason start_failed or no_disk_space).
+	StartError string `json:"start_error,omitempty"`
 }
 
 // Source supplies live state, keyed by agent address. An agent it doesn't

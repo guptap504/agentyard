@@ -5,13 +5,18 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 )
 
 // TemplateFormat versions the template layout itself (what init.sh does
-// besides the spec's own steps). Bump it to rebuild every template.
-const TemplateFormat = 3
+// besides the spec's own steps, and how the pack is made). Bump it to
+// rebuild every template. 4: the pack is closed by default (P8: its build
+// VM's egress policy becomes every instance's default).
+const TemplateFormat = 4
 
 // TemplateInputs is everything that goes into a template, and so into its
 // hash: the toolchain section plus the harness and its pinned version.
@@ -25,6 +30,9 @@ type TemplateInputs struct {
 	Image          string   `json:"image"`
 	Init           []string `json:"init"`
 	MCPPackages    []string `json:"mcp_packages"`
+	// Rex is the Rex server layered in for rex: vm, at the host's version
+	// ("" for rex: host, which keeps the hash of every other template).
+	Rex string `json:"rex,omitempty"`
 }
 
 // TemplateInputs returns the template's inputs.
@@ -36,6 +44,7 @@ func (s *Spec) TemplateInputs() TemplateInputs {
 		Image:          s.Toolchain.Image,
 		Init:           s.Toolchain.Init,
 		MCPPackages:    s.Toolchain.MCPPackages,
+		Rex:            s.Toolchain.RexVersion,
 	}
 }
 
@@ -122,8 +131,19 @@ func (s *Spec) InitScript() (string, error) {
 		}
 		fmt.Fprintf(&b, "npm install -g %s\n", strings.Join(args, " "))
 	}
+	if s.Toolchain.RexVersion != "" {
+		layer, err := RexLayerScript(s.Toolchain.RexVersion)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(layer)
+	}
 	b.WriteString("git config --system --add safe.directory '*'\n")
-	b.WriteString("{ echo \"harness=$(su - agent -c 'claude --version')\"; echo \"built=$(date -u +%Y-%m-%dT%H:%M:%SZ)\"; } > /etc/smolmesh-template\n")
+	marker := `echo "harness=$(su - agent -c 'claude --version')"; echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"`
+	if s.Toolchain.RexVersion != "" {
+		marker += `; echo "rex=$(rex version | head -1)"`
+	}
+	b.WriteString("{ " + marker + "; } > /etc/smolmesh-template\n")
 	b.WriteString("if command -v apt-get >/dev/null 2>&1; then apt-get clean; rm -rf /var/lib/apt/lists/*; fi\n")
 	b.WriteString("rm -rf /home/agent/.claude /home/agent/.claude.json /root/.claude /root/.claude.json /tmp/* /root/.cache /home/agent/.cache /root/.config/go\n")
 	return b.String(), nil
@@ -132,4 +152,110 @@ func (s *Spec) InitScript() (string, error) {
 func tomlString(s string) string {
 	b, _ := json.Marshal(s) // JSON string escapes are valid TOML basic strings
 	return string(b)
+}
+
+// RexDebs pins the Linux arm64 Rex package of each Rex version smolmesh
+// knows, by its SHA-256 in the apt repo's Packages index (P8). rex: vm
+// needs the host's version here.
+var RexDebs = map[string]string{
+	"1.0.1": "17e27134ab9568cac696ab0661597b4d7789d606fb035dc684b6e2d9e86f280a",
+}
+
+// RexDebURL is where the build VM downloads a Rex .deb (it needs only this
+// host; every dependency is already in debian:trixie).
+func RexDebURL(version string) string {
+	return "https://pkgs.superlogical.com/rex/apt/pool/main/r/rex/" + RexDebName(version)
+}
+
+// RexDebName is the package's file name.
+func RexDebName(version string) string { return "rex_" + version + "_arm64.deb" }
+
+// RexDebMount is where a build may find the .deb already downloaded (a
+// read-only mount of a host dir holding RexDebName); without it the build
+// VM downloads it from RexDebURL.
+const RexDebMount = "/smolmesh-rex"
+
+// RexSocket is the in-VM Rex server's socket: guest root's default, which
+// the agent user can't open (/root is 0700).
+const RexSocket = "/root/.local/state/rex/run/server.sock"
+
+// AgentLogin is root's login shell in a rex: vm template, so every terminal
+// the in-VM Rex server starts runs as agent.
+const AgentLogin = "/usr/local/bin/agent-login"
+
+// RexLayerScript is the init.sh part that layers a Rex server into the
+// template (rex: vm, the hardened variant of P8): the sha-pinned .deb, a
+// root-owned server state dir, root's login shell dropping every terminal
+// to agent in the project folder with REX_AUTOSTART=0, and a profile hook
+// for terminals that start in $HOME. It runs as root, once.
+func RexLayerScript(version string) (string, error) {
+	sha, ok := RexDebs[version]
+	if !ok {
+		return "", fmt.Errorf("rex: vm: smolmesh has no pinned Linux package for Rex %s (it knows %s)", version, strings.Join(knownRex(), ", "))
+	}
+	name := RexDebName(version)
+	var b strings.Builder
+	b.WriteString("# Rex server layer (rex: vm): Rex " + version + " for linux/arm64, sha-pinned.\n")
+	fmt.Fprintf(&b, "deb=%s/%s\n", RexDebMount, name)
+	fmt.Fprintf(&b, "if [ ! -f \"$deb\" ]; then deb=/tmp/%s; curl -fsSL -o \"$deb\" %s; fi\n", name, shellQuote(RexDebURL(version)))
+	fmt.Fprintf(&b, "echo \"%s  $deb\" | sha256sum -c -\n", sha)
+	b.WriteString("dpkg -i \"$deb\" >/dev/null\nrm -f /tmp/" + name + "\n")
+	fmt.Fprintf(&b, "rex version | grep -F %s\n", shellQuote("rex "+version))
+	b.WriteString("install -d -m 0700 /root/.local /root/.local/state /root/.local/state/rex\n")
+	b.WriteString("cat > " + AgentLogin + " <<'SMOLMESH_EOF'\n" + agentLoginScript + "SMOLMESH_EOF\n")
+	b.WriteString("chmod 0755 " + AgentLogin + "\n")
+	b.WriteString("grep -qx " + AgentLogin + " /etc/shells || echo " + AgentLogin + " >> /etc/shells\n")
+	b.WriteString("usermod -s " + AgentLogin + " root\n")
+	b.WriteString("cat > /etc/profile.d/smolmesh-workspace.sh <<'SMOLMESH_EOF'\n" + workspaceHook + "SMOLMESH_EOF\n")
+	return b.String(), nil
+}
+
+func knownRex() []string {
+	var out []string
+	for v := range RexDebs {
+		out = append(out, v)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// agentLoginScript is root's login shell under rex: vm. The Rex server runs
+// as root, so every terminal it starts (new tabs, splits, commands, blocks
+// restored after a restart) comes through here and runs as agent, which
+// can't open /root: nothing in a tab can reach the server or the clients
+// attached to it (P8, hardened variant).
+const agentLoginScript = `#!/bin/sh
+# smolmesh (rex: vm): every terminal of the in-VM Rex server runs as agent.
+case "$PWD" in ""|/|/root|/root/*) cd /workspace 2>/dev/null || cd /projects 2>/dev/null || cd /home/agent ;; esac
+# REX_AUTOSTART=0: a rex command in a tab must not start a private server for agent.
+exec setpriv --reuid=agent --regid=agent --init-groups \
+  env HOME=/home/agent USER=agent LOGNAME=agent SHELL=/bin/bash REX_AUTOSTART=0 /bin/bash -l "$@"
+`
+
+// workspaceHook sends a Rex terminal that starts in $HOME (no cwd, or a
+// Mac path from the host CLI) to the project folder.
+const workspaceHook = `# smolmesh: Rex terminals that would start in $HOME start in the project instead.
+if [ -n "${REX_BLOCK:-}" ] && [ "$PWD" = "$HOME" ]; then
+  if [ -d /workspace ]; then cd /workspace; elif [ -d /projects ]; then cd /projects; fi
+fi
+`
+
+// HostRexVersion is the host's Rex version, from `rex version` ("" when
+// rex isn't on the PATH). It is asked once per process; tests replace it.
+var HostRexVersion = sync.OnceValue(func() string {
+	out, err := exec.Command("rex", "version").Output()
+	if err != nil {
+		return ""
+	}
+	return ParseRexVersion(string(out))
+})
+
+// ParseRexVersion reads the version from `rex version` output ("rex 1.0.1").
+func ParseRexVersion(out string) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	f := strings.Fields(first)
+	if len(f) >= 2 && f[0] == "rex" {
+		return f[1]
+	}
+	return ""
 }

@@ -47,6 +47,7 @@ type harness struct {
 	clk   *clock.Fake
 	vm    *fake.VM
 	rex   *fake.Rex
+	vmrex *fake.Rex // rex: vm agents' own servers (withVMRex)
 	tpl   *fake.Templates
 	hn    *fake.Harness
 	aud   *audit.Log
@@ -209,7 +210,15 @@ func (h *harness) claude(addr string) *fakeClaude {
 // onLaunch plays Claude starting in a new agent block: SessionStart after
 // 300 ms, then the first prompt if the command line carries one.
 func (h *harness) onLaunch(l fake.Launch) {
+	if !slices.Contains(l.Argv, "claude") {
+		return // a VM shell or a host window (tabs.go), not the harness
+	}
 	name := strings.TrimSuffix(flagValue(l.Argv, "--name"), "-agent")
+	if name == "" { // rex: vm: claude runs in the VM's own Rex server, no smolvm exec
+		if name = flagValue(l.Argv, "-s"); l.Argv[1] == "new" {
+			name = l.Argv[2]
+		}
+	}
 	c := h.claude(name)
 	// Claude keeps a transcript in the state dir from its first start, so
 	// a later recovery passes --continue.
@@ -226,7 +235,7 @@ func (h *harness) onLaunch(l fake.Launch) {
 		if _, err := h.b.Hook(name, wire.HookParams{Event: "SessionStart", Input: raw, TTY: early}, h.clk.Now()); err != nil {
 			h.t.Fatal(err)
 		}
-		h.rex.Status(l.Block.ID, "idle", "")
+		h.rexFor(l.Block.ID).Status(l.Block.ID, "idle", "")
 		return
 	}
 	last := l.Argv[len(l.Argv)-1]
@@ -240,17 +249,25 @@ func (h *harness) onLaunch(l fake.Launch) {
 	h.clk.AfterFunc(300*time.Millisecond, func() {
 		h.hookAt(name, "SessionStart", map[string]any{"source": source, "session_id": "s-" + name})
 		if dialog != nil {
-			h.rex.SetDialog(c.block, dialog...)
+			h.rexFor(c.block).SetDialog(c.block, dialog...)
 			return
 		}
-		h.rex.Status(c.block, "idle", "")
+		h.rexFor(c.block).Status(c.block, "idle", "")
 		if strings.HasPrefix(last, "[a2a") {
 			h.clk.AfterFunc(100*time.Millisecond, func() {
-				h.rex.Status(c.block, "working", "")
+				h.rexFor(c.block).Status(c.block, "working", "")
 				h.submit(name, last)
 			})
 		}
 	})
+}
+
+// rexFor is the fake Rex server holding the block.
+func (h *harness) rexFor(block string) *fake.Rex {
+	if h.vmrex != nil && h.vmrex.Has(block) {
+		return h.vmrex
+	}
+	return h.rex
 }
 
 func flagValue(argv []string, flag string) string {
@@ -274,7 +291,7 @@ func (h *harness) onWrite(block, data string) {
 		return
 	}
 	text, _ = strings.CutSuffix(text, pasteEnd+"\r")
-	h.clk.AfterFunc(20*time.Millisecond, func() { h.rex.Status(block, "working", "") })
+	h.clk.AfterFunc(20*time.Millisecond, func() { h.rexFor(block).Status(block, "working", "") })
 	h.clk.AfterFunc(25*time.Millisecond, func() { h.submit(c.addr, text) })
 }
 
@@ -325,7 +342,7 @@ func (h *harness) up(addr string) *fakeClaude {
 // human types a prompt and submits it, as a person in the pane would.
 func (h *harness) human(addr, prompt string) {
 	c := h.claude(addr)
-	h.rex.Status(c.block, "working", "")
+	h.rexFor(c.block).Status(c.block, "working", "")
 	h.submit(addr, prompt)
 }
 
@@ -334,7 +351,7 @@ func (h *harness) human(addr, prompt string) {
 func (h *harness) work(addr, msg string) {
 	c := h.claude(addr)
 	h.hookAt(addr, "PreToolUse", map[string]any{"tool_name": "Bash"})
-	h.rex.Status(c.block, "working", msg)
+	h.rexFor(c.block).Status(c.block, "working", msg)
 }
 
 // stop ends the turn: Stop, then Claude's done status 10 ms later (the
@@ -346,7 +363,7 @@ func (h *harness) stop(addr string, backgroundTasks int) {
 		bg[i] = map[string]any{"type": "mcp", "status": "running"}
 	}
 	h.hookAt(addr, "Stop", map[string]any{"background_tasks": bg})
-	h.clk.AfterFunc(10*time.Millisecond, func() { h.rex.Status(c.block, "done", "") })
+	h.clk.AfterFunc(10*time.Millisecond, func() { h.rexFor(c.block).Status(c.block, "done", "") })
 }
 
 func (h *harness) advance(d time.Duration) { h.clk.Advance(d) }

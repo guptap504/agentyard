@@ -15,6 +15,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/control"
 	"github.com/smolmesh/smolmesh/internal/daemon"
+	"github.com/smolmesh/smolmesh/internal/disk"
 	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
@@ -152,6 +153,9 @@ func (env Env) liveState(ctx context.Context, addr string) (state.State, error) 
 	if err != nil {
 		return "", err
 	}
+	if l := live[addr]; l.State == state.Error && l.StateReason.StartFailed() {
+		return state.Stopped, nil // its start failed: nothing runs it
+	}
 	return live[addr].State, nil
 }
 
@@ -229,7 +233,7 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	b := &template.Builder{VM: smolvm.New(env.dir())}
+	b := &template.Builder{VM: smolvm.New(env.dir()), Disk: env.diskCheck(m)}
 	done := map[string]string{} // hash → the agent it was built for
 	for _, s := range specs {
 		if !slices.Contains(names, s.Address()) {
@@ -260,7 +264,12 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 		rep.Start(progress.StepTemplate, fmt.Sprintf("building template %s from %s (about a minute)", h, or(s.Toolchain.Image, "the default image")), detail)
 		if err := b.Build(progress.With(ctx, rep), p.Template); err != nil {
 			step := rep.Current()
-			rep.Fail(step, "build failed: "+err.Error(), err, "smolmesh build "+s.Address()+" -v shows each step's output", nil)
+			hint := "smolmesh build " + s.Address() + " -v shows each step's output"
+			var ns *disk.ErrNoSpace
+			if errors.As(err, &ns) {
+				hint = ns.Hint()
+			}
+			rep.Fail(step, "build failed: "+err.Error(), err, hint, nil)
 			return err
 		}
 		rep.OK(progress.StepTemplate, "built "+config.AbbrevPath(p.Template.Path, env.UserHome), detail)

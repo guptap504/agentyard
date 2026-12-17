@@ -310,15 +310,18 @@ func runOpen(ctx context.Context, args []string, env Env) error {
 	// on a terminal, with the ids in --json.
 	finish := func(res control.OpenResult, r *progress.Renderer) {
 		focused, hint := false, ""
-		if !*noFocus {
-			focused, hint = focusInRex(ctx, env, res.Session, res.SessionID)
+		switch {
+		case res.RexServer != "": // rex: vm: the session is on the VM's own server
+			hint = rexVMAttach(env, agent, res.Session, res.RexServer)
+		case !*noFocus:
+			focused, hint = focusInRex(ctx, env, res.Session, res.SessionID, "")
 		}
 		msg := fmt.Sprintf("open in Rex (session %s)", res.Session)
 		if r == nil && pf.json {
 			r, _ = pf.renderer(env, pos, false)
 		}
 		if r != nil && pf.json {
-			detail := map[string]any{"session": res.Session, "session_id": res.SessionID, "windows": res.Windows, "rex_server": env.rexServer(), "focused": focused}
+			detail := map[string]any{"session": res.Session, "session_id": res.SessionID, "windows": res.Windows, "rex_server": firstNonEmpty(res.RexServer, env.rexServer()), "focused": focused}
 			if hint != "" {
 				detail["hint"] = hint
 			}

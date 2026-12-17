@@ -18,7 +18,7 @@ agent
   peers              backend  [mesh]
   reads              -
 
-toolchain  template ef0aa57237a1
+toolchain  template f694b26075ad
   image              ghcr.io/smolmesh/agent-base:latest  [defaults]
   init               -
   mcp_packages       -
@@ -32,6 +32,8 @@ access
   egress             github.com [defaults], registry.npmjs.org [defaults], proxy.golang.org [defaults]
   ports              -
   windows            -
+  rex                host  [built-in]
+  tabs               vm  [built-in]
 
 spawn plan (what starting this agent from stopped would run)
   none: the agent runs on another host: trainer's daemon on devbox plans its spawn

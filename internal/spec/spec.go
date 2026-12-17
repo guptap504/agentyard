@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/config"
@@ -61,6 +62,8 @@ type Spec struct {
 	Ports        []config.Port      `json:"ports"`
 	Reads        []string           `json:"reads"`
 	Windows      []config.Window    `json:"windows"`
+	Rex          string             `json:"rex"`  // config.RexHost or config.RexVM: where the session lives
+	Tabs         string             `json:"tabs"` // config.TabsVM or config.TabsHost: what a plain new tab runs (rex: host)
 	Lifecycle    string             `json:"lifecycle"`
 	IdleTimeout  Duration           `json:"idle_timeout"`
 	Inbound      string             `json:"inbound"`
@@ -90,6 +93,10 @@ type Toolchain struct {
 	Init           []string `json:"init"`
 	MCPPackages    []string `json:"mcp_packages"`
 	HarnessVersion string   `json:"harness_version"`
+	// RexVersion is the Rex server layered into the template for rex: vm:
+	// the host's own version (`rex version`), so the app and both servers
+	// match. "" under rex: host.
+	RexVersion string `json:"rex_version,omitempty"`
 }
 
 // Resources are create-time settings of the instance (§2.1): changing them
@@ -142,6 +149,10 @@ func (s *Spec) Workdir() string {
 	return "/workspace"
 }
 
+// RexInVM reports whether the project's Rex session lives on a Rex server
+// inside its VM (rex: vm, P8).
+func (s *Spec) RexInVM() bool { return s.Rex == config.RexVM }
+
 // RexSession is the Rex session the agent's window lives in: the project's
 // own session, or `mesh` for orchestrators (§2).
 func (s *Spec) RexSession() string {
@@ -150,6 +161,10 @@ func (s *Spec) RexSession() string {
 	}
 	return s.Name
 }
+
+// DefaultRexVersion is the Rex a rex: vm template pins when the host's
+// version can't be read.
+const DefaultRexVersion = "1.0.1"
 
 // HarnessVersions pins the harness each template installs, so the template
 // hash changes when smolmesh moves to a new tested version. A spec can pin
@@ -172,6 +187,8 @@ func Builtin() config.Layer {
 		Inbound:          set("auto"),
 		ApprovalRequired: config.Opt[bool]{Set: true},
 		Auth:             config.Opt[config.Auth]{V: config.Auth{}, Set: true},
+		Rex:              set(config.RexHost), // rex: vm becomes the default once Rex.app attaches to a VM's server
+		Tabs:             set(config.TabsVM),
 	}
 }
 
@@ -322,6 +339,19 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 	s.Windows = get(s, layers, "windows", func(l *config.Layer) config.Opt[[]config.Window] { return l.Windows })
 	if s.Windows == nil {
 		s.Windows = []config.Window{}
+	}
+	s.Rex = get(s, layers, "rex", func(l *config.Layer) config.Opt[string] { return l.Rex })
+	s.Tabs = get(s, layers, "tabs", func(l *config.Layer) config.Opt[string] { return l.Tabs })
+	if s.RexInVM() {
+		s.Toolchain.RexVersion = HostRexVersion()
+		s.Sources["rex_version"] = FromBuiltin
+		switch _, known := RexDebs[s.Toolchain.RexVersion]; {
+		case s.Toolchain.RexVersion == "":
+			s.Toolchain.RexVersion = DefaultRexVersion
+			s.Warnings = append(s.Warnings, "rex: vm: couldn't run rex version on this Mac, so the template pins Rex "+DefaultRexVersion)
+		case !known:
+			s.Warnings = append(s.Warnings, fmt.Sprintf("rex: vm: smolmesh has no pinned Linux package for this Mac's Rex %s (it knows %s), so the agent can't start; use rex: host until smolmesh is updated", s.Toolchain.RexVersion, strings.Join(knownRex(), ", ")))
+		}
 	}
 	s.Lifecycle = get(s, layers, "lifecycle", func(l *config.Layer) config.Opt[string] { return l.Lifecycle })
 	s.IdleTimeout = Duration(get(s, layers, "idle_timeout", func(l *config.Layer) config.Opt[time.Duration] { return l.IdleTimeout }))

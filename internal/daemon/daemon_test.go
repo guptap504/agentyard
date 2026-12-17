@@ -165,18 +165,27 @@ func TestOpenStartFailure(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	_, err = d.Open(context.Background(), "backend")
-	if err == nil || !strings.Contains(err.Error(), "start failed: no space left") || !strings.Contains(err.Error(), "smolmesh log --agent backend") {
+	// Out of disk space is deterministic: not retried until there's room.
+	if err == nil || !strings.Contains(err.Error(), "start failed: no space left") || !strings.Contains(err.Error(), "isn't retried until that's fixed") || !strings.Contains(err.Error(), "smolmesh clean") {
 		t.Fatalf("open: %v", err)
 	}
 	if time.Since(start) > 5*time.Second {
 		t.Errorf("open took %v to fail", time.Since(start))
 	}
-	var last progress.Event
+	var last, state progress.Event
 	for len(events) > 0 {
-		last = <-events
+		e := <-events
+		if e.Spawn() {
+			last = e
+		} else {
+			state = e
+		}
 	}
 	if last.Op != progress.OpOpen || last.Step != progress.StepVM || last.Status != progress.Fail {
 		t.Errorf("last event: %+v", last)
+	}
+	if state.Msg != "error (no_disk_space)" {
+		t.Errorf("state event: %+v", state)
 	}
 	if !strings.Contains(logBuf.String(), `"step":"vm","status":"fail"`) {
 		t.Errorf("daemon log:\n%s", logBuf.String())
@@ -215,7 +224,7 @@ func fakeDaemon(t *testing.T, meshText string) (*Daemon, string) {
 type allTemplates struct{}
 
 func (allTemplates) Have(context.Context, spec.TemplatePlan) (bool, error) { return true, nil }
-func (allTemplates) Build(context.Context, spec.TemplatePlan) error         { return nil }
+func (allTemplates) Build(context.Context, spec.TemplatePlan) error        { return nil }
 
 // rewrite replaces a file so that its stamp surely changes.
 func rewrite(t *testing.T, path, text string) {

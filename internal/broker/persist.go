@@ -71,6 +71,10 @@ type agentRecord struct {
 	Print   string       `json:"print,omitempty"`
 	Spawned *specSummary `json:"spawned,omitempty"`
 	Create  string       `json:"create,omitempty"`
+	// The other tabs in its session (tabs.go), and under rex: vm the agent
+	// block a VM stop cut off, closed at the next start.
+	Tabs   map[string]string `json:"tabs,omitempty"`
+	CutOff *driver.Block     `json:"cut_off,omitempty"`
 }
 
 func (t *Task) record() taskRecord {
@@ -115,7 +119,12 @@ func (b *Broker) persistLocked() {
 		put(keyTask+t.ID, t.record())
 	}
 	for _, a := range b.agents {
-		put(keyAgent+a.addr, agentRecord{Block: a.block, Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs})
+		rec := agentRecord{Block: a.block, Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Tabs: a.tabs}
+		if a.cutOff.ID != "" {
+			cut := a.cutOff
+			rec.CutOff = &cut
+		}
+		put(keyAgent+a.addr, rec)
 	}
 }
 
@@ -187,23 +196,40 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	}
 	blk := rec.Block
 	how := "stopped"
+	rex := b.cfg.Rex
+	vmDown := false // rex: vm: the VM runs, but its Rex server doesn't answer
+	if a.spec.RexInVM() && m.Running && b.cfg.VMRex != nil {
+		// Its session lives on the VM's own server.
+		r := b.cfg.VMRex(spec.RexServerAddr(b.cfg.Dir, a.spec.Name))
+		if inst, ierr := r.Instance(ctx); ierr == nil {
+			rex, instance = r, inst
+			b.mu.Lock()
+			a.vmRex = r
+			b.mu.Unlock()
+		} else {
+			vmDown = true
+		}
+	}
 	switch {
 	case !m.Running && blk.ID != "":
 		how = "vanished"
 	case !m.Running:
+	case vmDown && blk.ID != "":
+		how = "vanished"
+	case vmDown:
 	case blk.ID == "" && b.cfg.Store == nil:
 		how = "unknown" // no record to go by: wait for a hook, as before persistence
 	case blk.ID == "":
 	case blk.Instance != "" && instance != "" && blk.Instance != instance:
 		how = "stale"
-		if err := b.cfg.Rex.CloseBlock(ctx, blk.SessionID, blk.ID); err != nil {
+		if err := rex.CloseBlock(ctx, blk.SessionID, blk.ID); err != nil {
 			b.mu.Lock()
 			b.audit(audit.Entry{Kind: "rex_close_failed", Agent: a.addr, Detail: map[string]any{"block": blk.ID, "error": err.Error()}})
 			b.mu.Unlock()
 		}
 	default:
-		b.cfg.Rex.Adopt(blk)
-		c, err := b.cfg.Rex.Capture(ctx, blk.ID)
+		rex.Adopt(blk)
+		c, err := rex.Capture(ctx, blk.ID)
 		switch {
 		case errors.Is(err, driver.ErrNoBlock):
 			how = "vanished"
@@ -221,6 +247,12 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	now := b.clk.Now()
 	a.stoppedByUser = rec.StoppedByUser
 	a.spawnPrint, a.spawned, a.createdAs = rec.Print, rec.Spawned, rec.Create
+	for id, k := range rec.Tabs {
+		a.tabs[id] = k
+	}
+	if rec.CutOff != nil {
+		a.cutOff = *rec.CutOff
+	}
 	if t := b.tasks[rec.Current]; t != nil && t.open() && t.To == a.addr {
 		a.current = t.ID
 	}
@@ -266,6 +298,13 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	b.audit(audit.Entry{Kind: "reconciled", Agent: a.addr, Detail: map[string]any{"block": blk.ID, "as": how, "vm_running": m.Running, "sweep": sweep}})
 	b.mu.Unlock()
 	if how == "adopted" {
+		if rex != b.cfg.Rex {
+			if stop, err := rex.WatchServer(b.ctx, func(ev driver.Event) { b.onVMServerEvent(a, rex, ev) }); err == nil {
+				b.mu.Lock()
+				a.stopVMWatch = stop
+				b.mu.Unlock()
+			}
+		}
 		b.watch(a, blk.SessionID)
 	}
 	if sweep {

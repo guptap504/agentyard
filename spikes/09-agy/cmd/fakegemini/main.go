@@ -3,9 +3,11 @@
 // agy points at it via GOOGLE_GEMINI_BASE_URL (modelProvider "gemini", any GEMINI_API_KEY).
 //
 // Script, read from the last user text of each request:
-//   CALL:<suffix>:<json-args>   reply with a functionCall to the first declared tool whose name ends in <suffix>
-//   SAY:<text>                  reply with that text
-//   anything else               reply "PONG"
+//
+//	CALL:<suffix>:<json-args>   reply with a functionCall to the first declared tool whose name ends in <suffix>
+//	SAY:<text>                  reply with that text
+//	anything else               reply "PONG"
+//
 // After a functionResponse, reply "DONE <tool>: <first 200 chars of the response>".
 // Every request is logged as one JSON line (path, header names, api-key header present, tool names, last part).
 package main
@@ -97,25 +99,24 @@ func toolNames(req map[string]any) []string {
 
 // lastUserText joins every text part of the last user content (agy appends system messages after the user's text).
 func lastUserText(req map[string]any) string {
+	// every user content after the last model content (agy may inject system messages as extra user contents)
 	cs, _ := req["contents"].([]any)
+	var texts []string
 	for i := len(cs) - 1; i >= 0; i-- {
 		c, _ := cs[i].(map[string]any)
-		if r, _ := c["role"].(string); r != "user" {
-			continue
+		if r, _ := c["role"].(string); r == "model" {
+			break
 		}
-		var b strings.Builder
 		ps, _ := c["parts"].([]any)
 		for _, pp := range ps {
 			if m, ok := pp.(map[string]any); ok {
 				if t, ok := m["text"].(string); ok {
-					b.WriteString(t)
-					b.WriteString("\n")
+					texts = append([]string{t}, texts...)
 				}
 			}
 		}
-		return b.String()
 	}
-	return ""
+	return strings.Join(texts, "\n")
 }
 
 func reply(req map[string]any, tools []string) []part {

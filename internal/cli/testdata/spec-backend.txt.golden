@@ -19,7 +19,7 @@ agent
   peers              frontend, infra  [mesh]
   reads              -
 
-toolchain  template ea3b812f2391
+toolchain  template 014c6ea90a4e
   image              ghcr.io/smolmesh/agent-base:latest  [repo]
   init               apk add go postgresql-client [repo]
   mcp_packages       @modelcontextprotocol/server-postgres  [repo]
@@ -33,29 +33,32 @@ access
   egress             github.com [defaults], registry.npmjs.org [defaults], proxy.golang.org [defaults], sum.golang.org [repo], mcp.linear.app [repo]
   ports              -  [repo]
   windows            nvim: nvim .; shell: (shell)  [repo]
+  rex                host  [built-in]
+  tabs               vm  [built-in]
 
 spawn plan (what starting this agent from stopped would run)
-1. template ~/.smolmesh/templates/ea3b812f2391.smolmachine
+1. template ~/.smolmesh/templates/014c6ea90a4e.smolmachine
    if it doesn't exist, build it (about a minute; the message waits, the sender sees building):
-     write ~/.smolmesh/templates/build/ea3b812f2391/Smolfile  (build machine: image, init)
-     write ~/.smolmesh/templates/build/ea3b812f2391/init.sh  (toolchain install: spec init, claude 2.1.351, MCP packages)
+     write ~/.smolmesh/templates/build/014c6ea90a4e/Smolfile  (build machine: image, init)
+     write ~/.smolmesh/templates/build/014c6ea90a4e/init.sh  (toolchain install: spec init, claude 2.1.351, MCP packages)
      $ smolvm machine create \
-         --name smolmesh-build-ea3b812f2391 \
-         --smolfile $HOME/.smolmesh/templates/build/ea3b812f2391/Smolfile
-     $ smolvm machine start --name smolmesh-build-ea3b812f2391
-     $ smolvm machine stop --name smolmesh-build-ea3b812f2391
+         --name smolmesh-build-014c6ea90a4e \
+         --smolfile $HOME/.smolmesh/templates/build/014c6ea90a4e/Smolfile
+     $ smolvm machine start --name smolmesh-build-014c6ea90a4e
+     $ smolvm machine stop --name smolmesh-build-014c6ea90a4e
+     $ smolvm machine update --name smolmesh-build-014c6ea90a4e --outbound-localhost-only
      $ smolvm pack create \
-         --from-vm smolmesh-build-ea3b812f2391 \
-         -o $HOME/.smolmesh/templates/ea3b812f2391
-     $ smolvm machine delete --name smolmesh-build-ea3b812f2391 -f
+         --from-vm smolmesh-build-014c6ea90a4e \
+         -o $HOME/.smolmesh/templates/014c6ea90a4e
+     $ smolvm machine delete --name smolmesh-build-014c6ea90a4e -f
 2. instance backend-agent
-   if it exists with labels smolmesh.agent=backend, smolmesh.template=ea3b812f2391, smolmesh.create=<create-hash>:
+   if it exists with labels smolmesh.agent=backend, smolmesh.template=014c6ea90a4e, smolmesh.create=<create-hash>:
      $ smolvm machine start --name backend-agent
    otherwise (recreate from the template; delete only if it exists):
      $ smolvm machine delete --name backend-agent -f
      $ smolvm machine create \
          --name backend-agent \
-         --from $HOME/.smolmesh/templates/ea3b812f2391.smolmachine \
+         --from $HOME/.smolmesh/templates/014c6ea90a4e.smolmachine \
          -u agent \
          -w /workspace \
          --cpus 4 \
@@ -84,8 +87,9 @@ spawn plan (what starting this agent from stopped would run)
          --secret-file SMOLMESH_CLAUDE_TOKEN=$HOME/.smolmesh/secrets/claude-access-token \
          --credential claude=SMOLMESH_CLAUDE_TOKEN@api.anthropic.com \
          --label smolmesh.agent=backend \
-         --label smolmesh.template=ea3b812f2391 \
-         --label smolmesh.create=<create-hash>
+         --label smolmesh.template=014c6ea90a4e \
+         --label smolmesh.create=<create-hash> \
+         --label smolmesh.home=<home-id>
      $ smolvm machine start --name backend-agent
 3. render on the host, before the harness starts:
      ~/.smolmesh/state/backend/claude/settings.json  (smolmesh hooks (21 events), permission mode bypassPermissions)
@@ -102,11 +106,11 @@ spawn plan (what starting this agent from stopped would run)
      $ rex new backend \
          --window agent \
          --json \
-         -- smolvm machine exec -it -e COLORTERM=truecolor -e TZ=Asia/Kolkata --name backend-agent -- claude --model opus --permission-mode bypassPermissions '<envelope>'
+         -- smolvm machine exec -it -u agent -e COLORTERM=truecolor -e TZ=Asia/Kolkata --name backend-agent -- claude --model opus --permission-mode bypassPermissions '<envelope>'
    otherwise:
      $ rex window new \
          -s backend agent \
          --json \
-         -- smolvm machine exec -it -e COLORTERM=truecolor -e TZ=Asia/Kolkata --name backend-agent -- claude --model opus --permission-mode bypassPermissions '<envelope>'
+         -- smolvm machine exec -it -u agent -e COLORTERM=truecolor -e TZ=Asia/Kolkata --name backend-agent -- claude --model opus --permission-mode bypassPermissions '<envelope>'
    (no --continue yet: the state dir holds no conversation; it's added once one exists)
 6. starting until SessionStart; then the input box must read empty within 5 s, or the agent is blocked

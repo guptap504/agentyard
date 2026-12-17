@@ -11,8 +11,11 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/smolmesh/smolmesh/internal/clean"
+	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/control"
 	"github.com/smolmesh/smolmesh/internal/creds"
+	"github.com/smolmesh/smolmesh/internal/disk"
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/state"
@@ -58,10 +61,11 @@ func runStatus(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
+	du := env.diskUsage(ctx)
 	if *asJSON {
-		return json.NewEncoder(env.Stdout).Encode(statusOutput{DaemonRunning: true, Status: st})
+		return json.NewEncoder(env.Stdout).Encode(statusOutput{DaemonRunning: true, Status: st, Disk: du})
 	}
-	writeStatus(env.Stdout, st)
+	writeStatus(env.Stdout, st, du)
 	return nil
 }
 
@@ -70,6 +74,61 @@ func runStatus(ctx context.Context, args []string, env Env) error {
 type statusOutput struct {
 	DaemonRunning bool `json:"daemon_running"`
 	control.Status
+	Disk *diskUsage `json:"disk,omitempty"`
+}
+
+// diskUsage is status's disk line: what this home's templates and VMs
+// take, the free space, and what smolmesh clean would free.
+type diskUsage struct {
+	clean.Usage
+	Volume string `json:"volume"` // a path on the volume with the least free space
+	Low    bool   `json:"low"`    // under disk.LowWater free
+	home   string // for ~ in the warning
+}
+
+// diskUsage measures the home's disk use (nil without Env.Free).
+func (env Env) diskUsage(ctx context.Context) *diskUsage {
+	if env.Free == nil {
+		return nil
+	}
+	m, err := config.LoadMesh(config.MeshFile(env.dir()), env.UserHome)
+	if err != nil {
+		return nil
+	}
+	p, err := clean.Make(ctx, env.cleanInputs(m, false))
+	if err != nil {
+		return nil
+	}
+	du := &diskUsage{Usage: p.Usage(), Volume: env.dir(), home: env.UserHome}
+	du.Free = -1
+	for _, path := range []string{env.dir(), env.SmolvmCache} {
+		if path == "" {
+			continue
+		}
+		if free, err := env.Free(path); err == nil && (du.Free < 0 || free < du.Free) {
+			du.Free, du.Volume = free, path
+		}
+	}
+	if du.Free < 0 {
+		return nil
+	}
+	du.Low = du.Free < disk.LowWater
+	return du
+}
+
+// writeDisk is status's disk line, and a warning when space is low.
+func writeDisk(w io.Writer, du *diskUsage) {
+	if du == nil {
+		return
+	}
+	fmt.Fprintf(w, "disk:   templates %s, VMs %s, free %s\n", disk.Human(du.Templates), disk.Human(du.VMs), disk.Human(du.Free))
+	if du.Low {
+		msg := fmt.Sprintf("warning: only %s free on the volume of %s (under %s): builds and VM creates may fail", disk.Human(du.Free), config.AbbrevPath(du.Volume, du.home), disk.Human(disk.LowWater))
+		if du.Frees > 0 {
+			msg += "; smolmesh clean frees " + disk.Human(du.Frees)
+		}
+		fmt.Fprintln(w, msg)
+	}
 }
 
 // offlineStatus is `status` with no daemon: each agent's state from
@@ -85,6 +144,7 @@ func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
 		return err
 	}
 	live := env.offlineLive(ctx, specs)
+	du := env.diskUsage(ctx)
 	st := control.Status{Live: map[string]registry.Live{}, Tasks: []wire.Task{}}
 	for _, s := range specs {
 		l, ok := live[s.Address()]
@@ -94,9 +154,10 @@ func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
 		st.Live[s.Address()] = l
 	}
 	if asJSON {
-		return json.NewEncoder(env.Stdout).Encode(statusOutput{Status: st})
+		return json.NewEncoder(env.Stdout).Encode(statusOutput{Status: st, Disk: du})
 	}
 	fmt.Fprintln(env.Stdout, "daemon: not running (it starts on demand: smolmesh up, open or restart)")
+	writeDisk(env.Stdout, du)
 	if len(specs) == 0 {
 		fmt.Fprintln(env.Stdout, "\nno agents yet: smolmesh add <path>")
 		return nil
@@ -105,7 +166,7 @@ func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
 	return nil
 }
 
-func writeStatus(w io.Writer, st control.Status) {
+func writeStatus(w io.Writer, st control.Status, du *diskUsage) {
 	if d := st.Daemon; d != nil {
 		rex := d.Rex
 		if rex == "" {
@@ -127,6 +188,7 @@ func writeStatus(w io.Writer, st control.Status) {
 	} else {
 		fmt.Fprintln(w, "daemon: running")
 	}
+	writeDisk(w, du)
 	writeAgents(w, st)
 	if len(st.Tasks) == 0 {
 		fmt.Fprintln(w, "\nno tasks")
@@ -168,6 +230,11 @@ func writeAgents(w io.Writer, st control.Status) {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", n, s, inboxText(l.Inbox), task, trace)
 	}
 	tw.Flush()
+	for _, n := range names {
+		if l := st.Live[n]; l.StartError != "" {
+			fmt.Fprintf(w, "\n%s: start failed, not retried until that's fixed (smolmesh up %s tries now): %s\n", n, n, l.StartError)
+		}
+	}
 	fmt.Fprintf(w, "\nload: %d of %d agents active on the shared subscription\n", active, len(names))
 }
 

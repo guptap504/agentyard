@@ -1,0 +1,26 @@
+Would remove (1.6 GB):
+  VM         old-agent                          0.6 GB  old isn't in mesh.yaml
+  build VM   smolmesh-build-deadbeef0000        0.7 GB  left behind by a build that didn't finish
+  template   0123456789ab                       0.2 GB  no agent's plan uses it
+  build dir  templates/.build-deadbeef0000-123  0.1 GB  the temp dir of a build that didn't finish
+  build dir  templates/build/deadbeef0000       2 KB    the Smolfile and init.sh of a build that didn't finish
+  state dir  ~/.smolmesh/state/old              12 MB   old's logins and conversation history (old isn't in mesh.yaml)
+
+Kept (in use):
+  VM         backend-agent           0.9 GB  backend's VM (running)
+  VM         gone-agent              0.7 GB  running, though gone isn't in mesh.yaml; stop it first (smolmesh stop gone, or smolvm machine stop --name gone-agent)
+  template   <used-hash>.            0.3 GB  used by backend
+  state dir  ~/.smolmesh/state/gone  1 MB    gone's logins and history; the running VM gone-agent has it mounted
+
+Not ours, left alone:
+  VM  frontend-agent  0.8 GB  made by another smolmesh home (smolmesh.home=<home-id>)
+  VM  legacy-agent    0.5 GB  another smolmesh home's (its /state is /Users/someone/other-home/state/legacy)
+  VM  stray-agent     0.1 GB  no smolmesh labels
+
+smolvm's storage seeds: 2.2 GB in $CACHE/vms/_pack-storage-seeds
+  0.6 GB of templates nothing uses: smolmesh clean --seeds removes them too
+  0.9 GB of templates in use
+  0.8 GB not tied to this home's templates (left alone)
+  smolvm's budget for them: 20 GiB, its default (SMOLVM_PACK_CACHE_MAX_BYTES sets a lower one)
+
+Nothing was removed. Run smolmesh clean --yes to remove the 1.6 GB above.

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/atomicfile"
+	"github.com/smolmesh/smolmesh/internal/disk"
 	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/spec"
@@ -53,6 +54,9 @@ type Builder struct {
 	VM Smolvm
 	// OnProgress, if set, is called as each build step starts.
 	OnProgress func(Progress)
+	// Disk, if set, is the free-space preflight a build runs before its
+	// first smolvm call: too little room fails it with a *disk.ErrNoSpace.
+	Disk *disk.Check
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
@@ -93,8 +97,87 @@ func (b *Builder) Build(ctx context.Context, t spec.TemplatePlan) error {
 		}
 		return err
 	}
+	expect := ExpectedSize(filepath.Dir(t.Path))
+	warn, err := b.Disk.Need(ctx, "build template "+t.Hash, BuildNeeds(expect), expect)
+	if err != nil {
+		return err
+	}
+	if warn != "" {
+		rep.Info(progress.StepTemplate, warn, map[string]any{"low_disk": true})
+	}
 	return b.build(ctx, t)
 }
+
+// DefaultSize is what a template is expected to take when there's none
+// to compare with: Debian, git and Claude Code pack to about 0.3 GB.
+const DefaultSize = 300_000_000
+
+// ExpectedSize is how big a new template in dir is likely to be: the
+// biggest one there, or DefaultSize.
+func ExpectedSize(dir string) int64 {
+	n := int64(DefaultSize)
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if !strings.HasSuffix(e.Name(), ".smolmachine") {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() {
+			n = max(n, fi.Size())
+		}
+	}
+	return n
+}
+
+// BuildNeeds is the free space a build needs: the build VM's disk, the
+// pack and its temp copy, about three times the template, and at least
+// 3 GB.
+func BuildNeeds(expect int64) int64 { return max(3*expect, 3*disk.GB) }
+
+// LockFile is the cross-process build lock of one template hash.
+func LockFile(templates, hash string) string {
+	return filepath.Join(templates, "."+hash+".lock")
+}
+
+// TryLock takes hash's build lock if no build holds it, for smolmesh clean
+// to remove the template or its build leftovers meanwhile. ok is false if
+// a build (in any process) holds it.
+func TryLock(templates, hash string) (unlock func(), ok bool, err error) {
+	f, err := os.OpenFile(LockFile(templates, hash), os.O_RDWR, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return func() {}, true, nil // never built here: nothing holds it
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, true, nil
+}
+
+// Building reports whether a build of hash holds its lock now.
+func Building(templates, hash string) bool {
+	unlock, ok, err := TryLock(templates, hash)
+	if err != nil {
+		return false
+	}
+	if ok {
+		unlock()
+	}
+	return !ok
+}
+
+// BuildVMPrefix starts every build machine's name (spec.PlanSpawn names
+// it smolmesh-build-<hash>).
+const BuildVMPrefix = "smolmesh-build-"
+
+// TempPrefix starts the temp dir a build packs into, in the templates dir:
+// .build-<hash>-<random>.
+const TempPrefix = ".build-"
 
 // command runs one build step, streaming its output lines to rep when the
 // VM driver can.
@@ -117,7 +200,7 @@ func (b *Builder) build(ctx context.Context, t spec.TemplatePlan) error {
 			return err
 		}
 	}
-	tmp, err := os.MkdirTemp(dir, ".build-"+t.Hash+"-")
+	tmp, err := os.MkdirTemp(dir, TempPrefix+t.Hash+"-")
 	if err != nil {
 		return err
 	}
@@ -206,7 +289,7 @@ func (b *Builder) lock(ctx context.Context, t spec.TemplatePlan, waiting func())
 		m.Unlock()
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "."+t.Hash+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(LockFile(dir, t.Hash), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		m.Unlock()
 		return nil, err

@@ -220,7 +220,7 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 			continue
 		}
 		if a == nil {
-			a = &agent{addr: r.addr, spec: r.s, m: state.New()}
+			a = &agent{addr: r.addr, spec: r.s, m: state.New(), tabs: map[string]string{}}
 			a.m.Apply(state.ChildExited{At: now}) // new: nothing runs it yet
 			b.agents[r.addr] = a
 			ch.Added = append(ch.Added, r.addr)

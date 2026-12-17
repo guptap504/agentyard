@@ -26,6 +26,9 @@ var update = flag.Bool("update", false, "rewrite the golden files")
 
 var createHash = regexp.MustCompile(`(smolmesh\.create(?:=|": "))[0-9a-f]{12}`)
 
+// homeLabel is the smolmesh.home label: it hashes the temp home.
+var homeLabel = regexp.MustCompile(`(smolmesh\.home(?:=|": "))[0-9a-f]{12}`)
+
 // fixture is a fake user home with the PLAN.md §8 example mesh: projects
 // under ~/code, specs for backend and frontend, and ~/.smolmesh/mesh.yaml.
 type fixture struct {
@@ -85,6 +88,7 @@ func (f *fixture) golden(t *testing.T, name string, got string) {
 	got = strings.ReplaceAll(got, f.home, "$HOME")
 	// The create label hashes the create argv, which holds the temp home.
 	got = createHash.ReplaceAllString(got, "${1}<create-hash>")
+	got = homeLabel.ReplaceAllString(got, "${1}<home-id>")
 	path := filepath.Join("testdata", name+".golden")
 	if *update {
 		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
@@ -317,7 +321,7 @@ func TestAddRemove(t *testing.T) {
 		"  agent     claude, the harness's default model, permissions skip, lifecycle on-demand\n" +
 		"  toolchain none detected: the template has git, curl, ripgrep and jq (add toolchain init for more)\n" +
 		"  git       not a git repository: checkpoints, rollback and land need git (run git init in it to enable them)\n" +
-		"  template  ef0aa57237a1 isn't built yet: the first start builds it (about a minute), or run smolmesh build my-docs now\n" +
+		"  template  f694b26075ad isn't built yet: the first start builds it (about a minute), or run smolmesh build my-docs now\n" +
 		"next: smolmesh open my-docs\n"; f.out.String() != want || !strings.Contains(f.err.String(), "access.reads is ignored") {
 		t.Errorf("add output %q, stderr %q", f.out, f.err)
 	}

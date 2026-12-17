@@ -232,13 +232,13 @@ func TestProgressFailure(t *testing.T) {
 	var log eventLog
 	h := newHarness(t, withEvents(&log))
 	log.take("backend")
-	h.vm.Fail["create"] = errors.New("smolvm machine create: no space left (IO)")
+	h.vm.Fail["create"] = errors.New("smolvm machine create: the machine database is busy (STORAGE_ERROR)")
 	h.b.Up("backend")
 	h.advance(2 * time.Second)
 	evs := log.take("backend")
 	checkSteps(t, evs, []string{"spec ok", "template ok", "vm fail"})
 	e := evs[len(evs)-1]
-	if !e.Final() || !strings.Contains(e.Msg, "start failed (retrying in 30s)") || e.Str(progress.DetailError) != "smolvm machine create: no space left (IO)" ||
+	if !e.Final() || !strings.Contains(e.Msg, "start failed (retrying in 30s)") || e.Str(progress.DetailError) != "smolvm machine create: the machine database is busy (STORAGE_ERROR)" ||
 		!strings.Contains(e.Str(progress.DetailHint), "smolmesh log --agent backend") {
 		t.Errorf("fail: %q %v", e.Msg, e.Detail)
 	}

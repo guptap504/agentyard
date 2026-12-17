@@ -42,6 +42,7 @@ const (
 	MethodOpen     = "open"     // AgentParams → OpenResult
 	MethodShutdown = "shutdown" // → {}; the daemon exits, agents keep running
 	MethodReset    = "reset"    // AgentParams → ResetResult (a Resetter daemon only)
+	MethodShell    = "shell"    // ShellParams → ShellResult (a Sheller daemon only)
 )
 
 // SocketPath is the daemon's control socket.
@@ -115,6 +116,26 @@ type OpenResult struct {
 	SessionID string   `json:"session_id"` // Rex ID
 	Windows   []string `json:"windows"`    // window labels, agent first
 	Started   bool     `json:"started"`    // this open started the agent (it was stopped)
+	// RexServer is the server the session is on when it isn't the
+	// daemon's own: under rex: vm, the VM's (unix://…/rex/<project>.sock).
+	RexServer string `json:"rex_server,omitempty"`
+}
+
+// ShellParams asks for a shell (or a command) in a project's session: in
+// its VM, or with Host on the Mac in the project folder.
+type ShellParams struct {
+	Agent   string   `json:"agent"`
+	Host    bool     `json:"host,omitempty"`
+	Command []string `json:"command,omitempty"` // empty: a login shell
+}
+
+// ShellResult is the window `smolmesh shell` opened.
+type ShellResult struct {
+	OpenResult
+	Window   string `json:"window"`    // its label
+	WindowID string `json:"window_id"` // Rex ID
+	Block    string `json:"block"`     // Rex ID
+	Host     bool   `json:"host"`      // on the Mac
 }
 
 // Lifecycle is what a full daemon adds: starting and stopping agents.
@@ -139,6 +160,12 @@ type Progress interface {
 // subscription can start with them (`smolmesh events --since 10m`).
 type Replayer interface {
 	SubscribeEventsReplay(agents []string, r progress.Replay) (<-chan progress.Event, func())
+}
+
+// Sheller is a daemon that opens shells in a project's session (smolmesh
+// shell).
+type Sheller interface {
+	Shell(ctx context.Context, p ShellParams) (ShellResult, error)
 }
 
 // Resetter is a daemon that can forget an agent's tasks before `smolmesh
@@ -298,6 +325,16 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 			return nil, err
 		}
 		return rs.ResetAgent(ctx, p.Agent)
+	case MethodShell:
+		sh, ok := d.(Sheller)
+		if !ok {
+			return nil, fmt.Errorf("unknown method %s", m.Method)
+		}
+		var p ShellParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		return sh.Shell(ctx, p)
 	}
 	lc, ok := d.(Lifecycle)
 	if !ok {
@@ -459,6 +496,13 @@ func (c *Client) Restart(ctx context.Context, agent string) error {
 func (c *Client) Open(ctx context.Context, agent string) (OpenResult, error) {
 	var r OpenResult
 	err := c.call(ctx, MethodOpen, AgentParams{Agent: agent}, &r)
+	return r, err
+}
+
+// Shell opens a shell (or p.Command) in the project's session.
+func (c *Client) Shell(ctx context.Context, p ShellParams) (ShellResult, error) {
+	var r ShellResult
+	err := c.call(ctx, MethodShell, p, &r)
 	return r, err
 }
 

@@ -42,7 +42,7 @@ func (h *harness) task(id string) map[string]any {
 func (h *harness) launchesOf(vm string) int {
 	n := 0
 	for _, l := range h.rex.Launches() {
-		if flagValue(l.Argv, "--name") == vm {
+		if flagValue(l.Argv, "--name") == vm && slices.Contains(l.Argv, "claude") {
 			n++
 		}
 	}

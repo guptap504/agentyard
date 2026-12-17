@@ -835,6 +835,12 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
   - **Real-VM test** (fake harness): clone 42 ms, VM create 0.56 s, delivered 0.86 s, land 0.13 s, cleanup 0.15 s; 1.85 s in all.
   - **Left:** `rex: vm` workers; merging a worker's memory back; `clean` of leftover `work/` dirs; a run with real Claude.
 - [ ] Codex harness, `smolmesh move` (needs a Linux host), Windows.
+- **Checked with real Claude (haiku) on 2026-12-18**, through the A2A endpoint with curl as the outside client:
+  - **ephemeral backend:** a worker committed and landed `smolmesh/t-2` in 29 s, with its tests passing. Your checkout stayed on main, and the VM and clone were removed.
+  - **pause / kill / resume:** the task was held as `paused`, kill cancelled it, and no worker started after resume.
+  - **rollback:** the preview was clear, and a worker's task points at its branch.
+  - **idle_timeout:** an on-demand agent stopped at exactly 60 s.
+  - **lead orchestrator:** it split one request into backend and frontend tasks, and both committed with passing tests (49 s).
 
 ---
 

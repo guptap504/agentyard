@@ -87,15 +87,7 @@ func newServiceSpec(env Env) (serviceSpec, error) {
 	}
 	dir := env.dir()
 	s := serviceSpec{Exe: exe, Dir: dir, LogFile: daemon.LogFile(dir)}
-	// The daemon runs smolvm, rex and ssh: give it the PATH they're on now.
-	path := env.Getenv("PATH")
-	if path == "" {
-		path = "/usr/local/bin:/usr/bin:/bin"
-	}
-	if d := filepath.Dir(exe); !slicesContains(filepath.SplitList(path), d) {
-		path = d + string(filepath.ListSeparator) + path
-	}
-	s.Env = append(s.Env, [2]string{"PATH", path}, [2]string{"SMOLMESH_HOME", dir})
+	s.Env = append(s.Env, [2]string{"PATH", servicePath(env.Getenv("PATH"), exe)}, [2]string{"SMOLMESH_HOME", dir})
 	for _, k := range []string{daemon.EnvRexServer, "SMOLMESH_LOG"} {
 		if v := env.Getenv(k); v != "" {
 			s.Env = append(s.Env, [2]string{k, v})
@@ -311,4 +303,33 @@ func serviceStatus(ctx context.Context, env Env, s serviceSpec) error {
 	}
 	fmt.Fprintf(env.Stdout, "service: installed (%s)\nstate:   %s\nlog:     %s\n", s.Path, state, s.LogFile)
 	return nil
+}
+
+// serviceTools are what the daemon runs.
+var serviceTools = []string{"smolvm", "rex", "ssh", "git"}
+
+// servicePath is the daemon's PATH at login: this executable's folder,
+// the folders serviceTools are in on the PATH now, then the system ones.
+// Not the whole PATH: a shell's PATH carries folders that only exist in
+// that session.
+func servicePath(path, exe string) string {
+	var dirs []string
+	add := func(d string) {
+		if d != "" && !slicesContains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	add(filepath.Dir(exe))
+	for _, tool := range serviceTools {
+		for _, d := range filepath.SplitList(path) {
+			if fi, err := os.Stat(filepath.Join(d, tool)); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+				add(d)
+				break
+			}
+		}
+	}
+	for _, d := range []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"} {
+		add(d)
+	}
+	return strings.Join(dirs, string(filepath.ListSeparator))
 }

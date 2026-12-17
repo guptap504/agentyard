@@ -83,7 +83,8 @@ its own Rex session, and lets the agents hand work to each other.
 Usage: smolmesh [-S rex-server] <command> …
 
 Start here
-  add <path> [--name N] [--peer P]…  register a project folder; detects its toolchain (--no-detect skips)
+  add <path> [--name N] [--peer P]…  register a project folder; detects its toolchain (--no-detect skips);
+                                     --harness agy and --model M pick the coding agent
   peer <a> <b> [--one-way]           let a and b message each other (--one-way: only a → b)
   open <project> [--no-focus]        the project's Rex session, its agent started if stopped; shown in Rex.app
   shell <project> [--host] [-- cmd]  a new window in the session: a shell (or cmd) in its VM; --host: a Mac shell

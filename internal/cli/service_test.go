@@ -54,7 +54,7 @@ func TestServiceLaunchd(t *testing.T) {
 	for _, want := range []string{
 		"<string>dev.smolmesh.daemon</string>",
 		"<string>/opt/smol mesh/bin/smolmesh</string>\n\t\t<string>daemon</string>",
-		"<key>PATH</key>\n\t\t<string>/opt/smol mesh/bin:/usr/bin:/bin</string>",
+		"<key>PATH</key>\n\t\t<string>/opt/smol mesh/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>",
 		"<key>SMOLMESH_HOME</key>\n\t\t<string>" + filepath.Join(env.UserHome, ".smolmesh") + "</string>",
 		"<key>SMOLMESH_REX_SERVER</key>",
 		"<key>RunAtLoad</key>\n\t<true/>",
@@ -101,7 +101,7 @@ func TestServiceSystemd(t *testing.T) {
 	}
 	for _, want := range []string{
 		`ExecStart="/opt/smol mesh/bin/smolmesh" daemon`,
-		`Environment="PATH=/opt/smol mesh/bin:/usr/bin:/bin"`,
+		`Environment="PATH=/opt/smol mesh/bin:/usr/bin:/bin:/usr/sbin:/sbin"`,
 		"Environment=SMOLMESH_HOME=" + filepath.Join(env.UserHome, ".smolmesh"),
 		"Restart=on-failure", "KillMode=process", "WantedBy=default.target",
 		"StandardError=append:" + filepath.Join(env.UserHome, ".smolmesh", "smolmeshd.log"),
@@ -125,5 +125,21 @@ func TestServiceSystemd(t *testing.T) {
 	}
 	if code := Run(ctx, []string{"service", "frob"}, env); code != 2 {
 		t.Errorf("unknown subcommand: %d", code)
+	}
+}
+
+// The unit's PATH is the tools' folders, not the installing shell's PATH.
+func TestServicePath(t *testing.T) {
+	tmp := t.TempDir()
+	tools, session := filepath.Join(tmp, "tools"), filepath.Join(tmp, "session-only")
+	os.MkdirAll(tools, 0o755)
+	os.MkdirAll(session, 0o755)
+	for _, f := range []string{"smolvm", "rex"} {
+		os.WriteFile(filepath.Join(tools, f), []byte("#!/bin/sh\n"), 0o755)
+	}
+	os.WriteFile(filepath.Join(session, "rm"), []byte("#!/bin/sh\n"), 0o755)
+	got := servicePath(session+":"+tools+":/usr/bin", "/opt/sm/bin/smolmesh")
+	if want := "/opt/sm/bin:" + tools + ":/usr/bin:/bin:/usr/sbin:/sbin"; got != want {
+		t.Errorf("servicePath = %q, want %q", got, want)
 	}
 }

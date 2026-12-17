@@ -24,7 +24,8 @@ Turn it on in mesh.yaml (the daemon picks it up within seconds):
     clients:
       webtool: { peers: [backend] }   # the principal http:webtool may message backend
 
-The token is generated into ~/.smolmesh/secrets/a2a-token on first use
+The token is generated into $SMOLMESH_HOME/secrets/a2a-token (default
+~/.smolmesh) on first use
 (or set token: env:VAR, file:PATH or keychain:SERVICE). A client may have
 its own token: clients.<name>.token.
 `

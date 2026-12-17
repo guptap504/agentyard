@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -98,6 +99,9 @@ func runLog(ctx context.Context, args []string, env Env) error {
 		print(e)
 		f.After = e.ID
 	}
+	if human != nil && f.Task != "" {
+		writeTaskFooter(env.Stdout, f.Task, entries)
+	}
 	for *follow {
 		select {
 		case <-ctx.Done():
@@ -159,38 +163,134 @@ func (env Env) liveState(ctx context.Context, addr string) (state.State, error) 
 	return live[addr].State, nil
 }
 
-// runRollback is `smolmesh rollback <agent> <task>`: restore the project
-// folder to the checkpoint taken before the task (§4.2).
+// runRollback is `smolmesh rollback <agent> <task> [--yes] [--force]`:
+// show what restoring the project folder to the checkpoint taken before
+// the task would undo (its commits and diffstat), and with --yes do it.
+// It refuses while the agent is working, or while the folder has
+// uncommitted changes, unless --force; either way what it replaces is
+// kept at refs/smolmesh/undone/<task>.
 func runRollback(ctx context.Context, args []string, env Env) error {
-	fs := newFlagSet("rollback", "rollback [--force] <agent> <task>", env)
-	force := fs.Bool("force", false, "even while the agent is working")
+	fs := newFlagSet("rollback", "rollback <agent> <task> [--yes] [--force]  (without --yes it only shows what it would undo)", env)
+	yes := fs.Bool("yes", false, "roll back (without it, only show what would be undone)")
+	force := fs.Bool("force", false, "even while the agent is working, or with uncommitted changes in the folder")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return flagErr(err)
 	}
 	if len(pos) != 2 {
-		return usagef("usage: smolmesh rollback <agent> <task>")
+		return usagef("usage: smolmesh rollback <agent> <task> [--yes] [--force]")
 	}
 	s, err := env.localSpec(pos[0])
 	if err != nil {
 		return err
 	}
 	if s.Path == "" {
-		return fmt.Errorf("%s has no project folder", s.Address())
+		return fmt.Errorf("%s has no project folder of its own (an orchestrator's projects are rolled back through their own agents)", s.Address())
 	}
-	st, err := env.liveState(ctx, s.Address())
+	task, where := pos[1], config.AbbrevPath(s.Path, env.UserHome)
+	g := checkpoint.Git{}
+	pv, err := g.Preview(ctx, s.Path, task)
 	if err != nil {
 		return err
 	}
-	if !*force && (st == state.Working || st == state.Waiting || st == state.Blocked) {
-		return fmt.Errorf("%s is %s: stop it first, or pass --force", s.Address(), st)
+	w := env.Stdout
+	if pv.Nothing() {
+		fmt.Fprintf(w, "%s: nothing to undo: %s is the same as at the checkpoint before %s (%s)\n", s.Address(), where, task, short7(pv.Checkpoint))
+		return nil
 	}
-	saved, err := checkpoint.Git{}.Restore(ctx, s.Path, pos[1])
+	writeRollbackPreview(w, s.Address(), where, task, pv)
+	// Refusals, unless --force.
+	l, err := env.liveOf(ctx, s.Address())
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(env.Stdout, "%s: restored %s to before %s; what it replaced is saved at %s (%s)\n", s.Address(), s.Path, pos[1], checkpoint.RollbackRef(pos[1]), short(saved))
+	var refuse []string
+	switch {
+	case l == nil:
+	case l.State == state.Working || l.State == state.Waiting || l.State == state.Blocked || l.State == state.Starting:
+		what := string(l.State)
+		if l.Task != nil {
+			what += " on " + *l.Task
+		}
+		refuse = append(refuse, fmt.Sprintf("%s is %s in that folder: let it finish, or smolmesh stop %s", s.Address(), what, s.Address()))
+	}
+	if len(pv.Dirty) > 0 {
+		refuse = append(refuse, fmt.Sprintf("%s has uncommitted changes (%s): commit or stash them first", where, plural(len(pv.Dirty), "path")))
+	}
+	if len(refuse) > 0 && !*force {
+		return fmt.Errorf("not rolling back: %s. --force rolls back anyway (what it replaces is kept at %s)", strings.Join(refuse, "; "), checkpoint.UndoneRef(task))
+	}
+	if !*yes {
+		fmt.Fprintf(w, "Nothing changed yet: smolmesh rollback %s %s --yes rolls back.\n", s.Address(), task)
+		return nil
+	}
+	saved, err := g.Restore(ctx, s.Path, task)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "%s: rolled %s back to before %s.\n", s.Address(), where, task)
+	fmt.Fprintf(w, "What it replaced is kept at %s (%s). To get it back:\n  %s\n", checkpoint.UndoneRef(task), short7(saved), checkpoint.UndoCommand(where, task))
 	return nil
+}
+
+// writeRollbackPreview says what a rollback undoes: the commits since the
+// checkpoint and the files that differ from it.
+func writeRollbackPreview(w io.Writer, addr, where, task string, pv checkpoint.Preview) {
+	fmt.Fprintf(w, "smolmesh rollback %s %s puts %s back to the checkpoint taken before %s (%s", addr, task, where, task, short7(pv.Checkpoint))
+	if pv.Base != "" {
+		fmt.Fprintf(w, ", on top of %s", short7(pv.Base))
+	}
+	fmt.Fprintln(w, ").")
+	if n := len(pv.Commits); n > 0 {
+		on := ""
+		if pv.Branch != "" {
+			on = " from " + pv.Branch
+		}
+		fmt.Fprintf(w, "It removes %s%s:\n", plural(n, "commit"), on)
+		for _, c := range pv.Commits {
+			fmt.Fprintf(w, "  %s\n", c)
+		}
+	}
+	if pv.DiffStat != "" {
+		fmt.Fprintln(w, "and these changes since the checkpoint (uncommitted ones included):")
+		for _, l := range strings.Split(pv.DiffStat, "\n") {
+			fmt.Fprintf(w, "  %s\n", strings.TrimSpace(l))
+		}
+	}
+	if len(pv.Dirty) > 0 {
+		fmt.Fprintf(w, "%s has uncommitted changes now (%s); they're replaced too.\n", where, plural(len(pv.Dirty), "path"))
+	}
+	fmt.Fprintf(w, "Nothing is lost: what it replaces is kept at %s.\n", checkpoint.UndoneRef(task))
+}
+
+func short7(sha string) string { return sha[:min(len(sha), 7)] }
+
+func plural(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
+// liveOf is the agent's live record from a running daemon (no autostart);
+// nil when no daemon runs.
+func (env Env) liveOf(ctx context.Context, addr string) (*registry.Live, error) {
+	src, err := env.Dial(ctx, env.dir())
+	if errors.Is(err, registry.ErrNoDaemon) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	live, err := src.Live(ctx)
+	if err != nil {
+		return nil, err
+	}
+	l, ok := live[addr]
+	if !ok {
+		return nil, nil
+	}
+	return &l, nil
 }
 
 func short(sha string) string { return sha[:min(len(sha), 12)] }

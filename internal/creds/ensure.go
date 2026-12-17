@@ -17,7 +17,8 @@ import (
 // --secret-file, before the harness makes its first request.
 type Projector struct {
 	Home   string
-	Claude Source // the host login, for auth reuse
+	Claude Source // the host Claude login, for auth reuse
+	Agy    Source // the host agy login, for agy's auth reuse
 	Run    Runner // for keychain: API key refs
 	Getenv func(string) string
 	Now    func() time.Time // default time.Now
@@ -75,7 +76,15 @@ func (pr *Projector) Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) err
 	rep := progress.From(ctx)
 	rep.Begin(progress.StepCreds)
 	if len(p.Credentials) == 0 {
-		rep.Skip(progress.StepCreds, "no credentials to project", nil)
+		if s.Harness == "agy" && p.AuthMode == spec.AuthLogin {
+			msg := "login mode: nothing projected; log in once in the agent's pane (agy shows its sign-in screen), and the login is kept in its state dir"
+			if p.AuthNote != "" {
+				msg += " (" + p.AuthNote + ")"
+			}
+			rep.Skip(progress.StepCreds, msg, map[string]any{"kind": "login"})
+		} else {
+			rep.Skip(progress.StepCreds, "no credentials to project", nil)
+		}
 	}
 	for _, c := range p.Credentials {
 		hosts := strings.Join(c.Hosts, ", ")
@@ -116,6 +125,30 @@ func (pr *Projector) Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) err
 				rep.Info(progress.StepCreds, "the host login itself ends at "+st.LoginEnds.Local().Format("Jan 2 15:04")+": log in to claude on the host again before then", nil)
 			case st.Stale:
 				rep.Info(progress.StepCreds, "it expires soon and nothing has refreshed it: run claude on the host once", nil)
+			}
+		case c.File == AgyTokenFile(pr.Home):
+			if pr.Agy == nil {
+				return fmt.Errorf("%w: no agy source configured", ErrNoLogin)
+			}
+			r := AgyRefresher(pr.Agy, pr.Home)
+			r.Now = pr.Now
+			st, err := r.Check(ctx)
+			if err != nil {
+				return fmt.Errorf("%w; or set auth: { agy: { mode: login } } to log in inside the agent, or an api_key", err)
+			}
+			msg := "reusing the host agy login"
+			detail := map[string]any{"kind": "host_login", "harness": "agy", "hosts": c.Hosts, "refreshed": st.Refreshed}
+			if st.Refreshed {
+				msg += ", just re-read from the host"
+			}
+			msg += "; swapped in on egress to " + hosts
+			if !st.Expires.IsZero() {
+				msg += "; " + ExpiryText(st.Expires, pr.now()) + "; renewed only while agy runs on the host"
+				detail["expires"] = st.Expires.UTC().Format(time.RFC3339)
+			}
+			rep.OK(progress.StepCreds, msg, detail)
+			if st.Stale || (!st.Expires.IsZero() && !st.Expires.After(pr.now())) {
+				rep.Info(progress.StepCreds, "it expires soon and nothing has refreshed it: run agy on the host once, or set an api_key for always-on agy agents", nil)
 			}
 		default:
 			return fmt.Errorf("don't know how to fill credential %s (%s)", c.Env, c.File)

@@ -1,0 +1,281 @@
+package agy
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/creds"
+	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
+	"github.com/smolmesh/smolmesh/internal/harness"
+	"github.com/smolmesh/smolmesh/internal/spec"
+)
+
+const ph = "SMOL_PLACEHOLDER_AGY_0123456789ABCDEF0123456789ABCDEF"
+
+type fakeVM struct {
+	out   string
+	calls [][]string
+}
+
+func (f *fakeVM) Output(_ context.Context, name string, _ smolvm.ExecOpts, argv []string) ([]byte, error) {
+	f.calls = append(f.calls, append([]string{name}, argv...))
+	return []byte(f.out), nil
+}
+
+type fakeCreds struct{ n int }
+
+func (f *fakeCreds) Ensure(context.Context, *spec.Spec, *spec.Plan) error { f.n++; return nil }
+
+func setup(t *testing.T, entry string) (*spec.Spec, *spec.Plan, string) {
+	t.Helper()
+	home, proj := t.TempDir(), t.TempDir()
+	m, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  a: { path: "+proj+", harness: agy"+entry+" }\n"), "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := spec.Resolve(m, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := spec.PlanSpawn(s, spec.Env{Dir: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, p, home
+}
+
+func readJSON(t *testing.T, path string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v map[string]any
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return v
+}
+
+func gemini(s *spec.Spec, home, name string) string {
+	return filepath.Join(spec.AgyConfigDir(s.StateDir(home)), name)
+}
+
+func TestRenderReuse(t *testing.T) {
+	s, p, home := setup(t, ", auth: { agy: { mode: reuse } }")
+	// What creds would have projected: non-secret meta only matters here.
+	os.MkdirAll(filepath.Join(home, "secrets"), 0o700)
+	os.WriteFile(creds.AgyTokenFile(home), []byte("ya29.real-token-never-in-the-vm"), 0o600)
+	os.WriteFile(filepath.Join(home, "secrets", "agy-access-token.meta.json"), []byte(`{"expiresAt":1797595200000,"auth_method":"consumer","token_type":"Bearer","id_token_email":"me@example.com"}`), 0o600)
+	vm := &fakeVM{out: ph + "\n"}
+	fc := &fakeCreds{}
+	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	r := &Renderer{VM: vm, Creds: fc, Home: home, Now: func() time.Time { return now }}
+	if err := r.Render(context.Background(), s, p, true); err != nil {
+		t.Fatal(err)
+	}
+	if fc.n != 1 || len(vm.calls) != 1 || !strings.Contains(strings.Join(vm.calls[0], " "), "$SMOLMESH_AGY_TOKEN") {
+		t.Errorf("creds %d, vm calls %v", fc.n, vm.calls)
+	}
+	if fi, err := os.Stat(spec.AgyConfigDir(s.StateDir(home))); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("agy home: %v %v", fi, err)
+	}
+	tok := readJSON(t, gemini(s, home, spec.AgyToken))
+	inner := tok["token"].(map[string]any)
+	if inner["access_token"] != ph || inner["token_type"] != "Bearer" || tok["auth_method"] != "consumer" || tok["id_token_email"] != "me@example.com" {
+		t.Errorf("token file %v", tok)
+	}
+	if _, ok := inner["refresh_token"]; ok {
+		t.Error("the VM's login has a refresh token")
+	}
+	if exp, _ := time.Parse(time.RFC3339, inner["expiry"].(string)); exp.Sub(now) < 300*24*time.Hour {
+		t.Errorf("expiry %v: should be far out (the host keeps the real token fresh)", inner["expiry"])
+	}
+	// No real token anywhere in the state dir.
+	filepath.Walk(s.StateDir(home), func(path string, fi os.FileInfo, err error) error {
+		if err == nil && fi.Mode().IsRegular() {
+			if b, _ := os.ReadFile(path); strings.Contains(string(b), "ya29.real") {
+				t.Errorf("%s holds the token", path)
+			}
+			if fi.Mode().Perm() != 0o600 {
+				t.Errorf("%s mode %v", path, fi.Mode())
+			}
+		}
+		return nil
+	})
+	settings := readJSON(t, gemini(s, home, spec.AgySettings))
+	if _, ok := settings["modelProvider"]; ok {
+		t.Errorf("reuse sets modelProvider: %v", settings)
+	}
+	onb := readJSON(t, gemini(s, home, spec.AgyOnboarding))
+	if onb["onboardingComplete"] != true {
+		t.Errorf("onboarding %v", onb)
+	}
+}
+
+func TestRenderMerges(t *testing.T) {
+	s, p, home := setup(t, ", auth: { agy: { api_key: env:K } }, mcp: { linear: { url: \"https://mcp.linear.app/mcp\" }, fs: { command: [mcp-fs, /workspace], env: { A: b } } }")
+	dir := spec.AgyConfigDir(s.StateDir(home))
+	os.MkdirAll(filepath.Join(dir, "antigravity-cli"), 0o700)
+	os.MkdirAll(filepath.Join(dir, "config"), 0o700)
+	// What agy and the user left there.
+	os.WriteFile(filepath.Join(dir, spec.AgySettings), []byte(`{"trustedWorkspaces":["/peers/x"],"permissions":{"allow":["mcp(smolmesh/*)"],"deny":["x"]},"colorScheme":"dark","modelProvider":"vertex"}`), 0o600)
+	os.WriteFile(filepath.Join(dir, spec.AgyHooks), []byte(`{"mine":{"Stop":[{"type":"command","command":"say done"}]},"smolmesh":{"Stop":[]}}`), 0o600)
+	os.WriteFile(filepath.Join(dir, spec.AgyMCP), []byte(`{"mcpServers":{"added-in-vm":{"command":"x"}},"other":1}`), 0o600)
+	os.WriteFile(filepath.Join(dir, spec.AgyToken), []byte(`{"token":{"access_token":"SMOL_PLACEHOLDER_OLD"}}`), 0o600)
+	r := &Renderer{VM: &fakeVM{}, Home: home}
+	if err := r.Render(context.Background(), s, p, false); err != nil {
+		t.Fatal(err)
+	}
+	st := readJSON(t, filepath.Join(dir, spec.AgySettings))
+	if st["modelProvider"] != "gemini" || st["colorScheme"] != "dark" {
+		t.Errorf("settings %v", st)
+	}
+	if tw := st["trustedWorkspaces"].([]any); !slices.Contains(tw, any("/peers/x")) || !slices.Contains(tw, any("/workspace")) {
+		t.Errorf("trusted %v", tw)
+	}
+	if perms := st["permissions"].(map[string]any); perms["deny"] == nil || len(perms["allow"].([]any)) != 1 {
+		t.Errorf("permissions %v (skip mode leaves agy's own rules)", perms)
+	}
+	hooks := readJSON(t, filepath.Join(dir, spec.AgyHooks))
+	if hooks["mine"] == nil || len(hooks["smolmesh"].(map[string]any)) != len(spec.AgyHookEvents) {
+		t.Errorf("hooks %v", hooks)
+	}
+	mcp := readJSON(t, filepath.Join(dir, spec.AgyMCP))
+	servers := mcp["mcpServers"].(map[string]any)
+	if servers["added-in-vm"] != nil || servers["smolmesh"] == nil || mcp["other"] == nil {
+		t.Errorf("mcp %v", mcp)
+	}
+	if l := servers["linear"].(map[string]any); l["serverUrl"] != "https://mcp.linear.app/mcp" {
+		t.Errorf("linear %v", l)
+	}
+	if fs := servers["fs"].(map[string]any); fs["command"] != "mcp-fs" || fs["env"].(map[string]any)["A"] != "b" {
+		t.Errorf("fs %v", fs)
+	}
+	if _, err := os.Stat(filepath.Join(dir, spec.AgyToken)); !os.IsNotExist(err) {
+		t.Error("api_key mode left the placeholder login")
+	}
+}
+
+func TestRenderKeepsVMLogin(t *testing.T) {
+	// login mode: the login made in the pane is never touched.
+	s, p, home := setup(t, ", auth: { agy: { mode: login } }")
+	dir := spec.AgyConfigDir(s.StateDir(home))
+	os.MkdirAll(filepath.Join(dir, "antigravity-cli"), 0o700)
+	login := `{"token":{"access_token":"ya29.vm","refresh_token":"1//vm"},"auth_method":"consumer"}`
+	os.WriteFile(filepath.Join(dir, spec.AgyToken), []byte(login), 0o600)
+	if err := (&Renderer{VM: &fakeVM{}, Home: home}).Render(context.Background(), s, p, false); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, spec.AgyToken)); string(b) != login {
+		t.Errorf("login mode changed the VM's login: %s", b)
+	}
+	// Explicit reuse moves it aside instead of overwriting it.
+	s, p, _ = setupAt(t, home, s.Path, ", auth: { agy: { mode: reuse } }")
+	if err := (&Renderer{VM: &fakeVM{out: ph}, Home: home}).Render(context.Background(), s, p, false); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, LoginBackup)); string(b) != login {
+		t.Errorf("backup %q", b)
+	}
+	if tok := readJSON(t, filepath.Join(dir, spec.AgyToken)); tok["token"].(map[string]any)["access_token"] != ph {
+		t.Errorf("token %v", tok)
+	}
+}
+
+func setupAt(t *testing.T, home, proj, entry string) (*spec.Spec, *spec.Plan, string) {
+	t.Helper()
+	m, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  a: { path: "+proj+", harness: agy"+entry+" }\n"), "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := spec.Resolve(m, "a")
+	p, err := spec.PlanSpawn(s, spec.Env{Dir: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, p, home
+}
+
+func TestRenderRefusesNonPlaceholder(t *testing.T) {
+	s, p, home := setup(t, ", auth: { agy: { mode: reuse } }")
+	err := (&Renderer{VM: &fakeVM{out: "ya29.a-real-token-if-unbound"}, Home: home}).Render(context.Background(), s, p, true)
+	if err == nil || strings.Contains(err.Error(), "ya29") || !strings.Contains(err.Error(), "isn't a smolvm placeholder") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestRenderSymlinks(t *testing.T) {
+	// The guest can plant symlinks in its state dir; host writes never follow them.
+	s, p, home := setup(t, ", auth: { agy: { mode: login } }")
+	outside := t.TempDir()
+	dir := spec.AgyConfigDir(s.StateDir(home))
+	os.MkdirAll(dir, 0o700)
+	os.Symlink(outside, filepath.Join(dir, "config"))
+	os.MkdirAll(filepath.Join(dir, "antigravity-cli", "cache"), 0o700)
+	os.Symlink(filepath.Join(outside, "victim.json"), filepath.Join(dir, spec.AgySettings))
+	if err := (&Renderer{VM: &fakeVM{}, Home: home}).Render(context.Background(), s, p, false); err != nil {
+		t.Fatal(err)
+	}
+	if ents, _ := os.ReadDir(outside); len(ents) != 0 {
+		t.Errorf("wrote through a symlink: %v", ents)
+	}
+	if fi, err := os.Lstat(filepath.Join(dir, "config")); err != nil || !fi.IsDir() {
+		t.Errorf("config: %v %v", fi, err)
+	}
+}
+
+func TestValidateMCP(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"mcpServers":{"a":{"command":"x","tools":{"eager":true}}}}`: "tools.eager must be an object",
+		`{"mcpServers":{"a":{}}}`:                                     "neither command nor serverUrl",
+		`{"mcpServers":{"a":{"command":"x","timeoutSeconds":0}}}`:     "timeoutSeconds",
+		`{"mcpServers":[]}`:                                           "isn't an object",
+	} {
+		var v map[string]any
+		json.Unmarshal([]byte(in), &v)
+		if err := ValidateMCP(v); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", in, err)
+		}
+	}
+	_, p, _ := setup(t, "")
+	for _, f := range p.Render {
+		if strings.HasSuffix(f.Path, spec.AgyMCP) {
+			var v map[string]any
+			json.Unmarshal([]byte(f.Content), &v)
+			if err := ValidateMCP(v); err != nil {
+				t.Errorf("the planned config fails: %v", err)
+			}
+		}
+	}
+}
+
+func TestMux(t *testing.T) {
+	s, p, _ := setup(t, "")
+	var got string
+	m := harness.Mux{Claude: recorder{"claude", &got}, Agy: recorder{"agy", &got}}
+	if err := m.Render(context.Background(), s, p, false); err != nil || got != "agy" {
+		t.Errorf("agy → %q %v", got, err)
+	}
+	s.Harness = "codex"
+	if err := m.Render(context.Background(), s, p, false); err == nil || !strings.Contains(err.Error(), "no harness adapter") {
+		t.Errorf("codex: %v", err)
+	}
+}
+
+type recorder struct {
+	name string
+	got  *string
+}
+
+func (r recorder) Render(context.Context, *spec.Spec, *spec.Plan, bool) error {
+	*r.got = r.name
+	return nil
+}

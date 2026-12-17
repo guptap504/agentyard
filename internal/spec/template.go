@@ -83,8 +83,12 @@ func (s *Spec) Smolfile(buildDir string) string {
 	fmt.Fprintf(&b, "# smolmesh template %s: toolchain only, no secrets, no logins.\n", s.TemplateHash())
 	fmt.Fprintf(&b, "image = %s\n", tomlString(s.Toolchain.Image))
 	b.WriteString("net = true  # for init only; every instance gets an explicit egress allowlist\n")
-	env := make([]string, len(claudeEnv))
-	for i, e := range claudeEnv {
+	baked := claudeEnv
+	if s.Harness == "agy" {
+		baked = agyEnv
+	}
+	env := make([]string, len(baked))
+	for i, e := range baked {
 		env[i] = tomlString(e)
 	}
 	fmt.Fprintf(&b, "env = [%s]  # baked in too, so the harness never updates itself away from its pin\n", strings.Join(env, ", "))
@@ -95,9 +99,10 @@ func (s *Spec) Smolfile(buildDir string) string {
 }
 
 // InitScript renders init.sh, which runs once as root on the build
-// machine's first start. Only the claude adapter exists so far.
+// machine's first start: base tools, the spec's init, the harness (claude
+// or agy) at its pinned version, MCP packages and, for rex: vm, Rex.
 func (s *Spec) InitScript() (string, error) {
-	if s.Harness != "claude" {
+	if s.Harness != "claude" && s.Harness != "agy" {
 		return "", fmt.Errorf("%w: %s", ErrNoAdapter, s.Harness)
 	}
 	var b strings.Builder
@@ -117,12 +122,20 @@ func (s *Spec) InitScript() (string, error) {
 	for _, step := range s.Toolchain.Init {
 		b.WriteString(step + "\n")
 	}
-	fmt.Fprintf(&b, "su - agent -c 'curl -fsSL https://claude.ai/install.sh | bash -s -- %s'\n", shellQuote(v))
-	b.WriteString("ln -sf /home/agent/.local/bin/claude /usr/local/bin/claude\n")
-	if v != "" && v != "latest" && v != "stable" {
-		// A pinned version that didn't install fails the build here, not
-		// at the first spawn.
-		fmt.Fprintf(&b, "su - agent -c 'claude --version' | grep -F %s\n", shellQuote(v))
+	if s.Harness == "agy" {
+		layer, err := AgyLayerScript(v)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(layer)
+	} else {
+		fmt.Fprintf(&b, "su - agent -c 'curl -fsSL https://claude.ai/install.sh | bash -s -- %s'\n", shellQuote(v))
+		b.WriteString("ln -sf /home/agent/.local/bin/claude /usr/local/bin/claude\n")
+		if v != "" && v != "latest" && v != "stable" {
+			// A pinned version that didn't install fails the build here, not
+			// at the first spawn.
+			fmt.Fprintf(&b, "su - agent -c 'claude --version' | grep -F %s\n", shellQuote(v))
+		}
 	}
 	if len(s.Toolchain.MCPPackages) > 0 {
 		args := make([]string, len(s.Toolchain.MCPPackages))
@@ -139,7 +152,7 @@ func (s *Spec) InitScript() (string, error) {
 		b.WriteString(layer)
 	}
 	b.WriteString("git config --system --add safe.directory '*'\n")
-	marker := `echo "harness=$(su - agent -c 'claude --version')"; echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"`
+	marker := `echo "harness=$(su - agent -c '` + s.Harness + ` --version')"; echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"`
 	if s.Toolchain.RexVersion != "" {
 		marker += `; echo "rex=$(rex version | head -1)"`
 	}

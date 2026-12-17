@@ -4,13 +4,16 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/guest"
 )
 
 const guestUsage = `Usage (inside an agent VM; the harness runs these, not you):
-  smolmesh guest hook <Event>   relay one Claude Code hook (JSON on stdin) to the broker; always exits 0
+  smolmesh guest hook [--harness agy] <Event>
+                                relay one harness hook (JSON on stdin) to the broker; always exits 0
+                                (agy's hooks are translated, and print JSON)
   smolmesh guest mcp            the a2a MCP server on stdio
 
 Env: SMOLMESH_SOCK (default /run/smolmesh.sock), SMOLMESH_STATE (default /state),
@@ -27,11 +30,9 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 	}
 	switch args[0] {
 	case "hook":
-		ev := ""
-		if len(args) > 1 {
-			ev = args[1]
-		}
-		guest.Hook(ctx, guest.HookOptions{Event: ev, Stdin: env.Stdin, Stdout: env.Stdout, Stderr: env.Stderr, Getenv: env.Getenv, Start: start})
+		harness, ev := hookArgs(args[1:])
+		// An unknown harness is relayed as Claude's: a hook never fails.
+		guest.Hook(ctx, guest.HookOptions{Event: ev, Harness: harness, Stdin: env.Stdin, Stdout: env.Stdout, Stderr: env.Stderr, Getenv: env.Getenv, Start: start})
 		return exitOK
 	case "mcp":
 		in, ok := env.Stdin.(io.ReadCloser)
@@ -57,3 +58,20 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }
+
+// hookArgs parses `hook [--harness <h>|--harness=<h>] [<Event>]`.
+func hookArgs(rest []string) (harness, event string) {
+	for len(rest) > 0 && strings.HasPrefix(rest[0], "--harness") {
+		if v, ok := strings.CutPrefix(rest[0], "--harness="); ok {
+			harness, rest = v, rest[1:]
+		} else if len(rest) > 1 && rest[0] == "--harness" {
+			harness, rest = rest[1], rest[2:]
+		} else {
+			rest = rest[1:]
+		}
+	}
+	if len(rest) > 0 {
+		event = rest[0]
+	}
+	return harness, event
+}

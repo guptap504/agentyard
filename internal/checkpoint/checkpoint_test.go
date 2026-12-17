@@ -154,7 +154,7 @@ func TestRestore(t *testing.T) {
 	if st := run("diff", "--cached", "--name-only"); st != "" {
 		t.Errorf("staged after rollback: %s", st)
 	}
-	if got := run("rev-parse", RollbackRef("t-1")); got != saved {
+	if got := run("rev-parse", UndoneRef("t-1")); got != saved {
 		t.Errorf("rollback ref = %s, want %s", got, saved)
 	}
 	if b, _ := exec.Command("git", "-C", dir, "show", saved+":stray.txt").Output(); string(b) != "x" {

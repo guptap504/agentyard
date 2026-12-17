@@ -81,6 +81,25 @@ type agent struct {
 	stopWhy     string // how it last stopped, for the stopped state event
 	stopSession string // the Rex session it stopped in, for B4's empty-session cleanup
 
+	// idle_timeout (idle.go): forMessage says smolmesh started it for a
+	// message (not up, open or restart); touched, that a person has since
+	// focused it or typed into it, which exempts it until it's stopped.
+	// idleSince is when it last had anything to do; lookedAt, when its
+	// focus was last sampled; idleFor, the timeout it was stopped after.
+	forMessage bool
+	touched    bool
+	idleSince  time.Time
+	lookedAt   time.Time
+	idleFor    time.Duration
+	// lastHuman is when a person was last seen at the pane (focused, or a
+	// prompt they typed): a deferred delivery waits until they've been
+	// away for a while.
+	lastHuman time.Time
+	// killed is the trace smolmesh kill cancelled under it: its sends are
+	// refused until its turn ends, so it can't start the work again in a
+	// fresh trace.
+	killed string
+
 	// Tabs other than the agent's in its session (tabs.go): block ID →
 	// tabVM, tabHost or tabOwn. opening counts windows smolmesh is opening
 	// (their block_created can come first); checking, the blocks being
@@ -153,18 +172,22 @@ const (
 
 // delivery is one message to type into an agent (§3).
 type delivery struct {
-	kind      string
-	task      *Task
-	from      string
-	header    string // "[a2a · from frontend · task t-1]": what confirms it
-	text      string // the full envelope
-	summary   string // one line, for badges
-	queued    time.Time
-	attempts  int  // sends so far (a launch counts)
-	accepted  bool // smolmesh accept
-	asked     bool // an ask badge is up for it
-	redeliver bool // re-delivery after the agent died mid-turn: start with --continue
-	launch    bool // it went in as a launch's first prompt, not typed
+	kind     string
+	task     *Task
+	from     string
+	header   string // "[a2a · from frontend · task t-1]": what confirms it
+	text     string // the full envelope
+	summary  string // one line, for badges
+	queued   time.Time
+	attempts int  // sends so far (a launch counts)
+	accepted bool // smolmesh accept
+	asked    bool // an ask badge is up for it
+	// deferred: smolmesh defer put it back until the agent is idle and
+	// nobody has been at its pane for Options.DeferQuiet.
+	deferred   bool
+	deferredAt time.Time
+	redeliver  bool // re-delivery after the agent died mid-turn: start with --continue
+	launch     bool // it went in as a launch's first prompt, not typed
 
 	// Progress: the hold last reported (task.held / task.queued) and when
 	// the current one began.

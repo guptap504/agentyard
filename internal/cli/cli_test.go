@@ -439,7 +439,7 @@ func TestTopLevel(t *testing.T) {
 		strings.Contains(f.out.String(), "PLAN.md") || strings.Contains(f.out.String(), "Getting started") {
 		t.Errorf("no args: %d\n%s", code, f.out)
 	}
-	if code := f.run("help", "guest"); code != 0 || !strings.Contains(f.out.String(), "smolmesh guest hook <Event>") {
+	if code := f.run("help", "guest"); code != 0 || !strings.Contains(f.out.String(), "smolmesh guest hook [--harness agy] <Event>") {
 		t.Errorf("help guest: %d %q", code, f.out)
 	}
 	f.env.Getenv = func(k string) string { return map[string]string{"SMOLMESH_HOME": filepath.Join(f.home, "fresh")}[k] }
@@ -449,7 +449,7 @@ func TestTopLevel(t *testing.T) {
 	if code := f.run("frobnicate"); code != 2 || !strings.Contains(f.err.String(), `unknown command "frobnicate"`) {
 		t.Errorf("unknown: %d %q", code, f.err)
 	}
-	if code := f.run("pause"); code != 1 || !strings.Contains(f.err.String(), "pause isn't built yet") {
+	if code := f.run("link"); code != 1 || !strings.Contains(f.err.String(), "link isn't built yet") {
 		t.Errorf("planned: %d %q", code, f.err)
 	}
 	if code := f.run("help"); code != 0 || !strings.Contains(f.out.String(), "smolmesh list") {
@@ -478,7 +478,7 @@ func (d *controlDaemon) Deny(t string) error { d.handed = append(d.handed, "deny
 
 func TestStatusAndHandOver(t *testing.T) {
 	f := newFixture(t)
-	if code := f.run("status"); code != 0 || !strings.HasPrefix(f.out.String(), "daemon: not running (it starts on demand") || !strings.Contains(f.out.String(), "backend         unknown") {
+	if code := f.run("status"); code != 0 || !strings.HasPrefix(f.out.String(), "daemon: not running (it starts on demand") || !strings.Contains(f.out.String(), "backend         project       unknown") || !strings.Contains(f.out.String(), "lead            orchestrator  unknown") {
 		t.Fatalf("status with no daemon: %d %q %q", code, f.out, f.err)
 	}
 	dir, err := os.MkdirTemp("", "smcli") // short: unix socket paths are capped

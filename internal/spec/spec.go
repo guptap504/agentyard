@@ -109,13 +109,18 @@ type Resources struct {
 
 // Auth is how the agent's harness authenticates (§6).
 type Auth struct {
-	Mode   string            `json:"mode"`              // AuthReuse or AuthAPIKey
+	Mode   string            `json:"mode"`              // AuthReuse, AuthAPIKey or AuthLogin
 	APIKey *config.SecretRef `json:"api_key,omitempty"` // for AuthAPIKey
+	// Default: mesh.yaml names no mode for the harness, so its default
+	// applies. For claude that's reuse; for agy the plan picks reuse when
+	// the host has a fresh login and login otherwise (Plan.AuthMode).
+	Default bool `json:"default,omitempty"`
 }
 
 const (
 	AuthReuse  = "reuse"   // reuse the host harness's login (the default)
 	AuthAPIKey = "api_key" // an API key named in mesh.yaml
+	AuthLogin  = "login"   // the harness's own login, made once in the agent's pane and kept in agent state
 )
 
 // Duration marshals as "off" or a Go duration string.
@@ -170,7 +175,8 @@ const DefaultRexVersion = "1.0.1"
 // hash changes when smolmesh moves to a new tested version. A spec can pin
 // its own with toolchain.harness_version.
 var HarnessVersions = map[string]string{
-	"claude": "2.1.351", // tested in Phase 0/1
+	"claude": "2.1.351",  // tested in Phase 0/1
+	"agy":    AgyVersion, // P9
 }
 
 // Builtin is the bottom layer: smolmesh's own defaults.
@@ -358,17 +364,34 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 	s.Inbound = get(s, layers, "inbound", func(l *config.Layer) config.Opt[string] { return l.Inbound })
 	s.Approval = get(s, layers, "approval_required", func(l *config.Layer) config.Opt[bool] { return l.ApprovalRequired })
 	auth := get(s, layers, "auth", func(l *config.Layer) config.Opt[config.Auth] { return l.Auth })
-	s.Auth = Auth{Mode: AuthReuse}
+	s.Auth = Auth{Mode: AuthReuse, Default: true}
 	if ha, ok := auth[s.Harness]; ok {
-		ref := ha.APIKey
-		s.Auth = Auth{Mode: AuthAPIKey, APIKey: &ref}
+		switch {
+		case ha.APIKey.Scheme != "":
+			ref := ha.APIKey
+			s.Auth = Auth{Mode: AuthAPIKey, APIKey: &ref}
+		case ha.Mode != "":
+			s.Auth = Auth{Mode: ha.Mode}
+		}
+	}
+	if s.Harness == "claude" && s.Auth.Mode == AuthLogin {
+		s.Warnings = append(s.Warnings, "auth: claude: mode login isn't built yet, so the host login is reused (or set an api_key)")
+		s.Auth = Auth{Mode: AuthReuse}
 	}
 	s.Guardrails = m.Guardrails
 
 	for _, name := range append(append([]string{}, s.Reads...), s.Coordinates...) {
-		if p := m.Project(name); p != nil && p.Host == "" {
-			s.ReadPaths[name] = p.Path
+		p := m.Project(name)
+		if p == nil || p.Host != "" {
+			continue
 		}
+		if fi, err := os.Stat(p.Path); err != nil || !fi.IsDir() {
+			// smolvm refuses a missing mount source: leave it out, so the
+			// agent still starts (and is recreated once the folder exists).
+			s.Warnings = append(s.Warnings, fmt.Sprintf("%s's folder %s is missing, so it isn't mounted read-only", name, config.AbbrevPath(p.Path, m.Home)))
+			continue
+		}
+		s.ReadPaths[name] = p.Path
 	}
 	for _, srv := range s.MCP {
 		if srv.URL == "" {

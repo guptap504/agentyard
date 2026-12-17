@@ -168,10 +168,10 @@ orchestrator:
 }
 
 func TestWarnings(t *testing.T) {
-	mesh := "projects:\n  a: { path: $ROOT/a }\n  gone: { path: $ROOT/gone }\n  x: { path: $ROOT/x, harness: agy }\n"
+	mesh := "projects:\n  a: { path: $ROOT/a }\n  gone: { path: $ROOT/gone }\n  x: { path: $ROOT/x, harness: codex }\n  y: { path: $ROOT/y, harness: agy }\n"
 	m, _ := setup(t, mesh, map[string]string{
 		"a": "agent:\n  mcp:\n    linear: { url: \"https://mcp.linear.app/mcp\" }\n",
-		"x": "",
+		"x": "", "y": "",
 	})
 	if w := mustResolve(t, m, "a").Warnings; len(w) != 1 || !strings.Contains(w[0], "MCP server linear needs mcp.linear.app") {
 		t.Errorf("a warnings = %v", w)
@@ -182,6 +182,9 @@ func TestWarnings(t *testing.T) {
 	x := mustResolve(t, m, "x")
 	if x.Toolchain.HarnessVersion != "latest" || len(x.Warnings) != 1 || !strings.Contains(x.Warnings[0], "isn't pinned") {
 		t.Errorf("x = %+v", x.Warnings)
+	}
+	if y := mustResolve(t, m, "y"); y.Toolchain.HarnessVersion != AgyVersion || len(y.Warnings) != 0 || !y.Auth.Default {
+		t.Errorf("y (agy) = %s %v %+v", y.Toolchain.HarnessVersion, y.Warnings, y.Auth)
 	}
 }
 
@@ -506,5 +509,43 @@ func TestHasConversation(t *testing.T) {
 	s := &Spec{Name: "lead", Kind: KindOrchestrator}
 	if s.StateDir("/sm") != "/sm/state/lead" || s.Workdir() != "/projects" {
 		t.Errorf("StateDir %s Workdir %s", s.StateDir("/sm"), s.Workdir())
+	}
+}
+
+// A reads or coordinates folder that's missing isn't mounted (smolvm
+// would refuse the VM), and the spec says so.
+func TestMissingReadFolderIsNotMounted(t *testing.T) {
+	mesh := `
+projects:
+  a: { path: $ROOT/a, reads: [b, gone] }
+  b: { path: $ROOT/b }
+  gone: { path: $ROOT/gone }
+orchestrator:
+  lead: { coordinates: [a, gone] }
+`
+	m, root := setup(t, mesh, map[string]string{"a": "", "b": ""})
+	a := mustResolve(t, m, "a")
+	if _, ok := a.ReadPaths["gone"]; ok || a.ReadPaths["b"] != filepath.Join(root, "b") {
+		t.Errorf("read paths = %v", a.ReadPaths)
+	}
+	if !slices.ContainsFunc(a.Warnings, func(w string) bool {
+		return strings.Contains(w, "gone's folder") && strings.Contains(w, "is missing, so it isn't mounted read-only")
+	}) {
+		t.Errorf("warnings = %v", a.Warnings)
+	}
+	p, err := PlanSpawn(a, Env{Dir: "/sm", TZ: "UTC"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := p.Instance.Recreate[1].String(); !strings.Contains(c, root+"/b:/peers/b:ro") || strings.Contains(c, "/peers/gone") {
+		t.Errorf("a create = %s", c)
+	}
+	lead := mustResolve(t, m, "lead")
+	p, err = PlanSpawn(lead, Env{Dir: "/sm", TZ: "UTC"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := p.Instance.Recreate[1].String(); !strings.Contains(c, root+"/a:/projects/a:ro") || strings.Contains(c, "/projects/gone") {
+		t.Errorf("lead create = %s", c)
 	}
 }

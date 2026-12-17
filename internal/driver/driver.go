@@ -27,6 +27,15 @@ type Machine struct {
 	Exists  bool
 	Running bool
 	Labels  map[string]string
+	// Mounts are its shared folders (-v), when smolvm lists them; nil if
+	// it didn't say.
+	Mounts []Mount
+}
+
+// Mount is one shared folder of a VM: a host path and where it's mounted.
+type Mount struct {
+	Host  string
+	Guest string
 }
 
 // VM drives smolvm machines.

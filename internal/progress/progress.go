@@ -67,7 +67,8 @@ const (
 	// Op task: one task's life, reported under its target agent (task.returned
 	// under its sender). Detail always has DetailTask, "from", "to", "trace".
 	StepTaskCreated    = "task.created"    // a2a_send_task made it: from → to, a preview of the message
-	StepTaskHeld       = "task.held"       // the inbound policy or approval holds it, and why
+	StepTaskHeld       = "task.held"       // the inbound policy, smolmesh defer or pause holds it, and why
+	StepTaskApproval   = "task.approval"   // approval_required: it waits for smolmesh approve (Info), was approved (OK) or denied (Fail)
 	StepTaskQueued     = "task.queued"     // it waits for the target: working, stopped, starting…
 	StepTaskCheckpoint = "task.checkpoint" // the target's folder was checkpointed (short sha)
 	StepTaskDelivered  = "task.delivered"  // typed into the target's pane, or its first prompt (latency)
@@ -81,6 +82,9 @@ const (
 	// Op state: the agent's state changed. Detail has DetailState and,
 	// if any, "reason" and DetailTask.
 	StepState = "state"
+	// Op state, idle_timeout: a person touched an agent it applied to, so
+	// it no longer does (the stop itself is op stop).
+	StepIdle = "idle"
 	// Op stop: the agent stopped, and how its VM and session were left.
 	StepStopped = "stopped"
 )

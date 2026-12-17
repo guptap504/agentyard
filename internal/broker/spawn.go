@@ -94,6 +94,11 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	}
 	a.startOK()
 	a.op = ""
+	if op != progress.OpRecover {
+		// A fresh start: idle_timeout applies only if it was for a message,
+		// and nobody has touched it yet. Recovery keeps both.
+		a.forMessage, a.touched, a.idleSince = op == progress.OpTask, false, time.Time{}
+	}
 	a.spec, a.relaunch, a.failure = s, false, ""
 	a.want, a.wantPrint, a.specErr = s, planPrint(p), ""
 	a.spawnPrint, a.spawned, a.createdAs = a.wantPrint, summarize(s), p.Instance.Labels[spec.LabelCreate]
@@ -208,6 +213,10 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	default:
 		reason, why := recreateWhy(m, p.Instance.Labels)
 		vdetail["reason"] = reason
+		if fe := b.foreignVM(m); fe != nil {
+			err = fe // D2: never delete another home's (or a hand-made) VM
+			return
+		}
 		if m.Exists {
 			vdetail["action"] = "recreated"
 			vmMsg = "recreated " + name + ": " + why
@@ -319,7 +328,11 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	if len(how) > 0 {
 		launched += " (" + strings.Join(how, ", ") + ")"
 	}
-	rep.Start(progress.StepHarness, launched+"; waiting for its SessionStart hook", map[string]any{"continue": cont, "task": task})
+	waitFor := "; waiting for its SessionStart hook"
+	if s.Harness == "agy" {
+		waitFor = "; waiting for its first status" // agy fires no hook at launch
+	}
+	rep.Start(progress.StepHarness, launched+waitFor, map[string]any{"continue": cont, "task": task})
 	b.watch(a, blk.SessionID)
 	if len(s.Windows) > 0 {
 		// The spec's other windows, where the session lacks them.
@@ -359,13 +372,20 @@ func createArgv(p *spec.Plan) []string {
 // always continues the conversation that was cut off.
 func launchArgv(argv []string, envelope string, cont bool) []string {
 	out := slices.Clone(argv)
+	flag := "" // agy's -i: the envelope's flag goes with it
 	if n := len(out); n > 0 && out[n-1] == spec.EnvelopeArg {
 		out = out[:n-1]
+		if n > 1 && out[n-2] == spec.PromptFlag {
+			flag, out = out[n-2], out[:n-2]
+		}
 	}
 	if cont && !slices.Contains(out, "--continue") {
 		out = append(out, "--continue")
 	}
 	if envelope != "" {
+		if flag != "" {
+			out = append(out, flag)
+		}
 		out = append(out, envelope)
 	}
 	return out
@@ -418,11 +438,11 @@ func (b *Broker) onRexEvent(ev driver.Event) {
 		b.mu.Unlock()
 		return
 	case driver.EventProgramStatus:
-		if ev.Status.ID != "" || ev.Status.App != "claude-code" {
+		if ev.Status.ID != "" || ev.Status.App != oscApp(a.spec) {
 			b.mu.Unlock()
 			return // our own badge, or another program
 		}
-		a.m.Apply(state.OSC{State: ev.Status.State, Kind: ev.Status.Kind, Msg: ev.Status.Msg, At: now})
+		b.applyOSC(a, ev.Status, now)
 	case driver.EventChildExited:
 		if a.exiting && ev.ExitCode == 0 {
 			b.userStopped(a, "exit") // /exit in the pane: SessionEnd, then exit 0

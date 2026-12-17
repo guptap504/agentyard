@@ -28,6 +28,7 @@ const (
 	keyCounters = "broker/counters"
 	keyTask     = "broker/task/"
 	keyAgent    = "broker/agent/"
+	keyPaused   = "broker/paused"
 )
 
 type countersRecord struct {
@@ -75,6 +76,15 @@ type agentRecord struct {
 	// block a VM stop cut off, closed at the next start.
 	Tabs   map[string]string `json:"tabs,omitempty"`
 	CutOff *driver.Block     `json:"cut_off,omitempty"`
+	// idle_timeout: started for a message, and touched by a person since.
+	ForMessage bool `json:"for_message,omitempty"`
+	Touched    bool `json:"touched,omitempty"`
+}
+
+// pausedRecord is what smolmesh pause holds.
+type pausedRecord struct {
+	All    bool     `json:"all"`
+	Traces []string `json:"traces"`
 }
 
 func (t *Task) record() taskRecord {
@@ -115,11 +125,13 @@ func (b *Broker) persistLocked() {
 	}
 	// Counters first: an id is never reused, even if the task's row is lost.
 	put(keyCounters, countersRecord{Task: b.nTask, Trace: b.nTrace})
+	put(keyPaused, pausedRecord{All: b.pausedAll, Traces: b.pausedList()})
 	for _, t := range b.tasks {
 		put(keyTask+t.ID, t.record())
 	}
 	for _, a := range b.agents {
-		rec := agentRecord{Block: a.block, Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Tabs: a.tabs}
+		rec := agentRecord{Block: a.block, Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Tabs: a.tabs,
+			ForMessage: a.forMessage, Touched: a.touched}
 		if a.cutOff.ID != "" {
 			cut := a.cutOff
 			rec.CutOff = &cut
@@ -149,6 +161,15 @@ func (b *Broker) load() (map[string]agentRecord, error) {
 				return nil, fmt.Errorf("%s: %w", k, err)
 			}
 			b.nTask, b.nTrace = max(b.nTask, c.Task), max(b.nTrace, c.Trace)
+		case k == keyPaused:
+			var p pausedRecord
+			if err := json.Unmarshal(v, &p); err != nil {
+				return nil, fmt.Errorf("%s: %w", k, err)
+			}
+			b.pausedAll = p.All
+			for _, tr := range p.Traces {
+				b.pausedTraces[tr] = true
+			}
 		case strings.HasPrefix(k, keyTask):
 			var r taskRecord
 			if err := json.Unmarshal(v, &r); err != nil {
@@ -247,6 +268,7 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	now := b.clk.Now()
 	a.stoppedByUser = rec.StoppedByUser
 	a.spawnPrint, a.spawned, a.createdAs = rec.Print, rec.Spawned, rec.Create
+	a.forMessage, a.touched = rec.ForMessage, rec.Touched
 	for id, k := range rec.Tabs {
 		a.tabs[id] = k
 	}

@@ -33,6 +33,8 @@ type Status struct {
 type Refresher struct {
 	Source Source
 	Home   string
+	// Store is the login's files; nil is Claude's (ClaudeStore(Home)).
+	Store *Store
 	// Margin is how long before expiry to look for a newer token; default
 	// 30 min.
 	Margin time.Duration
@@ -52,6 +54,13 @@ func (r *Refresher) now() time.Time {
 	return time.Now()
 }
 
+func (r *Refresher) store() Store {
+	if r.Store != nil {
+		return *r.Store
+	}
+	return ClaudeStore(r.Home)
+}
+
 func (r *Refresher) margin() time.Duration {
 	if r.Margin > 0 {
 		return r.Margin
@@ -64,7 +73,7 @@ func (r *Refresher) margin() time.Duration {
 // read can ask the user.
 func (r *Refresher) Check(ctx context.Context) (Status, error) {
 	now := r.now()
-	cur, ok, err := ReadMeta(r.Home)
+	cur, ok, err := ReadMetaAt(r.store())
 	if err != nil {
 		return Status{}, err
 	}
@@ -75,7 +84,7 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 			return st, err
 		}
 		if !ok || l.ExpiresAt == 0 || l.ExpiresAt > cur.ExpiresAt {
-			m, err := Project(ctx, staticSource{l}, r.Home)
+			m, err := ProjectTo(ctx, staticSource{l}, r.store())
 			if err != nil {
 				return st, err
 			}

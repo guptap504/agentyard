@@ -124,3 +124,34 @@ func TestHint(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 }
+
+// agy 1.5.32's box, captured by the agy IT (internal/harness/agy), with
+// the cursor appended as the capture reports it.
+func TestClassifyAgy(t *testing.T) {
+	for _, tc := range []struct {
+		file string
+		box  state.Box
+		text string
+	}{
+		{"agy-1.5.32-empty.vt", state.BoxEmpty, ""},
+		{"agy-1.5.32-text.vt", state.BoxText, "hello agy"},
+	} {
+		b, err := os.ReadFile(filepath.Join("testdata", tc.file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		vt, row, col := SplitCursor(string(b))
+		if got := ClassifyWith(AgyPrompt, vt, 24, row, col); got.Box != tc.box || got.Text != tc.text {
+			t.Errorf("%s: %+v", tc.file, got)
+		}
+		if got := Classify(vt, 24, row, col); got.Box != state.BoxNone {
+			t.Errorf("%s read as Claude's box: %+v", tc.file, got)
+		}
+	}
+	// The cursor off the prompt (agy redrawing) isn't an empty box.
+	b, _ := os.ReadFile(filepath.Join("testdata", "agy-1.5.32-empty.vt"))
+	vt, row, _ := SplitCursor(string(b))
+	if got := ClassifyWith(AgyPrompt, vt, 24, row, 9); got.Box != state.BoxNone {
+		t.Errorf("cursor elsewhere: %+v", got)
+	}
+}

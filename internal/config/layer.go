@@ -118,10 +118,16 @@ const (
 // login.
 type Auth map[string]HarnessAuth
 
-// HarnessAuth names an explicit API key for one harness.
+// HarnessAuth is one harness's auth: an explicit API key, or a mode (§6).
+// Mode "" means the harness's default (reuse the host login; for agy,
+// reuse when a fresh host login exists, else login).
 type HarnessAuth struct {
 	APIKey SecretRef `json:"api_key"`
+	Mode   string    `json:"mode,omitempty"` // AuthModes; api_key when APIKey is set
 }
+
+// AuthModes are the auth modes a harness entry may name (§6).
+var AuthModes = []string{"api_key", "reuse", "login"}
 
 // SecretRef points at a secret on the host. smolmesh reads it at spawn; the
 // value never appears in config, command lines, templates or the VM.
@@ -132,7 +138,7 @@ type SecretRef struct {
 
 func (r SecretRef) String() string { return r.Scheme + ":" + r.Name }
 
-// Harnesses smolmesh knows. Only claude has an adapter so far.
+// Harnesses smolmesh knows. claude and agy have adapters; codex not yet.
 var Harnesses = []string{"claude", "agy", "codex"}
 
 var (
@@ -489,7 +495,7 @@ func parseIdleTimeout(d *decoder, n *yaml.Node, w string, l *Layer) {
 	l.IdleTimeout = some(dur)
 }
 
-// auth: {} (reuse host logins) | { <harness>: { api_key: <scheme>:<name> } }
+// auth: {} (each harness's default) | { <harness>: { api_key: <scheme>:<name> } | { mode: reuse|login } }
 func parseAuth(d *decoder, n *yaml.Node, w string, l *Layer) {
 	auth := Auth{}
 	d.mapping(n, w, func(h string, k, v *yaml.Node) {
@@ -500,26 +506,46 @@ func parseAuth(d *decoder, n *yaml.Node, w string, l *Layer) {
 		}
 		var ha HarnessAuth
 		set := false
+		var modeNode *yaml.Node
 		d.mapping(v, what, func(key string, kk, vv *yaml.Node) {
-			if key != "api_key" {
-				d.unknownKey(kk, what, []string{"api_key"}, "")
-				return
+			switch key {
+			case "api_key":
+				s, ok := d.str(vv, what+".api_key")
+				if !ok {
+					return
+				}
+				ref, err := parseSecretRef(s)
+				if err != nil {
+					d.errorf(vv, "%s.api_key: %v", what, err)
+					return
+				}
+				ha.APIKey, set = ref, true
+			case "mode":
+				s, ok := d.str(vv, what+".mode")
+				if !ok {
+					return
+				}
+				if !contains(AuthModes, s) {
+					d.errorf(vv, "%s.mode: %q is not one of %s", what, s, strings.Join(AuthModes, ", "))
+					return
+				}
+				ha.Mode, modeNode, set = s, vv, true
+			default:
+				d.unknownKey(kk, what, []string{"api_key", "mode"}, "")
 			}
-			s, ok := d.str(vv, what+".api_key")
-			if !ok {
-				return
-			}
-			ref, err := parseSecretRef(s)
-			if err != nil {
-				d.errorf(vv, "%s.api_key: %v", what, err)
-				return
-			}
-			ha.APIKey, set = ref, true
 		})
-		if set {
+		switch {
+		case ha.Mode == "api_key" && ha.APIKey.Scheme == "":
+			d.errorf(modeNode, "%s.mode: api_key needs api_key: keychain:<service> (or env:/file:) beside it", what)
+		case ha.Mode != "" && ha.Mode != "api_key" && ha.APIKey.Scheme != "":
+			d.errorf(modeNode, "%s.mode: %s and an api_key together: drop one (an api_key means mode api_key)", what, ha.Mode)
+		case set:
+			if ha.APIKey.Scheme != "" {
+				ha.Mode = "api_key"
+			}
 			auth[h] = ha
-		} else if isNull(v) || len(resolve(v).Content) == 0 {
-			d.errorf(v, "%s: expected {api_key: keychain:<service>}; leave the harness out to reuse the host login", what)
+		case isNull(v) || len(resolve(v).Content) == 0:
+			d.errorf(v, "%s: expected {api_key: keychain:<service>} or {mode: reuse|login}; leave the harness out for its default", what)
 		}
 	})
 	l.Auth = some(auth)

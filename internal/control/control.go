@@ -32,6 +32,10 @@ const (
 	MethodApprove = "approve" // TaskParams → {}
 	MethodDeny    = "deny"    // TaskParams → {}
 	MethodEvents  = "events"  // AgentsParams → {} once subscribed; then an "event" notification per progress event, until the connection closes
+	MethodDefer   = "defer"   // TaskParams → {} (a Deferrer daemon only)
+	MethodPause   = "pause"   // TraceParams → TasksResult (an Emergency daemon only)
+	MethodResume  = "resume"  // TraceParams → TasksResult
+	MethodKill    = "kill"    // TraceParams → TasksResult
 	MethodEvent   = "event"   // notification, daemon → CLI: progress.Event
 
 	// Lifecycle (a Lifecycle daemon only).
@@ -60,16 +64,56 @@ type Status struct {
 	Daemon *DaemonInfo              `json:"daemon,omitempty"`
 	Live   map[string]registry.Live `json:"live"`
 	Tasks  []wire.Task              `json:"tasks"`
+	// Paused is what smolmesh pause holds (nil: nothing, or an older
+	// daemon).
+	Paused *PauseInfo `json:"paused,omitempty"`
+	// Kinds is each agent's kind: project or orchestrator.
+	Kinds map[string]string `json:"kinds,omitempty"`
+}
+
+// PauseInfo is smolmesh pause's hold: all delivery, and/or some traces.
+type PauseInfo struct {
+	All    bool     `json:"all"`
+	Traces []string `json:"traces"`
+}
+
+// TraceParams names a trace; "" means every trace.
+type TraceParams struct {
+	Trace string `json:"trace,omitempty"`
+}
+
+// TasksResult lists the tasks a command acted on.
+type TasksResult struct {
+	Tasks []string `json:"tasks"`
+}
+
+// Emergency is a daemon with smolmesh pause, resume and kill.
+type Emergency interface {
+	Pause(trace string) ([]string, error)
+	Resume(trace string) ([]string, error)
+	Kill(trace string) ([]string, error)
+	PauseState() (all bool, traces []string)
+}
+
+// Deferrer is a daemon with smolmesh defer.
+type Deferrer interface {
+	Defer(task string) error
+}
+
+// Kinder says each agent's kind, for status.
+type Kinder interface {
+	Kinds() map[string]string
 }
 
 // DaemonInfo describes the running daemon.
 type DaemonInfo struct {
 	PID       int       `json:"pid"`
 	Started   time.Time `json:"started"`
-	Rex       string    `json:"rex"`                  // the Rex server ("" = the default one)
-	Login     time.Time `json:"login_expires"`        // the projected host login's expiry (zero if unknown)
-	Notice    string    `json:"notice,omitempty"`     // e.g. "run claude on the host once" (§11 decision 6)
-	LastError string    `json:"last_error,omitempty"` // the last credentials check error
+	Rex       string    `json:"rex"`                        // the Rex server ("" = the default one)
+	Login     time.Time `json:"login_expires"`              // the projected host login's expiry (zero if unknown)
+	AgyLogin  time.Time `json:"agy_login_expires,omitzero"` // the projected host agy login's expiry (zero if none)
+	Notice    string    `json:"notice,omitempty"`           // e.g. "run claude on the host once" (§11 decision 6)
+	LastError string    `json:"last_error,omitempty"`       // the last credentials check error
 	// MeshError is why the last edit of mesh.yaml (or a repo's
 	// .smolmesh.yaml) didn't load: the daemon runs on the last good one.
 	MeshError string `json:"mesh_error,omitempty"`
@@ -258,6 +302,14 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 			info := lc.Info()
 			st.Daemon = &info
 		}
+		if e, ok := d.(Emergency); ok {
+			if all, traces := e.PauseState(); all || len(traces) > 0 {
+				st.Paused = &PauseInfo{All: all, Traces: traces}
+			}
+		}
+		if k, ok := d.(Kinder); ok {
+			st.Kinds = k.Kinds()
+		}
 		return st, nil
 	case MethodWatch:
 		stop := d.Subscribe(func(addr string, l registry.Live) {
@@ -315,6 +367,31 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		}
 		f := map[string]func(string) error{MethodAccept: d.Accept, MethodApprove: d.Approve, MethodDeny: d.Deny}[m.Method]
 		return struct{}{}, f(p.TaskID)
+	case MethodDefer:
+		df, ok := d.(Deferrer)
+		if !ok {
+			return nil, fmt.Errorf("unknown method %s", m.Method)
+		}
+		var p TaskParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		return struct{}{}, df.Defer(p.TaskID)
+	case MethodPause, MethodResume, MethodKill:
+		e, ok := d.(Emergency)
+		if !ok {
+			return nil, fmt.Errorf("unknown method %s", m.Method)
+		}
+		var p TraceParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		f := map[string]func(string) ([]string, error){MethodPause: e.Pause, MethodResume: e.Resume, MethodKill: e.Kill}[m.Method]
+		ids, err := f(p.Trace)
+		if ids == nil {
+			ids = []string{}
+		}
+		return TasksResult{Tasks: ids}, err
 	case MethodReset:
 		rs, ok := d.(Resetter)
 		if !ok {
@@ -465,6 +542,32 @@ func (c *Client) Approve(ctx context.Context, task string) error {
 
 func (c *Client) Deny(ctx context.Context, task string) error {
 	return c.call(ctx, MethodDeny, TaskParams{TaskID: task}, nil)
+}
+
+// Defer puts a task waiting for accept back in the queue (smolmesh defer).
+func (c *Client) Defer(ctx context.Context, task string) error {
+	return c.call(ctx, MethodDefer, TaskParams{TaskID: task}, nil)
+}
+
+// Pause holds delivery in a trace, or ("") everywhere.
+func (c *Client) Pause(ctx context.Context, trace string) ([]string, error) {
+	return c.traceCall(ctx, MethodPause, trace)
+}
+
+// Resume releases what Pause held.
+func (c *Client) Resume(ctx context.Context, trace string) ([]string, error) {
+	return c.traceCall(ctx, MethodResume, trace)
+}
+
+// Kill cancels the open tasks in a trace, or ("") every open task.
+func (c *Client) Kill(ctx context.Context, trace string) ([]string, error) {
+	return c.traceCall(ctx, MethodKill, trace)
+}
+
+func (c *Client) traceCall(ctx context.Context, method, trace string) ([]string, error) {
+	var r TasksResult
+	err := c.call(ctx, method, TraceParams{Trace: trace}, &r)
+	return r.Tasks, err
 }
 
 // Up starts agents (none: every resident agent).

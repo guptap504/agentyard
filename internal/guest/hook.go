@@ -30,7 +30,7 @@ const maxHookInput = 4 << 20
 
 // HookOptions is one `smolmesh guest hook <Event>` run.
 type HookOptions struct {
-	Event  string    // the Claude Code hook event; "" = hook_event_name from the input
+	Event  string    // the hook event; "" = hook_event_name (agy: hookEventName) from the input
 	Stdin  io.Reader // the hook's JSON input
 	Stdout io.Writer // gets the broker's answer (the SessionStart brief) and nothing else
 	Stderr io.Writer // used only with SMOLMESH_DEBUG
@@ -38,6 +38,9 @@ type HookOptions struct {
 	Start  time.Time     // when the process started; zero = now
 	Limits HookLimits    // zero fields take DefaultHookLimits
 	TTY    func() string // the controlling terminal; nil = controllingTTY
+	// Harness is whose hook it is: "" for Claude Code, HarnessAgy for agy
+	// (its input is translated, and it always prints JSON).
+	Harness string
 }
 
 // Hook relays one Claude Code hook to the broker as an acked request (hello
@@ -49,6 +52,16 @@ type HookOptions struct {
 // The caller exits 0 whatever happens.
 func Hook(ctx context.Context, o HookOptions) {
 	defer func() { _ = recover() }() // never take Claude's hook down with us
+	var brief, instructions string
+	if o.Harness == HarnessAgy {
+		// agy needs JSON on stdout whatever happens (and fails open).
+		ev := o.Event
+		defer func() {
+			if o.Stdout != nil {
+				io.WriteString(o.Stdout, agyOutput(ev, brief, instructions)+"\n")
+			}
+		}()
+	}
 	if o.Getenv == nil {
 		o.Getenv = os.Getenv
 	}
@@ -81,6 +94,9 @@ func Hook(ctx context.Context, o HookOptions) {
 
 	input := readInput(o.Stdin, deadline.Add(-budget/4))
 	event := o.Event
+	if o.Harness == HarnessAgy {
+		event, input = TranslateAgyHook(o.Event, input)
+	}
 	if event == "" {
 		var in struct {
 			Event string `json:"hook_event_name"`
@@ -101,7 +117,7 @@ func Hook(ctx context.Context, o HookOptions) {
 	if o.TTY != nil {
 		tty = o.TTY
 	}
-	params := wire.HookParams{AgentHint: o.Getenv("SMOLMESH_AGENT"), Event: event, SentNs: start.UnixNano(), Input: input, TTY: tty()}
+	params := wire.HookParams{AgentHint: o.Getenv("SMOLMESH_AGENT"), Event: event, SentNs: start.UnixNano(), Input: input, TTY: tty(), Harness: o.Harness}
 
 	// Hold the spool for the whole run, so hooks stay in order. Give up on
 	// it halfway through the budget rather than lose the hook.
@@ -180,6 +196,12 @@ func Hook(ctx context.Context, o HookOptions) {
 		return
 	}
 	var res wire.HookResult
+	if o.Harness == HarnessAgy {
+		if json.Unmarshal(raw, &res) == nil {
+			brief, instructions = res.Stdout, res.Instructions
+		}
+		return
+	}
 	if json.Unmarshal(raw, &res) == nil && res.Stdout != "" && o.Stdout != nil {
 		out := res.Stdout
 		if !strings.HasSuffix(out, "\n") {

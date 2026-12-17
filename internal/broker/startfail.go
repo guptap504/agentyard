@@ -46,6 +46,7 @@ type startFail struct {
 	specErr  string             // the spec error then
 	template *spec.TemplatePlan // a build failed: the template existing now retries
 	room     func() bool        // free space is back
+	freed    func() bool        // a same-named VM that wasn't ours is gone (D2)
 	checked  time.Time
 }
 
@@ -61,6 +62,10 @@ var transientMarks = []string{"busy", "locked", "timed out", "timeout", "deadlin
 func classify(step string, err error) (permanent bool, reason state.Reason) {
 	if disk.IsNoSpace(err) {
 		return true, state.ReasonNoDiskSpace
+	}
+	var fe *foreignVMError
+	if errors.As(err, &fe) {
+		return true, state.ReasonStartFailed // until that VM goes, or the project is renamed
 	}
 	msg := strings.ToLower(err.Error())
 	transient := false
@@ -102,8 +107,14 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 	}
 	f.hint = failHint(step, a.addr, err)
 	var ns *disk.ErrNoSpace
+	var fe *foreignVMError
 	detail := map[string]any{}
 	switch {
+	case errors.As(err, &fe):
+		f.freed = b.vmFreed(fe.vm)
+		f.hint = fe.fix + "; " + a.addr + " starts by itself once that VM is gone"
+		f.short = "a VM named " + fe.vm + " " + fe.why
+		detail["vm"], detail["foreign"] = fe.vm, true
 	case errors.As(err, &ns):
 		f.room = ns.Enough
 		f.hint = ns.Hint() + "; " + a.addr + " starts by itself once there's room"
@@ -193,10 +204,13 @@ func (b *Broker) mayStart(a *agent, now time.Time) bool {
 			why = "its template " + f.template.Hash + " exists now"
 		}
 	}
-	if why == "" && f.room != nil && now.Sub(f.checked) >= spaceEvery {
+	if why == "" && (f.room != nil || f.freed != nil) && now.Sub(f.checked) >= spaceEvery {
 		f.checked = now
-		if f.room() {
+		switch {
+		case f.room != nil && f.room():
 			why = "there's enough disk space now"
+		case f.freed != nil && f.freed():
+			why = "the VM in its way is gone"
 		}
 	}
 	if why == "" {

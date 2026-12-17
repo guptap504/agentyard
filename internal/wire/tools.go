@@ -70,6 +70,9 @@ type Task struct {
 	Hop       int        `json:"hop,omitempty"`
 	ElapsedS  int        `json:"elapsed_s,omitempty"`
 	Note      string     `json:"note,omitempty"` // what happens next, for the model
+	// Held is why smolmesh holds an undelivered task (smolmesh status):
+	// approval, accept, deferred or paused.
+	Held string `json:"held,omitempty"`
 }
 
 // OpenTasks lists a caller's open tasks: a2a_get_task with no or an

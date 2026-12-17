@@ -32,6 +32,7 @@ const (
 type decision struct {
 	Seen             bool // a reply the sender already read (§3 guard 8)
 	AwaitingApproval bool // approval_required and not yet approved
+	Paused           bool // smolmesh pause holds it (all delivery, or its trace)
 	CanSpawn         bool // local, with a harness adapter
 
 	State  state.State
@@ -40,6 +41,10 @@ type decision struct {
 	Policy   string // inbound: auto | ask | queue
 	Presence presence
 	Accepted bool // smolmesh accept
+	// Deferred: smolmesh defer put it back until the agent is idle and
+	// nobody is at the pane; Away says nobody has been for DeferQuiet.
+	Deferred bool
+	Away     bool
 
 	Alive      bool      // the agent block hasn't exited (guard 1)
 	StableIdle bool      // guard 2
@@ -54,6 +59,9 @@ func decide(d decision) (action, string) {
 	}
 	if d.AwaitingApproval {
 		return actHold, "awaiting smolmesh approve"
+	}
+	if d.Paused {
+		return actHold, pausedWhy
 	}
 	switch d.State {
 	case state.Stopped:
@@ -78,8 +86,15 @@ func decide(d decision) (action, string) {
 		return actHold, "state " + string(d.State)
 	}
 
-	// Idle: the inbound policy, unless you handed it over (smolmesh accept).
-	if !d.Accepted {
+	// Idle: the inbound policy, unless you handed it over (smolmesh accept)
+	// or put it off (smolmesh defer: typed once you've left the pane).
+	switch {
+	case d.Accepted:
+	case d.Deferred:
+		if !d.Away || d.Presence != notFocused {
+			return actHold, "deferred by you: typed in once nobody has been at the pane for a while (smolmesh accept hands it over now)"
+		}
+	default:
 		if d.Presence == sampling {
 			return actHold, "sampling the input box for a human"
 		}

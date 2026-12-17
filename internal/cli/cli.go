@@ -102,10 +102,14 @@ Agents
 
 Tasks
   log [-f] [--trace T] …             the audit log (smolmesh log -h)
-  accept <task>                      hand a held message to its agent (skips the inbound policy)
+  accept <task> / defer <task>       hand a held message to its agent now, or once nobody is at its pane
   approve <task> / deny <task>       let a task through to an approval_required agent, or refuse it
-  rollback <agent> <task>            restore the project folder to its checkpoint before the task
+  rollback <agent> <task> [--yes]    show what undoing a task would remove; --yes restores the checkpoint
   events [--json] [agents…]          stream the daemon's live progress (starts, builds, recovery)
+
+Emergency stops (agents keep running)
+  pause [trace] / resume [trace]     hold all delivery (or one trace's): nothing is typed or started; tasks queue
+  kill [trace]                       cancel every open task in the trace (or all); nothing more is typed for them
 
 Maintenance
   build [project]                    build missing templates ahead of time
@@ -114,7 +118,7 @@ Maintenance
   daemon [-S server]                 run the daemon in the foreground (other commands start it on demand)
   version
 
-Not built yet: defer, pause, resume, kill, link.
+Not built yet: link.
 
 Every tab in a project's session runs in its VM: smolmesh shell, the spec's
 windows:, and a plain tab you open in Rex.app (it becomes a VM shell). Mac
@@ -145,7 +149,7 @@ func printUsage(w io.Writer, env Env) {
 	fmt.Fprint(w, usage)
 }
 
-var planned = []string{"defer", "pause", "resume", "kill", "link"}
+var planned = []string{"link"}
 
 // Run runs one smolmesh command and returns its exit code.
 func Run(ctx context.Context, args []string, env Env) int {
@@ -171,8 +175,10 @@ func Run(ctx context.Context, args []string, env Env) int {
 		err = runSpec(rest, env)
 	case "status":
 		err = runStatus(ctx, rest, env)
-	case "accept", "approve", "deny":
+	case "accept", "approve", "deny", "defer":
 		err = runHandOver(ctx, cmd, rest, env)
+	case "pause", "resume", "kill":
+		err = runEmergency(ctx, cmd, rest, env)
 	case "daemon":
 		err = runDaemon(ctx, rest, env)
 	case "up":

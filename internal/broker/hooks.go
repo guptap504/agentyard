@@ -3,11 +3,16 @@ package broker
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/audit"
+	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/screen"
+	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/state"
 	"github.com/smolmesh/smolmesh/internal/wire"
 )
@@ -32,7 +37,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 		b.audit(audit.Entry{At: at, Kind: "hook_ignored", Agent: addr, Detail: map[string]any{"event": p.Event, "replayed": p.Replayed, "why": "stopped"}})
 		var res wire.HookResult
 		if p.Event == "SessionStart" {
-			res.Stdout = b.brief(a)
+			res.Stdout = b.harnessBrief(a)
 		}
 		b.mu.Unlock()
 		return res, nil
@@ -57,22 +62,12 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 			// /exit: a child_exited 0 follows, and it's a stop, not a crash.
 			a.exiting = in.Reason == "prompt_input_exit"
 		case "SessionStart":
-			if p.TTY != "" {
-				a.tty = p.TTY
+			b.sessionStarted(a, in.Source, p.TTY, at)
+			res.Stdout = b.harnessBrief(a)
+			if a.spec != nil && a.spec.Harness == "agy" {
+				// agy takes them as injectSteps, not from a file (P9).
+				res.Instructions = a.spec.Instructions
 			}
-			a.exiting = false
-			if a.ready != nil {
-				if a.launched {
-					detail := map[string]any{"source": in.Source}
-					if p.TTY != "" {
-						detail["tty"] = p.TTY
-					}
-					a.ready.OK(progress.StepHarness, "SessionStart: the harness is up; checking its input box", detail)
-				} else if a.sessionAt.IsZero() {
-					a.sessionAt = at
-				}
-			}
-			res.Stdout = b.brief(a)
 			if p.Replayed && !a.briefQueued() {
 				// Spooled while the broker was down: Claude never got this
 				// brief into context, so type it at the next stable idle.
@@ -88,39 +83,133 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 	return res, nil
 }
 
+// sessionStarted reports a harness that's up: the start's harness step,
+// and the tty its hooks run on. Callers hold mu.
+func (b *Broker) sessionStarted(a *agent, source, tty string, at time.Time) {
+	if tty != "" {
+		a.tty = tty
+	}
+	a.exiting = false
+	if a.ready != nil {
+		if a.launched {
+			detail := map[string]any{"source": source}
+			if tty != "" {
+				detail["tty"] = tty
+			}
+			msg := "SessionStart: the harness is up; checking its input box"
+			if source == "osc" {
+				msg = "the harness is up (by its own status: agy fires SessionStart only with the first prompt of a new conversation)"
+			}
+			a.ready.OK(progress.StepHarness, msg, detail)
+		} else if a.sessionAt.IsZero() {
+			a.sessionAt = at
+		}
+	}
+}
+
+// oscApp is the app name of the harness's own OSC 7501 status record.
+func oscApp(s *spec.Spec) string {
+	if s != nil && s.Harness == "agy" {
+		return "antigravity"
+	}
+	return "claude-code"
+}
+
+// applyOSC applies the harness's own status record. agy fires no hook at
+// launch (its SessionStart comes with the first prompt of a new
+// conversation, never on --continue), so its first status after a spawn
+// stands in for SessionStart: it ends the starting phase, and blocked at
+// that point is a sign-in or first-run screen. agy has no blocking hook
+// either, so its blocked always counts (P9). Callers hold mu.
+func (b *Broker) applyOSC(a *agent, st driver.ProgramStatus, now time.Time) {
+	agy := a.spec != nil && a.spec.Harness == "agy"
+	if agy && a.m.Starting() && st.State != "clear" {
+		// Just before the status, so the status is the newer word (a
+		// sign-in screen is blocked, not idle).
+		a.m.Apply(state.Hook{Event: "SessionStart", Input: json.RawMessage(`{"source":"osc","harness":"agy"}`), At: now.Add(-time.Nanosecond)})
+		b.sessionStarted(a, "osc", "", now)
+		b.audit(audit.Entry{At: now, Kind: "hook", Agent: a.addr, Detail: map[string]any{"event": "SessionStart", "source": "osc", "osc": st.State, "kind": st.Kind}})
+	}
+	a.m.Apply(state.OSC{State: st.State, Kind: st.Kind, Msg: st.Msg, At: now, BlocksAlone: agy})
+}
+
+// classifyBox reads the harness's input box from a capture (§3 guard 3).
+func classifyBox(s *spec.Spec, c driver.Capture) screen.Result {
+	p := screen.ClaudePrompt
+	if s != nil && s.Harness == "agy" {
+		p = screen.AgyPrompt
+	}
+	return screen.ClassifyWith(p, c.VT, c.Rows, c.CursorRow, c.CursorCol)
+}
+
+// agyToolRE finds the a2a tool names in a brief.
+var agyToolRE = regexp.MustCompile(`\ba2a_(list_peers|send_task|get_task|check_inbox|reply|cancel_task)\b`)
+
+// harnessBrief is brief in the harness's terms: agy names eager MCP tools
+// mcp_smolmesh_<tool>, and returns a wait=true call at about 2 minutes
+// (tools.go), after which the reply is typed in. Callers hold mu.
+func (b *Broker) harnessBrief(a *agent) string {
+	t := b.brief(a)
+	if a.spec == nil || a.spec.Harness != "agy" {
+		return t
+	}
+	t = agyToolRE.ReplaceAllString(t, spec.AgyToolName("a2a_$1"))
+	return strings.Replace(t, "It waits for the reply by default;",
+		"It waits up to about 2 minutes for the reply by default (a longer one is typed in later as an `[a2a reply · …]` message);", 1)
+}
+
 // brief is the SessionStart context (§4.1): who the agent is, its peers,
 // and the a2a tools by their exact names (Claude defers MCP tools behind
 // ToolSearch, so the names must be in context). It replaces any earlier
 // brief and holds no volatile state such as peer status. Callers hold mu.
 func (b *Broker) brief(a *agent) string {
 	s := a.spec
+	orch := s.Kind == spec.KindOrchestrator
+	mounted := func(name string) bool { _, ok := s.ReadPaths[name]; return ok }
+	peerList := b.mesh().PeersOf(s.Address())
 	var peers []string
-	for _, p := range b.mesh().PeersOf(s.Address()) {
+	for _, p := range peerList {
 		d := "`" + p + "`"
 		if ps := b.specOf(p); ps != nil && strings.TrimSpace(ps.Description) != "" {
 			d += ": " + oneLine(ps.Description, 200)
 		}
-		for _, r := range s.Reads {
-			if r == p {
-				d += fmt.Sprintf(" (its repo is mounted read-only at /peers/%s: read, build and run it there)", p)
-			}
+		switch {
+		case orch && mounted(p):
+			d += fmt.Sprintf(" (read-only at /projects/%s)", p)
+		case slices.Contains(s.Reads, p) && mounted(p):
+			d += fmt.Sprintf(" (its repo is mounted read-only at /peers/%s: read, build and run it there)", p)
 		}
 		peers = append(peers, d)
 	}
 	var w strings.Builder
 	fmt.Fprintf(&w, "smolmesh brief (replaces any earlier smolmesh brief): you are `%s`", s.Name)
-	if s.Kind == "orchestrator" {
-		w.WriteString(", an orchestrator in a smolmesh mesh of project agents. The projects you coordinate are mounted read-only under /projects; their agents make the changes.")
+	if orch {
+		w.WriteString(", an orchestrator in a smolmesh mesh of project agents. You have no project of your own: the projects you coordinate are mounted read-only at /projects/<name>. Read them to plan, but you can't change them; their agents make every change.")
 	} else {
 		w.WriteString(", the agent for the project in /workspace, in a smolmesh mesh of project agents.")
+	}
+	// reads: peeks at projects that aren't peers (peers' mounts are named above).
+	var ro []string
+	for _, r := range s.Reads {
+		if mounted(r) && !slices.Contains(peerList, r) {
+			ro = append(ro, fmt.Sprintf("`%s` at /peers/%s", r, r))
+		}
+	}
+	if len(ro) > 0 {
+		fmt.Fprintf(&w, " Read-only copies of other projects are mounted for you: %s. Read, build and run them there; you can't edit them.", strings.Join(ro, ", "))
 	}
 	if len(peers) == 0 {
 		w.WriteString(" You have no peers, so there's no one to delegate to.")
 		return w.String()
 	}
 	fmt.Fprintf(&w, " Peers: %s.", strings.Join(peers, "; "))
-	w.WriteString(" When your work needs a change in a peer's project, don't make it or work around it yourself: delegate it with the a2a_send_task tool (peer, message), saying exactly what you need. It waits for the reply by default; the reply carries a summary, a commit, and any deviations or breaking changes: read those first." +
-		" Messages that start with `[a2a · from <agent> · task <id>]` are tasks for you: do the work, then call a2a_reply(task_id, summary, artifacts) once. `[a2a reply · …]` messages are replies to tasks you sent, and `[a2a cancel · …]` cancels a task you have." +
+	if orch {
+		w.WriteString(" Plan across the projects, then delegate each change to its project's agent with a2a_send_task (peer, message), saying exactly what you need. When pieces of work are independent, send them in parallel: several a2a_send_task calls at once, or wait=false, in which case each reply is typed into your pane as a message when it arrives. When every reply is in, check the results under /projects and summarise them for the user." +
+			" The replies carry a summary, a commit, and any deviations or breaking changes: read those first.")
+	} else {
+		w.WriteString(" When your work needs a change in a peer's project, don't make it or work around it yourself: delegate it with the a2a_send_task tool (peer, message), saying exactly what you need. It waits for the reply by default; the reply carries a summary, a commit, and any deviations or breaking changes: read those first.")
+	}
+	w.WriteString(" Messages that start with `[a2a · from <agent> · task <id>]` are tasks for you: do the work, then call a2a_reply(task_id, summary, artifacts) once. `[a2a reply · …]` messages are replies to tasks you sent, and `[a2a cancel · …]` cancels a task you have." +
 		" smolmesh task ids look like t-N. a2a_get_task with no id lists your open tasks, a2a_check_inbox shows full message bodies, a2a_list_peers shows peers' live state, and a2a_cancel_task stops a task you sent.")
 	return w.String()
 }

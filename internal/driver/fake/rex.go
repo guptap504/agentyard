@@ -3,6 +3,7 @@ package fake
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -247,6 +248,9 @@ func (r *Rex) Capture(_ context.Context, block string) (driver.Capture, error) {
 		row, col = 3, 2
 	} else {
 		lines = []string{"⏺ Done.", "", rule, "❯ " + b.box, rule, "  ⏵⏵ bypass permissions on (shift+tab to cycle)"}
+		if slices.Contains(b.argv, "agy") { // agy 1.5.32's box (screen.AgyPrompt)
+			lines = []string{"  DONE.", "", rule, "> " + b.box, rule, "? for shortcuts      Gemini 3.1 Pro · low"}
+		}
 		row, col = 4, 3+utf8.RuneCountInString(b.box)
 	}
 	return driver.Capture{VT: "scrollback\n" + strings.Join(lines, "\n"), Rows: len(lines), CursorRow: row, CursorCol: col, Exited: b.exited}, nil
@@ -325,6 +329,12 @@ func (r *Rex) emit(block string, ev driver.Event) {
 // Status writes Claude's root OSC 7501 record for the block.
 func (r *Rex) Status(block, state, msg string) {
 	r.emit(block, driver.Event{Kind: driver.EventProgramStatus, Status: driver.ProgramStatus{App: "claude-code", State: state, Msg: msg}})
+}
+
+// StatusOf writes another harness's root OSC 7501 record (agy's app is
+// "antigravity"; kind is permission, question or auth for blocked).
+func (r *Rex) StatusOf(block, app, state, kind, msg string) {
+	r.emit(block, driver.Event{Kind: driver.EventProgramStatus, Status: driver.ProgramStatus{App: app, State: state, Kind: kind, Msg: msg}})
 }
 
 // SetBox puts text in the block's input box ("" is empty) and removes any

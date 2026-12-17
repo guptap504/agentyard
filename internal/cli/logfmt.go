@@ -167,18 +167,53 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 		return "task failed" + reason(d, "why"), "31"
 	case "task_canceled":
 		s := "canceled the task"
+		if b, _ := d["killed"].(bool); b {
+			s = "killed the task (smolmesh kill)"
+		}
 		if b, _ := d["delivered"].(bool); b {
 			s += " (after it was delivered)"
 		}
 		return s, "33"
 	case "accepted":
 		return "accepted (smolmesh accept)", ""
+	case "deferred":
+		return "deferred (smolmesh defer): typed in once nobody is at the pane", ""
+	case "paused", "resumed":
+		what := "all delivery"
+		if e.Trace != "" {
+			what = "trace " + e.Trace
+		}
+		verb := map[string]string{"paused": "paused ", "resumed": "resumed "}[e.Kind]
+		return verb + what + " (smolmesh " + strings.TrimSuffix(e.Kind, "d") + ")" + listDetail(d, "open", "open: "), "33"
+	case "killed":
+		what := "every trace"
+		if e.Trace != "" {
+			what = "trace " + e.Trace
+		}
+		return "killed " + what + " (smolmesh kill)" + listDetail(d, "tasks", "cancelled: "), "31"
+	case "touched":
+		return "a person " + map[string]string{"focused": "focused it", "typed": "typed into it", "open": "opened it"}[detailStr(d, "how")] + ": idle_timeout no longer applies", "2"
+	case "idle_stopped":
+		s := "idle_timeout: stopping it"
+		if n, ok := detailNum(d, "idle_timeout_s"); ok {
+			if int(n)%60 == 0 {
+				s += fmt.Sprintf(" after %d min idle", int(n)/60)
+			} else {
+				s += " after " + seconds(time.Duration(n*float64(time.Second))) + " idle"
+			}
+		}
+		return s, "33"
+	case "idle_stop_failed":
+		return "idle_timeout: couldn't stop it" + reason(d, "error"), "31"
 	case "approved":
 		return "approved (smolmesh approve)", "32"
 	case "denied":
 		return "denied (smolmesh deny)", "33"
 	case "guardrail":
 		s := "stopped by guardrail " + or(detailStr(d, "limit"), "?")
+		if detailStr(d, "limit") == "killed" {
+			s = "send refused: you killed this trace (smolmesh kill)"
+		}
 		if to := detailStr(d, "to"); to != "" {
 			s += " (sending to " + to + ")"
 		}
@@ -292,6 +327,19 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 	return s, ""
 }
 
+// listDetail is ", prefix a, b" for a list detail, or "" when it's empty.
+func listDetail(d map[string]any, k, prefix string) string {
+	l, _ := d[k].([]any)
+	if len(l) == 0 {
+		return ""
+	}
+	names := make([]string, len(l))
+	for i, v := range l {
+		names[i] = fmt.Sprint(v)
+	}
+	return "; " + prefix + strings.Join(names, ", ")
+}
+
 func detailStr(d map[string]any, k string) string {
 	switch v := d[k].(type) {
 	case string:
@@ -380,4 +428,45 @@ func counts(d map[string]any, keys ...string) string {
 		}
 	}
 	return paren(parts)
+}
+
+// writeTaskFooter ends `smolmesh log --task T` on a terminal with the
+// task's git trail: the checkpoint taken before it, the commit its reply
+// named, and how to undo it.
+func writeTaskFooter(w io.Writer, task string, entries []audit.Entry) {
+	var cp, commit, agent string
+	for _, e := range entries {
+		switch e.Kind {
+		case "checkpoint":
+			if sha := detailStr(e.Detail, "sha"); sha != "" {
+				cp, agent = sha, e.Agent
+			}
+		case "replied":
+			if c := detailStr(e.Detail, "commit"); c != "" {
+				commit = c
+			}
+			if agent == "" {
+				agent = e.Agent
+			}
+		}
+	}
+	if cp == "" && commit == "" {
+		return
+	}
+	var parts []string
+	if cp != "" {
+		parts = append(parts, "checkpoint "+sha7(cp)+" before it ("+"refs/smolmesh/checkpoints/"+task+")")
+	} else {
+		parts = append(parts, "no checkpoint")
+	}
+	if commit != "" {
+		parts = append(parts, "reply commit "+sha7(commit))
+	} else {
+		parts = append(parts, "no commit in its reply")
+	}
+	fmt.Fprintf(w, "\n%s: %s.", task, strings.Join(parts, "; "))
+	if cp != "" && agent != "" {
+		fmt.Fprintf(w, " smolmesh rollback %s %s shows what undoing it removes.", agent, task)
+	}
+	fmt.Fprintln(w)
 }

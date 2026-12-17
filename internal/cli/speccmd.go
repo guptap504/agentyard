@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/creds"
 	"github.com/smolmesh/smolmesh/internal/spec"
 )
 
@@ -48,7 +50,8 @@ func runSpec(args []string, env Env) error {
 		Spec:     s,
 		Template: templateInfo{Hash: s.TemplateHash(), Path: s.TemplatePath(env.dir()), Inputs: s.TemplateInputs()},
 	}
-	penv := spec.Env{Dir: env.dir(), TZ: env.TZ, HasConversation: spec.HasConversation(s.StateDir(env.dir()), s.Workdir())}
+	penv := spec.Env{Dir: env.dir(), TZ: env.TZ, HasConversation: spec.HasConversation(s.StateDir(env.dir()), s.Workdir()),
+		HostLogin: creds.AgyProjectedFresh(env.dir(), time.Now())}
 	if p, err := spec.PlanSpawn(s, penv); err != nil {
 		note := err.Error()
 		out.PlanNote = &note
@@ -111,8 +114,14 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 	kv.line("inbound", s.Inbound)
 	kv.line("approval_required", fmt.Sprint(s.Approval))
 	auth := "reuse the host's " + s.Harness + " login"
-	if s.Auth.Mode == spec.AuthAPIKey {
+	switch {
+	case s.Auth.Mode == spec.AuthAPIKey:
 		auth = "api_key " + s.Auth.APIKey.String()
+	case s.Auth.Mode == spec.AuthLogin:
+		auth = "login: log in once in the agent's pane; the login is kept in its state dir"
+	}
+	if p := o.Plan; p != nil && p.AuthNote != "" {
+		auth = p.AuthMode + " (" + p.AuthNote + ")"
 	}
 	kv.line("auth", auth)
 	kv.plain("peers", strings.Join(s.Peers, ", "))

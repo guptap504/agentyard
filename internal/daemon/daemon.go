@@ -1,8 +1,8 @@
 // Package daemon is `smolmesh daemon`: one per host, in the foreground. It
 // wires the broker to the real drivers (smolvm, Rex, the template builder,
-// the Claude adapter), serves the agent sockets and the control socket,
-// keeps the reused host login's token file fresh, and holds a pid lock in
-// the smolmesh home.
+// the claude and agy adapters), serves the agent sockets and the control
+// socket, keeps the reused host logins' token files fresh, and holds a pid
+// lock in the smolmesh home.
 //
 // Shutting the daemon down leaves every agent running: smolmesh never
 // stops an agent on its own (§2). Only `smolmesh stop`, `down` or closing
@@ -34,6 +34,8 @@ import (
 	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/driver/rex"
 	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
+	"github.com/smolmesh/smolmesh/internal/harness"
+	"github.com/smolmesh/smolmesh/internal/harness/agy"
 	"github.com/smolmesh/smolmesh/internal/harness/claude"
 	"github.com/smolmesh/smolmesh/internal/logx"
 	"github.com/smolmesh/smolmesh/internal/progress"
@@ -85,10 +87,15 @@ type Daemon struct {
 
 	mu           sync.Mutex
 	login        time.Time
-	notice       string
+	notice       string            // every harness's notice, joined
+	notices      map[string]string // per harness: the login notice (§11 decision 6)
 	lastErr      string
 	refreshing   bool // the login refresh loop runs
 	startRefresh func()
+	// agy's login refresh loop (auth reuse), separate from Claude's.
+	agyLogin        time.Time
+	agyRefreshing   bool
+	startAgyRefresh func()
 
 	// mesh.yaml as last loaded (reload.go).
 	meshMu     sync.Mutex
@@ -158,6 +165,9 @@ func Run(ctx context.Context, o Options) error {
 		rexOpts = append(rexOpts, rex.WithServer(o.RexServer))
 	}
 	src := creds.FromEnv(o.Getenv, creds.HostRunner)
+	agySrc := creds.AgyFromEnv(o.Getenv, creds.HostRunner)
+	// agy's default auth: reuse when the host login is fresh, else login.
+	spec.SetHostLogin((&creds.HostLoginCheck{Agy: agySrc, Home: o.Dir}).Fresh)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d = &Daemon{o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
@@ -165,9 +175,12 @@ func Run(ctx context.Context, o Options) error {
 		Dir: o.Dir, Mesh: mesh, TZ: o.TZ,
 		VM: vm, Rex: rex.New(rexOpts...), Templates: &template.Builder{VM: vm, Disk: check},
 		// rex: vm: each such agent's own Rex server, in its VM.
-		VMRex:   func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
-		Harness: &claude.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Claude: src}},
-		Audit:   q, Store: q, Progress: hub,
+		VMRex: func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
+		Harness: harness.Mux{
+			Claude: &claude.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Claude: src}},
+			Agy:    &agy.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Agy: agySrc}},
+		},
+		Audit: q, Store: q, Progress: hub,
 		// Every spawn resolves from mesh.yaml as it is now.
 		Resolve: func(addr string) (*spec.Spec, error) {
 			d.ReloadConfig()
@@ -201,10 +214,14 @@ func Run(ctx context.Context, o Options) error {
 	go control.Serve(ctx, ln, d)
 
 	d.mu.Lock()
-	d.startRefresh = func() { go d.refresh(ctx, &creds.Refresher{Source: src, Home: o.Dir}) }
+	d.startRefresh = func() { go d.refresh(ctx, &creds.Refresher{Source: src, Home: o.Dir}, "claude") }
+	d.startAgyRefresh = func() { go d.refresh(ctx, creds.AgyRefresher(agySrc, o.Dir), "agy") }
 	d.mu.Unlock()
 	if needsLogin(specs) {
 		d.ensureRefresh()
+	}
+	if needsAgyLogin(specs, o.Dir) {
+		d.ensureAgyRefresh()
 	}
 	go d.watchMesh(ctx)
 	lg.Info("running", "pid", os.Getpid(), "home", o.Dir, "rex", orDefault(o.RexServer), "agents", len(d.local()))
@@ -242,6 +259,17 @@ func (d *Daemon) ensureRefresh() {
 	}
 	d.refreshing = true
 	d.startRefresh()
+}
+
+// ensureAgyRefresh starts agy's login refresh loop once.
+func (d *Daemon) ensureAgyRefresh() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.agyRefreshing || d.startAgyRefresh == nil {
+		return
+	}
+	d.agyRefreshing = true
+	d.startAgyRefresh()
 }
 
 func orDefault(s string) string {
@@ -308,24 +336,59 @@ func needsLogin(specs []*spec.Spec) bool {
 	return false
 }
 
-// refresh keeps the projected token fresh (§6) and, when nothing has
-// refreshed the host login, asks the user to run the host harness once
-// (§11 decision 6). It never refreshes the host login itself.
-func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher) {
+// needsAgyLogin reports whether a local agy agent reuses the host agy
+// login (explicitly, or as its default).
+func needsAgyLogin(specs []*spec.Spec, home string) bool {
+	for _, s := range specs {
+		if s.Local() && s.Harness == "agy" {
+			if mode, _ := spec.AgyAuth(s, s.StateDir(home), nil); mode == spec.AuthReuse {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// refresh keeps harness's projected token fresh (§6) and, when nothing
+// has refreshed the host login, asks the user to run the host harness
+// once (§11 decision 6). It never refreshes the host login itself.
+func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, harness string) {
+	margin := r.Margin
+	if margin == 0 {
+		margin = 30 * time.Minute
+	}
 	for {
 		st, err := r.Check(ctx)
 		notice := ""
 		switch {
 		case err != nil:
-			d.log.Warn("credentials check failed", "error", err.Error())
+			d.log.Warn("credentials check failed", "harness", harness, "error", err.Error())
+		case harness == "agy" && st.Stale:
+			notice = creds.AgyNotice(st.Expires)
 		case st.LoginEnding:
 			notice = fmt.Sprintf("the host Claude login ends at %s: log in to claude on the host again", st.LoginEnds.Format("Jan 2 15:04"))
 		case st.Stale:
 			notice = fmt.Sprintf("the host Claude login expires at %s and nothing has refreshed it: run claude on the host once", st.Expires.Format("15:04"))
 		}
 		d.mu.Lock()
-		changed := notice != d.notice
-		d.login, d.notice = st.Expires, notice
+		if d.notices == nil {
+			d.notices = map[string]string{}
+		}
+		changed := notice != d.notices[harness]
+		d.notices[harness] = notice
+		var all []string
+		for _, h := range []string{"claude", "agy"} {
+			if n := d.notices[h]; n != "" {
+				all = append(all, n)
+			}
+		}
+		d.notice = strings.Join(all, "; ")
+		combined := d.notice
+		if harness == "agy" {
+			d.agyLogin = st.Expires
+		} else {
+			d.login = st.Expires
+		}
 		if err != nil {
 			d.lastErr = err.Error()
 		} else {
@@ -336,11 +399,11 @@ func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher) {
 			if notice != "" {
 				d.log.Warn("notice: " + notice)
 			}
-			d.SetNotice(notice)
+			d.SetNotice(combined)
 		}
 		wait := 5 * time.Minute
 		if err == nil && !st.Stale && !st.Expires.IsZero() {
-			wait = max(time.Until(st.Expires)-30*time.Minute, time.Minute)
+			wait = max(time.Until(st.Expires)-margin, time.Minute)
 		}
 		t := time.NewTimer(wait)
 		select {
@@ -445,7 +508,7 @@ func (d *Daemon) Info() control.DaemonInfo {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.o.RexServer, Login: d.login, Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded}
+	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.o.RexServer, Login: d.login, AgyLogin: d.agyLogin, Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded}
 }
 
 // ResetAgent forgets the agent's tasks before `smolmesh reset` wipes its
@@ -587,6 +650,7 @@ func (d *Daemon) Open(ctx context.Context, agent string) (control.OpenResult, er
 	}
 	started := false
 	n0, _, _ := d.SpawnAttempt(agent)
+	d.Broker.Touch(agent, "open") // a person asked for it: idle_timeout no longer stops it
 	if d.stateOf(ctx, agent) == state.Stopped {
 		if err := d.Broker.UpFor(agent, progress.OpOpen); err != nil {
 			return control.OpenResult{}, err

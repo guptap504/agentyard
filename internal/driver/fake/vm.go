@@ -21,6 +21,7 @@ type VM struct {
 	machines map[string]*driver.Machine
 	calls    []string
 	execs    map[string][][]string
+	creates  [][]string
 	// Fail makes the named op ("create", "start", …) fail once.
 	Fail map[string]error
 }
@@ -43,6 +44,13 @@ func (v *VM) Calls() []string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return append([]string(nil), v.calls...)
+}
+
+// Creates returns the argv of every Create so far.
+func (v *VM) Creates() [][]string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return append([][]string(nil), v.creates...)
 }
 
 // Execs returns the argv of every Exec into the named machine.
@@ -80,10 +88,11 @@ func (v *VM) Machine(_ context.Context, name string) (driver.Machine, error) {
 	return driver.Machine{Name: name}, nil
 }
 
-// Create reads --name and --label from a `smolvm machine create` argv.
+// Create reads --name, --label and -v from a `smolvm machine create` argv.
 func (v *VM) Create(_ context.Context, argv []string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	v.creates = append(v.creates, append([]string(nil), argv...))
 	m := &driver.Machine{Exists: true, Labels: map[string]string{}}
 	for i := 0; i+1 < len(argv); i++ {
 		switch argv[i] {
@@ -92,6 +101,10 @@ func (v *VM) Create(_ context.Context, argv []string) error {
 		case "--label":
 			k, val, _ := strings.Cut(argv[i+1], "=")
 			m.Labels[k] = val
+		case "-v":
+			host, guest, _ := strings.Cut(argv[i+1], ":")
+			guest, _, _ = strings.Cut(guest, ":")
+			m.Mounts = append(m.Mounts, driver.Mount{Host: host, Guest: guest})
 		}
 	}
 	if err := v.record("create", m.Name); err != nil {

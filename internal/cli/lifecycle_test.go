@@ -286,15 +286,76 @@ func TestResetAndRollback(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(repo, "main.go"), []byte("agent"), 0o644)
 	git("commit", "-qam", "agent")
+	head := func() string {
+		out, _ := exec.Command("git", "-C", repo, "rev-parse", "--short", "HEAD").Output()
+		return strings.TrimSpace(string(out))
+	}
+	agentHead := head()
+
+	// Without --yes it shows what it would undo, and changes nothing.
+	d.set("backend", state.Idle)
+	if code := f.run("rollback", "backend", "t-1"); code != 0 {
+		t.Fatalf("rollback preview: %d %q", code, f.err)
+	}
+	preview := f.out.String()
+	for _, want := range []string{"smolmesh rollback backend t-1 puts ~/code/backend back to the checkpoint taken before t-1",
+		"It removes 1 commit from main:\n  " + agentHead + " agent\n", "main.go | 2 +-", "1 file changed",
+		"kept at refs/smolmesh/undone/t-1", "Nothing changed yet: smolmesh rollback backend t-1 --yes rolls back."} {
+		if !strings.Contains(preview, want) {
+			t.Errorf("preview lacks %q:\n%s", want, preview)
+		}
+	}
+	t.Logf("rollback preview:\n%s", preview)
+	if b, _ := os.ReadFile(filepath.Join(repo, "main.go")); string(b) != "agent" || head() != agentHead {
+		t.Fatal("the preview changed the folder")
+	}
+
+	// Refused while the agent works there, or with uncommitted changes.
 	d.set("backend", state.Working)
-	if code := f.run("rollback", "backend", "t-1"); code != 1 || !strings.Contains(f.err.String(), "backend is working") {
+	if code := f.run("rollback", "backend", "t-1", "--yes"); code != 1 || !strings.Contains(f.err.String(), "not rolling back: backend is working in that folder") {
 		t.Errorf("rollback while working: %d %q", code, f.err)
 	}
-	if code := f.run("rollback", "--force", "backend", "t-1"); code != 0 || !strings.Contains(f.out.String(), "restored") {
+	d.set("backend", state.Idle)
+	os.WriteFile(filepath.Join(repo, "notes.txt"), []byte("mine"), 0o644)
+	if code := f.run("rollback", "backend", "t-1", "--yes"); code != 1 || !strings.Contains(f.err.String(), "~/code/backend has uncommitted changes (1 path): commit or stash them first") {
+		t.Errorf("rollback with uncommitted changes: %d %q", code, f.err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, "main.go")); string(b) != "agent" {
+		t.Fatal("a refused rollback changed the folder")
+	}
+
+	// --force --yes rolls back, and says how to get it all back.
+	if code := f.run("rollback", "--force", "--yes", "backend", "t-1"); code != 0 || !strings.Contains(f.out.String(), "backend: rolled ~/code/backend back to before t-1.") {
 		t.Fatalf("rollback: %d %q %q", code, f.out, f.err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(repo, "main.go")); string(b) != "v1" {
 		t.Errorf("main.go = %q after rollback", b)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "notes.txt")); !os.IsNotExist(err) {
+		t.Error("an untracked file made after the checkpoint survived the rollback")
+	}
+	undo := f.out.String()[strings.Index(f.out.String(), "To get it back:\n  ")+len("To get it back:\n  "):]
+	undo = strings.TrimSpace(undo)
+	if !strings.Contains(undo, "refs/smolmesh/undone/t-1~1") {
+		t.Fatalf("undo command = %q", undo)
+	}
+	// The undo command restores the commits and the uncommitted file.
+	cmd := exec.Command("sh", "-c", strings.ReplaceAll(undo, "~/", f.home+"/"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("undo %q: %v %s", undo, err, out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, "main.go")); string(b) != "agent" || head() != agentHead {
+		t.Errorf("after undo: main.go %q, HEAD %s (want %s)", b, head(), agentHead)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, "notes.txt")); string(b) != "mine" {
+		t.Errorf("after undo: notes.txt %q", b)
+	}
+	// Back at the checkpoint, there's nothing to undo.
+	if _, err := (checkpoint.Git{}).Checkpoint(context.Background(), repo, "t-2"); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run("rollback", "backend", "t-2", "--yes"); code != 0 || !strings.Contains(f.out.String(), "nothing to undo") {
+		t.Errorf("rollback with nothing to undo: %d %q", code, f.out)
 	}
 	if code := f.run("rollback", "--force", "backend", "t-9"); code != 1 || !strings.Contains(f.err.String(), "no checkpoint for task t-9") {
 		t.Errorf("rollback of an unknown task: %d %q", code, f.err)

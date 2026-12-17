@@ -28,6 +28,9 @@ type Env struct {
 	// conversation (see HasConversation), so session: resume passes
 	// --continue.
 	HasConversation bool
+	// HostLogin says whether the host has a fresh login of a harness
+	// (agy's default auth); nil means the check SetHostLogin set.
+	HostLogin func(harness string) bool
 }
 
 // EnvelopeArg is the placeholder for the first prompt, the last argument of
@@ -35,12 +38,14 @@ type Env struct {
 // envelope, or drops it when there's no message.
 const EnvelopeArg = "<envelope>"
 
-// HasConversation reports whether the state dir holds a Claude transcript
-// for workdir: CLAUDE_CONFIG_DIR/projects/<workdir with / as ->/*.jsonl.
+// HasConversation reports whether the state dir holds a conversation to
+// continue: a Claude transcript for workdir
+// (CLAUDE_CONFIG_DIR/projects/<workdir with / as ->/*.jsonl), or an agy
+// conversation (HasAgyConversation).
 func HasConversation(stateDir, workdir string) bool {
 	dir := filepath.Join(stateDir, "claude", "projects", strings.ReplaceAll(workdir, "/", "-"))
 	matches, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
-	return len(matches) > 0
+	return len(matches) > 0 || HasAgyConversation(stateDir)
 }
 
 // Plan is what spawning a stopped agent would run (§2.1 spawn sequence).
@@ -52,6 +57,11 @@ type Plan struct {
 	Render      []RenderedFile `json:"render"`
 	Credentials []Credential   `json:"credentials"`
 	Rex         RexPlan        `json:"rex"`
+	// AuthMode is the auth the harness gets (§6): AuthReuse, AuthAPIKey or
+	// AuthLogin. It is the spec's, except that agy's default is picked
+	// here (AgyAuth), and AuthNote then says why.
+	AuthMode string `json:"auth_mode"`
+	AuthNote string `json:"auth_note,omitempty"`
 }
 
 // Cmd is one command line. Dir, if set, is its working directory.
@@ -163,9 +173,10 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	if !s.Local() {
 		return nil, fmt.Errorf("%w: %s's daemon on %s plans its spawn", ErrRemote, s.Name, s.Host)
 	}
-	if s.Harness != "claude" {
+	if s.Harness != "claude" && s.Harness != "agy" {
 		return nil, fmt.Errorf("%w: %s", ErrNoAdapter, s.Harness)
 	}
+	agy := s.Harness == "agy"
 	hash := s.TemplateHash()
 	vm := s.Name + "-agent"
 	state := s.StateDir(env.Dir)
@@ -209,8 +220,18 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	}
 
 	// 2. Credentials (§6): reuse the host login unless mesh.yaml names a key.
+	p.AuthMode = s.Auth.Mode
+	if agy {
+		p.AuthMode, p.AuthNote = AgyAuth(s, state, env.HostLogin)
+		p.Credentials = agyCredential(s, env, p.AuthMode)
+		if p.Credentials == nil {
+			p.Credentials = []Credential{}
+		}
+	}
 	var cred Credential
-	if s.Auth.Mode == AuthAPIKey {
+	if agy {
+		// no claude credential
+	} else if s.Auth.Mode == AuthAPIKey {
 		cred = Credential{
 			Env: "ANTHROPIC_API_KEY", Hosts: []string{claudeAPIHost},
 			Source: s.Auth.APIKey.String() + " (from mesh.yaml auth)",
@@ -225,7 +246,9 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 			InVM:   "a placeholder (also the accessToken in .credentials.json); smolvm swaps in the token on requests to " + claudeAPIHost,
 		}
 	}
-	p.Credentials = []Credential{cred}
+	if !agy {
+		p.Credentials = []Credential{cred}
+	}
 
 	// 3. Instance: create argv. Runtime flags override what the pack carries.
 	// Under rex: vm the workload (the in-VM Rex server) runs as root, and
@@ -246,7 +269,9 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	}
 	create = append(create, "-v", state+":/state", "-v", guestDir+":"+GuestMount+":ro")
 	for _, r := range s.Reads {
-		create = append(create, "-v", s.ReadPaths[r]+":/peers/"+r+":ro")
+		if path, ok := s.ReadPaths[r]; ok { // a missing folder is left out (a spec warning)
+			create = append(create, "-v", path+":/peers/"+r+":ro")
+		}
 	}
 	for _, c := range s.Coordinates {
 		if path, ok := s.ReadPaths[c]; ok {
@@ -255,11 +280,17 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	}
 	gitName := s.Name + " (smolmesh)"
 	gitEmail := s.Name + "-agent@smolmesh.invalid"
+	harnessEnv := claudeEnv
+	if agy {
+		harnessEnv = append([]string{"SMOLMESH_HARNESS=agy"}, agyEnv...)
+	} else {
+		create = append(create, "-e", "CLAUDE_CONFIG_DIR=/state/claude")
+	}
 	create = append(create,
-		"-e", "CLAUDE_CONFIG_DIR=/state/claude", "-e", "USER=agent", "-e", "SMOLMESH_AGENT="+s.Name,
+		"-e", "USER=agent", "-e", "SMOLMESH_AGENT="+s.Name,
 		"-e", "GIT_AUTHOR_NAME="+gitName, "-e", "GIT_AUTHOR_EMAIL="+gitEmail,
 		"-e", "GIT_COMMITTER_NAME="+gitName, "-e", "GIT_COMMITTER_EMAIL="+gitEmail)
-	for _, e := range claudeEnv {
+	for _, e := range harnessEnv {
 		create = append(create, "-e", e)
 	}
 	if s.RexInVM() {
@@ -268,16 +299,24 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		create = append(create, "-e", "TZ="+env.TZ, "-e", "REX_BROWSER=off",
 			"--expose-socket", RexSocket+":"+RexSocketPath(env.Dir, s.Name))
 	}
-	for _, h := range dedupe(append([]string{claudeAPIHost}, s.Egress...)) {
+	harnessHosts := []string{claudeAPIHost}
+	if agy {
+		harnessHosts = agyEgress(p.AuthMode)
+	}
+	for _, h := range dedupe(append(append([]string{}, harnessHosts...), s.Egress...)) {
 		create = append(create, "--allow-host", h)
 	}
 	for _, port := range s.Ports {
 		create = append(create, "-p", port.String())
 	}
-	create = append(create,
-		"--mount-socket", filepath.Join(env.Dir, "agents", s.Name+".sock")+":/run/smolmesh.sock",
-		"--secret-file", cred.Env+"="+cred.File,
-		"--credential", credName(cred.Env)+"="+cred.Env+"@"+strings.Join(cred.Hosts, ","))
+	create = append(create, "--mount-socket", filepath.Join(env.Dir, "agents", s.Name+".sock")+":/run/smolmesh.sock")
+	for _, c := range p.Credentials {
+		name := credName(c.Env)
+		if agy {
+			name = agyCredName(c.Env)
+		}
+		create = append(create, "--secret-file", c.Env+"="+c.File, "--credential", name+"="+c.Env+"@"+strings.Join(c.Hosts, ","))
+	}
 	labels := map[string]string{LabelAgent: s.Name, LabelTemplate: hash, LabelCreate: argvHash(create)}
 	for _, k := range []string{LabelAgent, LabelTemplate, LabelCreate} {
 		create = append(create, "--label", k+"="+labels[k])
@@ -298,40 +337,28 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	}
 
 	// 4. Render the harness config into the state dir, from the host.
-	settings, err := claudeSettings(s)
-	if err != nil {
+	if agy {
+		if p.Render, err = agyRender(s, AgyConfigDir(state), p.AuthMode); err != nil {
+			return nil, err
+		}
+	} else if err := claudeRender(s, p, cfg, workdir); err != nil {
 		return nil, err
-	}
-	seed, err := claudeSeed(s, workdir)
-	if err != nil {
-		return nil, err
-	}
-	p.Render = []RenderedFile{
-		{Path: filepath.Join(cfg, "settings.json"), Purpose: "smolmesh hooks (" + fmt.Sprint(len(claudeHooks)) + " events), permission mode " + permissionMode(s), Content: settings},
-		{Path: filepath.Join(cfg, ".claude.json"), Purpose: "merged into the existing file: onboarding done, " + workdir + " trusted, MCP servers", Content: seed},
-	}
-	if s.Auth.Mode == AuthReuse {
-		p.Render = append(p.Render, RenderedFile{Path: filepath.Join(cfg, ".credentials.json"), Purpose: "subscription login with the placeholder as accessToken and no refresh token (re-rendered at every create)"})
-	}
-	if s.Instructions != "" {
-		p.Render = append(p.Render, RenderedFile{Path: filepath.Join(cfg, "CLAUDE.md"), Purpose: "the spec's instructions (the repo's own CLAUDE.md is still read)", Content: s.Instructions})
 	}
 
 	// 5. Rex: the agent window runs the harness in the VM.
-	claude := []string{"claude"}
-	if s.Model != "" {
-		claude = append(claude, "--model", s.Model)
+	cont := s.Session == "resume" && env.HasConversation
+	if agy {
+		cont = cont && HasAgyConversation(state)
 	}
-	claude = append(claude, "--permission-mode", permissionMode(s))
-	if s.Session == "resume" && env.HasConversation {
-		claude = append(claude, "--continue")
+	harness := claudeLaunch(s, cont)
+	if agy {
+		harness = agyLaunch(s, cont)
 	}
-	claude = append(claude, EnvelopeArg)
 	// rex: host runs it through smolvm exec; rex: vm as a plain child of the
 	// in-VM Rex server, which runs it as agent (root's login shell).
-	exec := VMExec(vm, env.TZ, "", claude)
+	exec := VMExec(vm, env.TZ, "", harness)
 	if s.RexInVM() {
-		exec = claude
+		exec = harness
 	}
 	window := "agent"
 	if s.Kind == KindOrchestrator {
@@ -345,10 +372,46 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		NewSession: Cmd{Argv: append([]string{"rex", "new", session, "--window", window, "--json", "--"}, exec...)},
 		NewWindow:  Cmd{Argv: append([]string{"rex", "window", "new", "-s", session, window, "--json", "--"}, exec...)},
 	}
-	if s.Session == "resume" && !env.HasConversation {
+	if s.Session == "resume" && !cont {
 		p.Rex.Note = "no --continue yet: the state dir holds no conversation; it's added once one exists"
 	}
 	return p, nil
+}
+
+// claudeRender lays out the Claude files in $CLAUDE_CONFIG_DIR.
+func claudeRender(s *Spec, p *Plan, cfg, workdir string) error {
+	settings, err := claudeSettings(s)
+	if err != nil {
+		return err
+	}
+	seed, err := claudeSeed(s, workdir)
+	if err != nil {
+		return err
+	}
+	p.Render = []RenderedFile{
+		{Path: filepath.Join(cfg, "settings.json"), Purpose: "smolmesh hooks (" + fmt.Sprint(len(claudeHooks)) + " events), permission mode " + permissionMode(s), Content: settings},
+		{Path: filepath.Join(cfg, ".claude.json"), Purpose: "merged into the existing file: onboarding done, " + workdir + " trusted, MCP servers", Content: seed},
+	}
+	if s.Auth.Mode == AuthReuse {
+		p.Render = append(p.Render, RenderedFile{Path: filepath.Join(cfg, ".credentials.json"), Purpose: "subscription login with the placeholder as accessToken and no refresh token (re-rendered at every create)"})
+	}
+	if s.Instructions != "" {
+		p.Render = append(p.Render, RenderedFile{Path: filepath.Join(cfg, "CLAUDE.md"), Purpose: "the spec's instructions (the repo's own CLAUDE.md is still read)", Content: s.Instructions})
+	}
+	return nil
+}
+
+// claudeLaunch is Claude's command line; the envelope is its last argument.
+func claudeLaunch(s *Spec, cont bool) []string {
+	claude := []string{"claude"}
+	if s.Model != "" {
+		claude = append(claude, "--model", s.Model)
+	}
+	claude = append(claude, "--permission-mode", permissionMode(s))
+	if cont {
+		claude = append(claude, "--continue")
+	}
+	return append(claude, EnvelopeArg)
 }
 
 // argvHash is the first 12 hex digits of the SHA-256 of an argv, one

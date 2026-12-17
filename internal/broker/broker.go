@@ -53,6 +53,7 @@ type Options struct {
 	MaxWait        time.Duration // and its cap (60 min)
 	QuietSample    time.Duration // human active: the box must be unchanged across this gap (1 s)
 	MaxInline      int           // envelopes longer than this are pasted as a notice (16 KiB)
+	DeferQuiet     time.Duration // smolmesh defer: how long nobody must be at the pane before it's typed (1 min)
 }
 
 func (o *Options) defaults() {
@@ -67,6 +68,7 @@ func (o *Options) defaults() {
 	def(&o.DefaultWait, 30*time.Minute)
 	def(&o.MaxWait, 60*time.Minute)
 	def(&o.QuietSample, time.Second)
+	def(&o.DeferQuiet, time.Minute)
 	if o.MaxInline <= 0 {
 		o.MaxInline = 16 << 10
 	}
@@ -134,6 +136,9 @@ type Broker struct {
 	// each agent's listener.
 	listenCtx context.Context
 	listeners map[string]net.Listener
+	// smolmesh pause (emergency.go): all delivery, or these traces'.
+	pausedAll    bool
+	pausedTraces map[string]bool
 }
 
 // New makes a broker for the mesh's local agents. Every agent starts
@@ -154,7 +159,7 @@ func New(cfg Config) (*Broker, error) {
 		cfg: cfg, clk: cfg.Clock, ctx: ctx, cancel: cancel,
 		agents: map[string]*agent{}, byBlock: map[string]*agent{}, tasks: map[string]*Task{},
 		traces: map[string]int{}, live: map[string]registry.Live{}, subs: map[int]func(string, registry.Live){},
-		saved: map[string]string{}, specErrs: map[string]string{},
+		saved: map[string]string{}, specErrs: map[string]string{}, pausedTraces: map[string]bool{},
 	}
 	if b.cfg.Resolve == nil {
 		b.cfg.Resolve = func(addr string) (*spec.Spec, error) { return spec.Resolve(b.mesh(), addr) }
@@ -265,6 +270,7 @@ func (b *Broker) tick() {
 	agents := b.agentList()
 	b.mu.Unlock()
 	for _, a := range agents {
+		b.idleCheck(a)
 		b.pump(a)
 	}
 	b.mu.Lock()

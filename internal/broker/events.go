@@ -38,7 +38,7 @@ func holdKind(act action, why string, st state.State) string {
 	switch {
 	case act == actAsk, strings.HasPrefix(why, "inbound queue"):
 		return "held"
-	case strings.HasPrefix(why, "awaiting smolmesh approve"):
+	case strings.HasPrefix(why, "awaiting smolmesh approve"), why == pausedWhy, strings.HasPrefix(why, "deferred by you"):
 		return "held"
 	}
 	switch st {
@@ -85,7 +85,11 @@ func (b *Broker) noteHold(a *agent, d *delivery, act action, why string, st stat
 		case state.Blocked:
 			msg += " (a dialog or prompt is up); it's typed in once that's answered"
 		case state.Stopped:
-			msg += "; it starts it"
+			if f := a.startBlocked(); f != nil {
+				msg += "; it can't start: " + f.short
+			} else {
+				msg += "; it starts it"
+			}
 		}
 		b.taskEvent(a.addr, t, progress.StepTaskQueued, progress.Info, msg, map[string]any{"reason": why, progress.DetailState: string(st), "position": a.position(d)}, 0)
 	default:

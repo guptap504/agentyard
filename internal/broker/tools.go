@@ -83,6 +83,11 @@ func (b *Broker) listPeers(caller string) []registry.AgentCard {
 	return out
 }
 
+// agyWaitCap caps an agy caller's wait=true: agy cancels any MCP call at
+// 3 minutes, progress or not, and has no background hand-off (P9), so the
+// call returns first, with the task id, and the reply is typed in (§4.2).
+var agyWaitCap = spec.AgyWaitCapSeconds * time.Second
+
 // sendTask is a2a_send_task.
 func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskParams, report ProgressFunc) (any, error) {
 	wait := p.Wait == nil || *p.Wait
@@ -93,6 +98,9 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 
 	b.mu.Lock()
 	from := b.agents[caller]
+	if wait && from.spec != nil && from.spec.Harness == "agy" && timeout > agyWaitCap {
+		timeout = agyWaitCap
+	}
 	peers := b.mesh().PeersOf(caller)
 	if !slices.Contains(peers, p.Peer) {
 		b.mu.Unlock()
@@ -115,6 +123,10 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 	trace, hop := "", 1
 	if parent := b.tasks[from.current]; parent != nil && parent.open() {
 		trace, hop = parent.Trace, parent.Hop+1
+	} else if why := killRefusal(from); why != "" {
+		b.mu.Unlock()
+		b.audit(audit.Entry{Kind: "guardrail", Agent: caller, Trace: from.killed, Detail: map[string]any{"limit": "killed", "to": p.Peer}})
+		return nil, toolErr("%s", why)
 	}
 	g := b.mesh().Guardrails
 	if trace != "" && g.MaxHops > 0 && hop > g.MaxHops {
@@ -149,8 +161,9 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 	cdetail := map[string]any{"hop": hop, "wait": wait, "timeout_s": int(timeout.Seconds()), "preview": oneLine(clean(p.Message), 80), "bytes": len(p.Message)}
 	b.taskEvent(p.Peer, t, progress.StepTaskCreated, progress.Start, fmt.Sprintf("%s from %s: %s", t.ID, caller, preview(p.Message)), cdetail, 0)
 	if t.Status == wire.TaskAwaitingApproval {
-		b.taskEvent(p.Peer, t, progress.StepTaskHeld, progress.Info, fmt.Sprintf("%s from %s held: %s needs your approval (smolmesh approve %s, or deny)", t.ID, caller, p.Peer, t.ID), map[string]any{"reason": "approval_required"}, 0)
+		b.taskEvent(p.Peer, t, progress.StepTaskApproval, progress.Info, fmt.Sprintf("%s from %s waits for your approval: %s is approval_required (smolmesh approve %s, or smolmesh deny %s)", t.ID, caller, p.Peer, t.ID, t.ID), map[string]any{"reason": "approval_required"}, 0)
 	}
+	paused := b.pausedTrace(trace)
 	b.enqueue(target, b.taskDelivery(t, target.policy().Land), false)
 	b.persistLocked()
 	b.mu.Unlock()
@@ -161,6 +174,12 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 		v := t.view()
 		v.Message = ""
 		v.Note = fmt.Sprintf("Sent. %s's reply will be typed into your pane as a message starting [a2a reply · from %s · task %s]; don't poll for it.", p.Peer, p.Peer, t.ID)
+		switch {
+		case t.Status == wire.TaskAwaitingApproval:
+			v.Note = fmt.Sprintf("Sent, but %s is approval_required: it waits for the user's approval in smolmesh (smolmesh approve %s). ", p.Peer, t.ID) + v.Note
+		case paused:
+			v.Note = "Sent, but smolmesh delivery is paused by the user: it's queued until they resume. " + v.Note
+		}
 		return v, nil
 	}
 	return b.wait(ctx, t, timeout, report)
@@ -175,6 +194,9 @@ func (b *Broker) wait(ctx context.Context, t *Task, timeout time.Duration, repor
 	start := b.clk.Now()
 	t.waiters++
 	first := fmt.Sprintf("task %s sent to %s (%s)", t.ID, t.To, b.peerState(t))
+	if note := b.holdNote(t); note != "" {
+		first = fmt.Sprintf("task %s sent to %s: %s", t.ID, t.To, note)
+	}
 	b.mu.Unlock()
 	send := func(msg string, first bool) {
 		if report == nil {
@@ -271,8 +293,8 @@ func (b *Broker) wait(ctx context.Context, t *Task, timeout time.Duration, repor
 // peerState is the target's live state for progress and get_task, e.g.
 // "working · Editing main.go". Callers hold mu.
 func (b *Broker) peerState(t *Task) string {
-	if t.Status == wire.TaskAwaitingApproval {
-		return "awaiting your approval (smolmesh approve " + t.ID + ")"
+	if note := b.holdNote(t); note != "" {
+		return note // smolmesh holds it: approval, accept, defer or pause
 	}
 	a := b.agents[t.To]
 	if a == nil {
@@ -291,6 +313,9 @@ func (b *Broker) peerState(t *Task) string {
 	}
 	if msg := a.m.Msg(); msg != "" && (st == state.Working || st == state.Blocked) {
 		s += " · " + oneLine(msg, 100)
+	}
+	if t.open() && b.pausedTrace(t.Trace) {
+		s += " (smolmesh delivery is paused by you)"
 	}
 	return s
 }
@@ -511,14 +536,64 @@ func (b *Broker) Accept(taskID string) error {
 	for _, a := range b.agentList() {
 		for _, d := range a.queue {
 			if d.taskID() == taskID && taskID != "" {
-				d.accepted = true
+				if d.kind == kindTask && d.task.Status == wire.TaskAwaitingApproval {
+					return fmt.Errorf("%s is waiting for approval, not for accept: smolmesh approve %s (or deny)", taskID, taskID)
+				}
+				d.accepted, d.deferred = true, false
 				b.audit(audit.Entry{Kind: "accepted", Agent: a.addr, Task: taskID, Trace: d.task.Trace})
+				if d.kind == kindTask {
+					b.taskEvent(a.addr, d.task, progress.StepTaskHeld, progress.Info, fmt.Sprintf("%s from %s: accepted by you; it's typed into %s once the guards pass", taskID, d.task.From, a.addr), map[string]any{"reason": "accepted"}, 0)
+				}
 				b.kick(a)
 				return nil
 			}
 		}
 	}
+	return b.notQueued(taskID)
+}
+
+// notQueued is the error for accept or defer of a task with nothing
+// queued. Callers hold mu.
+func (b *Broker) notQueued(taskID string) error {
+	t := b.tasks[taskID]
+	switch {
+	case t == nil:
+		return fmt.Errorf("no task %s (smolmesh status lists them)", taskID)
+	case !t.open():
+		return fmt.Errorf("task %s is already %s", taskID, t.Status)
+	case t.Status == wire.TaskWorking:
+		return fmt.Errorf("task %s was delivered already: %s is working on it", taskID, t.To)
+	}
 	return fmt.Errorf("nothing queued for task %s", taskID)
+}
+
+// Defer puts a task that's waiting for smolmesh accept back in the queue
+// (smolmesh defer): it's typed in by itself once the agent is idle and
+// nobody has been at its pane for Options.DeferQuiet, with no more asking.
+func (b *Broker) Defer(taskID string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, a := range b.agentList() {
+		for _, d := range a.queue {
+			if d.taskID() != taskID || taskID == "" {
+				continue
+			}
+			if d.kind == kindTask && d.task.Status == wire.TaskAwaitingApproval {
+				return fmt.Errorf("%s is waiting for approval: smolmesh approve %s or smolmesh deny %s", taskID, taskID, taskID)
+			}
+			now := b.clk.Now()
+			d.deferred, d.deferredAt, d.accepted, d.asked = true, now, false, false
+			b.audit(audit.Entry{Kind: "deferred", Agent: a.addr, Task: taskID, Trace: d.trace(), Detail: map[string]any{"kind": d.kind}})
+			if d.kind == kindTask {
+				b.taskEvent(a.addr, d.task, progress.StepTaskHeld, progress.Info,
+					fmt.Sprintf("%s from %s deferred by you: typed into %s once it's idle and nobody has been at its pane for %s (smolmesh accept %s hands it over sooner)", taskID, d.task.From, a.addr, progress.Short(b.cfg.Options.DeferQuiet), taskID),
+					map[string]any{"reason": "deferred"}, 0)
+			}
+			b.kick(a)
+			return nil
+		}
+	}
+	return b.notQueued(taskID)
 }
 
 // Approve lets a task for an approval_required agent through.
@@ -531,6 +606,7 @@ func (b *Broker) Approve(taskID string) error {
 	}
 	t.Status, t.approved, t.Updated = wire.TaskSubmitted, true, b.clk.Now()
 	b.audit(audit.Entry{Kind: "approved", Agent: t.To, Task: t.ID, Trace: t.Trace})
+	b.taskEvent(t.To, t, progress.StepTaskApproval, progress.OK, fmt.Sprintf("%s from %s: approved by you; it goes to %s now", t.ID, t.From, t.To), map[string]any{"approved": true}, 0)
 	b.kick(b.agents[t.To])
 	return nil
 }
@@ -544,6 +620,7 @@ func (b *Broker) Deny(taskID string) error {
 		return fmt.Errorf("task %s isn't awaiting approval", taskID)
 	}
 	b.audit(audit.Entry{Kind: "denied", Agent: t.To, Task: t.ID, Trace: t.Trace})
+	b.taskEvent(t.To, t, progress.StepTaskApproval, progress.Fail, fmt.Sprintf("%s from %s: denied by you; %s is told", t.ID, t.From, t.From), map[string]any{"approved": false}, 0)
 	b.failTask(t, "denied by the host user")
 	b.kick(b.agents[t.To])
 	return nil
@@ -559,6 +636,7 @@ func (b *Broker) Tasks() []wire.Task {
 		v.Message = oneLine(t.Message, 80)
 		if t.open() {
 			v.PeerState = b.peerState(t)
+			v.Held = b.heldKind(t)
 		}
 		out = append(out, v)
 	}

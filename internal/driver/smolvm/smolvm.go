@@ -197,13 +197,18 @@ func parseError(args []string, stderr []byte, code int) error {
 
 // info is the part of `machine ls --json` / `status --json` we read.
 type info struct {
-	Name   string            `json:"name"`
-	State  string            `json:"state"` // created | running | stopped | …
-	Labels map[string]string `json:"labels"`
+	Name    string            `json:"name"`
+	State   string            `json:"state"` // created | running | stopped | …
+	Labels  map[string]string `json:"labels"`
+	Folders []Folder          `json:"shared_folders"`
 }
 
 func (i info) machine() driver.Machine {
-	return driver.Machine{Name: i.Name, Exists: true, Running: i.State == "running", Labels: i.Labels}
+	m := driver.Machine{Name: i.Name, Exists: true, Running: i.State == "running", Labels: i.Labels}
+	for _, f := range i.Folders {
+		m.Mounts = append(m.Mounts, driver.Mount{Host: f.Host, Guest: f.Guest})
+	}
+	return m
 }
 
 // Machine looks a VM up by name. A missing VM is Exists=false, not an error.

@@ -220,6 +220,11 @@ func (b *Broker) checkReady(a *agent, l stateView) {
 	if !done {
 		return
 	}
+	if !ok && l.st == state.Blocked && a.spec != nil && a.spec.Harness == "agy" && a.m.OSCKind() == "auth" {
+		// agy's own status says it's at its sign-in screen (P9).
+		msg = "blocked: agy is at its sign-in screen (no login in its state dir yet)"
+		hint = "smolmesh open " + a.addr + " and sign in once (the login is kept in its state dir); for always-on agents set auth: { agy: { api_key: keychain:<service> } }"
+	}
 	a.ready = nil
 	detail := map[string]any{progress.DetailState: string(l.st)}
 	if l.why != "" {

@@ -72,7 +72,8 @@
     "inbound": "auto",
     "approval_required": false,
     "auth": {
-      "mode": "reuse"
+      "mode": "reuse",
+      "default": true
     },
     "peers": [
       "frontend",
@@ -445,7 +446,8 @@
         ]
       },
       "note": "no --continue yet: the state dir holds no conversation; it's added once one exists"
-    }
+    },
+    "auth_mode": "reuse"
   },
   "plan_note": null
 }

@@ -66,6 +66,12 @@ type OSC struct {
 	Kind  string // permission | question | auth, for blocked
 	Msg   string
 	At    time.Time
+	// BlocksAlone: the harness has no blocking hook (agy, P9), so its
+	// OSC blocked is the only source of blocked and wins over a working,
+	// waiting or idle hook state; and it reports every dialog, first-run
+	// screens included, as blocked, so its idle means the prompt is up
+	// (the start check passes).
+	BlocksAlone bool
 }
 
 // ChildExited is Rex's child_exited for the agent's block: the exec, the VM
@@ -122,10 +128,11 @@ type Machine struct {
 	bg        int
 	sessionID string
 
-	osc      State // mapped OSC class; "" when there is no record
-	oscSince time.Time
-	oscMsg   string
-	oscKind  string
+	osc       State // mapped OSC class; "" when there is no record
+	oscSince  time.Time
+	oscMsg    string
+	oscKind   string
+	oscBlocks bool // the last OSC record's BlocksAlone
 
 	box   Box
 	boxAt time.Time
@@ -216,7 +223,8 @@ func (m *Machine) applyHook(h Hook) {
 			m.bg = 0
 		}
 	case "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
-		"PostToolBatch", "PermissionDenied", "ElicitationResult":
+		"PostToolBatch", "PermissionDenied", "ElicitationResult",
+		"PreInvocation", "PostInvocation": // the last two: agy's model calls (guest/agy.go)
 		next = Working
 		m.checkSince = time.Time{} // it took a prompt: past the start check
 	case "PermissionRequest", "Elicitation":
@@ -295,8 +303,15 @@ func (m *Machine) applyOSC(o OSC) {
 	if next != m.osc {
 		m.osc, m.oscSince = next, o.At
 	}
-	m.oscMsg, m.oscKind = o.Msg, o.Kind
+	m.oscMsg, m.oscKind, m.oscBlocks = o.Msg, o.Kind, o.BlocksAlone
+	if o.BlocksAlone && next == Idle && !m.checkSince.IsZero() && !o.At.Before(m.checkSince) {
+		m.checkSince = time.Time{} // its prompt is up: no dialog in the way
+	}
 }
+
+// Starting reports whether the broker spawned the harness and no hook has
+// come from it since (agy fires none until a prompt arrives).
+func (m *Machine) Starting() bool { return m.phase == Starting && !m.exited }
 
 // State returns the combined state at now (PLAN §3):
 //
@@ -395,6 +410,9 @@ func (m *Machine) combine(now time.Time) State {
 		case h == Blocked && o == Working:
 			return Working
 		}
+	}
+	if m.oscBlocks && o == Blocked && (h == Working || h == Waiting || h == Idle) && !m.hookSince.After(m.oscSince) {
+		return Blocked // agy: a dialog fires no hook, so its status is the only word
 	}
 	return Unknown
 }

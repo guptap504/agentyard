@@ -225,7 +225,7 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		if capt.Exited {
 			b.exited(a)
 		} else {
-			res = screen.Classify(capt.VT, capt.Rows, capt.CursorRow, capt.CursorCol)
+			res = classifyBox(a.spec, capt) // the harness's own box (hooks.go)
 			a.m.Apply(state.Screen{Box: res.Box, At: now})
 		}
 	}
@@ -237,6 +237,9 @@ func (b *Broker) pumpOnce(a *agent) bool {
 	if viewErr == nil && capErr == nil {
 		pres = b.presenceOf(a, view, res, now)
 	}
+	if pres != notFocused {
+		b.touch(a, "focused") // a person is at the pane: idle_timeout no longer applies
+	}
 	if needScreen && capErr == nil {
 		b.sample(a, res, now)
 	}
@@ -244,12 +247,15 @@ func (b *Broker) pumpOnce(a *agent) bool {
 	act, reason := decide(decision{
 		Seen:             obsolete(d),
 		AwaitingApproval: d.kind == kindTask && d.task.Status == wire.TaskAwaitingApproval,
+		Paused:           b.pausedFor(d),
 		CanSpawn:         a.spec.Local() && !a.removed && mayStart && !a.exiting && d.task != nil && (d.kind == kindTask || !a.stoppedByUser),
 		State:            st,
 		Reason:           why,
 		Policy:           policyFor(a, d),
 		Presence:         pres,
 		Accepted:         d.accepted,
+		Deferred:         d.deferred,
+		Away:             d.deferred && now.Sub(later(a.lastHuman, d.deferredAt)) >= b.cfg.Options.DeferQuiet,
 		Alive:            needScreen && capErr == nil && !capt.Exited,
 		StableIdle:       a.m.StableIdle(now),
 		Box:              res.Box,
@@ -378,6 +384,10 @@ func (b *Broker) unconfirmed(a *agent, d *delivery) {
 // if it carries that delivery's header, and counts the turn against the
 // agent's current task. Callers hold mu.
 func (b *Broker) confirmed(a *agent, prompt string) {
+	if !smolmeshPrompt(prompt) {
+		b.touch(a, "typed") // a person typed into the agent block
+		a.killed = ""       // a new turn of theirs: it may delegate again
+	}
 	if d := a.inflight; d != nil && strings.Contains(prompt, d.header) {
 		if d.confirm != nil {
 			d.confirm.Stop()
@@ -393,7 +403,7 @@ func (b *Broker) confirmed(a *agent, prompt string) {
 		case kindTask:
 			if t.open() {
 				t.Status, t.Updated = wire.TaskWorking, b.clk.Now()
-				a.current = t.ID
+				a.current, a.killed = t.ID, ""
 			}
 		case kindReply:
 			t.seen, t.read = true, true
@@ -544,4 +554,26 @@ func policyFor(a *agent, d *delivery) string {
 func (b *Broker) briefDelivery(a *agent) *delivery {
 	h := "[" + kindBrief + "]"
 	return &delivery{kind: kindBrief, header: h, text: h + " " + clean(b.brief(a)), summary: "smolmesh brief", queued: b.clk.Now()}
+}
+
+// smolmeshPrompt reports whether a submitted prompt is one smolmesh or
+// Claude itself put in (an envelope smolmesh typed or launched with, the
+// brief, or a background task's notification), not one a person typed.
+func smolmeshPrompt(prompt string) bool {
+	if strings.Contains(prompt, "<task-notification>") {
+		return true
+	}
+	for _, k := range []string{kindTask, kindReply, kindCancel} {
+		if strings.Contains(prompt, "["+k+" · from ") {
+			return true
+		}
+	}
+	return strings.Contains(prompt, "["+kindBrief+"]")
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }

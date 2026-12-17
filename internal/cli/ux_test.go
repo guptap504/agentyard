@@ -222,7 +222,7 @@ func TestOfflineStateFromSmolvm(t *testing.T) {
 	if code := f.run("status"); code != 0 {
 		t.Fatalf("status: %d %s", code, f.err)
 	}
-	for _, want := range []string{"daemon: not running (it starts on demand: smolmesh up, open or restart)\n", "backend         unknown (daemon_down)", "frontend        stopped", "load: 0 of 5 agents active"} {
+	for _, want := range []string{"daemon: not running (it starts on demand: smolmesh up, open or restart)\n", "backend         project       unknown (daemon_down)", "frontend        project       stopped", "lead            orchestrator  stopped", "load: 0 of 5 agents active"} {
 		if !strings.Contains(f.out.String(), want) {
 			t.Errorf("status lacks %q:\n%s", want, f.out)
 		}
@@ -322,6 +322,44 @@ func TestLogSentences(t *testing.T) {
 	f.run("log", "--json", "-n", "1")
 	if !strings.HasPrefix(f.out.String(), `{"id":9,`) {
 		t.Errorf("log --json: %q", f.out)
+	}
+}
+
+// log --task on a terminal ends with the task's git trail: the checkpoint
+// and the reply's commit, and the rollback that undoes it.
+func TestLogTaskFooter(t *testing.T) {
+	f := newFixture(t)
+	db, err := audit.Open(filepath.Join(f.home, ".smolmesh", "audit.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []audit.Entry{
+		{Kind: "task_created", Agent: "lead", Task: "t-1", Trace: "tr-1", Detail: map[string]any{"to": "backend", "hop": 1, "wait": true, "bytes": 80}},
+		{Kind: "checkpoint", Agent: "backend", Task: "t-1", Detail: map[string]any{"sha": "3589f60aa1"}},
+		{Kind: "replied", Agent: "backend", Task: "t-1", Detail: map[string]any{"commit": "a1ed283beef"}},
+		{Kind: "task_created", Agent: "lead", Task: "t-2", Trace: "tr-2", Detail: map[string]any{"to": "frontend", "hop": 1, "wait": true, "bytes": 80}},
+	} {
+		e.At = time.Now()
+		if err := db.Record(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	f.env.IsTTY = true
+	f.env.Getenv = func(k string) string { return map[string]string{"NO_COLOR": "1"}[k] }
+	f.run("log", "--task", "t-1")
+	if !strings.HasSuffix(f.out.String(), "\nt-1: checkpoint 3589f60 before it (refs/smolmesh/checkpoints/t-1); reply commit a1ed283. smolmesh rollback backend t-1 shows what undoing it removes.\n") {
+		t.Errorf("log --task t-1:\n%s", f.out)
+	}
+	t.Logf("$ smolmesh log --task t-1\n%s", f.out)
+	f.run("log", "--task", "t-2")
+	if strings.Contains(f.out.String(), "checkpoint") {
+		t.Errorf("log --task t-2 (no checkpoint, no reply):\n%s", f.out)
+	}
+	f.env.IsTTY = false
+	f.run("log", "--task", "t-1")
+	if strings.Contains(f.out.String(), "rollback backend t-1 shows") {
+		t.Errorf("piped log --task has the footer:\n%s", f.out)
 	}
 }
 
@@ -460,5 +498,27 @@ func TestRexCLI(t *testing.T) {
 	want := []string{"rex --autostart=false --timeout 8s client ls --json", "rex -S unix:///x.sock --autostart=false --timeout 8s -C client:mac do session.select session_id=session:9"}
 	if strings.Join(ran, "\n") != strings.Join(want, "\n") {
 		t.Errorf("ran:\n%s", strings.Join(ran, "\n"))
+	}
+}
+
+// The Phase 3 audit kinds read as sentences.
+func TestLogSentencesPhase3(t *testing.T) {
+	p := newLogPrinter(nil, time.UTC, false, time.Now())
+	for _, c := range []struct {
+		e    audit.Entry
+		want string
+	}{
+		{audit.Entry{Kind: "paused", Detail: map[string]any{"open": []any{"t-1", "t-2"}, "all": true}}, "paused all delivery (smolmesh pause); open: t-1, t-2"},
+		{audit.Entry{Kind: "resumed", Trace: "tr-3", Detail: map[string]any{"all": false}}, "resumed trace tr-3 (smolmesh resume)"},
+		{audit.Entry{Kind: "killed", Trace: "tr-3", Detail: map[string]any{"tasks": []any{"t-4"}}}, "killed trace tr-3 (smolmesh kill); cancelled: t-4"},
+		{audit.Entry{Kind: "task_canceled", Detail: map[string]any{"killed": true, "delivered": true}}, "killed the task (smolmesh kill) (after it was delivered)"},
+		{audit.Entry{Kind: "deferred"}, "deferred (smolmesh defer): typed in once nobody is at the pane"},
+		{audit.Entry{Kind: "touched", Detail: map[string]any{"how": "focused"}}, "a person focused it: idle_timeout no longer applies"},
+		{audit.Entry{Kind: "idle_stopped", Detail: map[string]any{"idle_s": 1800, "idle_timeout_s": 1800}}, "idle_timeout: stopping it after 30 min idle"},
+		{audit.Entry{Kind: "guardrail", Detail: map[string]any{"limit": "killed", "to": "frontend"}}, "send refused: you killed this trace (smolmesh kill) (sending to frontend)"},
+	} {
+		if got, _ := p.sentence(c.e); got != c.want {
+			t.Errorf("%s: %q, want %q", c.e.Kind, got, c.want)
+		}
 	}
 }

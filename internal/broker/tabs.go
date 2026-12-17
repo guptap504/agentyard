@@ -65,8 +65,10 @@ func (b *Broker) agentOfSession(id string) *agent {
 
 // replacesTabs says whether plain tabs in the agent's session become VM
 // shells: rex: host with tabs: vm (under rex: vm they're Linux already).
+// Never in an orchestrator's: every orchestrator shares the mesh session,
+// so a plain tab there has no one VM it belongs to.
 func replacesTabs(s *spec.Spec) bool {
-	return s != nil && !s.RexInVM() && s.Tabs != config.TabsHost
+	return s != nil && !s.RexInVM() && s.Tabs != config.TabsHost && s.Kind != spec.KindOrchestrator
 }
 
 // onTabEvent handles a session event about a block that isn't the agent's.

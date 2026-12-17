@@ -200,12 +200,19 @@ type HookParams struct {
 	// written (§3 "Badges"). Empty when there is none. Like everything the
 	// guest says about itself, it's a hint, not identity.
 	TTY string `json:"tty,omitempty"`
+	// Harness is whose hook it is: "" for Claude Code, "agy" for agy, whose
+	// events the relay has translated into Claude's names (guest/agy.go).
+	Harness string `json:"harness,omitempty"`
 }
 
 // HookResult acks a hook. For SessionStart, Stdout is the peer brief, which
 // the relay prints so Claude Code adds it to the session context.
 type HookResult struct {
 	Stdout string `json:"stdout,omitempty"`
+	// Instructions are the spec's instructions, for harnesses that take
+	// them through the SessionStart hook rather than a file (agy's
+	// injectSteps). Empty for Claude, which reads CLAUDE.md.
+	Instructions string `json:"instructions,omitempty"`
 }
 
 // ProgressParams reports on a pending request (host → guest). ID is the

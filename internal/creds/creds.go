@@ -1,4 +1,5 @@
-// Package creds reuses the host's Claude Code login for agents (§6, P6).
+// Package creds reuses the host's harness logins for agents (§6): Claude
+// Code's (P6) and agy's (P9, creds/agy.go).
 //
 // smolmesh reads the host login (the macOS Keychain item Claude Code keeps)
 // and writes ONLY its access token to a host-only file,
@@ -33,6 +34,11 @@ type Meta struct {
 	SubscriptionType       string   `json:"subscriptionType,omitempty"`
 	SubscriptionTypeSource string   `json:"subscriptionTypeSource,omitempty"`
 	RateLimitTier          string   `json:"rateLimitTier,omitempty"`
+	// agy's login (in the field names of its token record): how it was
+	// made and whose it is, copied into the VM's placeholder login.
+	AuthMethod string `json:"auth_method,omitempty"`
+	TokenType  string `json:"token_type,omitempty"`
+	Email      string `json:"id_token_email,omitempty"`
 }
 
 // Expires is when the access token expires (zero if unknown).
@@ -57,7 +63,7 @@ type Login struct {
 }
 
 func (l Login) String() string {
-	return fmt.Sprintf("claude login (token redacted, %d chars; expires %s)", len(l.AccessToken), l.Expires().Format(time.RFC3339))
+	return fmt.Sprintf("host login (token redacted, %d chars; expires %s)", len(l.AccessToken), l.Expires().Format(time.RFC3339))
 }
 
 // GoString keeps %#v from printing the token too.
@@ -86,20 +92,40 @@ func TokenFile(home string) string { return filepath.Join(home, "secrets", token
 // renderer and the refresh loop.
 func MetaFile(home string) string { return filepath.Join(home, "secrets", metaName) }
 
+// Store is where one harness's projected login lives on the host: the
+// token file VMs bind with --secret-file, and its Meta beside it.
+type Store struct {
+	Harness string // "claude" or "agy", for messages
+	Token   string
+	Meta    string
+}
+
+// ClaudeStore is the Claude login's store.
+func ClaudeStore(home string) Store {
+	return Store{Harness: "claude", Token: TokenFile(home), Meta: MetaFile(home)}
+}
+
 // Project reads src and writes the access token to TokenFile and its Meta
 // to MetaFile, each atomically and 0600 in a 0700 dir.
 func Project(ctx context.Context, src Source, home string) (Meta, error) {
+	return ProjectTo(ctx, src, ClaudeStore(home))
+}
+
+// ProjectTo is Project into any store.
+func ProjectTo(ctx context.Context, src Source, st Store) (Meta, error) {
 	l, err := src.Login(ctx)
 	if err != nil {
 		return Meta{}, err
 	}
+	defer func() { l.AccessToken = "" }()
 	if err := checkToken(l.AccessToken); err != nil {
 		return Meta{}, err
 	}
-	if err := os.MkdirAll(filepath.Join(home, "secrets"), 0o700); err != nil {
+	dir := filepath.Dir(st.Token)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Meta{}, err
 	}
-	if err := os.Chmod(filepath.Join(home, "secrets"), 0o700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil {
 		return Meta{}, err
 	}
 	meta, err := json.Marshal(l.Meta)
@@ -107,10 +133,10 @@ func Project(ctx context.Context, src Source, home string) (Meta, error) {
 		return Meta{}, err
 	}
 	// Meta first: a reader that sees the new token also sees its expiry.
-	if err := atomicfile.Write(MetaFile(home), append(meta, '\n'), 0o600); err != nil {
+	if err := atomicfile.Write(st.Meta, append(meta, '\n'), 0o600); err != nil {
 		return Meta{}, err
 	}
-	if err := atomicfile.Write(TokenFile(home), []byte(l.AccessToken), 0o600); err != nil {
+	if err := atomicfile.Write(st.Token, []byte(l.AccessToken), 0o600); err != nil {
 		return Meta{}, err
 	}
 	return l.Meta, nil
@@ -118,11 +144,14 @@ func Project(ctx context.Context, src Source, home string) (Meta, error) {
 
 // ReadMeta reads the projected login's Meta. ok is false if nothing has
 // been projected yet.
-func ReadMeta(home string) (m Meta, ok bool, err error) {
-	if _, err := os.Stat(TokenFile(home)); errors.Is(err, os.ErrNotExist) {
+func ReadMeta(home string) (m Meta, ok bool, err error) { return ReadMetaAt(ClaudeStore(home)) }
+
+// ReadMetaAt is ReadMeta for any store.
+func ReadMetaAt(st Store) (m Meta, ok bool, err error) {
+	if _, err := os.Stat(st.Token); errors.Is(err, os.ErrNotExist) {
 		return Meta{}, false, nil
 	}
-	b, err := os.ReadFile(MetaFile(home))
+	b, err := os.ReadFile(st.Meta)
 	if errors.Is(err, os.ErrNotExist) {
 		return Meta{}, true, nil
 	}
@@ -130,7 +159,7 @@ func ReadMeta(home string) (m Meta, ok bool, err error) {
 		return Meta{}, false, err
 	}
 	if err := json.Unmarshal(b, &m); err != nil {
-		return Meta{}, false, fmt.Errorf("%s: %w", MetaFile(home), err)
+		return Meta{}, false, fmt.Errorf("%s: %w", st.Meta, err)
 	}
 	return m, true, nil
 }

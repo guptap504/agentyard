@@ -22,12 +22,19 @@ const stoppedByUser = "stopped by user"
 // destroyed. Nothing restarts it except Up, Restart or a new task.
 func (b *Broker) Stop(addr string) error { return b.stopAs(addr, "user") }
 
-func (b *Broker) stopAs(addr, how string) error {
+func (b *Broker) stopAs(addr, how string) error { return b.stopIf(addr, how, nil) }
+
+// stopIf is stopAs, if ok (called with the lock held) still says so.
+func (b *Broker) stopIf(addr, how string, ok func(*agent) bool) error {
 	b.mu.Lock()
 	a := b.agents[addr]
 	if a == nil {
 		b.mu.Unlock()
 		return fmt.Errorf("no local agent %s", addr)
+	}
+	if ok != nil && !ok(a) {
+		b.mu.Unlock()
+		return nil
 	}
 	blk := a.block
 	session := blk.SessionID
@@ -75,6 +82,7 @@ var stopWords = map[string]string{
 	"session_closed": "its Rex session was closed",
 	"vanished":       "its window closed while the daemon was down",
 	"idle_exit":      "its harness exited with nothing in flight",
+	idleStopWhy:      "idle_timeout",
 	"sweep":          "found running with no agent in it when the daemon started",
 }
 
@@ -111,6 +119,9 @@ func (b *Broker) finishStop(addr, vm, session string) error {
 	label, why := "", ""
 	if a != nil {
 		label, why = a.spec.RexSession(), stopWords[a.stopWhy]
+		if a.stopWhy == idleStopWhy {
+			why = "after " + idleText(a.idleFor) + " idle (idle_timeout)"
+		}
 	}
 	if err != nil {
 		b.audit(audit.Entry{Kind: "vm_stop_failed", Agent: addr, Detail: map[string]any{"vm": vm, "error": err.Error()}})
@@ -133,7 +144,10 @@ func (b *Broker) finishStop(addr, vm, session string) error {
 	}
 	err = errors.Join(errs...)
 	msg := "stopped"
-	if why != "" {
+	switch {
+	case strings.HasSuffix(why, "(idle_timeout)"):
+		msg += " " + why
+	case why != "":
 		msg += " (" + why + ")"
 	}
 	msg += ": " + strings.Join(parts, "; ")
@@ -141,6 +155,9 @@ func (b *Broker) finishStop(addr, vm, session string) error {
 	b.mu.Lock()
 	if a != nil {
 		detail["by"] = a.stopWhy
+		if a.stopWhy == idleStopWhy {
+			detail["idle_timeout_s"] = int(a.idleFor.Seconds())
+		}
 	}
 	if removed {
 		b.audit(audit.Entry{Kind: "session_destroyed", Agent: addr, Detail: map[string]any{"session": session, "label": label}})
@@ -287,7 +304,7 @@ func (b *Broker) userStopped(a *agent, how string) {
 		}
 	}
 	b.audit(audit.Entry{Kind: "stopped", Agent: a.addr, Detail: map[string]any{"by": how, "failed": failed}})
-	if how != "user" && how != "down" {
+	if how != "user" && how != "down" && how != idleStopWhy {
 		// The window or session is gone, or Claude exited, but the VM is
 		// still up (Stop and Down put it down themselves).
 		vm, addr := vmName(a.spec), a.addr

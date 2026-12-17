@@ -145,8 +145,9 @@ func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
 	}
 	live := env.offlineLive(ctx, specs)
 	du := env.diskUsage(ctx)
-	st := control.Status{Live: map[string]registry.Live{}, Tasks: []wire.Task{}}
+	st := control.Status{Live: map[string]registry.Live{}, Tasks: []wire.Task{}, Kinds: map[string]string{}}
 	for _, s := range specs {
+		st.Kinds[s.Address()] = string(s.Kind)
 		l, ok := live[s.Address()]
 		if !ok {
 			l = registry.Live{State: state.Unknown}
@@ -189,6 +190,8 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage) {
 		fmt.Fprintln(w, "daemon: running")
 	}
 	writeDisk(w, du)
+	writePaused(w, st.Paused)
+	writeHeld(w, st.Tasks)
 	writeAgents(w, st)
 	if len(st.Tasks) == 0 {
 		fmt.Fprintln(w, "\nno tasks")
@@ -197,10 +200,54 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage) {
 	writeTasks(w, st)
 }
 
+// writePaused says what smolmesh pause holds, first thing: an emergency
+// stop must not go unnoticed.
+func writePaused(w io.Writer, p *control.PauseInfo) {
+	switch {
+	case p == nil:
+	case p.All:
+		fmt.Fprintln(w, "delivery: PAUSED by you: nothing is typed into agents or started for a message; tasks queue (smolmesh resume)")
+	case len(p.Traces) > 0:
+		fmt.Fprintf(w, "delivery: paused for %s: their messages queue (smolmesh resume <trace>)\n", strings.Join(p.Traces, ", "))
+	}
+}
+
+// writeHeld lists the tasks waiting for you: approvals first, then
+// accepts, then deferred ones, each with the command that moves it.
+func writeHeld(w io.Writer, tasks []wire.Task) {
+	groups := []struct{ kind, title, cmds string }{
+		{"approval", "Waiting for your approval", "smolmesh approve %[1]s  ·  smolmesh deny %[1]s"},
+		{"accept", "Waiting for you to hand over (you're at the agent's pane)", "smolmesh accept %[1]s  ·  smolmesh defer %[1]s"},
+		{"deferred", "Deferred by you (typed in once nobody is at the agent's pane)", "smolmesh accept %[1]s"},
+	}
+	for _, g := range groups {
+		var rows []wire.Task
+		for _, t := range tasks {
+			if t.Held == g.kind {
+				rows = append(rows, t)
+			}
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		fmt.Fprintf(w, "\n%s:\n", g.title)
+		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		for _, t := range rows {
+			fmt.Fprintf(tw, "  %s\t%s → %s\t“%s”\t%s\n", t.TaskID, t.From, t.To, t.Message, fmt.Sprintf(g.cmds, t.TaskID))
+		}
+		tw.Flush()
+	}
+}
+
 // writeAgents is status's agent table and the subscription load.
 func writeAgents(w io.Writer, st control.Status) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "\nAGENT\tSTATE\tINBOX\tTASK\tTRACE")
+	kinds := len(st.Kinds) > 0
+	if kinds {
+		fmt.Fprintln(tw, "\nAGENT\tKIND\tSTATE\tINBOX\tTASK\tTRACE")
+	} else {
+		fmt.Fprintln(tw, "\nAGENT\tSTATE\tINBOX\tTASK\tTRACE")
+	}
 	names := make([]string, 0, len(st.Live))
 	for n := range st.Live {
 		names = append(names, n)
@@ -227,7 +274,11 @@ func writeAgents(w io.Writer, st control.Status) {
 		if l.Trace != nil {
 			trace = *l.Trace
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", n, s, inboxText(l.Inbox), task, trace)
+		if kinds {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", n, or(st.Kinds[n], "-"), s, inboxText(l.Inbox), task, trace)
+		} else {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", n, s, inboxText(l.Inbox), task, trace)
+		}
 	}
 	tw.Flush()
 	for _, n := range names {
@@ -286,7 +337,12 @@ func inboxText(in *registry.Inbox) string {
 	return strings.Join(parts, ", ")
 }
 
-// runHandOver is `smolmesh accept|approve|deny <task>`.
+// deferrer is a daemon connection with smolmesh defer.
+type deferrer interface {
+	Defer(ctx context.Context, task string) error
+}
+
+// runHandOver is `smolmesh accept|defer|approve|deny <task>`.
 func runHandOver(ctx context.Context, cmd string, args []string, env Env) error {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
 		return usagef("usage: smolmesh %s <task>", cmd)
@@ -300,9 +356,19 @@ func runHandOver(ctx context.Context, cmd string, args []string, env Env) error 
 		return fmt.Errorf("%s: this daemon can't do that", cmd)
 	}
 	f := map[string]func(context.Context, string) error{"accept": c.Accept, "approve": c.Approve, "deny": c.Deny}[cmd]
+	if cmd == "defer" {
+		d, ok := src.(deferrer)
+		if !ok {
+			return fmt.Errorf("defer: this daemon can't do that (restart it: smolmesh down, then smolmesh up)")
+		}
+		f = d.Defer
+	}
 	if err := f(ctx, args[0]); err != nil {
 		return err
 	}
 	fmt.Fprintf(env.Stdout, "%s: %s\n", cmd, args[0])
+	if cmd == "defer" {
+		fmt.Fprintf(env.Stdout, "It's typed in by itself once the agent is idle and nobody has been at its pane for a minute; smolmesh accept %s hands it over sooner.\n", args[0])
+	}
 	return nil
 }

@@ -20,6 +20,11 @@ import (
 // The broker logs it in the audit trail, tying a task to the transcript.
 const MetaToolUseID = "claudecode/toolUseId"
 
+// MetaAgyConversation is where agy puts its conversation id in a call's
+// _meta. agy sends no tool-call id, so the audit trail gets this instead,
+// as "antigravity:<conversation id>".
+const MetaAgyConversation = "antigravity.google/conversation_id"
+
 // MCPOptions is one `smolmesh guest mcp` run.
 type MCPOptions struct {
 	In      io.ReadCloser  // MCP stdio from the harness
@@ -48,10 +53,11 @@ func ServeMCP(ctx context.Context, o MCPOptions) error {
 		o.Version = "dev"
 	}
 	b := &bridge{
-		sock:  envOr(o.Getenv, "SMOLMESH_SOCK", DefaultSock),
-		hint:  o.Getenv("SMOLMESH_AGENT"),
-		hello: o.HelloTimeout,
-		log:   log.New(o.Log, "smolmesh guest mcp: ", log.LstdFlags|log.Lmicroseconds),
+		sock:    envOr(o.Getenv, "SMOLMESH_SOCK", DefaultSock),
+		hint:    o.Getenv("SMOLMESH_AGENT"),
+		harness: o.Getenv("SMOLMESH_HARNESS"),
+		hello:   o.HelloTimeout,
+		log:     log.New(o.Log, "smolmesh guest mcp: ", log.LstdFlags|log.Lmicroseconds),
 	}
 	defer b.close()
 	s := NewMCPServer(b, o.Version)
@@ -65,11 +71,15 @@ func ServeMCP(ctx context.Context, o MCPOptions) error {
 
 // NewMCPServer is the MCP server with the six a2a tools, forwarding to b.
 func NewMCPServer(b *bridge, version string) *mcp.Server {
+	instr, defs := instructions, tools()
+	if b.harness == HarnessAgy {
+		instr, defs = agyInstructions, agyTools(defs)
+	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "smolmesh", Title: "smolmesh", Version: version}, &mcp.ServerOptions{
-		Instructions: instructions,
+		Instructions: instr,
 		Capabilities: &mcp.ServerCapabilities{}, // tools only (inferred); no logging
 	})
-	for _, td := range tools() {
+	for _, td := range defs {
 		s.AddTool(td.tool, b.handler(td))
 	}
 	return s
@@ -79,6 +89,7 @@ func NewMCPServer(b *bridge, version string) *mcp.Server {
 // state: losing it loses nothing but the calls in flight.
 type bridge struct {
 	sock, hint string
+	harness    string // SMOLMESH_HARNESS: "" (Claude Code) or agy
 	hello      time.Duration
 	log        *log.Logger
 
@@ -145,6 +156,9 @@ func (b *bridge) handler(td toolDef) mcp.ToolHandler {
 		b.inflight.Add(1)
 		defer b.inflight.Done()
 		toolUseID, _ := req.Params.GetMeta()[MetaToolUseID].(string)
+		if conv, _ := req.Params.GetMeta()[MetaAgyConversation].(string); toolUseID == "" && conv != "" {
+			toolUseID = "antigravity:" + conv
+		}
 		params, err := td.params(req.Params.Arguments, toolUseID)
 		if err != nil {
 			return toolError("%s: %v", name, err), nil

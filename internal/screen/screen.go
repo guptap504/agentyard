@@ -33,7 +33,28 @@ var (
 	csiRe    = regexp.MustCompile("\x1b\\[([0-9;?]*)([A-Za-z@])")
 	oscRe    = regexp.MustCompile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)")
 	cursorRe = regexp.MustCompile("\x1b\\[(\\d+);(\\d+)H\\s*$")
-	promptRe = regexp.MustCompile("^❯([ \u00a0]|$)")
+)
+
+// Prompt is how a harness draws the first line of its input box: a mark,
+// then a space (or a no-break space), then the input; with the box
+// empty, the cursor sits at CursorCol (1-based) of that line.
+type Prompt struct {
+	Mark      string
+	CursorCol int
+	re        *regexp.Regexp
+}
+
+func newPrompt(mark string, col int) Prompt {
+	return Prompt{Mark: mark, CursorCol: col, re: regexp.MustCompile("^" + regexp.QuoteMeta(mark) + "([ \u00a0]|$)")}
+}
+
+var (
+	// ClaudePrompt is Claude Code's: "❯ ", above.
+	ClaudePrompt = newPrompt("❯", 3)
+	// AgyPrompt is agy 1.5.32's (seen in the agy IT): the same box of two
+	// full-width rules, with "> " as the mark and "? for shortcuts" and the
+	// model under it.
+	AgyPrompt = newPrompt(">", 3)
 )
 
 // SplitCursor takes the cursor position off the end of a VT capture made
@@ -54,6 +75,11 @@ func SplitCursor(vt string) (rest string, row, col int) {
 // last rows lines count (all of them if rows is 0). cursorRow and
 // cursorCol are 1-based screen coordinates, or 0 when unknown.
 func Classify(capture string, rows, cursorRow, cursorCol int) Result {
+	return ClassifyWith(ClaudePrompt, capture, rows, cursorRow, cursorCol)
+}
+
+// ClassifyWith is Classify for a harness's prompt.
+func ClassifyWith(p Prompt, capture string, rows, cursorRow, cursorCol int) Result {
 	lines := strings.Split(capture, "\n")
 	if rows > 0 && len(lines) > rows {
 		lines = lines[len(lines)-rows:]
@@ -74,7 +100,7 @@ func Classify(capture string, rows, cursorRow, cursorCol int) Result {
 		return Result{Box: state.BoxNone, Reason: "no input box (dialog or menu up)"}
 	}
 	top, bot := rules[len(rules)-2], rules[len(rules)-1]
-	if bot == top+1 || !promptRe.MatchString(text[top+1]) {
+	if bot == top+1 || !p.re.MatchString(text[top+1]) {
 		return Result{Box: state.BoxNone, Reason: "the last two rules don't frame the prompt"}
 	}
 	for _, t := range text[bot+1:] {
@@ -90,8 +116,8 @@ func Classify(capture string, rows, cursorRow, cursorCol int) Result {
 		return Result{Box: state.BoxText, Text: strings.Join(parts, " / ")}
 	}
 	var typed, hint strings.Builder
-	if first := cells[top+1]; len(first) > 2 {
-		for _, c := range first[2:] { // after "❯" and its space
+	if first := cells[top+1]; len(first) > 1+len([]rune(p.Mark)) {
+		for _, c := range first[1+len([]rune(p.Mark)):] { // after the mark and its space
 			if c.faint {
 				hint.WriteRune(c.r)
 			} else {
@@ -100,10 +126,10 @@ func Classify(capture string, rows, cursorRow, cursorCol int) Result {
 		}
 	}
 	if strings.TrimSpace(typed.String()) != "" {
-		return Result{Box: state.BoxText, Text: strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(text[top+1], "❯"), "\u00a0"))}
+		return Result{Box: state.BoxText, Text: strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(text[top+1], p.Mark), "\u00a0"))}
 	}
 	// The capture starts at the top of the screen, so line i is row i+1.
-	if cursorRow != 0 && (cursorRow != top+2 || cursorCol != 3) {
+	if cursorRow != 0 && (cursorRow != top+2 || cursorCol != p.CursorCol) {
 		return Result{Box: state.BoxNone, Reason: "the cursor isn't at the start of the prompt (Claude is redrawing, or focus left the input)"}
 	}
 	return Result{Box: state.BoxEmpty, Hint: strings.TrimSpace(hint.String())}

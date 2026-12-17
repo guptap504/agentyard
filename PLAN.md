@@ -40,6 +40,10 @@ What smolmesh is not: a terminal multiplexer (that's Rex) or a sandbox (that's s
 **smolmesh never stops or restarts a running agent on its own.** Once an agent is up, whoever started it, it keeps running until you stop it (`smolmesh stop <project>`, or by closing its window):
 - **Spec or template changes** never restart a live agent. `smolmesh status` marks it `stale (spec changed)`, and the change applies on the next start or `smolmesh restart <project>`.
 - **Idle stop is opt-in.** `idle_timeout` is off by default. If you set it, it applies only to agents smolmesh started for a message that you have never focused or typed into. An agent you've touched is never stopped automatically.
+  - **What counts as a touch:** focusing its block, typing a prompt into it, or `smolmesh open`. A touch lasts until the agent is stopped, and it survives daemon restarts.
+  - **What blocks the stop:** any open task to or from the agent, or anything queued.
+  - **Never stopped this way:** `resident` agents.
+  - **The record:** the stop event reads "stopped after N min idle (idle_timeout)", with an `idle_stopped` audit entry.
 - **Live sessions are left alone.** A message for a running agent always goes through delivery (§3), never through a spawn.
 
 Starting an agent for a message stays **interactive**: `claude "<message>"` (or `claude --resume <id> "<message>"`) in a new Rex window, never `-p`. You can watch and take over any agent, and subscription logins work as usual (§6).
@@ -337,6 +341,13 @@ Rules:
   - **Hooks** (`hooks.json`, named hooks whose handlers print JSON): SessionStart, PreInvocation (with `invocationNum` 0, it marks the submitted prompt, and its `lastUserInput` confirms delivery), Pre/PostToolUse, and Stop (`terminationReason`, `fullyIdle`). There are no prompt-submit, permission or end hooks. Blocked comes from agy's own OSC 7501 (`app: "antigravity"`), and Esc fires no hook.
   - **MCP:** `~/.gemini/config/mcp_config.json`, protocol 2026-07-28, with progress tokens sent. Calls are cancelled at 3 minutes despite progress, and there's no background hand-off. So an agy `a2a_send_task(wait=true)` returns a task id at about 2 minutes, and the reply is typed in later. Declare the a2a tools `eager`.
   - **Delivery:** one bracketed-paste write is one prompt (tested to 50 KB).
+  - **Adapter rules** (built):
+    - **Home and start:** agy's home is a symlink, `~/.gemini` → `/state/gemini`. agy fires no hook at launch, so its first OSC status stands in for SessionStart and ends the start check (`blocked`/`auth` means "sign in in the pane, or set an api_key"). Its own status alone can mark it blocked, and its input box is `> `.
+    - **Waits:** agy callers' `wait=true` is capped at 120 s, and the reply is typed in.
+    - **Auth config:** `auth.agy` is `{api_key: <ref>}` or `{mode: reuse|login}`.
+      - **Default:** reuse when the host login has more than 5 minutes left, else login (with an api_key hint). The choice sticks to the state dir.
+      - **The placeholder token** has a 365-day expiry, so agy never tries a refresh. The host re-reads the Keychain within 10 minutes of the real expiry.
+      - **`login` mode only** adds `accounts.google.com` and `oauth2.googleapis.com` egress, for the sign-in in the pane.
 - Never set both `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` (or a credentials file): the API key takes precedence.
 - Every agent on one subscription shares its usage limits. `smolmesh status` shows the active agents, and guardrails can pause on-demand workers before you hit the limit.
 - Check each provider's current terms for automated use of its CLI.
@@ -352,6 +363,15 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
 - Each daemon enforces ACLs for its own agents, and both ends check `peers`. Trace and hop data travel with messages.
 - Remote agents' Rex sessions live on the remote Rex server and appear in your Rex sidebar (`rex -S devbox`). Delivery there uses `rex -S devbox send …`, issued by the remote daemon itself.
 - On Linux hosts: `rex server install`, `loginctl enable-linger`, and a systemd user unit for `smolmeshd`.
+- **The link protocol** (P7, `spikes/07-ssh-link/`): 50 drops of six kinds during 1000 tasks, plus 5 `kill -9`s of the remote daemon, lost and duplicated nothing.
+  - **`link --stdio` is a byte pump** into the remote daemon's socket. It writes a leading `\n` so login-shell banners can't corrupt the stream, exits 3 with `link_error` when no daemon runs, and can autostart one. A dropped link never touches a task.
+  - **Symmetric sessions:** the dialer sends `hello` (proto, host_id, incarnation), and the newest hello from a host replaces its older session. A `cards` snapshot follows, then versioned `card` updates, with a gap triggering a new snapshot.
+  - **Durable messages:** `task`, `cancel` and `reply` are requests with idempotency keys, and the response is the ack. Each peer has a journaled, ordered outbox with up to 256 in flight, and everything unacked is resent on each new session. The receiver journals before acking and dedupes. `progress` and `card` are best effort.
+  - **Liveness:** an app-level ping on both ends, judged on bytes received, catches a black hole, a hung daemon or a hung link in about 2.7 s at 1 s × 3. ssh `ServerAlive` alone missed a hung daemon. Reconnect backs off from 100 ms, doubling with jitter.
+  - **Size:** check at enqueue against the 16 MiB line cap. Payloads over 1 MB go by reference.
+  - **ssh flags:** `-T -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ServerAliveInterval=15 -o ServerAliveCountMax=3`, plus an absolute path to the remote `smolmesh`. A pty echoes the stream back, and a mux master hangs on redial when its network is black-holed.
+  - **Loopback numbers:** connect and hello take 72 ms, a ping round trip 63 µs at p50, and 1000 pipelined acks 14 ms.
+  - **Still needs a real Linux host:** smolvm on KVM, `rex server install` and `rex -S devbox`, linger and `KillUserProcesses`, WAN, NAT and sleep/wake, and FIDO or passphrase keys under BatchMode.
 - Later: `smolmesh move <agent> --to devbox` via smolvm's arm64 Mac→Linux checkpoint.
 
 ---
@@ -511,11 +531,11 @@ Personal `mesh.yaml` entries can override any spec key per project (e.g. `backen
 | `smolmesh stop` / `restart <project>` | Stop one agent explicitly / restart it to pick up spec changes |
 | `smolmesh list` | One line per agent, made for pipes (`fzf`, `jq`, scripts, web tools). See §8.1 |
 | `smolmesh status` | Agents, states, inboxes, active traces, subscription load. For people; its layout may change. Works with no daemon (exit 0; `daemon_running` in JSON) |
-| `smolmesh accept` / `defer <task>` | Hand an inbound task to an agent you're driving |
+| `smolmesh accept` / `defer <task>` | Hand an inbound task to an agent you're driving, or put it back until the agent is idle and nobody has been at its pane for 1 min |
 | `smolmesh approve` / `deny <task>` | Approval gate |
-| `smolmesh pause` / `resume` / `kill [trace]` | Emergency stops |
+| `smolmesh pause` / `resume` / `kill [trace]` | Emergency stops. **pause** holds every delivery and start-for-a-message (persisted; senders see "paused by you"). **kill** cancels the open tasks, returns waiting calls as cancelled and drops queued deliveries. Agents keep running |
 | `smolmesh log [-f] [--trace T]` | Audit log: sentences on a terminal, JSON when piped or with `--json` |
-| `smolmesh rollback <agent> <task>` | Restore the git checkpoint |
+| `smolmesh rollback <agent> <task> [--yes] [--force]` | Preview the commits and diffstat since the task's checkpoint, then with `--yes` restore it. It refuses while the agent works or the tree is dirty (unless `--force`), keeps what it replaced at `refs/smolmesh/undone/<task>`, and prints the undo command |
 | `smolmesh build [project]` | Build or refresh the template ahead of time |
 | `smolmesh events [--json] [agents…]` | Stream the daemon's live progress (each start's steps: spec, template, credentials, VM, render, Rex, harness, ready; recovery decisions). `up`, `open`, `restart` and `build` show the same events for their own agents |
 | `smolmesh spec <project>` | Show the resolved spec and template hash, and what a spawn would run |
@@ -614,7 +634,7 @@ smolmesh is mostly glue between Rex, smolvm and the harness, so most of the risk
 
 ### Phase 0: Proofs of concept (install smolvm + Rex on this Mac)
 
-> **Status (2026-12-17):** P1–P6 are done, on smolvm 1.41.4, Rex 1.0.1 and Claude Code 2.1.351. Their findings are folded into §2.1, §3, §4, §5 and §6, with evidence and repro steps in `spikes/*/README.md`. P7 is deferred to Phase 4. P8 (Rex server inside the VM) was added after Phase 2 and is done from the CLI side: attaching Rex.app to a VM's server is the one check left, by hand (`spikes/08-rex-in-vm/README.md`, "Try it in Rex.app"). The gate is complete: open decisions 1, 2, 3, 5 and 6 are settled, and 4 waits for Phase 3.
+> **Status (2026-12-17):** P1–P6 are done, on smolvm 1.41.4, Rex 1.0.1 and Claude Code 2.1.351. Their findings are folded into §2.1, §3, §4, §5 and §6, with evidence and repro steps in `spikes/*/README.md`. P7 (the ssh link) is done as far as one Mac allows. P8 (Rex server inside the VM) was added after Phase 2 and is done from the CLI side: attaching Rex.app to a VM's server is the one check left, by hand (`spikes/08-rex-in-vm/README.md`, "Try it in Rex.app"). The gate is complete: open decisions 1, 2, 3, 5 and 6 are settled, and 4 waits for Phase 3.
 
 ```text
 P1 agent in a pane ──┬──▶ P2 typing into an agent
@@ -745,9 +765,12 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
 - [x] VM tabs (§2, §5): `smolmesh shell`, `windows:` opened in the VM (`host: true` opt-out), non-agent tabs kept out of stop and human-active detection, the `rex: host` tab replacement, and `rex: vm` (the P8 template layer, the hardened root workload, one Rex driver per VM server). `rex: vm` becomes the default once Rex.app attaches to a VM's server.
 
 ### Phase 3: Lifecycle & coordination
-- [ ] `on-demand` start and stop, `wait=true` sync delegation (if P4 allows), `inbound: ask` with `accept`.
-- [ ] Orchestrator (`lead`) with read-only project mounts. `reads:` peeks. Settles open decision 4.
-- [ ] `agy` harness. Approvals, checkpoints, `rollback`.
+- [x] `on-demand` start and stop (verified for real: 0.6 s to a delivered first prompt), `wait=true`, `inbound: ask` with `accept` and `defer`, `queue`, `idle_timeout`.
+- [x] Orchestrator (`lead`) with read-only project mounts, `reads:` peeks, and decision 4. Tested with fakes; a lead delegating to two projects in parallel keeps its guardrails.
+- [x] Approvals (`task.approval` events, held tasks first in `status`), the rollback preview and undo ref, `pause`/`resume`/`kill`, and the guard against another home's VM.
+- [x] `agy` harness adapter (`internal/harness/agy`).
+  - **Tested end to end** in a real VM against a fake Gemini server: spawn with `-i`, hooks, `a2a_reply`, typed second task.
+  - **`reuse` with the real login** is the open check: the token-file shape is inferred from the Keychain item.
 
 ### Phase 4: Multi-host
 - [ ] P7 first, then `hosts:`, `link --stdio`, `name@host`, remote Rex sessions, Linux/KVM, systemd units.
@@ -767,7 +790,11 @@ Each one is settled at the point named in brackets.
    - It worked 4 of 4 times in the skeleton, and it's what you'd get running Claude in the repo yourself.
    - Every inbound task is checkpointed first (`refs/smolmesh/checkpoints/<task>`), and the reply carries the commit SHA, so `smolmesh rollback` undoes it in one step.
    - The per-project opt-in `land: branch` lands on `smolmesh/<task>` from the current HEAD. It isn't the default: it moves your checkout, so your editor's view switches branch, and a second task stacks on the first.
-4. **Orchestrator placement** [Phase 3]: a VM with read-only mounts (safe), or on the host with full Rex access (more powerful, but it can drive any pane)?
+4. **Orchestrator placement** [Phase 3]: **Decided: a VM with read-only mounts.**
+   - **Where it runs:** `lead` runs in `lead-agent`, with each coordinated project read-only at `/projects/<name>`. It has no `/workspace` and no write access, and its peers are its coordinates list.
+   - **Where you see it:** Rex session `mesh`, with one window per orchestrator. It never gets a Rex socket.
+   - **How it changes anything:** every change goes through the project's own agent via `a2a_send_task`, so ACLs, approvals, checkpoints and guardrails all apply.
+   - **Rejected:** the host, with full Rex access, because a Rex connection can drive any pane and run host programs (P8).
 5. **`wait=true` behaviour** [P4]: **Decided: keep Claude's default 2-minute hand-off to the background.** Short delegations return in the turn. Longer ones run as a background task, and the reply starts a new turn by itself (§4.2).
 6. **Host login unused for 8 h or more** [P6]: **Decided:**
    - **Default:** when the host login is close to expiring and nothing has refreshed it, smolmesh asks you (a Rex badge or notification) to run the host harness once.

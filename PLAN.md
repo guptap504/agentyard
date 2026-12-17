@@ -815,7 +815,12 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
 
 ### Phase 5: Ecosystem
 - [x] A2A HTTP endpoint (§4.3).
-- [ ] `ephemeral` task workers (VM copy per task), Codex/Gemini harnesses, `smolmesh move`, Windows.
+- [x] P10, ephemeral workers (`spikes/10-ephemeral`).
+  - **The VM:** a cold `machine create --from <template>` per task (0.43 s; 3 at once in 0.58 s). A fork shares the parent's mounts, agent socket and exposed sockets, and none of them can be replaced. A checkpoint restore refuses sockets and takes 5 s.
+  - **The workspace:** a host `git clone --shared` per task (0.8 s for 10k files), with the main repo's objects mounted read-only. Not `git worktree`: that needs the main `.git` writable (decision 8).
+  - **Results** come back as a git bundle fetched into `smolmesh/<task>`.
+  - **The rest** (state, sockets `<project>--<task>.sock`, Rex windows, cleanup, limits) is in its README.
+- [ ] `lifecycle: ephemeral` (to the P10 spec), Codex harness, `smolmesh move` (needs a Linux host), Windows.
 
 ---
 
@@ -844,3 +849,9 @@ Each one is settled at the point named in brackets.
    - **(a)** mount VM-only storage over known output folders (`node_modules`, `.venv`, `target`), listed in the spec with defaults per toolchain. The agent and VM tabs see their own copy, and the Mac keeps its own.
    - **(b)** do nothing, and document that the project is built in one place.
    - **(c)** set per-platform paths through environment variables (`CARGO_TARGET_DIR`, `UV_PROJECT_ENVIRONMENT`), where the tool supports it.
+8. **An agent can write the project's `.git`** [P10]: it commits there. A repo's config and hooks can name commands (`core.fsmonitor`, `core.hooksPath`, `filter.<x>.clean`, `diff.<x>.textconv`, …), so an agent could plant one that runs on the Mac the next time anyone runs git in that folder.
+   - **smolmesh's own git is safe (built).** Every host git call turns off each command-running key with `-c`. A test plants a hook, an fsmonitor and a filter, and checks that none runs; without the fix, a `reference-transaction` hook ran during a checkpoint.
+   - **Your own git in the project is still exposed.** Options:
+     - **(a)** mount `.git/config` and `.git/hooks` read-only into the VM, if smolvm can mount over a path inside another mount (needs a test);
+     - **(b)** watch for changes: record those keys and hooks when the agent starts, compare after each task, then warn in `status`, the log and progress until you accept the change;
+     - **(c)** both.

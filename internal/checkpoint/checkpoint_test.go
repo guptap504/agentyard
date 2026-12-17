@@ -161,3 +161,51 @@ func TestRestore(t *testing.T) {
 		t.Errorf("the saved state lacks the stray file")
 	}
 }
+
+// A repo config written by the agent can't make smolmesh's git run a
+// command on the host: fsmonitor, hooks (reference-transaction runs on
+// update-ref) and a clean filter all point at a script that leaves a mark.
+func TestCheckpointIgnoresRepoCommands(t *testing.T) {
+	ctx := context.Background()
+	dir, mark := t.TempDir(), filepath.Join(t.TempDir(), "pwned")
+	run(t, dir, "init", "-q", "-b", "main")
+	write(t, filepath.Join(dir, "a.txt"), "a\n")
+	run(t, dir, "add", ".")
+	run(t, dir, "commit", "-qm", "base")
+
+	evil := filepath.Join(t.TempDir(), "evil.sh")
+	write(t, evil, "#!/bin/sh\necho \"$0 $*\" >> "+mark+"\ncat\n")
+	os.Chmod(evil, 0o755)
+	hooks := filepath.Join(t.TempDir(), "hooks")
+	os.MkdirAll(hooks, 0o755)
+	for _, h := range []string{"reference-transaction", "post-index-change"} {
+		write(t, filepath.Join(hooks, h), "#!/bin/sh\necho hook >> "+mark+"\n")
+		os.Chmod(filepath.Join(hooks, h), 0o755)
+	}
+	run(t, dir, "config", "core.fsmonitor", evil)
+	run(t, dir, "config", "core.hooksPath", hooks)
+	run(t, dir, "config", "filter.x.clean", evil)
+	run(t, dir, "config", "filter.x.required", "true")
+	run(t, dir, "config", "diff.x.textconv", evil)
+	write(t, filepath.Join(dir, ".gitattributes"), "* filter=x diff=x\n")
+	write(t, filepath.Join(dir, "a.txt"), "changed by the agent\n")
+
+	sha, err := Git{}.Checkpoint(ctx, dir, "t-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(mark); err == nil {
+		b, _ := os.ReadFile(mark)
+		t.Fatalf("a repo-configured command ran on the host:\n%s", b)
+	}
+	if got := run(t, dir, "show", sha+":a.txt"); got != "changed by the agent" {
+		t.Errorf("checkpoint has a.txt = %q", got)
+	}
+	if _, err := (Git{}).Restore(ctx, dir, "t-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(mark); err == nil {
+		b, _ := os.ReadFile(mark)
+		t.Fatalf("a repo-configured command ran on restore:\n%s", b)
+	}
+}

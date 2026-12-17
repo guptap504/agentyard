@@ -1,0 +1,254 @@
+package broker
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/audit"
+	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/smolmesh/smolmesh/internal/wire"
+)
+
+// Store keeps the broker's state across restarts (PLAN "Broker rules":
+// tasks, traces, id counters and block ids live in the audit database).
+// Put must not block on I/O: the broker calls it under its lock.
+type Store interface {
+	Put(key string, value []byte)
+	Load(prefix string) (map[string][]byte, error)
+}
+
+// Keys.
+const (
+	keyCounters = "broker/counters"
+	keyTask     = "broker/task/"
+	keyAgent    = "broker/agent/"
+)
+
+type countersRecord struct {
+	Task  int `json:"task"`
+	Trace int `json:"trace"`
+}
+
+// taskRecord is a Task as stored.
+type taskRecord struct {
+	ID           string          `json:"id"`
+	From         string          `json:"from"`
+	To           string          `json:"to"`
+	Message      string          `json:"message"`
+	Trace        string          `json:"trace"`
+	Hop          int             `json:"hop"`
+	Status       string          `json:"status"`
+	Summary      string          `json:"summary,omitempty"`
+	Artifacts    *wire.Artifacts `json:"artifacts,omitempty"`
+	Error        string          `json:"error,omitempty"`
+	Created      time.Time       `json:"created"`
+	Updated      time.Time       `json:"updated"`
+	ToolUseID    string          `json:"tool_use_id,omitempty"`
+	Checkpoint   string          `json:"checkpoint,omitempty"`
+	Checkpointed bool            `json:"checkpointed,omitempty"`
+	Turns        int             `json:"turns,omitempty"`
+	Approved     bool            `json:"approved,omitempty"`
+	ReplyVia     string          `json:"reply_via,omitempty"`
+	Seen         bool            `json:"seen,omitempty"`
+	Read         bool            `json:"read,omitempty"`
+}
+
+// agentRecord is what an agent needs after a restart: its Rex block (with
+// the server instance it was launched under) and its current task.
+type agentRecord struct {
+	Block         driver.Block `json:"block"`
+	Current       string       `json:"current,omitempty"`
+	StoppedByUser bool         `json:"stopped_by_user,omitempty"`
+}
+
+func (t *Task) record() taskRecord {
+	return taskRecord{
+		ID: t.ID, From: t.From, To: t.To, Message: t.Message, Trace: t.Trace, Hop: t.Hop, Status: t.Status,
+		Summary: t.Summary, Artifacts: t.Artifact, Error: t.Error, Created: t.Created, Updated: t.Updated,
+		ToolUseID: t.ToolUseID, Checkpoint: t.Checkpoint, Checkpointed: t.checkpointed, Turns: t.Turns,
+		Approved: t.approved, ReplyVia: t.ReplyVia, Seen: t.seen, Read: t.read,
+	}
+}
+
+func (r taskRecord) task() *Task {
+	return &Task{
+		ID: r.ID, From: r.From, To: r.To, Message: r.Message, Trace: r.Trace, Hop: r.Hop, Status: r.Status,
+		Summary: r.Summary, Artifact: r.Artifacts, Error: r.Error, Created: r.Created, Updated: r.Updated,
+		ToolUseID: r.ToolUseID, Checkpoint: r.Checkpoint, checkpointed: r.Checkpointed, Turns: r.Turns,
+		approved: r.Approved, ReplyVia: r.ReplyVia, seen: r.Seen, read: r.Read, done: make(chan struct{}),
+	}
+}
+
+// persistLocked writes whatever changed since the last call to the Store.
+// Marshalling happens here, under the lock; the Store queues the writes.
+// Callers hold mu.
+func (b *Broker) persistLocked() {
+	if b.cfg.Store == nil {
+		return
+	}
+	put := func(key string, v any) {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return
+		}
+		if b.saved[key] == string(raw) {
+			return
+		}
+		b.saved[key] = string(raw)
+		b.cfg.Store.Put(key, raw)
+	}
+	// Counters first: an id is never reused, even if the task's row is lost.
+	put(keyCounters, countersRecord{Task: b.nTask, Trace: b.nTrace})
+	for _, t := range b.tasks {
+		put(keyTask+t.ID, t.record())
+	}
+	for _, a := range b.agents {
+		put(keyAgent+a.addr, agentRecord{Block: a.block, Current: a.current, StoppedByUser: a.stoppedByUser})
+	}
+}
+
+// load reads the persisted tasks, counters and agent records. Callers hold
+// mu; Store.Load is the only blocking call, made at Start before anything
+// else runs.
+func (b *Broker) load() (map[string]agentRecord, error) {
+	recs := map[string]agentRecord{}
+	if b.cfg.Store == nil {
+		return recs, nil
+	}
+	rows, err := b.cfg.Store.Load("broker/")
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range rows {
+		b.saved[k] = string(v)
+		switch {
+		case k == keyCounters:
+			var c countersRecord
+			if err := json.Unmarshal(v, &c); err != nil {
+				return nil, fmt.Errorf("%s: %w", k, err)
+			}
+			b.nTask, b.nTrace = max(b.nTask, c.Task), max(b.nTrace, c.Trace)
+		case strings.HasPrefix(k, keyTask):
+			var r taskRecord
+			if err := json.Unmarshal(v, &r); err != nil {
+				return nil, fmt.Errorf("%s: %w", k, err)
+			}
+			t := r.task()
+			b.tasks[t.ID] = t
+			b.traces[t.Trace]++
+			b.nTask = max(b.nTask, taskNum(t.ID))
+			var tr int
+			fmt.Sscanf(t.Trace, "tr-%d", &tr)
+			b.nTrace = max(b.nTrace, tr)
+		case strings.HasPrefix(k, keyAgent):
+			var r agentRecord
+			if err := json.Unmarshal(v, &r); err != nil {
+				return nil, fmt.Errorf("%s: %w", k, err)
+			}
+			recs[strings.TrimPrefix(k, keyAgent)] = r
+		}
+	}
+	return recs, nil
+}
+
+// reconcile matches one agent's persisted record with what's running now.
+// Called without the lock.
+//   - VM not running: stopped.
+//   - its block is from an older Rex instance (Rex restarted): the block is
+//     a plain shell now; close it and relaunch with --continue.
+//   - its block is alive under this instance: adopt it and follow its
+//     session; the agent stays unknown (broker_restart) until a hook.
+//   - otherwise (no block, or gone or exited): stopped.
+func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
+	ctx := b.ctx
+	m, err := b.cfg.VM.Machine(ctx, vmName(a.spec))
+	if err != nil {
+		return fmt.Errorf("broker: %s: %w", a.addr, err)
+	}
+	blk := rec.Block
+	how := "stopped"
+	switch {
+	case !m.Running:
+	case blk.ID == "" && b.cfg.Store == nil:
+		how = "unknown" // no record to go by: wait for a hook, as before persistence
+	case blk.ID == "":
+	case blk.Instance != "" && instance != "" && blk.Instance != instance:
+		how = "stale"
+		if err := b.cfg.Rex.CloseBlock(ctx, blk.SessionID, blk.ID); err != nil {
+			b.mu.Lock()
+			b.audit(audit.Entry{Kind: "rex_close_failed", Agent: a.addr, Detail: map[string]any{"block": blk.ID, "error": err.Error()}})
+			b.mu.Unlock()
+		}
+	default:
+		b.cfg.Rex.Adopt(blk)
+		c, err := b.cfg.Rex.Capture(ctx, blk.ID)
+		switch {
+		case errors.Is(err, driver.ErrNoBlock):
+		case err != nil:
+			return fmt.Errorf("broker: %s: capture %s: %w", a.addr, blk.ID, err)
+		case !c.Exited:
+			how = "adopted"
+		}
+	}
+
+	b.mu.Lock()
+	now := b.clk.Now()
+	a.stoppedByUser = rec.StoppedByUser
+	if t := b.tasks[rec.Current]; t != nil && t.open() && t.To == a.addr {
+		a.current = t.ID
+	}
+	switch how {
+	case "adopted":
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, "adopted the running agent (block "+blk.ID+"): unknown until its next hook", map[string]any{"block": blk.ID})
+		a.block = blk
+		b.byBlock[blk.ID] = a
+		if t := b.tasks[a.current]; t != nil {
+			a.turn = b.taskDelivery(t, a.spec.Land) // re-delivered if it dies mid-turn
+		}
+	case "stale":
+		a.m.Apply(state.ChildExited{At: now})
+		a.relaunch, a.op = true, progress.OpRecover
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, "its window is from before a Rex restart (a plain shell now): closed it; relaunching with --continue", map[string]any{"block": blk.ID})
+	case "unknown":
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, "its VM is running: unknown until its next hook", nil)
+	case "stopped":
+		a.m.Apply(state.ChildExited{At: now})
+	}
+	b.audit(audit.Entry{Kind: "reconciled", Agent: a.addr, Detail: map[string]any{"block": blk.ID, "as": how}})
+	b.mu.Unlock()
+	if how == "adopted" {
+		b.watch(a, blk.SessionID)
+	}
+	return nil
+}
+
+// requeue rebuilds the delivery queues from the loaded tasks: tasks not
+// yet delivered go to their targets, tasks cut off with their agent are
+// re-delivered, and closed tasks' unseen replies go to their senders.
+// Callers hold mu.
+func (b *Broker) requeue() {
+	for _, t := range b.sortedTasks() {
+		switch {
+		case t.open():
+			a := b.agents[t.To]
+			if a == nil {
+				continue
+			}
+			switch {
+			case t.Status == wire.TaskSubmitted || t.Status == wire.TaskAwaitingApproval:
+				b.enqueue(a, b.taskDelivery(t, a.spec.Land), false)
+			case a.block.ID == "": // working, but its agent is gone: recovery
+				d := b.taskDelivery(t, a.spec.Land)
+				d.redeliver = true
+				b.enqueue(a, d, false)
+			}
+		case replyPending(t):
+			b.queueReply(t)
+		}
+	}
+}

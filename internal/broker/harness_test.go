@@ -1,0 +1,502 @@
+package broker
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/audit"
+	"github.com/smolmesh/smolmesh/internal/clock"
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/driver/fake"
+	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/smolmesh/smolmesh/internal/wire"
+)
+
+var t0 = time.Date(2026, 12, 17, 18, 35, 0, 0, time.UTC)
+
+// testMesh is the skeleton's two agents plus an approval-gated infra and an
+// orchestrator. $ROOT is the temp folder holding the project repos.
+const testMesh = `
+version: 1
+defaults:
+  guardrails: { max_hops: 3, max_tasks_per_trace: 5, max_turns_per_task: 25 }
+projects:
+  frontend: { path: $ROOT/frontend, reads: [backend], description: "Go CLI that lists users from the API." }
+  backend:  { path: $ROOT/backend, description: "Go stdlib HTTP API; owns openapi.yaml." }
+  infra:    { path: $ROOT/infra, approval_required: true, description: "Terraform." }
+orchestrator:
+  lead: { coordinates: [frontend, backend] }
+peers:
+  frontend: [backend]
+  backend:  [frontend, infra]
+`
+
+// harness runs a broker on a fake clock against fake drivers, with a
+// scripted stand-in for Claude in each agent (fakeClaude).
+type harness struct {
+	t     *testing.T
+	clk   *clock.Fake
+	vm    *fake.VM
+	rex   *fake.Rex
+	tpl   *fake.Templates
+	hn    *fake.Harness
+	aud   *audit.Log
+	b     *Broker
+	cfg   Config
+	dir   string // smolmesh home
+	root  string // project repos
+	mesh  *config.Mesh
+	mu    sync.Mutex
+	agent map[string]*fakeClaude // by address
+}
+
+// fakeClaude plays Claude Code in one agent block: SessionStart when
+// launched, and a UserPromptSubmit for each paste (unless deaf). The test
+// says when turns end.
+type fakeClaude struct {
+	addr     string
+	block    string
+	session  string
+	launches int
+	deaf     bool     // ignores pastes: no UserPromptSubmit
+	prompts  []string // every prompt submitted
+	noStart  bool     // never sends SessionStart
+	early    string   // sends SessionStart with this tty before the launch command returns (a warm VM)
+	dialog   []string // shows this dialog after SessionStart instead of the box
+}
+
+type option func(*harness, *Config)
+
+func withOptions(o Options) option { return func(_ *harness, c *Config) { c.Options = o } }
+
+// withStore persists the broker's state in the audit database, through a
+// queue as the daemon does.
+func withStore() option {
+	return func(h *harness, c *Config) {
+		q := audit.NewQueue(h.aud)
+		h.t.Cleanup(func() { q.Close() })
+		c.Store = q
+	}
+}
+
+// restartBroker closes the broker and starts a new one on the same drivers
+// and store, as a daemon restart does. The agents keep running.
+func (h *harness) restartBroker() {
+	h.t.Helper()
+	h.b.Close()
+	b, err := New(h.cfg)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.b = b
+	if err := b.Start(); err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(b.Close)
+}
+
+// withMesh replaces the mesh's peers-and-projects text (the defaults stay).
+func withMesh(yaml string) option {
+	return func(h *harness, _ *Config) { h.mesh = parseMesh(h.t, h.root, yaml) }
+}
+
+func withGuardrails(g config.Guardrails) option {
+	return func(h *harness, _ *Config) { h.mesh.Guardrails = g }
+}
+
+func newHarness(t *testing.T, opts ...option) *harness {
+	t.Helper()
+	h := &harness{
+		t: t, clk: clock.NewFake(t0), vm: fake.NewVM(), rex: fake.NewRex(), tpl: fake.NewTemplates(),
+		hn: &fake.Harness{}, dir: t.TempDir(), root: t.TempDir(), agent: map[string]*fakeClaude{},
+	}
+	for _, p := range []string{"frontend", "backend", "infra"} {
+		gitRepo(t, filepath.Join(h.root, p))
+	}
+	h.mesh = parseMesh(t, h.root, testMesh)
+	var err error
+	if h.aud, err = audit.Open(filepath.Join(h.dir, "audit.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.aud.Close() })
+	cfg := Config{Dir: h.dir, TZ: "Asia/Kolkata", VM: h.vm, Rex: h.rex, Templates: h.tpl, Harness: h.hn, Audit: h.aud, Clock: h.clk}
+	for _, o := range opts {
+		o(h, &cfg)
+	}
+	cfg.Mesh = h.mesh
+	// Every template exists unless a test removes it.
+	specs, err := spec.ResolveAll(h.mesh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range specs {
+		h.tpl.Build(context.Background(), spec.TemplatePlan{Hash: s.TemplateHash()})
+	}
+	h.cfg = cfg
+	if h.b, err = New(cfg); err != nil {
+		t.Fatal(err)
+	}
+	h.rex.OnLaunch = h.onLaunch
+	h.rex.OnWrite = h.onWrite
+	if err := h.b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(h.b.Close)
+	t.Cleanup(h.checkNoHazards)
+	return h
+}
+
+// checkNoHazards is §3 guard 7, after every test: everything ever typed
+// into a pane is one bracketed paste plus Enter, with no Ctrl-C (a second
+// one exits Claude) and no other Esc (Esc-Esc opens Rewind).
+func (h *harness) checkNoHazards() {
+	for _, w := range h.allWrites() {
+		inner, ok := strings.CutPrefix(w, pasteStart)
+		inner, ok2 := strings.CutSuffix(inner, pasteEnd+"\r")
+		if !ok || !ok2 || strings.ContainsAny(inner, "\x1b\x03\r") {
+			h.t.Errorf("hazardous write: %q", w)
+		}
+	}
+}
+
+func parseMesh(t *testing.T, root, yaml string) *config.Mesh {
+	t.Helper()
+	m, err := config.ParseMesh("mesh.yaml", []byte(strings.ReplaceAll(yaml, "$ROOT", root)), "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func gitRepo(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"commit", "-qm", "base"}} {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+}
+
+// claude returns the fake Claude for an agent, making it on first use.
+func (h *harness) claude(addr string) *fakeClaude {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := h.agent[addr]
+	if c == nil {
+		c = &fakeClaude{addr: addr}
+		h.agent[addr] = c
+	}
+	return c
+}
+
+// onLaunch plays Claude starting in a new agent block: SessionStart after
+// 300 ms, then the first prompt if the command line carries one.
+func (h *harness) onLaunch(l fake.Launch) {
+	name := strings.TrimSuffix(flagValue(l.Argv, "--name"), "-agent")
+	c := h.claude(name)
+	// Claude keeps a transcript in the state dir from its first start, so
+	// a later recovery passes --continue.
+	tdir := filepath.Join(h.dir, "state", name, "claude", "projects", "-workspace")
+	os.MkdirAll(tdir, 0o700)
+	os.WriteFile(filepath.Join(tdir, "s.jsonl"), []byte("{}\n"), 0o600)
+	h.mu.Lock()
+	c.block, c.session = l.Block.ID, l.Block.SessionID
+	c.launches++
+	noStart, dialog, early := c.noStart, c.dialog, c.early
+	h.mu.Unlock()
+	if early != "" {
+		raw, _ := json.Marshal(map[string]any{"source": "startup"})
+		if _, err := h.b.Hook(name, wire.HookParams{Event: "SessionStart", Input: raw, TTY: early}, h.clk.Now()); err != nil {
+			h.t.Fatal(err)
+		}
+		h.rex.Status(l.Block.ID, "idle", "")
+		return
+	}
+	last := l.Argv[len(l.Argv)-1]
+	source := "startup"
+	if slices.Contains(l.Argv, "--continue") {
+		source = "resume"
+	}
+	if noStart {
+		return
+	}
+	h.clk.AfterFunc(300*time.Millisecond, func() {
+		h.hookAt(name, "SessionStart", map[string]any{"source": source, "session_id": "s-" + name})
+		if dialog != nil {
+			h.rex.SetDialog(c.block, dialog...)
+			return
+		}
+		h.rex.Status(c.block, "idle", "")
+		if strings.HasPrefix(last, "[a2a") {
+			h.clk.AfterFunc(100*time.Millisecond, func() {
+				h.rex.Status(c.block, "working", "")
+				h.submit(name, last)
+			})
+		}
+	})
+}
+
+func flagValue(argv []string, flag string) string {
+	for i := 0; i+1 < len(argv); i++ {
+		if argv[i] == flag {
+			return argv[i+1]
+		}
+	}
+	return ""
+}
+
+// onWrite plays Claude taking a bracketed paste: its status goes working
+// and UserPromptSubmit carries the text, 20–25 ms later.
+func (h *harness) onWrite(block, data string) {
+	c := h.byBlock(block)
+	if c == nil || c.deaf {
+		return
+	}
+	text, ok := strings.CutPrefix(data, pasteStart)
+	if !ok {
+		return
+	}
+	text, _ = strings.CutSuffix(text, pasteEnd+"\r")
+	h.clk.AfterFunc(20*time.Millisecond, func() { h.rex.Status(block, "working", "") })
+	h.clk.AfterFunc(25*time.Millisecond, func() { h.submit(c.addr, text) })
+}
+
+func (h *harness) byBlock(block string) *fakeClaude {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, c := range h.agent {
+		if c.block == block {
+			return c
+		}
+	}
+	return nil
+}
+
+// submit is a UserPromptSubmit for prompt (a pasted chip still carries the
+// full text inside <pasted_content>, which is what the hook sees).
+func (h *harness) submit(addr, prompt string) {
+	c := h.claude(addr)
+	h.mu.Lock()
+	c.prompts = append(c.prompts, prompt)
+	h.mu.Unlock()
+	h.hookAt(addr, "UserPromptSubmit", map[string]any{"prompt": prompt})
+}
+
+func (h *harness) hookAt(addr, event string, input map[string]any) {
+	h.t.Helper()
+	raw, _ := json.Marshal(input)
+	if _, err := h.b.Hook(addr, wire.HookParams{Event: event, Input: raw}, h.clk.Now()); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// --- what a test does to an agent ---
+
+// up starts the agent with no message and lets it reach a stable idle.
+func (h *harness) up(addr string) *fakeClaude {
+	h.t.Helper()
+	if err := h.b.Up(addr); err != nil {
+		h.t.Fatal(err)
+	}
+	h.advance(3 * time.Second)
+	if st := h.state(addr); st != state.Idle {
+		h.t.Fatalf("%s after up: %s", addr, st)
+	}
+	return h.claude(addr)
+}
+
+// human types a prompt and submits it, as a person in the pane would.
+func (h *harness) human(addr, prompt string) {
+	c := h.claude(addr)
+	h.rex.Status(c.block, "working", "")
+	h.submit(addr, prompt)
+}
+
+// work is a tool call in the current turn: PreToolUse, with Claude's
+// status message.
+func (h *harness) work(addr, msg string) {
+	c := h.claude(addr)
+	h.hookAt(addr, "PreToolUse", map[string]any{"tool_name": "Bash"})
+	h.rex.Status(c.block, "working", msg)
+}
+
+// stop ends the turn: Stop, then Claude's done status 10 ms later (the
+// order seen at every turn boundary).
+func (h *harness) stop(addr string, backgroundTasks int) {
+	c := h.claude(addr)
+	bg := make([]map[string]any, backgroundTasks)
+	for i := range bg {
+		bg[i] = map[string]any{"type": "mcp", "status": "running"}
+	}
+	h.hookAt(addr, "Stop", map[string]any{"background_tasks": bg})
+	h.clk.AfterFunc(10*time.Millisecond, func() { h.rex.Status(c.block, "done", "") })
+}
+
+func (h *harness) advance(d time.Duration) { h.clk.Advance(d) }
+
+func (h *harness) state(addr string) state.State {
+	live, _ := h.b.Live(context.Background())
+	return live[addr].State
+}
+
+// pastes returns what was typed into the agent, envelope text only.
+func (h *harness) pastes(addr string) []string {
+	c := h.claude(addr)
+	var out []string
+	for _, w := range h.rex.Writes(c.block) {
+		text, _ := strings.CutPrefix(w, pasteStart)
+		text, _ = strings.CutSuffix(text, pasteEnd+"\r")
+		out = append(out, text)
+	}
+	return out
+}
+
+// allWrites is every write into every agent block, raw.
+func (h *harness) allWrites() []string {
+	var out []string
+	for _, l := range h.rex.Launches() {
+		out = append(out, h.rex.Writes(l.Block.ID)...)
+	}
+	return out
+}
+
+func (h *harness) call(addr, method string, params any) (json.RawMessage, error) {
+	h.t.Helper()
+	raw, _ := json.Marshal(params)
+	res, err := h.b.Call(context.Background(), addr, method, raw, nil)
+	if err != nil {
+		return nil, err
+	}
+	out, _ := json.Marshal(res)
+	return out, nil
+}
+
+func (h *harness) mustCall(addr, method string, params any) map[string]any {
+	h.t.Helper()
+	raw, err := h.call(addr, method, params)
+	if err != nil {
+		h.t.Fatalf("%s %s: %v", addr, method, err)
+	}
+	var m map[string]any
+	_ = json.Unmarshal(raw, &m)
+	return m
+}
+
+// pending is a tool call running in its own goroutine.
+type pending struct {
+	cancel   context.CancelFunc
+	done     chan struct{}
+	res      json.RawMessage
+	err      error
+	mu       sync.Mutex
+	progress []wire.ProgressParams
+}
+
+func (h *harness) callAsync(addr, method string, params any) *pending {
+	raw, _ := json.Marshal(params)
+	ctx, cancel := context.WithCancel(context.Background())
+	p := &pending{cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(p.done)
+		res, err := h.b.Call(ctx, addr, method, raw, func(pp wire.ProgressParams) {
+			p.mu.Lock()
+			p.progress = append(p.progress, pp)
+			p.mu.Unlock()
+		})
+		p.err = err
+		if err == nil {
+			p.res, _ = json.Marshal(res)
+		}
+	}()
+	return p
+}
+
+// result waits (in real time) for the call to return.
+func (p *pending) result(t *testing.T) map[string]any {
+	t.Helper()
+	select {
+	case <-p.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call didn't return")
+	}
+	if p.err != nil {
+		t.Fatalf("call failed: %v", p.err)
+	}
+	var m map[string]any
+	_ = json.Unmarshal(p.res, &m)
+	return m
+}
+
+func (p *pending) returned() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *pending) messages() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []string
+	for _, pp := range p.progress {
+		out = append(out, pp.Message)
+	}
+	return out
+}
+
+// waitFor polls (in real time) until the call has made n progress reports
+// or returned: the waiting goroutine starts asynchronously.
+func (p *pending) waitStarted(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		p.mu.Lock()
+		n := len(p.progress)
+		p.mu.Unlock()
+		if n > 0 || p.returned() {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("the call never started waiting")
+}
+
+// auditKinds lists the audit entries' kinds for a task, in order.
+func (h *harness) auditKinds(task string) []string {
+	es, err := h.aud.Query(context.Background(), audit.Filter{Task: task})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var out []string
+	for _, e := range es {
+		out = append(out, e.Kind)
+	}
+	return out
+}
+
+func (h *harness) gitRef(project, ref string) string {
+	out, err := exec.Command("git", "-C", filepath.Join(h.root, project), "rev-parse", "-q", "--verify", ref).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}

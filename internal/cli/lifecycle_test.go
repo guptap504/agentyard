@@ -1,0 +1,281 @@
+package cli
+
+import (
+	"context"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/audit"
+	"github.com/smolmesh/smolmesh/internal/checkpoint"
+	"github.com/smolmesh/smolmesh/internal/control"
+	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/state"
+)
+
+// lifeDaemon is a control.Lifecycle daemon: up makes agents idle after a
+// few polls, stop and down make them stopped.
+type lifeDaemon struct {
+	controlDaemon
+	mu    sync.Mutex
+	calls []string
+	polls int
+	quit  func()
+}
+
+func (d *lifeDaemon) Live(ctx context.Context) (map[string]registry.Live, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.polls++
+	out := map[string]registry.Live{}
+	for k, v := range d.fakeDaemon {
+		if v.State == state.Starting && d.polls > 2 {
+			v.State = state.Idle
+			d.fakeDaemon[k] = v
+		}
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (d *lifeDaemon) set(addr string, st state.State) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.fakeDaemon[addr] = registry.Live{State: st, Inbox: &registry.Inbox{}}
+}
+
+func (d *lifeDaemon) record(s string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.calls = append(d.calls, s)
+}
+
+func (d *lifeDaemon) Info() control.DaemonInfo {
+	return control.DaemonInfo{PID: 42, Started: time.Now().Add(-time.Minute), Rex: "unix:///tmp/rx.sock", Login: time.Now().Add(2 * time.Hour), Notice: "run claude on the host once"}
+}
+
+func (d *lifeDaemon) Up(_ context.Context, agents []string) (map[string]string, error) {
+	d.record("up " + strings.Join(agents, ","))
+	if len(agents) == 0 {
+		agents = []string{"backend"}
+	}
+	out := map[string]string{}
+	for _, a := range agents {
+		d.set(a, state.Starting)
+		out[a] = "starting"
+	}
+	return out, nil
+}
+
+func (d *lifeDaemon) Down(context.Context) (map[string]string, error) {
+	d.record("down")
+	d.quit()
+	return map[string]string{"backend": "stopped", "frontend": "stopped already"}, nil
+}
+
+func (d *lifeDaemon) Stop(_ context.Context, a string) error {
+	d.record("stop " + a)
+	d.set(a, state.Stopped)
+	return nil
+}
+func (d *lifeDaemon) Restart(_ context.Context, a string) error { d.record("restart " + a); return nil }
+func (d *lifeDaemon) Open(_ context.Context, a string) (control.OpenResult, error) {
+	d.record("open " + a)
+	return control.OpenResult{Session: a, SessionID: "session:1", Windows: []string{"agent", "shell"}}, nil
+}
+func (d *lifeDaemon) Shutdown() { d.record("shutdown") }
+
+// serveLife runs a lifeDaemon on a real control socket that only exists
+// once StartDaemon has been called (the autostart path).
+func serveLife(t *testing.T, f *fixture) (*lifeDaemon, *int) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "smlc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	d := &lifeDaemon{controlDaemon: controlDaemon{fakeDaemon: fakeDaemon{
+		"backend":  {State: state.Stopped, Inbox: &registry.Inbox{}},
+		"frontend": {State: state.Stopped, Inbox: &registry.Inbox{}},
+	}}}
+	starts := 0
+	var cancel context.CancelFunc
+	f.env.StartDaemon = func(ctx context.Context, _, rex string) error {
+		starts++
+		if rex != "unix:///tmp/rx.sock" {
+			t.Errorf("daemon started with rex %q", rex)
+		}
+		ln, err := net.Listen("unix", control.SocketPath(dir))
+		if err != nil {
+			return err
+		}
+		var sctx context.Context
+		sctx, cancel = context.WithCancel(context.Background())
+		d.quit = func() {
+			go func() { time.Sleep(50 * time.Millisecond); cancel(); os.Remove(control.SocketPath(dir)) }()
+		}
+		go control.Serve(sctx, ln, d)
+		return nil
+	}
+	t.Cleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	f.env.Dial = func(ctx context.Context, _ string) (registry.Source, error) { return control.Dial(ctx, dir) }
+	return d, &starts
+}
+
+func TestLifecycleCommands(t *testing.T) {
+	f := newFixture(t)
+	d, starts := serveLife(t, f)
+
+	if code := f.run("-S", "unix:///tmp/rx.sock", "up"); code != 0 || *starts != 1 {
+		t.Fatalf("up: %d starts=%d %s", code, *starts, f.err)
+	}
+	if !strings.Contains(f.out.String(), "backend: idle (") {
+		t.Errorf("up output = %q", f.out)
+	}
+	f.env.Getenv = func(k string) string { return map[string]string{"SMOLMESH_REX_SERVER": "unix:///tmp/rx.sock"}[k] }
+	if code := f.run("open", "frontend"); code != 0 || !strings.Contains(f.out.String(), "frontend: Rex session frontend (session:1) on unix:///tmp/rx.sock, windows agent, shell") {
+		t.Errorf("open: %d %q %q", code, f.out, f.err)
+	}
+	if code := f.run("stop", "frontend"); code != 0 || f.out.String() != "frontend: stopped\n" {
+		t.Errorf("stop: %d %q", code, f.out)
+	}
+	if code := f.run("restart", "backend"); code != 0 {
+		t.Errorf("restart: %d", code)
+	}
+	if code := f.run("stop"); code != 2 {
+		t.Errorf("stop without a project: %d", code)
+	}
+	if code := f.run("status"); code != 0 {
+		t.Fatalf("status: %d %s", code, f.err)
+	}
+	for _, want := range []string{"daemon: running (pid 42, up 1m0s, rex unix:///tmp/rx.sock)", "notice: run claude on the host once", "load: 0 of 2 agents active", "active traces: tr-1 (1 open)"} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("status lacks %q:\n%s", want, f.out)
+		}
+	}
+	if code := f.run("down"); code != 0 || !strings.Contains(f.out.String(), "daemon: stopped") {
+		t.Errorf("down: %d %q %q", code, f.out, f.err)
+	}
+	if *starts != 1 {
+		t.Errorf("the daemon was started %d times", *starts)
+	}
+	want := "up ,open frontend,stop frontend,restart backend,down"
+	if got := strings.Join(d.calls, ","); got != want {
+		t.Errorf("calls = %s, want %s", got, want)
+	}
+}
+
+func TestUpNamed(t *testing.T) {
+	f := newFixture(t)
+	f.env.RexServer = ""
+	f.env.Getenv = func(k string) string { return map[string]string{"SMOLMESH_REX_SERVER": "unix:///tmp/rx.sock"}[k] }
+	d, _ := serveLife(t, f)
+	if code := f.run("up", "--no-wait", "frontend"); code != 0 || f.out.String() != "frontend: starting\n" {
+		t.Errorf("up --no-wait: %d %q %q", code, f.out, f.err)
+	}
+	if d.calls[0] != "up frontend" {
+		t.Errorf("calls = %v", d.calls)
+	}
+}
+
+func TestNoDaemonNoAutostart(t *testing.T) {
+	f := newFixture(t)
+	if code := f.run("up"); code != 1 || !strings.Contains(f.err.String(), "daemon isn't running") {
+		t.Errorf("up with no daemon and no autostart: %d %q", code, f.err)
+	}
+}
+
+func TestLog(t *testing.T) {
+	f := newFixture(t)
+	dir := filepath.Join(f.home, ".smolmesh")
+	db, err := audit.Open(filepath.Join(dir, "audit.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 17, 16, 0, 0, 0, time.UTC)
+	for _, e := range []audit.Entry{
+		{At: at, Kind: "task_created", Agent: "frontend", Task: "t-1", Trace: "tr-1", Detail: map[string]any{"to": "backend"}},
+		{At: at.Add(time.Second), Kind: "delivered", Agent: "backend", Task: "t-1", Trace: "tr-1"},
+		{At: at.Add(2 * time.Second), Kind: "spawned", Agent: "frontend"},
+	} {
+		if err := db.Record(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	if code := f.run("log", "--trace", "tr-1"); code != 0 {
+		t.Fatalf("log: %d %s", code, f.err)
+	}
+	lines := strings.Split(strings.TrimSpace(f.out.String()), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "2026-12-17 21:30:00.000  task_created    frontend   t-1    tr-1   {\"to\":\"backend\"}") {
+		t.Errorf("log --trace:\n%s", f.out)
+	}
+	if code := f.run("log", "-n", "1", "--json"); code != 0 || !strings.Contains(f.out.String(), `"kind":"spawned"`) || strings.Count(f.out.String(), "\n") != 1 {
+		t.Errorf("log -n 1 --json: %d %q", code, f.out)
+	}
+}
+
+func TestResetAndRollback(t *testing.T) {
+	f := newFixture(t)
+	stateDir := filepath.Join(f.home, ".smolmesh", "state", "backend")
+	if err := os.MkdirAll(filepath.Join(stateDir, "claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run("reset", "backend"); code != 2 || !strings.Contains(f.err.String(), "add --yes") {
+		t.Errorf("reset without --yes: %d %q", code, f.err)
+	}
+	// A running agent can't be reset.
+	d, _ := serveLife(t, f)
+	f.env.StartDaemon(context.Background(), "", "unix:///tmp/rx.sock")
+	d.set("backend", state.Idle)
+	if code := f.run("reset", "backend", "--yes"); code != 1 || !strings.Contains(f.err.String(), "backend is idle") {
+		t.Errorf("reset while idle: %d %q", code, f.err)
+	}
+	d.set("backend", state.Stopped)
+	if code := f.run("reset", "backend", "--yes"); code != 0 {
+		t.Fatalf("reset: %d %q", code, f.err)
+	}
+	if _, err := os.Stat(stateDir); !os.IsNotExist(err) {
+		t.Errorf("state dir survived the reset: %v", err)
+	}
+
+	// rollback: a checkpoint, an agent commit, then back.
+	repo := filepath.Join(f.home, "code", "backend")
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@x"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(repo, "main.go"), []byte("v1"), 0o644)
+	git("add", "-A")
+	git("commit", "-qm", "one")
+	if _, err := (checkpoint.Git{}).Checkpoint(context.Background(), repo, "t-1"); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(repo, "main.go"), []byte("agent"), 0o644)
+	git("commit", "-qam", "agent")
+	d.set("backend", state.Working)
+	if code := f.run("rollback", "backend", "t-1"); code != 1 || !strings.Contains(f.err.String(), "backend is working") {
+		t.Errorf("rollback while working: %d %q", code, f.err)
+	}
+	if code := f.run("rollback", "--force", "backend", "t-1"); code != 0 || !strings.Contains(f.out.String(), "restored") {
+		t.Fatalf("rollback: %d %q %q", code, f.out, f.err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, "main.go")); string(b) != "v1" {
+		t.Errorf("main.go = %q after rollback", b)
+	}
+	if code := f.run("rollback", "--force", "backend", "t-9"); code != 1 || !strings.Contains(f.err.String(), "no checkpoint for task t-9") {
+		t.Errorf("rollback of an unknown task: %d %q", code, f.err)
+	}
+}

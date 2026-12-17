@@ -1,0 +1,37 @@
+trainer@devbox  (project, host devbox)
+  path       ~/code/ml
+
+agent
+  harness            claude  [defaults]
+  model              (the harness's default)
+  description        -
+  permissions        skip  [built-in]
+  session            resume  [built-in]
+  land               current  [built-in]
+  instructions       -
+  mcp                -
+  lifecycle          on-demand  [defaults]
+  idle_timeout       off  [defaults]
+  inbound            auto  [mesh]
+  approval_required  false  [built-in]
+  auth               reuse the host's claude login  [defaults]
+  peers              backend  [mesh]
+  reads              -
+
+toolchain  template ef0aa57237a1
+  image              ghcr.io/smolmesh/agent-base:latest  [defaults]
+  init               -
+  mcp_packages       -
+  harness_version    2.1.351  [built-in]
+
+resources  (create-time; a change recreates the instance, not the template)
+  cpus               (smolvm's default)
+  memory             (smolvm's default)
+
+access
+  egress             github.com [defaults], registry.npmjs.org [defaults], proxy.golang.org [defaults]
+  ports              -
+  windows            -
+
+spawn plan (what starting this agent from stopped would run)
+  none: the agent runs on another host: trainer's daemon on devbox plans its spawn

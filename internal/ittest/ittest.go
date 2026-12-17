@@ -1,0 +1,39 @@
+// Package ittest gates the tests that drive a real smolvm. They run only
+// with SMOLMESH_IT=1, so `go test ./...` stays fast and hermetic.
+//
+// They share one smolmesh home, so the default template (about a minute to
+// build) is built once: $SMOLMESH_IT_HOME, else <TMPDIR>/smolmesh-it. It's
+// kept short, since agent socket paths must fit in 104 bytes. VMs they make
+// are named smtest-*.
+package ittest
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+// Require skips t unless SMOLMESH_IT=1 and smolvm is on PATH.
+func Require(t testing.TB) {
+	t.Helper()
+	if os.Getenv("SMOLMESH_IT") != "1" {
+		t.Skip("real-VM test: set SMOLMESH_IT=1 to run it")
+	}
+	if _, err := exec.LookPath("smolvm"); err != nil {
+		t.Skip("real-VM test: smolvm isn't on PATH")
+	}
+}
+
+// Home is the shared smolmesh home for integration tests.
+func Home(t testing.TB) string {
+	t.Helper()
+	dir := os.Getenv("SMOLMESH_IT_HOME")
+	if dir == "" {
+		dir = filepath.Join(os.TempDir(), "smolmesh-it")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}

@@ -1,0 +1,174 @@
+package template
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/spec"
+)
+
+// fakeVM records commands and makes `pack create -o X` write X.smolmachine.
+type fakeVM struct {
+	mu      sync.Mutex
+	calls   []string
+	deletes []string
+	packs   atomic.Int32
+	failOn  string
+	delay   time.Duration
+}
+
+func (f *fakeVM) Command(_ context.Context, argv []string) ([]byte, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, strings.Join(argv[1:], " "))
+	f.mu.Unlock()
+	if f.failOn != "" && strings.Contains(strings.Join(argv, " "), f.failOn) {
+		return nil, errors.New("boom")
+	}
+	if argv[1] == "pack" {
+		time.Sleep(f.delay)
+		f.packs.Add(1)
+		out := flag(argv, "-o")
+		return nil, os.WriteFile(out+".smolmachine", []byte("pack"), 0o644)
+	}
+	return nil, nil
+}
+
+func (f *fakeVM) Delete(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deletes = append(f.deletes, name)
+	return nil
+}
+
+func plan(t *testing.T) spec.TemplatePlan {
+	t.Helper()
+	m, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  a: { path: "+t.TempDir()+" }\n"), "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := spec.Resolve(m, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := spec.PlanSpawn(s, spec.Env{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.Template
+}
+
+func TestBuild(t *testing.T) {
+	tp := plan(t)
+	vm := &fakeVM{}
+	var steps []Progress
+	b := &Builder{VM: vm, OnProgress: func(p Progress) { steps = append(steps, p) }}
+	ctx := context.Background()
+	if ok, _ := b.Have(ctx, tp); ok {
+		t.Fatal("have before build")
+	}
+	if err := b.Build(ctx, tp); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := b.Have(ctx, tp); !ok {
+		t.Fatal("no template after build")
+	}
+	if len(steps) != len(tp.Build) || steps[1].What != "machine start (runs init)" || steps[0].Of != len(tp.Build) {
+		t.Errorf("progress = %+v", steps)
+	}
+	joined := strings.Join(vm.calls, "\n")
+	if !strings.Contains(joined, "cat "+Marker) {
+		t.Errorf("no init check:\n%s", joined)
+	}
+	// Packed into a temp dir, never straight to the final path.
+	for _, c := range vm.calls {
+		if strings.HasPrefix(c, "pack create") && strings.Contains(c, "-o "+strings.TrimSuffix(tp.Path, ".smolmachine")+" ") {
+			t.Errorf("packed in place: %s", c)
+		}
+	}
+	// Temp dirs and the build dir are gone; only the template and its lock remain.
+	entries, _ := os.ReadDir(filepath.Dir(tp.Path))
+	for _, e := range entries {
+		if e.Name() != filepath.Base(tp.Path) && e.Name() != "."+tp.Hash+".lock" {
+			t.Errorf("left behind: %s", e.Name())
+		}
+	}
+	// The stale build VM is deleted first, and again on the way out.
+	if len(vm.deletes) == 0 || vm.deletes[0] != "smolmesh-build-"+tp.Hash {
+		t.Errorf("deletes = %q", vm.deletes)
+	}
+	// A second Build is a no-op.
+	n := len(vm.calls)
+	if err := b.Build(ctx, tp); err != nil || len(vm.calls) != n {
+		t.Errorf("rebuild: %v, %d new calls", err, len(vm.calls)-n)
+	}
+}
+
+func TestBuildFailureLeavesNoTemplate(t *testing.T) {
+	tp := plan(t)
+	vm := &fakeVM{failOn: "cat " + Marker}
+	b := &Builder{VM: vm}
+	err := b.Build(context.Background(), tp)
+	if err == nil || !strings.Contains(err.Error(), "init didn't finish") {
+		t.Fatalf("err = %v", err)
+	}
+	if ok, _ := b.Have(context.Background(), tp); ok {
+		t.Error("a failed build left a template")
+	}
+	if vm.packs.Load() != 0 {
+		t.Error("packed after a failed init")
+	}
+	if _, err := os.Stat(filepath.Join(tp.BuildDir, "init.sh")); err != nil {
+		t.Errorf("build files gone after a failure (kept for debugging): %v", err)
+	}
+	if vm.deletes[len(vm.deletes)-1] != "smolmesh-build-"+tp.Hash {
+		t.Error("build VM not cleaned up")
+	}
+}
+
+func TestConcurrentBuildsBuildOnce(t *testing.T) {
+	tp := plan(t)
+	vm := &fakeVM{delay: 50 * time.Millisecond}
+	// Two builders stand in for two processes: only the flock is shared.
+	b1, b2 := &Builder{VM: vm}, &Builder{VM: vm}
+	var wg sync.WaitGroup
+	errs := make([]error, 4)
+	for i := range errs {
+		b := b1
+		if i%2 == 1 {
+			b = b2
+		}
+		wg.Go(func() { errs[i] = b.Build(context.Background(), tp) })
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := vm.packs.Load(); n != 1 {
+		t.Errorf("packed %d times, want 1", n)
+	}
+}
+
+func TestLockHonoursContext(t *testing.T) {
+	tp := plan(t)
+	b := &Builder{VM: &fakeVM{}}
+	unlock, err := (&Builder{}).lock(context.Background(), tp, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if err := b.Build(ctx, tp); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v", err)
+	}
+}

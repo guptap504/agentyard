@@ -1,0 +1,3 @@
+agent:
+  description: "React web app.\tConsumes the backend\nHTTP API."
+  model: sonnet

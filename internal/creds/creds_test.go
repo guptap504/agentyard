@@ -1,0 +1,247 @@
+package creds
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/spec"
+)
+
+const (
+	fakeAccess  = "sk-ant-oat01-FAKEACCESSTOKEN-not-real-0123456789"
+	fakeRefresh = "sk-ant-ort01-FAKEREFRESHTOKEN-not-real-9876543210"
+)
+
+// keychainItem is a Claude Code credentials record with fake tokens.
+func keychainItem(expires int64) string {
+	return fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"refreshToken":%q,"expiresAt":%d,"refreshTokenExpiresAt":1798000000000,"scopes":["user:inference","user:profile"],"subscriptionType":"max","subscriptionTypeSource":"profile","rateLimitTier":"default_claude_max_5x"},"mcpOAuth":{"x":{"accessToken":"other"}}}`, fakeAccess, fakeRefresh, expires)
+}
+
+// fakeSecurity stands in for /usr/bin/security; it never touches the real
+// Keychain.
+type fakeSecurity struct {
+	item  string
+	calls [][]string
+	err   error
+}
+
+func (f *fakeSecurity) run(_ context.Context, name string, args ...string) ([]byte, error) {
+	f.calls = append(f.calls, append([]string{name}, args...))
+	if f.err != nil {
+		return nil, f.err
+	}
+	return []byte(f.item + "\n"), nil
+}
+
+func TestKeychainProjectsAccessTokenOnly(t *testing.T) {
+	home := t.TempDir()
+	sec := &fakeSecurity{item: keychainItem(1797600000000)}
+	m, err := Project(context.Background(), Keychain{Run: sec.run}, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"security", "find-generic-password", "-s", "Claude Code-credentials", "-w"}
+	if !reflect.DeepEqual(sec.calls[0], want) {
+		t.Errorf("security argv = %q", sec.calls[0])
+	}
+	if m.ExpiresAt != 1797600000000 || m.RefreshTokenExpiresAt != 1798000000000 || m.SubscriptionType != "max" || len(m.Scopes) != 2 {
+		t.Errorf("meta = %+v", m)
+	}
+	tok, err := os.ReadFile(TokenFile(home))
+	if err != nil || string(tok) != fakeAccess {
+		t.Errorf("token file = %q, %v", tok, err)
+	}
+	for _, p := range []string{TokenFile(home), MetaFile(home)} {
+		fi, _ := os.Stat(p)
+		if fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s mode %v", p, fi.Mode())
+		}
+	}
+	if fi, _ := os.Stat(filepath.Join(home, "secrets")); fi.Mode().Perm() != 0o700 {
+		t.Errorf("secrets dir mode %v", fi.Mode())
+	}
+	// The refresh token is nowhere on disk, and the meta holds no token.
+	filepath.Walk(home, func(p string, fi os.FileInfo, err error) error {
+		if fi.Mode().IsRegular() {
+			b, _ := os.ReadFile(p)
+			if strings.Contains(string(b), "ort01") {
+				t.Errorf("%s holds the refresh token", p)
+			}
+			if p != TokenFile(home) && strings.Contains(string(b), "oat01") {
+				t.Errorf("%s holds the access token", p)
+			}
+		}
+		return nil
+	})
+	got, ok, err := ReadMeta(home)
+	if err != nil || !ok || !reflect.DeepEqual(got, m) {
+		t.Errorf("ReadMeta = %+v %v %v", got, ok, err)
+	}
+}
+
+func TestLoginNeverPrintsToken(t *testing.T) {
+	l, err := parseClaudeCredentials([]byte(keychainItem(1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{fmt.Sprint(l), fmt.Sprintf("%v %+v %#v %s", l, l, l, l)} {
+		if strings.Contains(s, "oat01") {
+			t.Errorf("printed the token: %s", s)
+		}
+	}
+}
+
+func TestKeychainErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sec  *fakeSecurity
+		is   error
+	}{
+		{"no item", &fakeSecurity{err: errors.New("exit status 44")}, ErrNoLogin},
+		{"no oauth", &fakeSecurity{item: `{"mcpOAuth":{}}`}, ErrNoLogin},
+		{"empty token", &fakeSecurity{item: `{"claudeAiOauth":{"accessToken":""}}`}, ErrNoLogin},
+	} {
+		_, err := Project(context.Background(), Keychain{Run: tc.sec.run}, t.TempDir())
+		if !errors.Is(err, tc.is) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+	// Not JSON: the error must not echo the input.
+	_, err := Keychain{Run: (&fakeSecurity{item: "garbage-" + fakeAccess}).run}.Login(context.Background())
+	if err == nil || strings.Contains(err.Error(), "oat01") {
+		t.Errorf("bad JSON: %v", err)
+	}
+	// A placeholder is never projected as a token.
+	ph := `{"claudeAiOauth":{"accessToken":"SMOL_PLACEHOLDER_CLAUDE_0123"}}`
+	if _, err := Project(context.Background(), Keychain{Run: (&fakeSecurity{item: ph}).run}, t.TempDir()); err == nil {
+		t.Error("projected a placeholder")
+	}
+}
+
+func TestFileSource(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "claude-access-token")
+	os.WriteFile(p, []byte(fakeAccess+"\n"), 0o600)
+	os.WriteFile(p+".expiresAt", []byte("1797600000000\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "claude-oauth-meta.json"), []byte(`{"expiresAt":1,"refreshTokenExpiresAt":1798000000000,"scopes":["user:inference"],"subscriptionType":"max","rateLimitTier":"t"}`), 0o600)
+	src := FromEnv(func(k string) string {
+		if k == EnvTokenFile {
+			return p
+		}
+		return ""
+	}, nil)
+	l, err := src.Login(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.AccessToken != fakeAccess || l.ExpiresAt != 1797600000000 || l.RefreshTokenExpiresAt != 1798000000000 || l.SubscriptionType != "max" {
+		t.Errorf("login = %+v / meta %+v", l, l.Meta)
+	}
+	if _, ok := FromEnv(func(string) string { return "" }, nil).(Keychain); !ok {
+		t.Error("no env: want the Keychain source")
+	}
+	if _, err := (File{Path: filepath.Join(dir, "missing")}).Login(context.Background()); !errors.Is(err, ErrNoLogin) {
+		t.Errorf("missing file: %v", err)
+	}
+}
+
+// seqSource returns logins in turn and counts reads.
+type seqSource struct {
+	logins []Login
+	reads  int
+}
+
+func (s *seqSource) Login(context.Context) (Login, error) {
+	l := s.logins[min(s.reads, len(s.logins)-1)]
+	s.reads++
+	return l, nil
+}
+
+func TestRefresher(t *testing.T) {
+	home := t.TempDir()
+	now := time.UnixMilli(1797500000000)
+	at := func(d time.Duration) int64 { return now.Add(d).UnixMilli() }
+	src := &seqSource{logins: []Login{
+		{AccessToken: fakeAccess + "-1", Meta: Meta{ExpiresAt: at(8 * time.Hour), RefreshTokenExpiresAt: at(30 * 24 * time.Hour)}},
+		{AccessToken: fakeAccess + "-1", Meta: Meta{ExpiresAt: at(8 * time.Hour), RefreshTokenExpiresAt: at(30 * 24 * time.Hour)}},
+		{AccessToken: fakeAccess + "-2", Meta: Meta{ExpiresAt: at(16 * time.Hour), RefreshTokenExpiresAt: at(30 * 24 * time.Hour)}},
+	}}
+	var notes []Status
+	r := &Refresher{Source: src, Home: home, Now: func() time.Time { return now }, Notify: func(s Status) { notes = append(notes, s) }}
+	ctx := context.Background()
+
+	// Nothing projected: read and write.
+	st, err := r.Check(ctx)
+	if err != nil || !st.Refreshed || st.Stale || src.reads != 1 {
+		t.Fatalf("first check: %+v %v reads=%d", st, err, src.reads)
+	}
+	// Fresh: the source isn't read (a Keychain read may prompt).
+	now = now.Add(time.Hour)
+	if st, _ = r.Check(ctx); st.Refreshed || src.reads != 1 {
+		t.Errorf("fresh check read the source: %+v reads=%d", st, src.reads)
+	}
+	// Near expiry, host login not refreshed yet: stale, notified.
+	now = now.Add(6*time.Hour + 45*time.Minute)
+	st, _ = r.Check(ctx)
+	if st.Refreshed || !st.Stale || src.reads != 2 || len(notes) != 1 {
+		t.Errorf("stale check: %+v reads=%d notes=%d", st, src.reads, len(notes))
+	}
+	// The host Claude refreshed: the newer token is written.
+	st, _ = r.Check(ctx)
+	if !st.Refreshed || st.Stale {
+		t.Errorf("refresh check: %+v", st)
+	}
+	if b, _ := os.ReadFile(TokenFile(home)); string(b) != fakeAccess+"-2" {
+		t.Error("token file not rewritten")
+	}
+	// The login's hard end is near.
+	now = time.UnixMilli(at(30*24*time.Hour - time.Hour))
+	src.logins = append(src.logins, Login{AccessToken: fakeAccess + "-3", Meta: Meta{ExpiresAt: now.Add(8 * time.Hour).UnixMilli(), RefreshTokenExpiresAt: now.Add(time.Hour).UnixMilli()}})
+	if st, _ = r.Check(ctx); !st.LoginEnding {
+		t.Errorf("login end: %+v", st)
+	}
+}
+
+func TestEnsure(t *testing.T) {
+	home := t.TempDir()
+	m, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  a: { path: "+t.TempDir()+" }\n  b: { path: "+t.TempDir()+", auth: { claude: { api_key: env:MY_KEY } } }\n"), "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := &Projector{Home: home, Claude: staticSource{Login{AccessToken: fakeAccess}}, Getenv: func(k string) string {
+		if k == "MY_KEY" {
+			return "sk-ant-api03-FAKE\n"
+		}
+		return ""
+	}}
+	for _, name := range []string{"a", "b"} {
+		s, err := spec.Resolve(m, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := spec.PlanSpawn(s, spec.Env{Dir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pr.Ensure(context.Background(), s, p); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		f := p.Credentials[0].File
+		b, err := os.ReadFile(f)
+		want := map[string]string{"a": fakeAccess, "b": "sk-ant-api03-FAKE"}[name]
+		if err != nil || string(b) != want {
+			t.Errorf("%s: %s = %q %v", name, f, b, err)
+		}
+		if name == "a" && f != TokenFile(home) {
+			t.Errorf("plan binds %s, creds writes %s", f, TokenFile(home))
+		}
+	}
+}

@@ -1,0 +1,510 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/control"
+	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/smolmesh/smolmesh/internal/wire"
+)
+
+var update = flag.Bool("update", false, "rewrite the golden files")
+
+var createHash = regexp.MustCompile(`(smolmesh\.create(?:=|": "))[0-9a-f]{12}`)
+
+// fixture is a fake user home with the PLAN.md §8 example mesh: projects
+// under ~/code, specs for backend and frontend, and ~/.smolmesh/mesh.yaml.
+type fixture struct {
+	home string
+	env  Env
+	out  *bytes.Buffer
+	err  *bytes.Buffer
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	home := t.TempDir()
+	for _, p := range []string{"frontend", "backend", "infra"} {
+		if err := os.MkdirAll(filepath.Join(home, "code", p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyFile(t, "testdata/backend.smolmesh.yaml", filepath.Join(home, "code/backend/.smolmesh.yaml"))
+	copyFile(t, "testdata/frontend.smolmesh.yaml", filepath.Join(home, "code/frontend/.smolmesh.yaml"))
+	copyFile(t, "testdata/mesh.yaml", filepath.Join(home, ".smolmesh/mesh.yaml"))
+	f := &fixture{home: home, out: &bytes.Buffer{}, err: &bytes.Buffer{}}
+	f.env = Env{
+		Stdout:   f.out,
+		Stderr:   f.err,
+		Getenv:   func(k string) string { return map[string]string{"TERM": "xterm-256color"}[k] },
+		UserHome: home,
+		Cwd:      home,
+		TZ:       "Asia/Kolkata",
+	}
+	return f
+}
+
+func copyFile(t *testing.T, from, to string) {
+	t.Helper()
+	b, err := os.ReadFile(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(to, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *fixture) run(args ...string) int {
+	f.out.Reset()
+	f.err.Reset()
+	return Run(context.Background(), args, f.env)
+}
+
+// golden compares got (with the temp home replaced by $HOME) with
+// testdata/<name>.golden; go test -update rewrites it.
+func (f *fixture) golden(t *testing.T, name string, got string) {
+	t.Helper()
+	got = strings.ReplaceAll(got, f.home, "$HOME")
+	// The create label hashes the create argv, which holds the temp home.
+	got = createHash.ReplaceAllString(got, "${1}<create-hash>")
+	path := filepath.Join("testdata", name+".golden")
+	if *update {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run go test -update)", err)
+	}
+	if got != string(want) {
+		t.Errorf("%s differs from %s:\n--- got\n%s\n--- want\n%s", name, path, got, want)
+	}
+}
+
+func TestListGolden(t *testing.T) {
+	for _, tc := range []struct {
+		golden string
+		tty    bool
+		width  int
+		args   []string
+	}{
+		{"list.tsv", false, 0, []string{"list"}},  // piped: TSV is the default
+		{"list.table", true, 0, []string{"list"}}, // terminal: table with colour
+		{"list.table-nocolor", false, 0, []string{"list", "--format", "table"}},
+		{"list.table-narrow", false, 100, []string{"list", "--format", "table"}},
+		{"list.json", false, 0, []string{"list", "--json"}},
+		{"list.json-format", false, 0, []string{"list", "--format", "json"}},
+		{"list.q", true, 0, []string{"list", "-q"}},
+		{"list.filter-kind-host", false, 0, []string{"list", "--kind", "project", "--host", "local"}},
+		{"list.filter-state-json", false, 0, []string{"list", "--json", "--state", "unknown", "--host", "devbox"}},
+		{"list.filter-none", false, 0, []string{"list", "--state", "idle,blocked"}},
+	} {
+		t.Run(tc.golden, func(t *testing.T) {
+			f := newFixture(t)
+			f.env.IsTTY, f.env.Width = tc.tty, tc.width
+			if code := f.run(tc.args...); code != 0 {
+				t.Fatalf("exit %d: %s", code, f.err)
+			}
+			if f.err.Len() != 0 {
+				t.Errorf("stderr: %s", f.err)
+			}
+			f.golden(t, tc.golden, f.out.String())
+		})
+	}
+}
+
+func TestListJSONLinesShape(t *testing.T) {
+	f := newFixture(t)
+	f.run("list", "--json")
+	lines := strings.Split(strings.TrimSuffix(f.out.String(), "\n"), "\n")
+	if len(lines) != 5 {
+		t.Fatalf("want one line per agent, got %d", len(lines))
+	}
+	fields := []string{"address", "name", "host", "kind", "state", "stale", "harness", "model", "lifecycle", "inbound", "approval_required", "inbox", "task", "trace", "path", "rex_session", "description", "updated_at", "state_reason"}
+	for _, l := range lines {
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(l), &obj); err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range fields {
+			if _, ok := obj[k]; !ok {
+				t.Errorf("%s: field %s missing (absent values must be null)", obj["address"], k)
+			}
+		}
+		if obj["state"] != "unknown" {
+			t.Errorf("no daemon: state must be unknown, got %v", obj["state"])
+		}
+	}
+}
+
+// fakeDaemon stands in for the daemon a later slice adds.
+type fakeDaemon map[string]registry.Live
+
+func (d fakeDaemon) Live(context.Context) (map[string]registry.Live, error) { return d, nil }
+
+func TestListWithLiveState(t *testing.T) {
+	f := newFixture(t)
+	at := time.Date(2026, 12, 17, 10, 4, 11, 0, time.UTC)
+	stale := false
+	task, trace := "t-81", "tr-3"
+	f.env.Dial = func(context.Context, string) (registry.Source, error) {
+		return fakeDaemon{
+			"backend":  {State: state.Working, Stale: &stale, Inbox: &registry.Inbox{Queued: 1}, Task: &task, Trace: &trace, UpdatedAt: &at},
+			"frontend": {State: state.Unknown, StateReason: state.ReasonSignalsDisagree, Inbox: &registry.Inbox{}},
+			"infra":    {State: state.Blocked, Inbox: &registry.Inbox{AwaitingApproval: 2}},
+			"lead":     {State: state.Idle},
+		}, nil
+	}
+	f.env.IsTTY = true
+	f.run("list")
+	f.golden(t, "list-live.table", f.out.String())
+	f.env.IsTTY = false
+	f.run("list", "--json", "--state", "working,blocked,unknown", "--host", "local")
+	f.golden(t, "list-live.json", f.out.String())
+	f.run("list", "-q", "--state", "idle")
+	if f.out.String() != "lead\n" {
+		t.Errorf("-q --state idle = %q", f.out)
+	}
+}
+
+func TestListEdgeCases(t *testing.T) {
+	f := newFixture(t)
+	f.env.Getenv = func(k string) string { return map[string]string{"SMOLMESH_HOME": filepath.Join(f.home, "empty")}[k] }
+	if code := f.run("list"); code != 0 || f.out.Len() != 0 {
+		t.Errorf("no mesh.yaml: exit %d, out %q (want 0 and nothing)", code, f.out)
+	}
+	if code := f.run("list", "--json"); code != 0 || f.out.Len() != 0 {
+		t.Errorf("empty --json: exit %d", code)
+	}
+
+	f = newFixture(t)
+	os.WriteFile(filepath.Join(f.home, ".smolmesh/mesh.yaml"), []byte("projects:\n  a: { path: ~/a, inbound: never }\n"), 0o600)
+	if code := f.run("list"); code != 1 || !strings.Contains(f.err.String(), `smolmesh: ~/.smolmesh/mesh.yaml:2:28: projects.a.inbound: "never" is not one of auto, ask, queue`) {
+		t.Errorf("bad config: exit %d, stderr %q", code, f.err)
+	}
+
+	f = newFixture(t)
+	os.WriteFile(filepath.Join(f.home, "code/backend/.smolmesh.yaml"), []byte("peers: [x]\n"), 0o600)
+	if code := f.run("list"); code != 1 || !strings.Contains(f.err.String(), "~/code/backend/.smolmesh.yaml:1:1: spec: unknown key \"peers\"") {
+		t.Errorf("bad repo spec: exit %d, stderr %q", code, f.err)
+	}
+
+	f = newFixture(t)
+	os.RemoveAll(filepath.Join(f.home, "code/infra"))
+	if code := f.run("list", "-q"); code != 0 || !strings.Contains(f.out.String(), "infra") || !strings.Contains(f.err.String(), "warning: project folder ~/code/infra is missing") {
+		t.Errorf("missing folder: exit %d, out %q, err %q", code, f.out, f.err)
+	}
+
+	for _, tc := range []struct {
+		args []string
+		code int
+		err  string
+	}{
+		{[]string{"list", "--watch", "--json"}, 1, "list --watch needs the smolmesh daemon"},
+		{[]string{"list", "--watch"}, 2, "--watch prints JSON Lines: add --json"},
+		{[]string{"list", "--json", "--format", "tsv"}, 2, "--json conflicts with --format tsv"},
+		{[]string{"list", "--format", "yaml"}, 2, `--format "yaml": use table, tsv or json`},
+		{[]string{"list", "--state", "sleeping"}, 2, `unknown state "sleeping"`},
+		{[]string{"list", "--kind", "vm"}, 2, `--kind "vm"`},
+		{[]string{"list", "backend"}, 2, "list takes no arguments"},
+		{[]string{"list", "--bogus"}, 2, "flag provided but not defined: -bogus"},
+	} {
+		f := newFixture(t)
+		if code := f.run(tc.args...); code != tc.code || !strings.Contains(f.err.String(), tc.err) {
+			t.Errorf("%v: exit %d (want %d), stderr %q (want %q)", tc.args, code, tc.code, f.err, tc.err)
+		}
+	}
+}
+
+func TestSpecGolden(t *testing.T) {
+	f := newFixture(t)
+	for _, tc := range []struct{ golden, agent string }{
+		{"spec-backend.txt", "backend"},
+		{"spec-frontend.txt", "frontend"},
+		{"spec-lead.txt", "lead"},
+		{"spec-trainer.txt", "trainer@devbox"},
+	} {
+		if code := f.run("spec", tc.agent); code != 0 {
+			t.Fatalf("%s: exit %d: %s", tc.agent, code, f.err)
+		}
+		f.golden(t, tc.golden, f.out.String())
+	}
+	if code := f.run("spec", "--json", "backend"); code != 0 {
+		t.Fatal(f.err)
+	}
+	f.golden(t, "spec-backend.json", f.out.String())
+
+	var out struct {
+		Spec     struct{ Name string }
+		Template struct{ Hash string }
+		Plan     struct {
+			Credentials []struct{ Env, Source, File string }
+		}
+	}
+	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Spec.Name != "backend" || len(out.Template.Hash) != 12 || out.Plan.Credentials[0].Env != "SMOLMESH_CLAUDE_TOKEN" {
+		t.Errorf("spec json = %+v", out)
+	}
+
+	// A conversation in the state dir turns on --continue; egress_remove shows.
+	conv := filepath.Join(f.home, ".smolmesh/state/backend/claude/projects/-workspace")
+	os.MkdirAll(conv, 0o700)
+	os.WriteFile(filepath.Join(conv, "s1.jsonl"), []byte("{}\n"), 0o600)
+	mesh, _ := os.ReadFile(filepath.Join(f.home, ".smolmesh/mesh.yaml"))
+	os.WriteFile(filepath.Join(f.home, ".smolmesh/mesh.yaml"),
+		[]byte(strings.Replace(string(mesh), "lifecycle: resident }", "lifecycle: resident, egress_remove: [registry.npmjs.org] }", 1)), 0o600)
+	if code := f.run("spec", "backend"); code != 0 {
+		t.Fatal(f.err)
+	}
+	for _, want := range []string{"--permission-mode bypassPermissions --continue '<envelope>'", "  egress_remove      registry.npmjs.org  [mesh]\n",
+		"  egress             github.com [defaults], proxy.golang.org [defaults], sum.golang.org [repo], mcp.linear.app [repo]\n"} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("spec backend with a conversation lacks %q", want)
+		}
+	}
+	if strings.Contains(f.out.String(), "no --continue yet") {
+		t.Error("stale note")
+	}
+
+	for _, tc := range []struct {
+		args []string
+		code int
+		err  string
+	}{
+		{[]string{"spec"}, 2, "spec takes one agent"},
+		{[]string{"spec", "nope"}, 1, "no agent nope in ~/.smolmesh/mesh.yaml"},
+		{[]string{"spec", "trainer"}, 1, "no agent trainer"},
+	} {
+		if code := f.run(tc.args...); code != tc.code || !strings.Contains(f.err.String(), tc.err) {
+			t.Errorf("%v: exit %d, stderr %q", tc.args, code, f.err)
+		}
+	}
+}
+
+func TestAddRemove(t *testing.T) {
+	f := newFixture(t)
+	os.MkdirAll(filepath.Join(f.home, "code", "My Docs"), 0o755)
+	os.WriteFile(filepath.Join(f.home, "code", "My Docs", ".smolmesh.yaml"), []byte("access: { reads: [backend] }\n"), 0o600)
+	f.env.Cwd = filepath.Join(f.home, "code")
+	if code := f.run("add", "My Docs"); code != 0 {
+		t.Fatalf("add: %s", f.err)
+	}
+	if want := "added my-docs (~/code/My Docs)\n" +
+		"  spec      ~/code/My Docs/.smolmesh.yaml\n" +
+		"  agent     claude, the harness's default model, permissions skip, lifecycle on-demand\n" +
+		"  template  ef0aa57237a1 isn't built yet: the first start builds it (about a minute), or run smolmesh build my-docs now\n" +
+		"next: smolmesh open my-docs\n"; f.out.String() != want || !strings.Contains(f.err.String(), "access.reads is ignored") {
+		t.Errorf("add output %q, stderr %q", f.out, f.err)
+	}
+	mesh, _ := os.ReadFile(filepath.Join(f.home, ".smolmesh/mesh.yaml"))
+	if !strings.Contains(string(mesh), "  my-docs: { path: ~/code/My Docs }\n") || !strings.Contains(string(mesh), "# who may message whom") {
+		t.Errorf("mesh.yaml after add:\n%s", mesh)
+	}
+	f.run("list", "-q")
+	if !strings.Contains(f.out.String(), "my-docs\n") {
+		t.Errorf("list after add: %q", f.out)
+	}
+	os.WriteFile(filepath.Join(f.home, "code", "My Docs", ".smolmesh.yaml"), nil, 0o600)
+	if code := f.run("remove", "my-docs"); code != 0 {
+		t.Fatal(f.err)
+	}
+	os.MkdirAll(filepath.Join(f.home, "code", "api"), 0o755)
+	copyFile(t, "testdata/backend.smolmesh.yaml", filepath.Join(f.home, "code", "api", ".smolmesh.yaml"))
+	// A cached template: the first start takes seconds.
+	s, err := spec.Resolve(mustMesh(t, f), "backend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := filepath.Join(f.home, ".smolmesh", "templates", s.TemplateHash()+".smolmachine")
+	os.MkdirAll(filepath.Dir(tpl), 0o755)
+	os.WriteFile(tpl, []byte("pack"), 0o644)
+	if code := f.run("add", "~/code/api"); code != 0 {
+		t.Fatal(f.err)
+	}
+	if want := "added api (~/code/api)\n" +
+		"  spec      ~/code/api/.smolmesh.yaml\n" +
+		"  agent     claude, model opus, permissions skip, lifecycle on-demand\n" +
+		"  egress    the repo asks for proxy.golang.org, sum.golang.org, mcp.linear.app\n" +
+		"  mcp       the repo asks for linear (https://mcp.linear.app/mcp); postgres (npx -y @modelcontextprotocol/server-postgres postgresql://localhost/dev)\n" +
+		"  template  " + s.TemplateHash() + " is cached: the first start takes seconds\n" +
+		"next: smolmesh open api\n"; f.out.String() != want {
+		t.Errorf("add with requests:\n%s\nwant\n%s", f.out, want)
+	}
+	if code := f.run("add", "~/code/backend", "--name", "be2"); code != 1 || !strings.Contains(f.err.String(), "already registered as backend") {
+		t.Errorf("duplicate path: exit %d %q", code, f.err)
+	}
+	if code := f.run("add", "~/nope"); code != 1 || !strings.Contains(f.err.String(), "no such file") {
+		t.Errorf("missing folder: exit %d %q", code, f.err)
+	}
+	if code := f.run("add"); code != 2 {
+		t.Errorf("add with no path: exit %d", code)
+	}
+	if code := f.run("remove", "backend"); code != 0 || !strings.HasPrefix(f.out.String(), "removed backend (also from projects.frontend.reads, orchestrator.lead.coordinates, peers.backend, peers.frontend, peers.trainer@devbox)") {
+		t.Errorf("remove: exit %d %q %q", code, f.out, f.err)
+	}
+	if code := f.run("remove", "backend"); code != 1 || !strings.Contains(f.err.String(), "no project backend") {
+		t.Errorf("remove twice: exit %d %q", code, f.err)
+	}
+}
+
+func mustMesh(t *testing.T, f *fixture) *config.Mesh {
+	t.Helper()
+	m, err := config.LoadMesh(filepath.Join(f.home, ".smolmesh", "mesh.yaml"), f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// add with no repo spec says so, and names the next command.
+func TestAddNoSpec(t *testing.T) {
+	f := newFixture(t)
+	os.MkdirAll(filepath.Join(f.home, "code", "tools"), 0o755)
+	if code := f.run("add", "~/code/tools"); code != 0 {
+		t.Fatal(f.err)
+	}
+	out := f.out.String()
+	for _, want := range []string{"added tools (~/code/tools)\n", "  spec      none (no .smolmesh.yaml in the folder): your mesh defaults apply\n", "  agent     claude, ", "isn't built yet: the first start builds it (about a minute)", "next: smolmesh open tools\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("add output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "\x1b[") {
+		t.Errorf("colour in a pipe:\n%q", out)
+	}
+	f.env.IsTTY = true
+	f.run("remove", "tools")
+	f.run("add", "~/code/tools")
+	if !strings.Contains(f.out.String(), "\x1b[32madded\x1b[0m \x1b[1mtools\x1b[0m") {
+		t.Errorf("no colour on a terminal:\n%q", f.out)
+	}
+	f.env.Getenv = func(k string) string { return map[string]string{"NO_COLOR": "1"}[k] }
+	f.run("remove", "tools")
+	f.run("add", "~/code/tools")
+	if strings.Contains(f.out.String(), "\x1b[") {
+		t.Errorf("colour with NO_COLOR:\n%q", f.out)
+	}
+}
+
+func TestAddCreatesMeshInSmolmeshHome(t *testing.T) {
+	f := newFixture(t)
+	smHome := filepath.Join(f.home, "custom-sm")
+	f.env.Getenv = func(k string) string { return map[string]string{"SMOLMESH_HOME": smHome}[k] }
+	if code := f.run("add", filepath.Join(f.home, "code/infra")); code != 0 {
+		t.Fatal(f.err)
+	}
+	b, err := os.ReadFile(filepath.Join(smHome, "mesh.yaml"))
+	if err != nil || string(b) != "version: 1\nprojects:\n  infra: { path: ~/code/infra }\n" {
+		t.Errorf("new mesh.yaml = %q, %v", b, err)
+	}
+}
+
+func TestTopLevel(t *testing.T) {
+	f := newFixture(t)
+	if code := f.run(); code != 2 || !strings.Contains(f.err.String(), "Usage:") {
+		t.Errorf("no args: %d", code)
+	}
+	if code := f.run("frobnicate"); code != 2 || !strings.Contains(f.err.String(), `unknown command "frobnicate"`) {
+		t.Errorf("unknown: %d %q", code, f.err)
+	}
+	if code := f.run("pause"); code != 1 || !strings.Contains(f.err.String(), "pause isn't built yet") {
+		t.Errorf("planned: %d %q", code, f.err)
+	}
+	if code := f.run("help"); code != 0 || !strings.Contains(f.out.String(), "smolmesh list") {
+		t.Errorf("help: %d", code)
+	}
+	if code := f.run("list", "-h"); code != 0 || !strings.Contains(f.err.String(), "Usage: smolmesh list") {
+		t.Errorf("list -h: %d %q", code, f.err)
+	}
+}
+
+// controlDaemon is a daemon behind a real control socket.
+type controlDaemon struct {
+	fakeDaemon
+	handed []string
+}
+
+func (d *controlDaemon) Subscribe(func(string, registry.Live)) func() { return func() {} }
+func (d *controlDaemon) Tasks() []wire.Task {
+	return []wire.Task{{TaskID: "t-1", From: "frontend", To: "backend", Status: wire.TaskWorking, PeerState: "working · Editing main.go", Trace: "tr-1", Message: "Add pagination"}}
+}
+func (d *controlDaemon) Accept(t string) error { d.handed = append(d.handed, "accept "+t); return nil }
+func (d *controlDaemon) Approve(t string) error {
+	return fmt.Errorf("task %s isn't awaiting approval", t)
+}
+func (d *controlDaemon) Deny(t string) error { d.handed = append(d.handed, "deny "+t); return nil }
+
+func TestStatusAndHandOver(t *testing.T) {
+	f := newFixture(t)
+	if code := f.run("status"); code != 1 || !strings.Contains(f.err.String(), "daemon isn't running") {
+		t.Fatalf("status with no daemon: %d %q", code, f.err)
+	}
+	dir, err := os.MkdirTemp("", "smcli") // short: unix socket paths are capped
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	ln, err := net.Listen("unix", control.SocketPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := "t-1"
+	d := &controlDaemon{fakeDaemon: fakeDaemon{
+		"backend":  {State: state.Working, Inbox: &registry.Inbox{Queued: 1}, Task: &task},
+		"frontend": {State: state.Blocked, StateReason: state.ReasonStartDialog, Inbox: &registry.Inbox{AwaitingAccept: 1}},
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go control.Serve(ctx, ln, d)
+	f.env.Dial = func(ctx context.Context, _ string) (registry.Source, error) { return control.Dial(ctx, dir) }
+
+	if code := f.run("status"); code != 0 {
+		t.Fatalf("status: %d %s", code, f.err)
+	}
+	for _, want := range []string{"daemon: running", "backend   working", "1 queued", "frontend  blocked (start_dialog)  1 awaiting accept",
+		"t-1   frontend → backend  working · working · Editing main.go  tr-1   Add pagination"} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("status lacks %q:\n%s", want, f.out)
+		}
+	}
+	f.run("status", "--json")
+	var st control.Status
+	if err := json.Unmarshal(f.out.Bytes(), &st); err != nil || len(st.Tasks) != 1 || st.Live["backend"].State != state.Working {
+		t.Errorf("status --json = %s (%v)", f.out, err)
+	}
+	if code := f.run("accept", "t-1"); code != 0 || f.out.String() != "accept: t-1\n" {
+		t.Errorf("accept: %d %q %q", code, f.out, f.err)
+	}
+	if code := f.run("approve", "t-2"); code != 1 || !strings.Contains(f.err.String(), "isn't awaiting approval") {
+		t.Errorf("approve: %d %q", code, f.err)
+	}
+	if code := f.run("deny"); code != 2 {
+		t.Errorf("deny with no task: %d", code)
+	}
+	f.run("deny", "t-3")
+	if strings.Join(d.handed, ",") != "accept t-1,deny t-3" {
+		t.Errorf("handed = %v", d.handed)
+	}
+}

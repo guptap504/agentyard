@@ -1,0 +1,276 @@
+// Package template is the real driver.Templates: it builds a packed
+// template from a spec.TemplatePlan (Smolfile init on a build VM, then
+// `pack create --from-vm`, §2.1) into <home>/templates/<hash>.smolmachine.
+//
+// A build is atomic (packed into a temp dir, then renamed into place) and
+// locked per hash, in-process and across processes (flock), so two spawns
+// never build the same template twice.
+package template
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/atomicfile"
+	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/spec"
+)
+
+// Marker is the file init.sh writes once the toolchain is installed.
+const Marker = "/etc/smolmesh-template"
+
+// Smolvm runs smolvm command lines; *smolvm.CLI implements it.
+type Smolvm interface {
+	Command(ctx context.Context, argv []string) ([]byte, error)
+	Delete(ctx context.Context, name string) error
+}
+
+// LineStreamer is a Smolvm that can also hand over a command's output
+// lines (stdout and stderr) as it prints them; *smolvm.CLI implements it.
+// The builder reports them as template.output progress (shown with -v).
+type LineStreamer interface {
+	CommandLines(ctx context.Context, argv []string, line func(string)) ([]byte, error)
+}
+
+// Progress is one step of a build, for the "building…" state.
+type Progress struct {
+	Hash string
+	Step int // 1-based
+	Of   int
+	What string // "machine create", "machine start (runs init)", …
+}
+
+// Builder builds and caches templates.
+type Builder struct {
+	VM Smolvm
+	// OnProgress, if set, is called as each build step starts.
+	OnProgress func(Progress)
+
+	mu    sync.Mutex
+	locks map[string]*sync.Mutex
+}
+
+var _ driver.Templates = (*Builder)(nil)
+
+// Have reports whether the packed template exists.
+func (b *Builder) Have(_ context.Context, t spec.TemplatePlan) (bool, error) {
+	fi, err := os.Stat(t.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return fi.Mode().IsRegular() && fi.Size() > 0, nil
+}
+
+// Build writes t.Files and runs t.Build, packing into a temp dir that is
+// renamed into place. If another build of the same hash finished while
+// this one waited for the lock, it returns at once.
+//
+// Each step is reported to progress.From(ctx) as template.step (i of n,
+// what, how long), and its output lines as template.output.
+func (b *Builder) Build(ctx context.Context, t spec.TemplatePlan) error {
+	rep := progress.From(ctx)
+	unlock, err := b.lock(ctx, t, func() {
+		rep.Info(progress.StepTemplate, "waiting for another build of template "+t.Hash+" to finish", nil)
+	})
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if ok, err := b.Have(ctx, t); err != nil || ok {
+		if ok {
+			rep.Info(progress.StepTemplate, "another build made template "+t.Hash+" meanwhile", nil)
+		}
+		return err
+	}
+	return b.build(ctx, t)
+}
+
+// command runs one build step, streaming its output lines to rep when the
+// VM driver can.
+func (b *Builder) command(ctx context.Context, argv []string, rep *progress.Reporter) ([]byte, error) {
+	if ls, ok := b.VM.(LineStreamer); ok && rep != nil {
+		return ls.CommandLines(ctx, argv, func(line string) {
+			rep.Info(progress.StepTemplateOutput, line, nil)
+		})
+	}
+	return b.VM.Command(ctx, argv)
+}
+
+func (b *Builder) build(ctx context.Context, t spec.TemplatePlan) error {
+	dir := filepath.Dir(t.Path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	for _, f := range t.Files {
+		if err := atomicfile.Write(f.Path, []byte(f.Content), 0o644); err != nil {
+			return err
+		}
+	}
+	tmp, err := os.MkdirTemp(dir, ".build-"+t.Hash+"-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	packOut := filepath.Join(tmp, t.Hash) // pack writes <out> (a stub) and <out>.smolmachine
+	buildVM := ""
+	steps := make([][]string, len(t.Build))
+	for i, c := range t.Build {
+		argv := append([]string(nil), c.Argv...)
+		if isCmd(argv, "machine", "create") {
+			buildVM = flag(argv, "--name")
+		}
+		if isCmd(argv, "pack", "create") {
+			if !setFlag(argv, packOut, "-o", "--output") {
+				return fmt.Errorf("template %s: the pack step has no -o", t.Hash)
+			}
+		}
+		steps[i] = argv
+	}
+	if buildVM != "" {
+		// A crashed earlier build may have left its machine behind.
+		if err := b.VM.Delete(ctx, buildVM); err != nil {
+			return err
+		}
+		defer func() {
+			// The last step deletes it on success; this covers failures.
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			b.VM.Delete(cctx, buildVM)
+		}()
+	}
+	rep := progress.From(ctx)
+	for i, argv := range steps {
+		what := describe(argv)
+		if b.OnProgress != nil {
+			b.OnProgress(Progress{Hash: t.Hash, Step: i + 1, Of: len(steps), What: what})
+		}
+		label := fmt.Sprintf("%d/%d %s", i+1, len(steps), what)
+		detail := map[string]any{"i": i + 1, "of": len(steps), "what": what}
+		rep.Start(progress.StepTemplateStep, label, detail)
+		if _, err := b.command(ctx, argv, rep); err != nil {
+			return fmt.Errorf("template %s, step %d (%s): %w", t.Hash, i+1, what, err)
+		}
+		rep.OK(progress.StepTemplateStep, label, detail)
+		if isCmd(argv, "machine", "start") && buildVM != "" {
+			// init.sh writes the marker last: a pack of a machine whose
+			// init failed would still boot (P5), so check before packing.
+			check := []string{"smolvm", "machine", "exec", "--name", buildVM, "--", "cat", Marker}
+			if _, err := b.VM.Command(ctx, check); err != nil {
+				return fmt.Errorf("template %s: init didn't finish (no %s): %w", t.Hash, Marker, err)
+			}
+		}
+	}
+	built := packOut + ".smolmachine"
+	if fi, err := os.Stat(built); err != nil || fi.Size() == 0 {
+		return fmt.Errorf("template %s: pack wrote no %s", t.Hash, filepath.Base(built))
+	}
+	if err := os.Rename(built, t.Path); err != nil {
+		return err
+	}
+	os.RemoveAll(t.BuildDir)            // just the Smolfile and init.sh, kept on failure
+	os.Remove(filepath.Dir(t.BuildDir)) // templates/build, if no other build is using it
+	return nil
+}
+
+// lock serialises builds of one hash: a mutex within this process, and a
+// flock on <templates>/.<hash>.lock across processes.
+func (b *Builder) lock(ctx context.Context, t spec.TemplatePlan, waiting func()) (func(), error) {
+	b.mu.Lock()
+	if b.locks == nil {
+		b.locks = map[string]*sync.Mutex{}
+	}
+	m := b.locks[t.Hash]
+	if m == nil {
+		m = &sync.Mutex{}
+		b.locks[t.Hash] = m
+	}
+	b.mu.Unlock()
+	if !m.TryLock() {
+		waiting()
+		m.Lock()
+	}
+
+	dir := filepath.Dir(t.Path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		m.Unlock()
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "."+t.Hash+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		m.Unlock()
+		return nil, err
+	}
+	for told := false; ; told = true {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if !told {
+			waiting()
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+			m.Unlock()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			f.Close()
+			m.Unlock()
+			return nil, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return func() {
+		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		f.Close()
+		m.Unlock()
+	}, nil
+}
+
+func isCmd(argv []string, group, verb string) bool {
+	return len(argv) > 2 && filepath.Base(argv[0]) == "smolvm" && argv[1] == group && argv[2] == verb
+}
+
+func flag(argv []string, name string) string {
+	for i := 0; i+1 < len(argv); i++ {
+		if argv[i] == name {
+			return argv[i+1]
+		}
+	}
+	return ""
+}
+
+func setFlag(argv []string, value string, names ...string) bool {
+	for i := 0; i+1 < len(argv); i++ {
+		for _, n := range names {
+			if argv[i] == n {
+				argv[i+1] = value
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func describe(argv []string) string {
+	if len(argv) < 3 {
+		return strings.Join(argv, " ")
+	}
+	d := argv[1] + " " + argv[2]
+	if d == "machine start" {
+		d += " (runs init)"
+	}
+	return d
+}

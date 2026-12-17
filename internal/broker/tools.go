@@ -1,0 +1,549 @@
+package broker
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/audit"
+	"github.com/smolmesh/smolmesh/internal/clock"
+	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/smolmesh/smolmesh/internal/wire"
+)
+
+// ProgressFunc sends a progress notification to a waiting caller.
+type ProgressFunc func(wire.ProgressParams)
+
+func toolErr(format string, args ...any) error {
+	return &wire.Error{Code: wire.CodeToolError, Message: fmt.Sprintf(format, args...)}
+}
+
+// Call runs one a2a_* tool for caller, the agent whose socket the call came
+// in on. progress may be nil. A *wire.Error is the model-visible answer.
+func (b *Broker) Call(ctx context.Context, caller, method string, params json.RawMessage, progress ProgressFunc) (any, error) {
+	b.mu.Lock()
+	_, ok := b.agents[caller]
+	b.mu.Unlock()
+	if !ok {
+		return nil, toolErr("no local agent %s", caller)
+	}
+	msg := &wire.Message{Method: method, Params: params}
+	switch method {
+	case wire.MethodListPeers:
+		return b.listPeers(caller), nil
+	case wire.MethodSendTask:
+		var p wire.SendTaskParams
+		if err := msg.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		return b.sendTask(ctx, caller, p, progress)
+	case wire.MethodGetTask:
+		var p wire.TaskIDParams
+		if err := msg.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		return b.getTask(caller, p.TaskID), nil
+	case wire.MethodCheckInbox:
+		return b.checkInbox(caller), nil
+	case wire.MethodReply:
+		var p wire.ReplyParams
+		if err := msg.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		return b.reply(caller, p)
+	case wire.MethodCancelTask:
+		var p wire.TaskIDParams
+		if err := msg.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		return b.cancelTask(caller, p.TaskID)
+	}
+	return nil, &wire.Error{Code: wire.CodeMethodNotFound, Message: "unknown method " + method}
+}
+
+// listPeers is a2a_list_peers: cards for the caller's peers only (§4.1).
+func (b *Broker) listPeers(caller string) []registry.AgentCard {
+	live, _ := b.Live(context.Background())
+	b.mu.Lock()
+	cards := registry.Build(b.allSpecs(), live, b.cfg.Mesh.Home)
+	cards = registry.Visible(b.cfg.Mesh, caller, cards)
+	b.mu.Unlock()
+	out := make([]registry.AgentCard, 0, len(cards))
+	for _, c := range cards {
+		out = append(out, c.Agent())
+	}
+	return out
+}
+
+// sendTask is a2a_send_task.
+func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskParams, progress ProgressFunc) (any, error) {
+	wait := p.Wait == nil || *p.Wait
+	timeout := b.cfg.Options.DefaultWait
+	if p.Timeout > 0 {
+		timeout = min(time.Duration(p.Timeout)*time.Second, b.cfg.Options.MaxWait)
+	}
+
+	b.mu.Lock()
+	from := b.agents[caller]
+	peers := b.cfg.Mesh.PeersOf(caller)
+	if !slices.Contains(peers, p.Peer) {
+		b.mu.Unlock()
+		return nil, toolErr("%q isn't one of your peers. Your peers: %s", p.Peer, listOr(peers, "none"))
+	}
+	target := b.agents[p.Peer]
+	if target == nil {
+		b.mu.Unlock()
+		return nil, toolErr("%s runs on another host, and multi-host delivery isn't built yet", p.Peer)
+	}
+	if strings.TrimSpace(p.Message) == "" {
+		b.mu.Unlock()
+		return nil, toolErr("message is empty: say what you need %s to do", p.Peer)
+	}
+	// Trace stamping: from the sender's current task, never from the agent.
+	trace, hop := "", 1
+	if parent := b.tasks[from.current]; parent != nil && parent.open() {
+		trace, hop = parent.Trace, parent.Hop+1
+	}
+	g := b.cfg.Mesh.Guardrails
+	if trace != "" && g.MaxHops > 0 && hop > g.MaxHops {
+		b.mu.Unlock()
+		b.audit(audit.Entry{Kind: "guardrail", Agent: caller, Trace: trace, Detail: map[string]any{"limit": "max_hops", "to": p.Peer}})
+		return nil, toolErr("refused: trace %s is already %d hops deep (max_hops %d). Do the work yourself or reply with what you have.", trace, hop-1, g.MaxHops)
+	}
+	if trace != "" && g.MaxTasksPerTrace > 0 && b.traces[trace] >= g.MaxTasksPerTrace {
+		b.mu.Unlock()
+		b.audit(audit.Entry{Kind: "guardrail", Agent: caller, Trace: trace, Detail: map[string]any{"limit": "max_tasks_per_trace", "to": p.Peer}})
+		return nil, toolErr("refused: trace %s already has %d tasks (max_tasks_per_trace %d)", trace, b.traces[trace], g.MaxTasksPerTrace)
+	}
+	if trace == "" {
+		b.nTrace++
+		trace = fmt.Sprintf("tr-%d", b.nTrace)
+	}
+	b.nTask++
+	now := b.clk.Now()
+	t := &Task{
+		ID: fmt.Sprintf("t-%d", b.nTask), From: caller, To: p.Peer, Message: p.Message,
+		Trace: trace, Hop: hop, Status: wire.TaskSubmitted, Created: now, Updated: now,
+		ToolUseID: p.ToolUseID, done: make(chan struct{}),
+	}
+	if target.spec.Approval {
+		t.Status = wire.TaskAwaitingApproval
+	}
+	b.tasks[t.ID] = t
+	b.traces[trace]++
+	b.audit(audit.Entry{Kind: "task_created", Agent: caller, Task: t.ID, Trace: trace, Detail: map[string]any{
+		"to": p.Peer, "hop": hop, "wait": wait, "timeout_s": int(timeout.Seconds()), "tool_use_id": p.ToolUseID, "bytes": len(p.Message),
+	}})
+	b.enqueue(target, b.taskDelivery(t, target.spec.Land), false)
+	b.persistLocked()
+	b.mu.Unlock()
+	b.kick(target)
+	b.publish()
+
+	if !wait {
+		v := t.view()
+		v.Message = ""
+		v.Note = fmt.Sprintf("Sent. %s's reply will be typed into your pane as a message starting [a2a reply · from %s · task %s]; don't poll for it.", p.Peer, p.Peer, t.ID)
+		return v, nil
+	}
+	return b.wait(ctx, t, timeout, progress)
+}
+
+// wait holds a2a_send_task open until the reply, the cap or the caller
+// leaving. Progress goes out every ProgressEvery with the peer's live state;
+// the first one carries the task id. The task outlives the wait: a reply
+// that comes after the caller left is typed in (§4.2).
+func (b *Broker) wait(ctx context.Context, t *Task, timeout time.Duration, progress ProgressFunc) (any, error) {
+	b.mu.Lock()
+	start := b.clk.Now()
+	t.waiters++
+	first := fmt.Sprintf("task %s sent to %s (%s)", t.ID, t.To, b.peerState(t))
+	b.mu.Unlock()
+	send := func(msg string, first bool) {
+		if progress == nil {
+			return
+		}
+		p := wire.ProgressParams{Progress: b.clk.Now().Sub(start).Seconds() + 1, Message: msg}
+		if first {
+			p.TaskID = t.ID
+		}
+		progress(p)
+	}
+	capped := make(chan struct{})
+	capTimer := b.clk.AfterFunc(timeout, func() { close(capped) })
+	defer capTimer.Stop()
+	var tickMu sync.Mutex
+	var ticker clock.Timer
+	var tick func()
+	tick = func() {
+		b.mu.Lock()
+		if !t.open() || b.closed {
+			b.mu.Unlock()
+			return
+		}
+		msg := fmt.Sprintf("%s: %s · task %s · %s", t.To, b.peerState(t), t.ID, b.clk.Now().Sub(start).Round(time.Second))
+		b.mu.Unlock()
+		send(msg, false)
+		tickMu.Lock()
+		if ticker != nil {
+			ticker = b.clk.AfterFunc(b.cfg.Options.ProgressEvery, tick)
+		}
+		tickMu.Unlock()
+	}
+	tickMu.Lock()
+	ticker = b.clk.AfterFunc(b.cfg.Options.ProgressEvery, tick)
+	tickMu.Unlock()
+	defer func() {
+		tickMu.Lock()
+		ticker.Stop()
+		ticker = nil
+		tickMu.Unlock()
+	}()
+	send(first, true) // after the timers are armed, so a test clock can't slip past them
+
+	select {
+	case <-t.done:
+	case <-capped:
+	case <-ctx.Done():
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t.waiters--
+	elapsed := int(b.clk.Now().Sub(start).Seconds())
+	switch {
+	case ctx.Err() != nil:
+		// The waiter went (Esc, TaskStop, a dropped connection). The task
+		// goes on; its reply is typed in.
+		if t.Status == wire.TaskCompleted && t.waiters == 0 && !t.seen {
+			b.queueReply(t)
+		}
+		b.audit(audit.Entry{Kind: "waiter_gone", Agent: t.From, Task: t.ID, Trace: t.Trace})
+		return nil, ctx.Err()
+	case t.Status == wire.TaskCompleted:
+		t.seen, t.ReplyVia = true, "tool_result"
+		b.audit(audit.Entry{Kind: "reply_returned", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"elapsed_s": elapsed}})
+		v := t.view()
+		v.Message, v.ElapsedS = "", elapsed
+		return v, nil
+	case !t.open():
+		// Failed or cancelled: the caller has it now, so it's never typed.
+		t.seen = true
+		if t.ReplyVia == "" {
+			t.ReplyVia = "tool_result"
+		}
+		b.audit(audit.Entry{Kind: "reply_returned", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"elapsed_s": elapsed, "status": t.Status}})
+		v := t.view()
+		v.Message, v.ElapsedS = "", elapsed
+		return v, nil
+	default: // the cap
+		b.audit(audit.Entry{Kind: "wait_capped", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"after_s": elapsed}})
+		return wire.Task{
+			TaskID: t.ID, Status: wire.TaskWorking, From: t.From, To: t.To, PeerState: b.peerState(t), ElapsedS: elapsed,
+			Trace: t.Trace, Hop: t.Hop,
+			Note: fmt.Sprintf("%s is still working on it. Its reply will be typed into your pane as a message when it's done; don't poll.", t.To),
+		}, nil
+	}
+}
+
+// peerState is the target's live state for progress and get_task, e.g.
+// "working · Editing main.go". Callers hold mu.
+func (b *Broker) peerState(t *Task) string {
+	if t.Status == wire.TaskAwaitingApproval {
+		return "awaiting your approval (smolmesh approve " + t.ID + ")"
+	}
+	a := b.agents[t.To]
+	if a == nil {
+		return "unknown"
+	}
+	now := b.clk.Now()
+	st := a.m.State(now)
+	s := string(st)
+	switch {
+	case a.spawning && st == state.Stopped:
+		s = "starting"
+	case st == state.Building:
+		s = "building its template…"
+	}
+	if msg := a.m.Msg(); msg != "" && (st == state.Working || st == state.Blocked) {
+		s += " · " + oneLine(msg, 100)
+	}
+	return s
+}
+
+// queueReply types a closed task's reply (or failure) into its sender.
+// Callers hold mu.
+func (b *Broker) queueReply(t *Task) {
+	a := b.agents[t.From]
+	if a == nil || t.seen {
+		return
+	}
+	for _, d := range a.queue {
+		if d.kind == kindReply && d.task == t {
+			return
+		}
+	}
+	b.enqueue(a, b.replyDelivery(t), false)
+	b.kick(a)
+}
+
+// failTask closes a task with an error and tells its sender. Callers hold
+// mu.
+func (b *Broker) failTask(t *Task, why string) {
+	if !t.open() {
+		return
+	}
+	t.Status, t.Error, t.Updated = wire.TaskFailed, why, b.clk.Now()
+	t.closeWaiters()
+	if a := b.agents[t.To]; a != nil && a.current == t.ID {
+		a.current = ""
+	}
+	b.audit(audit.Entry{Kind: "task_failed", Agent: t.To, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"why": why}})
+	if t.waiters == 0 {
+		b.queueReply(t)
+	}
+}
+
+// getTask is a2a_get_task. No id, or one the caller can't see (often
+// Claude's own background task id), lists the caller's open tasks.
+func (b *Broker) getTask(caller, id string) any {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t := b.tasks[id]
+	if t == nil || (t.From != caller && t.To != caller) {
+		note := "Your open smolmesh tasks."
+		if id != "" {
+			note = fmt.Sprintf("No task %q is visible to you. smolmesh task ids look like t-N (not Claude's background task id). Your open tasks:", id)
+		}
+		return wire.OpenTasks{Note: note, Tasks: b.openTasks(caller)}
+	}
+	v := t.view()
+	if t.open() {
+		v.PeerState = b.peerState(t)
+	}
+	if t.From == caller && !t.open() {
+		b.markRead(t)
+	}
+	return v
+}
+
+// markRead records that the sender read a closed task's result through a
+// tool, so its queued typed copy is dropped (§3 guard 8). Callers hold mu.
+func (b *Broker) markRead(t *Task) {
+	if !t.seen {
+		b.audit(audit.Entry{Kind: "reply_seen", Agent: t.From, Task: t.ID, Trace: t.Trace})
+	}
+	t.seen, t.read = true, true
+	if t.ReplyVia == "" {
+		t.ReplyVia = "read"
+	}
+	if a := b.agents[t.From]; a != nil {
+		b.kick(a)
+	}
+}
+
+// openTasks is every open task the agent sent or received. Callers hold mu.
+func (b *Broker) openTasks(addr string) []wire.Task {
+	out := []wire.Task{}
+	for _, t := range b.sortedTasks() {
+		if t.open() && (t.From == addr || t.To == addr) {
+			v := t.view()
+			v.Message = oneLine(t.Message, 200)
+			v.PeerState = b.peerState(t)
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func (b *Broker) sortedTasks() []*Task {
+	out := make([]*Task, 0, len(b.tasks))
+	for _, t := range b.tasks {
+		out = append(out, t)
+	}
+	sort.Slice(out, func(i, j int) bool { return taskNum(out[i].ID) < taskNum(out[j].ID) })
+	return out
+}
+
+func taskNum(id string) int {
+	var n int
+	fmt.Sscanf(id, "t-%d", &n)
+	return n
+}
+
+// checkInbox is a2a_check_inbox: full bodies of open tasks for the caller
+// and of replies it hasn't read through a tool yet. A reply that went back
+// as a tool result is listed too, since a written result isn't proof it
+// was read.
+func (b *Broker) checkInbox(caller string) wire.Inbox {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	in := wire.Inbox{Tasks: []wire.Task{}, Replies: []wire.Task{}, Open: []wire.Task{}}
+	for _, t := range b.sortedTasks() {
+		switch {
+		case t.To == caller && t.open() && t.Status != wire.TaskAwaitingApproval:
+			in.Tasks = append(in.Tasks, t.view())
+		case t.From == caller && !t.open() && !t.read:
+			in.Replies = append(in.Replies, t.view())
+			b.markRead(t)
+		case t.From == caller && t.open():
+			v := t.view()
+			v.PeerState = b.peerState(t)
+			in.Open = append(in.Open, v)
+		}
+	}
+	return in
+}
+
+// reply is a2a_reply.
+func (b *Broker) reply(caller string, p wire.ReplyParams) (any, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t := b.tasks[p.TaskID]
+	if t == nil || t.To != caller {
+		var mine []string
+		for _, o := range b.openTasks(caller) {
+			if o.To == caller {
+				mine = append(mine, o.TaskID+" from "+o.From)
+			}
+		}
+		return nil, toolErr("no task %q addressed to you. Tasks you have open: %s", p.TaskID, listOr(mine, "none"))
+	}
+	if !t.open() {
+		return nil, toolErr("task %s is already %s; nothing to reply to", t.ID, t.Status)
+	}
+	if strings.TrimSpace(p.Summary) == "" {
+		return nil, toolErr("summary is empty: say what you did, so %s can act on it", t.From)
+	}
+	t.Status, t.Summary, t.Artifact, t.Updated = wire.TaskCompleted, p.Summary, p.Artifacts, b.clk.Now()
+	if a := b.agents[caller]; a.current == t.ID {
+		a.current = ""
+	}
+	detail := map[string]any{"tool_use_id": p.ToolUseID, "waiter": t.waiters > 0, "turns": t.Turns}
+	if p.Artifacts != nil {
+		detail["commit"], detail["breaking"], detail["deviations"] = p.Artifacts.Commit, p.Artifacts.Breaking != "", p.Artifacts.Deviations != ""
+	}
+	b.audit(audit.Entry{Kind: "replied", Agent: caller, Task: t.ID, Trace: t.Trace, Detail: detail})
+	t.closeWaiters()
+	if t.waiters == 0 {
+		b.queueReply(t) // nobody's waiting in a call: type it in
+	}
+	b.kick(b.agents[caller])
+	return wire.ReplyResult{OK: true, TaskID: t.ID, DeliveredTo: t.From}, nil
+}
+
+// cancelTask is a2a_cancel_task: the only way to stop a peer's work.
+// Cancelling a wait never does this.
+func (b *Broker) cancelTask(caller, id string) (any, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t := b.tasks[id]
+	if t == nil || t.From != caller {
+		return nil, toolErr("no task %q sent by you", id)
+	}
+	if !t.open() {
+		return nil, toolErr("task %s is already %s", t.ID, t.Status)
+	}
+	delivered := t.Status == wire.TaskWorking
+	t.Status, t.Error, t.Updated = wire.TaskCanceled, "cancelled by "+caller, b.clk.Now()
+	t.seen, t.read = true, true // the sender knows
+	t.closeWaiters()
+	target := b.agents[t.To]
+	if target.current == t.ID {
+		target.current = ""
+	}
+	if delivered {
+		b.enqueue(target, b.cancelDelivery(t), false)
+	}
+	b.audit(audit.Entry{Kind: "task_canceled", Agent: caller, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"delivered": delivered}})
+	b.kick(target)
+	return t.view(), nil
+}
+
+// --- host-side controls (smolmesh accept / approve / deny) ---
+
+// Accept hands a held delivery to its agent (smolmesh accept): it skips the
+// inbound policy, never the send guards.
+func (b *Broker) Accept(taskID string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, a := range b.agentList() {
+		for _, d := range a.queue {
+			if d.taskID() == taskID && taskID != "" {
+				d.accepted = true
+				b.audit(audit.Entry{Kind: "accepted", Agent: a.addr, Task: taskID, Trace: d.task.Trace})
+				b.kick(a)
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("nothing queued for task %s", taskID)
+}
+
+// Approve lets a task for an approval_required agent through.
+func (b *Broker) Approve(taskID string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t := b.tasks[taskID]
+	if t == nil || t.Status != wire.TaskAwaitingApproval {
+		return fmt.Errorf("task %s isn't awaiting approval", taskID)
+	}
+	t.Status, t.approved, t.Updated = wire.TaskSubmitted, true, b.clk.Now()
+	b.audit(audit.Entry{Kind: "approved", Agent: t.To, Task: t.ID, Trace: t.Trace})
+	b.kick(b.agents[t.To])
+	return nil
+}
+
+// Deny refuses a task awaiting approval; its sender is told.
+func (b *Broker) Deny(taskID string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t := b.tasks[taskID]
+	if t == nil || t.Status != wire.TaskAwaitingApproval {
+		return fmt.Errorf("task %s isn't awaiting approval", taskID)
+	}
+	b.audit(audit.Entry{Kind: "denied", Agent: t.To, Task: t.ID, Trace: t.Trace})
+	b.failTask(t, "denied by the host user")
+	b.kick(b.agents[t.To])
+	return nil
+}
+
+// Tasks lists every task (for `smolmesh status`).
+func (b *Broker) Tasks() []wire.Task {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []wire.Task
+	for _, t := range b.sortedTasks() {
+		v := t.view()
+		v.Message = oneLine(t.Message, 80)
+		if t.open() {
+			v.PeerState = b.peerState(t)
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func (b *Broker) allSpecs() []*spec.Spec { return b.specs }
+
+func (b *Broker) specOf(addr string) *spec.Spec {
+	for _, s := range b.specs {
+		if s.Address() == addr {
+			return s
+		}
+	}
+	return nil
+}
+
+func listOr(list []string, none string) string {
+	if len(list) == 0 {
+		return none
+	}
+	return strings.Join(list, ", ")
+}

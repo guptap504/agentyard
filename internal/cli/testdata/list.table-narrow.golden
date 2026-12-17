@@ -1,0 +1,6 @@
+ADDRESS         KIND          STATE    HOST    HARNESS  INBOX  PATH             DESCRIPTION
+backend         project       unknown  local   claude   -      ~/code/backend   Go/Postgres API ser…
+frontend        project       unknown  local   claude   -      ~/code/frontend  React web app. Cons…
+infra           project       unknown  local   claude   -      ~/code/infra     -
+lead            orchestrator  unknown  local   claude   -      -                -
+trainer@devbox  project       unknown  devbox  claude   -      ~/code/ml        -

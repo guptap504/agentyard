@@ -1,0 +1,184 @@
+package broker
+
+import (
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/clock"
+	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/smolmesh/smolmesh/internal/wire"
+)
+
+// agent is one local agent as the broker sees it. Guarded by Broker.mu.
+type agent struct {
+	addr string
+	spec *spec.Spec
+	m    *state.Machine
+
+	block     driver.Block // the agent's Rex block; ID "" when none
+	watching  string       // the Rex session ID we follow
+	stopWatch func()
+
+	queue    []*delivery // waiting to be typed (or to start the agent)
+	inflight *delivery   // typed or launched, waiting for its UserPromptSubmit
+	relaunch bool        // start it again with no message (after a Rex restart)
+	spawning bool
+	spawns   int // starts begun since the broker started
+
+	current string    // the open inbound task it's working on: trace stamping, turns
+	turn    *delivery // the delivery that started the current turn: re-delivered if the agent dies
+
+	samples []boxSample // recent input-box reads, for "human active"
+	badge   string      // the badge last written (an OSC 7501 sequence); "" = none
+	failure string      // a delivery failure to badge until the next success
+	tty     string      // the harness's pty, from its SessionStart hook; "" until then (cleared at every spawn)
+	exiting bool        // SessionEnd prompt_input_exit (/exit): a child_exited 0 next is a stop, not a crash
+	// stoppedByUser: a person stopped it (smolmesh stop, closing its window,
+	// /exit). Only Up, Restart or a new task starts it again; replies wait.
+	stoppedByUser bool
+
+	// Progress: op is why the next spawn happens (set by Up, Restart and
+	// the recovery paths; kept across retries); rep, if set, is the
+	// reporter Up or Restart started for it. ready is the started spawn's
+	// reporter until its ready event; launched says the harness launch
+	// returned, and sessionAt is a SessionStart that came before that.
+	op         progress.Op
+	rep        *progress.Reporter
+	ready      *progress.Reporter
+	readyFirst string // what the launch's first prompt is ("task t-1"), for ready
+	launched   bool
+	sessionAt  time.Time
+
+	spawnHash  string    // template hash of the instance it was started from
+	retryAfter time.Time // after a failed start, don't try again before this
+	pumping    bool
+	again      bool
+}
+
+// boxSample is one read of the input box.
+type boxSample struct {
+	text string // "" for an empty box
+	at   time.Time
+}
+
+// inbox counts what's waiting for the agent (§8.1 inbox column).
+func (a *agent) inbox() *registry.Inbox {
+	in := &registry.Inbox{}
+	for _, d := range a.queue {
+		switch {
+		case d.task == nil: // a brief: not a message
+		case d.kind == kindTask && d.task.Status == wire.TaskAwaitingApproval:
+			in.AwaitingApproval++
+		case d.asked && !d.accepted:
+			in.AwaitingAccept++
+		default:
+			in.Queued++
+		}
+	}
+	return in
+}
+
+// delivery kinds: what the envelope header says.
+const (
+	kindTask   = "a2a"            // a new task for the agent
+	kindReply  = "a2a reply"      // a reply (or failure notice) for a task the agent sent
+	kindCancel = "a2a cancel"     // the sender cancelled a task the agent has
+	kindBrief  = "smolmesh brief" // the brief, typed after a replayed SessionStart (no task)
+)
+
+// delivery is one message to type into an agent (§3).
+type delivery struct {
+	kind      string
+	task      *Task
+	from      string
+	header    string // "[a2a · from frontend · task t-1]": what confirms it
+	text      string // the full envelope
+	summary   string // one line, for badges
+	queued    time.Time
+	attempts  int  // sends so far (a launch counts)
+	accepted  bool // smolmesh accept
+	asked     bool // an ask badge is up for it
+	redeliver bool // re-delivery after the agent died mid-turn: start with --continue
+
+	sentAt  time.Time
+	confirm clock.Timer
+}
+
+// taskID and trace are the delivery's task's, or "" for a brief.
+func (d *delivery) taskID() string {
+	if d.task == nil {
+		return ""
+	}
+	return d.task.ID
+}
+
+func (d *delivery) trace() string {
+	if d.task == nil {
+		return ""
+	}
+	return d.task.Trace
+}
+
+// Task is one delegated task. The broker owns it, not the call that waits
+// on it (§4.2).
+type Task struct {
+	ID       string
+	From, To string
+	Message  string
+	Trace    string
+	Hop      int
+	Status   string // wire.Task* statuses
+	Summary  string
+	Artifact *wire.Artifacts
+	Error    string
+
+	Created, Updated time.Time
+	ToolUseID        string
+	Checkpoint       string // the checkpoint commit, once taken
+	checkpointed     bool   // a checkpoint was attempted
+	Turns            int    // the target's turns while on this task
+	approved         bool
+
+	// The reply: ReplyVia is tool_result, typed or read. seen means the
+	// sender has it, so a queued typed copy is dropped (§3 guard 8); read
+	// means it read it through a tool, so check_inbox stops listing it.
+	ReplyVia string
+	seen     bool
+	read     bool
+
+	waiters int
+	done    chan struct{} // closed when the task closes
+}
+
+func (t *Task) open() bool {
+	return t.Status != wire.TaskCompleted && t.Status != wire.TaskCanceled && t.Status != wire.TaskFailed
+}
+
+// closeWaiters wakes every waiting call. Callers hold mu.
+func (t *Task) closeWaiters() {
+	select {
+	case <-t.done:
+	default:
+		close(t.done)
+	}
+}
+
+func (t *Task) view() wire.Task {
+	return wire.Task{
+		TaskID: t.ID, Status: t.Status, From: t.From, To: t.To, Message: t.Message,
+		Summary: t.Summary, Artifacts: t.Artifact, Error: t.Error, Trace: t.Trace, Hop: t.Hop,
+	}
+}
+
+// briefQueued reports whether a typed brief is already waiting.
+func (a *agent) briefQueued() bool {
+	for _, d := range a.queue {
+		if d.kind == kindBrief {
+			return true
+		}
+	}
+	return a.inflight != nil && a.inflight.kind == kindBrief
+}

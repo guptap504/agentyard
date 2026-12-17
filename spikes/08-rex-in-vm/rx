@@ -1,0 +1,6 @@
+#!/bin/sh
+# rx <vm> <rex args...>: run the host rex CLI against the Rex server inside <vm>,
+# through the socket smolvm exposes with --expose-socket. Never autostarts a server,
+# so a typo can't fall through to the user's own Rex server.
+VM="$1"; shift
+exec rex -S "unix://$HOME/.smolmesh-spike/p8/sock/$VM.sock" --autostart=false "$@"

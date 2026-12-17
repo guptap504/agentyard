@@ -1,0 +1,292 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/spec"
+)
+
+// specOutput is `smolmesh spec --json`.
+type specOutput struct {
+	Spec     *spec.Spec   `json:"spec"`
+	Template templateInfo `json:"template"`
+	Plan     *spec.Plan   `json:"plan"`
+	PlanNote *string      `json:"plan_note"` // why there's no plan, if there isn't
+}
+
+type templateInfo struct {
+	Hash   string              `json:"hash"`
+	Path   string              `json:"path"`
+	Inputs spec.TemplateInputs `json:"inputs"`
+}
+
+// runSpec is `smolmesh spec <project>`: the resolved spec, the template
+// hash and what a spawn would run.
+func runSpec(args []string, env Env) error {
+	fs := newFlagSet("spec", "spec <project> [--json]", env)
+	asJSON := fs.Bool("json", false, "print one JSON object")
+	pos, err := parseFlags(fs, args)
+	if err != nil {
+		return flagErr(err)
+	}
+	if len(pos) != 1 {
+		return usagef("spec takes one agent name or address, e.g. smolmesh spec backend")
+	}
+	m, err := env.loadMesh()
+	if err != nil {
+		return err
+	}
+	s, err := spec.Resolve(m, pos[0])
+	if err != nil {
+		return err
+	}
+	out := specOutput{
+		Spec:     s,
+		Template: templateInfo{Hash: s.TemplateHash(), Path: s.TemplatePath(env.dir()), Inputs: s.TemplateInputs()},
+	}
+	penv := spec.Env{Dir: env.dir(), TZ: env.TZ, HasConversation: spec.HasConversation(s.StateDir(env.dir()), s.Workdir())}
+	if p, err := spec.PlanSpawn(s, penv); err != nil {
+		note := err.Error()
+		out.PlanNote = &note
+	} else {
+		out.Plan = p
+	}
+	if *asJSON {
+		enc := json.NewEncoder(env.Stdout)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
+	}
+	writeSpecText(env.Stdout, out, env.UserHome)
+	return nil
+}
+
+func writeSpecText(w io.Writer, o specOutput, home string) {
+	s := o.Spec
+	short := func(p string) string { return config.AbbrevPath(p, home) }
+	where := "local"
+	if !s.Local() {
+		where = "host " + s.Host
+	}
+	fmt.Fprintf(w, "%s  (%s, %s)\n", s.Address(), s.Kind, where)
+	if s.Path != "" {
+		fmt.Fprintf(w, "  path       %s\n", short(s.Path))
+	}
+	if s.SpecFile != "" {
+		fmt.Fprintf(w, "  spec file  %s\n", s.SpecFile)
+	} else if s.Kind == spec.KindProject && s.Local() {
+		fmt.Fprintf(w, "  spec file  none (%s not found)\n", config.SpecFileName)
+	}
+
+	kv := &kvWriter{w: w, s: s}
+	fmt.Fprintln(w, "\nagent")
+	kv.line("harness", s.Harness)
+	kv.line("model", or(s.Model, "(the harness's default)"))
+	kv.line("description", s.Description)
+	perm := s.Permissions.Mode
+	if perm == config.PermAllow {
+		perm = "allow " + strings.Join(s.Permissions.Allow, ", ")
+	}
+	kv.line("permissions", perm)
+	kv.line("session", s.Session)
+	if s.Kind == spec.KindProject {
+		kv.line("land", s.Land)
+	}
+	kv.line("instructions", firstLine(s.Instructions))
+	var mcp []string
+	for _, srv := range s.MCP {
+		if srv.URL != "" {
+			mcp = append(mcp, srv.Name+" ("+srv.URL+")")
+		} else {
+			mcp = append(mcp, srv.Name+" ("+spec.ShellJoin(srv.Command)+")")
+		}
+	}
+	kv.entries("mcp", mcp, "; ")
+	kv.line("lifecycle", s.Lifecycle)
+	kv.line("idle_timeout", s.IdleTimeout.String())
+	kv.line("inbound", s.Inbound)
+	kv.line("approval_required", fmt.Sprint(s.Approval))
+	auth := "reuse the host's " + s.Harness + " login"
+	if s.Auth.Mode == spec.AuthAPIKey {
+		auth = "api_key " + s.Auth.APIKey.String()
+	}
+	kv.line("auth", auth)
+	kv.plain("peers", strings.Join(s.Peers, ", "))
+	if s.Kind == spec.KindProject {
+		kv.line("reads", strings.Join(s.Reads, ", "))
+	}
+
+	fmt.Fprintf(w, "\ntoolchain  template %s\n", o.Template.Hash)
+	kv.line("image", s.Toolchain.Image)
+	kv.entries("init", s.Toolchain.Init, "; ")
+	kv.line("mcp_packages", strings.Join(s.Toolchain.MCPPackages, ", "))
+	kv.line("harness_version", s.Toolchain.HarnessVersion)
+
+	fmt.Fprintln(w, "\nresources  (create-time; a change recreates the instance, not the template)")
+	kv.line("cpus", intOr(s.Resources.CPUs, "(smolvm's default)"))
+	kv.line("memory", intOr(s.Resources.Memory, "(smolvm's default)"))
+
+	fmt.Fprintln(w, "\naccess")
+	kv.entries("egress", s.Egress, ", ")
+	if len(s.EgressRemove) > 0 {
+		kv.line("egress_remove", strings.Join(s.EgressRemove, ", "))
+	}
+	var ports []string
+	for _, p := range s.Ports {
+		ports = append(ports, p.String())
+	}
+	kv.entries("ports", ports, ", ")
+	var wins []string
+	for _, win := range s.Windows {
+		cmd := "(shell)"
+		if len(win.Command) > 0 {
+			cmd = spec.ShellJoin(win.Command)
+		}
+		wins = append(wins, win.Name+": "+cmd)
+	}
+	kv.line("windows", strings.Join(wins, "; "))
+
+	if len(s.Warnings) > 0 {
+		fmt.Fprintln(w, "\nwarnings")
+		for _, wn := range s.Warnings {
+			fmt.Fprintf(w, "  %s\n", wn)
+		}
+	}
+
+	fmt.Fprintln(w, "\nspawn plan (what starting this agent from stopped would run)")
+	p := o.Plan
+	if p == nil {
+		fmt.Fprintf(w, "  none: %s\n", *o.PlanNote)
+		return
+	}
+	fmt.Fprintf(w, "1. template %s\n", short(p.Template.Path))
+	fmt.Fprintln(w, "   if it doesn't exist, build it (about a minute; the message waits, the sender sees building):")
+	for _, f := range p.Template.Files {
+		fmt.Fprintf(w, "     write %s  (%s)\n", short(f.Path), f.Purpose)
+	}
+	for _, c := range p.Template.Build {
+		writeCmd(w, c.Argv)
+	}
+	fmt.Fprintf(w, "2. instance %s\n", p.Instance.Name)
+	var labels []string
+	for _, k := range []string{spec.LabelAgent, spec.LabelTemplate, spec.LabelCreate} {
+		labels = append(labels, k+"="+p.Instance.Labels[k])
+	}
+	fmt.Fprintf(w, "   if it exists with labels %s:\n", strings.Join(labels, ", "))
+	writeCmd(w, p.Instance.Start.Argv)
+	fmt.Fprintln(w, "   otherwise (recreate from the template; delete only if it exists):")
+	for _, c := range p.Instance.Recreate {
+		writeCmd(w, c.Argv)
+	}
+	fmt.Fprintln(w, "3. render on the host, before the harness starts:")
+	for _, f := range p.Render {
+		fmt.Fprintf(w, "     %s  (%s)\n", short(f.Path), f.Purpose)
+	}
+	fmt.Fprintln(w, "4. credentials (references only; smolmesh reads the value on the host at spawn):")
+	for _, c := range p.Credentials {
+		fmt.Fprintf(w, "     %s for %s\n", c.Env, strings.Join(c.Hosts, ", "))
+		fmt.Fprintf(w, "       from   %s\n", c.Source)
+		fmt.Fprintf(w, "       file   %s (0600, host only)\n", short(c.File))
+		fmt.Fprintf(w, "       in VM  %s\n", c.InVM)
+	}
+	fmt.Fprintf(w, "5. rex: window %s in session %s\n", p.Rex.Window, p.Rex.Session)
+	fmt.Fprintf(w, "   if session %s doesn't exist:\n", p.Rex.Session)
+	writeCmd(w, p.Rex.NewSession.Argv)
+	fmt.Fprintln(w, "   otherwise:")
+	writeCmd(w, p.Rex.NewWindow.Argv)
+	if p.Rex.Note != "" {
+		fmt.Fprintf(w, "   (%s)\n", p.Rex.Note)
+	}
+	fmt.Fprintln(w, "6. starting until SessionStart; then the input box must read empty within 5 s, or the agent is blocked")
+}
+
+// kvWriter prints aligned "key  value  (source)" lines.
+type kvWriter struct {
+	w io.Writer
+	s *spec.Spec
+}
+
+func (k *kvWriter) line(key, value string) {
+	src := ""
+	if from, ok := k.s.Sources[key]; ok {
+		src = "  [" + string(from) + "]"
+	}
+	value = strings.Join(strings.Fields(value), " ") // one line, whatever the YAML held
+	fmt.Fprintf(k.w, "  %-18s %s%s\n", key, or(value, "-"), src)
+}
+
+// entries prints a unioned list with the layer of every entry
+// ("github.com [defaults], proxy.golang.org [repo]").
+func (k *kvWriter) entries(key string, values []string, sep string) {
+	if len(values) == 0 {
+		k.line(key, "")
+		return
+	}
+	srcs := k.s.EntrySources[key]
+	parts := make([]string, len(values))
+	for i, v := range values {
+		parts[i] = strings.Join(strings.Fields(v), " ")
+		if i < len(srcs) {
+			parts[i] += " [" + string(srcs[i]) + "]"
+		}
+	}
+	fmt.Fprintf(k.w, "  %-18s %s\n", key, strings.Join(parts, sep))
+}
+
+func (k *kvWriter) plain(key, value string) {
+	fmt.Fprintf(k.w, "  %-18s %s  [mesh]\n", key, or(value, "-"))
+}
+
+// writeCmd prints a command for copying into a shell; long ones wrap with
+// one flag (and its value) per continuation line.
+func writeCmd(w io.Writer, argv []string) {
+	line := spec.ShellJoin(argv)
+	if len(line) <= 100 {
+		fmt.Fprintf(w, "     $ %s\n", line)
+		return
+	}
+	var parts []string
+	i := 0
+	for i < len(argv) && !strings.HasPrefix(argv[i], "-") {
+		i++
+	}
+	parts = append(parts, spec.ShellJoin(argv[:i]))
+	for i < len(argv) {
+		j := i + 1
+		if argv[i] == "--" {
+			j = len(argv)
+		}
+		for j < len(argv) && argv[j] != "--" && !strings.HasPrefix(argv[j], "-") {
+			j++ // the flag's value, and any positional arguments after it
+		}
+		parts = append(parts, spec.ShellJoin(argv[i:j]))
+		i = j
+	}
+	fmt.Fprintf(w, "     $ %s\n", strings.Join(parts, " \\\n         "))
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i] + " …"
+	}
+	return s
+}
+
+func or(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}
+
+func intOr(n int, def string) string {
+	if n == 0 {
+		return def
+	}
+	return fmt.Sprint(n)
+}

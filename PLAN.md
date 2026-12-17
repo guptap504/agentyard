@@ -1,0 +1,717 @@
+# smolmesh — A Mesh of Project Agents on smolvm + Rex
+
+## 1. Vision
+
+Every project you work on has an **agent**: a coding harness (Claude Code, `agy`, later Codex) running in its own **smolvm** microVM, bound to that project's folder. It lives in that project's **Rex** session next to your editor and shells. smolmesh links these agents into a **mesh**, so they can hand work to each other safely, on one machine or across machines over SSH.
+
+Three ways it gets used:
+
+1. **You drive one agent, and it reaches into another project.** You're in `frontend`, and Claude Code realises the API needs a change. It sends the request to the `backend` agent, which does the work in the backend repo and replies. Frontend picks up where it left off.
+2. **Agents work while you're elsewhere.** A message arrives for a project you're not looking at. Its agent starts (or wakes), does the task and reports back. You see a badge in Rex.
+3. **An orchestrator session coordinates projects.** You talk to one `lead` agent, which plans across projects and delegates to the project agents. Those agents may also be driven by you directly at the same time.
+
+What smolmesh is not: a terminal multiplexer (that's Rex) or a sandbox (that's smolvm). It is the **identity, delivery and policy layer** between project agents.
+
+| Layer | Owner | Gives us |
+|---|---|---|
+| Workspace & terminals | **Rex** | A session per project, windows/panes, `rex send`/`capture`/`events`, agent status, persistence, remote hosts over `ssh://` |
+| Isolation | **smolvm** | 1 microVM per agent, folder mounts, egress allowlist, credential substitution, host-socket bridging, checkpoints |
+| Mesh | **smolmesh** | Agent cards, peer ACLs, inboxes, delivery decisions, replies, loop/budget limits, approvals, audit, multi-host links |
+
+---
+
+## 2. Model
+
+- **Project:** a folder on some host (`~/code/backend`), with an optional `.smolmesh.yaml` checked into the repo.
+- **Agent:** one per project, made of a harness, a smolvm machine (`<project>-agent`) with the folder mounted at `/workspace`, and a Rex window labelled `agent` in the project's Rex session.
+- **Rex session per project:** e.g. `backend`, holding windows `agent`, `nvim` and `shell`. This is your existing tmux habit, moved to Rex.
+- **Every tab in a project's session runs in that project's VM.** That includes tabs you open yourself with Rex's "new tab", not just the ones smolmesh opens. A shell next to the agent must see what the agent sees: the same OS, tools, PATH and egress. Otherwise a command that works for the agent fails in your tab, or the reverse, with nothing on screen to say why. A Mac shell appears only if you ask for one (`smolmesh shell --host`, or `host: true` on a `windows:` entry). See §5 for how, and open decision 7 for the build output both sides share.
+- **Mesh:** the set of projects registered with your smolmesh daemon(s), plus who may talk to whom. It is personal config, not checked into any repo.
+- **Orchestrator:** an agent with no project of its own. It has read-only mounts of the projects it coordinates and may message all of them. It gets its own Rex session, `mesh`.
+
+### Agent lifecycle
+
+| `lifecycle` | Behaviour |
+|---|---|
+| `resident` | Started by `smolmesh up` (or when you open the project) and kept running. |
+| `on-demand` (default) | Started when a message arrives or you open it, and then left running. |
+| `ephemeral` (later) | A fresh VM copy per task, discarded afterwards. For parallel throwaway workers. |
+
+**smolmesh never stops or restarts a running agent on its own.** Once an agent is up, whoever started it, it keeps running until you stop it (`smolmesh stop <project>`, or by closing its window):
+- **Spec or template changes** never restart a live agent. `smolmesh status` marks it `stale (spec changed)`, and the change applies on the next start or `smolmesh restart <project>`.
+- **Idle stop is opt-in.** `idle_timeout` is off by default. If you set it, it applies only to agents smolmesh started for a message that you have never focused or typed into. An agent you've touched is never stopped automatically.
+- **Live sessions are left alone.** A message for a running agent always goes through delivery (§3), never through a spawn.
+
+Starting an agent for a message stays **interactive**: `claude "<message>"` (or `claude --resume <id> "<message>"`) in a new Rex window, never `-p`. You can watch and take over any agent, and subscription logins work as usual (§6).
+
+### 2.1 Agent spec → template → instance
+
+Each project's agent is fully defined by its **spec**: harness, model, MCP servers, permissions, toolchain and access. Spawning a stopped agent always rebuilds it from the spec, so it comes up identical every time, on any host.
+
+The spec splits into three tiers by how often each part changes, so a model change doesn't trigger an image rebuild and a rebuild doesn't wipe your logins:
+
+| Tier | Contains | Lives in | Changes when |
+|---|---|---|---|
+| **Template** (slow, cached) | Base image, harness binary at a pinned version (claude / agy / codex), language toolchains, MCP server packages | A packed smolvm image, `~/.smolmesh/templates/<hash>.smolmachine`, named by hash only so projects with the same toolchain share one. Built with Smolfile `init` then `pack create --from-vm` | `toolchain:` changes, including `harness_version` (keyed by hash) |
+| **Rendered config** (fast, every start) | Model, MCP server list, permissions, hooks, extra instructions, mounts, egress, credentials, peers | Generated by the harness adapter into the agent's state dir, plus smolvm flags | Any spec edit. It applies on the next start, with no rebuild |
+| **Agent state** (persistent) | Harness session history, `login`-mode credentials, harness memory, OAuth for remote MCP servers | Host dir `~/.smolmesh/state/<project>/` (`0700`), mounted into the VM (e.g. `CLAUDE_CONFIG_DIR`) | Never reset by a rebuild. `smolmesh reset <project>` wipes it |
+
+Rules:
+- **Templates never contain secrets or logins.** They hold toolchain only, so they're safe to cache, share and copy to other hosts.
+- **`smolmesh-guest` is mounted, not baked:** the host's own binary, mounted read-only at `/opt/smolmesh`, as in the spikes. Guest and daemon then always speak the same wire version, and upgrading smolmesh never rebuilds a template.
+- **`cpus` and `memory` are create-time settings** (`resources:`), not part of the template hash. Changing them recreates the instance (about 0.5 s) instead of rebuilding the template (about a minute).
+- **The instance is disposable.** `<project>-agent` is created from the template plus runtime flags. It is started on demand and, if the template hash has changed, recreated at its next start, never while running. Nothing on its own disk matters except caches.
+- **The repo's own harness config still applies.** `/workspace/.mcp.json`, `/workspace/.claude/settings.json` and `CLAUDE.md` are in the mounted folder, and the harness reads them as usual. The spec only adds agent-level settings on top. Don't duplicate them.
+- **Harness adapters** (one each for claude, agy, codex) know four things: how to install the harness into the template, how to render the spec into its native config (`settings.json` + MCP config / `~/.gemini/antigravity-cli/settings.json` / `~/.codex/config.toml`), the launch command line (model, initial prompt, resume), and how its hooks map to agent states.
+
+#### Spawn sequence (message arrives for a stopped `backend`)
+
+1. Resolve the spec: `backend/.smolmesh.yaml`, then personal overrides in `mesh.yaml`, then defaults. Compute the template hash. **The harness version is part of the hash**, because the installer otherwise pulls the latest.
+2. **Template missing or stale:** build it. This takes about a minute (P5), so the message waits in the queue and the sender sees `backend: building…`.
+3. **Instance:** recreating costs about 0.5 s against 0.27 s for a warm start (P5). So `machine start` if the instance's `smolmesh.template=<hash>` label matches. Otherwise delete it, `machine create --name backend-agent --from <template>`, then start. The runtime flags override what the pack carries, and these must always be passed:
+   - `-u agent`, or exec defaults to root;
+   - **an explicit egress allowlist**, since the pack carries network-on and there's no network-off instance;
+   - `--label smolmesh.template=<hash>`;
+   - `-v` for the workspace, state and reads;
+   - `--mount-socket`, which is create-only;
+   - the credential flags from §6.
+4. **Render the harness config into the state dir from the host, before the harness starts.** Host and guest don't share file locks (P5), so never render into a live session. For Claude:
+   - `settings.json` with the smolmesh hooks (§3) and an explicit permission mode, because Claude 2.1.351 defaults to auto mode. When permissions are skipped (`bypassPermissions`), also render `disableAutoMode: "disable"`, `skipDangerousModePermissionPrompt` and `bypassPermissionsModeAccepted`. Without the last two, Claude stops on a bypass warning whose default answer is "No, exit" (e2e). Otherwise a "Make auto mode your default?" dialog appears after SessionStart, and its default answer switches the agent to auto mode (skeleton). Seeding `.claude.json` doesn't prevent it;
+   - a git identity per agent (e.g. `backend (smolmesh) <…>`), since the template has none;
+   - the MCP config;
+   - `.claude.json` seeded with onboarding done and `/workspace` trusted. Otherwise there are three first-run screens, and no hook fires before trust. The trust dialog's default is "No, exit";
+   - the credential placeholder (§6).
+
+   The state dir is guest-writable, so **host writes into it never follow symlinks** (all writes go through `os.Root`). The spec owns `.claude.json`'s `mcpServers`: a server added inside the VM with `claude mcp add` is dropped at the next start, so put it in the spec or the repo's `.mcp.json`.
+5. **Rex:** create the `backend` session if it doesn't exist. Then `rex window new agent -s backend -- smolvm machine exec -it -e COLORTERM=truecolor -e TZ=<host tz> --name backend-agent -- claude --model <m> --permission-mode <mode> [--continue | --resume <id>] "<envelope>"`.
+   - `rex run --label` labels a block, not a window.
+   - Track the block by ID, since labels aren't unique.
+   - Never pass `--bare`: it skips all hooks.
+6. The `SessionStart` hook reports to the broker, and the broker replies with the brief (§4.1). The agent is `starting` from spawn until SessionStart, and `working` once UserPromptSubmit arrives. **Start check:** the input box must read empty within about 5 s of SessionStart. Otherwise a first-run dialog is up while the hooks say idle, and the agent counts as `blocked`.
+
+**Recovery** (P1):
+- **Rex restart:** this kills every exec client and the Claude inside it, though the VM keeps running. Rex restores the layout with plain shells, and smolmeshd sees this from Rex events and relaunches `claude --continue`, which is back in about 0.3 s.
+- **VM stops or the exec dies:** no hook fires; the broker sees the agent block's `child_exited`. `machine start` plus `--continue` restores everything except the in-flight turn, about 4 s in total. The broker re-delivers that turn's message.
+
+**Session continuity** is set by `session:` in the spec. `resume` continues the agent's last conversation, keeping its context. `fresh` starts a new conversation per task, which keeps context small and is better for on-demand workers. Either way the conversation history stays in the agent's state dir.
+
+**Later:** start the template machine `--branchable` and `machine branch` copy-on-write children from it, giving instant warm `ephemeral` workers for parallel tasks.
+
+---
+
+## 3. Delivery: getting a message into an agent
+
+The broker owns every message. There are two ways to get one into an agent:
+- **As a tool result (no typing):** the reply to `a2a_send_task(wait=true)` returns in the call. If the call moved to the background (§4.2), the reply arrives as a Claude task notification that starts a new turn by itself (P4).
+- **Typed into the prompt:** everything else (new inbound tasks, and replies whose waiter has gone) is typed in, guarded by the rules below.
+
+| Target state | Human active in that pane? | Action |
+|---|---|---|
+| not running | n/a | Start it (§2.1) with the envelope as its first prompt |
+| `idle`, no background tasks | no | Send, after the guards below |
+| `idle` | yes, or the pane is just focused | Follow the agent's `inbound` policy (below) |
+| `working`, or `waiting` (idle at the prompt with background tasks still running) | either | Queue it, and deliver at the next stable `idle` |
+| `blocked` (a permission prompt, a question, any dialog, or no input box on screen) | either | Queue it. **Never type into a dialog.** |
+| `error` | either | Queue it, and raise a badge |
+| `unknown` (the broker just restarted, or the signals disagree) | either | Queue until the next hook settles it |
+
+`inbound` policies. "Human active" is defined below. An `ask` shows a Rex badge, and you accept with `smolmesh accept` or a key binding.
+
+| Policy | You're human-active in the pane | Pane focused, but the box is empty and still | Pane not focused |
+|---|---|---|---|
+| **`auto`** (default) | Ask | Send | Send |
+| `ask` | Ask | Ask | Send |
+| `queue` | Hold until you hand over | Hold | Send |
+
+Guards on every send (P2: 100 scripted sends gave 0 corrupted prompts, 0 duplicates and 0 inputs into a dialog):
+1. **Alive:** the agent block hasn't exited. `rex send` to a dead pane still returns 0.
+2. **Stable idle:** for at least 2 s, the hook state is `idle` with `background_tasks == []` and Claude's own status is `idle`. Re-checked right before sending. This guard is required, not optional: the skeleton saw Claude start its own turn 26 ms after a `Stop` that listed no background tasks.
+3. **Empty input box:** parse `rex capture` (with the cursor). The last two full-width rules frame exactly one `❯` line with no non-faint text after it, there's no selection list, and the cursor is at column 3 (`spikes/02-typing-into-agent/claude-box.py`). **No box means blocked**, whatever the hooks say.
+4. **Envelope:** every message starts with a fixed header, `[a2a · from frontend · task t-81] …`, so it can never begin with `/`, `!` or `#`. Control characters are stripped.
+5. **One step:** a single write of `ESC[200~ … ESC[201~` followed by `\r` (bracketed paste plus Enter). Claude submits it as exactly one message at every size tested, up to 100 KB. Use `rex send --submit` once Rex ships it; Rex 1.0.1 doesn't have it. About 30–50 ms between the last check and the write stays unavoidable.
+6. **Confirm via the `UserPromptSubmit` hook carrying the task header, never the screen.** Pastes of more than 3 lines (or about 1000 characters) collapse into a `[Pasted text #N]` chip, which hides the header. Retry once only if no such hook arrives.
+7. **No hazardous keys:** never send Ctrl-C (a second one exits Claude) or Esc (Esc-Esc opens Rewind).
+8. **Seen replies aren't typed:** a reply the sender already read through `a2a_get_task` or `a2a_check_inbox` is marked seen, and its queued typed delivery is dropped. In the skeleton, a duplicate cost a wasted turn.
+9. **Badge:** every typed task also gets a smolmesh badge on the target with a one-line summary. Typed tasks always collapse into a `[Pasted text]` chip, so the pane alone doesn't say what arrived.
+10. **Size:** large bodies submit intact. Past a configurable size, paste a notice ("…run `a2a_check_inbox` for the full task") and serve the body over MCP.
+
+**Where state comes from** (P3; the full map is in `spikes/03-hooks-over-socket`). Four signals are combined:
+
+1. **smolmesh's hooks in the VM.** They are acked requests, spooled in the guest while the broker is down and replayed in order. The host timestamps them on receipt.
+
+   | Hook | State |
+   |---|---|
+   | `SessionStart` | idle |
+   | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` | working |
+   | `PermissionRequest` | blocked, in the same frame as the dialog (it also covers AskUserQuestion). `Notification permission_prompt` is 6 s late, so it's a backup only |
+   | `Stop` | idle (check `background_tasks`) |
+   | `Interrupt` | idle. Esc, Ctrl-C and deny fire this, never `Stop` |
+   | `StopFailure` | error |
+   | `SessionEnd` | stopped |
+
+   Hooks that carry `agent_id` come from subagents and don't change the main state.
+2. **Claude's own status sequence (OSC 7501).** Rex records it as the block's program status. It is right in cases the hooks miss, such as Esc on a dialog, and it makes Rex badges work for VM agents with no mirroring.
+3. **Rex events:** the agent block's `child_exited` means stopped (VM, exec or Rex died; no hook fires).
+4. **The screen parse,** for what neither sees: the Rewind dialog, the `/` menu, first-run screens, and the API retry loop.
+
+Rules for combining them:
+- Hooks and Claude's status disagree for 5–20 ms at every turn boundary, so wait out a settle window of about 250 ms before comparing.
+- If they agree, use that state.
+- If the hook says working or blocked but Claude reports idle after the hook's time, the agent is idle.
+- On any other disagreement, hold.
+- `starting` is set by the broker between spawn and SessionStart.
+- `waiting` is idle at the prompt with background tasks running (a `Stop` with non-empty `background_tasks`). It's shown separately because the agent will start a turn by itself.
+- After a broker restart, every agent is `unknown` until its next hook.
+
+**Human active** (P2): a Rex app client is attached, the agent window and block are focused, and the input box is non-empty (typed text, a paste chip, or an open `/` or `@` menu) or has changed between two samples. It's sampled because Rex 1.0.1 has no keystroke or per-client focus events. A non-empty box with no app client attached is unsent input, so hold.
+
+**Background-task replies ignore the `inbound` policy.** They are Claude's own turns, not typed input. The skeleton confirmed they never submit, merge with or clear half-typed text in the box. If that ever needs control, the broker holds the call's answer.
+
+**Badges:** smolmesh's own badges (e.g. "2 queued") are a child status record (`id=smolmesh`), written to the guest pty by a separate `machine exec`. They never overwrite Claude's own record.
+
+---
+
+## 4. Discovery & delegation
+
+### 4.1 How agents discover each other
+
+**There's no central MCP server. The broker is central, and every agent has its own thin MCP endpoint.**
+
+```text
+claude (backend VM) ──stdio──▶ smolmesh guest mcp ──/run/smolmesh.sock──▶ smolmeshd broker ◀── same, from every other VM
+                               (per-agent shim,      (bridged host socket:
+                                no state)             the path *is* the identity)
+```
+
+- **Registry = config, not liveness.** The broker builds the registry from `mesh.yaml` (which projects exist, plus peers) and each project's spec (description, harness, host). It then adds live state from hooks and Rex (`stopped` / `starting` / `idle` / `working` / `blocked`). Stopped agents are still discoverable, because sending them a message spawns them (§2.1). Agents don't announce themselves; the broker already knows the mesh.
+- **Agent cards:** `{name, address (backend or trainer@devbox), description, harness, state, accepts (inbound policy), approval_required}`, shaped like A2A Agent Cards so they can be served over HTTP later.
+- **Filtered per caller:** `a2a_list_peers()` returns only the cards the caller's `peers` ACL allows. An agent can't discover agents it isn't allowed to message.
+- **Told at startup:** the `SessionStart` hook (whose output Claude Code adds to context) injects a short brief: *"You are `frontend` in a smolmesh mesh. Peers: `backend`, the Go/Postgres API that owns the OpenAPI schema (idle). Use `a2a_send_task` to ask a peer for changes in its project; don't edit other projects yourself."* The agent knows its peers before calling any tool (P3 confirmed the brief reaches context). It is re-sent on resume, compact and `/clear`, and earlier copies stay in context, so the brief says it replaces any earlier brief and carries no volatile state such as peer status. It names the `a2a_*` tools exactly: Claude defers MCP tools, so each session spends a ToolSearch call before first use. `a2a_list_peers` is for fresh state.
+- **Across hosts:** when two daemons link (§7), they exchange the cards each side is allowed to see, and updates flow both ways. Remote cards carry `@host`.
+
+**Why not one central MCP server on the host** (e.g. HTTP MCP that every VM connects to)?
+- **Identity:** a shared endpoint would need a token per agent, and VMs would need network access to the host (`--allow-host-loopback`, which exposes everything on the host's localhost). A per-agent socket gives identity for free and opens no network path. P3 confirmed this: 5,071 messages from two VMs were all attributed correctly, and no VM could reach another's socket. The socket is fixed at `machine create`. Guest root can still reach smolvm's own vsock ports: its socket bridge, and a per-VM log sink on port 5001. Neither leads to another agent, but a guest can forge its own `machine logs`, so smolmesh never trusts or prints them raw.
+- **One less shared failure:** if the shim for one agent breaks, only that agent is affected. The shim holds no state, so restarting it loses nothing.
+- **Same logic anyway:** the shim only forwards calls, and all routing and policy runs in the broker. In that sense the broker is the central MCP server, reached over one private pipe per agent.
+- **Host-side callers:** agents not in a VM, such as an orchestrator on the host or a Claude you opened yourself, can use the same shim pointed at a host socket. That's also how an agent smolmesh didn't start could later **join** the mesh (`smolmesh adopt`, Phase 3+).
+
+### 4.2 The agent-facing tools
+
+Each VM runs `smolmesh guest mcp` as an MCP server (stdio). It talks to the host broker over the bridged agent socket.
+
+| Tool | Purpose |
+|---|---|
+| `a2a_list_peers()` | Agent cards for allowed peers: name, project, description, state (idle/working/stopped), host |
+| `a2a_send_task(peer, message, wait?, timeout?)` | Delegate. `wait=true` (the default) waits in the call for the reply (see below). `wait=false` returns `task_id` at once. |
+| `a2a_get_task(task_id?)` | Status and result. With no id it lists your open tasks, and an unknown id gets that list back. After a background hand-off the model tends to pass Claude's own task id, because it never sees MCP progress |
+| `a2a_check_inbox()` | Full bodies of delivered or pending messages |
+| `a2a_reply(task_id, summary, artifacts?)` | Finish a task. `artifacts` covers changed files, a commit SHA or branch, the test result, plus `deviations` (what was done differently from what was asked) and `breaking` (contract changes). In the skeleton, backend changed `GET /users` to an envelope without being asked |
+| `a2a_cancel_task(task_id)` | Cancel a delegated task. This is the only way to stop the peer's work: cancelling a *wait* never does. |
+
+**Synchronous** (`wait=true`, the default; P4): the call waits for the reply, and the broker sends progress every 30 s with the peer's live state as the message. The first progress update carries the `task_id`.
+- **Short delegations (under 2 min)** return inside the turn, like a subagent call.
+- **`wait=false` is a main path, not an edge case.** Haiku chose it whenever it had parallel work, and the reply was then typed in by §3.
+- **Longer ones:** Claude Code moves any MCP call running past 2 min to a background task. Frontend keeps working, and when the reply arrives Claude starts a new turn with it by itself, with no typing into the pane. A 10-minute wait came back this way with all progress updates.
+- **Settings:**
+  - leave `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` at its default (`0` would lock the pane for the whole wait);
+  - leave the stdio idle timeout at 30 min (progress resets it);
+  - set no per-server `timeout`, since it caps the call even while progress arrives.
+- **Cap:** the wait is capped at `timeout` (default 30 min, at most 60). At the cap the call returns `{status: "working", task_id}` as a normal result, and the reply then goes by §3.
+- **The broker owns the task, not the call.** If the waiter goes (Esc, Ctrl-C, TaskStop, `/exit`, a broker restart, or Claude's idle abort, which is silent), the reply goes by §3. It is also kept for `a2a_check_inbox`, since a written result isn't proof it was read.
+- **Protocol:** the guest MCP server must speak MCP protocol 2026-07-28 (`server/discover`); Go SDK v1.9.1 does. Log `claudecode/toolUseId` in the audit trail. Revisit the MCP tasks extension once the Go SDK implements it.
+
+**Asynchronous:** the reply is delivered to the sender exactly like any inbound message (§3): `[a2a reply · from backend · task t-81] Added cursor pagination to /users; commit 3f2a9c1 on smolmesh/t-81.` If you're active in the sender's pane, the `inbound` policy applies, so replies never type over you.
+
+**Read-only peeks:** often an agent only needs to *read* another project (an API schema, types). `reads: [backend]` mounts that folder read-only at `/peers/backend`, with no messaging needed. In the skeleton, frontend also built and ran the real backend from there to check its own work, so give `reads:` to every peer you delegate to.
+
+### Policy & guardrails
+- **Peer ACL:** per-mesh `peers` map, enforced by the broker on send and on discovery.
+- **Trace stamping:** the broker assigns `trace_id` and `hop` from the sender's current task. Agents never copy IDs.
+- **Limits per trace:** `max_hops`, `max_tasks_per_trace` (fan-out), `max_turns_per_task`. Plus `smolmesh pause` / `kill [trace]`.
+- **Approval:** `approval_required` on sensitive agents (e.g. infra) means every inbound task waits for `smolmesh approve`.
+- **Checkpoints:** before an inbound task, the broker commits the target's folder state to `refs/smolmesh/checkpoints/<task>`. `smolmesh rollback <agent> <task>` restores it.
+- **Audit:** SQLite on each host, plus `smolmesh log [--trace T]`.
+- **Method names** follow current A2A (`SendMessage`, `GetTask`, `CancelTask`), so an HTTP endpoint is a later transport.
+
+---
+
+## 5. Architecture (single host)
+
+```text
+Host (macOS, Apple Silicon)
+├── Rex server
+│   ├── session "frontend": windows agent · nvim · shell
+│   ├── session "backend":  windows agent · nvim · shell
+│   └── session "mesh":     window  lead            (orchestrator)
+│        each `agent` window runs:  smolvm machine exec -it --name <p>-agent -- claude …
+│        every other window also runs in <p>-agent (§2); with P8 the session lives on a Rex server inside the VM
+│
+├── smolmeshd (one daemon per machine)
+│   ├── Broker: registry · ACL · inboxes · delivery state machine · guardrails · audit (SQLite)
+│   ├── Rex driver: rex new/run/send/capture, `rex events --json` subscription
+│   ├── smolvm driver: machine create/start/stop/checkpoint with mounts, egress, credentials
+│   ├── Agent sockets: ~/.smolmesh/agents/<name>.sock  (bridged into each VM, so socket = identity)
+│   └── Host links: ssh <host> smolmesh link --stdio   (§7)
+│
+└── smolvm machines
+    ├── frontend-agent: /workspace ← ~/code/frontend  ·  /peers/backend ← ~/code/backend (ro, optional)
+    ├── backend-agent:  /workspace ← ~/code/backend
+    └── lead-agent:     /projects/* ← all coordinated projects (ro)
+        each: /run/smolmesh.sock · smolmesh-guest (MCP + hooks) · harness
+```
+
+Principles:
+- **Agents never get the Rex socket, not even their own VM's** (P8). A Rex connection can control every pane and run host programs, and a server can drive the clients attached to it. VMs reach only smolmesh, through their own socket. Don't run `rex skill setup` in VMs.
+- **No daemon in the guest.** All state lives in the host broker, so VMs can be wiped freely.
+- **Subscribe to Rex events by session ID, never by label,** and follow server-level session events. `rex events -s <label>` stays attached to a killed session forever, so a recreated session with the same label goes unseen. Resubscribe whenever a session is recreated.
+- **No pane wrapper** (confirmed by P1). Rex runs `smolvm machine exec -it` directly, and smolmeshd handles recovery (§2.1). A per-agent Rex resume rule that re-runs `claude --continue` itself is an optional extra.
+- **Tabs run in the VM** (§2). Rex 1.0.1 has no per-session default command: "new tab" always starts the Rex server's own shell, which today means a Mac shell. So:
+  - **`rex: vm` (P8, confirmed from the CLI).** A Rex server runs inside each VM as its workload, and the project's session lives there. Every tab, split and restored block is Linux, as `agent`, in `/workspace`. Details (`spikes/08-rex-in-vm/`):
+    - **Template:** the Rex `.deb` at the host's version, sha-pinned, with the version in the template hash. It adds about 18 MB.
+    - **Workload:** `rex server run`, running as guest **root**. Root's login shell is a wrapper that drops to `agent`, `cd`s to `/workspace` and sets `REX_AUTOSTART=0`, plus `-e REX_BROWSER=off`. So `agent` gets "permission denied" on the server socket, and `rex open` fails. As P8 first built it, with the server owned by `agent`, Claude could have driven the attached Rex.app: `rex open` on the Mac, and possibly client actions such as changing the Mac's default shell. `exec` must therefore always pass `-u agent`.
+    - **Host access:** `--expose-socket /root/.local/state/rex/run/server.sock:~/.smolmesh/rex/<project>.sock` (create-only). The daemon uses `rex -S unix://… --autostart=false`, with no pairing or login. That costs 18.5 ms per call vs 17 ms against a host server. Never use `-p` with `--allow-anonymous`, which gives every Mac process full access.
+    - **Claude is a plain child of the in-VM Rex.** No `smolvm machine exec` is involved, and Rex sees the real `claude` process and its cwd.
+    - **Close vs crash** events match the host server's.
+    - **VM stop:** the stream ends ("server went away") with no `child_exited`. Confirm with `smolvm machine status`, then mark the agent `stopped`.
+    - **Server restart:** detected by a changed `instance_id`. Blocks come back as plain shells with no scrollback, and the daemon relaunches `claude --continue`. A server that dies with the VM still up gets a machine stop and start.
+    - **Two caveats:** each project is a separate Rex **host** in the app, not a session on one host. And P8 couldn't check whether Rex.app attaches to a `unix://` host, or whether smolmesh can register hosts for you: `rex hosts add` writes to your synced Rex home.
+  - **`rex: host` (default until Rex.app attachment is checked by hand):** the session stays on the host server, with `smolmesh shell`. The daemon replaces any block it didn't open with a VM shell at the same spot.
+  - **A pack inherits its build VM's egress policy** (P8). The last build layer therefore runs closed (`--outbound-localhost-only`), so an instance missing its egress flags gets no network rather than the open internet.
+  - **Either way:** `smolmesh shell <project> [-- cmd]` opens a VM tab explicitly (`exec -it` as `agent`, cwd `/workspace`). Every `windows:` entry runs in the VM unless it says `host: true`. Tabs other than `agent` never count as the agent's block, so closing one isn't `stop`, and typing in one isn't human-active.
+- **A VM shell has the agent's access, no more.** It shares the egress allowlist and the token substitution for allowed hosts (§6), so a request from it to `api.anthropic.com` is signed with your login, the same exposure the agent already has. Tools must be in the template (`toolchain.init`), because egress blocks package installs at runtime. Your editor config isn't in the VM unless you opt in, e.g. a read-only `~/.config/nvim` mount.
+
+---
+
+## 6. Auth: reuse what you're already logged in to
+
+**Goal: no auth setup for the user.** If you can run `claude` (or `codex`, `opencode`, `pi`, …) on the host, its agent works in a VM with no extra step. Only an API key you write explicitly into the config changes that.
+
+Each harness adapter resolves auth in this order:
+
+| # | Mode | When | How | Secret in VM? |
+|---|---|---|---|---|
+| 1 | `api_key` | The config explicitly names an API key for this agent (e.g. `auth: { claude: { api_key: keychain:anthropic } }`) | smolvm `--credential NAME=ENV@host`: the guest sees a placeholder, and the host swaps in the real value on egress | No |
+| 2 | `reuse` (**default**) | The host harness is already logged in | smolmesh reads the credential from wherever that harness keeps it on the host (macOS Keychain for Claude, `~/.pi/agent/auth.json` for pi, …) and projects **only that credential** into the agent's own state dir, in the form the Linux harness expects (e.g. `$CLAUDE_CONFIG_DIR/.credentials.json`), or as a token env var | **No** for harnesses that send a header token, such as Claude: the VM gets a placeholder, and the host swaps in the real token on egress (`--credential`). Otherwise a copy of the access credential only, never a refresh token |
+| 3 | `login` | Nothing on the host to reuse | The harness's own login flow in the agent's Rex window. Its link opens in your host browser via `rex open`. Kept in agent state | Yes (disk) |
+
+Rules:
+- **Never mount a harness's config dir** (`~/.claude`, `~/.codex`, …) into a VM. It doesn't carry the login on macOS (Claude keeps it in the Keychain). A writable mount lets an agent plant hooks or MCP servers that then run on the host, which is a sandbox escape. Host and guest also don't share file locks (P5), so shared files get corrupted. Your personal settings (global `CLAUDE.md`, default model) are copied in selectively through the spec.
+- **Refresh-token rotation is the risk in `reuse`.** A copied OAuth login that refreshes may log out the host's copy. Rule: **never give a VM a refresh token.** Claude refreshes only when it has one (P6), so an access-token-only login can never rotate the host's login.
+- **Claude, decided (P6):**
+  - The token never enters the VM: `--secret-file SMOLMESH_CLAUDE_TOKEN=<host-only file> --credential claude=SMOLMESH_CLAUDE_TOKEN@api.anthropic.com`.
+  - The VM's `.credentials.json` holds that placeholder as the `accessToken`, with the subscription fields and no refresh token, so Claude shows the normal plan login.
+  - Claude's runtime trusts smolvm's interception CA with no setup.
+  - **8-hour expiry:** smolvm re-reads the host file on every request. Before the access token expires, smolmesh rewrites the file from the host login, and running agents pick it up with no restart.
+  - Gap: open decision 6. Placeholders change on every recreate, so re-render them at create.
+  - A 401 ends only that turn, with no retry, so the broker re-delivers the message once the token is fixed.
+- **Other harnesses:** the proposed projections (pi, opencode, codex, Copilot, Gemini CLI, agy) are in `spikes/06-auth-egress/README.md`, untested. Header-token harnesses follow Claude's pattern; codex and OpenAI logins use `login` in the VM (a separate grant) or `api_key`.
+- **The secret is read on the host by smolmesh, at spawn and again before each expiry,** and written only to a host-only file (0600). It never goes on a command line, into a template, into the VM, or into a log.
+
+- Interactive delivery (§3) means smolmesh only ever runs the official CLIs the way you would. No headless `-p` on subscriptions.
+- The egress allowlist limits where a secret held in the VM can go. Keep it short.
+- **Claude Code hosts:** `api.anthropic.com` only (P6). Set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_AUTOUPDATER=1`, `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1` (plugin auto-install otherwise tries `github.com` and `downloads.claude.ai` at every start) and `ENABLE_CLAUDEAI_MCP_SERVERS=false` (keeps your claude.ai connectors out of agents). `login` mode adds `platform.claude.com`, `claude.ai` and `claude.com`, only while logging in. smolvm reports denials with `machine egress-events --json`. Removing a host from a running machine blocks new connections only.
+- **agy hosts:** `accounts.google.com`, `oauth2.googleapis.com`, and the model endpoints. Not yet captured: P6 tested only Claude at runtime. agy is installed on this host, so it's the next harness to run through P6's checks, alongside the `agy` adapter in Phase 3.
+- Never set both `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` (or a credentials file): the API key takes precedence.
+- Every agent on one subscription shares its usage limits. `smolmesh status` shows the active agents, and guardrails can pause on-demand workers before you hit the limit.
+- Check each provider's current terms for automated use of its CLI.
+
+---
+
+## 7. Multi-host over SSH
+
+The pattern is one daemon per machine, local sockets only, and SSH as the only transport.
+
+- In mesh config, a project can be `host: devbox`. Its address is then `trainer@devbox`, and a bare name means local.
+- The local daemon runs `ssh devbox smolmesh link --stdio`, which carries framed JSON-RPC and reconnects with a queue. Your SSH keys and config apply, and no ports are opened.
+- Each daemon enforces ACLs for its own agents, and both ends check `peers`. Trace and hop data travel with messages.
+- Remote agents' Rex sessions live on the remote Rex server and appear in your Rex sidebar (`rex -S devbox`). Delivery there uses `rex -S devbox send …`, issued by the remote daemon itself.
+- On Linux hosts: `rex server install`, `loginctl enable-linger`, and a systemd user unit for `smolmeshd`.
+- Later: `smolmesh move <agent> --to devbox` via smolvm's arm64 Mac→Linux checkpoint.
+
+---
+
+## 8. Configuration
+
+**Mesh config** (personal): `~/.smolmesh/mesh.yaml`
+
+```yaml
+version: 1
+hosts:
+  devbox: ssh://me@devbox
+
+defaults:
+  harness: claude
+  image: debian:trixie-slim
+  lifecycle: on-demand
+  idle_timeout: off            # opt-in; only for agents smolmesh started for a message and you never touched
+  inbound: auto                # auto (default: send unless you're active in the pane, then ask) | ask | queue
+  auth: {}                     # empty = reuse host logins; per harness e.g. claude: { api_key: keychain:anthropic }
+  egress: [github.com, registry.npmjs.org, proxy.golang.org]
+  guardrails: { max_hops: 6, max_tasks_per_trace: 12, max_turns_per_task: 25 }
+
+projects:
+  frontend: { path: ~/code/frontend, reads: [backend] }
+  backend:  { path: ~/code/backend, lifecycle: resident }
+  infra:    { path: ~/code/infra, approval_required: true }
+  trainer:  { path: ~/code/ml, host: devbox, inbound: auto }
+
+orchestrator:
+  lead: { coordinates: [frontend, backend, infra, trainer@devbox] }
+
+peers:                         # who may message whom (the orchestrator gets its coordinates list)
+  frontend: [backend]
+  backend:  [frontend, infra]
+  trainer@devbox: [backend]
+```
+
+**Agent spec** (checked in, so the whole team gets the same agent): `<project>/.smolmesh.yaml`
+
+```yaml
+agent:
+  harness: claude                  # claude | agy | codex
+  model: opus
+  description: "Go/Postgres API service; owns the OpenAPI schema."   # → agent card
+  permissions: skip                # skip (default: the VM, egress allowlist and checkpoints are the boundary) | default | allow: [Bash(go test:*), …]
+  session: resume                  # resume | fresh
+  land: current                    # current (default; checkpoint + commit SHA in the reply) | branch (smolmesh/<task>)
+  instructions: |                  # extra system-prompt text for mesh work (CLAUDE.md is still read as usual)
+    When another project asks for an API change, update openapi.yaml and reply with the diff.
+  mcp:                             # agent-level servers, on top of the repo's own .mcp.json
+    postgres: { command: [npx, -y, "@modelcontextprotocol/server-postgres", "postgresql://localhost/dev"] }
+    linear:   { url: "https://mcp.linear.app/mcp" }        # remote: needs egress + an OAuth login kept in agent state
+
+toolchain:                         # → template (rebuilt only when this section changes)
+  image: debian:trixie-slim
+  init: ["apt-get install -y golang postgresql-client neovim"]   # anything a VM tab needs goes here too
+  mcp_packages: ["@modelcontextprotocol/server-postgres"]   # preinstalled so start needs no npm egress
+  harness_version: 2.1.351          # pinned; part of the template hash (unpinned = latest, with a warning)
+
+resources:                         # create-time, not in the template hash
+  cpus: 4
+  memory: 4096
+
+access:
+  egress: [proxy.golang.org, sum.golang.org, mcp.linear.app]
+  ports: []                        # host:guest forwards, if the agent runs a dev server
+
+windows:                           # Rex windows besides `agent`; all run in the VM (§2)
+  nvim:  [nvim, .]
+  shell: {}
+  mac:   { host: true }            # opt-in: a shell on the host instead
+```
+
+**Spec rules** (settled in Phase 2):
+- **What only `mesh.yaml` may set:** `peers`, `auth` and `reads`. A repo spec that sets them is rejected (`peers`, `auth`) or ignored with a warning (`reads`), because each would let a cloned repo grant itself access to other projects or secrets.
+- **List keys union across layers.** Defaults, then repo spec, then mesh override, for `egress`, `ports`, `mcp` and `init`. A mesh override can remove entries with `egress_remove: [...]`. `smolmesh spec` shows the source of every entry. `smolmesh add`, and any later change to a repo's requested `egress` or `mcp`, lists the additions for you to see before the next spawn.
+- **Default `permissions: skip`.** An unattended worker must not block at its first prompt. Skipping is rendered together with `disableAutoMode: "disable"` (§2.1).
+- **`session: resume`** passes `--continue` only when the agent's state dir already has a conversation.
+- **Orchestrators** take the same override keys as projects, minus `reads` and `land`. They use Rex session `mesh` with one window per orchestrator, and mount `/projects/*` read-only.
+- **Start timers are the broker's.** No SessionStart within 10 s means `error`. A SessionStart with no empty input box within 5 s means `blocked`.
+- **`unknown` carries a reason** (`broker_restart` or `signals_disagree`), shown by `list --json`.
+- **Two state rules beyond the §3 table:**
+  - while `waiting`, Claude's OSC status says `working` ("1 MCP task still running"), and that counts as agreeing;
+  - a hook's `blocked` followed by a newer OSC `working` means `working` (the gap after an approval).
+
+**Broker rules** (settled after slice 2):
+- **Start check:** the agent shows `starting` until an input box (empty or not) or a submitted prompt is seen. Past 5 s after SessionStart without one, it's `blocked` (`start_dialog`).
+- **Recovery re-delivers as the first prompt.** After a Rex restart or `child_exited`, the cut-off message is passed again as the relaunch's first prompt, with `--continue`. Agents with nothing in flight are relaunched with `--continue` and no prompt.
+- **Closing the agent's window is `smolmesh stop`.** In-flight tasks then return to the sender as `failed: stopped by user`, and nothing respawns. Slice 3 found how to tell a close from a crash on Rex 1.0.1:
+  - **A person closed it:** a `block_closed` with no `child_exited` before it.
+  - **A crash:** `child_exited` first (exit code 1 when the VM stops).
+  - **Ignore `window_closed`.** Rex.app's close can be undone for 60 s, during which the block keeps running, and `block_closed` arrives when that window expires.
+  - **`/exit` in the agent pane is also a stop.** It's a `SessionEnd` (`prompt_input_exit`) followed by `child_exited` with code 0.
+- **After a Rex restart,** IDs and labels survive, but every block comes back as a plain shell, and no event marks it. The driver detects the restart from the server's `instance_id`. The broker persists that id with each block id, closes the stale shell block and relaunches with `--continue`.
+- **Badges** are written to the pty that the agent's own `SessionStart` hook reports (`tty`), which is cleared on every spawn. `pgrep` is the fallback only when no tty is known: with two Claudes in one VM it picked the wrong one.
+- **Session labels belong to smolmesh.** A duplicate label is an error, never a guess.
+- **Instances carry two labels:** `smolmesh.template=<hash>` and `smolmesh.create=<hash of the create command>`. Either one changing means recreate at the next start.
+- **Persistence:** tasks, traces, id counters and block ids live in the audit SQLite database, so a broker restart loses no task and never reuses an id. Audit writes go through a queue, never under the broker's lock.
+- **`session: fresh`** applies at spawn only. A running agent keeps its conversation, and smolmesh never types `/clear`.
+- **Stops and restarts** (e2e):
+  - **A stopped agent restarts only for a new task.** That includes a user stop. A stop fails the in-flight tasks back to their senders, and nothing is retried on its own.
+  - **A block that vanished while the daemon was down counts as stopped,** not crashed. smolmesh never starts an agent on its own, so the agent waits for the next task.
+  - **Hooks from a stopped agent's old session are ignored.**
+- **`reset <project>`** fails or cancels the agent's open tasks and drops replies held for it, so a fresh agent never receives stale work.
+- **The broker applies `Spawned` when it requests the launch, not when the launch returns.** SessionStart can arrive first. The spawn retry delay applies to every relaunch path.
+- **A daemon restart ends any waiting `wait=true` call.** The reply is then typed in instead (§3), and the sender may go idle in between.
+- **A Rex session left with no windows is reused** by spawn and `open`. After a Rex restart, the session is recreated if closing its stale block removed it.
+- **Hooks are at-least-once.** Replayed hooks are flagged `replayed` and applied idempotently, and order within one guest is kept. The broker stores each agent's pty (`tty` in the SessionStart hook) for badge writes. A SessionStart that was spooled while the broker was down got no brief, so on replay the broker sends the brief as a typed message at the next stable idle.
+- **`max_turns_per_task`** counts every main-session prompt while the task is current, and only fails the task. It never sends a key.
+- **Deferred:** noticing repo spec changes between spawns (a file watcher), structured `deviations`/`breaking`, and remote peers (Phase 4).
+
+Personal `mesh.yaml` entries can override any spec key per project (e.g. `backend: { path: …, model: sonnet }`), but they don't own the spec. Peers and auth always come from `mesh.yaml`, never from a repo, so a cloned repo can't grant itself access.
+
+### CLI
+
+| Command | Does |
+|---|---|
+| `smolmesh add <path>` / `remove` | Register a project in the mesh |
+| `smolmesh open <project>` | Create or attach the project's Rex session (agent + windows) |
+| `smolmesh shell <project> [-- cmd]` | Open a tab in the project's session that runs in its VM (as `agent`, in `/workspace`). `--host` opens a host shell instead |
+| `smolmesh up [projects…]` / `down` | Start resident agents / stop everything (the only bulk stop) |
+| `smolmesh stop` / `restart <project>` | Stop one agent explicitly / restart it to pick up spec changes |
+| `smolmesh list` | One line per agent, made for pipes (`fzf`, `jq`, scripts, web tools). See §8.1 |
+| `smolmesh status` | Agents, states, inboxes, active traces, subscription load. For people; its layout may change |
+| `smolmesh accept` / `defer <task>` | Hand an inbound task to an agent you're driving |
+| `smolmesh approve` / `deny <task>` | Approval gate |
+| `smolmesh pause` / `resume` / `kill [trace]` | Emergency stops |
+| `smolmesh log [-f] [--trace T]` | Audit log |
+| `smolmesh rollback <agent> <task>` | Restore the git checkpoint |
+| `smolmesh build [project]` | Build or refresh the template ahead of time |
+| `smolmesh events [--json] [agents…]` | Stream the daemon's live progress (each start's steps: spec, template, credentials, VM, render, Rex, harness, ready; recovery decisions). `up`, `open`, `restart` and `build` show the same events for their own agents |
+| `smolmesh spec <project>` | Show the resolved spec and template hash, and what a spawn would run |
+| `smolmesh reset <project>` | Wipe agent state (logins, history) |
+| `smolmesh link --stdio` | Daemon-to-daemon link (run over ssh) |
+
+### 8.1 `smolmesh list`
+
+`status` is a dashboard for people. `list` is the stable, scriptable view: one record per agent, and every other command takes that record's first field as its argument.
+
+```text
+smolmesh list [--format table|tsv|json] [--json] [-q] [--state S,…] [--host H] [--kind project|orchestrator] [--watch]
+```
+
+**Output format: there are three, and the default depends on where stdout goes** (the same rule `gh` and `ls` use):
+
+| Format | When | Shape |
+|---|---|---|
+| `table` | Default when stdout is a terminal | Aligned columns, a header row, colour for state |
+| `tsv` | Default when stdout is a pipe or file | Same columns, tab-separated, no header, no colour. Tabs and newlines inside fields become spaces |
+| `json` (`--json`) | Asked for explicitly | **JSON Lines**: one agent object per line, no wrapping array |
+
+Why JSON Lines and not one JSON array, and why it isn't the default:
+- **Line-oriented means it still works with line tools.** `fzf`, `grep`, `head` and `wc -l` each see one agent per line, even in JSON mode.
+- **It streams.** `--watch` (JSON only) prints a fresh line for an agent each time its state changes. A web tool or `jq` can consume that indefinitely, which an array can't do.
+- **An array is one step away:** `smolmesh list --json | jq -s .`.
+- **TSV stays the piped default** because the main use, picking an agent in `fzf` and passing it to `open`/`stop`/`log`, needs only `cut -f1`, with no `jq` installed.
+
+**Columns** (`table` and `tsv`, in this fixed order; new columns are only ever appended):
+
+| # | Column | Example |
+|---|---|---|
+| 1 | `address` | `backend`, `trainer@devbox`, `lead` |
+| 2 | `kind` | `project` / `orchestrator` |
+| 3 | `state` | `stopped` / `building` / `starting` / `idle` / `waiting` / `working` / `blocked` / `error` / `unknown` |
+| 4 | `host` | `local`, `devbox` |
+| 5 | `harness` | `claude`, `agy` |
+| 6 | `inbox` | Messages waiting (queued + awaiting `accept`/`approve`), e.g. `2` |
+| 7 | `path` | `~/code/backend` |
+| 8 | `description` | From the spec, as on the agent card |
+
+**JSON fields** are a superset of the agent card (§4.1). Fields are only ever added. Absent values are `null`, never omitted.
+
+```json
+{"address":"backend","name":"backend","host":null,"kind":"project","state":"idle","stale":false,"harness":"claude","model":"opus","lifecycle":"resident","inbound":"ask","approval_required":false,"inbox":{"queued":1,"awaiting_accept":0,"awaiting_approval":0},"task":null,"trace":null,"path":"~/code/backend","rex_session":"backend","description":"Go/Postgres API service; owns the OpenAPI schema.","updated_at":"2026-12-17T10:04:11Z"}
+```
+
+Behaviour:
+- **Shows the whole mesh, with no peer filtering.** You own the mesh. ACL filtering applies to agents calling `a2a_list_peers`, not to you on the host.
+- **Works without the daemon.** The registry is config (§4.1), so `list` reads `mesh.yaml` and the specs, and reports `state` as `unknown`. Remote agents whose link is down are also `unknown`, not dropped.
+- **Sorted** by address, local agents first. The order is stable, so `diff` between runs is meaningful.
+- **`-q`** prints addresses only, one per line. **`--state idle,blocked`**, `--host` and `--kind` filter in every format.
+- **Exit code** is `0` for an empty list. A non-zero exit means `list` itself failed (e.g. bad config), never "no matches".
+
+Examples:
+
+```sh
+# Pick an agent and open its Rex session
+smolmesh open "$(smolmesh list | fzf --delimiter '\t' --with-nth 1,3,8 | cut -f1)"
+
+# Anything stuck at a permission prompt or dialog?
+smolmesh list -q --state blocked
+
+# Feed a web dashboard a live stream of agent state
+smolmesh list --json --watch | websocat -s 8787
+```
+
+---
+
+## 9. Safety notes
+
+- **Checkpoints are git-based.** Project folders are host mounts, so VM checkpoints don't capture them. VM checkpoints only cover the VM's own environment.
+- **Git worktrees break inside VMs:** a worktree's `.git` file points to an absolute host path. When two agents need the same repo, use separate clones, or mount the main `.git` at the identical path.
+- **Prompt injection crosses projects.** A peer's message reaches the target as if you'd typed it, and agents inside VMs may run with permissions skipped. ACLs, `ask` for human-attached panes, `approval_required`, egress limits and checkpoints are the defences. Keep them on by default.
+- Rex resume snapshots are plaintext (`0600`). Don't put secrets in harness command lines.
+
+---
+
+## 10. Roadmap
+
+smolmesh is mostly glue between Rex, smolvm and the harness, so most of the risk is in how those three behave, not in smolmesh's own logic. The roadmap follows from that:
+1. **Proofs of concept** test each seam alone, in a small throwaway project.
+2. **A walking skeleton** joins them, to find what breaks only when the pieces meet.
+3. **Only then does the real Go project start**, built against behaviour we've seen rather than behaviour we assumed.
+
+### How a PoC is run
+
+- **One folder each:** `spikes/NN-name/`, with a `README.md` covering the question, the steps to reproduce, what happened and the decision.
+- **The smallest tool that answers the question.** Use shell scripts and hand-typed commands first. Write Go only for code that is protocol, used again by later PoCs and the skeleton: the socket framing and the MCP shim.
+- **Timeboxed to about 1–2 days.** If time runs out, write down what's known and take the fallback.
+- **Each one ends by editing this plan**, either confirming the design or changing it. A PoC that neither confirms nor changes a line of PLAN.md wasn't worth running.
+- **Spike code is never imported into the real project.** It is rewritten, with the README as the spec, so throwaway hacks don't become foundations.
+
+### Phase 0: Proofs of concept (install smolvm + Rex on this Mac)
+
+> **Status (2026-12-17):** P1–P6 are done, on smolvm 1.41.4, Rex 1.0.1 and Claude Code 2.1.351. Their findings are folded into §2.1, §3, §4, §5 and §6, with evidence and repro steps in `spikes/*/README.md`. P7 is deferred to Phase 4. P8 (Rex server inside the VM) was added after Phase 2 and is done from the CLI side: attaching Rex.app to a VM's server is the one check left, by hand (`spikes/08-rex-in-vm/README.md`, "Try it in Rex.app"). The gate is complete: open decisions 1, 2, 3, 5 and 6 are settled, and 4 waits for Phase 3.
+
+```text
+P1 agent in a pane ──┬──▶ P2 typing into an agent
+                     └──▶ P3 hooks over the socket ──▶ P4 MCP bridge
+P5 templates & state      needs only smolvm, so it can run alongside P1–P4
+P6 auth & egress          alongside, once P5 has a base image
+P7 ssh link               deferred until just before Phase 4
+```
+
+#### P1: Agent in a pane
+- **Question:** does Claude Code inside `smolvm machine exec -it`, inside a Rex window, work well enough for all-day use?
+- **Build:** one VM with a project folder mounted at `/workspace` and `claude` installed by hand, plus a Rex session whose `agent` window runs it.
+- **Check:**
+  - pty, resize, colours, paste and scrolling
+  - `claude "<prompt>"` and `claude --resume <id> "<prompt>"` start interactive sessions with that first prompt
+  - whether Rex resume after a restart brings the agent window back
+  - what the pane shows when the VM stops underneath it
+- **Done when:** a real coding session in it feels no different from Claude on the host.
+- **If it fails:** add the `smolmesh agent` wrapper (§5) to own the pty and reconnects. If `exec -it` itself is the problem, reach the VM another way, such as its console or ssh.
+
+#### P2: Typing into an agent (the highest risk)
+- **Question:** can a program safely put a message into a running Claude prompt, and know when it's safe to?
+- **Build:** a script, `deliver.sh <session> <message>`, that applies the §3 guards using `rex send --submit`, `rex capture` and `rex events --json`.
+- **Check:**
+  - multi-line and large pastes, including where Claude starts collapsing pasted text
+  - sends while the agent is working, at a permission prompt, in a dialog, or with a `/` menu open
+  - reading "input box empty" from `rex capture`
+  - which Rex events show pane focus and keystrokes, which gives us "human active"
+  - whether an outside program can set Rex program status or badges
+- **Done when:** 100 scripted sends across those states cause no corrupted prompt and no input into a dialog, and §3 has a definition of "human active" based on what Rex actually exposes.
+- **Decides:** open decision 2 (the default `inbound`).
+- **If it fails:** if idle can't be read reliably from Rex, use hook state from P3 alone. If typing can't be detected, make `inbound: queue` the default whenever the pane is focused.
+
+#### P3: Hooks over the socket
+- **Question:** can hooks inside the VM reach a host process over a bridged socket, with the socket path as identity, quickly enough to drive delivery?
+- **Build:**
+  - a host Unix socket bridged in with `--mount-socket`, and a small Go listener on the host that logs what arrives
+  - Claude hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, `Notification`) that call a static `linux/arm64` relay binary, which writes one JSON line to `/run/smolmesh.sock`
+- **Check:**
+  - hook latency
+  - which hook marks `blocked` (a permission prompt or a question) as distinct from `idle`
+  - that `SessionStart` output reaches Claude's context, which is how the peer brief in §4.1 works
+  - that the socket survives a VM restart
+  - that with two VMs on two sockets, the host can tell them apart
+- **Done when:** the host prints a correct live state timeline (`starting → idle → working → blocked → idle`) for two VMs at once.
+- **If it fails:** use vsock, or a forwarded port with a token per agent, and revise the identity argument in §4.1.
+
+#### P4: MCP bridge
+- **Question:** can a stateless stdio MCP shim in the VM forward tool calls to the host, and how long can a call block?
+- **Build:** a Go MCP server, using the official SDK, exposing `a2a_ping` and `a2a_wait(seconds)`. It forwards calls over the P3 socket to a stub on the host.
+- **Check:**
+  - Claude Code's MCP tool timeout, and whether it can be configured
+  - whether progress notifications keep a long call alive
+  - behaviour when the host side is down or restarts mid-call
+  - that a shim restart loses nothing
+- **Done when:** a 10-minute `a2a_wait` succeeds, or the real limit is known and written into §4.2.
+- **Decides:** whether `wait=true` can be the default for scenario 1.
+- **If it fails:** delegation is async-only, and replies arrive by P2 delivery.
+
+#### P5: Templates & agent state
+- **Question:** does the template → instance → state split in §2.1 work in smolvm, and how fast is a cold spawn?
+- **Build:** a Smolfile whose `init` installs claude and go, then `pack create --from-vm`, then `machine create --from` with runtime flags (mounts, `--mount-socket`, egress), with `CLAUDE_CONFIG_DIR` on a host-mounted state dir.
+- **Check:**
+  - spawn time when the template exists, and build time when it doesn't
+  - that login, history and `--resume` survive deleting and recreating the instance
+  - file locking and permissions on virtio-fs
+  - that the packed template holds no secrets, by inspecting it
+- **Done when:** after deleting the instance and recreating it from the template, `claude --resume` continues the old conversation, still logged in, and §2.1 has real spawn timings.
+- **If it fails:** keep instances long-lived and recreate them only on a template change, or keep state on the VM disk and back it up.
+
+#### P6: Auth & egress
+- **Question:** can each harness reuse the host's login inside a VM without logging either side out, and which hosts does it really contact?
+- **Check, per harness** (Claude first, then pi, opencode, codex, copilot, agy as they're installed):
+  - where it keeps its login on macOS, and where it expects one on Linux
+  - projection (a): only the access token (e.g. `CLAUDE_CODE_OAUTH_TOKEN`), and its lifetime, i.e. how often an agent would need a fresh one
+  - projection (c): a full credential copy. Do host and VM logins survive both refreshing?
+  - whether `--credential` substitution works for its traffic, and whether smolvm can update the substituted value without a restart
+  - `api_key` mode via `--credential`
+  - the hosts it contacts, found by logging denied egress
+- **Done when:** each harness adapter has a chosen projection, with evidence that neither side gets logged out, and §6 has real egress hosts.
+
+#### P7: SSH link (just before Phase 4)
+- **Question:** does framed JSON-RPC over `ssh <host> smolmesh link --stdio` hold up, and do smolvm on Linux/KVM and remote Rex (`rex -S`) behave like the Mac setup?
+- **Done when:** messages survive a dropped connection with nothing lost or duplicated.
+
+#### P8: Rex server inside the VM (added after Phase 2)
+- **Question:** can a project's Rex session live on a Rex server inside its VM, so that every tab, including Rex's own "new tab", opens in Linux?
+- **Check:**
+  - whether a Linux arm64 Rex runs in the template, and its size;
+  - how the host reaches it (a smolvm `--mount-socket` or port forward), and whether Rex.app attaches to it as a remote host without extra steps for you;
+  - what `rex events`, `send`, `capture` and OSC 7501 status look like through it;
+  - what happens to the session across a VM stop and start, and a daemon restart;
+  - whether the in-VM server can be kept from reaching the host's Rex server.
+- **Done when:** in a session opened by `smolmesh open`, a tab you open by hand reports Linux and `/workspace`, and the agent block behaves as in Phase 2 (delivery, badges, close-is-stop, recovery).
+- **Fallback:** the daemon replaces blocks it didn't open with VM shells (§5).
+
+#### Gate: review the plan
+After P1–P6:
+- Fold the findings into §2–§6.
+- Settle open decisions 1 and 2.
+- Cut anything the PoCs showed isn't needed, such as the pane wrapper.
+
+The design isn't frozen until this is done.
+
+### Phase 1: Walking skeleton
+
+> **Status (2026-12-17): done.** 5 of 5 runs passed with haiku, without touching backend's pane. The runs covered the background-task path and a human typing in frontend when the reply arrived. Integration surprises are folded into §2.1, §3, §4, §5 and §8.1; evidence is in `skeleton/README.md`.
+**Goal:** scenario 1 working end to end, ugly, by joining the PoCs. It surfaces problems that only appear when the pieces meet, such as delivery racing hook state or a reply landing while you're typing, before we commit to an architecture.
+- Two hand-made VMs, `frontend` and `backend`, built as in P5, with the P3 hooks and the P4 shim offering just `a2a_send_task` and `a2a_reply`.
+- A single-file broker with an in-memory inbox and no ACL, config files or audit. Delivery is P2's script.
+- Config is hard-coded, and starting things by hand is fine.
+- **Done when:** frontend asks backend for an API change, backend makes it and replies, and frontend carries on. This must work three times in a row without touching backend's pane.
+- **Output:** a list of integration surprises, folded into this plan, which also settles open decision 3. The skeleton code is thrown away, like the spikes.
+
+### Phase 2: Core (the real Go project)
+Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The build order goes from the parts that are testable without VMs to the parts that need them:
+- [x] Go module: one `smolmesh` binary (host CLI + daemon, plus `guest` subcommands cross-compiled for `linux/arm64`).
+- [x] Mesh and project config, the spec resolver (repo spec, then mesh overrides, then defaults), `add`, `list` and `spec`. All of this is unit-testable with no VMs. Slice 1 also includes the state machine (`internal/state`) and wire framing (`internal/wire`); 239 tests pass.
+- [x] Broker: ACL, inboxes, delivery state machine with guards, async replies, trace stamping, guardrails, audit. Tested against fake Rex and smolvm drivers (slice 2: 379 tests, including the five skeleton runs as scripted scenarios). Also the control socket, plus `status`, `accept`, `approve`, `deny` and live `list --watch`.
+- [x] smolvm and Rex drivers, the template builder and cache, and the Claude harness adapter (install / render / launch / hooks). All are tested against real smolvm, real Rex (throwaway servers) and real Claude under `SMOLMESH_IT=1`.
+- [x] Guest MCP server and hooks (`smolmesh guest mcp|hook`, a static linux/arm64 build mounted at `/opt/smolmesh`). Base image with Claude Code.
+- [x] `daemon`, `open`, `up`, `down`, `stop`, `restart`, `status`, `log`, `rollback`, `build`, `reset`. State is persisted in SQLite.
+- [x] Scenario 1 works end to end through the real binary: 3 of 3 runs in a row on haiku, plus a long (background) delegation, recovery from a killed exec, a user stop and a daemon restart mid-task (`e2e/`, 2026-12-17).
+- [ ] Follow-ups found by the e2e run:
+  - code the stop/restart rules above (vanished block = stopped, ignore an old session's hooks, `reset` cancels tasks, recreate an emptied session);
+  - add the e2e as a repeatable `make e2e`;
+  - one guest IT flake (a connection reset at the lost-mid-call step).
+- [ ] VM tabs (§2, §5): `smolmesh shell`, `windows:` opened in the VM (`host: true` opt-out), non-agent tabs kept out of stop and human-active detection, the `rex: host` tab replacement, and `rex: vm` (the P8 template layer, the hardened root workload, one Rex driver per VM server). `rex: vm` becomes the default once Rex.app attaches to a VM's server.
+
+### Phase 3: Lifecycle & coordination
+- [ ] `on-demand` start and stop, `wait=true` sync delegation (if P4 allows), `inbound: ask` with `accept`.
+- [ ] Orchestrator (`lead`) with read-only project mounts. `reads:` peeks. Settles open decision 4.
+- [ ] `agy` harness. Approvals, checkpoints, `rollback`.
+
+### Phase 4: Multi-host
+- [ ] P7 first, then `hosts:`, `link --stdio`, `name@host`, remote Rex sessions, Linux/KVM, systemd units.
+
+### Phase 5: Ecosystem
+- [ ] `ephemeral` task workers (VM copy per task), Codex/Gemini harnesses, A2A HTTP endpoint, `smolmesh move`, Windows.
+
+---
+
+## 11. Open decisions
+
+Each one is settled at the point named in brackets.
+
+1. **Language** [P3/P4]: **Decided: Go.** Go SDK v1.9.1 handles Claude's MCP protocol, and static `linux/arm64` guest binaries work.
+2. **Default `inbound` when you're driving the target** [P2]: **Decided: `auto` unless active.** Messages are sent automatically, except while you're human-active in the pane (§3), when they ask first. `ask` and `queue` stay available per agent.
+3. **Where backend's changes land** [walking skeleton]: **Decided: the current branch by default.**
+   - It worked 4 of 4 times in the skeleton, and it's what you'd get running Claude in the repo yourself.
+   - Every inbound task is checkpointed first (`refs/smolmesh/checkpoints/<task>`), and the reply carries the commit SHA, so `smolmesh rollback` undoes it in one step.
+   - The per-project opt-in `land: branch` lands on `smolmesh/<task>` from the current HEAD. It isn't the default: it moves your checkout, so your editor's view switches branch, and a second task stacks on the first.
+4. **Orchestrator placement** [Phase 3]: a VM with read-only mounts (safe), or on the host with full Rex access (more powerful, but it can drive any pane)?
+5. **`wait=true` behaviour** [P4]: **Decided: keep Claude's default 2-minute hand-off to the background.** Short delegations return in the turn. Longer ones run as a background task, and the reply starts a new turn by itself (§4.2).
+6. **Host login unused for 8 h or more** [P6]: **Decided:**
+   - **Default:** when the host login is close to expiring and nothing has refreshed it, smolmesh asks you (a Rex badge or notification) to run the host harness once.
+   - **Opt-in for always-on agents:** a long-lived token from `smolmesh login claude` (it runs `setup-token`; one browser click), used instead of the host login.
+   - **Never:** smolmesh refreshing the host login itself.
+   - The login's hard end (`refreshTokenExpiresAt`) gets the same prompt.
+7. **Build output shared by the VM and the host** [P8]: `/workspace` is the same folder on both sides, so platform-specific output collides. `npm install` in the VM writes Linux native modules into `node_modules`, which then break on the Mac, and the same goes for Python venvs, Rust `target/` and compiled extensions. This happens whenever you also work on the project from your Mac, even with every tab in the VM. Options:
+   - **(a)** mount VM-only storage over known output folders (`node_modules`, `.venv`, `target`), listed in the spec with defaults per toolchain. The agent and VM tabs see their own copy, and the Mac keeps its own.
+   - **(b)** do nothing, and document that the project is built in one place.
+   - **(c)** set per-platform paths through environment variables (`CARGO_TARGET_DIR`, `UV_PROJECT_ENVIRONMENT`), where the tool supports it.

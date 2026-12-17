@@ -1,0 +1,263 @@
+package claude
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/creds"
+	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
+	"github.com/smolmesh/smolmesh/internal/spec"
+)
+
+const ph = "SMOL_PLACEHOLDER_CLAUDE_0123456789ABCDEF0123456789ABCDEF"
+
+type fakeVM struct {
+	out   string
+	calls [][]string
+}
+
+func (f *fakeVM) Output(_ context.Context, name string, _ smolvm.ExecOpts, argv []string) ([]byte, error) {
+	f.calls = append(f.calls, append([]string{name}, argv...))
+	return []byte(f.out), nil
+}
+
+type fakeCreds struct{ n int }
+
+func (f *fakeCreds) Ensure(context.Context, *spec.Spec, *spec.Plan) error { f.n++; return nil }
+
+func setup(t *testing.T, mesh, repoSpec string) (*spec.Spec, *spec.Plan, string) {
+	t.Helper()
+	home, proj := t.TempDir(), t.TempDir()
+	if repoSpec != "" {
+		os.WriteFile(filepath.Join(proj, config.SpecFileName), []byte(repoSpec), 0o644)
+	}
+	m, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  a: { path: "+proj+mesh+" }\n"), "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := spec.Resolve(m, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := spec.PlanSpawn(s, spec.Env{Dir: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, p, home
+}
+
+func readJSON(t *testing.T, path string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v map[string]any
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return v
+}
+
+func TestRenderFresh(t *testing.T) {
+	s, p, home := setup(t, "", "agent: { instructions: \"Reply with diffs.\" }\n")
+	// What creds would have projected: non-secret meta only matters here.
+	os.MkdirAll(filepath.Join(home, "secrets"), 0o700)
+	os.WriteFile(creds.TokenFile(home), []byte("sk-ant-oat01-FAKE"), 0o600)
+	os.WriteFile(creds.MetaFile(home), []byte(`{"expiresAt":1,"scopes":["user:inference","user:profile","user:sessions:claude_code"],"subscriptionType":"max","rateLimitTier":"tier"}`), 0o600)
+	vm, cr := &fakeVM{out: ph}, &fakeCreds{}
+	now := time.UnixMilli(1797500000000)
+	r := &Renderer{VM: vm, Creds: cr, Home: home, Now: func() time.Time { return now }}
+	if err := r.Render(context.Background(), s, p, true); err != nil {
+		t.Fatal(err)
+	}
+	if cr.n != 1 {
+		t.Error("credentials not ensured")
+	}
+	if got := strings.Join(vm.calls[0], " "); got != `a-agent sh -c printf %s "$SMOLMESH_CLAUDE_TOKEN"` {
+		t.Errorf("placeholder exec = %s", got)
+	}
+	cfg := filepath.Join(s.StateDir(home), "claude")
+	if fi, _ := os.Stat(cfg); fi.Mode().Perm() != 0o700 {
+		t.Errorf("config dir mode %v", fi.Mode())
+	}
+	for _, name := range []string{settingsName, claudeJSONName, instructionName, credentialsName} {
+		fi, err := os.Stat(filepath.Join(cfg, name))
+		if err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v %v", name, fi, err)
+		}
+	}
+
+	st := readJSON(t, filepath.Join(cfg, settingsName))
+	hooks := st["hooks"].(map[string]any)
+	cmd := hooks["Stop"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"]
+	if cmd != "/opt/smolmesh/smolmesh guest hook Stop" {
+		t.Errorf("Stop hook = %v", cmd)
+	}
+	if st["disableAutoMode"] != "disable" || st["permissions"].(map[string]any)["defaultMode"] != "bypassPermissions" {
+		t.Errorf("permissions: %v / %v", st["disableAutoMode"], st["permissions"])
+	}
+	if env := st["env"].(map[string]any); env["DISABLE_AUTOUPDATER"] != "1" || env["ENABLE_CLAUDEAI_MCP_SERVERS"] != "false" {
+		t.Errorf("env = %v", env)
+	}
+
+	cj := readJSON(t, filepath.Join(cfg, claudeJSONName))
+	if cj["hasCompletedOnboarding"] != true || cj["projects"].(map[string]any)["/workspace"].(map[string]any)["hasTrustDialogAccepted"] != true {
+		t.Errorf(".claude.json = %v", cj)
+	}
+	mcp := cj["mcpServers"].(map[string]any)["smolmesh"].(map[string]any)
+	if mcp["command"] != "/opt/smolmesh/smolmesh" || mcp["args"].([]any)[1] != "mcp" {
+		t.Errorf("mcp = %v", mcp)
+	}
+
+	md, _ := os.ReadFile(filepath.Join(cfg, instructionName))
+	if !strings.HasPrefix(string(md), instructionsHeader) || !strings.Contains(string(md), "Reply with diffs.") {
+		t.Errorf("CLAUDE.md = %q", md)
+	}
+
+	oauth := readJSON(t, filepath.Join(cfg, credentialsName))["claudeAiOauth"].(map[string]any)
+	if oauth["accessToken"] != ph || oauth["subscriptionType"] != "max" || len(oauth["scopes"].([]any)) != 3 {
+		t.Errorf("credentials = %v", oauth)
+	}
+	if _, ok := oauth["refreshToken"]; ok {
+		t.Error("a refresh token in the VM's credentials")
+	}
+	if exp := int64(oauth["expiresAt"].(float64)); exp != now.Add(365*24*time.Hour).UnixMilli() {
+		t.Errorf("expiresAt = %d", exp)
+	}
+	// No real token anywhere in the state dir.
+	filepath.Walk(s.StateDir(home), func(path string, fi os.FileInfo, _ error) error {
+		if fi.Mode().IsRegular() {
+			if b, _ := os.ReadFile(path); strings.Contains(string(b), "sk-ant-") {
+				t.Errorf("%s holds a token", path)
+			}
+		}
+		return nil
+	})
+}
+
+func TestRenderMergesExisting(t *testing.T) {
+	s, p, home := setup(t, "", "")
+	cfg := filepath.Join(s.StateDir(home), "claude")
+	os.MkdirAll(cfg, 0o700)
+	os.WriteFile(filepath.Join(cfg, settingsName), []byte(`{"model":"sonnet","hooks":{"Old":[]},"statusLine":{"type":"command"}}`), 0o600)
+	os.WriteFile(filepath.Join(cfg, claudeJSONName), []byte(`{"theme":"light","numStartups":12,"firstStartTime":"2026-12-17T10:00:00Z","lastPlanModeUse":1797500000123,
+"projects":{"/workspace":{"history":[{"display":"hi"}],"lastSessionId":"abc","hasTrustDialogAccepted":false},"/other":{"x":1}},
+"mcpServers":{"stale":{"command":"x"}}}`), 0o600)
+	os.WriteFile(filepath.Join(cfg, instructionName), []byte(instructionsHeader+"old instructions"), 0o600)
+	r := &Renderer{VM: &fakeVM{out: ph}, Home: home}
+	if err := r.Render(context.Background(), s, p, false); err != nil {
+		t.Fatal(err)
+	}
+	st := readJSON(t, filepath.Join(cfg, settingsName))
+	if st["model"] != "sonnet" || st["statusLine"] == nil {
+		t.Errorf("lost user settings: %v", st)
+	}
+	if _, ok := st["hooks"].(map[string]any)["Old"]; ok {
+		t.Error("hooks not replaced wholesale")
+	}
+	raw, _ := os.ReadFile(filepath.Join(cfg, claudeJSONName))
+	if !strings.Contains(string(raw), "1797500000123") {
+		t.Errorf("a millisecond timestamp lost precision:\n%s", raw)
+	}
+	cj := readJSON(t, filepath.Join(cfg, claudeJSONName))
+	ws := cj["projects"].(map[string]any)["/workspace"].(map[string]any)
+	if cj["theme"] != "light" || cj["numStartups"] != 12.0 || ws["lastSessionId"] != "abc" || ws["history"] == nil || ws["hasTrustDialogAccepted"] != true {
+		t.Errorf("merge lost Claude's state or didn't trust: %v", cj)
+	}
+	if cj["projects"].(map[string]any)["/other"] == nil {
+		t.Error("lost another project")
+	}
+	if _, ok := cj["mcpServers"].(map[string]any)["stale"]; ok {
+		t.Error("MCP servers not owned by the spec")
+	}
+	if _, err := os.Stat(filepath.Join(cfg, instructionName)); !os.IsNotExist(err) {
+		t.Error("our CLAUDE.md kept after the spec dropped its instructions")
+	}
+	// A CLAUDE.md that isn't ours stays.
+	os.WriteFile(filepath.Join(cfg, instructionName), []byte("mine"), 0o600)
+	if err := r.Render(context.Background(), s, p, false); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(cfg, instructionName)); string(b) != "mine" {
+		t.Error("removed a CLAUDE.md smolmesh didn't write")
+	}
+}
+
+func TestRenderNeverFollowsGuestSymlinks(t *testing.T) {
+	s, p, home := setup(t, "", "")
+	outside := t.TempDir()
+	victim := filepath.Join(outside, "victim.json")
+	os.WriteFile(victim, []byte(`{"secret":"host-only"}`), 0o600)
+	cfg := filepath.Join(s.StateDir(home), "claude")
+	os.MkdirAll(cfg, 0o700)
+	// The guest plants links to host paths (they resolve on the host).
+	os.Symlink(victim, filepath.Join(cfg, claudeJSONName))
+	os.Symlink(victim, filepath.Join(cfg, settingsName))
+	r := &Renderer{VM: &fakeVM{out: ph}, Home: home}
+	if err := r.Render(context.Background(), s, p, true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != `{"secret":"host-only"}` {
+		t.Errorf("wrote through a symlink: %s", b)
+	}
+	cj, _ := os.ReadFile(filepath.Join(cfg, claudeJSONName))
+	if strings.Contains(string(cj), "host-only") {
+		t.Error("read a host file through a symlink into the guest's config")
+	}
+	if fi, _ := os.Lstat(filepath.Join(cfg, settingsName)); fi.Mode()&os.ModeSymlink != 0 {
+		t.Error("settings.json is still a symlink")
+	}
+
+	// The whole config dir replaced by a link to a host dir.
+	os.RemoveAll(cfg)
+	os.Symlink(outside, cfg)
+	if err := r.Render(context.Background(), s, p, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, settingsName)); !os.IsNotExist(err) {
+		t.Error("rendered into the symlinked host dir")
+	}
+	if fi, _ := os.Lstat(cfg); !fi.IsDir() {
+		t.Error("config dir not a real dir again")
+	}
+}
+
+func TestRenderRefusesNonPlaceholder(t *testing.T) {
+	s, p, home := setup(t, "", "")
+	for _, out := range []string{"", "sk-ant-oat01-REALLOOKINGTOKEN"} {
+		r := &Renderer{VM: &fakeVM{out: out}, Home: home}
+		err := r.Render(context.Background(), s, p, true)
+		if err == nil || strings.Contains(err.Error(), "sk-ant") {
+			t.Errorf("%q: err = %v", out, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(s.StateDir(home), "claude", credentialsName)); !os.IsNotExist(err) {
+		t.Error("wrote credentials without a placeholder")
+	}
+}
+
+func TestRenderAPIKey(t *testing.T) {
+	s, p, home := setup(t, ", auth: { claude: { api_key: env:K } }", "")
+	cfg := filepath.Join(s.StateDir(home), "claude")
+	os.MkdirAll(cfg, 0o700)
+	os.WriteFile(filepath.Join(cfg, credentialsName), []byte(`{}`), 0o600)
+	r := &Renderer{VM: &fakeVM{out: "SMOL_PLACEHOLDER_ANTHROPIC_ABCDEF0123456789ABCDEF0123456789"}, Home: home}
+	if err := r.Render(context.Background(), s, p, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(cfg, credentialsName)); !os.IsNotExist(err) {
+		t.Error("kept a credentials file next to an API key")
+	}
+	cj := readJSON(t, filepath.Join(cfg, claudeJSONName))
+	approved := cj["customApiKeyResponses"].(map[string]any)["approved"].([]any)
+	if len(approved) != 1 || approved[0] != "ABCDEF0123456789ABCDEF0123456789"[12:] {
+		t.Errorf("approved = %v", approved)
+	}
+}

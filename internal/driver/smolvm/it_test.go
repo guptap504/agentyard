@@ -1,0 +1,95 @@
+package smolvm
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/ittest"
+)
+
+// TestITMachineLifecycle drives a real VM: create with labels, start, exec,
+// stop, delete, and the errors in between.
+func TestITMachineLifecycle(t *testing.T) {
+	ittest.Require(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	c := New(ittest.Home(t))
+	name := fmt.Sprintf("smtest-a-drv-%d", os.Getpid())
+	t.Cleanup(func() { c.Delete(context.Background(), name) })
+
+	if m, err := c.Machine(ctx, name); err != nil || m.Exists {
+		t.Fatalf("before create: %+v %v", m, err)
+	}
+	argv := []string{"smolvm", "machine", "create", "--name", name, "-I", "debian:trixie-slim", "--label", "smolmesh.agent=drv", "--label", "smolmesh.create=a=b"}
+	if err := c.Create(ctx, argv); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Create(ctx, argv); !errors.Is(err, ErrConflict) {
+		t.Errorf("second create: %v, want ErrConflict", err)
+	}
+	m, err := c.Machine(ctx, name)
+	if err != nil || !m.Exists || m.Running || m.Labels["smolmesh.agent"] != "drv" || m.Labels["smolmesh.create"] != "a=b" {
+		t.Fatalf("created: %+v %v", m, err)
+	}
+	ms, err := c.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, m := range ms {
+		found = found || (m.Name == name && m.Labels["smolmesh.agent"] == "drv")
+	}
+	if !found {
+		t.Errorf("%s not in ls with its labels", name)
+	}
+
+	if err := c.Start(ctx, name); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(ctx, name); err != nil {
+		t.Errorf("start when running: %v", err)
+	}
+	if m, _ := c.Machine(ctx, name); !m.Running {
+		t.Errorf("not running after start: %+v", m)
+	}
+	out, err := c.Output(ctx, name, ExecOpts{User: "root", Env: []string{"X=hello"}}, []string{"sh", "-c", `echo "$X $(id -un)"`})
+	if err != nil || strings.TrimSpace(string(out)) != "hello root" {
+		t.Errorf("exec: %q %v", out, err)
+	}
+	_, err = c.Output(ctx, name, ExecOpts{}, []string{"sh", "-c", "echo bad >&2; exit 3"})
+	var ee *ExitError
+	if !errors.As(err, &ee) || ee.ExitCode != 3 || !strings.Contains(ee.Stderr, "bad") {
+		t.Errorf("failing exec: %v", err)
+	}
+	out, err = c.Output(ctx, name, ExecOpts{Stdin: []byte("piped\n")}, []string{"cat"})
+	if err != nil || string(out) != "piped\n" {
+		t.Errorf("stdin exec: %q %v", out, err)
+	}
+
+	if err := c.Stop(ctx, name); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := c.Machine(ctx, name); m.Running {
+		t.Errorf("running after stop: %+v", m)
+	}
+	if _, err := c.Output(ctx, name, ExecOpts{}, []string{"true"}); !errors.Is(err, ErrNotRunning) {
+		t.Errorf("exec on a stopped VM: %v, want ErrNotRunning", err)
+	}
+	if err := c.Delete(ctx, name); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(ctx, name); err != nil {
+		t.Errorf("second delete: %v", err)
+	}
+	if m, _ := c.Machine(ctx, name); m.Exists {
+		t.Errorf("exists after delete: %+v", m)
+	}
+	if err := c.Start(ctx, name); !errors.Is(err, ErrNotFound) {
+		t.Errorf("start of a deleted VM: %v, want ErrNotFound", err)
+	}
+}

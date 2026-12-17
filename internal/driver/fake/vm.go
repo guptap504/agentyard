@@ -1,0 +1,247 @@
+// Package fake has in-memory drivers for broker tests: a smolvm with
+// machines and labels, a template cache, a harness renderer, and a Rex
+// server with sessions, blocks, screens and events.
+package fake
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/spec"
+)
+
+// VM is a fake smolvm. Calls records every operation as "op name", e.g.
+// "create backend-agent".
+type VM struct {
+	mu       sync.Mutex
+	machines map[string]*driver.Machine
+	calls    []string
+	execs    map[string][][]string
+	// Fail makes the named op ("create", "start", …) fail once.
+	Fail map[string]error
+}
+
+// NewVM returns a smolvm with no machines.
+func NewVM() *VM {
+	return &VM{machines: map[string]*driver.Machine{}, execs: map[string][][]string{}, Fail: map[string]error{}}
+}
+
+// Put adds or replaces a machine, as if made earlier.
+func (v *VM) Put(m driver.Machine) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	m.Exists = true
+	v.machines[m.Name] = &m
+}
+
+// Calls returns the operations so far.
+func (v *VM) Calls() []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return append([]string(nil), v.calls...)
+}
+
+// Execs returns the argv of every Exec into the named machine.
+func (v *VM) Execs(name string) [][]string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return append([][]string(nil), v.execs[name]...)
+}
+
+// StopMachine stops a machine underneath the broker (the VM died).
+func (v *VM) StopMachine(name string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if m := v.machines[name]; m != nil {
+		m.Running = false
+	}
+}
+
+func (v *VM) record(op, name string) error {
+	v.calls = append(v.calls, op+" "+name)
+	if err := v.Fail[op]; err != nil {
+		delete(v.Fail, op)
+		return err
+	}
+	return nil
+}
+
+func (v *VM) Machine(_ context.Context, name string) (driver.Machine, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if m := v.machines[name]; m != nil {
+		c := *m
+		return c, nil
+	}
+	return driver.Machine{Name: name}, nil
+}
+
+// Create reads --name and --label from a `smolvm machine create` argv.
+func (v *VM) Create(_ context.Context, argv []string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	m := &driver.Machine{Exists: true, Labels: map[string]string{}}
+	for i := 0; i+1 < len(argv); i++ {
+		switch argv[i] {
+		case "--name":
+			m.Name = argv[i+1]
+		case "--label":
+			k, val, _ := strings.Cut(argv[i+1], "=")
+			m.Labels[k] = val
+		}
+	}
+	if err := v.record("create", m.Name); err != nil {
+		return err
+	}
+	if v.machines[m.Name] != nil {
+		return fmt.Errorf("fake smolvm: machine %s already exists", m.Name)
+	}
+	v.machines[m.Name] = m
+	return nil
+}
+
+func (v *VM) Start(_ context.Context, name string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if err := v.record("start", name); err != nil {
+		return err
+	}
+	m := v.machines[name]
+	if m == nil {
+		return fmt.Errorf("fake smolvm: no machine %s", name)
+	}
+	m.Running = true
+	return nil
+}
+
+func (v *VM) Stop(_ context.Context, name string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if err := v.record("stop", name); err != nil {
+		return err
+	}
+	if m := v.machines[name]; m != nil {
+		m.Running = false
+	}
+	return nil
+}
+
+func (v *VM) Delete(_ context.Context, name string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if err := v.record("delete", name); err != nil {
+		return err
+	}
+	delete(v.machines, name)
+	return nil
+}
+
+func (v *VM) Exec(_ context.Context, name string, argv []string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	m := v.machines[name]
+	if m == nil || !m.Running {
+		return fmt.Errorf("fake smolvm: %s isn't running", name)
+	}
+	v.execs[name] = append(v.execs[name], append([]string(nil), argv...))
+	return nil
+}
+
+// Templates is a fake template cache.
+type Templates struct {
+	mu     sync.Mutex
+	have   map[string]bool
+	builds []string
+	// OnBuild runs during Build, e.g. to look at the broker meanwhile.
+	OnBuild func(t spec.TemplatePlan)
+	// Steps, if set, are reported as the build's template.step progress,
+	// as the real builder does.
+	Steps []string
+	// Fail, if set, fails the next Build at its last step.
+	Fail error
+}
+
+func NewTemplates(hashes ...string) *Templates {
+	t := &Templates{have: map[string]bool{}}
+	for _, h := range hashes {
+		t.have[h] = true
+	}
+	return t
+}
+
+func (t *Templates) Have(_ context.Context, p spec.TemplatePlan) (bool, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.have[p.Hash], nil
+}
+
+func (t *Templates) Build(ctx context.Context, p spec.TemplatePlan) error {
+	if t.OnBuild != nil {
+		t.OnBuild(p)
+	}
+	rep := progress.From(ctx)
+	t.mu.Lock()
+	steps, fail := t.Steps, t.Fail
+	t.Fail = nil
+	t.mu.Unlock()
+	for i, what := range steps {
+		label := fmt.Sprintf("%d/%d %s", i+1, len(steps), what)
+		detail := map[string]any{"i": i + 1, "of": len(steps), "what": what}
+		rep.Start(progress.StepTemplateStep, label, detail)
+		if fail != nil && i == len(steps)-1 {
+			return fmt.Errorf("template %s, step %d (%s): %w", p.Hash, i+1, what, fail)
+		}
+		rep.Info(progress.StepTemplateOutput, "fake output of "+what, nil)
+		rep.OK(progress.StepTemplateStep, label, detail)
+	}
+	if fail != nil {
+		return fail
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.builds = append(t.builds, p.Hash)
+	t.have[p.Hash] = true
+	return nil
+}
+
+// Forget removes a template from the cache.
+func (t *Templates) Forget(hash string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.have, hash)
+}
+
+// Builds lists the hashes built so far.
+func (t *Templates) Builds() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]string(nil), t.builds...)
+}
+
+// Harness records renders.
+type Harness struct {
+	mu      sync.Mutex
+	renders []string
+}
+
+func (h *Harness) Render(_ context.Context, s *spec.Spec, _ *spec.Plan, created bool) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	r := s.Name
+	if created {
+		r += " (created)"
+	}
+	h.renders = append(h.renders, r)
+	return nil
+}
+
+// Renders lists "name" or "name (created)" per render.
+func (h *Harness) Renders() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.renders...)
+}

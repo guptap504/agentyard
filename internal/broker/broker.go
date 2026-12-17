@@ -1,0 +1,399 @@
+// Package broker is smolmesh's daemon core (PLAN.md §3, §4): the registry
+// and ACL, tasks and inboxes, the delivery state machine with its guards,
+// spawning stopped agents, recovery, trace stamping and guardrails,
+// approvals, checkpoints and the audit trail.
+//
+// It reaches the world only through package driver (smolvm, Rex, the
+// harness adapter), a Checkpointer and a Recorder, and reads time only from
+// a clock.Clock, so every rule runs in tests against fakes on a fake clock.
+//
+// Concurrency: one mutex guards all state. Driver calls (I/O) are never
+// made while holding it. Each agent has at most one delivery pump running;
+// pumps run on clock timers, so on the fake clock they run inside Advance.
+package broker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/audit"
+	"github.com/smolmesh/smolmesh/internal/checkpoint"
+	"github.com/smolmesh/smolmesh/internal/clock"
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/smolmesh/smolmesh/internal/state"
+)
+
+// Checkpointer records a project folder before an inbound task (§4.2).
+type Checkpointer interface {
+	Checkpoint(ctx context.Context, dir, task string) (sha string, err error)
+}
+
+// Recorder is the audit trail.
+type Recorder interface {
+	Record(audit.Entry) error
+}
+
+// Options are the delivery timings. Zero values take the defaults.
+type Options struct {
+	PollEvery      time.Duration // how often held deliveries are re-checked (250 ms)
+	ConfirmTimeout time.Duration // how long to wait for the UserPromptSubmit that confirms a send (5 s)
+	ProgressEvery  time.Duration // progress on a waiting a2a_send_task (30 s)
+	DefaultWait    time.Duration // a2a_send_task's default timeout (30 min)
+	MaxWait        time.Duration // and its cap (60 min)
+	QuietSample    time.Duration // human active: the box must be unchanged across this gap (1 s)
+	MaxInline      int           // envelopes longer than this are pasted as a notice (16 KiB)
+}
+
+func (o *Options) defaults() {
+	def := func(d *time.Duration, v time.Duration) {
+		if *d <= 0 {
+			*d = v
+		}
+	}
+	def(&o.PollEvery, 250*time.Millisecond)
+	def(&o.ConfirmTimeout, 5*time.Second)
+	def(&o.ProgressEvery, 30*time.Second)
+	def(&o.DefaultWait, 30*time.Minute)
+	def(&o.MaxWait, 60*time.Minute)
+	def(&o.QuietSample, time.Second)
+	if o.MaxInline <= 0 {
+		o.MaxInline = 16 << 10
+	}
+}
+
+// Config is what a broker needs.
+type Config struct {
+	Dir  string // smolmesh home: agents/, state/, templates/
+	Mesh *config.Mesh
+	TZ   string // host time zone, passed to agents
+
+	VM          driver.VM
+	Rex         driver.Rex
+	Templates   driver.Templates
+	Harness     driver.Harness
+	Checkpoints Checkpointer // default checkpoint.Git{}
+	Audit       Recorder     // nil: no audit trail
+	Store       Store        // nil: nothing survives a restart
+	Clock       clock.Clock  // default clock.Real{}
+	// Resolve re-reads an agent's spec at each spawn ("spawning always
+	// rebuilds it from the spec"). Default: spec.Resolve on Mesh.
+	Resolve func(addr string) (*spec.Spec, error)
+	// Progress gets the step-by-step account of every spawn and recovery
+	// (nil: none). It is called with the broker's lock held: it must not
+	// block or call back into the broker.
+	Progress progress.Sink
+
+	Options Options
+}
+
+// Broker is one host's daemon core.
+type Broker struct {
+	cfg Config
+	clk clock.Clock
+	ctx context.Context // ends at Close; driver calls use it
+
+	mu      sync.Mutex
+	cancel  context.CancelFunc
+	agents  map[string]*agent // local agents by address
+	byBlock map[string]*agent
+	specs   []*spec.Spec // every agent in the mesh, remote ones too
+	tasks   map[string]*Task
+	traces  map[string]int // trace id → tasks in it
+	nTask   int
+	nTrace  int
+	live    map[string]registry.Live // last published
+	subs    map[int]func(string, registry.Live)
+	nSub    int
+	closed  bool
+	stopRex func()
+	notice  string            // a mesh-wide notice badge (SetNotice)
+	saved   map[string]string // what the Store holds, to write only changes
+}
+
+// New makes a broker for the mesh's local agents. Every agent starts
+// unknown (broker_restart) until Start finds out more.
+func New(cfg Config) (*Broker, error) {
+	if cfg.VM == nil || cfg.Rex == nil || cfg.Templates == nil || cfg.Harness == nil {
+		return nil, errors.New("broker: VM, Rex, Templates and Harness drivers are required")
+	}
+	if cfg.Clock == nil {
+		cfg.Clock = clock.Real{}
+	}
+	if cfg.Checkpoints == nil {
+		cfg.Checkpoints = checkpoint.Git{}
+	}
+	if cfg.Resolve == nil {
+		m := cfg.Mesh
+		cfg.Resolve = func(addr string) (*spec.Spec, error) { return spec.Resolve(m, addr) }
+	}
+	cfg.Options.defaults()
+	ctx, cancel := context.WithCancel(context.Background())
+	b := &Broker{
+		cfg: cfg, clk: cfg.Clock, ctx: ctx, cancel: cancel,
+		agents: map[string]*agent{}, byBlock: map[string]*agent{}, tasks: map[string]*Task{},
+		traces: map[string]int{}, live: map[string]registry.Live{}, subs: map[int]func(string, registry.Live){},
+		saved: map[string]string{},
+	}
+	specs, err := spec.ResolveAll(cfg.Mesh)
+	if err != nil {
+		return nil, err
+	}
+	b.specs = specs
+	for _, s := range specs {
+		if !s.Local() {
+			continue // its own host's daemon runs it (§7)
+		}
+		b.agents[s.Address()] = &agent{addr: s.Address(), spec: s, m: state.New()}
+	}
+	return b, nil
+}
+
+// Start loads the persisted tasks and blocks, subscribes to Rex, matches
+// each agent with what's running (see reconcile), rebuilds the delivery
+// queues and starts the delivery clock. Agents that are still running stay
+// unknown until their next hook.
+func (b *Broker) Start() error {
+	b.mu.Lock()
+	recs, err := b.load()
+	b.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("broker: loading state: %w", err)
+	}
+	stop, err := b.cfg.Rex.WatchServer(b.ctx, b.onServerEvent)
+	if err != nil {
+		return fmt.Errorf("broker: rex events: %w", err)
+	}
+	instance, err := b.cfg.Rex.Instance(b.ctx)
+	if err != nil {
+		stop()
+		return fmt.Errorf("broker: rex server: %w", err)
+	}
+	b.mu.Lock()
+	b.stopRex = stop
+	agents := b.agentList()
+	b.mu.Unlock()
+	for _, a := range agents {
+		if err := b.reconcile(a, recs[a.addr], instance); err != nil {
+			return err
+		}
+	}
+	b.mu.Lock()
+	b.requeue()
+	b.persistLocked()
+	b.mu.Unlock()
+	b.clk.AfterFunc(b.cfg.Options.PollEvery, b.tick)
+	b.publish()
+	return nil
+}
+
+// Close stops the broker, leaving every agent running. Waiting calls
+// return (their tasks go on; replies are typed in after the next start).
+// The state is persisted first.
+func (b *Broker) Close() {
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
+	b.persistLocked()
+	b.closed = true
+	stop := b.stopRex
+	var watches []func()
+	for _, a := range b.agents {
+		if a.stopWatch != nil {
+			watches = append(watches, a.stopWatch)
+		}
+	}
+	for _, t := range b.tasks {
+		t.closeWaiters()
+	}
+	b.mu.Unlock()
+	b.cancel()
+	if stop != nil {
+		stop()
+	}
+	for _, f := range watches {
+		f()
+	}
+}
+
+// tick re-checks every agent: held deliveries, the start check, badges and
+// time-driven state changes (the settle window, start timers).
+func (b *Broker) tick() {
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
+	agents := b.agentList()
+	b.mu.Unlock()
+	for _, a := range agents {
+		b.pump(a)
+	}
+	b.mu.Lock()
+	b.persistLocked()
+	b.mu.Unlock()
+	b.publish()
+	b.clk.AfterFunc(b.cfg.Options.PollEvery, b.tick)
+}
+
+// kick runs the agent's pump soon, outside the caller's goroutine (a hook
+// must be acked quickly: Claude waits for it).
+func (b *Broker) kick(a *agent) {
+	b.clk.AfterFunc(0, func() {
+		b.pump(a)
+		b.publish()
+	})
+}
+
+// agentList returns agents sorted by address. Callers hold mu.
+func (b *Broker) agentList() []*agent {
+	out := make([]*agent, 0, len(b.agents))
+	for _, a := range b.agents {
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].addr < out[j].addr })
+	return out
+}
+
+func (b *Broker) audit(e audit.Entry) {
+	if b.cfg.Audit == nil {
+		return
+	}
+	if e.At.IsZero() {
+		e.At = b.clk.Now()
+	}
+	_ = b.cfg.Audit.Record(e) // the audit trail must never stop delivery
+}
+
+// --- registry.Source and registry.Watcher ---
+
+// Live is every local agent's live state (registry.Source).
+func (b *Broker) Live(context.Context) (map[string]registry.Live, error) {
+	b.publish()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return maps.Clone(b.live), nil
+}
+
+// Subscribe calls fn with an agent's address and live state whenever it
+// changes, until the returned func is called. fn runs without the broker's
+// lock held.
+func (b *Broker) Subscribe(fn func(addr string, l registry.Live)) (cancel func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.nSub++
+	k := b.nSub
+	b.subs[k] = fn
+	return func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		delete(b.subs, k)
+	}
+}
+
+// Watch streams card changes until ctx ends (registry.Watcher).
+func (b *Broker) Watch(ctx context.Context, cards []registry.Card, fn func(registry.Card) error) error {
+	byAddr := map[string]registry.Card{}
+	for _, c := range cards {
+		byAddr[c.Address] = c
+	}
+	errc := make(chan error, 1)
+	cancel := b.Subscribe(func(addr string, l registry.Live) {
+		c, ok := byAddr[addr]
+		if !ok {
+			return
+		}
+		if err := fn(c.WithLive(l)); err != nil {
+			select {
+			case errc <- err:
+			default:
+			}
+		}
+	})
+	defer cancel()
+	select {
+	case <-ctx.Done():
+		return nil
+	case err := <-errc:
+		return err
+	case <-b.ctx.Done():
+		return nil
+	}
+}
+
+// publish recomputes every agent's live state and tells subscribers about
+// changes.
+func (b *Broker) publish() {
+	type change struct {
+		addr string
+		l    registry.Live
+	}
+	var changes []change
+	b.mu.Lock()
+	now := b.clk.Now()
+	for _, a := range b.agentList() {
+		l := b.liveOf(a, now)
+		if a.ready != nil {
+			task := ""
+			if l.Task != nil {
+				task = *l.Task
+			}
+			b.checkReady(a, stateView{st: l.State, why: l.StateReason, task: task})
+		}
+		old, seen := b.live[a.addr]
+		if seen && sameLive(old, l) {
+			continue
+		}
+		at := now
+		l.UpdatedAt = &at
+		b.live[a.addr] = l
+		changes = append(changes, change{a.addr, l})
+	}
+	subs := make([]func(string, registry.Live), 0, len(b.subs))
+	for _, fn := range b.subs {
+		subs = append(subs, fn)
+	}
+	b.mu.Unlock()
+	for _, c := range changes {
+		for _, fn := range subs {
+			fn(c.addr, c.l)
+		}
+	}
+}
+
+// liveOf is one agent's live state. Callers hold mu.
+func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
+	st, why := a.m.State(now), a.m.Reason(now)
+	if a.spawning && st == state.Stopped {
+		st, why = state.Starting, state.ReasonNone
+	}
+	l := registry.Live{State: st, StateReason: why, Inbox: a.inbox()}
+	if st != state.Stopped && a.spawnHash != "" {
+		stale := a.spawnHash != a.spec.TemplateHash()
+		l.Stale = &stale
+	}
+	if t := b.tasks[a.current]; t != nil && t.open() {
+		id, tr := t.ID, t.Trace
+		l.Task, l.Trace = &id, &tr
+	}
+	return l
+}
+
+func sameLive(a, b registry.Live) bool {
+	eq := func(x, y *string) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
+	eqb := func(x, y *bool) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
+	return a.State == b.State && a.StateReason == b.StateReason && eqb(a.Stale, b.Stale) &&
+		*a.Inbox == *b.Inbox && eq(a.Task, b.Task) && eq(a.Trace, b.Trace)
+}
+
+func vmName(s *spec.Spec) string { return s.Name + "-agent" }

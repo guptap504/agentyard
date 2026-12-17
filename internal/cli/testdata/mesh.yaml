@@ -1,0 +1,27 @@
+version: 1
+hosts:
+  devbox: ssh://me@devbox
+
+defaults:
+  harness: claude
+  image: ghcr.io/smolmesh/agent-base:latest
+  lifecycle: on-demand
+  idle_timeout: off            # opt-in; only for agents smolmesh started for a message and you never touched
+  inbound: auto                # auto (default: send unless you're active in the pane, then ask) | ask | queue
+  auth: {}                     # empty = reuse host logins; per harness e.g. claude: { api_key: keychain:anthropic }
+  egress: [github.com, registry.npmjs.org, proxy.golang.org]
+  guardrails: { max_hops: 6, max_tasks_per_trace: 12, max_turns_per_task: 25 }
+
+projects:
+  frontend: { path: ~/code/frontend, reads: [backend] }
+  backend:  { path: ~/code/backend, lifecycle: resident }
+  infra:    { path: ~/code/infra, approval_required: true }
+  trainer:  { path: ~/code/ml, host: devbox, inbound: auto }
+
+orchestrator:
+  lead: { coordinates: [frontend, backend, infra, trainer@devbox] }
+
+peers:                         # who may message whom (the orchestrator gets its coordinates list)
+  frontend: [backend]
+  backend:  [frontend, infra]
+  trainer@devbox: [backend]

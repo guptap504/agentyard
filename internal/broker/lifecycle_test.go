@@ -1,0 +1,360 @@
+package broker
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/smolmesh/smolmesh/internal/wire"
+)
+
+// working puts backend on t-1 from frontend: delivered and in its turn.
+func working(h *harness) *fakeClaude {
+	h.up("frontend")
+	be := h.up("backend")
+	sendNoWait(h, "frontend", "backend", taskMsg)
+	h.advance(3 * time.Second)
+	h.work("backend", "Editing main.go")
+	h.advance(time.Second)
+	if st := h.state("backend"); st != state.Working {
+		h.t.Fatalf("backend = %s", st)
+	}
+	return be
+}
+
+func (h *harness) task(id string) map[string]any {
+	h.t.Helper()
+	for _, t := range h.b.Tasks() {
+		if t.TaskID == id {
+			raw, _ := json.Marshal(t)
+			var m map[string]any
+			json.Unmarshal(raw, &m)
+			return m
+		}
+	}
+	h.t.Fatalf("no task %s", id)
+	return nil
+}
+
+func (h *harness) launchesOf(vm string) int {
+	n := 0
+	for _, l := range h.rex.Launches() {
+		if flagValue(l.Argv, "--name") == vm {
+			n++
+		}
+	}
+	return n
+}
+
+// stoppedBack checks the stop's effects: backend stopped and not
+// respawned, t-1 failed back to frontend as stopped by user, its VM
+// stopped.
+func stoppedBack(t *testing.T, h *harness) {
+	t.Helper()
+	h.advance(5 * time.Second)
+	if st := h.state("backend"); st != state.Stopped {
+		t.Errorf("backend = %s", st)
+	}
+	if n := h.launchesOf("backend-agent"); n != 1 {
+		t.Errorf("backend launched %d times", n)
+	}
+	if tk := h.task("t-1"); tk["status"] != wire.TaskFailed || tk["error"] != stoppedByUser {
+		t.Errorf("t-1 = %v", tk)
+	}
+	if p := h.pastes("frontend"); len(p) != 1 || !strings.Contains(p[0], "failed: stopped by user") {
+		t.Errorf("frontend got %q", p)
+	}
+	if !slices.Contains(h.vm.Calls(), "stop backend-agent") {
+		t.Errorf("VM not stopped: %v", h.vm.Calls())
+	}
+}
+
+// Closing the agent's window (block_closed with no child_exited) is a stop.
+func TestWindowClosedIsStop(t *testing.T) {
+	h := newHarness(t)
+	be := working(h)
+	h.rex.CloseByUser(be.block)
+	stoppedBack(t, h)
+	if !slices.Contains(h.auditKinds(""), "stopped") {
+		t.Error("no stopped audit")
+	}
+}
+
+// /exit: SessionEnd prompt_input_exit, then child_exited 0: a stop too.
+func TestExitIsStop(t *testing.T) {
+	h := newHarness(t)
+	be := working(h)
+	h.hookAt("backend", "SessionEnd", map[string]any{"reason": "prompt_input_exit"})
+	h.advance(time.Second) // nothing respawns between the hook and the exit
+	h.rex.ExitWith(be.block, 0)
+	stoppedBack(t, h)
+}
+
+// A child_exited 0 without /exit before it is still a crash: recovery.
+func TestExitZeroWithoutSessionEndRecovers(t *testing.T) {
+	h := newHarness(t)
+	be := working(h)
+	h.rex.ExitWith(be.block, 0)
+	h.advance(3 * time.Second)
+	if n := h.launchesOf("backend-agent"); n != 2 {
+		t.Errorf("backend launched %d times, want a recovery", n)
+	}
+	if tk := h.task("t-1"); tk["status"] != wire.TaskWorking {
+		t.Errorf("t-1 = %v", tk)
+	}
+}
+
+// smolmesh stop: the block is closed, the VM stopped, t-1 fails back; a new
+// task later starts it on demand.
+func TestStop(t *testing.T) {
+	h := newHarness(t)
+	be := working(h)
+	if err := h.b.Stop("backend"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(h.rex.Closes(), be.block) {
+		t.Errorf("closes = %v", h.rex.Closes())
+	}
+	stoppedBack(t, h)
+	sendNoWait(h, "frontend", "backend", "and a /healthz")
+	h.advance(3 * time.Second)
+	if n := h.launchesOf("backend-agent"); n != 2 || h.state("backend") != state.Working {
+		t.Errorf("a new task: %d launches, %s", n, h.state("backend"))
+	}
+}
+
+// smolmesh restart: close, VM stop, start again with --continue and the
+// cut-off task as the first prompt. The task doesn't fail.
+func TestRestart(t *testing.T) {
+	h := newHarness(t)
+	old := working(h).block
+	if err := h.b.Restart("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(3 * time.Second)
+	if !slices.Contains(h.rex.Closes(), old) || !slices.Contains(h.vm.Calls(), "stop backend-agent") {
+		t.Errorf("closes %v calls %v", h.rex.Closes(), h.vm.Calls())
+	}
+	l := h.rex.Launches()[len(h.rex.Launches())-1]
+	if !slices.Contains(l.Argv, "--continue") || !strings.HasPrefix(l.Argv[len(l.Argv)-1], "[a2a · from frontend · task t-1]") {
+		t.Errorf("relaunch = %q", l.Argv)
+	}
+	if tk := h.task("t-1"); tk["status"] != wire.TaskWorking {
+		t.Errorf("t-1 = %v", tk)
+	}
+	if p := h.pastes("frontend"); len(p) != 0 {
+		t.Errorf("frontend got %q", p)
+	}
+}
+
+func TestDown(t *testing.T) {
+	h := newHarness(t)
+	h.up("frontend")
+	h.up("backend")
+	if err := h.b.Down(); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(time.Second)
+	for _, a := range []string{"frontend", "backend"} {
+		if st := h.state(a); st != state.Stopped || !slices.Contains(h.vm.Calls(), "stop "+a+"-agent") {
+			t.Errorf("%s = %s, calls %v", a, st, h.vm.Calls())
+		}
+	}
+	if len(h.rex.Closes()) != 2 {
+		t.Errorf("closes = %v", h.rex.Closes())
+	}
+}
+
+// A Rex restart: the stale shell blocks are closed before the relaunch.
+func TestRexRestartClosesStaleBlocks(t *testing.T) {
+	h := newHarness(t)
+	fe := h.up("frontend")
+	old := fe.block
+	h.rex.RestartServer()
+	h.advance(3 * time.Second)
+	if !slices.Equal(h.rex.Closes(), []string{old}) {
+		t.Errorf("closes = %v", h.rex.Closes())
+	}
+	if h.claude("frontend").block == old || h.state("frontend") != state.Idle {
+		t.Errorf("not relaunched: %s", h.state("frontend"))
+	}
+}
+
+// Badges go to the pty the SessionStart hook reported; before one is
+// known, the pgrep form.
+func TestBadgeTTY(t *testing.T) {
+	h := newHarness(t)
+	h.up("frontend")
+	h.up("backend")
+	raw, _ := json.Marshal(map[string]any{"source": "resume"})
+	if _, err := h.b.Hook("backend", wire.HookParams{Event: "SessionStart", Input: raw, TTY: "/dev/pts/3"}, h.clk.Now()); err != nil {
+		t.Fatal(err)
+	}
+	h.b.SetNotice("the host Claude login expires soon: run claude on the host once")
+	h.advance(3 * time.Second)
+	last := func(vm string) []string {
+		e := h.vm.Execs(vm)
+		if len(e) == 0 {
+			t.Fatalf("no badge in %s", vm)
+		}
+		return e[len(e)-1]
+	}
+	if a := last("backend-agent"); a[2] != `[ -c "$1" ] && printf %s "$2" > "$1"` || a[4] != "/dev/pts/3" || !strings.HasPrefix(decodeBadge(a[5]), "error the host Claude login") {
+		t.Errorf("backend badge = %q", a)
+	}
+	if a := last("frontend-agent"); !strings.Contains(a[2], "pgrep -xo claude") {
+		t.Errorf("frontend badge = %q", a)
+	}
+	h.b.SetNotice("")
+	h.advance(time.Second)
+	if b := h.badges("backend"); b[len(b)-1] != "clear" {
+		t.Errorf("badges = %q", b)
+	}
+}
+
+// A replayed SessionStart (spooled while the broker was down) never put
+// the brief into context: it's typed at the next stable idle, once.
+func TestReplayedSessionStartTypesBrief(t *testing.T) {
+	h := newHarness(t)
+	h.up("backend")
+	raw, _ := json.Marshal(map[string]any{"source": "startup"})
+	for range 2 {
+		if _, err := h.b.Hook("backend", wire.HookParams{Event: "SessionStart", Input: raw, Replayed: true}, h.clk.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.advance(4 * time.Second)
+	p := h.pastes("backend")
+	if len(p) != 1 || !strings.HasPrefix(p[0], "[smolmesh brief] smolmesh brief (replaces any earlier") {
+		t.Fatalf("pastes = %q", p)
+	}
+	h.stop("backend", 0)
+	h.advance(5 * time.Second)
+	if n := len(h.pastes("backend")); n != 1 {
+		t.Errorf("brief typed %d times", n)
+	}
+}
+
+// A daemon restart: tasks, counters and blocks come back from the store.
+// Running agents are adopted and unknown until a hook; an undelivered
+// task is delivered; the in-progress one can be replied to; ids go on.
+func TestPersistAcrossRestart(t *testing.T) {
+	h := newHarness(t, withStore())
+	working(h)
+	sendNoWait(h, "frontend", "backend", "and a /healthz") // t-2: queued behind t-1
+	h.advance(time.Second)
+	launches := len(h.rex.Launches())
+
+	h.restartBroker()
+	for _, a := range []string{"frontend", "backend"} {
+		live, _ := h.b.Live(t.Context())
+		if l := live[a]; l.State != state.Unknown || l.StateReason != state.ReasonBrokerRestart {
+			t.Errorf("%s after restart = %s (%s)", a, l.State, l.StateReason)
+		}
+	}
+	if tk := h.task("t-1"); tk["status"] != wire.TaskWorking {
+		t.Errorf("t-1 = %v", tk)
+	}
+	if n := len(h.rex.Launches()); n != launches {
+		t.Errorf("a restart launched %d agents", n-launches)
+	}
+	// Hooks settle the state; the old blocks' Rex events still arrive.
+	h.mustCall("backend", wire.MethodReply, map[string]any{"task_id": "t-1", "summary": "Paginated."})
+	h.stop("backend", 0)
+	h.hookAt("frontend", "Stop", map[string]any{"background_tasks": []any{}})
+	h.rex.Status(h.claude("frontend").block, "idle", "")
+	h.advance(5 * time.Second)
+	if p := h.pastes("frontend"); len(p) != 1 || !strings.Contains(p[0], "Paginated.") {
+		t.Errorf("frontend got %q", p)
+	}
+	if p := h.pastes("backend"); len(p) != 2 || !strings.HasPrefix(p[1], "[a2a · from frontend · task t-2]") {
+		t.Errorf("backend got %q", p)
+	}
+	if id := sendNoWait(h, "frontend", "backend", "third"); id != "t-3" {
+		t.Errorf("next id = %s", id)
+	}
+	if tr := h.task("t-3")["trace"]; tr != "tr-3" {
+		t.Errorf("next trace = %v", tr)
+	}
+}
+
+// A daemon restart after a Rex restart: the persisted blocks are from the
+// old instance, so they're closed and the agents relaunched with
+// --continue, the working one with its task.
+func TestPersistStaleInstance(t *testing.T) {
+	h := newHarness(t, withStore())
+	old := working(h).block
+	h.b.Close()
+	h.rex.RestartServer() // nobody's listening
+	h.restartBroker()
+	h.advance(5 * time.Second)
+	if !slices.Contains(h.rex.Closes(), old) {
+		t.Errorf("closes = %v", h.rex.Closes())
+	}
+	if n := h.launchesOf("backend-agent"); n != 2 {
+		t.Fatalf("backend launched %d times", n)
+	}
+	l := h.rex.Launches()[len(h.rex.Launches())-1]
+	if !slices.Contains(l.Argv, "--continue") {
+		t.Errorf("relaunch = %q", l.Argv)
+	}
+	if st := h.state("backend"); st != state.Working {
+		t.Errorf("backend = %s", st)
+	}
+	if st := h.state("frontend"); st != state.Idle {
+		t.Errorf("frontend = %s", st)
+	}
+}
+
+// On a warm VM the SessionStart hook can beat the launch command's return:
+// the agent is idle (not start_timeout), and the hook's tty is kept.
+func TestSessionStartBeforeLaunchReturns(t *testing.T) {
+	h := newHarness(t)
+	h.claude("backend").early = "/dev/pts/7"
+	be := h.up("backend")
+	h.advance(15 * time.Second)
+	if st := h.state("backend"); st != state.Idle {
+		t.Fatalf("backend = %s", st)
+	}
+	sendNoWait(h, "frontend", "backend", taskMsg)
+	h.advance(5 * time.Second)
+	e := h.vm.Execs("backend-agent")
+	if len(e) == 0 || e[len(e)-1][4] != "/dev/pts/7" {
+		t.Errorf("badge execs = %q", e)
+	}
+	_ = be
+}
+
+// A stop while the sender is still waiting: the failure is the waiting
+// call's result, and it is never typed into the sender's pane as well,
+// not even after a daemon restart reloads the task.
+func TestStopWhileSenderWaits(t *testing.T) {
+	h := newHarness(t, withStore())
+	h.up("frontend")
+	be := h.up("backend")
+	h.submit("frontend", "paginate")
+	call := h.callAsync("frontend", wire.MethodSendTask, map[string]any{"peer": "backend", "message": taskMsg})
+	call.waitStarted(t)
+	h.advance(3 * time.Second)
+	h.work("backend", "Editing main.go")
+	h.advance(time.Second)
+	h.rex.CloseByUser(be.block)
+	h.advance(time.Second)
+	if res := call.result(t); res["status"] != string(wire.TaskFailed) || res["error"] != stoppedByUser {
+		t.Fatalf("result = %v", res)
+	}
+	h.stop("frontend", 0)
+	h.advance(10 * time.Second)
+	h.restartBroker()
+	h.hookAt("frontend", "Stop", nil)
+	h.advance(10 * time.Second)
+	if p := h.pastes("frontend"); len(p) != 0 {
+		t.Errorf("frontend was also typed %q", p)
+	}
+	if st := h.state("backend"); st != state.Stopped {
+		t.Errorf("backend = %s", st)
+	}
+}

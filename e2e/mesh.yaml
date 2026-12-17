@@ -1,0 +1,21 @@
+# The e2e mesh: two projects, peers both ways, haiku, egress api.anthropic.com only.
+version: 1
+defaults:
+  model: haiku
+  harness_version: 2.1.351
+  init:
+    - curl -fsSL https://go.dev/dl/go1.27.5.linux-arm64.tar.gz | tar -C /usr/local -xz
+    - ln -sf /usr/local/go/bin/go /usr/local/bin/go && ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+projects:
+  frontend:
+    path: @PROJECTS@/frontend
+    reads: [backend]
+    description: "Go CLI that lists the users from the backend API."
+    windows: { shell: {} }
+  backend:
+    path: @PROJECTS@/backend
+    lifecycle: resident
+    description: "Go stdlib HTTP API; owns GET /users and openapi.yaml."
+peers:
+  frontend: [backend]
+  backend: [frontend]

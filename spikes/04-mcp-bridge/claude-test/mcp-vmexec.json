@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "smolmesh": {
+      "command": "/Users/prashantgupta/Documents/Coding/probe/smolmesh/spikes/04-mcp-bridge/vm-shim.sh",
+      "args": ["sm-p4-a"]
+    }
+  }
+}

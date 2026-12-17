@@ -1,0 +1,328 @@
+// Package progress is smolmesh's step-by-step account of bringing an agent
+// up: resolving its spec, the template (cached or built), credentials, the
+// VM, the rendered config, the Rex session, the harness and readiness.
+//
+// The daemon emits Events from where the work happens (the broker's spawn
+// and recovery paths, the template builder, the credential projector); a
+// Hub fans them out to control-socket subscribers (`smolmesh up`, `open`,
+// `restart`, `events`) and to the daemon log. A Renderer prints them for
+// people (colour on a terminal, plain in a pipe) or as JSON Lines.
+//
+// Event's JSON field names are a contract: consumers of `--json` depend on
+// them. Fields and step ids are only ever added, never renamed.
+package progress
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+	"time"
+)
+
+// Op is why the work is being done.
+type Op string
+
+const (
+	OpUp      Op = "up"             // smolmesh up
+	OpOpen    Op = "open"           // smolmesh open started it
+	OpRestart Op = "restart"        // smolmesh restart
+	OpTask    Op = "spawn-for-task" // a message arrived for a stopped agent
+	OpRecover Op = "recover"        // the harness, its VM or Rex died; or the daemon restarted
+	OpBuild   Op = "build"          // smolmesh build
+)
+
+// Status is what an event says about its step.
+type Status string
+
+const (
+	Start Status = "start" // the step began
+	OK    Status = "ok"    // the step finished
+	Fail  Status = "fail"  // the step failed: Detail has DetailError and DetailHint
+	Info  Status = "info"  // something worth knowing, mid-step
+	Skip  Status = "skip"  // nothing to do
+)
+
+// Step ids. Stable: consumers match on them. Sub-steps are dotted.
+const (
+	StepSpec           = "spec"            // the resolved spec: harness, model, template hash
+	StepTemplate       = "template"        // the template: cached, or built (about a minute)
+	StepTemplateStep   = "template.step"   // one build step, i of n
+	StepTemplateOutput = "template.output" // a line a build step printed (verbose)
+	StepCreds          = "creds"           // which credentials the agent gets (kinds and expiry only)
+	StepVM             = "vm"              // the instance: running, started, created or recreated, and why
+	StepRender         = "render"          // the harness config, rendered on the host
+	StepRex            = "rex"             // the Rex session and the agent's window
+	StepHarness        = "harness"         // the harness launched; SessionStart
+	StepReady          = "ready"           // ready (idle or working), or blocked or error
+	StepStop           = "stop"            // restart: the old harness and VM stopped
+	StepRecover        = "recover"         // what recovery decided (relaunch, re-deliver, adopt)
+	StepOpen           = "open"            // smolmesh open: the session and its windows
+)
+
+// Well-known Detail keys.
+const (
+	DetailError = "error" // the error, on a fail
+	DetailHint  = "hint"  // the next command to run, on a fail
+	DetailState = "state" // the agent state, on ready
+)
+
+// Event is one step's news.
+type Event struct {
+	Time   time.Time      // when it happened (host clock; JSON in UTC)
+	Agent  string         // the agent's address
+	Op     Op             // why
+	Step   string         // a Step* id
+	Status Status         // start, ok, fail, info or skip
+	Msg    string         // one sentence for people
+	Detail map[string]any // machine-readable facts; never a secret
+	// Elapsed is how long the step took (ok and fail), or, for the ready
+	// step, the whole start. Zero when not measured.
+	Elapsed time.Duration
+}
+
+// eventJSON is Event on the wire. Absent values are null, never omitted
+// (as in `smolmesh list --json`).
+type eventJSON struct {
+	Time      time.Time      `json:"time"`
+	Agent     string         `json:"agent"`
+	Op        Op             `json:"op"`
+	Step      string         `json:"step"`
+	Status    Status         `json:"status"`
+	Msg       string         `json:"msg"`
+	Detail    map[string]any `json:"detail"`
+	ElapsedMS *int64         `json:"elapsed_ms"`
+}
+
+func (e Event) MarshalJSON() ([]byte, error) {
+	j := eventJSON{Time: e.Time.UTC(), Agent: e.Agent, Op: e.Op, Step: e.Step, Status: e.Status, Msg: e.Msg, Detail: e.Detail}
+	if e.Elapsed > 0 {
+		ms := e.Elapsed.Milliseconds()
+		j.ElapsedMS = &ms
+	}
+	return json.Marshal(j)
+}
+
+func (e *Event) UnmarshalJSON(b []byte) error {
+	var j eventJSON
+	if err := json.Unmarshal(b, &j); err != nil {
+		return err
+	}
+	*e = Event{Time: j.Time, Agent: j.Agent, Op: j.Op, Step: j.Step, Status: j.Status, Msg: j.Msg, Detail: j.Detail}
+	if j.ElapsedMS != nil {
+		e.Elapsed = time.Duration(*j.ElapsedMS) * time.Millisecond
+	}
+	return nil
+}
+
+// Final reports whether the event ends a start: ready (ok or fail), or
+// any failed step.
+func (e Event) Final() bool {
+	return e.Status == Fail || (e.Step == StepReady && e.Status == OK)
+}
+
+// Verbose reports whether the event is only shown with -v.
+func (e Event) Verbose() bool { return e.Step == StepTemplateOutput }
+
+// Str returns a string Detail value ("" if missing).
+func (e Event) Str(key string) string {
+	s, _ := e.Detail[key].(string)
+	return s
+}
+
+// Sink takes events. Emit must not block or call back into its caller: the
+// broker emits while holding its lock.
+type Sink interface {
+	Emit(Event)
+}
+
+// SinkFunc is a func as a Sink.
+type SinkFunc func(Event)
+
+func (f SinkFunc) Emit(e Event) { f(e) }
+
+// Discard drops every event.
+var Discard Sink = SinkFunc(func(Event) {})
+
+// Reporter emits one agent's events for one op, timing each step. A nil
+// *Reporter is valid and drops everything, so drivers can report through
+// From(ctx) without checking. It is safe for concurrent use.
+type Reporter struct {
+	sink  Sink
+	agent string
+	op    Op
+	now   func() time.Time
+
+	mu      sync.Mutex
+	began   time.Time
+	steps   map[string]time.Time
+	current string
+	failed  bool
+}
+
+// NewReporter starts reporting for agent. now is the clock (nil: time.Now).
+func NewReporter(sink Sink, agent string, op Op, now func() time.Time) *Reporter {
+	if sink == nil {
+		sink = Discard
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return &Reporter{sink: sink, agent: agent, op: op, now: now, began: now(), steps: map[string]time.Time{}}
+}
+
+// Agent and Op are what the reporter reports for.
+func (r *Reporter) Agent() string {
+	if r == nil {
+		return ""
+	}
+	return r.agent
+}
+
+func (r *Reporter) Op() Op {
+	if r == nil {
+		return ""
+	}
+	return r.op
+}
+
+// Total is the time since the reporter was made.
+func (r *Reporter) Total() time.Duration {
+	if r == nil {
+		return 0
+	}
+	return r.now().Sub(r.began)
+}
+
+// Current is the step last started ("" if none).
+func (r *Reporter) Current() string {
+	if r == nil {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.current
+}
+
+// Failed reports whether a fail was emitted.
+func (r *Reporter) Failed() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.failed
+}
+
+func (r *Reporter) emit(step string, st Status, msg string, detail map[string]any, elapsed time.Duration) {
+	if r == nil {
+		return
+	}
+	r.sink.Emit(Event{Time: r.now(), Agent: r.agent, Op: r.op, Step: step, Status: st, Msg: msg, Detail: detail, Elapsed: elapsed})
+}
+
+// Begin marks step as started without emitting anything (for quick steps
+// that report only their outcome).
+func (r *Reporter) Begin(step string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.steps[step] = r.now()
+	r.current = step
+	r.mu.Unlock()
+}
+
+// Start emits a start and times the step from now.
+func (r *Reporter) Start(step, msg string, detail map[string]any) {
+	r.Begin(step)
+	r.emit(step, Start, msg, detail, 0)
+}
+
+func (r *Reporter) since(step string) time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if t, ok := r.steps[step]; ok {
+		return r.now().Sub(t)
+	}
+	return 0
+}
+
+// OK emits the step's success, with its time since Begin or Start.
+func (r *Reporter) OK(step, msg string, detail map[string]any) {
+	if r == nil {
+		return
+	}
+	r.emit(step, OK, msg, detail, r.since(step))
+}
+
+// Done emits the step's success with an explicit duration.
+func (r *Reporter) Done(step, msg string, detail map[string]any, elapsed time.Duration) {
+	r.emit(step, OK, msg, detail, elapsed)
+}
+
+// Info emits a note within a step.
+func (r *Reporter) Info(step, msg string, detail map[string]any) { r.emit(step, Info, msg, detail, 0) }
+
+// Skip emits that the step had nothing to do.
+func (r *Reporter) Skip(step, msg string, detail map[string]any) { r.emit(step, Skip, msg, detail, 0) }
+
+// Fail emits the step's failure. detail may be nil; the error and hint
+// are added to it.
+func (r *Reporter) Fail(step, msg string, err error, hint string, detail map[string]any) {
+	if r == nil {
+		return
+	}
+	d := map[string]any{}
+	for k, v := range detail {
+		d[k] = v
+	}
+	if err != nil {
+		d[DetailError] = err.Error()
+		if msg == "" {
+			msg = err.Error()
+		}
+	}
+	if hint != "" {
+		d[DetailHint] = hint
+	}
+	r.mu.Lock()
+	r.failed = true
+	r.mu.Unlock()
+	r.emit(step, Fail, msg, d, r.since(step))
+}
+
+// FinalFail emits a fail whose Elapsed is the whole start (the ready step).
+func (r *Reporter) FinalFail(step, msg, hint string, detail map[string]any) {
+	if r == nil {
+		return
+	}
+	d := map[string]any{}
+	for k, v := range detail {
+		d[k] = v
+	}
+	if hint != "" {
+		d[DetailHint] = hint
+	}
+	r.mu.Lock()
+	r.failed = true
+	r.mu.Unlock()
+	r.emit(step, Fail, msg, d, r.Total())
+}
+
+type ctxKey struct{}
+
+// With returns ctx carrying r, for drivers to report through.
+func With(ctx context.Context, r *Reporter) context.Context {
+	return context.WithValue(ctx, ctxKey{}, r)
+}
+
+// From returns the Reporter in ctx, or nil (which drops everything).
+func From(ctx context.Context) *Reporter {
+	r, _ := ctx.Value(ctxKey{}).(*Reporter)
+	return r
+}
+
+// ErrUnsupported is returned by a daemon that can't stream progress (an
+// older one): callers fall back to polling state.
+var ErrUnsupported = errors.New("this daemon doesn't stream progress")

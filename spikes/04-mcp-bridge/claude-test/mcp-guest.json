@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "smolmesh": {
+      "command": "/opt/smolmesh/shim",
+      "env": { "SMOLMESH_SHIM_LOG": "/tmp/shim.log" }
+    }
+  }
+}

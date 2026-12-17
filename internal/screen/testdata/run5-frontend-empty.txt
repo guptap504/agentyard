@@ -1,0 +1,40 @@
+
+  Query params:
+  - page: integer, 1-based, default 1, min 1, no upper bound.
+  - page_size: integer, default 5, min 1, max 100.
+  - Missing param -> default. Present but non-integer (including empty value), page < 1, page_size < 1 or > 100 -> 400
+  with a plain-text error body.
+
+  Response 200, application/json:
+  {"users": [{"id": 1, "name": "Ada Lovelace"}, ...], "page": N, "page_size": M, "total": T}
+  - users: ordered by id; always an array (empty [] for a page past the end, never null).
+  - page / page_size: echo the effective values (defaults applied).
+  - total: user count across all pages (currently 11).
+  - User objects unchanged: {id: int, name: string}.
+
+  Errors: 400 (invalid params), 405 (non-GET, unchanged, plain text).
+
+  Breaking change: the body is now an envelope object, not a bare array. Any client decoding GET /users as []User must
+  read the "users" field instead. Your CLI needs updating before it consumes the new response.
+
+  Deviations from the proposal: none in the contract. I used strict Atoi parsing, so values like "+3" parse as 3.
+  openapi.yaml is bumped to version 2.0.0 and documents the parameters, 400/405, and the UsersPage schema.
+
+  Checks: ./check.sh printed "check: ok" (vet, unit tests, 100 s soak). Unit tests cover default page, middle page,
+  last partial page, past-the-end (including max int), page_size=100, invalid params, and method not allowed.
+  artifacts: {"branch":"main","commit":"4647321c39fd1b130d772ef22bc2386800c55bf8","files":["main.go","main_test.go","op
+  enapi.yaml"],"tests":"./check.sh: check: ok (go vet ok; go test ok; soak 100.004s ok)"}
+  (smolmesh: this is backend's reply to your task t-1. Continue your work with it.)
+
+● This is the same backend reply I already read through a2a_get_task (task t-1), and the frontend in 63aea59 is built
+  against it. Nothing has changed since then, so there's nothing new to do.
+
+  The contract matches what the frontend expects: the users/page/page_size/total envelope, page_size capped at 100, and
+  400 for invalid params. The frontend only sends valid integers, so the "+3" and empty-value cases don't affect it.
+
+✻ Worked for 3s · done 6:55 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

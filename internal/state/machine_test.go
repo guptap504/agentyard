@@ -1,0 +1,279 @@
+package state
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+)
+
+var t0 = time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+
+func at(ms int) time.Time { return t0.Add(time.Duration(ms) * time.Millisecond) }
+
+// step is one signal at an offset in ms from t0.
+type step struct {
+	ms  int
+	sig func(time.Time) Signal
+}
+
+func hk(event, input string) func(time.Time) Signal {
+	return func(t time.Time) Signal { return Hook{Event: event, Input: json.RawMessage(input), At: t} }
+}
+func osc(s string) func(time.Time) Signal {
+	return func(t time.Time) Signal { return OSC{State: s, At: t} }
+}
+func screen(b Box) func(time.Time) Signal {
+	return func(t time.Time) Signal { return Screen{Box: b, At: t} }
+}
+func exited(t time.Time) Signal  { return ChildExited{At: t} }
+func spawned(t time.Time) Signal { return Spawned{At: t} }
+func build(t time.Time) Signal   { return BuildStarted{At: t} }
+func restart(t time.Time) Signal { return BrokerRestart{At: t} }
+
+func run(steps []step) *Machine {
+	m := New()
+	for _, s := range steps {
+		m.Apply(s.sig(at(s.ms)))
+	}
+	return m
+}
+
+var (
+	start   = step{0, hk("SessionStart", `{"source":"startup","session_id":"s1"}`)}
+	prompt  = func(ms int) step { return step{ms, hk("UserPromptSubmit", `{}`)} }
+	stopped = func(ms int) step { return step{ms, hk("Stop", `{"background_tasks":[]}`)} }
+)
+
+func TestStateRules(t *testing.T) {
+	cases := []struct {
+		name  string
+		steps []step
+		ms    int // evaluate at
+		want  State
+	}{
+		// PLAN §3: after a broker restart (or a fresh machine), unknown until the next hook
+		{"fresh machine", nil, 0, Unknown},
+		{"OSC alone is not enough", []step{{0, osc("working")}}, 1000, Unknown},
+		{"broker restart forgets", []step{start, prompt(10), {20, restart}}, 1000, Unknown},
+		{"broker restart then OSC", []step{start, {20, restart}, {30, osc("idle")}}, 1000, Unknown},
+		{"broker restart then hook", []step{start, {20, restart}, prompt(30)}, 1000, Working},
+
+		// hook map (P3 part 2 table)
+		{"SessionStart startup", []step{start}, 10, Idle},
+		{"SessionStart resume", []step{{0, hk("SessionStart", `{"source":"resume"}`)}}, 10, Idle},
+		{"SessionStart compact mid-turn", []step{start, prompt(10), {20, hk("SessionStart", `{"source":"compact"}`)}}, 30, Working},
+		{"UserPromptSubmit", []step{start, prompt(10)}, 20, Working},
+		{"PreToolUse", []step{start, {10, hk("PreToolUse", `{}`)}}, 20, Working},
+		{"PostToolUseFailure", []step{start, {10, hk("PostToolUseFailure", `{}`)}}, 20, Working},
+		{"PostToolBatch", []step{start, {10, hk("PostToolBatch", `{}`)}}, 20, Working},
+		{"PermissionDenied", []step{start, {10, hk("PermissionDenied", `{}`)}}, 20, Working},
+		{"ElicitationResult", []step{start, {10, hk("ElicitationResult", `{}`)}}, 20, Working},
+		{"PermissionRequest", []step{start, prompt(10), {20, hk("PermissionRequest", `{"tool_name":"Bash"}`)}}, 30, Blocked},
+		{"AskUserQuestion is a PermissionRequest", []step{start, prompt(10), {20, hk("PermissionRequest", `{"tool_name":"AskUserQuestion"}`)}}, 30, Blocked},
+		{"Elicitation", []step{start, prompt(10), {20, hk("Elicitation", `{}`)}}, 30, Blocked},
+		{"PostToolUse after approval", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}, {5000, hk("PostToolUse", `{}`)}}, 5010, Working},
+		{"Notification permission_prompt as backup", []step{start, prompt(10), {6000, hk("Notification", `{"notification_type":"permission_prompt"}`)}}, 6010, Blocked},
+		{"late permission_prompt after deny doesn't re-block", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)},
+			{3000, hk("Interrupt", `{"reason":"permission_denied"}`)}, {6020, hk("Notification", `{"notification_type":"permission_prompt"}`)}}, 6030, Idle},
+		{"agent_needs_input", []step{start, prompt(10), {20, hk("Notification", `{"notification_type":"agent_needs_input"}`)}}, 30, Blocked},
+		{"idle_prompt", []step{start, prompt(10), stopped(20), {60020, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 60030, Idle},
+		{"idle_prompt keeps waiting", []step{start, prompt(10), {20, hk("Stop", `{"background_tasks":[{"type":"subagent"}]}`)},
+			{60020, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 60030, Waiting},
+		{"Stop", []step{start, prompt(10), stopped(20)}, 30, Idle},
+		{"Stop with background_tasks", []step{start, prompt(10), {20, hk("Stop", `{"background_tasks":[{"type":"subagent","status":"running"}]}`)}}, 30, Waiting},
+		{"Stop with session_crons", []step{start, prompt(10), {20, hk("Stop", `{"background_tasks":[],"session_crons":[{}]}`)}}, 30, Waiting},
+		{"Interrupt (Esc, Ctrl-C, deny)", []step{start, prompt(10), {20, hk("Interrupt", `{"reason":"stop"}`)}}, 30, Idle},
+		{"StopFailure", []step{start, prompt(10), {20, hk("StopFailure", `{"error":"server_error"}`)}}, 30, Error},
+		{"next prompt clears error", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, prompt(40)}, 50, Working},
+		{"PreCompact manual", []step{start, {10, hk("PreCompact", `{"trigger":"manual"}`)}}, 20, Working},
+		{"PostCompact manual", []step{start, {10, hk("PreCompact", `{"trigger":"manual"}`)}, {20, hk("PostCompact", `{"trigger":"manual"}`)}}, 30, Idle},
+		{"PreCompact auto changes nothing", []step{start, {10, hk("PreCompact", `{"trigger":"auto"}`)}}, 20, Idle},
+		{"SessionEnd", []step{start, {10, hk("SessionEnd", `{"reason":"prompt_input_exit"}`)}}, 20, Stopped},
+		{"SessionEnd clear is followed by SessionStart", []step{start, {10, hk("SessionEnd", `{"reason":"clear"}`)}}, 20, Idle},
+		{"SessionEnd resume ignored", []step{start, {10, hk("SessionEnd", `{"reason":"resume"}`)}}, 20, Idle},
+		{"unknown event", []step{start, {10, hk("FileChanged", `{}`)}}, 20, Idle},
+		{"non-object input still applies", []step{start, {10, hk("UserPromptSubmit", `"not json stdin"`)}}, 20, Working},
+
+		// Rule 0: subagent hooks carry agent_id and don't change the main state
+		{"subagent Stop ignored", []step{start, prompt(10), {20, hk("Stop", `{"agent_id":"a1"}`)}}, 30, Working},
+		{"subagent PreToolUse while waiting", []step{start, prompt(10), {20, hk("Stop", `{"background_tasks":[{}]}`)},
+			{30, hk("PreToolUse", `{"agent_id":"a1","tool_name":"SubagentHandback"}`)}}, 40, Waiting},
+		{"subagent PermissionRequest ignored", []step{start, prompt(10), {20, hk("PermissionRequest", `{"agent_id":"a1"}`)}}, 30, Working},
+
+		// Rex child_exited and broker phases
+		{"child_exited mid-turn", []step{start, prompt(10), {3000, exited}}, 3010, Stopped},
+		{"relaunch after exit", []step{start, prompt(10), {3000, exited}, {9000, hk("SessionStart", `{"source":"resume"}`)}}, 9010, Idle},
+		{"building", []step{{0, build}}, 10, Building},
+		{"starting", []step{{0, build}, {60000, spawned}}, 60010, Starting},
+		{"starting ends at SessionStart and an input box", []step{{0, spawned}, {5000, hk("SessionStart", `{"source":"startup"}`)}, {5005, screen(BoxEmpty)}}, 5010, Idle},
+		{"starting until the input box shows", []step{{0, spawned}, {5000, hk("SessionStart", `{"source":"startup"}`)}}, 5010, Starting},
+		{"exit while starting", []step{{0, spawned}, {2000, exited}}, 2010, Stopped},
+		{"starting even with a first-run screen", []step{{0, spawned}, {1000, screen(BoxNone)}}, 1010, Starting},
+		{"spawn after a stop", []step{start, {10, hk("SessionEnd", `{"reason":"other"}`)}, {20, spawned}}, 30, Starting},
+
+		// start timers (PLAN §8: the broker's): 10 s to SessionStart, then 5 s to an input box
+		{"still starting at 9.9 s", []step{{0, spawned}}, 9900, Starting},
+		{"no SessionStart in 10 s → error", []step{{0, spawned}}, 10000, Error},
+		{"late SessionStart clears the start error", []step{{0, spawned}, {12000, hk("SessionStart", `{"source":"startup"}`)}, {12100, screen(BoxEmpty)}}, 20000, Idle},
+		{"building has no start timeout", []step{{0, build}}, 90000, Building},
+		{"no input box 5 s after SessionStart → blocked", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}}, 7000, Blocked},
+		{"under 5 s after SessionStart", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}}, 6900, Starting},
+		{"empty box passes the start check", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}, {2500, screen(BoxEmpty)}}, 9000, Idle},
+		{"a box with text passes too", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}, {2500, screen(BoxText)}}, 9000, Idle},
+		{"a dialog keeps it blocked", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}, {2500, screen(BoxNone)}}, 9000, Blocked},
+		{"dialog dismissed later", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}, {2500, screen(BoxNone)}, {20000, screen(BoxEmpty)}}, 20010, Idle},
+		{"a prompt taken passes the start check", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}, prompt(2100)}, 8000, Working},
+		{"no start check without a spawn", []step{start}, 60000, Idle},
+		{"/clear doesn't re-arm the check", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}, {2500, screen(BoxEmpty)},
+			{9000, hk("SessionStart", `{"source":"clear"}`)}}, 20000, Idle},
+		{"exit ends the check", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}, {3000, exited}}, 9000, Stopped},
+
+		// combining with OSC (PLAN §3 rules, skeleton surprise 10)
+		{"no OSC: hook alone", []step{start, prompt(10)}, 5000, Working},
+		{"agree working", []step{start, {10, osc("working")}, prompt(15)}, 5000, Working},
+		{"OSC first within window", []step{start, {10, osc("working")}}, 15, Working},
+		{"OSC working without a hook, past window", []step{start, {10, osc("working")}}, 300, Unknown},
+		{"Stop before OSC done, within window", []step{start, {10, osc("working")}, prompt(15), stopped(1000)}, 1005, Idle},
+		{"Stop then OSC done", []step{start, {10, osc("working")}, prompt(15), stopped(1000), {1010, osc("done")}}, 5000, Idle},
+		{"Esc on a dialog: no hook, OSC idle", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}, {25, osc("blocked")}, {3000, osc("idle")}}, 3300, Idle},
+		{"Esc mid-turn with no hook", []step{start, {5, osc("working")}, prompt(10), {3000, osc("idle")}}, 3300, Idle},
+		{"approval: OSC working while hook blocked", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}, {25, osc("blocked")}, {3000, osc("working")}}, 3300, Working},
+		{"hook newer than OSC disagreeing → hold", []step{start, {10, osc("idle")}, prompt(20)}, 400, Unknown},
+		{"OSC blocked, hook working → hold", []step{start, {5, osc("working")}, prompt(10), {3000, osc("blocked")}}, 3300, Unknown},
+		{"waiting agrees with OSC working", []step{start, {5, osc("working")}, prompt(10), {20, hk("Stop", `{"background_tasks":[{}]}`)}}, 5000, Waiting},
+		{"waiting agrees with OSC done", []step{start, prompt(10), {20, hk("Stop", `{"background_tasks":[{}]}`)}, {30, osc("done")}}, 5000, Waiting},
+		{"error agrees with OSC done", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {30, osc("done")}}, 5000, Error},
+		{"error agrees with OSC error", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {30, osc("error")}}, 5000, Error},
+		{"SessionEnd wins over OSC", []step{start, {5, osc("working")}, {10, hk("SessionEnd", `{"reason":"prompt_input_exit"}`)}}, 5000, Stopped},
+		{"OSC clear: hook alone again", []step{start, {5, osc("working")}, {10, osc("clear")}}, 5000, Idle},
+		{"OSC idle agrees at start", []step{start, {50, osc("idle")}}, 5000, Idle},
+
+		// screen parse: no box means blocked, whatever the hooks say
+		{"no box after SessionStart (start check)", []step{start, {5000, screen(BoxNone)}}, 5010, Blocked},
+		{"Rewind dialog at idle", []step{start, {5, osc("idle")}, {9000, screen(BoxNone)}}, 9010, Blocked},
+		{"screen sample older than the next hook", []step{start, {100, screen(BoxNone)}, prompt(200)}, 210, Working},
+		{"box back", []step{start, {100, screen(BoxNone)}, {200, screen(BoxEmpty)}}, 210, Idle},
+		{"text in box doesn't change state", []step{start, {100, screen(BoxText)}}, 210, Idle},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := run(c.steps).State(at(c.ms)); got != c.want {
+				t.Fatalf("State = %s, want %s", got, c.want)
+			}
+		})
+	}
+}
+
+func TestReason(t *testing.T) {
+	cases := []struct {
+		name  string
+		steps []step
+		ms    int
+		want  Reason
+	}{
+		{"fresh", nil, 0, ReasonBrokerRestart},
+		{"after a broker restart", []step{start, {10, restart}}, 1000, ReasonBrokerRestart},
+		{"disagreeing signals", []step{start, {10, osc("idle")}, prompt(20)}, 400, ReasonSignalsDisagree},
+		{"start timeout", []step{{0, spawned}}, 10000, ReasonStartTimeout},
+		{"start dialog", []step{{0, spawned}, {2000, hk("SessionStart", `{}`)}}, 7000, ReasonStartDialog},
+		{"no input box", []step{start, {9000, screen(BoxNone)}}, 9010, ReasonNoInputBox},
+		{"plain idle", []step{start}, 1000, ReasonNone},
+		{"blocked by a hook has no reason", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}}, 30, ReasonNone},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := run(c.steps).Reason(at(c.ms)); got != c.want {
+				t.Fatalf("Reason = %q, want %q", got, c.want)
+			}
+		})
+	}
+	m := run([]step{{0, spawned}, {2000, hk("SessionStart", `{}`)}})
+	if !m.StartCheckPending() {
+		t.Error("StartCheckPending after a spawn's SessionStart")
+	}
+	m.Apply(Screen{Box: BoxEmpty, At: at(2100)})
+	if m.StartCheckPending() {
+		t.Error("an empty box ends the start check")
+	}
+}
+
+func TestStableIdle(t *testing.T) {
+	turn := []step{start, {5, osc("working")}, prompt(10), stopped(1000), {1010, osc("done")}}
+	with := func(extra ...step) []step { return append(append([]step(nil), turn...), extra...) }
+	cases := []struct {
+		name  string
+		steps []step
+		ms    int
+		want  bool
+	}{
+		{"under 2 s", turn, 2900, false},
+		{"2 s after the later of Stop and OSC done", turn, 3010, true},
+		{"no OSC: 2 s after Stop", []step{start, prompt(10), stopped(1000)}, 3000, true},
+		{"repeated OSC done doesn't restart the clock", with(step{2500, osc("done")}), 3010, true},
+		{"OSC working msg updates don't restart the clock",
+			[]step{start, {5, osc("working")}, prompt(10), {500, func(t time.Time) Signal { return OSC{State: "working", Msg: "Writing main.go", At: t} }}, stopped(1000), {1010, osc("done")}}, 3010, true},
+		{"waiting is never stable", []step{start, prompt(10), {20, hk("Stop", `{"background_tasks":[{}]}`)}}, 10000, false},
+		{"self-started turn right after Stop", with(prompt(1026)), 3100, false},
+		{"Stop then OSC still working past the window", []step{start, {5, osc("working")}, prompt(10), stopped(1000)}, 5000, false},
+		{"unsent text in the box", with(step{2000, screen(BoxText)}), 5000, false},
+		{"no box", with(step{2000, screen(BoxNone)}), 5000, false},
+		{"empty box sample", with(step{2000, screen(BoxEmpty)}), 5000, true},
+		{"text sample older than the idle", []step{start, {500, screen(BoxText)}, prompt(600), stopped(1000)}, 3000, true},
+		{"error is not idle", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}}, 10000, false},
+		{"unknown after restart", with(step{4000, restart}), 10000, false},
+		{"relaunch: SessionStart restarts the clock", []step{start, {3000, exited}, {9000, hk("SessionStart", `{"source":"resume"}`)}}, 10000, false},
+		{"relaunch, 2 s later", []step{start, {3000, exited}, {9000, hk("SessionStart", `{"source":"resume"}`)}}, 11000, true},
+		{"Interrupt then 2 s", []step{start, prompt(10), {20, hk("Interrupt", `{}`)}}, 2020, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := run(c.steps).StableIdle(at(c.ms)); got != c.want {
+				t.Fatalf("StableIdle = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestAccessors(t *testing.T) {
+	m := run([]step{
+		start,
+		{5, func(t time.Time) Signal { return OSC{State: "working", Msg: "Running tests", At: t} }},
+		prompt(10),
+		{20, hk("Stop", `{"background_tasks":[{"type":"subagent"},{"type":"mcp"}]}`)},
+		{30, screen(BoxText)},
+	})
+	if m.BackgroundTasks() != 2 {
+		t.Errorf("BackgroundTasks = %d", m.BackgroundTasks())
+	}
+	if m.SessionID() != "s1" {
+		t.Errorf("SessionID = %q", m.SessionID())
+	}
+	if m.LastEvent() != "Stop" {
+		t.Errorf("LastEvent = %q", m.LastEvent())
+	}
+	if m.Msg() != "Running tests" {
+		t.Errorf("Msg = %q", m.Msg())
+	}
+	if b, at := m.Screen(); b != BoxText || at.IsZero() {
+		t.Errorf("Screen = %v %v", b, at)
+	}
+	m.Apply(Hook{Event: "UserPromptSubmit", At: at(40)})
+	if m.BackgroundTasks() != 0 {
+		t.Errorf("a new turn clears the background count, got %d", m.BackgroundTasks())
+	}
+	m.Apply(Hook{Event: "SessionStart", Input: json.RawMessage(`{"source":"clear","session_id":"s2"}`), At: at(50)})
+	if m.SessionID() != "s2" {
+		t.Errorf("SessionID after /clear = %q", m.SessionID())
+	}
+}
+
+func TestParse(t *testing.T) {
+	for _, s := range All {
+		if got, err := Parse(string(s)); err != nil || got != s {
+			t.Errorf("Parse(%q) = %v, %v", s, got, err)
+		}
+	}
+	if _, err := Parse("idle-bg"); err == nil {
+		t.Error("Parse(idle-bg) should fail")
+	}
+}

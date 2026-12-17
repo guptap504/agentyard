@@ -1,0 +1,561 @@
+// Package control is the daemon's host control socket
+// (<dir>/smolmeshd.sock): the CLI's way to read live state (`list`,
+// `list --watch`, `status`) and to hand over held messages (`accept`,
+// `approve`, `deny`). It speaks the same newline-delimited JSON-RPC as the
+// agent sockets (internal/wire).
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/wire"
+)
+
+// Methods.
+const (
+	MethodLive    = "live"    // → map[address]registry.Live
+	MethodWatch   = "watch"   // → a "changed" notification per change, until the connection closes
+	MethodChanged = "changed" // notification, daemon → CLI: Change
+	MethodStatus  = "status"  // → Status
+	MethodAccept  = "accept"  // TaskParams → {}
+	MethodApprove = "approve" // TaskParams → {}
+	MethodDeny    = "deny"    // TaskParams → {}
+	MethodEvents  = "events"  // AgentsParams → {} once subscribed; then an "event" notification per progress event, until the connection closes
+	MethodEvent   = "event"   // notification, daemon → CLI: progress.Event
+
+	// Lifecycle (a Lifecycle daemon only).
+	MethodUp       = "up"       // AgentsParams → AgentsResult (empty: every resident agent)
+	MethodDown     = "down"     // → AgentsResult; then the daemon exits
+	MethodStop     = "stop"     // AgentParams → {}
+	MethodRestart  = "restart"  // AgentParams → {}
+	MethodOpen     = "open"     // AgentParams → OpenResult
+	MethodShutdown = "shutdown" // → {}; the daemon exits, agents keep running
+)
+
+// SocketPath is the daemon's control socket.
+func SocketPath(dir string) string { return filepath.Join(dir, "smolmeshd.sock") }
+
+// Change is one agent's new live state.
+type Change struct {
+	Agent string        `json:"agent"`
+	Live  registry.Live `json:"live"`
+}
+
+// Status is `smolmesh status`: every agent's live state and every task,
+// and (from a Lifecycle daemon) the daemon itself.
+type Status struct {
+	Daemon *DaemonInfo              `json:"daemon,omitempty"`
+	Live   map[string]registry.Live `json:"live"`
+	Tasks  []wire.Task              `json:"tasks"`
+}
+
+// DaemonInfo describes the running daemon.
+type DaemonInfo struct {
+	PID       int       `json:"pid"`
+	Started   time.Time `json:"started"`
+	Rex       string    `json:"rex"`                  // the Rex server ("" = the default one)
+	Login     time.Time `json:"login_expires"`        // the projected host login's expiry (zero if unknown)
+	Notice    string    `json:"notice,omitempty"`     // e.g. "run claude on the host once" (§11 decision 6)
+	LastError string    `json:"last_error,omitempty"` // the last credentials check error
+}
+
+// AgentParams names one agent.
+type AgentParams struct {
+	Agent string `json:"agent"`
+}
+
+// AgentsParams names agents; none means the default set.
+type AgentsParams struct {
+	Agents []string `json:"agents"`
+}
+
+// AgentsResult is what a bulk command did, per agent.
+type AgentsResult struct {
+	Agents map[string]string `json:"agents"` // address → "started", "already running", "stopped", …
+}
+
+// OpenResult is the project's Rex session after `smolmesh open`.
+type OpenResult struct {
+	Session   string   `json:"session"`    // label
+	SessionID string   `json:"session_id"` // Rex ID
+	Windows   []string `json:"windows"`    // window labels, agent first
+	Started   bool     `json:"started"`    // this open started the agent (it was stopped)
+}
+
+// Lifecycle is what a full daemon adds: starting and stopping agents.
+type Lifecycle interface {
+	Info() DaemonInfo
+	Up(ctx context.Context, agents []string) (map[string]string, error)
+	Down(ctx context.Context) (map[string]string, error)
+	Stop(ctx context.Context, agent string) error
+	Restart(ctx context.Context, agent string) error
+	Open(ctx context.Context, agent string) (OpenResult, error)
+	Shutdown()
+}
+
+// Progress is what a daemon that streams progress events adds.
+type Progress interface {
+	// SubscribeEvents returns the agents' events (none named: every
+	// agent's) until cancel, which closes the channel.
+	SubscribeEvents(agents []string) (<-chan progress.Event, func())
+}
+
+// TaskParams names a task.
+type TaskParams struct {
+	TaskID string `json:"task_id"`
+}
+
+// Daemon is what the server needs from the broker.
+type Daemon interface {
+	Live(ctx context.Context) (map[string]registry.Live, error)
+	Subscribe(fn func(addr string, l registry.Live)) (cancel func())
+	Tasks() []wire.Task
+	Accept(task string) error
+	Approve(task string) error
+	Deny(task string) error
+}
+
+// Serve answers control connections on ln until ctx ends.
+func Serve(ctx context.Context, ln net.Listener, d Daemon) {
+	go func() { <-ctx.Done(); ln.Close() }()
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		go serveConn(ctx, c, d)
+	}
+}
+
+func serveConn(ctx context.Context, c net.Conn, d Daemon) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() { <-ctx.Done(); c.Close() }()
+	r, w := wire.NewReader(c), wire.NewWriter(c)
+	for {
+		m, err := r.Next()
+		if err != nil {
+			var le *wire.LineError
+			if errors.As(err, &le) {
+				continue
+			}
+			return
+		}
+		if !m.IsRequest() {
+			continue
+		}
+		res, err := handle(ctx, d, w, m)
+		if err != nil {
+			w.Send(wire.NewError(m.ID, &wire.Error{Code: wire.CodeToolError, Message: err.Error()}))
+			continue
+		}
+		if res == nil { // watch: no response, the stream runs until the connection ends
+			continue
+		}
+		out, err := wire.NewResult(m.ID, res)
+		if err != nil {
+			out = wire.NewError(m.ID, &wire.Error{Code: wire.CodeInternal, Message: err.Error()})
+		}
+		w.Send(out)
+	}
+}
+
+func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any, error) {
+	switch m.Method {
+	case MethodLive:
+		return d.Live(ctx)
+	case MethodStatus:
+		live, err := d.Live(ctx)
+		if err != nil {
+			return nil, err
+		}
+		st := Status{Live: live, Tasks: d.Tasks()}
+		if lc, ok := d.(Lifecycle); ok {
+			info := lc.Info()
+			st.Daemon = &info
+		}
+		return st, nil
+	case MethodWatch:
+		stop := d.Subscribe(func(addr string, l registry.Live) {
+			if n, err := wire.NewNotification(MethodChanged, Change{Agent: addr, Live: l}); err == nil {
+				w.Send(n)
+			}
+		})
+		go func() { <-ctx.Done(); stop() }()
+		return nil, nil
+	case MethodEvents:
+		ps, ok := d.(Progress)
+		if !ok {
+			return nil, fmt.Errorf("unknown method %s", m.Method)
+		}
+		var p AgentsParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		events, cancel := ps.SubscribeEvents(p.Agents)
+		go func() {
+			defer cancel()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case e, ok := <-events:
+					if !ok {
+						return
+					}
+					n, err := wire.NewNotification(MethodEvent, e)
+					if err != nil {
+						continue
+					}
+					if w.Send(n) != nil {
+						return
+					}
+				}
+			}
+		}()
+		return struct{}{}, nil
+	case MethodAccept, MethodApprove, MethodDeny:
+		var p TaskParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		f := map[string]func(string) error{MethodAccept: d.Accept, MethodApprove: d.Approve, MethodDeny: d.Deny}[m.Method]
+		return struct{}{}, f(p.TaskID)
+	}
+	lc, ok := d.(Lifecycle)
+	if !ok {
+		return nil, fmt.Errorf("unknown method %s", m.Method)
+	}
+	switch m.Method {
+	case MethodUp:
+		var p AgentsParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		res, err := lc.Up(ctx, p.Agents)
+		return AgentsResult{Agents: res}, err
+	case MethodDown:
+		res, err := lc.Down(ctx)
+		return AgentsResult{Agents: res}, err
+	case MethodStop, MethodRestart, MethodOpen:
+		var p AgentParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		switch m.Method {
+		case MethodStop:
+			return struct{}{}, lc.Stop(ctx, p.Agent)
+		case MethodRestart:
+			return struct{}{}, lc.Restart(ctx, p.Agent)
+		}
+		return lc.Open(ctx, p.Agent)
+	case MethodShutdown:
+		lc.Shutdown()
+		return struct{}{}, nil
+	}
+	return nil, fmt.Errorf("unknown method %s", m.Method)
+}
+
+// Client talks to a running daemon. It is a registry.Watcher.
+type Client struct {
+	dir string
+	mu  sync.Mutex
+	n   int
+}
+
+// Dial checks that a daemon answers on dir's control socket. It returns
+// registry.ErrNoDaemon when none does.
+func Dial(ctx context.Context, dir string) (*Client, error) {
+	c := &Client{dir: dir}
+	conn, err := c.conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	conn.Close()
+	return c, nil
+}
+
+func (c *Client) conn(ctx context.Context) (net.Conn, error) {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", SocketPath(c.dir))
+	if err != nil {
+		return nil, fmt.Errorf("%w (%v)", registry.ErrNoDaemon, err)
+	}
+	return conn, nil
+}
+
+// call runs one request on its own connection.
+func (c *Client) call(ctx context.Context, method string, params, result any) error {
+	conn, err := c.conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	c.mu.Lock()
+	c.n++
+	id := c.n
+	c.mu.Unlock()
+	req, err := wire.NewRequest(id, method, params)
+	if err != nil {
+		return err
+	}
+	if err := wire.NewWriter(conn).Send(req); err != nil {
+		return err
+	}
+	r := wire.NewReader(conn)
+	for {
+		m, err := r.Next()
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("control: %s: %w", method, err)
+		}
+		if !m.IsResponse() {
+			continue
+		}
+		if m.Error != nil {
+			return errors.New(m.Error.Message)
+		}
+		if result == nil {
+			return nil
+		}
+		return m.DecodeResult(result)
+	}
+}
+
+// Live is every local agent's live state.
+func (c *Client) Live(ctx context.Context) (map[string]registry.Live, error) {
+	var live map[string]registry.Live
+	err := c.call(ctx, MethodLive, nil, &live)
+	return live, err
+}
+
+// Status is the daemon's live state and tasks.
+func (c *Client) Status(ctx context.Context) (Status, error) {
+	var s Status
+	err := c.call(ctx, MethodStatus, nil, &s)
+	return s, err
+}
+
+// Accept, Approve and Deny act on a held task.
+func (c *Client) Accept(ctx context.Context, task string) error {
+	return c.call(ctx, MethodAccept, TaskParams{TaskID: task}, nil)
+}
+
+func (c *Client) Approve(ctx context.Context, task string) error {
+	return c.call(ctx, MethodApprove, TaskParams{TaskID: task}, nil)
+}
+
+func (c *Client) Deny(ctx context.Context, task string) error {
+	return c.call(ctx, MethodDeny, TaskParams{TaskID: task}, nil)
+}
+
+// Up starts agents (none: every resident agent).
+func (c *Client) Up(ctx context.Context, agents []string) (map[string]string, error) {
+	var r AgentsResult
+	err := c.call(ctx, MethodUp, AgentsParams{Agents: agents}, &r)
+	return r.Agents, err
+}
+
+// Down stops every agent; the daemon then exits.
+func (c *Client) Down(ctx context.Context) (map[string]string, error) {
+	var r AgentsResult
+	err := c.call(ctx, MethodDown, nil, &r)
+	return r.Agents, err
+}
+
+// Stop stops one agent.
+func (c *Client) Stop(ctx context.Context, agent string) error {
+	return c.call(ctx, MethodStop, AgentParams{Agent: agent}, nil)
+}
+
+// Restart restarts one agent.
+func (c *Client) Restart(ctx context.Context, agent string) error {
+	return c.call(ctx, MethodRestart, AgentParams{Agent: agent}, nil)
+}
+
+// Open makes the project's Rex session: the agent (started if stopped)
+// and the spec's windows.
+func (c *Client) Open(ctx context.Context, agent string) (OpenResult, error) {
+	var r OpenResult
+	err := c.call(ctx, MethodOpen, AgentParams{Agent: agent}, &r)
+	return r, err
+}
+
+// Shutdown stops the daemon; agents keep running.
+func (c *Client) Shutdown(ctx context.Context) error {
+	return c.call(ctx, MethodShutdown, nil, nil)
+}
+
+// Watch streams changed cards until ctx ends or fn fails. Agents not in
+// cards (filtered out, or remote) are skipped.
+func (c *Client) Watch(ctx context.Context, cards []registry.Card, fn func(registry.Card) error) error {
+	byAddr := map[string]registry.Card{}
+	for _, card := range cards {
+		byAddr[card.Address] = card
+	}
+	conn, err := c.conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	req, _ := wire.NewRequest(1, MethodWatch, nil)
+	if err := wire.NewWriter(conn).Send(req); err != nil {
+		return err
+	}
+	r := wire.NewReader(conn)
+	for {
+		m, err := r.Next()
+		switch {
+		case ctx.Err() != nil:
+			return nil
+		case errors.Is(err, io.EOF):
+			return errors.New("the smolmesh daemon went away")
+		case err != nil:
+			return err
+		}
+		if m.Error != nil {
+			return errors.New(m.Error.Message)
+		}
+		if m.Method != MethodChanged {
+			continue
+		}
+		var ch Change
+		if err := json.Unmarshal(m.Params, &ch); err != nil {
+			continue
+		}
+		if card, ok := byAddr[ch.Agent]; ok {
+			if err := fn(card.WithLive(ch.Live)); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// EventStream is a subscription to the daemon's progress events.
+type EventStream struct {
+	// C has the events, in the order the daemon emitted them. It is
+	// closed when the stream ends (Close, ctx, or the daemon went away).
+	C     <-chan progress.Event
+	conn  net.Conn
+	stop  func() bool
+	mu    sync.Mutex
+	err   error
+	close sync.Once
+}
+
+// Err is why the stream ended, once C is closed (nil after Close or ctx).
+func (s *EventStream) Err() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
+}
+
+// Close ends the stream.
+func (s *EventStream) Close() {
+	s.close.Do(func() {
+		s.stop()
+		s.conn.Close()
+	})
+}
+
+// Events subscribes to the agents' progress events (none: every agent's).
+// It returns once the daemon has subscribed, so a request made after it
+// can't race its own events. A daemon that can't stream them returns
+// progress.ErrUnsupported.
+func (c *Client) Events(ctx context.Context, agents []string) (*EventStream, error) {
+	conn, err := c.conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	req, err := wire.NewRequest(1, MethodEvents, AgentsParams{Agents: agents})
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	if err := wire.NewWriter(conn).Send(req); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	events := make(chan progress.Event, progress.SubscriberBuffer)
+	s := &EventStream{C: events, conn: conn}
+	ended := make(chan struct{})
+	s.stop = context.AfterFunc(ctx, func() { conn.Close() })
+	acked := make(chan error, 1)
+	go func() {
+		defer close(events)
+		defer close(ended)
+		r := wire.NewReader(conn)
+		subscribed := false
+		for {
+			m, err := r.Next()
+			if err != nil {
+				var le *wire.LineError
+				if errors.As(err, &le) {
+					continue
+				}
+				if !subscribed {
+					acked <- fmt.Errorf("control: events: %w", err)
+					return
+				}
+				s.mu.Lock()
+				if ctx.Err() == nil && !errors.Is(err, net.ErrClosed) {
+					s.err = errors.New("the smolmesh daemon went away")
+				}
+				s.mu.Unlock()
+				return
+			}
+			switch {
+			case m.IsResponse():
+				if m.Error != nil {
+					if strings.HasPrefix(m.Error.Message, "unknown method") {
+						acked <- progress.ErrUnsupported
+					} else {
+						acked <- errors.New(m.Error.Message)
+					}
+					return
+				}
+				subscribed = true
+				acked <- nil
+			case m.Method == MethodEvent:
+				var e progress.Event
+				if json.Unmarshal(m.Params, &e) != nil {
+					continue
+				}
+				select {
+				case events <- e:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+	select {
+	case err := <-acked:
+		if err != nil {
+			s.Close()
+			<-ended
+			return nil, err
+		}
+		return s, nil
+	case <-ctx.Done():
+		s.Close()
+		return nil, ctx.Err()
+	}
+}

@@ -1,0 +1,237 @@
+// Package registry builds agent cards (PLAN.md §4.1, §8.1) from config, the
+// resolved specs, and live state from the daemon when one is reachable.
+//
+// The registry is config, not liveness: every agent in mesh.yaml has a card
+// whether or not it's running. Live state is layered on top through a
+// Source, which the daemon implements in a later slice. With no daemon,
+// every agent's state is unknown.
+package registry
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/smolmesh/smolmesh/internal/state"
+)
+
+// Card is one agent's record: `smolmesh list --json` prints one per line.
+// It's a superset of the A2A-shaped agent card. Fields are only ever added;
+// absent values are null, never omitted (§8.1).
+type Card struct {
+	Address          string      `json:"address"`
+	Name             string      `json:"name"`
+	Host             *string     `json:"host"` // null = local
+	Kind             spec.Kind   `json:"kind"`
+	State            state.State `json:"state"`
+	Stale            *bool       `json:"stale"` // running on an older spec or template; null if unknown
+	Harness          string      `json:"harness"`
+	Model            *string     `json:"model"`
+	Lifecycle        string      `json:"lifecycle"`
+	Inbound          string      `json:"inbound"`
+	ApprovalRequired bool        `json:"approval_required"`
+	Inbox            *Inbox      `json:"inbox"`
+	Task             *string     `json:"task"`
+	Trace            *string     `json:"trace"`
+	Path             *string     `json:"path"` // ~-abbreviated; null for orchestrators
+	RexSession       string      `json:"rex_session"`
+	Description      *string     `json:"description"`
+	UpdatedAt        *time.Time  `json:"updated_at"`
+	// StateReason says why: broker_restart or signals_disagree for unknown,
+	// start_timeout for error, start_dialog or no_input_box for blocked.
+	// Null otherwise, and when there's no daemon.
+	StateReason *string `json:"state_reason"`
+}
+
+// Inbox counts messages waiting for an agent.
+type Inbox struct {
+	Queued           int `json:"queued"`
+	AwaitingAccept   int `json:"awaiting_accept"`
+	AwaitingApproval int `json:"awaiting_approval"`
+}
+
+// Total is the inbox column of `list`.
+func (i Inbox) Total() int { return i.Queued + i.AwaitingAccept + i.AwaitingApproval }
+
+// HostName is the host column: "local" or the host's name.
+func (c *Card) HostName() string {
+	if c.Host == nil {
+		return config.LocalHost
+	}
+	return *c.Host
+}
+
+// Live is what the daemon knows about an agent.
+type Live struct {
+	State       state.State  `json:"state"`
+	StateReason state.Reason `json:"state_reason,omitempty"`
+	Stale       *bool        `json:"stale,omitempty"`
+	Inbox       *Inbox       `json:"inbox,omitempty"`
+	Task        *string      `json:"task,omitempty"` // the inbound task it's working on
+	Trace       *string      `json:"trace,omitempty"`
+	UpdatedAt   *time.Time   `json:"updated_at,omitempty"`
+}
+
+// Source supplies live state, keyed by agent address. An agent it doesn't
+// mention is unknown (for example a remote agent whose link is down).
+type Source interface {
+	Live(ctx context.Context) (map[string]Live, error)
+}
+
+// Watcher is a Source that can also stream changes (`list --watch`).
+// It calls fn with each agent's card whenever its live state changes, until
+// ctx ends.
+type Watcher interface {
+	Source
+	Watch(ctx context.Context, cards []Card, fn func(Card) error) error
+}
+
+// ErrNoDaemon means no smolmesh daemon is reachable.
+var ErrNoDaemon = errors.New("the smolmesh daemon isn't running")
+
+// Offline is the Source used when there's no daemon: nothing is known.
+type Offline struct{}
+
+func (Offline) Live(context.Context) (map[string]Live, error) { return map[string]Live{}, nil }
+
+// Build makes one card per spec, applies live state, and sorts them: local
+// agents first, then by address (§8.1), so the order is stable.
+func Build(specs []*spec.Spec, live map[string]Live, home string) []Card {
+	cards := make([]Card, 0, len(specs))
+	for _, s := range specs {
+		c := Card{
+			Address:          s.Address(),
+			Name:             s.Name,
+			Kind:             s.Kind,
+			State:            state.Unknown,
+			Harness:          s.Harness,
+			Model:            ptr(s.Model),
+			Lifecycle:        s.Lifecycle,
+			Inbound:          s.Inbound,
+			ApprovalRequired: s.Approval,
+			RexSession:       s.RexSession(),
+			Description:      ptr(strings.TrimSpace(s.Description)),
+		}
+		if s.Host != "" {
+			c.Host = &s.Host
+		}
+		if s.Path != "" {
+			c.Path = ptr(config.AbbrevPath(s.Path, home))
+		}
+		if l, ok := live[c.Address]; ok {
+			c = c.WithLive(l)
+		}
+		cards = append(cards, c)
+	}
+	sort.SliceStable(cards, func(i, j int) bool {
+		li, lj := cards[i].Host == nil, cards[j].Host == nil
+		if li != lj {
+			return li
+		}
+		return cards[i].Address < cards[j].Address
+	})
+	return cards
+}
+
+// AgentCard is what an agent sees of a peer through a2a_list_peers (§4.1):
+// shaped like an A2A Agent Card, so it can be served over HTTP later.
+type AgentCard struct {
+	Name             string      `json:"name"`
+	Address          string      `json:"address"`
+	Host             string      `json:"host"`
+	Description      string      `json:"description"`
+	Harness          string      `json:"harness"`
+	State            state.State `json:"state"`
+	Accepts          string      `json:"accepts"` // the inbound policy
+	ApprovalRequired bool        `json:"approval_required"`
+}
+
+// Agent returns the card's agent-facing subset.
+func (c Card) Agent() AgentCard {
+	desc := ""
+	if c.Description != nil {
+		desc = *c.Description
+	}
+	return AgentCard{
+		Name: c.Name, Address: c.Address, Host: c.HostName(), Description: desc, Harness: c.Harness,
+		State: c.State, Accepts: c.Inbound, ApprovalRequired: c.ApprovalRequired,
+	}
+}
+
+// WithLive returns the card with the daemon's live state applied.
+func (c Card) WithLive(l Live) Card {
+	if l.State != "" {
+		c.State = l.State
+	}
+	c.Stale, c.Inbox, c.Task, c.Trace, c.UpdatedAt = l.Stale, l.Inbox, l.Task, l.Trace, l.UpdatedAt
+	c.StateReason = ptr(string(l.StateReason))
+	return c
+}
+
+// Filter selects cards for `list --state/--host/--kind`. Zero values match
+// everything.
+type Filter struct {
+	States []state.State
+	Host   string // "local" or a host name
+	Kind   spec.Kind
+}
+
+// Match reports whether c passes the filter.
+func (f Filter) Match(c Card) bool {
+	if len(f.States) > 0 && !containsState(f.States, c.State) {
+		return false
+	}
+	if f.Host != "" && f.Host != c.HostName() {
+		return false
+	}
+	if f.Kind != "" && f.Kind != c.Kind {
+		return false
+	}
+	return true
+}
+
+// Apply returns the cards that match, in order.
+func (f Filter) Apply(cards []Card) []Card {
+	out := []Card{}
+	for _, c := range cards {
+		if f.Match(c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// Visible returns the cards an agent may discover through a2a_list_peers:
+// only its peers (§4.1). The host user's `list` doesn't filter.
+func Visible(m *config.Mesh, caller string, cards []Card) []Card {
+	peers := m.PeersOf(caller)
+	out := []Card{}
+	for _, c := range cards {
+		for _, p := range peers {
+			if c.Address == p {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
+func containsState(list []state.State, s state.State) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func ptr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}

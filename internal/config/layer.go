@@ -1,0 +1,508 @@
+package config
+
+import (
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// Opt is a value that a config layer may or may not set, so that resolution
+// can tell "set to empty" from "not set".
+type Opt[T any] struct {
+	V   T
+	Set bool
+}
+
+func some[T any](v T) Opt[T] { return Opt[T]{V: v, Set: true} }
+
+// Layer is one layer of agent settings: the built-in defaults, mesh.yaml
+// `defaults:`, a repo's .smolmesh.yaml, or a mesh.yaml project entry. The
+// resolver (package spec) stacks layers; a key comes from the highest layer
+// that sets it, except egress, ports, mcp and init, which union across
+// layers (PLAN.md §8 "Spec rules").
+type Layer struct {
+	// agent (repo spec `agent:`)
+	Harness      Opt[string]
+	Model        Opt[string]
+	Description  Opt[string]
+	Permissions  Opt[Permissions]
+	Session      Opt[string]
+	Land         Opt[string]
+	Instructions Opt[string]
+	MCP          Opt[map[string]MCPServer]
+
+	// toolchain (repo spec `toolchain:`): the template
+	Image          Opt[string]
+	Init           Opt[[]string]
+	MCPPackages    Opt[[]string]
+	HarnessVersion Opt[string]
+
+	// resources (repo spec `resources:`): create-time, not in the template
+	CPUs   Opt[int]
+	Memory Opt[int]
+
+	// access (repo spec `access:`)
+	Egress       Opt[[]string]
+	EgressRemove Opt[[]string] // a mesh.yaml project or orchestrator entry only
+	Ports        Opt[[]Port]
+	Reads        Opt[[]string] // mesh.yaml only; see the field table
+
+	// repo spec `windows:`
+	Windows Opt[[]Window]
+
+	// personal policy: mesh.yaml only
+	Lifecycle        Opt[string]
+	IdleTimeout      Opt[time.Duration] // 0 = off
+	Inbound          Opt[string]
+	ApprovalRequired Opt[bool]
+	Auth             Opt[Auth]
+}
+
+// Permissions is the agent's permission setting.
+type Permissions struct {
+	Mode  string   `json:"mode"`            // PermSkip, PermDefault or PermAllow
+	Allow []string `json:"allow,omitempty"` // tool rules, for PermAllow
+}
+
+const (
+	PermSkip    = "skip"    // skip permission prompts (inside the VM)
+	PermDefault = "default" // the harness asks for each tool use
+	PermAllow   = "allow"   // like default, with these rules pre-approved
+)
+
+// MCPServer is an agent-level MCP server, on top of the repo's .mcp.json.
+type MCPServer struct {
+	Command []string          `json:"command,omitempty"`
+	URL     string            `json:"url,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+}
+
+// Port forwards a host port to a guest port.
+type Port struct {
+	Host  int `json:"host"`
+	Guest int `json:"guest"`
+}
+
+func (p Port) String() string { return fmt.Sprintf("%d:%d", p.Host, p.Guest) }
+
+// Window is a Rex window besides `agent`. An empty Command runs a shell.
+type Window struct {
+	Name    string   `json:"name"`
+	Command []string `json:"command"`
+}
+
+// Auth is per-harness auth (§6). A harness with no entry reuses the host's
+// login.
+type Auth map[string]HarnessAuth
+
+// HarnessAuth names an explicit API key for one harness.
+type HarnessAuth struct {
+	APIKey SecretRef `json:"api_key"`
+}
+
+// SecretRef points at a secret on the host. smolmesh reads it at spawn; the
+// value never appears in config, command lines, templates or the VM.
+type SecretRef struct {
+	Scheme string `json:"scheme"` // keychain, env or file
+	Name   string `json:"name"`   // keychain service[/account], env var, or file path
+}
+
+func (r SecretRef) String() string { return r.Scheme + ":" + r.Name }
+
+// Harnesses smolmesh knows. Only claude has an adapter so far.
+var Harnesses = []string{"claude", "agy", "codex"}
+
+var (
+	lifecycles = []string{"resident", "on-demand", "ephemeral"}
+	inbounds   = []string{"auto", "ask", "queue"}
+	sessions   = []string{"resume", "fresh"}
+	lands      = []string{"current", "branch"}
+)
+
+// field is one settable agent key. Every key has one flat name, used in
+// mesh.yaml (`defaults:` and project entries), and a section in the repo
+// spec (`agent:`, `toolchain:`, `resources:`, `access:`, or top level for
+// `windows`).
+type field struct {
+	key     string
+	section string // repo spec section; meshOnly if a repo may not set it
+	parse   func(d *decoder, n *yaml.Node, what string, l *Layer)
+}
+
+const (
+	secAgent     = "agent"
+	secToolchain = "toolchain"
+	secResources = "resources"
+	secAccess    = "access"
+	secTop       = ""
+	meshOnly     = "-" // mesh.yaml defaults or entries, never a repo
+	entryOnly    = "+" // a mesh.yaml project or orchestrator entry only
+)
+
+var fields = []field{
+	{"harness", secAgent, func(d *decoder, n *yaml.Node, w string, l *Layer) {
+		if v, ok := d.enum(n, w, Harnesses...); ok {
+			l.Harness = some(v)
+		}
+	}},
+	{"model", secAgent, strField(func(l *Layer) *Opt[string] { return &l.Model })},
+	{"description", secAgent, strField(func(l *Layer) *Opt[string] { return &l.Description })},
+	{"permissions", secAgent, parsePermissions},
+	{"session", secAgent, enumField(sessions, func(l *Layer) *Opt[string] { return &l.Session })},
+	{"land", secAgent, enumField(lands, func(l *Layer) *Opt[string] { return &l.Land })},
+	{"instructions", secAgent, strField(func(l *Layer) *Opt[string] { return &l.Instructions })},
+	{"mcp", secAgent, parseMCP},
+
+	{"image", secToolchain, strField(func(l *Layer) *Opt[string] { return &l.Image })},
+	{"init", secToolchain, listField(func(l *Layer) *Opt[[]string] { return &l.Init })},
+	{"mcp_packages", secToolchain, listField(func(l *Layer) *Opt[[]string] { return &l.MCPPackages })},
+	{"harness_version", secToolchain, strField(func(l *Layer) *Opt[string] { return &l.HarnessVersion })},
+
+	{"cpus", secResources, intField(1, func(l *Layer) *Opt[int] { return &l.CPUs })},
+	{"memory", secResources, intField(256, func(l *Layer) *Opt[int] { return &l.Memory })},
+
+	{"egress", secAccess, hostsField(func(l *Layer) *Opt[[]string] { return &l.Egress })},
+	{"egress_remove", entryOnly, hostsField(func(l *Layer) *Opt[[]string] { return &l.EgressRemove })},
+	{"ports", secAccess, parsePorts},
+	{"reads", secAccess, parseReads},
+
+	{"windows", secTop, parseWindows},
+
+	{"lifecycle", meshOnly, func(d *decoder, n *yaml.Node, w string, l *Layer) {
+		v, ok := d.enum(n, w, lifecycles...)
+		if ok && v == "ephemeral" {
+			d.errorf(n, "%s: ephemeral agents aren't supported yet (PLAN.md Phase 5); use resident or on-demand", w)
+			return
+		}
+		if ok {
+			l.Lifecycle = some(v)
+		}
+	}},
+	{"idle_timeout", meshOnly, parseIdleTimeout},
+	{"inbound", meshOnly, enumField(inbounds, func(l *Layer) *Opt[string] { return &l.Inbound })},
+	{"approval_required", meshOnly, func(d *decoder, n *yaml.Node, w string, l *Layer) {
+		if v, ok := d.bool(n, w); ok {
+			l.ApprovalRequired = some(v)
+		}
+	}},
+	{"auth", meshOnly, parseAuth},
+}
+
+func fieldByKey(key string) *field {
+	for i := range fields {
+		if fields[i].key == key {
+			return &fields[i]
+		}
+	}
+	return nil
+}
+
+func strField(get func(*Layer) *Opt[string]) func(*decoder, *yaml.Node, string, *Layer) {
+	return func(d *decoder, n *yaml.Node, w string, l *Layer) {
+		if v, ok := d.str(n, w); ok {
+			*get(l) = some(v)
+		}
+	}
+}
+
+func enumField(allowed []string, get func(*Layer) *Opt[string]) func(*decoder, *yaml.Node, string, *Layer) {
+	return func(d *decoder, n *yaml.Node, w string, l *Layer) {
+		if v, ok := d.enum(n, w, allowed...); ok {
+			*get(l) = some(v)
+		}
+	}
+}
+
+func intField(min int, get func(*Layer) *Opt[int]) func(*decoder, *yaml.Node, string, *Layer) {
+	return func(d *decoder, n *yaml.Node, w string, l *Layer) {
+		if v, ok := d.int(n, w, min); ok {
+			*get(l) = some(v)
+		}
+	}
+}
+
+func listField(get func(*Layer) *Opt[[]string]) func(*decoder, *yaml.Node, string, *Layer) {
+	return func(d *decoder, n *yaml.Node, w string, l *Layer) {
+		if v, ok := d.strList(n, w); ok {
+			*get(l) = some(v)
+		}
+	}
+}
+
+// permissions: skip | default | { allow: [rule, …] }
+func parsePermissions(d *decoder, n *yaml.Node, w string, l *Layer) {
+	n = resolve(n)
+	if n.Kind == yaml.ScalarNode && !isNull(n) {
+		switch n.Value {
+		case PermSkip, PermDefault:
+			l.Permissions = some(Permissions{Mode: n.Value})
+		default:
+			d.errorf(n, "%s: %q is not one of skip, default, or a mapping {allow: [rules]}", w, n.Value)
+		}
+		return
+	}
+	var p Permissions
+	ok := true
+	d.mapping(n, w, func(key string, k, v *yaml.Node) {
+		switch key {
+		case "allow":
+			rules, good := d.strList(v, w+".allow")
+			if good && len(rules) == 0 {
+				d.errorf(v, "%s.allow: needs at least one rule (or use permissions: default)", w)
+				good = false
+			}
+			ok = ok && good
+			p.Allow = rules
+		default:
+			d.unknownKey(k, w, []string{"allow"}, "")
+			ok = false
+		}
+	})
+	if isNull(n) || (ok && p.Allow == nil) {
+		d.errorf(n, "%s: expected skip, default, or {allow: [rules]}", w)
+		return
+	}
+	if ok {
+		p.Mode = PermAllow
+		l.Permissions = some(p)
+	}
+}
+
+// mcp: { name: { command: [argv…] } | { url: https://… }, … }
+func parseMCP(d *decoder, n *yaml.Node, w string, l *Layer) {
+	servers := map[string]MCPServer{}
+	d.mapping(n, w, func(name string, k, v *yaml.Node) {
+		what := w + "." + name
+		if name == "smolmesh" {
+			d.errorf(k, "%s: the name smolmesh is reserved for the mesh's own MCP server", what)
+			return
+		}
+		var s MCPServer
+		d.mapping(v, what, func(key string, kk, vv *yaml.Node) {
+			switch key {
+			case "command":
+				if argv, ok := d.strList(vv, what+".command"); ok {
+					if len(argv) == 0 {
+						d.errorf(vv, "%s.command: must not be empty", what)
+					}
+					s.Command = argv
+				}
+			case "url":
+				if u, ok := d.str(vv, what+".url"); ok {
+					if pu, err := url.Parse(u); err != nil || (pu.Scheme != "https" && pu.Scheme != "http") || pu.Host == "" {
+						d.errorf(vv, "%s.url: %q is not an http(s) URL", what, u)
+					}
+					s.URL = u
+				}
+			case "env":
+				s.Env = map[string]string{}
+				d.mapping(vv, what+".env", func(ek string, _, ev *yaml.Node) {
+					if val, ok := d.str(ev, what+".env."+ek); ok {
+						s.Env[ek] = val
+					}
+				})
+			default:
+				d.unknownKey(kk, what, []string{"command", "url", "env"}, "")
+			}
+		})
+		switch {
+		case s.Command == nil && s.URL == "":
+			d.errorf(v, "%s: needs command or url", what)
+		case s.Command != nil && s.URL != "":
+			d.errorf(v, "%s: has both command and url; pick one", what)
+		}
+		servers[name] = s
+	})
+	l.MCP = some(servers)
+}
+
+// egress, egress_remove: [host, …]. Hosts only: no schemes, paths or ports.
+func hostsField(get func(*Layer) *Opt[[]string]) func(*decoder, *yaml.Node, string, *Layer) {
+	return func(d *decoder, n *yaml.Node, w string, l *Layer) {
+		hosts, ok := d.strList(n, w)
+		if !ok {
+			return
+		}
+		for i, h := range hosts {
+			if !validHost(h) {
+				d.errorf(resolve(n).Content[i], "%s[%d]: %q is not a host name (write github.com, not a URL)", w, i, h)
+				ok = false
+			}
+		}
+		if ok {
+			*get(l) = some(hosts)
+		}
+	}
+}
+
+func validHost(h string) bool {
+	if h == "" || len(h) > 253 || strings.ContainsAny(h, "/:@ ") {
+		return false
+	}
+	for _, label := range strings.Split(h, ".") {
+		if label == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// ports: ["8080:80", 3000, …]. A single number forwards the same port.
+func parsePorts(d *decoder, n *yaml.Node, w string, l *Layer) {
+	n = resolve(n)
+	if isNull(n) {
+		l.Ports = some([]Port{})
+		return
+	}
+	if n.Kind != yaml.SequenceNode {
+		d.errorf(n, "%s: expected a list, got %s", w, kindName(n))
+		return
+	}
+	ports := []Port{}
+	for i, item := range n.Content {
+		what := fmt.Sprintf("%s[%d]", w, i)
+		s, ok := d.str(item, what)
+		if !ok {
+			continue
+		}
+		hs, gs, pair := strings.Cut(s, ":")
+		if !pair {
+			gs = hs
+		}
+		h, err1 := strconv.Atoi(hs)
+		g, err2 := strconv.Atoi(gs)
+		if err1 != nil || err2 != nil || h < 1 || h > 65535 || g < 1 || g > 65535 {
+			d.errorf(item, "%s: %q is not a port or host:guest pair (1–65535)", what, s)
+			continue
+		}
+		ports = append(ports, Port{Host: h, Guest: g})
+	}
+	l.Ports = some(ports)
+}
+
+// reads: [project, …]. Cross-references are checked by the mesh loader.
+func parseReads(d *decoder, n *yaml.Node, w string, l *Layer) {
+	if v, ok := d.strList(n, w); ok {
+		l.Reads = some(v)
+	}
+}
+
+// windows: { name: [argv…] | {} | null, … }. {} or null runs a shell.
+func parseWindows(d *decoder, n *yaml.Node, w string, l *Layer) {
+	wins := []Window{}
+	d.mapping(n, w, func(name string, k, v *yaml.Node) {
+		what := w + "." + name
+		if name == "agent" {
+			d.errorf(k, "%s: the window name agent is reserved for the agent itself", what)
+			return
+		}
+		if err := ValidName(name); err != nil {
+			d.errorf(k, "%s: %v", what, err)
+			return
+		}
+		win := Window{Name: name, Command: []string{}}
+		v = resolve(v)
+		switch {
+		case isNull(v):
+		case v.Kind == yaml.MappingNode && len(v.Content) == 0:
+		case v.Kind == yaml.SequenceNode:
+			if argv, ok := d.strList(v, what); ok {
+				win.Command = argv
+			}
+		default:
+			d.errorf(v, "%s: expected a command list like [nvim, .], or {} for a shell", what)
+			return
+		}
+		wins = append(wins, win)
+	})
+	l.Windows = some(wins)
+}
+
+// idle_timeout: off | <duration> (e.g. 30m)
+func parseIdleTimeout(d *decoder, n *yaml.Node, w string, l *Layer) {
+	s, ok := d.str(n, w)
+	if !ok {
+		return
+	}
+	if s == "off" || s == "false" {
+		l.IdleTimeout = some(time.Duration(0))
+		return
+	}
+	dur, err := time.ParseDuration(s)
+	if err != nil || dur <= 0 {
+		d.errorf(n, "%s: %q is not off or a positive duration like 30m", w, s)
+		return
+	}
+	l.IdleTimeout = some(dur)
+}
+
+// auth: {} (reuse host logins) | { <harness>: { api_key: <scheme>:<name> } }
+func parseAuth(d *decoder, n *yaml.Node, w string, l *Layer) {
+	auth := Auth{}
+	d.mapping(n, w, func(h string, k, v *yaml.Node) {
+		what := w + "." + h
+		if !contains(Harnesses, h) {
+			d.unknownKey(k, w, Harnesses, "")
+			return
+		}
+		var ha HarnessAuth
+		set := false
+		d.mapping(v, what, func(key string, kk, vv *yaml.Node) {
+			if key != "api_key" {
+				d.unknownKey(kk, what, []string{"api_key"}, "")
+				return
+			}
+			s, ok := d.str(vv, what+".api_key")
+			if !ok {
+				return
+			}
+			ref, err := parseSecretRef(s)
+			if err != nil {
+				d.errorf(vv, "%s.api_key: %v", what, err)
+				return
+			}
+			ha.APIKey, set = ref, true
+		})
+		if set {
+			auth[h] = ha
+		} else if isNull(v) || len(resolve(v).Content) == 0 {
+			d.errorf(v, "%s: expected {api_key: keychain:<service>}; leave the harness out to reuse the host login", what)
+		}
+	})
+	l.Auth = some(auth)
+}
+
+// parseSecretRef parses keychain:<service[/account]>, env:<VAR> or
+// file:<path>. A bare value is refused, so a key can't be pasted inline.
+func parseSecretRef(s string) (SecretRef, error) {
+	scheme, name, ok := strings.Cut(s, ":")
+	if !ok || name == "" {
+		return SecretRef{}, fmt.Errorf("%q is not a secret reference: write keychain:<service>, env:<VAR> or file:<path> (never the key itself)", redact(s))
+	}
+	switch scheme {
+	case "keychain", "env", "file":
+		return SecretRef{Scheme: scheme, Name: name}, nil
+	}
+	return SecretRef{}, fmt.Errorf("unknown secret scheme %q: use keychain:, env: or file:", scheme)
+}
+
+// redact keeps an accidentally pasted secret out of error messages.
+func redact(s string) string {
+	if len(s) <= 12 {
+		return s
+	}
+	return s[:4] + "…"
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}

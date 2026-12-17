@@ -1,0 +1,318 @@
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// Edits to mesh.yaml go through yaml.v3 nodes, so comments and the order of
+// keys survive. Spacing inside flow mappings is normalised and indentation
+// becomes two spaces. Every edit is validated before it's written, and the
+// write is atomic (temp file + rename), so a failed edit leaves the file as
+// it was.
+
+// AddProject registers the folder dir as project name in the mesh file at
+// path, creating the file if it doesn't exist. dir must be absolute.
+//
+// When projects: is an ordinary block mapping, the new entry is inserted as
+// one line of text after the last project, so the rest of the file stays
+// byte for byte as it was. Otherwise the edit goes through the node tree.
+func AddProject(path, home, name, dir string) error {
+	if err := ValidName(name); err != nil {
+		return err
+	}
+	check := func(m *Mesh) error {
+		if m.Project(name) != nil || m.Orchestrator(name) != nil {
+			return fmt.Errorf("%s is already in the mesh (pick another name with --name)", name)
+		}
+		for _, p := range m.Projects {
+			if p.Host == "" && p.Path == dir {
+				return fmt.Errorf("%s is already registered as %s", AbbrevPath(dir, home), p.Name)
+			}
+		}
+		return nil
+	}
+	shown := AbbrevPath(dir, home)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		data = []byte("version: 1\nprojects:\n")
+		if out, ok := projectLine(data, len(data), "  ", name, shown); ok {
+			return WriteFileAtomic(path, out)
+		}
+	}
+	if err == nil {
+		file := AbbrevPath(path, home)
+		if m, err := ParseMesh(file, data, home); err == nil {
+			if err := check(m); err != nil {
+				return err
+			}
+			if out, ok := insertProjectLine(data, name, shown); ok {
+				if _, err := ParseMesh(file, out, home); err == nil {
+					return WriteFileAtomic(path, out)
+				}
+			}
+		}
+	}
+	return editMesh(path, home, func(m *Mesh, root *yaml.Node) error {
+		if err := check(m); err != nil {
+			return err
+		}
+		projects := mapValue(root, "projects")
+		if projects == nil || isNull(projects) {
+			projects = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			setMapValue(root, "projects", projects)
+		}
+		projects = resolve(projects)
+		if len(projects.Content) == 0 {
+			projects.Style = 0 // "projects: {}" becomes a block mapping
+		}
+		entry := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle, Content: []*yaml.Node{
+			scalar("path"), scalar(shown),
+		}}
+		projects.Content = append(projects.Content, scalar(name), entry)
+		return nil
+	})
+}
+
+// insertProjectLine adds "<name>: { path: <path> }" after the last line of
+// a block-style, non-empty projects: mapping. ok is false when the file
+// isn't shaped that way.
+func insertProjectLine(data []byte, name, path string) ([]byte, bool) {
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil || len(doc.Content) == 0 {
+		return nil, false
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil, false
+	}
+	next := 0 // line of the root key after projects:, 0 if none
+	var projects *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if projects != nil {
+			next = root.Content[i].Line
+			break
+		}
+		if root.Content[i].Value == "projects" {
+			projects = root.Content[i+1]
+		}
+	}
+	if projects == nil || projects.Kind != yaml.MappingNode || projects.Style&yaml.FlowStyle != 0 || len(projects.Content) == 0 {
+		return nil, false
+	}
+	text := string(data)
+	if !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	lines := strings.SplitAfter(text, "\n")
+	lines = lines[:len(lines)-1] // SplitAfter leaves an empty last element
+	end := len(lines)            // insert after this many lines
+	if next > 0 {
+		end = next - 1
+	}
+	// Blank lines and unindented comments just before the next key belong
+	// to that key, not to projects:.
+	for end > projects.Content[0].Line && (strings.TrimSpace(lines[end-1]) == "" || strings.HasPrefix(lines[end-1], "#")) {
+		end--
+	}
+	text = strings.Join(lines, "")
+	offset := len(strings.Join(lines[:end], ""))
+	return projectLine([]byte(text), offset, strings.Repeat(" ", projects.Content[0].Column-1), name, path)
+}
+
+// projectLine inserts "<indent><name>: { path: <path> }" at offset and
+// checks that the result still parses as a mesh.
+func projectLine(data []byte, offset int, indent, name, path string) ([]byte, bool) {
+	value, err := yaml.Marshal(path)
+	if err != nil {
+		return nil, false
+	}
+	line := fmt.Sprintf("%s%s: { path: %s }\n", indent, name, strings.TrimSpace(string(value)))
+	out := string(data[:offset]) + line + string(data[offset:])
+	if _, err := ParseMesh("mesh.yaml", []byte(out), "/"); err != nil {
+		return nil, false
+	}
+	return []byte(out), true
+}
+
+// RemoveProject unregisters a project and removes it from every peers list,
+// reads list and orchestrator's coordinates. It returns the places it was
+// removed from, besides projects:.
+func RemoveProject(path, home, name string) ([]string, error) {
+	var refs []string
+	err := editMesh(path, home, func(m *Mesh, root *yaml.Node) error {
+		p := m.Project(name)
+		if p == nil {
+			if m.Orchestrator(name) != nil {
+				return fmt.Errorf("%s is an orchestrator, not a project: edit %s to remove it", name, m.File)
+			}
+			return fmt.Errorf("no project %s in %s", name, m.File)
+		}
+		addr := p.Address().String()
+		for _, o := range m.Orchestrators {
+			if contains(o.Coordinates, addr) && len(o.Coordinates) == 1 {
+				return fmt.Errorf("orchestrator %s coordinates only %s: remove or change %s first", o.Name, addr, o.Name)
+			}
+		}
+		projects := resolve(mapValue(root, "projects"))
+		deleteMapKey(projects, name)
+		for i := 0; i+1 < len(projects.Content); i += 2 {
+			other := projects.Content[i].Value
+			if removeFromSeq(mapValue(projects.Content[i+1], "reads"), name) {
+				refs = append(refs, "projects."+other+".reads")
+			}
+		}
+		if orch := resolve(mapValue(root, "orchestrator")); orch != nil && orch.Kind == yaml.MappingNode {
+			for i := 0; i+1 < len(orch.Content); i += 2 {
+				if removeFromSeq(mapValue(orch.Content[i+1], "coordinates"), addr) {
+					refs = append(refs, "orchestrator."+orch.Content[i].Value+".coordinates")
+				}
+			}
+		}
+		if peers := resolve(mapValue(root, "peers")); peers != nil && peers.Kind == yaml.MappingNode {
+			if deleteMapKey(peers, addr) {
+				refs = append(refs, "peers."+addr)
+			}
+			for i := 0; i+1 < len(peers.Content); i += 2 {
+				if removeFromSeq(peers.Content[i+1], addr) {
+					refs = append(refs, "peers."+peers.Content[i].Value)
+				}
+			}
+		}
+		return nil
+	})
+	return refs, err
+}
+
+// editMesh loads the mesh file, refuses to edit an invalid one, applies fn
+// to its node tree, validates the result and writes it atomically.
+func editMesh(path, home string, fn func(m *Mesh, root *yaml.Node) error) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		data, err = []byte("version: 1\n"), nil
+	}
+	if err != nil {
+		return err
+	}
+	file := AbbrevPath(path, home)
+	m, err := ParseMesh(file, data, home)
+	if err != nil {
+		return fmt.Errorf("%w\n(fix %s before editing it with smolmesh)", err, file)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	if doc.Kind == 0 || len(doc.Content) == 0 || isNull(doc.Content[0]) {
+		doc = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
+	}
+	root := resolve(doc.Content[0])
+	if err := fn(m, root); err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		return err
+	}
+	if err := enc.Close(); err != nil {
+		return err
+	}
+	if _, err := ParseMesh(file, buf.Bytes(), home); err != nil {
+		return fmt.Errorf("the edited config would be invalid, so %s was not changed:\n%w", file, err)
+	}
+	return WriteFileAtomic(path, buf.Bytes())
+}
+
+// WriteFileAtomic replaces path's contents in one step: it writes a temp
+// file in the same directory, syncs it and renames it over path. It keeps an
+// existing file's permissions (new files get 0600) and writes through a
+// symlink to its target rather than replacing the link.
+func WriteFileAtomic(path string, data []byte) error {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	mode := fs.FileMode(0o600)
+	if fi, err := os.Stat(path); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp) // no-op after a successful rename
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Chmod(mode); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func scalar(s string) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: s}
+}
+
+func setMapValue(n *yaml.Node, key string, v *yaml.Node) {
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			n.Content[i+1] = v
+			return
+		}
+	}
+	n.Content = append(n.Content, scalar(key), v)
+}
+
+func deleteMapKey(n *yaml.Node, key string) bool {
+	if n == nil {
+		return false
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			n.Content = append(n.Content[:i], n.Content[i+2:]...)
+			return true
+		}
+	}
+	return false
+}
+
+func removeFromSeq(n *yaml.Node, value string) bool {
+	n = resolve(n)
+	if n == nil || n.Kind != yaml.SequenceNode {
+		return false
+	}
+	removed := false
+	kept := n.Content[:0]
+	for _, item := range n.Content {
+		if resolve(item).Value == value {
+			removed = true
+			continue
+		}
+		kept = append(kept, item)
+	}
+	n.Content = kept
+	return removed
+}

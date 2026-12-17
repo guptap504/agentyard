@@ -1,0 +1,95 @@
+package wire
+
+// Params and results of the a2a_* tools (PLAN.md §4.2). The guest MCP
+// server passes these through unchanged; the broker does all the work.
+
+// CodeToolError is a tool-level failure the model should read and act on
+// (an unknown peer, a guardrail, a task that isn't yours).
+const CodeToolError = -32000
+
+// SendTaskParams is a2a_send_task.
+type SendTaskParams struct {
+	Peer    string `json:"peer"`
+	Message string `json:"message"`
+	// Wait for the reply in the call (default true). False returns the
+	// task id at once, and the reply is typed in later.
+	Wait *bool `json:"wait,omitempty"`
+	// Timeout caps the wait, in seconds (default 1800, at most 3600).
+	Timeout   int    `json:"timeout,omitempty"`
+	ToolUseID string `json:"tool_use_id,omitempty"` // Claude's claudecode/toolUseId, for the audit trail
+}
+
+// TaskIDParams names a task (a2a_get_task, a2a_cancel_task).
+type TaskIDParams struct {
+	TaskID    string `json:"task_id,omitempty"`
+	ToolUseID string `json:"tool_use_id,omitempty"`
+}
+
+// ReplyParams is a2a_reply.
+type ReplyParams struct {
+	TaskID    string     `json:"task_id"`
+	Summary   string     `json:"summary"`
+	Artifacts *Artifacts `json:"artifacts,omitempty"`
+	ToolUseID string     `json:"tool_use_id,omitempty"`
+}
+
+// Artifacts is what a reply carries besides its summary.
+type Artifacts struct {
+	Files  []string `json:"files,omitempty"`
+	Commit string   `json:"commit,omitempty"`
+	Branch string   `json:"branch,omitempty"`
+	Tests  string   `json:"tests,omitempty"`
+	// Deviations is what was done differently from what was asked.
+	Deviations string `json:"deviations,omitempty"`
+	// Breaking describes contract changes ("" = none).
+	Breaking string `json:"breaking,omitempty"`
+}
+
+// Task statuses.
+const (
+	TaskSubmitted        = "submitted"         // queued for delivery to the peer
+	TaskAwaitingApproval = "awaiting_approval" // the peer has approval_required: waits for smolmesh approve
+	TaskWorking          = "working"           // delivered: the peer is on it
+	TaskCompleted        = "completed"
+	TaskCanceled         = "canceled"
+	TaskFailed           = "failed"
+)
+
+// Task is a task as a tool returns it.
+type Task struct {
+	TaskID    string     `json:"task_id"`
+	Status    string     `json:"status"`
+	From      string     `json:"from"`
+	To        string     `json:"to"`
+	Message   string     `json:"message,omitempty"`
+	Summary   string     `json:"summary,omitempty"`
+	Artifacts *Artifacts `json:"artifacts,omitempty"`
+	Error     string     `json:"error,omitempty"`
+	PeerState string     `json:"peer_state,omitempty"` // the peer's live state, while open
+	Trace     string     `json:"trace,omitempty"`
+	Hop       int        `json:"hop,omitempty"`
+	ElapsedS  int        `json:"elapsed_s,omitempty"`
+	Note      string     `json:"note,omitempty"` // what happens next, for the model
+}
+
+// OpenTasks lists a caller's open tasks: a2a_get_task with no or an
+// unknown id.
+type OpenTasks struct {
+	Note  string `json:"note,omitempty"`
+	Tasks []Task `json:"tasks"`
+}
+
+// Inbox is a2a_check_inbox: full bodies of tasks for the caller, and of
+// replies to its tasks it hasn't read yet.
+type Inbox struct {
+	Tasks   []Task `json:"tasks"`
+	Replies []Task `json:"replies"`
+	Open    []Task `json:"open"` // tasks the caller sent that are still open
+}
+
+// ReplyResult acks a2a_reply.
+type ReplyResult struct {
+	OK          bool   `json:"ok"`
+	TaskID      string `json:"task_id"`
+	DeliveredTo string `json:"delivered_to"`
+}

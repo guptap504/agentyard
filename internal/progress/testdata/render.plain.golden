@@ -1,0 +1,11 @@
+tessera  ✓ spec      claude, model haiku, permissions skip, template 3f2a9c1b04de
+tessera  → template  building template 3f2a9c1b04de: it isn't cached (about a minute, once per toolchain)
+tessera      → 1/2 machine start (runs init)
+tessera      ✓ 1/2 machine start (runs init)  48.1s
+tessera  ✓ template  built template 3f2a9c1b04de  51.3s
+tessera  ✓ vm        created tessera-agent (new) from template 3f2a9c1b04de  0.6s
+tessera  · vm        egress: api.anthropic.com, github.com
+cache    – creds     no credentials to project
+cache    ✗ vm        start failed at vm (retrying in 30s): smolvm machine create: no space left  0.2s
+           hint: smolmesh log --agent cache
+tessera  ✓ ready     idle and ready  54.4s

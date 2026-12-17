@@ -1,0 +1,533 @@
+package broker
+
+import (
+	"encoding/base64"
+	"fmt"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/smolmesh/smolmesh/internal/audit"
+	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/smolmesh/smolmesh/internal/screen"
+	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/smolmesh/smolmesh/internal/wire"
+)
+
+// Bracketed paste: one write of ESC[200~ … ESC[201~ then CR submits the
+// envelope as exactly one message at every size tested (§3 guard 5).
+const (
+	pasteStart = "\x1b[200~"
+	pasteEnd   = "\x1b[201~"
+)
+
+func paste(text string) string { return pasteStart + text + pasteEnd + "\r" }
+
+// header is the envelope's fixed first part. It can never begin with /, !
+// or #, and the UserPromptSubmit hook that carries it confirms the send.
+func header(kind, from, task string) string {
+	return "[" + kind + " · from " + from + " · task " + task + "]"
+}
+
+// clean strips control characters (§3 guard 4): everything below space and
+// DEL and C1, except newline and tab. A CR would submit early and an ESC
+// could end the paste, so both go; CRLF and lone CR become newlines.
+func clean(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "\uFFFD")
+	}
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// oneLine is a short single-line summary for badges and notices.
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) > n {
+		s = string([]rune(s)[:n-1]) + "…"
+	}
+	return s
+}
+
+// newDelivery builds a delivery, falling back to a short notice when the
+// envelope is past MaxInline (§3 guard 10); the full body is served by
+// a2a_check_inbox.
+func (b *Broker) newDelivery(kind, from string, t *Task, body string) *delivery {
+	h := header(kind, from, t.ID)
+	text := h + " " + clean(body)
+	if len(text) > b.cfg.Options.MaxInline {
+		text = fmt.Sprintf("%s %s (%d bytes; too long to paste: run a2a_check_inbox for the full text.)",
+			h, oneLine(clean(body), 120), len(body))
+	}
+	return &delivery{kind: kind, task: t, from: from, header: h, text: text, summary: oneLine(clean(t.Message), 80), queued: b.clk.Now()}
+}
+
+// taskDelivery is a new task for its target.
+func (b *Broker) taskDelivery(t *Task, land string) *delivery {
+	where := "Commit on your current branch, and put the commit SHA in the reply."
+	if land == "branch" {
+		where = fmt.Sprintf("Commit on a new branch smolmesh/%s from the current HEAD (git switch -c smolmesh/%s), leave it checked out, and name the branch and SHA in the reply.", t.ID, t.ID)
+	}
+	body := fmt.Sprintf("%s\n\n(smolmesh: task %s from %s. Do the work in your project. %s When done, call a2a_reply once with task_id %q, a summary %s can act on, and artifacts {files, commit, branch, tests, deviations, breaking}: deviations is anything you did differently from what was asked, breaking is any contract change.)",
+		t.Message, t.ID, t.From, where, t.ID, t.From)
+	return b.newDelivery(kindTask, t.From, t, body)
+}
+
+// replyDelivery is a task's reply, or its failure, for the sender.
+// Deviations and breaking changes come first (skeleton surprise 13).
+func (b *Broker) replyDelivery(t *Task) *delivery {
+	var body strings.Builder
+	switch t.Status {
+	case wire.TaskCompleted:
+		if a := t.Artifact; a != nil && a.Breaking != "" {
+			fmt.Fprintf(&body, "BREAKING: %s\n", a.Breaking)
+		}
+		if a := t.Artifact; a != nil && a.Deviations != "" {
+			fmt.Fprintf(&body, "Deviations from what you asked: %s\n", a.Deviations)
+		}
+		body.WriteString(t.Summary)
+		if a := t.Artifact; a != nil {
+			if s := artifactLine(a); s != "" {
+				body.WriteString("\nartifacts: " + s)
+			}
+		}
+		fmt.Fprintf(&body, "\n(smolmesh: this is %s's reply to your task %s. Continue your work with it.)", t.To, t.ID)
+	default:
+		fmt.Fprintf(&body, "(smolmesh: your task %s for %s %s: %s)", t.ID, t.To, t.Status, t.Error)
+	}
+	return b.newDelivery(kindReply, t.To, t, body.String())
+}
+
+func artifactLine(a *wire.Artifacts) string {
+	var parts []string
+	add := func(k, v string) {
+		if v != "" {
+			parts = append(parts, k+" "+v)
+		}
+	}
+	add("commit", a.Commit)
+	add("branch", a.Branch)
+	if len(a.Files) > 0 {
+		add("files", strings.Join(a.Files, ", "))
+	}
+	add("tests", a.Tests)
+	return strings.Join(parts, "; ")
+}
+
+// cancelDelivery tells the target that a task it has was cancelled.
+func (b *Broker) cancelDelivery(t *Task) *delivery {
+	body := fmt.Sprintf("%s cancelled task %s. Stop working on it, and don't call a2a_reply for it.", t.From, t.ID)
+	return b.newDelivery(kindCancel, t.From, t, body)
+}
+
+// enqueue adds a delivery for an agent. Callers hold mu.
+func (b *Broker) enqueue(a *agent, d *delivery, front bool) {
+	if front {
+		a.queue = append([]*delivery{d}, a.queue...)
+	} else {
+		a.queue = append(a.queue, d)
+	}
+	b.audit(audit.Entry{Kind: "queued", Agent: a.addr, Task: d.taskID(), Trace: d.trace(), Detail: map[string]any{"kind": d.kind, "bytes": len(d.text), "redeliver": d.redeliver}})
+}
+
+// obsolete reports whether a queued delivery no longer needs typing: a
+// reply the sender already read, or a task that closed before delivery.
+func obsolete(d *delivery) bool {
+	switch d.kind {
+	case kindReply:
+		return d.task.seen
+	case kindTask:
+		return !d.task.open()
+	}
+	return false
+}
+
+// pump moves an agent's queue forward as far as it can now.
+func (b *Broker) pump(a *agent) {
+	b.mu.Lock()
+	if b.closed || a.pumping {
+		a.again = a.pumping
+		b.mu.Unlock()
+		return
+	}
+	a.pumping = true
+	b.mu.Unlock()
+	for range 4 { // a drop or a checkpoint asks for another pass
+		if !b.pumpOnce(a) {
+			break
+		}
+	}
+	b.syncBadge(a)
+	b.mu.Lock()
+	a.pumping = false
+	again := a.again
+	a.again = false
+	b.mu.Unlock()
+	if again {
+		b.kick(a)
+	}
+}
+
+// pumpOnce takes one delivery decision. It reports whether to look again
+// at once.
+func (b *Broker) pumpOnce(a *agent) bool {
+	b.mu.Lock()
+	now := b.clk.Now()
+	var d *delivery
+	if a.inflight == nil && !a.spawning && len(a.queue) > 0 {
+		d = a.queue[0]
+	}
+	st, why := a.m.State(now), a.m.Reason(now)
+	if d == nil && a.relaunch && a.inflight == nil && !a.spawning && st == state.Stopped && !now.Before(a.retryAfter) {
+		b.mu.Unlock()
+		b.spawn(a, nil)
+		return false
+	}
+	// The screen is read when it can change what happens: before typing
+	// into an idle agent, to see whether a dialog has gone, and during the
+	// start check.
+	screenBlocked := st == state.Blocked && (why == state.ReasonNoInputBox || why == state.ReasonStartDialog)
+	needScreen := a.block.ID != "" && (a.m.StartCheckPending() || (d != nil && (st == state.Idle || screenBlocked)))
+	if d == nil && !needScreen {
+		b.mu.Unlock()
+		return false
+	}
+	block := a.block
+	b.mu.Unlock()
+
+	var capt driver.Capture
+	var view driver.View
+	var capErr, viewErr error
+	if needScreen {
+		capt, capErr = b.cfg.Rex.Capture(b.ctx, block.ID)
+		if d != nil && capErr == nil {
+			view, viewErr = b.cfg.Rex.View(b.ctx, block.SessionID)
+		}
+	}
+
+	b.mu.Lock()
+	now = b.clk.Now()
+	res := screen.Result{Box: state.BoxUnknown}
+	if needScreen && capErr == nil && a.block.ID == block.ID {
+		if capt.Exited {
+			b.exited(a)
+		} else {
+			res = screen.Classify(capt.VT, capt.Rows, capt.CursorRow, capt.CursorCol)
+			a.m.Apply(state.Screen{Box: res.Box, At: now})
+		}
+	}
+	if d == nil || len(a.queue) == 0 || a.queue[0] != d || a.inflight != nil {
+		b.mu.Unlock()
+		return false
+	}
+	pres := notFocused
+	if viewErr == nil && capErr == nil {
+		pres = b.presenceOf(a, view, res, now)
+	}
+	if needScreen && capErr == nil {
+		b.sample(a, res, now)
+	}
+	st, why = a.m.State(now), a.m.Reason(now)
+	act, reason := decide(decision{
+		Seen:             obsolete(d),
+		AwaitingApproval: d.kind == kindTask && d.task.Status == wire.TaskAwaitingApproval,
+		CanSpawn:         a.spec.Local() && !now.Before(a.retryAfter) && !a.exiting && d.task != nil && (d.kind == kindTask || !a.stoppedByUser),
+		State:            st,
+		Reason:           why,
+		Policy:           policyFor(a, d),
+		Presence:         pres,
+		Accepted:         d.accepted,
+		Alive:            needScreen && capErr == nil && !capt.Exited,
+		StableIdle:       a.m.StableIdle(now),
+		Box:              res.Box,
+	})
+	d.asked = act == actAsk
+	switch act {
+	case actDrop:
+		a.queue = a.queue[1:]
+		b.audit(audit.Entry{Kind: "dropped", Agent: a.addr, Task: d.taskID(), Trace: d.trace(), Detail: map[string]any{"kind": d.kind, "why": reason}})
+		b.mu.Unlock()
+		return true
+	case actSpawn, actSend:
+		if d.kind == kindTask && !d.task.checkpointed {
+			b.mu.Unlock()
+			b.checkpoint(a, d.task) // before the task, whichever way it goes in
+			return true             // that took time: check everything again
+		}
+	}
+	switch act {
+	case actSpawn:
+		a.queue = a.queue[1:]
+		b.mu.Unlock()
+		b.spawn(a, d)
+		return false
+	case actSend:
+		a.queue = a.queue[1:]
+		a.inflight = d
+		d.attempts++
+		d.sentAt = now
+		b.mu.Unlock()
+		err := b.cfg.Rex.Write(b.ctx, block.ID, paste(d.text))
+		b.mu.Lock()
+		if err != nil {
+			if a.inflight == d {
+				a.inflight = nil
+				d.attempts--
+				b.enqueue(a, d, true)
+			}
+			a.failure = "couldn't type into the pane: " + err.Error()
+		} else {
+			b.armConfirm(a, d, b.cfg.Options.ConfirmTimeout)
+			b.audit(audit.Entry{Kind: "typed", Agent: a.addr, Task: d.taskID(), Trace: d.trace(), Detail: map[string]any{"kind": d.kind, "bytes": len(d.text), "attempt": d.attempts}})
+		}
+		b.mu.Unlock()
+		return false
+	default: // hold or ask
+		b.mu.Unlock()
+		return false
+	}
+}
+
+// presenceOf applies §3's "Human active" to a fresh read. Callers hold mu.
+func (b *Broker) presenceOf(a *agent, v driver.View, res screen.Result, now time.Time) presence {
+	if !v.AppAttached || v.FocusedBlock != a.block.ID {
+		return notFocused
+	}
+	if res.Box != state.BoxEmpty {
+		return humanActive // typed text, a paste chip, or an open / or @ menu
+	}
+	for i := len(a.samples) - 1; i >= 0; i-- {
+		s := a.samples[i]
+		if now.Sub(s.at) >= b.cfg.Options.QuietSample {
+			if s.text != "" {
+				return humanActive // the box changed between two samples
+			}
+			return focusedStill
+		}
+	}
+	return sampling
+}
+
+// sample records a box read and forgets old ones. Callers hold mu.
+func (b *Broker) sample(a *agent, res screen.Result, now time.Time) {
+	text := res.Text
+	if res.Box == state.BoxNone {
+		text = "\x00no box"
+	}
+	keep := a.samples[:0]
+	for _, s := range a.samples {
+		if now.Sub(s.at) < 5*b.cfg.Options.QuietSample {
+			keep = append(keep, s)
+		}
+	}
+	a.samples = append(keep, boxSample{text: text, at: now})
+}
+
+// armConfirm waits for the UserPromptSubmit carrying d's header. Callers
+// hold mu.
+func (b *Broker) armConfirm(a *agent, d *delivery, after time.Duration) {
+	d.confirm = b.clk.AfterFunc(after, func() { b.unconfirmed(a, d) })
+}
+
+// unconfirmed handles a send whose UserPromptSubmit never came: retry once
+// (through every guard again), then give up with an error badge (§3 guard
+// 6).
+func (b *Broker) unconfirmed(a *agent, d *delivery) {
+	b.mu.Lock()
+	if a.inflight != d {
+		b.mu.Unlock()
+		return
+	}
+	a.inflight = nil
+	if d.attempts < 2 {
+		b.enqueue(a, d, true)
+		b.audit(audit.Entry{Kind: "unconfirmed", Agent: a.addr, Task: d.taskID(), Trace: d.trace(), Detail: map[string]any{"retry": true}})
+	} else {
+		if d.task != nil {
+			a.failure = fmt.Sprintf("couldn't deliver %s: no UserPromptSubmit after %d tries", d.task.ID, d.attempts)
+		}
+		b.audit(audit.Entry{Kind: "undeliverable", Agent: a.addr, Task: d.taskID(), Trace: d.trace(), Detail: map[string]any{"kind": d.kind}})
+		if d.kind == kindTask {
+			b.failTask(d.task, "smolmesh couldn't deliver it to "+a.addr)
+		}
+	}
+	b.mu.Unlock()
+	b.kick(a)
+}
+
+// confirmed handles a UserPromptSubmit: it confirms the in-flight delivery
+// if it carries that delivery's header, and counts the turn against the
+// agent's current task. Callers hold mu.
+func (b *Broker) confirmed(a *agent, prompt string) {
+	if d := a.inflight; d != nil && strings.Contains(prompt, d.header) {
+		if d.confirm != nil {
+			d.confirm.Stop()
+		}
+		a.inflight, a.failure = nil, ""
+		if d.kind == kindBrief {
+			b.audit(audit.Entry{Kind: "delivered", Agent: a.addr, Detail: map[string]any{"kind": d.kind, "attempts": d.attempts}})
+			return
+		}
+		a.turn = d
+		t := d.task
+		switch d.kind {
+		case kindTask:
+			if t.open() {
+				t.Status, t.Updated = wire.TaskWorking, b.clk.Now()
+				a.current = t.ID
+			}
+		case kindReply:
+			t.seen, t.read = true, true
+			if t.ReplyVia == "" {
+				t.ReplyVia = "typed"
+			}
+		}
+		b.audit(audit.Entry{Kind: "delivered", Agent: a.addr, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"kind": d.kind, "attempts": d.attempts, "latency_ms": b.clk.Now().Sub(d.queued).Milliseconds()}})
+	}
+	if t := b.tasks[a.current]; t != nil && t.open() {
+		t.Turns++
+		if max := b.cfg.Mesh.Guardrails.MaxTurnsPerTask; max > 0 && t.Turns > max {
+			b.failTask(t, fmt.Sprintf("max_turns_per_task (%d) reached", max))
+			a.failure = fmt.Sprintf("%s stopped: max_turns_per_task (%d)", t.ID, max)
+		}
+	}
+}
+
+// --- badges (§3 "Badges") ---
+
+// badgeFor is the smolmesh badge an agent should show: a child status
+// record (id=smolmesh) beside Claude's own. "" means none. Callers hold mu.
+func (b *Broker) badgeFor(a *agent, now time.Time) string {
+	queued := 0
+	var ask *delivery
+	for _, d := range a.queue {
+		if obsolete(d) || d.task == nil {
+			continue
+		}
+		queued++
+		if d.asked && ask == nil {
+			ask = d
+		}
+	}
+	more := ""
+	if queued > 0 {
+		more = fmt.Sprintf(" · %d queued", queued)
+	}
+	switch {
+	case a.failure != "":
+		return osc7501("error", "", a.failure)
+	case ask != nil:
+		return osc7501("blocked", "question", fmt.Sprintf("%s → %s waiting: %s · smolmesh accept %s", ask.from, ask.task.ID, ask.summary, ask.task.ID))
+	case a.m.State(now) == state.Error && queued > 0:
+		return osc7501("error", "", fmt.Sprintf("%d queued: the agent is in error", queued))
+	}
+	if t := b.tasks[a.current]; t != nil && t.open() {
+		return osc7501("working", "", fmt.Sprintf("%s → %s: %s%s", t.From, t.ID, oneLine(t.Message, 80), more))
+	}
+	if queued > 0 {
+		return osc7501("idle", "", fmt.Sprintf("%d queued", queued))
+	}
+	if b.notice != "" {
+		return osc7501("error", "", b.notice)
+	}
+	return ""
+}
+
+// osc7501 encodes a smolmesh child status record. msg is base64, so it
+// can't break out of the sequence.
+func osc7501(st, kind, msg string) string {
+	s := "\x1b]7501;state=" + st
+	if kind != "" {
+		s += ":kind=" + kind
+	}
+	s += ":id=smolmesh:app=smolmesh:msg=" + base64.StdEncoding.EncodeToString([]byte(msg)) + "\x1b\\"
+	return s
+}
+
+const clearBadge = "\x1b]7501;state=clear:id=smolmesh\x1b\\"
+
+// badgeArgv writes an OSC sequence to the harness's pty from a separate
+// exec (P2: it never disturbs Claude's TUI): the pty the agent's own
+// SessionStart hook reported, if it's still a character device. With no
+// tty known yet it falls back to the oldest claude's stdin, which picks the
+// wrong one when two Claudes share the VM (slice 3). The tty and the
+// sequence are arguments, never interpolated into the script.
+func badgeArgv(tty, seq string) []string {
+	if tty != "" {
+		return []string{"sh", "-c", `[ -c "$1" ] && printf %s "$2" > "$1"`, "smolmesh-badge", tty, seq}
+	}
+	return []string{"sh", "-c", `p=$(readlink /proc/$(pgrep -xo claude)/fd/0) && printf '%s' "$1" > "$p"`, "smolmesh-badge", seq}
+}
+
+// syncBadge writes the agent's badge if it changed and the harness is up.
+func (b *Broker) syncBadge(a *agent) {
+	b.mu.Lock()
+	now := b.clk.Now()
+	st := a.m.State(now)
+	up := a.block.ID != "" && st != state.Stopped && st != state.Building && st != state.Starting
+	want := b.badgeFor(a, now)
+	if !up || want == a.badge {
+		b.mu.Unlock()
+		return
+	}
+	vm, tty := vmName(a.spec), a.tty
+	b.mu.Unlock()
+	seq := want
+	if seq == "" {
+		seq = clearBadge
+	}
+	err := b.cfg.VM.Exec(b.ctx, vm, badgeArgv(tty, seq))
+	b.mu.Lock()
+	if err == nil {
+		a.badge = want
+	}
+	b.mu.Unlock()
+}
+
+// checkpoint records the target's folder in git before an inbound task
+// (§4.2), once per task. A folder that isn't a git repo, or a failing git,
+// is audited but never blocks the task. Called without the lock.
+func (b *Broker) checkpoint(a *agent, t *Task) {
+	b.mu.Lock()
+	t.checkpointed = true
+	dir := a.spec.Path
+	b.mu.Unlock()
+	if dir == "" {
+		return // an orchestrator has no folder of its own
+	}
+	sha, err := b.cfg.Checkpoints.Checkpoint(b.ctx, dir, t.ID)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	e := audit.Entry{Kind: "checkpoint", Agent: a.addr, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"sha": sha}}
+	if err != nil {
+		e.Detail = map[string]any{"error": err.Error()}
+	}
+	t.Checkpoint = sha
+	b.audit(e)
+}
+
+// policyFor is the inbound policy for a delivery. A brief is never worth
+// an ask: it waits until nobody is looking at the pane.
+func policyFor(a *agent, d *delivery) string {
+	if d.kind == kindBrief {
+		return "queue"
+	}
+	return a.spec.Inbound
+}
+
+// briefDelivery types the brief into an agent whose SessionStart was
+// spooled while the broker was down, so its context never got one.
+func (b *Broker) briefDelivery(a *agent) *delivery {
+	h := "[" + kindBrief + "]"
+	return &delivery{kind: kindBrief, header: h, text: h + " " + clean(b.brief(a)), summary: "smolmesh brief", queued: b.clk.Now()}
+}

@@ -1,0 +1,131 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// Dir is the smolmesh home: $SMOLMESH_HOME, or ~/.smolmesh.
+func Dir(getenv func(string) string, userHome string) string {
+	if d := getenv("SMOLMESH_HOME"); d != "" {
+		return d
+	}
+	return filepath.Join(userHome, ".smolmesh")
+}
+
+// MeshFile is the mesh config inside the smolmesh home.
+func MeshFile(dir string) string { return filepath.Join(dir, "mesh.yaml") }
+
+// SpecFileName is the per-project agent spec, checked into the repo.
+const SpecFileName = ".smolmesh.yaml"
+
+// ExpandPath turns "~" and "~/…" into paths under home and cleans the
+// result. Paths must be absolute after expansion; "~user" isn't supported.
+func ExpandPath(p, home string) (string, error) {
+	switch {
+	case p == "":
+		return "", fmt.Errorf("empty path")
+	case p == "~":
+		p = home
+	case strings.HasPrefix(p, "~/"):
+		p = filepath.Join(home, p[2:])
+	case strings.HasPrefix(p, "~"):
+		return "", fmt.Errorf("%q: only ~ and ~/… are expanded, not ~user", p)
+	}
+	if !filepath.IsAbs(p) {
+		return "", fmt.Errorf("%q: must be absolute or start with ~/", p)
+	}
+	return filepath.Clean(p), nil
+}
+
+// AbbrevPath is the inverse of ExpandPath for display: a path under home
+// is shown as ~/….
+func AbbrevPath(p, home string) string {
+	if home == "" || home == "/" {
+		return p
+	}
+	if p == home {
+		return "~"
+	}
+	if rel, ok := strings.CutPrefix(p, strings.TrimSuffix(home, "/")+"/"); ok {
+		return "~/" + rel
+	}
+	return p
+}
+
+// UserHome is os.UserHomeDir, for callers that don't inject one.
+func UserHome() (string, error) { return os.UserHomeDir() }
+
+var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+
+// ValidName checks a project, orchestrator or host name. Names become VM
+// names (<name>-agent), Rex session labels and socket file names, so they
+// are short lowercase words with dashes.
+func ValidName(s string) error {
+	if !namePattern.MatchString(s) {
+		return fmt.Errorf("%q is not a valid name: use lowercase letters, digits and dashes, starting with a letter or digit, at most 40 characters", s)
+	}
+	if strings.HasSuffix(s, "-") {
+		return fmt.Errorf("%q is not a valid name: it ends with a dash", s)
+	}
+	return nil
+}
+
+// SanitizeName derives a name from a folder name for `smolmesh add`:
+// lowercase, with runs of other characters turned into single dashes.
+func SanitizeName(s string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(s) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			dash = false
+		} else if !dash && b.Len() > 0 {
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	out := strings.TrimSuffix(b.String(), "-")
+	if len(out) > 40 {
+		out = strings.TrimSuffix(out[:40], "-")
+	}
+	return out
+}
+
+// Address is an agent's mesh address: "name" for a local agent, or
+// "name@host" for one on another host (§7).
+type Address struct {
+	Name string
+	Host string // "" means local
+}
+
+func (a Address) String() string {
+	if a.Host == "" {
+		return a.Name
+	}
+	return a.Name + "@" + a.Host
+}
+
+// ParseAddress parses "name" or "name@host". The host "local" is the same
+// as no host.
+func ParseAddress(s string) (Address, error) {
+	name, host, hasHost := strings.Cut(s, "@")
+	if err := ValidName(name); err != nil {
+		return Address{}, fmt.Errorf("address %q: %w", s, err)
+	}
+	if hasHost {
+		if host == LocalHost {
+			host = ""
+		} else if err := ValidName(host); err != nil {
+			return Address{}, fmt.Errorf("address %q: host: %w", s, err)
+		}
+	}
+	return Address{Name: name, Host: host}, nil
+}
+
+// LocalHost is how the local host is shown (`smolmesh list`'s host column).
+// It can't be used as a host name in mesh.yaml.
+const LocalHost = "local"

@@ -1,0 +1,108 @@
+frontend  (project, local)
+  path       ~/code/frontend
+  spec file  ~/code/frontend/.smolmesh.yaml
+
+agent
+  harness            claude  [defaults]
+  model              sonnet  [repo]
+  description        React web app. Consumes the backend HTTP API.  [repo]
+  permissions        skip  [built-in]
+  session            resume  [built-in]
+  land               current  [built-in]
+  instructions       -
+  mcp                -
+  lifecycle          on-demand  [defaults]
+  idle_timeout       off  [defaults]
+  inbound            auto  [defaults]
+  approval_required  false  [built-in]
+  auth               reuse the host's claude login  [defaults]
+  peers              backend  [mesh]
+  reads              backend  [mesh]
+
+toolchain  template ef0aa57237a1
+  image              ghcr.io/smolmesh/agent-base:latest  [defaults]
+  init               -
+  mcp_packages       -
+  harness_version    2.1.351  [built-in]
+
+resources  (create-time; a change recreates the instance, not the template)
+  cpus               (smolvm's default)
+  memory             (smolvm's default)
+
+access
+  egress             github.com [defaults], registry.npmjs.org [defaults], proxy.golang.org [defaults]
+  ports              -
+  windows            -
+
+spawn plan (what starting this agent from stopped would run)
+1. template ~/.smolmesh/templates/ef0aa57237a1.smolmachine
+   if it doesn't exist, build it (about a minute; the message waits, the sender sees building):
+     write ~/.smolmesh/templates/build/ef0aa57237a1/Smolfile  (build machine: image, init)
+     write ~/.smolmesh/templates/build/ef0aa57237a1/init.sh  (toolchain install: spec init, claude 2.1.351, MCP packages)
+     $ smolvm machine create \
+         --name smolmesh-build-ef0aa57237a1 \
+         --smolfile $HOME/.smolmesh/templates/build/ef0aa57237a1/Smolfile
+     $ smolvm machine start --name smolmesh-build-ef0aa57237a1
+     $ smolvm machine stop --name smolmesh-build-ef0aa57237a1
+     $ smolvm pack create \
+         --from-vm smolmesh-build-ef0aa57237a1 \
+         -o $HOME/.smolmesh/templates/ef0aa57237a1
+     $ smolvm machine delete --name smolmesh-build-ef0aa57237a1 -f
+2. instance frontend-agent
+   if it exists with labels smolmesh.agent=frontend, smolmesh.template=ef0aa57237a1, smolmesh.create=<create-hash>:
+     $ smolvm machine start --name frontend-agent
+   otherwise (recreate from the template; delete only if it exists):
+     $ smolvm machine delete --name frontend-agent -f
+     $ smolvm machine create \
+         --name frontend-agent \
+         --from $HOME/.smolmesh/templates/ef0aa57237a1.smolmachine \
+         -u agent \
+         -w /workspace \
+         -v $HOME/code/frontend:/workspace \
+         -v $HOME/.smolmesh/state/frontend:/state \
+         -v $HOME/.smolmesh/guest:/opt/smolmesh:ro \
+         -v $HOME/code/backend:/peers/backend:ro \
+         -e CLAUDE_CONFIG_DIR=/state/claude \
+         -e USER=agent \
+         -e SMOLMESH_AGENT=frontend \
+         -e 'GIT_AUTHOR_NAME=frontend (smolmesh)' \
+         -e GIT_AUTHOR_EMAIL=frontend-agent@smolmesh.invalid \
+         -e 'GIT_COMMITTER_NAME=frontend (smolmesh)' \
+         -e GIT_COMMITTER_EMAIL=frontend-agent@smolmesh.invalid \
+         -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+         -e DISABLE_AUTOUPDATER=1 \
+         -e CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1 \
+         -e ENABLE_CLAUDEAI_MCP_SERVERS=false \
+         --allow-host api.anthropic.com \
+         --allow-host github.com \
+         --allow-host registry.npmjs.org \
+         --allow-host proxy.golang.org \
+         --mount-socket $HOME/.smolmesh/agents/frontend.sock:/run/smolmesh.sock \
+         --secret-file SMOLMESH_CLAUDE_TOKEN=$HOME/.smolmesh/secrets/claude-access-token \
+         --credential claude=SMOLMESH_CLAUDE_TOKEN@api.anthropic.com \
+         --label smolmesh.agent=frontend \
+         --label smolmesh.template=ef0aa57237a1 \
+         --label smolmesh.create=<create-hash>
+     $ smolvm machine start --name frontend-agent
+3. render on the host, before the harness starts:
+     ~/.smolmesh/state/frontend/claude/settings.json  (smolmesh hooks (21 events), permission mode bypassPermissions)
+     ~/.smolmesh/state/frontend/claude/.claude.json  (merged into the existing file: onboarding done, /workspace trusted, MCP servers)
+     ~/.smolmesh/state/frontend/claude/.credentials.json  (subscription login with the placeholder as accessToken and no refresh token (re-rendered at every create))
+4. credentials (references only; smolmesh reads the value on the host at spawn):
+     SMOLMESH_CLAUDE_TOKEN for api.anthropic.com
+       from   the host's Claude Code login (macOS Keychain): access token only, never the refresh token; rewritten before it expires
+       file   ~/.smolmesh/secrets/claude-access-token (0600, host only)
+       in VM  a placeholder (also the accessToken in .credentials.json); smolvm swaps in the token on requests to api.anthropic.com
+5. rex: window agent in session frontend
+   if session frontend doesn't exist:
+     $ rex new frontend \
+         --window agent \
+         --json \
+         -- smolvm machine exec -it -e COLORTERM=truecolor -e TZ=Asia/Kolkata --name frontend-agent -- claude --model sonnet --permission-mode bypassPermissions '<envelope>'
+   otherwise:
+     $ rex window new \
+         -s frontend agent \
+         --json \
+         -- smolvm machine exec -it -e COLORTERM=truecolor -e TZ=Asia/Kolkata --name frontend-agent -- claude --model sonnet --permission-mode bypassPermissions '<envelope>'
+   (no --continue yet: the state dir holds no conversation; it's added once one exists)
+6. starting until SessionStart; then the input box must read empty within 5 s, or the agent is blocked

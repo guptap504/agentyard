@@ -1,0 +1,124 @@
+package creds
+
+import (
+	"context"
+	"os/exec"
+	"time"
+)
+
+// HostRunner runs a host command with exec.CommandContext. Its error says
+// only how the command exited; stderr isn't included.
+func HostRunner(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, name, args...).Output()
+}
+
+// Status is what one refresh check found.
+type Status struct {
+	Expires   time.Time // the projected token's expiry
+	LoginEnds time.Time // the host login's hard end (refreshTokenExpiresAt)
+	Refreshed bool      // the token file was rewritten from a newer host login
+	// Stale: the projected token is close to expiring and the host login
+	// holds nothing newer, because nobody has used the host Claude since
+	// its last refresh. smolmesh asks the user to run it once (§11
+	// decision 6); it never refreshes the host login itself.
+	Stale bool
+	// LoginEnding: the host login itself ends within LoginWarn.
+	LoginEnding bool
+}
+
+// Refresher keeps the token file ahead of the token's expiry (§6 "8-hour
+// expiry"): near the end it re-reads the host login and, if the host
+// Claude has refreshed it, rewrites the file. Running agents pick that up
+// on their next request.
+type Refresher struct {
+	Source Source
+	Home   string
+	// Margin is how long before expiry to look for a newer token; default
+	// 30 min.
+	Margin time.Duration
+	// LoginWarn is how long before the login's hard end to warn; default
+	// 24 h.
+	LoginWarn time.Duration
+	Now       func() time.Time
+	// Notify is called with every Stale or LoginEnding status (the badge
+	// or notification asking the user to run the host harness).
+	Notify func(Status)
+}
+
+func (r *Refresher) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
+func (r *Refresher) margin() time.Duration {
+	if r.Margin > 0 {
+		return r.Margin
+	}
+	return 30 * time.Minute
+}
+
+// Check projects the login if nothing is projected or the projected token
+// expires within Margin. It reads the Source only then, since a Keychain
+// read can ask the user.
+func (r *Refresher) Check(ctx context.Context) (Status, error) {
+	now := r.now()
+	cur, ok, err := ReadMeta(r.Home)
+	if err != nil {
+		return Status{}, err
+	}
+	st := Status{Expires: cur.Expires(), LoginEnds: cur.LoginEnds()}
+	if !ok || cur.ExpiresAt == 0 || cur.Expires().Sub(now) < r.margin() {
+		l, err := r.Source.Login(ctx)
+		if err != nil {
+			return st, err
+		}
+		if !ok || l.ExpiresAt == 0 || l.ExpiresAt > cur.ExpiresAt {
+			m, err := Project(ctx, staticSource{l}, r.Home)
+			if err != nil {
+				return st, err
+			}
+			st = Status{Expires: m.Expires(), LoginEnds: m.LoginEnds(), Refreshed: true}
+		}
+		st.Stale = !st.Expires.IsZero() && st.Expires.Sub(now) < r.margin()
+	}
+	warn := r.LoginWarn
+	if warn == 0 {
+		warn = 24 * time.Hour
+	}
+	st.LoginEnding = !st.LoginEnds.IsZero() && st.LoginEnds.Sub(now) < warn
+	if (st.Stale || st.LoginEnding) && r.Notify != nil {
+		r.Notify(st)
+	}
+	return st, nil
+}
+
+// Run checks until ctx ends: at the start, then shortly before each
+// expiry, and every 5 minutes while the token is stale or on errors.
+// onErr, if set, gets each failed check.
+func (r *Refresher) Run(ctx context.Context, onErr func(error)) {
+	for {
+		st, err := r.Check(ctx)
+		wait := 5 * time.Minute
+		switch {
+		case err != nil:
+			if onErr != nil {
+				onErr(err)
+			}
+		case !st.Stale && !st.Expires.IsZero():
+			wait = max(st.Expires.Sub(r.now())-r.margin(), time.Minute)
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+	}
+}
+
+type staticSource struct{ l Login }
+
+func (s staticSource) Login(context.Context) (Login, error) { return s.l, nil }

@@ -1,0 +1,432 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/control"
+	"github.com/smolmesh/smolmesh/internal/daemon"
+	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/state"
+)
+
+// lifecycler is a daemon connection that starts and stops agents.
+type lifecycler interface {
+	Up(ctx context.Context, agents []string) (map[string]string, error)
+	Down(ctx context.Context) (map[string]string, error)
+	Stop(ctx context.Context, agent string) error
+	Restart(ctx context.Context, agent string) error
+	Open(ctx context.Context, agent string) (control.OpenResult, error)
+	Shutdown(ctx context.Context) error
+}
+
+// rexServer is the Rex server for this run: -S, else $SMOLMESH_REX_SERVER.
+func (env Env) rexServer() string {
+	if env.RexServer != "" {
+		return env.RexServer
+	}
+	return env.Getenv(daemon.EnvRexServer)
+}
+
+// daemon connects to the daemon, starting it first if none runs (like
+// Rex's --autostart).
+func (env Env) daemon(ctx context.Context) (lifecycler, registry.Source, error) {
+	src, err := env.Dial(ctx, env.dir())
+	if errors.Is(err, registry.ErrNoDaemon) && env.StartDaemon != nil {
+		if err = env.StartDaemon(ctx, env.dir(), env.rexServer()); err != nil {
+			return nil, nil, fmt.Errorf("starting the daemon: %w", err)
+		}
+		src, err = env.Dial(ctx, env.dir())
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	lc, ok := src.(lifecycler)
+	if !ok {
+		return nil, nil, errors.New("this daemon can't start or stop agents")
+	}
+	return lc, src, nil
+}
+
+// runDaemon is `smolmesh daemon`: the daemon, in the foreground. Its log
+// goes to stderr: readable and coloured on a terminal, JSON Lines
+// otherwise (as in smolmeshd.log).
+func runDaemon(ctx context.Context, args []string, env Env) error {
+	fs := newFlagSet("daemon", "daemon [-S server] [--color auto|always|never]", env)
+	server := fs.String("S", env.rexServer(), "the Rex server (rex -S); default $SMOLMESH_REX_SERVER, else your default server")
+	colorMode := fs.String("color", "auto", "log colour on a terminal: auto, always or never")
+	if _, err := parseFlags(fs, args); err != nil {
+		return flagErr(err)
+	}
+	color, err := progress.ColorEnabled(*colorMode, env.ErrTTY, env.Getenv)
+	if err != nil {
+		return usagef("%v", err)
+	}
+	return daemon.Run(ctx, daemon.Options{
+		Dir: env.dir(), UserHome: env.UserHome, RexServer: *server, TZ: env.TZ, Getenv: env.Getenv, Log: env.Stderr,
+		LogTTY: env.ErrTTY, LogColor: color,
+	})
+}
+
+// runUp is `smolmesh up [projects…]`: start resident agents (or the named
+// ones) and show each one's progress until it's up.
+func runUp(ctx context.Context, args []string, env Env) error {
+	fs := newFlagSet("up", "up [--no-wait] [--json] [-q] [-v] [--color auto|always|never] [projects…]", env)
+	noWait := fs.Bool("no-wait", false, "return once the starts are requested")
+	var pf progressFlags
+	pf.register(fs)
+	pos, err := parseFlags(fs, args)
+	if err != nil {
+		return flagErr(err)
+	}
+	lc, src, err := env.daemon(ctx)
+	if err != nil {
+		return err
+	}
+	// Subscribe before asking, so the first events can't be missed.
+	var st *control.EventStream
+	if !*noWait {
+		st, err = subscribe(ctx, src, pos)
+		switch {
+		case errors.Is(err, progress.ErrUnsupported): // an older daemon: poll
+		case err != nil:
+			return err
+		default:
+			defer st.Close()
+		}
+	}
+	res, err := lc.Up(ctx, pos)
+	if err != nil {
+		return err
+	}
+	if len(res) == 0 {
+		fmt.Fprintln(env.Stdout, "no resident agents (name the projects to start: smolmesh up <project>…)")
+		return nil
+	}
+	agents := slices.Sorted(maps.Keys(res))
+	var r *progress.Renderer
+	if st != nil {
+		if r, err = pf.renderer(env, agents, false); err != nil {
+			return err
+		}
+	}
+	var starting []string
+	for _, a := range agents {
+		if res[a] == "starting" && !*noWait {
+			starting = append(starting, a)
+			continue
+		}
+		if r != nil {
+			r.Event(progress.Event{Time: time.Now(), Agent: a, Op: progress.OpUp, Step: progress.StepReady, Status: progress.Skip, Msg: res[a]})
+			continue
+		}
+		fmt.Fprintf(env.Stdout, "%s: %s\n", a, res[a])
+	}
+	if st == nil {
+		return waitUp(ctx, env, src, starting)
+	}
+	return waitEvents(ctx, st, r, starting)
+}
+
+// waitUp waits until each agent has left stopped/building/starting.
+func waitUp(ctx context.Context, env Env, src registry.Source, agents []string) error {
+	start := time.Now()
+	left := slices.Clone(agents)
+	var failed []string
+	began := map[string]bool{} // seen past stopped: back to stopped means the start failed
+	for len(left) > 0 {
+		live, err := src.Live(ctx)
+		if err != nil {
+			return err
+		}
+		var still []string
+		for _, a := range left {
+			l := live[a]
+			switch l.State {
+			case state.Stopped, state.Building, state.Starting, state.Unknown:
+				if l.State != state.Stopped {
+					began[a] = true
+				}
+				if time.Since(start) < 5*time.Minute && !(l.State == state.Stopped && began[a]) {
+					still = append(still, a)
+					continue
+				}
+				failed = append(failed, a)
+			case state.Error, state.Blocked:
+				failed = append(failed, a)
+			}
+			s := string(l.State)
+			if l.StateReason != "" {
+				s += " (" + string(l.StateReason) + ")"
+			}
+			fmt.Fprintf(env.Stdout, "%s: %s (%.1f s)\n", a, s, time.Since(start).Seconds())
+		}
+		left = still
+		if len(left) > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(250 * time.Millisecond):
+			}
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("%s didn't come up cleanly: see smolmesh status and smolmesh log --agent %s", strings.Join(failed, ", "), failed[0])
+	}
+	return nil
+}
+
+// runDown is `smolmesh down`: stop every agent, then the daemon. It's the
+// only bulk stop.
+func runDown(ctx context.Context, args []string, env Env) error {
+	if len(args) > 0 {
+		return usagef("down takes no arguments: it stops every agent (smolmesh stop <project> stops one)")
+	}
+	lc, _, err := env.daemon(ctx)
+	if err != nil {
+		return err
+	}
+	res, err := lc.Down(ctx)
+	for _, a := range slices.Sorted(maps.Keys(res)) {
+		fmt.Fprintf(env.Stdout, "%s: %s\n", a, res[a])
+	}
+	if err != nil {
+		return err
+	}
+	// The daemon exits after answering.
+	for range 40 {
+		if _, err := env.Dial(ctx, env.dir()); errors.Is(err, registry.ErrNoDaemon) {
+			fmt.Fprintln(env.Stdout, "daemon: stopped")
+			return nil
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return errors.New("the daemon is still running after down")
+}
+
+// runOne is `smolmesh stop <project>`.
+func runOne(ctx context.Context, cmd string, args []string, env Env) error {
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		return usagef("usage: smolmesh %s <project>", cmd)
+	}
+	lc, _, err := env.daemon(ctx)
+	if err != nil {
+		return err
+	}
+	if err := lc.Stop(ctx, args[0]); err != nil {
+		return err
+	}
+	fmt.Fprintf(env.Stdout, "%s: stopped\n", args[0])
+	return nil
+}
+
+// runRestart is `smolmesh restart <project>`: stop the agent and start it
+// again from its spec, showing the progress until it's back.
+func runRestart(ctx context.Context, args []string, env Env) error {
+	fs := newFlagSet("restart", "restart [--no-wait] [--json] [-q] [-v] [--color auto|always|never] <project>", env)
+	noWait := fs.Bool("no-wait", false, "return once the restart is requested")
+	var pf progressFlags
+	pf.register(fs)
+	pos, err := parseFlags(fs, args)
+	if err != nil {
+		return flagErr(err)
+	}
+	if len(pos) != 1 {
+		return usagef("usage: smolmesh restart <project>")
+	}
+	agent := pos[0]
+	lc, src, err := env.daemon(ctx)
+	if err != nil {
+		return err
+	}
+	var st *control.EventStream
+	if !*noWait {
+		st, err = subscribe(ctx, src, pos)
+		switch {
+		case errors.Is(err, progress.ErrUnsupported):
+		case err != nil:
+			return err
+		default:
+			defer st.Close()
+		}
+	}
+	if err := lc.Restart(ctx, agent); err != nil {
+		return err
+	}
+	if st == nil {
+		fmt.Fprintf(env.Stdout, "%s: restarting\n", agent)
+		return nil
+	}
+	r, err := pf.renderer(env, pos, false)
+	if err != nil {
+		return err
+	}
+	return waitEvents(ctx, st, r, pos)
+}
+
+// runOpen is `smolmesh open <project>`: the project's Rex session with its
+// agent (started if stopped, with its progress shown until it's ready)
+// and the spec's windows. It succeeds once the session is there, whatever
+// state the agent ends in (you're about to look at it).
+func runOpen(ctx context.Context, args []string, env Env) error {
+	fs := newFlagSet("open", "open [--json] [-q] [-v] [--color auto|always|never] <project>", env)
+	var pf progressFlags
+	pf.register(fs)
+	pos, err := parseFlags(fs, args)
+	if err != nil {
+		return flagErr(err)
+	}
+	if len(pos) != 1 {
+		return usagef("usage: smolmesh open <project>")
+	}
+	agent := pos[0]
+	lc, src, err := env.daemon(ctx)
+	if err != nil {
+		return err
+	}
+	where := ""
+	if s := env.rexServer(); s != "" {
+		where = " on " + s
+	}
+	summary := func(res control.OpenResult) string {
+		return fmt.Sprintf("%s: Rex session %s (%s)%s, windows %s", agent, res.Session, res.SessionID, where, strings.Join(res.Windows, ", "))
+	}
+	st, err := subscribe(ctx, src, pos)
+	if errors.Is(err, progress.ErrUnsupported) {
+		res, err := lc.Open(ctx, agent)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(env.Stdout, summary(res))
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	r, err := pf.renderer(env, pos, false)
+	if err != nil {
+		return err
+	}
+	type opened struct {
+		res control.OpenResult
+		err error
+	}
+	done := make(chan opened, 1)
+	go func() {
+		res, err := lc.Open(ctx, agent)
+		done <- opened{res, err}
+	}()
+	var res control.OpenResult
+	got, final := false, false
+	idle := time.NewTimer(noProgressFor)
+	defer idle.Stop()
+	events := st.C
+	for !got || (res.Started && !final) {
+		select {
+		case e, ok := <-events:
+			if !ok {
+				events = nil // the stream ended: just wait for the answer
+				final = true
+				continue
+			}
+			if e.Agent != agent {
+				continue
+			}
+			r.Event(e)
+			idle.Reset(noProgressFor)
+			if e.Final() {
+				final = true
+			}
+		case o := <-done:
+			if o.err != nil {
+				return o.err
+			}
+			res, got = o.res, true
+		case <-idle.C:
+			if got {
+				final = true // it has a window; open is done, whatever the agent does next
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if pf.json {
+		r.Event(progress.Event{Time: time.Now(), Agent: agent, Op: progress.OpOpen, Step: progress.StepOpen, Status: progress.OK,
+			Msg: strings.TrimPrefix(summary(res), agent+": "), Detail: map[string]any{"session": res.Session, "session_id": res.SessionID, "windows": res.Windows, "rex_server": env.rexServer()}})
+		return nil
+	}
+	fmt.Fprintln(env.Stdout, summary(res))
+	return nil
+}
+
+// startDaemon is the default Env.StartDaemon: `smolmesh daemon` in the
+// background, in its own session, logging to $SMOLMESH_HOME/smolmeshd.log.
+// It returns once the control socket answers.
+func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile string, args []string) (wait func() error, err error), dial func(context.Context, string) (registry.Source, error)) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	args := []string{"daemon"}
+	if rexServer != "" {
+		args = append(args, "-S", rexServer)
+	}
+	wait, err := spawn(daemon.LogFile(dir), args)
+	if err != nil {
+		return err
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- wait() }()
+	deadline := time.After(20 * time.Second)
+	for {
+		if _, err := dial(ctx, dir); err == nil {
+			return nil
+		}
+		select {
+		case err := <-exited:
+			return fmt.Errorf("it exited (%v): %s", err, lastLines(daemon.LogFile(dir), 3))
+		case <-deadline:
+			return fmt.Errorf("no answer after 20 s: see %s", daemon.LogFile(dir))
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func lastLines(path string, n int) string {
+	b, _ := os.ReadFile(path)
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	return strings.Join(lines[max(0, len(lines)-n):], " | ")
+}
+
+// SpawnDaemon is the real Env.StartDaemon: exe (this binary) runs
+// `daemon` in the background, detached into its own session.
+func SpawnDaemon(exe string, dial func(context.Context, string) (registry.Source, error)) func(ctx context.Context, dir, rexServer string) error {
+	return func(ctx context.Context, dir, rexServer string) error {
+		spawn := func(logFile string, args []string) (func() error, error) {
+			f, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+			if err != nil {
+				return nil, err
+			}
+			defer f.Close()
+			cmd := exec.Command(exe, args...)
+			cmd.Stdout, cmd.Stderr = f, f
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			if err := cmd.Start(); err != nil {
+				return nil, err
+			}
+			return cmd.Wait, nil
+		}
+		return startDaemon(ctx, dir, rexServer, spawn, dial)
+	}
+}

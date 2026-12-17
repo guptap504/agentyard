@@ -1,0 +1,116 @@
+package registry
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/smolmesh/smolmesh/internal/state"
+)
+
+func specs() []*spec.Spec {
+	return []*spec.Spec{
+		{Name: "zeta", Kind: spec.KindProject, Path: "/home/me/z", Harness: "claude", Lifecycle: "on-demand", Inbound: "auto"},
+		{Name: "trainer", Host: "devbox", Kind: spec.KindProject, Path: "~/ml", Harness: "claude"},
+		{Name: "alpha", Host: "box2", Kind: spec.KindProject, Path: "~/a", Harness: "claude"},
+		{Name: "lead", Kind: spec.KindOrchestrator, Harness: "claude", Model: "opus"},
+		{Name: "backend", Kind: spec.KindProject, Path: "/home/me/code/backend", Harness: "claude", Description: "  API  "},
+	}
+}
+
+func TestBuildSortsLocalFirst(t *testing.T) {
+	cards := Build(specs(), nil, "/home/me")
+	var got []string
+	for _, c := range cards {
+		got = append(got, c.Address)
+	}
+	if strings.Join(got, " ") != "backend lead zeta alpha@box2 trainer@devbox" {
+		t.Errorf("order = %v", got)
+	}
+	for _, c := range cards {
+		if c.State != state.Unknown || c.Inbox != nil || c.Stale != nil {
+			t.Errorf("%s: with no live state everything is unknown/null: %+v", c.Address, c)
+		}
+	}
+	if *cards[0].Path != "~/code/backend" || *cards[0].Description != "API" || cards[0].RexSession != "backend" {
+		t.Errorf("backend = %+v", cards[0])
+	}
+	if cards[1].Path != nil || cards[1].RexSession != "mesh" || *cards[1].Model != "opus" {
+		t.Errorf("lead = %+v", cards[1])
+	}
+	if cards[4].HostName() != "devbox" || cards[0].HostName() != "local" {
+		t.Error("host names")
+	}
+}
+
+func TestBuildAppliesLive(t *testing.T) {
+	stale := true
+	live := map[string]Live{
+		"backend":        {State: state.Working, Stale: &stale, Inbox: &Inbox{Queued: 1, AwaitingApproval: 2}},
+		"trainer@devbox": {State: state.Idle},
+	}
+	cards := Build(specs(), live, "/home/me")
+	be := cards[0]
+	if be.State != state.Working || !*be.Stale || be.Inbox.Total() != 3 {
+		t.Errorf("backend = %+v", be)
+	}
+	if cards[4].State != state.Idle || cards[3].State != state.Unknown {
+		t.Errorf("remote states: %v %v", cards[4].State, cards[3].State)
+	}
+}
+
+func TestCardJSONHasEveryField(t *testing.T) {
+	b, _ := json.Marshal(Build(specs(), nil, "/home/me")[0])
+	want := `{"address":"backend","name":"backend","host":null,"kind":"project","state":"unknown","stale":null,"harness":"claude","model":null,"lifecycle":"","inbound":"","approval_required":false,"inbox":null,"task":null,"trace":null,"path":"~/code/backend","rex_session":"backend","description":"API","updated_at":null,"state_reason":null}`
+	if string(b) != want {
+		t.Errorf("got  %s\nwant %s", b, want)
+	}
+}
+
+func TestFilter(t *testing.T) {
+	live := map[string]Live{"backend": {State: state.Blocked}, "zeta": {State: state.Idle}}
+	cards := Build(specs(), live, "/home/me")
+	for _, tc := range []struct {
+		f    Filter
+		want string
+	}{
+		{Filter{}, "backend lead zeta alpha@box2 trainer@devbox"},
+		{Filter{States: []state.State{state.Blocked, state.Idle}}, "backend zeta"},
+		{Filter{Host: "local"}, "backend lead zeta"},
+		{Filter{Host: "devbox"}, "trainer@devbox"},
+		{Filter{Kind: spec.KindOrchestrator}, "lead"},
+		{Filter{Kind: spec.KindProject, States: []state.State{state.Unknown}}, "alpha@box2 trainer@devbox"},
+		{Filter{Host: "nowhere"}, ""},
+	} {
+		var got []string
+		for _, c := range tc.f.Apply(cards) {
+			got = append(got, c.Address)
+		}
+		if strings.Join(got, " ") != tc.want {
+			t.Errorf("%+v: got %v, want %s", tc.f, got, tc.want)
+		}
+	}
+}
+
+func TestVisible(t *testing.T) {
+	m, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  backend: { path: /b }\n  zeta: { path: /z }\norchestrator:\n  lead: { coordinates: [backend, zeta] }\npeers:\n  zeta: [backend]\n"), "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards := Build(specs(), nil, "/home/me")
+	if v := Visible(m, "zeta", cards); len(v) != 1 || v[0].Address != "backend" {
+		t.Errorf("zeta sees %v", v)
+	}
+	if v := Visible(m, "lead", cards); len(v) != 2 {
+		t.Errorf("lead sees %v", v)
+	}
+	if v := Visible(m, "backend", cards); len(v) != 0 {
+		t.Errorf("backend sees %v", v)
+	}
+	if l, err := (Offline{}).Live(context.Background()); err != nil || len(l) != 0 {
+		t.Error("Offline")
+	}
+}

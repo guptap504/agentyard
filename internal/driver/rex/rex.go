@@ -1,0 +1,677 @@
+// Package rex is the real driver.Rex: it drives a Rex 1.0.1 server through
+// the rex CLI.
+//
+// Requests go through `rex api call <method> -`, the server's control API
+// with the JSON schemas that `rex api describe` documents, never through
+// human output. Events come from `rex events --json` (one JSON object per
+// line). Spawns run the exact `rex new` / `rex window new --json` argv
+// from spec.Plan, with only the connection flags added after argv[0].
+//
+// What Rex 1.0.1 does that shapes this driver (checked against a real
+// server; see the package tests):
+//   - A window closed by a person (or `rex window close`, or `rex kill`)
+//     fires window_closed and block_closed and no child_exited. A program
+//     that exits fires child_exited first, then window_closed and
+//     block_closed, unless the pane is kept (--keep-open, or a quick
+//     failure), which keeps it with no block_closed until someone closes
+//     it. So block_closed with no child_exited before it is a person's
+//     close (Event.ByUser).
+//   - An attached app client's undoable close holds the block running for
+//     about a minute: window_closed comes at once, block_closed only when
+//     the block is freed, and client.undo_close brings back the same window
+//     and block IDs with the program still running. Only block_closed is
+//     final.
+//   - `rex events -s <id>` sends session_destroyed and then stays open
+//     forever, so the driver ends the stream itself.
+//   - A server restart ends every event stream ("server went away") and
+//     sends no child_exited or block_closed. Session, window and block IDs
+//     and labels survive the restart, but each block comes back as a plain
+//     login shell (its command isn't replayed), with last_exit null. The
+//     server's instance_id changes, which is how the driver tells a
+//     restart from a dropped connection.
+package rex
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"regexp"
+	"strings"
+	"sync"
+
+	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/smolmesh/smolmesh/internal/screen"
+)
+
+// ErrNoBlock is driver.ErrNoBlock: a block or session that no longer
+// exists.
+var ErrNoBlock = driver.ErrNoBlock
+
+// Runner runs rex. The default runs the real binary; tests swap it.
+type Runner interface {
+	// Run runs rex with args and stdin and returns its stdout. A non-zero
+	// exit is an *Error.
+	Run(ctx context.Context, args []string, stdin []byte) ([]byte, error)
+	// Stream starts a long-running rex (rex events) and returns its stdout.
+	// Closing it, or cancelling ctx, ends the process; wait returns its
+	// error once stdout is drained.
+	Stream(ctx context.Context, args []string) (stdout ioReadCloser, wait func() error, err error)
+}
+
+// Error is a failed rex command.
+type Error struct {
+	Args   []string
+	Code   string // the API error code, e.g. not_found, session_not_found
+	Stderr string
+	Err    error
+}
+
+func (e *Error) Error() string {
+	msg := strings.TrimSpace(e.Stderr)
+	if msg == "" {
+		msg = e.Err.Error()
+	}
+	return fmt.Sprintf("rex %s: %s", strings.Join(redact(e.Args), " "), msg)
+}
+
+func (e *Error) Unwrap() error {
+	if e.Code == "not_found" || e.Code == "session_not_found" || e.Code == "block_not_found" {
+		return ErrNoBlock
+	}
+	return e.Err
+}
+
+// redact keeps error messages short: API arguments can hold a whole paste.
+func redact(args []string) []string {
+	out := make([]string, len(args))
+	for i, a := range args {
+		if len(a) > 120 {
+			a = a[:120] + "…"
+		}
+		out[i] = a
+	}
+	return out
+}
+
+var codeRe = regexp.MustCompile(`code=([a-z_]+)`)
+
+// Driver is a driver.Rex for one Rex server.
+type Driver struct {
+	bin, server string
+	autostart   bool
+	run         Runner
+
+	mu        sync.Mutex
+	blocks    map[string]blockInfo // by block ID: where it is, and under which server instance it started
+	labels    map[string]string    // session ID → label, for session_removed
+	instance  string               // the server's instance_id, once seen
+	exited    map[string]bool      // blocks whose child_exited was seen
+	instances map[string]bool      // every instance seen, so a restart is reported once
+}
+
+type blockInfo struct {
+	session  string
+	instance string
+}
+
+// Option configures a Driver.
+type Option func(*Driver)
+
+// WithServer connects to a server address (rex -S), e.g.
+// unix:///path/rx.sock. The default is the user's default server.
+func WithServer(addr string) Option { return func(d *Driver) { d.server = addr } }
+
+// WithBinary runs another rex binary.
+func WithBinary(path string) Option { return func(d *Driver) { d.bin = path } }
+
+// WithAutostart lets rex start a missing local server (rex's own default).
+// The driver turns it off by default: an autostarted server runs with
+// exit-empty and quits once it has no sessions (P1).
+func WithAutostart(on bool) Option { return func(d *Driver) { d.autostart = on } }
+
+// WithRunner swaps the process runner (tests).
+func WithRunner(r Runner) Option { return func(d *Driver) { d.run = r } }
+
+// New returns a driver for the default server, or the one WithServer names.
+func New(opts ...Option) *Driver {
+	d := &Driver{
+		bin:       "rex",
+		blocks:    map[string]blockInfo{},
+		labels:    map[string]string{},
+		exited:    map[string]bool{},
+		instances: map[string]bool{},
+	}
+	for _, o := range opts {
+		o(d)
+	}
+	if d.run == nil {
+		d.run = execRunner{bin: d.bin}
+	}
+	return d
+}
+
+var _ driver.Rex = (*Driver)(nil)
+
+// global is the connection flags that go before every subcommand.
+func (d *Driver) global() []string {
+	var g []string
+	if d.server != "" {
+		g = append(g, "-S", d.server)
+	}
+	if !d.autostart {
+		g = append(g, "--autostart=false")
+	}
+	return g
+}
+
+// call runs one control API method with args as JSON on stdin and decodes
+// its result into out (if non-nil).
+func (d *Driver) call(ctx context.Context, method string, args any, out any) error {
+	in, err := json.Marshal(args)
+	if err != nil {
+		return err
+	}
+	argv := append(d.global(), "api", "call", method, "-")
+	stdout, err := d.run.Run(ctx, argv, in)
+	if err != nil {
+		return err
+	}
+	if out == nil {
+		return nil
+	}
+	if err := json.Unmarshal(stdout, out); err != nil {
+		return fmt.Errorf("rex api call %s: decoding %q: %w", method, clip(stdout), err)
+	}
+	return nil
+}
+
+// blockCall runs a terminal block method.
+func (d *Driver) blockCall(ctx context.Context, session, block, method string, args any, out any) error {
+	req := map[string]any{"session_id": session, "block_id": block, "method": method}
+	if args != nil {
+		req["args"] = args
+	}
+	return d.call(ctx, "block.method", req, out)
+}
+
+func clip(b []byte) string {
+	if len(b) > 200 {
+		return string(b[:200]) + "…"
+	}
+	return string(b)
+}
+
+// --- sessions ---
+
+type sessionList struct {
+	Sessions []struct {
+		ID    string `json:"session_id"`
+		Label string `json:"label"`
+	} `json:"sessions"`
+}
+
+func (d *Driver) sessions(ctx context.Context) (sessionList, error) {
+	var l sessionList
+	err := d.call(ctx, "session.list", map[string]any{}, &l)
+	if err == nil {
+		d.mu.Lock()
+		for _, s := range l.Sessions {
+			d.labels[s.ID] = s.Label
+		}
+		d.mu.Unlock()
+	}
+	return l, err
+}
+
+// FindSession looks a session up by label. Labels aren't unique in Rex: two
+// sessions with the label are an error, since `rex window new -s <label>`
+// couldn't pick one either.
+func (d *Driver) FindSession(ctx context.Context, label string) (string, bool, error) {
+	l, err := d.sessions(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	var ids []string
+	for _, s := range l.Sessions {
+		if s.Label == label {
+			ids = append(ids, s.ID)
+		}
+	}
+	switch len(ids) {
+	case 0:
+		return "", false, nil
+	case 1:
+		return ids[0], true, nil
+	default:
+		return "", false, fmt.Errorf("rex: %d sessions are labelled %q (%s)", len(ids), label, strings.Join(ids, ", "))
+	}
+}
+
+// --- spawning ---
+
+// spawnArgv checks a plan argv and adds the connection flags after rex.
+func (d *Driver) spawnArgv(argv []string, sub ...string) ([]string, error) {
+	if len(argv) < 1+len(sub) || argv[0] != "rex" {
+		return nil, fmt.Errorf("rex: not a rex %s argv: %q", strings.Join(sub, " "), argv)
+	}
+	for i, s := range sub {
+		if argv[1+i] != s {
+			return nil, fmt.Errorf("rex: not a rex %s argv: %q", strings.Join(sub, " "), argv)
+		}
+	}
+	end := len(argv)
+	for i, a := range argv {
+		if a == "--" {
+			end = i
+			break
+		}
+	}
+	hasJSON := false
+	for _, a := range argv[1:end] {
+		if a == "--json" {
+			hasJSON = true
+		}
+	}
+	if !hasJSON {
+		return nil, fmt.Errorf("rex: %s argv needs --json, to learn the block ID: %q", strings.Join(sub, " "), argv)
+	}
+	return append(d.global(), argv[1:]...), nil
+}
+
+// NewSession runs `rex new <label> --window <w> --json -- …` and returns its
+// window's block.
+func (d *Driver) NewSession(ctx context.Context, argv []string) (driver.Block, error) {
+	args, err := d.spawnArgv(argv, "new")
+	if err != nil {
+		return driver.Block{}, err
+	}
+	stdout, err := d.run.Run(ctx, args, nil)
+	if err != nil {
+		return driver.Block{}, err
+	}
+	var out struct {
+		SessionID string `json:"session_id"`
+		Windows   []struct {
+			WindowID string   `json:"window_id"`
+			BlockIDs []string `json:"block_ids"`
+		} `json:"initial_windows"`
+	}
+	if err := json.Unmarshal(stdout, &out); err != nil {
+		return driver.Block{}, fmt.Errorf("rex new: decoding %q: %w", clip(stdout), err)
+	}
+	if out.SessionID == "" || len(out.Windows) == 0 || len(out.Windows[0].BlockIDs) == 0 {
+		return driver.Block{}, fmt.Errorf("rex new: no session or block in %q", clip(stdout))
+	}
+	b := driver.Block{SessionID: out.SessionID, ID: out.Windows[0].BlockIDs[0]}
+	d.mu.Lock()
+	if len(argv) > 2 {
+		d.labels[b.SessionID] = argv[2]
+	}
+	d.mu.Unlock()
+	b.Instance = d.launched(ctx, b)
+	return b, nil
+}
+
+// NewWindow runs `rex window new -s <session> <w> --json -- …`. Rex prints
+// the window and its blocks but not the session, so the session is found by
+// looking for the new window in the sessions -s could name.
+func (d *Driver) NewWindow(ctx context.Context, argv []string) (driver.Block, error) {
+	args, err := d.spawnArgv(argv, "window", "new")
+	if err != nil {
+		return driver.Block{}, err
+	}
+	stdout, err := d.run.Run(ctx, args, nil)
+	if err != nil {
+		return driver.Block{}, err
+	}
+	var out struct {
+		WindowID string   `json:"window_id"`
+		BlockIDs []string `json:"block_ids"`
+	}
+	if err := json.Unmarshal(stdout, &out); err != nil {
+		return driver.Block{}, fmt.Errorf("rex window new: decoding %q: %w", clip(stdout), err)
+	}
+	if out.WindowID == "" || len(out.BlockIDs) == 0 {
+		return driver.Block{}, fmt.Errorf("rex window new: no window or block in %q", clip(stdout))
+	}
+	session, err := d.sessionOfWindow(ctx, flagValue(argv, "-s", "--session"), out.WindowID)
+	if err != nil {
+		return driver.Block{}, err
+	}
+	b := driver.Block{SessionID: session, ID: out.BlockIDs[0]}
+	b.Instance = d.launched(ctx, b)
+	return b, nil
+}
+
+// sessionOfWindow finds the session holding window: the -s value if it's
+// already an ID, else every session with that label (or every session, with
+// no -s) is checked for the window.
+func (d *Driver) sessionOfWindow(ctx context.Context, target, window string) (string, error) {
+	var candidates []string
+	if strings.HasPrefix(target, "session:") {
+		candidates = []string{target}
+	} else {
+		l, err := d.sessions(ctx)
+		if err != nil {
+			return "", err
+		}
+		for _, s := range l.Sessions {
+			if target == "" || s.Label == target || strings.HasSuffix(s.ID, target) {
+				candidates = append(candidates, s.ID)
+			}
+		}
+	}
+	for _, id := range candidates {
+		v, err := d.view(ctx, id)
+		if err != nil {
+			continue
+		}
+		for _, w := range v.Windows {
+			if w.ID == window {
+				return id, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("rex: window %s not found in session %q", window, target)
+}
+
+func flagValue(argv []string, names ...string) string {
+	for i, a := range argv {
+		if a == "--" {
+			break
+		}
+		for _, n := range names {
+			if a == n && i+1 < len(argv) {
+				return argv[i+1]
+			}
+			if strings.HasPrefix(a, n+"=") {
+				return strings.TrimPrefix(a, n+"=")
+			}
+		}
+	}
+	return ""
+}
+
+// launched records a new agent block and the server instance it runs
+// under: after a restart the block comes back as a plain shell, so it no
+// longer runs what was launched. It returns that instance.
+func (d *Driver) launched(ctx context.Context, b driver.Block) string {
+	inst, _ := d.serverInstance(ctx)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.blocks[b.ID] = blockInfo{session: b.SessionID, instance: inst}
+	delete(d.exited, b.ID)
+	return inst
+}
+
+// Adopt records a block an earlier daemon launched, with the instance it
+// was launched under, so Capture reports it exited after a restart.
+func (d *Driver) Adopt(b driver.Block) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.blocks[b.ID] = blockInfo{session: b.SessionID, instance: b.Instance}
+}
+
+// Instance is the server's current instance_id.
+func (d *Driver) Instance(ctx context.Context) (string, error) {
+	return d.serverInstance(ctx)
+}
+
+// CloseBlock closes a block and ends its program, for good (not
+// undoable). A block or session that's already gone is not an error.
+func (d *Driver) CloseBlock(ctx context.Context, sessionID, blockID string) error {
+	err := d.call(ctx, "block.close", map[string]any{"session_id": sessionID, "block_id": blockID}, nil)
+	if errors.Is(err, ErrNoBlock) {
+		return nil
+	}
+	return err
+}
+
+type serverStatus struct {
+	InstanceID string `json:"instance_id"`
+	PID        int    `json:"pid"`
+}
+
+// serverInstance asks the server for its instance_id, which changes on
+// every restart.
+func (d *Driver) serverInstance(ctx context.Context) (string, error) {
+	var st serverStatus
+	if err := d.call(ctx, "server.status", map[string]any{}, &st); err != nil {
+		return "", err
+	}
+	d.mu.Lock()
+	if d.instance == "" {
+		d.instance = st.InstanceID
+		d.instances[st.InstanceID] = true
+	}
+	d.mu.Unlock()
+	return st.InstanceID, nil
+}
+
+// sessionOf finds a block's session: from the launch, else by looking.
+func (d *Driver) sessionOf(ctx context.Context, block string) (string, error) {
+	d.mu.Lock()
+	bi, ok := d.blocks[block]
+	d.mu.Unlock()
+	if ok {
+		return bi.session, nil
+	}
+	l, err := d.sessions(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, s := range l.Sessions {
+		var bl struct {
+			Blocks []struct {
+				ID string `json:"block_id"`
+			} `json:"blocks"`
+		}
+		if err := d.call(ctx, "session.list_blocks", map[string]any{"session_id": s.ID}, &bl); err != nil {
+			continue
+		}
+		for _, b := range bl.Blocks {
+			if b.ID == block {
+				d.mu.Lock()
+				if _, ok := d.blocks[block]; !ok {
+					d.blocks[block] = blockInfo{session: s.ID} // instance unknown
+				}
+				d.mu.Unlock()
+				return s.ID, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("rex: block %s: %w", block, ErrNoBlock)
+}
+
+// --- input and screen ---
+
+// Write types data into the block's pty as one terminal write (one queued
+// input, so a bracketed paste and its Enter can't be split by other input).
+// Like Rex itself, it succeeds on a block whose program has exited.
+func (d *Driver) Write(ctx context.Context, block, data string) error {
+	session, err := d.sessionOf(ctx, block)
+	if err != nil {
+		return err
+	}
+	var out struct {
+		BytesWritten int `json:"bytes_written"`
+	}
+	if err := d.blockCall(ctx, session, block, "write", map[string]any{"data": data}, &out); err != nil {
+		return err
+	}
+	if out.BytesWritten != len(data) {
+		return fmt.Errorf("rex: wrote %d of %d bytes to %s", out.BytesWritten, len(data), block)
+	}
+	return nil
+}
+
+// captureTail is how much of the end of the capture is read when the
+// scrollback is large. The screen is the last Rows lines.
+const captureTail = 512 << 10
+
+// formatChunk is the most one format or blob_read reply may hold (Rex
+// lowers anything larger to it).
+const formatChunk = 983040
+
+// Capture reads the block's screen (VT, with the cursor) and whether its
+// program has exited.
+func (d *Driver) Capture(ctx context.Context, block string) (driver.Capture, error) {
+	session, err := d.sessionOf(ctx, block)
+	if err != nil {
+		return driver.Capture{}, err
+	}
+	var size struct {
+		Columns int `json:"columns"`
+		Rows    int `json:"rows"`
+	}
+	if err := d.blockCall(ctx, session, block, "size", nil, &size); err != nil {
+		return driver.Capture{}, err
+	}
+	vt, err := d.formatTail(ctx, session, block, max(captureTail, size.Rows*size.Columns*24))
+	if err != nil {
+		return driver.Capture{}, err
+	}
+	var proc struct {
+		LastExit *struct {
+			Code int `json:"exit_code"`
+		} `json:"last_exit"`
+	}
+	if err := d.blockCall(ctx, session, block, "process", nil, &proc); err != nil {
+		return driver.Capture{}, err
+	}
+	rest, row, col := screen.SplitCursor(vt)
+	c := driver.Capture{VT: rest, Rows: size.Rows, CursorRow: row, CursorCol: col, Exited: proc.LastExit != nil}
+	if !c.Exited {
+		// After a server restart the block is a plain shell, not what was
+		// launched in it.
+		cur, err := d.serverInstance(ctx)
+		d.mu.Lock()
+		bi := d.blocks[block]
+		d.mu.Unlock()
+		if err == nil && bi.instance != "" && bi.instance != cur {
+			c.Exited = true
+		}
+	}
+	return c, nil
+}
+
+// formatTail returns the VT capture with the cursor, or its last tail bytes
+// (from a line start) when the scrollback is larger.
+func (d *Driver) formatTail(ctx context.Context, session, block string, tail int) (string, error) {
+	var f struct {
+		Content string `json:"content"`
+		ID      int    `json:"id"`
+		Total   int    `json:"total"`
+	}
+	args := map[string]any{"format": "vt", "extra_cursor": true, "max_bytes": formatChunk}
+	if err := d.blockCall(ctx, session, block, "format", args, &f); err != nil {
+		return "", err
+	}
+	if f.ID == 0 {
+		return f.Content, nil
+	}
+	// More remains: read the end of the same result. An offset can land
+	// inside a character, so drop the first (partial) line.
+	off := max(len(f.Content), f.Total-tail)
+	var b strings.Builder
+	if off == len(f.Content) {
+		b.WriteString(f.Content)
+	}
+	for {
+		var r struct {
+			Data string `json:"data"`
+			EOF  bool   `json:"eof"`
+		}
+		if err := d.blockCall(ctx, session, block, "blob_read", map[string]any{"id": f.ID, "offset": off, "max_bytes": formatChunk}, &r); err != nil {
+			return "", err
+		}
+		b.WriteString(r.Data)
+		off += len(r.Data)
+		if r.EOF || r.Data == "" {
+			break
+		}
+	}
+	s := b.String()
+	if !strings.HasPrefix(s, f.Content) {
+		if i := strings.IndexByte(s, '\n'); i >= 0 {
+			s = s[i+1:]
+		}
+	}
+	return s, nil
+}
+
+type viewResult struct {
+	ActiveWindow string `json:"active_window_id"`
+	Windows      []struct {
+		ID           string `json:"window_id"`
+		Label        string `json:"label"`
+		FocusedBlock string `json:"focused_block_id"`
+	} `json:"windows"`
+}
+
+func (d *Driver) view(ctx context.Context, session string) (viewResult, error) {
+	var v viewResult
+	err := d.call(ctx, "session.view", map[string]any{"session_id": session}, &v)
+	return v, err
+}
+
+// View reports whether a Rex app client is attached to the session and
+// which block of its active window is focused. Rex 1.0.1 has no per-client
+// focus, and focus changes arrive only as session_view_changed and
+// active_window_changed, so this is a sample, taken when asked.
+func (d *Driver) View(ctx context.Context, sessionID string) (driver.View, error) {
+	var cl struct {
+		Clients []struct {
+			Info struct {
+				Kind string `json:"kind"`
+			} `json:"info"`
+			State string `json:"connection_state"`
+		} `json:"clients"`
+	}
+	if err := d.call(ctx, "session.list_clients", map[string]any{"session_id": sessionID}, &cl); err != nil {
+		return driver.View{}, err
+	}
+	var v driver.View
+	for _, c := range cl.Clients {
+		// A lost connection may come back within 60 s, but nobody is
+		// looking through it now.
+		if c.Info.Kind == "app" && c.State != "lost" {
+			v.AppAttached = true
+		}
+	}
+	sv, err := d.view(ctx, sessionID)
+	if err != nil {
+		return driver.View{}, err
+	}
+	for _, w := range sv.Windows {
+		if w.ID == sv.ActiveWindow {
+			v.FocusedBlock = w.FocusedBlock
+		}
+	}
+	return v, nil
+}
+
+// --- the process runner ---
+
+type execRunner struct{ bin string }
+
+func (r execRunner) Run(ctx context.Context, args []string, stdin []byte) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, r.bin, args...)
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.Env = cleanEnv()
+	if err := cmd.Run(); err != nil {
+		e := &Error{Args: args, Stderr: stderr.String(), Err: err}
+		if m := codeRe.FindStringSubmatch(e.Stderr); m != nil {
+			e.Code = m[1]
+		}
+		return nil, e
+	}
+	return stdout.Bytes(), nil
+}

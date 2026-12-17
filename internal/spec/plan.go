@@ -1,0 +1,430 @@
+package spec
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+)
+
+// ErrNoAdapter means smolmesh has no adapter for the agent's harness yet.
+var ErrNoAdapter = errors.New("no harness adapter yet")
+
+// ErrRemote means the agent runs on another host, whose daemon plans and
+// runs its spawn (§7).
+var ErrRemote = errors.New("the agent runs on another host")
+
+// Env is what a plan needs from the host.
+type Env struct {
+	Dir      string // smolmesh home (~/.smolmesh or $SMOLMESH_HOME)
+	TZ       string // host time zone, passed to the harness
+	GuestDir string // host dir holding the linux/arm64 smolmesh binary; default <Dir>/guest
+	// HasConversation says the agent's state dir already holds a
+	// conversation (see HasConversation), so session: resume passes
+	// --continue.
+	HasConversation bool
+}
+
+// EnvelopeArg is the placeholder for the first prompt, the last argument of
+// the harness command line. The broker replaces it with the message's
+// envelope, or drops it when there's no message.
+const EnvelopeArg = "<envelope>"
+
+// HasConversation reports whether the state dir holds a Claude transcript
+// for workdir: CLAUDE_CONFIG_DIR/projects/<workdir with / as ->/*.jsonl.
+func HasConversation(stateDir, workdir string) bool {
+	dir := filepath.Join(stateDir, "claude", "projects", strings.ReplaceAll(workdir, "/", "-"))
+	matches, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+	return len(matches) > 0
+}
+
+// Plan is what spawning a stopped agent would run (§2.1 spawn sequence).
+// Nothing in it is a secret: credentials appear only as references.
+type Plan struct {
+	Address     string         `json:"address"`
+	Template    TemplatePlan   `json:"template"`
+	Instance    InstancePlan   `json:"instance"`
+	Render      []RenderedFile `json:"render"`
+	Credentials []Credential   `json:"credentials"`
+	Rex         RexPlan        `json:"rex"`
+}
+
+// Cmd is one command line. Dir, if set, is its working directory.
+type Cmd struct {
+	Argv []string `json:"argv"`
+	Dir  string   `json:"dir,omitempty"`
+}
+
+func (c Cmd) String() string { return ShellJoin(c.Argv) }
+
+// TemplatePlan: build the template if Path doesn't exist.
+type TemplatePlan struct {
+	Hash     string         `json:"hash"`
+	Path     string         `json:"path"`
+	Inputs   TemplateInputs `json:"inputs"`
+	BuildDir string         `json:"build_dir"`
+	Files    []RenderedFile `json:"files"`
+	Build    []Cmd          `json:"build"`
+}
+
+// InstancePlan: Start if the instance carries every one of Labels,
+// otherwise Recreate (the delete is skipped when no instance exists).
+// smolmesh.template is the template hash; smolmesh.create hashes the rest
+// of the create argv, so changed mounts, egress, ports or resources also
+// recreate it (about 0.5 s) at the next start.
+type InstancePlan struct {
+	Name     string            `json:"name"`
+	Labels   map[string]string `json:"labels"`
+	Start    Cmd               `json:"start"`
+	Recreate []Cmd             `json:"recreate"`
+}
+
+// Instance labels.
+const (
+	LabelAgent    = "smolmesh.agent"
+	LabelTemplate = "smolmesh.template"
+	LabelCreate   = "smolmesh.create"
+)
+
+// RenderedFile is a file smolmesh writes on the host before a spawn.
+type RenderedFile struct {
+	Path    string `json:"path"`
+	Purpose string `json:"purpose"`
+	Content string `json:"content,omitempty"`
+}
+
+// Credential is one secret binding (§6). The value is read on the host at
+// spawn into File (0600, host only) and never enters the VM.
+type Credential struct {
+	Env    string   `json:"env"`
+	Hosts  []string `json:"hosts"`
+	Source string   `json:"source"`
+	File   string   `json:"file"`
+	InVM   string   `json:"in_vm"`
+}
+
+// RexPlan: NewSession if the session doesn't exist, else NewWindow. The
+// broker tracks the agent's block by the ID these print (--json), since
+// labels aren't unique.
+type RexPlan struct {
+	Session    string `json:"session"`
+	Window     string `json:"window"`
+	NewSession Cmd    `json:"new_session"`
+	NewWindow  Cmd    `json:"new_window"`
+	Note       string `json:"note,omitempty"`
+}
+
+// claudeHooks is every Claude Code 2.1.351 hook event that says something
+// about state (P3 part 2). All of them call the guest relay.
+var claudeHooks = []string{
+	"SessionStart", "UserPromptSubmit", "UserPromptExpansion", "PreToolUse", "PermissionRequest",
+	"PermissionDenied", "PostToolUse", "PostToolUseFailure", "PostToolBatch", "Notification",
+	"SubagentStart", "SubagentStop", "Stop", "StopFailure", "Interrupt", "PreCompact", "PostCompact",
+	"Elicitation", "ElicitationResult", "TeammateIdle", "SessionEnd",
+}
+
+// claudeEnv keeps Claude to api.anthropic.com and off the host's personal
+// connectors (P6).
+var claudeEnv = []string{
+	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+	"DISABLE_AUTOUPDATER=1",
+	"CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1",
+	"ENABLE_CLAUDEAI_MCP_SERVERS=false",
+}
+
+const claudeAPIHost = "api.anthropic.com"
+
+// PlanSpawn lays out the spawn sequence for a local agent with a harness
+// adapter (only claude so far).
+func PlanSpawn(s *Spec, env Env) (*Plan, error) {
+	if !s.Local() {
+		return nil, fmt.Errorf("%w: %s's daemon on %s plans its spawn", ErrRemote, s.Name, s.Host)
+	}
+	if s.Harness != "claude" {
+		return nil, fmt.Errorf("%w: %s", ErrNoAdapter, s.Harness)
+	}
+	hash := s.TemplateHash()
+	vm := s.Name + "-agent"
+	state := s.StateDir(env.Dir)
+	cfg := filepath.Join(state, "claude")
+	workdir := s.Workdir()
+	guestDir := env.GuestDir
+	if guestDir == "" {
+		guestDir = filepath.Join(env.Dir, "guest")
+	}
+	p := &Plan{Address: s.Address()}
+	tplPath := s.TemplatePath(env.Dir)
+
+	// 1. Template.
+	buildDir := filepath.Join(env.Dir, "templates", "build", hash)
+	buildVM := "smolmesh-build-" + hash
+	initSh, err := s.InitScript()
+	if err != nil {
+		return nil, err
+	}
+	p.Template = TemplatePlan{
+		Hash:     hash,
+		Path:     tplPath,
+		Inputs:   s.TemplateInputs(),
+		BuildDir: buildDir,
+		Files: []RenderedFile{
+			{Path: filepath.Join(buildDir, "Smolfile"), Purpose: "build machine: image, init", Content: s.Smolfile(buildDir)},
+			{Path: filepath.Join(buildDir, "init.sh"), Purpose: "toolchain install: spec init, " + s.Harness + " " + s.Toolchain.HarnessVersion + ", MCP packages", Content: initSh},
+		},
+		Build: []Cmd{
+			{Argv: []string{"smolvm", "machine", "create", "--name", buildVM, "--smolfile", filepath.Join(buildDir, "Smolfile")}},
+			{Argv: []string{"smolvm", "machine", "start", "--name", buildVM}},
+			{Argv: []string{"smolvm", "machine", "stop", "--name", buildVM}},
+			{Argv: []string{"smolvm", "pack", "create", "--from-vm", buildVM, "-o", strings.TrimSuffix(tplPath, ".smolmachine")}},
+			{Argv: []string{"smolvm", "machine", "delete", "--name", buildVM, "-f"}},
+		},
+	}
+
+	// 2. Credentials (§6): reuse the host login unless mesh.yaml names a key.
+	var cred Credential
+	if s.Auth.Mode == AuthAPIKey {
+		cred = Credential{
+			Env: "ANTHROPIC_API_KEY", Hosts: []string{claudeAPIHost},
+			Source: s.Auth.APIKey.String() + " (from mesh.yaml auth)",
+			File:   filepath.Join(env.Dir, "secrets", s.Name+".anthropic-api-key"),
+			InVM:   "a placeholder; smolvm swaps in the key on requests to " + claudeAPIHost,
+		}
+	} else {
+		cred = Credential{
+			Env: "SMOLMESH_CLAUDE_TOKEN", Hosts: []string{claudeAPIHost},
+			Source: "the host's Claude Code login (macOS Keychain): access token only, never the refresh token; rewritten before it expires",
+			File:   filepath.Join(env.Dir, "secrets", "claude-access-token"),
+			InVM:   "a placeholder (also the accessToken in .credentials.json); smolvm swaps in the token on requests to " + claudeAPIHost,
+		}
+	}
+	p.Credentials = []Credential{cred}
+
+	// 3. Instance: create argv. Runtime flags override what the pack carries.
+	create := []string{"smolvm", "machine", "create", "--name", vm, "--from", p.Template.Path, "-u", "agent", "-w", workdir}
+	if s.Resources.CPUs > 0 {
+		create = append(create, "--cpus", fmt.Sprint(s.Resources.CPUs))
+	}
+	if s.Resources.Memory > 0 {
+		create = append(create, "--mem", fmt.Sprint(s.Resources.Memory))
+	}
+	if s.Kind == KindProject {
+		create = append(create, "-v", s.Path+":/workspace")
+	}
+	create = append(create, "-v", state+":/state", "-v", guestDir+":"+GuestMount+":ro")
+	for _, r := range s.Reads {
+		create = append(create, "-v", s.ReadPaths[r]+":/peers/"+r+":ro")
+	}
+	for _, c := range s.Coordinates {
+		if path, ok := s.ReadPaths[c]; ok {
+			create = append(create, "-v", path+":/projects/"+c+":ro")
+		}
+	}
+	gitName := s.Name + " (smolmesh)"
+	gitEmail := s.Name + "-agent@smolmesh.invalid"
+	create = append(create,
+		"-e", "CLAUDE_CONFIG_DIR=/state/claude", "-e", "USER=agent", "-e", "SMOLMESH_AGENT="+s.Name,
+		"-e", "GIT_AUTHOR_NAME="+gitName, "-e", "GIT_AUTHOR_EMAIL="+gitEmail,
+		"-e", "GIT_COMMITTER_NAME="+gitName, "-e", "GIT_COMMITTER_EMAIL="+gitEmail)
+	for _, e := range claudeEnv {
+		create = append(create, "-e", e)
+	}
+	for _, h := range dedupe(append([]string{claudeAPIHost}, s.Egress...)) {
+		create = append(create, "--allow-host", h)
+	}
+	for _, port := range s.Ports {
+		create = append(create, "-p", port.String())
+	}
+	create = append(create,
+		"--mount-socket", filepath.Join(env.Dir, "agents", s.Name+".sock")+":/run/smolmesh.sock",
+		"--secret-file", cred.Env+"="+cred.File,
+		"--credential", credName(cred.Env)+"="+cred.Env+"@"+strings.Join(cred.Hosts, ","))
+	labels := map[string]string{LabelAgent: s.Name, LabelTemplate: hash, LabelCreate: argvHash(create)}
+	for _, k := range []string{LabelAgent, LabelTemplate, LabelCreate} {
+		create = append(create, "--label", k+"="+labels[k])
+	}
+	p.Instance = InstancePlan{
+		Name:   vm,
+		Labels: labels,
+		Start:  Cmd{Argv: []string{"smolvm", "machine", "start", "--name", vm}},
+		Recreate: []Cmd{
+			{Argv: []string{"smolvm", "machine", "delete", "--name", vm, "-f"}},
+			{Argv: create},
+			{Argv: []string{"smolvm", "machine", "start", "--name", vm}},
+		},
+	}
+
+	// 4. Render the harness config into the state dir, from the host.
+	settings, err := claudeSettings(s)
+	if err != nil {
+		return nil, err
+	}
+	seed, err := claudeSeed(s, workdir)
+	if err != nil {
+		return nil, err
+	}
+	p.Render = []RenderedFile{
+		{Path: filepath.Join(cfg, "settings.json"), Purpose: "smolmesh hooks (" + fmt.Sprint(len(claudeHooks)) + " events), permission mode " + permissionMode(s), Content: settings},
+		{Path: filepath.Join(cfg, ".claude.json"), Purpose: "merged into the existing file: onboarding done, " + workdir + " trusted, MCP servers", Content: seed},
+	}
+	if s.Auth.Mode == AuthReuse {
+		p.Render = append(p.Render, RenderedFile{Path: filepath.Join(cfg, ".credentials.json"), Purpose: "subscription login with the placeholder as accessToken and no refresh token (re-rendered at every create)"})
+	}
+	if s.Instructions != "" {
+		p.Render = append(p.Render, RenderedFile{Path: filepath.Join(cfg, "CLAUDE.md"), Purpose: "the spec's instructions (the repo's own CLAUDE.md is still read)", Content: s.Instructions})
+	}
+
+	// 5. Rex: the agent window runs the harness in the VM.
+	claude := []string{"claude"}
+	if s.Model != "" {
+		claude = append(claude, "--model", s.Model)
+	}
+	claude = append(claude, "--permission-mode", permissionMode(s))
+	if s.Session == "resume" && env.HasConversation {
+		claude = append(claude, "--continue")
+	}
+	claude = append(claude, EnvelopeArg)
+	exec := append([]string{"smolvm", "machine", "exec", "-it", "-e", "COLORTERM=truecolor", "-e", "TZ=" + env.TZ, "--name", vm, "--"}, claude...)
+	window := "agent"
+	if s.Kind == KindOrchestrator {
+		window = s.Name
+	}
+	session := s.RexSession()
+	p.Rex = RexPlan{
+		Session:    session,
+		Window:     window,
+		NewSession: Cmd{Argv: append([]string{"rex", "new", session, "--window", window, "--json", "--"}, exec...)},
+		NewWindow:  Cmd{Argv: append([]string{"rex", "window", "new", "-s", session, window, "--json", "--"}, exec...)},
+	}
+	if s.Session == "resume" && !env.HasConversation {
+		p.Rex.Note = "no --continue yet: the state dir holds no conversation; it's added once one exists"
+	}
+	return p, nil
+}
+
+// argvHash is the first 12 hex digits of the SHA-256 of an argv, one
+// NUL-terminated argument at a time.
+func argvHash(argv []string) string {
+	h := sha256.New()
+	for _, a := range argv {
+		h.Write([]byte(a))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12]
+}
+
+// credName is the --credential binding's name: claude for the OAuth token,
+// anthropic for an API key (P6).
+func credName(env string) string {
+	if env == "ANTHROPIC_API_KEY" {
+		return "anthropic"
+	}
+	return "claude"
+}
+
+func permissionMode(s *Spec) string {
+	if s.Permissions.Mode == config.PermSkip {
+		return "bypassPermissions"
+	}
+	return "default"
+}
+
+// claudeSettings renders $CLAUDE_CONFIG_DIR/settings.json.
+func claudeSettings(s *Spec) (string, error) {
+	hooks := map[string]any{}
+	for _, ev := range claudeHooks {
+		hooks[ev] = []any{map[string]any{"hooks": []any{map[string]any{
+			"type": "command", "command": guestBinary + " guest hook " + ev, "timeout": 5,
+		}}}}
+	}
+	perms := map[string]any{"defaultMode": permissionMode(s)}
+	env := map[string]string{}
+	for _, e := range claudeEnv {
+		k, v, _ := strings.Cut(e, "=")
+		env[k] = v
+	}
+	// env repeats the create flags, so a harness started some other way
+	// (a shell in the VM) still stays on api.anthropic.com.
+	settings := map[string]any{"hooks": hooks, "permissions": perms, "env": env}
+	switch s.Permissions.Mode {
+	case config.PermSkip:
+		// Otherwise a "Make auto mode your default?" dialog follows
+		// SessionStart, and its default answer switches to auto (skeleton).
+		perms["disableAutoMode"] = "disable"
+		settings["disableAutoMode"] = "disable"
+		// And without this the "Bypass Permissions mode" warning, whose
+		// default answer is "No, exit", comes up before SessionStart.
+		settings["skipDangerousModePermissionPrompt"] = true
+	case config.PermAllow:
+		perms["allow"] = s.Permissions.Allow
+	}
+	return marshal(settings)
+}
+
+// claudeSeed renders the keys smolmesh owns in $CLAUDE_CONFIG_DIR/.claude.json.
+func claudeSeed(s *Spec, workdir string) (string, error) {
+	servers := map[string]any{
+		"smolmesh": map[string]any{"type": "stdio", "command": guestBinary, "args": []string{"guest", "mcp"}},
+	}
+	for _, m := range s.MCP {
+		switch {
+		case m.URL != "":
+			servers[m.Name] = map[string]any{"type": "http", "url": m.URL}
+		default:
+			srv := map[string]any{"type": "stdio", "command": m.Command[0], "args": m.Command[1:]}
+			if len(m.Env) > 0 {
+				srv["env"] = m.Env
+			}
+			servers[m.Name] = srv
+		}
+	}
+	seed := map[string]any{
+		"hasCompletedOnboarding": true,
+		"lastOnboardingVersion":  s.Toolchain.HarnessVersion,
+		"theme":                  "dark",
+		"projects":               map[string]any{workdir: map[string]any{"hasTrustDialogAccepted": true}},
+		"mcpServers":             servers,
+	}
+	if s.Permissions.Mode == config.PermSkip {
+		seed["bypassPermissionsModeAccepted"] = true
+	}
+	if s.Auth.Mode == AuthAPIKey {
+		seed["customApiKeyResponses"] = map[string]any{"approved": []string{"<last 20 characters of the placeholder, filled in at create>"}}
+	}
+	return marshal(seed)
+}
+
+func marshal(v any) (string, error) {
+	b, err := json.MarshalIndent(v, "", "  ")
+	return string(b) + "\n", err
+}
+
+func dedupe(list []string) []string {
+	var out []string
+	for _, s := range list {
+		if !containsStr(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// ShellJoin quotes argv for a POSIX shell, leaving plain words bare.
+func ShellJoin(argv []string) string {
+	out := make([]string, len(argv))
+	for i, a := range argv {
+		out[i] = shellQuote(a)
+	}
+	return strings.Join(out, " ")
+}
+
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

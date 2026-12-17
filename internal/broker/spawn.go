@@ -1,0 +1,476 @@
+package broker
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/audit"
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/smolmesh/smolmesh/internal/state"
+)
+
+// Up starts a stopped agent with no message (the seam for `smolmesh up`).
+// A running agent is left alone.
+func (b *Broker) Up(addr string) error { return b.UpFor(addr, progress.OpUp) }
+
+// UpFor is Up, reporting its progress under op (`smolmesh open` starts a
+// stopped agent too).
+func (b *Broker) UpFor(addr string, op progress.Op) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a := b.agents[addr]
+	if a == nil {
+		return fmt.Errorf("no local agent %s", addr)
+	}
+	a.stoppedByUser = false
+	if a.m.State(b.clk.Now()) == state.Stopped && !a.spawning {
+		a.relaunch, a.retryAfter = true, time.Time{}
+		a.op, a.rep = op, progress.NewReporter(b.sink(), addr, op, b.clk.Now)
+		b.kick(a)
+	}
+	return nil
+}
+
+// startFailed prefixes a failed start's agent.failure.
+const startFailed = "start failed: "
+
+// spawnRetry is how long a failed start waits before the next try.
+const spawnRetry = 30 * time.Second
+
+// spawn starts a stopped agent (§2.1 spawn sequence), with d's envelope as
+// its first prompt (nil: no prompt, as after a Rex restart). It runs
+// without the lock; a.spawning keeps other pumps away.
+func (b *Broker) spawn(a *agent, d *delivery) {
+	b.mu.Lock()
+	a.spawning = true
+	a.spawns++
+	if d != nil {
+		a.inflight = d
+	}
+	recover := a.relaunch || (d != nil && d.redeliver)
+	op := a.op
+	switch {
+	case op != "":
+	case d != nil && d.redeliver:
+		op = progress.OpRecover
+	case d != nil:
+		op = progress.OpTask
+	case a.relaunch:
+		op = progress.OpRecover
+	default:
+		op = progress.OpUp
+	}
+	rep := b.reporter(a, op)
+	a.rep, a.ready, a.launched, a.sessionAt, a.readyFirst = nil, nil, false, time.Time{}, ""
+	if d != nil && d.task != nil {
+		a.readyFirst = d.kind + " " + d.task.ID
+		if d.kind == kindTask {
+			a.readyFirst = "task " + d.task.ID
+		}
+	}
+	b.mu.Unlock()
+
+	blk, built, created, s, p, err := b.start(a, d, recover, rep)
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a.spawning = false
+	now := b.clk.Now()
+	if err != nil {
+		a.m.Apply(state.ChildExited{At: now}) // back to stopped, out of building
+		a.retryAfter = now.Add(spawnRetry)
+		a.failure = startFailed + err.Error()
+		a.ready, a.launched = nil, false
+		step := rep.Current()
+		if step == "" {
+			step = progress.StepSpec
+		}
+		rep.Fail(step, fmt.Sprintf("start failed (retrying in %s): %v", spawnRetry, err), err, failHint(step, a.addr, err), map[string]any{"retry_in_ms": spawnRetry.Milliseconds()})
+		if d != nil && a.inflight == d {
+			a.inflight = nil
+			b.enqueue(a, d, true)
+		}
+		b.audit(audit.Entry{Kind: "spawn_failed", Agent: a.addr, Detail: map[string]any{"error": err.Error()}})
+		return
+	}
+	a.op = ""
+	a.spec, a.spawnHash, a.relaunch, a.failure = s, p.Template.Hash, false, ""
+	a.block, a.badge, a.samples, a.stoppedByUser = blk, "", nil, false
+	b.byBlock[blk.ID] = a
+	if a.ready == rep {
+		a.launched = true
+		if !a.sessionAt.IsZero() { // SessionStart beat the launch command
+			rep.OK(progress.StepHarness, "SessionStart (before the launch command returned)", nil)
+		}
+	}
+	detail := map[string]any{"template": p.Template.Hash, "built": built, "created": created, "block": blk.ID, "continue": recover}
+	if d != nil {
+		d.attempts++
+		d.sentAt = now
+		// The prompt is submitted once the harness is up.
+		b.armConfirm(a, d, state.StartTimeout+b.cfg.Options.ConfirmTimeout)
+		detail["task"] = d.taskID()
+	}
+	b.audit(audit.Entry{Kind: "spawned", Agent: a.addr, Detail: detail})
+	b.persistLocked()
+}
+
+// start runs the spawn's driver calls, reporting each step to rep. It
+// returns the new agent block.
+func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Reporter) (blk driver.Block, built, created bool, s *spec.Spec, p *spec.Plan, err error) {
+	ctx := progress.With(b.ctx, rep) // the drivers report their own sub-steps
+	// 1. Resolve the spec afresh: a spawn always rebuilds from it.
+	rep.Begin(progress.StepSpec)
+	if s, err = b.cfg.Resolve(a.addr); err != nil {
+		return
+	}
+	has := spec.HasConversation(s.StateDir(b.cfg.Dir), s.Workdir())
+	if p, err = spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, HasConversation: has}); err != nil {
+		return
+	}
+	rep.OK(progress.StepSpec, specMsg(s, p), specDetail(s, p))
+	// 2. The template: build it if missing (about a minute; the sender's
+	// progress says building).
+	rep.Begin(progress.StepTemplate)
+	have, err := b.cfg.Templates.Have(ctx, p.Template)
+	if err != nil {
+		return
+	}
+	tdetail := map[string]any{"hash": p.Template.Hash, "path": p.Template.Path, "cached": have}
+	if !have {
+		b.mu.Lock()
+		a.m.Apply(state.BuildStarted{At: b.clk.Now()})
+		b.mu.Unlock()
+		b.publish()
+		rep.Start(progress.StepTemplate, fmt.Sprintf("building template %s: it isn't cached (about a minute, once per toolchain)", p.Template.Hash), tdetail)
+		if err = b.cfg.Templates.Build(ctx, p.Template); err != nil {
+			err = fmt.Errorf("template %s: %w", p.Template.Hash, err)
+			return
+		}
+		built = true
+		rep.OK(progress.StepTemplate, "built template "+p.Template.Hash, tdetail)
+	} else {
+		rep.OK(progress.StepTemplate, "template "+p.Template.Hash+" is cached", tdetail)
+	}
+	// 3. The instance: start it if its labels match the plan, otherwise
+	// recreate it (never while the harness runs: we only get here stopped).
+	// smolvm refuses a missing mount source, and reset removes the state dir.
+	rep.Begin(progress.StepVM)
+	if err = os.MkdirAll(s.StateDir(b.cfg.Dir), 0o700); err != nil {
+		return
+	}
+	name := p.Instance.Name
+	m, err := b.cfg.VM.Machine(ctx, name)
+	if err != nil {
+		return
+	}
+	var vmMsg string
+	vdetail := map[string]any{"name": name}
+	switch {
+	case m.Exists && labelsMatch(m.Labels, p.Instance.Labels):
+		if m.Running {
+			vmMsg = name + " is already running (its labels match the plan)"
+			vdetail["action"] = "reused"
+		} else {
+			err = b.cfg.VM.Start(ctx, name)
+			vmMsg = "started " + name + " (it was stopped; its labels match the plan)"
+			vdetail["action"] = "started"
+		}
+	default:
+		reason, why := recreateWhy(m, p.Instance.Labels)
+		vdetail["reason"] = reason
+		if m.Exists {
+			vdetail["action"] = "recreated"
+			vmMsg = "recreated " + name + ": " + why
+			if err = b.cfg.VM.Delete(ctx, name); err != nil {
+				return
+			}
+		} else {
+			vdetail["action"] = "created"
+			vmMsg = "created " + name + " (new) from template " + p.Template.Hash
+		}
+		create := createArgv(p)
+		if create == nil {
+			err = fmt.Errorf("the plan has no create command")
+			return
+		}
+		if err = b.cfg.VM.Create(ctx, create); err != nil {
+			return
+		}
+		err = b.cfg.VM.Start(ctx, name)
+		created = true
+	}
+	if err != nil {
+		return
+	}
+	rep.OK(progress.StepVM, vmMsg, vdetail)
+	if create := createArgv(p); create != nil {
+		mmsg, md := mounts(create, b.cfg.Mesh.Home)
+		rep.Info(progress.StepVM, "mounts: "+mmsg, map[string]any{"mounts": md})
+		hosts := egress(create)
+		rep.Info(progress.StepVM, egressMsg(hosts), map[string]any{"egress": hosts})
+	}
+	// 4. Render the harness config from the host, before the harness
+	// starts (the Claude adapter reports the credentials step itself).
+	rep.Begin(progress.StepRender)
+	if err = b.cfg.Harness.Render(ctx, s, p, created); err != nil {
+		return
+	}
+	rep.OK(progress.StepRender, "rendered "+s.Harness+"'s config into "+config.AbbrevPath(s.StateDir(b.cfg.Dir), b.cfg.Mesh.Home), map[string]any{"files": len(p.Render), "created": created})
+	// 5. Rex: the agent window in the project's session.
+	rep.Begin(progress.StepRex)
+	envelope := ""
+	if d != nil {
+		envelope = d.text
+	}
+	_, exists, err := b.cfg.Rex.FindSession(ctx, p.Rex.Session)
+	if err != nil {
+		return
+	}
+	// Starting from here: on a warm VM the harness's SessionStart (with
+	// its tty) can arrive before the launch command returns.
+	b.mu.Lock()
+	a.tty, a.exiting = "", false
+	a.m.Apply(state.Spawned{At: b.clk.Now()})
+	a.ready = rep
+	b.mu.Unlock()
+	// Recovery continues the conversation that was cut off, if there is
+	// one: `claude --continue` with none to continue exits at once.
+	cont := recover && has
+	if exists {
+		blk, err = b.cfg.Rex.NewWindow(ctx, launchArgv(p.Rex.NewWindow.Argv, envelope, cont))
+	} else {
+		blk, err = b.cfg.Rex.NewSession(ctx, launchArgv(p.Rex.NewSession.Argv, envelope, cont))
+	}
+	if err != nil {
+		return
+	}
+	rdetail := map[string]any{"session": p.Rex.Session, "session_id": blk.SessionID, "window": p.Rex.Window, "block": blk.ID, "new_session": !exists}
+	if exists {
+		rep.OK(progress.StepRex, fmt.Sprintf("window %s in the existing Rex session %s (block %s)", p.Rex.Window, p.Rex.Session, blk.ID), rdetail)
+	} else {
+		rep.OK(progress.StepRex, fmt.Sprintf("new Rex session %s with window %s (block %s)", p.Rex.Session, p.Rex.Window, blk.ID), rdetail)
+	}
+	var how []string
+	task := ""
+	if s.Model != "" {
+		how = append(how, "model "+s.Model)
+	}
+	if cont {
+		how = append(how, "--continue")
+	}
+	if d != nil && d.task != nil {
+		task = d.task.ID
+		how = append(how, "task "+task+" as its first prompt")
+	}
+	launched := "launched " + s.Harness
+	if len(how) > 0 {
+		launched += " (" + strings.Join(how, ", ") + ")"
+	}
+	rep.Start(progress.StepHarness, launched+"; waiting for its SessionStart hook", map[string]any{"continue": cont, "task": task})
+	b.watch(a, blk.SessionID)
+	return
+}
+
+func labelsMatch(have, want map[string]string) bool {
+	for k, v := range want {
+		if have[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// createArgv is the plan's `smolvm machine create` command.
+func createArgv(p *spec.Plan) []string {
+	for _, c := range p.Instance.Recreate {
+		if len(c.Argv) > 2 && c.Argv[1] == "machine" && c.Argv[2] == "create" {
+			return c.Argv
+		}
+	}
+	return nil
+}
+
+// launchArgv fills the plan's harness command line: the envelope replaces
+// spec.EnvelopeArg (or the placeholder goes, for no prompt), and recovery
+// always continues the conversation that was cut off.
+func launchArgv(argv []string, envelope string, cont bool) []string {
+	out := slices.Clone(argv)
+	if n := len(out); n > 0 && out[n-1] == spec.EnvelopeArg {
+		out = out[:n-1]
+	}
+	if cont && !slices.Contains(out, "--continue") {
+		out = append(out, "--continue")
+	}
+	if envelope != "" {
+		out = append(out, envelope)
+	}
+	return out
+}
+
+// --- Rex events and recovery (§2.1 "Recovery", §5) ---
+
+// watch follows the agent's Rex session by ID, replacing any earlier
+// subscription. Called without the lock.
+func (b *Broker) watch(a *agent, sessionID string) {
+	b.mu.Lock()
+	if a.watching == sessionID || b.closed {
+		b.mu.Unlock()
+		return
+	}
+	old := a.stopWatch
+	a.watching, a.stopWatch = sessionID, nil
+	b.mu.Unlock()
+	if old != nil {
+		old()
+	}
+	stop, err := b.cfg.Rex.Watch(b.ctx, sessionID, b.onRexEvent)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err != nil {
+		a.watching = ""
+		b.audit(audit.Entry{Kind: "rex_watch_failed", Agent: a.addr, Detail: map[string]any{"session": sessionID, "error": err.Error()}})
+		return
+	}
+	a.stopWatch = stop
+}
+
+// onRexEvent handles a session event: Claude's own status record and the
+// agent block's child_exited.
+func (b *Broker) onRexEvent(ev driver.Event) {
+	b.mu.Lock()
+	a := b.byBlock[ev.Block]
+	if a == nil || a.block.ID != ev.Block {
+		b.mu.Unlock()
+		return
+	}
+	now := b.clk.Now()
+	switch ev.Kind {
+	case driver.EventProgramStatus:
+		if ev.Status.ID != "" || ev.Status.App != "claude-code" {
+			b.mu.Unlock()
+			return // our own badge, or another program
+		}
+		a.m.Apply(state.OSC{State: ev.Status.State, Kind: ev.Status.Kind, Msg: ev.Status.Msg, At: now})
+	case driver.EventChildExited:
+		if a.exiting && ev.ExitCode == 0 {
+			b.userStopped(a, "exit") // /exit in the pane: SessionEnd, then exit 0
+		} else {
+			b.exited(a)
+		}
+	case driver.EventBlockClosed:
+		// A block_closed with no child_exited before it: a person closed the
+		// window (Rex.app's undo window has passed). After a child_exited the
+		// block is no longer the agent's, so a crash never gets here.
+		// window_closed is never a stop: it can be undone for a minute.
+		if ev.ByUser {
+			b.userStopped(a, "window_closed")
+		}
+	}
+	b.mu.Unlock()
+	b.kick(a)
+}
+
+// onServerEvent handles server-level events: a recreated session gets a
+// new subscription (a subscription by label goes blind), a removed one
+// takes its agent block with it, and a Rex restart kills every agent's
+// harness while the VMs keep running.
+func (b *Broker) onServerEvent(ev driver.Event) {
+	b.mu.Lock()
+	var resub, kicks []*agent
+	var stale []driver.Block
+	for _, a := range b.agentList() {
+		switch ev.Kind {
+		case driver.EventSessionCreated:
+			if ev.Label == a.spec.RexSession() && a.watching != ev.SessionID {
+				resub = append(resub, a)
+			}
+		case driver.EventSessionRemoved:
+			if a.block.ID != "" && a.block.SessionID == ev.SessionID {
+				b.exited(a)
+				kicks = append(kicks, a)
+			}
+			if a.watching == ev.SessionID {
+				a.watching = ""
+			}
+		case driver.EventServerRestarted:
+			a.watching = "" // the old subscriptions are gone with the server
+			if a.block.ID != "" {
+				stale = append(stale, a.block)
+				a.relaunch = true // relaunch claude --continue (P1)
+				a.op = progress.OpRecover
+				b.exited(a)
+				b.note(a.addr, progress.OpRecover, progress.StepRecover, "Rex restarted, which ended the harness (the VM kept running): relaunching it with --continue", nil)
+				kicks = append(kicks, a)
+			}
+		}
+	}
+	b.mu.Unlock()
+	// The restored blocks are plain shells: close them, so the relaunch
+	// doesn't leave a second agent window behind.
+	for _, blk := range stale {
+		if err := b.cfg.Rex.CloseBlock(b.ctx, blk.SessionID, blk.ID); err != nil {
+			b.mu.Lock()
+			b.audit(audit.Entry{Kind: "rex_close_failed", Detail: map[string]any{"block": blk.ID, "error": err.Error()}})
+			b.mu.Unlock()
+		}
+	}
+	for _, a := range resub {
+		b.watch(a, ev.SessionID)
+	}
+	for _, a := range kicks {
+		b.kick(a)
+	}
+}
+
+// exited records that the agent's harness is gone (child_exited: the VM,
+// the exec or Rex died; no hook fires). The message of the turn it was in
+// is re-delivered, which starts it again with --continue. Callers hold mu.
+func (b *Broker) exited(a *agent) {
+	now := b.clk.Now()
+	a.m.Apply(state.ChildExited{At: now})
+	if a.block.ID != "" {
+		delete(b.byBlock, a.block.ID)
+	}
+	a.block, a.badge, a.samples, a.tty, a.exiting = driver.Block{}, "", nil, "", false
+	a.queue = slices.DeleteFunc(a.queue, func(d *delivery) bool { return d.kind == kindBrief }) // the next SessionStart briefs it
+	redo := a.inflight
+	if redo != nil && redo.confirm != nil {
+		redo.confirm.Stop()
+	}
+	if redo == nil && a.turn != nil {
+		redo = a.turn
+	}
+	a.inflight, a.turn = nil, nil
+	if rep := a.ready; rep != nil && a.launched {
+		a.ready = nil
+		rep.FinalFail(progress.StepReady, "the harness exited before it was ready", "smolmesh log --agent "+a.addr, map[string]any{progress.DetailState: string(state.Stopped)})
+	}
+	redone := ""
+	if redo != nil && redo.kind != kindBrief && !obsolete(redo) && (redo.kind != kindTask || redo.task.open()) {
+		again := *redo
+		again.redeliver, again.asked, again.confirm, again.attempts = true, false, nil, 0
+		b.enqueue(a, &again, true)
+		redone = redo.kind
+		if t := redo.taskID(); t != "" {
+			redone += " " + t
+		}
+	}
+	switch {
+	case a.relaunch:
+		// Restart or a Rex restart: the caller relaunches it and says so.
+	case redone != "":
+		a.op = progress.OpRecover
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, "the harness exited with no hook (its VM, exec or Rex died): starting it again with --continue to re-deliver "+redone, map[string]any{"redeliver": redone})
+	default:
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, "the harness exited with no hook (its VM, exec or Rex died); nothing was in flight, so it stays stopped until a message or smolmesh up", nil)
+	}
+	b.audit(audit.Entry{Kind: "agent_exited", Agent: a.addr, Detail: map[string]any{"redeliver": redo != nil}})
+	b.persistLocked()
+}

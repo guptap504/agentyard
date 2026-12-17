@@ -1,0 +1,12 @@
+[1mtessera[0m  [32m✓[0m spec      claude, model haiku, permissions skip, template 3f2a9c1b04de
+[1mtessera[0m  [36m→[0m template  building template 3f2a9c1b04de: it isn't cached (about a minute, once per toolchain)
+[1mtessera[0m      [36m→[0m 1/2 machine start (runs init)
+[1mtessera[0m      [2m·[0m [2m+ apt-get install -y git[0m
+[1mtessera[0m      [32m✓[0m 1/2 machine start (runs init)  [2m48.1s[0m
+[1mtessera[0m  [32m✓[0m template  built template 3f2a9c1b04de  [2m51.3s[0m
+[1mtessera[0m  [32m✓[0m vm        created tessera-agent (new) from template 3f2a9c1b04de  [2m0.6s[0m
+[1mtessera[0m  [2m·[0m vm        egress: api.anthropic.com, github.com
+[1mcache  [0m  [2m–[0m creds     no credentials to project
+[1mcache  [0m  [31m✗[0m [31mvm      [0m  [31mstart failed at vm (retrying in 30s): smolvm machine create: no space left[0m  [2m0.2s[0m
+           [33mhint: smolmesh log --agent cache[0m
+[1mtessera[0m  [32m✓[0m ready     idle and ready  [2m54.4s[0m

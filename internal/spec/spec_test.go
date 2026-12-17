@@ -1,0 +1,508 @@
+package spec
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+)
+
+// setup writes project folders (with optional .smolmesh.yaml) under a temp
+// root and parses meshYAML, in which $ROOT stands for that root.
+func setup(t *testing.T, meshYAML string, specs map[string]string) (*config.Mesh, string) {
+	t.Helper()
+	root := t.TempDir()
+	for name, spec := range specs {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if spec != "" {
+			if err := os.WriteFile(filepath.Join(dir, config.SpecFileName), []byte(spec), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	m, err := config.ParseMesh("mesh.yaml", []byte(strings.ReplaceAll(meshYAML, "$ROOT", root)), "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m, root
+}
+
+func mustResolve(t *testing.T, m *config.Mesh, name string) *Spec {
+	t.Helper()
+	s, err := Resolve(m, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestPrecedence(t *testing.T) {
+	mesh := `
+defaults:
+  model: haiku
+  inbound: ask
+  egress: [github.com]
+  cpus: 2
+projects:
+  a: { path: $ROOT/a, model: sonnet }
+  b: { path: $ROOT/b }
+  c: { path: $ROOT/c }
+`
+	specs := map[string]string{
+		"a": "agent: { model: opus, description: from repo }\naccess: { egress: [proxy.golang.org] }\n",
+		"b": "agent: { model: opus }\n",
+		"c": "",
+	}
+	m, _ := setup(t, mesh, specs)
+	for _, tc := range []struct {
+		name, key string
+		get       func(*Spec) any
+		want      any
+		src       Source
+	}{
+		{"a", "model", func(s *Spec) any { return s.Model }, "sonnet", FromMesh},
+		{"b", "model", func(s *Spec) any { return s.Model }, "opus", FromRepo},
+		{"c", "model", func(s *Spec) any { return s.Model }, "haiku", FromDefaults},
+		{"a", "description", func(s *Spec) any { return s.Description }, "from repo", FromRepo},
+		{"a", "egress", func(s *Spec) any { return s.Egress }, []string{"github.com", "proxy.golang.org"}, FromRepo}, // lists union
+		{"b", "egress", func(s *Spec) any { return s.Egress }, []string{"github.com"}, FromDefaults},
+		{"a", "inbound", func(s *Spec) any { return s.Inbound }, "ask", FromDefaults},
+		{"a", "lifecycle", func(s *Spec) any { return s.Lifecycle }, "on-demand", FromBuiltin},
+		{"a", "harness", func(s *Spec) any { return s.Harness }, "claude", FromBuiltin},
+		{"a", "permissions", func(s *Spec) any { return s.Permissions.Mode }, "skip", FromBuiltin},
+		{"a", "session", func(s *Spec) any { return s.Session }, "resume", FromBuiltin},
+		{"a", "land", func(s *Spec) any { return s.Land }, "current", FromBuiltin},
+		{"a", "cpus", func(s *Spec) any { return s.Resources.CPUs }, 2, FromDefaults},
+		{"a", "harness_version", func(s *Spec) any { return s.Toolchain.HarnessVersion }, "2.1.351", FromBuiltin},
+		{"a", "idle_timeout", func(s *Spec) any { return s.IdleTimeout.String() }, "off", FromBuiltin},
+	} {
+		s := mustResolve(t, m, tc.name)
+		if got := tc.get(s); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s.%s = %v, want %v", tc.name, tc.key, got, tc.want)
+		}
+		if s.Sources[tc.key] != tc.src {
+			t.Errorf("%s.%s source = %q, want %q", tc.name, tc.key, s.Sources[tc.key], tc.src)
+		}
+	}
+	if s := mustResolve(t, m, "a"); !strings.HasSuffix(s.SpecFile, "a/.smolmesh.yaml") {
+		t.Errorf("spec file = %q", s.SpecFile)
+	}
+	if s := mustResolve(t, m, "c"); s.SpecFile != "" {
+		t.Errorf("c has no spec file, got %q", s.SpecFile)
+	}
+}
+
+func TestPeersReadsAuthComeFromMesh(t *testing.T) {
+	mesh := `
+defaults:
+  auth: { claude: { api_key: keychain:anthropic } }
+projects:
+  a: { path: $ROOT/a, reads: [b] }
+  b: { path: $ROOT/b, auth: {} }
+peers:
+  a: [b]
+`
+	m, root := setup(t, mesh, map[string]string{
+		"a": "access: { reads: [b] }\n",
+		"b": "access: { reads: [a] }\n", // ignored, with a warning
+	})
+	a, b := mustResolve(t, m, "a"), mustResolve(t, m, "b")
+	if !reflect.DeepEqual(a.Peers, []string{"b"}) || len(b.Peers) != 0 {
+		t.Errorf("peers a=%v b=%v", a.Peers, b.Peers)
+	}
+	if !reflect.DeepEqual(a.Reads, []string{"b"}) || a.ReadPaths["b"] != filepath.Join(root, "b") {
+		t.Errorf("a reads %v %v", a.Reads, a.ReadPaths)
+	}
+	if len(b.Reads) != 0 || len(b.Warnings) != 1 || !strings.Contains(b.Warnings[0], "access.reads is ignored") {
+		t.Errorf("b reads=%v warnings=%v", b.Reads, b.Warnings)
+	}
+	if a.Auth.Mode != AuthAPIKey || a.Auth.APIKey.String() != "keychain:anthropic" {
+		t.Errorf("a auth = %+v", a.Auth)
+	}
+	if b.Auth.Mode != AuthReuse {
+		t.Errorf("b: auth {} in its entry means reuse, got %+v", b.Auth)
+	}
+}
+
+func TestResolveOrchestratorAndRemote(t *testing.T) {
+	mesh := `
+hosts: { devbox: "ssh://me@devbox" }
+defaults: { model: haiku }
+projects:
+  a: { path: $ROOT/a }
+  t: { path: ~/ml, host: devbox, description: trainer }
+orchestrator:
+  lead: { coordinates: [a, t@devbox], model: opus }
+`
+	m, root := setup(t, mesh, map[string]string{"a": ""})
+	lead := mustResolve(t, m, "lead")
+	if lead.Kind != KindOrchestrator || lead.RexSession() != "mesh" || lead.Model != "opus" || lead.Land != "" {
+		t.Errorf("lead = %+v", lead)
+	}
+	if !reflect.DeepEqual(lead.Peers, []string{"a", "t@devbox"}) || lead.ReadPaths["a"] != filepath.Join(root, "a") {
+		t.Errorf("lead peers %v paths %v", lead.Peers, lead.ReadPaths)
+	}
+	tr := mustResolve(t, m, "t@devbox")
+	if tr.Local() || tr.Address() != "t@devbox" || tr.Path != "~/ml" || tr.Description != "trainer" {
+		t.Errorf("t = %+v", tr)
+	}
+	if _, err := Resolve(m, "t"); err == nil {
+		t.Error("bare t should not resolve the remote project")
+	}
+	if _, err := Resolve(m, "nope"); err == nil || !strings.Contains(err.Error(), "no agent nope") {
+		t.Errorf("unknown: %v", err)
+	}
+	all, err := ResolveAll(m)
+	if err != nil || len(all) != 3 || all[2].Name != "lead" {
+		t.Errorf("ResolveAll = %v, %v", all, err)
+	}
+}
+
+func TestWarnings(t *testing.T) {
+	mesh := "projects:\n  a: { path: $ROOT/a }\n  gone: { path: $ROOT/gone }\n  x: { path: $ROOT/x, harness: agy }\n"
+	m, _ := setup(t, mesh, map[string]string{
+		"a": "agent:\n  mcp:\n    linear: { url: \"https://mcp.linear.app/mcp\" }\n",
+		"x": "",
+	})
+	if w := mustResolve(t, m, "a").Warnings; len(w) != 1 || !strings.Contains(w[0], "MCP server linear needs mcp.linear.app") {
+		t.Errorf("a warnings = %v", w)
+	}
+	if w := mustResolve(t, m, "gone").Warnings; len(w) != 1 || !strings.Contains(w[0], "is missing") {
+		t.Errorf("gone warnings = %v", w)
+	}
+	x := mustResolve(t, m, "x")
+	if x.Toolchain.HarnessVersion != "latest" || len(x.Warnings) != 1 || !strings.Contains(x.Warnings[0], "isn't pinned") {
+		t.Errorf("x = %+v", x.Warnings)
+	}
+}
+
+func TestRepoSpecErrorFails(t *testing.T) {
+	m, _ := setup(t, "projects:\n  a: { path: $ROOT/a }\n", map[string]string{"a": "agent: { modle: x }\n"})
+	_, err := Resolve(m, "a")
+	if err == nil || !strings.Contains(err.Error(), `.smolmesh.yaml:1:10: agent: unknown key "modle"`) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestTemplateHash(t *testing.T) {
+	base := "agent: { model: opus }\ntoolchain: { init: [apk add go] }\n"
+	m, _ := setup(t, "projects:\n  a: { path: $ROOT/a }\n", map[string]string{"a": base})
+	h0 := mustResolve(t, m, "a").TemplateHash()
+	if len(h0) != 12 {
+		t.Fatalf("hash %q", h0)
+	}
+	cases := []struct {
+		name, spec, mesh string
+		changes          bool
+	}{
+		{"same spec", base, "", false},
+		{"model", "agent: { model: haiku }\ntoolchain: { init: [apk add go] }\n", "", false},
+		{"permissions, MCP, instructions", "agent: { model: opus, permissions: skip, instructions: hi, mcp: { x: { command: [x] } } }\ntoolchain: { init: [apk add go] }\n", "", false},
+		{"egress, ports, windows", base + "access: { egress: [a.com], ports: [3000] }\nwindows: { nvim: [nvim] }\n", "", false},
+		{"mesh policy", base, ", inbound: queue, lifecycle: resident", false},
+		{"init", "toolchain: { init: [apk add go, apk add jq] }\n", "", true},
+		{"init order", "toolchain: { init: [apk add jq, apk add go] }\n", "", true},
+		{"image", base + "", ", image: debian:trixie", true},
+		{"harness version", "toolchain: { init: [apk add go], harness_version: 2.2.0 }\n", "", true},
+		{"resources", base + "resources: { cpus: 8, memory: 8192 }\n", "", false},
+		{"egress_remove", base, ", egress_remove: [github.com]", false},
+		{"mcp packages", "toolchain: { init: [apk add go], mcp_packages: [x] }\n", "", true},
+	}
+	for _, tc := range cases {
+		m, _ := setup(t, "projects:\n  a: { path: $ROOT/a"+tc.mesh+" }\n", map[string]string{"a": tc.spec})
+		h := mustResolve(t, m, "a").TemplateHash()
+		if (h != h0) != tc.changes {
+			t.Errorf("%s: hash %s vs %s, want changed=%v", tc.name, h, h0, tc.changes)
+		}
+	}
+}
+
+func TestPlanSpawn(t *testing.T) {
+	mesh := `
+defaults: { egress: [proxy.golang.org, api.anthropic.com] }
+projects:
+  backend:  { path: $ROOT/backend, ports: ["8080:80"] }
+  frontend: { path: $ROOT/frontend, reads: [backend], session: fresh, auth: { claude: { api_key: keychain:anthropic } } }
+`
+	m, root := setup(t, mesh, map[string]string{
+		"backend":  "agent: { model: opus, permissions: skip, instructions: Reply with the diff. }\nresources: { cpus: 4, memory: 4096 }\n",
+		"frontend": "agent: { permissions: { allow: [\"Bash(go test:*)\"] } }\n",
+	})
+	env := Env{Dir: "/sm", TZ: "Asia/Kolkata", HasConversation: true}
+	be, err := PlanSpawn(mustResolve(t, m, "backend"), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := mustResolve(t, m, "backend").TemplateHash()
+	if be.Template.Path != "/sm/templates/"+hash+".smolmachine" || be.Template.Hash != hash || be.Template.BuildDir != "/sm/templates/build/"+hash {
+		t.Errorf("template = %+v", be.Template)
+	}
+	if len(be.Template.Files) != 2 || strings.Contains(be.Template.Files[1].Content, "smolmesh-build/smolmesh") {
+		t.Errorf("the guest binary is mounted, not baked: %+v", be.Template.Files)
+	}
+	create := be.Instance.Recreate[1].String()
+	lb := be.Instance.Labels
+	if lb[LabelAgent] != "backend" || lb[LabelTemplate] != hash || len(lb[LabelCreate]) != 12 || len(lb) != 3 {
+		t.Errorf("labels = %v", lb)
+	}
+	for _, want := range []string{
+		"smolvm machine create --name backend-agent --from /sm/templates/" + hash + ".smolmachine -u agent -w /workspace --cpus 4 --mem 4096",
+		"-v " + root + "/backend:/workspace -v /sm/state/backend:/state -v /sm/guest:/opt/smolmesh:ro",
+		"--allow-host api.anthropic.com --allow-host proxy.golang.org -p 8080:80",
+		"--mount-socket /sm/agents/backend.sock:/run/smolmesh.sock",
+		"--secret-file SMOLMESH_CLAUDE_TOKEN=/sm/secrets/claude-access-token --credential claude=SMOLMESH_CLAUDE_TOKEN@api.anthropic.com",
+		"--label smolmesh.agent=backend --label smolmesh.template=" + hash + " --label smolmesh.create=" + lb[LabelCreate],
+		"-e 'GIT_AUTHOR_NAME=backend (smolmesh)'",
+		"-e ENABLE_CLAUDEAI_MCP_SERVERS=false",
+	} {
+		if !strings.Contains(create, want) {
+			t.Errorf("create is missing %q:\n%s", want, create)
+		}
+	}
+	if strings.Count(create, "api.anthropic.com --allow-host") != 1 {
+		t.Errorf("egress not deduplicated: %s", create)
+	}
+	if got := be.Rex.NewSession.String(); got != "rex new backend --window agent --json -- smolvm machine exec -it -e COLORTERM=truecolor -e TZ=Asia/Kolkata --name backend-agent -- claude --model opus --permission-mode bypassPermissions --continue '<envelope>'" {
+		t.Errorf("rex = %s", got)
+	}
+	if !strings.HasPrefix(be.Rex.NewWindow.String(), "rex window new -s backend agent --json -- smolvm machine exec") {
+		t.Errorf("rex window = %s", be.Rex.NewWindow)
+	}
+	var settings struct {
+		Hooks           map[string]any `json:"hooks"`
+		DisableAutoMode string         `json:"disableAutoMode"`
+		Permissions     map[string]any `json:"permissions"`
+	}
+	if err := json.Unmarshal([]byte(be.Render[0].Content), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if len(settings.Hooks) != 21 || settings.DisableAutoMode != "disable" || settings.Permissions["defaultMode"] != "bypassPermissions" {
+		t.Errorf("settings = %+v", settings)
+	}
+	if !strings.Contains(be.Render[0].Content, `"/opt/smolmesh/smolmesh guest hook Stop"`) || !strings.Contains(be.Render[1].Content, `"command": "/opt/smolmesh/smolmesh"`) {
+		t.Errorf("hooks and MCP must run the mounted guest binary:\n%s\n%s", be.Render[0].Content, be.Render[1].Content)
+	}
+	if be.Rex.Note != "" {
+		t.Errorf("note with a conversation = %q", be.Rex.Note)
+	}
+
+	// The create label tracks every create-time setting.
+	m2, _ := setup(t, strings.Replace(mesh, `ports: ["8080:80"]`, `ports: ["8080:80"], memory: 8192`, 1), map[string]string{"backend": ""})
+	be2, err := PlanSpawn(mustResolve(t, m2, "backend"), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if be2.Instance.Labels[LabelTemplate] == "" || be2.Instance.Labels[LabelCreate] == lb[LabelCreate] {
+		t.Errorf("memory change must change smolmesh.create: %v vs %v", be2.Instance.Labels, lb)
+	}
+
+	// session: resume with no conversation yet: no --continue.
+	first, err := PlanSpawn(mustResolve(t, m, "backend"), Env{Dir: "/sm", TZ: "UTC"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(first.Rex.NewSession.String(), "--continue") || !strings.Contains(first.Rex.Note, "no --continue yet") {
+		t.Errorf("first start = %s (%s)", first.Rex.NewSession, first.Rex.Note)
+	}
+	if !slices.ContainsFunc(be.Render, func(f RenderedFile) bool { return strings.HasSuffix(f.Path, "CLAUDE.md") }) {
+		t.Error("instructions not rendered")
+	}
+
+	fe, err := PlanSpawn(mustResolve(t, m, "frontend"), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	create = fe.Instance.Recreate[1].String()
+	for _, want := range []string{
+		"-v " + root + "/backend:/peers/backend:ro",
+		"--secret-file ANTHROPIC_API_KEY=/sm/secrets/frontend.anthropic-api-key --credential anthropic=ANTHROPIC_API_KEY@api.anthropic.com",
+	} {
+		if !strings.Contains(create, want) {
+			t.Errorf("frontend create is missing %q:\n%s", want, create)
+		}
+	}
+	if strings.Contains(fe.Rex.NewSession.String(), "--continue") || !strings.Contains(fe.Rex.NewSession.String(), "--permission-mode default '<envelope>'") {
+		t.Errorf("frontend rex = %s", fe.Rex.NewSession)
+	}
+	if fe.Credentials[0].Source != "keychain:anthropic (from mesh.yaml auth)" {
+		t.Errorf("cred = %+v", fe.Credentials[0])
+	}
+	if !strings.Contains(fe.Render[1].Content, "customApiKeyResponses") || len(fe.Render) != 2 {
+		t.Errorf("api_key mode renders no .credentials.json and pre-approves the key: %+v", fe.Render)
+	}
+	if !strings.Contains(fe.Render[0].Content, `"Bash(go test:*)"`) {
+		t.Errorf("allow rules not rendered: %s", fe.Render[0].Content)
+	}
+}
+
+func TestPlanSpawnOrchestratorAndErrors(t *testing.T) {
+	mesh := `
+hosts: { devbox: "ssh://me@devbox" }
+projects:
+  a: { path: $ROOT/a }
+  t: { path: ~/ml, host: devbox }
+  x: { path: $ROOT/x, harness: codex }
+orchestrator:
+  lead: { coordinates: [a, t@devbox] }
+`
+	m, root := setup(t, mesh, map[string]string{"a": "", "x": ""})
+	p, err := PlanSpawn(mustResolve(t, m, "lead"), Env{Dir: "/sm", TZ: "UTC"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := p.Instance.Recreate[1].String()
+	if !strings.Contains(create, "-w /projects -v /sm/state/lead:/state -v /sm/guest:/opt/smolmesh:ro -v "+root+"/a:/projects/a:ro") || strings.Contains(create, ":/workspace") {
+		t.Errorf("lead create = %s", create)
+	}
+	if p.Rex.Session != "mesh" || p.Rex.Window != "lead" {
+		t.Errorf("lead rex = %+v", p.Rex)
+	}
+	if !strings.Contains(p.Render[1].Content, `"/projects"`) {
+		t.Errorf("lead trusts /projects: %s", p.Render[1].Content)
+	}
+	if _, err := PlanSpawn(mustResolve(t, m, "t@devbox"), Env{}); !errors.Is(err, ErrRemote) {
+		t.Errorf("remote: %v", err)
+	}
+	if _, err := PlanSpawn(mustResolve(t, m, "x"), Env{}); !errors.Is(err, ErrNoAdapter) {
+		t.Errorf("codex: %v", err)
+	}
+}
+
+func TestPlanHasNoSecretValues(t *testing.T) {
+	t.Setenv("FAKE_KEY", "sk-ant-THIS-MUST-NOT-APPEAR")
+	m, _ := setup(t, "projects:\n  a: { path: $ROOT/a, auth: { claude: { api_key: env:FAKE_KEY } } }\n", map[string]string{"a": ""})
+	p, err := PlanSpawn(mustResolve(t, m, "a"), Env{Dir: "/sm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(p)
+	if strings.Contains(string(b), "THIS-MUST-NOT-APPEAR") || !strings.Contains(string(b), "env:FAKE_KEY") {
+		t.Error("the plan must show the reference, never the value")
+	}
+}
+
+func TestShellJoin(t *testing.T) {
+	got := ShellJoin([]string{"a", "b c", "it's", "", "x=y:z,w/v@h", "<e>"})
+	if want := `a 'b c' 'it'\''s' '' x=y:z,w/v@h '<e>'`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestSmolfileAndInit(t *testing.T) {
+	m, _ := setup(t, "projects:\n  a: { path: $ROOT/a }\n", map[string]string{"a": "toolchain: { image: debian:trixie-slim, init: [apt-get install -y golang], mcp_packages: [\"@x/y\"] }\nresources: { cpus: 2 }\n"})
+	s := mustResolve(t, m, "a")
+	sf := s.Smolfile("/sm/templates/build/h")
+	for _, want := range []string{`image = "debian:trixie-slim"`, `volumes = ["/sm/templates/build/h:/smolmesh-build:ro"]`, "template " + s.TemplateHash()} {
+		if !strings.Contains(sf, want) {
+			t.Errorf("Smolfile missing %q:\n%s", want, sf)
+		}
+	}
+	if strings.Contains(sf, "cpus") || strings.Contains(sf, "memory") {
+		t.Error("cpus and memory are create-time, not in the template")
+	}
+	init, err := s.InitScript()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"apt-get install -y golang\n", "bash -s -- 2.1.351", "npm install -g @x/y"} {
+		if !strings.Contains(init, want) {
+			t.Errorf("init.sh missing %q:\n%s", want, init)
+		}
+	}
+	if strings.Contains(init, "smolmesh-build/smolmesh") {
+		t.Errorf("init.sh installs the guest binary; it's mounted instead:\n%s", init)
+	}
+}
+
+func TestListUnion(t *testing.T) {
+	mesh := `
+defaults:
+  egress: [github.com, proxy.golang.org]
+  init: [apk add git]
+  mcp: { docs: { url: "https://docs.example/mcp" }, x: { command: [x-default] } }
+  ports: ["3000"]
+projects:
+  a: { path: $ROOT/a, egress: [extra.dev, github.com], egress_remove: [proxy.golang.org], mcp: { x: { command: [x-mesh] } }, ports: ["3000:3001"] }
+  b: { path: $ROOT/b }
+`
+	m, _ := setup(t, mesh, map[string]string{
+		"a": "toolchain: { init: [apk add go, apk add git] }\nagent:\n  mcp: { pg: { command: [pg] } }\naccess: { egress: [sum.golang.org, github.com], ports: [8080] }\n",
+		"b": "",
+	})
+	a := mustResolve(t, m, "a")
+	want := map[string]any{
+		"egress":         []string{"github.com", "sum.golang.org", "extra.dev"},
+		"egress sources": []Source{FromDefaults, FromRepo, FromMesh},
+		"init":           []string{"apk add git", "apk add go"},
+		"init sources":   []Source{FromDefaults, FromRepo},
+		"ports":          []config.Port{{Host: 3000, Guest: 3001}, {Host: 8080, Guest: 8080}},
+		"ports sources":  []Source{FromMesh, FromRepo},
+		"mcp sources":    []Source{FromDefaults, FromRepo, FromMesh},
+		"egress_remove":  []string{"proxy.golang.org"},
+	}
+	got := map[string]any{
+		"egress":         a.Egress,
+		"egress sources": a.EntrySources["egress"],
+		"init":           a.Toolchain.Init,
+		"init sources":   a.EntrySources["init"],
+		"ports":          a.Ports,
+		"ports sources":  a.EntrySources["ports"],
+		"mcp sources":    a.EntrySources["mcp"],
+		"egress_remove":  a.EgressRemove,
+	}
+	for k, w := range want {
+		if !reflect.DeepEqual(got[k], w) {
+			t.Errorf("%s = %v, want %v", k, got[k], w)
+		}
+	}
+	var names []string
+	for _, srv := range a.MCP {
+		names = append(names, srv.Name)
+	}
+	if !reflect.DeepEqual(names, []string{"docs", "pg", "x"}) || a.MCP[2].Command[0] != "x-mesh" {
+		t.Errorf("mcp = %+v", a.MCP)
+	}
+	if a.Sources["egress"] != FromMesh || a.Sources["init"] != FromRepo {
+		t.Errorf("sources = %v", a.Sources)
+	}
+	b := mustResolve(t, m, "b")
+	if !reflect.DeepEqual(b.Egress, []string{"github.com", "proxy.golang.org"}) || len(b.EntrySources["egress"]) != 2 || len(b.EgressRemove) != 0 {
+		t.Errorf("b egress = %v %v", b.Egress, b.EntrySources)
+	}
+	if len(b.EntrySources["ports"]) != 1 || b.EntrySources["mcp"][1] != FromDefaults {
+		t.Errorf("b sources = %v", b.EntrySources)
+	}
+}
+
+func TestHasConversation(t *testing.T) {
+	state := t.TempDir()
+	if HasConversation(state, "/workspace") {
+		t.Error("empty state dir")
+	}
+	dir := filepath.Join(state, "claude", "projects", "-workspace")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if HasConversation(state, "/workspace") {
+		t.Error("a project dir with no transcript")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "c0ffee.jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !HasConversation(state, "/workspace") || HasConversation(state, "/projects") {
+		t.Error("transcript under -workspace only")
+	}
+	s := &Spec{Name: "lead", Kind: KindOrchestrator}
+	if s.StateDir("/sm") != "/sm/state/lead" || s.Workdir() != "/projects" {
+		t.Errorf("StateDir %s Workdir %s", s.StateDir("/sm"), s.Workdir())
+	}
+}

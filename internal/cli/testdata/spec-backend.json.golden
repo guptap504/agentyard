@@ -1,0 +1,431 @@
+{
+  "spec": {
+    "name": "backend",
+    "kind": "project",
+    "path": "$HOME/code/backend",
+    "spec_file": "~/code/backend/.smolmesh.yaml",
+    "harness": "claude",
+    "model": "opus",
+    "description": "Go/Postgres API service; owns the OpenAPI schema.",
+    "permissions": {
+      "mode": "skip"
+    },
+    "session": "resume",
+    "land": "current",
+    "instructions": "When another project asks for an API change, update openapi.yaml and reply with the diff.\n",
+    "mcp": [
+      {
+        "name": "linear",
+        "url": "https://mcp.linear.app/mcp"
+      },
+      {
+        "name": "postgres",
+        "command": [
+          "npx",
+          "-y",
+          "@modelcontextprotocol/server-postgres",
+          "postgresql://localhost/dev"
+        ]
+      }
+    ],
+    "toolchain": {
+      "image": "ghcr.io/smolmesh/agent-base:latest",
+      "init": [
+        "apk add go postgresql-client"
+      ],
+      "mcp_packages": [
+        "@modelcontextprotocol/server-postgres"
+      ],
+      "harness_version": "2.1.351"
+    },
+    "resources": {
+      "cpus": 4,
+      "memory": 4096
+    },
+    "egress": [
+      "github.com",
+      "registry.npmjs.org",
+      "proxy.golang.org",
+      "sum.golang.org",
+      "mcp.linear.app"
+    ],
+    "egress_remove": [],
+    "ports": [],
+    "reads": [],
+    "windows": [
+      {
+        "name": "nvim",
+        "command": [
+          "nvim",
+          "."
+        ]
+      },
+      {
+        "name": "shell",
+        "command": []
+      }
+    ],
+    "lifecycle": "resident",
+    "idle_timeout": "off",
+    "inbound": "auto",
+    "approval_required": false,
+    "auth": {
+      "mode": "reuse"
+    },
+    "peers": [
+      "frontend",
+      "infra"
+    ],
+    "guardrails": {
+      "max_hops": 6,
+      "max_tasks_per_trace": 12,
+      "max_turns_per_task": 25
+    },
+    "sources": {
+      "approval_required": "built-in",
+      "auth": "defaults",
+      "cpus": "repo",
+      "description": "repo",
+      "egress": "repo",
+      "harness": "repo",
+      "harness_version": "built-in",
+      "idle_timeout": "defaults",
+      "image": "repo",
+      "inbound": "defaults",
+      "init": "repo",
+      "instructions": "repo",
+      "land": "repo",
+      "lifecycle": "mesh",
+      "mcp": "repo",
+      "mcp_packages": "repo",
+      "memory": "repo",
+      "model": "repo",
+      "permissions": "repo",
+      "ports": "repo",
+      "session": "repo",
+      "windows": "repo"
+    },
+    "entry_sources": {
+      "egress": [
+        "defaults",
+        "defaults",
+        "defaults",
+        "repo",
+        "repo"
+      ],
+      "init": [
+        "repo"
+      ],
+      "mcp": [
+        "repo",
+        "repo"
+      ],
+      "ports": []
+    },
+    "warnings": []
+  },
+  "template": {
+    "hash": "ea3b812f2391",
+    "path": "$HOME/.smolmesh/templates/ea3b812f2391.smolmachine",
+    "inputs": {
+      "format": 3,
+      "harness": "claude",
+      "harness_version": "2.1.351",
+      "image": "ghcr.io/smolmesh/agent-base:latest",
+      "init": [
+        "apk add go postgresql-client"
+      ],
+      "mcp_packages": [
+        "@modelcontextprotocol/server-postgres"
+      ]
+    }
+  },
+  "plan": {
+    "address": "backend",
+    "template": {
+      "hash": "ea3b812f2391",
+      "path": "$HOME/.smolmesh/templates/ea3b812f2391.smolmachine",
+      "inputs": {
+        "format": 3,
+        "harness": "claude",
+        "harness_version": "2.1.351",
+        "image": "ghcr.io/smolmesh/agent-base:latest",
+        "init": [
+          "apk add go postgresql-client"
+        ],
+        "mcp_packages": [
+          "@modelcontextprotocol/server-postgres"
+        ]
+      },
+      "build_dir": "$HOME/.smolmesh/templates/build/ea3b812f2391",
+      "files": [
+        {
+          "path": "$HOME/.smolmesh/templates/build/ea3b812f2391/Smolfile",
+          "purpose": "build machine: image, init",
+          "content": "# smolmesh template ea3b812f2391: toolchain only, no secrets, no logins.\nimage = \"ghcr.io/smolmesh/agent-base:latest\"\nnet = true  # for init only; every instance gets an explicit egress allowlist\nenv = [\"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\", \"DISABLE_AUTOUPDATER=1\", \"CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1\", \"ENABLE_CLAUDEAI_MCP_SERVERS=false\"]  # baked in too, so the harness never updates itself away from its pin\nworkdir = \"/workspace\"\n\n[dev]\nvolumes = [\"$HOME/.smolmesh/templates/build/ea3b812f2391:/smolmesh-build:ro\"]\ninit = [\"sh /smolmesh-build/init.sh\"]\n"
+        },
+        {
+          "path": "$HOME/.smolmesh/templates/build/ea3b812f2391/init.sh",
+          "purpose": "toolchain install: spec init, claude 2.1.351, MCP packages",
+          "content": "#!/bin/sh\n# smolmesh template init: toolchain only. Never writes credentials.\nset -eux\nif command -v apt-get >/dev/null 2>&1; then\n  export DEBIAN_FRONTEND=noninteractive\n  apt-get update -qq\n  apt-get install -yqq --no-install-recommends ca-certificates curl git ripgrep openssh-client procps less jq util-linux nodejs npm >/dev/null\nfi\nid agent >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash agent\nmkdir -p /state /workspace && chown agent:agent /state\napk add go postgresql-client\nsu - agent -c 'curl -fsSL https://claude.ai/install.sh | bash -s -- 2.1.351'\nln -sf /home/agent/.local/bin/claude /usr/local/bin/claude\nsu - agent -c 'claude --version' | grep -F 2.1.351\nnpm install -g @modelcontextprotocol/server-postgres\ngit config --system --add safe.directory '*'\n{ echo \"harness=$(su - agent -c 'claude --version')\"; echo \"built=$(date -u +%Y-%m-%dT%H:%M:%SZ)\"; } > /etc/smolmesh-template\nif command -v apt-get >/dev/null 2>&1; then apt-get clean; rm -rf /var/lib/apt/lists/*; fi\nrm -rf /home/agent/.claude /home/agent/.claude.json /root/.claude /root/.claude.json /tmp/* /root/.cache /home/agent/.cache /root/.config/go\n"
+        }
+      ],
+      "build": [
+        {
+          "argv": [
+            "smolvm",
+            "machine",
+            "create",
+            "--name",
+            "smolmesh-build-ea3b812f2391",
+            "--smolfile",
+            "$HOME/.smolmesh/templates/build/ea3b812f2391/Smolfile"
+          ]
+        },
+        {
+          "argv": [
+            "smolvm",
+            "machine",
+            "start",
+            "--name",
+            "smolmesh-build-ea3b812f2391"
+          ]
+        },
+        {
+          "argv": [
+            "smolvm",
+            "machine",
+            "stop",
+            "--name",
+            "smolmesh-build-ea3b812f2391"
+          ]
+        },
+        {
+          "argv": [
+            "smolvm",
+            "pack",
+            "create",
+            "--from-vm",
+            "smolmesh-build-ea3b812f2391",
+            "-o",
+            "$HOME/.smolmesh/templates/ea3b812f2391"
+          ]
+        },
+        {
+          "argv": [
+            "smolvm",
+            "machine",
+            "delete",
+            "--name",
+            "smolmesh-build-ea3b812f2391",
+            "-f"
+          ]
+        }
+      ]
+    },
+    "instance": {
+      "name": "backend-agent",
+      "labels": {
+        "smolmesh.agent": "backend",
+        "smolmesh.create": "<create-hash>",
+        "smolmesh.template": "ea3b812f2391"
+      },
+      "start": {
+        "argv": [
+          "smolvm",
+          "machine",
+          "start",
+          "--name",
+          "backend-agent"
+        ]
+      },
+      "recreate": [
+        {
+          "argv": [
+            "smolvm",
+            "machine",
+            "delete",
+            "--name",
+            "backend-agent",
+            "-f"
+          ]
+        },
+        {
+          "argv": [
+            "smolvm",
+            "machine",
+            "create",
+            "--name",
+            "backend-agent",
+            "--from",
+            "$HOME/.smolmesh/templates/ea3b812f2391.smolmachine",
+            "-u",
+            "agent",
+            "-w",
+            "/workspace",
+            "--cpus",
+            "4",
+            "--mem",
+            "4096",
+            "-v",
+            "$HOME/code/backend:/workspace",
+            "-v",
+            "$HOME/.smolmesh/state/backend:/state",
+            "-v",
+            "$HOME/.smolmesh/guest:/opt/smolmesh:ro",
+            "-e",
+            "CLAUDE_CONFIG_DIR=/state/claude",
+            "-e",
+            "USER=agent",
+            "-e",
+            "SMOLMESH_AGENT=backend",
+            "-e",
+            "GIT_AUTHOR_NAME=backend (smolmesh)",
+            "-e",
+            "GIT_AUTHOR_EMAIL=backend-agent@smolmesh.invalid",
+            "-e",
+            "GIT_COMMITTER_NAME=backend (smolmesh)",
+            "-e",
+            "GIT_COMMITTER_EMAIL=backend-agent@smolmesh.invalid",
+            "-e",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+            "-e",
+            "DISABLE_AUTOUPDATER=1",
+            "-e",
+            "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1",
+            "-e",
+            "ENABLE_CLAUDEAI_MCP_SERVERS=false",
+            "--allow-host",
+            "api.anthropic.com",
+            "--allow-host",
+            "github.com",
+            "--allow-host",
+            "registry.npmjs.org",
+            "--allow-host",
+            "proxy.golang.org",
+            "--allow-host",
+            "sum.golang.org",
+            "--allow-host",
+            "mcp.linear.app",
+            "--mount-socket",
+            "$HOME/.smolmesh/agents/backend.sock:/run/smolmesh.sock",
+            "--secret-file",
+            "SMOLMESH_CLAUDE_TOKEN=$HOME/.smolmesh/secrets/claude-access-token",
+            "--credential",
+            "claude=SMOLMESH_CLAUDE_TOKEN@api.anthropic.com",
+            "--label",
+            "smolmesh.agent=backend",
+            "--label",
+            "smolmesh.template=ea3b812f2391",
+            "--label",
+            "smolmesh.create=<create-hash>"
+          ]
+        },
+        {
+          "argv": [
+            "smolvm",
+            "machine",
+            "start",
+            "--name",
+            "backend-agent"
+          ]
+        }
+      ]
+    },
+    "render": [
+      {
+        "path": "$HOME/.smolmesh/state/backend/claude/settings.json",
+        "purpose": "smolmesh hooks (21 events), permission mode bypassPermissions",
+        "content": "{\n  \"disableAutoMode\": \"disable\",\n  \"env\": {\n    \"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC\": \"1\",\n    \"CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL\": \"1\",\n    \"DISABLE_AUTOUPDATER\": \"1\",\n    \"ENABLE_CLAUDEAI_MCP_SERVERS\": \"false\"\n  },\n  \"hooks\": {\n    \"Elicitation\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook Elicitation\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"ElicitationResult\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook ElicitationResult\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Interrupt\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook Interrupt\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Notification\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook Notification\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PermissionDenied\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook PermissionDenied\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PermissionRequest\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook PermissionRequest\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PostCompact\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook PostCompact\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PostToolBatch\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook PostToolBatch\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook PostToolUse\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PostToolUseFailure\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook PostToolUseFailure\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PreCompact\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook PreCompact\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook PreToolUse\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"SessionEnd\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook SessionEnd\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook SessionStart\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook Stop\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"StopFailure\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook StopFailure\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"SubagentStart\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook SubagentStart\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"SubagentStop\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook SubagentStop\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"TeammateIdle\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook TeammateIdle\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptExpansion\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook UserPromptExpansion\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook UserPromptSubmit\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ]\n  },\n  \"permissions\": {\n    \"defaultMode\": \"bypassPermissions\",\n    \"disableAutoMode\": \"disable\"\n  },\n  \"skipDangerousModePermissionPrompt\": true\n}\n"
+      },
+      {
+        "path": "$HOME/.smolmesh/state/backend/claude/.claude.json",
+        "purpose": "merged into the existing file: onboarding done, /workspace trusted, MCP servers",
+        "content": "{\n  \"bypassPermissionsModeAccepted\": true,\n  \"hasCompletedOnboarding\": true,\n  \"lastOnboardingVersion\": \"2.1.351\",\n  \"mcpServers\": {\n    \"linear\": {\n      \"type\": \"http\",\n      \"url\": \"https://mcp.linear.app/mcp\"\n    },\n    \"postgres\": {\n      \"args\": [\n        \"-y\",\n        \"@modelcontextprotocol/server-postgres\",\n        \"postgresql://localhost/dev\"\n      ],\n      \"command\": \"npx\",\n      \"type\": \"stdio\"\n    },\n    \"smolmesh\": {\n      \"args\": [\n        \"guest\",\n        \"mcp\"\n      ],\n      \"command\": \"/opt/smolmesh/smolmesh\",\n      \"type\": \"stdio\"\n    }\n  },\n  \"projects\": {\n    \"/workspace\": {\n      \"hasTrustDialogAccepted\": true\n    }\n  },\n  \"theme\": \"dark\"\n}\n"
+      },
+      {
+        "path": "$HOME/.smolmesh/state/backend/claude/.credentials.json",
+        "purpose": "subscription login with the placeholder as accessToken and no refresh token (re-rendered at every create)"
+      },
+      {
+        "path": "$HOME/.smolmesh/state/backend/claude/CLAUDE.md",
+        "purpose": "the spec's instructions (the repo's own CLAUDE.md is still read)",
+        "content": "When another project asks for an API change, update openapi.yaml and reply with the diff.\n"
+      }
+    ],
+    "credentials": [
+      {
+        "env": "SMOLMESH_CLAUDE_TOKEN",
+        "hosts": [
+          "api.anthropic.com"
+        ],
+        "source": "the host's Claude Code login (macOS Keychain): access token only, never the refresh token; rewritten before it expires",
+        "file": "$HOME/.smolmesh/secrets/claude-access-token",
+        "in_vm": "a placeholder (also the accessToken in .credentials.json); smolvm swaps in the token on requests to api.anthropic.com"
+      }
+    ],
+    "rex": {
+      "session": "backend",
+      "window": "agent",
+      "new_session": {
+        "argv": [
+          "rex",
+          "new",
+          "backend",
+          "--window",
+          "agent",
+          "--json",
+          "--",
+          "smolvm",
+          "machine",
+          "exec",
+          "-it",
+          "-e",
+          "COLORTERM=truecolor",
+          "-e",
+          "TZ=Asia/Kolkata",
+          "--name",
+          "backend-agent",
+          "--",
+          "claude",
+          "--model",
+          "opus",
+          "--permission-mode",
+          "bypassPermissions",
+          "<envelope>"
+        ]
+      },
+      "new_window": {
+        "argv": [
+          "rex",
+          "window",
+          "new",
+          "-s",
+          "backend",
+          "agent",
+          "--json",
+          "--",
+          "smolvm",
+          "machine",
+          "exec",
+          "-it",
+          "-e",
+          "COLORTERM=truecolor",
+          "-e",
+          "TZ=Asia/Kolkata",
+          "--name",
+          "backend-agent",
+          "--",
+          "claude",
+          "--model",
+          "opus",
+          "--permission-mode",
+          "bypassPermissions",
+          "<envelope>"
+        ]
+      },
+      "note": "no --continue yet: the state dir holds no conversation; it's added once one exists"
+    }
+  },
+  "plan_note": null
+}

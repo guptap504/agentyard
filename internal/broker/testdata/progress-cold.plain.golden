@@ -1,0 +1,18 @@
+backend  ✓ spec      claude, the harness's default model, permissions skip, template ff1a6fe0f434
+backend  → template  building template ff1a6fe0f434: it isn't cached (about a minute, once per toolchain)
+backend      → 1/3 machine create
+backend      ✓ 1/3 machine create
+backend      → 2/3 machine start (runs init)
+backend      ✓ 2/3 machine start (runs init)
+backend      → 3/3 pack create
+backend      ✓ 3/3 pack create
+backend  ✓ template  built template ff1a6fe0f434
+backend  ✓ vm        created backend-agent (new) from template ff1a6fe0f434
+backend  · vm        mounts: /workspace ← $ROOT/backend, /state ← $HOME/state/backend, /opt/smolmesh ← $HOME/guest (ro)
+backend  · vm        egress: api.anthropic.com
+backend  ✓ creds     reusing the host Claude login (expires 02:35)
+backend  ✓ render    rendered claude's config into $HOME/state/backend
+backend  ✓ rex       new Rex session backend with window agent (block b3)
+backend  → harness   launched claude; waiting for its SessionStart hook
+backend  ✓ harness   SessionStart: the harness is up; checking its input box  0.3s
+backend  ✓ ready     idle and ready  0.3s

@@ -3,7 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"flag"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/control"
+	"github.com/smolmesh/smolmesh/internal/creds"
 	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/state"
 	"github.com/smolmesh/smolmesh/internal/wire"
 )
@@ -32,13 +34,19 @@ type controller interface {
 // runStatus is `smolmesh status [--json]`: the daemon, each local agent's
 // state and inbox, and every task it knows.
 func runStatus(ctx context.Context, args []string, env Env) error {
-	fs := flag.NewFlagSet("status", flag.ContinueOnError)
-	fs.SetOutput(env.Stderr)
+	fs := newFlagSet("status", "status [--json]", env)
 	asJSON := fs.Bool("json", false, "print the status as one JSON object")
-	if _, err := parseFlags(fs, args); err != nil {
-		return err
+	pos, err := parseFlags(fs, args)
+	if err != nil {
+		return flagErr(err)
+	}
+	if len(pos) > 0 {
+		return usagef("status takes no arguments (smolmesh spec %s shows one agent)", pos[0])
 	}
 	src, err := env.Dial(ctx, env.dir())
+	if errors.Is(err, registry.ErrNoDaemon) {
+		return env.offlineStatus(ctx, *asJSON)
+	}
 	if err != nil {
 		return err
 	}
@@ -51,9 +59,49 @@ func runStatus(ctx context.Context, args []string, env Env) error {
 		return err
 	}
 	if *asJSON {
-		return json.NewEncoder(env.Stdout).Encode(st)
+		return json.NewEncoder(env.Stdout).Encode(statusOutput{DaemonRunning: true, Status: st})
 	}
 	writeStatus(env.Stdout, st)
+	return nil
+}
+
+// statusOutput is `status --json`: the daemon's status, plus whether one
+// runs (fields are only added).
+type statusOutput struct {
+	DaemonRunning bool `json:"daemon_running"`
+	control.Status
+}
+
+// offlineStatus is `status` with no daemon: each agent's state from
+// smolvm (as list shows it), and no tasks. It isn't an error: the daemon
+// starts on demand.
+func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
+	m, err := env.loadMesh()
+	if err != nil {
+		return err
+	}
+	specs, err := spec.ResolveAll(m)
+	if err != nil {
+		return err
+	}
+	live := env.offlineLive(ctx, specs)
+	st := control.Status{Live: map[string]registry.Live{}, Tasks: []wire.Task{}}
+	for _, s := range specs {
+		l, ok := live[s.Address()]
+		if !ok {
+			l = registry.Live{State: state.Unknown}
+		}
+		st.Live[s.Address()] = l
+	}
+	if asJSON {
+		return json.NewEncoder(env.Stdout).Encode(statusOutput{Status: st})
+	}
+	fmt.Fprintln(env.Stdout, "daemon: not running (it starts on demand: smolmesh up, open or restart)")
+	if len(specs) == 0 {
+		fmt.Fprintln(env.Stdout, "\nno agents yet: smolmesh add <path>")
+		return nil
+	}
+	writeAgents(env.Stdout, st)
 	return nil
 }
 
@@ -65,10 +113,13 @@ func writeStatus(w io.Writer, st control.Status) {
 		}
 		fmt.Fprintf(w, "daemon: running (pid %d, up %s, rex %s)\n", d.PID, time.Since(d.Started).Round(time.Second), rex)
 		if !d.Login.IsZero() {
-			fmt.Fprintf(w, "login:  host Claude token expires %s (in %s)\n", d.Login.Local().Format("Jan 2 15:04"), time.Until(d.Login).Round(time.Minute))
+			fmt.Fprintf(w, "login:  host Claude token %s; renewed whenever you use claude on the host\n", creds.ExpiryText(d.Login, time.Now()))
 		}
 		if d.Notice != "" {
 			fmt.Fprintf(w, "notice: %s\n", d.Notice)
+		}
+		if d.MeshError != "" {
+			fmt.Fprintf(w, "config: %s (the daemon keeps using the last good config)\n", d.MeshError)
 		}
 		if d.LastError != "" {
 			fmt.Fprintf(w, "credentials: %s\n", d.LastError)
@@ -76,6 +127,16 @@ func writeStatus(w io.Writer, st control.Status) {
 	} else {
 		fmt.Fprintln(w, "daemon: running")
 	}
+	writeAgents(w, st)
+	if len(st.Tasks) == 0 {
+		fmt.Fprintln(w, "\nno tasks")
+		return
+	}
+	writeTasks(w, st)
+}
+
+// writeAgents is status's agent table and the subscription load.
+func writeAgents(w io.Writer, st control.Status) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "\nAGENT\tSTATE\tINBOX\tTASK\tTRACE")
 	names := make([]string, 0, len(st.Live))
@@ -108,11 +169,11 @@ func writeStatus(w io.Writer, st control.Status) {
 	}
 	tw.Flush()
 	fmt.Fprintf(w, "\nload: %d of %d agents active on the shared subscription\n", active, len(names))
-	if len(st.Tasks) == 0 {
-		fmt.Fprintln(w, "\nno tasks")
-		return
-	}
-	tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+}
+
+// writeTasks is status's task table and the active traces.
+func writeTasks(w io.Writer, st control.Status) {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "\nTASK\tFROM → TO\tSTATUS\tTRACE\tMESSAGE")
 	open := map[string]int{}
 	var traces []string

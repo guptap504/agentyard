@@ -10,11 +10,12 @@ all: host guest
 host: bin/smolmesh
 guest: bin/linux-arm64/smolmesh
 
+# Build beside the target, then rename: a running daemon keeps its old binary.
 bin/smolmesh: FORCE
-	go build -ldflags '$(LDFLAGS)' -o $@ ./cmd/smolmesh
+	go build -ldflags '$(LDFLAGS)' -o $@.new ./cmd/smolmesh && mv -f $@.new $@
 
 bin/linux-arm64/smolmesh: FORCE
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags '-s -w $(LDFLAGS)' -o $@ ./cmd/smolmesh
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags '-s -w $(LDFLAGS)' -o $@.new ./cmd/smolmesh && mv -f $@.new $@
 
 vet:
 	go vet ./...

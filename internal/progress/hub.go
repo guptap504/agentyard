@@ -12,6 +12,10 @@ import (
 // before the hub drops its events (it never blocks the emitter).
 const SubscriberBuffer = 1024
 
+// HistorySize is how many recent events the hub keeps for replay
+// (`smolmesh events --since`), across all agents.
+const HistorySize = 1000
+
 // Hub fans events out to subscribers and writes each one to a log. It is a
 // Sink; Emit never blocks.
 type Hub struct {
@@ -21,6 +25,11 @@ type Hub struct {
 	mu   sync.Mutex
 	subs map[int]*subscriber
 	n    int
+	// hist is a ring of the last HistorySize events: next is where the
+	// next one goes, full says it has wrapped.
+	hist []Event
+	next int
+	full bool
 }
 
 type subscriber struct {
@@ -36,8 +45,9 @@ func (h *Hub) Emit(e Event) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.remember(e)
 	for _, s := range h.subs {
-		if s.agents != nil && !slices.Contains(s.agents, e.Agent) {
+		if !s.wants(e) {
 			continue
 		}
 		select {
@@ -48,9 +58,65 @@ func (h *Hub) Emit(e Event) {
 	}
 }
 
+func (s *subscriber) wants(e Event) bool {
+	if s.agents == nil {
+		return true
+	}
+	for _, a := range s.agents {
+		if e.Involves(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// remember adds e to the history ring. Callers hold mu.
+func (h *Hub) remember(e Event) {
+	if e.Verbose() {
+		return // build output: too much to keep
+	}
+	if h.hist == nil {
+		h.hist = make([]Event, HistorySize)
+	}
+	h.hist[h.next] = e
+	h.next = (h.next + 1) % len(h.hist)
+	if h.next == 0 {
+		h.full = true
+	}
+}
+
+// history is the remembered events, oldest first. Callers hold mu.
+func (h *Hub) history() []Event {
+	if h.hist == nil {
+		return nil
+	}
+	if !h.full {
+		return slices.Clone(h.hist[:h.next])
+	}
+	return append(slices.Clone(h.hist[h.next:]), h.hist[:h.next]...)
+}
+
+// Replay says which remembered events a subscription starts with: those
+// at or after Since (zero: no limit), at most the Last of them (0: no
+// limit). The zero Replay replays nothing.
+type Replay struct {
+	Since time.Time
+	Last  int
+}
+
+func (r Replay) none() bool { return r.Since.IsZero() && r.Last <= 0 }
+
 // Subscribe returns a channel of the events for agents (none: every
-// agent), until cancel is called, which closes the channel.
+// agent), until cancel is called, which closes the channel. A task event
+// is for both its sender and its target.
 func (h *Hub) Subscribe(agents []string) (<-chan Event, func()) {
+	return h.SubscribeReplay(agents, Replay{})
+}
+
+// SubscribeReplay is Subscribe, starting with the remembered events that
+// r selects, in order, then the live ones (none lost or repeated between
+// the two).
+func (h *Hub) SubscribeReplay(agents []string, r Replay) (<-chan Event, func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.subs == nil {
@@ -61,6 +127,23 @@ func (h *Hub) Subscribe(agents []string) (<-chan Event, func()) {
 	s := &subscriber{c: make(chan Event, SubscriberBuffer)}
 	if len(agents) > 0 {
 		s.agents = slices.Clone(agents)
+	}
+	if !r.none() {
+		var past []Event
+		for _, e := range h.history() {
+			if s.wants(e) && (r.Since.IsZero() || !e.Time.Before(r.Since)) {
+				past = append(past, e)
+			}
+		}
+		if r.Last > 0 && len(past) > r.Last {
+			past = past[len(past)-r.Last:]
+		}
+		if len(past) > SubscriberBuffer/2 {
+			past = past[len(past)-SubscriberBuffer/2:] // leave room for live events
+		}
+		for _, e := range past {
+			s.c <- e
+		}
 	}
 	h.subs[k] = s
 	var once sync.Once

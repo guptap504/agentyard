@@ -136,3 +136,97 @@ func TestEventsDaemonGone(t *testing.T) {
 		t.Error("no error when the daemon went away")
 	}
 }
+
+// replayDaemon also remembers events, resets agents and reloads config.
+type replayDaemon struct {
+	progressDaemon
+	resets  []string
+	reloads *int
+}
+
+func (d replayDaemon) SubscribeEventsReplay(agents []string, r progress.Replay) (<-chan progress.Event, func()) {
+	return d.hub.SubscribeReplay(agents, r)
+}
+
+func (d *replayDaemon) ResetAgent(_ context.Context, agent string) (ResetResult, error) {
+	if agent == "running" {
+		return ResetResult{}, errors.New("running is idle: smolmesh stop running first")
+	}
+	d.resets = append(d.resets, agent)
+	return ResetResult{Failed: []string{"t-1"}, Cancelled: []string{}, Dropped: []string{"t-2"}}, nil
+}
+
+func (d *replayDaemon) ReloadConfig() { *d.reloads++ }
+
+// EventsReplay starts with the remembered events (since, or the last n),
+// then the live ones; a plain Events replays nothing. Reset goes through,
+// and every request reloads the config first.
+func TestEventsReplayResetReload(t *testing.T) {
+	hub := &progress.Hub{}
+	n := 0
+	d := &replayDaemon{progressDaemon: progressDaemon{fakeDaemon: &fakeDaemon{}, hub: hub}, reloads: &n}
+	now := time.Now()
+	hub.Emit(progress.Event{Time: now.Add(-time.Hour), Agent: "backend", Op: progress.OpTasks, Step: progress.StepTaskCreated, Status: progress.Start, Msg: "old"})
+	hub.Emit(progress.Event{Time: now.Add(-time.Minute), Agent: "backend", Op: progress.OpTasks, Step: progress.StepTaskReplied, Status: progress.OK, Msg: "recent",
+		Detail: map[string]any{"from": "frontend", "to": "backend"}})
+	dir := serveDaemon(t, d)
+	c, err := Dial(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	next := func(st *EventStream) progress.Event {
+		t.Helper()
+		select {
+		case e := <-st.C:
+			return e
+		case <-ctx.Done():
+			t.Fatal("no event")
+		}
+		return progress.Event{}
+	}
+	st, err := c.EventsReplay(ctx, []string{"frontend"}, 10*time.Minute, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := next(st); e.Msg != "recent" {
+		t.Errorf("replayed %q", e.Msg)
+	}
+	hub.Emit(progress.Event{Time: now, Agent: "frontend", Step: progress.StepSpec, Status: progress.OK, Msg: "live"})
+	if e := next(st); e.Msg != "live" {
+		t.Errorf("then %q", e.Msg)
+	}
+	st.Close()
+	st, err = c.EventsReplay(ctx, nil, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := next(st); e.Msg != "live" {
+		t.Errorf("last 1 = %q", e.Msg)
+	}
+	st.Close()
+	st, _ = c.Events(ctx, nil)
+	hub.Emit(progress.Event{Time: now, Agent: "x", Step: progress.StepSpec, Status: progress.OK, Msg: "only"})
+	if e := next(st); e.Msg != "only" {
+		t.Errorf("plain Events replayed: %q", e.Msg)
+	}
+	st.Close()
+
+	r, err := c.Reset(ctx, "backend")
+	if err != nil || len(r.Failed) != 1 || r.Dropped[0] != "t-2" || len(d.resets) != 1 {
+		t.Errorf("reset = %+v, %v", r, err)
+	}
+	if _, err := c.Reset(ctx, "running"); err == nil || err.Error() != "running is idle: smolmesh stop running first" {
+		t.Errorf("reset of a running agent: %v", err)
+	}
+	if n < 5 {
+		t.Errorf("%d reloads for 5 requests", n)
+	}
+	// A daemon that can't reset says so.
+	plain := serveDaemon(t, &fakeDaemon{})
+	c2, _ := Dial(ctx, plain)
+	if _, err := c2.Reset(ctx, "backend"); err == nil || err.Error() != "unknown method reset" {
+		t.Errorf("old daemon: %v", err)
+	}
+}

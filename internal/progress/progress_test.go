@@ -251,3 +251,115 @@ func TestDur(t *testing.T) {
 		}
 	}
 }
+
+// taskSample is a delegation's events, as the broker emits them, with a
+// state change, a held task, a failure and a stop.
+func taskSample() []Event {
+	at := func(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Second))) }
+	td := func(extra map[string]any) map[string]any {
+		d := map[string]any{DetailTask: "t-1", "from": "frontend", "to": "backend", "trace": "tr-1"}
+		for k, v := range extra {
+			d[k] = v
+		}
+		return d
+	}
+	return []Event{
+		{Time: at(0), Agent: "backend", Op: OpTasks, Step: StepTaskCreated, Status: Start, Msg: "t-1 from frontend: “Add page and page_size to GET /users”", Detail: td(nil)},
+		{Time: at(0), Agent: "backend", Op: OpTasks, Step: StepTaskHeld, Status: Info, Msg: "t-1 from frontend held: you're at the pane: auto asks first (smolmesh accept)", Detail: td(nil)},
+		{Time: at(4), Agent: "backend", Op: OpTasks, Step: StepTaskCheckpoint, Status: OK, Msg: "t-1 from frontend: checkpointed ~/code/backend at 5d2c1e0", Detail: td(nil)},
+		{Time: at(4.3), Agent: "backend", Op: OpTasks, Step: StepTaskDelivered, Status: OK, Msg: "t-1 from frontend: delivered in 4.3s (typed into its pane)", Detail: td(nil), Elapsed: 4300 * time.Millisecond},
+		{Time: at(4.3), Agent: "backend", Op: OpTasks, Step: StepTaskWorking, Status: Info, Msg: "t-1 from frontend: backend is working on it", Detail: td(nil)},
+		{Time: at(30), Agent: "backend", Op: OpTasks, Step: StepTaskReplied, Status: OK, Msg: "t-1 from frontend: replied in 30s (commit a1ed283)", Detail: td(nil), Elapsed: 30 * time.Second},
+		{Time: at(30), Agent: "frontend", Op: OpTasks, Step: StepTaskReturned, Status: OK, Msg: "t-1 to backend: reply returned to frontend's waiting a2a_send_task after 30s", Detail: td(nil)},
+		{Time: at(30), Agent: "backend", Op: OpState, Step: StepState, Status: Info, Msg: "idle", Detail: map[string]any{DetailState: "idle"}},
+		{Time: at(40), Agent: "backend", Op: OpTasks, Step: StepTaskFailed, Status: Fail, Msg: "t-2 from frontend failed: stopped by user", Detail: td(map[string]any{DetailTask: "t-2"})},
+		{Time: at(40), Agent: "backend", Op: OpStop, Step: StepStopped, Status: OK, Msg: "stopped (smolmesh stop): stopped its VM backend-agent", Elapsed: 900 * time.Millisecond},
+	}
+}
+
+// Task, state and stop events print as readable lines: "task" in the step
+// column, their own times in the message, never final.
+func TestRenderTasksGolden(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		o    RenderOptions
+	}{
+		{"render.tasks.plain", RenderOptions{Agents: []string{"frontend", "backend"}}},
+		{"render.tasks.time", RenderOptions{Time: true, Loc: time.UTC, Agents: []string{"frontend", "backend"}}},
+		{"render.tasks.color", RenderOptions{Color: true, Agents: []string{"frontend", "backend"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			r := NewRenderer(&buf, tc.o)
+			for _, e := range taskSample() {
+				if e.Final() {
+					t.Errorf("%s %s is final", e.Step, e.Status)
+				}
+				r.Event(e)
+			}
+			golden(t, tc.name, buf.String())
+		})
+	}
+	var buf bytes.Buffer
+	r := NewRenderer(&buf, RenderOptions{})
+	r.Event(Event{Agent: "a", Step: StepVM, Status: Info, Msg: "mounts: /workspace ← ~/x, and 1 more (/state)", Detail: map[string]any{DetailFull: "mounts: /workspace ← ~/x, /state ← ~/s"}})
+	NewRenderer(&buf, RenderOptions{Verbose: true}).Event(Event{Agent: "a", Step: StepVM, Status: Info, Msg: "short", Detail: map[string]any{DetailFull: "mounts: every one"}})
+	if got := buf.String(); got != "a  · vm        mounts: /workspace ← ~/x, and 1 more (/state)\na  · vm        mounts: every one\n" {
+		t.Errorf("full with -v:\n%s", got)
+	}
+}
+
+// The hub sends a task event to subscribers of its sender and its target,
+// and replays remembered events: since a time, or the last n.
+func TestHubReplayAndInvolves(t *testing.T) {
+	h := &Hub{}
+	for _, e := range taskSample() {
+		h.Emit(e)
+	}
+	h.Emit(Event{Time: t0, Agent: "backend", Op: OpUp, Step: StepTemplateOutput, Status: Info, Msg: "build noise"})
+	got := func(c <-chan Event) []string {
+		var out []string
+		for {
+			select {
+			case e := <-c:
+				out = append(out, e.Agent+" "+e.Step)
+			default:
+				return out
+			}
+		}
+	}
+	c, cancel := h.SubscribeReplay([]string{"frontend"}, Replay{Since: t0})
+	fe := got(c)
+	cancel()
+	// frontend is in every t-1/t-2 event (as sender), not in backend's state or stop.
+	if len(fe) != 8 || slices.Contains(fe, "backend state") || slices.Contains(fe, "backend stopped") {
+		t.Errorf("frontend's replay = %q", fe)
+	}
+	c, cancel = h.SubscribeReplay(nil, Replay{Last: 2})
+	if last := got(c); !slices.Equal(last, []string{"backend task.failed", "backend stopped"}) {
+		t.Errorf("last 2 = %q", last)
+	}
+	cancel()
+	c, cancel = h.SubscribeReplay(nil, Replay{Since: t0.Add(35 * time.Second)})
+	if n := len(got(c)); n != 2 {
+		t.Errorf("since +35s: %d events", n)
+	}
+	cancel()
+	c, cancel = h.Subscribe(nil)
+	if n := len(got(c)); n != 0 {
+		t.Errorf("a plain subscription replayed %d", n)
+	}
+	h.Emit(Event{Agent: "x", Step: StepSpec, Status: OK})
+	if n := len(got(c)); n != 1 {
+		t.Errorf("live after replay: %d", n)
+	}
+	cancel()
+	for range HistorySize + 10 {
+		h.Emit(Event{Time: t0, Agent: "x", Step: StepSpec, Status: OK})
+	}
+	c, cancel = h.SubscribeReplay(nil, Replay{Since: t0.Add(-time.Hour)})
+	if n := len(got(c)); n != SubscriberBuffer/2 {
+		t.Errorf("a full ring replays %d", n)
+	}
+	cancel()
+}

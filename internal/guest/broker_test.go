@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,13 +76,72 @@ func startRealBrokerAudited(t *testing.T, dir string, opts broker.Options, rec b
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	sock = broker.SocketPath(dir, "frontend")
 	var once sync.Once
-	stop = func() { once.Do(func() { cancel(); b.Close() }) }
+	stop = func() {
+		once.Do(func() {
+			cancel()
+			b.Close()
+			// ListenAgents closes its listeners on a goroutine once ctx ends,
+			// and closing a unix listener unlinks its path by name. Wait for
+			// that here, or it can unlink the socket the next broker has
+			// just bound on the same path (the IT's lost-mid-call flake).
+			waitListenerGone(t, sock)
+		})
+	}
 	t.Cleanup(stop)
 	if err := b.ListenAgents(ctx); err != nil {
 		t.Fatal(err)
 	}
-	return broker.SocketPath(dir, "frontend"), stop
+	return sock, stop
+}
+
+// waitListenerGone waits until nothing accepts on the unix socket at path.
+// Go unlinks a listener's path before closing it, so once a dial fails the
+// unlink, if any, is done too.
+func waitListenerGone(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		c, err := net.DialTimeout("unix", path, 100*time.Millisecond)
+		if err != nil {
+			return
+		}
+		c.Close()
+		if time.Now().After(deadline) {
+			t.Errorf("the broker's listener on %s is still up after stop", path)
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// The real broker's stop must leave the path free for the next broker: the
+// IT swaps it for the scripted one on the same path, and a late unlink of
+// the old listener would delete the new socket, so every guest dial after
+// it fails ("connection reset" through the smolvm socket bridge).
+func TestRealBrokerStopFreesPath(t *testing.T) {
+	dir := shortDir(t)
+	for i := range 20 {
+		sock, stop := startRealBroker(t, dir, broker.Options{})
+		stop()
+		if c, err := net.Dial("unix", sock); err == nil {
+			c.Close()
+			t.Fatalf("run %d: the old broker still accepts after stop", i)
+		}
+		os.Remove(sock)
+		fb := newFakeBrokerAt(t, sock)
+		time.Sleep(5 * time.Millisecond) // room for a late unlink to land
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		c, err := dial(ctx, sock, wire.RoleMCP, "frontend")
+		cancel()
+		if err != nil {
+			t.Fatalf("run %d: the next broker on the same path is unreachable: %v", i, err)
+		}
+		c.close()
+		fb.stop()
+		os.Remove(sock)
+	}
 }
 
 func TestRealBrokerHookAndTools(t *testing.T) {

@@ -158,7 +158,7 @@ orchestrator:
 	if _, err := Resolve(m, "t"); err == nil {
 		t.Error("bare t should not resolve the remote project")
 	}
-	if _, err := Resolve(m, "nope"); err == nil || !strings.Contains(err.Error(), "no agent nope") {
+	if _, err := Resolve(m, "nope"); err == nil || !strings.Contains(err.Error(), `no agent "nope"`) {
 		t.Errorf("unknown: %v", err)
 	}
 	all, err := ResolveAll(m)

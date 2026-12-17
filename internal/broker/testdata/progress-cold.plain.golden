@@ -8,7 +8,7 @@ backend      → 3/3 pack create
 backend      ✓ 3/3 pack create
 backend  ✓ template  built template ff1a6fe0f434
 backend  ✓ vm        created backend-agent (new) from template ff1a6fe0f434
-backend  · vm        mounts: /workspace ← $ROOT/backend, /state ← $HOME/state/backend, /opt/smolmesh ← $HOME/guest (ro)
+backend  · vm        mounts: /workspace ← $ROOT/backend, and 2 more (/state, /opt/smolmesh)
 backend  · vm        egress: api.anthropic.com
 backend  ✓ creds     reusing the host Claude login (expires 02:35)
 backend  ✓ render    rendered claude's config into $HOME/state/backend

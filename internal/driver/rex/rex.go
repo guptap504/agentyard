@@ -430,6 +430,25 @@ func (d *Driver) CloseBlock(ctx context.Context, sessionID, blockID string) erro
 	return err
 }
 
+// Windows is how many windows the session has (session.view).
+func (d *Driver) Windows(ctx context.Context, sessionID string) (int, error) {
+	v, err := d.view(ctx, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	return len(v.Windows), nil
+}
+
+// DestroySession ends a session and its blocks (session.destroy, not
+// undoable). A session that's already gone is not an error.
+func (d *Driver) DestroySession(ctx context.Context, sessionID string) error {
+	err := d.call(ctx, "session.destroy", map[string]any{"session_id": sessionID}, nil)
+	if errors.Is(err, ErrNoBlock) {
+		return nil
+	}
+	return err
+}
+
 type serverStatus struct {
 	InstanceID string `json:"instance_id"`
 	PID        int    `json:"pid"`

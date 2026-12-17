@@ -9,7 +9,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/smolmesh/smolmesh/internal/audit"
+	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/screen"
 	"github.com/smolmesh/smolmesh/internal/state"
 	"github.com/smolmesh/smolmesh/internal/wire"
@@ -241,7 +243,7 @@ func (b *Broker) pumpOnce(a *agent) bool {
 	act, reason := decide(decision{
 		Seen:             obsolete(d),
 		AwaitingApproval: d.kind == kindTask && d.task.Status == wire.TaskAwaitingApproval,
-		CanSpawn:         a.spec.Local() && !now.Before(a.retryAfter) && !a.exiting && d.task != nil && (d.kind == kindTask || !a.stoppedByUser),
+		CanSpawn:         a.spec.Local() && !a.removed && !now.Before(a.retryAfter) && !a.exiting && d.task != nil && (d.kind == kindTask || !a.stoppedByUser),
 		State:            st,
 		Reason:           why,
 		Policy:           policyFor(a, d),
@@ -252,6 +254,9 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		Box:              res.Box,
 	})
 	d.asked = act == actAsk
+	if act == actHold || act == actAsk {
+		b.noteHold(a, d, act, reason, st, now)
+	}
 	switch act {
 	case actDrop:
 		a.queue = a.queue[1:]
@@ -275,7 +280,7 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		a.queue = a.queue[1:]
 		a.inflight = d
 		d.attempts++
-		d.sentAt = now
+		d.sentAt, d.launch = now, false
 		b.mu.Unlock()
 		err := b.cfg.Rex.Write(b.ctx, block.ID, paste(d.text))
 		b.mu.Lock()
@@ -352,6 +357,9 @@ func (b *Broker) unconfirmed(a *agent, d *delivery) {
 	if d.attempts < 2 {
 		b.enqueue(a, d, true)
 		b.audit(audit.Entry{Kind: "unconfirmed", Agent: a.addr, Task: d.taskID(), Trace: d.trace(), Detail: map[string]any{"retry": true}})
+		if d.kind == kindTask {
+			b.taskEvent(a.addr, d.task, progress.StepTaskHeld, progress.Info, fmt.Sprintf("%s from %s: no UserPromptSubmit confirmed it; trying once more", d.task.ID, d.task.From), map[string]any{"reason": "unconfirmed"}, 0)
+		}
 	} else {
 		if d.task != nil {
 			a.failure = fmt.Sprintf("couldn't deliver %s: no UserPromptSubmit after %d tries", d.task.ID, d.attempts)
@@ -393,10 +401,11 @@ func (b *Broker) confirmed(a *agent, prompt string) {
 			}
 		}
 		b.audit(audit.Entry{Kind: "delivered", Agent: a.addr, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"kind": d.kind, "attempts": d.attempts, "latency_ms": b.clk.Now().Sub(d.queued).Milliseconds()}})
+		b.noteDelivered(a, d, b.clk.Now())
 	}
 	if t := b.tasks[a.current]; t != nil && t.open() {
 		t.Turns++
-		if max := b.cfg.Mesh.Guardrails.MaxTurnsPerTask; max > 0 && t.Turns > max {
+		if max := b.mesh().Guardrails.MaxTurnsPerTask; max > 0 && t.Turns > max {
 			b.failTask(t, fmt.Sprintf("max_turns_per_task (%d) reached", max))
 			a.failure = fmt.Sprintf("%s stopped: max_turns_per_task (%d)", t.ID, max)
 		}
@@ -509,8 +518,12 @@ func (b *Broker) checkpoint(a *agent, t *Task) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	e := audit.Entry{Kind: "checkpoint", Agent: a.addr, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"sha": sha}}
+	where := config.AbbrevPath(dir, b.mesh().Home)
 	if err != nil {
 		e.Detail = map[string]any{"error": err.Error()}
+		b.taskEvent(a.addr, t, progress.StepTaskCheckpoint, progress.Info, fmt.Sprintf("%s from %s: no checkpoint of %s (%v); smolmesh rollback won't have one", t.ID, t.From, where, err), map[string]any{progress.DetailError: err.Error()}, 0)
+	} else {
+		b.taskEvent(a.addr, t, progress.StepTaskCheckpoint, progress.OK, fmt.Sprintf("%s from %s: checkpointed %s at %s (smolmesh rollback %s %s undoes the task)", t.ID, t.From, where, shortSHA(sha), a.addr, t.ID), map[string]any{"sha": sha, "ref": "refs/smolmesh/checkpoints/" + t.ID}, 0)
 	}
 	t.Checkpoint = sha
 	b.audit(e)
@@ -522,7 +535,7 @@ func policyFor(a *agent, d *delivery) string {
 	if d.kind == kindBrief {
 		return "queue"
 	}
-	return a.spec.Inbound
+	return a.policy().Inbound
 }
 
 // briefDelivery types the brief into an agent whose SessionStart was

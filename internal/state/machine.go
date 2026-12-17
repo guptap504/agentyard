@@ -448,6 +448,10 @@ func (m *Machine) LastEvent() string { return m.lastEvent }
 // question it's blocked on), for display and progress updates.
 func (m *Machine) Msg() string { return m.oscMsg }
 
+// OSCKind is the kind of Claude's last blocked status (permission,
+// question, auth), or "".
+func (m *Machine) OSCKind() string { return m.oscKind }
+
 // Screen returns the last screen sample and its time. BoxText means a human
 // has unsent input in the box, which delivery must not type over.
 func (m *Machine) Screen() (Box, time.Time) { return m.box, m.boxAt }

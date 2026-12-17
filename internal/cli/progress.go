@@ -53,6 +53,11 @@ type eventer interface {
 // caller makes its request, so no event can be missed. A daemon (or a
 // test double) that can't stream returns progress.ErrUnsupported: callers
 // fall back to polling state.
+// replayer is a daemon connection that remembers recent events.
+type replayer interface {
+	EventsReplay(ctx context.Context, agents []string, since time.Duration, n int) (*control.EventStream, error)
+}
+
 func subscribe(ctx context.Context, src registry.Source, agents []string) (*control.EventStream, error) {
 	ev, ok := src.(eventer)
 	if !ok {
@@ -119,12 +124,17 @@ func waitEvents(ctx context.Context, st *control.EventStream, r *progress.Render
 // progress (spawns started by messages as well as by commands), until
 // interrupted.
 func runEvents(ctx context.Context, args []string, env Env) error {
-	fs := newFlagSet("events", "events [--json] [-q] [-v] [--color auto|always|never] [agents…]", env)
+	fs := newFlagSet("events", "events [--since DUR] [--last N] [--json] [-q] [-v] [--color auto|always|never] [agents…]", env)
 	var pf progressFlags
 	pf.register(fs)
+	since := fs.Duration("since", 0, "first replay what the daemon remembers from this long ago (e.g. 10m)")
+	last := fs.Int("last", 0, "first replay the last N remembered events")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return flagErr(err)
+	}
+	if err := env.checkAgents(pos...); err != nil {
+		return err
 	}
 	r, err := pf.renderer(env, pos, true)
 	if err != nil {
@@ -134,7 +144,12 @@ func runEvents(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	st, err := subscribe(ctx, src, pos)
+	var st *control.EventStream
+	if rp, ok := src.(replayer); ok && (*since > 0 || *last > 0) {
+		st, err = rp.EventsReplay(ctx, pos, *since, *last)
+	} else {
+		st, err = subscribe(ctx, src, pos)
+	}
 	if errors.Is(err, progress.ErrUnsupported) {
 		return errors.New("the running daemon is older than this smolmesh and doesn't stream progress; restart it to use events")
 	}

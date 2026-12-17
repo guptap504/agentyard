@@ -1,3 +1,3 @@
-backend	project	unknown	local	claude	-	~/code/backend	Go/Postgres API service; owns the OpenAPI schema.
-frontend	project	unknown	local	claude	-	~/code/frontend	React web app. Consumes the backend HTTP API.
-infra	project	unknown	local	claude	-	~/code/infra	-
+backend	project	unknown	local	claude	-	~/code/backend	Go/Postgres API service; owns the OpenAPI schema.	frontend,infra
+frontend	project	unknown	local	claude	-	~/code/frontend	React web app. Consumes the backend HTTP API.	backend
+infra	project	unknown	local	claude	-	~/code/infra	-	-

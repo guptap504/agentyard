@@ -1,6 +1,6 @@
-ADDRESS         KIND          STATE    HOST    HARNESS  INBOX  PATH             DESCRIPTION
-backend         project       [33mworking[0m  local   claude   1      ~/code/backend   Go/Postgres API service; owns the OpenAPI schema.
-frontend        project       [90munknown[0m  local   claude   0      ~/code/frontend  React web app. Consumes the backend HTTP API.
-infra           project       [1;31mblocked[0m  local   claude   2      ~/code/infra     -
-lead            orchestrator  [32midle[0m     local   claude   -      -                -
-trainer@devbox  project       [90munknown[0m  devbox  claude   -      ~/code/ml        -
+ADDRESS         KIND          STATE    HOST    HARNESS  INBOX  PATH             DESCRIPTION                                        PEERS
+backend         project       [33mworking[0m  local   claude   1      ~/code/backend   Go/Postgres API service; owns the OpenAPI schema.  frontend,infra
+frontend        project       [90munknown[0m  local   claude   0      ~/code/frontend  React web app. Consumes the backend HTTP API.      backend
+infra           project       [1;31mblocked[0m  local   claude   2      ~/code/infra     -                                                  -
+lead            orchestrator  [32midle[0m     local   claude   -      -                -                                                  frontend,backend,infra,trainer@devbox
+trainer@devbox  project       [90munknown[0m  devbox  claude   -      ~/code/ml        -                                                  backend

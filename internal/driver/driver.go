@@ -149,6 +149,13 @@ type Rex interface {
 	// CloseBlock closes a block and ends its program (not undoable). A
 	// block that no longer exists is not an error.
 	CloseBlock(ctx context.Context, sessionID, blockID string) error
+	// Windows is how many windows a session has. Rex keeps a session whose
+	// last window was closed, with none; a session that no longer exists
+	// is ErrNoBlock.
+	Windows(ctx context.Context, sessionID string) (int, error)
+	// DestroySession ends a session and every block in it (not undoable).
+	// A session that no longer exists is not an error.
+	DestroySession(ctx context.Context, sessionID string) error
 	// Instance is the server's current instance_id, which changes on every
 	// restart.
 	Instance(ctx context.Context) (string, error)

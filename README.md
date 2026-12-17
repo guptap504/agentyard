@@ -14,7 +14,7 @@ Phase 2 is complete: scenario 1 runs end to end through the real `smolmesh` bina
 | the daemon (`smolmesh daemon`, started on demand by the commands that need it): one per home (pid lock), the agent sockets, the control socket, the real smolvm/Rex/template/Claude drivers, and the host login's token file kept fresh (it asks you to run `claude` on the host when nothing has refreshed it; it never refreshes the login itself) | multi-host delivery and `link` (Phase 4) |
 | the broker: a2a tools, the §3 delivery state machine and guards, spawn and recovery (exec or VM death, Rex restart), stops by `smolmesh stop`, a closed window or `/exit`, checkpoints, traces and guardrails, approvals, badges on the agent's own pty | other harnesses (Phase 3) |
 | persistence: tasks, traces, id counters and agent blocks live in the audit SQLite database, so a daemon restart loses no task; audit writes go through a queue | noticing repo spec changes between spawns (a file watcher) |
-| `add`, `remove`, `list` (live, `--watch --json`), `spec`, `status`, `up`, `down`, `open`, `stop`, `restart`, `accept`, `approve`, `deny`, `log`, `rollback`, `build`, `reset`, `events` | |
+| `add` (with toolchain detection), `remove`, `peer`, `unpeer`, `detect`, `list` (live, `--watch --json`), `spec`, `status`, `up`, `down`, `open` (shows the session in Rex.app), `stop`, `restart`, `accept`, `approve`, `deny`, `log`, `rollback`, `build`, `reset`, `events` | |
 | step-by-step progress for every start (spec, template cached or built, credentials, VM, config, Rex, harness, ready), shown by `up`, `open`, `restart`, `build` and `events`, and written to the daemon log (JSON Lines in `smolmeshd.log`) | |
 
 **smolmesh never stops an agent on its own.** Stopping the daemon (Ctrl-C, SIGTERM) leaves every agent running; the next daemon adopts them (`unknown` until their next hook). Only `smolmesh stop <project>`, `smolmesh down`, closing the agent's window or `/exit` in it stops one.
@@ -38,24 +38,46 @@ The integration tests never touch your default Rex server or `~/.claude`, and ne
 
 ```sh
 export SMOLMESH_HOME=$(mktemp -d)
-bin/smolmesh add ~/code/backend
-bin/smolmesh add ~/code/frontend
+bin/smolmesh                        # grouped help; with no mesh.yaml yet it starts with these three steps:
+bin/smolmesh add ~/code/backend     # register a folder; detects its toolchain and writes it to its mesh.yaml entry
+bin/smolmesh add ~/code/frontend --peer backend   # --peer (repeatable) connects it both ways
+bin/smolmesh open frontend          # its Rex session, the agent started if stopped, shown in Rex.app
+```
+
+Then:
+
+```sh
+bin/smolmesh peer frontend backend  # let them message each other (--one-way: only frontend → backend); unpeer takes it back
+bin/smolmesh detect backend         # re-run toolchain detection and show the diff; --apply writes it
 bin/smolmesh spec backend           # the resolved spec, template hash and spawn plan
 bin/smolmesh build                  # optional: build the templates now (about a minute each)
 bin/smolmesh up                     # start the resident agents (starts the daemon if needed), step by step
-bin/smolmesh open frontend          # the frontend Rex session: its agent (started if stopped) and its windows
 bin/smolmesh events --json          # live progress from the daemon (spawns started by messages too), until Ctrl-C
 bin/smolmesh list                   # a table on a terminal, TSV in a pipe, --json for JSON Lines; --watch streams
-bin/smolmesh status                 # the daemon, the login's expiry, agents, tasks, active traces
-bin/smolmesh log -f --trace tr-1    # the audit trail
+bin/smolmesh status                 # the daemon (or "not running"), the login's expiry, agents, tasks, active traces
+bin/smolmesh log -f --trace tr-1    # the audit trail: sentences on a terminal, columns in a pipe, --json
 bin/smolmesh rollback backend t-1   # put backend's folder back to before task t-1 (the replaced state is kept at refs/smolmesh/rollbacks/t-1)
 bin/smolmesh stop backend           # its in-flight tasks fail back to their senders as "stopped by user"
 bin/smolmesh down                   # stop every agent, then the daemon
 ```
 
+**Toolchain detection.** `add` looks at the folder's top level and proposes what its template needs, for the default `debian:trixie-slim` image:
+
+| Files | Template gets | Agent egress (run time) |
+|---|---|---|
+| `go.mod` | Go from the go.dev arm64 tarball, at the `toolchain` line's version, else the newest patch of the `go` line's minor | `proxy.golang.org`, `sum.golang.org` |
+| `package.json` (+ `.nvmrc`, `.node-version`, `engines`, `packageManager`) | Node from the nodejs.org tarball (exact pin, else the newest release of the requested major, else the current LTS); pnpm, yarn (classic or berry) or bun from the lockfile | `registry.npmjs.org` (yarn: `registry.yarnpkg.com`) |
+| `pyproject.toml`, `requirements.txt`, `uv.lock` | Debian's python3 (3.13) with venv and pip; uv (pinned) when there's a `uv.lock`, plus `uv python install` for a `.python-version` Debian lacks | `pypi.org`, `files.pythonhosted.org` |
+| `Cargo.toml` (+ `rust-toolchain.toml`) | rustup, minimal profile with rustfmt and clippy, pinned stable or the file's channel; build-essential | `index.crates.io`, `static.crates.io`, `crates.io` |
+| `Gemfile`, `pom.xml`, `build.gradle`, `CMakeLists.txt`, `Makefile` | Debian's ruby-full, default-jdk-headless (+ maven), cmake, make | `rubygems.org`; Maven Central; Gradle's hosts |
+
+It writes the `init` lines and the egress hosts into the project's entry in `mesh.yaml` (never into the repo's `.smolmesh.yaml`), with a comment saying where they came from, and says what it costs: the template builds once at the next start (about a minute plus the downloads). The template build itself has open network; only agents get an allowlist. Nothing is written if the repo spec sets its own `toolchain`, if your other `init` lines already install that toolchain, or if the image isn't Debian trixie (`detect --apply` writes it anyway). `--no-detect` skips it.
+
+**`open` and Rex.app.** After the daemon has the session, `open` asks Rex.app to show it (`rex -C <app> do session.select`). If the app isn't running and the server is your default one, it starts it (`open -a Rex`) and waits up to 5 s for it to connect. If the app refuses, turn on Rex.app › Settings › General › Remote Control (or press ⌘K S and pick the session). `--no-focus` skips all this; `--json` carries the session id and whether it worked.
+
 `up`, `open`, `restart`, `build` and `events` print each step as it happens: coloured on a terminal (`--color auto|always|never`, `NO_COLOR`), plain in a pipe, `--json` for JSON Lines (one event per line: `time`, `agent`, `op`, `step`, `status`, `msg`, `detail`, `elapsed_ms`; fields are only ever added). `-q` prints only each agent's final line, `-v` adds the template build's output. A failed step carries the error and the next command to run (`detail.hint`).
 
-With no daemon running, `smolmesh list` shows every agent as `unknown`. That's by design (§8.1): the registry is config, and live state is layered on top.
+With no daemon running, `list` and `status` still work (§8.1: the registry is config, and live state is layered on top). One `smolvm machine ls` tells them which agents have a running VM: an agent with no VM or a stopped one is `stopped`, one whose VM runs is `unknown` (`state_reason: daemon_down`) until the daemon is back. `list` appends a `PEERS` column (and `peers` in `--json`); an empty `list` on a terminal says how to add an agent.
 
 ## End to end
 
@@ -94,7 +116,8 @@ Two more runs passed but don't count as checks: smoke2 (the first pass) and kill
 |---|---|
 | `cmd/smolmesh` | The one binary: CLI, daemon and `guest` subcommands. `main` only gathers the environment (TTY, width, home, time zone) and calls `internal/cli` |
 | `internal/cli` | Commands. `Run(ctx, args, Env)` takes everything from `Env`, including a `Dial` for the daemon, so tests need no terminal, home or daemon. Golden files are in `testdata/` |
-| `internal/config` | The two config files: parsing over `yaml.v3` nodes (positioned errors, unknown keys rejected, typo hints), validation of cross-references (hosts, peers, reads, coordinates, `name@host` addresses), `~` expansion, and comment-preserving `add`/`remove` edits with atomic writes |
+| `internal/config` | The two config files: parsing over `yaml.v3` nodes (positioned errors, unknown keys rejected, typo hints), validation of cross-references (hosts, peers, reads, coordinates, `name@host` addresses), `~` expansion, and comment-preserving `add`/`remove`/`peer`/`unpeer`/`detect --apply` edits with atomic writes (text edits in place where the file's shape allows, so the rest stays byte for byte) |
+| `internal/detect` | Toolchain detection from a project's files: init commands for Debian trixie (pinned), the hosts the build fetches from, and the run-time egress the package managers need |
 | `internal/spec` | The resolved spec of one agent, its template hash, the rendered Smolfile and `init.sh`, and the spawn plan (§2.1). The Claude adapter's render and launch rules live here for now |
 | `internal/registry` | Agent cards (§4.1, §8.1) from specs plus live state; the `Source`/`Watcher` interfaces the daemon implements; filters; per-caller peer visibility |
 | `internal/state` | The state model and a deterministic machine that combines hooks, Claude's OSC 7501 status, Rex `child_exited` and screen samples (§3). Tests replay excerpts of the recorded Phase 0/1 logs |

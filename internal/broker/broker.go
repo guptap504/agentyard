@@ -17,8 +17,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/audit"
@@ -72,9 +74,9 @@ func (o *Options) defaults() {
 
 // Config is what a broker needs.
 type Config struct {
-	Dir  string // smolmesh home: agents/, state/, templates/
-	Mesh *config.Mesh
-	TZ   string // host time zone, passed to agents
+	Dir  string       // smolmesh home: agents/, state/, templates/
+	Mesh *config.Mesh // the mesh at start; SetMesh replaces it
+	TZ   string       // host time zone, passed to agents
 
 	VM          driver.VM
 	Rex         driver.Rex
@@ -85,7 +87,8 @@ type Config struct {
 	Store       Store        // nil: nothing survives a restart
 	Clock       clock.Clock  // default clock.Real{}
 	// Resolve re-reads an agent's spec at each spawn ("spawning always
-	// rebuilds it from the spec"). Default: spec.Resolve on Mesh.
+	// rebuilds it from the spec"). Default: spec.Resolve on the current
+	// mesh (Mesh, or the last SetMesh).
 	Resolve func(addr string) (*spec.Spec, error)
 	// Progress gets the step-by-step account of every spawn and recovery
 	// (nil: none). It is called with the broker's lock held: it must not
@@ -99,7 +102,8 @@ type Config struct {
 type Broker struct {
 	cfg Config
 	clk clock.Clock
-	ctx context.Context // ends at Close; driver calls use it
+	ctx context.Context             // ends at Close; driver calls use it
+	cur atomic.Pointer[config.Mesh] // the current mesh (SetMesh)
 
 	mu      sync.Mutex
 	cancel  context.CancelFunc
@@ -117,6 +121,13 @@ type Broker struct {
 	stopRex func()
 	notice  string            // a mesh-wide notice badge (SetNotice)
 	saved   map[string]string // what the Store holds, to write only changes
+	// specErrs: agents whose spec didn't resolve at the last SetMesh, so
+	// each error is reported once.
+	specErrs map[string]string
+	// The agent sockets (ListenAgents): the context they serve under, and
+	// each agent's listener.
+	listenCtx context.Context
+	listeners map[string]net.Listener
 }
 
 // New makes a broker for the mesh's local agents. Every agent starts
@@ -131,18 +142,18 @@ func New(cfg Config) (*Broker, error) {
 	if cfg.Checkpoints == nil {
 		cfg.Checkpoints = checkpoint.Git{}
 	}
-	if cfg.Resolve == nil {
-		m := cfg.Mesh
-		cfg.Resolve = func(addr string) (*spec.Spec, error) { return spec.Resolve(m, addr) }
-	}
 	cfg.Options.defaults()
 	ctx, cancel := context.WithCancel(context.Background())
 	b := &Broker{
 		cfg: cfg, clk: cfg.Clock, ctx: ctx, cancel: cancel,
 		agents: map[string]*agent{}, byBlock: map[string]*agent{}, tasks: map[string]*Task{},
 		traces: map[string]int{}, live: map[string]registry.Live{}, subs: map[int]func(string, registry.Live){},
-		saved: map[string]string{},
+		saved: map[string]string{}, specErrs: map[string]string{},
 	}
+	if b.cfg.Resolve == nil {
+		b.cfg.Resolve = func(addr string) (*spec.Spec, error) { return spec.Resolve(b.mesh(), addr) }
+	}
+	b.cur.Store(cfg.Mesh)
 	specs, err := spec.ResolveAll(cfg.Mesh)
 	if err != nil {
 		return nil, err
@@ -152,10 +163,19 @@ func New(cfg Config) (*Broker, error) {
 		if !s.Local() {
 			continue // its own host's daemon runs it (§7)
 		}
-		b.agents[s.Address()] = &agent{addr: s.Address(), spec: s, m: state.New()}
+		a := &agent{addr: s.Address(), spec: s, m: state.New()}
+		a.want, a.wantPrint = s, b.printOf(s)
+		b.agents[s.Address()] = a
 	}
 	return b, nil
 }
+
+// mesh is the current mesh: the one the broker started with, or the last
+// SetMesh. Safe without the lock.
+func (b *Broker) mesh() *config.Mesh { return b.cur.Load() }
+
+// Mesh is the mesh the broker runs now.
+func (b *Broker) Mesh() *config.Mesh { return b.mesh() }
 
 // Start loads the persisted tasks and blocks, subscribes to Rex, matches
 // each agent with what's running (see reconcile), rebuilds the delivery
@@ -218,6 +238,7 @@ func (b *Broker) Close() {
 	}
 	b.mu.Unlock()
 	b.cancel()
+	b.closeListeners()
 	if stop != nil {
 		stop()
 	}
@@ -234,6 +255,7 @@ func (b *Broker) tick() {
 		b.mu.Unlock()
 		return
 	}
+	b.pruneLocked()
 	agents := b.agentList()
 	b.mu.Unlock()
 	for _, a := range agents {
@@ -343,6 +365,7 @@ func (b *Broker) publish() {
 	now := b.clk.Now()
 	for _, a := range b.agentList() {
 		l := b.liveOf(a, now)
+		starting := a.ready != nil || a.spawning // its start reports these changes
 		if a.ready != nil {
 			task := ""
 			if l.Task != nil {
@@ -353,6 +376,9 @@ func (b *Broker) publish() {
 		old, seen := b.live[a.addr]
 		if seen && sameLive(old, l) {
 			continue
+		}
+		if seen {
+			b.stateEvent(a, old, l, starting, now)
 		}
 		at := now
 		l.UpdatedAt = &at
@@ -378,8 +404,7 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 		st, why = state.Starting, state.ReasonNone
 	}
 	l := registry.Live{State: st, StateReason: why, Inbox: a.inbox()}
-	if st != state.Stopped && a.spawnHash != "" {
-		stale := a.spawnHash != a.spec.TemplateHash()
+	if stale, known := a.stale(); st != state.Stopped && known {
 		l.Stale = &stale
 	}
 	if t := b.tasks[a.current]; t != nil && t.open() {

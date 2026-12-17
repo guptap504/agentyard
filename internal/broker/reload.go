@@ -1,0 +1,361 @@
+package broker
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/audit"
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/smolmesh/smolmesh/internal/wire"
+)
+
+// Reloading mesh.yaml and the repos' specs while the daemon runs (§2
+// lifecycle): new projects get agents, removed ones run on until stopped
+// but get no new tasks, and a running agent whose spawn plan no longer
+// matches its spec is stale until its next start.
+
+// planPrint fingerprints what a spawn would run: the template, the
+// instance labels (template and create args), the rendered harness
+// config and the harness command line. --continue is left out: it
+// depends on whether a conversation exists, not on the spec.
+func planPrint(p *spec.Plan) string {
+	h := sha256.New()
+	put := func(s string) { h.Write([]byte(s)); h.Write([]byte{0}) }
+	put(p.Template.Hash)
+	for _, k := range slices.Sorted(maps.Keys(p.Instance.Labels)) {
+		put(k + "=" + p.Instance.Labels[k])
+	}
+	for _, f := range p.Render {
+		put(f.Path)
+		put(f.Content)
+	}
+	for _, a := range p.Rex.NewWindow.Argv {
+		if a != "--continue" {
+			put(a)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// printOf is the fingerprint of s's spawn plan now ("" if it can't be
+// planned).
+func (b *Broker) printOf(s *spec.Spec) string {
+	if s == nil || !s.Local() {
+		return ""
+	}
+	p, err := spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ})
+	if err != nil {
+		return ""
+	}
+	return planPrint(p)
+}
+
+// specSummary is what a start's spec says that people care about when it
+// changes. It is persisted with the agent, so a restart after a daemon
+// restart still says what changed.
+type specSummary struct {
+	Model       string   `json:"model,omitempty"`
+	Permissions string   `json:"permissions,omitempty"`
+	Template    string   `json:"template,omitempty"`
+	Egress      []string `json:"egress,omitempty"`
+	MCP         []string `json:"mcp,omitempty"`
+	CPUs        int      `json:"cpus,omitempty"`
+	Memory      int      `json:"memory,omitempty"`
+	Session     string   `json:"session,omitempty"`
+	Instr       string   `json:"instructions,omitempty"` // a hash
+	Reads       []string `json:"reads,omitempty"`
+}
+
+func summarize(s *spec.Spec) *specSummary {
+	if s == nil {
+		return nil
+	}
+	sum := &specSummary{
+		Model: s.Model, Permissions: string(s.Permissions.Mode), Template: s.TemplateHash(),
+		Egress: slices.Clone(s.Egress), CPUs: s.Resources.CPUs, Memory: s.Resources.Memory,
+		Session: s.Session, Reads: slices.Clone(s.Reads),
+	}
+	for _, m := range s.MCP {
+		sum.MCP = append(sum.MCP, m.Name)
+	}
+	if s.Instructions != "" {
+		h := sha256.Sum256([]byte(s.Instructions))
+		sum.Instr = hex.EncodeToString(h[:6])
+	}
+	return sum
+}
+
+// changes says what differs from old to new, for people: "model haiku →
+// sonnet", "egress +github.com".
+func changes(old, new *specSummary) []string {
+	if old == nil || new == nil {
+		return nil
+	}
+	var out []string
+	val := func(name, a, b string) {
+		if a != b {
+			out = append(out, fmt.Sprintf("%s %s → %s", name, orDefault(a), orDefault(b)))
+		}
+	}
+	list := func(name string, a, b []string) {
+		var d []string
+		for _, x := range b {
+			if !slices.Contains(a, x) {
+				d = append(d, "+"+x)
+			}
+		}
+		for _, x := range a {
+			if !slices.Contains(b, x) {
+				d = append(d, "-"+x)
+			}
+		}
+		if len(d) > 0 {
+			out = append(out, name+" "+strings.Join(d, " "))
+		}
+	}
+	num := func(name string, a, b int) {
+		if a != b {
+			val(name, fmt.Sprint(a), fmt.Sprint(b))
+		}
+	}
+	val("model", old.Model, new.Model)
+	val("permissions", old.Permissions, new.Permissions)
+	val("template", old.Template, new.Template)
+	list("egress", old.Egress, new.Egress)
+	list("mcp", old.MCP, new.MCP)
+	list("reads", old.Reads, new.Reads)
+	num("cpus", old.CPUs, new.CPUs)
+	num("memory", old.Memory, new.Memory)
+	val("session", old.Session, new.Session)
+	if old.Instr != new.Instr {
+		out = append(out, "instructions changed")
+	}
+	return out
+}
+
+func orDefault(s string) string {
+	if s == "" || s == "0" {
+		return "(default)"
+	}
+	return s
+}
+
+// MeshChange is what a SetMesh did.
+type MeshChange struct {
+	Added   []string // new agents (stopped until something starts them)
+	Removed []string // agents whose project left the mesh
+	Stale   []string // running agents whose spec changed: restart applies it
+	Errors  []string // agents whose spec doesn't resolve now (the last good one is kept)
+}
+
+// Empty reports whether nothing changed.
+func (c MeshChange) Empty() bool {
+	return len(c.Added)+len(c.Removed)+len(c.Stale)+len(c.Errors) == 0
+}
+
+// Refresh re-resolves every agent's spec on the current mesh, to notice
+// edits to the repos' .smolmesh.yaml files (stale agents, the policy that
+// applies now). It is SetMesh with the same mesh.
+func (b *Broker) Refresh() MeshChange { return b.SetMesh(b.mesh()) }
+
+// SetMesh replaces the mesh (a reloaded mesh.yaml). Agents of new projects
+// are added, stopped. A removed project's agent keeps running until it's
+// stopped, but gets no new tasks: its undelivered ones fail, and once
+// stopped it is forgotten. A spec that no longer resolves keeps the last
+// good one (the next start reports the error). Nothing is started,
+// stopped or restarted (§2: smolmesh never does that on its own).
+func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
+	type resolved struct {
+		addr string
+		s    *spec.Spec
+		err  error
+	}
+	var all []resolved
+	for _, p := range m.Projects {
+		s, err := spec.Resolve(m, p.Address().String())
+		all = append(all, resolved{p.Address().String(), s, err})
+	}
+	for _, o := range m.Orchestrators {
+		s, err := spec.Resolve(m, o.Name)
+		all = append(all, resolved{o.Name, s, err})
+	}
+	prints := map[string]string{}
+	for _, r := range all {
+		if r.err == nil && r.s.Local() {
+			prints[r.addr] = b.printOf(r.s)
+		}
+	}
+
+	var ch MeshChange
+	b.mu.Lock()
+	b.cur.Store(m)
+	var specs []*spec.Spec
+	seen := map[string]bool{}
+	now := b.clk.Now()
+	for _, r := range all {
+		seen[r.addr] = true
+		a := b.agents[r.addr]
+		if r.err != nil {
+			if b.specErrs[r.addr] != r.err.Error() { // say it once
+				ch.Errors = append(ch.Errors, r.addr+": "+r.err.Error())
+			}
+			b.specErrs[r.addr] = r.err.Error()
+			if a != nil {
+				a.specErr = r.err.Error()
+				specs = append(specs, a.policy())
+			}
+			continue
+		}
+		delete(b.specErrs, r.addr)
+		specs = append(specs, r.s)
+		if !r.s.Local() {
+			continue
+		}
+		if a == nil {
+			a = &agent{addr: r.addr, spec: r.s, m: state.New()}
+			a.m.Apply(state.ChildExited{At: now}) // new: nothing runs it yet
+			b.agents[r.addr] = a
+			ch.Added = append(ch.Added, r.addr)
+			b.audit(audit.Entry{Kind: "agent_added", Agent: r.addr})
+		}
+		wasStale, _ := a.stale()
+		a.want, a.wantPrint, a.specErr = r.s, prints[r.addr], ""
+		if a.removed {
+			a.removed = false
+			b.audit(audit.Entry{Kind: "agent_readded", Agent: r.addr})
+		}
+		if b.stoppedNow(a, now) {
+			a.spec = r.s // what the next start runs; nothing runs the old one
+		}
+		if stale, known := a.stale(); known && stale && !wasStale && !b.stoppedNow(a, now) {
+			ch.Stale = append(ch.Stale, r.addr)
+		}
+	}
+	b.specs = specs
+	for addr := range b.specErrs {
+		if !seen[addr] {
+			delete(b.specErrs, addr)
+		}
+	}
+	for _, a := range b.agentList() {
+		if seen[a.addr] || a.removed {
+			continue
+		}
+		a.removed = true
+		ch.Removed = append(ch.Removed, a.addr)
+		b.audit(audit.Entry{Kind: "agent_removed", Agent: a.addr})
+		// No new tasks: the ones it hasn't started on fail back.
+		for _, t := range b.sortedTasks() {
+			if t.To == a.addr && t.open() && t.Status != wire.TaskWorking {
+				b.failTask(t, a.addr+" was removed from mesh.yaml")
+			}
+		}
+	}
+	for _, addr := range ch.Added {
+		b.note(addr, progress.OpState, progress.StepState, "added: it's in mesh.yaml now; stopped until a task, smolmesh up or open starts it", map[string]any{"change": "added"})
+	}
+	for _, addr := range ch.Removed {
+		msg := "removed from mesh.yaml: it takes no new tasks"
+		if a := b.agents[addr]; a != nil && !b.stoppedNow(a, now) {
+			msg += ", and runs until you stop it (smolmesh stop " + addr + ")"
+		}
+		b.note(addr, progress.OpState, progress.StepState, msg, map[string]any{"change": "removed"})
+	}
+	for _, addr := range ch.Stale {
+		b.note(addr, progress.OpState, progress.StepState, "stale (spec changed): it runs the spec it started with; smolmesh restart "+addr+" applies the new one", map[string]any{"change": "stale"})
+	}
+	b.pruneLocked()
+	b.persistLocked()
+	var socks [][2]string
+	for _, addr := range ch.Added {
+		if a := b.agents[addr]; a != nil {
+			socks = append(socks, [2]string{addr, a.spec.Name})
+		}
+	}
+	b.mu.Unlock()
+	for _, s := range socks {
+		if err := b.listenAgent(s[0], s[1]); err != nil {
+			b.mu.Lock()
+			b.audit(audit.Entry{Kind: "listen_failed", Agent: s[0], Detail: map[string]any{"error": err.Error()}})
+			b.mu.Unlock()
+			ch.Errors = append(ch.Errors, err.Error())
+		}
+	}
+	b.publish()
+	return ch
+}
+
+// stoppedNow reports whether nothing runs the agent. Callers hold mu.
+func (b *Broker) stoppedNow(a *agent, now time.Time) bool {
+	return !a.spawning && a.block.ID == "" && a.m.State(now) == state.Stopped
+}
+
+// pruneLocked forgets removed agents once they've stopped. Callers hold mu.
+func (b *Broker) pruneLocked() {
+	now := b.clk.Now()
+	for addr, a := range b.agents {
+		if !a.removed || !b.stoppedNow(a, now) {
+			continue
+		}
+		for _, t := range b.sortedTasks() {
+			if t.To == addr && t.open() {
+				b.failTask(t, addr+" was removed from mesh.yaml")
+			}
+		}
+		delete(b.agents, addr)
+		delete(b.live, addr)
+		if l := b.listeners[addr]; l != nil {
+			l.Close() // nothing runs it any more; a re-add opens a new one
+			delete(b.listeners, addr)
+		}
+		b.audit(audit.Entry{Kind: "agent_forgotten", Agent: addr})
+	}
+}
+
+// SpecErrors are the agents whose spec doesn't resolve now (a broken
+// .smolmesh.yaml), with why. They run on the last good spec.
+func (b *Broker) SpecErrors() map[string]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return maps.Clone(b.specErrs)
+}
+
+// Spec is the agent's current spec (as mesh.yaml and its repo say now)
+// and whether its project was removed from the mesh. nil: no such agent.
+func (b *Broker) Spec(addr string) (s *spec.Spec, removed bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a := b.agents[addr]
+	if a == nil {
+		return nil, false
+	}
+	return a.policy(), a.removed
+}
+
+// Has reports whether the broker runs addr: an agent in the mesh, or a
+// removed one that hasn't stopped yet.
+func (b *Broker) Has(addr string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.agents[addr] != nil
+}
+
+// Agents lists the agents the broker runs, sorted, removed ones included
+// until they stop.
+func (b *Broker) Agents() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []string
+	for _, a := range b.agentList() {
+		out = append(out, a.addr)
+	}
+	return out
+}

@@ -88,6 +88,9 @@ func runUp(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return flagErr(err)
 	}
+	if err := env.checkAgents(pos...); err != nil {
+		return err
+	}
 	lc, src, err := env.daemon(ctx)
 	if err != nil {
 		return err
@@ -218,6 +221,9 @@ func runOne(ctx context.Context, cmd string, args []string, env Env) error {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
 		return usagef("usage: smolmesh %s <project>", cmd)
 	}
+	if err := env.checkAgents(args[0]); err != nil {
+		return err
+	}
 	lc, _, err := env.daemon(ctx)
 	if err != nil {
 		return err
@@ -244,6 +250,9 @@ func runRestart(ctx context.Context, args []string, env Env) error {
 		return usagef("usage: smolmesh restart <project>")
 	}
 	agent := pos[0]
+	if err := env.checkAgents(agent); err != nil {
+		return err
+	}
 	lc, src, err := env.daemon(ctx)
 	if err != nil {
 		return err
@@ -278,7 +287,8 @@ func runRestart(ctx context.Context, args []string, env Env) error {
 // and the spec's windows. It succeeds once the session is there, whatever
 // state the agent ends in (you're about to look at it).
 func runOpen(ctx context.Context, args []string, env Env) error {
-	fs := newFlagSet("open", "open [--json] [-q] [-v] [--color auto|always|never] <project>", env)
+	fs := newFlagSet("open", "open [--no-focus] [--json] [-q] [-v] [--color auto|always|never] <project>", env)
+	noFocus := fs.Bool("no-focus", false, "don't ask Rex.app to show the session")
 	var pf progressFlags
 	pf.register(fs)
 	pos, err := parseFlags(fs, args)
@@ -289,16 +299,36 @@ func runOpen(ctx context.Context, args []string, env Env) error {
 		return usagef("usage: smolmesh open <project>")
 	}
 	agent := pos[0]
+	if err := env.checkAgents(agent); err != nil {
+		return err
+	}
 	lc, src, err := env.daemon(ctx)
 	if err != nil {
 		return err
 	}
-	where := ""
-	if s := env.rexServer(); s != "" {
-		where = " on " + s
-	}
-	summary := func(res control.OpenResult) string {
-		return fmt.Sprintf("%s: Rex session %s (%s)%s, windows %s", agent, res.Session, res.SessionID, where, strings.Join(res.Windows, ", "))
+	// finish shows the session in Rex.app and prints the final line: short
+	// on a terminal, with the ids in --json.
+	finish := func(res control.OpenResult, r *progress.Renderer) {
+		focused, hint := false, ""
+		if !*noFocus {
+			focused, hint = focusInRex(ctx, env, res.Session, res.SessionID)
+		}
+		msg := fmt.Sprintf("open in Rex (session %s)", res.Session)
+		if r == nil && pf.json {
+			r, _ = pf.renderer(env, pos, false)
+		}
+		if r != nil && pf.json {
+			detail := map[string]any{"session": res.Session, "session_id": res.SessionID, "windows": res.Windows, "rex_server": env.rexServer(), "focused": focused}
+			if hint != "" {
+				detail["hint"] = hint
+			}
+			r.Event(progress.Event{Time: time.Now(), Agent: agent, Op: progress.OpOpen, Step: progress.StepOpen, Status: progress.OK, Msg: msg, Detail: detail})
+			return
+		}
+		if hint != "" {
+			fmt.Fprintln(env.Stderr, hint)
+		}
+		fmt.Fprintf(env.Stdout, "%s: %s\n", agent, msg)
 	}
 	st, err := subscribe(ctx, src, pos)
 	if errors.Is(err, progress.ErrUnsupported) {
@@ -306,7 +336,7 @@ func runOpen(ctx context.Context, args []string, env Env) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(env.Stdout, summary(res))
+		finish(res, nil)
 		return nil
 	}
 	if err != nil {
@@ -360,12 +390,22 @@ func runOpen(ctx context.Context, args []string, env Env) error {
 			return ctx.Err()
 		}
 	}
-	if pf.json {
-		r.Event(progress.Event{Time: time.Now(), Agent: agent, Op: progress.OpOpen, Step: progress.StepOpen, Status: progress.OK,
-			Msg: strings.TrimPrefix(summary(res), agent+": "), Detail: map[string]any{"session": res.Session, "session_id": res.SessionID, "windows": res.Windows, "rex_server": env.rexServer()}})
-		return nil
+	finish(res, r)
+	return nil
+}
+
+// checkAgents fails with the list of agents (and a did-you-mean) when a
+// name isn't in mesh.yaml, before any daemon is started or asked.
+func (env Env) checkAgents(names ...string) error {
+	m, err := env.loadMesh()
+	if err != nil {
+		return err
 	}
-	fmt.Fprintln(env.Stdout, summary(res))
+	for _, n := range names {
+		if err := m.CheckAgent(n); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

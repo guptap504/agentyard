@@ -23,6 +23,20 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 		b.mu.Unlock()
 		return wire.HookResult{}, fmt.Errorf("no local agent %s", addr)
 	}
+	if b.stoppedNow(a, b.clk.Now()) {
+		// Stopped, and no start under way: the hook is the old session's
+		// (spooled before the stop, or raced it), or from a harness
+		// smolmesh didn't start. It must not bring the agent back to
+		// life (PLAN "Stops and restarts"). A SessionStart still gets its
+		// brief: whoever started it should know the mesh.
+		b.audit(audit.Entry{At: at, Kind: "hook_ignored", Agent: addr, Detail: map[string]any{"event": p.Event, "replayed": p.Replayed, "why": "stopped"}})
+		var res wire.HookResult
+		if p.Event == "SessionStart" {
+			res.Stdout = b.brief(a)
+		}
+		b.mu.Unlock()
+		return res, nil
+	}
 	a.m.Apply(state.Hook{Event: p.Event, Input: p.Input, At: at})
 	var in struct {
 		AgentID string `json:"agent_id"`
@@ -81,7 +95,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 func (b *Broker) brief(a *agent) string {
 	s := a.spec
 	var peers []string
-	for _, p := range b.cfg.Mesh.PeersOf(s.Address()) {
+	for _, p := range b.mesh().PeersOf(s.Address()) {
 		d := "`" + p + "`"
 		if ps := b.specOf(p); ps != nil && strings.TrimSpace(ps.Description) != "" {
 			d += ": " + oneLine(ps.Description, 200)

@@ -1,0 +1,621 @@
+// Package detect finds the language toolchains a project folder needs, from
+// the files at its top level (go.mod, package.json and its lockfile,
+// pyproject.toml, Cargo.toml, Gemfile, …), and proposes what the agent's
+// template needs to run them: toolchain.init commands for the Debian trixie
+// base image, pinned where the project or this package names a version; the
+// hosts those commands fetch from while the template builds; and the hosts
+// the toolchain's package manager needs at run time (the agent's egress).
+//
+// It only reads files. Nothing here runs a command or touches the network.
+package detect
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Pinned versions for toolchains whose project files don't name an exact
+// one (checked against the upstream release indexes on 2026-12-18). Moving
+// a pin changes the init line, so the template of a project detected
+// afterwards rebuilds; projects already written to mesh.yaml keep theirs.
+var (
+	GoLatest = map[string]string{ // Go minor → its latest patch release
+		"1.27": "1.27.5",
+		"1.26": "1.26.12",
+	}
+	GoDefault   = "1.27.5"
+	NodeLatest  = map[int]string{20: "20.20.2", 22: "22.24.0", 24: "24.24.0", 26: "26.15.1"} // major → latest release
+	NodeDefault = 26                                                                         // the current LTS line
+	RustDefault = "1.100.1"
+	UVVersion   = "0.13.17"
+	Yarn1       = "1.22.22"
+	DebianPy    = "3.13" // python3 in Debian trixie
+)
+
+// Host is a host a toolchain needs at run time, and why.
+type Host struct {
+	Name string `json:"name"`
+	Why  string `json:"why"`
+}
+
+// Finding is one toolchain the project needs.
+type Finding struct {
+	Tool    string   `json:"tool"`  // go, node, npm, pnpm, yarn, bun, python, uv, rust, ruby, java, make, cmake
+	Title   string   `json:"title"` // e.g. "Go 1.27.5"
+	From    string   `json:"from"`  // the files that said so, e.g. "go.mod"
+	Pinned  bool     `json:"pinned"`
+	Note    string   `json:"note,omitempty"`
+	Apt     []string `json:"apt,omitempty"`  // Debian packages
+	Init    []string `json:"init,omitempty"` // commands after the apt line, in order
+	Build   []string `json:"build"`          // hosts the init commands fetch from
+	Runtime []Host   `json:"runtime"`        // hosts its package manager needs at run time
+	// markers: substrings of an init line that already installs this
+	// toolchain (in mesh defaults or a repo spec), so it isn't proposed twice.
+	markers []string
+}
+
+// Covered reports whether an existing init line already installs this
+// toolchain.
+func (f Finding) Covered(line string) bool {
+	for _, m := range f.markers {
+		if strings.Contains(line, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// Proposal is what the findings add up to.
+type Proposal struct {
+	Findings []Finding `json:"findings"`
+	Init     []string  `json:"init"`   // the apt line (if any) first, then each finding's commands
+	Build    []string  `json:"build"`  // hosts the template build fetches from, sorted
+	Egress   []Host    `json:"egress"` // run-time hosts, deduplicated, in finding order
+}
+
+// AptPrefix starts the one apt-get line a proposal installs its Debian
+// packages with. Init's base packages are installed before it, and the
+// package lists are still there.
+const AptPrefix = "apt-get install -yqq --no-install-recommends "
+
+// Propose joins findings into one set of init commands and hosts.
+func Propose(findings []Finding) Proposal {
+	p := Proposal{Findings: findings, Init: []string{}, Build: []string{}, Egress: []Host{}}
+	var apt []string
+	build := map[string]bool{}
+	seen := map[string]bool{}
+	for _, f := range findings {
+		apt = append(apt, f.Apt...)
+		for _, h := range f.Build {
+			build[h] = true
+		}
+		for _, h := range f.Runtime {
+			if !seen[h.Name] {
+				seen[h.Name] = true
+				p.Egress = append(p.Egress, h)
+			}
+		}
+	}
+	if apt = uniqSorted(apt); len(apt) > 0 {
+		p.Init = append(p.Init, AptPrefix+strings.Join(apt, " ")+" >/dev/null")
+		build["deb.debian.org"] = true
+	}
+	for _, f := range findings {
+		for _, c := range f.Init {
+			if !contains(p.Init, c) {
+				p.Init = append(p.Init, c)
+			}
+		}
+	}
+	for h := range build {
+		p.Build = append(p.Build, h)
+	}
+	sort.Strings(p.Build)
+	return p
+}
+
+// EgressNames is the proposal's run-time hosts.
+func (p Proposal) EgressNames() []string {
+	out := make([]string, len(p.Egress))
+	for i, h := range p.Egress {
+		out[i] = h.Name
+	}
+	return out
+}
+
+// Titles is "Go 1.27.5 (go.mod), Node 26.15.1 (package.json)".
+func (p Proposal) Titles() string {
+	var parts []string
+	for _, f := range p.Findings {
+		parts = append(parts, f.Title+" ("+f.From+")")
+	}
+	return strings.Join(parts, ", ")
+}
+
+// owned are the starts of every init line this package writes, so a later
+// `smolmesh detect` can tell its own lines (which it may replace) from
+// yours (which it never touches).
+var owned = []string{
+	AptPrefix,
+	"curl -fsSL https://go.dev/dl/go",
+	"ln -sf /usr/local/go/bin/go ",
+	"curl -fsSL https://nodejs.org/dist/",
+	"npm install -g --no-fund pnpm@",
+	"npm install -g --no-fund yarn@",
+	"npm install -g --no-fund @yarnpkg/cli-dist@",
+	"curl -fsSL https://github.com/oven-sh/bun/releases/download/",
+	"curl -fsSL https://github.com/astral-sh/uv/releases/download/",
+	"su - agent -c 'uv python install ",
+	"su - agent -c 'curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs",
+	"ln -sf /home/agent/.cargo/bin/",
+}
+
+// Owns reports whether an init line is one this package writes.
+func Owns(line string) bool {
+	for _, p := range owned {
+		if strings.HasPrefix(line, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// knownHosts are every run-time host a finding can propose.
+var knownHosts = map[string]bool{}
+
+func init() {
+	for _, hs := range [][]Host{goHosts, npmHosts, yarnHosts, pyHosts, rustHosts, rubyHosts, mavenHosts, gradleHosts} {
+		for _, h := range hs {
+			knownHosts[h.Name] = true
+		}
+	}
+	knownHosts["static.rust-lang.org"] = true
+}
+
+// KnownHost reports whether h is a run-time host this package proposes.
+func KnownHost(h string) bool { return knownHosts[h] }
+
+var (
+	goHosts     = []Host{{"proxy.golang.org", "Go module downloads"}, {"sum.golang.org", "Go checksum database"}}
+	npmHosts    = []Host{{"registry.npmjs.org", "npm packages"}}
+	yarnHosts   = []Host{{"registry.yarnpkg.com", "yarn packages"}}
+	pyHosts     = []Host{{"pypi.org", "Python package index"}, {"files.pythonhosted.org", "Python package downloads"}}
+	rustHosts   = []Host{{"index.crates.io", "crates.io index"}, {"static.crates.io", "crate downloads"}, {"crates.io", "crates.io API"}}
+	rubyHosts   = []Host{{"rubygems.org", "gems"}, {"index.rubygems.org", "gem index"}}
+	mavenHosts  = []Host{{"repo.maven.apache.org", "Maven Central"}}
+	gradleHosts = []Host{{"services.gradle.org", "the Gradle wrapper's distribution"}, {"downloads.gradle.org", "Gradle downloads"}, {"plugins.gradle.org", "Gradle plugins"}}
+)
+
+// Scan looks at dir's top level and returns what it needs, in a fixed
+// order (Go, Node and its package manager, Python, Rust, Ruby, Java, make).
+func Scan(dir string) []Finding {
+	s := scanner{dir: dir, tools: toolVersions(dir)}
+	var out []Finding
+	for _, fn := range []func() []Finding{s.golang, s.node, s.python, s.rust, s.ruby, s.java, s.make} {
+		out = append(out, fn()...)
+	}
+	return out
+}
+
+type scanner struct {
+	dir   string
+	tools map[string]string // .tool-versions (asdf, mise): tool → version
+}
+
+func (s scanner) has(name string) bool {
+	_, err := os.Stat(filepath.Join(s.dir, name))
+	return err == nil
+}
+
+func (s scanner) read(name string) string {
+	b, err := os.ReadFile(filepath.Join(s.dir, name))
+	if err != nil || len(b) > 4<<20 {
+		return ""
+	}
+	return string(b)
+}
+
+// firstLine is the first non-empty, non-comment line of a version file.
+func (s scanner) firstLine(name string) string {
+	sc := bufio.NewScanner(strings.NewReader(s.read(name)))
+	for sc.Scan() {
+		if l := strings.TrimSpace(sc.Text()); l != "" && !strings.HasPrefix(l, "#") {
+			return l
+		}
+	}
+	return ""
+}
+
+func toolVersions(dir string) map[string]string {
+	out := map[string]string{}
+	b, err := os.ReadFile(filepath.Join(dir, ".tool-versions"))
+	if err != nil {
+		return out
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(l); len(f) >= 2 && !strings.HasPrefix(f[0], "#") {
+			out[f[0]] = f[1]
+		}
+	}
+	return out
+}
+
+var (
+	goLine        = regexp.MustCompile(`(?m)^go\s+(\d+\.\d+(?:\.\d+)?)\s*$`)
+	toolchainLine = regexp.MustCompile(`(?m)^toolchain\s+go(\d+\.\d+(?:\.\d+)?)\s*$`)
+	exactVersion  = regexp.MustCompile(`^v?(\d+\.\d+\.\d+)$`)
+	firstNumber   = regexp.MustCompile(`(\d+)(?:\.(\d+))?`)
+)
+
+func (s scanner) golang() []Finding {
+	if !s.has("go.mod") {
+		return nil
+	}
+	mod := s.read("go.mod")
+	from, v := "go.mod", ""
+	if m := toolchainLine.FindStringSubmatch(mod); m != nil {
+		v, from = m[1], "go.mod toolchain line"
+	} else if m := goLine.FindStringSubmatch(mod); m != nil {
+		v, from = goPatch(m[1]), "go.mod go "+m[1]
+	} else if tv := s.tools["golang"]; tv != "" {
+		v, from = goPatch(tv), ".tool-versions"
+	}
+	note := ""
+	if v == "" {
+		v, note = GoDefault, "go.mod names no Go version: pinned to "+GoDefault
+	}
+	url := fmt.Sprintf("https://go.dev/dl/go%s.linux-arm64.tar.gz", v)
+	return []Finding{{
+		Tool: "go", Title: "Go " + v, From: from, Pinned: true, Note: note,
+		Init: []string{
+			"curl -fsSL " + url + " | tar -C /usr/local -xz",
+			"ln -sf /usr/local/go/bin/go /usr/local/bin/go && ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt",
+		},
+		Build:   []string{"go.dev", "dl.google.com"},
+		Runtime: goHosts,
+		markers: []string{"go.dev/dl/go", "golang", "/usr/local/go"},
+	}}
+}
+
+// goPatch turns a go line's version into a release that exists: the latest
+// patch this package knows of that minor, else minor.0 (since Go 1.21 the
+// first release of a minor is x.y.0).
+func goPatch(v string) string {
+	parts := strings.Split(v, ".")
+	if len(parts) < 2 {
+		return v
+	}
+	minor := parts[0] + "." + parts[1]
+	latest, ok := GoLatest[minor]
+	if len(parts) == 2 {
+		if ok {
+			return latest
+		}
+		if n, _ := strconv.Atoi(parts[1]); parts[0] == "1" && n < 21 {
+			return minor // before 1.21 the first release had no .0
+		}
+		return minor + ".0"
+	}
+	if ok && versionLess(v, latest) {
+		return latest // the go line is a minimum: the newest patch satisfies it
+	}
+	return v
+}
+
+func versionLess(a, b string) bool {
+	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(pa) && i < len(pb); i++ {
+		x, _ := strconv.Atoi(pa[i])
+		y, _ := strconv.Atoi(pb[i])
+		if x != y {
+			return x < y
+		}
+	}
+	return len(pa) < len(pb)
+}
+
+type packageJSON struct {
+	Engines        map[string]string `json:"engines"`
+	PackageManager string            `json:"packageManager"`
+	Volta          map[string]string `json:"volta"`
+}
+
+func (s scanner) node() []Finding {
+	if !s.has("package.json") {
+		return nil
+	}
+	var pj packageJSON
+	_ = json.Unmarshal([]byte(s.read("package.json")), &pj)
+
+	// The Node version: an exact pin wins, then a major from a range.
+	from, want := "package.json", ""
+	for _, c := range []struct{ v, from string }{
+		{s.firstLine(".nvmrc"), ".nvmrc"},
+		{s.firstLine(".node-version"), ".node-version"},
+		{s.tools["nodejs"], ".tool-versions"},
+		{pj.Volta["node"], "package.json volta"},
+		{pj.Engines["node"], "package.json engines"},
+	} {
+		if c.v != "" {
+			want, from = c.v, c.from
+			break
+		}
+	}
+	v, note := nodeVersion(want)
+	if want != "" && note == "" && !exactVersion.MatchString(strings.TrimSpace(want)) {
+		note = fmt.Sprintf("%s asks for %q: pinned to %s", from, want, v)
+	}
+	url := fmt.Sprintf("https://nodejs.org/dist/v%s/node-v%s-linux-arm64.tar.gz", v, v)
+	node := Finding{
+		Tool: "node", Title: "Node " + v, From: from, Pinned: true, Note: note,
+		Init:    []string{"curl -fsSL " + url + " | tar -C /usr/local --strip-components=1 --exclude='*.md' --exclude=LICENSE -xz"},
+		Build:   []string{"nodejs.org"},
+		Runtime: npmHosts,
+		markers: []string{"nodejs", "node-v"},
+	}
+	out := []Finding{node}
+
+	// The package manager: packageManager names it (and its version);
+	// otherwise the lockfile does.
+	pm, pmv := "", ""
+	if name, ver, ok := strings.Cut(pj.PackageManager, "@"); ok {
+		pm, pmv = name, strings.SplitN(ver, "+", 2)[0] // drop a +sha… integrity suffix
+	}
+	lock := ""
+	switch {
+	case s.has("pnpm-lock.yaml"):
+		lock = "pnpm"
+	case s.has("yarn.lock"):
+		lock = "yarn"
+	case s.has("bun.lock"), s.has("bun.lockb"):
+		lock = "bun"
+	case s.has("package-lock.json"), s.has("npm-shrinkwrap.json"):
+		lock = "npm"
+	}
+	if pm == "" {
+		pm = lock
+	}
+	pmFrom := "packageManager in package.json"
+	if pmv == "" {
+		pmFrom = map[string]string{"pnpm": "pnpm-lock.yaml", "yarn": "yarn.lock", "bun": "bun.lock", "npm": "package-lock.json"}[pm]
+	}
+	switch pm {
+	case "pnpm":
+		ver, pinned := pmv, pmv != ""
+		if !pinned {
+			ver = pnpmMajor(s.read("pnpm-lock.yaml"))
+		}
+		f := Finding{Tool: "pnpm", Title: "pnpm " + ver, From: pmFrom, Pinned: pinned, Init: []string{"npm install -g --no-fund pnpm@" + ver}, Build: []string{"registry.npmjs.org"}, Runtime: npmHosts, markers: []string{"pnpm"}}
+		if !pinned {
+			f.Note = "no packageManager in package.json: pnpm " + ver + " is the newest of the lockfile's major, at build time"
+		}
+		out = append(out, f)
+	case "yarn":
+		ver := pmv
+		berry := strings.Contains(s.read("yarn.lock"), "__metadata:") || (ver != "" && !strings.HasPrefix(ver, "1."))
+		pkg := "yarn@"
+		switch {
+		case berry && ver == "":
+			ver, pkg = "4", "@yarnpkg/cli-dist@"
+		case berry:
+			pkg = "@yarnpkg/cli-dist@"
+		case ver == "":
+			ver = Yarn1
+		}
+		f := Finding{Tool: "yarn", Title: "yarn " + ver, From: pmFrom, Pinned: ver != "4", Init: []string{"npm install -g --no-fund " + pkg + ver}, Build: []string{"registry.npmjs.org"}, Runtime: yarnHosts, markers: []string{"yarn"}}
+		if ver == "4" {
+			f.Note = "no packageManager in package.json: yarn 4 is the newest 4.x at build time"
+		}
+		out = append(out, f)
+	case "bun":
+		ver := pmv
+		tag := "bun-v" + ver
+		if ver == "" {
+			ver, tag = "1.4.5", "bun-v1.4.5"
+		}
+		out = append(out, Finding{
+			Tool: "bun", Title: "bun " + ver, From: pmFrom, Pinned: true, Apt: []string{"unzip"},
+			Init:  []string{"curl -fsSL https://github.com/oven-sh/bun/releases/download/" + tag + "/bun-linux-aarch64.zip -o /tmp/bun.zip && unzip -qjo /tmp/bun.zip -d /usr/local/bin && rm /tmp/bun.zip"},
+			Build: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}, Runtime: npmHosts, markers: []string{"oven-sh/bun", "bun.sh"},
+		})
+	}
+	return out
+}
+
+// nodeVersion picks a release for a version request: exact as written, else
+// the latest known release of the major it names (for ">=" ranges, the
+// default LTS when it satisfies them).
+func nodeVersion(want string) (v, note string) {
+	want = strings.TrimSpace(want)
+	if m := exactVersion.FindStringSubmatch(want); m != nil {
+		return m[1], ""
+	}
+	if want == "" || strings.HasPrefix(want, "lts") || want == "node" || want == "latest" || want == "*" {
+		return NodeLatest[NodeDefault], ""
+	}
+	m := firstNumber.FindStringSubmatch(want)
+	if m == nil {
+		return NodeLatest[NodeDefault], ""
+	}
+	major, _ := strconv.Atoi(m[1])
+	if strings.HasPrefix(want, ">") && major <= NodeDefault {
+		return NodeLatest[NodeDefault], ""
+	}
+	if v, ok := NodeLatest[major]; ok {
+		return v, ""
+	}
+	return NodeLatest[NodeDefault], fmt.Sprintf("Node %d isn't a release smolmesh knows: pinned to %s; set toolchain.init yourself for another", major, NodeLatest[NodeDefault])
+}
+
+var lockfileVersion = regexp.MustCompile(`(?m)^lockfileVersion:\s*'?(\d+)`)
+
+// pnpmMajor maps a pnpm lockfile version to the pnpm major that writes it.
+func pnpmMajor(lock string) string {
+	m := lockfileVersion.FindStringSubmatch(lock)
+	if m == nil {
+		return "latest"
+	}
+	switch m[1] {
+	case "5":
+		return "7"
+	case "6":
+		return "8"
+	default:
+		return "9" // lockfile 9.0 is written by pnpm 9 and later
+	}
+}
+
+var requiresPython = regexp.MustCompile(`(?m)^requires-python\s*=\s*"([^"]*)"`)
+
+func (s scanner) python() []Finding {
+	files := []string{}
+	for _, f := range []string{"pyproject.toml", "requirements.txt", "uv.lock", "setup.py", "Pipfile"} {
+		if s.has(f) {
+			files = append(files, f)
+		}
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	want, wantFrom := s.firstLine(".python-version"), ".python-version"
+	if want == "" {
+		want, wantFrom = s.tools["python"], ".tool-versions"
+	}
+	uv := s.has("uv.lock") || strings.Contains(s.read("pyproject.toml"), "[tool.uv")
+	py := Finding{
+		Tool: "python", Title: "Python " + DebianPy, From: strings.Join(files, ", "), Pinned: true,
+		Apt: []string{"python3", "python3-venv", "python3-pip"}, Build: []string{}, Runtime: pyHosts,
+		markers: []string{"python3"},
+	}
+	if want != "" && !strings.HasPrefix(want, DebianPy) {
+		if uv {
+			py.Title = "Python " + want
+			py.Init = []string{"su - agent -c 'uv python install " + want + "'"}
+			py.Build = []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
+		} else {
+			py.Note = fmt.Sprintf("%s asks for Python %s; Debian trixie's python3 is %s", wantFrom, want, DebianPy)
+		}
+	} else if m := requiresPython.FindStringSubmatch(s.read("pyproject.toml")); m != nil && want == "" {
+		py.Note = "requires-python " + m[1] + "; Debian trixie's python3 is " + DebianPy
+	}
+	if !uv {
+		return []Finding{py}
+	}
+	uvf := Finding{
+		Tool: "uv", Title: "uv " + UVVersion, From: "uv.lock", Pinned: true,
+		Init:  []string{"curl -fsSL https://github.com/astral-sh/uv/releases/download/" + UVVersion + "/uv-aarch64-unknown-linux-gnu.tar.gz | tar -C /usr/local/bin --strip-components=1 -xz"},
+		Build: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}, Runtime: pyHosts,
+		markers: []string{"astral-sh/uv", "astral.sh/uv"},
+	}
+	if !s.has("uv.lock") {
+		uvf.From = "pyproject.toml [tool.uv]"
+	}
+	// uv python install needs uv first.
+	return []Finding{uvf, py}
+}
+
+var channelLine = regexp.MustCompile(`(?m)^\s*channel\s*=\s*"([^"]+)"`)
+
+func (s scanner) rust() []Finding {
+	if !s.has("Cargo.toml") {
+		return nil
+	}
+	v, from, pinned, note := RustDefault, "Cargo.toml", true, ""
+	runtime := rustHosts
+	if m := channelLine.FindStringSubmatch(s.read("rust-toolchain.toml")); m != nil {
+		v, from = m[1], "rust-toolchain.toml"
+	} else if l := s.firstLine("rust-toolchain"); l != "" && !strings.HasPrefix(l, "[") {
+		v, from = l, "rust-toolchain"
+	} else if tv := s.tools["rust"]; tv != "" {
+		v, from = tv, ".tool-versions"
+	}
+	if from == "rust-toolchain.toml" || from == "rust-toolchain" {
+		// rustup reads the file at run time and fetches any component or
+		// target it lists that the template lacks.
+		runtime = append(append([]Host{}, rustHosts...), Host{"static.rust-lang.org", "rustup components " + from + " asks for"})
+		if !exactVersion.MatchString(v) {
+			pinned, note = false, fmt.Sprintf("%s names %q, not a version: the template gets whatever that is at build time", from, v)
+		}
+	}
+	return []Finding{{
+		Tool: "rust", Title: "Rust " + v, From: from, Pinned: pinned, Note: note,
+		Apt: []string{"build-essential"}, // cargo links with cc
+		Init: []string{
+			"su - agent -c 'curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal -c rustfmt -c clippy --default-toolchain " + v + "'",
+			"ln -sf /home/agent/.cargo/bin/* /usr/local/bin/",
+		},
+		Build:   []string{"sh.rustup.rs", "static.rust-lang.org"},
+		Runtime: runtime,
+		markers: []string{"rustup", "cargo"},
+	}}
+}
+
+func (s scanner) ruby() []Finding {
+	if !s.has("Gemfile") {
+		return nil
+	}
+	f := Finding{
+		Tool: "ruby", Title: "Ruby (Debian trixie's)", From: "Gemfile", Pinned: true,
+		Apt: []string{"ruby-full", "build-essential"}, Build: []string{}, Runtime: rubyHosts, markers: []string{"ruby"},
+	}
+	want := s.firstLine(".ruby-version")
+	if want == "" {
+		want = s.tools["ruby"]
+	}
+	if want != "" {
+		f.Note = "the project asks for Ruby " + want + "; Debian trixie's ruby is 3.3"
+	}
+	return []Finding{f}
+}
+
+func (s scanner) java() []Finding {
+	switch {
+	case s.has("pom.xml"):
+		return []Finding{{Tool: "java", Title: "Java 21 + Maven (Debian trixie's)", From: "pom.xml", Pinned: true,
+			Apt: []string{"default-jdk-headless", "maven"}, Build: []string{}, Runtime: mavenHosts, markers: []string{"jdk"}}}
+	case s.has("build.gradle"), s.has("build.gradle.kts"), s.has("settings.gradle.kts"):
+		return []Finding{{Tool: "java", Title: "Java 21 (Debian trixie's) for Gradle", From: "build.gradle", Pinned: true,
+			Apt: []string{"default-jdk-headless"}, Build: []string{}, Runtime: append(append([]Host{}, gradleHosts...), mavenHosts...), markers: []string{"jdk"}}}
+	}
+	return nil
+}
+
+func (s scanner) make() []Finding {
+	var out []Finding
+	if s.has("CMakeLists.txt") {
+		out = append(out, Finding{Tool: "cmake", Title: "CMake and a C/C++ compiler", From: "CMakeLists.txt", Pinned: true,
+			Apt: []string{"build-essential", "cmake"}, Build: []string{}, Runtime: []Host{}, markers: []string{"cmake"}})
+	}
+	if s.has("Makefile") || s.has("GNUmakefile") || s.has("makefile") {
+		out = append(out, Finding{Tool: "make", Title: "make", From: "Makefile", Pinned: true,
+			Apt: []string{"make"}, Build: []string{}, Runtime: []Host{}, markers: []string{" make", "build-essential"}})
+	}
+	return out
+}
+
+func uniqSorted(list []string) []string {
+	sort.Strings(list)
+	out := list[:0]
+	for i, v := range list {
+		if i == 0 || v != list[i-1] {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}

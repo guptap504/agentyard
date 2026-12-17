@@ -269,7 +269,13 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 		s.Coordinates = o.Coordinates
 		s.Peers = o.Coordinates
 	default:
-		return nil, fmt.Errorf("no agent %s in %s", nameOrAddr, m.File)
+		if p != nil && p.Host == "" {
+			return nil, fmt.Errorf("no agent %q: %s is a local project, so write %s", nameOrAddr, p.Name, p.Name)
+		}
+		if p != nil {
+			return nil, fmt.Errorf("no agent %q: %s is on host %s, so write %s", nameOrAddr, p.Name, p.Host, p.Address())
+		}
+		return nil, m.NoAgent(nameOrAddr)
 	}
 	if s.Peers == nil {
 		s.Peers = []string{}

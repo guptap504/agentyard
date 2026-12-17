@@ -30,8 +30,20 @@ func (l *eventLog) Emit(e progress.Event) {
 	l.ev = append(l.ev, e)
 }
 
-// of returns agent's events, and forgets them.
+// take returns agent's spawn events (a start's steps, not task, state or
+// stop news), and forgets every event of agent's.
 func (l *eventLog) take(agent string) []progress.Event {
+	var out []progress.Event
+	for _, e := range l.takeAll(agent) {
+		if e.Spawn() {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// takeAll returns all of agent's events, and forgets them.
+func (l *eventLog) takeAll(agent string) []progress.Event {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var out, rest []progress.Event
@@ -153,9 +165,16 @@ func TestProgressColdSpawn(t *testing.T) {
 			infos = append(infos, e.Msg)
 		}
 	}
-	if len(infos) != 2 || !strings.HasPrefix(infos[0], "mounts: /workspace ← ") || !strings.Contains(infos[0], "/opt/smolmesh ← ") || !strings.Contains(infos[0], " (ro)") ||
+	if len(infos) != 2 || !strings.HasPrefix(infos[0], "mounts: /workspace ← ") || !strings.HasSuffix(infos[0], ", and 2 more (/state, /opt/smolmesh)") ||
 		!strings.HasPrefix(infos[1], "egress: api.anthropic.com") {
 		t.Errorf("vm infos = %q", infos)
+	}
+	for _, e := range evs {
+		if e.Step == progress.StepVM && e.Status == progress.Info && strings.HasPrefix(e.Msg, "mounts:") {
+			if full := e.Str(progress.DetailFull); !strings.Contains(full, "/opt/smolmesh ← ") || !strings.Contains(full, " (ro)") {
+				t.Errorf("mounts in full = %q", full)
+			}
+		}
 	}
 	if e := find(t, evs, progress.StepRex, progress.OK); !strings.HasPrefix(e.Msg, "new Rex session backend with window agent (block ") || e.Detail["new_session"] != true {
 		t.Errorf("rex: %q %v", e.Msg, e.Detail)
@@ -187,10 +206,11 @@ func TestProgressWarmStart(t *testing.T) {
 	if e := find(t, evs, progress.StepTemplate, progress.OK); !strings.HasSuffix(e.Msg, " is cached") || e.Detail["cached"] != true {
 		t.Errorf("template: %q %v", e.Msg, e.Detail)
 	}
-	if e := find(t, evs, progress.StepVM, progress.OK); e.Msg != "started backend-agent (it was stopped; its labels match the plan)" || e.Detail["action"] != "started" {
+	if e := find(t, evs, progress.StepVM, progress.OK); e.Msg != "started backend-agent (it was stopped; same template and create args as the plan)" || e.Detail["action"] != "started" {
 		t.Errorf("vm: %q %v", e.Msg, e.Detail)
 	}
-	if e := find(t, evs, progress.StepRex, progress.OK); !strings.HasPrefix(e.Msg, "window agent in the existing Rex session backend") {
+	// The stop left backend's session with no windows, so it went (B4).
+	if e := find(t, evs, progress.StepRex, progress.OK); !strings.HasPrefix(e.Msg, "new Rex session backend with window agent") {
 		t.Errorf("rex: %q", e.Msg)
 	}
 

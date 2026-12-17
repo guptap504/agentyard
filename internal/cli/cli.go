@@ -8,9 +8,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/registry"
 )
 
@@ -37,6 +39,12 @@ type Env struct {
 	StartDaemon func(ctx context.Context, dir, rexServer string) error
 	// RexServer is the global -S flag (set by Run).
 	RexServer string
+	// Machines lists smolvm's machines (`smolvm machine ls`), so list and
+	// status can tell stopped agents from running ones with no daemon.
+	// nil: every agent is unknown without a daemon.
+	Machines func(ctx context.Context) ([]driver.Machine, error)
+	// RexApp asks Rex.app to show a session (open). nil: open doesn't try.
+	RexApp RexApp
 }
 
 // Exit codes.
@@ -57,34 +65,42 @@ func (e usageError) Error() string { return e.msg }
 
 func usagef(format string, args ...any) error { return usageError{msg: fmt.Sprintf(format, args...)} }
 
-const usage = `smolmesh links project agents (each in its own smolvm VM, in its own Rex
-session) into a mesh. See PLAN.md.
+const usage = `smolmesh runs one coding agent per project, each in its own smolvm VM and
+its own Rex session, and lets the agents hand work to each other.
 
 Usage: smolmesh [-S rex-server] <command> …
 
-  smolmesh add <path> [--name NAME]   register a project folder in the mesh
-  smolmesh remove <project>           unregister a project
-  smolmesh list [flags]               one line per agent, for pipes (smolmesh list -h)
-  smolmesh spec <project> [--json]    resolved spec, template hash, and the spawn plan
-  smolmesh status [--json]            the daemon, each agent's state and inbox, tasks and traces
-  smolmesh up [projects…]             start the resident agents, or the named ones, showing each step
-  smolmesh down                       stop every agent, then the daemon (the only bulk stop)
-  smolmesh open <project>             the project's Rex session: its agent (started if stopped) and windows
-  smolmesh stop <project>             stop one agent; its in-flight tasks fail back as stopped by user
-  smolmesh restart <project>          restart one agent to pick up spec changes (--continue)
-  smolmesh events [--json] [agents…]  stream the daemon's live progress (starts, builds, recovery), until Ctrl-C
-  smolmesh accept <task>              hand a held message to its agent (skips the inbound policy)
-  smolmesh approve <task>             let a task through to an approval_required agent
-  smolmesh deny <task>                refuse it; the sender is told
-  smolmesh log [-f] [--trace T] …     the audit log (smolmesh log -h)
-  smolmesh rollback <agent> <task>    restore the project folder to its checkpoint before the task
-  smolmesh build [project]            build missing templates ahead of time
-  smolmesh reset <project> --yes      wipe an agent's state (logins, history); it must be stopped
-  smolmesh daemon [-S server]         run the daemon in the foreground (the commands above start it on demand)
-  smolmesh version
-  smolmesh guest hook <Event> | mcp   run inside agent VMs (hooks, the a2a MCP server)
+Start here
+  add <path> [--name N] [--peer P]…  register a project folder; detects its toolchain (--no-detect skips)
+  peer <a> <b> [--one-way]           let a and b message each other (--one-way: only a → b)
+  open <project> [--no-focus]        the project's Rex session, its agent started if stopped; shown in Rex.app
+  list [flags]                       one line per agent, for pipes (smolmesh list -h)
+  status [--json]                    the daemon, each agent's state and inbox, tasks and traces
 
-Not built yet: defer, pause, resume, kill, link.
+Agents
+  up [projects…]                     start the resident agents, or the named ones, showing each step
+  stop <project>                     stop one agent; its in-flight tasks fail back as stopped by user
+  restart <project>                  restart one agent to pick up spec changes (--continue)
+  down                               stop every agent, then the daemon (the only bulk stop)
+  spec <project> [--json]            resolved spec, template hash and the spawn plan
+  detect <project> [--apply]         re-run toolchain detection and show (or write) what changed
+  unpeer <a> <b> [--one-way]         take back what peer allowed
+  remove <project>                   unregister a project
+
+Tasks
+  log [-f] [--trace T] …             the audit log (smolmesh log -h)
+  accept <task>                      hand a held message to its agent (skips the inbound policy)
+  approve <task> / deny <task>       let a task through to an approval_required agent, or refuse it
+  rollback <agent> <task>            restore the project folder to its checkpoint before the task
+  events [--json] [agents…]          stream the daemon's live progress (starts, builds, recovery)
+
+Maintenance
+  build [project]                    build missing templates ahead of time
+  reset <project> --yes              wipe an agent's state (logins, history); it must be stopped
+  daemon [-S server]                 run the daemon in the foreground (other commands start it on demand)
+  version
+
+Not built yet: defer, pause, resume, kill, link, shell.
 
 up, open, restart, build and events show progress step by step: coloured on a
 terminal (--color auto|always|never, NO_COLOR), plain in a pipe, --json for
@@ -94,7 +110,24 @@ Config: $SMOLMESH_HOME/mesh.yaml (default ~/.smolmesh/mesh.yaml). Rex server:
 -S, else $SMOLMESH_REX_SERVER, else your default server.
 `
 
-var planned = []string{"defer", "pause", "resume", "kill", "link"}
+// gettingStarted leads the help when there's no mesh.yaml yet.
+const gettingStarted = `Getting started:
+  smolmesh add <path>    register a project folder (repeat for each project)
+  smolmesh peer a b      let agents a and b hand work to each other
+  smolmesh open a        start a's agent in its Rex session and show it
+
+`
+
+// printUsage prints the grouped help, with the getting-started lines first
+// when no mesh.yaml exists yet.
+func printUsage(w io.Writer, env Env) {
+	if _, err := os.Stat(config.MeshFile(env.dir())); err != nil {
+		fmt.Fprint(w, gettingStarted)
+	}
+	fmt.Fprint(w, usage)
+}
+
+var planned = []string{"defer", "pause", "resume", "kill", "link", "shell"}
 
 // Run runs one smolmesh command and returns its exit code.
 func Run(ctx context.Context, args []string, env Env) int {
@@ -105,8 +138,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		env.RexServer, args = args[1], args[2:]
 	}
 	if len(args) == 0 {
-		fmt.Fprint(env.Stderr, usage)
-		return exitUsage
+		printUsage(env.Stdout, env)
+		return exitOK
 	}
 	var err error
 	switch cmd, rest := args[0], args[1:]; cmd {
@@ -149,11 +182,21 @@ func Run(ctx context.Context, args []string, env Env) int {
 	case "version", "--version":
 		fmt.Fprintln(env.Stdout, "smolmesh", Version)
 	case "help", "-h", "--help":
-		fmt.Fprint(env.Stdout, usage)
+		if len(rest) > 0 && rest[0] == "guest" {
+			fmt.Fprint(env.Stdout, guestUsage)
+			break
+		}
+		printUsage(env.Stdout, env)
+	case "peer":
+		err = runPeer(rest, env, true)
+	case "unpeer":
+		err = runPeer(rest, env, false)
+	case "detect":
+		err = runDetect(rest, env)
 	default:
 		for _, p := range planned {
 			if cmd == p {
-				err = fmt.Errorf("%s isn't built yet (PLAN.md §10 Phase 2, later slices)", cmd)
+				err = fmt.Errorf("%s isn't built yet", cmd)
 			}
 		}
 		if err == nil {

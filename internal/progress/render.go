@@ -131,6 +131,9 @@ func (r *Renderer) text(e Event) string {
 	b.WriteString(prefix + r.paint(bold, agent) + "  ")
 	mark := r.paint(markerStyle(e.Status), Marker(e.Status))
 	msg := e.Msg
+	if full := e.Str(DetailFull); full != "" && r.o.Verbose {
+		msg = full
+	}
 	switch e.Step {
 	case StepTemplateStep, StepTemplateOutput:
 		b.WriteString("    " + mark + " ")
@@ -138,13 +141,14 @@ func (r *Renderer) text(e Event) string {
 			msg = r.paint(dim, msg)
 		}
 	default:
-		b.WriteString(mark + " " + r.paint(stepStyle(e.Status), fmt.Sprintf("%-8s", e.Step)) + "  ")
+		b.WriteString(mark + " " + r.paint(stepStyle(e.Status), fmt.Sprintf("%-8s", column(e.Step))) + "  ")
 	}
 	if e.Status == Fail {
 		msg = r.paint(red, msg)
 	}
 	b.WriteString(msg)
-	if e.Elapsed > 0 && (e.Status == OK || e.Status == Fail) {
+	// A task or state line says its own times ("replied in 30s").
+	if e.Elapsed > 0 && (e.Status == OK || e.Status == Fail) && e.Spawn() {
 		b.WriteString("  " + r.paint(dim, Dur(e.Elapsed)))
 	}
 	b.WriteString("\n")
@@ -154,11 +158,36 @@ func (r *Renderer) text(e Event) string {
 	return b.String()
 }
 
+// column is a step's name in the step column: a task event's sub-step
+// (task.replied) shows as "task", the message says which.
+func column(step string) string {
+	if strings.HasPrefix(step, "task.") {
+		return "task"
+	}
+	return step
+}
+
 func stepStyle(st Status) string {
 	if st == Fail {
 		return red
 	}
 	return ""
+}
+
+// Short is a duration for people, in a sentence: 0.4s, 4.2s, 30s, 1m05s,
+// 2h10m.
+func Short(d time.Duration) string {
+	switch {
+	case d < 10*time.Second:
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Round(time.Second).Seconds()))
+	case d < time.Hour:
+		d = d.Round(time.Second)
+		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
+	}
+	d = d.Round(time.Minute)
+	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
 }
 
 // Dur is a duration for people: 0.4s, 12.3s, 1m05s.

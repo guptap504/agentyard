@@ -8,8 +8,10 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/state"
@@ -83,22 +85,35 @@ func runList(ctx context.Context, args []string, env Env) error {
 	}
 
 	// The registry is config: with no daemon every agent is listed, with
-	// state unknown (§8.1).
+	// the state smolvm's machines imply (§8.1).
 	src, err := env.Dial(ctx, env.dir())
-	if errors.Is(err, registry.ErrNoDaemon) {
+	var live map[string]registry.Live
+	switch {
+	case errors.Is(err, registry.ErrNoDaemon):
 		if *watch {
-			return fmt.Errorf("list --watch needs the smolmesh daemon, which isn't running")
+			return fmt.Errorf("list --watch needs the smolmesh daemon, which isn't running (smolmesh up starts it)")
 		}
-		src, err = registry.Offline{}, nil
-	}
-	if err != nil {
+		live = env.offlineLive(ctx, specs)
+	case err != nil:
 		return err
+	default:
+		if live, err = src.Live(ctx); err != nil {
+			return err
+		}
 	}
-	live, err := src.Live(ctx)
-	if err != nil {
-		return err
+	peers := map[string][]string{}
+	for _, s := range specs {
+		peers[s.Address()] = s.Peers
 	}
-	cards := filter.Apply(registry.Build(specs, live, env.UserHome))
+	all := registry.Build(specs, live, env.UserHome)
+	cards := filter.Apply(all)
+	if len(cards) == 0 && env.IsTTY && !*watch {
+		if len(all) == 0 {
+			fmt.Fprintln(env.Stderr, "no agents yet: smolmesh add <path>")
+		} else {
+			fmt.Fprintf(env.Stderr, "no agents match (%d in the mesh; smolmesh list shows them all)\n", len(all))
+		}
+	}
 
 	if *watch {
 		w, ok := src.(registry.Watcher)
@@ -107,7 +122,7 @@ func runList(ctx context.Context, args []string, env Env) error {
 		}
 		enc := jsonLines(env.Stdout)
 		for _, c := range cards {
-			if err := enc.Encode(c); err != nil {
+			if err := enc.Encode(listCard{c, peersOf(peers, c.Address)}); err != nil {
 				return err
 			}
 		}
@@ -115,7 +130,7 @@ func runList(ctx context.Context, args []string, env Env) error {
 			if !filter.Match(c) {
 				return nil
 			}
-			return enc.Encode(c)
+			return enc.Encode(listCard{c, peersOf(peers, c.Address)})
 		})
 	}
 	switch {
@@ -127,16 +142,74 @@ func runList(ctx context.Context, args []string, env Env) error {
 	case *format == "json":
 		enc := jsonLines(env.Stdout)
 		for _, c := range cards {
-			if err := enc.Encode(c); err != nil {
+			if err := enc.Encode(listCard{c, peersOf(peers, c.Address)}); err != nil {
 				return err
 			}
 		}
 		return nil
 	case *format == "tsv":
-		return writeTSV(env.Stdout, cards)
+		return writeTSV(env.Stdout, cards, peers)
+	case len(cards) == 0:
+		return nil // the hint above says why; a bare header says nothing
 	default:
-		return writeTable(env.Stdout, cards, useColor(env), env.Width)
+		return writeTable(env.Stdout, cards, peers, useColor(env), env.Width)
 	}
+}
+
+// listCard is a card as `list --json` prints it: the registry's card plus
+// the agents it may message (fields are only ever added, §8.1).
+type listCard struct {
+	registry.Card
+	Peers []string `json:"peers"`
+}
+
+func peersOf(peers map[string][]string, addr string) []string {
+	if p := peers[addr]; p != nil {
+		return p
+	}
+	return []string{}
+}
+
+// reasonDaemonDown: no daemon runs, but the agent's VM does, so its
+// harness may be up; nothing knows its state until the daemon returns.
+const reasonDaemonDown = state.Reason("daemon_down")
+
+// offlineLive is live state without a daemon, from one `smolvm machine
+// ls`: a local agent with no VM, or a stopped one, is stopped; one whose VM
+// runs is unknown (daemon_down). Without smolvm, every agent is unknown.
+func (env Env) offlineLive(ctx context.Context, specs []*spec.Spec) map[string]registry.Live {
+	out := map[string]registry.Live{}
+	if env.Machines == nil {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ms, err := env.Machines(ctx)
+	if err != nil {
+		return out
+	}
+	byAgent, byName := map[string]driver.Machine{}, map[string]driver.Machine{}
+	for _, m := range ms {
+		if a := m.Labels[spec.LabelAgent]; a != "" {
+			byAgent[a] = m
+		}
+		byName[m.Name] = m
+	}
+	for _, s := range specs {
+		if !s.Local() {
+			continue
+		}
+		m, ok := byAgent[s.Name]
+		if !ok {
+			m, ok = byName[s.Name+"-agent"]
+		}
+		if ok && m.Running {
+			out[s.Address()] = registry.Live{State: state.Unknown, StateReason: reasonDaemonDown}
+		} else {
+			out[s.Address()] = registry.Live{State: state.Stopped}
+		}
+	}
+	return out
 }
 
 func jsonLines(w io.Writer) *json.Encoder {
@@ -145,16 +218,23 @@ func jsonLines(w io.Writer) *json.Encoder {
 	return enc
 }
 
-var listHeader = []string{"ADDRESS", "KIND", "STATE", "HOST", "HARNESS", "INBOX", "PATH", "DESCRIPTION"}
+var listHeader = []string{"ADDRESS", "KIND", "STATE", "HOST", "HARNESS", "INBOX", "PATH", "DESCRIPTION", "PEERS"}
+
+// descCol is the column cut to fit the terminal.
+const descCol = 7
 
 // row is a card's columns, in the fixed §8.1 order. New columns are only
-// ever appended.
-func row(c registry.Card) []string {
+// ever appended: PEERS (who it may message, comma-separated) is the 9th.
+func row(c registry.Card, peers []string) []string {
 	inbox := "-"
 	if c.Inbox != nil {
 		inbox = strconv.Itoa(c.Inbox.Total())
 	}
-	return []string{c.Address, string(c.Kind), string(c.State), c.HostName(), c.Harness, inbox, deref(c.Path), deref(c.Description)}
+	p := "-"
+	if len(peers) > 0 {
+		p = strings.Join(peers, ",")
+	}
+	return []string{c.Address, string(c.Kind), string(c.State), c.HostName(), c.Harness, inbox, deref(c.Path), deref(c.Description), p}
 }
 
 func deref(s *string) string {
@@ -166,10 +246,10 @@ func deref(s *string) string {
 
 // writeTSV: same columns, tab-separated, no header, no colour. Tabs and
 // newlines inside fields become spaces.
-func writeTSV(w io.Writer, cards []registry.Card) error {
+func writeTSV(w io.Writer, cards []registry.Card, peers map[string][]string) error {
 	clean := strings.NewReplacer("\t", " ", "\r\n", " ", "\n", " ", "\r", " ")
 	for _, c := range cards {
-		fields := row(c)
+		fields := row(c, peers[c.Address])
 		for i, f := range fields {
 			fields[i] = clean.Replace(f)
 		}
@@ -182,10 +262,10 @@ func writeTSV(w io.Writer, cards []registry.Card) error {
 
 // writeTable: aligned columns with a header. The description is cut to fit
 // the terminal when its width is known. Colour marks the state.
-func writeTable(w io.Writer, cards []registry.Card, color bool, width int) error {
+func writeTable(w io.Writer, cards []registry.Card, peers map[string][]string, color bool, width int) error {
 	rows := [][]string{listHeader}
 	for _, c := range cards {
-		fields := row(c)
+		fields := row(c, peers[c.Address])
 		for i, f := range fields {
 			fields[i] = strings.Join(strings.Fields(f), " ")
 		}
@@ -194,18 +274,24 @@ func writeTable(w io.Writer, cards []registry.Card, color bool, width int) error
 	last := len(listHeader) - 1
 	widths := make([]int, len(listHeader))
 	for _, r := range rows {
-		for i, f := range r[:last] {
+		for i, f := range r {
 			widths[i] = max(widths[i], utf8.RuneCountInString(f))
 		}
 	}
 	if width > 0 {
 		used := 0
-		for _, wd := range widths[:last] {
-			used += wd + 2
+		for i, wd := range widths {
+			if i != descCol {
+				used += wd + 2
+			}
 		}
 		room := max(width-used, len("DESCRIPTION"))
 		for _, r := range rows {
-			r[last] = truncate(r[last], room)
+			r[descCol] = truncate(r[descCol], room)
+		}
+		widths[descCol] = 0
+		for _, r := range rows {
+			widths[descCol] = max(widths[descCol], utf8.RuneCountInString(r[descCol]))
 		}
 	}
 	var b strings.Builder

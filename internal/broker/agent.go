@@ -15,8 +15,24 @@ import (
 // agent is one local agent as the broker sees it. Guarded by Broker.mu.
 type agent struct {
 	addr string
+	// spec is what the agent runs: the spec it was last started from (or,
+	// while it's stopped, the current one). want is the current spec, as
+	// mesh.yaml and the repo say now; its policy (inbound, approval, land)
+	// applies at once, the rest at the next start (§2 lifecycle).
 	spec *spec.Spec
+	want *spec.Spec
 	m    *state.Machine
+	// wantPrint fingerprints want's spawn plan; spawnPrint the plan the
+	// running instance was started from ("" if unknown, e.g. adopted from
+	// a daemon that didn't record it). They differ: stale (spec changed).
+	wantPrint  string
+	spawnPrint string
+	spawned    *specSummary // what it was started from, to say what changed
+	createdAs  string       // the smolmesh.create label of the instance it started, for the startup sweep
+	// removed: its project left mesh.yaml while it ran. It runs on until
+	// stopped, gets no new tasks, and is forgotten once stopped.
+	removed bool
+	specErr string // the current spec doesn't resolve (a broken .smolmesh.yaml); want is the last good one
 
 	block     driver.Block // the agent's Rex block; ID "" when none
 	watching  string       // the Rex session ID we follow
@@ -52,10 +68,37 @@ type agent struct {
 	launched   bool
 	sessionAt  time.Time
 
-	spawnHash  string    // template hash of the instance it was started from
 	retryAfter time.Time // after a failed start, don't try again before this
 	pumping    bool
 	again      bool
+
+	// Progress events about state (Op state): the state last reported and
+	// the task last reported as being worked on.
+	reported    string
+	workingOn   string
+	stopWhy     string // how it last stopped, for the stopped state event
+	stopSession string // the Rex session it stopped in, for B4's empty-session cleanup
+}
+
+// policy is the spec whose personal policy applies now: inbound,
+// approval_required, land.
+func (a *agent) policy() *spec.Spec {
+	if a.want != nil {
+		return a.want
+	}
+	return a.spec
+}
+
+// stale says whether the running instance's plan differs from the current
+// spec's, and whether that's known.
+func (a *agent) stale() (stale, known bool) {
+	if a.removed {
+		return true, true
+	}
+	if a.spawnPrint == "" || a.wantPrint == "" {
+		return false, false
+	}
+	return a.spawnPrint != a.wantPrint, true
 }
 
 // boxSample is one read of the input box.
@@ -102,6 +145,13 @@ type delivery struct {
 	accepted  bool // smolmesh accept
 	asked     bool // an ask badge is up for it
 	redeliver bool // re-delivery after the agent died mid-turn: start with --continue
+	launch    bool // it went in as a launch's first prompt, not typed
+
+	// Progress: the hold last reported (task.held / task.queued) and when
+	// the current one began.
+	heldWhy   string
+	heldSince time.Time
+	heldShown bool
 
 	sentAt  time.Time
 	confirm clock.Timer

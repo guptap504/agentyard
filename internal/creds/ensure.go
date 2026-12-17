@@ -20,6 +20,49 @@ type Projector struct {
 	Claude Source // the host login, for auth reuse
 	Run    Runner // for keychain: API key refs
 	Getenv func(string) string
+	Now    func() time.Time // default time.Now
+}
+
+func (pr *Projector) now() time.Time {
+	if pr.Now != nil {
+		return pr.Now()
+	}
+	return time.Now()
+}
+
+// ExpiryText says when a token expires, relative to now and on the clock:
+// "expires in 34 min (00:49)", "expires in 9 h 5 min (Dec 19 00:49)" when
+// it isn't today, "expired 3 min ago (00:12)".
+func ExpiryText(expires, now time.Time) string {
+	at := expires.Local()
+	clock := at.Format("15:04")
+	if y, m, d := at.Date(); y != now.Local().Year() || m != now.Local().Month() || d != now.Local().Day() {
+		clock = at.Format("Jan 2 15:04")
+	}
+	left := expires.Sub(now)
+	if left < 0 {
+		return "expired " + span(-left) + " ago (" + clock + ")"
+	}
+	return "expires in " + span(left) + " (" + clock + ")"
+}
+
+// span is a rough duration: "under a minute", "34 min", "9 h 5 min", "3 days".
+func span(d time.Duration) string {
+	d = d.Round(time.Minute)
+	switch {
+	case d < time.Minute:
+		return "under a minute"
+	case d < time.Hour:
+		return fmt.Sprintf("%d min", int(d.Minutes()))
+	case d < 48*time.Hour:
+		h, m := int(d.Hours()), int(d.Minutes())%60
+		if m == 0 {
+			return fmt.Sprintf("%d h", h)
+		}
+		return fmt.Sprintf("%d h %d min", h, m)
+	default:
+		return fmt.Sprintf("%d days", int(d.Hours()/24))
+	}
 }
 
 // Ensure writes every credential file p binds: the reused host login's
@@ -59,14 +102,15 @@ func (pr *Projector) Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) err
 			}
 			msg := "reusing the host Claude login"
 			detail := map[string]any{"kind": "host_login", "hosts": c.Hosts, "refreshed": st.Refreshed}
-			if !st.Expires.IsZero() {
-				msg += " (expires " + st.Expires.Local().Format("15:04") + ")"
-				detail["expires"] = st.Expires.UTC().Format(time.RFC3339)
-			}
 			if st.Refreshed {
 				msg += ", just re-read from the host"
 			}
-			rep.OK(progress.StepCreds, msg+"; swapped in on egress to "+hosts, detail)
+			msg += "; swapped in on egress to " + hosts
+			if !st.Expires.IsZero() {
+				msg += "; " + ExpiryText(st.Expires, pr.now()) + "; renewed whenever you use claude on the host"
+				detail["expires"] = st.Expires.UTC().Format(time.RFC3339)
+			}
+			rep.OK(progress.StepCreds, msg, detail)
 			switch {
 			case st.LoginEnding:
 				rep.Info(progress.StepCreds, "the host login itself ends at "+st.LoginEnds.Local().Format("Jan 2 15:04")+": log in to claude on the host again before then", nil)

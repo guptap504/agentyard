@@ -294,8 +294,9 @@ func TestSpecGolden(t *testing.T) {
 		err  string
 	}{
 		{[]string{"spec"}, 2, "spec takes one agent"},
-		{[]string{"spec", "nope"}, 1, "no agent nope in ~/.smolmesh/mesh.yaml"},
-		{[]string{"spec", "trainer"}, 1, "no agent trainer"},
+		{[]string{"spec", "nope"}, 1, `no agent "nope" (agents: backend, frontend, infra, lead, trainer@devbox; see smolmesh list)`},
+		{[]string{"spec", "backnd"}, 1, "did you mean backend?"},
+		{[]string{"spec", "trainer"}, 1, `no agent "trainer": trainer is on host devbox, so write trainer@devbox`},
 	} {
 		if code := f.run(tc.args...); code != tc.code || !strings.Contains(f.err.String(), tc.err) {
 			t.Errorf("%v: exit %d, stderr %q", tc.args, code, f.err)
@@ -314,6 +315,8 @@ func TestAddRemove(t *testing.T) {
 	if want := "added my-docs (~/code/My Docs)\n" +
 		"  spec      ~/code/My Docs/.smolmesh.yaml\n" +
 		"  agent     claude, the harness's default model, permissions skip, lifecycle on-demand\n" +
+		"  toolchain none detected: the template has git, curl, ripgrep and jq (add toolchain init for more)\n" +
+		"  git       not a git repository: checkpoints, rollback and land need git (run git init in it to enable them)\n" +
 		"  template  ef0aa57237a1 isn't built yet: the first start builds it (about a minute), or run smolmesh build my-docs now\n" +
 		"next: smolmesh open my-docs\n"; f.out.String() != want || !strings.Contains(f.err.String(), "access.reads is ignored") {
 		t.Errorf("add output %q, stderr %q", f.out, f.err)
@@ -346,8 +349,10 @@ func TestAddRemove(t *testing.T) {
 	if want := "added api (~/code/api)\n" +
 		"  spec      ~/code/api/.smolmesh.yaml\n" +
 		"  agent     claude, model opus, permissions skip, lifecycle on-demand\n" +
+		"  toolchain the repo's .smolmesh.yaml sets its toolchain: detection skipped\n" +
 		"  egress    the repo asks for proxy.golang.org, sum.golang.org, mcp.linear.app\n" +
 		"  mcp       the repo asks for linear (https://mcp.linear.app/mcp); postgres (npx -y @modelcontextprotocol/server-postgres postgresql://localhost/dev)\n" +
+		"  git       not a git repository: checkpoints, rollback and land need git (run git init in it to enable them)\n" +
 		"  template  " + s.TemplateHash() + " is cached: the first start takes seconds\n" +
 		"next: smolmesh open api\n"; f.out.String() != want {
 		t.Errorf("add with requests:\n%s\nwant\n%s", f.out, want)
@@ -355,7 +360,10 @@ func TestAddRemove(t *testing.T) {
 	if code := f.run("add", "~/code/backend", "--name", "be2"); code != 1 || !strings.Contains(f.err.String(), "already registered as backend") {
 		t.Errorf("duplicate path: exit %d %q", code, f.err)
 	}
-	if code := f.run("add", "~/nope"); code != 1 || !strings.Contains(f.err.String(), "no such file") {
+	if code := f.run("add", "~/code/backend"); code != 0 || f.out.String() != "~/code/backend is already in the mesh as backend (smolmesh spec backend shows it)\n" {
+		t.Errorf("re-adding a registered path: exit %d %q %q", code, f.out, f.err)
+	}
+	if code := f.run("add", "~/nope"); code != 1 || f.err.String() != "smolmesh: no folder at ~/nope\n" {
 		t.Errorf("missing folder: exit %d %q", code, f.err)
 	}
 	if code := f.run("add"); code != 2 {
@@ -364,7 +372,7 @@ func TestAddRemove(t *testing.T) {
 	if code := f.run("remove", "backend"); code != 0 || !strings.HasPrefix(f.out.String(), "removed backend (also from projects.frontend.reads, orchestrator.lead.coordinates, peers.backend, peers.frontend, peers.trainer@devbox)") {
 		t.Errorf("remove: exit %d %q %q", code, f.out, f.err)
 	}
-	if code := f.run("remove", "backend"); code != 1 || !strings.Contains(f.err.String(), "no project backend") {
+	if code := f.run("remove", "backend"); code != 1 || !strings.Contains(f.err.String(), `no agent "backend" (agents: api, frontend, infra, lead, trainer@devbox; see smolmesh list)`) {
 		t.Errorf("remove twice: exit %d %q", code, f.err)
 	}
 }
@@ -423,8 +431,16 @@ func TestAddCreatesMeshInSmolmeshHome(t *testing.T) {
 
 func TestTopLevel(t *testing.T) {
 	f := newFixture(t)
-	if code := f.run(); code != 2 || !strings.Contains(f.err.String(), "Usage:") {
-		t.Errorf("no args: %d", code)
+	if code := f.run(); code != 0 || !strings.Contains(f.out.String(), "Start here\n") || strings.Contains(f.out.String(), "guest") ||
+		strings.Contains(f.out.String(), "PLAN.md") || strings.Contains(f.out.String(), "Getting started") {
+		t.Errorf("no args: %d\n%s", code, f.out)
+	}
+	if code := f.run("help", "guest"); code != 0 || !strings.Contains(f.out.String(), "smolmesh guest hook <Event>") {
+		t.Errorf("help guest: %d %q", code, f.out)
+	}
+	f.env.Getenv = func(k string) string { return map[string]string{"SMOLMESH_HOME": filepath.Join(f.home, "fresh")}[k] }
+	if code := f.run(); code != 0 || !strings.HasPrefix(f.out.String(), "Getting started:\n  smolmesh add <path>") {
+		t.Errorf("no args, no mesh: %d\n%s", code, f.out)
 	}
 	if code := f.run("frobnicate"); code != 2 || !strings.Contains(f.err.String(), `unknown command "frobnicate"`) {
 		t.Errorf("unknown: %d %q", code, f.err)
@@ -458,8 +474,8 @@ func (d *controlDaemon) Deny(t string) error { d.handed = append(d.handed, "deny
 
 func TestStatusAndHandOver(t *testing.T) {
 	f := newFixture(t)
-	if code := f.run("status"); code != 1 || !strings.Contains(f.err.String(), "daemon isn't running") {
-		t.Fatalf("status with no daemon: %d %q", code, f.err)
+	if code := f.run("status"); code != 0 || !strings.HasPrefix(f.out.String(), "daemon: not running (it starts on demand") || !strings.Contains(f.out.String(), "backend         unknown") {
+		t.Fatalf("status with no daemon: %d %q %q", code, f.out, f.err)
 	}
 	dir, err := os.MkdirTemp("", "smcli") // short: unix socket paths are capped
 	if err != nil {

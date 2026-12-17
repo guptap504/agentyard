@@ -407,7 +407,13 @@ windows:                           # Rex windows besides `agent`; all run in the
 - **`session: resume`** passes `--continue` only when the agent's state dir already has a conversation.
 - **Orchestrators** take the same override keys as projects, minus `reads` and `land`. They use Rex session `mesh` with one window per orchestrator, and mount `/projects/*` read-only.
 - **Start timers are the broker's.** No SessionStart within 10 s means `error`. A SessionStart with no empty input box within 5 s means `blocked`.
-- **`unknown` carries a reason** (`broker_restart` or `signals_disagree`), shown by `list --json`.
+- **`unknown` carries a reason** (`broker_restart`, `signals_disagree` or `daemon_down`), shown by `list --json`.
+- **Toolchain detection** (`add`, `detect`):
+  - **What it proposes:** pinned `init` lines for `debian:trixie` (Go, Node and its package manager, Python/uv, Rust, plus Debian packages for Ruby, the JDK, cmake and make), and the run-time egress the toolchain's package fetches need. It reads only the top level of the folder.
+  - **Where it writes:** the project's `mesh.yaml` entry, never the repo spec.
+  - **When it's skipped:** the repo spec sets `toolchain.init` or `image`, or another layer already installs that toolchain. For a non-trixie image it shows the proposal but doesn't write it.
+  - **Re-checking:** `smolmesh detect <p> [--apply]` shows the diff. It changes only the lines and hosts it wrote itself.
+  - **Build network:** template builds run with the network open. Only agents get an allowlist.
 - **Two state rules beyond the §3 table:**
   - while `waiting`, Claude's OSC status says `working` ("1 MCP task still running"), and that counts as agreeing;
   - a hook's `blocked` followed by a newer OSC `working` means `working` (the gap after an approval).
@@ -428,15 +434,31 @@ windows:                           # Rex windows besides `agent`; all run in the
 - **`session: fresh`** applies at spawn only. A running agent keeps its conversation, and smolmesh never types `/clear`.
 - **Stops and restarts** (e2e):
   - **A stopped agent restarts only for a new task.** That includes a user stop. A stop fails the in-flight tasks back to their senders, and nothing is retried on its own.
-  - **A block that vanished while the daemon was down counts as stopped,** not crashed. smolmesh never starts an agent on its own, so the agent waits for the next task.
+  - **A block that vanished while the daemon was down counts as stopped,** not crashed. Its working task fails ("closed while the smolmesh daemon was down"), its replies are held, and the agent waits for the next task: smolmesh never starts an agent on its own.
+  - **A Rex session that disappears is a stop** (you closed it, or its last tab, in Rex.app). So is closing the agent's window. Both stop the VM and fail the in-flight tasks as stopped by user.
+  - **A harness that exits idle stops its VM.** Nothing in flight means nothing to recover, and a running VM holds its memory (the user test found one left at 8 GB).
+  - **Failures to stop a VM are logged and audited** (`vm_stop_failed`), never swallowed.
+  - **The startup sweep** stops a VM that is running while its agent is stopped. It acts only when the `smolmesh.agent` label names that agent and `smolmesh.create` matches its recorded or planned create args, so other homes' VMs are never touched.
+  - **A session left with no windows after a stop is destroyed** (`session_destroyed`). A session emptied by you is still reused by the next start.
   - **Hooks from a stopped agent's old session are ignored.**
-- **`reset <project>`** fails or cancels the agent's open tasks and drops replies held for it, so a fresh agent never receives stale work.
+- **`reset <project>`** goes through the daemon when one runs. Tasks sent to the agent fail, tasks it sent are cancelled, and replies held for it are dropped, so a fresh agent never receives stale work.
+- **Config reload:** the daemon re-reads `mesh.yaml` before each control request and spawn, and every 2 s, and repo specs at most every 2 s.
+  - A file that doesn't parse leaves the last good config in use; `status` shows the error.
+  - **An added project** gets its agent socket at once.
+  - **A removed project** keeps running until stopped, but takes no new tasks and is forgotten once stopped.
+  - **Stale** means the running agent's resolved plan differs from the one it started with (template, labels, rendered config, launch argv), or the project was removed.
+  - **The spec step at start** says what changed (`model haiku → sonnet, egress +github.com`).
+- **Progress events beyond starts:**
+  - ops `task` (`task.created`, `held`, `queued`, `checkpoint`, `delivered`, `working`, `replied`, `returned`, `wait_ended`, `cancelled`, `failed`), `state` and `stop`;
+  - only start events are final, so these never end a CLI wait;
+  - the hub remembers the last 1000 for `smolmesh events --since DUR` and `--last N`;
+  - an agent filter also matches a task's sender and target.
 - **The broker applies `Spawned` when it requests the launch, not when the launch returns.** SessionStart can arrive first. The spawn retry delay applies to every relaunch path.
 - **A daemon restart ends any waiting `wait=true` call.** The reply is then typed in instead (§3), and the sender may go idle in between.
 - **A Rex session left with no windows is reused** by spawn and `open`. After a Rex restart, the session is recreated if closing its stale block removed it.
 - **Hooks are at-least-once.** Replayed hooks are flagged `replayed` and applied idempotently, and order within one guest is kept. The broker stores each agent's pty (`tty` in the SessionStart hook) for badge writes. A SessionStart that was spooled while the broker was down got no brief, so on replay the broker sends the brief as a typed message at the next stable idle.
 - **`max_turns_per_task`** counts every main-session prompt while the task is current, and only fails the task. It never sends a key.
-- **Deferred:** noticing repo spec changes between spawns (a file watcher), structured `deviations`/`breaking`, and remote peers (Phase 4).
+- **Deferred:** structured `deviations`/`breaking`, and remote peers (Phase 4).
 
 Personal `mesh.yaml` entries can override any spec key per project (e.g. `backend: { path: …, model: sonnet }`), but they don't own the spec. Peers and auth always come from `mesh.yaml`, never from a repo, so a cloned repo can't grant itself access.
 
@@ -444,17 +466,19 @@ Personal `mesh.yaml` entries can override any spec key per project (e.g. `backen
 
 | Command | Does |
 |---|---|
-| `smolmesh add <path>` / `remove` | Register a project in the mesh |
-| `smolmesh open <project>` | Create or attach the project's Rex session (agent + windows) |
+| `smolmesh add <path> [--peer P]… [--no-detect]` / `remove` | Register a project in the mesh. It detects the toolchain, warns if the folder isn't a git repo, and an already-registered path is a no-op |
+| `smolmesh peer` / `unpeer <a> <b> [--one-way]` | Let agents message each other (both ways by default), editing `mesh.yaml` with comments kept |
+| `smolmesh detect <project> [--apply]` | Re-run toolchain detection and show or apply the diff |
+| `smolmesh open <project> [--no-focus]` | Create or attach the project's Rex session (agent + windows), and show it in Rex.app (`session.select` through the app client; it launches Rex.app on the default server, and gives a Remote Control hint if the app refuses) |
 | `smolmesh shell <project> [-- cmd]` | Open a tab in the project's session that runs in its VM (as `agent`, in `/workspace`). `--host` opens a host shell instead |
 | `smolmesh up [projects…]` / `down` | Start resident agents / stop everything (the only bulk stop) |
 | `smolmesh stop` / `restart <project>` | Stop one agent explicitly / restart it to pick up spec changes |
 | `smolmesh list` | One line per agent, made for pipes (`fzf`, `jq`, scripts, web tools). See §8.1 |
-| `smolmesh status` | Agents, states, inboxes, active traces, subscription load. For people; its layout may change |
+| `smolmesh status` | Agents, states, inboxes, active traces, subscription load. For people; its layout may change. Works with no daemon (exit 0; `daemon_running` in JSON) |
 | `smolmesh accept` / `defer <task>` | Hand an inbound task to an agent you're driving |
 | `smolmesh approve` / `deny <task>` | Approval gate |
 | `smolmesh pause` / `resume` / `kill [trace]` | Emergency stops |
-| `smolmesh log [-f] [--trace T]` | Audit log |
+| `smolmesh log [-f] [--trace T]` | Audit log: sentences on a terminal, JSON when piped or with `--json` |
 | `smolmesh rollback <agent> <task>` | Restore the git checkpoint |
 | `smolmesh build [project]` | Build or refresh the template ahead of time |
 | `smolmesh events [--json] [agents…]` | Stream the daemon's live progress (each start's steps: spec, template, credentials, VM, render, Rex, harness, ready; recovery decisions). `up`, `open`, `restart` and `build` show the same events for their own agents |
@@ -496,6 +520,7 @@ Why JSON Lines and not one JSON array, and why it isn't the default:
 | 6 | `inbox` | Messages waiting (queued + awaiting `accept`/`approve`), e.g. `2` |
 | 7 | `path` | `~/code/backend` |
 | 8 | `description` | From the spec, as on the agent card |
+| 9 | `peers` | Who it may message, comma-separated (JSON: an array, never null) |
 
 **JSON fields** are a superset of the agent card (§4.1). Fields are only ever added. Absent values are `null`, never omitted.
 
@@ -505,7 +530,7 @@ Why JSON Lines and not one JSON array, and why it isn't the default:
 
 Behaviour:
 - **Shows the whole mesh, with no peer filtering.** You own the mesh. ACL filtering applies to agents calling `a2a_list_peers`, not to you on the host.
-- **Works without the daemon.** The registry is config (§4.1), so `list` reads `mesh.yaml` and the specs, and reports `state` as `unknown`. Remote agents whose link is down are also `unknown`, not dropped.
+- **Works without the daemon.** The registry is config (§4.1), so `list` reads `mesh.yaml` and the specs, and takes each agent's state from one `smolvm machine ls` call: `stopped` with no VM or a stopped one, `unknown` (`daemon_down`) with a running VM. An empty list on a terminal prints a hint to stderr. Remote agents whose link is down are also `unknown`, not dropped.
 - **Sorted** by address, local agents first. The order is stable, so `diff` between runs is meaningful.
 - **`-q`** prints addresses only, one per line. **`--state idle,blocked`**, `--host` and `--kind` filter in every format.
 - **Exit code** is `0` for an empty list. A non-zero exit means `list` itself failed (e.g. bad config), never "no matches".

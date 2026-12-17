@@ -28,6 +28,9 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 	if a == nil {
 		return fmt.Errorf("no local agent %s", addr)
 	}
+	if a.removed {
+		return fmt.Errorf("%s was removed from mesh.yaml: it runs until stopped, and isn't started again", addr)
+	}
 	a.stoppedByUser = false
 	if a.m.State(b.clk.Now()) == state.Stopped && !a.spawning {
 		a.relaunch, a.retryAfter = true, time.Time{}
@@ -52,6 +55,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	a.spawns++
 	if d != nil {
 		a.inflight = d
+		d.launch = true
 	}
 	recover := a.relaunch || (d != nil && d.redeliver)
 	op := a.op
@@ -100,7 +104,9 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 		return
 	}
 	a.op = ""
-	a.spec, a.spawnHash, a.relaunch, a.failure = s, p.Template.Hash, false, ""
+	a.spec, a.relaunch, a.failure = s, false, ""
+	a.want, a.wantPrint, a.specErr = s, planPrint(p), ""
+	a.spawnPrint, a.spawned, a.createdAs = a.wantPrint, summarize(s), p.Instance.Labels[spec.LabelCreate]
 	a.block, a.badge, a.samples, a.stoppedByUser = blk, "", nil, false
 	b.byBlock[blk.ID] = a
 	if a.ready == rep {
@@ -134,7 +140,16 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	if p, err = spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, HasConversation: has}); err != nil {
 		return
 	}
-	rep.OK(progress.StepSpec, specMsg(s, p), specDetail(s, p))
+	b.mu.Lock()
+	before := a.spawned
+	b.mu.Unlock()
+	sdetail := specDetail(s, p)
+	msg := specMsg(s, p)
+	if ch := changes(before, summarize(s)); len(ch) > 0 {
+		msg += " (changed since its last start: " + strings.Join(ch, ", ") + ")"
+		sdetail["changed"] = ch
+	}
+	rep.OK(progress.StepSpec, msg, sdetail)
 	// 2. The template: build it if missing (about a minute; the sender's
 	// progress says building).
 	rep.Begin(progress.StepTemplate)
@@ -175,11 +190,11 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	switch {
 	case m.Exists && labelsMatch(m.Labels, p.Instance.Labels):
 		if m.Running {
-			vmMsg = name + " is already running (its labels match the plan)"
+			vmMsg = name + " is already running (same template and create args as the plan)"
 			vdetail["action"] = "reused"
 		} else {
 			err = b.cfg.VM.Start(ctx, name)
-			vmMsg = "started " + name + " (it was stopped; its labels match the plan)"
+			vmMsg = "started " + name + " (it was stopped; same template and create args as the plan)"
 			vdetail["action"] = "started"
 		}
 	default:
@@ -211,8 +226,8 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	}
 	rep.OK(progress.StepVM, vmMsg, vdetail)
 	if create := createArgv(p); create != nil {
-		mmsg, md := mounts(create, b.cfg.Mesh.Home)
-		rep.Info(progress.StepVM, "mounts: "+mmsg, map[string]any{"mounts": md})
+		short, full, md := mounts(create, b.mesh().Home)
+		rep.Info(progress.StepVM, "mounts: "+short, map[string]any{"mounts": md, progress.DetailFull: "mounts: " + full})
 		hosts := egress(create)
 		rep.Info(progress.StepVM, egressMsg(hosts), map[string]any{"egress": hosts})
 	}
@@ -222,7 +237,7 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	if err = b.cfg.Harness.Render(ctx, s, p, created); err != nil {
 		return
 	}
-	rep.OK(progress.StepRender, "rendered "+s.Harness+"'s config into "+config.AbbrevPath(s.StateDir(b.cfg.Dir), b.cfg.Mesh.Home), map[string]any{"files": len(p.Render), "created": created})
+	rep.OK(progress.StepRender, "rendered "+s.Harness+"'s config into "+config.AbbrevPath(s.StateDir(b.cfg.Dir), b.mesh().Home), map[string]any{"files": len(p.Render), "created": created})
 	// 5. Rex: the agent window in the project's session.
 	rep.Begin(progress.StepRex)
 	envelope := ""
@@ -253,9 +268,9 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	}
 	rdetail := map[string]any{"session": p.Rex.Session, "session_id": blk.SessionID, "window": p.Rex.Window, "block": blk.ID, "new_session": !exists}
 	if exists {
-		rep.OK(progress.StepRex, fmt.Sprintf("window %s in the existing Rex session %s (block %s)", p.Rex.Window, p.Rex.Session, blk.ID), rdetail)
+		rep.OK(progress.StepRex, fmt.Sprintf("window %s in the existing Rex session %s (block %s)", p.Rex.Window, p.Rex.Session, shortID(blk.ID)), rdetail)
 	} else {
-		rep.OK(progress.StepRex, fmt.Sprintf("new Rex session %s with window %s (block %s)", p.Rex.Session, p.Rex.Window, blk.ID), rdetail)
+		rep.OK(progress.StepRex, fmt.Sprintf("new Rex session %s with window %s (block %s)", p.Rex.Session, p.Rex.Window, shortID(blk.ID)), rdetail)
 	}
 	var how []string
 	task := ""
@@ -392,8 +407,12 @@ func (b *Broker) onServerEvent(ev driver.Event) {
 				resub = append(resub, a)
 			}
 		case driver.EventSessionRemoved:
+			// The session went with the agent's block in it, and no
+			// child_exited came first (that would have taken the block
+			// away): a person closed the session or its last tab. That's
+			// a stop, like closing the window: its VM goes down too.
 			if a.block.ID != "" && a.block.SessionID == ev.SessionID {
-				b.exited(a)
+				b.userStopped(a, "session_closed")
 				kicks = append(kicks, a)
 			}
 			if a.watching == ev.SessionID {
@@ -434,11 +453,12 @@ func (b *Broker) onServerEvent(ev driver.Event) {
 // is re-delivered, which starts it again with --continue. Callers hold mu.
 func (b *Broker) exited(a *agent) {
 	now := b.clk.Now()
+	session := a.block.SessionID
 	a.m.Apply(state.ChildExited{At: now})
 	if a.block.ID != "" {
 		delete(b.byBlock, a.block.ID)
 	}
-	a.block, a.badge, a.samples, a.tty, a.exiting = driver.Block{}, "", nil, "", false
+	a.block, a.badge, a.samples, a.tty, a.exiting, a.workingOn = driver.Block{}, "", nil, "", false, ""
 	a.queue = slices.DeleteFunc(a.queue, func(d *delivery) bool { return d.kind == kindBrief }) // the next SessionStart briefs it
 	redo := a.inflight
 	if redo != nil && redo.confirm != nil {
@@ -469,7 +489,12 @@ func (b *Broker) exited(a *agent) {
 		a.op = progress.OpRecover
 		b.note(a.addr, progress.OpRecover, progress.StepRecover, "the harness exited with no hook (its VM, exec or Rex died): starting it again with --continue to re-deliver "+redone, map[string]any{"redeliver": redone})
 	default:
-		b.note(a.addr, progress.OpRecover, progress.StepRecover, "the harness exited with no hook (its VM, exec or Rex died); nothing was in flight, so it stays stopped until a message or smolmesh up", nil)
+		// Nothing to redo, so nothing starts it again: it's stopped, and a
+		// stopped agent's VM doesn't stay up (8 GB) on its own.
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, "the harness exited with no hook (its VM, exec or Rex died); nothing was in flight, so it stays stopped until a message or smolmesh up, and its VM is stopped", nil)
+		a.stopWhy = "idle_exit"
+		vm, addr := vmName(a.spec), a.addr
+		b.clk.AfterFunc(0, func() { _ = b.finishStop(addr, vm, session) })
 	}
 	b.audit(audit.Entry{Kind: "agent_exited", Agent: a.addr, Detail: map[string]any{"redeliver": redo != nil}})
 	b.persistLocked()

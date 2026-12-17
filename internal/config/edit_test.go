@@ -123,7 +123,7 @@ func TestRemoveProjectRefusals(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mesh.yaml")
 	os.WriteFile(path, []byte("projects:\n  a: { path: /a }\norchestrator:\n  lead: { coordinates: [a] }\n"), 0o600)
 	for name, want := range map[string]string{
-		"nope": "no project nope",
+		"nope": `no agent "nope" (agents: a, lead; see smolmesh list)`,
 		"lead": "lead is an orchestrator",
 		"a":    "orchestrator lead coordinates only a",
 	} {

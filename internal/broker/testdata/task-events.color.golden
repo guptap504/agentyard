@@ -1,0 +1,7 @@
+[1mbackend [0m  [36m→[0m task      t-1 from frontend: “Add page and page_size query params to GET /users (default page_size 5) and doc…”
+[1mbackend [0m  [32m✓[0m task      t-1 from frontend: checkpointed ~/code/backend at c0c0c0c (smolmesh rollback backend t-1 undoes the task)
+[1mbackend [0m  [32m✓[0m task      t-1 from frontend: delivered in 0.0s (typed into its pane)
+[1mbackend [0m  [2m·[0m task      t-1 from frontend: backend is working on it
+[1mbackend [0m  [32m✓[0m task      t-1 from frontend: replied in 30s (commit a1ed283; deviations)
+[1mfrontend[0m  [32m✓[0m task      t-1 to backend: reply returned to frontend's waiting a2a_send_task after 29s
+[1mbackend [0m  [2m·[0m state     idle

@@ -542,3 +542,48 @@ func TestCloseBlockInstanceAdopt(t *testing.T) {
 		t.Errorf("stale adopted block: %+v %v", c, err)
 	}
 }
+
+// Windows counts session.view's windows (Rex keeps a session with none);
+// DestroySession is session.destroy, and a gone session isn't an error.
+// Checked against a throwaway Rex 1.0.1 server: closing a session's last
+// block leaves it listed with no "windows" key in its view.
+func TestWindowsDestroySession(t *testing.T) {
+	s := newScript()
+	views := []string{`{"windows":[{"window_id":"` + winA + `"}]}`, `{"revision":2,"session_id":"` + sid + `","label":"backend"}`}
+	s.answerFn("session.view", func([]byte) (string, error) {
+		if len(views) == 0 {
+			return "", notFound()
+		}
+		v := views[0]
+		views = views[1:]
+		return v, nil
+	})
+	var destroyed []byte
+	s.answerFn("session.destroy", func(in []byte) (string, error) {
+		if destroyed != nil {
+			return "", &Error{Code: "session_not_found", Err: errors.New("exit status 3")}
+		}
+		destroyed = in
+		return `{}`, nil
+	})
+	d := New(WithRunner(s))
+	ctx := context.Background()
+	for _, want := range []int{1, 0} {
+		if n, err := d.Windows(ctx, sid); err != nil || n != want {
+			t.Errorf("Windows = %d, %v; want %d", n, err, want)
+		}
+	}
+	if _, err := d.Windows(ctx, sid); !errors.Is(err, ErrNoBlock) {
+		t.Errorf("Windows of a gone session: %v", err)
+	}
+	if err := d.DestroySession(ctx, sid); err != nil {
+		t.Fatal(err)
+	}
+	var in map[string]any
+	if json.Unmarshal(destroyed, &in); in["session_id"] != sid || in["undoable"] != nil {
+		t.Errorf("session.destroy args = %s", destroyed)
+	}
+	if err := d.DestroySession(ctx, sid); err != nil {
+		t.Errorf("destroying a gone session: %v", err)
+	}
+}

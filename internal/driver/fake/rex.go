@@ -22,6 +22,7 @@ type Rex struct {
 	launches []Launch
 	instance int // the server's instance: bumped by RestartServer
 	closes   []string
+	destroys []string
 
 	// OnWrite is called after every Write, e.g. to play the harness's
 	// reaction to a paste.
@@ -117,6 +118,20 @@ func (r *Rex) NewWindow(_ context.Context, argv []string) (driver.Block, error) 
 	r.mu.Unlock()
 	r.launched(b, argv)
 	return b, nil
+}
+
+// AddShell opens a window that isn't an agent's (a person's shell tab) in
+// the labelled session: no Launch is recorded and OnLaunch isn't called.
+func (r *Rex) AddShell(label string) (driver.Block, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.byLabel(label)
+	if s == nil {
+		return driver.Block{}, fmt.Errorf("fake rex: no session %q", label)
+	}
+	fb := &fakeBlock{id: r.id("b"), session: s.id}
+	r.blocks[fb.id] = fb
+	return driver.Block{SessionID: s.id, ID: fb.id, Instance: r.instanceID()}, nil
 }
 
 func (r *Rex) addBlock(s *session, argv []string) driver.Block {
@@ -324,6 +339,59 @@ func (r *Rex) Closes() []string {
 	return append([]string(nil), r.closes...)
 }
 
+// Windows counts the session's open blocks (one window each).
+func (r *Rex) Windows(_ context.Context, sessionID string) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.sessions[sessionID]
+	if s == nil || s.removed {
+		return 0, fmt.Errorf("fake rex: session %s: %w", sessionID, driver.ErrNoBlock)
+	}
+	n := 0
+	for _, b := range r.blocks {
+		if b.session == s.id && !b.closed {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// DestroySession is session.destroy: like KillSession, by ID, and
+// recorded. A session that's gone is not an error.
+func (r *Rex) DestroySession(_ context.Context, sessionID string) error {
+	r.mu.Lock()
+	s := r.sessions[sessionID]
+	if s == nil || s.removed {
+		r.mu.Unlock()
+		return nil
+	}
+	r.destroys = append(r.destroys, sessionID)
+	label := s.label
+	r.mu.Unlock()
+	r.KillSession(label)
+	return nil
+}
+
+// Destroys lists the sessions DestroySession ended, in order.
+func (r *Rex) Destroys() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.destroys...)
+}
+
+// Sessions lists the labels of the sessions that exist.
+func (r *Rex) Sessions() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, s := range r.sessions {
+		if !s.removed {
+			out = append(out, s.label)
+		}
+	}
+	return out
+}
+
 func (r *Rex) instanceID() string { return fmt.Sprintf("inst-%d", r.instance) }
 
 // Instance is the server's instance id; RestartServer changes it.
@@ -358,7 +426,7 @@ func (r *Rex) KillSession(label string) {
 	s.removed = true
 	for _, b := range r.blocks {
 		if b.session == s.id {
-			b.exited = true
+			b.exited, b.closed = true, true
 		}
 	}
 	ev := driver.Event{Kind: driver.EventSessionRemoved, SessionID: s.id, Label: s.label}

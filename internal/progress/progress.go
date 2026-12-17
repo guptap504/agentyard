@@ -30,6 +30,9 @@ const (
 	OpTask    Op = "spawn-for-task" // a message arrived for a stopped agent
 	OpRecover Op = "recover"        // the harness, its VM or Rex died; or the daemon restarted
 	OpBuild   Op = "build"          // smolmesh build
+	OpStop    Op = "stop"           // the agent was stopped: smolmesh stop or down, its window or session closed, /exit
+	OpTasks   Op = "task"           // a delegated task's life: created, held, delivered, replied, returned, failed
+	OpState   Op = "state"          // the agent's state changed (idle, working, blocked, waiting, stopped)
 )
 
 // Status is what an event says about its step.
@@ -58,6 +61,26 @@ const (
 	StepStop           = "stop"            // restart: the old harness and VM stopped
 	StepRecover        = "recover"         // what recovery decided (relaunch, re-deliver, adopt)
 	StepOpen           = "open"            // smolmesh open: the session and its windows
+
+	// Op task: one task's life, reported under its target agent (task.returned
+	// under its sender). Detail always has DetailTask, "from", "to", "trace".
+	StepTaskCreated    = "task.created"    // a2a_send_task made it: from → to, a preview of the message
+	StepTaskHeld       = "task.held"       // the inbound policy or approval holds it, and why
+	StepTaskQueued     = "task.queued"     // it waits for the target: working, stopped, starting…
+	StepTaskCheckpoint = "task.checkpoint" // the target's folder was checkpointed (short sha)
+	StepTaskDelivered  = "task.delivered"  // typed into the target's pane, or its first prompt (latency)
+	StepTaskWorking    = "task.working"    // the target is working on it
+	StepTaskReplied    = "task.replied"    // a2a_reply: elapsed, commit, breaking/deviations
+	StepTaskReturned   = "task.returned"   // the result reached the sender: the waiting call, typed in, or read
+	StepTaskWaitEnded  = "task.wait_ended" // the sender's waiting call ended first (timeout or it left); the reply will be typed in
+	StepTaskCancelled  = "task.cancelled"  // the sender cancelled it
+	StepTaskFailed     = "task.failed"     // it failed (stopped, denied, undeliverable, max turns)
+
+	// Op state: the agent's state changed. Detail has DetailState and,
+	// if any, "reason" and DetailTask.
+	StepState = "state"
+	// Op stop: the agent stopped, and how its VM and session were left.
+	StepStopped = "stopped"
 )
 
 // Well-known Detail keys.
@@ -65,6 +88,10 @@ const (
 	DetailError = "error" // the error, on a fail
 	DetailHint  = "hint"  // the next command to run, on a fail
 	DetailState = "state" // the agent state, on ready
+	DetailTask  = "task"  // the task id, on task events
+	// DetailFull is Msg with every item listed, where Msg shortens a long
+	// list ("and 2 more"); renderers show it with -v.
+	DetailFull = "full"
 )
 
 // Event is one step's news.
@@ -116,9 +143,30 @@ func (e *Event) UnmarshalJSON(b []byte) error {
 }
 
 // Final reports whether the event ends a start: ready (ok or fail), or
-// any failed step.
+// any failed step. Task, state and stop events never end a start.
 func (e Event) Final() bool {
+	if !e.Spawn() {
+		return false
+	}
 	return e.Status == Fail || (e.Step == StepReady && e.Status == OK)
+}
+
+// Spawn reports whether the event is part of bringing an agent up (or
+// building its template), rather than news about tasks, state or a stop.
+func (e Event) Spawn() bool {
+	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop
+}
+
+// Involves reports whether the event concerns agent: it's the event's
+// agent, or a task event's sender or target.
+func (e Event) Involves(agent string) bool {
+	if e.Agent == agent {
+		return true
+	}
+	if e.Op == OpTasks {
+		return e.Str("from") == agent || e.Str("to") == agent
+	}
+	return false
 }
 
 // Verbose reports whether the event is only shown with -v.

@@ -41,6 +41,7 @@ const (
 	MethodRestart  = "restart"  // AgentParams → {}
 	MethodOpen     = "open"     // AgentParams → OpenResult
 	MethodShutdown = "shutdown" // → {}; the daemon exits, agents keep running
+	MethodReset    = "reset"    // AgentParams → ResetResult (a Resetter daemon only)
 )
 
 // SocketPath is the daemon's control socket.
@@ -68,6 +69,11 @@ type DaemonInfo struct {
 	Login     time.Time `json:"login_expires"`        // the projected host login's expiry (zero if unknown)
 	Notice    string    `json:"notice,omitempty"`     // e.g. "run claude on the host once" (§11 decision 6)
 	LastError string    `json:"last_error,omitempty"` // the last credentials check error
+	// MeshError is why the last edit of mesh.yaml (or a repo's
+	// .smolmesh.yaml) didn't load: the daemon runs on the last good one.
+	MeshError string `json:"mesh_error,omitempty"`
+	// MeshLoaded is when the daemon last loaded mesh.yaml.
+	MeshLoaded time.Time `json:"mesh_loaded,omitzero"`
 }
 
 // AgentParams names one agent.
@@ -78,6 +84,24 @@ type AgentParams struct {
 // AgentsParams names agents; none means the default set.
 type AgentsParams struct {
 	Agents []string `json:"agents"`
+}
+
+// EventsParams subscribes to progress events (MethodEvents): the agents'
+// (none: every agent's), first replaying the remembered ones from the last
+// SinceMS milliseconds and/or the Last of them (both 0: no replay). A
+// daemon without replay ignores the two.
+type EventsParams struct {
+	Agents  []string `json:"agents"`
+	SinceMS int64    `json:"since_ms,omitempty"`
+	Last    int      `json:"last,omitempty"`
+}
+
+// ResetResult is what `smolmesh reset` did to the agent's tasks before its
+// state was wiped.
+type ResetResult struct {
+	Failed    []string `json:"failed"`    // open tasks sent to it: failed back to their senders
+	Cancelled []string `json:"cancelled"` // open tasks it sent: cancelled
+	Dropped   []string `json:"dropped"`   // replies held for it: dropped
 }
 
 // AgentsResult is what a bulk command did, per agent.
@@ -109,6 +133,25 @@ type Progress interface {
 	// SubscribeEvents returns the agents' events (none named: every
 	// agent's) until cancel, which closes the channel.
 	SubscribeEvents(agents []string) (<-chan progress.Event, func())
+}
+
+// Replayer is a Progress daemon that remembers recent events, so a
+// subscription can start with them (`smolmesh events --since 10m`).
+type Replayer interface {
+	SubscribeEventsReplay(agents []string, r progress.Replay) (<-chan progress.Event, func())
+}
+
+// Resetter is a daemon that can forget an agent's tasks before `smolmesh
+// reset` wipes its state.
+type Resetter interface {
+	ResetAgent(ctx context.Context, agent string) (ResetResult, error)
+}
+
+// Reloader is a daemon that re-reads its config when it changed; the
+// server calls ReloadConfig before each request, so a command never acts
+// on an old mesh.yaml.
+type Reloader interface {
+	ReloadConfig()
 }
 
 // TaskParams names a task.
@@ -172,6 +215,9 @@ func serveConn(ctx context.Context, c net.Conn, d Daemon) {
 }
 
 func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any, error) {
+	if r, ok := d.(Reloader); ok {
+		r.ReloadConfig()
+	}
 	switch m.Method {
 	case MethodLive:
 		return d.Live(ctx)
@@ -199,11 +245,21 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		if !ok {
 			return nil, fmt.Errorf("unknown method %s", m.Method)
 		}
-		var p AgentsParams
+		var p EventsParams
 		if err := m.DecodeParams(&p); err != nil {
 			return nil, err
 		}
-		events, cancel := ps.SubscribeEvents(p.Agents)
+		var events <-chan progress.Event
+		var cancel func()
+		if rp, ok := d.(Replayer); ok && (p.SinceMS > 0 || p.Last > 0) {
+			r := progress.Replay{Last: p.Last}
+			if p.SinceMS > 0 {
+				r.Since = time.Now().Add(-time.Duration(p.SinceMS) * time.Millisecond)
+			}
+			events, cancel = rp.SubscribeEventsReplay(p.Agents, r)
+		} else {
+			events, cancel = ps.SubscribeEvents(p.Agents)
+		}
 		go func() {
 			defer cancel()
 			for {
@@ -232,6 +288,16 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		}
 		f := map[string]func(string) error{MethodAccept: d.Accept, MethodApprove: d.Approve, MethodDeny: d.Deny}[m.Method]
 		return struct{}{}, f(p.TaskID)
+	case MethodReset:
+		rs, ok := d.(Resetter)
+		if !ok {
+			return nil, fmt.Errorf("unknown method %s", m.Method)
+		}
+		var p AgentParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		return rs.ResetAgent(ctx, p.Agent)
 	}
 	lc, ok := d.(Lifecycle)
 	if !ok {
@@ -396,6 +462,15 @@ func (c *Client) Open(ctx context.Context, agent string) (OpenResult, error) {
 	return r, err
 }
 
+// Reset forgets the agent's tasks before its state is wiped: its open
+// tasks fail or are cancelled, and replies held for it are dropped. The
+// agent must be stopped. An older daemon says "unknown method reset".
+func (c *Client) Reset(ctx context.Context, agent string) (ResetResult, error) {
+	var r ResetResult
+	err := c.call(ctx, MethodReset, AgentParams{Agent: agent}, &r)
+	return r, err
+}
+
 // Shutdown stops the daemon; agents keep running.
 func (c *Client) Shutdown(ctx context.Context) error {
 	return c.call(ctx, MethodShutdown, nil, nil)
@@ -480,11 +555,19 @@ func (s *EventStream) Close() {
 // can't race its own events. A daemon that can't stream them returns
 // progress.ErrUnsupported.
 func (c *Client) Events(ctx context.Context, agents []string) (*EventStream, error) {
+	return c.EventsReplay(ctx, agents, 0, 0)
+}
+
+// EventsReplay is Events, starting with the daemon's remembered events
+// from the last since and/or the last n of them (`smolmesh events --since
+// 10m`, `--last 50`). A daemon that doesn't remember events streams live
+// ones only.
+func (c *Client) EventsReplay(ctx context.Context, agents []string, since time.Duration, n int) (*EventStream, error) {
 	conn, err := c.conn(ctx)
 	if err != nil {
 		return nil, err
 	}
-	req, err := wire.NewRequest(1, MethodEvents, AgentsParams{Agents: agents})
+	req, err := wire.NewRequest(1, MethodEvents, EventsParams{Agents: agents, SinceMS: since.Milliseconds(), Last: n})
 	if err != nil {
 		conn.Close()
 		return nil, err

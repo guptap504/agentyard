@@ -94,7 +94,7 @@ peers: { frontend: [backend], backend: [frontend] }
 	}
 	defer b.Close()
 	quit := make(chan struct{})
-	d := &Daemon{Broker: b, mesh: m, specs: specs, quit: func() { close(quit) }, started: time.Now(), log: slog.New(slog.DiscardHandler)}
+	d := &Daemon{Broker: b, quit: func() { close(quit) }, started: time.Now(), log: slog.New(slog.DiscardHandler)}
 	ctx := context.Background()
 
 	res, err := d.Up(ctx, nil)
@@ -160,7 +160,7 @@ func TestOpenStartFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	d := &Daemon{Broker: b, mesh: m, specs: specs, quit: func() {}, started: time.Now(), log: lg, hub: hub}
+	d := &Daemon{Broker: b, quit: func() {}, started: time.Now(), log: lg, hub: hub}
 	events, cancel := d.SubscribeEvents([]string{"backend"})
 	defer cancel()
 	start := time.Now()
@@ -180,5 +180,102 @@ func TestOpenStartFailure(t *testing.T) {
 	}
 	if !strings.Contains(logBuf.String(), `"step":"vm","status":"fail"`) {
 		t.Errorf("daemon log:\n%s", logBuf.String())
+	}
+}
+
+// fakeDaemon is a Daemon over fake drivers, wired the way Run wires the
+// real one: mesh.yaml in its home, every spawn resolving through a reload.
+func fakeDaemon(t *testing.T, meshText string) (*Daemon, string) {
+	t.Helper()
+	home := t.TempDir()
+	path := config.MeshFile(home)
+	if err := os.WriteFile(path, []byte(meshText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stamp, _ := stampOf(path)
+	m, err := config.LoadMesh(path, "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &Daemon{o: Options{Dir: home, UserHome: "/home/me"}, quit: func() {}, started: time.Now(), log: slog.New(slog.DiscardHandler), meshStamp: stamp, hub: &progress.Hub{}}
+	b, err := broker.New(broker.Config{Dir: home, Mesh: m, VM: fake.NewVM(), Rex: fake.NewRex(), Templates: allTemplates{}, Harness: &fake.Harness{}, Progress: d.hub,
+		Resolve: func(addr string) (*spec.Spec, error) { d.ReloadConfig(); return spec.Resolve(d.Broker.Mesh(), addr) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Broker = b
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(b.Close)
+	return d, path
+}
+
+// allTemplates has every template.
+type allTemplates struct{}
+
+func (allTemplates) Have(context.Context, spec.TemplatePlan) (bool, error) { return true, nil }
+func (allTemplates) Build(context.Context, spec.TemplatePlan) error         { return nil }
+
+// rewrite replaces a file so that its stamp surely changes.
+func rewrite(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Duration(len(text)) * time.Second)
+	os.Chtimes(path, later, later)
+}
+
+// B1: a project added to mesh.yaml while the daemon runs can be started
+// at once; a mesh.yaml that doesn't parse keeps the last good mesh and
+// says why (in errors and in status) until it's fixed.
+func TestReloadMesh(t *testing.T) {
+	root := t.TempDir()
+	for _, p := range []string{"backend", "docs"} {
+		os.MkdirAll(filepath.Join(root, p), 0o755)
+	}
+	one := "projects:\n  backend: { path: " + root + "/backend }\n"
+	d, path := fakeDaemon(t, one)
+	ctx := context.Background()
+	if _, err := d.Up(ctx, []string{"docs"}); err == nil || !strings.Contains(err.Error(), `no local agent "docs"`) || !strings.Contains(err.Error(), "(agents: backend)") {
+		t.Fatalf("up docs before the edit: %v", err)
+	}
+	rewrite(t, path, one+"  docs: { path: "+root+"/docs }\n")
+	d.ReloadConfig()
+	if res, err := d.Up(ctx, []string{"docs"}); err != nil || res["docs"] != "starting" {
+		t.Fatalf("up docs after the edit: %v %v", res, err)
+	}
+	waitFor(t, func() bool { _, ok := d.AgentBlock("docs"); return ok })
+
+	rewrite(t, path, "projects:\n  backend: { path: "+root+"/backend, modle: x }\n")
+	d.ReloadConfig()
+	if e := d.Info().MeshError; !strings.Contains(e, "modle") {
+		t.Errorf("status mesh error = %q", e)
+	}
+	if _, err := d.specOf("nope"); err == nil || !strings.Contains(err.Error(), "the last edit of mesh.yaml didn't load") {
+		t.Errorf("specOf with a bad mesh: %v", err)
+	}
+	if _, err := d.specOf("docs"); err != nil {
+		t.Errorf("the last good mesh is gone: %v", err)
+	}
+	rewrite(t, path, one)
+	d.ReloadConfig()
+	if e := d.Info().MeshError; e != "" {
+		t.Errorf("mesh error after the fix = %q", e)
+	}
+	// docs left the mesh but still runs: stop and down still reach it.
+	if _, err := d.specOf("docs"); err == nil || !strings.Contains(err.Error(), "was removed") {
+		t.Errorf("specOf a removed running agent: %v", err)
+	}
+	if msg := d.shutdownMsg(); msg != "shutting down; 1 agent(s) keep running (docs): the next daemon adopts them" {
+		t.Errorf("shutdown msg = %q", msg)
+	}
+	res, err := d.Down(ctx)
+	if err != nil || res["docs"] != "stopped" {
+		t.Errorf("down = %v, %v", res, err)
+	}
+	if msg := d.shutdownMsg(); msg != "shutting down after smolmesh down: every agent is stopped" {
+		t.Errorf("shutdown msg after down = %q", msg)
 	}
 }

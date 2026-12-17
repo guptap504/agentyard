@@ -10,6 +10,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/audit"
 	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/state"
 	"github.com/smolmesh/smolmesh/internal/wire"
 )
@@ -64,6 +65,12 @@ type agentRecord struct {
 	Block         driver.Block `json:"block"`
 	Current       string       `json:"current,omitempty"`
 	StoppedByUser bool         `json:"stopped_by_user,omitempty"`
+	// What the running instance was started from: its plan's fingerprint
+	// (stale detection), its spec (to say what changed), and its
+	// smolmesh.create label (the startup sweep: only VMs this home made).
+	Print   string       `json:"print,omitempty"`
+	Spawned *specSummary `json:"spawned,omitempty"`
+	Create  string       `json:"create,omitempty"`
 }
 
 func (t *Task) record() taskRecord {
@@ -108,7 +115,7 @@ func (b *Broker) persistLocked() {
 		put(keyTask+t.ID, t.record())
 	}
 	for _, a := range b.agents {
-		put(keyAgent+a.addr, agentRecord{Block: a.block, Current: a.current, StoppedByUser: a.stoppedByUser})
+		put(keyAgent+a.addr, agentRecord{Block: a.block, Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs})
 	}
 }
 
@@ -158,12 +165,20 @@ func (b *Broker) load() (map[string]agentRecord, error) {
 
 // reconcile matches one agent's persisted record with what's running now.
 // Called without the lock.
-//   - VM not running: stopped.
 //   - its block is from an older Rex instance (Rex restarted): the block is
 //     a plain shell now; close it and relaunch with --continue.
 //   - its block is alive under this instance: adopt it and follow its
 //     session; the agent stays unknown (broker_restart) until a hook.
-//   - otherwise (no block, or gone or exited): stopped.
+//   - it had a block that's gone (exited, closed, or its VM stopped) while
+//     the daemon was down: stopped, as if a person stopped it ("Stops and
+//     restarts"). The task it was working on fails back; nothing restarts
+//     it except a new task.
+//   - no block: stopped.
+//
+// A stopped agent's VM that still runs is stopped (the startup sweep), but
+// only if it's labelled as this home's: smolmesh.agent is the agent and
+// smolmesh.create is one this home made (the create args hold the home's
+// paths, so another home's VM never matches).
 func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	ctx := b.ctx
 	m, err := b.cfg.VM.Machine(ctx, vmName(a.spec))
@@ -173,6 +188,8 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	blk := rec.Block
 	how := "stopped"
 	switch {
+	case !m.Running && blk.ID != "":
+		how = "vanished"
 	case !m.Running:
 	case blk.ID == "" && b.cfg.Store == nil:
 		how = "unknown" // no record to go by: wait for a hook, as before persistence
@@ -189,26 +206,31 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 		c, err := b.cfg.Rex.Capture(ctx, blk.ID)
 		switch {
 		case errors.Is(err, driver.ErrNoBlock):
+			how = "vanished"
 		case err != nil:
 			return fmt.Errorf("broker: %s: capture %s: %w", a.addr, blk.ID, err)
 		case !c.Exited:
 			how = "adopted"
+		default:
+			how = "vanished"
 		}
 	}
+	sweep := (how == "stopped" || how == "vanished") && m.Running && b.ours(a, m, rec)
 
 	b.mu.Lock()
 	now := b.clk.Now()
 	a.stoppedByUser = rec.StoppedByUser
+	a.spawnPrint, a.spawned, a.createdAs = rec.Print, rec.Spawned, rec.Create
 	if t := b.tasks[rec.Current]; t != nil && t.open() && t.To == a.addr {
 		a.current = t.ID
 	}
 	switch how {
 	case "adopted":
-		b.note(a.addr, progress.OpRecover, progress.StepRecover, "adopted the running agent (block "+blk.ID+"): unknown until its next hook", map[string]any{"block": blk.ID})
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, "adopted the running agent (block "+shortID(blk.ID)+"): unknown until its next hook", map[string]any{"block": blk.ID})
 		a.block = blk
 		b.byBlock[blk.ID] = a
 		if t := b.tasks[a.current]; t != nil {
-			a.turn = b.taskDelivery(t, a.spec.Land) // re-delivered if it dies mid-turn
+			a.turn = b.taskDelivery(t, a.policy().Land) // re-delivered if it dies mid-turn
 		}
 	case "stale":
 		a.m.Apply(state.ChildExited{At: now})
@@ -216,15 +238,57 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 		b.note(a.addr, progress.OpRecover, progress.StepRecover, "its window is from before a Rex restart (a plain shell now): closed it; relaunching with --continue", map[string]any{"block": blk.ID})
 	case "unknown":
 		b.note(a.addr, progress.OpRecover, progress.StepRecover, "its VM is running: unknown until its next hook", nil)
+	case "vanished":
+		a.m.Apply(state.ChildExited{At: now})
+		a.stoppedByUser, a.stopWhy, a.current, a.spawnPrint = true, "vanished", "", ""
+		var failed []string
+		for _, t := range b.sortedTasks() {
+			if t.To == a.addr && t.open() && t.Status == wire.TaskWorking {
+				b.failTask(t, "stopped: "+a.addr+"'s window closed while the smolmesh daemon was down")
+				failed = append(failed, t.ID)
+			}
+		}
+		msg := "its window closed while the daemon was down: it counts as stopped, and only a new task or smolmesh up starts it"
+		if len(failed) > 0 {
+			msg += "; " + strings.Join(failed, ", ") + " failed back to the sender"
+		}
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, msg, map[string]any{"block": blk.ID, "failed": failed})
 	case "stopped":
 		a.m.Apply(state.ChildExited{At: now})
+		a.spawnPrint = ""
 	}
-	b.audit(audit.Entry{Kind: "reconciled", Agent: a.addr, Detail: map[string]any{"block": blk.ID, "as": how}})
+	if sweep {
+		if how == "stopped" {
+			a.stopWhy = "sweep"
+		}
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, "its VM "+m.Name+" is running with no agent in it: stopping it", map[string]any{"vm": m.Name})
+	}
+	b.audit(audit.Entry{Kind: "reconciled", Agent: a.addr, Detail: map[string]any{"block": blk.ID, "as": how, "vm_running": m.Running, "sweep": sweep}})
 	b.mu.Unlock()
 	if how == "adopted" {
 		b.watch(a, blk.SessionID)
 	}
+	if sweep {
+		_ = b.finishStop(a.addr, m.Name, "") // reported and audited there
+	}
 	return nil
+}
+
+// ours reports whether a running VM is this home's instance of the agent:
+// labelled for it, from a create this home recorded or would run now.
+func (b *Broker) ours(a *agent, m driver.Machine, rec agentRecord) bool {
+	if m.Labels[spec.LabelAgent] != a.spec.Name {
+		return false
+	}
+	create := m.Labels[spec.LabelCreate]
+	if create == "" {
+		return false
+	}
+	if create == rec.Create {
+		return true
+	}
+	p, err := spec.PlanSpawn(a.spec, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ})
+	return err == nil && p.Instance.Labels[spec.LabelCreate] == create
 }
 
 // requeue rebuilds the delivery queues from the loaded tasks: tasks not
@@ -241,9 +305,9 @@ func (b *Broker) requeue() {
 			}
 			switch {
 			case t.Status == wire.TaskSubmitted || t.Status == wire.TaskAwaitingApproval:
-				b.enqueue(a, b.taskDelivery(t, a.spec.Land), false)
+				b.enqueue(a, b.taskDelivery(t, a.policy().Land), false)
 			case a.block.ID == "": // working, but its agent is gone: recovery
-				d := b.taskDelivery(t, a.spec.Land)
+				d := b.taskDelivery(t, a.policy().Land)
 				d.redeliver = true
 				b.enqueue(a, d, false)
 			}

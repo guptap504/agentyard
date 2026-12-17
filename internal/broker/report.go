@@ -81,9 +81,11 @@ func orNone(s string) string {
 }
 
 // mounts lists a create argv's -v mounts as "guest ← host" (read-only
-// marked), host paths with ~.
-func mounts(argv []string, home string) (msg string, detail []map[string]any) {
-	var parts []string
+// marked), host paths with ~: short is the first in full and the rest by
+// guest path ("/workspace ← ~/code/x, and 2 more (/state, /opt/smolmesh)"),
+// full is every one.
+func mounts(argv []string, home string) (short, full string, detail []map[string]any) {
+	var parts, guests []string
 	for i := 0; i+1 < len(argv); i++ {
 		if argv[i] != "-v" && argv[i] != "--volume" {
 			continue
@@ -100,9 +102,32 @@ func mounts(argv []string, home string) (msg string, detail []map[string]any) {
 			p += " (ro)"
 		}
 		parts = append(parts, p)
+		guests = append(guests, guest)
 		detail = append(detail, map[string]any{"host": host, "guest": guest, "ro": ro})
 	}
-	return strings.Join(parts, ", "), detail
+	full = strings.Join(parts, ", ")
+	switch len(parts) {
+	case 0:
+		return "none", "none", nil
+	case 1:
+		return full, full, detail
+	}
+	return fmt.Sprintf("%s, and %d more (%s)", parts[0], len(parts)-1, strings.Join(guests[1:], ", ")), full, detail
+}
+
+// shortID shortens a Rex id for people: the last 8 hex digits of its UUID,
+// so "block:01a28551-a4c8-7d69-a8b6-3fb1d55758d5" is "d55758d5" (UUIDv7s
+// made together share their first digits). Ids of another shape are kept;
+// progress details always carry the full id.
+func shortID(id string) string {
+	_, rest, ok := strings.Cut(id, ":")
+	if !ok {
+		rest = id
+	}
+	if strings.Count(rest, "-") < 4 || len(rest) < 8 {
+		return id
+	}
+	return rest[len(rest)-8:]
 }
 
 // egress lists a create argv's --allow-host entries.

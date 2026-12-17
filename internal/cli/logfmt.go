@@ -1,0 +1,383 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/smolmesh/smolmesh/internal/audit"
+)
+
+// logPrinter renders audit entries as sentences for a person at a
+// terminal: "00:15:14  frontend → backend  t-1  task created (826 bytes,
+// waits)". Piped output and --json keep the raw columns.
+type logPrinter struct {
+	w       io.Writer
+	loc     *time.Location
+	color   bool
+	now     time.Time
+	day     string               // the date of the last entry printed
+	created map[string]time.Time // task → when it was created, for "replied in 30 s"
+	who     int                  // width of the who column so far
+}
+
+func newLogPrinter(w io.Writer, loc *time.Location, color bool, now time.Time) *logPrinter {
+	return &logPrinter{w: w, loc: loc, color: color, now: now, created: map[string]time.Time{}, who: 8}
+}
+
+// see records what later sentences need (task creation times) without
+// printing: entries before -n's cut still count.
+func (p *logPrinter) see(e audit.Entry) {
+	if e.Kind == "task_created" && e.Task != "" {
+		p.created[e.Task] = e.At
+	}
+	p.who = max(p.who, utf8.RuneCountInString(p.whoOf(e)))
+}
+
+// whoOf is the entry's who column: the agent, or "from → to" for a new task.
+func (p *logPrinter) whoOf(e audit.Entry) string {
+	if e.Kind == "task_created" {
+		if to := detailStr(e.Detail, "to"); to != "" {
+			return e.Agent + " → " + to
+		}
+	}
+	if e.Agent == "" {
+		return "smolmesh"
+	}
+	return e.Agent
+}
+
+func (p *logPrinter) paint(code, s string) string {
+	if !p.color || code == "" {
+		return s
+	}
+	return "\x1b[" + code + "m" + s + "\x1b[0m"
+}
+
+func (p *logPrinter) print(e audit.Entry) {
+	p.see(e)
+	at := e.At.In(p.loc)
+	if day := at.Format("Mon Jan 2"); day != p.day {
+		if p.day != "" || day != p.now.In(p.loc).Format("Mon Jan 2") {
+			fmt.Fprintln(p.w, p.paint("1", day))
+		}
+		p.day = day
+	}
+	who := p.whoOf(e)
+	task := e.Task
+	if task == "" {
+		task = "-"
+	}
+	text, code := p.sentence(e)
+	fmt.Fprintf(p.w, "%s  %s%s  %-5s  %s\n", p.paint("2", at.Format("15:04:05")), who, strings.Repeat(" ", p.who-utf8.RuneCountInString(who)), task, p.paint(code, text))
+}
+
+// sentence is one entry kind as words, and its colour (SGR code).
+func (p *logPrinter) sentence(e audit.Entry) (string, string) {
+	d := e.Detail
+	what := deliveryWhat(detailStr(d, "kind"))
+	switch e.Kind {
+	case "task_created":
+		var parts []string
+		if n, ok := detailNum(d, "bytes"); ok {
+			parts = append(parts, fmt.Sprintf("%d bytes", int(n)))
+		}
+		if w, ok := d["wait"].(bool); ok {
+			parts = append(parts, map[bool]string{true: "waits", false: "doesn't wait"}[w])
+		}
+		if h, ok := detailNum(d, "hop"); ok && h > 1 {
+			parts = append(parts, fmt.Sprintf("hop %d", int(h)))
+		}
+		return "task created" + paren(parts), "1"
+	case "queued":
+		s := "queued " + what
+		if n, ok := detailNum(d, "bytes"); ok {
+			s += fmt.Sprintf(" (%d bytes)", int(n))
+		}
+		if b, _ := d["redeliver"].(bool); b {
+			s += ", to deliver again"
+		}
+		return s, ""
+	case "typed":
+		s := "typed " + what + " into its pane"
+		if n, ok := detailNum(d, "attempt"); ok && n > 1 {
+			s += fmt.Sprintf(" (attempt %d)", int(n))
+		}
+		return s, ""
+	case "delivered":
+		s := "delivered " + what
+		if ms, ok := detailNum(d, "latency_ms"); ok {
+			s += " in " + seconds(time.Duration(ms)*time.Millisecond)
+		}
+		if n, ok := detailNum(d, "attempts"); ok && n > 1 {
+			s += fmt.Sprintf(" (%d attempts)", int(n))
+		}
+		return s, "32"
+	case "unconfirmed":
+		return "the typed text wasn't confirmed; trying again", "33"
+	case "undeliverable":
+		return "couldn't deliver " + what, "31"
+	case "dropped":
+		return "dropped " + what + reason(d, "why"), "33"
+	case "checkpoint":
+		if err := detailStr(d, "error"); err != "" {
+			return "checkpoint failed: " + err, "31"
+		}
+		return "checkpoint " + sha7(detailStr(d, "sha")) + " (smolmesh rollback " + e.Agent + " " + e.Task + " goes back to it)", "2"
+	case "replied":
+		s := "replied"
+		if t, ok := p.created[e.Task]; ok {
+			s += " in " + seconds(e.At.Sub(t))
+		}
+		var flags []string
+		if b, _ := d["breaking"].(bool); b {
+			flags = append(flags, "breaking")
+		}
+		if b, _ := d["deviations"].(bool); b {
+			flags = append(flags, "deviations")
+		}
+		if c := detailStr(d, "commit"); c != "" {
+			s += ", commit " + sha7(c)
+		}
+		return s + paren(flags), "32"
+	case "reply_returned":
+		s := "got the reply as its tool result"
+		if st := detailStr(d, "status"); st != "" {
+			s = "got " + st + " as its tool result"
+		}
+		if n, ok := detailNum(d, "elapsed_s"); ok {
+			s += " after " + seconds(time.Duration(n*float64(time.Second)))
+		}
+		return s, "32"
+	case "reply_seen":
+		return "read the reply", ""
+	case "waiter_gone":
+		return "stopped waiting for the reply: it will be typed in", "33"
+	case "wait_capped":
+		s := "stopped waiting"
+		if n, ok := detailNum(d, "after_s"); ok {
+			s += " after " + seconds(time.Duration(n*float64(time.Second)))
+		}
+		return s + ": the reply will be typed in", ""
+	case "task_failed":
+		return "task failed" + reason(d, "why"), "31"
+	case "task_canceled":
+		s := "canceled the task"
+		if b, _ := d["delivered"].(bool); b {
+			s += " (after it was delivered)"
+		}
+		return s, "33"
+	case "accepted":
+		return "accepted (smolmesh accept)", ""
+	case "approved":
+		return "approved (smolmesh approve)", "32"
+	case "denied":
+		return "denied (smolmesh deny)", "33"
+	case "guardrail":
+		s := "stopped by guardrail " + or(detailStr(d, "limit"), "?")
+		if to := detailStr(d, "to"); to != "" {
+			s += " (sending to " + to + ")"
+		}
+		return s, "31"
+	case "hook":
+		s := "hook " + or(detailStr(d, "event"), "?")
+		var parts []string
+		for _, k := range []string{"source", "reason"} {
+			if v := detailStr(d, k); v != "" {
+				parts = append(parts, v)
+			}
+		}
+		if b, _ := d["replayed"].(bool); b {
+			parts = append(parts, "replayed")
+		}
+		return s + paren(parts), "2"
+	case "spawned":
+		var parts []string
+		if t := detailStr(d, "template"); t != "" {
+			parts = append(parts, "template "+t)
+		}
+		if b, _ := d["built"].(bool); b {
+			parts = append(parts, "built it")
+		}
+		if b, _ := d["created"].(bool); b {
+			parts = append(parts, "new VM")
+		}
+		if b, _ := d["continue"].(bool); b {
+			parts = append(parts, "--continue")
+		}
+		if t := detailStr(d, "task"); t != "" {
+			parts = append(parts, "for "+t)
+		}
+		return "started" + paren(parts), "34"
+	case "spawn_failed":
+		return "start failed" + reason(d, "error"), "31"
+	case "agent_exited":
+		s := "the agent exited"
+		if b, _ := d["redeliver"].(bool); b {
+			s += "; its message will be delivered again"
+		}
+		return s, "33"
+	case "restarted":
+		return "restarted (smolmesh restart)", "34"
+	case "stopped":
+		s := "stopped"
+		if by := detailStr(d, "by"); by != "" {
+			s += " by " + by
+		}
+		switch f := d["failed"].(type) {
+		case []any:
+			if len(f) > 0 {
+				names := make([]string, len(f))
+				for i, v := range f {
+					names[i] = fmt.Sprint(v)
+				}
+				s += "; failed back " + strings.Join(names, ", ")
+			}
+		case float64:
+			if f > 0 {
+				s += fmt.Sprintf("; %d tasks failed back", int(f))
+			}
+		}
+		return s, "2"
+	case "notice":
+		return "notice: " + detailStr(d, "msg"), "33"
+	case "rex_close_failed":
+		return "couldn't close Rex block " + detailStr(d, "block") + reason(d, "error"), "31"
+	case "rex_watch_failed":
+		return "couldn't watch Rex session " + detailStr(d, "session") + reason(d, "error"), "31"
+	case "reconciled":
+		s := "after a daemon restart, its window was " + or(detailStr(d, "as"), "?")
+		if b, _ := d["sweep"].(bool); b {
+			s += "; stopping its VM"
+		}
+		return s, "2"
+	case "hook_ignored":
+		return "ignored hook " + or(detailStr(d, "event"), "?") + reason(d, "why"), "2"
+	case "vm_stop_failed":
+		return "couldn't stop VM " + detailStr(d, "vm") + reason(d, "error"), "31"
+	case "session_destroyed":
+		return "removed its empty Rex session " + or(detailStr(d, "label"), detailStr(d, "session")), "2"
+	case "reset":
+		return "state wiped (smolmesh reset)" + counts(d, "failed", "cancelled", "dropped"), "33"
+	case "agent_added":
+		return "added to the mesh (mesh.yaml reloaded)", "34"
+	case "agent_readded":
+		return "back in the mesh (mesh.yaml reloaded)", "34"
+	case "agent_removed":
+		return "removed from the mesh (mesh.yaml reloaded)", "33"
+	case "agent_forgotten":
+		return "forgotten: no longer in mesh.yaml", "2"
+	case "listen_failed":
+		return "couldn't open its agent socket" + reason(d, "error"), "31"
+	}
+	// A kind this version doesn't know: its name and its details.
+	s := strings.ReplaceAll(e.Kind, "_", " ")
+	if len(d) > 0 {
+		keys := make([]string, 0, len(d))
+		for k := range d {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		var parts []string
+		for _, k := range keys {
+			b, _ := json.Marshal(d[k])
+			parts = append(parts, k+"="+string(b))
+		}
+		s += " (" + strings.Join(parts, ", ") + ")"
+	}
+	return s, ""
+}
+
+func detailStr(d map[string]any, k string) string {
+	switch v := d[k].(type) {
+	case string:
+		return v
+	case nil:
+		return ""
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+func detailNum(d map[string]any, k string) (float64, bool) {
+	switch v := d[k].(type) {
+	case float64:
+		return v, true
+	case int:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	case json.Number:
+		f, err := v.Float64()
+		return f, err == nil
+	}
+	return 0, false
+}
+
+func paren(parts []string) string {
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
+}
+
+func reason(d map[string]any, k string) string {
+	if v := detailStr(d, k); v != "" {
+		return ": " + v
+	}
+	return ""
+}
+
+// seconds is "0.3 s", "30 s", "2 min 22 s".
+func seconds(d time.Duration) string {
+	switch {
+	case d < 10*time.Second:
+		return fmt.Sprintf("%.1f s", d.Seconds())
+	case d < time.Minute:
+		return fmt.Sprintf("%d s", int(d.Round(time.Second).Seconds()))
+	default:
+		d = d.Round(time.Second)
+		return fmt.Sprintf("%d min %d s", int(d.Minutes()), int(d.Seconds())%60)
+	}
+}
+
+func sha7(sha string) string { return sha[:min(len(sha), 7)] }
+
+// deliveryWhat names a delivery by its kind (the envelope header).
+func deliveryWhat(kind string) string {
+	switch kind {
+	case "a2a", "task":
+		return "the task"
+	case "a2a reply", "reply":
+		return "the reply"
+	case "a2a cancel", "cancel":
+		return "the cancel notice"
+	case "smolmesh brief", "brief":
+		return "the brief"
+	case "":
+		return "a message"
+	}
+	return "a " + kind
+}
+
+// counts is " (2 failed, 1 dropped)" for the non-zero counts or lists.
+func counts(d map[string]any, keys ...string) string {
+	var parts []string
+	for _, k := range keys {
+		n := 0
+		switch v := d[k].(type) {
+		case float64:
+			n = int(v)
+		case []any:
+			n = len(v)
+		}
+		if n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, k))
+		}
+	}
+	return paren(parts)
+}

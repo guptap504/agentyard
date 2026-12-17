@@ -12,6 +12,7 @@ import (
 
 	"github.com/smolmesh/smolmesh/internal/audit"
 	"github.com/smolmesh/smolmesh/internal/clock"
+	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/state"
@@ -27,7 +28,7 @@ func toolErr(format string, args ...any) error {
 
 // Call runs one a2a_* tool for caller, the agent whose socket the call came
 // in on. progress may be nil. A *wire.Error is the model-visible answer.
-func (b *Broker) Call(ctx context.Context, caller, method string, params json.RawMessage, progress ProgressFunc) (any, error) {
+func (b *Broker) Call(ctx context.Context, caller, method string, params json.RawMessage, report ProgressFunc) (any, error) {
 	b.mu.Lock()
 	_, ok := b.agents[caller]
 	b.mu.Unlock()
@@ -43,7 +44,7 @@ func (b *Broker) Call(ctx context.Context, caller, method string, params json.Ra
 		if err := msg.DecodeParams(&p); err != nil {
 			return nil, err
 		}
-		return b.sendTask(ctx, caller, p, progress)
+		return b.sendTask(ctx, caller, p, report)
 	case wire.MethodGetTask:
 		var p wire.TaskIDParams
 		if err := msg.DecodeParams(&p); err != nil {
@@ -72,8 +73,8 @@ func (b *Broker) Call(ctx context.Context, caller, method string, params json.Ra
 func (b *Broker) listPeers(caller string) []registry.AgentCard {
 	live, _ := b.Live(context.Background())
 	b.mu.Lock()
-	cards := registry.Build(b.allSpecs(), live, b.cfg.Mesh.Home)
-	cards = registry.Visible(b.cfg.Mesh, caller, cards)
+	cards := registry.Build(b.allSpecs(), live, b.mesh().Home)
+	cards = registry.Visible(b.mesh(), caller, cards)
 	b.mu.Unlock()
 	out := make([]registry.AgentCard, 0, len(cards))
 	for _, c := range cards {
@@ -83,7 +84,7 @@ func (b *Broker) listPeers(caller string) []registry.AgentCard {
 }
 
 // sendTask is a2a_send_task.
-func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskParams, progress ProgressFunc) (any, error) {
+func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskParams, report ProgressFunc) (any, error) {
 	wait := p.Wait == nil || *p.Wait
 	timeout := b.cfg.Options.DefaultWait
 	if p.Timeout > 0 {
@@ -92,7 +93,7 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 
 	b.mu.Lock()
 	from := b.agents[caller]
-	peers := b.cfg.Mesh.PeersOf(caller)
+	peers := b.mesh().PeersOf(caller)
 	if !slices.Contains(peers, p.Peer) {
 		b.mu.Unlock()
 		return nil, toolErr("%q isn't one of your peers. Your peers: %s", p.Peer, listOr(peers, "none"))
@@ -101,6 +102,10 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 	if target == nil {
 		b.mu.Unlock()
 		return nil, toolErr("%s runs on another host, and multi-host delivery isn't built yet", p.Peer)
+	}
+	if target.removed {
+		b.mu.Unlock()
+		return nil, toolErr("%s was removed from the mesh and takes no new tasks", p.Peer)
 	}
 	if strings.TrimSpace(p.Message) == "" {
 		b.mu.Unlock()
@@ -111,7 +116,7 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 	if parent := b.tasks[from.current]; parent != nil && parent.open() {
 		trace, hop = parent.Trace, parent.Hop+1
 	}
-	g := b.cfg.Mesh.Guardrails
+	g := b.mesh().Guardrails
 	if trace != "" && g.MaxHops > 0 && hop > g.MaxHops {
 		b.mu.Unlock()
 		b.audit(audit.Entry{Kind: "guardrail", Agent: caller, Trace: trace, Detail: map[string]any{"limit": "max_hops", "to": p.Peer}})
@@ -133,7 +138,7 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 		Trace: trace, Hop: hop, Status: wire.TaskSubmitted, Created: now, Updated: now,
 		ToolUseID: p.ToolUseID, done: make(chan struct{}),
 	}
-	if target.spec.Approval {
+	if target.policy().Approval {
 		t.Status = wire.TaskAwaitingApproval
 	}
 	b.tasks[t.ID] = t
@@ -141,7 +146,12 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 	b.audit(audit.Entry{Kind: "task_created", Agent: caller, Task: t.ID, Trace: trace, Detail: map[string]any{
 		"to": p.Peer, "hop": hop, "wait": wait, "timeout_s": int(timeout.Seconds()), "tool_use_id": p.ToolUseID, "bytes": len(p.Message),
 	}})
-	b.enqueue(target, b.taskDelivery(t, target.spec.Land), false)
+	cdetail := map[string]any{"hop": hop, "wait": wait, "timeout_s": int(timeout.Seconds()), "preview": oneLine(clean(p.Message), 80), "bytes": len(p.Message)}
+	b.taskEvent(p.Peer, t, progress.StepTaskCreated, progress.Start, fmt.Sprintf("%s from %s: %s", t.ID, caller, preview(p.Message)), cdetail, 0)
+	if t.Status == wire.TaskAwaitingApproval {
+		b.taskEvent(p.Peer, t, progress.StepTaskHeld, progress.Info, fmt.Sprintf("%s from %s held: %s needs your approval (smolmesh approve %s, or deny)", t.ID, caller, p.Peer, t.ID), map[string]any{"reason": "approval_required"}, 0)
+	}
+	b.enqueue(target, b.taskDelivery(t, target.policy().Land), false)
 	b.persistLocked()
 	b.mu.Unlock()
 	b.kick(target)
@@ -153,28 +163,28 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 		v.Note = fmt.Sprintf("Sent. %s's reply will be typed into your pane as a message starting [a2a reply · from %s · task %s]; don't poll for it.", p.Peer, p.Peer, t.ID)
 		return v, nil
 	}
-	return b.wait(ctx, t, timeout, progress)
+	return b.wait(ctx, t, timeout, report)
 }
 
 // wait holds a2a_send_task open until the reply, the cap or the caller
 // leaving. Progress goes out every ProgressEvery with the peer's live state;
 // the first one carries the task id. The task outlives the wait: a reply
 // that comes after the caller left is typed in (§4.2).
-func (b *Broker) wait(ctx context.Context, t *Task, timeout time.Duration, progress ProgressFunc) (any, error) {
+func (b *Broker) wait(ctx context.Context, t *Task, timeout time.Duration, report ProgressFunc) (any, error) {
 	b.mu.Lock()
 	start := b.clk.Now()
 	t.waiters++
 	first := fmt.Sprintf("task %s sent to %s (%s)", t.ID, t.To, b.peerState(t))
 	b.mu.Unlock()
 	send := func(msg string, first bool) {
-		if progress == nil {
+		if report == nil {
 			return
 		}
 		p := wire.ProgressParams{Progress: b.clk.Now().Sub(start).Seconds() + 1, Message: msg}
 		if first {
 			p.TaskID = t.ID
 		}
-		progress(p)
+		report(p)
 	}
 	capped := make(chan struct{})
 	capTimer := b.clk.AfterFunc(timeout, func() { close(capped) })
@@ -225,10 +235,14 @@ func (b *Broker) wait(ctx context.Context, t *Task, timeout time.Duration, progr
 			b.queueReply(t)
 		}
 		b.audit(audit.Entry{Kind: "waiter_gone", Agent: t.From, Task: t.ID, Trace: t.Trace})
+		if t.open() && !b.closed {
+			b.taskEvent(t.From, t, progress.StepTaskWaitEnded, progress.Info, fmt.Sprintf("%s to %s: %s's waiting call ended after %s (it left); the reply will be typed into its pane", t.ID, t.To, t.From, progress.Short(time.Duration(elapsed)*time.Second)), map[string]any{"why": "caller_left", "elapsed_s": elapsed}, 0)
+		}
 		return nil, ctx.Err()
 	case t.Status == wire.TaskCompleted:
 		t.seen, t.ReplyVia = true, "tool_result"
 		b.audit(audit.Entry{Kind: "reply_returned", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"elapsed_s": elapsed}})
+		b.taskEvent(t.From, t, progress.StepTaskReturned, progress.OK, fmt.Sprintf("%s to %s: reply returned to %s's waiting a2a_send_task after %s", t.ID, t.To, t.From, progress.Short(time.Duration(elapsed)*time.Second)), map[string]any{"via": "tool_result", "elapsed_s": elapsed}, 0)
 		v := t.view()
 		v.Message, v.ElapsedS = "", elapsed
 		return v, nil
@@ -239,11 +253,13 @@ func (b *Broker) wait(ctx context.Context, t *Task, timeout time.Duration, progr
 			t.ReplyVia = "tool_result"
 		}
 		b.audit(audit.Entry{Kind: "reply_returned", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"elapsed_s": elapsed, "status": t.Status}})
+		b.taskEvent(t.From, t, progress.StepTaskReturned, progress.OK, fmt.Sprintf("%s to %s: the %s went back as %s's waiting a2a_send_task result", t.ID, t.To, t.Status, t.From), map[string]any{"via": "tool_result", "elapsed_s": elapsed, "status": t.Status}, 0)
 		v := t.view()
 		v.Message, v.ElapsedS = "", elapsed
 		return v, nil
 	default: // the cap
 		b.audit(audit.Entry{Kind: "wait_capped", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"after_s": elapsed}})
+		b.taskEvent(t.From, t, progress.StepTaskWaitEnded, progress.Info, fmt.Sprintf("%s to %s: %s's waiting call timed out after %s; %s is still on it, and the reply will be typed into %s's pane", t.ID, t.To, t.From, progress.Short(time.Duration(elapsed)*time.Second), t.To, t.From), map[string]any{"why": "timeout", "elapsed_s": elapsed}, 0)
 		return wire.Task{
 			TaskID: t.ID, Status: wire.TaskWorking, From: t.From, To: t.To, PeerState: b.peerState(t), ElapsedS: elapsed,
 			Trace: t.Trace, Hop: t.Hop,
@@ -305,6 +321,7 @@ func (b *Broker) failTask(t *Task, why string) {
 		a.current = ""
 	}
 	b.audit(audit.Entry{Kind: "task_failed", Agent: t.To, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"why": why}})
+	b.taskEvent(t.To, t, progress.StepTaskFailed, progress.Fail, fmt.Sprintf("%s from %s failed: %s", t.ID, t.From, why), map[string]any{progress.DetailError: why}, 0)
 	if t.waiters == 0 {
 		b.queueReply(t)
 	}
@@ -338,6 +355,7 @@ func (b *Broker) getTask(caller, id string) any {
 func (b *Broker) markRead(t *Task) {
 	if !t.seen {
 		b.audit(audit.Entry{Kind: "reply_seen", Agent: t.From, Task: t.ID, Trace: t.Trace})
+		b.taskEvent(t.From, t, progress.StepTaskReturned, progress.OK, fmt.Sprintf("%s to %s: %s read its %s through a tool", t.ID, t.To, t.From, t.Status), map[string]any{"via": "read"}, 0)
 	}
 	t.seen, t.read = true, true
 	if t.ReplyVia == "" {
@@ -430,6 +448,12 @@ func (b *Broker) reply(caller string, p wire.ReplyParams) (any, error) {
 		detail["commit"], detail["breaking"], detail["deviations"] = p.Artifacts.Commit, p.Artifacts.Breaking != "", p.Artifacts.Deviations != ""
 	}
 	b.audit(audit.Entry{Kind: "replied", Agent: caller, Task: t.ID, Trace: t.Trace, Detail: detail})
+	took := t.Updated.Sub(t.Created)
+	rdetail := map[string]any{"waiter": t.waiters > 0, "turns": t.Turns, "elapsed_ms": took.Milliseconds()}
+	if a := p.Artifacts; a != nil {
+		rdetail["commit"], rdetail["breaking"], rdetail["deviations"] = a.Commit, a.Breaking != "", a.Deviations != ""
+	}
+	b.taskEvent(caller, t, progress.StepTaskReplied, progress.OK, replyMsg(t, took), rdetail, took)
 	t.closeWaiters()
 	if t.waiters == 0 {
 		b.queueReply(t) // nobody's waiting in a call: type it in
@@ -450,20 +474,29 @@ func (b *Broker) cancelTask(caller, id string) (any, error) {
 	if !t.open() {
 		return nil, toolErr("task %s is already %s", t.ID, t.Status)
 	}
+	b.cancelLocked(t, "cancelled by "+caller)
+	return t.view(), nil
+}
+
+// cancelLocked closes an open task as cancelled; its sender knows. A
+// target already working on it is told. Callers hold mu.
+func (b *Broker) cancelLocked(t *Task, why string) {
 	delivered := t.Status == wire.TaskWorking
-	t.Status, t.Error, t.Updated = wire.TaskCanceled, "cancelled by "+caller, b.clk.Now()
+	t.Status, t.Error, t.Updated = wire.TaskCanceled, why, b.clk.Now()
 	t.seen, t.read = true, true // the sender knows
 	t.closeWaiters()
 	target := b.agents[t.To]
-	if target.current == t.ID {
+	if target != nil && target.current == t.ID {
 		target.current = ""
 	}
-	if delivered {
+	if delivered && target != nil {
 		b.enqueue(target, b.cancelDelivery(t), false)
 	}
-	b.audit(audit.Entry{Kind: "task_canceled", Agent: caller, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"delivered": delivered}})
-	b.kick(target)
-	return t.view(), nil
+	b.audit(audit.Entry{Kind: "task_canceled", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"delivered": delivered, "why": why}})
+	b.taskEvent(t.To, t, progress.StepTaskCancelled, progress.Info, fmt.Sprintf("%s from %s: %s", t.ID, t.From, why), map[string]any{"delivered": delivered}, 0)
+	if target != nil {
+		b.kick(target)
+	}
 }
 
 // --- host-side controls (smolmesh accept / approve / deny) ---

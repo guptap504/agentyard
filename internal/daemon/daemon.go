@@ -15,11 +15,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/audit"
@@ -74,16 +77,26 @@ type Daemon struct {
 	o       Options
 	log     *slog.Logger
 	hub     *progress.Hub
-	mesh    *config.Mesh
-	specs   []*spec.Spec
 	rex     *rexCLI
 	started time.Time
 	quit    context.CancelFunc
+	ctx     context.Context // the daemon's; ends at shutdown
 
-	mu      sync.Mutex
-	login   time.Time
-	notice  string
-	lastErr string
+	mu           sync.Mutex
+	login        time.Time
+	notice       string
+	lastErr      string
+	refreshing   bool // the login refresh loop runs
+	startRefresh func()
+
+	// mesh.yaml as last loaded (reload.go).
+	meshMu     sync.Mutex
+	meshStamp  fileStamp
+	meshErr    string
+	meshLoaded time.Time
+	refreshed  time.Time // the last Broker.Refresh (repo specs)
+
+	downAll atomic.Bool // smolmesh down stopped every agent
 }
 
 // Run runs the daemon until ctx ends or a client asks it to stop.
@@ -108,7 +121,9 @@ func Run(ctx context.Context, o Options) error {
 	}
 	defer unlock()
 
-	mesh, err := config.LoadMesh(config.MeshFile(o.Dir), o.UserHome)
+	meshFile := config.MeshFile(o.Dir)
+	stamp, _ := stampOf(meshFile)
+	mesh, err := config.LoadMesh(meshFile, o.UserHome)
 	if err != nil {
 		return err
 	}
@@ -137,18 +152,24 @@ func Run(ctx context.Context, o Options) error {
 		rexOpts = append(rexOpts, rex.WithServer(o.RexServer))
 	}
 	src := creds.FromEnv(o.Getenv, creds.HostRunner)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	d := &Daemon{o: o, log: lg, hub: hub, rex: &rexCLI{server: o.RexServer}, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
 	b, err := broker.New(broker.Config{
 		Dir: o.Dir, Mesh: mesh, TZ: o.TZ,
 		VM: vm, Rex: rex.New(rexOpts...), Templates: &template.Builder{VM: vm},
 		Harness: &claude.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Claude: src}},
 		Audit:   q, Store: q, Progress: hub,
+		// Every spawn resolves from mesh.yaml as it is now.
+		Resolve: func(addr string) (*spec.Spec, error) {
+			d.ReloadConfig()
+			return spec.Resolve(d.Broker.Mesh(), addr)
+		},
 	})
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	d := &Daemon{Broker: b, o: o, log: lg, hub: hub, mesh: mesh, specs: specs, rex: &rexCLI{server: o.RexServer}, started: time.Now(), quit: cancel}
+	d.Broker = b
 
 	// Agent sockets first, so guests replaying spooled hooks find them.
 	if err := b.ListenAgents(ctx); err != nil {
@@ -171,13 +192,48 @@ func Run(ctx context.Context, o Options) error {
 	defer os.Remove(sock)
 	go control.Serve(ctx, ln, d)
 
+	d.mu.Lock()
+	d.startRefresh = func() { go d.refresh(ctx, &creds.Refresher{Source: src, Home: o.Dir}) }
+	d.mu.Unlock()
 	if needsLogin(specs) {
-		go d.refresh(ctx, &creds.Refresher{Source: src, Home: o.Dir})
+		d.ensureRefresh()
 	}
+	go d.watchMesh(ctx)
 	lg.Info("running", "pid", os.Getpid(), "home", o.Dir, "rex", orDefault(o.RexServer), "agents", len(d.local()))
 	<-ctx.Done()
-	lg.Info("shutting down; agents keep running")
+	lg.Info(d.shutdownMsg())
 	return nil
+}
+
+// shutdownMsg says what the daemon leaves behind (B5): after down, nothing
+// runs; otherwise the agents that keep running, by name.
+func (d *Daemon) shutdownMsg() string {
+	if d.downAll.Load() {
+		return "shutting down after smolmesh down: every agent is stopped"
+	}
+	live, _ := d.Live(context.Background())
+	var running []string
+	for addr, l := range live {
+		if l.State != state.Stopped {
+			running = append(running, addr)
+		}
+	}
+	if len(running) == 0 {
+		return "shutting down; no agents were running"
+	}
+	slices.Sort(running)
+	return fmt.Sprintf("shutting down; %d agent(s) keep running (%s): the next daemon adopts them", len(running), strings.Join(running, ", "))
+}
+
+// ensureRefresh starts the login refresh loop once.
+func (d *Daemon) ensureRefresh() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.refreshing || d.startRefresh == nil {
+		return
+	}
+	d.refreshing = true
+	d.startRefresh()
 }
 
 func orDefault(s string) string {
@@ -288,6 +344,8 @@ func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher) {
 	}
 }
 
+// logChange logs every live change at debug level (the state events in
+// the hub log the interesting ones at info).
 func (d *Daemon) logChange(addr string, l registry.Live) {
 	attrs := []any{"agent", addr, "state", string(l.State)}
 	if l.StateReason != "" {
@@ -299,7 +357,7 @@ func (d *Daemon) logChange(addr string, l registry.Live) {
 	if in := l.Inbox; in != nil && in.Total() > 0 {
 		attrs = append(attrs, "inbox", in.Total())
 	}
-	d.log.Info("state "+string(l.State), attrs...)
+	d.log.Debug("live "+string(l.State), attrs...)
 }
 
 // SubscribeEvents streams the agents' progress events (none named: every
@@ -311,14 +369,30 @@ func (d *Daemon) SubscribeEvents(agents []string) (<-chan progress.Event, func()
 	return d.hub.Subscribe(agents)
 }
 
+// SubscribeEventsReplay is SubscribeEvents, starting with the hub's
+// remembered events that r selects (control.Replayer).
+func (d *Daemon) SubscribeEventsReplay(agents []string, r progress.Replay) (<-chan progress.Event, func()) {
+	if d.hub == nil {
+		d.hub = &progress.Hub{}
+	}
+	return d.hub.SubscribeReplay(agents, r)
+}
+
 // --- control.Lifecycle ---
 
-var _ control.Lifecycle = (*Daemon)(nil)
+var (
+	_ control.Lifecycle = (*Daemon)(nil)
+	_ control.Replayer  = (*Daemon)(nil)
+	_ control.Resetter  = (*Daemon)(nil)
+	_ control.Reloader  = (*Daemon)(nil)
+)
 
+// local is every agent of the current mesh this daemon runs (removed ones
+// that still run aren't in it).
 func (d *Daemon) local() []*spec.Spec {
 	var out []*spec.Spec
-	for _, s := range d.specs {
-		if s.Local() {
+	for _, addr := range d.Agents() {
+		if s, removed := d.Broker.Spec(addr); s != nil && !removed {
 			out = append(out, s)
 		}
 	}
@@ -326,19 +400,66 @@ func (d *Daemon) local() []*spec.Spec {
 }
 
 func (d *Daemon) specOf(addr string) (*spec.Spec, error) {
-	for _, s := range d.local() {
-		if s.Address() == addr {
-			return s, nil
-		}
+	s, removed := d.Broker.Spec(addr)
+	switch {
+	case s != nil && !removed:
+		return s, nil
+	case s != nil:
+		return nil, fmt.Errorf("%s was removed from %s; it runs until you stop it (smolmesh stop %s)", addr, d.Mesh().File, addr)
 	}
-	return nil, fmt.Errorf("no local agent %q in %s", addr, d.mesh.File)
+	var names []string
+	for _, s := range d.local() {
+		names = append(names, s.Address())
+	}
+	msg := fmt.Sprintf("no local agent %q in %s", addr, d.Mesh().File)
+	if len(names) > 0 {
+		msg += " (agents: " + strings.Join(names, ", ") + ")"
+	}
+	if e := d.meshError(); e != "" {
+		msg += "; the last edit of mesh.yaml didn't load, so the daemon runs the version before it: " + e
+	}
+	return nil, errors.New(msg)
 }
 
 // Info describes the daemon (smolmesh status).
 func (d *Daemon) Info() control.DaemonInfo {
+	d.meshMu.Lock()
+	meshErr, loaded := d.meshErr, d.meshLoaded
+	d.meshMu.Unlock()
+	if d.Broker != nil {
+		errs := d.SpecErrors()
+		for _, addr := range slices.Sorted(maps.Keys(errs)) {
+			if meshErr != "" {
+				meshErr += "; "
+			}
+			meshErr += addr + ": " + errs[addr] + " (it runs on its last good spec)"
+		}
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.o.RexServer, Login: d.login, Notice: d.notice, LastError: d.lastErr}
+	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.o.RexServer, Login: d.login, Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded}
+}
+
+// ResetAgent forgets the agent's tasks before `smolmesh reset` wipes its
+// state (control.Resetter). It must be stopped.
+func (d *Daemon) ResetAgent(ctx context.Context, agent string) (control.ResetResult, error) {
+	if !d.Has(agent) {
+		_, err := d.specOf(agent)
+		return control.ResetResult{}, err
+	}
+	failed, cancelled, dropped, err := d.Broker.Reset(agent)
+	if err != nil {
+		return control.ResetResult{}, err
+	}
+	d.log.Info("reset", "agent", agent, "failed", failed, "cancelled", cancelled, "dropped", dropped)
+	return control.ResetResult{Failed: orEmpty(failed), Cancelled: orEmpty(cancelled), Dropped: orEmpty(dropped)}, nil
+}
+
+func orEmpty(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 func (d *Daemon) stateOf(ctx context.Context, addr string) state.State {
@@ -373,25 +494,31 @@ func (d *Daemon) Up(ctx context.Context, agents []string) (map[string]string, er
 	return out, nil
 }
 
-// Down stops every local agent, then the daemon.
+// Down stops every local agent (removed ones still running too), then the
+// daemon.
 func (d *Daemon) Down(ctx context.Context) (map[string]string, error) {
 	out := map[string]string{}
 	live, _ := d.Live(ctx)
-	for _, s := range d.local() {
-		if live[s.Address()].State == state.Stopped {
-			out[s.Address()] = "stopped already"
+	for _, addr := range d.Agents() {
+		if live[addr].State == state.Stopped {
+			out[addr] = "stopped already"
 		} else {
-			out[s.Address()] = "stopped"
+			out[addr] = "stopped"
 		}
 	}
 	err := d.Broker.Down()
+	if err == nil {
+		d.downAll.Store(true)
+	}
 	d.log.Info("down", "agents", out)
 	go func() { time.Sleep(200 * time.Millisecond); d.quit() }() // after the answer
 	return out, err
 }
 
+// Stop stops one agent, a removed one still running too.
 func (d *Daemon) Stop(ctx context.Context, agent string) error {
-	if _, err := d.specOf(agent); err != nil {
+	if !d.Has(agent) {
+		_, err := d.specOf(agent)
 		return err
 	}
 	d.log.Info("stop requested", "agent", agent)

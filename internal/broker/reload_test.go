@@ -1,0 +1,212 @@
+package broker
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/smolmesh/smolmesh/internal/wire"
+)
+
+// meshWith is testMesh with extra text under projects: (and peers).
+func meshWith(projects, peers string) string {
+	m := strings.Replace(testMesh, "projects:\n", "projects:\n"+projects, 1)
+	return strings.Replace(m, "peers:\n", "peers:\n"+peers, 1)
+}
+
+func (h *harness) stale(addr string) *bool {
+	live, _ := h.b.Live(context.Background())
+	return live[addr].Stale
+}
+
+// B1: a project added to mesh.yaml while the daemon runs gets an agent,
+// stopped, that starts like any other; its new peer can send it tasks.
+func TestReloadAddsAgent(t *testing.T) {
+	var log eventLog
+	h := newHarness(t, withEvents(&log))
+	gitRepo(t, filepath.Join(h.root, "docs"))
+	m := parseMesh(t, h.root, meshWith("  docs: { path: $ROOT/docs }\n", "  docs: [frontend]\n"))
+	m.Peers["frontend"] = append(m.Peers["frontend"], "docs")
+	ch := h.b.SetMesh(m)
+	if !slices.Equal(ch.Added, []string{"docs"}) || len(ch.Removed) != 0 {
+		t.Fatalf("change = %+v", ch)
+	}
+	if !h.b.Has("docs") || h.state("docs") != state.Stopped {
+		t.Fatalf("docs: has %v, %s", h.b.Has("docs"), h.state("docs"))
+	}
+	if e := findStep(log.news(), progress.StepState); e == nil || e.Agent != "docs" || !strings.HasPrefix(e.Msg, "added") {
+		t.Errorf("added event: %+v", e)
+	}
+	s, _ := spec.Resolve(m, "docs")
+	h.tpl.Build(context.Background(), spec.TemplatePlan{Hash: s.TemplateHash()})
+	h.up("frontend")
+	sendNoWait(h, "frontend", "docs", "write the README")
+	h.advance(3 * time.Second)
+	if st := h.state("docs"); st != state.Working {
+		t.Errorf("docs after a task = %s", st)
+	}
+}
+
+// B1: a spec edit (model, egress) makes a running agent stale; restart
+// starts it from the new spec and says what changed, and it's no longer
+// stale. A stopped agent is never stale: its next start uses the new spec.
+func TestReloadStaleAndRestart(t *testing.T) {
+	var log eventLog
+	h := newHarness(t, withEvents(&log))
+	h.up("backend")
+	if s := h.stale("backend"); s == nil || *s {
+		t.Fatalf("stale before any edit = %v", s)
+	}
+	m := parseMesh(t, h.root, strings.Replace(testMesh, `backend:  { path: $ROOT/backend,`, `backend:  { path: $ROOT/backend, model: sonnet, egress: [github.com],`, 1))
+	ch := h.b.SetMesh(m)
+	if !slices.Equal(ch.Stale, []string{"backend"}) {
+		t.Fatalf("change = %+v", ch)
+	}
+	if s := h.stale("backend"); s == nil || !*s {
+		t.Fatalf("stale after the edit = %v", s)
+	}
+	if s := h.stale("frontend"); s != nil {
+		t.Errorf("stopped frontend's stale = %v", *s)
+	}
+	log.take("backend")
+	if err := h.b.Restart("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(3 * time.Second)
+	e := find(t, log.take("backend"), progress.StepSpec, progress.OK)
+	if !strings.Contains(e.Msg, "model sonnet") || !strings.Contains(e.Msg, "(changed since its last start: model (default) → sonnet, egress +github.com)") {
+		t.Errorf("spec: %q", e.Msg)
+	}
+	l := h.rex.Launches()[len(h.rex.Launches())-1]
+	if flagValue(l.Argv, "--model") != "sonnet" {
+		t.Errorf("relaunch = %q", l.Argv)
+	}
+	if !slices.Contains(h.vm.Calls(), "delete backend-agent") {
+		t.Errorf("egress changed the create args, so the VM is recreated: %v", h.vm.Calls())
+	}
+	if s := h.stale("backend"); s == nil || *s {
+		t.Errorf("stale after the restart = %v", s)
+	}
+}
+
+// B1: an edit to the repo's .smolmesh.yaml shows at the next Refresh.
+func TestRefreshSeesRepoSpec(t *testing.T) {
+	h := newHarness(t)
+	h.up("backend")
+	os.WriteFile(filepath.Join(h.root, "backend", ".smolmesh.yaml"), []byte("agent:\n  model: haiku\n"), 0o644)
+	if ch := h.b.Refresh(); !slices.Equal(ch.Stale, []string{"backend"}) {
+		t.Fatalf("refresh = %+v", ch)
+	}
+	if s := h.stale("backend"); s == nil || !*s {
+		t.Errorf("stale = %v", s)
+	}
+	// A broken repo spec: reported once, and the last good one stays.
+	os.WriteFile(filepath.Join(h.root, "backend", ".smolmesh.yaml"), []byte("agent:\n  modle: haiku\n"), 0o644)
+	if ch := h.b.Refresh(); len(ch.Errors) != 1 || !strings.HasPrefix(ch.Errors[0], "backend: ") {
+		t.Fatalf("refresh = %+v", ch)
+	}
+	if ch := h.b.Refresh(); !ch.Empty() {
+		t.Errorf("second refresh = %+v", ch)
+	}
+	if errs := h.b.SpecErrors(); errs["backend"] == "" {
+		t.Errorf("spec errors = %v", errs)
+	}
+	if s, _ := h.b.Spec("backend"); s == nil || s.Model != "haiku" {
+		t.Errorf("spec kept = %+v", s)
+	}
+}
+
+// B1: a removed project's running agent runs on with its current task,
+// takes no new ones (queued ones fail back), and is forgotten once stopped.
+func TestReloadRemovesAgent(t *testing.T) {
+	h := newHarness(t)
+	working(h)                                             // backend on t-1
+	sendNoWait(h, "frontend", "backend", "and a /healthz") // t-2 waits behind it
+	h.advance(time.Second)
+	m := parseMesh(t, h.root, `
+version: 1
+projects:
+  frontend: { path: $ROOT/frontend }
+  infra:    { path: $ROOT/infra }
+peers:
+  frontend: [infra]
+`)
+	ch := h.b.SetMesh(m)
+	if !slices.Equal(ch.Removed, []string{"backend", "lead"}) {
+		t.Fatalf("change = %+v", ch)
+	}
+	if tk := h.task("t-2"); tk["status"] != wire.TaskFailed || tk["error"] != "backend was removed from mesh.yaml" {
+		t.Errorf("t-2 = %v", tk)
+	}
+	if tk := h.task("t-1"); tk["status"] != wire.TaskWorking {
+		t.Errorf("t-1 = %v", tk)
+	}
+	if st := h.state("backend"); st != state.Working {
+		t.Errorf("backend = %s", st)
+	}
+	if s := h.stale("backend"); s == nil || !*s {
+		t.Errorf("removed and running: stale = %v", s)
+	}
+	if h.b.Has("lead") {
+		t.Error("lead was stopped: it should be forgotten at once")
+	}
+	if err := h.b.Up("backend"); err == nil {
+		t.Error("up of a removed agent: no error")
+	}
+	mustReply(t, h, "backend", "t-1")
+	if err := h.b.Stop("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(time.Second)
+	if h.b.Has("backend") {
+		t.Error("backend still known after its stop")
+	}
+	if _, ok := mustLive(h)["backend"]; ok {
+		t.Error("backend still in live state")
+	}
+}
+
+func mustReply(t *testing.T, h *harness, addr, task string) {
+	t.Helper()
+	h.mustCall(addr, wire.MethodReply, map[string]any{"task_id": task, "summary": "done"})
+}
+
+func mustLive(h *harness) map[string]any {
+	live, _ := h.b.Live(context.Background())
+	out := map[string]any{}
+	for k, v := range live {
+		out[k] = v
+	}
+	return out
+}
+
+// B1: an agent added by a reload gets its socket (its VM mounts it), and
+// Close frees every socket path before it returns.
+func TestReloadOpensSocket(t *testing.T) {
+	h := newHarness(t, withShortDir(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := h.b.ListenAgents(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gitRepo(t, filepath.Join(h.root, "docs"))
+	h.b.SetMesh(parseMesh(t, h.root, meshWith("  docs: { path: $ROOT/docs }\n", "")))
+	c := dial(t, SocketPath(h.b.cfg.Dir, "docs"))
+	var hello wire.HelloResult
+	if err := c.call(wire.MethodHello, wire.HelloParams{Proto: wire.Proto, Role: wire.RoleMCP}, &hello); err != nil || hello.Agent != "docs" {
+		t.Fatalf("hello = %+v, %v", hello, err)
+	}
+	h.b.Close()
+	for _, name := range []string{"docs", "frontend"} {
+		if _, err := os.Stat(SocketPath(h.b.cfg.Dir, name)); !os.IsNotExist(err) {
+			t.Errorf("%s's socket is left after Close: %v", name, err)
+		}
+	}
+}

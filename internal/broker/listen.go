@@ -19,37 +19,71 @@ import (
 func SocketPath(dir, name string) string { return filepath.Join(dir, "agents", name+".sock") }
 
 // ListenAgents opens every local agent's socket and serves it until ctx
-// ends. It returns once all are listening.
+// ends or the broker closes. It returns once all are listening. Agents
+// that a later SetMesh adds get their socket then.
 func (b *Broker) ListenAgents(ctx context.Context) error {
 	dir := filepath.Join(b.cfg.Dir, "agents")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	b.mu.Lock()
+	b.listenCtx = ctx
 	agents := b.agentList()
 	b.mu.Unlock()
-	var lns []net.Listener
 	for _, a := range agents {
-		path := SocketPath(b.cfg.Dir, a.spec.Name)
-		_ = os.Remove(path) // a stale socket from an earlier run
-		ln, err := net.Listen("unix", path)
-		if err != nil {
-			for _, l := range lns {
-				l.Close()
-			}
-			return fmt.Errorf("agent socket for %s: %w", a.addr, err)
+		if err := b.listenAgent(a.addr, a.spec.Name); err != nil {
+			b.closeListeners()
+			return err
 		}
-		_ = os.Chmod(path, 0o600)
-		lns = append(lns, ln)
-		go b.serveAgent(ctx, a.addr, ln)
 	}
 	go func() {
-		<-ctx.Done()
-		for _, l := range lns {
-			l.Close()
+		select {
+		case <-ctx.Done():
+		case <-b.ctx.Done():
 		}
+		b.closeListeners()
 	}()
 	return nil
+}
+
+// listenAgent opens one agent's socket, if the broker listens and it has
+// none yet. Called without the lock.
+func (b *Broker) listenAgent(addr, name string) error {
+	b.mu.Lock()
+	ctx := b.listenCtx
+	_, open := b.listeners[addr]
+	b.mu.Unlock()
+	if ctx == nil || open {
+		return nil
+	}
+	path := SocketPath(b.cfg.Dir, name)
+	_ = os.Remove(path) // a stale socket from an earlier run
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return fmt.Errorf("agent socket for %s: %w", addr, err)
+	}
+	_ = os.Chmod(path, 0o600)
+	b.mu.Lock()
+	if b.listeners == nil {
+		b.listeners = map[string]net.Listener{}
+	}
+	b.listeners[addr] = ln
+	b.mu.Unlock()
+	go b.serveAgent(ctx, addr, ln)
+	return nil
+}
+
+// closeListeners closes every agent socket, and returns once they're
+// closed (and their files unlinked), so a new daemon can bind the same
+// paths at once.
+func (b *Broker) closeListeners() {
+	b.mu.Lock()
+	lns := b.listeners
+	b.listeners = nil
+	b.mu.Unlock()
+	for _, l := range lns {
+		l.Close()
+	}
 }
 
 func (b *Broker) serveAgent(ctx context.Context, addr string, ln net.Listener) {

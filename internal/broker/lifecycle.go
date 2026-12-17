@@ -18,8 +18,11 @@ const stoppedByUser = "stopped by user"
 
 // Stop stops an agent explicitly (smolmesh stop): its open tasks fail back
 // to their senders as "stopped by user", its agent block is closed and its
-// VM stopped. Nothing restarts it except Up, Restart or a new task.
-func (b *Broker) Stop(addr string) error {
+// VM stopped, and a Rex session that this leaves with no windows is
+// destroyed. Nothing restarts it except Up, Restart or a new task.
+func (b *Broker) Stop(addr string) error { return b.stopAs(addr, "user") }
+
+func (b *Broker) stopAs(addr, how string) error {
 	b.mu.Lock()
 	a := b.agents[addr]
 	if a == nil {
@@ -27,14 +30,23 @@ func (b *Broker) Stop(addr string) error {
 		return fmt.Errorf("no local agent %s", addr)
 	}
 	blk := a.block
-	b.userStopped(a, "user") // first, so the close's block_closed is no longer the agent's
+	session := blk.SessionID
+	if session == "" {
+		session = a.watching
+	}
+	b.userStopped(a, how) // first, so the close's block_closed is no longer the agent's
 	vm := vmName(a.spec)
 	b.mu.Unlock()
 	var errs []error
 	if blk.ID != "" {
-		errs = append(errs, b.cfg.Rex.CloseBlock(b.ctx, blk.SessionID, blk.ID))
+		if err := b.cfg.Rex.CloseBlock(b.ctx, blk.SessionID, blk.ID); err != nil {
+			errs = append(errs, err)
+			b.mu.Lock()
+			b.audit(audit.Entry{Kind: "rex_close_failed", Agent: addr, Detail: map[string]any{"block": blk.ID, "error": err.Error()}})
+			b.mu.Unlock()
+		}
 	}
-	errs = append(errs, b.stopVM(vm))
+	errs = append(errs, b.finishStop(addr, vm, session))
 	b.publish()
 	return errors.Join(errs...)
 }
@@ -46,11 +58,96 @@ func (b *Broker) Down() error {
 	b.mu.Unlock()
 	var errs []error
 	for _, a := range agents {
-		if err := b.Stop(a.addr); err != nil {
+		if err := b.stopAs(a.addr, "down"); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", a.addr, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// stopWords says how an agent stopped, for people.
+var stopWords = map[string]string{
+	"user":           "smolmesh stop",
+	"down":           "smolmesh down",
+	"window_closed":  "its window was closed",
+	"exit":           "/exit in its pane",
+	"session_closed": "its Rex session was closed",
+	"vanished":       "its window closed while the daemon was down",
+	"idle_exit":      "its harness exited with nothing in flight",
+	"sweep":          "found running with no agent in it when the daemon started",
+}
+
+// finishStop puts a stopped agent's VM down and, when the stop left its
+// Rex session with no windows, destroys the session (an emptied session
+// is otherwise left behind in Rex.app). Failures are audited and
+// reported, never dropped. It reports the outcome as a stop event.
+// Called without the lock.
+func (b *Broker) finishStop(addr, vm, session string) error {
+	var errs []error
+	ran, err := b.stopVM(vm)
+	var parts []string
+	switch {
+	case err != nil:
+		errs = append(errs, err)
+		parts = append(parts, "couldn't stop its VM "+vm+": "+err.Error())
+	case ran:
+		parts = append(parts, "stopped its VM "+vm)
+	default:
+		parts = append(parts, "its VM "+vm+" wasn't running")
+	}
+	b.mu.Lock()
+	a := b.agents[addr]
+	label, why := "", ""
+	busy := false
+	if a != nil {
+		label, why = a.spec.RexSession(), stopWords[a.stopWhy]
+		// A start may have begun since: its window is in this session.
+		busy = a.spawning || (a.block.ID != "" && a.block.SessionID == session)
+	}
+	if err != nil {
+		b.audit(audit.Entry{Kind: "vm_stop_failed", Agent: addr, Detail: map[string]any{"vm": vm, "error": err.Error()}})
+	}
+	b.mu.Unlock()
+	removed := false
+	if session != "" && !busy {
+		n, werr := b.cfg.Rex.Windows(b.ctx, session)
+		switch {
+		case errors.Is(werr, driver.ErrNoBlock): // gone already
+		case werr != nil:
+			errs = append(errs, werr)
+			parts = append(parts, "couldn't look at its Rex session: "+werr.Error())
+		case n == 0:
+			if derr := b.cfg.Rex.DestroySession(b.ctx, session); derr != nil {
+				errs = append(errs, derr)
+				parts = append(parts, "couldn't remove its emptied Rex session "+label+": "+derr.Error())
+			} else {
+				removed = true
+				parts = append(parts, "removed its Rex session "+label+", which had no windows left")
+			}
+		}
+	}
+	err = errors.Join(errs...)
+	msg := "stopped"
+	if why != "" {
+		msg += " (" + why + ")"
+	}
+	msg += ": " + strings.Join(parts, "; ")
+	detail := map[string]any{"vm": vm, "vm_was_running": ran, "session_removed": removed}
+	b.mu.Lock()
+	if a != nil {
+		detail["by"] = a.stopWhy
+	}
+	if removed {
+		b.audit(audit.Entry{Kind: "session_destroyed", Agent: addr, Detail: map[string]any{"session": session, "label": label}})
+	}
+	rep := progress.NewReporter(b.sink(), addr, progress.OpStop, b.clk.Now)
+	if err != nil {
+		rep.Fail(progress.StepStopped, msg, err, "smolvm machine ls shows the VM; smolvm machine stop --name "+vm+" stops it", detail)
+	} else {
+		rep.OK(progress.StepStopped, msg, detail)
+	}
+	b.mu.Unlock()
+	return err
 }
 
 // Restart stops an agent's harness and VM and starts it again from its spec
@@ -81,9 +178,12 @@ func (b *Broker) Restart(addr string) error {
 	if blk.ID != "" {
 		errs = append(errs, b.cfg.Rex.CloseBlock(b.ctx, blk.SessionID, blk.ID))
 	}
-	errs = append(errs, b.stopVM(vm))
+	if _, err := b.stopVM(vm); err != nil {
+		errs = append(errs, err)
+	}
 	b.mu.Lock()
 	if err := errors.Join(errs...); err != nil {
+		b.audit(audit.Entry{Kind: "vm_stop_failed", Agent: addr, Detail: map[string]any{"vm": vm, "error": err.Error()}})
 		rep.Info(progress.StepStop, "stopping didn't go cleanly ("+err.Error()+"); starting it anyway", nil)
 	} else {
 		rep.OK(progress.StepStop, "stopped", nil)
@@ -97,12 +197,13 @@ func (b *Broker) Restart(addr string) error {
 	return errors.Join(errs...)
 }
 
-func (b *Broker) stopVM(name string) error {
+// stopVM stops a VM if it runs, and says whether it did.
+func (b *Broker) stopVM(name string) (ran bool, err error) {
 	m, err := b.cfg.VM.Machine(b.ctx, name)
 	if err != nil || !m.Exists || !m.Running {
-		return err
+		return false, err
 	}
-	return b.cfg.VM.Stop(b.ctx, name)
+	return true, b.cfg.VM.Stop(b.ctx, name)
 }
 
 // userStopped records that a person stopped the agent: smolmesh stop, its
@@ -111,6 +212,8 @@ func (b *Broker) stopVM(name string) error {
 // a2a_check_inbox only, and nothing respawns it. Callers hold mu.
 func (b *Broker) userStopped(a *agent, how string) {
 	now := b.clk.Now()
+	session := a.block.SessionID
+	a.stopWhy = how
 	a.m.Apply(state.ChildExited{At: now})
 	if a.block.ID != "" {
 		delete(b.byBlock, a.block.ID)
@@ -118,7 +221,7 @@ func (b *Broker) userStopped(a *agent, how string) {
 	if d := a.inflight; d != nil && d.confirm != nil {
 		d.confirm.Stop()
 	}
-	a.block, a.badge, a.samples, a.tty, a.exiting = driver.Block{}, "", nil, "", false
+	a.block, a.badge, a.samples, a.tty, a.exiting, a.workingOn = driver.Block{}, "", nil, "", false, ""
 	a.inflight, a.turn, a.relaunch, a.current = nil, nil, false, ""
 	a.op, a.rep = "", nil
 	if rep := a.ready; rep != nil {
@@ -137,12 +240,57 @@ func (b *Broker) userStopped(a *agent, how string) {
 		}
 	}
 	b.audit(audit.Entry{Kind: "stopped", Agent: a.addr, Detail: map[string]any{"by": how, "failed": failed}})
-	if how != "user" {
-		// The window is gone or Claude exited, but the VM is still up.
-		vm := vmName(a.spec)
-		b.clk.AfterFunc(0, func() { _ = b.stopVM(vm) })
+	if how != "user" && how != "down" {
+		// The window or session is gone, or Claude exited, but the VM is
+		// still up (Stop and Down put it down themselves).
+		vm, addr := vmName(a.spec), a.addr
+		b.clk.AfterFunc(0, func() { _ = b.finishStop(addr, vm, session) })
 	}
 	b.persistLocked()
+}
+
+// Reset forgets an agent's work before its state is wiped (smolmesh
+// reset), so a fresh agent never receives stale work: the open tasks sent
+// to it fail, the open tasks it sent are cancelled, and replies held for
+// it are dropped. It must be stopped.
+func (b *Broker) Reset(addr string) (failed, cancelled, dropped []string, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a := b.agents[addr]
+	if a == nil {
+		return nil, nil, nil, fmt.Errorf("no local agent %s", addr)
+	}
+	if !b.stoppedNow(a, b.clk.Now()) {
+		return nil, nil, nil, fmt.Errorf("%s is %s: smolmesh stop %s first", addr, a.m.State(b.clk.Now()), addr)
+	}
+	why := addr + " was reset (its state was wiped)"
+	for _, t := range b.sortedTasks() {
+		switch {
+		case t.To == addr && t.open():
+			b.failTask(t, why)
+			failed = append(failed, t.ID)
+		case t.From == addr && t.open():
+			b.cancelLocked(t, "cancelled: "+why)
+			cancelled = append(cancelled, t.ID)
+		case t.From == addr && replyPending(t):
+			t.seen = true // never typed into the fresh agent
+			dropped = append(dropped, t.ID)
+		}
+	}
+	a.queue = slices.DeleteFunc(a.queue, func(d *delivery) bool {
+		if d.kind == kindReply && d.task != nil {
+			d.task.seen = true
+			if !slices.Contains(dropped, d.task.ID) {
+				dropped = append(dropped, d.task.ID)
+			}
+			return true
+		}
+		return false
+	})
+	a.current, a.turn, a.relaunch = "", nil, false
+	b.audit(audit.Entry{Kind: "reset", Agent: addr, Detail: map[string]any{"failed": failed, "cancelled": cancelled, "dropped": dropped}})
+	b.persistLocked()
+	return failed, cancelled, dropped, nil
 }
 
 // SpawnAttempt is how many starts the agent has had since the broker

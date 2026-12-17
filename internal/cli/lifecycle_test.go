@@ -142,7 +142,7 @@ func TestLifecycleCommands(t *testing.T) {
 		t.Errorf("up output = %q", f.out)
 	}
 	f.env.Getenv = func(k string) string { return map[string]string{"SMOLMESH_REX_SERVER": "unix:///tmp/rx.sock"}[k] }
-	if code := f.run("open", "frontend"); code != 0 || !strings.Contains(f.out.String(), "frontend: Rex session frontend (session:1) on unix:///tmp/rx.sock, windows agent, shell") {
+	if code := f.run("open", "frontend"); code != 0 || !strings.Contains(f.out.String(), "frontend: open in Rex (session frontend)\n") {
 		t.Errorf("open: %d %q %q", code, f.out, f.err)
 	}
 	if code := f.run("stop", "frontend"); code != 0 || f.out.String() != "frontend: stopped\n" {

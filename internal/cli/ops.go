@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/audit"
 	"github.com/smolmesh/smolmesh/internal/checkpoint"
 	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/control"
 	"github.com/smolmesh/smolmesh/internal/daemon"
 	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
 	"github.com/smolmesh/smolmesh/internal/progress"
@@ -23,7 +25,7 @@ import (
 
 // runLog is `smolmesh log [-f] [--trace T] [--task T] [--agent A] [--kind K] [-n N] [--json]`.
 func runLog(ctx context.Context, args []string, env Env) error {
-	fs := newFlagSet("log", "log [-f] [--trace T] [--task T] [--agent A] [--kind K] [-n N] [--json]", env)
+	fs := newFlagSet("log", "log [-f] [--trace T] [--task T] [--agent A] [--kind K] [-n N] [--json]  (sentences on a terminal; columns in a pipe)", env)
 	follow := fs.Bool("f", false, "keep printing new entries")
 	var f audit.Filter
 	fs.StringVar(&f.Trace, "trace", "", "only this trace")
@@ -37,7 +39,12 @@ func runLog(ctx context.Context, args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) > 0 {
-		return usagef("log takes no arguments (got %q)", pos[0])
+		return usagef("log takes no arguments (got %q); --agent %s shows one agent's entries", pos[0], pos[0])
+	}
+	if f.Agent != "" {
+		if err := env.checkAgents(f.Agent); err != nil {
+			return err
+		}
 	}
 	path := daemon.AuditFile(env.dir())
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
@@ -53,7 +60,15 @@ func runLog(ctx context.Context, args []string, env Env) error {
 	if l, err := time.LoadLocation(env.TZ); err == nil && env.TZ != "" {
 		loc = l
 	}
+	var human *logPrinter
+	if env.IsTTY && !*asJSON {
+		human = newLogPrinter(env.Stdout, loc, useColor(env), time.Now())
+	}
 	print := func(e audit.Entry) {
+		if human != nil {
+			human.print(e)
+			return
+		}
 		if *asJSON {
 			b, _ := json.Marshal(e)
 			fmt.Fprintf(env.Stdout, "%s\n", b)
@@ -69,6 +84,11 @@ func runLog(ctx context.Context, args []string, env Env) error {
 	entries, err := db.Query(ctx, f)
 	if err != nil {
 		return err
+	}
+	if human != nil { // creation times and the column width, before -n cuts
+		for _, e := range entries {
+			human.see(e)
+		}
 	}
 	if *last > 0 && len(entries) > *last {
 		entries = entries[len(entries)-*last:]
@@ -200,7 +220,10 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 		}
 	}
 	if len(names) == 0 && len(pos) == 1 {
-		return fmt.Errorf("no local agent %q", pos[0])
+		if err := m.CheckAgent(pos[0]); err != nil {
+			return err
+		}
+		return fmt.Errorf("%s runs on another host; build it there", pos[0])
 	}
 	r, err := pf.renderer(env, names, false)
 	if err != nil {
@@ -248,6 +271,11 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 // runReset is `smolmesh reset <project> --yes`: wipe the agent's state
 // (its logins, conversation history and harness memory). The agent must
 // be stopped.
+// resetter is a daemon connection that can drop an agent's tasks.
+type resetter interface {
+	Reset(ctx context.Context, agent string) (control.ResetResult, error)
+}
+
 func runReset(ctx context.Context, args []string, env Env) error {
 	fs := newFlagSet("reset", "reset <project> --yes", env)
 	yes := fs.Bool("yes", false, "really wipe it")
@@ -276,6 +304,24 @@ func runReset(ctx context.Context, args []string, env Env) error {
 	if st == "" { // no daemon: ask smolvm
 		if m, err := smolvm.New(env.dir()).Machine(ctx, s.Name+"-agent"); err == nil && m.Running {
 			return fmt.Errorf("%s's VM is running: smolmesh stop %s first", s.Address(), s.Address())
+		}
+	}
+	if st != "" { // a daemon runs: it drops the agent's tasks first
+		if src, err := env.Dial(ctx, env.dir()); err == nil {
+			if rs, ok := src.(resetter); ok {
+				res, err := rs.Reset(ctx, s.Address())
+				if err != nil && !strings.Contains(err.Error(), "unknown method") { // an older daemon: wipe as before
+					return err
+				}
+				for _, l := range []struct {
+					what string
+					ids  []string
+				}{{"failed back to their senders", res.Failed}, {"cancelled", res.Cancelled}, {"held replies dropped", res.Dropped}} {
+					if len(l.ids) > 0 {
+						fmt.Fprintf(env.Stdout, "%s: %s: %s\n", s.Address(), l.what, strings.Join(l.ids, ", "))
+					}
+				}
+			}
 		}
 	}
 	if err := os.RemoveAll(dir); err != nil {

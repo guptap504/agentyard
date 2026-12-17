@@ -189,7 +189,7 @@ func TestOpenAndRestartShowProgress(t *testing.T) {
 	}
 	out := f.out.String()
 	if !strings.Contains(out, "frontend  ✓ ready     idle and ready  54.4s\n") ||
-		!strings.HasSuffix(out, "frontend: Rex session frontend (session:1) on unix:///tmp/rx.sock, windows agent, shell\n") {
+		!strings.HasSuffix(out, "frontend: open in Rex (session frontend)\n") {
 		t.Errorf("open:\n%s", out)
 	}
 	f.run("open", "--json", "frontend")
@@ -412,7 +412,7 @@ func TestBuildCached(t *testing.T) {
 	if code := f.run("build", "--json", "backend"); code != 0 || !strings.Contains(f.out.String(), `"op":"build","step":"template","status":"ok"`) {
 		t.Errorf("build --json: %d %q", code, f.out)
 	}
-	if code := f.run("build", "nope"); code != 1 || !strings.Contains(f.err.String(), `no local agent "nope"`) {
+	if code := f.run("build", "nope"); code != 1 || !strings.Contains(f.err.String(), `no agent "nope" (agents: backend, frontend`) {
 		t.Errorf("build nope: %d %q", code, f.err)
 	}
 	if code := f.run("build", "a", "b"); code != 2 {

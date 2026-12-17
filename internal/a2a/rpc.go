@@ -440,6 +440,9 @@ func finalMessage(v wire.Task) *a2a.Message {
 // openText is an open task's status message: what the target is doing
 // ("backend: working · Editing main.go"), or why smolmesh holds it.
 func openText(v wire.Task) string {
+	if strings.HasPrefix(v.PeerState, v.To+": ") || strings.HasPrefix(v.PeerState, v.To+"#") {
+		return v.PeerState // it names the agent already
+	}
 	switch {
 	case v.Held != "":
 		return v.To + ": " + v.PeerState

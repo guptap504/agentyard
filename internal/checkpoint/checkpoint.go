@@ -98,6 +98,13 @@ func git(ctx context.Context, dir string, env []string, args ...string) (string,
 	return strings.TrimSpace(out.String()), nil
 }
 
+// HasBranch reports whether dir's repo has the branch (run with the
+// hardened git, as every host git call is).
+func HasBranch(ctx context.Context, dir, branch string) bool {
+	_, err := git(ctx, dir, nil, "rev-parse", "-q", "--verify", "refs/heads/"+branch)
+	return err == nil
+}
+
 // UndoneRef is where Restore saves the state it replaced, so a rollback
 // can be undone too: a commit of the files as they were (uncommitted ones
 // included), whose parent is the HEAD they were on.

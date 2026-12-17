@@ -209,3 +209,16 @@ func TestCheckpointIgnoresRepoCommands(t *testing.T) {
 		t.Fatalf("a repo-configured command ran on restore:\n%s", b)
 	}
 }
+
+func TestHasBranch(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	run(t, dir, "init", "-q", "-b", "main")
+	write(t, filepath.Join(dir, "a"), "a\n")
+	run(t, dir, "add", ".")
+	run(t, dir, "commit", "-qm", "base")
+	run(t, dir, "branch", "smolmesh/t-9")
+	if !HasBranch(ctx, dir, "smolmesh/t-9") || HasBranch(ctx, dir, "smolmesh/t-8") {
+		t.Error("HasBranch is wrong")
+	}
+}

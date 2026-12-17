@@ -552,3 +552,28 @@ projects:
 		t.Errorf("spec json: %s", raw)
 	}
 }
+
+// While delivery is paused no worker starts, and the task says it's
+// paused (not waiting for a worker). Resume starts it.
+func TestWorkerPaused(t *testing.T) {
+	h := newWorkerHarness(t)
+	h.up("frontend")
+	if _, err := h.b.Pause(""); err != nil {
+		t.Fatal(err)
+	}
+	id := sendNoWait(h, "frontend", "backend", "one")
+	h.advance(2 * time.Second)
+	if got := h.b.workerAddrs(); len(got) != 0 {
+		t.Fatalf("workers while paused = %v", got)
+	}
+	if v := h.wtask(id); v.Held != "paused" || v.PeerState != pausedWhy {
+		t.Errorf("paused task = held %q, peer_state %q", v.Held, v.PeerState)
+	}
+	if _, err := h.b.Resume(""); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(2 * time.Second)
+	if got := h.wtask(id).To; got != "backend#"+id {
+		t.Errorf("after resume: to %s", got)
+	}
+}

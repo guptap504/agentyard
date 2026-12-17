@@ -191,6 +191,11 @@ func runRollback(ctx context.Context, args []string, env Env) error {
 	g := checkpoint.Git{}
 	pv, err := g.Preview(ctx, s.Path, task)
 	if err != nil {
+		// A worker's task never touched the checkout: it landed as a branch.
+		branch := spec.WorkerBranch(task)
+		if checkpoint.HasBranch(ctx, s.Path, branch) {
+			return fmt.Errorf("%s ran in an ephemeral worker and landed as branch %s; %s itself wasn't touched, so there's nothing to roll back (git -C %s branch -D %s drops the branch)", task, branch, where, where, branch)
+		}
 		return err
 	}
 	w := env.Stdout

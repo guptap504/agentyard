@@ -236,6 +236,9 @@ func (b *Broker) dispatchNote(t *Task) string {
 	}
 	for _, d := range a.queue {
 		if d.task == t && d.kind == kindTask {
+			if b.pausedFor(d) {
+				return "" // held by the pause, not by the workers: holdNote says so
+			}
 			if why, ok := strings.CutPrefix(d.heldWhy, "workers|"); ok {
 				return t.To + ": " + why
 			}

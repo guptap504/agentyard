@@ -131,8 +131,11 @@ func Diff(old, new *State) []Change {
 			continue
 		case !had:
 			c.Op, c.What = "added", "added"
-			if !b.Exec {
+			switch {
+			case !b.Exec:
 				c.What = "added (not executable: git doesn't run it)"
+			case !b.Runs():
+				c.What = "added (not a hook name: git doesn't run it)"
 			}
 		case !has:
 			c.Op, c.What = "removed", "removed"

@@ -393,3 +393,26 @@ func TestPrintable(t *testing.T) {
 		t.Fatalf("warning text = %q", w)
 	}
 }
+
+// git init's executable *.sample hooks never run: Count says none.
+func TestCountSkipsSamples(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	hooks := filepath.Join(dir, ".git", "hooks")
+	os.MkdirAll(hooks, 0o755)
+	os.WriteFile(filepath.Join(hooks, "pre-commit.sample"), []byte("#!/bin/sh\n"), 0o755)
+	s, err := Snapshot(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Count(); !strings.Contains(got, "0 hook(s) git would run") {
+		t.Errorf("Count = %q", got)
+	}
+	os.WriteFile(filepath.Join(hooks, "pre-commit"), []byte("#!/bin/sh\n"), 0o755)
+	s2, _ := Snapshot(context.Background(), dir)
+	if got := s2.Count(); !strings.Contains(got, "1 hook(s) git would run") {
+		t.Errorf("Count = %q", got)
+	}
+}

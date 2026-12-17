@@ -290,6 +290,18 @@ func orNil(s []string) []string {
 }
 
 // Kinds is every agent's kind, project or orchestrator (smolmesh status).
+// Lifecycles is each agent's lifecycle (status shows an ephemeral
+// project as ready, not stopped).
+func (b *Broker) Lifecycles() map[string]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := map[string]string{}
+	for _, s := range b.specs {
+		out[s.Address()] = s.Lifecycle
+	}
+	return out
+}
+
 func (b *Broker) Kinds() map[string]string {
 	b.mu.Lock()
 	defer b.mu.Unlock()

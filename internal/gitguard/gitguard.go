@@ -67,6 +67,13 @@ type Hook struct {
 	SHA256 string `json:"sha256,omitempty"` // the content (a symlink's target's)
 }
 
+// Runs reports whether git would run the hook: an executable file whose
+// name is a hook name. No hook name has a dot, so pre-commit.sample and
+// the like never run, executable or not.
+func (h Hook) Runs() bool {
+	return h.Exec && !strings.Contains(filepath.Base(h.Path), ".")
+}
+
 // Options are Snapshot's settings.
 type Options struct {
 	Home string    // for ~/ in include paths and core.hooksPath ("": $HOME)
@@ -458,7 +465,7 @@ func (s *State) Count() string {
 	}
 	run := 0
 	for _, h := range s.Hooks {
-		if h.Exec {
+		if h.Runs() {
 			run++
 		}
 	}

@@ -70,6 +70,8 @@ type Status struct {
 	Paused *PauseInfo `json:"paused,omitempty"`
 	// Kinds is each agent's kind: project or orchestrator.
 	Kinds map[string]string `json:"kinds,omitempty"`
+	// Lifecycles is each agent's lifecycle: resident, on-demand or ephemeral.
+	Lifecycles map[string]string `json:"lifecycles,omitempty"`
 	// Links are the daemon's links to other hosts (§7), by host name
 	// (nil: no hosts:, or an older daemon).
 	Links []LinkInfo `json:"links,omitempty"`
@@ -134,6 +136,11 @@ type Deferrer interface {
 // Kinder says each agent's kind, for status.
 type Kinder interface {
 	Kinds() map[string]string
+}
+
+// Lifecycler gives each agent's lifecycle, for status.
+type Lifecycler interface {
+	Lifecycles() map[string]string
 }
 
 // DaemonInfo describes the running daemon.
@@ -357,6 +364,9 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		}
 		if k, ok := d.(Kinder); ok {
 			st.Kinds = k.Kinds()
+			if lc, ok := d.(Lifecycler); ok {
+				st.Lifecycles = lc.Lifecycles()
+			}
 		}
 		if l, ok := d.(Linker); ok {
 			st.Links = l.Links()

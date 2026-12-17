@@ -148,6 +148,10 @@ func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
 	st := control.Status{Live: map[string]registry.Live{}, Tasks: []wire.Task{}, Kinds: map[string]string{}}
 	for _, s := range specs {
 		st.Kinds[s.Address()] = string(s.Kind)
+		if st.Lifecycles == nil {
+			st.Lifecycles = map[string]string{}
+		}
+		st.Lifecycles[s.Address()] = s.Lifecycle
 		l, ok := live[s.Address()]
 		if !ok {
 			l = registry.Live{State: state.Unknown}
@@ -266,6 +270,9 @@ func writeAgents(w io.Writer, st control.Status) {
 		}
 		if l.Stale != nil && *l.Stale {
 			s += " stale (spec changed)"
+		}
+		if st.Lifecycles[n] == "ephemeral" && l.State == state.Stopped {
+			s = "ephemeral: a worker per task"
 		}
 		switch l.State { // other hosts' agents too: the subscription is the account's
 		case state.Working, state.Waiting, state.Blocked, state.Starting:

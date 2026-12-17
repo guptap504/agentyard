@@ -73,7 +73,7 @@ func runDaemon(ctx context.Context, args []string, env Env) error {
 	}
 	return daemon.Run(ctx, daemon.Options{
 		Dir: env.dir(), UserHome: env.UserHome, RexServer: *server, TZ: env.TZ, Getenv: env.Getenv, Log: env.Stderr,
-		LogTTY: env.ErrTTY, LogColor: color,
+		LogTTY: env.ErrTTY, LogColor: color, Version: Version,
 	})
 }
 
@@ -311,6 +311,8 @@ func runOpen(ctx context.Context, args []string, env Env) error {
 	finish := func(res control.OpenResult, r *progress.Renderer) {
 		focused, hint := false, ""
 		switch {
+		case res.RemoteHost != "": // on another host: its daemon opened it there
+			hint = remoteRexHint(agent, res)
 		case res.RexServer != "": // rex: vm: the session is on the VM's own server
 			hint = rexVMAttach(env, agent, res.Session, res.RexServer)
 		case !*noFocus:

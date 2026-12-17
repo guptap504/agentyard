@@ -85,6 +85,8 @@ func runShell(ctx context.Context, args []string, env Env) error {
 	msg := fmt.Sprintf("opened window %s %s (session %s)", res.Window, where, res.Session)
 	focused, hint := false, ""
 	switch {
+	case res.RemoteHost != "": // on another host: its daemon opened it there
+		hint = remoteRexHint(agent, res.OpenResult)
 	case res.RexServer != "":
 		hint = rexVMAttach(env, agent, res.Session, res.RexServer)
 	case !*noFocus:

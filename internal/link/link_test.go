@@ -1,0 +1,756 @@
+package link
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/wire"
+)
+
+// fakeLocal is a daemon: it runs each task it's given for a while, then
+// replies; it counts how often each task ran and each reply arrived.
+type fakeLocal struct {
+	name string
+	m    *Manager
+	work func(id string) time.Duration // how long a task runs (default 0)
+
+	mu        sync.Mutex
+	ran       map[string]int // task key → Task calls
+	replies   map[string]int // task id → Reply calls
+	replyMsg  map[string]ReplyParams
+	cancels   map[string]int
+	canceled  map[string]bool // the sender's id → cancelled before it ended
+	kills     []string
+	progress  []ProgressParams
+	cards     []Card
+	peerCards map[string][]Card
+	ups       map[string]int
+	downs     map[string]int
+	failed    []string
+	acked     map[string]TaskAck
+	nextID    int
+	traceSeen []string
+}
+
+func newFakeLocal(name string) *fakeLocal {
+	return &fakeLocal{name: name, ran: map[string]int{}, replies: map[string]int{}, replyMsg: map[string]ReplyParams{},
+		cancels: map[string]int{}, canceled: map[string]bool{}, peerCards: map[string][]Card{}, ups: map[string]int{}, downs: map[string]int{}, acked: map[string]TaskAck{}}
+}
+
+func (f *fakeLocal) Task(host string, p TaskParams) (TaskAck, error) {
+	if p.To == "nobody" {
+		return TaskAck{}, Refused("no agent %q here", p.To)
+	}
+	f.mu.Lock()
+	f.ran[p.Key]++
+	f.nextID++
+	id := fmt.Sprintf("t-%d", f.nextID)
+	f.traceSeen = append(f.traceSeen, p.Trace.Local)
+	f.mu.Unlock()
+	d := time.Duration(0)
+	if f.work != nil {
+		d = f.work(p.TaskID)
+	}
+	time.AfterFunc(d, func() {
+		f.mu.Lock()
+		status := "completed"
+		if f.canceled[p.TaskID] {
+			status = "canceled"
+		}
+		f.mu.Unlock()
+		_ = f.m.SendReply(host, ReplyParams{TaskID: p.TaskID, RemoteID: id, Status: status, Summary: "done " + p.Text})
+	})
+	return TaskAck{TaskID: id, Status: "submitted"}, nil
+}
+
+func (f *fakeLocal) Cancel(host string, p CancelParams) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cancels[p.TaskID]++
+	f.canceled[p.TaskID] = true
+	return nil
+}
+
+func (f *fakeLocal) Reply(host string, p ReplyParams) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replies[p.TaskID]++
+	f.replyMsg[p.TaskID] = p
+	return nil
+}
+
+func (f *fakeLocal) Kill(host string, p KillParams) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.kills = append(f.kills, p.Trace.Local)
+	return nil
+}
+
+func (f *fakeLocal) Progress(host string, p ProgressParams) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.progress = append(f.progress, p)
+}
+
+func (f *fakeLocal) Control(ctx context.Context, host string, p ControlParams) (any, error) {
+	return map[string]string{"opened": string(p.Params), "for": host}, nil
+}
+
+func (f *fakeLocal) Cards(host string) []Card {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]Card(nil), f.cards...)
+}
+
+func (f *fakeLocal) PeerCards(host string, cards []Card) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.peerCards[host] = cards
+}
+
+func (f *fakeLocal) LinkChanged(host string, up bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if up {
+		f.ups[host]++
+	} else {
+		f.downs[host]++
+	}
+}
+
+func (f *fakeLocal) Acked(host, method string, params, result json.RawMessage) {
+	if method != MethodTask {
+		return
+	}
+	var p TaskParams
+	var a TaskAck
+	json.Unmarshal(params, &p)
+	json.Unmarshal(result, &a)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.acked[p.TaskID] = a
+}
+
+func (f *fakeLocal) Failed(host, method string, params json.RawMessage, e *wire.Error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failed = append(f.failed, method+": "+e.Message)
+}
+
+func (f *fakeLocal) snapshot() (ran, replies map[string]int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ran, replies = map[string]int{}, map[string]int{}
+	for k, v := range f.ran {
+		ran[k] = v
+	}
+	for k, v := range f.replies {
+		replies[k] = v
+	}
+	return
+}
+
+func openDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "audit.db")+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+// chaos sits between the two managers: each dial is a pair of in-memory
+// pipes it copies between, and a drop either cuts both ends or black-holes
+// one or both directions until keepalive notices.
+type chaos struct {
+	mu    sync.Mutex
+	conns []*proxyConn
+	dials atomic.Int64
+	fail  atomic.Bool // refuse dials
+}
+
+type proxyConn struct {
+	a, b      net.Conn // a: the dialer's end; b: the acceptor's end
+	ai, bi    net.Conn // the proxy's ends
+	holeFwd   atomic.Bool
+	holeBack  atomic.Bool
+	closed    atomic.Bool
+	closeOnce sync.Once
+}
+
+func (p *proxyConn) cut() {
+	p.closeOnce.Do(func() {
+		p.closed.Store(true)
+		p.a.Close()
+		p.b.Close()
+		p.ai.Close()
+		p.bi.Close()
+	})
+}
+
+func copyHole(dst, src net.Conn, hole *atomic.Bool) {
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 && !hole.Load() {
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			dst.Close()
+			return
+		}
+	}
+}
+
+type pipeConn struct{ net.Conn }
+
+func (pipeConn) Why() string { return "" }
+
+func (c *chaos) dialer(to *Manager) DialFunc {
+	return func(ctx context.Context, h config.Host) (Conn, error) {
+		c.dials.Add(1)
+		if c.fail.Load() {
+			return nil, errors.New("connection refused")
+		}
+		a, ai := net.Pipe()
+		bi, b := net.Pipe()
+		p := &proxyConn{a: a, b: b, ai: ai, bi: bi}
+		go copyHole(bi, ai, &p.holeFwd)
+		go copyHole(ai, bi, &p.holeBack)
+		c.mu.Lock()
+		c.conns = append(c.conns, p)
+		c.mu.Unlock()
+		to.Accept(b)
+		return pipeConn{a}, nil
+	}
+}
+
+func (c *chaos) drop(r *rand.Rand) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := len(c.conns) - 1; i >= 0; i-- {
+		p := c.conns[i]
+		if p.closed.Load() {
+			continue
+		}
+		switch r.IntN(4) {
+		case 0, 1:
+			p.cut()
+			return "cut"
+		case 2:
+			p.holeFwd.Store(true)
+			p.holeBack.Store(true)
+			return "blackhole"
+		default:
+			p.holeBack.Store(true)
+			return "blackhole-return"
+		}
+	}
+	return ""
+}
+
+func (c *chaos) cutAll() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, p := range c.conns {
+		p.cut()
+	}
+}
+
+type pair struct {
+	a, b   *Manager
+	la, lb *fakeLocal
+	ch     *chaos
+	cancel context.CancelFunc
+}
+
+// newPair makes host a (which dials b) and host b, linked through chaos.
+func newPair(t *testing.T, dbA, dbB *sql.DB) *pair {
+	t.Helper()
+	if dbA == nil {
+		dbA = openDB(t)
+	}
+	if dbB == nil {
+		dbB = openDB(t)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	p := &pair{la: newFakeLocal("a"), lb: newFakeLocal("b"), ch: &chaos{}, cancel: cancel}
+	stA, err := OpenStore(dbA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stB, err := OpenStore(dbB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fast := func(o Options) Options {
+		o.Keepalive, o.Misses, o.BackoffBase, o.BackoffMax, o.HelloTimeout, o.SyncEvery = 50*time.Millisecond, 3, 10*time.Millisecond, 200*time.Millisecond, 2*time.Second, 100*time.Millisecond
+		return o
+	}
+	p.b, err = New(fast(Options{Self: func() string { return "b" }, Store: stB, Local: p.lb,
+		Hosts: func() []config.Host { return []config.Host{{Name: "a"}} }}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.a, err = New(fast(Options{Self: func() string { return "a" }, Store: stA, Local: p.la, Dial: p.ch.dialer(p.b),
+		Hosts: func() []config.Host { return []config.Host{{Name: "b", URL: "ssh://me@b"}} }}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.la.m, p.lb.m = p.a, p.b
+	go p.b.Run(ctx)
+	go p.a.Run(ctx)
+	return p
+}
+
+func waitUntil(t *testing.T, d time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func (p *pair) up(t *testing.T) {
+	t.Helper()
+	waitUntil(t, 5*time.Second, "the link", func() bool {
+		a, _ := p.a.Up("b")
+		b, _ := p.b.Up("a")
+		return a && b
+	})
+}
+
+// TestChaos sends tasks from a to b while the link is cut or black-holed
+// over and over: every task runs once on b, and every reply reaches a
+// once (P7's chaos run, in memory).
+func TestChaos(t *testing.T) {
+	for seed := uint64(1); seed <= 3; seed++ {
+		t.Run(fmt.Sprint("seed", seed), func(t *testing.T) {
+			r := rand.New(rand.NewPCG(seed, 7))
+			var rmu sync.Mutex
+			p := newPair(t, nil, nil)
+			p.lb.work = func(string) time.Duration {
+				rmu.Lock()
+				defer rmu.Unlock()
+				return time.Duration(r.IntN(40)) * time.Millisecond
+			}
+			p.up(t)
+			const n = 300
+			drops := 0
+			stop := make(chan struct{})
+			var wg sync.WaitGroup
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					rmu.Lock()
+					d := time.Duration(40+r.IntN(80)) * time.Millisecond
+					rmu.Unlock()
+					select {
+					case <-stop:
+						return
+					case <-time.After(d):
+					}
+					rmu.Lock()
+					if p.ch.drop(r) != "" {
+						drops++
+					}
+					rmu.Unlock()
+				}
+			}()
+			for i := 1; i <= n; i++ {
+				id := fmt.Sprintf("t-%d", i)
+				if err := p.a.SendTask("b", TaskParams{TaskID: id, From: "x", To: "y", Text: strings.Repeat("w", i%200), Trace: Trace{Local: "tr-1"}, Hop: 1}); err != nil {
+					t.Fatal(err)
+				}
+				if i%25 == 0 {
+					_ = p.a.SendCancel("b", id, "cancelled by x")
+				}
+				if i%2 == 0 {
+					rmu.Lock()
+					d := time.Duration(r.IntN(20)) * time.Millisecond
+					rmu.Unlock()
+					time.Sleep(d)
+				}
+			}
+			waitUntil(t, 60*time.Second, "every reply", func() bool {
+				_, replies := p.la.snapshot()
+				return len(replies) == n
+			})
+			close(stop)
+			wg.Wait()
+			ran, replies := p.lb.snapshot()
+			_, replies = p.la.snapshot()
+			for i := 1; i <= n; i++ {
+				id := fmt.Sprintf("t-%d", i)
+				if ran["task:"+id] != 1 {
+					t.Errorf("%s ran %d times on b", id, ran["task:"+id])
+				}
+				if replies[id] != 1 {
+					t.Errorf("%s's reply reached a %d times", id, replies[id])
+				}
+			}
+			p.lb.mu.Lock()
+			for id, c := range p.lb.cancels {
+				if c != 1 {
+					t.Errorf("cancel %s arrived %d times", id, c)
+				}
+			}
+			cancels := len(p.lb.cancels)
+			p.lb.mu.Unlock()
+			if cancels != n/25 {
+				t.Errorf("%d cancels arrived, want %d", cancels, n/25)
+			}
+			p.la.mu.Lock()
+			if len(p.la.traceSeen) != 0 {
+				t.Errorf("a saw tasks: %v", p.la.traceSeen)
+			}
+			p.la.mu.Unlock()
+			p.lb.mu.Lock()
+			for _, tr := range p.lb.traceSeen {
+				if tr != "tr-1@a" {
+					t.Fatalf("b sees the trace as %q, want tr-1@a", tr)
+				}
+			}
+			p.lb.mu.Unlock()
+			st := p.a.Status()
+			t.Logf("seed %d: %d drops, %d sessions, %d resends by a, outbox %d", seed, drops, st[0].Sessions, st[0].Resends, st[0].Outbox)
+			if drops < 8 || st[0].Sessions < 5 {
+				t.Errorf("too little chaos: %d drops, %d sessions", drops, st[0].Sessions)
+			}
+			waitUntil(t, 5*time.Second, "empty outboxes", func() bool {
+				return p.a.Status()[0].Outbox == 0 && p.b.Status()[0].Outbox == 0
+			})
+		})
+	}
+}
+
+// TestOutboxSurvivesRestart: tasks queued while the host is unreachable
+// are journaled, survive a daemon restart, and go out once it's back.
+func TestOutboxSurvivesRestart(t *testing.T) {
+	dbA, dbB := openDB(t), openDB(t)
+	p := newPair(t, dbA, dbB)
+	p.up(t)
+	p.ch.fail.Store(true)
+	p.ch.cutAll()
+	waitUntil(t, 5*time.Second, "the link down", func() bool { up, _ := p.a.Up("b"); return !up })
+	for i := 1; i <= 5; i++ {
+		if err := p.a.SendTask("b", TaskParams{TaskID: fmt.Sprintf("t-%d", i), From: "x", To: "y", Text: "hi", Trace: Trace{Local: "tr-1"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st := p.a.Status()[0]; st.Outbox != 5 || st.Up || !strings.Contains(st.LastError, "") {
+		t.Fatalf("status while down: %+v", st)
+	}
+	p.cancel()
+	time.Sleep(50 * time.Millisecond)
+
+	// The same homes again: a fresh pair of managers on the same databases.
+	q := newPair(t, dbA, dbB)
+	q.up(t)
+	waitUntil(t, 5*time.Second, "the replies", func() bool {
+		_, replies := q.la.snapshot()
+		return len(replies) == 5
+	})
+	if ran, _ := q.lb.snapshot(); len(ran) != 5 {
+		t.Errorf("b ran %v", ran)
+	}
+}
+
+func TestRefusalsAndLimits(t *testing.T) {
+	p := newPair(t, nil, nil)
+	p.up(t)
+	big := strings.Repeat("x", MaxMessage+1)
+	var tl *ErrTooLarge
+	if err := p.a.SendTask("b", TaskParams{TaskID: "t-big", Text: big}); !errors.As(err, &tl) || !strings.Contains(err.Error(), "16 MiB") {
+		t.Errorf("oversized task: %v", err)
+	}
+	if err := p.a.SendTask("nope", TaskParams{TaskID: "t-1"}); err == nil {
+		t.Error("a task for an unknown host was queued")
+	}
+	// A permanent refusal leaves the outbox and is reported once.
+	if err := p.a.SendTask("b", TaskParams{TaskID: "t-2", To: "nobody", Text: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 5*time.Second, "the refusal", func() bool {
+		p.la.mu.Lock()
+		defer p.la.mu.Unlock()
+		return len(p.la.failed) == 1
+	})
+	if !strings.Contains(p.la.failed[0], `no agent "nobody"`) || p.a.Status()[0].Outbox != 0 {
+		t.Errorf("failed = %v, outbox %d", p.la.failed, p.a.Status()[0].Outbox)
+	}
+	// The ack carries b's own id.
+	if err := p.a.SendTask("b", TaskParams{TaskID: "t-3", To: "y", Text: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 5*time.Second, "the ack", func() bool {
+		p.la.mu.Lock()
+		defer p.la.mu.Unlock()
+		return p.la.acked["t-3"].TaskID != ""
+	})
+}
+
+func TestUnknownHostRefused(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stA, _ := OpenStore(openDB(t))
+	stB, _ := OpenStore(openDB(t))
+	lb := newFakeLocal("b")
+	b, _ := New(Options{Self: func() string { return "devbox" }, Store: stB, Local: lb, Hosts: func() []config.Host { return nil }})
+	ch := &chaos{}
+	la := newFakeLocal("a")
+	a, _ := New(Options{Self: func() string { return "mac" }, Store: stA, Local: la, Dial: ch.dialer(b), BackoffBase: 50 * time.Millisecond,
+		Hosts: func() []config.Host { return []config.Host{{Name: "devbox", URL: "ssh://me@devbox"}} }})
+	go b.Run(ctx)
+	go a.Run(ctx)
+	waitUntil(t, 5*time.Second, "the refusal", func() bool {
+		st := a.Status()
+		return len(st) == 1 && st[0].LastError != ""
+	})
+	if e := a.Status()[0].LastError; !strings.Contains(e, `devbox has no host named "mac" in its mesh.yaml: add `+"`mac: {}`") {
+		t.Errorf("last error = %q", e)
+	}
+}
+
+func TestCardsAndLinkState(t *testing.T) {
+	p := newPair(t, nil, nil)
+	p.lb.cards = []Card{{Name: "y", Kind: "project", Harness: "claude", State: "idle"}}
+	p.up(t)
+	waitUntil(t, 5*time.Second, "b's cards at a", func() bool {
+		p.la.mu.Lock()
+		defer p.la.mu.Unlock()
+		return len(p.la.peerCards["b"]) == 1
+	})
+	// A change goes out as a delta.
+	p.lb.mu.Lock()
+	p.lb.cards = []Card{{Name: "y", Kind: "project", Harness: "claude", State: "working",
+		Task: &TaskRef{ID: "t-9", OriginHost: "a", OriginID: "t-4"}, Trace: &Trace{Local: "tr-2@a"}}}
+	p.lb.mu.Unlock()
+	p.b.CardsChanged()
+	waitUntil(t, 5*time.Second, "the change", func() bool {
+		p.la.mu.Lock()
+		defer p.la.mu.Unlock()
+		c := p.la.peerCards["b"]
+		return len(c) == 1 && c[0].State == "working"
+	})
+	p.la.mu.Lock()
+	c := p.la.peerCards["b"][0]
+	p.la.mu.Unlock()
+	if c.Task.Local != "t-4" || c.Trace.Local != "tr-2" {
+		t.Errorf("a sees task %q trace %q; want its own t-4 and tr-2", c.Task.Local, c.Trace.Local)
+	}
+	// A new agent is a new set: a snapshot.
+	p.lb.mu.Lock()
+	p.lb.cards = append(p.lb.cards, Card{Name: "z", Kind: "project", State: "stopped"})
+	p.lb.mu.Unlock()
+	p.b.CardsChanged()
+	waitUntil(t, 5*time.Second, "the snapshot", func() bool {
+		p.la.mu.Lock()
+		defer p.la.mu.Unlock()
+		return len(p.la.peerCards["b"]) == 2
+	})
+	p.ch.fail.Store(true)
+	p.ch.cutAll()
+	waitUntil(t, 5*time.Second, "link down at a", func() bool {
+		p.la.mu.Lock()
+		defer p.la.mu.Unlock()
+		return p.la.downs["b"] >= 1
+	})
+	if up, _ := p.a.Up("b"); up {
+		t.Error("a says the link is up")
+	}
+}
+
+func TestNewestHelloWins(t *testing.T) {
+	p := newPair(t, nil, nil)
+	p.up(t)
+	first := p.b.current(p.b.peer("a"))
+	// a second session from a (a half-open old one b hasn't noticed).
+	go p.a.dialOnce(context.Background(), p.a.peer("b"))
+	waitUntil(t, 5*time.Second, "the old session closed", func() bool { return first.closed() })
+	if !strings.Contains(first.err().Error(), "superseded") {
+		t.Errorf("old session ended with %v", first.err())
+	}
+}
+
+func TestControlOnlyFromTheDialer(t *testing.T) {
+	p := newPair(t, nil, nil)
+	p.up(t)
+	res, err := p.a.Control(context.Background(), "b", ControlParams{Method: "open", Params: json.RawMessage(`"y"`)})
+	if err != nil || !strings.Contains(string(res), `"for":"a"`) {
+		t.Errorf("a → b control = %s, %v", res, err)
+	}
+	if _, err := p.b.Control(context.Background(), "a", ControlParams{Method: "open"}); err == nil || !strings.Contains(err.Error(), "dialled in") {
+		t.Errorf("b → a control: %v", err)
+	}
+}
+
+func TestProgressAndKill(t *testing.T) {
+	p := newPair(t, nil, nil)
+	p.up(t)
+	if !p.b.SendProgress("a", ProgressParams{TaskID: "t-1", Message: "y: working"}) {
+		t.Fatal("progress not sent")
+	}
+	if err := p.a.SendKill("b", "tr-5"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 5*time.Second, "progress and kill", func() bool {
+		p.la.mu.Lock()
+		np := len(p.la.progress)
+		p.la.mu.Unlock()
+		p.lb.mu.Lock()
+		nk := len(p.lb.kills)
+		p.lb.mu.Unlock()
+		return np == 1 && nk == 1
+	})
+	if p.lb.kills[0] != "tr-5@a" {
+		t.Errorf("b kills %q", p.lb.kills[0])
+	}
+}
+
+func TestSSHCommandLine(t *testing.T) {
+	h := config.Host{Name: "devbox", URL: "ssh://me@devbox:2222", Smolmesh: "/opt/smol mesh/bin/smolmesh", Home: "~/.smolmesh-b",
+		SSHArgs: []string{"-i", "/k/id"}}
+	args, err := SSHArgs(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(args, " ")
+	for _, want := range []string{"-T", "-o BatchMode=yes", "-o ControlMaster=no", "-o ControlPath=none", "-o ServerAliveInterval=15", "-o ServerAliveCountMax=3", "-p 2222 -i /k/id -- me@devbox"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("ssh args lack %q: %s", want, got)
+		}
+	}
+	if cmd := args[len(args)-1]; cmd != `'/opt/smol mesh/bin/smolmesh' link --stdio --autostart --home ~/.smolmesh-b` {
+		t.Errorf("remote command = %s", cmd)
+	}
+	if c := RemoteCommand(config.Host{Name: "d", NoAutostart: true}); c != "smolmesh link --stdio" {
+		t.Errorf("default remote command = %s", c)
+	}
+	if _, err := SSHArgs(config.Host{Name: "d", URL: "me@d"}); err == nil {
+		t.Error("a non-ssh URL was taken")
+	}
+	for n, want := range map[int][2]time.Duration{0: {0, 0}, 1: {50 * time.Millisecond, 100 * time.Millisecond}, 3: {200 * time.Millisecond, 400 * time.Millisecond}, 20: {15 * time.Second, 30 * time.Second}} {
+		for range 20 {
+			if d := backoff(n, 100*time.Millisecond, 30*time.Second); d < want[0] || d > want[1] {
+				t.Errorf("backoff(%d) = %s, want %s–%s", n, d, want[0], want[1])
+			}
+		}
+	}
+}
+
+func TestStdio(t *testing.T) {
+	dir, err := shortTemp(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code := Stdio(context.Background(), dir, strings.NewReader(""), &out, nil)
+	if code != ExitNoDaemon || !strings.HasPrefix(out.String(), "\n{") || !strings.Contains(out.String(), `"method":"link_error"`) || !strings.Contains(out.String(), "no smolmesh daemon on this host") {
+		t.Errorf("no daemon: exit %d, %q", code, out.String())
+	}
+	// With a daemon: bytes go both ways.
+	ln, err := net.Listen("unix", SocketPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		buf := make([]byte, 5)
+		io.ReadFull(c, buf)
+		c.Write(append([]byte("echo:"), buf...))
+		c.Close()
+	}()
+	pr, pw := io.Pipe()
+	var out2 syncBuf
+	done := make(chan int)
+	go func() { done <- Stdio(context.Background(), dir, pr, &out2, nil) }()
+	pw.Write([]byte("hello"))
+	select {
+	case code := <-done:
+		if code != 0 || out2.String() != "\necho:hello" {
+			t.Errorf("pump: exit %d, %q", code, out2.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the pump didn't end when the daemon closed")
+	}
+	pw.Close()
+
+	// --autostart: the daemon is started, then its socket waited for.
+	dir2, err := shortTemp(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var started int
+	start := func(context.Context) error {
+		started++
+		go func() {
+			time.Sleep(300 * time.Millisecond) // a daemon takes a moment to listen
+			ln, err := net.Listen("unix", SocketPath(dir2))
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { ln.Close() })
+			if c, err := ln.Accept(); err == nil {
+				c.Write([]byte("hi"))
+				c.Close()
+			}
+		}()
+		return nil
+	}
+	var out3 syncBuf
+	if code := Stdio(context.Background(), dir2, strings.NewReader(""), &out3, start); code != 0 || started != 1 {
+		t.Errorf("autostart: exit %d, started %d, %q", code, started, out3.String())
+	}
+	var out4 bytes.Buffer
+	failing := func(context.Context) error { return errors.New("smolvm isn't installed") }
+	if code := Stdio(context.Background(), t.TempDir(), strings.NewReader(""), &out4, failing); code != ExitNoDaemon || !strings.Contains(out4.String(), "starting one failed: smolvm isn't installed") {
+		t.Errorf("autostart failing: exit %d, %q", code, out4.String())
+	}
+}
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+func shortTemp(t *testing.T) (string, error) {
+	dir, err := os.MkdirTemp("", "lk-")
+	if err == nil {
+		t.Cleanup(func() { os.RemoveAll(dir) })
+	}
+	return dir, err
+}

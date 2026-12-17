@@ -181,7 +181,7 @@ func TestEmergencyCommands(t *testing.T) {
 		t.Errorf("calls = %s", got)
 	}
 	f.run("help")
-	if strings.Contains(f.out.String(), "pause, ") || !strings.Contains(f.out.String(), "Not built yet: link.") || !strings.Contains(f.out.String(), "  kill [trace]  ") {
+	if strings.Contains(f.out.String(), "pause, ") || strings.Contains(f.out.String(), "Not built yet") || !strings.Contains(f.out.String(), "  kill [trace]  ") {
 		t.Errorf("help:\n%s", f.out)
 	}
 }

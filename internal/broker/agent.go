@@ -243,6 +243,18 @@ type Task struct {
 
 	waiters int
 	done    chan struct{} // closed when the task closes
+
+	// Across hosts (remote.go). On the host that owns the task, RemoteHost
+	// is the host it came from and RemoteID that host's id for it; on the
+	// sending host RemoteID is the owner's id (from its ack). remoteDone:
+	// its end went back over the link. remoteNote: the owner's last
+	// progress (sender) or the last one sent (owner). nudge wakes a waiting
+	// call to send progress now.
+	RemoteHost string
+	RemoteID   string
+	remoteDone bool
+	remoteNote string
+	nudge      chan struct{}
 }
 
 func (t *Task) open() bool {

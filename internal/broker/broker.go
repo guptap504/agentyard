@@ -139,6 +139,8 @@ type Broker struct {
 	// smolmesh pause (emergency.go): all delivery, or these traces'.
 	pausedAll    bool
 	pausedTraces map[string]bool
+	// rs is the multi-host link's state (remote.go); nil until SetRemote.
+	rs *remoteState
 }
 
 // New makes a broker for the mesh's local agents. Every agent starts
@@ -275,6 +277,7 @@ func (b *Broker) tick() {
 	}
 	b.mu.Lock()
 	b.persistLocked()
+	b.remoteNudgeLocked()
 	b.mu.Unlock()
 	b.publish()
 	b.clk.AfterFunc(b.cfg.Options.PollEvery, b.tick)
@@ -368,11 +371,7 @@ func (b *Broker) Watch(ctx context.Context, cards []registry.Card, fn func(regis
 // publish recomputes every agent's live state and tells subscribers about
 // changes.
 func (b *Broker) publish() {
-	type change struct {
-		addr string
-		l    registry.Live
-	}
-	var changes []change
+	var changes []liveChange
 	b.mu.Lock()
 	now := b.clk.Now()
 	for _, a := range b.agentList() {
@@ -395,8 +394,9 @@ func (b *Broker) publish() {
 		at := now
 		l.UpdatedAt = &at
 		b.live[a.addr] = l
-		changes = append(changes, change{a.addr, l})
+		changes = append(changes, liveChange{a.addr, l})
 	}
+	changes = append(changes, b.remoteLivesLocked(now)...)
 	subs := make([]func(string, registry.Live), 0, len(b.subs))
 	for _, fn := range b.subs {
 		subs = append(subs, fn)

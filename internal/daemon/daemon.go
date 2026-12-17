@@ -37,6 +37,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/harness"
 	"github.com/smolmesh/smolmesh/internal/harness/agy"
 	"github.com/smolmesh/smolmesh/internal/harness/claude"
+	"github.com/smolmesh/smolmesh/internal/link"
 	"github.com/smolmesh/smolmesh/internal/logx"
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
@@ -64,6 +65,20 @@ type Options struct {
 	// GuestBinary is the linux/arm64 smolmesh mounted into every VM. ""
 	// looks for linux-arm64/smolmesh beside this executable.
 	GuestBinary string
+	// Version is smolmesh's, for the A2A agent cards.
+	Version string
+
+	// Drivers, if set, replace smolvm, Rex, the template builder and the
+	// harness adapters (tests run two daemons on fakes this way). The host
+	// logins are then never read or refreshed.
+	Drivers *Drivers
+	// Broker sets the broker's timings (zero: its defaults).
+	Broker broker.Options
+	// Link tunes the links to other hosts (link.go; zero: the defaults).
+	Link LinkOptions
+	// Started, if set, is called once the daemon serves (tests drive its
+	// broker through it).
+	Started func(*Daemon)
 }
 
 // PIDFile holds the running daemon's pid, under an flock.
@@ -105,6 +120,10 @@ type Daemon struct {
 	refreshed  time.Time // the last Broker.Refresh (repo specs)
 
 	downAll atomic.Bool // smolmesh down stopped every agent
+
+	a2a atomic.Pointer[a2aState] // the A2A HTTP endpoint (a2a.go)
+
+	links atomic.Pointer[link.Manager] // the links to other hosts (link.go)
 }
 
 // Run runs the daemon until ctx ends or a client asks it to stop.
@@ -167,12 +186,14 @@ func Run(ctx context.Context, o Options) error {
 	src := creds.FromEnv(o.Getenv, creds.HostRunner)
 	agySrc := creds.AgyFromEnv(o.Getenv, creds.HostRunner)
 	// agy's default auth: reuse when the host login is fresh, else login.
-	spec.SetHostLogin((&creds.HostLoginCheck{Agy: agySrc, Home: o.Dir}).Fresh)
+	if o.Drivers == nil {
+		spec.SetHostLogin((&creds.HostLoginCheck{Agy: agySrc, Home: o.Dir}).Fresh)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d = &Daemon{o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
-	b, err := broker.New(broker.Config{
-		Dir: o.Dir, Mesh: mesh, TZ: o.TZ,
+	bcfg := broker.Config{
+		Dir: o.Dir, Mesh: mesh, TZ: o.TZ, Options: o.Broker,
 		VM: vm, Rex: rex.New(rexOpts...), Templates: &template.Builder{VM: vm, Disk: check},
 		// rex: vm: each such agent's own Rex server, in its VM.
 		VMRex: func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
@@ -186,7 +207,9 @@ func Run(ctx context.Context, o Options) error {
 			d.ReloadConfig()
 			return spec.Resolve(d.Broker.Mesh(), addr)
 		},
-	})
+	}
+	o.Drivers.apply(&bcfg)
+	b, err := broker.New(bcfg)
 	if err != nil {
 		return err
 	}
@@ -212,15 +235,20 @@ func Run(ctx context.Context, o Options) error {
 	_ = os.Chmod(sock, 0o600)
 	defer os.Remove(sock)
 	go control.Serve(ctx, ln, d)
+	defer d.startLinks(ctx, db)() // hosts: in mesh.yaml (link.go)
+	if o.Started != nil {
+		o.Started(d)
+	}
+	defer d.startA2A(ctx)() // a2a: in mesh.yaml (a2a.go)
 
 	d.mu.Lock()
 	d.startRefresh = func() { go d.refresh(ctx, &creds.Refresher{Source: src, Home: o.Dir}, "claude") }
 	d.startAgyRefresh = func() { go d.refresh(ctx, creds.AgyRefresher(agySrc, o.Dir), "agy") }
 	d.mu.Unlock()
-	if needsLogin(specs) {
+	if o.Drivers == nil && needsLogin(specs) {
 		d.ensureRefresh()
 	}
-	if needsAgyLogin(specs, o.Dir) {
+	if o.Drivers == nil && needsAgyLogin(specs, o.Dir) {
 		d.ensureAgyRefresh()
 	}
 	go d.watchMesh(ctx)
@@ -239,7 +267,8 @@ func (d *Daemon) shutdownMsg() string {
 	live, _ := d.Live(context.Background())
 	var running []string
 	for addr, l := range live {
-		if l.State != state.Stopped {
+		if l.State != state.Stopped && !strings.Contains(addr, "@") { // another host's agents aren't ours to mention
+
 			running = append(running, addr)
 		}
 	}
@@ -508,7 +537,7 @@ func (d *Daemon) Info() control.DaemonInfo {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.o.RexServer, Login: d.login, AgyLogin: d.agyLogin, Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded}
+	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.o.RexServer, Login: d.login, AgyLogin: d.agyLogin, Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded, A2A: d.a2aInfo()}
 }
 
 // ResetAgent forgets the agent's tasks before `smolmesh reset` wipes its
@@ -615,6 +644,9 @@ func (d *Daemon) Shutdown() {
 // (starting the agent first, as open does), or with p.Host on the Mac in
 // the project folder (no agent needed). The new window has the focus.
 func (d *Daemon) Shell(ctx context.Context, p control.ShellParams) (control.ShellResult, error) {
+	if host, name, ok := d.remoteAgent(p.Agent); ok {
+		return d.shellRemote(ctx, host, name, p) // its host's daemon opens it there (link.go)
+	}
 	s, err := d.specOf(p.Agent)
 	if err != nil {
 		return control.ShellResult{}, err
@@ -644,6 +676,9 @@ func (d *Daemon) Shell(ctx context.Context, p control.ShellParams) (control.Shel
 // the spec's other windows that the session lacks. A start that fails
 // fails the open (it is retried in the background).
 func (d *Daemon) Open(ctx context.Context, agent string) (control.OpenResult, error) {
+	if host, name, ok := d.remoteAgent(agent); ok {
+		return d.openRemote(ctx, host, name) // its host's daemon opens it there (link.go)
+	}
 	s, err := d.specOf(agent)
 	if err != nil {
 		return control.OpenResult{}, err

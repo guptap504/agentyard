@@ -1,0 +1,133 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/control"
+	"github.com/smolmesh/smolmesh/internal/link"
+	"github.com/smolmesh/smolmesh/internal/wire"
+)
+
+// unixConn is a link straight into another daemon's link socket: what
+// ssh … smolmesh link --stdio amounts to, without ssh.
+type unixConn struct{ net.Conn }
+
+func (unixConn) Why() string { return "" }
+
+// TestLinkedDaemons is the multi-host path without ssh (TestITMultiHost
+// has it over a real sshd): two daemons on fake drivers, A's link dialing
+// B's link socket. x on A sends y@b a task and gets the reply; each side
+// lists the other's agent; open of y@b comes back with the Rex hint's
+// fields.
+func TestLinkedDaemons(t *testing.T) {
+	tmp, err := os.MkdirTemp("", "smh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(tmp) })
+	homeA, homeB := filepath.Join(tmp, "a"), filepath.Join(tmp, "b")
+	for _, p := range []string{"x", "y"} {
+		gitInit(t, filepath.Join(tmp, "repo", p))
+	}
+	os.MkdirAll(homeA, 0o700)
+	os.MkdirAll(homeB, 0o700)
+	os.WriteFile(filepath.Join(homeA, "mesh.yaml"), []byte(fmt.Sprintf(`self: a
+hosts:
+  b: ssh://me@b
+projects:
+  x: { path: %s }
+  y: { host: b }
+peers:
+  x: [y@b]
+  y@b: [x]
+`, filepath.Join(tmp, "repo", "x"))), 0o600)
+	os.WriteFile(filepath.Join(homeB, "mesh.yaml"), []byte(fmt.Sprintf(`self: b
+hosts:
+  a: {}
+projects:
+  y: { path: %s, description: "Trains the model." }
+  x: { host: a }
+peers:
+  x@a: [y]
+  y: [x@a]
+`, filepath.Join(tmp, "repo", "y"))), 0o600)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	dial := func(ctx context.Context, h config.Host) (link.Conn, error) {
+		c, err := net.Dial("unix", link.SocketPath(homeB))
+		if err != nil {
+			return nil, err
+		}
+		return unixConn{c}, nil
+	}
+	b := startTestDaemon(t, ctx, tmp, homeB, LinkOptions{})
+	a := startTestDaemon(t, ctx, tmp, homeA, LinkOptions{Dial: dial})
+	up := func(d *Daemon, host string) *control.LinkInfo {
+		for _, l := range d.Links() {
+			if l.Host == host && l.Up {
+				return &l
+			}
+		}
+		return nil
+	}
+	waitUntil(t, "the link", 10*time.Second, func() bool { return up(a.d, "b") != nil && up(b.d, "a") != nil })
+	if l := up(a.d, "b"); l.Direction != "dialed" || !l.Dials || l.Self != "a" {
+		t.Errorf("A's link: %+v", l)
+	}
+	if l := up(b.d, "a"); l.Direction != "accepted" || l.Dials {
+		t.Errorf("B's link: %+v", l)
+	}
+	if err := a.d.Broker.Up("x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.d.Broker.Up("y"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "each side's card of the other", 10*time.Second, func() bool {
+		la, _ := a.d.Broker.Live(ctx)
+		lb, _ := b.d.Broker.Live(ctx)
+		return la["y@b"].State == "idle" && lb["x@a"].State == "idle"
+	})
+	la, _ := a.d.Broker.Live(ctx)
+	if r := la["y@b"].Remote; r == nil || r.Description != "Trains the model." {
+		t.Errorf("y@b on A: %+v", la["y@b"])
+	}
+
+	raw, _ := json.Marshal(map[string]any{"peer": "y@b", "message": "Report the loss."})
+	res, err := a.d.Broker.Call(ctx, "x", wire.MethodSendTask, raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := json.Marshal(res)
+	var m map[string]any
+	json.Unmarshal(out, &m)
+	if m["status"] != wire.TaskCompleted || !strings.HasPrefix(m["summary"].(string), "y did it") {
+		t.Fatalf("x → y@b: %s", out)
+	}
+	var onB wire.Task
+	for _, tk := range b.d.Broker.Tasks() {
+		onB = tk
+	}
+	if onB.From != "x@a" || onB.To != "y" || onB.Trace != "tr-1@a" || onB.Status != wire.TaskCompleted {
+		t.Errorf("on B: %+v", onB)
+	}
+
+	// open y@b: B opens it on its own Rex server.
+	or, err := a.d.Open(ctx, "y@b")
+	if err != nil || or.RemoteHost != "b" || or.RemoteURL != "ssh://me@b" || or.Session != "y" {
+		t.Errorf("open y@b = %+v, %v", or, err)
+	}
+	// B didn't dial, so it can't open A's agents.
+	if _, err := b.d.Open(ctx, "x@a"); err == nil || !strings.Contains(err.Error(), "dialled in") {
+		t.Errorf("open x@a from B: %v", err)
+	}
+}

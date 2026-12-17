@@ -40,6 +40,10 @@ const (
 	// (the spec, the template, free space, or smolmesh up/open/restart).
 	ReasonStartFailed Reason = "start_failed"
 	ReasonNoDiskSpace Reason = "no_disk_space" // start_failed, for want of disk space
+	// unknown, for an agent on another host (§7): the link to its host is
+	// down, or up but that host doesn't share the agent with this one.
+	ReasonLinkDown  Reason = "link_down"
+	ReasonNotShared Reason = "not_shared"
 )
 
 // StartFailed reports whether r is a failed start's: the agent is shown

@@ -77,6 +77,21 @@ type Live struct {
 	// StartError is why the last start failed, while the agent waits for
 	// that to be fixed (state error, reason start_failed or no_disk_space).
 	StartError string `json:"start_error,omitempty"`
+	// Remote is what an agent's own host says about it, for an agent on
+	// another host: its host resolves its spec, so it knows best.
+	Remote *RemoteInfo `json:"remote,omitempty"`
+}
+
+// RemoteInfo is a remote agent's card fields as its host shares them.
+type RemoteInfo struct {
+	Description      string `json:"description,omitempty"`
+	Harness          string `json:"harness,omitempty"`
+	Model            string `json:"model,omitempty"`
+	Lifecycle        string `json:"lifecycle,omitempty"`
+	Inbound          string `json:"inbound,omitempty"`
+	ApprovalRequired bool   `json:"approval_required"`
+	Path             string `json:"path,omitempty"` // as its host shows it (~/…)
+	RexSession       string `json:"rex_session,omitempty"`
 }
 
 // Source supplies live state, keyed by agent address. An agent it doesn't
@@ -172,6 +187,30 @@ func (c Card) WithLive(l Live) Card {
 	}
 	c.Stale, c.Inbox, c.Task, c.Trace, c.UpdatedAt = l.Stale, l.Inbox, l.Task, l.Trace, l.UpdatedAt
 	c.StateReason = ptr(string(l.StateReason))
+	if r := l.Remote; r != nil {
+		if r.Description != "" {
+			c.Description = ptr(r.Description)
+		}
+		if r.Harness != "" {
+			c.Harness = r.Harness
+		}
+		if r.Model != "" {
+			c.Model = ptr(r.Model)
+		}
+		if r.Lifecycle != "" {
+			c.Lifecycle = r.Lifecycle
+		}
+		if r.Inbound != "" {
+			c.Inbound = r.Inbound
+		}
+		if r.Path != "" {
+			c.Path = ptr(r.Path)
+		}
+		if r.RexSession != "" {
+			c.RexSession = r.RexSession
+		}
+		c.ApprovalRequired = r.ApprovalRequired
+	}
 	return c
 }
 

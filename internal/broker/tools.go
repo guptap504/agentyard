@@ -104,14 +104,16 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 	peers := b.mesh().PeersOf(caller)
 	if !slices.Contains(peers, p.Peer) {
 		b.mu.Unlock()
-		return nil, toolErr("%q isn't one of your peers. Your peers: %s", p.Peer, listOr(peers, "none"))
+		return nil, toolErr("%q isn't one of your peers%s. Your peers: %s", p.Peer, bareHint(p.Peer, peers), listOr(peers, "none"))
 	}
 	target := b.agents[p.Peer]
+	var remote *spec.Spec // a peer on another host (remote.go)
 	if target == nil {
-		b.mu.Unlock()
-		return nil, toolErr("%s runs on another host, and multi-host delivery isn't built yet", p.Peer)
-	}
-	if target.removed {
+		if remote = b.remoteSpec(p.Peer); remote == nil {
+			b.mu.Unlock()
+			return nil, toolErr("%s isn't an agent in this mesh any more", p.Peer)
+		}
+	} else if target.removed {
 		b.mu.Unlock()
 		return nil, toolErr("%s was removed from the mesh and takes no new tasks", p.Peer)
 	}
@@ -148,9 +150,9 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 	t := &Task{
 		ID: fmt.Sprintf("t-%d", b.nTask), From: caller, To: p.Peer, Message: p.Message,
 		Trace: trace, Hop: hop, Status: wire.TaskSubmitted, Created: now, Updated: now,
-		ToolUseID: p.ToolUseID, done: make(chan struct{}),
+		ToolUseID: p.ToolUseID, done: make(chan struct{}), nudge: make(chan struct{}, 1),
 	}
-	if target.policy().Approval {
+	if target != nil && target.policy().Approval {
 		t.Status = wire.TaskAwaitingApproval
 	}
 	b.tasks[t.ID] = t
@@ -164,10 +166,21 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 		b.taskEvent(p.Peer, t, progress.StepTaskApproval, progress.Info, fmt.Sprintf("%s from %s waits for your approval: %s is approval_required (smolmesh approve %s, or smolmesh deny %s)", t.ID, caller, p.Peer, t.ID, t.ID), map[string]any{"reason": "approval_required"}, 0)
 	}
 	paused := b.pausedTrace(trace)
-	b.enqueue(target, b.taskDelivery(t, target.policy().Land), false)
+	if remote != nil {
+		paused = false // the owning host's pause applies there
+	} else {
+		b.enqueue(target, b.taskDelivery(t, target.policy().Land), false)
+	}
 	b.persistLocked()
 	b.mu.Unlock()
-	b.kick(target)
+	if remote != nil {
+		if err := b.sendRemote(t, remote); err != nil {
+			b.publish()
+			return nil, err
+		}
+	} else {
+		b.kick(target)
+	}
 	b.publish()
 
 	if !wait {
@@ -175,6 +188,8 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 		v.Message = ""
 		v.Note = fmt.Sprintf("Sent. %s's reply will be typed into your pane as a message starting [a2a reply · from %s · task %s]; don't poll for it.", p.Peer, p.Peer, t.ID)
 		switch {
+		case remote != nil:
+			v.Note = fmt.Sprintf("Sent to host %s. %s", remote.Host, v.Note)
 		case t.Status == wire.TaskAwaitingApproval:
 			v.Note = fmt.Sprintf("Sent, but %s is approval_required: it waits for the user's approval in smolmesh (smolmesh approve %s). ", p.Peer, t.ID) + v.Note
 		case paused:
@@ -240,10 +255,24 @@ func (b *Broker) wait(ctx context.Context, t *Task, timeout time.Duration, repor
 	}()
 	send(first, true) // after the timers are armed, so a test clock can't slip past them
 
-	select {
-	case <-t.done:
-	case <-capped:
-	case <-ctx.Done():
+wait:
+	for {
+		select {
+		case <-t.done:
+		case <-capped:
+		case <-ctx.Done():
+		case <-t.nudge: // the remote side has news (remote.go): say it now
+			b.mu.Lock()
+			if !t.open() || b.closed {
+				b.mu.Unlock()
+				continue
+			}
+			msg := fmt.Sprintf("%s: %s · task %s · %s", t.To, b.peerState(t), t.ID, b.clk.Now().Sub(start).Round(time.Second))
+			b.mu.Unlock()
+			send(msg, false)
+			continue
+		}
+		break wait
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -298,6 +327,9 @@ func (b *Broker) peerState(t *Task) string {
 	}
 	a := b.agents[t.To]
 	if a == nil {
+		if host := hostOf(t.To); host != "" {
+			return b.remotePeerState(t, host)
+		}
 		return "unknown"
 	}
 	now := b.clk.Now()
@@ -347,6 +379,7 @@ func (b *Broker) failTask(t *Task, why string) {
 	if a := b.agents[t.To]; a != nil && a.current == t.ID {
 		a.current = ""
 	}
+	b.remoteNudgeLocked()
 	b.audit(audit.Entry{Kind: "task_failed", Agent: t.To, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"why": why}})
 	b.taskEvent(t.To, t, progress.StepTaskFailed, progress.Fail, fmt.Sprintf("%s from %s failed: %s", t.ID, t.From, why), map[string]any{progress.DetailError: why}, 0)
 	if t.waiters == 0 {
@@ -482,6 +515,7 @@ func (b *Broker) reply(caller string, p wire.ReplyParams) (any, error) {
 	}
 	b.taskEvent(caller, t, progress.StepTaskReplied, progress.OK, replyMsg(t, took), rdetail, took)
 	t.closeWaiters()
+	b.remoteNudgeLocked()
 	if t.waiters == 0 {
 		b.queueReply(t) // nobody's waiting in a call: type it in
 	}
@@ -519,6 +553,10 @@ func (b *Broker) cancelLocked(t *Task, why string) {
 	if delivered && target != nil {
 		b.enqueue(target, b.cancelDelivery(t), false)
 	}
+	if target == nil {
+		b.remoteCancelLocked(t, why) // a task on another host: it's told over the link
+	}
+	b.remoteNudgeLocked()
 	b.audit(audit.Entry{Kind: "task_canceled", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"delivered": delivered, "why": why}})
 	b.taskEvent(t.To, t, progress.StepTaskCancelled, progress.Info, fmt.Sprintf("%s from %s: %s", t.ID, t.From, why), map[string]any{"delivered": delivered}, 0)
 	if target != nil {

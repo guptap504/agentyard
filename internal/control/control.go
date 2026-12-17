@@ -69,6 +69,32 @@ type Status struct {
 	Paused *PauseInfo `json:"paused,omitempty"`
 	// Kinds is each agent's kind: project or orchestrator.
 	Kinds map[string]string `json:"kinds,omitempty"`
+	// Links are the daemon's links to other hosts (§7), by host name
+	// (nil: no hosts:, or an older daemon).
+	Links []LinkInfo `json:"links,omitempty"`
+}
+
+// LinkInfo is one link to another host.
+type LinkInfo struct {
+	Host      string    `json:"host"`
+	URL       string    `json:"url,omitempty"` // "" = it only takes the host's links
+	Dials     bool      `json:"dials"`
+	Up        bool      `json:"up"`
+	Since     time.Time `json:"since"`               // up since, or down since
+	Direction string    `json:"direction,omitempty"` // dialed | accepted
+	RTTMs     float64   `json:"rtt_ms,omitempty"`
+	Outbox    int       `json:"outbox"`                 // durable messages waiting for the host's ack
+	Oldest    time.Time `json:"oldest_queued,omitzero"` // the oldest of them
+	LastError string    `json:"last_error,omitempty"`   // why it's down
+	HostID    string    `json:"host_id,omitempty"`      // the host's smolmesh home id
+	Sessions  int       `json:"sessions"`               // sessions since the daemon started
+	Resends   int64     `json:"resends"`                // durable messages sent again after a drop
+	Self      string    `json:"self,omitempty"`         // this host's name, as it introduces itself
+}
+
+// Linker is a daemon with links to other hosts.
+type Linker interface {
+	Links() []LinkInfo
 }
 
 // PauseInfo is smolmesh pause's hold: all delivery, and/or some traces.
@@ -119,6 +145,17 @@ type DaemonInfo struct {
 	MeshError string `json:"mesh_error,omitempty"`
 	// MeshLoaded is when the daemon last loaded mesh.yaml.
 	MeshLoaded time.Time `json:"mesh_loaded,omitzero"`
+	// A2A is the A2A HTTP endpoint (nil: off, or an older daemon).
+	A2A *A2AInfo `json:"a2a,omitempty"`
+}
+
+// A2AInfo is the A2A HTTP endpoint as the daemon runs it.
+type A2AInfo struct {
+	Listen  string   `json:"listen"`          // as configured
+	URL     string   `json:"url"`             // where it's served ("" while not serving)
+	Serving bool     `json:"serving"`         // the listener is open
+	Error   string   `json:"error,omitempty"` // why it isn't serving
+	Clients []string `json:"clients"`         // principals (http:<name>)
 }
 
 // AgentParams names one agent.
@@ -163,6 +200,11 @@ type OpenResult struct {
 	// RexServer is the server the session is on when it isn't the
 	// daemon's own: under rex: vm, the VM's (unix://…/rex/<project>.sock).
 	RexServer string `json:"rex_server,omitempty"`
+	// RemoteHost is the agent's host when it's on another one (§7): its
+	// daemon opened the session there, on that host's Rex server.
+	// RemoteURL is the host's ssh:// URL from hosts:.
+	RemoteHost string `json:"remote_host,omitempty"`
+	RemoteURL  string `json:"remote_url,omitempty"`
 }
 
 // ShellParams asks for a shell (or a command) in a project's session: in
@@ -309,6 +351,9 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		}
 		if k, ok := d.(Kinder); ok {
 			st.Kinds = k.Kinds()
+		}
+		if l, ok := d.(Linker); ok {
+			st.Links = l.Links()
 		}
 		return st, nil
 	case MethodWatch:

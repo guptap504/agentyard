@@ -228,6 +228,19 @@ Each VM runs `smolmesh guest mcp` as an MCP server (stdio). It talks to the host
 
 **Read-only peeks:** often an agent only needs to *read* another project (an API schema, types). `reads: [backend]` mounts that folder read-only at `/peers/backend`, with no messaging needed. In the skeleton, frontend also built and ran the real backend from there to check its own work, so give `reads:` to every peer you delegate to.
 
+### 4.3 A2A HTTP endpoint (Phase 5, built)
+
+Outside A2A clients, such as another A2A agent or a web tool, can reach mesh agents over HTTP.
+- **Protocol:** A2A 1.0 JSON-RPC (`SendMessage`, `SendStreamingMessage`, `GetTask`, `ListTasks`, `CancelTask`, `GetExtendedAgentCard`), served through the transport of the official `a2aproject/a2a-go/v2` SDK. The broker stays the only owner of tasks.
+- **Discovery:** each agent has its own card at `/agents/<name>/.well-known/agent-card.json`, with its endpoint at `POST /agents/<name>`. A2A 1.0 has no list-of-agents document, so the mesh card at `/.well-known/agent-card.json` is a router agent: one skill per agent, routed by `metadata.agent`.
+- **Who may send what:** the caller is the principal `http:<client>`, and `a2a.clients.<c>.peers` is its ACL, enforced by the broker. Cards are filtered per client. Inbound policy, approvals, pause/kill, checkpoints and guardrails all apply.
+- **Mapping:**
+  - **Ids:** the task id is the smolmesh task, and `contextId` is the trace; reusing one joins that trace.
+  - **States:** submitted (also while held), working, completed, canceled, failed, and rejected for a deny.
+  - **The reply:** the final status message, plus an artifact `reply` holding the summary and data.
+  - **Blocking `SendMessage`** waits for the reply, capped at 30 min.
+- **Not served:** 0.3 method names (refused, naming the 1.0 method), push notifications, follow-up messages to an existing task, and remote `name@host` agents (until Phase 4 routing).
+
 ### Policy & guardrails
 - **Peer ACL:** per-mesh `peers` map, enforced by the broker on send and on discovery.
 - **Trace stamping:** the broker assigns `trace_id` and `hop` from the sender's current task. Agents never copy IDs.
@@ -371,6 +384,25 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
   - **Size:** check at enqueue against the 16 MiB line cap. Payloads over 1 MB go by reference.
   - **ssh flags:** `-T -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ServerAliveInterval=15 -o ServerAliveCountMax=3`, plus an absolute path to the remote `smolmesh`. A pty echoes the stream back, and a mux master hangs on redial when its network is black-holed.
   - **Loopback numbers:** connect and hello take 72 ms, a ping round trip 63 µs at p50, and 1000 pipelined acks 14 ms.
+- **Built (Phase 4):**
+  - **Routing:**
+    - **Names:** a bare name is always local, and a remote agent is written `name@host`. A bare name that only exists elsewhere gets a hint.
+    - **Both ends check:** the receiver needs `hosts: { a: {} }`, `x: { host: a }` and `peers: { x@a: [y] }`. Approval and `land` belong to the owner.
+    - **Guardrails across hosts:** hop and the trace's task count travel with the task, and each side uses the larger count.
+  - **Ids:** traces are `tr-N` here and `tr-N@a` when made on host a. Each host gives a remote task its own id and keeps `their_task`.
+  - **What a host sees:** only the agents named in some `*@thathost` peers entry, plus orchestrators coordinating there. Others show `unknown` (`not_shared`); behind a down link, `unknown` (`link_down`), never dropped.
+  - **Cancel and kill** propagate without echo. open/shell for `y@b` are accepted only from the side that dialled: b's daemon opens the session on its own Rex server, and the local side prints how to see it (never `rex hosts add`).
+  - **Transport:**
+    - **Sockets and errors:** `smolmeshd-link.sock` (0600), separate from control. Error codes run -32001 busy and -32002 hello-first, both retryable; -32003 unknown host, -32004 refused and -32005 too large are permanent.
+    - **Storage:** the outbox and dedupe tables live in audit.db.
+    - **A replaced remote home** (changed host_id) is warned about and re-pinned.
+  - **Config:**
+    - `hosts:` takes a URL or `{url, smolmesh, home, ssh_args, autostart}`, and `{}` means accept-only.
+    - The top-level `self:` defaults to the short hostname.
+    - A remote project's `path` is optional.
+  - **`status`** has a Links table (up/down, since, rtt, outbox, dialed/accepted, last error). ssh exit 127 means smolmesh isn't installed there, and 255 is an ssh failure.
+  - **`smolmesh service install|uninstall|status`:** a launchd agent on macOS (`dev.smolmesh.daemon`) or a systemd user unit on Linux (`KillMode=process`, so agents outlive a stop; with a linger hint).
+  - **Tested:** two daemons over a private sshd on 127.0.0.1, `TestITMultiHost`. It covers a reply in 2.4 s, an ssh SIGKILL mid-task with the reply after reconnect, a cancel and a kill across hosts, and remote open.
   - **Still needs a real Linux host:** smolvm on KVM, `rex server install` and `rex -S devbox`, linger and `KillUserProcesses`, WAN, NAT and sleep/wake, and FIDO or passphrase keys under BatchMode.
 - Later: `smolmesh move <agent> --to devbox` via smolvm's arm64 Mac→Linux checkpoint.
 
@@ -543,6 +575,7 @@ Personal `mesh.yaml` entries can override any spec key per project (e.g. `backen
 | `smolmesh remove <project> [--stop] [--purge]` | The agent must be stopped (`--stop` stops it). `--purge` deletes its VM, its state (logins, history) and a template nobody else uses. Otherwise it lists what's left for `clean` |
 | `smolmesh reset <project>` | Wipe agent state (logins, history) |
 | `smolmesh link --stdio` | Daemon-to-daemon link (run over ssh) |
+| `smolmesh a2a status [--json]` / `a2a token [--client C]` | The A2A endpoint (§4.3): its address, token source (never the value), clients and limits, and curl lines to try / print a token |
 
 ### 8.1 `smolmesh list`
 
@@ -609,6 +642,13 @@ smolmesh list --json --watch | websocat -s 8787
 ---
 
 ## 9. Safety notes
+
+- **The A2A endpoint (§4.3)** is off by default.
+  - **Where it listens:** loopback only, refused otherwise unless `allow_remote`. A `Host` check stops DNS rebinding.
+  - **Tokens:** every call needs a bearer token, compared in constant time and never logged. Bad tokens are audited (`a2a_refused`) and rate-limited.
+  - **Limits:** each client gets the request rate, body size, open streams and open tasks of `a2a.limits`.
+  - **Browsers:** there's no CORS unless `a2a.cors` lists the origin, and other browser origins are refused.
+  - **What it doesn't stop:** an outside task is still prompt injection into an agent. The client's `peers`, `approval_required`, `inbound: ask` and checkpoints are the defences.
 
 - **Checkpoints are git-based.** Project folders are host mounts, so VM checkpoints don't capture them. VM checkpoints only cover the VM's own environment.
 - **Git worktrees break inside VMs:** a worktree's `.git` file points to an absolute host path. When two agents need the same repo, use separate clones, or mount the main `.git` at the identical path.
@@ -758,10 +798,7 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
 - [x] Guest MCP server and hooks (`smolmesh guest mcp|hook`, a static linux/arm64 build mounted at `/opt/smolmesh`). Base image with Claude Code.
 - [x] `daemon`, `open`, `up`, `down`, `stop`, `restart`, `status`, `log`, `rollback`, `build`, `reset`. State is persisted in SQLite.
 - [x] Scenario 1 works end to end through the real binary: 3 of 3 runs in a row on haiku, plus a long (background) delegation, recovery from a killed exec, a user stop and a daemon restart mid-task (`e2e/`, 2026-12-17).
-- [ ] Follow-ups found by the e2e run:
-  - code the stop/restart rules above (vanished block = stopped, ignore an old session's hooks, `reset` cancels tasks, recreate an emptied session);
-  - add the e2e as a repeatable `make e2e`;
-  - one guest IT flake (a connection reset at the lost-mid-call step).
+- [x] Follow-ups found by the e2e run: the stop/restart rules; `make e2e` (reuses the host login itself; passed again on 2026-12-18 in 116 s); the guest IT flake (a test-harness race, 25 of 25 after the fix).
 - [x] VM tabs (§2, §5): `smolmesh shell`, `windows:` opened in the VM (`host: true` opt-out), non-agent tabs kept out of stop and human-active detection, the `rex: host` tab replacement, and `rex: vm` (the P8 template layer, the hardened root workload, one Rex driver per VM server). `rex: vm` becomes the default once Rex.app attaches to a VM's server.
 
 ### Phase 3: Lifecycle & coordination
@@ -773,10 +810,12 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
   - **`reuse` with the real login** is the open check: the token-file shape is inferred from the Keychain item.
 
 ### Phase 4: Multi-host
-- [ ] P7 first, then `hosts:`, `link --stdio`, `name@host`, remote Rex sessions, Linux/KVM, systemd units.
+- [x] P7, `hosts:`, `link --stdio`, `name@host` routing, remote open/shell, `service install` (launchd/systemd). Tested with two daemons over ssh on one Mac.
+- [ ] On a real Linux host: smolvm/KVM, systemd and linger, remote Rex (`rex -S ssh://…`, Rex.app add host), PATH and banners over non-interactive ssh (§7).
 
 ### Phase 5: Ecosystem
-- [ ] `ephemeral` task workers (VM copy per task), Codex/Gemini harnesses, A2A HTTP endpoint, `smolmesh move`, Windows.
+- [x] A2A HTTP endpoint (§4.3).
+- [ ] `ephemeral` task workers (VM copy per task), Codex/Gemini harnesses, `smolmesh move`, Windows.
 
 ---
 

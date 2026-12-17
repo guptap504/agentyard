@@ -1,0 +1,314 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/xml"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+
+	"github.com/smolmesh/smolmesh/internal/daemon"
+)
+
+// `smolmesh service install|uninstall|status`: run the daemon at login, so
+// another host's links (and A2A clients) find it without anyone running a
+// command here first. A user service only: a launchd agent in
+// ~/Library/LaunchAgents on macOS, a systemd --user unit on Linux.
+
+// The seams the tests replace: the OS, the commands run (systemctl,
+// launchctl, loginctl) and this executable's path.
+var (
+	serviceOS  = runtime.GOOS
+	serviceRun = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		return exec.CommandContext(ctx, name, args...).CombinedOutput()
+	}
+	serviceExe = func() (string, error) {
+		exe, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		return filepath.EvalSymlinks(exe)
+	}
+	serviceUID = os.Getuid
+)
+
+const (
+	launchdLabel = "dev.smolmesh.daemon"
+	systemdUnit  = "smolmesh.service"
+)
+
+// serviceSpec is what the unit runs.
+type serviceSpec struct {
+	Exe     string
+	Dir     string // the smolmesh home
+	LogFile string
+	Env     [][2]string // name, value
+	Path    string      // the unit file
+}
+
+func runService(ctx context.Context, args []string, env Env) error {
+	if len(args) == 0 {
+		return usagef("usage: smolmesh service install [--print] | uninstall | status")
+	}
+	sub, rest := args[0], args[1:]
+	fs := newFlagSet("service "+sub, "service install [--print] | uninstall | status", env)
+	print := fs.Bool("print", false, "print the unit and what install would run; change nothing")
+	pos, err := parseFlags(fs, rest)
+	if err != nil {
+		return flagErr(err)
+	}
+	if len(pos) > 0 {
+		return usagef("usage: smolmesh service install [--print] | uninstall | status")
+	}
+	s, err := newServiceSpec(env)
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "install":
+		return serviceInstall(ctx, env, s, *print)
+	case "uninstall":
+		return serviceUninstall(ctx, env, s)
+	case "status":
+		return serviceStatus(ctx, env, s)
+	}
+	return usagef("unknown service command %q: install, uninstall or status", sub)
+}
+
+func newServiceSpec(env Env) (serviceSpec, error) {
+	exe, err := serviceExe()
+	if err != nil {
+		return serviceSpec{}, fmt.Errorf("finding this executable: %w", err)
+	}
+	dir := env.dir()
+	s := serviceSpec{Exe: exe, Dir: dir, LogFile: daemon.LogFile(dir)}
+	// The daemon runs smolvm, rex and ssh: give it the PATH they're on now.
+	path := env.Getenv("PATH")
+	if path == "" {
+		path = "/usr/local/bin:/usr/bin:/bin"
+	}
+	if d := filepath.Dir(exe); !slicesContains(filepath.SplitList(path), d) {
+		path = d + string(filepath.ListSeparator) + path
+	}
+	s.Env = append(s.Env, [2]string{"PATH", path}, [2]string{"SMOLMESH_HOME", dir})
+	for _, k := range []string{daemon.EnvRexServer, "SMOLMESH_LOG"} {
+		if v := env.Getenv(k); v != "" {
+			s.Env = append(s.Env, [2]string{k, v})
+		}
+	}
+	switch serviceOS {
+	case "darwin":
+		s.Path = filepath.Join(env.UserHome, "Library", "LaunchAgents", launchdLabel+".plist")
+	case "linux":
+		cfg := env.Getenv("XDG_CONFIG_HOME")
+		if cfg == "" {
+			cfg = filepath.Join(env.UserHome, ".config")
+		}
+		s.Path = filepath.Join(cfg, "systemd", "user", systemdUnit)
+	default:
+		return s, fmt.Errorf("smolmesh service supports macOS (launchd) and Linux (systemd --user), not %s", serviceOS)
+	}
+	return s, nil
+}
+
+func slicesContains(xs []string, x string) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
+}
+
+// unit is the service file's contents.
+func (s serviceSpec) unit() string {
+	if serviceOS == "darwin" {
+		return s.plist()
+	}
+	return s.systemd()
+}
+
+func (s serviceSpec) systemd() string {
+	var b strings.Builder
+	b.WriteString("# Written by smolmesh service install; smolmesh service uninstall removes it.\n")
+	b.WriteString("[Unit]\nDescription=smolmesh daemon (agents, links to other hosts)\n")
+	b.WriteString("After=network-online.target\nWants=network-online.target\n\n")
+	b.WriteString("[Service]\nType=simple\n")
+	fmt.Fprintf(&b, "ExecStart=%s daemon\n", systemdQuote(s.Exe))
+	for _, kv := range s.Env {
+		fmt.Fprintf(&b, "Environment=%s\n", systemdQuote(kv[0]+"="+kv[1]))
+	}
+	// Another daemon holding the home's lock makes this one exit 1: it's
+	// tried again until that one is gone.
+	b.WriteString("Restart=on-failure\nRestartSec=10\n")
+	// Stopping the service stops the daemon, never the agents (their VMs
+	// and Rex sessions are adopted by the next daemon).
+	b.WriteString("KillMode=process\n")
+	fmt.Fprintf(&b, "StandardOutput=append:%s\nStandardError=append:%s\n\n", s.LogFile, s.LogFile)
+	b.WriteString("[Install]\nWantedBy=default.target\n")
+	return b.String()
+}
+
+// systemdQuote quotes a word for an ExecStart= or Environment= line.
+func systemdQuote(s string) string {
+	if !strings.ContainsAny(s, " \t\"'\\$%") {
+		return s
+	}
+	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `$$`, `%`, `%%`)
+	return `"` + r.Replace(s) + `"`
+}
+
+func (s serviceSpec) plist() string {
+	esc := func(v string) string {
+		var b bytes.Buffer
+		_ = xml.EscapeText(&b, []byte(v))
+		return b.String()
+	}
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Written by smolmesh service install; smolmesh service uninstall removes it. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>` + launchdLabel + `</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>` + esc(s.Exe) + `</string>
+		<string>daemon</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+`)
+	for _, kv := range s.Env {
+		fmt.Fprintf(&b, "\t\t<key>%s</key>\n\t\t<string>%s</string>\n", esc(kv[0]), esc(kv[1]))
+	}
+	b.WriteString(`	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>StandardOutPath</key>
+	<string>` + esc(s.LogFile) + `</string>
+	<key>StandardErrorPath</key>
+	<string>` + esc(s.LogFile) + `</string>
+</dict>
+</plist>
+`)
+	return b.String()
+}
+
+// commands are what install runs after writing the unit.
+func (s serviceSpec) installCmds() [][]string {
+	if serviceOS == "darwin" {
+		dom := "gui/" + strconv.Itoa(serviceUID())
+		return [][]string{
+			{"launchctl", "bootout", dom + "/" + launchdLabel}, // an older one: errors when none (ignored)
+			{"launchctl", "bootstrap", dom, s.Path},
+		}
+	}
+	return [][]string{
+		{"systemctl", "--user", "daemon-reload"},
+		{"systemctl", "--user", "enable", "--now", systemdUnit},
+	}
+}
+
+func (s serviceSpec) uninstallCmds() [][]string {
+	if serviceOS == "darwin" {
+		return [][]string{{"launchctl", "bootout", "gui/" + strconv.Itoa(serviceUID()) + "/" + launchdLabel}}
+	}
+	return [][]string{{"systemctl", "--user", "disable", "--now", systemdUnit}}
+}
+
+func serviceInstall(ctx context.Context, env Env, s serviceSpec, dry bool) error {
+	unit := s.unit()
+	cmds := s.installCmds()
+	if dry {
+		fmt.Fprintf(env.Stdout, "# %s\n%s\n", s.Path, unit)
+		for _, c := range cmds {
+			fmt.Fprintf(env.Stdout, "# then: %s\n", strings.Join(c, " "))
+		}
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(s.Path, []byte(unit), 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(env.Stdout, "wrote %s\n", s.Path)
+	for i, c := range cmds {
+		out, err := serviceRun(ctx, c[0], c[1:]...)
+		if err != nil && !(serviceOS == "darwin" && i == 0) { // bootout of nothing fails
+			return fmt.Errorf("%s: %v: %s", strings.Join(c, " "), err, strings.TrimSpace(string(out)))
+		}
+	}
+	fmt.Fprintf(env.Stdout, "smolmesh daemon: installed as a user service; it starts at login and restarts if it fails (log: %s)\n", s.LogFile)
+	if serviceOS == "linux" {
+		user := env.Getenv("USER")
+		out, _ := serviceRun(ctx, "loginctl", "show-user", or(user, strconv.Itoa(serviceUID())), "--property=Linger")
+		if !strings.Contains(string(out), "Linger=yes") {
+			fmt.Fprintf(env.Stdout, "To keep it running while you're logged out (other hosts' links need it), run: loginctl enable-linger %s\n", or(user, "$USER"))
+		}
+	}
+	return nil
+}
+
+func serviceUninstall(ctx context.Context, env Env, s serviceSpec) error {
+	if _, err := os.Stat(s.Path); err != nil {
+		fmt.Fprintf(env.Stdout, "no smolmesh service installed (%s)\n", s.Path)
+		return nil
+	}
+	for _, c := range s.uninstallCmds() {
+		_, _ = serviceRun(ctx, c[0], c[1:]...) // not loaded: fine
+	}
+	if err := os.Remove(s.Path); err != nil {
+		return err
+	}
+	if serviceOS == "linux" {
+		_, _ = serviceRun(ctx, "systemctl", "--user", "daemon-reload")
+	}
+	fmt.Fprintf(env.Stdout, "removed %s; the daemon stopped (agents keep running, the next daemon adopts them)\n", s.Path)
+	return nil
+}
+
+func serviceStatus(ctx context.Context, env Env, s serviceSpec) error {
+	if _, err := os.Stat(s.Path); err != nil {
+		fmt.Fprintf(env.Stdout, "service: not installed (smolmesh service install writes %s)\n", s.Path)
+		return nil
+	}
+	var state string
+	if serviceOS == "darwin" {
+		out, err := serviceRun(ctx, "launchctl", "print", "gui/"+strconv.Itoa(serviceUID())+"/"+launchdLabel)
+		state = "not loaded"
+		if err == nil {
+			state = "loaded"
+			for _, line := range strings.Split(string(out), "\n") {
+				if k, v, ok := strings.Cut(strings.TrimSpace(line), " = "); ok && (k == "state" || k == "pid") {
+					state += ", " + k + " " + v
+				}
+			}
+		}
+	} else {
+		out, _ := serviceRun(ctx, "systemctl", "--user", "is-active", systemdUnit)
+		en, _ := serviceRun(ctx, "systemctl", "--user", "is-enabled", systemdUnit)
+		state = strings.TrimSpace(string(out)) + ", " + strings.TrimSpace(string(en))
+	}
+	fmt.Fprintf(env.Stdout, "service: installed (%s)\nstate:   %s\nlog:     %s\n", s.Path, state, s.LogFile)
+	return nil
+}

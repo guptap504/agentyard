@@ -135,11 +135,25 @@ func (b *Broker) Resume(trace string) ([]string, error) {
 // sender: a2a_check_inbox and a2a_get_task still show them), and the
 // agents involved can't send new tasks until their turn ends. The agents
 // keep running. It returns the cancelled tasks.
-func (b *Broker) Kill(trace string) ([]string, error) {
+//
+// A trace that crossed to another host is killed there too (remote.go).
+func (b *Broker) Kill(trace string) ([]string, error) { return b.killFrom(trace, "") }
+
+// killFrom is Kill, for a kill that came from host from ("" for this
+// host's user): it isn't sent back there.
+func (b *Broker) killFrom(trace, from string) ([]string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.checkTrace(trace); err != nil {
+		if from != "" {
+			return nil, nil // nothing of that trace here
+		}
 		return nil, err
+	}
+	var crossed []*Task
+	why := killedWhy
+	if from != "" {
+		why = "killed on " + from + " (smolmesh kill there)"
 	}
 	now := b.clk.Now()
 	in := func(t *Task) bool { return t != nil && (trace == "" || t.Trace == trace) }
@@ -155,7 +169,7 @@ func (b *Broker) Kill(trace string) ([]string, error) {
 			continue
 		}
 		delivered := t.Status == wire.TaskWorking
-		t.Status, t.Error, t.Updated = wire.TaskCanceled, killedWhy, now
+		t.Status, t.Error, t.Updated = wire.TaskCanceled, why, now
 		t.seen = true // nothing is typed about it
 		t.closeWaiters()
 		for _, addr := range []string{t.From, t.To} {
@@ -167,15 +181,17 @@ func (b *Broker) Kill(trace string) ([]string, error) {
 			}
 		}
 		killed = append(killed, t.ID)
-		b.audit(audit.Entry{Kind: "task_canceled", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"delivered": delivered, "why": killedWhy, "killed": true}})
-		b.taskEvent(t.To, t, progress.StepTaskCancelled, progress.Info, fmt.Sprintf("%s from %s: %s; %s keeps running, and nothing more is typed for this task", t.ID, t.From, killedWhy, t.To),
+		crossed = append(crossed, t)
+		b.audit(audit.Entry{Kind: "task_canceled", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"delivered": delivered, "why": why, "killed": true}})
+		b.taskEvent(t.To, t, progress.StepTaskCancelled, progress.Info, fmt.Sprintf("%s from %s: %s; %s keeps running, and nothing more is typed for this task", t.ID, t.From, why, t.To),
 			map[string]any{"delivered": delivered, "killed": true}, 0)
 	}
 	// What was waiting to be typed for those traces goes.
 	for _, a := range b.agents {
 		a.queue = slices.DeleteFunc(a.queue, func(d *delivery) bool { return in(d.task) })
 	}
-	b.audit(audit.Entry{Kind: "killed", Trace: trace, Detail: map[string]any{"tasks": orNil(killed), "all": trace == ""}})
+	b.audit(audit.Entry{Kind: "killed", Trace: trace, Detail: map[string]any{"tasks": orNil(killed), "all": trace == "", "from_host": from}})
+	b.remoteKillLocked(crossed, from)
 	b.persistLocked()
 	b.kickAll()
 	return orNil(killed), nil

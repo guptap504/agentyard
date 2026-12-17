@@ -1,0 +1,271 @@
+package link
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net/url"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+)
+
+// Conn is one dialled link: a byte stream to the other daemon, plus what
+// the transport said when it ended (ssh's exit code and stderr).
+type Conn interface {
+	io.Reader
+	io.Writer
+	Close() error
+	// Why explains the end of a connection that never got a hello
+	// answer: "" when there's nothing to add.
+	Why() string
+}
+
+// DialFunc opens a link to a host.
+type DialFunc func(ctx context.Context, h config.Host) (Conn, error)
+
+// SSHArgs is the ssh command line for a host's link (P7):
+//   - -T: a pty echoes the stream back;
+//   - BatchMode: fail in milliseconds instead of waiting on a prompt
+//     nobody sees;
+//   - no ControlMaster: a stuck master hangs redials, and its fd passing
+//     hides EOF;
+//   - ServerAlive: only a backstop to the app-level ping.
+//
+// The user's ~/.ssh/config still applies (Host aliases, ProxyJump,
+// IdentityFile): command-line -o wins over it.
+func SSHArgs(h config.Host) ([]string, error) {
+	u, err := url.Parse(h.URL)
+	if err != nil || u.Scheme != "ssh" || u.Hostname() == "" {
+		return nil, fmt.Errorf("hosts.%s: %q is not an ssh:// URL", h.Name, h.URL)
+	}
+	args := []string{"-T", "-e", "none",
+		"-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=10"}
+	if p := u.Port(); p != "" {
+		args = append(args, "-p", p)
+	}
+	args = append(args, h.SSHArgs...)
+	target := u.Hostname()
+	if u.User != nil && u.User.Username() != "" {
+		target = u.User.Username() + "@" + target
+	}
+	return append(args, "--", target, RemoteCommand(h)), nil
+}
+
+// RemoteCommand is what sshd runs on the host, through the user's login
+// shell (bash, zsh or fish): `smolmesh link --stdio --autostart`.
+func RemoteCommand(h config.Host) string {
+	bin := h.Smolmesh
+	if bin == "" {
+		bin = "smolmesh"
+	}
+	parts := []string{shellWord(bin), "link", "--stdio"}
+	if !h.NoAutostart {
+		parts = append(parts, "--autostart")
+	}
+	if h.Home != "" {
+		parts = append(parts, "--home", shellWord(h.Home))
+	}
+	return strings.Join(parts, " ")
+}
+
+// shellWord quotes s for a POSIX shell and fish alike: single quotes, which
+// both read literally when s holds no quote or backslash (config refuses
+// those). A leading ~/ stays outside the quotes so it expands.
+func shellWord(s string) string {
+	safe := func(s string) bool {
+		for _, r := range s {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+=:,@%", r)) {
+				return false
+			}
+		}
+		return true
+	}
+	if safe(s) {
+		return s
+	}
+	if rest, ok := strings.CutPrefix(s, "~/"); ok {
+		if safe(rest) {
+			return s
+		}
+		return "~/'" + rest + "'"
+	}
+	return "'" + s + "'"
+}
+
+// SSH dials a host's link with the system ssh.
+func SSH(ctx context.Context, h config.Host) (Conn, error) {
+	args, err := SSHArgs(h)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command("ssh", args...)
+	return dialExec(cmd, h)
+}
+
+// execConn is a link through a child process (ssh): its stdin and stdout
+// are the stream.
+type execConn struct {
+	host    string
+	r       *os.File
+	w       *os.File
+	proc    *os.Process
+	stderr  *tailBuf
+	exited  chan struct{}
+	exitErr error
+	once    sync.Once
+}
+
+// dialExec starts cmd on pipes of its own. stderr gets its own os.Pipe
+// too: with an io.Writer, exec.Cmd.Wait waits for EOF on it, which a mux
+// client's master can hold open forever (P7).
+func dialExec(cmd *exec.Cmd, h config.Host) (*execConn, error) {
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		inR.Close()
+		inW.Close()
+		return nil, err
+	}
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		inR.Close()
+		inW.Close()
+		outR.Close()
+		outW.Close()
+		return nil, err
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
+	if err := cmd.Start(); err != nil {
+		for _, f := range []*os.File{inR, inW, outR, outW, errR, errW} {
+			f.Close()
+		}
+		return nil, fmt.Errorf("starting ssh: %w", err)
+	}
+	inR.Close()
+	outW.Close()
+	errW.Close()
+	c := &execConn{host: h.Name, r: outR, w: inW, proc: cmd.Process, stderr: &tailBuf{}, exited: make(chan struct{})}
+	go func() { io.Copy(c.stderr, errR); errR.Close() }()
+	go func() {
+		c.exitErr = cmd.Wait()
+		close(c.exited)
+	}()
+	return c, nil
+}
+
+func (c *execConn) Read(p []byte) (int, error)  { return c.r.Read(p) }
+func (c *execConn) Write(p []byte) (int, error) { return c.w.Write(p) }
+
+// Close ends the link: stdin closed, then SIGTERM, then SIGKILL after
+// 300 ms.
+func (c *execConn) Close() error {
+	c.once.Do(func() {
+		c.w.Close()
+		_ = c.proc.Signal(syscall.SIGTERM)
+		select {
+		case <-c.exited:
+		case <-time.After(300 * time.Millisecond):
+			_ = c.proc.Kill()
+			<-c.exited
+		}
+		c.r.Close()
+	})
+	return nil
+}
+
+// Why turns ssh's exit into a sentence: 127 is "smolmesh isn't installed
+// there", 255 an ssh failure (auth, network), 3 `link --stdio` finding no
+// daemon. It waits briefly for the process to exit.
+func (c *execConn) Why() string {
+	select {
+	case <-c.exited:
+	case <-time.After(2 * time.Second):
+		return ""
+	}
+	time.Sleep(20 * time.Millisecond) // let the stderr copy finish
+	last := c.stderr.lastLine()
+	code := -1
+	var ee *exec.ExitError
+	if errors.As(c.exitErr, &ee) {
+		code = ee.ExitCode()
+	} else if c.exitErr == nil {
+		code = 0
+	}
+	switch code {
+	case 127:
+		return fmt.Sprintf("smolmesh isn't installed on %s, or isn't on its non-interactive PATH: set hosts.%s.smolmesh to its absolute path (%s)", c.host, c.host, or(last, "exit 127"))
+	case 255:
+		return fmt.Sprintf("ssh to %s failed: %s", c.host, or(last, "exit 255"))
+	case -1:
+		return ""
+	}
+	if last != "" {
+		return fmt.Sprintf("the link command on %s exited %d: %s", c.host, code, last)
+	}
+	return fmt.Sprintf("the link command on %s exited %d", c.host, code)
+}
+
+func or(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}
+
+// tailBuf keeps the last 16 KiB written to it.
+type tailBuf struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+func (t *tailBuf) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.b = append(t.b, p...)
+	if len(t.b) > 16<<10 {
+		t.b = t.b[len(t.b)-16<<10:]
+	}
+	return len(p), nil
+}
+
+// lastLine is the last non-empty stderr line, minus sshd's BSM audit noise.
+func (t *tailBuf) lastLine() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	lines := bytes.Split(bytes.TrimSpace(t.b), []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(string(lines[i]))
+		if l != "" && !strings.Contains(l, "BSM audit") {
+			return l
+		}
+	}
+	return ""
+}
+
+// backoff is the wait before reconnect attempt n (n ≥ 1): base × 2ⁿ⁻¹
+// with equal jitter, capped. The first retry after a drop is immediate
+// (n = 0).
+func backoff(n int, base, cap time.Duration) time.Duration {
+	if n <= 0 {
+		return 0
+	}
+	d := base
+	for i := 1; i < n && d < cap; i++ {
+		d *= 2
+	}
+	d = min(d, cap)
+	return d/2 + time.Duration(rand.Int64N(int64(d/2)+1))
+}

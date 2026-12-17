@@ -106,6 +106,7 @@ Tasks
   approve <task> / deny <task>       let a task through to an approval_required agent, or refuse it
   rollback <agent> <task> [--yes]    show what undoing a task would remove; --yes restores the checkpoint
   events [--json] [agents…]          stream the daemon's live progress (starts, builds, recovery)
+  a2a status / a2a token             the A2A HTTP endpoint for outside agents and tools (a2a: in mesh.yaml)
 
 Emergency stops (agents keep running)
   pause [trace] / resume [trace]     hold all delivery (or one trace's): nothing is typed or started; tasks queue
@@ -118,7 +119,9 @@ Maintenance
   daemon [-S server]                 run the daemon in the foreground (other commands start it on demand)
   version
 
-Not built yet: link.
+Hosts (agents on other machines are name@host; see hosts: in mesh.yaml)
+  service install|uninstall|status   run the daemon at login (launchd on macOS, systemd --user on Linux)
+  link --stdio [--autostart]         what another host's daemon runs here over ssh (not for you to run)
 
 Every tab in a project's session runs in its VM: smolmesh shell, the spec's
 windows:, and a plain tab you open in Rex.app (it becomes a VM shell). Mac
@@ -149,7 +152,7 @@ func printUsage(w io.Writer, env Env) {
 	fmt.Fprint(w, usage)
 }
 
-var planned = []string{"link"}
+var planned []string // commands named in the help but not built yet
 
 // Run runs one smolmesh command and returns its exit code.
 func Run(ctx context.Context, args []string, env Env) int {
@@ -221,6 +224,15 @@ func Run(ctx context.Context, args []string, env Env) int {
 		err = runPeer(rest, env, false)
 	case "detect":
 		err = runDetect(rest, env)
+	case "a2a":
+		err = runA2A(ctx, rest, env)
+	case "link": // multi-host (link.go)
+		var code int
+		if code, err = runLink(ctx, rest, env); err == nil {
+			return code
+		}
+	case "service":
+		err = runService(ctx, rest, env)
 	default:
 		for _, p := range planned {
 			if cmd == p {

@@ -449,8 +449,8 @@ func TestTopLevel(t *testing.T) {
 	if code := f.run("frobnicate"); code != 2 || !strings.Contains(f.err.String(), `unknown command "frobnicate"`) {
 		t.Errorf("unknown: %d %q", code, f.err)
 	}
-	if code := f.run("link"); code != 1 || !strings.Contains(f.err.String(), "link isn't built yet") {
-		t.Errorf("planned: %d %q", code, f.err)
+	if code := f.run("link"); code != 2 || !strings.Contains(f.err.String(), "usage: smolmesh link --stdio") {
+		t.Errorf("link without --stdio: %d %q", code, f.err)
 	}
 	if code := f.run("help"); code != 0 || !strings.Contains(f.out.String(), "smolmesh list") {
 		t.Errorf("help: %d", code)

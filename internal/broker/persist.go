@@ -58,6 +58,9 @@ type taskRecord struct {
 	ReplyVia     string          `json:"reply_via,omitempty"`
 	Seen         bool            `json:"seen,omitempty"`
 	Read         bool            `json:"read,omitempty"`
+	RemoteHost   string          `json:"remote_host,omitempty"`
+	RemoteID     string          `json:"remote_id,omitempty"`
+	RemoteDone   bool            `json:"remote_done,omitempty"`
 }
 
 // agentRecord is what an agent needs after a restart: its Rex block (with
@@ -93,6 +96,7 @@ func (t *Task) record() taskRecord {
 		Summary: t.Summary, Artifacts: t.Artifact, Error: t.Error, Created: t.Created, Updated: t.Updated,
 		ToolUseID: t.ToolUseID, Checkpoint: t.Checkpoint, Checkpointed: t.checkpointed, Turns: t.Turns,
 		Approved: t.approved, ReplyVia: t.ReplyVia, Seen: t.seen, Read: t.read,
+		RemoteHost: t.RemoteHost, RemoteID: t.RemoteID, RemoteDone: t.remoteDone,
 	}
 }
 
@@ -102,6 +106,7 @@ func (r taskRecord) task() *Task {
 		Summary: r.Summary, Artifact: r.Artifacts, Error: r.Error, Created: r.Created, Updated: r.Updated,
 		ToolUseID: r.ToolUseID, Checkpoint: r.Checkpoint, checkpointed: r.Checkpointed, Turns: r.Turns,
 		approved: r.Approved, ReplyVia: r.ReplyVia, seen: r.Seen, read: r.Read, done: make(chan struct{}),
+		RemoteHost: r.RemoteHost, RemoteID: r.RemoteID, remoteDone: r.RemoteDone, nudge: make(chan struct{}, 1),
 	}
 }
 

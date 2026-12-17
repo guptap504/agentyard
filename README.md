@@ -91,6 +91,36 @@ It writes the `init` lines and the egress hosts into the project's entry in `mes
 
 With no daemon running, `list` and `status` still work (§8.1: the registry is config, and live state is layered on top). One `smolvm machine ls` tells them which agents have a running VM: an agent with no VM or a stopped one is `stopped`, one whose VM runs is `unknown` (`state_reason: daemon_down`) until the daemon is back. `list` appends a `PEERS` column (and `peers` in `--json`); an empty `list` on a terminal says how to add an agent.
 
+## A2A endpoint
+
+Outside A2A clients (another A2A agent, a web tool, a script) can discover the mesh's agents and send them tasks over HTTP on localhost. It's off unless `mesh.yaml` has an `a2a:` section; the daemon picks a change up within seconds:
+
+```yaml
+a2a:
+  listen: 127.0.0.1:7841        # loopback only, unless allow_remote: true
+  # token: env:VAR | file:PATH | keychain:SERVICE   (default: generated into ~/.smolmesh/secrets/a2a-token, 0600)
+  clients:
+    webtool: { peers: [backend] }                    # the principal http:webtool may message backend
+    ci:      { peers: [backend], token: env:CI_A2A } # a client can have its own token
+  # cors: [http://localhost:3000]                    # browser origins allowed (none by default)
+  # limits: { requests_per_minute: 60, burst: 20, max_body_kb: 256, max_streams: 4, max_open_tasks: 10 }
+```
+
+`smolmesh a2a status` shows the address, the clients and their peers, where the token comes from and the limits, with a curl line to try; `smolmesh a2a token` prints the token (`--client C` for a client's own). `smolmesh status` has an `a2a:` line while it's served.
+
+It speaks **A2A 1.0**, JSON-RPC binding (the framing is the official Go SDK's, `github.com/a2aproject/a2a-go/v2`): `SendMessage` (blocking by default; `configuration.returnImmediately` returns the submitted task), `SendStreamingMessage` (SSE: the task, a status update per step and state change, the reply as the artifact `reply`, then the final status), `GetTask`, `CancelTask`, `ListTasks`, `SubscribeToTask` and `GetExtendedAgentCard`. A2A 0.3 names (`message/send`, `tasks/get`, …) get an error naming the 1.0 method; push notifications aren't served.
+
+- **Discovery.** Each agent is an A2A agent: its card is `/agents/<name>/.well-known/agent-card.json` (also `GET /agents/<name>`), its JSON-RPC endpoint `POST /agents/<name>`. The mesh card at `/.well-known/agent-card.json` is a router agent at `POST /` with one skill per agent, routing by `metadata.agent`. Cards list only the client's peers; without a token the mesh card lists nothing.
+- **A task from outside is an ordinary task** from `http:<client>`: its `peers` are its ACL, and the target's inbound policy (`ask`/`queue`/`auto`), `approval_required`, guardrails, `pause`/`kill` and checkpoints all apply. The task id is the smolmesh id (`t-7`), `contextId` is its trace (send the same `contextId` to group tasks, where `max_tasks_per_trace` applies). States: submitted (also while held for approval or accept), working, completed, canceled, failed, and rejected for a task you `deny`. The reply is the final status message and an artifact: the summary as text, `{files, commit, branch, tests, deviations, breaking}` as data. The audit log records the `http:` principal.
+- **Safety.** A bearer token on every call (constant-time compare, never logged; bad tokens are audited as `a2a_refused` and rate limited), loopback only, and a `Host` check against DNS rebinding unless `allow_remote`; per-client request rate, body size, open streams and open tasks are capped; no CORS unless `a2a.cors` lists the origin, and any other browser origin is refused.
+
+```sh
+TOKEN=$(smolmesh a2a token)
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7841/agents/backend/.well-known/agent-card.json
+curl -sN -H "Authorization: Bearer $TOKEN" -H 'A2A-Version: 1.0' -H 'Content-Type: application/json' http://127.0.0.1:7841/agents/backend \
+  -d '{"jsonrpc":"2.0","id":1,"method":"SendStreamingMessage","params":{"message":{"role":"ROLE_USER","messageId":"m1","parts":[{"text":"Add a /healthz endpoint."}]}}}'
+```
+
 ## Disk use
 
 What smolmesh puts on disk, roughly:
@@ -173,6 +203,7 @@ Two more runs passed but don't count as checks: smoke2 (the first pass) and kill
 | `internal/progress` | Progress events (`Event`: time, agent, op, step, status, msg, detail, elapsed), the `Reporter` the spawn path and drivers report through, the daemon's `Hub` (fan-out to control-socket subscribers and the log), and the `Renderer` (colour on a terminal, plain in a pipe, JSON Lines) |
 | `internal/logx` | The daemon's `log/slog` logger: JSON Lines in `smolmeshd.log`, readable coloured text when `smolmesh daemon` runs on a terminal; `SMOLMESH_LOG_LEVEL=debug` adds template build output |
 | `internal/daemon` | `smolmesh daemon`: the pid lock, the real drivers wired into the broker, the agent and control sockets, the guest binary install, the login refresh loop, and `up`/`down`/`open`/`stop`/`restart` |
+| `internal/a2a` | The A2A 1.0 HTTP endpoint (`a2a:` in `mesh.yaml`): agent cards, JSON-RPC and SSE through the a2a-go SDK's transport, bearer tokens, the loopback, Host, CORS, size and rate checks. The broker's `SendExternal`/`ExternalTask`/`CancelExternal` (`broker/external.go`) do the task work; the daemon runs it (`daemon/a2a.go`) |
 | `internal/control` | The host control socket (`smolmeshd.sock`): live state, watch, status, accept/approve/deny. Its `Client` is the CLI's `registry.Watcher` |
 | `internal/audit` | The audit trail in SQLite (`modernc.org/sqlite`, pure Go), the broker's persisted state (a key-value table), and the write queue |
 | `internal/checkpoint` | `refs/smolmesh/checkpoints/<task>`: a commit of the working tree (tracked, staged, untracked) that leaves HEAD, the index and the branch alone |
@@ -180,7 +211,7 @@ Two more runs passed but don't count as checks: smoke2 (the first pass) and kill
 | `internal/wire` | Newline-delimited JSON-RPC 2.0 (hello, hook, ping, progress, cancel, tool calls) with a bounded line reader |
 | `spikes/`, `skeleton/` | Phase 0 and 1, kept as evidence. Each has its own `go.mod`, so the root module never builds them. Nothing in `internal/` imports them |
 
-Dependencies: `go.yaml.in/yaml/v3` (the maintained home of `gopkg.in/yaml.v3`) and `golang.org/x/term`.
+Dependencies: `go.yaml.in/yaml/v3` (the maintained home of `gopkg.in/yaml.v3`), `golang.org/x/term`, and `github.com/a2aproject/a2a-go/v2` for the A2A endpoint (only its `a2a`, `a2asrv` and, in tests, `a2aclient` packages: no gRPC or protobuf in the binary).
 
 ## Config in brief
 

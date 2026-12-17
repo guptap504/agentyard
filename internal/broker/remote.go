@@ -1,0 +1,724 @@
+package broker
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/audit"
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/smolmesh/smolmesh/internal/wire"
+)
+
+// Multi-host (PLAN.md §7). An agent on another host is name@host. A task
+// for one is made here as usual (peers, trace stamping, max_hops and
+// max_tasks_per_trace are checked on this side) and handed to the link
+// (internal/link), which journals it in the host's outbox. That host's
+// daemon checks its own peers and guardrails, owns the task from then on
+// and delivers it to its agent with its own policy; it sends the task's
+// end back (a reply, a failure or a cancel) and best-effort progress.
+// While the link is down the task stays the owner's, and a waiting
+// caller here hears "link to <host> is down, reconnecting".
+//
+// A bare name is always a local agent (§7): an agent that only exists on
+// another host must be written name@host.
+
+// Remote is the link as the broker uses it. Its methods journal before
+// returning (an error: not queued); none blocks for the network.
+type Remote interface {
+	SendTask(host string, t RemoteTask) error
+	SendCancel(host, taskID, why string) error
+	SendReply(host string, r RemoteReply) error
+	SendKill(host, trace string) error
+	SendProgress(host, taskID, status, msg string) bool
+}
+
+// RemoteTask is a task crossing a link. From and To are local to their
+// own hosts; Trace is in the sending side's form.
+type RemoteTask struct {
+	ID         string
+	From, To   string
+	Message    string
+	Trace      string
+	Hop        int
+	TraceTasks int
+	ToolUseID  string
+	Created    time.Time
+}
+
+// RemoteReply is how a task that crossed a link ended. TaskID is the
+// sender's id, RemoteID the owner's.
+type RemoteReply struct {
+	TaskID     string
+	RemoteID   string
+	Status     string
+	Summary    string
+	Artifacts  *wire.Artifacts
+	Error      string
+	TraceTasks int
+}
+
+// RemoteCard is an agent as a host shares it with another (and as this
+// broker shares its own). Name is local to its host; Task and Trace are
+// in the receiving side's form, except in what CardsFor returns, where
+// TaskOrigin and TaskOriginID say where the task came from.
+type RemoteCard struct {
+	Name             string
+	Kind             string
+	Description      string
+	Harness          string
+	Model            string
+	Lifecycle        string
+	Inbound          string
+	ApprovalRequired bool
+	Path             string
+	RexSession       string
+	State            state.State
+	Reason           state.Reason
+	Stale            *bool
+	Inbox            *registry.Inbox
+	Task             string
+	TaskOrigin       string // the host it came from ("" = this host's own)
+	TaskOriginID     string
+	Trace            string
+	UpdatedAt        *time.Time
+}
+
+// remoteState is the broker's view of its links. Guarded by Broker.mu.
+type remoteState struct {
+	r     Remote
+	up    map[string]bool                  // host → link up
+	cards map[string]map[string]RemoteCard // host → name → card
+	ops   []func(Remote)                   // cancels and kills to send, in order
+	kick  chan struct{}
+}
+
+// SetRemote connects the broker to its links and starts sending what
+// they need: task ends and progress to the hosts tasks came from, and
+// cancels and kills. Call it once, after New.
+func (b *Broker) SetRemote(r Remote) {
+	b.mu.Lock()
+	b.rs = &remoteState{r: r, up: map[string]bool{}, cards: map[string]map[string]RemoteCard{}, kick: make(chan struct{}, 1)}
+	rs := b.rs
+	b.mu.Unlock()
+	go func() {
+		t := time.NewTicker(250 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-b.ctx.Done():
+				return
+			case <-rs.kick:
+			case <-t.C:
+			}
+			b.remoteSweep()
+		}
+	}()
+}
+
+// hostOf is the host of an address ("" for a local one).
+func hostOf(addr string) string {
+	if a, err := config.ParseAddress(addr); err == nil {
+		return a.Host
+	}
+	return ""
+}
+
+// remoteSpec is the spec of an agent on another host. Callers hold mu.
+func (b *Broker) remoteSpec(addr string) *spec.Spec {
+	if s := b.specOf(addr); s != nil && !s.Local() {
+		return s
+	}
+	return nil
+}
+
+// bareHint helps an agent that wrote a bare name for an agent on another
+// host: a bare name is always local.
+func bareHint(peer string, peers []string) string {
+	if strings.Contains(peer, "@") {
+		return ""
+	}
+	for _, p := range peers {
+		if strings.HasPrefix(p, peer+"@") {
+			return fmt.Sprintf(" (a bare name is an agent on this host; %s is on another host, so write %s)", peer, p)
+		}
+	}
+	return ""
+}
+
+// remoteNudgeLocked runs the sweep soon. Callers hold mu.
+func (b *Broker) remoteNudgeLocked() {
+	if b.rs == nil {
+		return
+	}
+	select {
+	case b.rs.kick <- struct{}{}:
+	default:
+	}
+}
+
+// sendRemote hands a new task for another host to the link. If the link
+// can't take it (an unknown host, over the size cap), the task fails at
+// once and the error is the caller's tool error.
+func (b *Broker) sendRemote(t *Task, s *spec.Spec) error {
+	b.mu.Lock()
+	rs := b.rs
+	rt := RemoteTask{ID: t.ID, From: t.From, To: s.Name, Message: t.Message, Trace: t.Trace, Hop: t.Hop, TraceTasks: b.traces[t.Trace], ToolUseID: t.ToolUseID, Created: t.Created}
+	b.mu.Unlock()
+	var err error
+	if rs == nil {
+		err = fmt.Errorf("this daemon has no links to other hosts")
+	} else {
+		err = rs.r.SendTask(s.Host, rt)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err != nil {
+		b.failTask(t, "not sent to "+s.Host+": "+err.Error())
+		t.seen = true // the caller has it as its tool error
+		b.persistLocked()
+		return toolErr("%s is on host %s, and the task couldn't be sent there: %v", t.To, s.Host, err)
+	}
+	up := rs.up[s.Host]
+	how := "queued for the link to " + s.Host
+	if !up {
+		how += " (down now: it goes when the link is back)"
+	}
+	b.audit(audit.Entry{Kind: "sent_remote", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"host": s.Host, "to": s.Name, "link_up": up}})
+	b.taskEvent(t.To, t, progress.StepTaskQueued, progress.Info, fmt.Sprintf("%s from %s: %s", t.ID, t.From, how), map[string]any{"host": s.Host, "link_up": up}, 0)
+	return nil
+}
+
+// remotePeerState is a task on another host as its waiting sender sees
+// it. Callers hold mu.
+func (b *Broker) remotePeerState(t *Task, host string) string {
+	if b.rs == nil || !b.rs.up[host] {
+		s := "link to " + host + " is down, reconnecting"
+		if t.remoteNote != "" {
+			s += "; last heard: " + t.remoteNote
+		}
+		return s
+	}
+	if t.remoteNote != "" {
+		return t.remoteNote
+	}
+	name := strings.TrimSuffix(t.To, "@"+host)
+	if c, ok := b.rs.cards[host][name]; ok {
+		return string(c.State) + " (on " + host + ")"
+	}
+	return "sent to " + host
+}
+
+// remoteCancelLocked tells a task's owning host it was cancelled here.
+// Callers hold mu.
+func (b *Broker) remoteCancelLocked(t *Task, why string) {
+	host := hostOf(t.To)
+	if host == "" || b.rs == nil {
+		return
+	}
+	id := t.ID
+	b.rs.ops = append(b.rs.ops, func(r Remote) {
+		if err := r.SendCancel(host, id, why); err != nil {
+			b.mu.Lock()
+			b.audit(audit.Entry{Kind: "remote_failed", Task: id, Detail: map[string]any{"host": host, "op": "cancel", "error": err.Error()}})
+			b.mu.Unlock()
+		}
+	})
+	b.remoteNudgeLocked()
+}
+
+// remoteKillLocked sends smolmesh kill to every other host the killed
+// tasks' traces crossed to, but not back to from. Callers hold mu.
+func (b *Broker) remoteKillLocked(killed []*Task, from string) {
+	if b.rs == nil {
+		return
+	}
+	type hk struct{ host, trace string }
+	seen := map[hk]bool{}
+	for _, t := range killed {
+		for _, h := range []string{hostOf(t.To), t.RemoteHost, hostOf(t.From)} {
+			k := hk{h, t.Trace}
+			if h == "" || h == from || seen[k] {
+				continue
+			}
+			seen[k] = true
+			b.rs.ops = append(b.rs.ops, func(r Remote) {
+				if err := r.SendKill(k.host, k.trace); err != nil {
+					b.mu.Lock()
+					b.audit(audit.Entry{Kind: "remote_failed", Trace: k.trace, Detail: map[string]any{"host": k.host, "op": "kill", "error": err.Error()}})
+					b.mu.Unlock()
+				}
+			})
+		}
+	}
+	b.remoteNudgeLocked()
+}
+
+// remoteSweep sends what the links need: the queued cancels and kills,
+// then for each task that came from another host its end (once) or its
+// progress (when it changed).
+func (b *Broker) remoteSweep() {
+	type progressMsg struct{ host, id, status, msg string }
+	b.mu.Lock()
+	rs := b.rs
+	if rs == nil || b.closed {
+		b.mu.Unlock()
+		return
+	}
+	ops := rs.ops
+	rs.ops = nil
+	var replies []*Task
+	var replyMsgs []RemoteReply
+	var progs []progressMsg
+	for _, t := range b.sortedTasks() {
+		if t.RemoteHost == "" {
+			continue
+		}
+		if !t.open() {
+			if !t.remoteDone {
+				replies = append(replies, t)
+				replyMsgs = append(replyMsgs, RemoteReply{TaskID: t.RemoteID, RemoteID: t.ID, Status: t.Status, Summary: t.Summary, Artifacts: t.Artifact, Error: t.Error, TraceTasks: b.traces[t.Trace]})
+			}
+			continue
+		}
+		if !rs.up[t.RemoteHost] {
+			continue
+		}
+		msg := b.peerState(t)
+		if key := t.Status + "|" + msg; key != t.remoteNote {
+			t.remoteNote = key
+			progs = append(progs, progressMsg{t.RemoteHost, t.RemoteID, t.Status, msg})
+		}
+	}
+	b.mu.Unlock()
+	for _, op := range ops {
+		op(rs.r)
+	}
+	var sent []*Task
+	for i, t := range replies {
+		if err := rs.r.SendReply(t.RemoteHost, replyMsgs[i]); err != nil {
+			b.mu.Lock()
+			b.audit(audit.Entry{Kind: "remote_failed", Task: t.ID, Detail: map[string]any{"host": t.RemoteHost, "op": "reply", "error": err.Error()}})
+			b.mu.Unlock()
+			continue
+		}
+		sent = append(sent, t)
+	}
+	for _, p := range progs {
+		rs.r.SendProgress(p.host, p.id, p.status, p.msg)
+	}
+	if len(sent) > 0 {
+		b.mu.Lock()
+		for _, t := range sent {
+			t.remoteDone = true
+			b.audit(audit.Entry{Kind: "reply_sent_remote", Agent: t.To, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"host": t.RemoteHost, "status": t.Status, "their_task": t.RemoteID}})
+		}
+		b.persistLocked()
+		b.mu.Unlock()
+	}
+}
+
+// --- what the link brings ---
+
+// RemoteTask takes a task another host sent (from is its name in this
+// mesh.yaml). This side checks its own peers and guardrails: the sender
+// must be a peer of the target here too. It is idempotent: the same task
+// again gets the same answer. It returns this side's id and status, or a
+// *wire.Error refusal.
+func (b *Broker) RemoteTask(from string, rt RemoteTask) (id, status string, err error) {
+	b.mu.Lock()
+	for _, t := range b.tasks {
+		if t.RemoteHost == from && t.RemoteID == rt.ID {
+			b.mu.Unlock()
+			return t.ID, t.Status, nil
+		}
+	}
+	sender := config.Address{Name: rt.From, Host: from}.String()
+	refuse := func(limit, format string, args ...any) (string, string, error) {
+		b.audit(audit.Entry{Kind: "guardrail", Agent: sender, Trace: rt.Trace, Detail: map[string]any{"limit": limit, "to": rt.To, "host": from, "their_task": rt.ID}})
+		b.mu.Unlock()
+		return "", "", &wire.Error{Code: -32004, Message: fmt.Sprintf(format, args...)}
+	}
+	target := b.agents[rt.To]
+	switch {
+	case target == nil:
+		return refuse("no_agent", "no agent %q on this host (%s)", rt.To, b.mesh().File)
+	case target.removed:
+		return refuse("removed", "%s was removed from the mesh here and takes no new tasks", rt.To)
+	case b.mesh().Project(rt.From) == nil || b.mesh().Project(rt.From).Host != from:
+		return refuse("peers", "%s isn't in this host's mesh.yaml: add it (projects: { %s: { host: %s } }) and let it message %s (peers: { %s: [%s] })", sender, rt.From, from, rt.To, sender, rt.To)
+	case !slices.Contains(b.mesh().PeersOf(sender), rt.To):
+		return refuse("peers", "%s may not message %s on this host: add it to peers: in this host's mesh.yaml (peers: { %s: [%s] })", sender, rt.To, sender, rt.To)
+	case strings.TrimSpace(rt.Message) == "":
+		return refuse("empty", "the message is empty")
+	}
+	g := b.mesh().Guardrails
+	count := max(b.traces[rt.Trace], rt.TraceTasks-1)
+	switch {
+	case g.MaxHops > 0 && rt.Hop > g.MaxHops:
+		return refuse("max_hops", "refused: trace %s is already %d hops deep (max_hops %d on this host). Do the work yourself or reply with what you have.", rt.Trace, rt.Hop-1, g.MaxHops)
+	case g.MaxTasksPerTrace > 0 && count >= g.MaxTasksPerTrace:
+		return refuse("max_tasks_per_trace", "refused: trace %s already has %d tasks (max_tasks_per_trace %d on this host)", rt.Trace, count, g.MaxTasksPerTrace)
+	}
+	b.traces[rt.Trace] = count + 1
+	b.nTask++
+	now := b.clk.Now()
+	t := &Task{
+		ID: fmt.Sprintf("t-%d", b.nTask), From: sender, To: rt.To, Message: rt.Message,
+		Trace: rt.Trace, Hop: max(rt.Hop, 1), Status: wire.TaskSubmitted, Created: now, Updated: now,
+		ToolUseID: rt.ToolUseID, done: make(chan struct{}), nudge: make(chan struct{}, 1),
+		RemoteHost: from, RemoteID: rt.ID,
+	}
+	if target.policy().Approval {
+		t.Status = wire.TaskAwaitingApproval
+	}
+	b.tasks[t.ID] = t
+	b.audit(audit.Entry{Kind: "task_created", Agent: sender, Task: t.ID, Trace: t.Trace, Detail: map[string]any{
+		"to": rt.To, "hop": t.Hop, "host": from, "their_task": rt.ID, "bytes": len(rt.Message),
+	}})
+	b.taskEvent(rt.To, t, progress.StepTaskCreated, progress.Start, fmt.Sprintf("%s from %s (their %s, over the link): %s", t.ID, sender, rt.ID, preview(rt.Message)),
+		map[string]any{"hop": t.Hop, "host": from, "their_task": rt.ID, "preview": oneLine(clean(rt.Message), 80), "bytes": len(rt.Message)}, 0)
+	if t.Status == wire.TaskAwaitingApproval {
+		b.taskEvent(rt.To, t, progress.StepTaskApproval, progress.Info, fmt.Sprintf("%s from %s waits for your approval: %s is approval_required (smolmesh approve %s, or smolmesh deny %s)", t.ID, sender, rt.To, t.ID, t.ID), map[string]any{"reason": "approval_required"}, 0)
+	}
+	b.enqueue(target, b.taskDelivery(t, target.policy().Land), false)
+	b.persistLocked()
+	id, status = t.ID, t.Status
+	b.mu.Unlock()
+	b.flushStore() // journaled before the link acks it
+	b.kick(target)
+	b.publish()
+	return id, status, nil
+}
+
+// flushStore waits until what the broker persisted is written, when its
+// Store can say so.
+func (b *Broker) flushStore() {
+	if f, ok := b.cfg.Store.(interface{ Flush() }); ok {
+		f.Flush()
+	}
+}
+
+// RemoteAcked records the owner's id for a task sent to host.
+func (b *Broker) RemoteAcked(host, taskID, theirID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if t := b.tasks[taskID]; t != nil && hostOf(t.To) == host && t.RemoteID == "" {
+		t.RemoteID = theirID
+		if t.Status == wire.TaskSubmitted && t.remoteNote == "" {
+			t.remoteNote = "delivered to " + host + " as " + theirID
+		}
+		b.audit(audit.Entry{Kind: "acked_remote", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"host": host, "their_task": theirID}})
+		b.persistLocked()
+	}
+}
+
+// RemoteFailed is a task host refused for good (its ACL, a guardrail, no
+// such agent): it fails back to its sender.
+func (b *Broker) RemoteFailed(host, taskID, why string) {
+	b.mu.Lock()
+	t := b.tasks[taskID]
+	if t == nil || hostOf(t.To) != host || !t.open() {
+		b.mu.Unlock()
+		return
+	}
+	b.failTask(t, host+" refused it: "+why)
+	b.persistLocked()
+	b.mu.Unlock()
+	b.publish()
+}
+
+// RemoteReply closes a task this host sent to host: completed, failed or
+// cancelled there. A reply for a task already closed here (cancelled by
+// its sender, or a resend) is taken and ignored.
+func (b *Broker) RemoteReply(host string, r RemoteReply) error {
+	b.mu.Lock()
+	t := b.tasks[r.TaskID]
+	if t == nil {
+		b.mu.Unlock()
+		return nil
+	}
+	if hostOf(t.To) != host {
+		b.mu.Unlock()
+		return &wire.Error{Code: -32004, Message: fmt.Sprintf("task %s wasn't sent to %s", r.TaskID, host)}
+	}
+	if r.RemoteID != "" {
+		t.RemoteID = r.RemoteID
+	}
+	b.traces[t.Trace] = max(b.traces[t.Trace], r.TraceTasks)
+	if !t.open() {
+		b.mu.Unlock()
+		return nil
+	}
+	now := b.clk.Now()
+	t.Updated = now
+	took := now.Sub(t.Created)
+	switch r.Status {
+	case wire.TaskCompleted:
+		t.Status, t.Summary, t.Artifact = wire.TaskCompleted, r.Summary, r.Artifacts
+		b.audit(audit.Entry{Kind: "replied", Agent: t.To, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"host": host, "their_task": t.RemoteID, "waiter": t.waiters > 0}})
+		b.taskEvent(t.To, t, progress.StepTaskReplied, progress.OK, replyMsg(t, took)+" (over the link from "+host+")", map[string]any{"host": host, "waiter": t.waiters > 0, "elapsed_ms": took.Milliseconds()}, took)
+	case wire.TaskCanceled:
+		t.Status, t.Error = wire.TaskCanceled, or(r.Error, "cancelled on "+host)
+		b.audit(audit.Entry{Kind: "task_canceled", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"host": host, "why": t.Error}})
+		b.taskEvent(t.To, t, progress.StepTaskCancelled, progress.Info, fmt.Sprintf("%s from %s: %s", t.ID, t.From, t.Error), map[string]any{"host": host}, 0)
+	default:
+		t.Status, t.Error = wire.TaskFailed, or(r.Error, "failed on "+host)
+		b.audit(audit.Entry{Kind: "task_failed", Agent: t.To, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"host": host, "why": t.Error}})
+		b.taskEvent(t.To, t, progress.StepTaskFailed, progress.Fail, fmt.Sprintf("%s from %s failed on %s: %s", t.ID, t.From, host, t.Error), map[string]any{progress.DetailError: t.Error, "host": host}, 0)
+	}
+	t.closeWaiters()
+	if t.waiters == 0 {
+		b.queueReply(t) // nobody waits in a call: type it in (a cancel too: the sender didn't ask for it)
+	}
+	b.persistLocked()
+	b.mu.Unlock()
+	b.publish()
+	return nil
+}
+
+func or(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}
+
+// RemoteCancel cancels a task host sent here (its sender cancelled it).
+func (b *Broker) RemoteCancel(host, theirID, why string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, t := range b.tasks {
+		if t.RemoteHost == host && t.RemoteID == theirID {
+			if t.open() {
+				if why == "" {
+					why = "cancelled on " + host
+				}
+				b.cancelLocked(t, why)
+				b.persistLocked()
+			}
+			return nil
+		}
+	}
+	return nil // never arrived, or already gone: nothing to cancel
+}
+
+// RemoteKill is smolmesh kill of a trace on host that crossed to here.
+func (b *Broker) RemoteKill(host, trace string) error {
+	killed, err := b.killFrom(trace, host)
+	if err == nil && len(killed) > 0 {
+		b.mu.Lock()
+		b.audit(audit.Entry{Kind: "killed_remote", Trace: trace, Detail: map[string]any{"host": host, "tasks": killed}})
+		b.mu.Unlock()
+	}
+	return err
+}
+
+// RemoteProgress is the owner's view of a task this host sent, for its
+// waiting call.
+func (b *Broker) RemoteProgress(host, taskID, status, msg string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t := b.tasks[taskID]
+	if t == nil || hostOf(t.To) != host || !t.open() {
+		return
+	}
+	t.remoteNote = msg
+	if status == wire.TaskWorking || status == wire.TaskSubmitted {
+		t.Status = status
+	}
+	nudge(t)
+}
+
+func nudge(t *Task) {
+	select {
+	case t.nudge <- struct{}{}:
+	default:
+	}
+}
+
+// RemoteLinkChanged records a link going up or down; callers waiting on a
+// task there hear about it at once.
+func (b *Broker) RemoteLinkChanged(host string, up bool) {
+	b.mu.Lock()
+	if b.rs == nil {
+		b.mu.Unlock()
+		return
+	}
+	b.rs.up[host] = up
+	for _, t := range b.tasks {
+		if t.open() && hostOf(t.To) == host && t.waiters > 0 {
+			nudge(t)
+		}
+	}
+	if up {
+		for _, t := range b.tasks {
+			if t.RemoteHost == host && t.open() {
+				t.remoteNote = "" // send its progress again on the new session
+			}
+		}
+	}
+	b.audit(audit.Entry{Kind: "link", Detail: map[string]any{"host": host, "up": up}})
+	b.remoteNudgeLocked()
+	b.mu.Unlock()
+	b.publish()
+}
+
+// RemoteCards replaces what host shares.
+func (b *Broker) RemoteCards(host string, cards []RemoteCard) {
+	b.mu.Lock()
+	if b.rs == nil {
+		b.mu.Unlock()
+		return
+	}
+	m := map[string]RemoteCard{}
+	for _, c := range cards {
+		m[c.Name] = c
+	}
+	b.rs.cards[host] = m
+	b.mu.Unlock()
+	b.publish()
+}
+
+// CardsFor is what this host shares with host: the local agents that some
+// agent on host may message, by this mesh.yaml's peers.
+func (b *Broker) CardsFor(host string) []RemoteCard {
+	live, _ := b.Live(context.Background())
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	m := b.mesh()
+	shared := map[string]bool{}
+	for from, to := range m.Peers {
+		if hostOf(from) != host {
+			continue
+		}
+		for _, addr := range to {
+			shared[addr] = true
+		}
+	}
+	for _, o := range m.Orchestrators { // an orchestrator here coordinating an agent there
+		for _, c := range o.Coordinates {
+			if hostOf(c) == host {
+				shared[o.Name] = true
+			}
+		}
+	}
+	var out []RemoteCard
+	for _, c := range registry.Build(b.allSpecs(), live, m.Home) {
+		if c.Host != nil || !shared[c.Address] {
+			continue
+		}
+		rc := RemoteCard{Name: c.Name, Kind: string(c.Kind), Harness: c.Harness, Lifecycle: c.Lifecycle, Inbound: c.Inbound,
+			ApprovalRequired: c.ApprovalRequired, RexSession: c.RexSession, State: c.State, Stale: c.Stale, Inbox: c.Inbox, UpdatedAt: c.UpdatedAt}
+		if c.Description != nil {
+			rc.Description = *c.Description
+		}
+		if c.Model != nil {
+			rc.Model = *c.Model
+		}
+		if c.Path != nil {
+			rc.Path = *c.Path
+		}
+		if c.StateReason != nil {
+			rc.Reason = state.Reason(*c.StateReason)
+		}
+		if c.Trace != nil {
+			rc.Trace = *c.Trace
+		}
+		if c.Task != nil {
+			rc.Task = *c.Task
+			if t := b.tasks[*c.Task]; t != nil && t.RemoteHost != "" {
+				rc.TaskOrigin, rc.TaskOriginID = t.RemoteHost, t.RemoteID
+			}
+		}
+		out = append(out, rc)
+	}
+	return out
+}
+
+// liveChange is one agent's new live state, for subscribers.
+type liveChange struct {
+	addr string
+	l    registry.Live
+}
+
+// remoteLivesLocked is the live state of the agents on other hosts, from
+// their hosts' cards: unknown (link_down) while a link is down, never
+// dropped. It returns the changes since the last publish. Callers hold mu.
+func (b *Broker) remoteLivesLocked(now time.Time) []liveChange {
+	var out []liveChange
+	want := map[string]bool{}
+	for _, s := range b.specs {
+		if s.Local() {
+			continue
+		}
+		addr := s.Address()
+		want[addr] = true
+		l := registry.Live{State: state.Unknown, StateReason: state.ReasonLinkDown, Inbox: &registry.Inbox{}}
+		if b.rs != nil && b.rs.up[s.Host] {
+			l.StateReason = state.ReasonNotShared
+			if c, ok := b.rs.cards[s.Host][s.Name]; ok {
+				l = registry.Live{State: c.State, StateReason: c.Reason, Stale: c.Stale, Inbox: c.Inbox, UpdatedAt: c.UpdatedAt,
+					Remote: &registry.RemoteInfo{Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
+						Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession}}
+				if l.Inbox == nil {
+					l.Inbox = &registry.Inbox{}
+				}
+				if c.Task != "" {
+					task := c.Task
+					l.Task = &task
+				}
+				if c.Trace != "" {
+					tr := c.Trace
+					l.Trace = &tr
+				}
+			}
+		} else if b.rs != nil {
+			// Down: keep what was last heard, as unknown.
+			if c, ok := b.rs.cards[s.Host][s.Name]; ok {
+				l.Remote = &registry.RemoteInfo{Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
+					Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession}
+			}
+		}
+		old, seen := b.live[addr]
+		if seen && sameLive(old, l) && sameRemote(old.Remote, l.Remote) && sameTime(old.UpdatedAt, l.UpdatedAt) {
+			continue
+		}
+		if l.UpdatedAt == nil {
+			at := now
+			l.UpdatedAt = &at
+		}
+		b.live[addr] = l
+		out = append(out, liveChange{addr, l})
+	}
+	for addr := range b.live {
+		if strings.Contains(addr, "@") && !want[addr] {
+			delete(b.live, addr) // no longer in the mesh
+		}
+	}
+	return out
+}
+
+func sameRemote(a, b *registry.RemoteInfo) bool {
+	return (a == nil) == (b == nil) && (a == nil || *a == *b)
+}
+
+func sameTime(a, b *time.Time) bool {
+	if b == nil {
+		return true // a down link's state keeps the time it was set
+	}
+	return a != nil && a.Equal(*b)
+}
+
+// LinkUp reports whether the broker knows host's link to be up.
+func (b *Broker) LinkUp(host string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.rs != nil && b.rs.up[host]
+}

@@ -1,0 +1,346 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/audit"
+	"github.com/smolmesh/smolmesh/internal/broker"
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/control"
+	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/smolmesh/smolmesh/internal/link"
+	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/smolmesh/smolmesh/internal/wire"
+)
+
+// Multi-host (PLAN.md §7): the daemon's links to the hosts under hosts:
+// in mesh.yaml. It dials the ones with a URL (ssh … smolmesh link
+// --stdio), takes the ones the other hosts open through its link socket
+// (smolmeshd-link.sock), and connects the broker to them: tasks for
+// name@host go out, tasks from other hosts' agents come in, and each
+// side's cards keep the other's list and status current.
+
+// Drivers replace the real drivers (Options.Drivers).
+type Drivers struct {
+	VM         driver.VM
+	Rex        driver.Rex
+	Templates  driver.Templates
+	Harness    driver.Harness
+	VMRex      func(server string) driver.Rex
+	LaunchArgv func(argv []string) []string
+}
+
+func (dr *Drivers) apply(c *broker.Config) {
+	if dr == nil {
+		return
+	}
+	c.VM, c.Rex, c.Templates, c.Harness, c.VMRex, c.LaunchArgv = dr.VM, dr.Rex, dr.Templates, dr.Harness, dr.VMRex, dr.LaunchArgv
+}
+
+// LinkOptions tune the links (zero: link's defaults: ping 1 s × 3,
+// backoff 100 ms doubling to 30 s).
+type LinkOptions struct {
+	Keepalive  time.Duration
+	Misses     int
+	BackoffMax time.Duration
+	Dial       link.DialFunc // default ssh
+}
+
+// startLinks runs the links while the daemon runs, and returns their stop.
+// A failure is logged, and the daemon runs on without links.
+func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
+	st, err := link.OpenStore(db.DB())
+	if err != nil {
+		d.log.Error("links: " + err.Error())
+		return func() {}
+	}
+	lo := d.o.Link
+	mgr, err := link.New(link.Options{
+		Self:  func() string { return d.Broker.Mesh().SelfName() },
+		Hosts: func() []config.Host { return d.Broker.Mesh().Hosts },
+		Store: st, Local: &linkLocal{d: d}, Log: d.log, Dial: lo.Dial,
+		Keepalive: lo.Keepalive, Misses: lo.Misses, BackoffMax: lo.BackoffMax,
+	})
+	if err != nil {
+		d.log.Error("links: " + err.Error())
+		return func() {}
+	}
+	d.links.Store(mgr)
+	d.Broker.SetRemote(linkRemote{mgr})
+	sock := link.SocketPath(d.o.Dir)
+	_ = os.Remove(sock) // ours: we hold the pid lock
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		d.log.Error("links: the link socket: " + err.Error())
+		return func() {}
+	}
+	_ = os.Chmod(sock, 0o600)
+	lctx, cancel := context.WithCancel(ctx)
+	go mgr.Serve(lctx, ln)
+	go mgr.Run(lctx)
+	// Our cards follow our agents' live state, and mesh.yaml (peers decide
+	// what each host sees): changes go out as they happen.
+	stopSub := d.Broker.Subscribe(func(addr string, _ registry.Live) {
+		if !strings.Contains(addr, "@") {
+			mgr.CardsChanged()
+		}
+	})
+	go func() {
+		t := time.NewTicker(meshEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-lctx.Done():
+				return
+			case <-t.C:
+				mgr.CardsChanged()
+			}
+		}
+	}()
+	if hosts := d.Broker.Mesh().Hosts; len(hosts) > 0 {
+		var names []string
+		for _, h := range hosts {
+			names = append(names, h.Name)
+		}
+		d.log.Info("links: "+strings.Join(names, ", "), "self", d.Broker.Mesh().SelfName(), "host_id", mgr.HostID(), "socket", sock)
+	}
+	return func() {
+		stopSub()
+		cancel()
+		ln.Close()
+		os.Remove(sock)
+	}
+}
+
+// Links is every link, for smolmesh status (control.Linker).
+func (d *Daemon) Links() []control.LinkInfo {
+	mgr := d.links.Load()
+	if mgr == nil {
+		return nil
+	}
+	var out []control.LinkInfo
+	self := d.Broker.Mesh().SelfName()
+	for _, s := range mgr.Status() {
+		out = append(out, control.LinkInfo{
+			Host: s.Host, URL: s.URL, Dials: s.Dials, Up: s.Up, Since: s.Since, Direction: s.Direction,
+			RTTMs: float64(s.RTT.Microseconds()) / 1000, Outbox: s.Outbox, Oldest: s.Oldest, LastError: s.LastError,
+			HostID: s.HostID, Sessions: s.Sessions, Resends: s.Resends, Self: self,
+		})
+	}
+	return out
+}
+
+var _ control.Linker = (*Daemon)(nil)
+
+// remoteAgent says whether addr is an agent on another host in the mesh,
+// and which host.
+func (d *Daemon) remoteAgent(addr string) (host, name string, ok bool) {
+	a, err := config.ParseAddress(addr)
+	if err != nil || a.Host == "" {
+		return "", "", false
+	}
+	m := d.Broker.Mesh()
+	if p := m.Project(a.Name); p == nil || p.Host != a.Host {
+		return "", "", false
+	}
+	return a.Host, a.Name, true
+}
+
+// control asks host's daemon to act on one of its agents (open, shell).
+func (d *Daemon) control(ctx context.Context, host, method string, params, result any) error {
+	mgr := d.links.Load()
+	if mgr == nil {
+		return errors.New("this daemon has no links to other hosts")
+	}
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	d.log.Info("links: asking "+host+" to "+method, "host", host)
+	res, err := mgr.Control(ctx, host, link.ControlParams{Method: method, Params: raw})
+	if err != nil {
+		return fmt.Errorf("%s: %w", host, err)
+	}
+	return json.Unmarshal(res, result)
+}
+
+// openRemote is smolmesh open for an agent on another host: its daemon
+// opens the session there, on that host's Rex server.
+func (d *Daemon) openRemote(ctx context.Context, host, name string) (control.OpenResult, error) {
+	var res control.OpenResult
+	if err := d.control(ctx, host, "open", control.AgentParams{Agent: name}, &res); err != nil {
+		return res, err
+	}
+	res.RemoteHost, res.Started = host, false // its start's progress is on its host
+	if h := d.Broker.Mesh().Host(host); h != nil {
+		res.RemoteURL = h.URL
+	}
+	return res, nil
+}
+
+func (d *Daemon) shellRemote(ctx context.Context, host, name string, p control.ShellParams) (control.ShellResult, error) {
+	var res control.ShellResult
+	p.Agent = name
+	if err := d.control(ctx, host, "shell", p, &res); err != nil {
+		return res, err
+	}
+	res.RemoteHost, res.Started = host, false
+	if h := d.Broker.Mesh().Host(host); h != nil {
+		res.RemoteURL = h.URL
+	}
+	return res, nil
+}
+
+// linkRemote is the link as the broker sees it.
+type linkRemote struct{ m *link.Manager }
+
+func (r linkRemote) SendTask(host string, t broker.RemoteTask) error {
+	return r.m.SendTask(host, link.TaskParams{TaskID: t.ID, From: t.From, To: t.To, Text: t.Message,
+		Trace: link.Trace{Local: t.Trace}, Hop: t.Hop, TraceTasks: t.TraceTasks, ToolUseID: t.ToolUseID, Created: t.Created})
+}
+
+func (r linkRemote) SendCancel(host, taskID, why string) error {
+	return r.m.SendCancel(host, taskID, why)
+}
+
+func (r linkRemote) SendReply(host string, p broker.RemoteReply) error {
+	return r.m.SendReply(host, link.ReplyParams{TaskID: p.TaskID, RemoteID: p.RemoteID, Status: p.Status, Summary: p.Summary,
+		Artifacts: p.Artifacts, Error: p.Error, TraceTasks: p.TraceTasks})
+}
+
+func (r linkRemote) SendKill(host, trace string) error { return r.m.SendKill(host, trace) }
+
+func (r linkRemote) SendProgress(host, taskID, status, msg string) bool {
+	return r.m.SendProgress(host, link.ProgressParams{TaskID: taskID, Status: status, Message: msg})
+}
+
+// linkLocal is the daemon as the link sees it.
+type linkLocal struct{ d *Daemon }
+
+func (l *linkLocal) Task(host string, p link.TaskParams) (link.TaskAck, error) {
+	l.d.ReloadConfig() // a peer just added on this side applies at once
+	id, status, err := l.d.Broker.RemoteTask(host, broker.RemoteTask{ID: p.TaskID, From: p.From, To: p.To, Message: p.Text,
+		Trace: p.Trace.Local, Hop: p.Hop, TraceTasks: p.TraceTasks, ToolUseID: p.ToolUseID, Created: p.Created})
+	if err != nil {
+		l.d.log.Warn("links: refused a task from "+host, "host", host, "from", p.From, "to", p.To, "their_task", p.TaskID, "error", err.Error())
+		return link.TaskAck{}, err
+	}
+	l.d.log.Info("links: task from "+p.From+"@"+host+" for "+p.To, "host", host, "task", id, "their_task", p.TaskID, "trace", p.Trace.Local, "hop", p.Hop)
+	return link.TaskAck{TaskID: id, Status: status}, nil
+}
+
+func (l *linkLocal) Cancel(host string, p link.CancelParams) error {
+	return l.d.Broker.RemoteCancel(host, p.TaskID, p.Why)
+}
+
+func (l *linkLocal) Reply(host string, p link.ReplyParams) error {
+	err := l.d.Broker.RemoteReply(host, broker.RemoteReply{TaskID: p.TaskID, RemoteID: p.RemoteID, Status: p.Status, Summary: p.Summary,
+		Artifacts: p.Artifacts, Error: p.Error, TraceTasks: p.TraceTasks})
+	if err == nil {
+		l.d.log.Info("links: "+p.Status+" from "+host, "host", host, "task", p.TaskID, "their_task", p.RemoteID)
+	}
+	return err
+}
+
+func (l *linkLocal) Kill(host string, p link.KillParams) error {
+	l.d.log.Warn("links: "+host+" killed trace "+p.Trace.Local, "host", host, "trace", p.Trace.Local)
+	return l.d.Broker.RemoteKill(host, p.Trace.Local)
+}
+
+func (l *linkLocal) Progress(host string, p link.ProgressParams) {
+	l.d.Broker.RemoteProgress(host, p.TaskID, p.Status, p.Message)
+}
+
+// Control is the dialing host's user opening one of our agents' sessions,
+// or a shell in it: the same as smolmesh open and shell here.
+func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlParams) (any, error) {
+	switch p.Method {
+	case "open":
+		var ap control.AgentParams
+		if err := json.Unmarshal(p.Params, &ap); err != nil {
+			return nil, err
+		}
+		l.d.log.Info("links: "+host+" opens "+ap.Agent, "host", host)
+		return l.d.Open(ctx, ap.Agent)
+	case "shell":
+		var sp control.ShellParams
+		if err := json.Unmarshal(p.Params, &sp); err != nil {
+			return nil, err
+		}
+		l.d.log.Info("links: "+host+" opens a shell in "+sp.Agent, "host", host, "mac_shell", sp.Host)
+		return l.d.Shell(ctx, sp)
+	}
+	return nil, fmt.Errorf("unknown control method %q", p.Method)
+}
+
+func (l *linkLocal) Cards(host string) []link.Card {
+	var out []link.Card
+	for _, c := range l.d.Broker.CardsFor(host) {
+		lc := link.Card{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
+			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
+			State: string(c.State), StateReason: string(c.Reason), Stale: c.Stale, UpdatedAt: c.UpdatedAt}
+		if c.Inbox != nil {
+			lc.Inbox = &link.Inbox{Queued: c.Inbox.Queued, AwaitingAccept: c.Inbox.AwaitingAccept, AwaitingApproval: c.Inbox.AwaitingApproval}
+		}
+		if c.Task != "" {
+			lc.Task = &link.TaskRef{ID: c.Task, OriginHost: c.TaskOrigin, OriginID: c.TaskOriginID}
+		}
+		if c.Trace != "" {
+			lc.Trace = &link.Trace{Local: c.Trace}
+		}
+		out = append(out, lc)
+	}
+	return out
+}
+
+func (l *linkLocal) PeerCards(host string, cards []link.Card) {
+	var out []broker.RemoteCard
+	for _, c := range cards {
+		rc := broker.RemoteCard{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
+			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
+			State: state.State(c.State), Reason: state.Reason(c.StateReason), Stale: c.Stale, UpdatedAt: c.UpdatedAt}
+		if c.Inbox != nil {
+			rc.Inbox = &registry.Inbox{Queued: c.Inbox.Queued, AwaitingAccept: c.Inbox.AwaitingAccept, AwaitingApproval: c.Inbox.AwaitingApproval}
+		}
+		if c.Task != nil {
+			rc.Task = c.Task.Local
+		}
+		if c.Trace != nil {
+			rc.Trace = c.Trace.Local
+		}
+		out = append(out, rc)
+	}
+	l.d.Broker.RemoteCards(host, out)
+}
+
+func (l *linkLocal) LinkChanged(host string, up bool) { l.d.Broker.RemoteLinkChanged(host, up) }
+
+func (l *linkLocal) Acked(host, method string, params, result json.RawMessage) {
+	if method != link.MethodTask {
+		return
+	}
+	var p link.TaskParams
+	var a link.TaskAck
+	if json.Unmarshal(params, &p) != nil || json.Unmarshal(result, &a) != nil {
+		return
+	}
+	l.d.Broker.RemoteAcked(host, p.TaskID, a.TaskID)
+}
+
+func (l *linkLocal) Failed(host, method string, params json.RawMessage, e *wire.Error) {
+	if method != link.MethodTask {
+		return // a refused cancel, reply or kill: logged by the link
+	}
+	var p link.TaskParams
+	if json.Unmarshal(params, &p) == nil {
+		l.d.Broker.RemoteFailed(host, p.TaskID, e.Message)
+	}
+}

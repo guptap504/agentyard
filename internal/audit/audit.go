@@ -73,6 +73,10 @@ func Open(path string) (*Log, error) {
 // Close closes the database.
 func (l *Log) Close() error { return l.db.Close() }
 
+// DB is the database itself, for the tables other packages keep in it
+// (the link's outbox and journal, internal/link).
+func (l *Log) DB() *sql.DB { return l.db }
+
 // Record appends an entry. A zero At is now.
 func (l *Log) Record(e Entry) error {
 	if e.At.IsZero() {

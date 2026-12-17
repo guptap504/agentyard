@@ -1,0 +1,234 @@
+// Package link is the daemon-to-daemon link between smolmesh hosts (PLAN.md
+// §7 "the link protocol", spikes/07-ssh-link): newline-delimited JSON-RPC
+// 2.0 (internal/wire framing) over `ssh <host> smolmesh link --stdio`,
+// which is a stateless byte pump into that host's daemon.
+//
+// The link is symmetric: both daemons run this package, and either may
+// send any method. The only difference is who dialled.
+//
+//   - hello is the dialer's first request: proto, host_id (stable per
+//     smolmesh home), incarnation (random per daemon start) and the name
+//     the dialer goes by in the mesh. The newest hello from a host replaces
+//     its older session.
+//   - cards is a snapshot of the agent cards each side shares, sent after
+//     every hello; card notifications carry versioned changes, and a gap
+//     asks for a new snapshot (cards.get).
+//   - task, cancel, reply and kill are durable: requests with idempotency
+//     keys whose response is the ack. They go through a journaled, ordered
+//     outbox per peer (in the daemon's SQLite database), at most Window in
+//     flight, and everything unacked is resent on each new session. The
+//     receiver journals the key with its answer before acking, and answers
+//     a duplicate from the journal.
+//   - progress and card are best effort: sent on the current session,
+//     dropped while the link is down.
+//   - ping runs both ways; a session is dead when no byte has arrived for
+//     Keepalive × Misses (bytes, not whole messages: a big line that takes
+//     seconds to arrive must not look like a dead link).
+package link
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/wire"
+)
+
+// Proto is the link protocol version; MinProto the oldest one this side
+// still speaks.
+const (
+	Proto    = 1
+	MinProto = 1
+)
+
+// Methods.
+const (
+	MethodHello     = "hello"      // request, dialer → dialee, first on every connection
+	MethodPing      = "ping"       // request, both ways
+	MethodCards     = "cards"      // request (acked), both ways: the full set of shared cards
+	MethodCardsGet  = "cards.get"  // request → Cards: ask for a snapshot (after a version gap)
+	MethodCard      = "card"       // notification: one card changed
+	MethodTask      = "task"       // durable request
+	MethodCancel    = "cancel"     // durable request
+	MethodReply     = "reply"      // durable request, owner → sender
+	MethodKill      = "kill"       // durable request: smolmesh kill of a trace that crossed the link
+	MethodProgress  = "progress"   // notification, owner → sender: best effort
+	MethodControl   = "control"    // request, from the dialer only: open or shell an agent's session here
+	MethodLinkError = "link_error" // notification from `link --stdio` itself: no daemon on this host
+)
+
+// Error codes. Busy and HelloFirst are retryable: an outbox never drops a
+// message for them. Every other error is permanent: the item leaves the
+// outbox and its sender is told.
+const (
+	CodeBusy        = -32001
+	CodeHelloFirst  = -32002
+	CodeUnknownHost = -32003 // hello refused: the dialer isn't under hosts: here
+	CodeRefused     = -32004 // ACL, guardrail, unknown agent
+	CodeTooLarge    = -32005
+)
+
+// Retryable reports whether an error answer leaves the message queued.
+func Retryable(e *wire.Error) bool {
+	return e != nil && (e.Code == CodeBusy || e.Code == CodeHelloFirst)
+}
+
+// Refused builds a permanent refusal.
+func Refused(format string, args ...any) *wire.Error {
+	return &wire.Error{Code: CodeRefused, Message: sprintf(format, args...)}
+}
+
+// Hello opens a session.
+type Hello struct {
+	Proto       int    `json:"proto"`
+	MinProto    int    `json:"min_proto"`
+	HostID      string `json:"host_id"`
+	Incarnation string `json:"incarnation"`
+	Name        string `json:"name"`         // the dialer's name in the mesh (its self:)
+	As          string `json:"as,omitempty"` // what the dialer calls the dialee (diagnostic)
+}
+
+// HelloResult answers it.
+type HelloResult struct {
+	Proto       int    `json:"proto"`
+	HostID      string `json:"host_id"`
+	Incarnation string `json:"incarnation"`
+	Name        string `json:"name"`
+	Superseded  bool   `json:"superseded"` // an older session from the same host was closed
+}
+
+// Trace is a trace id where it was made: ID as its home host names it
+// (tr-3), Origin that host's host_id. Each side turns it into its own
+// form: tr-3 for its own traces, tr-3@devbox for another host's.
+type Trace struct {
+	ID     string `json:"id"`
+	Origin string `json:"origin"`
+	Local  string `json:"-"` // this side's form, filled in by the Manager
+}
+
+// TaskRef is the task a card's agent works on: ID as its owner names it,
+// and, for a task that came over a link, where it came from.
+type TaskRef struct {
+	ID       string `json:"id"`
+	Origin   string `json:"origin,omitempty"`    // host_id of the sender's host
+	OriginID string `json:"origin_id,omitempty"` // the sender's id for it
+	// OriginHost is, on the sending side, the host name the task came
+	// from ("" for a local task); the Manager turns it into Origin.
+	OriginHost string `json:"-"`
+	// Local is, on the receiving side, this side's form of the task: our
+	// own id when the task is ours, else id@host.
+	Local string `json:"-"`
+}
+
+// Inbox counts what waits for an agent.
+type Inbox struct {
+	Queued           int `json:"queued"`
+	AwaitingAccept   int `json:"awaiting_accept"`
+	AwaitingApproval int `json:"awaiting_approval"`
+}
+
+// Card is one agent as its host shares it: name is local to the sender; the
+// receiver adds @host.
+type Card struct {
+	Name             string     `json:"name"`
+	Kind             string     `json:"kind"`
+	Description      string     `json:"description,omitempty"`
+	Harness          string     `json:"harness"`
+	Model            string     `json:"model,omitempty"`
+	Lifecycle        string     `json:"lifecycle,omitempty"`
+	Inbound          string     `json:"inbound,omitempty"`
+	ApprovalRequired bool       `json:"approval_required"`
+	Path             string     `json:"path,omitempty"`
+	RexSession       string     `json:"rex_session,omitempty"`
+	State            string     `json:"state"`
+	StateReason      string     `json:"state_reason,omitempty"`
+	Stale            *bool      `json:"stale,omitempty"`
+	Inbox            *Inbox     `json:"inbox,omitempty"`
+	Task             *TaskRef   `json:"task,omitempty"`
+	Trace            *Trace     `json:"trace,omitempty"`
+	UpdatedAt        *time.Time `json:"updated_at,omitempty"`
+}
+
+// Cards is a snapshot (MethodCards, and cards.get's answer).
+type Cards struct {
+	Incarnation string `json:"incarnation"`
+	Version     int64  `json:"version"`
+	Cards       []Card `json:"cards"`
+}
+
+// CardChange is one change (MethodCard).
+type CardChange struct {
+	Incarnation string `json:"incarnation"`
+	Version     int64  `json:"version"`
+	Card        Card   `json:"card"`
+}
+
+// TaskParams is a delegated task. Key is "task:<task_id>".
+type TaskParams struct {
+	Key    string `json:"key"`
+	TaskID string `json:"task_id"` // the sender's id
+	From   string `json:"from"`    // the sending agent, local to the sender
+	To     string `json:"to"`      // the target agent, local to the receiver
+	Text   string `json:"text"`
+	Trace  Trace  `json:"trace"`
+	Hop    int    `json:"hop"`
+	// TraceTasks is how many tasks the trace has at the sender, this one
+	// included: the receiver counts from at least that, so
+	// max_tasks_per_trace holds across hosts.
+	TraceTasks int       `json:"trace_tasks"`
+	ToolUseID  string    `json:"tool_use_id,omitempty"`
+	Created    time.Time `json:"created"`
+}
+
+// TaskAck accepts a task: the receiver's own id for it and its status.
+type TaskAck struct {
+	TaskID string `json:"task_id"`
+	Status string `json:"status"`
+	Dup    bool   `json:"dup,omitempty"`
+}
+
+// CancelParams cancels a task the sender sent. Key is "cancel:<task_id>".
+type CancelParams struct {
+	Key    string `json:"key"`
+	TaskID string `json:"task_id"` // the sender's id
+	Why    string `json:"why"`
+}
+
+// ReplyParams closes a task: the owner tells its sender how it ended. Key
+// is "reply:<task_id>".
+type ReplyParams struct {
+	Key        string          `json:"key"`
+	TaskID     string          `json:"task_id"`   // the sender's id
+	RemoteID   string          `json:"remote_id"` // the owner's id
+	Status     string          `json:"status"`    // completed, failed or canceled
+	Summary    string          `json:"summary,omitempty"`
+	Artifacts  *wire.Artifacts `json:"artifacts,omitempty"`
+	Error      string          `json:"error,omitempty"`
+	TraceTasks int             `json:"trace_tasks"`
+}
+
+// KillParams is smolmesh kill of a trace that crossed the link. Key is
+// "kill:<random>".
+type KillParams struct {
+	Key   string `json:"key"`
+	Trace Trace  `json:"trace"`
+}
+
+// ProgressParams is the owner's view of a task, for its waiting sender.
+type ProgressParams struct {
+	TaskID  string `json:"task_id"` // the sender's id
+	Status  string `json:"status"`  // the task's status at its owner
+	Message string `json:"message"`
+}
+
+// ControlParams asks the dialee's daemon to act on one of its agents for
+// the dialer's user: open its session, or a shell in it.
+type ControlParams struct {
+	Method string          `json:"method"` // open | shell
+	Params json.RawMessage `json:"params,omitempty"`
+}
+
+// LinkErrorParams is what `link --stdio` prints when it can't reach a
+// daemon.
+type LinkErrorParams struct {
+	Message string `json:"message"`
+}

@@ -14,29 +14,52 @@ import (
 	"net/url"
 	"os"
 	"sort"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
 
 // Mesh is a parsed, validated mesh.yaml.
 type Mesh struct {
-	File          string // as shown in messages
-	Home          string // the user's home, which ~ expands to
-	Version       int
+	File    string // as shown in messages
+	Home    string // the user's home, which ~ expands to
+	Version int
+	// Self is this host's name in the mesh: what the other hosts' mesh.yaml
+	// call it under hosts:, and what this daemon says it is when it links
+	// to them (§7). "" means SelfName's default, the short host name.
+	Self          string
 	Hosts         []Host
 	Defaults      Layer
 	Guardrails    Guardrails
 	Projects      []*Project      // in file order
 	Orchestrators []*Orchestrator // in file order
 	Peers         map[string][]string
+	A2A           *A2A // the A2A HTTP endpoint (a2a.go); nil: off
 	Warnings      []string
 }
 
-// Host is a remote host (§7).
+// Host is a remote host (§7). With a URL this daemon keeps a link to it
+// over ssh; without one (devbox: {}) it only takes the links the host
+// opens to it.
 type Host struct {
 	Name string
-	URL  string // ssh://user@host[:port]
+	URL  string // ssh://user@host[:port]; "" = accept its links, never dial
+	// Smolmesh is the smolmesh command on the host ("" = smolmesh, found
+	// on its non-interactive login PATH). An absolute path is safer.
+	Smolmesh string
+	// Home is the host's smolmesh home ("" = its default, ~/.smolmesh).
+	Home string
+	// SSHArgs are extra ssh arguments before the target (an identity, a
+	// known_hosts file, -F): your ~/.ssh/config applies without them.
+	SSHArgs []string
+	// NoAutostart: the link doesn't start a daemon on the host when none
+	// runs (use it when a systemd unit owns the daemon there).
+	NoAutostart bool
+	Line        int
 }
+
+// Dials reports whether this daemon keeps a link to the host itself.
+func (h Host) Dials() bool { return h.URL != "" }
 
 // Guardrails are per-trace limits (§4.2 Policy & guardrails).
 type Guardrails struct {
@@ -92,7 +115,7 @@ func ParseMesh(file string, data []byte, home string) (*Mesh, error) {
 	// Collect the top-level sections first, then parse them in dependency
 	// order: hosts before projects, agents before peers.
 	sections := map[string]*yaml.Node{}
-	top := []string{"version", "hosts", "defaults", "projects", "orchestrator", "peers"}
+	top := []string{"version", "self", "hosts", "defaults", "projects", "orchestrator", "peers", "a2a"}
 	d.mapping(root, "mesh", func(key string, k, v *yaml.Node) {
 		if !contains(top, key) {
 			hint := ""
@@ -110,11 +133,13 @@ func ParseMesh(file string, data []byte, home string) (*Mesh, error) {
 		}
 	}
 	m.parseHosts(d, sections["hosts"])
+	m.parseSelf(d, sections["self"])
 	m.parseDefaults(d, sections["defaults"])
 	m.parseProjects(d, sections["projects"])
 	m.parseOrchestrators(d, sections["orchestrator"])
 	m.checkReads(d, sections["projects"])
 	m.parsePeers(d, sections["peers"])
+	m.parseA2A(d, sections["a2a"])
 	if err := d.err(); err != nil {
 		return nil, err
 	}
@@ -123,6 +148,7 @@ func ParseMesh(file string, data []byte, home string) (*Mesh, error) {
 }
 
 func (m *Mesh) parseHosts(d *decoder, n *yaml.Node) {
+	keys := []string{"url", "smolmesh", "home", "ssh_args", "autostart"}
 	d.mapping(n, "hosts", func(name string, k, v *yaml.Node) {
 		what := "hosts." + name
 		if name == LocalHost {
@@ -133,17 +159,91 @@ func (m *Mesh) parseHosts(d *decoder, n *yaml.Node) {
 			d.errorf(k, "%s: %v", what, err)
 			return
 		}
-		s, ok := d.str(v, what)
-		if !ok {
-			return
+		h := Host{Name: name, Line: k.Line}
+		checkURL := func(v *yaml.Node, s string) {
+			u, err := url.Parse(s)
+			if err != nil || u.Scheme != "ssh" || u.Host == "" {
+				d.errorf(v, "%s: %q is not an ssh:// URL like ssh://me@devbox", what, s)
+				return
+			}
+			h.URL = s
 		}
-		u, err := url.Parse(s)
-		if err != nil || u.Scheme != "ssh" || u.Host == "" {
-			d.errorf(v, "%s: %q is not an ssh:// URL like ssh://me@devbox", what, s)
-			return
+		if rv := resolve(v); rv != nil && rv.Kind == yaml.MappingNode {
+			d.mapping(v, what, func(key string, kk, vv *yaml.Node) {
+				switch key {
+				case "url":
+					if s, ok := d.str(vv, what+".url"); ok {
+						checkURL(vv, s)
+					}
+				case "smolmesh":
+					if s, ok := d.str(vv, what+".smolmesh"); ok {
+						h.Smolmesh = s
+					}
+				case "home":
+					if s, ok := d.str(vv, what+".home"); ok {
+						h.Home = s
+					}
+				case "ssh_args":
+					if list, ok := d.strList(vv, what+".ssh_args"); ok {
+						h.SSHArgs = list
+					}
+				case "autostart":
+					if b, ok := d.bool(vv, what+".autostart"); ok {
+						h.NoAutostart = !b
+					}
+				default:
+					d.unknownKey(kk, what, keys, "")
+				}
+			})
+		} else if !isNull(v) {
+			s, ok := d.str(v, what)
+			if !ok {
+				return
+			}
+			checkURL(v, s)
 		}
-		m.Hosts = append(m.Hosts, Host{Name: name, URL: s})
+		for _, s := range []string{h.Smolmesh, h.Home} {
+			if strings.ContainsAny(s, "'\\\n") {
+				d.errorf(v, "%s: %q can't hold quotes, backslashes or newlines (it's part of the remote command line)", what, s)
+			}
+		}
+		m.Hosts = append(m.Hosts, h)
 	})
+}
+
+// parseSelf reads self:, this host's name in the mesh.
+func (m *Mesh) parseSelf(d *decoder, n *yaml.Node) {
+	if n == nil || isNull(n) {
+		return
+	}
+	s, ok := d.str(n, "self")
+	if !ok {
+		return
+	}
+	switch err := ValidName(s); {
+	case err != nil:
+		d.errorf(n, "self: %v", err)
+	case s == LocalHost:
+		d.errorf(n, "self: %q is reserved; name this host as the other hosts' mesh.yaml do", s)
+	case m.Host(s) != nil:
+		d.errorf(n, "self: %q is also under hosts:, so it would link to itself", s)
+	default:
+		m.Self = s
+	}
+}
+
+// SelfName is this host's name in the mesh: self: from mesh.yaml, else the
+// machine's short host name as a valid name ("mac" for mac.local).
+func (m *Mesh) SelfName() string {
+	if m.Self != "" {
+		return m.Self
+	}
+	h, _ := os.Hostname()
+	h, _, _ = strings.Cut(h, ".")
+	if n := SanitizeName(h); n != "" && ValidName(n) == nil && n != LocalHost {
+		return n
+	}
+	return "host"
 }
 
 // Host returns the named host, or nil.
@@ -238,7 +338,9 @@ func (m *Mesh) parseProjects(d *decoder, n *yaml.Node) {
 			}
 		})
 		if pathNode == nil {
-			d.errorf(k, "%s: missing path", what)
+			if p.Host == "" {
+				d.errorf(k, "%s: missing path", what)
+			} // a remote project's folder is its own host's business
 		} else if s, ok := d.str(pathNode, what+".path"); ok {
 			home := m.Home
 			if p.Host != "" {

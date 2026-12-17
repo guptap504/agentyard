@@ -183,6 +183,7 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage) {
 		if d.MeshError != "" {
 			fmt.Fprintf(w, "config: %s (the daemon keeps using the last good config)\n", d.MeshError)
 		}
+		writeA2ALine(w, d.A2A)
 		if d.LastError != "" {
 			fmt.Fprintf(w, "credentials: %s\n", d.LastError)
 		}
@@ -190,6 +191,7 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage) {
 		fmt.Fprintln(w, "daemon: running")
 	}
 	writeDisk(w, du)
+	writeLinks(w, st.Links, time.Now())
 	writePaused(w, st.Paused)
 	writeHeld(w, st.Tasks)
 	writeAgents(w, st)
@@ -263,7 +265,7 @@ func writeAgents(w io.Writer, st control.Status) {
 		if l.Stale != nil && *l.Stale {
 			s += " stale (spec changed)"
 		}
-		switch l.State {
+		switch l.State { // other hosts' agents too: the subscription is the account's
 		case state.Working, state.Waiting, state.Blocked, state.Starting:
 			active++
 		}

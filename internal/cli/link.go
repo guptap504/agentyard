@@ -1,0 +1,44 @@
+package cli
+
+import (
+	"context"
+	"os"
+
+	"github.com/smolmesh/smolmesh/internal/link"
+)
+
+// runLink is `smolmesh link --stdio [--autostart] [--home DIR]`, what the
+// other host's daemon runs over ssh (PLAN.md §7): a byte pump between
+// stdin/stdout and this host's daemon's link socket. Exit 3 (with one
+// link_error line on stdout) when no daemon runs here.
+func runLink(ctx context.Context, args []string, env Env) (int, error) {
+	fs := newFlagSet("link", "link --stdio [--autostart] [--home DIR]", env)
+	stdio := fs.Bool("stdio", false, "pump stdin/stdout into this host's daemon (what ssh runs)")
+	autostart := fs.Bool("autostart", false, "start the daemon if none runs")
+	home := fs.String("home", "", "the smolmesh home (default $SMOLMESH_HOME, else ~/.smolmesh)")
+	pos, err := parseFlags(fs, args)
+	if err != nil {
+		return 0, flagErr(err)
+	}
+	if !*stdio || len(pos) > 0 {
+		return 0, usagef("usage: smolmesh link --stdio [--autostart] [--home DIR]\n\nOther hosts' daemons run it over ssh; you don't run it yourself. hosts: in mesh.yaml sets up the links.")
+	}
+	dir := env.dir()
+	if *home != "" {
+		dir = *home
+	}
+	var start func(context.Context) error
+	if *autostart && env.StartDaemon != nil {
+		start = func(ctx context.Context) error {
+			if *home != "" {
+				os.Setenv("SMOLMESH_HOME", dir) // the daemon it spawns reads it
+			}
+			return env.StartDaemon(ctx, dir, env.RexServer)
+		}
+	}
+	in := env.Stdin
+	if in == nil {
+		in = os.Stdin
+	}
+	return link.Stdio(ctx, dir, in, env.Stdout, start), nil
+}

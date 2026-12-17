@@ -52,7 +52,7 @@ func runShell(ctx context.Context, args []string, env Env) error {
 		return errors.New("this daemon can't open shells; restart it (smolmesh down, then smolmesh up)")
 	}
 	call := func() (control.ShellResult, error) {
-		res, err := sh.Shell(ctx, control.ShellParams{Agent: agent, Host: *host, Command: cmd})
+		res, err := sh.Shell(ctx, control.ShellParams{Agent: agent, Host: *host, Command: cmd, NoFocus: *noFocus})
 		if err != nil && strings.Contains(err.Error(), "unknown method "+control.MethodShell) {
 			err = errors.New("the running daemon is older than this smolmesh and can't open shells; restart it (smolmesh down, then smolmesh up)")
 		}

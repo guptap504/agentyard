@@ -3,7 +3,7 @@
 # state with `machine mount add`, its own credential secret and identity env with branch flags.
 . "$(dirname "$0")/common.sh"
 n=$1 G=${2:-sm-p10-g} W=$P10/ws
-rm -rf "$W/$n"; cp -c -R "$P10/repo-small" "$W/$n"; echo "$n" > "$W/$n/.p10-marker"; mkdir -p "$P10/state/$n"; chmod 700 "$P10/state/$n"
+rm -rf "${W:?}/${n:?}"; cp -c -R "$P10/repo-small" "$W/$n"; echo "$n" > "$W/$n/.p10-marker"; mkdir -p "$P10/state/$n"; chmod 700 "$P10/state/$n"
 printf 'p10:secret-%s' "$n" | base64 | tr -d '\n' > "$P10/fake-token.$n"; chmod 600 "$P10/fake-token.$n"
 openssl rand -hex 16 > "$P10/id-token.$n"; chmod 600 "$P10/id-token.$n"
 s=$(ms)

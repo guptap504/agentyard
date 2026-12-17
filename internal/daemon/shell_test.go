@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/control"
+	"github.com/smolmesh/smolmesh/internal/driver/fake"
 )
 
 // smolmesh shell --host needs no agent; smolmesh shell starts it (as open
@@ -47,3 +48,32 @@ func TestShell(t *testing.T) {
 }
 
 var _ control.Sheller = (*Daemon)(nil) // the control socket serves shell
+
+// smolmesh shell --no-focus keeps the session's active window.
+func TestShellNoFocus(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "backend"), 0o755)
+	rex := fake.NewRex()
+	d, _ := fakeDaemonRex(t, "projects:\n  backend: { path: "+root+"/backend }\n", rex)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	focusOf := func(p control.ShellParams) string {
+		t.Helper()
+		if _, err := d.Shell(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		l := rex.Launches()
+		for _, a := range l[len(l)-1].Argv {
+			if strings.HasPrefix(a, "--focus=") {
+				return a
+			}
+		}
+		return "(none)"
+	}
+	if got := focusOf(control.ShellParams{Agent: "backend"}); got != "--focus=true" {
+		t.Errorf("shell: %s, want --focus=true", got)
+	}
+	if got := focusOf(control.ShellParams{Agent: "backend", NoFocus: true}); got != "--focus=false" {
+		t.Errorf("shell --no-focus: %s, want --focus=false", got)
+	}
+}

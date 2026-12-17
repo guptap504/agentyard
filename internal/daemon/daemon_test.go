@@ -196,6 +196,12 @@ func TestOpenStartFailure(t *testing.T) {
 // real one: mesh.yaml in its home, every spawn resolving through a reload.
 func fakeDaemon(t *testing.T, meshText string) (*Daemon, string) {
 	t.Helper()
+	return fakeDaemonRex(t, meshText, fake.NewRex())
+}
+
+// fakeDaemonRex is fakeDaemon on the given fake Rex.
+func fakeDaemonRex(t *testing.T, meshText string, rex *fake.Rex) (*Daemon, string) {
+	t.Helper()
 	home := t.TempDir()
 	path := config.MeshFile(home)
 	if err := os.WriteFile(path, []byte(meshText), 0o600); err != nil {
@@ -207,7 +213,7 @@ func fakeDaemon(t *testing.T, meshText string) (*Daemon, string) {
 		t.Fatal(err)
 	}
 	d := &Daemon{o: Options{Dir: home, UserHome: "/home/me"}, quit: func() {}, started: time.Now(), log: slog.New(slog.DiscardHandler), meshStamp: stamp, hub: &progress.Hub{}}
-	b, err := broker.New(broker.Config{Dir: home, Mesh: m, VM: fake.NewVM(), Rex: fake.NewRex(), Templates: allTemplates{}, Harness: &fake.Harness{}, Progress: d.hub,
+	b, err := broker.New(broker.Config{Dir: home, Mesh: m, VM: fake.NewVM(), Rex: rex, Templates: allTemplates{}, Harness: &fake.Harness{}, Progress: d.hub,
 		Resolve: func(addr string) (*spec.Spec, error) { d.ReloadConfig(); return spec.Resolve(d.Broker.Mesh(), addr) }})
 	if err != nil {
 		t.Fatal(err)

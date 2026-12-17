@@ -25,6 +25,8 @@ func runAdd(args []string, env Env) error {
 	name := fs.String("name", "", "project name (default: the folder's name)")
 	var peers stringList
 	fs.Var(&peers, "peer", "let the new agent and this one message each other (repeatable)")
+	harness := fs.String("harness", "", "the coding agent to run: claude (default) or agy")
+	model := fs.String("model", "", "the model id, e.g. sonnet or gemini-3.6-flash-low (default: the harness's)")
 	noDetect := fs.Bool("no-detect", false, "don't detect the project's toolchain (Go, Node, Python, Rust, …) for its template")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
@@ -80,6 +82,12 @@ func runAdd(args []string, env Env) error {
 	rs, rsErr := config.LoadRepoSpec(dir, env.UserHome)
 	if !*noDetect && rsErr == nil && m.Project(*name) == nil && m.Orchestrator(*name) == nil && config.ValidName(*name) == nil {
 		p := &config.Project{Name: *name, Path: dir}
+		if *harness != "" {
+			p.Overrides.Harness = config.Opt[string]{V: *harness, Set: true}
+		}
+		if *model != "" {
+			p.Overrides.Model = config.Opt[string]{V: *model, Set: true}
+		}
 		m.Projects = append(m.Projects, p)
 		if s, err := spec.Resolve(m, *name); err == nil {
 			plan := planToolchain(s, p, rs, dir)
@@ -91,6 +99,7 @@ func runAdd(args []string, env Env) error {
 	if tp != nil && tp.changed() && tp.ImageOK {
 		entry = tp.entry(*name, "smolmesh add")
 	}
+	entry.Harness, entry.Model = *harness, *model
 	if err := config.AddProjectEntry(config.MeshFile(env.dir()), env.UserHome, *name, dir, entry); err != nil {
 		return err
 	}

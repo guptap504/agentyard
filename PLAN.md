@@ -554,7 +554,7 @@ Personal `mesh.yaml` entries can override any spec key per project (e.g. `backen
 
 | Command | Does |
 |---|---|
-| `smolmesh add <path> [--peer P]… [--no-detect]` / `remove` | Register a project in the mesh. It detects the toolchain, warns if the folder isn't a git repo, and an already-registered path is a no-op |
+| `smolmesh add <path> [--peer P]… [--harness H] [--model M] [--no-detect]` / `remove` | Register a project in the mesh. It detects the toolchain, warns if the folder isn't a git repo, and an already-registered path is a no-op |
 | `smolmesh peer` / `unpeer <a> <b> [--one-way]` | Let agents message each other (both ways by default), editing `mesh.yaml` with comments kept |
 | `smolmesh detect <project> [--apply]` | Re-run toolchain detection and show or apply the diff |
 | `smolmesh open <project> [--no-focus]` | Create or attach the project's Rex session (agent + windows), and show it in Rex.app (`session.select` through the app client; it launches Rex.app on the default server, and gives a Remote Control hint if the app refuses) |

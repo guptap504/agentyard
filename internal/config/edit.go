@@ -33,13 +33,17 @@ func AddProject(path, home, name, dir string) error {
 // rules"), each with an optional comment ("# …" lines above the key, a
 // line comment after the value).
 type Entry struct {
+	Harness       string // harness: (empty = the mesh default)
+	Model         string // model: (empty = the harness default)
 	Init          []string
 	InitComment   string // above init:, e.g. "# toolchain detected by smolmesh add"
 	Egress        []string
 	EgressComment string // after the egress list, e.g. "# runtime: Go module downloads"
 }
 
-func (e Entry) empty() bool { return len(e.Init) == 0 && len(e.Egress) == 0 }
+func (e Entry) empty() bool {
+	return e.Harness == "" && e.Model == "" && len(e.Init) == 0 && len(e.Egress) == 0
+}
 
 // node is the entry as a mapping: { path: … } in flow style when it has
 // nothing else, else a block mapping.
@@ -48,6 +52,12 @@ func (e Entry) node(shown string) *yaml.Node {
 	if e.empty() {
 		n.Style = yaml.FlowStyle
 		return n
+	}
+	if e.Harness != "" {
+		n.Content = append(n.Content, scalar("harness"), scalar(e.Harness))
+	}
+	if e.Model != "" {
+		n.Content = append(n.Content, scalar("model"), scalar(e.Model))
 	}
 	if len(e.Init) > 0 {
 		k := scalar("init")

@@ -8,7 +8,7 @@ repo=$1 n=${2:-3}; out=$P10/ws; mkdir -p "$out"
 kb() { df -k /System/Volumes/Data | awk 'NR==2{print $4}'; }
 for method in worktree shared cowcopy; do
   for i in $(seq 1 "$n"); do
-    t=t$i; dst=$out/$method-$(basename "$repo")-$t; rm -rf "$dst"
+    t=t$i; dst=$out/$method-$(basename "$repo")-$t; rm -rf "${dst:?}"
     git -C "$repo" worktree prune; git -C "$repo" branch -D "smolmesh/$method-$t" >/dev/null 2>&1 || true
     sync; b=$(kb); s=$(ms)
     case $method in

@@ -3,7 +3,7 @@
 # plus UNTRACKED ignored files under node_modules/ (~1 KB each), one uncommitted edit, one untracked file.
 set -euo pipefail
 dir=$1 tracked=$2 untracked=$3
-rm -rf "$dir"; mkdir -p "$dir"; cd "$dir"
+rm -rf "${dir:?}"; mkdir -p "$dir"; cd "$dir"
 git init -q -b main
 python3 - "$tracked" "$untracked" <<'PY'
 import os, sys

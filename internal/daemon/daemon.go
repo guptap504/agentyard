@@ -662,7 +662,7 @@ func (d *Daemon) Shell(ctx context.Context, p control.ShellParams) (control.Shel
 			return res, err
 		}
 	}
-	o, err := d.Broker.OpenWindow(p.Agent, broker.WindowSpec{Command: p.Command, Host: p.Host, Focus: true})
+	o, err := d.Broker.OpenWindow(p.Agent, broker.WindowSpec{Command: p.Command, Host: p.Host, Focus: !p.NoFocus})
 	if err != nil {
 		return res, err
 	}

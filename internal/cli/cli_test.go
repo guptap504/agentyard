@@ -528,3 +528,27 @@ func TestStatusAndHandOver(t *testing.T) {
 		t.Errorf("handed = %v", d.handed)
 	}
 }
+
+func TestAddHarnessAndModel(t *testing.T) {
+	f := newFixture(t)
+	os.MkdirAll(filepath.Join(f.home, "code", "notes"), 0o755)
+	if code := f.run("add", "~/code/notes", "--harness", "agy", "--model", "gemini-3.6-flash-low"); code != 0 {
+		t.Fatal(f.err)
+	}
+	if !strings.Contains(f.out.String(), "  agent     agy, ") {
+		t.Errorf("add output doesn't name agy:\n%s", f.out)
+	}
+	data, _ := os.ReadFile(filepath.Join(f.home, ".smolmesh", "mesh.yaml"))
+	for _, want := range []string{"    harness: agy\n", "    model: gemini-3.6-flash-low\n"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("mesh.yaml lacks %q:\n%s", want, data)
+		}
+	}
+	os.MkdirAll(filepath.Join(f.home, "code", "other"), 0o755)
+	if code := f.run("add", "~/code/other", "--harness", "nope"); code == 0 {
+		t.Errorf("an unknown harness was accepted")
+	}
+	if !strings.Contains(f.err.String(), `"nope" is not one of`) {
+		t.Errorf("unhelpful error: %s", f.err)
+	}
+}

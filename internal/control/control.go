@@ -212,7 +212,8 @@ type OpenResult struct {
 type ShellParams struct {
 	Agent   string   `json:"agent"`
 	Host    bool     `json:"host,omitempty"`
-	Command []string `json:"command,omitempty"` // empty: a login shell
+	Command []string `json:"command,omitempty"`  // empty: a login shell
+	NoFocus bool     `json:"no_focus,omitempty"` // keep the session's active window
 }
 
 // ShellResult is the window `smolmesh shell` opened.

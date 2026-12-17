@@ -236,20 +236,22 @@ func (h *rpc) stream(ctx context.Context, t wire.Task, hist *int, events <-chan 
 			break
 		}
 		key := progressKey(v)
-		if note == nil && key == last {
-			continue
-		}
+		changed := key != last
 		last = key
-		text := openText(v)
-		meta := map[string]any{"status": v.Status, "peer_state": v.PeerState, "held": nullable(v.Held)}
+		// A step's own message, then the target's new state if it changed
+		// too: folding the state into the step's event would lose its
+		// text (the step message says nothing of it).
 		if note != nil {
-			text = note.Msg
-			meta["step"], meta["step_status"] = note.Step, string(note.Status)
+			meta := map[string]any{"status": v.Status, "peer_state": v.PeerState, "held": nullable(v.Held), "step": note.Step, "step_status": string(note.Status)}
+			if !yield(statusEvent(v, note.Msg, meta), nil) {
+				return
+			}
 		}
-		ev := a2a.NewStatusUpdateEvent(taskInfo(v), state(v), agentMessage(v, "", text))
-		ev.Metadata = map[string]any{"smolmesh": meta}
-		if !yield(ev, nil) {
-			return
+		if changed {
+			meta := map[string]any{"status": v.Status, "peer_state": v.PeerState, "held": nullable(v.Held)}
+			if !yield(statusEvent(v, openText(v), meta), nil) {
+				return
+			}
 		}
 	}
 	if v.Status == wire.TaskCompleted {
@@ -261,6 +263,12 @@ func (h *rpc) stream(ctx context.Context, t wire.Task, hist *int, events <-chan 
 	final.Metadata = map[string]any{"smolmesh": taskMeta(v)}
 	yield(final, nil)
 	h.logEnd(v)
+}
+
+func statusEvent(v wire.Task, text string, meta map[string]any) *a2a.TaskStatusUpdateEvent {
+	ev := a2a.NewStatusUpdateEvent(taskInfo(v), state(v), agentMessage(v, "", text))
+	ev.Metadata = map[string]any{"smolmesh": meta}
+	return ev
 }
 
 func (h *rpc) logEnd(v wire.Task) {

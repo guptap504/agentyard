@@ -19,8 +19,12 @@ type Options struct {
 	Block     string // a block ID; wins over Window
 	ReadOnly  bool   // watch only: no ownership, no input but the detach key
 	Detach    DetachKey
-	Version   string // smolmesh's version, shown to Rex
-	Title     string // the terminal's title while attached ("" leaves it)
+	// NoDetach turns the detach key off: every key is typed, and the
+	// attach ends only when ctx ends or the block's program does. For a
+	// GUI, which detaches by closing the view (spikes/15-wails-gui).
+	NoDetach bool
+	Version  string // smolmesh's version, shown to Rex
+	Title    string // the terminal's title while attached ("" leaves it)
 	// Prefix, when it has a Name, is a key whose next key is looked up in
 	// Bind instead of typed: a bound key ends the attach with that
 	// Result.Action, so the caller can switch to another window or agent.
@@ -50,7 +54,9 @@ type Result struct {
 // user detaches, the block's program exits or the block closes. The caller
 // puts the terminal in raw mode first and restores it after.
 func Attach(ctx context.Context, o Options) (Result, error) {
-	if o.Detach.Name == "" {
+	if o.NoDetach {
+		o.Detach = DetachKey{}
+	} else if o.Detach.Name == "" {
 		o.Detach, _ = ParseDetachKey(`ctrl-\`)
 	}
 	ep, err := parseAddr(o.Addr)
@@ -430,7 +436,10 @@ func (a *attacher) inputLoop(ctx context.Context) end {
 					}
 					continue
 				}
-				di, _ := a.o.Detach.match(b)
+				di := -1
+				if a.o.Detach.Name != "" {
+					di, _ = a.o.Detach.match(b)
+				}
 				pi, pn := -1, 0
 				if a.o.Prefix.Name != "" {
 					pi, pn = a.o.Prefix.match(b)

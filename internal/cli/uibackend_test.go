@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/smolmesh/smolmesh/internal/rexattach"
-	"github.com/smolmesh/smolmesh/internal/tui"
+	"github.com/smolmesh/smolmesh/internal/ui"
 )
 
 func TestUIBackendNoDaemon(t *testing.T) {
@@ -41,7 +41,7 @@ func TestUIBackendNoDaemon(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(f.home, "code/ops"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	p, err := b.PlanAdd(ctx, tui.AddRequest{Path: "~/code/ops", Peers: []string{"backend"}, Detect: true})
+	p, err := b.PlanAdd(ctx, ui.AddRequest{Path: "~/code/ops", Peers: []string{"backend"}, Detect: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,9 +51,9 @@ func TestUIBackendNoDaemon(t *testing.T) {
 	if err := b.Add(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.PlanAdd(ctx, tui.AddRequest{Path: "~/code/ops"}); err != nil {
+	if _, err := b.PlanAdd(ctx, ui.AddRequest{Path: "~/code/ops"}); err != nil {
 		t.Fatal(err)
-	} else if again, _ := b.PlanAdd(ctx, tui.AddRequest{Path: "~/code/ops"}); again.Already != "ops" {
+	} else if again, _ := b.PlanAdd(ctx, ui.AddRequest{Path: "~/code/ops"}); again.Already != "ops" {
 		t.Errorf("re-adding: %+v", again)
 	}
 	s = b.Snapshot(ctx)
@@ -77,14 +77,14 @@ func TestUIBackendNoDaemon(t *testing.T) {
 	if got.Model != "opus" || got.Inbound != "ask" || got.CPUs != "4" || got.Approval != "true" || !slices.Equal(got.Egress, []string{"github.com"}) {
 		t.Errorf("settings %+v", got)
 	}
-	if err := b.SaveSettings("ops", tui.Settings{CPUs: "lots"}); err == nil {
+	if err := b.SaveSettings("ops", ui.Settings{CPUs: "lots"}); err == nil {
 		t.Error("CPUs lots")
 	}
 
 	// Access, tools and MCP: saved, read back, and kept by a save that
 	// doesn't touch them (the dashboard's form loads, edits, saves).
 	got.Reads, got.Ports, got.Permissions, got.Allow = []string{"backend"}, []string{"8080"}, "allow", []string{"Bash(go test:*)"}
-	got.MCP = []tui.MCPServer{{Name: "docs", URL: "https://mcp.example.com/sse"}}
+	got.MCP = []ui.MCPServer{{Name: "docs", URL: "https://mcp.example.com/sse"}}
 	if err := b.SaveSettings("ops", got); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestUIBackendNoDaemon(t *testing.T) {
 	if after, _ := os.ReadFile(meshPath); string(after) != string(before) {
 		t.Errorf("a save of what was loaded changed mesh.yaml:\n%s\nto\n%s", before, after)
 	}
-	if err := b.SaveSettings("ops", tui.Settings{Permissions: "allow"}); err == nil || !strings.Contains(err.Error(), "at least one rule") {
+	if err := b.SaveSettings("ops", ui.Settings{Permissions: "allow"}); err == nil || !strings.Contains(err.Error(), "at least one rule") {
 		t.Errorf("allow with no rules: %v", err)
 	}
 	got = again
@@ -135,16 +135,8 @@ func TestUIBackendNoDaemon(t *testing.T) {
 	}
 }
 
-func TestUINeedsATerminal(t *testing.T) {
-	f := newFixture(t)
-	if code := f.run("ui"); code == 0 || !strings.Contains(f.err.String(), "ui needs a terminal") {
-		t.Errorf("code %d, %s", code, f.err.String())
-	}
-}
-
-// The dashboard reads windows and a preview from the agent's Rex server,
-// and attach reports where the user left.
-func TestUIBackendLookAndAttach(t *testing.T) {
+// Look reads windows and a preview from the agent's Rex server.
+func TestUIBackendLook(t *testing.T) {
 	f := newFixture(t)
 	f.env.RexServer = "unix:///tmp/smtest-rx.sock"
 	var asked rexattach.LookOptions
@@ -172,24 +164,4 @@ func TestUIBackendLookAndAttach(t *testing.T) {
 		t.Errorf("remote look: %v", err)
 	}
 
-	cmd, landed := b.AttachCommand(tui.AttachRequest{Spot: tui.Spot{Agent: "backend", Window: "w2"}})
-	args := strings.Join(cmd.Args[1:], " ")
-	if !strings.HasPrefix(args, "-S unix:///tmp/smtest-rx.sock attach --window w2 --report ") || !strings.HasSuffix(args, " backend") {
-		t.Errorf("attach args %q", args)
-	}
-	report := cmd.Args[len(cmd.Args)-2]
-	if got := landed(); got != (tui.Spot{}) {
-		t.Errorf("no report yet: %+v", got)
-	}
-	os.WriteFile(report, []byte(`{"agent":"frontend","window":"f1"}`), 0o600)
-	if got := landed(); got != (tui.Spot{Agent: "frontend", Window: "f1"}) {
-		t.Errorf("landed %+v", got)
-	}
-	if _, err := os.Stat(report); err == nil {
-		t.Error("the report wasn't removed")
-	}
-	cmd, _ = b.AttachCommand(tui.AttachRequest{Spot: tui.Spot{Agent: "backend"}, Shell: true})
-	if !slices.Contains(cmd.Args, "--shell") {
-		t.Errorf("shell args %v", cmd.Args)
-	}
 }

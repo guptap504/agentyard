@@ -1,44 +1,33 @@
-package tui
+package attachui
 
 import (
-	"image/color"
 	"strings"
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/smolmesh/smolmesh/internal/ui"
 )
 
 // ANSI colours, so the user's terminal theme decides the actual shades.
 var (
-	cRed     = lipgloss.Color("1")
-	cGreen   = lipgloss.Color("2")
-	cYellow  = lipgloss.Color("3")
-	cBlue    = lipgloss.Color("4")
-	cMagenta = lipgloss.Color("5")
-	cCyan    = lipgloss.Color("6")
-	cGrey    = lipgloss.Color("8")
-	cFaint   = lipgloss.Color("245")
+	cRed    = lipgloss.Color("1")
+	cGreen  = lipgloss.Color("2")
+	cYellow = lipgloss.Color("3")
+	cBlue   = lipgloss.Color("4")
+	cCyan   = lipgloss.Color("6")
+	cGrey   = lipgloss.Color("8")
+	cFaint  = lipgloss.Color("245")
 )
 
 var (
 	sBold    = lipgloss.NewStyle().Bold(true)
 	sFaint   = lipgloss.NewStyle().Foreground(cFaint)
-	sGrey    = lipgloss.NewStyle().Foreground(cGrey)
 	sErr     = lipgloss.NewStyle().Foreground(cRed)
-	sOK      = lipgloss.NewStyle().Foreground(cGreen)
-	sWarn    = lipgloss.NewStyle().Foreground(cYellow)
-	sAccent  = lipgloss.NewStyle().Foreground(cCyan)
 	sKey     = lipgloss.NewStyle().Foreground(cCyan).Bold(true)
 	sTitle   = lipgloss.NewStyle().Bold(true).Foreground(cCyan)
-	sSel     = lipgloss.NewStyle().Reverse(true)
-	sTabOn   = lipgloss.NewStyle().Bold(true).Foreground(cCyan).Underline(true)
-	sTabOff  = lipgloss.NewStyle().Foreground(cFaint)
-	sPanel   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cGrey).Padding(0, 1)
-	sModal   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cCyan).Padding(1, 2)
 	sLabel   = lipgloss.NewStyle().Foreground(cFaint)
-	sPaused  = lipgloss.NewStyle().Bold(true).Foreground(cYellow)
 	sBlocked = lipgloss.NewStyle().Bold(true).Foreground(cRed)
 )
 
@@ -67,36 +56,23 @@ func stateText(s state.State) string {
 	return st.Render(stateDots[s] + " " + string(s))
 }
 
-func statusColor(s progress.Status) color.Color {
-	switch s {
-	case progress.OK:
-		return cGreen
-	case progress.Fail:
-		return cRed
-	case progress.Start:
-		return cBlue
-	case progress.Skip:
-		return cGrey
+// cardState is the state cell: the state, or for an error what kind.
+func cardState(c registry.Card) string {
+	if c.State == state.Error && c.StateReason != nil {
+		switch state.Reason(*c.StateReason) {
+		case state.ReasonStartFailed:
+			return sErr.Render("✗ failed")
+		case state.ReasonNoDiskSpace:
+			return sErr.Render("✗ no disk")
+		case state.ReasonStartTimeout:
+			return sErr.Render("✗ timeout")
+		}
 	}
-	return cFaint
+	return stateText(c.State)
 }
 
-var statusMarks = map[progress.Status]string{progress.OK: "✓", progress.Fail: "✗", progress.Start: "→", progress.Info: "·", progress.Skip: "–"}
-
-// taskStatusStyle colours a task status as status and list do.
-func taskStatusStyle(s string) lipgloss.Style {
-	switch s {
-	case "completed":
-		return sOK
-	case "failed", "canceled":
-		return sErr
-	case "working", "submitted":
-		return sWarn
-	case "awaiting_approval":
-		return sBlocked
-	}
-	return sFaint
-}
+func running(c registry.Card) bool  { return ui.Running(c) }
+func needsYou(c registry.Card) bool { return ui.NeedsYou(c) }
 
 // fit pads or cuts s (plain or styled) to exactly w cells.
 func fit(s string, w int) string {
@@ -118,9 +94,8 @@ func truncate(s string, w int) string {
 	if w <= 1 {
 		return "…"
 	}
-	r := []rune(stripANSI(s))
 	out := ""
-	for _, c := range r {
+	for _, c := range stripANSI(s) {
 		if lipgloss.Width(out+string(c)) > w-1 {
 			break
 		}

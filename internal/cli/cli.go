@@ -11,12 +11,12 @@ import (
 	"os"
 	"strings"
 
+	"github.com/smolmesh/smolmesh/internal/attachui"
 	"github.com/smolmesh/smolmesh/internal/clean"
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/rexattach"
-	"github.com/smolmesh/smolmesh/internal/tui"
 )
 
 // Version is set at build time with -ldflags "-X …/cli.Version=…".
@@ -64,8 +64,8 @@ type Env struct {
 	// Look lists a Rex session's windows and reads one (nil:
 	// rexattach.Look).
 	Look func(ctx context.Context, o rexattach.LookOptions) (rexattach.Peek, error)
-	// Pick runs attach's go-to picker on this terminal (nil: tui.Pick).
-	Pick func(ctx context.Context, req tui.PickRequest) (tui.PickResult, error)
+	// Pick runs attach's go-to picker on this terminal (nil: attachui.Pick).
+	Pick func(ctx context.Context, req attachui.PickRequest) (attachui.PickResult, error)
 	// Exec runs a command on this terminal, such as ssh -t for attach on
 	// another host (nil: os/exec with this process's stdio).
 	Exec func(ctx context.Context, name string, args ...string) error
@@ -95,8 +95,6 @@ its own Rex session, and lets the agents hand work to each other.
 Usage: smolmesh [-S rex-server] <command> …
 
 Start here
-  ui                                 a dashboard in this terminal: add, configure and peer projects, watch agents
-                                     and their messages, start, stop, attach, approve, pause
   add <path> [--name N] [--peer P]…  register a project folder; detects its toolchain (--no-detect skips);
                                      --harness agy and --model M pick the coding agent
   peer <a> <b> [--one-way]           let a and b message each other (--one-way: only a → b)
@@ -190,8 +188,6 @@ func Run(ctx context.Context, args []string, env Env) int {
 	switch cmd, rest := args[0], args[1:]; cmd {
 	case "add":
 		err = runAdd(rest, env)
-	case "ui":
-		err = runUI(ctx, rest, env)
 	case "remove", "rm":
 		err = runRemove(ctx, rest, env)
 	case "list", "ls":

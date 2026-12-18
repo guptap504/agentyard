@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/smolmesh/smolmesh/internal/attachui"
 	"github.com/smolmesh/smolmesh/internal/rexattach"
 	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/tui"
 )
 
 // termBuf is the user's terminal: everything written to it.
@@ -103,11 +103,11 @@ func TestITAttachNav(t *testing.T) {
 	n := &attachNav{env: f.env, lc: lc, src: src, in: pr, out: scr, detach: detach, prefix: prefix,
 		raw: func() (func(), error) { return func() {}, nil }, size: func() (int, int, error) { return 100, 30, nil }}
 	type ended struct {
-		at  tui.Spot
+		at  attachui.Spot
 		err error
 	}
 	done := make(chan ended, 1)
-	go func() { at, err := n.run(ctx, tui.Spot{Agent: "backend"}, false); done <- ended{at, err} }()
+	go func() { at, err := n.run(ctx, attachui.Spot{Agent: "backend"}, false); done <- ended{at, err} }()
 	typ := func(s string) {
 		if _, err := pw.Write([]byte(s)); err != nil {
 			t.Fatal(err)

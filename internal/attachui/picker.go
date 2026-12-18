@@ -1,4 +1,4 @@
-package tui
+package attachui
 
 import (
 	"context"
@@ -12,14 +12,14 @@ import (
 
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/rexattach"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/smolmesh/smolmesh/internal/ui"
 )
 
 // PickAgent is one agent in the go-to picker, with its windows (none when
 // it isn't running).
 type PickAgent struct {
 	Card    registry.Card
-	Windows []Window
+	Windows []ui.Window
 }
 
 // PickRequest is what the go-to picker shows.
@@ -36,7 +36,7 @@ type PickRequest struct {
 type PickResult struct {
 	Spot
 	Shell  bool // a new shell in Spot.Agent's VM
-	Detach bool // back to the dashboard
+	Detach bool // detach: back to the shell attach ran from
 	Cancel bool // stay where they were
 }
 
@@ -345,7 +345,7 @@ func (p *picker) render() string {
 			b.WriteString(truncate(l, p.w) + "\n")
 		}
 	}
-	keys := [][2]string{{"enter", "go"}, {"↑↓ jk", "move"}, {"1–9", "window"}, {"c", "new shell"}, {"esc", "stay"}, {p.req.Detach, "dashboard"}, {"?", "keys while attached"}}
+	keys := [][2]string{{"enter", "go"}, {"↑↓ jk", "move"}, {"1–9", "window"}, {"c", "new shell"}, {"esc", "stay"}, {p.req.Detach, "detach"}, {"?", "keys while attached"}}
 	var parts []string
 	for _, x := range keys {
 		parts = append(parts, sKey.Render(x[0])+" "+sFaint.Render(x[1]))
@@ -353,15 +353,4 @@ func (p *picker) render() string {
 	body := b.String()
 	pad := max(0, p.h-lipgloss.Height(body)-1)
 	return body + strings.Repeat("\n", pad) + truncate(strings.Join(parts, "  "), p.w)
-}
-
-// NeedsYou reports whether the agent waits for a person: at a prompt or
-// dialog, or holding a task for your accept or approval.
-func NeedsYou(c registry.Card) bool { return needsYou(c) }
-
-func needsYou(c registry.Card) bool {
-	if c.State == state.Blocked {
-		return true
-	}
-	return c.Inbox != nil && c.Inbox.AwaitingAccept+c.Inbox.AwaitingApproval > 0
 }

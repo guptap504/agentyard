@@ -2,14 +2,11 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/smolmesh/smolmesh/internal/buildid"
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +14,7 @@ import (
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/audit"
+	"github.com/smolmesh/smolmesh/internal/buildid"
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/control"
 	"github.com/smolmesh/smolmesh/internal/daemon"
@@ -24,29 +22,12 @@ import (
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/rexattach"
 	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/tui"
+	"github.com/smolmesh/smolmesh/internal/ui"
 )
 
-// runUI is `smolmesh ui`: the terminal dashboard.
-func runUI(ctx context.Context, args []string, env Env) error {
-	fs := newFlagSet("ui", "ui", env)
-	pos, err := parseFlags(fs, args)
-	if err != nil {
-		return flagErr(err)
-	}
-	if len(pos) > 0 {
-		return usagef("ui takes no arguments")
-	}
-	if _, _, ok := env.terminal(); !ok {
-		return errors.New("ui needs a terminal (smolmesh list --json and smolmesh events --json are for scripts)")
-	}
-	b := newUIBackend(env)
-	defer b.close()
-	return tui.Run(ctx, b)
-}
-
-// uiBackend is tui.Backend over what the commands use. Its env writes
-// nowhere: what the commands would print, the UI says itself.
+// uiBackend is ui.Backend over what the commands use, for the desktop app
+// (NewGUI). Its env writes nowhere: what the commands would print, the
+// app says itself.
 type uiBackend struct {
 	env Env
 
@@ -65,7 +46,7 @@ type uiBackend struct {
 	build string
 }
 
-var _ tui.Backend = (*uiBackend)(nil)
+var _ ui.Backend = (*uiBackend)(nil)
 
 func newUIBackend(env Env) *uiBackend {
 	env.Stdout, env.Stderr = io.Discard, io.Discard
@@ -90,9 +71,9 @@ func (b *uiBackend) meshFile() string { return config.MeshFile(b.env.dir()) }
 // run (each ask runs smolvm).
 const offlineEvery = 5 * time.Second
 
-func (b *uiBackend) Snapshot(ctx context.Context) tui.Snapshot {
+func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 	env := b.env
-	s := tui.Snapshot{
+	s := ui.Snapshot{
 		At:       time.Now(),
 		MeshFile: config.AbbrevPath(b.meshFile(), env.UserHome),
 		Home:     config.AbbrevPath(env.dir(), env.UserHome),
@@ -174,7 +155,7 @@ func (b *uiBackend) Events(ctx context.Context) (<-chan progress.Event, error) {
 	return st.C, nil
 }
 
-func (b *uiBackend) Log(ctx context.Context, after int64, limit int) ([]tui.LogLine, error) {
+func (b *uiBackend) Log(ctx context.Context, after int64, limit int) ([]ui.LogLine, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.db == nil {
@@ -192,14 +173,14 @@ func (b *uiBackend) Log(ctx context.Context, after int64, limit int) ([]tui.LogL
 	if err != nil {
 		return nil, err
 	}
-	out := make([]tui.LogLine, 0, len(es))
+	out := make([]ui.LogLine, 0, len(es))
 	for i, e := range es {
 		b.printer.see(e) // every entry: later sentences need the task creation times
 		if limit > 0 && i < len(es)-limit {
 			continue
 		}
 		what, _ := b.printer.sentence(e)
-		out = append(out, tui.LogLine{ID: e.ID, At: e.At, Kind: e.Kind, Agent: e.Agent, Task: e.Task, Trace: e.Trace, Who: b.printer.whoOf(e), What: what})
+		out = append(out, ui.LogLine{ID: e.ID, At: e.At, Kind: e.Kind, Agent: e.Agent, Task: e.Task, Trace: e.Trace, Who: b.printer.whoOf(e), What: what})
 	}
 	return out, nil
 }
@@ -269,69 +250,21 @@ func (b *uiBackend) Down(ctx context.Context) error {
 	return err
 }
 
-func (b *uiBackend) AttachCommand(req tui.AttachRequest) (*exec.Cmd, func() tui.Spot) {
-	exe, err := os.Executable()
-	if err != nil {
-		exe = "smolmesh"
-	}
-	var args []string
-	if b.env.RexServer != "" {
-		args = append(args, "-S", b.env.RexServer)
-	}
-	args = append(args, "attach")
-	switch {
-	case req.Shell:
-		args = append(args, "--shell")
-	case req.Window != "":
-		args = append(args, "--window", req.Window)
-	}
-	// Where the user left: they may switch agents and windows while
-	// attached, and the dashboard follows them back.
-	report := ""
-	if f, err := os.CreateTemp("", "smolmesh-attach-*.json"); err == nil {
-		report = f.Name()
-		f.Close()
-		os.Remove(report) // attach writes it; none means it ended early
-		args = append(args, "--report", report)
-	}
-	args = append(args, req.Agent)
-	cmd := exec.Command(exe, args...)
-	cmd.Env = append(os.Environ(), "SMOLMESH_HOME="+b.env.dir())
-	return cmd, func() tui.Spot { return readReport(report) }
-}
-
-// readReport reads (and removes) where attach left the user.
-func readReport(path string) tui.Spot {
-	if path == "" {
-		return tui.Spot{}
-	}
-	defer os.Remove(path)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return tui.Spot{}
-	}
-	var r struct{ Agent, Window string }
-	if json.Unmarshal(data, &r) != nil {
-		return tui.Spot{}
-	}
-	return tui.Spot{Agent: r.Agent, Window: r.Window}
-}
-
 // Look reads the agent's windows from its Rex server, and the end of one,
 // without starting or attaching to anything.
-func (b *uiBackend) Look(ctx context.Context, agent, window string, lines int) (tui.Look, error) {
+func (b *uiBackend) Look(ctx context.Context, agent, window string, lines int) (ui.Look, error) {
 	b.mu.Lock()
 	sp, daemonRex := b.specs[agent], b.daemonRex
 	b.mu.Unlock()
 	if sp == nil {
-		return tui.Look{}, fmt.Errorf("%s isn't in the mesh", agent)
+		return ui.Look{}, fmt.Errorf("%s isn't in the mesh", agent)
 	}
 	if sp.Host != "" {
-		return tui.Look{}, fmt.Errorf("%s runs on %s: its windows are there", agent, sp.Host)
+		return ui.Look{}, fmt.Errorf("%s runs on %s: its windows are there", agent, sp.Host)
 	}
 	server, err := b.sessionServer(ctx, sp, daemonRex)
 	if err != nil {
-		return tui.Look{}, err
+		return ui.Look{}, err
 	}
 	look := b.env.Look
 	if look == nil {
@@ -339,11 +272,11 @@ func (b *uiBackend) Look(ctx context.Context, agent, window string, lines int) (
 	}
 	p, err := look(ctx, rexattach.LookOptions{Addr: server, Session: sp.RexSession(), Window: window, Lines: lines, Version: Version})
 	if err != nil {
-		return tui.Look{}, err
+		return ui.Look{}, err
 	}
-	out := tui.Look{Window: p.Window, Lines: p.Lines}
+	out := ui.Look{Window: p.Window, Lines: p.Lines}
 	for _, w := range p.Windows {
-		out.Windows = append(out.Windows, tui.Window{ID: w.ID, Label: w.Label, Active: w.Active})
+		out.Windows = append(out.Windows, ui.Window{ID: w.ID, Label: w.Label, Active: w.Active})
 	}
 	return out, nil
 }
@@ -440,12 +373,12 @@ func (b *uiBackend) Kill(ctx context.Context, trace string) ([]string, error) {
 	return b.emergency(ctx, func(e emergency) ([]string, error) { return e.Kill(ctx, trace) })
 }
 
-func (b *uiBackend) PlanAdd(ctx context.Context, req tui.AddRequest) (tui.AddPlan, error) {
+func (b *uiBackend) PlanAdd(ctx context.Context, req ui.AddRequest) (ui.AddPlan, error) {
 	p, err := b.env.planAdd(addRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, NoDetect: !req.Detect})
 	if err != nil {
-		return tui.AddPlan{}, err
+		return ui.AddPlan{}, err
 	}
-	out := tui.AddPlan{Request: req, Dir: p.Dir, Name: p.Name, Already: p.Already, Init: p.Entry.Init, Egress: p.Entry.Egress, Opaque: p}
+	out := ui.AddPlan{Request: req, Dir: p.Dir, Name: p.Name, Already: p.Already, Init: p.Entry.Init, Egress: p.Entry.Egress, Opaque: p}
 	if p.Already != "" {
 		return out, nil
 	}
@@ -474,7 +407,7 @@ func (b *uiBackend) PlanAdd(ctx context.Context, req tui.AddRequest) (tui.AddPla
 	return out, err
 }
 
-func (b *uiBackend) Add(ctx context.Context, plan tui.AddPlan) error {
+func (b *uiBackend) Add(ctx context.Context, plan ui.AddPlan) error {
 	p, ok := plan.Opaque.(addPlan)
 	if !ok {
 		return errors.New("that add wasn't planned here")
@@ -483,12 +416,12 @@ func (b *uiBackend) Add(ctx context.Context, plan tui.AddPlan) error {
 	return err
 }
 
-func (b *uiBackend) Settings(agent string) (tui.Settings, error) {
+func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 	f, err := config.ProjectEntry(b.meshFile(), b.env.UserHome, agent)
 	if err != nil {
-		return tui.Settings{}, err
+		return ui.Settings{}, err
 	}
-	s := tui.Settings{
+	s := ui.Settings{
 		Harness: f.Harness, Model: f.Model, Description: f.Description, Lifecycle: f.Lifecycle,
 		Inbound: f.Inbound, IdleTimeout: f.IdleTimeout, Egress: f.Egress, Init: f.Init, Remote: f.Host != "",
 	}
@@ -507,12 +440,12 @@ func (b *uiBackend) Settings(agent string) (tui.Settings, error) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(f.MCP)) {
 		m := f.MCP[name]
-		s.MCP = append(s.MCP, tui.MCPServer{Name: name, Command: m.Command, URL: m.URL, Env: m.Env})
+		s.MCP = append(s.MCP, ui.MCPServer{Name: name, Command: m.Command, URL: m.URL, Env: m.Env})
 	}
 	return s, nil
 }
 
-func (b *uiBackend) SaveSettings(agent string, s tui.Settings) error {
+func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	num := func(key, v string) (*int, error) {
 		if v == "" {
 			return new(int), nil

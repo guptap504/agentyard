@@ -215,6 +215,8 @@ Two more runs passed but don't count as checks: smoke2 (the first pass) and kill
 | `internal/daemon` | `smolmesh daemon`: the pid lock, the real drivers wired into the broker, the agent and control sockets, the guest binary install, the login refresh loop, and `up`/`down`/`open`/`stop`/`restart` |
 | `internal/a2a` | The A2A 1.0 HTTP endpoint (`a2a:` in `mesh.yaml`): agent cards, JSON-RPC and SSE through the a2a-go SDK's transport, bearer tokens, the loopback, Host, CORS, size and rate checks. The broker's `SendExternal`/`ExternalTask`/`CancelExternal` (`broker/external.go`) do the task work; the daemon runs it (`daemon/a2a.go`) |
 | `internal/control` | The host control socket (`smolmeshd.sock`): live state, watch, status, accept/approve/deny. Its `Client` is the CLI's `registry.Watcher` |
+| `internal/ui` | What the desktop app drives: the `Backend` contract (snapshot, events, log, lifecycle, tasks, add, settings, peers), which `internal/cli/uibackend.go` implements with the commands' own code |
+| `internal/attachui` | The terminal side of `smolmesh attach`: the keys after its prefix (window and agent navigation) and the go-to picker with its preview |
 | `internal/audit` | The audit trail in SQLite (`modernc.org/sqlite`, pure Go), the broker's persisted state (a key-value table), and the write queue |
 | `internal/checkpoint` | `refs/smolmesh/checkpoints/<task>`: a commit of the working tree (tracked, staged, untracked) that leaves HEAD, the index and the branch alone |
 | `internal/clock` | Real and fake clocks; the fake runs timers inside `Advance` |

@@ -7,7 +7,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/gitguard"
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/tui"
+	"github.com/smolmesh/smolmesh/internal/ui"
 	"github.com/smolmesh/smolmesh/internal/wire"
 )
 
@@ -154,7 +154,7 @@ type MCPServer struct {
 	Env     map[string]string `json:"env"`
 }
 
-func settingsOf(s tui.Settings) Settings {
+func settingsOf(s ui.Settings) Settings {
 	out := Settings{Harness: s.Harness, Model: s.Model, Description: s.Description, Lifecycle: s.Lifecycle,
 		Inbound: s.Inbound, IdleTimeout: s.IdleTimeout, Approval: s.Approval, CPUs: s.CPUs, Memory: s.Memory,
 		Egress: s.Egress, Init: s.Init, Remote: s.Remote,
@@ -166,13 +166,13 @@ func settingsOf(s tui.Settings) Settings {
 	return out
 }
 
-func (s Settings) tui() tui.Settings {
-	out := tui.Settings{Harness: s.Harness, Model: s.Model, Description: s.Description, Lifecycle: s.Lifecycle,
+func (s Settings) tui() ui.Settings {
+	out := ui.Settings{Harness: s.Harness, Model: s.Model, Description: s.Description, Lifecycle: s.Lifecycle,
 		Inbound: s.Inbound, IdleTimeout: s.IdleTimeout, Approval: s.Approval, CPUs: s.CPUs, Memory: s.Memory,
 		Egress: s.Egress, Init: s.Init, Remote: s.Remote,
 		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow}
 	for _, m := range s.MCP {
-		out.MCP = append(out.MCP, tui.MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
+		out.MCP = append(out.MCP, ui.MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
 	}
 	return out
 }

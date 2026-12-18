@@ -1,25 +1,12 @@
-package tui
+// Package attachui is the terminal side of smolmesh attach: the keys that
+// work after its prefix (window and agent navigation) and the go-to picker
+// with its preview.
+package attachui
 
 import (
 	"fmt"
 	"strings"
 )
-
-// Window is one window of an agent's Rex session: the agent's own
-// (Claude), a shell, an editor…
-type Window struct {
-	ID     string
-	Label  string
-	Active bool // the session's active window
-}
-
-// Look is what the dashboard shows of an agent's session: its windows and
-// the last lines of one of them.
-type Look struct {
-	Windows []Window
-	Window  string   // the ID of the window read
-	Lines   []string // its last lines, as text
-}
 
 // Spot is a place to attach to: an agent and one of its windows (by ID or
 // label; "" is the agent's own window).
@@ -33,8 +20,7 @@ type AttachRequest struct {
 	Shell bool // open a new shell window in the agent's VM and show it
 }
 
-// Actions a key after the attach prefix asks for. smolmesh attach does
-// them without coming back to the dashboard.
+// Actions a key after the attach prefix asks for.
 const (
 	ActNextWindow = "next-window"
 	ActPrevWindow = "prev-window"
@@ -57,7 +43,7 @@ type AttachKey struct {
 
 // AttachKeys is the attach key map, after the prefix (ctrl-] by
 // default). Windows go across (n/p, h/l, ←/→) as tabs do; agents go down
-// the list (j/k, ↓/↑) as on the dashboard. Bare keys are never taken:
+// the list (j/k, ↓/↑). Bare keys are never taken:
 // Claude Code, shells and editors keep every key but the prefix and the
 // detach key.
 var AttachKeys = []AttachKey{
@@ -118,7 +104,7 @@ func AttachHelp(prefix, detach string) []string {
 		out = append(out, fmt.Sprintf("  %-9s %s", keyLabel(k.Keys), k.Doc))
 	}
 	out = append(out, fmt.Sprintf("  %-9s types %s itself", prefix, prefix),
-		fmt.Sprintf("%s alone detaches: back to the dashboard (or the shell you ran attach from).", detach))
+		fmt.Sprintf("%s alone detaches: back to the shell you ran attach from.", detach))
 	return out
 }
 

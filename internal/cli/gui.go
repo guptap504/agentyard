@@ -7,11 +7,10 @@ import (
 
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/rexattach"
-	"github.com/smolmesh/smolmesh/internal/tui"
+	"github.com/smolmesh/smolmesh/internal/ui"
 )
 
-// GUI is what the desktop app (gui/) drives: everything the dashboard does
-// (Backend), plus what its terminals need: where an agent's windows are,
+// GUI is what the desktop app (gui/) drives: the ui.Backend, plus what its terminals need: where an agent's windows are,
 // and new shells.
 type GUI struct{ b *uiBackend }
 
@@ -26,9 +25,9 @@ func NewGUI(env Env, build string) *GUI {
 	return &GUI{b: b}
 }
 
-// Backend is the dashboard's backend: snapshot, events, log, lifecycle,
-// tasks and config.
-func (g *GUI) Backend() tui.Backend { return g.b }
+// Backend is the app's backend: snapshot, events, log, lifecycle, tasks
+// and config.
+func (g *GUI) Backend() ui.Backend { return g.b }
 
 // Close releases the audit log.
 func (g *GUI) Close() { g.b.close() }
@@ -56,9 +55,9 @@ type Target struct {
 	Addr      string // the Rex server
 	SessionID string
 	Session   string
-	Agent     string       // the agent's own window, by ID
-	Windows   []tui.Window // every window of the session
-	Started   bool         // this open started the agent
+	Agent     string      // the agent's own window, by ID
+	Windows   []ui.Window // every window of the session
+	Started   bool        // this open started the agent
 }
 
 // Open opens the agent's Rex session, starting the agent first if it's
@@ -110,9 +109,9 @@ func (g *GUI) CloseWindow(ctx context.Context, t Target, window string) error {
 
 // Windows lists the session's windows again (after a shell opened or a
 // window closed).
-func (g *GUI) Windows(ctx context.Context, t Target) ([]tui.Window, error) { return g.windows(ctx, t) }
+func (g *GUI) Windows(ctx context.Context, t Target) ([]ui.Window, error) { return g.windows(ctx, t) }
 
-func (g *GUI) windows(ctx context.Context, t Target) ([]tui.Window, error) {
+func (g *GUI) windows(ctx context.Context, t Target) ([]ui.Window, error) {
 	look := rexattach.Look
 	if g.b.env.Look != nil {
 		look = g.b.env.Look
@@ -121,9 +120,9 @@ func (g *GUI) windows(ctx context.Context, t Target) ([]tui.Window, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]tui.Window, 0, len(p.Windows))
+	out := make([]ui.Window, 0, len(p.Windows))
 	for _, w := range p.Windows {
-		out = append(out, tui.Window{ID: w.ID, Label: w.Label, Active: w.Active})
+		out = append(out, ui.Window{ID: w.ID, Label: w.Label, Active: w.Active})
 	}
 	return out, nil
 }

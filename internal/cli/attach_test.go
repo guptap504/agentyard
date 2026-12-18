@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/smolmesh/smolmesh/internal/attachui"
 	"github.com/smolmesh/smolmesh/internal/rexattach"
 	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/tui"
 )
 
 func TestAttachNeedsATerminal(t *testing.T) {
@@ -69,11 +69,11 @@ func TestAttachNavigates(t *testing.T) {
 		}
 		return rexattach.Peek{Windows: wins}, nil
 	}
-	actions := []string{tui.ActNextWindow, tui.ActNextAgent, tui.ActLast, tui.ActShell, "window-1", tui.ActAttention, tui.ActPrevAgent, tui.ActPick, tui.ActPick}
+	actions := []string{attachui.ActNextWindow, attachui.ActNextAgent, attachui.ActLast, attachui.ActShell, "window-1", attachui.ActAttention, attachui.ActPrevAgent, attachui.ActPick, attachui.ActPick}
 	var got []string
 	f.env.Attach = func(_ context.Context, o rexattach.Options) (rexattach.Result, error) {
 		got = append(got, fmt.Sprintf("%s/%s clear=%v", o.Session, o.Window, o.Clear))
-		if o.Prefix.Name != "ctrl-]" || o.Bind["n"] != tui.ActNextWindow || !strings.Contains(o.Title, "ctrl-] then n/p window") {
+		if o.Prefix.Name != "ctrl-]" || o.Bind["n"] != attachui.ActNextWindow || !strings.Contains(o.Title, "ctrl-] then n/p window") {
 			t.Errorf("options %+v", o)
 		}
 		if strings.Contains(o.Title, "shell") && o.Window == "window:7" {
@@ -87,15 +87,15 @@ func TestAttachNavigates(t *testing.T) {
 		return rexattach.Result{Action: a, Reason: a}, nil
 	}
 	picks := 0
-	f.env.Pick = func(_ context.Context, req tui.PickRequest) (tui.PickResult, error) {
+	f.env.Pick = func(_ context.Context, req attachui.PickRequest) (attachui.PickResult, error) {
 		picks++
 		if len(req.Agents) < 2 || req.Here.Agent == "" {
 			t.Errorf("pick request %+v", req)
 		}
 		if picks == 1 {
-			return tui.PickResult{Spot: tui.Spot{Agent: "frontend", Window: "f1"}}, nil
+			return attachui.PickResult{Spot: attachui.Spot{Agent: "frontend", Window: "f1"}}, nil
 		}
-		return tui.PickResult{Cancel: true}, nil
+		return attachui.PickResult{Cancel: true}, nil
 	}
 	lc, src, err := f.env.daemon(ctx)
 	if err != nil {
@@ -106,7 +106,7 @@ func TestAttachNavigates(t *testing.T) {
 	n := &attachNav{env: f.env, lc: lc, src: src, in: strings.NewReader(""), out: &strings.Builder{},
 		detach: detach, prefix: prefix, raw: func() (func(), error) { return func() {}, nil }}
 	// the fake daemon's shell is window:7 in backend's session
-	at, err := n.run(ctx, tui.Spot{Agent: "backend"}, false)
+	at, err := n.run(ctx, attachui.Spot{Agent: "backend"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestAttachNavigates(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("attaches:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if at != (tui.Spot{Agent: "frontend", Window: "f1"}) {
+	if at != (attachui.Spot{Agent: "frontend", Window: "f1"}) {
 		t.Errorf("left at %+v", at)
 	}
 	d.mu.Lock()
@@ -149,7 +149,7 @@ func TestAttachNavigateNowhere(t *testing.T) {
 	f.env.Look = func(context.Context, rexattach.LookOptions) (rexattach.Peek, error) {
 		return rexattach.Peek{Windows: []rexattach.Window{{ID: "w1", Label: "agent"}}}, nil
 	}
-	actions := []string{tui.ActNextWindow, tui.ActNextAgent, tui.ActAttention, tui.ActLast, tui.ActDetach}
+	actions := []string{attachui.ActNextWindow, attachui.ActNextAgent, attachui.ActAttention, attachui.ActLast, attachui.ActDetach}
 	var titles []string
 	f.env.Attach = func(_ context.Context, o rexattach.Options) (rexattach.Result, error) {
 		titles = append(titles, o.Title)
@@ -161,7 +161,7 @@ func TestAttachNavigateNowhere(t *testing.T) {
 	detach, _ := rexattach.ParseDetachKey(`ctrl-\`)
 	prefix, _ := rexattach.ParseDetachKey("ctrl-]")
 	n := &attachNav{env: f.env, lc: lc, src: src, detach: detach, prefix: prefix, raw: func() (func(), error) { return func() {}, nil }}
-	if _, err := n.run(ctx, tui.Spot{Agent: "backend"}, false); err != nil {
+	if _, err := n.run(ctx, attachui.Spot{Agent: "backend"}, false); err != nil {
 		t.Fatal(err)
 	}
 	for i, want := range []string{"smolmesh: backend · agent", "has one window", "no other agent is running", "no other agent needs you", "nowhere to go back to"} {

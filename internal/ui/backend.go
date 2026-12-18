@@ -1,16 +1,11 @@
-// Package tui is `smolmesh ui`: a terminal dashboard for the mesh. It
-// shows every agent's state, the messages agents send each other, who may
-// message whom, and the daemon's progress, and drives what the CLI does:
-// add and configure projects, peer them, start, stop, restart, attach,
-// accept or approve held tasks, pause, resume and kill.
-//
-// The UI knows nothing about daemons, files or Rex: it talks to a Backend,
-// which internal/cli implements with the same code the commands run.
-package tui
+// Package ui is what a user interface drives: the Backend the desktop app
+// (gui/) reads the mesh from and acts through. internal/cli implements it
+// with the same code the commands run, so a UI adds no second way of
+// doing anything.
+package ui
 
 import (
 	"context"
-	"os/exec"
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/control"
@@ -20,7 +15,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/wire"
 )
 
-// Backend is everything the UI reads and does.
+// Backend is everything a UI reads and does.
 type Backend interface {
 	// Snapshot reads the mesh and, if the daemon runs, its live state.
 	Snapshot(ctx context.Context) Snapshot
@@ -38,10 +33,6 @@ type Backend interface {
 	ShowInRex(ctx context.Context, agent string) (string, error) // a note to show, such as a hint
 	Down(ctx context.Context) error                              // every agent and the daemon
 	RestartDaemon(ctx context.Context) (string, error)           // agents keep running
-	// AttachCommand is `smolmesh attach`, to run on this terminal, and
-	// after it exits, where the user left it (their last agent and window,
-	// which they may have switched to while attached; zero if unknown).
-	AttachCommand(req AttachRequest) (cmd *exec.Cmd, landed func() Spot)
 	// Look reads an agent's windows and the last lines of one (window ""
 	// = its own), for the preview. It starts nothing: a stopped agent has
 	// no windows.
@@ -136,8 +127,7 @@ type Settings struct {
 	Egress, Init                []string
 	Remote                      bool // on another host: configured there
 
-	// Access, tools and MCP (the app's settings; the dashboard's form keeps
-	// them as loaded).
+	// Access, tools and MCP.
 	Reads        []string // projects mounted read-only at /peers/<name>
 	Ports        []string // "host:guest" or "port"
 	Instructions string

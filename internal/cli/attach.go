@@ -15,13 +15,14 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/smolmesh/smolmesh/internal/attachui"
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/control"
 	"github.com/smolmesh/smolmesh/internal/link"
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/rexattach"
 	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/tui"
+	"github.com/smolmesh/smolmesh/internal/ui"
 )
 
 // runAttach is `smolmesh attach <project> [--window W] [--shell]
@@ -32,7 +33,7 @@ import (
 //
 // While attached, the prefix (ctrl-]) and a key switch to another window
 // of the agent, another agent, a new shell, or the go-to picker, without
-// detaching (tui.AttachKeys).
+// detaching (attachui.AttachKeys).
 func runAttach(ctx context.Context, args []string, env Env) error {
 	fs := newFlagSet("attach", `attach [--window W | --shell] [--read-only] [--detach-key ctrl-\] [--prefix-key ctrl-]] [--home DIR] <project>`, env)
 	window := fs.String("window", "", "the window to show, by label or Rex ID (default: the agent's)")
@@ -40,7 +41,6 @@ func runAttach(ctx context.Context, args []string, env Env) error {
 	readOnly := fs.Bool("read-only", false, "watch only: take no keys but the detach and prefix keys, leave the size alone")
 	detachKey := fs.String("detach-key", `ctrl-\`, "the key that detaches: ctrl-<key>")
 	prefixKey := fs.String("prefix-key", "ctrl-]", "the key before a switch key (n/p window, j/k agent, c shell, g go to; twice types it): ctrl-<key>, or none")
-	report := fs.String("report", "", "when attach ends, write where you left (agent and window) to this file as JSON (smolmesh ui uses it)")
 	home := fs.String("home", "", "the smolmesh home (default $SMOLMESH_HOME, else ~/.smolmesh); other hosts use it over ssh")
 	var pf progressFlags
 	pf.register(fs)
@@ -112,11 +112,7 @@ func runAttach(ctx context.Context, args []string, env Env) error {
 			return func() { term.Restore(int(in.Fd()), old) }, nil
 		},
 	}
-	at, err := n.run(ctx, tui.Spot{Agent: agent, Window: *window}, *shell)
-	if *report != "" && at.Agent != "" {
-		b, _ := json.Marshal(map[string]string{"agent": at.Agent, "window": at.Window})
-		os.WriteFile(*report, b, 0o600)
-	}
+	_, err = n.run(ctx, attachui.Spot{Agent: agent, Window: *window}, *shell)
 	return err
 }
 
@@ -186,8 +182,8 @@ func (n *attachNav) windows(ctx context.Context, res control.OpenResult) []rexat
 
 // run attaches at a spot, then wherever the user switches to, until they
 // detach or the window's program ends. It returns where they left.
-func (n *attachNav) run(ctx context.Context, at tui.Spot, shell bool) (tui.Spot, error) {
-	var last tui.Spot
+func (n *attachNav) run(ctx context.Context, at attachui.Spot, shell bool) (attachui.Spot, error) {
+	var last attachui.Spot
 	note := ""
 	first, retried := true, false
 	for {
@@ -248,8 +244,8 @@ func (n *attachNav) run(ctx context.Context, at tui.Spot, shell bool) (tui.Spot,
 		// Only a key ends an attach with an action, so its input loop is
 		// done. An attach that ended any other way (the program exited)
 		// may still be reading the terminal: the run ends there.
-		if r.Action == "" || r.Action == tui.ActDetach {
-			if r.Detached || r.Action == tui.ActDetach {
+		if r.Action == "" || r.Action == attachui.ActDetach {
+			if r.Detached || r.Action == attachui.ActDetach {
 				fmt.Fprintf(n.env.Stderr, "%s: detached; the agent keeps running (smolmesh attach %s to come back)\n", at.Agent, at.Agent)
 			} else {
 				fmt.Fprintf(n.env.Stderr, "%s: %s\n", at.Agent, r.Reason)
@@ -288,7 +284,7 @@ func (n *attachNav) attachOnce(ctx context.Context, res control.OpenResult, wind
 		In: n.in, Out: n.out, Resized: n.resized, Size: n.size,
 	}
 	if n.prefix.Name != "" {
-		o.Prefix, o.Bind, o.PrefixTitle = n.prefix, tui.AttachBindings(), tui.PrefixTitle(n.prefix.Name)
+		o.Prefix, o.Bind, o.PrefixTitle = n.prefix, attachui.AttachBindings(), attachui.PrefixTitle(n.prefix.Name)
 	}
 	return attach(ctx, o)
 }
@@ -333,19 +329,19 @@ func (n *attachNav) openShell(ctx context.Context, agent string) (string, error)
 }
 
 // lookAgent reads an agent's windows: from the session attach already
-// has for it, else as the dashboard does.
-func (n *attachNav) lookAgent(ctx context.Context, b *uiBackend, agent, window string, lines int) (tui.Look, error) {
+// has for it, else from Rex (uiBackend.Look).
+func (n *attachNav) lookAgent(ctx context.Context, b *uiBackend, agent, window string, lines int) (ui.Look, error) {
 	res, ok := n.sess[agent]
 	if !ok {
 		return b.Look(ctx, agent, window, lines)
 	}
 	p, err := n.look(ctx, rexattach.LookOptions{Addr: res.RexServer, SessionID: res.SessionID, Session: res.Session, Window: window, Lines: lines})
 	if err != nil {
-		return tui.Look{}, err
+		return ui.Look{}, err
 	}
-	out := tui.Look{Window: p.Window, Lines: p.Lines}
+	out := ui.Look{Window: p.Window, Lines: p.Lines}
 	for _, w := range p.Windows {
-		out.Windows = append(out.Windows, tui.Window{ID: w.ID, Label: w.Label, Active: w.Active})
+		out.Windows = append(out.Windows, ui.Window{ID: w.ID, Label: w.Label, Active: w.Active})
 	}
 	return out, nil
 }
@@ -358,15 +354,15 @@ func (n *attachNav) cards(ctx context.Context) []registry.Card {
 // switchable reports whether j/k and a may switch to the agent: a local,
 // running agent of the mesh (workers live in their project's session).
 func switchable(c registry.Card) bool {
-	return c.Kind != spec.KindWorker && (c.Host == nil || *c.Host == "") && tui.Running(c)
+	return c.Kind != spec.KindWorker && (c.Host == nil || *c.Host == "") && ui.Running(c)
 }
 
 // navigate works out where an action after the prefix goes: the next spot,
 // whether to open a shell there, and a note for the title when it can't
 // go anywhere new. A zero spot means detach.
-func (n *attachNav) navigate(ctx context.Context, action string, at, last tui.Spot) (tui.Spot, bool, string, error) {
+func (n *attachNav) navigate(ctx context.Context, action string, at, last attachui.Spot) (attachui.Spot, bool, string, error) {
 	switch {
-	case action == tui.ActNextWindow || action == tui.ActPrevWindow || strings.HasPrefix(action, tui.ActWindowN):
+	case action == attachui.ActNextWindow || action == attachui.ActPrevWindow || strings.HasPrefix(action, attachui.ActWindowN):
 		res, err := n.session(ctx, at.Agent)
 		if err != nil {
 			return at, false, "", err
@@ -383,12 +379,12 @@ func (n *attachNav) navigate(ctx context.Context, action string, at, last tui.Sp
 		}
 		next := cur
 		switch action {
-		case tui.ActNextWindow:
+		case attachui.ActNextWindow:
 			next = (cur + 1) % len(wins)
-		case tui.ActPrevWindow:
+		case attachui.ActPrevWindow:
 			next = (cur + len(wins) - 1) % len(wins)
 		default:
-			k, _ := strconv.Atoi(strings.TrimPrefix(action, tui.ActWindowN))
+			k, _ := strconv.Atoi(strings.TrimPrefix(action, attachui.ActWindowN))
 			if k < 1 || k > len(wins) {
 				return at, false, fmt.Sprintf("%s has %d window(s)", at.Agent, len(wins)), nil
 			}
@@ -397,10 +393,10 @@ func (n *attachNav) navigate(ctx context.Context, action string, at, last tui.Sp
 		if len(wins) == 1 {
 			return at, false, at.Agent + " has one window (" + n.prefix.Name + " c opens a shell)", nil
 		}
-		return tui.Spot{Agent: at.Agent, Window: wins[next].ID}, false, "", nil
-	case action == tui.ActShell:
-		return tui.Spot{Agent: at.Agent}, true, "", nil
-	case action == tui.ActNextAgent || action == tui.ActPrevAgent || action == tui.ActAttention:
+		return attachui.Spot{Agent: at.Agent, Window: wins[next].ID}, false, "", nil
+	case action == attachui.ActShell:
+		return attachui.Spot{Agent: at.Agent}, true, "", nil
+	case action == attachui.ActNextAgent || action == attachui.ActPrevAgent || action == attachui.ActAttention:
 		cards := n.cards(ctx)
 		cur := -1
 		for i, c := range cards {
@@ -409,7 +405,7 @@ func (n *attachNav) navigate(ctx context.Context, action string, at, last tui.Sp
 			}
 		}
 		d := 1
-		if action == tui.ActPrevAgent {
+		if action == attachui.ActPrevAgent {
 			d = len(cards) - 1
 		}
 		for k := 1; k < len(cards); k++ {
@@ -417,21 +413,21 @@ func (n *attachNav) navigate(ctx context.Context, action string, at, last tui.Sp
 			if c.Address == at.Agent || !switchable(c) {
 				continue
 			}
-			if action == tui.ActAttention && !tui.NeedsYou(c) {
+			if action == attachui.ActAttention && !ui.NeedsYou(c) {
 				continue
 			}
-			return tui.Spot{Agent: c.Address}, false, "", nil
+			return attachui.Spot{Agent: c.Address}, false, "", nil
 		}
-		if action == tui.ActAttention {
+		if action == attachui.ActAttention {
 			return at, false, "no other agent needs you", nil
 		}
 		return at, false, "no other agent is running (" + n.prefix.Name + " g starts one)", nil
-	case action == tui.ActLast:
+	case action == attachui.ActLast:
 		if last.Agent == "" {
 			return at, false, "nowhere to go back to yet", nil
 		}
 		return last, false, "", nil
-	case action == tui.ActPick:
+	case action == attachui.ActPick:
 		return n.pick(ctx, at)
 	}
 	return at, false, "", nil
@@ -439,16 +435,16 @@ func (n *attachNav) navigate(ctx context.Context, action string, at, last tui.Sp
 
 // pick runs the go-to picker: every agent, with the windows of the
 // running ones and a preview. Other agents' windows are read from Rex as
-// the dashboard reads them, without smolmesh open (which would bring back
+// the app's backend reads them (uiBackend.Look), without smolmesh open (which would bring back
 // windows the user closed).
-func (n *attachNav) pick(ctx context.Context, at tui.Spot) (tui.Spot, bool, string, error) {
-	req := tui.PickRequest{Here: at, Prefix: n.prefix.Name, Detach: n.detach.Name}
+func (n *attachNav) pick(ctx context.Context, at attachui.Spot) (attachui.Spot, bool, string, error) {
+	req := attachui.PickRequest{Here: at, Prefix: n.prefix.Name, Detach: n.detach.Name}
 	b := newUIBackend(n.env)
 	for _, c := range b.Snapshot(ctx).Cards {
 		if c.Kind == spec.KindWorker {
 			continue
 		}
-		pa := tui.PickAgent{Card: c}
+		pa := attachui.PickAgent{Card: c}
 		if switchable(c) {
 			if l, err := n.lookAgent(ctx, b, c.Address, "", 0); err == nil {
 				pa.Windows = l.Windows
@@ -456,7 +452,7 @@ func (n *attachNav) pick(ctx context.Context, at tui.Spot) (tui.Spot, bool, stri
 		}
 		req.Agents = append(req.Agents, pa)
 	}
-	req.Peek = func(ctx context.Context, s tui.Spot, lines int) ([]string, error) {
+	req.Peek = func(ctx context.Context, s attachui.Spot, lines int) ([]string, error) {
 		l, err := n.lookAgent(ctx, b, s.Agent, s.Window, lines)
 		return l.Lines, err
 	}
@@ -466,8 +462,8 @@ func (n *attachNav) pick(ctx context.Context, at tui.Spot) (tui.Spot, bool, stri
 	}
 	pick := n.env.Pick
 	if pick == nil {
-		pick = func(ctx context.Context, req tui.PickRequest) (tui.PickResult, error) {
-			return tui.Pick(ctx, req, n.in, n.out, n.size)
+		pick = func(ctx context.Context, req attachui.PickRequest) (attachui.PickResult, error) {
+			return attachui.Pick(ctx, req, n.in, n.out, n.size)
 		}
 	}
 	r, err := pick(ctx, req)
@@ -476,7 +472,7 @@ func (n *attachNav) pick(ctx context.Context, at tui.Spot) (tui.Spot, bool, stri
 	case err != nil:
 		return at, false, "", err
 	case r.Detach:
-		return tui.Spot{}, false, "", nil
+		return attachui.Spot{}, false, "", nil
 	case r.Cancel || r.Agent == "":
 		return at, false, "", nil
 	}

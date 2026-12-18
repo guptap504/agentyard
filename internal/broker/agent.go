@@ -30,9 +30,9 @@ type agent struct {
 	spawnPrint string
 	// wantVM: the template and create-args labels of want's plan, to say
 	// whether applying it takes a new VM (newVM).
-	wantVM     wanted
-	spawned    *specSummary // what it was started from, to say what changed
-	createdAs  string       // the smolmesh.create label of the instance it started, for the startup sweep
+	wantVM    wanted
+	spawned   *specSummary // what it was started from, to say what changed
+	createdAs string       // the smolmesh.create label of the instance it started, for the startup sweep
 	// removed: its project left mesh.yaml while it ran. It runs on until
 	// stopped, gets no new tasks, and is forgotten once stopped.
 	removed bool

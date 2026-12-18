@@ -18,7 +18,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/cli"
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/tui"
+	"github.com/smolmesh/smolmesh/internal/ui"
 	"github.com/smolmesh/smolmesh/internal/wire"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -33,7 +33,7 @@ import (
 type Service struct {
 	app      *application.App
 	gui      *cli.GUI
-	b        tui.Backend
+	b        ui.Backend
 	cliPath  string
 	cliBuild string
 	ctx      context.Context
@@ -43,7 +43,7 @@ type Service struct {
 	mu      sync.Mutex
 	targets map[string]cli.Target // open agents' sessions, by agent
 	terms   map[string]*term      // open terminals, by ID
-	plans   map[string]tui.AddPlan
+	plans   map[string]ui.AddPlan
 	snap    Snapshot
 	snapKey string                 // snap as JSON, to see changes
 	states  map[string]state.State // each agent's last state
@@ -66,7 +66,7 @@ func newService() (*Service, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{
 		gui: g, b: g.Backend(), cliPath: path, cliBuild: buildid.Of(path), ctx: ctx, cancel: cancel,
-		targets: map[string]cli.Target{}, terms: map[string]*term{}, plans: map[string]tui.AddPlan{},
+		targets: map[string]cli.Target{}, terms: map[string]*term{}, plans: map[string]ui.AddPlan{},
 		states: map[string]state.State{}, unseen: map[string]bool{}, held: map[string]bool{},
 	}, nil
 }
@@ -199,7 +199,7 @@ func (s *Service) refresh() Snapshot {
 		if c.State == state.Working {
 			s.unseen[c.Address] = false
 		}
-		snap.Agents = append(snap.Agents, Agent{Card: c, Running: tui.Running(c), Unseen: s.unseen[c.Address], Attention: attention(c)})
+		snap.Agents = append(snap.Agents, Agent{Card: c, Running: ui.Running(c), Unseen: s.unseen[c.Address], Attention: attention(c)})
 	}
 	for _, t := range raw.Tasks {
 		if t.Held != "" && !s.held[t.TaskID] {
@@ -375,7 +375,7 @@ func (s *Service) PickFolder() (string, error) {
 // PlanAdd works out what adding a folder writes (detecting its
 // toolchain). It writes nothing; Add(plan.token) does.
 func (s *Service) PlanAdd(req AddRequest) (AddPlan, error) {
-	p, err := s.b.PlanAdd(s.ctx, tui.AddRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, Detect: req.Detect})
+	p, err := s.b.PlanAdd(s.ctx, ui.AddRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, Detect: req.Detect})
 	if err != nil {
 		return AddPlan{}, err
 	}
@@ -474,7 +474,7 @@ func (s *Service) Windows(agent string) ([]Window, error) {
 
 // windowsOf lists the windows as tabs, the agent's own first: a restart
 // gives the agent a new window, which Rex puts last.
-func windowsOf(ws []tui.Window, agentWin string) []Window {
+func windowsOf(ws []ui.Window, agentWin string) []Window {
 	out := make([]Window, 0, len(ws))
 	for _, w := range ws {
 		win := Window{ID: w.ID, Label: w.Label, Active: w.Active, Agent: w.ID == agentWin}

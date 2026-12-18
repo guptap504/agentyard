@@ -789,6 +789,11 @@ P7 ssh link               deferred until just before Phase 4
 - **Checkpoint store:** it shares disk across layers (L1 + go + node: 783 MB vs ~2.2 GB of seeds). But a restore refuses the things that make an agent its own: its user, egress allowlist, credentials, smolmesh.sock, cpus and memory, and new mounts. So checkpoints can't be agent bases in smolvm 1.41.4.
 - **Decision pending:** layered packs (faster builds, same disk). Storage sharing across toolchains waits on smolvm.
 
+#### P14: backends and cached starts (done, [spikes/14-backends](spikes/14-backends/))
+- A cached agent starts in 0.5 s on smolvm (tessera's real up: 0.63 s to idle). The minute-long waits are template builds, never starts.
+- Harness and toolchains mounted read-only from host folders run at the same speed as on the VM's disk, and each is stored once.
+- OrbStack: faster, shares layers, but one kernel for every agent. Apple `container`: flattens images like smolvm, with no egress or credential support. Keep smolvm.
+
 #### Gate: review the plan
 After P1–P6:
 - Fold the findings into §2–§6.

@@ -17,6 +17,7 @@ Throwaway proofs of concept, one per folder. See PLAN.md §10 for the questions,
 | `11-git-ro/` | P11: read-only `.git/config` and `.git/hooks` mounts over `/workspace` (decision 8, option (a)) |
 | `12-rex-attach/` | P12: attach to an agent's Rex session from kitty, without Rex.app (control API + terminal data stream) |
 | P13 | [13-layers](13-layers/) | Layered templates: L1 (image + base + harness) then L2 (toolchain). With packs, a toolchain builds in 13–24 s instead of 75 s, but each pack and seed holds L1 again. The checkpoint store shares chunks (783 MB for L1+go+node vs ~2.2 GB), but a restore can't take an agent's egress, credentials, user or socket. Adopt layered packs for build time. |
+| P14 | [14-backends](14-backends/) | Is smolvm the right backend? A cached agent starts in 0.5 s, and tessera's real up took 0.63 s. Harness and toolchains mounted read-only from shared host folders run as fast as on the VM's disk. OrbStack is faster but shares one kernel; Apple `container` flattens images just like smolvm and has no egress or credential support. Keep smolvm; share layers as folders. |
 | `_fixtures/` | Tiny fake projects to mount as `/workspace`. Never mount a real repo |
 
 ## Conventions

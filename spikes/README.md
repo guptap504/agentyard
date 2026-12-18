@@ -15,6 +15,7 @@ Throwaway proofs of concept, one per folder. See PLAN.md §10 for the questions,
 | `09-agy/` | P9: Antigravity CLI (`agy`) as a smolmesh agent |
 | `10-ephemeral/` | P10: `ephemeral` task workers: VM copy, workspace, identity, results, cleanup |
 | `11-git-ro/` | P11: read-only `.git/config` and `.git/hooks` mounts over `/workspace` (decision 8, option (a)) |
+| `12-rex-attach/` | P12: attach to an agent's Rex session from kitty, without Rex.app (control API + terminal data stream) |
 | `_fixtures/` | Tiny fake projects to mount as `/workspace`. Never mount a real repo |
 
 ## Conventions

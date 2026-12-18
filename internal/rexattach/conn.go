@@ -36,6 +36,10 @@ const apiRevision = 31
 // counts a block owned by a client of this name as a person at the pane.
 const ClientName = "smolmesh attach"
 
+// LookName is the name Rex shows for Look's short connections, which never
+// own a block.
+const LookName = "smolmesh look"
+
 // Subprotocols.
 const (
 	controlProtocol  = "rex.control.v1"
@@ -130,7 +134,7 @@ type control struct {
 	err    error
 }
 
-func dialControl(ctx context.Context, ep endpoint, version string) (*control, error) {
+func dialControl(ctx context.Context, ep endpoint, name, version string) (*control, error) {
 	c, _, err := websocket.Dial(ctx, ep.url("/api/control"), &websocket.DialOptions{
 		HTTPClient: ep.client(), Subprotocols: []string{controlProtocol},
 	})
@@ -140,7 +144,7 @@ func dialControl(ctx context.Context, ep endpoint, version string) (*control, er
 	c.SetReadLimit(1 << 20)
 	hello, _ := json.Marshal(map[string]any{
 		"type": "hello", "api_revision": apiRevision,
-		"client": map[string]string{"kind": "cli", "name": ClientName, "version": version},
+		"client": map[string]string{"kind": "cli", "name": name, "version": version},
 	})
 	if err := c.Write(ctx, websocket.MessageText, hello); err != nil {
 		c.CloseNow()

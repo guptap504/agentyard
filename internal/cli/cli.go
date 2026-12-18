@@ -16,6 +16,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/rexattach"
+	"github.com/smolmesh/smolmesh/internal/tui"
 )
 
 // Version is set at build time with -ldflags "-X …/cli.Version=…".
@@ -60,6 +61,11 @@ type Env struct {
 	Size func(path string) int64
 	// Attach shows a Rex block in this terminal (nil: rexattach.Attach).
 	Attach func(ctx context.Context, o rexattach.Options) (rexattach.Result, error)
+	// Look lists a Rex session's windows and reads one (nil:
+	// rexattach.Look).
+	Look func(ctx context.Context, o rexattach.LookOptions) (rexattach.Peek, error)
+	// Pick runs attach's go-to picker on this terminal (nil: tui.Pick).
+	Pick func(ctx context.Context, req tui.PickRequest) (tui.PickResult, error)
 	// Exec runs a command on this terminal, such as ssh -t for attach on
 	// another host (nil: os/exec with this process's stdio).
 	Exec func(ctx context.Context, name string, args ...string) error
@@ -95,7 +101,8 @@ Start here
                                      --harness agy and --model M pick the coding agent
   peer <a> <b> [--one-way]           let a and b message each other (--one-way: only a → b)
   open <project> [--no-focus]        the project's Rex session, its agent started if stopped; shown in Rex.app
-  attach <project> [--read-only]     the agent's window in this terminal (kitty, Ghostty…), like tmux attach; ctrl-\ detaches
+  attach <project> [--window W]      the agent's window in this terminal (kitty, Ghostty…), like tmux attach; ctrl-\ detaches;
+                                     ctrl-] then n/p window, j/k agent, c new shell, g go to (--shell starts in a new shell)
   shell <project> [--host] [-- cmd]  a new window in the session: a shell (or cmd) in its VM; --host: a Mac shell
   list [flags]                       one line per agent, for pipes (smolmesh list -h)
   status [--json]                    the daemon, each agent's state and inbox, tasks and traces

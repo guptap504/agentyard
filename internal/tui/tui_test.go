@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"io"
 	"os/exec"
 	"slices"
 	"strings"
@@ -29,6 +30,8 @@ type fakeBackend struct {
 	plan     AddPlan
 	planErr  error
 	log      []LogLine
+	looks    map[string]Look
+	landed   Spot
 }
 
 func (f *fakeBackend) call(format string, args ...any) {
@@ -67,9 +70,31 @@ func (f *fakeBackend) ShowInRex(_ context.Context, a string) (string, error) {
 	return "", nil
 }
 func (f *fakeBackend) Down(context.Context) error { f.call("down"); return nil }
-func (f *fakeBackend) AttachCommand(a string) *exec.Cmd {
-	f.call("attach %s", a)
-	return exec.Command("true")
+func (f *fakeBackend) AttachCommand(r AttachRequest) (*exec.Cmd, func() Spot) {
+	switch {
+	case r.Shell:
+		f.call("attach %s shell", r.Agent)
+	case r.Window != "":
+		f.call("attach %s window %s", r.Agent, r.Window)
+	default:
+		f.call("attach %s", r.Agent)
+	}
+	return exec.Command("true"), func() Spot { return f.landed }
+}
+func (f *fakeBackend) Look(_ context.Context, a, w string, lines int) (Look, error) {
+	f.call("look %s %q", a, w)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	l, ok := f.looks[a]
+	if !ok {
+		return Look{}, fmt.Errorf("no session %s", a)
+	}
+	l.Window = w
+	if w == "" && len(l.Windows) > 0 {
+		l.Window = l.Windows[0].ID
+	}
+	l.Lines = []string{"screen of " + a + " " + l.Window}
+	return l, nil
 }
 func (f *fakeBackend) Accept(_ context.Context, t string) error  { f.call("accept %s", t); return nil }
 func (f *fakeBackend) Defer(_ context.Context, t string) error   { f.call("defer %s", t); return nil }
@@ -200,6 +225,10 @@ func key(s string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyRight}
 	case "ctrl+s":
 		return tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
+	case "ctrl+\\":
+		return tea.KeyPressMsg{Code: '\\', Mod: tea.ModCtrl}
+	case "left":
+		return tea.KeyPressMsg{Code: tea.KeyLeft}
 	}
 	r := []rune(s)[0]
 	if r >= 'A' && r <= 'Z' {
@@ -531,5 +560,172 @@ func TestStartOutcomeIsSaid(t *testing.T) {
 	run(t, m, eventMsg(progress.Event{Time: time.Now(), Agent: "frontend", Op: progress.OpUp, Step: progress.StepReady, Status: progress.OK, Msg: "idle and ready"}))
 	if !strings.Contains(screen(m), "frontend: idle and ready") {
 		t.Errorf("success not said:\n%s", screen(m))
+	}
+}
+
+func lookSnap(t *testing.T) (*Model, *fakeBackend) {
+	t.Helper()
+	b := &fakeBackend{snap: meshSnap(), looks: map[string]Look{
+		"backend": {Windows: []Window{{ID: "w1", Label: "agent", Active: true}, {ID: "w2", Label: "shell"}, {ID: "w3", Label: "nvim"}}},
+	}}
+	m := New(context.Background(), b)
+	run(t, m, tea.WindowSizeMsg{Width: 150, Height: 40}, snapMsg(b.snap))
+	return m, b
+}
+
+func TestWindowsAndPreview(t *testing.T) {
+	m, b := lookSnap(t)
+	s := screen(m)
+	for _, want := range []string{"1 agent", "2 shell", "3 nvim", "screen of backend w1", "←→ window", "c shell"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("agents screen lacks %q:\n%s", want, s)
+		}
+	}
+	run(t, m, key("right"))
+	if s := screen(m); !strings.Contains(s, "screen of backend w2") {
+		t.Errorf("→ didn't show the shell window:\n%s", s)
+	}
+	run(t, m, key("left"), key("left")) // wraps to the last
+	if m.agents.winID != "w3" || !b.did(`look backend "w3"`) {
+		t.Errorf("← ← = %q, calls %v", m.agents.winID, b.calls)
+	}
+	run(t, m, key("enter"))
+	if s := screen(m); !strings.Contains(s, "Its nvim window takes over") || !strings.Contains(s, "ctrl-]") {
+		t.Errorf("attach notice:\n%s", s)
+	}
+	run(t, m, attachNowMsg{"backend"})
+	if !b.did("attach backend window w3") {
+		t.Errorf("calls %v", b.calls)
+	}
+	// v: the preview fills the panel
+	run(t, m, key("v"))
+	if s := screen(m); strings.Contains(s, "hears from") || !strings.Contains(s, "screen of backend") {
+		t.Errorf("big preview:\n%s", s)
+	}
+	// another agent: its own window again; a stopped one isn't read
+	run(t, m, key("down"))
+	if m.agents.winID != "" || b.did(`look frontend ""`) {
+		t.Errorf("frontend is stopped: no look; winID %q, calls %v", m.agents.winID, b.calls)
+	}
+}
+
+func TestShellAndLanding(t *testing.T) {
+	m, b := lookSnap(t)
+	run(t, m, key("c"))
+	if s := screen(m); !strings.Contains(s, "A new shell in its VM") {
+		t.Errorf("shell notice:\n%s", s)
+	}
+	run(t, m, attachNowMsg{"backend"})
+	if !b.did("attach backend shell") {
+		t.Errorf("calls %v", b.calls)
+	}
+	// they switched to docs while attached: the dashboard follows
+	run(t, m, attachedMsg{agent: "backend", at: Spot{Agent: "docs", Window: "w9"}})
+	if c, _ := m.selected(); c.Address != "docs" || m.agents.winID != "w9" {
+		t.Errorf("selected %s %q", c.Address, m.agents.winID)
+	}
+	if s := screen(m); !strings.Contains(s, "back from docs") {
+		t.Errorf("footer:\n%s", s)
+	}
+}
+
+func TestHelpHasAttachKeys(t *testing.T) {
+	m, _ := newTest(t, meshSnap())
+	run(t, m, key("?"))
+	s := screen(m)
+	for _, want := range []string{"While attached: ctrl-] then", "next window of this agent", "go to: every agent"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("help lacks %q:\n%s", want, s)
+		}
+	}
+}
+
+func TestAttachBindings(t *testing.T) {
+	b := AttachBindings()
+	for k, want := range map[string]string{"n": ActNextWindow, "right": ActNextWindow, "p": ActPrevWindow, "3": "window-3", "j": ActNextAgent, "k": ActPrevAgent, "tab": ActLast, "g": ActPick, "c": ActShell, "d": ActDetach, "a": ActAttention} {
+		if b[k] != want {
+			t.Errorf("%s → %q, want %q", k, b[k], want)
+		}
+	}
+	for _, bare := range []string{"ctrl+a", "ctrl+b", "ctrl+e", "ctrl+r", "ctrl+l", "ctrl+w", "enter", "esc"} {
+		if b[bare] != "" {
+			t.Errorf("%s is bound: keys after the prefix should be plain", bare)
+		}
+	}
+}
+
+func TestPicker(t *testing.T) {
+	snap := meshSnap()
+	req := PickRequest{
+		Agents: []PickAgent{
+			{Card: snap.Cards[0], Windows: []Window{{ID: "w1", Label: "agent"}, {ID: "w2", Label: "shell"}}},
+			{Card: snap.Cards[1]}, // stopped
+			{Card: snap.Cards[2], Windows: []Window{{ID: "d1", Label: "agent"}}},
+		},
+		Here: Spot{Agent: "backend", Window: "w2"}, Prefix: "ctrl-]", Detach: `ctrl-\`,
+		Peek: func(_ context.Context, s Spot, _ int) ([]string, error) {
+			return []string{"peek " + s.Agent + " " + s.Window}, nil
+		},
+	}
+	pk := func(keys ...string) (*picker, PickResult) {
+		p := newPicker(context.Background(), req)
+		if cmd := p.peekCmd(); cmd != nil {
+			p.gotPeek(cmd().(peekMsg))
+		}
+		for _, k := range keys {
+			p.press(k)
+		}
+		return p, p.res
+	}
+	p, _ := pk()
+	s := stripANSI(p.render())
+	for _, want := range []string{"backend", "1 agent", "2 shell  ← you were here", "frontend", "enter starts it", "docs", "peek backend w2", "c new shell"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("picker lacks %q:\n%s", want, s)
+		}
+	}
+	if _, r := pk("down", "enter"); r.Agent != "frontend" || r.Window != "" || r.Cancel {
+		t.Errorf("down enter = %+v", r)
+	}
+	if _, r := pk("down", "down", "enter"); r.Agent != "docs" || r.Window != "d1" {
+		t.Errorf("down down enter = %+v (the header row is skipped)", r)
+	}
+	if _, r := pk("up", "1"); r.Agent != "backend" || r.Window != "w1" {
+		t.Errorf("1 = %+v", r)
+	}
+	if _, r := pk("c"); !r.Shell || r.Agent != "backend" {
+		t.Errorf("c = %+v", r)
+	}
+	if _, r := pk("esc"); !r.Cancel {
+		t.Errorf("esc = %+v", r)
+	}
+	if _, r := pk("ctrl+\\"); !r.Detach {
+		t.Errorf("ctrl-\\ = %+v", r)
+	}
+	if p, _ := pk("?"); !strings.Contains(stripANSI(p.render()), "While attached, ctrl-] then") {
+		t.Errorf("? shows no keys:\n%s", stripANSI(p.render()))
+	}
+}
+
+// Pick on a terminal: keys in either encoding, the screen drawn with \r\n,
+// the alternate screen left at the end.
+func TestPickTerminal(t *testing.T) {
+	snap := meshSnap()
+	req := PickRequest{Agents: []PickAgent{
+		{Card: snap.Cards[0], Windows: []Window{{ID: "w1", Label: "agent"}, {ID: "w2", Label: "shell"}}},
+		{Card: snap.Cards[2], Windows: []Window{{ID: "d1", Label: "agent"}}},
+	}, Here: Spot{Agent: "backend", Window: "w1"}}
+	var out strings.Builder
+	in := strings.NewReader("\x1b[106u" + "j" + "\r") // kitty j, j, enter
+	r, err := Pick(context.Background(), req, in, &out, func() (int, int, error) { return 80, 24, nil })
+	if err != nil || r.Agent != "docs" || r.Window != "d1" {
+		t.Fatalf("Pick = %+v, %v", r, err)
+	}
+	o := out.String()
+	if !strings.HasPrefix(o, "\x1b[?1049h") || !strings.HasSuffix(o, "\x1b[?1049l") || !strings.Contains(stripANSI(o), "here\r\n\r\n  backend") {
+		t.Errorf("screen %q", o)
+	}
+	if r, _ := Pick(context.Background(), req, strings.NewReader(""), io.Discard, nil); !r.Cancel {
+		t.Errorf("input closed: %+v", r)
 	}
 }

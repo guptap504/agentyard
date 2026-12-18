@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/smolmesh/smolmesh/internal/rexattach"
 	"github.com/smolmesh/smolmesh/internal/tui"
 )
 
@@ -110,5 +111,57 @@ func TestUINeedsATerminal(t *testing.T) {
 	f := newFixture(t)
 	if code := f.run("ui"); code == 0 || !strings.Contains(f.err.String(), "ui needs a terminal") {
 		t.Errorf("code %d, %s", code, f.err.String())
+	}
+}
+
+// The dashboard reads windows and a preview from the agent's Rex server,
+// and attach reports where the user left.
+func TestUIBackendLookAndAttach(t *testing.T) {
+	f := newFixture(t)
+	f.env.RexServer = "unix:///tmp/smtest-rx.sock"
+	var asked rexattach.LookOptions
+	f.env.Look = func(_ context.Context, o rexattach.LookOptions) (rexattach.Peek, error) {
+		asked = o
+		return rexattach.Peek{Windows: []rexattach.Window{{ID: "w1", Label: "agent", Active: true}, {ID: "w2", Label: "shell"}}, Window: "w2", Lines: []string{"$ ls"}}, nil
+	}
+	b := newUIBackend(f.env)
+	ctx := context.Background()
+	if _, err := b.Look(ctx, "backend", "w2", 10); err == nil || !strings.Contains(err.Error(), "isn't in the mesh") {
+		t.Errorf("look before any snapshot: %v", err)
+	}
+	b.Snapshot(ctx)
+	l, err := b.Look(ctx, "backend", "w2", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked.Addr != "unix:///tmp/smtest-rx.sock" || asked.Session != "backend" || asked.Window != "w2" || asked.Lines != 10 {
+		t.Errorf("asked %+v", asked)
+	}
+	if len(l.Windows) != 2 || l.Windows[1].Label != "shell" || l.Window != "w2" || l.Lines[0] != "$ ls" {
+		t.Errorf("look %+v", l)
+	}
+	if _, err := b.Look(ctx, "trainer@devbox", "", 10); err == nil || !strings.Contains(err.Error(), "runs on devbox") {
+		t.Errorf("remote look: %v", err)
+	}
+
+	cmd, landed := b.AttachCommand(tui.AttachRequest{Spot: tui.Spot{Agent: "backend", Window: "w2"}})
+	args := strings.Join(cmd.Args[1:], " ")
+	if !strings.HasPrefix(args, "-S unix:///tmp/smtest-rx.sock attach --window w2 --report ") || !strings.HasSuffix(args, " backend") {
+		t.Errorf("attach args %q", args)
+	}
+	report := cmd.Args[len(cmd.Args)-2]
+	if got := landed(); got != (tui.Spot{}) {
+		t.Errorf("no report yet: %+v", got)
+	}
+	os.WriteFile(report, []byte(`{"agent":"frontend","window":"f1"}`), 0o600)
+	if got := landed(); got != (tui.Spot{Agent: "frontend", Window: "f1"}) {
+		t.Errorf("landed %+v", got)
+	}
+	if _, err := os.Stat(report); err == nil {
+		t.Error("the report wasn't removed")
+	}
+	cmd, _ = b.AttachCommand(tui.AttachRequest{Spot: tui.Spot{Agent: "backend"}, Shell: true})
+	if !slices.Contains(cmd.Args, "--shell") {
+		t.Errorf("shell args %v", cmd.Args)
 	}
 }

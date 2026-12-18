@@ -28,6 +28,10 @@ type lifeDaemon struct {
 	polls int
 	quit  func()
 	rexVM bool // the agents' sessions are on their VMs' own servers (rex: vm)
+	// sessions, when set, are the agents' real Rex session IDs (tests on
+	// a real Rex server).
+	sessions map[string]string
+	rex      string // the Rex server Info reports ("": unix:///tmp/rx.sock)
 }
 
 func (d *lifeDaemon) Live(ctx context.Context) (map[string]registry.Live, error) {
@@ -58,7 +62,11 @@ func (d *lifeDaemon) record(s string) {
 }
 
 func (d *lifeDaemon) Info() control.DaemonInfo {
-	return control.DaemonInfo{PID: 42, Started: time.Now().Add(-time.Minute), Rex: "unix:///tmp/rx.sock", Login: time.Now().Add(2 * time.Hour), Notice: "run claude on the host once"}
+	rex := "unix:///tmp/rx.sock"
+	if d.rex != "" {
+		rex = d.rex
+	}
+	return control.DaemonInfo{PID: 42, Started: time.Now().Add(-time.Minute), Rex: rex, Login: time.Now().Add(2 * time.Hour), Notice: "run claude on the host once"}
 }
 
 func (d *lifeDaemon) Up(_ context.Context, agents []string) (map[string]string, error) {
@@ -89,6 +97,9 @@ func (d *lifeDaemon) Restart(_ context.Context, a string) error { d.record("rest
 func (d *lifeDaemon) Open(_ context.Context, a string) (control.OpenResult, error) {
 	d.record("open " + a)
 	res := control.OpenResult{Session: a, SessionID: "session:1", Windows: []string{"agent", "shell"}}
+	if id, ok := d.sessions[a]; ok {
+		res.SessionID = id
+	}
 	if d.rexVM {
 		res.RexServer = "unix:///h/.smolmesh/rex/" + a + ".sock"
 	}

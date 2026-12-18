@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/daemon"
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/rexattach"
 	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/tui"
 )
@@ -50,6 +52,11 @@ type uiBackend struct {
 	printer *logPrinter
 	offline map[string]registry.Live // the last offline read, and when
 	offAt   time.Time
+	// For Look, from the last snapshot: each agent's spec, and the
+	// daemon's Rex server.
+	specs      map[string]*spec.Spec
+	daemonRex  string
+	defaultRex string // the default Rex server's address, once asked
 }
 
 var _ tui.Backend = (*uiBackend)(nil)
@@ -96,10 +103,15 @@ func (b *uiBackend) Snapshot(ctx context.Context) tui.Snapshot {
 		s.Err = err
 		return s
 	}
+	bySpec := map[string]*spec.Spec{}
 	for _, sp := range specs {
 		s.Warnings = append(s.Warnings, sp.Warnings...)
 		s.Peers[sp.Address()] = sp.Peers
+		bySpec[sp.Address()] = sp
 	}
+	b.mu.Lock()
+	b.specs = bySpec
+	b.mu.Unlock()
 	src, err := env.Dial(ctx, env.dir())
 	var live map[string]registry.Live
 	switch {
@@ -133,6 +145,12 @@ func (b *uiBackend) Snapshot(ctx context.Context) tui.Snapshot {
 	}
 	s.Live = live
 	s.Cards = registry.Build(specs, live, env.UserHome)
+	b.mu.Lock()
+	b.daemonRex = ""
+	if s.Daemon != nil {
+		b.daemonRex = s.Daemon.Rex
+	}
+	b.mu.Unlock()
 	return s
 }
 
@@ -244,7 +262,7 @@ func (b *uiBackend) Down(ctx context.Context) error {
 	return err
 }
 
-func (b *uiBackend) AttachCommand(agent string) *exec.Cmd {
+func (b *uiBackend) AttachCommand(req tui.AttachRequest) (*exec.Cmd, func() tui.Spot) {
 	exe, err := os.Executable()
 	if err != nil {
 		exe = "smolmesh"
@@ -253,10 +271,98 @@ func (b *uiBackend) AttachCommand(agent string) *exec.Cmd {
 	if b.env.RexServer != "" {
 		args = append(args, "-S", b.env.RexServer)
 	}
-	args = append(args, "attach", agent)
+	args = append(args, "attach")
+	switch {
+	case req.Shell:
+		args = append(args, "--shell")
+	case req.Window != "":
+		args = append(args, "--window", req.Window)
+	}
+	// Where the user left: they may switch agents and windows while
+	// attached, and the dashboard follows them back.
+	report := ""
+	if f, err := os.CreateTemp("", "smolmesh-attach-*.json"); err == nil {
+		report = f.Name()
+		f.Close()
+		os.Remove(report) // attach writes it; none means it ended early
+		args = append(args, "--report", report)
+	}
+	args = append(args, req.Agent)
 	cmd := exec.Command(exe, args...)
 	cmd.Env = append(os.Environ(), "SMOLMESH_HOME="+b.env.dir())
-	return cmd
+	return cmd, func() tui.Spot { return readReport(report) }
+}
+
+// readReport reads (and removes) where attach left the user.
+func readReport(path string) tui.Spot {
+	if path == "" {
+		return tui.Spot{}
+	}
+	defer os.Remove(path)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return tui.Spot{}
+	}
+	var r struct{ Agent, Window string }
+	if json.Unmarshal(data, &r) != nil {
+		return tui.Spot{}
+	}
+	return tui.Spot{Agent: r.Agent, Window: r.Window}
+}
+
+// Look reads the agent's windows from its Rex server, and the end of one,
+// without starting or attaching to anything.
+func (b *uiBackend) Look(ctx context.Context, agent, window string, lines int) (tui.Look, error) {
+	b.mu.Lock()
+	sp, daemonRex := b.specs[agent], b.daemonRex
+	b.mu.Unlock()
+	if sp == nil {
+		return tui.Look{}, fmt.Errorf("%s isn't in the mesh", agent)
+	}
+	if sp.Host != "" {
+		return tui.Look{}, fmt.Errorf("%s runs on %s: its windows are there", agent, sp.Host)
+	}
+	server, err := b.sessionServer(ctx, sp, daemonRex)
+	if err != nil {
+		return tui.Look{}, err
+	}
+	look := b.env.Look
+	if look == nil {
+		look = rexattach.Look
+	}
+	p, err := look(ctx, rexattach.LookOptions{Addr: server, Session: sp.RexSession(), Window: window, Lines: lines, Version: Version})
+	if err != nil {
+		return tui.Look{}, err
+	}
+	out := tui.Look{Window: p.Window, Lines: p.Lines}
+	for _, w := range p.Windows {
+		out.Windows = append(out.Windows, tui.Window{ID: w.ID, Label: w.Label, Active: w.Active})
+	}
+	return out, nil
+}
+
+// sessionServer is the Rex server an agent's session is on: its VM's
+// under rex: vm, else the daemon's (or this run's, or the default one).
+func (b *uiBackend) sessionServer(ctx context.Context, sp *spec.Spec, daemonRex string) (string, error) {
+	if sp.RexInVM() {
+		return spec.RexServerAddr(b.env.dir(), sp.Name), nil
+	}
+	if daemonRex != "" {
+		return daemonRex, nil
+	}
+	if s := b.env.rexServer(); s != "" {
+		return s, nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.defaultRex == "" {
+		s, err := defaultRexServer(ctx)
+		if err != nil {
+			return "", err
+		}
+		b.defaultRex = s
+	}
+	return b.defaultRex, nil
 }
 
 func (b *uiBackend) src(ctx context.Context) (registry.Source, error) {

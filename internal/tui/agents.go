@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sort"
@@ -22,16 +23,39 @@ const attachNotice = 1500 * time.Millisecond
 // attachNowMsg ends the notice: the attach starts.
 type attachNowMsg struct{ agent string }
 
+// attach shows the notice, then attaches.
+func (m *Model) attach(req AttachRequest) tea.Cmd {
+	m.attaching, m.attachReq = req.Agent, req
+	return tea.Tick(attachNotice, func(time.Time) tea.Msg { return attachNowMsg{req.Agent} })
+}
+
 func (m *Model) attachNow(a string) tea.Cmd {
 	m.attaching = ""
-	cmd := m.b.AttachCommand(a)
-	return tea.ExecProcess(cmd, func(err error) tea.Msg { return attachedMsg{agent: a, err: err} })
+	cmd, landed := m.b.AttachCommand(m.attachReq)
+	return tea.ExecProcess(cmd, func(err error) tea.Msg {
+		var at Spot
+		if landed != nil {
+			at = landed()
+		}
+		return attachedMsg{agent: a, err: err, at: at}
+	})
 }
 
 func (m *Model) attachScreen() string {
-	box := sTitle.Render("Attaching to "+m.attaching) + "\n\n" +
-		"Its Claude takes over this terminal: type to it as in Rex.app.\n\n" +
+	what := "Its Claude takes over this terminal: type to it as in Rex.app."
+	switch {
+	case m.attachReq.Shell:
+		what = "A new shell in its VM takes over this terminal."
+	case m.attachReq.Window != "":
+		if w := m.agents.windowLabel(m.attachReq.Window); w != "" && w != "agent" {
+			what = "Its " + w + " window takes over this terminal."
+		}
+	}
+	box := sTitle.Render("Attaching to "+m.attaching) + "\n\n" + what + "\n\n" +
 		"Press " + sKey.Render("ctrl-\\") + " to come back here. The agent keeps running.\n\n" +
+		"Switch without coming back: " + sKey.Render("ctrl-]") + " then\n" +
+		"  " + sKey.Render("n/p") + " next/previous window   " + sKey.Render("j/k") + " next/previous agent\n" +
+		"  " + sKey.Render("c") + "   new shell              " + sKey.Render("g") + "   go to any agent or window\n\n" +
 		sFaint.Render("(the window title says so too)")
 	return overlay(strings.Repeat("\n", m.h), sModal.Render(box), m.w, m.h)
 }
@@ -39,7 +63,96 @@ func (m *Model) attachScreen() string {
 // agentsView is the Agents tab: every agent on the left, the selected
 // one's details on the right.
 type agentsView struct {
-	sel int
+	sel   int
+	winID string // the selected window of the selected agent ("" = its own)
+
+	look      Look   // the selected agent's windows and preview
+	lookAgent string // whose look it is
+	lookBusy  bool
+	lookErr   string
+	big       bool // v: the preview fills the panel
+}
+
+// lookLines is how many lines of the window the preview reads.
+const lookLines = 40
+
+// lookMsg is a Look read for the preview.
+type lookMsg struct {
+	agent  string
+	window string // the window asked for
+	look   Look
+	err    error
+}
+
+// windowLabel is the label of a window of the selected agent, by ID.
+func (v *agentsView) windowLabel(id string) string {
+	for _, w := range v.look.Windows {
+		if w.ID == id || w.Label == id {
+			return w.Label
+		}
+	}
+	return ""
+}
+
+// selectedWindow is the window chosen in the panel ("" = the agent's).
+func (v *agentsView) selectedWindow(agent string) string {
+	if v.lookAgent != agent {
+		return ""
+	}
+	return v.winID
+}
+
+// winIndex is the index of the selected window in the look (0 if it
+// isn't there).
+func (v *agentsView) winIndex() int {
+	for i, w := range v.look.Windows {
+		if w.ID == v.winID {
+			return i
+		}
+	}
+	return 0
+}
+
+// refreshLook reads the selected agent's windows and preview, unless a
+// read is under way. A stopped agent has none: nothing is read.
+func (m *Model) refreshLook() tea.Cmd {
+	v := &m.agents
+	c, ok := m.selected()
+	if m.tab != tabAgents || !ok || v.lookBusy || !running(c) || c.Kind == "worker" || (c.Host != nil && *c.Host != "") {
+		if ok && v.lookAgent != c.Address {
+			v.look, v.lookAgent, v.lookErr = Look{}, c.Address, ""
+		}
+		return nil
+	}
+	if v.lookAgent != c.Address {
+		v.look, v.lookAgent, v.lookErr, v.winID = Look{}, c.Address, "", ""
+	}
+	v.lookBusy = true
+	a, w := c.Address, v.selectedWindow(c.Address)
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(m.ctx, 3*time.Second)
+		defer cancel()
+		l, err := m.b.Look(ctx, a, w, lookLines)
+		return lookMsg{agent: a, window: w, look: l, err: err}
+	}
+}
+
+func (v *agentsView) gotLook(msg lookMsg) {
+	v.lookBusy = false
+	if msg.agent != v.lookAgent {
+		return
+	}
+	if msg.err != nil {
+		v.lookErr = msg.err.Error()
+		return
+	}
+	if msg.window != v.winID {
+		msg.look.Lines = nil // read for the window selected before
+	}
+	v.look, v.lookErr = msg.look, ""
+	if v.winID != "" && v.windowLabel(v.winID) == "" {
+		v.winID = "" // that window closed: back to the agent's own
+	}
 }
 
 func (v *agentsView) clamp(n int) {
@@ -53,8 +166,11 @@ func (m *Model) selected() (registry.Card, bool) {
 	return m.snap.Cards[m.agents.sel], true
 }
 
-// running reports whether the agent has something running to stop. An
-// agent whose start failed (error, start_failed) has nothing: s starts it.
+// Running reports whether the agent has something running: a session to
+// attach to, and something for s to stop. An agent whose start failed
+// (error, start_failed) has nothing: s starts it.
+func Running(c registry.Card) bool { return running(c) }
+
 func running(c registry.Card) bool {
 	switch c.State {
 	case state.Stopped, state.Unknown:
@@ -81,19 +197,38 @@ func cardState(c registry.Card) string {
 }
 
 func (v *agentsView) key(m *Model, k tea.KeyPressMsg) tea.Cmd {
+	before := v.sel
 	switch k.String() {
 	case "up", "k":
 		v.sel = max(0, v.sel-1)
-		return nil
 	case "down", "j":
 		v.sel = min(len(m.snap.Cards)-1, v.sel+1)
-		return nil
 	case "home", "g":
 		v.sel = 0
-		return nil
 	case "end", "G":
 		v.sel = max(0, len(m.snap.Cards)-1)
+	case "right", "l", "left", "h":
+		if n := len(v.look.Windows); n > 1 {
+			d := 1
+			if s := k.String(); s == "left" || s == "h" {
+				d = n - 1
+			}
+			v.winID = v.look.Windows[(v.winIndex()+d)%n].ID
+			v.look.Lines = nil // the old window's lines aren't this one's
+			return m.refreshLook()
+		}
 		return nil
+	case "v":
+		v.big = !v.big
+		return nil
+	default:
+		before = -1
+	}
+	if before >= 0 {
+		if v.sel != before {
+			v.winID = ""
+		}
+		return m.refreshLook()
 	}
 	c, ok := m.selected()
 	if !ok {
@@ -107,8 +242,13 @@ func (v *agentsView) key(m *Model, k tea.KeyPressMsg) tea.Cmd {
 			m.say("workers have no session of their own to attach to; their window is in the project's session", true)
 			return nil
 		}
-		m.attaching = a
-		return tea.Tick(attachNotice, func(time.Time) tea.Msg { return attachNowMsg{a} })
+		return m.attach(AttachRequest{Spot: Spot{Agent: a, Window: v.selectedWindow(a)}})
+	case "c":
+		if worker {
+			m.say("a worker's window is in its project's session: open a shell in the project instead", true)
+			return nil
+		}
+		return m.attach(AttachRequest{Spot: Spot{Agent: a}, Shell: true})
 	case "s":
 		if worker {
 			m.say("an ephemeral worker ends with its task (smolmesh discard removes one now)", true)
@@ -217,11 +357,65 @@ func (v *agentsView) view(m *Model, w, h int) string {
 	}
 	list := b.String()
 	c := cards[v.sel]
-	detail := sPanel.Width(detailW).Render(m.agentDetail(c, detailW-4))
+	inner := detailW - 4
+	var body string
+	if v.big && v.lookAgent == c.Address && len(v.look.Windows) > 0 {
+		body = sBold.Render(c.Address) + "  " + cardState(c) + "\n" + v.preview(c, inner, h-3)
+	} else {
+		body = m.agentDetail(c, inner)
+		if room := h - lipgloss.Height(body) - 4; room >= 3 && !stacked {
+			if p := v.preview(c, inner, room); p != "" {
+				body += "\n\n" + p
+			}
+		}
+	}
+	detail := sPanel.Width(detailW).Render(body)
 	if stacked {
 		return list + "\n" + detail
 	}
 	return lipgloss.JoinHorizontal(lipgloss.Top, list, " ", detail)
+}
+
+// preview is the selected agent's windows and the last lines of the
+// selected one, in at most h lines of width w.
+func (v *agentsView) preview(c registry.Card, w, h int) string {
+	if v.lookAgent != c.Address {
+		return ""
+	}
+	if len(v.look.Windows) == 0 {
+		if v.lookErr != "" {
+			return sLabel.Render("windows") + " " + sFaint.Render(truncate(v.lookErr, max(10, w-8)))
+		}
+		return ""
+	}
+	sel := v.winIndex()
+	var tabs []string
+	for i, x := range v.look.Windows {
+		t := fmt.Sprintf("%d %s", i+1, x.Label)
+		if i == sel {
+			t = sSel.Render(" " + t + " ")
+		} else {
+			t = " " + t + " "
+		}
+		tabs = append(tabs, t)
+	}
+	head := sLabel.Render("windows") + " " + strings.Join(tabs, "")
+	hint := sFaint.Render("  ←→ pick · enter attach · c new shell · v bigger")
+	if lipgloss.Width(head+hint) <= w {
+		head += hint
+	}
+	out := []string{truncate(head, w)}
+	lines := v.look.Lines
+	if n := h - 2; len(lines) > n {
+		lines = lines[len(lines)-max(0, n):]
+	}
+	if len(lines) > 0 {
+		out = append(out, sLabel.Render(strings.Repeat("─", max(1, w))))
+		for _, l := range lines {
+			out = append(out, truncate(strings.ReplaceAll(l, "\t", "    "), w))
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 func (m *Model) agentDetail(c registry.Card, w int) string {

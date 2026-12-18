@@ -5,29 +5,42 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 
 	"golang.org/x/term"
 
 	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/control"
 	"github.com/smolmesh/smolmesh/internal/link"
+	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/rexattach"
+	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/smolmesh/smolmesh/internal/tui"
 )
 
-// runAttach is `smolmesh attach <project> [--window W] [--read-only]
-// [--detach-key K]`: the agent's window in this terminal, as tmux attach
-// shows a session, without Rex.app (P12). The agent starts first if it's
-// stopped. Rex keeps running the session; detaching (ctrl-\) leaves it
-// exactly as it was.
+// runAttach is `smolmesh attach <project> [--window W] [--shell]
+// [--read-only] [--detach-key K] [--prefix-key K]`: the agent's window in
+// this terminal, as tmux attach shows a session, without Rex.app (P12).
+// The agent starts first if it's stopped. Rex keeps running the session;
+// detaching (ctrl-\) leaves it exactly as it was.
+//
+// While attached, the prefix (ctrl-]) and a key switch to another window
+// of the agent, another agent, a new shell, or the go-to picker, without
+// detaching (tui.AttachKeys).
 func runAttach(ctx context.Context, args []string, env Env) error {
-	fs := newFlagSet("attach", `attach [--window W] [--read-only] [--detach-key ctrl-\] [--home DIR] <project>`, env)
-	window := fs.String("window", "", "the window to show, by label (default: the agent's)")
-	readOnly := fs.Bool("read-only", false, "watch only: take no keys but the detach key, leave the size alone")
+	fs := newFlagSet("attach", `attach [--window W | --shell] [--read-only] [--detach-key ctrl-\] [--prefix-key ctrl-]] [--home DIR] <project>`, env)
+	window := fs.String("window", "", "the window to show, by label or Rex ID (default: the agent's)")
+	shell := fs.Bool("shell", false, "open a new shell window in the agent's VM and show it (as smolmesh shell does, in this terminal)")
+	readOnly := fs.Bool("read-only", false, "watch only: take no keys but the detach and prefix keys, leave the size alone")
 	detachKey := fs.String("detach-key", `ctrl-\`, "the key that detaches: ctrl-<key>")
+	prefixKey := fs.String("prefix-key", "ctrl-]", "the key before a switch key (n/p window, j/k agent, c shell, g go to; twice types it): ctrl-<key>, or none")
+	report := fs.String("report", "", "when attach ends, write where you left (agent and window) to this file as JSON (smolmesh ui uses it)")
 	home := fs.String("home", "", "the smolmesh home (default $SMOLMESH_HOME, else ~/.smolmesh); other hosts use it over ssh")
 	var pf progressFlags
 	pf.register(fs)
@@ -36,11 +49,23 @@ func runAttach(ctx context.Context, args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) != 1 {
-		return usagef(`usage: smolmesh attach <project> [--window W] [--read-only] [--detach-key ctrl-\]`)
+		return usagef(`usage: smolmesh attach <project> [--window W | --shell] [--read-only] [--detach-key ctrl-\] [--prefix-key ctrl-]]`)
+	}
+	if *shell && *window != "" {
+		return usagef("attach: --shell opens a new window; --window picks one: not both")
 	}
 	key, err := rexattach.ParseDetachKey(*detachKey)
 	if err != nil {
 		return usagef("%v", err)
+	}
+	var prefix rexattach.DetachKey
+	if p := strings.ToLower(*prefixKey); p != "none" && p != "off" && p != "" {
+		if prefix, err = rexattach.ParseDetachKey(*prefixKey); err != nil {
+			return usagef("prefix: %v", err)
+		}
+		if prefix.Name == key.Name {
+			return usagef("the prefix key and the detach key are both %s: pick another (--prefix-key ctrl-<key>, or none)", key.Name)
+		}
 	}
 	if *home != "" {
 		get := env.Getenv
@@ -63,31 +88,6 @@ func runAttach(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	res, _, err := openAgent(ctx, env, lc, src, agent, pf)
-	if err != nil {
-		return err
-	}
-	if res.RemoteHost != "" {
-		return env.attachRemote(ctx, agent, res.RemoteHost, *window, *readOnly, key.Name)
-	}
-	server := res.RexServer
-	if server == "" {
-		server = env.daemonRex(ctx, src)
-	}
-	if server == "" {
-		if server, err = defaultRexServer(ctx); err != nil {
-			return err
-		}
-	}
-	w := *window
-	if w == "" && len(res.Windows) > 0 {
-		w = res.Windows[0] // the agent's window comes first
-	}
-
-	old, err := term.MakeRaw(int(in.Fd()))
-	if err != nil {
-		return fmt.Errorf("attach: %w", err)
-	}
 	winch := make(chan os.Signal, 1)
 	signal.Notify(winch, syscall.SIGWINCH)
 	resized := make(chan struct{}, 1)
@@ -99,28 +99,388 @@ func runAttach(ctx context.Context, args []string, env Env) error {
 			}
 		}
 	}()
-	attach := env.Attach
+	defer func() { signal.Stop(winch); close(winch) }()
+	n := &attachNav{
+		env: env, lc: lc, src: src, pf: pf, in: in, out: out,
+		detach: key, prefix: prefix, readOnly: *readOnly, resized: resized,
+		size: func() (int, int, error) { return term.GetSize(int(out.Fd())) },
+		raw: func() (func(), error) {
+			old, err := term.MakeRaw(int(in.Fd()))
+			if err != nil {
+				return nil, fmt.Errorf("attach: %w", err)
+			}
+			return func() { term.Restore(int(in.Fd()), old) }, nil
+		},
+	}
+	at, err := n.run(ctx, tui.Spot{Agent: agent, Window: *window}, *shell)
+	if *report != "" && at.Agent != "" {
+		b, _ := json.Marshal(map[string]string{"agent": at.Agent, "window": at.Window})
+		os.WriteFile(*report, b, 0o600)
+	}
+	return err
+}
+
+// attachNav is one smolmesh attach: an attach, and every switch the user
+// makes from it with the prefix keys, until they detach.
+type attachNav struct {
+	env      Env
+	lc       lifecycler
+	src      registry.Source
+	pf       progressFlags
+	in       io.Reader
+	out      io.Writer
+	raw      func() (restore func(), err error) // the terminal in raw mode
+	size     func() (int, int, error)
+	resized  <-chan struct{}
+	detach   rexattach.DetachKey
+	prefix   rexattach.DetachKey // no Name: no switch keys
+	readOnly bool
+
+	rex  string // the daemon's Rex server, once asked
+	sess map[string]control.OpenResult
+}
+
+// session is the agent's Rex session, the agent started first if it's
+// stopped (with its progress on the terminal).
+func (n *attachNav) session(ctx context.Context, agent string) (control.OpenResult, error) {
+	if res, ok := n.sess[agent]; ok {
+		return res, nil
+	}
+	res, _, err := openAgent(ctx, n.env, n.lc, n.src, agent, n.pf)
+	if err != nil {
+		return res, err
+	}
+	if res.RemoteHost == "" && res.RexServer == "" {
+		if n.rex == "" {
+			if n.rex = n.env.daemonRex(ctx, n.src); n.rex == "" {
+				if n.rex, err = defaultRexServer(ctx); err != nil {
+					return res, err
+				}
+			}
+		}
+		res.RexServer = n.rex
+	}
+	if n.sess == nil {
+		n.sess = map[string]control.OpenResult{}
+	}
+	n.sess[agent] = res
+	return res, nil
+}
+
+func (n *attachNav) look(ctx context.Context, o rexattach.LookOptions) (rexattach.Peek, error) {
+	o.Version = Version
+	if n.env.Look != nil {
+		return n.env.Look(ctx, o)
+	}
+	return rexattach.Look(ctx, o)
+}
+
+// windows lists the agent's windows, the agent's own first.
+func (n *attachNav) windows(ctx context.Context, res control.OpenResult) []rexattach.Window {
+	p, err := n.look(ctx, rexattach.LookOptions{Addr: res.RexServer, SessionID: res.SessionID, Session: res.Session})
+	if err != nil {
+		return nil
+	}
+	return p.Windows
+}
+
+// run attaches at a spot, then wherever the user switches to, until they
+// detach or the window's program ends. It returns where they left.
+func (n *attachNav) run(ctx context.Context, at tui.Spot, shell bool) (tui.Spot, error) {
+	var last tui.Spot
+	note := ""
+	first, retried := true, false
+	for {
+		res, err := n.session(ctx, at.Agent)
+		if err != nil {
+			return at, err
+		}
+		if res.RemoteHost != "" {
+			return at, n.env.attachRemote(ctx, at.Agent, res.RemoteHost, at.Window, n.readOnly, n.detach.Name)
+		}
+		if shell {
+			shell = false
+			w, err := n.openShell(ctx, at.Agent)
+			if err != nil {
+				if first {
+					return at, err
+				}
+				note = err.Error()
+			} else {
+				at.Window = w
+			}
+		}
+		wins := n.windows(ctx, res)
+		at.Window = resolveWindow(wins, at.Window, res.Windows)
+		label, idx := at.Window, 0
+		for i, w := range wins {
+			if w.ID == at.Window {
+				label, idx = w.Label, i+1
+			}
+		}
+		if label == "" && len(res.Windows) > 0 {
+			label = res.Windows[0]
+		}
+		title := fmt.Sprintf("smolmesh: %s · %s", at.Agent, label)
+		if len(wins) > 1 {
+			title += fmt.Sprintf(" (%d/%d)", idx, len(wins))
+		}
+		title += " · " + n.detach.Name + " detaches"
+		if n.prefix.Name != "" {
+			title += " · " + n.prefix.Name + " then n/p window, j/k agent, g go to"
+		}
+		if note != "" {
+			title = "smolmesh: " + note + " · " + strings.TrimPrefix(title, "smolmesh: ")
+			note = ""
+		}
+		r, err := n.attachOnce(ctx, res, at.Window, title, !first)
+		if err != nil && !first && !retried {
+			// The agent may have restarted since its session was read:
+			// ask again, once.
+			delete(n.sess, at.Agent)
+			retried = true
+			continue
+		}
+		first, retried = false, false
+		if err != nil {
+			return at, fmt.Errorf("%s: %w", at.Agent, err)
+		}
+		// Only a key ends an attach with an action, so its input loop is
+		// done. An attach that ended any other way (the program exited)
+		// may still be reading the terminal: the run ends there.
+		if r.Action == "" || r.Action == tui.ActDetach {
+			if r.Detached || r.Action == tui.ActDetach {
+				fmt.Fprintf(n.env.Stderr, "%s: detached; the agent keeps running (smolmesh attach %s to come back)\n", at.Agent, at.Agent)
+			} else {
+				fmt.Fprintf(n.env.Stderr, "%s: %s\n", at.Agent, r.Reason)
+			}
+			return at, nil
+		}
+		next, sh, why, err := n.navigate(ctx, r.Action, at, last)
+		if err != nil {
+			return at, err
+		}
+		if next.Agent == "" { // detach from the picker
+			fmt.Fprintf(n.env.Stderr, "%s: detached; the agent keeps running (smolmesh attach %s to come back)\n", at.Agent, at.Agent)
+			return at, nil
+		}
+		note, shell = why, sh
+		if next != at {
+			last, at = at, next
+		}
+	}
+}
+
+// attachOnce is one attach, the terminal raw meanwhile.
+func (n *attachNav) attachOnce(ctx context.Context, res control.OpenResult, window, title string, clear bool) (rexattach.Result, error) {
+	restore, err := n.raw()
+	if err != nil {
+		return rexattach.Result{}, err
+	}
+	defer restore()
+	attach := n.env.Attach
 	if attach == nil {
 		attach = rexattach.Attach
 	}
-	r, err := attach(ctx, rexattach.Options{
-		Addr: server, SessionID: res.SessionID, Session: res.Session, Window: w,
-		ReadOnly: *readOnly, Detach: key, Version: Version, Title: "smolmesh: " + agent + " (" + *detachKey + " detaches)",
-		In: in, Out: out, Resized: resized,
-		Size: func() (int, int, error) { return term.GetSize(int(out.Fd())) },
-	})
-	signal.Stop(winch)
-	close(winch)
-	term.Restore(int(in.Fd()), old)
+	o := rexattach.Options{
+		Addr: res.RexServer, SessionID: res.SessionID, Session: res.Session, Window: window,
+		ReadOnly: n.readOnly, Detach: n.detach, Version: Version, Title: title, Clear: clear,
+		In: n.in, Out: n.out, Resized: n.resized, Size: n.size,
+	}
+	if n.prefix.Name != "" {
+		o.Prefix, o.Bind, o.PrefixTitle = n.prefix, tui.AttachBindings(), tui.PrefixTitle(n.prefix.Name)
+	}
+	return attach(ctx, o)
+}
+
+// resolveWindow is the window to attach to, by ID: the one asked for (by
+// ID or label), else the agent's own (labels lists the session's windows
+// the daemon opened, the agent's first). Unknown windows are left as asked,
+// for attach to say so.
+func resolveWindow(wins []rexattach.Window, want string, labels []string) string {
+	if want == "" {
+		if len(labels) > 0 {
+			want = labels[0]
+		} else if len(wins) > 0 {
+			return wins[0].ID
+		}
+	}
+	for _, w := range wins {
+		if w.ID == want {
+			return w.ID
+		}
+	}
+	for _, w := range wins {
+		if w.Label == want {
+			return w.ID
+		}
+	}
+	return want
+}
+
+// openShell opens a new VM shell window in the agent's session (as
+// smolmesh shell --no-focus does) and returns its ID.
+func (n *attachNav) openShell(ctx context.Context, agent string) (string, error) {
+	sh, ok := n.src.(sheller)
+	if !ok {
+		return "", errors.New("this daemon can't open shells; restart it (smolmesh down, then smolmesh up)")
+	}
+	res, err := sh.Shell(ctx, control.ShellParams{Agent: agent, NoFocus: true})
 	if err != nil {
-		return fmt.Errorf("%s: %w", agent, err)
+		return "", fmt.Errorf("a shell in %s: %w", agent, err)
 	}
-	if r.Detached {
-		fmt.Fprintf(env.Stderr, "%s: detached; the agent keeps running (smolmesh attach %s to come back)\n", agent, agent)
-	} else {
-		fmt.Fprintf(env.Stderr, "%s: %s\n", agent, r.Reason)
+	return res.WindowID, nil
+}
+
+// lookAgent reads an agent's windows: from the session attach already
+// has for it, else as the dashboard does.
+func (n *attachNav) lookAgent(ctx context.Context, b *uiBackend, agent, window string, lines int) (tui.Look, error) {
+	res, ok := n.sess[agent]
+	if !ok {
+		return b.Look(ctx, agent, window, lines)
 	}
-	return nil
+	p, err := n.look(ctx, rexattach.LookOptions{Addr: res.RexServer, SessionID: res.SessionID, Session: res.Session, Window: window, Lines: lines})
+	if err != nil {
+		return tui.Look{}, err
+	}
+	out := tui.Look{Window: p.Window, Lines: p.Lines}
+	for _, w := range p.Windows {
+		out.Windows = append(out.Windows, tui.Window{ID: w.ID, Label: w.Label, Active: w.Active})
+	}
+	return out, nil
+}
+
+// cards is every agent of the mesh with its live state, in mesh order.
+func (n *attachNav) cards(ctx context.Context) []registry.Card {
+	return newUIBackend(n.env).Snapshot(ctx).Cards
+}
+
+// switchable reports whether j/k and a may switch to the agent: a local,
+// running agent of the mesh (workers live in their project's session).
+func switchable(c registry.Card) bool {
+	return c.Kind != spec.KindWorker && (c.Host == nil || *c.Host == "") && tui.Running(c)
+}
+
+// navigate works out where an action after the prefix goes: the next spot,
+// whether to open a shell there, and a note for the title when it can't
+// go anywhere new. A zero spot means detach.
+func (n *attachNav) navigate(ctx context.Context, action string, at, last tui.Spot) (tui.Spot, bool, string, error) {
+	switch {
+	case action == tui.ActNextWindow || action == tui.ActPrevWindow || strings.HasPrefix(action, tui.ActWindowN):
+		res, err := n.session(ctx, at.Agent)
+		if err != nil {
+			return at, false, "", err
+		}
+		wins := n.windows(ctx, res)
+		if len(wins) == 0 {
+			return at, false, "no windows to switch to", nil
+		}
+		cur := 0
+		for i, w := range wins {
+			if w.ID == at.Window {
+				cur = i
+			}
+		}
+		next := cur
+		switch action {
+		case tui.ActNextWindow:
+			next = (cur + 1) % len(wins)
+		case tui.ActPrevWindow:
+			next = (cur + len(wins) - 1) % len(wins)
+		default:
+			k, _ := strconv.Atoi(strings.TrimPrefix(action, tui.ActWindowN))
+			if k < 1 || k > len(wins) {
+				return at, false, fmt.Sprintf("%s has %d window(s)", at.Agent, len(wins)), nil
+			}
+			next = k - 1
+		}
+		if len(wins) == 1 {
+			return at, false, at.Agent + " has one window (" + n.prefix.Name + " c opens a shell)", nil
+		}
+		return tui.Spot{Agent: at.Agent, Window: wins[next].ID}, false, "", nil
+	case action == tui.ActShell:
+		return tui.Spot{Agent: at.Agent}, true, "", nil
+	case action == tui.ActNextAgent || action == tui.ActPrevAgent || action == tui.ActAttention:
+		cards := n.cards(ctx)
+		cur := -1
+		for i, c := range cards {
+			if c.Address == at.Agent {
+				cur = i
+			}
+		}
+		d := 1
+		if action == tui.ActPrevAgent {
+			d = len(cards) - 1
+		}
+		for k := 1; k < len(cards); k++ {
+			c := cards[(max(cur, 0)+k*d)%len(cards)]
+			if c.Address == at.Agent || !switchable(c) {
+				continue
+			}
+			if action == tui.ActAttention && !tui.NeedsYou(c) {
+				continue
+			}
+			return tui.Spot{Agent: c.Address}, false, "", nil
+		}
+		if action == tui.ActAttention {
+			return at, false, "no other agent needs you", nil
+		}
+		return at, false, "no other agent is running (" + n.prefix.Name + " g starts one)", nil
+	case action == tui.ActLast:
+		if last.Agent == "" {
+			return at, false, "nowhere to go back to yet", nil
+		}
+		return last, false, "", nil
+	case action == tui.ActPick:
+		return n.pick(ctx, at)
+	}
+	return at, false, "", nil
+}
+
+// pick runs the go-to picker: every agent, with the windows of the
+// running ones and a preview. Other agents' windows are read from Rex as
+// the dashboard reads them, without smolmesh open (which would bring back
+// windows the user closed).
+func (n *attachNav) pick(ctx context.Context, at tui.Spot) (tui.Spot, bool, string, error) {
+	req := tui.PickRequest{Here: at, Prefix: n.prefix.Name, Detach: n.detach.Name}
+	b := newUIBackend(n.env)
+	for _, c := range b.Snapshot(ctx).Cards {
+		if c.Kind == spec.KindWorker {
+			continue
+		}
+		pa := tui.PickAgent{Card: c}
+		if switchable(c) {
+			if l, err := n.lookAgent(ctx, b, c.Address, "", 0); err == nil {
+				pa.Windows = l.Windows
+			}
+		}
+		req.Agents = append(req.Agents, pa)
+	}
+	req.Peek = func(ctx context.Context, s tui.Spot, lines int) ([]string, error) {
+		l, err := n.lookAgent(ctx, b, s.Agent, s.Window, lines)
+		return l.Lines, err
+	}
+	restore, err := n.raw()
+	if err != nil {
+		return at, false, "", err
+	}
+	pick := n.env.Pick
+	if pick == nil {
+		pick = func(ctx context.Context, req tui.PickRequest) (tui.PickResult, error) {
+			return tui.Pick(ctx, req, n.in, n.out, n.size)
+		}
+	}
+	r, err := pick(ctx, req)
+	restore()
+	switch {
+	case err != nil:
+		return at, false, "", err
+	case r.Detach:
+		return tui.Spot{}, false, "", nil
+	case r.Cancel || r.Agent == "":
+		return at, false, "", nil
+	}
+	return r.Spot, r.Shell, "", nil
 }
 
 // terminal is stdin and stdout when both are terminals.

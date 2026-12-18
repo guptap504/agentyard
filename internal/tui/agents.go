@@ -168,12 +168,15 @@ func (m *Model) selected() (registry.Card, bool) {
 
 // Running reports whether the agent has something running: a session to
 // attach to, and something for s to stop. An agent whose start failed
-// (error, start_failed) has nothing: s starts it.
+// (error, start_failed) has nothing: s starts it. Unknown counts as
+// running: the daemon knows which agents are stopped, and unknown is one
+// it hasn't heard from since it restarted (broker_restart), whose session
+// and VM go on.
 func Running(c registry.Card) bool { return running(c) }
 
 func running(c registry.Card) bool {
 	switch c.State {
-	case state.Stopped, state.Unknown:
+	case state.Stopped:
 		return false
 	case state.Error:
 		return c.StateReason == nil || !state.Reason(*c.StateReason).StartFailed()

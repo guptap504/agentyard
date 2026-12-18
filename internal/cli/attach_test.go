@@ -143,6 +143,9 @@ func TestAttachNavigateNowhere(t *testing.T) {
 	ctx := context.Background()
 	f.env.StartDaemon(ctx, "", "unix:///tmp/rx.sock")
 	d.set("backend", state.Idle)
+	for _, a := range []string{"frontend", "infra", "lead"} {
+		d.set(a, state.Stopped) // (unknown counts as running: a live agent the daemon adopted)
+	}
 	f.env.Look = func(context.Context, rexattach.LookOptions) (rexattach.Peek, error) {
 		return rexattach.Peek{Windows: []rexattach.Window{{ID: "w1", Label: "agent"}}}, nil
 	}

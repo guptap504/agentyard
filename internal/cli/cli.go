@@ -15,6 +15,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/rexattach"
 )
 
 // Version is set at build time with -ldflags "-X …/cli.Version=…".
@@ -57,6 +58,11 @@ type Env struct {
 	Free func(path string) (int64, error)
 	// Size measures a path on disk (nil: disk.Allocated).
 	Size func(path string) int64
+	// Attach shows a Rex block in this terminal (nil: rexattach.Attach).
+	Attach func(ctx context.Context, o rexattach.Options) (rexattach.Result, error)
+	// Exec runs a command on this terminal, such as ssh -t for attach on
+	// another host (nil: os/exec with this process's stdio).
+	Exec func(ctx context.Context, name string, args ...string) error
 }
 
 // Exit codes.
@@ -87,6 +93,7 @@ Start here
                                      --harness agy and --model M pick the coding agent
   peer <a> <b> [--one-way]           let a and b message each other (--one-way: only a → b)
   open <project> [--no-focus]        the project's Rex session, its agent started if stopped; shown in Rex.app
+  attach <project> [--read-only]     the agent's window in this terminal (kitty, Ghostty…), like tmux attach; ctrl-\ detaches
   shell <project> [--host] [-- cmd]  a new window in the session: a shell (or cmd) in its VM; --host: a Mac shell
   list [flags]                       one line per agent, for pipes (smolmesh list -h)
   status [--json]                    the daemon, each agent's state and inbox, tasks and traces
@@ -195,6 +202,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		err = runOpen(ctx, rest, env)
 	case "shell":
 		err = runShell(ctx, rest, env)
+	case "attach":
+		err = runAttach(ctx, rest, env)
 	case "stop":
 		err = runOne(ctx, cmd, rest, env)
 	case "discard":

@@ -111,7 +111,7 @@ func (b *Broker) idleCheck(a *agent) {
 		b.mu.Unlock()
 		return
 	}
-	if err == nil && v.AppAttached && v.FocusedBlock == blk.ID {
+	if err == nil && v.Watched(blk.ID) {
 		b.touch(a, "focused")
 		b.mu.Unlock()
 		return

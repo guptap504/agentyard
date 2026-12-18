@@ -336,22 +336,31 @@ func runOpen(ctx context.Context, args []string, env Env) error {
 		}
 		fmt.Fprintf(env.Stdout, "%s: %s\n", agent, msg)
 	}
+	res, r, err := openAgent(ctx, env, lc, src, agent, pf)
+	if err != nil {
+		return err
+	}
+	finish(res, r)
+	return nil
+}
+
+// openAgent asks the daemon for the agent's session, starting the agent if
+// it's stopped. When the daemon streams progress, the start's steps show
+// as they happen (r is then the renderer; nil without a stream).
+func openAgent(ctx context.Context, env Env, lc lifecycler, src registry.Source, agent string, pf progressFlags) (control.OpenResult, *progress.Renderer, error) {
+	pos := []string{agent}
 	st, err := subscribe(ctx, src, pos)
 	if errors.Is(err, progress.ErrUnsupported) {
 		res, err := lc.Open(ctx, agent)
-		if err != nil {
-			return err
-		}
-		finish(res, nil)
-		return nil
+		return res, nil, err
 	}
 	if err != nil {
-		return err
+		return control.OpenResult{}, nil, err
 	}
 	defer st.Close()
 	r, err := pf.renderer(env, pos, false)
 	if err != nil {
-		return err
+		return control.OpenResult{}, nil, err
 	}
 	type opened struct {
 		res control.OpenResult
@@ -385,7 +394,7 @@ func runOpen(ctx context.Context, args []string, env Env) error {
 			}
 		case o := <-done:
 			if o.err != nil {
-				return o.err
+				return control.OpenResult{}, r, o.err
 			}
 			res, got = o.res, true
 		case <-idle.C:
@@ -393,11 +402,10 @@ func runOpen(ctx context.Context, args []string, env Env) error {
 				final = true // it has a window; open is done, whatever the agent does next
 			}
 		case <-ctx.Done():
-			return ctx.Err()
+			return control.OpenResult{}, r, ctx.Err()
 		}
 	}
-	finish(res, r)
-	return nil
+	return res, r, nil
 }
 
 // checkAgents fails with the list of agents (and a did-you-mean) when a

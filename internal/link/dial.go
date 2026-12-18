@@ -61,6 +61,45 @@ func SSHArgs(h config.Host) ([]string, error) {
 	return append(args, "--", target, RemoteCommand(h)), nil
 }
 
+// AttachSSHArgs is the ssh command line for `smolmesh attach` on the
+// agent's host: ssh -t, so the host's smolmesh gets a terminal, and no
+// BatchMode, so ssh may ask for a passphrase. The host's own ssh config
+// and hosts: ssh_args apply as for the link.
+func AttachSSHArgs(h config.Host, agent, window string, readOnly bool, detachKey string) ([]string, error) {
+	u, err := url.Parse(h.URL)
+	if err != nil || u.Scheme != "ssh" || u.Hostname() == "" {
+		return nil, fmt.Errorf("hosts.%s: %q is not an ssh:// URL", h.Name, h.URL)
+	}
+	args := []string{"-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=10"}
+	if p := u.Port(); p != "" {
+		args = append(args, "-p", p)
+	}
+	args = append(args, h.SSHArgs...)
+	target := u.Hostname()
+	if u.User != nil && u.User.Username() != "" {
+		target = u.User.Username() + "@" + target
+	}
+	bin := h.Smolmesh
+	if bin == "" {
+		bin = "smolmesh"
+	}
+	cmd := []string{shellWord(bin), "attach"}
+	if h.Home != "" {
+		cmd = append(cmd, "--home", shellWord(h.Home))
+	}
+	if window != "" {
+		cmd = append(cmd, "--window", shellWord(window))
+	}
+	if readOnly {
+		cmd = append(cmd, "--read-only")
+	}
+	if detachKey != "" && detachKey != `ctrl-\` {
+		cmd = append(cmd, "--detach-key", shellWord(detachKey))
+	}
+	cmd = append(cmd, shellWord(agent))
+	return append(args, "--", target, strings.Join(cmd, " ")), nil
+}
+
 // RemoteCommand is what sshd runs on the host, through the user's login
 // shell (bash, zsh or fish): `smolmesh link --stdio --autostart`.
 func RemoteCommand(h config.Host) string {

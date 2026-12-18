@@ -167,7 +167,11 @@ Rules for combining them:
 - `waiting` is idle at the prompt with background tasks running (a `Stop` with non-empty `background_tasks`). It's shown separately because the agent will start a turn by itself.
 - After a broker restart, every agent is `unknown` until its next hook.
 
-**Human active** (P2): a Rex app client is attached, the agent window and block are focused, and the input box is non-empty (typed text, a paste chip, or an open `/` or `@` menu) or has changed between two samples. It's sampled because Rex 1.0.1 has no keystroke or per-client focus events. A non-empty box with no app client attached is unsent input, so hold.
+**Human active** (P2): a person is at the agent's pane, and the input box is non-empty (typed text, a paste chip, or an open `/` or `@` menu) or has changed between two samples. It's sampled because Rex 1.0.1 has no keystroke or per-client focus events. A non-empty box with nobody at the pane is unsent input, so hold.
+
+A person is **at the pane** when either:
+- a Rex app client is attached to the session, and the agent's window and block are focused; or
+- a terminal attached with `smolmesh attach` owns the agent's block (P12). The block's `owner` in `session.view` is a connected client named `smolmesh attach`, whatever Rex.app shows. A `--read-only` attach takes no ownership, so it doesn't count.
 
 **Background-task replies ignore the `inbound` policy.** They are Claude's own turns, not typed input. The skeleton confirmed they never submit, merge with or clear half-typed text in the box. If that ever needs control, the broker holds the call's answer.
 
@@ -558,6 +562,7 @@ Personal `mesh.yaml` entries can override any spec key per project (e.g. `backen
 | `smolmesh peer` / `unpeer <a> <b> [--one-way]` | Let agents message each other (both ways by default), editing `mesh.yaml` with comments kept |
 | `smolmesh detect <project> [--apply]` | Re-run toolchain detection and show or apply the diff |
 | `smolmesh open <project> [--no-focus]` | Create or attach the project's Rex session (agent + windows), and show it in Rex.app (`session.select` through the app client; it launches Rex.app on the default server, and gives a Remote Control hint if the app refuses) |
+| `smolmesh attach <project> [--window W] [--read-only] [--detach-key K]` | Show the agent's window in this terminal (kitty, Ghostty, iTerm…), as `tmux attach` does, without Rex.app (P12). It starts the agent first if it's stopped. Rex keeps the session; `ctrl-\` detaches and leaves it as it was. The terminal takes ownership of the block and sets its size; with Rex.app open on the same agent, whichever attached last sets the size. An agent on another host is attached over `ssh -t <host> smolmesh attach <name>`; under `rex: vm`, on the VM's own server |
 | `smolmesh shell <project> [-- cmd]` | Open a tab in the project's session that runs in its VM (as `agent`, in `/workspace`). `--host` opens a host shell instead |
 | `smolmesh up [projects…]` / `down` | Start resident agents / stop everything (the only bulk stop) |
 | `smolmesh stop` / `restart <project>` | Stop one agent explicitly / restart it to pick up spec changes |
@@ -834,6 +839,12 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
   - **CLI:** list and status show `p#t` rows of kind `worker` (`list --kind worker`). Progress has op `worker` with steps `workspace`, `land` and `cleanup`.
   - **Real-VM test** (fake harness): clone 42 ms, VM create 0.56 s, delivered 0.86 s, land 0.13 s, cleanup 0.15 s; 1.85 s in all.
   - **Left:** `rex: vm` workers; merging a worker's memory back; `clean` of leftover `work/` dirs; a run with real Claude.
+- [x] **`smolmesh attach` (P12, `spikes/12-rex-attach/`, `internal/rexattach`).** It speaks Rex's documented API (`GET /llms.txt` on any server), not the CLI:
+  - **Control** (`rex.control.v1`, JSON over a WebSocket at `/api/control`): `session.attach`, `session.own_block` / `disown_block`, `terminal.resize` on SIGWINCH, `terminal.write` for raw input. Keys aren't translated, so kitty's keyboard protocol passes end to end: the program turns it on, the stream carries that to kitty, and kitty's encoded keys go back as they are.
+  - **Stream** (`rex.data.terminal.v1`, binary WebSocket at `/api/data`): it opens with a Ghostty snapshot (`GHOSTSNP`), which only Ghostty-based clients can read. Attach skips to the first nonce-marked Rex message and paints with `terminal.format` (`vt` plus every `extra_*`) instead. Rex's own messages (`ESC _ rex1;<nonce>;…`) are filtered out; `child_exited` ends the attach. A dropped stream is RESUMEd from the exact byte count, and a refused or `1013` one is reopened and repainted.
+  - **Your terminal:** what was on screen is scrolled into scrollback, not erased. At detach, the modes the program left on are reset (kitty flags, mouse, bracketed paste, focus, cursor), the alternate screen is left only if the program was in it, and the title is popped.
+  - **Checked:** a shell, vim and real Claude (haiku) in a VM (start from stopped, prompt, reply, detach, re-attach); kitty-encoded keys; a dropped connection resumed with no gap or repeat; read-only; two viewers. Integration tests: `SMOLMESH_IT=1 go test ./internal/rexattach ./internal/driver/rex`.
+  - **Left:** a session in real kitty and next to Rex.app, by hand; `theme` messages are ignored, so your terminal's own colours show.
 - [ ] Codex harness, `smolmesh move` (needs a Linux host), Windows.
 - **Checked with real Claude (haiku) on 2026-12-18**, through the A2A endpoint with curl as the outside client:
   - **ephemeral backend:** a worker committed and landed `smolmesh/t-2` in 29 s, with its tests passing. Your checkout stayed on main, and the VM and clone were removed.

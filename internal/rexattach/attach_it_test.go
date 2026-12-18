@@ -1,0 +1,306 @@
+package rexattach
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// These need a real Rex: SMOLMESH_IT=1 go test ./internal/rexattach
+
+type itRex struct {
+	t    *testing.T
+	addr string
+}
+
+func startRex(t *testing.T) *itRex {
+	t.Helper()
+	if os.Getenv("SMOLMESH_IT") != "1" {
+		t.Skip("integration test: set SMOLMESH_IT=1 (needs rex)")
+	}
+	if _, err := exec.LookPath("rex"); err != nil {
+		t.Skip("no rex on PATH")
+	}
+	dir, err := os.MkdirTemp("", "smtest-a-") // a unix socket path stays short
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &itRex{t: t, addr: "unix://" + filepath.Join(dir, "rx.sock")}
+	os.WriteFile(filepath.Join(dir, "init.lua"), []byte("-- test server\n"), 0o600)
+	log, _ := os.Create(filepath.Join(dir, "server.log"))
+	cmd := exec.Command("rex", "server", "run", "--listen", r.addr, "--state-dir", filepath.Join(dir, "state"), "--config", filepath.Join(dir, "init.lua"))
+	cmd.Stdout, cmd.Stderr = log, log
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+		log.Close()
+		os.RemoveAll(dir)
+	})
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if _, err := r.try("api", "call", "server.status"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("rex server didn't start")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return r
+}
+
+func (r *itRex) try(args ...string) (string, error) {
+	out, err := exec.Command("rex", append([]string{"-S", r.addr, "--autostart=false"}, args...)...).CombinedOutput()
+	return string(out), err
+}
+
+func (r *itRex) run(args ...string) string {
+	r.t.Helper()
+	out, err := r.try(args...)
+	if err != nil {
+		r.t.Fatalf("rex %v: %v\n%s", args, err, out)
+	}
+	return out
+}
+
+// owner is the owner of the session's first block ("" = none).
+func (r *itRex) owner(session string) string {
+	var v struct {
+		Windows []struct {
+			Layers []struct {
+				Blocks []struct {
+					Owner string `json:"owner"`
+				} `json:"blocks"`
+			} `json:"layers"`
+		} `json:"windows"`
+	}
+	json.Unmarshal([]byte(r.run("api", "call", "-s", session, "session.view")), &v)
+	return v.Windows[0].Layers[0].Blocks[0].Owner
+}
+
+// screen is the user's terminal: everything attach wrote.
+type screen struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (s *screen) Write(b []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Write(b)
+}
+
+func (s *screen) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.String()
+}
+
+func (s *screen) wait(t *testing.T, want string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(30 * time.Millisecond) {
+		if strings.Contains(s.String(), want) {
+			return
+		}
+	}
+	t.Fatalf("never saw %q; screen:\n%q", want, s.String())
+}
+
+type session struct {
+	in      *io.PipeWriter
+	scr     *screen
+	resized chan struct{}
+	size    func() (int, int, error)
+	setSize func(w, h int)
+	done    chan Result
+	err     error
+}
+
+func attachTo(t *testing.T, r *itRex, label string, mod func(*Options)) *session {
+	t.Helper()
+	pr, pw := io.Pipe()
+	s := &session{in: pw, scr: &screen{}, resized: make(chan struct{}, 1), done: make(chan Result, 1)}
+	var mu sync.Mutex
+	w, h := 100, 30
+	s.size = func() (int, int, error) { mu.Lock(); defer mu.Unlock(); return w, h, nil }
+	s.setSize = func(nw, nh int) { mu.Lock(); w, h = nw, nh; mu.Unlock(); s.resized <- struct{}{} }
+	o := Options{Addr: r.addr, Session: label, Version: "test", In: pr, Out: s.scr, Size: s.size, Resized: s.resized, Title: "smolmesh: " + label}
+	if mod != nil {
+		mod(&o)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	t.Cleanup(cancel)
+	go func() {
+		res, err := Attach(ctx, o)
+		s.err = err
+		s.done <- res
+	}()
+	return s
+}
+
+func (s *session) type_(t *testing.T, text string) {
+	t.Helper()
+	if _, err := s.in.Write([]byte(text)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (s *session) result(t *testing.T) Result {
+	t.Helper()
+	select {
+	case res := <-s.done:
+		if s.err != nil {
+			t.Fatalf("attach: %v", s.err)
+		}
+		return res
+	case <-time.After(15 * time.Second):
+		t.Fatal("attach didn't end")
+	}
+	return Result{}
+}
+
+func TestITAttachShell(t *testing.T) {
+	r := startRex(t)
+	r.run("new", "sh", "--shell", "none", "--keep-open", "--", "/bin/sh", "-i")
+	r.run("send", "-s", "sh", `PS1='sh$ '; printf '\033[1;32mgreen\033[0m before\n'`)
+	r.run("send-key", "-s", "sh", "enter")
+	time.Sleep(300 * time.Millisecond)
+
+	s := attachTo(t, r, "sh", nil)
+	s.scr.wait(t, "before")                  // the first paint has the screen
+	s.scr.wait(t, "\x1b]2;smolmesh: sh\x07") // and our title
+	s.type_(t, "stty size; echo hi-$((6*7))\n")
+	s.scr.wait(t, "30 100") // the block took our size
+	s.scr.wait(t, "hi-42")
+	if o := r.owner("sh"); o == "" {
+		t.Error("attached, but the block has no owner")
+	}
+	if cl := r.run("api", "call", "-s", "sh", "session.list_clients"); !strings.Contains(cl, `"name":"`+ClientName+`"`) {
+		t.Errorf("no %q client: %s", ClientName, cl)
+	}
+
+	s.setSize(120, 40) // SIGWINCH
+	time.Sleep(200 * time.Millisecond)
+	s.type_(t, "stty size\n")
+	s.scr.wait(t, "40 120")
+
+	s.type_(t, "echo é-ünïcode\n")
+	s.scr.wait(t, "é-ünïcode")
+
+	s.type_(t, "\x1c") // ctrl-\ detaches
+	res := s.result(t)
+	if !res.Detached {
+		t.Fatalf("result %+v", res)
+	}
+	if o := r.owner("sh"); o != "" {
+		t.Errorf("detached, but the block is still owned by %s", o)
+	}
+	if !strings.HasSuffix(s.scr.String(), "\x1b[23;0t\r\n") || !strings.Contains(s.scr.String(), resetModes) {
+		t.Errorf("terminal not restored: tail %q", tail(s.scr.String()))
+	}
+	// the program keeps running
+	r.run("send", "-s", "sh", "echo still-here")
+	r.run("send-key", "-s", "sh", "enter")
+	time.Sleep(300 * time.Millisecond)
+	if !strings.Contains(r.run("capture", "-s", "sh"), "still-here") {
+		t.Error("the shell didn't survive the detach")
+	}
+}
+
+func tail(s string) string { return s[max(0, len(s)-120):] }
+
+func TestITAttachExit(t *testing.T) {
+	r := startRex(t)
+	r.run("new", "ex", "--shell", "none", "--keep-open", "--", "/bin/sh", "-c", "echo waiting; read x; exit 3")
+	s := attachTo(t, r, "ex", nil)
+	s.scr.wait(t, "waiting")
+	s.type_(t, "go\n")
+	if res := s.result(t); res.Detached || !strings.Contains(res.Reason, "code 3") {
+		t.Fatalf("result %+v, want the program's exit (code 3)", res)
+	}
+}
+
+func TestITAttachResume(t *testing.T) {
+	r := startRex(t)
+	r.run("new", "rs", "--shell", "none", "--keep-open", "--", "/bin/sh", "-i")
+	time.Sleep(200 * time.Millisecond)
+	var at *attacher
+	testHookPainted = func(a *attacher) { a.s.c.CloseNow(); at = a } // the connection drops, no close frame
+	t.Cleanup(func() { testHookPainted = nil })
+	s := attachTo(t, r, "rs", nil)
+	s.type_(t, "echo after-$((1+1))-drop\n")
+	s.scr.wait(t, "after-2-drop")
+	if n := strings.Count(s.scr.String(), "after-$((1+1))-drop"); n != 1 {
+		t.Errorf("the echoed command shows %d times, want 1 (no gap, no repeat)", n)
+	}
+	if n := strings.Count(s.scr.String(), "after-2-drop"); n != 1 {
+		t.Errorf("the output shows %d times, want 1", n)
+	}
+	s.type_(t, "\x1c")
+	if res := s.result(t); !res.Detached {
+		t.Fatalf("result %+v", res)
+	}
+	if at == nil || at.resumes != 1 || at.reopens != 0 {
+		t.Fatalf("want one RESUME and no repaint; got %+v", at)
+	}
+}
+
+func TestITAttachReadOnly(t *testing.T) {
+	r := startRex(t)
+	r.run("new", "ro", "--shell", "none", "--keep-open", "--", "/bin/sh", "-i")
+	time.Sleep(200 * time.Millisecond)
+	s := attachTo(t, r, "ro", func(o *Options) { o.ReadOnly = true })
+	time.Sleep(500 * time.Millisecond)
+	if o := r.owner("ro"); o != "" {
+		t.Errorf("read-only took the block (owner %s)", o)
+	}
+	s.type_(t, "echo typed-$((2*3))\n")
+	r.run("send", "-s", "ro", "echo other-$((3*3))") // someone else types: we see it
+	r.run("send-key", "-s", "ro", "enter")
+	s.scr.wait(t, "other-9")
+	s.type_(t, "\x1c")
+	if res := s.result(t); !res.Detached {
+		t.Fatalf("result %+v", res)
+	}
+	if strings.Contains(r.run("capture", "-s", "ro"), "typed-6") {
+		t.Error("read-only typed into the block")
+	}
+}
+
+// With the kitty keyboard protocol on, kitty sends ctrl-\ as CSI 92;5u.
+func TestITAttachKittyDetach(t *testing.T) {
+	r := startRex(t)
+	script := filepath.Join(t.TempDir(), "keys.py")
+	os.WriteFile(script, []byte(`import os, tty
+tty.setraw(0)
+os.write(1, b"\x1b[>1u" + b"kitty-ready\r\n")
+while True:
+    b = os.read(0, 64)
+    os.write(1, (repr(b) + "\r\n").encode())
+`), 0o600)
+	r.run("new", "kk", "--shell", "none", "--keep-open", "--", "python3", "-I", script)
+	s := attachTo(t, r, "kk", nil)
+	s.scr.wait(t, "kitty-ready")
+	if !strings.Contains(s.scr.String(), "\x1b[>1u") && !strings.Contains(s.scr.String(), "\x1b[=1;1u") {
+		t.Logf("note: the paint didn't carry the kitty flags as >1u or =1;1u: %q", tail(s.scr.String()))
+	}
+	s.type_(t, "\x1b[13;2u") // shift-enter, as kitty sends it, reaches the program as is
+	s.scr.wait(t, `b'\x1b[13;2u'`)
+	s.type_(t, "\x1b[92;5u")
+	if res := s.result(t); !res.Detached {
+		t.Fatalf("result %+v", res)
+	}
+	if !strings.Contains(s.scr.String(), "\x1b[<99u") {
+		t.Error("detach didn't pop the kitty keyboard flags")
+	}
+}

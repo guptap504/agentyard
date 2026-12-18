@@ -168,10 +168,11 @@ func rexVMAttach(env Env, agent, session, server string) string {
 	if p, ok := strings.CutPrefix(server, "unix://"); ok {
 		shown = "unix://" + config.AbbrevPath(p, env.UserHome)
 	}
-	return fmt.Sprintf("%s's session lives on the Rex server in its VM (rex: vm), at %s. To see it in Rex.app, once:\n"+
+	return fmt.Sprintf("%s's session lives on the Rex server in its VM (rex: vm), at %s. In this terminal: smolmesh attach %s\n"+
+		"To see it in Rex.app instead, once:\n"+
 		"  rex hosts add %s-vm %s\n"+
-		"then pick host %s-vm in Rex.app and open session %s. From a terminal: rex -S %s capture -s %s",
-		agent, shown, agent, server, agent, session, server, session)
+		"then pick host %s-vm in Rex.app and open session %s.",
+		agent, shown, agent, agent, server, agent, session)
 }
 
 func indexOf(args []string, s string) int {

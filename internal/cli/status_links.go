@@ -67,8 +67,9 @@ func remoteRexHint(agent string, res control.OpenResult) string {
 	if p, ok := strings.CutPrefix(res.RexServer, "unix://"); ok {
 		ep = strings.TrimSuffix(ep, "/") + p // rex: vm there: the VM's server, on that host
 	}
-	return fmt.Sprintf("%s runs on host %s: its daemon opened session %s there, on %s's Rex server. To see it in Rex.app, add the host once:\n"+
+	return fmt.Sprintf("%s runs on host %s: its daemon opened session %s there, on %s's Rex server. In this terminal: smolmesh attach %s\n"+
+		"To see it in Rex.app instead, add the host once:\n"+
 		"  rex hosts add %s %s\n"+
-		"then pick host %s in Rex.app and open session %s. From a terminal: rex -S %s capture -s %s",
-		agent, res.RemoteHost, res.Session, res.RemoteHost, res.RemoteHost, ep, res.RemoteHost, res.Session, ep, res.Session)
+		"then pick host %s in Rex.app and open session %s.",
+		agent, res.RemoteHost, res.Session, res.RemoteHost, agent, res.RemoteHost, ep, res.RemoteHost, res.Session)
 }

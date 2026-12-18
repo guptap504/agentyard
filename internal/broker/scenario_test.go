@@ -211,6 +211,44 @@ func TestRun5HumanActiveHold(t *testing.T) {
 	}
 }
 
+// The same hold when the human is in a terminal with `smolmesh attach`
+// (P12): Rex.app isn't even open, but the attached terminal owns the
+// agent's block, so the person counts as at the pane.
+func TestHumanAtAttachedTerminalHold(t *testing.T) {
+	h := newHarness(t)
+	fe := h.up("frontend")
+	h.up("backend")
+	h.human("frontend", humanPrompt)
+	h.advance(5 * time.Second)
+	call := h.callAsync("frontend", wire.MethodSendTask, map[string]any{"peer": "backend", "message": taskMsg, "timeout": 75})
+	call.waitStarted(t)
+	h.advance(75 * time.Second)
+	call.result(t)
+	h.stop("frontend", 0)
+	h.advance(20 * time.Second)
+
+	h.rex.AttachTerminal(fe.session, fe.block) // no Rex.app: h.rex.Attach is never called
+	h.rex.SetBox(fe.block, "half a thought")
+	h.advance(10 * time.Second)
+	h.mustCall("backend", wire.MethodReply, map[string]any{"task_id": "t-1", "summary": "Done."})
+	h.stop("backend", 0)
+	h.advance(10 * time.Second)
+	if p := h.pastes("frontend"); len(p) != 0 {
+		t.Fatalf("typed over the attached human: %q", p)
+	}
+	if live, _ := h.b.Live(t.Context()); live["frontend"].Inbox.AwaitingAccept != 1 {
+		t.Errorf("inbox = %+v, want one awaiting accept", live["frontend"].Inbox)
+	}
+
+	// They detach with the box cleared: the reply goes in.
+	h.rex.SetBox(fe.block, "")
+	h.rex.AttachTerminal(fe.session)
+	h.advance(5 * time.Second)
+	if p := h.pastes("frontend"); len(p) != 1 {
+		t.Fatalf("after detach typed = %q, want the reply", p)
+	}
+}
+
 // Run 5, the surprise: the human's question made frontend read the reply
 // through a2a_get_task, so the typed copy is dropped instead of costing a
 // wasted turn (§3 guard 8).

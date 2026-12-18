@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/smolmesh/smolmesh/internal/rexattach"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -627,5 +629,48 @@ func TestITAdoptAndCloseStaleBlock(t *testing.T) {
 	}
 	if _, ok, _ := d.FindSession(ctx, s.label); !ok {
 		t.Error("closing the agent block took the session with it")
+	}
+}
+
+// A terminal attached with `smolmesh attach` owns its block: View says a
+// person is at that pane, though no Rex.app client is attached (P12).
+func TestITViewAttachedTerminal(t *testing.T) {
+	s := startServer(t)
+	ctx := t.Context()
+	b := s.newSession(ctx, s.label, "agent", "/bin/sh", "-c", "echo READY; sleep 600")
+	v, err := s.drv.View(ctx, b.SessionID)
+	if err != nil || v.Watched(b.ID) {
+		t.Fatalf("before attach: View = %+v, %v", v, err)
+	}
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	done := make(chan error, 1)
+	actx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		_, err := rexattach.Attach(actx, rexattach.Options{Addr: s.addr, SessionID: b.SessionID, Block: b.ID, In: pr, Out: io.Discard,
+			Size: func() (int, int, error) { return 80, 24, nil }})
+		done <- err
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		v, err = s.drv.View(ctx, b.SessionID)
+		if err == nil && v.Watched(b.ID) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("attached, but View = %+v, %v", v, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if v.AppAttached {
+		t.Error("an attached terminal isn't Rex.app")
+	}
+	pw.Write([]byte{0x1c}) // detach
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if v, _ = s.drv.View(ctx, b.SessionID); v.Watched(b.ID) {
+		t.Fatalf("after detach: View = %+v", v)
 	}
 }

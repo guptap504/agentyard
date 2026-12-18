@@ -52,6 +52,8 @@ Rex 1.0.1's CLI has no interactive client: `rex capture` reads a screen and `rex
 
 ## Proposed plan changes
 
+> Done: built as `smolmesh attach` (`internal/rexattach`), with the presence fix; see PLAN.md §3 "Human active" and §10.
+
 - **New CLI command:** `smolmesh attach <project> [--window W]`. It attaches to the agent's window (the daemon knows its block) and needs no daemon round trip beyond resolving the session. Detach with Ctrl-\, configurable.
 - **Presence:** **the broker must count an attached terminal as a person at the pane.** Today `driver/rex.View` sets `AppAttached` only for clients of kind `app`, so the broker would treat an attached user as away. "Auto unless active" could then type a task into a half-written prompt.
   - Fix: the attach client says `kind: cli` and `name: smolmesh attach`; `View` counts that name as present too.

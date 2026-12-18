@@ -4,6 +4,7 @@ go 1.27
 
 require (
 	github.com/a2aproject/a2a-go/v2 v2.9.0
+	github.com/coder/websocket v1.8.14
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	go.yaml.in/yaml/v3 v3.0.4
 	golang.org/x/term v0.49.0

@@ -49,6 +49,7 @@ type session struct {
 	removed   bool
 	attached  bool
 	focused   string
+	terminals []string // blocks a smolmesh attach terminal owns
 	watchers  map[int]func(driver.Event)
 }
 
@@ -263,7 +264,7 @@ func (r *Rex) View(_ context.Context, sessionID string) (driver.View, error) {
 	if s == nil || s.removed {
 		return driver.View{}, fmt.Errorf("fake rex: no session %s", sessionID)
 	}
-	return driver.View{AppAttached: s.attached, FocusedBlock: s.focused}, nil
+	return driver.View{AppAttached: s.attached, FocusedBlock: s.focused, Attached: slices.Clone(s.terminals)}, nil
 }
 
 func (r *Rex) Watch(_ context.Context, sessionID string, fn func(driver.Event)) (func(), error) {
@@ -511,6 +512,16 @@ func (r *Rex) Attach(sessionID string, attached bool, focused string) {
 	defer r.mu.Unlock()
 	if s := r.sessions[sessionID]; s != nil {
 		s.attached, s.focused = attached, focused
+	}
+}
+
+// AttachTerminal says which of the session's blocks a `smolmesh attach`
+// terminal owns (none: nobody is attached that way).
+func (r *Rex) AttachTerminal(sessionID string, blocks ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s := r.sessions[sessionID]; s != nil {
+		s.terminals = blocks
 	}
 }
 

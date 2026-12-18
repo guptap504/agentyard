@@ -1,0 +1,451 @@
+package rexattach
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+)
+
+// Options says what to attach to and how.
+type Options struct {
+	Addr      string // the Rex server (unix:///path, /path or host:port)
+	SessionID string // the session's Rex ID; or Session, its label
+	Session   string
+	Window    string // the window's label ("" = the session's active window)
+	Block     string // a block ID; wins over Window
+	ReadOnly  bool   // watch only: no ownership, no input but the detach key
+	Detach    DetachKey
+	Version   string // smolmesh's version, shown to Rex
+	Title     string // the terminal's title while attached ("" leaves it)
+
+	In      io.Reader                          // the user's keys (a terminal in raw mode)
+	Out     io.Writer                          // the user's terminal
+	Size    func() (cols, rows int, err error) // the user's terminal size
+	Resized <-chan struct{}                    // a value whenever Size changes (SIGWINCH)
+}
+
+// Result is how an attach ended.
+type Result struct {
+	Detached bool   // the user pressed the detach key
+	Reason   string // for people: "detached", "the program exited (code 0)", …
+}
+
+// Attach shows the block's terminal in Out and types In into it until the
+// user detaches, the block's program exits or the block closes. The caller
+// puts the terminal in raw mode first and restores it after.
+func Attach(ctx context.Context, o Options) (Result, error) {
+	if o.Detach.Name == "" {
+		o.Detach, _ = ParseDetachKey(`ctrl-\`)
+	}
+	ep, err := parseAddr(o.Addr)
+	if err != nil {
+		return Result{}, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ct, err := dialControl(ctx, ep, o.Version)
+	if err != nil {
+		return Result{}, err
+	}
+	defer ct.close()
+	sid, bid, err := resolve(ctx, ct, o)
+	if err != nil {
+		return Result{}, err
+	}
+	a := &attacher{o: o, ep: ep, ct: ct, sid: sid, bid: bid}
+	if !o.ReadOnly {
+		if err := ct.call(ctx, "session.own_block", map[string]any{"session_id": sid, "block_ids": []string{bid}, "mode": "take"}, nil); err != nil {
+			return Result{}, err
+		}
+		defer func() {
+			c, stop := context.WithTimeout(context.Background(), 2*time.Second)
+			ct.call(c, "session.disown_block", map[string]any{"session_id": sid, "block_ids": []string{bid}}, nil)
+			stop()
+		}()
+		a.resize(ctx)
+	}
+	if err := a.open(ctx, true); err != nil {
+		return Result{}, err
+	}
+	defer func() { a.s.close() }()
+	defer a.restore()
+	if testHookPainted != nil {
+		testHookPainted(a)
+	}
+	return a.run(ctx)
+}
+
+// testHookPainted runs once the first screen is painted (tests only).
+var testHookPainted func(a *attacher)
+
+// resolve finds the session, attaches the control connection to it (data
+// connections need that) and picks the block.
+func resolve(ctx context.Context, ct *control, o Options) (sid, bid string, err error) {
+	sid = o.SessionID
+	if sid == "" {
+		var list struct {
+			Sessions []struct {
+				ID    string `json:"session_id"`
+				Label string `json:"label"`
+			} `json:"sessions"`
+		}
+		if err := ct.call(ctx, "session.list", map[string]any{}, &list); err != nil {
+			return "", "", err
+		}
+		for _, s := range list.Sessions {
+			if s.Label == o.Session || s.ID == o.Session {
+				sid = s.ID
+				break
+			}
+		}
+		if sid == "" {
+			return "", "", fmt.Errorf("Rex has no session %q", o.Session)
+		}
+	}
+	var view json.RawMessage
+	if err := ct.call(ctx, "session.attach", map[string]any{"session_id": sid}, &view); err != nil {
+		return "", "", err
+	}
+	if o.Block != "" {
+		return sid, o.Block, nil
+	}
+	bid, err = pickBlock(view, o.Window)
+	return sid, bid, err
+}
+
+// pickBlock is the focused block of the window labelled w, or of the
+// active window when w is "". It reads session.view's shape, at the top
+// level or under "view".
+func pickBlock(view json.RawMessage, w string) (string, error) {
+	type win struct {
+		ID      string `json:"window_id"`
+		Label   string `json:"label"`
+		Focused string `json:"focused_block_id"`
+	}
+	type sv struct {
+		Active  string `json:"active_window_id"`
+		Windows []win  `json:"windows"`
+	}
+	var top struct {
+		sv
+		View *sv `json:"view"`
+	}
+	if err := json.Unmarshal(view, &top); err != nil {
+		return "", fmt.Errorf("reading the session view: %w", err)
+	}
+	v := top.sv
+	if top.View != nil {
+		v = *top.View
+	}
+	var labels []string
+	for _, x := range v.Windows {
+		if (w == "" && x.ID == v.Active) || (w != "" && (x.Label == w || x.ID == w)) {
+			if x.Focused == "" {
+				return "", fmt.Errorf("window %q has no focused block", x.Label)
+			}
+			return x.Focused, nil
+		}
+		labels = append(labels, x.Label)
+	}
+	if w == "" {
+		return "", errors.New("the session has no active window")
+	}
+	return "", fmt.Errorf("the session has no window %q (it has %v)", w, labels)
+}
+
+type attacher struct {
+	o           Options
+	ep          endpoint
+	ct          *control
+	sid, bid    string
+	s           *stream
+	f           *msgFilter
+	modes       screenModes
+	mu          sync.Mutex // Out
+	painted     bool
+	restored    bool
+	titlePushed bool
+	resumes     int // dropped streams resumed (tests)
+	reopens     int // streams started over and repainted (tests)
+}
+
+func (a *attacher) write(b []byte) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.restored {
+		a.o.Out.Write(b)
+	}
+}
+
+func (a *attacher) resize(ctx context.Context) {
+	if a.o.ReadOnly || a.o.Size == nil {
+		return
+	}
+	if w, h, err := a.o.Size(); err == nil && w > 0 && h > 0 {
+		a.ct.blockCall(ctx, "com.superlogical.terminal.resize", a.sid, a.bid, map[string]int{"columns": w, "rows": h}, nil)
+	}
+}
+
+// open starts a fresh stream: a ticket and a HELLO, the Ghostty snapshot
+// skipped (it's for Ghostty-based clients), then the screen painted from
+// terminal.format, which kitty and any VT terminal can play.
+func (a *attacher) open(ctx context.Context, first bool) error {
+	if a.s != nil {
+		a.s.close()
+	}
+	s, err := openStream(ctx, a.ep, a.ct, a.sid, a.bid)
+	if err != nil {
+		return err
+	}
+	a.s = s
+	a.f = newMsgFilter(s.nonce)
+	sctx, stop := context.WithTimeout(ctx, 15*time.Second)
+	defer stop()
+	var pre, held []byte
+	for {
+		b, err := s.read(sctx)
+		if err != nil {
+			return fmt.Errorf("reading the terminal snapshot: %w", err)
+		}
+		pre = append(pre, b...)
+		if rest, ok := skipSnapshot(pre, s.nonce); ok {
+			held = rest
+			break
+		}
+	}
+	var fm struct {
+		Content string `json:"content"`
+	}
+	if err := a.ct.blockCall(ctx, "com.superlogical.terminal.format", a.sid, a.bid, map[string]any{
+		"format": "vt", "extra_charsets": true, "extra_cursor": true, "extra_hyperlink": true,
+		"extra_keyboard": true, "extra_kitty_keyboard": true, "extra_modes": true, "extra_palette": true,
+		"extra_protection": true, "extra_scrolling_region": true, "extra_style": true, "extra_tabstops": true,
+	}, &fm); err != nil {
+		return err
+	}
+	var lead string
+	if first {
+		if a.o.Title != "" {
+			lead = "\x1b[22;0t\x1b]2;" + a.o.Title + "\x07" // push the title, set ours
+			a.titlePushed = true
+		}
+		// Scroll what's on screen into the scrollback instead of erasing it.
+		if a.o.Size != nil {
+			if _, h, err := a.o.Size(); err == nil && h > 0 {
+				lead += fmt.Sprintf("\x1b[%d;1H", h) + string(repeat('\n', h))
+			}
+		}
+		lead += "\x1b[H"
+	} else {
+		lead = "\x1b[H\x1b[2J" // a repaint after the stream restarted
+		a.reopens++
+	}
+	a.modes = screenModes{}
+	a.modes.see([]byte(fm.Content))
+	a.write([]byte(lead + fm.Content))
+	a.emit(held)
+	a.painted = true
+	return nil
+}
+
+func repeat(c byte, n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = c
+	}
+	return b
+}
+
+// end is why the stream loop stopped.
+type end struct {
+	res Result
+	err error
+}
+
+// emit writes the program's bytes and acts on Rex's messages. It returns
+// an end when the program exited.
+func (a *attacher) emit(b []byte) *end {
+	out, msgs := a.f.feed(b)
+	a.modes.see(out)
+	a.write(out)
+	for _, m := range msgs {
+		var mm struct {
+			Type     string `json:"type"`
+			ExitCode *int   `json:"exit_code"`
+		}
+		if json.Unmarshal(m, &mm) == nil && mm.Type == "child_exited" {
+			r := "the program exited"
+			if mm.ExitCode != nil {
+				r = fmt.Sprintf("the program exited (code %d)", *mm.ExitCode)
+			}
+			return &end{res: Result{Reason: r}}
+		}
+	}
+	return nil
+}
+
+func (a *attacher) run(ctx context.Context) (Result, error) {
+	done := make(chan end, 4)
+	go func() { done <- a.streamLoop(ctx) }()
+	go func() { done <- a.inputLoop(ctx) }()
+	go func() {
+		for {
+			select {
+			case ev := <-a.ct.events:
+				if ev.Name == "block_closed" && blockClosed(ev.Raw, a.bid) {
+					done <- end{res: Result{Reason: "the terminal closed"}}
+					return
+				}
+			case <-a.ct.done:
+				done <- end{err: errors.New("lost the connection to Rex")}
+				return
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	for {
+		select {
+		case <-a.o.Resized:
+			a.resize(ctx)
+		case e := <-done:
+			return e.res, e.err
+		case <-ctx.Done():
+			return Result{Reason: "interrupted"}, ctx.Err()
+		}
+	}
+}
+
+func blockClosed(raw json.RawMessage, bid string) bool {
+	var e struct {
+		Payload struct {
+			BlockID string `json:"block_id"`
+		} `json:"payload"`
+	}
+	return json.Unmarshal(raw, &e) == nil && e.Payload.BlockID == bid
+}
+
+// streamLoop copies the stream to Out. A connection that drops is resumed
+// from the first byte not yet shown; one Rex asks to restart is reopened
+// and repainted.
+func (a *attacher) streamLoop(ctx context.Context) end {
+	for {
+		b, err := a.s.read(ctx)
+		if err == nil {
+			if e := a.emit(b); e != nil {
+				return *e
+			}
+			continue
+		}
+		if ctx.Err() != nil {
+			return end{res: Result{Reason: "interrupted"}}
+		}
+		code, reason := closeStatus(err)
+		switch code {
+		case 1000:
+			return end{res: Result{Reason: "the terminal stream ended"}}
+		case blockClosedStatus:
+			return end{res: Result{Reason: "the terminal closed"}}
+		case 1013: // more output piled up than Rex could keep: start over
+			if err := a.open(ctx, false); err != nil {
+				return end{err: err}
+			}
+			continue
+		case 1001:
+			if reason == "data provider canceled" {
+				return end{res: Result{Reason: "Rex stopped the stream (is the server shutting down?)"}}
+			}
+		}
+		if err := a.reconnect(ctx); err != nil {
+			return end{err: err}
+		}
+	}
+}
+
+// reconnect resumes a dropped stream, retrying for as long as Rex keeps
+// it; if Rex refuses the resume, it starts a new stream and repaints.
+func (a *attacher) reconnect(ctx context.Context) error {
+	deadline := time.Now().Add(max(a.s.keep, 5*time.Second))
+	wait := 100 * time.Millisecond
+	for {
+		err := a.s.resume(ctx)
+		if err == nil {
+			a.resumes++
+			return nil
+		}
+		var rej RejectError
+		if errors.As(err, &rej) {
+			return a.open(ctx, false)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("lost the terminal stream: %w", err)
+		}
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		wait = min(wait*2, 2*time.Second)
+	}
+}
+
+// inputLoop types In into the block until the detach key.
+func (a *attacher) inputLoop(ctx context.Context) end {
+	buf := make([]byte, 32<<10)
+	var carry []byte
+	for {
+		n, err := a.o.In.Read(buf)
+		if n > 0 {
+			b := append(carry, buf[:n]...)
+			carry = nil
+			if i := a.o.Detach.find(b); i >= 0 {
+				if err := a.send(ctx, b[:i]); err != nil {
+					return end{err: err}
+				}
+				return end{res: Result{Detached: true, Reason: "detached"}}
+			}
+			b, carry = splitUTF8(b)
+			carry = append([]byte(nil), carry...)
+			if err := a.send(ctx, b); err != nil {
+				return end{err: err}
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return end{res: Result{Detached: true, Reason: "input closed"}}
+			}
+			return end{err: err}
+		}
+	}
+}
+
+func (a *attacher) send(ctx context.Context, b []byte) error {
+	if len(b) == 0 || a.o.ReadOnly {
+		return nil
+	}
+	return a.ct.blockCall(ctx, "com.superlogical.terminal.write", a.sid, a.bid, map[string]string{"data": string(b)}, nil)
+}
+
+// restore leaves the user's terminal as attach found it: modes off, the
+// alternate screen left if the program was in it, the title popped.
+func (a *attacher) restore() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.restored || !a.painted {
+		a.restored = true
+		return
+	}
+	a.restored = true
+	s := resetModes
+	if a.modes.alt {
+		s += "\x1b[?1049l"
+	}
+	if a.titlePushed {
+		s += "\x1b[23;0t"
+	}
+	a.o.Out.Write([]byte(s + "\r\n"))
+}

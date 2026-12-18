@@ -11,6 +11,7 @@ package driver
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/smolmesh/smolmesh/internal/spec"
 )
@@ -113,6 +114,15 @@ type Capture struct {
 type View struct {
 	AppAttached  bool   // a Rex app client is attached to the session
 	FocusedBlock string // the focused block of the session's active window
+	// Attached are the blocks a terminal attached with `smolmesh attach`
+	// owns: someone is at that pane, whatever Rex.app shows.
+	Attached []string
+}
+
+// Watched reports whether a person is at the block's pane: Rex.app shows
+// it focused, or a `smolmesh attach` terminal holds it.
+func (v View) Watched(block string) bool {
+	return (v.AppAttached && v.FocusedBlock == block) || slices.Contains(v.Attached, block)
 }
 
 // EventKind names the Rex events the broker follows.

@@ -43,6 +43,7 @@ import (
 	"sync"
 
 	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/smolmesh/smolmesh/internal/rexattach"
 	"github.com/smolmesh/smolmesh/internal/screen"
 )
 
@@ -628,6 +629,12 @@ type viewResult struct {
 		ID           string `json:"window_id"`
 		Label        string `json:"label"`
 		FocusedBlock string `json:"focused_block_id"`
+		Layers       []struct {
+			Blocks []struct {
+				ID    string `json:"block_id"`
+				Owner string `json:"owner"` // the client that owns it (sets its size)
+			} `json:"blocks"`
+		} `json:"layers"`
 	} `json:"windows"`
 }
 
@@ -637,15 +644,18 @@ func (d *Driver) view(ctx context.Context, session string) (viewResult, error) {
 	return v, err
 }
 
-// View reports whether a Rex app client is attached to the session and
-// which block of its active window is focused. Rex 1.0.1 has no per-client
+// View reports whether a Rex app client is attached to the session, which
+// block of its active window is focused, and which blocks a terminal
+// attached with `smolmesh attach` owns. Rex 1.0.1 has no per-client
 // focus, and focus changes arrive only as session_view_changed and
 // active_window_changed, so this is a sample, taken when asked.
 func (d *Driver) View(ctx context.Context, sessionID string) (driver.View, error) {
 	var cl struct {
 		Clients []struct {
+			ID   string `json:"client_id"`
 			Info struct {
 				Kind string `json:"kind"`
+				Name string `json:"name"`
 			} `json:"info"`
 			State string `json:"connection_state"`
 		} `json:"clients"`
@@ -654,11 +664,18 @@ func (d *Driver) View(ctx context.Context, sessionID string) (driver.View, error
 		return driver.View{}, err
 	}
 	var v driver.View
+	attach := map[string]bool{} // connected `smolmesh attach` clients
 	for _, c := range cl.Clients {
 		// A lost connection may come back within 60 s, but nobody is
 		// looking through it now.
-		if c.Info.Kind == "app" && c.State != "lost" {
+		if c.State == "lost" {
+			continue
+		}
+		if c.Info.Kind == "app" {
 			v.AppAttached = true
+		}
+		if c.Info.Name == rexattach.ClientName {
+			attach[c.ID] = true
 		}
 	}
 	sv, err := d.view(ctx, sessionID)
@@ -668,6 +685,13 @@ func (d *Driver) View(ctx context.Context, sessionID string) (driver.View, error
 	for _, w := range sv.Windows {
 		if w.ID == sv.ActiveWindow {
 			v.FocusedBlock = w.FocusedBlock
+		}
+		for _, l := range w.Layers {
+			for _, b := range l.Blocks {
+				if attach[b.Owner] {
+					v.Attached = append(v.Attached, b.ID)
+				}
+			}
 		}
 	}
 	return v, nil

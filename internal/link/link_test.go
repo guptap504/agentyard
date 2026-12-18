@@ -754,3 +754,24 @@ func shortTemp(t *testing.T) (string, error) {
 	}
 	return dir, err
 }
+
+func TestAttachSSHArgs(t *testing.T) {
+	h := config.Host{Name: "devbox", URL: "ssh://me@devbox:2222", Smolmesh: "~/bin/smolmesh", Home: "/srv/sm home", SSHArgs: []string{"-i", "/k/id"}}
+	args, err := AttachSSHArgs(h, "trainer", "agent", true, "ctrl-]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(args, " ")
+	want := "-t -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -p 2222 -i /k/id -- me@devbox " +
+		"~/bin/smolmesh attach --home '/srv/sm home' --window agent --read-only --detach-key 'ctrl-]' trainer"
+	if got != want {
+		t.Fatalf("args:\n got %s\nwant %s", got, want)
+	}
+	if strings.Contains(got, "BatchMode") {
+		t.Error("attach is interactive: ssh may need to ask")
+	}
+	args, _ = AttachSSHArgs(config.Host{Name: "d", URL: "ssh://d"}, "x", "", false, `ctrl-\`)
+	if got := args[len(args)-1]; got != "smolmesh attach x" {
+		t.Errorf("defaults: remote command %q", got)
+	}
+}

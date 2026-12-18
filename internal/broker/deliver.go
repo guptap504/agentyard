@@ -319,7 +319,7 @@ func (b *Broker) pumpOnce(a *agent) bool {
 
 // presenceOf applies §3's "Human active" to a fresh read. Callers hold mu.
 func (b *Broker) presenceOf(a *agent, v driver.View, res screen.Result, now time.Time) presence {
-	if !v.AppAttached || v.FocusedBlock != a.block.ID {
+	if !v.Watched(a.block.ID) {
 		return notFocused
 	}
 	if res.Box != state.BoxEmpty {

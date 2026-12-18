@@ -234,6 +234,10 @@ func (b *Broker) checkReady(a *agent, l stateView) {
 		rep.Done(progress.StepReady, msg, detail, rep.Total())
 		return
 	}
+	if l.st == state.Error && l.why == state.ReasonStartTimeout && a.block.ID != "" {
+		b.launchTimedOut(a, rep, msg, hint, detail) // reads the window, then fails it
+		return
+	}
 	rep.FinalFail(progress.StepReady, msg, hint, detail)
 }
 

@@ -219,3 +219,21 @@ func sgrFaint(params string, faint bool) bool {
 	}
 	return faint
 }
+
+// Text is a capture as plain lines, blank ones at the end dropped: what a
+// person would read on the screen. Only the last rows lines count (all of
+// them if rows is 0).
+func Text(capture string, rows int) []string {
+	lines := strings.Split(capture, "\n")
+	if rows > 0 && len(lines) > rows {
+		lines = lines[len(lines)-rows:]
+	}
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		out = append(out, strings.TrimRight(plain(parseLine(l)), " \t\u00a0"))
+	}
+	for len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
+		out = out[:len(out)-1]
+	}
+	return out
+}

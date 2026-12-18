@@ -54,6 +54,7 @@ type Model struct {
 	toast      string
 	toastErr   bool
 	toastUntil time.Time
+	toastAt    time.Time
 	busy       map[string]string // agent (or "" for the mesh) → what's being done
 
 	evStop   context.CancelFunc // the events subscription, while there's one
@@ -151,13 +152,14 @@ func (m *Model) run(key, doing string, fn func() (string, error)) tea.Cmd {
 	}
 }
 
+// say shows text in the footer: for 4 s, or an error until a key is
+// pressed (at least 2 s after it came).
 func (m *Model) say(text string, isErr bool) {
-	m.toast, m.toastErr = text, isErr
-	d := 4 * time.Second
+	m.toast, m.toastErr, m.toastAt = text, isErr, time.Now()
+	m.toastUntil = m.toastAt.Add(4 * time.Second)
 	if isErr {
-		d = 10 * time.Second
+		m.toastUntil = m.toastAt.Add(24 * time.Hour)
 	}
-	m.toastUntil = time.Now().Add(d)
 }
 
 // --- tea.Model ---
@@ -191,8 +193,21 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.events.ch = msg.ch
 		return m, waitEvent(msg.ch)
 	case eventMsg:
-		m.events.add(progress.Event(msg))
-		return m, waitEvent(m.events.ch)
+		e := progress.Event(msg)
+		m.events.add(e)
+		if e.Final() && e.Agent != "" {
+			// A start or a restart ended: say how, wherever the user is.
+			if e.Status == progress.Fail {
+				s := e.Agent + ": " + e.Msg
+				if h := e.Str(progress.DetailHint); h != "" {
+					s += " → " + h
+				}
+				m.say(s, true)
+			} else if e.Op == progress.OpUp || e.Op == progress.OpOpen || e.Op == progress.OpRestart {
+				m.say(e.Agent+": "+e.Msg, false)
+			}
+		}
+		return m, tea.Batch(waitEvent(m.events.ch), m.snapshot())
 	case eventsEndMsg:
 		m.evActive = false
 		if m.evStop != nil {
@@ -231,6 +246,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	k, ok := msg.(tea.KeyPressMsg)
 	if !ok {
 		return m, nil
+	}
+	if m.toastErr && m.toast != "" && time.Since(m.toastAt) > 2*time.Second {
+		m.toast = "" // read: the key does what it does too
 	}
 	if m.help {
 		m.help = false
@@ -373,7 +391,12 @@ func (m *Model) header() string {
 			}
 		}
 		if d.MeshError != "" {
-			parts = append(parts, sErr.Render("mesh.yaml has errors: the daemon runs the last good one"))
+			parts = append(parts, sErr.Render("mesh.yaml has errors: the daemon runs the last good one (4 shows them)"))
+		}
+		if d.Notice != "" {
+			parts = append(parts, sWarn.Render("⚠ "+d.Notice))
+		} else if d.LastError != "" {
+			parts = append(parts, sErr.Render("✗ login: "+d.LastError))
 		}
 	} else if m.loaded {
 		parts = append(parts, sGrey.Render("○ no daemon")+sFaint.Render(" (U starts the resident agents)"))
@@ -392,10 +415,28 @@ func (m *Model) header() string {
 			parts = append(parts, sErr.Render("⇄ "+l.Host+" down"))
 		}
 	}
+	if n := len(m.snap.Warnings); n > 0 {
+		parts = append(parts, sWarn.Render(fmt.Sprintf("⚠ %d config warning(s) (4 shows them)", n)))
+	}
 	if n := len(m.snap.Git); n > 0 {
 		parts = append(parts, sWarn.Render(fmt.Sprintf("⚠ .git changed in %d project(s)", n)))
 	}
-	line1 := left + "  " + strings.Join(parts, sFaint.Render("  ·  "))
+	// As many items per line as fit: none is cut off.
+	sep := sFaint.Render("  ·  ")
+	line1, cur := "", left
+	for _, p := range parts {
+		if lipgloss.Width(cur+sep+p) > m.w && cur != left {
+			line1 += cur + "\n"
+			cur = "  " + p
+			continue
+		}
+		if cur == left {
+			cur += "  " + p
+		} else {
+			cur += sep + p
+		}
+	}
+	line1 += cur
 	var tabs []string
 	for i, n := range tabNames {
 		label := fmt.Sprintf("%d %s", i+1, n)
@@ -410,7 +451,7 @@ func (m *Model) header() string {
 			tabs = append(tabs, sTabOff.Render(label))
 		}
 	}
-	return truncate(line1, m.w) + "\n" + strings.Join(tabs, "   ")
+	return line1 + "\n" + strings.Join(tabs, "   ")
 }
 
 func (m *Model) footer() string {
@@ -418,10 +459,17 @@ func (m *Model) footer() string {
 	switch {
 	case m.toast != "" && time.Now().Before(m.toastUntil):
 		if m.toastErr {
-			line = sErr.Render("✗ " + m.toast)
-		} else {
-			line = sOK.Render("✓ ") + m.toast
+			// The whole error, up to 4 lines: it is what to do next.
+			lines := strings.Split(wrap("✗ "+m.toast, max(20, m.w-2)), "\n")
+			if len(lines) > 4 {
+				lines = append(lines[:3], truncate(strings.Join(lines[3:], " "), m.w-2))
+			}
+			for i := range lines {
+				lines[i] = sErr.Render(lines[i])
+			}
+			return strings.Join(lines, "\n")
 		}
+		line = sOK.Render("✓ ") + m.toast
 	case len(m.busy) > 0:
 		var parts []string
 		for _, k := range sortedKeys(m.busy) {
@@ -433,7 +481,7 @@ func (m *Model) footer() string {
 		}
 		line = sAccent.Render("◌ " + strings.Join(parts, " · "))
 	case m.snap.Err != nil:
-		line = sErr.Render(m.snap.Err.Error())
+		return sErr.Render(wrap("✗ "+m.snap.Err.Error(), max(20, m.w-2)))
 	default:
 		line = m.hints()
 	}

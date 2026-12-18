@@ -253,6 +253,9 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 		return "start failed" + reason(d, "error"), "31"
 	case "agent_exited":
 		s := "the agent exited"
+		if w := detailStr(d, "window"); w != "" {
+			s = "the agent exited at launch: " + w
+		}
 		if b, _ := d["redeliver"].(bool); b {
 			s += "; its message will be delivered again"
 		}

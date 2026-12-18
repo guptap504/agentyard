@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/state"
 )
@@ -30,8 +31,31 @@ func (m *Model) selected() (registry.Card, bool) {
 	return m.snap.Cards[m.agents.sel], true
 }
 
-func running(s state.State) bool {
-	return s != state.Stopped && s != state.Unknown
+// running reports whether the agent has something running to stop. An
+// agent whose start failed (error, start_failed) has nothing: s starts it.
+func running(c registry.Card) bool {
+	switch c.State {
+	case state.Stopped, state.Unknown:
+		return false
+	case state.Error:
+		return c.StateReason == nil || !state.Reason(*c.StateReason).StartFailed()
+	}
+	return true
+}
+
+// cardState is the state cell: the state, or for an error what kind.
+func cardState(c registry.Card) string {
+	if c.State == state.Error && c.StateReason != nil {
+		switch state.Reason(*c.StateReason) {
+		case state.ReasonStartFailed:
+			return sErr.Render("✗ failed")
+		case state.ReasonNoDiskSpace:
+			return sErr.Render("✗ no disk")
+		case state.ReasonStartTimeout:
+			return sErr.Render("✗ timeout")
+		}
+	}
+	return stateText(c.State)
 }
 
 func (v *agentsView) key(m *Model, k tea.KeyPressMsg) tea.Cmd {
@@ -68,7 +92,7 @@ func (v *agentsView) key(m *Model, k tea.KeyPressMsg) tea.Cmd {
 			m.say("an ephemeral worker ends with its task (smolmesh discard removes one now)", true)
 			return nil
 		}
-		if running(c.State) {
+		if running(c) {
 			return m.run(a, "stopping", func() (string, error) { return a + " stopped", m.b.Stop(m.ctx, a) })
 		}
 		return m.run(a, "starting", func() (string, error) {
@@ -140,7 +164,7 @@ func (v *agentsView) view(m *Model, w, h int) string {
 		if c.Kind == "orchestrator" {
 			name += sFaint.Render(" ⌘")
 		}
-		st := stateText(c.State)
+		st := cardState(c)
 		if busy, ok := m.busy[c.Address]; ok {
 			st = sAccent.Render("◌ " + busy)
 		}
@@ -191,8 +215,19 @@ func (m *Model) agentDetail(c registry.Card, w int) string {
 		title += sFaint.Render(" (" + strings.ReplaceAll(*c.StateReason, "_", " ") + ")")
 	}
 	b.WriteString(title + "\n")
-	if l, ok := m.snap.Live[c.Address]; ok && l.StartError != "" {
-		b.WriteString(sErr.Render(wrap(l.StartError, w)) + "\n")
+	if why := m.whyFailed(c); why != "" {
+		b.WriteString("\n" + sErr.Render(wrap("✗ "+why, w)) + "\n")
+		var next []string
+		switch {
+		case c.State == state.Error && c.StateReason != nil && state.Reason(*c.StateReason) == state.ReasonStartTimeout:
+			next = append(next, sKey.Render("r")+" restarts it")
+		case strings.Contains(why, "template"):
+			next = append(next, sKey.Render("e")+" fixes its setup", sKey.Render("s")+" tries again")
+		default:
+			next = append(next, sKey.Render("s")+" tries again")
+		}
+		next = append(next, sKey.Render("o")+" shows its window in Rex.app", sKey.Render("4")+" has every step")
+		b.WriteString(sFaint.Render(strings.Join(next, " · ")) + "\n")
 	}
 	if c.Description != nil && *c.Description != "" {
 		b.WriteString(sFaint.Render(wrap(*c.Description, w)) + "\n")
@@ -220,7 +255,7 @@ func (m *Model) agentDetail(c registry.Card, w int) string {
 	}
 	line("inbound", inbound)
 	line("session", c.RexSession)
-	if c.Stale != nil && *c.Stale {
+	if c.Stale != nil && *c.Stale && running(c) {
 		line("config", sWarn.Render("changed since it started: r restarts it"))
 	}
 
@@ -268,6 +303,54 @@ func (m *Model) agentDetail(c registry.Card, w int) string {
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// whyFailed is why the agent's start failed or it's in error: the
+// daemon's reason, else its last failed progress event with the hint.
+func (m *Model) whyFailed(c registry.Card) string {
+	why := ""
+	if l, ok := m.snap.Live[c.Address]; ok && l.StartError != "" {
+		why = l.StartError
+	} else if c.State != state.Error && c.State != state.Blocked {
+		return ""
+	}
+	// The start's own failure event has the hint, and a build's output
+	// the command that failed.
+	lastCmd := ""
+	for i := len(m.events.list) - 1; i >= 0; i-- {
+		e := m.events.list[i]
+		if e.Agent != c.Address {
+			continue
+		}
+		if e.Status == progress.Fail && why == "" {
+			why = e.Msg
+		}
+		if e.Status == progress.Fail && !strings.Contains(why, "→") {
+			if h := e.Str(progress.DetailHint); h != "" {
+				why += " → " + h
+			}
+			for j := i - 1; j >= 0 && j > i-40; j-- {
+				if p := m.events.list[j]; p.Agent == c.Address && strings.HasPrefix(p.Msg, "+ ") {
+					lastCmd = strings.TrimPrefix(p.Msg, "+ ")
+					break
+				}
+			}
+			break
+		}
+		if e.Status == progress.Start && e.Step == progress.StepSpec {
+			break // a newer start: its failure isn't in yet
+		}
+	}
+	if lastCmd != "" && strings.Contains(why, "init") {
+		why += " (the last setup command was: " + lastCmd + ")"
+	}
+	if why != "" {
+		return why
+	}
+	if c.StateReason != nil && *c.StateReason != "" {
+		return "it's in error (" + strings.ReplaceAll(string(*c.StateReason), "_", " ") + "); smolmesh log --agent " + c.Address + " has more"
+	}
+	return ""
 }
 
 func orNone(xs []string) string {

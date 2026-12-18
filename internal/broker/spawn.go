@@ -38,6 +38,7 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 	if a.m.State(b.clk.Now()) == state.Stopped && !a.spawning {
 		a.relaunch = true
 		a.forgetFailure() // a person asked: try now, whatever failed before
+		a.vmReset = false
 		a.op, a.rep = op, progress.NewReporter(b.sink(), addr, op, b.clk.Now)
 		b.kick(a)
 	}
@@ -58,6 +59,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	b.mu.Lock()
 	a.spawning = true
 	a.spawns++
+	a.launchErr = ""
 	if d != nil {
 		a.inflight = d
 		d.launch = true
@@ -113,7 +115,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 			rep.OK(progress.StepHarness, "SessionStart (before the launch command returned)", nil)
 		}
 	}
-	detail := map[string]any{"template": p.Template.Hash, "built": built, "created": created, "block": blk.ID, "continue": recover}
+	detail := map[string]any{"template": p.Template.Hash, "built": built, "created": created, "block": blk.ID, "continue": a.continued}
 	if d != nil {
 		d.attempts++
 		d.sentAt = now
@@ -283,6 +285,13 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	if unwatch != nil {
 		unwatch()
 	}
+	b.mu.Lock()
+	dead := a.deadLaunch
+	a.deadLaunch = driver.Block{}
+	b.mu.Unlock()
+	if dead.ID != "" {
+		_ = rex.CloseBlock(ctx, dead.SessionID, dead.ID) // the last launch's dead window
+	}
 	_, exists, err := rex.FindSession(ctx, p.Rex.Session)
 	if err != nil {
 		return
@@ -297,6 +306,9 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	// Recovery continues the conversation that was cut off, if there is
 	// one: `claude --continue` with none to continue exits at once.
 	cont := recover && has
+	b.mu.Lock()
+	a.continued = cont
+	b.mu.Unlock()
 	launch := p.Rex.NewSession.Argv
 	if exists {
 		launch = p.Rex.NewWindow.Argv
@@ -451,9 +463,13 @@ func (b *Broker) onRexEvent(ev driver.Event) {
 		}
 		b.applyOSC(a, ev.Status, now)
 	case driver.EventChildExited:
-		if a.exiting && ev.ExitCode == 0 {
+		switch {
+		case a.exiting && ev.ExitCode == 0:
 			b.userStopped(a, "exit") // /exit in the pane: SessionEnd, then exit 0
-		} else {
+		case b.preSession(a, now):
+			b.launchExited(a) // reads the window for why; releases mu
+			return
+		default:
 			b.exited(a)
 		}
 	case driver.EventBlockClosed:
@@ -557,7 +573,12 @@ func (b *Broker) exited(a *agent) {
 	a.inflight, a.turn = nil, nil
 	if rep := a.ready; rep != nil && a.launched {
 		a.ready = nil
-		rep.FinalFail(progress.StepReady, "the harness exited before it was ready", "smolmesh log --agent "+a.addr, map[string]any{progress.DetailState: string(state.Stopped)})
+		msg, detail := "the harness exited before it was ready", map[string]any{progress.DetailState: string(state.Stopped)}
+		if a.launchErr != "" {
+			msg += "; its window shows: " + a.launchErr
+			detail["window"] = a.launchErr
+		}
+		rep.FinalFail(progress.StepReady, msg, "smolmesh open "+a.addr+" to see its window; smolmesh log --agent "+a.addr, detail)
 	}
 	redone := ""
 	if redo != nil && redo.kind != kindBrief && !obsolete(redo) && (redo.kind != kindTask || redo.task.open()) {
@@ -578,11 +599,19 @@ func (b *Broker) exited(a *agent) {
 	default:
 		// Nothing to redo, so nothing starts it again: it's stopped, and a
 		// stopped agent's VM doesn't stay up (8 GB) on its own.
-		b.note(a.addr, progress.OpRecover, progress.StepRecover, "the harness exited with no hook (its VM, exec or Rex died); nothing was in flight, so it stays stopped until a message or smolmesh up, and its VM is stopped", nil)
+		why := "the harness exited with no hook (its VM, exec or Rex died)"
+		if a.launchErr != "" {
+			why = "the harness exited at launch (its window's reason is above)"
+		}
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, why+"; nothing was in flight, so it stays stopped until a message or smolmesh up, and its VM is stopped", nil)
 		a.stopWhy = "idle_exit"
 		vm, addr := vmName(a.spec), a.addr
 		b.clk.AfterFunc(0, func() { _ = b.finishStop(addr, vm, session) })
 	}
-	b.audit(audit.Entry{Kind: "agent_exited", Agent: a.addr, Detail: map[string]any{"redeliver": redo != nil}})
+	xd := map[string]any{"redeliver": redo != nil}
+	if a.launchErr != "" {
+		xd["window"] = a.launchErr
+	}
+	b.audit(audit.Entry{Kind: "agent_exited", Agent: a.addr, Detail: xd})
 	b.persistLocked()
 }

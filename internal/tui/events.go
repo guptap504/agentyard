@@ -22,6 +22,7 @@ type eventsView struct {
 }
 
 func (v *eventsView) add(e progress.Event) {
+	e.Msg = cleanLine(e.Msg)
 	v.list = append(v.list, e)
 	if len(v.list) > maxEvents {
 		v.list = v.list[len(v.list)-maxEvents:]
@@ -75,8 +76,20 @@ func (v *eventsView) view(m *Model, w, h int) string {
 		title += sFaint.Render("  live")
 	}
 	b.WriteString(title + "\n")
+	var top []string
+	if d := m.snap.Daemon; d != nil && d.MeshError != "" {
+		top = append(top, sErr.Render(wrap("✗ mesh.yaml didn't load (the daemon runs the last good one): "+d.MeshError, w-2)))
+	}
+	for _, x := range m.snap.Warnings {
+		top = append(top, sWarn.Render(wrap("⚠ "+x, w-2)))
+	}
+	if len(top) > 0 {
+		s := strings.Join(top, "\n")
+		b.WriteString(s + "\n\n")
+		h -= lipgloss.Height(s) + 1
+	}
 	end := max(0, len(v.list)-v.scroll)
-	start := max(0, end-(h-1))
+	start := max(0, end-max(1, h-1))
 	if len(v.list) == 0 {
 		b.WriteString(sFaint.Render("  nothing yet: starts, builds and recovery show here as they happen"))
 	}
@@ -102,9 +115,37 @@ func eventLine(e progress.Event, w int, withAgent bool) string {
 			msg += sFaint.Render(" · " + hint)
 		}
 	}
-	line := mark + " " + fit(sFaint.Render(e.Step), 9) + " " + msg
+	line := mark + " " + fit(sFaint.Render(stepName(e.Step)), 9) + " " + msg
 	if withAgent {
 		line = sFaint.Render(e.Time.Local().Format("15:04:05")) + " " + fit(e.Agent, 12) + " " + line
 	}
 	return truncate(line, w)
+}
+
+// stepName is a step as the Events tab shows it: the template build's
+// sub-steps as build.
+func stepName(step string) string {
+	if strings.HasPrefix(step, progress.StepTemplate) && step != progress.StepTemplate {
+		return "build"
+	}
+	return step
+}
+
+// cleanLine is a line of program output as plain text: what a terminal
+// would leave of it (after the last carriage return), without escape
+// sequences or other control characters (spinners, progress bars).
+func cleanLine(s string) string {
+	s = stripANSI(s)
+	if i := strings.LastIndex(strings.TrimRight(s, "\r"), "\r"); i >= 0 {
+		s = s[i+1:]
+	}
+	return strings.Map(func(r rune) rune {
+		if r == '\t' {
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
 }

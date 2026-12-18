@@ -74,6 +74,12 @@ type fakeClaude struct {
 	noStart  bool     // never sends SessionStart
 	early    string   // sends SessionStart with this tty before the launch command returns (a warm VM)
 	dialog   []string // shows this dialog after SessionStart instead of the box
+	// crashes launches die at once with crash on their window (no
+	// SessionStart): smolvm's error, a missing binary. hang shows it and
+	// keeps running, with no SessionStart.
+	crashes int
+	crash   []string
+	hang    []string
 }
 
 type option func(*harness, *Config)
@@ -234,7 +240,24 @@ func (h *harness) onLaunch(l fake.Launch) {
 	c.block, c.session = l.Block.ID, l.Block.SessionID
 	c.launches++
 	noStart, dialog, early := c.noStart, c.dialog, c.early
+	crash, hang := []string(nil), c.hang
+	if c.crashes > 0 {
+		c.crashes--
+		crash = c.crash
+	}
 	h.mu.Unlock()
+	if crash != nil {
+		blk := l.Block.ID
+		h.clk.AfterFunc(100*time.Millisecond, func() {
+			h.rexFor(blk).SetDialog(blk, crash...)
+			h.rexFor(blk).Exit(blk)
+		})
+		return
+	}
+	if hang != nil {
+		h.rexFor(l.Block.ID).SetDialog(l.Block.ID, hang...)
+		return
+	}
 	if early != "" {
 		raw, _ := json.Marshal(map[string]any{"source": "startup"})
 		if _, err := h.b.Hook(name, wire.HookParams{Event: "SessionStart", Input: raw, TTY: early}, h.clk.Now()); err != nil {

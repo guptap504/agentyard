@@ -477,3 +477,55 @@ func TestEventsTab(t *testing.T) {
 		t.Errorf("frontend's detail shows its events:\n%s", screen(m))
 	}
 }
+
+func failedSnap() Snapshot {
+	s := meshSnap()
+	s.Cards[0].State, s.Cards[0].StateReason = state.Error, strp("start_failed")
+	s.Live = map[string]registry.Live{"backend": {State: state.Error, StateReason: state.ReasonStartFailed,
+		StartError: "the harness exited at launch: Error: agent operation failed: run interactive: File exists (os error 17)"}}
+	s.Warnings = []string{"project folder ~/code/gone is missing"}
+	return s
+}
+
+func TestFailedStartIsExplained(t *testing.T) {
+	m, b := newTest(t, failedSnap())
+	s := screen(m)
+	for _, want := range []string{"✗ failed", "File exists (os error 17)", "s tries again", "1 config warning"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("lacks %q:\n%s", want, s)
+		}
+	}
+	run(t, m, key("s"))
+	if !b.did("start [backend]") || b.did("stop backend") {
+		t.Errorf("s on a failed start starts it: %v", b.calls)
+	}
+	run(t, m, key("4"))
+	if !strings.Contains(screen(m), "project folder ~/code/gone is missing") {
+		t.Errorf("events tab lacks the warning:\n%s", screen(m))
+	}
+}
+
+func TestStartOutcomeIsSaid(t *testing.T) {
+	m, _ := newTest(t, meshSnap())
+	long := "error (start_timeout): no SessionStart within 10 s of the launch; its window shows: Error: connect ECONNREFUSED 10.0.0.1:443 / retrying in a while because the network is not up yet"
+	run(t, m, eventMsg(progress.Event{Time: time.Now(), Agent: "frontend", Op: progress.OpUp, Step: progress.StepReady, Status: progress.Fail, Msg: long,
+		Detail: map[string]any{progress.DetailHint: "smolmesh open frontend to see its window"}}))
+	s := screen(m)
+	if !strings.Contains(s, "ECONNREFUSED") || !strings.Contains(s, "smolmesh open frontend to see its window") {
+		t.Errorf("the failure isn't shown in full:\n%s", s)
+	}
+	// It stays through a refresh; a key (after a moment) clears it.
+	run(t, m, snapMsg(meshSnap()))
+	if !strings.Contains(screen(m), "ECONNREFUSED") {
+		t.Error("error gone on refresh")
+	}
+	m.toastAt = time.Now().Add(-3 * time.Second)
+	run(t, m, key("down"))
+	if strings.Contains(screen(m), "ECONNREFUSED") {
+		t.Error("error kept after a key")
+	}
+	run(t, m, eventMsg(progress.Event{Time: time.Now(), Agent: "frontend", Op: progress.OpUp, Step: progress.StepReady, Status: progress.OK, Msg: "idle and ready"}))
+	if !strings.Contains(screen(m), "frontend: idle and ready") {
+		t.Errorf("success not said:\n%s", screen(m))
+	}
+}

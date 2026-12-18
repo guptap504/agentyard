@@ -114,8 +114,17 @@ type agent struct {
 	vmRex       driver.Rex
 	stopVMWatch func()
 	cutOff      driver.Block
-	restartVM   bool       // its server died with the VM up: the next start restarts the VM
-	winMu       sync.Mutex // one OpenWindows at a time (spawn and open both call it)
+	restartVM   bool // its server died with the VM up: the next start restarts the VM
+	// launchErr is what the agent's window said when its harness died
+	// before SessionStart (the last lines, such as smolvm's error), until
+	// the next start or SessionStart. vmReset says this start already
+	// restarted the VM once to get past a broken exec.
+	launchErr   string
+	vmReset     bool
+	launchFails int          // launches in a row that died before SessionStart
+	continued   bool         // the last launch passed --continue
+	deadLaunch  driver.Block // the window a dead launch left (its error on it): closed at the next start
+	winMu       sync.Mutex   // one OpenWindows at a time (spawn and open both call it)
 
 	// worker: an ephemeral project's worker for one task (worker.go); nil
 	// for every other agent.

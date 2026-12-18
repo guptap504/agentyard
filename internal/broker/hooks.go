@@ -89,7 +89,7 @@ func (b *Broker) sessionStarted(a *agent, source, tty string, at time.Time) {
 	if tty != "" {
 		a.tty = tty
 	}
-	a.exiting = false
+	a.exiting, a.launchErr, a.vmReset, a.launchFails = false, "", false, 0
 	if a.ready != nil {
 		if a.launched {
 			detail := map[string]any{"source": source}

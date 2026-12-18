@@ -263,7 +263,7 @@ func (e *editForm) update(m *Model, msg tea.Msg) (modal, tea.Cmd) {
 		}
 		note := "settings saved"
 		for _, c := range m.snap.Cards {
-			if c.Address == e.agent && running(c.State) {
+			if c.Address == e.agent && running(c) {
 				note += ": restart " + e.agent + " (r) to apply them"
 			}
 		}

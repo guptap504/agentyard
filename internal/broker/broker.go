@@ -441,6 +441,14 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 	if f := a.startBlocked(); f != nil && st == state.Stopped && !a.spawning {
 		st, why, startErr = state.Error, f.reason, f.msg // a start that waits for a fix
 	}
+	if a.launchErr != "" && startErr == "" && !a.spawning && !a.stoppedByUser && !a.relaunch {
+		switch {
+		case st == state.Stopped: // its harness died at launch: nothing starts it until asked
+			st, why, startErr = state.Error, state.ReasonStartFailed, "the harness exited at launch: "+a.launchErr
+		case st == state.Error && why == state.ReasonStartTimeout:
+			startErr = "no SessionStart; its window shows: " + a.launchErr
+		}
+	}
 	l := registry.Live{State: st, StateReason: why, Inbox: a.inbox(), StartError: startErr}
 	if stale, known := a.stale(); st != state.Stopped && known {
 		l.Stale = &stale

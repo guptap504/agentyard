@@ -38,7 +38,7 @@ The integration tests never touch your default Rex server or `~/.claude`, and ne
 make gui                            # bin/smolmesh.app on macOS (drag it to /Applications), bin/smolmesh-gui elsewhere; needs Node
 ```
 
-Every agent in a sidebar and its windows as tabs, each a live terminal in the agent's VM, with Messages, Activity, Peers, add project and settings. ⌘K goes anywhere, ⌘J to whoever needs you, ⌘↑/↓ and ⌘1–9 switch agents and windows, ⌘T opens a shell in the VM, ⌘W closes it. Opening the app starts the daemon if none runs. See `gui/README.md`.
+Every agent in a sidebar and its windows as tabs, each a live terminal in the agent's VM, with Messages, Activity, Peers, add project and settings. ⌘K goes anywhere, ⌘J to whoever needs you, ⌘↑/↓ and ⌘1–9 switch agents and windows, ⌘T opens a shell in the VM, ⌘W closes it. Opening the app starts the daemon if none runs, and the daemon starts the Rex server if none runs. See `gui/README.md`.
 
 **When a VM restarts.** Changing an agent's settings never restarts it; it shows what changed above its terminal. A restart then restarts only the agent (Claude, with its conversation) in the same VM, so shells and anything running there carry on. The VM is replaced only when its template (image, setup, MCP packages, harness version) or its VM settings (folders, network, ports, tool layers, CPUs, memory) changed, which closes its shells and loses what was installed outside `/workspace`. The app says so and asks first.
 

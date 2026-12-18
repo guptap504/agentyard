@@ -305,6 +305,14 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	if dead.ID != "" {
 		_ = rex.CloseBlock(ctx, dead.SessionID, dead.ID) // the last launch's dead window
 	}
+	if !s.RexInVM() { // Rex may have quit since the daemon started
+		var started bool
+		if started, err = driver.StartRex(ctx, rex); err != nil {
+			return
+		} else if started {
+			rep.Info(progress.StepRex, "started the Rex server: none was running", nil)
+		}
+	}
 	_, exists, err := rex.FindSession(ctx, p.Rex.Session)
 	if err != nil {
 		return

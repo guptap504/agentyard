@@ -221,6 +221,13 @@ func Run(ctx context.Context, o Options) error {
 	if err := b.ListenAgents(ctx); err != nil {
 		return err
 	}
+	// Rex first: the broker subscribes to it. None running (the app opened
+	// before Rex, a reboot) isn't an error: start one.
+	if started, err := driver.StartRex(ctx, bcfg.Rex); err != nil {
+		return err
+	} else if started {
+		lg.Info("started the Rex server: none was running", "rex", orDefault(o.RexServer))
+	}
 	if err := b.Start(); err != nil {
 		return err
 	}

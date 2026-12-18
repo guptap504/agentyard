@@ -175,6 +175,22 @@ type ProgramStatus struct {
 	Msg   string
 }
 
+// ServerStarter is a Rex that can start its own server when none runs
+// (the real driver; fakes needn't).
+type ServerStarter interface {
+	// StartServer starts the server if none answers, and says whether it
+	// did.
+	StartServer(ctx context.Context) (started bool, err error)
+}
+
+// StartRex starts r's server if r can and none answers.
+func StartRex(ctx context.Context, r Rex) (bool, error) {
+	if s, ok := r.(ServerStarter); ok {
+		return s.StartServer(ctx)
+	}
+	return false, nil
+}
+
 // Rex drives the Rex server.
 type Rex interface {
 	// FindSession looks a session up by label.

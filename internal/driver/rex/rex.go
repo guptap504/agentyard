@@ -840,3 +840,31 @@ func (d *Driver) ReplaceBlock(ctx context.Context, sessionID, block string, argv
 	}
 	return nb, nil
 }
+
+// StartServer starts this driver's Rex server if none answers, and says
+// whether it did. It runs `rex server start`: a persistent server, not the
+// one rex's autostart makes, which quits once it has no sessions (see
+// WithAutostart). Only a local server is started: the default one or a
+// unix:// address. A host label or a TCP address is another machine's.
+func (d *Driver) StartServer(ctx context.Context) (bool, error) {
+	if _, err := d.serverInstance(ctx); err == nil {
+		return false, nil
+	}
+	if !d.localServer() {
+		return false, fmt.Errorf("no Rex server answers at %s; smolmesh starts only a local one", d.server)
+	}
+	if _, err := d.run.Run(ctx, append(d.global(), "server", "start"), nil); err != nil {
+		return false, fmt.Errorf("starting the Rex server (rex server start): %w", err)
+	}
+	if _, err := d.serverInstance(ctx); err != nil {
+		return true, fmt.Errorf("rex server start ran, but the server doesn't answer: %w", err)
+	}
+	return true, nil
+}
+
+// localServer reports whether the server is on this machine: the default
+// one, a unix:// address or a socket path.
+func (d *Driver) localServer() bool {
+	s := d.server
+	return s == "" || strings.HasPrefix(s, "unix://") || strings.HasPrefix(s, "/")
+}

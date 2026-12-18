@@ -538,6 +538,32 @@ const formatChunk = 983040
 
 // Capture reads the block's screen (VT, with the cursor) and whether its
 // program has exited.
+// ProgramStatus reads the block's OSC 7501 records (program_status).
+func (d *Driver) ProgramStatus(ctx context.Context, sessionID, block string) ([]driver.ProgramStatus, error) {
+	var out struct {
+		Records []struct {
+			ID           string `json:"id"`
+			App          string `json:"app"`
+			EffectiveApp string `json:"effective_app"`
+			State        string `json:"state"`
+			Kind         string `json:"kind"`
+			Msg          string `json:"msg"`
+		} `json:"records"`
+	}
+	if err := d.blockCall(ctx, sessionID, block, "program_status", nil, &out); err != nil {
+		return nil, err
+	}
+	recs := make([]driver.ProgramStatus, 0, len(out.Records))
+	for _, r := range out.Records {
+		app := r.App
+		if app == "" {
+			app = r.EffectiveApp
+		}
+		recs = append(recs, driver.ProgramStatus{ID: r.ID, App: app, State: r.State, Kind: r.Kind, Msg: r.Msg})
+	}
+	return recs, nil
+}
+
 func (d *Driver) Capture(ctx context.Context, block string) (driver.Capture, error) {
 	session, err := d.sessionOf(ctx, block)
 	if err != nil {

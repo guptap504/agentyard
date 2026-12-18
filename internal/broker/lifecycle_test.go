@@ -239,8 +239,9 @@ func TestReplayedSessionStartTypesBrief(t *testing.T) {
 }
 
 // A daemon restart: tasks, counters and blocks come back from the store.
-// Running agents are adopted and unknown until a hook; an undelivered
-// task is delivered; the in-progress one can be replied to; ids go on.
+// Running agents are adopted, in the state Claude's status says until a
+// hook; an undelivered task is delivered; the in-progress one can be
+// replied to; ids go on.
 func TestPersistAcrossRestart(t *testing.T) {
 	h := newHarness(t, withStore())
 	working(h)
@@ -249,10 +250,10 @@ func TestPersistAcrossRestart(t *testing.T) {
 	launches := len(h.rex.Launches())
 
 	h.restartBroker()
-	for _, a := range []string{"frontend", "backend"} {
-		live, _ := h.b.Live(t.Context())
-		if l := live[a]; l.State != state.Unknown || l.StateReason != state.ReasonBrokerRestart {
-			t.Errorf("%s after restart = %s (%s)", a, l.State, l.StateReason)
+	live, _ := h.b.Live(t.Context())
+	for a, want := range map[string]state.State{"frontend": state.Idle, "backend": state.Working} {
+		if l := live[a]; l.State != want {
+			t.Errorf("%s after restart = %s (%s), want %s from its status", a, l.State, l.StateReason, want)
 		}
 	}
 	if tk := h.task("t-1"); tk["status"] != wire.TaskWorking {
@@ -356,5 +357,18 @@ func TestStopWhileSenderWaits(t *testing.T) {
 	}
 	if st := h.state("backend"); st != state.Stopped {
 		t.Errorf("backend = %s", st)
+	}
+}
+
+// An adopted agent with no status record (none written, or it can't be
+// read) is unknown until its next hook.
+func TestAdoptedWithoutStatus(t *testing.T) {
+	h := newHarness(t, withStore())
+	be := h.up("backend")
+	h.rex.ClearStatus(be.block)
+	h.restartBroker()
+	live, _ := h.b.Live(t.Context())
+	if l := live["backend"]; l.State != state.Unknown || l.StateReason != state.ReasonBrokerRestart {
+		t.Errorf("after restart = %s (%s)", l.State, l.StateReason)
 	}
 }

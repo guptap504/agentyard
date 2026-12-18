@@ -73,6 +73,7 @@ type fakeBlock struct {
 	box         string
 	dialog      []string
 	writes      []string
+	status      map[string]driver.ProgramStatus // OSC 7501 records by app
 }
 
 // NewRex returns an empty Rex server.
@@ -329,13 +330,57 @@ func (r *Rex) emit(block string, ev driver.Event) {
 
 // Status writes Claude's root OSC 7501 record for the block.
 func (r *Rex) Status(block, state, msg string) {
-	r.emit(block, driver.Event{Kind: driver.EventProgramStatus, Status: driver.ProgramStatus{App: "claude-code", State: state, Msg: msg}})
+	r.StatusOf(block, "claude-code", state, "", msg)
 }
 
 // StatusOf writes another harness's root OSC 7501 record (agy's app is
 // "antigravity"; kind is permission, question or auth for blocked).
 func (r *Rex) StatusOf(block, app, state, kind, msg string) {
-	r.emit(block, driver.Event{Kind: driver.EventProgramStatus, Status: driver.ProgramStatus{App: app, State: state, Kind: kind, Msg: msg}})
+	st := driver.ProgramStatus{App: app, State: state, Kind: kind, Msg: msg}
+	r.keepStatus(block, st)
+	r.emit(block, driver.Event{Kind: driver.EventProgramStatus, Status: st})
+}
+
+// SetStatus sets the block's root record without an event, as a status
+// written while nobody watched (before a broker restart).
+func (r *Rex) SetStatus(block, state string) {
+	r.keepStatus(block, driver.ProgramStatus{App: "claude-code", State: state})
+}
+
+// ClearStatus forgets the block's records, as for a harness that never
+// wrote one.
+func (r *Rex) ClearStatus(block string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if b := r.blocks[block]; b != nil {
+		b.status = nil
+	}
+}
+
+func (r *Rex) keepStatus(block string, st driver.ProgramStatus) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if b := r.blocks[block]; b != nil {
+		if b.status == nil {
+			b.status = map[string]driver.ProgramStatus{}
+		}
+		b.status[st.App] = st
+	}
+}
+
+// ProgramStatus is the block's records as last written.
+func (r *Rex) ProgramStatus(_ context.Context, _, block string) ([]driver.ProgramStatus, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b := r.blocks[block]
+	if b == nil || b.closed {
+		return nil, fmt.Errorf("fake rex: block %s: %w", block, driver.ErrNoBlock)
+	}
+	var out []driver.ProgramStatus
+	for _, st := range b.status {
+		out = append(out, st)
+	}
+	return out, nil
 }
 
 // SetBox puts text in the block's input box ("" is empty) and removes any

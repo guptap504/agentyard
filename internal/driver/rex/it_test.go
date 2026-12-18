@@ -486,6 +486,15 @@ func TestITProgramStatus(t *testing.T) {
 	sess.wait(t, 5*time.Second, "clear", func(ev driver.Event) bool {
 		return ev.Kind == driver.EventProgramStatus && ev.Status.ID == "smolmesh" && ev.Status.State == "clear"
 	})
+	// What a broker adopting the block reads: the records as they stand
+	// (the cleared child is gone).
+	recs, err := d.ProgramStatus(ctx, b.SessionID, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 1 || recs[0].ID != "" || recs[0].App != "claude-code" || recs[0].State != "working" || recs[0].Msg != "on it" {
+		t.Fatalf("ProgramStatus = %+v", recs)
+	}
 }
 
 // A server restart: what survives, what the driver reports, and a
@@ -740,4 +749,33 @@ func (s *syncBuf) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.b.String()
+}
+
+// Closing a shell's tab from the app: that window goes and its program
+// ends; the agent's window stays.
+func TestITCloseWindow(t *testing.T) {
+	s := startServer(t)
+	ctx := t.Context()
+	b := s.newSession(ctx, s.label, "agent", "/bin/sh", "-c", "sleep 600")
+	sh := s.newWindow(ctx, s.label, "shell", nil, "/bin/sh", "-c", "sleep 600")
+	p, err := rexattach.Look(ctx, rexattach.LookOptions{Addr: s.addr, SessionID: b.SessionID})
+	if err != nil || len(p.Windows) != 2 {
+		t.Fatalf("before: %+v, %v", p, err)
+	}
+	var shellWin string
+	for _, w := range p.Windows {
+		if w.Label == "shell" {
+			shellWin = w.ID
+		}
+	}
+	if err := rexattach.CloseWindow(ctx, rexattach.LookOptions{Addr: s.addr, SessionID: b.SessionID, Window: shellWin}); err != nil {
+		t.Fatal(err)
+	}
+	p, err = rexattach.Look(ctx, rexattach.LookOptions{Addr: s.addr, SessionID: b.SessionID})
+	if err != nil || len(p.Windows) != 1 || p.Windows[0].Label != "agent" {
+		t.Fatalf("after: %+v, %v", p, err)
+	}
+	if _, err := s.drv.Capture(ctx, sh.ID); err == nil {
+		t.Error("the shell's block is still there")
+	}
 }

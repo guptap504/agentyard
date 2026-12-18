@@ -295,7 +295,7 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	}
 	switch how {
 	case "adopted":
-		b.note(a.addr, progress.OpRecover, progress.StepRecover, "adopted the running agent (block "+shortID(blk.ID)+"): unknown until its next hook", map[string]any{"block": blk.ID})
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, "adopted the running agent (block "+shortID(blk.ID)+")", map[string]any{"block": blk.ID})
 		a.block = blk
 		b.byBlock[blk.ID] = a
 		if t := b.tasks[a.current]; t != nil {
@@ -343,11 +343,36 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 			}
 		}
 		b.watch(a, blk.SessionID)
+		b.adoptStatus(a, rex, blk)
 	}
 	if sweep {
 		_ = b.finishStop(a.addr, m.Name, "") // reported and audited there
 	}
 	return nil
+}
+
+// adoptStatus reads the harness's status as it stands, for an agent just
+// adopted: no hook has come since the restart, and Claude's status says
+// whether it's idle, working or blocked until one does (§3 rule 3). If it
+// can't be read the agent stays unknown until its next hook or status.
+func (b *Broker) adoptStatus(a *agent, rex driver.Rex, blk driver.Block) {
+	recs, err := rex.ProgramStatus(b.ctx, blk.SessionID, blk.ID)
+	if err != nil {
+		return
+	}
+	b.mu.Lock()
+	found := false
+	for _, st := range recs {
+		if st.ID == "" && st.App == oscApp(a.spec) {
+			b.applyOSC(a, st, b.clk.Now())
+			b.note(a.addr, progress.OpRecover, progress.StepRecover, "its status says "+st.State+" (the harness's own, until its next hook)", map[string]any{"osc": st.State})
+			found = true
+		}
+	}
+	b.mu.Unlock()
+	if found {
+		b.kick(a)
+	}
 }
 
 // ours reports whether a running VM is this home's instance of the agent:

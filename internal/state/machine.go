@@ -322,8 +322,9 @@ func (m *Machine) Starting() bool { return m.phase == Starting && !m.exited }
 //  1. A child_exited since the last hook or spawn → stopped.
 //  2. The broker's own phases, building and starting, until the first hook;
 //     starting for StartTimeout with no SessionStart → error.
-//  3. No hook yet (fresh machine or broker restart) → unknown, whatever the
-//     OSC status says.
+//  3. No hook yet (fresh machine or broker restart): the harness's own OSC
+//     status, read when the broker adopted it, says (a dialog on screen is
+//     blocked as in 11); with no status either → unknown (broker_restart).
 //  4. A SessionEnd → stopped.
 //  5. A spawn's SessionStart more than StartCheckFor ago, and no screen
 //     sample since showing an input box → blocked (a first-run dialog).
@@ -364,7 +365,13 @@ func (m *Machine) eval(now time.Time) (State, Reason) {
 		return m.phase, ReasonNone
 	}
 	if !m.seenHook {
-		return Unknown, ReasonBrokerRestart
+		if m.osc == "" {
+			return Unknown, ReasonBrokerRestart
+		}
+		if m.box == BoxNone && m.boxAt.After(m.oscSince) {
+			return Blocked, ReasonNoInputBox
+		}
+		return m.osc, ReasonNone
 	}
 	if m.hook == Stopped {
 		return Stopped, ReasonNone
@@ -445,10 +452,15 @@ func (m *Machine) lastChange() time.Time {
 // combined state is idle (not waiting), the hook state is idle with no
 // background tasks, Claude's own status (if any) is idle, both have been so
 // for at least StableIdleFor, and no newer screen sample shows text in the
-// box or no box at all. Guard 3 (the box is empty right before the send) is
-// the caller's to check with a fresh sample.
+// box or no box at all. With no hook since a broker restart, Claude's
+// status stands for the hooks (it shows working while background tasks
+// run). Guard 3 (the box is empty right before the send) is the caller's
+// to check with a fresh sample.
 func (m *Machine) StableIdle(now time.Time) bool {
-	if m.State(now) != Idle || m.hook != Idle || m.bg != 0 {
+	if m.State(now) != Idle || m.bg != 0 {
+		return false
+	}
+	if m.hook != Idle && !(!m.seenHook && m.osc == Idle) {
 		return false
 	}
 	if m.osc != "" && m.osc != Idle {

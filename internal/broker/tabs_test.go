@@ -446,8 +446,8 @@ func TestRexVMAdopted(t *testing.T) {
 	be := h.up("backend")
 	h.restartBroker()
 	live, _ := h.b.Live(t.Context())
-	if l := live["backend"]; l.State != state.Unknown {
-		t.Fatalf("after a restart: %s (%s)", l.State, l.StateReason)
+	if l := live["backend"]; l.State != state.Idle {
+		t.Fatalf("after a restart: %s (%s), want idle from its status", l.State, l.StateReason)
 	}
 	h.b.mu.Lock()
 	adopted := h.b.agents["backend"].block.ID == be.block

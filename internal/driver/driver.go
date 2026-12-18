@@ -186,6 +186,10 @@ type Rex interface {
 	// Write sends bytes to a block's pty in one write.
 	Write(ctx context.Context, block, data string) error
 	Capture(ctx context.Context, block string) (Capture, error)
+	// ProgramStatus is the block's OSC 7501 records as they stand (the
+	// events say only what changed): how an agent adopted after a broker
+	// restart is known before its next hook.
+	ProgramStatus(ctx context.Context, sessionID, block string) ([]ProgramStatus, error)
 	View(ctx context.Context, sessionID string) (View, error)
 	// Watch follows one session's events by ID, never by label: a
 	// subscription by label stays attached to a killed session forever.

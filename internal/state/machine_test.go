@@ -53,9 +53,13 @@ func TestStateRules(t *testing.T) {
 	}{
 		// PLAN §3: after a broker restart (or a fresh machine), unknown until the next hook
 		{"fresh machine", nil, 0, Unknown},
-		{"OSC alone is not enough", []step{{0, osc("working")}}, 1000, Unknown},
+		// no hook since the broker (re)started: Claude's own status, read
+		// at adoption, says; nothing at all is unknown
+		{"OSC alone says (adopted)", []step{{0, osc("working")}}, 1000, Working},
 		{"broker restart forgets", []step{start, prompt(10), {20, restart}}, 1000, Unknown},
-		{"broker restart then OSC", []step{start, {20, restart}, {30, osc("idle")}}, 1000, Unknown},
+		{"broker restart then OSC", []step{start, {20, restart}, {30, osc("idle")}}, 1000, Idle},
+		{"broker restart then OSC blocked", []step{start, {20, restart}, {30, osc("blocked")}}, 1000, Blocked},
+		{"broker restart then OSC cleared", []step{start, {20, restart}, {30, osc("idle")}, {40, osc("clear")}}, 1000, Unknown},
 		{"broker restart then hook", []step{start, {20, restart}, prompt(30)}, 1000, Working},
 
 		// hook map (P3 part 2 table)
@@ -221,6 +225,12 @@ func TestStableIdle(t *testing.T) {
 		{"text sample older than the idle", []step{start, {500, screen(BoxText)}, prompt(600), stopped(1000)}, 3000, true},
 		{"error is not idle", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}}, 10000, false},
 		{"unknown after restart", with(step{4000, restart}), 10000, false},
+		// adopted after a restart, Claude's status read then: it stands for the hooks
+		{"adopted idle, 2 s later", with(step{4000, restart}, step{4010, osc("idle")}), 6010, true},
+		{"adopted idle, under 2 s", with(step{4000, restart}, step{4010, osc("idle")}), 5000, false},
+		{"adopted working", with(step{4000, restart}, step{4010, osc("working")}), 10000, false},
+		{"adopted idle, text in the box", with(step{4000, restart}, step{4010, osc("idle")}, step{4500, screen(BoxText)}), 10000, false},
+		{"adopted idle, a dialog", with(step{4000, restart}, step{4010, osc("idle")}, step{4500, screen(BoxNone)}), 10000, false},
 		{"relaunch: SessionStart restarts the clock", []step{start, {3000, exited}, {9000, hk("SessionStart", `{"source":"resume"}`)}}, 10000, false},
 		{"relaunch, 2 s later", []step{start, {3000, exited}, {9000, hk("SessionStart", `{"source":"resume"}`)}}, 11000, true},
 		{"Interrupt then 2 s", []step{start, prompt(10), {20, hk("Interrupt", `{}`)}}, 2020, true},

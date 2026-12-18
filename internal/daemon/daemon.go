@@ -64,7 +64,8 @@ type Options struct {
 	LogTTY   bool
 	LogColor bool
 	// GuestBinary is the linux/arm64 smolmesh mounted into every VM. ""
-	// looks for linux-arm64/smolmesh beside this executable.
+	// looks for linux-arm64/smolmesh beside this executable, or in the
+	// app bundle's Resources (guestBeside).
 	GuestBinary string
 	// Version is smolmesh's, for the A2A agent cards.
 	Version string
@@ -328,6 +329,19 @@ func lockPID(dir string) (func(), error) {
 	}, nil
 }
 
+// guestBeside is where the guest binary is for the smolmesh at exe:
+// linux-arm64/smolmesh beside it (bin/ of a build), or in the app bundle's
+// Resources when exe is the CLI inside smolmesh.app (Contents/MacOS: only
+// Mach-O code may live there, or the bundle's signature breaks).
+func guestBeside(exe string) string {
+	dir := filepath.Dir(exe)
+	p := filepath.Join(dir, "linux-arm64", "smolmesh")
+	if _, err := os.Stat(p); err == nil || filepath.Base(dir) != "MacOS" {
+		return p
+	}
+	return filepath.Join(filepath.Dir(dir), "Resources", "linux-arm64", "smolmesh")
+}
+
 // installGuest copies the linux/arm64 guest binary to <home>/guest, the
 // dir every VM mounts read-only at /opt/smolmesh, when it differs.
 func installGuest(o Options) error {
@@ -337,11 +351,11 @@ func installGuest(o Options) error {
 		if err != nil {
 			return err
 		}
-		src = filepath.Join(filepath.Dir(exe), "linux-arm64", "smolmesh")
+		src = guestBeside(exe)
 	}
 	want, err := os.ReadFile(src)
 	if err != nil {
-		return fmt.Errorf("%w (build it with make guest)", err)
+		return fmt.Errorf("%w (build it with make guest; the app bundles it with make gui)", err)
 	}
 	dst := filepath.Join(o.Dir, "guest", "smolmesh")
 	if have, err := os.ReadFile(dst); err == nil && slices.Equal(have, want) {

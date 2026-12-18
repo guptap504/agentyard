@@ -5,6 +5,7 @@ import { Events } from "@wailsio/runtime";
 import * as store from "./lib/store";
 import { describeTerminals } from "./components/TermArea";
 import { Svc } from "./lib/api";
+import { act } from "./lib/act";
 
 const w = window as any;
 const errors: string[] = (w.__smErrors ??= []);
@@ -14,6 +15,7 @@ w.__smReply = (id: string, value: string) => Events.Emit("debug-reply", { id, va
 w.__sm = store;
 w.__smTerms = describeTerminals;
 w.__smSvc = Svc;
+w.__smAct = act;
 w.__smFocusLog = focusLog;
 
 window.addEventListener("error", (e) => errors.push(e.message + "\n" + String(e.error?.stack ?? "")));

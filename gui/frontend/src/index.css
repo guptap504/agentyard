@@ -145,6 +145,7 @@ textarea,
 pre,
 code,
 p,
+[data-sonner-toast] [data-content],
 .xterm {
     -webkit-user-select: text;
     user-select: text;

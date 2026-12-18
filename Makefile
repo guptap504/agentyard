@@ -19,7 +19,8 @@ bin/linux-arm64/smolmesh: FORCE
 
 # The desktop app. gui/ is its own Go module, so cgo and Wails stay out of
 # the CLI; it needs Node (npm) for its frontend. On macOS it's
-# bin/smolmesh.app, with the CLI inside (the app starts the daemon with it);
+# bin/smolmesh.app, with the CLI inside (the app starts the daemon with it)
+# and the guest binary in Resources (the daemon mounts it into every VM);
 # elsewhere bin/smolmesh-gui, which finds bin/smolmesh beside it.
 WAILS := gui/.bin/wails3
 GUI_APP := bin/smolmesh.app
@@ -32,6 +33,7 @@ ifeq ($(shell uname -s),Darwin)
 	cp gui/build/darwin/Info.plist $(GUI_APP)/Contents/
 	cp gui/build/darwin/icons.icns $(GUI_APP)/Contents/Resources/
 	cp bin/smolmesh-gui bin/smolmesh $(GUI_APP)/Contents/MacOS/
+	mkdir -p $(GUI_APP)/Contents/Resources/linux-arm64 && cp bin/linux-arm64/smolmesh $(GUI_APP)/Contents/Resources/linux-arm64/
 	codesign --force --deep --sign - $(GUI_APP)
 	@echo "built $(GUI_APP) (open it, or drag it to /Applications)"
 endif

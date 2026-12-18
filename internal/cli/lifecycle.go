@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/smolmesh/smolmesh/internal/buildid"
@@ -449,6 +450,10 @@ func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile 
 	if rexServer != "" {
 		args = append(args, "-S", rexServer)
 	}
+	var from int64 // what this start writes to the log starts here
+	if fi, err := os.Stat(daemon.LogFile(dir)); err == nil {
+		from = fi.Size()
+	}
 	wait, err := spawn(daemon.LogFile(dir), args)
 	if err != nil {
 		return err
@@ -462,7 +467,7 @@ func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile 
 		}
 		select {
 		case err := <-exited:
-			return fmt.Errorf("it exited (%v): %s", err, lastLines(daemon.LogFile(dir), 3))
+			return fmt.Errorf("it exited (%v): %s", err, exitReason(daemon.LogFile(dir), from, 3))
 		case <-deadline:
 			return fmt.Errorf("no answer after 20 s: see %s", daemon.LogFile(dir))
 		case <-ctx.Done():
@@ -472,10 +477,32 @@ func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile 
 	}
 }
 
-func lastLines(path string, n int) string {
+// exitReason is why a daemon that exited at start did: the last n lines it
+// wrote to the log after offset from, a JSON line as its message. Lines of
+// earlier runs aren't its reason.
+func exitReason(path string, from int64, n int) string {
 	b, _ := os.ReadFile(path)
-	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-	return strings.Join(lines[max(0, len(lines)-n):], " | ")
+	if from < 0 || from > int64(len(b)) {
+		from = 0
+	}
+	var out []string
+	for _, l := range strings.Split(strings.TrimSpace(string(b[from:])), "\n") {
+		if l = strings.TrimSpace(l); l == "" {
+			continue
+		}
+		var j struct {
+			Level string `json:"level"`
+			Msg   string `json:"msg"`
+		}
+		if json.Unmarshal([]byte(l), &j) == nil && j.Msg != "" {
+			l = j.Msg
+		}
+		out = append(out, l)
+	}
+	if len(out) == 0 {
+		return "it wrote nothing to " + path
+	}
+	return strings.Join(out[max(0, len(out)-n):], "; ")
 }
 
 // SpawnDaemon is the real Env.StartDaemon: exe (this binary) runs

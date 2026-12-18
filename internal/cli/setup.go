@@ -45,7 +45,10 @@ func runSetup(ctx context.Context, args []string, env Env) error {
 	}
 	if !pf.json && !pf.quiet {
 		if m.Sandbox == setup.SandboxNone {
-			fmt.Fprintf(env.Stdout, "\nThe daemon runs here, but agents can't: %s.\n", m.SandboxWhy)
+			fmt.Fprintf(env.Stdout, "\nAgents on this machine run without isolation (%s).\n", m.SandboxWhy)
+			if u := m.Upgrade; u != nil {
+				fmt.Fprintf(env.Stdout, "For %s, an admin runs once:\n\n    %s\n\nthen %s.\n", u.Gives, u.Command, u.Then)
+			}
 		} else if !*check {
 			fmt.Fprintf(env.Stdout, "\nReady: smolmesh finds these in %s.\n", setup.BinDir(env.dir()))
 		}

@@ -189,12 +189,13 @@ func newMachine(t *testing.T, kvm bool, rexDeb []byte) *machine {
 	m := &machine{onPath: map[string]string{}, version: map[string]string{}}
 	m.o = Options{
 		Home: t.TempDir(), User: t.TempDir(), GOOS: "linux", GOARCH: "arm64", HTTP: srv.Client(),
-		KVM: func() (bool, string) {
+		KVM: func() KVMAccess {
 			if kvm {
-				return true, ""
+				return KVMOK
 			}
-			return false, "it has no /dev/kvm"
+			return KVMMissing
 		},
+		Username: "ada",
 		LookPath: func(name string) (string, error) {
 			if p, ok := m.onPath[name]; ok {
 				return p, nil
@@ -250,10 +251,10 @@ func TestEnsureOnALinuxHostWithoutKVM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if man.Sandbox != SandboxNone || !strings.Contains(man.SandboxWhy, "no /dev/kvm") || man.Smolvm != nil {
+	if man.Sandbox != SandboxNone || !strings.Contains(man.SandboxWhy, "no /dev/kvm") || man.Smolvm != nil || man.Upgrade != nil {
 		t.Errorf("manifest %+v", man)
 	}
-	if !m.said(progress.Warn, StepSandbox, "agents can't run") || !m.said(progress.Skip, StepSmolvm, "") || !m.said(progress.OK, StepRex, "installed in") {
+	if !m.said(progress.Warn, StepSandbox, "without isolation, as ada") || !m.said(progress.Skip, StepSmolvm, "") || !m.said(progress.OK, StepRex, "installed in") {
 		t.Errorf("events %+v", m.events)
 	}
 	if target, _ := filepath.EvalSymlinks(filepath.Join(BinDir(m.o.Home), "rex")); !strings.HasSuffix(target, "runtime/rex-"+RexVersion+"/rex") {
@@ -317,5 +318,20 @@ func TestUsePath(t *testing.T) {
 	UsePath(home)
 	if want := BinDir(home) + ":/usr/bin"; os.Getenv("PATH") != want {
 		t.Errorf("PATH %q, want %q", os.Getenv("PATH"), want)
+	}
+}
+
+func TestKVMDeniedShowsTheAdminStep(t *testing.T) {
+	m := newMachine(t, false, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))
+	m.o.KVM = func() KVMAccess { return KVMDenied }
+	man, err := Ensure(context.Background(), m.o, m.rep())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if man.Upgrade == nil || man.Upgrade.Command != "sudo usermod -aG kvm ada" {
+		t.Fatalf("upgrade %+v", man.Upgrade)
+	}
+	if !m.said(progress.Info, StepSandbox, "an admin runs once: sudo usermod -aG kvm ada") || !m.said(progress.Info, StepSandbox, "never runs it itself") {
+		t.Errorf("events %+v", m.events)
 	}
 }

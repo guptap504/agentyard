@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -72,7 +73,7 @@ const RexTeam = "AG92C3PT77"
 // Sandboxes an agent can run in.
 const (
 	SandboxSmolvm = "smolvm" // a microVM: Hypervisor.framework or KVM
-	SandboxNone   = ""       // none this user can use here yet
+	SandboxNone   = "none"   // none this user can use here: agents run unisolated, as the user
 )
 
 // Tool is one installed program.
@@ -84,13 +85,23 @@ type Tool struct {
 
 // Manifest is what setup found and installed: runtime/manifest.json.
 type Manifest struct {
-	Pins       string    `json:"pins"` // the pins it was made for; others mean run setup again
-	Platform   string    `json:"platform"`
-	Sandbox    string    `json:"sandbox"`               // SandboxSmolvm, or "" when none can run here
-	SandboxWhy string    `json:"sandbox_why,omitempty"` // why none, and what would fix it
-	Smolvm     *Tool     `json:"smolvm,omitempty"`
-	Rex        *Tool     `json:"rex,omitempty"`
-	Checked    time.Time `json:"checked"`
+	Pins       string `json:"pins"` // the pins it was made for; others mean run setup again
+	Platform   string `json:"platform"`
+	Sandbox    string `json:"sandbox"`               // SandboxSmolvm or SandboxNone
+	SandboxWhy string `json:"sandbox_why,omitempty"` // why none
+	// Upgrade is the one step, as root, that would give this machine a
+	// sandbox. smolmesh never runs it: it shows it, so the user knows.
+	Upgrade *Upgrade  `json:"upgrade,omitempty"`
+	Smolvm  *Tool     `json:"smolvm,omitempty"`
+	Rex     *Tool     `json:"rex,omitempty"`
+	Checked time.Time `json:"checked"`
+}
+
+// Upgrade is a step only an admin can take, and what it gives.
+type Upgrade struct {
+	Command string `json:"command"` // to run once, as root
+	Then    string `json:"then"`    // what to do after it
+	Gives   string `json:"gives"`   // what changes
 }
 
 // pins identifies this build's pins.
@@ -106,8 +117,10 @@ type Options struct {
 	Run func(ctx context.Context, name string, args ...string) ([]byte, error)
 	// HTTP fetches the downloads (nil: http.DefaultClient).
 	HTTP *http.Client
-	// KVM reports whether this user can open /dev/kvm, and if not, why.
-	KVM func() (bool, string)
+	// KVM says whether this user can open /dev/kvm (kvmAccess).
+	KVM func() KVMAccess
+	// Username is the account setup runs as (for the upgrade command).
+	Username string
 	// LookPath finds a program on the PATH, runtime/bin excluded.
 	LookPath func(string) (string, error)
 	// Apps are the folders searched for Rex.app (nil: /Applications and
@@ -137,6 +150,13 @@ func (o *Options) fill() {
 	}
 	if o.KVM == nil {
 		o.KVM = kvmAccess
+	}
+	if o.Username == "" {
+		if u, err := user.Current(); err == nil {
+			o.Username = u.Username
+		} else {
+			o.Username = "$USER"
+		}
 	}
 	if o.LookPath == nil {
 		bin := BinDir(o.Home)
@@ -194,6 +214,11 @@ func Load(home string) (m Manifest, ok bool) {
 	if m.Rex == nil {
 		return m, false
 	}
+	// A sandbox that has become usable (the admin step was taken) means
+	// setting up again, to install smolvm and switch to it.
+	if m.Sandbox == SandboxNone && runtime.GOOS == "linux" && kvmAccess() == KVMOK {
+		return m, false
+	}
 	return m, true
 }
 
@@ -240,11 +265,14 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 	}
 
 	rep.Begin(StepSandbox)
-	m.Sandbox, m.SandboxWhy = sandboxOf(ctx, o)
+	m.Sandbox, m.SandboxWhy, m.Upgrade = sandboxOf(ctx, o)
 	if m.Sandbox != SandboxNone {
 		rep.OK(StepSandbox, "agents run in smolvm microVMs ("+hypervisorName(o.GOOS)+")", map[string]any{"sandbox": m.Sandbox})
 	} else {
-		rep.Warn(StepSandbox, "agents can't run on this machine yet: "+m.SandboxWhy, map[string]any{"sandbox": "none"})
+		rep.Warn(StepSandbox, fmt.Sprintf("agents here run without isolation, as %s: they can read and change everything this account can (%s)", o.Username, m.SandboxWhy), map[string]any{"sandbox": m.Sandbox})
+		if u := m.Upgrade; u != nil {
+			rep.Info(StepSandbox, fmt.Sprintf("to give them %s, an admin runs once: %s; then %s (smolmesh never runs it itself)", u.Gives, u.Command, u.Then), map[string]any{"upgrade": u.Command})
+		}
 	}
 
 	missing := false
@@ -300,38 +328,51 @@ func hypervisorName(goos string) string {
 	return "KVM"
 }
 
-// sandboxOf picks the sandbox this machine can run, as this user.
-func sandboxOf(ctx context.Context, o Options) (string, string) {
-	switch o.GOOS {
-	case "darwin":
+// sandboxOf picks the sandbox this machine can run, as this user, and
+// when it can't, why, and the admin step that would change that.
+func sandboxOf(ctx context.Context, o Options) (string, string, *Upgrade) {
+	if o.GOOS == "darwin" {
 		out, err := o.Run(ctx, "/usr/sbin/sysctl", "-n", "kern.hv_support")
 		if err == nil && strings.TrimSpace(string(out)) == "1" {
-			return SandboxSmolvm, ""
+			return SandboxSmolvm, "", nil
 		}
-		return SandboxNone, "this Mac doesn't offer Hypervisor.framework (kern.hv_support isn't 1)"
+		return SandboxNone, "this Mac doesn't offer Hypervisor.framework", nil
+	}
+	switch k := o.KVM(); k {
+	case KVMOK:
+		return SandboxSmolvm, "", nil
+	case KVMDenied:
+		return SandboxNone, "/dev/kvm is there, but this account isn't in the kvm group", &Upgrade{
+			Command: "sudo usermod -aG kvm " + o.Username,
+			Then:    "log in again (the group applies from the next login) and run smolmesh daemon restart: it switches to microVMs",
+			Gives:   "isolation in smolvm microVMs",
+		}
 	default:
-		if ok, why := o.KVM(); ok {
-			return SandboxSmolvm, ""
-		} else {
-			return SandboxNone, why + "; a sandbox for machines without virtualization (gVisor) is planned"
-		}
+		// No hardware virtualization: gVisor's sandbox (P16) isn't built yet.
+		return SandboxNone, "this machine has no /dev/kvm, as most cloud VMs don't", nil
 	}
 }
 
-// kvmAccess reports whether this user can open /dev/kvm read-write.
-func kvmAccess() (bool, string) {
+// KVMAccess is what this user can do with /dev/kvm.
+type KVMAccess int
+
+const (
+	KVMMissing KVMAccess = iota // no /dev/kvm
+	KVMDenied                   // there, but not openable by this user
+	KVMOK
+)
+
+// kvmAccess checks whether this user can open /dev/kvm read-write.
+func kvmAccess() KVMAccess {
 	f, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
-	if err == nil {
-		f.Close()
-		return true, ""
-	}
 	switch {
+	case err == nil:
+		f.Close()
+		return KVMOK
 	case errors.Is(err, os.ErrNotExist):
-		return false, "it has no /dev/kvm (most cloud VMs don't expose virtualization)"
-	case errors.Is(err, os.ErrPermission):
-		return false, "/dev/kvm is there, but this user can't open it (it isn't in the kvm group, which only an admin can change)"
+		return KVMMissing
 	default:
-		return false, "/dev/kvm: " + err.Error()
+		return KVMDenied
 	}
 }
 

@@ -16,6 +16,7 @@ Throwaway proofs of concept, one per folder. See PLAN.md §10 for the questions,
 | `10-ephemeral/` | P10: `ephemeral` task workers: VM copy, workspace, identity, results, cleanup |
 | `11-git-ro/` | P11: read-only `.git/config` and `.git/hooks` mounts over `/workspace` (decision 8, option (a)) |
 | `12-rex-attach/` | P12: attach to an agent's Rex session from kitty, without Rex.app (control API + terminal data stream) |
+| P13 | [13-layers](13-layers/) | Layered templates: L1 (image + base + harness) then L2 (toolchain). With packs, a toolchain builds in 13–24 s instead of 75 s, but each pack and seed holds L1 again. The checkpoint store shares chunks (783 MB for L1+go+node vs ~2.2 GB), but a restore can't take an agent's egress, credentials, user or socket. Adopt layered packs for build time. |
 | `_fixtures/` | Tiny fake projects to mount as `/workspace`. Never mount a real repo |
 
 ## Conventions

@@ -780,6 +780,15 @@ P7 ssh link               deferred until just before Phase 4
 - **Done when:** in a session opened by `smolmesh open`, a tab you open by hand reports Linux and `/workspace`, and the agent block behaves as in Phase 2 (delivery, badges, close-is-stop, recovery).
 - **Fallback:** the daemon replaces blocks it didn't open with VM shells (§5).
 
+#### P13: layered templates (done, [spikes/13-layers](spikes/13-layers/))
+- **Question:** can a template be built as L1 (image + base packages + harness) and then L2 (the toolchain), each cached, so Claude is installed and stored once?
+- **Packs:** yes for time, no for disk.
+  - A toolchain built `--from` a cached L1 pack takes 13–24 s instead of 75 s.
+  - Each pack holds L1 again (L2 go 304 MB vs flat 303 MB). The first VM from each pack unpacks an 800–860 MB seed.
+  - Agents of one template already share it: a second VM costs 0 MB.
+- **Checkpoint store:** it shares disk across layers (L1 + go + node: 783 MB vs ~2.2 GB of seeds). But a restore refuses the things that make an agent its own: its user, egress allowlist, credentials, smolmesh.sock, cpus and memory, and new mounts. So checkpoints can't be agent bases in smolvm 1.41.4.
+- **Decision pending:** layered packs (faster builds, same disk). Storage sharing across toolchains waits on smolvm.
+
 #### Gate: review the plan
 After P1–P6:
 - Fold the findings into §2–§6.

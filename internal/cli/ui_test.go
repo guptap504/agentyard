@@ -80,6 +80,34 @@ func TestUIBackendNoDaemon(t *testing.T) {
 	if err := b.SaveSettings("ops", tui.Settings{CPUs: "lots"}); err == nil {
 		t.Error("CPUs lots")
 	}
+
+	// Access, tools and MCP: saved, read back, and kept by a save that
+	// doesn't touch them (the dashboard's form loads, edits, saves).
+	got.Reads, got.Ports, got.Permissions, got.Allow = []string{"backend"}, []string{"8080"}, "allow", []string{"Bash(go test:*)"}
+	got.MCP = []tui.MCPServer{{Name: "docs", URL: "https://mcp.example.com/sse"}}
+	if err := b.SaveSettings("ops", got); err != nil {
+		t.Fatal(err)
+	}
+	meshPath := filepath.Join(f.home, ".smolmesh/mesh.yaml")
+	before, _ := os.ReadFile(meshPath)
+	again, err := b.Settings("ops")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(again.Reads, []string{"backend"}) || again.Permissions != "allow" || len(again.MCP) != 1 || again.MCP[0].URL != "https://mcp.example.com/sse" {
+		t.Errorf("access settings %+v", again)
+	}
+	if err := b.SaveSettings("ops", again); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.ReadFile(meshPath); string(after) != string(before) {
+		t.Errorf("a save of what was loaded changed mesh.yaml:\n%s\nto\n%s", before, after)
+	}
+	if err := b.SaveSettings("ops", tui.Settings{Permissions: "allow"}); err == nil || !strings.Contains(err.Error(), "at least one rule") {
+		t.Errorf("allow with no rules: %v", err)
+	}
+	got = again
+	got.Reads, got.Ports, got.Permissions, got.Allow, got.MCP = nil, nil, "", nil, nil
 	got.Model, got.Approval, got.CPUs, got.Egress, got.Inbound = "", "", "", nil, ""
 	if err := b.SaveSettings("ops", got); err != nil {
 		t.Fatal(err)

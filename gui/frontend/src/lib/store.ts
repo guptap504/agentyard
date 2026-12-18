@@ -140,7 +140,28 @@ export function start() {
 // pruneStopped forgets the windows of agents that stopped.
 function pruneStopped(snap: Snapshot) {
   const running = new Set((snap.agents ?? []).filter((a) => a.running).map((a) => a.address));
-  const gone = Object.keys(state.windows).filter((a) => !running.has(a));
+  forgetWindows(Object.keys(state.windows).filter((a) => !running.has(a)));
+}
+
+// restartAgent restarts an agent and, if its session was open, opens it
+// again: the service let go of it, and a restart is often too quick for a
+// snapshot to see it stopped, so nothing else would.
+export async function restartAgent(name: string) {
+  const wasOpen = !!state.windows[name];
+  forgetWindows([name]);
+  // "opening" until it's back: the view shows it coming, and doesn't open
+  // the session while the restart replaces it.
+  set((s) => ({ opening: { ...s.opening, [name]: true } }));
+  try {
+    await Svc.Restart(name);
+  } finally {
+    set((s) => ({ opening: { ...s.opening, [name]: false } }));
+    const v = state.view;
+    if (wasOpen && v.kind === "agent" && v.agent === name && agent(name)?.running !== false) await openAgent(name);
+  }
+}
+
+function forgetWindows(gone: string[]) {
   if (!gone.length) return;
   set((s) => {
     const windows = { ...s.windows };
@@ -208,6 +229,21 @@ export async function newShell(name: string) {
   const w = await Svc.NewShell(name);
   await refreshWindows(name);
   selectWindow(name, w.id);
+}
+
+// closeWindow closes one of an agent's windows (a shell's tab; never the
+// agent's own), and shows the one before it.
+export async function closeWindow(name: string, window: string) {
+  const wins = state.windows[name] ?? [];
+  const w = wins.find((x) => x.id === window);
+  if (!w || w.agent) return;
+  const i = wins.indexOf(w);
+  await Svc.CloseWindow(name, window);
+  const left = await refreshWindows(name);
+  if (state.active[name] === window || !left.some((x) => x.id === state.active[name])) {
+    const next = left[Math.max(0, i - 1)] ?? left.find((x) => x.agent);
+    set((s) => ({ active: { ...s.active, [name]: next?.id ?? "" } }));
+  }
 }
 
 // windowEnded drops a window whose program exited or that closed, and

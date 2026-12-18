@@ -11,7 +11,7 @@ import {
 import { Svc, isMac, type Agent } from "@/lib/api";
 import { act } from "@/lib/act";
 import { label } from "@/lib/keys";
-import { getState, newShell, openAgent, set, show } from "@/lib/store";
+import { getState, newShell, openAgent, restartAgent, set, show } from "@/lib/store";
 import { confirmAction } from "./Confirm";
 
 // AgentMenu is an agent's right-click menu.
@@ -67,7 +67,7 @@ export function agentActions(a: Agent): (ActionItem | "-")[] {
         },
       });
     out.push("-");
-    out.push({ text: "Restart", icon: <RotateCw />, run: () => act("Restarting " + name, () => Svc.Restart(name), () => name + " restarted") });
+    out.push({ text: "Restart", icon: <RotateCw />, run: () => act("Restarting " + name, () => restartAgent(name), () => name + " restarted") });
     out.push({ text: "Stop", icon: <Square />, run: () => act("Stopping " + name, () => Svc.Stop(name), () => name + " stopped") });
   } else {
     out.push({

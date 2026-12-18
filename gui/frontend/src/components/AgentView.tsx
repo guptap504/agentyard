@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { Bot, Loader2, MoreHorizontal, Play, Plus, SquareTerminal } from "lucide-react";
+import { Bot, Loader2, MoreHorizontal, Play, Plus, SquareTerminal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { dot, status, tone, toneText } from "@/lib/agents";
 import { act } from "@/lib/act";
 import { label, type Action } from "@/lib/keys";
-import { agent, newShell, openAgent, selectWindow, useStore } from "@/lib/store";
+import { agent, closeWindow, newShell, openAgent, selectWindow, useStore } from "@/lib/store";
 import type { Agent, ProgressEvent } from "@/lib/api";
 import { agentActions } from "./AgentMenu";
 
@@ -29,26 +29,45 @@ export function AgentHeader({ name }: { name: string }) {
       </div>
       <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto [--wails-draggable:no-drag]">
         {(wins ?? []).map((w, i) => (
-          <Tooltip key={w.id}>
-            <TooltipTrigger
-              render={
-                <button
-                  onClick={() => selectWindow(name, w.id)}
-                  className={cn(
-                    "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors",
-                    w.id === active ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-                  )}
-                />
-              }
-            >
-              {w.agent ? <Bot className="size-3.5" /> : <SquareTerminal className="size-3.5" />}
-              {w.label || (w.agent ? a.harness : "shell")}
-              {i < 9 && <span className="text-[10px] text-muted-foreground/70">{label(`window-${i}` as Action)}</span>}
-            </TooltipTrigger>
-            <TooltipContent>{w.agent ? `${a.harness}, the agent itself` : "a shell in the agent's VM"}</TooltipContent>
-          </Tooltip>
+          <div
+            key={w.id}
+            className={cn(
+              "group/tab flex h-7 shrink-0 items-center rounded-md text-xs transition-colors",
+              w.id === active ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+            )}
+          >
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    onClick={() => selectWindow(name, w.id)}
+                    onAuxClick={(e) => e.button === 1 && !w.agent && act("Closing " + (w.label || "the shell"), () => closeWindow(name, w.id))}
+                    className={cn("flex h-full items-center gap-1.5 pl-2.5", w.agent ? "pr-2.5" : "pr-1")}
+                  />
+                }
+              >
+                {w.agent ? <Bot className="size-3.5" /> : <SquareTerminal className="size-3.5" />}
+                {w.label || (w.agent ? a.harness : "shell")}
+                {i < 9 && <span className="text-[10px] text-muted-foreground/70">{label(`window-${i}` as Action)}</span>}
+              </TooltipTrigger>
+              <TooltipContent>{w.agent ? `${a.harness}, the agent itself` : "a shell in the agent's VM"}</TooltipContent>
+            </Tooltip>
+            {!w.agent && (
+              <button
+                aria-label={"Close " + (w.label || "shell")}
+                title={`Close (${label("close-window")}): ends what runs in it`}
+                onClick={() => act("Closing " + (w.label || "the shell"), () => closeWindow(name, w.id))}
+                className={cn(
+                  "mr-1 flex size-4 items-center justify-center rounded-sm text-muted-foreground hover:bg-foreground/15 hover:text-foreground",
+                  w.id === active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
+                )}
+              >
+                <X className="size-3" />
+              </button>
+            )}
+          </div>
         ))}
-        {a.running && (a.host ?? "") === "" && (
+        {a.running && wins && (a.host ?? "") === "" && (
           <Tooltip>
             <TooltipTrigger
               render={

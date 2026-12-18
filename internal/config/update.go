@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -37,6 +38,15 @@ type ProjectUpdate struct {
 	Egress *[]string // egress: host names, added to the spec's (written as [a, b])
 	Init   *[]string // init: commands, added to the spec's (one per line)
 	Layers *[]string // layers: tool layers (name@version), written as [a, b]
+
+	Reads        *[]string // reads: projects mounted read-only at /peers/<name>
+	Ports        *[]string // ports: "host:guest" or "port", written as [a, b]
+	Instructions *string   // instructions: added to the agent's brief
+	// Permissions: skip | default, or allow with rules; Mode "" removes it.
+	Permissions *Permissions
+	// MCP: agent-level MCP servers by name, on top of the repo's .mcp.json;
+	// empty removes mcp:.
+	MCP *map[string]MCPServer
 }
 
 // ProjectFields is what a project's mesh.yaml entry itself sets for the
@@ -52,6 +62,11 @@ type ProjectFields struct {
 	CPUs, Memory                                    int
 	Egress, Init, Layers                            []string // empty but not nil: set to []
 
+	Reads, Ports []string
+	Instructions string
+	Permissions  *Permissions // nil: not set (skip applies)
+	MCP          map[string]MCPServer
+
 	// Other lists the entry's other keys (reads, ports, windows…), in file
 	// order: ProjectUpdate doesn't edit them.
 	Other []string
@@ -62,7 +77,7 @@ type ProjectFields struct {
 const entryWidth = 80
 
 // updateKeys are the entry keys ProjectUpdate edits.
-var updateKeys = []string{"harness", "model", "description", "lifecycle", "inbound", "idle_timeout", "approval_required", "cpus", "memory", "egress", "init", "layers"}
+var updateKeys = []string{"harness", "model", "description", "lifecycle", "inbound", "idle_timeout", "approval_required", "cpus", "memory", "egress", "init", "layers", "reads", "ports", "instructions", "permissions", "mcp"}
 
 // UpdateProject applies u to the mesh.yaml entry of the local project name
 // (name or name@local). It refuses an unknown name, an orchestrator, and a
@@ -170,6 +185,26 @@ func ProjectEntry(path, home, name string) (ProjectFields, error) {
 	if o.ToolLayers.Set {
 		f.Layers = append([]string{}, o.ToolLayers.V...)
 	}
+	if o.Reads.Set {
+		f.Reads = append([]string{}, o.Reads.V...)
+	}
+	if o.Ports.Set {
+		for _, pt := range o.Ports.V {
+			if pt.Host == pt.Guest {
+				f.Ports = append(f.Ports, strconv.Itoa(pt.Host))
+			} else {
+				f.Ports = append(f.Ports, pt.String())
+			}
+		}
+	}
+	f.Instructions = o.Instructions.V
+	if o.Permissions.Set {
+		p := o.Permissions.V
+		f.Permissions = &p
+	}
+	if o.MCP.Set {
+		f.MCP = o.MCP.V
+	}
 	if entry != nil {
 		for i := 0; i+1 < len(entry.Content); i += 2 {
 			k := entry.Content[i].Value
@@ -261,7 +296,94 @@ func (u ProjectUpdate) apply(entry *yaml.Node) bool {
 	list("egress", u.Egress, yaml.FlowStyle)
 	list("init", u.Init, 0)
 	list("layers", u.Layers, yaml.FlowStyle)
+	list("reads", u.Reads, yaml.FlowStyle)
+	if u.Ports != nil {
+		if len(*u.Ports) == 0 {
+			changed = deleteMapKey(entry, "ports") || changed
+		} else {
+			changed = setNode(entry, "ports", portsNode(*u.Ports)) || changed
+		}
+	}
+	str("instructions", u.Instructions)
+	if p := u.Permissions; p != nil {
+		switch p.Mode {
+		case "":
+			changed = deleteMapKey(entry, "permissions") || changed
+		case PermSkip, PermDefault:
+			changed = setScalar(entry, "permissions", "!!str", p.Mode) || changed
+		default: // allow
+			m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			m.Content = append(m.Content, scalar("allow"), seqNode(p.Allow, yaml.FlowStyle))
+			changed = setNode(entry, "permissions", m) || changed
+		}
+	}
+	if u.MCP != nil {
+		if len(*u.MCP) == 0 {
+			changed = deleteMapKey(entry, "mcp") || changed
+		} else {
+			changed = setNode(entry, "mcp", mcpNode(*u.MCP)) || changed
+		}
+	}
 	return changed
+}
+
+// portsNode writes ports: as [8080, "5433:5432"]: a lone port as a number,
+// a pair quoted (YAML 1.1 would read 5433:5432 as a base-60 number).
+func portsNode(ports []string) *yaml.Node {
+	n := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: yaml.FlowStyle}
+	for _, p := range ports {
+		if _, err := strconv.Atoi(p); err == nil {
+			n.Content = append(n.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: p})
+		} else {
+			n.Content = append(n.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: p, Style: yaml.DoubleQuotedStyle})
+		}
+	}
+	return n
+}
+
+// mcpNode writes mcp: servers sorted by name, each {command: [argv]} or
+// {url: …}, with its env.
+func mcpNode(servers map[string]MCPServer) *yaml.Node {
+	m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	for _, name := range slices.Sorted(maps.Keys(servers)) {
+		sv := servers[name]
+		v := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		if len(sv.Command) > 0 {
+			v.Content = append(v.Content, scalar("command"), seqNode(sv.Command, yaml.FlowStyle))
+		}
+		if sv.URL != "" {
+			v.Content = append(v.Content, scalar("url"), &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: sv.URL})
+		}
+		if len(sv.Env) > 0 {
+			env := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			for _, k := range slices.Sorted(maps.Keys(sv.Env)) {
+				env.Content = append(env.Content, scalar(k), &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: sv.Env[k]})
+			}
+			v.Content = append(v.Content, scalar("env"), env)
+		}
+		m.Content = append(m.Content, scalar(name), v)
+	}
+	return m
+}
+
+// setNode sets key to the node n, unless the value there already reads as
+// the same YAML. It keeps the old value's comments, and reports whether
+// anything changed.
+func setNode(entry *yaml.Node, key string, n *yaml.Node) bool {
+	i := keyIndex(entry, key)
+	if i < 0 {
+		entry.Content = append(entry.Content, scalar(key), n)
+		return true
+	}
+	old := entry.Content[i+1]
+	a, errA := yaml.Marshal(resolve(old))
+	b, errB := yaml.Marshal(n)
+	if errA == nil && errB == nil && sameYAML(a, b) {
+		return false
+	}
+	keepComments(n, old)
+	entry.Content[i+1] = n
+	return true
 }
 
 // setScalar sets key to a scalar with this tag and value, keeping an

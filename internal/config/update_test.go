@@ -207,7 +207,7 @@ func TestProjectEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(got.Other, []string{"reads", "windows"}) || got.Egress == nil || len(got.Egress) != 0 {
+	if !reflect.DeepEqual(got.Other, []string{"windows"}) || !reflect.DeepEqual(got.Reads, []string{"b"}) || got.Egress == nil || len(got.Egress) != 0 {
 		t.Errorf("a = %+v", got)
 	}
 	for name, want := range map[string]string{
@@ -332,5 +332,77 @@ func TestUpdateProjectOtherShapes(t *testing.T) {
 	bad := writeMesh(t, "projects:\n  a: { path: rel }\n")
 	if err := UpdateProject(bad, home, "a", ProjectUpdate{Model: ptr("x")}); err == nil || !strings.Contains(err.Error(), "before editing it") {
 		t.Errorf("invalid file: %v", err)
+	}
+}
+
+// The access, tool and MCP keys: written so the parser reads them back,
+// in a style a person would write, and removed when cleared.
+func TestUpdateProjectAccessKeys(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "mesh.yaml")
+	if err := os.WriteFile(path, []byte(updateMesh), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reads, ports, instr := []string{"backend"}, []string{"8080", "5433:5432"}, "Run make test before you reply."
+	mcp := map[string]MCPServer{
+		"docs":   {URL: "https://mcp.example.com/sse"},
+		"github": {Command: []string{"npx", "-y", "@modelcontextprotocol/server-github"}, Env: map[string]string{"GITHUB_TOKEN": "${GITHUB_TOKEN}"}},
+	}
+	u := ProjectUpdate{Reads: &reads, Ports: &ports, Instructions: &instr,
+		Permissions: &Permissions{Mode: PermAllow, Allow: []string{"Bash(go test:*)", "Read"}}, MCP: &mcp}
+	if err := UpdateProject(path, home, "infra", u); err != nil {
+		t.Fatal(err)
+	}
+	f, err := ProjectEntry(path, home, "infra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(f.Reads, reads) || !reflect.DeepEqual(f.Ports, ports) || f.Instructions != instr {
+		t.Errorf("reads %v ports %v instructions %q", f.Reads, f.Ports, f.Instructions)
+	}
+	if f.Permissions == nil || f.Permissions.Mode != PermAllow || !reflect.DeepEqual(f.Permissions.Allow, []string{"Bash(go test:*)", "Read"}) {
+		t.Errorf("permissions %+v", f.Permissions)
+	}
+	if !reflect.DeepEqual(f.MCP, mcp) {
+		t.Errorf("mcp %+v", f.MCP)
+	}
+	if len(f.Other) != 0 {
+		t.Errorf("other keys %v", f.Other)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "# terraform") || !strings.Contains(string(data), "reads: [backend]") || !strings.Contains(string(data), `ports: [8080, "5433:5432"]`) {
+		t.Errorf("comments or style lost:\n%s", data)
+	}
+
+	// The same again changes nothing; skip is a scalar; clearing removes.
+	before, _ := os.ReadFile(path)
+	if err := UpdateProject(path, home, "infra", u); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Errorf("an unchanged update rewrote the file:\n%s", after)
+	}
+	none, empty := []string{}, ""
+	nomcp := map[string]MCPServer{}
+	if err := UpdateProject(path, home, "infra", ProjectUpdate{Reads: &none, Ports: &none, Instructions: &empty, Permissions: &Permissions{Mode: PermSkip}, MCP: &nomcp}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(path)
+	for _, gone := range []string{"reads:", "ports:", "instructions:", "mcp:", "allow:"} {
+		if strings.Contains(string(data), gone) {
+			t.Errorf("%s still there:\n%s", gone, data)
+		}
+	}
+	if !strings.Contains(string(data), "permissions: skip") {
+		t.Errorf("no permissions: skip:\n%s", data)
+	}
+	// A bad value is refused with the parser's word, and the file kept.
+	bad := []string{"nosuch"}
+	before, _ = os.ReadFile(path)
+	if err := UpdateProject(path, home, "infra", ProjectUpdate{Reads: &bad}); err == nil || !strings.Contains(err.Error(), "nosuch") {
+		t.Errorf("reads of an unknown project: %v", err)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Error("a refused update changed the file")
 	}
 }

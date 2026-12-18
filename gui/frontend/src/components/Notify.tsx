@@ -7,6 +7,7 @@ import {
   agents,
   attention,
   back,
+  closeWindow,
   cycleAgent,
   cycleWindow,
   getState,
@@ -110,7 +111,16 @@ export function runAction(a: Action) {
     case "new-shell": {
       const v = getState().view;
       const ag = v.kind === "agent" ? agents().find((x) => x.address === v.agent) : undefined;
-      if (ag && ag.running && local(ag)) act("Opening a shell in " + ag.address, () => newShell(ag.address));
+      if (ag && ag.running && local(ag) && getState().windows[ag.address]) act("Opening a shell in " + ag.address, () => newShell(ag.address));
+      break;
+    }
+    case "close-window": {
+      const v = getState().view;
+      if (v.kind !== "agent") break;
+      const id = getState().active[v.agent];
+      const w = (getState().windows[v.agent] ?? []).find((x) => x.id === id);
+      if (w?.agent) toast("That's the agent's own window", { description: "Closing it would stop the agent: use Stop in its menu." });
+      else if (w) act("Closing " + (w.label || "the shell"), () => closeWindow(v.agent, w.id));
       break;
     }
     case "view-messages":

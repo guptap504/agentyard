@@ -135,4 +135,21 @@ type Settings struct {
 	CPUs, Memory                string // as written
 	Egress, Init                []string
 	Remote                      bool // on another host: configured there
+
+	// Access, tools and MCP (the app's settings; the dashboard's form keeps
+	// them as loaded).
+	Reads        []string // projects mounted read-only at /peers/<name>
+	Ports        []string // "host:guest" or "port"
+	Instructions string
+	Permissions  string   // "" (unset: skip) | skip | default | allow
+	Allow        []string // tool rules, for allow
+	MCP          []MCPServer
+}
+
+// MCPServer is an agent-level MCP server: Command or URL.
+type MCPServer struct {
+	Name    string
+	Command []string
+	URL     string
+	Env     map[string]string
 }

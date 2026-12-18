@@ -89,12 +89,17 @@ func appMenu(app *application.App) *application.Menu {
 		{"Next Window", "next-window"},
 		{"Previous Window", "prev-window"},
 		{"New Shell", "new-shell"},
+		{"Close Tab", "close-window"},
 		{"Messages", "view-messages"},
 		{"Activity", "view-activity"},
 	} {
 		a := it.action
 		g.Add(it.label).OnClick(func(*application.Context) { app.Event.Emit("nav", a) })
 	}
-	m.AddRole(application.WindowMenu)
+	// The stock Window menu binds Ctrl+W to Close on Linux and Windows,
+	// which would take delete-word from every shell: this one has none.
+	win := m.AddSubmenu("Window")
+	win.AddRole(application.Minimise)
+	win.AddRole(application.Zoom)
 	return m
 }

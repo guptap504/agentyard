@@ -204,6 +204,7 @@ type editForm struct {
 	agent  string
 	form   *form
 	saving bool
+	loaded Settings
 }
 
 var (
@@ -238,17 +239,19 @@ func newEditForm(m *Model, agent string) (*editForm, error) {
 			areaField("init", "Setup", s.Init, "commands run once when the template is built", "one shell command per line, run as root in the template (debian:trixie)"),
 		},
 	}
-	return &editForm{agent: agent, form: f}, nil
+	return &editForm{agent: agent, form: f, loaded: s}, nil
 }
 
+// settings is what was loaded with the form's fields over it: the keys the
+// form doesn't show (reads, mcp, permissions…) stay as they were.
 func (e *editForm) settings() Settings {
 	f := e.form
-	return Settings{
-		Harness: f.get("harness").value(), Model: f.get("model").value(), Description: f.get("description").value(),
-		Lifecycle: f.get("lifecycle").value(), Inbound: f.get("inbound").value(), IdleTimeout: f.get("idle_timeout").value(),
-		Approval: f.get("approval").value(), CPUs: f.get("cpus").value(), Memory: f.get("memory").value(),
-		Egress: f.get("egress").list(), Init: f.get("init").list(),
-	}
+	s := e.loaded
+	s.Harness, s.Model, s.Description = f.get("harness").value(), f.get("model").value(), f.get("description").value()
+	s.Lifecycle, s.Inbound, s.IdleTimeout = f.get("lifecycle").value(), f.get("inbound").value(), f.get("idle_timeout").value()
+	s.Approval, s.CPUs, s.Memory = f.get("approval").value(), f.get("cpus").value(), f.get("memory").value()
+	s.Egress, s.Init = f.get("egress").list(), f.get("init").list()
+	return s
 }
 
 // savedMsg is SaveSettings' answer.

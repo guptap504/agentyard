@@ -133,16 +133,42 @@ type Settings struct {
 	Egress      []string `json:"egress"`
 	Init        []string `json:"init"`
 	Remote      bool     `json:"remote"` // on another host: configured there
+
+	Reads        []string    `json:"reads"` // projects mounted read-only at /peers/<name>
+	Ports        []string    `json:"ports"` // "host:guest" or "port"
+	Instructions string      `json:"instructions"`
+	Permissions  string      `json:"permissions"` // "" (skip) | skip | default | allow
+	Allow        []string    `json:"allow"`       // tool rules, for allow
+	MCP          []MCPServer `json:"mcp"`
+}
+
+// MCPServer is an agent-level MCP server: a command or a URL.
+type MCPServer struct {
+	Name    string            `json:"name"`
+	Command []string          `json:"command"`
+	URL     string            `json:"url"`
+	Env     map[string]string `json:"env"`
 }
 
 func settingsOf(s tui.Settings) Settings {
-	return Settings{Harness: s.Harness, Model: s.Model, Description: s.Description, Lifecycle: s.Lifecycle,
+	out := Settings{Harness: s.Harness, Model: s.Model, Description: s.Description, Lifecycle: s.Lifecycle,
 		Inbound: s.Inbound, IdleTimeout: s.IdleTimeout, Approval: s.Approval, CPUs: s.CPUs, Memory: s.Memory,
-		Egress: s.Egress, Init: s.Init, Remote: s.Remote}
+		Egress: s.Egress, Init: s.Init, Remote: s.Remote,
+		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow,
+		MCP: []MCPServer{}}
+	for _, m := range s.MCP {
+		out.MCP = append(out.MCP, MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
+	}
+	return out
 }
 
 func (s Settings) tui() tui.Settings {
-	return tui.Settings{Harness: s.Harness, Model: s.Model, Description: s.Description, Lifecycle: s.Lifecycle,
+	out := tui.Settings{Harness: s.Harness, Model: s.Model, Description: s.Description, Lifecycle: s.Lifecycle,
 		Inbound: s.Inbound, IdleTimeout: s.IdleTimeout, Approval: s.Approval, CPUs: s.CPUs, Memory: s.Memory,
-		Egress: s.Egress, Init: s.Init, Remote: s.Remote}
+		Egress: s.Egress, Init: s.Init, Remote: s.Remote,
+		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow}
+	for _, m := range s.MCP {
+		out.MCP = append(out.MCP, tui.MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
+	}
+	return out
 }

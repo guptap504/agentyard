@@ -410,6 +410,17 @@ func (s *Service) Open(agent string) (Target, error) {
 	return Target{Agent: t.Agent, Windows: windowsOf(t.Windows, t.Agent), Started: t.Started}, nil
 }
 
+// CloseWindow closes one of an open agent's windows (not the agent's own).
+func (s *Service) CloseWindow(agent, window string) error {
+	t, err := s.target(agent)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+	defer cancel()
+	return s.gui.CloseWindow(ctx, t, window)
+}
+
 // Windows lists an open agent's windows again.
 func (s *Service) Windows(agent string) ([]Window, error) {
 	t, err := s.target(agent)

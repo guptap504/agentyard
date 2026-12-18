@@ -12,6 +12,7 @@ export type Action =
   | "next-window"
   | "prev-window"
   | "new-shell"
+  | "close-window"
   | "back"
   | "view-messages"
   | "view-activity"
@@ -45,6 +46,8 @@ export function actionOf(e: KeyboardEvent): Action | null {
       return "prev-window";
     case k === "t":
       return "new-shell";
+    case k === "w" && (!isMac || !e.shiftKey):
+      return "close-window";
     case k === "Backspace" || (e.code === "Backquote" && !isMac):
       return "back";
     case k === "m" && (!isMac || e.shiftKey):
@@ -87,6 +90,8 @@ export function label(a: Action): string {
       return sm + "[";
     case "new-shell":
       return m + "T";
+    case "close-window":
+      return m + "W";
     case "back":
       return isMac ? "⌘⌫" : "Ctrl+Shift+`";
     case "view-messages":

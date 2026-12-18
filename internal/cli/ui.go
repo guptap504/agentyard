@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"github.com/smolmesh/smolmesh/internal/buildid"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -499,6 +501,14 @@ func (b *uiBackend) Settings(agent string) (tui.Settings, error) {
 	if f.Memory > 0 {
 		s.Memory = strconv.Itoa(f.Memory)
 	}
+	s.Reads, s.Ports, s.Instructions = f.Reads, f.Ports, f.Instructions
+	if f.Permissions != nil {
+		s.Permissions, s.Allow = f.Permissions.Mode, f.Permissions.Allow
+	}
+	for _, name := range slices.Sorted(maps.Keys(f.MCP)) {
+		m := f.MCP[name]
+		s.MCP = append(s.MCP, tui.MCPServer{Name: name, Command: m.Command, URL: m.URL, Env: m.Env})
+	}
 	return s, nil
 }
 
@@ -526,6 +536,31 @@ func (b *uiBackend) SaveSettings(agent string, s tui.Settings) error {
 		Harness: &s.Harness, Model: &s.Model, Description: &s.Description, Lifecycle: &s.Lifecycle,
 		Inbound: &s.Inbound, IdleTimeout: &s.IdleTimeout, CPUs: cpus, Memory: mem, Egress: &egress, Init: &init,
 	}
+	reads, ports, instr := s.Reads, s.Ports, s.Instructions
+	u.Reads, u.Ports, u.Instructions = &reads, &ports, &instr
+	switch s.Permissions {
+	case "", config.PermSkip, config.PermDefault:
+		u.Permissions = &config.Permissions{Mode: s.Permissions}
+	case config.PermAllow:
+		if len(s.Allow) == 0 {
+			return errors.New("tools: allow needs at least one rule, such as Bash(go test:*) (or choose ask)")
+		}
+		u.Permissions = &config.Permissions{Mode: config.PermAllow, Allow: s.Allow}
+	default:
+		return fmt.Errorf("tools: %q is none of skip, default and allow", s.Permissions)
+	}
+	mcp := map[string]config.MCPServer{}
+	for _, m := range s.MCP {
+		name := strings.TrimSpace(m.Name)
+		if name == "" {
+			return errors.New("MCP: every server needs a name")
+		}
+		if _, dup := mcp[name]; dup {
+			return fmt.Errorf("MCP: two servers are called %s", name)
+		}
+		mcp[name] = config.MCPServer{Command: m.Command, URL: m.URL, Env: m.Env}
+	}
+	u.MCP = &mcp
 	switch s.Approval {
 	case "":
 		u.ClearApprovalRequired = true

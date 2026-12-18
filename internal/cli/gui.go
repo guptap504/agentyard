@@ -80,6 +80,16 @@ func (g *GUI) Open(ctx context.Context, agent string) (Target, error) {
 	return t, nil
 }
 
+// CloseWindow closes one of the session's windows, a shell's or another
+// tab's, ending what runs in it. The agent's own window isn't one: closing
+// it would stop the agent (smolmesh stop does that, saying so).
+func (g *GUI) CloseWindow(ctx context.Context, t Target, window string) error {
+	if window == t.Agent {
+		return errors.New("that's the agent's own window: stop the agent instead")
+	}
+	return rexattach.CloseWindow(ctx, rexattach.LookOptions{Addr: t.Addr, SessionID: t.SessionID, Session: t.Session, Window: window, Version: Version})
+}
+
 // Windows lists the session's windows again (after a shell opened or a
 // window closed).
 func (g *GUI) Windows(ctx context.Context, t Target) ([]tui.Window, error) { return g.windows(ctx, t) }

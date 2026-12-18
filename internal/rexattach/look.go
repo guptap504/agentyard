@@ -3,6 +3,7 @@ package rexattach
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -178,4 +179,34 @@ func parseWindows(view json.RawMessage) ([]Window, error) {
 		out = append(out, Window{ID: x.ID, Label: x.Label, Block: x.Focused, Active: x.ID == v.Active})
 	}
 	return out, nil
+}
+
+// CloseWindow closes one of a session's windows (o.Window, its ID) and
+// ends what runs in it, for good: a person closing a shell's tab. It
+// refuses nothing; the caller keeps the agent's own window, whose closing
+// stops the agent.
+func CloseWindow(ctx context.Context, o LookOptions) error {
+	if o.Window == "" {
+		return errors.New("rexattach: no window to close")
+	}
+	ep, err := parseAddr(o.Addr)
+	if err != nil {
+		return err
+	}
+	ct, err := dialControl(ctx, ep, LookName, o.Version)
+	if err != nil {
+		return err
+	}
+	defer ct.close()
+	sid := o.SessionID
+	if sid == "" {
+		if sid, err = findSession(ctx, ct, o.Session); err != nil {
+			return err
+		}
+	}
+	var view json.RawMessage
+	if err := ct.call(ctx, "session.attach", map[string]any{"session_id": sid}, &view); err != nil {
+		return err
+	}
+	return ct.call(ctx, "session.close_window", map[string]any{"session_id": sid, "window_id": o.Window}, nil)
 }

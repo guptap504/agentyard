@@ -406,6 +406,10 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
     - orb (Ubuntu 26.04 arm64, no KVM) and wtt (Ubuntu 24.04 x86_64, KVM but no kvm group), both as the user, in 3–5 s: Rex installed, and the reason no sandbox can run there.
   - **On orb, the daemon:** a rootless daemon started a persistent Rex server and survived the ssh session ending.
   - **A Linux host's smolmesh is its own guest binary** (static, same CPU type), so the daemon needs nothing beside it.
+- **Hosts without a usable hypervisor (P16, `spikes/16-gvisor/`):**
+  - **Rootless gVisor works** where unprivileged user namespaces are allowed. It needs our own egress proxy on the host for the allowlist and the credential swap; Claude Code honours `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS`.
+  - **On stock Ubuntu 24.04+ nothing rootless runs**, because AppArmor restricts user namespaces and that blocks every runsc mode (tested on wtt). Such a host needs one admin step: kvm group membership (then smolvm runs), an AppArmor profile for runsc, or the sysctl.
+  - **Undecided:** how to ask for that step without breaking "no user intervention".
 - **The link protocol** (P7, `spikes/07-ssh-link/`): 50 drops of six kinds during 1000 tasks, plus 5 `kill -9`s of the remote daemon, lost and duplicated nothing.
   - **`link --stdio` is a byte pump** into the remote daemon's socket. It writes a leading `\n` so login-shell banners can't corrupt the stream, exits 3 with `link_error` when no daemon runs, and can autostart one. A dropped link never touches a task.
   - **Symmetric sessions:** the dialer sends `hello` (proto, host_id, incarnation), and the newest hello from a host replaces its older session. A `cards` snapshot follows, then versioned `card` updates, with a gap triggering a new snapshot.

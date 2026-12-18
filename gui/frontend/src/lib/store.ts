@@ -29,6 +29,7 @@ export interface State {
   palette: boolean;
   addOpen: boolean;
   settingsFor: string; // agent whose settings sheet is open ("" = none)
+  hostFor: string; // linked machine whose sheet is open ("" = none)
 }
 
 const MAX_PROGRESS = 600;
@@ -46,6 +47,7 @@ let state: State = {
   palette: false,
   addOpen: false,
   settingsFor: "",
+  hostFor: "",
 };
 
 const subs = new Set<() => void>();

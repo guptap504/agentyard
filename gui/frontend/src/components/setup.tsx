@@ -1,0 +1,401 @@
+// The setup forms' machine-aware choices: how the agent is isolated, how
+// it logs in, which harness and which model. Both the add dialog and the
+// settings sheet use them; what to offer comes from Svc.Machine.
+import { useEffect, useState, type ReactNode } from "react";
+import { Radio } from "@base-ui/react/radio";
+import { RadioGroup } from "@base-ui/react/radio-group";
+import {
+  AlertTriangle,
+  Bot,
+  Box,
+  CheckCircle2,
+  CircleHelp,
+  KeyRound,
+  Loader2,
+  LogIn,
+  Repeat,
+  Send,
+  ShieldCheck,
+  ShieldOff,
+  Sparkles,
+  Wand2,
+  type LucideIcon,
+} from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Svc, errText, isMac, type Login, type Machine, type Sandbox } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import { CodeBox, Combo, Note, OptionSelect, dec, enc, type Opt } from "./fields";
+
+const here = isMac ? "this Mac" : "this computer";
+
+// FALLBACK is what the forms offer while (or if) the machine can't say.
+const FALLBACK: Machine = {
+  host: "",
+  platform: "",
+  sandboxes: [],
+  default: "",
+  logins: [],
+  harnesses: [
+    { id: "claude", label: "Claude Code", detail: "Anthropic's coding agent", available: true, why: "" },
+    { id: "agy", label: "Antigravity CLI", detail: "Google's coding agent", available: true, why: "" },
+    { id: "codex", label: "Codex", detail: "OpenAI's coding agent", available: true, why: "" },
+  ],
+  models: {},
+};
+
+// useMachine loads what a machine offers each time a form opens (a
+// login's state changes while the app runs).
+export function useMachine(host: string, active: boolean) {
+  const [m, setM] = useState<Machine | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    setErr("");
+    Svc.Machine(host)
+      .then((r) => live && setM(r))
+      .catch((e) => live && setErr(errText(e)));
+    return () => {
+      live = false;
+    };
+  }, [host, active]);
+  return { machine: m ?? FALLBACK, loaded: !!m, err };
+}
+
+// The harness an unset one resolves to (smolmesh's own default).
+export const harnessOf = (h: string) => h || "claude";
+
+export function loginOf(m: Machine, harness: string): Login | undefined {
+  return (m.logins ?? []).find((l) => l.harness === harnessOf(harness));
+}
+
+// isolationOf is the isolation an agent gets: its own, else the machine's
+// best (the repo's .smolmesh.yaml could still choose, which the form can't
+// see).
+export const isolationOf = (m: Machine, iso: string) => iso || m.default;
+
+export function sandboxLabel(m: Machine, id: string): string {
+  return (m.sandboxes ?? []).find((s) => s.id === id)?.label ?? id;
+}
+
+// needsAuth: the machine has no login to reuse and none is chosen, so the
+// form asks rather than defaults.
+export function needsAuth(m: Machine, harness: string, auth: string, loaded: boolean): boolean {
+  const l = loginOf(m, harness);
+  return loaded && !!l && l.known && !l.here && auth === "";
+}
+
+const isoIcon: Record<string, LucideIcon> = { vm: Box, gvisor: ShieldCheck, none: ShieldOff };
+
+// IsolationPicker chooses how the agent is contained: Automatic (the
+// machine's best), or one of its sandboxes. Unavailable ones say why and
+// show the admin step that would make them available, which smolmesh
+// never runs.
+export function IsolationPicker({ machine, value, onChange, loaded }: { machine: Machine; value: string; onChange: (v: string) => void; loaded: boolean }) {
+  const boxes = machine.sandboxes ?? [];
+  const eff = isolationOf(machine, value);
+  const upgrades = boxes.filter((s) => !s.available && s.upgrade);
+  if (!loaded) return <Loader2 className="size-4 animate-spin text-muted-foreground" />;
+  return (
+    <div className="space-y-3">
+      <RadioGroup
+        value={enc(value)}
+        onValueChange={(v) => onChange(dec(v))}
+        aria-label="Isolation"
+        className="grid grid-cols-2 gap-2"
+      >
+        <Card
+          value=""
+          icon={Wand2}
+          label="Automatic"
+          badge={machine.default ? sandboxLabel(machine, machine.default) : undefined}
+          detail={`The best ${machine.host || here} has, unless your mesh defaults choose (a repo's .smolmesh.yaml can't set isolation).`}
+        />
+        {boxes.map((s) => (
+          <SandboxCard key={s.id} s={s} />
+        ))}
+      </RadioGroup>
+      {eff === "none" && <NoIsolation automatic={value === ""} />}
+      {upgrades.map((s) => (
+        <Note key={s.id} tone="info" icon={CircleHelp} title={`To make ${s.label} available`}>
+          <p>{s.why ? cap(s.why) + "." : ""} An admin runs this once on {machine.host || here}:</p>
+          <CodeBox code={s.upgrade!.command} />
+          {s.upgrade!.then && <p>Then: {s.upgrade!.then}</p>}
+          <p className="opacity-80">smolmesh never runs it for you.</p>
+        </Note>
+      ))}
+    </div>
+  );
+}
+
+function SandboxCard({ s }: { s: Sandbox }) {
+  return (
+    <Card
+      value={s.id}
+      icon={isoIcon[s.id] ?? Box}
+      label={s.label}
+      detail={s.available ? s.detail : `Unavailable: ${s.why || "not on this machine"}`}
+      disabled={!s.available}
+      tone={s.isolated ? undefined : "warn"}
+    />
+  );
+}
+
+// NoIsolation says what an unisolated agent can do.
+export function NoIsolation({ automatic }: { automatic?: boolean }) {
+  return (
+    <Note tone="warn" icon={AlertTriangle} title={automatic ? "Automatic means no isolation here" : "No isolation"}>
+      <p>The agent runs as you: it can read and change everything your account can, on this machine and anywhere your account reaches.</p>
+      <p>Claude asks before each tool use, unless its permissions are set to skip.</p>
+    </Note>
+  );
+}
+
+// Card is one radio choice drawn as a card.
+function Card({
+  value,
+  icon: Icon,
+  label,
+  detail,
+  badge,
+  disabled,
+  tone,
+  tip,
+  row,
+  children,
+}: {
+  row?: boolean; // one line: icon, words, radio
+  value: string;
+  icon: LucideIcon;
+  label: string;
+  detail: ReactNode;
+  badge?: string;
+  disabled?: boolean;
+  tone?: "warn";
+  tip?: string; // why it's disabled, on hover
+  children?: ReactNode;
+}) {
+  const radio = (
+    <Radio.Root
+      value={enc(value)}
+      disabled={disabled}
+      nativeButton
+      render={<button type="button" />}
+      className={cn(
+        "group/card relative flex h-full w-full flex-col items-start gap-1 rounded-lg border border-border bg-transparent p-3 text-left outline-none transition-colors",
+        "hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50",
+        "data-checked:border-sky-500/70 data-checked:bg-sky-500/10",
+        tone === "warn" && "data-checked:border-amber-500/70 data-checked:bg-amber-500/10",
+        "data-disabled:pointer-events-none data-disabled:opacity-55",
+        row && "py-2",
+      )}
+    >
+      {row ? (
+        <span className="flex w-full items-start gap-3">
+          <Icon className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground", tone === "warn" && "text-amber-600 dark:text-amber-300")} />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="flex items-center gap-2">
+              <span className="text-sm font-medium">{label}</span>
+              {badge && <span className="rounded-full bg-muted px-1.5 py-px text-[11px] text-muted-foreground">{badge}</span>}
+            </span>
+            <span className="text-xs leading-snug text-muted-foreground">{detail}</span>
+          </span>
+          <Dot />
+        </span>
+      ) : (
+        <>
+          <span className="flex w-full items-center gap-2">
+            <Icon className={cn("size-4 shrink-0 text-muted-foreground", tone === "warn" && "text-amber-600 dark:text-amber-300")} />
+            <span className="text-sm font-medium">{label}</span>
+            {badge && <span className="rounded-full bg-muted px-1.5 py-px text-[11px] text-muted-foreground">{badge}</span>}
+            <Dot />
+          </span>
+          <span className="text-xs leading-snug text-muted-foreground">{detail}</span>
+        </>
+      )}
+      {children}
+    </Radio.Root>
+  );
+  if (!tip) return radio;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<div className="h-full" />}>{radio}</TooltipTrigger>
+      <TooltipContent className="max-w-64">{tip}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function Dot() {
+  return (
+    <span className="ml-auto flex size-4 shrink-0 items-center justify-center rounded-full border border-border group-data-checked/card:border-sky-500 group-data-checked/card:bg-sky-500">
+      <Radio.Indicator className="size-1.5 rounded-full bg-white" />
+    </span>
+  );
+}
+
+// AuthPicker chooses how the agent logs in, apart from its isolation:
+// reuse this machine's login, a short-lived token forwarded from the
+// machine you work on, its own login made once in its window, or (in
+// settings) an API key reference.
+export function AuthPicker({
+  machine,
+  harness,
+  value,
+  onChange,
+  apiKey,
+  onApiKey,
+  loaded,
+}: {
+  machine: Machine;
+  harness: string;
+  value: string;
+  onChange: (v: string) => void;
+  apiKey?: string;
+  onApiKey?: (v: string) => void; // set: offer an API key
+  loaded: boolean;
+}) {
+  const login = loginOf(machine, harness);
+  const ask = needsAuth(machine, harness, value, loaded);
+  const from = login?.forward_from || here;
+  const remote = !!machine.host;
+  const fwdTip = login?.can_forward
+    ? undefined
+    : remote
+      ? `${cap(from)} has no login to forward a token from.`
+      : `${cap(here)} is where a forwarded token comes from, so there's nothing to forward here: it's for agents on another machine.`;
+  const fwdShort = login?.can_forward ? "" : remote ? `Not available: ${from} has no login to forward.` : `Not needed here: ${here} is where forwarded tokens come from.`;
+  const reuseValue = value === "reuse" || (login && login.known && !login.here) ? "reuse" : "";
+  // The radio value: none while it asks; "" and reuse are one card.
+  const radio = ask ? null : value === "" || value === "reuse" ? enc("") : value;
+  if (!loaded) return <Loader2 className="size-4 animate-spin text-muted-foreground" />;
+  return (
+    <div className="space-y-3">
+      <LoginStatus login={login} harness={harness} machine={machine} />
+      {ask && (
+        <p className="flex items-center gap-1.5 text-sm font-medium text-amber-700 dark:text-amber-200">
+          <AlertTriangle className="size-4" />
+          No login to reuse was found on {machine.host || here}: choose how this agent logs in.
+        </p>
+      )}
+      <RadioGroup value={radio} onValueChange={(v) => onChange(dec(v) === "" ? reuseValue : dec(v))} aria-label="Login" className="grid gap-1.5">
+        <Card
+          row
+          value=""
+          icon={Repeat}
+          label={`Reuse ${machine.host ? "its" : "this machine's"} login`}
+          badge={login && login.known && !login.here ? undefined : "default"}
+          detail={
+            login && login.known && !login.here
+              ? "There's none to reuse yet: it would fail until you log in on this machine."
+              : "The login already on the machine it runs on. Nothing is copied."
+          }
+        />
+        <Card
+          row
+          value="forward"
+          icon={Send}
+          label={`Short-lived token from ${from}`}
+          disabled={!login?.can_forward && value !== "forward"}
+          tip={fwdTip}
+          detail={
+            <>
+              Only the access token, never the refresh token. Stored on that machine, it works while {from} is connected and expires within hours.
+              {!login?.can_forward && <span className="mt-0.5 block text-amber-700 dark:text-amber-200/80">{fwdShort}</span>}
+            </>
+          }
+        />
+        <Card row value="login" icon={LogIn} label="Log in once in its window" detail="It shows the harness's own login the first time; that login stays with the agent for later starts." />
+        {onApiKey && <Card row value="api_key" icon={KeyRound} label="API key" detail="Billed to an Anthropic API key, read from where you keep it each start." />}
+      </RadioGroup>
+      {value === "api_key" && onApiKey && (
+        <div className="space-y-1">
+          <Input
+            value={apiKey ?? ""}
+            onChange={(e) => onApiKey(e.target.value)}
+            placeholder="keychain:anthropic-key"
+            className="font-mono text-xs"
+            aria-label="Where the API key is kept"
+            aria-invalid={!!keyRefProblem(apiKey ?? "")}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <p className={cn("text-xs", keyRefProblem(apiKey ?? "") ? "text-red-600 dark:text-red-300" : "text-muted-foreground")}>
+            {keyRefProblem(apiKey ?? "") || "Where the key is kept: keychain:<service>, env:<VAR> or file:<path>. The key itself never goes here or in mesh.yaml."}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// keyRefProblem says why an API key reference won't do ("" = it will).
+export function keyRefProblem(s: string): string {
+  const v = s.trim();
+  if (!v) return "Say where the key is kept, such as keychain:anthropic-key.";
+  if (/^sk-/i.test(v) || (!v.includes(":") && v.length > 30)) return "That looks like the key itself: write where it's kept instead, such as keychain:anthropic-key.";
+  if (!/^(keychain|env|file):.+/.test(v)) return "Write keychain:<service>, env:<VAR> or file:<path>.";
+  return "";
+}
+
+function LoginStatus({ login, harness, machine }: { login?: Login; harness: string; machine: Machine }) {
+  const name = (machine.harnesses ?? []).find((h) => h.id === harnessOf(harness))?.label ?? harnessOf(harness);
+  if (!login)
+    return (
+      <p className="flex items-center gap-2 text-xs text-muted-foreground">
+        <CircleHelp className="size-4 shrink-0" /> smolmesh doesn't check {name}'s login on {machine.host || here}.
+      </p>
+    );
+  return (
+    <div
+      className={cn(
+        "flex items-start gap-2 rounded-lg border px-2.5 py-2 text-xs",
+        login.here ? "border-emerald-500/30 bg-emerald-500/5" : !login.known ? "border-border bg-muted/40" : "border-amber-500/40 bg-amber-500/10",
+      )}
+    >
+      {login.here ? (
+        <CheckCircle2 className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+      ) : !login.known ? (
+        <CircleHelp className="size-4 shrink-0 text-muted-foreground" />
+      ) : (
+        <AlertTriangle className="size-4 shrink-0 text-amber-600 dark:text-amber-300" />
+      )}
+      <span className="select-text">
+        <span className="font-medium">{name}:</span> {login.detail || (login.here ? "a login agents reuse" : "no login yet")}
+      </span>
+    </div>
+  );
+}
+
+// HarnessSelect chooses the coding agent: the machine's harnesses, those
+// it can't run disabled with why.
+export function HarnessSelect({ machine, value, onChange }: { machine: Machine; value: string; onChange: (v: string) => void }) {
+  const hs = machine.harnesses ?? [];
+  const def = hs.find((h) => h.id === "claude")?.label ?? "Claude Code";
+  const opts: Opt[] = [
+    { value: "", label: "Default", detail: `the project's or mesh's choice, else ${def}`, icon: Sparkles },
+    ...hs.map((h) => ({ value: h.id, label: h.label, detail: h.detail, icon: Bot, disabled: !h.available && h.id !== value, why: h.why })),
+  ];
+  return <OptionSelect value={value} onChange={onChange} options={opts} label="Agent" />;
+}
+
+// ModelPicker chooses the model: the harness's choices, or any other ID.
+export function ModelPicker({ machine, harness, value, onChange }: { machine: Machine; harness: string; value: string; onChange: (v: string) => void }) {
+  const ms = machine.models?.[harnessOf(harness)] ?? [];
+  const opts: Opt[] = ms.length
+    ? ms.map((c) => ({ value: c.id, label: c.label, detail: c.detail, disabled: !c.available, why: c.why }))
+    : [{ value: "", label: "Default", detail: "the agent's own default" }];
+  if (!opts.some((o) => o.value === "")) opts.unshift({ value: "", label: "Default", detail: "the agent's own default" });
+  return <Combo value={value} onChange={onChange} options={opts} mono search="Search, or type a model ID…" label="Model" check={(v) => (/\s/.test(v) ? "A model ID has no spaces." : "")} />;
+}
+
+// HarnessNeedsVM warns when the harness can't run without isolation.
+export function harnessNeedsVM(m: Machine, harness: string, iso: string): string {
+  if (isolationOf(m, iso) !== "none" || harnessOf(harness) === "claude") return "";
+  const h = (m.harnesses ?? []).find((x) => x.id === harnessOf(harness));
+  return `${h?.label ?? harness} runs only in a microVM so far: with no isolation it won't start.`;
+}
+
+function cap(s: string): string {
+  return s ? s[0].toUpperCase() + s.slice(1) : s;
+}

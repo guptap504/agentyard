@@ -7,6 +7,7 @@ import { AgentHeader, NotRunning, PendingChanges, useOpenWhenRunning } from "@/c
 import { TermArea } from "@/components/TermArea";
 import { Palette } from "@/components/Palette";
 import { AddProject } from "@/components/AddProject";
+import { HostSheet } from "./components/HostSheet";
 import { AgentSettings } from "@/components/AgentSettings";
 import { ConfirmHost } from "@/components/Confirm";
 import { Boundary } from "@/components/Boundary";
@@ -63,6 +64,7 @@ export default function App() {
       </Boundary>
       <Boundary name="settings">
         <AgentSettings />
+        <HostSheet />
       </Boundary>
       <ConfirmHost />
       <Toaster position="bottom-right" theme="dark" richColors closeButton />

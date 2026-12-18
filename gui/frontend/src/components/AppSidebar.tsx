@@ -1,4 +1,4 @@
-import { Activity, Inbox, Monitor, Network, Plus, Server } from "lucide-react";
+import { Activity, Inbox, Monitor, Network, Plus, Server, Settings2 } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -29,7 +29,10 @@ export function AppSidebar() {
   const tasks = useStore((s) => s.snap?.tasks ?? []);
   const need = list.filter((a) => a.attention !== "").length;
   const held = tasks.filter((t) => t.held).length;
+  const links = useStore((s) => s.snap?.links ?? []);
   const gs = groups(list);
+  // Linked machines with no agents yet get a group too, for their sheet.
+  for (const l of links) if (l.host && !gs.some((g) => g.host === l.host)) gs.push({ host: l.host, agents: [] });
 
   return (
     <Sidebar variant="sidebar" collapsible="offcanvas">
@@ -83,9 +86,13 @@ export function AppSidebar() {
               {g.host === "" ? <Monitor className="size-3.5" /> : <Server className="size-3.5" />}
               {g.host === "" ? "This computer" : g.host}
             </SidebarGroupLabel>
-            {g.host === "" && (
+            {g.host === "" ? (
               <SidebarGroupAction title={`Add a project (${label("add-project")})`} onClick={() => set({ addOpen: true })}>
                 <Plus />
+              </SidebarGroupAction>
+            ) : (
+              <SidebarGroupAction title={`${g.host}: isolation and login`} onClick={() => set({ hostFor: g.host })}>
+                <Settings2 />
               </SidebarGroupAction>
             )}
             <SidebarGroupContent>

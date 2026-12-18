@@ -16,6 +16,10 @@ export type AddPlan = M.AddPlan;
 export type Settings = M.Settings;
 export type MCPServer = M.MCPServer;
 export type Info = M.Info;
+export type Machine = M.Machine;
+export type Sandbox = M.Sandbox;
+export type Login = M.Login;
+export type Choice = M.Choice;
 export type Task = W.Task;
 
 // ProgressEvent is one daemon step (gui/types.go Event; pushed as

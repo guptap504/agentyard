@@ -1,23 +1,108 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
-import { Loader2, Plus, Trash2, X } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  AlertTriangle,
+  Bell,
+  Bot,
+  Brain,
+  Clock,
+  Cpu,
+  FileText,
+  FolderSymlink,
+  Gauge,
+  Globe,
+  Hand,
+  Hourglass,
+  Inbox,
+  KeyRound,
+  ListChecks,
+  ListOrdered,
+  Loader2,
+  MemoryStick,
+  MessageSquareText,
+  Network,
+  Plug,
+  Power,
+  Recycle,
+  Send,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  SquareTerminal,
+  Timer,
+  Wrench,
+  Zap,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Svc, errText, type MCPServer, type Settings } from "@/lib/api";
+import { Svc, errText, type Settings } from "@/lib/api";
 import { agent, agents, getState, set, useStore } from "@/lib/store";
 import { restartWhenStale } from "./AgentMenu";
-import { cn } from "@/lib/utils";
-import { Choice, Row } from "./fields";
+import { Chips, Combo, ErrorBox, Note, OptionSelect, PickChips, Row, Section, type Opt } from "./fields";
+import { McpServers } from "./McpServers";
+import {
+  AuthPicker,
+  HarnessSelect,
+  IsolationPicker,
+  ModelPicker,
+  harnessNeedsVM,
+  isolationOf,
+  keyRefProblem,
+  needsAuth,
+  sandboxLabel,
+  useMachine,
+} from "./setup";
 
-const HARNESS = ["", "claude", "agy", "codex"];
-const LIFECYCLE = ["", "resident", "on-demand", "ephemeral"];
-const INBOUND = ["", "auto", "ask", "queue"];
-const APPROVAL = ["", "true", "false"];
-const PERMS = ["", "skip", "default", "allow"];
+const LIFECYCLE: Opt[] = [
+  { value: "", label: "Default", detail: "the project's or mesh's setting, else on-demand", icon: Sparkles },
+  { value: "resident", label: "Resident", detail: "starts with smolmesh up and keeps running", icon: Power },
+  { value: "on-demand", label: "On demand", detail: "starts when a task arrives; stops after its idle timeout", icon: Zap },
+  { value: "ephemeral", label: "Ephemeral", detail: "a fresh VM and clone for each task, thrown away after (VM only)", icon: Recycle },
+];
+const INBOUND: Opt[] = [
+  { value: "", label: "Default", detail: "the mesh's setting, else automatic", icon: Sparkles },
+  { value: "auto", label: "Automatic", detail: "tasks are typed in, unless you're using its window", icon: Send },
+  { value: "ask", label: "Ask me", detail: "while you're at its window, a task waits for you to accept it", icon: Hand },
+  { value: "queue", label: "Queue", detail: "tasks wait until you've left its window", icon: ListOrdered },
+];
+const APPROVAL: Opt[] = [
+  { value: "", label: "Default", detail: "the mesh's setting, else no approval", icon: Sparkles },
+  { value: "false", label: "No approval", detail: "tasks sent to it go straight in", icon: Zap },
+  { value: "true", label: "Approve each task", detail: "every task sent to it waits for you in Messages", icon: Bell },
+];
+const IDLE: Opt[] = [
+  { value: "", label: "Default", detail: "the mesh's setting, else it isn't stopped", icon: Sparkles },
+  { value: "15m", label: "15 minutes" },
+  { value: "30m", label: "30 minutes" },
+  { value: "1h", label: "1 hour" },
+  { value: "4h", label: "4 hours" },
+];
+const CPUS: Opt[] = [{ value: "", label: "Default", detail: "the VM default", icon: Sparkles }, ...["1", "2", "4", "8"].map((n) => ({ value: n, label: `${n} CPU${n === "1" ? "" : "s"}` }))];
+const MEMORY: Opt[] = [
+  { value: "", label: "Default", detail: "the VM default", icon: Sparkles },
+  ...[2048, 4096, 8192, 16384].map((n) => ({ value: String(n), label: `${n / 1024} GiB`, detail: `${n} MiB` })),
+];
+const EGRESS = ["github.com", "registry.npmjs.org", "proxy.golang.org", "sum.golang.org", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "index.crates.io"];
+const TOOLS = ["Read", "Edit", "Write", "Grep", "Glob", "WebFetch", "Bash(git status:*)", "Bash(git diff:*)"];
+
+const permsOf = (vmLess: boolean): Opt[] => [
+  {
+    value: "",
+    label: vmLess ? "Default: ask" : "Default: allow every tool",
+    detail: vmLess ? "with no isolation it asks before each tool use" : "the sandbox, its network allowlist and the checkpoints are the boundary",
+    icon: Sparkles,
+  },
+  { value: "skip", label: "Allow every tool", detail: "no prompts at all", icon: ShieldAlert },
+  { value: "default", label: "Ask for each tool", detail: "it asks you before each tool use, in its window", icon: Hand },
+  { value: "allow", label: "Ask, except for some", detail: "it asks, except for the tools you list", icon: ListChecks },
+];
+
+const VM_ONLY = "VM only.";
 
 // AgentSettings edits a project's own keys in mesh.yaml. An empty field
 // leaves the key unset: the repo's .smolmesh.yaml or the mesh defaults
@@ -35,12 +120,13 @@ export function AgentSettings() {
   const [init, setInit] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState("general");
+  const [tab, setTab] = useState("agent");
+  const { machine, loaded, err: machineErr } = useMachine("", !!name && !!st && !st.remote);
 
   useEffect(() => {
     setSt(null);
     setErr("");
-    setTab("general");
+    setTab("agent");
     if (!name) return;
     Svc.GetSettings(name)
       .then((s) => {
@@ -55,11 +141,27 @@ export function AgentSettings() {
     <K extends keyof Settings>(k: K) =>
     (v: Settings[K]) =>
       setSt((s) => (s ? { ...s, [k]: v } : s));
-  const save = async () => {
-    if (!st) return;
+
+  const iso = st ? isolationOf(machine, st.isolation) : "";
+  const vmLess = iso === "none";
+  const askAuth = !!st && needsAuth(machine, st.harness, st.auth, loaded);
+  const keyBad = st?.auth === "api_key" ? keyRefProblem(st.api_key) : "";
+  const blocked = askAuth ? "Choose how it logs in first." : keyBad ? "Say where its API key is kept first." : "";
+
+  const save = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!st || st.remote) return;
+    if (blocked) {
+      setTab("isolation");
+      return;
+    }
     setBusy(true);
     setErr("");
-    const next: Settings = { ...st, init: init.split("\n").map((l) => l.trim()).filter(Boolean) };
+    const next: Settings = {
+      ...st,
+      init: init.split("\n").map((l) => l.trim()).filter(Boolean),
+      api_key: st.auth === "api_key" ? st.api_key.trim() : "",
+    };
     try {
       await Svc.SaveSettings(name, next);
       const a = agent(name, getState());
@@ -79,310 +181,223 @@ export function AgentSettings() {
   };
 
   const mcp = st?.mcp ?? [];
+  const where = vmLess ? "on this machine" : "in the VM";
   return (
     <Sheet open={!!name} onOpenChange={(v) => !v && close()}>
-      <SheetContent className="data-[side=right]:w-[640px] data-[side=right]:sm:max-w-[min(640px,92vw)]">
-        <SheetHeader>
-          <SheetTitle>{name}: settings</SheetTitle>
-          <SheetDescription>
-            Its own keys in {meshFile}. "(default)" or empty leaves a key unset, so the project's .smolmesh.yaml or your mesh defaults apply.
-          </SheetDescription>
-        </SheetHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4">
-          {!st && !err && <Loader2 className="animate-spin text-muted-foreground" />}
-          {st?.remote && <p className="text-sm text-amber-200">{name} runs on another host: edit it there (its mesh.yaml configures it).</p>}
-          {st && !st.remote && (
-            <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
-              <TabsList className="mb-4">
-                <TabsTrigger value="general">General</TabsTrigger>
-                <TabsTrigger value="tools">Tools</TabsTrigger>
-                <TabsTrigger value="mcp">MCP{mcp.length ? ` (${mcp.length})` : ""}</TabsTrigger>
-                <TabsTrigger value="access">Access</TabsTrigger>
-                <TabsTrigger value="vm">VM</TabsTrigger>
-              </TabsList>
-
-              <TabsContent value="general" className="space-y-4">
-                <Row label="Agent" hint="claude, agy (Antigravity) or codex">
-                  <Choice value={st.harness} onChange={up("harness")} options={HARNESS} />
-                </Row>
-                <Row label="Model" hint="sonnet, opus, haiku… or the harness's own model id">
-                  <Input value={st.model} onChange={(e) => up("model")(e.target.value)} placeholder="the agent's default" />
-                </Row>
-                <Row label="Description" hint="Shown to other agents in their peer list, so they know what to ask it.">
-                  <Input value={st.description} onChange={(e) => up("description")(e.target.value)} placeholder="what this project is" />
-                </Row>
-                <Row label="Instructions" hint="Extra system-prompt text for its work in the mesh. The repo's CLAUDE.md is still read as usual.">
-                  <Textarea value={st.instructions} onChange={(e) => up("instructions")(e.target.value)} rows={4} placeholder="e.g. Run make test before you reply." />
-                </Row>
-              </TabsContent>
-
-              <TabsContent value="tools" className="space-y-4">
-                <Row
-                  label="Permissions"
-                  hint={
-                    st.permissions === "default"
-                      ? "The agent asks you before each tool use, in its window."
-                      : st.permissions === "allow"
-                        ? "The agent asks before each tool use, except for the tools below."
-                        : "No prompts: the VM, its network allowlist and the checkpoint before every task are the boundary."
+      <SheetContent className="data-[side=right]:w-[680px] data-[side=right]:sm:max-w-[min(680px,94vw)]">
+        <form onSubmit={save} className="flex min-h-0 flex-1 flex-col gap-4">
+          <SheetHeader>
+            <SheetTitle className="flex items-center gap-2">
+              <SlidersHorizontal className="size-4 text-muted-foreground" />
+              {name}
+              {st && !st.remote && loaded && (
+                <span
+                  className={
+                    "rounded-full px-2 py-0.5 text-[11px] font-normal " +
+                    (vmLess ? "bg-amber-500/15 text-amber-700 dark:text-amber-200" : "bg-muted text-muted-foreground")
                   }
                 >
-                  <Choice
-                    value={st.permissions}
-                    onChange={up("permissions")}
-                    options={PERMS}
-                    unset="(default) skip: allow every tool"
-                    labels={{ skip: "skip: allow every tool", default: "default: ask for each tool", allow: "allow: ask, except for these tools" }}
-                  />
-                </Row>
-                {st.permissions === "allow" && (
-                  <Row group label="Allowed tools" hint="Claude Code permission rules, such as Bash(go test:*), Read, Edit or mcp__github. Enter adds one.">
-                    <Chips values={st.allow ?? []} onChange={up("allow")} placeholder="Bash(go test:*)" spaces />
-                  </Row>
-                )}
-                <p className="text-xs text-muted-foreground">
-                  The repo's own <code>.claude/settings.json</code> applies as well, inside the VM.
-                </p>
-              </TabsContent>
+                  {vmLess ? <ShieldAlert className="mr-1 inline size-3" /> : <ShieldCheck className="mr-1 inline size-3" />}
+                  {sandboxLabel(machine, iso) || "isolation"}
+                </span>
+              )}
+            </SheetTitle>
+            <SheetDescription>
+              Its own keys in {meshFile}. "Default" leaves a key unset, so the project's .smolmesh.yaml or your mesh defaults apply.
+            </SheetDescription>
+          </SheetHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto px-4">
+            {!st && !err && <Loader2 className="animate-spin text-muted-foreground" />}
+            {st?.remote && (
+              <Note tone="info" icon={Globe} title={`${name} runs on another host`}>
+                Edit it there: that machine's mesh.yaml configures it.
+              </Note>
+            )}
+            {st && !st.remote && (
+              <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
+                <TabsList className="mb-4 w-full">
+                  <TabsTrigger value="agent">
+                    <Bot /> Agent
+                  </TabsTrigger>
+                  <TabsTrigger value="isolation">
+                    <Shield /> Isolation & login
+                    {(askAuth || keyBad) && <span className="size-1.5 rounded-full bg-amber-400" aria-label="needs an answer" />}
+                  </TabsTrigger>
+                  <TabsTrigger value="access">
+                    <Network /> Access
+                  </TabsTrigger>
+                  <TabsTrigger value="tools">
+                    <Wrench /> Tools & MCP{mcp.length ? ` (${mcp.length})` : ""}
+                  </TabsTrigger>
+                  <TabsTrigger value="advanced">
+                    <SlidersHorizontal /> Advanced
+                  </TabsTrigger>
+                </TabsList>
 
-              <TabsContent value="mcp" className="space-y-3">
-                <p className="text-xs text-muted-foreground">
-                  MCP servers for this agent, on top of the repo's own <code>.mcp.json</code>; smolmesh's own (messages to peers) is always there. A command runs
-                  inside the VM and a URL is reached from it, so add what they need (npm's registry, the server's host) under Access → Network.
-                </p>
-                {mcp.map((m, i) => (
-                  <McpCard
-                    key={i}
-                    m={m}
-                    onChange={(v) => up("mcp")(mcp.map((x, j) => (j === i ? v : x)))}
-                    onRemove={() => up("mcp")(mcp.filter((_, j) => j !== i))}
-                  />
-                ))}
-                <Button variant="outline" size="sm" onClick={() => up("mcp")([...mcp, { name: "", command: [], url: "", env: {} }])}>
-                  <Plus /> Add a server
-                </Button>
-              </TabsContent>
+                <TabsContent value="agent" className="space-y-6">
+                  <Section icon={Bot} title="Who it is">
+                    <Row label="Agent" icon={Bot} hint={harnessNeedsVM(machine, st.harness, st.isolation) || undefined}>
+                      <HarnessSelect machine={machine} value={st.harness} onChange={up("harness")} />
+                    </Row>
+                    <Row group label="Model" icon={Brain} hint="A choice here, or type any other model ID.">
+                      <ModelPicker machine={machine} harness={st.harness} value={st.model} onChange={up("model")} />
+                    </Row>
+                    <Row label="Description" icon={FileText} hint="Shown to other agents in their peer list, so they know what to ask it.">
+                      <Input value={st.description} onChange={(e) => up("description")(e.target.value)} placeholder="what this project is" />
+                    </Row>
+                    <Row label="Instructions" icon={MessageSquareText} hint="Extra system-prompt text for its work in the mesh. The repo's CLAUDE.md is still read as usual.">
+                      <Textarea value={st.instructions} onChange={(e) => up("instructions")(e.target.value)} rows={3} placeholder="e.g. Run make test before you reply." />
+                    </Row>
+                  </Section>
+                  <Section icon={Inbox} title="How it takes work">
+                    <Row group label="Runs" icon={Power}>
+                      <OptionSelect value={st.lifecycle} onChange={up("lifecycle")} options={LIFECYCLE} label="Lifecycle" />
+                    </Row>
+                    {st.lifecycle !== "resident" && (
+                      <Row group label="Idle timeout" icon={Timer} hint="Stop it after this long with nothing to do. Type another, e.g. 90m.">
+                        <Combo value={st.idle_timeout} onChange={up("idle_timeout")} options={IDLE} search="Search, or type e.g. 45m…" mono label="Idle timeout" check={durationProblem} />
+                      </Row>
+                    )}
+                    <Row group label="New tasks" icon={Send}>
+                      <OptionSelect value={st.inbound} onChange={up("inbound")} options={INBOUND} label="Inbound" />
+                    </Row>
+                    <Row group label="Approval" icon={Bell}>
+                      <OptionSelect value={st.approval} onChange={up("approval")} options={APPROVAL} label="Approve tasks" />
+                    </Row>
+                  </Section>
+                </TabsContent>
 
-              <TabsContent value="access" className="space-y-5">
-                <Row group label="Network" hint="Hosts the VM may reach, besides the agent's own API, the project's own list and what detection found. Enter adds one.">
-                  <Chips values={st.egress ?? []} onChange={up("egress")} placeholder="proxy.golang.org" />
-                </Row>
-                <Row
-                  group
-                  label="Folders"
-                  hint={
-                    <>
-                      Other projects mounted read-only at <code>/peers/&lt;name&gt;</code>, to read their code without asking them. Its own folder is{" "}
-                      <code>/workspace</code>.
-                    </>
-                  }
-                >
-                  {others.length === 0 && (st.reads ?? []).length === 0 ? (
-                    <span className="pt-1.5 text-sm text-muted-foreground">No other projects on this computer yet.</span>
-                  ) : (
-                    <div className="flex flex-wrap gap-x-4 gap-y-2 pt-1.5">
-                      {[...new Set([...others, ...(st.reads ?? [])])].map((o) => (
-                        <label key={o} className="flex items-center gap-1.5 text-sm">
-                          <Checkbox
-                            checked={(st.reads ?? []).includes(o)}
-                            onCheckedChange={(c) => up("reads")(c ? [...(st.reads ?? []), o] : (st.reads ?? []).filter((x) => x !== o))}
-                          />
-                          {o}
-                        </label>
-                      ))}
-                    </div>
+                <TabsContent value="isolation" className="space-y-6">
+                  <Section icon={Shield} title="Isolation" hint="What contains the agent. It takes effect on its next start.">
+                    <IsolationPicker machine={machine} value={st.isolation} onChange={up("isolation")} loaded={loaded} />
+                  </Section>
+                  <Section icon={KeyRound} title="Login" hint="How the agent signs in to its model, whatever its isolation." attention={askAuth}>
+                    <AuthPicker
+                      machine={machine}
+                      harness={st.harness}
+                      value={st.auth}
+                      onChange={up("auth")}
+                      apiKey={st.api_key}
+                      onApiKey={up("api_key")}
+                      loaded={loaded}
+                    />
+                  </Section>
+                  {machineErr && <ErrorBox text={`What this machine offers couldn't be read: ${machineErr}`} />}
+                </TabsContent>
+
+                <TabsContent value="access" className="space-y-5">
+                  {vmLess && (
+                    <Note tone="warn" icon={AlertTriangle} title="These apply only in a sandbox">
+                      With no isolation the agent reaches whatever your account can: any host, any folder, any port. They're kept for when it runs isolated again.
+                    </Note>
                   )}
-                </Row>
-                <Row group label="Ports" hint="Forwarded from this computer into the VM: 8080, or host:guest such as 5433:5432.">
-                  <Chips values={st.ports ?? []} onChange={up("ports")} placeholder="8080" />
-                </Row>
-              </TabsContent>
+                  <Row group label="Network" icon={Globe} disabled={vmLess && VM_ONLY} hint="Hosts it may reach, besides its model's API, the project's own list and what detection found.">
+                    <Chips values={st.egress ?? []} onChange={up("egress")} placeholder="type a host, then Enter" suggestions={EGRESS} check={hostProblem} label="Allowed hosts" />
+                  </Row>
+                  <Row
+                    group
+                    label="Reads"
+                    icon={FolderSymlink}
+                    disabled={vmLess && VM_ONLY}
+                    hint={
+                      <>
+                        Other projects mounted read-only at <code>/peers/&lt;name&gt;</code>, to read their code without asking them. Its own folder is <code>/workspace</code>.
+                      </>
+                    }
+                  >
+                    <PickChips options={others} values={st.reads ?? []} onChange={up("reads")} empty="No other projects on this computer yet." />
+                  </Row>
+                  <Row group label="Ports" icon={SquareTerminal} disabled={vmLess && VM_ONLY} hint="Forwarded from this computer into the VM: 8080, or host:guest such as 5433:5432.">
+                    <Chips values={st.ports ?? []} onChange={up("ports")} placeholder="8080 or 5433:5432" check={portProblem} label="Ports" />
+                  </Row>
+                </TabsContent>
 
-              <TabsContent value="vm" className="space-y-4">
-                <Row label="Lifecycle" hint="resident: starts with up · on-demand: starts when a task arrives · ephemeral: a fresh VM per task">
-                  <Choice value={st.lifecycle} onChange={up("lifecycle")} options={LIFECYCLE} />
-                </Row>
-                <Row label="Inbound" hint="auto: tasks are typed in unless you're at it · ask: wait for you while you're at it · queue: only once you've left">
-                  <Choice value={st.inbound} onChange={up("inbound")} options={INBOUND} />
-                </Row>
-                <Row label="Idle timeout" hint="Stop it after this long idle, e.g. 30m (on-demand agents).">
-                  <Input value={st.idle_timeout} onChange={(e) => up("idle_timeout")(e.target.value)} placeholder="off" />
-                </Row>
-                <Row label="Approve tasks" hint="true: every task sent to it waits for you in Messages.">
-                  <Choice value={st.approval} onChange={up("approval")} options={APPROVAL} />
-                </Row>
-                <Row label="CPUs">
-                  <Input value={st.cpus} onChange={(e) => up("cpus")(e.target.value)} placeholder="default" />
-                </Row>
-                <Row label="Memory" hint="VM memory in MiB, e.g. 8192">
-                  <Input value={st.memory} onChange={(e) => up("memory")(e.target.value)} placeholder="default" />
-                </Row>
-                <Row label="Setup" hint="Shell commands run once, as root, when its template is built (debian:trixie). One per line.">
-                  <Textarea value={init} onChange={(e) => setInit(e.target.value)} rows={4} className="font-mono text-xs" />
-                </Row>
-              </TabsContent>
-            </Tabs>
-          )}
-          {err && <p className="mt-4 text-sm whitespace-pre-wrap text-red-300 select-text">{err}</p>}
-        </div>
-        <SheetFooter>
-          <Button onClick={save} disabled={busy || !st || st.remote}>
-            {busy && <Loader2 className="animate-spin" />} Save
-          </Button>
-          <Button variant="ghost" onClick={close}>
-            Cancel
-          </Button>
-        </SheetFooter>
+                <TabsContent value="tools" className="space-y-6">
+                  <Section icon={Wrench} title="Permissions" hint="Whether it asks before using a tool. The repo's own .claude/settings.json applies as well.">
+                    <Row group label="Tool use" icon={Hand}>
+                      <OptionSelect value={st.permissions} onChange={up("permissions")} options={permsOf(vmLess)} label="Permissions" />
+                    </Row>
+                    {vmLess && st.permissions === "skip" && (
+                      <Note tone="danger" icon={ShieldAlert} title="It won't ask before anything">
+                        With no isolation, it can run any command as you, without asking.
+                      </Note>
+                    )}
+                    {st.permissions === "allow" && (
+                      <Row group label="Allowed tools" icon={ListChecks} hint="Claude Code permission rules, such as Bash(go test:*), Read, Edit or mcp__github. Enter adds one.">
+                        <Chips values={st.allow ?? []} onChange={up("allow")} placeholder="Bash(go test:*)" spaces suggestions={TOOLS} label="Allowed tools" />
+                      </Row>
+                    )}
+                  </Section>
+                  <Section
+                    icon={Plug}
+                    title={`MCP servers${mcp.length ? ` (${mcp.length})` : ""}`}
+                    hint={
+                      vmLess
+                        ? "On top of the repo's own .mcp.json; smolmesh's own (messages to peers) is always there. A command runs on this machine, as you."
+                        : "On top of the repo's own .mcp.json; smolmesh's own (messages to peers) is always there. A command runs inside the VM and a URL is reached from it, so allow what they need under Access → Network."
+                    }
+                  >
+                    <McpServers value={mcp} onChange={up("mcp")} where={where} />
+                  </Section>
+                </TabsContent>
+
+                <TabsContent value="advanced" className="space-y-6">
+                  {vmLess && (
+                    <Note tone="warn" icon={AlertTriangle} title="These apply only in a VM">
+                      With no isolation the agent runs straight on this machine, with its own tools and all its CPUs and memory. They're kept for when it runs in a VM again.
+                    </Note>
+                  )}
+                  <Section icon={Gauge} title="VM resources" hint="Set when its VM is created.">
+                    <Row group label="CPUs" icon={Cpu} disabled={vmLess && VM_ONLY}>
+                      <Combo value={st.cpus} onChange={up("cpus")} options={CPUS} search="Search, or type a number…" label="CPUs" check={(v) => (/^\d+$/.test(v) ? "" : "A whole number.")} />
+                    </Row>
+                    <Row group label="Memory" icon={MemoryStick} disabled={vmLess && VM_ONLY}>
+                      <Combo value={st.memory} onChange={up("memory")} options={MEMORY} search="Search, or type MiB…" label="Memory" check={(v) => (/^\d+$/.test(v) ? "" : "Memory in MiB, e.g. 6144.")} />
+                    </Row>
+                  </Section>
+                  <Section icon={Hourglass} title="Template setup">
+                    <Row
+                      label="Setup"
+                      icon={Clock}
+                      disabled={vmLess && VM_ONLY}
+                      hint="Shell commands run once, as root, when its template is built (debian:trixie). One per line."
+                    >
+                      <Textarea value={init} onChange={(e) => setInit(e.target.value)} rows={4} className="font-mono text-xs" placeholder="apt-get install -y postgresql-client" />
+                    </Row>
+                  </Section>
+                </TabsContent>
+              </Tabs>
+            )}
+            <ErrorBox text={err} className="mt-4" />
+          </div>
+          <SheetFooter className="flex-row items-center justify-end gap-2">
+            {blocked && st && !st.remote && (
+              <button type="button" className="mr-auto flex items-center gap-1.5 text-xs text-amber-700 hover:underline dark:text-amber-200" onClick={() => setTab("isolation")}>
+                <AlertTriangle className="size-3.5" /> {blocked}
+              </button>
+            )}
+            <Button type="button" variant="ghost" onClick={close}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={busy || !st || st.remote || !!blocked}>
+              {busy && <Loader2 className="animate-spin" />} Save
+            </Button>
+          </SheetFooter>
+        </form>
       </SheetContent>
     </Sheet>
   );
 }
 
-// Chips edits a list of short strings: Enter adds what's typed (and a comma
-// or, unless spaces, a space splits it), × removes one, Backspace in an
-// empty input removes the last.
-function Chips(p: { values: string[]; onChange: (v: string[]) => void; placeholder?: string; spaces?: boolean }) {
-  const [text, setText] = useState("");
-  const add = () => {
-    const items = text
-      .split(p.spaces ? /,/ : /[,\s]+/)
-      .map((x) => x.trim())
-      .filter((x) => x && !p.values.includes(x));
-    if (items.length) p.onChange([...p.values, ...items]);
-    setText("");
-  };
-  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter" || e.key === "," || (e.key === " " && !p.spaces)) {
-      e.preventDefault();
-      add();
-    } else if (e.key === "Backspace" && !text && p.values.length) {
-      p.onChange(p.values.slice(0, -1));
-    }
-  };
-  return (
-    <div className="flex min-h-8 flex-wrap items-center gap-1 rounded-lg border border-input px-1.5 py-1 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30">
-      {p.values.map((v) => (
-        <span key={v} className="flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs">
-          {v}
-          <button type="button" aria-label={"Remove " + v} className="text-muted-foreground hover:text-foreground" onClick={() => p.onChange(p.values.filter((x) => x !== v))}>
-            <X className="size-3" />
-          </button>
-        </span>
-      ))}
-      <input
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={onKey}
-        onBlur={add}
-        placeholder={p.values.length ? "" : p.placeholder}
-        className="min-w-28 flex-1 bg-transparent px-1 font-mono text-xs outline-none placeholder:text-muted-foreground"
-      />
-    </div>
-  );
+function hostProblem(h: string): string {
+  if (/^https?:\/\//.test(h) || h.includes("/")) return `${h}: a host name only, such as github.com (no scheme or path).`;
+  return "";
 }
 
-// McpCard edits one MCP server: its name, then a command run in the VM or
-// a URL, and its environment.
-function McpCard({ m, onChange, onRemove }: { m: MCPServer; onChange: (m: MCPServer) => void; onRemove: () => void }) {
-  const [kind, setKind] = useState<"command" | "url">(m.url ? "url" : "command");
-  const [cmd, setCmd] = useState(joinArgs(m.command ?? []));
-  const [env, setEnv] = useState(
-    Object.entries(m.env ?? {})
-      .map(([k, v]) => `${k}=${v}`)
-      .join("\n"),
-  );
-  const setEnvText = (t: string) => {
-    setEnv(t);
-    const out: Record<string, string> = {};
-    for (const line of t.split("\n")) {
-      const i = line.indexOf("=");
-      if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
-    }
-    onChange({ ...m, env: out });
-  };
-  const pick = (k: "command" | "url") => {
-    setKind(k);
-    onChange(k === "url" ? { ...m, command: [], url: m.url } : { ...m, url: "", command: splitArgs(cmd) });
-  };
-  return (
-    <div className="space-y-2 rounded-lg border border-border/60 p-3">
-      <div className="flex items-center gap-2">
-        <Input value={m.name} onChange={(e) => onChange({ ...m, name: e.target.value })} placeholder="name, e.g. github" className="max-w-52" aria-label="Server name" />
-        <div className="flex overflow-hidden rounded-md border border-border text-xs">
-          {(["command", "url"] as const).map((k) => (
-            <button
-              type="button"
-              key={k}
-              onClick={() => pick(k)}
-              className={cn("px-2.5 py-1", kind === k ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground")}
-            >
-              {k === "command" ? "Command" : "URL"}
-            </button>
-          ))}
-        </div>
-        <Button variant="ghost" size="icon-sm" className="ml-auto text-muted-foreground" aria-label="Remove this server" onClick={onRemove}>
-          <Trash2 />
-        </Button>
-      </div>
-      {kind === "command" ? (
-        <Input
-          value={cmd}
-          onChange={(e) => {
-            setCmd(e.target.value);
-            onChange({ ...m, command: splitArgs(e.target.value), url: "" });
-          }}
-          placeholder="npx -y @modelcontextprotocol/server-github"
-          className="font-mono text-xs"
-          aria-label="Command"
-        />
-      ) : (
-        <Input
-          value={m.url}
-          onChange={(e) => onChange({ ...m, url: e.target.value, command: [] })}
-          placeholder="https://mcp.example.com/mcp"
-          className="font-mono text-xs"
-          aria-label="URL"
-        />
-      )}
-      <Textarea
-        value={env}
-        onChange={(e) => setEnvText(e.target.value)}
-        rows={2}
-        placeholder="Environment (optional): one KEY=value a line, as the server sees it in the VM"
-        className="font-mono text-xs"
-        aria-label="Environment"
-      />
-    </div>
-  );
+function portProblem(p: string): string {
+  return /^\d{1,5}(:\d{1,5})?$/.test(p) ? "" : `${p}: a port such as 8080, or host:guest such as 5433:5432.`;
 }
 
-// splitArgs splits a command line on spaces, keeping "quoted" or 'quoted'
-// words whole.
-export function splitArgs(s: string): string[] {
-  const out: string[] = [];
-  let cur = "";
-  let q: string | null = null;
-  let word = false;
-  for (const ch of s) {
-    if (q) {
-      if (ch === q) q = null;
-      else cur += ch;
-    } else if (ch === '"' || ch === "'") {
-      q = ch;
-      word = true;
-    } else if (/\s/.test(ch)) {
-      if (word) out.push(cur);
-      cur = "";
-      word = false;
-    } else {
-      cur += ch;
-      word = true;
-    }
-  }
-  if (word) out.push(cur);
-  return out;
-}
-
-function joinArgs(a: string[]): string {
-  return a.map((x) => (x === "" || /[\s"']/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x)).join(" ");
+function durationProblem(d: string): string {
+  return /^(\d+(\.\d+)?(ms|s|m|h))+$/.test(d) ? "" : "A duration such as 45m or 2h.";
 }

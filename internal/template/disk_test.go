@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/smolmesh/smolmesh/internal/disk"
-	"github.com/smolmesh/smolmesh/internal/spec"
 )
 
 // A build with too little room fails before its first smolvm call, and
@@ -40,7 +39,7 @@ func TestLocks(t *testing.T) {
 	if Building(dir, "abc") {
 		t.Error("building with no lock file")
 	}
-	unlock, err := (&Builder{}).lock(context.Background(), spec.TemplatePlan{Hash: "abc", Path: filepath.Join(dir, "abc.smolmachine")}, func() {})
+	unlock, err := (&Builder{}).lock(context.Background(), dir, "abc", func() {})
 	if err != nil {
 		t.Fatal(err)
 	}

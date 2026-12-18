@@ -38,12 +38,11 @@ func TestAddDetectsGo(t *testing.T) {
 	out := f.out.String()
 	for _, want := range []string{
 		"  toolchain Go 1.27.5 (go.mod go 1.27)\n",
-		"  init      + curl -fsSL https://go.dev/dl/go1.27.5.linux-arm64.tar.gz | tar -C /usr/local -xz\n",
-		"            + ln -sf /usr/local/go/bin/go /usr/local/bin/go && ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt\n",
-		"  build     the template build fetches from dl.google.com, go.dev",
+		"  layers    + go@1.27.5\n",
+		"  layers    shared and read-only: each is filled once into ~/.smolmesh/layers",
 		"  egress    + proxy.golang.org (Go module downloads), sum.golang.org (Go checksum database): at run time\n",
 		"  written   to ~/sm/mesh.yaml (projects.api); smolmesh detect api re-checks it, add --no-detect skips it\n",
-		"isn't built yet: the first start builds it (once, about a minute plus the toolchain downloads)",
+		"isn't built yet: the first start builds it (about a minute)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("add output lacks %q:\n%s", want, out)
@@ -53,7 +52,7 @@ func TestAddDetectsGo(t *testing.T) {
 		t.Errorf("a git repo got the git warning:\n%s", out)
 	}
 	mesh, _ := os.ReadFile(filepath.Join(smHome, "mesh.yaml"))
-	if !strings.Contains(string(mesh), "    # toolchain detected by smolmesh add: Go 1.27.5 (go.mod go 1.27)\n") ||
+	if !strings.Contains(string(mesh), "    # toolchain detected by smolmesh add: Go 1.27.5 (go.mod go 1.27)\n") || !strings.Contains(string(mesh), "    layers: [go@1.27.5]\n") ||
 		!strings.Contains(string(mesh), "    egress: [proxy.golang.org, sum.golang.org] # at run time: Go module downloads, Go checksum database\n") {
 		t.Errorf("mesh.yaml:\n%s", mesh)
 	}
@@ -62,8 +61,8 @@ func TestAddDetectsGo(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, _ := spec.Resolve(m, "api")
-	if len(s.Toolchain.Init) != 2 || s.EntrySources["init"][0] != spec.FromMesh || !strings.Contains(strings.Join(s.Egress, ","), "proxy.golang.org") {
-		t.Errorf("spec: init %v egress %v", s.Toolchain.Init, s.Egress)
+	if len(s.Toolchain.Init) != 0 || len(s.Toolchain.Layers) != 1 || s.EntrySources["layers"][0] != spec.FromMesh || !strings.Contains(strings.Join(s.Egress, ","), "proxy.golang.org") {
+		t.Errorf("spec: init %v layers %v egress %v", s.Toolchain.Init, s.Toolchain.Layers, s.Egress)
 	}
 
 	// detect: nothing to change; after a toolchain bump, the diff.
@@ -74,8 +73,8 @@ func TestAddDetectsGo(t *testing.T) {
 	if code := f.run("detect", "api"); code != 0 {
 		t.Fatal(f.err)
 	}
-	for _, want := range []string{"  init      + curl -fsSL https://go.dev/dl/go1.26.12.linux-arm64.tar.gz", "            - curl -fsSL https://go.dev/dl/go1.27.5.linux-arm64.tar.gz",
-		"  cost      template " + s.TemplateHash() + " → ", "next: smolmesh detect api --apply writes this to ~/sm/mesh.yaml (projects.api)"} {
+	for _, want := range []string{"  layers    + go@1.26.12\n", "            - go@1.27.5\n",
+		"  cost      the next start fills go@1.26.12 once", "next: smolmesh detect api --apply writes this to ~/sm/mesh.yaml (projects.api)"} {
 		if !strings.Contains(f.out.String(), want) {
 			t.Errorf("detect diff lacks %q:\n%s", want, f.out)
 		}
@@ -84,8 +83,28 @@ func TestAddDetectsGo(t *testing.T) {
 		t.Fatalf("detect --apply: %d %q %q", code, f.out, f.err)
 	}
 	mesh, _ = os.ReadFile(filepath.Join(smHome, "mesh.yaml"))
-	if !strings.Contains(string(mesh), "go1.26.12") || strings.Contains(string(mesh), "go1.27.5") || strings.Count(string(mesh), "proxy.golang.org") != 1 {
+	if !strings.Contains(string(mesh), "go@1.26.12") || strings.Contains(string(mesh), "go@1.27.5") || strings.Count(string(mesh), "proxy.golang.org") != 1 {
 		t.Errorf("after --apply:\n%s", mesh)
+	}
+
+	// An entry from before layers: detection's own init lines give way to
+	// the layer, and lines you wrote stay.
+	old := strings.Replace(string(mesh), "    layers: [go@1.26.12]\n", "    init:\n      - curl -fsSL https://go.dev/dl/go1.26.12.linux-arm64.tar.gz | tar -C /usr/local -xz\n      - ln -sf /usr/local/go/bin/go /usr/local/bin/go && ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt\n      - apt-get install -y sqlite3\n", 1)
+	if old == string(mesh) {
+		t.Fatalf("no layers line to replace in:\n%s", mesh)
+	}
+	os.WriteFile(filepath.Join(smHome, "mesh.yaml"), []byte(old), 0o600)
+	if code := f.run("detect", "api", "--apply"); code != 0 {
+		t.Fatalf("detect --apply (migrate): %d %s", code, f.err)
+	}
+	for _, want := range []string{"  init      - curl -fsSL https://go.dev/dl/go1.26.12", "  layers    + go@1.26.12\n"} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("migration lacks %q:\n%s", want, f.out)
+		}
+	}
+	mesh, _ = os.ReadFile(filepath.Join(smHome, "mesh.yaml"))
+	if !strings.Contains(string(mesh), "layers: [go@1.26.12]") || strings.Contains(string(mesh), "go.dev/dl") || !strings.Contains(string(mesh), "apt-get install -y sqlite3") {
+		t.Errorf("after migrating:\n%s", mesh)
 	}
 	if code := f.run("detect", "api", "--json"); code != 0 || !strings.Contains(f.out.String(), `"applied":false`) || !strings.Contains(f.out.String(), `"add_init":[]`) {
 		t.Errorf("detect --json: %q", f.out)

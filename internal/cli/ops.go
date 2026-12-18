@@ -339,7 +339,7 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 		return err
 	}
 	b := &template.Builder{VM: smolvm.New(env.dir()), Disk: env.diskCheck(m)}
-	done := map[string]string{} // hash → the agent it was built for
+	done := map[string]string{} // hash and layers → the agent they were built for
 	for _, s := range specs {
 		if !slices.Contains(names, s.Address()) {
 			continue
@@ -351,22 +351,46 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 			return err
 		}
 		h := p.Template.Hash
-		detail := map[string]any{"hash": h, "path": p.Template.Path}
-		if by, ok := done[h]; ok {
+		var keys, missing []string
+		for _, l := range p.Template.Layers {
+			keys = append(keys, l.Key)
+			if !template.HaveLayer(l) {
+				missing = append(missing, l.Title)
+			}
+		}
+		detail := map[string]any{"hash": h, "path": p.Template.Path, "layers": keys}
+		id := h + " " + strings.Join(keys, " ")
+		if by, ok := done[id]; ok {
 			detail["shared_with"] = by
-			rep.Skip(progress.StepTemplate, fmt.Sprintf("template %s is shared with %s (done above)", h, by), detail)
+			rep.Skip(progress.StepTemplate, fmt.Sprintf("template %s and its layers are shared with %s (done above)", h, by), detail)
 			continue
 		}
-		done[h] = s.Address()
+		done[id] = s.Address()
 		if ok, err := b.Have(ctx, p.Template); err != nil {
 			return err
 		} else if ok {
 			detail["cached"] = true
-			rep.OK(progress.StepTemplate, "template "+h+" is cached: nothing to build", detail)
+			what := "template " + h + " is cached"
+			if len(keys) > 0 {
+				var ts []string
+				for _, l := range p.Template.Layers {
+					ts = append(ts, l.Title)
+				}
+				noun := "layer"
+				if len(ts) > 1 {
+					noun = "layers"
+				}
+				what = fmt.Sprintf("template %s and its %s (%s) are cached", h, noun, strings.Join(ts, ", "))
+			}
+			rep.OK(progress.StepTemplate, what+": nothing to build", detail)
 			continue
 		}
 		detail["cached"] = false
-		rep.Start(progress.StepTemplate, fmt.Sprintf("building template %s from %s (about a minute)", h, or(s.Toolchain.Image, "the default image")), detail)
+		if have, _ := os.Stat(p.Template.Path); have != nil && have.Size() > 0 {
+			rep.Start(progress.StepTemplate, fmt.Sprintf("template %s is cached; filling layers %s (once each: seconds plus the download)", h, strings.Join(missing, ", ")), detail)
+		} else {
+			rep.Start(progress.StepTemplate, fmt.Sprintf("building template %s from %s (about a minute)", h, or(s.Toolchain.Image, "the default image")), detail)
+		}
 		if err := b.Build(progress.With(ctx, rep), p.Template); err != nil {
 			step := rep.Current()
 			hint := "smolmesh build " + s.Address() + " -v shows each step's output"

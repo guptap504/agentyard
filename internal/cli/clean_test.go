@@ -13,6 +13,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/disk"
 	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
+	"github.com/smolmesh/smolmesh/internal/layer"
 	"github.com/smolmesh/smolmesh/internal/spec"
 )
 
@@ -346,5 +347,68 @@ func TestRemoveLeftovers(t *testing.T) {
 	}
 	if !slices.Equal(f2.vms.deleted, []string{"frontend-agent"}) {
 		t.Errorf("deleted %v", f2.vms.deleted)
+	}
+}
+
+// clean removes layers no agent lists, a fill's leftovers, and keeps the
+// layers agents use; with a running VM the mesh doesn't know, an unused
+// layer is kept too (that VM may be using it).
+func TestCleanLayers(t *testing.T) {
+	f := newDiskFixture(t)
+	gone := slices.IndexFunc(f.vms.ms, func(m smolvm.MachineInfo) bool { return m.Name == "gone-agent" })
+	goneVM := f.vms.ms[gone]
+	f.vms.ms = slices.Delete(f.vms.ms, gone, gone+1)
+	m, _ := config.LoadMesh(config.MeshFile(f.dir), f.home)
+	s, _ := spec.Resolve(m, "backend")
+	tools, err := s.ToolLayers()
+	if err != nil || len(tools) == 0 {
+		t.Fatalf("backend's layers: %v %v", tools, err)
+	}
+	layers := filepath.Join(f.dir, layer.Dir)
+	used := filepath.Join(layers, tools[0].Key())
+	unused := filepath.Join(layers, "go-1.20.0-arm64-deadbeef")
+	staging := filepath.Join(layers, ".fill-node-26.15.1-arm64-cafef00d")
+	sparse(t, filepath.Join(used, "bin", "claude"), 200_000_000)
+	sparse(t, filepath.Join(unused, "bin", "go"), 70_000_000)
+	sparse(t, filepath.Join(staging, "bin", "node"), 30_000_000)
+	fillVM := spec.LayerVMName("node-26.15.1-arm64-cafef00d")
+	f.vms.ms = append(f.vms.ms, smolvm.MachineInfo{Name: fillVM, State: "stopped", Folders: []smolvm.Folder{{Host: staging, Guest: "/out", Mode: "rw"}}})
+
+	if code := f.run("clean", "--json"); code != 0 {
+		t.Fatal(f.err)
+	}
+	var out struct {
+		Remove []disk.Item `json:"remove"`
+		Kept   []disk.Item `json:"kept"`
+	}
+	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	has := func(items []disk.Item, kind, name string) bool {
+		return slices.ContainsFunc(items, func(it disk.Item) bool { return it.Kind == kind && it.Name == name })
+	}
+	if !has(out.Remove, "layer", "go-1.20.0-arm64-deadbeef") || !has(out.Remove, "fill", "layers/.fill-node-26.15.1-arm64-cafef00d") || !has(out.Remove, "build_vm", fillVM) {
+		t.Errorf("remove: %+v", out.Remove)
+	}
+	if !has(out.Kept, "layer", tools[0].Key()) || has(out.Remove, "layer", tools[0].Key()) {
+		t.Errorf("backend's layer isn't kept: %+v", out.Kept)
+	}
+	if code := f.run("clean", "--yes"); code != 0 {
+		t.Fatalf("clean --yes: %d %s", code, f.err)
+	}
+	for path, want := range map[string]bool{used: true, unused: false, staging: false} {
+		if _, err := os.Stat(path); (err == nil) != want {
+			t.Errorf("%s exists = %v, want %v", path, err == nil, want)
+		}
+	}
+
+	// A running VM the mesh doesn't know may use any layer: keep them.
+	sparse(t, filepath.Join(unused, "bin", "go"), 70_000_000)
+	f.vms.ms = append(f.vms.ms, goneVM)
+	if code := f.run("clean", "--json"); code != 0 {
+		t.Fatal(f.err)
+	}
+	if !strings.Contains(f.out.String(), `"name":"go-1.20.0-arm64-deadbeef"`) || !strings.Contains(f.out.String(), "gone-agent is running and isn't the mesh's to vouch for") {
+		t.Errorf("with gone-agent running: %s", f.out)
 	}
 }

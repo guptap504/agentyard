@@ -39,45 +39,40 @@ func TestScanGo(t *testing.T) {
 			t.Errorf("init = %q", fs[0].Init[0])
 		}
 	}
-	// The e2e mesh's lines, exactly: a project detected as Go 1.27 shares
-	// its template with a mesh whose defaults install Go the same way.
+	// Go is a layer, so the template build fetches nothing for it; the
+	// e2e mesh's defaults list the same layer.
 	p := Propose(Scan(project(t, map[string]string{"go.mod": "module x\ngo 1.27\n"})))
-	want := []string{
-		"curl -fsSL https://go.dev/dl/go1.27.5.linux-arm64.tar.gz | tar -C /usr/local -xz",
-		"ln -sf /usr/local/go/bin/go /usr/local/bin/go && ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt",
-	}
-	if !reflect.DeepEqual(p.Init, want) || !reflect.DeepEqual(p.EgressNames(), []string{"proxy.golang.org", "sum.golang.org"}) ||
-		!reflect.DeepEqual(p.Build, []string{"dl.google.com", "go.dev"}) {
+	if !reflect.DeepEqual(p.Layers, []string{"go@1.27.5"}) || len(p.Init) != 0 || len(p.Build) != 0 ||
+		!reflect.DeepEqual(p.EgressNames(), []string{"proxy.golang.org", "sum.golang.org"}) {
 		t.Errorf("proposal = %+v", p)
 	}
 	b, _ := os.ReadFile("../../e2e/mesh.yaml")
-	for _, l := range want {
-		if !strings.Contains(string(b), l) {
-			t.Errorf("e2e/mesh.yaml lacks %q", l)
-		}
+	if !strings.Contains(string(b), "layers: [go@1.27.5]") {
+		t.Error("e2e/mesh.yaml lacks layers: [go@1.27.5]")
 	}
 }
 
 func TestScanNode(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		files map[string]string
-		tools []string // titles
-		init  []string // substrings, in order
-		hosts []string
+		name   string
+		files  map[string]string
+		tools  []string // titles
+		init   []string // substrings, in order
+		hosts  []string
+		layers []string
 	}{
 		{"npm, engines range", map[string]string{"package.json": `{"engines":{"node":">=20"}}`, "package-lock.json": "{}"},
-			[]string{"Node 26.15.1"}, []string{"nodejs.org/dist/v26.15.1/node-v26.15.1-linux-arm64.tar.gz"}, []string{"registry.npmjs.org"}},
+			[]string{"Node 26.15.1"}, nil, []string{"registry.npmjs.org"}, []string{"node@26.15.1"}},
 		{"nvmrc exact + pnpm packageManager", map[string]string{"package.json": `{"packageManager":"pnpm@9.12.0+sha512.abc"}`, ".nvmrc": "v22.11.0\n", "pnpm-lock.yaml": "lockfileVersion: '9.0'\n"},
-			[]string{"Node 22.11.0", "pnpm 9.12.0"}, []string{"node-v22.11.0", "npm install -g --no-fund pnpm@9.12.0"}, []string{"registry.npmjs.org"}},
+			[]string{"Node 22.11.0", "pnpm 9.12.0"}, nil, []string{"registry.npmjs.org"}, []string{"node@22.11.0", "pnpm@9.12.0"}},
 		{"pnpm from the lockfile", map[string]string{"package.json": `{}`, "pnpm-lock.yaml": "lockfileVersion: '6.0'\n"},
-			[]string{"Node 26.15.1", "pnpm 8"}, []string{"pnpm@8"}, []string{"registry.npmjs.org"}},
+			[]string{"Node 26.15.1", "pnpm 8"}, nil, []string{"registry.npmjs.org"}, []string{"node@26.15.1", "pnpm@8"}},
 		{"yarn classic", map[string]string{"package.json": `{"engines":{"node":"^20.1"}}`, "yarn.lock": "# yarn lockfile v1\n"},
-			[]string{"Node 20.20.2", "yarn 1.22.22"}, []string{"node-v20.20.2", "yarn@1.22.22"}, []string{"registry.npmjs.org", "registry.yarnpkg.com"}},
+			[]string{"Node 20.20.2", "yarn 1.22.22"}, nil, []string{"registry.npmjs.org", "registry.yarnpkg.com"}, []string{"node@20.20.2", "yarn@1.22.22"}},
 		{"yarn berry", map[string]string{"package.json": `{"packageManager":"yarn@4.5.1"}`, "yarn.lock": "__metadata:\n  version: 8\n"},
-			[]string{"Node 26.15.1", "yarn 4.5.1"}, []string{"@yarnpkg/cli-dist@4.5.1"}, []string{"registry.npmjs.org", "registry.yarnpkg.com"}},
+			[]string{"Node 26.15.1", "yarn 4.5.1"}, nil, []string{"registry.npmjs.org", "registry.yarnpkg.com"}, []string{"node@26.15.1", "yarn@4.5.1"}},
 		{"bun", map[string]string{"package.json": `{}`, "bun.lock": "{}"},
-			[]string{"Node 26.15.1", "bun 1.4.5"}, []string{AptPrefix + "unzip", "bun-v1.4.5/bun-linux-aarch64.zip"}, []string{"registry.npmjs.org"}},
+			[]string{"Node 26.15.1", "bun 1.4.5"}, []string{AptPrefix + "unzip", "bun-v1.4.5/bun-linux-aarch64.zip"}, []string{"registry.npmjs.org"}, []string{"node@26.15.1"}},
 	} {
 		fs := Scan(project(t, tc.files))
 		var titles []string
@@ -100,6 +95,9 @@ func TestScanNode(t *testing.T) {
 		}
 		if !reflect.DeepEqual(p.EgressNames(), tc.hosts) {
 			t.Errorf("%s: egress %v", tc.name, p.EgressNames())
+		}
+		if !reflect.DeepEqual(p.Layers, tc.layers) {
+			t.Errorf("%s: layers %v, want %v", tc.name, p.Layers, tc.layers)
 		}
 		for _, l := range p.Init {
 			if !Owns(l) {
@@ -158,5 +156,21 @@ func TestCovered(t *testing.T) {
 	if !fs[0].Covered("curl -fsSL https://go.dev/dl/go1.26.1.linux-arm64.tar.gz | tar -C /usr/local -xz") || !fs[0].Covered("apt-get install -y golang") ||
 		fs[0].Covered("apt-get install -y neovim") {
 		t.Error("Covered")
+	}
+}
+
+// pnpm needs a node layer to be one; without it (node installed by other
+// init lines) it falls back to its init line.
+func TestPnpmWithoutNodeLayer(t *testing.T) {
+	fs := Scan(project(t, map[string]string{"package.json": `{"packageManager":"pnpm@9.12.0"}`}))
+	var noNode []Finding
+	for _, f := range fs {
+		if f.Tool != "node" {
+			noNode = append(noNode, f)
+		}
+	}
+	p := Propose(noNode)
+	if len(p.Layers) != 0 || len(p.Init) != 1 || !strings.Contains(p.Init[0], "pnpm@9.12.0") {
+		t.Errorf("proposal = %+v", p)
 	}
 }

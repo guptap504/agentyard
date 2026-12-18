@@ -1,5 +1,5 @@
-[1mbackend[0m  [32m✓[0m spec      claude, the harness's default model, permissions skip, template 03114e864b7c
-[1mbackend[0m  [36m→[0m template  building template 03114e864b7c: it isn't cached (about a minute, once per toolchain)
+[1mbackend[0m  [32m✓[0m spec      claude, the harness's default model, permissions skip, template 16aba2eb6c67
+[1mbackend[0m  [36m→[0m template  building template 16aba2eb6c67: it isn't cached (about a minute, once per toolchain)
 [1mbackend[0m      [36m→[0m 1/3 machine create
 [1mbackend[0m      [2m·[0m [2mfake output of machine create[0m
 [1mbackend[0m      [32m✓[0m 1/3 machine create
@@ -9,9 +9,9 @@
 [1mbackend[0m      [36m→[0m 3/3 pack create
 [1mbackend[0m      [2m·[0m [2mfake output of pack create[0m
 [1mbackend[0m      [32m✓[0m 3/3 pack create
-[1mbackend[0m  [32m✓[0m template  built template 03114e864b7c
-[1mbackend[0m  [32m✓[0m vm        created backend-agent (new) from template 03114e864b7c
-[1mbackend[0m  [2m·[0m vm        mounts: /workspace ← $ROOT/backend, /state ← $HOME/state/backend, /opt/smolmesh ← $HOME/guest (ro)
+[1mbackend[0m  [32m✓[0m template  built template 16aba2eb6c67
+[1mbackend[0m  [32m✓[0m vm        created backend-agent (new) from template 16aba2eb6c67
+[1mbackend[0m  [2m·[0m vm        mounts: /workspace ← $ROOT/backend, /state ← $HOME/state/backend, /opt/smolmesh ← $HOME/guest (ro), /opt/layers ← $HOME/layers (ro)
 [1mbackend[0m  [2m·[0m vm        egress: api.anthropic.com
 [1mbackend[0m  [32m✓[0m creds     reusing the host Claude login (expires 02:35)
 [1mbackend[0m  [32m✓[0m render    rendered claude's config into $HOME/state/backend

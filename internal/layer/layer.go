@@ -1,0 +1,281 @@
+// Package layer is smolmesh's catalogue of tool layers (P13, P14): a
+// harness or toolchain at one version, filled once into a folder under
+// <home>/layers and mounted read-only at /opt/layers in every VM that
+// lists it. A template then holds only the image and base packages, so
+// agents with different toolchains share it, and a new combination of
+// layers costs no build: just a different PATH.
+//
+// A layer is filled in a short-lived VM made from the agent's template
+// (it has curl and tar): the recipe installs into a staging dir on the
+// VM's own disk, which is then copied into the host folder and compared
+// file by file. A host whose folders can't keep what Linux wrote (names
+// that differ only in case, modes, links) fails the fill with what
+// differs, instead of agents finding a broken tool later.
+package layer
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"regexp"
+	"runtime"
+	"sort"
+	"strings"
+)
+
+// Format versions the layer layout and the fill script around the
+// recipes. Bump it to refill every layer.
+const Format = 1
+
+// Mount is where <home>/layers is mounted, read-only, in every VM with a
+// layer. Each layer is the folder Mount/<key>.
+const Mount = "/opt/layers"
+
+// Dir is the layers folder under the smolmesh home.
+const Dir = "layers"
+
+// Layer is one tool at one version for one guest architecture.
+type Layer struct {
+	Name    string `json:"name"`    // "go", "node", "claude", …
+	Version string `json:"version"` // exact: layers are cached by it
+	Arch    string `json:"arch"`    // the guest's GOARCH: arm64 or amd64
+	Title   string `json:"title"`   // "Go 1.27.5"
+	// Fill is the recipe: sh, run as root in the fill VM with $L the
+	// (empty) folder to install into and $ARCH the guest's GOARCH. Needs
+	// are on the PATH.
+	Fill string `json:"fill"`
+	// Bin are folders under the layer that go on the agent's PATH.
+	Bin []string `json:"bin"`
+	// Env is KEY=VALUE set in the agent's VM; $LAYER is the layer's guest
+	// folder.
+	Env []string `json:"env,omitempty"`
+	// Needs are layers (by ref) the recipe runs with, e.g. pnpm needs
+	// node's npm. An agent listing this layer gets them too.
+	Needs []string `json:"needs,omitempty"`
+	// Hosts are where the recipe downloads from: the fill VM's egress
+	// allowlist, nothing else.
+	Hosts []string `json:"hosts"`
+}
+
+// Key names the layer's folder: name-version-arch-<recipe hash>, so a
+// changed recipe (or Format) is a new folder, never a changed one.
+func (l Layer) Key() string {
+	h := sha256.Sum256([]byte(fmt.Sprintf("%d\x00%s\x00%s\x00%s", Format, l.Fill, strings.Join(l.Env, "\x00"), strings.Join(l.Needs, "\x00"))))
+	return fmt.Sprintf("%s-%s-%s-%s", l.Name, l.Version, l.Arch, hex.EncodeToString(h[:])[:8])
+}
+
+// Ref is "name@version".
+func (l Layer) Ref() string { return l.Name + "@" + l.Version }
+
+// Guest is the layer's folder in the VM.
+func (l Layer) Guest() string { return Mount + "/" + l.Key() }
+
+// PathDirs are the layer's Bin folders in the VM.
+func (l Layer) PathDirs() []string {
+	out := make([]string, len(l.Bin))
+	for i, b := range l.Bin {
+		out[i] = l.Guest() + "/" + b
+	}
+	return out
+}
+
+// GuestEnv is Env with $LAYER replaced.
+func (l Layer) GuestEnv() []string {
+	out := make([]string, len(l.Env))
+	for i, e := range l.Env {
+		out[i] = strings.ReplaceAll(e, "$LAYER", l.Guest())
+	}
+	return out
+}
+
+// GuestArch is the guest's architecture: smolvm runs guests of the host's
+// own (arm64 on Apple Silicon, amd64 on x86_64 Linux and Windows). Tests
+// pin it, so golden output is the same on every host.
+var GuestArch = func() string { return runtime.GOARCH }
+
+// recipe makes a layer of one tool at a version.
+type recipe struct {
+	title string
+	// version checks a version (layers need an exact one).
+	version *regexp.Regexp
+	make    func(version, arch string) Layer
+}
+
+var (
+	semver = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+	// pnpm and yarn may be pinned to a major (the newest at fill time is
+	// then cached under that major, like a template's init).
+	npmVer = regexp.MustCompile(`^\d+(\.\d+){0,2}(-[0-9A-Za-z.]+)?$`)
+)
+
+var recipes = map[string]recipe{
+	"claude": {"Claude Code", semver, func(v, arch string) Layer {
+		return Layer{
+			Bin: []string{"bin"},
+			// The official installer, as the agent user would run it, into a
+			// throwaway home; the layer keeps the one binary it installs.
+			Fill: fmt.Sprintf(`export HOME=/tmp/claude-home DISABLE_AUTOUPDATER=1
+mkdir -p "$HOME" "$L/bin"
+curl -fsSL https://claude.ai/install.sh | bash -s -- %s
+cp -L "$HOME/.local/bin/claude" "$L/bin/claude"
+"$L/bin/claude" --version | grep -F %s`, v, v),
+			Hosts: []string{"claude.ai", "downloads.claude.ai"},
+		}
+	}},
+	"go": {"Go", semver, func(v, arch string) Layer {
+		return Layer{
+			Bin:   []string{"bin"},
+			Fill:  fmt.Sprintf(`curl -fsSL https://go.dev/dl/go%s.linux-$ARCH.tar.gz | tar -C "$L" --strip-components=1 -xz`, v),
+			Env:   []string{"GOTOOLCHAIN=local"},
+			Hosts: []string{"go.dev", "dl.google.com"},
+		}
+	}},
+	"node": {"Node", semver, func(v, arch string) Layer {
+		return Layer{
+			Bin: []string{"bin"},
+			Fill: fmt.Sprintf(`a=$ARCH; [ "$a" = amd64 ] && a=x64
+curl -fsSL https://nodejs.org/dist/v%s/node-v%s-linux-$a.tar.gz | tar -C "$L" --strip-components=1 --exclude='*.md' --exclude=LICENSE -xz`, v, v),
+			// The layer is read-only: global installs go to the agent's home.
+			Env:   []string{"NPM_CONFIG_PREFIX=/home/agent/.npm-global"},
+			Hosts: []string{"nodejs.org"},
+		}
+	}},
+	"pnpm": {"pnpm", npmVer, func(v, arch string) Layer {
+		return npmTool("pnpm", v)
+	}},
+	"yarn": {"yarn", npmVer, func(v, arch string) Layer {
+		pkg := "yarn"
+		if !strings.HasPrefix(v, "1.") && v != "1" {
+			pkg = "@yarnpkg/cli-dist" // yarn 2 and later
+		}
+		return npmTool(pkg, v)
+	}},
+}
+
+// npmTool installs an npm package's commands into the layer, with the
+// node layer the agent lists (Needs is filled in by Resolve).
+func npmTool(pkg, v string) Layer {
+	return Layer{
+		Bin:   []string{"bin"},
+		Fill:  fmt.Sprintf(`npm install -g --no-fund --no-audit --prefix "$L" %s@%s >/dev/null`, pkg, v),
+		Hosts: []string{"registry.npmjs.org"},
+	}
+}
+
+// Known lists the tools the catalogue has, sorted.
+func Known() []string {
+	out := make([]string, 0, len(recipes))
+	for n := range recipes {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Has reports whether the catalogue has a tool.
+func Has(name string) bool { _, ok := recipes[name]; return ok }
+
+// Exact reports whether version is one a layer of name can be cached by.
+func Exact(name, version string) bool {
+	r, ok := recipes[name]
+	return ok && r.version.MatchString(version)
+}
+
+// Parse splits "name@version".
+func Parse(ref string) (name, version string, err error) {
+	name, version, ok := strings.Cut(strings.TrimSpace(ref), "@")
+	if !ok || name == "" || version == "" {
+		return "", "", fmt.Errorf("layer %q: want name@version, e.g. go@1.27.5 (known: %s)", ref, strings.Join(Known(), ", "))
+	}
+	r, ok := recipes[name]
+	if !ok {
+		return "", "", fmt.Errorf("layer %q: smolmesh has no %s layer (known: %s); install it with toolchain.init instead", ref, name, strings.Join(Known(), ", "))
+	}
+	if !r.version.MatchString(version) {
+		return "", "", fmt.Errorf("layer %q: %s needs an exact version (like %s), since layers are cached by it", ref, name, map[bool]string{true: "1.27.5", false: "9"}[r.version == semver])
+	}
+	return name, version, nil
+}
+
+// Resolve turns refs into layers for arch, in order, with each one's
+// needs resolved against the others (pnpm needs a node in the list).
+func Resolve(refs []string, arch string) ([]Layer, error) {
+	byName := map[string]string{}
+	for _, r := range refs {
+		n, v, err := Parse(r)
+		if err != nil {
+			return nil, err
+		}
+		if old, dup := byName[n]; dup && old != v {
+			return nil, fmt.Errorf("layers list %s twice (%s and %s)", n, old, v)
+		}
+		byName[n] = v
+	}
+	var out []Layer
+	seen := map[string]bool{}
+	for _, r := range refs {
+		n, v, _ := Parse(r)
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		rc := recipes[n]
+		l := rc.make(v, arch)
+		l.Name, l.Version, l.Arch, l.Title = n, v, arch, rc.title+" "+v
+		if n == "pnpm" || n == "yarn" {
+			nv, ok := byName["node"]
+			if !ok {
+				return nil, fmt.Errorf("layer %s needs a node layer too (e.g. node@26.15.1)", r)
+			}
+			l.Needs = []string{"node@" + nv}
+		}
+		out = append(out, l)
+	}
+	return out, nil
+}
+
+// FillScript is the whole script a fill VM runs as root: the recipe into
+// a staging folder on the VM's disk, then a copy into out (the host
+// folder) that must match it file for file. needs are the guest PATH
+// folders of the layers the recipe runs with.
+func FillScript(l Layer, out string, needs []string) string {
+	var b strings.Builder
+	b.WriteString("set -eu\n")
+	fmt.Fprintf(&b, "L=/tmp/smolmesh-layer ARCH=%s\nexport L ARCH\n", l.Arch)
+	if len(needs) > 0 {
+		fmt.Fprintf(&b, "export PATH=%s:$PATH\n", strings.Join(needs, ":"))
+	}
+	b.WriteString("rm -rf \"$L\" && mkdir -p \"$L\"\n")
+	fmt.Fprintf(&b, "echo '== filling layer %s (%s)'\n", l.Key(), l.Title)
+	b.WriteString("(\nset -x\n" + l.Fill + "\n)\n")
+	b.WriteString("chmod -R a+rX \"$L\"\n")
+	// What Linux wrote: every path, with its type, mode, size and link target.
+	b.WriteString(`manifest() { (cd "$1" && find . -mindepth 1 \( -type l -printf '%P l %l\n' \) -o \( -type f -printf '%P f %m %s\n' \) -o -printf '%P %y %m\n' | LC_ALL=C sort); }` + "\n")
+	fmt.Fprintf(&b, "O=%s\n", shQuote(out))
+	b.WriteString(`cp -a "$L/." "$O/"
+manifest "$L" > /tmp/layer.want; manifest "$O" > /tmp/layer.got
+if ! cmp -s /tmp/layer.want /tmp/layer.got; then
+  echo "smolmesh: this host's folder didn't keep the layer as Linux wrote it:" >&2
+  dups=$(cut -d' ' -f1 /tmp/layer.want | LC_ALL=C sort -f | uniq -di | head -5)
+  [ -z "$dups" ] || echo "  names that differ only in case (the host's disk is case-insensitive): $dups" >&2
+  diff /tmp/layer.want /tmp/layer.got | head -10 >&2 || true
+  exit 3
+fi
+echo "== layer ok: $(wc -l < /tmp/layer.want) paths, $(du -sh "$L" | cut -f1)"
+`)
+	return b.String()
+}
+
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// ProfileHook is the template's /etc/profile.d script: login shells reset
+// PATH, so they put the agent's layers (SMOLMESH_PATH, set at create)
+// back in front.
+const ProfileHook = `# smolmesh: the agent's tool layers (/opt/layers) stay on the PATH of login shells.
+if [ -n "${SMOLMESH_PATH:-}" ]; then
+  case ":$PATH:" in *":${SMOLMESH_PATH%%:*}:"*) ;; *) PATH="$SMOLMESH_PATH:$PATH"; export PATH ;; esac
+fi
+`
+
+// BasePath is the guest's default PATH, after the layers'.
+const BasePath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"

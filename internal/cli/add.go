@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/layer"
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/spec"
 )
@@ -47,7 +48,7 @@ func runAdd(args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	addedSummary(env, plan.Name, plan.Dir, plan.Tool, len(plan.Entry.Init)+len(plan.Entry.Egress) > 0, peered)
+	addedSummary(env, plan.Name, plan.Dir, plan.Tool, len(plan.Entry.Init)+len(plan.Entry.Layers)+len(plan.Entry.Egress) > 0, peered)
 	return nil
 }
 
@@ -230,8 +231,11 @@ func addedSummary(env Env, name, dir string, tp *toolPlan, wrote bool, peered []
 		if wrote && tp != nil && tp.HashAfter != tp.HashBefore {
 			cost = "once, about a minute plus the toolchain downloads"
 		}
-		if fi, err := os.Stat(s.TemplatePath(env.dir())); err == nil && fi.Size() > 0 {
+		missing := missingLayers(env.dir(), s)
+		if fi, err := os.Stat(s.TemplatePath(env.dir())); err == nil && fi.Size() > 0 && len(missing) == 0 {
 			line("template", s.TemplateHash()+" is cached: the first start takes seconds")
+		} else if err == nil && fi.Size() > 0 {
+			line("template", s.TemplateHash()+" is cached; the first start fills layers "+strings.Join(missing, ", ")+" (once each: seconds plus the download)")
 		} else {
 			line("template", s.TemplateHash()+" isn't built yet: the first start builds it ("+cost+"), or run smolmesh build "+name+" now")
 		}
@@ -274,4 +278,19 @@ func printRequests(line func(key, value string), l config.Layer) {
 		}
 		line("mcp", "the repo asks for "+strings.Join(names, "; "))
 	}
+}
+
+// missingLayers are the titles of s's tool layers not filled yet in home.
+func missingLayers(home string, s *spec.Spec) []string {
+	tools, err := s.ToolLayers()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, l := range tools {
+		if fi, err := os.Stat(filepath.Join(home, layer.Dir, l.Key())); err != nil || !fi.IsDir() {
+			out = append(out, l.Title)
+		}
+	}
+	return out
 }

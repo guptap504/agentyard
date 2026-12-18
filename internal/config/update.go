@@ -36,6 +36,7 @@ type ProjectUpdate struct {
 
 	Egress *[]string // egress: host names, added to the spec's (written as [a, b])
 	Init   *[]string // init: commands, added to the spec's (one per line)
+	Layers *[]string // layers: tool layers (name@version), written as [a, b]
 }
 
 // ProjectFields is what a project's mesh.yaml entry itself sets for the
@@ -49,7 +50,7 @@ type ProjectFields struct {
 	IdleTimeout                                     string // as written: "off", "30m"
 	ApprovalRequired                                *bool
 	CPUs, Memory                                    int
-	Egress, Init                                    []string // empty but not nil: set to []
+	Egress, Init, Layers                            []string // empty but not nil: set to []
 
 	// Other lists the entry's other keys (reads, ports, windows…), in file
 	// order: ProjectUpdate doesn't edit them.
@@ -61,7 +62,7 @@ type ProjectFields struct {
 const entryWidth = 80
 
 // updateKeys are the entry keys ProjectUpdate edits.
-var updateKeys = []string{"harness", "model", "description", "lifecycle", "inbound", "idle_timeout", "approval_required", "cpus", "memory", "egress", "init"}
+var updateKeys = []string{"harness", "model", "description", "lifecycle", "inbound", "idle_timeout", "approval_required", "cpus", "memory", "egress", "init", "layers"}
 
 // UpdateProject applies u to the mesh.yaml entry of the local project name
 // (name or name@local). It refuses an unknown name, an orchestrator, and a
@@ -166,6 +167,9 @@ func ProjectEntry(path, home, name string) (ProjectFields, error) {
 	if o.Init.Set {
 		f.Init = append([]string{}, o.Init.V...)
 	}
+	if o.ToolLayers.Set {
+		f.Layers = append([]string{}, o.ToolLayers.V...)
+	}
 	if entry != nil {
 		for i := 0; i+1 < len(entry.Content); i += 2 {
 			k := entry.Content[i].Value
@@ -256,6 +260,7 @@ func (u ProjectUpdate) apply(entry *yaml.Node) bool {
 	num("memory", u.Memory)
 	list("egress", u.Egress, yaml.FlowStyle)
 	list("init", u.Init, 0)
+	list("layers", u.Layers, yaml.FlowStyle)
 	return changed
 }
 

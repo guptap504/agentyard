@@ -247,9 +247,9 @@ func editNodes(file, home string, data []byte, fn func(root *yaml.Node) error, o
 	return nil
 }
 
-// SetEntryLists replaces the init and egress lists of project name's entry
-// in the mesh file (nil leaves a list alone; an empty list removes the
-// key), with optional comments as in Entry. A one-line flow entry becomes a
+// SetEntryLists replaces the toolchain lists (init and layers, when init
+// is true) and the egress list of project name's entry in the mesh file
+// (an empty list removes the key), with optional comments as in Entry. A one-line flow entry becomes a
 // block entry. The edit goes through the node tree, so comments survive
 // but spacing inside flow mappings is normalised.
 func SetEntryLists(path, home, name string, e Entry, init, egress bool) error {
@@ -283,6 +283,7 @@ func SetEntryLists(path, home, name string, e Entry, init, egress bool) error {
 		}
 		if init {
 			set("init", e.Init, 0, e.InitComment, "")
+			set("layers", e.Layers, yaml.FlowStyle, e.LayersComment, "")
 		}
 		if egress {
 			set("egress", e.Egress, yaml.FlowStyle, "", e.EgressComment)

@@ -165,7 +165,7 @@ func TestProgressColdSpawn(t *testing.T) {
 			infos = append(infos, e.Msg)
 		}
 	}
-	if len(infos) != 2 || !strings.HasPrefix(infos[0], "mounts: /workspace ← ") || !strings.HasSuffix(infos[0], ", and 2 more (/state, /opt/smolmesh)") ||
+	if len(infos) != 2 || !strings.HasPrefix(infos[0], "mounts: /workspace ← ") || !strings.HasSuffix(infos[0], ", and 3 more (/state, /opt/smolmesh, /opt/layers)") ||
 		!strings.HasPrefix(infos[1], "egress: api.anthropic.com") {
 		t.Errorf("vm infos = %q", infos)
 	}
@@ -203,7 +203,7 @@ func TestProgressWarmStart(t *testing.T) {
 	h.up("backend")
 	evs := log.take("backend")
 	checkSteps(t, evs, []string{"spec ok", "template ok", "vm ok", "vm info", "vm info", "render ok", "rex ok", "harness start", "harness ok", "ready ok"})
-	if e := find(t, evs, progress.StepTemplate, progress.OK); !strings.HasSuffix(e.Msg, " is cached") || e.Detail["cached"] != true {
+	if e := find(t, evs, progress.StepTemplate, progress.OK); !strings.HasSuffix(e.Msg, " is cached, with Claude Code 2.1.351") || e.Detail["cached"] != true {
 		t.Errorf("template: %q %v", e.Msg, e.Detail)
 	}
 	if e := find(t, evs, progress.StepVM, progress.OK); e.Msg != "started backend-agent (it was stopped; same template and create args as the plan)" || e.Detail["action"] != "started" {

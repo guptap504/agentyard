@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/layer"
 	"github.com/smolmesh/smolmesh/internal/spec"
 )
 
@@ -62,6 +63,7 @@ func plan(t *testing.T) spec.TemplatePlan {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.Template.Layers = nil // the template alone; layered_test.go fills layers
 	return p.Template
 }
 
@@ -161,7 +163,7 @@ func TestConcurrentBuildsBuildOnce(t *testing.T) {
 func TestLockHonoursContext(t *testing.T) {
 	tp := plan(t)
 	b := &Builder{VM: &fakeVM{}}
-	unlock, err := (&Builder{}).lock(context.Background(), tp, func() {})
+	unlock, err := (&Builder{}).lock(context.Background(), filepath.Dir(tp.Path), tp.Hash, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,3 +174,7 @@ func TestLockHonoursContext(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// Layer keys name the guest's architecture: pin it, so expected output is
+// the same on every host.
+func init() { layer.GuestArch = func() string { return "arm64" } }

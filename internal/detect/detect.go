@@ -19,6 +19,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/smolmesh/smolmesh/internal/layer"
 )
 
 // Pinned versions for toolchains whose project files don't name an exact
@@ -47,15 +49,19 @@ type Host struct {
 
 // Finding is one toolchain the project needs.
 type Finding struct {
-	Tool    string   `json:"tool"`  // go, node, npm, pnpm, yarn, bun, python, uv, rust, ruby, java, make, cmake
-	Title   string   `json:"title"` // e.g. "Go 1.27.5"
-	From    string   `json:"from"`  // the files that said so, e.g. "go.mod"
-	Pinned  bool     `json:"pinned"`
-	Note    string   `json:"note,omitempty"`
-	Apt     []string `json:"apt,omitempty"`  // Debian packages
-	Init    []string `json:"init,omitempty"` // commands after the apt line, in order
-	Build   []string `json:"build"`          // hosts the init commands fetch from
-	Runtime []Host   `json:"runtime"`        // hosts its package manager needs at run time
+	Tool   string   `json:"tool"`  // go, node, npm, pnpm, yarn, bun, python, uv, rust, ruby, java, make, cmake
+	Title  string   `json:"title"` // e.g. "Go 1.27.5"
+	From   string   `json:"from"`  // the files that said so, e.g. "go.mod"
+	Pinned bool     `json:"pinned"`
+	Note   string   `json:"note,omitempty"`
+	Apt    []string `json:"apt,omitempty"`  // Debian packages
+	Init   []string `json:"init,omitempty"` // commands after the apt line, in order
+	// Layer is the tool layer (name@version) that installs it instead of
+	// Init, when smolmesh has one (P14): shared, read-only, filled once.
+	// Init stays as the fallback (e.g. pnpm with no node layer).
+	Layer   string   `json:"layer,omitempty"`
+	Build   []string `json:"build"`   // hosts the init commands fetch from
+	Runtime []Host   `json:"runtime"` // hosts its package manager needs at run time
 	// markers: substrings of an init line that already installs this
 	// toolchain (in mesh defaults or a repo spec), so it isn't proposed twice.
 	markers []string
@@ -76,6 +82,7 @@ func (f Finding) Covered(line string) bool {
 type Proposal struct {
 	Findings []Finding `json:"findings"`
 	Init     []string  `json:"init"`   // the apt line (if any) first, then each finding's commands
+	Layers   []string  `json:"layers"` // tool layers, in finding order
 	Build    []string  `json:"build"`  // hosts the template build fetches from, sorted
 	Egress   []Host    `json:"egress"` // run-time hosts, deduplicated, in finding order
 }
@@ -87,20 +94,34 @@ const AptPrefix = "apt-get install -yqq --no-install-recommends "
 
 // Propose joins findings into one set of init commands and hosts.
 func Propose(findings []Finding) Proposal {
-	p := Proposal{Findings: findings, Init: []string{}, Build: []string{}, Egress: []Host{}}
+	p := Proposal{Findings: findings, Init: []string{}, Layers: []string{}, Build: []string{}, Egress: []Host{}}
 	var apt []string
 	build := map[string]bool{}
 	seen := map[string]bool{}
+	node := false
 	for _, f := range findings {
-		apt = append(apt, f.Apt...)
-		for _, h := range f.Build {
-			build[h] = true
+		node = node || (f.Tool == "node" && f.Layer != "")
+	}
+	// A layer that needs node (pnpm, yarn) only works with a node layer.
+	layered := func(f Finding) bool { return f.Layer != "" && (node || (f.Tool != "pnpm" && f.Tool != "yarn")) }
+	for _, f := range findings {
+		if layered(f) {
+			p.Layers = append(p.Layers, f.Layer)
 		}
+	}
+	for _, f := range findings {
 		for _, h := range f.Runtime {
 			if !seen[h.Name] {
 				seen[h.Name] = true
 				p.Egress = append(p.Egress, h)
 			}
+		}
+		if layered(f) {
+			continue
+		}
+		apt = append(apt, f.Apt...)
+		for _, h := range f.Build {
+			build[h] = true
 		}
 	}
 	if apt = uniqSorted(apt); len(apt) > 0 {
@@ -108,6 +129,9 @@ func Propose(findings []Finding) Proposal {
 		build["deb.debian.org"] = true
 	}
 	for _, f := range findings {
+		if layered(f) {
+			continue
+		}
 		for _, c := range f.Init {
 			if !contains(p.Init, c) {
 				p.Init = append(p.Init, c)
@@ -278,6 +302,7 @@ func (s scanner) golang() []Finding {
 			"curl -fsSL " + url + " | tar -C /usr/local -xz",
 			"ln -sf /usr/local/go/bin/go /usr/local/bin/go && ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt",
 		},
+		Layer:   "go@" + v,
 		Build:   []string{"go.dev", "dl.google.com"},
 		Runtime: goHosts,
 		markers: []string{"go.dev/dl/go", "golang", "/usr/local/go"},
@@ -356,6 +381,7 @@ func (s scanner) node() []Finding {
 	node := Finding{
 		Tool: "node", Title: "Node " + v, From: from, Pinned: true, Note: note,
 		Init:    []string{"curl -fsSL " + url + " | tar -C /usr/local --strip-components=1 --exclude='*.md' --exclude=LICENSE -xz"},
+		Layer:   "node@" + v,
 		Build:   []string{"nodejs.org"},
 		Runtime: npmHosts,
 		markers: []string{"nodejs", "node-v"},
@@ -392,7 +418,7 @@ func (s scanner) node() []Finding {
 		if !pinned {
 			ver = pnpmMajor(s.read("pnpm-lock.yaml"))
 		}
-		f := Finding{Tool: "pnpm", Title: "pnpm " + ver, From: pmFrom, Pinned: pinned, Init: []string{"npm install -g --no-fund pnpm@" + ver}, Build: []string{"registry.npmjs.org"}, Runtime: npmHosts, markers: []string{"pnpm"}}
+		f := Finding{Tool: "pnpm", Title: "pnpm " + ver, From: pmFrom, Pinned: pinned, Init: []string{"npm install -g --no-fund pnpm@" + ver}, Layer: layerRef("pnpm", ver), Build: []string{"registry.npmjs.org"}, Runtime: npmHosts, markers: []string{"pnpm"}}
 		if !pinned {
 			f.Note = "no packageManager in package.json: pnpm " + ver + " is the newest of the lockfile's major, at build time"
 		}
@@ -409,7 +435,7 @@ func (s scanner) node() []Finding {
 		case ver == "":
 			ver = Yarn1
 		}
-		f := Finding{Tool: "yarn", Title: "yarn " + ver, From: pmFrom, Pinned: ver != "4", Init: []string{"npm install -g --no-fund " + pkg + ver}, Build: []string{"registry.npmjs.org"}, Runtime: yarnHosts, markers: []string{"yarn"}}
+		f := Finding{Tool: "yarn", Title: "yarn " + ver, From: pmFrom, Pinned: ver != "4", Init: []string{"npm install -g --no-fund " + pkg + ver}, Layer: layerRef("yarn", ver), Build: []string{"registry.npmjs.org"}, Runtime: yarnHosts, markers: []string{"yarn"}}
 		if ver == "4" {
 			f.Note = "no packageManager in package.json: yarn 4 is the newest 4.x at build time"
 		}
@@ -619,3 +645,16 @@ func contains(list []string, s string) bool {
 	}
 	return false
 }
+
+// layerRef is name@version when a layer can be cached by that version,
+// else "" (the finding's init installs it).
+func layerRef(name, version string) string {
+	if !layer.Exact(name, version) {
+		return ""
+	}
+	return name + "@" + version
+}
+
+// LayerTools are the tools detection installs as layers (when it can): a
+// layer for one of them in a mesh entry is detection's to replace.
+var LayerTools = []string{"go", "node", "pnpm", "yarn"}

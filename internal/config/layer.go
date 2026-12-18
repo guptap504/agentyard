@@ -40,6 +40,9 @@ type Layer struct {
 	Init           Opt[[]string]
 	MCPPackages    Opt[[]string]
 	HarnessVersion Opt[string]
+	// ToolLayers are tool layers (name@version) mounted read-only from
+	// <home>/layers instead of built into the template (P13, P14).
+	ToolLayers Opt[[]string]
 
 	// resources (repo spec `resources:`): create-time, not in the template
 	CPUs   Opt[int]
@@ -210,6 +213,7 @@ var fields = []field{
 	{"init", secToolchain, listField(func(l *Layer) *Opt[[]string] { return &l.Init })},
 	{"mcp_packages", secToolchain, listField(func(l *Layer) *Opt[[]string] { return &l.MCPPackages })},
 	{"harness_version", secToolchain, strField(func(l *Layer) *Opt[string] { return &l.HarnessVersion })},
+	{"layers", secToolchain, listField(func(l *Layer) *Opt[[]string] { return &l.ToolLayers })},
 
 	{"cpus", secResources, intField(1, func(l *Layer) *Opt[int] { return &l.CPUs })},
 	{"memory", secResources, intField(256, func(l *Layer) *Opt[int] { return &l.Memory })},

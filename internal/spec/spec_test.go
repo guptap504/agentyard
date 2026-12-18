@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/smolmesh/smolmesh/internal/config"
+	toollayer "github.com/smolmesh/smolmesh/internal/layer"
 )
 
 // setup writes project folders (with optional .smolmesh.yaml) under a temp
@@ -215,7 +216,11 @@ func TestTemplateHash(t *testing.T) {
 		{"init", "toolchain: { init: [apk add go, apk add jq] }\n", "", true},
 		{"init order", "toolchain: { init: [apk add jq, apk add go] }\n", "", true},
 		{"image", base + "", ", image: debian:trixie", true},
-		{"harness version", "toolchain: { init: [apk add go], harness_version: 2.2.0 }\n", "", true},
+		// A pinned Claude is a tool layer, not part of the template; an
+		// unpinned one is still installed into it.
+		{"harness version", "toolchain: { init: [apk add go], harness_version: 2.2.0 }\n", "", false},
+		{"harness unpinned", "toolchain: { init: [apk add go], harness_version: stable }\n", "", true},
+		{"tool layers", "toolchain: { init: [apk add go], layers: [go@1.27.5] }\n", "", false},
 		{"resources", base + "resources: { cpus: 8, memory: 8192 }\n", "", false},
 		{"egress_remove", base, ", egress_remove: [github.com]", false},
 		{"mcp packages", "toolchain: { init: [apk add go], mcp_packages: [x] }\n", "", true},
@@ -418,10 +423,18 @@ func TestSmolfileAndInit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"apt-get install -y golang\n", "bash -s -- 2.1.351", "npm install -g @x/y"} {
+	for _, want := range []string{"apt-get install -y golang\n", "npm install -g @x/y", "/etc/profile.d/smolmesh-layers.sh", "harness=layer"} {
 		if !strings.Contains(init, want) {
 			t.Errorf("init.sh missing %q:\n%s", want, init)
 		}
+	}
+	if strings.Contains(init, "claude.ai/install.sh") || strings.Contains(sf, "DISABLE_AUTOUPDATER") {
+		t.Errorf("a pinned Claude is a layer, not installed into the template:\n%s\n%s", sf, init)
+	}
+	m2, _ := setup(t, "projects:\n  a: { path: $ROOT/a }\n", map[string]string{"a": "toolchain: { harness_version: stable }\n"})
+	init2, _ := mustResolve(t, m2, "a").InitScript()
+	if !strings.Contains(init2, "bash -s -- stable") {
+		t.Errorf("an unpinned Claude is installed into the template:\n%s", init2)
 	}
 	if strings.Contains(init, "smolmesh-build/smolmesh") {
 		t.Errorf("init.sh installs the guest binary; it's mounted instead:\n%s", init)
@@ -549,3 +562,58 @@ orchestrator:
 		t.Errorf("lead create = %s", c)
 	}
 }
+
+func TestPlanToolLayers(t *testing.T) {
+	m, _ := setup(t, "projects:\n  a: { path: $ROOT/a }\n", map[string]string{"a": "toolchain: { layers: [node@26.15.1, pnpm@9] }\n"})
+	s := mustResolve(t, m, "a")
+	p, err := PlanSpawn(s, Env{Dir: "/sm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(p.Template.Layers); n != 3 {
+		t.Fatalf("%d layers, want claude, node, pnpm", n)
+	}
+	c, n, pn := p.Template.Layers[0], p.Template.Layers[1], p.Template.Layers[2]
+	create := ShellJoin(p.Instance.Recreate[1].Argv)
+	dirs := c.Guest() + "/bin:" + n.Guest() + "/bin:" + pn.Guest() + "/bin"
+	for _, want := range []string{
+		"-v /sm/layers:/opt/layers:ro",
+		"-e PATH=" + dirs + ":/usr/local/sbin:",
+		"-e SMOLMESH_PATH=" + dirs + " ",
+		"-e NPM_CONFIG_PREFIX=/home/agent/.npm-global",
+	} {
+		if !strings.Contains(create, want) {
+			t.Errorf("create missing %q:\n%s", want, create)
+		}
+	}
+	// pnpm is filled with node on its PATH.
+	fill := strings.Join(pn.Cmds[2].Argv, " ")
+	if !strings.Contains(fill, "export PATH="+n.Guest()+"/bin:$PATH") {
+		t.Errorf("pnpm's fill doesn't run with node:\n%s", fill)
+	}
+	if !strings.Contains(fill, "-v /sm/layers/.fill-"+pn.Key+":/out") && !strings.Contains(strings.Join(pn.Cmds[0].Argv, " "), "/sm/layers/.fill-"+pn.Key+":/out") {
+		t.Errorf("fill VM doesn't mount the staging folder: %v", pn.Cmds[0].Argv)
+	}
+
+	m2, _ := setup(t, "projects:\n  a: { path: $ROOT/a }\n", map[string]string{"a": "toolchain: { layers: [ruby@3.4.1] }\n"})
+	s2 := mustResolve(t, m2, "a")
+	if !strings.Contains(strings.Join(s2.Warnings, "\n"), "no ruby layer") {
+		t.Errorf("warnings = %v", s2.Warnings)
+	}
+	if _, err := PlanSpawn(s2, Env{Dir: "/sm"}); err == nil {
+		t.Error("a plan with an unknown layer")
+	}
+	// Without layers beyond the harness, an unpinned Claude has none at all.
+	m3, _ := setup(t, "projects:\n  a: { path: $ROOT/a }\n", map[string]string{"a": "toolchain: { harness_version: stable }\n"})
+	p3, err := PlanSpawn(mustResolve(t, m3, "a"), Env{Dir: "/sm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p3.Template.Layers) != 0 || strings.Contains(ShellJoin(p3.Instance.Recreate[1].Argv), "/opt/layers") {
+		t.Errorf("unpinned claude has layers: %+v", p3.Template.Layers)
+	}
+}
+
+// Layer keys name the guest's architecture: pin it, so expected output is
+// the same on every host.
+func init() { toollayer.GuestArch = func() string { return "arm64" } }

@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/smolmesh/smolmesh/internal/config"
+	toollayer "github.com/smolmesh/smolmesh/internal/layer"
 )
 
 // ErrNoAdapter means smolmesh has no adapter for the agent's harness yet.
@@ -87,6 +89,62 @@ type TemplatePlan struct {
 	BuildDir string         `json:"build_dir"`
 	Files    []RenderedFile `json:"files"`
 	Build    []Cmd          `json:"build"`
+	// Layers are the agent's tool layers, each filled (Cmds) if its folder
+	// doesn't exist yet, after the template is built: the fill VM is made
+	// from it.
+	Layers []LayerPlan `json:"layers"`
+}
+
+// LayerPlan: fill the layer into Path (running Cmds) if it doesn't exist. The fill packs
+// nothing: the recipe runs in a VM made from the template, writes into
+// Staging (mounted at /out), and Staging is renamed to Path once the copy
+// matches what Linux wrote.
+type LayerPlan struct {
+	toollayer.Layer
+	Key     string `json:"key"`
+	Path    string `json:"path"`    // <home>/layers/<key>
+	Staging string `json:"staging"` // <home>/layers/.fill-<key>
+	Cmds    []Cmd  `json:"cmds"`
+}
+
+// LayerVMPrefix starts every fill machine's name (LayerVMName).
+const LayerVMPrefix = "smolmesh-layer-"
+
+// LayerVMName is the fill machine of the layer with this key: smolvm
+// names can't hold dots, so the version's become dashes.
+func LayerVMName(key string) string { return LayerVMPrefix + strings.ReplaceAll(key, ".", "-") }
+
+// layerPlans plans the fills of ls from the template at tpl.
+func layerPlans(home, tpl string, ls []toollayer.Layer) []LayerPlan {
+	dir := filepath.Join(home, toollayer.Dir)
+	byRef := map[string]toollayer.Layer{}
+	for _, l := range ls {
+		byRef[l.Ref()] = l
+	}
+	out := make([]LayerPlan, 0, len(ls))
+	for _, l := range ls {
+		var needs []string
+		for _, n := range l.Needs {
+			needs = append(needs, byRef[n].PathDirs()...)
+		}
+		vm := LayerVMName(l.Key())
+		staging := filepath.Join(dir, ".fill-"+l.Key())
+		create := []string{"smolvm", "machine", "create", "--name", vm, "--from", tpl, "-u", "root",
+			"-v", staging + ":/out", "-v", dir + ":" + toollayer.Mount + ":ro"}
+		for _, h := range l.Hosts {
+			create = append(create, "--allow-host", h)
+		}
+		out = append(out, LayerPlan{
+			Layer: l, Key: l.Key(), Path: filepath.Join(dir, l.Key()), Staging: staging,
+			Cmds: []Cmd{
+				{Argv: create},
+				{Argv: []string{"smolvm", "machine", "start", "--name", vm}},
+				{Argv: []string{"smolvm", "machine", "exec", "--name", vm, "-u", "root", "--", "sh", "-c", toollayer.FillScript(l, "/out", needs)}},
+				{Argv: []string{"smolvm", "machine", "delete", "--name", vm, "-f"}},
+			},
+		})
+	}
+	return out
 }
 
 // InstancePlan: Start if the instance carries every one of Labels,
@@ -224,7 +282,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		BuildDir: buildDir,
 		Files: []RenderedFile{
 			{Path: filepath.Join(buildDir, "Smolfile"), Purpose: "build machine: image, init", Content: s.Smolfile(buildDir)},
-			{Path: filepath.Join(buildDir, "init.sh"), Purpose: "toolchain install: spec init, " + s.Harness + " " + s.Toolchain.HarnessVersion + ", MCP packages", Content: initSh},
+			{Path: filepath.Join(buildDir, "init.sh"), Purpose: initPurpose(s), Content: initSh},
 		},
 		Build: []Cmd{
 			{Argv: []string{"smolvm", "machine", "create", "--name", buildVM, "--smolfile", filepath.Join(buildDir, "Smolfile")}},
@@ -239,6 +297,12 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 			{Argv: []string{"smolvm", "machine", "delete", "--name", buildVM, "-f"}},
 		},
 	}
+
+	tools, err := s.ToolLayers()
+	if err != nil {
+		return nil, err
+	}
+	p.Template.Layers = layerPlans(env.Dir, tplPath, tools)
 
 	// 2. Credentials (§6): reuse the host login unless mesh.yaml names a key.
 	p.AuthMode = s.Auth.Mode
@@ -303,6 +367,21 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	for _, c := range s.Coordinates {
 		if path, ok := s.ReadPaths[c]; ok {
 			create = append(create, "-v", path+":/projects/"+c+":ro")
+		}
+	}
+	if len(tools) > 0 {
+		// Every layer folder is mounted, read-only; the agent's PATH picks
+		// its own. Login shells reset PATH, so SMOLMESH_PATH puts them back
+		// (the template's profile hook).
+		var dirs, lenv []string
+		for _, l := range tools {
+			dirs = append(dirs, l.PathDirs()...)
+			lenv = append(lenv, l.GuestEnv()...)
+		}
+		create = append(create, "-v", filepath.Join(env.Dir, toollayer.Dir)+":"+toollayer.Mount+":ro",
+			"-e", "PATH="+strings.Join(dirs, ":")+":"+toollayer.BasePath, "-e", "SMOLMESH_PATH="+strings.Join(dirs, ":"))
+		for _, e := range lenv {
+			create = append(create, "-e", e)
 		}
 	}
 	gitName := s.Address() + " (smolmesh)"
@@ -614,3 +693,33 @@ func VMExec(vm, tz, workdir string, argv []string) []string {
 // LoginShell is the agent user's login shell (the template makes agent
 // with /bin/bash).
 var LoginShell = []string{"/bin/bash", "-l"}
+
+// initPurpose says what a template's init.sh installs.
+func initPurpose(s *Spec) string {
+	if s.HarnessLayered() {
+		return "toolchain install: base packages, spec init, MCP packages (" + s.Harness + " " + s.Toolchain.HarnessVersion + " is a layer)"
+	}
+	return "toolchain install: spec init, " + s.Harness + " " + s.Toolchain.HarnessVersion + ", MCP packages"
+}
+
+// Missing says what a build of t would make: the template itself (tpl),
+// and the titles of the layers not filled yet.
+func (t TemplatePlan) Missing() (tpl bool, layers []string) {
+	fi, err := os.Stat(t.Path)
+	tpl = err != nil || !fi.Mode().IsRegular() || fi.Size() == 0
+	for _, l := range t.Layers {
+		if fi, err := os.Stat(l.Path); err != nil || !fi.IsDir() {
+			layers = append(layers, l.Title)
+		}
+	}
+	return tpl, layers
+}
+
+// Titles are t's layers' titles.
+func (t TemplatePlan) Titles() []string {
+	out := make([]string, len(t.Layers))
+	for i, l := range t.Layers {
+		out[i] = l.Title
+	}
+	return out
+}

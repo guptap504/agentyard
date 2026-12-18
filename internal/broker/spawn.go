@@ -167,15 +167,27 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 		a.m.Apply(state.BuildStarted{At: b.clk.Now()})
 		b.mu.Unlock()
 		b.publish()
-		rep.Start(progress.StepTemplate, fmt.Sprintf("building template %s: it isn't cached (about a minute, once per toolchain)", p.Template.Hash), tdetail)
+		tpl, layers := p.Template.Missing()
+		what := fmt.Sprintf("building template %s: it isn't cached (about a minute, once per toolchain)", p.Template.Hash)
+		done := "built template " + p.Template.Hash
+		if !tpl && len(layers) > 0 {
+			what = fmt.Sprintf("template %s is cached; filling %s (once each: seconds plus the download)", p.Template.Hash, strings.Join(layers, ", "))
+			done = "filled " + strings.Join(layers, ", ")
+		}
+		tdetail["layers_missing"] = layers
+		rep.Start(progress.StepTemplate, what, tdetail)
 		if err = b.cfg.Templates.Build(ctx, p.Template); err != nil {
 			err = fmt.Errorf("template %s: %w", p.Template.Hash, err)
 			return
 		}
 		built = true
-		rep.OK(progress.StepTemplate, "built template "+p.Template.Hash, tdetail)
+		rep.OK(progress.StepTemplate, done, tdetail)
 	} else {
-		rep.OK(progress.StepTemplate, "template "+p.Template.Hash+" is cached", tdetail)
+		msg := "template " + p.Template.Hash + " is cached"
+		if ts := p.Template.Titles(); len(ts) > 0 {
+			msg += ", with " + strings.Join(ts, ", ")
+		}
+		rep.OK(progress.StepTemplate, msg, tdetail)
 	}
 	// 3. The instance: start it if its labels match the plan, otherwise
 	// recreate it (never while the harness runs: we only get here stopped).

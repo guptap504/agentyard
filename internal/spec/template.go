@@ -10,13 +10,17 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	toollayer "github.com/smolmesh/smolmesh/internal/layer"
 )
 
 // TemplateFormat versions the template layout itself (what init.sh does
 // besides the spec's own steps, and how the pack is made). Bump it to
 // rebuild every template. 4: the pack is closed by default (P8: its build
-// VM's egress policy becomes every instance's default).
-const TemplateFormat = 4
+// VM's egress policy becomes every instance's default). 5: tool layers:
+// Claude at a pinned version is a layer, so it leaves the template, and a
+// profile hook keeps layers on login shells' PATH.
+const TemplateFormat = 5
 
 // TemplateInputs is everything that goes into a template, and so into its
 // hash: the toolchain section plus the harness and its pinned version.
@@ -37,6 +41,11 @@ type TemplateInputs struct {
 
 // TemplateInputs returns the template's inputs.
 func (s *Spec) TemplateInputs() TemplateInputs {
+	if s.HarnessLayered() {
+		// The harness is a layer: the template is harness-free, so every
+		// agent with this image and init shares it.
+		return TemplateInputs{Format: TemplateFormat, Image: s.Toolchain.Image, Init: s.Toolchain.Init, MCPPackages: s.Toolchain.MCPPackages, Rex: s.Toolchain.RexVersion}
+	}
 	return TemplateInputs{
 		Format:         TemplateFormat,
 		Harness:        s.Harness,
@@ -84,14 +93,19 @@ func (s *Spec) Smolfile(buildDir string) string {
 	fmt.Fprintf(&b, "image = %s\n", tomlString(s.Toolchain.Image))
 	b.WriteString("net = true  # for init only; every instance gets an explicit egress allowlist\n")
 	baked := claudeEnv
-	if s.Harness == "agy" {
+	switch {
+	case s.HarnessLayered():
+		baked = nil // a layer can't update itself (read-only); its env is set at create
+	case s.Harness == "agy":
 		baked = agyEnv
 	}
 	env := make([]string, len(baked))
 	for i, e := range baked {
 		env[i] = tomlString(e)
 	}
-	fmt.Fprintf(&b, "env = [%s]  # baked in too, so the harness never updates itself away from its pin\n", strings.Join(env, ", "))
+	if len(env) > 0 {
+		fmt.Fprintf(&b, "env = [%s]  # baked in too, so the harness never updates itself away from its pin\n", strings.Join(env, ", "))
+	}
 	b.WriteString("workdir = \"/workspace\"\n\n[dev]\n")
 	fmt.Fprintf(&b, "volumes = [%s]\n", tomlString(buildDir+":/smolmesh-build:ro"))
 	b.WriteString("init = [\"sh /smolmesh-build/init.sh\"]\n")
@@ -122,13 +136,16 @@ func (s *Spec) InitScript() (string, error) {
 	for _, step := range s.Toolchain.Init {
 		b.WriteString(step + "\n")
 	}
-	if s.Harness == "agy" {
+	switch {
+	case s.HarnessLayered():
+		// Mounted from <home>/layers at every start (ToolLayers).
+	case s.Harness == "agy":
 		layer, err := AgyLayerScript(v)
 		if err != nil {
 			return "", err
 		}
 		b.WriteString(layer)
-	} else {
+	default:
 		fmt.Fprintf(&b, "su - agent -c 'curl -fsSL https://claude.ai/install.sh | bash -s -- %s'\n", shellQuote(v))
 		b.WriteString("ln -sf /home/agent/.local/bin/claude /usr/local/bin/claude\n")
 		if v != "" && v != "latest" && v != "stable" {
@@ -152,7 +169,11 @@ func (s *Spec) InitScript() (string, error) {
 		b.WriteString(layer)
 	}
 	b.WriteString("git config --system --add safe.directory '*'\n")
+	b.WriteString("cat > /etc/profile.d/smolmesh-layers.sh <<'SMOLMESH_EOF'\n" + toollayer.ProfileHook + "SMOLMESH_EOF\n")
 	marker := `echo "harness=$(su - agent -c '` + s.Harness + ` --version')"; echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"`
+	if s.HarnessLayered() {
+		marker = `echo "harness=layer"; echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"`
+	}
 	if s.Toolchain.RexVersion != "" {
 		marker += `; echo "rex=$(rex version | head -1)"`
 	}

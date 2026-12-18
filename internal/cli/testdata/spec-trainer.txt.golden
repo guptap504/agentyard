@@ -18,11 +18,12 @@ agent
   peers              backend  [mesh]
   reads              -
 
-toolchain  template f694b26075ad
+toolchain  template bbabb427b425
   image              ghcr.io/smolmesh/agent-base:latest  [defaults]
   init               -
   mcp_packages       -
   harness_version    2.1.351  [built-in]
+  layers             Claude Code 2.1.351 (shared, read-only at /opt/layers; not in the template)
 
 resources  (create-time; a change recreates the instance, not the template)
   cpus               (smolvm's default)

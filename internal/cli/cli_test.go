@@ -16,6 +16,7 @@ import (
 
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/control"
+	"github.com/smolmesh/smolmesh/internal/layer"
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/state"
@@ -321,7 +322,7 @@ func TestAddRemove(t *testing.T) {
 		"  agent     claude, the harness's default model, permissions skip, lifecycle on-demand\n" +
 		"  toolchain none detected: the template has git, curl, ripgrep and jq (add toolchain init for more)\n" +
 		"  git       not a git repository: checkpoints, rollback and land need git (run git init in it to enable them)\n" +
-		"  template  f694b26075ad isn't built yet: the first start builds it (about a minute), or run smolmesh build my-docs now\n" +
+		"  template  bbabb427b425 isn't built yet: the first start builds it (about a minute), or run smolmesh build my-docs now\n" +
 		"next: smolmesh open my-docs\n"; f.out.String() != want || !strings.Contains(f.err.String(), "access.reads is ignored") {
 		t.Errorf("add output %q, stderr %q", f.out, f.err)
 	}
@@ -344,9 +345,7 @@ func TestAddRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tpl := filepath.Join(f.home, ".smolmesh", "templates", s.TemplateHash()+".smolmachine")
-	os.MkdirAll(filepath.Dir(tpl), 0o755)
-	os.WriteFile(tpl, []byte("pack"), 0o644)
+	f.seedCached(t, s)
 	if code := f.run("add", "~/code/api"); code != 0 {
 		t.Fatal(f.err)
 	}
@@ -552,3 +551,26 @@ func TestAddHarnessAndModel(t *testing.T) {
 		t.Errorf("unhelpful error: %s", f.err)
 	}
 }
+
+// seedCached makes s's template and tool layers look built, so nothing
+// the test runs reaches smolvm to build them.
+func (f *fixture) seedCached(t *testing.T, s *spec.Spec) {
+	t.Helper()
+	dir := filepath.Join(f.home, ".smolmesh")
+	tpl := s.TemplatePath(dir)
+	os.MkdirAll(filepath.Dir(tpl), 0o755)
+	os.WriteFile(tpl, []byte("pack"), 0o644)
+	tools, err := s.ToolLayers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range tools {
+		if err := os.MkdirAll(filepath.Join(dir, layer.Dir, l.Key()), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Layer keys name the guest's architecture: pin it, so expected output is
+// the same on every host.
+func init() { layer.GuestArch = func() string { return "arm64" } }

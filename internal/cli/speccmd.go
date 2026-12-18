@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/creds"
+	"github.com/smolmesh/smolmesh/internal/layer"
 	"github.com/smolmesh/smolmesh/internal/spec"
 )
 
@@ -134,6 +136,15 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 	kv.entries("init", s.Toolchain.Init, "; ")
 	kv.line("mcp_packages", strings.Join(s.Toolchain.MCPPackages, ", "))
 	kv.line("harness_version", s.Toolchain.HarnessVersion)
+	if tools, err := s.ToolLayers(); err == nil && len(tools) > 0 {
+		var ts []string
+		for _, l := range tools {
+			ts = append(ts, l.Title)
+		}
+		kv.line("layers", strings.Join(ts, ", ")+"  (shared, read-only at "+layer.Mount+"; not in the template)")
+	} else if err != nil {
+		kv.line("layers", "✗ "+err.Error())
+	}
 
 	fmt.Fprintln(w, "\nresources  (create-time; a change recreates the instance, not the template)")
 	kv.line("cpus", intOr(s.Resources.CPUs, "(smolvm's default)"))
@@ -185,6 +196,21 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 	}
 	for _, c := range p.Template.Build {
 		writeCmd(w, c.Argv)
+	}
+	for _, l := range p.Template.Layers {
+		fmt.Fprintf(w, "   layer %s  %s\n", l.Title, short(l.Path))
+		fmt.Fprintf(w, "   if it doesn't exist, fill it once (seconds plus the download from %s; shared, read-only at %s):\n", strings.Join(l.Hosts, ", "), l.Guest())
+		for _, c := range l.Cmds {
+			argv := c.Argv
+			if i := slices.Index(argv, "-c"); i > 0 && len(argv) == i+2 {
+				argv = append(append([]string{}, argv[:i+1]...), "<install, then copy to /out and compare file by file>")
+			}
+			writeCmd(w, argv)
+		}
+		fmt.Fprintln(w, "     the install:")
+		for _, line := range strings.Split(l.Fill, "\n") {
+			fmt.Fprintf(w, "       %s\n", line)
+		}
 	}
 	fmt.Fprintf(w, "2. instance %s\n", p.Instance.Name)
 	var labels []string

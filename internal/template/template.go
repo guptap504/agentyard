@@ -64,8 +64,29 @@ type Builder struct {
 
 var _ driver.Templates = (*Builder)(nil)
 
-// Have reports whether the packed template exists.
+// Have reports whether the packed template and every layer it lists
+// exist.
 func (b *Builder) Have(_ context.Context, t spec.TemplatePlan) (bool, error) {
+	ok, err := haveTemplate(t)
+	if !ok || err != nil {
+		return ok, err
+	}
+	for _, l := range t.Layers {
+		if !HaveLayer(l) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// HaveLayer reports whether a layer's folder exists (a fill renames it into
+// place only once complete).
+func HaveLayer(l spec.LayerPlan) bool {
+	fi, err := os.Stat(l.Path)
+	return err == nil && fi.IsDir()
+}
+
+func haveTemplate(t spec.TemplatePlan) (bool, error) {
 	fi, err := os.Stat(t.Path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -77,21 +98,37 @@ func (b *Builder) Have(_ context.Context, t spec.TemplatePlan) (bool, error) {
 }
 
 // Build writes t.Files and runs t.Build, packing into a temp dir that is
-// renamed into place. If another build of the same hash finished while
-// this one waited for the lock, it returns at once.
+// renamed into place, then fills each of t.Layers that's missing. If
+// another build of the same hash (or fill of a layer) finished while this
+// one waited for its lock, that step is skipped.
 //
 // Each step is reported to progress.From(ctx) as template.step (i of n,
 // what, how long), and its output lines as template.output.
 func (b *Builder) Build(ctx context.Context, t spec.TemplatePlan) error {
+	if err := b.buildTemplate(ctx, t); err != nil {
+		return err
+	}
+	for _, l := range t.Layers {
+		if err := b.fill(ctx, l); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (b *Builder) buildTemplate(ctx context.Context, t spec.TemplatePlan) error {
 	rep := progress.From(ctx)
-	unlock, err := b.lock(ctx, t, func() {
+	if ok, err := haveTemplate(t); err != nil || ok {
+		return err
+	}
+	unlock, err := b.lock(ctx, filepath.Dir(t.Path), t.Hash, func() {
 		rep.Info(progress.StepTemplate, "waiting for another build of template "+t.Hash+" to finish", nil)
 	})
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if ok, err := b.Have(ctx, t); err != nil || ok {
+	if ok, err := haveTemplate(t); err != nil || ok {
 		if ok {
 			rep.Info(progress.StepTemplate, "another build made template "+t.Hash+" meanwhile", nil)
 		}
@@ -266,17 +303,17 @@ func (b *Builder) build(ctx context.Context, t spec.TemplatePlan) error {
 	return nil
 }
 
-// lock serialises builds of one hash: a mutex within this process, and a
-// flock on <templates>/.<hash>.lock across processes.
-func (b *Builder) lock(ctx context.Context, t spec.TemplatePlan, waiting func()) (func(), error) {
+// lock serialises builds of one template hash or layer key: a mutex
+// within this process, and a flock on <dir>/.<key>.lock across processes.
+func (b *Builder) lock(ctx context.Context, dir, key string, waiting func()) (func(), error) {
 	b.mu.Lock()
 	if b.locks == nil {
 		b.locks = map[string]*sync.Mutex{}
 	}
-	m := b.locks[t.Hash]
+	m := b.locks[dir+"/"+key]
 	if m == nil {
 		m = &sync.Mutex{}
-		b.locks[t.Hash] = m
+		b.locks[dir+"/"+key] = m
 	}
 	b.mu.Unlock()
 	if !m.TryLock() {
@@ -284,12 +321,11 @@ func (b *Builder) lock(ctx context.Context, t spec.TemplatePlan, waiting func())
 		m.Lock()
 	}
 
-	dir := filepath.Dir(t.Path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		m.Unlock()
 		return nil, err
 	}
-	f, err := os.OpenFile(LockFile(dir, t.Hash), os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(LockFile(dir, key), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		m.Unlock()
 		return nil, err
@@ -320,6 +356,84 @@ func (b *Builder) lock(ctx context.Context, t spec.TemplatePlan, waiting func())
 		f.Close()
 		m.Unlock()
 	}, nil
+}
+
+// LayerNeeds is the free space a fill needs: the layer on the fill VM's
+// disk and its copy in the layers folder.
+const LayerNeeds = 2 * disk.GB
+
+// fill fills one layer, if it's still missing once its lock is held.
+func (b *Builder) fill(ctx context.Context, l spec.LayerPlan) error {
+	if HaveLayer(l) {
+		return nil
+	}
+	rep := progress.From(ctx)
+	dir := filepath.Dir(l.Path)
+	unlock, err := b.lock(ctx, dir, l.Key, func() {
+		rep.Info(progress.StepTemplate, "waiting for another fill of layer "+l.Title+" to finish", nil)
+	})
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if HaveLayer(l) {
+		return nil
+	}
+	warn, err := b.Disk.Need(ctx, "fill layer "+l.Title, LayerNeeds, LayerNeeds/4)
+	if err != nil {
+		return err
+	}
+	if warn != "" {
+		rep.Info(progress.StepTemplate, warn, map[string]any{"low_disk": true})
+	}
+	if err := os.RemoveAll(l.Staging); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(l.Staging, 0o755); err != nil {
+		return err
+	}
+	done := false
+	defer func() {
+		if !done {
+			os.RemoveAll(l.Staging)
+		}
+	}()
+	vm := ""
+	if len(l.Cmds) > 0 {
+		vm = flag(l.Cmds[0].Argv, "--name")
+	}
+	if vm != "" {
+		if err := b.VM.Delete(ctx, vm); err != nil { // a crashed fill's
+			return err
+		}
+		defer func() {
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			b.VM.Delete(cctx, vm)
+		}()
+	}
+	rep.Info(progress.StepTemplate, fmt.Sprintf("filling layer %s (%s) from %s", l.Title, l.Key, strings.Join(l.Hosts, ", ")), map[string]any{"layer": l.Key})
+	for i, c := range l.Cmds {
+		what := describe(c.Argv)
+		if isCmd(c.Argv, "machine", "exec") {
+			what = "install " + l.Title
+		}
+		if b.OnProgress != nil {
+			b.OnProgress(Progress{Hash: l.Key, Step: i + 1, Of: len(l.Cmds), What: what})
+		}
+		label := fmt.Sprintf("layer %s %d/%d %s", l.Name, i+1, len(l.Cmds), what)
+		detail := map[string]any{"i": i + 1, "of": len(l.Cmds), "what": what, "layer": l.Key}
+		rep.Start(progress.StepTemplateStep, label, detail)
+		if _, err := b.command(ctx, c.Argv, rep); err != nil {
+			return fmt.Errorf("layer %s, step %d (%s): %w", l.Ref(), i+1, what, err)
+		}
+		rep.OK(progress.StepTemplateStep, label, detail)
+	}
+	if err := os.Rename(l.Staging, l.Path); err != nil {
+		return err
+	}
+	done = true
+	return nil
 }
 
 func isCmd(argv []string, group, verb string) bool {

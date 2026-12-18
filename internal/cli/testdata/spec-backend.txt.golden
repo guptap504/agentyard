@@ -19,11 +19,12 @@ agent
   peers              frontend, infra  [mesh]
   reads              -
 
-toolchain  template 014c6ea90a4e
+toolchain  template 059d2d2079ac
   image              ghcr.io/smolmesh/agent-base:latest  [repo]
   init               apk add go postgresql-client [repo]
   mcp_packages       @modelcontextprotocol/server-postgres  [repo]
   harness_version    2.1.351  [built-in]
+  layers             Claude Code 2.1.351 (shared, read-only at /opt/layers; not in the template)
 
 resources  (create-time; a change recreates the instance, not the template)
   cpus               4  [repo]
@@ -37,28 +38,50 @@ access
   tabs               vm  [built-in]
 
 spawn plan (what starting this agent from stopped would run)
-1. template ~/.smolmesh/templates/014c6ea90a4e.smolmachine
+1. template ~/.smolmesh/templates/059d2d2079ac.smolmachine
    if it doesn't exist, build it (about a minute; the message waits, the sender sees building):
-     write ~/.smolmesh/templates/build/014c6ea90a4e/Smolfile  (build machine: image, init)
-     write ~/.smolmesh/templates/build/014c6ea90a4e/init.sh  (toolchain install: spec init, claude 2.1.351, MCP packages)
+     write ~/.smolmesh/templates/build/059d2d2079ac/Smolfile  (build machine: image, init)
+     write ~/.smolmesh/templates/build/059d2d2079ac/init.sh  (toolchain install: base packages, spec init, MCP packages (claude 2.1.351 is a layer))
      $ smolvm machine create \
-         --name smolmesh-build-014c6ea90a4e \
-         --smolfile $HOME/.smolmesh/templates/build/014c6ea90a4e/Smolfile
-     $ smolvm machine start --name smolmesh-build-014c6ea90a4e
-     $ smolvm machine stop --name smolmesh-build-014c6ea90a4e
-     $ smolvm machine update --name smolmesh-build-014c6ea90a4e --outbound-localhost-only
+         --name smolmesh-build-059d2d2079ac \
+         --smolfile $HOME/.smolmesh/templates/build/059d2d2079ac/Smolfile
+     $ smolvm machine start --name smolmesh-build-059d2d2079ac
+     $ smolvm machine stop --name smolmesh-build-059d2d2079ac
+     $ smolvm machine update --name smolmesh-build-059d2d2079ac --outbound-localhost-only
      $ smolvm pack create \
-         --from-vm smolmesh-build-014c6ea90a4e \
-         -o $HOME/.smolmesh/templates/014c6ea90a4e
-     $ smolvm machine delete --name smolmesh-build-014c6ea90a4e -f
+         --from-vm smolmesh-build-059d2d2079ac \
+         -o $HOME/.smolmesh/templates/059d2d2079ac
+     $ smolvm machine delete --name smolmesh-build-059d2d2079ac -f
+   layer Claude Code 2.1.351  ~/.smolmesh/layers/claude-2.1.351-arm64-b122f105
+   if it doesn't exist, fill it once (seconds plus the download from claude.ai, downloads.claude.ai; shared, read-only at /opt/layers/claude-2.1.351-arm64-b122f105):
+     $ smolvm machine create \
+         --name smolmesh-layer-claude-2-1-351-arm64-b122f105 \
+         --from $HOME/.smolmesh/templates/059d2d2079ac.smolmachine \
+         -u root \
+         -v $HOME/.smolmesh/layers/.fill-claude-2.1.351-arm64-b122f105:/out \
+         -v $HOME/.smolmesh/layers:/opt/layers:ro \
+         --allow-host claude.ai \
+         --allow-host downloads.claude.ai
+     $ smolvm machine start --name smolmesh-layer-claude-2-1-351-arm64-b122f105
+     $ smolvm machine exec \
+         --name smolmesh-layer-claude-2-1-351-arm64-b122f105 \
+         -u root \
+         -- sh -c '<install, then copy to /out and compare file by file>'
+     $ smolvm machine delete --name smolmesh-layer-claude-2-1-351-arm64-b122f105 -f
+     the install:
+       export HOME=/tmp/claude-home DISABLE_AUTOUPDATER=1
+       mkdir -p "$HOME" "$L/bin"
+       curl -fsSL https://claude.ai/install.sh | bash -s -- 2.1.351
+       cp -L "$HOME/.local/bin/claude" "$L/bin/claude"
+       "$L/bin/claude" --version | grep -F 2.1.351
 2. instance backend-agent
-   if it exists with labels smolmesh.agent=backend, smolmesh.template=014c6ea90a4e, smolmesh.create=<create-hash>:
+   if it exists with labels smolmesh.agent=backend, smolmesh.template=059d2d2079ac, smolmesh.create=<create-hash>:
      $ smolvm machine start --name backend-agent
    otherwise (recreate from the template; delete only if it exists):
      $ smolvm machine delete --name backend-agent -f
      $ smolvm machine create \
          --name backend-agent \
-         --from $HOME/.smolmesh/templates/014c6ea90a4e.smolmachine \
+         --from $HOME/.smolmesh/templates/059d2d2079ac.smolmachine \
          -u agent \
          -w /workspace \
          --cpus 4 \
@@ -66,6 +89,9 @@ spawn plan (what starting this agent from stopped would run)
          -v $HOME/code/backend:/workspace \
          -v $HOME/.smolmesh/state/backend:/state \
          -v $HOME/.smolmesh/guest:/opt/smolmesh:ro \
+         -v $HOME/.smolmesh/layers:/opt/layers:ro \
+         -e PATH=/opt/layers/claude-2.1.351-arm64-b122f105/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+         -e SMOLMESH_PATH=/opt/layers/claude-2.1.351-arm64-b122f105/bin \
          -e CLAUDE_CONFIG_DIR=/state/claude \
          -e USER=agent \
          -e SMOLMESH_AGENT=backend \
@@ -87,7 +113,7 @@ spawn plan (what starting this agent from stopped would run)
          --secret-file SMOLMESH_CLAUDE_TOKEN=$HOME/.smolmesh/secrets/claude-access-token \
          --credential claude=SMOLMESH_CLAUDE_TOKEN@api.anthropic.com \
          --label smolmesh.agent=backend \
-         --label smolmesh.template=014c6ea90a4e \
+         --label smolmesh.template=059d2d2079ac \
          --label smolmesh.create=<create-hash> \
          --label smolmesh.home=<home-id>
      $ smolvm machine start --name backend-agent

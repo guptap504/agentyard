@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/config"
+	toollayer "github.com/smolmesh/smolmesh/internal/layer"
 )
 
 // Kind is what sort of agent a spec describes.
@@ -101,6 +102,9 @@ type Toolchain struct {
 	Init           []string `json:"init"`
 	MCPPackages    []string `json:"mcp_packages"`
 	HarnessVersion string   `json:"harness_version"`
+	// Layers are the tool layers the spec lists (name@version), the harness
+	// not included (see ToolLayers).
+	Layers []string `json:"layers"`
 	// RexVersion is the Rex server layered into the template for rex: vm:
 	// the host's own version (`rex version`), so the app and both servers
 	// match. "" under rex: host.
@@ -277,6 +281,10 @@ func union[T any](s *Spec, layers []layer, key string, f func(*config.Layer) con
 
 func self(s string) string { return s }
 
+// layerName keys a layer ref by its tool, so a nearer layer's go@… replaces
+// a farther one's.
+func layerName(ref string) string { n, _, _ := strings.Cut(ref, "@"); return strings.TrimSpace(n) }
+
 // Resolve resolves the spec of the agent with this name or address. For a
 // local project it reads the repo's .smolmesh.yaml; a missing project
 // folder is a warning, not an error, so `list` keeps working.
@@ -340,6 +348,7 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 		Init:           union(s, layers, "init", func(l *config.Layer) config.Opt[[]string] { return l.Init }, self, false),
 		MCPPackages:    orEmpty(get(s, layers, "mcp_packages", func(l *config.Layer) config.Opt[[]string] { return l.MCPPackages })),
 		HarnessVersion: get(s, layers, "harness_version", func(l *config.Layer) config.Opt[string] { return l.HarnessVersion }),
+		Layers:         union(s, layers, "layers", func(l *config.Layer) config.Opt[[]string] { return l.ToolLayers }, layerName, true),
 	}
 	s.Resources = Resources{
 		CPUs:   get(s, layers, "cpus", func(l *config.Layer) config.Opt[int] { return l.CPUs }),
@@ -394,6 +403,9 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 		case ha.Mode != "":
 			s.Auth = Auth{Mode: ha.Mode}
 		}
+	}
+	if _, err := s.ToolLayers(); err != nil {
+		s.Warnings = append(s.Warnings, err.Error()+", so the agent can't start")
 	}
 	if s.Harness == "claude" && s.Auth.Mode == AuthLogin {
 		s.Warnings = append(s.Warnings, "auth: claude: mode login isn't built yet, so the host login is reused (or set an api_key)")
@@ -509,4 +521,28 @@ func containsStr(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// HarnessLayered reports whether the harness is a tool layer instead of
+// part of the template: Claude at an exact version. agy, and Claude at
+// latest or stable, are still installed into the template.
+func (s *Spec) HarnessLayered() bool {
+	return toollayer.Has(s.Harness) && toollayer.Exact(s.Harness, s.Toolchain.HarnessVersion)
+}
+
+// ToolLayers are the agent's layers, in PATH order: the harness's (when
+// layered), then the spec's. A spec that lists the harness itself keeps
+// harness_version's.
+func (s *Spec) ToolLayers() ([]toollayer.Layer, error) {
+	var refs []string
+	if s.HarnessLayered() {
+		refs = append(refs, s.Harness+"@"+s.Toolchain.HarnessVersion)
+	}
+	for _, r := range s.Toolchain.Layers {
+		if s.HarnessLayered() && layerName(r) == s.Harness {
+			continue
+		}
+		refs = append(refs, r)
+	}
+	return toollayer.Resolve(refs, toollayer.GuestArch())
 }

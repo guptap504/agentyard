@@ -23,6 +23,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/disk"
 	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
+	"github.com/smolmesh/smolmesh/internal/layer"
 	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/template"
 )
@@ -41,6 +42,8 @@ const (
 	KindVM       = "vm"
 	KindState    = "state" // an agent's state dir: logins, history
 	KindSeed     = "seed"  // a smolvm storage seed (macOS)
+	KindLayer    = "layer" // a tool layer under <home>/layers
+	KindFill     = "fill"  // a layer fill's staging folder left behind
 )
 
 // Inputs is what a plan looks at.
@@ -110,11 +113,12 @@ func (in Inputs) templates() string { return filepath.Join(in.Home, "templates")
 type agents struct {
 	names  map[string]bool
 	uses   map[string][]string
+	layers map[string][]string // layer key → agents
 	broken []string
 }
 
 func meshAgents(m *config.Mesh) agents {
-	a := agents{names: map[string]bool{}, uses: map[string][]string{}}
+	a := agents{names: map[string]bool{}, uses: map[string][]string{}, layers: map[string][]string{}}
 	if m == nil {
 		return a
 	}
@@ -137,6 +141,14 @@ func meshAgents(m *config.Mesh) agents {
 		}
 		h := s.TemplateHash()
 		a.uses[h] = append(a.uses[h], s.Name)
+		tools, err := s.ToolLayers()
+		if err != nil {
+			a.broken = append(a.broken, addr)
+			continue
+		}
+		for _, l := range tools {
+			a.layers[l.Key()] = append(a.layers[l.Key()], s.Name)
+		}
 	}
 	return a
 }
@@ -185,6 +197,7 @@ func Make(ctx context.Context, in Inputs) (*Plan, error) {
 	}
 	p.planVMs(ctx, machines, ag)
 	p.planTemplates(used, listed)
+	p.planLayers(machines, ag, listed)
 	p.planBuildDirs()
 	p.planState(machines, ag)
 	p.planSeeds(used)
@@ -260,6 +273,10 @@ func (p *Plan) vmSize(name string) int64 {
 func (p *Plan) planVMs(ctx context.Context, machines []smolvm.MachineInfo, ag agents) {
 	for _, m := range machines {
 		agent := m.Labels[spec.LabelAgent]
+		if strings.HasPrefix(m.Name, spec.LayerVMPrefix) {
+			p.planFillVM(m)
+			continue
+		}
 		build := strings.HasPrefix(m.Name, template.BuildVMPrefix)
 		looks := agent != "" || build || strings.HasSuffix(m.Name, "-agent")
 		if !looks {
@@ -334,6 +351,98 @@ func (p *Plan) planTemplates(used map[string]string, listed bool) {
 			p.Kept = append(p.Kept, it)
 		case !listed:
 			it.Why = "no plan uses it, but the VMs couldn't be checked"
+			p.Kept = append(p.Kept, it)
+		default:
+			it.Why = "no agent's plan uses it"
+			p.Remove = append(p.Remove, it)
+		}
+	}
+}
+
+func (in Inputs) layers() string { return filepath.Join(in.Home, layer.Dir) }
+
+// filling is the key of the layer whose fill holds its lock now and whose
+// fill VM is vm ("" for none).
+func (p *Plan) filling(vm string) string {
+	ents, _ := os.ReadDir(p.in.layers())
+	for _, e := range ents {
+		key, ok := strings.CutSuffix(strings.TrimPrefix(e.Name(), "."), ".lock")
+		if ok && strings.HasPrefix(e.Name(), ".") && (vm == "" || spec.LayerVMName(key) == vm) && template.Building(p.in.layers(), key) {
+			return key
+		}
+	}
+	return ""
+}
+
+// planFillVM plans a layer fill's machine: a fill deletes it when done,
+// so one that's there and whose fill isn't running was left behind.
+func (p *Plan) planFillVM(m smolvm.MachineInfo) {
+	it := disk.Item{Kind: KindBuildVM, Name: m.Name, Bytes: p.vmSize(m.Name)}
+	if ours, why := p.owner(m); !ours {
+		it.Why = why
+		p.NotOurs = append(p.NotOurs, it)
+		return
+	}
+	switch {
+	case p.filling(m.Name) != "":
+		it.Why = "a fill of layer " + p.filling(m.Name) + " is running"
+		p.Kept = append(p.Kept, it)
+	case m.Running():
+		it.Why = "running, though no fill holds its lock; stop it first (smolvm machine stop --name " + m.Name + ")"
+		p.Kept = append(p.Kept, it)
+	default:
+		it.Why = "left behind by a layer fill that didn't finish"
+		p.Remove = append(p.Remove, it)
+	}
+}
+
+// planLayers plans the tool layers: one no agent lists goes, unless it's
+// being filled, or a running VM the mesh can't vouch for (not in it, or
+// its spec broken) might be using it.
+func (p *Plan) planLayers(machines []smolvm.MachineInfo, ag agents, listed bool) {
+	dir := p.in.layers()
+	unknown := ""
+	for _, m := range machines {
+		agent := m.Labels[spec.LabelAgent]
+		if m.Running() && agent != "" && (!ag.names[agent] || slices.Contains(ag.broken, agent)) {
+			unknown = m.Name
+		}
+	}
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		name := e.Name()
+		if !e.IsDir() {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if key, ok := strings.CutPrefix(name, ".fill-"); ok {
+			it := disk.Item{Kind: KindFill, Name: "layers/" + name, Path: path, Bytes: p.in.size(path), Why: "the staging folder of a layer fill that didn't finish"}
+			if template.Building(dir, key) {
+				it.Why = "a fill of layer " + key + " is using it"
+				p.Kept = append(p.Kept, it)
+			} else {
+				p.Remove = append(p.Remove, it)
+			}
+			continue
+		}
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		it := disk.Item{Kind: KindLayer, Name: name, Path: path, Bytes: p.in.size(path)}
+		users := ag.layers[name]
+		slices.Sort(users)
+		switch {
+		case len(users) > 0:
+			it.Why = "used by " + strings.Join(slices.Compact(users), ", ")
+			p.Kept = append(p.Kept, it)
+		case template.Building(dir, name):
+			it.Why = "a fill of it is running"
+			p.Kept = append(p.Kept, it)
+		case !listed:
+			it.Why = "no plan uses it, but the VMs couldn't be checked"
+			p.Kept = append(p.Kept, it)
+		case unknown != "":
+			it.Why = "no plan uses it, but " + unknown + " is running and isn't the mesh's to vouch for"
 			p.Kept = append(p.Kept, it)
 		default:
 			it.Why = "no agent's plan uses it"
@@ -564,7 +673,7 @@ func (p *Plan) Do(ctx context.Context) Result {
 				err = p.in.VMs.Delete(ctx, it.Name)
 			}
 		case KindTemplate:
-			err = p.removeLocked(it.Name, func() error {
+			err = p.removeLocked(p.in.templates(), it.Name, func() error {
 				if d := p.ledger[it.Name]; d != "" {
 					// Its seed stays (no --seeds): remember which it is.
 					_ = os.WriteFile(ledgerFile(p.in.templates(), it.Name), []byte(d+"\n"), 0o644)
@@ -578,10 +687,21 @@ func (p *Plan) Do(ctx context.Context) Result {
 		case KindBuild:
 			hash := strings.TrimPrefix(filepath.Base(it.Path), template.TempPrefix)
 			hash, _, _ = strings.Cut(hash, "-")
-			err = p.removeLocked(hash, func() error { return os.RemoveAll(it.Path) })
+			err = p.removeLocked(p.in.templates(), hash, func() error { return os.RemoveAll(it.Path) })
 			if err == nil {
 				os.Remove(filepath.Join(p.in.templates(), "build")) // if empty
 			}
+		case KindLayer:
+			err = p.removeLocked(p.in.layers(), it.Name, func() error {
+				if err := os.RemoveAll(it.Path); err != nil {
+					return err
+				}
+				os.Remove(template.LockFile(p.in.layers(), it.Name))
+				return nil
+			})
+		case KindFill:
+			key := strings.TrimPrefix(filepath.Base(it.Path), ".fill-")
+			err = p.removeLocked(p.in.layers(), key, func() error { return os.RemoveAll(it.Path) })
 		case KindState:
 			if running["mount:"+it.Path] {
 				err = errors.New("a running VM has it mounted now")
@@ -618,15 +738,16 @@ func (p *Plan) Do(ctx context.Context) Result {
 	return r
 }
 
-// removeLocked runs rm holding hash's build lock, so no build starts on
-// what's being removed.
-func (p *Plan) removeLocked(hash string, rm func() error) error {
-	unlock, ok, err := template.TryLock(p.in.templates(), hash)
+// removeLocked runs rm holding the build lock of hash (a template, in
+// dir templates) or key (a layer, in dir layers), so no build or fill
+// starts on what's being removed.
+func (p *Plan) removeLocked(dir, hash string, rm func() error) error {
+	unlock, ok, err := template.TryLock(dir, hash)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return errors.New("a build of template " + hash + " started meanwhile")
+		return errors.New("a build or fill of " + hash + " started meanwhile")
 	}
 	defer unlock()
 	return rm()

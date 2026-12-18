@@ -23,9 +23,12 @@ type toolPlan struct {
 	Image      string           `json:"image"`
 	ImageOK    bool             `json:"image_ok"` // the commands are written for debian:trixie
 	Init       []string         `json:"init"`     // the entry's init after the change
+	Layers     []string         `json:"layers"`   // the entry's layers after the change
 	Egress     []string         `json:"egress"`   // the entry's egress after the change
 	AddInit    []string         `json:"add_init"`
 	DropInit   []string         `json:"drop_init"`
+	AddLayers  []string         `json:"add_layers"`
+	DropLayers []string         `json:"drop_layers"`
 	AddEgress  []string         `json:"add_egress"`
 	DropEgress []string         `json:"drop_egress"`
 	HashBefore string           `json:"template_before"`
@@ -33,18 +36,23 @@ type toolPlan struct {
 }
 
 func (tp toolPlan) changed() bool {
-	return len(tp.AddInit)+len(tp.DropInit)+len(tp.AddEgress)+len(tp.DropEgress) > 0
+	return tp.toolchainChanged() || len(tp.AddEgress)+len(tp.DropEgress) > 0
+}
+
+func (tp toolPlan) toolchainChanged() bool {
+	return len(tp.AddInit)+len(tp.DropInit)+len(tp.AddLayers)+len(tp.DropLayers) > 0
 }
 
 // planToolchain runs detection on dir for the resolved spec s, whose mesh
 // entry is p (its current init and egress, if any).
 func planToolchain(s *spec.Spec, p *config.Project, rs *config.RepoSpec, dir string) toolPlan {
 	tp := toolPlan{Image: s.Toolchain.Image, HashBefore: s.TemplateHash(), HashAfter: s.TemplateHash(),
-		Init: []string{}, Egress: []string{}, AddInit: []string{}, DropInit: []string{}, AddEgress: []string{}, DropEgress: []string{}, Covered: []detect.Finding{}}
+		Init: []string{}, Layers: []string{}, Egress: []string{}, AddInit: []string{}, DropInit: []string{}, AddLayers: []string{}, DropLayers: []string{},
+		AddEgress: []string{}, DropEgress: []string{}, Covered: []detect.Finding{}}
 	tp.ImageOK = strings.HasPrefix(s.Toolchain.Image, "debian:trixie") || strings.HasPrefix(s.Toolchain.Image, "debian:13")
-	entryInit, entryEgress := p.Overrides.Init.V, p.Overrides.Egress.V
-	tp.Init, tp.Egress = append(tp.Init, entryInit...), append(tp.Egress, entryEgress...)
-	if rs != nil && (rs.Layer.Init.Set || rs.Layer.Image.Set) {
+	entryInit, entryEgress, entryLayers := p.Overrides.Init.V, p.Overrides.Egress.V, p.Overrides.ToolLayers.V
+	tp.Init, tp.Egress, tp.Layers = append(tp.Init, entryInit...), append(tp.Egress, entryEgress...), append(tp.Layers, entryLayers...)
+	if rs != nil && (rs.Layer.Init.Set || rs.Layer.Image.Set || rs.Layer.ToolLayers.Set) {
 		tp.Skipped = "the repo's " + config.SpecFileName + " sets its toolchain"
 		tp.Proposal = detect.Propose(nil)
 		return tp
@@ -59,11 +67,14 @@ func planToolchain(s *spec.Spec, p *config.Project, rs *config.RepoSpec, dir str
 		}
 		return out
 	}
-	otherInit, otherEgress := other("init", s.Toolchain.Init), other("egress", s.Egress)
+	otherInit, otherEgress, otherLayers := other("init", s.Toolchain.Init), other("egress", s.Egress), other("layers", s.Toolchain.Layers)
+	layered := func(tool string) bool {
+		return slices.ContainsFunc(otherLayers, func(r string) bool { return layerTool(r) == tool })
+	}
 
 	var keep []detect.Finding
 	for _, f := range detect.Scan(dir) {
-		if slices.ContainsFunc(otherInit, f.Covered) {
+		if slices.ContainsFunc(otherInit, f.Covered) || layered(f.Tool) {
 			tp.Covered = append(tp.Covered, f)
 			continue
 		}
@@ -102,15 +113,28 @@ func planToolchain(s *spec.Spec, p *config.Project, rs *config.RepoSpec, dir str
 			egress = append(egress, h)
 		}
 	}
-	tp.Init, tp.Egress = init, egress
+	// layers: the detected ones, then the entry's others (detection
+	// replaces the entry's layers of the tools it installs).
+	layers := append([]string{}, tp.Proposal.Layers...)
+	for _, r := range entryLayers {
+		if !slices.Contains(detect.LayerTools, layerTool(r)) && !slices.Contains(layers, r) {
+			layers = append(layers, r)
+		}
+	}
+	tp.Init, tp.Egress, tp.Layers = init, egress, layers
 	tp.AddInit, tp.DropInit = diff(init, entryInit), diff(entryInit, init)
+	tp.AddLayers, tp.DropLayers = diff(layers, entryLayers), diff(entryLayers, layers)
 	tp.AddEgress, tp.DropEgress = diff(egress, entryEgress), diff(entryEgress, egress)
 
 	after := *s
 	after.Toolchain.Init = append(append([]string{}, otherInit...), init...)
+	after.Toolchain.Layers = append(append([]string{}, otherLayers...), layers...)
 	tp.HashAfter = after.TemplateHash()
 	return tp
 }
+
+// layerTool is a layer ref's tool name.
+func layerTool(ref string) string { n, _, _ := strings.Cut(ref, "@"); return strings.TrimSpace(n) }
 
 // diff is the items of a that aren't in b, in a's order.
 func diff(a, b []string) []string {
@@ -126,10 +150,14 @@ func diff(a, b []string) []string {
 // entry is the change as a config.Entry, with comments that say where
 // it came from.
 func (tp toolPlan) entry(name, by string) config.Entry {
-	e := config.Entry{Init: tp.Init, Egress: tp.Egress}
+	e := config.Entry{Init: tp.Init, Layers: tp.Layers, Egress: tp.Egress}
 	if len(tp.Proposal.Findings) > 0 && len(tp.AddInit) > 0 {
 		e.InitComment = fmt.Sprintf("# toolchain detected by %s: %s\n# (smolmesh detect %s re-checks it; the template build fetches from %s)",
 			by, tp.Proposal.Titles(), name, strings.Join(tp.Proposal.Build, ", "))
+	}
+	if len(tp.Proposal.Findings) > 0 && len(tp.AddLayers) > 0 {
+		e.LayersComment = fmt.Sprintf("# toolchain detected by %s: %s\n# (tool layers: filled once into ~/.smolmesh/layers, shared read-only; smolmesh detect %s re-checks them)",
+			by, tp.Proposal.Titles(), name)
 	}
 	if len(tp.AddEgress) > 0 {
 		var why []string
@@ -180,8 +208,25 @@ func (tp toolPlan) write(line func(key, value string), name string) {
 		}
 		line(key, "- "+l)
 	}
+	for i, l := range tp.AddLayers {
+		key := ""
+		if i == 0 {
+			key = "layers"
+		}
+		line(key, "+ "+l)
+	}
+	for i, l := range tp.DropLayers {
+		key := ""
+		if i == 0 && len(tp.AddLayers) == 0 {
+			key = "layers"
+		}
+		line(key, "- "+l)
+	}
 	if len(tp.AddInit) > 0 && len(tp.Proposal.Build) > 0 {
 		line("build", "the template build fetches from "+strings.Join(tp.Proposal.Build, ", ")+" (its network is open; only agents get an allowlist)")
+	}
+	if len(tp.AddLayers) > 0 {
+		line("layers", "shared and read-only: each is filled once into ~/.smolmesh/layers, and later agents with it start at once")
 	}
 	if len(tp.AddEgress) > 0 {
 		var parts []string
@@ -245,7 +290,7 @@ func runDetect(args []string, env Env) error {
 	file := config.AbbrevPath(config.MeshFile(env.dir()), env.UserHome)
 	write := func() error {
 		return config.SetEntryLists(config.MeshFile(env.dir()), env.UserHome, p.Name, tp.entry(p.Name, "smolmesh detect"),
-			len(tp.AddInit)+len(tp.DropInit) > 0, len(tp.AddEgress)+len(tp.DropEgress) > 0)
+			tp.toolchainChanged(), len(tp.AddEgress)+len(tp.DropEgress) > 0)
 	}
 	if *asJSON {
 		if *apply && tp.changed() {
@@ -272,6 +317,9 @@ func runDetect(args []string, env Env) error {
 		return nil
 	}
 	cost := "the agent's VM is recreated at its next start (about half a second)"
+	if len(tp.AddLayers) > 0 {
+		cost = "the next start fills " + strings.Join(tp.AddLayers, ", ") + " once if no other agent has (seconds plus the download), and recreates the VM (about half a second)"
+	}
 	if tp.HashAfter != tp.HashBefore {
 		cost = fmt.Sprintf("template %s → %s: built once at the next start or smolmesh build %s (about a minute, plus downloads)", tp.HashBefore, tp.HashAfter, p.Name)
 	}

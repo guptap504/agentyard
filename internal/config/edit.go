@@ -36,13 +36,15 @@ type Entry struct {
 	Harness       string // harness: (empty = the mesh default)
 	Model         string // model: (empty = the harness default)
 	Init          []string
-	InitComment   string // above init:, e.g. "# toolchain detected by smolmesh add"
+	InitComment   string   // above init:, e.g. "# toolchain detected by smolmesh add"
+	Layers        []string // layers: tool layers (name@version)
+	LayersComment string   // above layers:
 	Egress        []string
 	EgressComment string // after the egress list, e.g. "# runtime: Go module downloads"
 }
 
 func (e Entry) empty() bool {
-	return e.Harness == "" && e.Model == "" && len(e.Init) == 0 && len(e.Egress) == 0
+	return e.Harness == "" && e.Model == "" && len(e.Init) == 0 && len(e.Layers) == 0 && len(e.Egress) == 0
 }
 
 // node is the entry as a mapping: { path: … } in flow style when it has
@@ -63,6 +65,11 @@ func (e Entry) node(shown string) *yaml.Node {
 		k := scalar("init")
 		k.HeadComment = e.InitComment
 		n.Content = append(n.Content, k, seqNode(e.Init, 0))
+	}
+	if len(e.Layers) > 0 {
+		k := scalar("layers")
+		k.HeadComment = e.LayersComment
+		n.Content = append(n.Content, k, seqNode(e.Layers, yaml.FlowStyle))
 	}
 	if len(e.Egress) > 0 {
 		v := seqNode(e.Egress, yaml.FlowStyle)

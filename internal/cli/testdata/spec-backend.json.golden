@@ -36,7 +36,8 @@
       "mcp_packages": [
         "@modelcontextprotocol/server-postgres"
       ],
-      "harness_version": "2.1.351"
+      "harness_version": "2.1.351",
+      "layers": []
     },
     "resources": {
       "cpus": 4,
@@ -121,6 +122,7 @@
       "init": [
         "repo"
       ],
+      "layers": [],
       "mcp": [
         "repo",
         "repo"
@@ -130,12 +132,12 @@
     "warnings": []
   },
   "template": {
-    "hash": "014c6ea90a4e",
-    "path": "$HOME/.smolmesh/templates/014c6ea90a4e.smolmachine",
+    "hash": "059d2d2079ac",
+    "path": "$HOME/.smolmesh/templates/059d2d2079ac.smolmachine",
     "inputs": {
-      "format": 4,
-      "harness": "claude",
-      "harness_version": "2.1.351",
+      "format": 5,
+      "harness": "",
+      "harness_version": "",
       "image": "ghcr.io/smolmesh/agent-base:latest",
       "init": [
         "apk add go postgresql-client"
@@ -148,12 +150,12 @@
   "plan": {
     "address": "backend",
     "template": {
-      "hash": "014c6ea90a4e",
-      "path": "$HOME/.smolmesh/templates/014c6ea90a4e.smolmachine",
+      "hash": "059d2d2079ac",
+      "path": "$HOME/.smolmesh/templates/059d2d2079ac.smolmachine",
       "inputs": {
-        "format": 4,
-        "harness": "claude",
-        "harness_version": "2.1.351",
+        "format": 5,
+        "harness": "",
+        "harness_version": "",
         "image": "ghcr.io/smolmesh/agent-base:latest",
         "init": [
           "apk add go postgresql-client"
@@ -162,17 +164,17 @@
           "@modelcontextprotocol/server-postgres"
         ]
       },
-      "build_dir": "$HOME/.smolmesh/templates/build/014c6ea90a4e",
+      "build_dir": "$HOME/.smolmesh/templates/build/059d2d2079ac",
       "files": [
         {
-          "path": "$HOME/.smolmesh/templates/build/014c6ea90a4e/Smolfile",
+          "path": "$HOME/.smolmesh/templates/build/059d2d2079ac/Smolfile",
           "purpose": "build machine: image, init",
-          "content": "# smolmesh template 014c6ea90a4e: toolchain only, no secrets, no logins.\nimage = \"ghcr.io/smolmesh/agent-base:latest\"\nnet = true  # for init only; every instance gets an explicit egress allowlist\nenv = [\"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\", \"DISABLE_AUTOUPDATER=1\", \"CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1\", \"ENABLE_CLAUDEAI_MCP_SERVERS=false\"]  # baked in too, so the harness never updates itself away from its pin\nworkdir = \"/workspace\"\n\n[dev]\nvolumes = [\"$HOME/.smolmesh/templates/build/014c6ea90a4e:/smolmesh-build:ro\"]\ninit = [\"sh /smolmesh-build/init.sh\"]\n"
+          "content": "# smolmesh template 059d2d2079ac: toolchain only, no secrets, no logins.\nimage = \"ghcr.io/smolmesh/agent-base:latest\"\nnet = true  # for init only; every instance gets an explicit egress allowlist\nworkdir = \"/workspace\"\n\n[dev]\nvolumes = [\"$HOME/.smolmesh/templates/build/059d2d2079ac:/smolmesh-build:ro\"]\ninit = [\"sh /smolmesh-build/init.sh\"]\n"
         },
         {
-          "path": "$HOME/.smolmesh/templates/build/014c6ea90a4e/init.sh",
-          "purpose": "toolchain install: spec init, claude 2.1.351, MCP packages",
-          "content": "#!/bin/sh\n# smolmesh template init: toolchain only. Never writes credentials.\nset -eux\nif command -v apt-get >/dev/null 2>&1; then\n  export DEBIAN_FRONTEND=noninteractive\n  apt-get update -qq\n  apt-get install -yqq --no-install-recommends ca-certificates curl git ripgrep openssh-client procps less jq util-linux nodejs npm >/dev/null\nfi\nid agent >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash agent\nmkdir -p /state /workspace && chown agent:agent /state\napk add go postgresql-client\nsu - agent -c 'curl -fsSL https://claude.ai/install.sh | bash -s -- 2.1.351'\nln -sf /home/agent/.local/bin/claude /usr/local/bin/claude\nsu - agent -c 'claude --version' | grep -F 2.1.351\nnpm install -g @modelcontextprotocol/server-postgres\ngit config --system --add safe.directory '*'\n{ echo \"harness=$(su - agent -c 'claude --version')\"; echo \"built=$(date -u +%Y-%m-%dT%H:%M:%SZ)\"; } > /etc/smolmesh-template\nif command -v apt-get >/dev/null 2>&1; then apt-get clean; rm -rf /var/lib/apt/lists/*; fi\nrm -rf /home/agent/.claude /home/agent/.claude.json /root/.claude /root/.claude.json /tmp/* /root/.cache /home/agent/.cache /root/.config/go\n"
+          "path": "$HOME/.smolmesh/templates/build/059d2d2079ac/init.sh",
+          "purpose": "toolchain install: base packages, spec init, MCP packages (claude 2.1.351 is a layer)",
+          "content": "#!/bin/sh\n# smolmesh template init: toolchain only. Never writes credentials.\nset -eux\nif command -v apt-get >/dev/null 2>&1; then\n  export DEBIAN_FRONTEND=noninteractive\n  apt-get update -qq\n  apt-get install -yqq --no-install-recommends ca-certificates curl git ripgrep openssh-client procps less jq util-linux nodejs npm >/dev/null\nfi\nid agent >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash agent\nmkdir -p /state /workspace && chown agent:agent /state\napk add go postgresql-client\nnpm install -g @modelcontextprotocol/server-postgres\ngit config --system --add safe.directory '*'\ncat > /etc/profile.d/smolmesh-layers.sh <<'SMOLMESH_EOF'\n# smolmesh: the agent's tool layers (/opt/layers) stay on the PATH of login shells.\nif [ -n \"${SMOLMESH_PATH:-}\" ]; then\n  case \":$PATH:\" in *\":${SMOLMESH_PATH%%:*}:\"*) ;; *) PATH=\"$SMOLMESH_PATH:$PATH\"; export PATH ;; esac\nfi\nSMOLMESH_EOF\n{ echo \"harness=layer\"; echo \"built=$(date -u +%Y-%m-%dT%H:%M:%SZ)\"; } > /etc/smolmesh-template\nif command -v apt-get >/dev/null 2>&1; then apt-get clean; rm -rf /var/lib/apt/lists/*; fi\nrm -rf /home/agent/.claude /home/agent/.claude.json /root/.claude /root/.claude.json /tmp/* /root/.cache /home/agent/.cache /root/.config/go\n"
         }
       ],
       "build": [
@@ -182,9 +184,9 @@
             "machine",
             "create",
             "--name",
-            "smolmesh-build-014c6ea90a4e",
+            "smolmesh-build-059d2d2079ac",
             "--smolfile",
-            "$HOME/.smolmesh/templates/build/014c6ea90a4e/Smolfile"
+            "$HOME/.smolmesh/templates/build/059d2d2079ac/Smolfile"
           ]
         },
         {
@@ -193,7 +195,7 @@
             "machine",
             "start",
             "--name",
-            "smolmesh-build-014c6ea90a4e"
+            "smolmesh-build-059d2d2079ac"
           ]
         },
         {
@@ -202,7 +204,7 @@
             "machine",
             "stop",
             "--name",
-            "smolmesh-build-014c6ea90a4e"
+            "smolmesh-build-059d2d2079ac"
           ]
         },
         {
@@ -211,7 +213,7 @@
             "machine",
             "update",
             "--name",
-            "smolmesh-build-014c6ea90a4e",
+            "smolmesh-build-059d2d2079ac",
             "--outbound-localhost-only"
           ]
         },
@@ -221,9 +223,9 @@
             "pack",
             "create",
             "--from-vm",
-            "smolmesh-build-014c6ea90a4e",
+            "smolmesh-build-059d2d2079ac",
             "-o",
-            "$HOME/.smolmesh/templates/014c6ea90a4e"
+            "$HOME/.smolmesh/templates/059d2d2079ac"
           ]
         },
         {
@@ -232,8 +234,84 @@
             "machine",
             "delete",
             "--name",
-            "smolmesh-build-014c6ea90a4e",
+            "smolmesh-build-059d2d2079ac",
             "-f"
+          ]
+        }
+      ],
+      "layers": [
+        {
+          "name": "claude",
+          "version": "2.1.351",
+          "arch": "arm64",
+          "title": "Claude Code 2.1.351",
+          "fill": "export HOME=/tmp/claude-home DISABLE_AUTOUPDATER=1\nmkdir -p \"$HOME\" \"$L/bin\"\ncurl -fsSL https://claude.ai/install.sh | bash -s -- 2.1.351\ncp -L \"$HOME/.local/bin/claude\" \"$L/bin/claude\"\n\"$L/bin/claude\" --version | grep -F 2.1.351",
+          "bin": [
+            "bin"
+          ],
+          "hosts": [
+            "claude.ai",
+            "downloads.claude.ai"
+          ],
+          "key": "claude-2.1.351-arm64-b122f105",
+          "path": "$HOME/.smolmesh/layers/claude-2.1.351-arm64-b122f105",
+          "staging": "$HOME/.smolmesh/layers/.fill-claude-2.1.351-arm64-b122f105",
+          "cmds": [
+            {
+              "argv": [
+                "smolvm",
+                "machine",
+                "create",
+                "--name",
+                "smolmesh-layer-claude-2-1-351-arm64-b122f105",
+                "--from",
+                "$HOME/.smolmesh/templates/059d2d2079ac.smolmachine",
+                "-u",
+                "root",
+                "-v",
+                "$HOME/.smolmesh/layers/.fill-claude-2.1.351-arm64-b122f105:/out",
+                "-v",
+                "$HOME/.smolmesh/layers:/opt/layers:ro",
+                "--allow-host",
+                "claude.ai",
+                "--allow-host",
+                "downloads.claude.ai"
+              ]
+            },
+            {
+              "argv": [
+                "smolvm",
+                "machine",
+                "start",
+                "--name",
+                "smolmesh-layer-claude-2-1-351-arm64-b122f105"
+              ]
+            },
+            {
+              "argv": [
+                "smolvm",
+                "machine",
+                "exec",
+                "--name",
+                "smolmesh-layer-claude-2-1-351-arm64-b122f105",
+                "-u",
+                "root",
+                "--",
+                "sh",
+                "-c",
+                "set -eu\nL=/tmp/smolmesh-layer ARCH=arm64\nexport L ARCH\nrm -rf \"$L\" && mkdir -p \"$L\"\necho '== filling layer claude-2.1.351-arm64-b122f105 (Claude Code 2.1.351)'\n(\nset -x\nexport HOME=/tmp/claude-home DISABLE_AUTOUPDATER=1\nmkdir -p \"$HOME\" \"$L/bin\"\ncurl -fsSL https://claude.ai/install.sh | bash -s -- 2.1.351\ncp -L \"$HOME/.local/bin/claude\" \"$L/bin/claude\"\n\"$L/bin/claude\" --version | grep -F 2.1.351\n)\nchmod -R a+rX \"$L\"\nmanifest() { (cd \"$1\" && find . -mindepth 1 \\( -type l -printf '%P l %l\\n' \\) -o \\( -type f -printf '%P f %m %s\\n' \\) -o -printf '%P %y %m\\n' | LC_ALL=C sort); }\nO='/out'\ncp -a \"$L/.\" \"$O/\"\nmanifest \"$L\" > /tmp/layer.want; manifest \"$O\" > /tmp/layer.got\nif ! cmp -s /tmp/layer.want /tmp/layer.got; then\n  echo \"smolmesh: this host's folder didn't keep the layer as Linux wrote it:\" >&2\n  dups=$(cut -d' ' -f1 /tmp/layer.want | LC_ALL=C sort -f | uniq -di | head -5)\n  [ -z \"$dups\" ] || echo \"  names that differ only in case (the host's disk is case-insensitive): $dups\" >&2\n  diff /tmp/layer.want /tmp/layer.got | head -10 >&2 || true\n  exit 3\nfi\necho \"== layer ok: $(wc -l < /tmp/layer.want) paths, $(du -sh \"$L\" | cut -f1)\"\n"
+              ]
+            },
+            {
+              "argv": [
+                "smolvm",
+                "machine",
+                "delete",
+                "--name",
+                "smolmesh-layer-claude-2-1-351-arm64-b122f105",
+                "-f"
+              ]
+            }
           ]
         }
       ]
@@ -243,7 +321,7 @@
       "labels": {
         "smolmesh.agent": "backend",
         "smolmesh.create": "<create-hash>",
-        "smolmesh.template": "014c6ea90a4e"
+        "smolmesh.template": "059d2d2079ac"
       },
       "start": {
         "argv": [
@@ -273,7 +351,7 @@
             "--name",
             "backend-agent",
             "--from",
-            "$HOME/.smolmesh/templates/014c6ea90a4e.smolmachine",
+            "$HOME/.smolmesh/templates/059d2d2079ac.smolmachine",
             "-u",
             "agent",
             "-w",
@@ -288,6 +366,12 @@
             "$HOME/.smolmesh/state/backend:/state",
             "-v",
             "$HOME/.smolmesh/guest:/opt/smolmesh:ro",
+            "-v",
+            "$HOME/.smolmesh/layers:/opt/layers:ro",
+            "-e",
+            "PATH=/opt/layers/claude-2.1.351-arm64-b122f105/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "-e",
+            "SMOLMESH_PATH=/opt/layers/claude-2.1.351-arm64-b122f105/bin",
             "-e",
             "CLAUDE_CONFIG_DIR=/state/claude",
             "-e",
@@ -331,7 +415,7 @@
             "--label",
             "smolmesh.agent=backend",
             "--label",
-            "smolmesh.template=014c6ea90a4e",
+            "smolmesh.template=059d2d2079ac",
             "--label",
             "smolmesh.create=<create-hash>",
             "--label",

@@ -63,6 +63,12 @@ The spec splits into three tiers by how often each part changes, so a model chan
 Rules:
 - **Templates never contain secrets or logins.** They hold toolchain only, so they're safe to cache, share and copy to other hosts.
 - **`smolmesh-guest` is mounted, not baked:** the host's own binary, mounted read-only at `/opt/smolmesh`, as in the spikes. Guest and daemon then always speak the same wire version, and upgrading smolmesh never rebuilds a template.
+- **Tool layers are shared folders, not template content** (P13, P14). The harness at a pinned version and the toolchains `detect` knows (Go, Node, pnpm, yarn) are layers: `toolchain.layers: [go@1.27.5, node@26.15.1]`, plus `claude@<harness_version>` automatically.
+  - **Storage:** each layer is filled once into `~/.smolmesh/layers/<name>-<version>-<arch>-<recipe hash>/` and mounted read-only at `/opt/layers` in every VM that uses it. The agent's `PATH` (and `SMOLMESH_PATH`, which the template's profile hook puts back for login shells) picks its own.
+  - **Template:** only the image, base packages, your `init` and MCP packages. Agents with different toolchains share one template, and a new combination costs no build. Measured: template 79 MB instead of 228–303 MB, and 246 MB unpacked instead of 822 MB.
+  - **Filling:** the recipe runs as root in a short-lived VM made from the template (`smolmesh-layer-<key>`), with an egress allowlist of the recipe's hosts only. It installs onto the VM's own Linux disk first, then copies into the host folder. The copy must match file for file (type, mode, size, link target). A host whose folders can't keep what Linux wrote, such as one with names that differ only in case on a case-insensitive disk, fails the fill and says what differed. Measured: Claude 61 s (its installer's download), Go 18 s, each once.
+  - **Kept in the template:** agy, Claude at `latest` or `stable`, and anything installed with `init`.
+  - **`smolmesh clean`** removes layers no agent lists, and a fill's leftovers. It keeps every layer while a running VM the mesh doesn't know might be using it.
 - **`cpus` and `memory` are create-time settings** (`resources:`), not part of the template hash. Changing them recreates the instance (about 0.5 s) instead of rebuilding the template (about a minute).
 - **The instance is disposable.** `<project>-agent` is created from the template plus runtime flags. It is started on demand and, if the template hash has changed, recreated at its next start, never while running. Nothing on its own disk matters except caches.
 - **The repo's own harness config still applies.** `/workspace/.mcp.json`, `/workspace/.claude/settings.json` and `CLAUDE.md` are in the mounted folder, and the harness reads them as usual. The spec only adds agent-level settings on top. Don't duplicate them.
@@ -70,8 +76,8 @@ Rules:
 
 #### Spawn sequence (message arrives for a stopped `backend`)
 
-1. Resolve the spec: `backend/.smolmesh.yaml`, then personal overrides in `mesh.yaml`, then defaults. Compute the template hash. **The harness version is part of the hash**, because the installer otherwise pulls the latest.
-2. **Template missing or stale:** build it. This takes about a minute (P5), so the message waits in the queue and the sender sees `backend: building…`.
+1. Resolve the spec: `backend/.smolmesh.yaml`, then personal overrides in `mesh.yaml`, then defaults. Compute the template hash. A pinned harness is a tool layer, keyed by its version. An unpinned one is installed into the template, so its version is part of the hash.
+2. **Template missing or stale:** build it. This takes about a minute (P5), so the message waits in the queue and the sender sees `backend: building…`. Then fill any missing layer (seconds plus its download, once).
 3. **Instance:** recreating costs about 0.5 s against 0.27 s for a warm start (P5). So `machine start` if the instance's `smolmesh.template=<hash>` label matches. Otherwise delete it, `machine create --name backend-agent --from <template>`, then start. The runtime flags override what the pack carries, and these must always be passed:
    - `-u agent`, or exec defaults to root;
    - **an explicit egress allowlist**, since the pack carries network-on and there's no network-off instance;
@@ -787,7 +793,7 @@ P7 ssh link               deferred until just before Phase 4
   - Each pack holds L1 again (L2 go 304 MB vs flat 303 MB). The first VM from each pack unpacks an 800–860 MB seed.
   - Agents of one template already share it: a second VM costs 0 MB.
 - **Checkpoint store:** it shares disk across layers (L1 + go + node: 783 MB vs ~2.2 GB of seeds). But a restore refuses the things that make an agent its own: its user, egress allowlist, credentials, smolmesh.sock, cpus and memory, and new mounts. So checkpoints can't be agent bases in smolvm 1.41.4.
-- **Decision pending:** layered packs (faster builds, same disk). Storage sharing across toolchains waits on smolvm.
+- **Superseded by P14:** layers are shared read-only folders, not packs. Built: see §2.1 "Tool layers".
 
 #### P14: backends and cached starts (done, [spikes/14-backends](spikes/14-backends/))
 - A cached agent starts in 0.5 s on smolvm (tessera's real up: 0.63 s to idle). The minute-long waits are template builds, never starts.
@@ -872,6 +878,9 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
   - **Dry run (2026-12-18, real VMs, haiku):** empty mesh → add backend in the wizard (Go detected) → add and start (template built, idle in 83 s) → `claude` hidden in the VM: `✗ failed … exec: "claude": executable file not found in $PATH` → restored, `s`: idle → idle_timeout `30` refused by the form with the parser's message, `30m` saved → setup `exit 3`: `✗ failed … init[0] failed (exit 3)` with `smolmesh build -v` → fixed in the form, idle → frontend added peered both ways → its Claude sent backend t-1 over A2A, completed in 9.5 s, shown on the board and in the task details → attach and `ctrl-\` back, pause/resume, remove, down.
 - [x] **A launch that dies says why** (`internal/broker/launchfail.go`). When the harness exits before SessionStart, or start_timeout fires, the broker reads the agent's window (`screen.Text`) and keeps its error: it ends the start's progress (`its window shows: …`), shows as `error (start_failed)` with `start_error` in status, list and the UI, and goes in the audit log (`the agent exited at launch: …`). Such a start isn't retried until asked; a message waiting for it backs off like any failed start, so a launch that always dies doesn't loop. The dead window stays for `smolmesh open` and is closed at the next start.
   - **smolvm's broken exec** (`run interactive: File exists (os error 17)`): seen on a VM whose persistent container had ended while the VM ran on; every interactive exec fails until the VM restarts. The broker restarts the VM once and starts the agent again in the same start. smolvm 1.41.4 normally cleans this state itself ("main container not running, cleaning up stale state"); the failing case wasn't reproduced on demand, so the recovery is covered by the broker tests only.
+- [x] **Tool layers** (`internal/layer`, P13, P14). Claude at its pinned version and the toolchains `detect` proposes (Go, Node, pnpm, yarn) are read-only shared folders under `~/.smolmesh/layers`, not template content (§2.1). `smolmesh detect <project> --apply` moves an older entry's own `curl` lines to layers. `spec` shows each layer and its fill, `build` and `up` say what's filled and what's missing, and `clean` removes unused ones.
+  - **Live run (e2e, Haiku):** the cold build (template, then Claude, then Go) took 93 s. The second project needed nothing (0.02 s). `up` reached idle in 1 s, VM creation included. Inside the VM, Claude ran `go version` from the layers, and a login shell had both on its `PATH`. 17,390 Go paths came through the Mac's virtiofs unchanged.
+  - **Not yet tried:** `rex: vm` (its login drop keeps the environment, so `SMOLMESH_PATH` should survive), pnpm and yarn fills, an x86_64 host, and Windows.
 - [ ] Codex harness, `smolmesh move` (needs a Linux host), Windows.
 - **Checked with real Claude (haiku) on 2026-12-18**, through the A2A endpoint with curl as the outside client:
   - **ephemeral backend:** a worker committed and landed `smolmesh/t-2` in 29 s, with its tests passing. Your checkout stayed on main, and the VM and clone were removed.

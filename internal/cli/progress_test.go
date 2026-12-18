@@ -403,10 +403,8 @@ func TestBuildCached(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tpl := filepath.Join(f.home, ".smolmesh", "templates", s.TemplateHash()+".smolmachine")
-	os.MkdirAll(filepath.Dir(tpl), 0o755)
-	os.WriteFile(tpl, []byte("pack"), 0o644)
-	if code := f.run("build", "backend"); code != 0 || f.out.String() != "backend  ✓ template  template "+s.TemplateHash()+" is cached: nothing to build\n" {
+	f.seedCached(t, s)
+	if code := f.run("build", "backend"); code != 0 || f.out.String() != "backend  ✓ template  template "+s.TemplateHash()+" and its layer (Claude Code 2.1.351) are cached: nothing to build\n" {
 		t.Errorf("build: %d %q %q", code, f.out, f.err)
 	}
 	if code := f.run("build", "--json", "backend"); code != 0 || !strings.Contains(f.out.String(), `"op":"build","step":"template","status":"ok"`) {

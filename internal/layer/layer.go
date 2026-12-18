@@ -124,8 +124,9 @@ cp -L "$HOME/.local/bin/claude" "$L/bin/claude"
 	}},
 	"go": {"Go", semver, func(v, arch string) Layer {
 		return Layer{
-			Bin:   []string{"bin"},
-			Fill:  fmt.Sprintf(`curl -fsSL https://go.dev/dl/go%s.linux-$ARCH.tar.gz | tar -C "$L" --strip-components=1 -xz`, v),
+			Bin: []string{"bin"},
+			Fill: fmt.Sprintf(`curl -fsSL https://go.dev/dl/go%s.linux-$ARCH.tar.gz | tar -C "$L" --strip-components=1 -xz
+"$L/bin/go" version | grep -F go%s`, v, v),
 			Env:   []string{"GOTOOLCHAIN=local"},
 			Hosts: []string{"go.dev", "dl.google.com"},
 		}
@@ -134,7 +135,8 @@ cp -L "$HOME/.local/bin/claude" "$L/bin/claude"
 		return Layer{
 			Bin: []string{"bin"},
 			Fill: fmt.Sprintf(`a=$ARCH; [ "$a" = amd64 ] && a=x64
-curl -fsSL https://nodejs.org/dist/v%s/node-v%s-linux-$a.tar.gz | tar -C "$L" --strip-components=1 --exclude='*.md' --exclude=LICENSE -xz`, v, v),
+curl -fsSL https://nodejs.org/dist/v%s/node-v%s-linux-$a.tar.gz | tar -C "$L" --strip-components=1 --exclude='*.md' --exclude=LICENSE -xz
+"$L/bin/node" --version | grep -Fx v%s`, v, v, v),
 			// The layer is read-only: global installs go to the agent's home.
 			Env:   []string{"NPM_CONFIG_PREFIX=/home/agent/.npm-global"},
 			Hosts: []string{"nodejs.org"},
@@ -155,9 +157,14 @@ curl -fsSL https://nodejs.org/dist/v%s/node-v%s-linux-$a.tar.gz | tar -C "$L" --
 // npmTool installs an npm package's commands into the layer, with the
 // node layer the agent lists (Needs is filled in by Resolve).
 func npmTool(pkg, v string) Layer {
+	cmd := "pnpm"
+	if pkg != "pnpm" {
+		cmd = "yarn"
+	}
 	return Layer{
-		Bin:   []string{"bin"},
-		Fill:  fmt.Sprintf(`npm install -g --no-fund --no-audit --prefix "$L" %s@%s >/dev/null`, pkg, v),
+		Bin: []string{"bin"},
+		Fill: fmt.Sprintf(`npm install -g --no-fund --no-audit --prefix "$L" %s@%s >/dev/null
+"$L/bin/%s" --version`, pkg, v, cmd),
 		Hosts: []string{"registry.npmjs.org"},
 	}
 }

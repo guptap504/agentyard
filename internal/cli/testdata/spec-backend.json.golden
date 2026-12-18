@@ -132,10 +132,10 @@
     "warnings": []
   },
   "template": {
-    "hash": "059d2d2079ac",
-    "path": "$HOME/.smolmesh/templates/059d2d2079ac.smolmachine",
+    "hash": "01c3cecd5c5e",
+    "path": "$HOME/.smolmesh/templates/01c3cecd5c5e.smolmachine",
     "inputs": {
-      "format": 5,
+      "format": 6,
       "harness": "",
       "harness_version": "",
       "image": "ghcr.io/smolmesh/agent-base:latest",
@@ -150,10 +150,10 @@
   "plan": {
     "address": "backend",
     "template": {
-      "hash": "059d2d2079ac",
-      "path": "$HOME/.smolmesh/templates/059d2d2079ac.smolmachine",
+      "hash": "01c3cecd5c5e",
+      "path": "$HOME/.smolmesh/templates/01c3cecd5c5e.smolmachine",
       "inputs": {
-        "format": 5,
+        "format": 6,
         "harness": "",
         "harness_version": "",
         "image": "ghcr.io/smolmesh/agent-base:latest",
@@ -164,17 +164,17 @@
           "@modelcontextprotocol/server-postgres"
         ]
       },
-      "build_dir": "$HOME/.smolmesh/templates/build/059d2d2079ac",
+      "build_dir": "$HOME/.smolmesh/templates/build/01c3cecd5c5e",
       "files": [
         {
-          "path": "$HOME/.smolmesh/templates/build/059d2d2079ac/Smolfile",
+          "path": "$HOME/.smolmesh/templates/build/01c3cecd5c5e/Smolfile",
           "purpose": "build machine: image, init",
-          "content": "# smolmesh template 059d2d2079ac: toolchain only, no secrets, no logins.\nimage = \"ghcr.io/smolmesh/agent-base:latest\"\nnet = true  # for init only; every instance gets an explicit egress allowlist\nworkdir = \"/workspace\"\n\n[dev]\nvolumes = [\"$HOME/.smolmesh/templates/build/059d2d2079ac:/smolmesh-build:ro\"]\ninit = [\"sh /smolmesh-build/init.sh\"]\n"
+          "content": "# smolmesh template 01c3cecd5c5e: toolchain only, no secrets, no logins.\nimage = \"ghcr.io/smolmesh/agent-base:latest\"\nnet = true  # for init only; every instance gets an explicit egress allowlist\nworkdir = \"/workspace\"\n\n[dev]\nvolumes = [\"$HOME/.smolmesh/templates/build/01c3cecd5c5e:/smolmesh-build:ro\"]\ninit = [\"sh /smolmesh-build/init.sh\"]\n"
         },
         {
-          "path": "$HOME/.smolmesh/templates/build/059d2d2079ac/init.sh",
+          "path": "$HOME/.smolmesh/templates/build/01c3cecd5c5e/init.sh",
           "purpose": "toolchain install: base packages, spec init, MCP packages (claude 2.1.351 is a layer)",
-          "content": "#!/bin/sh\n# smolmesh template init: toolchain only. Never writes credentials.\nset -eux\nif command -v apt-get >/dev/null 2>&1; then\n  export DEBIAN_FRONTEND=noninteractive\n  apt-get update -qq\n  apt-get install -yqq --no-install-recommends ca-certificates curl git ripgrep openssh-client procps less jq util-linux nodejs npm >/dev/null\nfi\nid agent >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash agent\nmkdir -p /state /workspace && chown agent:agent /state\napk add go postgresql-client\nnpm install -g @modelcontextprotocol/server-postgres\ngit config --system --add safe.directory '*'\ncat > /etc/profile.d/smolmesh-layers.sh <<'SMOLMESH_EOF'\n# smolmesh: the agent's tool layers (/opt/layers) stay on the PATH of login shells.\nif [ -n \"${SMOLMESH_PATH:-}\" ]; then\n  case \":$PATH:\" in *\":${SMOLMESH_PATH%%:*}:\"*) ;; *) PATH=\"$SMOLMESH_PATH:$PATH\"; export PATH ;; esac\nfi\nSMOLMESH_EOF\n{ echo \"harness=layer\"; echo \"built=$(date -u +%Y-%m-%dT%H:%M:%SZ)\"; } > /etc/smolmesh-template\nif command -v apt-get >/dev/null 2>&1; then apt-get clean; rm -rf /var/lib/apt/lists/*; fi\nrm -rf /home/agent/.claude /home/agent/.claude.json /root/.claude /root/.claude.json /tmp/* /root/.cache /home/agent/.cache /root/.config/go\n"
+          "content": "#!/bin/sh\n# smolmesh template init: toolchain only. Never writes credentials.\nset -eux\nif command -v apt-get >/dev/null 2>&1; then\n  export DEBIAN_FRONTEND=noninteractive\n  apt-get update -qq\n  apt-get install -yqq --no-install-recommends ca-certificates curl git ripgrep openssh-client procps less jq util-linux libatomic1 nodejs npm >/dev/null\nfi\nid agent >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash agent\nmkdir -p /state /workspace && chown agent:agent /state\napk add go postgresql-client\nnpm install -g @modelcontextprotocol/server-postgres\ngit config --system --add safe.directory '*'\ncat > /etc/profile.d/smolmesh-layers.sh <<'SMOLMESH_EOF'\n# smolmesh: the agent's tool layers (/opt/layers) stay on the PATH of login shells.\nif [ -n \"${SMOLMESH_PATH:-}\" ]; then\n  case \":$PATH:\" in *\":${SMOLMESH_PATH%%:*}:\"*) ;; *) PATH=\"$SMOLMESH_PATH:$PATH\"; export PATH ;; esac\nfi\nSMOLMESH_EOF\n{ echo \"harness=layer\"; echo \"built=$(date -u +%Y-%m-%dT%H:%M:%SZ)\"; } > /etc/smolmesh-template\nif command -v apt-get >/dev/null 2>&1; then apt-get clean; rm -rf /var/lib/apt/lists/*; fi\nrm -rf /home/agent/.claude /home/agent/.claude.json /root/.claude /root/.claude.json /tmp/* /root/.cache /home/agent/.cache /root/.config/go\n"
         }
       ],
       "build": [
@@ -184,9 +184,9 @@
             "machine",
             "create",
             "--name",
-            "smolmesh-build-059d2d2079ac",
+            "smolmesh-build-01c3cecd5c5e",
             "--smolfile",
-            "$HOME/.smolmesh/templates/build/059d2d2079ac/Smolfile"
+            "$HOME/.smolmesh/templates/build/01c3cecd5c5e/Smolfile"
           ]
         },
         {
@@ -195,7 +195,7 @@
             "machine",
             "start",
             "--name",
-            "smolmesh-build-059d2d2079ac"
+            "smolmesh-build-01c3cecd5c5e"
           ]
         },
         {
@@ -204,7 +204,7 @@
             "machine",
             "stop",
             "--name",
-            "smolmesh-build-059d2d2079ac"
+            "smolmesh-build-01c3cecd5c5e"
           ]
         },
         {
@@ -213,7 +213,7 @@
             "machine",
             "update",
             "--name",
-            "smolmesh-build-059d2d2079ac",
+            "smolmesh-build-01c3cecd5c5e",
             "--outbound-localhost-only"
           ]
         },
@@ -223,9 +223,9 @@
             "pack",
             "create",
             "--from-vm",
-            "smolmesh-build-059d2d2079ac",
+            "smolmesh-build-01c3cecd5c5e",
             "-o",
-            "$HOME/.smolmesh/templates/059d2d2079ac"
+            "$HOME/.smolmesh/templates/01c3cecd5c5e"
           ]
         },
         {
@@ -234,7 +234,7 @@
             "machine",
             "delete",
             "--name",
-            "smolmesh-build-059d2d2079ac",
+            "smolmesh-build-01c3cecd5c5e",
             "-f"
           ]
         }
@@ -265,7 +265,7 @@
                 "--name",
                 "smolmesh-layer-claude-2-1-351-arm64-b122f105",
                 "--from",
-                "$HOME/.smolmesh/templates/059d2d2079ac.smolmachine",
+                "$HOME/.smolmesh/templates/01c3cecd5c5e.smolmachine",
                 "-u",
                 "root",
                 "-v",
@@ -321,7 +321,7 @@
       "labels": {
         "smolmesh.agent": "backend",
         "smolmesh.create": "<create-hash>",
-        "smolmesh.template": "059d2d2079ac"
+        "smolmesh.template": "01c3cecd5c5e"
       },
       "start": {
         "argv": [
@@ -351,7 +351,7 @@
             "--name",
             "backend-agent",
             "--from",
-            "$HOME/.smolmesh/templates/059d2d2079ac.smolmachine",
+            "$HOME/.smolmesh/templates/01c3cecd5c5e.smolmachine",
             "-u",
             "agent",
             "-w",
@@ -415,7 +415,7 @@
             "--label",
             "smolmesh.agent=backend",
             "--label",
-            "smolmesh.template=059d2d2079ac",
+            "smolmesh.template=01c3cecd5c5e",
             "--label",
             "smolmesh.create=<create-hash>",
             "--label",

@@ -15,7 +15,7 @@ agent
   auth               reuse the host's claude login  [defaults]
   peers              frontend, backend, infra, trainer@devbox  [mesh]
 
-toolchain  template bbabb427b425
+toolchain  template c0204ba20f42
   image              ghcr.io/smolmesh/agent-base:latest  [defaults]
   init               -
   mcp_packages       -
@@ -34,25 +34,25 @@ access
   tabs               vm  [built-in]
 
 spawn plan (what starting this agent from stopped would run)
-1. template ~/.smolmesh/templates/bbabb427b425.smolmachine
+1. template ~/.smolmesh/templates/c0204ba20f42.smolmachine
    if it doesn't exist, build it (about a minute; the message waits, the sender sees building):
-     write ~/.smolmesh/templates/build/bbabb427b425/Smolfile  (build machine: image, init)
-     write ~/.smolmesh/templates/build/bbabb427b425/init.sh  (toolchain install: base packages, spec init, MCP packages (claude 2.1.351 is a layer))
+     write ~/.smolmesh/templates/build/c0204ba20f42/Smolfile  (build machine: image, init)
+     write ~/.smolmesh/templates/build/c0204ba20f42/init.sh  (toolchain install: base packages, spec init, MCP packages (claude 2.1.351 is a layer))
      $ smolvm machine create \
-         --name smolmesh-build-bbabb427b425 \
-         --smolfile $HOME/.smolmesh/templates/build/bbabb427b425/Smolfile
-     $ smolvm machine start --name smolmesh-build-bbabb427b425
-     $ smolvm machine stop --name smolmesh-build-bbabb427b425
-     $ smolvm machine update --name smolmesh-build-bbabb427b425 --outbound-localhost-only
+         --name smolmesh-build-c0204ba20f42 \
+         --smolfile $HOME/.smolmesh/templates/build/c0204ba20f42/Smolfile
+     $ smolvm machine start --name smolmesh-build-c0204ba20f42
+     $ smolvm machine stop --name smolmesh-build-c0204ba20f42
+     $ smolvm machine update --name smolmesh-build-c0204ba20f42 --outbound-localhost-only
      $ smolvm pack create \
-         --from-vm smolmesh-build-bbabb427b425 \
-         -o $HOME/.smolmesh/templates/bbabb427b425
-     $ smolvm machine delete --name smolmesh-build-bbabb427b425 -f
+         --from-vm smolmesh-build-c0204ba20f42 \
+         -o $HOME/.smolmesh/templates/c0204ba20f42
+     $ smolvm machine delete --name smolmesh-build-c0204ba20f42 -f
    layer Claude Code 2.1.351  ~/.smolmesh/layers/claude-2.1.351-arm64-b122f105
    if it doesn't exist, fill it once (seconds plus the download from claude.ai, downloads.claude.ai; shared, read-only at /opt/layers/claude-2.1.351-arm64-b122f105):
      $ smolvm machine create \
          --name smolmesh-layer-claude-2-1-351-arm64-b122f105 \
-         --from $HOME/.smolmesh/templates/bbabb427b425.smolmachine \
+         --from $HOME/.smolmesh/templates/c0204ba20f42.smolmachine \
          -u root \
          -v $HOME/.smolmesh/layers/.fill-claude-2.1.351-arm64-b122f105:/out \
          -v $HOME/.smolmesh/layers:/opt/layers:ro \
@@ -71,13 +71,13 @@ spawn plan (what starting this agent from stopped would run)
        cp -L "$HOME/.local/bin/claude" "$L/bin/claude"
        "$L/bin/claude" --version | grep -F 2.1.351
 2. instance lead-agent
-   if it exists with labels smolmesh.agent=lead, smolmesh.template=bbabb427b425, smolmesh.create=<create-hash>:
+   if it exists with labels smolmesh.agent=lead, smolmesh.template=c0204ba20f42, smolmesh.create=<create-hash>:
      $ smolvm machine start --name lead-agent
    otherwise (recreate from the template; delete only if it exists):
      $ smolvm machine delete --name lead-agent -f
      $ smolvm machine create \
          --name lead-agent \
-         --from $HOME/.smolmesh/templates/bbabb427b425.smolmachine \
+         --from $HOME/.smolmesh/templates/c0204ba20f42.smolmachine \
          -u agent \
          -w /projects \
          -v $HOME/.smolmesh/state/lead:/state \
@@ -107,7 +107,7 @@ spawn plan (what starting this agent from stopped would run)
          --secret-file SMOLMESH_CLAUDE_TOKEN=$HOME/.smolmesh/secrets/claude-access-token \
          --credential claude=SMOLMESH_CLAUDE_TOKEN@api.anthropic.com \
          --label smolmesh.agent=lead \
-         --label smolmesh.template=bbabb427b425 \
+         --label smolmesh.template=c0204ba20f42 \
          --label smolmesh.create=<create-hash> \
          --label smolmesh.home=<home-id>
      $ smolvm machine start --name lead-agent

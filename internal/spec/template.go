@@ -19,8 +19,9 @@ import (
 // rebuild every template. 4: the pack is closed by default (P8: its build
 // VM's egress policy becomes every instance's default). 5: tool layers:
 // Claude at a pinned version is a layer, so it leaves the template, and a
-// profile hook keeps layers on login shells' PATH.
-const TemplateFormat = 5
+// profile hook keeps layers on login shells' PATH. 6: libatomic1 in the
+// base packages (the node layer's binary needs it).
+const TemplateFormat = 6
 
 // TemplateInputs is everything that goes into a template, and so into its
 // hash: the toolchain section plus the harness and its pinned version.
@@ -126,7 +127,9 @@ func (s *Spec) InitScript() (string, error) {
 	// their own (an image without apt-get must have curl and git already).
 	b.WriteString("if command -v apt-get >/dev/null 2>&1; then\n")
 	b.WriteString("  export DEBIAN_FRONTEND=noninteractive\n  apt-get update -qq\n")
-	pkgs := "ca-certificates curl git ripgrep openssh-client procps less jq util-linux"
+	// libatomic1: Node's official Linux binaries need it, and a layer
+	// can't apt-get (P14).
+	pkgs := "ca-certificates curl git ripgrep openssh-client procps less jq util-linux libatomic1"
 	if len(s.Toolchain.MCPPackages) > 0 {
 		pkgs += " nodejs npm"
 	}

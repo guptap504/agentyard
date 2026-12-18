@@ -322,7 +322,7 @@ func TestAddRemove(t *testing.T) {
 		"  agent     claude, the harness's default model, permissions skip, lifecycle on-demand\n" +
 		"  toolchain none detected: the template has git, curl, ripgrep and jq (add toolchain init for more)\n" +
 		"  git       not a git repository: checkpoints, rollback and land need git (run git init in it to enable them)\n" +
-		"  template  bbabb427b425 isn't built yet: the first start builds it (about a minute), or run smolmesh build my-docs now\n" +
+		"  template  c0204ba20f42 isn't built yet: the first start builds it (about a minute), or run smolmesh build my-docs now\n" +
 		"next: smolmesh open my-docs\n"; f.out.String() != want || !strings.Contains(f.err.String(), "access.reads is ignored") {
 		t.Errorf("add output %q, stderr %q", f.out, f.err)
 	}

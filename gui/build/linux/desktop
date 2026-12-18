@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=smolmesh
+Comment=smolmesh: coding agents in microVMs
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/smolmesh-gui %u
+Terminal=false
+Type=Application
+Icon=smolmesh-gui
+Categories=Utility;
+StartupWMClass=smolmesh-gui
+
+ 

@@ -1,0 +1,196 @@
+import { useEffect, useMemo } from "react";
+import { Bot, Loader2, MoreHorizontal, Play, Plus, SquareTerminal } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Kbd } from "@/components/ui/kbd";
+import { cn } from "@/lib/utils";
+import { dot, status, tone, toneText } from "@/lib/agents";
+import { act } from "@/lib/act";
+import { label, type Action } from "@/lib/keys";
+import { agent, newShell, openAgent, selectWindow, useStore } from "@/lib/store";
+import type { Agent, ProgressEvent } from "@/lib/api";
+import { agentActions } from "./AgentMenu";
+
+// AgentHeader is the bar above the terminal: the agent, its windows as
+// tabs, a new shell, and its actions.
+export function AgentHeader({ name }: { name: string }) {
+  const a = useStore((s) => agent(name, s));
+  const wins = useStore((s) => s.windows[name]);
+  const active = useStore((s) => s.active[name]);
+  if (!a) return null;
+  const t = tone(a);
+  return (
+    <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border/60 pr-2 pl-3 [--wails-draggable:drag]">
+      <div className="mr-2 flex min-w-0 items-center gap-2">
+        <span className={cn("size-2 shrink-0 rounded-full", dot[t])} />
+        <span className="truncate text-sm font-medium">{a.name}</span>
+        <span className={cn("text-xs", toneText[t])}>{status(a)}</span>
+      </div>
+      <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto [--wails-draggable:no-drag]">
+        {(wins ?? []).map((w, i) => (
+          <Tooltip key={w.id}>
+            <TooltipTrigger
+              render={
+                <button
+                  onClick={() => selectWindow(name, w.id)}
+                  className={cn(
+                    "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors",
+                    w.id === active ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                  )}
+                />
+              }
+            >
+              {w.agent ? <Bot className="size-3.5" /> : <SquareTerminal className="size-3.5" />}
+              {w.label || (w.agent ? a.harness : "shell")}
+              {i < 9 && <span className="text-[10px] text-muted-foreground/70">{label(`window-${i}` as Action)}</span>}
+            </TooltipTrigger>
+            <TooltipContent>{w.agent ? `${a.harness}, the agent itself` : "a shell in the agent's VM"}</TooltipContent>
+          </Tooltip>
+        ))}
+        {a.running && (a.host ?? "") === "" && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => act("Opening a shell in " + name, () => newShell(name))} />
+              }
+            >
+              <Plus /> shell
+            </TooltipTrigger>
+            <TooltipContent>
+              A new shell in {name}'s VM <Kbd>{label("new-shell")}</Kbd>
+            </TooltipContent>
+          </Tooltip>
+        )}
+      </div>
+      <div className="ml-auto flex items-center gap-1 [--wails-draggable:no-drag]">
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" title="Agent actions" />}>
+            <MoreHorizontal />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            {agentActions(a).map((it, i) =>
+              it === "-" ? (
+                <DropdownMenuSeparator key={i} />
+              ) : (
+                <DropdownMenuItem key={i} onClick={it.run} disabled={it.disabled} variant={it.danger ? "destructive" : "default"}>
+                  {it.icon}
+                  {it.text}
+                </DropdownMenuItem>
+              ),
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </div>
+  );
+}
+
+// NotRunning is what shows in place of the terminal when the agent has
+// no session: what it is, why it stopped, and a start button; while it
+// starts, the daemon's steps as they happen.
+export function NotRunning({ name }: { name: string }) {
+  const a = useStore((s) => agent(name, s));
+  const opening = useStore((s) => !!s.opening[name]);
+  const err = useStore((s) => s.openError[name]);
+  const progress = useStore((s) => s.progress);
+  const steps = useMemo(() => recentSteps(progress, name), [progress, name]);
+  if (!a) return null;
+  const starting = opening || a.state === "starting" || a.state === "building";
+  return (
+    <div className="flex h-full items-start justify-center overflow-y-auto p-10">
+      <div className="w-full max-w-xl">
+        <div className="mb-1 flex items-center gap-2">
+          <span className={cn("size-2.5 rounded-full", dot[tone(a)])} />
+          <h2 className="text-lg font-semibold">{a.name}</h2>
+        </div>
+        <p className="mb-6 text-sm text-muted-foreground">
+          {a.description || [a.harness, a.model ?? "the harness's default model", a.lifecycle].filter(Boolean).join(" · ")}
+          {a.path && <span className="block font-mono text-xs">{a.path}</span>}
+        </p>
+
+        {a.state === "error" && a.state_reason && !starting && (
+          <div className="mb-4 rounded-md border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-200">
+            {a.state_reason}
+          </div>
+        )}
+        {err && !starting && (
+          <div className="mb-4 rounded-md border border-red-500/40 bg-red-500/10 p-3 text-sm whitespace-pre-wrap text-red-200">{err}</div>
+        )}
+
+        {!starting && (
+          <Button onClick={() => openAgent(name)} disabled={(a.host ?? "") !== ""}>
+            <Play /> Start {a.name}
+          </Button>
+        )}
+        {(a.host ?? "") !== "" && (
+          <p className="mt-3 text-xs text-muted-foreground">
+            {a.name} runs on {a.host}. Its terminal opens with <code>smolmesh attach {a.name}</code> for now.
+          </p>
+        )}
+
+        {(starting || steps.length > 0) && (
+          <div className="mt-6">
+            <div className="mb-2 flex items-center gap-2 text-sm font-medium">
+              {starting && <Loader2 className="size-4 animate-spin" />}
+              {starting ? "Starting…" : steps[0]?.step === "spec" ? "Since it last started" : "Recently"}
+            </div>
+            <Steps steps={steps} />
+            {starting && (
+              <p className="mt-3 text-xs text-muted-foreground">
+                A first start builds the agent's template and fills its tool layers once (about a minute); later starts take about a second.
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// recentSteps is the agent's progress since its last start began.
+function recentSteps(all: ProgressEvent[], name: string): ProgressEvent[] {
+  const mine = all.filter((e) => e.agent === name && !e.step.startsWith("task.") && e.step !== "state" && e.step !== "template.output");
+  let from = 0;
+  for (let i = mine.length - 1; i >= 0; i--) {
+    if (mine[i].step === "spec") {
+      from = i;
+      break;
+    }
+  }
+  return mine.slice(from).slice(-40);
+}
+
+export function Steps({ steps }: { steps: ProgressEvent[] }) {
+  return (
+    <ol className="space-y-1 font-mono text-xs">
+      {steps.map((e, i) => (
+        <li key={i} className="flex gap-2">
+          <span
+            className={cn(
+              "w-3 shrink-0 text-center",
+              e.status === "ok" ? "text-emerald-400" : e.status === "fail" ? "text-red-400" : e.status === "start" ? "text-sky-400" : "text-muted-foreground",
+            )}
+          >
+            {e.status === "ok" ? "✓" : e.status === "fail" ? "✗" : e.status === "start" ? "›" : "·"}
+          </span>
+          <span className={cn("min-w-0 break-words", e.status === "fail" && "text-red-300")}>{e.msg}</span>
+          {e.elapsed_ms > 0 && <span className="ml-auto shrink-0 text-muted-foreground">{fmtMs(e.elapsed_ms)}</span>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function fmtMs(ms: number) {
+  return ms < 1000 ? ms + " ms" : ms < 60000 ? (ms / 1000).toFixed(1) + " s" : Math.floor(ms / 60000) + "m" + Math.round((ms % 60000) / 1000) + "s";
+}
+
+// useOpenWhenRunning opens a running agent's session when it's shown.
+export function useOpenWhenRunning(a: Agent | undefined) {
+  const opened = useStore((s) => (a ? !!s.windows[a.address] || !!s.opening[a.address] : true));
+  useEffect(() => {
+    if (a && a.running && !opened && (a.host ?? "") === "") openAgent(a.address);
+  }, [a?.address, a?.running, opened]);
+}
+

@@ -1,0 +1,116 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/smolmesh/smolmesh/internal/rexattach"
+	"github.com/smolmesh/smolmesh/internal/tui"
+)
+
+// GUI is what the desktop app (gui/) drives: everything the dashboard does
+// (Backend), plus what its terminals need: where an agent's windows are,
+// and new shells.
+type GUI struct{ b *uiBackend }
+
+// NewGUI is the GUI's backend. build is the build ID of the smolmesh binary
+// the daemon runs (the one the app ships with, buildid.Of), so a daemon
+// from another build is reported as older.
+func NewGUI(env Env, build string) *GUI {
+	b := newUIBackend(env)
+	if build != "" {
+		b.build = build
+	}
+	return &GUI{b: b}
+}
+
+// Backend is the dashboard's backend: snapshot, events, log, lifecycle,
+// tasks and config.
+func (g *GUI) Backend() tui.Backend { return g.b }
+
+// Close releases the audit log.
+func (g *GUI) Close() { g.b.close() }
+
+// Target is where an agent's terminals are: its Rex session, and its
+// windows, the agent's own first.
+type Target struct {
+	Addr      string // the Rex server
+	SessionID string
+	Session   string
+	Agent     string       // the agent's own window, by ID
+	Windows   []tui.Window // every window of the session
+	Started   bool         // this open started the agent
+}
+
+// Open opens the agent's Rex session, starting the agent first if it's
+// stopped (the daemon's progress events say how that goes), and says where
+// its windows are.
+func (g *GUI) Open(ctx context.Context, agent string) (Target, error) {
+	lc, src, err := g.b.lc(ctx)
+	if err != nil {
+		return Target{}, err
+	}
+	res, err := lc.Open(ctx, agent)
+	if err != nil {
+		return Target{}, err
+	}
+	if res.RemoteHost != "" {
+		return Target{}, fmt.Errorf("%s runs on %s: the app can't show another host's terminals yet (smolmesh attach %s does, over ssh)", agent, res.RemoteHost, agent)
+	}
+	addr := res.RexServer
+	if addr == "" {
+		if addr = g.b.env.daemonRex(ctx, src); addr == "" {
+			if addr, err = defaultRexServer(ctx); err != nil {
+				return Target{}, err
+			}
+		}
+	}
+	t := Target{Addr: addr, SessionID: res.SessionID, Session: res.Session, Started: res.Started}
+	wins, err := g.windows(ctx, t)
+	if err != nil {
+		return t, err
+	}
+	t.Windows = wins
+	raw := make([]rexattach.Window, len(wins))
+	for i, w := range wins {
+		raw[i] = rexattach.Window{ID: w.ID, Label: w.Label}
+	}
+	t.Agent = resolveWindow(raw, "", res.Windows)
+	return t, nil
+}
+
+// Windows lists the session's windows again (after a shell opened or a
+// window closed).
+func (g *GUI) Windows(ctx context.Context, t Target) ([]tui.Window, error) { return g.windows(ctx, t) }
+
+func (g *GUI) windows(ctx context.Context, t Target) ([]tui.Window, error) {
+	look := rexattach.Look
+	if g.b.env.Look != nil {
+		look = g.b.env.Look
+	}
+	p, err := look(ctx, rexattach.LookOptions{Addr: t.Addr, SessionID: t.SessionID, Session: t.Session, Version: Version})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]tui.Window, 0, len(p.Windows))
+	for _, w := range p.Windows {
+		out = append(out, tui.Window{ID: w.ID, Label: w.Label, Active: w.Active})
+	}
+	return out, nil
+}
+
+// Shell opens a new shell window in the agent's VM (as smolmesh shell
+// --no-focus does) and returns its ID.
+func (g *GUI) Shell(ctx context.Context, agent string) (string, error) {
+	src, err := g.b.src(ctx)
+	if err != nil {
+		return "", err
+	}
+	n := attachNav{src: src}
+	id, err := n.openShell(ctx, agent)
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		return "", ctx.Err()
+	}
+	return id, err
+}

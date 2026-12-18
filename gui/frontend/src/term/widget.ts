@@ -1,0 +1,124 @@
+// The terminal widget: xterm.js with WebGL (spike P15 compared it with
+// ghostty-web; xterm.js won on keys, scrolling and idle CPU). Everything
+// widget-specific is here, so swapping it is one file.
+import { Terminal, type ITheme } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
+import "@xterm/xterm/css/xterm.css";
+
+export const FONT =
+  '"SF Mono", Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", "Geist Mono Variable", monospace, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"';
+
+// The terminal stays dark in both app themes: Claude Code draws dark
+// highlight bars whatever the terminal says, so a light terminal looks
+// patchy.
+export const theme: ITheme = {
+  background: "#0b0b0e",
+  foreground: "#d8dae0",
+  cursor: "#e6e6e6",
+  cursorAccent: "#0b0b0e",
+  selectionBackground: "#3a4256",
+  black: "#1c1f26",
+  red: "#f2777a",
+  green: "#99cc99",
+  yellow: "#ffcc66",
+  blue: "#6699cc",
+  magenta: "#cc99cc",
+  cyan: "#66cccc",
+  white: "#d3d0c8",
+  brightBlack: "#5c6370",
+  brightRed: "#ff8c8f",
+  brightGreen: "#b5e8b5",
+  brightYellow: "#ffe08a",
+  brightBlue: "#8cb4ff",
+  brightMagenta: "#e0b0e0",
+  brightCyan: "#8ae6e6",
+  brightWhite: "#ffffff",
+};
+
+// isAppKey says whether a key is one of the app's shortcuts, which must
+// never reach the program.
+export type AppKeyFilter = (e: KeyboardEvent) => boolean;
+
+export class TermWidget {
+  t: Terminal;
+  private fitter = new FitAddon();
+  private sendFn?: (s: string) => void;
+
+  constructor(isAppKey: AppKeyFilter) {
+    this.t = new Terminal({
+      fontFamily: FONT,
+      fontSize: 13,
+      lineHeight: 1.15,
+      theme,
+      scrollback: 10000,
+      allowProposedApi: true,
+      macOptionIsMeta: true,
+      cursorBlink: true,
+    });
+    this.t.loadAddon(this.fitter);
+    this.t.loadAddon(new Unicode11Addon());
+    this.t.unicode.activeVersion = "11";
+    this.t.attachCustomKeyEventHandler((e) => {
+      if (isAppKey(e)) return false; // the app's, not the program's
+      // Shift+Enter: neither widget speaks the kitty keyboard protocol, so
+      // send what Claude Code reads as a newline without it (ESC CR).
+      if (e.key === "Enter" && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.type === "keydown") this.sendFn?.("\x1b\r");
+        return false;
+      }
+      return true;
+    });
+  }
+
+  open(el: HTMLElement) {
+    this.t.open(el);
+    try {
+      this.t.loadAddon(new WebglAddon());
+    } catch (e) {
+      console.warn("WebGL unavailable: the DOM renderer draws instead", e);
+    }
+  }
+
+  // text is what the screen shows, a line per row (for the test hook).
+  text(): string {
+    const b = this.t.buffer.active;
+    const out: string[] = [];
+    for (let y = 0; y < this.t.rows; y++) out.push(b.getLine(b.viewportY + y)?.translateToString(true) ?? "");
+    return out.join("\n").replace(/\n+$/, "");
+  }
+
+  write(b: Uint8Array, done?: () => void) {
+    this.t.write(b, done);
+  }
+
+  onData(cb: (s: string) => void) {
+    this.t.onData(cb);
+    this.sendFn = cb;
+  }
+
+  onResize(cb: (cols: number, rows: number) => void) {
+    this.t.onResize(({ cols, rows }) => cb(cols, rows));
+  }
+
+  fit() {
+    try {
+      this.fitter.fit();
+    } catch {
+      /* hidden: no size */
+    }
+  }
+
+  size() {
+    return { cols: this.t.cols, rows: this.t.rows };
+  }
+
+  focus() {
+    this.t.focus();
+  }
+
+  dispose() {
+    this.t.dispose();
+  }
+}

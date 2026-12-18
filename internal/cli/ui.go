@@ -58,6 +58,9 @@ type uiBackend struct {
 	specs      map[string]*spec.Spec
 	daemonRex  string
 	defaultRex string // the default Rex server's address, once asked
+	// build is the smolmesh build the daemon should be (buildid.ID; the
+	// GUI, which isn't smolmesh itself, passes the one it ships with).
+	build string
 }
 
 var _ tui.Backend = (*uiBackend)(nil)
@@ -68,7 +71,7 @@ func newUIBackend(env Env) *uiBackend {
 	if env.Dial == nil {
 		env.Dial = func(context.Context, string) (registry.Source, error) { return nil, registry.ErrNoDaemon }
 	}
-	return &uiBackend{env: env, printer: newLogPrinter(io.Discard, time.Local, false, time.Now())}
+	return &uiBackend{env: env, printer: newLogPrinter(io.Discard, time.Local, false, time.Now()), build: buildid.ID()}
 }
 
 func (b *uiBackend) close() {
@@ -140,7 +143,7 @@ func (b *uiBackend) Snapshot(ctx context.Context) tui.Snapshot {
 			if s.Daemon == nil { // an older daemon: it runs, details unknown
 				s.Daemon = &control.DaemonInfo{}
 			}
-			s.DaemonOlder = s.Daemon.Older(buildid.ID())
+			s.DaemonOlder = s.Daemon.Older(b.build)
 		} else if live, err = src.Live(ctx); err != nil {
 			s.Err = err
 		}
@@ -370,7 +373,7 @@ func (b *uiBackend) sessionServer(ctx context.Context, sp *spec.Spec, daemonRex 
 func (b *uiBackend) src(ctx context.Context) (registry.Source, error) {
 	src, err := b.env.Dial(ctx, b.env.dir())
 	if errors.Is(err, registry.ErrNoDaemon) {
-		return nil, errors.New("the daemon isn't running (U starts it)")
+		return nil, errors.New("the daemon isn't running: starting an agent starts it (or smolmesh up)")
 	}
 	return src, err
 }

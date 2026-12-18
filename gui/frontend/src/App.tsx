@@ -1,0 +1,70 @@
+import { useEffect } from "react";
+import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { AppSidebar } from "@/components/AppSidebar";
+import { AgentHeader, NotRunning, useOpenWhenRunning } from "@/components/AgentView";
+import { TermArea } from "@/components/TermArea";
+import { Palette } from "@/components/Palette";
+import { AddProject } from "@/components/AddProject";
+import { AgentSettings } from "@/components/AgentSettings";
+import { ConfirmHost } from "@/components/Confirm";
+import { Boundary } from "@/components/Boundary";
+import { useMenu, useNotifications, useShortcuts } from "@/components/Notify";
+import { Home } from "@/views/Home";
+import { Messages } from "@/views/Messages";
+import { Activity } from "@/views/Activity";
+import { Peers } from "@/views/Peers";
+import { agent, start, useStore } from "@/lib/store";
+
+export default function App() {
+  useEffect(start, []);
+  useShortcuts();
+  useNotifications();
+  useMenu();
+  const view = useStore((s) => s.view);
+  const name = view.kind === "agent" ? view.agent : "";
+  const a = useStore((s) => (name ? agent(name, s) : undefined));
+  const hasWindow = useStore((s) => !!(name && s.active[name]));
+  useOpenWhenRunning(a);
+  const showTerm = view.kind === "agent" && !!a?.running && hasWindow;
+
+  return (
+    <TooltipProvider delay={400}>
+      <SidebarProvider className="h-svh">
+        <Boundary name="sidebar">
+          <AppSidebar />
+        </Boundary>
+        <SidebarInset className="flex min-w-0 flex-col overflow-hidden">
+          {view.kind === "agent" && a && (
+            <Boundary name="header">
+              <AgentHeader name={name} />
+            </Boundary>
+          )}
+          <div className="relative min-h-0 flex-1">
+            <TermArea visible={showTerm} />
+            <Boundary name={view.kind === "agent" ? "agent view" : view.kind + " view"} key={view.kind}>
+              {view.kind === "agent" && a && !showTerm && <NotRunning name={name} />}
+              {view.kind === "agent" && !a && <Home />}
+              {view.kind === "home" && <Home />}
+              {view.kind === "messages" && <Messages />}
+              {view.kind === "activity" && <Activity />}
+              {view.kind === "peers" && <Peers />}
+            </Boundary>
+          </div>
+        </SidebarInset>
+      </SidebarProvider>
+      <Boundary name="palette">
+        <Palette />
+      </Boundary>
+      <Boundary name="add dialog">
+        <AddProject />
+      </Boundary>
+      <Boundary name="settings">
+        <AgentSettings />
+      </Boundary>
+      <ConfirmHost />
+      <Toaster position="bottom-right" theme="dark" richColors closeButton />
+    </TooltipProvider>
+  );
+}

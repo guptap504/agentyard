@@ -1,0 +1,66 @@
+//go:build debug
+
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+// A test hook, built only with -tags debug: $SMOLMESH_GUI_DEBUG_SOCK is a
+// Unix socket where POST /eval runs a JS expression in the window and
+// answers with its JSON value, so a test can drive the app from a shell.
+func init() {
+	debugHook = func(app *application.App, win func() application.Window) {
+		path := os.Getenv("SMOLMESH_GUI_DEBUG_SOCK")
+		if path == "" {
+			return
+		}
+		var mu sync.Mutex
+		next := 0
+		wait := map[string]chan string{}
+		app.Event.On("debug-reply", func(e *application.CustomEvent) {
+			m, _ := e.Data.(map[string]any)
+			id, _ := m["id"].(string)
+			v, _ := m["value"].(string)
+			mu.Lock()
+			ch := wait[id]
+			mu.Unlock()
+			if ch != nil {
+				ch <- v
+			}
+		})
+		os.Remove(path)
+		ln, err := net.Listen("unix", path)
+		if err != nil {
+			return
+		}
+		os.Chmod(path, 0o600)
+		go http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			js, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			next++
+			id := strconv.Itoa(next)
+			ch := make(chan string, 1)
+			wait[id] = ch
+			mu.Unlock()
+			defer func() { mu.Lock(); delete(wait, id); mu.Unlock() }()
+			q, _ := json.Marshal(id)
+			win().ExecJS(`(async()=>{let r;try{r=await (` + string(js) + `)}catch(e){r='ERR '+e};window.__smReply(` + string(q) + `, JSON.stringify(r===undefined?null:r))})()`)
+			select {
+			case v := <-ch:
+				io.WriteString(w, v+"\n")
+			case <-time.After(60 * time.Second):
+				http.Error(w, "timeout", 504)
+			}
+		}))
+	}
+}

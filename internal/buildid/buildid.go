@@ -18,7 +18,13 @@ var ID = sync.OnceValue(func() string {
 	if err != nil {
 		return ""
 	}
-	f, err := os.Open(exe)
+	return Of(exe)
+})
+
+// Of is the build ID of the binary at path ("" if it can't be read): the
+// GUI asks it of the smolmesh it ships with, which is what its daemon runs.
+func Of(path string) string {
+	f, err := os.Open(path)
 	if err != nil {
 		return ""
 	}
@@ -28,4 +34,4 @@ var ID = sync.OnceValue(func() string {
 		return ""
 	}
 	return hex.EncodeToString(h.Sum(nil))[:12]
-})
+}

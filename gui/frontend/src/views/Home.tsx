@@ -1,0 +1,120 @@
+import { AlertTriangle, FolderPlus, Play } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
+import { cn } from "@/lib/utils";
+import { dot, groups, status, tone, toneText } from "@/lib/agents";
+import { Svc } from "@/lib/api";
+import { act } from "@/lib/act";
+import { label } from "@/lib/keys";
+import { agents, set, show, useStore } from "@/lib/store";
+
+// Home is the overview: who needs you, every agent at a glance, and what
+// smolmesh wants you to know.
+export function Home() {
+  const list = useStore((s) => agents(s));
+  const snap = useStore((s) => s.snap);
+  const need = list.filter((a) => a.attention !== "");
+  const warnings = snap?.warnings ?? [];
+  const git = snap?.git ?? [];
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <header className="h-11 [--wails-draggable:drag]" />
+      <div className="mx-auto max-w-3xl space-y-8 px-6 pb-10">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight">Agents</h1>
+          <p className="text-sm text-muted-foreground">
+            {list.length === 0
+              ? "No projects yet."
+              : `${list.filter((a) => a.running).length} of ${list.length} running` + (need.length ? ` · ${need.length} need you` : "")}
+          </p>
+        </div>
+
+        {list.length === 0 && (
+          <div className="rounded-xl border border-dashed border-border p-8 text-center">
+            <p className="mb-4 text-sm text-muted-foreground">
+              Add a project folder: smolmesh gives it a coding agent in its own microVM, with your login reused.
+            </p>
+            <Button onClick={() => set({ addOpen: true })}>
+              <FolderPlus /> Add a project
+            </Button>
+          </div>
+        )}
+
+        {need.length > 0 && (
+          <section className="space-y-2">
+            <h2 className="text-xs font-medium tracking-wide text-amber-300 uppercase">Needs you</h2>
+            {need.map((a) => (
+              <button
+                key={a.address}
+                onClick={() => show({ kind: "agent", agent: a.address })}
+                className="flex w-full items-center gap-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-left hover:bg-amber-500/10"
+              >
+                <span className={cn("size-2 rounded-full", dot[tone(a)])} />
+                <span className="font-medium">{a.name}</span>
+                <span className="text-sm text-amber-200/90">{a.attention}</span>
+              </button>
+            ))}
+          </section>
+        )}
+
+        {groups(list).map((g) => (
+          <section key={g.host} className="space-y-2">
+            <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{g.host || "This computer"}</h2>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {g.agents.map((a) => (
+                <button
+                  key={a.address}
+                  onClick={() => show({ kind: "agent", agent: a.address })}
+                  className="rounded-lg border border-border/60 bg-card/40 p-3 text-left hover:bg-card"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className={cn("size-2 rounded-full", dot[tone(a)])} />
+                    <span className="font-medium">{a.name}</span>
+                    {a.unseen && <span className="size-1.5 rounded-full bg-violet-400" title="Finished since you last looked" />}
+                    <span className={cn("ml-auto text-xs", toneText[tone(a)])}>{status(a)}</span>
+                  </div>
+                  <p className="mt-1 truncate text-xs text-muted-foreground">
+                    {a.description || [a.harness, a.model, a.lifecycle].filter(Boolean).join(" · ")}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </section>
+        ))}
+
+        {list.some((a) => a.lifecycle === "resident" && !a.running) && (
+          <Button variant="outline" onClick={() => act("Starting the resident agents", () => Svc.Start(null), () => "started")}>
+            <Play /> Start the resident agents
+          </Button>
+        )}
+
+        {(warnings.length > 0 || git.length > 0) && (
+          <section className="space-y-2">
+            <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Worth knowing</h2>
+            {git.map((g) => (
+              <div key={g.agent + g.fingerprint} className="flex gap-2 rounded-lg border border-amber-500/30 p-3 text-sm">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-300" />
+                <div>
+                  <span className="font-medium">{g.agent}</span>: its .git changed ({g.summary}). Review it with{" "}
+                  <code className="text-xs">smolmesh git review {g.agent}</code>.
+                </div>
+              </div>
+            ))}
+            {warnings.map((w, i) => (
+              <div key={i} className="flex gap-2 rounded-lg border border-border/60 p-3 text-sm text-muted-foreground">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                {w}
+              </div>
+            ))}
+          </section>
+        )}
+
+        <p className="text-xs text-muted-foreground">
+          <Kbd>{label("palette")}</Kbd> go to anything · <Kbd>{label("attention")}</Kbd> whoever needs you · <Kbd>{label("next-agent")}</Kbd>
+          <Kbd>{label("prev-agent")}</Kbd> agents · <Kbd>{label("window-0")}</Kbd>… windows · <Kbd>{label("new-shell")}</Kbd> new shell
+        </p>
+      </div>
+    </div>
+  );
+}

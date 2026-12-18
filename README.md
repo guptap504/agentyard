@@ -32,6 +32,14 @@ SMOLMESH_IT=1 SMOLMESH_CLAUDE_TOKEN_FILE=… go test -count=1 -run IT ./...   # 
 
 The integration tests never touch your default Rex server or `~/.claude`, and never read the Keychain: they need `SMOLMESH_CLAUDE_TOKEN_FILE`, a host-only file holding an access token.
 
+## The desktop app
+
+```sh
+make gui                            # bin/smolmesh.app on macOS (drag it to /Applications), bin/smolmesh-gui elsewhere; needs Node
+```
+
+Every agent in a sidebar and its windows as tabs, each a live terminal in the agent's VM, with Messages, Activity, Peers, add project and settings. ⌘K goes anywhere, ⌘J to whoever needs you, ⌘↑/↓ and ⌘1–9 switch agents and windows, ⌘T opens a shell in the VM. See `gui/README.md`.
+
 ## Using it
 
 `SMOLMESH_HOME` replaces `~/.smolmesh` (where `mesh.yaml`, templates, state, sockets, the daemon's log and `audit.db` live), so you can try it without touching your real config. `-S <server>` (or `SMOLMESH_REX_SERVER`) picks the Rex server; the default is your default server.

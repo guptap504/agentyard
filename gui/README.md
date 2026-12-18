@@ -1,0 +1,59 @@
+# smolmesh desktop app
+
+A Wails v3 app: a sidebar of agents, each agent's Rex windows as tabs, and a live terminal (xterm.js) per window. It also has Messages (the tasks agents send each other, with accept/approve), Activity (the daemon's progress and the audit log), Peers, add-project and per-agent settings. It drives the daemon through the same code as the CLI and `smolmesh ui` (`internal/cli/gui.go`, `internal/cli/ui.go`), so it adds no second way of doing anything.
+
+This is its own Go module (`replace github.com/smolmesh/smolmesh => ../`), so cgo and Wails stay out of the CLI. `go test ./...` at the root doesn't build it.
+
+## Build
+
+```sh
+make gui        # from the repo root: bin/smolmesh.app on macOS (the CLI inside), bin/smolmesh-gui elsewhere
+```
+
+It needs Node (npm) for the frontend. `make gui` installs `wails3` v3.1.0 into `gui/.bin` the first time (never globally), generates the TypeScript bindings, builds the frontend and the binary, and on macOS assembles and ad-hoc signs the bundle.
+
+The app starts the daemon with the smolmesh CLI. It looks for it in this order: `$SMOLMESH_BIN`, then beside its own executable (the bundle's `Contents/MacOS/smolmesh`), then `../../bin/smolmesh` (a dev build in `gui/bin`), then `PATH`. It compares the daemon's build with that CLI's, and offers a restart when the daemon is older (agents keep running). `SMOLMESH_HOME` and `SMOLMESH_REX_SERVER` work as they do for the CLI.
+
+## Layout
+
+- `main.go`: the app, the window, the menu (whose shortcuts send `nav` events to the page), and the `term` stream handler.
+- `service.go`: the bound service. It polls a snapshot once a second and pushes it as `snapshot` when it changed, along with `agent-done`, `agent-blocked` and `task-held`, and forwards the daemon's progress as `progress`. It also exposes every action (start, stop, accept, peer, add, settings…) and the terminals.
+- `term.go`: one Rex window shown in the app. It's a `rexattach.Attach` with `NoDetach` (every key goes to the program) whose output reaches the page over a Wails stream, coalesced up to 256 KB a frame. The page types into the same stream. It holds the block (`Options.Own`) only while its pane is on screen: holding is what tells the daemon you're at that pane (inbound `auto` / `ask`), and a terminal kept alive off screen shouldn't hold back an agent's tasks.
+- `frontend/src`:
+  - `lib/store.ts`: the state and navigation.
+  - `term/host.ts`: the panes. Up to 8 are kept alive, least recently shown closed first, and only the pane on screen sets the window's size.
+  - `lib/keys.ts`: shortcuts. ⌘ chords on macOS, Ctrl+Shift elsewhere, so no Ctrl key is taken from the terminal.
+  - `components/`, `views/`: shadcn on Base UI.
+
+## Shortcuts
+
+| macOS | Linux, Windows | |
+|---|---|---|
+| ⌘K | Ctrl+Shift+K | go to anything (agents, windows, actions) |
+| ⌘J | Ctrl+Shift+J | the next agent that needs you |
+| ⌘↓ / ⌘↑ | Ctrl+Shift+↓ / ↑ | next / previous agent |
+| ⌘1–9, ⌘⇧] / ⌘⇧[ | Ctrl+Shift+1–9, ] / [ | window N, next / previous window |
+| ⌘T | Ctrl+Shift+T | a new shell in the agent's VM |
+| ⌘⌫ | Ctrl+Shift+` | back to where you were |
+| ⌘⇧M, ⌘⇧E | Ctrl+Shift+M, E | Messages, Activity |
+| ⌘N | Ctrl+Shift+N | add a project |
+| ⌘B | Ctrl+Shift+B | the sidebar |
+
+## Developing
+
+```sh
+cd gui/frontend && npm run build:dev && cd .. && go build -tags debug -o bin/smolmesh-gui-debug .
+SMOLMESH_HOME=/tmp/e2e-sm SMOLMESH_REX_SERVER=unix:///tmp/e2e-rex/rx.sock SMOLMESH_GUI_DEBUG_SOCK=/tmp/sm-gui.sock bin/smolmesh-gui-debug
+curl -s --unix-socket /tmp/sm-gui.sock -X POST --data-binary '__sm.getState().snap.agents.map(a=>a.state)' http://x/eval
+```
+
+The debug build (`-tags debug`, `debug.go`) serves a socket where POST `/eval` runs a JS expression in the window and answers with its JSON value. Non-production frontend builds expose these to it (`src/debug.ts`):
+- `__sm`, the store;
+- `__smSvc`, the service;
+- `__smTerms()`, each pane's state and on-screen text;
+- `__smErrors`;
+- `__smFocusLog`.
+
+Production builds contain neither. Use `e2e/setup.sh` for a throwaway home and Rex server, never your own. `SMOLMESH_GUI_DEVTOOLS=1` opens the inspector.
+
+After changing a bound method: `.bin/wails3 generate bindings -clean=true -ts -i`.

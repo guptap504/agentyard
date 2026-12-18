@@ -1,0 +1,550 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/buildid"
+	"github.com/smolmesh/smolmesh/internal/cli"
+	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/smolmesh/smolmesh/internal/tui"
+	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+// Service is what the frontend calls. Its methods are bound to TypeScript
+// (frontend/bindings); errors reject the call's promise with their text.
+//
+// It also pushes events: "snapshot" (the mesh changed), "progress" (a
+// daemon step), "agent-done", "agent-blocked" and "task-held" (for
+// toasts), and "term-end" (a terminal's window closed or its program
+// exited).
+type Service struct {
+	app      *application.App
+	gui      *cli.GUI
+	b        tui.Backend
+	cliPath  string
+	cliBuild string
+	ctx      context.Context
+	cancel   context.CancelFunc
+	next     atomic.Int64
+
+	mu      sync.Mutex
+	targets map[string]cli.Target // open agents' sessions, by agent
+	terms   map[string]*term      // open terminals, by ID
+	plans   map[string]tui.AddPlan
+	snap    Snapshot
+	snapKey string                 // snap as JSON, to see changes
+	states  map[string]state.State // each agent's last state
+	unseen  map[string]bool
+	held    map[string]bool // tasks already announced as held
+	viewing string          // the agent on screen
+}
+
+func newService() (*Service, error) {
+	path, err := findCLI()
+	if err != nil {
+		return nil, err
+	}
+	env := cli.HostEnv(path, os.Stdin, os.Stdout, os.Stderr)
+	g := cli.NewGUI(env, buildid.Of(path))
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Service{
+		gui: g, b: g.Backend(), cliPath: path, cliBuild: buildid.Of(path), ctx: ctx, cancel: cancel,
+		targets: map[string]cli.Target{}, terms: map[string]*term{}, plans: map[string]tui.AddPlan{},
+		states: map[string]state.State{}, unseen: map[string]bool{}, held: map[string]bool{},
+	}, nil
+}
+
+// findCLI is the smolmesh binary the app drives (it starts the daemon with
+// it): $SMOLMESH_BIN, else the one shipped beside the app's own binary (in
+// the .app, Contents/MacOS), else the repo's bin/ in development, else
+// smolmesh on PATH.
+func findCLI() (string, error) {
+	if p := os.Getenv("SMOLMESH_BIN"); p != "" {
+		return p, nil
+	}
+	name := "smolmesh"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		for _, p := range []string{filepath.Join(dir, name), filepath.Join(dir, "..", "..", "bin", name)} {
+			if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+				return filepath.Abs(p)
+			}
+		}
+	}
+	if p, err := exec.LookPath(name); err == nil {
+		return p, nil
+	}
+	return "", errors.New("can't find the smolmesh command: install it, or set SMOLMESH_BIN to its path")
+}
+
+func (s *Service) close() {
+	s.cancel()
+	s.mu.Lock()
+	for _, t := range s.terms {
+		t.stop()
+	}
+	s.mu.Unlock()
+	s.gui.Close()
+}
+
+// run starts the loops that push snapshots and progress.
+func (s *Service) run() {
+	go s.pollSnapshots()
+	go s.followProgress()
+}
+
+func (s *Service) emit(name string, data any) {
+	if s.app != nil {
+		s.app.Event.Emit(name, data)
+	}
+}
+
+// Info is about the app and the smolmesh it drives.
+func (s *Service) Info() Info {
+	return Info{Version: cli.Version, CLI: s.cliPath, CLIBuild: s.cliBuild, OS: runtime.GOOS}
+}
+
+// ---- the mesh
+
+// Snapshot is the mesh now (also pushed as "snapshot" whenever it changes).
+func (s *Service) Snapshot() Snapshot {
+	return s.refresh()
+}
+
+func (s *Service) pollSnapshots() {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		s.refresh()
+		select {
+		case <-t.C:
+		case <-s.ctx.Done():
+			return
+		}
+	}
+}
+
+// refresh reads the mesh, works out what changed since the last read (for
+// unseen markers and toasts) and pushes it if anything did.
+func (s *Service) refresh() Snapshot {
+	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+	defer cancel()
+	raw := s.b.Snapshot(ctx)
+	snap := Snapshot{
+		At: raw.At, MeshFile: raw.MeshFile, Home: raw.Home, Warnings: raw.Warnings, Daemon: raw.Daemon,
+		DaemonOlder: raw.DaemonOlder, Peers: raw.Peers, Tasks: raw.Tasks, Paused: raw.Paused, Links: raw.Links, Git: raw.Git,
+	}
+	if raw.Err != nil {
+		snap.Error = raw.Err.Error()
+	}
+	var done, blocked []string
+	var held []wire.Task
+	s.mu.Lock()
+	for _, c := range raw.Cards {
+		prev, seen := s.states[c.Address]
+		s.states[c.Address] = c.State
+		if seen && (prev == state.Working || prev == state.Waiting) && c.State == state.Idle && c.Address != s.viewing {
+			s.unseen[c.Address] = true
+			done = append(done, c.Address)
+		}
+		if seen && prev != state.Blocked && c.State == state.Blocked {
+			blocked = append(blocked, c.Address)
+		}
+		if c.State == state.Working {
+			s.unseen[c.Address] = false
+		}
+		snap.Agents = append(snap.Agents, Agent{Card: c, Running: tui.Running(c), Unseen: s.unseen[c.Address], Attention: attention(c)})
+	}
+	for _, t := range raw.Tasks {
+		if t.Held != "" && !s.held[t.TaskID] {
+			s.held[t.TaskID] = true
+			held = append(held, t)
+		}
+	}
+	b, _ := json.Marshal(snap)
+	key := string(b)
+	changed := key != s.snapKey
+	s.snap, s.snapKey = snap, key
+	s.mu.Unlock()
+	if changed {
+		s.emit("snapshot", snap)
+	}
+	for _, a := range done {
+		s.emit("agent-done", a)
+	}
+	for _, a := range blocked {
+		s.emit("agent-blocked", a)
+	}
+	for _, t := range held {
+		s.emit("task-held", t)
+	}
+	return snap
+}
+
+// attention is why an agent needs you, or "".
+func attention(c registry.Card) string {
+	n := 0
+	if c.Inbox != nil {
+		n = c.Inbox.AwaitingAccept + c.Inbox.AwaitingApproval
+	}
+	switch {
+	case c.State == state.Blocked:
+		r := "blocked"
+		if c.StateReason != nil {
+			r += ": " + *c.StateReason
+		}
+		return r
+	case n == 1:
+		return "a task waits for you"
+	case n > 1:
+		return strconv.Itoa(n) + " tasks wait for you"
+	}
+	return ""
+}
+
+// Viewing says which agent is on screen ("" = none): its unseen marker
+// clears, and it doesn't get one while you watch it.
+func (s *Service) Viewing(agent string) {
+	s.mu.Lock()
+	s.viewing = agent
+	changed := s.unseen[agent]
+	delete(s.unseen, agent)
+	s.mu.Unlock()
+	if changed {
+		go s.forceRefresh()
+	}
+}
+
+func (s *Service) forceRefresh() {
+	s.mu.Lock()
+	s.snapKey = ""
+	s.mu.Unlock()
+	s.refresh()
+}
+
+// followProgress pushes the daemon's progress events, reconnecting when
+// the daemon restarts.
+func (s *Service) followProgress() {
+	for s.ctx.Err() == nil {
+		ch, err := s.b.Events(s.ctx)
+		if err == nil {
+			for e := range ch {
+				s.emit("progress", eventOf(e))
+			}
+		}
+		select {
+		case <-time.After(2 * time.Second):
+		case <-s.ctx.Done():
+		}
+	}
+}
+
+// Log is audit entries after id (0: the latest limit), oldest first.
+func (s *Service) Log(after int64, limit int) ([]LogLine, error) {
+	lines, err := s.b.Log(s.ctx, after, limit)
+	out := make([]LogLine, len(lines))
+	for i, l := range lines {
+		out[i] = LogLine{ID: l.ID, At: l.At, Kind: l.Kind, Agent: l.Agent, Task: l.Task, Trace: l.Trace, Who: l.Who, What: l.What}
+	}
+	return out, err
+}
+
+// ---- agents
+
+// Start starts agents (none: every resident one), the daemon first if
+// need be. It returns each agent's outcome.
+func (s *Service) Start(agents []string) (map[string]string, error) {
+	defer s.forceRefresh()
+	return s.b.Start(s.ctx, agents)
+}
+
+func (s *Service) Stop(agent string) error {
+	defer s.forceRefresh()
+	s.forget(agent)
+	return s.b.Stop(s.ctx, agent)
+}
+
+func (s *Service) Restart(agent string) error {
+	defer s.forceRefresh()
+	s.forget(agent)
+	return s.b.Restart(s.ctx, agent)
+}
+
+// Down stops every agent, then the daemon.
+func (s *Service) Down() error {
+	defer s.forceRefresh()
+	s.mu.Lock()
+	s.targets = map[string]cli.Target{}
+	s.mu.Unlock()
+	return s.b.Down(s.ctx)
+}
+
+// RestartDaemon replaces the daemon with this smolmesh's build; agents keep
+// running.
+func (s *Service) RestartDaemon() (string, error) {
+	defer s.forceRefresh()
+	return s.b.RestartDaemon(s.ctx)
+}
+
+// ShowInRex shows the agent's session in Rex.app (macOS).
+func (s *Service) ShowInRex(agent string) (string, error) { return s.b.ShowInRex(s.ctx, agent) }
+
+// ---- tasks and emergencies (trace "" = every trace)
+
+func (s *Service) Accept(task string) error  { defer s.forceRefresh(); return s.b.Accept(s.ctx, task) }
+func (s *Service) Defer(task string) error   { defer s.forceRefresh(); return s.b.Defer(s.ctx, task) }
+func (s *Service) Approve(task string) error { defer s.forceRefresh(); return s.b.Approve(s.ctx, task) }
+func (s *Service) Deny(task string) error    { defer s.forceRefresh(); return s.b.Deny(s.ctx, task) }
+func (s *Service) Pause(trace string) ([]string, error) {
+	defer s.forceRefresh()
+	return s.b.Pause(s.ctx, trace)
+}
+func (s *Service) Resume(trace string) ([]string, error) {
+	defer s.forceRefresh()
+	return s.b.Resume(s.ctx, trace)
+}
+func (s *Service) Kill(trace string) ([]string, error) {
+	defer s.forceRefresh()
+	return s.b.Kill(s.ctx, trace)
+}
+
+// ---- config
+
+// PickFolder asks for a project folder ("" if cancelled).
+func (s *Service) PickFolder() (string, error) {
+	return s.app.Dialog.OpenFile().
+		CanChooseDirectories(true).
+		CanChooseFiles(false).
+		CanCreateDirectories(true).
+		SetTitle("Add a project folder").
+		PromptForSingleSelection()
+}
+
+// PlanAdd works out what adding a folder writes (detecting its
+// toolchain). It writes nothing; Add(plan.token) does.
+func (s *Service) PlanAdd(req AddRequest) (AddPlan, error) {
+	p, err := s.b.PlanAdd(s.ctx, tui.AddRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, Detect: req.Detect})
+	if err != nil {
+		return AddPlan{}, err
+	}
+	tok := "p" + strconv.FormatInt(s.next.Add(1), 10)
+	s.mu.Lock()
+	s.plans[tok] = p
+	s.mu.Unlock()
+	return AddPlan{Token: tok, Dir: p.Dir, Name: p.Name, Already: p.Already, Found: p.Found, Skipped: p.Skipped,
+		Init: p.Init, Egress: p.Egress, YAML: p.YAML, Note: p.Note}, nil
+}
+
+// Add writes a planned project into mesh.yaml.
+func (s *Service) Add(token string) error {
+	s.mu.Lock()
+	p, ok := s.plans[token]
+	delete(s.plans, token)
+	s.mu.Unlock()
+	if !ok {
+		return errors.New("that plan is gone: work it out again")
+	}
+	defer s.forceRefresh()
+	return s.b.Add(s.ctx, p)
+}
+
+func (s *Service) GetSettings(agent string) (Settings, error) {
+	st, err := s.b.Settings(agent)
+	return settingsOf(st), err
+}
+
+func (s *Service) SaveSettings(agent string, st Settings) error {
+	defer s.forceRefresh()
+	return s.b.SaveSettings(agent, st.tui())
+}
+
+// Peer lets a and b message each other (oneWay: only a → b).
+func (s *Service) Peer(a, b string, oneWay bool) error {
+	defer s.forceRefresh()
+	return s.b.Peer(a, b, oneWay)
+}
+
+func (s *Service) Unpeer(a, b string, oneWay bool) error {
+	defer s.forceRefresh()
+	return s.b.Unpeer(a, b, oneWay)
+}
+
+// Remove takes the project out of the mesh (its agent stopped first).
+func (s *Service) Remove(agent string) error {
+	defer s.forceRefresh()
+	s.forget(agent)
+	return s.b.Remove(s.ctx, agent)
+}
+
+// ---- terminals
+
+// Open opens an agent's session, starting the agent if it's stopped (its
+// "progress" events say how that goes), and lists its windows.
+func (s *Service) Open(agent string) (Target, error) {
+	ctx, cancel := context.WithTimeout(s.ctx, 15*time.Minute)
+	defer cancel()
+	t, err := s.gui.Open(ctx, agent)
+	if err != nil {
+		return Target{}, err
+	}
+	s.mu.Lock()
+	s.targets[agent] = t
+	s.mu.Unlock()
+	go s.forceRefresh()
+	return Target{Agent: t.Agent, Windows: windowsOf(t.Windows, t.Agent), Started: t.Started}, nil
+}
+
+// Windows lists an open agent's windows again.
+func (s *Service) Windows(agent string) ([]Window, error) {
+	t, err := s.target(agent)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+	defer cancel()
+	ws, err := s.gui.Windows(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	return windowsOf(ws, t.Agent), nil
+}
+
+func windowsOf(ws []tui.Window, agentWin string) []Window {
+	out := make([]Window, 0, len(ws))
+	for _, w := range ws {
+		out = append(out, Window{ID: w.ID, Label: w.Label, Active: w.Active, Agent: w.ID == agentWin})
+	}
+	return out
+}
+
+// NewShell opens a shell in the agent's VM and returns its window.
+func (s *Service) NewShell(agent string) (Window, error) {
+	ctx, cancel := context.WithTimeout(s.ctx, time.Minute)
+	defer cancel()
+	id, err := s.gui.Shell(ctx, agent)
+	if err != nil {
+		return Window{}, err
+	}
+	ws, err := s.Windows(agent)
+	if err == nil {
+		for _, w := range ws {
+			if w.ID == id {
+				return w, nil
+			}
+		}
+	}
+	return Window{ID: id, Label: "shell"}, nil
+}
+
+func (s *Service) target(agent string) (cli.Target, error) {
+	s.mu.Lock()
+	t, ok := s.targets[agent]
+	s.mu.Unlock()
+	if !ok {
+		return t, fmt.Errorf("%s isn't open", agent)
+	}
+	return t, nil
+}
+
+// forget drops an agent's session (it's stopping): its terminals end by
+// themselves when the windows close.
+func (s *Service) forget(agent string) {
+	s.mu.Lock()
+	delete(s.targets, agent)
+	s.mu.Unlock()
+}
+
+// OpenTerm attaches to one of an open agent's windows and returns the
+// terminal's ID. Its output flows on the "term" stream once the frontend
+// sends {"id": …} on it, and the frontend's input flows back the same way.
+func (s *Service) OpenTerm(agent, window string, cols, rows int) (string, error) {
+	tg, err := s.target(agent)
+	if err != nil {
+		return "", err
+	}
+	id := "t" + strconv.FormatInt(s.next.Add(1), 10)
+	t := newTerm(id, agent, window, cols, rows, s.emit)
+	s.mu.Lock()
+	s.terms[id] = t
+	s.mu.Unlock()
+	t.start(tg)
+	return id, nil
+}
+
+func (s *Service) term(id string) *term {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.terms[id]
+}
+
+// Resize sets a terminal's size (only the one on screen should: the window
+// in Rex has one size, and the last to set it wins).
+func (s *Service) Resize(id string, cols, rows int) {
+	if t := s.term(id); t != nil && cols > 0 && rows > 0 {
+		t.resize(cols, rows)
+	}
+}
+
+// Shown says whether a terminal is on screen. Only the one on screen
+// holds its window, so an agent whose terminal is kept alive off screen
+// isn't taken for one you're at: its tasks go in (inbound auto/ask).
+func (s *Service) Shown(id string, on bool) {
+	if t := s.term(id); t != nil {
+		t.shown(on)
+	}
+}
+
+// CloseTerm detaches a terminal; the window keeps running in Rex.
+func (s *Service) CloseTerm(id string) {
+	s.mu.Lock()
+	t := s.terms[id]
+	delete(s.terms, id)
+	s.mu.Unlock()
+	if t != nil {
+		t.stop()
+	}
+}
+
+// streamHandler serves the "term" stream: the first frame names the
+// terminal; then output flows to the frontend and input back.
+func (s *Service) streamHandler(c *application.StreamConn) {
+	defer c.Close()
+	var hello struct {
+		ID string `json:"id"`
+	}
+	if err := c.ReceiveJSON(&hello); err != nil {
+		return
+	}
+	t := s.term(hello.ID)
+	if t == nil {
+		return
+	}
+	select {
+	case t.conn <- c:
+	default:
+		return // a second stream for one terminal
+	}
+	for {
+		b, err := c.Receive()
+		if err != nil {
+			return
+		}
+		t.input(b)
+	}
+}

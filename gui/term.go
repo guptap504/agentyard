@@ -1,0 +1,162 @@
+package main
+
+import (
+	"context"
+	"io"
+	"sync"
+
+	"github.com/smolmesh/smolmesh/internal/cli"
+	"github.com/smolmesh/smolmesh/internal/rexattach"
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+// term is one Rex window shown in the app: a rexattach.Attach whose output
+// goes to the frontend over a Wails stream, and whose input is what the
+// frontend types. It takes every key (no detach key): leaving a window is
+// closing the terminal.
+type term struct {
+	id, agent, window string
+	emit              func(string, any)
+
+	cancel  context.CancelFunc
+	inW     *io.PipeWriter
+	inMu    sync.Mutex
+	out     chan []byte
+	conn    chan *application.StreamConn // the stream, once the frontend opens it
+	resized chan struct{}
+	own     chan bool // whether the window is on screen (rexattach Options.Own)
+	done    chan struct{}
+
+	mu         sync.Mutex
+	cols, rows int
+}
+
+const maxFrame = 256 << 10 // coalesce output up to this many bytes per frame
+
+func newTerm(id, agent, window string, cols, rows int, emit func(string, any)) *term {
+	return &term{
+		id: id, agent: agent, window: window, emit: emit,
+		out: make(chan []byte, 4096), conn: make(chan *application.StreamConn, 1),
+		resized: make(chan struct{}, 1), own: make(chan bool, 1), done: make(chan struct{}), cols: cols, rows: rows,
+	}
+}
+
+func (t *term) Write(b []byte) (int, error) {
+	if len(b) == 0 {
+		return 0, nil
+	}
+	c := make([]byte, len(b))
+	copy(c, b)
+	select {
+	case t.out <- c:
+	case <-t.done:
+		return 0, io.ErrClosedPipe
+	}
+	return len(b), nil
+}
+
+func (t *term) size() (int, int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.cols, t.rows, nil
+}
+
+func (t *term) resize(cols, rows int) {
+	t.mu.Lock()
+	changed := cols != t.cols || rows != t.rows
+	t.cols, t.rows = cols, rows
+	t.mu.Unlock()
+	if changed {
+		select {
+		case t.resized <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// shown says whether the window is on screen: only then does the app hold
+// it, which is what tells the daemon you're at that pane. The latest value
+// wins.
+func (t *term) shown(on bool) {
+	select {
+	case <-t.own:
+	default:
+	}
+	select {
+	case t.own <- on:
+	default:
+	}
+}
+
+// input types b into the window, in order (one Attach reads the pipe).
+func (t *term) input(b []byte) {
+	t.inMu.Lock()
+	defer t.inMu.Unlock()
+	t.inW.Write(b)
+}
+
+func (t *term) start(tg cli.Target) {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.cancel = cancel
+	inR, inW := io.Pipe()
+	t.inW = inW
+	go t.pump()
+	go func() {
+		res, err := rexattach.Attach(ctx, rexattach.Options{
+			Addr: tg.Addr, SessionID: tg.SessionID, Session: tg.Session, Window: t.window, NoDetach: true,
+			Version: cli.Version, In: inR, Out: t, Size: t.size, Resized: t.resized, Own: t.own,
+		})
+		reason := res.Reason
+		if err != nil && ctx.Err() == nil {
+			reason = err.Error()
+		}
+		inR.Close()
+		close(t.done)
+		if ctx.Err() == nil { // not closed by the app
+			t.emit("term-end", map[string]string{"id": t.id, "agent": t.agent, "window": t.window, "reason": reason})
+		}
+	}()
+}
+
+func (t *term) stop() {
+	if t.cancel != nil {
+		t.cancel()
+	}
+	if t.inW != nil {
+		t.inW.Close()
+	}
+}
+
+// pump hands the window's output to the frontend, coalescing what piled
+// up. It waits for the frontend's stream first, so the first screen isn't
+// lost.
+func (t *term) pump() {
+	var conn *application.StreamConn
+	select {
+	case conn = <-t.conn:
+	case <-t.done:
+		return
+	}
+	defer conn.Close()
+	for {
+		var b []byte
+		select {
+		case b = <-t.out:
+		case <-t.done:
+			return
+		}
+	more:
+		for len(b) < maxFrame {
+			select {
+			case c := <-t.out:
+				b = append(b, c...)
+			default:
+				break more
+			}
+		}
+		if err := conn.Send(b); err != nil {
+			t.stop()
+			return
+		}
+	}
+}

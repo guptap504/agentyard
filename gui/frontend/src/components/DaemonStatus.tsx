@@ -1,0 +1,106 @@
+import { AlertTriangle, Pause, Play, Power, RotateCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Svc } from "@/lib/api";
+import { act } from "@/lib/act";
+import { useStore } from "@/lib/store";
+import { cn } from "@/lib/utils";
+import { confirmAction } from "./Confirm";
+
+// DaemonStatus is the sidebar's footer: whether the daemon runs, what's
+// wrong with it, and what you can do about it.
+export function DaemonStatus() {
+  const snap = useStore((s) => s.snap);
+  const d = snap?.daemon;
+  const paused = snap?.paused;
+  const pausedAll = !!paused?.all;
+
+  return (
+    <div className="flex flex-col gap-2 px-1 pb-1 text-xs">
+      {snap?.daemon_older && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-amber-200">
+          <div className="mb-1 flex items-center gap-1 font-medium">
+            <AlertTriangle className="size-3.5" /> The daemon is an older smolmesh
+          </div>
+          <p className="mb-2 text-amber-200/80">It may not understand what this app writes. Restarting it keeps agents running.</p>
+          <Button size="xs" variant="outline" onClick={() => act("Restarting the daemon", () => Svc.RestartDaemon(), (m) => m)}>
+            <RotateCw /> Restart the daemon
+          </Button>
+        </div>
+      )}
+      {d?.mesh_error && (
+        <div className="rounded-md border border-red-500/40 bg-red-500/10 p-2 text-red-200" title={d.mesh_error}>
+          <div className="mb-1 font-medium">mesh.yaml didn't load</div>
+          <p className="line-clamp-4 break-words text-red-200/80">{d.mesh_error}</p>
+          <p className="mt-1 text-red-200/60">The daemon keeps using the last good version.</p>
+        </div>
+      )}
+      {snap?.error && <p className="break-words text-red-300">{snap.error}</p>}
+      {pausedAll && (
+        <div className="flex items-center gap-1.5 rounded-md bg-sky-500/15 px-2 py-1 text-sky-200">
+          <Pause className="size-3.5" /> Delivery paused
+          <Button size="xs" variant="ghost" className="ml-auto h-5" onClick={() => act("Resuming delivery", () => Svc.Resume(""), () => "delivery resumed")}>
+            Resume
+          </Button>
+        </div>
+      )}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <button className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-sidebar-accent" />
+          }
+        >
+          <span className={cn("size-1.5 rounded-full", d ? "bg-emerald-400" : "bg-zinc-500")} />
+          <span className="text-muted-foreground">{d ? `daemon running · up ${since(d.started)}` : "daemon not running"}</span>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="top" align="start" className="w-60">
+          {!d && (
+            <DropdownMenuItem onClick={() => act("Starting the resident agents", () => Svc.Start(null), () => "started")}>
+              <Play /> Start the resident agents
+            </DropdownMenuItem>
+          )}
+          {d && (
+            <>
+              {pausedAll ? (
+                <DropdownMenuItem onClick={() => act("Resuming delivery", () => Svc.Resume(""), () => "delivery resumed")}>
+                  <Play /> Resume all delivery
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem onClick={() => act("Pausing delivery", () => Svc.Pause(""), () => "delivery paused: nothing more is typed into agents")}>
+                  <Pause /> Pause all delivery
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onClick={() => act("Restarting the daemon", () => Svc.RestartDaemon(), (m) => m)}>
+                <RotateCw /> Restart the daemon (agents keep running)
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant="destructive"
+                onClick={() =>
+                  confirmAction({
+                    title: "Stop everything?",
+                    body: "Every agent stops, then the daemon exits (smolmesh down). Their state is kept; they resume when started again.",
+                    action: "Stop everything",
+                    danger: true,
+                    run: () => act("Stopping everything", () => Svc.Down(), () => "everything stopped"),
+                  })
+                }
+              >
+                <Power /> Stop everything
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
+function since(t: string | undefined): string {
+  if (!t) return "?";
+  const s = Math.max(0, (Date.now() - new Date(t).getTime()) / 1000);
+  if (s < 90) return Math.round(s) + " s";
+  if (s < 5400) return Math.round(s / 60) + " min";
+  if (s < 129600) return Math.round(s / 3600) + " h";
+  return Math.round(s / 86400) + " d";
+}

@@ -1,0 +1,103 @@
+// The app's shortcuts. On macOS they are ⌘ chords, which programs in a
+// terminal never get anyway; on Linux and Windows, Ctrl+Shift chords (plain
+// Ctrl+letters belong to the program, and Ctrl+[ is Esc). One table says
+// both what the app does and what the terminal must not see.
+import { isMac } from "./api";
+
+export type Action =
+  | "palette"
+  | "attention"
+  | "next-agent"
+  | "prev-agent"
+  | "next-window"
+  | "prev-window"
+  | "new-shell"
+  | "back"
+  | "view-messages"
+  | "view-activity"
+  | "add-project"
+  | `window-${number}`;
+
+// mod is whether the app's modifier is held: ⌘ on macOS, Ctrl+Shift
+// elsewhere.
+function mod(e: KeyboardEvent): boolean {
+  return isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey && !e.metaKey;
+}
+
+// actionOf is the app action a key press asks for, or null (the key is the
+// program's).
+export function actionOf(e: KeyboardEvent): Action | null {
+  if (!mod(e) || e.altKey) return null;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const shifted = isMac ? e.shiftKey : true; // elsewhere Shift is part of mod
+  switch (true) {
+    case k === "k" && (!isMac || !e.shiftKey):
+      return "palette";
+    case k === "j":
+      return "attention";
+    case k === "ArrowDown":
+      return "next-agent";
+    case k === "ArrowUp":
+      return "prev-agent";
+    case (e.code === "BracketRight" && shifted) || k === "ArrowRight":
+      return "next-window";
+    case (e.code === "BracketLeft" && shifted) || k === "ArrowLeft":
+      return "prev-window";
+    case k === "t":
+      return "new-shell";
+    case k === "Backspace" || (e.code === "Backquote" && !isMac):
+      return "back";
+    case k === "m" && (!isMac || e.shiftKey):
+      return "view-messages";
+    case k === "e" && (!isMac || e.shiftKey):
+      return "view-activity";
+    case k === "n" && (!isMac || !e.shiftKey):
+      return "add-project";
+  }
+  const d = /^Digit([1-9])$/.exec(e.code);
+  if (d && (!isMac || !e.shiftKey)) return `window-${Number(d[1]) - 1}`;
+  return null;
+}
+
+// isAppKey: the terminal ignores keys that are the app's, and the ⌘ ones
+// macOS uses itself (copy, paste, quit, hide, minimise, zoom).
+export function isAppKey(e: KeyboardEvent): boolean {
+  if (actionOf(e)) return true;
+  if (!isMac && e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "b") return true; // the sidebar
+  if (isMac && e.metaKey) return true; // ⌘C/⌘V go to the Edit menu, not the program
+  return false;
+}
+
+// label is how a shortcut reads in menus and hints.
+export function label(a: Action): string {
+  const m = isMac ? "⌘" : "Ctrl+Shift+";
+  const sm = isMac ? "⌘⇧" : "Ctrl+Shift+";
+  switch (a) {
+    case "palette":
+      return m + "K";
+    case "attention":
+      return m + "J";
+    case "next-agent":
+      return m + "↓";
+    case "prev-agent":
+      return m + "↑";
+    case "next-window":
+      return sm + "]";
+    case "prev-window":
+      return sm + "[";
+    case "new-shell":
+      return m + "T";
+    case "back":
+      return isMac ? "⌘⌫" : "Ctrl+Shift+`";
+    case "view-messages":
+      return sm + "M";
+    case "view-activity":
+      return sm + "E";
+    case "add-project":
+      return m + "N";
+    default: {
+      const n = /^window-(\d+)$/.exec(a);
+      return n ? m + (Number(n[1]) + 1) : "";
+    }
+  }
+}

@@ -1,0 +1,100 @@
+// Command smolmesh-gui is smolmesh's desktop app: every agent in a sidebar,
+// each agent's windows (its harness, shells) as tabs around a live
+// terminal, and the mesh around them: messages between agents, approvals,
+// peers, projects and the daemon's progress.
+//
+// It is a client like the CLI: it drives the daemon through internal/cli
+// and shows Rex windows through internal/rexattach. Closing it stops
+// nothing. It is its own module so Wails (and cgo) stay out of smolmesh.
+package main
+
+import (
+	"embed"
+	"fmt"
+	"os"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+//go:embed all:frontend/dist
+var assets embed.FS
+
+// debugHook is set by debug.go (-tags debug only): a socket for tests.
+var debugHook func(app *application.App, win func() application.Window)
+
+func main() {
+	svc, err := newService()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "smolmesh-gui:", err)
+		os.Exit(1)
+	}
+	defer svc.close()
+	app := application.New(application.Options{
+		Name:        "smolmesh",
+		Description: "Coding agents in microVMs",
+		Services:    []application.Service{application.NewService(svc)},
+		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
+		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+	})
+	svc.app = app
+	app.HandleStream("term", svc.streamHandler)
+	app.Menu.SetApplicationMenu(appMenu(app))
+	svc.run()
+
+	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:            "smolmesh",
+		Width:            1320,
+		Height:           840,
+		MinWidth:         760,
+		MinHeight:        460,
+		BackgroundColour: application.NewRGB(11, 11, 14),
+		URL:              "/",
+		Mac: application.MacWindow{
+			InvisibleTitleBarHeight: 38,
+			TitleBar:                application.MacTitleBarHiddenInset,
+		},
+	})
+	if debugHook != nil {
+		debugHook(app, func() application.Window { return win })
+	}
+	if err := app.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+// appMenu is the standard menu without Reload (⌘R would reload the page
+// and drop every open terminal), plus a Go menu that lists the shortcuts.
+// The shortcuts themselves are caught by the frontend: they must win over
+// the terminal, on every platform.
+func appMenu(app *application.App) *application.Menu {
+	m := application.NewMenu()
+	m.AddRole(application.AppMenu)
+	m.AddRole(application.EditMenu)
+	view := m.AddSubmenu("View")
+	view.AddRole(application.ResetZoom)
+	view.AddRole(application.ZoomIn)
+	view.AddRole(application.ZoomOut)
+	view.AddSeparator()
+	view.AddRole(application.ToggleFullscreen)
+	if os.Getenv("SMOLMESH_GUI_DEVTOOLS") != "" {
+		view.AddRole(application.OpenDevTools)
+	}
+	g := m.AddSubmenu("Go")
+	for _, it := range []struct{ label, action string }{
+		{"Command Palette", "palette"},
+		{"Next Agent Needing You", "attention"},
+		{"Next Agent", "next-agent"},
+		{"Previous Agent", "prev-agent"},
+		{"Next Window", "next-window"},
+		{"Previous Window", "prev-window"},
+		{"New Shell", "new-shell"},
+		{"Messages", "view-messages"},
+		{"Activity", "view-activity"},
+	} {
+		a := it.action
+		g.Add(it.label).OnClick(func(*application.Context) { app.Event.Emit("nav", a) })
+	}
+	m.AddRole(application.WindowMenu)
+	return m
+}

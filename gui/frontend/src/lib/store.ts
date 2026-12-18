@@ -1,0 +1,265 @@
+// The app's state: the mesh (pushed by the service), the daemon's progress,
+// what's on screen, and each open agent's windows. One store, read with
+// useStore(selector); actions are plain functions.
+import { useRef, useSyncExternalStore } from "react";
+import { Svc, on, errText, type Agent, type Info, type ProgressEvent, type Snapshot, type TermEnd, type Win } from "./api";
+
+export type View =
+  | { kind: "agent"; agent: string }
+  | { kind: "messages" }
+  | { kind: "activity" }
+  | { kind: "peers" }
+  | { kind: "home" };
+
+export interface Spot {
+  agent: string;
+  window: string; // window ID
+}
+
+export interface State {
+  info: Info | null;
+  snap: Snapshot | null;
+  progress: ProgressEvent[]; // the latest, oldest first
+  view: View;
+  windows: Record<string, Win[]>; // open agents' windows
+  active: Record<string, string>; // each open agent's window on screen
+  opening: Record<string, boolean>; // Open in flight (may be starting it)
+  openError: Record<string, string>;
+  last: Spot | null; // where you were before (tab: back)
+  palette: boolean;
+  addOpen: boolean;
+  settingsFor: string; // agent whose settings sheet is open ("" = none)
+}
+
+const MAX_PROGRESS = 600;
+
+let state: State = {
+  info: null,
+  snap: null,
+  progress: [],
+  view: { kind: "home" },
+  windows: {},
+  active: {},
+  opening: {},
+  openError: {},
+  last: null,
+  palette: false,
+  addOpen: false,
+  settingsFor: "",
+};
+
+const subs = new Set<() => void>();
+
+export function getState(): State {
+  return state;
+}
+
+export function set(patch: Partial<State> | ((s: State) => Partial<State>)) {
+  const p = typeof patch === "function" ? patch(state) : patch;
+  state = { ...state, ...p };
+  for (const f of subs) f();
+}
+
+// subscribe calls f after every change; it returns the unsubscribe.
+export function subscribe(f: () => void) {
+  subs.add(f);
+  return () => {
+    subs.delete(f);
+  };
+}
+
+// useStore reads a slice of the state. Selectors may build new arrays or
+// objects: the result keeps its identity while it's shallowly equal, so
+// React neither loops nor re-renders for nothing. It's computed again for
+// a new state or a new selector (one closing over props is new each
+// render, and may read another slice).
+export function useStore<T>(sel: (s: State) => T): T {
+  const cache = useRef<{ state: State | null; sel: unknown; value: T }>({ state: null, sel: null, value: undefined as T });
+  const get = () => {
+    const c = cache.current;
+    if (c.state === state && c.sel === sel) return c.value;
+    const v = sel(state);
+    c.state = state;
+    c.sel = sel;
+    if (!shallowEqual(c.value, v)) c.value = v;
+    return c.value;
+  };
+  return useSyncExternalStore(subscribe, get);
+}
+
+function shallowEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) if (!Object.is((a as any)[k], (b as any)[k])) return false;
+  return true;
+}
+
+// ---- reading
+
+export function agents(s: State = state): Agent[] {
+  return s.snap?.agents ?? [];
+}
+
+export function agent(name: string, s: State = state): Agent | undefined {
+  return agents(s).find((a) => a.address === name);
+}
+
+export function current(s: State = state): Spot | null {
+  if (s.view.kind !== "agent") return null;
+  const w = s.active[s.view.agent];
+  return w ? { agent: s.view.agent, window: w } : null;
+}
+
+// ---- starting up
+
+let started = false;
+
+export function start() {
+  if (started) return;
+  started = true;
+  Svc.Info().then((info) => set({ info }));
+  Svc.Snapshot().then((snap) => set({ snap }));
+  on<Snapshot>("snapshot", (snap) => {
+    set({ snap });
+    pruneStopped(snap);
+    // The agent on screen was removed: back home. (Not while the mesh
+    // can't be read, when no agent is listed.)
+    const v = state.view;
+    if (v.kind === "agent" && !snap.error && !(snap.agents ?? []).some((a) => a.address === v.agent)) set({ view: { kind: "home" } });
+  });
+  on<ProgressEvent>("progress", (e) =>
+    set((s) => ({ progress: [...s.progress.slice(-(MAX_PROGRESS - 1)), e] })),
+  );
+  on<TermEnd>("term-end", (e) => windowEnded(e.agent, e.window));
+}
+
+// pruneStopped forgets the windows of agents that stopped.
+function pruneStopped(snap: Snapshot) {
+  const running = new Set((snap.agents ?? []).filter((a) => a.running).map((a) => a.address));
+  const gone = Object.keys(state.windows).filter((a) => !running.has(a));
+  if (!gone.length) return;
+  set((s) => {
+    const windows = { ...s.windows };
+    const active = { ...s.active };
+    for (const a of gone) {
+      delete windows[a];
+      delete active[a];
+    }
+    return { windows, active };
+  });
+}
+
+// ---- navigation
+
+function remember() {
+  const c = current();
+  if (c) set({ last: c });
+}
+
+export function show(view: View) {
+  remember();
+  set({ view });
+  Svc.Viewing(view.kind === "agent" ? view.agent : "");
+  if (view.kind === "agent") {
+    const a = agent(view.agent);
+    if (a?.running && !state.windows[view.agent] && !state.opening[view.agent]) openAgent(view.agent);
+  }
+}
+
+// openAgent opens an agent's session (starting it if it's stopped) and
+// shows its own window.
+export async function openAgent(name: string, window?: string) {
+  set((s) => ({ opening: { ...s.opening, [name]: true }, openError: { ...s.openError, [name]: "" } }));
+  try {
+    const t = await Svc.Open(name);
+    const wins = t.windows ?? [];
+    set((s) => ({
+      windows: { ...s.windows, [name]: wins },
+      active: { ...s.active, [name]: window ?? s.active[name] ?? t.agent ?? wins[0]?.id ?? "" },
+    }));
+  } catch (e) {
+    set((s) => ({ openError: { ...s.openError, [name]: errText(e) } }));
+  } finally {
+    set((s) => ({ opening: { ...s.opening, [name]: false } }));
+  }
+}
+
+export function selectWindow(name: string, window: string) {
+  remember();
+  set((s) => ({ view: { kind: "agent", agent: name }, active: { ...s.active, [name]: window } }));
+  Svc.Viewing(name);
+}
+
+export async function refreshWindows(name: string) {
+  try {
+    const wins = (await Svc.Windows(name)) ?? [];
+    set((s) => ({ windows: { ...s.windows, [name]: wins } }));
+    return wins;
+  } catch {
+    return state.windows[name] ?? [];
+  }
+}
+
+export async function newShell(name: string) {
+  const w = await Svc.NewShell(name);
+  await refreshWindows(name);
+  selectWindow(name, w.id);
+}
+
+// windowEnded drops a window whose program exited or that closed, and
+// shows the agent's own window instead.
+async function windowEnded(name: string, window: string) {
+  const wins = await refreshWindows(name);
+  const still = wins.some((w) => w.id === window);
+  if (still) return; // the terminal ended, the window didn't (it reattaches on show)
+  if (state.active[name] === window) {
+    const own = wins.find((w) => w.agent) ?? wins[0];
+    set((s) => ({ active: { ...s.active, [name]: own?.id ?? "" } }));
+  }
+}
+
+// back goes to where you were before.
+export function back() {
+  const l = state.last;
+  if (!l) return;
+  selectWindow(l.agent, l.window);
+}
+
+// cycleWindow moves to the next (+1) or previous (-1) window of the agent
+// on screen.
+export function cycleWindow(dir: 1 | -1) {
+  const c = current();
+  if (!c) return;
+  const wins = state.windows[c.agent] ?? [];
+  const i = wins.findIndex((w) => w.id === c.window);
+  if (wins.length < 2 || i < 0) return;
+  selectWindow(c.agent, wins[(i + dir + wins.length) % wins.length].id);
+}
+
+export function windowAt(n: number) {
+  const c = current();
+  if (!c) return;
+  const w = (state.windows[c.agent] ?? [])[n];
+  if (w) selectWindow(c.agent, w.id);
+}
+
+// cycleAgent moves to the next (+1) or previous (-1) agent in the sidebar.
+export function cycleAgent(dir: 1 | -1, list: Agent[]) {
+  if (!list.length) return;
+  const at = state.view.kind === "agent" ? list.findIndex((a) => a.address === (state.view as any).agent) : -1;
+  const next = list[(at + dir + list.length) % list.length];
+  show({ kind: "agent", agent: next.address });
+}
+
+// attention goes to the next agent that needs you, after the one on screen.
+export function attention(list: Agent[]) {
+  const want = list.filter((a) => a.attention !== "");
+  if (!want.length) return false;
+  const at = state.view.kind === "agent" ? want.findIndex((a) => a.address === (state.view as any).agent) : -1;
+  show({ kind: "agent", agent: want[(at + 1) % want.length].address });
+  return true;
+}

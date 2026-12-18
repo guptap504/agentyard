@@ -3,7 +3,7 @@
 VERSION ?= $(shell date -u +%Y%m%d)-dev
 LDFLAGS := -X github.com/smolmesh/smolmesh/internal/cli.Version=$(VERSION)
 
-.PHONY: all host guest test vet it e2e e2e-down clean FORCE
+.PHONY: all host guest gui test vet it e2e e2e-down clean FORCE
 
 all: host guest
 
@@ -16,6 +16,28 @@ bin/smolmesh: FORCE
 
 bin/linux-arm64/smolmesh: FORCE
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags '-s -w $(LDFLAGS)' -o $@.new ./cmd/smolmesh && mv -f $@.new $@
+
+# The desktop app. gui/ is its own Go module, so cgo and Wails stay out of
+# the CLI; it needs Node (npm) for its frontend. On macOS it's
+# bin/smolmesh.app, with the CLI inside (the app starts the daemon with it);
+# elsewhere bin/smolmesh-gui, which finds bin/smolmesh beside it.
+WAILS := gui/.bin/wails3
+GUI_APP := bin/smolmesh.app
+gui: host guest $(WAILS)
+	cd gui && .bin/wails3 generate bindings -clean=true -ts -i >/dev/null
+	cd gui/frontend && { test -d node_modules || npm ci --no-audit --no-fund; } && npm run build
+	cd gui && go build -tags production -trimpath -ldflags '-w -s $(LDFLAGS)' -o ../bin/smolmesh-gui.new . && mv -f ../bin/smolmesh-gui.new ../bin/smolmesh-gui
+ifeq ($(shell uname -s),Darwin)
+	rm -rf $(GUI_APP) && mkdir -p $(GUI_APP)/Contents/MacOS $(GUI_APP)/Contents/Resources
+	cp gui/build/darwin/Info.plist $(GUI_APP)/Contents/
+	cp gui/build/darwin/icons.icns $(GUI_APP)/Contents/Resources/
+	cp bin/smolmesh-gui bin/smolmesh $(GUI_APP)/Contents/MacOS/
+	codesign --force --deep --sign - $(GUI_APP)
+	@echo "built $(GUI_APP) (open it, or drag it to /Applications)"
+endif
+
+$(WAILS):
+	cd gui && GOBIN=$(CURDIR)/gui/.bin go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
 vet:
 	go vet ./...

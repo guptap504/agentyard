@@ -1,0 +1,150 @@
+import { useEffect } from "react";
+import { toast } from "sonner";
+import { Svc, on, type Task } from "@/lib/api";
+import { act } from "@/lib/act";
+import { actionOf, type Action } from "@/lib/keys";
+import {
+  agents,
+  attention,
+  back,
+  cycleAgent,
+  cycleWindow,
+  getState,
+  newShell,
+  set,
+  show,
+  subscribe,
+  windowAt,
+} from "@/lib/store";
+import { local } from "@/lib/agents";
+
+// useNotifications turns the service's events into toasts: an agent that
+// finished while you looked elsewhere, one that's blocked, and tasks held
+// for you.
+export function useNotifications() {
+  useEffect(() => {
+    const offs = [
+      on<string>("agent-done", (name) =>
+        toast(`${name} finished`, {
+          description: "It's idle at its prompt.",
+          action: { label: "Show", onClick: () => show({ kind: "agent", agent: name }) },
+        }),
+      ),
+      on<string>("agent-blocked", (name) => {
+        const v = getState().view;
+        if (v.kind === "agent" && v.agent === name) return; // you're looking at it
+        toast.warning(`${name} needs you`, {
+          description: "It's waiting at a prompt or dialog.",
+          action: { label: "Show", onClick: () => show({ kind: "agent", agent: name }) },
+          duration: 15000,
+        });
+      }),
+      on<Task>("task-held", (t) => heldToast(t)),
+      // A held task's toast goes once it's no longer held: accepted in
+      // Messages or the CLI, delivered because you left its pane, or ended.
+      subscribe(() => {
+        if (!heldShown.size) return;
+        const still = new Set((getState().snap?.tasks ?? []).filter((t) => t.held === "approval" || t.held === "accept").map((t) => t.task_id));
+        for (const id of [...heldShown]) {
+          if (!still.has(id)) {
+            toast.dismiss("held:" + id);
+            heldShown.delete(id);
+          }
+        }
+      }),
+    ];
+    return () => offs.forEach((f) => f());
+  }, []);
+}
+
+const heldShown = new Set<string>(); // task IDs with a toast up
+
+function heldToast(t: Task) {
+  const approval = t.held === "approval";
+  const what = t.summary || t.message || "";
+  heldShown.add(t.task_id);
+  toast(`${t.from} → ${t.to}: ${approval ? "approve this task?" : "accept this task?"}`, {
+    id: "held:" + t.task_id,
+    onDismiss: () => heldShown.delete(t.task_id),
+    onAutoClose: () => heldShown.delete(t.task_id),
+    description: what.length > 160 ? what.slice(0, 160) + "…" : what,
+    duration: 30000,
+    action: {
+      label: approval ? "Approve" : "Accept",
+      onClick: () =>
+        act(approval ? "Approving" : "Accepting", () => (approval ? Svc.Approve(t.task_id) : Svc.Accept(t.task_id)), () => (approval ? "approved" : "accepted")),
+    },
+    cancel: {
+      label: approval ? "Deny" : "Later",
+      onClick: () =>
+        act(approval ? "Denying" : "Deferring", () => (approval ? Svc.Deny(t.task_id) : Svc.Defer(t.task_id)), () => (approval ? "denied" : "deferred")),
+    },
+  });
+}
+
+// runAction does one of the app's actions (a shortcut or a Go menu item).
+export function runAction(a: Action) {
+  const list = agents().filter((x) => x.kind !== "worker");
+  switch (a) {
+    case "palette":
+      set((s) => ({ palette: !s.palette }));
+      break;
+    case "attention":
+      if (!attention(list)) toast("Nobody needs you right now");
+      break;
+    case "next-agent":
+      cycleAgent(1, list);
+      break;
+    case "prev-agent":
+      cycleAgent(-1, list);
+      break;
+    case "next-window":
+      cycleWindow(1);
+      break;
+    case "prev-window":
+      cycleWindow(-1);
+      break;
+    case "back":
+      back();
+      break;
+    case "new-shell": {
+      const v = getState().view;
+      const ag = v.kind === "agent" ? agents().find((x) => x.address === v.agent) : undefined;
+      if (ag && ag.running && local(ag)) act("Opening a shell in " + ag.address, () => newShell(ag.address));
+      break;
+    }
+    case "view-messages":
+      show({ kind: "messages" });
+      break;
+    case "view-activity":
+      show({ kind: "activity" });
+      break;
+    case "add-project":
+      set({ addOpen: true });
+      break;
+    default: {
+      const m = /^window-(\d+)$/.exec(a);
+      if (m) windowAt(Number(m[1]));
+    }
+  }
+}
+
+// useShortcuts handles the app's keys, before the terminal sees them.
+export function useShortcuts() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const a = actionOf(e);
+      if (!a) return;
+      e.preventDefault();
+      e.stopPropagation();
+      runAction(a);
+    };
+    window.addEventListener("keydown", onKey, true); // capture: before xterm
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+}
+
+// useMenu does the Go menu's items (they emit "nav" with an action name).
+export function useMenu() {
+  useEffect(() => on<string>("nav", (a) => runAction(a as Action)), []);
+}

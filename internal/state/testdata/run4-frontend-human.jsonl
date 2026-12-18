@@ -1,0 +1,76 @@
+{"comment": "skeleton run 4, frontend: OSC idle at start, background wait, a human leaves unsent text in the box (synthetic screen samples from box-timeline.txt); the state follows the agent but it is never a stable idle while text is in the box"}
+{"t":"2026-12-17T18:47:30.61619+05:30","event":"SessionStart","input":{"hook_event_name":"SessionStart","session_id":"314f9d4e","source":"startup"}}
+{"t":"2026-12-17T18:47:30.667111+05:30","event":"osc7501","input":{"state":"idle"}}
+{"t":"2026-12-17T18:47:31.000+05:30","check":"idle"}
+{"t":"2026-12-17T18:47:38.773194+05:30","event":"osc7501","input":{"state":"working"}}
+{"t":"2026-12-17T18:47:38.780203+05:30","event":"UserPromptSubmit","input":{"hook_event_name":"UserPromptSubmit","session_id":"314f9d4e"}}
+{"t":"2026-12-17T18:47:39.000+05:30","check":"working"}
+{"t":"2026-12-17T18:47:41.141444+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Bash"}}
+{"t":"2026-12-17T18:47:41.202389+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Bash"}}
+{"t":"2026-12-17T18:47:41.207105+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"mcp__smolmesh__a2a_list_peers"}}
+{"t":"2026-12-17T18:47:41.213478+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"mcp__smolmesh__a2a_list_peers"}}
+{"t":"2026-12-17T18:47:41.218716+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"314f9d4e"}}
+{"t":"2026-12-17T18:47:42.392085+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Read"}}
+{"t":"2026-12-17T18:47:42.412892+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Read"}}
+{"t":"2026-12-17T18:47:42.513003+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Read"}}
+{"t":"2026-12-17T18:47:42.522485+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Read"}}
+{"t":"2026-12-17T18:47:42.668616+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Read"}}
+{"t":"2026-12-17T18:47:42.682531+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Read"}}
+{"t":"2026-12-17T18:47:42.815011+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Read"}}
+{"t":"2026-12-17T18:47:42.824255+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Read"}}
+{"t":"2026-12-17T18:47:42.985696+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Read"}}
+{"t":"2026-12-17T18:47:42.995197+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Read"}}
+{"t":"2026-12-17T18:47:43.136525+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Read"}}
+{"t":"2026-12-17T18:47:43.149627+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Read"}}
+{"t":"2026-12-17T18:47:43.29152+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Read"}}
+{"t":"2026-12-17T18:47:43.305556+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Read"}}
+{"t":"2026-12-17T18:47:43.424949+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Read"}}
+{"t":"2026-12-17T18:47:43.437609+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Read"}}
+{"t":"2026-12-17T18:47:43.443986+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"314f9d4e"}}
+{"t":"2026-12-17T18:47:49.727142+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"mcp__smolmesh__a2a_send_task"}}
+{"t":"2026-12-17T18:47:49.741411+05:30","event":"PostToolUseFailure","input":{"hook_event_name":"PostToolUseFailure","session_id":"314f9d4e","tool_name":"mcp__smolmesh__a2a_send_task","error":"validating \"arguments\": validating root: unexpected additional properties [\"to\"]"}}
+{"t":"2026-12-17T18:47:49.748798+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"314f9d4e"}}
+{"t":"2026-12-17T18:47:52.329137+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"mcp__smolmesh__a2a_send_task"}}
+{"t":"2026-12-17T18:49:52.36211+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"mcp__smolmesh__a2a_send_task"}}
+{"t":"2026-12-17T18:49:52.371113+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"314f9d4e"}}
+{"t":"2026-12-17T18:49:55.743715+05:30","event":"Stop","input":{"hook_event_name":"Stop","session_id":"314f9d4e","background_tasks":[{"type":"MCP task","status":"running"}],"session_crons":[]}}
+{"t":"2026-12-17T18:49:55.753952+05:30","event":"osc7501","input":{"state":"working","msg":"1 MCP task still running"}}
+{"t":"2026-12-17T18:49:56.000+05:30","check":"waiting"}
+{"t":"2026-12-17T18:50:02.000+05:30","event":"screen","synthetic":true,"box":"text"}
+{"t":"2026-12-17T18:50:03.000+05:30","check":"waiting"}
+{"t":"2026-12-17T18:50:03.000+05:30","check_stable_idle":false}
+{"t":"2026-12-17T18:50:13.88663+05:30","event":"osc7501","input":{"state":"working"}}
+{"t":"2026-12-17T18:50:13.895439+05:30","event":"UserPromptSubmit","input":{"hook_event_name":"UserPromptSubmit","session_id":"314f9d4e"}}
+{"t":"2026-12-17T18:50:14.000+05:30","check":"working"}
+{"t":"2026-12-17T18:50:15.000+05:30","event":"screen","synthetic":true,"box":"text"}
+{"t":"2026-12-17T18:50:18.779076+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Bash"}}
+{"t":"2026-12-17T18:50:18.780205+05:30","event":"osc7501","input":{"state":"working","msg":"Inspecting backend commit, contract, and handler"}}
+{"t":"2026-12-17T18:50:18.815465+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Bash"}}
+{"t":"2026-12-17T18:50:18.820029+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"314f9d4e"}}
+{"t":"2026-12-17T18:50:23.334629+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Write"}}
+{"t":"2026-12-17T18:50:23.359642+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Write"}}
+{"t":"2026-12-17T18:50:23.368421+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"314f9d4e"}}
+{"t":"2026-12-17T18:50:30.652704+05:30","event":"osc7501","input":{"state":"working","msg":"Writing main_test.go"}}
+{"t":"2026-12-17T18:50:30.659326+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Write"}}
+{"t":"2026-12-17T18:50:30.677448+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Write"}}
+{"t":"2026-12-17T18:50:30.683611+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"314f9d4e"}}
+{"t":"2026-12-17T18:50:32.107657+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Bash"}}
+{"t":"2026-12-17T18:50:37.655459+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Bash"}}
+{"t":"2026-12-17T18:50:37.659899+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"314f9d4e"}}
+{"t":"2026-12-17T18:50:40.067839+05:30","event":"osc7501","input":{"state":"working","msg":"Running backend and frontend end to end"}}
+{"t":"2026-12-17T18:50:40.069277+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Bash"}}
+{"t":"2026-12-17T18:50:41.270278+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Bash"}}
+{"t":"2026-12-17T18:50:41.277529+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"314f9d4e"}}
+{"t":"2026-12-17T18:50:43.634256+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Bash"}}
+{"t":"2026-12-17T18:50:43.666634+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Bash"}}
+{"t":"2026-12-17T18:50:43.670576+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"314f9d4e"}}
+{"t":"2026-12-17T18:50:46.983776+05:30","event":"Stop","input":{"hook_event_name":"Stop","session_id":"314f9d4e","background_tasks":[],"session_crons":[]}}
+{"t":"2026-12-17T18:50:46.995686+05:30","event":"osc7501","input":{"state":"done"}}
+{"t":"2026-12-17T18:50:47.500+05:30","event":"screen","synthetic":true,"box":"text"}
+{"t":"2026-12-17T18:50:48.000+05:30","check":"idle"}
+{"t":"2026-12-17T18:50:50.000+05:30","check_stable_idle":false}
+{"t":"2026-12-17T18:51:47.026496+05:30","event":"Notification","input":{"hook_event_name":"Notification","session_id":"314f9d4e","notification_type":"idle_prompt"}}
+{"t":"2026-12-17T18:51:48.000+05:30","check":"idle"}
+{"t":"2026-12-17T18:51:48.000+05:30","check_stable_idle":false}
+{"t":"2026-12-17T18:51:50.000+05:30","event":"screen","synthetic":true,"box":"empty"}
+{"t":"2026-12-17T18:51:50.500+05:30","check_stable_idle":true}

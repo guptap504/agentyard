@@ -1,0 +1,59 @@
+{"comment": "skeleton run 2, frontend with OSC: a2a_send_task wait=true moves to the background at 120 s, Stop with background_tasks=1 while OSC says '1 MCP task still running' is waiting, the reply starts a turn by itself"}
+{"t":"2026-12-17T18:38:51.347798+05:30","event":"SessionStart","input":{"hook_event_name":"SessionStart","session_id":"42fd6382","source":"startup"}}
+{"t":"2026-12-17T18:38:52.000+05:30","check":"idle"}
+{"t":"2026-12-17T18:39:05.364924+05:30","event":"osc7501","input":{"state":"working"}}
+{"t":"2026-12-17T18:39:05.366+05:30","check":"working"}
+{"t":"2026-12-17T18:39:05.370854+05:30","event":"UserPromptSubmit","input":{"hook_event_name":"UserPromptSubmit","session_id":"42fd6382"}}
+{"t":"2026-12-17T18:39:06.000+05:30","check":"working"}
+{"t":"2026-12-17T18:39:07.934359+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"42fd6382","tool_name":"Bash"}}
+{"t":"2026-12-17T18:39:07.978535+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"42fd6382","tool_name":"Bash"}}
+{"t":"2026-12-17T18:39:08.451141+05:30","event":"osc7501","input":{"state":"working","msg":"Showing frontend source and tests"}}
+{"t":"2026-12-17T18:39:08.4524+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"42fd6382","tool_name":"Bash"}}
+{"t":"2026-12-17T18:39:08.479241+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"42fd6382","tool_name":"Bash"}}
+{"t":"2026-12-17T18:39:08.485783+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"42fd6382"}}
+{"t":"2026-12-17T18:39:10.12069+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"42fd6382","tool_name":"Bash"}}
+{"t":"2026-12-17T18:39:10.148214+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"42fd6382","tool_name":"Bash"}}
+{"t":"2026-12-17T18:39:10.311037+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"42fd6382","tool_name":"ToolSearch"}}
+{"t":"2026-12-17T18:39:10.316781+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"42fd6382","tool_name":"ToolSearch"}}
+{"t":"2026-12-17T18:39:10.322784+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"42fd6382"}}
+{"t":"2026-12-17T18:39:16.021086+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"42fd6382","tool_name":"mcp__smolmesh__a2a_send_task"}}
+{"t":"2026-12-17T18:39:16.022951+05:30","event":"osc7501","input":{"state":"working"}}
+{"t":"2026-12-17T18:41:00.000+05:30","check":"working"}
+{"t":"2026-12-17T18:41:16.058658+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"42fd6382","tool_name":"mcp__smolmesh__a2a_send_task"}}
+{"t":"2026-12-17T18:41:16.068015+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"42fd6382"}}
+{"t":"2026-12-17T18:41:19.5307+05:30","event":"Stop","input":{"hook_event_name":"Stop","session_id":"42fd6382","background_tasks":[{"type":"MCP task","status":"running"}],"session_crons":[]}}
+{"t":"2026-12-17T18:41:19.535+05:30","check":"waiting"}
+{"t":"2026-12-17T18:41:19.546947+05:30","event":"osc7501","input":{"state":"working","msg":"1 MCP task still running"}}
+{"t":"2026-12-17T18:41:30.000+05:30","check":"waiting"}
+{"t":"2026-12-17T18:41:30.000+05:30","check_stable_idle":false}
+{"t":"2026-12-17T18:41:54.469531+05:30","event":"osc7501","input":{"state":"working"}}
+{"t":"2026-12-17T18:41:54.478557+05:30","event":"UserPromptSubmit","input":{"hook_event_name":"UserPromptSubmit","session_id":"42fd6382"}}
+{"t":"2026-12-17T18:41:55.000+05:30","check":"working"}
+{"t":"2026-12-17T18:41:56.679565+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"42fd6382","tool_name":"Bash"}}
+{"t":"2026-12-17T18:41:56.679688+05:30","event":"osc7501","input":{"state":"working","msg":"Reading backend's committed contract and handler"}}
+{"t":"2026-12-17T18:41:56.713378+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"42fd6382","tool_name":"Bash"}}
+{"t":"2026-12-17T18:41:56.718473+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"42fd6382"}}
+{"t":"2026-12-17T18:42:06.323213+05:30","event":"osc7501","input":{"state":"working","msg":"Writing main.go"}}
+{"t":"2026-12-17T18:42:06.327358+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"42fd6382","tool_name":"Write"}}
+{"t":"2026-12-17T18:42:06.351773+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"42fd6382","tool_name":"Write"}}
+{"t":"2026-12-17T18:42:06.360022+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"42fd6382"}}
+{"t":"2026-12-17T18:42:13.063592+05:30","event":"osc7501","input":{"state":"working","msg":"Writing main_test.go"}}
+{"t":"2026-12-17T18:42:13.068423+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"42fd6382","tool_name":"Write"}}
+{"t":"2026-12-17T18:42:13.088298+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"42fd6382","tool_name":"Write"}}
+{"t":"2026-12-17T18:42:13.0946+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"42fd6382"}}
+{"t":"2026-12-17T18:42:14.588287+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"42fd6382","tool_name":"Bash"}}
+{"t":"2026-12-17T18:42:20.228089+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"42fd6382","tool_name":"Bash"}}
+{"t":"2026-12-17T18:42:20.231662+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"42fd6382"}}
+{"t":"2026-12-17T18:42:23.307999+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"42fd6382","tool_name":"Bash"}}
+{"t":"2026-12-17T18:42:23.308402+05:30","event":"osc7501","input":{"state":"working","msg":"Running frontend binary against the real backend commit"}}
+{"t":"2026-12-17T18:42:24.507029+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"42fd6382","tool_name":"Bash"}}
+{"t":"2026-12-17T18:42:24.514817+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"42fd6382"}}
+{"t":"2026-12-17T18:42:26.977543+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"42fd6382","tool_name":"Bash"}}
+{"t":"2026-12-17T18:42:27.018765+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"42fd6382","tool_name":"Bash"}}
+{"t":"2026-12-17T18:42:27.024736+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"42fd6382"}}
+{"t":"2026-12-17T18:42:30.416253+05:30","event":"Stop","input":{"hook_event_name":"Stop","session_id":"42fd6382","background_tasks":[],"session_crons":[]}}
+{"t":"2026-12-17T18:42:30.420+05:30","check":"idle"}
+{"t":"2026-12-17T18:42:30.424339+05:30","event":"osc7501","input":{"state":"done"}}
+{"t":"2026-12-17T18:42:31.000+05:30","check":"idle"}
+{"t":"2026-12-17T18:42:32.000+05:30","check_stable_idle":false}
+{"t":"2026-12-17T18:42:32.500+05:30","check_stable_idle":true}

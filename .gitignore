@@ -21,3 +21,4 @@ spikes/*/results/*.txt
 # workspaces the agents wrote into during runs
 spikes/*/ws-*/
 skeleton/projects/
+!internal/state/testdata/*.jsonl

@@ -105,7 +105,7 @@ func runAttach(ctx context.Context, args []string, env Env) error {
 	}
 	r, err := attach(ctx, rexattach.Options{
 		Addr: server, SessionID: res.SessionID, Session: res.Session, Window: w,
-		ReadOnly: *readOnly, Detach: key, Version: Version, Title: "smolmesh: " + agent,
+		ReadOnly: *readOnly, Detach: key, Version: Version, Title: "smolmesh: " + agent + " (" + *detachKey + " detaches)",
 		In: in, Out: out, Resized: resized,
 		Size: func() (int, int, error) { return term.GetSize(int(out.Fd())) },
 	})

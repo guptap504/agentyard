@@ -258,6 +258,10 @@ func TestStartStopRestartAttach(t *testing.T) {
 	run(t, m, key("s")) // backend is idle: stop
 	run(t, m, key("down"), key("s"), key("r"), key("o"))
 	run(t, m, key("enter"))
+	if s := screen(m); !strings.Contains(s, "Attaching to frontend") || !strings.Contains(s, `ctrl-\ to come back`) {
+		t.Errorf("no attach notice:\n%s", s)
+	}
+	run(t, m, attachNowMsg{"frontend"})
 	for _, c := range []string{"stop backend", "start [frontend]", "restart frontend", "open frontend", "attach frontend"} {
 		if !b.did(c) {
 			t.Errorf("no %q in %v", c, b.calls)

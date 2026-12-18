@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -13,6 +14,27 @@ import (
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/state"
 )
+
+// attachNotice is how long the "ctrl-\ comes back" screen shows before an
+// attach takes the terminal: once Claude draws, nothing says how to leave.
+const attachNotice = 1500 * time.Millisecond
+
+// attachNowMsg ends the notice: the attach starts.
+type attachNowMsg struct{ agent string }
+
+func (m *Model) attachNow(a string) tea.Cmd {
+	m.attaching = ""
+	cmd := m.b.AttachCommand(a)
+	return tea.ExecProcess(cmd, func(err error) tea.Msg { return attachedMsg{agent: a, err: err} })
+}
+
+func (m *Model) attachScreen() string {
+	box := sTitle.Render("Attaching to "+m.attaching) + "\n\n" +
+		"Its Claude takes over this terminal: type to it as in Rex.app.\n\n" +
+		"Press " + sKey.Render("ctrl-\\") + " to come back here. The agent keeps running.\n\n" +
+		sFaint.Render("(the window title says so too)")
+	return overlay(strings.Repeat("\n", m.h), sModal.Render(box), m.w, m.h)
+}
 
 // agentsView is the Agents tab: every agent on the left, the selected
 // one's details on the right.
@@ -85,8 +107,8 @@ func (v *agentsView) key(m *Model, k tea.KeyPressMsg) tea.Cmd {
 			m.say("workers have no session of their own to attach to; their window is in the project's session", true)
 			return nil
 		}
-		cmd := m.b.AttachCommand(a)
-		return tea.ExecProcess(cmd, func(err error) tea.Msg { return attachedMsg{agent: a, err: err} })
+		m.attaching = a
+		return tea.Tick(attachNotice, func(time.Time) tea.Msg { return attachNowMsg{a} })
 	case "s":
 		if worker {
 			m.say("an ephemeral worker ends with its task (smolmesh discard removes one now)", true)

@@ -48,8 +48,9 @@ type Model struct {
 	peers    peersView
 	events   eventsView
 
-	modal modal // nil: none
-	help  bool
+	modal     modal  // nil: none
+	attaching string // the agent the attach notice is for
+	help      bool
 
 	toast      string
 	toastErr   bool
@@ -229,6 +230,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.say("back from "+msg.agent+"; it keeps running", false)
 		}
 		return m, m.snapshot()
+	case attachNowMsg:
+		if m.attaching == msg.agent {
+			return m, m.attachNow(msg.agent)
+		}
+		return m, nil
 	case planMsg, addedMsg:
 		if m.modal != nil {
 			md, cmd := m.modal.update(m, msg)
@@ -365,6 +371,8 @@ func (m *Model) render() string {
 	body = lipgloss.NewStyle().Height(bodyH).MaxHeight(bodyH).Render(body)
 	screen := header + "\n" + body + "\n" + footer
 	switch {
+	case m.attaching != "":
+		return m.attachScreen()
 	case m.help:
 		return overlay(screen, m.helpView(), m.w, m.h)
 	case m.modal != nil:
@@ -492,7 +500,7 @@ func (m *Model) hints() string {
 	var h [][2]string
 	switch m.tab {
 	case tabAgents:
-		h = [][2]string{{"enter", "attach"}, {"s", "start/stop"}, {"r", "restart"}, {"e", "edit"}, {"o", "Rex.app"}, {"a", "add"}, {"x", "remove"}}
+		h = [][2]string{{"enter", "attach (ctrl-\\ back)"}, {"s", "start/stop"}, {"r", "restart"}, {"e", "edit"}, {"o", "Rex.app"}, {"a", "add"}, {"x", "remove"}}
 	case tabMessages:
 		h = [][2]string{{"↑↓", "task"}, {"enter", "details"}, {"y", "accept/approve"}, {"n", "deny/defer"}, {"x", "kill trace"}, {"p", "pause trace"}}
 	case tabPeers:

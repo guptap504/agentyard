@@ -37,8 +37,14 @@ type Backend interface {
 	Restart(ctx context.Context, agent string) error
 	ShowInRex(ctx context.Context, agent string) (string, error) // a note to show, such as a hint
 	Down(ctx context.Context) error                              // every agent and the daemon
-	// AttachCommand is `smolmesh attach <agent>`, to run on this terminal.
-	AttachCommand(agent string) *exec.Cmd
+	// AttachCommand is `smolmesh attach`, to run on this terminal, and
+	// after it exits, where the user left it (their last agent and window,
+	// which they may have switched to while attached; zero if unknown).
+	AttachCommand(req AttachRequest) (cmd *exec.Cmd, landed func() Spot)
+	// Look reads an agent's windows and the last lines of one (window ""
+	// = its own), for the preview. It starts nothing: a stopped agent has
+	// no windows.
+	Look(ctx context.Context, agent, window string, lines int) (Look, error)
 
 	// Tasks and emergencies. An empty trace means every trace.
 	Accept(ctx context.Context, task string) error

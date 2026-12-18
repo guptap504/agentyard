@@ -48,8 +48,9 @@ type Model struct {
 	peers    peersView
 	events   eventsView
 
-	modal     modal  // nil: none
-	attaching string // the agent the attach notice is for
+	modal     modal         // nil: none
+	attaching string        // the agent the attach notice is for
+	attachReq AttachRequest // what it attaches to
 	help      bool
 
 	toast      string
@@ -89,6 +90,7 @@ type doneMsg struct {
 type attachedMsg struct {
 	agent string
 	err   error
+	at    Spot // where the user left (they may have switched while attached)
 }
 
 // --- commands ---
@@ -179,12 +181,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.agents.clamp(len(m.snap.Cards))
 		m.messages.clamp(m.snap)
 		m.peers.clamp(m.snap)
+		look := m.refreshLook()
 		if m.snap.Daemon != nil {
-			return m, m.subscribe()
+			return m, tea.Batch(m.subscribe(), look)
+		}
+		return m, look
+	case tickMsg:
+		return m, tea.Batch(m.snapshot(), m.readLog(), tick(), m.refreshLook())
+	case lookMsg:
+		m.agents.gotLook(msg)
+		if msg.window != m.agents.winID {
+			return m, m.refreshLook() // the user picked another window meanwhile
 		}
 		return m, nil
-	case tickMsg:
-		return m, tea.Batch(m.snapshot(), m.readLog(), tick())
 	case logMsg:
 		if msg.err == nil {
 			m.messages.add(msg.lines)
@@ -224,12 +233,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.snapshot()
 	case attachedMsg:
+		from := msg.agent
+		if msg.at.Agent != "" {
+			from = msg.at.Agent
+			m.selectSpot(msg.at)
+		}
 		if msg.err != nil {
 			m.say(fmt.Sprintf("attach %s: %v", msg.agent, msg.err), true)
 		} else {
-			m.say("back from "+msg.agent+"; it keeps running", false)
+			m.say("back from "+from+"; it keeps running", false)
 		}
-		return m, m.snapshot()
+		return m, tea.Batch(m.snapshot(), m.refreshLook())
 	case attachNowMsg:
 		if m.attaching == msg.agent {
 			return m, m.attachNow(msg.agent)
@@ -271,13 +285,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "tab":
 		m.tab = (m.tab + 1) % tab(len(tabNames))
-		return m, nil
+		return m, m.refreshLook()
 	case "shift+tab":
 		m.tab = (m.tab + tab(len(tabNames)) - 1) % tab(len(tabNames))
-		return m, nil
+		return m, m.refreshLook()
 	case "1", "2", "3", "4":
 		m.tab = tab(k.String()[0] - '1')
-		return m, nil
+		return m, m.refreshLook()
 	case "ctrl+r":
 		return m, m.snapshot()
 	case "P":
@@ -316,6 +330,20 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.events.key(m, k)
 	}
 	return m, nil
+}
+
+// selectSpot selects an agent (and its window) in the Agents tab.
+func (m *Model) selectSpot(at Spot) {
+	for i, c := range m.snap.Cards {
+		if c.Address == at.Agent {
+			if m.agents.sel != i || m.agents.lookAgent != at.Agent {
+				m.agents.look, m.agents.lookAgent = Look{}, at.Agent
+			}
+			m.agents.sel, m.agents.winID = i, at.Window
+			m.tab = tabAgents
+			return
+		}
+	}
 }
 
 func (m *Model) togglePauseAll() tea.Cmd {
@@ -500,7 +528,7 @@ func (m *Model) hints() string {
 	var h [][2]string
 	switch m.tab {
 	case tabAgents:
-		h = [][2]string{{"enter", "attach (ctrl-\\ back)"}, {"s", "start/stop"}, {"r", "restart"}, {"e", "edit"}, {"o", "Rex.app"}, {"a", "add"}, {"x", "remove"}}
+		h = [][2]string{{"enter", "attach (ctrl-\\ back)"}, {"←→", "window"}, {"c", "shell"}, {"s", "start/stop"}, {"r", "restart"}, {"e", "edit"}, {"o", "Rex.app"}, {"a", "add"}, {"x", "remove"}}
 	case tabMessages:
 		h = [][2]string{{"↑↓", "task"}, {"enter", "details"}, {"y", "accept/approve"}, {"n", "deny/defer"}, {"x", "kill trace"}, {"p", "pause trace"}}
 	case tabPeers:
@@ -527,7 +555,10 @@ func (m *Model) helpView() string {
 		{"ctrl+r", "refresh now"},
 		{"", ""},
 		{"Agents", ""},
-		{"enter", "attach: the agent's Claude in this terminal; ctrl-\\ comes back here"},
+		{"enter", "attach: the agent's Claude (or the window picked) in this terminal; ctrl-\\ comes back here"},
+		{"← →", "pick one of the agent's windows (claude, shells, nvim…): the preview shows it"},
+		{"c", "a new shell in the agent's VM, attached"},
+		{"v", "the preview fills the panel / back"},
 		{"s / r", "start or stop / restart (picks up config changes)"},
 		{"e", "edit the project's settings in mesh.yaml"},
 		{"o", "show its session in Rex.app"},
@@ -541,17 +572,31 @@ func (m *Model) helpView() string {
 		{"Peers", ""},
 		{"space / b", "allow or forbid row → column / both ways"},
 	}
+	attached := [][2]string{{"While attached: ctrl-] then", ""}}
+	for _, k := range AttachKeys {
+		attached = append(attached, [2]string{keyLabel(k.Keys), k.Doc})
+	}
+	attached = append(attached, [2]string{"ctrl-]", "types ctrl-] itself; esc cancels"}, [2]string{"ctrl-\\", "alone: back here"})
+	col := func(rows [][2]string) string {
+		var b strings.Builder
+		for _, r := range rows {
+			switch {
+			case r[0] == "" && r[1] == "":
+				b.WriteString("\n")
+			case r[1] == "":
+				b.WriteString(sBold.Render(r[0]) + "\n")
+			default:
+				b.WriteString(sKey.Render(fit(r[0], 10)) + " " + r[1] + "\n")
+			}
+		}
+		return strings.TrimRight(b.String(), "\n")
+	}
 	var b strings.Builder
 	b.WriteString(sTitle.Render("Keys") + "\n\n")
-	for _, r := range rows {
-		switch {
-		case r[0] == "" && r[1] == "":
-			b.WriteString("\n")
-		case r[1] == "":
-			b.WriteString(sBold.Render(r[0]) + "\n")
-		default:
-			b.WriteString(sKey.Render(fit(r[0], 10)) + " " + r[1] + "\n")
-		}
+	if two := lipgloss.JoinHorizontal(lipgloss.Top, col(rows), "    ", col(attached)); lipgloss.Width(two)+6 <= m.w {
+		b.WriteString(two + "\n")
+	} else {
+		b.WriteString(col(append(append(rows, [2]string{"", ""}), attached...)) + "\n")
 	}
 	b.WriteString("\n" + sFaint.Render("any key closes this"))
 	return sModal.Render(b.String())

@@ -674,3 +674,70 @@ func TestITViewAttachedTerminal(t *testing.T) {
 		t.Fatalf("after detach: View = %+v", v)
 	}
 }
+
+// A GUI keeps a terminal attached while it's off screen, and lets go of
+// the block then (Options.Own): the pane isn't watched, and output still
+// comes.
+func TestITAttachLetsGo(t *testing.T) {
+	s := startServer(t)
+	ctx := t.Context()
+	b := s.newSession(ctx, s.label, "agent", "/bin/sh", "-c", "echo READY; while read l; do echo got-$l; done")
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	own := make(chan bool, 1)
+	out := &syncBuf{}
+	actx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := rexattach.Attach(actx, rexattach.Options{Addr: s.addr, SessionID: b.SessionID, Block: b.ID, In: pr, Out: out, NoDetach: true, Own: own,
+			Size: func() (int, int, error) { return 80, 24, nil }})
+		done <- err
+	}()
+	watched := func(want bool) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			v, err := s.drv.View(ctx, b.SessionID)
+			if err == nil && v.Watched(b.ID) == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("want watched=%v, View = %+v, %v", want, v, err)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	watched(true)
+	own <- false
+	watched(false)
+	pw.Write([]byte("hidden\r"))
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(out.String(), "got-hidden") {
+		if time.Now().After(deadline) {
+			t.Fatalf("no output while let go: %q", out.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	own <- true
+	watched(true)
+	cancel()
+	<-done
+}
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}

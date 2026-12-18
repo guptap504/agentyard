@@ -37,6 +37,14 @@ type Options struct {
 	// another attach, instead of scrolling the screen into the scrollback.
 	Clear bool
 
+	// Own, when set, says whether the attach holds the block: true takes
+	// it (and sets its size again), false lets it go while output and
+	// input go on. Holding the block is what tells smolmesh a person is
+	// at the pane, so a GUI that keeps terminals alive while they're off
+	// screen lets go of those (inbound: auto unless active). It starts
+	// held.
+	Own <-chan bool
+
 	In      io.Reader                          // the user's keys (a terminal in raw mode)
 	Out     io.Writer                          // the user's terminal
 	Size    func() (cols, rows int, err error) // the user's terminal size
@@ -318,12 +326,28 @@ func (a *attacher) run(ctx context.Context) (Result, error) {
 		select {
 		case <-a.o.Resized:
 			a.resize(ctx)
+		case own := <-a.o.Own:
+			a.own(ctx, own)
 		case e := <-done:
 			return e.res, e.err
 		case <-ctx.Done():
 			return Result{Reason: "interrupted"}, ctx.Err()
 		}
 	}
+}
+
+// own takes the block or lets it go (Options.Own). A failure is left be:
+// the next change tries again, and the attach goes on either way.
+func (a *attacher) own(ctx context.Context, own bool) {
+	if a.o.ReadOnly {
+		return
+	}
+	if own {
+		a.ct.call(ctx, "session.own_block", map[string]any{"session_id": a.sid, "block_ids": []string{a.bid}, "mode": "take"}, nil)
+		a.resize(ctx)
+		return
+	}
+	a.ct.call(ctx, "session.disown_block", map[string]any{"session_id": a.sid, "block_ids": []string{a.bid}}, nil)
 }
 
 func blockClosed(raw json.RawMessage, bid string) bool {

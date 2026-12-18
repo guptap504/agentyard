@@ -2,7 +2,6 @@ package broker
 
 import (
 	"context"
-	"github.com/smolmesh/smolmesh/internal/spec"
 	"strings"
 	"time"
 
@@ -121,7 +120,7 @@ func (b *Broker) launchTimedOut(a *agent, rep *progress.Reporter, msg, hint stri
 			return
 		}
 		a.launchErr = reason
-		host := b.cfg.Isolation == spec.IsolationNone
+		host := b.unisolated(a.spec)
 		b.mu.Unlock()
 		b.publish()
 		if host {

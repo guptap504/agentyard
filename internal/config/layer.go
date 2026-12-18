@@ -63,6 +63,7 @@ type Layer struct {
 
 	// personal policy: mesh.yaml only
 	Lifecycle        Opt[string]
+	Isolation        Opt[string]        // Isolations; unset: the best the machine has
 	Ephemeral        Opt[Ephemeral]     // lifecycle: ephemeral's workers (P10)
 	IdleTimeout      Opt[time.Duration] // 0 = off
 	Inbound          Opt[string]
@@ -152,7 +153,22 @@ type HarnessAuth struct {
 }
 
 // AuthModes are the auth modes a harness entry may name (§6).
-var AuthModes = []string{"api_key", "reuse", "login"}
+var AuthModes = []string{"api_key", "reuse", "login", AuthForward}
+
+// AuthForward: a short-lived access token from the machine you work on
+// (the one whose daemon links to this one), never its refresh token; for
+// a machine with no login of its own.
+const AuthForward = "forward"
+
+// Isolation levels (isolation:). Unset is the best the machine has.
+const (
+	IsolationVM     = "vm"     // a smolvm microVM
+	IsolationGVisor = "gvisor" // a rootless gVisor sandbox (P16; not built yet)
+	IsolationNone   = "none"   // on the host, as the user
+)
+
+// Isolations are the values isolation: may take.
+var Isolations = []string{IsolationVM, IsolationGVisor, IsolationNone}
 
 // SecretRef points at a secret on the host. smolmesh reads it at spawn; the
 // value never appears in config, command lines, templates or the VM.
@@ -231,6 +247,7 @@ var fields = []field{
 		}
 	}},
 	{"ephemeral", meshOnly, parseEphemeral},
+	{"isolation", meshOnly, enumField(Isolations, func(l *Layer) *Opt[string] { return &l.Isolation })},
 	{"idle_timeout", meshOnly, parseIdleTimeout},
 	{"inbound", meshOnly, enumField(inbounds, func(l *Layer) *Opt[string] { return &l.Inbound })},
 	{"approval_required", meshOnly, func(d *decoder, n *yaml.Node, w string, l *Layer) {
@@ -608,7 +625,7 @@ func parseAuth(d *decoder, n *yaml.Node, w string, l *Layer) {
 			}
 			auth[h] = ha
 		case isNull(v) || len(resolve(v).Content) == 0:
-			d.errorf(v, "%s: expected {api_key: keychain:<service>} or {mode: reuse|login}; leave the harness out for its default", what)
+			d.errorf(v, "%s: expected {api_key: keychain:<service>} or {mode: reuse|login|forward}; leave the harness out for its default", what)
 		}
 	})
 	l.Auth = some(auth)
@@ -644,3 +661,6 @@ func contains(list []string, s string) bool {
 	}
 	return false
 }
+
+// ParseSecretRef is parseSecretRef for callers outside the parser.
+func ParseSecretRef(s string) (SecretRef, error) { return parseSecretRef(s) }

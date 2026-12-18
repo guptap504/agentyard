@@ -58,7 +58,11 @@ type Host struct {
 	// NoAutostart: the link doesn't start a daemon on the host when none
 	// runs (use it when a systemd unit owns the daemon there).
 	NoAutostart bool
-	Line        int
+	// ForwardLogin: when the host has no Claude login of its own, this
+	// machine answers its request with a short-lived access token of its
+	// own login, never the refresh token (forward_login: true).
+	ForwardLogin bool
+	Line         int
 }
 
 // Dials reports whether this daemon keeps a link to the host itself.
@@ -151,7 +155,7 @@ func ParseMesh(file string, data []byte, home string) (*Mesh, error) {
 }
 
 func (m *Mesh) parseHosts(d *decoder, n *yaml.Node) {
-	keys := []string{"url", "smolmesh", "home", "ssh_args", "autostart"}
+	keys := []string{"url", "smolmesh", "home", "ssh_args", "autostart", "forward_login"}
 	d.mapping(n, "hosts", func(name string, k, v *yaml.Node) {
 		what := "hosts." + name
 		if name == LocalHost {
@@ -193,6 +197,10 @@ func (m *Mesh) parseHosts(d *decoder, n *yaml.Node) {
 				case "autostart":
 					if b, ok := d.bool(vv, what+".autostart"); ok {
 						h.NoAutostart = !b
+					}
+				case "forward_login":
+					if b, ok := d.bool(vv, what+".forward_login"); ok {
+						h.ForwardLogin = b
 					}
 				default:
 					d.unknownKey(kk, what, keys, "")

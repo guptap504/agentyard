@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/creds"
 	"github.com/smolmesh/smolmesh/internal/driver/fake"
 	"github.com/smolmesh/smolmesh/internal/link"
 	"github.com/smolmesh/smolmesh/internal/spec"
@@ -433,7 +434,7 @@ func startTestDaemon(t *testing.T, ctx context.Context, tmp, home string, lo Lin
 	done := make(chan error, 1)
 	go func() {
 		done <- Run(dctx, Options{
-			Dir: home, UserHome: tmp, GuestBinary: guest, Log: td.log, Getenv: func(string) string { return "" },
+			Dir: home, UserHome: tmp, GuestBinary: guest, Log: td.log, Getenv: testGetenv(home),
 			Drivers: &Drivers{VM: fake.NewVM(), Rex: rex, Templates: tpl, Harness: &fake.Harness{}},
 			Link:    lo,
 			Started: func(d *Daemon) { ready <- d },
@@ -638,4 +639,17 @@ func (r *callResult) messages() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.progress)
+}
+
+// testGetenv points a test daemon's Claude login at <home>/test-token
+// when the test wrote one, so no test reads the Keychain.
+func testGetenv(home string) func(string) string {
+	return func(k string) string {
+		if p := filepath.Join(home, "test-token"); k == creds.EnvTokenFile {
+			if _, err := os.Stat(p); err == nil {
+				return p
+			}
+		}
+		return ""
+	}
 }

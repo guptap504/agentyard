@@ -340,6 +340,21 @@ func (r *Reporter) Skip(step, msg string, detail map[string]any) { r.emit(step, 
 // Warn emits something to look at; nothing was stopped.
 func (r *Reporter) Warn(step, msg string, detail map[string]any) { r.emit(step, Warn, msg, detail, 0) }
 
+// Relay passes on an event another reporter made (another machine's
+// setup, say) as this reporter's: its agent and op, its step, status,
+// message and detail.
+func (r *Reporter) Relay(e Event) {
+	if r == nil {
+		return
+	}
+	if e.Status == Fail {
+		r.mu.Lock()
+		r.failed = true
+		r.mu.Unlock()
+	}
+	r.emit(e.Step, e.Status, e.Msg, e.Detail, e.Elapsed)
+}
+
 // Fail emits the step's failure. detail may be nil; the error and hint
 // are added to it.
 func (r *Reporter) Fail(step, msg string, err error, hint string, detail map[string]any) {

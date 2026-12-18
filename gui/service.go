@@ -390,7 +390,7 @@ func (s *Service) PickFolder() (string, error) {
 // PlanAdd works out what adding a folder writes (detecting its
 // toolchain). It writes nothing; Add(plan.token) does.
 func (s *Service) PlanAdd(req AddRequest) (AddPlan, error) {
-	p, err := s.b.PlanAdd(s.ctx, ui.AddRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, Detect: req.Detect})
+	p, err := s.b.PlanAdd(s.ctx, ui.AddRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, Detect: req.Detect, Isolation: req.Isolation, Auth: req.Auth})
 	if err != nil {
 		return AddPlan{}, err
 	}
@@ -413,6 +413,19 @@ func (s *Service) Add(token string) error {
 	}
 	defer s.forceRefresh()
 	return s.b.Add(s.ctx, p)
+}
+
+// Machine is what a machine offers an agent ("" = this one): isolation
+// levels, logins, harnesses and models, for the setup forms.
+func (s *Service) Machine(host string) (Machine, error) {
+	m, err := s.b.Machine(s.ctx, host)
+	return machineOf(m), err
+}
+
+// ForwardLogin lets a host with no Claude login borrow short-lived access
+// tokens of this machine's login, or stops it.
+func (s *Service) ForwardLogin(host string, on bool) error {
+	return s.b.ForwardLogin(host, on)
 }
 
 func (s *Service) GetSettings(agent string) (Settings, error) {

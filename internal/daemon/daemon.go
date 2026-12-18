@@ -13,7 +13,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	hostdrv "github.com/smolmesh/smolmesh/internal/driver/host"
 	"io"
 	"log/slog"
 	"maps"
@@ -111,8 +110,9 @@ type Daemon struct {
 	notice       string            // every harness's notice, joined
 	notices      map[string]string // per harness: the login notice (§11 decision 6)
 	lastErr      string
-	unisolated   bool // no sandbox: agents run on the host as the user (setup.SandboxNone)
-	refreshing   bool // the login refresh loop runs
+	claudeSrc    creds.Source // this machine's own Claude login, which Login forwards (never a forwarded one)
+	unisolated   bool         // no sandbox: agents run on the host as the user (setup.SandboxNone)
+	refreshing   bool         // the login refresh loop runs
 	startRefresh func()
 	// agy's login refresh loop (auth reuse), separate from Claude's.
 	agyLogin        time.Time
@@ -199,7 +199,15 @@ func Run(ctx context.Context, o Options) error {
 	if o.RexServer != "" {
 		rexOpts = append(rexOpts, rex.WithServer(o.RexServer))
 	}
-	src := creds.FromEnv(o.Getenv, creds.HostRunner)
+	// This machine's own Claude login (the Keychain on macOS, Claude's
+	// credentials file on Linux), then, when it has none, a short-lived
+	// token forwarded by a machine you work on that dials this one and
+	// allows it (hosts.<this>.forward_login there).
+	own := creds.FromEnv(o.Getenv, creds.HostRunner)
+	if runtime.GOOS != "darwin" && o.Getenv(creds.EnvTokenFile) == "" {
+		own = creds.ClaudeFile{Path: filepath.Join(o.UserHome, ".claude", ".credentials.json")}
+	}
+	src := creds.Fallback{own, creds.SourceFunc(func(ctx context.Context) (creds.Login, error) { return d.forwardedLogin(ctx) })}
 	agySrc := creds.AgyFromEnv(o.Getenv, creds.HostRunner)
 	// agy's default auth: reuse when the host login is fresh, else login.
 	if o.Drivers == nil {
@@ -207,7 +215,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	d = &Daemon{o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
+	d = &Daemon{claudeSrc: own, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
 	bcfg := broker.Config{
 		Dir: o.Dir, Mesh: mesh, TZ: o.TZ, Options: o.Broker,
 		VM: vm, Rex: rex.New(rexOpts...), Templates: &template.Builder{VM: vm, Disk: check},
@@ -224,17 +232,15 @@ func Run(ctx context.Context, o Options) error {
 			return spec.Resolve(d.Broker.Mesh(), addr)
 		},
 	}
-	// No sandbox on this machine (setup's SandboxNone): agents run on the
-	// host, as the user, and every start says so.
+	// Agents with isolation: none, and every agent on a machine with no
+	// sandbox (setup's SandboxNone), run on the host as the user; every
+	// start of one says so.
+	if exe, err := os.Executable(); err == nil {
+		bcfg.HostExe = exe
+	}
+	bcfg.UserHome, bcfg.HostUser = o.UserHome, setupUser()
 	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox == setup.SandboxNone {
-		exe, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		bcfg.Isolation, bcfg.HostExe, bcfg.UserHome = spec.IsolationNone, exe, o.UserHome
-		bcfg.HostUser = setupUser()
-		bcfg.VM, bcfg.Templates = hostdrv.VM{}, hostdrv.Templates{}
-		bcfg.Harness = harness.Mux{Claude: hostdrv.Harness{}}
+		bcfg.Isolation = spec.IsolationNone
 		bcfg.HostWhy = man.SandboxWhy
 		if man.Upgrade != nil {
 			bcfg.HostWhy += "; an admin step would isolate them: smolmesh setup --check"
@@ -793,4 +799,20 @@ func setupUser() string {
 		return u.Username
 	}
 	return "this user"
+}
+
+// forwardedLogin asks the machines that dial this one for a short-lived
+// access token of their Claude login (link.Manager.Login).
+func (d *Daemon) forwardedLogin(ctx context.Context) (creds.Login, error) {
+	mgr := d.links.Load()
+	if mgr == nil {
+		return creds.Login{}, fmt.Errorf("%w: and no linked machine to forward one", creds.ErrNoLogin)
+	}
+	r, from, err := mgr.Login(ctx, "claude")
+	if err != nil {
+		return creds.Login{}, fmt.Errorf("%w: none forwarded either (%v)", creds.ErrNoLogin, err)
+	}
+	d.log.Info("using a short-lived Claude access token forwarded by "+from, "expires", time.UnixMilli(r.ExpiresAt).Format(time.RFC3339))
+	return creds.Login{AccessToken: r.AccessToken, Meta: creds.Meta{ExpiresAt: r.ExpiresAt, Scopes: r.Scopes,
+		SubscriptionType: r.SubscriptionType, RateLimitTier: r.RateLimitTier}}, nil
 }

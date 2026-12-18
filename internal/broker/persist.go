@@ -221,11 +221,16 @@ func (b *Broker) load() (map[string]agentRecord, error) {
 // paths, so another home's VM never matches).
 func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	ctx := b.ctx
-	m, err := b.cfg.VM.Machine(ctx, vmName(a.spec))
+	m, err := b.vmOf(a.spec).Machine(ctx, vmName(a.spec))
 	if err != nil {
 		return fmt.Errorf("broker: %s: %w", a.addr, err)
 	}
 	blk := rec.Block
+	if b.unisolated(a.spec) {
+		// No VM: the host always "runs", so only a recorded block says the
+		// agent might, and nothing is swept.
+		m = driver.Machine{Name: m.Name, Exists: blk.ID != "", Running: blk.ID != ""}
+	}
 	how := "stopped"
 	rex := b.cfg.Rex
 	vmDown := false // rex: vm: the VM runs, but its Rex server doesn't answer
@@ -388,7 +393,7 @@ func (b *Broker) ours(a *agent, m driver.Machine, rec agentRecord) bool {
 	if create == rec.Create {
 		return true
 	}
-	p, err := spec.PlanSpawn(a.spec, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome})
+	p, err := spec.PlanSpawn(a.spec, b.planEnv())
 	return err == nil && p.Instance.Labels[spec.LabelCreate] == create
 }
 

@@ -1,0 +1,141 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// SetHost adds hosts.<h.Name> to mesh.yaml as one line: its url, and the
+// smolmesh command and home there when set. The rest of the file stays as
+// it was. A host that's already there is replaced the same way only when
+// its line can be found; otherwise the file is left alone and an error
+// says to edit it.
+func SetHost(path, home string, h Host) error {
+	if err := ValidName(h.Name); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		data, err = []byte("version: 1\n"), nil
+	}
+	if err != nil {
+		return err
+	}
+	file := AbbrevPath(path, home)
+	m, err := ParseMesh(file, data, home)
+	if err != nil {
+		return fmt.Errorf("%w\n(fix %s before editing it with smolmesh)", err, file)
+	}
+	if m.Project(h.Name) != nil || m.Orchestrator(h.Name) != nil {
+		return fmt.Errorf("%s is already an agent's name; give the host another", h.Name)
+	}
+	line, err := hostLine(h)
+	if err != nil {
+		return err
+	}
+	out, ok := []byte(nil), false
+	if old := m.Host(h.Name); old != nil {
+		out, ok = replaceLine(data, old.Line, h.Name, line)
+		if !ok {
+			return fmt.Errorf("hosts.%s is already in %s, over several lines: edit it there", h.Name, file)
+		}
+	} else if out, ok = insertSectionText(data, "hosts", line); !ok {
+		// No hosts: yet (or an empty one): a new section after version:.
+		out, ok = newSection(data, "hosts", line)
+	}
+	if !ok {
+		return fmt.Errorf("couldn't add hosts.%s to %s: add it by hand: hosts:\n  %s", h.Name, file, line)
+	}
+	if _, err := ParseMesh(file, out, home); err != nil {
+		return fmt.Errorf("the edited config would be invalid, so %s was not changed:\n%w", file, err)
+	}
+	return WriteFileAtomic(path, out)
+}
+
+// hostLine is "<name>: { url: …, smolmesh: … }\n", or "<name>: {}\n" for
+// a host that dials in and is never dialled.
+func hostLine(h Host) (string, error) {
+	if h.URL == "" && h.Smolmesh == "" && h.Home == "" && len(h.SSHArgs) == 0 && !h.NoAutostart && !h.ForwardLogin {
+		return h.Name + ": {}\n", nil
+	}
+	var parts []string
+	add := func(k, v string) error {
+		b, err := yaml.Marshal(v)
+		if err != nil {
+			return err
+		}
+		parts = append(parts, k+": "+strings.TrimSpace(string(b)))
+		return nil
+	}
+	if h.URL != "" {
+		if err := add("url", h.URL); err != nil {
+			return "", err
+		}
+	}
+	if h.Smolmesh != "" {
+		if err := add("smolmesh", h.Smolmesh); err != nil {
+			return "", err
+		}
+	}
+	if h.Home != "" {
+		if err := add("home", h.Home); err != nil {
+			return "", err
+		}
+	}
+	if len(h.SSHArgs) > 0 {
+		var q []string
+		for _, a := range h.SSHArgs {
+			b, err := yaml.Marshal(a)
+			if err != nil {
+				return "", err
+			}
+			q = append(q, strings.TrimSpace(string(b)))
+		}
+		parts = append(parts, "ssh_args: ["+strings.Join(q, ", ")+"]")
+	}
+	if h.NoAutostart {
+		parts = append(parts, "autostart: false")
+	}
+	if h.ForwardLogin {
+		parts = append(parts, "forward_login: true")
+	}
+	return h.Name + ": { " + strings.Join(parts, ", ") + " }\n", nil
+}
+
+// replaceLine swaps line n (1-based) for "<indent>" + text when it's a
+// one-line "name: …" entry.
+func replaceLine(data []byte, n int, name, text string) ([]byte, bool) {
+	lines := strings.SplitAfter(string(data), "\n")
+	if n < 1 || n > len(lines) {
+		return nil, false
+	}
+	l := lines[n-1]
+	trim := strings.TrimLeft(l, " ")
+	if !strings.HasPrefix(trim, name+":") || !strings.Contains(trim, "{") || !strings.Contains(trim, "}") {
+		return nil, false
+	}
+	lines[n-1] = l[:len(l)-len(trim)] + text
+	return []byte(strings.Join(lines, "")), true
+}
+
+// newSection inserts "<section>:\n  <line>" after the version: line (or
+// at the top), followed by a blank line.
+func newSection(data []byte, section, line string) ([]byte, bool) {
+	text := string(data)
+	at := 0
+	if i := strings.Index(text, "version:"); i == 0 || (i > 0 && text[i-1] == '\n') {
+		if j := strings.IndexByte(text[i:], '\n'); j >= 0 {
+			at = i + j + 1
+		}
+	}
+	out := text[:at] + section + ":\n  " + line + "\n" + text[at:]
+	if _, err := ParseMesh("mesh.yaml", []byte(out), "/"); err != nil {
+		return nil, false
+	}
+	return []byte(out), true
+}

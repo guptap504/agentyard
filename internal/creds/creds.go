@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -261,4 +262,46 @@ func FromEnv(getenv func(string) string, run Runner) Source {
 		return File{Path: p}
 	}
 	return Keychain{Run: run}
+}
+
+// ClaudeFile is Claude Code's own credentials file on Linux
+// (~/.claude/.credentials.json, the Keychain item's JSON): this account's
+// login, reused like the Keychain one on macOS. The refresh token in it is
+// never decoded.
+type ClaudeFile struct{ Path string }
+
+func (f ClaudeFile) Login(context.Context) (Login, error) {
+	b, err := os.ReadFile(f.Path)
+	defer clear(b)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Login{}, fmt.Errorf("%w: no %s (log in with claude once on this machine)", ErrNoLogin, f.Path)
+	}
+	if err != nil {
+		return Login{}, err
+	}
+	return parseClaudeCredentials(b)
+}
+
+// SourceFunc is a Source from a function (a login forwarded over a link).
+type SourceFunc func(ctx context.Context) (Login, error)
+
+func (f SourceFunc) Login(ctx context.Context) (Login, error) { return f(ctx) }
+
+// Fallback tries each source in turn: the first login wins, and when none
+// has one, the error says why for each.
+type Fallback []Source
+
+func (fb Fallback) Login(ctx context.Context) (Login, error) {
+	var errs []error
+	for _, s := range fb {
+		l, err := s.Login(ctx)
+		if err == nil {
+			return l, nil
+		}
+		errs = append(errs, err)
+	}
+	if len(errs) == 0 {
+		return Login{}, ErrNoLogin
+	}
+	return Login{}, errors.Join(errs...)
 }

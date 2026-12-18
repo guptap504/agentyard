@@ -1,0 +1,177 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/control"
+	"github.com/smolmesh/smolmesh/internal/creds"
+	"github.com/smolmesh/smolmesh/internal/setup"
+	"github.com/smolmesh/smolmesh/internal/ui"
+)
+
+// ClaudeModels are the model choices the setup forms offer for Claude
+// Code: its aliases, then pinned model IDs. Any other ID can be typed.
+var ClaudeModels = []ui.Choice{
+	{ID: "", Label: "Default", Detail: "Claude Code's own default for your plan", Available: true},
+	{ID: "opus", Label: "Opus", Detail: "the most capable Opus model", Available: true},
+	{ID: "sonnet", Label: "Sonnet", Detail: "fast and capable, for everyday work", Available: true},
+	{ID: "haiku", Label: "Haiku", Detail: "the fastest, for small tasks", Available: true},
+	{ID: "claude-fable-5-2", Label: "Fable 5.2", Detail: "pinned model ID", Available: true},
+	{ID: "claude-opus-5-5", Label: "Opus 5.5", Detail: "pinned model ID", Available: true},
+	{ID: "claude-sonnet-5-5", Label: "Sonnet 5.5", Detail: "pinned model ID", Available: true},
+	{ID: "claude-haiku-5-5", Label: "Haiku 5.5", Detail: "pinned model ID", Available: true},
+}
+
+// Machine is what a machine offers an agent: host "" is this one; a
+// host's answer comes from its daemon over the link.
+func (b *uiBackend) Machine(ctx context.Context, host string) (ui.Machine, error) {
+	if host != "" {
+		return b.remoteMachine(ctx, host)
+	}
+	man, ok := setup.Load(b.env.dir())
+	if !ok { // setup hasn't run: what it would find
+		man = setup.Manifest{}
+		if m, err := setup.Check(ctx, setup.Options{Home: b.env.dir(), User: b.env.UserHome}, nil); err == nil || errors.Is(err, setup.ErrMissing) {
+			man = m
+		}
+	}
+	return machineOf(runtime.GOOS, runtime.GOARCH, man, b.claudeLogin(ctx, man), "this machine hasn't been set up yet (smolmesh setup)"), nil
+}
+
+// machiner is a daemon connection that describes machines.
+type machiner interface {
+	Machine(ctx context.Context, host string) (control.MachineInfo, error)
+}
+
+func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine, error) {
+	src, err := b.src(ctx)
+	if err != nil {
+		return ui.Machine{}, err
+	}
+	mc, ok := src.(machiner)
+	if !ok {
+		return ui.Machine{}, errors.New("the daemon can't describe other machines")
+	}
+	mi, err := mc.Machine(ctx, host)
+	if err != nil {
+		if strings.Contains(err.Error(), "unknown method") || strings.Contains(err.Error(), "unknown control method") {
+			return ui.Machine{}, fmt.Errorf("%s's smolmesh is older than this one: run smolmesh host add %s again to update it", host, host)
+		}
+		return ui.Machine{}, fmt.Errorf("asking %s: %w", host, err)
+	}
+	var man setup.Manifest
+	if len(mi.Manifest) > 0 {
+		_ = json.Unmarshal(mi.Manifest, &man)
+	}
+	l := ui.Login{Harness: "claude", Known: true, Here: mi.ClaudeLogin, ForwardFrom: b.selfName(), Forwarding: mi.ForwardLogin}
+	switch {
+	case mi.ClaudeLogin:
+		l.Detail = "its own Claude login, reused"
+	case mi.ForwardLogin:
+		l.CanForward, l.Detail = true, "no Claude login of its own: agents in microVMs there get short-lived tokens from "+l.ForwardFrom+" while it's linked"
+	default:
+		l.CanForward, l.Detail = true, "no Claude login of its own yet"
+	}
+	m := machineOf(mi.OS, mi.Arch, man, l, host+" hasn't been set up yet (smolmesh host add "+host+")")
+	m.Host = host
+	if man.Sandbox == setup.SandboxNone {
+		for i := range m.Sandboxes {
+			if m.Sandboxes[i].ID == config.IsolationNone {
+				m.Sandboxes[i].Detail = "Claude Code on " + host + " as your account there: it can read and change everything that account can, so it asks before each tool use"
+			}
+		}
+	}
+	return m, nil
+}
+
+func (b *uiBackend) selfName() string {
+	if m, err := config.LoadMesh(config.MeshFile(b.env.dir()), b.env.UserHome); err == nil {
+		return m.SelfName()
+	}
+	return "this machine"
+}
+
+// machineOf builds the forms' options from a machine's setup manifest.
+func machineOf(goos, arch string, man setup.Manifest, login ui.Login, unset string) ui.Machine {
+	m := ui.Machine{Platform: platformName(goos, arch)}
+	vm := ui.Sandbox{ID: config.IsolationVM, Label: "MicroVM", Detail: "its own Linux VM (smolvm): only its project folder and the hosts you allow; your account and files stay out of reach", Isolated: true}
+	switch {
+	case man.Sandbox == setup.SandboxSmolvm:
+		vm.Available = true
+	case man.Sandbox == setup.SandboxNone:
+		vm.Why = man.SandboxWhy
+		if u := man.Upgrade; u != nil {
+			vm.Upgrade = &ui.Upgrade{Command: u.Command, Then: u.Then}
+		}
+	default:
+		vm.Why = unset
+	}
+	gv := ui.Sandbox{ID: config.IsolationGVisor, Label: "gVisor sandbox", Detail: "a user-space kernel for Linux machines without a hypervisor", Isolated: true,
+		Why: "not built yet: it's planned for Linux machines without KVM"}
+	none := ui.Sandbox{ID: config.IsolationNone, Label: "No isolation", Available: true,
+		Detail: "your own Claude Code on this machine, as you: it can read and change everything your account can, so it asks before each tool use"}
+	m.Sandboxes = []ui.Sandbox{vm, gv, none}
+	m.Default = config.IsolationNone
+	if vm.Available {
+		m.Default = config.IsolationVM
+	}
+	m.Logins = []ui.Login{login}
+	m.Harnesses = []ui.Choice{
+		{ID: "claude", Label: "Claude Code", Detail: "Anthropic's coding agent", Available: true},
+		{ID: "agy", Label: "Antigravity CLI", Detail: "Google's coding agent; in a microVM only", Available: vm.Available,
+			Why: map[bool]string{true: "", false: "runs only in a microVM so far"}[vm.Available]},
+		{ID: "codex", Label: "Codex", Detail: "OpenAI's coding agent", Why: "no adapter yet"},
+	}
+	m.Models = map[string][]ui.Choice{"claude": ClaudeModels, "agy": {{ID: "", Label: "Default", Detail: "the agy CLI's own default", Available: true}}}
+	return m
+}
+
+// claudeLogin says whether agents here can reuse a Claude login: the
+// daemon's view of the Keychain login, or the account's own ~/.claude on
+// a machine with no sandbox.
+func (b *uiBackend) claudeLogin(ctx context.Context, man setup.Manifest) ui.Login {
+	l := ui.Login{Harness: "claude", Known: true}
+	if man.Sandbox == setup.SandboxNone {
+		if _, err := os.Stat(filepath.Join(b.env.UserHome, ".claude", ".credentials.json")); err == nil {
+			l.Here, l.Detail = true, "this account's own Claude login (~/.claude)"
+		} else {
+			l.Detail = "no Claude login on this account yet: the agent asks you to log in once, in its window"
+		}
+		return l
+	}
+	snap := b.Snapshot(ctx)
+	switch {
+	case snap.Daemon == nil:
+		l.Known, l.Detail = false, "checked once the daemon runs"
+	case !snap.Daemon.Login.IsZero():
+		l.Here, l.Detail = true, "your Claude login on this Mac, reused; token "+creds.ExpiryText(snap.Daemon.Login, time.Now())
+	case snap.Daemon.LastError != "":
+		l.Detail = "no Claude login to reuse: " + snap.Daemon.LastError + " (run claude once and log in)"
+	default:
+		l.Here, l.Detail = true, "your Claude login on this machine, reused"
+	}
+	return l
+}
+
+func platformName(goos, arch string) string {
+	switch goos {
+	case "darwin":
+		goos = "macOS"
+	case "linux":
+		goos = "Linux"
+	case "windows":
+		goos = "Windows"
+	}
+	return goos + " on " + arch
+}
+
+func (b *uiBackend) ForwardLogin(host string, on bool) error { return setForwardLogin(b.env, host, on) }

@@ -69,6 +69,9 @@ type Spec struct {
 	Rex          string             `json:"rex"`  // config.RexHost or config.RexVM: where the session lives
 	Tabs         string             `json:"tabs"` // config.TabsVM or config.TabsHost: what a plain new tab runs (rex: host)
 	Lifecycle    string             `json:"lifecycle"`
+	// Isolation is mesh.yaml's isolation: vm, gvisor or none; "" is the
+	// best this machine has (Env.Isolation). A repo can't set it.
+	Isolation string `json:"isolation,omitempty"`
 	// Ephemeral is lifecycle: ephemeral's settings, defaults applied; nil
 	// for any other lifecycle.
 	Ephemeral *config.Ephemeral `json:"ephemeral,omitempty"`
@@ -127,12 +130,17 @@ type Auth struct {
 	// applies. For claude that's reuse; for agy the plan picks reuse when
 	// the host has a fresh login and login otherwise (Plan.AuthMode).
 	Default bool `json:"default,omitempty"`
+	// Forward: auth: forward asked for a login forwarded from the machine
+	// you work on. It's reuse, through the same token file: the machine's
+	// own login when it has one, else the forwarded short-lived token.
+	Forward bool `json:"forward,omitempty"`
 }
 
 const (
-	AuthReuse  = "reuse"   // reuse the host harness's login (the default)
-	AuthAPIKey = "api_key" // an API key named in mesh.yaml
-	AuthLogin  = "login"   // the harness's own login, made once in the agent's pane and kept in agent state
+	AuthReuse   = "reuse"            // reuse the host harness's login (the default)
+	AuthAPIKey  = "api_key"          // an API key named in mesh.yaml
+	AuthLogin   = "login"            // the harness's own login, made once in the agent's pane and kept in agent state
+	AuthForward = config.AuthForward // a short-lived token from the machine you work on (never its refresh token)
 )
 
 // Duration marshals as "off" or a Go duration string.
@@ -376,6 +384,7 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 	s.Rex = get(s, layers, "rex", func(l *config.Layer) config.Opt[string] { return l.Rex })
 	s.Tabs = get(s, layers, "tabs", func(l *config.Layer) config.Opt[string] { return l.Tabs })
 	s.Lifecycle = get(s, layers, "lifecycle", func(l *config.Layer) config.Opt[string] { return l.Lifecycle })
+	s.Isolation = get(s, layers, "isolation", func(l *config.Layer) config.Opt[string] { return l.Isolation })
 	if s.Lifecycle == "ephemeral" {
 		s.resolveEphemeral(layers)
 	}
@@ -400,6 +409,10 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 		case ha.APIKey.Scheme != "":
 			ref := ha.APIKey
 			s.Auth = Auth{Mode: AuthAPIKey, APIKey: &ref}
+		case ha.Mode == AuthForward && s.Harness == "claude":
+			s.Auth = Auth{Mode: AuthReuse, Forward: true}
+		case ha.Mode == AuthForward:
+			s.Warnings = append(s.Warnings, "auth: "+s.Harness+": mode forward is only for claude so far, so "+s.Harness+"'s default applies")
 		case ha.Mode != "":
 			s.Auth = Auth{Mode: ha.Mode}
 		}

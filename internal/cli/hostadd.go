@@ -1,0 +1,356 @@
+package cli
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/setup"
+)
+
+// Steps of smolmesh host add, after setup's own (which the remote runs).
+const (
+	stepSSH  = "ssh"
+	stepCopy = "copy"
+	stepMesh = "mesh"
+)
+
+// remoteBin is where host add puts smolmesh on the other machine: the
+// user's own smolmesh home, like VS Code Remote's server, never a system
+// path.
+const remoteBin = "~/.smolmesh/bin/smolmesh"
+
+// sshRun runs ssh with args, stdin and stdout (tests replace it).
+var sshRun = func(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
+	cmd := exec.CommandContext(ctx, "ssh", args...)
+	var stderr bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return fmt.Errorf("%w: %s", err, lastLine(msg))
+		}
+		return err
+	}
+	return nil
+}
+
+func lastLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
+		return s[i+1:]
+	}
+	return s
+}
+
+// runHost is `smolmesh host add <name> <ssh-target>`.
+func runHost(ctx context.Context, args []string, env Env) error {
+	if len(args) == 2 && args[0] == "allow" {
+		// What host add runs on the other machine: accept links from the
+		// machine that set it up (hosts.<name>: {} there).
+		if err := config.SetHost(config.MeshFile(env.dir()), env.UserHome, config.Host{Name: args[1]}); err != nil {
+			return err
+		}
+		fmt.Fprintf(env.Stdout, "%s may link to this machine now\n", args[1])
+		return nil
+	}
+	if len(args) > 0 && args[0] == "forward" {
+		return runHostForward(env, args[1:])
+	}
+	if len(args) == 0 || args[0] != "add" {
+		return usagef("usage: smolmesh host add <name> <ssh-target> [--ssh-arg ARG]… [--forward-login yes|no], or smolmesh host forward <name> on|off")
+	}
+	fs := newFlagSet("host add", "host add <name> <ssh-target> [--ssh-arg ARG]…", env)
+	var pf progressFlags
+	pf.register(fs)
+	var sshArgs stringList
+	fs.Var(&sshArgs, "ssh-arg", "an extra ssh argument, such as -i ~/.ssh/devbox (repeatable); your ~/.ssh/config applies anyway")
+	forward := fs.String("forward-login", "", "yes: when the host has no Claude login, give its agents short-lived access tokens of this machine's login (never the refresh token); no: don't. Unset: asked, when it has none")
+	pos, err := parseFlags(fs, args[1:])
+	if err != nil {
+		return flagErr(err)
+	}
+	if len(pos) != 2 {
+		return usagef("usage: smolmesh host add <name> <ssh-target> (for example: smolmesh host add devbox me@devbox.example.com)")
+	}
+	r, err := pf.renderer(env, []string{pos[0]}, false)
+	if err != nil {
+		return err
+	}
+	rep := progress.NewReporter(progress.SinkFunc(r.Event), pos[0], progress.OpSetup, nil)
+	switch *forward {
+	case "", "yes", "no":
+	default:
+		return usagef("--forward-login is yes or no")
+	}
+	req := hostAddRequest{Name: pos[0], Target: pos[1], SSHArgs: sshArgs}
+	req.Forward = func(res hostAddResult) bool {
+		switch {
+		case *forward != "":
+			return *forward == "yes"
+		case res.ClaudeLogin || !env.IsTTY || pf.json || env.Stdin == nil:
+			return false
+		}
+		fmt.Fprintf(env.Stdout, "\n%s has no Claude login. Its agents can borrow a short-lived access token of this machine's login\n"+
+			"while this machine is linked to it: only the access token, never the refresh token, and it expires within hours.\n"+
+			"Anyone with root on %s could read it while it lasts. (Otherwise each agent there asks you to log in once.)\n"+
+			"Forward this machine's Claude login to %s? [y/N] ", res.Name, res.Name, res.Name)
+		line, _ := bufio.NewReader(env.Stdin).ReadString('\n')
+		a := strings.ToLower(strings.TrimSpace(line))
+		return a == "y" || a == "yes"
+	}
+	res, err := addHost(ctx, env, req, rep)
+	if err != nil {
+		return err
+	}
+	if !pf.json && !pf.quiet {
+		fmt.Fprintf(env.Stdout, "\n%s is in %s. Add a project there with smolmesh add, or in mesh.yaml with host: %s.\n", res.Name, config.AbbrevPath(config.MeshFile(env.dir()), env.UserHome), res.Name)
+		if res.Manifest.Sandbox == setup.SandboxNone {
+			fmt.Fprintf(env.Stdout, "Agents there run without isolation (%s).\n", res.Manifest.SandboxWhy)
+			if u := res.Manifest.Upgrade; u != nil {
+				fmt.Fprintf(env.Stdout, "For %s, an admin there runs once:\n\n    %s\n\nthen %s.\n", u.Gives, u.Command, u.Then)
+			}
+		}
+		switch {
+		case res.ClaudeLogin:
+		case res.Forward:
+			fmt.Fprintf(env.Stdout, "Agents in microVMs there use short-lived access tokens of this machine's Claude login while it's linked (turn it off with smolmesh host forward %s off).\n", res.Name)
+			if res.Manifest.Sandbox == setup.SandboxNone {
+				fmt.Fprintf(env.Stdout, "Without isolation, though, an agent's Claude there uses only that account's own login: it asks you to log in once in its window.\n")
+			}
+		default:
+			fmt.Fprintf(env.Stdout, "There's no Claude login on %s yet: an agent there asks you to log in once in its window (or forward this machine's: smolmesh host forward %s on).\n", res.Name, res.Name)
+		}
+	}
+	return nil
+}
+
+type hostAddRequest struct {
+	Name, Target string
+	SSHArgs      []string
+	// Forward decides, once the login check ran, whether this machine
+	// forwards its Claude login to the host (hosts.<name>.forward_login).
+	Forward func(hostAddResult) bool
+}
+
+// hostAddResult is what host add found on the other machine.
+type hostAddResult struct {
+	Name        string
+	OS, Arch    string // GOOS and GOARCH
+	Manifest    setup.Manifest
+	ClaudeLogin bool // ~/.claude/.credentials.json exists there
+	Forward     bool // forward_login was set
+}
+
+// addHost sets up another machine for smolmesh over ssh, as its user and
+// never as root: it copies this smolmesh (the build for that machine's
+// OS and CPU) into ~/.smolmesh/bin there, runs smolmesh setup there, and
+// adds the host to mesh.yaml. Running it again updates the binary.
+func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Reporter) (hostAddResult, error) {
+	res := hostAddResult{Name: req.Name}
+	if err := config.ValidName(req.Name); err != nil {
+		return res, err
+	}
+	if req.Target == "" || strings.HasPrefix(req.Target, "-") || strings.ContainsAny(req.Target, " \t'\"") {
+		return res, fmt.Errorf("%q isn't an ssh target: write user@host, or a Host alias from ~/.ssh/config", req.Target)
+	}
+	base := append([]string{"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}, req.SSHArgs...)
+	run := func(cmd string, stdin io.Reader, stdout io.Writer) error {
+		return sshRun(ctx, append(append([]string{}, base...), "--", req.Target, cmd), stdin, stdout)
+	}
+	out := func(cmd string) (string, error) {
+		var b bytes.Buffer
+		err := run(cmd, nil, &b)
+		return strings.TrimSpace(b.String()), err
+	}
+
+	// 1. Reach it, and learn its OS and CPU.
+	rep.Start(stepSSH, "connecting to "+req.Target+" over ssh", nil)
+	uname, err := out("uname -sm")
+	if err != nil {
+		rep.Fail(stepSSH, "", err, "ssh "+req.Target+" must work without a password prompt (a key or your ssh agent); ~/.ssh/config applies", nil)
+		return res, fmt.Errorf("ssh %s: %w", req.Target, err)
+	}
+	goos, arch, ok := platformOf(uname)
+	if !ok {
+		rep.Fail(stepSSH, "", fmt.Errorf("%s runs %s, which smolmesh doesn't support yet", req.Target, uname), "", nil)
+		return res, fmt.Errorf("%s runs %s, which smolmesh doesn't support yet (Linux and macOS on arm64 or x86_64)", req.Target, uname)
+	}
+	res.OS, res.Arch = goos, arch
+	rep.OK(stepSSH, "reached "+req.Target+": "+platformName(goos, arch), map[string]any{"os": goos, "arch": arch})
+
+	// 2. This smolmesh, built for it, into ~/.smolmesh/bin there.
+	rep.Start(stepCopy, "copying smolmesh to "+remoteBin+" on "+req.Name, nil)
+	bin, err := binaryFor(goos, arch)
+	if err != nil {
+		rep.Fail(stepCopy, "", err, "", nil)
+		return res, err
+	}
+	data, err := os.ReadFile(bin)
+	if err != nil {
+		return res, err
+	}
+	sum := sha256.Sum256(data)
+	want := hex.EncodeToString(sum[:])
+	have, _ := out("sha256sum " + remoteBin + " 2>/dev/null || shasum -a 256 " + remoteBin + " 2>/dev/null")
+	if strings.HasPrefix(have, want) {
+		rep.OK(stepCopy, "smolmesh on "+req.Name+" is already this build", map[string]any{"sha256": want[:12]})
+	} else {
+		cmd := "mkdir -p ~/.smolmesh/bin && cat > " + remoteBin + ".new && chmod 755 " + remoteBin + ".new && mv -f " + remoteBin + ".new " + remoteBin +
+			" && { sha256sum " + remoteBin + " 2>/dev/null || shasum -a 256 " + remoteBin + "; }"
+		var got bytes.Buffer
+		if err := run(cmd, bytes.NewReader(data), &got); err != nil {
+			rep.Fail(stepCopy, "", err, "", nil)
+			return res, fmt.Errorf("copying smolmesh to %s: %w", req.Name, err)
+		}
+		if !strings.HasPrefix(strings.TrimSpace(got.String()), want) {
+			err := fmt.Errorf("the copy on %s doesn't match (sha256 %q, want %s)", req.Name, strings.TrimSpace(got.String()), want[:12])
+			rep.Fail(stepCopy, "", err, "", nil)
+			return res, err
+		}
+		rep.OK(stepCopy, fmt.Sprintf("copied smolmesh (%d MB) to %s on %s; checksum matches", len(data)>>20, remoteBin, req.Name), map[string]any{"sha256": want[:12]})
+	}
+
+	// 3. smolmesh setup there, as its user: its steps show here.
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- run(remoteBin+" setup --json", nil, pw); pw.Close() }()
+	sc := bufio.NewScanner(pr)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		var e progress.Event
+		if json.Unmarshal(sc.Bytes(), &e) != nil || e.Step == "" {
+			continue
+		}
+		e.Agent = req.Name
+		rep.Relay(e)
+	}
+	io.Copy(io.Discard, pr)
+	if err := <-done; err != nil {
+		return res, fmt.Errorf("smolmesh setup on %s: %w", req.Name, err)
+	}
+	manifest, err := out("cat ~/.smolmesh/runtime/manifest.json")
+	if err != nil || json.Unmarshal([]byte(manifest), &res.Manifest) != nil {
+		return res, fmt.Errorf("smolmesh setup on %s left no manifest (%v)", req.Name, err)
+	}
+	_, err = out("test -f ~/.claude/.credentials.json")
+	res.ClaudeLogin = err == nil
+
+	// 4. Each side's mesh.yaml: there, this machine may link in (under the
+	// name it gives itself); here, the host to dial.
+	self := "this machine"
+	if m, err := config.LoadMesh(config.MeshFile(env.dir()), env.UserHome); err == nil {
+		self = m.SelfName()
+	}
+	if err := config.ValidName(self); err != nil {
+		return res, fmt.Errorf("this machine's name %q can't be a host name there: set self: in mesh.yaml", self)
+	}
+	if err := run(remoteBin+" host allow "+self, nil, io.Discard); err != nil {
+		rep.Fail(stepMesh, "", err, "", nil)
+		return res, fmt.Errorf("letting %s accept links from %s: %w", req.Name, self, err)
+	}
+	if req.Forward != nil {
+		res.Forward = req.Forward(res)
+	}
+	h := config.Host{Name: req.Name, URL: "ssh://" + req.Target, Smolmesh: remoteBin, SSHArgs: req.SSHArgs, ForwardLogin: res.Forward}
+	if err := config.SetHost(config.MeshFile(env.dir()), env.UserHome, h); err != nil {
+		rep.Fail(stepMesh, "", err, "", nil)
+		return res, err
+	}
+	rep.OK(stepMesh, "added hosts."+req.Name+" to "+config.AbbrevPath(config.MeshFile(env.dir()), env.UserHome)+", and "+self+" to "+req.Name+"'s: the daemon links to it", nil)
+	return res, nil
+}
+
+// platformOf reads `uname -sm`.
+func platformOf(uname string) (goos, arch string, ok bool) {
+	f := strings.Fields(uname)
+	if len(f) != 2 {
+		return "", "", false
+	}
+	switch f[0] {
+	case "Linux":
+		goos = "linux"
+	case "Darwin":
+		goos = "darwin"
+	default:
+		return "", "", false
+	}
+	switch f[1] {
+	case "aarch64", "arm64":
+		arch = "arm64"
+	case "x86_64", "amd64":
+		arch = "amd64"
+	default:
+		return "", "", false
+	}
+	return goos, arch, true
+}
+
+// binaryFor finds this build of smolmesh for goos/arch: this executable
+// when it matches, else linux-<arch>/smolmesh beside it (bin/ of a build)
+// or in the app bundle's Resources.
+func binaryFor(goos, arch string) (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if goos == runtime.GOOS && arch == runtime.GOARCH {
+		return exe, nil
+	}
+	if goos != "linux" {
+		return "", fmt.Errorf("this smolmesh can't set up a %s machine: copy a %s build there yourself", platformName(goos, arch), platformName(goos, arch))
+	}
+	dir := filepath.Dir(exe)
+	for _, p := range []string{
+		filepath.Join(dir, "linux-"+arch, "smolmesh"),
+		filepath.Join(dir, "..", "Resources", "linux-"+arch, "smolmesh"),
+	} {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			return p, nil
+		}
+	}
+	return "", errors.New("no linux-" + arch + " build of smolmesh beside " + exe + " (make linux builds it)")
+}
+
+// runHostForward turns forward_login on or off for a host in mesh.yaml.
+func runHostForward(env Env, args []string) error {
+	if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
+		return usagef("usage: smolmesh host forward <name> on|off")
+	}
+	if err := setForwardLogin(env, args[0], args[1] == "on"); err != nil {
+		return err
+	}
+	if args[1] == "on" {
+		fmt.Fprintf(env.Stdout, "%s may now ask this machine for short-lived Claude access tokens (never the refresh token) while they're linked\n", args[0])
+	} else {
+		fmt.Fprintf(env.Stdout, "%s no longer gets this machine's Claude login\n", args[0])
+	}
+	return nil
+}
+
+func setForwardLogin(env Env, host string, on bool) error {
+	path := config.MeshFile(env.dir())
+	m, err := config.LoadMesh(path, env.UserHome)
+	if err != nil {
+		return err
+	}
+	h := m.Host(host)
+	if h == nil {
+		return fmt.Errorf("mesh.yaml has no host named %s (add one with smolmesh host add)", host)
+	}
+	nh := *h
+	nh.ForwardLogin = on
+	return config.SetHost(path, env.UserHome, nh)
+}

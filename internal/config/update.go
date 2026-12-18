@@ -24,6 +24,10 @@ type ProjectUpdate struct {
 	Model       *string // model:
 	Description *string // description: (the agent card's)
 	Lifecycle   *string // lifecycle: resident | on-demand | ephemeral
+	Isolation   *string // isolation: vm | gvisor | none ("" removes it: the best the machine has)
+	// Auth sets auth.<harness> for each harness named: a mode, or an
+	// api_key reference; an empty HarnessAuth removes the harness's entry.
+	Auth        map[string]HarnessAuth
 	Inbound     *string // inbound: auto | ask | queue
 	IdleTimeout *string // idle_timeout: off or a duration as written, e.g. "30m"
 
@@ -57,6 +61,8 @@ type ProjectFields struct {
 	Host string // host: ("" = this host)
 
 	Harness, Model, Description, Lifecycle, Inbound string
+	Isolation                                       string
+	Auth                                            Auth
 	IdleTimeout                                     string // as written: "off", "30m"
 	ApprovalRequired                                *bool
 	CPUs, Memory                                    int
@@ -162,6 +168,8 @@ func ProjectEntry(path, home, name string) (ProjectFields, error) {
 		Model:       o.Model.V,
 		Description: o.Description.V,
 		Lifecycle:   o.Lifecycle.V,
+		Isolation:   o.Isolation.V,
+		Auth:        o.Auth.V,
 		Inbound:     o.Inbound.V,
 		CPUs:        o.CPUs.V,
 		Memory:      o.Memory.V,
@@ -284,6 +292,10 @@ func (u ProjectUpdate) apply(entry *yaml.Node) bool {
 	str("model", u.Model)
 	str("description", u.Description)
 	str("lifecycle", u.Lifecycle)
+	str("isolation", u.Isolation)
+	if len(u.Auth) > 0 {
+		changed = setAuth(entry, u.Auth) || changed
+	}
 	str("inbound", u.Inbound)
 	str("idle_timeout", u.IdleTimeout)
 	if u.ApprovalRequired != nil {
@@ -628,4 +640,48 @@ func sameYAML(a, b []byte) bool {
 	na, ok1 := norm(a)
 	nb, ok2 := norm(b)
 	return ok1 && ok2 && bytes.Equal(na, nb)
+}
+
+// setAuth writes auth.<harness> for each harness in want, keeping the
+// entry's other harnesses; an empty HarnessAuth removes one, and auth:
+// goes when none is left.
+func setAuth(entry *yaml.Node, want map[string]HarnessAuth) bool {
+	cur := Auth{}
+	if n := resolve(mapValue(entry, "auth")); n != nil && n.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			h, v := n.Content[i].Value, resolve(n.Content[i+1])
+			var ha HarnessAuth
+			if m := resolve(mapValue(v, "mode")); m != nil {
+				ha.Mode = m.Value
+			}
+			if k := resolve(mapValue(v, "api_key")); k != nil {
+				if ref, err := parseSecretRef(k.Value); err == nil {
+					ha.APIKey = ref
+				}
+			}
+			cur[h] = ha
+		}
+	}
+	for h, ha := range want {
+		if ha.Mode == "" && ha.APIKey.Scheme == "" {
+			delete(cur, h)
+		} else {
+			cur[h] = ha
+		}
+	}
+	if len(cur) == 0 {
+		return deleteMapKey(entry, "auth")
+	}
+	m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle}
+	for _, h := range slices.Sorted(maps.Keys(cur)) {
+		ha := cur[h]
+		v := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle}
+		if ha.APIKey.Scheme != "" {
+			v.Content = append(v.Content, scalar("api_key"), &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: ha.APIKey.String()})
+		} else {
+			v.Content = append(v.Content, scalar("mode"), &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: ha.Mode})
+		}
+		m.Content = append(m.Content, scalar(h), v)
+	}
+	return setNode(entry, "auth", m)
 }

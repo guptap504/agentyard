@@ -57,7 +57,7 @@ func (b *Broker) wantOf(s *spec.Spec) wanted {
 	if s == nil || !s.Local() {
 		return wanted{}
 	}
-	p, err := spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome})
+	p, err := spec.PlanSpawn(s, b.planEnv())
 	if err != nil {
 		return wanted{}
 	}

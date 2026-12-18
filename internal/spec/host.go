@@ -11,9 +11,13 @@ import (
 	"github.com/smolmesh/smolmesh/internal/config"
 )
 
-// IsolationNone is a machine with no sandbox: agents run on the host
-// itself, as the user (setup's SandboxNone).
-const IsolationNone = "none"
+// IsolationNone is an agent with no sandbox: it runs on the host itself,
+// as the user (isolation: none, or setup's SandboxNone).
+const (
+	IsolationNone   = config.IsolationNone
+	IsolationVM     = config.IsolationVM
+	IsolationGVisor = config.IsolationGVisor
+)
 
 // HostMachine is the instance name of every unisolated agent: the host.
 const HostMachine = "host"
@@ -82,7 +86,7 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 		Address:   s.Address(),
 		Isolation: IsolationNone,
 		AuthMode:  "host",
-		AuthNote:  "this account's own Claude login (claude logs in or refreshes it itself)",
+		AuthNote:  hostAuthNote(s),
 		Instance:  InstancePlan{Name: HostMachine},
 		Render: []RenderedFile{
 			{Path: settingsFile, Purpose: "smolmesh hooks (" + fmt.Sprint(len(claudeHooks)) + " events) and permission mode " + permissionMode(s) + ", added to your own settings with --settings", Content: settings},
@@ -173,4 +177,36 @@ var nonAlnum = regexp.MustCompile(`[^A-Za-z0-9]`)
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+// IsolationOn is the isolation the agent gets on a machine whose best is
+// env.Isolation: the spec's own isolation:, else that best. Asking for a
+// sandbox the machine lacks is an error that says so.
+func (s *Spec) IsolationOn(env Env) (string, error) {
+	machine := IsolationVM
+	if env.Isolation == IsolationNone {
+		machine = IsolationNone
+	}
+	switch s.Isolation {
+	case "":
+		return machine, nil
+	case IsolationNone:
+		return IsolationNone, nil
+	case IsolationGVisor:
+		return "", fmt.Errorf("%w: isolation: gvisor isn't built yet (P16); use vm, or none to run without isolation", ErrNeedsSandbox)
+	case IsolationVM:
+		if machine == IsolationNone {
+			return "", fmt.Errorf("%w: isolation: vm needs a smolvm microVM, and this machine can't run one (smolmesh setup --check says why); use none to run without isolation", ErrNeedsSandbox)
+		}
+		return IsolationVM, nil
+	}
+	return "", fmt.Errorf("isolation: %q is none of vm, gvisor and none", s.Isolation)
+}
+
+// hostAuthNote says which login an unisolated agent's Claude uses.
+func hostAuthNote(s *Spec) string {
+	if s.Auth.Forward {
+		return "this account's own Claude login: a forwarded token isn't used without isolation yet, so log in once in the agent's window"
+	}
+	return "this account's own Claude login (claude logs in or refreshes it itself)"
 }

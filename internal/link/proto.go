@@ -28,6 +28,7 @@ package link
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/wire"
@@ -54,6 +55,7 @@ const (
 	MethodProgress  = "progress"   // notification, owner → sender: best effort
 	MethodControl   = "control"    // request, from the dialer only: open or shell an agent's session here
 	MethodLinkError = "link_error" // notification from `link --stdio` itself: no daemon on this host
+	MethodLogin     = "login"      // request, to the dialer only: a short-lived access token of its login (forward_login)
 )
 
 // Error codes. Busy and HelloFirst are retryable: an outbox never drops a
@@ -225,6 +227,28 @@ type ProgressParams struct {
 type ControlParams struct {
 	Method string          `json:"method"` // open | shell
 	Params json.RawMessage `json:"params,omitempty"`
+}
+
+// LoginParams asks the dialer for its harness login's access token, for
+// a host with no login of its own (hosts.<host>.forward_login there).
+type LoginParams struct {
+	Harness string `json:"harness"` // claude
+}
+
+// LoginResult is an access token and when it expires: never a refresh
+// token, which stays on the machine that has the login.
+type LoginResult struct {
+	AccessToken string `json:"access_token"`
+	ExpiresAt   int64  `json:"expires_at,omitempty"` // epoch ms
+	// What Claude's placeholder login on the other side needs to match.
+	Scopes           []string `json:"scopes,omitempty"`
+	SubscriptionType string   `json:"subscription_type,omitempty"`
+	RateLimitTier    string   `json:"rate_limit_tier,omitempty"`
+}
+
+// String never shows the token.
+func (r LoginResult) String() string {
+	return fmt.Sprintf("forwarded login (token redacted, %d chars)", len(r.AccessToken))
 }
 
 // LinkErrorParams is what `link --stdio` prints when it can't reach a

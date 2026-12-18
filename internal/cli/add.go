@@ -57,6 +57,7 @@ type addRequest struct {
 	Path, Name, Harness, Model string
 	Peers                      []string
 	NoDetect                   bool
+	Isolation, Auth            string // written after the entry (ProjectUpdate)
 }
 
 // addPlan is an add worked out but not written: the folder, the name, what
@@ -141,7 +142,7 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 	if tp != nil && tp.changed() && tp.ImageOK {
 		entry = tp.entry(name, "smolmesh add")
 	}
-	entry.Harness, entry.Model = req.Harness, req.Model
+	entry.Harness, entry.Model, entry.Isolation, entry.Auth = req.Harness, req.Model, req.Isolation, req.Auth
 	return addPlan{Dir: dir, Name: name, Tool: tp, Entry: entry, Peers: req.Peers}, nil
 }
 

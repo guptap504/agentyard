@@ -109,6 +109,10 @@ type AddRequest struct {
 	Model   string   `json:"model"`
 	Peers   []string `json:"peers"`
 	Detect  bool     `json:"detect"`
+	// Isolation: "" (the machine's best) | vm | gvisor | none; Auth: "" |
+	// reuse | forward | login (see Settings).
+	Isolation string `json:"isolation"`
+	Auth      string `json:"auth"`
 }
 
 // AddPlan is what adding the project will write. Token names it for Add.
@@ -147,6 +151,89 @@ type Settings struct {
 	Permissions  string      `json:"permissions"` // "" (skip) | skip | default | allow
 	Allow        []string    `json:"allow"`       // tool rules, for allow
 	MCP          []MCPServer `json:"mcp"`
+
+	// Isolation: "" (the best this machine has) | vm | gvisor | none.
+	Isolation string `json:"isolation"`
+	// Auth: "" (reuse this machine's login) | reuse | forward (a
+	// short-lived token from the machine you work on, never its refresh
+	// token) | login (its own, made once in its window) | api_key (APIKey
+	// is where the key is kept, such as keychain:anthropic-key).
+	Auth   string `json:"auth"`
+	APIKey string `json:"api_key"`
+}
+
+// Machine is what one machine offers an agent: the setup forms' choices.
+type Machine struct {
+	Host      string              `json:"host"` // "" = this machine
+	Platform  string              `json:"platform"`
+	Sandboxes []Sandbox           `json:"sandboxes"` // best first
+	Default   string              `json:"default"`   // the isolation an agent with none set gets
+	Logins    []Login             `json:"logins"`
+	Harnesses []Choice            `json:"harnesses"`
+	Models    map[string][]Choice `json:"models"` // by harness ID
+}
+
+// Sandbox is one isolation level.
+type Sandbox struct {
+	ID        string   `json:"id"` // vm | gvisor | none
+	Label     string   `json:"label"`
+	Detail    string   `json:"detail"`
+	Available bool     `json:"available"`
+	Why       string   `json:"why"`     // why it isn't available
+	Upgrade   *Upgrade `json:"upgrade"` // the admin step that would make it available (smolmesh never runs it)
+	Isolated  bool     `json:"isolated"`
+}
+
+// Upgrade is an admin command to show, with what to do after it.
+type Upgrade struct {
+	Command string `json:"command"`
+	Then    string `json:"then"`
+}
+
+// Login is one harness's login on a machine.
+type Login struct {
+	Harness     string `json:"harness"`
+	Here        bool   `json:"here"`  // the machine has a login agents reuse
+	Known       bool   `json:"known"` // Here was checked (false: no daemon runs to check it)
+	Detail      string `json:"detail"`
+	CanForward  bool   `json:"can_forward"` // a short-lived token can come from ForwardFrom
+	ForwardFrom string `json:"forward_from"`
+	Forwarding  bool   `json:"forwarding"` // ForwardFrom forwards its login there (forward_login)
+}
+
+// Choice is one dropdown option.
+type Choice struct {
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	Detail    string `json:"detail"`
+	Available bool   `json:"available"`
+	Why       string `json:"why"`
+}
+
+func machineOf(m ui.Machine) Machine {
+	out := Machine{Host: m.Host, Platform: m.Platform, Default: m.Default, Sandboxes: []Sandbox{}, Logins: []Login{}, Harnesses: choicesOf(m.Harnesses), Models: map[string][]Choice{}}
+	for _, s := range m.Sandboxes {
+		sb := Sandbox{ID: s.ID, Label: s.Label, Detail: s.Detail, Available: s.Available, Why: s.Why, Isolated: s.Isolated}
+		if s.Upgrade != nil {
+			sb.Upgrade = &Upgrade{Command: s.Upgrade.Command, Then: s.Upgrade.Then}
+		}
+		out.Sandboxes = append(out.Sandboxes, sb)
+	}
+	for _, l := range m.Logins {
+		out.Logins = append(out.Logins, Login{Harness: l.Harness, Here: l.Here, Known: l.Known, Detail: l.Detail, CanForward: l.CanForward, ForwardFrom: l.ForwardFrom, Forwarding: l.Forwarding})
+	}
+	for h, cs := range m.Models {
+		out.Models[h] = choicesOf(cs)
+	}
+	return out
+}
+
+func choicesOf(cs []ui.Choice) []Choice {
+	out := []Choice{}
+	for _, c := range cs {
+		out = append(out, Choice{ID: c.ID, Label: c.Label, Detail: c.Detail, Available: c.Available, Why: c.Why})
+	}
+	return out
 }
 
 // MCPServer is an agent-level MCP server: a command or a URL.
@@ -162,7 +249,7 @@ func settingsOf(s ui.Settings) Settings {
 		Inbound: s.Inbound, IdleTimeout: s.IdleTimeout, Approval: s.Approval, CPUs: s.CPUs, Memory: s.Memory,
 		Egress: s.Egress, Init: s.Init, Remote: s.Remote,
 		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow,
-		MCP: []MCPServer{}}
+		MCP: []MCPServer{}, Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey}
 	for _, m := range s.MCP {
 		out.MCP = append(out.MCP, MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
 	}
@@ -173,7 +260,8 @@ func (s Settings) tui() ui.Settings {
 	out := ui.Settings{Harness: s.Harness, Model: s.Model, Description: s.Description, Lifecycle: s.Lifecycle,
 		Inbound: s.Inbound, IdleTimeout: s.IdleTimeout, Approval: s.Approval, CPUs: s.CPUs, Memory: s.Memory,
 		Egress: s.Egress, Init: s.Init, Remote: s.Remote,
-		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow}
+		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow,
+		Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey}
 	for _, m := range s.MCP {
 		out.MCP = append(out.MCP, ui.MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
 	}

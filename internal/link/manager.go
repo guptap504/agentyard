@@ -34,6 +34,10 @@ type Local interface {
 	// Control opens an agent's session, or a shell in it, for the dialing
 	// host's user (only asked on sessions the other host dialled).
 	Control(ctx context.Context, host string, p ControlParams) (any, error)
+	// Login answers a host that this daemon dialled and that has no login
+	// of its own: a short-lived access token, if this host forwards its
+	// login to that one (hosts.<host>.forward_login).
+	Login(ctx context.Context, host string, p LoginParams) (LoginResult, error)
 
 	// Cards is what this host shares with host now (Trace.Local and
 	// Task.Local/OriginHost filled in; the Manager turns them into ids).
@@ -667,6 +671,36 @@ func (m *Manager) process(s *session, msg *wire.Message) {
 			}
 			s.respond(msg.ID, res)
 		}()
+	case MethodLogin:
+		if !msg.IsRequest() {
+			return
+		}
+		var lp LoginParams
+		if err := msg.DecodeParams(&lp); err != nil {
+			s.respondErr(msg.ID, err.(*wire.Error))
+			return
+		}
+		if !s.dialed {
+			s.respondErr(msg.ID, Refused("%s forwards a login only to a host it dials itself, and %s dialled in", m.o.Self(), host))
+			return
+		}
+		m.mu.Lock()
+		base := m.ctx
+		m.mu.Unlock()
+		go func() {
+			ctx, cancel := context.WithTimeout(base, 30*time.Second)
+			defer cancel()
+			res, err := m.o.Local.Login(ctx, host, lp)
+			if err != nil {
+				var we *wire.Error
+				if !errors.As(err, &we) {
+					we = &wire.Error{Code: wire.CodeToolError, Message: err.Error()}
+				}
+				s.respondErr(msg.ID, we)
+				return
+			}
+			s.respond(msg.ID, res)
+		}()
 	case MethodTask, MethodCancel, MethodReply, MethodKill:
 		m.durable(s, host, msg)
 	default:
@@ -1171,4 +1205,41 @@ func (m *Manager) toLocalLocked(from string, t Trace) string {
 		}
 	}
 	return t.ID + "@" + from
+}
+
+// Login asks the hosts that dialled this one, in turn, for a forwarded
+// login (LoginParams): the first that answers wins. It's how a machine
+// with no login of its own borrows a short-lived access token from the
+// machine you work on.
+func (m *Manager) Login(ctx context.Context, harness string) (LoginResult, string, error) {
+	m.mu.Lock()
+	var cands []*session
+	var names []string
+	for name, p := range m.peers {
+		if s := p.cur; s != nil && !s.dialed {
+			cands, names = append(cands, s), append(names, name)
+		}
+	}
+	m.mu.Unlock()
+	if len(cands) == 0 {
+		return LoginResult{}, "", errors.New("no machine you work on is linked to this one now")
+	}
+	var errs []string
+	for i, s := range cands {
+		msg, err := s.call(ctx, MethodLogin, LoginParams{Harness: harness})
+		switch {
+		case err != nil:
+			errs = append(errs, names[i]+": "+err.Error())
+		case msg.Error != nil:
+			errs = append(errs, names[i]+": "+msg.Error.Message)
+		default:
+			var r LoginResult
+			if err := json.Unmarshal(msg.Result, &r); err != nil || r.AccessToken == "" {
+				errs = append(errs, names[i]+": an empty answer")
+				continue
+			}
+			return r, names[i], nil
+		}
+	}
+	return LoginResult{}, "", errors.New(strings.Join(errs, "; "))
 }

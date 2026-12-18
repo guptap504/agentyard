@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	hostdrv "github.com/smolmesh/smolmesh/internal/driver/host"
 	"maps"
 	"net"
 	"sort"
@@ -83,15 +84,18 @@ type Config struct {
 	Dir  string       // smolmesh home: agents/, state/, templates/
 	Mesh *config.Mesh // the mesh at start; SetMesh replaces it
 	TZ   string       // host time zone, passed to agents
-	// Isolation is spec.IsolationNone on a machine with no sandbox: agents
-	// run on the host as HostUser (setup.SandboxNone), their hooks and MCP
-	// server run HostExe, and their Claude keeps its conversations in
-	// UserHome. "" is smolvm.
-	Isolation string
-	HostExe   string
-	HostUser  string
-	HostWhy   string // why there's no sandbox, for the start's warning
-	UserHome  string
+	// Isolation is the best this machine has: spec.IsolationNone with no
+	// sandbox (setup.SandboxNone), "" for smolvm. An agent's own
+	// isolation: can lower it to none. Unisolated agents run on the host
+	// as HostUser, their hooks and MCP server run HostExe, and their
+	// Claude keeps its conversations in UserHome; HostHarness renders
+	// their config (nil: host.Harness).
+	Isolation   string
+	HostHarness driver.Harness
+	HostExe     string
+	HostUser    string
+	HostWhy     string // why there's no sandbox, for the start's warning
+	UserHome    string
 
 	VM  driver.VM
 	Rex driver.Rex
@@ -481,3 +485,52 @@ func sameLive(a, b registry.Live) bool {
 }
 
 func vmName(s *spec.Spec) string { return s.VMName() }
+
+// planEnv is the spec.Env every plan of this broker's starts from.
+func (b *Broker) planEnv() spec.Env {
+	return spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome}
+}
+
+// unisolated reports whether s runs on the host, as the user: its own
+// isolation: none, or a machine with no sandbox.
+func (b *Broker) unisolated(s *spec.Spec) bool {
+	if s == nil {
+		return false
+	}
+	iso, err := s.IsolationOn(b.planEnv())
+	return err == nil && iso == spec.IsolationNone
+}
+
+// isolationOf is s's isolation on this machine, as spec.ShellExec takes it.
+func (b *Broker) isolationOf(s *spec.Spec) string {
+	if b.unisolated(s) {
+		return spec.IsolationNone
+	}
+	return ""
+}
+
+// vmOf is the driver that runs s: the host itself for an unisolated agent.
+func (b *Broker) vmOf(s *spec.Spec) driver.VM {
+	if b.unisolated(s) {
+		return hostdrv.VM{}
+	}
+	return b.cfg.VM
+}
+
+// harnessOf renders p's harness config.
+func (b *Broker) harnessOf(p *spec.Plan) driver.Harness {
+	if p.Isolation != spec.IsolationNone {
+		return b.cfg.Harness
+	}
+	if b.cfg.HostHarness != nil {
+		return b.cfg.HostHarness
+	}
+	return hostdrv.Harness{}
+}
+
+// planEnvWith is planEnv with set's changes.
+func (b *Broker) planEnvWith(set func(*spec.Env)) spec.Env {
+	e := b.planEnv()
+	set(&e)
+	return e
+}

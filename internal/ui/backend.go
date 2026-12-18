@@ -55,6 +55,65 @@ type Backend interface {
 	Peer(a, b string, oneWay bool) error
 	Unpeer(a, b string, oneWay bool) error
 	Remove(ctx context.Context, agent string) error
+	// Machine is what a machine offers an agent ("" = this one): its
+	// sandboxes, logins, harnesses and models, for the setup forms'
+	// choices.
+	Machine(ctx context.Context, host string) (Machine, error)
+	// ForwardLogin turns forwarding this machine's Claude login to a host
+	// on or off (hosts.<host>.forward_login).
+	ForwardLogin(host string, on bool) error
+}
+
+// Machine is what one machine offers an agent.
+type Machine struct {
+	Host     string // "" = this machine
+	Platform string // e.g. "macOS on arm64"
+	// Sandboxes are the isolation levels, best first; Default is the ID an
+	// agent with no isolation set gets.
+	Sandboxes []Sandbox
+	Default   string
+	// Logins: per harness, whether this machine has a login agents can
+	// reuse, and whether a short-lived token can be forwarded instead.
+	Logins    []Login
+	Harnesses []Choice
+	Models    map[string][]Choice // by harness ID
+}
+
+// Sandbox is one isolation level (spec isolation: vm, gvisor or none).
+type Sandbox struct {
+	ID        string // vm | gvisor | none
+	Label     string // "smolvm microVM"
+	Detail    string // what it means, one sentence
+	Available bool
+	Why       string   // why it isn't available
+	Upgrade   *Upgrade // the admin step that would make it available
+	Isolated  bool     // false: the agent runs as the user
+}
+
+// Upgrade is an admin step smolmesh shows and never runs.
+type Upgrade struct {
+	Command, Then string
+}
+
+// Login is one harness's login on a machine.
+type Login struct {
+	Harness string
+	Here    bool // this machine has a login agents reuse
+	Known   bool // Here was checked: false while the daemon that checks it isn't running
+	// Forwarding: this machine forwards its login there (a host only).
+	Forwarding bool
+	Detail     string // "Keychain login, expires 02:35", or why there's none
+	// CanForward: a short-lived token can come from ForwardFrom instead
+	// (auth: forward), for a machine with no login of its own.
+	CanForward  bool
+	ForwardFrom string
+}
+
+// Choice is one option of a dropdown.
+type Choice struct {
+	ID, Label, Detail string
+	Available         bool
+	Why               string // why it isn't available
 }
 
 // Snapshot is the mesh as configured, plus the daemon's live view of it.
@@ -98,6 +157,7 @@ type AddRequest struct {
 	Path, Name, Harness, Model string
 	Peers                      []string
 	Detect                     bool
+	Isolation, Auth            string // as in Settings
 }
 
 // AddPlan is a worked-out add: what will be written.
@@ -134,6 +194,14 @@ type Settings struct {
 	Permissions  string   // "" (unset: skip) | skip | default | allow
 	Allow        []string // tool rules, for allow
 	MCP          []MCPServer
+
+	// Isolation: "" (the best this machine has) | vm | gvisor | none.
+	Isolation string
+	// Auth is how the harness logs in: "" (reuse this machine's login) |
+	// reuse | forward (a short-lived token from the machine you work on;
+	// never the refresh token) | login (its own, made once in its window)
+	// | api_key (APIKey: a secret reference such as keychain:name).
+	Auth, APIKey string
 }
 
 // MCPServer is an agent-level MCP server: Command or URL.

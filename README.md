@@ -33,6 +33,18 @@ There's nothing to install by hand. The first time anything starts the daemon (t
 
 On a new machine the first start stops at Claude's own first-run screens (theme, login). Answer them once in the agent's window (`smolmesh attach <project>`).
 
+**Isolation per agent.** An agent gets the machine's best by default. `isolation: none` in its mesh.yaml entry runs it unisolated even where microVMs exist; `isolation: vm` refuses to start it on a machine without them. A repo's `.smolmesh.yaml` can't set isolation. The add dialog and the settings sheet ask for it with cards that say what each option gives, why one isn't available, and the admin command that would make it so.
+
+**Other machines** (`smolmesh host add devbox me@devbox`): over ssh, as your user there and never root (like VS Code Remote-SSH), it copies the right smolmesh build for that machine's OS and CPU into `~/.smolmesh/bin`, runs setup there, and adds the host to both machines' mesh.yaml so the daemon links to it. Running it again updates the binary.
+
+**Logins on other machines.** Nothing is copied: an agent reuses the login of the machine it runs on. When that machine has none, `host add` asks whether to forward this machine's login there instead (`--forward-login yes|no`; later `smolmesh host forward devbox on|off`, or the machine's sheet in the app, from the gear on its sidebar group). Forwarding means the other machine's daemon asks this one over the link for a short-lived access token:
+- never the refresh token, which stays here (it isn't even decoded);
+- only while this machine is linked to it, and only for hosts with `forward_login: true` here; each answer is logged and audited, without the token;
+- agents in microVMs there get it through the same placeholder swap as a local login; agents without isolation there use that account's own login (log in once in their window);
+- anyone with root there could read the token until it expires (within hours).
+
+An agent can also say so itself: `auth: {claude: {mode: forward}}`.
+
 `smolmesh setup --check` shows what's there and changes nothing. `smolmesh setup` runs it now.
 
 ## Build and test
@@ -41,6 +53,7 @@ Requires Go 1.27.
 
 ```sh
 make                                # bin/smolmesh (host) and bin/linux-arm64/smolmesh (guest, mounted into every VM)
+make linux                          # bin/linux-{arm64,amd64}/smolmesh, which host add copies to other machines
 go vet ./... && go test -race ./...
 go test ./internal/cli -update      # rewrite the golden files after an intended output change
 SMOLMESH_IT=1 SMOLMESH_CLAUDE_TOKEN_FILE=… go test -count=1 -run IT ./...   # real smolvm, throwaway Rex servers, real Claude

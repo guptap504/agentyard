@@ -406,3 +406,72 @@ func TestUpdateProjectAccessKeys(t *testing.T) {
 		t.Error("a refused update changed the file")
 	}
 }
+
+func TestUpdateProjectIsolationAndAuth(t *testing.T) {
+	path := writeMesh(t, updateMesh)
+	u := ProjectUpdate{Isolation: ptr(IsolationNone), Auth: map[string]HarnessAuth{"claude": {Mode: AuthForward}}}
+	if err := UpdateProject(path, "/home/me", "docs", u); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	if !strings.Contains(string(b), "docs: { path: ~/code/docs, isolation: none, auth: {claude: {mode: forward}} }") {
+		t.Errorf("written:\n%s", b)
+	}
+	f, err := ProjectEntry(path, "/home/me", "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Isolation != IsolationNone || f.Auth["claude"].Mode != AuthForward {
+		t.Errorf("read back %q %+v", f.Isolation, f.Auth)
+	}
+	// Clearing both removes the keys.
+	if err := UpdateProject(path, "/home/me", "docs", ProjectUpdate{Isolation: ptr(""), Auth: map[string]HarnessAuth{"claude": {}}}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "  docs: { path: ~/code/docs }\n") {
+		t.Errorf("after clearing:\n%s", b)
+	}
+	// A repo spec can't choose its own isolation.
+	if _, err := ParseRepoSpec("x/.smolmesh.yaml", []byte("isolation: none\n")); err == nil {
+		t.Error("a repo spec set isolation")
+	}
+}
+
+func TestSetHost(t *testing.T) {
+	path := writeMesh(t, updateMesh)
+	if err := SetHost(path, "/home/me", Host{Name: "orb", URL: "ssh://orb", Smolmesh: "~/.smolmesh/bin/smolmesh"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	if !strings.Contains(string(b), "  orb: { url: ssh://orb, smolmesh: ~/.smolmesh/bin/smolmesh }\n") || !strings.Contains(string(b), "# my projects") {
+		t.Errorf("written:\n%s", b)
+	}
+	m, err := ParseMesh("mesh.yaml", b, "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := m.Host("orb"); h == nil || h.Smolmesh != "~/.smolmesh/bin/smolmesh" {
+		t.Errorf("host %+v", h)
+	}
+	if err := SetHost(path, "/home/me", Host{Name: "docs", URL: "ssh://x"}); err == nil {
+		t.Error("a host took a project's name")
+	}
+}
+
+func TestSetHostNewSection(t *testing.T) {
+	path := writeMesh(t, "version: 1\n# mine\nprojects:\n  a: { path: ~/a }\n")
+	if err := SetHost(path, "/home/me", Host{Name: "orb", URL: "ssh://orb"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	if want := "version: 1\nhosts:\n  orb: { url: ssh://orb }\n\n# mine\nprojects:\n  a: { path: ~/a }\n"; string(b) != want {
+		t.Errorf("got:\n%s", b)
+	}
+	// Again: replaced in place.
+	if err := SetHost(path, "/home/me", Host{Name: "orb", URL: "ssh://me@orb"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "  orb: { url: ssh://me@orb }\n") || strings.Count(string(b), "orb:") != 1 {
+		t.Errorf("replaced:\n%s", b)
+	}
+}

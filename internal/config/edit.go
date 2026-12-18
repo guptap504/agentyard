@@ -41,10 +41,14 @@ type Entry struct {
 	LayersComment string   // above layers:
 	Egress        []string
 	EgressComment string // after the egress list, e.g. "# runtime: Go module downloads"
+	Isolation     string // isolation: (empty = the machine's best)
+	// Auth is auth.<harness>.mode for the entry's harness (claude when
+	// Harness is empty); empty = its default.
+	Auth string
 }
 
 func (e Entry) empty() bool {
-	return e.Harness == "" && e.Model == "" && len(e.Init) == 0 && len(e.Layers) == 0 && len(e.Egress) == 0
+	return e.Harness == "" && e.Model == "" && len(e.Init) == 0 && len(e.Layers) == 0 && len(e.Egress) == 0 && e.Isolation == "" && e.Auth == ""
 }
 
 // node is the entry as a mapping: { path: … } in flow style when it has
@@ -60,6 +64,18 @@ func (e Entry) node(shown string) *yaml.Node {
 	}
 	if e.Model != "" {
 		n.Content = append(n.Content, scalar("model"), scalar(e.Model))
+	}
+	if e.Isolation != "" {
+		n.Content = append(n.Content, scalar("isolation"), scalar(e.Isolation))
+	}
+	if e.Auth != "" {
+		h := e.Harness
+		if h == "" {
+			h = "claude"
+		}
+		mode := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle, Content: []*yaml.Node{scalar("mode"), scalar(e.Auth)}}
+		auth := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle, Content: []*yaml.Node{scalar(h), mode}}
+		n.Content = append(n.Content, scalar("auth"), auth)
 	}
 	if len(e.Init) > 0 {
 		k := scalar("init")

@@ -1,21 +1,24 @@
 # bin/smolmesh is the host binary; bin/linux-arm64/smolmesh is the static guest
 # build the daemon mounts read-only at /opt/smolmesh in every agent VM.
+# bin/linux-{arm64,amd64}/smolmesh are also what smolmesh host add copies to
+# a Linux machine (a Linux smolmesh is its own guest).
 VERSION ?= $(shell date -u +%Y%m%d)-dev
 LDFLAGS := -X github.com/smolmesh/smolmesh/internal/cli.Version=$(VERSION)
 
-.PHONY: all host guest gui test vet it e2e e2e-down clean FORCE
+.PHONY: all host guest linux gui test vet it e2e e2e-down clean FORCE
 
 all: host guest
 
 host: bin/smolmesh
 guest: bin/linux-arm64/smolmesh
+linux: bin/linux-arm64/smolmesh bin/linux-amd64/smolmesh
 
 # Build beside the target, then rename: a running daemon keeps its old binary.
 bin/smolmesh: FORCE
 	go build -ldflags '$(LDFLAGS)' -o $@.new ./cmd/smolmesh && mv -f $@.new $@
 
-bin/linux-arm64/smolmesh: FORCE
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags '-s -w $(LDFLAGS)' -o $@.new ./cmd/smolmesh && mv -f $@.new $@
+bin/linux-%/smolmesh: FORCE
+	CGO_ENABLED=0 GOOS=linux GOARCH=$* go build -trimpath -ldflags '-s -w $(LDFLAGS)' -o $@.new ./cmd/smolmesh && mv -f $@.new $@
 
 # The desktop app. gui/ is its own Go module, so cgo and Wails stay out of
 # the CLI; it needs Node (npm) for its frontend. On macOS it's
@@ -24,7 +27,7 @@ bin/linux-arm64/smolmesh: FORCE
 # elsewhere bin/smolmesh-gui, which finds bin/smolmesh beside it.
 WAILS := gui/.bin/wails3
 GUI_APP := bin/smolmesh.app
-gui: host guest $(WAILS)
+gui: host linux $(WAILS)
 	cd gui && .bin/wails3 generate bindings -clean=true -ts -i >/dev/null
 	cd gui/frontend && { test -d node_modules || npm ci --no-audit --no-fund; } && npm run build
 	cd gui && go build -tags production -trimpath -ldflags '-w -s $(LDFLAGS)' -o ../bin/smolmesh-gui.new . && mv -f ../bin/smolmesh-gui.new ../bin/smolmesh-gui
@@ -33,7 +36,7 @@ ifeq ($(shell uname -s),Darwin)
 	cp gui/build/darwin/Info.plist $(GUI_APP)/Contents/
 	cp gui/build/darwin/icons.icns $(GUI_APP)/Contents/Resources/
 	cp bin/smolmesh-gui bin/smolmesh $(GUI_APP)/Contents/MacOS/
-	mkdir -p $(GUI_APP)/Contents/Resources/linux-arm64 && cp bin/linux-arm64/smolmesh $(GUI_APP)/Contents/Resources/linux-arm64/
+	for a in arm64 amd64; do mkdir -p $(GUI_APP)/Contents/Resources/linux-$$a && cp bin/linux-$$a/smolmesh $(GUI_APP)/Contents/Resources/linux-$$a/; done
 	codesign --force --deep --sign - $(GUI_APP)
 	@echo "built $(GUI_APP) (open it, or drag it to /Applications)"
 endif

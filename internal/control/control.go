@@ -48,6 +48,7 @@ const (
 	MethodShutdown = "shutdown" // → {}; the daemon exits, agents keep running
 	MethodReset    = "reset"    // AgentParams → ResetResult (a Resetter daemon only)
 	MethodShell    = "shell"    // ShellParams → ShellResult (a Sheller daemon only)
+	MethodMachine  = "machine"  // MachineParams → MachineInfo (a Describer daemon only)
 )
 
 // SocketPath is the daemon's control socket.
@@ -278,6 +279,31 @@ type Sheller interface {
 	Shell(ctx context.Context, p ShellParams) (ShellResult, error)
 }
 
+// Describer is a daemon that says what a machine offers agents: this one,
+// or a linked host it dials (asked over the link).
+type Describer interface {
+	Machine(ctx context.Context, p MachineParams) (MachineInfo, error)
+}
+
+// MachineParams names the machine: empty for this one.
+type MachineParams struct {
+	Host string `json:"host,omitempty"`
+}
+
+// MachineInfo is what the setup forms show about a machine.
+type MachineInfo struct {
+	OS   string `json:"os"`   // GOOS
+	Arch string `json:"arch"` // GOARCH
+	// Manifest is its runtime/manifest.json (setup.Manifest), raw.
+	Manifest json.RawMessage `json:"manifest,omitempty"`
+	// ClaudeLogin: it has a Claude login of its own that agents reuse.
+	ClaudeLogin bool   `json:"claude_login"`
+	LoginDetail string `json:"login_detail,omitempty"`
+	// ForwardLogin: this machine forwards its Claude login to that host
+	// (hosts.<host>.forward_login here); for a host only.
+	ForwardLogin bool `json:"forward_login,omitempty"`
+}
+
 // Resetter is a daemon that can forget an agent's tasks before `smolmesh
 // reset` wipes its state.
 type Resetter interface {
@@ -491,6 +517,16 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 			return nil, err
 		}
 		return sh.Shell(ctx, p)
+	case MethodMachine:
+		de, ok := d.(Describer)
+		if !ok {
+			return nil, fmt.Errorf("unknown method %s", m.Method)
+		}
+		var p MachineParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		return de.Machine(ctx, p)
 	}
 	lc, ok := d.(Lifecycle)
 	if !ok {
@@ -682,6 +718,14 @@ func (c *Client) Open(ctx context.Context, agent string) (OpenResult, error) {
 }
 
 // Shell opens a shell (or p.Command) in the project's session.
+// Machine says what a machine offers agents. An older daemon says
+// "unknown method machine".
+func (c *Client) Machine(ctx context.Context, host string) (MachineInfo, error) {
+	var r MachineInfo
+	err := c.call(ctx, MethodMachine, MachineParams{Host: host}, &r)
+	return r, err
+}
+
 func (c *Client) Shell(ctx context.Context, p ShellParams) (ShellResult, error) {
 	var r ShellResult
 	err := c.call(ctx, MethodShell, p, &r)

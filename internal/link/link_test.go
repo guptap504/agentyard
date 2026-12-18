@@ -39,6 +39,7 @@ type fakeLocal struct {
 	canceled  map[string]bool // the sender's id → cancelled before it ended
 	kills     []string
 	progress  []ProgressParams
+	noLogin   bool // Login refuses
 	cards     []Card
 	peerCards map[string][]Card
 	ups       map[string]int
@@ -111,6 +112,13 @@ func (f *fakeLocal) Progress(host string, p ProgressParams) {
 
 func (f *fakeLocal) Control(ctx context.Context, host string, p ControlParams) (any, error) {
 	return map[string]string{"opened": string(p.Params), "for": host}, nil
+}
+
+func (f *fakeLocal) Login(_ context.Context, host string, p LoginParams) (LoginResult, error) {
+	if f.noLogin {
+		return LoginResult{}, errors.New(f.name + " doesn't forward its Claude login to " + host)
+	}
+	return LoginResult{AccessToken: "tok-" + f.name + "-for-" + host, ExpiresAt: 42, SubscriptionType: "max"}, nil
 }
 
 func (f *fakeLocal) Cards(host string) []Card {
@@ -773,5 +781,28 @@ func TestAttachSSHArgs(t *testing.T) {
 	args, _ = AttachSSHArgs(config.Host{Name: "d", URL: "ssh://d"}, "x", "", false, `ctrl-\`)
 	if got := args[len(args)-1]; got != "smolmesh attach x" {
 		t.Errorf("defaults: remote command %q", got)
+	}
+}
+
+// A host with no login asks the host that dials it; the dialer answers
+// only for hosts it dials, and the dialee is never asked.
+func TestLoginForwardedOnlyByTheDialer(t *testing.T) {
+	p := newPair(t, nil, nil)
+	p.up(t)
+	r, from, err := p.b.Login(context.Background(), "claude")
+	if err != nil || r.AccessToken != "tok-a-for-b" || from != "a" || r.ExpiresAt != 42 || r.SubscriptionType != "max" {
+		t.Errorf("b's login from a: %+v %q %v", r, from, err)
+	}
+	if strings.Contains(r.String(), "tok-") {
+		t.Errorf("String shows the token: %s", r)
+	}
+	if _, _, err := p.a.Login(context.Background(), "claude"); err == nil {
+		t.Error("a got a login from the host it dials")
+	}
+	p.la.mu.Lock()
+	p.la.noLogin = true
+	p.la.mu.Unlock()
+	if _, _, err := p.b.Login(context.Background(), "claude"); err == nil || !strings.Contains(err.Error(), "doesn't forward") {
+		t.Errorf("refused: %v", err)
 	}
 }

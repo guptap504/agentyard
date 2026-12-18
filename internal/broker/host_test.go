@@ -50,3 +50,23 @@ func TestHostAgentStartsWithoutAVM(t *testing.T) {
 		t.Errorf("every start says it's unisolated: %v", steps)
 	}
 }
+
+// On a machine with a sandbox, isolation: none runs one agent on the host
+// and says it was chosen; the others keep their VMs.
+func TestIsolationNoneIsPerAgent(t *testing.T) {
+	var log eventLog
+	h := newHarness(t, withEvents(&log), withMesh(strings.Replace(testMesh, "backend:  { path: $ROOT/backend", "backend:  { isolation: none, path: $ROOT/backend", 1)),
+		func(_ *harness, c *Config) { c.HostExe, c.HostUser = "/opt/sm/smolmesh", "ada" })
+	h.up("backend")
+	evs := log.take("backend")
+	if e := find(t, evs, progress.StepVM, progress.Warn); !strings.HasPrefix(e.Msg, "isolation: none in its settings") {
+		t.Errorf("vm: %q", e.Msg)
+	}
+	if c := h.vm.Calls(); len(c) != 0 {
+		t.Errorf("VM calls for an unisolated agent: %v", c)
+	}
+	h.up("frontend")
+	if c := h.vm.Calls(); len(c) == 0 {
+		t.Error("frontend didn't get its VM")
+	}
+}

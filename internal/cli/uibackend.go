@@ -377,7 +377,10 @@ func (b *uiBackend) Kill(ctx context.Context, trace string) ([]string, error) {
 }
 
 func (b *uiBackend) PlanAdd(ctx context.Context, req ui.AddRequest) (ui.AddPlan, error) {
-	p, err := b.env.planAdd(addRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, NoDetect: !req.Detect})
+	if _, err := harnessAuth(req.Auth, ""); err != nil && req.Auth != config.AuthModes[0] {
+		return ui.AddPlan{}, err
+	}
+	p, err := b.env.planAdd(addRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, NoDetect: !req.Detect, Isolation: req.Isolation, Auth: req.Auth})
 	if err != nil {
 		return ui.AddPlan{}, err
 	}
@@ -438,6 +441,17 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 		s.Memory = strconv.Itoa(f.Memory)
 	}
 	s.Reads, s.Ports, s.Instructions = f.Reads, f.Ports, f.Instructions
+	s.Isolation = f.Isolation
+	harness := f.Harness
+	if harness == "" {
+		harness = "claude"
+	}
+	if ha, ok := f.Auth[harness]; ok {
+		s.Auth = ha.Mode
+		if ha.APIKey.Scheme != "" {
+			s.Auth, s.APIKey = config.AuthModes[0], ha.APIKey.String()
+		}
+	}
 	if f.Permissions != nil {
 		s.Permissions, s.Allow = f.Permissions.Mode, f.Permissions.Allow
 	}
@@ -506,6 +520,17 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	default:
 		return fmt.Errorf("approval: %q is neither true nor false", s.Approval)
 	}
+	iso := s.Isolation
+	u.Isolation = &iso
+	harness := s.Harness
+	if harness == "" {
+		harness = "claude"
+	}
+	ha, err := harnessAuth(s.Auth, s.APIKey)
+	if err != nil {
+		return err
+	}
+	u.Auth = map[string]config.HarnessAuth{harness: ha}
 	return config.UpdateProject(b.meshFile(), b.env.UserHome, agent, u)
 }
 
@@ -544,4 +569,26 @@ func (b *uiBackend) RestartDaemon(ctx context.Context) (string, error) {
 		return "started the daemon", nil
 	}
 	return fmt.Sprintf("restarted the daemon (pid %d was another build); agents kept running", old), nil
+}
+
+// harnessAuth is the auth entry for a settings form's Auth and APIKey:
+// "" removes it (the default: reuse this machine's login).
+func harnessAuth(mode, key string) (config.HarnessAuth, error) {
+	switch mode {
+	case "":
+		return config.HarnessAuth{}, nil
+	case config.AuthModes[0]: // api_key
+		if key == "" {
+			return config.HarnessAuth{}, errors.New("auth: an API key needs a reference to where it's kept, such as keychain:anthropic-key (never the key itself)")
+		}
+		ref, err := config.ParseSecretRef(key)
+		if err != nil {
+			return config.HarnessAuth{}, fmt.Errorf("auth: %w", err)
+		}
+		return config.HarnessAuth{Mode: mode, APIKey: ref}, nil
+	}
+	if !slices.Contains(config.AuthModes, mode) {
+		return config.HarnessAuth{}, fmt.Errorf("auth: %q is none of %s", mode, strings.Join(config.AuthModes, ", "))
+	}
+	return config.HarnessAuth{Mode: mode}, nil
 }

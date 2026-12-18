@@ -254,7 +254,10 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	if s.Harness != "claude" && s.Harness != "agy" {
 		return nil, fmt.Errorf("%w: %s", ErrNoAdapter, s.Harness)
 	}
-	if env.Isolation == IsolationNone {
+	switch iso, err := s.IsolationOn(env); {
+	case err != nil:
+		return nil, err
+	case iso == IsolationNone:
 		return PlanHost(s, env)
 	}
 	agy := s.Harness == "agy"
@@ -322,6 +325,9 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 
 	// 2. Credentials (§6): reuse the host login unless mesh.yaml names a key.
 	p.AuthMode = s.Auth.Mode
+	if s.Auth.Forward {
+		p.AuthNote = "this machine's own Claude login, or when it has none, a short-lived access token forwarded by the machine you work on (forward_login there); never a refresh token"
+	}
 	if agy {
 		p.AuthMode, p.AuthNote = AgyAuth(s, state, env.HostLogin)
 		p.Credentials = agyCredential(s, env, p.AuthMode)

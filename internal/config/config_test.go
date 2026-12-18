@@ -152,7 +152,7 @@ func TestMeshErrors(t *testing.T) {
 		{"auth inline key refused", "defaults:\n  auth: { claude: { api_key: sk-ant-api03-abcdefghijklmnop } }\n", []string{`defaults.auth.claude.api_key: "sk-a…" is not a secret reference`}},
 		{"auth unknown scheme", "defaults:\n  auth: { claude: { api_key: vault:x } }\n", []string{`unknown secret scheme "vault"`}},
 		{"auth unknown harness", "defaults:\n  auth: { claud: { api_key: env:X } }\n", []string{`defaults.auth: unknown key "claud" (did you mean "claude"?)`}},
-		{"auth empty harness entry", "defaults:\n  auth: { claude: {} }\n", []string{"defaults.auth.claude: expected {api_key: keychain:<service>} or {mode: reuse|login}"}},
+		{"auth empty harness entry", "defaults:\n  auth: { claude: {} }\n", []string{"defaults.auth.claude: expected {api_key: keychain:<service>} or {mode: reuse|login|forward}"}},
 		{"permissions bad", "defaults:\n  permissions: yolo\n", []string{`defaults.permissions: "yolo" is not one of skip, default`}},
 		{"permissions empty allow", "defaults:\n  permissions: { allow: [] }\n", []string{"defaults.permissions.allow: needs at least one rule"}},
 		{"egress url", "defaults:\n  egress: [https://github.com]\n", []string{`defaults.egress[0]: "https://github.com" is not a host name`}},

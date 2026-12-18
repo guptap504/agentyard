@@ -40,6 +40,7 @@ func TestLinkedDaemons(t *testing.T) {
 	}
 	os.MkdirAll(homeA, 0o700)
 	os.MkdirAll(homeB, 0o700)
+	os.WriteFile(filepath.Join(homeA, "test-token"), []byte("fake-access-token-of-a"), 0o600)
 	os.WriteFile(filepath.Join(homeA, "mesh.yaml"), []byte(fmt.Sprintf(`self: a
 hosts:
   b: ssh://me@b
@@ -129,5 +130,23 @@ peers:
 	// B didn't dial, so it can't open A's agents.
 	if _, err := b.d.Open(ctx, "x@a"); err == nil || !strings.Contains(err.Error(), "dialled in") {
 		t.Errorf("open x@a from B: %v", err)
+	}
+
+	// B has no login: A forwards its own only once mesh.yaml says so, and
+	// A never asks B (it dials B).
+	if _, err := b.d.forwardedLogin(ctx); err == nil || !strings.Contains(err.Error(), "forward_login: true") {
+		t.Errorf("forwarded without consent: %v", err)
+	}
+	meshA, _ := os.ReadFile(filepath.Join(homeA, "mesh.yaml"))
+	os.WriteFile(filepath.Join(homeA, "mesh.yaml"), []byte(strings.Replace(string(meshA), "b: ssh://me@b", "b: { url: ssh://me@b, forward_login: true }", 1)), 0o600)
+	lg, err := b.d.forwardedLogin(ctx)
+	if err != nil || lg.AccessToken != "fake-access-token-of-a" {
+		t.Errorf("forwarded login: %q, %v", lg.AccessToken, err)
+	}
+	if _, err := a.d.forwardedLogin(ctx); err == nil {
+		t.Error("A got a login from B, which it dials")
+	}
+	if !strings.Contains(a.log.String(), "forwarded a short-lived Claude access token") || strings.Contains(a.log.String()+b.log.String(), "fake-access-token") {
+		t.Errorf("logs: the forward isn't logged, or the token is\n%s", a.log)
 	}
 }

@@ -139,6 +139,8 @@ Maintenance
   version
 
 Hosts (agents on other machines are name@host; see hosts: in mesh.yaml)
+  host add <name> <ssh-target>       set up another machine over ssh, as you (no root): smolmesh in ~/.smolmesh/bin, its setup, hosts: in mesh.yaml
+  host forward <name> on|off         let that machine's agents borrow short-lived tokens of this machine's Claude login (never the refresh token)
   setup [--check]                    install smolvm and Rex as you, no root (the first daemon start does it)
   service install|uninstall|status   run the daemon at login (launchd on macOS, systemd --user on Linux)
   link --stdio [--autostart]         what another host's daemon runs here over ssh (not for you to run)
@@ -260,6 +262,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		}
 	case "setup":
 		err = runSetup(ctx, rest, env)
+	case "host":
+		err = runHost(ctx, rest, env)
 	case "service":
 		err = runService(ctx, rest, env)
 	default:

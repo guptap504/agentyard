@@ -435,6 +435,22 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
     - `smolmesh shell` opened in the folder as the user.
     
     Afterwards orb's home was restored to its state before the test.
+- **Isolation is per agent** (`isolation: vm|gvisor|none`, mesh.yaml only, so a repo can't lower it). Unset is the machine's best. `none` runs unisolated beside microVM agents (host drivers per agent, not per daemon); `vm` on a machine without one fails with "needs a sandbox"; `gvisor` fails until P16 is built. The UI asks for it through `ui.Backend.Machine(host)`: each sandbox with whether it's available, why not, and the admin step that would make it so.
+- **`smolmesh host add <name> <ssh-target>`** (`internal/cli/hostadd.go`), all as the user over ssh with `BatchMode`:
+  1. `uname -sm` picks the build (`make linux` builds both architectures; the app bundles them);
+  2. it's copied to `~/.smolmesh/bin/smolmesh` and checked by sha256, and skipped when it's the same build;
+  3. the remote `setup --json` runs, and its events are relayed;
+  4. its manifest and `~/.claude/.credentials.json` are read;
+  5. the remote `host allow <self>` and the local `config.SetHost` write each side's hosts entry, by text insertion so comments stay.
+  
+  Tested on orb (aarch64, no KVM) and wtt (x86_64, KVM for root only, so the admin step `sudo usermod -aG kvm <user>` was shown): both linked up, and both homes were restored afterwards.
+- **Login forwarding** (`hosts.<h>.forward_login` on the dialing machine; `auth: forward`, which resolves to reuse):
+  - **The request goes the other way from control.** The dialee asks the dialer (`login`, refused on a session the asker dialed), so only the machine you work on hands out tokens, and only to hosts it chose to dial.
+  - **Only the access token and its expiry cross,** never the refresh token: `parseClaudeCredentials` doesn't decode it. Each answer is logged and audited without the token.
+  - **On the remote,** the daemon's Claude source is a `creds.Fallback`: its own login (the Keychain on macOS, `~/.claude/.credentials.json` on Linux), then a forwarded one. The refresher and projector are unchanged, so VM agents get it through the placeholder swap and rotation.
+  - **Unisolated agents don't use it yet.** Whether a short-lived OAuth access token works through `apiKeyHelper` or `CLAUDE_CODE_OAUTH_TOKEN` is unverified; their plan says to log in once.
+  - **Consent is asked where the login lives:** `host add` asks when the host has none (`--forward-login`), `smolmesh host forward <h> on|off` changes it, and the app's machine sheet asks too.
+  - **Tested** in-process between two daemons (refused without consent, answered with it, never by the dialee, the token absent from logs), and live: orb's daemon answered the Mac's `machine` request over the link with its manifest, no login, and `forward_login` on.
 - **The link protocol** (P7, `spikes/07-ssh-link/`): 50 drops of six kinds during 1000 tasks, plus 5 `kill -9`s of the remote daemon, lost and duplicated nothing.
   - **`link --stdio` is a byte pump** into the remote daemon's socket. It writes a leading `\n` so login-shell banners can't corrupt the stream, exits 3 with `link_error` when no daemon runs, and can autostart one. A dropped link never touches a task.
   - **Symmetric sessions:** the dialer sends `hello` (proto, host_id, incarnation), and the newest hello from a host replaces its older session. A `cards` snapshot follows, then versioned `card` updates, with a gap triggering a new snapshot.

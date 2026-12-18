@@ -138,7 +138,7 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 		return
 	}
 	has := spec.HasConversation(s.StateDir(b.cfg.Dir), s.Workdir())
-	if p, err = spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome, HasConversation: has, GitObjects: b.gitObjectsOf(a)}); err != nil {
+	if p, err = spec.PlanSpawn(s, b.planEnvWith(func(e *spec.Env) { e.HasConversation = has; e.GitObjects = b.gitObjectsOf(a) })); err != nil {
 		return
 	}
 	b.mu.Lock()
@@ -158,12 +158,15 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	if p.Isolation == spec.IsolationNone {
 		// No sandbox here: nothing to build or start, and nothing contains
 		// the agent. Each start says so.
-		rep.Skip(progress.StepTemplate, "no template: this machine has no sandbox, so the agent uses its own tools", nil)
+		rep.Skip(progress.StepTemplate, "no template: without isolation the agent uses this machine's own tools", nil)
 		if err = os.MkdirAll(s.StateDir(b.cfg.Dir), 0o700); err != nil {
 			return
 		}
 		msg := spec.HostNote(b.cfg.HostUser)
-		if b.cfg.HostWhy != "" {
+		switch {
+		case b.cfg.Isolation != spec.IsolationNone:
+			msg = "isolation: none in its settings: the agent runs as " + b.cfg.HostUser + ", and can read and change everything this account can"
+		case b.cfg.HostWhy != "":
 			msg += " (" + b.cfg.HostWhy + ")"
 		}
 		rep.Warn(progress.StepVM, msg, map[string]any{"isolation": spec.IsolationNone})
@@ -294,7 +297,7 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	// 4. Render the harness config from the host, before the harness
 	// starts (the Claude adapter reports the credentials step itself).
 	rep.Begin(progress.StepRender)
-	if err = b.cfg.Harness.Render(ctx, s, p, created); err != nil {
+	if err = b.harnessOf(p).Render(ctx, s, p, created); err != nil {
 		return
 	}
 	rep.OK(progress.StepRender, "rendered "+s.Harness+"'s config into "+config.AbbrevPath(s.StateDir(b.cfg.Dir), b.mesh().Home), map[string]any{"files": len(p.Render), "created": created})

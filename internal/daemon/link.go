@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/broker"
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/control"
+	"github.com/smolmesh/smolmesh/internal/creds"
 	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/link"
 	"github.com/smolmesh/smolmesh/internal/registry"
@@ -277,6 +280,8 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		}
 		l.d.log.Info("links: "+host+" opens a shell in "+sp.Agent, "host", host, "mac_shell", sp.Host)
 		return l.d.Shell(ctx, sp)
+	case "machine":
+		return l.d.Machine(ctx, control.MachineParams{})
 	}
 	return nil, fmt.Errorf("unknown control method %q", p.Method)
 }
@@ -343,4 +348,57 @@ func (l *linkLocal) Failed(host, method string, params json.RawMessage, e *wire.
 	if json.Unmarshal(params, &p) == nil {
 		l.d.Broker.RemoteFailed(host, p.TaskID, e.Message)
 	}
+}
+
+// Login answers a host this daemon dialled: a short-lived access token of
+// this machine's Claude login, if mesh.yaml says to forward it there
+// (hosts.<host>.forward_login: true). Never the refresh token: the source
+// doesn't even decode it. Every answer is audited, without the token.
+func (l *linkLocal) Login(ctx context.Context, host string, p link.LoginParams) (link.LoginResult, error) {
+	l.d.ReloadConfig()
+	h := l.d.Broker.Mesh().Host(host)
+	switch {
+	case p.Harness != "claude":
+		return link.LoginResult{}, fmt.Errorf("forwarding a %s login isn't supported; only claude", p.Harness)
+	case h == nil || !h.ForwardLogin:
+		return link.LoginResult{}, fmt.Errorf("%s doesn't forward its Claude login to %s: turn it on for %s in the app, or set forward_login: true under hosts.%s in its mesh.yaml", l.d.Broker.Mesh().SelfName(), host, host, host)
+	case l.d.claudeSrc == nil:
+		return link.LoginResult{}, errors.New("this daemon has no Claude login source")
+	}
+	lg, err := l.d.claudeSrc.Login(ctx)
+	if err != nil {
+		return link.LoginResult{}, fmt.Errorf("no Claude login here to forward: %w", err)
+	}
+	l.d.Broker.AuditEntry(audit.Entry{Kind: "login_forwarded", Detail: map[string]any{"host": host, "harness": p.Harness, "expires": lg.Expires().UTC().Format(time.RFC3339)}})
+	l.d.log.Info("forwarded a short-lived Claude access token", "host", host, "expires", lg.Expires().Format(time.RFC3339))
+	return link.LoginResult{AccessToken: lg.AccessToken, ExpiresAt: lg.ExpiresAt, Scopes: lg.Scopes,
+		SubscriptionType: lg.SubscriptionType, RateLimitTier: lg.RateLimitTier}, nil
+}
+
+// Machine says what this machine, or a host it dials, offers agents.
+func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.MachineInfo, error) {
+	if p.Host != "" && p.Host != d.Broker.Mesh().SelfName() {
+		h := d.Broker.Mesh().Host(p.Host)
+		if h == nil {
+			return control.MachineInfo{}, fmt.Errorf("mesh.yaml has no host named %s", p.Host)
+		}
+		var mi control.MachineInfo
+		if err := d.control(ctx, p.Host, "machine", nil, &mi); err != nil {
+			return mi, err
+		}
+		mi.ForwardLogin = h.ForwardLogin
+		return mi, nil
+	}
+	mi := control.MachineInfo{OS: runtime.GOOS, Arch: runtime.GOARCH}
+	if b, err := os.ReadFile(filepath.Join(d.o.Dir, "runtime", "manifest.json")); err == nil && json.Valid(b) {
+		mi.Manifest = b
+	}
+	if d.claudeSrc != nil {
+		if lg, err := d.claudeSrc.Login(ctx); err == nil {
+			mi.ClaudeLogin, mi.LoginDetail = true, "token "+creds.ExpiryText(lg.Expires(), time.Now())
+		} else {
+			mi.LoginDetail = err.Error()
+		}
+	}
+	return mi, nil
 }

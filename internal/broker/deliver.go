@@ -3,7 +3,7 @@ package broker
 import (
 	"encoding/base64"
 	"fmt"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	hostdrv "github.com/smolmesh/smolmesh/internal/driver/host"
 	"strings"
 	"time"
 	"unicode"
@@ -510,14 +510,19 @@ func (b *Broker) syncBadge(a *agent) {
 	}
 	vm, tty := vmName(a.spec), a.tty
 	b.mu.Unlock()
-	if tty == "" && b.cfg.Isolation == spec.IsolationNone {
+	host := b.unisolated(a.spec)
+	if tty == "" && host {
 		return // pgrep claude on the host could find the user's own Claude: no badge without the agent's tty
 	}
 	seq := want
 	if seq == "" {
 		seq = clearBadge
 	}
-	err := b.cfg.VM.Exec(b.ctx, vm, badgeArgv(tty, seq))
+	vmd := b.cfg.VM
+	if host {
+		vmd = hostdrv.VM{}
+	}
+	err := vmd.Exec(b.ctx, vm, badgeArgv(tty, seq))
 	b.mu.Lock()
 	if err == nil {
 		a.badge = want

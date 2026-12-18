@@ -92,3 +92,15 @@ func TestPrefixKeys(t *testing.T) {
 		t.Errorf("no prefix: %+v, typed %q", e.res, typedNo.String())
 	}
 }
+
+func TestNoDetach(t *testing.T) {
+	// no detach key: ctrl-\ (legacy and kitty), NUL and everything else is typed
+	in := "a\x1c\x00\x1b[92;5ub"
+	var typed bytes.Buffer
+	a := &attacher{o: Options{NoDetach: true, In: &chunks{[]string{in}}, Out: io.Discard}}
+	a.sent = func(b []byte) { typed.Write(b) }
+	e := a.inputLoop(context.Background())
+	if e.err != nil || typed.String() != in || e.res.Reason != "input closed" {
+		t.Errorf("no detach: %+v %v, typed %q", e.res, e.err, typed.String())
+	}
+}

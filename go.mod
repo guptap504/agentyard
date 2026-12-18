@@ -7,6 +7,7 @@ require (
 	github.com/a2aproject/a2a-go/v2 v2.9.0
 	github.com/coder/websocket v1.8.14
 	github.com/modelcontextprotocol/go-sdk v1.9.1
+	github.com/ulikunitz/xz v0.5.18
 	go.yaml.in/yaml/v3 v3.0.4
 	golang.org/x/term v0.49.0
 	modernc.org/sqlite v1.64.0

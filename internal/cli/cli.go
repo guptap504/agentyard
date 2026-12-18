@@ -17,6 +17,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/rexattach"
+	"github.com/smolmesh/smolmesh/internal/setup"
 )
 
 // Version is set at build time with -ldflags "-X …/cli.Version=…".
@@ -138,6 +139,7 @@ Maintenance
   version
 
 Hosts (agents on other machines are name@host; see hosts: in mesh.yaml)
+  setup [--check]                    install smolvm and Rex as you, no root (the first daemon start does it)
   service install|uninstall|status   run the daemon at login (launchd on macOS, systemd --user on Linux)
   link --stdio [--autostart]         what another host's daemon runs here over ssh (not for you to run)
 
@@ -180,6 +182,7 @@ func Run(ctx context.Context, args []string, env Env) int {
 	for len(args) >= 2 && (args[0] == "-S" || args[0] == "--server") {
 		env.RexServer, args = args[1], args[2:]
 	}
+	setup.UsePath(env.dir()) // setup's smolvm and rex first, however we were started
 	if len(args) == 0 {
 		printUsage(env.Stdout, env)
 		return exitOK
@@ -255,6 +258,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		if code, err = runLink(ctx, rest, env); err == nil {
 			return code
 		}
+	case "setup":
+		err = runSetup(ctx, rest, env)
 	case "service":
 		err = runService(ctx, rest, env)
 	default:

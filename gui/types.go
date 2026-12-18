@@ -33,14 +33,17 @@ type Snapshot struct {
 	DaemonOlder bool                `json:"daemon_older"`
 	// DaemonStarting: the app is starting the daemon (it does when it opens
 	// and none runs); DaemonStartError: why that failed.
-	DaemonStarting   bool                `json:"daemon_starting"`
-	DaemonStartError string              `json:"daemon_start_error"`
-	Agents           []Agent             `json:"agents"`
-	Peers            map[string][]string `json:"peers"` // who each agent may message
-	Tasks            []wire.Task         `json:"tasks"`
-	Paused           *control.PauseInfo  `json:"paused"`
-	Links            []control.LinkInfo  `json:"links"`
-	Git              []gitguard.Warning  `json:"git"`
+	DaemonStarting   bool   `json:"daemon_starting"`
+	DaemonStartError string `json:"daemon_start_error"`
+	// DaemonSetup: what setting up this machine is doing now, before the
+	// daemon's first start (downloading smolvm or Rex).
+	DaemonSetup string              `json:"daemon_setup,omitempty"`
+	Agents      []Agent             `json:"agents"`
+	Peers       map[string][]string `json:"peers"` // who each agent may message
+	Tasks       []wire.Task         `json:"tasks"`
+	Paused      *control.PauseInfo  `json:"paused"`
+	Links       []control.LinkInfo  `json:"links"`
+	Git         []gitguard.Warning  `json:"git"`
 }
 
 // Agent is one agent: its card, plus what the app adds.

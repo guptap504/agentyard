@@ -19,6 +19,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -42,6 +43,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/logx"
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/setup"
 	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/state"
 	"github.com/smolmesh/smolmesh/internal/template"
@@ -163,6 +165,15 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
+	// smolvm and Rex, as the user: usually done by whatever started us
+	// (cli.withSetup); a daemon started another way does it here.
+	if o.Drivers == nil && setup.Needed(o.Dir) {
+		rep := progress.NewReporter(progress.SinkFunc(func(e progress.Event) { progress.LogEvent(lg, e) }), "setup", progress.OpSetup, nil)
+		if _, err := setup.Ensure(ctx, setup.Options{Home: o.Dir, User: o.UserHome}, rep); err != nil {
+			return fmt.Errorf("setting up this machine: %w", err)
+		}
+	}
+	setup.UsePath(o.Dir)
 	if err := installGuest(o); err != nil {
 		return fmt.Errorf("guest binary: %w", err)
 	}
@@ -342,11 +353,18 @@ func lockPID(dir string) (func(), error) {
 // Mach-O code may live there, or the bundle's signature breaks).
 func guestBeside(exe string) string {
 	dir := filepath.Dir(exe)
-	p := filepath.Join(dir, "linux-arm64", "smolmesh")
-	if _, err := os.Stat(p); err == nil || filepath.Base(dir) != "MacOS" {
+	sub := "linux-" + runtime.GOARCH // VMs run the host's own architecture
+	p := filepath.Join(dir, sub, "smolmesh")
+	if _, err := os.Stat(p); err == nil {
 		return p
 	}
-	return filepath.Join(filepath.Dir(dir), "Resources", "linux-arm64", "smolmesh")
+	if filepath.Base(dir) == "MacOS" {
+		return filepath.Join(filepath.Dir(dir), "Resources", sub, "smolmesh")
+	}
+	if runtime.GOOS == "linux" {
+		return exe // a Linux host's smolmesh is the static build its VMs run
+	}
+	return p
 }
 
 // installGuest copies the linux/arm64 guest binary to <home>/guest, the

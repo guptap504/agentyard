@@ -40,7 +40,7 @@ func HostEnv(exe string, stdin io.Reader, stdout, stderr *os.File) Env {
 		Width:       width,
 		TZ:          HostTZ(),
 		Dial:        DialDaemon,
-		StartDaemon: SpawnDaemon(exe, DialDaemon),
+		StartDaemon: withSetup(SpawnDaemon(exe, DialDaemon), stderr, home),
 		Machines:    smolvm.New("").List,
 		Smolvm:      smolvm.New(""),
 		SmolvmCache: smolvm.CacheDir(),

@@ -391,7 +391,21 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
 - The local daemon runs `ssh devbox smolmesh link --stdio`, which carries framed JSON-RPC and reconnects with a queue. Your SSH keys and config apply, and no ports are opened.
 - Each daemon enforces ACLs for its own agents, and both ends check `peers`. Trace and hop data travel with messages.
 - Remote agents' Rex sessions live on the remote Rex server and appear in your Rex sidebar (`rex -S devbox`). Delivery there uses `rex -S devbox send …`, issued by the remote daemon itself.
-- On Linux hosts: `rex server install`, `loginctl enable-linger`, and a systemd user unit for `smolmeshd`.
+- ~~On Linux hosts: `rex server install`, `loginctl enable-linger`, and a systemd user unit for `smolmeshd`.~~ Replaced (2026-12-18) by setup as the user, below: a host is set up the way VS Code Remote-SSH sets one up, never as root and with nothing for the user to do.
+- **Setup (`internal/setup`, `smolmesh setup`).** Whatever starts the daemon first runs setup when this build's pins aren't set up yet: the CLI, the app, or a remote's `link --stdio --autostart`. The daemon checks too.
+  - **Pinned releases with pinned checksums**, installed under `$SMOLMESH_HOME/runtime`:
+    - smolvm 1.41.4's release tarball for darwin-arm64, linux-arm64 and linux-x86_64, about 50 MB. On macOS its signature (team RG535A3492) is checked.
+    - Rex 1.0.1 from Superlogical. On macOS that's the notarized Rex.app, installed into `~/Applications` after its signature (team AG92C3PT77) is checked. On Linux, the apt repo's .deb, whose `rex` and terminfo are unpacked in Go: no dpkg, ar, xz or root needed.
+  - **What's already there is used** when it's the pinned version: Homebrew's smolvm, or any Superlogical Rex, which is told apart from Homebrew's unrelated `rex`. A smolvm at another version is left alone, and smolmesh uses its own.
+  - **`runtime/bin` is first on every smolmesh process's PATH,** linking the chosen smolvm and rex. The daemon, the app and the CLI then find the same ones, including an app opened from the Dock, whose PATH has no Homebrew.
+  - **The sandbox is chosen per machine:** smolvm with Hypervisor.framework or a usable `/dev/kvm`. Otherwise setup says why not ("no /dev/kvm", or "/dev/kvm is there but this user isn't in the kvm group") and still sets up the daemon and Rex. A gVisor backend for such machines is P16.
+  - **Tested:**
+    - this Mac, both with Homebrew present and with Homebrew hidden (the download path, then a VM booted on it);
+    - the real Rex.app install into a temporary folder;
+    - the app's first run with a Dock-like PATH: the footer shows "setting up: downloading smolvm…", then the daemon starts and an agent comes up on the downloaded smolvm;
+    - orb (Ubuntu 26.04 arm64, no KVM) and wtt (Ubuntu 24.04 x86_64, KVM but no kvm group), both as the user, in 3–5 s: Rex installed, and the reason no sandbox can run there.
+  - **On orb, the daemon:** a rootless daemon started a persistent Rex server and survived the ssh session ending.
+  - **A Linux host's smolmesh is its own guest binary** (static, same CPU type), so the daemon needs nothing beside it.
 - **The link protocol** (P7, `spikes/07-ssh-link/`): 50 drops of six kinds during 1000 tasks, plus 5 `kill -9`s of the remote daemon, lost and duplicated nothing.
   - **`link --stdio` is a byte pump** into the remote daemon's socket. It writes a leading `\n` so login-shell banners can't corrupt the stream, exits 3 with `link_error` when no daemon runs, and can autostart one. A dropped link never touches a task.
   - **Symmetric sessions:** the dialer sends `hello` (proto, host_id, incarnation), and the newest hello from a host replaces its older session. A `cards` snapshot follows, then versioned `card` updates, with a gap triggering a new snapshot.

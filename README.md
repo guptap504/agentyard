@@ -19,6 +19,14 @@ Phase 2 is complete: scenario 1 runs end to end through the real `smolmesh` bina
 
 **smolmesh never stops an agent on its own.** Stopping the daemon (Ctrl-C, SIGTERM) leaves every agent running; the next daemon adopts them (`unknown` until their next hook). Only `smolmesh stop <project>`, `smolmesh down`, closing the agent's window or `/exit` in it stops one.
 
+## Setup
+
+There's nothing to install by hand. The first time anything starts the daemon (the app, `smolmesh up`, or another host's link), smolmesh sets the machine up as you, with no root:
+- **smolvm and Rex:** it uses the pinned versions if they're already installed (Homebrew's smolvm, Rex.app). Otherwise it downloads those releases from smol machines and Superlogical into `~/.smolmesh/runtime`, and checks their pinned checksums and, on macOS, their signatures.
+- **Sandbox check:** it reports whether agents can run on the machine: they need Hypervisor.framework or a `/dev/kvm` you can open.
+
+`smolmesh setup --check` shows what's there and changes nothing. `smolmesh setup` runs it now.
+
 ## Build and test
 
 Requires Go 1.27.
@@ -212,6 +220,7 @@ Two more runs passed but don't count as checks: smoke2 (the first pass) and kill
 | `internal/screen` | The input-box classifier, a port of spikes/02's `claude-box.py`, tested on real captures |
 | `internal/progress` | Progress events (`Event`: time, agent, op, step, status, msg, detail, elapsed), the `Reporter` the spawn path and drivers report through, the daemon's `Hub` (fan-out to control-socket subscribers and the log), and the `Renderer` (colour on a terminal, plain in a pipe, JSON Lines) |
 | `internal/logx` | The daemon's `log/slog` logger: JSON Lines in `smolmeshd.log`, readable coloured text when `smolmesh daemon` runs on a terminal; `SMOLMESH_LOG_LEVEL=debug` adds template build output |
+| `internal/setup` | `smolmesh setup`: pinned smolvm and Rex releases (URLs and SHA-256s), installed as the user under `runtime/` or found already installed, the sandbox this machine can run, the manifest, and `runtime/bin` on PATH |
 | `internal/daemon` | `smolmesh daemon`: the pid lock, the real drivers wired into the broker, the agent and control sockets, the guest binary install, the login refresh loop, and `up`/`down`/`open`/`stop`/`restart` |
 | `internal/a2a` | The A2A 1.0 HTTP endpoint (`a2a:` in `mesh.yaml`): agent cards, JSON-RPC and SSE through the a2a-go SDK's transport, bearer tokens, the loopback, Host, CORS, size and rate checks. The broker's `SendExternal`/`ExternalTask`/`CancelExternal` (`broker/external.go`) do the task work; the daemon runs it (`daemon/a2a.go`) |
 | `internal/control` | The host control socket (`smolmeshd.sock`): live state, watch, status, accept/approve/deny. Its `Client` is the CLI's `registry.Watcher` |

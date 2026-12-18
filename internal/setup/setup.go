@@ -1,0 +1,376 @@
+// Package setup installs what smolmesh runs on, as the user and without
+// root, the way VS Code Remote-SSH sets up a host: smolvm and Rex, each a
+// pinned release with a pinned checksum, under $SMOLMESH_HOME/runtime. A
+// copy already on the machine at the pinned version is used in place.
+//
+// Every smolmesh process puts runtime/bin first on its PATH (UsePath), so
+// the daemon, the app and the CLI find the same smolvm and rex however
+// they were started (an app opened from the Dock gets no Homebrew PATH).
+//
+// Nothing here asks for anything. What can't be done as the user (no
+// /dev/kvm access, say) is reported, with what it means.
+package setup
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/progress"
+)
+
+// The pins: what this smolmesh was tested against. A new pin is a new
+// install (the old one stays until smolmesh clean).
+const (
+	SmolvmVersion = "1.41.4"
+	RexVersion    = "1.0.1"
+)
+
+// asset is one download: where, its SHA-256, and its size for the message.
+type asset struct {
+	URL  string
+	SHA  string
+	Size int64
+}
+
+// smolvmAssets are smolvm's release tarballs, by GOOS/GOARCH (the SHA-256s
+// from the release's checksums.sha256).
+var smolvmAssets = map[string]asset{
+	"darwin/arm64": {smolvmURL("darwin-arm64"), "6fa6289311995fce1701752bb46775191f95f57ed5a5b5be7f9182f016321941", 46 << 20},
+	"linux/arm64":  {smolvmURL("linux-arm64"), "d3b06a45154ef735bf5aa188a0961187a09aed1498fc1a2d95cae13c67e62ec7", 54 << 20},
+	"linux/amd64":  {smolvmURL("linux-x86_64"), "676671b3effcc67818c6cd4ea4007b737fab44a869d479147a11793db79fd06f", 56 << 20},
+}
+
+func smolvmURL(platform string) string {
+	return "https://github.com/smol-machines/smolvm/releases/download/v" + SmolvmVersion + "/smolvm-" + SmolvmVersion + "-" + platform + ".tar.gz"
+}
+
+// rexAssets are Superlogical's own packages: the notarized app on macOS,
+// the apt repo's .deb on Linux (SHA-256s from its Packages index).
+var rexAssets = map[string]asset{
+	"darwin/arm64": {"https://blob.superlogical.com/public/rex-app/stable-arm64/Rex-1.0.1-2429.dmg", "cc238bab7283b756937d3af2b960f61fd894b4ac36c20d9b585e3a0cc0c07f05", 54700656},
+	"linux/arm64":  {rexDebURL("arm64"), "17e27134ab9568cac696ab0661597b4d7789d606fb035dc684b6e2d9e86f280a", 17 << 20},
+	"linux/amd64":  {rexDebURL("amd64"), "184bdd3c16baac8f9aa5b9624b129962ad3e9e6b717b13a6388be1ee07a13810", 17784524},
+}
+
+func rexDebURL(arch string) string {
+	return "https://pkgs.superlogical.com/rex/apt/pool/main/r/rex/rex_" + RexVersion + "_" + arch + ".deb"
+}
+
+// RexTeam is Superlogical's Apple developer team: a Rex.app signed by
+// anyone else isn't used.
+const RexTeam = "AG92C3PT77"
+
+// Sandboxes an agent can run in.
+const (
+	SandboxSmolvm = "smolvm" // a microVM: Hypervisor.framework or KVM
+	SandboxNone   = ""       // none this user can use here yet
+)
+
+// Tool is one installed program.
+type Tool struct {
+	Path    string `json:"path"`    // what runtime/bin links to
+	Version string `json:"version"` // as it reports it
+	Source  string `json:"source"`  // "installed by smolmesh", or where it was found
+}
+
+// Manifest is what setup found and installed: runtime/manifest.json.
+type Manifest struct {
+	Pins       string    `json:"pins"` // the pins it was made for; others mean run setup again
+	Platform   string    `json:"platform"`
+	Sandbox    string    `json:"sandbox"`               // SandboxSmolvm, or "" when none can run here
+	SandboxWhy string    `json:"sandbox_why,omitempty"` // why none, and what would fix it
+	Smolvm     *Tool     `json:"smolvm,omitempty"`
+	Rex        *Tool     `json:"rex,omitempty"`
+	Checked    time.Time `json:"checked"`
+}
+
+// pins identifies this build's pins.
+func pins() string { return "smolvm " + SmolvmVersion + ", rex " + RexVersion }
+
+// Options is the machine setup works on. Zero values are the real one.
+type Options struct {
+	Home   string // the smolmesh home ($SMOLMESH_HOME)
+	User   string // the user's home directory (for ~/Applications, ~/.terminfo)
+	GOOS   string
+	GOARCH string
+	// Run runs a program and returns its stdout (tests swap it).
+	Run func(ctx context.Context, name string, args ...string) ([]byte, error)
+	// HTTP fetches the downloads (nil: http.DefaultClient).
+	HTTP *http.Client
+	// KVM reports whether this user can open /dev/kvm, and if not, why.
+	KVM func() (bool, string)
+	// LookPath finds a program on the PATH, runtime/bin excluded.
+	LookPath func(string) (string, error)
+	// Apps are the folders searched for Rex.app (nil: /Applications and
+	// ~/Applications). Rex is installed into the last.
+	Apps []string
+	// Assets swaps the downloads (tests).
+	SmolvmAssets, RexAssets map[string]asset
+}
+
+func (o *Options) fill() {
+	if o.GOOS == "" {
+		o.GOOS = runtime.GOOS
+	}
+	if o.GOARCH == "" {
+		o.GOARCH = runtime.GOARCH
+	}
+	if o.User == "" {
+		o.User, _ = os.UserHomeDir()
+	}
+	if o.Run == nil {
+		o.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			return exec.CommandContext(ctx, name, args...).Output()
+		}
+	}
+	if o.HTTP == nil {
+		o.HTTP = http.DefaultClient
+	}
+	if o.KVM == nil {
+		o.KVM = kvmAccess
+	}
+	if o.LookPath == nil {
+		bin := BinDir(o.Home)
+		o.LookPath = func(name string) (string, error) { return lookPathExcept(name, bin) }
+	}
+	if o.Apps == nil {
+		o.Apps = []string{"/Applications", filepath.Join(o.User, "Applications")}
+	}
+	if o.SmolvmAssets == nil {
+		o.SmolvmAssets = smolvmAssets
+	}
+	if o.RexAssets == nil {
+		o.RexAssets = rexAssets
+	}
+}
+
+func (o *Options) platform() string { return o.GOOS + "/" + o.GOARCH }
+
+// Dir is where setup keeps what it installs; BinDir is what goes on PATH.
+func Dir(home string) string    { return filepath.Join(home, "runtime") }
+func BinDir(home string) string { return filepath.Join(Dir(home), "bin") }
+
+func manifestFile(home string) string { return filepath.Join(Dir(home), "manifest.json") }
+
+// UsePath puts runtime/bin first on this process's PATH, so it and every
+// program it starts find setup's smolvm and rex. A missing dir is skipped.
+func UsePath(home string) {
+	bin := BinDir(home)
+	if fi, err := os.Stat(bin); err != nil || !fi.IsDir() {
+		return
+	}
+	path := os.Getenv("PATH")
+	for _, d := range filepath.SplitList(path) {
+		if d == bin {
+			return
+		}
+	}
+	os.Setenv("PATH", bin+string(filepath.ListSeparator)+path)
+}
+
+// Load reads the manifest; ok is false when there is none, or it was made
+// for other pins, or one of its links is gone: setup needs to run.
+func Load(home string) (m Manifest, ok bool) {
+	b, err := os.ReadFile(manifestFile(home))
+	if err != nil || json.Unmarshal(b, &m) != nil || m.Pins != pins() {
+		return m, false
+	}
+	for _, t := range []*Tool{m.Smolvm, m.Rex} {
+		if t != nil {
+			if _, err := os.Stat(t.Path); err != nil {
+				return m, false
+			}
+		}
+	}
+	if m.Rex == nil {
+		return m, false
+	}
+	return m, true
+}
+
+// Needed reports whether setup has to run before the daemon can.
+func Needed(home string) bool {
+	_, ok := Load(home)
+	return !ok
+}
+
+// Steps of a setup, in its progress events (op "setup").
+const (
+	StepPlatform = "platform"
+	StepSandbox  = "sandbox"
+	StepSmolvm   = "smolvm"
+	StepRex      = "rex"
+)
+
+// Ensure checks the machine and installs what's missing. rep gets a line
+// per step. A machine where no sandbox can run isn't an error: the
+// manifest says why, and agents that need one say so when they start.
+func Ensure(ctx context.Context, o Options, rep *progress.Reporter) (Manifest, error) {
+	return run(ctx, o, rep, true)
+}
+
+// Check is Ensure without changes: what's there, and what Ensure would do.
+func Check(ctx context.Context, o Options, rep *progress.Reporter) (Manifest, error) {
+	return run(ctx, o, rep, false)
+}
+
+// ErrMissing is Check's error when something would be installed.
+var ErrMissing = errors.New("setup needed: run smolmesh setup")
+
+func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (Manifest, error) {
+	o.fill()
+	m := Manifest{Pins: pins(), Platform: o.platform()}
+	rep.Begin(StepPlatform)
+	switch m.Platform {
+	case "darwin/arm64", "linux/arm64", "linux/amd64":
+		rep.OK(StepPlatform, platformName(o.GOOS, o.GOARCH), map[string]any{"platform": m.Platform})
+	default:
+		err := fmt.Errorf("smolmesh doesn't run on %s yet: macOS on Apple silicon and Linux (arm64, x86_64) do", m.Platform)
+		rep.Fail(StepPlatform, err.Error(), err, "", nil)
+		return m, err
+	}
+
+	rep.Begin(StepSandbox)
+	m.Sandbox, m.SandboxWhy = sandboxOf(ctx, o)
+	if m.Sandbox != SandboxNone {
+		rep.OK(StepSandbox, "agents run in smolvm microVMs ("+hypervisorName(o.GOOS)+")", map[string]any{"sandbox": m.Sandbox})
+	} else {
+		rep.Warn(StepSandbox, "agents can't run on this machine yet: "+m.SandboxWhy, map[string]any{"sandbox": "none"})
+	}
+
+	missing := false
+	if m.Sandbox == SandboxSmolvm {
+		t, err := ensureSmolvm(ctx, o, rep, install)
+		if err != nil {
+			if !errors.Is(err, ErrMissing) {
+				rep.Fail(StepSmolvm, "smolvm "+SmolvmVersion+": "+err.Error(), err, "", nil)
+				return m, err
+			}
+			missing = true
+		}
+		m.Smolvm = t
+	} else {
+		rep.Skip(StepSmolvm, "not needed without a hypervisor", nil)
+	}
+	t, err := ensureRex(ctx, o, rep, install)
+	if err != nil {
+		if !errors.Is(err, ErrMissing) {
+			rep.Fail(StepRex, "Rex: "+err.Error(), err, "", nil)
+			return m, err
+		}
+		missing = true
+	}
+	m.Rex = t
+	if missing {
+		return m, ErrMissing
+	}
+	if !install {
+		return m, nil
+	}
+	m.Checked = time.Now().UTC()
+	b, _ := json.MarshalIndent(m, "", "  ")
+	if err := writeFile(manifestFile(o.Home), append(b, '\n'), 0o644); err != nil {
+		return m, err
+	}
+	return m, nil
+}
+
+func platformName(goos, goarch string) string {
+	os := map[string]string{"darwin": "macOS", "linux": "Linux"}[goos]
+	arch := map[string]string{"arm64": "arm64", "amd64": "x86_64"}[goarch]
+	if goos == "darwin" && goarch == "arm64" {
+		arch = "Apple silicon"
+	}
+	return os + " on " + arch
+}
+
+func hypervisorName(goos string) string {
+	if goos == "darwin" {
+		return "Hypervisor.framework"
+	}
+	return "KVM"
+}
+
+// sandboxOf picks the sandbox this machine can run, as this user.
+func sandboxOf(ctx context.Context, o Options) (string, string) {
+	switch o.GOOS {
+	case "darwin":
+		out, err := o.Run(ctx, "/usr/sbin/sysctl", "-n", "kern.hv_support")
+		if err == nil && strings.TrimSpace(string(out)) == "1" {
+			return SandboxSmolvm, ""
+		}
+		return SandboxNone, "this Mac doesn't offer Hypervisor.framework (kern.hv_support isn't 1)"
+	default:
+		if ok, why := o.KVM(); ok {
+			return SandboxSmolvm, ""
+		} else {
+			return SandboxNone, why + "; a sandbox for machines without virtualization (gVisor) is planned"
+		}
+	}
+}
+
+// kvmAccess reports whether this user can open /dev/kvm read-write.
+func kvmAccess() (bool, string) {
+	f, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
+	if err == nil {
+		f.Close()
+		return true, ""
+	}
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return false, "it has no /dev/kvm (most cloud VMs don't expose virtualization)"
+	case errors.Is(err, os.ErrPermission):
+		return false, "/dev/kvm is there, but this user can't open it (it isn't in the kvm group, which only an admin can change)"
+	default:
+		return false, "/dev/kvm: " + err.Error()
+	}
+}
+
+// lookPathExcept is exec.LookPath with one directory left out.
+func lookPathExcept(name, skip string) (string, error) {
+	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+		if d == "" || filepath.Clean(d) == filepath.Clean(skip) {
+			continue
+		}
+		p := filepath.Join(d, name)
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+			return p, nil
+		}
+	}
+	return "", exec.ErrNotFound
+}
+
+// link points runtime/bin/name at target.
+func link(home, name, target string) error {
+	bin := BinDir(home)
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		return err
+	}
+	dst := filepath.Join(bin, name)
+	tmp := dst + ".new"
+	_ = os.Remove(tmp)
+	if err := os.Symlink(target, tmp); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+func writeFile(path string, b []byte, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, b, mode); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

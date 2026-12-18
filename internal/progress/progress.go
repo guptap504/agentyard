@@ -35,6 +35,7 @@ const (
 	OpState   Op = "state"          // the agent's state changed (idle, working, blocked, waiting, stopped)
 	OpTabs    Op = "tabs"           // a tab in the agent's session: opened (shell, windows:), or a plain tab replaced with a VM shell
 	OpWorker  Op = "worker"         // an ephemeral project's worker: its commits landed as smolmesh/<task>, kept, or removed
+	OpSetup   Op = "setup"          // smolmesh setup: smolvm and Rex, installed as the user
 	OpGit     Op = "git"            // the project's .git changed in a way that can run a command on the host (git.guard)
 )
 
@@ -335,6 +336,9 @@ func (r *Reporter) Info(step, msg string, detail map[string]any) { r.emit(step, 
 
 // Skip emits that the step had nothing to do.
 func (r *Reporter) Skip(step, msg string, detail map[string]any) { r.emit(step, Skip, msg, detail, 0) }
+
+// Warn emits something to look at; nothing was stopped.
+func (r *Reporter) Warn(step, msg string, detail map[string]any) { r.emit(step, Warn, msg, detail, 0) }
 
 // Fail emits the step's failure. detail may be nil; the error and hint
 // are added to it.

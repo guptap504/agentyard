@@ -1,0 +1,321 @@
+package setup
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ulikunitz/xz"
+
+	"github.com/smolmesh/smolmesh/internal/progress"
+)
+
+type entry struct {
+	name, body, link string
+	dir              bool
+}
+
+func tarOf(t *testing.T, entries []entry) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	for _, e := range entries {
+		h := &tar.Header{Name: e.name, Mode: 0o755}
+		switch {
+		case e.dir:
+			h.Typeflag = tar.TypeDir
+		case e.link != "":
+			h.Typeflag, h.Linkname = tar.TypeSymlink, e.link
+		default:
+			h.Typeflag, h.Size = tar.TypeReg, int64(len(e.body))
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			tw.Write([]byte(e.body))
+		}
+	}
+	tw.Close()
+	return b.Bytes()
+}
+
+func gz(b []byte) []byte {
+	var out bytes.Buffer
+	w := gzip.NewWriter(&out)
+	w.Write(b)
+	w.Close()
+	return out.Bytes()
+}
+
+// debOf is a .deb: an ar archive whose data.tar.xz holds entries.
+func debOf(t *testing.T, entries []entry) []byte {
+	t.Helper()
+	var x bytes.Buffer
+	w, err := xz.NewWriter(&x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Write(tarOf(t, entries))
+	w.Close()
+	var b bytes.Buffer
+	b.WriteString("!<arch>\n")
+	member := func(name string, data []byte) {
+		fmt.Fprintf(&b, "%-16s%-12s%-6s%-6s%-8s%-10d`\n", name, "0", "0", "0", "100644", len(data))
+		b.Write(data)
+		if len(data)%2 == 1 {
+			b.WriteByte('\n')
+		}
+	}
+	member("debian-binary", []byte("2.0\n"))
+	member("control.tar.gz", gz(tarOf(t, nil)))
+	member("data.tar.xz", x.Bytes())
+	return b.Bytes()
+}
+
+func shaOf(b []byte) string {
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
+}
+
+func serve(t *testing.T, files map[string][]byte) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, ok := files[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(b)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestFetchChecksThePin(t *testing.T) {
+	body := []byte("the release")
+	srv := serve(t, map[string][]byte{"/a": body})
+	dir := t.TempDir()
+	if f, err := fetch(context.Background(), srv.Client(), asset{URL: srv.URL + "/a", SHA: shaOf(body)}, dir); err != nil {
+		t.Fatal(err)
+	} else if b, _ := os.ReadFile(f); !bytes.Equal(b, body) {
+		t.Errorf("fetched %q", b)
+	}
+	_, err := fetch(context.Background(), srv.Client(), asset{URL: srv.URL + "/a", SHA: strings.Repeat("0", 64)}, dir)
+	if err == nil || !strings.Contains(err.Error(), "isn't the file smolmesh pins") {
+		t.Errorf("wrong pin: %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "download-*")); len(left) != 1 {
+		t.Errorf("a rejected download stays behind: %v", left)
+	}
+	if _, err := fetch(context.Background(), srv.Client(), asset{URL: srv.URL + "/missing"}, dir); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Errorf("missing: %v", err)
+	}
+}
+
+func TestUntarStaysInside(t *testing.T) {
+	dir := t.TempDir()
+	write := func(entries []entry) error {
+		f := filepath.Join(dir, "a.tar.gz")
+		os.WriteFile(f, gz(tarOf(t, entries)), 0o644)
+		return untarGz(f, filepath.Join(dir, "out"), 1)
+	}
+	// A guest filesystem's absolute links are kept as they are.
+	if err := write([]entry{{name: "r/etc/", dir: true}, {name: "r/etc/cert.pem", link: "/etc/ssl/cert.pem"}, {name: "r/bin/tool", body: "x"}}); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := os.Readlink(filepath.Join(dir, "out", "etc", "cert.pem")); l != "/etc/ssl/cert.pem" {
+		t.Errorf("link %q", l)
+	}
+	for name, entries := range map[string][]entry{
+		"a path out":              {{name: "r/../../evil", body: "x"}},
+		"writing through a link":  {{name: "r/up", link: "/tmp"}, {name: "r/up/evil", body: "x"}},
+		"writing through ../link": {{name: "r/up", link: "../.."}, {name: "r/up/evil", body: "x"}},
+	} {
+		if err := write(entries); err == nil {
+			t.Errorf("%s: unpacked", name)
+		}
+	}
+}
+
+func TestUnpackRexDeb(t *testing.T) {
+	dir, info := t.TempDir(), t.TempDir()
+	os.MkdirAll(filepath.Join(info, "r"), 0o755)
+	os.WriteFile(filepath.Join(info, "r", "rex"), []byte("mine"), 0o644)
+	deb := filepath.Join(dir, "rex.deb")
+	os.WriteFile(deb, debOf(t, []entry{
+		{name: "./usr/bin/rex", body: "#!/bin/sh\n"},
+		{name: "./usr/lib/systemd/user/rex.service", body: "unit"},
+		{name: "./usr/share/terminfo/r/rex", body: "theirs"},
+		{name: "./usr/share/terminfo/x/xterm-rex", body: "entry"},
+	}), 0o644)
+	if err := unpackRexDeb(deb, filepath.Join(dir, "rex-1"), info); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "rex-1", "rex")); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "rex-1", "rex.service")); err == nil {
+		t.Error("took more than rex and terminfo")
+	}
+	if b, _ := os.ReadFile(filepath.Join(info, "x", "xterm-rex")); string(b) != "entry" {
+		t.Errorf("terminfo %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(info, "r", "rex")); string(b) != "mine" {
+		t.Errorf("an existing terminfo entry was replaced: %q", b)
+	}
+}
+
+// machine is a fake Linux host: what runs, and what reports which version.
+type machine struct {
+	o       Options
+	events  []progress.Event
+	onPath  map[string]string // name → path found on the PATH
+	version map[string]string // path → `--version` / `version` output
+}
+
+func newMachine(t *testing.T, kvm bool, rexDeb []byte) *machine {
+	srv := serve(t, map[string][]byte{"/rex.deb": rexDeb})
+	m := &machine{onPath: map[string]string{}, version: map[string]string{}}
+	m.o = Options{
+		Home: t.TempDir(), User: t.TempDir(), GOOS: "linux", GOARCH: "arm64", HTTP: srv.Client(),
+		KVM: func() (bool, string) {
+			if kvm {
+				return true, ""
+			}
+			return false, "it has no /dev/kvm"
+		},
+		LookPath: func(name string) (string, error) {
+			if p, ok := m.onPath[name]; ok {
+				return p, nil
+			}
+			return "", errors.New("not found")
+		},
+		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			p, _ := filepath.EvalSymlinks(name)
+			for _, k := range []string{name, p} {
+				if out, ok := m.version[k]; ok {
+					return []byte(out), nil
+				}
+			}
+			for k, out := range m.version {
+				if r, _ := filepath.EvalSymlinks(k); r == p {
+					return []byte(out), nil
+				}
+			}
+			if strings.HasSuffix(p, "/rex-"+RexVersion+"/rex") { // the unpacked one
+				return []byte("rex " + RexVersion + "\ncommit: abc\n"), nil
+			}
+			return nil, errors.New("exit 127")
+		},
+		RexAssets:    map[string]asset{"linux/arm64": {URL: srv.URL + "/rex.deb", SHA: shaOf(rexDeb), Size: int64(len(rexDeb))}},
+		SmolvmAssets: map[string]asset{},
+	}
+	return m
+}
+
+func (m *machine) rep() *progress.Reporter {
+	return progress.NewReporter(progress.SinkFunc(func(e progress.Event) { m.events = append(m.events, e) }), "setup", progress.OpSetup, nil)
+}
+
+func (m *machine) said(status progress.Status, step, text string) bool {
+	for _, e := range m.events {
+		if e.Status == status && e.Step == step && strings.Contains(e.Msg, text) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestEnsureOnALinuxHostWithoutKVM(t *testing.T) {
+	m := newMachine(t, false, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))
+	m.onPath["rex"] = "/usr/bin/rex" // Homebrew-style other rex: not Superlogical's
+	if _, err := Check(context.Background(), m.o, m.rep()); !errors.Is(err, ErrMissing) {
+		t.Fatalf("check: %v", err)
+	}
+	if !Needed(m.o.Home) {
+		t.Error("check wrote a manifest")
+	}
+	man, err := Ensure(context.Background(), m.o, m.rep())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if man.Sandbox != SandboxNone || !strings.Contains(man.SandboxWhy, "no /dev/kvm") || man.Smolvm != nil {
+		t.Errorf("manifest %+v", man)
+	}
+	if !m.said(progress.Warn, StepSandbox, "agents can't run") || !m.said(progress.Skip, StepSmolvm, "") || !m.said(progress.OK, StepRex, "installed in") {
+		t.Errorf("events %+v", m.events)
+	}
+	if target, _ := filepath.EvalSymlinks(filepath.Join(BinDir(m.o.Home), "rex")); !strings.HasSuffix(target, "runtime/rex-"+RexVersion+"/rex") {
+		t.Errorf("runtime/bin/rex → %q", target)
+	}
+	if Needed(m.o.Home) {
+		t.Error("still needed after Ensure")
+	}
+	// Again: nothing downloaded.
+	m.events = nil
+	m.o.RexAssets = nil
+	if _, err := Ensure(context.Background(), m.o, m.rep()); err != nil || !m.said(progress.OK, StepRex, "installed by smolmesh") {
+		t.Errorf("second run: %v %+v", err, m.events)
+	}
+}
+
+func TestEnsureUsesWhatsThere(t *testing.T) {
+	m := newMachine(t, true, nil)
+	bin := t.TempDir()
+	smolvm, rex, old := filepath.Join(bin, "smolvm"), filepath.Join(bin, "rex"), filepath.Join(bin, "smolvm-old")
+	for _, p := range []string{smolvm, rex, old} {
+		os.WriteFile(p, nil, 0o755)
+	}
+	m.onPath["smolvm"], m.onPath["rex"] = smolvm, rex
+	m.version[smolvm] = "smolvm " + SmolvmVersion + "\n"
+	m.version[rex] = "rex 1.2.0\ncommit: def\n" // any Superlogical Rex will do
+	man, err := Ensure(context.Background(), m.o, m.rep())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if man.Sandbox != SandboxSmolvm || man.Smolvm.Source != smolvm || man.Rex.Version != "1.2.0" {
+		t.Errorf("manifest %+v %+v %+v", man, man.Smolvm, man.Rex)
+	}
+	// Another smolvm version is left alone and smolmesh downloads its own
+	// (here: no release for the platform, so it says so).
+	m2 := newMachine(t, true, nil)
+	m2.onPath["smolvm"] = old
+	m2.version[old] = "smolvm 1.30.0\n"
+	if _, err := Ensure(context.Background(), m2.o, m2.rep()); err == nil || !m2.said(progress.Info, StepSmolvm, "isn't the version smolmesh is tested with") {
+		t.Errorf("old smolvm: %v %+v", err, m2.events)
+	}
+}
+
+func TestSandboxOnUnsupportedPlatform(t *testing.T) {
+	m := newMachine(t, true, nil)
+	m.o.GOOS, m.o.GOARCH = "windows", "amd64"
+	if _, err := Ensure(context.Background(), m.o, m.rep()); err == nil || !strings.Contains(err.Error(), "doesn't run on windows/amd64 yet") {
+		t.Errorf("windows: %v", err)
+	}
+}
+
+func TestUsePath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PATH", "/usr/bin")
+	UsePath(home) // no runtime/bin yet: unchanged
+	if os.Getenv("PATH") != "/usr/bin" {
+		t.Errorf("PATH %q", os.Getenv("PATH"))
+	}
+	os.MkdirAll(BinDir(home), 0o755)
+	UsePath(home)
+	UsePath(home)
+	if want := BinDir(home) + ":/usr/bin"; os.Getenv("PATH") != want {
+		t.Errorf("PATH %q, want %q", os.Getenv("PATH"), want)
+	}
+}

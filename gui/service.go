@@ -16,6 +16,7 @@ import (
 
 	"github.com/smolmesh/smolmesh/internal/buildid"
 	"github.com/smolmesh/smolmesh/internal/cli"
+	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/state"
 	"github.com/smolmesh/smolmesh/internal/ui"
@@ -54,6 +55,7 @@ type Service struct {
 	// The daemon's start at launch (autostart): under way, or why it failed.
 	daemonStarting bool
 	daemonStartErr string
+	daemonSetup    string // setup's current step, while it runs first
 }
 
 func newService() (*Service, error) {
@@ -121,11 +123,21 @@ func (s *Service) autostart() {
 	s.mu.Lock()
 	s.daemonStarting, s.daemonStartErr = true, ""
 	s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(s.ctx, time.Minute)
+	limit := time.Minute
+	if s.gui.SetupNeeded() {
+		limit = 15 * time.Minute // the first start downloads smolvm and Rex
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, limit)
 	defer cancel()
+	ctx = progress.With(ctx, progress.NewReporter(progress.SinkFunc(func(e progress.Event) {
+		s.mu.Lock()
+		s.daemonSetup = e.Msg
+		s.mu.Unlock()
+		s.forceRefresh()
+	}), "setup", progress.OpSetup, nil))
 	_, err := s.gui.EnsureDaemon(ctx)
 	s.mu.Lock()
-	s.daemonStarting = false
+	s.daemonStarting, s.daemonSetup = false, ""
 	if err != nil && s.ctx.Err() == nil {
 		s.daemonStartErr = err.Error()
 	}
@@ -179,6 +191,9 @@ func (s *Service) refresh() Snapshot {
 	}
 	s.mu.Lock()
 	snap.DaemonStarting = s.daemonStarting && raw.Daemon == nil
+	if snap.DaemonStarting {
+		snap.DaemonSetup = s.daemonSetup
+	}
 	if raw.Daemon == nil {
 		snap.DaemonStartError = s.daemonStartErr
 	}

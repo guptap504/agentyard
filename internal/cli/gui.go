@@ -7,6 +7,7 @@ import (
 
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/rexattach"
+	"github.com/smolmesh/smolmesh/internal/setup"
 	"github.com/smolmesh/smolmesh/internal/ui"
 )
 
@@ -18,12 +19,17 @@ type GUI struct{ b *uiBackend }
 // the daemon runs (the one the app ships with, buildid.Of), so a daemon
 // from another build is reported as older.
 func NewGUI(env Env, build string) *GUI {
+	setup.UsePath(env.dir()) // the app's own terminals find setup's rex too
 	b := newUIBackend(env)
 	if build != "" {
 		b.build = build
 	}
 	return &GUI{b: b}
 }
+
+// SetupNeeded reports whether the first daemon start will set this
+// machine up first (download smolvm or Rex), which takes longer.
+func (g *GUI) SetupNeeded() bool { return setup.Needed(g.b.env.dir()) }
 
 // Backend is the app's backend: snapshot, events, log, lifecycle, tasks
 // and config.

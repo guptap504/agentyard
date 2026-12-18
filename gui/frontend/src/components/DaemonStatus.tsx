@@ -65,7 +65,7 @@ export function DaemonStatus() {
             <span className={cn("size-1.5 rounded-full", d ? "bg-emerald-400" : "bg-zinc-500")} />
           )}
           <span className="text-muted-foreground">
-            {d ? `daemon running · up ${since(d.started)}` : snap?.daemon_starting ? "starting the daemon…" : "daemon not running"}
+            {d ? `daemon running · up ${since(d.started)}` : snap?.daemon_starting ? (snap.daemon_setup ? `setting up: ${snap.daemon_setup}` : "starting the daemon…") : "daemon not running"}
           </span>
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="start" className="w-60">

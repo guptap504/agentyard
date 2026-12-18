@@ -40,6 +40,29 @@ Times measured on this Mac. Apple `container` 1.0 is installed, but its service 
 - **Apple `container`** has the same disk model as smolvm (flatten, then clone), and no egress allowlist or credential injection: smolmesh would have to build both.
 - **Docker Sandboxes** matches smolvm's model but is proprietary, needs a Docker account, and would replace smolmesh rather than run under it.
 
+## Wider survey (docs and source only, nothing run)
+
+Hosts are Mac (Apple Silicon), Linux and Windows x86_64. Speeds in this table are what each project or third parties claim; the numbers above are the only ones measured here.
+
+| option | Mac | Linux | Windows | storage | startup |
+|---|---|---|---|---|---|
+| smolvm | yes | yes | yes (WHP) | packs, virtiofs | claims under 200 ms; checkpoint; `branch` (copy-on-write live children) |
+| microsandbox (also libkrun) | yes | yes | yes | OCI with overlayfs read-only lowers | claims under 100 ms boot; fork, snapshot; allowlist; secrets kept out of the guest. **Beta**, nothing smolvm lacks |
+| QEMU | yes | yes | yes (WHPX) | qcow2 backing chains (shared base + copy-on-write per VM) | save/load; slower boot; no secret injection |
+| Apple `container` | yes | (via its Linux backend) | no | one ext4 per image | sub-second |
+| Firecracker, Cloud Hypervisor | nested only | yes | no | block devices (Firecracker has no virtiofs) | snapshot restore, userfaultfd memory sharing (E2B, CodeSandbox) |
+| Kata | nested only | yes | no | EROFS per layer + overlay | VM templating (shared read-only memory) |
+
+- Only smolvm and microsandbox cover all three desktop OSes with one API.
+- **Storage tricks that work everywhere:**
+  - a shared read-only base (a virtiofs folder, or a read-only block file per layer) with a per-agent writable layer joined by overlayfs in the guest;
+  - host copy-on-write (APFS clones, reflinks);
+  - qcow2 backing files.
+
+  Lazy pulling (nydus, overlaybd) and thin pools are Linux-only and barely help once images are cached.
+- **Startup tricks:** memory forking over userfaultfd and Kata templates are Linux-only. A pool of pre-booted VMs, or a generic snapshot with per-agent settings applied after resume, works everywhere.
+- **No platform lets a restored snapshot take new per-agent mounts or config.** So the snapshot has to be generic, with settings arriving afterwards, and egress enforced on the host.
+
 ## Result
 
 Keep smolvm. It already starts a cached agent in about half a second, and it is the only free option with per-agent egress and credential injection. Get the layer sharing from shared read-only folders instead of image layers:

@@ -105,7 +105,8 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 		a.forMessage, a.touched, a.idleSince = op == progress.OpTask, false, time.Time{}
 	}
 	a.spec, a.relaunch, a.failure = s, false, ""
-	a.want, a.wantPrint, a.specErr = s, planPrint(p), ""
+	a.setWant(s, wantedOf(p))
+	a.specErr = ""
 	a.spawnPrint, a.spawned, a.createdAs = a.wantPrint, summarize(s), p.Instance.Labels[spec.LabelCreate]
 	a.block, a.badge, a.samples, a.stoppedByUser = blk, "", nil, false
 	b.byBlock[blk.ID] = a

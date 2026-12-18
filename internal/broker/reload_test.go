@@ -75,6 +75,10 @@ func TestReloadStaleAndRestart(t *testing.T) {
 	if s := h.stale("frontend"); s != nil {
 		t.Errorf("stopped frontend's stale = %v", *s)
 	}
+	live, _ := h.b.Live(context.Background())
+	if l := live["backend"]; !slices.Equal(l.Changes, []string{"model (default) → sonnet", "egress +github.com"}) || !strings.Contains(l.NewVM, "VM's settings changed") {
+		t.Errorf("before the restart, it says what changed (%q) and that it takes a new VM (%q)", l.Changes, l.NewVM)
+	}
 	log.take("backend")
 	if err := h.b.Restart("backend"); err != nil {
 		t.Fatal(err)
@@ -90,6 +94,45 @@ func TestReloadStaleAndRestart(t *testing.T) {
 	}
 	if !slices.Contains(h.vm.Calls(), "delete backend-agent") {
 		t.Errorf("egress changed the create args, so the VM is recreated: %v", h.vm.Calls())
+	}
+	if e := findStep(log.news(), progress.StepStop); e != nil && !strings.Contains(e.Msg, "needs a new one") {
+		t.Errorf("stop: %q", e.Msg)
+	}
+	if s := h.stale("backend"); s == nil || *s {
+		t.Errorf("stale after the restart = %v", s)
+	}
+}
+
+// A change only the harness needs (the model) restarts the harness alone:
+// the VM keeps running, and the agent said so before the restart.
+func TestRestartKeepsVMForHarnessChange(t *testing.T) {
+	var log eventLog
+	h := newHarness(t, withEvents(&log))
+	h.up("backend")
+	h.b.SetMesh(parseMesh(t, h.root, strings.Replace(testMesh, `backend:  { path: $ROOT/backend,`, `backend:  { path: $ROOT/backend, model: sonnet,`, 1)))
+	live, _ := h.b.Live(context.Background())
+	if l := live["backend"]; l.Stale == nil || !*l.Stale || !slices.Equal(l.Changes, []string{"model (default) → sonnet"}) || l.NewVM != "" {
+		t.Fatalf("stale %v, changes %q, new VM %q", l.Stale, l.Changes, l.NewVM)
+	}
+	log.take("backend")
+	calls := len(h.vm.Calls())
+	if err := h.b.Restart("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(3 * time.Second)
+	if c := h.vm.Calls()[calls:]; len(c) != 0 {
+		t.Errorf("the VM was touched: %v", c)
+	}
+	evs := log.take("backend")
+	if e := find(t, evs, progress.StepStop, progress.Start); !strings.Contains(e.Msg, "keeps running") {
+		t.Errorf("stop: %q", e.Msg)
+	}
+	if e := find(t, evs, progress.StepVM, progress.OK); !strings.Contains(e.Msg, "already running") {
+		t.Errorf("vm: %q", e.Msg)
+	}
+	l := h.rex.Launches()[len(h.rex.Launches())-1]
+	if flagValue(l.Argv, "--model") != "sonnet" || h.state("backend") == state.Stopped {
+		t.Errorf("relaunch = %q, state %s", l.Argv, h.state("backend"))
 	}
 	if s := h.stale("backend"); s == nil || *s {
 		t.Errorf("stale after the restart = %v", s)

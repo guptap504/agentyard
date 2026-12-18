@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/rexattach"
 	"github.com/smolmesh/smolmesh/internal/tui"
 )
@@ -31,6 +32,23 @@ func (g *GUI) Backend() tui.Backend { return g.b }
 
 // Close releases the audit log.
 func (g *GUI) Close() { g.b.close() }
+
+// EnsureDaemon starts the daemon if none runs, and reports whether it did.
+// A daemon starts no agents by itself: it only takes back the ones still
+// running.
+func (g *GUI) EnsureDaemon(ctx context.Context) (started bool, err error) {
+	env := g.b.env
+	if _, err := env.Dial(ctx, env.dir()); !errors.Is(err, registry.ErrNoDaemon) {
+		return false, err
+	}
+	if env.StartDaemon == nil {
+		return false, errors.New("this smolmesh can't start a daemon")
+	}
+	if err := env.StartDaemon(ctx, env.dir(), env.rexServer()); err != nil {
+		return false, fmt.Errorf("starting the daemon: %w", err)
+	}
+	return true, nil
+}
 
 // Target is where an agent's terminals are: its Rex session, and its
 // windows, the agent's own first.

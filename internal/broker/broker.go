@@ -186,7 +186,7 @@ func New(cfg Config) (*Broker, error) {
 			continue // its own host's daemon runs it (§7)
 		}
 		a := &agent{addr: s.Address(), spec: s, m: state.New(), tabs: map[string]string{}}
-		a.want, a.wantPrint = s, b.printOf(s)
+		a.setWant(s, b.wantOf(s))
 		b.agents[s.Address()] = a
 	}
 	return b, nil
@@ -452,6 +452,9 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 	l := registry.Live{State: st, StateReason: why, Inbox: a.inbox(), StartError: startErr}
 	if stale, known := a.stale(); st != state.Stopped && known {
 		l.Stale = &stale
+		if stale {
+			l.Changes, l.NewVM = changes(a.spawned, summarize(a.want)), a.newVM()
+		}
 	}
 	if t := b.tasks[a.current]; t != nil && t.open() {
 		id, tr := t.ID, t.Trace

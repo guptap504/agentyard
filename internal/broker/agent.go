@@ -28,6 +28,9 @@ type agent struct {
 	// a daemon that didn't record it). They differ: stale (spec changed).
 	wantPrint  string
 	spawnPrint string
+	// wantVM: the template and create-args labels of want's plan, to say
+	// whether applying it takes a new VM (newVM).
+	wantVM     wanted
 	spawned    *specSummary // what it was started from, to say what changed
 	createdAs  string       // the smolmesh.create label of the instance it started, for the startup sweep
 	// removed: its project left mesh.yaml while it ran. It runs on until
@@ -142,6 +145,36 @@ func (a *agent) policy() *spec.Spec {
 
 // stale says whether the running instance's plan differs from the current
 // spec's, and whether that's known.
+func (a *agent) setWant(s *spec.Spec, w wanted) {
+	a.want, a.wantPrint, a.wantVM = s, w.print, w
+}
+
+// newVM says why applying the spec it would start with now takes a new VM
+// ("" if its VM can stay: only the harness restarts). It's only known for
+// an agent this daemon (or one that recorded it) started.
+func (a *agent) newVM() string {
+	if a.wantVM.template == "" || a.spawned == nil {
+		return ""
+	}
+	if a.createdAs == "" {
+		return "it may: the daemon that started it didn't record how its VM was made"
+	}
+	switch {
+	case a.spawned.Template != "" && a.spawned.Template != a.wantVM.template:
+		return templateChanged
+	case a.createdAs != a.wantVM.create:
+		return vmArgsChanged
+	}
+	return ""
+}
+
+// templateChanged and vmArgsChanged are why a VM is replaced: what it's
+// made from, or how (its create args).
+const templateChanged = "its template changed (image, setup commands, MCP packages or harness version)"
+
+// vmArgsChanged: see templateChanged.
+const vmArgsChanged = "its VM's settings changed (folders, network, ports, tool layers, CPUs or memory)"
+
 func (a *agent) stale() (stale, known bool) {
 	if a.removed {
 		return true, true

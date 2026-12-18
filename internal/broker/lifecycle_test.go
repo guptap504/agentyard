@@ -135,7 +135,9 @@ func TestRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.advance(3 * time.Second)
-	if !slices.Contains(h.rex.Closes(), old) || !slices.Contains(h.vm.Calls(), "stop backend-agent") {
+	// Nothing changed: only the harness restarts, in the VM that keeps
+	// running (its shells and servers with it).
+	if !slices.Contains(h.rex.Closes(), old) || slices.Contains(h.vm.Calls(), "stop backend-agent") {
 		t.Errorf("closes %v calls %v", h.rex.Closes(), h.vm.Calls())
 	}
 	l := h.rex.Launches()[len(h.rex.Launches())-1]

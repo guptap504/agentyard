@@ -1,4 +1,4 @@
-import { AlertTriangle, Pause, Play, Power, RotateCw } from "lucide-react";
+import { AlertTriangle, Loader2, Pause, Play, Power, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Svc } from "@/lib/api";
@@ -35,7 +35,16 @@ export function DaemonStatus() {
           <p className="mt-1 text-red-200/60">The daemon keeps using the last good version.</p>
         </div>
       )}
-      {snap?.error && <p className="break-words text-red-300">{snap.error}</p>}
+      {snap?.daemon_start_error && (
+        <div className="rounded-md border border-red-500/40 bg-red-500/10 p-2 text-red-200">
+          <div className="mb-1 font-medium">The daemon didn't start</div>
+          <p className="mb-2 line-clamp-6 break-words text-red-200/80 select-text">{snap.daemon_start_error}</p>
+          <Button size="xs" variant="outline" onClick={() => act("Starting the daemon", () => Svc.RestartDaemon(), (m) => m)}>
+            <RotateCw /> Try again
+          </Button>
+        </div>
+      )}
+      {snap?.error && !snap.daemon_start_error && !snap.daemon_starting && <p className="break-words text-red-300">{snap.error}</p>}
       {pausedAll && (
         <div className="flex items-center gap-1.5 rounded-md bg-sky-500/15 px-2 py-1 text-sky-200">
           <Pause className="size-3.5" /> Delivery paused
@@ -50,8 +59,14 @@ export function DaemonStatus() {
             <button className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-sidebar-accent" />
           }
         >
-          <span className={cn("size-1.5 rounded-full", d ? "bg-emerald-400" : "bg-zinc-500")} />
-          <span className="text-muted-foreground">{d ? `daemon running · up ${since(d.started)}` : "daemon not running"}</span>
+          {snap?.daemon_starting ? (
+            <Loader2 className="size-3 animate-spin text-muted-foreground" />
+          ) : (
+            <span className={cn("size-1.5 rounded-full", d ? "bg-emerald-400" : "bg-zinc-500")} />
+          )}
+          <span className="text-muted-foreground">
+            {d ? `daemon running · up ${since(d.started)}` : snap?.daemon_starting ? "starting the daemon…" : "daemon not running"}
+          </span>
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="start" className="w-60">
           {!d && (

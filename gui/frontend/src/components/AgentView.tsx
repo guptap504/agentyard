@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { Bot, Loader2, MoreHorizontal, Play, Plus, SquareTerminal, X } from "lucide-react";
+import { Bot, Loader2, MoreHorizontal, Play, Plus, RotateCw, SquareTerminal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -10,7 +10,7 @@ import { act } from "@/lib/act";
 import { label, type Action } from "@/lib/keys";
 import { agent, closeWindow, newShell, openAgent, selectWindow, useStore } from "@/lib/store";
 import type { Agent, ProgressEvent } from "@/lib/api";
-import { agentActions } from "./AgentMenu";
+import { agentActions, restartWithCare } from "./AgentMenu";
 
 // AgentHeader is the bar above the terminal: the agent, its windows as
 // tabs, a new shell, and its actions.
@@ -101,6 +101,37 @@ export function AgentHeader({ name }: { name: string }) {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+    </div>
+  );
+}
+
+// PendingChanges is the bar under the header while the agent runs an
+// older spec: what changed, and what applying it takes. Usually that's a
+// harness restart in the same VM; a new VM only when its template or VM
+// settings changed, which ends what runs in the VM, so that's spelt out.
+export function PendingChanges({ name }: { name: string }) {
+  const a = useStore((s) => agent(name, s));
+  if (!a?.stale || !a.running) return null;
+  const what = a.changes?.length ? a.changes.join(", ") : "its spec";
+  const vm = a.new_vm;
+  return (
+    <div
+      className={cn(
+        "flex shrink-0 items-center gap-3 border-b px-3 py-1.5 text-xs",
+        vm ? "border-amber-500/30 bg-amber-500/10 text-amber-100" : "border-sky-500/20 bg-sky-500/10 text-sky-100",
+      )}
+    >
+      <span className="min-w-0 flex-1">
+        <span className="font-medium">Changed since it started:</span> <span className="font-mono">{what}</span>.{" "}
+        <span className="opacity-80">
+          {vm
+            ? `Applying it needs a new VM, because ${vm}: its shells close and anything installed outside /workspace is lost.`
+            : `A restart applies it: ${a.harness} restarts with its conversation, and the VM keeps running with its shells.`}
+        </span>
+      </span>
+      <Button size="xs" variant="outline" className="shrink-0" onClick={() => restartWithCare(name)}>
+        <RotateCw /> {vm ? "Restart with a new VM…" : `Restart ${a.harness}`}
+      </Button>
     </div>
   );
 }

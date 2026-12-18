@@ -4,6 +4,9 @@
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
+
+// lostContexts counts WebGL context losses, for the test hook.
+export let lostContexts = 0;
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import "@xterm/xterm/css/xterm.css";
 
@@ -74,8 +77,29 @@ export class TermWidget {
 
   open(el: HTMLElement) {
     this.t.open(el);
+    this.webgl(3);
+  }
+
+  // webgl draws with WebGL. WebKit can drop a page's WebGL contexts (the
+  // window hidden behind others for a while, sleep, GPU memory); a lost
+  // one draws nothing, so it's replaced, and after a few losses the DOM
+  // renderer draws instead.
+  private webgl(tries: number) {
+    if (tries <= 0) {
+      console.warn("WebGL keeps losing its context: the DOM renderer draws instead");
+      return;
+    }
     try {
-      this.t.loadAddon(new WebglAddon());
+      const gl = new WebglAddon();
+      gl.onContextLoss(() => {
+        lostContexts++;
+        gl.dispose(); // the DOM renderer takes over at once
+        setTimeout(() => {
+          this.webgl(tries - 1);
+          this.t.refresh(0, this.t.rows - 1);
+        }, 1000);
+      });
+      this.t.loadAddon(gl);
     } catch (e) {
       console.warn("WebGL unavailable: the DOM renderer draws instead", e);
     }

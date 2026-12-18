@@ -9,6 +9,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/audit"
 	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/state"
 	"github.com/smolmesh/smolmesh/internal/wire"
 )
@@ -220,9 +221,14 @@ func (b *Broker) dropEmptySession(addr, session string, errs *[]error, parts *[]
 	return false
 }
 
-// Restart stops an agent's harness and VM and starts it again from its spec
-// with --continue (smolmesh restart, to pick up spec changes). No task
-// fails: the turn that was cut off is re-delivered, as in recovery.
+// Restart stops an agent's harness and starts it again from its spec with
+// --continue (smolmesh restart, to pick up spec changes). No task fails:
+// the turn that was cut off is re-delivered, as in recovery.
+//
+// Its VM keeps running, with its shells and whatever else runs in it,
+// unless the spec now needs a new one (its template or its create args
+// changed: keepVM). Then the VM is stopped, and the start recreates it.
+// Only stop and idle_timeout otherwise stop a VM.
 func (b *Broker) Restart(addr string) error {
 	b.mu.Lock()
 	a := b.agents[addr]
@@ -244,17 +250,25 @@ func (b *Broker) Restart(addr string) error {
 	if blk.ID != "" {
 		b.exited(a) // re-delivers the cut-off turn; the close is no longer the agent's
 	}
-	a.spawning = true // no pump starts it until the VM is down
+	a.spawning = true // no pump starts it until the harness (and maybe VM) is down
 	vm := vmName(a.spec)
 	rex := b.rexOf(a)
-	rep.Start(progress.StepStop, "stopping its harness and VM, to start again from the spec with --continue", map[string]any{"vm": vm})
+	restartVM := a.restartVM
 	b.mu.Unlock()
+	keep, why := b.keepVM(a, vm, restartVM)
+	if keep {
+		rep.Start(progress.StepStop, "stopping its harness, to start it again from the spec with --continue; its VM "+vm+" keeps running ("+why+")", map[string]any{"vm": vm, "vm_action": "kept"})
+	} else {
+		rep.Start(progress.StepStop, "stopping its harness and its VM "+vm+": "+why, map[string]any{"vm": vm, "vm_action": "stopped", "why": why})
+	}
 	var errs []error
 	if blk.ID != "" {
 		errs = append(errs, rex.CloseBlock(b.ctx, blk.SessionID, blk.ID))
 	}
-	if _, err := b.stopVM(vm); err != nil {
-		errs = append(errs, err)
+	if !keep {
+		if _, err := b.stopVM(vm); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	b.mu.Lock()
 	if err := errors.Join(errs...); err != nil {
@@ -271,6 +285,37 @@ func (b *Broker) Restart(addr string) error {
 	b.mu.Unlock()
 	b.kick(a)
 	return errors.Join(errs...)
+}
+
+// keepVM says whether a restart can keep the agent's running VM: the plan
+// it would start with now has the same template and create args as the
+// VM's labels. Otherwise, or when it can't tell, the VM goes, and why says
+// so in words. Called without the lock.
+func (b *Broker) keepVM(a *agent, vm string, restartVM bool) (keep bool, why string) {
+	if restartVM {
+		return false, "the Rex server inside it died, and only a VM start brings it back"
+	}
+	m, err := b.cfg.VM.Machine(b.ctx, vm)
+	switch {
+	case err != nil:
+		return false, "couldn't look at it (" + err.Error() + ")"
+	case !m.Running:
+		return false, "it isn't running"
+	}
+	s, err := b.resolveFor(a)
+	if err != nil {
+		return false, "its spec doesn't resolve (" + err.Error() + ")"
+	}
+	has := spec.HasConversation(s.StateDir(b.cfg.Dir), s.Workdir())
+	p, err := spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, HasConversation: has, GitObjects: b.gitObjectsOf(a)})
+	if err != nil {
+		return false, "its spec can't be planned (" + err.Error() + ")"
+	}
+	if labelsMatch(m.Labels, p.Instance.Labels) {
+		return true, "same template and VM settings"
+	}
+	_, msg := recreateWhy(m, p.Instance.Labels)
+	return false, "it needs a new one, because " + msg
 }
 
 // stopVM stops a VM if it runs, and says whether it did.

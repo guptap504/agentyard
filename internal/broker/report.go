@@ -66,9 +66,9 @@ func recreateWhy(m driver.Machine, want map[string]string) (reason, msg string) 
 	case have[spec.LabelAgent] != want[spec.LabelAgent]:
 		return "agent", fmt.Sprintf("it was made for another agent (%s)", orNone(have[spec.LabelAgent]))
 	case have[spec.LabelTemplate] != want[spec.LabelTemplate]:
-		return "template", fmt.Sprintf("the template changed (%s → %s)", orNone(have[spec.LabelTemplate]), want[spec.LabelTemplate])
+		return "template", fmt.Sprintf("%s: %s → %s", templateChanged, orNone(have[spec.LabelTemplate]), want[spec.LabelTemplate])
 	case have[spec.LabelCreate] != want[spec.LabelCreate]:
-		return "create", "its create args changed (mounts, egress, ports or resources)"
+		return "create", vmArgsChanged
 	}
 	return "labels", "its labels differ from the plan"
 }

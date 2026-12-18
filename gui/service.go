@@ -50,6 +50,10 @@ type Service struct {
 	unseen  map[string]bool
 	held    map[string]bool // tasks already announced as held
 	viewing string          // the agent on screen
+
+	// The daemon's start at launch (autostart): under way, or why it failed.
+	daemonStarting bool
+	daemonStartErr string
 }
 
 func newService() (*Service, error) {
@@ -105,8 +109,28 @@ func (s *Service) close() {
 
 // run starts the loops that push snapshots and progress.
 func (s *Service) run() {
+	go s.autostart()
 	go s.pollSnapshots()
 	go s.followProgress()
+}
+
+// autostart starts the daemon when the app opens and none runs, as the CLI
+// does for any command that needs one. The daemon starts no agents by
+// itself; it takes back the ones still running.
+func (s *Service) autostart() {
+	s.mu.Lock()
+	s.daemonStarting, s.daemonStartErr = true, ""
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(s.ctx, time.Minute)
+	defer cancel()
+	_, err := s.gui.EnsureDaemon(ctx)
+	s.mu.Lock()
+	s.daemonStarting = false
+	if err != nil && s.ctx.Err() == nil {
+		s.daemonStartErr = err.Error()
+	}
+	s.mu.Unlock()
+	s.forceRefresh()
 }
 
 func (s *Service) emit(name string, data any) {
@@ -153,6 +177,12 @@ func (s *Service) refresh() Snapshot {
 	if raw.Err != nil {
 		snap.Error = raw.Err.Error()
 	}
+	s.mu.Lock()
+	snap.DaemonStarting = s.daemonStarting && raw.Daemon == nil
+	if raw.Daemon == nil {
+		snap.DaemonStartError = s.daemonStartErr
+	}
+	s.mu.Unlock()
 	var done, blocked []string
 	var held []wire.Task
 	s.mu.Lock()
@@ -299,7 +329,13 @@ func (s *Service) Down() error {
 // running.
 func (s *Service) RestartDaemon() (string, error) {
 	defer s.forceRefresh()
-	return s.b.RestartDaemon(s.ctx)
+	msg, err := s.b.RestartDaemon(s.ctx)
+	if err == nil {
+		s.mu.Lock()
+		s.daemonStartErr = ""
+		s.mu.Unlock()
+	}
+	return msg, err
 }
 
 // ShowInRex shows the agent's session in Rex.app (macOS).
@@ -436,10 +472,17 @@ func (s *Service) Windows(agent string) ([]Window, error) {
 	return windowsOf(ws, t.Agent), nil
 }
 
+// windowsOf lists the windows as tabs, the agent's own first: a restart
+// gives the agent a new window, which Rex puts last.
 func windowsOf(ws []tui.Window, agentWin string) []Window {
 	out := make([]Window, 0, len(ws))
 	for _, w := range ws {
-		out = append(out, Window{ID: w.ID, Label: w.Label, Active: w.Active, Agent: w.ID == agentWin})
+		win := Window{ID: w.ID, Label: w.Label, Active: w.Active, Agent: w.ID == agentWin}
+		if win.Agent {
+			out = append([]Window{win}, out...)
+		} else {
+			out = append(out, win)
+		}
 	}
 	return out
 }

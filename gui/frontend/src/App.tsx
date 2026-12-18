@@ -3,7 +3,7 @@ import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppSidebar } from "@/components/AppSidebar";
-import { AgentHeader, NotRunning, useOpenWhenRunning } from "@/components/AgentView";
+import { AgentHeader, NotRunning, PendingChanges, useOpenWhenRunning } from "@/components/AgentView";
 import { TermArea } from "@/components/TermArea";
 import { Palette } from "@/components/Palette";
 import { AddProject } from "@/components/AddProject";
@@ -39,6 +39,7 @@ export default function App() {
           {view.kind === "agent" && a && (
             <Boundary name="header">
               <AgentHeader name={name} />
+              <PendingChanges name={name} />
             </Boundary>
           )}
           <div className="relative min-h-0 flex-1">

@@ -14,6 +14,38 @@ import { label } from "@/lib/keys";
 import { getState, newShell, openAgent, restartAgent, set, show } from "@/lib/store";
 import { confirmAction } from "./Confirm";
 
+// restartWhenStale restarts an agent once the daemon has seen its new
+// spec (it reloads mesh.yaml within a second or two), so restartWithCare
+// knows whether it needs a new VM.
+export function restartWhenStale(name: string) {
+  const until = Date.now() + 4000;
+  const tick = () => {
+    const a = getState().snap?.agents?.find((x) => x.address === name);
+    if (a?.stale || Date.now() > until) restartWithCare(name);
+    else setTimeout(tick, 250);
+  };
+  tick();
+}
+
+// restartWithCare restarts an agent. Usually only its harness restarts and
+// the VM keeps running; when its spec now needs a new VM, it asks first,
+// since that ends what runs in the VM.
+export function restartWithCare(name: string) {
+  const a = getState().snap?.agents?.find((x) => x.address === name);
+  const go = () => act("Restarting " + name, () => restartAgent(name), () => name + " restarted");
+  if (!a?.new_vm) return go();
+  confirmAction({
+    title: `Restart ${name} with a new VM?`,
+    body:
+      `Applying its changes needs a new VM, because ${a.new_vm}. ` +
+      `Its shells close and everything running in the VM stops; anything installed in it outside /workspace is lost. ` +
+      `The agent comes back with its conversation.`,
+    action: "Restart with a new VM",
+    danger: true,
+    run: go,
+  });
+}
+
 // AgentMenu is an agent's right-click menu.
 export function AgentMenu({ agent: a, children }: { agent: Agent; children: ReactElement }) {
   const local = (a.host ?? "") === "";
@@ -67,7 +99,7 @@ export function agentActions(a: Agent): (ActionItem | "-")[] {
         },
       });
     out.push("-");
-    out.push({ text: "Restart", icon: <RotateCw />, run: () => act("Restarting " + name, () => restartAgent(name), () => name + " restarted") });
+    out.push({ text: a.new_vm ? "Restart with a new VM…" : "Restart", icon: <RotateCw />, run: () => restartWithCare(name) });
     out.push({ text: "Stop", icon: <Square />, run: () => act("Stopping " + name, () => Svc.Stop(name), () => name + " stopped") });
   } else {
     out.push({

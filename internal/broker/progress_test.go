@@ -221,7 +221,7 @@ func TestProgressWarmStart(t *testing.T) {
 	log.take("backend")
 	h.up("backend")
 	evs = log.take("backend")
-	if e := find(t, evs, progress.StepVM, progress.OK); !strings.HasPrefix(e.Msg, "recreated backend-agent: the template changed (0ld → ") || e.Detail["reason"] != "template" {
+	if e := find(t, evs, progress.StepVM, progress.OK); !strings.HasPrefix(e.Msg, "recreated backend-agent: its template changed (image, setup commands, MCP packages or harness version): 0ld → ") || e.Detail["reason"] != "template" {
 		t.Errorf("vm: %q %v", e.Msg, e.Detail)
 	}
 }

@@ -47,15 +47,25 @@ func planPrint(p *spec.Plan) string {
 
 // printOf is the fingerprint of s's spawn plan now ("" if it can't be
 // planned).
-func (b *Broker) printOf(s *spec.Spec) string {
+func (b *Broker) printOf(s *spec.Spec) string { return b.wantOf(s).print }
+
+// wanted is what a spec's spawn plan comes to: its fingerprint, and the
+// two labels that decide whether its VM can be reused (vmLabels).
+type wanted struct{ print, template, create string }
+
+func (b *Broker) wantOf(s *spec.Spec) wanted {
 	if s == nil || !s.Local() {
-		return ""
+		return wanted{}
 	}
 	p, err := spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ})
 	if err != nil {
-		return ""
+		return wanted{}
 	}
-	return planPrint(p)
+	return wantedOf(p)
+}
+
+func wantedOf(p *spec.Plan) wanted {
+	return wanted{planPrint(p), p.Instance.Labels[spec.LabelTemplate], p.Instance.Labels[spec.LabelCreate]}
 }
 
 // specSummary is what a start's spec says that people care about when it
@@ -187,10 +197,10 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		s, err := spec.Resolve(m, o.Name)
 		all = append(all, resolved{o.Name, s, err})
 	}
-	prints := map[string]string{}
+	prints := map[string]wanted{}
 	for _, r := range all {
 		if r.err == nil && r.s.Local() {
-			prints[r.addr] = b.printOf(r.s)
+			prints[r.addr] = b.wantOf(r.s)
 		}
 	}
 
@@ -227,7 +237,8 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 			b.audit(audit.Entry{Kind: "agent_added", Agent: r.addr})
 		}
 		wasStale, _ := a.stale()
-		a.want, a.wantPrint, a.specErr = r.s, prints[r.addr], ""
+		a.setWant(r.s, prints[r.addr])
+		a.specErr = ""
 		if a.removed {
 			a.removed = false
 			b.audit(audit.Entry{Kind: "agent_readded", Agent: r.addr})

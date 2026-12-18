@@ -8,8 +8,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Svc, errText, type MCPServer, type Settings } from "@/lib/api";
-import { act } from "@/lib/act";
-import { agent, agents, getState, restartAgent, set, useStore } from "@/lib/store";
+import { agent, agents, getState, set, useStore } from "@/lib/store";
+import { restartWhenStale } from "./AgentMenu";
 import { cn } from "@/lib/utils";
 import { Choice, Row } from "./fields";
 
@@ -66,8 +66,8 @@ export function AgentSettings() {
       close();
       if (a?.running)
         toast.success(`Saved ${name}'s settings`, {
-          description: "Most changes take effect when it restarts.",
-          action: { label: "Restart now", onClick: () => act("Restarting " + name, () => restartAgent(name), () => name + " restarted") },
+          description: "They apply when it restarts; its page says whether that keeps its VM.",
+          action: { label: "Restart now", onClick: () => restartWhenStale(name) },
           duration: 15000,
         });
       else toast.success(`Saved ${name}'s settings`);

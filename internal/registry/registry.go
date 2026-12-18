@@ -45,6 +45,12 @@ type Card struct {
 	// start_timeout for error, start_dialog or no_input_box for blocked.
 	// Null otherwise, and when there's no daemon.
 	StateReason *string `json:"state_reason"`
+	// Changes are what its spec changed since it started, while it's
+	// stale ("model haiku → sonnet", "egress +github.com"). NewVM says
+	// why applying them takes a new VM; empty: a restart keeps its VM and
+	// only restarts the harness.
+	Changes []string `json:"changes,omitempty"`
+	NewVM   string   `json:"new_vm,omitempty"`
 }
 
 // Inbox counts messages waiting for an agent.
@@ -77,6 +83,9 @@ type Live struct {
 	// StartError is why the last start failed, while the agent waits for
 	// that to be fixed (state error, reason start_failed or no_disk_space).
 	StartError string `json:"start_error,omitempty"`
+	// Changes and NewVM: see Card.
+	Changes []string `json:"changes,omitempty"`
+	NewVM   string   `json:"new_vm,omitempty"`
 	// Remote is what an agent's own host says about it, for an agent on
 	// another host: its host resolves its spec, so it knows best.
 	Remote *RemoteInfo `json:"remote,omitempty"`
@@ -232,6 +241,7 @@ func (c Card) WithLive(l Live) Card {
 	}
 	c.Stale, c.Inbox, c.Task, c.Trace, c.UpdatedAt = l.Stale, l.Inbox, l.Task, l.Trace, l.UpdatedAt
 	c.StateReason = ptr(string(l.StateReason))
+	c.Changes, c.NewVM = l.Changes, l.NewVM
 	if r := l.Remote; r != nil {
 		if r.Description != "" {
 			c.Description = ptr(r.Description)

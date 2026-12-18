@@ -1,0 +1,504 @@
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// ProjectUpdate is a change to the keys of one local project's mesh.yaml
+// entry. A nil field leaves its key alone; a pointer to the zero value (""
+// / 0 / an empty list) removes the key, so the repo spec or the mesh
+// default applies again. Values are validated by the mesh parser, so a bad
+// one (lifecycle: sometimes, idle_timeout: 30) is refused with its error.
+type ProjectUpdate struct {
+	Harness     *string // harness: claude | agy | codex
+	Model       *string // model:
+	Description *string // description: (the agent card's)
+	Lifecycle   *string // lifecycle: resident | on-demand | ephemeral
+	Inbound     *string // inbound: auto | ask | queue
+	IdleTimeout *string // idle_timeout: off or a duration as written, e.g. "30m"
+
+	ApprovalRequired *bool // approval_required: true | false
+	// ClearApprovalRequired removes approval_required:. It can't be
+	// combined with ApprovalRequired.
+	ClearApprovalRequired bool
+
+	CPUs   *int // cpus: (at least 1)
+	Memory *int // memory: in MiB (at least 256)
+
+	Egress *[]string // egress: host names, added to the spec's (written as [a, b])
+	Init   *[]string // init: commands, added to the spec's (one per line)
+}
+
+// ProjectFields is what a project's mesh.yaml entry itself sets for the
+// keys ProjectUpdate edits: the values as written there, not the resolved
+// spec. "" / 0 / nil mean the entry doesn't set the key.
+type ProjectFields struct {
+	Path string // path: as written, e.g. ~/code/backend
+	Host string // host: ("" = this host)
+
+	Harness, Model, Description, Lifecycle, Inbound string
+	IdleTimeout                                     string // as written: "off", "30m"
+	ApprovalRequired                                *bool
+	CPUs, Memory                                    int
+	Egress, Init                                    []string // empty but not nil: set to []
+
+	// Other lists the entry's other keys (reads, ports, windows…), in file
+	// order: ProjectUpdate doesn't edit them.
+	Other []string
+}
+
+// entryWidth is the widest a one-line "<name>: { … }" entry may get
+// (indentation included) before UpdateProject writes it as a block.
+const entryWidth = 80
+
+// updateKeys are the entry keys ProjectUpdate edits.
+var updateKeys = []string{"harness", "model", "description", "lifecycle", "inbound", "idle_timeout", "approval_required", "cpus", "memory", "egress", "init"}
+
+// UpdateProject applies u to the mesh.yaml entry of the local project name
+// (name or name@local). It refuses an unknown name, an orchestrator, and a
+// project on another host (that host's mesh.yaml configures it).
+//
+// The edit goes through the node tree, so comments and key order survive,
+// and only the entry's own lines are rewritten: the rest of the file stays
+// byte for byte as it was (when the entry's text can't be replaced on its
+// own, the whole file is re-encoded, which normalises spacing). A one-line
+// entry stays one line unless it would pass 80 columns or gains init:, and
+// a block entry left with only path: becomes "<name>: { path: … }" again.
+// An update that changes nothing doesn't write the file.
+func UpdateProject(path, home, name string, u ProjectUpdate) error {
+	if u.ApprovalRequired != nil && u.ClearApprovalRequired {
+		return errors.New("approval_required: set it or clear it, not both")
+	}
+	data, m, err := readMeshForEdit(path, home)
+	if err != nil {
+		return err
+	}
+	p, err := m.entryProject(name)
+	if err != nil {
+		return err
+	}
+	if p.Host != "" {
+		return fmt.Errorf("%s runs on host %s: change its settings in the mesh.yaml on %s", p.Address(), p.Host, p.Host)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	root := resolve(doc.Content[0])
+	projects := resolve(mapValue(root, "projects"))
+	idx := keyIndex(projects, p.Name)
+	if idx < 0 {
+		return m.NoAgent(name) // can't happen: the parser found it
+	}
+	key, entry := projects.Content[idx], projects.Content[idx+1]
+	if entry.Kind != yaml.MappingNode || entry.Anchor != "" {
+		return fmt.Errorf("projects.%s in %s is an alias or anchor: edit it by hand", p.Name, m.File)
+	}
+	if !u.apply(entry) {
+		return nil
+	}
+	restyleEntry(key, entry, key.Column-1)
+
+	nodeOut, err := encodeDoc(&doc)
+	if err != nil {
+		return err
+	}
+	out := nodeOut
+	if spliced, ok := spliceEntry(data, root, projects, idx); ok && sameYAML(spliced, nodeOut) {
+		out = spliced
+	}
+	if _, err := ParseMesh(m.File, out, home); err != nil {
+		return fmt.Errorf("the edited config would be invalid, so %s was not changed:\n%w", m.File, err)
+	}
+	return WriteFileAtomic(path, out)
+}
+
+// ProjectEntry returns what project name's mesh.yaml entry sets, as
+// written, so a form can show it. A project on another host is returned
+// too (Host set), though UpdateProject won't edit it.
+func ProjectEntry(path, home, name string) (ProjectFields, error) {
+	data, m, err := readMeshForEdit(path, home)
+	if err != nil {
+		return ProjectFields{}, err
+	}
+	p, err := m.entryProject(name)
+	if err != nil {
+		return ProjectFields{}, err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return ProjectFields{}, err
+	}
+	entry := resolve(mapValue(resolve(mapValue(doc.Content[0], "projects")), p.Name))
+	o := p.Overrides
+	f := ProjectFields{
+		Host:        p.Host,
+		Harness:     o.Harness.V,
+		Model:       o.Model.V,
+		Description: o.Description.V,
+		Lifecycle:   o.Lifecycle.V,
+		Inbound:     o.Inbound.V,
+		CPUs:        o.CPUs.V,
+		Memory:      o.Memory.V,
+	}
+	if v := resolve(mapValue(entry, "path")); v != nil {
+		f.Path = v.Value
+	}
+	if v := resolve(mapValue(entry, "idle_timeout")); v != nil {
+		f.IdleTimeout = v.Value
+	}
+	if o.ApprovalRequired.Set {
+		b := o.ApprovalRequired.V
+		f.ApprovalRequired = &b
+	}
+	if o.Egress.Set {
+		f.Egress = append([]string{}, o.Egress.V...)
+	}
+	if o.Init.Set {
+		f.Init = append([]string{}, o.Init.V...)
+	}
+	if entry != nil {
+		for i := 0; i+1 < len(entry.Content); i += 2 {
+			k := entry.Content[i].Value
+			if k != "path" && k != "host" && !slices.Contains(updateKeys, k) {
+				f.Other = append(f.Other, k)
+			}
+		}
+	}
+	return f, nil
+}
+
+// readMeshForEdit reads and parses the mesh file (a missing one is empty),
+// refusing an invalid one.
+func readMeshForEdit(path, home string) ([]byte, *Mesh, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		data, err = []byte("version: 1\n"), nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	file := AbbrevPath(path, home)
+	m, err := ParseMesh(file, data, home)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w\n(fix %s before editing it with smolmesh)", err, file)
+	}
+	return data, m, nil
+}
+
+// entryProject finds the project with a mesh.yaml entry called name (or
+// written as its address, name@host).
+func (m *Mesh) entryProject(name string) (*Project, error) {
+	base, host, _ := strings.Cut(name, "@")
+	if host == LocalHost {
+		host = ""
+	}
+	if p := m.Project(base); p != nil && (host == "" || host == p.Host) {
+		return p, nil
+	}
+	if m.Orchestrator(base) != nil && host == "" {
+		return nil, fmt.Errorf("%s is an orchestrator, not a project: edit orchestrator.%s in %s", base, base, m.File)
+	}
+	return nil, m.NoAgent(name)
+}
+
+// apply makes u's changes to entry and reports whether anything changed.
+func (u ProjectUpdate) apply(entry *yaml.Node) bool {
+	changed := false
+	str := func(key string, v *string) {
+		switch {
+		case v == nil:
+		case *v == "":
+			changed = deleteMapKey(entry, key) || changed
+		default:
+			changed = setScalar(entry, key, "!!str", *v) || changed
+		}
+	}
+	num := func(key string, v *int) {
+		switch {
+		case v == nil:
+		case *v == 0:
+			changed = deleteMapKey(entry, key) || changed
+		default:
+			changed = setScalar(entry, key, "!!int", strconv.Itoa(*v)) || changed
+		}
+	}
+	list := func(key string, v *[]string, style yaml.Style) {
+		switch {
+		case v == nil:
+		case len(*v) == 0:
+			changed = deleteMapKey(entry, key) || changed
+		default:
+			changed = setSeq(entry, key, *v, style) || changed
+		}
+	}
+	str("harness", u.Harness)
+	str("model", u.Model)
+	str("description", u.Description)
+	str("lifecycle", u.Lifecycle)
+	str("inbound", u.Inbound)
+	str("idle_timeout", u.IdleTimeout)
+	if u.ApprovalRequired != nil {
+		changed = setScalar(entry, "approval_required", "!!bool", strconv.FormatBool(*u.ApprovalRequired)) || changed
+	} else if u.ClearApprovalRequired {
+		changed = deleteMapKey(entry, "approval_required") || changed
+	}
+	num("cpus", u.CPUs)
+	num("memory", u.Memory)
+	list("egress", u.Egress, yaml.FlowStyle)
+	list("init", u.Init, 0)
+	return changed
+}
+
+// setScalar sets key to a scalar with this tag and value, keeping an
+// existing value's comments (and quoting, for a string). It reports
+// whether anything changed. An aliased or anchored value is replaced, never
+// changed in place, so other uses of the anchor aren't edited with it.
+func setScalar(entry *yaml.Node, key, tag, value string) bool {
+	n := &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: value}
+	i := keyIndex(entry, key)
+	if i < 0 {
+		entry.Content = append(entry.Content, scalar(key), n)
+		return true
+	}
+	old := entry.Content[i+1]
+	if old.Kind == yaml.ScalarNode && old.Tag == tag && old.Value == value {
+		return false
+	}
+	if old.Kind == yaml.ScalarNode && old.Tag == "!!str" && tag == "!!str" {
+		n.Style = old.Style &^ yaml.TaggedStyle
+	}
+	keepComments(n, old)
+	entry.Content[i+1] = n
+	return true
+}
+
+// setSeq sets key to a list of strings in this style, keeping an existing
+// list's comments. It reports whether the items changed.
+func setSeq(entry *yaml.Node, key string, items []string, style yaml.Style) bool {
+	n := seqNode(items, style)
+	i := keyIndex(entry, key)
+	if i < 0 {
+		entry.Content = append(entry.Content, scalar(key), n)
+		return true
+	}
+	old := entry.Content[i+1]
+	if old.Kind == yaml.SequenceNode && len(old.Content) == len(items) {
+		same := true
+		for j, it := range old.Content {
+			if r := resolve(it); r.Kind != yaml.ScalarNode || r.Value != items[j] {
+				same = false
+			}
+		}
+		if same {
+			return false
+		}
+	}
+	keepComments(n, old)
+	entry.Content[i+1] = n
+	return true
+}
+
+func keepComments(n, old *yaml.Node) {
+	n.HeadComment, n.LineComment, n.FootComment = old.HeadComment, old.LineComment, old.FootComment
+}
+
+func keyIndex(n *yaml.Node, key string) int {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return -1
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return i
+		}
+	}
+	return -1
+}
+
+// restyleEntry picks an edited entry's style: a one-line entry stays one
+// line while it fits in entryWidth columns at this indent (its comment
+// aside) and has no block-style lists (init:) or comments inside; a block entry left with
+// only path: (and no comments) goes back to one line.
+func restyleEntry(key, entry *yaml.Node, indent int) {
+	if entry.Style&yaml.FlowStyle != 0 {
+		line, ok := flowEntryLine(key, entry)
+		if ok && entry.LineComment != "" {
+			line = strings.TrimSuffix(line, " "+entry.LineComment) // the width is the entry's, not its comment's
+		}
+		if !ok || indent+len(line) > entryWidth {
+			entry.Style &^= yaml.FlowStyle
+			if key.LineComment == "" {
+				// "k: { … } # c" becomes "k: # c": the encoder puts a block
+				// mapping's own line comment after its next key.
+				key.LineComment, entry.LineComment = entry.LineComment, ""
+			}
+		}
+		return
+	}
+	if len(entry.Content) == 2 && entry.Content[0].Value == "path" && !hasComments(entry) && key.LineComment == "" && key.FootComment == "" {
+		if _, ok := flowEntryLine(key, entry); ok {
+			entry.Style |= yaml.FlowStyle
+		}
+	}
+}
+
+// flowEntryLine renders "<name>: { k: v, … }" with any comment after it,
+// the way AddProject writes an entry (the encoder would write {k: v}). ok
+// is false when the entry can't be one line: a value spans lines, or a key
+// or value carries a comment.
+func flowEntryLine(key, entry *yaml.Node) (string, bool) {
+	if key.LineComment != "" || key.FootComment != "" || entry.HeadComment != "" || entry.FootComment != "" {
+		return "", false
+	}
+	parts := make([]string, 0, len(entry.Content)/2)
+	for i := 0; i+1 < len(entry.Content); i += 2 {
+		k, v := entry.Content[i], entry.Content[i+1]
+		if hasComments(k) || hasComments(v) {
+			return "", false
+		}
+		kt, ok1 := inlineYAML(k)
+		vt, ok2 := inlineYAML(v)
+		if !ok1 || !ok2 {
+			return "", false
+		}
+		parts = append(parts, kt+": "+vt)
+	}
+	line := yamlScalar(key.Value) + ": { " + strings.Join(parts, ", ") + " }"
+	if c := entry.LineComment; c != "" {
+		line += " " + c
+	}
+	return line, true
+}
+
+// inlineYAML is n encoded on one line; ok is false if it takes more.
+func inlineYAML(n *yaml.Node) (string, bool) {
+	if n.Kind == yaml.AliasNode {
+		return "*" + n.Value, true
+	}
+	if (n.Kind == yaml.SequenceNode || n.Kind == yaml.MappingNode) && n.Style&yaml.FlowStyle == 0 && len(n.Content) > 0 {
+		return "", false // a block list, even of one item ("- x")
+	}
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	if err := enc.Encode(n); err != nil {
+		return "", false
+	}
+	if err := enc.Close(); err != nil {
+		return "", false
+	}
+	s := strings.TrimSuffix(buf.String(), "\n")
+	if s == "" || strings.Contains(s, "\n") {
+		return "", false
+	}
+	return s, true
+}
+
+func hasComments(n *yaml.Node) bool {
+	if n == nil {
+		return false
+	}
+	if n.HeadComment != "" || n.LineComment != "" || n.FootComment != "" {
+		return true
+	}
+	for _, c := range n.Content {
+		if hasComments(c) {
+			return true
+		}
+	}
+	return false
+}
+
+// spliceEntry rewrites only the lines of projects.Content[idx]'s entry in
+// data, from its edited nodes: the key's line up to the next project (or
+// the next top-level key), less the blank lines and comments at the
+// project keys' indentation or less just before it, which belong to what
+// follows. ok is false when projects: isn't a block mapping laid out that
+// way.
+func spliceEntry(data []byte, root, projects *yaml.Node, idx int) ([]byte, bool) {
+	if projects.Style&yaml.FlowStyle != 0 {
+		return nil, false
+	}
+	key, entry := projects.Content[idx], projects.Content[idx+1]
+	text := string(data)
+	if !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	lines := strings.SplitAfter(text, "\n")
+	lines = lines[:len(lines)-1]
+	start, end, indent := key.Line-1, len(lines), key.Column-1
+	if idx+2 < len(projects.Content) {
+		end = projects.Content[idx+2].Line - 1
+	} else {
+		for i := 0; i+1 < len(root.Content); i += 2 {
+			if resolve(root.Content[i+1]) == projects && i+2 < len(root.Content) {
+				end = root.Content[i+2].Line - 1
+			}
+		}
+	}
+	if start < 0 || start >= end || end > len(lines) || indent < 0 || indent > len(lines[start]) || strings.TrimLeft(lines[start][:indent], " ") != "" {
+		return nil, false
+	}
+	for end > start+1 {
+		l := lines[end-1]
+		trimmed := strings.TrimLeft(l, " ")
+		if strings.TrimSpace(l) != "" && !(strings.HasPrefix(trimmed, "#") && len(l)-len(trimmed) <= indent) {
+			break
+		}
+		end--
+	}
+	var fragment string
+	if entry.Style&yaml.FlowStyle != 0 {
+		line, ok := flowEntryLine(key, entry)
+		if !ok {
+			return nil, false
+		}
+		fragment = line + "\n"
+	} else {
+		k := *key
+		k.HeadComment, k.FootComment = "", "" // the head comment's lines are kept as they are
+		var buf bytes.Buffer
+		enc := yaml.NewEncoder(&buf)
+		enc.SetIndent(2)
+		if enc.Encode(&yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{&k, entry}}) != nil || enc.Close() != nil {
+			return nil, false
+		}
+		fragment = buf.String()
+	}
+	var b strings.Builder
+	b.WriteString(strings.Join(lines[:start], ""))
+	pad := strings.Repeat(" ", indent)
+	for _, l := range strings.SplitAfter(fragment, "\n") {
+		if strings.TrimSpace(l) != "" {
+			b.WriteString(pad)
+		}
+		b.WriteString(l)
+	}
+	b.WriteString(strings.Join(lines[end:], ""))
+	return []byte(b.String()), true
+}
+
+// sameYAML reports whether a and b are the same YAML, comments included,
+// once both are re-encoded: the check that a text edit did what the node
+// edit did.
+func sameYAML(a, b []byte) bool {
+	norm := func(data []byte) ([]byte, bool) {
+		var doc yaml.Node
+		if yaml.Unmarshal(data, &doc) != nil {
+			return nil, false
+		}
+		out, err := encodeDoc(&doc)
+		return out, err == nil
+	}
+	na, ok1 := norm(a)
+	nb, ok2 := norm(b)
+	return ok1 && ok2 && bytes.Equal(na, nb)
+}

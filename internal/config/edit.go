@@ -441,3 +441,9 @@ func removeFromSeq(n *yaml.Node, value string) bool {
 	n.Content = kept
 	return removed
 }
+
+// EntryText is the mesh.yaml entry AddProjectEntry writes for name at dir,
+// for showing before it's written.
+func EntryText(home, name, dir string, e Entry) (string, error) {
+	return entryText(name, e.node(AbbrevPath(dir, home)))
+}

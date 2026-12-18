@@ -89,6 +89,8 @@ its own Rex session, and lets the agents hand work to each other.
 Usage: smolmesh [-S rex-server] <command> …
 
 Start here
+  ui                                 a dashboard in this terminal: add, configure and peer projects, watch agents
+                                     and their messages, start, stop, attach, approve, pause
   add <path> [--name N] [--peer P]…  register a project folder; detects its toolchain (--no-detect skips);
                                      --harness agy and --model M pick the coding agent
   peer <a> <b> [--one-way]           let a and b message each other (--one-way: only a → b)
@@ -180,6 +182,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 	switch cmd, rest := args[0], args[1:]; cmd {
 	case "add":
 		err = runAdd(rest, env)
+	case "ui":
+		err = runUI(ctx, rest, env)
 	case "remove", "rm":
 		err = runRemove(ctx, rest, env)
 	case "list", "ls":

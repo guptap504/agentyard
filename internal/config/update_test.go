@@ -1,0 +1,336 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+const updateMesh = `version: 1
+hosts:
+  devbox: ssh://me@devbox
+
+defaults:
+  harness: claude
+  idle_timeout: off            # opt-in
+  inbound: auto                # auto | ask | queue
+
+# my projects
+projects:
+  # the API
+  backend:  { path: ~/code/backend, lifecycle: resident }   # always on
+  infra:
+    path: ~/code/infra   # terraform
+    # gate every task
+    approval_required: true
+    egress: [registry.terraform.io]  # providers
+  docs: { path: ~/code/docs }
+  trainer:  { path: ~/code/ml, host: devbox, inbound: auto }
+  web:
+    path: ~/code/web
+    harness: agy
+
+# coordination
+orchestrator:
+  lead: { coordinates: [backend, infra] }
+
+peers:                         # who may message whom
+  backend: [infra]
+`
+
+func ptr[T any](v T) *T { return &v }
+
+func writeMesh(t *testing.T, text string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "mesh.yaml")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestUpdateProject(t *testing.T) {
+	const (
+		backend = "  backend:  { path: ~/code/backend, lifecycle: resident }   # always on\n"
+		docs    = "  docs: { path: ~/code/docs }\n"
+		infra   = "  infra:\n    path: ~/code/infra   # terraform\n    # gate every task\n    approval_required: true\n    egress: [registry.terraform.io]  # providers\n"
+		web     = "  web:\n    path: ~/code/web\n    harness: agy\n"
+	)
+	long := "Go/Postgres API service; owns the OpenAPI schema and the migrations."
+	for _, tc := range []struct {
+		name, project string
+		u             ProjectUpdate
+		old, new      string // the entry's lines before and after; the rest stays as it was
+	}{
+		// one-line entries stay one line while they fit
+		{"set model", "backend", ProjectUpdate{Model: ptr("sonnet")}, backend,
+			"  backend: { path: ~/code/backend, lifecycle: resident, model: sonnet } # always on\n"},
+		{"change lifecycle", "backend", ProjectUpdate{Lifecycle: ptr("on-demand")}, backend,
+			"  backend: { path: ~/code/backend, lifecycle: on-demand } # always on\n"},
+		{"remove lifecycle", "backend", ProjectUpdate{Lifecycle: ptr("")}, backend,
+			"  backend: { path: ~/code/backend } # always on\n"},
+		{"harness", "docs", ProjectUpdate{Harness: ptr("agy")}, docs,
+			"  docs: { path: ~/code/docs, harness: agy }\n"},
+		{"inbound", "docs", ProjectUpdate{Inbound: ptr("ask")}, docs,
+			"  docs: { path: ~/code/docs, inbound: ask }\n"},
+		{"idle timeout", "docs", ProjectUpdate{IdleTimeout: ptr("30m")}, docs,
+			"  docs: { path: ~/code/docs, idle_timeout: 30m }\n"},
+		{"idle timeout off", "docs", ProjectUpdate{IdleTimeout: ptr("off")}, docs,
+			"  docs: { path: ~/code/docs, idle_timeout: off }\n"},
+		{"approval false", "docs", ProjectUpdate{ApprovalRequired: ptr(false)}, docs,
+			"  docs: { path: ~/code/docs, approval_required: false }\n"},
+		{"resources", "docs", ProjectUpdate{CPUs: ptr(4), Memory: ptr(4096)}, docs,
+			"  docs: { path: ~/code/docs, cpus: 4, memory: 4096 }\n"},
+		{"short egress", "docs", ProjectUpdate{Egress: &[]string{"github.com", "pypi.org"}}, docs,
+			"  docs: { path: ~/code/docs, egress: [github.com, pypi.org] }\n"},
+		{"description that needs quotes", "docs", ProjectUpdate{Description: ptr("docs: the site")}, docs,
+			"  docs: { path: ~/code/docs, description: 'docs: the site' }\n"},
+
+		// flow → block: too long, or init (one command per line)
+		{"long description", "docs", ProjectUpdate{Description: ptr(long)}, docs,
+			"  docs:\n    path: ~/code/docs\n    description: " + long + "\n"},
+		{"init", "docs", ProjectUpdate{Init: &[]string{"apt-get install -y hugo"}}, docs,
+			"  docs:\n    path: ~/code/docs\n    init:\n      - apt-get install -y hugo\n"},
+		{"many keys", "backend", ProjectUpdate{Model: ptr("sonnet"), Inbound: ptr("queue"), CPUs: ptr(8)}, backend,
+			"  backend: # always on\n    path: ~/code/backend\n    lifecycle: resident\n    model: sonnet\n    inbound: queue\n    cpus: 8\n"},
+
+		// block entries keep their comments
+		{"change approval", "infra", ProjectUpdate{ApprovalRequired: ptr(false)}, infra,
+			"  infra:\n    path: ~/code/infra # terraform\n    # gate every task\n    approval_required: false\n    egress: [registry.terraform.io] # providers\n"},
+		{"clear approval", "infra", ProjectUpdate{ClearApprovalRequired: true}, infra,
+			"  infra:\n    path: ~/code/infra # terraform\n    egress: [registry.terraform.io] # providers\n"},
+		{"change egress", "infra", ProjectUpdate{Egress: &[]string{"registry.terraform.io", "github.com"}}, infra,
+			"  infra:\n    path: ~/code/infra # terraform\n    # gate every task\n    approval_required: true\n    egress: [registry.terraform.io, github.com] # providers\n"},
+		{"add to block", "infra", ProjectUpdate{Memory: ptr(2048)}, infra,
+			"  infra:\n    path: ~/code/infra # terraform\n    # gate every task\n    approval_required: true\n    egress: [registry.terraform.io] # providers\n    memory: 2048\n"},
+		// only path left: one line again, unless a comment would be lost
+		{"block back to one line", "web", ProjectUpdate{Harness: ptr("")}, web,
+			"  web: { path: ~/code/web }\n"},
+		{"block with comments stays block", "infra", ProjectUpdate{ClearApprovalRequired: true, Egress: &[]string{}}, infra,
+			"  infra:\n    path: ~/code/infra # terraform\n"},
+		{"change last entry", "web", ProjectUpdate{Harness: ptr("claude"), Model: ptr("opus")}, web,
+			"  web:\n    path: ~/code/web\n    harness: claude\n    model: opus\n"},
+		{"address form", "docs@local", ProjectUpdate{Harness: ptr("agy")}, docs,
+			"  docs: { path: ~/code/docs, harness: agy }\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeMesh(t, updateMesh)
+			if err := UpdateProject(path, home, tc.project, tc.u); err != nil {
+				t.Fatal(err)
+			}
+			want := strings.Replace(updateMesh, tc.old, tc.new, 1)
+			if got := string(mustRead(t, path)); got != want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, want)
+			}
+			if _, err := LoadMesh(path, home); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+func TestUpdateProjectRoundTrip(t *testing.T) {
+	path := writeMesh(t, updateMesh)
+	u := ProjectUpdate{
+		Harness: ptr("agy"), Model: ptr("gemini-3"), Description: ptr("the docs site"),
+		Lifecycle: ptr("ephemeral"), Inbound: ptr("queue"), IdleTimeout: ptr("1h30m"),
+		ApprovalRequired: ptr(true), CPUs: ptr(2), Memory: ptr(1024),
+		Egress: &[]string{"github.com"}, Init: &[]string{"apt-get install -y hugo", "npm i -g pnpm"},
+	}
+	if err := UpdateProject(path, home, "docs", u); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ProjectEntry(path, home, "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ProjectFields{
+		Path: "~/code/docs", Harness: "agy", Model: "gemini-3", Description: "the docs site",
+		Lifecycle: "ephemeral", Inbound: "queue", IdleTimeout: "1h30m",
+		ApprovalRequired: ptr(true), CPUs: 2, Memory: 1024,
+		Egress: []string{"github.com"}, Init: []string{"apt-get install -y hugo", "npm i -g pnpm"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ProjectEntry =\n%+v\nwant\n%+v", got, want)
+	}
+	m, err := LoadMesh(path, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := m.Project("docs").Overrides; o.IdleTimeout.V.Minutes() != 90 || o.Lifecycle.V != "ephemeral" || !o.ApprovalRequired.V {
+		t.Errorf("parsed overrides = %+v", o)
+	}
+
+	// Clearing everything gives back the one-line entry, and the file.
+	none := ProjectUpdate{
+		Harness: ptr(""), Model: ptr(""), Description: ptr(""), Lifecycle: ptr(""), Inbound: ptr(""), IdleTimeout: ptr(""),
+		ClearApprovalRequired: true, CPUs: ptr(0), Memory: ptr(0), Egress: &[]string{}, Init: &[]string{},
+	}
+	if err := UpdateProject(path, home, "docs", none); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(mustRead(t, path)); got != updateMesh {
+		t.Errorf("after clearing:\n%s", got)
+	}
+	got, err = ProjectEntry(path, home, "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, ProjectFields{Path: "~/code/docs"}) {
+		t.Errorf("cleared ProjectEntry = %+v", got)
+	}
+}
+
+func TestProjectEntry(t *testing.T) {
+	path := writeMesh(t, updateMesh)
+	got, err := ProjectEntry(path, home, "infra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ProjectFields{Path: "~/code/infra", ApprovalRequired: ptr(true), Egress: []string{"registry.terraform.io"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("infra = %+v", got)
+	}
+	got, err = ProjectEntry(path, home, "trainer")
+	if err != nil || got.Host != "devbox" || got.Path != "~/code/ml" || got.Inbound != "auto" {
+		t.Errorf("trainer = %+v, %v", got, err)
+	}
+	got, err = ProjectEntry(path, home, "backend")
+	if err != nil || got.Lifecycle != "resident" || got.IdleTimeout != "" || got.Egress != nil {
+		t.Errorf("backend = %+v, %v", got, err)
+	}
+
+	other := writeMesh(t, "projects:\n  a: { path: /a, reads: [b], egress: [], windows: { sh: {} } }\n  b: { path: /b }\n")
+	got, err = ProjectEntry(other, home, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Other, []string{"reads", "windows"}) || got.Egress == nil || len(got.Egress) != 0 {
+		t.Errorf("a = %+v", got)
+	}
+	for name, want := range map[string]string{
+		"nope": `no agent "nope"`,
+		"lead": "lead is an orchestrator, not a project",
+	} {
+		if _, err := ProjectEntry(path, home, name); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("ProjectEntry(%s) = %v, want %q", name, err, want)
+		}
+	}
+}
+
+func TestUpdateProjectRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name, project string
+		u             ProjectUpdate
+		want          string
+	}{
+		{"unknown", "nope", ProjectUpdate{Model: ptr("x")}, `no agent "nope" (agents: backend, docs, infra, lead, trainer@devbox, web; see smolmesh list)`},
+		{"typo", "infr", ProjectUpdate{Model: ptr("x")}, "did you mean infra?"},
+		{"remote", "trainer", ProjectUpdate{Model: ptr("x")}, "trainer@devbox runs on host devbox: change its settings in the mesh.yaml on devbox"},
+		{"remote address", "trainer@devbox", ProjectUpdate{Model: ptr("x")}, "runs on host devbox"},
+		{"wrong host", "docs@devbox", ProjectUpdate{Model: ptr("x")}, `no agent "docs@devbox"`},
+		{"orchestrator", "lead", ProjectUpdate{Model: ptr("x")}, "lead is an orchestrator, not a project: edit orchestrator.lead in"},
+		{"approval both ways", "docs", ProjectUpdate{ApprovalRequired: ptr(true), ClearApprovalRequired: true}, "set it or clear it, not both"},
+
+		// values the parser refuses
+		{"lifecycle", "docs", ProjectUpdate{Lifecycle: ptr("sometimes")}, `projects.docs.lifecycle: "sometimes" is not one of resident, on-demand, ephemeral`},
+		{"inbound", "docs", ProjectUpdate{Inbound: ptr("never")}, `projects.docs.inbound: "never" is not one of auto, ask, queue`},
+		{"harness", "docs", ProjectUpdate{Harness: ptr("gpt")}, `projects.docs.harness: "gpt" is not one of claude, agy, codex`},
+		{"duration without unit", "docs", ProjectUpdate{IdleTimeout: ptr("30")}, `projects.docs.idle_timeout: "30" is not off or a positive duration like 30m`},
+		{"zero duration", "docs", ProjectUpdate{IdleTimeout: ptr("0s")}, `"0s" is not off or a positive duration`},
+		{"cpus", "docs", ProjectUpdate{CPUs: ptr(-1)}, "projects.docs.cpus: must be at least 1, got -1"},
+		{"memory", "docs", ProjectUpdate{Memory: ptr(100)}, "projects.docs.memory: must be at least 256, got 100"},
+		{"egress url", "infra", ProjectUpdate{Egress: &[]string{"https://github.com"}}, `projects.infra.egress[0]: "https://github.com" is not a host name`},
+		{"invalid in a block entry", "web", ProjectUpdate{Harness: ptr("vim")}, `projects.web.harness: "vim" is not one of`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeMesh(t, updateMesh)
+			err := UpdateProject(path, home, tc.project, tc.u)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+			if got := string(mustRead(t, path)); got != updateMesh {
+				t.Errorf("a refused edit changed the file:\n%s", got)
+			}
+			entries, _ := os.ReadDir(filepath.Dir(path))
+			if len(entries) != 1 {
+				t.Errorf("temp file left behind: %v", entries)
+			}
+		})
+	}
+}
+
+func TestUpdateProjectNoChange(t *testing.T) {
+	path := writeMesh(t, updateMesh)
+	for _, u := range []ProjectUpdate{
+		{},
+		{Lifecycle: ptr("resident")},
+		{Model: ptr("")}, // not set: nothing to remove
+		{ClearApprovalRequired: true},
+	} {
+		if err := UpdateProject(path, home, "backend", u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := UpdateProject(path, home, "infra", ProjectUpdate{ApprovalRequired: ptr(true), Egress: &[]string{"registry.terraform.io"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(mustRead(t, path)); got != updateMesh {
+		t.Errorf("a no-op update rewrote the file:\n%s", got)
+	}
+}
+
+func TestUpdateProjectOtherShapes(t *testing.T) {
+	// projects: as a flow mapping: the whole file is re-encoded.
+	path := writeMesh(t, "projects: { a: { path: /a }, b: { path: /b } } # two\n")
+	if err := UpdateProject(path, home, "a", ProjectUpdate{Model: ptr("opus")}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(mustRead(t, path)), "projects: {a: {path: /a, model: opus}, b: {path: /b}} # two\n"; got != want {
+		t.Errorf("flow projects:\n%s\nwant\n%s", got, want)
+	}
+
+	// No trailing newline, last entry, a multi-line flow entry.
+	path = writeMesh(t, "projects:\n  a: { path: /a,\n       model: x }")
+	if err := UpdateProject(path, home, "a", ProjectUpdate{Model: ptr("y")}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(mustRead(t, path)), "projects:\n  a: { path: /a, model: y }\n"; got != want {
+		t.Errorf("multi-line flow entry:\n%q\nwant\n%q", got, want)
+	}
+
+	// An anchored value isn't changed in place under its other uses.
+	path = writeMesh(t, "projects:\n  a: { path: /a, egress: &eg [github.com] }\n  b: { path: /b, egress: *eg }\n")
+	err := UpdateProject(path, home, "a", ProjectUpdate{Egress: &[]string{"pypi.org"}})
+	if err == nil || !strings.Contains(err.Error(), "was not changed") {
+		t.Errorf("anchored egress: %v", err)
+	}
+	if err := UpdateProject(path, home, "b", ProjectUpdate{Egress: &[]string{"pypi.org"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(mustRead(t, path)), "projects:\n  a: { path: /a, egress: &eg [github.com] }\n  b: { path: /b, egress: [pypi.org] }\n"; got != want {
+		t.Errorf("aliased egress:\n%s\nwant\n%s", got, want)
+	}
+
+	// The PLAN example keeps every other line byte for byte.
+	plan := string(mustRead(t, "testdata/mesh.yaml"))
+	path = writeMesh(t, plan)
+	if err := UpdateProject(path, home, "frontend", ProjectUpdate{Model: ptr("haiku")}); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(plan, "  frontend: { path: ~/code/frontend, reads: [backend] }\n", "  frontend: { path: ~/code/frontend, reads: [backend], model: haiku }\n", 1)
+	if got := string(mustRead(t, path)); got != want {
+		t.Errorf("PLAN example:\n%s", got)
+	}
+
+	// A missing file and an invalid one.
+	if err := UpdateProject(filepath.Join(t.TempDir(), "mesh.yaml"), home, "a", ProjectUpdate{}); err == nil || !strings.Contains(err.Error(), "the mesh is empty") {
+		t.Errorf("missing file: %v", err)
+	}
+	bad := writeMesh(t, "projects:\n  a: { path: rel }\n")
+	if err := UpdateProject(bad, home, "a", ProjectUpdate{Model: ptr("x")}); err == nil || !strings.Contains(err.Error(), "before editing it") {
+		t.Errorf("invalid file: %v", err)
+	}
+}

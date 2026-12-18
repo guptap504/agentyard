@@ -35,44 +35,85 @@ func runAdd(args []string, env Env) error {
 	if len(pos) != 1 {
 		return usagef("add takes one folder, e.g. smolmesh add ~/code/backend")
 	}
-	dir, err := config.ExpandPath(pos[0], env.UserHome)
+	plan, err := env.planAdd(addRequest{Path: pos[0], Name: *name, Harness: *harness, Model: *model, Peers: peers, NoDetect: *noDetect})
+	if err != nil {
+		return err
+	}
+	if plan.Already != "" {
+		fmt.Fprintf(env.Stdout, "%s is already in the mesh as %s (smolmesh spec %s shows it)\n", config.AbbrevPath(plan.Dir, env.UserHome), plan.Already, plan.Already)
+		return nil
+	}
+	peered, err := env.applyAdd(plan)
+	if err != nil {
+		return err
+	}
+	addedSummary(env, plan.Name, plan.Dir, plan.Tool, len(plan.Entry.Init)+len(plan.Entry.Egress) > 0, peered)
+	return nil
+}
+
+// addRequest is what `smolmesh add` (or the UI's add form) asks for.
+type addRequest struct {
+	Path, Name, Harness, Model string
+	Peers                      []string
+	NoDetect                   bool
+}
+
+// addPlan is an add worked out but not written: the folder, the name, what
+// detection found and the mesh.yaml entry that results.
+type addPlan struct {
+	Dir, Name string
+	Already   string    // the folder is already registered under this name: nothing to do
+	Tool      *toolPlan // nil: detection didn't run
+	Entry     config.Entry
+	Peers     []string
+}
+
+// planAdd checks an add and runs toolchain detection, writing nothing.
+func (env Env) planAdd(req addRequest) (addPlan, error) {
+	dir, err := config.ExpandPath(req.Path, env.UserHome)
 	if err != nil { // relative: resolve against the working directory
-		dir = filepath.Clean(filepath.Join(env.Cwd, pos[0]))
+		dir = filepath.Clean(filepath.Join(env.Cwd, req.Path))
 	}
 	fi, err := os.Stat(dir)
 	switch {
 	case errors.Is(err, iofs.ErrNotExist):
-		return fmt.Errorf("no folder at %s", pos[0])
+		return addPlan{}, fmt.Errorf("no folder at %s", req.Path)
 	case err != nil:
-		return fmt.Errorf("%s: %w", pos[0], err)
+		return addPlan{}, fmt.Errorf("%s: %w", req.Path, err)
 	case !fi.IsDir():
-		return fmt.Errorf("%s is a file, not a folder: add the project's folder", pos[0])
+		return addPlan{}, fmt.Errorf("%s is a file, not a folder: add the project's folder", req.Path)
 	}
 	m, err := env.loadMesh()
 	if err != nil {
-		return err
+		return addPlan{}, err
 	}
+	name := req.Name
 	for _, p := range m.Projects {
 		if p.Host == "" && p.Path == dir {
-			if *name != "" && *name != p.Name {
-				return fmt.Errorf("%s is already registered as %s (one folder, one agent: smolmesh remove %s first to rename it)", config.AbbrevPath(dir, env.UserHome), p.Name, p.Name)
+			if name != "" && name != p.Name {
+				return addPlan{}, fmt.Errorf("%s is already registered as %s (one folder, one agent: smolmesh remove %s first to rename it)", config.AbbrevPath(dir, env.UserHome), p.Name, p.Name)
 			}
-			fmt.Fprintf(env.Stdout, "%s is already in the mesh as %s (smolmesh spec %s shows it)\n", config.AbbrevPath(dir, env.UserHome), p.Name, p.Name)
-			return nil
+			return addPlan{Dir: dir, Name: p.Name, Already: p.Name}, nil
 		}
 	}
-	if *name == "" {
-		*name = config.SanitizeName(filepath.Base(dir))
-		if *name == "" {
-			return fmt.Errorf("can't make a project name from %q: pass --name", filepath.Base(dir))
+	if name == "" {
+		name = config.SanitizeName(filepath.Base(dir))
+		if name == "" {
+			return addPlan{}, fmt.Errorf("can't make a project name from %q: pass --name", filepath.Base(dir))
 		}
 	}
-	for _, p := range peers {
-		if p == *name {
-			return usagef("--peer %s: that's the project being added", p)
+	if err := config.ValidName(name); err != nil {
+		return addPlan{}, err
+	}
+	if m.Project(name) != nil || m.Orchestrator(name) != nil {
+		return addPlan{}, fmt.Errorf("%s is already in the mesh (pick another name with --name)", name)
+	}
+	for _, p := range req.Peers {
+		if p == name {
+			return addPlan{}, usagef("--peer %s: that's the project being added", p)
 		}
 		if err := m.CheckAgent(p); err != nil {
-			return fmt.Errorf("--peer: %w", err)
+			return addPlan{}, fmt.Errorf("--peer: %w", err)
 		}
 	}
 
@@ -80,16 +121,16 @@ func runAdd(args []string, env Env) error {
 	// own keys: resolve it against the mesh with the project added in memory.
 	var tp *toolPlan
 	rs, rsErr := config.LoadRepoSpec(dir, env.UserHome)
-	if !*noDetect && rsErr == nil && m.Project(*name) == nil && m.Orchestrator(*name) == nil && config.ValidName(*name) == nil {
-		p := &config.Project{Name: *name, Path: dir}
-		if *harness != "" {
-			p.Overrides.Harness = config.Opt[string]{V: *harness, Set: true}
+	if !req.NoDetect && rsErr == nil {
+		p := &config.Project{Name: name, Path: dir}
+		if req.Harness != "" {
+			p.Overrides.Harness = config.Opt[string]{V: req.Harness, Set: true}
 		}
-		if *model != "" {
-			p.Overrides.Model = config.Opt[string]{V: *model, Set: true}
+		if req.Model != "" {
+			p.Overrides.Model = config.Opt[string]{V: req.Model, Set: true}
 		}
 		m.Projects = append(m.Projects, p)
-		if s, err := spec.Resolve(m, *name); err == nil {
+		if s, err := spec.Resolve(m, name); err == nil {
 			plan := planToolchain(s, p, rs, dir)
 			tp = &plan
 		}
@@ -97,21 +138,26 @@ func runAdd(args []string, env Env) error {
 	}
 	var entry config.Entry
 	if tp != nil && tp.changed() && tp.ImageOK {
-		entry = tp.entry(*name, "smolmesh add")
+		entry = tp.entry(name, "smolmesh add")
 	}
-	entry.Harness, entry.Model = *harness, *model
-	if err := config.AddProjectEntry(config.MeshFile(env.dir()), env.UserHome, *name, dir, entry); err != nil {
-		return err
+	entry.Harness, entry.Model = req.Harness, req.Model
+	return addPlan{Dir: dir, Name: name, Tool: tp, Entry: entry, Peers: req.Peers}, nil
+}
+
+// applyAdd writes a planned add to mesh.yaml and peers it, returning the
+// agents it was peered with.
+func (env Env) applyAdd(plan addPlan) ([]string, error) {
+	if err := config.AddProjectEntry(config.MeshFile(env.dir()), env.UserHome, plan.Name, plan.Dir, plan.Entry); err != nil {
+		return nil, err
 	}
 	var peered []string
-	for _, p := range peers {
-		if _, err := config.Peer(config.MeshFile(env.dir()), env.UserHome, *name, p, false); err != nil {
-			return fmt.Errorf("added %s, but peering it with %s failed: %w", *name, p, err)
+	for _, p := range plan.Peers {
+		if _, err := config.Peer(config.MeshFile(env.dir()), env.UserHome, plan.Name, p, false); err != nil {
+			return peered, fmt.Errorf("added %s, but peering it with %s failed: %w", plan.Name, p, err)
 		}
 		peered = append(peered, p)
 	}
-	addedSummary(env, *name, dir, tp, len(entry.Init)+len(entry.Egress) > 0, peered)
-	return nil
+	return peered, nil
 }
 
 // addedSummary says what add did and what happens next: the repo spec (or

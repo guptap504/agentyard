@@ -304,3 +304,41 @@ while True:
 		t.Error("detach didn't pop the kitty keyboard flags")
 	}
 }
+
+// Look lists the windows and reads the end of one, attaching to nothing;
+// a bound key after the prefix ends an attach with its action.
+func TestITLookAndPrefix(t *testing.T) {
+	r := startRex(t)
+	r.run("new", "lk", "--window", "agent", "--shell", "none", "--keep-open", "--", "/bin/sh", "-c", "for i in $(seq 1 400); do echo line-$i; done; sleep 600")
+	r.run("window", "new", "-s", "lk", "shell", "--shell", "none", "--keep-open", "--", "/bin/sh", "-i")
+	time.Sleep(500 * time.Millisecond)
+	ctx := context.Background()
+	p, err := Look(ctx, LookOptions{Addr: r.addr, Session: "lk", Window: "agent", Lines: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Windows) != 2 || p.Windows[0].Label != "agent" || p.Windows[1].Label != "shell" || p.Windows[0].Block == "" {
+		t.Fatalf("windows %+v", p.Windows)
+	}
+	if len(p.Lines) != 5 || p.Lines[4] != "line-400" {
+		t.Fatalf("lines %q", p.Lines)
+	}
+	if cl := r.run("api", "call", "-s", "lk", "session.list_clients"); strings.Contains(cl, LookName) {
+		t.Errorf("Look stayed attached: %s", cl)
+	}
+
+	prefix, _ := ParseDetachKey("ctrl-]")
+	s := attachTo(t, r, "lk", func(o *Options) {
+		o.Window, o.Prefix, o.Bind, o.PrefixTitle, o.Clear = p.Windows[1].ID, prefix, map[string]string{"n": "next-window"}, "waiting", true
+	})
+	s.type_(t, "echo shell-$((2+2))\n")
+	s.scr.wait(t, "shell-4")
+	s.type_(t, "\x1dn")
+	res := s.result(t)
+	if res.Action != "next-window" || res.Detached {
+		t.Fatalf("result %+v", res)
+	}
+	if !strings.Contains(s.scr.String(), "\x1b]2;waiting\x07") || !strings.Contains(s.scr.String(), "\x1b[2J") {
+		t.Errorf("no prefix title or no clear: %q", tail(s.scr.String()))
+	}
+}

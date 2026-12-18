@@ -21,6 +21,17 @@ type Options struct {
 	Detach    DetachKey
 	Version   string // smolmesh's version, shown to Rex
 	Title     string // the terminal's title while attached ("" leaves it)
+	// Prefix, when it has a Name, is a key whose next key is looked up in
+	// Bind instead of typed: a bound key ends the attach with that
+	// Result.Action, so the caller can switch to another window or agent.
+	// The prefix pressed twice types it once; Esc or an unbound key
+	// cancels it. The detach key detaches after the prefix too.
+	Prefix      DetachKey
+	Bind        map[string]string // key name ("n", "N", "1", "tab", "left"…) → action
+	PrefixTitle string            // the title while a key after the prefix is awaited
+	// Clear paints the block over what's on screen, for a switch from
+	// another attach, instead of scrolling the screen into the scrollback.
+	Clear bool
 
 	In      io.Reader                          // the user's keys (a terminal in raw mode)
 	Out     io.Writer                          // the user's terminal
@@ -32,6 +43,7 @@ type Options struct {
 type Result struct {
 	Detached bool   // the user pressed the detach key
 	Reason   string // for people: "detached", "the program exited (code 0)", …
+	Action   string // the bound action the user chose after the prefix
 }
 
 // Attach shows the block's terminal in Out and types In into it until the
@@ -47,7 +59,7 @@ func Attach(ctx context.Context, o Options) (Result, error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	ct, err := dialControl(ctx, ep, o.Version)
+	ct, err := dialControl(ctx, ep, ClientName, o.Version)
 	if err != nil {
 		return Result{}, err
 	}
@@ -87,23 +99,8 @@ var testHookPainted func(a *attacher)
 func resolve(ctx context.Context, ct *control, o Options) (sid, bid string, err error) {
 	sid = o.SessionID
 	if sid == "" {
-		var list struct {
-			Sessions []struct {
-				ID    string `json:"session_id"`
-				Label string `json:"label"`
-			} `json:"sessions"`
-		}
-		if err := ct.call(ctx, "session.list", map[string]any{}, &list); err != nil {
+		if sid, err = findSession(ctx, ct, o.Session); err != nil {
 			return "", "", err
-		}
-		for _, s := range list.Sessions {
-			if s.Label == o.Session || s.ID == o.Session {
-				sid = s.ID
-				break
-			}
-		}
-		if sid == "" {
-			return "", "", fmt.Errorf("Rex has no session %q", o.Session)
 		}
 	}
 	var view json.RawMessage
@@ -169,8 +166,9 @@ type attacher struct {
 	painted     bool
 	restored    bool
 	titlePushed bool
-	resumes     int // dropped streams resumed (tests)
-	reopens     int // streams started over and repainted (tests)
+	resumes     int          // dropped streams resumed (tests)
+	reopens     int          // streams started over and repainted (tests)
+	sent        func([]byte) // tests: what would be typed into the block
 }
 
 func (a *attacher) write(b []byte) {
@@ -234,7 +232,9 @@ func (a *attacher) open(ctx context.Context, first bool) error {
 			a.titlePushed = true
 		}
 		// Scroll what's on screen into the scrollback instead of erasing it.
-		if a.o.Size != nil {
+		if a.o.Clear {
+			lead += "\x1b[2J"
+		} else if a.o.Size != nil {
 			if _, h, err := a.o.Size(); err == nil && h > 0 {
 				lead += fmt.Sprintf("\x1b[%d;1H", h) + string(repeat('\n', h))
 			}
@@ -393,25 +393,70 @@ func (a *attacher) reconnect(ctx context.Context) error {
 	}
 }
 
-// inputLoop types In into the block until the detach key.
+// inputLoop types In into the block until the detach key, or a bound
+// key after the prefix.
 func (a *attacher) inputLoop(ctx context.Context) end {
 	buf := make([]byte, 32<<10)
 	var carry []byte
+	pending := false // the prefix was pressed: the next key is ours
+	var prefixRaw []byte
 	for {
 		n, err := a.o.In.Read(buf)
 		if n > 0 {
 			b := append(carry, buf[:n]...)
 			carry = nil
-			if i := a.o.Detach.find(b); i >= 0 {
-				if err := a.send(ctx, b[:i]); err != nil {
+			for len(b) > 0 {
+				if pending {
+					k, used := decodeKey(b)
+					if used == 0 {
+						carry = append([]byte(nil), b...)
+						break
+					}
+					b = b[used:]
+					if k.release {
+						continue // a key release (kitty): still waiting for a press
+					}
+					pending = false
+					a.setTitle(a.o.Title)
+					switch {
+					case a.o.Detach.is(k.name):
+						return end{res: Result{Detached: true, Reason: "detached"}}
+					case a.o.Prefix.is(k.name):
+						if err := a.send(ctx, prefixRaw); err != nil {
+							return end{err: err}
+						}
+					case a.o.Bind[k.name] != "":
+						return end{res: Result{Reason: a.o.Bind[k.name], Action: a.o.Bind[k.name]}}
+					}
+					continue
+				}
+				di, _ := a.o.Detach.match(b)
+				pi, pn := -1, 0
+				if a.o.Prefix.Name != "" {
+					pi, pn = a.o.Prefix.match(b)
+				}
+				switch {
+				case di >= 0 && (pi < 0 || di < pi):
+					if err := a.send(ctx, b[:di]); err != nil {
+						return end{err: err}
+					}
+					return end{res: Result{Detached: true, Reason: "detached"}}
+				case pi >= 0:
+					if err := a.send(ctx, b[:pi]); err != nil {
+						return end{err: err}
+					}
+					prefixRaw = append([]byte(nil), b[pi:pi+pn]...)
+					b = b[pi+pn:]
+					pending = true
+					a.setTitle(a.o.PrefixTitle)
+					continue
+				}
+				whole, tail := splitUTF8(b)
+				carry = append([]byte(nil), tail...)
+				if err := a.send(ctx, whole); err != nil {
 					return end{err: err}
 				}
-				return end{res: Result{Detached: true, Reason: "detached"}}
-			}
-			b, carry = splitUTF8(b)
-			carry = append([]byte(nil), carry...)
-			if err := a.send(ctx, b); err != nil {
-				return end{err: err}
+				b = nil
 			}
 		}
 		if err != nil {
@@ -423,8 +468,21 @@ func (a *attacher) inputLoop(ctx context.Context) end {
 	}
 }
 
+// setTitle changes the terminal's title while attached (not at all when
+// attach was given none).
+func (a *attacher) setTitle(t string) {
+	if a.o.Title == "" || t == "" {
+		return
+	}
+	a.write([]byte("\x1b]2;" + t + "\x07"))
+}
+
 func (a *attacher) send(ctx context.Context, b []byte) error {
 	if len(b) == 0 || a.o.ReadOnly {
+		return nil
+	}
+	if a.sent != nil {
+		a.sent(b)
 		return nil
 	}
 	return a.ct.blockCall(ctx, "com.superlogical.terminal.write", a.sid, a.bid, map[string]string{"data": string(b)}, nil)

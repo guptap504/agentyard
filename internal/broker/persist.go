@@ -388,7 +388,7 @@ func (b *Broker) ours(a *agent, m driver.Machine, rec agentRecord) bool {
 	if create == rec.Create {
 		return true
 	}
-	p, err := spec.PlanSpawn(a.spec, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ})
+	p, err := spec.PlanSpawn(a.spec, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome})
 	return err == nil && p.Instance.Labels[spec.LabelCreate] == create
 }
 

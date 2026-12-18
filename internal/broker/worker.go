@@ -391,7 +391,7 @@ func (b *Broker) workerWorkspace(ctx context.Context, a *agent, s *spec.Spec, p 
 	if objects != w.Objects {
 		var err error
 		has := spec.HasConversation(state, s.Workdir())
-		if p, err = spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, HasConversation: has, GitObjects: objects}); err != nil {
+		if p, err = spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome, HasConversation: has, GitObjects: objects}); err != nil {
 			return p, err
 		}
 	}
@@ -715,7 +715,7 @@ func (b *Broker) bundleAndFetch(s *spec.Spec, vm, branch, base, objects, out str
 	default:
 		// The VM is gone: make it again, cold, with the same mounts, just
 		// to bundle the clone's commits.
-		p, err := spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, GitObjects: objects})
+		p, err := spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome, GitObjects: objects})
 		if err != nil {
 			return "", err
 		}

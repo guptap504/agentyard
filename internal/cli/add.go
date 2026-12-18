@@ -202,6 +202,9 @@ func addedSummary(env Env, name, dir string, tp *toolPlan, wrote bool, peered []
 			model = "model " + s.Model
 		}
 		perm := s.Permissions.Mode
+		if unisolated(env) {
+			perm = spec.HostPermissions(s)
+		}
 		if perm == config.PermAllow {
 			perm = "allow " + strings.Join(s.Permissions.Allow, ", ")
 		}
@@ -226,7 +229,9 @@ func addedSummary(env Env, name, dir string, tp *toolPlan, wrote bool, peered []
 	if !inGitRepo(dir) {
 		line("git", paint("\x1b[33m", "not a git repository: checkpoints, rollback and land need git (run git init in it to enable them)"))
 	}
-	if s != nil {
+	if s != nil && unisolated(env) {
+		line("sandbox", paint("\x1b[33m", "none on this machine: the agent runs as you, with this machine's tools, and can read and change everything your account can (smolmesh setup --check says why)"))
+	} else if s != nil {
 		cost := "about a minute"
 		if wrote && tp != nil && tp.HashAfter != tp.HashBefore {
 			cost = "once, about a minute plus the toolchain downloads"

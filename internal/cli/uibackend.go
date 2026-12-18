@@ -79,6 +79,9 @@ func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 		Home:     config.AbbrevPath(env.dir(), env.UserHome),
 		Peers:    map[string][]string{},
 	}
+	if w := isolationWarning(env.dir()); w != "" {
+		s.Warnings = append(s.Warnings, w)
+	}
 	m, err := config.LoadMesh(b.meshFile(), env.UserHome)
 	if err != nil {
 		s.Err = err

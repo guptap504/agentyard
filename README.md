@@ -23,7 +23,15 @@ Phase 2 is complete: scenario 1 runs end to end through the real `smolmesh` bina
 
 There's nothing to install by hand. The first time anything starts the daemon (the app, `smolmesh up`, or another host's link), smolmesh sets the machine up as you, with no root:
 - **smolvm and Rex:** it uses the pinned versions if they're already installed (Homebrew's smolvm, Rex.app). Otherwise it downloads those releases from smol machines and Superlogical into `~/.smolmesh/runtime`, and checks their pinned checksums and, on macOS, their signatures.
-- **Sandbox check:** it reports whether agents can run on the machine: they need Hypervisor.framework or a `/dev/kvm` you can open.
+- **Sandbox check:** agents run in smolvm microVMs when the machine has Hypervisor.framework or a `/dev/kvm` you can open.
+
+**Machines with no sandbox** (most cloud VMs have no `/dev/kvm`): agents still run, without isolation. Each agent is your own Claude Code, started in its project folder in the project's Rex session. It uses your login and settings, and smolmesh adds only its hooks, its MCP server and the spec's instructions (`--settings`, `--mcp-config`, `--append-system-prompt-file`). Setup uses the `claude` already installed, or installs it with Anthropic's installer into `~/.local/bin`. It can read and change everything your account can, so:
+- Claude asks before each tool use unless the spec sets `permissions: skip`.
+- Every start, `smolmesh add`, setup and the app say that the agent isn't isolated, and why.
+- When an admin step would give isolation (a `/dev/kvm` you aren't allowed to open), smolmesh shows the exact command, such as `sudo usermod -aG kvm you`, and never runs it itself. After that, `smolmesh daemon restart` switches to microVMs.
+- Not yet without a sandbox: agy, `rex: vm`, orchestrators and ephemeral workers. A start of one says it needs a VM.
+
+On a new machine the first start stops at Claude's own first-run screens (theme, login). Answer them once in the agent's window (`smolmesh attach <project>`).
 
 `smolmesh setup --check` shows what's there and changes nothing. `smolmesh setup` runs it now.
 
@@ -220,7 +228,8 @@ Two more runs passed but don't count as checks: smoke2 (the first pass) and kill
 | `internal/screen` | The input-box classifier, a port of spikes/02's `claude-box.py`, tested on real captures |
 | `internal/progress` | Progress events (`Event`: time, agent, op, step, status, msg, detail, elapsed), the `Reporter` the spawn path and drivers report through, the daemon's `Hub` (fan-out to control-socket subscribers and the log), and the `Renderer` (colour on a terminal, plain in a pipe, JSON Lines) |
 | `internal/logx` | The daemon's `log/slog` logger: JSON Lines in `smolmeshd.log`, readable coloured text when `smolmesh daemon` runs on a terminal; `SMOLMESH_LOG_LEVEL=debug` adds template build output |
-| `internal/setup` | `smolmesh setup`: pinned smolvm and Rex releases (URLs and SHA-256s), installed as the user under `runtime/` or found already installed, the sandbox this machine can run, the manifest, and `runtime/bin` on PATH |
+| `internal/setup` | `smolmesh setup`: pinned smolvm and Rex releases (URLs and SHA-256s), installed as the user under `runtime/` or found already installed, the sandbox this machine can run (and, with none, the account's Claude Code), the manifest, and `runtime/bin` on PATH |
+| `internal/driver/host` | the backend with no sandbox: the host as an always-running machine, nothing to build, and the rendered `--settings`/`--mcp-config` files written as they are |
 | `internal/daemon` | `smolmesh daemon`: the pid lock, the real drivers wired into the broker, the agent and control sockets, the guest binary install, the login refresh loop, and `up`/`down`/`open`/`stop`/`restart` |
 | `internal/a2a` | The A2A 1.0 HTTP endpoint (`a2a:` in `mesh.yaml`): agent cards, JSON-RPC and SSE through the a2a-go SDK's transport, bearer tokens, the loopback, Host, CORS, size and rate checks. The broker's `SendExternal`/`ExternalTask`/`CancelExternal` (`broker/external.go`) do the task work; the daemon runs it (`daemon/a2a.go`) |
 | `internal/control` | The host control socket (`smolmeshd.sock`): live state, watch, status, accept/approve/deny. Its `Client` is the CLI's `registry.Watcher` |

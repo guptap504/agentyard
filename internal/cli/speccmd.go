@@ -3,7 +3,9 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/smolmesh/smolmesh/internal/setup"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -54,6 +56,7 @@ func runSpec(args []string, env Env) error {
 	}
 	penv := spec.Env{Dir: env.dir(), TZ: env.TZ, HasConversation: spec.HasConversation(s.StateDir(env.dir()), s.Workdir()),
 		HostLogin: creds.AgyProjectedFresh(env.dir(), time.Now())}
+	hostIsolation(env, &penv)
 	if p, err := spec.PlanSpawn(s, penv); err != nil {
 		note := err.Error()
 		out.PlanNote = &note
@@ -330,4 +333,20 @@ func intOr(n int, def string) string {
 		return def
 	}
 	return fmt.Sprint(n)
+}
+
+// hostIsolation fills a plan env for a machine with no sandbox (setup's
+// manifest says so): its agents run on the host, as the user.
+func hostIsolation(env Env, penv *spec.Env) {
+	if !unisolated(env) {
+		return
+	}
+	exe, _ := os.Executable()
+	penv.Isolation, penv.HostExe, penv.UserHome = spec.IsolationNone, exe, env.UserHome
+}
+
+// unisolated reports whether this machine's agents run without a sandbox.
+func unisolated(env Env) bool {
+	m, ok := setup.Load(env.dir())
+	return ok && m.Sandbox == setup.SandboxNone
 }

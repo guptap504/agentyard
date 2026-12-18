@@ -44,15 +44,26 @@ func specMsg(s *spec.Spec, p *spec.Plan) string {
 	} else {
 		model = "model " + model
 	}
+	if p.Isolation == spec.IsolationNone {
+		perm := permissionsOf(s, p)
+		if perm == config.PermDefault {
+			perm += ": Claude asks before each tool use (with no sandbox, skip needs permissions: skip in the spec)"
+		}
+		return fmt.Sprintf("%s, %s, on this machine without a sandbox, permissions %s", s.Harness, model, perm)
+	}
 	return fmt.Sprintf("%s, %s, permissions %s, template %s", s.Harness, model, s.Permissions.Mode, p.Template.Hash)
 }
 
 func specDetail(s *spec.Spec, p *spec.Plan) map[string]any {
-	return map[string]any{
-		"harness": s.Harness, "model": s.Model, "permissions": s.Permissions.Mode,
+	d := map[string]any{
+		"harness": s.Harness, "model": s.Model, "permissions": permissionsOf(s, p),
 		"template": p.Template.Hash, "session": s.Session, "lifecycle": s.Lifecycle,
 		"spec_file": s.SpecFile,
 	}
+	if p.Isolation != "" {
+		d["isolation"] = p.Isolation
+	}
+	return d
 }
 
 // recreateWhy says why an instance can't be reused: "new" when there is
@@ -246,4 +257,13 @@ type stateView struct {
 	st   state.State
 	why  state.Reason
 	task string
+}
+
+// permissionsOf is the permission mode the plan runs with: an unisolated
+// agent asks unless its spec says skip (spec.HostPermissions).
+func permissionsOf(s *spec.Spec, p *spec.Plan) string {
+	if p.Isolation == spec.IsolationNone {
+		return spec.HostPermissions(s)
+	}
+	return s.Permissions.Mode
 }

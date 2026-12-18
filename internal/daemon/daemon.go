@@ -13,11 +13,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	hostdrv "github.com/smolmesh/smolmesh/internal/driver/host"
 	"io"
 	"log/slog"
 	"maps"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -109,6 +111,7 @@ type Daemon struct {
 	notice       string            // every harness's notice, joined
 	notices      map[string]string // per harness: the login notice (§11 decision 6)
 	lastErr      string
+	unisolated   bool // no sandbox: agents run on the host as the user (setup.SandboxNone)
 	refreshing   bool // the login refresh loop runs
 	startRefresh func()
 	// agy's login refresh loop (auth reuse), separate from Claude's.
@@ -221,6 +224,24 @@ func Run(ctx context.Context, o Options) error {
 			return spec.Resolve(d.Broker.Mesh(), addr)
 		},
 	}
+	// No sandbox on this machine (setup's SandboxNone): agents run on the
+	// host, as the user, and every start says so.
+	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox == setup.SandboxNone {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		bcfg.Isolation, bcfg.HostExe, bcfg.UserHome = spec.IsolationNone, exe, o.UserHome
+		bcfg.HostUser = setupUser()
+		bcfg.VM, bcfg.Templates = hostdrv.VM{}, hostdrv.Templates{}
+		bcfg.Harness = harness.Mux{Claude: hostdrv.Harness{}}
+		bcfg.HostWhy = man.SandboxWhy
+		if man.Upgrade != nil {
+			bcfg.HostWhy += "; an admin step would isolate them: smolmesh setup --check"
+		}
+		d.unisolated = true
+		lg.Warn("no sandbox on this machine: agents run as " + bcfg.HostUser + ", without isolation (" + man.SandboxWhy + ")")
+	}
 	o.Drivers.apply(&bcfg)
 	b, err := broker.New(bcfg)
 	if err != nil {
@@ -303,8 +324,8 @@ func (d *Daemon) shutdownMsg() string {
 func (d *Daemon) ensureRefresh() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.refreshing || d.startRefresh == nil {
-		return
+	if d.refreshing || d.startRefresh == nil || d.unisolated {
+		return // unisolated agents use this account's own Claude, which keeps its login itself
 	}
 	d.refreshing = true
 	d.startRefresh()
@@ -763,4 +784,13 @@ func (d *Daemon) Open(ctx context.Context, agent string) (control.OpenResult, er
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
+}
+
+// setupUser is this account's name, for the line that says unisolated
+// agents run as it.
+func setupUser() string {
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		return u.Username
+	}
+	return "this user"
 }

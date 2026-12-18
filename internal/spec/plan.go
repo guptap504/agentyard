@@ -33,6 +33,16 @@ type Env struct {
 	// HostLogin says whether the host has a fresh login of a harness
 	// (agy's default auth); nil means the check SetHostLogin set.
 	HostLogin func(harness string) bool
+	// Isolation is the machine's sandbox: "" (smolvm) or IsolationNone,
+	// when it has none and agents run on the host, as the user (setup's
+	// SandboxNone; PlanHost).
+	Isolation string
+	// HostExe is this smolmesh binary, which an unisolated agent's hooks
+	// and MCP server run (its guest commands, on the host).
+	HostExe string
+	// UserHome is the user's home directory, where an unisolated Claude
+	// keeps its own conversations (~/.claude).
+	UserHome string
 	// GitObjects is a worker's project object store (git rev-parse
 	// --git-common-dir + /objects), which its clone borrows from; ""
 	// means <project>/.git/objects.
@@ -68,6 +78,9 @@ type Plan struct {
 	// here (AgyAuth), and AuthNote then says why.
 	AuthMode string `json:"auth_mode"`
 	AuthNote string `json:"auth_note,omitempty"`
+	// Isolation is IsolationNone for an agent that runs on the host, as
+	// the user (PlanHost); "" for one in its VM.
+	Isolation string `json:"isolation,omitempty"`
 	// Worker is an ephemeral project's worker's workspace and result
 	// (worker.go); nil for any other agent.
 	Worker *WorkerPlan `json:"worker,omitempty"`
@@ -240,6 +253,9 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	}
 	if s.Harness != "claude" && s.Harness != "agy" {
 		return nil, fmt.Errorf("%w: %s", ErrNoAdapter, s.Harness)
+	}
+	if env.Isolation == IsolationNone {
+		return PlanHost(s, env)
 	}
 	agy := s.Harness == "agy"
 	hash := s.TemplateHash()
@@ -557,13 +573,6 @@ func permissionMode(s *Spec) string {
 
 // claudeSettings renders $CLAUDE_CONFIG_DIR/settings.json.
 func claudeSettings(s *Spec) (string, error) {
-	hooks := map[string]any{}
-	for _, ev := range claudeHooks {
-		hooks[ev] = []any{map[string]any{"hooks": []any{map[string]any{
-			"type": "command", "command": guestBinary + " guest hook " + ev, "timeout": 5,
-		}}}}
-	}
-	perms := map[string]any{"defaultMode": permissionMode(s)}
 	env := map[string]string{}
 	for _, e := range claudeEnv {
 		k, v, _ := strings.Cut(e, "=")
@@ -571,7 +580,23 @@ func claudeSettings(s *Spec) (string, error) {
 	}
 	// env repeats the create flags, so a harness started some other way
 	// (a shell in the VM) still stays on api.anthropic.com.
-	settings := map[string]any{"hooks": hooks, "permissions": perms, "env": env}
+	return claudeSettingsWith(s, shellQuote(guestBinary), env)
+}
+
+// claudeSettingsWith renders the settings with hooks that run exe's guest
+// hook, and env (nil: none).
+func claudeSettingsWith(s *Spec, exe string, env map[string]string) (string, error) {
+	hooks := map[string]any{}
+	for _, ev := range claudeHooks {
+		hooks[ev] = []any{map[string]any{"hooks": []any{map[string]any{
+			"type": "command", "command": exe + " guest hook " + ev, "timeout": 5,
+		}}}}
+	}
+	perms := map[string]any{"defaultMode": permissionMode(s)}
+	settings := map[string]any{"hooks": hooks, "permissions": perms}
+	if env != nil {
+		settings["env"] = env
+	}
 	switch s.Permissions.Mode {
 	case config.PermSkip:
 		// Otherwise a "Make auto mode your default?" dialog follows
@@ -589,21 +614,7 @@ func claudeSettings(s *Spec) (string, error) {
 
 // claudeSeed renders the keys smolmesh owns in $CLAUDE_CONFIG_DIR/.claude.json.
 func claudeSeed(s *Spec, workdir string) (string, error) {
-	servers := map[string]any{
-		"smolmesh": map[string]any{"type": "stdio", "command": guestBinary, "args": []string{"guest", "mcp"}},
-	}
-	for _, m := range s.MCP {
-		switch {
-		case m.URL != "":
-			servers[m.Name] = map[string]any{"type": "http", "url": m.URL}
-		default:
-			srv := map[string]any{"type": "stdio", "command": m.Command[0], "args": m.Command[1:]}
-			if len(m.Env) > 0 {
-				srv["env"] = m.Env
-			}
-			servers[m.Name] = srv
-		}
-	}
+	servers := claudeServers(s, guestBinary)
 	seed := map[string]any{
 		"hasCompletedOnboarding": true,
 		"lastOnboardingVersion":  s.Toolchain.HarnessVersion,
@@ -618,6 +629,27 @@ func claudeSeed(s *Spec, workdir string) (string, error) {
 		seed["customApiKeyResponses"] = map[string]any{"approved": []string{"<last 20 characters of the placeholder, filled in at create>"}}
 	}
 	return marshal(seed)
+}
+
+// claudeServers is the agent's MCP servers: smolmesh's own (exe's guest
+// mcp) and the spec's.
+func claudeServers(s *Spec, exe string) map[string]any {
+	servers := map[string]any{
+		"smolmesh": map[string]any{"type": "stdio", "command": exe, "args": []string{"guest", "mcp"}},
+	}
+	for _, m := range s.MCP {
+		switch {
+		case m.URL != "":
+			servers[m.Name] = map[string]any{"type": "http", "url": m.URL}
+		default:
+			srv := map[string]any{"type": "stdio", "command": m.Command[0], "args": m.Command[1:]}
+			if len(m.Env) > 0 {
+				srv["env"] = m.Env
+			}
+			servers[m.Name] = srv
+		}
+	}
+	return servers
 }
 
 func marshal(v any) (string, error) {

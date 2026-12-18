@@ -182,6 +182,8 @@ type machine struct {
 	events  []progress.Event
 	onPath  map[string]string // name → path found on the PATH
 	version map[string]string // path → `--version` / `version` output
+	// installed is the Claude versions Anthropic's installer was run for.
+	installed []string
 }
 
 func newMachine(t *testing.T, kvm bool, rexDeb []byte) *machine {
@@ -203,6 +205,15 @@ func newMachine(t *testing.T, kvm bool, rexDeb []byte) *machine {
 			return "", errors.New("not found")
 		},
 		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			if name == "sh" && len(args) > 2 && args[2] == "install-claude" { // Anthropic's installer
+				m.installed = append(m.installed, args[3])
+				bin := filepath.Join(m.o.User, ".local", "bin", "claude")
+				if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+					return nil, err
+				}
+				m.version[bin] = args[3] + " (Claude Code)\n"
+				return nil, os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755)
+			}
 			p, _ := filepath.EvalSymlinks(name)
 			for _, k := range []string{name, p} {
 				if out, ok := m.version[k]; ok {
@@ -333,5 +344,49 @@ func TestKVMDeniedShowsTheAdminStep(t *testing.T) {
 	}
 	if !m.said(progress.Info, StepSandbox, "an admin runs once: sudo usermod -aG kvm ada") || !m.said(progress.Info, StepSandbox, "never runs it itself") {
 		t.Errorf("events %+v", m.events)
+	}
+}
+
+func TestNoSandboxInstallsClaudeAsTheUser(t *testing.T) {
+	m := newMachine(t, false, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))
+	man, err := Ensure(context.Background(), m.o, m.rep())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.installed) != 1 || m.installed[0] != ClaudeVersion {
+		t.Errorf("installer runs %v", m.installed)
+	}
+	if man.Claude == nil || man.Claude.Version != ClaudeVersion {
+		t.Errorf("claude %+v", man.Claude)
+	}
+	want, _ := filepath.EvalSymlinks(filepath.Join(m.o.User, ".local", "bin", "claude"))
+	if target, _ := filepath.EvalSymlinks(filepath.Join(BinDir(m.o.Home), "claude")); target != want {
+		t.Errorf("runtime/bin/claude -> %q", target)
+	}
+}
+
+func TestNoSandboxUsesTheUsersClaude(t *testing.T) {
+	m := newMachine(t, false, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))
+	own := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(own, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.onPath["claude"] = own
+	m.version[own] = "2.1.400 (Claude Code)\n"
+	man, err := Ensure(context.Background(), m.o, m.rep())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.installed) != 0 || man.Claude == nil || man.Claude.Version != "2.1.400" || man.Claude.Source != own {
+		t.Errorf("installed %v, claude %+v", m.installed, man.Claude)
+	}
+}
+
+func TestWithKVMNoClaudeStep(t *testing.T) {
+	m := newMachine(t, true, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))
+	m.onPath["smolvm"] = "/nowhere/smolvm"
+	_, _ = Ensure(context.Background(), m.o, m.rep())
+	if len(m.installed) != 0 {
+		t.Errorf("a host with a sandbox installed Claude: %v", m.installed)
 	}
 }

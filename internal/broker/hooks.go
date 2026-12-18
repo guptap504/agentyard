@@ -168,7 +168,8 @@ func (b *Broker) brief(a *agent) string {
 	}
 	s := a.spec
 	orch := s.Kind == spec.KindOrchestrator
-	mounted := func(name string) bool { _, ok := s.ReadPaths[name]; return ok }
+	host := b.cfg.Isolation == spec.IsolationNone
+	mounted := func(name string) bool { _, ok := s.ReadPaths[name]; return ok && !host } // no VM, no mounts
 	peerList := b.mesh().PeersOf(s.Address())
 	var peers []string
 	for _, p := range peerList {
@@ -181,6 +182,8 @@ func (b *Broker) brief(a *agent) string {
 			d += fmt.Sprintf(" (read-only at /projects/%s)", p)
 		case slices.Contains(s.Reads, p) && mounted(p):
 			d += fmt.Sprintf(" (its repo is mounted read-only at /peers/%s: read, build and run it there)", p)
+		case host && slices.Contains(s.Reads, p) && s.ReadPaths[p] != "":
+			d += fmt.Sprintf(" (its repo is at %s: read it, but leave changes to its agent)", s.ReadPaths[p])
 		}
 		peers = append(peers, d)
 	}
@@ -189,7 +192,11 @@ func (b *Broker) brief(a *agent) string {
 	if orch {
 		w.WriteString(", an orchestrator in a smolmesh mesh of project agents. You have no project of your own: the projects you coordinate are mounted read-only at /projects/<name>. Read them to plan, but you can't change them; their agents make every change.")
 	} else {
-		w.WriteString(", the agent for the project in /workspace, in a smolmesh mesh of project agents.")
+		where := "/workspace"
+		if b.cfg.Isolation == spec.IsolationNone {
+			where = s.Path // no VM: the folder itself
+		}
+		w.WriteString(", the agent for the project in " + where + ", in a smolmesh mesh of project agents.")
 	}
 	// reads: peeks at projects that aren't peers (peers' mounts are named above).
 	var ro []string

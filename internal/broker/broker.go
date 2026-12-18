@@ -83,6 +83,15 @@ type Config struct {
 	Dir  string       // smolmesh home: agents/, state/, templates/
 	Mesh *config.Mesh // the mesh at start; SetMesh replaces it
 	TZ   string       // host time zone, passed to agents
+	// Isolation is spec.IsolationNone on a machine with no sandbox: agents
+	// run on the host as HostUser (setup.SandboxNone), their hooks and MCP
+	// server run HostExe, and their Claude keeps its conversations in
+	// UserHome. "" is smolvm.
+	Isolation string
+	HostExe   string
+	HostUser  string
+	HostWhy   string // why there's no sandbox, for the start's warning
+	UserHome  string
 
 	VM  driver.VM
 	Rex driver.Rex

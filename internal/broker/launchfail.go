@@ -2,6 +2,7 @@ package broker
 
 import (
 	"context"
+	"github.com/smolmesh/smolmesh/internal/spec"
 	"strings"
 	"time"
 
@@ -120,8 +121,16 @@ func (b *Broker) launchTimedOut(a *agent, rep *progress.Reporter, msg, hint stri
 			return
 		}
 		a.launchErr = reason
+		host := b.cfg.Isolation == spec.IsolationNone
 		b.mu.Unlock()
 		b.publish()
+		if host {
+			// This account's own Claude: on a new machine it first asks
+			// for a theme and a login, once, in its window.
+			msg = "claude is up but waiting for you: on this account it's usually Claude's first-run setup or login, answered once in its window"
+			hint = "smolmesh attach " + a.addr + " and finish it there; the agent is ready as soon as Claude starts its session"
+			detail["waiting"] = "user"
+		}
 		if reason != "" {
 			msg += "; its window shows: " + reason
 			detail["window"] = reason

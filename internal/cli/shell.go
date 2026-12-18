@@ -79,8 +79,11 @@ func runShell(ctx context.Context, args []string, env Env) error {
 	}
 
 	where := "in its VM"
-	if res.Host {
+	switch {
+	case res.Host:
 		where = "on the Mac, in the project folder"
+	case res.RemoteHost == "" && unisolated(env):
+		where = "in the project folder (this machine has no sandbox: it runs as you)"
 	}
 	msg := fmt.Sprintf("opened window %s %s (session %s)", res.Window, where, res.Session)
 	focused, hint := false, ""

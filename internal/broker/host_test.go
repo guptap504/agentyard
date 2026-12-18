@@ -1,0 +1,52 @@
+package broker
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/smolmesh/smolmesh/internal/spec"
+)
+
+// withHost is a machine with no sandbox: agents run on the host as ada.
+func withHost() option {
+	return func(_ *harness, c *Config) {
+		c.Isolation, c.HostExe, c.HostUser = spec.IsolationNone, "/opt/sm/smolmesh", "ada"
+	}
+}
+
+// With no sandbox an agent still starts, in its Rex session on the host:
+// no template, no VM, and the start says plainly that nothing isolates it.
+func TestHostAgentStartsWithoutAVM(t *testing.T) {
+	var log eventLog
+	h := newHarness(t, withEvents(&log), withHost())
+	h.up("backend")
+	evs := log.take("backend")
+	checkSteps(t, evs, []string{"spec ok", "template skip", "vm warn", "render ok", "rex ok", "harness start", "harness ok", "ready ok"})
+	if e := find(t, evs, progress.StepVM, progress.Warn); !strings.Contains(e.Msg, "runs as ada, and can read and change everything this account can") {
+		t.Errorf("vm: %q", e.Msg)
+	}
+	if c := h.vm.Calls(); len(c) != 0 {
+		t.Errorf("VM calls with no sandbox: %v", c)
+	}
+	ls := h.rex.Launches()
+	launch := strings.Join(ls[len(ls)-1].Argv, " ")
+	for _, want := range []string{"SMOLMESH_SOCK=", "--settings ", "--permission-mode default", h.root + "/backend"} {
+		if !strings.Contains(launch, want) {
+			t.Errorf("launch lacks %q: %s", want, launch)
+		}
+	}
+
+	// A restart stops and starts the harness; there's no VM to keep.
+	if err := h.b.Stop("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(time.Second)
+	log.take("backend")
+	h.up("backend")
+	if steps := steps(log.take("backend")); !slices.Contains(steps, "vm warn") {
+		t.Errorf("every start says it's unisolated: %v", steps)
+	}
+}

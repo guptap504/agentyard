@@ -138,7 +138,7 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 		return
 	}
 	has := spec.HasConversation(s.StateDir(b.cfg.Dir), s.Workdir())
-	if p, err = spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, HasConversation: has, GitObjects: b.gitObjectsOf(a)}); err != nil {
+	if p, err = spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome, HasConversation: has, GitObjects: b.gitObjectsOf(a)}); err != nil {
 		return
 	}
 	b.mu.Lock()
@@ -155,120 +155,136 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	if p, err = b.workerWorkspace(ctx, a, s, p, rep); err != nil {
 		return
 	}
-	// 2. The template: build it if missing (about a minute; the sender's
-	// progress says building).
-	rep.Begin(progress.StepTemplate)
-	have, err := b.cfg.Templates.Have(ctx, p.Template)
-	if err != nil {
-		return
-	}
-	tdetail := map[string]any{"hash": p.Template.Hash, "path": p.Template.Path, "cached": have}
-	if !have {
-		b.mu.Lock()
-		a.m.Apply(state.BuildStarted{At: b.clk.Now()})
-		b.mu.Unlock()
-		b.publish()
-		tpl, layers := p.Template.Missing()
-		what := fmt.Sprintf("building template %s: it isn't cached (about a minute, once per toolchain)", p.Template.Hash)
-		done := "built template " + p.Template.Hash
-		if !tpl && len(layers) > 0 {
-			what = fmt.Sprintf("template %s is cached; filling %s (once each: seconds plus the download)", p.Template.Hash, strings.Join(layers, ", "))
-			done = "filled " + strings.Join(layers, ", ")
-		}
-		tdetail["layers_missing"] = layers
-		rep.Start(progress.StepTemplate, what, tdetail)
-		if err = b.cfg.Templates.Build(ctx, p.Template); err != nil {
-			err = fmt.Errorf("template %s: %w", p.Template.Hash, err)
+	if p.Isolation == spec.IsolationNone {
+		// No sandbox here: nothing to build or start, and nothing contains
+		// the agent. Each start says so.
+		rep.Skip(progress.StepTemplate, "no template: this machine has no sandbox, so the agent uses its own tools", nil)
+		if err = os.MkdirAll(s.StateDir(b.cfg.Dir), 0o700); err != nil {
 			return
 		}
-		built = true
-		rep.OK(progress.StepTemplate, done, tdetail)
+		msg := spec.HostNote(b.cfg.HostUser)
+		if b.cfg.HostWhy != "" {
+			msg += " (" + b.cfg.HostWhy + ")"
+		}
+		rep.Warn(progress.StepVM, msg, map[string]any{"isolation": spec.IsolationNone})
 	} else {
-		msg := "template " + p.Template.Hash + " is cached"
-		if ts := p.Template.Titles(); len(ts) > 0 {
-			msg += ", with " + strings.Join(ts, ", ")
-		}
-		rep.OK(progress.StepTemplate, msg, tdetail)
-	}
-	// 3. The instance: start it if its labels match the plan, otherwise
-	// recreate it (never while the harness runs: we only get here stopped).
-	// smolvm refuses a missing mount source, and reset removes the state dir.
-	rep.Begin(progress.StepVM)
-	if err = os.MkdirAll(s.StateDir(b.cfg.Dir), 0o700); err != nil {
-		return
-	}
-	if s.RexInVM() {
-		if err = ensureRexDir(b.cfg.Dir); err != nil {
+		// 2. The template: build it if missing (about a minute; the sender's
+		// progress says building).
+		rep.Begin(progress.StepTemplate)
+		var have bool
+		have, err = b.cfg.Templates.Have(ctx, p.Template)
+		if err != nil {
 			return
 		}
-	}
-	name := p.Instance.Name
-	m, err := b.cfg.VM.Machine(ctx, name)
-	if err != nil {
-		return
-	}
-	var vmMsg string
-	vdetail := map[string]any{"name": name}
-	switch {
-	case m.Exists && labelsMatch(m.Labels, p.Instance.Labels):
-		b.mu.Lock()
-		restart := a.restartVM
-		a.restartVM = false
-		b.mu.Unlock()
-		switch {
-		case m.Running && restart:
-			// rex: vm: its Rex server died with the VM up, and only a machine
-			// start runs the workload again.
-			if err = b.cfg.VM.Stop(ctx, name); err == nil {
-				err = b.cfg.VM.Start(ctx, name)
+		tdetail := map[string]any{"hash": p.Template.Hash, "path": p.Template.Path, "cached": have}
+		if !have {
+			b.mu.Lock()
+			a.m.Apply(state.BuildStarted{At: b.clk.Now()})
+			b.mu.Unlock()
+			b.publish()
+			tpl, layers := p.Template.Missing()
+			what := fmt.Sprintf("building template %s: it isn't cached (about a minute, once per toolchain)", p.Template.Hash)
+			done := "built template " + p.Template.Hash
+			if !tpl && len(layers) > 0 {
+				what = fmt.Sprintf("template %s is cached; filling %s (once each: seconds plus the download)", p.Template.Hash, strings.Join(layers, ", "))
+				done = "filled " + strings.Join(layers, ", ")
 			}
-			vmMsg = "restarted " + name + " to bring back the Rex server inside it"
-			vdetail["action"] = "restarted"
-		case m.Running:
-			vmMsg = name + " is already running (same template and create args as the plan)"
-			vdetail["action"] = "reused"
-		default:
-			err = b.cfg.VM.Start(ctx, name)
-			vmMsg = "started " + name + " (it was stopped; same template and create args as the plan)"
-			vdetail["action"] = "started"
-		}
-	default:
-		reason, why := recreateWhy(m, p.Instance.Labels)
-		vdetail["reason"] = reason
-		if fe := b.foreignVM(m); fe != nil {
-			err = fe // D2: never delete another home's (or a hand-made) VM
-			return
-		}
-		if m.Exists {
-			vdetail["action"] = "recreated"
-			vmMsg = "recreated " + name + ": " + why
-			if err = b.cfg.VM.Delete(ctx, name); err != nil {
+			tdetail["layers_missing"] = layers
+			rep.Start(progress.StepTemplate, what, tdetail)
+			if err = b.cfg.Templates.Build(ctx, p.Template); err != nil {
+				err = fmt.Errorf("template %s: %w", p.Template.Hash, err)
 				return
 			}
+			built = true
+			rep.OK(progress.StepTemplate, done, tdetail)
 		} else {
-			vdetail["action"] = "created"
-			vmMsg = "created " + name + " (new) from template " + p.Template.Hash
+			msg := "template " + p.Template.Hash + " is cached"
+			if ts := p.Template.Titles(); len(ts) > 0 {
+				msg += ", with " + strings.Join(ts, ", ")
+			}
+			rep.OK(progress.StepTemplate, msg, tdetail)
 		}
-		create := createArgv(p)
-		if create == nil {
-			err = fmt.Errorf("the plan has no create command")
+		// 3. The instance: start it if its labels match the plan, otherwise
+		// recreate it (never while the harness runs: we only get here stopped).
+		// smolvm refuses a missing mount source, and reset removes the state dir.
+		rep.Begin(progress.StepVM)
+		if err = os.MkdirAll(s.StateDir(b.cfg.Dir), 0o700); err != nil {
 			return
 		}
-		if err = b.cfg.VM.Create(ctx, create); err != nil {
+		if s.RexInVM() {
+			if err = ensureRexDir(b.cfg.Dir); err != nil {
+				return
+			}
+		}
+		name := p.Instance.Name
+		var m driver.Machine
+		m, err = b.cfg.VM.Machine(ctx, name)
+		if err != nil {
 			return
 		}
-		err = b.cfg.VM.Start(ctx, name)
-		created = true
-	}
-	if err != nil {
-		return
-	}
-	rep.OK(progress.StepVM, vmMsg, vdetail)
-	if create := createArgv(p); create != nil {
-		short, full, md := mounts(create, b.mesh().Home)
-		rep.Info(progress.StepVM, "mounts: "+short, map[string]any{"mounts": md, progress.DetailFull: "mounts: " + full})
-		hosts := egress(create)
-		rep.Info(progress.StepVM, egressMsg(hosts), map[string]any{"egress": hosts})
+		var vmMsg string
+		vdetail := map[string]any{"name": name}
+		switch {
+		case m.Exists && labelsMatch(m.Labels, p.Instance.Labels):
+			b.mu.Lock()
+			restart := a.restartVM
+			a.restartVM = false
+			b.mu.Unlock()
+			switch {
+			case m.Running && restart:
+				// rex: vm: its Rex server died with the VM up, and only a machine
+				// start runs the workload again.
+				if err = b.cfg.VM.Stop(ctx, name); err == nil {
+					err = b.cfg.VM.Start(ctx, name)
+				}
+				vmMsg = "restarted " + name + " to bring back the Rex server inside it"
+				vdetail["action"] = "restarted"
+			case m.Running:
+				vmMsg = name + " is already running (same template and create args as the plan)"
+				vdetail["action"] = "reused"
+			default:
+				err = b.cfg.VM.Start(ctx, name)
+				vmMsg = "started " + name + " (it was stopped; same template and create args as the plan)"
+				vdetail["action"] = "started"
+			}
+		default:
+			reason, why := recreateWhy(m, p.Instance.Labels)
+			vdetail["reason"] = reason
+			if fe := b.foreignVM(m); fe != nil {
+				err = fe // D2: never delete another home's (or a hand-made) VM
+				return
+			}
+			if m.Exists {
+				vdetail["action"] = "recreated"
+				vmMsg = "recreated " + name + ": " + why
+				if err = b.cfg.VM.Delete(ctx, name); err != nil {
+					return
+				}
+			} else {
+				vdetail["action"] = "created"
+				vmMsg = "created " + name + " (new) from template " + p.Template.Hash
+			}
+			create := createArgv(p)
+			if create == nil {
+				err = fmt.Errorf("the plan has no create command")
+				return
+			}
+			if err = b.cfg.VM.Create(ctx, create); err != nil {
+				return
+			}
+			err = b.cfg.VM.Start(ctx, name)
+			created = true
+		}
+		if err != nil {
+			return
+		}
+		rep.OK(progress.StepVM, vmMsg, vdetail)
+		if create := createArgv(p); create != nil {
+			short, full, md := mounts(create, b.mesh().Home)
+			rep.Info(progress.StepVM, "mounts: "+short, map[string]any{"mounts": md, progress.DetailFull: "mounts: " + full})
+			hosts := egress(create)
+			rep.Info(progress.StepVM, egressMsg(hosts), map[string]any{"egress": hosts})
+		}
 	}
 	if s.RexInVM() {
 		if err = b.connectVMRex(ctx, a, p, rep); err != nil {

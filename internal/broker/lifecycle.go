@@ -256,7 +256,9 @@ func (b *Broker) Restart(addr string) error {
 	restartVM := a.restartVM
 	b.mu.Unlock()
 	keep, why := b.keepVM(a, vm, restartVM)
-	if keep {
+	if b.cfg.Isolation == spec.IsolationNone {
+		rep.Start(progress.StepStop, "stopping its harness, to start it again from the spec with --continue (no VM on this machine)", map[string]any{"vm_action": "none"})
+	} else if keep {
 		rep.Start(progress.StepStop, "stopping its harness, to start it again from the spec with --continue; its VM "+vm+" keeps running ("+why+")", map[string]any{"vm": vm, "vm_action": "kept"})
 	} else {
 		rep.Start(progress.StepStop, "stopping its harness and its VM "+vm+": "+why, map[string]any{"vm": vm, "vm_action": "stopped", "why": why})
@@ -292,6 +294,9 @@ func (b *Broker) Restart(addr string) error {
 // VM's labels. Otherwise, or when it can't tell, the VM goes, and why says
 // so in words. Called without the lock.
 func (b *Broker) keepVM(a *agent, vm string, restartVM bool) (keep bool, why string) {
+	if b.cfg.Isolation == spec.IsolationNone {
+		return true, "no VM"
+	}
 	if restartVM {
 		return false, "the Rex server inside it died, and only a VM start brings it back"
 	}
@@ -307,7 +312,7 @@ func (b *Broker) keepVM(a *agent, vm string, restartVM bool) (keep bool, why str
 		return false, "its spec doesn't resolve (" + err.Error() + ")"
 	}
 	has := spec.HasConversation(s.StateDir(b.cfg.Dir), s.Workdir())
-	p, err := spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, HasConversation: has, GitObjects: b.gitObjectsOf(a)})
+	p, err := spec.PlanSpawn(s, spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome, HasConversation: has, GitObjects: b.gitObjectsOf(a)})
 	if err != nil {
 		return false, "its spec can't be planned (" + err.Error() + ")"
 	}

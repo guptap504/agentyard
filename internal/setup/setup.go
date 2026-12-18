@@ -93,6 +93,7 @@ type Manifest struct {
 	// sandbox. smolmesh never runs it: it shows it, so the user knows.
 	Upgrade *Upgrade  `json:"upgrade,omitempty"`
 	Smolvm  *Tool     `json:"smolvm,omitempty"`
+	Claude  *Tool     `json:"claude,omitempty"` // with no sandbox: the account's own Claude Code
 	Rex     *Tool     `json:"rex,omitempty"`
 	Checked time.Time `json:"checked"`
 }
@@ -234,7 +235,12 @@ const (
 	StepSandbox  = "sandbox"
 	StepSmolvm   = "smolvm"
 	StepRex      = "rex"
+	StepClaude   = "claude"
 )
+
+// ClaudeVersion is the Claude Code an unisolated host gets when it has
+// none (the version VM templates pin).
+var ClaudeVersion = "2.1.351"
 
 // Ensure checks the machine and installs what's missing. rep gets a line
 // per step. A machine where no sandbox can run isn't an error: the
@@ -298,6 +304,18 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 		missing = true
 	}
 	m.Rex = t
+	if m.Sandbox == SandboxNone {
+		// Unisolated agents run this account's own Claude Code.
+		c, err := ensureClaude(ctx, o, rep, install)
+		if err != nil {
+			if !errors.Is(err, ErrMissing) {
+				rep.Fail(StepClaude, "Claude Code: "+err.Error(), err, "", nil)
+				return m, err
+			}
+			missing = true
+		}
+		m.Claude = c
+	}
 	if missing {
 		return m, ErrMissing
 	}

@@ -398,7 +398,7 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
     - Rex 1.0.1 from Superlogical. On macOS that's the notarized Rex.app, installed into `~/Applications` after its signature (team AG92C3PT77) is checked. On Linux, the apt repo's .deb, whose `rex` and terminfo are unpacked in Go: no dpkg, ar, xz or root needed.
   - **What's already there is used** when it's the pinned version: Homebrew's smolvm, or any Superlogical Rex, which is told apart from Homebrew's unrelated `rex`. A smolvm at another version is left alone, and smolmesh uses its own.
   - **`runtime/bin` is first on every smolmesh process's PATH,** linking the chosen smolvm and rex. The daemon, the app and the CLI then find the same ones, including an app opened from the Dock, whose PATH has no Homebrew.
-  - **The sandbox is chosen per machine:** smolvm with Hypervisor.framework or a usable `/dev/kvm`. Otherwise setup says why not ("no /dev/kvm", or "/dev/kvm is there but this user isn't in the kvm group") and still sets up the daemon and Rex. A gVisor backend for such machines is P16.
+  - **The sandbox is chosen per machine:** smolvm with Hypervisor.framework or a usable `/dev/kvm`. Otherwise setup says why not ("no /dev/kvm", or "/dev/kvm is there but this user isn't in the kvm group") and still sets up the daemon and Rex. Without one, agents run unisolated (below); a gVisor backend for such machines is P16.
   - **Tested:**
     - this Mac, both with Homebrew present and with Homebrew hidden (the download path, then a VM booted on it);
     - the real Rex.app install into a temporary folder;
@@ -409,7 +409,32 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
 - **Hosts without a usable hypervisor (P16, `spikes/16-gvisor/`):**
   - **Rootless gVisor works** where unprivileged user namespaces are allowed. It needs our own egress proxy on the host for the allowlist and the credential swap; Claude Code honours `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS`.
   - **On stock Ubuntu 24.04+ nothing rootless runs**, because AppArmor restricts user namespaces and that blocks every runsc mode (tested on wtt). Such a host needs one admin step: kvm group membership (then smolvm runs), an AppArmor profile for runsc, or the sysctl.
-  - **Undecided:** how to ask for that step without breaking "no user intervention".
+  - **Decided:** smolmesh never runs an admin step, even with passwordless sudo. Setup, `smolmesh add`, every start and the app show the exact command and why. Until it's done, agents run unisolated (below).
+- **Unisolated agents, on machines with no sandbox** (`setup`'s sandbox `none`; `internal/spec/host.go`, `internal/driver/host`):
+  - **The agent is the account's own Claude Code**, in the project folder, in the project's Rex session on the host. It uses the account's own `~/.claude` login, settings and conversations; no `CLAUDE_CONFIG_DIR` and no credential projection.
+  - **smolmesh adds, never replaces:**
+    - `--settings` (hooks running the daemon's own binary as `smolmesh guest hook`, plus the permission mode);
+    - `--mcp-config` (`smolmesh guest mcp` and the spec's servers);
+    - `--append-system-prompt-file` (the spec's instructions; the repo's CLAUDE.md is still read).
+    
+    The guest commands find the agent's socket and state through `SMOLMESH_SOCK` and `SMOLMESH_STATE`.
+  - **Permissions:** Claude asks before each tool use, unless the spec itself sets `permissions: skip`. The built-in skip default assumes a VM.
+  - **Claude Code:** setup uses the one on the PATH or in `~/.local/bin`, else runs Anthropic's installer as the user for the pinned version. `runtime/bin/claude` links it, so a Rex server started without `~/.local/bin` on its PATH still finds it.
+  - **The broker's path is unchanged:**
+    - host drivers fill the VM, template and harness slots;
+    - the start skips the template step, and its vm step is a warning that says the agent runs as the user;
+    - shells open in the project folder;
+    - restarts never touch a VM;
+    - a badge is written only to the agent's own tty, never by `pgrep claude`, which could find the user's own Claude.
+  - **A new account's first start stops at Claude's own theme and login screens.** smolmesh doesn't answer them for the user (it's their `~/.claude.json`). The start says Claude is waiting in its window and points to `smolmesh attach`.
+  - **Not yet unisolated:** agy, `rex: vm`, orchestrators and ephemeral workers. Their plans fail with "needs a sandbox".
+  - **Tested on orb, as the user, in a throwaway home and Rex server:**
+    - setup installed Rex and Claude Code 2.1.351 in 51 s, without touching any rc file;
+    - `up` reached Claude's first-run screen;
+    - a SessionStart sent through the rendered hook command reached the broker over the agent socket, and the brief named the real folder;
+    - `smolmesh shell` opened in the folder as the user.
+    
+    Afterwards orb's home was restored to its state before the test.
 - **The link protocol** (P7, `spikes/07-ssh-link/`): 50 drops of six kinds during 1000 tasks, plus 5 `kill -9`s of the remote daemon, lost and duplicated nothing.
   - **`link --stdio` is a byte pump** into the remote daemon's socket. It writes a leading `\n` so login-shell banners can't corrupt the stream, exits 3 with `link_error` when no daemon runs, and can autostart one. A dropped link never touches a task.
   - **Symmetric sessions:** the dialer sends `hello` (proto, host_id, incarnation), and the newest hello from a host replaces its older session. A `cards` snapshot follows, then versioned `card` updates, with a gap triggering a new snapshot.

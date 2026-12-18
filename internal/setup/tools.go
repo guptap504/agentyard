@@ -208,3 +208,61 @@ func firstLine(s string) string {
 func mb(n int64) string {
 	return fmt.Sprintf("%d MB", (n+(1<<20)/2)>>20)
 }
+
+// ensureClaude finds this account's Claude Code (the PATH, then
+// ~/.local/bin, where Anthropic's installer puts it), else runs that
+// installer as the user for ClaudeVersion. runtime/bin/claude links it.
+func ensureClaude(ctx context.Context, o Options, rep *progress.Reporter, install bool) (*Tool, error) {
+	rep.Begin(StepClaude)
+	version := func(path string) string {
+		out, err := o.Run(ctx, path, "--version")
+		if err != nil {
+			return ""
+		}
+		v, _, _ := strings.Cut(strings.TrimSpace(firstLine(string(out))), " ")
+		return v
+	}
+	ours := filepath.Join(BinDir(o.Home), "claude")
+	var candidates []string
+	if p, err := o.LookPath("claude"); err == nil {
+		candidates = append(candidates, p)
+	}
+	local := filepath.Join(o.User, ".local", "bin", "claude")
+	candidates = append(candidates, local)
+	for _, p := range candidates {
+		target, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			continue
+		}
+		v := version(target)
+		if v == "" {
+			continue
+		}
+		if !install {
+			rep.Info(StepClaude, "Claude Code "+v+" at "+p+": agents will use it", nil)
+			return nil, ErrMissing
+		}
+		if err := link(o.Home, "claude", target); err != nil {
+			return nil, err
+		}
+		rep.OK(StepClaude, "Claude Code "+v+", already installed at "+p+" (agents use your own Claude: its login and settings)", map[string]any{"path": target})
+		return &Tool{Path: ours, Version: v, Source: p}, nil
+	}
+	if !install {
+		rep.Info(StepClaude, "Claude Code "+ClaudeVersion+" will be installed with Anthropic's installer, into ~/.local/bin", nil)
+		return nil, ErrMissing
+	}
+	rep.Start(StepClaude, "installing Claude Code "+ClaudeVersion+" with Anthropic's installer (claude.ai/install.sh), as you, into ~/.local/bin", nil)
+	if _, err := o.Run(ctx, "sh", "-c", `curl -fsSL https://claude.ai/install.sh | bash -s -- "$1"`, "install-claude", ClaudeVersion); err != nil {
+		return nil, fmt.Errorf("Anthropic's installer failed: %w", err)
+	}
+	v := version(local)
+	if v == "" {
+		return nil, fmt.Errorf("the installer ran, but %s doesn't run", local)
+	}
+	if err := link(o.Home, "claude", local); err != nil {
+		return nil, err
+	}
+	rep.OK(StepClaude, "Claude Code "+v+" installed in ~/.local/bin; log in once in an agent's window (claude asks)", map[string]any{"path": local})
+	return &Tool{Path: ours, Version: v, Source: "installed by smolmesh"}, nil
+}

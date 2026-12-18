@@ -136,6 +136,7 @@ Maintenance
   reset <project> --yes              wipe an agent's state (logins, history); it must be stopped
   clean [--yes] [--seeds] [--json]   list (or, with --yes, remove) unused templates, build leftovers and removed agents' VMs
   daemon [-S server]                 run the daemon in the foreground (other commands start it on demand)
+  daemon restart                     restart the daemon on this build, e.g. after an upgrade (agents keep running)
   version
 
 Hosts (agents on other machines are name@host; see hosts: in mesh.yaml)

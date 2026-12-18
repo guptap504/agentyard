@@ -78,7 +78,11 @@ func (v *eventsView) view(m *Model, w, h int) string {
 	b.WriteString(title + "\n")
 	var top []string
 	if d := m.snap.Daemon; d != nil && d.MeshError != "" {
-		top = append(top, sErr.Render(wrap("✗ mesh.yaml didn't load (the daemon runs the last good one): "+d.MeshError, w-2)))
+		msg := "✗ mesh.yaml didn't load (the daemon runs the last good one): " + d.MeshError
+		if m.snap.DaemonOlder {
+			msg += " (the daemon is an older smolmesh build, which may not know this key: R restarts it, agents keep running)"
+		}
+		top = append(top, sErr.Render(wrap(msg, w-2)))
 	}
 	for _, x := range m.snap.Warnings {
 		top = append(top, sWarn.Render(wrap("⚠ "+x, w-2)))

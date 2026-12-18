@@ -37,6 +37,7 @@ type Backend interface {
 	Restart(ctx context.Context, agent string) error
 	ShowInRex(ctx context.Context, agent string) (string, error) // a note to show, such as a hint
 	Down(ctx context.Context) error                              // every agent and the daemon
+	RestartDaemon(ctx context.Context) (string, error)           // agents keep running
 	// AttachCommand is `smolmesh attach`, to run on this terminal, and
 	// after it exits, where the user left it (their last agent and window,
 	// which they may have switched to while attached; zero if unknown).
@@ -76,8 +77,11 @@ type Snapshot struct {
 	Warnings []string
 
 	Daemon *control.DaemonInfo // nil: no daemon runs
-	Cards  []registry.Card     // every agent, in mesh order, workers last
-	Live   map[string]registry.Live
+	// DaemonOlder: the daemon is another build than this UI (started
+	// before an upgrade), so it may not know what the UI writes.
+	DaemonOlder bool
+	Cards       []registry.Card // every agent, in mesh order, workers last
+	Live        map[string]registry.Live
 	// Peers is who each agent may message, by address.
 	Peers  map[string][]string
 	Tasks  []wire.Task

@@ -159,6 +159,17 @@ type DaemonInfo struct {
 	MeshLoaded time.Time `json:"mesh_loaded,omitzero"`
 	// A2A is the A2A HTTP endpoint (nil: off, or an older daemon).
 	A2A *A2AInfo `json:"a2a,omitempty"`
+	// Build is the daemon's build ID (buildid.ID; "" from a daemon older
+	// than build IDs).
+	Build string `json:"build,omitempty"`
+}
+
+// Older reports whether the daemon is a different build than mine (a
+// client's buildid.ID): one that predates build IDs counts. A daemon from
+// another build may not know what this one writes, e.g. a new mesh.yaml
+// key, so the client says to restart it (smolmesh daemon restart).
+func (d *DaemonInfo) Older(mine string) bool {
+	return d != nil && mine != "" && d.Build != mine
 }
 
 // A2AInfo is the A2A HTTP endpoint as the daemon runs it.

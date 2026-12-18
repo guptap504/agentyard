@@ -27,6 +27,7 @@ import (
 
 	"github.com/smolmesh/smolmesh/internal/audit"
 	"github.com/smolmesh/smolmesh/internal/broker"
+	"github.com/smolmesh/smolmesh/internal/buildid"
 	"github.com/smolmesh/smolmesh/internal/clean"
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/control"
@@ -537,7 +538,7 @@ func (d *Daemon) Info() control.DaemonInfo {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.o.RexServer, Login: d.login, AgyLogin: d.agyLogin, Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded, A2A: d.a2aInfo()}
+	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.o.RexServer, Login: d.login, AgyLogin: d.agyLogin, Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
 }
 
 // ResetAgent forgets the agent's tasks before `smolmesh reset` wipes its

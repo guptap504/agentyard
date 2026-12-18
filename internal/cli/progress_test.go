@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"github.com/smolmesh/smolmesh/internal/buildid"
 	"net"
 	"os"
 	"path/filepath"
@@ -265,7 +266,7 @@ type brokerDaemon struct {
 func (d *brokerDaemon) SubscribeEvents(a []string) (<-chan progress.Event, func()) {
 	return d.hub.Subscribe(a)
 }
-func (d *brokerDaemon) Info() control.DaemonInfo { return control.DaemonInfo{} }
+func (d *brokerDaemon) Info() control.DaemonInfo { return control.DaemonInfo{Build: buildid.ID()} }
 func (d *brokerDaemon) Up(ctx context.Context, agents []string) (map[string]string, error) {
 	live, _ := d.Live(ctx)
 	out := map[string]string{}

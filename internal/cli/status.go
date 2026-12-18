@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/smolmesh/smolmesh/internal/buildid"
 	"io"
 	"slices"
 	"strings"
@@ -183,6 +184,9 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage, home string) {
 		}
 		if d.Notice != "" {
 			fmt.Fprintf(w, "notice: %s\n", d.Notice)
+		}
+		if d.Older(buildid.ID()) {
+			fmt.Fprintf(w, "daemon: %s\n", OlderDaemon)
 		}
 		if d.MeshError != "" {
 			fmt.Fprintf(w, "config: %s (the daemon keeps using the last good config)\n", d.MeshError)

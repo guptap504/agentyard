@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/smolmesh/smolmesh/internal/buildid"
 	"io"
 	"os"
 	"os/exec"
@@ -139,6 +140,7 @@ func (b *uiBackend) Snapshot(ctx context.Context) tui.Snapshot {
 			if s.Daemon == nil { // an older daemon: it runs, details unknown
 				s.Daemon = &control.DaemonInfo{}
 			}
+			s.DaemonOlder = s.Daemon.Older(buildid.ID())
 		} else if live, err = src.Live(ctx); err != nil {
 			s.Err = err
 		}
@@ -555,4 +557,17 @@ func (b *uiBackend) Remove(ctx context.Context, agent string) error {
 	}
 	_, err = config.RemoveProject(b.meshFile(), b.env.UserHome, agent)
 	return err
+}
+
+// RestartDaemon restarts the daemon (smolmesh daemon restart): agents keep
+// running and the new one adopts them.
+func (b *uiBackend) RestartDaemon(ctx context.Context) (string, error) {
+	old, err := b.env.restartDaemon(ctx)
+	if err != nil {
+		return "", err
+	}
+	if old == 0 {
+		return "started the daemon", nil
+	}
+	return fmt.Sprintf("restarted the daemon (pid %d was another build); agents kept running", old), nil
 }

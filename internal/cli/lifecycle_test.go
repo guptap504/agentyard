@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"github.com/smolmesh/smolmesh/internal/buildid"
 	"net"
 	"os"
 	"os/exec"
@@ -66,7 +67,7 @@ func (d *lifeDaemon) Info() control.DaemonInfo {
 	if d.rex != "" {
 		rex = d.rex
 	}
-	return control.DaemonInfo{PID: 42, Started: time.Now().Add(-time.Minute), Rex: rex, Login: time.Now().Add(2 * time.Hour), Notice: "run claude on the host once"}
+	return control.DaemonInfo{PID: 42, Started: time.Now().Add(-time.Minute), Rex: rex, Login: time.Now().Add(2 * time.Hour), Notice: "run claude on the host once", Build: buildid.ID()}
 }
 
 func (d *lifeDaemon) Up(_ context.Context, agents []string) (map[string]string, error) {

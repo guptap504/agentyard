@@ -314,6 +314,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.run("", "stopping all", func() (string, error) { return "everything stopped", m.b.Down(m.ctx) })
 		})
 		return m, nil
+	case "R":
+		if m.snap.Daemon == nil {
+			m.say("no daemon runs: U starts it with the resident agents", true)
+			return m, nil
+		}
+		return m, m.run("", "restarting the daemon", func() (string, error) { return m.b.RestartDaemon(m.ctx) })
 	case "a":
 		md, cmd := newAddWizard(m)
 		m.modal = md
@@ -425,6 +431,9 @@ func (m *Model) header() string {
 			default:
 				parts = append(parts, sFaint.Render(s))
 			}
+		}
+		if m.snap.DaemonOlder {
+			parts = append(parts, sErr.Render("⚠ the daemon is an older smolmesh build: R restarts it (agents keep running)"))
 		}
 		if d.MeshError != "" {
 			parts = append(parts, sErr.Render("mesh.yaml has errors: the daemon runs the last good one (4 shows them)"))
@@ -549,7 +558,7 @@ func (m *Model) helpView() string {
 		{"1–4, tab", "switch tabs"},
 		{"a", "add a project folder (detects its toolchain, writes mesh.yaml)"},
 		{"U", "start every resident agent (smolmesh up)"},
-		{"D", "stop everything and the daemon (smolmesh down)"},
+		{"D / R", "stop everything and the daemon (smolmesh down) / restart the daemon only"},
 		{"P", "pause / resume all delivery"},
 		{"K", "kill every open task"},
 		{"ctrl+r", "refresh now"},

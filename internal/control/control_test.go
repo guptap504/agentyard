@@ -149,3 +149,21 @@ func TestWatch(t *testing.T) {
 		t.Fatalf("Watch after cancel = %v", err)
 	}
 }
+
+func TestDaemonOlder(t *testing.T) {
+	for _, c := range []struct {
+		d    *DaemonInfo
+		mine string
+		want bool
+	}{
+		{nil, "abc", false},
+		{&DaemonInfo{Build: "abc"}, "abc", false},
+		{&DaemonInfo{Build: "abd"}, "abc", true},
+		{&DaemonInfo{}, "abc", true}, // predates build IDs
+		{&DaemonInfo{Build: "abc"}, "", false},
+	} {
+		if got := c.d.Older(c.mine); got != c.want {
+			t.Errorf("%+v.Older(%q) = %v", c.d, c.mine, got)
+		}
+	}
+}

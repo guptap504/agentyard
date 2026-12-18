@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"github.com/smolmesh/smolmesh/internal/buildid"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,7 @@ type a2aDaemon struct{ info *control.A2AInfo }
 
 func (a2aDaemon) Live(context.Context) (map[string]registry.Live, error) { return nil, nil }
 func (d a2aDaemon) Status(context.Context) (control.Status, error) {
-	return control.Status{Daemon: &control.DaemonInfo{A2A: d.info}}, nil
+	return control.Status{Daemon: &control.DaemonInfo{A2A: d.info, Build: buildid.ID()}}, nil
 }
 
 func (f *fixture) addA2A(t *testing.T, section string) {

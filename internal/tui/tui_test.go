@@ -70,6 +70,10 @@ func (f *fakeBackend) ShowInRex(_ context.Context, a string) (string, error) {
 	return "", nil
 }
 func (f *fakeBackend) Down(context.Context) error { f.call("down"); return nil }
+func (f *fakeBackend) RestartDaemon(context.Context) (string, error) {
+	f.call("restart-daemon")
+	return "restarted the daemon", nil
+}
 func (f *fakeBackend) AttachCommand(r AttachRequest) (*exec.Cmd, func() Spot) {
 	switch {
 	case r.Shell:
@@ -727,5 +731,21 @@ func TestPickTerminal(t *testing.T) {
 	}
 	if r, _ := Pick(context.Background(), req, strings.NewReader(""), io.Discard, nil); !r.Cancel {
 		t.Errorf("input closed: %+v", r)
+	}
+}
+
+// An older daemon (started before an upgrade) rejects mesh.yaml keys it
+// doesn't know: the header says so and R restarts it.
+func TestOlderDaemon(t *testing.T) {
+	s := meshSnap()
+	s.DaemonOlder = true
+	s.Daemon.MeshError = `projects.tessera: unknown key "layers"`
+	m, b := newTest(t, s)
+	if v := screen(m); !strings.Contains(v, "older smolmesh build: R restarts it") {
+		t.Errorf("no older-daemon warning:\n%s", v)
+	}
+	run(t, m, key("R"))
+	if !b.did("restart-daemon") {
+		t.Errorf("R: %v", b.calls)
 	}
 }

@@ -1,0 +1,31 @@
+// Package buildid names the smolmesh binary that's running: the first 12
+// hex digits of its executable's SHA-256. The daemon reports its own, so a
+// command or the UI from a newer build can tell it talks to an older daemon
+// (which may not know a newer mesh.yaml key) and say to restart it.
+package buildid
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"os"
+	"sync"
+)
+
+// ID is this process's build ID ("" if its executable can't be read).
+var ID = sync.OnceValue(func() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	f, err := os.Open(exe)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12]
+})

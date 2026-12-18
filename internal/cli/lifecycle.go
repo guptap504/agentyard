@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/smolmesh/smolmesh/internal/buildid"
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -55,13 +58,25 @@ func (env Env) daemon(ctx context.Context) (lifecycler, registry.Source, error) 
 	if !ok {
 		return nil, nil, errors.New("this daemon can't start or stop agents")
 	}
+	if st, ok := src.(statuser); ok {
+		if s, err := st.Status(ctx); err == nil && (s.Daemon == nil || s.Daemon.Older(buildid.ID())) {
+			fmt.Fprintf(env.Stderr, "smolmesh: warning: %s\n", OlderDaemon)
+		}
+	}
 	return lc, src, nil
 }
+
+// OlderDaemon says the daemon is another (usually older) build than this
+// command, and what to do.
+const OlderDaemon = "the daemon runs another smolmesh build than this one (started before an upgrade?), so it may not know what this one writes, such as a new mesh.yaml key: smolmesh daemon restart (agents keep running)"
 
 // runDaemon is `smolmesh daemon`: the daemon, in the foreground. Its log
 // goes to stderr: readable and coloured on a terminal, JSON Lines
 // otherwise (as in smolmeshd.log).
 func runDaemon(ctx context.Context, args []string, env Env) error {
+	if len(args) > 0 && args[0] == "restart" {
+		return runDaemonRestart(ctx, args[1:], env)
+	}
 	fs := newFlagSet("daemon", "daemon [-S server] [--color auto|always|never]", env)
 	server := fs.String("S", env.rexServer(), "the Rex server (rex -S); default $SMOLMESH_REX_SERVER, else your default server")
 	colorMode := fs.String("color", "auto", "log colour on a terminal: auto, always or never")
@@ -507,4 +522,82 @@ func runDiscard(ctx context.Context, args []string, env Env) error {
 	}
 	fmt.Fprintf(env.Stdout, "%s: discarded\n", args[0])
 	return nil
+}
+
+// runDaemonRestart is `smolmesh daemon restart`: stop the daemon with
+// SIGTERM, which leaves the agents running (the next daemon adopts them),
+// and start this binary's in its place, e.g. after an upgrade, when the
+// running one is an older build.
+func runDaemonRestart(ctx context.Context, args []string, env Env) error {
+	fs := newFlagSet("daemon restart", "daemon restart", env)
+	if _, err := parseFlags(fs, args); err != nil {
+		return flagErr(err)
+	}
+	old, err := env.restartDaemon(ctx)
+	if err != nil {
+		return err
+	}
+	pid, build, running := 0, "", 0
+	if src, err := env.Dial(ctx, env.dir()); err == nil {
+		if st, ok := src.(statuser); ok {
+			if s, err := st.Status(ctx); err == nil && s.Daemon != nil {
+				pid, build = s.Daemon.PID, s.Daemon.Build
+				for addr, l := range s.Live {
+					if l.State != state.Stopped && !strings.Contains(addr, "@") {
+						running++
+					}
+				}
+			}
+		}
+	}
+	if old > 0 {
+		fmt.Fprintf(env.Stdout, "restarted the daemon (pid %d → %d, build %s); %d agent(s) kept running\n", old, pid, build, running)
+	} else {
+		fmt.Fprintf(env.Stdout, "started the daemon (pid %d, build %s): none was running\n", pid, build)
+	}
+	return nil
+}
+
+// restartDaemon stops the running daemon (SIGTERM: agents keep running)
+// and starts this binary's. It returns the old daemon's pid (0: none ran).
+func (env Env) restartDaemon(ctx context.Context) (int, error) {
+	pid := 0
+	if src, err := env.Dial(ctx, env.dir()); err == nil {
+		if st, ok := src.(statuser); ok {
+			if s, err := st.Status(ctx); err == nil && s.Daemon != nil {
+				pid = s.Daemon.PID
+			}
+		}
+		if pid == 0 { // an older daemon without details: its pid file
+			b, _ := os.ReadFile(filepath.Join(env.dir(), "smolmeshd.pid"))
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		}
+		if pid <= 0 {
+			return 0, errors.New("a daemon answers, but its pid is unknown: stop it with smolmesh down")
+		}
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+			return 0, fmt.Errorf("stopping the daemon (pid %d): %w", pid, err)
+		}
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			if _, err := env.Dial(ctx, env.dir()); errors.Is(err, registry.ErrNoDaemon) {
+				break
+			}
+			if time.Now().After(deadline) {
+				return 0, fmt.Errorf("the daemon (pid %d) is still answering 20 s after SIGTERM: see %s", pid, daemon.LogFile(env.dir()))
+			}
+			select {
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}
+	if env.StartDaemon == nil {
+		return pid, errors.New("this smolmesh can't start a daemon")
+	}
+	if err := env.StartDaemon(ctx, env.dir(), env.rexServer()); err != nil {
+		return pid, fmt.Errorf("starting the daemon: %w", err)
+	}
+	return pid, nil
 }

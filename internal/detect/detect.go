@@ -535,11 +535,27 @@ func (s scanner) python() []Finding {
 	} else if m := requiresPython.FindStringSubmatch(s.read("pyproject.toml")); m != nil && want == "" {
 		py.Note = "requires-python " + m[1] + "; Debian trixie's python3 is " + DebianPy
 	}
+	// A Python layer when the version is one (3.13, or 3.11.4): the
+	// interpreter asked for, else Debian's minor, shared by every agent
+	// that wants it. The apt and uv lines above stay as the fallback.
+	lv := DebianPy
+	if want != "" {
+		lv = want
+	}
+	if py.Layer = layerRef("python", lv); py.Layer != "" {
+		py.Title = "Python " + lv
+		if want != "" {
+			py.Note = ""
+		} else if m := requiresPython.FindStringSubmatch(s.read("pyproject.toml")); m != nil {
+			py.Note = "requires-python " + m[1] + "; the layer is Python " + lv + " (a .python-version picks another)"
+		}
+		py.Build = []string{}
+	}
 	if !uv {
 		return []Finding{py}
 	}
 	uvf := Finding{
-		Tool: "uv", Title: "uv " + UVVersion, From: "uv.lock", Pinned: true,
+		Tool: "uv", Title: "uv " + UVVersion, From: "uv.lock", Pinned: true, Layer: layerRef("uv", UVVersion),
 		Init:  []string{"curl -fsSL https://github.com/astral-sh/uv/releases/download/" + UVVersion + "/uv-aarch64-unknown-linux-gnu.tar.gz | tar -C /usr/local/bin --strip-components=1 -xz"},
 		Build: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}, Runtime: pyHosts,
 		markers: []string{"astral-sh/uv", "astral.sh/uv"},
@@ -576,7 +592,8 @@ func (s scanner) rust() []Finding {
 	}
 	return []Finding{{
 		Tool: "rust", Title: "Rust " + v, From: from, Pinned: pinned, Note: note,
-		Apt: []string{"build-essential"}, // cargo links with cc
+		Layer: layerRef("rust", v),         // a channel (stable, nightly-…) isn't a layer: rustup installs it
+		Apt:   []string{"build-essential"}, // cargo links with cc (in the base now)
 		Init: []string{
 			"su - agent -c 'curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal -c rustfmt -c clippy --default-toolchain " + v + "'",
 			"ln -sf /home/agent/.cargo/bin/* /usr/local/bin/",
@@ -661,4 +678,4 @@ func layerRef(name, version string) string {
 
 // LayerTools are the tools detection installs as layers (when it can): a
 // layer for one of them in a mesh entry is detection's to replace.
-var LayerTools = []string{"go", "node", "pnpm", "yarn"}
+var LayerTools = []string{"go", "node", "pnpm", "yarn", "rust", "python", "uv"}

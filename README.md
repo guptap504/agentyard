@@ -116,8 +116,8 @@ bin/smolmesh down                   # stop every agent, then the daemon
 |---|---|---|
 | `go.mod` | Go from the go.dev arm64 tarball, at the `toolchain` line's version, else the newest patch of the `go` line's minor | `proxy.golang.org`, `sum.golang.org` |
 | `package.json` (+ `.nvmrc`, `.node-version`, `engines`, `packageManager`) | Node from the nodejs.org tarball (exact pin, else the newest release of the requested major, else the current LTS); pnpm, yarn (classic or berry) or bun from the lockfile | `registry.npmjs.org` (yarn: `registry.yarnpkg.com`) |
-| `pyproject.toml`, `requirements.txt`, `uv.lock` | Debian's python3 (3.13) with venv and pip; uv (pinned) when there's a `uv.lock`, plus `uv python install` for a `.python-version` Debian lacks | `pypi.org`, `files.pythonhosted.org` |
-| `Cargo.toml` (+ `rust-toolchain.toml`) | rustup, minimal profile with rustfmt and clippy, pinned stable or the file's channel (its linker comes with the base) | `index.crates.io`, `static.crates.io`, `crates.io` |
+| `pyproject.toml`, `requirements.txt`, `uv.lock` | a Python layer: standalone CPython at the `.python-version` (else 3.13), with venv and pip (pip asks for a venv); a uv layer (pinned) when there's a `uv.lock` | `pypi.org`, `files.pythonhosted.org` |
+| `Cargo.toml` (+ `rust-toolchain.toml`) | a Rust layer: rustup's minimal profile with rustfmt and clippy, at the pinned stable or the file's version (a channel such as nightly installs through `init`); its linker comes with the base | `index.crates.io`, `static.crates.io`, `crates.io` |
 | `Gemfile`, `pom.xml`, `build.gradle`, `CMakeLists.txt`, `Makefile` | Debian's ruby-full, default-jdk-headless (+ maven), cmake; make is in the base | `rubygems.org`; Maven Central; Gradle's hosts |
 
 Every template's base has `make`, `build-essential` (a C toolchain) and `vim` besides git, curl, ripgrep and the like, so a project needs a template of its own only for what the base lacks: a Makefile alone, or no toolchain at all, shares one. An older entry's `apt-get install make` (or `build-essential`) is left out of its template for the same reason.

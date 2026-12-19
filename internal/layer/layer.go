@@ -106,7 +106,14 @@ var (
 	// pnpm and yarn may be pinned to a major (the newest at fill time is
 	// then cached under that major, like a template's init).
 	npmVer = regexp.MustCompile(`^\d+(\.\d+){0,2}(-[0-9A-Za-z.]+)?$`)
+	// Python may be pinned to a minor (3.13): its newest patch at fill
+	// time is then cached under it.
+	pyVer = regexp.MustCompile(`^3\.\d+(\.\d+)?$`)
 )
+
+// uvFill is the uv that installs a python layer (not the agent's: that's
+// the uv layer, at the project's version).
+const uvFill = "0.13.17"
 
 var recipes = map[string]recipe{
 	"claude": {"Claude Code", semver, func(v, arch string) Layer {
@@ -140,6 +147,51 @@ curl -fsSL https://nodejs.org/dist/v%s/node-v%s-linux-$a.tar.gz | tar -C "$L" --
 			// The layer is read-only: global installs go to the agent's home.
 			Env:   []string{"NPM_CONFIG_PREFIX=/home/agent/.npm-global"},
 			Hosts: []string{"nodejs.org"},
+		}
+	}},
+	"rust": {"Rust", semver, func(v, arch string) Layer {
+		return Layer{
+			Bin: []string{"rust/bin"},
+			// rustup's minimal profile with rustfmt and clippy, into a
+			// throwaway rustup home; the layer keeps the toolchain alone and
+			// agents run its cargo and rustc directly (no rustup proxy to
+			// write to a read-only folder). Crates go to the agent's own
+			// ~/.cargo. It links with the base's cc.
+			Fill: fmt.Sprintf(`export RUSTUP_HOME=/tmp/rustup CARGO_HOME=/tmp/cargo
+curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal -c rustfmt -c clippy --default-toolchain %s
+mv /tmp/rustup/toolchains/%s-* "$L/rust"
+"$L/rust/bin/rustc" --version | grep -F 'rustc %s'
+"$L/rust/bin/cargo" --version`, v, v, v),
+			Hosts: []string{"sh.rustup.rs", "static.rust-lang.org"},
+		}
+	}},
+	"python": {"Python", pyVer, func(v, arch string) Layer {
+		return Layer{
+			Bin: []string{"python/bin"},
+			// A standalone CPython (python-build-standalone), installed by
+			// uv. It's marked externally managed, so pip asks for a venv
+			// instead of failing on the read-only layer.
+			Fill: fmt.Sprintf(`t=x86_64; [ "$ARCH" = arm64 ] && t=aarch64
+curl -fsSL https://github.com/astral-sh/uv/releases/download/%s/uv-$t-unknown-linux-gnu.tar.gz | tar -C /tmp --strip-components=1 -xz
+UV_PYTHON_INSTALL_DIR=/tmp/py /tmp/uv python install --no-bin %s
+mv "$(find /tmp/py -mindepth 1 -maxdepth 1 -type d -name 'cpython-*' | head -1)" "$L/python" # not uv's minor-version link
+# Its terminfo has x and X: a case-insensitive host (macOS) can't keep
+# both, and curses falls back to the system's.
+rm -rf "$L/python/share/terminfo"
+cd "$L/python/bin" && { [ -e python ] || ln -s python3 python; }
+for d in "$L"/python/lib/python3.*/; do printf '[externally-managed]\nError=This Python is a read-only smolmesh layer: make a venv first (python3 -m venv .venv), or use uv.\n' > "$d/EXTERNALLY-MANAGED"; done
+"$L/python/bin/python3" --version | grep -F 'Python %s'`, uvFill, v, v),
+			Hosts: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"},
+		}
+	}},
+	"uv": {"uv", semver, func(v, arch string) Layer {
+		return Layer{
+			Bin: []string{"bin"},
+			Fill: fmt.Sprintf(`t=x86_64; [ "$ARCH" = arm64 ] && t=aarch64
+mkdir -p "$L/bin"
+curl -fsSL https://github.com/astral-sh/uv/releases/download/%s/uv-$t-unknown-linux-gnu.tar.gz | tar -C "$L/bin" --strip-components=1 -xz
+"$L/bin/uv" --version | grep -F %s`, v, v),
+			Hosts: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"},
 		}
 	}},
 	"pnpm": {"pnpm", npmVer, func(v, arch string) Layer {

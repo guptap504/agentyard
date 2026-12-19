@@ -108,25 +108,32 @@ func TestScanNode(t *testing.T) {
 }
 
 func TestScanOthers(t *testing.T) {
-	// Python with uv and a .python-version Debian doesn't have.
+	// Python with uv and a .python-version: both are layers, so the
+	// template gets nothing.
 	p := Propose(Scan(project(t, map[string]string{"pyproject.toml": "[project]\nname='x'\n", "uv.lock": "", ".python-version": "3.12\n"})))
-	if p.Init[0] != AptPrefix+"python3 python3-pip python3-venv >/dev/null" || !strings.Contains(p.Init[1], "astral-sh/uv/releases/download/"+UVVersion) ||
-		p.Init[2] != "su - agent -c 'uv python install 3.12'" {
-		t.Errorf("uv: %q", p.Init)
+	if len(p.Init) != 0 || !reflect.DeepEqual(p.Layers, []string{"uv@" + UVVersion, "python@3.12"}) {
+		t.Errorf("uv: init %q, layers %v", p.Init, p.Layers)
+	}
+	// No version asked for: Debian's minor, as a layer.
+	if p := Propose(Scan(project(t, map[string]string{"requirements.txt": "flask\n"}))); !reflect.DeepEqual(p.Layers, []string{"python@" + DebianPy}) || len(p.Init) != 0 {
+		t.Errorf("pip: init %q, layers %v", p.Init, p.Layers)
+	}
+	// Not a CPython version: Debian's python3 and a note, as before.
+	if p := Propose(Scan(project(t, map[string]string{"requirements.txt": "", ".python-version": "pypy3.10\n"}))); len(p.Layers) != 0 || p.Init[0] != AptPrefix+"python3 python3-pip python3-venv >/dev/null" {
+		t.Errorf("pypy: init %q, layers %v", p.Init, p.Layers)
 	}
 	if !reflect.DeepEqual(p.EgressNames(), []string{"pypi.org", "files.pythonhosted.org"}) {
 		t.Errorf("uv egress %v", p.EgressNames())
 	}
-	// Plain requirements.txt: Debian's python, and a note on the version.
+	// An exact .python-version is the layer's version.
 	fs := Scan(project(t, map[string]string{"requirements.txt": "flask\n", ".python-version": "3.11.4\n"}))
-	if len(fs) != 1 || fs[0].Tool != "python" || !strings.Contains(fs[0].Note, "asks for Python 3.11.4") {
+	if len(fs) != 1 || fs[0].Tool != "python" || fs[0].Layer != "python@3.11.4" || fs[0].Note != "" {
 		t.Errorf("pip: %+v", fs)
 	}
-	// Rust: rustup minimal, pinned; a toolchain file's channel wins. Its
-	// linker, build-essential, is in every template already.
+	// Rust: a layer at the pinned version; a toolchain file's channel wins.
 	p = Propose(Scan(project(t, map[string]string{"Cargo.toml": "[package]\n"})))
-	if len(p.Init) != 2 || !strings.Contains(p.Init[0], "--profile minimal") || !strings.Contains(p.Init[0], "--default-toolchain "+RustDefault+"'") {
-		t.Errorf("rust: %q", p.Init)
+	if len(p.Init) != 0 || !reflect.DeepEqual(p.Layers, []string{"rust@" + RustDefault}) {
+		t.Errorf("rust: init %q, layers %v", p.Init, p.Layers)
 	}
 	if !reflect.DeepEqual(p.EgressNames(), []string{"index.crates.io", "static.crates.io", "crates.io"}) {
 		t.Errorf("rust egress %v", p.EgressNames())

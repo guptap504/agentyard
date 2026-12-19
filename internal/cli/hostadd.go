@@ -23,9 +23,10 @@ import (
 
 // Steps of smolmesh host add, after setup's own (which the remote runs).
 const (
-	stepSSH  = "ssh"
-	stepCopy = "copy"
-	stepMesh = "mesh"
+	stepSSH    = "ssh"
+	stepCopy   = "copy"
+	stepMesh   = "mesh"
+	stepDaemon = "daemon"
 )
 
 // remoteBin is where host add puts smolmesh on the other machine: the
@@ -244,6 +245,15 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	}
 	_, err = out("test -f ~/.claude/.credentials.json")
 	res.ClaudeLogin = err == nil
+
+	// An update: a daemon there still runs the build before it, which knows
+	// nothing of what this one asks of it. Its agents keep running.
+	rep.Start(stepDaemon, "checking the daemon on "+req.Name, nil)
+	if said, err := out(remoteBin + " daemon restart --if-older"); err != nil {
+		rep.Warn(stepDaemon, "couldn't restart the daemon on "+req.Name+": "+err.Error()+" (ssh "+req.Target+" '"+remoteBin+" daemon restart' does it)", nil)
+	} else {
+		rep.OK(stepDaemon, req.Name+": "+strings.TrimSpace(said), nil)
+	}
 
 	// 4. Each side's mesh.yaml: there, this machine may link in (under the
 	// name it gives itself); here, the host to dial.

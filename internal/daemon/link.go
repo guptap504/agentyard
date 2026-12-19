@@ -266,6 +266,14 @@ func (l *linkLocal) Progress(host string, p link.ProgressParams) {
 // Control is the dialing host's user opening one of our agents' sessions,
 // or a shell in it: the same as smolmesh open and shell here.
 func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlParams) (any, error) {
+	// As the control socket does: act on mesh.yaml as it is now, not as the
+	// last watch saw it, so an agent just added there can be opened at once.
+	l.d.ReloadConfig()
+	defer func() {
+		if p.Method == "manage" {
+			l.d.ReloadConfig() // what it changed is in effect when the answer arrives
+		}
+	}()
 	switch p.Method {
 	case "open":
 		var ap control.AgentParams

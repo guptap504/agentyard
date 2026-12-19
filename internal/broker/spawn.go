@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -161,6 +162,12 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	rep.OK(progress.StepSpec, msg, sdetail)
 	// A worker's clone of the project (worker.go).
 	if p, err = b.workerWorkspace(ctx, a, s, p, rep); err != nil {
+		return
+	}
+	if p.Isolation != spec.IsolationNone && homeFolder(s.Path, b.cfg.UserHome) {
+		// Its sandbox would get all of it: ssh keys, smolmesh's own secrets
+		// and control socket, every other project.
+		err = fmt.Errorf("%s's project folder is the home folder (path: %s): its sandbox would get everything in it (ssh keys, smolmesh's own secrets and control socket, every other project), which undoes its isolation. Set path: to the project's own folder; or, for an agent that works on this machine as you, isolation: none", s.Name, config.AbbrevPath(s.Path, b.cfg.UserHome))
 		return
 	}
 	if p.Isolation == spec.IsolationNone {
@@ -700,4 +707,19 @@ func writeContainerFiles(p *spec.Plan) error {
 		}
 	}
 	return nil
+}
+
+// homeFolder reports whether dir is the home folder or above it.
+func homeFolder(dir, home string) bool {
+	if dir == "" || home == "" {
+		return false
+	}
+	d, h := filepath.Clean(dir), filepath.Clean(home)
+	if r, err := filepath.EvalSymlinks(d); err == nil {
+		d = r
+	}
+	if r, err := filepath.EvalSymlinks(h); err == nil {
+		h = r
+	}
+	return d == h || d == filepath.Dir(d) || strings.HasPrefix(h, strings.TrimSuffix(d, string(filepath.Separator))+string(filepath.Separator))
 }

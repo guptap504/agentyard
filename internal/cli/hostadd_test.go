@@ -24,7 +24,8 @@ type fakeRemote struct {
 	cmds []string // every remote command
 	man  setup.Manifest
 	// allowed is the name host allow was run with there.
-	allowed string
+	allowed   string
+	restarted bool // daemon restart --if-older ran there
 }
 
 func (f *fakeRemote) run(_ context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
@@ -54,6 +55,9 @@ func (f *fakeRemote) run(_ context.Context, args []string, stdin io.Reader, stdo
 		f.allowed = strings.TrimPrefix(cmd, remoteBin+" host allow ")
 	case strings.HasPrefix(cmd, "test -f"):
 		return &exitErr{}
+	case cmd == remoteBin+" daemon restart --if-older":
+		f.restarted = true
+		io.WriteString(stdout, "restarted the daemon (pid 1 → 2, build x); 0 agent(s) kept running\n")
 	}
 	return nil
 }
@@ -95,6 +99,9 @@ func TestHostAdd(t *testing.T) {
 	if f.allowed == "" {
 		t.Error("host allow didn't run there")
 	}
+	if !f.restarted {
+		t.Error("an older daemon there wasn't restarted")
+	}
 	if res.Manifest.Sandbox != setup.SandboxNone || res.ClaudeLogin || len(f.bin) == 0 {
 		t.Errorf("result %+v, copied %d bytes", res, len(f.bin))
 	}
@@ -105,7 +112,7 @@ func TestHostAdd(t *testing.T) {
 			t.Errorf("event for %q", e.Agent)
 		}
 	}
-	if got := strings.Join(steps, ", "); got != "ssh start, ssh ok, copy start, copy ok, platform ok, sandbox warn, mesh ok" {
+	if got := strings.Join(steps, ", "); got != "ssh start, ssh ok, copy start, copy ok, platform ok, sandbox warn, daemon start, daemon ok, mesh ok" {
 		t.Errorf("steps: %s", got)
 	}
 	m, err := config.LoadMesh(config.MeshFile(home), env.UserHome)

@@ -90,9 +90,16 @@ func TestProjectOnAnotherMachine(t *testing.T) {
 		t.Errorf("plan %+v", plan)
 	}
 	for _, p := range []string{"~", "~/", "/", filepath.Dir(ruser)} {
-		if _, err := b.PlanAdd(ctx, ui.AddRequest{Host: "devbox", Path: p}); err == nil || !strings.Contains(err.Error(), "home folder") {
-			t.Errorf("%s as a project: %v", p, err)
+		if _, err := b.PlanAdd(ctx, ui.AddRequest{Host: "devbox", Path: p, Isolation: "vm"}); err == nil || !strings.Contains(err.Error(), "home folder") {
+			t.Errorf("%s as an isolated project: %v", p, err)
 		}
+	}
+	// With no isolation it runs as you and sees the home folder anyway.
+	if _, err := b.PlanAdd(ctx, ui.AddRequest{Host: "devbox", Path: "~", Isolation: "none"}); err != nil {
+		t.Errorf("home with no isolation: %v", err)
+	}
+	if _, err := b.PlanAdd(ctx, ui.AddRequest{Host: "devbox", Path: "/", Isolation: "none"}); err == nil {
+		t.Error("/ as a project")
 	}
 	if _, err := b.PlanAdd(ctx, ui.AddRequest{Host: "devbox", Path: "~/code/api", Peers: []string{"x"}}); err == nil {
 		t.Error("peers across machines from the add dialog")

@@ -20,8 +20,15 @@ import (
 // testManage is what the test daemons answer manage requests with (the
 // CLI's in a real one).
 var testManage = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
-	if method == "echo" {
+	switch method {
+	case "echo":
 		return map[string]any{"method": method, "params": params}, nil
+	case "write": // what an add there does to its mesh.yaml
+		var w struct{ File, Text string }
+		if err := json.Unmarshal(params, &w); err != nil {
+			return nil, err
+		}
+		return nil, os.WriteFile(w.File, []byte(w.Text), 0o600)
 	}
 	return nil, fmt.Errorf("unknown request %s", method)
 }
@@ -154,6 +161,21 @@ peers:
 	if raw, err := a.d.Manage(ctx, "b", "echo", json.RawMessage(`{"x":1}`)); err != nil || !strings.Contains(string(raw), `"x":1`) {
 		t.Errorf("manage: %s, %v", raw, err)
 	}
+	// A project added there, opened from here at once: B acts on its
+	// mesh.yaml as the add left it, not as its last watch saw it.
+	gitInit(t, filepath.Join(tmp, "repo", "z"))
+	meshB, _ := os.ReadFile(filepath.Join(homeB, "mesh.yaml"))
+	moreB := strings.Replace(string(meshB), "projects:\n", fmt.Sprintf("projects:\n  z: { path: %s }\n", filepath.Join(tmp, "repo", "z")), 1)
+	wr, _ := json.Marshal(map[string]string{"file": filepath.Join(homeB, "mesh.yaml"), "text": moreB})
+	if _, err := a.d.Manage(ctx, "b", "write", wr); err != nil {
+		t.Fatal(err)
+	}
+	meshA, _ := os.ReadFile(filepath.Join(homeA, "mesh.yaml"))
+	os.WriteFile(filepath.Join(homeA, "mesh.yaml"), []byte(strings.Replace(string(meshA), "projects:\n", "projects:\n  z: { host: b }\n", 1)), 0o600)
+	a.d.ReloadConfig() // its control socket does this before each request
+	if _, err := a.d.Open(ctx, "z@b"); err != nil {
+		t.Errorf("open z@b right after adding it there: %v", err)
+	}
 	if _, err := a.d.Manage(ctx, "nowhere", "echo", nil); err == nil {
 		t.Error("managed a host that isn't in mesh.yaml")
 	}
@@ -171,7 +193,7 @@ peers:
 	if _, err := b.d.forwardedLogin(ctx); err == nil || !strings.Contains(err.Error(), "forward_login: true") {
 		t.Errorf("forwarded without consent: %v", err)
 	}
-	meshA, _ := os.ReadFile(filepath.Join(homeA, "mesh.yaml"))
+	meshA, _ = os.ReadFile(filepath.Join(homeA, "mesh.yaml"))
 	os.WriteFile(filepath.Join(homeA, "mesh.yaml"), []byte(strings.Replace(string(meshA), "b: ssh://me@b", "b: { url: ssh://me@b, forward_login: true }", 1)), 0o600)
 	lg, err := b.d.forwardedLogin(ctx)
 	if err != nil || lg.AccessToken != "fake-access-token-of-a" {

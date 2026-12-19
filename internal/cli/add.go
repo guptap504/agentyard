@@ -84,10 +84,13 @@ type addPlan struct {
 	Peers     []string
 }
 
-// notAboveHome refuses the home folder and the folders above it as a
-// project: the agent would get everything there (keys, logins, every other
-// project and whatever else lives in it).
-func notAboveHome(dir, home string) error {
+// notAboveHome refuses, for an isolated agent, the home folder as its
+// project: its sandbox would get everything there (ssh keys, smolmesh's
+// own secrets and control socket, every other project), which undoes the
+// isolation. An agent with no isolation runs as you and sees all that
+// anyway, so its home folder is its own call. The folders above home are
+// never a project.
+func notAboveHome(dir, home string, isolated bool) error {
 	if home == "" {
 		return nil
 	}
@@ -98,14 +101,26 @@ func notAboveHome(dir, home string) error {
 	if r, err := filepath.EvalSymlinks(h); err == nil {
 		h = r
 	}
-	if d == h || d == filepath.Dir(d) || strings.HasPrefix(h, strings.TrimSuffix(d, string(filepath.Separator))+string(filepath.Separator)) {
-		what := "the home folder"
-		if d != h {
-			what = "a folder above the home folder"
-		}
-		return fmt.Errorf("%s is %s: its agent would get everything in it (keys, logins, every other project). Add the project's own folder, such as ~/code/myproject", config.AbbrevPath(dir, home), what)
+	switch {
+	case d == h && isolated:
+		return fmt.Errorf("%s is the home folder: an isolated agent's sandbox would get everything in it (ssh keys, smolmesh's own secrets and control socket, every other project), which undoes the isolation. Add the project's own folder, such as ~/code/myproject; or, to have it work on this machine as you, choose No isolation", config.AbbrevPath(dir, home))
+	case d != h && (d == filepath.Dir(d) || strings.HasPrefix(h, strings.TrimSuffix(d, string(filepath.Separator))+string(filepath.Separator))):
+		return fmt.Errorf("%s is above the home folder: add the project's own folder, such as ~/code/myproject", config.AbbrevPath(dir, home))
 	}
 	return nil
+}
+
+// addIsolated reports whether the agent an add makes runs in a sandbox:
+// its isolation, else the mesh default, else whether this machine has one.
+func (env Env) addIsolated(req addRequest, m *config.Mesh) bool {
+	iso := req.Isolation
+	if iso == "" && m != nil {
+		iso = m.Defaults.Isolation.V
+	}
+	if iso == "" {
+		return !unisolated(env)
+	}
+	return iso != config.IsolationNone
 }
 
 // planAdd checks an add and runs toolchain detection, writing nothing.
@@ -123,11 +138,11 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 	case !fi.IsDir():
 		return addPlan{}, fmt.Errorf("%s is a file, not a folder: add the project's folder", req.Path)
 	}
-	if err := notAboveHome(dir, env.UserHome); err != nil {
-		return addPlan{}, err
-	}
 	m, err := env.loadMesh()
 	if err != nil {
+		return addPlan{}, err
+	}
+	if err := notAboveHome(dir, env.UserHome, env.addIsolated(req, m)); err != nil {
 		return addPlan{}, err
 	}
 	name := req.Name

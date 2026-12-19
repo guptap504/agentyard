@@ -171,13 +171,13 @@ export function NotRunning({ name }: { name: string }) {
         )}
 
         {!starting && (
-          <Button onClick={() => openAgent(name)} disabled={(a.host ?? "") !== ""}>
+          <Button onClick={() => openAgent(name)}>
             <Play /> Start {a.name}
           </Button>
         )}
-        {(a.host ?? "") !== "" && (
+        {(a.host ?? "") !== "" && !starting && (
           <p className="mt-3 text-xs text-muted-foreground">
-            {a.name} runs on {a.host}. Its terminal opens with <code>smolmesh attach {a.name}</code> for now.
+            {a.name} runs on {a.host}: it starts there, and its terminal comes here over ssh.
           </p>
         )}
 

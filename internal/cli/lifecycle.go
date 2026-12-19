@@ -557,9 +557,26 @@ func runDiscard(ctx context.Context, args []string, env Env) error {
 // and start this binary's in its place, e.g. after an upgrade, when the
 // running one is an older build.
 func runDaemonRestart(ctx context.Context, args []string, env Env) error {
-	fs := newFlagSet("daemon restart", "daemon restart", env)
+	fs := newFlagSet("daemon restart", "daemon restart [--if-older]", env)
+	ifOlder := fs.Bool("if-older", false, "only if a daemon runs and it's another build than this one (after an update)")
 	if _, err := parseFlags(fs, args); err != nil {
 		return flagErr(err)
+	}
+	if *ifOlder {
+		src, err := env.Dial(ctx, env.dir())
+		if errors.Is(err, registry.ErrNoDaemon) {
+			fmt.Fprintln(env.Stdout, "no daemon runs: the next link or command starts this build's")
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if st, ok := src.(statuser); ok {
+			if s, err := st.Status(ctx); err == nil && s.Daemon != nil && !s.Daemon.Older(buildid.ID()) {
+				fmt.Fprintf(env.Stdout, "the daemon (pid %d) already runs this build\n", s.Daemon.PID)
+				return nil
+			}
+		}
 	}
 	old, err := env.restartDaemon(ctx)
 	if err != nil {

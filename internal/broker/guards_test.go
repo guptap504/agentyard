@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -725,5 +726,26 @@ func TestBriefRefreshedWhenPeersChange(t *testing.T) {
 	}
 	if out := prompt("again"); out != "" {
 		t.Errorf("briefed twice for one change: %q", out)
+	}
+}
+
+// Spawn: an isolated agent whose project folder is the home folder doesn't
+// start: its sandbox would get everything there.
+func TestSpawnRefusesTheHomeFolder(t *testing.T) {
+	var home string
+	h := newHarness(t, func(h *harness, c *Config) {
+		home = filepath.Join(h.root, "backend")
+		c.UserHome = home
+	})
+	if err := h.b.Up("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(3 * time.Second)
+	live, _ := h.b.Live(context.Background())
+	if l := live["backend"]; l.State != state.Error || !strings.Contains(l.StartError, "home folder") {
+		t.Errorf("backend: %s %s %q", l.State, l.StateReason, l.StartError)
+	}
+	if !homeFolder(filepath.Dir(home), home) || !homeFolder("/", home) || homeFolder(filepath.Join(home, "code"), home) {
+		t.Error("homeFolder")
 	}
 }

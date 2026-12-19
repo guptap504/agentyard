@@ -550,8 +550,32 @@ func (b *Broker) vmOf(s *spec.Spec) driver.VM {
 	case b.isolationOf(s) == spec.IsolationGVisor && b.cfg.GVisor != nil:
 		return b.cfg.GVisor
 	}
+	if s != nil {
+		// Its isolation can't run here (a dev container with no engine):
+		// then nothing of it is here either, so it isn't the VM driver's.
+		if _, err := s.IsolationOn(b.planEnv()); err != nil {
+			return cantRun{err}
+		}
+		if s.Isolation == spec.IsolationContainer && b.cfg.Container == nil {
+			return cantRun{spec.ErrNoContainers}
+		}
+	}
 	return b.cfg.VM
 }
+
+// cantRun drives an agent whose isolation can't run on this machine:
+// nothing of it exists here, so stopping or deleting it succeeds, and
+// starting it says why.
+type cantRun struct{ why error }
+
+func (c cantRun) Machine(_ context.Context, name string) (driver.Machine, error) {
+	return driver.Machine{Name: name}, nil
+}
+func (c cantRun) Create(context.Context, []string) error       { return c.why }
+func (c cantRun) Start(context.Context, string) error          { return c.why }
+func (c cantRun) Stop(context.Context, string) error           { return nil }
+func (c cantRun) Delete(context.Context, string) error         { return nil }
+func (c cantRun) Exec(context.Context, string, []string) error { return c.why }
 
 // templatesOf builds p's template.
 func (b *Broker) templatesOf(p *spec.Plan) driver.Templates {

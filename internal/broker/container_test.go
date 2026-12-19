@@ -210,4 +210,12 @@ func TestAnAgentThatCantRunHereDoesntStopTheDaemon(t *testing.T) {
 	if st := h.state("backend"); st != "stopped" {
 		t.Errorf("state %s", st)
 	}
+	// Stopping it isn't smolvm's business (orb: "smolvm machine status:
+	// exec: smolvm: not found"): nothing of it is here.
+	if err := h.b.Stop("backend"); err != nil {
+		t.Errorf("stop: %v", err)
+	}
+	if c := h.vm.Calls(); len(c) != 0 {
+		t.Errorf("it went to the VM driver: %v", c)
+	}
 }

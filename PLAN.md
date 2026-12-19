@@ -432,6 +432,16 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
         - At stop, every file went back to civo, including a 0700 folder of the agent's, which civo then removed. A 0600 file civo moved in between runs was shared at the next start.
         - Plain files got `rw-` masks and the executable `rwx`. A daemon restart kept it idle. Purge and clean left nothing behind.
         - civo's home, images and containers were as before.
+      - **wtt and orb, every backend again (2026-12-19, a throwaway home and a fake key):**
+        - wtt smolvm: built in 2m40s, ready in 2m45s, up again in 3.9 s. The VM held smolvm's placeholder, never the configured key; the purge removed the 1.1 GB cache.
+        - wtt gVisor: ready in 1m46s, up again in 2.3 s. wtt's rootful Docker dev container: ready in 13 s, up again in 1.8 s.
+        - orb gVisor: ready in 1m40s, up again in 0.6 s.
+        - On every backend: the agent edited and committed, the port forwarded, other egress was refused, a daemon restart kept it idle, and no file ended up with another owner.
+        - Fixed from these runs:
+          - purge and clean now remove a gVisor sandbox's bundle folder;
+          - `smolmesh spec` no longer says an `isolation: none` agent can't start on a sandboxed machine;
+          - stopping an agent whose isolation can't run here (orb: a dev container, no engine) succeeds, instead of failing in smolvm.
+        - Unisolated agents stop at Claude's first-run screen, as expected.
     - **Found and fixed while testing:** a daemon that wouldn't start when an agent's isolation can't run on the machine (its startup check fell back to smolvm, which wasn't there; the agent is now just stopped, and its start says why); sidecars missing from the unpack ("sidecar not usable"); DNS in builds (the network namespace, and systemd-resolved's loopback stub, for which builds bind `/run/systemd/resolve/resolv.conf`); dpkg chown failures (the overlay build); `run --detach` blocking because the sandbox held the caller's pipes (it now writes `sandboxes/<vm>/runsc.log`); `clean` keeping everything on a machine without smolvm; setup tests downloading the real release.
 - **Unisolated agents, on machines with no sandbox** (`setup`'s sandbox `none`; `internal/spec/host.go`, `internal/driver/host`):
   - **The agent is the account's own Claude Code**, in the project folder, in the project's Rex session on the host. It uses the account's own `~/.claude` login, settings and conversations; no `CLAUDE_CONFIG_DIR` and no credential projection.

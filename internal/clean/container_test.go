@@ -13,12 +13,18 @@ import (
 )
 
 type fakeContainers struct {
+	kinds   [2]string // "": a dev container engine
 	ms      []driver.Machine
 	ims     []Image
 	deleted []string
 }
 
-func (f *fakeContainers) Kinds() (string, string)                        { return KindContainer, KindImage }
+func (f *fakeContainers) Kinds() (string, string) {
+	if f.kinds[0] != "" {
+		return f.kinds[0], f.kinds[1]
+	}
+	return KindContainer, KindImage
+}
 func (f *fakeContainers) List(context.Context) ([]driver.Machine, error) { return f.ms, nil }
 func (f *fakeContainers) Delete(_ context.Context, n string) error {
 	f.deleted = append(f.deleted, n)
@@ -91,5 +97,39 @@ func TestCleanDevContainers(t *testing.T) {
 	}
 	if !slices.Contains(fc.deleted, "gone-agent") || slices.Contains(fc.deleted, "live-agent") || slices.Contains(fc.deleted, "a-agent") {
 		t.Errorf("deleted %v", fc.deleted)
+	}
+}
+
+// A removed agent's gVisor sandbox goes with its bundle (config.json,
+// relay.json, runsc.log); a mesh agent's stays.
+func TestCleanGVisorSandboxTakesItsBundle(t *testing.T) {
+	home := t.TempDir()
+	m, err := config.ParseMesh("mesh.yaml", []byte("version: 1\nprojects:\n  a: { path: /a, isolation: gvisor }\n"), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lab := func(agent string) map[string]string {
+		return map[string]string{spec.LabelAgent: agent, spec.LabelHome: spec.HomeID(home), spec.LabelTemplate: "aaa"}
+	}
+	fc := &fakeContainers{kinds: [2]string{KindSandbox, KindRootfs}, ms: []driver.Machine{
+		{Name: "a-agent", Exists: true, Labels: lab("a")},
+		{Name: "gone-agent", Exists: true, Labels: lab("gone")},
+	}}
+	for _, n := range []string{"a-agent", "gone-agent"} {
+		os.MkdirAll(spec.GVisorDir(home, n), 0o700)
+		os.WriteFile(filepath.Join(spec.GVisorDir(home, n), "config.json"), []byte("{}"), 0o600)
+	}
+	p, err := Make(context.Background(), Inputs{Home: home, Mesh: m, Containers: []Containers{fc}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := p.Do(context.Background()); len(r.Failed) != 0 {
+		t.Fatalf("failed: %v", r.Failed)
+	}
+	if _, err := os.Stat(spec.GVisorDir(home, "gone-agent")); !os.IsNotExist(err) {
+		t.Error("the removed agent's bundle stayed")
+	}
+	if _, err := os.Stat(spec.GVisorDir(home, "a-agent")); err != nil {
+		t.Error("a mesh agent's bundle went")
 	}
 }

@@ -347,11 +347,12 @@ func hostIsolation(env Env, penv *spec.Env) {
 			penv.Isolation = spec.IsolationGVisor
 		}
 	}
-	if !unisolated(env) {
-		return
+	// An agent with isolation: none runs on the host on any machine.
+	penv.HostExe, _ = os.Executable()
+	penv.UserHome = env.UserHome
+	if unisolated(env) {
+		penv.Isolation = spec.IsolationNone
 	}
-	exe, _ := os.Executable()
-	penv.Isolation, penv.HostExe, penv.UserHome = spec.IsolationNone, exe, env.UserHome
 }
 
 // unisolated reports whether this machine's agents run without a sandbox.

@@ -470,8 +470,11 @@ func (p *Plan) planContainers(ctx context.Context, eng Containers, ctrs []driver
 			p.Kept = append(p.Kept, it)
 		default:
 			it.Why = agent + " isn't in mesh.yaml"
-			if kSandbox == KindContainer {
+			switch kSandbox {
+			case KindContainer:
 				it.Path = spec.ContainerDir(p.in.Home, agent)
+			case KindSandbox:
+				it.Path = spec.GVisorDir(p.in.Home, c.Name) // its bundle
 			}
 			p.Remove = append(p.Remove, it)
 			continue
@@ -940,7 +943,9 @@ func (p *Plan) Do(ctx context.Context) Result {
 				err = p.in.VMs.Delete(ctx, it.Name)
 			}
 		case KindSandbox:
-			err = p.engine(KindSandbox).Delete(ctx, it.Name)
+			if err = p.engine(KindSandbox).Delete(ctx, it.Name); err == nil && it.Path != "" {
+				os.RemoveAll(it.Path) // its config.json, relay.json and runsc.log
+			}
 		case KindRootfs:
 			err = p.removeLocked(p.in.templates(), it.Name, func() error {
 				return p.engine(KindSandbox).RemoveImage(ctx, it.Path)

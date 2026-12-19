@@ -13,6 +13,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/creds"
 	"github.com/smolmesh/smolmesh/internal/driver/container"
+	"github.com/smolmesh/smolmesh/internal/driver/gvisor"
 	"github.com/smolmesh/smolmesh/internal/layer"
 	"github.com/smolmesh/smolmesh/internal/spec"
 )
@@ -341,6 +342,10 @@ func intOr(n int, def string) string {
 func hostIsolation(env Env, penv *spec.Env) {
 	if m, ok := setup.Load(env.dir()); ok {
 		penv.Container = container.EnvOf(m.Container)
+		penv.GVisor = gvisor.EnvOf(m.GVisor)
+		if m.Sandbox == setup.SandboxGVisor {
+			penv.Isolation = spec.IsolationGVisor
+		}
 	}
 	if !unisolated(env) {
 		return

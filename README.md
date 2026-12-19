@@ -17,23 +17,38 @@ Phase 2 is complete: scenario 1 runs end to end through the real `smolmesh` bina
 | `add` (with toolchain detection), `remove` (`--stop`, `--purge`), `clean`, `peer`, `unpeer`, `detect`, `list` (live, `--watch --json`), `spec`, `status`, `up`, `down`, `open` (shows the session in Rex.app), `shell` (a VM or Mac shell in the session), `stop`, `restart`, `accept`, `approve`, `deny`, `log`, `rollback`, `build`, `reset`, `events` | |
 | step-by-step progress for every start (spec, template cached or built, credentials, VM, config, Rex, harness, ready), shown by `up`, `open`, `restart`, `build` and `events`, and written to the daemon log (JSON Lines in `smolmeshd.log`) | |
 
+**Backends tested live** (build, start, the isolation and key-swap checks, ports, a daemon restart, stop and up, `remove --purge` and `clean`):
+
+| | smolvm microVM | gVisor | dev container | none (unisolated) |
+|---|---|---|---|---|
+| macOS (Apple silicon) | ✓ | not on macOS | ✓ OrbStack | unit tests only (a live run would start Claude on the Mac's own login) |
+| Linux x86_64 (Ubuntu 24.04, KVM) | ✓ | ✓ with the AppArmor profile | ✓ rootful Docker | setup only (the start was run on arm64) |
+| Linux arm64 (Ubuntu 26.04, no KVM) | no hypervisor | ✓ the default | no engine there | ✓ beside gVisor |
+
 **smolmesh never stops an agent on its own.** Stopping the daemon (Ctrl-C, SIGTERM) leaves every agent running; the next daemon adopts them (`unknown` until their next hook). Only `smolmesh stop <project>`, `smolmesh down`, closing the agent's window or `/exit` in it stops one.
 
 ## Setup
 
 There's nothing to install by hand. The first time anything starts the daemon (the app, `smolmesh up`, or another host's link), smolmesh sets the machine up as you, with no root:
 - **smolvm and Rex:** it uses the pinned versions if they're already installed (Homebrew's smolvm, Rex.app). Otherwise it downloads those releases from smol machines and Superlogical into `~/.smolmesh/runtime`, and checks their pinned checksums and, on macOS, their signatures.
-- **Sandbox check:** agents run in smolvm microVMs when the machine has Hypervisor.framework or a `/dev/kvm` you can open.
+- **Sandbox check:** agents run in smolvm microVMs when the machine has Hypervisor.framework or a `/dev/kvm` you can open. On Linux without one (most cloud VMs have no `/dev/kvm`), they run in rootless gVisor sandboxes (below).
 
-**Machines with no sandbox** (most cloud VMs have no `/dev/kvm`): agents still run, without isolation. Each agent is your own Claude Code, started in its project folder in the project's Rex session. It uses your login and settings, and smolmesh adds only its hooks, its MCP server and the spec's instructions (`--settings`, `--mcp-config`, `--append-system-prompt-file`). Setup uses the `claude` already installed, or installs it with Anthropic's installer into `~/.local/bin`. It can read and change everything your account can, so:
+**Machines with no sandbox** (no hypervisor, and gVisor can't run either): agents still run, without isolation. Each agent is your own Claude Code, started in its project folder in the project's Rex session. It uses your login and settings, and smolmesh adds only its hooks, its MCP server and the spec's instructions (`--settings`, `--mcp-config`, `--append-system-prompt-file`). Setup uses the `claude` already installed, or installs it with Anthropic's installer into `~/.local/bin`. It can read and change everything your account can, so:
 - Claude asks before each tool use unless the spec sets `permissions: skip`.
 - Every start, `smolmesh add`, setup and the app say that the agent isn't isolated, and why.
-- When an admin step would give isolation (a `/dev/kvm` you aren't allowed to open), smolmesh shows the exact command, such as `sudo usermod -aG kvm you`, and never runs it itself. After that, `smolmesh daemon restart` switches to microVMs.
+- When an admin step would give isolation (a `/dev/kvm` you aren't allowed to open, or Ubuntu's AppArmor rule that blocks gVisor), smolmesh shows the exact command, such as `sudo usermod -aG kvm you`, and never runs it itself. After that, `smolmesh daemon restart` switches to microVMs or gVisor.
 - Not yet without a sandbox: agy, `rex: vm`, orchestrators and ephemeral workers. A start of one says it needs a VM.
 
 On a new machine the first start stops at Claude's own first-run screens (theme, login). Answer them once in the agent's window (`smolmesh attach <project>`).
 
-**Isolation per agent.** An agent gets the machine's best by default. `isolation: none` in its mesh.yaml entry runs it unisolated even where microVMs exist; `isolation: vm` refuses to start it on a machine without them. A repo's `.smolmesh.yaml` can't set isolation. The add dialog and the settings sheet ask for it with cards that say what each option gives, why one isn't available, and the admin command that would make it so.
+**gVisor sandboxes** (`isolation: gvisor`; the default on Linux without a usable hypervisor): the agent runs in a rootless [gVisor](https://gvisor.dev) sandbox, whose own kernel answers the agent's system calls, so it doesn't share the machine's. Setup installs gVisor 20261214 into `~/.smolmesh/runtime/gvisor` (checksum-pinned, about 77 MB) and checks that a rootless sandbox starts. Nothing needs root, Docker or a daemon.
+- **Template:** the same base and init as the VM templates, pulled from the registry into a plain folder (`~/.smolmesh/templates/<hash>.rootfs`) and built in a sandbox. The tool layers are the same folders, shared with VM and container agents.
+- **No network of its own:** the sandbox has only `lo`. Hooks, egress and ports go through the same relay as dev containers, so egress gets the daemon's allowlist and credential swap, and the sandbox only holds a placeholder.
+- **What maps:** folders, the egress allowlist, the credential swap, ports, the env, git identity, the timezone, and every harness but agy. **Disabled:** agy, `rex: vm`, ephemeral workers, and CPU and memory limits (a rootless sandbox gets no cgroup of its own, so they aren't enforced; the settings sheet says so).
+- **Differences from a microVM:** the agent is the sandbox's root, mapped to your account, so files it writes are yours. Anything outside the mounted folders (packages it installs, `/tmp`) is lost when the agent stops. Builds are slower than in a VM.
+- **Ubuntu 24.04 and later** block the user namespaces gVisor needs. Setup then writes an AppArmor profile for runsc into `~/.smolmesh/runtime/gvisor/` and shows the one admin command that installs it (`sudo install … /etc/apparmor.d/smolmesh-runsc && sudo apparmor_parser -r …`). Until that's done, agents run unisolated.
+
+**Isolation per agent.** An agent gets the machine's best by default. `isolation: none` in its mesh.yaml entry runs it unisolated even where a sandbox exists (Claude Code is installed as you on its first start, if the machine has none); `isolation: vm` refuses to start it on a machine without microVMs, and `isolation: gvisor` on one without gVisor. A repo's `.smolmesh.yaml` can't set isolation. The add dialog and the settings sheet ask for it with cards that say what each option gives, why one isn't available, and the admin command that would make it so.
 
 **Dev containers** (`isolation: devcontainer`, never the default): the agent runs in a Docker or Podman container instead of a microVM. There's no devcontainer.json in the repo: smolmesh writes one from the agent's settings into `~/.smolmesh/containers/<agent>/`, where the agent can't change it, and runs it with the devcontainer CLI (setup installs a pinned copy, and Node if the machine's is older than 22.12). The template is an image built from the same base and init as the VM templates, and the tool layers are the same folders, shared with VM agents.
 - **What maps:** folders (read-write or read-only), the egress allowlist, the credential swap, ports, CPUs and memory, the env, git identity, the timezone, and every harness but agy.

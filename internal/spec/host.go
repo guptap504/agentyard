@@ -187,8 +187,9 @@ func fileExists(p string) bool {
 // sandbox the machine lacks is an error that says so.
 func (s *Spec) IsolationOn(env Env) (string, error) {
 	machine := IsolationVM
-	if env.Isolation == IsolationNone {
-		machine = IsolationNone
+	switch env.Isolation {
+	case IsolationNone, IsolationGVisor:
+		machine = env.Isolation
 	}
 	switch s.Isolation {
 	case "":
@@ -196,7 +197,13 @@ func (s *Spec) IsolationOn(env Env) (string, error) {
 	case IsolationNone:
 		return IsolationNone, nil
 	case IsolationGVisor:
-		return "", fmt.Errorf("%w: isolation: gvisor isn't built yet (P16); use vm, or none to run without isolation", ErrNeedsSandbox)
+		switch g := env.GVisor; {
+		case g == nil || g.Runsc == "":
+			return "", fmt.Errorf("%w: gVisor runs on Linux, and setup didn't install it here (smolmesh setup --check says why)", ErrNoGVisor)
+		case g.Why != "":
+			return "", fmt.Errorf("%w: %s", ErrNoGVisor, g.Why)
+		}
+		return IsolationGVisor, nil
 	case IsolationContainer:
 		switch c := env.Container; {
 		case c == nil || c.Engine == "":
@@ -206,7 +213,7 @@ func (s *Spec) IsolationOn(env Env) (string, error) {
 		}
 		return IsolationContainer, nil
 	case IsolationVM:
-		if machine == IsolationNone {
+		if machine != IsolationVM {
 			return "", fmt.Errorf("%w: isolation: vm needs a smolvm microVM, and this machine can't run one (smolmesh setup --check says why); use none to run without isolation", ErrNeedsSandbox)
 		}
 		return IsolationVM, nil

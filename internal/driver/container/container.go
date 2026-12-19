@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,11 +31,6 @@ import (
 	"github.com/smolmesh/smolmesh/internal/spec"
 )
 
-// Egress is the daemon's swap proxy, as the relay serves it.
-type Egress interface {
-	ServeConn(c net.Conn, allow []string)
-}
-
 // CLI drives one engine.
 type CLI struct {
 	Home   string
@@ -44,35 +38,25 @@ type CLI struct {
 	// Node and Script run the devcontainer CLI (setup installs it).
 	Node, Script string
 	// Egress is the swap proxy the relays serve egress with.
-	Egress func(ctx context.Context) (Egress, error)
+	Egress func(ctx context.Context) (relay.Egress, error)
 	Log    *slog.Logger
 	// Ctx bounds the relays (the daemon's lifetime).
 	Ctx context.Context
 
-	mu     sync.Mutex
-	relays map[string]*relayProc
+	once   sync.Once
+	relays *relay.Supervisor
 }
+
+// Egress is the daemon's swap proxy, as the relay serves it.
+type Egress = relay.Egress
 
 var _ driver.VM = (*CLI)(nil)
-
-type relayProc struct {
-	cancel context.CancelFunc
-	up     chan struct{} // closed once the guest end listens
-	done   chan struct{}
-}
 
 func (c *CLI) log() *slog.Logger {
 	if c.Log == nil {
 		return slog.New(slog.DiscardHandler)
 	}
 	return c.Log
-}
-
-func (c *CLI) ctx() context.Context {
-	if c.Ctx == nil {
-		return context.Background()
-	}
-	return c.Ctx
 }
 
 // run runs the engine, returning stdout; an error carries stderr's gist.
@@ -227,17 +211,7 @@ func (c *CLI) Start(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	r := c.ensureRelay(name, strings.TrimSpace(string(out)))
-	select {
-	case <-r.up:
-		return nil
-	case <-r.done:
-		return fmt.Errorf("the relay into %s stopped as it started (see the daemon log)", name)
-	case <-time.After(20 * time.Second):
-		return fmt.Errorf("the relay into %s didn't come up in 20s", name)
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return c.ensureRelay(name, strings.TrimSpace(string(out))).Wait(ctx, name, 20*time.Second)
 }
 
 func (c *CLI) Stop(ctx context.Context, name string) error {
@@ -264,131 +238,32 @@ func (c *CLI) Exec(ctx context.Context, name string, argv []string) error {
 	return err
 }
 
-// ensureRelay starts the relay of a container if it has none running.
-func (c *CLI) ensureRelay(name, agent string) *relayProc {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if r := c.relays[name]; r != nil {
-		select {
-		case <-r.done:
-		default:
-			return r
+// sup is the relay supervisor, made on first use.
+func (c *CLI) sup() *relay.Supervisor {
+	c.once.Do(func() {
+		c.relays = &relay.Supervisor{
+			Cmd: func(ctx context.Context, cfg spec.Relay) *exec.Cmd {
+				return exec.CommandContext(ctx, c.Engine, "exec", "-i", "-u", "root", cfg.Container,
+					spec.GuestMount+"/smolmesh", "guest", "relay", "--proxy-port", fmt.Sprint(cfg.ProxyPort))
+			},
+			Probe: func(ctx context.Context, cfg spec.Relay) error {
+				_, err := c.run(ctx, "exec", "-u", "agent", cfg.Container, "test", "-S", "/run/smolmesh.sock")
+				return err
+			},
+			Running: func(ctx context.Context, name string) bool {
+				out, err := c.run(ctx, "inspect", "--type", "container", "--format", "{{.State.Running}}", name)
+				return err == nil && strings.TrimSpace(string(out)) == "true"
+			},
+			Config: func(agent string) (spec.Relay, error) { return readRelay(c.Home, agent) },
+			Egress: c.Egress, Log: c.log(), Ctx: c.Ctx,
 		}
-	}
-	if c.relays == nil {
-		c.relays = map[string]*relayProc{}
-	}
-	ctx, cancel := context.WithCancel(c.ctx())
-	r := &relayProc{cancel: cancel, up: make(chan struct{}), done: make(chan struct{})}
-	c.relays[name] = r
-	go c.superviseRelay(ctx, r, name, agent)
-	return r
+	})
+	return c.relays
 }
 
-func (c *CLI) stopRelay(name string) {
-	c.mu.Lock()
-	r := c.relays[name]
-	delete(c.relays, name)
-	c.mu.Unlock()
-	if r != nil {
-		r.cancel()
-		<-r.done
-	}
-}
+func (c *CLI) ensureRelay(name, agent string) *relay.Proc { return c.sup().Ensure(name, agent) }
 
-// superviseRelay keeps a container's relay up while the container runs.
-func (c *CLI) superviseRelay(ctx context.Context, r *relayProc, name, agent string) {
-	defer close(r.done)
-	var once sync.Once
-	up := func() { once.Do(func() { close(r.up) }) }
-	backoff := 500 * time.Millisecond
-	for ctx.Err() == nil {
-		cfg, err := readRelay(c.Home, agent)
-		if err != nil {
-			c.log().Warn("relay: no relay.json for the container", "container", name, "error", err)
-			return
-		}
-		started := time.Now()
-		err = c.relayOnce(ctx, cfg, up)
-		if ctx.Err() != nil {
-			return
-		}
-		ictx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		out, ierr := c.run(ictx, "inspect", "--type", "container", "--format", "{{.State.Running}}", name)
-		cancel()
-		if ierr != nil || strings.TrimSpace(string(out)) != "true" {
-			return // the container stopped: the next start brings the relay back
-		}
-		c.log().Warn("relay into the container ended; restarting it", "container", name, "error", err)
-		if time.Since(started) > time.Minute {
-			backoff = 500 * time.Millisecond
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(backoff):
-		}
-		backoff = min(2*backoff, 30*time.Second)
-	}
-}
-
-// relayOnce runs one relay process until it ends.
-func (c *CLI) relayOnce(ctx context.Context, cfg spec.Relay, up func()) error {
-	cmd := exec.CommandContext(ctx, c.Engine, "exec", "-i", "-u", "root", cfg.Container,
-		spec.GuestMount+"/smolmesh", "guest", "relay", "--proxy-port", fmt.Sprint(cfg.ProxyPort))
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	var errb bytes.Buffer
-	cmd.Stderr = &errb
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	var ports [][2]int
-	for _, p := range cfg.Ports {
-		ports = append(ports, [2]int{p.Host, p.Guest})
-	}
-	h := relay.Host{
-		Hook: func() (net.Conn, error) { return net.Dial("unix", cfg.Socket) },
-		Egress: func(conn net.Conn) {
-			px, err := c.Egress(ctx)
-			if err != nil {
-				c.log().Warn("relay: no swap proxy for egress", "error", err)
-				conn.Close()
-				return
-			}
-			px.ServeConn(conn, cfg.Allow)
-		},
-		Ports: ports, Log: c.log(),
-	}
-	served := make(chan error, 1)
-	go func() { served <- h.Serve(ctx, relay.Stdio{Reader: stdout, WriteCloser: stdin}) }()
-	// Up once the guest end listens: its socket answers in the container.
-	go func() {
-		for i := 0; i < 100 && ctx.Err() == nil; i++ {
-			pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			_, err := c.run(pctx, "exec", "-u", "agent", cfg.Container, "test", "-S", "/run/smolmesh.sock")
-			cancel()
-			if err == nil {
-				up()
-				return
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-	}()
-	err = <-served
-	_ = stdin.Close()
-	werr := cmd.Wait()
-	if err == nil && werr != nil && ctx.Err() == nil {
-		err = fmt.Errorf("%w: %s", werr, tail(errb.String(), 3))
-	}
-	return err
-}
+func (c *CLI) stopRelay(name string) { c.sup().Stop(name) }
 
 func readRelay(home, agent string) (spec.Relay, error) {
 	var r spec.Relay
@@ -529,6 +404,8 @@ type homeContainers struct{ *CLI }
 
 // ForClean is the CLI as clean sees it: only this home's containers.
 func (c *CLI) ForClean() clean.Containers { return homeContainers{c} }
+
+func (homeContainers) Kinds() (string, string) { return clean.KindContainer, clean.KindImage }
 
 func (h homeContainers) List(ctx context.Context) ([]driver.Machine, error) {
 	out, err := h.run(ctx, "ps", "-a", "--filter", "label="+spec.LabelHome+"="+spec.HomeID(h.Home), "--format", "{{.Names}}")

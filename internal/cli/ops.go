@@ -18,6 +18,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/daemon"
 	"github.com/smolmesh/smolmesh/internal/disk"
 	"github.com/smolmesh/smolmesh/internal/driver/container"
+	"github.com/smolmesh/smolmesh/internal/driver/gvisor"
 	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
@@ -370,6 +371,13 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 			}
 			b = ctrb
 		}
+		if p.Isolation == spec.IsolationGVisor {
+			g := env.gvisorCLI()
+			if g == nil {
+				return errors.New("isolation: gvisor: gVisor isn't set up here (smolmesh setup)")
+			}
+			b = &template.Builder{VM: g, Disk: env.diskCheck(m)}
+		}
 		h := p.Template.Hash
 		var keys, missing []string
 		for _, l := range p.Template.Layers {
@@ -487,6 +495,16 @@ func runReset(ctx context.Context, args []string, env Env) error {
 	}
 	fmt.Fprintf(env.Stdout, "%s: wiped %s\n", s.Address(), dir)
 	return nil
+}
+
+// gvisorCLI is the gVisor driver for commands that run without the
+// daemon (build, clean); nil when setup didn't install gVisor.
+func (env Env) gvisorCLI() *gvisor.CLI {
+	m, ok := setup.Load(env.dir())
+	if !ok || m.GVisor == nil || m.GVisor.Runsc == "" {
+		return nil
+	}
+	return &gvisor.CLI{Home: env.dir(), Env: gvisor.EnvOf(m.GVisor)}
 }
 
 // containerCLI is a dev container engine driver for commands that run

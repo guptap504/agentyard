@@ -73,6 +73,8 @@ type ContainerPlan struct {
 	EnvFile string   `json:"env_file"`
 	Mounts  []string `json:"mounts"` // host:guest[:ro], for reports
 	Relay   Relay    `json:"relay"`
+	// Note is what this kind of sandbox doesn't do that a VM does.
+	Note string `json:"note,omitempty"`
 }
 
 // Relay is relay.json: what the daemon's end of a container's relay
@@ -161,27 +163,7 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 
 	// 2. Credentials: the daemon's swap proxy swaps them in, as for an
 	// agent without isolation; the container holds placeholders.
-	p.AuthMode = s.Auth.Mode
-	var cred Credential
-	switch s.Auth.Mode {
-	case AuthAPIKey:
-		cred = Credential{Env: "ANTHROPIC_API_KEY", Prefix: "sk-ant-api03-", Hosts: []string{claudeAPIHost},
-			Source: s.Auth.APIKey.String() + " (from mesh.yaml auth)",
-			File:   filepath.Join(env.Dir, "secrets", s.Name+".anthropic-api-key")}
-	default:
-		if s.Auth.Mode == AuthLogin {
-			p.AuthNote = "auth: login is only for agents without isolation so far, so in a dev container the host login is reused (or set an api_key)"
-		}
-		p.AuthMode = AuthReuse
-		cred = Credential{Env: "SMOLMESH_CLAUDE_TOKEN", Prefix: "sk-ant-oat01-", Hosts: []string{claudeAPIHost},
-			Source: "the host's Claude Code login: access token only, never the refresh token; rewritten before it expires",
-			File:   filepath.Join(env.Dir, "secrets", "claude-access-token")}
-	}
-	if s.Auth.Forward {
-		p.AuthNote = "this machine's own Claude login, or when it has none, a short-lived access token forwarded by the machine you work on (forward_login there); never a refresh token"
-	}
-	cred.InVM = "a placeholder (the accessToken in .credentials.json, or ANTHROPIC_API_KEY); the daemon's swap proxy swaps in the secret on requests to " + claudeAPIHost
-	p.Credentials = []Credential{cred}
+	sandboxCredentials(s, env, p, "a dev container")
 
 	// 3. The container: devcontainer.json and relay.json.
 	var mounts, shown []string
@@ -205,67 +187,17 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 	if err := bind(ws, "/workspace", false); err != nil {
 		return nil, err
 	}
-	binds := [][3]string{{state, "/state", ""}, {guestDir, GuestMount, "ro"}}
-	for _, r := range s.Reads {
-		if path, ok := s.ReadPaths[r]; ok {
-			binds = append(binds, [3]string{path, "/peers/" + r, "ro"})
-		}
-	}
-	for _, co := range s.Coordinates {
-		if path, ok := s.ReadPaths[co]; ok {
-			binds = append(binds, [3]string{path, "/projects/" + co, "ro"})
-		}
-	}
-	if len(tools) > 0 {
-		binds = append(binds, [3]string{filepath.Join(env.Dir, toollayer.Dir), toollayer.Mount, "ro"})
-	}
-	binds = append(binds, [3]string{ContainerTrustDir(env.Dir), ContainerTrust, "ro"})
+	binds := sandboxBinds(s, env, state, guestDir, tools)
 	for _, b := range binds {
 		if err := bind(b[0], b[1], b[2] == "ro"); err != nil {
 			return nil, err
 		}
 	}
 
-	cenv := map[string]string{}
-	if len(tools) > 0 {
-		var dirs []string
-		for _, l := range tools {
-			dirs = append(dirs, l.PathDirs()...)
-			for _, e := range l.GuestEnv() {
-				k, v, _ := strings.Cut(e, "=")
-				cenv[k] = v
-			}
-		}
-		cenv["PATH"] = strings.Join(dirs, ":") + ":" + toollayer.BasePath
-		cenv["SMOLMESH_PATH"] = strings.Join(dirs, ":")
-	}
-	gitName := s.Address() + " (smolmesh)"
-	gitEmail := name + "@smolmesh.invalid"
-	for k, v := range map[string]string{
-		"CLAUDE_CONFIG_DIR": "/state/claude", "USER": "agent", "SMOLMESH_AGENT": s.Address(), "TZ": env.TZ,
-		"GIT_AUTHOR_NAME": gitName, "GIT_AUTHOR_EMAIL": gitEmail, "GIT_COMMITTER_NAME": gitName, "GIT_COMMITTER_EMAIL": gitEmail,
-	} {
-		cenv[k] = v
-	}
-	for _, e := range claudeEnv {
-		k, v, _ := strings.Cut(e, "=")
-		cenv[k] = v
-	}
-	proxy := fmt.Sprintf("http://127.0.0.1:%d", ContainerProxyPort)
-	bundle := ContainerTrust + "/bundle.pem"
-	for k, v := range map[string]string{
-		"HTTPS_PROXY": proxy, "https_proxy": proxy, "NO_PROXY": "localhost,127.0.0.1", "no_proxy": "localhost,127.0.0.1",
-		"NODE_USE_ENV_PROXY": "1", "NODE_EXTRA_CA_CERTS": ContainerTrust + "/ca.pem",
-		"SSL_CERT_FILE": bundle, "REQUESTS_CA_BUNDLE": bundle, "CURL_CA_BUNDLE": bundle, "GIT_SSL_CAINFO": bundle, "CARGO_HTTP_CAINFO": bundle,
-	} {
-		cenv[k] = v
-	}
+	cenv := sandboxEnv(s, env, tools, name)
+	cenv["USER"] = "agent"
 
-	egress := dedupe(append([]string{claudeAPIHost}, s.Egress...))
-	relay := Relay{Container: name, Socket: s.SocketPath(env.Dir), Allow: egress, Ports: s.Ports, ProxyPort: ContainerProxyPort}
-	if relay.Ports == nil {
-		relay.Ports = []config.Port{}
-	}
+	relay := sandboxRelay(s, env, name)
 	labels := map[string]string{LabelAgent: s.Name, LabelTemplate: hash}
 	run := []string{"--name", name, "--hostname", name, "--network=none", "--cap-drop=ALL", "--security-opt", "no-new-privileges"}
 	if s.Resources.CPUs > 0 {
@@ -336,22 +268,7 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 
 	// 5. Rex: the agent window runs Claude in the container, after the
 	// placeholders file.
-	cont := s.Session == "resume" && env.HasConversation
-	launch := append([]string{"sh", "-c", `if [ -f "$1" ]; then set -a && . "$1" && set +a; fi; shift; exec "$@"`, "smolmesh-agent", ContainerEnvFile}, claudeLaunch(s, cont)...)
-	exec := ContainerExec(c.Engine, name, env.TZ, "", launch)
-	session, window := s.RexSession(), "agent"
-	if s.Kind == KindOrchestrator {
-		window = s.Name
-	}
-	p.Rex = RexPlan{
-		Session:    session,
-		Window:     window,
-		NewSession: Cmd{Argv: append([]string{"rex", "new", session, "--window", window, "--json", "--"}, exec...)},
-		NewWindow:  Cmd{Argv: append([]string{"rex", "window", "new", "-s", session, window, "--json", "--"}, exec...)},
-	}
-	if s.Session == "resume" && !cont {
-		p.Rex.Note = "no --continue yet: the state dir holds no conversation; it's added once one exists"
-	}
+	sandboxRex(s, env, p, func(argv []string) []string { return ContainerExec(c.Engine, name, env.TZ, "", argv) })
 	return p, nil
 }
 
@@ -433,4 +350,122 @@ func (p *Plan) ContainerConfig() (map[string]any, error) {
 	}
 	var m map[string]any
 	return m, json.Unmarshal([]byte(p.Container.Files[0].Content), &m)
+}
+
+// sandboxCredentials sets a sandbox agent's credentials (a dev container
+// or gVisor): the daemon's swap proxy swaps them in, as for an agent
+// without isolation, and the sandbox holds placeholders.
+func sandboxCredentials(s *Spec, env Env, p *Plan, what string) {
+	p.AuthMode = s.Auth.Mode
+	var cred Credential
+	switch s.Auth.Mode {
+	case AuthAPIKey:
+		cred = Credential{Env: "ANTHROPIC_API_KEY", Prefix: "sk-ant-api03-", Hosts: []string{claudeAPIHost},
+			Source: s.Auth.APIKey.String() + " (from mesh.yaml auth)",
+			File:   filepath.Join(env.Dir, "secrets", s.Name+".anthropic-api-key")}
+	default:
+		if s.Auth.Mode == AuthLogin {
+			p.AuthNote = "auth: login is only for agents without isolation so far, so in " + what + " the host login is reused (or set an api_key)"
+		}
+		p.AuthMode = AuthReuse
+		cred = Credential{Env: "SMOLMESH_CLAUDE_TOKEN", Prefix: "sk-ant-oat01-", Hosts: []string{claudeAPIHost},
+			Source: "the host's Claude Code login: access token only, never the refresh token; rewritten before it expires",
+			File:   filepath.Join(env.Dir, "secrets", "claude-access-token")}
+	}
+	if s.Auth.Forward {
+		p.AuthNote = "this machine's own Claude login, or when it has none, a short-lived access token forwarded by the machine you work on (forward_login there); never a refresh token"
+	}
+	cred.InVM = "a placeholder (the accessToken in .credentials.json, or ANTHROPIC_API_KEY); the daemon's swap proxy swaps in the secret on requests to " + claudeAPIHost
+	p.Credentials = []Credential{cred}
+}
+
+// sandboxBinds are a sandbox agent's mounts after /workspace: host,
+// guest, "ro" or "".
+func sandboxBinds(s *Spec, env Env, state, guestDir string, tools []toollayer.Layer) [][3]string {
+	binds := [][3]string{{state, "/state", ""}, {guestDir, GuestMount, "ro"}}
+	for _, r := range s.Reads {
+		if path, ok := s.ReadPaths[r]; ok {
+			binds = append(binds, [3]string{path, "/peers/" + r, "ro"})
+		}
+	}
+	for _, co := range s.Coordinates {
+		if path, ok := s.ReadPaths[co]; ok {
+			binds = append(binds, [3]string{path, "/projects/" + co, "ro"})
+		}
+	}
+	if len(tools) > 0 {
+		binds = append(binds, [3]string{filepath.Join(env.Dir, toollayer.Dir), toollayer.Mount, "ro"})
+	}
+	return append(binds, [3]string{ContainerTrustDir(env.Dir), ContainerTrust, "ro"})
+}
+
+// sandboxEnv is a sandbox agent's environment: the layers' PATH and env,
+// Claude's, git's identity, and the proxy and trust settings that send
+// everything through the relay's egress.
+func sandboxEnv(s *Spec, env Env, tools []toollayer.Layer, name string) map[string]string {
+	cenv := map[string]string{}
+	if len(tools) > 0 {
+		var dirs []string
+		for _, l := range tools {
+			dirs = append(dirs, l.PathDirs()...)
+			for _, e := range l.GuestEnv() {
+				k, v, _ := strings.Cut(e, "=")
+				cenv[k] = v
+			}
+		}
+		cenv["PATH"] = strings.Join(dirs, ":") + ":" + toollayer.BasePath
+		cenv["SMOLMESH_PATH"] = strings.Join(dirs, ":")
+	}
+	gitName := s.Address() + " (smolmesh)"
+	gitEmail := name + "@smolmesh.invalid"
+	for k, v := range map[string]string{
+		"CLAUDE_CONFIG_DIR": "/state/claude", "SMOLMESH_AGENT": s.Address(), "TZ": env.TZ,
+		"GIT_AUTHOR_NAME": gitName, "GIT_AUTHOR_EMAIL": gitEmail, "GIT_COMMITTER_NAME": gitName, "GIT_COMMITTER_EMAIL": gitEmail,
+	} {
+		cenv[k] = v
+	}
+	for _, e := range claudeEnv {
+		k, v, _ := strings.Cut(e, "=")
+		cenv[k] = v
+	}
+	proxy := fmt.Sprintf("http://127.0.0.1:%d", ContainerProxyPort)
+	bundle := ContainerTrust + "/bundle.pem"
+	for k, v := range map[string]string{
+		"HTTPS_PROXY": proxy, "https_proxy": proxy, "NO_PROXY": "localhost,127.0.0.1", "no_proxy": "localhost,127.0.0.1",
+		"NODE_USE_ENV_PROXY": "1", "NODE_EXTRA_CA_CERTS": ContainerTrust + "/ca.pem",
+		"SSL_CERT_FILE": bundle, "REQUESTS_CA_BUNDLE": bundle, "CURL_CA_BUNDLE": bundle, "GIT_SSL_CAINFO": bundle, "CARGO_HTTP_CAINFO": bundle,
+	} {
+		cenv[k] = v
+	}
+	return cenv
+}
+
+// sandboxRelay is what the daemon's end of a sandbox's relay connects.
+func sandboxRelay(s *Spec, env Env, name string) Relay {
+	r := Relay{Container: name, Socket: s.SocketPath(env.Dir), Allow: dedupe(append([]string{claudeAPIHost}, s.Egress...)), Ports: s.Ports, ProxyPort: ContainerProxyPort}
+	if r.Ports == nil {
+		r.Ports = []config.Port{}
+	}
+	return r
+}
+
+// sandboxRex runs Claude in the sandbox (through exec), after the
+// placeholders file.
+func sandboxRex(s *Spec, env Env, p *Plan, exec func([]string) []string) {
+	cont := s.Session == "resume" && env.HasConversation
+	launch := append([]string{"sh", "-c", `if [ -f "$1" ]; then set -a && . "$1" && set +a; fi; shift; exec "$@"`, "smolmesh-agent", ContainerEnvFile}, claudeLaunch(s, cont)...)
+	argv := exec(launch)
+	session, window := s.RexSession(), "agent"
+	if s.Kind == KindOrchestrator {
+		window = s.Name
+	}
+	p.Rex = RexPlan{
+		Session:    session,
+		Window:     window,
+		NewSession: Cmd{Argv: append([]string{"rex", "new", session, "--window", window, "--json", "--"}, argv...)},
+		NewWindow:  Cmd{Argv: append([]string{"rex", "window", "new", "-s", session, window, "--json", "--"}, argv...)},
+	}
+	if s.Session == "resume" && !cont {
+		p.Rex.Note = "no --continue yet: the state dir holds no conversation; it's added once one exists"
+	}
 }

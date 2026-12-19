@@ -14,6 +14,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/disk"
 	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/setup"
 	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/state"
 )
@@ -21,9 +22,17 @@ import (
 // cleanInputs is what a clean plan looks at, for this home and mesh.
 func (env Env) cleanInputs(m *config.Mesh, seeds bool) clean.Inputs {
 	in := clean.Inputs{Home: env.dir(), UserHome: env.UserHome, Mesh: m, VMs: env.Smolvm, Cache: env.SmolvmCache, Size: env.Size, Seeds: seeds}
+	if m, ok := setup.Load(env.dir()); ok && m.Smolvm == nil {
+		in.VMs, in.NoSmolvm = nil, true
+	}
 	if clean.UsesContainers(env.dir()) {
 		if c, err := env.containerCLI(context.Background()); err == nil {
-			in.Containers = c.ForClean()
+			in.Containers = append(in.Containers, c.ForClean())
+		}
+	}
+	if clean.UsesGVisor(env.dir()) {
+		if g := env.gvisorCLI(); g != nil {
+			in.Containers = append(in.Containers, g.ForClean())
 		}
 	}
 	return in
@@ -214,6 +223,10 @@ func kindWord(kind string) string {
 		return "template image"
 	case clean.KindShared:
 		return "smolvm cache"
+	case clean.KindSandbox:
+		return "gVisor sandbox"
+	case clean.KindRootfs:
+		return "template rootfs"
 	case clean.KindSecret:
 		return "API key copy"
 	}
@@ -342,6 +355,10 @@ func (env Env) removeLeftovers(ctx context.Context, name, hash string, purge boo
 			return it.Name == vm
 		case clean.KindSecret:
 			return strings.HasPrefix(it.Name, name+".")
+		case clean.KindSandbox:
+			return it.Name == vm
+		case clean.KindRootfs:
+			return hash != "" && it.Name == hash
 		case clean.KindShared:
 			return hash != "" && strings.HasPrefix(it.Why, "template "+hash+"'s")
 		case clean.KindImage:

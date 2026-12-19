@@ -89,8 +89,10 @@ const permsOf = (vmLess: boolean): Opt[] => [
 ];
 
 export const VM_ONLY = "VM only.";
-// What a dev container can't do (isolation: devcontainer).
+// What a dev container or a gVisor sandbox can't do.
 export const CONTAINER_NO_WORKERS = "a dev container can't: each task's fresh clone needs a microVM";
+export const GVISOR_NO_WORKERS = "a gVisor sandbox can't: each task's fresh clone needs a microVM";
+export const GVISOR_NO_LIMITS = "a rootless gVisor sandbox gets no cgroup of its own, so CPU and memory limits aren't enforced";
 
 // PYTHON is where a Python project's Python comes from: each is a shared,
 // read-only tool layer. The add dialog also offers Automatic ("").
@@ -113,16 +115,18 @@ export type SettingsTabsProps = {
   tab: string;
   setTab: (t: string) => void;
   vmLess: boolean;
-  contained?: boolean; // a dev container: what needs a microVM is disabled
+  contained?: boolean; // a dev container or gVisor sandbox: what needs a microVM is disabled
+  gvisor?: boolean; // a gVisor sandbox: no CPU or memory limits either
   askAuth: boolean;
   attention: boolean; // the login tab needs an answer
   lead?: ReactNode; // first on the Agent tab (the add dialog's folder and name)
 };
 
-export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineErr, others, tab, setTab, vmLess, contained, askAuth, attention, lead }: SettingsTabsProps) {
+export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineErr, others, tab, setTab, vmLess, contained, gvisor, askAuth, attention, lead }: SettingsTabsProps) {
   const mcp = st.mcp ?? [];
-  const where = vmLess ? "on this machine" : contained ? "in the container" : "in the VM";
-  const lifecycles = contained ? LIFECYCLE.map((o) => (o.value === "ephemeral" ? { ...o, disabled: true, why: CONTAINER_NO_WORKERS } : o)) : LIFECYCLE;
+  const where = vmLess ? "on this machine" : gvisor ? "in the sandbox" : contained ? "in the container" : "in the VM";
+  const noWorkers = gvisor ? GVISOR_NO_WORKERS : CONTAINER_NO_WORKERS;
+  const lifecycles = contained ? LIFECYCLE.map((o) => (o.value === "ephemeral" ? { ...o, disabled: true, why: noWorkers } : o)) : LIFECYCLE;
   return (
     <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
       <TabsList className="mb-4 w-full">
@@ -161,7 +165,7 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
           </Row>
         </Section>
         <Section icon={Inbox} title="How it takes work">
-          <Row group label="Runs" icon={Power} hint={contained && st.lifecycle === "ephemeral" ? `Ephemeral: ${CONTAINER_NO_WORKERS}. Pick another, or a microVM.` : undefined}>
+          <Row group label="Runs" icon={Power} hint={contained && st.lifecycle === "ephemeral" ? `Ephemeral: ${noWorkers}. Pick another, or a microVM.` : undefined}>
             <OptionSelect value={st.lifecycle} onChange={up("lifecycle")} options={lifecycles} label="Lifecycle" />
           </Row>
           {st.lifecycle !== "resident" && (
@@ -258,11 +262,16 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
             With no isolation the agent runs straight on this machine, with its own tools and all its CPUs and memory. They're kept for when it runs in a VM again.
           </Note>
         )}
+        {gvisor && (
+          <Note tone="warn" icon={AlertTriangle} title="Not enforced in a gVisor sandbox">
+            {GVISOR_NO_LIMITS[0].toUpperCase() + GVISOR_NO_LIMITS.slice(1)}. They're kept for when it runs in a VM.
+          </Note>
+        )}
         <Section icon={Gauge} title="VM resources" hint="Set when its VM is created.">
-          <Row group label="CPUs" icon={Cpu} disabled={vmLess && VM_ONLY}>
+          <Row group label="CPUs" icon={Cpu} disabled={(vmLess && VM_ONLY) || (gvisor && "Not enforced in gVisor.")}>
             <Combo value={st.cpus} onChange={up("cpus")} options={CPUS} search="Search, or type a number…" label="CPUs" check={(v) => (/^\d+$/.test(v) ? "" : "A whole number.")} />
           </Row>
-          <Row group label="Memory" icon={MemoryStick} disabled={vmLess && VM_ONLY}>
+          <Row group label="Memory" icon={MemoryStick} disabled={(vmLess && VM_ONLY) || (gvisor && "Not enforced in gVisor.")}>
             <Combo value={st.memory} onChange={up("memory")} options={MEMORY} search="Search, or type MiB…" label="Memory" check={(v) => (/^\d+$/.test(v) ? "" : "Memory in MiB, e.g. 6144.")} />
           </Row>
         </Section>

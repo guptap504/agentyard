@@ -1,0 +1,149 @@
+package gvisor
+
+import (
+	"archive/tar"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"strings"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+)
+
+// Pull writes image's flattened filesystem (for linux/arch, whiteouts
+// applied) into dir, replacing it, as this user: no docker, no root.
+//
+// Every write goes through an os.Root on dir, so an image's symlinks
+// can't send a later entry outside it. Files keep their modes (setuid
+// included: in the sandbox it's setuid to the one mapped user, this one)
+// but not their owners, which this user can't set: in rootless gVisor
+// every file is root's. Device nodes and fifos are skipped.
+func Pull(ctx context.Context, image, arch, dir string, log func(string)) error {
+	ref, err := name.ParseReference(image)
+	if err != nil {
+		return err
+	}
+	img, err := remote.Image(ref, remote.WithContext(ctx), remote.WithPlatform(v1.Platform{OS: "linux", Architecture: arch}))
+	if err != nil {
+		return fmt.Errorf("pulling %s: %w", image, err)
+	}
+	if log != nil {
+		dg, _ := img.Digest()
+		ls, _ := img.Layers()
+		var size int64
+		for _, l := range ls {
+			n, _ := l.Size()
+			size += n
+		}
+		log(fmt.Sprintf("pulling %s (%s, %d layers, %d MB)", image, dg, len(ls), size>>20))
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	rc := mutate.Extract(img)
+	defer rc.Close()
+	n, skipped, err := extract(ctx, tar.NewReader(rc), root)
+	if err != nil {
+		return fmt.Errorf("unpacking %s: %w", image, err)
+	}
+	if log != nil {
+		log(fmt.Sprintf("unpacked %d entries (%d device nodes and fifos skipped)", n, skipped))
+	}
+	return nil
+}
+
+func extract(ctx context.Context, tr *tar.Reader, root *os.Root) (n, skipped int, err error) {
+	type dirMode struct {
+		p string
+		m fs.FileMode
+	}
+	var dirs []dirMode
+	for {
+		if err := ctx.Err(); err != nil {
+			return n, skipped, err
+		}
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return n, skipped, err
+		}
+		p := strings.TrimPrefix(path.Clean("/"+h.Name), "/")
+		if p == "" {
+			continue
+		}
+		mode := fs.FileMode(h.Mode & 0o777)
+		if h.Mode&0o4000 != 0 {
+			mode |= fs.ModeSetuid
+		}
+		if h.Mode&0o2000 != 0 {
+			mode |= fs.ModeSetgid
+		}
+		if h.Mode&0o1000 != 0 {
+			mode |= fs.ModeSticky
+		}
+		parent := path.Dir(p)
+		if parent != "." {
+			if err := root.MkdirAll(parent, 0o755); err != nil {
+				return n, skipped, err
+			}
+		}
+		switch h.Typeflag {
+		case tar.TypeDir:
+			if err := root.MkdirAll(p, 0o755); err != nil {
+				return n, skipped, err
+			}
+			dirs = append(dirs, dirMode{p, mode | 0o700}) // stays ours to change and delete
+		case tar.TypeReg:
+			_ = root.Remove(p)
+			f, err := root.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+			if err != nil {
+				return n, skipped, err
+			}
+			_, err = io.Copy(f, tr)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				return n, skipped, err
+			}
+			if err := root.Chmod(p, mode|0o200); err != nil {
+				return n, skipped, err
+			}
+		case tar.TypeSymlink:
+			_ = root.Remove(p)
+			if err := root.Symlink(h.Linkname, p); err != nil {
+				return n, skipped, err
+			}
+		case tar.TypeLink:
+			_ = root.Remove(p)
+			if err := root.Link(strings.TrimPrefix(path.Clean("/"+h.Linkname), "/"), p); err != nil {
+				return n, skipped, err
+			}
+		default:
+			skipped++
+			continue
+		}
+		n++
+	}
+	for i := len(dirs) - 1; i >= 0; i-- {
+		_ = root.Chmod(dirs[i].p, dirs[i].m)
+	}
+	return n, skipped, nil
+}

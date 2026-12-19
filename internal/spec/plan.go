@@ -33,9 +33,10 @@ type Env struct {
 	// HostLogin says whether the host has a fresh login of a harness
 	// (agy's default auth); nil means the check SetHostLogin set.
 	HostLogin func(harness string) bool
-	// Isolation is the machine's sandbox: "" (smolvm) or IsolationNone,
-	// when it has none and agents run on the host, as the user (setup's
-	// SandboxNone; PlanHost).
+	// Isolation is the machine's sandbox: "" (smolvm), IsolationGVisor
+	// (Linux without a usable hypervisor), or IsolationNone, when it has
+	// none and agents run on the host, as the user (setup's SandboxNone;
+	// PlanHost).
 	Isolation string
 	// HostExe is this smolmesh binary, which an unisolated agent's hooks
 	// and MCP server run (its guest commands, on the host).
@@ -51,6 +52,8 @@ type Env struct {
 	// Container is this machine's container engine for isolation:
 	// devcontainer; nil when it has none.
 	Container *ContainerEnv
+	// GVisor is this machine's gVisor; nil when it has none.
+	GVisor *GVisorEnv
 	// GitObjects is a worker's project object store (git rev-parse
 	// --git-common-dir + /objects), which its clone borrows from; ""
 	// means <project>/.git/objects.
@@ -292,6 +295,8 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		return PlanHost(s, env)
 	case iso == IsolationContainer:
 		return PlanContainer(s, env)
+	case iso == IsolationGVisor:
+		return PlanGVisor(s, env)
 	}
 	agy := s.Harness == "agy"
 	hash := s.TemplateHash()

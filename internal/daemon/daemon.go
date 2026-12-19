@@ -36,6 +36,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/creds"
 	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/driver/container"
+	"github.com/smolmesh/smolmesh/internal/driver/gvisor"
 	hostdrv "github.com/smolmesh/smolmesh/internal/driver/host"
 	"github.com/smolmesh/smolmesh/internal/driver/rex"
 	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
@@ -46,6 +47,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/logx"
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/relay"
 	"github.com/smolmesh/smolmesh/internal/setup"
 	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/state"
@@ -271,25 +273,51 @@ func Run(ctx context.Context, o Options) error {
 		d.unisolated = true
 		lg.Warn("no sandbox on this machine: agents run as " + bcfg.HostUser + ", without isolation (" + man.SandboxWhy + ")")
 	}
+	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox != setup.SandboxNone {
+		// Sandboxed agents bring their own harness; one set to isolation:
+		// none gets this account's, installed on its first start.
+		bcfg.HostTool = func(ctx context.Context, harness string, rep *progress.Reporter) error {
+			if harness != "claude" {
+				return nil
+			}
+			_, err := setup.EnsureHostClaude(ctx, setup.Options{Home: o.Dir, User: o.UserHome}, rep)
+			return err
+		}
+	}
+	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox == setup.SandboxGVisor {
+		bcfg.Isolation = spec.IsolationGVisor
+		lg.Info("agents run in rootless gVisor sandboxes (" + man.SandboxWhy + ")")
+	}
+	egress := func(ctx context.Context) (relay.Egress, error) {
+		if _, err := d.swapProxy(ctx); err != nil {
+			return nil, err
+		}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.swap, nil
+	}
+	sandboxHarness := container.Harness{Home: o.Dir, Claude: claudeR,
+		Swap:      func(ctx context.Context) (container.Swapper, error) { return d.swapProxy(ctx) },
+		LoginUsed: func() { d.ensureRefreshFor(true) }}
 	// isolation: devcontainer, when setup found an engine (P17).
 	var ctr *container.CLI
 	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Container != nil && man.Container.Engine != "" {
 		c := man.Container
-		ctr = &container.CLI{Home: o.Dir, Engine: c.Engine, Node: c.Node, Script: c.CLI, Log: lg, Ctx: ctx,
-			Egress: func(ctx context.Context) (container.Egress, error) {
-				if _, err := d.swapProxy(ctx); err != nil {
-					return nil, err
-				}
-				d.mu.Lock()
-				defer d.mu.Unlock()
-				return d.swap, nil
-			}}
+		ctr = &container.CLI{Home: o.Dir, Engine: c.Engine, Node: c.Node, Script: c.CLI, Log: lg, Ctx: ctx, Egress: egress}
 		bcfg.Container = ctr
 		bcfg.ContainerTemplates = &template.Builder{VM: ctr, Disk: check}
-		bcfg.ContainerHarness = container.Harness{Home: o.Dir, Claude: claudeR,
-			Swap:      func(ctx context.Context) (container.Swapper, error) { return d.swapProxy(ctx) },
-			LoginUsed: func() { d.ensureRefreshFor(true) }}
+		bcfg.ContainerHarness = sandboxHarness
 		bcfg.ContainerEnv = container.EnvOf(c)
+	}
+	// isolation: gvisor, when setup installed it and a sandbox runs (P16).
+	var gv *gvisor.CLI
+	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.GVisor != nil && man.GVisor.Runsc != "" {
+		ge := gvisor.EnvOf(man.GVisor)
+		gv = &gvisor.CLI{Home: o.Dir, Env: ge, Log: lg, Ctx: ctx, Egress: egress}
+		bcfg.GVisor = gv
+		bcfg.GVisorTemplates = &template.Builder{VM: gv, Disk: check}
+		bcfg.ContainerHarness = sandboxHarness
+		bcfg.GVisorEnv = ge
 	}
 	o.Drivers.apply(&bcfg)
 	b, err := broker.New(bcfg)
@@ -314,6 +342,9 @@ func Run(ctx context.Context, o Options) error {
 	}
 	if ctr != nil {
 		go ctr.RestoreRelays(ctx) // the dev containers that kept running
+	}
+	if gv != nil {
+		go gv.RestoreRelays(ctx) // the gVisor sandboxes that kept running
 	}
 	defer b.Close()
 	stopLog := b.Subscribe(d.logChange)

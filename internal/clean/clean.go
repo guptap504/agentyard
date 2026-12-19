@@ -50,16 +50,22 @@ const (
 	// KindSecret is an agent's own API key file (secrets/<agent>.<kind>)
 	// after the agent left mesh.yaml.
 	KindSecret = "secret"
-	KindLayer    = "layer" // a tool layer under <home>/layers
-	KindFill     = "fill"  // a layer fill's staging folder left behind
+	KindLayer  = "layer" // a tool layer under <home>/layers
+	KindFill   = "fill"  // a layer fill's staging folder left behind
 	// A dev container (isolation: devcontainer), and a template image.
 	KindContainer = "container"
 	KindImage     = "image"
+	// A gVisor sandbox (isolation: gvisor), and a template rootfs.
+	KindSandbox = "sandbox"
+	KindRootfs  = "rootfs"
 )
 
 // Containers is the dev container engine clean looks at
 // (*container.CLI). Only this home's containers and images are listed.
 type Containers interface {
+	// Kinds are its items' kinds: KindContainer and KindImage, or
+	// KindSandbox and KindRootfs.
+	Kinds() (sandbox, template string)
 	List(ctx context.Context) ([]driver.Machine, error)
 	Delete(ctx context.Context, name string) error
 	Images(ctx context.Context) ([]Image, error)
@@ -82,6 +88,16 @@ func UsesContainers(home string) bool {
 	return len(m) > 0
 }
 
+// UsesGVisor reports whether a home has made gVisor sandboxes or rootfs
+// templates.
+func UsesGVisor(home string) bool {
+	if _, err := os.Stat(filepath.Join(home, "sandboxes")); err == nil {
+		return true
+	}
+	m, _ := filepath.Glob(filepath.Join(home, "templates", "*.rootfs"))
+	return len(m) > 0
+}
+
 // Inputs is what a plan looks at.
 type Inputs struct {
 	Home     string       // the smolmesh home
@@ -95,8 +111,11 @@ type Inputs struct {
 	Size func(path string) int64
 	// Seeds: also remove storage seeds of templates nothing uses.
 	Seeds bool
-	// Containers, if set, are looked at too (dev containers).
-	Containers Containers
+	// Containers are looked at too: dev containers, gVisor sandboxes.
+	Containers []Containers
+	// NoSmolvm: setup installed no smolvm here (a machine without a
+	// hypervisor), so there are no VMs to list.
+	NoSmolvm bool
 }
 
 // Plan is what clean would do.
@@ -117,6 +136,23 @@ type Plan struct {
 	ctrMounts []smolvm.MachineInfo
 }
 
+// engine is the Containers whose sandboxes are of kind.
+func (p *Plan) engine(kind string) Containers {
+	for _, e := range p.in.Containers {
+		if k, _ := e.Kinds(); k == kind {
+			return e
+		}
+	}
+	return nil
+}
+
+func kindNoun(k string) string {
+	if k == KindSandbox {
+		return "gVisor sandbox"
+	}
+	return "dev container"
+}
+
 // containerMounts are the running containers among cs, as machines.
 func containerMounts(cs []driver.Machine) []smolvm.MachineInfo {
 	var out []smolvm.MachineInfo
@@ -124,7 +160,10 @@ func containerMounts(cs []driver.Machine) []smolvm.MachineInfo {
 		if !c.Running {
 			continue
 		}
-		m := smolvm.MachineInfo{Name: c.Name, State: "running", Labels: map[string]string{}}
+		m := smolvm.MachineInfo{Name: c.Name, State: "running", Labels: c.Labels}
+		if m.Labels == nil {
+			m.Labels = map[string]string{}
+		}
 		for _, f := range c.Mounts {
 			m.Folders = append(m.Folders, smolvm.Folder{Host: f.Host, Guest: f.Guest})
 		}
@@ -236,6 +275,8 @@ func Make(ctx context.Context, in Inputs) (*Plan, error) {
 		} else {
 			machines, listed = ms, true
 		}
+	} else if in.NoSmolvm {
+		listed = true
 	} else {
 		p.note("smolvm isn't available: VMs weren't checked, and no template is removed")
 	}
@@ -252,20 +293,18 @@ func Make(ctx context.Context, in Inputs) (*Plan, error) {
 			used[h] = agent + "'s VM has it (its spec doesn't resolve)"
 		}
 	}
-	var ctrs []driver.Machine
-	if in.Containers != nil {
-		cs, err := in.Containers.List(ctx)
+	for _, eng := range in.Containers {
+		cs, err := eng.List(ctx)
 		if err != nil {
-			p.note("the container engine didn't list its containers (%v): dev containers weren't checked", err)
-		} else {
-			ctrs = cs
-			p.ctrMounts = containerMounts(ctrs)
-			p.planContainers(ctx, ctrs, ag)
+			p.note("the container engine didn't list its containers (%v): they weren't checked", err)
+			continue
 		}
+		p.ctrMounts = append(p.ctrMounts, containerMounts(cs)...)
+		p.planContainers(ctx, eng, cs, ag)
 	}
 	p.planVMs(ctx, machines, ag)
 	p.planTemplates(used, listed)
-	p.planLayers(machines, ag, listed)
+	p.planLayers(append(slices.Clone(machines), p.ctrMounts...), ag, listed)
 	p.planBuildDirs()
 	p.planState(append(slices.Clone(machines), p.ctrMounts...), ag)
 	p.planSeeds(used)
@@ -403,7 +442,8 @@ func (p *Plan) planVMs(ctx context.Context, machines []smolvm.MachineInfo, ag ag
 
 // planContainers is planVMs for dev containers: one of an agent that
 // isn't in mesh.yaml goes, unless it runs.
-func (p *Plan) planContainers(ctx context.Context, ctrs []driver.Machine, ag agents) {
+func (p *Plan) planContainers(ctx context.Context, eng Containers, ctrs []driver.Machine, ag agents) {
+	kSandbox, kTemplate := eng.Kinds()
 	id := spec.HomeID(p.in.Home)
 	used := map[string]string{} // image hash → why
 	for h, names := range ag.uses {
@@ -411,14 +451,14 @@ func (p *Plan) planContainers(ctx context.Context, ctrs []driver.Machine, ag age
 	}
 	for _, c := range ctrs {
 		agent := c.Labels[spec.LabelAgent]
-		it := disk.Item{Kind: KindContainer, Name: c.Name}
+		it := disk.Item{Kind: kSandbox, Name: c.Name}
 		switch {
 		case c.Labels[spec.LabelHome] != id:
 			it.Why = "made by another smolmesh home"
 			p.NotOurs = append(p.NotOurs, it)
 			continue
 		case ag.names[agent]:
-			it.Why = agent + "'s dev container"
+			it.Why = agent + "'s " + kindNoun(kSandbox)
 			if c.Running {
 				it.Why += " (running)"
 			}
@@ -428,7 +468,9 @@ func (p *Plan) planContainers(ctx context.Context, ctrs []driver.Machine, ag age
 			p.Kept = append(p.Kept, it)
 		default:
 			it.Why = agent + " isn't in mesh.yaml"
-			it.Path = spec.ContainerDir(p.in.Home, agent)
+			if kSandbox == KindContainer {
+				it.Path = spec.ContainerDir(p.in.Home, agent)
+			}
 			p.Remove = append(p.Remove, it)
 			continue
 		}
@@ -436,14 +478,16 @@ func (p *Plan) planContainers(ctx context.Context, ctrs []driver.Machine, ag age
 			used[h] = c.Name + " uses it"
 		}
 	}
-	ims, err := p.in.Containers.Images(ctx)
+	ims, err := eng.Images(ctx)
 	if err != nil {
 		p.note("the container engine didn't list its images (%v): template images weren't checked", err)
 		return
 	}
 	for _, im := range ims {
-		it := disk.Item{Kind: KindImage, Name: im.Tag, Path: filepath.Join(p.in.templates(), im.Hash+".image"), Bytes: im.Bytes}
-		if !strings.HasPrefix(im.Tag, spec.ContainerImage("")) {
+		it := disk.Item{Kind: kTemplate, Name: im.Tag, Path: filepath.Join(p.in.templates(), im.Hash+".image"), Bytes: im.Bytes}
+		if kTemplate == KindRootfs {
+			it.Name, it.Path = im.Hash, im.Tag
+		} else if !strings.HasPrefix(im.Tag, spec.ContainerImage("")) {
 			it.Path = "" // the devcontainer CLI's: no marker of its own
 		}
 		switch {
@@ -865,8 +909,11 @@ func (p *Plan) Do(ctx context.Context) Result {
 			}
 		}
 	}
-	if p.in.Containers != nil && running != nil {
-		if cs, err := p.in.Containers.List(ctx); err == nil {
+	for _, eng := range p.in.Containers {
+		if running == nil {
+			break
+		}
+		if cs, err := eng.List(ctx); err == nil {
 			for _, m := range containerMounts(cs) {
 				for _, f := range m.Folders {
 					running["mount:"+filepath.Clean(f.Host)] = true
@@ -890,8 +937,14 @@ func (p *Plan) Do(ctx context.Context) Result {
 			default:
 				err = p.in.VMs.Delete(ctx, it.Name)
 			}
+		case KindSandbox:
+			err = p.engine(KindSandbox).Delete(ctx, it.Name)
+		case KindRootfs:
+			err = p.removeLocked(p.in.templates(), it.Name, func() error {
+				return p.engine(KindSandbox).RemoveImage(ctx, it.Path)
+			})
 		case KindContainer:
-			if err = p.in.Containers.Delete(ctx, it.Name); err == nil && it.Path != "" {
+			if err = p.engine(KindContainer).Delete(ctx, it.Name); err == nil && it.Path != "" {
 				os.RemoveAll(it.Path) // its devcontainer.json and relay.json
 			}
 		case KindImage:
@@ -900,7 +953,7 @@ func (p *Plan) Do(ctx context.Context) Result {
 				hash = strings.TrimSuffix(filepath.Base(it.Path), ".image")
 			}
 			err = p.removeLocked(p.in.templates(), hash, func() error {
-				if err := p.in.Containers.RemoveImage(ctx, it.Name); err != nil {
+				if err := p.engine(KindContainer).RemoveImage(ctx, it.Name); err != nil {
 					return err
 				}
 				if it.Path != "" {

@@ -107,7 +107,7 @@ func machineOf(goos, arch string, man setup.Manifest, login ui.Login, unset stri
 	switch {
 	case man.Sandbox == setup.SandboxSmolvm:
 		vm.Available = true
-	case man.Sandbox == setup.SandboxNone:
+	case man.Sandbox == setup.SandboxNone, man.Sandbox == setup.SandboxGVisor:
 		vm.Why = man.SandboxWhy
 		if u := man.Upgrade; u != nil {
 			vm.Upgrade = &ui.Upgrade{Command: u.Command, Then: u.Then}
@@ -115,14 +115,16 @@ func machineOf(goos, arch string, man setup.Manifest, login ui.Login, unset stri
 	default:
 		vm.Why = unset
 	}
-	gv := ui.Sandbox{ID: config.IsolationGVisor, Label: "gVisor sandbox", Detail: "a user-space kernel for Linux machines without a hypervisor", Isolated: true,
-		Why: "not built yet: it's planned for Linux machines without KVM"}
+	gv := gvisorSandbox(goos, man.GVisor, unset)
 	none := ui.Sandbox{ID: config.IsolationNone, Label: "No isolation", Available: true,
 		Detail: "your own Claude Code on this machine, as you: it can read and change everything your account can, so it asks before each tool use"}
 	m.Sandboxes = []ui.Sandbox{vm, gv, devcontainerSandbox(goos, man.Container, unset), none}
 	m.Default = config.IsolationNone
-	if vm.Available {
+	switch {
+	case vm.Available:
 		m.Default = config.IsolationVM
+	case gv.Available:
+		m.Default = config.IsolationGVisor
 	}
 	m.Logins = []ui.Login{login}
 	m.Harnesses = []ui.Choice{
@@ -203,6 +205,27 @@ func devcontainerSandbox(goos string, c *setup.Container, unset string) ui.Sandb
 		sb.Detail = kind + " runs as root here, so an escape from the container is root on this machine: " + sb.Detail
 	default:
 		sb.Detail = kind + " in its own Linux VM: " + sb.Detail
+	}
+	return sb
+}
+
+// gvisorSandbox is the gVisor card: a user-space kernel, rootless, for
+// Linux machines without a usable hypervisor.
+func gvisorSandbox(goos string, g *setup.GVisor, unset string) ui.Sandbox {
+	sb := ui.Sandbox{ID: config.IsolationGVisor, Label: "gVisor sandbox", Isolated: true,
+		Detail: "a user-space kernel (gVisor), rootless: only its project folder and the hosts you allow; slower than a microVM on builds, and CPU and memory limits aren't enforced"}
+	switch {
+	case goos != "linux":
+		sb.Why = "gVisor runs only on Linux"
+	case g == nil:
+		sb.Why = unset
+	case g.Ready():
+		sb.Available = true
+	default:
+		sb.Why = g.Why
+		if u := g.Upgrade; u != nil {
+			sb.Upgrade = &ui.Upgrade{Command: u.Command, Then: u.Then}
+		}
 	}
 	return sb
 }

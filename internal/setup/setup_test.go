@@ -191,6 +191,7 @@ func newMachine(t *testing.T, kvm bool, rexDeb []byte) *machine {
 	m := &machine{onPath: map[string]string{}, version: map[string]string{}}
 	m.o = Options{
 		Home: t.TempDir(), User: t.TempDir(), GOOS: "linux", GOARCH: "arm64", HTTP: srv.Client(),
+		GVisorAssets: map[string]asset{}, Userns: func() bool { return false },
 		KVM: func() KVMAccess {
 			if kvm {
 				return KVMOK
@@ -388,5 +389,29 @@ func TestWithKVMNoClaudeStep(t *testing.T) {
 	_, _ = Ensure(context.Background(), m.o, m.rep())
 	if len(m.installed) != 0 {
 		t.Errorf("a host with a sandbox installed Claude: %v", m.installed)
+	}
+}
+
+// A sandboxed machine gets the user's Claude Code only when an agent sets
+// isolation: none, once.
+func TestEnsureHostClaudeOnASandboxedMachine(t *testing.T) {
+	m := newMachine(t, false, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))
+	m.o.GVisorAssets, m.o.Run = gvisorAssetsFor(t, m.o.Run)
+	man, err := Ensure(context.Background(), m.o, m.rep())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if man.Sandbox != SandboxGVisor || man.Claude != nil || len(m.installed) != 0 {
+		t.Fatalf("setup installed Claude on a sandboxed machine: %+v", man.Claude)
+	}
+	p, err := EnsureHostClaude(context.Background(), m.o, m.rep())
+	if err != nil || p == "" || len(m.installed) != 1 {
+		t.Fatalf("%q %v, installer runs %v", p, err, m.installed)
+	}
+	if man, _ = Load(m.o.Home); man.Claude == nil {
+		t.Error("the manifest doesn't record it")
+	}
+	if _, err := EnsureHostClaude(context.Background(), m.o, m.rep()); err != nil || len(m.installed) != 1 {
+		t.Errorf("second call: %v, installer runs %v", err, m.installed)
 	}
 }

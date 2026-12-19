@@ -139,6 +139,12 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	if s, err = b.resolveFor(a); err != nil {
 		return
 	}
+	if b.cfg.HostTool != nil && b.unisolated(s) {
+		// Before the plan, which runs the harness it finds installed.
+		if err = b.cfg.HostTool(ctx, s.Harness, rep); err != nil {
+			return
+		}
+	}
 	has := spec.HasConversation(s.StateDir(b.cfg.Dir), s.Workdir())
 	if p, err = spec.PlanSpawn(s, b.planEnvWith(func(e *spec.Env) { e.HasConversation = has; e.GitObjects = b.gitObjectsOf(a) })); err != nil {
 		return
@@ -179,6 +185,10 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 		tpls, vmd := b.templatesOf(p), b.vmOf(s)
 		if p.Isolation == spec.IsolationContainer && b.cfg.Container == nil {
 			err = errors.New("isolation: devcontainer: this daemon has no container driver")
+			return
+		}
+		if p.Isolation == spec.IsolationGVisor && b.cfg.GVisor == nil {
+			err = errors.New("isolation: gvisor: this daemon has no gVisor driver")
 			return
 		}
 		var have bool
@@ -295,6 +305,9 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 		if c := p.Container; c != nil {
 			rep.Info(progress.StepVM, "mounts: "+strings.Join(c.Mounts, ", "), map[string]any{"mounts": c.Mounts})
 			rep.Info(progress.StepVM, egressMsg(c.Relay.Allow)+"; no network of its own: everything goes through the daemon's proxy", map[string]any{"egress": c.Relay.Allow})
+			if c.Note != "" {
+				rep.Info(progress.StepVM, c.Note, nil)
+			}
 		} else if create := createArgv(p); create != nil && p.Container == nil {
 			short, full, md := mounts(create, b.mesh().Home)
 			rep.Info(progress.StepVM, "mounts: "+short, map[string]any{"mounts": md, progress.DetailFull: "mounts: " + full})
@@ -436,6 +449,9 @@ func createArgv(p *spec.Plan) []string {
 			return c.Argv
 		}
 		if p.Container != nil && len(c.Argv) > 1 && c.Argv[0] == "devcontainer" && c.Argv[1] == "up" {
+			return c.Argv
+		}
+		if _, ok := spec.GVisorCreate(c.Argv); ok && p.Container != nil {
 			return c.Argv
 		}
 	}

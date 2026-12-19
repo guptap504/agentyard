@@ -73,6 +73,7 @@ const RexTeam = "AG92C3PT77"
 // Sandboxes an agent can run in.
 const (
 	SandboxSmolvm = "smolvm" // a microVM: Hypervisor.framework or KVM
+	SandboxGVisor = "gvisor" // a rootless gVisor sandbox: Linux without a usable hypervisor
 	SandboxNone   = "none"   // none this user can use here: agents run unisolated, as the user
 )
 
@@ -87,7 +88,7 @@ type Tool struct {
 type Manifest struct {
 	Pins       string `json:"pins"` // the pins it was made for; others mean run setup again
 	Platform   string `json:"platform"`
-	Sandbox    string `json:"sandbox"`               // SandboxSmolvm or SandboxNone
+	Sandbox    string `json:"sandbox"`               // SandboxSmolvm, SandboxGVisor or SandboxNone
 	SandboxWhy string `json:"sandbox_why,omitempty"` // why none
 	// Upgrade is the one step, as root, that would give this machine a
 	// sandbox. smolmesh never runs it: it shows it, so the user knows.
@@ -98,7 +99,10 @@ type Manifest struct {
 	// Container is the engine for isolation: devcontainer, and why it
 	// can't run here when it can't.
 	Container *Container `json:"container,omitempty"`
-	Checked   time.Time  `json:"checked"`
+	// GVisor is gVisor for isolation: gvisor (and the machine's sandbox
+	// where smolvm can't run).
+	GVisor  *GVisor   `json:"gvisor,omitempty"`
+	Checked time.Time `json:"checked"`
 }
 
 // Upgrade is a step only an admin can take, and what it gives.
@@ -109,7 +113,9 @@ type Upgrade struct {
 }
 
 // pins identifies this build's pins.
-func pins() string { return "smolvm " + SmolvmVersion + ", rex " + RexVersion }
+func pins() string {
+	return "smolvm " + SmolvmVersion + ", rex " + RexVersion + ", gvisor " + GVisorVersion
+}
 
 // Options is the machine setup works on. Zero values are the real one.
 type Options struct {
@@ -123,6 +129,9 @@ type Options struct {
 	HTTP *http.Client
 	// KVM says whether this user can open /dev/kvm (kvmAccess).
 	KVM func() KVMAccess
+	// Userns reports Ubuntu's AppArmor userns restriction (nil: read it
+	// from /proc).
+	Userns func() bool
 	// Username is the account setup runs as (for the upgrade command).
 	Username string
 	// LookPath finds a program on the PATH, runtime/bin excluded.
@@ -131,7 +140,7 @@ type Options struct {
 	// ~/Applications). Rex is installed into the last.
 	Apps []string
 	// Assets swaps the downloads (tests).
-	SmolvmAssets, RexAssets map[string]asset
+	SmolvmAssets, RexAssets, GVisorAssets map[string]asset
 }
 
 func (o *Options) fill() {
@@ -215,12 +224,15 @@ func Load(home string) (m Manifest, ok bool) {
 			}
 		}
 	}
-	if m.Rex == nil || m.Container == nil {
+	if m.Rex == nil || m.Container == nil || m.GVisor == nil {
 		return m, false
 	}
 	// A sandbox that has become usable (the admin step was taken) means
-	// setting up again, to install smolvm and switch to it.
-	if m.Sandbox == SandboxNone && runtime.GOOS == "linux" && kvmAccess() == KVMOK {
+	// setting up again, to install it and switch to it.
+	if m.Sandbox != SandboxSmolvm && runtime.GOOS == "linux" && kvmAccess() == KVMOK {
+		return m, false
+	}
+	if !m.GVisor.Ready() && m.GVisor.Upgrade != nil && fileExists(AppArmorProfilePath) {
 		return m, false
 	}
 	return m, true
@@ -257,6 +269,32 @@ func Check(ctx context.Context, o Options, rep *progress.Reporter) (Manifest, er
 	return run(ctx, o, rep, false)
 }
 
+// EnsureHostClaude links (or installs, as the user) the Claude Code that
+// unisolated agents run, on a machine whose agents are otherwise
+// sandboxed: setup leaves it out there until an agent sets isolation:
+// none. It records it in the manifest and returns its path.
+func EnsureHostClaude(ctx context.Context, o Options, rep *progress.Reporter) (string, error) {
+	o.fill()
+	if m, ok := Load(o.Home); ok && m.Claude != nil && fileExists(m.Claude.Path) {
+		return m.Claude.Path, nil
+	}
+	if p := filepath.Join(BinDir(o.Home), "claude"); fileExists(p) {
+		return p, nil
+	}
+	c, err := ensureClaude(ctx, o, rep, true)
+	if err != nil {
+		return "", err
+	}
+	if m, ok := Load(o.Home); ok {
+		m.Claude = c
+		b, _ := json.MarshalIndent(m, "", "  ")
+		if err := writeFile(manifestFile(o.Home), append(b, '\n'), 0o644); err != nil {
+			return "", err
+		}
+	}
+	return c.Path, nil
+}
+
 // ErrMissing is Check's error when something would be installed.
 var ErrMissing = errors.New("setup needed: run smolmesh setup")
 
@@ -275,13 +313,19 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 
 	rep.Begin(StepSandbox)
 	m.Sandbox, m.SandboxWhy, m.Upgrade = sandboxOf(ctx, o)
-	if m.Sandbox != SandboxNone {
-		rep.OK(StepSandbox, "agents run in smolvm microVMs ("+hypervisorName(o.GOOS)+")", map[string]any{"sandbox": m.Sandbox})
-	} else {
+	unisolated := func() {
 		rep.Warn(StepSandbox, fmt.Sprintf("agents here run without isolation, as %s: they can read and change everything this account can (%s)", o.Username, m.SandboxWhy), map[string]any{"sandbox": m.Sandbox})
 		if u := m.Upgrade; u != nil {
 			rep.Info(StepSandbox, fmt.Sprintf("to give them %s, an admin runs once: %s; then %s (smolmesh never runs it itself)", u.Gives, u.Command, u.Then), map[string]any{"upgrade": u.Command})
 		}
+	}
+	switch {
+	case m.Sandbox != SandboxNone:
+		rep.OK(StepSandbox, "agents run in smolvm microVMs ("+hypervisorName(o.GOOS)+")", map[string]any{"sandbox": m.Sandbox})
+	case o.GOOS == "linux":
+		rep.Info(StepSandbox, "no usable hypervisor ("+m.SandboxWhy+"): gVisor is checked below", nil)
+	default:
+		unisolated()
 	}
 
 	missing := false
@@ -308,6 +352,22 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 	}
 	m.Rex = t
 	m.Container = ensureContainer(ctx, o, rep, install)
+	m.GVisor = ensureGVisor(ctx, o, rep, install)
+	switch {
+	case m.Sandbox != SandboxNone || o.GOOS != "linux":
+	case m.GVisor.Ready():
+		// No hypervisor, but gVisor runs: agents are isolated after all.
+		m.Sandbox = SandboxGVisor
+		rep.OK(StepSandbox, "agents run in rootless gVisor sandboxes (no usable hypervisor here: "+m.SandboxWhy+")", map[string]any{"sandbox": m.Sandbox})
+		if u := m.Upgrade; u != nil {
+			rep.Info(StepSandbox, fmt.Sprintf("for %s instead (stronger, and faster on builds), an admin runs once: %s; then %s", u.Gives, u.Command, u.Then), map[string]any{"upgrade": u.Command})
+		}
+	default:
+		if m.Upgrade == nil && m.GVisor.Upgrade != nil {
+			m.Upgrade = m.GVisor.Upgrade
+		}
+		unisolated()
+	}
 	if m.Sandbox == SandboxNone {
 		// Unisolated agents run this account's own Claude Code.
 		c, err := ensureClaude(ctx, o, rep, install)
@@ -370,7 +430,7 @@ func sandboxOf(ctx context.Context, o Options) (string, string, *Upgrade) {
 			Gives:   "isolation in smolvm microVMs",
 		}
 	default:
-		// No hardware virtualization: gVisor's sandbox (P16) isn't built yet.
+		// No hardware virtualization: gVisor, if it runs (ensureGVisor).
 		return SandboxNone, "this machine has no /dev/kvm, as most cloud VMs don't", nil
 	}
 }

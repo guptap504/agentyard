@@ -470,7 +470,7 @@ func (b *Builder) fill(ctx context.Context, l spec.LayerPlan) error {
 	rep.Info(progress.StepTemplate, fmt.Sprintf("filling layer %s (%s) from %s", l.Title, l.Key, strings.Join(l.Hosts, ", ")), map[string]any{"layer": l.Key})
 	for i, c := range l.Cmds {
 		what := describe(c.Argv)
-		if isCmd(c.Argv, "machine", "exec") || describe(c.Argv) == "run" {
+		if isCmd(c.Argv, "machine", "exec") || isCmd(c.Argv, "gvisor", "run") || describe(c.Argv) == "run" {
 			what = "install " + l.Title
 		}
 		if b.OnProgress != nil {
@@ -528,6 +528,16 @@ func describe(argv []string) string {
 			return "run"
 		}
 		return argv[1]
+	}
+	if argv[0] == "gvisor" {
+		switch argv[1] {
+		case "pull":
+			return "pull " + argv[2]
+		case "run":
+			return "run (init in a sandbox)"
+		case "commit":
+			return "commit"
+		}
 	}
 	d := argv[1] + " " + argv[2]
 	if d == "machine start" {

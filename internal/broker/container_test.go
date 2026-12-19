@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,4 +114,84 @@ func failures(evs []progress.Event) []progress.Event {
 		}
 	}
 	return out
+}
+
+// fakeRunsc is the gVisor driver's create: the sandbox's name is its
+// bundle dir's, and its labels are the bundle's annotations.
+type fakeRunsc struct{ *fake.VM }
+
+func (e fakeRunsc) Create(ctx context.Context, argv []string) error {
+	dir, ok := spec.GVisorCreate(argv)
+	if !ok {
+		return errors.New("not a gvisor create")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		return err
+	}
+	var cfg struct{ Annotations map[string]string }
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		return err
+	}
+	vargv := []string{"gvisor", "create", "--name", filepath.Base(dir)}
+	for k, v := range cfg.Annotations {
+		vargv = append(vargv, "--label", k+"="+v)
+	}
+	return e.VM.Create(ctx, vargv)
+}
+
+func withGVisor(vm *fake.VM, tpl *fake.Templates, hn *fake.Harness, machine bool) option {
+	return func(_ *harness, c *Config) {
+		c.GVisor, c.GVisorTemplates, c.ContainerHarness = fakeRunsc{vm}, tpl, hn
+		c.GVisorEnv = &spec.GVisorEnv{Runsc: "/opt/runsc", Root: "/opt/state"}
+		if machine {
+			c.Isolation = spec.IsolationGVisor
+		}
+	}
+}
+
+// On a machine whose sandbox is gVisor, agents run in it by default:
+// made, started and rendered by the gVisor driver, never smolvm.
+func TestGVisorAgentRunsOnTheGVisorDriver(t *testing.T) {
+	var log eventLog
+	gv, tpl, hn := fake.NewVM(), fake.NewTemplates(), &fake.Harness{}
+	h := newHarness(t, withEvents(&log), withGVisor(gv, tpl, hn, true))
+	s := h.b.specOf("backend")
+	tpl.Build(context.Background(), spec.TemplatePlan{Hash: s.TemplateHash()})
+	h.up("backend")
+	if c := h.vm.Calls(); len(c) != 0 {
+		t.Errorf("smolvm calls for a gVisor agent: %v", c)
+	}
+	if n := len(gv.Creates()); n != 1 {
+		t.Fatalf("gVisor creates: %d", n)
+	}
+	if _, err := os.Stat(filepath.Join(spec.GVisorDir(h.dir, "backend-agent"), "config.json")); err != nil {
+		t.Errorf("no bundle: %v", err)
+	}
+	if r := hn.Renders(); len(r) == 0 {
+		t.Error("the sandbox harness didn't render")
+	}
+	ls := h.rex.Launches()
+	if launch := strings.Join(ls[len(ls)-1].Argv, " "); !strings.Contains(launch, "/opt/runsc --root /opt/state --rootless exec") {
+		t.Errorf("launch: %s", launch)
+	}
+	evs := log.take("backend")
+	if e := find(t, evs, progress.StepVM, progress.Info); !strings.Contains(e.Msg, "mounts: ") {
+		t.Errorf("mounts: %q", e.Msg)
+	}
+	noted := false
+	for _, e := range evs {
+		noted = noted || e.Msg == spec.GVisorNote
+	}
+	if !noted {
+		t.Error("the start doesn't say cpus and memory aren't enforced")
+	}
+	if err := h.b.Stop("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(time.Second)
+	h.up("backend")
+	if n := len(gv.Creates()); n != 1 {
+		t.Errorf("a second start remade the sandbox (%d creates)", n)
+	}
 }

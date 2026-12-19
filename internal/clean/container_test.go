@@ -18,6 +18,7 @@ type fakeContainers struct {
 	deleted []string
 }
 
+func (f *fakeContainers) Kinds() (string, string)                        { return KindContainer, KindImage }
 func (f *fakeContainers) List(context.Context) ([]driver.Machine, error) { return f.ms, nil }
 func (f *fakeContainers) Delete(_ context.Context, n string) error {
 	f.deleted = append(f.deleted, n)
@@ -58,7 +59,7 @@ func TestCleanDevContainers(t *testing.T) {
 	os.MkdirAll(gen, 0o755)
 	os.WriteFile(filepath.Join(gen, "devcontainer.json"), []byte("{}"), 0o644)
 
-	p, err := Make(context.Background(), Inputs{Home: home, Mesh: m, Containers: fc})
+	p, err := Make(context.Background(), Inputs{Home: home, Mesh: m, Containers: []Containers{fc}})
 	if err != nil {
 		t.Fatal(err)
 	}

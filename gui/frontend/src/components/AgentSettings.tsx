@@ -131,7 +131,8 @@ export function AgentSettings() {
                 tab={tab}
                 setTab={setTab}
                 vmLess={vmLess}
-                contained={iso === "devcontainer"}
+                contained={iso === "devcontainer" || iso === "gvisor"}
+                gvisor={iso === "gvisor"}
                 askAuth={askAuth}
                 attention={askAuth || !!keyBad}
               />

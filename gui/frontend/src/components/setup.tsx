@@ -393,9 +393,9 @@ export function ModelPicker({ machine, harness, value, onChange }: { machine: Ma
 // HarnessNeedsVM warns when the harness can't run without isolation.
 export function harnessNeedsVM(m: Machine, harness: string, iso: string): string {
   const eff = isolationOf(m, iso);
-  if ((eff !== "none" && eff !== "devcontainer") || harnessOf(harness) === "claude") return "";
+  if ((eff !== "none" && eff !== "devcontainer" && eff !== "gvisor") || harnessOf(harness) === "claude") return "";
   const h = (m.harnesses ?? []).find((x) => x.id === harnessOf(harness));
-  const how = eff === "none" ? "with no isolation" : "in a dev container";
+  const how = eff === "none" ? "with no isolation" : eff === "gvisor" ? "in a gVisor sandbox" : "in a dev container";
   return `${h?.label ?? harness} runs only in a microVM so far: ${how} it won't start.`;
 }
 

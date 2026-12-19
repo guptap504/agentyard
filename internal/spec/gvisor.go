@@ -1,0 +1,407 @@
+package spec
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	toollayer "github.com/smolmesh/smolmesh/internal/layer"
+)
+
+// ErrNoGVisor: the spec asks for gVisor, and this machine can't run it.
+var ErrNoGVisor = errors.New("isolation: gvisor can't run here")
+
+// GVisorEnv is this machine's gVisor (runsc), as a plan needs it.
+type GVisorEnv struct {
+	Runsc string // the runsc binary setup installed
+	Root  string // runsc's state dir (--root), per smolmesh home
+	Arch  string // the image architecture to pull (amd64, arm64)
+	// Why says why gVisor can't run here; "" when it can.
+	Why string
+}
+
+// GVisorDir holds a gVisor sandbox's bundle (config.json) and relay.json,
+// by sandbox name: in the smolmesh home, out of the agent's reach.
+func GVisorDir(home, sandbox string) string { return filepath.Join(home, "sandboxes", sandbox) }
+
+// GVisorRootfs is a template's root filesystem: a plain folder, shared
+// read-only by every sandbox of that template (each writes to its own
+// overlay).
+func GVisorRootfs(home, hash string) string { return filepath.Join(home, "templates", hash+".rootfs") }
+
+// RunscGlobal is runsc's global flags for this home: rootless, with its
+// state in the home.
+func RunscGlobal(g *GVisorEnv) []string {
+	return []string{g.Runsc, "--root", g.Root, "--rootless"}
+}
+
+// GVisorExec runs argv in the agent's sandbox, interactively (its Rex
+// windows; runsc gives the process the window's terminal). No argv: a
+// login shell.
+func GVisorExec(g *GVisorEnv, name, tz, workdir string, argv []string) []string {
+	if workdir == "" {
+		workdir = "/workspace"
+	}
+	out := append(RunscGlobal(g), "exec", "--cwd", workdir, "--env", "COLORTERM=truecolor", "--env", "TZ="+tz)
+	if len(argv) == 0 {
+		out = append(out, "--env", "SHELL=/bin/bash", name)
+		return append(out, LoginShell...)
+	}
+	return append(append(out, name), argv...)
+}
+
+// gvisorUnsupported says what a gVisor sandbox can't do yet, "" if it can
+// run s.
+func gvisorUnsupported(s *Spec) string {
+	switch {
+	case s.Harness != "claude":
+		return s.Harness + " runs only in a microVM so far; a gVisor sandbox runs Claude Code"
+	case s.RexInVM():
+		return "rex: vm puts a Rex server in a VM; use rex: host"
+	case s.Worker() || s.Lifecycle == "ephemeral":
+		return "ephemeral workers (a fresh clone per task) need a microVM"
+	}
+	return ""
+}
+
+// GVisorNote is what a gVisor agent doesn't get that a VM does.
+const GVisorNote = "cpus and memory aren't enforced (a rootless sandbox gets no cgroup of its own)"
+
+// PlanGVisor lays out the spawn of an agent in a rootless gVisor sandbox
+// (P16): a template rootfs folder pulled and built without docker, an OCI
+// bundle from the spec, no network of its own, and the same relay, swap
+// proxy and tool layers as a dev container.
+func PlanGVisor(s *Spec, env Env) (*Plan, error) {
+	g := env.GVisor
+	if g == nil || g.Runsc == "" {
+		return nil, fmt.Errorf("%w: gVisor isn't installed (smolmesh setup installs it on Linux)", ErrNoGVisor)
+	}
+	if why := gvisorUnsupported(s); why != "" {
+		return nil, fmt.Errorf("isolation: gvisor: %s", why)
+	}
+	hash := s.TemplateHash()
+	rootfs := GVisorRootfs(env.Dir, hash)
+	state := s.StateDir(env.Dir)
+	workdir := s.Workdir()
+	guestDir := env.GuestDir
+	if guestDir == "" {
+		guestDir = filepath.Join(env.Dir, "guest")
+	}
+	name := s.VMName()
+	dir := GVisorDir(env.Dir, name)
+	p := &Plan{Address: s.Address(), Isolation: IsolationGVisor}
+
+	// 1. Template: the image pulled into a folder, then the same init.sh
+	// as a VM template, in a sandbox with the host's network, on an
+	// overlay (only there can apt and dpkg chown to other users), copied
+	// out into the template folder.
+	buildDir := filepath.Join(env.Dir, "templates", "build", hash+"-gvisor")
+	initSh, err := s.InitScript()
+	if err != nil {
+		return nil, err
+	}
+	build := []string{"gvisor", "run", "--net", "host", "-v", buildDir + ":/smolmesh-build:ro", "-v", rootfs + ".new:/out"}
+	if !s.HarnessLayered() {
+		env := append([]string(nil), claudeEnv...)
+		sort.Strings(env)
+		for _, e := range env {
+			build = append(build, "-e", e)
+		}
+	}
+	build = append(build, rootfs+".base", "--", "sh", "-c", "sh /smolmesh-build/init.sh && sh /smolmesh-build/export.sh")
+	p.Template = TemplatePlan{
+		Hash: hash, Image: rootfs,
+		Path:     filepath.Join(env.Dir, "templates", hash+".gvisor"),
+		Inputs:   s.TemplateInputs(),
+		BuildDir: buildDir,
+		Files: []RenderedFile{
+			{Path: filepath.Join(buildDir, "init.sh"), Purpose: initPurpose(s), Content: initSh},
+			{Path: filepath.Join(buildDir, "export.sh"), Purpose: "copies the built root filesystem out of the build sandbox's overlay", Content: gvisorExport},
+		},
+		Build: []Cmd{
+			{Argv: []string{"gvisor", "pull", s.Toolchain.Image, rootfs + ".base"}},
+			{Argv: build},
+			{Argv: []string{"gvisor", "commit", rootfs + ".new", rootfs, rootfs + ".base"}},
+		},
+	}
+	tools, err := s.ToolLayers()
+	if err != nil {
+		return nil, err
+	}
+	p.Template.Layers = gvisorLayerPlans(env.Dir, rootfs, tools)
+
+	// 2. Credentials: placeholders, swapped in by the daemon's proxy.
+	sandboxCredentials(s, env, p, "a gVisor sandbox")
+
+	// 3. The sandbox: config.json (the OCI bundle) and relay.json.
+	ws := s.Path
+	if s.Kind != KindProject {
+		ws = filepath.Join(dir, "workspace") // an orchestrator has no folder of its own
+	}
+	binds := append([][3]string{{ws, "/workspace", ""}}, sandboxBinds(s, env, state, guestDir, tools)...)
+	var shown []string
+	for _, b := range binds {
+		m := b[0] + ":" + b[1]
+		if b[2] == "ro" {
+			m += ":ro"
+		}
+		shown = append(shown, m)
+	}
+	cenv := sandboxEnv(s, env, tools, name)
+	// Only this user's uid is mapped, so the agent is the sandbox's root
+	// (a non-root uid couldn't write /workspace); Claude's skip mode
+	// allows root when it knows it's sandboxed.
+	cenv["USER"], cenv["HOME"], cenv["IS_SANDBOX"] = "root", "/root", "1"
+	if cenv["PATH"] == "" {
+		cenv["PATH"] = toollayer.BasePath
+	}
+	relay := sandboxRelay(s, env, name)
+	labels := map[string]string{LabelAgent: s.Name, LabelTemplate: hash}
+	bundle := Bundle{Rootfs: rootfs, Args: []string{"sleep", "infinity"}, Env: cenv, Cwd: workdir, Hostname: name, Binds: binds, Annotations: labels}
+	pre, err := bundle.JSON()
+	if err != nil {
+		return nil, err
+	}
+	relayJSON, err := marshal(relay)
+	if err != nil {
+		return nil, err
+	}
+	// smolmesh.create hashes everything the sandbox is made with.
+	labels[LabelCreate] = argvHash([]string{pre, relayJSON})
+	bundle.Annotations = map[string]string{LabelHome: HomeID(env.Dir)}
+	for k, v := range labels {
+		bundle.Annotations[k] = v
+	}
+	cfg, err := bundle.JSON()
+	if err != nil {
+		return nil, err
+	}
+	p.Container = &ContainerPlan{
+		Engine: g.Runsc, Dir: dir, EnvFile: filepath.Join(state, "env"), Mounts: shown, Relay: relay, Note: GVisorNote,
+		Files: []RenderedFile{
+			{Path: filepath.Join(dir, "config.json"), Purpose: "the gVisor sandbox, from the spec: rootfs, mounts, env, labels (no network: runsc --network=none)", Content: cfg},
+			{Path: filepath.Join(dir, "relay.json"), Purpose: "what the daemon's end of the relay connects: the agent socket, the egress allowlist, the ports", Content: relayJSON},
+		},
+	}
+	p.Instance = InstancePlan{
+		Name: name, Labels: labels,
+		Start: Cmd{Argv: []string{"gvisor", "start", name}},
+		Recreate: []Cmd{
+			{Argv: []string{"gvisor", "delete", name}},
+			{Argv: []string{"gvisor", "create", dir}},
+			{Argv: []string{"gvisor", "start", name}},
+		},
+	}
+
+	// 4. Claude's config, as in a VM: the state dir is /state.
+	if err := claudeRender(s, p, filepath.Join(state, "claude"), workdir); err != nil {
+		return nil, err
+	}
+
+	// 5. Rex: the agent window runs Claude in the sandbox.
+	sandboxRex(s, env, p, func(argv []string) []string { return GVisorExec(g, name, env.TZ, workdir, argv) })
+	return p, nil
+}
+
+// gvisorExport copies the build sandbox's root (its overlay on the
+// pulled image) into /out, the new template folder, without owners: the
+// host folder is this user's, and in a rootless sandbox every file is
+// root's anyway.
+const gvisorExport = `set -eu
+find /out -mindepth 1 -delete
+for d in /*; do
+  case "$d" in /proc|/sys|/dev|/tmp|/out|/smolmesh-build) continue ;; esac
+  cp -a --no-preserve=ownership "$d" /out/
+done
+mkdir -p /out/proc /out/sys /out/dev /out/tmp
+chmod 1777 /out/tmp
+rm -f /out/etc/resolv.conf
+echo "== template rootfs: $(du -sh /out | cut -f1)"
+`
+
+// gvisorLayerPlans plans the fills of ls in sandboxes of the template's
+// rootfs, into the same folders as a VM's or a dev container's.
+func gvisorLayerPlans(home, rootfs string, ls []toollayer.Layer) []LayerPlan {
+	dir := filepath.Join(home, toollayer.Dir)
+	byRef := map[string]toollayer.Layer{}
+	for _, l := range ls {
+		byRef[l.Ref()] = l
+	}
+	out := make([]LayerPlan, 0, len(ls))
+	for _, l := range ls {
+		var needs []string
+		for _, n := range l.Needs {
+			needs = append(needs, byRef[n].PathDirs()...)
+		}
+		staging := filepath.Join(dir, ".fill-"+l.Key())
+		run := []string{"gvisor", "run", "--net", "host", "-v", staging + ":/out"}
+		if !l.Fixed {
+			run = append(run, "-v", dir+":"+toollayer.Mount+":ro")
+		}
+		run = append(run, rootfs, "--", "sh", "-c", toollayer.FillScript(l, "/out", needs))
+		out = append(out, LayerPlan{Layer: l, Key: l.Key(), Path: filepath.Join(dir, l.Key()), Staging: staging, Cmds: []Cmd{{Argv: run}}})
+	}
+	return out
+}
+
+// Bundle is an OCI runtime bundle's config.json for rootless runsc: the
+// process runs as the sandbox's root (only this user is mapped), with
+// the default mounts and binds (host, guest, "ro" or "").
+type Bundle struct {
+	Rootfs      string
+	Args        []string
+	Env         map[string]string
+	Cwd         string
+	Hostname    string
+	Binds       [][3]string
+	Annotations map[string]string
+	Terminal    bool
+	// HostNet leaves out the network namespace: runsc --network=host
+	// needs the caller's (in one of its own, the sandbox has only lo).
+	HostNet bool
+}
+
+type ociMount struct {
+	Destination string   `json:"destination"`
+	Type        string   `json:"type"`
+	Source      string   `json:"source"`
+	Options     []string `json:"options,omitempty"`
+}
+
+// JSON renders config.json.
+func (b Bundle) JSON() (string, error) {
+	mounts := []ociMount{
+		{"/proc", "proc", "proc", nil},
+		{"/dev", "tmpfs", "tmpfs", []string{"nosuid", "strictatime", "mode=755", "size=65536k"}},
+		{"/dev/pts", "devpts", "devpts", []string{"nosuid", "noexec", "newinstance", "ptmxmode=0666", "mode=0620"}},
+		{"/dev/shm", "tmpfs", "shm", []string{"nosuid", "noexec", "nodev", "mode=1777", "size=65536k"}},
+		{"/sys", "sysfs", "sysfs", []string{"nosuid", "noexec", "nodev", "ro"}},
+		{"/tmp", "tmpfs", "tmpfs", []string{"nosuid", "nodev", "mode=1777"}},
+	}
+	for _, bd := range b.Binds {
+		mode := "rw"
+		if bd[2] == "ro" {
+			mode = "ro"
+		}
+		mounts = append(mounts, ociMount{bd[1], "bind", bd[0], []string{"rbind", mode}})
+	}
+	env := make([]string, 0, len(b.Env)+2)
+	for k, v := range b.Env {
+		env = append(env, k+"="+v)
+	}
+	if b.Env["TERM"] == "" {
+		env = append(env, "TERM=xterm-256color")
+	}
+	if b.Env["LANG"] == "" {
+		env = append(env, "LANG=C.UTF-8")
+	}
+	sort.Strings(env)
+	caps := []string{"CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FOWNER", "CAP_FSETID", "CAP_KILL", "CAP_SETGID", "CAP_SETUID",
+		"CAP_SETPCAP", "CAP_NET_BIND_SERVICE", "CAP_SYS_CHROOT", "CAP_AUDIT_WRITE"}
+	var ns []map[string]string
+	for _, t := range []string{"pid", "network", "ipc", "uts", "mount"} {
+		if t == "network" && b.HostNet {
+			continue
+		}
+		ns = append(ns, map[string]string{"type": t})
+	}
+	cwd := b.Cwd
+	if cwd == "" {
+		cwd = "/"
+	}
+	host := b.Hostname
+	if host == "" {
+		host = "sandbox"
+	}
+	cfg := map[string]any{
+		"ociVersion": "1.0.0",
+		"process": map[string]any{
+			"terminal": b.Terminal,
+			"user":     map[string]int{"uid": 0, "gid": 0},
+			"args":     b.Args,
+			"env":      env,
+			"cwd":      cwd,
+			"capabilities": map[string][]string{
+				"bounding": caps, "effective": caps, "permitted": caps,
+			},
+			"rlimits":         []map[string]any{{"type": "RLIMIT_NOFILE", "hard": 65536, "soft": 65536}},
+			"noNewPrivileges": true,
+		},
+		"root":        map[string]any{"path": b.Rootfs, "readonly": false},
+		"hostname":    host,
+		"mounts":      mounts,
+		"annotations": b.Annotations,
+		"linux":       map[string]any{"namespaces": ns},
+	}
+	return marshal(cfg)
+}
+
+// GVisorCreate is a plan's create step, for the driver: the bundle dir.
+func GVisorCreate(argv []string) (dir string, ok bool) {
+	if len(argv) == 3 && argv[0] == "gvisor" && argv[1] == "create" {
+		return argv[2], true
+	}
+	return "", false
+}
+
+// GVisorRun is a parsed `gvisor run` step (a template build or a layer
+// fill): [--net host|none] [-v host:guest[:ro]]... [-e K=V]... ROOTFS --
+// ARGV... The sandbox writes to an overlay; only its binds reach the
+// host.
+type GVisorRun struct {
+	Net    string
+	Binds  [][3]string
+	Env    map[string]string
+	Rootfs string
+	Argv   []string
+}
+
+// ParseGVisorRun parses argv (from "run").
+func ParseGVisorRun(argv []string) (GVisorRun, error) {
+	r := GVisorRun{Net: "none", Env: map[string]string{}}
+	i := 0
+	for ; i < len(argv); i++ {
+		switch a := argv[i]; a {
+		case "--net", "-v", "-e":
+			if i+1 >= len(argv) {
+				return r, fmt.Errorf("gvisor run: %s needs a value", a)
+			}
+			i++
+			v := argv[i]
+			switch a {
+			case "--net":
+				r.Net = v
+			case "-v":
+				parts := strings.SplitN(v, ":", 3)
+				if len(parts) < 2 {
+					return r, fmt.Errorf("gvisor run: -v %s isn't host:guest[:ro]", v)
+				}
+				ro := ""
+				if len(parts) == 3 && parts[2] == "ro" {
+					ro = "ro"
+				}
+				r.Binds = append(r.Binds, [3]string{parts[0], parts[1], ro})
+			case "-e":
+				k, val, _ := strings.Cut(v, "=")
+				r.Env[k] = val
+			}
+		default:
+			if r.Rootfs == "" {
+				r.Rootfs = a
+				continue
+			}
+			if a == "--" {
+				r.Argv = argv[i+1:]
+				i = len(argv)
+				continue
+			}
+			return r, fmt.Errorf("gvisor run: unexpected %q", a)
+		}
+	}
+	if r.Rootfs == "" || len(r.Argv) == 0 {
+		return r, errors.New("gvisor run: needs ROOTFS -- ARGV")
+	}
+	return r, nil
+}

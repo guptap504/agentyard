@@ -6,6 +6,7 @@ package ui
 
 import (
 	"context"
+	"github.com/smolmesh/smolmesh/internal/detect"
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/control"
@@ -49,9 +50,18 @@ type Backend interface {
 	Pause(ctx context.Context, trace string) ([]string, error)
 	Resume(ctx context.Context, trace string) ([]string, error)
 	Kill(ctx context.Context, trace string) ([]string, error)
+	// The task list: one task in full (its whole message and reply),
+	// removing finished ones (none: every finished one; kept says why
+	// some stay), and a task of the user's own for an agent.
+	Task(ctx context.Context, id string) (wire.Task, error)
+	Forget(ctx context.Context, ids []string) (removed, kept []string, err error)
+	Send(ctx context.Context, to, message string) (wire.Task, error)
 
 	// Config (mesh.yaml).
 	PlanAdd(ctx context.Context, req AddRequest) (AddPlan, error) // detection; writes nothing
+	// Toolchains are the ones a folder's files show it uses, to start
+	// the add dialog's choice with.
+	Toolchains(path string) ([]detect.Found, error)
 	Add(ctx context.Context, plan AddPlan) error
 	Settings(agent string) (Settings, error)
 	SaveSettings(agent string, s Settings) error
@@ -165,6 +175,10 @@ type AddRequest struct {
 	Detect                     bool
 	Isolation, Auth            string // as in Settings
 	Python                     string // a Python project's environment: "" (detection picks), uv, pyenv or conda
+	// Toolchains, when not nil, are exactly the ones it gets (go, node,
+	// python, rust, ruby, java, cmake), each at the version the folder's
+	// files name, else smolmesh's pinned one. nil: what the folder has.
+	Toolchains []string
 }
 
 // AddPlan is a worked-out add: what will be written.
@@ -216,6 +230,9 @@ type Settings struct {
 	// it, which swaps the layers.
 	Layers []string
 	Python string
+	// Toolchains are the ones its layers and setup give (detect's keys).
+	// Saving another list re-plans them: layers, setup lines and hosts.
+	Toolchains []string
 }
 
 // MCPServer is an agent-level MCP server: Command or URL.

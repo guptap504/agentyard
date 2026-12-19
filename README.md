@@ -99,7 +99,13 @@ The integration tests never touch your default Rex server or `~/.claude`, and ne
 make gui                            # bin/smolmesh.app on macOS (drag it to /Applications), bin/smolmesh-gui elsewhere; needs Node
 ```
 
-Every agent in a sidebar and its windows as tabs, each a live terminal in the agent's VM. Messages, Activity and Peers are buttons at the right of the top bar; Peers sets each pair of agents to not linked, one way either way, or both ways. ⌘K goes anywhere, ⌘J to whoever needs you, ⌘↑/↓ and ⌘1–9 switch agents and windows, ⌘T opens a shell in the VM, ⌘W closes it. Opening the app starts the daemon if none runs, and the daemon starts the Rex server if none runs. See `gui/README.md`.
+Every agent in a sidebar and its windows as tabs, each a live terminal in the agent's VM. Messages, Activity and Peers are buttons at the right of the top bar.
+
+- **Messages:** send a task to any agent on this machine from the box at the top; it arrives as a peer's task would (a stopped agent starts). Every task is a line, with who sent it to whom, its status and when. Click one to open the whole message and the reply: the summary, anything done differently, the commit, files and tests. Remove finished ones one at a time (✕) or all at once (**Clear finished**). Checkpoints stay, and a reply an agent hasn't had yet stays until it has.
+- **Peers:** sets each pair of agents to not linked, one way either way, or both ways.
+- **Toolchains:** adding a project, you tick the ones its sandbox gets: Go, Node.js, Python, Rust, Ruby, Java, CMake. The ones the folder's files call for start ticked, marked with the file (`in go.mod`). Each gets the version the files name, else the pinned one. Python's environment (uv, pyenv or conda) is asked only when Python is ticked. An agent's settings have the same boxes; saving another choice re-plans its layers, and its template rebuilds at the next start.
+
+⌘K goes anywhere, ⌘J to whoever needs you, ⌘↑/↓ and ⌘1–9 switch agents and windows, ⌘T opens a shell in the VM, ⌘W closes it. Opening the app starts the daemon if none runs, and the daemon starts the Rex server if none runs. See `gui/README.md`.
 
 **When a VM restarts.** Changing an agent's settings never restarts it; it shows what changed above its terminal. A restart then restarts only the agent (Claude, with its conversation) in the same VM, so shells and anything running there carry on. The VM is replaced only when its template (image, setup, MCP packages, harness version) or its VM settings (folders, network, ports, tool layers, CPUs, memory) changed, which closes its shells and loses what was installed outside `/workspace`. The app says so and asks first.
 

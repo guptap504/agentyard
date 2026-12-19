@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -217,5 +218,44 @@ func TestPythonEnvironments(t *testing.T) {
 	}
 	if PyFlavorProblem("poetry") == "" || PyFlavorProblem("conda") != "" || PyFlavorProblem("") != "" {
 		t.Error("PyFlavorProblem")
+	}
+}
+
+// Chosen toolchains: exactly those, at the folder's version when it names
+// one, else the pinned default; what the folder has but wasn't chosen is
+// left out, and an empty choice gives nothing.
+func TestChosenToolchains(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n\ngo 1.26\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"x"}`), 0o644)
+
+	tools := func(fs []Finding) (out []string) {
+		for _, f := range fs {
+			out = append(out, f.Tool+" "+f.Layer+" "+f.From)
+		}
+		return out
+	}
+	got := tools(ScanWith(dir, Options{Want: []string{"go", "python"}}))
+	want := []string{"go go@" + GoLatest["1.26"] + " go.mod go 1.26", "uv uv@" + UVVersion + " the uv Python environment", "python python@" + DebianPy + " chosen"}
+	if !slices.Equal(got, want) {
+		t.Errorf("go+python:\n got %q\nwant %q", got, want)
+	}
+	if got := tools(ScanWith(dir, Options{Want: []string{"rust", "node"}})); !slices.Equal(got, []string{"node node@" + NodeLatest[NodeDefault] + " package.json", "rust rust@" + RustDefault + " chosen"}) {
+		t.Errorf("node+rust: %q", got)
+	}
+	if got := ScanWith(dir, Options{Want: []string{}}); len(got) != 0 {
+		t.Errorf("none chosen: %q", tools(got))
+	}
+	if got := tools(ScanWith(t.TempDir(), Options{Want: []string{"go", "java", "cmake"}})); len(got) != 3 || !strings.HasPrefix(got[0], "go go@"+GoDefault+" chosen") {
+		t.Errorf("empty folder: %q", got)
+	}
+	if got := FoundIn(dir); len(got) != 2 || got[0] != (Found{"go", "go.mod"}) || got[1] != (Found{"node", "package.json"}) {
+		t.Errorf("found: %v", got)
+	}
+	if got := ToolchainsOf([]string{"go@1.27.5", "uv@0.13.17", "python@3.13"}, []string{AptPrefix + "ruby-full build-essential"}); !slices.Equal(got, []string{"go", "python", "ruby"}) {
+		t.Errorf("of an entry: %v", got)
+	}
+	if ToolchainProblem([]string{"go", "zig"}) == "" || ToolchainProblem([]string{"go", "node"}) != "" {
+		t.Error("toolchain names aren't checked")
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -234,6 +235,102 @@ type Options struct {
 	// Python is where a Python project's Python comes from: PyUV, PyPyenv
 	// or PyConda; "" picks (conda for an environment.yml, else uv).
 	Python string
+	// Want, when not nil, is exactly the toolchains to give the agent
+	// (Toolchains' keys), whatever the folder has: each at the version
+	// its files name, else the pinned default. nil: what the folder has.
+	Want []string
+}
+
+// Toolchain is one the user can choose for an agent.
+type Toolchain struct {
+	Key   string `json:"key"`
+	Title string `json:"title"`
+	// Markers are the files that show a folder uses it.
+	Markers []string `json:"markers"`
+}
+
+// Toolchains are the ones the user can choose, in the order offered. make
+// and a C compiler are in every template already.
+var Toolchains = []Toolchain{
+	{"go", "Go", []string{"go.mod"}},
+	{"node", "Node.js", []string{"package.json"}},
+	{"python", "Python", []string{"pyproject.toml", "requirements.txt", "uv.lock", "setup.py", "Pipfile", "environment.yml", "environment.yaml"}},
+	{"rust", "Rust", []string{"Cargo.toml"}},
+	{"ruby", "Ruby", []string{"Gemfile"}},
+	{"java", "Java", []string{"pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle.kts"}},
+	{"cmake", "CMake", []string{"CMakeLists.txt"}},
+}
+
+// ToolchainProblem says what's wrong with a list of toolchain keys.
+func ToolchainProblem(keys []string) string {
+	for _, k := range keys {
+		if !slices.ContainsFunc(Toolchains, func(t Toolchain) bool { return t.Key == k }) {
+			var all []string
+			for _, t := range Toolchains {
+				all = append(all, t.Key)
+			}
+			return fmt.Sprintf("toolchain %q: one of %s", k, strings.Join(all, ", "))
+		}
+	}
+	return ""
+}
+
+// Found is a toolchain the folder uses, and the file that says so.
+type Found struct {
+	Key  string `json:"key"`
+	From string `json:"from"`
+}
+
+// FoundIn are the toolchains dir's files show it uses.
+func FoundIn(dir string) []Found {
+	s := scanner{dir: dir}
+	var out []Found
+	for _, t := range Toolchains {
+		for _, m := range t.Markers {
+			if s.has(m) {
+				out = append(out, Found{t.Key, m})
+				break
+			}
+		}
+	}
+	return out
+}
+
+// ToolchainsOf are the toolchains an entry's layers and init lines give
+// (what detection wrote for it), in Toolchains' order.
+func ToolchainsOf(layers, init []string) []string {
+	has := map[string]bool{}
+	for _, r := range layers {
+		switch n, _, _ := strings.Cut(strings.TrimSpace(r), "@"); n {
+		case "go":
+			has["go"] = true
+		case "node", "pnpm", "yarn":
+			has["node"] = true
+		case "python", "uv", "pyenv", "conda":
+			has["python"] = true
+		case "rust":
+			has["rust"] = true
+		}
+	}
+	for _, l := range init {
+		for key, marks := range map[string][]string{
+			"go": {"go.dev/dl/go"}, "node": {"nodejs.org/dist", "oven-sh/bun"}, "python": {"python3", "astral-sh/uv"},
+			"rust": {"sh.rustup.rs"}, "ruby": {"ruby-full"}, "java": {"default-jdk"}, "cmake": {" cmake"},
+		} {
+			for _, m := range marks {
+				if strings.Contains(l, m) {
+					has[key] = true
+				}
+			}
+		}
+	}
+	var out []string
+	for _, t := range Toolchains {
+		if has[t.Key] {
+			out = append(out, t.Key)
+		}
+	}
+	return out
 }
 
 // The Python environments a project can have, each a tool layer.
@@ -277,6 +374,30 @@ func ScanWith(dir string, o Options) []Finding {
 		out = append(out, fn()...)
 	}
 	return out
+}
+
+// wants reports whether the scan gives toolchain key: the user chose it,
+// or (with no choice) the folder has one of its files.
+func (s scanner) wants(key string, files ...string) bool {
+	if s.opts.Want != nil {
+		return slices.Contains(s.opts.Want, key)
+	}
+	for _, f := range files {
+		if s.has(f) {
+			return true
+		}
+	}
+	return false
+}
+
+// chosen: the user chose it and the folder has none of its files.
+func (s scanner) chosen(files ...string) bool {
+	for _, f := range files {
+		if s.has(f) {
+			return false
+		}
+	}
+	return s.opts.Want != nil
 }
 
 type scanner struct {
@@ -331,11 +452,14 @@ var (
 )
 
 func (s scanner) golang() []Finding {
-	if !s.has("go.mod") {
+	if !s.wants("go", "go.mod") {
 		return nil
 	}
 	mod := s.read("go.mod")
 	from, v := "go.mod", ""
+	if s.chosen("go.mod") {
+		from = "chosen"
+	}
 	if m := toolchainLine.FindStringSubmatch(mod); m != nil {
 		v, from = m[1], "go.mod toolchain line"
 	} else if m := goLine.FindStringSubmatch(mod); m != nil {
@@ -345,7 +469,10 @@ func (s scanner) golang() []Finding {
 	}
 	note := ""
 	if v == "" {
-		v, note = GoDefault, "go.mod names no Go version: pinned to "+GoDefault
+		v = GoDefault
+		if from == "go.mod" {
+			note = "go.mod names no Go version: pinned to " + GoDefault
+		}
 	}
 	url := fmt.Sprintf("https://go.dev/dl/go%s.linux-arm64.tar.gz", v)
 	return []Finding{{
@@ -405,7 +532,7 @@ type packageJSON struct {
 }
 
 func (s scanner) node() []Finding {
-	if !s.has("package.json") {
+	if !s.wants("node", "package.json") {
 		return nil
 	}
 	var pj packageJSON
@@ -554,13 +681,17 @@ var requiresPython = regexp.MustCompile(`(?m)^requires-python\s*=\s*"([^"]*)"`)
 
 func (s scanner) python() []Finding {
 	files := []string{}
-	for _, f := range []string{"pyproject.toml", "requirements.txt", "uv.lock", "setup.py", "Pipfile", "environment.yml", "environment.yaml"} {
+	pyFiles := []string{"pyproject.toml", "requirements.txt", "uv.lock", "setup.py", "Pipfile", "environment.yml", "environment.yaml"}
+	for _, f := range pyFiles {
 		if s.has(f) {
 			files = append(files, f)
 		}
 	}
-	if len(files) == 0 {
+	if !s.wants("python", pyFiles...) {
 		return nil
+	}
+	if len(files) == 0 {
+		files = []string{"chosen"}
 	}
 	want, wantFrom := s.firstLine(".python-version"), ".python-version"
 	if want == "" {
@@ -658,10 +789,13 @@ func (s scanner) python() []Finding {
 var channelLine = regexp.MustCompile(`(?m)^\s*channel\s*=\s*"([^"]+)"`)
 
 func (s scanner) rust() []Finding {
-	if !s.has("Cargo.toml") {
+	if !s.wants("rust", "Cargo.toml") {
 		return nil
 	}
 	v, from, pinned, note := RustDefault, "Cargo.toml", true, ""
+	if s.chosen("Cargo.toml") {
+		from = "chosen"
+	}
 	runtime := rustHosts
 	if m := channelLine.FindStringSubmatch(s.read("rust-toolchain.toml")); m != nil {
 		v, from = m[1], "rust-toolchain.toml"
@@ -693,11 +827,15 @@ func (s scanner) rust() []Finding {
 }
 
 func (s scanner) ruby() []Finding {
-	if !s.has("Gemfile") {
+	if !s.wants("ruby", "Gemfile") {
 		return nil
 	}
+	from := "Gemfile"
+	if s.chosen("Gemfile") {
+		from = "chosen"
+	}
 	f := Finding{
-		Tool: "ruby", Title: "Ruby (Debian trixie's)", From: "Gemfile", Pinned: true,
+		Tool: "ruby", Title: "Ruby (Debian trixie's)", From: from, Pinned: true,
 		Apt: []string{"ruby-full", "build-essential"}, Build: []string{}, Runtime: rubyHosts, markers: []string{"ruby"},
 	}
 	want := s.firstLine(".ruby-version")
@@ -711,6 +849,9 @@ func (s scanner) ruby() []Finding {
 }
 
 func (s scanner) java() []Finding {
+	if !s.wants("java", "pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle.kts") {
+		return nil
+	}
 	switch {
 	case s.has("pom.xml"):
 		return []Finding{{Tool: "java", Title: "Java 21 + Maven (Debian trixie's)", From: "pom.xml", Pinned: true,
@@ -719,16 +860,22 @@ func (s scanner) java() []Finding {
 		return []Finding{{Tool: "java", Title: "Java 21 (Debian trixie's) for Gradle", From: "build.gradle", Pinned: true,
 			Apt: []string{"default-jdk-headless"}, Build: []string{}, Runtime: append(append([]Host{}, gradleHosts...), mavenHosts...), markers: []string{"jdk"}}}
 	}
-	return nil
+	return []Finding{{Tool: "java", Title: "Java 21 (Debian trixie's)", From: "chosen", Pinned: true,
+		Apt: []string{"default-jdk-headless"}, Build: []string{}, Runtime: mavenHosts, markers: []string{"jdk"}}}
 }
 
 func (s scanner) make() []Finding {
 	var out []Finding
-	if s.has("CMakeLists.txt") {
-		out = append(out, Finding{Tool: "cmake", Title: "CMake and a C/C++ compiler", From: "CMakeLists.txt", Pinned: true,
+	if s.wants("cmake", "CMakeLists.txt") {
+		from := "CMakeLists.txt"
+		if s.chosen("CMakeLists.txt") {
+			from = "chosen"
+		}
+		out = append(out, Finding{Tool: "cmake", Title: "CMake and a C/C++ compiler", From: from, Pinned: true,
 			Apt: []string{"build-essential", "cmake"}, Build: []string{}, Runtime: []Host{}, markers: []string{"cmake"}})
 	}
-	if s.has("Makefile") || s.has("GNUmakefile") || s.has("makefile") {
+	// make is in every template: only a scan of the folder lists it.
+	if s.opts.Want == nil && (s.has("Makefile") || s.has("GNUmakefile") || s.has("makefile")) {
 		out = append(out, Finding{Tool: "make", Title: "make", From: "Makefile", Pinned: true,
 			Apt: []string{"make"}, Build: []string{}, Runtime: []Host{}, markers: []string{" make", "build-essential"}})
 	}

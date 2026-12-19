@@ -116,6 +116,9 @@ type AddRequest struct {
 	// Python: a Python project's environment, "" (detection picks: conda
 	// for an environment.yml, else uv) | uv | pyenv | conda.
 	Python string `json:"python"`
+	// Toolchains are exactly the ones it gets (go, node, python, rust,
+	// ruby, java, cmake): at the version the folder names, else smolmesh's.
+	Toolchains []string `json:"toolchains"`
 }
 
 // AddPlan is what adding the project will write. Token names it for Add.
@@ -169,6 +172,8 @@ type Settings struct {
 	// Saving another re-runs detection with it.
 	Layers []string `json:"layers"`
 	Python string   `json:"python"`
+	// Toolchains are the ones it gets; saving another list re-plans them.
+	Toolchains []string `json:"toolchains"`
 }
 
 // Machine is what one machine offers an agent: the setup forms' choices.
@@ -261,7 +266,7 @@ func settingsOf(s ui.Settings) Settings {
 		Inbound: s.Inbound, IdleTimeout: s.IdleTimeout, Approval: s.Approval, CPUs: s.CPUs, Memory: s.Memory,
 		Egress: s.Egress, Init: s.Init, Remote: s.Remote,
 		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow,
-		MCP: []MCPServer{}, Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Layers: s.Layers, Python: s.Python}
+		MCP: []MCPServer{}, Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Layers: s.Layers, Python: s.Python, Toolchains: s.Toolchains}
 	for _, m := range s.MCP {
 		out.MCP = append(out.MCP, MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
 	}
@@ -273,7 +278,7 @@ func (s Settings) tui() ui.Settings {
 		Inbound: s.Inbound, IdleTimeout: s.IdleTimeout, Approval: s.Approval, CPUs: s.CPUs, Memory: s.Memory,
 		Egress: s.Egress, Init: s.Init, Remote: s.Remote,
 		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow,
-		Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Python: s.Python}
+		Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Python: s.Python, Toolchains: s.Toolchains}
 	for _, m := range s.MCP {
 		out.MCP = append(out.MCP, ui.MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
 	}

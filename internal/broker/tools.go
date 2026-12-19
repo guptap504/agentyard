@@ -677,12 +677,8 @@ func (b *Broker) Tasks() []wire.Task {
 	defer b.mu.Unlock()
 	var out []wire.Task
 	for _, t := range b.sortedTasks() {
-		v := t.view()
+		v := b.listView(t)
 		v.Message = oneLine(t.Message, 80)
-		if t.open() {
-			v.PeerState = b.peerState(t)
-			v.Held = b.heldKind(t)
-		}
 		out = append(out, v)
 	}
 	return out

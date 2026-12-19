@@ -73,6 +73,9 @@ type Task struct {
 	// Held is why smolmesh holds an undelivered task (smolmesh status):
 	// approval, accept, deferred or paused.
 	Held string `json:"held,omitempty"`
+	// Created and Updated (RFC 3339, UTC): in the task list only.
+	Created string `json:"created,omitempty"`
+	Updated string `json:"updated,omitempty"`
 }
 
 // OpenTasks lists a caller's open tasks: a2a_get_task with no or an

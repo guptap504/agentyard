@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { AlertTriangle, ArrowLeft, Boxes, FolderOpen, FolderPlus, Loader2, Network, PackageSearch, Tag } from "lucide-react";
+import { ToolchainPicker, toolchainNames } from "./Toolchains";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { Svc, errText, type AddPlan, type Settings } from "@/lib/api";
 import { agents, openAgent, set, show, useStore } from "@/lib/store";
 import { ErrorBox, Note, OptionSelect, PickChips, Row, Section } from "./fields";
@@ -44,6 +44,7 @@ const blank = (): Settings =>
     api_key: "",
     layers: [],
     python: "",
+    toolchains: null, // the dialog's own picker, above the tabs
   }) as Settings;
 
 // extras are the settings the add plan doesn't carry, as labels: they're
@@ -115,7 +116,10 @@ export function AddProject() {
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
   const [peers, setPeers] = useState<string[]>([]);
-  const [detect, setDetect] = useState(true);
+  // The toolchains it gets: the folder's to start with, until you change them.
+  const [tools, setTools] = useState<string[]>([]);
+  const [touched, setTouched] = useState(false);
+  const [found, setFound] = useState<Record<string, string>>({});
   const [python, setPython] = useState("");
   const [st, setSt] = useState<Settings>(blank);
   const [init, setInit] = useState("");
@@ -129,7 +133,9 @@ export function AddProject() {
       setPath("");
       setName("");
       setPeers([]);
-      setDetect(true);
+      setTools([]);
+      setTouched(false);
+      setFound({});
       setPython("");
       setSt(blank());
       setInit("");
@@ -138,6 +144,34 @@ export function AddProject() {
       setErr("");
     }
   }, [open]);
+
+  // What the folder's files call for, to tick those boxes to start with.
+  useEffect(() => {
+    if (!open || !path.trim()) {
+      setFound({});
+      return;
+    }
+    let live = true;
+    const t = setTimeout(async () => {
+      try {
+        const f = await Svc.Toolchains(path);
+        if (!live) return;
+        const m = Object.fromEntries((f ?? []).map((x) => [x.key, x.from]));
+        setFound(m);
+        if (!touched) setTools(Object.keys(m));
+      } catch {
+        /* not a folder yet */
+      }
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [open, path, touched]);
+  const chooseTools = (v: string[]) => {
+    setTouched(true);
+    setTools(v);
+  };
 
   const up =
     <K extends keyof Settings>(k: K) =>
@@ -172,7 +206,8 @@ export function AddProject() {
     try {
       // An API key is saved with the rest, once the entry is written.
       const auth = st.auth === "api_key" ? "" : st.auth;
-      setPlan(await Svc.PlanAdd({ path, name, harness: st.harness, model: st.model, peers, detect, isolation: st.isolation, auth, python }));
+      const py = tools.includes("python") ? python : "";
+      setPlan(await Svc.PlanAdd({ path, name, harness: st.harness, model: st.model, peers, detect: true, isolation: st.isolation, auth, python: py, toolchains: tools }));
     } catch (e) {
       setErr(errText(e));
     } finally {
@@ -231,23 +266,20 @@ export function AddProject() {
             <PickChips options={others} values={peers} onChange={setPeers} />
           </Row>
         )}
-        {detect && !vmLess && (
-          <Row group label="Python" icon={Boxes} hint="If it's a Python project: where its Python comes from. Each is a shared tool layer.">
+        <Row
+          group
+          label="Toolchains"
+          icon={PackageSearch}
+          disabled={vmLess && "With no isolation it uses this machine's own tools: there's no template to give them to."}
+          hint="What its sandbox gets, on top of git, curl, make and a C compiler. Ticked to start with: what the folder's files call for. Each is shared between agents and filled once."
+        >
+          <ToolchainPicker value={tools} onChange={chooseTools} found={found} disabled={!!vmLess} />
+        </Row>
+        {tools.includes("python") && !vmLess && (
+          <Row group label="Python" icon={Boxes} hint="Where its Python comes from. Each is a shared tool layer.">
             <OptionSelect value={python} onChange={setPython} options={[PYTHON_AUTO, ...PYTHON]} label="Python environment" />
           </Row>
         )}
-        <Row
-          group
-          label="Toolchain"
-          icon={PackageSearch}
-          disabled={vmLess && "With no isolation it uses this machine's own tools: there's no template to give them to."}
-          hint="Look at the folder (go.mod, package.json, Cargo.toml…) and give its VM what it needs. What you add under Access and Advanced comes on top."
-        >
-          <label className="flex items-center gap-2 pt-1">
-            <Switch checked={detect} onCheckedChange={setDetect} />
-            <span className="text-sm">{detect ? "Detect it" : "Don't detect"}</span>
-          </label>
-        </Row>
       </Section>
     </>
   );
@@ -303,7 +335,9 @@ export function AddProject() {
                     {st.isolation === "" && <span className="text-muted-foreground"> (automatic)</span>}
                   </Fact>
                   <Fact label="Login">{AUTH_LABEL[st.auth] ?? st.auth}</Fact>
-                  <Fact label="Found">{plan.found?.length ? plan.found.join(", ") : plan.skipped || "no toolchain detected"}</Fact>
+                  <Fact label="Toolchains">
+                    {vmLess ? "this machine's own (no isolation)" : plan.found?.length ? plan.found.join(", ") : plan.skipped || toolchainNames(tools)}
+                  </Fact>
                   {(plan.egress?.length ?? 0) > 0 && (
                     <Fact label="Network">
                       <span className="flex flex-wrap gap-1">

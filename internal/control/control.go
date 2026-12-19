@@ -38,6 +38,9 @@ const (
 	MethodResume  = "resume"  // TraceParams → TasksResult
 	MethodKill    = "kill"    // TraceParams → TasksResult
 	MethodEvent   = "event"   // notification, daemon → CLI: progress.Event
+	MethodTask    = "task"    // TaskParams → wire.Task in full (a Messenger daemon only)
+	MethodForget  = "forget"  // ForgetParams → ForgetResult
+	MethodSend    = "send"    // SendParams → wire.Task
 
 	// Lifecycle (a Lifecycle daemon only).
 	MethodUp       = "up"       // AgentsParams → AgentsResult (empty: every resident agent)
@@ -132,6 +135,31 @@ type Emergency interface {
 // Deferrer is a daemon with smolmesh defer.
 type Deferrer interface {
 	Defer(task string) error
+}
+
+// Messenger is a daemon whose task list the user reads and writes: one
+// task in full, removing finished ones, and sending one of their own.
+type Messenger interface {
+	TaskDetail(id string) (wire.Task, error)
+	Forget(ids []string) (removed, kept []string)
+	SendFromUser(to, message string) (wire.Task, error)
+}
+
+// ForgetParams are the tasks to remove (none: every finished task).
+type ForgetParams struct {
+	TaskIDs []string `json:"task_ids,omitempty"`
+}
+
+// ForgetResult is what was removed, and why the rest stayed.
+type ForgetResult struct {
+	Removed []string `json:"removed"`
+	Kept    []string `json:"kept,omitempty"`
+}
+
+// SendParams is a task from the user.
+type SendParams struct {
+	To      string `json:"to"`
+	Message string `json:"message"`
 }
 
 // Kinder says each agent's kind, for status.
@@ -480,6 +508,35 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 			return nil, err
 		}
 		return struct{}{}, df.Defer(p.TaskID)
+	case MethodTask, MethodForget, MethodSend:
+		ms, ok := d.(Messenger)
+		if !ok {
+			return nil, fmt.Errorf("unknown method %s", m.Method)
+		}
+		switch m.Method {
+		case MethodTask:
+			var p TaskParams
+			if err := m.DecodeParams(&p); err != nil {
+				return nil, err
+			}
+			return ms.TaskDetail(p.TaskID)
+		case MethodForget:
+			var p ForgetParams
+			if err := m.DecodeParams(&p); err != nil {
+				return nil, err
+			}
+			removed, kept := ms.Forget(p.TaskIDs)
+			if removed == nil {
+				removed = []string{}
+			}
+			return ForgetResult{Removed: removed, Kept: kept}, nil
+		default:
+			var p SendParams
+			if err := m.DecodeParams(&p); err != nil {
+				return nil, err
+			}
+			return ms.SendFromUser(p.To, p.Message)
+		}
 	case MethodPause, MethodResume, MethodKill:
 		e, ok := d.(Emergency)
 		if !ok {
@@ -672,6 +729,27 @@ func (c *Client) Pause(ctx context.Context, trace string) ([]string, error) {
 // Resume releases what Pause held.
 func (c *Client) Resume(ctx context.Context, trace string) ([]string, error) {
 	return c.traceCall(ctx, MethodResume, trace)
+}
+
+// Task is one task in full.
+func (c *Client) Task(ctx context.Context, id string) (wire.Task, error) {
+	var t wire.Task
+	err := c.call(ctx, MethodTask, TaskParams{TaskID: id}, &t)
+	return t, err
+}
+
+// Forget removes finished tasks from the list (none: every finished one).
+func (c *Client) Forget(ctx context.Context, ids []string) (ForgetResult, error) {
+	var r ForgetResult
+	err := c.call(ctx, MethodForget, ForgetParams{TaskIDs: ids}, &r)
+	return r, err
+}
+
+// Send gives an agent a task from the user.
+func (c *Client) Send(ctx context.Context, to, message string) (wire.Task, error) {
+	var t wire.Task
+	err := c.call(ctx, MethodSend, SendParams{To: to, Message: message}, &t)
+	return t, err
 }
 
 // Kill cancels the open tasks in a trace, or ("") every open task.

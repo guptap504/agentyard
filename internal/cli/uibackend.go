@@ -25,6 +25,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/setup"
 	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/ui"
+	"github.com/smolmesh/smolmesh/internal/wire"
 )
 
 // uiBackend is ui.Backend over what the commands use, for the desktop app
@@ -375,6 +376,62 @@ func (b *uiBackend) Kill(ctx context.Context, trace string) ([]string, error) {
 	return b.emergency(ctx, func(e emergency) ([]string, error) { return e.Kill(ctx, trace) })
 }
 
+// messenger is a daemon with the task list's own calls.
+type messenger interface {
+	Task(ctx context.Context, id string) (wire.Task, error)
+	Forget(ctx context.Context, ids []string) (control.ForgetResult, error)
+	Send(ctx context.Context, to, message string) (wire.Task, error)
+}
+
+func (b *uiBackend) messenger(ctx context.Context) (messenger, error) {
+	src, err := b.src(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m, ok := src.(messenger)
+	if !ok {
+		return nil, errors.New("this daemon can't show or send tasks: smolmesh daemon restart")
+	}
+	return m, nil
+}
+
+func (b *uiBackend) Task(ctx context.Context, id string) (wire.Task, error) {
+	m, err := b.messenger(ctx)
+	if err != nil {
+		return wire.Task{}, err
+	}
+	return m.Task(ctx, id)
+}
+
+func (b *uiBackend) Forget(ctx context.Context, ids []string) ([]string, []string, error) {
+	m, err := b.messenger(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	r, err := m.Forget(ctx, ids)
+	return r.Removed, r.Kept, err
+}
+
+func (b *uiBackend) Send(ctx context.Context, to, message string) (wire.Task, error) {
+	m, err := b.messenger(ctx)
+	if err != nil {
+		return wire.Task{}, err
+	}
+	return m.Send(ctx, to, message)
+}
+
+func (b *uiBackend) Toolchains(path string) ([]detect.Found, error) {
+	dir, err := config.ExpandPath(path, b.env.UserHome)
+	if err != nil {
+		return []detect.Found{}, nil // not a folder yet: nothing to show
+	}
+	found := detect.FoundIn(dir)
+	if found == nil {
+		found = []detect.Found{}
+	}
+	return found, nil
+}
+
 func (b *uiBackend) PlanAdd(ctx context.Context, req ui.AddRequest) (ui.AddPlan, error) {
 	if _, err := harnessAuth(req.Auth, ""); err != nil && req.Auth != config.AuthModes[0] {
 		return ui.AddPlan{}, err
@@ -382,7 +439,10 @@ func (b *uiBackend) PlanAdd(ctx context.Context, req ui.AddRequest) (ui.AddPlan,
 	if msg := detect.PyFlavorProblem(req.Python); msg != "" {
 		return ui.AddPlan{}, errors.New(msg)
 	}
-	p, err := b.env.planAdd(addRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, NoDetect: !req.Detect, Isolation: req.Isolation, Auth: req.Auth, Python: req.Python})
+	if msg := detect.ToolchainProblem(req.Toolchains); msg != "" {
+		return ui.AddPlan{}, errors.New(msg)
+	}
+	p, err := b.env.planAdd(addRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, NoDetect: !req.Detect, Isolation: req.Isolation, Auth: req.Auth, Python: req.Python, Toolchains: req.Toolchains})
 	if err != nil {
 		return ui.AddPlan{}, err
 	}
@@ -393,6 +453,8 @@ func (b *uiBackend) PlanAdd(ctx context.Context, req ui.AddRequest) (ui.AddPlan,
 	switch tp := p.Tool; {
 	case !req.Detect:
 		out.Skipped = "not detected (you chose skip)"
+	case req.Toolchains != nil && len(req.Toolchains) == 0:
+		out.Skipped = "none chosen: the template's base only (git, curl, make, a C compiler)"
 	case tp == nil:
 		out.Skipped = "not detected: the folder's .smolmesh.yaml couldn't be read"
 	case tp.Skipped != "":
@@ -445,6 +507,7 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 	s.Reads, s.Ports, s.Instructions = f.Reads, f.Ports, f.Instructions
 	s.Isolation = f.Isolation
 	s.Layers, s.Python = f.Layers, detect.PyFlavorOf(f.Layers)
+	s.Toolchains = detect.ToolchainsOf(f.Layers, f.Init)
 	harness := f.Harness
 	if harness == "" {
 		harness = "claude"
@@ -537,6 +600,9 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	if msg := detect.PyFlavorProblem(s.Python); msg != "" {
 		return errors.New(msg)
 	}
+	if msg := detect.ToolchainProblem(s.Toolchains); msg != "" {
+		return errors.New(msg)
+	}
 	before, err := config.ProjectEntry(b.meshFile(), b.env.UserHome, agent)
 	if err != nil {
 		return err
@@ -544,23 +610,34 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	if err := config.UpdateProject(b.meshFile(), b.env.UserHome, agent, u); err != nil {
 		return err
 	}
-	if s.Python == "" || s.Python == detect.PyFlavorOf(before.Layers) {
+	had := detect.ToolchainsOf(before.Layers, before.Init)
+	toolsChanged := s.Toolchains != nil && !sameSet(s.Toolchains, had)
+	pyChanged := s.Python != "" && s.Python != detect.PyFlavorOf(before.Layers)
+	if !toolsChanged && !pyChanged {
 		return nil
 	}
-	return b.repythonize(agent, s.Python)
+	var want []string // a Python change alone: what the folder has, as before
+	if toolsChanged {
+		want = s.Toolchains
+	}
+	return b.retool(agent, want, s.Python)
 }
 
-// repythonize re-runs detection on the agent's folder with another Python
-// environment and writes what changes (its layers, init and hosts), as
-// smolmesh detect --python X --apply does.
-func (b *uiBackend) repythonize(agent, python string) error {
+func sameSet(a, b []string) bool {
+	return len(a) == len(b) && !slices.ContainsFunc(a, func(x string) bool { return !slices.Contains(b, x) })
+}
+
+// retool re-runs detection on the agent's folder with these toolchains
+// (nil: what the folder has) and Python environment, and writes what
+// changes (its layers, init and hosts), as smolmesh detect --apply does.
+func (b *uiBackend) retool(agent string, want []string, python string) error {
 	m, err := config.LoadMesh(b.meshFile(), b.env.UserHome)
 	if err != nil {
 		return err
 	}
 	p := m.Project(agent)
 	if p == nil || p.Host != "" {
-		return fmt.Errorf("%s: its Python environment is set where it runs", agent)
+		return fmt.Errorf("%s: its toolchains are set where it runs", agent)
 	}
 	rs, err := config.LoadRepoSpec(p.Path, b.env.UserHome)
 	if err != nil {
@@ -570,14 +647,18 @@ func (b *uiBackend) repythonize(agent, python string) error {
 	if err != nil {
 		return err
 	}
-	tp := planToolchain(sp, p, rs, p.Path, detect.Options{Python: python})
+	tp := planToolchain(sp, p, rs, p.Path, detect.Options{Python: python, Want: want})
 	if tp.Skipped != "" {
-		return fmt.Errorf("python environment: %s", tp.Skipped)
+		return fmt.Errorf("toolchains: %s", tp.Skipped)
 	}
 	if !tp.changed() {
 		return nil
 	}
-	return config.SetEntryLists(b.meshFile(), b.env.UserHome, p.Name, tp.entry(p.Name, "smolmesh (Python: "+python+")"),
+	why := "smolmesh (toolchains: " + strings.Join(want, ", ") + ")"
+	if want == nil {
+		why = "smolmesh (Python: " + python + ")"
+	}
+	return config.SetEntryLists(b.meshFile(), b.env.UserHome, p.Name, tp.entry(p.Name, why),
 		tp.toolchainChanged(), len(tp.AddEgress)+len(tp.DropEgress) > 0)
 }
 

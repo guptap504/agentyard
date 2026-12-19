@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/smolmesh/smolmesh/internal/detect"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -377,12 +378,38 @@ func (s *Service) Resume(trace string) ([]string, error) {
 	defer s.forceRefresh()
 	return s.b.Resume(s.ctx, trace)
 }
+
+// Task is one task in full: its whole message and reply.
+func (s *Service) Task(id string) (wire.Task, error) { return s.b.Task(s.ctx, id) }
+
+// ForgetResult is what removing tasks did.
+type ForgetResult struct {
+	Removed []string `json:"removed"`
+	Kept    []string `json:"kept"` // why some stayed
+}
+
+// Forget removes finished tasks from Messages (none: every finished one).
+func (s *Service) Forget(ids []string) (ForgetResult, error) {
+	defer s.forceRefresh()
+	removed, kept, err := s.b.Forget(s.ctx, ids)
+	return ForgetResult{Removed: removed, Kept: kept}, err
+}
+
+// Send gives a running agent a task from you; its reply shows in Messages.
+func (s *Service) Send(to, message string) (wire.Task, error) {
+	defer s.forceRefresh()
+	return s.b.Send(s.ctx, to, message)
+}
+
 func (s *Service) Kill(trace string) ([]string, error) {
 	defer s.forceRefresh()
 	return s.b.Kill(s.ctx, trace)
 }
 
 // ---- config
+
+// Toolchains are the ones a folder's files show it uses (go.mod: Go…).
+func (s *Service) Toolchains(path string) ([]detect.Found, error) { return s.b.Toolchains(path) }
 
 // PickFolder asks for a project folder ("" if cancelled).
 func (s *Service) PickFolder() (string, error) {
@@ -397,7 +424,7 @@ func (s *Service) PickFolder() (string, error) {
 // PlanAdd works out what adding a folder writes (detecting its
 // toolchain). It writes nothing; Add(plan.token) does.
 func (s *Service) PlanAdd(req AddRequest) (AddPlan, error) {
-	p, err := s.b.PlanAdd(s.ctx, ui.AddRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, Detect: req.Detect, Isolation: req.Isolation, Auth: req.Auth, Python: req.Python})
+	p, err := s.b.PlanAdd(s.ctx, ui.AddRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, Detect: req.Detect, Isolation: req.Isolation, Auth: req.Auth, Python: req.Python, Toolchains: req.Toolchains})
 	if err != nil {
 		return AddPlan{}, err
 	}

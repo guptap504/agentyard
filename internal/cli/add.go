@@ -69,6 +69,9 @@ type addRequest struct {
 	NoDetect                   bool
 	Isolation, Auth            string // written after the entry (ProjectUpdate)
 	Python                     string // detection's Python environment: "" (it picks), uv, pyenv or conda
+	// Toolchains, when not nil, are exactly the ones to give it
+	// (detect.Toolchains' keys); nil: what the folder has.
+	Toolchains []string
 }
 
 // addPlan is an add worked out but not written: the folder, the name, what
@@ -144,7 +147,7 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 		}
 		m.Projects = append(m.Projects, p)
 		if s, err := spec.Resolve(m, name); err == nil {
-			plan := planToolchain(s, p, rs, dir, detect.Options{Python: req.Python})
+			plan := planToolchain(s, p, rs, dir, detect.Options{Python: req.Python, Want: req.Toolchains})
 			tp = &plan
 		}
 		m.Projects = m.Projects[:len(m.Projects)-1]

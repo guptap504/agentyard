@@ -1,5 +1,6 @@
 // SettingsTabs is an agent's settings, by tab: the settings sheet edits a
 // project's keys with it, and the add dialog sets them for a new one.
+import { ToolchainPicker } from "./Toolchains";
 import type { ReactNode } from "react";
 import {
   AlertTriangle,
@@ -35,6 +36,7 @@ import {
   Timer,
   Wrench,
   Zap,
+  PackageSearch,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -275,20 +277,30 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
             <Combo value={st.memory} onChange={up("memory")} options={MEMORY} search="Search, or type MiB…" label="Memory" check={(v) => (/^\d+$/.test(v) ? "" : "Memory in MiB, e.g. 6144.")} />
           </Row>
         </Section>
-        {(st.python || (st.layers?.length ?? 0) > 0) && (
-          <Section icon={Layers} title="Tool layers" hint="Shared, read-only toolchains detection gave it: filled once, used by every agent that lists them.">
-            {(st.layers?.length ?? 0) > 0 && (
-              <div className="flex flex-wrap gap-1">
-                {st.layers!.map((l) => (
-                  <span key={l} className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs">
-                    {l}
-                  </span>
-                ))}
-              </div>
+        {st.toolchains != null && (
+          <Section icon={Layers} title="Toolchains" hint="What its sandbox gets, on top of git, curl, make and a C compiler. Saving another choice re-plans its tool layers and setup; its template rebuilds at the next start.">
+            <Row
+              group
+              label="Toolchains"
+              icon={PackageSearch}
+              disabled={(vmLess && VM_ONLY) || (st.remote && "Set on the machine it runs on.")}
+            >
+              <ToolchainPicker value={st.toolchains ?? []} onChange={up("toolchains")} disabled={vmLess || st.remote} />
+            </Row>
+            {(st.toolchains ?? []).includes("python") && (
+              <Row group label="Python" icon={Boxes} disabled={(vmLess && VM_ONLY) || (st.remote && "Set on the machine it runs on.")} hint="Where its Python comes from. Changing it swaps its layers.">
+                <OptionSelect value={st.python} onChange={up("python")} options={[PYTHON_AUTO, ...PYTHON]} label="Python environment" />
+              </Row>
             )}
-            {st.python && (
-              <Row group label="Python" icon={Boxes} disabled={vmLess && VM_ONLY} hint="Changing it re-runs detection with that environment, which swaps its layers.">
-                <OptionSelect value={st.python} onChange={up("python")} options={PYTHON} label="Python environment" />
+            {(st.layers?.length ?? 0) > 0 && (
+              <Row group label="Layers" icon={Layers} hint="Shared and read-only: filled once, used by every agent that lists them.">
+                <div className="flex flex-wrap gap-1 pt-1">
+                  {st.layers!.map((l) => (
+                    <span key={l} className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs">
+                      {l}
+                    </span>
+                  ))}
+                </div>
               </Row>
             )}
           </Section>

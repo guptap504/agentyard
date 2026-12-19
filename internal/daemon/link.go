@@ -402,3 +402,5 @@ func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.
 	}
 	return mi, nil
 }
+
+var _ control.Messenger = (*Daemon)(nil) // the task list: detail, forget, send

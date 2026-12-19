@@ -139,7 +139,8 @@ func stopLeftover(local string) {
 	if err != nil || pid <= 1 || pid == os.Getpid() {
 		return
 	}
-	out, err := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
+	// -ww: the whole command line, never cut at a terminal's width.
+	out, err := exec.Command("ps", "-ww", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil || !strings.Contains(string(out), local) {
 		return
 	}

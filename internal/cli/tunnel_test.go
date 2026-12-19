@@ -110,7 +110,9 @@ func TestLeftoverTunnelStopped(t *testing.T) {
 	// start runs a process with args on its command line; the channel
 	// closes when it exits.
 	start := func(args ...string) (*exec.Cmd, chan struct{}) {
-		cmd := exec.Command("sh", append([]string{"-c", "sleep 30"}, args...)...)
+		// "; :" keeps sh from exec'ing sleep, which would drop args from
+		// its command line (ssh keeps its own).
+		cmd := exec.Command("sh", append([]string{"-c", "sleep 30; :"}, args...)...)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}

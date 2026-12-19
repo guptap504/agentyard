@@ -129,6 +129,9 @@ func AddProjectEntry(path, home, name, dir string, e Entry) error {
 		if m.Project(name) != nil || m.Orchestrator(name) != nil {
 			return fmt.Errorf("%s is already in the mesh (pick another name with --name)", name)
 		}
+		if why := m.HostNameTaken(name); why != "" {
+			return errors.New(why)
+		}
 		for _, p := range m.Projects {
 			if p.Host == "" && p.Path == dir {
 				return fmt.Errorf("%s is already registered as %s", AbbrevPath(dir, home), p.Name)

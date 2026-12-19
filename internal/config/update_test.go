@@ -548,17 +548,34 @@ func TestAddRemoteProject(t *testing.T) {
 	// An empty section, as removing the last project leaves it.
 	for _, empty := range []string{"projects: {}", "projects: {} # mine", "projects:"} {
 		path = writeMesh(t, "version: 1\nhosts:\n  civo: { url: ssh://civo }\n\n"+empty+"\npeers: {}\n")
-		if err := AddRemoteProject(path, "/home/me", "civo", "civo"); err != nil {
+		if err := AddRemoteProject(path, "/home/me", "deploy", "civo"); err != nil {
 			t.Fatalf("%q: %v", empty, err)
 		}
 		b, _ := os.ReadFile(path)
 		m, err := ParseMesh("mesh.yaml", b, "/home/me")
-		if err != nil || m.Project("civo") == nil || m.Project("civo").Host != "civo" || strings.Count(string(b), "projects:") != 1 {
+		if err != nil || m.Project("deploy") == nil || m.Project("deploy").Host != "civo" || strings.Count(string(b), "projects:") != 1 {
 			t.Errorf("%q:\n%s%v", empty, b, err)
 		}
 		if strings.Contains(empty, "#") && !strings.Contains(string(b), "# mine") {
 			t.Errorf("lost the comment:\n%s", b)
 		}
+	}
+}
+
+// An agent can't have a machine's name: civo@civo mixes the two up.
+func TestAgentWithAMachinesName(t *testing.T) {
+	path := writeMesh(t, "version: 1\nhosts:\n  civo: { url: ssh://civo }\nprojects: {}\n")
+	if err := AddRemoteProject(path, "/home/me", "civo", "civo"); err == nil || !strings.Contains(err.Error(), "machine's name") {
+		t.Errorf("remote: %v", err)
+	}
+	dir := t.TempDir()
+	if err := AddProject(path, "/home/me", "civo", dir); err == nil || !strings.Contains(err.Error(), "machine's name") {
+		t.Errorf("local: %v", err)
+	}
+	// One written by hand loads, with a warning.
+	m, err := ParseMesh("mesh.yaml", []byte("version: 1\nhosts:\n  civo: { url: ssh://civo }\nprojects:\n  civo: { host: civo }\n"), "/home/me")
+	if err != nil || len(m.Warnings) != 1 || !strings.Contains(m.Warnings[0], "machine's name") {
+		t.Errorf("by hand: %v %v", m.Warnings, err)
 	}
 }
 

@@ -146,6 +146,16 @@ func newSection(data []byte, section, line string) ([]byte, bool) {
 	return []byte(out), true
 }
 
+// HostNameTaken says why an agent can't be called name: it's a machine's
+// name in hosts: ("" = it isn't). civo@civo reads as one thing, and a name
+// that means both a machine and an agent is a mix-up waiting to happen.
+func (m *Mesh) HostNameTaken(name string) string {
+	if m.Host(name) == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s is a machine's name in %s (hosts:): give the agent another, such as %s-app", name, m.File, name)
+}
+
 // fillEmptySection turns "<section>: {}" (or "<section>:" with nothing
 // under it) into "<section>:\n  <line>", keeping a comment on that line.
 // ok is false when the section isn't there or isn't empty.
@@ -268,6 +278,8 @@ func AddRemoteProject(path, home, name, host string) error {
 	switch p := m.Project(name); {
 	case m.Host(host) == nil:
 		return fmt.Errorf("%s has no host named %s", file, host)
+	case p == nil && m.HostNameTaken(name) != "":
+		return errors.New(m.HostNameTaken(name))
 	case p != nil && p.Host == host:
 		return nil // already declared
 	case p != nil || m.Orchestrator(name) != nil:

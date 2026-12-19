@@ -274,6 +274,9 @@ func (b *uiBackend) planAddOn(ctx context.Context, req ui.AddRequest) (ui.AddPla
 			if p := m.Project(plan.Name); p != nil && p.Host != req.Host || m.Orchestrator(plan.Name) != nil {
 				return plan, fmt.Errorf("%s is already an agent's name here: give the one on %s another name", plan.Name, req.Host)
 			}
+			if why := m.HostNameTaken(plan.Name); why != "" {
+				return plan, errors.New(why)
+			}
 		}
 	}
 	plan.Note = strings.TrimSpace(plan.Note + " It's added to " + req.Host + "'s own mesh.yaml, and this computer's lists it as " + plan.Name + "@" + req.Host + ".")

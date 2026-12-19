@@ -166,6 +166,9 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 	if m.Project(name) != nil || m.Orchestrator(name) != nil {
 		return addPlan{}, fmt.Errorf("%s is already in the mesh (pick another name with --name)", name)
 	}
+	if why := m.HostNameTaken(name); why != "" {
+		return addPlan{}, errors.New(why)
+	}
 	for _, p := range req.Peers {
 		if p == name {
 			return addPlan{}, usagef("--peer %s: that's the project being added", p)

@@ -94,6 +94,10 @@ func TestProjectOnAnotherMachine(t *testing.T) {
 			t.Errorf("%s as an isolated project: %v", p, err)
 		}
 	}
+	// Not the machine's name: devbox@devbox mixes the two up.
+	if _, err := b.PlanAdd(ctx, ui.AddRequest{Host: "devbox", Path: "~/code/api", Name: "devbox"}); err == nil || !strings.Contains(err.Error(), "machine's name") {
+		t.Errorf("an agent named like its machine: %v", err)
+	}
 	// With no isolation it runs as you and sees the home folder anyway.
 	if _, err := b.PlanAdd(ctx, ui.AddRequest{Host: "devbox", Path: "~", Isolation: "none"}); err != nil {
 		t.Errorf("home with no isolation: %v", err)

@@ -123,6 +123,11 @@ export function AddProject() {
   const { machine, loaded, err: machineErr } = useMachine(host, open);
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
+  const hostNames = useStore((s) => (s.snap?.links ?? []).map((l) => l.host));
+  // The name it gets: the one typed, else the folder's (as the backend
+  // makes it); a machine's name is never an agent's.
+  const wanted = (name.trim() || path.trim().replace(/\/+$/, "").split("/").pop() || "").toLowerCase();
+  const nameClash = wanted && hostNames.includes(wanted) ? `${wanted} is a machine's name: give the agent another, such as ${wanted}-app.` : "";
   const [peers, setPeers] = useState<string[]>([]);
   // The toolchains it gets: the folder's to start with, until you change them.
   const [tools, setTools] = useState<string[]>([]);
@@ -310,8 +315,8 @@ export function AddProject() {
             )}
           </div>
         </Row>
-        <Row label="Name" icon={Tag} hint="How other agents and the CLI address it.">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="the folder's name" />
+        <Row label="Name" icon={Tag} hint={nameClash ? <span className="text-red-700 dark:text-red-300">{nameClash}</span> : "How other agents and the CLI address it."}>
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="the folder's name" aria-invalid={!!nameClash} />
         </Row>
         {others.length > 0 && !host && (
           <Row group label="Peers" icon={Network} hint="It and these may message each other, both ways. Change it later in Peers.">
@@ -439,7 +444,7 @@ export function AddProject() {
                 <Button type="button" variant="ghost" onClick={close}>
                   Cancel
                 </Button>
-                <Button type="submit" disabled={busy || !path.trim()}>
+                <Button type="submit" disabled={busy || !path.trim() || !!nameClash} title={nameClash || undefined}>
                   {busy && <Loader2 className="animate-spin" />} Check
                 </Button>
               </>

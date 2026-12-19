@@ -34,7 +34,7 @@ What smolmesh is not: a terminal multiplexer (that's Rex) or a sandbox (that's s
 | `lifecycle` | Behaviour |
 |---|---|
 | `resident` | Started by `smolmesh up` (or when you open the project) and kept running. |
-| `on-demand` (default) | Started when a message arrives or you open it, and then left running. |
+| `on-demand` (default) | Started when a message arrives or you open it, and then left running. Adding a project in the app starts it straight away (`smolmesh add` doesn't). |
 | `ephemeral` (later) | A fresh VM copy per task, discarded afterwards. For parallel throwaway workers. |
 
 **smolmesh never stops or restarts a running agent on its own.** Once an agent is up, whoever started it, it keeps running until you stop it (`smolmesh stop <project>`, or by closing its window):

@@ -1,11 +1,7 @@
 // TopNav is the app-wide views, at the right end of every view's top bar:
 // Messages (with the count held for you), Activity and Peers.
 import { Activity, Inbox, Network, type LucideIcon } from "lucide-react";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { show, useStore } from "@/lib/store";
 
@@ -34,17 +30,9 @@ const items: { kind: Kind; icon: LucideIcon; label: string; tip: string }[] = [
 
 export function TopNav({ className }: { className?: string }) {
   const view = useStore((s) => s.view.kind);
-  const held = useStore(
-    (s) => (s.snap?.tasks ?? []).filter((t) => t.held).length,
-  );
+  const held = useStore((s) => (s.snap?.tasks ?? []).filter((t) => t.held).length);
   return (
-    <nav
-      className={cn(
-        "flex shrink-0 items-center gap-0.5 [--wails-draggable:no-drag]",
-        className,
-      )}
-      aria-label="Views"
-    >
+    <nav className={cn("flex shrink-0 items-center gap-0.5 [--wails-draggable:no-drag]", className)} aria-label="Views">
       {items.map(({ kind, icon: Icon, label, tip }) => {
         const on = view === kind;
         const badge = kind === "messages" && held > 0 ? held : 0;
@@ -57,20 +45,14 @@ export function TopNav({ className }: { className?: string }) {
                   aria-pressed={on}
                   className={cn(
                     "relative flex h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors",
-                    on
-                      ? "bg-accent text-accent-foreground"
-                      : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                    on ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
                   )}
                 />
               }
             >
               <Icon className="size-3.5" />
               <span className="hidden lg:inline">{label}</span>
-              {badge > 0 && (
-                <span className="rounded-full bg-amber-400/90 px-1.5 text-[10px] leading-4 font-medium text-black">
-                  {badge}
-                </span>
-              )}
+              {badge > 0 && <span className="rounded-full bg-amber-400/90 px-1.5 text-[10px] leading-4 font-medium text-black">{badge}</span>}
             </TooltipTrigger>
             <TooltipContent>{tip}</TooltipContent>
           </Tooltip>

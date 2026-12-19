@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Svc, errText, type AddPlan } from "@/lib/api";
-import { agents, set, show, useStore } from "@/lib/store";
+import { agents, openAgent, set, show, useStore } from "@/lib/store";
 import { ErrorBox, Note, PickChips, Row, Section } from "./fields";
 import { AuthPicker, HarnessSelect, IsolationPicker, ModelPicker, NoIsolation, harnessNeedsVM, isolationOf, needsAuth, sandboxLabel, useMachine } from "./setup";
 
@@ -84,11 +84,16 @@ export function AddProject() {
     setBusy(true);
     try {
       await Svc.Add(plan.token);
-      toast.success(`Added ${plan.name}`, {
+      toast.success(`Added ${plan.name}: starting it`, {
         description: iso === "none" ? "It runs on this machine, as you, with no isolation." : "Its first start builds its template (about a minute).",
       });
       close();
-      setTimeout(() => show({ kind: "agent", agent: plan.name }), 300);
+      // Adding it here means using it: start it and show the steps.
+      const name = plan.name;
+      setTimeout(() => {
+        show({ kind: "agent", agent: name });
+        openAgent(name);
+      }, 300);
     } catch (e) {
       setErr(errText(e));
     } finally {

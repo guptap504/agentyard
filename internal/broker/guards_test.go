@@ -699,3 +699,31 @@ func TestLiveWatch(t *testing.T) {
 		t.Errorf("backend states seen = %v", saw)
 	}
 }
+
+// A peer linked while a session runs reaches it with its next prompt, as
+// context; an unchanged mesh adds nothing.
+func TestBriefRefreshedWhenPeersChange(t *testing.T) {
+	h := newHarness(t)
+	start, _ := json.Marshal(map[string]any{"source": "startup"})
+	prompt := func(p string) string {
+		raw, _ := json.Marshal(map[string]any{"prompt": p})
+		res, err := h.b.Hook("frontend", wire.HookParams{Event: "UserPromptSubmit", Input: raw}, h.clk.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Stdout
+	}
+	h.up("frontend")
+	h.b.Hook("frontend", wire.HookParams{Event: "SessionStart", Input: start}, h.clk.Now())
+	if out := prompt("hello"); out != "" {
+		t.Errorf("an unchanged mesh re-briefed: %q", out)
+	}
+	h.b.SetMesh(parseMesh(t, h.root, strings.Replace(testMesh, "frontend: [backend]", "frontend: [backend, infra]", 1)))
+	out := prompt("ask infra about the DNS")
+	if !strings.Contains(out, "peers changed") || !strings.Contains(out, "`infra`") || !strings.Contains(out, "a2a_send_task") {
+		t.Errorf("the new peer's brief: %q", out)
+	}
+	if out := prompt("again"); out != "" {
+		t.Errorf("briefed twice for one change: %q", out)
+	}
+}

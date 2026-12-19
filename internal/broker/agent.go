@@ -56,6 +56,10 @@ type agent struct {
 	failure string      // a delivery failure to badge until the next success
 	tty     string      // the harness's pty, from its SessionStart hook; "" until then (cleared at every spawn)
 	exiting bool        // SessionEnd prompt_input_exit (/exit): a child_exited 0 next is a stop, not a crash
+	// briefed is the brief the session last got: when the mesh changes
+	// under it (a peer linked or unlinked, a peer's description), the next
+	// prompt's hook adds the new one to its context.
+	briefed string
 	// stoppedByUser: a person stopped it (smolmesh stop, closing its window,
 	// /exit). Only Up, Restart or a new task starts it again; replies wait.
 	stoppedByUser bool

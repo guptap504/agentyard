@@ -5,6 +5,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { cn } from "@/lib/utils";
 import { Svc, type LogLine, type ProgressEvent } from "@/lib/api";
 import { agents, useStore } from "@/lib/store";
+import { TopNav } from "@/components/TopNav";
 
 // Activity is what the daemon does (live progress: starts, builds,
 // deliveries, recovery) and what happened (the audit log).
@@ -38,6 +39,7 @@ export function Activity() {
             </option>
           ))}
         </select>
+        <TopNav className="ml-1 border-l border-border/60 pl-2" />
       </header>
       {tab === "live" ? <Live only={only} /> : <Log only={only} />}
     </div>

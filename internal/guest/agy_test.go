@@ -172,7 +172,10 @@ func TestHookAgy(t *testing.T) {
 		if p.Event == "SessionStart" && p.Harness == "agy" {
 			return wire.HookResult{Stdout: "smolmesh brief: you are `frontend`", Instructions: "Reply with diffs."}, nil
 		}
-		return wire.HookResult{Stdout: "ignored for agy"}, nil
+		if p.Event == "UserPromptSubmit" { // the mesh changed: a new brief with the prompt
+			return wire.HookResult{Stdout: "smolmesh: your peers changed"}, nil
+		}
+		return wire.HookResult{}, nil
 	})
 	run := func(event, input string) string {
 		var out bytes.Buffer
@@ -183,8 +186,8 @@ func TestHookAgy(t *testing.T) {
 	if !strings.Contains(out, `"injectSteps"`) || !strings.Contains(out, "you are `frontend`") || !strings.Contains(out, "Reply with diffs.") || !json.Valid([]byte(out)) {
 		t.Errorf("SessionStart printed %q", out)
 	}
-	if out := run("PreInvocation", `{"hookEventName":"PreInvocation","invocationNum":0,"lastUserInput":"[a2a · from b · task t-1] go"}`); strings.TrimSpace(out) != "{}" {
-		t.Errorf("PreInvocation printed %q", out)
+	if out := run("PreInvocation", `{"hookEventName":"PreInvocation","invocationNum":0,"lastUserInput":"[a2a · from b · task t-1] go"}`); !strings.Contains(out, `"injectSteps"`) || !strings.Contains(out, "peers changed") {
+		t.Errorf("PreInvocation with a changed brief printed %q", out)
 	}
 	if got := b.hookEvents(); !slices.Equal(got, []string{"SessionStart", "UserPromptSubmit"}) {
 		t.Fatalf("broker got %v", got)

@@ -9,6 +9,7 @@ import { Svc, type Task } from "@/lib/api";
 import { act } from "@/lib/act";
 import { show, useStore } from "@/lib/store";
 import { confirmAction } from "@/components/Confirm";
+import { TopNav } from "@/components/TopNav";
 
 // Messages are the tasks agents send each other: those held for you
 // first, then the open ones, then the finished ones.
@@ -45,6 +46,7 @@ export function Messages() {
             </Button>
           )}
         </div>
+        <TopNav className="ml-1 border-l border-border/60 pl-2" />
       </header>
       <ScrollArea className="min-h-0 flex-1">
         <div className="mx-auto max-w-3xl space-y-8 p-6">

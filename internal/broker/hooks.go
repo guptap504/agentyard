@@ -55,6 +55,18 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 		switch p.Event {
 		case "UserPromptSubmit":
 			b.confirmed(a, in.Prompt)
+			if t := b.brief(a); t != a.briefed && !strings.Contains(in.Prompt, "["+kindBrief+"]") {
+				// The mesh changed since the session's brief (or the daemon
+				// restarted, so what it got isn't known): the new one comes
+				// with this prompt, as context, typed into nothing.
+				lead := "smolmesh: your peers changed since your last brief. "
+				if a.briefed == "" {
+					lead = "smolmesh: your current brief, in case your peers changed. "
+				}
+				a.briefed = t
+				res.Stdout = lead + b.harnessBrief(a)
+				b.audit(audit.Entry{At: at, Kind: "rebriefed", Agent: addr, Detail: map[string]any{"peers": b.mesh().PeersOf(a.addr)}})
+			}
 		case "Stop", "Interrupt", "StopFailure":
 			a.turn = nil // the turn ended: nothing to re-deliver if it dies now
 		case "SessionEnd":
@@ -64,6 +76,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 		case "SessionStart":
 			b.sessionStarted(a, in.Source, p.TTY, at)
 			res.Stdout = b.harnessBrief(a)
+			a.briefed = b.brief(a)
 			if a.spec != nil && a.spec.Harness == "agy" {
 				// agy takes them as injectSteps, not from a file (P9).
 				res.Instructions = a.spec.Instructions
@@ -217,7 +230,7 @@ func (b *Broker) brief(a *agent) string {
 		w.WriteString(" Plan across the projects, then delegate each change to its project's agent with a2a_send_task (peer, message), saying exactly what you need. When pieces of work are independent, send them in parallel: several a2a_send_task calls at once, or wait=false, in which case each reply is typed into your pane as a message when it arrives. When every reply is in, check the results under /projects and summarise them for the user." +
 			" The replies carry a summary, a commit, and any deviations or breaking changes: read those first.")
 	} else {
-		w.WriteString(" When your work needs a change in a peer's project, don't make it or work around it yourself: delegate it with the a2a_send_task tool (peer, message), saying exactly what you need. It waits for the reply by default; the reply carries a summary, a commit, and any deviations or breaking changes: read those first.")
+		w.WriteString(" When your work needs a change in a peer's project, don't make it or work around it yourself: delegate it with the a2a_send_task tool (peer, message), saying exactly what you need. Use it too whenever the user asks you to ask, tell or check with a peer, or a question is best answered by the peer that owns that code. It waits for the reply by default; the reply carries a summary, a commit, and any deviations or breaking changes: read those first.")
 	}
 	w.WriteString(" Messages that start with `[a2a · from <agent> · task <id>]` are tasks for you: do the work, then call a2a_reply(task_id, summary, artifacts) once. `[a2a reply · …]` messages are replies to tasks you sent, and `[a2a cancel · …]` cancels a task you have." +
 		" smolmesh task ids look like t-N. a2a_get_task with no id lists your open tasks, a2a_check_inbox shows full message bodies, a2a_list_peers shows peers' live state, and a2a_cancel_task stops a task you sent.")

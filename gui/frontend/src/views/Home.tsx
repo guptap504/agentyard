@@ -7,6 +7,7 @@ import { Svc } from "@/lib/api";
 import { act } from "@/lib/act";
 import { label } from "@/lib/keys";
 import { agents, set, show, useStore } from "@/lib/store";
+import { TopNav } from "@/components/TopNav";
 
 // Home is the overview: who needs you, every agent at a glance, and what
 // smolmesh wants you to know.
@@ -19,7 +20,9 @@ export function Home() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <header className="h-11 [--wails-draggable:drag]" />
+      <header className="sticky top-0 z-10 flex h-11 items-center justify-end bg-background/80 px-3 backdrop-blur [--wails-draggable:drag]">
+        <TopNav />
+      </header>
       <div className="mx-auto max-w-3xl space-y-8 px-6 pb-10">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Agents</h1>

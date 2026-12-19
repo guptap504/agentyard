@@ -11,6 +11,7 @@ import { label, type Action } from "@/lib/keys";
 import { agent, closeWindow, newShell, openAgent, selectWindow, useStore } from "@/lib/store";
 import type { Agent, ProgressEvent } from "@/lib/api";
 import { agentActions, restartWithCare } from "./AgentMenu";
+import { TopNav } from "@/components/TopNav";
 
 // AgentHeader is the bar above the terminal: the agent, its windows as
 // tabs, a new shell, and its actions.
@@ -100,6 +101,7 @@ export function AgentHeader({ name }: { name: string }) {
             )}
           </DropdownMenuContent>
         </DropdownMenu>
+        <TopNav className="ml-1 border-l border-border/60 pl-2" />
       </div>
     </div>
   );

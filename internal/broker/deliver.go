@@ -569,6 +569,7 @@ func policyFor(a *agent, d *delivery) string {
 // spooled while the broker was down, so its context never got one.
 func (b *Broker) briefDelivery(a *agent) *delivery {
 	h := "[" + kindBrief + "]"
+	a.briefed = b.brief(a)
 	return &delivery{kind: kindBrief, header: h, text: h + " " + clean(b.brief(a)), summary: "smolmesh brief", queued: b.clk.Now()}
 }
 

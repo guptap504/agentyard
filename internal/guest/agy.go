@@ -117,7 +117,9 @@ func TranslateAgyHook(event string, raw json.RawMessage) (string, json.RawMessag
 // the broker's brief and the spec's instructions as injectSteps system
 // messages, otherwise {}.
 func agyOutput(event, brief, instructions string) string {
-	if event != "SessionStart" {
+	// SessionStart's brief, or a changed one with a prompt (PreInvocation
+	// 0: the broker answers that only when the mesh changed).
+	if event != "SessionStart" && (event != "PreInvocation" || brief == "") {
 		return "{}"
 	}
 	var steps []any

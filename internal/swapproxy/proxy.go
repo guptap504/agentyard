@@ -276,6 +276,25 @@ func (p *Proxy) Bind(id, prefix, file string, hosts []string) (string, error) {
 
 func (p *Proxy) bindingsFile() string { return filepath.Join(p.o.Dir, "bindings.json") }
 
+// Saved is the ids of the bindings a proxy with dir registered, which
+// outlive it: agents still running may hold their placeholders. None: no
+// proxy ran there, or it bound nothing.
+func Saved(dir string) []string {
+	b, err := os.ReadFile(filepath.Join(dir, "bindings.json"))
+	if err != nil {
+		return nil
+	}
+	var bs []Binding
+	if json.Unmarshal(b, &bs) != nil {
+		return nil
+	}
+	var ids []string
+	for _, x := range bs {
+		ids = append(ids, x.ID)
+	}
+	return ids
+}
+
 func (p *Proxy) snapshot() []Binding {
 	p.mu.Lock()
 	defer p.mu.Unlock()

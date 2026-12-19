@@ -380,6 +380,18 @@ func Run(ctx context.Context, o Options) error {
 	if o.Drivers == nil && needsLogin(specs) {
 		d.ensureRefresh()
 	}
+	// Agents that kept running through a restart (the daemon adopts them)
+	// may hold placeholders: the proxy that swaps them in must be up now,
+	// on its port from before, not at the next agent's start. Without it
+	// their harness reaches nothing (an unisolated agent's HTTPS_PROXY).
+	if ids := swapproxy.Saved(filepath.Join(o.Dir, "runtime", "swap")); len(ids) > 0 {
+		if _, err := d.swapProxy(ctx); err != nil {
+			lg.Warn("the credential swap proxy didn't start: agents still running from before can't reach their APIs until one starts", "error", err.Error())
+		}
+		if slices.Contains(ids, filepath.Base(creds.TokenFile(o.Dir))) {
+			d.ensureRefreshFor(true) // a forwarded or reused login, kept fresh for them
+		}
+	}
 	if o.Drivers == nil && needsAgyLogin(specs, o.Dir) {
 		d.ensureAgyRefresh()
 	}

@@ -35,6 +35,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/control"
 	"github.com/smolmesh/smolmesh/internal/creds"
 	"github.com/smolmesh/smolmesh/internal/driver"
+	hostdrv "github.com/smolmesh/smolmesh/internal/driver/host"
 	"github.com/smolmesh/smolmesh/internal/driver/rex"
 	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
 	"github.com/smolmesh/smolmesh/internal/harness"
@@ -47,6 +48,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/setup"
 	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/smolmesh/smolmesh/internal/swapproxy"
 	"github.com/smolmesh/smolmesh/internal/template"
 )
 
@@ -110,6 +112,7 @@ type Daemon struct {
 	notice       string            // every harness's notice, joined
 	notices      map[string]string // per harness: the login notice (§11 decision 6)
 	lastErr      string
+	swap         *swapproxy.Proxy
 	claudeSrc    creds.Source // this machine's own Claude login, which Login forwards (never a forwarded one)
 	unisolated   bool         // no sandbox: agents run on the host as the user (setup.SandboxNone)
 	refreshing   bool         // the login refresh loop runs
@@ -239,6 +242,21 @@ func Run(ctx context.Context, o Options) error {
 		bcfg.HostExe = exe
 	}
 	bcfg.UserHome, bcfg.HostUser = o.UserHome, setupUser()
+	// An unisolated Claude uses the account's own login when it has one
+	// (on macOS, Claude's Keychain item, assumed); otherwise the daemon's
+	// reused or forwarded one goes in through the swap proxy.
+	bcfg.OwnClaudeLogin = func() bool {
+		if runtime.GOOS == "darwin" {
+			return true
+		}
+		_, err := os.Stat(filepath.Join(o.UserHome, ".claude", ".credentials.json"))
+		return err == nil
+	}
+	bcfg.HostHarness = hostdrv.Harness{
+		Creds:     &creds.Projector{Home: o.Dir, Claude: src},
+		Swap:      d.swapProxy,
+		LoginUsed: func() { d.ensureRefreshFor(true) },
+	}
 	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox == setup.SandboxNone {
 		bcfg.Isolation = spec.IsolationNone
 		bcfg.HostWhy = man.SandboxWhy
@@ -327,11 +345,16 @@ func (d *Daemon) shutdownMsg() string {
 }
 
 // ensureRefresh starts the login refresh loop once.
-func (d *Daemon) ensureRefresh() {
+func (d *Daemon) ensureRefresh() { d.ensureRefreshFor(false) }
+
+// ensureRefreshFor starts the refresh loop once. On a machine with no
+// sandbox it starts only when an agent uses the daemon's login (host:
+// true): an account's own Claude keeps its login itself.
+func (d *Daemon) ensureRefreshFor(host bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.refreshing || d.startRefresh == nil || d.unisolated {
-		return // unisolated agents use this account's own Claude, which keeps its login itself
+	if d.refreshing || d.startRefresh == nil || (d.unisolated && !host) {
+		return
 	}
 	d.refreshing = true
 	d.startRefresh()
@@ -425,7 +448,7 @@ func installGuest(o Options) error {
 
 func needsLogin(specs []*spec.Spec) bool {
 	for _, s := range specs {
-		if s.Local() && s.Harness == "claude" && s.Auth.Mode == spec.AuthReuse {
+		if s.Local() && s.Harness == "claude" && (s.Auth.Mode == spec.AuthReuse || s.Auth.Mode == spec.AuthLogin) {
 			return true
 		}
 	}
@@ -814,5 +837,21 @@ func (d *Daemon) forwardedLogin(ctx context.Context) (creds.Login, error) {
 	}
 	d.log.Info("using a short-lived Claude access token forwarded by "+from, "expires", time.UnixMilli(r.ExpiresAt).Format(time.RFC3339))
 	return creds.Login{AccessToken: r.AccessToken, Meta: creds.Meta{ExpiresAt: r.ExpiresAt, Scopes: r.Scopes,
-		SubscriptionType: r.SubscriptionType, RateLimitTier: r.RateLimitTier}}, nil
+		SubscriptionType: r.SubscriptionType, RateLimitTier: r.RateLimitTier, Via: from}}, nil
+}
+
+// swapProxy is the credential swap proxy for unisolated agents, started
+// on first use and kept while the daemon runs.
+func (d *Daemon) swapProxy(context.Context) (hostdrv.Swapper, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.swap != nil {
+		return d.swap, nil
+	}
+	p, err := swapproxy.Start(d.ctx, swapproxy.Options{Dir: filepath.Join(d.o.Dir, "runtime", "swap"), Hosts: spec.SwapHosts(), Log: d.log})
+	if err != nil {
+		return nil, err
+	}
+	d.swap = p
+	return p, nil
 }

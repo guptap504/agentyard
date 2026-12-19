@@ -313,10 +313,19 @@ func TestAgyTemplate(t *testing.T) {
 	}
 }
 
-func TestClaudeAuthLoginRefused(t *testing.T) {
+// Claude's own login is for agents without isolation; in a VM the plan
+// reuses the host login and says why.
+func TestClaudeAuthLoginOnlyUnisolated(t *testing.T) {
 	m, _ := setup(t, "projects:\n  a: { path: $ROOT/a, auth: { claude: { mode: login } } }\n", map[string]string{"a": ""})
 	s := mustResolve(t, m, "a")
-	if s.Auth.Mode != AuthReuse || len(s.Warnings) != 1 || !strings.Contains(s.Warnings[0], "isn't built") {
+	if s.Auth.Mode != AuthLogin || len(s.Warnings) != 0 {
 		t.Errorf("claude login: %+v %v", s.Auth, s.Warnings)
+	}
+	p, err := PlanSpawn(s, Env{Dir: t.TempDir(), TZ: "UTC"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.AuthMode != AuthReuse || !strings.Contains(p.AuthNote, "only for agents without isolation") || len(p.Credentials) != 1 {
+		t.Errorf("in a VM: %s %q %+v", p.AuthMode, p.AuthNote, p.Credentials)
 	}
 }

@@ -43,6 +43,11 @@ type Env struct {
 	// UserHome is the user's home directory, where an unisolated Claude
 	// keeps its own conversations (~/.claude).
 	UserHome string
+	// OwnClaudeLogin: this account has a Claude login of its own, which an
+	// unisolated Claude uses itself (the Keychain on macOS, ~/.claude on
+	// Linux). Without one it gets the daemon's reused or forwarded login
+	// through the swap proxy.
+	OwnClaudeLogin bool
 	// GitObjects is a worker's project object store (git rev-parse
 	// --git-common-dir + /objects), which its clone borrows from; ""
 	// means <project>/.git/objects.
@@ -72,7 +77,12 @@ type Plan struct {
 	Instance    InstancePlan   `json:"instance"`
 	Render      []RenderedFile `json:"render"`
 	Credentials []Credential   `json:"credentials"`
-	Rex         RexPlan        `json:"rex"`
+	// HostEnv is the file an unisolated agent's launch sources first (0600,
+	// written at spawn): each credential's env var as its swap proxy
+	// placeholder, the proxy settings, and HostUnset unset. "" = none.
+	HostEnv   string   `json:"host_env,omitempty"`
+	HostUnset []string `json:"host_unset,omitempty"`
+	Rex       RexPlan  `json:"rex"`
 	// AuthMode is the auth the harness gets (§6): AuthReuse, AuthAPIKey or
 	// AuthLogin. It is the spec's, except that agy's default is picked
 	// here (AgyAuth), and AuthNote then says why.
@@ -209,6 +219,15 @@ type Credential struct {
 	Source string   `json:"source"`
 	File   string   `json:"file"`
 	InVM   string   `json:"in_vm"`
+	// Prefix starts the placeholder, so it looks like the real thing to a
+	// harness that checks (the swap proxy, for an unisolated agent).
+	Prefix string `json:"prefix,omitempty"`
+}
+
+// SwapHosts are every host a credential may be swapped in for: the swap
+// proxy's CA is constrained to them.
+func SwapHosts() []string {
+	return append([]string{claudeAPIHost, AgyAPIKeyHost}, AgyReuseHosts...)
 }
 
 // RexPlan: NewSession if the session doesn't exist, else NewWindow. The
@@ -325,6 +344,11 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 
 	// 2. Credentials (§6): reuse the host login unless mesh.yaml names a key.
 	p.AuthMode = s.Auth.Mode
+	if !agy && s.Auth.Mode == AuthLogin {
+		// Claude's own login in a VM isn't built: the host login is reused.
+		p.AuthMode = AuthReuse
+		p.AuthNote = "auth: login is only for agents without isolation so far, so in a VM the host login is reused (or set an api_key)"
+	}
 	if s.Auth.Forward {
 		p.AuthNote = "this machine's own Claude login, or when it has none, a short-lived access token forwarded by the machine you work on (forward_login there); never a refresh token"
 	}
@@ -528,7 +552,7 @@ func claudeRender(s *Spec, p *Plan, cfg, workdir string) error {
 		{Path: filepath.Join(cfg, "settings.json"), Purpose: "smolmesh hooks (" + fmt.Sprint(len(claudeHooks)) + " events), permission mode " + permissionMode(s), Content: settings},
 		{Path: filepath.Join(cfg, ".claude.json"), Purpose: "merged into the existing file: onboarding done, " + workdir + " trusted, MCP servers", Content: seed},
 	}
-	if s.Auth.Mode == AuthReuse {
+	if s.Auth.Mode == AuthReuse || s.Auth.Mode == AuthLogin {
 		p.Render = append(p.Render, RenderedFile{Path: filepath.Join(cfg, ".credentials.json"), Purpose: "subscription login with the placeholder as accessToken and no refresh token (re-rendered at every create)"})
 	}
 	if s.Instructions != "" {

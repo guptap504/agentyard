@@ -83,11 +83,12 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 		return nil, err
 	}
 	p := &Plan{
-		Address:   s.Address(),
-		Isolation: IsolationNone,
-		AuthMode:  "host",
-		AuthNote:  hostAuthNote(s),
-		Instance:  InstancePlan{Name: HostMachine},
+		Address:     s.Address(),
+		Isolation:   IsolationNone,
+		AuthMode:    "host",
+		AuthNote:    hostAuthNote(s),
+		Credentials: []Credential{},
+		Instance:    InstancePlan{Name: HostMachine},
 		Render: []RenderedFile{
 			{Path: settingsFile, Purpose: "smolmesh hooks (" + fmt.Sprint(len(claudeHooks)) + " events) and permission mode " + permissionMode(s) + ", added to your own settings with --settings", Content: settings},
 			{Path: mcpFile, Purpose: "smolmesh's MCP server and the spec's, added to your own with --mcp-config", Content: mcp},
@@ -116,13 +117,15 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 	}
 	claude = append(claude, EnvelopeArg)
 
+	hostCredentials(s, env, p, state)
+
 	launch := append([]string{"env",
 		HostSocketEnv + "=" + filepath.Join(env.Dir, "agents", s.Name+".sock"),
 		HostStateEnv + "=" + state,
 		"SMOLMESH_AGENT=" + s.Address(),
 		"COLORTERM=truecolor",
 		"TZ=" + env.TZ,
-	}, HostExec(s.Path, claude)...)
+	}, hostExecEnv(p.HostEnv, s.Path, claude)...)
 	session, window := s.RexSession(), "agent"
 	p.Rex = RexPlan{
 		Session:    session,
@@ -203,10 +206,53 @@ func (s *Spec) IsolationOn(env Env) (string, error) {
 	return "", fmt.Errorf("isolation: %q is none of vm, gvisor and none", s.Isolation)
 }
 
+// hostCredentials decides how an unisolated Claude logs in. With a login
+// of its own the account's Claude uses it. Otherwise (or when the spec says
+// forward, or names an API key) Claude holds a placeholder, and the swap
+// proxy puts the daemon's credential in on its way to Anthropic: the same
+// files and refresh as a VM agent's, so the token can rotate under a
+// running Claude. auth: login leaves Claude to log in in its window.
+func hostCredentials(s *Spec, env Env, p *Plan, state string) {
+	var c Credential
+	switch {
+	case s.Auth.Mode == AuthAPIKey && s.Auth.APIKey != nil:
+		c = Credential{Env: "ANTHROPIC_API_KEY", Prefix: "sk-ant-api03-", Hosts: []string{claudeAPIHost},
+			Source: s.Auth.APIKey.String() + " (from mesh.yaml auth)",
+			File:   filepath.Join(env.Dir, "secrets", s.Name+".anthropic-api-key")}
+		p.AuthMode, p.AuthNote = AuthAPIKey, "the API key mesh.yaml names, swapped in by the daemon's proxy; Claude holds a placeholder"
+		p.HostUnset = []string{"ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
+	case s.Auth.Mode == AuthReuse && (s.Auth.Forward || !env.OwnClaudeLogin):
+		c = Credential{Env: "CLAUDE_CODE_OAUTH_TOKEN", Prefix: "sk-ant-oat01-", Hosts: []string{claudeAPIHost},
+			Source: "this machine's reused Claude login, or one forwarded by the machine you work on: access token only, never the refresh token; rewritten before it expires",
+			File:   filepath.Join(env.Dir, "secrets", "claude-access-token")}
+		p.AuthMode = AuthReuse
+		p.AuthNote = "no Claude login of this account's own: the daemon's (forwarded, when the machine you work on allows it), swapped in by its proxy; Claude holds a placeholder"
+		if s.Auth.Forward {
+			p.AuthNote = "a login forwarded by the machine you work on (or this machine's own), swapped in by the daemon's proxy; Claude holds a placeholder"
+		}
+		p.HostUnset = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}
+	case s.Auth.Mode == AuthLogin:
+		p.AuthMode, p.AuthNote = AuthLogin, "Claude's own login: log in once in the agent's window"
+		return
+	default:
+		return
+	}
+	c.InVM = "nothing secret: " + c.Env + " is a placeholder the daemon's swap proxy replaces on requests to " + strings.Join(c.Hosts, ", ")
+	p.Credentials = []Credential{c}
+	p.HostEnv = filepath.Join(state, "host", "env")
+}
+
+// hostExecEnv is HostExec, sourcing envFile first when there is one: the
+// placeholders go in a 0600 file rather than on the command line, where
+// another account could read them in ps.
+func hostExecEnv(envFile, dir string, argv []string) []string {
+	if envFile == "" {
+		return HostExec(dir, argv)
+	}
+	return append([]string{"sh", "-c", `set -a && . "$1" && set +a && cd "$2" && shift 2 && exec "$@"`, "smolmesh-agent", envFile, dir}, argv...)
+}
+
 // hostAuthNote says which login an unisolated agent's Claude uses.
 func hostAuthNote(s *Spec) string {
-	if s.Auth.Forward {
-		return "this account's own Claude login: a forwarded token isn't used without isolation yet, so log in once in the agent's window"
-	}
 	return "this account's own Claude login (claude logs in or refreshes it itself)"
 }

@@ -17,6 +17,7 @@ type Status struct {
 	Expires   time.Time // the projected token's expiry
 	LoginEnds time.Time // the host login's hard end (refreshTokenExpiresAt)
 	Refreshed bool      // the token file was rewritten from a newer host login
+	Via       string    // the machine that forwarded it ("": this one's own)
 	// Stale: the projected token is close to expiring and the host login
 	// holds nothing newer, because nobody has used the host Claude since
 	// its last refresh. smolmesh asks the user to run it once (§11
@@ -77,7 +78,7 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	st := Status{Expires: cur.Expires(), LoginEnds: cur.LoginEnds()}
+	st := Status{Expires: cur.Expires(), LoginEnds: cur.LoginEnds(), Via: cur.Via}
 	if !ok || cur.ExpiresAt == 0 || cur.Expires().Sub(now) < r.margin() {
 		l, err := r.Source.Login(ctx)
 		if err != nil {
@@ -88,7 +89,7 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 			if err != nil {
 				return st, err
 			}
-			st = Status{Expires: m.Expires(), LoginEnds: m.LoginEnds(), Refreshed: true}
+			st = Status{Expires: m.Expires(), LoginEnds: m.LoginEnds(), Refreshed: true, Via: m.Via}
 		}
 		st.Stale = !st.Expires.IsZero() && st.Expires.Sub(now) < r.margin()
 	}

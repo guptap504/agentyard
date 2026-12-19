@@ -1,0 +1,393 @@
+// Package swapproxy is the credential swap for agents without isolation:
+// the same thing smolvm's egress proxy does for a VM, on the host.
+//
+// The agent's harness holds a placeholder instead of its credential and
+// reaches the internet through this proxy (HTTPS_PROXY on loopback). For
+// the hosts a binding names, the proxy terminates TLS with its own
+// name-constrained CA (which only the agent's processes trust), replaces
+// the placeholder in the request headers with the secret, read from its
+// host-only file on every request, and re-originates TLS upstream. Every
+// other connection is spliced through untouched. The secret never enters
+// the agent's environment, so it can rotate under a running harness.
+//
+// Nothing here is harness-specific: a binding is an id, the hosts, the
+// secret file and the placeholder's look.
+package swapproxy
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/atomicfile"
+)
+
+// Binding is one credential the proxy swaps in.
+type Binding struct {
+	ID          string   `json:"id"`          // e.g. claude-login, claude-key/backend
+	Placeholder string   `json:"placeholder"` // what the harness holds
+	Hosts       []string `json:"hosts"`       // where the secret may go
+	File        string   `json:"file"`        // the secret, host-only (0600)
+}
+
+// Options configure the proxy.
+type Options struct {
+	Dir   string   // its state: ca.pem, ca.key, port, bindings.json
+	Hosts []string // every host a binding may name (the CA's constraint)
+	Log   *slog.Logger
+	// For tests: how to reach upstream, and which roots to trust there.
+	Dial    func(ctx context.Context, network, addr string) (net.Conn, error)
+	RootCAs *x509.CertPool
+}
+
+// Proxy is a running swap proxy.
+type Proxy struct {
+	o        Options
+	ca       *ca
+	ln       net.Listener
+	mu       sync.Mutex
+	bindings []Binding
+	mitm     *chanListener
+	rp       *httputil.ReverseProxy
+}
+
+type ctxKey struct{}
+
+// Start listens on loopback (the port of the last run, when it's free,
+// so agents started then still reach it) until ctx ends.
+func Start(ctx context.Context, o Options) (*Proxy, error) {
+	if o.Log == nil {
+		o.Log = slog.New(slog.DiscardHandler)
+	}
+	if err := os.MkdirAll(o.Dir, 0o700); err != nil {
+		return nil, err
+	}
+	c, err := loadCA(o.Dir, o.Hosts)
+	if err != nil {
+		return nil, fmt.Errorf("swap proxy CA: %w", err)
+	}
+	p := &Proxy{o: o, ca: c, mitm: newChanListener()}
+	if b, err := os.ReadFile(p.bindingsFile()); err == nil {
+		_ = json.Unmarshal(b, &p.bindings)
+	}
+	portFile := filepath.Join(o.Dir, "port")
+	var ln net.Listener
+	if b, err := os.ReadFile(portFile); err == nil {
+		if port, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && port > 0 {
+			ln, _ = net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		}
+	}
+	if ln == nil {
+		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+			return nil, err
+		}
+		_ = atomicfile.Write(portFile, []byte(strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)+"\n"), 0o600)
+	}
+	p.ln = ln
+	roots := o.RootCAs
+	if roots == nil {
+		if roots, _ = x509.SystemCertPool(); roots == nil {
+			roots = x509.NewCertPool()
+		}
+	}
+	dial := o.Dial
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
+	}
+	tr := &http.Transport{
+		Proxy:               nil, // straight out: never through the agent's own proxy settings
+		DialContext:         dial,
+		TLSClientConfig:     &tls.Config{RootCAs: roots},
+		ForceAttemptHTTP2:   true,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     90 * time.Second,
+	}
+	p.rp = &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			host := pr.In.Context().Value(ctxKey{}).(string)
+			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "https", host, host
+		},
+		Transport:     tr,
+		FlushInterval: -1, // streamed responses (SSE) as they come
+		ErrorLog:      nil,
+	}
+	srv := &http.Server{
+		Handler: http.HandlerFunc(p.serveSwap),
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			return context.WithValue(ctx, ctxKey{}, c.(*mitmConn).host)
+		},
+		ReadHeaderTimeout: 30 * time.Second,
+	}
+	go srv.Serve(p.mitm)
+	go func() {
+		<-ctx.Done()
+		ln.Close()
+		srv.Close()
+	}()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go p.handle(c)
+		}
+	}()
+	o.Log.Info("credential swap proxy listening", "addr", ln.Addr().String())
+	return p, nil
+}
+
+// URL is the HTTPS_PROXY value.
+func (p *Proxy) URL() string { return "http://" + p.ln.Addr().String() }
+
+// CAFile is the interception CA alone (NODE_EXTRA_CA_CERTS).
+func (p *Proxy) CAFile() string { return filepath.Join(p.o.Dir, "ca.pem") }
+
+// BundleFile is the system's roots plus the CA, for SSL_CERT_FILE, which
+// replaces the roots rather than adding to them.
+func (p *Proxy) BundleFile() (string, error) {
+	var sys []byte
+	for _, f := range systemBundles {
+		if b, err := os.ReadFile(f); err == nil {
+			sys = b
+			break
+		}
+	}
+	if sys == nil {
+		return "", errors.New("no system CA bundle found to add to")
+	}
+	path := filepath.Join(p.o.Dir, "bundle.pem")
+	return path, atomicfile.Write(path, append(append(sys, '\n'), p.ca.pem()...), 0o644)
+}
+
+var systemBundles = []string{
+	"/etc/ssl/certs/ca-certificates.crt", // Debian, Ubuntu, Alpine
+	"/etc/pki/tls/certs/ca-bundle.crt",   // Fedora, RHEL
+	"/etc/ssl/ca-bundle.pem",             // openSUSE
+	"/etc/ssl/cert.pem",                  // macOS, BSDs
+}
+
+// Bind registers a credential and returns its placeholder: the same one as
+// before for the same id, file and hosts, so a harness restarted with it
+// (or one still running across a daemon restart) keeps working. prefix
+// makes the placeholder look like the real thing to a harness that checks
+// (sk-ant-oat01-).
+func (p *Proxy) Bind(id, prefix, file string, hosts []string) (string, error) {
+	for _, h := range hosts {
+		if !slices.Contains(p.ca.hosts, h) {
+			return "", fmt.Errorf("swap proxy: %s isn't a host credentials may be swapped for", h)
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i, b := range p.bindings {
+		if b.ID != id {
+			continue
+		}
+		if b.File == file && slices.Equal(b.Hosts, hosts) && strings.HasPrefix(b.Placeholder, prefix+"smph") {
+			return b.Placeholder, nil
+		}
+		p.bindings = slices.Delete(p.bindings, i, i+1)
+		break
+	}
+	r := make([]byte, 24)
+	if _, err := rand.Read(r); err != nil {
+		return "", err
+	}
+	b := Binding{ID: id, Placeholder: prefix + "smph" + hex.EncodeToString(r), Hosts: hosts, File: file}
+	p.bindings = append(p.bindings, b)
+	data, err := json.MarshalIndent(p.bindings, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return b.Placeholder, atomicfile.Write(p.bindingsFile(), data, 0o600)
+}
+
+func (p *Proxy) bindingsFile() string { return filepath.Join(p.o.Dir, "bindings.json") }
+
+func (p *Proxy) snapshot() []Binding {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.bindings)
+}
+
+// swaps says whether the proxy terminates TLS for host: some binding
+// names it.
+func (p *Proxy) swaps(host string) bool {
+	for _, b := range p.snapshot() {
+		if slices.Contains(b.Hosts, host) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Proxy) handle(c net.Conn) {
+	br := bufio.NewReader(c)
+	_ = c.SetReadDeadline(time.Now().Add(30 * time.Second))
+	req, err := http.ReadRequest(br)
+	if err != nil {
+		c.Close()
+		return
+	}
+	_ = c.SetReadDeadline(time.Time{})
+	if req.Method != http.MethodConnect {
+		// Plain http:// through a proxy: there's nothing to swap there
+		// (a secret never goes over cleartext), so refuse it.
+		fmt.Fprintf(c, "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nX-Smolmesh: only CONNECT (https)\r\n\r\n")
+		c.Close()
+		return
+	}
+	host, port, err := net.SplitHostPort(req.Host)
+	if err != nil {
+		host, port = req.Host, "443"
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	var raw net.Conn = c
+	if br.Buffered() > 0 {
+		raw = &bufConn{Conn: c, r: br}
+	}
+	if port == "443" && p.swaps(host) {
+		fmt.Fprintf(c, "HTTP/1.1 200 Connection Established\r\n\r\n")
+		tc := tls.Server(raw, &tls.Config{
+			GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return p.ca.leaf(host) },
+			NextProtos:     []string{"http/1.1"},
+		})
+		p.mitm.ch <- &mitmConn{Conn: tc, host: host}
+		return
+	}
+	dial := p.o.Dial
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
+	}
+	up, err := dial(context.Background(), "tcp", net.JoinHostPort(host, port))
+	if err != nil {
+		fmt.Fprintf(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+		c.Close()
+		return
+	}
+	fmt.Fprintf(c, "HTTP/1.1 200 Connection Established\r\n\r\n")
+	done := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(up, raw)
+		if tc, ok := up.(interface{ CloseWrite() error }); ok {
+			_ = tc.CloseWrite()
+		}
+		close(done)
+	}()
+	_, _ = io.Copy(c, up)
+	<-done
+	c.Close()
+	up.Close()
+}
+
+// serveSwap replaces each binding's placeholder in the headers of a
+// request to one of its hosts, then sends it on. A placeholder of a binding
+// for other hosts is refused, not sent: it's a mistake, or a probe.
+func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
+	host := r.Context().Value(ctxKey{}).(string)
+	reqHost := strings.ToLower(r.Host)
+	if h, _, err := net.SplitHostPort(reqHost); err == nil {
+		reqHost = h
+	}
+	if reqHost != host {
+		http.Error(w, "smolmesh: Host "+reqHost+" isn't the tunnel's "+host, http.StatusForbidden)
+		return
+	}
+	var swapped []string
+	for _, b := range p.snapshot() {
+		var hit []string
+		for name, vs := range r.Header {
+			for _, v := range vs {
+				if strings.Contains(v, b.Placeholder) {
+					hit = append(hit, name)
+					break
+				}
+			}
+		}
+		if len(hit) == 0 {
+			continue
+		}
+		if !slices.Contains(b.Hosts, host) {
+			p.o.Log.Warn("credential swap: refused a placeholder sent to a host it isn't for", "binding", b.ID, "host", host)
+			http.Error(w, "smolmesh: that credential isn't for "+host, http.StatusForbidden)
+			return
+		}
+		secret, err := os.ReadFile(b.File)
+		if err != nil || len(strings.TrimSpace(string(secret))) == 0 {
+			clear(secret)
+			p.o.Log.Warn("credential swap: no secret to swap in", "binding", b.ID, "host", host)
+			http.Error(w, "smolmesh: the credential for "+b.ID+" isn't available on this machine now", http.StatusBadGateway)
+			return
+		}
+		s := strings.TrimSpace(string(secret))
+		clear(secret)
+		for _, name := range hit {
+			vs := r.Header[name]
+			for i, v := range vs {
+				vs[i] = strings.ReplaceAll(v, b.Placeholder, s)
+			}
+		}
+		swapped = append(swapped, b.ID)
+	}
+	if len(swapped) > 0 {
+		p.o.Log.Debug("credential swap", "host", host, "path", r.URL.Path, "bindings", swapped)
+	}
+	p.rp.ServeHTTP(w, r)
+}
+
+type bufConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (b *bufConn) Read(p []byte) (int, error) { return b.r.Read(p) }
+
+type mitmConn struct {
+	net.Conn
+	host string
+}
+
+type chanListener struct {
+	ch   chan net.Conn
+	once sync.Once
+	done chan struct{}
+}
+
+func newChanListener() *chanListener {
+	return &chanListener{ch: make(chan net.Conn, 16), done: make(chan struct{})}
+}
+
+func (l *chanListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.ch:
+		return c, nil
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *chanListener) Close() error {
+	l.once.Do(func() { close(l.done) })
+	return nil
+}
+
+func (l *chanListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)} }

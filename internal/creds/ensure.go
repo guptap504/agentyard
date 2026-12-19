@@ -111,18 +111,26 @@ func (pr *Projector) Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) err
 			}
 			msg := "reusing the host Claude login"
 			detail := map[string]any{"kind": "host_login", "hosts": c.Hosts, "refreshed": st.Refreshed}
-			if st.Refreshed {
+			renew := "renewed whenever you use claude on the host"
+			switch {
+			case st.Via != "":
+				msg = "a short-lived Claude token forwarded by " + st.Via + " (never its refresh token)"
+				renew = "renewed from " + st.Via + " while it's linked"
+				detail["kind"], detail["via"] = "forwarded_login", st.Via
+			case st.Refreshed:
 				msg += ", just re-read from the host"
 			}
 			msg += "; swapped in on egress to " + hosts
 			if !st.Expires.IsZero() {
-				msg += "; " + ExpiryText(st.Expires, pr.now()) + "; renewed whenever you use claude on the host"
+				msg += "; " + ExpiryText(st.Expires, pr.now()) + "; " + renew
 				detail["expires"] = st.Expires.UTC().Format(time.RFC3339)
 			}
 			rep.OK(progress.StepCreds, msg, detail)
 			switch {
 			case st.LoginEnding:
 				rep.Info(progress.StepCreds, "the host login itself ends at "+st.LoginEnds.Local().Format("Jan 2 15:04")+": log in to claude on the host again before then", nil)
+			case st.Stale && st.Via != "":
+				rep.Info(progress.StepCreds, "it expires soon and "+st.Via+" has nothing newer: run claude there once", nil)
 			case st.Stale:
 				rep.Info(progress.StepCreds, "it expires soon and nothing has refreshed it: run claude on the host once", nil)
 			}

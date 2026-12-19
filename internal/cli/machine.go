@@ -77,7 +77,7 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 	case mi.ClaudeLogin:
 		l.Detail = "its own Claude login, reused"
 	case mi.ForwardLogin:
-		l.CanForward, l.Detail = true, "no Claude login of its own: agents in microVMs there get short-lived tokens from "+l.ForwardFrom+" while it's linked"
+		l.CanForward, l.Detail = true, "no Claude login of its own: agents there get short-lived tokens from "+l.ForwardFrom+" while it's linked"
 	default:
 		l.CanForward, l.Detail = true, "no Claude login of its own yet"
 	}

@@ -40,10 +40,12 @@ On a new machine the first start stops at Claude's own first-run screens (theme,
 **Logins on other machines.** Nothing is copied: an agent reuses the login of the machine it runs on. When that machine has none, `host add` asks whether to forward this machine's login there instead (`--forward-login yes|no`; later `smolmesh host forward devbox on|off`, or the machine's sheet in the app, from the gear on its sidebar group). Forwarding means the other machine's daemon asks this one over the link for a short-lived access token:
 - never the refresh token, which stays here (it isn't even decoded);
 - only while this machine is linked to it, and only for hosts with `forward_login: true` here; each answer is logged and audited, without the token;
-- agents in microVMs there get it through the same placeholder swap as a local login; agents without isolation there use that account's own login (log in once in their window);
+- the agent never holds it, isolated or not: in a microVM smolvm's proxy swaps it in for a placeholder, and without isolation the daemon's own swap proxy does the same (below);
 - anyone with root there could read the token until it expires (within hours).
 
 An agent can also say so itself: `auth: {claude: {mode: forward}}`.
+
+**Agents without isolation never hold a credential either.** When the account has no Claude login of its own (or the agent forwards one, or names an API key), the daemon runs a swap proxy on loopback. Claude gets a placeholder and `HTTPS_PROXY`; the proxy swaps the real token in on its way to Anthropic, re-reading it on every request, so a token can rotate under a running agent. Any harness can use it: a credential is an env var, the hosts it may go to, and a secret file. The proxy's certificate authority can only vouch for those API hosts, and only the agent's own processes trust it.
 
 `smolmesh setup --check` shows what's there and changes nothing. `smolmesh setup` runs it now.
 

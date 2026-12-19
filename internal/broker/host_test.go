@@ -65,6 +65,20 @@ func TestIsolationNoneIsPerAgent(t *testing.T) {
 	if c := h.vm.Calls(); len(c) != 0 {
 		t.Errorf("VM calls for an unisolated agent: %v", c)
 	}
+	// Its stop doesn't look for a VM either.
+	if err := h.b.Stop("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(time.Second)
+	waitFor(t, func() bool { return len(eventsOf(log.all(), progress.OpStop, progress.StepStopped)) > 0 })
+	for _, e := range eventsOf(log.all(), progress.OpStop, progress.StepStopped) {
+		if strings.Contains(e.Msg, "VM") || e.Status == progress.Fail {
+			t.Errorf("stop: %s %q", e.Status, e.Msg)
+		}
+	}
+	if c := h.vm.Calls(); len(c) != 0 {
+		t.Errorf("VM calls stopping an unisolated agent: %v", c)
+	}
 	h.up("frontend")
 	if c := h.vm.Calls(); len(c) == 0 {
 		t.Error("frontend didn't get its VM")

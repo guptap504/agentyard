@@ -110,8 +110,8 @@ export function HostSheet() {
                         busy={busy}
                         onClick={() => forward(true)}
                       >
-                        While {self} is linked to {host}, agents in microVMs there get the access token of {self}'s login: never the refresh token, and it expires
-                        within hours. Anyone with root on {host} could read it while it lasts. Agents without isolation there don't use it yet.
+                        While {self} is linked to {host}, agents there get the access token of {self}'s login, isolated or not: never the refresh token, and it
+                        expires within hours. The agent holds only a stand-in; smolmesh's proxy there swaps the token in. Anyone with root on {host} could read it while it lasts.
                       </Choice>
                       <Choice icon={LogIn} on={!login?.forwarding && declined} title="Log in on that machine" busy={busy} onClick={() => (login?.forwarding ? forward(false).then(() => setDeclined(true)) : setDeclined(true))}>
                         Nothing leaves {self}. Each agent there shows Claude's own login the first time; log in once in its window.

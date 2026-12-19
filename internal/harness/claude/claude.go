@@ -113,7 +113,7 @@ func (r *Renderer) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, creat
 		return err
 	}
 	switch s.Auth.Mode {
-	case spec.AuthReuse:
+	case spec.AuthReuse, spec.AuthLogin: // login in a VM: reuse (PlanSpawn says so)
 		meta, _, err := creds.ReadMeta(r.Home)
 		if err != nil {
 			return err

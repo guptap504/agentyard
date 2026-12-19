@@ -108,14 +108,19 @@ func (b *Broker) finishStop(addr, vm, session string) error {
 	b.mu.Lock()
 	a := b.agents[addr]
 	inVM := a != nil && a.vmRex != nil
+	host := a != nil && b.unisolated(a.spec)
 	b.mu.Unlock()
 	if inVM {
 		// rex: vm: the session lives on the VM's own server, so look at it
 		// before the VM goes down.
 		removed = b.dropEmptySession(addr, session, &errs, &parts)
 	}
-	ran, err := b.stopVM(vm)
+	ran, err := false, error(nil)
+	if !host { // an unisolated agent has no VM to stop
+		ran, err = b.stopVM(vm)
+	}
 	switch {
+	case host:
 	case err != nil:
 		errs = append(errs, err)
 		parts = append(parts, "couldn't stop its VM "+vm+": "+err.Error())

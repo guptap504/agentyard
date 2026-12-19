@@ -40,6 +40,9 @@ type Meta struct {
 	AuthMethod string `json:"auth_method,omitempty"`
 	TokenType  string `json:"token_type,omitempty"`
 	Email      string `json:"id_token_email,omitempty"`
+	// Via says where a login came from when it isn't this machine's own:
+	// "prashants-mac" for one forwarded over the link (smolmesh's own).
+	Via string `json:"smolmesh_via,omitempty"`
 }
 
 // Expires is when the access token expires (zero if unknown).

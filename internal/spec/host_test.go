@@ -10,7 +10,14 @@ import (
 	"testing"
 )
 
+// hostPlan plans an unisolated agent for an account with a Claude login
+// of its own (hostPlanNoLogin: without one).
 func hostPlan(t *testing.T, mesh string, env Env) (*Spec, *Plan, error) {
+	env.OwnClaudeLogin = true
+	return hostPlanWith(t, mesh, env)
+}
+
+func hostPlanWith(t *testing.T, mesh string, env Env) (*Spec, *Plan, error) {
 	t.Helper()
 	m, _ := setup(t, mesh, map[string]string{"a": ""})
 	s := mustResolve(t, m, "a")
@@ -101,7 +108,7 @@ func TestHostPlanContinuesTheUsersConversation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(conv, "x.jsonl"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if p, _ = PlanSpawn(s, Env{Dir: t.TempDir(), TZ: "UTC", Isolation: IsolationNone, HostExe: "/x", UserHome: home}); !slices.Contains(p.Rex.NewSession.Argv, "--continue") {
+	if p, _ = PlanSpawn(s, Env{Dir: t.TempDir(), TZ: "UTC", Isolation: IsolationNone, HostExe: "/x", UserHome: home, OwnClaudeLogin: true}); !slices.Contains(p.Rex.NewSession.Argv, "--continue") {
 		t.Errorf("no --continue: %v", p.Rex.NewSession.Argv)
 	}
 }
@@ -122,5 +129,46 @@ func TestHostExecRunsInTheFolder(t *testing.T) {
 	want := []string{"sh", "-c", `cd "$1" && shift && exec "$@"`, "smolmesh-agent", "/p q", "vim", "x"}
 	if !slices.Equal(got, want) {
 		t.Errorf("%q", got)
+	}
+}
+
+// Without a login of its own, or when the spec says forward or names a
+// key, Claude holds a placeholder from a 0600 env file the launch sources:
+// never on the command line. A login of its own is used as it is.
+func TestHostPlanSwapsInTheDaemonsCredential(t *testing.T) {
+	cases := []struct {
+		name, mesh string
+		own        bool
+		env        string // "" = no swap
+		file       string
+	}{
+		{"own login", "projects:\n  a: { path: $ROOT/a }\n", true, "", ""},
+		{"no login", "projects:\n  a: { path: $ROOT/a }\n", false, "CLAUDE_CODE_OAUTH_TOKEN", "claude-access-token"},
+		{"forward", "projects:\n  a: { path: $ROOT/a, auth: {claude: {mode: forward}} }\n", true, "CLAUDE_CODE_OAUTH_TOKEN", "claude-access-token"},
+		{"api key", "projects:\n  a: { path: $ROOT/a, auth: {claude: {mode: api_key, api_key: env:K}} }\n", true, "ANTHROPIC_API_KEY", "a.anthropic-api-key"},
+		{"login", "projects:\n  a: { path: $ROOT/a, auth: {claude: {mode: login}} }\n", false, "", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			s, p, err := hostPlanWith(t, c.mesh, Env{Dir: dir, OwnClaudeLogin: c.own})
+			if err != nil {
+				t.Fatal(err)
+			}
+			joined := strings.Join(p.Rex.NewSession.Argv, " ")
+			if c.env == "" {
+				if len(p.Credentials) != 0 || p.HostEnv != "" || strings.Contains(joined, "set -a") {
+					t.Errorf("swapped with its own login: %+v %s", p.Credentials, joined)
+				}
+				return
+			}
+			envFile := filepath.Join(s.StateDir(dir), "host", "env")
+			if len(p.Credentials) != 1 || p.Credentials[0].Env != c.env || p.Credentials[0].File != filepath.Join(dir, "secrets", c.file) || p.HostEnv != envFile {
+				t.Fatalf("credentials %+v, env file %q", p.Credentials, p.HostEnv)
+			}
+			if !strings.Contains(joined, `set -a && . "$1"`) || !strings.Contains(joined, envFile+" "+s.Path+" claude") || strings.Contains(joined, c.env) {
+				t.Errorf("launch: %s", joined)
+			}
+		})
 	}
 }

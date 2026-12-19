@@ -448,9 +448,21 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
   - **The request goes the other way from control.** The dialee asks the dialer (`login`, refused on a session the asker dialed), so only the machine you work on hands out tokens, and only to hosts it chose to dial.
   - **Only the access token and its expiry cross,** never the refresh token: `parseClaudeCredentials` doesn't decode it. Each answer is logged and audited without the token.
   - **On the remote,** the daemon's Claude source is a `creds.Fallback`: its own login (the Keychain on macOS, `~/.claude/.credentials.json` on Linux), then a forwarded one. The refresher and projector are unchanged, so VM agents get it through the placeholder swap and rotation.
-  - **Unisolated agents don't use it yet.** Whether a short-lived OAuth access token works through `apiKeyHelper` or `CLAUDE_CODE_OAUTH_TOKEN` is unverified; their plan says to log in once.
+  - **Unisolated agents get it through the swap proxy** (below), like any credential the daemon holds.
   - **Consent is asked where the login lives:** `host add` asks when the host has none (`--forward-login`), `smolmesh host forward <h> on|off` changes it, and the app's machine sheet asks too.
   - **Tested** in-process between two daemons (refused without consent, answered with it, never by the dialee, the token absent from logs), and live: orb's daemon answered the Mac's `machine` request over the link with its manifest, no login, and `forward_login` on.
+- **The credential swap proxy for unisolated agents** (`internal/swapproxy`, `internal/driver/host`): smolvm's placeholder swap, on the host, for every harness.
+  - **How:** P16's egress proxy, promoted into the daemon on loopback. For the hosts a binding names it terminates TLS with a CA name-constrained to `spec.SwapHosts()` (only the agent's processes trust it, through `NODE_EXTRA_CA_CERTS` and an `SSL_CERT_FILE` bundle, never the system store). It replaces a binding's placeholder in any request header with the secret, re-read from its 0600 file on every request, and splices every other connection through untouched. A placeholder sent to a host its binding doesn't name is refused.
+  - **Harness-agnostic:** a binding is id, hosts, secret file and the placeholder's prefix, from the plan's `Credentials`. `creds.Projector.Ensure` fills the files as it does for VM agents: the reused login, a forwarded token, an API key. Claude's are `CLAUDE_CODE_OAUTH_TOKEN` (prefix `sk-ant-oat01-`) and `ANTHROPIC_API_KEY`; another harness adds its own env var and hosts.
+  - **When:** an unisolated Claude uses the account's own login when it has one. Otherwise, with `auth: forward`, or with an API key, it holds a placeholder. `auth: login` lets Claude log in itself (in a VM it still falls back to reuse). With no login anywhere and nothing forwarded, the start says so and Claude asks for its own login.
+  - **Placeholders stay off the command line,** where another account could see them in `ps`: the launch sources a 0600 env file. The port, CA and placeholders persist in `runtime/swap`, so agents survive a daemon restart.
+  - **Tested live on orb** with a real short-lived token forwarded from the Mac:
+    - `claude -p` and the interactive agent answered through the proxy;
+    - a bad token in the file gave `401 OAuth access token is invalid`, and the same running Claude answered again once the good token was back, with no restart;
+    - Claude skipped its login screen (only the theme, security and folder-trust prompts remain).
+
+    Afterwards the token and the test install were removed, and orb's home matched its snapshot.
+  - **Seen, not fixed:** right after the first-run folder-trust prompt, Claude exited once (the agent stopped); the next start came up ready.
 - **The link protocol** (P7, `spikes/07-ssh-link/`): 50 drops of six kinds during 1000 tasks, plus 5 `kill -9`s of the remote daemon, lost and duplicated nothing.
   - **`link --stdio` is a byte pump** into the remote daemon's socket. It writes a leading `\n` so login-shell banners can't corrupt the stream, exits 3 with `link_error` when no daemon runs, and can autostart one. A dropped link never touches a task.
   - **Symmetric sessions:** the dialer sends `hello` (proto, host_id, incarnation), and the newest hello from a host replaces its older session. A `cards` snapshot follows, then versioned `card` updates, with a gap triggering a new snapshot.

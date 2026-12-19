@@ -92,10 +92,13 @@ type Config struct {
 	// their config (nil: host.Harness).
 	Isolation   string
 	HostHarness driver.Harness
-	HostExe     string
-	HostUser    string
-	HostWhy     string // why there's no sandbox, for the start's warning
-	UserHome    string
+	// OwnClaudeLogin says whether this account has a Claude login of its
+	// own, which an unisolated Claude uses itself (nil: it has).
+	OwnClaudeLogin func() bool
+	HostExe        string
+	HostUser       string
+	HostWhy        string // why there's no sandbox, for the start's warning
+	UserHome       string
 
 	VM  driver.VM
 	Rex driver.Rex
@@ -488,7 +491,8 @@ func vmName(s *spec.Spec) string { return s.VMName() }
 
 // planEnv is the spec.Env every plan of this broker's starts from.
 func (b *Broker) planEnv() spec.Env {
-	return spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome}
+	own := b.cfg.OwnClaudeLogin == nil || b.cfg.OwnClaudeLogin()
+	return spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome, OwnClaudeLogin: own}
 }
 
 // unisolated reports whether s runs on the host, as the user: its own

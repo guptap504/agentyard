@@ -126,10 +126,7 @@ func runHost(ctx context.Context, args []string, env Env) error {
 		switch {
 		case res.ClaudeLogin:
 		case res.Forward:
-			fmt.Fprintf(env.Stdout, "Agents in microVMs there use short-lived access tokens of this machine's Claude login while it's linked (turn it off with smolmesh host forward %s off).\n", res.Name)
-			if res.Manifest.Sandbox == setup.SandboxNone {
-				fmt.Fprintf(env.Stdout, "Without isolation, though, an agent's Claude there uses only that account's own login: it asks you to log in once in its window.\n")
-			}
+			fmt.Fprintf(env.Stdout, "Agents there sign in with short-lived access tokens of this machine's Claude login while it's linked, never its refresh token (turn it off with smolmesh host forward %s off).\n", res.Name)
 		default:
 			fmt.Fprintf(env.Stdout, "There's no Claude login on %s yet: an agent there asks you to log in once in its window (or forward this machine's: smolmesh host forward %s on).\n", res.Name, res.Name)
 		}

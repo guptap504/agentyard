@@ -420,10 +420,6 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 	if _, err := s.ToolLayers(); err != nil {
 		s.Warnings = append(s.Warnings, err.Error()+", so the agent can't start")
 	}
-	if s.Harness == "claude" && s.Auth.Mode == AuthLogin {
-		s.Warnings = append(s.Warnings, "auth: claude: mode login isn't built yet, so the host login is reused (or set an api_key)")
-		s.Auth = Auth{Mode: AuthReuse}
-	}
 	s.Guardrails = m.Guardrails
 
 	for _, name := range append(append([]string{}, s.Reads...), s.Coordinates...) {

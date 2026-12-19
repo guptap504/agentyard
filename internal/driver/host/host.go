@@ -8,12 +8,16 @@ package host
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
+	"github.com/smolmesh/smolmesh/internal/creds"
 	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/spec"
 )
 
@@ -56,24 +60,100 @@ func (Templates) Have(context.Context, spec.TemplatePlan) (bool, error) { return
 func (Templates) Build(context.Context, spec.TemplatePlan) error        { return nil }
 
 // Harness writes the plan's rendered files as they are (private to the
-// user). The harness uses this account's own login, so there are no
-// credentials to project.
-type Harness struct{}
+// user). When the plan binds credentials (the account has no Claude login
+// of its own, or the spec forwards one or names a key), it fills them as
+// a VM agent's are (Creds) and binds each at the swap proxy: the harness
+// gets a placeholder, from the env file the launch sources.
+type Harness struct {
+	Creds Credentials
+	Swap  func(ctx context.Context) (Swapper, error)
+	// LoginUsed: an agent now relies on the daemon's Claude login, so keep
+	// it fresh (the refresh loop).
+	LoginUsed func()
+}
+
+// Credentials fills a plan's credential files (*creds.Projector).
+type Credentials interface {
+	Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) error
+}
+
+// Swapper is the swap proxy (*swapproxy.Proxy).
+type Swapper interface {
+	Bind(id, prefix, file string, hosts []string) (string, error)
+	URL() string
+	CAFile() string
+	BundleFile() (string, error)
+}
 
 var _ driver.Harness = Harness{}
 
-func (Harness) Render(_ context.Context, _ *spec.Spec, p *spec.Plan, _ bool) error {
+func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool) error {
 	for _, f := range p.Render {
-		if err := os.MkdirAll(filepath.Dir(f.Path), 0o700); err != nil {
-			return err
-		}
-		tmp := f.Path + ".new"
-		if err := os.WriteFile(tmp, []byte(f.Content), 0o600); err != nil {
-			return err
-		}
-		if err := os.Rename(tmp, f.Path); err != nil {
+		if err := writePrivate(f.Path, f.Content); err != nil {
 			return err
 		}
 	}
-	return nil
+	if p.HostEnv == "" {
+		return nil
+	}
+	lines, err := h.swapEnv(ctx, s, p)
+	if err != nil {
+		return err
+	}
+	return writePrivate(p.HostEnv, strings.Join(lines, "\n")+"\n")
+}
+
+// swapEnv is the env file's lines: the proxy, then each credential's
+// placeholder. With no login to reuse or forward (and none asked for by
+// name), it's empty, and Claude asks for its own login in its window.
+func (h Harness) swapEnv(ctx context.Context, s *spec.Spec, p *spec.Plan) ([]string, error) {
+	lines := []string{"# written by smolmesh at each start: placeholders, never a credential"}
+	if h.Creds == nil || h.Swap == nil {
+		return nil, errors.New("this daemon has no swap proxy for an unisolated agent's credentials")
+	}
+	if err := h.Creds.Ensure(ctx, s, p); err != nil {
+		if errors.Is(err, creds.ErrNoLogin) && s.Auth.Mode == spec.AuthReuse && !s.Auth.Forward {
+			progress.From(ctx).Warn(progress.StepCreds, "no Claude login to reuse here, and none forwarded ("+err.Error()+"): Claude asks you to log in once in its window", map[string]any{"kind": "login"})
+			return lines, nil
+		}
+		return nil, err
+	}
+	if s.Auth.Mode == spec.AuthReuse && h.LoginUsed != nil {
+		h.LoginUsed()
+	}
+	px, err := h.Swap(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("the swap proxy: %w", err)
+	}
+	lines = append(lines,
+		"HTTPS_PROXY="+shq(px.URL()), "https_proxy="+shq(px.URL()),
+		"NODE_EXTRA_CA_CERTS="+shq(px.CAFile()),
+		"unset NO_PROXY no_proxy HTTP_PROXY http_proxy ALL_PROXY all_proxy")
+	if b, err := px.BundleFile(); err == nil {
+		lines = append(lines, "SSL_CERT_FILE="+shq(b))
+	}
+	if len(p.HostUnset) > 0 {
+		lines = append(lines, "unset "+strings.Join(p.HostUnset, " "))
+	}
+	for _, c := range p.Credentials {
+		ph, err := px.Bind(filepath.Base(c.File), c.Prefix, c.File, c.Hosts)
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, c.Env+"="+shq(ph))
+	}
+	return lines, nil
+}
+
+func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+func writePrivate(path, content string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, []byte(content), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }

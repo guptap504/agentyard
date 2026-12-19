@@ -6,6 +6,7 @@ import (
 	iofs "io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -23,13 +24,14 @@ func (l *stringList) String() string     { return strings.Join(*l, ",") }
 func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 
 func runAdd(args []string, env Env) error {
-	fs := newFlagSet("add", "add <path> [--name NAME] [--peer AGENT]… [--python uv|pyenv|conda] [--no-detect]", env)
+	fs := newFlagSet("add", "add <path> [--name NAME] [--peer AGENT]… [--isolation vm|devcontainer|none] [--python uv|pyenv|conda] [--no-detect]", env)
 	name := fs.String("name", "", "project name (default: the folder's name)")
 	var peers stringList
 	fs.Var(&peers, "peer", "let the new agent and this one message each other (repeatable)")
 	harness := fs.String("harness", "", "the coding agent to run: claude (default) or agy")
 	model := fs.String("model", "", "the model id, e.g. sonnet or gemini-3.6-flash-low (default: the harness's)")
 	noDetect := fs.Bool("no-detect", false, "don't detect the project's toolchain (Go, Node, Python, Rust, …) for its template")
+	isolation := fs.String("isolation", "", "how it's isolated: vm, devcontainer or none (default: the best this machine has)")
 	python := fs.String("python", "", "a Python project's environment: uv, pyenv or conda (default: conda for an environment.yml, else uv)")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
@@ -41,7 +43,10 @@ func runAdd(args []string, env Env) error {
 	if msg := detect.PyFlavorProblem(*python); msg != "" {
 		return usagef("--%s", msg)
 	}
-	plan, err := env.planAdd(addRequest{Path: pos[0], Name: *name, Harness: *harness, Model: *model, Peers: peers, NoDetect: *noDetect, Python: *python})
+	if *isolation != "" && !slices.Contains(config.Isolations, *isolation) {
+		return usagef("--isolation is one of %s", strings.Join(config.Isolations, ", "))
+	}
+	plan, err := env.planAdd(addRequest{Path: pos[0], Name: *name, Harness: *harness, Model: *model, Peers: peers, NoDetect: *noDetect, Python: *python, Isolation: *isolation})
 	if err != nil {
 		return err
 	}

@@ -22,6 +22,7 @@ import (
 
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/disk"
+	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
 	"github.com/smolmesh/smolmesh/internal/layer"
 	"github.com/smolmesh/smolmesh/internal/spec"
@@ -44,7 +45,35 @@ const (
 	KindSeed     = "seed"  // a smolvm storage seed (macOS)
 	KindLayer    = "layer" // a tool layer under <home>/layers
 	KindFill     = "fill"  // a layer fill's staging folder left behind
+	// A dev container (isolation: devcontainer), and a template image.
+	KindContainer = "container"
+	KindImage     = "image"
 )
+
+// Containers is the dev container engine clean looks at
+// (*container.CLI). Only this home's containers and images are listed.
+type Containers interface {
+	List(ctx context.Context) ([]driver.Machine, error)
+	Delete(ctx context.Context, name string) error
+	Images(ctx context.Context) ([]Image, error)
+	RemoveImage(ctx context.Context, tag string) error
+}
+
+// Image is a template image of this home's.
+type Image struct {
+	Tag, Hash string
+	Bytes     int64
+}
+
+// UsesContainers reports whether a home has made dev containers, so clean
+// asks the engine at all (a docker call can start OrbStack).
+func UsesContainers(home string) bool {
+	if _, err := os.Stat(filepath.Join(home, "containers")); err == nil {
+		return true
+	}
+	m, _ := filepath.Glob(filepath.Join(home, "templates", "*.image"))
+	return len(m) > 0
+}
 
 // Inputs is what a plan looks at.
 type Inputs struct {
@@ -59,6 +88,8 @@ type Inputs struct {
 	Size func(path string) int64
 	// Seeds: also remove storage seeds of templates nothing uses.
 	Seeds bool
+	// Containers, if set, are looked at too (dev containers).
+	Containers Containers
 }
 
 // Plan is what clean would do.
@@ -74,6 +105,25 @@ type Plan struct {
 	homeIDs []string
 	ledger  map[string]string // template hash → artifact, to remember for a template removed while its seed stays
 	ledgers []string          // ledger files to remove once their seeds are gone
+	// ctrMounts are the running dev containers, as machines with their
+	// mounts (for the state dirs they hold).
+	ctrMounts []smolvm.MachineInfo
+}
+
+// containerMounts are the running containers among cs, as machines.
+func containerMounts(cs []driver.Machine) []smolvm.MachineInfo {
+	var out []smolvm.MachineInfo
+	for _, c := range cs {
+		if !c.Running {
+			continue
+		}
+		m := smolvm.MachineInfo{Name: c.Name, State: "running", Labels: map[string]string{}}
+		for _, f := range c.Mounts {
+			m.Folders = append(m.Folders, smolvm.Folder{Host: f.Host, Guest: f.Guest})
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // SeedReport is smolvm's storage-seed cache, as clean sees it.
@@ -195,11 +245,22 @@ func Make(ctx context.Context, in Inputs) (*Plan, error) {
 			used[h] = agent + "'s VM has it (its spec doesn't resolve)"
 		}
 	}
+	var ctrs []driver.Machine
+	if in.Containers != nil {
+		cs, err := in.Containers.List(ctx)
+		if err != nil {
+			p.note("the container engine didn't list its containers (%v): dev containers weren't checked", err)
+		} else {
+			ctrs = cs
+			p.ctrMounts = containerMounts(ctrs)
+			p.planContainers(ctx, ctrs, ag)
+		}
+	}
 	p.planVMs(ctx, machines, ag)
 	p.planTemplates(used, listed)
 	p.planLayers(machines, ag, listed)
 	p.planBuildDirs()
-	p.planState(machines, ag)
+	p.planState(append(slices.Clone(machines), p.ctrMounts...), ag)
 	p.planSeeds(used)
 	for _, it := range p.Remove {
 		p.Total += it.Bytes
@@ -326,6 +387,65 @@ func (p *Plan) planVMs(ctx context.Context, machines []smolvm.MachineInfo, ag ag
 				agent = strings.TrimSuffix(m.Name, "-agent")
 			}
 			it.Why = agent + " isn't in mesh.yaml"
+			p.Remove = append(p.Remove, it)
+		}
+	}
+}
+
+// planContainers is planVMs for dev containers: one of an agent that
+// isn't in mesh.yaml goes, unless it runs.
+func (p *Plan) planContainers(ctx context.Context, ctrs []driver.Machine, ag agents) {
+	id := spec.HomeID(p.in.Home)
+	used := map[string]string{} // image hash → why
+	for h, names := range ag.uses {
+		used[h] = "used by " + strings.Join(names, ", ")
+	}
+	for _, c := range ctrs {
+		agent := c.Labels[spec.LabelAgent]
+		it := disk.Item{Kind: KindContainer, Name: c.Name}
+		switch {
+		case c.Labels[spec.LabelHome] != id:
+			it.Why = "made by another smolmesh home"
+			p.NotOurs = append(p.NotOurs, it)
+			continue
+		case ag.names[agent]:
+			it.Why = agent + "'s dev container"
+			if c.Running {
+				it.Why += " (running)"
+			}
+			p.Kept = append(p.Kept, it)
+		case c.Running:
+			it.Why = "running, though " + agent + " isn't in mesh.yaml; stop it first (smolmesh stop " + agent + ")"
+			p.Kept = append(p.Kept, it)
+		default:
+			it.Why = agent + " isn't in mesh.yaml"
+			it.Path = spec.ContainerDir(p.in.Home, agent)
+			p.Remove = append(p.Remove, it)
+			continue
+		}
+		if h := c.Labels[spec.LabelTemplate]; h != "" && used[h] == "" {
+			used[h] = c.Name + " uses it"
+		}
+	}
+	ims, err := p.in.Containers.Images(ctx)
+	if err != nil {
+		p.note("the container engine didn't list its images (%v): template images weren't checked", err)
+		return
+	}
+	for _, im := range ims {
+		it := disk.Item{Kind: KindImage, Name: im.Tag, Path: filepath.Join(p.in.templates(), im.Hash+".image"), Bytes: im.Bytes}
+		if !strings.HasPrefix(im.Tag, spec.ContainerImage("")) {
+			it.Path = "" // the devcontainer CLI's: no marker of its own
+		}
+		switch {
+		case used[im.Hash] != "":
+			it.Why = used[im.Hash]
+			p.Kept = append(p.Kept, it)
+		case template.Building(p.in.templates(), im.Hash):
+			it.Why = "a build of it is running"
+			p.Kept = append(p.Kept, it)
+		default:
+			it.Why = "no agent's plan or container uses it"
 			p.Remove = append(p.Remove, it)
 		}
 	}
@@ -656,6 +776,15 @@ func (p *Plan) Do(ctx context.Context) Result {
 			}
 		}
 	}
+	if p.in.Containers != nil && running != nil {
+		if cs, err := p.in.Containers.List(ctx); err == nil {
+			for _, m := range containerMounts(cs) {
+				for _, f := range m.Folders {
+					running["mount:"+filepath.Clean(f.Host)] = true
+				}
+			}
+		}
+	}
 	fail := func(it disk.Item, err error) { r.Failed = append(r.Failed, Failure{Item: it, Error: err.Error()}) }
 	seedUnlock := func() {}
 	seedsLocked := false
@@ -672,6 +801,24 @@ func (p *Plan) Do(ctx context.Context) Result {
 			default:
 				err = p.in.VMs.Delete(ctx, it.Name)
 			}
+		case KindContainer:
+			if err = p.in.Containers.Delete(ctx, it.Name); err == nil && it.Path != "" {
+				os.RemoveAll(it.Path) // its devcontainer.json and relay.json
+			}
+		case KindImage:
+			hash := strings.TrimSuffix(strings.TrimPrefix(it.Name, spec.ContainerImage("")), ":latest")
+			if it.Path != "" {
+				hash = strings.TrimSuffix(filepath.Base(it.Path), ".image")
+			}
+			err = p.removeLocked(p.in.templates(), hash, func() error {
+				if err := p.in.Containers.RemoveImage(ctx, it.Name); err != nil {
+					return err
+				}
+				if it.Path != "" {
+					os.Remove(it.Path)
+				}
+				return nil
+			})
 		case KindTemplate:
 			err = p.removeLocked(p.in.templates(), it.Name, func() error {
 				if d := p.ledger[it.Name]; d != "" {

@@ -197,13 +197,21 @@ func (s *Spec) IsolationOn(env Env) (string, error) {
 		return IsolationNone, nil
 	case IsolationGVisor:
 		return "", fmt.Errorf("%w: isolation: gvisor isn't built yet (P16); use vm, or none to run without isolation", ErrNeedsSandbox)
+	case IsolationContainer:
+		switch c := env.Container; {
+		case c == nil || c.Engine == "":
+			return "", fmt.Errorf("%w: it needs Docker or Podman here (smolmesh setup --check says what it found)", ErrNoContainers)
+		case c.Why != "":
+			return "", fmt.Errorf("%w: %s", ErrNoContainers, c.Why)
+		}
+		return IsolationContainer, nil
 	case IsolationVM:
 		if machine == IsolationNone {
 			return "", fmt.Errorf("%w: isolation: vm needs a smolvm microVM, and this machine can't run one (smolmesh setup --check says why); use none to run without isolation", ErrNeedsSandbox)
 		}
 		return IsolationVM, nil
 	}
-	return "", fmt.Errorf("isolation: %q is none of vm, gvisor and none", s.Isolation)
+	return "", fmt.Errorf("isolation: %q is none of vm, gvisor, devcontainer and none", s.Isolation)
 }
 
 // hostCredentials decides how an unisolated Claude logs in. With a login

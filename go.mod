@@ -6,6 +6,7 @@ require (
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/a2aproject/a2a-go/v2 v2.9.0
 	github.com/coder/websocket v1.8.14
+	github.com/hashicorp/yamux v0.1.2
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/ulikunitz/xz v0.5.18
 	go.yaml.in/yaml/v3 v3.0.4

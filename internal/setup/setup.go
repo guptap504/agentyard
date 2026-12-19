@@ -91,11 +91,14 @@ type Manifest struct {
 	SandboxWhy string `json:"sandbox_why,omitempty"` // why none
 	// Upgrade is the one step, as root, that would give this machine a
 	// sandbox. smolmesh never runs it: it shows it, so the user knows.
-	Upgrade *Upgrade  `json:"upgrade,omitempty"`
-	Smolvm  *Tool     `json:"smolvm,omitempty"`
-	Claude  *Tool     `json:"claude,omitempty"` // with no sandbox: the account's own Claude Code
-	Rex     *Tool     `json:"rex,omitempty"`
-	Checked time.Time `json:"checked"`
+	Upgrade *Upgrade `json:"upgrade,omitempty"`
+	Smolvm  *Tool    `json:"smolvm,omitempty"`
+	Claude  *Tool    `json:"claude,omitempty"` // with no sandbox: the account's own Claude Code
+	Rex     *Tool    `json:"rex,omitempty"`
+	// Container is the engine for isolation: devcontainer, and why it
+	// can't run here when it can't.
+	Container *Container `json:"container,omitempty"`
+	Checked   time.Time  `json:"checked"`
 }
 
 // Upgrade is a step only an admin can take, and what it gives.
@@ -212,7 +215,7 @@ func Load(home string) (m Manifest, ok bool) {
 			}
 		}
 	}
-	if m.Rex == nil {
+	if m.Rex == nil || m.Container == nil {
 		return m, false
 	}
 	// A sandbox that has become usable (the admin step was taken) means
@@ -304,6 +307,7 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 		missing = true
 	}
 	m.Rex = t
+	m.Container = ensureContainer(ctx, o, rep, install)
 	if m.Sandbox == SandboxNone {
 		// Unisolated agents run this account's own Claude Code.
 		c, err := ensureClaude(ctx, o, rep, install)

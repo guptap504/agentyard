@@ -41,6 +41,13 @@ type LineStreamer interface {
 	CommandLines(ctx context.Context, argv []string, line func(string)) ([]byte, error)
 }
 
+// Images is a runner that can say whether an image exists (a dev
+// container engine, *container.CLI): an image template's marker file is
+// only good while its image is there.
+type Images interface {
+	HaveImage(ctx context.Context, tag string) bool
+}
+
 // Progress is one step of a build, for the "building…" state.
 type Progress struct {
 	Hash string
@@ -66,8 +73,8 @@ var _ driver.Templates = (*Builder)(nil)
 
 // Have reports whether the packed template and every layer it lists
 // exist.
-func (b *Builder) Have(_ context.Context, t spec.TemplatePlan) (bool, error) {
-	ok, err := haveTemplate(t)
+func (b *Builder) Have(ctx context.Context, t spec.TemplatePlan) (bool, error) {
+	ok, err := b.haveTemplate(ctx, t)
 	if !ok || err != nil {
 		return ok, err
 	}
@@ -86,7 +93,19 @@ func HaveLayer(l spec.LayerPlan) bool {
 	return err == nil && fi.IsDir()
 }
 
-func haveTemplate(t spec.TemplatePlan) (bool, error) {
+// haveTemplate is haveFile, and for an image template, its image too.
+func (b *Builder) haveTemplate(ctx context.Context, t spec.TemplatePlan) (bool, error) {
+	ok, err := haveFile(t)
+	if !ok || err != nil || t.Image == "" {
+		return ok, err
+	}
+	if im, isIm := b.VM.(Images); isIm && !im.HaveImage(ctx, t.Image) {
+		return false, nil
+	}
+	return true, nil
+}
+
+func haveFile(t spec.TemplatePlan) (bool, error) {
 	fi, err := os.Stat(t.Path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -118,7 +137,7 @@ func (b *Builder) Build(ctx context.Context, t spec.TemplatePlan) error {
 
 func (b *Builder) buildTemplate(ctx context.Context, t spec.TemplatePlan) error {
 	rep := progress.From(ctx)
-	if ok, err := haveTemplate(t); err != nil || ok {
+	if ok, err := b.haveTemplate(ctx, t); err != nil || ok {
 		return err
 	}
 	unlock, err := b.lock(ctx, filepath.Dir(t.Path), t.Hash, func() {
@@ -128,7 +147,7 @@ func (b *Builder) buildTemplate(ctx context.Context, t spec.TemplatePlan) error 
 		return err
 	}
 	defer unlock()
-	if ok, err := haveTemplate(t); err != nil || ok {
+	if ok, err := b.haveTemplate(ctx, t); err != nil || ok {
 		if ok {
 			rep.Info(progress.StepTemplate, "another build made template "+t.Hash+" meanwhile", nil)
 		}
@@ -142,7 +161,43 @@ func (b *Builder) buildTemplate(ctx context.Context, t spec.TemplatePlan) error 
 	if warn != "" {
 		rep.Info(progress.StepTemplate, warn, map[string]any{"low_disk": true})
 	}
+	if t.Image != "" {
+		return b.buildImage(ctx, t)
+	}
 	return b.build(ctx, t)
+}
+
+// buildImage builds a dev container template: t.Build makes the image,
+// then the marker file at t.Path names it.
+func (b *Builder) buildImage(ctx context.Context, t spec.TemplatePlan) error {
+	for _, f := range t.Files {
+		if err := atomicfile.Write(f.Path, []byte(f.Content), 0o644); err != nil {
+			return err
+		}
+	}
+	rep := progress.From(ctx)
+	for i, c := range t.Build {
+		what := describe(c.Argv)
+		if b.OnProgress != nil {
+			b.OnProgress(Progress{Hash: t.Hash, Step: i + 1, Of: len(t.Build), What: what})
+		}
+		label := fmt.Sprintf("%d/%d %s", i+1, len(t.Build), what)
+		detail := map[string]any{"i": i + 1, "of": len(t.Build), "what": what}
+		rep.Start(progress.StepTemplateStep, label, detail)
+		if _, err := b.command(ctx, c.Argv, rep); err != nil {
+			return fmt.Errorf("template %s, step %d (%s): %w", t.Hash, i+1, what, err)
+		}
+		rep.OK(progress.StepTemplateStep, label, detail)
+	}
+	if im, ok := b.VM.(Images); ok && !im.HaveImage(ctx, t.Image) {
+		return fmt.Errorf("template %s: the build made no image %s", t.Hash, t.Image)
+	}
+	if err := atomicfile.Write(t.Path, []byte(t.Image+"\n"), 0o644); err != nil {
+		return err
+	}
+	os.RemoveAll(t.BuildDir)
+	os.Remove(filepath.Dir(t.BuildDir))
+	return nil
 }
 
 // DefaultSize is what a template is expected to take when there's none
@@ -415,7 +470,7 @@ func (b *Builder) fill(ctx context.Context, l spec.LayerPlan) error {
 	rep.Info(progress.StepTemplate, fmt.Sprintf("filling layer %s (%s) from %s", l.Title, l.Key, strings.Join(l.Hosts, ", ")), map[string]any{"layer": l.Key})
 	for i, c := range l.Cmds {
 		what := describe(c.Argv)
-		if isCmd(c.Argv, "machine", "exec") {
+		if isCmd(c.Argv, "machine", "exec") || describe(c.Argv) == "run" {
 			what = "install " + l.Title
 		}
 		if b.OnProgress != nil {
@@ -464,6 +519,15 @@ func setFlag(argv []string, value string, names ...string) bool {
 func describe(argv []string) string {
 	if len(argv) < 3 {
 		return strings.Join(argv, " ")
+	}
+	if base := filepath.Base(argv[0]); base == "docker" || base == "podman" {
+		switch argv[1] {
+		case "build":
+			return "image build (runs init)"
+		case "run":
+			return "run"
+		}
+		return argv[1]
 	}
 	d := argv[1] + " " + argv[2]
 	if d == "machine start" {

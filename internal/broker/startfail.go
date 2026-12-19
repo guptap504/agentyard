@@ -200,7 +200,7 @@ func (b *Broker) mayStart(a *agent, now time.Time) bool {
 	case f.specErr != a.specErr || (f.print != "" && a.wantPrint != "" && f.print != a.wantPrint):
 		why = "its spec changed"
 	case f.template != nil:
-		if have, err := b.cfg.Templates.Have(b.ctx, *f.template); err == nil && have {
+		if have, err := b.templatesOf(&spec.Plan{Isolation: b.isolationOf(a.spec)}).Have(b.ctx, *f.template); err == nil && have {
 			why = "its template " + f.template.Hash + " exists now"
 		}
 	}

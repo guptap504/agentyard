@@ -17,9 +17,11 @@ import (
 	"github.com/smolmesh/smolmesh/internal/control"
 	"github.com/smolmesh/smolmesh/internal/daemon"
 	"github.com/smolmesh/smolmesh/internal/disk"
+	"github.com/smolmesh/smolmesh/internal/driver/container"
 	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/smolmesh/smolmesh/internal/setup"
 	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/state"
 	"github.com/smolmesh/smolmesh/internal/template"
@@ -338,17 +340,35 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	b := &template.Builder{VM: smolvm.New(env.dir()), Disk: env.diskCheck(m)}
+	vmb := &template.Builder{VM: smolvm.New(env.dir()), Disk: env.diskCheck(m)}
+	var ctrb *template.Builder  // isolation: devcontainer's, made when one needs it
 	done := map[string]string{} // hash and layers → the agent they were built for
 	for _, s := range specs {
 		if !slices.Contains(names, s.Address()) {
 			continue
 		}
 		rep := progress.NewReporter(progress.SinkFunc(r.Event), s.Address(), progress.OpBuild, nil)
-		p, err := spec.PlanSpawn(s, spec.Env{Dir: env.dir(), TZ: env.TZ})
+		penv := spec.Env{Dir: env.dir(), TZ: env.TZ}
+		hostIsolation(env, &penv)
+		p, err := spec.PlanSpawn(s, penv)
 		if err != nil {
 			rep.Fail(progress.StepSpec, "", err, "smolmesh spec "+s.Address(), nil)
 			return err
+		}
+		if p.Isolation == spec.IsolationNone {
+			rep.Skip(progress.StepTemplate, "no template: without isolation the agent uses this machine's own tools", nil)
+			continue
+		}
+		b := vmb
+		if p.Isolation == spec.IsolationContainer {
+			if ctrb == nil {
+				ctr, err := env.containerCLI(ctx)
+				if err != nil {
+					return err
+				}
+				ctrb = &template.Builder{VM: ctr, Disk: env.diskCheck(m)}
+			}
+			b = ctrb
 		}
 		h := p.Template.Hash
 		var keys, missing []string
@@ -359,7 +379,7 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 			}
 		}
 		detail := map[string]any{"hash": h, "path": p.Template.Path, "layers": keys}
-		id := h + " " + strings.Join(keys, " ")
+		id := h + " " + p.Template.Image + " " + strings.Join(keys, " ")
 		if by, ok := done[id]; ok {
 			detail["shared_with"] = by
 			rep.Skip(progress.StepTemplate, fmt.Sprintf("template %s and its layers are shared with %s (done above)", h, by), detail)
@@ -467,4 +487,15 @@ func runReset(ctx context.Context, args []string, env Env) error {
 	}
 	fmt.Fprintf(env.Stdout, "%s: wiped %s\n", s.Address(), dir)
 	return nil
+}
+
+// containerCLI is a dev container engine driver for commands that run
+// without the daemon (build): no relays, no proxy.
+func (env Env) containerCLI(ctx context.Context) (*container.CLI, error) {
+	m, ok := setup.Load(env.dir())
+	if !ok || m.Container == nil || m.Container.Engine == "" {
+		return nil, errors.New("isolation: devcontainer: no container engine set up here (smolmesh setup)")
+	}
+	c := m.Container
+	return &container.CLI{Home: env.dir(), Engine: c.Engine, Node: c.Node, Script: c.CLI, Ctx: ctx}, nil
 }

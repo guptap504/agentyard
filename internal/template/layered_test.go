@@ -102,7 +102,7 @@ func TestFillFailureLeavesNothing(t *testing.T) {
 	if strings.Count(deleted, spec.LayerVMName(l.Key)) < 2 {
 		t.Errorf("the fill VM wasn't deleted before and after: %v", vm.deletes)
 	}
-	if ok, _ := haveTemplate(tp); !ok {
+	if ok, _ := haveFile(tp); !ok {
 		t.Error("the template build should have succeeded before the fill")
 	}
 }

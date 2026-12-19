@@ -1,12 +1,14 @@
 package broker
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/smolmesh/smolmesh/internal/atomicfile"
 	"github.com/smolmesh/smolmesh/internal/audit"
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/driver"
@@ -174,8 +176,13 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 		// 2. The template: build it if missing (about a minute; the sender's
 		// progress says building).
 		rep.Begin(progress.StepTemplate)
+		tpls, vmd := b.templatesOf(p), b.vmOf(s)
+		if p.Isolation == spec.IsolationContainer && b.cfg.Container == nil {
+			err = errors.New("isolation: devcontainer: this daemon has no container driver")
+			return
+		}
 		var have bool
-		have, err = b.cfg.Templates.Have(ctx, p.Template)
+		have, err = tpls.Have(ctx, p.Template)
 		if err != nil {
 			return
 		}
@@ -194,7 +201,7 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 			}
 			tdetail["layers_missing"] = layers
 			rep.Start(progress.StepTemplate, what, tdetail)
-			if err = b.cfg.Templates.Build(ctx, p.Template); err != nil {
+			if err = tpls.Build(ctx, p.Template); err != nil {
 				err = fmt.Errorf("template %s: %w", p.Template.Hash, err)
 				return
 			}
@@ -221,7 +228,7 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 		}
 		name := p.Instance.Name
 		var m driver.Machine
-		m, err = b.cfg.VM.Machine(ctx, name)
+		m, err = vmd.Machine(ctx, name)
 		if err != nil {
 			return
 		}
@@ -237,8 +244,8 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 			case m.Running && restart:
 				// rex: vm: its Rex server died with the VM up, and only a machine
 				// start runs the workload again.
-				if err = b.cfg.VM.Stop(ctx, name); err == nil {
-					err = b.cfg.VM.Start(ctx, name)
+				if err = vmd.Stop(ctx, name); err == nil {
+					err = vmd.Start(ctx, name)
 				}
 				vmMsg = "restarted " + name + " to bring back the Rex server inside it"
 				vdetail["action"] = "restarted"
@@ -246,7 +253,7 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 				vmMsg = name + " is already running (same template and create args as the plan)"
 				vdetail["action"] = "reused"
 			default:
-				err = b.cfg.VM.Start(ctx, name)
+				err = vmd.Start(ctx, name)
 				vmMsg = "started " + name + " (it was stopped; same template and create args as the plan)"
 				vdetail["action"] = "started"
 			}
@@ -260,7 +267,7 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 			if m.Exists {
 				vdetail["action"] = "recreated"
 				vmMsg = "recreated " + name + ": " + why
-				if err = b.cfg.VM.Delete(ctx, name); err != nil {
+				if err = vmd.Delete(ctx, name); err != nil {
 					return
 				}
 			} else {
@@ -272,17 +279,23 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 				err = fmt.Errorf("the plan has no create command")
 				return
 			}
-			if err = b.cfg.VM.Create(ctx, create); err != nil {
+			if err = writeContainerFiles(p); err != nil {
 				return
 			}
-			err = b.cfg.VM.Start(ctx, name)
+			if err = vmd.Create(ctx, create); err != nil {
+				return
+			}
+			err = vmd.Start(ctx, name)
 			created = true
 		}
 		if err != nil {
 			return
 		}
 		rep.OK(progress.StepVM, vmMsg, vdetail)
-		if create := createArgv(p); create != nil {
+		if c := p.Container; c != nil {
+			rep.Info(progress.StepVM, "mounts: "+strings.Join(c.Mounts, ", "), map[string]any{"mounts": c.Mounts})
+			rep.Info(progress.StepVM, egressMsg(c.Relay.Allow)+"; no network of its own: everything goes through the daemon's proxy", map[string]any{"egress": c.Relay.Allow})
+		} else if create := createArgv(p); create != nil && p.Container == nil {
 			short, full, md := mounts(create, b.mesh().Home)
 			rep.Info(progress.StepVM, "mounts: "+short, map[string]any{"mounts": md, progress.DetailFull: "mounts: " + full})
 			hosts := egress(create)
@@ -420,6 +433,9 @@ func labelsMatch(have, want map[string]string) bool {
 func createArgv(p *spec.Plan) []string {
 	for _, c := range p.Instance.Recreate {
 		if len(c.Argv) > 2 && c.Argv[1] == "machine" && c.Argv[2] == "create" {
+			return c.Argv
+		}
+		if p.Container != nil && len(c.Argv) > 1 && c.Argv[0] == "devcontainer" && c.Argv[1] == "up" {
 			return c.Argv
 		}
 	}
@@ -654,4 +670,18 @@ func (b *Broker) exited(a *agent) {
 	}
 	b.audit(audit.Entry{Kind: "agent_exited", Agent: a.addr, Detail: xd})
 	b.persistLocked()
+}
+
+// writeContainerFiles writes a dev container's devcontainer.json and
+// relay.json before its create (nothing for any other plan).
+func writeContainerFiles(p *spec.Plan) error {
+	if p.Container == nil {
+		return nil
+	}
+	for _, f := range p.Container.Files {
+		if err := atomicfile.Write(f.Path, []byte(f.Content), 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
 }

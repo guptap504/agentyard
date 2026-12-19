@@ -61,6 +61,18 @@ func fetch(ctx context.Context, c *http.Client, a asset, dir string) (string, er
 // untarGz unpacks a .tar.gz into dst (replacing it), dropping the first
 // strip path elements. Links stay inside dst.
 func untarGz(file, dst string, strip int) error {
+	return untarGzWith(file, dst, func(name string) string {
+		parts := strings.Split(strings.TrimPrefix(name, "./"), "/")
+		if len(parts) <= strip {
+			return ""
+		}
+		return filepath.Join(parts[strip:]...)
+	})
+}
+
+// untarGzWith unpacks the entries rename maps to a path into dst
+// (replacing it).
+func untarGzWith(file, dst string, rename func(string) string) error {
 	f, err := os.Open(file)
 	if err != nil {
 		return err
@@ -74,13 +86,7 @@ func untarGz(file, dst string, strip int) error {
 	if err := os.RemoveAll(tmp); err != nil {
 		return err
 	}
-	if err := untar(tar.NewReader(zr), func(name string) string {
-		parts := strings.Split(strings.TrimPrefix(name, "./"), "/")
-		if len(parts) <= strip {
-			return ""
-		}
-		return filepath.Join(parts[strip:]...)
-	}, tmp); err != nil {
+	if err := untar(tar.NewReader(zr), rename, tmp); err != nil {
 		os.RemoveAll(tmp)
 		return err
 	}

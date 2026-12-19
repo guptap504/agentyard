@@ -81,7 +81,7 @@ type Machine struct {
 
 // Sandbox is one isolation level (spec isolation: vm, gvisor or none).
 type Sandbox struct {
-	ID        string // vm | gvisor | none
+	ID        string // vm | gvisor | devcontainer | none
 	Label     string // "smolvm microVM"
 	Detail    string // what it means, one sentence
 	Available bool
@@ -196,7 +196,7 @@ type Settings struct {
 	Allow        []string // tool rules, for allow
 	MCP          []MCPServer
 
-	// Isolation: "" (the best this machine has) | vm | gvisor | none.
+	// Isolation: "" (the best this machine has) | vm | gvisor | devcontainer | none.
 	Isolation string
 	// Auth is how the harness logs in: "" (reuse this machine's login) |
 	// reuse | forward (a short-lived token from the machine you work on;

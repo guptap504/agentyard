@@ -35,6 +35,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/control"
 	"github.com/smolmesh/smolmesh/internal/creds"
 	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/smolmesh/smolmesh/internal/driver/container"
 	hostdrv "github.com/smolmesh/smolmesh/internal/driver/host"
 	"github.com/smolmesh/smolmesh/internal/driver/rex"
 	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
@@ -219,13 +220,14 @@ func Run(ctx context.Context, o Options) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d = &Daemon{claudeSrc: own, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
+	claudeR := &claude.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Claude: src}}
 	bcfg := broker.Config{
 		Dir: o.Dir, Mesh: mesh, TZ: o.TZ, Options: o.Broker,
 		VM: vm, Rex: rex.New(rexOpts...), Templates: &template.Builder{VM: vm, Disk: check},
 		// rex: vm: each such agent's own Rex server, in its VM.
 		VMRex: func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
 		Harness: harness.Mux{
-			Claude: &claude.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Claude: src}},
+			Claude: claudeR,
 			Agy:    &agy.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Agy: agySrc}},
 		},
 		Audit: q, Store: q, Progress: hub,
@@ -266,6 +268,26 @@ func Run(ctx context.Context, o Options) error {
 		d.unisolated = true
 		lg.Warn("no sandbox on this machine: agents run as " + bcfg.HostUser + ", without isolation (" + man.SandboxWhy + ")")
 	}
+	// isolation: devcontainer, when setup found an engine (P17).
+	var ctr *container.CLI
+	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Container != nil && man.Container.Engine != "" {
+		c := man.Container
+		ctr = &container.CLI{Home: o.Dir, Engine: c.Engine, Node: c.Node, Script: c.CLI, Log: lg, Ctx: ctx,
+			Egress: func(ctx context.Context) (container.Egress, error) {
+				if _, err := d.swapProxy(ctx); err != nil {
+					return nil, err
+				}
+				d.mu.Lock()
+				defer d.mu.Unlock()
+				return d.swap, nil
+			}}
+		bcfg.Container = ctr
+		bcfg.ContainerTemplates = &template.Builder{VM: ctr, Disk: check}
+		bcfg.ContainerHarness = container.Harness{Home: o.Dir, Claude: claudeR,
+			Swap:      func(ctx context.Context) (container.Swapper, error) { return d.swapProxy(ctx) },
+			LoginUsed: func() { d.ensureRefreshFor(true) }}
+		bcfg.ContainerEnv = container.EnvOf(c)
+	}
 	o.Drivers.apply(&bcfg)
 	b, err := broker.New(bcfg)
 	if err != nil {
@@ -286,6 +308,9 @@ func Run(ctx context.Context, o Options) error {
 	}
 	if err := b.Start(); err != nil {
 		return err
+	}
+	if ctr != nil {
+		go ctr.RestoreRelays(ctx) // the dev containers that kept running
 	}
 	defer b.Close()
 	stopLog := b.Subscribe(d.logChange)

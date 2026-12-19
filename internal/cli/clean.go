@@ -20,7 +20,13 @@ import (
 
 // cleanInputs is what a clean plan looks at, for this home and mesh.
 func (env Env) cleanInputs(m *config.Mesh, seeds bool) clean.Inputs {
-	return clean.Inputs{Home: env.dir(), UserHome: env.UserHome, Mesh: m, VMs: env.Smolvm, Cache: env.SmolvmCache, Size: env.Size, Seeds: seeds}
+	in := clean.Inputs{Home: env.dir(), UserHome: env.UserHome, Mesh: m, VMs: env.Smolvm, Cache: env.SmolvmCache, Size: env.Size, Seeds: seeds}
+	if clean.UsesContainers(env.dir()) {
+		if c, err := env.containerCLI(context.Background()); err == nil {
+			in.Containers = c.ForClean()
+		}
+	}
+	return in
 }
 
 // diskCheck is the free-space preflight for builds this process runs (nil
@@ -202,6 +208,10 @@ func kindWord(kind string) string {
 		return "state dir"
 	case clean.KindFill:
 		return "layer fill dir"
+	case clean.KindContainer:
+		return "dev container"
+	case clean.KindImage:
+		return "template image"
 	}
 	return kind
 }
@@ -324,6 +334,10 @@ func (env Env) removeLeftovers(ctx context.Context, name, hash string, purge boo
 			return it.Path == stateDir
 		case clean.KindTemplate:
 			return hash != "" && it.Name == hash
+		case clean.KindContainer:
+			return it.Name == vm
+		case clean.KindImage:
+			return hash != "" && it.Name == spec.ContainerImage(hash)
 		}
 		return false
 	}

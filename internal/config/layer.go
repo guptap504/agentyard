@@ -164,11 +164,14 @@ const AuthForward = "forward"
 const (
 	IsolationVM     = "vm"     // a smolvm microVM
 	IsolationGVisor = "gvisor" // a rootless gVisor sandbox (P16; not built yet)
-	IsolationNone   = "none"   // on the host, as the user
+	// IsolationContainer is a dev container: Docker or Podman, through a
+	// devcontainer.json smolmesh writes from the spec (P17).
+	IsolationContainer = "devcontainer"
+	IsolationNone      = "none" // on the host, as the user
 )
 
 // Isolations are the values isolation: may take.
-var Isolations = []string{IsolationVM, IsolationGVisor, IsolationNone}
+var Isolations = []string{IsolationVM, IsolationGVisor, IsolationContainer, IsolationNone}
 
 // SecretRef points at a secret on the host. smolmesh reads it at spawn; the
 // value never appears in config, command lines, templates or the VM.

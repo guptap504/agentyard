@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/guest"
+	"github.com/smolmesh/smolmesh/internal/relay"
+	"github.com/smolmesh/smolmesh/internal/spec"
 )
 
 const guestUsage = `Usage (inside an agent VM; the harness runs these, not you):
@@ -15,6 +18,9 @@ const guestUsage = `Usage (inside an agent VM; the harness runs these, not you):
                                 relay one harness hook (JSON on stdin) to the broker; always exits 0
                                 (agy's hooks are translated, and print JSON)
   smolmesh guest mcp            the a2a MCP server on stdio
+  smolmesh guest relay [--proxy-port N]
+                                a dev container's end of its relay to the daemon, on stdio:
+                                the agent socket and the HTTPS proxy in, forwarded ports out
 
 Env: SMOLMESH_SOCK (default /run/smolmesh.sock), SMOLMESH_STATE (default /state),
 SMOLMESH_AGENT (a hint only), SMOLMESH_DEBUG=1 (say why on stderr).
@@ -44,6 +50,27 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		})
 		if err != nil {
 			fmt.Fprintf(env.Stderr, "smolmesh guest mcp: %v\n", err)
+			return exitFail
+		}
+		return exitOK
+	case "relay":
+		port := spec.ContainerProxyPort
+		if len(args) == 3 && args[1] == "--proxy-port" {
+			if n, err := strconv.Atoi(args[2]); err == nil {
+				port = n
+			}
+		}
+		in, ok := env.Stdin.(io.ReadCloser)
+		if !ok {
+			in = io.NopCloser(env.Stdin)
+		}
+		sock := env.Getenv("SMOLMESH_SOCK")
+		if sock == "" {
+			sock = guest.DefaultSock
+		}
+		rw := relay.Stdio{Reader: in, WriteCloser: nopWriteCloser{env.Stdout}, OnClose: in.Close}
+		if err := relay.Guest(ctx, rw, sock, fmt.Sprintf("127.0.0.1:%d", port), nil); err != nil {
+			fmt.Fprintf(env.Stderr, "smolmesh guest relay: %v\n", err)
 			return exitFail
 		}
 		return exitOK

@@ -225,7 +225,7 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 		focus = true
 	}
 	start := b.clk.Now()
-	nb, err := rex.ReplaceBlock(b.ctx, session, block, spec.ShellExec(a.spec, b.isolationOf(a.spec), vm, tz, workdir, nil), "shell", focus)
+	nb, err := rex.ReplaceBlock(b.ctx, session, block, b.shellExec(a.spec, vm, tz, workdir, nil), "shell", focus)
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -337,7 +337,7 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 	case s.RexInVM():
 		argv = w.Command // a plain tab of the in-VM server is a VM login shell already
 	default:
-		argv = spec.ShellExec(s, b.isolationOf(s), vm, tz, s.Workdir(), w.Command)
+		argv = b.shellExec(s, vm, tz, s.Workdir(), w.Command)
 	}
 	exists := blk.SessionID != ""
 	if !exists {

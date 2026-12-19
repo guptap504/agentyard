@@ -12,6 +12,7 @@ import (
 
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/creds"
+	"github.com/smolmesh/smolmesh/internal/driver/container"
 	"github.com/smolmesh/smolmesh/internal/layer"
 	"github.com/smolmesh/smolmesh/internal/spec"
 )
@@ -338,6 +339,9 @@ func intOr(n int, def string) string {
 // hostIsolation fills a plan env for a machine with no sandbox (setup's
 // manifest says so): its agents run on the host, as the user.
 func hostIsolation(env Env, penv *spec.Env) {
+	if m, ok := setup.Load(env.dir()); ok {
+		penv.Container = container.EnvOf(m.Container)
+	}
 	if !unisolated(env) {
 		return
 	}

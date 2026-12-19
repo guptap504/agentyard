@@ -77,6 +77,17 @@ var placeholderRE = regexp.MustCompile(`^SMOL_PLACEHOLDER_[A-Z0-9_]+$`)
 // Render writes the agent's config. The VM must be running (the
 // placeholder is read from it), and the harness must not be.
 func (r *Renderer) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, created bool) error {
+	_ = created // every render rewrites the placeholder, created or not
+	return r.render(ctx, s, p, func() (string, error) { return r.placeholder(ctx, p) })
+}
+
+// RenderWith renders with a placeholder the caller has (a dev container's,
+// from the daemon's swap proxy) instead of one read from a VM.
+func (r *Renderer) RenderWith(ctx context.Context, s *spec.Spec, p *spec.Plan, ph string) error {
+	return r.render(ctx, s, p, func() (string, error) { return ph, nil })
+}
+
+func (r *Renderer) render(ctx context.Context, s *spec.Spec, p *spec.Plan, placeholder func() (string, error)) error {
 	cfg, files, err := planned(p)
 	if err != nil {
 		return err
@@ -98,7 +109,7 @@ func (r *Renderer) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, creat
 	// state dir that was reset or a file the guest changed.
 	var ph string
 	if len(p.Credentials) > 0 {
-		if ph, err = r.placeholder(ctx, p); err != nil {
+		if ph, err = placeholder(); err != nil {
 			return err
 		}
 	}
@@ -128,7 +139,6 @@ func (r *Renderer) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, creat
 			return err
 		}
 	}
-	_ = created // every render rewrites the placeholder, created or not
 	return nil
 }
 

@@ -117,7 +117,7 @@ func (b *Broker) finishStop(addr, vm, session string) error {
 	}
 	ran, err := false, error(nil)
 	if !host { // an unisolated agent has no VM to stop
-		ran, err = b.stopVM(vm)
+		ran, err = b.stopVM(a.spec, vm)
 	}
 	switch {
 	case host:
@@ -273,7 +273,7 @@ func (b *Broker) Restart(addr string) error {
 		errs = append(errs, rex.CloseBlock(b.ctx, blk.SessionID, blk.ID))
 	}
 	if !keep {
-		if _, err := b.stopVM(vm); err != nil {
+		if _, err := b.stopVM(a.spec, vm); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -305,7 +305,7 @@ func (b *Broker) keepVM(a *agent, vm string, restartVM bool) (keep bool, why str
 	if restartVM {
 		return false, "the Rex server inside it died, and only a VM start brings it back"
 	}
-	m, err := b.cfg.VM.Machine(b.ctx, vm)
+	m, err := b.vmOf(a.spec).Machine(b.ctx, vm)
 	switch {
 	case err != nil:
 		return false, "couldn't look at it (" + err.Error() + ")"
@@ -328,13 +328,14 @@ func (b *Broker) keepVM(a *agent, vm string, restartVM bool) (keep bool, why str
 	return false, "it needs a new one, because " + msg
 }
 
-// stopVM stops a VM if it runs, and says whether it did.
-func (b *Broker) stopVM(name string) (ran bool, err error) {
-	m, err := b.cfg.VM.Machine(b.ctx, name)
+// stopVM stops s's VM (or container) if it runs, and says whether it did.
+func (b *Broker) stopVM(s *spec.Spec, name string) (ran bool, err error) {
+	vm := b.vmOf(s)
+	m, err := vm.Machine(b.ctx, name)
 	if err != nil || !m.Exists || !m.Running {
 		return false, err
 	}
-	return true, b.cfg.VM.Stop(b.ctx, name)
+	return true, vm.Stop(b.ctx, name)
 }
 
 // userStopped records that a person stopped the agent: smolmesh stop, its

@@ -438,7 +438,37 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
     - `smolmesh shell` opened in the folder as the user.
     
     Afterwards orb's home was restored to its state before the test.
-- **Isolation is per agent** (`isolation: vm|gvisor|none`, mesh.yaml only, so a repo can't lower it). Unset is the machine's best. `none` runs unisolated beside microVM agents (host drivers per agent, not per daemon); `vm` on a machine without one fails with "needs a sandbox"; `gvisor` fails until P16 is built. The UI asks for it through `ui.Backend.Machine(host)`: each sandbox with whether it's available, why not, and the admin step that would make it so.
+- **Isolation is per agent** (`isolation: vm|gvisor|devcontainer|none`, mesh.yaml only, so a repo can't lower it). Unset is the machine's best. `none` runs unisolated beside microVM agents (host drivers per agent, not per daemon); `vm` on a machine without one fails with "needs a sandbox"; `gvisor` fails until P16 is built. The UI asks for it through `ui.Backend.Machine(host)`: each sandbox with whether it's available, why not, and the admin step that would make it so.
+- **Dev containers (P17, `isolation: devcontainer`; `internal/spec/container.go`, `internal/driver/container`, `internal/relay`):** explicit only, never the machine's default.
+  - **No devcontainer.json in the repo.** The plan writes devcontainer.json and relay.json to `<home>/containers/<agent>/`, outside the agent-writable state dir. `devcontainer up --id-label smolmesh.agent=… --id-label smolmesh.home=…` makes the container. `smolmesh.create` hashes both files, so a changed egress host, mount or port recreates it, and nothing else does.
+  - **Template:** `smolmesh-template:<hash>`, built by `<engine> build` from a Dockerfile running the same init.sh; the same TemplateHash as the VM template, with marker `templates/<hash>.image`. Layers are the same `<home>/layers` folders, filled by `<engine> run --rm` and mounted read-only at `/opt/layers`.
+  - **Flags:** `--network=none --cap-drop=ALL --security-opt no-new-privileges`, `--cpus`, `--memory`, and labels. Rootless Podman adds `--userns=keep-id:uid=1000,gid=1000`. Rootful Docker on Linux uses `updateRemoteUserUID` (the CLI builds a `vsc-…-uid` image, which clean removes with its template). Rootless Docker on Linux is refused, because it can't map the folder to the user.
+  - **The relay:** OrbStack doesn't pass a macOS unix socket into a container (spiked: connection refused), so hooks, egress and ports run over one yamux v0.1.2 session on the stdio of `<engine> exec -i -u root <ctr> smolmesh guest relay`. Each stream starts with a header line:
+    - `hook`: `/run/smolmesh.sock` in the container goes to the agent's host socket;
+    - `egress`: `127.0.0.1:47391` in the container goes to the swap proxy's `ServeConn(conn, allowlist)`, which takes no token (the stream is the agent's) and answers 403 off the allowlist;
+    - `port N`: the host listens on `127.0.0.1:host` and dials the container's `127.0.0.1:guest`.
+    
+    The driver supervises it with backoff, and the daemon restores it for running containers on start.
+  - **Credentials:** the daemon's swap proxy binds a placeholder, which Claude's `.credentials.json` or the 0600 `/state/env` (API keys) holds. The trust dir mounted at `/opt/smolmesh-trust` holds the CA cert and bundle, never the key.
+  - **Refused, and disabled in the UI:** agy, `rex: vm`, ephemeral workers and lifecycle, and `auth: login`, which falls back to reuse with a note.
+  - **Setup:** finds docker or podman (PATH, `~/.orbstack/bin`, and more) and runs `info` for kind and rootless. It unpacks the pinned `@devcontainers/cli` 0.93.0 tarball (no dependencies, sha256-pinned; npm isn't needed), and Node 26.15.1's `bin/node` only when the machine's Node is older than 22.12.
+  - **Tested live:**
+    - **On the Mac** (OrbStack docker 29.8.2):
+      - the image built in about 20 s and the claude layer filled in 49 s;
+      - `up` was ready in 1.8 s, with SessionStart through the relay;
+      - inside: only `lo`, no DNS, api.anthropic.com trusted through the proxy, example.com refused, `/workspace` files owned by the Mac user, `/opt/layers` read-only, CapEff 0;
+      - a real Claude turn answered on the reused Max login;
+      - adding a port and an egress host recreated the container in 0.8 s, and both worked;
+      - a daemon restart restored the relay;
+      - stop then up took 0.2 s.
+    - **On wtt** (Ubuntu 24.04 x86_64, rootful docker 29.7.2, Node 18 there, so setup fetched Node):
+      - built in 2m31s;
+      - ready in 4.4 s;
+      - an API key from config reached the container only as an `sk-ant-api03-smph…` placeholder, and Anthropic got the swapped key (`invalid x-api-key` for the fake one);
+      - only `lo`; files written as agent (uid 1000) were the user's on the host;
+      - the port worked;
+      - `remove --purge` and `clean` removed the container, the image and the layer.
+  - **Not yet:** status disk doesn't count containers or images, and some messages still say "VM".
 - **`smolmesh host add <name> <ssh-target>`** (`internal/cli/hostadd.go`), all as the user over ssh with `BatchMode`:
   1. `uname -sm` picks the build (`make linux` builds both architectures; the app bundles them);
   2. it's copied to `~/.smolmesh/bin/smolmesh` and checked by sha256, and skipped when it's the same build;

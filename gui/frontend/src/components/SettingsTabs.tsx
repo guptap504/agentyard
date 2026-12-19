@@ -89,6 +89,8 @@ const permsOf = (vmLess: boolean): Opt[] => [
 ];
 
 export const VM_ONLY = "VM only.";
+// What a dev container can't do (isolation: devcontainer).
+export const CONTAINER_NO_WORKERS = "a dev container can't: each task's fresh clone needs a microVM";
 
 // PYTHON is where a Python project's Python comes from: each is a shared,
 // read-only tool layer. The add dialog also offers Automatic ("").
@@ -111,14 +113,16 @@ export type SettingsTabsProps = {
   tab: string;
   setTab: (t: string) => void;
   vmLess: boolean;
+  contained?: boolean; // a dev container: what needs a microVM is disabled
   askAuth: boolean;
   attention: boolean; // the login tab needs an answer
   lead?: ReactNode; // first on the Agent tab (the add dialog's folder and name)
 };
 
-export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineErr, others, tab, setTab, vmLess, askAuth, attention, lead }: SettingsTabsProps) {
+export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineErr, others, tab, setTab, vmLess, contained, askAuth, attention, lead }: SettingsTabsProps) {
   const mcp = st.mcp ?? [];
-  const where = vmLess ? "on this machine" : "in the VM";
+  const where = vmLess ? "on this machine" : contained ? "in the container" : "in the VM";
+  const lifecycles = contained ? LIFECYCLE.map((o) => (o.value === "ephemeral" ? { ...o, disabled: true, why: CONTAINER_NO_WORKERS } : o)) : LIFECYCLE;
   return (
     <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
       <TabsList className="mb-4 w-full">
@@ -157,8 +161,8 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
           </Row>
         </Section>
         <Section icon={Inbox} title="How it takes work">
-          <Row group label="Runs" icon={Power}>
-            <OptionSelect value={st.lifecycle} onChange={up("lifecycle")} options={LIFECYCLE} label="Lifecycle" />
+          <Row group label="Runs" icon={Power} hint={contained && st.lifecycle === "ephemeral" ? `Ephemeral: ${CONTAINER_NO_WORKERS}. Pick another, or a microVM.` : undefined}>
+            <OptionSelect value={st.lifecycle} onChange={up("lifecycle")} options={lifecycles} label="Lifecycle" />
           </Row>
           {st.lifecycle !== "resident" && (
             <Row group label="Idle timeout" icon={Timer} hint="Stop it after this long with nothing to do. Type another, e.g. 90m.">

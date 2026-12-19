@@ -48,6 +48,9 @@ type Env struct {
 	// Linux). Without one it gets the daemon's reused or forwarded login
 	// through the swap proxy.
 	OwnClaudeLogin bool
+	// Container is this machine's container engine for isolation:
+	// devcontainer; nil when it has none.
+	Container *ContainerEnv
 	// GitObjects is a worker's project object store (git rev-parse
 	// --git-common-dir + /objects), which its clone borrows from; ""
 	// means <project>/.git/objects.
@@ -94,6 +97,9 @@ type Plan struct {
 	// Worker is an ephemeral project's worker's workspace and result
 	// (worker.go); nil for any other agent.
 	Worker *WorkerPlan `json:"worker,omitempty"`
+	// Container is a dev container agent's devcontainer.json, relay and
+	// env file (isolation: devcontainer); nil for any other agent.
+	Container *ContainerPlan `json:"container,omitempty"`
 }
 
 // Cmd is one command line. Dir, if set, is its working directory.
@@ -106,8 +112,11 @@ func (c Cmd) String() string { return ShellJoin(c.Argv) }
 
 // TemplatePlan: build the template if Path doesn't exist.
 type TemplatePlan struct {
-	Hash     string         `json:"hash"`
-	Path     string         `json:"path"`
+	Hash string `json:"hash"`
+	Path string `json:"path"`
+	// Image is a dev container template's image tag; Path is then a
+	// marker file naming it, written once the image is built.
+	Image    string         `json:"image,omitempty"`
 	Inputs   TemplateInputs `json:"inputs"`
 	BuildDir string         `json:"build_dir"`
 	Files    []RenderedFile `json:"files"`
@@ -281,6 +290,8 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		return nil, err
 	case iso == IsolationNone:
 		return PlanHost(s, env)
+	case iso == IsolationContainer:
+		return PlanContainer(s, env)
 	}
 	agy := s.Harness == "agy"
 	hash := s.TemplateHash()

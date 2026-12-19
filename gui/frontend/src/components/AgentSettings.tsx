@@ -131,6 +131,7 @@ export function AgentSettings() {
                 tab={tab}
                 setTab={setTab}
                 vmLess={vmLess}
+                contained={iso === "devcontainer"}
                 askAuth={askAuth}
                 attention={askAuth || !!keyBad}
               />

@@ -3,7 +3,6 @@ package broker
 import (
 	"encoding/base64"
 	"fmt"
-	hostdrv "github.com/smolmesh/smolmesh/internal/driver/host"
 	"strings"
 	"time"
 	"unicode"
@@ -518,11 +517,7 @@ func (b *Broker) syncBadge(a *agent) {
 	if seq == "" {
 		seq = clearBadge
 	}
-	vmd := b.cfg.VM
-	if host {
-		vmd = hostdrv.VM{}
-	}
-	err := vmd.Exec(b.ctx, vm, badgeArgv(tty, seq))
+	err := b.vmOf(a.spec).Exec(b.ctx, vm, badgeArgv(tty, seq))
 	b.mu.Lock()
 	if err == nil {
 		a.badge = want

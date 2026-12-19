@@ -102,6 +102,13 @@ type Config struct {
 
 	VM  driver.VM
 	Rex driver.Rex
+	// Container runs isolation: devcontainer agents (nil: none can start):
+	// its driver, template builder and harness, and the engine as plans
+	// see it.
+	Container          driver.VM
+	ContainerTemplates driver.Templates
+	ContainerHarness   driver.Harness
+	ContainerEnv       *spec.ContainerEnv
 	// VMRex makes the driver for a rex: vm agent's own Rex server, from its
 	// address (spec.RexServerAddr). nil: rex: vm agents can't start.
 	VMRex func(server string) driver.Rex
@@ -492,7 +499,7 @@ func vmName(s *spec.Spec) string { return s.VMName() }
 // planEnv is the spec.Env every plan of this broker's starts from.
 func (b *Broker) planEnv() spec.Env {
 	own := b.cfg.OwnClaudeLogin == nil || b.cfg.OwnClaudeLogin()
-	return spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome, OwnClaudeLogin: own}
+	return spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome, OwnClaudeLogin: own, Container: b.cfg.ContainerEnv}
 }
 
 // unisolated reports whether s runs on the host, as the user: its own
@@ -505,24 +512,58 @@ func (b *Broker) unisolated(s *spec.Spec) bool {
 	return err == nil && iso == spec.IsolationNone
 }
 
-// isolationOf is s's isolation on this machine, as spec.ShellExec takes it.
+// isolationOf is s's isolation on this machine: spec.IsolationNone,
+// spec.IsolationContainer, or "" for its VM.
 func (b *Broker) isolationOf(s *spec.Spec) string {
-	if b.unisolated(s) {
-		return spec.IsolationNone
+	if s == nil {
+		return ""
+	}
+	switch iso, err := s.IsolationOn(b.planEnv()); {
+	case err != nil:
+		return ""
+	case iso == spec.IsolationNone, iso == spec.IsolationContainer:
+		return iso
 	}
 	return ""
 }
 
-// vmOf is the driver that runs s: the host itself for an unisolated agent.
+// inContainer reports whether s runs in a dev container.
+func (b *Broker) inContainer(s *spec.Spec) bool { return b.isolationOf(s) == spec.IsolationContainer }
+
+// vmOf is the driver that runs s: the host itself for an unisolated agent,
+// the container engine for a dev container's.
 func (b *Broker) vmOf(s *spec.Spec) driver.VM {
-	if b.unisolated(s) {
+	switch {
+	case b.unisolated(s):
 		return hostdrv.VM{}
+	case b.inContainer(s) && b.cfg.Container != nil:
+		return b.cfg.Container
 	}
 	return b.cfg.VM
 }
 
+// templatesOf builds p's template.
+func (b *Broker) templatesOf(p *spec.Plan) driver.Templates {
+	if p.Isolation == spec.IsolationContainer && b.cfg.ContainerTemplates != nil {
+		return b.cfg.ContainerTemplates
+	}
+	return b.cfg.Templates
+}
+
+// shellExec is how a window runs argv for s (no argv: a login shell): in
+// its VM or container, or on the host in its folder.
+func (b *Broker) shellExec(s *spec.Spec, vm, tz, workdir string, argv []string) []string {
+	if b.inContainer(s) && b.cfg.ContainerEnv != nil {
+		return spec.ContainerExec(b.cfg.ContainerEnv.Engine, vm, tz, workdir, argv)
+	}
+	return spec.ShellExec(s, b.isolationOf(s), vm, tz, workdir, argv)
+}
+
 // harnessOf renders p's harness config.
 func (b *Broker) harnessOf(p *spec.Plan) driver.Harness {
+	if p.Isolation == spec.IsolationContainer && b.cfg.ContainerHarness != nil {
+		return b.cfg.ContainerHarness
+	}
 	if p.Isolation != spec.IsolationNone {
 		return b.cfg.Harness
 	}

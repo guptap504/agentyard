@@ -119,7 +119,7 @@ func machineOf(goos, arch string, man setup.Manifest, login ui.Login, unset stri
 		Why: "not built yet: it's planned for Linux machines without KVM"}
 	none := ui.Sandbox{ID: config.IsolationNone, Label: "No isolation", Available: true,
 		Detail: "your own Claude Code on this machine, as you: it can read and change everything your account can, so it asks before each tool use"}
-	m.Sandboxes = []ui.Sandbox{vm, gv, none}
+	m.Sandboxes = []ui.Sandbox{vm, gv, devcontainerSandbox(goos, man.Container, unset), none}
 	m.Default = config.IsolationNone
 	if vm.Available {
 		m.Default = config.IsolationVM
@@ -175,3 +175,34 @@ func platformName(goos, arch string) string {
 }
 
 func (b *uiBackend) ForwardLogin(host string, on bool) error { return setForwardLogin(b.env, host, on) }
+
+// devcontainerSandbox describes isolation: devcontainer on a machine.
+func devcontainerSandbox(goos string, c *setup.Container, unset string) ui.Sandbox {
+	sb := ui.Sandbox{ID: config.IsolationContainer, Label: "Dev container", Isolated: true,
+		Detail: "a container from a devcontainer.json smolmesh writes: its project folder, no network of its own, only the hosts you allow through smolmesh's proxy. Claude Code only, no ephemeral workers"}
+	switch {
+	case c == nil:
+		sb.Why = unset
+		return sb
+	case c.Why != "":
+		sb.Why = c.Why
+		if c.Fix != "" {
+			sb.Why += ": " + c.Fix
+		}
+		return sb
+	case goos == "linux" && c.Kind == "docker" && c.Rootless:
+		sb.Why = "rootless Docker can't give the agent user the project folder; use rootless Podman or rootful Docker"
+		return sb
+	}
+	sb.Available = true
+	kind := map[string]string{"docker": "Docker", "podman": "Podman"}[c.Kind]
+	switch {
+	case c.Rootless:
+		sb.Detail = kind + ", rootless: " + sb.Detail
+	case goos == "linux":
+		sb.Detail = kind + " runs as root here, so an escape from the container is root on this machine: " + sb.Detail
+	default:
+		sb.Detail = kind + " in its own Linux VM: " + sb.Detail
+	}
+	return sb
+}

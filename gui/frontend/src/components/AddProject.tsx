@@ -280,6 +280,7 @@ export function AddProject() {
                 tab={tab}
                 setTab={setTab}
                 vmLess={vmLess}
+                contained={iso === "devcontainer"}
                 askAuth={askAuth}
                 attention={askAuth || !!keyBad}
                 lead={project}

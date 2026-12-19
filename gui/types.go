@@ -109,7 +109,7 @@ type AddRequest struct {
 	Model   string   `json:"model"`
 	Peers   []string `json:"peers"`
 	Detect  bool     `json:"detect"`
-	// Isolation: "" (the machine's best) | vm | gvisor | none; Auth: "" |
+	// Isolation: "" (the machine's best) | vm | gvisor | devcontainer | none; Auth: "" |
 	// reuse | forward | login (see Settings).
 	Isolation string `json:"isolation"`
 	Auth      string `json:"auth"`
@@ -155,7 +155,7 @@ type Settings struct {
 	Allow        []string    `json:"allow"`       // tool rules, for allow
 	MCP          []MCPServer `json:"mcp"`
 
-	// Isolation: "" (the best this machine has) | vm | gvisor | none.
+	// Isolation: "" (the best this machine has) | vm | gvisor | devcontainer | none.
 	Isolation string `json:"isolation"`
 	// Auth: "" (reuse this machine's login) | reuse | forward (a
 	// short-lived token from the machine you work on, never its refresh
@@ -184,7 +184,7 @@ type Machine struct {
 
 // Sandbox is one isolation level.
 type Sandbox struct {
-	ID        string   `json:"id"` // vm | gvisor | none
+	ID        string   `json:"id"` // vm | gvisor | devcontainer | none
 	Label     string   `json:"label"`
 	Detail    string   `json:"detail"`
 	Available bool     `json:"available"`

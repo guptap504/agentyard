@@ -285,3 +285,44 @@ func TestScrubber(t *testing.T) {
 		t.Errorf("a tail that never became a secret, at EOF: %q", rest)
 	}
 }
+
+// A relayed connection (a dev container's) needs no session token, swaps
+// as the loopback port does, and reaches only its allowlist.
+func TestServeConnAllowlist(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(secret, []byte("real-relayed"), 0o600)
+	up, roots := upstream(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p := start(t, ctx, t.TempDir(), up, roots)
+	ph, err := p.Bind("claude-login", "sk-ant-oat01-", secret, []string{anthropic})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := roots.Clone()
+	pool.AppendCertsFromPEM([]byte(mustRead(t, p.CAFile())))
+	via := func(allow []string) *http.Client {
+		return &http.Client{Transport: &http.Transport{
+			Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: "relay"}),
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				a, b := net.Pipe()
+				go p.ServeConn(b, allow)
+				return a, nil
+			},
+			TLSClientConfig: &tls.Config{RootCAs: pool},
+		}}
+	}
+	c := via([]string{anthropic, "*.github.com"})
+	if code, body := get(t, c, anthropic, http.Header{"Authorization": {"Bearer " + ph}}); code != 200 || !strings.Contains(body, "real-relayed") {
+		t.Errorf("swap through the relay: %d %q", code, body)
+	}
+	if _, err := c.Get("https://" + other + "/"); err == nil || !strings.Contains(err.Error(), "Forbidden") {
+		t.Errorf("github.com isn't *.github.com: %v", err)
+	}
+	if !Allowed([]string{"*.github.com"}, "api.github.com") || Allowed([]string{"*.github.com"}, "evilgithub.com") || !Allowed([]string{"PyPI.org"}, "pypi.org.") {
+		t.Error("Allowed")
+	}
+	if _, err := via(nil).Get("https://" + anthropic + "/"); err == nil {
+		t.Error("an empty allowlist let a connection out")
+	}
+}

@@ -155,7 +155,7 @@ func Start(ctx context.Context, o Options) (*Proxy, error) {
 			if err != nil {
 				return
 			}
-			go p.handle(c)
+			go p.handle(c, nil)
 		}
 	}()
 	o.Log.Info("credential swap proxy listening", "addr", ln.Addr().String())
@@ -293,7 +293,33 @@ func (p *Proxy) swaps(host string) bool {
 	return false
 }
 
-func (p *Proxy) handle(c net.Conn) {
+// ServeConn serves one proxy connection that came some other way than
+// its loopback port: a dev container's relay, which only that agent's
+// processes reach, so no session token is asked for. It may CONNECT only
+// to the hosts in allow (exact names, or *.example.com for any name under
+// it); anything else is refused with 403.
+func (p *Proxy) ServeConn(c net.Conn, allow []string) {
+	if allow == nil {
+		allow = []string{}
+	}
+	p.handle(c, allow)
+}
+
+// Allowed reports whether host is in an allowlist (ServeConn's).
+func Allowed(allow []string, host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, a := range allow {
+		a = strings.ToLower(a)
+		if a == host || strings.HasPrefix(a, "*.") && strings.HasSuffix(host, a[1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// handle serves one connection. allow nil: the loopback port, which needs
+// the session token and reaches any host; otherwise ServeConn's.
+func (p *Proxy) handle(c net.Conn, allow []string) {
 	br := bufio.NewReader(c)
 	_ = c.SetReadDeadline(time.Now().Add(30 * time.Second))
 	req, err := http.ReadRequest(br)
@@ -302,7 +328,7 @@ func (p *Proxy) handle(c net.Conn) {
 		return
 	}
 	_ = c.SetReadDeadline(time.Time{})
-	if !p.authorized(req.Header.Get("Proxy-Authorization")) {
+	if allow == nil && !p.authorized(req.Header.Get("Proxy-Authorization")) {
 		fmt.Fprintf(c, "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"smolmesh\"\r\nContent-Length: 0\r\n\r\n")
 		c.Close()
 		return
@@ -319,6 +345,12 @@ func (p *Proxy) handle(c net.Conn) {
 		host, port = req.Host, "443"
 	}
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if allow != nil && !Allowed(allow, host) {
+		p.o.Log.Info("egress refused: not on the agent's allowlist", "host", host)
+		fmt.Fprintf(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nX-Smolmesh: %s isn't on this agent's network allowlist\r\n\r\n", host)
+		c.Close()
+		return
+	}
 	var raw net.Conn = c
 	if br.Buffered() > 0 {
 		raw = &bufConn{Conn: c, r: br}

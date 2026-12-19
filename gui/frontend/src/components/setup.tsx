@@ -10,6 +10,7 @@ import {
   Box,
   CheckCircle2,
   CircleHelp,
+  Container,
   KeyRound,
   Loader2,
   LogIn,
@@ -86,7 +87,7 @@ export function needsAuth(m: Machine, harness: string, auth: string, loaded: boo
   return loaded && !!l && l.known && !l.here && auth === "";
 }
 
-const isoIcon: Record<string, LucideIcon> = { vm: Box, gvisor: ShieldCheck, none: ShieldOff };
+const isoIcon: Record<string, LucideIcon> = { vm: Box, gvisor: ShieldCheck, devcontainer: Container, none: ShieldOff };
 
 // IsolationPicker chooses how the agent is contained: Automatic (the
 // machine's best), or one of its sandboxes. Unavailable ones say why and
@@ -391,9 +392,11 @@ export function ModelPicker({ machine, harness, value, onChange }: { machine: Ma
 
 // HarnessNeedsVM warns when the harness can't run without isolation.
 export function harnessNeedsVM(m: Machine, harness: string, iso: string): string {
-  if (isolationOf(m, iso) !== "none" || harnessOf(harness) === "claude") return "";
+  const eff = isolationOf(m, iso);
+  if ((eff !== "none" && eff !== "devcontainer") || harnessOf(harness) === "claude") return "";
   const h = (m.harnesses ?? []).find((x) => x.id === harnessOf(harness));
-  return `${h?.label ?? harness} runs only in a microVM so far: with no isolation it won't start.`;
+  const how = eff === "none" ? "with no isolation" : "in a dev container";
+  return `${h?.label ?? harness} runs only in a microVM so far: ${how} it won't start.`;
 }
 
 function cap(s: string): string {

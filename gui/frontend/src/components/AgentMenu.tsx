@@ -53,7 +53,7 @@ export function AgentMenu({ agent: a, children }: { agent: Agent; children: Reac
     <ContextMenu>
       <ContextMenuTrigger render={children} />
       <ContextMenuContent className="w-56">
-        {agentActions(a).map((it, i) =>
+        {agentActions(a, true).map((it, i) =>
           it === "-" ? (
             <ContextMenuSeparator key={i} />
           ) : (
@@ -79,15 +79,17 @@ export interface ActionItem {
   run: () => void;
 }
 
-// agentActions are what you can do with an agent, for its menus and the
-// command palette.
-export function agentActions(a: Agent): (ActionItem | "-")[] {
+// agentActions are what you can do with an agent, for the command
+// palette; menu: for its menus, which keep to what acts on the agent
+// itself (Restart or Start, Stop, Settings, Remove). Opening it is a
+// click, and a new shell is the tab bar's +.
+export function agentActions(a: Agent, menu = false): (ActionItem | "-")[] {
   const local = (a.host ?? "") === "";
   const name = a.address;
   const out: (ActionItem | "-")[] = [];
   if (a.running) {
-    out.push({ text: "Show", icon: <AppWindow />, run: () => show({ kind: "agent", agent: name }) });
-    out.push({
+    if (!menu) out.push({ text: "Show", icon: <AppWindow />, run: () => show({ kind: "agent", agent: name }) });
+    if (!menu) out.push({
       text: "New shell",
       icon: <SquareTerminal />,
       keys: label("new-shell"),
@@ -97,7 +99,7 @@ export function agentActions(a: Agent): (ActionItem | "-")[] {
         act("Opening a shell in " + name, () => newShell(name));
       },
     });
-    out.push("-");
+    if (!menu) out.push("-");
     out.push({ text: a.new_vm ? "Restart with a new VM…" : "Restart", icon: <RotateCw />, run: () => restartWithCare(name) });
     out.push({ text: "Stop", icon: <Square />, run: () => act("Stopping " + name, () => Svc.Stop(name), () => name + " stopped") });
   } else {
@@ -112,7 +114,7 @@ export function agentActions(a: Agent): (ActionItem | "-")[] {
   }
   out.push("-");
   out.push({ text: "Settings…", icon: <Settings2 />, run: () => set({ settingsFor: name }) });
-  if (isMac && a.running && local)
+  if (!menu && isMac && a.running && local)
     out.push({ text: "Show in Rex", run: () => act("Showing " + name + " in Rex", () => Svc.ShowInRex(name), (note) => note || undefined) });
   out.push({
     text: "Remove from the mesh…",

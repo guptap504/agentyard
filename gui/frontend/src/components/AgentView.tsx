@@ -51,7 +51,7 @@ export function AgentHeader({ name }: { name: string }) {
                 {w.label || (w.agent ? a.harness : "shell")}
                 {i < 9 && <span className="text-[10px] text-muted-foreground/70">{label(`window-${i}` as Action)}</span>}
               </TooltipTrigger>
-              <TooltipContent>{w.agent ? `${a.harness}, the agent itself` : "a shell in the agent's VM"}</TooltipContent>
+              <TooltipContent>{w.agent ? `${a.harness}, the agent itself` : `a shell where ${a.name} runs`}</TooltipContent>
             </Tooltip>
             {!w.agent && (
               <button
@@ -68,17 +68,23 @@ export function AgentHeader({ name }: { name: string }) {
             )}
           </div>
         ))}
-        {a.running && wins && (a.host ?? "") === "" && (
+        {a.running && wins && (
           <Tooltip>
             <TooltipTrigger
               render={
-                <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => act("Opening a shell in " + name, () => newShell(name))} />
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="New shell"
+                  className="text-muted-foreground"
+                  onClick={() => act("Opening a shell in " + name, () => newShell(name))}
+                />
               }
             >
-              <Plus /> shell
+              <Plus />
             </TooltipTrigger>
             <TooltipContent>
-              A new shell in {name}'s VM <Kbd>{label("new-shell")}</Kbd>
+              New shell, where {a.name} runs{a.host ? ` (on ${a.host})` : ""} <Kbd>{label("new-shell")}</Kbd>
             </TooltipContent>
           </Tooltip>
         )}
@@ -89,7 +95,7 @@ export function AgentHeader({ name }: { name: string }) {
             <MoreHorizontal />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-56">
-            {agentActions(a).map((it, i) =>
+            {agentActions(a, true).map((it, i) =>
               it === "-" ? (
                 <DropdownMenuSeparator key={i} />
               ) : (

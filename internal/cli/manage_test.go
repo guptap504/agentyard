@@ -89,6 +89,11 @@ func TestProjectOnAnotherMachine(t *testing.T) {
 	if plan.Name != "api" || plan.Dir != repo || !strings.Contains(plan.YAML, "api:") || !strings.Contains(plan.Note, "api@devbox") {
 		t.Errorf("plan %+v", plan)
 	}
+	for _, p := range []string{"~", "~/", "/", filepath.Dir(ruser)} {
+		if _, err := b.PlanAdd(ctx, ui.AddRequest{Host: "devbox", Path: p}); err == nil || !strings.Contains(err.Error(), "home folder") {
+			t.Errorf("%s as a project: %v", p, err)
+		}
+	}
 	if _, err := b.PlanAdd(ctx, ui.AddRequest{Host: "devbox", Path: "~/code/api", Peers: []string{"x"}}); err == nil {
 		t.Error("peers across machines from the add dialog")
 	}

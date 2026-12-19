@@ -545,4 +545,30 @@ func TestAddRemoteProject(t *testing.T) {
 	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "projects:\n  trainer: { host: orb }") {
 		t.Errorf("new section:\n%s", b)
 	}
+	// An empty section, as removing the last project leaves it.
+	for _, empty := range []string{"projects: {}", "projects: {} # mine", "projects:"} {
+		path = writeMesh(t, "version: 1\nhosts:\n  civo: { url: ssh://civo }\n\n"+empty+"\npeers: {}\n")
+		if err := AddRemoteProject(path, "/home/me", "civo", "civo"); err != nil {
+			t.Fatalf("%q: %v", empty, err)
+		}
+		b, _ := os.ReadFile(path)
+		m, err := ParseMesh("mesh.yaml", b, "/home/me")
+		if err != nil || m.Project("civo") == nil || m.Project("civo").Host != "civo" || strings.Count(string(b), "projects:") != 1 {
+			t.Errorf("%q:\n%s%v", empty, b, err)
+		}
+		if strings.Contains(empty, "#") && !strings.Contains(string(b), "# mine") {
+			t.Errorf("lost the comment:\n%s", b)
+		}
+	}
+}
+
+func TestAddHostToAnEmptyHosts(t *testing.T) {
+	path := writeMesh(t, "version: 1\nhosts: {}\nprojects: {}\n")
+	if err := SetHost(path, "/home/me", Host{Name: "wtt", URL: "ssh://wtt"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	if m, err := ParseMesh("mesh.yaml", b, "/home/me"); err != nil || m.Host("wtt") == nil {
+		t.Errorf("after:\n%s%v", b, err)
+	}
 }

@@ -37,6 +37,8 @@ export function FolderBrowser({ host, value, onPick }: { host: string; value: st
       live = false;
     };
   }, [open, at, host]);
+  // The home folder and above aren't a project: the agent would get all of it.
+  const tooHigh = !d || d.path === "~" || d.path === "~/" || d.path === "/";
   const join = (name: string) => (d!.path.endsWith("/") ? d!.path : d!.path + "/") + name;
   const choose = (p: string) => {
     onPick(p);
@@ -78,8 +80,10 @@ export function FolderBrowser({ host, value, onPick }: { host: string; value: st
           </ul>
         </ScrollArea>
         <div className="flex items-center gap-2 border-t p-2">
-          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{d?.git ? "This folder is a git repository." : "Open a folder, or choose one."}</span>
-          <Button type="button" size="xs" disabled={!d} onClick={() => d && choose(d.path)}>
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {tooHigh ? "Open a project's folder: the home folder holds too much." : d?.git ? "This folder is a git repository." : "Open a folder, or choose one."}
+          </span>
+          <Button type="button" size="xs" disabled={tooHigh} onClick={() => d && choose(d.path)}>
             Choose this folder
           </Button>
         </div>

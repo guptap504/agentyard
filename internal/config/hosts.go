@@ -125,8 +125,13 @@ func replaceLine(data []byte, n int, name, text string) ([]byte, bool) {
 }
 
 // newSection inserts "<section>:\n  <line>" after the version: line (or
-// at the top), followed by a blank line.
+// at the top), followed by a blank line. A section that's there but empty
+// ("projects: {}", as removing the last one leaves it, or "projects:") is
+// filled instead.
 func newSection(data []byte, section, line string) ([]byte, bool) {
+	if out, ok := fillEmptySection(data, section, line); ok {
+		return out, true
+	}
 	text := string(data)
 	at := 0
 	if i := strings.Index(text, "version:"); i == 0 || (i > 0 && text[i-1] == '\n') {
@@ -139,6 +144,41 @@ func newSection(data []byte, section, line string) ([]byte, bool) {
 		return nil, false
 	}
 	return []byte(out), true
+}
+
+// fillEmptySection turns "<section>: {}" (or "<section>:" with nothing
+// under it) into "<section>:\n  <line>", keeping a comment on that line.
+// ok is false when the section isn't there or isn't empty.
+func fillEmptySection(data []byte, section, line string) ([]byte, bool) {
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, false
+	}
+	root := doc.Content[0]
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		k, v := root.Content[i], root.Content[i+1]
+		if k.Value != section || k.Column != 1 {
+			continue
+		}
+		empty := (v.Kind == yaml.MappingNode && len(v.Content) == 0) || (v.Kind == yaml.ScalarNode && v.Tag == "!!null" && v.Value == "")
+		if !empty || (v.Kind == yaml.MappingNode && v.Line != k.Line) {
+			return nil, false
+		}
+		lines := strings.SplitAfter(string(data), "\n")
+		comment := ""
+		if v.LineComment != "" {
+			comment = " " + v.LineComment
+		} else if k.LineComment != "" {
+			comment = " " + k.LineComment
+		}
+		lines[k.Line-1] = section + ":" + comment + "\n  " + line
+		out := []byte(strings.Join(lines, ""))
+		if _, err := ParseMesh("mesh.yaml", out, "/"); err != nil {
+			return nil, false
+		}
+		return out, true
+	}
+	return nil, false
 }
 
 // RemoveHost takes hosts.<name> out of mesh.yaml, with everything here

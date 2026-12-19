@@ -84,6 +84,30 @@ type addPlan struct {
 	Peers     []string
 }
 
+// notAboveHome refuses the home folder and the folders above it as a
+// project: the agent would get everything there (keys, logins, every other
+// project and whatever else lives in it).
+func notAboveHome(dir, home string) error {
+	if home == "" {
+		return nil
+	}
+	d, h := filepath.Clean(dir), filepath.Clean(home)
+	if r, err := filepath.EvalSymlinks(d); err == nil {
+		d = r
+	}
+	if r, err := filepath.EvalSymlinks(h); err == nil {
+		h = r
+	}
+	if d == h || d == filepath.Dir(d) || strings.HasPrefix(h, strings.TrimSuffix(d, string(filepath.Separator))+string(filepath.Separator)) {
+		what := "the home folder"
+		if d != h {
+			what = "a folder above the home folder"
+		}
+		return fmt.Errorf("%s is %s: its agent would get everything in it (keys, logins, every other project). Add the project's own folder, such as ~/code/myproject", config.AbbrevPath(dir, home), what)
+	}
+	return nil
+}
+
 // planAdd checks an add and runs toolchain detection, writing nothing.
 func (env Env) planAdd(req addRequest) (addPlan, error) {
 	dir, err := config.ExpandPath(req.Path, env.UserHome)
@@ -98,6 +122,9 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 		return addPlan{}, fmt.Errorf("%s: %w", req.Path, err)
 	case !fi.IsDir():
 		return addPlan{}, fmt.Errorf("%s is a file, not a folder: add the project's folder", req.Path)
+	}
+	if err := notAboveHome(dir, env.UserHome); err != nil {
+		return addPlan{}, err
 	}
 	m, err := env.loadMesh()
 	if err != nil {

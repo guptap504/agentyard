@@ -1,7 +1,8 @@
 // TopNav is the app-wide views, at the right end of every view's top bar:
 // Agents (the home view, and each agent's own), Messages (with the count
 // held for you), Activity, Peers and Machines.
-import { Activity, Bot, Inbox, Network, Server, type LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { ActivityIcon, MachineIcon, MessagesIcon, PeersIcon, YardIcon } from "@/components/icons";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { show, useStore } from "@/lib/store";
@@ -11,31 +12,31 @@ type Kind = "home" | "messages" | "activity" | "peers" | "machines";
 const items: { kind: Kind; icon: LucideIcon; label: string; tip: string }[] = [
   {
     kind: "home",
-    icon: Bot,
+    icon: YardIcon,
     label: "Agents",
     tip: "Your agents: pick one in the sidebar",
   },
   {
     kind: "messages",
-    icon: Inbox,
+    icon: MessagesIcon,
     label: "Messages",
     tip: "Tasks between agents, and those held for you",
   },
   {
     kind: "activity",
-    icon: Activity,
+    icon: ActivityIcon,
     label: "Activity",
     tip: "Starts, stops, builds and the audit log",
   },
   {
     kind: "peers",
-    icon: Network,
+    icon: PeersIcon,
     label: "Peers",
     tip: "Who may send tasks to whom",
   },
   {
     kind: "machines",
-    icon: Server,
+    icon: MachineIcon,
     label: "Machines",
     tip: "Other machines over ssh: add, update or remove one",
   },

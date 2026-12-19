@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { AlertTriangle, ArrowLeft, Boxes, FolderOpen, FolderPlus, Loader2, Monitor, Network, PackageSearch, Server, Tag } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Boxes, FolderOpen, Loader2, PackageSearch, Tag } from "lucide-react";
+import { AddProjectIcon, MachineIcon, PeersIcon, ThisComputerIcon } from "@/components/icons";
 import { FolderBrowser } from "./FolderBrowser";
 import { cn } from "@/lib/utils";
 import { ToolchainPicker, toolchainNames } from "./Toolchains";
@@ -275,11 +276,11 @@ export function AddProject() {
     <>
       <Section icon={FolderOpen} title="Project">
         {links.length > 0 && (
-          <Row group label="Machine" icon={Server} hint={host ? `The folder is on ${host}, and so is the agent: it goes in ${host}'s mesh.yaml, and shows here as name@${host}.` : "Where the folder is, and where its agent runs."}>
+          <Row group label="Machine" icon={MachineIcon} hint={host ? `The folder is on ${host}, and so is the agent: it goes in ${host}'s mesh.yaml, and shows here as name@${host}.` : "Where the folder is, and where its agent runs."}>
             <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Machine">
               {[{ host: "", up: true, last_error: "" }, ...links].map((l) => {
                 const on = host === l.host;
-                const Icon = l.host ? Server : Monitor;
+                const Icon = l.host ? MachineIcon : ThisComputerIcon;
                 return (
                   <button
                     key={l.host || "here"}
@@ -319,7 +320,7 @@ export function AddProject() {
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="the folder's name" aria-invalid={!!nameClash} />
         </Row>
         {others.length > 0 && !host && (
-          <Row group label="Peers" icon={Network} hint="It and these may message each other, both ways. Change it later in Peers.">
+          <Row group label="Peers" icon={PeersIcon} hint="It and these may message each other, both ways. Change it later in Peers.">
             <PickChips options={others} values={peers} onChange={setPeers} />
           </Row>
         )}
@@ -347,7 +348,7 @@ export function AddProject() {
         <form onSubmit={check} className="flex min-h-0 flex-1 flex-col">
           <DialogHeader className="p-4 pb-3">
             <DialogTitle className="flex items-center gap-2">
-              <FolderPlus className="size-4 text-muted-foreground" />
+              <AddProjectIcon className="size-4 text-muted-foreground" />
               {plan ? `Add ${plan.name}?` : "Add a project"}
             </DialogTitle>
             <DialogDescription>

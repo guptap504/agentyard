@@ -4,8 +4,6 @@ import { ToolchainPicker } from "./Toolchains";
 import type { ReactNode } from "react";
 import {
   AlertTriangle,
-  Bell,
-  Bot,
   Boxes,
   Brain,
   Clock,
@@ -16,8 +14,6 @@ import {
   Globe,
   Hand,
   Hourglass,
-  Inbox,
-  KeyRound,
   Layers,
   ListChecks,
   ListOrdered,
@@ -26,9 +22,7 @@ import {
   Network,
   Plug,
   Power,
-  Recycle,
   Send,
-  Shield,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
@@ -38,6 +32,7 @@ import {
   Zap,
   PackageSearch,
 } from "lucide-react";
+import { AgentIcon, ApprovalIcon, CredentialsIcon, HarnessIcon, IsolationIcon, MessagesIcon, TaskIcon, WorkerIcon } from "@/components/icons";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -50,7 +45,7 @@ const LIFECYCLE: Opt[] = [
   { value: "", label: "Default", detail: "the project's or mesh's setting, else on-demand", icon: Sparkles },
   { value: "resident", label: "Resident", detail: "starts with agentyard up and keeps running", icon: Power },
   { value: "on-demand", label: "On demand", detail: "starts when a task arrives; stops after its idle timeout", icon: Zap },
-  { value: "ephemeral", label: "Ephemeral", detail: "a fresh VM and clone for each task, thrown away after (VM only)", icon: Recycle },
+  { value: "ephemeral", label: "Ephemeral", detail: "a fresh VM and clone for each task, thrown away after (VM only)", icon: WorkerIcon },
 ];
 const INBOUND: Opt[] = [
   { value: "", label: "Default", detail: "the mesh's setting, else automatic", icon: Sparkles },
@@ -61,7 +56,7 @@ const INBOUND: Opt[] = [
 const APPROVAL: Opt[] = [
   { value: "", label: "Default", detail: "the mesh's setting, else no approval", icon: Sparkles },
   { value: "false", label: "No approval", detail: "tasks sent to it go straight in", icon: Zap },
-  { value: "true", label: "Approve each task", detail: "every task sent to it waits for you in Messages", icon: Bell },
+  { value: "true", label: "Approve each task", detail: "every task sent to it waits for you in Messages", icon: ApprovalIcon },
 ];
 const IDLE: Opt[] = [
   { value: "", label: "Default", detail: "the mesh's setting, else it isn't stopped", icon: Sparkles },
@@ -133,10 +128,10 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
     <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
       <TabsList className="mb-4 w-full">
         <TabsTrigger value="agent">
-          <Bot /> Agent
+          <AgentIcon /> Agent
         </TabsTrigger>
         <TabsTrigger value="isolation">
-          <Shield /> Isolation & login
+          <IsolationIcon /> Isolation & login
           {attention && <span className="size-1.5 rounded-full bg-amber-400" aria-label="needs an answer" />}
         </TabsTrigger>
         <TabsTrigger value="access">
@@ -152,8 +147,8 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
 
       <TabsContent value="agent" className="space-y-6">
       {lead}
-        <Section icon={Bot} title="Who it is">
-          <Row label="Agent" icon={Bot} hint={harnessNeedsVM(machine, st.harness, st.isolation) || undefined}>
+        <Section icon={AgentIcon} title="Who it is">
+          <Row label="Agent" icon={HarnessIcon} hint={harnessNeedsVM(machine, st.harness, st.isolation) || undefined}>
             <HarnessSelect machine={machine} value={st.harness} onChange={up("harness")} />
           </Row>
           <Row group label="Model" icon={Brain} hint="A choice here, or type any other model ID.">
@@ -166,7 +161,7 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
             <Textarea value={st.instructions} onChange={(e) => up("instructions")(e.target.value)} rows={3} placeholder="e.g. Run make test before you reply." />
           </Row>
         </Section>
-        <Section icon={Inbox} title="How it takes work">
+        <Section icon={MessagesIcon} title="How it takes work">
           <Row group label="Runs" icon={Power} hint={contained && st.lifecycle === "ephemeral" ? `Ephemeral: ${noWorkers}. Pick another, or a microVM.` : undefined}>
             <OptionSelect value={st.lifecycle} onChange={up("lifecycle")} options={lifecycles} label="Lifecycle" />
           </Row>
@@ -175,20 +170,20 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
               <Combo value={st.idle_timeout} onChange={up("idle_timeout")} options={IDLE} search="Search, or type e.g. 45m…" mono label="Idle timeout" check={durationProblem} />
             </Row>
           )}
-          <Row group label="New tasks" icon={Send}>
+          <Row group label="New tasks" icon={TaskIcon}>
             <OptionSelect value={st.inbound} onChange={up("inbound")} options={INBOUND} label="Inbound" />
           </Row>
-          <Row group label="Approval" icon={Bell}>
+          <Row group label="Approval" icon={ApprovalIcon}>
             <OptionSelect value={st.approval} onChange={up("approval")} options={APPROVAL} label="Approve tasks" />
           </Row>
         </Section>
       </TabsContent>
 
       <TabsContent value="isolation" className="space-y-6">
-        <Section icon={Shield} title="Isolation" hint="What contains the agent. It takes effect on its next start.">
+        <Section icon={IsolationIcon} title="Isolation" hint="What contains the agent. It takes effect on its next start.">
           <IsolationPicker machine={machine} value={st.isolation} onChange={up("isolation")} loaded={loaded} />
         </Section>
-        <Section icon={KeyRound} title="Login" hint="How the agent signs in to its model, whatever its isolation." attention={askAuth}>
+        <Section icon={CredentialsIcon} title="Login" hint="How the agent signs in to its model, whatever its isolation." attention={askAuth}>
           <AuthPicker
             machine={machine}
             harness={st.harness}

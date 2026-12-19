@@ -3,7 +3,7 @@ import { ArrowRight, Check, ChevronRight, Clock, Loader2, Pause, Play, Send, Tra
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,7 @@ import { agents, show, useStore } from "@/lib/store";
 import { confirmAction } from "@/components/Confirm";
 import { OptionSelect, type Opt } from "@/components/fields";
 import { TopNav } from "@/components/TopNav";
+import messagesArt from "@/assets/illustrations/messages.webp";
 
 // USER is who a task sent from here comes from (broker.UserSender).
 const USER = "the user";
@@ -78,6 +79,9 @@ export function Messages() {
           {tasks.length === 0 && (
             <Empty>
               <EmptyHeader>
+                <EmptyMedia>
+                  <img src={messagesArt} alt="" width={128} height={128} />
+                </EmptyMedia>
                 <EmptyTitle>No messages yet</EmptyTitle>
                 <EmptyDescription>
                   {canSend

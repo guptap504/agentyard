@@ -1,9 +1,9 @@
 // UpdateStatus is the self-updater in the sidebar's footer: a card when
 // an update is downloaded and ready, and a note once after updating.
 import { useEffect } from "react";
-import { ArrowUpCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { UpdateIcon } from "@/components/icons";
 import { Svc } from "@/lib/api";
 import { act } from "@/lib/act";
 import { useStore } from "@/lib/store";
@@ -22,7 +22,7 @@ export function UpdateStatus() {
   return (
     <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-amber-100">
       <div className="mb-1 flex items-center gap-1 font-medium">
-        <ArrowUpCircle className="size-3.5 text-amber-400" /> agentyard {u.latest} is ready
+        <UpdateIcon className="size-3.5 text-amber-400" /> agentyard {u.latest} is ready
       </div>
       <p className="mb-2 text-amber-100/75">
         {u.notes ? firstLine(u.notes) : "Downloaded and checked."} The app restarts; agents keep running.

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
-import { Bot, Loader2, MoreHorizontal, Play, Plus, RotateCw, SquareTerminal, X } from "lucide-react";
+import { Loader2, MoreHorizontal, Play, Plus, RotateCw, X } from "lucide-react";
+import { AgentWindowIcon, ShellIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -12,6 +13,7 @@ import { agent, closeWindow, newShell, openAgent, selectWindow, useStore } from 
 import type { Agent, ProgressEvent } from "@/lib/api";
 import { agentActions, restartWithCare } from "./AgentMenu";
 import { TopNav } from "@/components/TopNav";
+import resting from "@/assets/illustrations/resting.webp";
 
 // AgentHeader is the bar above the terminal: the agent, its windows as
 // tabs, a new shell, and its actions.
@@ -47,7 +49,7 @@ export function AgentHeader({ name }: { name: string }) {
                   />
                 }
               >
-                {w.agent ? <Bot className="size-3.5" /> : <SquareTerminal className="size-3.5" />}
+                {w.agent ? <AgentWindowIcon className="size-3.5" /> : <ShellIcon className="size-3.5" />}
                 {w.label || (w.agent ? a.harness : "shell")}
                 {i < 9 && <span className="text-[10px] text-muted-foreground/70">{label(`window-${i}` as Action)}</span>}
               </TooltipTrigger>
@@ -165,6 +167,7 @@ export function NotRunning({ name }: { name: string }) {
   return (
     <div className="flex h-full items-start justify-center overflow-y-auto p-10">
       <div className="w-full max-w-xl">
+        {!starting && a.state !== "error" && <img src={resting} alt="" width={96} height={96} className="mb-6" />}
         <div className="mb-1 flex items-center gap-2">
           <span className={cn("size-2.5 rounded-full", dot[tone(a)])} />
           <h2 className="text-lg font-semibold">{a.name}</h2>

@@ -1,4 +1,5 @@
-import { AlertTriangle, FolderPlus, Play, Server, ShieldOff } from "lucide-react";
+import { AlertTriangle, Play } from "lucide-react";
+import { AddProjectIcon, MachineIcon, UnisolatedIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
@@ -10,6 +11,7 @@ import { agents, set, show, useStore } from "@/lib/store";
 import { TopNav } from "@/components/TopNav";
 import { Note } from "@/components/fields";
 import { AdminSteps, adminSteps, sandboxLabel, useMachine } from "@/components/setup";
+import yard from "@/assets/illustrations/yard.webp";
 
 // Home is the overview: who needs you, every agent at a glance, and what
 // agentyard wants you to know.
@@ -41,16 +43,17 @@ export function Home() {
 
         {list.length === 0 && (
           <div className="rounded-xl border border-dashed border-border p-8 text-center">
+            <img src={yard} alt="" width={128} height={128} className="mx-auto mb-4" />
             <p className="mb-4 text-sm text-muted-foreground">
               Add a project folder: agentyard gives it a coding agent{loaded && machine.default !== "none" ? ` in its own ${sandboxLabel(machine, machine.default).toLowerCase()}` : ""}, with your login reused.
             </p>
             <div className="flex flex-wrap justify-center gap-2">
               <Button onClick={() => set({ addOpen: true, addHost: "" })}>
-                <FolderPlus /> Add a project
+                <AddProjectIcon /> Add a project
               </Button>
               {links.map((l) => (
                 <Button key={l.host} variant="outline" disabled={!l.up} title={l.up ? undefined : `${l.host} isn't linked`} onClick={() => set({ addOpen: true, addHost: l.host })}>
-                  <Server /> On {l.host}
+                  <MachineIcon /> On {l.host}
                 </Button>
               ))}
             </div>
@@ -107,7 +110,7 @@ export function Home() {
 
         {unisolated && (
           <section className="space-y-2">
-            <Note tone="warn" icon={ShieldOff} title="Agents on this machine run without isolation">
+            <Note tone="warn" icon={UnisolatedIcon} title="Agents on this machine run without isolation">
               <p>
                 Each one runs as you, and can read and change everything your account can{why ? ` (${why})` : ""}.
                 {adminSteps(machine, true).length > 0 ? " One admin command would give them a sandbox:" : ""}

@@ -6,23 +6,17 @@ import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import {
   AlertTriangle,
-  Bot,
-  Box,
   CheckCircle2,
   CircleHelp,
-  Container,
-  KeyRound,
   Loader2,
-  LogIn,
   RefreshCw,
   Repeat,
   Send,
-  ShieldCheck,
-  ShieldOff,
   Sparkles,
   Wand2,
   type LucideIcon,
 } from "lucide-react";
+import { CredentialsIcon, DevContainerIcon, GVisorIcon, HarnessIcon, IsolationIcon, LoginIcon, MicroVMIcon, UnisolatedIcon } from "@/components/icons";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
@@ -91,7 +85,7 @@ export function needsAuth(m: Machine, harness: string, auth: string, loaded: boo
   return loaded && !!l && l.known && !l.here && !l.forwarding && auth === "";
 }
 
-const isoIcon: Record<string, LucideIcon> = { vm: Box, gvisor: ShieldCheck, devcontainer: Container, none: ShieldOff };
+export const isoIcon: Record<string, LucideIcon> = { vm: MicroVMIcon, gvisor: GVisorIcon, devcontainer: DevContainerIcon, none: UnisolatedIcon };
 
 // IsolationPicker chooses how the agent is contained: Automatic (the
 // machine's best), or one of its sandboxes. Unavailable ones say why and
@@ -232,7 +226,7 @@ function SandboxCard({ s }: { s: Sandbox }) {
   return (
     <Card
       value={s.id}
-      icon={isoIcon[s.id] ?? Box}
+      icon={isoIcon[s.id] ?? IsolationIcon}
       label={s.label}
       detail={
         s.available ? (
@@ -416,8 +410,8 @@ export function AuthPicker({
             </>
           }
         />
-        <Card row value="login" icon={LogIn} label="Log in once in its window" detail="It shows the harness's own login the first time; that login stays with the agent for later starts." />
-        {onApiKey && <Card row value="api_key" icon={KeyRound} label="API key" detail="Billed to an Anthropic API key, read from where you keep it each start." />}
+        <Card row value="login" icon={LoginIcon} label="Log in once in its window" detail="It shows the harness's own login the first time; that login stays with the agent for later starts." />
+        {onApiKey && <Card row value="api_key" icon={CredentialsIcon} label="API key" detail="Billed to an Anthropic API key, read from where you keep it each start." />}
       </RadioGroup>
       {value === "api_key" && onApiKey && (
         <div className="space-y-1">
@@ -485,7 +479,7 @@ export function HarnessSelect({ machine, value, onChange }: { machine: Machine; 
   const def = hs.find((h) => h.id === "claude")?.label ?? "Claude Code";
   const opts: Opt[] = [
     { value: "", label: "Default", detail: `the project's or mesh's choice, else ${def}`, icon: Sparkles },
-    ...hs.map((h) => ({ value: h.id, label: h.label, detail: h.detail, icon: Bot, disabled: !h.available && h.id !== value, why: h.why })),
+    ...hs.map((h) => ({ value: h.id, label: h.label, detail: h.detail, icon: HarnessIcon, disabled: !h.available && h.id !== value, why: h.why })),
   ];
   return <OptionSelect value={value} onChange={onChange} options={opts} label="Agent" />;
 }

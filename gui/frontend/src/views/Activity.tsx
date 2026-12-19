@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { cn } from "@/lib/utils";
 import { Svc, type LogLine, type ProgressEvent } from "@/lib/api";
 import { agents, useStore } from "@/lib/store";
 import { TopNav } from "@/components/TopNav";
+import activityArt from "@/assets/illustrations/activity.webp";
 
 // Activity is what the daemon does (live progress: starts, builds,
 // deliveries, recovery) and what happened (the audit log).
@@ -55,6 +56,9 @@ function Live({ only }: { only: string }) {
     return (
       <Empty className="flex-1">
         <EmptyHeader>
+          <EmptyMedia>
+            <img src={activityArt} alt="" width={224} height={112} />
+          </EmptyMedia>
           <EmptyTitle>Nothing yet</EmptyTitle>
           <EmptyDescription>The daemon's steps show here as they happen: agents starting, templates building, messages delivered, recovery.</EmptyDescription>
         </EmptyHeader>

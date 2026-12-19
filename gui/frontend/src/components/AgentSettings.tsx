@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, Globe, Loader2, ShieldAlert, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { AlertTriangle, Globe, Loader2, SlidersHorizontal } from "lucide-react";
+import { IsolationIcon } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -7,7 +8,7 @@ import { Svc, errText, type Settings } from "@/lib/api";
 import { agent, agents, getState, set, useStore } from "@/lib/store";
 import { restartWhenStale } from "./AgentMenu";
 import { ErrorBox, Note } from "./fields";
-import { isolationOf, keyRefProblem, needsAuth, sandboxLabel, useMachine } from "./setup";
+import { isoIcon, isolationOf, keyRefProblem, needsAuth, sandboxLabel, useMachine } from "./setup";
 import { SettingsTabs } from "./SettingsTabs";
 
 
@@ -54,6 +55,7 @@ export function AgentSettings() {
 
   const iso = st ? isolationOf(machine, st.isolation) : "";
   const vmLess = iso === "none";
+  const IsoIcon = isoIcon[iso] ?? IsolationIcon;
   const askAuth = !!st && needsAuth(machine, st.harness, st.auth, loaded);
   const keyBad = st?.auth === "api_key" ? keyRefProblem(st.api_key) : "";
   const blocked = askAuth ? "Choose how it logs in first." : keyBad ? "Say where its API key is kept first." : "";
@@ -105,7 +107,7 @@ export function AgentSettings() {
                     (vmLess ? "bg-amber-500/15 text-amber-700 dark:text-amber-200" : "bg-muted text-muted-foreground")
                   }
                 >
-                  {vmLess ? <ShieldAlert className="mr-1 inline size-3" /> : <ShieldCheck className="mr-1 inline size-3" />}
+                  <IsoIcon className="mr-1 inline size-3" />
                   {sandboxLabel(machine, iso) || "isolation"}
                 </span>
               )}

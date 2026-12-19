@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
-import { AppWindow, Play, RotateCw, Settings2, Square, SquareTerminal, Trash2 } from "lucide-react";
+import { Play, RotateCw, Settings2, Square, Trash2 } from "lucide-react";
+import { AgentWindowIcon, ShellIcon } from "@/components/icons";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -88,10 +89,10 @@ export function agentActions(a: Agent, menu = false): (ActionItem | "-")[] {
   const name = a.address;
   const out: (ActionItem | "-")[] = [];
   if (a.running) {
-    if (!menu) out.push({ text: "Show", icon: <AppWindow />, run: () => show({ kind: "agent", agent: name }) });
+    if (!menu) out.push({ text: "Show", icon: <AgentWindowIcon />, run: () => show({ kind: "agent", agent: name }) });
     if (!menu) out.push({
       text: "New shell",
-      icon: <SquareTerminal />,
+      icon: <ShellIcon />,
       keys: label("new-shell"),
       run: async () => {
         show({ kind: "agent", agent: name });

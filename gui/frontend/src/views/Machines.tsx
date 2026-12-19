@@ -2,10 +2,11 @@
 // Add one, see whether it's linked, update its agentyard, open its
 // isolation and login, or remove it.
 import { useEffect, useState } from "react";
-import { ArrowUpCircle, FolderPlus, Monitor, Plus, Server, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
+import { Trash2, TriangleAlert } from "lucide-react";
+import { AddMachineIcon, AddProjectIcon, IsolationIcon, MachineIcon, ThisComputerIcon, UpdateIcon } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { Svc, errText, type Host, type Machine } from "@/lib/api";
@@ -15,6 +16,7 @@ import { ErrorBox } from "@/components/fields";
 import { sandboxLabel } from "@/components/setup";
 import { TopNav } from "@/components/TopNav";
 import { outdatedText } from "@/components/AppSidebar";
+import machinesArt from "@/assets/illustrations/machines.webp";
 
 export function Machines() {
   const [hosts, setHosts] = useState<Host[] | null>(null);
@@ -62,7 +64,7 @@ export function Machines() {
         <span className="text-xs text-muted-foreground">where agents run: this computer, and others over ssh</span>
         <div className="ml-auto flex gap-1 [--wails-draggable:no-drag]">
           <Button size="xs" onClick={() => set({ machineAdd: {} })}>
-            <Plus /> Add a machine
+            <AddMachineIcon /> Add a machine
           </Button>
         </div>
         <TopNav className="ml-1 border-l border-border/60 pl-2" />
@@ -75,6 +77,9 @@ export function Machines() {
           {hosts?.length === 0 && (
             <Empty className="border border-dashed">
               <EmptyHeader>
+                <EmptyMedia>
+                  <img src={machinesArt} alt="" width={224} height={112} />
+                </EmptyMedia>
                 <EmptyTitle>No other machines yet</EmptyTitle>
                 <EmptyDescription>
                   Add a dev box, a cloud VM or a server you can ssh to. agentyard sets it up as your user there, with no root, and agents on either machine can then work with each other.
@@ -82,7 +87,7 @@ export function Machines() {
               </EmptyHeader>
               <EmptyContent>
                 <Button size="sm" onClick={() => set({ machineAdd: {} })}>
-                  <Plus /> Add a machine
+                  <AddMachineIcon /> Add a machine
                 </Button>
               </EmptyContent>
             </Empty>
@@ -103,7 +108,7 @@ function ThisComputer() {
       .catch(() => setM(null));
   }, []);
   return (
-    <Card icon={Monitor} title="This computer" sub={self ? `known to others as ${self}` : undefined} tone="ok" status="here">
+    <Card icon={ThisComputerIcon} title="This computer" sub={self ? `known to others as ${self}` : undefined} tone="ok" status="here">
       <Facts>
         {m && <Fact k="Platform">{m.platform}</Fact>}
         {m && <Fact k="Isolation">{sandboxLabel(m, m.default)}</Fact>}
@@ -134,7 +139,7 @@ function HostCard({ h, onRemove }: { h: Host; onRemove: () => void }) {
   const agents = [...new Set([...remote.map((a) => a.address), ...(h.agents ?? [])])];
 
   return (
-    <Card icon={Server} title={h.name} sub={h.target || "links in by itself"} tone={tone} status={status}>
+    <Card icon={MachineIcon} title={h.name} sub={h.target || "links in by itself"} tone={tone} status={status}>
       {link && !link.up && link.last_error && <p className="mb-2 text-xs break-words text-red-700 select-text dark:text-red-300">{link.last_error}</p>}
       {outdated && (
         <div className="mb-3 flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-100">
@@ -172,15 +177,15 @@ function HostCard({ h, onRemove }: { h: Host; onRemove: () => void }) {
       <div className="mt-3 flex flex-wrap gap-1.5">
         {h.target && (
           <Button size="xs" variant="outline" disabled={!link?.up} title={link?.up ? undefined : `${h.name} isn't linked`} onClick={() => set({ addOpen: true, addHost: h.name })}>
-            <FolderPlus /> Add a project
+            <AddProjectIcon /> Add a project
           </Button>
         )}
         <Button size="xs" variant="outline" onClick={() => set({ hostFor: h.name })}>
-          <ShieldCheck /> Isolation and login
+          <IsolationIcon /> Isolation and login
         </Button>
         {h.target && (
           <Button size="xs" variant={outdated ? "default" : "ghost"} onClick={update} title="Copy this build of agentyard there again and re-run its setup">
-            <ArrowUpCircle /> Update
+            <UpdateIcon /> Update
           </Button>
         )}
         <Button size="xs" variant="ghost" className="ml-auto text-red-700 dark:text-red-300" onClick={onRemove}>
@@ -191,7 +196,7 @@ function HostCard({ h, onRemove }: { h: Host; onRemove: () => void }) {
   );
 }
 
-function Card(p: { icon: typeof Server; title: string; sub?: string; tone: "ok" | "bad" | "idle"; status: string; children: React.ReactNode }) {
+function Card(p: { icon: typeof MachineIcon; title: string; sub?: string; tone: "ok" | "bad" | "idle"; status: string; children: React.ReactNode }) {
   const Icon = p.icon;
   return (
     <section className="rounded-lg border border-border/60 bg-card/50 p-4">

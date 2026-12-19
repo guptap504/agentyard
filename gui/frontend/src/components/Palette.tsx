@@ -1,16 +1,9 @@
 import {
-  Activity,
-  Bot,
-  FolderPlus,
-  Inbox,
-  Network,
   Pause,
   Play,
   RotateCw,
-  Server,
-  ServerCog,
-  SquareTerminal,
 } from "lucide-react";
+import { ActivityIcon, AddMachineIcon, AddProjectIcon, AgentWindowIcon, MachineIcon, MessagesIcon, PeersIcon, ShellIcon } from "@/components/icons";
 import {
   Command,
   CommandDialog,
@@ -93,7 +86,7 @@ export function Palette() {
                     value={`window ${name} ${w.label || "shell"}`}
                     onSelect={run(() => selectWindow(name, w.id))}
                   >
-                    {w.agent ? <Bot /> : <SquareTerminal />}
+                    {w.agent ? <AgentWindowIcon /> : <ShellIcon />}
                     {name} <span className="text-muted-foreground">›</span>{" "}
                     {w.label || (w.agent ? "agent" : "shell")}
                   </CommandItem>
@@ -123,33 +116,33 @@ export function Palette() {
               value="messages tasks approvals"
               onSelect={run(() => show({ kind: "messages" }))}
             >
-              <Inbox /> Messages{" "}
+              <MessagesIcon /> Messages{" "}
               <CommandShortcut>{label("view-messages")}</CommandShortcut>
             </CommandItem>
             <CommandItem
               value="activity events log progress"
               onSelect={run(() => show({ kind: "activity" }))}
             >
-              <Activity /> Activity{" "}
+              <ActivityIcon /> Activity{" "}
               <CommandShortcut>{label("view-activity")}</CommandShortcut>
             </CommandItem>
             <CommandItem
               value="peers who may message whom"
               onSelect={run(() => show({ kind: "peers" }))}
             >
-              <Network /> Peers
+              <PeersIcon /> Peers
             </CommandItem>
             <CommandItem value="machines hosts remotes ssh" onSelect={run(() => show({ kind: "machines" }))}>
-              <Server /> Machines
+              <MachineIcon /> Machines
             </CommandItem>
             <CommandItem value="add a machine host remote ssh devbox" onSelect={run(() => set({ machineAdd: {} }))}>
-              <ServerCog /> Add a machine…
+              <AddMachineIcon /> Add a machine…
             </CommandItem>
             <CommandItem
               value="add a project folder"
               onSelect={run(() => set({ addOpen: true, addHost: "" }))}
             >
-              <FolderPlus /> Add a project…{" "}
+              <AddProjectIcon /> Add a project…{" "}
               <CommandShortcut>{label("add-project")}</CommandShortcut>
             </CommandItem>
             <CommandItem

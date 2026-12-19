@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
-import { ArrowLeft, ArrowLeftRight, ArrowRight, Network, Search, Server, Unlink } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, ArrowRight, Search, Unlink } from "lucide-react";
+import { MachineIcon } from "@/components/icons";
+import peersArt from "@/assets/illustrations/peers.webp";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
@@ -84,8 +86,8 @@ export function Peers() {
         {list.length < 2 ? (
           <Empty>
             <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <Network />
+              <EmptyMedia>
+                <img src={peersArt} alt="" width={224} height={112} />
               </EmptyMedia>
               <EmptyTitle>Peers need two agents</EmptyTitle>
               <EmptyDescription>Add another project; then choose here which agents may ask which for help.</EmptyDescription>
@@ -147,7 +149,7 @@ function AgentName({ a, align }: { a: Agent; align?: "right" }) {
       <span className="truncate text-sm font-medium">{a.name}</span>
       {host && (
         <span className="flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 text-[10px] text-muted-foreground">
-          <Server className="size-3" /> {host}
+          <MachineIcon className="size-3" /> {host}
         </span>
       )}
     </span>

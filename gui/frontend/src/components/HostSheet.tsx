@@ -3,7 +3,8 @@
 // separately from isolation, whether this machine forwards short-lived
 // tokens of its login there.
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Send, Server, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CircleHelp, Loader2, Send } from "lucide-react";
+import { CredentialsIcon, IsolationIcon, LoginIcon, MachineIcon } from "@/components/icons";
 import { toast } from "sonner";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Svc, errText, type Machine } from "@/lib/api";
@@ -36,7 +37,7 @@ export function HostSheet() {
       <SheetContent className="data-[side=right]:w-[560px] data-[side=right]:sm:max-w-[min(560px,94vw)]">
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2">
-            <Server className="size-4" /> {host}
+            <MachineIcon className="size-4" /> {host}
             {m?.platform && <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground">{m.platform}</span>}
           </SheetTitle>
           <SheetDescription>What agents on {host} get. Its own mesh.yaml sets each agent there; this is the machine's side.</SheetDescription>
@@ -75,7 +76,7 @@ export function MachineBody({ host, m, onForwarded }: { host: string; m: Machine
 
   return (
     <>
-      <Section icon={ShieldCheck} title="Isolation" hint="What an agent there can run in. Each agent picks one in that machine's settings.">
+      <Section icon={IsolationIcon} title="Isolation" hint="What an agent there can run in. Each agent picks one in that machine's settings.">
         <ul className="grid gap-1.5">
           {(m.sandboxes ?? []).map((s) => (
             <li key={s.id} className={cn("flex items-start gap-2 rounded-lg border px-3 py-2 text-sm", !s.available && "opacity-60")}>
@@ -92,7 +93,7 @@ export function MachineBody({ host, m, onForwarded }: { host: string; m: Machine
         <AdminSteps machine={{ ...m, host }} />
       </Section>
 
-      <Section icon={KeyRound} title="Claude login" attention={ask} hint="How agents there sign in, whatever their isolation.">
+      <Section icon={CredentialsIcon} title="Claude login" attention={ask} hint="How agents there sign in, whatever their isolation.">
         {login?.here ? (
           <p className="flex items-center gap-2 text-sm">
             <CheckCircle2 className="size-4 text-emerald-500" /> {host} has its own Claude login, and agents there reuse it.
@@ -115,7 +116,7 @@ export function MachineBody({ host, m, onForwarded }: { host: string; m: Machine
                 While {self} is linked to {host}, agents there get the access token of {self}'s login, isolated or not: never the refresh token, and it
                 expires within hours. The agent holds only a stand-in; agentyard's proxy there swaps the token in. Anyone with root on {host} could read it while it lasts.
               </Choice>
-              <Choice icon={LogIn} on={!login?.forwarding && declined} title="Log in on that machine" busy={busy} onClick={() => (login?.forwarding ? forward(false).then(() => setDeclined(true)) : setDeclined(true))}>
+              <Choice icon={LoginIcon} on={!login?.forwarding && declined} title="Log in on that machine" busy={busy} onClick={() => (login?.forwarding ? forward(false).then(() => setDeclined(true)) : setDeclined(true))}>
                 Nothing leaves {self}. Each agent there shows Claude's own login the first time; log in once in its window.
               </Choice>
             </div>

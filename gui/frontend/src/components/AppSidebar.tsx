@@ -1,4 +1,5 @@
-import { FolderPlus, Monitor, Plus, Server, Settings2, TriangleAlert } from "lucide-react";
+import { Plus, Settings2, TriangleAlert } from "lucide-react";
+import { AddMachineIcon, AddProjectIcon, MachineIcon, ThisComputerIcon } from "@/components/icons";
 import {
   Sidebar,
   SidebarContent,
@@ -74,7 +75,7 @@ export function AppSidebar() {
         {gs.map((g) => (
           <SidebarGroup key={g.host}>
             <SidebarGroupLabel className="gap-1.5">
-              {g.host === "" ? <Monitor className="size-3.5" /> : <Server className="size-3.5" />}
+              {g.host === "" ? <ThisComputerIcon className="size-3.5" /> : <MachineIcon className="size-3.5" />}
               {g.host === "" ? "This computer" : g.host}
               {links.some((l) => l.host === g.host && l.outdated) && (
                 <Tooltip>
@@ -119,7 +120,7 @@ export function AppSidebar() {
                       className="text-muted-foreground"
                       title={g.host ? `Add a project folder on ${g.host}: its agent runs there` : "Add a project folder: its agent runs here"}
                     >
-                      <FolderPlus /> Add a project…
+                      <AddProjectIcon /> Add a project…
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 )}
@@ -132,7 +133,7 @@ export function AppSidebar() {
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton onClick={() => set({ machineAdd: {} })} className="text-muted-foreground" title="Set up another machine over ssh, as you there (no root)">
-                <Plus /> Add a machine…
+                <AddMachineIcon /> Add a machine…
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>

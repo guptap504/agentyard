@@ -3,7 +3,8 @@
 // shows each step as it runs, then what the machine offers agents and,
 // when it has no Claude login, how they should sign in.
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, Check, FolderPlus, CircleAlert, CircleDashed, KeyRound, Loader2, MinusCircle, Server, Tag, Terminal, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, Check, CircleAlert, CircleDashed, Loader2, MinusCircle, Tag, Terminal, TriangleAlert, X } from "lucide-react";
+import { AddMachineIcon, AddProjectIcon, CredentialsIcon, MachineIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -142,7 +143,7 @@ export function AddMachine() {
         <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
           <DialogHeader className="p-4 pb-3">
             <DialogTitle className="flex items-center gap-2">
-              <Server className="size-4" /> {phase === "done" ? `${finalName} is ${update ? "up to date" : "set up"}` : update ? `Updating ${req?.name}` : phase === "form" ? "Add a machine" : `Setting up ${finalName}`}
+              <MachineIcon className="size-4" /> {phase === "done" ? `${finalName} is ${update ? "up to date" : "set up"}` : update ? `Updating ${req?.name}` : phase === "form" ? "Add a machine" : `Setting up ${finalName}`}
             </DialogTitle>
             <DialogDescription>
               {update
@@ -174,7 +175,7 @@ export function AddMachine() {
                               target === a.alias && "border-sky-500/60 bg-sky-500/10",
                             )}
                           >
-                            <Server className="size-3 shrink-0 text-muted-foreground" />
+                            <MachineIcon className="size-3 shrink-0 text-muted-foreground" />
                             <span className="font-mono font-medium">{a.alias}</span>
                             {added ? <span className="text-muted-foreground">added</span> : detail && <span className="max-w-40 truncate text-muted-foreground">{detail}</span>}
                           </button>
@@ -187,7 +188,7 @@ export function AddMachine() {
                 <Row label="Name" icon={Tag} hint={`How this app and agents address it: an agent there is name@${finalName || "machine"}.`}>
                   <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={nameOf(target) || "devbox"} aria-label="Name" spellCheck={false} autoCapitalize="off" disabled={update} />
                 </Row>
-                <Row label="Key file" icon={KeyRound} hint="Only if ssh doesn't find the key by itself (it adds -i).">
+                <Row label="Key file" icon={CredentialsIcon} hint="Only if ssh doesn't find the key by itself (it adds -i).">
                   <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="optional: ~/.ssh/id_ed25519" className="font-mono" aria-label="Key file" spellCheck={false} />
                 </Row>
                 {problem && <p className="text-xs text-amber-700 dark:text-amber-200">{problem}</p>}
@@ -246,7 +247,7 @@ export function AddMachine() {
                 />
                 {!update && (
                   <Button type="button" variant="outline" onClick={() => set({ machineAdd: null, addOpen: true, addHost: finalName })}>
-                    <FolderPlus /> Add a project on {finalName}
+                    <AddProjectIcon /> Add a project on {finalName}
                   </Button>
                 )}
               </div>
@@ -260,7 +261,7 @@ export function AddMachine() {
                   Cancel
                 </Button>
                 <Button type="submit" disabled={!target.trim() || !!problem}>
-                  <Server /> Set it up
+                  <AddMachineIcon /> Set it up
                 </Button>
               </>
             )}

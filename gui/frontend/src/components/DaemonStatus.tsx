@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowUpCircle, Loader2, Pause, Play, Power, RotateCw } from "lucide-react";
+import { AlertTriangle, Loader2, Pause, Play, Power, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Svc } from "@/lib/api";
@@ -7,6 +7,7 @@ import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { confirmAction } from "./Confirm";
 import { UpdateStatus, updateLine } from "./UpdateStatus";
+import { UpdateIcon } from "@/components/icons";
 
 // DaemonStatus is the sidebar's footer: whether the daemon runs, what's
 // wrong with it, and what you can do about it.
@@ -98,7 +99,7 @@ export function DaemonStatus() {
                     onClick={() => (snap.update!.state === "ready" ? act("Updating agentyard", () => Svc.RestartToUpdate()) : Svc.CheckForUpdates())}
                     title={updateLine(snap.update)}
                   >
-                    <ArrowUpCircle /> {snap.update.state === "ready" ? `Restart to update to ${snap.update.latest}` : "Check for updates"}
+                    <UpdateIcon /> {snap.update.state === "ready" ? `Restart to update to ${snap.update.latest}` : "Check for updates"}
                   </DropdownMenuItem>
                   <p className="px-2 pb-1 text-[11px] text-muted-foreground">{updateLine(snap.update)}</p>
                   <DropdownMenuSeparator />

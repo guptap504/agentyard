@@ -330,6 +330,7 @@ func newPair(t *testing.T, dbA, dbB *sql.DB) *pair {
 		return o
 	}
 	p.b, err = New(fast(Options{Self: func() string { return "b" }, Store: stB, Local: p.lb,
+		Build: Build{ID: "bbbbbbbbbbbb", Version: "20261219-dev", Platform: "linux/amd64"},
 		Hosts: func() []config.Host { return []config.Host{{Name: "a"}} }}))
 	if err != nil {
 		t.Fatal(err)
@@ -685,6 +686,28 @@ func TestStepsGoToTheOwner(t *testing.T) {
 	defer p.lb.mu.Unlock()
 	if len(p.lb.steps) != 0 {
 		t.Errorf("b, which a dials, got a's steps: %v", p.lb.steps)
+	}
+}
+
+// Each side's hello says which smolmesh it runs; the other's Status has
+// it. a sends none, as a daemon older than builds in hellos would.
+func TestHelloSaysTheBuild(t *testing.T) {
+	p := newPair(t, nil, nil)
+	p.up(t)
+	at := func(m *Manager, host string) Build {
+		for _, s := range m.Status() {
+			if s.Host == host {
+				return s.Build
+			}
+		}
+		t.Fatalf("no link to %s", host)
+		return Build{}
+	}
+	if got, want := at(p.a, "b"), (Build{ID: "bbbbbbbbbbbb", Version: "20261219-dev", Platform: "linux/amd64"}); got != want {
+		t.Errorf("a sees b's build as %+v, want %+v", got, want)
+	}
+	if got := at(p.b, "a"); got != (Build{}) {
+		t.Errorf("b sees a's build as %+v, want none", got)
 	}
 }
 

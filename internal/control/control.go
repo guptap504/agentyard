@@ -102,6 +102,13 @@ type LinkInfo struct {
 	Sessions  int       `json:"sessions"`               // sessions since the daemon started
 	Resends   int64     `json:"resends"`                // durable messages sent again after a drop
 	Self      string    `json:"self,omitempty"`         // this host's name, as it introduces itself
+	// The host's smolmesh, from its last hello ("": older than that).
+	Build    string `json:"build,omitempty"`    // buildid.ID
+	Version  string `json:"version,omitempty"`  // version stamp
+	Platform string `json:"platform,omitempty"` // GOOS/GOARCH
+	// Outdated: it isn't the build this computer's app would install
+	// there (smolmesh host add --update); set by the UI, not the daemon.
+	Outdated bool `json:"outdated,omitempty"`
 }
 
 // Linker is a daemon with links to other hosts.

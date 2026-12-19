@@ -66,6 +66,7 @@ type Options struct {
 	Local Local
 	Log   *slog.Logger
 	Dial  DialFunc // default SSH
+	Build Build    // this daemon's, sent in hellos
 
 	Keepalive    time.Duration // ping interval (1 s)
 	Misses       int           // dead after Keepalive × Misses with no byte (3)
@@ -135,6 +136,8 @@ type peer struct {
 	sessions int
 	stop     context.CancelFunc // its dial loop; nil when it doesn't dial
 	wake     chan struct{}
+
+	build Build // its smolmesh, from its last hello
 
 	inInc string // the host's cards: its incarnation, version and set
 	inVer int64
@@ -368,7 +371,7 @@ func (m *Manager) dialOnce(ctx context.Context, p *peer) (time.Duration, error) 
 		}
 		m.handle(s, msg)
 	})
-	hello := Hello{Proto: Proto, MinProto: MinProto, HostID: m.hostID, Incarnation: m.incarnation, Name: m.o.Self(), As: p.name}
+	hello := Hello{Proto: Proto, MinProto: MinProto, HostID: m.hostID, Incarnation: m.incarnation, Name: m.o.Self(), As: p.name, Build: m.o.Build}
 	res := make(chan error, 1)
 	s.callAsync(MethodHello, hello, func(msg *wire.Message, err error) {
 		if err != nil {
@@ -392,7 +395,7 @@ func (m *Manager) dialOnce(ctx context.Context, p *peer) (time.Duration, error) 
 		// (its resent replies) are right behind this answer (P7).
 		s.setPeer(p.name, r.HostID)
 		s.hello.Store(true)
-		m.register(p, s, r.HostID, r.Incarnation, r.Name)
+		m.register(p, s, r.HostID, r.Incarnation, r.Name, r.Build)
 		res <- nil
 	})
 	t := time.NewTimer(m.o.HelloTimeout)
@@ -529,16 +532,16 @@ func (m *Manager) onHello(s *session, msg *wire.Message) {
 	s.setPeer(p.name, h.HostID)
 	s.hello.Store(true)
 	superseded := m.current(p) != nil
-	s.respond(msg.ID, HelloResult{Proto: Proto, HostID: m.hostID, Incarnation: m.incarnation, Name: self, Superseded: superseded})
-	m.register(p, s, h.HostID, h.Incarnation, h.Name)
+	s.respond(msg.ID, HelloResult{Proto: Proto, HostID: m.hostID, Incarnation: m.incarnation, Name: self, Superseded: superseded, Build: m.o.Build})
+	m.register(p, s, h.HostID, h.Incarnation, h.Name, h.Build)
 }
 
 // register makes s the host's current session (the newest hello wins),
 // then starts its keepalive and outbox pump and sends our cards.
-func (m *Manager) register(p *peer, s *session, hostID, inc, theirName string) {
+func (m *Manager) register(p *peer, s *session, hostID, inc, theirName string, b Build) {
 	m.mu.Lock()
 	old := p.cur
-	p.cur, p.since, p.lastErr = s, time.Now(), ""
+	p.cur, p.since, p.lastErr, p.build = s, time.Now(), "", b
 	p.sessions++
 	newHome := p.hostID != "" && p.hostID != hostID
 	restarted := p.inc != "" && p.inc != inc
@@ -935,6 +938,7 @@ type Status struct {
 	HostID    string        `json:"host_id,omitempty"`
 	Sessions  int           `json:"sessions"`
 	Resends   int64         `json:"resends"`
+	Build     Build         `json:"build"` // its smolmesh, as its last hello said
 }
 
 // Status lists every host's link, by name.
@@ -944,7 +948,7 @@ func (m *Manager) Status() []Status {
 	var outs []*outbox
 	for _, p := range m.peers {
 		st := Status{Host: p.name, URL: p.cfg.URL, Dials: p.cfg.Dials(), Up: p.cur != nil, Since: p.since,
-			HostID: p.hostID, Sessions: p.sessions, Resends: p.out.resends.Load()}
+			HostID: p.hostID, Sessions: p.sessions, Resends: p.out.resends.Load(), Build: p.build}
 		if p.cur != nil {
 			st.Direction = "accepted"
 			if p.cur.dialed {

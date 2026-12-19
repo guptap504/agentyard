@@ -47,6 +47,51 @@ type uiBackend struct {
 	// build is the smolmesh build the daemon should be (buildid.ID; the
 	// GUI, which isn't smolmesh itself, passes the one it ships with).
 	build string
+	// installs caches the hash of each build host add would copy (by path,
+	// size and time): links are checked against it on every snapshot.
+	installs map[string]install
+}
+
+type install struct {
+	size int64
+	mod  time.Time
+	id   string
+}
+
+// outdated says whether a linked host runs another smolmesh than the one
+// Update would copy there (this CLI, or its linux-<arch> build). A daemon
+// whose hello has no build predates them, so it's outdated too. A host
+// this build can't install (no such binary here) isn't judged.
+func (b *uiBackend) outdated(l control.LinkInfo) bool {
+	if !l.Up {
+		return false
+	}
+	if l.Build == "" {
+		return true
+	}
+	goos, arch, ok := strings.Cut(l.Platform, "/")
+	if !ok {
+		return false
+	}
+	bin, err := binaryFor(b.env.Exe, goos, arch)
+	if err != nil {
+		return false
+	}
+	fi, err := os.Stat(bin)
+	if err != nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	c, ok := b.installs[bin]
+	if !ok || c.size != fi.Size() || !c.mod.Equal(fi.ModTime()) {
+		c = install{size: fi.Size(), mod: fi.ModTime(), id: buildid.Of(bin)}
+		if b.installs == nil {
+			b.installs = map[string]install{}
+		}
+		b.installs[bin] = c
+	}
+	return c.id != "" && c.id != l.Build
 }
 
 var _ ui.Backend = (*uiBackend)(nil)
@@ -130,6 +175,11 @@ func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 				s.Daemon = &control.DaemonInfo{}
 			}
 			s.DaemonOlder = s.Daemon.Older(b.build)
+			// An older daemon here doesn't pass the hosts' builds on: no
+			// judging them until it's restarted (it says so itself).
+			for i := range s.Links {
+				s.Links[i].Outdated = !s.DaemonOlder && b.outdated(s.Links[i])
+			}
 		} else if live, err = src.Live(ctx); err != nil {
 			s.Err = err
 		}

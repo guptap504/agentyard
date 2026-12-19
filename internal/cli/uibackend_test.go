@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/smolmesh/smolmesh/internal/buildid"
+	"github.com/smolmesh/smolmesh/internal/control"
 	"github.com/smolmesh/smolmesh/internal/rexattach"
 	"github.com/smolmesh/smolmesh/internal/ui"
 )
@@ -164,4 +166,37 @@ func TestUIBackendLook(t *testing.T) {
 		t.Errorf("remote look: %v", err)
 	}
 
+}
+
+// A linked host is outdated when its build isn't the one host add would
+// copy there (the CLI's linux-<arch> build beside it), or when its hello
+// has no build at all; a build it can't install here isn't judged.
+func TestLinkOutdated(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "smolmesh")
+	os.WriteFile(exe, []byte("the cli"), 0o755)
+	linux := filepath.Join(dir, "linux-amd64", "smolmesh")
+	os.MkdirAll(filepath.Dir(linux), 0o755)
+	os.WriteFile(linux, []byte("linux build one"), 0o755)
+	b := newUIBackend(Env{Exe: exe})
+	cur := buildid.Of(linux)
+	for _, c := range []struct {
+		l    control.LinkInfo
+		want bool
+	}{
+		{control.LinkInfo{Up: true, Build: cur, Platform: "linux/amd64"}, false},
+		{control.LinkInfo{Up: true, Build: "0123456789ab", Platform: "linux/amd64"}, true},
+		{control.LinkInfo{Up: true}, true},                                                   // predates builds in hellos
+		{control.LinkInfo{Up: false, Build: "0123456789ab", Platform: "linux/amd64"}, false}, // not linked: unknown
+		{control.LinkInfo{Up: true, Build: "0123456789ab", Platform: "linux/arm64"}, false},  // no arm64 build here
+	} {
+		if got := b.outdated(c.l); got != c.want {
+			t.Errorf("outdated(%+v) = %v, want %v", c.l, got, c.want)
+		}
+	}
+	// A new build there (make linux, or a new app): the cache sees it.
+	os.WriteFile(linux, []byte("linux build two, longer"), 0o755)
+	if !b.outdated(control.LinkInfo{Up: true, Build: cur, Platform: "linux/amd64"}) {
+		t.Error("the old build isn't outdated after a new one replaced it")
+	}
 }

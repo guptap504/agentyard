@@ -15,6 +15,7 @@ import (
 
 	"github.com/smolmesh/smolmesh/internal/audit"
 	"github.com/smolmesh/smolmesh/internal/broker"
+	"github.com/smolmesh/smolmesh/internal/buildid"
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/control"
 	"github.com/smolmesh/smolmesh/internal/creds"
@@ -72,6 +73,7 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 		Self:  func() string { return d.Broker.Mesh().SelfName() },
 		Hosts: func() []config.Host { return d.Broker.Mesh().Hosts },
 		Store: st, Local: &linkLocal{d: d}, Log: d.log, Dial: lo.Dial,
+		Build:     link.Build{ID: buildid.ID(), Version: d.o.Version, Platform: runtime.GOOS + "/" + runtime.GOARCH},
 		Keepalive: lo.Keepalive, Misses: lo.Misses, BackoffMax: lo.BackoffMax,
 	})
 	if err != nil {
@@ -158,6 +160,7 @@ func (d *Daemon) Links() []control.LinkInfo {
 			Host: s.Host, URL: s.URL, Dials: s.Dials, Up: s.Up, Since: s.Since, Direction: s.Direction,
 			RTTMs: float64(s.RTT.Microseconds()) / 1000, Outbox: s.Outbox, Oldest: s.Oldest, LastError: s.LastError,
 			HostID: s.HostID, Sessions: s.Sessions, Resends: s.Resends, Self: self,
+			Build: s.Build.ID, Version: s.Build.Version, Platform: s.Build.Platform,
 		})
 	}
 	return out

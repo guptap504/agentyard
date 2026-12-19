@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Bot, Loader2, MoreHorizontal, Play, Plus, RotateCw, SquareTerminal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -153,8 +153,15 @@ export function NotRunning({ name }: { name: string }) {
   const err = useStore((s) => s.openError[name]);
   const progress = useStore((s) => s.progress);
   const steps = useMemo(() => recentSteps(progress, name), [progress, name]);
+  const start = useRef<HTMLButtonElement>(null);
+  const starting = !!a && (opening || a.state === "starting" || a.state === "building");
+  // Coming here (⌘↑/⌘↓, a click, the palette) puts the keyboard on Start,
+  // so Enter starts it; and off the terminal of the agent before, which
+  // stays mounted, hidden, and would otherwise take the keys.
+  useEffect(() => {
+    if (!starting) start.current?.focus({ preventScroll: true });
+  }, [name, starting]);
   if (!a) return null;
-  const starting = opening || a.state === "starting" || a.state === "building";
   return (
     <div className="flex h-full items-start justify-center overflow-y-auto p-10">
       <div className="w-full max-w-xl">
@@ -177,8 +184,9 @@ export function NotRunning({ name }: { name: string }) {
         )}
 
         {!starting && (
-          <Button onClick={() => openAgent(name)}>
+          <Button ref={start} onClick={() => openAgent(name)}>
             <Play /> Start {a.name}
+            <Kbd className="ml-1 bg-primary-foreground/15 text-primary-foreground">↵</Kbd>
           </Button>
         )}
         {(a.host ?? "") !== "" && !starting && (

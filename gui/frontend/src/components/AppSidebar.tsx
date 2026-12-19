@@ -1,4 +1,4 @@
-import { FolderPlus, Monitor, Plus, Server, Settings2 } from "lucide-react";
+import { FolderPlus, Monitor, Plus, Server, Settings2, TriangleAlert } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -22,11 +22,20 @@ import type { Agent } from "@/lib/api";
 import { AgentMenu } from "./AgentMenu";
 import { DaemonStatus } from "./DaemonStatus";
 
+// outdatedText says how a host's smolmesh differs from this app's (mine:
+// its version stamp, a build date): older, newer, or another build.
+export function outdatedText(l: { host: string; version?: string }, mine = "") {
+  if (!l.version || (mine && l.version < mine)) return `${l.host} runs an older smolmesh${l.version ? ` (${l.version})` : ""} than this app`;
+  if (mine && l.version > mine) return `${l.host} runs a newer smolmesh (${l.version}) than this app`;
+  return `${l.host} runs another build of smolmesh than this app`;
+}
+
 export function AppSidebar() {
   const list = useStore((s) => agents(s));
   const view = useStore((s) => s.view);
   const need = list.filter((a) => a.attention !== "").length;
   const links = useStore((s) => s.snap?.links ?? []);
+  const mine = useStore((s) => s.info?.version ?? "");
   const gs = groups(list);
   // This computer always comes first, and linked machines with no agents
   // yet get a group too: each is where a project can be added.
@@ -67,6 +76,22 @@ export function AppSidebar() {
             <SidebarGroupLabel className="gap-1.5">
               {g.host === "" ? <Monitor className="size-3.5" /> : <Server className="size-3.5" />}
               {g.host === "" ? "This computer" : g.host}
+              {links.some((l) => l.host === g.host && l.outdated) && (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        aria-label={`${g.host} runs another smolmesh`}
+                        className="text-amber-500 hover:text-amber-400"
+                        onClick={() => show({ kind: "machines" })}
+                      />
+                    }
+                  >
+                    <TriangleAlert className="size-3.5" />
+                  </TooltipTrigger>
+                  <TooltipContent>{outdatedText(links.find((l) => l.host === g.host)!, mine)}: Machines → Update</TooltipContent>
+                </Tooltip>
+              )}
             </SidebarGroupLabel>
             {g.host === "" ? (
               <SidebarGroupAction title={`Add a project (${label("add-project")})`} onClick={() => set({ addOpen: true, addHost: "" })}>

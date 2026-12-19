@@ -88,6 +88,16 @@ type Hello struct {
 	Incarnation string `json:"incarnation"`
 	Name        string `json:"name"`         // the dialer's name in the mesh (its self:)
 	As          string `json:"as,omitempty"` // what the dialer calls the dialee (diagnostic)
+	Build
+}
+
+// Build is the smolmesh a daemon runs, as its hello says (empty from one
+// older than this): the other side shows it, and says when it isn't the
+// build its app would install there.
+type Build struct {
+	ID       string `json:"build,omitempty"`    // buildid.ID: its binary's hash
+	Version  string `json:"version,omitempty"`  // its version stamp (a build date)
+	Platform string `json:"platform,omitempty"` // GOOS/GOARCH
 }
 
 // HelloResult answers it.
@@ -97,6 +107,7 @@ type HelloResult struct {
 	Incarnation string `json:"incarnation"`
 	Name        string `json:"name"`
 	Superseded  bool   `json:"superseded"` // an older session from the same host was closed
+	Build
 }
 
 // Trace is a trace id where it was made: ID as its home host names it

@@ -2,7 +2,7 @@
 // Add one, see whether it's linked, update its smolmesh, open its
 // isolation and login, or remove it.
 import { useEffect, useState } from "react";
-import { ArrowUpCircle, FolderPlus, Monitor, Plus, Server, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowUpCircle, FolderPlus, Monitor, Plus, Server, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -14,6 +14,7 @@ import { confirmAction } from "@/components/Confirm";
 import { ErrorBox } from "@/components/fields";
 import { sandboxLabel } from "@/components/setup";
 import { TopNav } from "@/components/TopNav";
+import { outdatedText } from "@/components/AppSidebar";
 
 export function Machines() {
   const [hosts, setHosts] = useState<Host[] | null>(null);
@@ -116,6 +117,9 @@ function HostCard({ h, onRemove }: { h: Host; onRemove: () => void }) {
   const link = useStore((s) => s.snap?.links?.find((l) => l.host === h.name));
   const remote = useStore((s) => (s.snap?.agents ?? []).filter((a) => a.host === h.name));
   const daemon = useStore((s) => !!s.snap?.daemon);
+  const mine = useStore((s) => s.info?.version ?? "");
+  const outdated = !!(link?.up && link.outdated);
+  const update = () => set({ machineAdd: { name: h.name, target: h.target, sshArgs: h.ssh_args ?? [], update: true } });
   let tone: "ok" | "bad" | "idle" = "idle";
   let status = "not linked: the daemon isn't running";
   if (daemon && link) {
@@ -132,6 +136,15 @@ function HostCard({ h, onRemove }: { h: Host; onRemove: () => void }) {
   return (
     <Card icon={Server} title={h.name} sub={h.target || "links in by itself"} tone={tone} status={status}>
       {link && !link.up && link.last_error && <p className="mb-2 text-xs break-words text-red-700 select-text dark:text-red-300">{link.last_error}</p>}
+      {outdated && (
+        <div className="mb-3 flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-100">
+          <TriangleAlert className="mt-px size-3.5 shrink-0 text-amber-500" />
+          <span className="min-w-0 flex-1">
+            {outdatedText(link!, mine)}. Something new here may not work there until it's updated
+            {h.target ? ": Update copies this app's build and restarts its daemon; its agents keep running." : ` (it links in by itself: install this build on ${h.name}).`}
+          </span>
+        </div>
+      )}
       <Facts>
         <Fact k="Agents">
           {agents.length ? (
@@ -146,6 +159,13 @@ function HostCard({ h, onRemove }: { h: Host; onRemove: () => void }) {
             <span className="text-muted-foreground">none listed here yet</span>
           )}
         </Fact>
+        {link?.up && (
+          <Fact k="smolmesh">
+            <span className={cn("font-mono text-xs", outdated && "text-amber-700 dark:text-amber-300")}>
+              {[link.version || "older than build stamps", link.platform].filter(Boolean).join(" · ")}
+            </span>
+          </Fact>
+        )}
         <Fact k="Login">{h.forward_login ? "short-lived tokens from this computer" : "its own (or none yet: open its isolation and login)"}</Fact>
         {(link?.outbox ?? 0) > 0 && <Fact k="Waiting">{link!.outbox} message(s) to deliver when it's linked</Fact>}
       </Facts>
@@ -159,7 +179,7 @@ function HostCard({ h, onRemove }: { h: Host; onRemove: () => void }) {
           <ShieldCheck /> Isolation and login
         </Button>
         {h.target && (
-          <Button size="xs" variant="ghost" onClick={() => set({ machineAdd: { name: h.name, target: h.target, sshArgs: h.ssh_args ?? [], update: true } })} title="Copy this build of smolmesh there again and re-run its setup">
+          <Button size="xs" variant={outdated ? "default" : "ghost"} onClick={update} title="Copy this build of smolmesh there again and re-run its setup">
             <ArrowUpCircle /> Update
           </Button>
         )}

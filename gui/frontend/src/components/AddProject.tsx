@@ -1,38 +1,122 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { AlertTriangle, ArrowLeft, Bot, Brain, FolderOpen, FolderPlus, KeyRound, Loader2, Network, PackageSearch, Shield, Tag } from "lucide-react";
+import { AlertTriangle, ArrowLeft, FolderOpen, FolderPlus, Loader2, Network, PackageSearch, Tag } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Svc, errText, type AddPlan } from "@/lib/api";
+import { Svc, errText, type AddPlan, type Settings } from "@/lib/api";
 import { agents, openAgent, set, show, useStore } from "@/lib/store";
 import { ErrorBox, Note, PickChips, Row, Section } from "./fields";
-import { AuthPicker, HarnessSelect, IsolationPicker, ModelPicker, NoIsolation, harnessNeedsVM, isolationOf, needsAuth, sandboxLabel, useMachine } from "./setup";
+import { NoIsolation, isolationOf, keyRefProblem, needsAuth, sandboxLabel, useMachine } from "./setup";
+import { SettingsTabs } from "./SettingsTabs";
 
 const AUTH_LABEL: Record<string, string> = {
   "": "reuse this machine's login",
   reuse: "reuse this machine's login",
   forward: "a short-lived token from this Mac",
   login: "its own login, made once in its window",
+  api_key: "an API key",
 };
 
-// AddProject registers a folder as a project: pick it, say how its agent
-// should run (isolated how, logged in how), check what detection found,
-// then write it to mesh.yaml.
+const blank = (): Settings =>
+  ({
+    harness: "",
+    model: "",
+    description: "",
+    lifecycle: "",
+    inbound: "",
+    idle_timeout: "",
+    approval: "",
+    cpus: "",
+    memory: "",
+    egress: [],
+    init: [],
+    remote: false,
+    reads: [],
+    ports: [],
+    instructions: "",
+    permissions: "",
+    allow: [],
+    mcp: [],
+    isolation: "",
+    auth: "",
+    api_key: "",
+  }) as Settings;
+
+// extras are the settings the add plan doesn't carry, as labels: they're
+// saved onto the new entry once it's written.
+function extras(st: Settings, init: string): string[] {
+  const out: string[] = [];
+  const s = (k: keyof Settings, label: string) => st[k] && out.push(label);
+  const l = (v: unknown[] | null | undefined, label: string) => v?.length && out.push(`${label} (${v.length})`);
+  s("description", "description");
+  s("instructions", "instructions");
+  s("lifecycle", "lifecycle");
+  s("idle_timeout", "idle timeout");
+  s("inbound", "new tasks");
+  s("approval", "approval");
+  if (st.auth === "api_key") out.push("API key");
+  l(st.egress, "network hosts");
+  l(st.reads, "reads");
+  l(st.ports, "ports");
+  s("permissions", "permissions");
+  l(st.allow, "allowed tools");
+  l(st.mcp, "MCP servers");
+  s("cpus", "CPUs");
+  s("memory", "memory");
+  if (init.trim()) out.push("setup steps");
+  return out;
+}
+
+const union = <T,>(a: T[] | null | undefined, b: T[] | null | undefined, key: (t: T) => string = String) => {
+  const seen = new Set((a ?? []).map(key));
+  return [...(a ?? []), ...(b ?? []).filter((x) => !seen.has(key(x)))];
+};
+
+// merged is the written entry with the form's other settings on top:
+// lists join what detection found, so its setup and hosts stay.
+function merged(cur: Settings, st: Settings, init: string): Settings {
+  const pick = (k: keyof Settings) => ((st[k] as string) || (cur[k] as string)) as never;
+  const steps = init.split("\n").map((l) => l.trim()).filter(Boolean);
+  return {
+    ...cur,
+    description: pick("description"),
+    instructions: pick("instructions"),
+    lifecycle: pick("lifecycle"),
+    idle_timeout: pick("idle_timeout"),
+    inbound: pick("inbound"),
+    approval: pick("approval"),
+    permissions: pick("permissions"),
+    cpus: pick("cpus"),
+    memory: pick("memory"),
+    auth: st.auth === "api_key" ? "api_key" : cur.auth,
+    api_key: st.auth === "api_key" ? st.api_key.trim() : cur.api_key,
+    egress: union(cur.egress, st.egress),
+    reads: union(cur.reads, st.reads),
+    ports: union(cur.ports, st.ports),
+    allow: union(cur.allow, st.allow),
+    mcp: union(cur.mcp, st.mcp, (m) => m.name),
+    init: union(cur.init, steps),
+  } as Settings;
+}
+
+// AddProject registers a folder as a project: pick it, set its agent up
+// with every setting its settings sheet has, check what detection found,
+// then write it to mesh.yaml and start it.
 export function AddProject() {
   const open = useStore((s) => s.addOpen);
   const meshFile = useStore((s) => s.snap?.mesh_file ?? "mesh.yaml");
   const others = useStore((s) => agents(s).filter((a) => a.kind !== "worker").map((a) => a.address));
+  const local = useStore((s) => agents(s).filter((a) => a.kind === "project" && !a.host).map((a) => a.name));
   const { machine, loaded, err: machineErr } = useMachine("", open);
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
-  const [harness, setHarness] = useState("");
-  const [model, setModel] = useState("");
   const [peers, setPeers] = useState<string[]>([]);
   const [detect, setDetect] = useState(true);
-  const [isolation, setIsolation] = useState("");
-  const [auth, setAuth] = useState("");
+  const [st, setSt] = useState<Settings>(blank);
+  const [init, setInit] = useState("");
+  const [tab, setTab] = useState("agent");
   const [plan, setPlan] = useState<AddPlan | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -41,20 +125,26 @@ export function AddProject() {
     if (open) {
       setPath("");
       setName("");
-      setHarness("");
-      setModel("");
       setPeers([]);
       setDetect(true);
-      setIsolation("");
-      setAuth("");
+      setSt(blank());
+      setInit("");
+      setTab("agent");
       setPlan(null);
       setErr("");
     }
   }, [open]);
 
-  const iso = isolationOf(machine, isolation);
-  const askAuth = needsAuth(machine, harness, auth, loaded);
-  const blocked = !path.trim() ? "Choose the project's folder." : askAuth ? "Choose how it logs in." : "";
+  const up =
+    <K extends keyof Settings>(k: K) =>
+    (v: Settings[K]) =>
+      setSt((s) => ({ ...s, [k]: v }));
+  const iso = isolationOf(machine, st.isolation);
+  const vmLess = iso === "none";
+  const askAuth = needsAuth(machine, st.harness, st.auth, loaded);
+  const keyBad = st.auth === "api_key" ? keyRefProblem(st.api_key) : "";
+  const blocked = !path.trim() ? "Choose the project's folder." : askAuth ? "Choose how it logs in." : keyBad ? "Say where its API key is kept." : "";
+  const more = extras(st, init);
 
   const close = () => set({ addOpen: false });
   const pick = async () => {
@@ -68,11 +158,17 @@ export function AddProject() {
   const check = async (e?: FormEvent) => {
     e?.preventDefault();
     if (plan) return add();
-    if (blocked || busy) return;
+    if (busy) return;
+    if (blocked) {
+      setTab(path.trim() ? "isolation" : "agent");
+      return;
+    }
     setBusy(true);
     setErr("");
     try {
-      setPlan(await Svc.PlanAdd({ path, name, harness, model, peers, detect, isolation, auth }));
+      // An API key is saved with the rest, once the entry is written.
+      const auth = st.auth === "api_key" ? "" : st.auth;
+      setPlan(await Svc.PlanAdd({ path, name, harness: st.harness, model: st.model, peers, detect, isolation: st.isolation, auth }));
     } catch (e) {
       setErr(errText(e));
     } finally {
@@ -82,89 +178,103 @@ export function AddProject() {
   const add = async () => {
     if (!plan || plan.already || busy) return;
     setBusy(true);
+    const n = plan.name;
     try {
       await Svc.Add(plan.token);
-      toast.success(`Added ${plan.name}: starting it`, {
-        description: iso === "none" ? "It runs on this machine, as you, with no isolation." : "Its first start builds its template (about a minute).",
-      });
-      close();
-      // Adding it here means using it: start it and show the steps.
-      const name = plan.name;
-      setTimeout(() => {
-        show({ kind: "agent", agent: name });
-        openAgent(name);
-      }, 300);
     } catch (e) {
       setErr(errText(e));
-    } finally {
       setBusy(false);
+      return;
     }
+    try {
+      if (more.length) await Svc.SaveSettings(n, merged(await Svc.GetSettings(n), st, init));
+    } catch (e) {
+      // It's in the mesh: say what didn't stick, and where to fix it.
+      toast.error(`Added ${n}, but its other settings weren't saved`, { description: errText(e) + " Set them in its settings.", duration: 20000 });
+      setBusy(false);
+      close();
+      show({ kind: "agent", agent: n });
+      return;
+    }
+    setBusy(false);
+    toast.success(`Added ${n}: starting it`, {
+      description: vmLess ? "It runs on this machine, as you, with no isolation." : "Its first start builds its template (about a minute).",
+    });
+    close();
+    // Adding it here means using it: start it and show the steps.
+    setTimeout(() => {
+      show({ kind: "agent", agent: n });
+      openAgent(n);
+    }, 300);
   };
+
+  const project = (
+    <>
+      <Section icon={FolderOpen} title="Project">
+        <Row group label="Folder" icon={FolderOpen} hint="A git repository is best: smolmesh checkpoints it.">
+          <div className="flex gap-2">
+            <Input value={path} onChange={(e) => setPath(e.target.value)} placeholder="~/code/myproject" className="font-mono text-xs" aria-label="Folder" autoFocus />
+            <Button type="button" variant="outline" onClick={pick}>
+              <FolderOpen /> Choose…
+            </Button>
+          </div>
+        </Row>
+        <Row label="Name" icon={Tag} hint="How other agents and the CLI address it.">
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="the folder's name" />
+        </Row>
+        {others.length > 0 && (
+          <Row group label="Peers" icon={Network} hint="It and these may message each other, both ways. Change it later in Peers.">
+            <PickChips options={others} values={peers} onChange={setPeers} />
+          </Row>
+        )}
+        <Row
+          group
+          label="Toolchain"
+          icon={PackageSearch}
+          disabled={vmLess && "With no isolation it uses this machine's own tools: there's no template to give them to."}
+          hint="Look at the folder (go.mod, package.json, Cargo.toml…) and give its VM what it needs. What you add under Access and Advanced comes on top."
+        >
+          <label className="flex items-center gap-2 pt-1">
+            <Switch checked={detect} onCheckedChange={setDetect} />
+            <span className="text-sm">{detect ? "Detect it" : "Don't detect"}</span>
+          </label>
+        </Row>
+      </Section>
+    </>
+  );
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && close()}>
-      <DialogContent className="flex max-h-[min(860px,92vh)] flex-col gap-0 p-0 sm:max-w-2xl">
+      <DialogContent className="flex max-h-[min(900px,92vh)] flex-col gap-0 p-0 sm:max-w-3xl">
         <form onSubmit={check} className="flex min-h-0 flex-1 flex-col">
           <DialogHeader className="p-4 pb-3">
             <DialogTitle className="flex items-center gap-2">
               <FolderPlus className="size-4 text-muted-foreground" />
               {plan ? `Add ${plan.name}?` : "Add a project"}
             </DialogTitle>
-            <DialogDescription>Nothing in the folder changes; the entry goes in {meshFile}.</DialogDescription>
+            <DialogDescription>
+              Nothing in the folder changes; the entry goes in {meshFile}. "Default" leaves a key unset, so the project's .smolmesh.yaml or your mesh defaults apply.
+            </DialogDescription>
           </DialogHeader>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
             {!plan ? (
-              <div className="space-y-6">
-                <Section icon={FolderOpen} title="Project">
-                  <Row group label="Folder" icon={FolderOpen} hint="A git repository is best: smolmesh checkpoints it.">
-                    <div className="flex gap-2">
-                      <Input value={path} onChange={(e) => setPath(e.target.value)} placeholder="~/code/myproject" className="font-mono text-xs" aria-label="Folder" autoFocus />
-                      <Button type="button" variant="outline" onClick={pick}>
-                        <FolderOpen /> Choose…
-                      </Button>
-                    </div>
-                  </Row>
-                  <Row label="Name" icon={Tag} hint="How other agents and the CLI address it.">
-                    <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="the folder's name" />
-                  </Row>
-                </Section>
-
-                <Section icon={Bot} title="Agent">
-                  <Row group label="Agent" icon={Bot} hint={harnessNeedsVM(machine, harness, isolation) || undefined}>
-                    <HarnessSelect machine={machine} value={harness} onChange={setHarness} />
-                  </Row>
-                  <Row group label="Model" icon={Brain} hint="A choice here, or type any other model ID.">
-                    <ModelPicker machine={machine} harness={harness} value={model} onChange={setModel} />
-                  </Row>
-                  {others.length > 0 && (
-                    <Row group label="Peers" icon={Network} hint="It and these may message each other, both ways. Change it later in Peers.">
-                      <PickChips options={others} values={peers} onChange={setPeers} />
-                    </Row>
-                  )}
-                  <Row
-                    group
-                    label="Toolchain"
-                    icon={PackageSearch}
-                    disabled={iso === "none" && "With no isolation it uses this machine's own tools: there's no template to give them to."}
-                    hint="Look at the folder (go.mod, package.json, Cargo.toml…) and give its VM what it needs."
-                  >
-                    <label className="flex items-center gap-2 pt-1">
-                      <Switch checked={detect} onCheckedChange={setDetect} />
-                      <span className="text-sm">{detect ? "Detect it" : "Don't detect"}</span>
-                    </label>
-                  </Row>
-                </Section>
-
-                <Section icon={Shield} title="Isolation" hint="What contains the agent.">
-                  <IsolationPicker machine={machine} value={isolation} onChange={setIsolation} loaded={loaded} />
-                </Section>
-
-                <Section icon={KeyRound} title="Login" hint="How the agent signs in to its model, whatever its isolation. An API key can be set later, in its settings." attention={askAuth}>
-                  <AuthPicker machine={machine} harness={harness} value={auth} onChange={setAuth} loaded={loaded} />
-                </Section>
-                {machineErr && <ErrorBox text={`What this machine offers couldn't be read: ${machineErr}`} />}
-              </div>
+              <SettingsTabs
+                st={st}
+                up={up}
+                init={init}
+                setInit={setInit}
+                machine={machine}
+                loaded={loaded}
+                machineErr={machineErr}
+                others={local}
+                tab={tab}
+                setTab={setTab}
+                vmLess={vmLess}
+                askAuth={askAuth}
+                attention={askAuth || !!keyBad}
+                lead={project}
+              />
             ) : (
               <div className="space-y-4 text-sm">
                 {plan.already && (
@@ -179,9 +289,9 @@ export function AddProject() {
                   <Fact label="Name">{plan.name}</Fact>
                   <Fact label="Isolation">
                     {sandboxLabel(machine, iso) || "automatic"}
-                    {isolation === "" && <span className="text-muted-foreground"> (automatic)</span>}
+                    {st.isolation === "" && <span className="text-muted-foreground"> (automatic)</span>}
                   </Fact>
-                  <Fact label="Login">{AUTH_LABEL[auth] ?? auth}</Fact>
+                  <Fact label="Login">{AUTH_LABEL[st.auth] ?? st.auth}</Fact>
                   <Fact label="Found">{plan.found?.length ? plan.found.join(", ") : plan.skipped || "no toolchain detected"}</Fact>
                   {(plan.egress?.length ?? 0) > 0 && (
                     <Fact label="Network">
@@ -194,14 +304,18 @@ export function AddProject() {
                       </span>
                     </Fact>
                   )}
+                  {more.length > 0 && <Fact label="Also">{more.join(", ")}</Fact>}
                 </dl>
-                {iso === "none" && <NoIsolation automatic={isolation === ""} />}
+                {vmLess && <NoIsolation automatic={st.isolation === ""} />}
                 {plan.note && <p className="text-muted-foreground select-text">{plan.note}</p>}
                 {plan.yaml && (
-                <div>
-                  <p className="mb-1 text-xs text-muted-foreground">It adds this to {meshFile}:</p>
-                  <pre className="max-h-64 overflow-auto rounded-md bg-muted/50 p-3 font-mono text-xs select-text">{plan.yaml}</pre>
-                </div>
+                  <div>
+                    <p className="mb-1 text-xs text-muted-foreground">
+                      It adds this to {meshFile}
+                      {more.length > 0 && ", then the settings under Also"}:
+                    </p>
+                    <pre className="max-h-64 overflow-auto rounded-md bg-muted/50 p-3 font-mono text-xs select-text">{plan.yaml}</pre>
+                  </div>
                 )}
               </div>
             )}
@@ -215,20 +329,20 @@ export function AddProject() {
                   <ArrowLeft /> Back
                 </Button>
                 <Button type="submit" disabled={busy || !!plan.already}>
-                  {busy && <Loader2 className="animate-spin" />} Add {plan.name}
+                  {busy && <Loader2 className="animate-spin" />} Add and start {plan.name}
                 </Button>
               </>
             ) : (
               <>
                 {blocked && path.trim() && (
-                  <span className="mr-auto flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-200">
+                  <button type="button" className="mr-auto flex items-center gap-1.5 text-xs text-amber-700 hover:underline dark:text-amber-200" onClick={() => setTab("isolation")}>
                     <AlertTriangle className="size-3.5" /> {blocked}
-                  </span>
+                  </button>
                 )}
                 <Button type="button" variant="ghost" onClick={close}>
                   Cancel
                 </Button>
-                <Button type="submit" disabled={busy || !!blocked}>
+                <Button type="submit" disabled={busy || !path.trim()}>
                   {busy && <Loader2 className="animate-spin" />} Check
                 </Button>
               </>

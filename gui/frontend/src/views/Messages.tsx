@@ -74,7 +74,7 @@ export function Messages() {
         <TopNav className="ml-1 border-l border-border/60 pl-2" />
       </header>
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto max-w-3xl space-y-8 p-6">
+        <div className="mx-auto flex min-h-full max-w-3xl flex-col space-y-8 p-6">
           <Compose />
           {tasks.length === 0 && (
             <Empty>

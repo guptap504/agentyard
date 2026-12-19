@@ -165,10 +165,10 @@ export function NotRunning({ name }: { name: string }) {
   }, [name, starting]);
   if (!a) return null;
   return (
-    <div className="flex h-full items-start justify-center overflow-y-auto p-10">
-      <div className="w-full max-w-xl">
-        {!starting && a.state !== "error" && <img src={resting} alt="" width={96} height={96} className="mb-6" />}
-        <div className="mb-1 flex items-center gap-2">
+    <div className="flex h-full justify-center overflow-y-auto p-10">
+      <div className="my-auto w-full max-w-xl text-center">
+        {!starting && a.state !== "error" && <img src={resting} alt="" width={96} height={96} className="mx-auto mb-6" />}
+        <div className="mb-1 flex items-center justify-center gap-2">
           <span className={cn("size-2.5 rounded-full", dot[tone(a)])} />
           <h2 className="text-lg font-semibold">{a.name}</h2>
         </div>
@@ -178,12 +178,12 @@ export function NotRunning({ name }: { name: string }) {
         </p>
 
         {a.state === "error" && (a.start_error || a.state_reason) && !starting && (
-          <div className="mb-4 rounded-md border border-red-500/40 bg-red-500/10 p-3 text-sm whitespace-pre-wrap text-red-200 select-text">
+          <div className="mb-4 rounded-md border border-red-500/40 bg-red-500/10 p-3 text-left text-sm whitespace-pre-wrap text-red-200 select-text">
             {a.start_error || a.state_reason}
           </div>
         )}
         {err && !starting && (
-          <div className="mb-4 rounded-md border border-red-500/40 bg-red-500/10 p-3 text-sm whitespace-pre-wrap text-red-200">{err}</div>
+          <div className="mb-4 rounded-md border border-red-500/40 bg-red-500/10 p-3 text-left text-sm whitespace-pre-wrap text-red-200">{err}</div>
         )}
 
         {!starting && (
@@ -199,7 +199,7 @@ export function NotRunning({ name }: { name: string }) {
         )}
 
         {(starting || steps.length > 0) && (
-          <div className="mt-6">
+          <div className="mt-6 text-left">
             <div className="mb-2 flex items-center gap-2 text-sm font-medium">
               {starting && <Loader2 className="size-4 animate-spin" />}
               {starting ? "Starting…" : steps[0]?.step === "spec" ? "Since it last started" : "Recently"}

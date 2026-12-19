@@ -70,27 +70,29 @@ export function Machines() {
         <TopNav className="ml-1 border-l border-border/60 pl-2" />
       </header>
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto max-w-3xl space-y-3 p-6">
+        <div className="mx-auto flex min-h-full max-w-3xl flex-col space-y-3 p-6">
           <ErrorBox text={err} />
           <ThisComputer />
           {hosts?.map((h) => <HostCard key={h.name} h={h} onRemove={() => remove(h)} />)}
           {hosts?.length === 0 && (
-            <Empty className="border border-dashed">
-              <EmptyHeader>
-                <EmptyMedia>
-                  <img src={machinesArt} alt="" width={224} height={112} />
-                </EmptyMedia>
-                <EmptyTitle>No other machines yet</EmptyTitle>
-                <EmptyDescription>
-                  Add a dev box, a cloud VM or a server you can ssh to. agentyard sets it up as your user there, with no root, and agents on either machine can then work with each other.
-                </EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button size="sm" onClick={() => set({ machineAdd: {} })}>
-                  <AddMachineIcon /> Add a machine
-                </Button>
-              </EmptyContent>
-            </Empty>
+            <div className="flex flex-1 items-center">
+              <Empty className="border border-dashed">
+                <EmptyHeader>
+                  <EmptyMedia>
+                    <img src={machinesArt} alt="" width={224} height={112} />
+                  </EmptyMedia>
+                  <EmptyTitle>No other machines yet</EmptyTitle>
+                  <EmptyDescription>
+                    Add a dev box, a cloud VM or a server you can ssh to. agentyard sets it up as your user there, with no root, and agents on either machine can then work with each other.
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button size="sm" onClick={() => set({ machineAdd: {} })}>
+                    <AddMachineIcon /> Add a machine
+                  </Button>
+                </EmptyContent>
+              </Empty>
+            </div>
           )}
         </div>
       </ScrollArea>

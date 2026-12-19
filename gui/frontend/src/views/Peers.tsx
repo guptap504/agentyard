@@ -84,15 +84,17 @@ export function Peers() {
       </header>
       <ScrollArea className="min-h-0 flex-1">
         {list.length < 2 ? (
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia>
-                <img src={peersArt} alt="" width={224} height={112} />
-              </EmptyMedia>
-              <EmptyTitle>Peers need two agents</EmptyTitle>
-              <EmptyDescription>Add another project; then choose here which agents may ask which for help.</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <div className="flex min-h-full flex-col">
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia>
+                  <img src={peersArt} alt="" width={224} height={112} />
+                </EmptyMedia>
+                <EmptyTitle>Peers need two agents</EmptyTitle>
+                <EmptyDescription>Add another project; then choose here which agents may ask which for help.</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          </div>
         ) : (
           <div className="mx-auto max-w-3xl space-y-6 p-6">
             <div className="flex items-start gap-4">

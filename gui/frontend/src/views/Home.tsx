@@ -31,7 +31,7 @@ export function Home() {
       <header className="sticky top-0 z-10 flex h-11 items-center justify-end bg-background/80 px-3 backdrop-blur [--wails-draggable:drag]">
         <TopNav />
       </header>
-      <div className="mx-auto max-w-3xl space-y-8 px-6 pb-10">
+      <div className="mx-auto flex min-h-[calc(100%-2.75rem)] max-w-3xl flex-col space-y-8 px-6 pb-10">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Agents</h1>
           <p className="text-sm text-muted-foreground">
@@ -42,20 +42,22 @@ export function Home() {
         </div>
 
         {list.length === 0 && (
-          <div className="rounded-xl border border-dashed border-border p-8 text-center">
-            <img src={yard} alt="" width={128} height={128} className="mx-auto mb-4" />
-            <p className="mb-4 text-sm text-muted-foreground">
-              Add a project folder: agentyard gives it a coding agent{loaded && machine.default !== "none" ? ` in its own ${sandboxLabel(machine, machine.default).toLowerCase()}` : ""}, with your login reused.
-            </p>
-            <div className="flex flex-wrap justify-center gap-2">
-              <Button onClick={() => set({ addOpen: true, addHost: "" })}>
-                <AddProjectIcon /> Add a project
-              </Button>
-              {links.map((l) => (
-                <Button key={l.host} variant="outline" disabled={!l.up} title={l.up ? undefined : `${l.host} isn't linked`} onClick={() => set({ addOpen: true, addHost: l.host })}>
-                  <MachineIcon /> On {l.host}
+          <div className="flex flex-1 items-center">
+            <div className="w-full rounded-xl border border-dashed border-border p-8 text-center">
+              <img src={yard} alt="" width={128} height={128} className="mx-auto mb-4" />
+              <p className="mb-4 text-sm text-muted-foreground">
+                Add a project folder: agentyard gives it a coding agent{loaded && machine.default !== "none" ? ` in its own ${sandboxLabel(machine, machine.default).toLowerCase()}` : ""}, with your login reused.
+              </p>
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button onClick={() => set({ addOpen: true, addHost: "" })}>
+                  <AddProjectIcon /> Add a project
                 </Button>
-              ))}
+                {links.map((l) => (
+                  <Button key={l.host} variant="outline" disabled={!l.up} title={l.up ? undefined : `${l.host} isn't linked`} onClick={() => set({ addOpen: true, addHost: l.host })}>
+                    <MachineIcon /> On {l.host}
+                  </Button>
+                ))}
+              </div>
             </div>
           </div>
         )}

@@ -22,6 +22,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/rexattach"
+	"github.com/smolmesh/smolmesh/internal/setup"
 	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/ui"
 )
@@ -79,9 +80,6 @@ func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 		MeshFile: config.AbbrevPath(b.meshFile(), env.UserHome),
 		Home:     config.AbbrevPath(env.dir(), env.UserHome),
 		Peers:    map[string][]string{},
-	}
-	if w := isolationWarning(env.dir()); w != "" {
-		s.Warnings = append(s.Warnings, w)
 	}
 	m, err := config.LoadMesh(b.meshFile(), env.UserHome)
 	if err != nil {
@@ -618,6 +616,51 @@ func (b *uiBackend) RestartDaemon(ctx context.Context) (string, error) {
 		return "started the daemon", nil
 	}
 	return fmt.Sprintf("restarted the daemon (pid %d was another build); agents kept running", old), nil
+}
+
+// Recheck runs setup again, which finds what an admin step changed (a
+// group, the AppArmor profile, Podman), restarts the daemon so its agents
+// get it, and says what changed. Running agents keep their sandbox until
+// their next start.
+func (b *uiBackend) Recheck(ctx context.Context) (string, error) {
+	dir := b.env.dir()
+	before, _ := setup.Load(dir)
+	rep := progress.NewReporter(progress.SinkFunc(func(progress.Event) {}), "setup", progress.OpSetup, nil)
+	m, err := setup.Ensure(ctx, setup.Options{Home: dir, User: b.env.UserHome}, rep)
+	if err != nil {
+		return "", fmt.Errorf("setting this machine up again: %w", err)
+	}
+	if _, err := b.RestartDaemon(ctx); err != nil {
+		return "", err
+	}
+	return recheckSummary(before, m), nil
+}
+
+// recheckSummary says what a second setup changed.
+func recheckSummary(before, after setup.Manifest) string {
+	var got []string
+	if after.Sandbox != before.Sandbox {
+		switch after.Sandbox {
+		case setup.SandboxSmolvm:
+			got = append(got, "agents now run in smolvm microVMs by default")
+		case setup.SandboxGVisor:
+			got = append(got, "agents now run in gVisor sandboxes by default")
+		}
+	}
+	if after.GVisor.Ready() && !before.GVisor.Ready() && after.Sandbox != setup.SandboxGVisor {
+		got = append(got, "gVisor sandboxes are available")
+	}
+	if after.Container.Ready() && !before.Container.Ready() {
+		got = append(got, "dev containers are available")
+	}
+	if len(got) > 0 {
+		return strings.Join(got, "; ") + ". Running agents keep their isolation until their next start."
+	}
+	why := after.SandboxWhy
+	if why == "" {
+		why = "the same sandboxes as before"
+	}
+	return "Nothing changed (" + why + "). If the step added you to a group, log out and back in (a new ssh session on a remote machine), then check again."
 }
 
 // harnessAuth is the auth entry for a settings form's Auth and APIKey:

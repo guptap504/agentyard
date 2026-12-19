@@ -196,7 +196,9 @@ type Sandbox struct {
 // Upgrade is an admin command to show, with what to do after it.
 type Upgrade struct {
 	Command string `json:"command"`
-	Then    string `json:"then"`
+	Then    string `json:"then"`    // the CLI's words for what comes after
+	Gives   string `json:"gives"`   // what it changes
+	Relogin bool   `json:"relogin"` // it adds a group, which applies after the next login
 }
 
 // Login is one harness's login on a machine.
@@ -224,7 +226,7 @@ func machineOf(m ui.Machine) Machine {
 	for _, s := range m.Sandboxes {
 		sb := Sandbox{ID: s.ID, Label: s.Label, Detail: s.Detail, Available: s.Available, Why: s.Why, Isolated: s.Isolated}
 		if s.Upgrade != nil {
-			sb.Upgrade = &Upgrade{Command: s.Upgrade.Command, Then: s.Upgrade.Then}
+			sb.Upgrade = &Upgrade{Command: s.Upgrade.Command, Then: s.Upgrade.Then, Gives: s.Upgrade.Gives, Relogin: s.Upgrade.Relogin}
 		}
 		out.Sandboxes = append(out.Sandboxes, sb)
 	}

@@ -1,4 +1,4 @@
-import { AlertTriangle, FolderPlus, Play } from "lucide-react";
+import { AlertTriangle, FolderPlus, Play, ShieldOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
@@ -8,6 +8,8 @@ import { act } from "@/lib/act";
 import { label } from "@/lib/keys";
 import { agents, set, show, useStore } from "@/lib/store";
 import { TopNav } from "@/components/TopNav";
+import { Note } from "@/components/fields";
+import { AdminSteps, adminSteps, sandboxLabel, useMachine } from "@/components/setup";
 
 // Home is the overview: who needs you, every agent at a glance, and what
 // smolmesh wants you to know.
@@ -17,6 +19,9 @@ export function Home() {
   const need = list.filter((a) => a.attention !== "");
   const warnings = snap?.warnings ?? [];
   const git = snap?.git ?? [];
+  const { machine, loaded } = useMachine("", true);
+  const unisolated = loaded && machine.default === "none";
+  const why = (machine.sandboxes ?? []).find((s) => s.id === "vm")?.why;
 
   return (
     <div className="h-full overflow-y-auto">
@@ -36,7 +41,7 @@ export function Home() {
         {list.length === 0 && (
           <div className="rounded-xl border border-dashed border-border p-8 text-center">
             <p className="mb-4 text-sm text-muted-foreground">
-              Add a project folder: smolmesh gives it a coding agent in its own microVM, with your login reused.
+              Add a project folder: smolmesh gives it a coding agent{loaded && machine.default !== "none" ? ` in its own ${sandboxLabel(machine, machine.default).toLowerCase()}` : ""}, with your login reused.
             </p>
             <Button onClick={() => set({ addOpen: true })}>
               <FolderPlus /> Add a project
@@ -92,6 +97,18 @@ export function Home() {
           </Button>
         )}
 
+        {unisolated && (
+          <section className="space-y-2">
+            <Note tone="warn" icon={ShieldOff} title="Agents on this machine run without isolation">
+              <p>
+                Each one runs as you, and can read and change everything your account can{why ? ` (${why})` : ""}.
+                {adminSteps(machine, true).length > 0 ? " One admin command would give them a sandbox:" : ""}
+              </p>
+            </Note>
+            <AdminSteps machine={machine} defaults />
+          </section>
+        )}
+
         {(warnings.length > 0 || git.length > 0) && (
           <section className="space-y-2">
             <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Worth knowing</h2>
@@ -107,7 +124,7 @@ export function Home() {
             {warnings.map((w, i) => (
               <div key={i} className="flex gap-2 rounded-lg border border-border/60 p-3 text-sm text-muted-foreground">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                {w}
+                <p>{w}</p>
               </div>
             ))}
           </section>

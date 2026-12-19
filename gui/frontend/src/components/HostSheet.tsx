@@ -9,8 +9,8 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Svc, errText, type Machine } from "@/lib/api";
 import { set, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import { CodeBox, ErrorBox, Note, Section } from "./fields";
-import { loginOf } from "./setup";
+import { ErrorBox, Section } from "./fields";
+import { AdminSteps, loginOf } from "./setup";
 
 export function HostSheet() {
   const host = useStore((s) => s.hostFor);
@@ -73,21 +73,12 @@ export function HostSheet() {
                       <span>
                         <span className="font-medium">{s.label}</span>
                         {m.default === s.id && <span className="ml-1.5 rounded bg-muted px-1 text-xs text-muted-foreground">its default</span>}
-                        <span className="block text-xs text-muted-foreground">{s.available ? s.detail : `Unavailable: ${s.why}`}</span>
+                        <span className="block text-xs text-muted-foreground select-text">{s.available ? s.detail : `Unavailable: ${s.why}.${s.upgrade ? " One admin command makes it available: see below." : ""}`}</span>
                       </span>
                     </li>
                   ))}
                 </ul>
-                {(m.sandboxes ?? [])
-                  .filter((s) => !s.available && s.upgrade)
-                  .map((s) => (
-                    <Note key={s.id} tone="info" icon={CircleHelp} title={`To make ${s.label} available`}>
-                      <p>An admin runs this once on {host}:</p>
-                      <CodeBox code={s.upgrade!.command} />
-                      {s.upgrade!.then && <p>Then: {s.upgrade!.then}</p>}
-                      <p className="opacity-80">smolmesh never runs it for you.</p>
-                    </Note>
-                  ))}
+                <AdminSteps machine={{ ...m, host }} />
               </Section>
 
               <Section icon={KeyRound} title="Claude login" attention={ask} hint="How agents there sign in, whatever their isolation.">

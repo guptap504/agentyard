@@ -37,10 +37,32 @@ type Container struct {
 	Why string `json:"why,omitempty"`
 	// Fix is what would make them run (installing Docker, starting it).
 	Fix string `json:"fix,omitempty"`
+	// Upgrade is the admin command among those fixes, if there is one.
+	Upgrade *Upgrade `json:"upgrade,omitempty"`
+}
+
+// podmanInstall is the admin step that installs rootless Podman with this
+// Linux machine's package manager ("" if it has none smolmesh knows).
+func podmanInstall(o Options) *Upgrade {
+	for _, pm := range []struct{ bin, cmd string }{
+		{"apt-get", "sudo apt-get install -y podman"},
+		{"dnf", "sudo dnf install -y podman"},
+		{"zypper", "sudo zypper install -y podman"},
+		{"pacman", "sudo pacman -S --noconfirm podman"},
+		{"apk", "sudo apk add podman"},
+	} {
+		if _, err := o.LookPath(pm.bin); err == nil {
+			return &Upgrade{Command: pm.cmd, Then: "run smolmesh setup", Gives: "dev containers in rootless Podman (an escape stays your account)"}
+		}
+	}
+	return nil
 }
 
 // Ready says whether dev containers can run.
 func (c *Container) Ready() bool { return c != nil && c.Why == "" && c.Engine != "" && c.CLI != "" }
+
+// candidates is engineCandidates (a test's machine has its own).
+var candidates = engineCandidates
 
 // engineCandidates are where Docker and Podman live besides the PATH: an
 // app opened from the Dock has no Homebrew or OrbStack PATH.
@@ -64,14 +86,18 @@ func DetectContainer(ctx context.Context, o Options) *Container {
 			found = append(found, p)
 		}
 	}
-	for _, p := range engineCandidates(o.User) {
+	for _, p := range candidates(o.User) {
 		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && !contains(found, p) {
 			found = append(found, p)
 		}
 	}
 	if len(found) == 0 {
 		c.Why = "no Docker or Podman on this machine"
-		c.Fix = map[bool]string{true: "install OrbStack or Docker Desktop", false: "an admin installs Podman (rootless): sudo apt install podman"}[o.GOOS == "darwin"]
+		c.Fix = "install OrbStack or Docker Desktop"
+		if o.GOOS == "linux" {
+			c.Fix = "an admin installs Podman, which runs rootless"
+			c.Upgrade = podmanInstall(o)
+		}
 		return c
 	}
 	var down []string
@@ -83,8 +109,13 @@ func DetectContainer(ctx context.Context, o Options) *Container {
 			down = append(down, p)
 			continue
 		}
-		// A rootless engine beats one that runs as root.
-		if c.Engine == "" || (rootless && !c.Rootless) {
+		// A rootless engine beats one that runs as root, and on Linux
+		// Podman beats rootless Docker (which can't map the folder).
+		better := rootless && !c.Rootless
+		if o.GOOS == "linux" && kind == "podman" && c.Kind == "docker" && c.Rootless {
+			better = rootless
+		}
+		if c.Engine == "" || better {
 			c.Engine, c.Kind, c.Rootless, c.Version = p, kind, rootless, version
 		}
 	}
@@ -93,9 +124,18 @@ func DetectContainer(ctx context.Context, o Options) *Container {
 		c.Why = filepath.Base(found[0]) + " is installed but doesn't answer (" + strings.Join(down, ", ") + ")"
 		c.Fix = "start it (OrbStack or Docker Desktop on a Mac), then smolmesh setup"
 		if o.GOOS == "linux" {
-			c.Fix = "start it, or for Docker add this account to the docker group (an admin: sudo usermod -aG docker " + o.Username + "), then smolmesh setup"
+			c.Fix = "start it, or for Docker an admin adds this account to the docker group (which is root on this machine), then smolmesh setup"
+			if filepath.Base(c.Engine) == "docker" {
+				c.Upgrade = &Upgrade{Command: "sudo usermod -aG docker " + o.Username, Then: "log in again, then run smolmesh setup",
+					Gives: "dev containers in Docker, which runs as root here (the docker group is root on this machine)", Relogin: true}
+			}
 		}
 		return c
+	}
+	if o.GOOS == "linux" && c.Kind == "docker" && c.Rootless {
+		// Refused (machine.go): rootless Docker can't map the project
+		// folder to the agent user. Rootless Podman can.
+		c.Upgrade = podmanInstall(o)
 	}
 	c.InVM = o.GOOS == "darwin"
 	c.Node, c.CLI = findCLI(o)
@@ -213,7 +253,19 @@ func ensureContainer(ctx context.Context, o Options, rep *progress.Reporter, ins
 	rep.Begin(StepContainer)
 	c := DetectContainer(ctx, o)
 	if c.Why != "" && c.CLI == "" && c.Why != cliMissing || c.Engine == "" {
-		rep.Skip(StepContainer, "dev containers: "+c.Why+" ("+c.Fix+")", nil)
+		msg := "dev containers: " + c.Why + " (" + c.Fix + ")"
+		if u := c.Upgrade; u != nil {
+			msg = "dev containers: " + c.Why + "; for " + u.Gives + ", an admin runs once: " + u.Command + "; then " + u.Then
+		}
+		rep.Skip(StepContainer, msg, nil)
+		return c
+	}
+	if o.GOOS == "linux" && c.Kind == "docker" && c.Rootless {
+		msg := "dev containers: not with rootless Docker " + c.Version + ", which can't give the agent user the project folder"
+		if u := c.Upgrade; u != nil {
+			msg += "; for " + u.Gives + ", an admin runs once: " + u.Command + "; then " + u.Then
+		}
+		rep.Skip(StepContainer, msg, map[string]any{"engine": c.Engine, "rootless": true})
 		return c
 	}
 	if c.CLI == "" {

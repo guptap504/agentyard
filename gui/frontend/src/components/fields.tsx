@@ -98,7 +98,7 @@ export function Note({ tone = "warn", icon: Icon, title, children, className }: 
   return (
     <div className={cn("flex gap-2 rounded-lg border p-2.5 text-xs", tones[tone], className)}>
       {Icon && <Icon className="mt-px size-4 shrink-0" />}
-      <div className="min-w-0 space-y-1">
+      <div className="min-w-0 flex-1 space-y-1">
         {title && <p className="text-sm font-medium">{title}</p>}
         {children && <div className="space-y-1 opacity-90">{children}</div>}
       </div>
@@ -120,13 +120,21 @@ export function ErrorBox({ text, className }: { text: string; className?: string
   );
 }
 
-// CodeBox is a command to copy and run elsewhere.
+// CodeBox is a command to copy and run elsewhere: Copy says when it's
+// copied.
 export function CodeBox({ code }: { code: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    await copyText(code);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
   return (
-    <div className="flex items-center gap-2 rounded-md border border-border/60 bg-muted/60 py-1 pr-1 pl-2.5">
-      <code className="min-w-0 flex-1 font-mono text-xs break-all select-text">{code}</code>
-      <Button type="button" variant="ghost" size="icon-xs" aria-label="Copy the command" title="Copy" onClick={() => copyText(code)}>
-        <Copy />
+    <div className="flex items-center gap-2 rounded-md border border-border/60 bg-background/70 py-1 pr-1 pl-2.5 text-foreground">
+      <code className="min-w-0 flex-1 font-mono text-xs whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{code}</code>
+      <Button type="button" variant="ghost" size="xs" aria-label="Copy the command" title="Copy the command" onClick={copy}>
+        {copied ? <Check className="text-emerald-500" /> : <Copy />}
+        {copied ? "Copied" : "Copy"}
       </Button>
     </div>
   );

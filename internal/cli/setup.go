@@ -46,7 +46,7 @@ func runSetup(ctx context.Context, args []string, env Env) error {
 	if !pf.json && !pf.quiet {
 		if m.Sandbox == setup.SandboxNone {
 			fmt.Fprintf(env.Stdout, "\nAgents on this machine run without isolation (%s).\n", m.SandboxWhy)
-			if u := m.Upgrade; u != nil {
+			if u := m.AdminStep(); u != nil {
 				fmt.Fprintf(env.Stdout, "For %s, an admin runs once:\n\n    %s\n\nthen %s.\n", u.Gives, u.Command, u.Then)
 			}
 		} else if !*check {
@@ -74,19 +74,4 @@ func withSetup(start func(ctx context.Context, dir, rexServer string) error, w i
 		}
 		return start(ctx, dir, rexServer)
 	}
-}
-
-// isolationWarning is the standing notice on a machine with no sandbox:
-// agents run as the user, and the admin step that would change it. ""
-// when agents are isolated (or setup hasn't run).
-func isolationWarning(home string) string {
-	m, ok := setup.Load(home)
-	if !ok || m.Sandbox != setup.SandboxNone {
-		return ""
-	}
-	w := "Agents on this machine run without isolation, as you: they can read and change everything your account can (" + m.SandboxWhy + ")."
-	if u := m.Upgrade; u != nil {
-		w += " To isolate them, an admin runs once: " + u.Command + "; then " + u.Then + "."
-	}
-	return w
 }

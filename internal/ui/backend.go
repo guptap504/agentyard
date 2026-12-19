@@ -33,6 +33,9 @@ type Backend interface {
 	ShowInRex(ctx context.Context, agent string) (string, error) // a note to show, such as a hint
 	Down(ctx context.Context) error                              // every agent and the daemon
 	RestartDaemon(ctx context.Context) (string, error)           // agents keep running
+	// Recheck sets this machine up again (after an admin step), restarts
+	// the daemon, and says what changed.
+	Recheck(ctx context.Context) (string, error)
 	// Look reads an agent's windows and the last lines of one (window ""
 	// = its own), for the preview. It starts nothing: a stopped agent has
 	// no windows.
@@ -93,6 +96,8 @@ type Sandbox struct {
 // Upgrade is an admin step smolmesh shows and never runs.
 type Upgrade struct {
 	Command, Then string
+	Gives         string // what it changes
+	Relogin       bool   // it adds a group: only processes after the next login get it
 }
 
 // Login is one harness's login on a machine.

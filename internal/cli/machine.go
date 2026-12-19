@@ -109,8 +109,10 @@ func machineOf(goos, arch string, man setup.Manifest, login ui.Login, unset stri
 		vm.Available = true
 	case man.Sandbox == setup.SandboxNone, man.Sandbox == setup.SandboxGVisor:
 		vm.Why = man.SandboxWhy
-		if u := man.Upgrade; u != nil {
-			vm.Upgrade = &ui.Upgrade{Command: u.Command, Then: u.Then}
+		// Only a hypervisor's step (manifests from before AdminStep may
+		// hold gVisor's here).
+		if u := man.Upgrade; u != nil && (man.GVisor == nil || man.GVisor.Upgrade == nil || u.Command != man.GVisor.Upgrade.Command) {
+			vm.Upgrade = upgradeOf(u)
 		}
 	default:
 		vm.Why = unset
@@ -188,12 +190,14 @@ func devcontainerSandbox(goos string, c *setup.Container, unset string) ui.Sandb
 		return sb
 	case c.Why != "":
 		sb.Why = c.Why
-		if c.Fix != "" {
+		if c.Fix != "" && c.Upgrade == nil {
 			sb.Why += ": " + c.Fix
 		}
+		sb.Upgrade = upgradeOf(c.Upgrade)
 		return sb
 	case goos == "linux" && c.Kind == "docker" && c.Rootless:
-		sb.Why = "rootless Docker can't give the agent user the project folder; use rootless Podman or rootful Docker"
+		sb.Why = "rootless Docker can't give the agent user the project folder; rootless Podman can"
+		sb.Upgrade = upgradeOf(c.Upgrade)
 		return sb
 	}
 	sb.Available = true
@@ -207,6 +211,14 @@ func devcontainerSandbox(goos string, c *setup.Container, unset string) ui.Sandb
 		sb.Detail = kind + " in its own Linux VM: " + sb.Detail
 	}
 	return sb
+}
+
+// upgradeOf is an admin step for the forms.
+func upgradeOf(u *setup.Upgrade) *ui.Upgrade {
+	if u == nil {
+		return nil
+	}
+	return &ui.Upgrade{Command: u.Command, Then: u.Then, Gives: u.Gives, Relogin: u.Relogin}
 }
 
 // gvisorSandbox is the gVisor card: a user-space kernel, rootless, for
@@ -223,9 +235,7 @@ func gvisorSandbox(goos string, g *setup.GVisor, unset string) ui.Sandbox {
 		sb.Available = true
 	default:
 		sb.Why = g.Why
-		if u := g.Upgrade; u != nil {
-			sb.Upgrade = &ui.Upgrade{Command: u.Command, Then: u.Then}
-		}
+		sb.Upgrade = upgradeOf(g.Upgrade)
 	}
 	return sb
 }

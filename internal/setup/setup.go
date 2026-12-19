@@ -108,8 +108,23 @@ type Manifest struct {
 // Upgrade is a step only an admin can take, and what it gives.
 type Upgrade struct {
 	Command string `json:"command"` // to run once, as root
-	Then    string `json:"then"`    // what to do after it
+	Then    string `json:"then"`    // what to do after it, in the CLI's words
 	Gives   string `json:"gives"`   // what changes
+	// Relogin: it adds this account to a group, which applies only to
+	// processes started after the next login.
+	Relogin bool `json:"relogin,omitempty"`
+}
+
+// AdminStep is the admin step to name in a summary: a hypervisor's, else
+// gVisor's (nil: none would help).
+func (m Manifest) AdminStep() *Upgrade {
+	if m.Upgrade != nil {
+		return m.Upgrade
+	}
+	if m.GVisor != nil {
+		return m.GVisor.Upgrade
+	}
+	return nil
 }
 
 // pins identifies this build's pins.
@@ -315,7 +330,7 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 	m.Sandbox, m.SandboxWhy, m.Upgrade = sandboxOf(ctx, o)
 	unisolated := func() {
 		rep.Warn(StepSandbox, fmt.Sprintf("agents here run without isolation, as %s: they can read and change everything this account can (%s)", o.Username, m.SandboxWhy), map[string]any{"sandbox": m.Sandbox})
-		if u := m.Upgrade; u != nil {
+		if u := m.AdminStep(); u != nil {
 			rep.Info(StepSandbox, fmt.Sprintf("to give them %s, an admin runs once: %s; then %s (smolmesh never runs it itself)", u.Gives, u.Command, u.Then), map[string]any{"upgrade": u.Command})
 		}
 	}
@@ -363,9 +378,6 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 			rep.Info(StepSandbox, fmt.Sprintf("for %s instead (stronger, and faster on builds), an admin runs once: %s; then %s", u.Gives, u.Command, u.Then), map[string]any{"upgrade": u.Command})
 		}
 	default:
-		if m.Upgrade == nil && m.GVisor.Upgrade != nil {
-			m.Upgrade = m.GVisor.Upgrade
-		}
 		unisolated()
 	}
 	if m.Sandbox == SandboxNone {
@@ -428,6 +440,7 @@ func sandboxOf(ctx context.Context, o Options) (string, string, *Upgrade) {
 			Command: "sudo usermod -aG kvm " + o.Username,
 			Then:    "log in again (the group applies from the next login) and run smolmesh daemon restart: it switches to microVMs",
 			Gives:   "isolation in smolvm microVMs",
+			Relogin: true,
 		}
 	default:
 		// No hardware virtualization: gVisor, if it runs (ensureGVisor).

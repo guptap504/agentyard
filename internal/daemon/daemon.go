@@ -267,7 +267,7 @@ func Run(ctx context.Context, o Options) error {
 	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox == setup.SandboxNone {
 		bcfg.Isolation = spec.IsolationNone
 		bcfg.HostWhy = man.SandboxWhy
-		if man.Upgrade != nil {
+		if man.AdminStep() != nil {
 			bcfg.HostWhy += "; an admin step would isolate them: smolmesh setup --check"
 		}
 		d.unisolated = true

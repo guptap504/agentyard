@@ -353,6 +353,13 @@ func (s *Service) RestartDaemon() (string, error) {
 	return msg, err
 }
 
+// Recheck sets this machine up again after an admin step and restarts the
+// daemon; the answer says what changed.
+func (s *Service) Recheck() (string, error) {
+	defer s.forceRefresh()
+	return s.b.Recheck(s.ctx)
+}
+
 // ShowInRex shows the agent's session in Rex.app (macOS).
 func (s *Service) ShowInRex(agent string) (string, error) { return s.b.ShowInRex(s.ctx, agent) }
 

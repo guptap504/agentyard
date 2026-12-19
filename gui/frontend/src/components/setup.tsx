@@ -14,6 +14,7 @@ import {
   KeyRound,
   Loader2,
   LogIn,
+  RefreshCw,
   Repeat,
   Send,
   ShieldCheck,
@@ -24,7 +25,9 @@ import {
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Button } from "@/components/ui/button";
 import { Svc, errText, isMac, type Login, type Machine, type Sandbox } from "@/lib/api";
+import { act } from "@/lib/act";
 import { cn } from "@/lib/utils";
 import { CodeBox, Combo, Note, OptionSelect, dec, enc, type Opt } from "./fields";
 
@@ -96,7 +99,6 @@ const isoIcon: Record<string, LucideIcon> = { vm: Box, gvisor: ShieldCheck, devc
 export function IsolationPicker({ machine, value, onChange, loaded }: { machine: Machine; value: string; onChange: (v: string) => void; loaded: boolean }) {
   const boxes = machine.sandboxes ?? [];
   const eff = isolationOf(machine, value);
-  const upgrades = boxes.filter((s) => !s.available && s.upgrade);
   if (!loaded) return <Loader2 className="size-4 animate-spin text-muted-foreground" />;
   return (
     <div className="space-y-3">
@@ -117,15 +119,103 @@ export function IsolationPicker({ machine, value, onChange, loaded }: { machine:
           <SandboxCard key={s.id} s={s} />
         ))}
       </RadioGroup>
-      {eff === "none" && <NoIsolation automatic={value === ""} />}
-      {upgrades.map((s) => (
-        <Note key={s.id} tone="info" icon={CircleHelp} title={`To make ${s.label} available`}>
-          <p>{s.why ? cap(s.why) + "." : ""} An admin runs this once on {machine.host || here}:</p>
-          <CodeBox code={s.upgrade!.command} />
-          {s.upgrade!.then && <p>Then: {s.upgrade!.then}</p>}
-          <p className="opacity-80">smolmesh never runs it for you.</p>
-        </Note>
-      ))}
+      {eff === "none" && <NoIsolation automatic={value === ""} fixable={adminSteps(machine).length > 0} />}
+      <AdminSteps machine={machine} />
+    </div>
+  );
+}
+
+// adminSteps are the sandboxes an admin step would make available, the
+// strongest first. defaults: only those Automatic would pick (not dev
+// containers, which an agent chooses explicitly).
+export const adminSteps = (m: Machine, defaults?: boolean) =>
+  (m.sandboxes ?? []).filter((s) => !s.available && s.upgrade && (!defaults || s.id !== "devcontainer"));
+
+const REMOTE_BIN = "~/.smolmesh/bin/smolmesh";
+
+// AdminSteps says, for each sandbox an admin could make available, the
+// exact command to copy, what to do after it, and a button that checks
+// again (on this machine) or the command that does (on another). smolmesh
+// never runs any of it.
+export function AdminSteps({ machine, defaults, onChecked }: { machine: Machine; defaults?: boolean; onChecked?: () => void }) {
+  const steps = adminSteps(machine, defaults);
+  const [busy, setBusy] = useState(false);
+  if (steps.length === 0) return null;
+  const where = machine.host || here;
+  const recheck = async () => {
+    setBusy(true);
+    await act(`Checking ${here} again`, () => Svc.Recheck(), (msg) => msg);
+    setBusy(false);
+    onChecked?.();
+  };
+  return (
+    <div className="space-y-2">
+      {steps.map((s, i) => {
+        const u = s.upgrade!;
+        const title = (
+          <>
+            How to get {s.label} on {where}
+            {i === 0 && steps.length > 1 && <span className="ml-1.5 rounded bg-sky-500/20 px-1.5 py-0.5 text-[11px] font-normal">strongest</span>}
+          </>
+        );
+        if (i > 0) {
+          // The others stay one line until opened.
+          return (
+            <details key={s.id} className="group rounded-lg border border-sky-500/30 bg-sky-500/5 text-xs text-sky-900 dark:text-sky-100">
+              <summary className="flex cursor-pointer list-none items-center gap-2 p-2.5 text-sm font-medium">
+                <CircleHelp className="size-4 shrink-0" /> Or: {title}
+                <span className="ml-auto text-xs font-normal opacity-70 group-open:hidden">show the command</span>
+              </summary>
+              <div className="-mt-1 px-2.5 pb-2.5 pl-8">
+                <StepBody s={s} u={u} machine={machine} where={where} busy={busy} recheck={recheck} />
+              </div>
+            </details>
+          );
+        }
+        return (
+          <Note key={s.id} tone="info" icon={CircleHelp} title={title}>
+            <StepBody s={s} u={u} machine={machine} where={where} busy={busy} recheck={recheck} />
+          </Note>
+        );
+      })}
+    </div>
+  );
+}
+
+// StepBody is one admin step: why, the command, and what comes after.
+function StepBody({ s, u, machine, where, busy, recheck }: { s: Sandbox; u: NonNullable<Sandbox["upgrade"]>; machine: Machine; where: string; busy: boolean; recheck: () => void }) {
+  let n = 1;
+  return (
+    <div className="space-y-1">
+      <p>
+        {s.why ? cap(s.why) + "." : ""} {u.gives ? `This gives ${u.gives}.` : ""}
+      </p>
+      <p className="font-medium">
+        {n++}. Someone with admin rights runs this once on {where}:
+      </p>
+      <CodeBox code={u.command} />
+      {u.relogin && (
+        <p className="font-medium">
+          {n++}. Log out and back in{machine.host ? ` (a new ssh session to ${machine.host})` : ""}: the group only applies from the next login.
+        </p>
+      )}
+      {machine.host ? (
+        <>
+          <p className="font-medium">
+            {n++}. Then, on {machine.host}, set it up again and restart its daemon:
+          </p>
+          <CodeBox code={`${REMOTE_BIN} setup && ${REMOTE_BIN} daemon restart`} />
+        </>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="font-medium">{n++}. Then:</p>
+          <Button type="button" size="xs" variant="outline" disabled={busy} onClick={recheck}>
+            {busy ? <Loader2 className="animate-spin" /> : <RefreshCw />} Check again
+          </Button>
+          <p className="opacity-80">sets {here} up again and restarts the daemon; running agents keep going.</p>
+        </div>
+      )}
+      <p className="opacity-70">smolmesh never runs admin commands itself.</p>
     </div>
   );
 }
@@ -136,7 +226,7 @@ function SandboxCard({ s }: { s: Sandbox }) {
       value={s.id}
       icon={isoIcon[s.id] ?? Box}
       label={s.label}
-      detail={s.available ? s.detail : `Unavailable: ${s.why || "not on this machine"}`}
+      detail={s.available ? s.detail : `Unavailable: ${s.why || "not on this machine"}.${s.upgrade ? " One admin command makes it available: see below." : ""}`}
       disabled={!s.available}
       tone={s.isolated ? undefined : "warn"}
     />
@@ -144,11 +234,12 @@ function SandboxCard({ s }: { s: Sandbox }) {
 }
 
 // NoIsolation says what an unisolated agent can do.
-export function NoIsolation({ automatic }: { automatic?: boolean }) {
+export function NoIsolation({ automatic, fixable }: { automatic?: boolean; fixable?: boolean }) {
   return (
     <Note tone="warn" icon={AlertTriangle} title={automatic ? "Automatic means no isolation here" : "No isolation"}>
       <p>The agent runs as you: it can read and change everything your account can, on this machine and anywhere your account reaches.</p>
       <p>Claude asks before each tool use, unless its permissions are set to skip.</p>
+      {fixable && automatic && <p className="font-medium">An admin command below would isolate it.</p>}
     </Note>
   );
 }

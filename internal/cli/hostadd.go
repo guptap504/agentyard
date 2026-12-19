@@ -119,7 +119,7 @@ func runHost(ctx context.Context, args []string, env Env) error {
 		fmt.Fprintf(env.Stdout, "\n%s is in %s. Add a project there with smolmesh add, or in mesh.yaml with host: %s.\n", res.Name, config.AbbrevPath(config.MeshFile(env.dir()), env.UserHome), res.Name)
 		if res.Manifest.Sandbox == setup.SandboxNone {
 			fmt.Fprintf(env.Stdout, "Agents there run without isolation (%s).\n", res.Manifest.SandboxWhy)
-			if u := res.Manifest.Upgrade; u != nil {
+			if u := res.Manifest.AdminStep(); u != nil {
 				fmt.Fprintf(env.Stdout, "For %s, an admin there runs once:\n\n    %s\n\nthen %s.\n", u.Gives, u.Command, u.Then)
 			}
 		}

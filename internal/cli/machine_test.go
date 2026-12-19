@@ -1,0 +1,101 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/smolmesh/smolmesh/internal/setup"
+	"github.com/smolmesh/smolmesh/internal/ui"
+)
+
+func sandboxNamed(m ui.Machine, id string) ui.Sandbox {
+	for _, s := range m.Sandboxes {
+		if s.ID == id {
+			return s
+		}
+	}
+	return ui.Sandbox{}
+}
+
+// Each card that an admin step would make available carries its own
+// command, never another sandbox's: a cloud VM with no /dev/kvm under
+// Ubuntu's AppArmor rule must not show the runsc profile as the way to get
+// microVMs.
+func TestMachineCardsCarryTheirOwnAdminStep(t *testing.T) {
+	apparmor := &setup.Upgrade{Command: "sudo install -m 644 /h/runtime/gvisor/smolmesh-runsc.apparmor /etc/apparmor.d/smolmesh-runsc && sudo apparmor_parser -r /etc/apparmor.d/smolmesh-runsc", Then: "run smolmesh daemon restart", Gives: "isolation in gVisor sandboxes"}
+	kvm := &setup.Upgrade{Command: "sudo usermod -aG kvm civo", Gives: "isolation in smolvm microVMs", Relogin: true}
+	podman := &setup.Upgrade{Command: "sudo apt-get install -y podman", Gives: "dev containers in rootless Podman"}
+	cases := map[string]struct {
+		man           setup.Manifest
+		vm, gv, ctr   string // the commands each card should carry
+		relogin       bool
+		defaultIsNone bool
+	}{
+		// civo: /dev/kvm without the group, AppArmor on, rootless Docker.
+		"civo": {
+			man: setup.Manifest{Sandbox: setup.SandboxNone, SandboxWhy: "/dev/kvm is there, but this account isn't in the kvm group", Upgrade: kvm,
+				GVisor:    &setup.GVisor{Why: "this machine's AppArmor doesn't let unprivileged programs make user namespaces", Upgrade: apparmor},
+				Container: &setup.Container{Engine: "/usr/bin/docker", Kind: "docker", Rootless: true, CLI: "/x", Upgrade: podman}},
+			vm: kvm.Command, gv: apparmor.Command, ctr: podman.Command, relogin: true, defaultIsNone: true,
+		},
+		// No /dev/kvm, AppArmor on, and a manifest from before AdminStep,
+		// which copied gVisor's step into Upgrade.
+		"cloud": {
+			man: setup.Manifest{Sandbox: setup.SandboxNone, SandboxWhy: "this machine has no /dev/kvm, as most cloud VMs don't", Upgrade: apparmor,
+				GVisor:    &setup.GVisor{Why: "AppArmor", Upgrade: apparmor},
+				Container: &setup.Container{Why: "no Docker or Podman on this machine", Fix: "an admin installs Podman, which runs rootless", Upgrade: podman}},
+			vm: "", gv: apparmor.Command, ctr: podman.Command, defaultIsNone: true,
+		},
+	}
+	previews := map[string]ui.Machine{}
+	for name, c := range cases {
+		m := machineOf("linux", "amd64", c.man, ui.Login{Harness: "claude"}, "unset")
+		m.Host = name
+		previews[name] = m
+		for id, want := range map[string]string{"vm": c.vm, "gvisor": c.gv, "devcontainer": c.ctr} {
+			s := sandboxNamed(m, id)
+			got := ""
+			if s.Upgrade != nil {
+				got = s.Upgrade.Command
+			}
+			if got != want {
+				t.Errorf("%s: the %s card's admin step is %q, want %q", name, id, got, want)
+			}
+			if s.Available {
+				t.Errorf("%s: %s is available", name, id)
+			}
+		}
+		if vm := sandboxNamed(m, "vm"); vm.Upgrade != nil && vm.Upgrade.Relogin != c.relogin {
+			t.Errorf("%s: relogin %v", name, vm.Upgrade.Relogin)
+		}
+		if (m.Default == "none") != c.defaultIsNone {
+			t.Errorf("%s: default %q", name, m.Default)
+		}
+		if s := sandboxNamed(m, "devcontainer"); strings.Contains(s.Why, "sudo") {
+			t.Errorf("%s: a command is buried in the reason: %q", name, s.Why)
+		}
+	}
+	if out := os.Getenv("SMOLMESH_MACHINE_PREVIEW"); out != "" { // for a UI preview
+		b, _ := json.MarshalIndent(previews, "", "  ")
+		os.WriteFile(out, b, 0o644)
+	}
+}
+
+// Check again says what changed, or that nothing did and why that may be.
+func TestRecheckSummary(t *testing.T) {
+	none := setup.Manifest{Sandbox: setup.SandboxNone, SandboxWhy: "/dev/kvm is there, but this account isn't in the kvm group"}
+	vm := setup.Manifest{Sandbox: setup.SandboxSmolvm}
+	if s := recheckSummary(none, vm); !strings.Contains(s, "now run in smolvm microVMs") {
+		t.Errorf("to vm: %q", s)
+	}
+	if s := recheckSummary(none, none); !strings.Contains(s, "Nothing changed") || !strings.Contains(s, "log out and back in") || !strings.Contains(s, "kvm group") {
+		t.Errorf("unchanged: %q", s)
+	}
+	ctr := none
+	ctr.Container = &setup.Container{Engine: "/usr/bin/podman", Kind: "podman", Rootless: true, CLI: "/x"}
+	if s := recheckSummary(none, ctr); !strings.Contains(s, "dev containers are available") {
+		t.Errorf("podman: %q", s)
+	}
+}

@@ -642,6 +642,24 @@ func (env Env) restartDaemon(ctx context.Context) (int, error) {
 		return pid, errors.New("this smolmesh can't start a daemon")
 	}
 	if err := env.StartDaemon(ctx, env.dir(), env.rexServer()); err != nil {
+		// Another start can win the race once the old one is gone (a link
+		// dialling in starts a daemon): a new daemon of this build is the
+		// restart done. It holds the pid lock before it answers, so give it
+		// a few seconds.
+		for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
+			if src, derr := env.Dial(ctx, env.dir()); derr == nil {
+				if st, ok := src.(statuser); ok {
+					if s, serr := st.Status(ctx); serr == nil && s.Daemon != nil && s.Daemon.PID != pid && !s.Daemon.Older(buildid.ID()) {
+						return pid, nil
+					}
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return pid, ctx.Err()
+			case <-time.After(250 * time.Millisecond):
+			}
+		}
 		return pid, fmt.Errorf("starting the daemon: %w", err)
 	}
 	return pid, nil

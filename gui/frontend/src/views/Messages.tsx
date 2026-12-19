@@ -22,6 +22,7 @@ const USER = "the user";
 // ones. A task opens to its whole message and reply.
 export function Messages() {
   const tasks = useStore((s) => s.snap?.tasks ?? []);
+  const canSend = useStore((s) => agents(s).some((a) => a.kind !== "worker" && !a.host));
   const paused = useStore((s) => s.snap?.paused);
   const held = tasks.filter((t) => t.held);
   const open = tasks.filter((t) => !t.held && (t.status === "submitted" || t.status === "working" || t.status === "awaiting_approval"));
@@ -79,7 +80,9 @@ export function Messages() {
               <EmptyHeader>
                 <EmptyTitle>No messages yet</EmptyTitle>
                 <EmptyDescription>
-                  Send one above, or peer agents in Peers: when one asks another for something (a2a_send_task), the task shows here, with who asked whom, what, and the reply.
+                  {canSend
+                    ? "Send one above, or peer agents in Peers: when one asks another for something (a2a_send_task), the task shows here, with who asked whom, what, and the reply."
+                    : "Add a project on this computer to send it tasks from here (tasks of your own go to this computer's agents for now), or peer agents in Peers: when one asks another for something (a2a_send_task), the task shows here, with the reply."}
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>

@@ -101,6 +101,10 @@ Host civo
   Port 2222
 Match host foo
   User x
+Host github.com gist.github.com
+  User git
+Host gl
+  HostName gitlab.com
 `), 0o600)
 	os.WriteFile(filepath.Join(dir, "conf.d", "work"), []byte("Host build !bad box?\n  User ci\n"), 0o600)
 	got := sshTargets(dir)

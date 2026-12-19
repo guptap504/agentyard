@@ -135,10 +135,29 @@ func sshTargets(dir string) []ui.SSHTarget {
 		}
 	}
 	read(filepath.Join(dir, "config"), 0)
+	// A git host's entry (User git, or github.com and the like) is for
+	// pushing, not a machine to run agents on.
+	out = slices.DeleteFunc(out, gitHost)
 	if out == nil {
 		out = []ui.SSHTarget{}
 	}
 	return out
+}
+
+// gitHost reports whether t is a git forge's ssh entry.
+func gitHost(t ui.SSHTarget) bool {
+	if t.User == "git" {
+		return true
+	}
+	for _, n := range []string{t.Alias, t.HostName} {
+		n = strings.ToLower(n)
+		for _, forge := range []string{"github.com", "gitlab.com", "bitbucket.org", "codeberg.org", "ssh.dev.azure.com", "vs-ssh.visualstudio.com", "git.sr.ht"} {
+			if n == forge || strings.HasSuffix(n, "."+forge) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // sshLine is one ssh_config line's keyword (lower case) and value: "key

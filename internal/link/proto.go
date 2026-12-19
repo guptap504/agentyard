@@ -53,6 +53,7 @@ const (
 	MethodReply     = "reply"      // durable request, owner → sender
 	MethodKill      = "kill"       // durable request: smolmesh kill of a trace that crossed the link
 	MethodProgress  = "progress"   // notification, owner → sender: best effort
+	MethodSteps     = "steps"      // notification, to the dialer only: one of our agents' start steps, best effort
 	MethodControl   = "control"    // request, from the dialer only: open or shell an agent's session here
 	MethodLinkError = "link_error" // notification from `link --stdio` itself: no daemon on this host
 	MethodLogin     = "login"      // request, to the dialer only: a short-lived access token of its login (forward_login)
@@ -221,6 +222,19 @@ type ProgressParams struct {
 	TaskID  string `json:"task_id"` // the sender's id
 	Status  string `json:"status"`  // the task's status at its owner
 	Message string `json:"message"`
+}
+
+// StepParams is a step in bringing one of the sender's agents up (or
+// building its template): what the app shows while it starts. It goes
+// to the host that dials the sender, whose user owns the agents there.
+type StepParams struct {
+	Agent     string    `json:"agent"` // its name on the sending host
+	Time      time.Time `json:"time"`
+	Op        string    `json:"op"`
+	Step      string    `json:"step"`
+	Status    string    `json:"status"`
+	Msg       string    `json:"msg"`
+	ElapsedMS int64     `json:"elapsed_ms,omitempty"`
 }
 
 // ControlParams asks the dialee's daemon to act on one of its agents for

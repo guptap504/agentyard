@@ -20,6 +20,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/creds"
 	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/link"
+	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/state"
 	"github.com/smolmesh/smolmesh/internal/wire"
@@ -97,6 +98,25 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 			mgr.CardsChanged()
 		}
 	})
+	// Our agents' start steps go to the host that owns them (it dials us),
+	// so its app shows a start here as it shows its own.
+	steps, stopSteps := d.SubscribeEvents(nil)
+	go func() {
+		for {
+			select {
+			case <-lctx.Done():
+				return
+			case e := <-steps:
+				if e.Agent == "" || strings.Contains(e.Agent, "@") || !e.Spawn() || e.Verbose() {
+					continue
+				}
+				mgr.SendSteps(link.StepParams{
+					Agent: e.Agent, Time: e.Time, Op: string(e.Op), Step: e.Step, Status: string(e.Status),
+					Msg: e.Msg, ElapsedMS: e.Elapsed.Milliseconds(),
+				})
+			}
+		}
+	}()
 	go func() {
 		t := time.NewTicker(meshEvery)
 		defer t.Stop()
@@ -118,6 +138,7 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 	}
 	return func() {
 		stopSub()
+		stopSteps()
 		cancel()
 		ln.Close()
 		os.Remove(sock)
@@ -261,6 +282,21 @@ func (l *linkLocal) Kill(host string, p link.KillParams) error {
 
 func (l *linkLocal) Progress(host string, p link.ProgressParams) {
 	l.d.Broker.RemoteProgress(host, p.TaskID, p.Status, p.Message)
+}
+
+// Step is a start step of one of our agents on host, from that host's
+// daemon: it joins this daemon's progress as name@host.
+func (l *linkLocal) Step(host string, p link.StepParams) {
+	if p.Agent == "" || strings.Contains(p.Agent, "@") || l.d.hub == nil {
+		return
+	}
+	if pr := l.d.Broker.Mesh().Project(p.Agent); pr == nil || pr.Host != host {
+		return // not one of ours there
+	}
+	l.d.hub.Emit(progress.Event{
+		Time: p.Time, Agent: p.Agent + "@" + host, Op: progress.Op(p.Op), Step: p.Step,
+		Status: progress.Status(p.Status), Msg: p.Msg, Elapsed: time.Duration(p.ElapsedMS) * time.Millisecond,
+	})
 }
 
 // Control is the dialing host's user opening one of our agents' sessions,

@@ -31,6 +31,9 @@ type Local interface {
 	Reply(host string, p ReplyParams) error
 	Kill(host string, p KillParams) error
 	Progress(host string, p ProgressParams)
+	// Step is a start step of one of our agents on host (one this host
+	// dials, so its agents are this user's).
+	Step(host string, p StepParams)
 	// Control opens an agent's session, or a shell in it, for the dialing
 	// host's user (only asked on sessions the other host dialled).
 	Control(ctx context.Context, host string, p ControlParams) (any, error)
@@ -636,6 +639,13 @@ func (m *Manager) process(s *session, msg *wire.Message) {
 		if msg.DecodeParams(&pp) == nil {
 			m.o.Local.Progress(host, pp)
 		}
+	case MethodSteps:
+		// Only from a host we dial: its agents are ours. A host that dials
+		// us is someone whose agents we only peer with.
+		var sp StepParams
+		if s.dialed && msg.DecodeParams(&sp) == nil {
+			m.o.Local.Step(host, sp)
+		}
 	case MethodControl:
 		if !msg.IsRequest() {
 			return
@@ -856,6 +866,22 @@ func (m *Manager) SendProgress(host string, p ProgressParams) bool {
 	}
 	s := m.current(pr)
 	return s != nil && s.notify(MethodProgress, p)
+}
+
+// SendSteps sends a start step of one of this host's agents to every host
+// that dials in (its owner), best effort.
+func (m *Manager) SendSteps(p StepParams) {
+	m.mu.Lock()
+	var to []*session
+	for _, pr := range m.peers {
+		if s := pr.cur; s != nil && !s.dialed {
+			to = append(to, s)
+		}
+	}
+	m.mu.Unlock()
+	for _, s := range to {
+		s.notify(MethodSteps, p)
+	}
 }
 
 // Control asks host's daemon to open an agent's session (or a shell) for

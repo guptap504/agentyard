@@ -174,8 +174,19 @@ peers:
 	meshA, _ := os.ReadFile(filepath.Join(homeA, "mesh.yaml"))
 	os.WriteFile(filepath.Join(homeA, "mesh.yaml"), []byte(strings.Replace(string(meshA), "projects:\n", "projects:\n  z: { host: b }\n", 1)), 0o600)
 	a.d.ReloadConfig() // its control socket does this before each request
+	steps, stopSteps := a.d.SubscribeEvents([]string{"z@b"})
+	defer stopSteps()
 	if _, err := a.d.Open(ctx, "z@b"); err != nil {
 		t.Errorf("open z@b right after adding it there: %v", err)
+	}
+	// Its start's steps on B show here, as z@b's.
+	select {
+	case e := <-steps:
+		if !e.Spawn() || e.Msg == "" {
+			t.Errorf("z@b's first step here: %+v", e)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("no step of z@b's start reached A")
 	}
 	if _, err := a.d.Manage(ctx, "nowhere", "echo", nil); err == nil {
 		t.Error("managed a host that isn't in mesh.yaml")

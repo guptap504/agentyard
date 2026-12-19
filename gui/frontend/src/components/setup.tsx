@@ -87,7 +87,8 @@ export function sandboxLabel(m: Machine, id: string): string {
 // form asks rather than defaults.
 export function needsAuth(m: Machine, harness: string, auth: string, loaded: boolean): boolean {
   const l = loginOf(m, harness);
-  return loaded && !!l && l.known && !l.here && auth === "";
+  // A machine this computer forwards its login to has one to reuse.
+  return loaded && !!l && l.known && !l.here && !l.forwarding && auth === "";
 }
 
 const isoIcon: Record<string, LucideIcon> = { vm: Box, gvisor: ShieldCheck, devcontainer: Container, none: ShieldOff };
@@ -392,10 +393,12 @@ export function AuthPicker({
           value=""
           icon={Repeat}
           label={`Reuse ${machine.host ? "its" : "this machine's"} login`}
-          badge={login && login.known && !login.here ? undefined : "default"}
+          badge={login && login.known && !login.here && !login.forwarding ? undefined : "default"}
           detail={
             login && login.known && !login.here
-              ? "There's none to reuse yet: it would fail until you log in on this machine."
+              ? login.forwarding
+                ? `The short-lived token ${login.forward_from} forwards to ${machine.host || "it"}, as every agent there gets it.`
+                : "There's none to reuse yet: it would fail until you log in on this machine."
               : "The login already on the machine it runs on. Nothing is copied."
           }
         />

@@ -82,10 +82,16 @@ export function FolderBrowser({ host, value, onPick }: { host: string; value: st
           </ul>
         </ScrollArea>
         <div className="flex items-center gap-2 border-t p-2">
-          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            {tooHigh ? "Open a project's folder." : home ? "The home folder: only for an agent with no isolation." : d?.git ? "This folder is a git repository." : "Open a folder, or choose one."}
+          <span className={cn("min-w-0 flex-1 text-xs", home ? "text-amber-700 dark:text-amber-200" : "truncate text-muted-foreground")}>
+            {tooHigh
+              ? "Open a project's folder."
+              : home
+                ? "This is the whole home folder: open the project's own folder. Only an agent with no isolation may have this one."
+                : d?.git
+                  ? "This folder is a git repository."
+                  : "Open a folder, or choose one."}
           </span>
-          <Button type="button" size="xs" disabled={tooHigh} onClick={() => d && choose(d.path)}>
+          <Button type="button" size="xs" variant={home ? "outline" : "default"} disabled={tooHigh} onClick={() => d && choose(d.path)}>
             Choose this folder
           </Button>
         </div>

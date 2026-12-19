@@ -17,7 +17,6 @@ import {
   subscribe,
   windowAt,
 } from "@/lib/store";
-import { local } from "@/lib/agents";
 
 // useNotifications turns the service's events into toasts: an agent that
 // finished while you looked elsewhere, one that's blocked, and tasks held
@@ -111,7 +110,8 @@ export function runAction(a: Action) {
     case "new-shell": {
       const v = getState().view;
       const ag = v.kind === "agent" ? agents().find((x) => x.address === v.agent) : undefined;
-      if (ag && ag.running && local(ag) && getState().windows[ag.address]) act("Opening a shell in " + ag.address, () => newShell(ag.address));
+      // On another machine too: the shell opens there, over the tunnel.
+      if (ag && ag.running && ag.kind !== "worker" && getState().windows[ag.address]) act("Opening a shell in " + ag.address, () => newShell(ag.address));
       break;
     }
     case "close-window": {

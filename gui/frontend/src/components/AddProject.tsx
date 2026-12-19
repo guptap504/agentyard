@@ -413,7 +413,7 @@ export function AddProject() {
                 {plan.yaml && (
                   <div>
                     <p className="mb-1 text-xs text-muted-foreground">
-                      It adds this to {meshFile}
+                      It adds this to {host ? `${host}'s mesh.yaml` : meshFile}
                       {more.length > 0 && ", then the settings under Also"}:
                     </p>
                     <pre className="max-h-64 overflow-auto rounded-md bg-muted/50 p-3 font-mono text-xs select-text">{plan.yaml}</pre>
@@ -421,8 +421,14 @@ export function AddProject() {
                 )}
               </div>
             )}
-            <ErrorBox text={err} className="mt-4" />
           </div>
+          {/* Outside the scrolling body: an error from Check or Add shows
+              by the buttons, whatever tab or scroll position it's at. */}
+          {err && (
+            <div className="max-h-40 shrink-0 overflow-y-auto border-t px-4 py-3">
+              <ErrorBox text={err} />
+            </div>
+          )}
 
           <DialogFooter className="m-0 flex-row items-center gap-2 rounded-b-xl border-t bg-muted/30 p-3 sm:justify-end">
             {plan ? (

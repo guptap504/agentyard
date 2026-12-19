@@ -39,7 +39,8 @@ type fakeLocal struct {
 	canceled  map[string]bool // the sender's id → cancelled before it ended
 	kills     []string
 	progress  []ProgressParams
-	noLogin   bool // Login refuses
+	steps     []string // host: agent step status
+	noLogin   bool     // Login refuses
 	cards     []Card
 	owner     map[string]bool // the last Cards call's owner, by host
 	peerCards map[string][]Card
@@ -109,6 +110,12 @@ func (f *fakeLocal) Progress(host string, p ProgressParams) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.progress = append(f.progress, p)
+}
+
+func (f *fakeLocal) Step(host string, p StepParams) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.steps = append(f.steps, host+": "+p.Agent+" "+p.Step+" "+p.Status)
 }
 
 func (f *fakeLocal) Control(ctx context.Context, host string, p ControlParams) (any, error) {
@@ -653,6 +660,31 @@ func TestProgressAndKill(t *testing.T) {
 	})
 	if p.lb.kills[0] != "tr-5@a" {
 		t.Errorf("b kills %q", p.lb.kills[0])
+	}
+}
+
+// TestStepsGoToTheOwner: the dialee's start steps reach the host that
+// dials it (whose user owns its agents), and the dialer's never go to a
+// host that only peers with it.
+func TestStepsGoToTheOwner(t *testing.T) {
+	p := newPair(t, nil, nil)
+	p.up(t)
+	p.b.SendSteps(StepParams{Agent: "demo", Step: "template", Status: "start", Msg: "building"})
+	p.a.SendSteps(StepParams{Agent: "mine", Step: "template", Status: "start"})
+	waitUntil(t, 5*time.Second, "b's step at a", func() bool {
+		p.la.mu.Lock()
+		defer p.la.mu.Unlock()
+		return len(p.la.steps) == 1
+	})
+	if got := p.la.steps[0]; got != "b: demo template start" {
+		t.Errorf("a got %q", got)
+	}
+	// a's step is sent after b's, on its own session: give it time to land.
+	time.Sleep(200 * time.Millisecond)
+	p.lb.mu.Lock()
+	defer p.lb.mu.Unlock()
+	if len(p.lb.steps) != 0 {
+		t.Errorf("b, which a dials, got a's steps: %v", p.lb.steps)
 	}
 }
 

@@ -140,8 +140,12 @@ export function AgentSettings() {
                 attention={askAuth || !!keyBad}
               />
             )}
-            <ErrorBox text={err} className="mt-4" />
           </div>
+          {err && (
+            <div className="max-h-40 shrink-0 overflow-y-auto border-t px-4 py-3">
+              <ErrorBox text={err} />
+            </div>
+          )}
           <SheetFooter className="flex-row items-center justify-end gap-2">
             {blocked && st && !st.remote && (
               <button type="button" className="mr-auto flex items-center gap-1.5 text-xs text-amber-700 hover:underline dark:text-amber-200" onClick={() => setTab("isolation")}>

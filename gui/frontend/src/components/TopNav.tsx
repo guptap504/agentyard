@@ -56,18 +56,20 @@ export function TopNav({ className }: { className?: string }) {
                 <button
                   onClick={() => show(on || kind === "home" ? { kind: "home" } : { kind })}
                   aria-pressed={on}
+                  aria-label={label}
                   className={cn(
-                    "relative flex h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors",
+                    "relative flex h-7 min-w-7 items-center justify-center gap-1 rounded-md px-1.5 text-xs transition-colors",
                     on ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
                   )}
                 />
               }
             >
-              <Icon className="size-3.5" />
-              <span className="hidden lg:inline">{label}</span>
+              <Icon className="size-4" />
               {badge > 0 && <span className="rounded-full bg-amber-400/90 px-1.5 text-[10px] leading-4 font-medium text-black">{badge}</span>}
             </TooltipTrigger>
-            <TooltipContent>{tip}</TooltipContent>
+            <TooltipContent>
+              <span className="font-medium">{label}</span> · {tip}
+            </TooltipContent>
           </Tooltip>
         );
       })}

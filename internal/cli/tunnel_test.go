@@ -5,9 +5,12 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/smolmesh/smolmesh/internal/config"
 )
@@ -92,4 +95,53 @@ func shortTemp(t *testing.T) (string, error) {
 		t.Cleanup(func() { os.RemoveAll(dir) })
 	}
 	return dir, err
+}
+
+// TestLeftoverTunnelStopped: a tunnel's ssh left by an app that was
+// killed is stopped before a new one starts, and a process that merely
+// reuses its pid is not.
+func TestLeftoverTunnelStopped(t *testing.T) {
+	home, err := shortTemp(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := tunnelSocket(home, "devbox")
+	os.MkdirAll(filepath.Dir(local), 0o700)
+	// start runs a process with args on its command line; the channel
+	// closes when it exits.
+	start := func(args ...string) (*exec.Cmd, chan struct{}) {
+		cmd := exec.Command("sh", append([]string{"-c", "sleep 30"}, args...)...)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() { cmd.Wait(); close(done) }()
+		t.Cleanup(func() { cmd.Process.Kill(); <-done })
+		return cmd, done
+	}
+	exited := func(done chan struct{}) bool {
+		select {
+		case <-done:
+			return true
+		case <-time.After(2 * time.Second):
+			return false
+		}
+	}
+
+	other, otherDone := start("unrelated")
+	os.WriteFile(local+".pid", []byte(strconv.Itoa(other.Process.Pid)), 0o600)
+	stopLeftover(local)
+	if exited(otherDone) {
+		t.Error("stopped a process that doesn't name the tunnel's socket")
+	}
+
+	left, leftDone := start(local)
+	os.WriteFile(local+".pid", []byte(strconv.Itoa(left.Process.Pid)), 0o600)
+	stopLeftover(local)
+	if !exited(leftDone) {
+		t.Error("the leftover tunnel still runs")
+	}
+	if _, err := os.Stat(local + ".pid"); !os.IsNotExist(err) {
+		t.Errorf("its pid file stays: %v", err)
+	}
 }

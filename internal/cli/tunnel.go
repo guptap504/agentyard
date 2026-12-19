@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -68,6 +69,7 @@ func (t *tunnels) rexTunnel(ctx context.Context, env Env, h config.Host, remote 
 	if err := os.MkdirAll(filepath.Dir(local), 0o700); err != nil {
 		return "", err
 	}
+	stopLeftover(local)
 	os.Remove(local)
 	args, err := link.TunnelSSHArgs(h, local, r)
 	if err != nil {
@@ -76,6 +78,9 @@ func (t *tunnels) rexTunnel(ctx context.Context, env Env, h config.Host, remote 
 	tn := &tunnel{local: local, remote: r, done: make(chan struct{}), stderr: &strings.Builder{}}
 	if tn.cmd, err = tunnelRun(ctx, args, tn.stderr); err != nil {
 		return "", fmt.Errorf("ssh to %s for its terminals: %w", h.Name, err)
+	}
+	if tn.cmd.Process != nil {
+		os.WriteFile(local+".pid", []byte(strconv.Itoa(tn.cmd.Process.Pid)), 0o600)
 	}
 	go func() { tn.cmd.Wait(); close(tn.done) }()
 	// Up once the socket answers; ssh exits at once if it can't forward.
@@ -117,6 +122,30 @@ func (tn *tunnel) stop() {
 		tn.cmd.Process.Kill()
 	}
 	os.Remove(tn.local)
+	os.Remove(tn.local + ".pid")
+}
+
+// stopLeftover ends the ssh of a tunnel to local that an app before this
+// one left running (it was killed, or crashed, before it could end it),
+// so tunnels don't pile up. Its pid file says which process; it's only
+// stopped if its command line still names the socket (pids are reused).
+func stopLeftover(local string) {
+	b, err := os.ReadFile(local + ".pid")
+	if err != nil {
+		return
+	}
+	os.Remove(local + ".pid")
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 1 || pid == os.Getpid() {
+		return
+	}
+	out, err := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil || !strings.Contains(string(out), local) {
+		return
+	}
+	if p, err := os.FindProcess(pid); err == nil {
+		p.Kill()
+	}
 }
 
 // tunnelSocket is where host's tunnel listens here: under the smolmesh

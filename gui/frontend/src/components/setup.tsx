@@ -120,6 +120,13 @@ export function IsolationPicker({ machine, value, onChange, loaded }: { machine:
         ))}
       </RadioGroup>
       {eff === "none" && <NoIsolation automatic={value === ""} fixable={adminSteps(machine).length > 0} />}
+      {boxes
+        .filter((s) => s.id === eff && s.available && s.warning)
+        .map((s) => (
+          <Note key={s.id} tone="warn" icon={AlertTriangle} title={`${s.label} here works a little differently`}>
+            <p>{s.warning}</p>
+          </Note>
+        ))}
       <AdminSteps machine={machine} />
     </div>
   );
@@ -226,7 +233,16 @@ function SandboxCard({ s }: { s: Sandbox }) {
       value={s.id}
       icon={isoIcon[s.id] ?? Box}
       label={s.label}
-      detail={s.available ? s.detail : `Unavailable: ${s.why || "not on this machine"}.${s.upgrade ? " One admin command makes it available: see below." : ""}`}
+      detail={
+        s.available ? (
+          <>
+            {s.detail}
+            {s.warning && <span className="mt-1 flex items-center gap-1 text-amber-700 dark:text-amber-300"><AlertTriangle className="size-3 shrink-0" /> Differs here: choose it to see how.</span>}
+          </>
+        ) : (
+          `Unavailable: ${s.why || "not on this machine"}.${s.upgrade ? " One admin command makes it available: see below." : ""}`
+        )
+      }
       disabled={!s.available}
       tone={s.isolated ? undefined : "warn"}
     />

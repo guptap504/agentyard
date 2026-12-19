@@ -37,8 +37,8 @@ func TestMachineCardsCarryTheirOwnAdminStep(t *testing.T) {
 		"civo": {
 			man: setup.Manifest{Sandbox: setup.SandboxNone, SandboxWhy: "/dev/kvm is there, but this account isn't in the kvm group", Upgrade: kvm,
 				GVisor:    &setup.GVisor{Why: "this machine's AppArmor doesn't let unprivileged programs make user namespaces", Upgrade: apparmor},
-				Container: &setup.Container{Engine: "/usr/bin/docker", Kind: "docker", Rootless: true, CLI: "/x", Upgrade: podman}},
-			vm: kvm.Command, gv: apparmor.Command, ctr: podman.Command, relogin: true, defaultIsNone: true,
+				Container: &setup.Container{Engine: "/usr/bin/docker", Kind: "docker", Rootless: true, CLI: "/x", AgentUID: 100999}},
+			vm: kvm.Command, gv: apparmor.Command, ctr: "", relogin: true, defaultIsNone: true,
 		},
 		// No /dev/kvm, AppArmor on, and a manifest from before AdminStep,
 		// which copied gVisor's step into Upgrade.
@@ -63,8 +63,8 @@ func TestMachineCardsCarryTheirOwnAdminStep(t *testing.T) {
 			if got != want {
 				t.Errorf("%s: the %s card's admin step is %q, want %q", name, id, got, want)
 			}
-			if s.Available {
-				t.Errorf("%s: %s is available", name, id)
+			if s.Available != (name == "civo" && id == "devcontainer") {
+				t.Errorf("%s: %s available %v", name, id, s.Available)
 			}
 		}
 		if vm := sandboxNamed(m, "vm"); vm.Upgrade != nil && vm.Upgrade.Relogin != c.relogin {
@@ -75,6 +75,10 @@ func TestMachineCardsCarryTheirOwnAdminStep(t *testing.T) {
 		}
 		if s := sandboxNamed(m, "devcontainer"); strings.Contains(s.Why, "sudo") {
 			t.Errorf("%s: a command is buried in the reason: %q", name, s.Why)
+		}
+		// Rootless Docker runs, with a warning that names the agent's uid.
+		if s := sandboxNamed(m, "devcontainer"); name == "civo" && !strings.Contains(s.Warning, "uid 100999") {
+			t.Errorf("civo: dev container warning %q", s.Warning)
 		}
 	}
 	if out := os.Getenv("SMOLMESH_MACHINE_PREVIEW"); out != "" { // for a UI preview

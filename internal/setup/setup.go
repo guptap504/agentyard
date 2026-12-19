@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/smolmesh/smolmesh/internal/userns"
 	"net/http"
 	"os"
 	"os/exec"
@@ -147,6 +148,9 @@ type Options struct {
 	// Userns reports Ubuntu's AppArmor userns restriction (nil: read it
 	// from /proc).
 	Userns func() bool
+	// AgentUID finds the uid rootless Docker's container agent is here
+	// (filled with userns.AgentHostUID).
+	AgentUID func() (int, error)
 	// Username is the account setup runs as (for the upgrade command).
 	Username string
 	// LookPath finds a program on the PATH, runtime/bin excluded.
@@ -178,6 +182,9 @@ func (o *Options) fill() {
 	}
 	if o.KVM == nil {
 		o.KVM = kvmAccess
+	}
+	if o.AgentUID == nil {
+		o.AgentUID = userns.AgentHostUID
 	}
 	if o.Username == "" {
 		if u, err := user.Current(); err == nil {

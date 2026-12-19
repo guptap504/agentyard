@@ -30,8 +30,32 @@ type ContainerEnv struct {
 	// the bind mounts as they are (on macOS the engine's VM maps them).
 	Linux    bool
 	UID, GID int // this user's, for a rootful Linux engine's layer fills
+	// Shared: rootless Docker on Linux, whose container users are
+	// subordinate uids here. The agent stays a normal user (AgentUID here),
+	// and its writable folders are shared with it through ACLs
+	// (internal/userns), its files given back when it stops.
+	Shared   bool
+	AgentUID int
 	// Why says why dev containers can't run here; "" when they can.
 	Why string
+}
+
+// SharedNote is what an agent under rootless Docker should know.
+func SharedNote(uid int) string {
+	return fmt.Sprintf("rootless Docker: the agent stays a normal user, uid %d on this machine. smolmesh shares its project and state folders with that uid through ACLs, and gives its files back to you when it stops; until then, what it creates shows as owned by %d", uid, uid)
+}
+
+// SharedDir is a folder shared with the agent under rootless Docker.
+type SharedDir struct {
+	Path  string `json:"path"`
+	Write bool   `json:"write"`
+}
+
+// Shared is share.json: what the driver shares with the agent's uid
+// before a start, and gives back after it.
+type Shared struct {
+	UID  int         `json:"uid"`
+	Dirs []SharedDir `json:"dirs"`
 }
 
 // Dev container constants. Under a dev container the agent has no network
@@ -75,6 +99,8 @@ type ContainerPlan struct {
 	Relay   Relay    `json:"relay"`
 	// Note is what this kind of sandbox doesn't do that a VM does.
 	Note string `json:"note,omitempty"`
+	// Shared: rootless Docker's sharing (nil: the engine maps the folder).
+	Shared *Shared `json:"shared,omitempty"`
 }
 
 // Relay is relay.json: what the daemon's end of a container's relay
@@ -196,6 +222,11 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 
 	cenv := sandboxEnv(s, env, tools, name)
 	cenv["USER"] = "agent"
+	if c.Shared {
+		// The folders are this user's, which is root inside: git would
+		// call them dubiously owned.
+		cenv["GIT_CONFIG_COUNT"], cenv["GIT_CONFIG_KEY_0"], cenv["GIT_CONFIG_VALUE_0"] = "1", "safe.directory", "*"
+	}
 
 	relay := sandboxRelay(s, env, name)
 	labels := map[string]string{LabelAgent: s.Name, LabelTemplate: hash}
@@ -247,6 +278,22 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 			{Path: cfgFile, Purpose: "the dev container, from the spec: image, mounts, env, --network=none, labels", Content: dcJSON},
 			{Path: filepath.Join(dir, "relay.json"), Purpose: "what the daemon's end of the relay connects: the agent socket, the egress allowlist, the ports", Content: relayJSON},
 		},
+	}
+	if c.Shared {
+		sh := &Shared{UID: c.AgentUID, Dirs: []SharedDir{{ws, true}, {state, true}}}
+		for _, b := range binds {
+			if b[0] != state {
+				sh.Dirs = append(sh.Dirs, SharedDir{b[0], b[2] != "ro"})
+			}
+		}
+		shJSON, err := marshal(sh)
+		if err != nil {
+			return nil, err
+		}
+		p.Container.Shared = sh
+		p.Container.Note = SharedNote(c.AgentUID)
+		p.Container.Files = append(p.Container.Files, RenderedFile{Path: filepath.Join(dir, "share.json"),
+			Purpose: "the folders shared with the agent's uid through ACLs (rootless Docker), and given back when it stops", Content: shJSON})
 	}
 	create := []string{"devcontainer", "up", "--workspace-folder", ws, "--config", cfgFile,
 		"--id-label", LabelAgent + "=" + s.Name, "--id-label", LabelHome + "=" + HomeID(env.Dir),

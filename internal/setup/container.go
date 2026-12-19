@@ -39,6 +39,10 @@ type Container struct {
 	Fix string `json:"fix,omitempty"`
 	// Upgrade is the admin command among those fixes, if there is one.
 	Upgrade *Upgrade `json:"upgrade,omitempty"`
+	// AgentUID: under rootless Docker on Linux, the uid the container's
+	// agent (1000 inside) is on this machine; its folders are shared with
+	// it through ACLs.
+	AgentUID int `json:"agent_uid,omitempty"`
 }
 
 // podmanInstall is the admin step that installs rootless Podman with this
@@ -133,9 +137,11 @@ func DetectContainer(ctx context.Context, o Options) *Container {
 		return c
 	}
 	if o.GOOS == "linux" && c.Kind == "docker" && c.Rootless {
-		// Refused (machine.go): rootless Docker can't map the project
-		// folder to the agent user. Rootless Podman can.
-		c.Upgrade = podmanInstall(o)
+		// The agent is a subordinate uid here: smolmesh shares its
+		// folders with it (internal/userns).
+		if o.AgentUID != nil {
+			c.AgentUID, _ = o.AgentUID()
+		}
 	}
 	c.InVM = o.GOOS == "darwin"
 	c.Node, c.CLI = findCLI(o)
@@ -260,14 +266,6 @@ func ensureContainer(ctx context.Context, o Options, rep *progress.Reporter, ins
 		rep.Skip(StepContainer, msg, nil)
 		return c
 	}
-	if o.GOOS == "linux" && c.Kind == "docker" && c.Rootless {
-		msg := "dev containers: not with rootless Docker " + c.Version + ", which can't give the agent user the project folder"
-		if u := c.Upgrade; u != nil {
-			msg += "; for " + u.Gives + ", an admin runs once: " + u.Command + "; then " + u.Then
-		}
-		rep.Skip(StepContainer, msg, map[string]any{"engine": c.Engine, "rootless": true})
-		return c
-	}
 	if c.CLI == "" {
 		if !install {
 			rep.Info(StepContainer, "the devcontainer CLI "+DevcontainerCLIVersion+" will be installed into "+cliDir(o.Home), nil)
@@ -287,6 +285,14 @@ func ensureContainer(ctx context.Context, o Options, rep *progress.Reporter, ins
 		how = "rootless, as " + o.Username
 	case o.GOOS == "linux":
 		how = "as root on this machine: a container escape would be root here"
+	}
+	if o.GOOS == "linux" && c.Kind == "docker" && c.Rootless {
+		if c.AgentUID <= 0 {
+			rep.Warn(StepContainer, "dev containers: rootless Docker "+c.Version+", but smolmesh couldn't find which uid the agent is on this machine (its daemon's uid_map)", nil)
+			return c
+		}
+		rep.Warn(StepContainer, fmt.Sprintf("dev containers: rootless Docker %s, with a difference: the agent is uid %d on this machine, so smolmesh shares its folders with it through ACLs, and what it creates shows as owned by %d until it stops (rootless Podman or the kvm group avoid this)", c.Version, c.AgentUID, c.AgentUID), map[string]any{"engine": c.Engine, "rootless": true, "agent_uid": c.AgentUID})
+		return c
 	}
 	rep.OK(StepContainer, fmt.Sprintf("dev containers: %s %s (%s), devcontainer CLI %s", c.Kind, c.Version, how, DevcontainerCLIVersion), map[string]any{"engine": c.Engine, "rootless": c.Rootless})
 	return c

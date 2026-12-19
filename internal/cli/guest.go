@@ -11,6 +11,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/guest"
 	"github.com/smolmesh/smolmesh/internal/relay"
 	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/smolmesh/smolmesh/internal/userns"
 )
 
 const guestUsage = `Usage (inside an agent VM; the harness runs these, not you):
@@ -21,6 +22,8 @@ const guestUsage = `Usage (inside an agent VM; the harness runs these, not you):
   smolmesh guest relay [--proxy-port N]
                                 a dev container's end of its relay to the daemon, on stdio:
                                 the agent socket and the HTTPS proxy in, forwarded ports out
+  smolmesh guest reclaim DIR...  (on the host, in rootless Docker's user namespace) give a
+                                stopped agent's files back to this user
 
 Env: SMOLMESH_SOCK (default /run/smolmesh.sock), SMOLMESH_STATE (default /state),
 SMOLMESH_AGENT (a hint only), SMOLMESH_DEBUG=1 (say why on stderr).
@@ -50,6 +53,16 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		})
 		if err != nil {
 			fmt.Fprintf(env.Stderr, "smolmesh guest mcp: %v\n", err)
+			return exitFail
+		}
+		return exitOK
+	case "reclaim":
+		if len(args) < 2 {
+			fmt.Fprint(env.Stderr, guestUsage)
+			return exitUsage
+		}
+		if err := userns.ChownBack(args[1:]); err != nil {
+			fmt.Fprintf(env.Stderr, "smolmesh guest reclaim: %v\n", err)
 			return exitFail
 		}
 		return exitOK

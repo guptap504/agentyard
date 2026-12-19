@@ -11,6 +11,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/atomicfile"
 	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/smolmesh/smolmesh/internal/userns"
 )
 
 // Swapper is the swap proxy, as a dev container's render needs it
@@ -77,7 +78,14 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 		return err
 	}
 	defer root.Close()
-	return atomicfile.WriteIn(root, filepath.Base(p.Container.EnvFile), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	if err := atomicfile.WriteIn(root, filepath.Base(p.Container.EnvFile), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		return err
+	}
+	if sh := p.Container.Shared; sh != nil {
+		// Rootless Docker: what was just written is this user's only.
+		return userns.Share(filepath.Dir(p.Container.EnvFile), sh.UID, true)
+	}
+	return nil
 }
 
 // writeTrust copies the proxy's CA and trust bundle (never its key) into

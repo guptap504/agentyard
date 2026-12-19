@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,6 +29,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/layer"
 	"github.com/smolmesh/smolmesh/internal/spec"
 	"github.com/smolmesh/smolmesh/internal/template"
+	"github.com/smolmesh/smolmesh/internal/userns"
 )
 
 // VMs is the part of smolvm clean needs; *smolvm.CLI implements it.
@@ -1020,6 +1022,13 @@ func (p *Plan) Do(ctx context.Context) Result {
 			if err == nil {
 				err = os.RemoveAll(it.Path)
 				os.Remove(it.Path + ".lock")
+			}
+		}
+		if err != nil && errors.Is(err, fs.ErrPermission) && it.Path != "" {
+			// A rootless Docker agent's private files (another uid's):
+			// give them back to this user, and try again.
+			if rerr := userns.Reclaim(ctx, []string{it.Path}); rerr == nil {
+				err = os.RemoveAll(it.Path)
 			}
 		}
 		if err != nil {

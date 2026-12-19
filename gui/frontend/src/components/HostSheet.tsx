@@ -74,6 +74,7 @@ export function HostSheet() {
                         <span className="font-medium">{s.label}</span>
                         {m.default === s.id && <span className="ml-1.5 rounded bg-muted px-1 text-xs text-muted-foreground">its default</span>}
                         <span className="block text-xs text-muted-foreground select-text">{s.available ? s.detail : `Unavailable: ${s.why}.${s.upgrade ? " One admin command makes it available: see below." : ""}`}</span>
+                        {s.available && s.warning && <span className="mt-1 block text-xs text-amber-700 select-text dark:text-amber-300">{s.warning}</span>}
                       </span>
                     </li>
                   ))}

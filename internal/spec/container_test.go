@@ -143,3 +143,36 @@ func toStrings(v any) []string {
 	}
 	return out
 }
+
+// Rootless Docker: the agent stays uid 1000 inside (a subordinate uid
+// here), and the plan says which folders to share with it.
+func TestContainerPlanRootlessDockerSharesTheFolders(t *testing.T) {
+	_, p, err := containerPlan(t, "projects:\n  a: { path: $ROOT/a, isolation: devcontainer, layers: [go@1.25.5] }\n  b: { path: $ROOT/b }\n",
+		&ContainerEnv{Engine: "docker", Rootless: true, Linux: true, Shared: true, AgentUID: 100999})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dc, _ := p.ContainerConfig()
+	if dc["updateRemoteUserUID"] != false || dc["remoteUser"] != "agent" || slices.ContainsFunc(toStrings(dc["runArgs"]), func(a string) bool { return strings.HasPrefix(a, "--userns") || a == "-u" }) {
+		t.Errorf("rootless docker: %v", dc)
+	}
+	env, _ := dc["containerEnv"].(map[string]any)
+	if env["GIT_CONFIG_KEY_0"] != "safe.directory" || env["GIT_CONFIG_VALUE_0"] != "*" {
+		t.Errorf("git: %v", env)
+	}
+	sh := p.Container.Shared
+	if sh == nil || sh.UID != 100999 || len(sh.Dirs) < 3 || !sh.Dirs[0].Write || !sh.Dirs[1].Write || !strings.HasSuffix(sh.Dirs[1].Path, "/state/a") {
+		t.Fatalf("shared: %+v", sh)
+	}
+	for _, d := range sh.Dirs[2:] {
+		if d.Write {
+			t.Errorf("a read-only mount shared for writing: %+v", d)
+		}
+	}
+	if !strings.Contains(p.Container.Note, "uid 100999") {
+		t.Errorf("note: %q", p.Container.Note)
+	}
+	if !slices.ContainsFunc(p.Container.Files, func(f RenderedFile) bool { return strings.HasSuffix(f.Path, "/share.json") }) {
+		t.Error("no share.json")
+	}
+}

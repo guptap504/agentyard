@@ -191,6 +191,7 @@ type Sandbox struct {
 	Why       string   `json:"why"`     // why it isn't available
 	Upgrade   *Upgrade `json:"upgrade"` // the admin step that would make it available (smolmesh never runs it)
 	Isolated  bool     `json:"isolated"`
+	Warning   string   `json:"warning"` // available, with a difference to know before choosing it
 }
 
 // Upgrade is an admin command to show, with what to do after it.
@@ -224,7 +225,7 @@ type Choice struct {
 func machineOf(m ui.Machine) Machine {
 	out := Machine{Host: m.Host, Platform: m.Platform, Default: m.Default, Sandboxes: []Sandbox{}, Logins: []Login{}, Harnesses: choicesOf(m.Harnesses), Models: map[string][]Choice{}}
 	for _, s := range m.Sandboxes {
-		sb := Sandbox{ID: s.ID, Label: s.Label, Detail: s.Detail, Available: s.Available, Why: s.Why, Isolated: s.Isolated}
+		sb := Sandbox{ID: s.ID, Label: s.Label, Detail: s.Detail, Available: s.Available, Why: s.Why, Isolated: s.Isolated, Warning: s.Warning}
 		if s.Upgrade != nil {
 			sb.Upgrade = &Upgrade{Command: s.Upgrade.Command, Then: s.Upgrade.Then, Gives: s.Upgrade.Gives, Relogin: s.Upgrade.Relogin}
 		}

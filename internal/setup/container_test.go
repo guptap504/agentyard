@@ -12,6 +12,7 @@ import (
 func engines(t *testing.T, pm string, es map[string]string) Options {
 	return Options{
 		Home: t.TempDir(), User: t.TempDir(), GOOS: "linux", GOARCH: "amd64", Username: "civo",
+		AgentUID: func() (int, error) { return 100999, nil },
 		LookPath: func(name string) (string, error) {
 			if _, ok := es[name]; ok || name == pm {
 				return "/opt/fake/" + name, nil
@@ -50,7 +51,7 @@ func TestContainerAdminSteps(t *testing.T) {
 		{"no engine", "apt-get", map[string]string{}, "", "sudo apt-get install -y podman", false},
 		{"no engine, dnf", "dnf", map[string]string{}, "", "sudo dnf install -y podman", false},
 		{"docker down", "apt-get", map[string]string{"docker": "down"}, "", "sudo usermod -aG docker civo", true},
-		{"rootless docker", "apt-get", map[string]string{"docker": "rootless"}, "docker", "sudo apt-get install -y podman", false},
+		{"rootless docker", "apt-get", map[string]string{"docker": "rootless"}, "docker", "", false},
 		{"rootless docker and podman", "apt-get", map[string]string{"docker": "rootless", "podman": "rootless"}, "podman", "", false},
 		{"rootful docker", "apt-get", map[string]string{"docker": "root"}, "docker", "", false},
 	}
@@ -65,6 +66,9 @@ func TestContainerAdminSteps(t *testing.T) {
 		}
 		if cmd != c.command || relogin != c.relogin {
 			t.Errorf("%s: admin step %q (relogin %v), want %q (%v)", c.name, cmd, relogin, c.command, c.relogin)
+		}
+		if c.name == "rootless docker" && got.AgentUID != 100999 {
+			t.Errorf("rootless docker: agent uid %d", got.AgentUID)
 		}
 		if strings.Contains(got.Fix, "sudo") {
 			t.Errorf("%s: a command is buried in the fix: %q", c.name, got.Fix)

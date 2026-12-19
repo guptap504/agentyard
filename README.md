@@ -24,7 +24,7 @@ Phase 2 is complete: scenario 1 runs end to end through the real `smolmesh` bina
 | macOS (Apple silicon) | ✓ | not on macOS | ✓ OrbStack | unit tests only (a live run would start Claude on the Mac's own login) |
 | Linux x86_64 (Ubuntu 24.04, KVM) | ✓ | ✓ with the AppArmor profile | ✓ rootful Docker | setup only (the start was run on arm64) |
 | Linux arm64 (Ubuntu 26.04, no KVM) | no hypervisor | ✓ the default | no engine there | ✓ beside gVisor |
-| Linux x86_64 cloud VM (Ubuntu 26.04, not in the kvm group, AppArmor on, rootless Docker) | admin step shown | admin step shown | refused (rootless Docker), with the reason | ✓ the default |
+| Linux x86_64 cloud VM (Ubuntu 26.04, not in the kvm group, AppArmor on, rootless Docker) | admin step shown | admin step shown | ✓ rootless Docker, with a warning (ACL sharing) | ✓ the default |
 
 **smolmesh never stops an agent on its own.** Stopping the daemon (Ctrl-C, SIGTERM) leaves every agent running; the next daemon adopts them (`unknown` until their next hook). Only `smolmesh stop <project>`, `smolmesh down`, closing the agent's window or `/exit` in it stops one.
 
@@ -54,7 +54,14 @@ On a new machine the first start stops at Claude's own first-run screens (theme,
 **Dev containers** (`isolation: devcontainer`, never the default): the agent runs in a Docker or Podman container instead of a microVM. There's no devcontainer.json in the repo: smolmesh writes one from the agent's settings into `~/.smolmesh/containers/<agent>/`, where the agent can't change it, and runs it with the devcontainer CLI (setup installs a pinned copy, and Node if the machine's is older than 22.12). The template is an image built from the same base and init as the VM templates, and the tool layers are the same folders, shared with VM agents.
 - **What maps:** folders (read-write or read-only), the egress allowlist, the credential swap, ports, CPUs and memory, the env, git identity, the timezone, and every harness but agy.
 - **No network of its own:** the container has `--network=none`, no capabilities and `no-new-privileges`. Hooks, egress and ports go through a relay on the stdio of a `docker exec` (one yamux session; OrbStack can't pass a Mac socket into a container). Egress goes to the daemon's proxy, which allows only the allowlist and swaps in the credential, so the container only ever holds a placeholder and the proxy's CA (never its key). Tools must honour `HTTPS_PROXY`, and plain http is refused.
-- **Disabled, because they don't map:** agy (it runs only in a microVM so far), `rex: vm`, ephemeral workers (each task's fresh clone needs a microVM), and `auth: login` (it falls back to reuse, and says so). Rootless Docker on Linux can't map the project folder to your account, so it's refused; rootless Podman maps it with `keep-id`.
+- **Disabled, because they don't map:** agy (it runs only in a microVM so far), `rex: vm`, ephemeral workers (each task's fresh clone needs a microVM), and `auth: login` (it falls back to reuse, and says so).
+
+**Rootless Docker on Linux** works, with a warning. Rootless Podman maps the agent to your account with `keep-id`. Rootless Docker can't: the agent (uid 1000 inside) is a subordinate uid on the machine, such as 100999. The agent never runs as root. Instead:
+- smolmesh shares the project, the agent's state and its writable folders with that uid through POSIX ACLs. You set those as the files' owner: no root, no `setfacl`. Default ACLs keep what either side creates open to both.
+- When the agent stops, or is removed or purged, smolmesh gives its files back to you. It runs `smolmesh guest reclaim` in rootless Docker's own user namespace, through `nsenter`, which needs no sudo because you own that namespace.
+- Until then, files the agent made show as owned by its uid, and a file it makes private stays private to it.
+
+Setup and the app say all this before you choose it. Rootless Podman, or the kvm group for a microVM, avoid the difference.
 - **How strong:** a container shares the kernel. On a Mac the engine runs in its own Linux VM, so an escape lands in that VM. With rootful Docker on Linux an escape is root on that machine, and the add dialog says so; rootless Podman keeps it to your account.
 - `smolmesh clean` and `remove --purge` delete an agent's container, its generated files and template images nothing uses.
 

@@ -29,6 +29,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/relay"
 	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/smolmesh/smolmesh/internal/userns"
 )
 
 // CLI drives one engine.
@@ -177,6 +178,9 @@ func (c *CLI) Create(ctx context.Context, argv []string) error {
 		return fmt.Errorf("devcontainer up: no %s", cfg)
 	}
 	rep := progress.From(ctx)
+	if err := share(ctx, readShared(filepath.Dir(cfg))); err != nil {
+		return err
+	}
 	out, err := c.runArgv(ctx, argv, func(l string) {
 		if msg := logText(l); msg != "" {
 			rep.Info(progress.StepTemplateOutput, msg, nil)
@@ -204,32 +208,106 @@ func (c *CLI) Create(ctx context.Context, argv []string) error {
 
 // Start starts a container and its relay, and waits for the relay.
 func (c *CLI) Start(ctx context.Context, name string) error {
-	if _, err := c.run(ctx, "start", name); err != nil {
-		return err
-	}
 	out, err := c.run(ctx, "inspect", "--type", "container", "--format", "{{index .Config.Labels \""+spec.LabelAgent+"\"}}", name)
 	if err != nil {
 		return err
 	}
-	return c.ensureRelay(name, strings.TrimSpace(string(out))).Wait(ctx, name, 20*time.Second)
+	agent := strings.TrimSpace(string(out))
+	if agent != "" {
+		// Rootless Docker: what came into its folders since is shared too.
+		if err := share(ctx, readShared(spec.ContainerDir(c.Home, agent))); err != nil {
+			return err
+		}
+	}
+	if _, err := c.run(ctx, "start", name); err != nil {
+		return err
+	}
+	return c.ensureRelay(name, agent).Wait(ctx, name, 20*time.Second)
+}
+
+// share gives a rootless Docker agent's uid its folders (sh nil: none).
+func share(ctx context.Context, sh *spec.Shared) error {
+	if sh == nil {
+		return nil
+	}
+	start := time.Now()
+	for _, d := range sh.Dirs {
+		if err := os.MkdirAll(d.Path, 0o755); err != nil {
+			return err
+		}
+		if err := userns.Share(d.Path, sh.UID, d.Write); err != nil {
+			return err
+		}
+	}
+	progress.From(ctx).Info(progress.StepVM, fmt.Sprintf("shared its folders with uid %d, the agent under rootless Docker (ACLs)  %s", sh.UID, time.Since(start).Round(time.Millisecond)), map[string]any{"uid": sh.UID})
+	return nil
 }
 
 func (c *CLI) Stop(ctx context.Context, name string) error {
 	c.stopRelay(name)
+	agent := c.agentOf(ctx, name)
 	_, err := c.run(ctx, "stop", "-t", "10", name)
 	if err != nil && noSuch(err) {
-		return nil
+		err = nil
+	}
+	if err == nil {
+		err = c.giveBack(ctx, agent)
 	}
 	return err
 }
 
 func (c *CLI) Delete(ctx context.Context, name string) error {
 	c.stopRelay(name)
+	agent := c.agentOf(ctx, name)
 	_, err := c.run(ctx, "rm", "-f", name)
 	if err != nil && noSuch(err) {
-		return nil
+		err = nil
+	}
+	if err == nil {
+		err = c.giveBack(ctx, agent)
 	}
 	return err
+}
+
+// agentOf is a container's agent, from its label ("" if it has none).
+func (c *CLI) agentOf(ctx context.Context, name string) string {
+	out, err := c.run(ctx, "inspect", "--type", "container", "--format", "{{index .Config.Labels \""+spec.LabelAgent+"\"}}", name)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// giveBack gives a stopped agent's files back to this user, under
+// rootless Docker (nothing otherwise).
+func (c *CLI) giveBack(ctx context.Context, agent string) error {
+	if agent == "" {
+		return nil
+	}
+	sh := readShared(spec.ContainerDir(c.Home, agent))
+	if sh == nil {
+		return nil
+	}
+	var dirs []string
+	for _, d := range sh.Dirs {
+		if d.Write {
+			dirs = append(dirs, d.Path)
+		}
+	}
+	return userns.Reclaim(ctx, dirs)
+}
+
+// readShared is a container's share.json (nil: nothing is shared).
+func readShared(dir string) *spec.Shared {
+	b, err := os.ReadFile(filepath.Join(dir, "share.json"))
+	if err != nil {
+		return nil
+	}
+	var sh spec.Shared
+	if json.Unmarshal(b, &sh) != nil || sh.UID <= 0 {
+		return nil
+	}
+	return &sh
 }
 
 // Exec runs a command in a running container, as agent.

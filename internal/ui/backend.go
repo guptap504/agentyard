@@ -91,6 +91,7 @@ type Sandbox struct {
 	Why       string   // why it isn't available
 	Upgrade   *Upgrade // the admin step that would make it available
 	Isolated  bool     // false: the agent runs as the user
+	Warning   string   // available, with a difference to know before choosing it
 }
 
 // Upgrade is an admin step smolmesh shows and never runs.

@@ -195,12 +195,13 @@ func devcontainerSandbox(goos string, c *setup.Container, unset string) ui.Sandb
 		}
 		sb.Upgrade = upgradeOf(c.Upgrade)
 		return sb
-	case goos == "linux" && c.Kind == "docker" && c.Rootless:
-		sb.Why = "rootless Docker can't give the agent user the project folder; rootless Podman can"
-		sb.Upgrade = upgradeOf(c.Upgrade)
-		return sb
 	}
 	sb.Available = true
+	if goos == "linux" && c.Kind == "docker" && c.Rootless {
+		sb.Detail = "Docker, rootless: " + sb.Detail
+		sb.Warning = fmt.Sprintf("Rootless Docker makes the agent uid %d on this machine, not you. smolmesh shares the project and the agent's state with that uid (ACLs, set as you; no root anywhere), and gives the agent's files back to you when it stops. Until then, files it creates show as owned by %d, and a file it creates private stays private to it. Rootless Podman or a microVM don't have this.", c.AgentUID, c.AgentUID)
+		return sb
+	}
 	kind := map[string]string{"docker": "Docker", "podman": "Podman"}[c.Kind]
 	switch {
 	case c.Rootless:

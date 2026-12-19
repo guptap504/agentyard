@@ -18,10 +18,14 @@ func EnvOf(c *setup.Container) *spec.ContainerEnv {
 	if e.Why == "" && !c.Ready() {
 		e.Why = "the devcontainer CLI isn't installed (smolmesh setup)"
 	}
-	if e.Why == "" && e.Linux && !e.Podman && e.Rootless {
+	if e.Linux && !e.Podman && e.Rootless {
 		// Rootless Docker maps this user to root inside, and agent to a
-		// subordinate uid, which can't write the project folder.
-		e.Why = "rootless Docker can't give the agent user the project folder; use rootless Podman or rootful Docker"
+		// subordinate uid: the agent stays that uid, and its folders are
+		// shared with it (internal/userns).
+		e.Shared, e.AgentUID = true, c.AgentUID
+		if e.Why == "" && c.AgentUID <= 0 {
+			e.Why = "rootless Docker: smolmesh couldn't find which uid the agent is on this machine (its daemon's uid_map); smolmesh setup checks again"
+		}
 	}
 	return e
 }

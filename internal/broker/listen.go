@@ -77,6 +77,8 @@ func (b *Broker) listenAgent(addr, name string) error {
 // closed (and their files unlinked), so a new daemon can bind the same
 // paths at once.
 func (b *Broker) closeListeners() {
+	b.closingLns.Lock()
+	defer b.closingLns.Unlock()
 	b.mu.Lock()
 	lns := b.listeners
 	b.listeners = nil

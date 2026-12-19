@@ -175,6 +175,10 @@ type Broker struct {
 	// each agent's listener.
 	listenCtx context.Context
 	listeners map[string]net.Listener
+	// closingLns is held while closeListeners closes sockets: a second
+	// call (Close, and ListenAgents seeing the context end) waits for the
+	// first, so neither returns before the files are gone.
+	closingLns sync.Mutex
 	// agentyard pause (emergency.go): all delivery, or these traces'.
 	pausedAll    bool
 	pausedTraces map[string]bool

@@ -45,7 +45,7 @@ On a new machine the first start stops at Claude's own first-run screens (theme,
 
 An agent can also say so itself: `auth: {claude: {mode: forward}}`.
 
-**Agents without isolation never hold a credential either.** When the account has no Claude login of its own (or the agent forwards one, or names an API key), the daemon runs a swap proxy on loopback. Claude gets a placeholder and `HTTPS_PROXY`; the proxy swaps the real token in on its way to Anthropic, re-reading it on every request, so a token can rotate under a running agent. Any harness can use it: a credential is an env var, the hosts it may go to, and a secret file. The proxy's certificate authority can only vouch for those API hosts, and only the agent's own processes trust it.
+**Agents without isolation never hold a credential either.** When the account has no Claude login of its own (or the agent forwards one, or names an API key), the daemon runs a swap proxy on loopback. Claude gets a placeholder and `HTTPS_PROXY`; the proxy swaps the real token in on its way to Anthropic, re-reading it on every request, so a token can rotate under a running agent. Any harness can use it: a credential is an env var, the hosts it may go to, and a secret file. The proxy's certificate authority can only vouch for those API hosts, and only the agent's own processes trust it. The proxy only serves processes holding its session token (from the agent's private env file), and it scrubs the secret from any response that echoes it.
 
 `smolmesh setup --check` shows what's there and changes nothing. `smolmesh setup` runs it now.
 

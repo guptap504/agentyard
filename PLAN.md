@@ -463,6 +463,18 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
 
     Afterwards the token and the test install were removed, and orb's home matched its snapshot.
   - **Seen, not fixed:** right after the first-run folder-trust prompt, Claude exited once (the agent stopped); the next start came up ready.
+  - **Borrowed from open-source credential proxies** (nono, agent-vault, agent-sandbox.nix, credproxy; none of them refreshes a subscription login or forwards one between machines, which is why ours stays):
+    - **A session token** (nono's `NONO_PROXY_TOKEN`): every CONNECT needs `Proxy-Authorization` with the proxy's 256-bit token (Basic, any user, or Bearer; constant-time; 407 otherwise). It reaches the agent as `HTTPS_PROXY` userinfo, from the 0600 env file. Another account can reach loopback but can't use the proxy, not even as a relay. Live on orb, Claude sent it from the URL, and `curl` without it got 407.
+    - **Response scrubbing** (agent-vault): headers and body of a swapped request's response get the placeholder in place of the secret. The stream holds back only a tail that could still become a secret, so SSE isn't delayed. Swapped requests drop `Accept-Encoding`, so the transport decompresses, and a response still encoded is refused rather than passed unscanned.
+    - **The trust env** (agent-sandbox.nix, nono): `NODE_USE_ENV_PROXY=1` (Node 24+'s fetch), `NODE_EXTRA_CA_CERTS`, and `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` / `CURL_CA_BUNDLE` on a bundle of the daemon's own `SSL_CERT_FILE`, the system roots, then our CA.
+    - **Kept ours:** the CA is name-constrained to the swap hosts (theirs aren't), and only a binding's own placeholder is swapped (agent-sandbox.nix overwrites the header whatever was sent).
+  - **Per-harness facts for the next adapters** (from agent-sandbox.nix's templates and nono's routes): a credential entry is env var, hosts, header, placeholder prefix.
+    - Codex: `OPENAI_API_KEY`, `Authorization: Bearer` to `api.openai.com`, `CODEX_CA_CERTIFICATE` for its CA, `CODEX_HOME`. Run it with `-s danger-full-access`, since it sandboxes itself.
+    - Gemini CLI: `GEMINI_API_KEY`, `x-goog-api-key` to `generativelanguage.googleapis.com`, plus `cloudcode-pa` and `oauth2.googleapis.com` for its login. Set `GEMINI_SANDBOX=false`.
+    - Copilot CLI: `GITHUB_TOKEN` to `githubcopilot.com` and `github.com`.
+    - OpenCode: `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`, plus `opencode.ai` and `models.dev`.
+    - GitHub: `token {}`; GitLab: `Bearer {}`.
+  - **Next: logins made inside the agent** (nono's sandboxed OAuth). The proxy watches the harness's own token endpoint (Claude `platform.claude.com/v1/oauth/token`; Codex `auth.openai.com/oauth/token` and `/api/accounts/deviceauth/token`) and rewrites the access and refresh tokens in the response to placeholders, keeping the real ones. A later refresh request has its placeholder resolved before it goes out. That gives `auth: login` in a VM, and Codex's ChatGPT login, without the agent ever holding a token.
 - **The link protocol** (P7, `spikes/07-ssh-link/`): 50 drops of six kinds during 1000 tasks, plus 5 `kill -9`s of the remote daemon, lost and duplicated nothing.
   - **`link --stdio` is a byte pump** into the remote daemon's socket. It writes a leading `\n` so login-shell banners can't corrupt the stream, exits 3 with `link_error` when no daemon runs, and can autostart one. A dropped link never touches a task.
   - **Symmetric sessions:** the dialer sends `hello` (proto, host_id, incarnation), and the newest hello from a host replaces its older session. A `cards` snapshot follows, then versioned `card` updates, with a gap triggering a new snapshot.

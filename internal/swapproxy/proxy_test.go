@@ -43,8 +43,17 @@ func upstream(t *testing.T) (*httptest.Server, *x509.CertPool) {
 	cert, _ := x509.ParseCertificate(der)
 	pool := x509.NewCertPool()
 	pool.AddCert(cert)
+	// It answers reversed, which the scrub can't recognise, so a test can
+	// still see what was swapped in; /echo answers verbatim, in a header and
+	// the body, for the scrub to catch.
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, r.Host+" auth="+r.Header.Get("Authorization")+" key="+r.Header.Get("X-Api-Key"))
+		got := r.Host + " auth=" + r.Header.Get("Authorization") + " key=" + r.Header.Get("X-Api-Key")
+		if r.URL.Path == "/echo" {
+			w.Header().Set("X-Echo", got)
+			io.WriteString(w, got)
+			return
+		}
+		io.WriteString(w, reverse(got))
 	}))
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
 	srv.StartTLS()
@@ -78,17 +87,35 @@ func client(t *testing.T, p *Proxy, upRoots *x509.CertPool) *http.Client {
 	return &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u), TLSClientConfig: &tls.Config{RootCAs: pool}}}
 }
 
+func reverse(s string) string {
+	r := []rune(s)
+	for i, j := 0, len(r)-1; i < j; i, j = i+1, j-1 {
+		r[i], r[j] = r[j], r[i]
+	}
+	return string(r)
+}
+
+// get returns the upstream's answer, un-reversed.
 func get(t *testing.T, c *http.Client, host string, h http.Header) (int, string) {
 	t.Helper()
-	req, _ := http.NewRequest("GET", "https://"+host+"/v1/messages", nil)
+	code, body, _ := fetch(t, c, "https://"+host+"/v1/messages", h)
+	if code == 200 {
+		body = reverse(body)
+	}
+	return code, body
+}
+
+func fetch(t *testing.T, c *http.Client, url string, h http.Header) (int, string, http.Header) {
+	t.Helper()
+	req, _ := http.NewRequest("GET", url, nil)
 	req.Header = h
 	res, err := c.Do(req)
 	if err != nil {
-		t.Fatalf("%s: %v", host, err)
+		t.Fatalf("%s: %v", url, err)
 	}
 	defer res.Body.Close()
 	b, _ := io.ReadAll(res.Body)
-	return res.StatusCode, string(b)
+	return res.StatusCode, string(b), res.Header
 }
 
 func TestSwap(t *testing.T) {
@@ -137,6 +164,23 @@ func TestSwap(t *testing.T) {
 	if code, body := get(t, c, other, http.Header{"Authorization": {"Bearer " + ph}}); code != 200 || !strings.Contains(body, "auth=Bearer "+ph) {
 		t.Errorf("splice: %d %q", code, body)
 	}
+	// An upstream that echoes the secret: the agent gets its placeholder.
+	os.WriteFile(secret, []byte("real-token-echoed"), 0o600)
+	code, body, hdr := fetch(t, c, "https://"+anthropic+"/echo", http.Header{"Authorization": {"Bearer " + ph}})
+	if code != 200 || strings.Contains(body+hdr.Get("X-Echo"), "real-token") || !strings.Contains(body, "auth=Bearer "+ph) || !strings.Contains(hdr.Get("X-Echo"), ph) {
+		t.Errorf("echo scrubbed: %d %q %q", code, body, hdr.Get("X-Echo"))
+	}
+	// Without the session token the proxy refuses even to tunnel.
+	u, _ := url.Parse(strings.Replace(p.URL(), "smolmesh:"+p.token+"@", "", 1))
+	bare := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u), TLSClientConfig: &tls.Config{RootCAs: roots}}}
+	if _, err := bare.Get("https://" + other + "/"); err == nil || !strings.Contains(err.Error(), "Proxy Authentication Required") {
+		t.Errorf("no session token: %v", err)
+	}
+	u.User = url.UserPassword("x", strings.Repeat("0", 64))
+	if _, err := bare.Get("https://" + other + "/"); err == nil {
+		t.Error("a wrong session token tunnelled")
+	}
+
 	// No secret: a clear error, not the placeholder upstream.
 	os.Remove(secret)
 	if code, body := get(t, c, anthropic, http.Header{"Authorization": {"Bearer " + ph}}); code != 502 || !strings.Contains(body, "isn't available") {
@@ -189,4 +233,55 @@ func mustRead(t *testing.T, p string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// The scrub catches a secret split across reads, and holds back only what
+// could still become one, so a stream isn't delayed otherwise.
+func TestScrubber(t *testing.T) {
+	pairs := [][2]string{{"SECRETTOKEN", "PH"}}
+	r, w := io.Pipe()
+	s := &scrubber{r: r, pairs: pairs}
+	got := make(chan string, 8)
+	go func() {
+		buf := make([]byte, 64)
+		for {
+			n, err := s.Read(buf)
+			if n > 0 {
+				got <- string(buf[:n])
+			}
+			if err != nil {
+				close(got)
+				return
+			}
+		}
+	}()
+	next := func() string {
+		select {
+		case g := <-got:
+			return g
+		case <-time.After(2 * time.Second):
+			return "(nothing)"
+		}
+	}
+	w.Write([]byte("data: hello\n\n"))
+	if g := next(); g != "data: hello\n\n" {
+		t.Errorf("an event that can't start a secret waits: %q", g)
+	}
+	w.Write([]byte("x SECRET"))
+	if g := next(); g != "x " {
+		t.Errorf("before a possible secret: %q", g)
+	}
+	w.Write([]byte("TOKEN y"))
+	if g := next(); g != "PH y" {
+		t.Errorf("a secret split across reads: %q", g)
+	}
+	w.Write([]byte(" SECRE"))
+	w.Close()
+	var rest string
+	for g := range got {
+		rest += g
+	}
+	if rest != " SECRE" {
+		t.Errorf("a tail that never became a secret, at EOF: %q", rest)
+	}
 }

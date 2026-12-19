@@ -125,12 +125,19 @@ func (h Harness) swapEnv(ctx context.Context, s *spec.Spec, p *spec.Plan) ([]str
 	if err != nil {
 		return nil, fmt.Errorf("the swap proxy: %w", err)
 	}
+	// Every runtime's way to the proxy and to trusting its CA (the set
+	// agent-sandbox.nix and nono settle on): Node's own fetch follows the
+	// proxy variables only with NODE_USE_ENV_PROXY (Node 24+); OpenSSL,
+	// curl, Python and Go read the bundle, which keeps the usual roots.
 	lines = append(lines,
 		"HTTPS_PROXY="+shq(px.URL()), "https_proxy="+shq(px.URL()),
+		"NODE_USE_ENV_PROXY=1",
 		"NODE_EXTRA_CA_CERTS="+shq(px.CAFile()),
 		"unset NO_PROXY no_proxy HTTP_PROXY http_proxy ALL_PROXY all_proxy")
 	if b, err := px.BundleFile(); err == nil {
-		lines = append(lines, "SSL_CERT_FILE="+shq(b))
+		for _, v := range []string{"SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"} {
+			lines = append(lines, v+"="+shq(b))
+		}
 	}
 	if len(p.HostUnset) > 0 {
 		lines = append(lines, "unset "+strings.Join(p.HostUnset, " "))

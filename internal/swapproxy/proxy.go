@@ -18,8 +18,10 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -63,6 +65,7 @@ type Proxy struct {
 	o        Options
 	ca       *ca
 	ln       net.Listener
+	token    string // the session token every CONNECT must carry (Proxy-Authorization)
 	mu       sync.Mutex
 	bindings []Binding
 	mitm     *chanListener
@@ -85,6 +88,9 @@ func Start(ctx context.Context, o Options) (*Proxy, error) {
 		return nil, fmt.Errorf("swap proxy CA: %w", err)
 	}
 	p := &Proxy{o: o, ca: c, mitm: newChanListener()}
+	if p.token, err = loadToken(filepath.Join(o.Dir, "token")); err != nil {
+		return nil, err
+	}
 	if b, err := os.ReadFile(p.bindingsFile()); err == nil {
 		_ = json.Unmarshal(b, &p.bindings)
 	}
@@ -125,9 +131,10 @@ func Start(ctx context.Context, o Options) (*Proxy, error) {
 			host := pr.In.Context().Value(ctxKey{}).(string)
 			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "https", host, host
 		},
-		Transport:     tr,
-		FlushInterval: -1, // streamed responses (SSE) as they come
-		ErrorLog:      nil,
+		Transport:      tr,
+		FlushInterval:  -1, // streamed responses (SSE) as they come
+		ErrorLog:       nil,
+		ModifyResponse: scrubResponse,
 	}
 	srv := &http.Server{
 		Handler: http.HandlerFunc(p.serveSwap),
@@ -155,27 +162,73 @@ func Start(ctx context.Context, o Options) (*Proxy, error) {
 	return p, nil
 }
 
-// URL is the HTTPS_PROXY value.
-func (p *Proxy) URL() string { return "http://" + p.ln.Addr().String() }
+// URL is the HTTPS_PROXY value. It carries the session token as userinfo,
+// so only a process that was given it can use the proxy at all (another
+// account on the machine can reach loopback, but not read the agent's
+// env file).
+func (p *Proxy) URL() string { return "http://smolmesh:" + p.token + "@" + p.ln.Addr().String() }
+
+// loadToken reads the proxy's session token, or makes one: 32 random
+// bytes, kept across daemon restarts so running agents keep working.
+func loadToken(path string) (string, error) {
+	if b, err := os.ReadFile(path); err == nil {
+		if t := strings.TrimSpace(string(b)); len(t) == 64 {
+			return t, nil
+		}
+	}
+	r := make([]byte, 32)
+	if _, err := rand.Read(r); err != nil {
+		return "", err
+	}
+	t := hex.EncodeToString(r)
+	return t, atomicfile.Write(path, []byte(t+"\n"), 0o600)
+}
+
+// authorized checks a CONNECT's Proxy-Authorization (Basic, any user, the
+// token as password; or Bearer), in constant time.
+func (p *Proxy) authorized(h string) bool {
+	var got string
+	switch scheme, rest, _ := strings.Cut(h, " "); strings.ToLower(scheme) {
+	case "basic":
+		b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(rest))
+		if err != nil {
+			return false
+		}
+		_, got, _ = strings.Cut(string(b), ":")
+	case "bearer":
+		got = strings.TrimSpace(rest)
+	default:
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(p.token)) == 1
+}
 
 // CAFile is the interception CA alone (NODE_EXTRA_CA_CERTS).
 func (p *Proxy) CAFile() string { return filepath.Join(p.o.Dir, "ca.pem") }
 
-// BundleFile is the system's roots plus the CA, for SSL_CERT_FILE, which
-// replaces the roots rather than adding to them.
+// BundleFile is a trust bundle for SSL_CERT_FILE and its kin, which
+// replace the roots rather than add to them: the roots the daemon itself
+// was given (its SSL_CERT_FILE, e.g. a company's), the system's, then the
+// CA (as nono builds its bundle).
 func (p *Proxy) BundleFile() (string, error) {
-	var sys []byte
+	var out []byte
+	if f := os.Getenv("SSL_CERT_FILE"); f != "" {
+		if b, err := os.ReadFile(f); err == nil {
+			out = append(append(out, b...), '\n')
+		}
+	}
+	found := false
 	for _, f := range systemBundles {
 		if b, err := os.ReadFile(f); err == nil {
-			sys = b
+			out, found = append(append(out, b...), '\n'), true
 			break
 		}
 	}
-	if sys == nil {
+	if !found {
 		return "", errors.New("no system CA bundle found to add to")
 	}
 	path := filepath.Join(p.o.Dir, "bundle.pem")
-	return path, atomicfile.Write(path, append(append(sys, '\n'), p.ca.pem()...), 0o644)
+	return path, atomicfile.Write(path, append(out, p.ca.pem()...), 0o644)
 }
 
 var systemBundles = []string{
@@ -249,6 +302,11 @@ func (p *Proxy) handle(c net.Conn) {
 		return
 	}
 	_ = c.SetReadDeadline(time.Time{})
+	if !p.authorized(req.Header.Get("Proxy-Authorization")) {
+		fmt.Fprintf(c, "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"smolmesh\"\r\nContent-Length: 0\r\n\r\n")
+		c.Close()
+		return
+	}
 	if req.Method != http.MethodConnect {
 		// Plain http:// through a proxy: there's nothing to swap there
 		// (a secret never goes over cleartext), so refuse it.
@@ -313,6 +371,7 @@ func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var swapped []string
+	var pairs [][2]string // secret → placeholder, for the response's scrub
 	for _, b := range p.snapshot() {
 		var hit []string
 		for name, vs := range r.Header {
@@ -340,6 +399,7 @@ func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
 		}
 		s := strings.TrimSpace(string(secret))
 		clear(secret)
+		pairs = append(pairs, [2]string{s, b.Placeholder})
 		for _, name := range hit {
 			vs := r.Header[name]
 			for i, v := range vs {
@@ -350,6 +410,10 @@ func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(swapped) > 0 {
 		p.o.Log.Debug("credential swap", "host", host, "path", r.URL.Path, "bindings", swapped)
+		// A body the scrub can read: with no Accept-Encoding the transport
+		// asks for gzip itself and hands back the decompressed body.
+		r.Header.Del("Accept-Encoding")
+		r = r.WithContext(context.WithValue(r.Context(), scrubKey{}, pairs))
 	}
 	p.rp.ServeHTTP(w, r)
 }

@@ -55,6 +55,11 @@ type Layer struct {
 	// Hosts are where the recipe downloads from: the fill VM's egress
 	// allowlist, nothing else.
 	Hosts []string `json:"hosts"`
+	// Fixed: the tool writes its own path into its files (pyenv's shims,
+	// conda's prefix, scripts' #! lines), so the recipe installs at the
+	// layer's guest path itself ($L is Guest()), on the fill VM's disk.
+	// Such a layer can't have Needs: /opt/layers isn't mounted for it.
+	Fixed bool `json:"fixed,omitempty"`
 }
 
 // Key names the layer's folder: name-version-arch-<recipe hash>, so a
@@ -109,7 +114,17 @@ var (
 	// Python may be pinned to a minor (3.13): its newest patch at fill
 	// time is then cached under it.
 	pyVer = regexp.MustCompile(`^3\.\d+(\.\d+)?$`)
+	// Miniforge's releases: 26.9.4-2.
+	condaVer = regexp.MustCompile(`^\d+\.\d+\.\d+(-\d+)?$`)
 )
+
+// PyenvTag is the pyenv release a pyenv layer clones.
+const PyenvTag = "v2.9.1"
+
+// PyenvBuildDeps are what pyenv needs to build CPython (its wiki's list,
+// for Debian), in the fill VM only. Not tk-dev: _tkinter would link Tk,
+// which agents' VMs don't have.
+var PyenvBuildDeps = []string{"libssl-dev", "zlib1g-dev", "libbz2-dev", "libreadline-dev", "libsqlite3-dev", "libncurses-dev", "xz-utils", "libxml2-dev", "libxmlsec1-dev", "libffi-dev", "liblzma-dev", "uuid-dev"}
 
 // uvFill is the uv that installs a python layer (not the agent's: that's
 // the uv layer, at the project's version).
@@ -182,6 +197,46 @@ cd "$L/python/bin" && { [ -e python ] || ln -s python3 python; }
 for d in "$L"/python/lib/python3.*/; do printf '[externally-managed]\nError=This Python is a read-only smolmesh layer: make a venv first (python3 -m venv .venv), or use uv.\n' > "$d/EXTERNALLY-MANAGED"; done
 "$L/python/bin/python3" --version | grep -F 'Python %s'`, uvFill, v, v),
 			Hosts: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"},
+		}
+	}},
+	"pyenv": {"Python (pyenv)", pyVer, func(v, arch string) Layer {
+		return Layer{
+			Bin: []string{"pyenv/bin", "pyenv/shims"},
+			Env: []string{"PYENV_ROOT=$LAYER/pyenv"},
+			// pyenv at a pinned release, and CPython built from source by it
+			// (a few minutes, once), set as pyenv's global version. Its build
+			// deps are the fill VM's only; what it links at run time is in the
+			// base packages. Marked externally managed, as python@ is.
+			Fill: fmt.Sprintf(`export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -yqq --no-install-recommends %s >/dev/null
+git clone -q --depth 1 --branch %s https://github.com/pyenv/pyenv "$L/pyenv"
+rm -rf "$L/pyenv/.git"
+export PYENV_ROOT="$L/pyenv"
+"$PYENV_ROOT/bin/pyenv" install %s
+"$PYENV_ROOT/bin/pyenv" versions --bare | head -1 > "$PYENV_ROOT/version"
+"$PYENV_ROOT/bin/pyenv" rehash
+for d in "$PYENV_ROOT"/versions/*/lib/python3.*/; do printf '[externally-managed]\nError=This Python is a read-only smolmesh layer: make a venv first (python3 -m venv .venv).\n' > "$d/EXTERNALLY-MANAGED"; done
+"$PYENV_ROOT/shims/python3" --version | grep -F 'Python %s'`, strings.Join(PyenvBuildDeps, " "), PyenvTag, v, v),
+			Hosts: []string{"deb.debian.org", "github.com", "www.python.org"},
+			Fixed: true,
+		}
+	}},
+	"conda": {"conda (Miniforge)", condaVer, func(v, arch string) Layer {
+		return Layer{
+			Bin: []string{"conda/condabin"},
+			// The base env is read-only: environments and the package cache
+			// go to the agent's home.
+			Env: []string{"CONDA_ENVS_PATH=/home/agent/.conda/envs", "CONDA_PKGS_DIRS=/home/agent/.conda/pkgs"},
+			Fill: fmt.Sprintf(`t=x86_64; [ "$ARCH" = arm64 ] && t=aarch64
+curl -fsSL -o /tmp/miniforge.sh https://github.com/conda-forge/miniforge/releases/download/%s/Miniforge3-%s-Linux-$t.sh
+bash /tmp/miniforge.sh -b -p "$L/conda"
+"$L/conda/bin/conda" clean -afy >/dev/null
+# Its terminfo has x and X: a case-insensitive host can't keep both.
+rm -rf "$L/conda/share/terminfo"
+"$L/conda/condabin/conda" --version`, v, v),
+			Hosts: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"},
+			Fixed: true,
 		}
 	}},
 	"uv": {"uv", semver, func(v, arch string) Layer {
@@ -300,7 +355,11 @@ func Resolve(refs []string, arch string) ([]Layer, error) {
 func FillScript(l Layer, out string, needs []string) string {
 	var b strings.Builder
 	b.WriteString("set -eu\n")
-	fmt.Fprintf(&b, "L=/tmp/smolmesh-layer ARCH=%s\nexport L ARCH\n", l.Arch)
+	stage := "/tmp/smolmesh-layer"
+	if l.Fixed {
+		stage = l.Guest() // where agents will see it
+	}
+	fmt.Fprintf(&b, "L=%s ARCH=%s\nexport L ARCH\n", shQuote(stage), l.Arch)
 	if len(needs) > 0 {
 		fmt.Fprintf(&b, "export PATH=%s:$PATH\n", strings.Join(needs, ":"))
 	}

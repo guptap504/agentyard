@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/detect"
 	"github.com/smolmesh/smolmesh/internal/layer"
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/spec"
@@ -22,13 +23,14 @@ func (l *stringList) String() string     { return strings.Join(*l, ",") }
 func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 
 func runAdd(args []string, env Env) error {
-	fs := newFlagSet("add", "add <path> [--name NAME] [--peer AGENT]… [--no-detect]", env)
+	fs := newFlagSet("add", "add <path> [--name NAME] [--peer AGENT]… [--python uv|pyenv|conda] [--no-detect]", env)
 	name := fs.String("name", "", "project name (default: the folder's name)")
 	var peers stringList
 	fs.Var(&peers, "peer", "let the new agent and this one message each other (repeatable)")
 	harness := fs.String("harness", "", "the coding agent to run: claude (default) or agy")
 	model := fs.String("model", "", "the model id, e.g. sonnet or gemini-3.6-flash-low (default: the harness's)")
 	noDetect := fs.Bool("no-detect", false, "don't detect the project's toolchain (Go, Node, Python, Rust, …) for its template")
+	python := fs.String("python", "", "a Python project's environment: uv, pyenv or conda (default: conda for an environment.yml, else uv)")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return flagErr(err)
@@ -36,7 +38,10 @@ func runAdd(args []string, env Env) error {
 	if len(pos) != 1 {
 		return usagef("add takes one folder, e.g. smolmesh add ~/code/backend")
 	}
-	plan, err := env.planAdd(addRequest{Path: pos[0], Name: *name, Harness: *harness, Model: *model, Peers: peers, NoDetect: *noDetect})
+	if msg := detect.PyFlavorProblem(*python); msg != "" {
+		return usagef("--%s", msg)
+	}
+	plan, err := env.planAdd(addRequest{Path: pos[0], Name: *name, Harness: *harness, Model: *model, Peers: peers, NoDetect: *noDetect, Python: *python})
 	if err != nil {
 		return err
 	}
@@ -58,6 +63,7 @@ type addRequest struct {
 	Peers                      []string
 	NoDetect                   bool
 	Isolation, Auth            string // written after the entry (ProjectUpdate)
+	Python                     string // detection's Python environment: "" (it picks), uv, pyenv or conda
 }
 
 // addPlan is an add worked out but not written: the folder, the name, what
@@ -133,7 +139,7 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 		}
 		m.Projects = append(m.Projects, p)
 		if s, err := spec.Resolve(m, name); err == nil {
-			plan := planToolchain(s, p, rs, dir)
+			plan := planToolchain(s, p, rs, dir, detect.Options{Python: req.Python})
 			tp = &plan
 		}
 		m.Projects = m.Projects[:len(m.Projects)-1]

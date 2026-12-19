@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Bell,
   Bot,
+  Boxes,
   Brain,
   Clock,
   Cpu,
@@ -16,6 +17,7 @@ import {
   Hourglass,
   Inbox,
   KeyRound,
+  Layers,
   ListChecks,
   ListOrdered,
   MemoryStick,
@@ -87,6 +89,15 @@ const permsOf = (vmLess: boolean): Opt[] => [
 ];
 
 export const VM_ONLY = "VM only.";
+
+// PYTHON is where a Python project's Python comes from: each is a shared,
+// read-only tool layer. The add dialog also offers Automatic ("").
+export const PYTHON: Opt[] = [
+  { value: "uv", label: "uv", detail: "a standalone CPython at the project's version, and uv for venvs and installs", icon: Zap },
+  { value: "pyenv", label: "pyenv", detail: "CPython built by pyenv, which .python-version files steer", icon: Layers },
+  { value: "conda", label: "conda", detail: "Miniforge (conda and mamba, conda-forge); environments go in the agent's home", icon: Boxes },
+];
+export const PYTHON_AUTO: Opt = { value: "", label: "Automatic", detail: "conda for an environment.yml, else uv", icon: Sparkles };
 
 export type SettingsTabsProps = {
   st: Settings;
@@ -251,6 +262,24 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
             <Combo value={st.memory} onChange={up("memory")} options={MEMORY} search="Search, or type MiB…" label="Memory" check={(v) => (/^\d+$/.test(v) ? "" : "Memory in MiB, e.g. 6144.")} />
           </Row>
         </Section>
+        {(st.python || (st.layers?.length ?? 0) > 0) && (
+          <Section icon={Layers} title="Tool layers" hint="Shared, read-only toolchains detection gave it: filled once, used by every agent that lists them.">
+            {(st.layers?.length ?? 0) > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {st.layers!.map((l) => (
+                  <span key={l} className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs">
+                    {l}
+                  </span>
+                ))}
+              </div>
+            )}
+            {st.python && (
+              <Row group label="Python" icon={Boxes} disabled={vmLess && VM_ONLY} hint="Changing it re-runs detection with that environment, which swaps its layers.">
+                <OptionSelect value={st.python} onChange={up("python")} options={PYTHON} label="Python environment" />
+              </Row>
+            )}
+          </Section>
+        )}
         <Section icon={Hourglass} title="Template setup">
           <Row
             label="Setup"

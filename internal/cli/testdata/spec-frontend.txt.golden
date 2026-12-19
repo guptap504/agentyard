@@ -19,7 +19,7 @@ agent
   peers              backend  [mesh]
   reads              backend  [mesh]
 
-toolchain  template d3b7ee02c907
+toolchain  template cf57240d0cb5
   image              ghcr.io/smolmesh/agent-base:latest  [defaults]
   init               -
   mcp_packages       -
@@ -38,25 +38,25 @@ access
   tabs               vm  [built-in]
 
 spawn plan (what starting this agent from stopped would run)
-1. template ~/.smolmesh/templates/d3b7ee02c907.smolmachine
+1. template ~/.smolmesh/templates/cf57240d0cb5.smolmachine
    if it doesn't exist, build it (about a minute; the message waits, the sender sees building):
-     write ~/.smolmesh/templates/build/d3b7ee02c907/Smolfile  (build machine: image, init)
-     write ~/.smolmesh/templates/build/d3b7ee02c907/init.sh  (toolchain install: base packages, spec init, MCP packages (claude 2.1.351 is a layer))
+     write ~/.smolmesh/templates/build/cf57240d0cb5/Smolfile  (build machine: image, init)
+     write ~/.smolmesh/templates/build/cf57240d0cb5/init.sh  (toolchain install: base packages, spec init, MCP packages (claude 2.1.351 is a layer))
      $ smolvm machine create \
-         --name smolmesh-build-d3b7ee02c907 \
-         --smolfile $HOME/.smolmesh/templates/build/d3b7ee02c907/Smolfile
-     $ smolvm machine start --name smolmesh-build-d3b7ee02c907
-     $ smolvm machine stop --name smolmesh-build-d3b7ee02c907
-     $ smolvm machine update --name smolmesh-build-d3b7ee02c907 --outbound-localhost-only
+         --name smolmesh-build-cf57240d0cb5 \
+         --smolfile $HOME/.smolmesh/templates/build/cf57240d0cb5/Smolfile
+     $ smolvm machine start --name smolmesh-build-cf57240d0cb5
+     $ smolvm machine stop --name smolmesh-build-cf57240d0cb5
+     $ smolvm machine update --name smolmesh-build-cf57240d0cb5 --outbound-localhost-only
      $ smolvm pack create \
-         --from-vm smolmesh-build-d3b7ee02c907 \
-         -o $HOME/.smolmesh/templates/d3b7ee02c907
-     $ smolvm machine delete --name smolmesh-build-d3b7ee02c907 -f
+         --from-vm smolmesh-build-cf57240d0cb5 \
+         -o $HOME/.smolmesh/templates/cf57240d0cb5
+     $ smolvm machine delete --name smolmesh-build-cf57240d0cb5 -f
    layer Claude Code 2.1.351  ~/.smolmesh/layers/claude-2.1.351-arm64-b122f105
    if it doesn't exist, fill it once (seconds plus the download from claude.ai, downloads.claude.ai; shared, read-only at /opt/layers/claude-2.1.351-arm64-b122f105):
      $ smolvm machine create \
          --name smolmesh-layer-claude-2-1-351-arm64-b122f105 \
-         --from $HOME/.smolmesh/templates/d3b7ee02c907.smolmachine \
+         --from $HOME/.smolmesh/templates/cf57240d0cb5.smolmachine \
          -u root \
          -v $HOME/.smolmesh/layers/.fill-claude-2.1.351-arm64-b122f105:/out \
          -v $HOME/.smolmesh/layers:/opt/layers:ro \
@@ -75,13 +75,13 @@ spawn plan (what starting this agent from stopped would run)
        cp -L "$HOME/.local/bin/claude" "$L/bin/claude"
        "$L/bin/claude" --version | grep -F 2.1.351
 2. instance frontend-agent
-   if it exists with labels smolmesh.agent=frontend, smolmesh.template=d3b7ee02c907, smolmesh.create=<create-hash>:
+   if it exists with labels smolmesh.agent=frontend, smolmesh.template=cf57240d0cb5, smolmesh.create=<create-hash>:
      $ smolvm machine start --name frontend-agent
    otherwise (recreate from the template; delete only if it exists):
      $ smolvm machine delete --name frontend-agent -f
      $ smolvm machine create \
          --name frontend-agent \
-         --from $HOME/.smolmesh/templates/d3b7ee02c907.smolmachine \
+         --from $HOME/.smolmesh/templates/cf57240d0cb5.smolmachine \
          -u agent \
          -w /workspace \
          -v $HOME/code/frontend:/workspace \
@@ -110,7 +110,7 @@ spawn plan (what starting this agent from stopped would run)
          --secret-file SMOLMESH_CLAUDE_TOKEN=$HOME/.smolmesh/secrets/claude-access-token \
          --credential claude=SMOLMESH_CLAUDE_TOKEN@api.anthropic.com \
          --label smolmesh.agent=frontend \
-         --label smolmesh.template=d3b7ee02c907 \
+         --label smolmesh.template=cf57240d0cb5 \
          --label smolmesh.create=<create-hash> \
          --label smolmesh.home=<home-id>
      $ smolvm machine start --name frontend-agent

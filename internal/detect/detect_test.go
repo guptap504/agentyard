@@ -115,7 +115,7 @@ func TestScanOthers(t *testing.T) {
 		t.Errorf("uv: init %q, layers %v", p.Init, p.Layers)
 	}
 	// No version asked for: Debian's minor, as a layer.
-	if p := Propose(Scan(project(t, map[string]string{"requirements.txt": "flask\n"}))); !reflect.DeepEqual(p.Layers, []string{"python@" + DebianPy}) || len(p.Init) != 0 {
+	if p := Propose(Scan(project(t, map[string]string{"requirements.txt": "flask\n"}))); !reflect.DeepEqual(p.Layers, []string{"uv@" + UVVersion, "python@" + DebianPy}) || len(p.Init) != 0 {
 		t.Errorf("pip: init %q, layers %v", p.Init, p.Layers)
 	}
 	// Not a CPython version: Debian's python3 and a note, as before.
@@ -127,7 +127,7 @@ func TestScanOthers(t *testing.T) {
 	}
 	// An exact .python-version is the layer's version.
 	fs := Scan(project(t, map[string]string{"requirements.txt": "flask\n", ".python-version": "3.11.4\n"}))
-	if len(fs) != 1 || fs[0].Tool != "python" || fs[0].Layer != "python@3.11.4" || fs[0].Note != "" {
+	if len(fs) != 2 || fs[1].Tool != "python" || fs[1].Layer != "python@3.11.4" || fs[1].Note != "" {
 		t.Errorf("pip: %+v", fs)
 	}
 	// Rust: a layer at the pinned version; a toolchain file's channel wins.
@@ -185,5 +185,37 @@ func TestPnpmWithoutNodeLayer(t *testing.T) {
 	p := Propose(noNode)
 	if len(p.Layers) != 0 || len(p.Init) != 1 || !strings.Contains(p.Init[0], "pnpm@9.12.0") {
 		t.Errorf("proposal = %+v", p)
+	}
+}
+
+// Python's environment: uv unless the project has an environment.yml
+// (conda), or whichever the user picks; each is a layer.
+func TestPythonEnvironments(t *testing.T) {
+	req := map[string]string{"requirements.txt": "flask\n", ".python-version": "3.12\n"}
+	cases := []struct {
+		name   string
+		files  map[string]string
+		python string
+		layers []string
+		egress []string
+	}{
+		{"auto: uv", req, "", []string{"uv@" + UVVersion, "python@3.12"}, []string{"pypi.org", "files.pythonhosted.org"}},
+		{"pyenv", req, PyPyenv, []string{"pyenv@3.12"}, []string{"pypi.org", "files.pythonhosted.org"}},
+		{"conda", req, PyConda, []string{"conda@" + MiniforgeVersion}, []string{"conda.anaconda.org", "pypi.org", "files.pythonhosted.org"}},
+		{"auto: conda for environment.yml", map[string]string{"environment.yml": "name: x\n"}, "", []string{"conda@" + MiniforgeVersion}, []string{"conda.anaconda.org", "pypi.org", "files.pythonhosted.org"}},
+		{"uv over environment.yml", map[string]string{"environment.yml": "name: x\n"}, PyUV, []string{"uv@" + UVVersion, "python@" + DebianPy}, []string{"pypi.org", "files.pythonhosted.org"}},
+	}
+	for _, tc := range cases {
+		p := Propose(ScanWith(project(t, tc.files), Options{Python: tc.python}))
+		if !reflect.DeepEqual(p.Layers, tc.layers) || len(p.Init) != 0 || !reflect.DeepEqual(p.EgressNames(), tc.egress) {
+			t.Errorf("%s: layers %v, init %q, egress %v", tc.name, p.Layers, p.Init, p.EgressNames())
+		}
+	}
+	// pyenv for a version no layer has falls back to Debian's python3.
+	if p := Propose(ScanWith(project(t, map[string]string{"requirements.txt": "", ".python-version": "pypy3.10\n"}), Options{Python: PyPyenv})); len(p.Layers) != 0 || len(p.Init) != 1 {
+		t.Errorf("pyenv pypy: layers %v, init %q", p.Layers, p.Init)
+	}
+	if PyFlavorProblem("poetry") == "" || PyFlavorProblem("conda") != "" || PyFlavorProblem("") != "" {
+		t.Error("PyFlavorProblem")
 	}
 }

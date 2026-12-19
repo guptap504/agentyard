@@ -390,7 +390,7 @@ func (s *Service) PickFolder() (string, error) {
 // PlanAdd works out what adding a folder writes (detecting its
 // toolchain). It writes nothing; Add(plan.token) does.
 func (s *Service) PlanAdd(req AddRequest) (AddPlan, error) {
-	p, err := s.b.PlanAdd(s.ctx, ui.AddRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, Detect: req.Detect, Isolation: req.Isolation, Auth: req.Auth})
+	p, err := s.b.PlanAdd(s.ctx, ui.AddRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, Detect: req.Detect, Isolation: req.Isolation, Auth: req.Auth, Python: req.Python})
 	if err != nil {
 		return AddPlan{}, err
 	}

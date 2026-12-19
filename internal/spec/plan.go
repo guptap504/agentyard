@@ -152,8 +152,11 @@ func layerPlans(home, tpl string, ls []toollayer.Layer) []LayerPlan {
 		}
 		vm := LayerVMName(l.Key())
 		staging := filepath.Join(dir, ".fill-"+l.Key())
-		create := []string{"smolvm", "machine", "create", "--name", vm, "--from", tpl, "-u", "root",
-			"-v", staging + ":/out", "-v", dir + ":" + toollayer.Mount + ":ro"}
+		create := []string{"smolvm", "machine", "create", "--name", vm, "--from", tpl, "-u", "root", "-v", staging + ":/out"}
+		if !l.Fixed {
+			// A fixed layer installs at its own /opt/layers path.
+			create = append(create, "-v", dir+":"+toollayer.Mount+":ro")
+		}
 		for _, h := range l.Hosts {
 			create = append(create, "--allow-host", h)
 		}

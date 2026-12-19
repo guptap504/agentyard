@@ -18,7 +18,7 @@ agent
   peers              backend  [mesh]
   reads              -
 
-toolchain  template d3b7ee02c907
+toolchain  template cf57240d0cb5
   image              ghcr.io/smolmesh/agent-base:latest  [defaults]
   init               -
   mcp_packages       -

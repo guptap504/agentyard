@@ -113,6 +113,9 @@ type AddRequest struct {
 	// reuse | forward | login (see Settings).
 	Isolation string `json:"isolation"`
 	Auth      string `json:"auth"`
+	// Python: a Python project's environment, "" (detection picks: conda
+	// for an environment.yml, else uv) | uv | pyenv | conda.
+	Python string `json:"python"`
 }
 
 // AddPlan is what adding the project will write. Token names it for Add.
@@ -160,6 +163,12 @@ type Settings struct {
 	// is where the key is kept, such as keychain:anthropic-key).
 	Auth   string `json:"auth"`
 	APIKey string `json:"api_key"`
+
+	// Layers are the tool layers detection wrote (read-only); Python is
+	// the Python environment they give, "" for none (uv | pyenv | conda).
+	// Saving another re-runs detection with it.
+	Layers []string `json:"layers"`
+	Python string   `json:"python"`
 }
 
 // Machine is what one machine offers an agent: the setup forms' choices.
@@ -249,7 +258,7 @@ func settingsOf(s ui.Settings) Settings {
 		Inbound: s.Inbound, IdleTimeout: s.IdleTimeout, Approval: s.Approval, CPUs: s.CPUs, Memory: s.Memory,
 		Egress: s.Egress, Init: s.Init, Remote: s.Remote,
 		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow,
-		MCP: []MCPServer{}, Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey}
+		MCP: []MCPServer{}, Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Layers: s.Layers, Python: s.Python}
 	for _, m := range s.MCP {
 		out.MCP = append(out.MCP, MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
 	}
@@ -261,7 +270,7 @@ func (s Settings) tui() ui.Settings {
 		Inbound: s.Inbound, IdleTimeout: s.IdleTimeout, Approval: s.Approval, CPUs: s.CPUs, Memory: s.Memory,
 		Egress: s.Egress, Init: s.Init, Remote: s.Remote,
 		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow,
-		Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey}
+		Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Python: s.Python}
 	for _, m := range s.MCP {
 		out.MCP = append(out.MCP, ui.MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
 	}

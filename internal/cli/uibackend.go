@@ -18,6 +18,7 @@ import (
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/control"
 	"github.com/smolmesh/smolmesh/internal/daemon"
+	"github.com/smolmesh/smolmesh/internal/detect"
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
 	"github.com/smolmesh/smolmesh/internal/rexattach"
@@ -380,7 +381,10 @@ func (b *uiBackend) PlanAdd(ctx context.Context, req ui.AddRequest) (ui.AddPlan,
 	if _, err := harnessAuth(req.Auth, ""); err != nil && req.Auth != config.AuthModes[0] {
 		return ui.AddPlan{}, err
 	}
-	p, err := b.env.planAdd(addRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, NoDetect: !req.Detect, Isolation: req.Isolation, Auth: req.Auth})
+	if msg := detect.PyFlavorProblem(req.Python); msg != "" {
+		return ui.AddPlan{}, errors.New(msg)
+	}
+	p, err := b.env.planAdd(addRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, NoDetect: !req.Detect, Isolation: req.Isolation, Auth: req.Auth, Python: req.Python})
 	if err != nil {
 		return ui.AddPlan{}, err
 	}
@@ -442,6 +446,7 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 	}
 	s.Reads, s.Ports, s.Instructions = f.Reads, f.Ports, f.Instructions
 	s.Isolation = f.Isolation
+	s.Layers, s.Python = f.Layers, detect.PyFlavorOf(f.Layers)
 	harness := f.Harness
 	if harness == "" {
 		harness = "claude"
@@ -531,7 +536,51 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 		return err
 	}
 	u.Auth = map[string]config.HarnessAuth{harness: ha}
-	return config.UpdateProject(b.meshFile(), b.env.UserHome, agent, u)
+	if msg := detect.PyFlavorProblem(s.Python); msg != "" {
+		return errors.New(msg)
+	}
+	before, err := config.ProjectEntry(b.meshFile(), b.env.UserHome, agent)
+	if err != nil {
+		return err
+	}
+	if err := config.UpdateProject(b.meshFile(), b.env.UserHome, agent, u); err != nil {
+		return err
+	}
+	if s.Python == "" || s.Python == detect.PyFlavorOf(before.Layers) {
+		return nil
+	}
+	return b.repythonize(agent, s.Python)
+}
+
+// repythonize re-runs detection on the agent's folder with another Python
+// environment and writes what changes (its layers, init and hosts), as
+// smolmesh detect --python X --apply does.
+func (b *uiBackend) repythonize(agent, python string) error {
+	m, err := config.LoadMesh(b.meshFile(), b.env.UserHome)
+	if err != nil {
+		return err
+	}
+	p := m.Project(agent)
+	if p == nil || p.Host != "" {
+		return fmt.Errorf("%s: its Python environment is set where it runs", agent)
+	}
+	rs, err := config.LoadRepoSpec(p.Path, b.env.UserHome)
+	if err != nil {
+		return err
+	}
+	sp, err := spec.Resolve(m, p.Name)
+	if err != nil {
+		return err
+	}
+	tp := planToolchain(sp, p, rs, p.Path, detect.Options{Python: python})
+	if tp.Skipped != "" {
+		return fmt.Errorf("python environment: %s", tp.Skipped)
+	}
+	if !tp.changed() {
+		return nil
+	}
+	return config.SetEntryLists(b.meshFile(), b.env.UserHome, p.Name, tp.entry(p.Name, "smolmesh (Python: "+python+")"),
+		tp.toolchainChanged(), len(tp.AddEgress)+len(tp.DropEgress) > 0)
 }
 
 func (b *uiBackend) Peer(a, c string, oneWay bool) error {

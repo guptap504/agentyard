@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { AlertTriangle, ArrowLeft, FolderOpen, FolderPlus, Loader2, Network, PackageSearch, Tag } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Boxes, FolderOpen, FolderPlus, Loader2, Network, PackageSearch, Tag } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -7,9 +7,9 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Svc, errText, type AddPlan, type Settings } from "@/lib/api";
 import { agents, openAgent, set, show, useStore } from "@/lib/store";
-import { ErrorBox, Note, PickChips, Row, Section } from "./fields";
+import { ErrorBox, Note, OptionSelect, PickChips, Row, Section } from "./fields";
 import { NoIsolation, isolationOf, keyRefProblem, needsAuth, sandboxLabel, useMachine } from "./setup";
-import { SettingsTabs } from "./SettingsTabs";
+import { PYTHON, PYTHON_AUTO, SettingsTabs } from "./SettingsTabs";
 
 const AUTH_LABEL: Record<string, string> = {
   "": "reuse this machine's login",
@@ -42,6 +42,8 @@ const blank = (): Settings =>
     isolation: "",
     auth: "",
     api_key: "",
+    layers: [],
+    python: "",
   }) as Settings;
 
 // extras are the settings the add plan doesn't carry, as labels: they're
@@ -114,6 +116,7 @@ export function AddProject() {
   const [name, setName] = useState("");
   const [peers, setPeers] = useState<string[]>([]);
   const [detect, setDetect] = useState(true);
+  const [python, setPython] = useState("");
   const [st, setSt] = useState<Settings>(blank);
   const [init, setInit] = useState("");
   const [tab, setTab] = useState("agent");
@@ -127,6 +130,7 @@ export function AddProject() {
       setName("");
       setPeers([]);
       setDetect(true);
+      setPython("");
       setSt(blank());
       setInit("");
       setTab("agent");
@@ -168,7 +172,7 @@ export function AddProject() {
     try {
       // An API key is saved with the rest, once the entry is written.
       const auth = st.auth === "api_key" ? "" : st.auth;
-      setPlan(await Svc.PlanAdd({ path, name, harness: st.harness, model: st.model, peers, detect, isolation: st.isolation, auth }));
+      setPlan(await Svc.PlanAdd({ path, name, harness: st.harness, model: st.model, peers, detect, isolation: st.isolation, auth, python }));
     } catch (e) {
       setErr(errText(e));
     } finally {
@@ -225,6 +229,11 @@ export function AddProject() {
         {others.length > 0 && (
           <Row group label="Peers" icon={Network} hint="It and these may message each other, both ways. Change it later in Peers.">
             <PickChips options={others} values={peers} onChange={setPeers} />
+          </Row>
+        )}
+        {detect && !vmLess && (
+          <Row group label="Python" icon={Boxes} hint="If it's a Python project: where its Python comes from. Each is a shared tool layer.">
+            <OptionSelect value={python} onChange={setPython} options={[PYTHON_AUTO, ...PYTHON]} label="Python environment" />
           </Row>
         )}
         <Row

@@ -37,8 +37,11 @@ var (
 	NodeDefault = 26                                                                         // the current LTS line
 	RustDefault = "1.100.1"
 	UVVersion   = "0.13.17"
-	Yarn1       = "1.22.22"
-	DebianPy    = "3.13" // python3 in Debian trixie
+	// MiniforgeVersion is the Miniforge release a conda layer installs
+	// (github.com/conda-forge/miniforge, latest on 2026-12-19).
+	MiniforgeVersion = "26.9.4-2"
+	Yarn1            = "1.22.22"
+	DebianPy         = "3.13" // python3 in Debian trixie
 )
 
 // Host is a host a toolchain needs at run time, and why.
@@ -214,6 +217,7 @@ var (
 	goHosts     = []Host{{"proxy.golang.org", "Go module downloads"}, {"sum.golang.org", "Go checksum database"}}
 	npmHosts    = []Host{{"registry.npmjs.org", "npm packages"}}
 	yarnHosts   = []Host{{"registry.yarnpkg.com", "yarn packages"}}
+	condaHosts  = []Host{{"conda.anaconda.org", "conda-forge packages"}}
 	pyHosts     = []Host{{"pypi.org", "Python package index"}, {"files.pythonhosted.org", "Python package downloads"}}
 	rustHosts   = []Host{{"index.crates.io", "crates.io index"}, {"static.crates.io", "crate downloads"}, {"crates.io", "crates.io API"}}
 	rubyHosts   = []Host{{"rubygems.org", "gems"}, {"index.rubygems.org", "gem index"}}
@@ -223,8 +227,51 @@ var (
 
 // Scan looks at dir's top level and returns what it needs, in a fixed
 // order (Go, Node and its package manager, Python, Rust, Ruby, Java, make).
-func Scan(dir string) []Finding {
-	s := scanner{dir: dir, tools: toolVersions(dir)}
+func Scan(dir string) []Finding { return ScanWith(dir, Options{}) }
+
+// Options are the choices detection leaves to the user.
+type Options struct {
+	// Python is where a Python project's Python comes from: PyUV, PyPyenv
+	// or PyConda; "" picks (conda for an environment.yml, else uv).
+	Python string
+}
+
+// The Python environments a project can have, each a tool layer.
+const (
+	PyUV    = "uv"    // a standalone CPython (python@) and uv (uv@)
+	PyPyenv = "pyenv" // pyenv, with CPython built by it (pyenv@)
+	PyConda = "conda" // Miniforge: conda and mamba, conda-forge (conda@)
+)
+
+// PyFlavors are the Python environments, in the order offered.
+var PyFlavors = []string{PyUV, PyPyenv, PyConda}
+
+// PyFlavorProblem says what's wrong with a Python environment's name.
+func PyFlavorProblem(f string) string {
+	if f == "" || contains(PyFlavors, f) {
+		return ""
+	}
+	return fmt.Sprintf("python %q: one of %s", f, strings.Join(PyFlavors, ", "))
+}
+
+// PyFlavorOf is the Python environment a list of layers gives, or "".
+func PyFlavorOf(layers []string) string {
+	for _, r := range layers {
+		switch n, _, _ := strings.Cut(strings.TrimSpace(r), "@"); n {
+		case "conda":
+			return PyConda
+		case "pyenv":
+			return PyPyenv
+		case "python":
+			return PyUV
+		}
+	}
+	return ""
+}
+
+// ScanWith is Scan with the user's choices.
+func ScanWith(dir string, o Options) []Finding {
+	s := scanner{dir: dir, tools: toolVersions(dir), opts: o}
 	var out []Finding
 	for _, fn := range []func() []Finding{s.golang, s.node, s.python, s.rust, s.ruby, s.java, s.make} {
 		out = append(out, fn()...)
@@ -235,6 +282,7 @@ func Scan(dir string) []Finding {
 type scanner struct {
 	dir   string
 	tools map[string]string // .tool-versions (asdf, mise): tool → version
+	opts  Options
 }
 
 func (s scanner) has(name string) bool {
@@ -506,7 +554,7 @@ var requiresPython = regexp.MustCompile(`(?m)^requires-python\s*=\s*"([^"]*)"`)
 
 func (s scanner) python() []Finding {
 	files := []string{}
-	for _, f := range []string{"pyproject.toml", "requirements.txt", "uv.lock", "setup.py", "Pipfile"} {
+	for _, f := range []string{"pyproject.toml", "requirements.txt", "uv.lock", "setup.py", "Pipfile", "environment.yml", "environment.yaml"} {
 		if s.has(f) {
 			files = append(files, f)
 		}
@@ -518,50 +566,90 @@ func (s scanner) python() []Finding {
 	if want == "" {
 		want, wantFrom = s.tools["python"], ".tool-versions"
 	}
-	uv := s.has("uv.lock") || strings.Contains(s.read("pyproject.toml"), "[tool.uv")
+	envFile := ""
+	for _, f := range []string{"environment.yml", "environment.yaml"} {
+		if s.has(f) && envFile == "" {
+			envFile = f
+		}
+	}
+	flavor := s.opts.Python
+	if flavor == "" {
+		flavor = PyUV
+		if envFile != "" {
+			flavor = PyConda
+		}
+	}
+	from := strings.Join(files, ", ")
+	uvProject := s.has("uv.lock") || strings.Contains(s.read("pyproject.toml"), "[tool.uv")
+	// The version a layer gets: the one asked for, else Debian's minor.
+	lv := DebianPy
+	if want != "" {
+		lv = want
+	}
+	reqNote := ""
+	if m := requiresPython.FindStringSubmatch(s.read("pyproject.toml")); m != nil && want == "" {
+		reqNote = "requires-python " + m[1] + "; the layer is Python " + lv + " (a .python-version picks another)"
+	}
+
+	switch flavor {
+	case PyConda:
+		note := "conda's base environment is read-only: make one with conda create (environments and packages go to the agent's ~/.conda)"
+		if envFile != "" {
+			note = "conda env create -f " + envFile + " makes its environment (in the agent's ~/.conda)"
+		}
+		return []Finding{{
+			Tool: "python", Title: "conda (Miniforge " + MiniforgeVersion + ")", From: from, Pinned: true, Note: note,
+			Layer: layerRef("conda", MiniforgeVersion), Build: []string{}, Runtime: append(append([]Host{}, condaHosts...), pyHosts...),
+			markers: []string{"conda", "miniforge", "mamba"},
+		}}
+	case PyPyenv:
+		if l := layerRef("pyenv", lv); l != "" {
+			return []Finding{{
+				Tool: "python", Title: "Python " + lv + " (pyenv)", From: from, Pinned: true, Note: reqNote,
+				Layer: l, Build: []string{}, Runtime: pyHosts, markers: []string{"pyenv"},
+			}}
+		}
+	}
+
+	// uv, and the fallback for a version no layer has (pypy3.10…):
+	// Debian's python3, with uv's own install of the version for a uv
+	// project.
 	py := Finding{
-		Tool: "python", Title: "Python " + DebianPy, From: strings.Join(files, ", "), Pinned: true,
+		Tool: "python", Title: "Python " + DebianPy, From: from, Pinned: true,
 		Apt: []string{"python3", "python3-venv", "python3-pip"}, Build: []string{}, Runtime: pyHosts,
 		markers: []string{"python3"},
 	}
 	if want != "" && !strings.HasPrefix(want, DebianPy) {
-		if uv {
+		if uvProject {
 			py.Title = "Python " + want
 			py.Init = []string{"su - agent -c 'uv python install " + want + "'"}
 			py.Build = []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
 		} else {
 			py.Note = fmt.Sprintf("%s asks for Python %s; Debian trixie's python3 is %s", wantFrom, want, DebianPy)
 		}
-	} else if m := requiresPython.FindStringSubmatch(s.read("pyproject.toml")); m != nil && want == "" {
-		py.Note = "requires-python " + m[1] + "; Debian trixie's python3 is " + DebianPy
-	}
-	// A Python layer when the version is one (3.13, or 3.11.4): the
-	// interpreter asked for, else Debian's minor, shared by every agent
-	// that wants it. The apt and uv lines above stay as the fallback.
-	lv := DebianPy
-	if want != "" {
-		lv = want
+	} else if reqNote != "" {
+		py.Note = strings.Replace(reqNote, "the layer is Python "+lv+" (a .python-version picks another)", "Debian trixie's python3 is "+DebianPy, 1)
 	}
 	if py.Layer = layerRef("python", lv); py.Layer != "" {
-		py.Title = "Python " + lv
-		if want != "" {
-			py.Note = ""
-		} else if m := requiresPython.FindStringSubmatch(s.read("pyproject.toml")); m != nil {
-			py.Note = "requires-python " + m[1] + "; the layer is Python " + lv + " (a .python-version picks another)"
-		}
-		py.Build = []string{}
+		py.Title, py.Note, py.Build = "Python "+lv, reqNote, []string{}
 	}
-	if !uv {
+	if !uvProject && py.Layer == "" {
 		return []Finding{py}
 	}
+	// uv comes with a layered Python (that's the uv environment), and
+	// with any uv project.
 	uvf := Finding{
 		Tool: "uv", Title: "uv " + UVVersion, From: "uv.lock", Pinned: true, Layer: layerRef("uv", UVVersion),
 		Init:  []string{"curl -fsSL https://github.com/astral-sh/uv/releases/download/" + UVVersion + "/uv-aarch64-unknown-linux-gnu.tar.gz | tar -C /usr/local/bin --strip-components=1 -xz"},
 		Build: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}, Runtime: pyHosts,
 		markers: []string{"astral-sh/uv", "astral.sh/uv"},
 	}
-	if !s.has("uv.lock") {
+	switch {
+	case s.has("uv.lock"):
+	case uvProject:
 		uvf.From = "pyproject.toml [tool.uv]"
+	default:
+		uvf.From = "the uv Python environment"
 	}
 	// uv python install needs uv first.
 	return []Finding{uvf, py}
@@ -678,4 +766,4 @@ func layerRef(name, version string) string {
 
 // LayerTools are the tools detection installs as layers (when it can): a
 // layer for one of them in a mesh entry is detection's to replace.
-var LayerTools = []string{"go", "node", "pnpm", "yarn", "rust", "python", "uv"}
+var LayerTools = []string{"go", "node", "pnpm", "yarn", "rust", "python", "uv", "pyenv", "conda"}

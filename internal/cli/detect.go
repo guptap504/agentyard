@@ -45,7 +45,7 @@ func (tp toolPlan) toolchainChanged() bool {
 
 // planToolchain runs detection on dir for the resolved spec s, whose mesh
 // entry is p (its current init and egress, if any).
-func planToolchain(s *spec.Spec, p *config.Project, rs *config.RepoSpec, dir string) toolPlan {
+func planToolchain(s *spec.Spec, p *config.Project, rs *config.RepoSpec, dir string, o detect.Options) toolPlan {
 	tp := toolPlan{Image: s.Toolchain.Image, HashBefore: s.TemplateHash(), HashAfter: s.TemplateHash(),
 		Init: []string{}, Layers: []string{}, Egress: []string{}, AddInit: []string{}, DropInit: []string{}, AddLayers: []string{}, DropLayers: []string{},
 		AddEgress: []string{}, DropEgress: []string{}, Covered: []detect.Finding{}}
@@ -73,7 +73,7 @@ func planToolchain(s *spec.Spec, p *config.Project, rs *config.RepoSpec, dir str
 	}
 
 	var keep []detect.Finding
-	for _, f := range detect.Scan(dir) {
+	for _, f := range detect.ScanWith(dir, o) {
 		if slices.ContainsFunc(otherInit, f.Covered) || layered(f.Tool) {
 			tp.Covered = append(tp.Covered, f)
 			continue
@@ -254,15 +254,19 @@ func (tp toolPlan) write(line func(key, value string), name string) {
 // toolchain detection again and show what would change in the project's
 // mesh.yaml entry; --apply writes it.
 func runDetect(args []string, env Env) error {
-	fs := newFlagSet("detect", "detect <project> [--apply] [--json]", env)
+	fs := newFlagSet("detect", "detect <project> [--python uv|pyenv|conda] [--apply] [--json]", env)
 	apply := fs.Bool("apply", false, "write the change to the project's entry in mesh.yaml")
+	python := fs.String("python", "", "a Python project's environment: uv, pyenv or conda (default: what its entry has, else conda for an environment.yml, else uv)")
 	asJSON := fs.Bool("json", false, "print the plan as one JSON object")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return flagErr(err)
 	}
 	if len(pos) != 1 {
-		return usagef("usage: smolmesh detect <project> [--apply]")
+		return usagef("usage: smolmesh detect <project> [--python uv|pyenv|conda] [--apply]")
+	}
+	if msg := detect.PyFlavorProblem(*python); msg != "" {
+		return usagef("--%s", msg)
 	}
 	m, err := env.loadMesh()
 	if err != nil {
@@ -286,7 +290,11 @@ func runDetect(args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	tp := planToolchain(s, p, rs, p.Path)
+	o := detect.Options{Python: *python}
+	if o.Python == "" {
+		o.Python = detect.PyFlavorOf(p.Overrides.ToolLayers.V) // keep the one it has
+	}
+	tp := planToolchain(s, p, rs, p.Path, o)
 	file := config.AbbrevPath(config.MeshFile(env.dir()), env.UserHome)
 	write := func() error {
 		return config.SetEntryLists(config.MeshFile(env.dir()), env.UserHome, p.Name, tp.entry(p.Name, "smolmesh detect"),

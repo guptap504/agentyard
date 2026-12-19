@@ -158,6 +158,7 @@ type AddRequest struct {
 	Peers                      []string
 	Detect                     bool
 	Isolation, Auth            string // as in Settings
+	Python                     string // a Python project's environment: "" (detection picks), uv, pyenv or conda
 }
 
 // AddPlan is a worked-out add: what will be written.
@@ -202,6 +203,13 @@ type Settings struct {
 	// never the refresh token) | login (its own, made once in its window)
 	// | api_key (APIKey: a secret reference such as keychain:name).
 	Auth, APIKey string
+
+	// Layers are the entry's tool layers (name@version), as detection
+	// wrote them; read-only here. Python is the Python environment they
+	// give ("" for none): a different one on save re-runs detection with
+	// it, which swaps the layers.
+	Layers []string
+	Python string
 }
 
 // MCPServer is an agent-level MCP server: Command or URL.

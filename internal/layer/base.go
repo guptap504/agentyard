@@ -11,6 +11,7 @@ import "strings"
 var BasePackages = []string{
 	"ca-certificates", "curl", "git", "ripgrep", "openssh-client", "procps", "less", "jq", "util-linux", "libatomic1",
 	"make", "build-essential", "vim",
+	"libreadline8t64", // a pyenv layer's Python links it (the rest it links is here already)
 }
 
 // InBase reports whether pkg comes with every template.

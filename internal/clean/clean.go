@@ -13,6 +13,7 @@ package clean
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -43,6 +44,12 @@ const (
 	KindVM       = "vm"
 	KindState    = "state" // an agent's state dir: logins, history
 	KindSeed     = "seed"  // a smolvm storage seed (macOS)
+	// KindShared is a template's unpacked pack in smolvm's cache (Linux:
+	// vms/_shared/<id>, about 1 GB each).
+	KindShared = "shared"
+	// KindSecret is an agent's own API key file (secrets/<agent>.<kind>)
+	// after the agent left mesh.yaml.
+	KindSecret = "secret"
 	KindLayer    = "layer" // a tool layer under <home>/layers
 	KindFill     = "fill"  // a layer fill's staging folder left behind
 	// A dev container (isolation: devcontainer), and a template image.
@@ -262,6 +269,8 @@ func Make(ctx context.Context, in Inputs) (*Plan, error) {
 	p.planBuildDirs()
 	p.planState(append(slices.Clone(machines), p.ctrMounts...), ag)
 	p.planSeeds(used)
+	p.planShared(used)
+	p.planSecrets(ag)
 	for _, it := range p.Remove {
 		p.Total += it.Bytes
 	}
@@ -639,6 +648,86 @@ func mounter(machines []smolvm.MachineInfo, path string) string {
 // `clean --seeds` can still tie its storage seed to it.
 func ledgerFile(templates, hash string) string { return filepath.Join(templates, "."+hash+".digest") }
 
+// AgentSecretSuffixes are the per-agent secret files (secrets/<agent>
+// plus one of these); the others there are shared.
+var AgentSecretSuffixes = []string{".anthropic-api-key", ".gemini-api-key"}
+
+// planSecrets removes the API key files of agents no longer in mesh.yaml.
+func (p *Plan) planSecrets(ag agents) {
+	if ag.broken != nil && len(ag.broken) > 0 {
+		return // an agent whose spec doesn't resolve might still be one of them
+	}
+	for _, suf := range AgentSecretSuffixes {
+		files, _ := filepath.Glob(filepath.Join(p.in.Home, "secrets", "*"+suf))
+		for _, f := range files {
+			name := strings.TrimSuffix(filepath.Base(f), suf)
+			if ag.names[name] {
+				continue
+			}
+			p.Remove = append(p.Remove, disk.Item{Kind: KindSecret, Name: filepath.Base(f), Path: f,
+				Why: name + " isn't in mesh.yaml: its API key copy goes (the source the config named stays)"})
+		}
+	}
+}
+
+// Pruner is a VMs that can drop a pack's unpacked copy from smolvm's
+// cache (*smolvm.CLI).
+type Pruner interface {
+	PrunePack(ctx context.Context, artifact string) error
+}
+
+// planShared plans the unpacked packs (Linux) of this home's templates
+// that are gone or being removed: smolvm keeps each in vms/_shared/<id>,
+// with <id>.artifact-source.json naming the pack it came from.
+func (p *Plan) planShared(used map[string]string) {
+	if p.in.Cache == "" {
+		return
+	}
+	dir := filepath.Join(p.in.Cache, "vms", "_shared")
+	srcs, _ := filepath.Glob(filepath.Join(dir, "*.artifact-source.json"))
+	removing := map[string]bool{}
+	for _, it := range p.Remove {
+		if it.Kind == KindTemplate {
+			removing[it.Name] = true
+		}
+	}
+	tdir := filepath.Clean(p.in.templates())
+	for _, src := range srcs {
+		b, err := os.ReadFile(src)
+		if err != nil {
+			continue
+		}
+		var a struct {
+			Path string `json:"canonical_path"`
+		}
+		if json.Unmarshal(b, &a) != nil || filepath.Dir(filepath.Clean(a.Path)) != tdir {
+			continue
+		}
+		hash, ok := strings.CutSuffix(filepath.Base(a.Path), ".smolmachine")
+		if !ok {
+			continue
+		}
+		id := strings.TrimSuffix(filepath.Base(src), ".artifact-source.json")
+		path := filepath.Join(dir, id)
+		it := disk.Item{Kind: KindShared, Name: id, Path: path, Bytes: p.in.size(path)}
+		_, err = os.Stat(a.Path)
+		switch {
+		case removing[hash]:
+			it.Why = "template " + hash + "'s unpacked copy in smolvm's cache; the template goes"
+		case errors.Is(err, os.ErrNotExist):
+			it.Why = "template " + hash + "'s unpacked copy in smolvm's cache; the template was removed"
+		default:
+			it.Why = "template " + hash + "'s unpacked copy in smolvm's cache"
+			if u := used[hash]; u != "" {
+				it.Why += " (" + u + ")"
+			}
+			p.Kept = append(p.Kept, it)
+			continue
+		}
+		p.Remove = append(p.Remove, it)
+	}
+}
+
 func (p *Plan) planSeeds(used map[string]string) {
 	if p.in.Cache == "" {
 		return
@@ -819,6 +908,14 @@ func (p *Plan) Do(ctx context.Context) Result {
 				}
 				return nil
 			})
+		case KindSecret:
+			err = os.Remove(it.Path)
+		case KindShared:
+			if pr, ok := p.in.VMs.(Pruner); ok {
+				err = pr.PrunePack(ctx, it.Name)
+			} else {
+				err = os.RemoveAll(it.Path)
+			}
 		case KindTemplate:
 			err = p.removeLocked(p.in.templates(), it.Name, func() error {
 				if d := p.ledger[it.Name]; d != "" {

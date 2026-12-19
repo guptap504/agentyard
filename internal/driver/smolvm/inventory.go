@@ -168,3 +168,10 @@ func DigestKey(path string) (string, error) {
 	key := sha256.Sum256([]byte(id))
 	return hex.EncodeToString(key[:]), nil
 }
+
+// PrunePack drops a pack's unpacked copy from smolvm's cache (on Linux,
+// vms/_shared/<id>; artifact is that id or the .smolmachine's path).
+func (c *CLI) PrunePack(ctx context.Context, artifact string) error {
+	_, err := c.run(ctx, 2, []string{"pack", "prune", "--artifact", artifact}, nil)
+	return err
+}

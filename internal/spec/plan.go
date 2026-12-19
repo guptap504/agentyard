@@ -751,7 +751,7 @@ func rexServer(s *Spec, env Env) string {
 // windows: entries). workdir "" keeps the instance's own (-w at create).
 // No argv: a login shell.
 func VMExec(vm, tz, workdir string, argv []string) []string {
-	out := []string{"smolvm", "machine", "exec", "-it", "-u", "agent"}
+	out := []string{SmolvmBin, "machine", "exec", "-it", "-u", "agent"}
 	if workdir != "" {
 		out = append(out, "-w", workdir)
 	}
@@ -765,6 +765,11 @@ func VMExec(vm, tz, workdir string, argv []string) []string {
 	}
 	return append(out, argv...)
 }
+
+// SmolvmBin is the smolvm an agent's Rex windows run. The daemon sets it
+// to the one setup installed: a Rex server it didn't start (a systemd
+// unit's, one from a plain shell) has no runtime/bin on its PATH.
+var SmolvmBin = "smolvm"
 
 // LoginShell is the agent user's login shell (the template makes agent
 // with /bin/bash).

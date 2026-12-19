@@ -78,7 +78,7 @@ func TestFillScript(t *testing.T) {
 		"export PATH=" + ls[0].Guest() + "/bin:$PATH",
 		`--prefix "$L" pnpm@9`,
 		"O='/out'",
-		`cp -a "$L/." "$O/"`,
+		`cp -a --no-preserve=ownership "$L/." "$O/"`,
 		"names that differ only in case",
 		"exit 3",
 	} {

@@ -370,7 +370,10 @@ func FillScript(l Layer, out string, needs []string) string {
 	// What Linux wrote: every path, with its type, mode, size and link target.
 	b.WriteString(`manifest() { (cd "$1" && find . -mindepth 1 \( -type l -printf '%P l %l\n' \) -o \( -type f -printf '%P f %m %s\n' \) -o -printf '%P %y %m\n' | LC_ALL=C sort); }` + "\n")
 	fmt.Fprintf(&b, "O=%s\n", shQuote(out))
-	b.WriteString(`cp -a "$L/." "$O/"
+	// No owners: on Linux the host folder is the user's, served by an
+	// unprivileged virtiofs, so a chown to root fails (the manifest
+	// doesn't compare owners).
+	b.WriteString(`cp -a --no-preserve=ownership "$L/." "$O/"
 manifest "$L" > /tmp/layer.want; manifest "$O" > /tmp/layer.got
 if ! cmp -s /tmp/layer.want /tmp/layer.got; then
   echo "smolmesh: this host's folder didn't keep the layer as Linux wrote it:" >&2

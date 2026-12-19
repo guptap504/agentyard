@@ -194,6 +194,9 @@ func Run(ctx context.Context, o Options) error {
 	defer q.Close()
 
 	vm := smolvm.New(o.Dir)
+	if p := filepath.Join(setup.BinDir(o.Dir), "smolvm"); fileExists(p) {
+		spec.SmolvmBin = p
+	}
 	var d *Daemon
 	// The free-space preflight before builds and creates; its message says
 	// what smolmesh clean would free on the current mesh.
@@ -879,4 +882,9 @@ func (d *Daemon) swapProxy(context.Context) (hostdrv.Swapper, error) {
 	}
 	d.swap = p
 	return p, nil
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }

@@ -212,6 +212,10 @@ func kindWord(kind string) string {
 		return "dev container"
 	case clean.KindImage:
 		return "template image"
+	case clean.KindShared:
+		return "smolvm cache"
+	case clean.KindSecret:
+		return "API key copy"
 	}
 	return kind
 }
@@ -336,6 +340,10 @@ func (env Env) removeLeftovers(ctx context.Context, name, hash string, purge boo
 			return hash != "" && it.Name == hash
 		case clean.KindContainer:
 			return it.Name == vm
+		case clean.KindSecret:
+			return strings.HasPrefix(it.Name, name+".")
+		case clean.KindShared:
+			return hash != "" && strings.HasPrefix(it.Why, "template "+hash+"'s")
 		case clean.KindImage:
 			return hash != "" && it.Name == spec.ContainerImage(hash)
 		}

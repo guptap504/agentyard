@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -473,5 +474,44 @@ func TestSetHostNewSection(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "  orb: { url: ssh://me@orb }\n") || strings.Count(string(b), "orb:") != 1 {
 		t.Errorf("replaced:\n%s", b)
+	}
+}
+
+func TestRemoveHost(t *testing.T) {
+	path := writeMesh(t, `version: 1
+# mine
+hosts:
+  orb: { url: ssh://orb }
+  wtt: { url: ssh://wtt }
+projects:
+  a: { path: ~/a }
+  trainer: { host: orb }
+peers:
+  a: [trainer@orb]
+  trainer@orb: [a]
+`)
+	refs, err := RemoveHost(path, "/home/me", "orb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	m, err := ParseMesh("mesh.yaml", b, "/home/me")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, b)
+	}
+	if m.Host("orb") != nil || m.Host("wtt") == nil || m.Project("trainer") != nil || m.Project("a") == nil || len(m.Peers["a"]) != 0 || !strings.Contains(string(b), "# mine") {
+		t.Errorf("after:\n%s", b)
+	}
+	if !slices.Equal(refs, []string{"projects.trainer", "peers.a", "peers.trainer@orb"}) {
+		t.Errorf("refs = %q", refs)
+	}
+	if _, err := RemoveHost(path, "/home/me", "orb"); err == nil {
+		t.Error("removed a host that isn't there")
+	}
+	if _, err := RemoveHost(path, "/home/me", "wtt"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); strings.Contains(string(b), "hosts") {
+		t.Errorf("an empty hosts: stayed:\n%s", b)
 	}
 }

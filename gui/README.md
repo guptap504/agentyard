@@ -1,6 +1,6 @@
 # smolmesh desktop app
 
-A Wails v3 app: a sidebar of agents, each agent's Rex windows as tabs, and a live terminal (xterm.js) per window. It also has Messages (the tasks agents send each other and the ones you send them, each opening to its whole message and reply, with accept/approve and removal), Activity (the daemon's progress and the audit log), Peers, add-project and per-agent settings. It drives the daemon through the same code as the CLI (`internal/ui` is the contract; `internal/cli/gui.go` and `internal/cli/uibackend.go` implement it), so it adds no second way of doing anything.
+A Wails v3 app: a sidebar of agents, each agent's Rex windows as tabs, and a live terminal (xterm.js) per window. It also has Messages (the tasks agents send each other and the ones you send them, each opening to its whole message and reply, with accept/approve and removal), Activity (the daemon's progress and the audit log), Peers, Machines (other computers over ssh: add, update, remove), add-project and per-agent settings. It drives the daemon through the same code as the CLI (`internal/ui` is the contract; `internal/cli/gui.go` and `internal/cli/uibackend.go` implement it), so it adds no second way of doing anything.
 
 This is its own Go module (`replace github.com/smolmesh/smolmesh => ../`), so cgo and Wails stay out of the CLI. `go test ./...` at the root doesn't build it.
 

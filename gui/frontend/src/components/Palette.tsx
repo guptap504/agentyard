@@ -7,6 +7,8 @@ import {
   Pause,
   Play,
   RotateCw,
+  Server,
+  ServerCog,
   SquareTerminal,
 } from "lucide-react";
 import {
@@ -136,6 +138,12 @@ export function Palette() {
               onSelect={run(() => show({ kind: "peers" }))}
             >
               <Network /> Peers
+            </CommandItem>
+            <CommandItem value="machines hosts remotes ssh" onSelect={run(() => show({ kind: "machines" }))}>
+              <Server /> Machines
+            </CommandItem>
+            <CommandItem value="add a machine host remote ssh devbox" onSelect={run(() => set({ machineAdd: {} }))}>
+              <ServerCog /> Add a machine…
             </CommandItem>
             <CommandItem
               value="add a project folder"

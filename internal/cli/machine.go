@@ -64,7 +64,7 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 	mi, err := mc.Machine(ctx, host)
 	if err != nil {
 		if strings.Contains(err.Error(), "unknown method") || strings.Contains(err.Error(), "unknown control method") {
-			return ui.Machine{}, fmt.Errorf("%s's smolmesh is older than this one: run smolmesh host add %s again to update it", host, host)
+			return ui.Machine{}, fmt.Errorf("%s's smolmesh is older than this one: update it in Machines (or smolmesh host add %s again)", host, host)
 		}
 		return ui.Machine{}, fmt.Errorf("asking %s: %w", host, err)
 	}
@@ -72,16 +72,22 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 	if len(mi.Manifest) > 0 {
 		_ = json.Unmarshal(mi.Manifest, &man)
 	}
-	l := ui.Login{Harness: "claude", Known: true, Here: mi.ClaudeLogin, ForwardFrom: b.selfName(), Forwarding: mi.ForwardLogin}
+	return remoteMachineOf(host, b.selfName(), mi.OS, mi.Arch, man, mi.ClaudeLogin, mi.ForwardLogin), nil
+}
+
+// remoteMachineOf is what another machine offers, from its setup manifest
+// and whether it has a Claude login (or gets self's forwarded).
+func remoteMachineOf(host, self, goos, arch string, man setup.Manifest, hasLogin, forwarding bool) ui.Machine {
+	l := ui.Login{Harness: "claude", Known: true, Here: hasLogin, ForwardFrom: self, Forwarding: forwarding}
 	switch {
-	case mi.ClaudeLogin:
+	case hasLogin:
 		l.Detail = "its own Claude login, reused"
-	case mi.ForwardLogin:
+	case forwarding:
 		l.CanForward, l.Detail = true, "no Claude login of its own: agents there get short-lived tokens from "+l.ForwardFrom+" while it's linked"
 	default:
 		l.CanForward, l.Detail = true, "no Claude login of its own yet"
 	}
-	m := machineOf(mi.OS, mi.Arch, man, l, host+" hasn't been set up yet (smolmesh host add "+host+")")
+	m := machineOf(goos, arch, man, l, host+" hasn't been set up yet (Update it in Machines, or smolmesh host add "+host+")")
 	m.Host = host
 	if man.Sandbox == setup.SandboxNone {
 		for i := range m.Sandboxes {
@@ -90,7 +96,7 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 			}
 		}
 	}
-	return m, nil
+	return m
 }
 
 func (b *uiBackend) selfName() string {

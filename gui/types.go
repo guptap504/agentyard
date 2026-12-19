@@ -284,3 +284,21 @@ func (s Settings) tui() ui.Settings {
 	}
 	return out
 }
+
+// Host is another machine in mesh.yaml.
+type Host struct {
+	Name         string   `json:"name"`
+	Target       string   `json:"target"` // what ssh connects to; "" = it only links in
+	SSHArgs      []string `json:"ssh_args"`
+	ForwardLogin bool     `json:"forward_login"`
+	Agents       []string `json:"agents"` // the entries here that run there
+}
+
+// SSHTarget is a Host alias from ~/.ssh/config.
+type SSHTarget struct {
+	Alias    string `json:"alias"`
+	HostName string `json:"hostname"`
+	User     string `json:"user"`
+	Port     string `json:"port"`
+	Host     string `json:"host"` // the machine it's already added as
+}

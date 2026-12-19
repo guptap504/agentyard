@@ -6,10 +6,10 @@ package ui
 
 import (
 	"context"
-	"github.com/smolmesh/smolmesh/internal/detect"
 	"time"
 
 	"github.com/smolmesh/smolmesh/internal/control"
+	"github.com/smolmesh/smolmesh/internal/detect"
 	"github.com/smolmesh/smolmesh/internal/gitguard"
 	"github.com/smolmesh/smolmesh/internal/progress"
 	"github.com/smolmesh/smolmesh/internal/registry"
@@ -75,6 +75,46 @@ type Backend interface {
 	// ForwardLogin turns forwarding this machine's Claude login to a host
 	// on or off (hosts.<host>.forward_login).
 	ForwardLogin(host string, on bool) error
+
+	// Other machines (hosts: in mesh.yaml).
+	Hosts() ([]Host, error)
+	// SSHTargets are the Host aliases in ~/.ssh/config, to choose from.
+	SSHTargets() []SSHTarget
+	// AddHost is smolmesh host add: over ssh, as the user there, it puts
+	// this smolmesh there, runs setup and adds the host to both machines'
+	// mesh.yaml. Again for a host that's there updates it, keeping its
+	// login forwarding. step gets each step as it happens.
+	AddHost(ctx context.Context, req HostRequest, step func(progress.Event)) (Machine, error)
+	// RemoveHost takes a host out of mesh.yaml, with what names its agents
+	// here; it returns those places. Nothing changes on the machine.
+	RemoveHost(name string) ([]string, error)
+}
+
+// Host is another machine in mesh.yaml.
+type Host struct {
+	Name string
+	// Target is what ssh connects to (user@host, or a ~/.ssh/config
+	// alias); "" = it only links in, and this machine never dials it.
+	Target       string
+	SSHArgs      []string
+	ForwardLogin bool
+	Agents       []string // the entries here that run there (name@host)
+}
+
+// SSHTarget is a Host alias from ~/.ssh/config.
+type SSHTarget struct {
+	Alias    string
+	HostName string // "" = the alias itself
+	User     string
+	Port     string
+	Host     string // the mesh.yaml host it's already added as, if any
+}
+
+// HostRequest is the add-a-machine form.
+type HostRequest struct {
+	Name    string
+	Target  string
+	SSHArgs []string
 }
 
 // Machine is what one machine offers an agent.

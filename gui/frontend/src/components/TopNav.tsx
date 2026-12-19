@@ -1,11 +1,11 @@
 // TopNav is the app-wide views, at the right end of every view's top bar:
-// Messages (with the count held for you), Activity and Peers.
-import { Activity, Inbox, Network, type LucideIcon } from "lucide-react";
+// Messages (with the count held for you), Activity, Peers and Machines.
+import { Activity, Inbox, Network, Server, type LucideIcon } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { show, useStore } from "@/lib/store";
 
-type Kind = "messages" | "activity" | "peers";
+type Kind = "messages" | "activity" | "peers" | "machines";
 
 const items: { kind: Kind; icon: LucideIcon; label: string; tip: string }[] = [
   {
@@ -25,6 +25,12 @@ const items: { kind: Kind; icon: LucideIcon; label: string; tip: string }[] = [
     icon: Network,
     label: "Peers",
     tip: "Who may send tasks to whom",
+  },
+  {
+    kind: "machines",
+    icon: Server,
+    label: "Machines",
+    tip: "Other machines over ssh: add, update or remove one",
   },
 ];
 

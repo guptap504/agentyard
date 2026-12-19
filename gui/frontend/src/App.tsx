@@ -16,6 +16,8 @@ import { Home } from "@/views/Home";
 import { Messages } from "@/views/Messages";
 import { Activity } from "@/views/Activity";
 import { Peers } from "@/views/Peers";
+import { Machines } from "@/views/Machines";
+import { AddMachine } from "@/components/AddMachine";
 import { agent, start, useStore } from "@/lib/store";
 
 export default function App() {
@@ -52,6 +54,7 @@ export default function App() {
               {view.kind === "messages" && <Messages />}
               {view.kind === "activity" && <Activity />}
               {view.kind === "peers" && <Peers />}
+              {view.kind === "machines" && <Machines />}
             </Boundary>
           </div>
         </SidebarInset>
@@ -61,6 +64,9 @@ export default function App() {
       </Boundary>
       <Boundary name="add dialog">
         <AddProject />
+      </Boundary>
+      <Boundary name="add a machine">
+        <AddMachine />
       </Boundary>
       <Boundary name="settings">
         <AgentSettings />

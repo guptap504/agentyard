@@ -21,6 +21,8 @@ export type Sandbox = M.Sandbox;
 export type Login = M.Login;
 export type Choice = M.Choice;
 export type Task = W.Task;
+export type Host = M.Host;
+export type SSHTarget = M.SSHTarget;
 
 // ProgressEvent is one daemon step (gui/types.go Event; pushed as
 // "progress", never returned by a call, so it isn't generated).

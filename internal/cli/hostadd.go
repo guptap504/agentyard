@@ -190,7 +190,7 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 
 	// 2. This smolmesh, built for it, into ~/.smolmesh/bin there.
 	rep.Start(stepCopy, "copying smolmesh to "+remoteBin+" on "+req.Name, nil)
-	bin, err := binaryFor(goos, arch)
+	bin, err := binaryFor(env.Exe, goos, arch)
 	if err != nil {
 		rep.Fail(stepCopy, "", err, "", nil)
 		return res, err
@@ -295,13 +295,15 @@ func platformOf(uname string) (goos, arch string, ok bool) {
 	return goos, arch, true
 }
 
-// binaryFor finds this build of smolmesh for goos/arch: this executable
-// when it matches, else linux-<arch>/smolmesh beside it (bin/ of a build)
-// or in the app bundle's Resources.
-func binaryFor(goos, arch string) (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
+// binaryFor finds this build of smolmesh for goos/arch: exe (the CLI;
+// "" = this executable) when it matches, else linux-<arch>/smolmesh
+// beside it (bin/ of a build) or in the app bundle's Resources.
+func binaryFor(exe, goos, arch string) (string, error) {
+	if exe == "" {
+		var err error
+		if exe, err = os.Executable(); err != nil {
+			return "", err
+		}
 	}
 	if goos == runtime.GOOS && arch == runtime.GOARCH {
 		return exe, nil

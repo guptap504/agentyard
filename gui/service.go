@@ -664,3 +664,51 @@ func (s *Service) streamHandler(c *application.StreamConn) {
 		t.input(b)
 	}
 }
+
+// ---- machines
+
+// Hosts are the other machines in mesh.yaml.
+func (s *Service) Hosts() ([]Host, error) {
+	hs, err := s.b.Hosts()
+	out := []Host{}
+	for _, h := range hs {
+		out = append(out, Host{Name: h.Name, Target: h.Target, SSHArgs: nonNil(h.SSHArgs), ForwardLogin: h.ForwardLogin, Agents: nonNil(h.Agents)})
+	}
+	return out, err
+}
+
+// SSHTargets are the Host aliases in ~/.ssh/config, to choose from.
+func (s *Service) SSHTargets() []SSHTarget {
+	out := []SSHTarget{}
+	for _, t := range s.b.SSHTargets() {
+		out = append(out, SSHTarget(t))
+	}
+	return out
+}
+
+// AddHost sets up another machine over ssh, as the user there, and adds
+// it to mesh.yaml (smolmesh host add); again for one that's there updates
+// it. Each step goes out as a "host-progress" event as it happens.
+// Cancelling the call stops it.
+func (s *Service) AddHost(ctx context.Context, name, target string, sshArgs []string) (Machine, error) {
+	m, err := s.b.AddHost(ctx, ui.HostRequest{Name: name, Target: target, SSHArgs: sshArgs}, func(e progress.Event) {
+		s.emit("host-progress", eventOf(e))
+	})
+	s.forceRefresh()
+	return machineOf(m), err
+}
+
+// RemoveHost takes a machine out of mesh.yaml, with what names its agents
+// here, and returns those places. Nothing changes on the machine.
+func (s *Service) RemoveHost(name string) ([]string, error) {
+	refs, err := s.b.RemoveHost(name)
+	s.forceRefresh()
+	return nonNil(refs), err
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}

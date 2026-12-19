@@ -35,6 +35,7 @@ func HostEnv(exe string, stdin io.Reader, stdout, stderr *os.File) Env {
 		Getenv:      os.Getenv,
 		UserHome:    home,
 		Cwd:         cwd,
+		Exe:         exe,
 		IsTTY:       tty,
 		ErrTTY:      term.IsTerminal(int(stderr.Fd())),
 		Width:       width,

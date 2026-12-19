@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -138,4 +139,69 @@ func newSection(data []byte, section, line string) ([]byte, bool) {
 		return nil, false
 	}
 	return []byte(out), true
+}
+
+// RemoveHost takes hosts.<name> out of mesh.yaml, with everything here
+// that names the agents there: their entries (x: { host: name }), peers
+// lists and orchestrators' coordinates. It returns those places, besides
+// hosts:. The other machine and its agents are left as they are.
+func RemoveHost(path, home, name string) ([]string, error) {
+	var refs []string
+	err := editMesh(path, home, func(m *Mesh, root *yaml.Node) error {
+		if m.Host(name) == nil {
+			return fmt.Errorf("%s has no host named %s", m.File, name)
+		}
+		there := func(addr string) bool { return strings.HasSuffix(addr, "@"+name) }
+		for _, o := range m.Orchestrators {
+			if len(o.Coordinates) > 0 && !slices.ContainsFunc(o.Coordinates, func(a string) bool { return !there(a) }) {
+				return fmt.Errorf("orchestrator %s coordinates only agents on %s: remove or change %s first", o.Name, name, o.Name)
+			}
+		}
+		projects := resolve(mapValue(root, "projects"))
+		for _, p := range m.Projects {
+			if p.Host == name && deleteMapKey(projects, p.Name) {
+				refs = append(refs, "projects."+p.Name)
+			}
+		}
+		if orch := resolve(mapValue(root, "orchestrator")); orch != nil && orch.Kind == yaml.MappingNode {
+			for i := 0; i+1 < len(orch.Content); i += 2 {
+				if removeFromSeqFunc(mapValue(orch.Content[i+1], "coordinates"), there) {
+					refs = append(refs, "orchestrator."+orch.Content[i].Value+".coordinates")
+				}
+			}
+		}
+		if peers := resolve(mapValue(root, "peers")); peers != nil && peers.Kind == yaml.MappingNode {
+			kept := peers.Content[:0]
+			for i := 0; i+1 < len(peers.Content); i += 2 {
+				k, v := peers.Content[i], peers.Content[i+1]
+				if there(k.Value) {
+					refs = append(refs, "peers."+k.Value)
+					continue
+				}
+				if removeFromSeqFunc(v, there) {
+					refs = append(refs, "peers."+k.Value)
+				}
+				kept = append(kept, k, v)
+			}
+			peers.Content = kept
+		}
+		hosts := resolve(mapValue(root, "hosts"))
+		deleteMapKey(hosts, name)
+		if hosts != nil && len(hosts.Content) == 0 {
+			deleteMapKey(root, "hosts")
+		}
+		return nil
+	})
+	return refs, err
+}
+
+// removeFromSeqFunc drops the items of a sequence that match.
+func removeFromSeqFunc(n *yaml.Node, match func(string) bool) bool {
+	n = resolve(n)
+	if n == nil || n.Kind != yaml.SequenceNode {
+		return false
+	}
+	before := len(n.Content)
+	n.Content = slices.DeleteFunc(n.Content, func(item *yaml.Node) bool { return match(resolve(item).Value) })
+	return len(n.Content) != before
 }

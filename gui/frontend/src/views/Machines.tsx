@@ -1,0 +1,209 @@
+// Machines: this computer and the others agents run on, linked over ssh.
+// Add one, see whether it's linked, update its smolmesh, open its
+// isolation and login, or remove it.
+import { useEffect, useState } from "react";
+import { ArrowUpCircle, Monitor, Plus, Server, ShieldCheck, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { cn } from "@/lib/utils";
+import { Svc, errText, type Host, type Machine } from "@/lib/api";
+import { set, show, useStore } from "@/lib/store";
+import { confirmAction } from "@/components/Confirm";
+import { ErrorBox } from "@/components/fields";
+import { sandboxLabel } from "@/components/setup";
+import { TopNav } from "@/components/TopNav";
+
+export function Machines() {
+  const [hosts, setHosts] = useState<Host[] | null>(null);
+  const [err, setErr] = useState("");
+  const [nonce, setNonce] = useState(0);
+  const dialog = useStore((s) => s.machineAdd != null);
+  const meshFile = useStore((s) => s.snap?.mesh_file ?? "mesh.yaml");
+  useEffect(() => {
+    if (dialog) return; // again when it closes
+    let live = true;
+    Svc.Hosts()
+      .then((h) => live && (setHosts(h ?? []), setErr("")))
+      .catch((e) => live && setErr(errText(e)));
+    return () => {
+      live = false;
+    };
+  }, [nonce, dialog]);
+
+  const remove = (h: Host) => {
+    const there = h.agents ?? [];
+    confirmAction({
+      title: `Remove ${h.name}?`,
+      body:
+        `This computer stops linking to ${h.name}, and ${meshFile} forgets it` +
+        (there.length ? `, with ${there.join(", ")} and their peers entries` : "") +
+        `. Nothing changes on ${h.name}: its smolmesh, agents and files stay there. Add it again any time.`,
+      action: "Remove",
+      danger: true,
+      run: async () => {
+        try {
+          const refs = await Svc.RemoveHost(h.name);
+          toast.success(`Removed ${h.name}`, { description: refs?.length ? `Also from ${refs.join(", ")}.` : undefined });
+        } catch (e) {
+          toast.error(`Couldn't remove ${h.name}`, { description: errText(e) });
+        }
+        setNonce((n) => n + 1);
+      },
+    });
+  };
+
+  return (
+    <div className="flex h-full flex-col">
+      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border/60 px-4 [--wails-draggable:drag]">
+        <h1 className="text-sm font-medium">Machines</h1>
+        <span className="text-xs text-muted-foreground">where agents run: this computer, and others over ssh</span>
+        <div className="ml-auto flex gap-1 [--wails-draggable:no-drag]">
+          <Button size="xs" onClick={() => set({ machineAdd: {} })}>
+            <Plus /> Add a machine
+          </Button>
+        </div>
+        <TopNav className="ml-1 border-l border-border/60 pl-2" />
+      </header>
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="mx-auto max-w-3xl space-y-3 p-6">
+          <ErrorBox text={err} />
+          <ThisComputer />
+          {hosts?.map((h) => <HostCard key={h.name} h={h} onRemove={() => remove(h)} />)}
+          {hosts?.length === 0 && (
+            <Empty className="border border-dashed">
+              <EmptyHeader>
+                <EmptyTitle>No other machines yet</EmptyTitle>
+                <EmptyDescription>
+                  Add a dev box, a cloud VM or a server you can ssh to. smolmesh sets it up as your user there, with no root, and agents on either machine can then work with each other.
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button size="sm" onClick={() => set({ machineAdd: {} })}>
+                  <Plus /> Add a machine
+                </Button>
+              </EmptyContent>
+            </Empty>
+          )}
+        </div>
+      </ScrollArea>
+    </div>
+  );
+}
+
+function ThisComputer() {
+  const [m, setM] = useState<Machine | null>(null);
+  const self = useStore((s) => s.snap?.links?.find((l) => l.self)?.self);
+  const n = useStore((s) => (s.snap?.agents ?? []).filter((a) => !a.host && a.kind === "project").length);
+  useEffect(() => {
+    Svc.Machine("")
+      .then(setM)
+      .catch(() => setM(null));
+  }, []);
+  return (
+    <Card icon={Monitor} title="This computer" sub={self ? `known to others as ${self}` : undefined} tone="ok" status="here">
+      <Facts>
+        {m && <Fact k="Platform">{m.platform}</Fact>}
+        {m && <Fact k="Isolation">{sandboxLabel(m, m.default)}</Fact>}
+        <Fact k="Agents">{n === 0 ? "none yet" : `${n} project${n === 1 ? "" : "s"}`}</Fact>
+      </Facts>
+    </Card>
+  );
+}
+
+function HostCard({ h, onRemove }: { h: Host; onRemove: () => void }) {
+  const link = useStore((s) => s.snap?.links?.find((l) => l.host === h.name));
+  const remote = useStore((s) => (s.snap?.agents ?? []).filter((a) => a.host === h.name));
+  const daemon = useStore((s) => !!s.snap?.daemon);
+  let tone: "ok" | "bad" | "idle" = "idle";
+  let status = "not linked: the daemon isn't running";
+  if (daemon && link) {
+    if (link.up) {
+      tone = "ok";
+      status = `linked${link.rtt_ms ? ` · ${Math.round(link.rtt_ms)} ms` : ""}${link.since ? ` · since ${since(link.since)}` : ""}`;
+    } else {
+      tone = "bad";
+      status = link.dials ? `not linked${link.since ? ` since ${since(link.since)}` : ""}` : "waits for it to link in";
+    }
+  } else if (daemon) status = "linking…";
+  const agents = [...new Set([...remote.map((a) => a.address), ...(h.agents ?? [])])];
+
+  return (
+    <Card icon={Server} title={h.name} sub={h.target || "links in by itself"} tone={tone} status={status}>
+      {link && !link.up && link.last_error && <p className="mb-2 text-xs break-words text-red-700 select-text dark:text-red-300">{link.last_error}</p>}
+      <Facts>
+        <Fact k="Agents">
+          {agents.length ? (
+            <span className="flex flex-wrap gap-1">
+              {agents.map((a) => (
+                <button key={a} className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs hover:bg-muted/70" onClick={() => remote.some((r) => r.address === a) && show({ kind: "agent", agent: a })}>
+                  {a}
+                </button>
+              ))}
+            </span>
+          ) : (
+            <span className="text-muted-foreground">none shared with this computer yet</span>
+          )}
+        </Fact>
+        <Fact k="Login">{h.forward_login ? "short-lived tokens from this computer" : "its own (or none yet: open its isolation and login)"}</Fact>
+        {(link?.outbox ?? 0) > 0 && <Fact k="Waiting">{link!.outbox} message(s) to deliver when it's linked</Fact>}
+      </Facts>
+      <div className="mt-3 flex flex-wrap gap-1.5">
+        <Button size="xs" variant="outline" onClick={() => set({ hostFor: h.name })}>
+          <ShieldCheck /> Isolation and login
+        </Button>
+        {h.target && (
+          <Button size="xs" variant="ghost" onClick={() => set({ machineAdd: { name: h.name, target: h.target, sshArgs: h.ssh_args ?? [], update: true } })} title="Copy this build of smolmesh there again and re-run its setup">
+            <ArrowUpCircle /> Update
+          </Button>
+        )}
+        <Button size="xs" variant="ghost" className="ml-auto text-red-700 dark:text-red-300" onClick={onRemove}>
+          <Trash2 /> Remove
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+function Card(p: { icon: typeof Server; title: string; sub?: string; tone: "ok" | "bad" | "idle"; status: string; children: React.ReactNode }) {
+  const Icon = p.icon;
+  return (
+    <section className="rounded-lg border border-border/60 bg-card/50 p-4">
+      <div className="mb-3 flex items-center gap-2.5">
+        <Icon className="size-4 text-muted-foreground" />
+        <div className="min-w-0">
+          <h2 className="text-sm font-medium">{p.title}</h2>
+          {p.sub && <p className="truncate font-mono text-xs text-muted-foreground">{p.sub}</p>}
+        </div>
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <span className={cn("size-2 rounded-full", p.tone === "ok" ? "bg-emerald-500" : p.tone === "bad" ? "bg-red-500" : "bg-zinc-500")} />
+          {p.status}
+        </span>
+      </div>
+      {p.children}
+    </section>
+  );
+}
+
+function Facts({ children }: { children: React.ReactNode }) {
+  return <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5 text-sm">{children}</dl>;
+}
+
+function Fact({ k, children }: { k: string; children: React.ReactNode }) {
+  return (
+    <div className="contents">
+      <dt className="text-muted-foreground">{k}</dt>
+      <dd className="min-w-0">{children}</dd>
+    </div>
+  );
+}
+
+function since(iso: string) {
+  const t = new Date(iso);
+  const s = (Date.now() - t.getTime()) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min`;
+  if (s < 86400) return t.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  return t.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}

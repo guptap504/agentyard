@@ -30,10 +30,13 @@ type Env struct {
 	Getenv         func(string) string
 	UserHome       string
 	Cwd            string
-	IsTTY          bool // stdout is a terminal
-	ErrTTY         bool // stderr is a terminal (the foreground daemon's log)
-	Width          int  // terminal width, 0 if unknown
-	TZ             string
+	// Exe is the smolmesh CLI: what host add copies to a machine like this
+	// one ("" = this executable; the app sets the CLI beside it).
+	Exe    string
+	IsTTY  bool // stdout is a terminal
+	ErrTTY bool // stderr is a terminal (the foreground daemon's log)
+	Width  int  // terminal width, 0 if unknown
+	TZ     string
 	// Dial connects to the local daemon. It returns registry.ErrNoDaemon
 	// when none is running.
 	Dial func(ctx context.Context, dir string) (registry.Source, error)

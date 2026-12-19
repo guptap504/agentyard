@@ -9,6 +9,7 @@ export type View =
   | { kind: "messages" }
   | { kind: "activity" }
   | { kind: "peers" }
+  | { kind: "machines" }
   | { kind: "home" };
 
 export interface Spot {
@@ -30,6 +31,9 @@ export interface State {
   addOpen: boolean;
   settingsFor: string; // agent whose settings sheet is open ("" = none)
   hostFor: string; // linked machine whose sheet is open ("" = none)
+  // The add-a-machine dialog: open with what to fill in (update: run it
+  // again for a machine that's there); null = closed.
+  machineAdd: { name?: string; target?: string; sshArgs?: string[]; update?: boolean } | null;
 }
 
 const MAX_PROGRESS = 600;
@@ -48,6 +52,7 @@ let state: State = {
   addOpen: false,
   settingsFor: "",
   hostFor: "",
+  machineAdd: null,
 };
 
 const subs = new Set<() => void>();

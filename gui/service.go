@@ -57,6 +57,9 @@ type Service struct {
 	daemonStarting bool
 	daemonStartErr string
 	daemonSetup    string // setup's current step, while it runs first
+
+	upd     *updater
+	started chan struct{} // closed when the launch's daemon start is done
 }
 
 func newService() (*Service, error) {
@@ -71,6 +74,7 @@ func newService() (*Service, error) {
 		gui: g, b: g.Backend(), cliPath: path, cliBuild: buildid.Of(path), ctx: ctx, cancel: cancel,
 		targets: map[string]cli.Target{}, terms: map[string]*term{}, plans: map[string]ui.AddPlan{},
 		states: map[string]state.State{}, unseen: map[string]bool{}, held: map[string]bool{},
+		upd: newUpdater(), started: make(chan struct{}),
 	}, nil
 }
 
@@ -113,6 +117,7 @@ func (s *Service) close() {
 // run starts the loops that push snapshots and progress.
 func (s *Service) run() {
 	go s.autostart()
+	go s.upd.run(s.ctx, s.started, s.forceRefresh)
 	go s.pollSnapshots()
 	go s.followProgress()
 }
@@ -121,6 +126,7 @@ func (s *Service) run() {
 // does for any command that needs one. The daemon starts no agents by
 // itself; it takes back the ones still running.
 func (s *Service) autostart() {
+	defer close(s.started)
 	s.mu.Lock()
 	s.daemonStarting, s.daemonStartErr = true, ""
 	s.mu.Unlock()
@@ -137,6 +143,9 @@ func (s *Service) autostart() {
 		s.forceRefresh()
 	}), "setup", progress.OpSetup, nil))
 	_, err := s.gui.EnsureDaemon(ctx)
+	if err == nil {
+		s.afterUpdate(ctx)
+	}
 	s.mu.Lock()
 	s.daemonStarting, s.daemonSetup = false, ""
 	if err != nil && s.ctx.Err() == nil {
@@ -199,6 +208,7 @@ func (s *Service) refresh() Snapshot {
 		snap.DaemonStartError = s.daemonStartErr
 	}
 	s.mu.Unlock()
+	snap.Update = s.upd.snapshot()
 	var done, blocked []string
 	var held []wire.Task
 	s.mu.Lock()

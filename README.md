@@ -118,6 +118,10 @@ Every agent in a sidebar and its windows as tabs, each a live terminal in the ag
 
 **When a VM restarts.** Changing an agent's settings never restarts it; it shows what changed above its terminal. A restart then restarts only the agent (Claude, with its conversation) in the same VM, so shells and anything running there carry on. The VM is replaced only when its template (image, setup, MCP packages, harness version) or its VM settings (folders, network, ports, tool layers, CPUs, memory) changed, which closes its shells and loses what was installed outside `/workspace`. The app says so and asks first.
 
+**Updates.** An app installed from a release checks for a newer one at launch and every 6 hours. It downloads the update in the background, then shows **Restart to update** at the bottom of the sidebar (the daemon's menu also has **Check for updates**). It installs only a manifest (`latest.json`) signed by the release key, and only an archive whose SHA-256 matches it. Restarting swaps the new app in beside the old, relaunches it, and restarts the daemon: agents keep running. On macOS, move agentyard.app out of Downloads first, because macOS runs a downloaded app from a read-only copy. A development build (`make gui`) doesn't update itself. `AGENTYARD_UPDATE_URL` points the check at a mirror; the signature must still verify.
+
+**Releasing.** Push a tag `v<semver>` (`v0.2.0`). `.github/workflows/release.yml` builds macOS (arm64, amd64), Linux (amd64, arm64) and Windows (amd64) with `scripts/release-build.sh`. It then writes `latest.json` with `tools/release`, signs it with the `AGENTYARD_SIGNING_KEY` secret (an ed25519 seed whose public half is in `internal/update`), and publishes the GitHub Release. Running the workflow by hand only builds; nothing is signed or published.
+
 ## Using it
 
 `AGENTYARD_HOME` replaces `~/.agentyard` (where `mesh.yaml`, templates, state, sockets, the daemon's log and `audit.db` live), so you can try it without touching your real config. `-S <server>` (or `AGENTYARD_REX_SERVER`) picks the Rex server; the default is your default server.

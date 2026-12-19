@@ -1,4 +1,4 @@
-import { AlertTriangle, Loader2, Pause, Play, Power, RotateCw } from "lucide-react";
+import { AlertTriangle, ArrowUpCircle, Loader2, Pause, Play, Power, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Svc } from "@/lib/api";
@@ -6,6 +6,7 @@ import { act } from "@/lib/act";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { confirmAction } from "./Confirm";
+import { UpdateStatus, updateLine } from "./UpdateStatus";
 
 // DaemonStatus is the sidebar's footer: whether the daemon runs, what's
 // wrong with it, and what you can do about it.
@@ -17,6 +18,7 @@ export function DaemonStatus() {
 
   return (
     <div className="flex flex-col gap-2 px-1 pb-1 text-xs">
+      <UpdateStatus />
       {snap?.daemon_older && (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-amber-200">
           <div className="mb-1 flex items-center gap-1 font-medium">
@@ -89,6 +91,19 @@ export function DaemonStatus() {
                 <RotateCw /> Restart the daemon (agents keep running)
               </DropdownMenuItem>
               <DropdownMenuSeparator />
+              {snap?.update && (
+                <>
+                  <DropdownMenuItem
+                    disabled={snap.update.state === "off" || snap.update.state === "checking" || snap.update.state === "downloading"}
+                    onClick={() => (snap.update!.state === "ready" ? act("Updating agentyard", () => Svc.RestartToUpdate()) : Svc.CheckForUpdates())}
+                    title={updateLine(snap.update)}
+                  >
+                    <ArrowUpCircle /> {snap.update.state === "ready" ? `Restart to update to ${snap.update.latest}` : "Check for updates"}
+                  </DropdownMenuItem>
+                  <p className="px-2 pb-1 text-[11px] text-muted-foreground">{updateLine(snap.update)}</p>
+                  <DropdownMenuSeparator />
+                </>
+              )}
               <DropdownMenuItem
                 variant="destructive"
                 onClick={() =>

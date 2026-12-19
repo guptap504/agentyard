@@ -44,6 +44,7 @@ type Snapshot struct {
 	Paused      *control.PauseInfo  `json:"paused"`
 	Links       []control.LinkInfo  `json:"links"`
 	Git         []gitguard.Warning  `json:"git"`
+	Update      UpdateInfo          `json:"update"` // the app's self-updater
 }
 
 // Agent is one agent: its card, plus what the app adds.

@@ -27,3 +27,5 @@ skeleton/projects/
 *.rdp
 # spike results kept local
 spikes/16-gvisor/results/
+*.syso
+dist/

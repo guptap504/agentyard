@@ -173,11 +173,11 @@ func TestUIBackendLook(t *testing.T) {
 // copy there (the CLI's linux-<arch> build beside it), or when its hello
 // has no build at all; a build it can't install here isn't judged.
 func TestLinkOutdated(t *testing.T) {
-	// The machine's arch, and one that has no build beside the CLI: never
-	// this host's own (binaryFor gives the CLI itself for that).
-	arch, other := "amd64", "arm64"
+	// The machine's arch, and one that has no build beside the CLI: neither
+	// is this host's own (binaryFor gives the CLI itself for that).
+	arch, other := "amd64", "riscv64"
 	if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
-		arch, other = "arm64", "amd64"
+		arch = "arm64"
 	}
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "agentyard")

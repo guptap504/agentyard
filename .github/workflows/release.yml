@@ -1,0 +1,114 @@
+name: Release
+
+# A tag v<semver> (v0.2.0) builds every platform and publishes a GitHub
+# Release with a manifest (latest.json) signed by the release key, which
+# the app's self-updater checks.
+on:
+  push:
+    tags: ['v*.*.*']
+  # Run by hand, it only builds (a dry run): nothing is signed or published.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to stamp the builds with
+        default: 0.0.0-dryrun
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }}-${{ matrix.arch }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { runner: macos-latest, os: darwin, arch: arm64 }
+          - { runner: macos-latest, os: darwin, arch: amd64 }
+          - { runner: ubuntu-latest, os: linux, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, os: linux, arch: arm64 }
+          - { runner: windows-latest, os: windows, arch: amd64 }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            gui/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: gui/frontend/package-lock.json
+
+      - name: Linux libraries (GTK 4, WebKitGTK 6)
+        if: matrix.os == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+
+      - name: Frontend
+        run: |
+          (cd gui && GOBIN="$PWD/.bin" go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 && ./.bin/wails3 generate bindings -clean=true -ts -i)
+          (cd gui/frontend && npm ci --no-audit --no-fund && npm run build)
+
+      - name: Build
+        env:
+          VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+        run: scripts/release-build.sh "${VERSION#v}" ${{ matrix.os }} ${{ matrix.arch }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentyard-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/agentyard-${{ matrix.os }}-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Notes
+        run: |
+          prev=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          {
+            echo "## agentyard ${GITHUB_REF_NAME#v}"
+            echo
+            if [ -n "$prev" ]; then git log --format='- %s' "$prev..$GITHUB_REF_NAME"; else git log --format='- %s' -30 "$GITHUB_REF_NAME"; fi
+          } > dist/notes.md
+
+      - name: Manifest, signed
+        env:
+          AGENTYARD_SIGNING_KEY: ${{ secrets.AGENTYARD_SIGNING_KEY }}
+        run: |
+          go run ./tools/release manifest "${GITHUB_REF_NAME#v}" dist/notes.md dist/agentyard-*.zip > dist/latest.json
+          go run ./tools/release sign dist/latest.json
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "agentyard ${GITHUB_REF_NAME#v}" --notes-file dist/notes.md \
+            $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease) \
+            dist/agentyard-*.zip dist/latest.json dist/latest.json.sig

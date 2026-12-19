@@ -419,9 +419,14 @@ func TestChaos(t *testing.T) {
 					time.Sleep(d)
 				}
 			}
-			waitUntil(t, 60*time.Second, "every reply", func() bool {
+			// Cancels travel apart from replies: the last reply can land
+			// while some are still queued.
+			waitUntil(t, 60*time.Second, "every reply and cancel", func() bool {
 				_, replies := p.la.snapshot()
-				return len(replies) == n
+				p.lb.mu.Lock()
+				cancels := len(p.lb.cancels)
+				p.lb.mu.Unlock()
+				return len(replies) == n && cancels >= n/25
 			})
 			close(stop)
 			wg.Wait()

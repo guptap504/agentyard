@@ -22,9 +22,9 @@ Phase 2 is complete: scenario 1 runs end to end through the real `smolmesh` bina
 | | smolvm microVM | gVisor | dev container | none (unisolated) |
 |---|---|---|---|---|
 | macOS (Apple silicon) | ✓ | not on macOS | ✓ OrbStack | unit tests only (a live run would start Claude on the Mac's own login) |
-| Linux x86_64 (Ubuntu 24.04, KVM) | ✓ | ✓ with the AppArmor profile | ✓ rootful Docker | setup only (the start was run on arm64) |
-| Linux arm64 (Ubuntu 26.04, no KVM) | no hypervisor | ✓ the default | no engine there | ✓ beside gVisor |
-| Linux x86_64 cloud VM (Ubuntu 26.04, not in the kvm group, AppArmor on, rootless Docker) | admin step shown | admin step shown | ✓ rootless Docker, with a warning (ACL sharing) | ✓ the default |
+| Linux x86_64 (Ubuntu 24.04, KVM) | ✓ | ✓ with the AppArmor profile | ✓ rootful Docker; ✓ rootless Docker, with a warning (ACL sharing) | ✓ up to Claude's first-run screen |
+| Linux arm64 (Ubuntu 26.04, no KVM) | no hypervisor | ✓ the default | no engine there: refused with the reason | ✓ beside gVisor |
+| Linux x86_64 cloud VM (Ubuntu 26.04, 2 cores, AppArmor on, rootless Docker) | admin step shown; ✓ after it (the kvm group), the default | admin step shown | ✓ rootless Docker, with a warning (ACL sharing) | ✓ the default before the kvm group |
 
 **smolmesh never stops an agent on its own.** Stopping the daemon (Ctrl-C, SIGTERM) leaves every agent running; the next daemon adopts them (`unknown` until their next hook). Only `smolmesh stop <project>`, `smolmesh down`, closing the agent's window or `/exit` in it stops one.
 

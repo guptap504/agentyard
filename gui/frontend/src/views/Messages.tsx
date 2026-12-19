@@ -42,7 +42,7 @@ export function Messages() {
               onClick={() =>
                 confirmAction({
                   title: "Clear the finished tasks?",
-                  body: "They leave this list. Checkpoints stay (smolmesh rollback still works), and a reply an agent hasn't had yet stays until it has.",
+                  body: "They leave this list. Checkpoints stay (agentyard rollback still works), and a reply an agent hasn't had yet stays until it has.",
                   action: "Clear",
                   run: () => forget([]),
                 })

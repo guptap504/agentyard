@@ -12,7 +12,7 @@ import { Note } from "@/components/fields";
 import { AdminSteps, adminSteps, sandboxLabel, useMachine } from "@/components/setup";
 
 // Home is the overview: who needs you, every agent at a glance, and what
-// smolmesh wants you to know.
+// agentyard wants you to know.
 export function Home() {
   const list = useStore((s) => agents(s));
   const links = useStore((s) => (s.snap?.links ?? []).filter((l) => l.dials));
@@ -42,7 +42,7 @@ export function Home() {
         {list.length === 0 && (
           <div className="rounded-xl border border-dashed border-border p-8 text-center">
             <p className="mb-4 text-sm text-muted-foreground">
-              Add a project folder: smolmesh gives it a coding agent{loaded && machine.default !== "none" ? ` in its own ${sandboxLabel(machine, machine.default).toLowerCase()}` : ""}, with your login reused.
+              Add a project folder: agentyard gives it a coding agent{loaded && machine.default !== "none" ? ` in its own ${sandboxLabel(machine, machine.default).toLowerCase()}` : ""}, with your login reused.
             </p>
             <div className="flex flex-wrap justify-center gap-2">
               <Button onClick={() => set({ addOpen: true, addHost: "" })}>
@@ -125,7 +125,7 @@ export function Home() {
                 <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-300" />
                 <div>
                   <span className="font-medium">{g.agent}</span>: its .git changed ({g.summary}). Review it with{" "}
-                  <code className="text-xs">smolmesh git review {g.agent}</code>.
+                  <code className="text-xs">agentyard git review {g.agent}</code>.
                 </div>
               </div>
             ))}

@@ -11,21 +11,20 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"golang.org/x/term"
 
-	"github.com/smolmesh/smolmesh/internal/attachui"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/link"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/rexattach"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/ui"
+	"github.com/guptap504/agentyard/internal/attachui"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/link"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/ui"
 )
 
-// runAttach is `smolmesh attach <project> [--window W] [--shell]
+// runAttach is `agentyard attach <project> [--window W] [--shell]
 // [--read-only] [--detach-key K] [--prefix-key K]`: the agent's window in
 // this terminal, as tmux attach shows a session, without Rex.app (P12).
 // The agent starts first if it's stopped. Rex keeps running the session;
@@ -37,11 +36,11 @@ import (
 func runAttach(ctx context.Context, args []string, env Env) error {
 	fs := newFlagSet("attach", `attach [--window W | --shell] [--read-only] [--detach-key ctrl-\] [--prefix-key ctrl-]] [--home DIR] <project>`, env)
 	window := fs.String("window", "", "the window to show, by label or Rex ID (default: the agent's)")
-	shell := fs.Bool("shell", false, "open a new shell window in the agent's VM and show it (as smolmesh shell does, in this terminal)")
+	shell := fs.Bool("shell", false, "open a new shell window in the agent's VM and show it (as agentyard shell does, in this terminal)")
 	readOnly := fs.Bool("read-only", false, "watch only: take no keys but the detach and prefix keys, leave the size alone")
 	detachKey := fs.String("detach-key", `ctrl-\`, "the key that detaches: ctrl-<key>")
 	prefixKey := fs.String("prefix-key", "ctrl-]", "the key before a switch key (n/p window, j/k agent, c shell, g go to; twice types it): ctrl-<key>, or none")
-	home := fs.String("home", "", "the smolmesh home (default $SMOLMESH_HOME, else ~/.smolmesh); other hosts use it over ssh")
+	home := fs.String("home", "", "the agentyard home (default $AGENTYARD_HOME, else ~/.agentyard); other hosts use it over ssh")
 	var pf progressFlags
 	pf.register(fs)
 	pos, err := parseFlags(fs, args)
@@ -49,7 +48,7 @@ func runAttach(ctx context.Context, args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) != 1 {
-		return usagef(`usage: smolmesh attach <project> [--window W | --shell] [--read-only] [--detach-key ctrl-\] [--prefix-key ctrl-]]`)
+		return usagef(`usage: agentyard attach <project> [--window W | --shell] [--read-only] [--detach-key ctrl-\] [--prefix-key ctrl-]]`)
 	}
 	if *shell && *window != "" {
 		return usagef("attach: --shell opens a new window; --window picks one: not both")
@@ -70,7 +69,7 @@ func runAttach(ctx context.Context, args []string, env Env) error {
 	if *home != "" {
 		get := env.Getenv
 		env.Getenv = func(k string) string {
-			if k == "SMOLMESH_HOME" {
+			if k == "AGENTYARD_HOME" {
 				return *home
 			}
 			return get(k)
@@ -89,7 +88,7 @@ func runAttach(ctx context.Context, args []string, env Env) error {
 		return err
 	}
 	winch := make(chan os.Signal, 1)
-	signal.Notify(winch, syscall.SIGWINCH)
+	notifyResize(winch)
 	resized := make(chan struct{}, 1)
 	go func() {
 		for range winch {
@@ -116,7 +115,7 @@ func runAttach(ctx context.Context, args []string, env Env) error {
 	return err
 }
 
-// attachNav is one smolmesh attach: an attach, and every switch the user
+// attachNav is one agentyard attach: an attach, and every switch the user
 // makes from it with the prefix keys, until they detach.
 type attachNav struct {
 	env      Env
@@ -217,7 +216,7 @@ func (n *attachNav) run(ctx context.Context, at attachui.Spot, shell bool) (atta
 		if label == "" && len(res.Windows) > 0 {
 			label = res.Windows[0]
 		}
-		title := fmt.Sprintf("smolmesh: %s · %s", at.Agent, label)
+		title := fmt.Sprintf("agentyard: %s · %s", at.Agent, label)
 		if len(wins) > 1 {
 			title += fmt.Sprintf(" (%d/%d)", idx, len(wins))
 		}
@@ -226,7 +225,7 @@ func (n *attachNav) run(ctx context.Context, at attachui.Spot, shell bool) (atta
 			title += " · " + n.prefix.Name + " then n/p window, j/k agent, g go to"
 		}
 		if note != "" {
-			title = "smolmesh: " + note + " · " + strings.TrimPrefix(title, "smolmesh: ")
+			title = "agentyard: " + note + " · " + strings.TrimPrefix(title, "agentyard: ")
 			note = ""
 		}
 		r, err := n.attachOnce(ctx, res, at.Window, title, !first)
@@ -246,7 +245,7 @@ func (n *attachNav) run(ctx context.Context, at attachui.Spot, shell bool) (atta
 		// may still be reading the terminal: the run ends there.
 		if r.Action == "" || r.Action == attachui.ActDetach {
 			if r.Detached || r.Action == attachui.ActDetach {
-				fmt.Fprintf(n.env.Stderr, "%s: detached; the agent keeps running (smolmesh attach %s to come back)\n", at.Agent, at.Agent)
+				fmt.Fprintf(n.env.Stderr, "%s: detached; the agent keeps running (agentyard attach %s to come back)\n", at.Agent, at.Agent)
 			} else {
 				fmt.Fprintf(n.env.Stderr, "%s: %s\n", at.Agent, r.Reason)
 			}
@@ -257,7 +256,7 @@ func (n *attachNav) run(ctx context.Context, at attachui.Spot, shell bool) (atta
 			return at, err
 		}
 		if next.Agent == "" { // detach from the picker
-			fmt.Fprintf(n.env.Stderr, "%s: detached; the agent keeps running (smolmesh attach %s to come back)\n", at.Agent, at.Agent)
+			fmt.Fprintf(n.env.Stderr, "%s: detached; the agent keeps running (agentyard attach %s to come back)\n", at.Agent, at.Agent)
 			return at, nil
 		}
 		note, shell = why, sh
@@ -315,11 +314,11 @@ func resolveWindow(wins []rexattach.Window, want string, labels []string) string
 }
 
 // openShell opens a new VM shell window in the agent's session (as
-// smolmesh shell --no-focus does) and returns its ID.
+// agentyard shell --no-focus does) and returns its ID.
 func (n *attachNav) openShell(ctx context.Context, agent string) (string, error) {
 	sh, ok := n.src.(sheller)
 	if !ok {
-		return "", errors.New("this daemon can't open shells; restart it (smolmesh down, then smolmesh up)")
+		return "", errors.New("this daemon can't open shells; restart it (agentyard down, then agentyard up)")
 	}
 	res, err := sh.Shell(ctx, control.ShellParams{Agent: agent, NoFocus: true})
 	if err != nil {
@@ -435,7 +434,7 @@ func (n *attachNav) navigate(ctx context.Context, action string, at, last attach
 
 // pick runs the go-to picker: every agent, with the windows of the
 // running ones and a preview. Other agents' windows are read from Rex as
-// the app's backend reads them (uiBackend.Look), without smolmesh open (which would bring back
+// the app's backend reads them (uiBackend.Look), without agentyard open (which would bring back
 // windows the user closed).
 func (n *attachNav) pick(ctx context.Context, at attachui.Spot) (attachui.Spot, bool, string, error) {
 	req := attachui.PickRequest{Here: at, Prefix: n.prefix.Name, Detach: n.detach.Name}
@@ -516,7 +515,7 @@ func defaultRexServer(ctx context.Context) (string, error) {
 }
 
 // attachRemote runs attach on the agent's host over ssh -t: that host's
-// smolmesh attaches to its own Rex server, and ssh carries the terminal.
+// agentyard attaches to its own Rex server, and ssh carries the terminal.
 func (env Env) attachRemote(ctx context.Context, agent, host, window string, readOnly bool, detachKey string) error {
 	m, err := env.loadMesh()
 	if err != nil {
@@ -530,7 +529,7 @@ func (env Env) attachRemote(ctx context.Context, agent, host, window string, rea
 		}
 	}
 	if !ok || !h.Dials() {
-		return fmt.Errorf("%s runs on host %s, which has no ssh url in hosts: (add one to attach from here, or run smolmesh attach on %s)", agent, host, host)
+		return fmt.Errorf("%s runs on host %s, which has no ssh url in hosts: (add one to attach from here, or run agentyard attach on %s)", agent, host, host)
 	}
 	argv, err := link.AttachSSHArgs(h, bareName(agent), window, readOnly, detachKey)
 	if err != nil {

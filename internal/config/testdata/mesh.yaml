@@ -4,9 +4,9 @@ hosts:
 
 defaults:
   harness: claude
-  image: ghcr.io/smolmesh/agent-base:latest
+  image: ghcr.io/agentyard/agent-base:latest
   lifecycle: on-demand
-  idle_timeout: off            # opt-in; only for agents smolmesh started for a message and you never touched
+  idle_timeout: off            # opt-in; only for agents agentyard started for a message and you never touched
   inbound: auto                # auto (default: send unless you're active in the pane, then ask) | ask | queue
   auth: {}                     # empty = reuse host logins; per harness e.g. claude: { api_key: keychain:anthropic }
   egress: [github.com, registry.npmjs.org, proxy.golang.org]

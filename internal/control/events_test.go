@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/guptap504/agentyard/internal/progress"
 )
 
 // progressDaemon is a fakeDaemon that streams progress from a Hub.
@@ -150,7 +150,7 @@ func (d replayDaemon) SubscribeEventsReplay(agents []string, r progress.Replay) 
 
 func (d *replayDaemon) ResetAgent(_ context.Context, agent string) (ResetResult, error) {
 	if agent == "running" {
-		return ResetResult{}, errors.New("running is idle: smolmesh stop running first")
+		return ResetResult{}, errors.New("running is idle: agentyard stop running first")
 	}
 	d.resets = append(d.resets, agent)
 	return ResetResult{Failed: []string{"t-1"}, Cancelled: []string{}, Dropped: []string{"t-2"}}, nil
@@ -217,7 +217,7 @@ func TestEventsReplayResetReload(t *testing.T) {
 	if err != nil || len(r.Failed) != 1 || r.Dropped[0] != "t-2" || len(d.resets) != 1 {
 		t.Errorf("reset = %+v, %v", r, err)
 	}
-	if _, err := c.Reset(ctx, "running"); err == nil || err.Error() != "running is idle: smolmesh stop running first" {
+	if _, err := c.Reset(ctx, "running"); err == nil || err.Error() != "running is idle: agentyard stop running first" {
 		t.Errorf("reset of a running agent: %v", err)
 	}
 	if n < 5 {

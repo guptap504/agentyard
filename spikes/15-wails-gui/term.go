@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/rexattach"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 

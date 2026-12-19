@@ -10,13 +10,13 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/smolmesh/smolmesh/internal/clean"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/disk"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/setup"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/clean"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/setup"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // cleanInputs is what a clean plan looks at, for this home and mesh.
@@ -66,7 +66,7 @@ type cleanOutput struct {
 	Free   *int64        `json:"free_bytes,omitempty"` // after, with --yes
 }
 
-// runClean is `smolmesh clean [--yes] [--seeds] [--json]`: what smolmesh
+// runClean is `agentyard clean [--yes] [--seeds] [--json]`: what agentyard
 // left on disk that nothing uses any more. Without --yes it only lists.
 func runClean(ctx context.Context, args []string, env Env) error {
 	fs := newFlagSet("clean", "clean [--yes] [--seeds] [--json]", env)
@@ -170,7 +170,7 @@ func writeClean(w io.Writer, env Env, out cleanOutput) {
 			if hasSeeds(p.Remove) {
 				parts = append(parts, disk.Human(s.Unused)+" of templates nothing uses (listed above)")
 			} else {
-				parts = append(parts, disk.Human(s.Unused)+" of templates nothing uses: smolmesh clean --seeds removes them too")
+				parts = append(parts, disk.Human(s.Unused)+" of templates nothing uses: agentyard clean --seeds removes them too")
 			}
 		}
 		if s.InUse > 0 {
@@ -192,7 +192,7 @@ func writeClean(w io.Writer, env Env, out cleanOutput) {
 		fmt.Fprintln(w)
 	}
 	if out.DryRun && len(p.Remove) > 0 {
-		fmt.Fprintf(w, "Nothing was removed. Run smolmesh clean --yes to remove the %s above.\n", disk.Human(p.Total))
+		fmt.Fprintf(w, "Nothing was removed. Run agentyard clean --yes to remove the %s above.\n", disk.Human(p.Total))
 	}
 }
 
@@ -233,7 +233,7 @@ func kindWord(kind string) string {
 	return kind
 }
 
-// runRemove is `smolmesh remove <project> [--stop] [--purge]`: take the
+// runRemove is `agentyard remove <project> [--stop] [--purge]`: take the
 // project out of mesh.yaml. Its agent must be stopped (--stop stops it).
 // --purge also deletes its VM, its state dir (logins, history) and its
 // template if no other agent uses it; otherwise remove says what's left.
@@ -311,7 +311,7 @@ func (env Env) stopForRemove(ctx context.Context, name string, stop bool) error 
 		return nil
 	}
 	if !stop {
-		return fmt.Errorf("%s is %s: stop it first (smolmesh stop %s), or smolmesh remove %s --stop", name, running, name, name)
+		return fmt.Errorf("%s is %s: stop it first (agentyard stop %s), or agentyard remove %s --stop", name, running, name, name)
 	}
 	if lc, ok := src.(lifecycler); ok && src != nil {
 		if err := lc.Stop(ctx, name); err != nil {
@@ -324,7 +324,7 @@ func (env Env) stopForRemove(ctx context.Context, name string, stop bool) error 
 			return err
 		}
 	} else {
-		return fmt.Errorf("%s is %s, and this smolmesh can't stop it: smolmesh stop %s", name, running, name)
+		return fmt.Errorf("%s is %s, and this agentyard can't stop it: agentyard stop %s", name, running, name)
 	}
 	fmt.Fprintf(env.Stdout, "%s: stopped\n", name)
 	return nil
@@ -386,7 +386,7 @@ func (env Env) removeLeftovers(ctx context.Context, name, hash string, purge boo
 				parts = append(parts, what)
 			}
 			fmt.Fprintf(env.Stdout, "left behind: %s\n", strings.Join(parts, ", "))
-			fmt.Fprintf(env.Stdout, "smolmesh clean removes them later (%s); smolmesh remove --purge deletes them at once\n", disk.Human(q.Total))
+			fmt.Fprintf(env.Stdout, "agentyard clean removes them later (%s); agentyard remove --purge deletes them at once\n", disk.Human(q.Total))
 		}
 		for _, k := range kept {
 			fmt.Fprintf(env.Stdout, "kept: %s\n", k)

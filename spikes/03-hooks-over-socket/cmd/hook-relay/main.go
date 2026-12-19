@@ -1,6 +1,6 @@
 // hook-relay is what a Claude Code hook runs inside the VM. It wraps the
 // hook's stdin JSON as a JSON-RPC "hook" *request* and sends it to
-// /run/smolmesh.sock, waiting briefly for the host's ack. It must never
+// /run/agentyard.sock, waiting briefly for the host's ack. It must never
 // block or fail Claude: every error path exits 0 silently, and the whole run
 // is bounded by a short deadline.
 //
@@ -14,8 +14,8 @@
 //	hook-relay SessionStart       < hook-input.json   (prints the host's brief)
 //	hook-relay ping [N]           round-trip benchmark (prints p50/p95)
 //
-// Env: SMOLMESH_SOCK (default /run/smolmesh.sock), SMOLMESH_AGENT (hint only),
-// SMOLMESH_SPOOL (default /state/smolmesh-spool.jsonl), SMOLMESH_DEBUG=1
+// Env: AGENTYARD_SOCK (default /run/agentyard.sock), AGENTYARD_AGENT (hint only),
+// AGENTYARD_SPOOL (default /state/agentyard-spool.jsonl), AGENTYARD_DEBUG=1
 // prints errors to stderr.
 package main
 
@@ -33,7 +33,7 @@ import (
 	"syscall"
 	"time"
 
-	"smolmesh-spike/p3/wire"
+	"agentyard-spike/p3/wire"
 )
 
 const (
@@ -48,7 +48,7 @@ const (
 func main() {
 	start := time.Now()
 	defer func() { recover(); os.Exit(0) }()
-	sock := env("SMOLMESH_SOCK", "/run/smolmesh.sock")
+	sock := env("AGENTYARD_SOCK", "/run/agentyard.sock")
 	if len(os.Args) > 1 && os.Args[1] == "ping" {
 		n := 200
 		if len(os.Args) > 2 {
@@ -73,7 +73,7 @@ func main() {
 		debug(err)
 		return // no broker bridged in at all: nothing to report to
 	}
-	hint := os.Getenv("SMOLMESH_AGENT")
+	hint := os.Getenv("AGENTYARD_AGENT")
 	if hint == "" {
 		hint, _ = os.Hostname()
 	}
@@ -84,7 +84,7 @@ func main() {
 		budget = sessionBudget
 	}
 	deadline := start.Add(budget)
-	sp := &spool{path: env("SMOLMESH_SPOOL", "/state/smolmesh-spool.jsonl")}
+	sp := &spool{path: env("AGENTYARD_SPOOL", "/state/agentyard-spool.jsonl")}
 
 	c, err := net.DialTimeout("unix", sock, dialTimeout)
 	if err != nil {
@@ -315,7 +315,7 @@ func env(k, def string) string {
 }
 
 func debug(err error) {
-	if os.Getenv("SMOLMESH_DEBUG") != "" {
+	if os.Getenv("AGENTYARD_DEBUG") != "" {
 		fmt.Fprintln(os.Stderr, "hook-relay:", err)
 	}
 }

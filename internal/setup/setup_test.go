@@ -18,7 +18,7 @@ import (
 
 	"github.com/ulikunitz/xz"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/guptap504/agentyard/internal/progress"
 )
 
 type entry struct {
@@ -112,7 +112,7 @@ func TestFetchChecksThePin(t *testing.T) {
 		t.Errorf("fetched %q", b)
 	}
 	_, err := fetch(context.Background(), srv.Client(), asset{URL: srv.URL + "/a", SHA: strings.Repeat("0", 64)}, dir)
-	if err == nil || !strings.Contains(err.Error(), "isn't the file smolmesh pins") {
+	if err == nil || !strings.Contains(err.Error(), "isn't the file agentyard pins") {
 		t.Errorf("wrong pin: %v", err)
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "download-*")); len(left) != 1 {
@@ -278,7 +278,7 @@ func TestEnsureOnALinuxHostWithoutKVM(t *testing.T) {
 	// Again: nothing downloaded.
 	m.events = nil
 	m.o.RexAssets = nil
-	if _, err := Ensure(context.Background(), m.o, m.rep()); err != nil || !m.said(progress.OK, StepRex, "installed by smolmesh") {
+	if _, err := Ensure(context.Background(), m.o, m.rep()); err != nil || !m.said(progress.OK, StepRex, "installed by agentyard") {
 		t.Errorf("second run: %v %+v", err, m.events)
 	}
 }
@@ -300,12 +300,12 @@ func TestEnsureUsesWhatsThere(t *testing.T) {
 	if man.Sandbox != SandboxSmolvm || man.Smolvm.Source != smolvm || man.Rex.Version != "1.2.0" {
 		t.Errorf("manifest %+v %+v %+v", man, man.Smolvm, man.Rex)
 	}
-	// Another smolvm version is left alone and smolmesh downloads its own
+	// Another smolvm version is left alone and agentyard downloads its own
 	// (here: no release for the platform, so it says so).
 	m2 := newMachine(t, true, nil)
 	m2.onPath["smolvm"] = old
 	m2.version[old] = "smolvm 1.30.0\n"
-	if _, err := Ensure(context.Background(), m2.o, m2.rep()); err == nil || !m2.said(progress.Info, StepSmolvm, "isn't the version smolmesh is tested with") {
+	if _, err := Ensure(context.Background(), m2.o, m2.rep()); err == nil || !m2.said(progress.Info, StepSmolvm, "isn't the version agentyard is tested with") {
 		t.Errorf("old smolvm: %v %+v", err, m2.events)
 	}
 }

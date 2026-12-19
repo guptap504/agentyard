@@ -15,7 +15,7 @@ export function McpServers({ value, onChange, where }: { value: MCPServer[]; onC
       {value.length === 0 && (
         <div className="flex flex-col items-center gap-1 rounded-lg border border-dashed border-border py-5 text-center text-xs text-muted-foreground">
           <Plug className="size-5" />
-          No servers of its own yet: the repo's .mcp.json and smolmesh's own still apply.
+          No servers of its own yet: the repo's .mcp.json and agentyard's own still apply.
         </div>
       )}
       {value.map((m, i) => (

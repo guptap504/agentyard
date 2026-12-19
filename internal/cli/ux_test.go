@@ -10,19 +10,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
-// freshHome points the fixture at an empty smolmesh home whose defaults
+// freshHome points the fixture at an empty agentyard home whose defaults
 // use the real base image (debian:trixie-slim), and makes a Go project.
 func freshHome(t *testing.T, f *fixture) (smHome, proj string) {
 	t.Helper()
 	smHome = filepath.Join(f.home, "sm")
-	f.env.Getenv = func(k string) string { return map[string]string{"SMOLMESH_HOME": smHome}[k] }
+	f.env.Getenv = func(k string) string { return map[string]string{"AGENTYARD_HOME": smHome}[k] }
 	proj = filepath.Join(f.home, "code", "api")
 	os.MkdirAll(filepath.Join(proj, ".git"), 0o755)
 	os.WriteFile(filepath.Join(proj, "go.mod"), []byte("module example.com/api\n\ngo 1.27\n"), 0o644)
@@ -39,9 +39,9 @@ func TestAddDetectsGo(t *testing.T) {
 	for _, want := range []string{
 		"  toolchain Go 1.27.5 (go.mod go 1.27)\n",
 		"  layers    + go@1.27.5\n",
-		"  layers    shared and read-only: each is filled once into ~/.smolmesh/layers",
+		"  layers    shared and read-only: each is filled once into ~/.agentyard/layers",
 		"  egress    + proxy.golang.org (Go module downloads), sum.golang.org (Go checksum database): at run time\n",
-		"  written   to ~/sm/mesh.yaml (projects.api); smolmesh detect api re-checks it, add --no-detect skips it\n",
+		"  written   to ~/sm/mesh.yaml (projects.api); agentyard detect api re-checks it, add --no-detect skips it\n",
 		"isn't built yet: the first start builds it (about a minute)",
 	} {
 		if !strings.Contains(out, want) {
@@ -52,7 +52,7 @@ func TestAddDetectsGo(t *testing.T) {
 		t.Errorf("a git repo got the git warning:\n%s", out)
 	}
 	mesh, _ := os.ReadFile(filepath.Join(smHome, "mesh.yaml"))
-	if !strings.Contains(string(mesh), "    # toolchain detected by smolmesh add: Go 1.27.5 (go.mod go 1.27)\n") || !strings.Contains(string(mesh), "    layers: [go@1.27.5]\n") ||
+	if !strings.Contains(string(mesh), "    # toolchain detected by agentyard add: Go 1.27.5 (go.mod go 1.27)\n") || !strings.Contains(string(mesh), "    layers: [go@1.27.5]\n") ||
 		!strings.Contains(string(mesh), "    egress: [proxy.golang.org, sum.golang.org] # at run time: Go module downloads, Go checksum database\n") {
 		t.Errorf("mesh.yaml:\n%s", mesh)
 	}
@@ -74,7 +74,7 @@ func TestAddDetectsGo(t *testing.T) {
 		t.Fatal(f.err)
 	}
 	for _, want := range []string{"  layers    + go@1.26.12\n", "            - go@1.27.5\n",
-		"  cost      the next start fills go@1.26.12 once", "next: smolmesh detect api --apply writes this to ~/sm/mesh.yaml (projects.api)"} {
+		"  cost      the next start fills go@1.26.12 once", "next: agentyard detect api --apply writes this to ~/sm/mesh.yaml (projects.api)"} {
 		if !strings.Contains(f.out.String(), want) {
 			t.Errorf("detect diff lacks %q:\n%s", want, f.out)
 		}
@@ -129,13 +129,13 @@ func TestAddDetectionOptions(t *testing.T) {
 	f.run("remove", "api")
 
 	// A repo spec that sets its toolchain is left alone.
-	os.WriteFile(filepath.Join(proj, ".smolmesh.yaml"), []byte("toolchain:\n  init: [\"apt-get install -y golang\"]\n"), 0o644)
+	os.WriteFile(filepath.Join(proj, ".agentyard.yaml"), []byte("toolchain:\n  init: [\"apt-get install -y golang\"]\n"), 0o644)
 	f.run("add", "~/code/api")
-	if !strings.Contains(f.out.String(), "toolchain the repo's .smolmesh.yaml sets its toolchain: detection skipped") {
+	if !strings.Contains(f.out.String(), "toolchain the repo's .agentyard.yaml sets its toolchain: detection skipped") {
 		t.Errorf("repo toolchain: %q", f.out)
 	}
 	f.run("remove", "api")
-	os.Remove(filepath.Join(proj, ".smolmesh.yaml"))
+	os.Remove(filepath.Join(proj, ".agentyard.yaml"))
 
 	// Mesh defaults that already install Go: nothing proposed twice.
 	os.WriteFile(filepath.Join(smHome, "mesh.yaml"), []byte("version: 1\ndefaults:\n  init: [\"curl -fsSL https://go.dev/dl/go1.27.5.linux-arm64.tar.gz | tar -C /usr/local -xz\"]\n  egress: [proxy.golang.org]\n"), 0o600)
@@ -149,7 +149,7 @@ func TestAddDetectionOptions(t *testing.T) {
 	os.WriteFile(filepath.Join(smHome, "mesh.yaml"), []byte("version: 1\ndefaults:\n  image: alpine:3\n"), 0o600)
 	f.run("add", "~/code/api")
 	if !strings.Contains(f.out.String(), "these commands are for debian:trixie, and api's image is alpine:3") ||
-		!strings.Contains(f.out.String(), "not written: smolmesh detect api --apply writes it anyway") {
+		!strings.Contains(f.out.String(), "not written: agentyard detect api --apply writes it anyway") {
 		t.Errorf("other image: %q", f.out)
 	}
 	if b, _ := os.ReadFile(filepath.Join(smHome, "mesh.yaml")); strings.Contains(string(b), "go.dev") {
@@ -173,14 +173,14 @@ func TestPeerCommands(t *testing.T) {
 	if code := f.run("peer", "infra", "frontend"); code != 0 {
 		t.Fatal(f.err)
 	}
-	if want := "✓ infra may now message frontend\n✓ frontend may now message infra\nupdated peers in ~/.smolmesh/mesh.yaml (infra → frontend, frontend → infra); smolmesh list shows them\n"; f.out.String() != want {
+	if want := "✓ infra may now message frontend\n✓ frontend may now message infra\nupdated peers in ~/.agentyard/mesh.yaml (infra → frontend, frontend → infra); agentyard list shows them\n"; f.out.String() != want {
 		t.Errorf("peer:\n%s", f.out)
 	}
 	f.run("list")
 	if !strings.Contains(f.out.String(), "\t~/code/infra\t-\tfrontend\n") {
 		t.Errorf("list after peer:\n%s", f.out)
 	}
-	if code := f.run("peer", "frontend", "backend", "--one-way"); code != 0 || f.out.String() != "· frontend → backend: already allowed\nnothing to change in ~/.smolmesh/mesh.yaml\n" {
+	if code := f.run("peer", "frontend", "backend", "--one-way"); code != 0 || f.out.String() != "· frontend → backend: already allowed\nnothing to change in ~/.agentyard/mesh.yaml\n" {
 		t.Errorf("peer again: %d %q", code, f.out)
 	}
 	if code := f.run("unpeer", "frontend", "infra"); code != 0 || !strings.Contains(f.out.String(), "✗ frontend may no longer message infra\n✗ infra may no longer message frontend\n") {
@@ -191,8 +191,8 @@ func TestPeerCommands(t *testing.T) {
 		code int
 		err  string
 	}{
-		{[]string{"peer", "frontend"}, 2, "usage: smolmesh peer <a> <b>"},
-		{[]string{"peer", "frontend", "nope"}, 1, `no agent "nope" (agents: backend, frontend, infra, lead, trainer@devbox; see smolmesh list)`},
+		{[]string{"peer", "frontend"}, 2, "usage: agentyard peer <a> <b>"},
+		{[]string{"peer", "frontend", "nope"}, 1, `no agent "nope" (agents: backend, frontend, infra, lead, trainer@devbox; see agentyard list)`},
 		{[]string{"peer", "lead", "frontend"}, 1, "lead is an orchestrator"},
 		{[]string{"peer", "frontnd", "backend"}, 1, "did you mean frontend?"},
 	} {
@@ -243,7 +243,7 @@ func TestOfflineStateFromSmolvm(t *testing.T) {
 	if code := f.run("status"); code != 0 {
 		t.Fatalf("status: %d %s", code, f.err)
 	}
-	for _, want := range []string{"daemon: not running (it starts on demand: smolmesh up, open or restart)\n", "backend         project       unknown (daemon_down)", "frontend        project       stopped", "lead            orchestrator  stopped", "load: 0 of 5 agents active"} {
+	for _, want := range []string{"daemon: not running (it starts on demand: agentyard up, open or restart)\n", "backend         project       unknown (daemon_down)", "frontend        project       stopped", "lead            orchestrator  stopped", "load: 0 of 5 agents active"} {
 		if !strings.Contains(f.out.String(), want) {
 			t.Errorf("status lacks %q:\n%s", want, f.out)
 		}
@@ -267,9 +267,9 @@ func TestOfflineStateFromSmolvm(t *testing.T) {
 
 func TestEmptyListHint(t *testing.T) {
 	f := newFixture(t)
-	f.env.Getenv = func(k string) string { return map[string]string{"SMOLMESH_HOME": filepath.Join(f.home, "none")}[k] }
+	f.env.Getenv = func(k string) string { return map[string]string{"AGENTYARD_HOME": filepath.Join(f.home, "none")}[k] }
 	f.env.IsTTY = true
-	if code := f.run("list"); code != 0 || f.out.Len() != 0 || f.err.String() != "no agents yet: smolmesh add <path>\n" {
+	if code := f.run("list"); code != 0 || f.out.Len() != 0 || f.err.String() != "no agents yet: agentyard add <path>\n" {
 		t.Errorf("empty list on a tty: %d %q %q", code, f.out, f.err)
 	}
 	f.env.IsTTY = false
@@ -279,7 +279,7 @@ func TestEmptyListHint(t *testing.T) {
 	f = newFixture(t)
 	f.env.IsTTY = true
 	f.run("list", "--state", "idle")
-	if f.err.String() != "no agents match (5 in the mesh; smolmesh list shows them all)\n" {
+	if f.err.String() != "no agents match (5 in the mesh; agentyard list shows them all)\n" {
 		t.Errorf("no match: %q", f.err)
 	}
 	f.run("status")
@@ -290,7 +290,7 @@ func TestEmptyListHint(t *testing.T) {
 
 func TestLogSentences(t *testing.T) {
 	f := newFixture(t)
-	db, err := audit.Open(filepath.Join(f.home, ".smolmesh", "audit.db"))
+	db, err := audit.Open(filepath.Join(f.home, ".agentyard", "audit.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestLogSentences(t *testing.T) {
 		clock(0) + "  backend             -      started (template 3f2a9c1b04de, new VM)",
 		clock(1) + "  frontend → backend  t-1    task created (826 bytes, waits)",
 		clock(3) + "  backend             t-1    delivered the task in 0.3 s",
-		clock(4) + "  backend             t-1    checkpoint a1ed283 (smolmesh rollback backend t-1 goes back to it)",
+		clock(4) + "  backend             t-1    checkpoint a1ed283 (agentyard rollback backend t-1 goes back to it)",
 		clock(5) + "  backend             t-1    replied in 40 s, commit a1ed283 (breaking)",
 		clock(6) + "  frontend            t-1    got the reply as its tool result after 30 s",
 		"stopped by user", `brand new kind (x=1)`,
@@ -350,7 +350,7 @@ func TestLogSentences(t *testing.T) {
 // and the reply's commit, and the rollback that undoes it.
 func TestLogTaskFooter(t *testing.T) {
 	f := newFixture(t)
-	db, err := audit.Open(filepath.Join(f.home, ".smolmesh", "audit.db"))
+	db, err := audit.Open(filepath.Join(f.home, ".agentyard", "audit.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,10 +369,10 @@ func TestLogTaskFooter(t *testing.T) {
 	f.env.IsTTY = true
 	f.env.Getenv = func(k string) string { return map[string]string{"NO_COLOR": "1"}[k] }
 	f.run("log", "--task", "t-1")
-	if !strings.HasSuffix(f.out.String(), "\nt-1: checkpoint 3589f60 before it (refs/smolmesh/checkpoints/t-1); reply commit a1ed283. smolmesh rollback backend t-1 shows what undoing it removes.\n") {
+	if !strings.HasSuffix(f.out.String(), "\nt-1: checkpoint 3589f60 before it (refs/agentyard/checkpoints/t-1); reply commit a1ed283. agentyard rollback backend t-1 shows what undoing it removes.\n") {
 		t.Errorf("log --task t-1:\n%s", f.out)
 	}
-	t.Logf("$ smolmesh log --task t-1\n%s", f.out)
+	t.Logf("$ agentyard log --task t-1\n%s", f.out)
 	f.run("log", "--task", "t-2")
 	if strings.Contains(f.out.String(), "checkpoint") {
 		t.Errorf("log --task t-2 (no checkpoint, no reply):\n%s", f.out)
@@ -434,7 +434,7 @@ func TestOpenFocusesRexApp(t *testing.T) {
 	}{
 		{"focused", "", &fakeRex{clients: []RexClient{app}}, nil, "ls ,select  client:app session:1", ""},
 		{"remote control off", "", &fakeRex{clients: []RexClient{app}, selErr: errors.New(`client.perform: refused: Remote Control is off`)}, nil,
-			"ls ,select  client:app session:1", "Turn on Rex.app › Settings › General › Remote Control so smolmesh open can switch to the session, or press ⌘K S and pick frontend\n"},
+			"ls ,select  client:app session:1", "Turn on Rex.app › Settings › General › Remote Control so agentyard open can switch to the session, or press ⌘K S and pick frontend\n"},
 		{"launched", "", &fakeRex{appear: []RexClient{app}}, nil, "ls ,launch,ls ,select  client:app session:1", ""},
 		{"never connects", "", &fakeRex{}, nil, "ls ,launch,", "Rex.app didn't connect within 300ms: once it's up, press ⌘K S in Rex.app and pick frontend\n"},
 		{"other server", "unix:///tmp/rx.sock", &fakeRex{}, nil, "ls unix:///tmp/rx.sock",
@@ -474,7 +474,7 @@ func TestOpenFocusesRexApp(t *testing.T) {
 	serveLife(t, f)
 	f.env.StartDaemon(context.Background(), "", "unix:///tmp/rx.sock")
 	f.env.RexApp = &fakeRex{clients: []RexClient{app}}
-	f.env.Getenv = func(k string) string { return map[string]string{"SMOLMESH_REX_SERVER": "unix:///tmp/rx.sock"}[k] }
+	f.env.Getenv = func(k string) string { return map[string]string{"AGENTYARD_REX_SERVER": "unix:///tmp/rx.sock"}[k] }
 	f.run("open", "frontend", "--json")
 	if !strings.Contains(f.out.String(), `"session_id":"session:1"`) || !strings.Contains(f.out.String(), `"focused":true`) {
 		t.Errorf("open --json: %s", f.out)
@@ -486,7 +486,7 @@ func TestUnknownAgentBeforeDaemon(t *testing.T) {
 	started := false
 	f.env.StartDaemon = func(context.Context, string, string) error { started = true; return errors.New("no") }
 	for _, args := range [][]string{{"open", "backnd"}, {"stop", "backnd"}, {"restart", "backnd"}, {"up", "backnd"}, {"reset", "backnd", "--yes"}, {"rollback", "backnd", "t-1"}, {"detect", "backnd"}} {
-		if code := f.run(args...); code != 1 || !strings.Contains(f.err.String(), `no agent "backnd" (agents: backend, frontend, infra, lead, trainer@devbox; see smolmesh list)`) ||
+		if code := f.run(args...); code != 1 || !strings.Contains(f.err.String(), `no agent "backnd" (agents: backend, frontend, infra, lead, trainer@devbox; see agentyard list)`) ||
 			!strings.Contains(f.err.String(), "did you mean backend?") {
 			t.Errorf("%v: %d %q", args, code, f.err)
 		}
@@ -529,14 +529,14 @@ func TestLogSentencesPhase3(t *testing.T) {
 		e    audit.Entry
 		want string
 	}{
-		{audit.Entry{Kind: "paused", Detail: map[string]any{"open": []any{"t-1", "t-2"}, "all": true}}, "paused all delivery (smolmesh pause); open: t-1, t-2"},
-		{audit.Entry{Kind: "resumed", Trace: "tr-3", Detail: map[string]any{"all": false}}, "resumed trace tr-3 (smolmesh resume)"},
-		{audit.Entry{Kind: "killed", Trace: "tr-3", Detail: map[string]any{"tasks": []any{"t-4"}}}, "killed trace tr-3 (smolmesh kill); cancelled: t-4"},
-		{audit.Entry{Kind: "task_canceled", Detail: map[string]any{"killed": true, "delivered": true}}, "killed the task (smolmesh kill) (after it was delivered)"},
-		{audit.Entry{Kind: "deferred"}, "deferred (smolmesh defer): typed in once nobody is at the pane"},
+		{audit.Entry{Kind: "paused", Detail: map[string]any{"open": []any{"t-1", "t-2"}, "all": true}}, "paused all delivery (agentyard pause); open: t-1, t-2"},
+		{audit.Entry{Kind: "resumed", Trace: "tr-3", Detail: map[string]any{"all": false}}, "resumed trace tr-3 (agentyard resume)"},
+		{audit.Entry{Kind: "killed", Trace: "tr-3", Detail: map[string]any{"tasks": []any{"t-4"}}}, "killed trace tr-3 (agentyard kill); cancelled: t-4"},
+		{audit.Entry{Kind: "task_canceled", Detail: map[string]any{"killed": true, "delivered": true}}, "killed the task (agentyard kill) (after it was delivered)"},
+		{audit.Entry{Kind: "deferred"}, "deferred (agentyard defer): typed in once nobody is at the pane"},
 		{audit.Entry{Kind: "touched", Detail: map[string]any{"how": "focused"}}, "a person focused it: idle_timeout no longer applies"},
 		{audit.Entry{Kind: "idle_stopped", Detail: map[string]any{"idle_s": 1800, "idle_timeout_s": 1800}}, "idle_timeout: stopping it after 30 min idle"},
-		{audit.Entry{Kind: "guardrail", Detail: map[string]any{"limit": "killed", "to": "frontend"}}, "send refused: you killed this trace (smolmesh kill) (sending to frontend)"},
+		{audit.Entry{Kind: "guardrail", Detail: map[string]any{"limit": "killed", "to": "frontend"}}, "send refused: you killed this trace (agentyard kill) (sending to frontend)"},
 	} {
 		if got, _ := p.sentence(c.e); got != c.want {
 			t.Errorf("%s: %q, want %q", c.e.Kind, got, c.want)

@@ -14,8 +14,8 @@ Files:
 
 | File | What |
 |---|---|
-| `template/Smolfile` | debian:trixie-slim, env `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` + `DISABLE_AUTOUPDATER=1`, workdir `/workspace`, `init = sh /smolmesh-build/init.sh` |
-| `template/init.sh` | apt `git ripgrep curl ca-certificates openssh-client jq procps less util-linux`; Go 1.27.5 from go.dev; user `agent` (uid 1000); Claude native installer run as `agent`; symlinks in `/usr/local/bin`; `safe.directory '*'`; strips `~/.claude*`, apt lists, caches; writes `/etc/smolmesh-template` (versions) |
+| `template/Smolfile` | debian:trixie-slim, env `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` + `DISABLE_AUTOUPDATER=1`, workdir `/workspace`, `init = sh /agentyard-build/init.sh` |
+| `template/init.sh` | apt `git ripgrep curl ca-certificates openssh-client jq procps less util-linux`; Go 1.27.5 from go.dev; user `agent` (uid 1000); Claude native installer run as `agent`; symlinks in `/usr/local/bin`; `safe.directory '*'`; strips `~/.claude*`, apt lists, caches; writes `/etc/agentyard-template` (versions) |
 | `build-template.sh` | create build VM `sm-p5-build` → start (runs init) → assert marker → stop → `pack create --from-vm` → `out/agent-base{,.smolmachine}` |
 | `mkagent.sh` | create + start an instance from the template with the standard mounts (below) |
 | `dummy-sock.py` | host Unix-socket listener that logs lines, so `--mount-socket` has something to bind |
@@ -27,7 +27,7 @@ Reproduce:
 ```bash
 cd spikes/05-templates-state
 ./build-template.sh                                   # ~60 s, writes out/agent-base.smolmachine
-python3 -I dummy-sock.py ~/.smolmesh-spike/agents/sm-p5-a.sock &
+python3 -I dummy-sock.py ~/.agentyard-spike/agents/sm-p5-a.sock &
 ./mkagent.sh sm-p5-a ../_fixtures/backend             # create --from + start
 smolvm machine exec --name sm-p5-a -- claude --version
 ./timing.sh sm-p5-a 3
@@ -41,11 +41,11 @@ What `mkagent.sh <name> <workspace> [extra create flags…]` runs:
 smolvm machine create --name <name> --from out/agent-base.smolmachine \
   -u agent -w /workspace \
   -v <workspace>:/workspace \
-  -v ~/.smolmesh-spike/state/<name>:/state \            # dir created 0700
+  -v ~/.agentyard-spike/state/<name>:/state \            # dir created 0700
   -e CLAUDE_CONFIG_DIR=/state/claude -e USER=agent \
   [extra flags…] \
-  --mount-socket ~/.smolmesh-spike/agents/<name>.sock:/run/smolmesh.sock \   # must already be listening (NO_SOCKET=1 skips)
-  [--secret-keychain CLAUDE_CODE_OAUTH_TOKEN=smolmesh-spike-claude]          # only with WITH_CLAUDE_TOKEN=1 (not tested)
+  --mount-socket ~/.agentyard-spike/agents/<name>.sock:/run/agentyard.sock \   # must already be listening (NO_SOCKET=1 skips)
+  [--secret-keychain CLAUDE_CODE_OAUTH_TOKEN=agentyard-spike-claude]          # only with WITH_CLAUDE_TOKEN=1 (not tested)
 smolvm machine start --name <name>
 ```
 
@@ -105,7 +105,7 @@ exec[3]: true=31ms claude--version=33ms
 
 ### Pack vs `create --from` flags
 
-The pack manifest carries: `image` label, `cmd` (`bash`), `env` (PATH plus the Smolfile env), `workdir`, `cpus`, `mem`, **`network: true`**. It does not carry host mounts (the build VM's `/smolmesh-build` mount was dropped), the `user`, credentials or secrets.
+The pack manifest carries: `image` label, `cmd` (`bash`), `env` (PATH plus the Smolfile env), `workdir`, `cpus`, `mem`, **`network: true`**. It does not carry host mounts (the build VM's `/agentyard-build` mount was dropped), the `user`, credentials or secrets.
 
 Tested on `create --from` (instance `sm-p5-b`: `--cpus 2 --mem 2048 -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -e FOO=bar -w /tmp --allow-host api.anthropic.com --init '…'`):
 
@@ -119,7 +119,7 @@ Tested on `create --from` (instance `sm-p5-b`: `--cpus 2 --mem 2048 -e CLAUDE_CO
 | `--init` | create | yes, it ran on the instance's first start, as root |
 | `-v`, `--mount-socket`, `--secret-*`, `--credential`, `--label` | create only | n/a (mounts and secrets are never packed) |
 
-Rebuilding (overwriting) the template file did not touch an existing instance: `sm-p5-a` restarted fine afterwards and still had the old build's `/etc/smolmesh-template`. Each instance holds its own copy, and `machine ls --json` reports `image: debian:trixie-slim`, not the template. `--label smolmesh.template=<hash>` at create works and shows in `ls --json` under `labels`, so that is how to find stale instances.
+Rebuilding (overwriting) the template file did not touch an existing instance: `sm-p5-a` restarted fine afterwards and still had the old build's `/etc/agentyard-template`. Each instance holds its own copy, and `machine ls --json` reports `image: debian:trixie-slim`, not the template. `--label agentyard.template=<hash>` at create works and shows in `ls --json` under `labels`, so that is how to find stale instances.
 
 ### Mounts, ownership, locking (virtio-fs)
 
@@ -129,7 +129,7 @@ Guest `/proc/mounts`: `smolvm0 /workspace virtiofs rw,relatime,idmapped`, `smolv
 - **Guest ownership is stored in an xattr**, `user.containers.override_stat` (`501:20:0100600` for an agent-written file). **A file written as guest `root` is stored as `0:0` and is then unreadable by `agent`** (`cat: Permission denied` on a 0600 file). Anything that writes into the state dir from inside the VM must run as `agent`.
 - `flock` between two processes **in the guest** works: the second `flock -n` is refused while the first holds it, and succeeds after release. Rename-over (`mv tmp.json atomic.json`) and symlinks work.
 - **Locks are not shared across host↔guest:** while a host process held `fcntl.flock` (or `lockf`) on the file, the guest's `flock -n` still got the lock.
-- The mounted socket shows in the guest as `srwxrwxrwx root root /run/smolmesh.sock`. `curl --unix-socket` from the guest as `agent` reached the host listener (it logged the request lines).
+- The mounted socket shows in the guest as `srwxrwxrwx root root /run/agentyard.sock`. `curl --unix-socket` from the guest as `agent` reached the host listener (it logged the request lines).
 
 ### Persistence without login
 
@@ -159,14 +159,14 @@ Guest `/proc/mounts`: `smolvm0 /workspace virtiofs rw,relatime,idmapped`, `smolv
 ## Proposed plan changes
 
 1. **§2.1 spawn timings:** replace "this takes minutes the first time" with "≈1 minute". Add: cold instance from a cached template ≈0.5 s (≈3 s for the first instance after a rebuild), warm start ≈0.3 s, exec ≈30 ms.
-2. **§2.1 "the instance is disposable":** create is so cheap (0.5 s vs 0.3 s warm) that smolmesh could **recreate the instance on every spawn** and drop the "hash matches → `machine start`" branch. The only cost is the instance disk (Go module/build caches, anything `apt install`ed by hand). If we do that, put caches on the state dir or a separate cache mount (e.g. `GOMODCACHE=/state/cache/go`). Decide at the gate.
+2. **§2.1 "the instance is disposable":** create is so cheap (0.5 s vs 0.3 s warm) that agentyard could **recreate the instance on every spawn** and drop the "hash matches → `machine start`" branch. The only cost is the instance disk (Go module/build caches, anything `apt install`ed by hand). If we do that, put caches on the state dir or a separate cache mount (e.g. `GOMODCACHE=/state/cache/go`). Decide at the gate.
 3. **§2.1 step 3, runtime flags:** spell out what must always be passed at create, because the pack doesn't carry it or carries an unsafe default:
    - `-u agent`: the pack has no user, so the default would be root.
    - `-w /workspace`
    - `-e CLAUDE_CONFIG_DIR=/state/claude`
    - **an explicit egress policy**: the pack has `network: true`, so an instance created without `--allow-host…` gets the open internet.
-   - `--label smolmesh.template=<hash>`: the only way to tell which template an instance came from, since `ls` shows the base image.
-4. **§2.1 "Agent state":** mount `~/.smolmesh/state/<project>/` (0700) at `/state`, with `CLAUDE_CONFIG_DIR=/state/claude` (room for `agy`/`codex` subdirs and the rendered config next to it). Add the rule: **only the agent user writes inside the state dir from the guest**. A root write is stored as root (xattr `user.containers.override_stat`) and then unreadable by the agent. Host-side writes are fine (they appear as the agent user).
+   - `--label agentyard.template=<hash>`: the only way to tell which template an instance came from, since `ls` shows the base image.
+4. **§2.1 "Agent state":** mount `~/.agentyard/state/<project>/` (0700) at `/state`, with `CLAUDE_CONFIG_DIR=/state/claude` (room for `agy`/`codex` subdirs and the rendered config next to it). Add the rule: **only the agent user writes inside the state dir from the guest**. A root write is stored as root (xattr `user.containers.override_stat`) and then unreadable by the agent. Host-side writes are fine (they appear as the agent user).
 5. **§2.1 step 4, render config:** host↔guest file locks are not shared, so rendering into the state dir must finish **before** the harness starts and must never happen while a session runs. That already matches "applies on the next start"; make it explicit.
 6. **Template tier:** the harness version belongs in the template hash. The installer pulls "latest" unless pinned (`CLAUDE_VERSION` in `init.sh`). `DISABLE_AUTOUPDATER=1` is baked in so a running agent never drifts from its template.
 7. **Template build:** the Smolfile keeps `net = true` only for `init`. It ends up in the pack, which is why (3) needs an explicit egress policy.
@@ -188,12 +188,12 @@ Not a plan change, a smolvm finding: **a relative volume in a Smolfile (`.:/x`) 
 
 ## Setup
 
-The host access token was bound with `--credential`, so the guest holds only a placeholder (see `../06-auth-egress/README.md`). The VM used `~/.smolmesh-spike/p6/tok`, a spike-local copy; `WITH_CLAUDE_CRED=1` does the same from the shared secrets file.
+The host access token was bound with `--credential`, so the guest holds only a placeholder (see `../06-auth-egress/README.md`). The VM used `~/.agentyard-spike/p6/tok`, a spike-local copy; `WITH_CLAUDE_CRED=1` does the same from the shared secrets file.
 
 ```bash
 NO_SOCKET=1 ./mkagent.sh sm-p6-k ../_fixtures/backend --allow-host api.anthropic.com --allow-host claude.ai \
   --allow-host platform.claude.com --allow-host claude.com \
-  --secret-file CLAUDE_CODE_OAUTH_TOKEN=$HOME/.smolmesh-spike/p6/tok --credential claude=CLAUDE_CODE_OAUTH_TOKEN@api.anthropic.com
+  --secret-file CLAUDE_CODE_OAUTH_TOKEN=$HOME/.agentyard-spike/p6/tok --credential claude=CLAUDE_CODE_OAUTH_TOKEN@api.anthropic.com
 rex run -s sm-p6 --label k --focus=false -- smolvm machine exec -it --name sm-p6-k -- claude --model haiku
 #   … short conversation, /exit
 RECREATE=1 NO_SOCKET=1 ./mkagent.sh sm-p6-k …same flags…
@@ -234,12 +234,12 @@ All three runs appended to the same session file.
 
 | Check | Answer |
 |---|---|
-| Login, history and `--resume` survive delete + recreate | **Yes.** `--continue` and `--resume <id>` both continue the conversation after recreation, still logged in, with no first-run screens. "Logged in" here means the `--credential` binding is passed again at create, which smolmesh does on every create anyway. With the access-token-only `.credentials.json` projection (in `/state/claude`), the login file itself also survives, as any state file does |
+| Login, history and `--resume` survive delete + recreate | **Yes.** `--continue` and `--resume <id>` both continue the conversation after recreation, still logged in, with no first-run screens. "Logged in" here means the `--credential` binding is passed again at create, which agentyard does on every create anyway. With the access-token-only `.credentials.json` projection (in `/state/claude`), the login file itself also survives, as any state file does |
 | Done when | **Met.** |
 
 ## Proposed plan changes (additions)
 
 8. **§2.1 render config:** seed `/state/claude/.claude.json` on the first create with `hasCompletedOnboarding`, `lastOnboardingVersion` and `projects["/workspace"].hasTrustDialogAccepted: true`. Otherwise the first interactive start stops on three wizard screens, and the trust prompt's default is "No, exit".
-9. **Placeholders are minted per create** and change on every recreation. Nothing in the state dir may hold one across a recreate unless smolmesh rewrites it at create (the recommended Claude projection writes the placeholder into `.credentials.json`; `mkclaude-hybrid.sh` does that after each create).
+9. **Placeholders are minted per create** and change on every recreation. Nothing in the state dir may hold one across a recreate unless agentyard rewrites it at create (the recommended Claude projection writes the placeholder into `.credentials.json`; `mkclaude-hybrid.sh` does that after each create).
 
 `mkagent.sh` now also has `WITH_CLAUDE_CRED=1` (token bound with `--credential`). The `--secret-keychain` line in Part 1's "What `mkagent.sh` runs" is out of date: `WITH_CLAUDE_TOKEN=1` uses `--secret-file`.

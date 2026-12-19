@@ -1,7 +1,7 @@
 // p7: SSH link spike. Subcommands:
 //
 //	p7 remoted -sock S -host devbox [-journal J] [-keepalive 1s]   the remote host's daemon (stub)
-//	p7 link --stdio -sock S [-autostart -host devbox -journal J]   what `ssh devbox smolmesh link --stdio` runs
+//	p7 link --stdio -sock S [-autostart -host devbox -journal J]   what `ssh devbox agentyard link --stdio` runs
 //	p7 test <scenario> [flags]                                      the local daemon + scenarios (test.go)
 package main
 
@@ -20,7 +20,7 @@ import (
 )
 
 var home, _ = os.UserHomeDir()
-var scratch = filepath.Join(home, ".smolmesh-spike", "p7")
+var scratch = filepath.Join(home, ".agentyard-spike", "p7")
 
 func main() {
 	if len(os.Args) < 2 {
@@ -108,8 +108,8 @@ func cmdLink(args []string) {
 	}
 	if err != nil {
 		// One JSON-RPC line the dialer can show, then a non-zero exit.
-		fmt.Printf("\n{\"jsonrpc\":\"2.0\",\"method\":\"link_error\",\"params\":{\"message\":%q}}\n", "no smolmesh daemon on this host: "+err.Error())
-		fmt.Fprintln(os.Stderr, "smolmesh link:", err)
+		fmt.Printf("\n{\"jsonrpc\":\"2.0\",\"method\":\"link_error\",\"params\":{\"message\":%q}}\n", "no agentyard daemon on this host: "+err.Error())
+		fmt.Fprintln(os.Stderr, "agentyard link:", err)
 		os.Exit(3)
 	}
 	// A leading newline ends any partial line a login shell printed (a

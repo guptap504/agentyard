@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // messengerDaemon has the task list's own calls.

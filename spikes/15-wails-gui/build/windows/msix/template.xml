@@ -10,11 +10,11 @@
     <Installer
         Path="wailsgui"
         Arguments=""
-        InstallLocation="C:\Program Files\My Company\smolmesh">
+        InstallLocation="C:\Program Files\My Company\agentyard">
     </Installer>
     <PackageInformation
-        PackageName="smolmesh"
-        PackageDisplayName="smolmesh"
+        PackageName="agentyard"
+        PackageDisplayName="agentyard"
         PublisherName="CN=My Company"
         PublisherDisplayName="My Company"
         Version="0.1.0.0"
@@ -25,9 +25,9 @@
         </Capabilities>
         <Applications>
             <Application
-                Id="dev.smolmesh.spike15"
+                Id="dev.agentyard.spike15"
                 Description="A wailsgui application"
-                DisplayName="smolmesh"
+                DisplayName="agentyard"
                 ExecutableName="wailsgui"
                 EntryPoint="Windows.FullTrustApplication">
                 
@@ -41,7 +41,7 @@
         </Dependencies>
         <Properties>
             <Framework>false</Framework>
-            <DisplayName>smolmesh</DisplayName>
+            <DisplayName>agentyard</DisplayName>
             <PublisherDisplayName>My Company</PublisherDisplayName>
             <Description>A wailsgui application</Description>
             <Logo>Assets\AppIcon.png</Logo>

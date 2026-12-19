@@ -10,19 +10,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/creds"
-	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
-	"github.com/smolmesh/smolmesh/internal/ittest"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/template"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/ittest"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/template"
 )
 
 // TestITSmoke is one real agent: the template (built if missing), the
 // plan's own create argv (hybrid credential, egress api.anthropic.com only,
 // the four env vars, -u agent, the guest dir mounted), a render, then
 // `claude auth status` and one haiku prompt. The token must appear
-// nowhere in the guest. It needs SMOLMESH_CLAUDE_TOKEN_FILE (never the
+// nowhere in the guest. It needs AGENTYARD_CLAUDE_TOKEN_FILE (never the
 // Keychain).
 func TestITSmoke(t *testing.T) {
 	ittest.Require(t)
@@ -81,7 +81,7 @@ func TestITSmoke(t *testing.T) {
 			create = c.Argv
 		}
 	}
-	for _, want := range []string{"-u agent", "--allow-host api.anthropic.com", "--credential claude=SMOLMESH_CLAUDE_TOKEN@api.anthropic.com", "-e DISABLE_AUTOUPDATER=1", ":/opt/smolmesh:ro"} {
+	for _, want := range []string{"-u agent", "--allow-host api.anthropic.com", "--credential claude=AGENTYARD_CLAUDE_TOKEN@api.anthropic.com", "-e DISABLE_AUTOUPDATER=1", ":/opt/agentyard:ro"} {
 		if !strings.Contains(strings.Join(create, " "), want) {
 			t.Fatalf("create argv lacks %q: %s", want, spec.ShellJoin(create))
 		}
@@ -135,11 +135,11 @@ func TestITSmoke(t *testing.T) {
 	// token's length.)
 	// A fake token-shaped canary in /tmp proves the scan can find one.
 	scan := `pat='sk-ant-oat01-[A-Za-z0-9_-]{60,}'
-printf 'sk-ant-oat01-%s' "$(printf 'CANARY%.0s' $(seq 12))" > /tmp/smolmesh-canary
+printf 'sk-ant-oat01-%s' "$(printf 'CANARY%.0s' $(seq 12))" > /tmp/agentyard-canary
 files=$(grep -rElas "$pat" /state /run /etc /tmp /home /root /workspace /opt 2>/dev/null | wc -l)
 envs=$(for f in /proc/[0-9]*/environ; do tr '\0' '\n' < "$f"; echo; done 2>/dev/null | grep -Ec "$pat")
-ph=$(for f in /proc/[0-9]*/environ; do tr '\0' '\n' < "$f"; echo; done 2>/dev/null | grep -c '^SMOLMESH_CLAUDE_TOKEN=SMOL_PLACEHOLDER_')
-rm -f /tmp/smolmesh-canary
+ph=$(for f in /proc/[0-9]*/environ; do tr '\0' '\n' < "$f"; echo; done 2>/dev/null | grep -c '^AGENTYARD_CLAUDE_TOKEN=SMOL_PLACEHOLDER_')
+rm -f /tmp/agentyard-canary
 echo "$files $envs $ph"`
 	out, err = vm.Output(ctx, vmName, smolvm.ExecOpts{User: "root"}, []string{"sh", "-c", scan})
 	if err != nil {

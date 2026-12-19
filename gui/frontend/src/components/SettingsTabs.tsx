@@ -48,7 +48,7 @@ import { AuthPicker, HarnessSelect, IsolationPicker, ModelPicker, harnessNeedsVM
 
 const LIFECYCLE: Opt[] = [
   { value: "", label: "Default", detail: "the project's or mesh's setting, else on-demand", icon: Sparkles },
-  { value: "resident", label: "Resident", detail: "starts with smolmesh up and keeps running", icon: Power },
+  { value: "resident", label: "Resident", detail: "starts with agentyard up and keeps running", icon: Power },
   { value: "on-demand", label: "On demand", detail: "starts when a task arrives; stops after its idle timeout", icon: Zap },
   { value: "ephemeral", label: "Ephemeral", detail: "a fresh VM and clone for each task, thrown away after (VM only)", icon: Recycle },
 ];
@@ -250,8 +250,8 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
           title={`MCP servers${mcp.length ? ` (${mcp.length})` : ""}`}
           hint={
             vmLess
-              ? "On top of the repo's own .mcp.json; smolmesh's own (messages to peers) is always there. A command runs on this machine, as you."
-              : "On top of the repo's own .mcp.json; smolmesh's own (messages to peers) is always there. A command runs inside the VM and a URL is reached from it, so allow what they need under Access → Network."
+              ? "On top of the repo's own .mcp.json; agentyard's own (messages to peers) is always there. A command runs on this machine, as you."
+              : "On top of the repo's own .mcp.json; agentyard's own (messages to peers) is always there. A command runs inside the VM and a URL is reached from it, so allow what they need under Access → Network."
           }
         >
           <McpServers value={mcp} onChange={up("mcp")} where={where} />

@@ -7,8 +7,8 @@
 {"t":"2026-12-17T18:47:39.000+05:30","check":"working"}
 {"t":"2026-12-17T18:47:41.141444+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Bash"}}
 {"t":"2026-12-17T18:47:41.202389+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Bash"}}
-{"t":"2026-12-17T18:47:41.207105+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"mcp__smolmesh__a2a_list_peers"}}
-{"t":"2026-12-17T18:47:41.213478+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"mcp__smolmesh__a2a_list_peers"}}
+{"t":"2026-12-17T18:47:41.207105+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"mcp__agentyard__a2a_list_peers"}}
+{"t":"2026-12-17T18:47:41.213478+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"mcp__agentyard__a2a_list_peers"}}
 {"t":"2026-12-17T18:47:41.218716+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"314f9d4e"}}
 {"t":"2026-12-17T18:47:42.392085+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Read"}}
 {"t":"2026-12-17T18:47:42.412892+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Read"}}
@@ -27,11 +27,11 @@
 {"t":"2026-12-17T18:47:43.424949+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Read"}}
 {"t":"2026-12-17T18:47:43.437609+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Read"}}
 {"t":"2026-12-17T18:47:43.443986+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"314f9d4e"}}
-{"t":"2026-12-17T18:47:49.727142+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"mcp__smolmesh__a2a_send_task"}}
-{"t":"2026-12-17T18:47:49.741411+05:30","event":"PostToolUseFailure","input":{"hook_event_name":"PostToolUseFailure","session_id":"314f9d4e","tool_name":"mcp__smolmesh__a2a_send_task","error":"validating \"arguments\": validating root: unexpected additional properties [\"to\"]"}}
+{"t":"2026-12-17T18:47:49.727142+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"mcp__agentyard__a2a_send_task"}}
+{"t":"2026-12-17T18:47:49.741411+05:30","event":"PostToolUseFailure","input":{"hook_event_name":"PostToolUseFailure","session_id":"314f9d4e","tool_name":"mcp__agentyard__a2a_send_task","error":"validating \"arguments\": validating root: unexpected additional properties [\"to\"]"}}
 {"t":"2026-12-17T18:47:49.748798+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"314f9d4e"}}
-{"t":"2026-12-17T18:47:52.329137+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"mcp__smolmesh__a2a_send_task"}}
-{"t":"2026-12-17T18:49:52.36211+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"mcp__smolmesh__a2a_send_task"}}
+{"t":"2026-12-17T18:47:52.329137+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"mcp__agentyard__a2a_send_task"}}
+{"t":"2026-12-17T18:49:52.36211+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"mcp__agentyard__a2a_send_task"}}
 {"t":"2026-12-17T18:49:52.371113+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"314f9d4e"}}
 {"t":"2026-12-17T18:49:55.743715+05:30","event":"Stop","input":{"hook_event_name":"Stop","session_id":"314f9d4e","background_tasks":[{"type":"MCP task","status":"running"}],"session_crons":[]}}
 {"t":"2026-12-17T18:49:55.753952+05:30","event":"osc7501","input":{"state":"working","msg":"1 MCP task still running"}}

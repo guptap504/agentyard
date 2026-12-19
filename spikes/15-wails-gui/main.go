@@ -1,4 +1,4 @@
-// Command wailsgui is spike P15: a Wails v3 desktop GUI for smolmesh agents
+// Command wailsgui is spike P15: a Wails v3 desktop GUI for agentyard agents
 // (Rex sessions), with an agents sidebar, window tabs and a live terminal
 // (ghostty-web or xterm.js) attached through internal/rexattach.
 package main
@@ -43,8 +43,8 @@ func main() {
 	}
 	mesh := newMesh(cfg)
 	app := application.New(application.Options{
-		Name:        "smolmesh",
-		Description: "smolmesh agents (spike P15)",
+		Name:        "agentyard",
+		Description: "agentyard agents (spike P15)",
 		Services:    []application.Service{application.NewService(mesh)},
 		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
@@ -56,7 +56,7 @@ func main() {
 	if p := os.Getenv("WAILSGUI_DEBUG_SOCK"); p != "" {
 		go serveDebug(func() application.Window { return mainWin }, p)
 	}
-	if bin := os.Getenv("WAILSGUI_SMOLMESH"); bin != "" {
+	if bin := os.Getenv("WAILSGUI_AGENTYARD"); bin != "" {
 		go mesh.followDaemon(bin)
 	}
 
@@ -72,7 +72,7 @@ func main() {
 		bg = application.NewRGB(255, 255, 255)
 	}
 	mainWin = app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:            "smolmesh",
+		Title:            "agentyard",
 		Width:            w,
 		Height:           h,
 		MinWidth:         720,

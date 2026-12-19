@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 const staleExec = "Error: agent operation failed: run interactive: File exists (os error 17)"

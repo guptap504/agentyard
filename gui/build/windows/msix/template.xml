@@ -8,27 +8,27 @@
         AllowPromptForPassword="false">
     </Settings>
     <Installer
-        Path="smolmesh-gui"
+        Path="agentyard-gui"
         Arguments=""
-        InstallLocation="C:\Program Files\My Company\smolmesh">
+        InstallLocation="C:\Program Files\My Company\agentyard">
     </Installer>
     <PackageInformation
-        PackageName="smolmesh"
-        PackageDisplayName="smolmesh"
+        PackageName="agentyard"
+        PackageDisplayName="agentyard"
         PublisherName="CN=My Company"
         PublisherDisplayName="My Company"
         Version="0.1.0.0"
-        PackageDescription="smolmesh: coding agents in microVMs">
+        PackageDescription="agentyard: coding agents in microVMs">
         <Capabilities>
             <Capability Name="runFullTrust" />
             
         </Capabilities>
         <Applications>
             <Application
-                Id="dev.smolmesh.app"
-                Description="smolmesh: coding agents in microVMs"
-                DisplayName="smolmesh"
-                ExecutableName="smolmesh-gui"
+                Id="dev.agentyard.app"
+                Description="agentyard: coding agents in microVMs"
+                DisplayName="agentyard"
+                ExecutableName="agentyard-gui"
                 EntryPoint="Windows.FullTrustApplication">
                 
             </Application>
@@ -41,13 +41,13 @@
         </Dependencies>
         <Properties>
             <Framework>false</Framework>
-            <DisplayName>smolmesh</DisplayName>
+            <DisplayName>agentyard</DisplayName>
             <PublisherDisplayName>My Company</PublisherDisplayName>
-            <Description>smolmesh: coding agents in microVMs</Description>
+            <Description>agentyard: coding agents in microVMs</Description>
             <Logo>Assets\AppIcon.png</Logo>
         </Properties>
     </PackageInformation>
-    <SaveLocation PackagePath="smolmesh-gui.msix" />
+    <SaveLocation PackagePath="agentyard-gui.msix" />
     <PackageIntegrity>
         <CertificatePath></CertificatePath>
     </PackageIntegrity>

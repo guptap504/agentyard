@@ -5,16 +5,16 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/creds"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // Progress (internal/progress): what each spawn step decided and why, for
-// `smolmesh up`/`open`/`restart`/`events` and the daemon log.
+// `agentyard up`/`open`/`restart`/`events` and the daemon log.
 
 func (b *Broker) sink() progress.Sink {
 	if b.cfg.Progress == nil {
@@ -93,7 +93,7 @@ func orNone(s string) string {
 
 // mounts lists a create argv's -v mounts as "guest ← host" (read-only
 // marked), host paths with ~: short is the first in full and the rest by
-// guest path ("/workspace ← ~/code/x, and 2 more (/state, /opt/smolmesh)"),
+// guest path ("/workspace ← ~/code/x, and 2 more (/state, /opt/agentyard)"),
 // full is every one.
 func mounts(argv []string, home string) (short, full string, detail []map[string]any) {
 	var parts, guests []string
@@ -166,21 +166,21 @@ func egressMsg(hosts []string) string {
 func failHint(step, addr string, err error) string {
 	switch {
 	case errors.Is(err, creds.ErrNoLogin):
-		return "log in to claude on the host once (smolmesh reuses that login; it never logs in itself), then smolmesh up " + addr
+		return "log in to claude on the host once (agentyard reuses that login; it never logs in itself), then agentyard up " + addr
 	}
 	switch step {
 	case progress.StepSpec:
-		return "smolmesh spec " + addr + " shows the resolved spec and where each value comes from"
+		return "agentyard spec " + addr + " shows the resolved spec and where each value comes from"
 	case progress.StepTemplate, progress.StepTemplateStep:
-		return "smolmesh build " + addr + " -v shows the build's output"
+		return "agentyard build " + addr + " -v shows the build's output"
 	case progress.StepCreds:
-		return "check auth in mesh.yaml (smolmesh spec " + addr + "); smolmesh log --agent " + addr
+		return "check auth in mesh.yaml (agentyard spec " + addr + "); agentyard log --agent " + addr
 	case progress.StepVM:
-		return "smolmesh log --agent " + addr + "; smolvm machine ls shows the VM"
+		return "agentyard log --agent " + addr + "; smolvm machine ls shows the VM"
 	case progress.StepRex:
-		return "is the Rex server running? smolmesh status shows which one the daemon uses"
+		return "is the Rex server running? agentyard status shows which one the daemon uses"
 	}
-	return "smolmesh log --agent " + addr
+	return "agentyard log --agent " + addr
 }
 
 // readyMsg describes a start's outcome from the agent's state: ok, or a
@@ -202,20 +202,20 @@ func readyOutcome(addr string, st state.State, why state.Reason, task, first str
 	case state.Blocked:
 		switch why {
 		case state.ReasonStartDialog, state.ReasonNoInputBox:
-			return true, false, "blocked (" + string(why) + "): a dialog is up in its window instead of the input box", "smolmesh open " + addr + " and answer it"
+			return true, false, "blocked (" + string(why) + "): a dialog is up in its window instead of the input box", "agentyard open " + addr + " and answer it"
 		}
-		return true, false, "blocked: it's waiting for you (a permission prompt or a question)", "smolmesh open " + addr
+		return true, false, "blocked: it's waiting for you (a permission prompt or a question)", "agentyard open " + addr
 	case state.Error:
 		if why == state.ReasonStartTimeout {
-			return true, false, "error (start_timeout): no SessionStart within 10 s of the launch", "smolmesh open " + addr + " to see its window; smolmesh log --agent " + addr
+			return true, false, "error (start_timeout): no SessionStart within 10 s of the launch", "agentyard open " + addr + " to see its window; agentyard log --agent " + addr
 		}
 		m := "error"
 		if why != "" {
 			m += " (" + string(why) + ")"
 		}
-		return true, false, m, "smolmesh status; smolmesh log --agent " + addr
+		return true, false, m, "agentyard status; agentyard log --agent " + addr
 	case state.Stopped:
-		return true, false, "the harness exited before it was ready", "smolmesh log --agent " + addr + "; smolmesh open " + addr + " to see its window"
+		return true, false, "the harness exited before it was ready", "agentyard log --agent " + addr + "; agentyard open " + addr + " to see its window"
 	}
 	return false, false, "", ""
 }
@@ -234,7 +234,7 @@ func (b *Broker) checkReady(a *agent, l stateView) {
 	if !ok && l.st == state.Blocked && a.spec != nil && a.spec.Harness == "agy" && a.m.OSCKind() == "auth" {
 		// agy's own status says it's at its sign-in screen (P9).
 		msg = "blocked: agy is at its sign-in screen (no login in its state dir yet)"
-		hint = "smolmesh open " + a.addr + " and sign in once (the login is kept in its state dir); for always-on agents set auth: { agy: { api_key: keychain:<service> } }"
+		hint = "agentyard open " + a.addr + " and sign in once (the login is kept in its state dir); for always-on agents set auth: { agy: { api_key: keychain:<service> } }"
 	}
 	a.ready = nil
 	detail := map[string]any{progress.DetailState: string(l.st)}

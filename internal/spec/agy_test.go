@@ -84,7 +84,7 @@ func TestAgyPlanAPIKey(t *testing.T) {
 	for _, want := range []string{
 		"--secret-file GEMINI_API_KEY=" + filepath.Join(dir, "secrets", "a.gemini-api-key"),
 		"--credential gemini=GEMINI_API_KEY@generativelanguage.googleapis.com",
-		"-e SMOLMESH_HARNESS=agy", "-e AGY_CLI_DISABLE_AUTO_UPDATE=true", "-u agent", "-e SMOLMESH_AGENT=a",
+		"-e AGENTYARD_HARNESS=agy", "-e AGY_CLI_DISABLE_AUTO_UPDATE=true", "-u agent", "-e AGENTYARD_AGENT=a",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("create lacks %q: %s", want, joined)
@@ -124,11 +124,11 @@ func TestAgyPlanAPIKey(t *testing.T) {
 	if err := json.Unmarshal([]byte(renderedFile(t, p, AgyHooks).Content), &hooks); err != nil {
 		t.Fatal(err)
 	}
-	ours := hooks["smolmesh"]
+	ours := hooks["agentyard"]
 	if len(ours) != len(AgyHookEvents) {
 		t.Errorf("hooks %v", ours)
 	}
-	if c := ours["Stop"][0]["command"]; c != "/opt/smolmesh/smolmesh guest hook --harness agy Stop" {
+	if c := ours["Stop"][0]["command"]; c != "/opt/agentyard/agentyard guest hook --harness agy Stop" {
 		t.Errorf("Stop hook %v", c)
 	}
 	if m := ours["PreToolUse"][0]; m["matcher"] != "*" {
@@ -144,9 +144,9 @@ func TestAgyPlanAPIKey(t *testing.T) {
 		} `json:"mcpServers"`
 	}
 	json.Unmarshal([]byte(renderedFile(t, p, AgyMCP).Content), &mcp)
-	sm := mcp.Servers["smolmesh"]
-	if sm.Command != "/opt/smolmesh/smolmesh" || !slices.Equal(sm.Args, []string{"guest", "mcp"}) || sm.Env["SMOLMESH_HARNESS"] != "agy" {
-		t.Errorf("smolmesh server %+v", sm)
+	sm := mcp.Servers["agentyard"]
+	if sm.Command != "/opt/agentyard/agentyard" || !slices.Equal(sm.Args, []string{"guest", "mcp"}) || sm.Env["AGENTYARD_HARNESS"] != "agy" {
+		t.Errorf("agentyard server %+v", sm)
 	}
 	if sm.Timeout <= AgyWaitCapSeconds || sm.Timeout > 180 {
 		t.Errorf("timeoutSeconds %d: must be above the wait cap %d and within agy's own 3 min", sm.Timeout, AgyWaitCapSeconds)
@@ -179,8 +179,8 @@ func TestAgyPlanReuse(t *testing.T) {
 	if hosts := flagValues(create, "--allow-host"); !slices.Equal(hosts, []string{"daily-cloudcode-pa.googleapis.com", "aicode.googleapis.com"}) {
 		t.Errorf("egress %v", hosts)
 	}
-	if !strings.Contains(joined, "--secret-file SMOLMESH_AGY_TOKEN="+filepath.Join(dir, "secrets", "agy-access-token")) ||
-		!strings.Contains(joined, "--credential agy=SMOLMESH_AGY_TOKEN@daily-cloudcode-pa.googleapis.com,aicode.googleapis.com") {
+	if !strings.Contains(joined, "--secret-file AGENTYARD_AGY_TOKEN="+filepath.Join(dir, "secrets", "agy-access-token")) ||
+		!strings.Contains(joined, "--credential agy=AGENTYARD_AGY_TOKEN@daily-cloudcode-pa.googleapis.com,aicode.googleapis.com") {
 		t.Errorf("create %s", joined)
 	}
 	if strings.Contains(joined, "oauth2.googleapis.com") || strings.Contains(joined, "GEMINI_API_KEY") {
@@ -229,7 +229,7 @@ func TestAgyDefaultAuth(t *testing.T) {
 		t.Errorf("fresh host login: %s %q", p.AuthMode, p.AuthNote)
 	}
 
-	// Sticky: smolmesh's placeholder keeps reuse though the host goes stale.
+	// Sticky: agentyard's placeholder keeps reuse though the host goes stale.
 	tok := filepath.Join(s.StateDir(dir), "gemini", AgyToken)
 	os.MkdirAll(filepath.Dir(tok), 0o700)
 	os.WriteFile(tok, []byte(`{"token":{"access_token":"SMOL_PLACEHOLDER_AGY_X"}}`), 0o600)
@@ -290,7 +290,7 @@ func TestAgyTemplate(t *testing.T) {
 	}
 	for _, want := range []string{
 		AgyTarballs[AgyVersion] + "  $tar\" | sha256sum -c -",
-		"tar=/smolmesh-agy/cli_linux_arm64.tar.gz",
+		"tar=/agentyard-agy/cli_linux_arm64.tar.gz",
 		"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/linux-arm/cli_linux_arm64.tar.gz",
 		"AGY_CLI_DISABLE_AUTO_UPDATE=true exec /opt/agy/antigravity \"$@\"",
 		"su - agent -c 'agy --version' | grep -F 1.5.32",

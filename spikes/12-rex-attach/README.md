@@ -39,26 +39,26 @@ Rex 1.0.1's CLI has no interactive client: `rex capture` reads a screen and `rex
 | Detach (0x1c and kitty `CSI 92;5u`) | ✅ the inner program keeps running; ownership is released; the outer shell continues below `[p12: detached]` |
 | Kitty keyboard protocol | ✅ the program's `CSI > 1 u` reaches the outer terminal through the stream, and keys come back encoded: Shift-Enter `\x1b[13;2u`, Ctrl-I `\x1b[105;5u` (not Tab), Esc `\x1b[27u`, Alt-x `\x1b[120;3u`, `é` as UTF-8 |
 | Full-screen app (vim, alternate screen) | ✅ works and returns cleanly; the outer screen's earlier output survives in scrollback |
-| **Real agent: Claude Code (haiku) in a smolmesh VM** | ✅ the input box painted; a two-line prompt (Shift-Enter) submitted with Enter; `● pong` streamed back; a bracketed paste arrived as two lines |
+| **Real agent: Claude Code (haiku) in a agentyard VM** | ✅ the input box painted; a two-line prompt (Shift-Enter) submitted with Enter; `● pong` streamed back; a bracketed paste arrived as two lines |
 | Another client typing while attached (what the broker does) | ✅ `rex send` from a non-owner still types, and the attached view shows it live |
 | Two viewers of different sizes (stand-in for Rex.app + attach) | ⚠️ the most recent to attach sets the size; the other sees wrapped lines meanwhile. When it detaches, Rex returns the size to the remaining viewer by itself |
 | Keystroke round trip (write → echo on the stream), local socket | ✅ p50 0.19 ms, p90 0.32 ms, p99 0.68 ms (n=200) |
 
 ## Answers
 
-- **Yes: a kitty-native `smolmesh attach <project>` is feasible** with documented Rex APIs only. No Rex.app, no private SDK (`go.superlogical.com/rex/sdk` isn't public), no key translation.
+- **Yes: a kitty-native `agentyard attach <project>` is feasible** with documented Rex APIs only. No Rex.app, no private SDK (`go.superlogical.com/rex/sdk` isn't public), no key translation.
 - **kitty is the best case.** Its keyboard protocol is negotiated end to end by the program itself, because Rex tracks the mode and `format` replays it. Other terminals work too, with legacy key encoding.
 - **The binary snapshot is not a problem.** Skip to the first nonce-marked message and paint with `format: vt` instead.
 
 ## Proposed plan changes
 
-> Done: built as `smolmesh attach` (`internal/rexattach`), with the presence fix; see PLAN.md §3 "Human active" and §10.
+> Done: built as `agentyard attach` (`internal/rexattach`), with the presence fix; see PLAN.md §3 "Human active" and §10.
 
-- **New CLI command:** `smolmesh attach <project> [--window W]`. It attaches to the agent's window (the daemon knows its block) and needs no daemon round trip beyond resolving the session. Detach with Ctrl-\, configurable.
+- **New CLI command:** `agentyard attach <project> [--window W]`. It attaches to the agent's window (the daemon knows its block) and needs no daemon round trip beyond resolving the session. Detach with Ctrl-\, configurable.
 - **Presence:** **the broker must count an attached terminal as a person at the pane.** Today `driver/rex.View` sets `AppAttached` only for clients of kind `app`, so the broker would treat an attached user as away. "Auto unless active" could then type a task into a half-written prompt.
-  - Fix: the attach client says `kind: cli` and `name: smolmesh attach`; `View` counts that name as present too.
+  - Fix: the attach client says `kind: cli` and `name: agentyard attach`; `View` counts that name as present too.
   - `attach` also focuses the agent's block (`session.focus_block`), so `FocusedBlock` matches.
-- **Remote agents:** `ssh -t host smolmesh attach x` needs no new work. Optionally, `attach name@host` could do that ssh itself.
+- **Remote agents:** `ssh -t host agentyard attach x` needs no new work. Optionally, `attach name@host` could do that ssh itself.
 - **Hardening for the real command:**
   - resume the data stream after a drop (RESUME with the byte count, which `Stream.Recv` already keeps);
   - exit on `block_closed`;

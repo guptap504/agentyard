@@ -1,5 +1,5 @@
 #!/bin/sh
-# Spawn timings for P5. Needs the dummy listener on ~/.smolmesh-spike/agents/$NAME.sock.
+# Spawn timings for P5. Needs the dummy listener on ~/.agentyard-spike/agents/$NAME.sock.
 # Usage: timing.sh [name] [runs]
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"

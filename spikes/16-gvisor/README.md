@@ -31,7 +31,7 @@ So gVisor covers no-KVM hosts such as cloud VMs, Arm VMs, Debian, Fedora, and Ub
 | File | What |
 |---|---|
 | `setup.sh` | Fills the orb workdir: runsc (sha512-checked), the `golang:1.27-trixie` rootfs via `g16 pull`, Claude (manifest sha256), Node (SHASUMS256), Rex 1.0.1 (the pinned sha256), the Go module cache, and the workloads |
-| `g16/` (module `smolmesh-spike/p16`, go-containerregistry v0.22.1) | One static helper, cross-compiled on the Mac (`CGO_ENABLED=0 GOOS=linux GOARCH=arm64`). Subcommands:<br>• `pull`: OCI image → rootfs, no docker, no root<br>• `certs`: proxy CA (name-constrained) + a self-signed upstream cert<br>• `proxy`: the egress proxy<br>• `upstream`: a fake HTTPS API that logs the auth headers it gets<br>• `fwd`: the in-sandbox loopback → Unix socket relay<br>• `udsecho`, `udsdial`: socket round trip<br>• `probe`: tries raw TCP, UDP and DNS |
+| `g16/` (module `agentyard-spike/p16`, go-containerregistry v0.22.1) | One static helper, cross-compiled on the Mac (`CGO_ENABLED=0 GOOS=linux GOARCH=arm64`). Subcommands:<br>• `pull`: OCI image → rootfs, no docker, no root<br>• `certs`: proxy CA (name-constrained) + a self-signed upstream cert<br>• `proxy`: the egress proxy<br>• `upstream`: a fake HTTPS API that logs the auth headers it gets<br>• `fwd`: the in-sandbox loopback → Unix socket relay<br>• `udsecho`, `udsdial`: socket round trip<br>• `probe`: tries raw TCP, UDP and DNS |
 | `mkbundle.py` | Writes an OCI `config.json` (mounts, uid, env, cwd), stdlib only |
 | `nat.sh` | The native baseline: the same rootfs and binaries in an `unshare -Urmp` chroot, with no gVisor |
 | `egress-test.sh` | Q4 end to end |
@@ -49,7 +49,7 @@ runsc --rootless --network=none --host-uds=open [--platform=systrap|ptrace] run 
 
 The state dir defaults to `$XDG_RUNTIME_DIR/runsc` (`/run/user/501/runsc`), so it is per user. `--ignore-cgroups` was not needed.
 
-On orb, the scratch rootfs, layers, module cache and workspace (about 2.7 GB) were deleted at the end. Left in `~/smolmesh-spikes/gvisor/` (188 MB): `bin/runsc` with its `gvisor-bin/`, `g16`, the scripts, the logs, the test CA and the fake token. On wtt nothing is left.
+On orb, the scratch rootfs, layers, module cache and workspace (about 2.7 GB) were deleted at the end. Left in `~/agentyard-spikes/gvisor/` (188 MB): `bin/runsc` with its `gvisor-bin/`, `g16`, the scripts, the logs, the test CA and the fake token. On wtt nothing is left.
 
 ## 1. Install: yes
 
@@ -75,7 +75,7 @@ The release is now a tarball. `runsc` looks for `gvisor-bin/` next to itself (gV
 | `containerd-shim-runsc-v1` (not needed) | 22.9 MB |
 | **total unpacked** | **172 MB** (61 MB download) |
 
-For smolmesh's use, `runsc` and `gvisor_sentry` are about 72 MB.
+For agentyard's use, `runsc` and `gvisor_sentry` are about 72 MB.
 
 - **orb has no `zstd` or `bzip2` binary.** I unpacked with Python 3.14's `compression.zstd`. The product should unpack in Go (`klauspost/compress/zstd`) and not depend on host tools.
 - **x86_64 on wtt:** the same URL with `x86_64`; `sha512sum -c` OK; `runsc` 19.8 MB; the same version.
@@ -113,14 +113,14 @@ Gotcha: with the sandbox's stdout redirected to a regular file (`> out`), its ou
 
 | Check | Result |
 |---|---|
-| `ws/proj` at `/workspace` rw | read and write work. Inside, files show `0 0` (root). **On the host they are owned by the ssh user** (`501 501`), which is the ownership smolmesh wants |
+| `ws/proj` at `/workspace` rw | read and write work. Inside, files show `0 0` (root). **On the host they are owned by the ssh user** (`501 501`), which is the ownership agentyard wants |
 | `ws/other` at `/peers/other` ro | `cannot create /peers/other/x: Read-only file system`. **Enforced by the host kernel:** the gofer's own mounts are `/peers/other ro,nosuid,nodev` and `/workspace rw,nosuid,nodev` |
 | uid 1000 inside | `touch /workspace/x: Permission denied`: the workspace is 0755 and owned by "root" inside. With one mapped uid, a non-root agent can't write the project unless the folder is made world-writable |
 | `chown 1000 /workspace/f` as root | returns 0 but does nothing (still 0:0). It works on the overlay (`/root`) |
 | `chmod 4755 /workspace/f` | works; the host file becomes setuid **to the ssh user itself**, which is harmless |
 | `mknod` | `Operation not permitted` |
-| Host Unix socket, directory mounted (`run/a1` at `/run/smolmesh`) | needs `--host-uds=open`. With `none`: `connect: connection refused` |
-| Host Unix socket, the socket file mounted alone (`--ro sock:/run/smolmesh.sock`, as smolvm does) | works with `--host-uds=open` |
+| Host Unix socket, directory mounted (`run/a1` at `/run/agentyard`) | needs `--host-uds=open`. With `none`: `connect: connection refused` |
+| Host Unix socket, the socket file mounted alone (`--ro sock:/run/agentyard.sock`, as smolvm does) | works with `--host-uds=open` |
 | Host abstract socket (`@p16-abstract`, listening on the host) | `connection refused` from the sandbox, even with `--host-uds=all`; native connects. Abstract sockets are per sandbox |
 
 The round trip (`g16 udsecho` on the host, `g16 udsdial` inside):
@@ -142,8 +142,8 @@ The host sees the peer as the sandbox process (uid 501), so identity has to come
 
 The design:
 - The sandbox runs with `--network=none`, which leaves only `lo` (`127.0.0.1/8`, `::1/128`).
-- Its one way out is `run/eg1/egress.sock`, mounted at `/run/smolmesh/egress.sock`.
-- Inside, `g16 fwd 127.0.0.1:3128 /run/smolmesh/egress.sock` relays to that socket, with `HTTPS_PROXY=http://127.0.0.1:3128`.
+- Its one way out is `run/eg1/egress.sock`, mounted at `/run/agentyard/egress.sock`.
+- Inside, `g16 fwd 127.0.0.1:3128 /run/agentyard/egress.sock` relays to that socket, with `HTTPS_PROXY=http://127.0.0.1:3128`.
 - **The proxy (`g16 proxy`) runs on the host:**
   - it accepts `CONNECT` only for allowlisted hosts, on port 443;
   - **swap hosts:** it terminates TLS with its own CA, which is name-constrained to the swap hosts, and checks that the Host header matches the CONNECT target;
@@ -160,7 +160,7 @@ The design:
 --- 1 allowed, swap host, x-api-key placeholder:        200 {"ok":true}
 --- 2 allowed, swap host, Bearer placeholder:           200 {"ok":true}
 --- 3 swap host, literal wrong token:                   401 fake upstream: bad token
---- 4 swap host, forged placeholder:                    403 smolmesh: unknown placeholder
+--- 4 swap host, forged placeholder:                    403 agentyard: unknown placeholder
 --- 5 swap host, placeholder in the query only:         401   (not swapped, by design: headers only)
 --- 6 allowed, spliced (example.com):                   200 <!doctype html>…Example Domain
 --- 7 not allowed (github.com):                         curl: (56) CONNECT tunnel failed, response 403
@@ -219,7 +219,7 @@ All runs are on orb, 3 runs each; the tables show the median, in seconds.
 - Toolchains (Go, the module cache, Claude, Node) were mounted read-only, as P14 recommends.
 - **The workloads:**
   - `hello` is a std-only `net/http` + `encoding/json` program. P14 doesn't name its code; this one gives P14's numbers on this hardware (cold 3.1 s, vet 0.67 s, against P14's 3.3 s and 0.59 s), so it is very likely the same kind of program.
-  - `smolmesh` is this repo's `./cmd/smolmesh` at HEAD (257 Go files; module cache 368 MB).
+  - `agentyard` is this repo's `./cmd/agentyard` at HEAD (257 Go files; module cache 368 MB).
   - **cold:** a fresh `GOCACHE`; **warm:** the same build again; then `go vet`.
   - **git:** the prometheus repo (1,797 files, 19,623 commits, 299 MB `.git`).
   - **npm:** express, typescript, eslint, lodash and zod, reinstalled from the npm cache (`--prefer-offline`).
@@ -230,9 +230,9 @@ All runs are on orb, 3 runs each; the tables show the median, in seconds.
 | hello cold `go build` | 3.146 | 5.267 | **1.67×** | 4.903 | 1.56× | 8.450 | 2.69× |
 | hello warm build | 0.057 | 0.113 | 1.98× | 0.115 | 2.02× | 0.444 | 7.8× |
 | hello `go vet` | 0.669 | 1.152 | 1.72× | 1.194 | 1.78× | 2.510 | 3.75× |
-| smolmesh cold build | 7.579 | 12.024 | **1.59×** | 11.219 | 1.48× | 15.223 | 2.01× |
-| smolmesh warm build | 0.083 | 0.172 | 2.07× | 0.163 | 1.96× | 0.806 | 9.7× |
-| smolmesh `go vet ./...` | 2.568 | 4.418 | **1.72×** | 4.198 | 1.63× | 5.888 | 2.29× |
+| agentyard cold build | 7.579 | 12.024 | **1.59×** | 11.219 | 1.48× | 15.223 | 2.01× |
+| agentyard warm build | 0.083 | 0.172 | 2.07× | 0.163 | 1.96× | 0.806 | 9.7× |
+| agentyard `go vet ./...` | 2.568 | 4.418 | **1.72×** | 4.198 | 1.63× | 5.888 | 2.29× |
 | `git status` (prom) | 0.002 | 0.019 | (+17 ms) | 0.022 | | 0.092 | |
 | `git log --oneline \| wc -l` | 0.119 | 0.155 | 1.30× | 0.169 | 1.42× | 0.865 | 7.3× |
 | `git grep -c func` | 0.011 | 0.049 | (+38 ms) | 0.038 | | 0.147 | |
@@ -250,7 +250,7 @@ Raw lines are in `results/bench-*.txt`. One npm run went to 1.1–1.5 s in both 
 The Rex 1.0.1 arm64 .deb:
 - fetched from `pkgs.superlogical.com` and checked against `internal/spec/template.go`'s sha256 (`17e27134…f280a`: OK);
 - unpacked with `dpkg-deb -x` and mounted read-only at `/opt/rex/bin`;
-- run as the workload: `rex server run --listen unix:///run/smolmesh/rex.sock`, with `run/rex1` mounted at `/run/smolmesh` and `--host-uds=all` (or `create`; both work).
+- run as the workload: `rex server run --listen unix:///run/agentyard/rex.sock`, with `run/rex1` mounted at `/run/agentyard` and `--host-uds=all` (or `create`; both work).
 
 The host drives it with the same binary run natively on orb (`rex -S unix://…/run/rex1/rex.sock --autostart=false`):
 
@@ -258,7 +258,7 @@ The host drives it with the same binary run natively on orb (`rex -S unix://…/
 server answers 180 ms after runsc run            (160–187 ms over 3 starts)
 srw------- 1 prashantgupta prashantgupta 0 rex.sock    # created by the sandbox, appears on the host as the ssh user's
 you: uid 4294967295 over unix                     # host caller: no credentials cross the gofer; Rex admitted it anyway
-listener: unix:///run/smolmesh/rex.sock (unix, peer_credentials, primary)
+listener: unix:///run/agentyard/rex.sock (unix, peer_credentials, primary)
 pid: 1   version: 1.0.1   api: revision 31
 $ rex … new p16 --window shell --json             → session:01a28a1a-…, block:01a28a1a-…
 --- capture:
@@ -332,7 +332,7 @@ wtt is bare metal: Ubuntu 24.04.4, x86_64, kernel 6.8.0-137-generic, user `garva
 - subuid entries, but no `newuidmap`;
 - `/dev/kvm` present but not accessible.
 
-runsc x86_64 `release-20261214.0` was downloaded to `~/smolmesh-spikes/gvisor/` and sha512-checked OK. I used no sudo, docker or lxd.
+runsc x86_64 `release-20261214.0` was downloaded to `~/agentyard-spikes/gvisor/` and sha512-checked OK. I used no sudo, docker or lxd.
 
 | Command | Error (exit 128 where runsc ran) |
 |---|---|
@@ -360,14 +360,14 @@ apparmor="DENIED" operation="exec" info="Failed name lookup - disconnected path"
 The restriction lets an unconfined process create a user namespace, but moves it into the `unprivileged_userns` profile. That profile denies capabilities, so the uid_map write fails, and here it also denies runsc's re-exec of `/proc/self/exe`. **Every runsc mode needs a mapped user namespace, including the TESTONLY one,** so there is no rootless mode left.
 
 Workarounds, none tested (deliberately):
-- **An AppArmor profile for runsc with `userns,`:** the sanctioned fix, the same one Ubuntu gives for bwrap. It needs root once (for example a smolmesh-provided profile for a fixed runsc path, installed by an admin). **Not seamless,** but it is one step.
+- **An AppArmor profile for runsc with `userns,`:** the sanctioned fix, the same one Ubuntu gives for bwrap. It needs root once (for example a agentyard-provided profile for a fixed runsc path, installed by an admin). **Not seamless,** but it is one step.
 - **The sysctl set to 0:** needs root and weakens the whole host.
 - **`aa-exec -p <a permissive shipped profile>`** (for example `trinity`, or busybox): this is Qualys's 2025 bypass of the restriction. It works only while `apparmor_restrict_unprivileged_unconfined=0`, which is the case on wtt. **A product must not rely on a security bypass:** Ubuntu treats it as something to mitigate, and an admin flipping one sysctl breaks it.
 - **Running under LXD or docker:** both groups are root-equivalent. (Ubuntu notes that LXD disables the restriction while it runs.) Out of bounds.
 - **A no-userns fallback** (Landlock + seccomp on the host kernel, for example a Landlock filesystem allowlist with ABI ≥ 4 TCP-connect rules, plus seccomp denying `AF_INET`/`AF_INET6` sockets except via our socket): rootless and works under the restriction. It is much weaker isolation (the full host kernel is exposed), so it would be a labelled "weak" backend. Not explored here.
 - **smolvm on KVM, where it exists:** wtt has `/dev/kvm`, but the user isn't in `kvm`. Joining needs an admin, once. For cloud VMs with nested virtualization, this is the better ask.
 
-**So on stock Ubuntu 24.04+, smolmesh must detect the restriction and ask for a one-time admin step.** The detection is: `sysctl kernel.apparmor_restrict_unprivileged_userns` is 1 and `unshare -Ur true` fails. The admin step is a runsc AppArmor profile, or kvm group membership. There's no silent rootless path.
+**So on stock Ubuntu 24.04+, agentyard must detect the restriction and ask for a one-time admin step.** The detection is: `sysctl kernel.apparmor_restrict_unprivileged_userns` is 1 and `unshare -Ur true` fails. The admin step is a runsc AppArmor profile, or kvm group membership. There's no silent rootless path.
 
 ## 9. A non-root agent (2026-12-19, orb, runsc release-20261214.0)
 
@@ -401,8 +401,8 @@ What does work rootless: the agent stays uid 0 but holds **no capabilities** (em
 
 1. **§5 backends, add `gvisor` (Linux only):** used when `/dev/kvm` isn't usable and `unshare -Ur true` succeeds. smolvm stays the default where KVM works (stronger isolation, its own egress and credentials code, P14's numbers).
 2. **Install (PLAN §7, "On Linux hosts"):**
-   - the remote installer fetches a pinned dated gVisor release plus its sha512 into `~/.smolmesh/runtime/gvisor-<date>/`, and unpacks the zstd tarball in Go (keep `gvisor-bin/` next to `runsc`);
-   - images are pulled with go-containerregistry into `~/.smolmesh/images/<digest>/` as plain folders;
+   - the remote installer fetches a pinned dated gVisor release plus its sha512 into `~/.agentyard/runtime/gvisor-<date>/`, and unpacks the zstd tarball in Go (keep `gvisor-bin/` next to `runsc`);
+   - images are pulled with go-containerregistry into `~/.agentyard/images/<digest>/` as plain folders;
    - toolchain and harness layers are read-only mounts, as P14 already decided.
 3. **Egress for gvisor:** build the proxy into the daemon (`g16 proxy` is the prototype), one listener socket per agent, and the relay into the guest binary. Keep P6's rules:
    - an allowlist by name;
@@ -417,12 +417,12 @@ What does work rootless: the agent stays uid 0 but holds **no capabilities** (em
 4. **Always pass `--network=none`** explicitly. Never use `runsc do` in the product (it falls back to host networking).
 5. **Agent uid under gvisor:** run the agent as the sandbox's root, set `IS_SANDBOX=1` (otherwise `--dangerously-skip-permissions cannot be used with root/sudo privileges`), and accept that `rex: vm`'s hardening is weaker. Alternatively, keep `rex: host` for gvisor agents.
 6. **Resource limits:** none under rootless gVisor here. On systemd hosts, put each sandbox in a `systemd-run --user --scope -p MemoryMax=… -p CPUQuota=…` (user delegation; untested), or report "no limits".
-7. **The Ubuntu 24.04+ restriction:** detect it at `smolmesh` remote setup and print the one-time admin command (a runsc AppArmor profile, or `usermod -aG kvm`). Never use `aa-exec` bypasses.
+7. **The Ubuntu 24.04+ restriction:** detect it at `agentyard` remote setup and print the one-time admin command (a runsc AppArmor profile, or `usermod -aG kvm`). Never use `aa-exec` bypasses.
 
 ## Open questions
 
 - **Real sshd + `pam_systemd`:** does a `setsid` sandbox survive logout with `KillUserProcesses=yes`, and does `systemd-run --user` with self-enabled linger work with no polkit agent? orb can't show it.
-- **The AppArmor profile:** what is the smallest one that lets runsc work under the restriction (`userns,` plus what else?), and can smolmesh ship it as a file for the admin to drop into `/etc/apparmor.d/`? Untested; needs root on a test box.
+- **The AppArmor profile:** what is the smallest one that lets runsc work under the restriction (`userns,` plus what else?), and can agentyard ship it as a file for the admin to drop into `/etc/apparmor.d/`? Untested; needs root on a test box.
 - **Rex and credential-less callers:** Rex 1.0.1 admits a caller with uid 4294967295 over a `peer_credentials` listener. Is that intended? If it isn't, a Rex fix would make the server refuse host callers through gVisor.
 - **Bare-metal performance:** systrap on bare-metal Arm and x86 cloud VMs (orb is itself a VM, and the ratio may differ). `--platform=kvm` where /dev/kvm exists but smolvm isn't wanted.
 - **Faster egress options:**

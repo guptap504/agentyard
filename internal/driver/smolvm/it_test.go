@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/ittest"
+	"github.com/guptap504/agentyard/internal/ittest"
 )
 
 // TestITMachineLifecycle drives a real VM: create with labels, start, exec,
@@ -25,7 +25,7 @@ func TestITMachineLifecycle(t *testing.T) {
 	if m, err := c.Machine(ctx, name); err != nil || m.Exists {
 		t.Fatalf("before create: %+v %v", m, err)
 	}
-	argv := []string{"smolvm", "machine", "create", "--name", name, "-I", "debian:trixie-slim", "--label", "smolmesh.agent=drv", "--label", "smolmesh.create=a=b"}
+	argv := []string{"smolvm", "machine", "create", "--name", name, "-I", "debian:trixie-slim", "--label", "agentyard.agent=drv", "--label", "agentyard.create=a=b"}
 	if err := c.Create(ctx, argv); err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestITMachineLifecycle(t *testing.T) {
 		t.Errorf("second create: %v, want ErrConflict", err)
 	}
 	m, err := c.Machine(ctx, name)
-	if err != nil || !m.Exists || m.Running || m.Labels["smolmesh.agent"] != "drv" || m.Labels["smolmesh.create"] != "a=b" {
+	if err != nil || !m.Exists || m.Running || m.Labels["agentyard.agent"] != "drv" || m.Labels["agentyard.create"] != "a=b" {
 		t.Fatalf("created: %+v %v", m, err)
 	}
 	ms, err := c.List(ctx)
@@ -42,7 +42,7 @@ func TestITMachineLifecycle(t *testing.T) {
 	}
 	found := false
 	for _, m := range ms {
-		found = found || (m.Name == name && m.Labels["smolmesh.agent"] == "drv")
+		found = found || (m.Name == name && m.Labels["agentyard.agent"] == "drv")
 	}
 	if !found {
 		t.Errorf("%s not in ls with its labels", name)

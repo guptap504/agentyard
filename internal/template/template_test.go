@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/layer"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/layer"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // fakeVM records commands and makes `pack create -o X` write X.smolmachine.
@@ -103,7 +103,7 @@ func TestBuild(t *testing.T) {
 		}
 	}
 	// The stale build VM is deleted first, and again on the way out.
-	if len(vm.deletes) == 0 || vm.deletes[0] != "smolmesh-build-"+tp.Hash {
+	if len(vm.deletes) == 0 || vm.deletes[0] != "agentyard-build-"+tp.Hash {
 		t.Errorf("deletes = %q", vm.deletes)
 	}
 	// A second Build is a no-op.
@@ -130,7 +130,7 @@ func TestBuildFailureLeavesNoTemplate(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(tp.BuildDir, "init.sh")); err != nil {
 		t.Errorf("build files gone after a failure (kept for debugging): %v", err)
 	}
-	if vm.deletes[len(vm.deletes)-1] != "smolmesh-build-"+tp.Hash {
+	if vm.deletes[len(vm.deletes)-1] != "agentyard-build-"+tp.Hash {
 		t.Error("build VM not cleaned up")
 	}
 }

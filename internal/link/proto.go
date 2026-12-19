@@ -1,13 +1,13 @@
-// Package link is the daemon-to-daemon link between smolmesh hosts (PLAN.md
+// Package link is the daemon-to-daemon link between agentyard hosts (PLAN.md
 // §7 "the link protocol", spikes/07-ssh-link): newline-delimited JSON-RPC
-// 2.0 (internal/wire framing) over `ssh <host> smolmesh link --stdio`,
+// 2.0 (internal/wire framing) over `ssh <host> agentyard link --stdio`,
 // which is a stateless byte pump into that host's daemon.
 //
 // The link is symmetric: both daemons run this package, and either may
 // send any method. The only difference is who dialled.
 //
 //   - hello is the dialer's first request: proto, host_id (stable per
-//     smolmesh home), incarnation (random per daemon start) and the name
+//     agentyard home), incarnation (random per daemon start) and the name
 //     the dialer goes by in the mesh. The newest hello from a host replaces
 //     its older session.
 //   - cards is a snapshot of the agent cards each side shares, sent after
@@ -31,7 +31,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Proto is the link protocol version; MinProto the oldest one this side
@@ -51,7 +51,7 @@ const (
 	MethodTask      = "task"       // durable request
 	MethodCancel    = "cancel"     // durable request
 	MethodReply     = "reply"      // durable request, owner → sender
-	MethodKill      = "kill"       // durable request: smolmesh kill of a trace that crossed the link
+	MethodKill      = "kill"       // durable request: agentyard kill of a trace that crossed the link
 	MethodProgress  = "progress"   // notification, owner → sender: best effort
 	MethodSteps     = "steps"      // notification, to the dialer only: one of our agents' start steps, best effort
 	MethodControl   = "control"    // request, from the dialer only: open or shell an agent's session here
@@ -91,7 +91,7 @@ type Hello struct {
 	Build
 }
 
-// Build is the smolmesh a daemon runs, as its hello says (empty from one
+// Build is the agentyard a daemon runs, as its hello says (empty from one
 // older than this): the other side shows it, and says when it isn't the
 // build its app would install there.
 type Build struct {
@@ -221,7 +221,7 @@ type ReplyParams struct {
 	TraceTasks int             `json:"trace_tasks"`
 }
 
-// KillParams is smolmesh kill of a trace that crossed the link. Key is
+// KillParams is agentyard kill of a trace that crossed the link. Key is
 // "kill:<random>".
 type KillParams struct {
 	Key   string `json:"key"`

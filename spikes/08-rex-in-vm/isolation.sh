@@ -5,7 +5,7 @@
 # it only checks whether its socket path is visible inside the guest.
 set -u
 VM="$1"
-SCR="$HOME/.smolmesh-spike/p8/iso-www"; mkdir -p "$SCR"
+SCR="$HOME/.agentyard-spike/p8/iso-www"; mkdir -p "$SCR"
 PORT=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
 ( cd "$SCR" && exec python3 -I -m http.server --bind 127.0.0.1 "$PORT" >/dev/null 2>&1 ) &
 HTTPD=$!

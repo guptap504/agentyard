@@ -1,7 +1,7 @@
 #!/bin/sh
 # project-claude-cred.sh <dest .credentials.json> [expiresAt-ms]
 # Build a Claude Code credentials file that holds the ACCESS TOKEN ONLY (no refreshToken),
-# from the host projection in ~/.smolmesh-spike/secrets (written once by the main session):
+# from the host projection in ~/.agentyard-spike/secrets (written once by the main session):
 #   claude-access-token            the access token (0600, no newline)
 #   claude-access-token.expiresAt  its expiry, epoch ms
 #   claude-oauth-meta.json         non-secret fields (scopes, subscriptionType, rateLimitTier, ...)
@@ -10,7 +10,7 @@
 # The file is written to a temp file (0600) in the same dir and renamed over the destination.
 set -eu
 [ $# -ge 1 ] || { sed -n '2,10p' "$0"; exit 2; }
-DEST="$1"; S="$HOME/.smolmesh-spike/secrets"
+DEST="$1"; S="$HOME/.agentyard-spike/secrets"
 TOKEN_FILE="${TOKEN_FILE:-$S/claude-access-token}"
 EXP="${2:-$(cat "$S/claude-access-token.expiresAt")}"
 umask 077

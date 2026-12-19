@@ -12,7 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // mcpEnv runs ServeMCP on pipes, with an SDK client on the other end.
@@ -42,9 +42,9 @@ func newMCPEnvAt(t *testing.T, sock string) *mcpEnv {
 	e.stdinW = inW
 	getenv := func(k string) string {
 		switch k {
-		case "SMOLMESH_SOCK":
+		case "AGENTYARD_SOCK":
 			return sock
-		case "SMOLMESH_AGENT":
+		case "AGENTYARD_AGENT":
 			return "frontend"
 		}
 		return ""
@@ -155,7 +155,7 @@ func TestMCPListTools(t *testing.T) {
 	if !byName[wire.MethodListPeers].Annotations.ReadOnlyHint || byName[wire.MethodSendTask].Annotations.ReadOnlyHint {
 		t.Error("read-only hints are wrong")
 	}
-	if got := e.sess.InitializeResult(); got == nil || got.ServerInfo == nil || got.ServerInfo.Name != "smolmesh" || !strings.Contains(got.Instructions, "t-N") {
+	if got := e.sess.InitializeResult(); got == nil || got.ServerInfo == nil || got.ServerInfo.Name != "agentyard" || !strings.Contains(got.Instructions, "t-N") {
 		t.Errorf("server info = %+v", got)
 	}
 }

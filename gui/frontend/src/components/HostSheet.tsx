@@ -113,7 +113,7 @@ export function MachineBody({ host, m, onForwarded }: { host: string; m: Machine
                 onClick={() => forward(true)}
               >
                 While {self} is linked to {host}, agents there get the access token of {self}'s login, isolated or not: never the refresh token, and it
-                expires within hours. The agent holds only a stand-in; smolmesh's proxy there swaps the token in. Anyone with root on {host} could read it while it lasts.
+                expires within hours. The agent holds only a stand-in; agentyard's proxy there swaps the token in. Anyone with root on {host} could read it while it lasts.
               </Choice>
               <Choice icon={LogIn} on={!login?.forwarding && declined} title="Log in on that machine" busy={busy} onClick={() => (login?.forwarding ? forward(false).then(() => setDeclined(true)) : setDeclined(true))}>
                 Nothing leaves {self}. Each agent there shows Claude's own login the first time; log in once in its window.

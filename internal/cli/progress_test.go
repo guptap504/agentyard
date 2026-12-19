@@ -3,7 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"github.com/smolmesh/smolmesh/internal/buildid"
+	"github.com/guptap504/agentyard/internal/buildid"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,15 +12,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/broker"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/driver/fake"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/driver/fake"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // eventDaemon is a lifeDaemon that streams scripted progress. Up, Open and
@@ -44,7 +44,7 @@ func (d *eventDaemon) script(agent string, op progress.Op) {
 	}
 	ev(progress.StepSpec, progress.OK, "claude, model haiku, permissions skip, template 3f2a9c1b04de", 0, nil)
 	if d.fail[agent] {
-		ev(progress.StepVM, progress.Fail, "start failed (retrying in 30s): no space left", 200, map[string]any{progress.DetailHint: "smolmesh log --agent " + agent})
+		ev(progress.StepVM, progress.Fail, "start failed (retrying in 30s): no space left", 200, map[string]any{progress.DetailHint: "agentyard log --agent " + agent})
 		return
 	}
 	ev(progress.StepTemplate, progress.Start, "building template 3f2a9c1b04de: it isn't cached (about a minute, once per toolchain)", 0, nil)
@@ -173,10 +173,10 @@ func TestUpFailure(t *testing.T) {
 		t.Fatalf("up of a failing agent: %d", code)
 	}
 	if want := "frontend  ✗ vm        start failed (retrying in 30s): no space left  0.2s\n" +
-		"            hint: smolmesh log --agent frontend\n"; !strings.HasSuffix(f.out.String(), want) {
+		"            hint: agentyard log --agent frontend\n"; !strings.HasSuffix(f.out.String(), want) {
 		t.Errorf("up:\n%s", f.out)
 	}
-	if !strings.Contains(f.err.String(), "frontend didn't come up cleanly: see smolmesh status and smolmesh log --agent frontend") {
+	if !strings.Contains(f.err.String(), "frontend didn't come up cleanly: see agentyard status and agentyard log --agent frontend") {
 		t.Errorf("stderr: %s", f.err)
 	}
 }
@@ -256,7 +256,7 @@ func (s *syncBuf) String() string {
 }
 
 // brokerDaemon is a control.Lifecycle over a real broker and its progress
-// hub, on fake drivers and the real clock: `smolmesh up` end to end, with
+// hub, on fake drivers and the real clock: `agentyard up` end to end, with
 // nothing scripted but Claude's SessionStart.
 type brokerDaemon struct {
 	*broker.Broker
@@ -298,12 +298,12 @@ func (v slowVM) Start(ctx context.Context, name string) error {
 	return v.VM.Start(ctx, name)
 }
 
-// TestUpEndToEnd: `smolmesh up backend` against a real broker with fake
+// TestUpEndToEnd: `agentyard up backend` against a real broker with fake
 // drivers: a cold start (template build, VM created) printed step by step.
 // go test -v -run TestUpEndToEnd shows the output.
 func TestUpEndToEnd(t *testing.T) {
 	f := newFixture(t)
-	smHome := filepath.Join(f.home, ".smolmesh")
+	smHome := filepath.Join(f.home, ".agentyard")
 	m, err := config.LoadMesh(filepath.Join(smHome, "mesh.yaml"), f.home)
 	if err != nil {
 		t.Fatal(err)
@@ -351,7 +351,7 @@ func TestUpEndToEnd(t *testing.T) {
 	if code := f.run("up", "backend"); code != 0 {
 		t.Fatalf("up: %d\n%s%s", code, f.out, f.err)
 	}
-	t.Logf("smolmesh up backend (on a terminal):\n%s", strings.ReplaceAll(f.out.String(), f.home, "~"))
+	t.Logf("agentyard up backend (on a terminal):\n%s", strings.ReplaceAll(f.out.String(), f.home, "~"))
 	plain := stripANSI(f.out.String())
 	for _, want := range []string{
 		"backend  ✓ spec      claude, model opus, permissions skip, template ",
@@ -359,7 +359,7 @@ func TestUpEndToEnd(t *testing.T) {
 		"backend      ✓ 4/4 machine delete",
 		"backend  ✓ vm        created backend-agent (new) from template ",
 		"backend  · vm        mounts: /workspace ← ~/code/backend, ",
-		"backend  ✓ render    rendered claude's config into ~/.smolmesh/state/backend",
+		"backend  ✓ render    rendered claude's config into ~/.agentyard/state/backend",
 		"backend  ✓ rex       new Rex session backend with window agent (block ",
 		"backend  → harness   launched claude (model opus); waiting for its SessionStart hook",
 		"backend  ✓ harness   SessionStart: the harness is up; checking its input box",
@@ -373,7 +373,7 @@ func TestUpEndToEnd(t *testing.T) {
 	if code := f.run("up", "--json", "frontend"); code != 0 {
 		t.Fatalf("up --json: %d\n%s%s", code, f.out, f.err)
 	}
-	t.Logf("smolmesh up --json frontend:\n%s", strings.ReplaceAll(f.out.String(), f.home, "~"))
+	t.Logf("agentyard up --json frontend:\n%s", strings.ReplaceAll(f.out.String(), f.home, "~"))
 	if !strings.Contains(f.out.String(), `"step":"ready","status":"ok"`) {
 		t.Errorf("up --json:\n%s", f.out)
 	}

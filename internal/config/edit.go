@@ -36,7 +36,7 @@ type Entry struct {
 	Harness       string // harness: (empty = the mesh default)
 	Model         string // model: (empty = the harness default)
 	Init          []string
-	InitComment   string   // above init:, e.g. "# toolchain detected by smolmesh add"
+	InitComment   string   // above init:, e.g. "# toolchain detected by agentyard add"
 	Layers        []string // layers: tool layers (name@version)
 	LayersComment string   // above layers:
 	Egress        []string
@@ -346,7 +346,7 @@ func editMesh(path, home string, fn func(m *Mesh, root *yaml.Node) error) error 
 	file := AbbrevPath(path, home)
 	m, err := ParseMesh(file, data, home)
 	if err != nil {
-		return fmt.Errorf("%w\n(fix %s before editing it with smolmesh)", err, file)
+		return fmt.Errorf("%w\n(fix %s before editing it with agentyard)", err, file)
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {

@@ -7,12 +7,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Store keeps the broker's state across restarts (PLAN "Broker rules":
@@ -71,7 +71,7 @@ type agentRecord struct {
 	StoppedByUser bool         `json:"stopped_by_user,omitempty"`
 	// What the running instance was started from: its plan's fingerprint
 	// (stale detection), its spec (to say what changed), and its
-	// smolmesh.create label (the startup sweep: only VMs this home made).
+	// agentyard.create label (the startup sweep: only VMs this home made).
 	Print   string       `json:"print,omitempty"`
 	Spawned *specSummary `json:"spawned,omitempty"`
 	Create  string       `json:"create,omitempty"`
@@ -86,7 +86,7 @@ type agentRecord struct {
 	Worker *workerRecord `json:"worker,omitempty"`
 }
 
-// pausedRecord is what smolmesh pause holds.
+// pausedRecord is what agentyard pause holds.
 type pausedRecord struct {
 	All    bool     `json:"all"`
 	Traces []string `json:"traces"`
@@ -216,8 +216,8 @@ func (b *Broker) load() (map[string]agentRecord, error) {
 //   - no block: stopped.
 //
 // A stopped agent's VM that still runs is stopped (the startup sweep), but
-// only if it's labelled as this home's: smolmesh.agent is the agent and
-// smolmesh.create is one this home made (the create args hold the home's
+// only if it's labelled as this home's: agentyard.agent is the agent and
+// agentyard.create is one this home made (the create args hold the home's
 // paths, so another home's VM never matches).
 func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	ctx := b.ctx
@@ -325,11 +325,11 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 		var failed []string
 		for _, t := range b.sortedTasks() {
 			if t.To == a.addr && t.open() && t.Status == wire.TaskWorking {
-				b.failTask(t, "stopped: "+a.addr+"'s window closed while the smolmesh daemon was down")
+				b.failTask(t, "stopped: "+a.addr+"'s window closed while the agentyard daemon was down")
 				failed = append(failed, t.ID)
 			}
 		}
-		msg := "its window closed while the daemon was down: it counts as stopped, and only a new task or smolmesh up starts it"
+		msg := "its window closed while the daemon was down: it counts as stopped, and only a new task or agentyard up starts it"
 		if len(failed) > 0 {
 			msg += "; " + strings.Join(failed, ", ") + " failed back to the sender"
 		}

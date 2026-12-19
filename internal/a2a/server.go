@@ -1,4 +1,4 @@
-// Package a2a is smolmesh's A2A HTTP endpoint (PLAN.md §4.3): outside A2A
+// Package a2a is agentyard's A2A HTTP endpoint (PLAN.md §4.3): outside A2A
 // clients discover the mesh's agents and send them tasks over HTTP on
 // localhost.
 //
@@ -6,7 +6,7 @@
 // SendStreamingMessage (SSE), GetTask, CancelTask, ListTasks and
 // SubscribeToTask. The JSON-RPC and SSE framing is the official Go SDK's
 // (github.com/a2aproject/a2a-go/v2, a2asrv.NewJSONRPCHandler); the task
-// logic is the broker's, so a task from outside is an ordinary smolmesh task
+// logic is the broker's, so a task from outside is an ordinary agentyard task
 // from the principal http:<client>: its peers ACL, the target's inbound
 // policy, approval_required, guardrails, pause and kill all apply.
 //
@@ -36,18 +36,18 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	sdklog "github.com/a2aproject/a2a-go/v2/log"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // ProtocolVersion is the A2A version served.
 const ProtocolVersion = "1.0"
 
 // ClientHeader names the client when several share the endpoint token.
-const ClientHeader = "X-Smolmesh-Client"
+const ClientHeader = "X-Agentyard-Client"
 
 // Backend is what the endpoint needs from the broker (*broker.Broker).
 type Backend interface {
@@ -62,8 +62,8 @@ type Backend interface {
 // Options configure a Server.
 type Options struct {
 	Backend Backend
-	Dir     string // the smolmesh home, for the default token file
-	Version string // smolmesh's version, for agent cards
+	Dir     string // the agentyard home, for the default token file
+	Version string // agentyard's version, for agent cards
 	Secrets Secrets
 	// Events streams progress events (the daemon's hub), so a stream shows
 	// each step of a task (queued, delivered, checkpoint…). nil: a stream
@@ -207,7 +207,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	// DNS rebinding: a web page can't reach us under its own name.
 	if !a.AllowRemote && !s.hostOK(r.Host) {
 		s.log.Warn("a2a: refused a request for another host name", "host", r.Host, "remote", r.RemoteAddr)
-		http.Error(w, "smolmesh a2a: unexpected Host "+strconv.Quote(r.Host)+"; use 127.0.0.1 or localhost", http.StatusMisdirectedRequest)
+		http.Error(w, "agentyard a2a: unexpected Host "+strconv.Quote(r.Host)+"; use 127.0.0.1 or localhost", http.StatusMisdirectedRequest)
 		return
 	}
 	if !s.cors(w, r, a) {
@@ -227,16 +227,16 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	card := rest == "/.well-known/agent-card.json" || (perAgent && rest == "" && r.Method == http.MethodGet)
 	switch {
 	case perAgent && agent == "":
-		http.Error(w, "smolmesh a2a: say which agent: /agents/<name>", http.StatusNotFound)
+		http.Error(w, "agentyard a2a: say which agent: /agents/<name>", http.StatusNotFound)
 		return
 	case card && r.Method == http.MethodGet:
 	case rest == "" && r.Method == http.MethodPost:
 	case rest == "" && r.Method == http.MethodGet && !perAgent:
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		fmt.Fprintf(w, "smolmesh A2A endpoint (A2A %s, JSON-RPC over POST). Agent card: /.well-known/agent-card.json; per agent: /agents/<name>/.well-known/agent-card.json. Token: smolmesh a2a token.\n", ProtocolVersion)
+		fmt.Fprintf(w, "agentyard A2A endpoint (A2A %s, JSON-RPC over POST). Agent card: /.well-known/agent-card.json; per agent: /agents/<name>/.well-known/agent-card.json. Token: agentyard a2a token.\n", ProtocolVersion)
 		return
 	default:
-		http.Error(w, "smolmesh a2a: no such endpoint (agent cards are GET …/.well-known/agent-card.json; JSON-RPC is POST / or POST /agents/<name>)", http.StatusNotFound)
+		http.Error(w, "agentyard a2a: no such endpoint (agent cards are GET …/.well-known/agent-card.json; JSON-RPC is POST / or POST /agents/<name>)", http.StatusNotFound)
 		return
 	}
 
@@ -244,7 +244,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if c == nil && !(card && !perAgent && r.Header.Get("Authorization") == "") {
 		// Only the mesh card is public, and it lists no agents.
 		if status == http.StatusUnauthorized {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="smolmesh"`)
+			w.Header().Set("WWW-Authenticate", `Bearer realm="agentyard"`)
 		}
 		code := codeUnauthorized
 		if status == http.StatusUnauthorized {
@@ -298,7 +298,7 @@ func (s *Server) cors(w http.ResponseWriter, r *http.Request, a *config.A2A) boo
 	}
 	if !slices.Contains(a.CORS, strings.TrimSuffix(origin, "/")) {
 		s.log.Warn("a2a: refused a browser request from an origin not in a2a.cors", "origin", origin)
-		http.Error(w, "smolmesh a2a: origin "+strconv.Quote(origin)+" isn't allowed (add it to a2a.cors in mesh.yaml)", http.StatusForbidden)
+		http.Error(w, "agentyard a2a: origin "+strconv.Quote(origin)+" isn't allowed (add it to a2a.cors in mesh.yaml)", http.StatusForbidden)
 		return false
 	}
 	h := w.Header()
@@ -321,7 +321,7 @@ func (s *Server) authenticate(r *http.Request, a *config.A2A) (*config.A2AClient
 	scheme, tok, _ := strings.Cut(auth, " ")
 	tok = strings.TrimSpace(tok)
 	if auth == "" || !strings.EqualFold(scheme, "Bearer") || tok == "" {
-		return nil, http.StatusUnauthorized, "missing bearer token: send Authorization: Bearer <token> (smolmesh a2a token prints it)"
+		return nil, http.StatusUnauthorized, "missing bearer token: send Authorization: Bearer <token> (agentyard a2a token prints it)"
 	}
 	t := s.tokens(r.Context(), a)
 	var match *config.A2AClient
@@ -345,12 +345,12 @@ func (s *Server) authenticate(r *http.Request, a *config.A2A) (*config.A2AClient
 			}
 		}
 		if t.err != nil && len(t.clients) == 0 {
-			return nil, http.StatusServiceUnavailable, "the endpoint's token can't be read (" + t.err.Error() + "); see smolmesh a2a status"
+			return nil, http.StatusServiceUnavailable, "the endpoint's token can't be read (" + t.err.Error() + "); see agentyard a2a status"
 		}
 		if !ok {
 			return nil, http.StatusTooManyRequests, "too many bad tokens: wait a minute"
 		}
-		return nil, http.StatusUnauthorized, "bad token (smolmesh a2a token prints the right one)"
+		return nil, http.StatusUnauthorized, "bad token (agentyard a2a token prints the right one)"
 	}
 	if match != nil {
 		if name := r.Header.Get(ClientHeader); name != "" && name != match.Name {

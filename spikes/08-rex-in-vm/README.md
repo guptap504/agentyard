@@ -18,10 +18,10 @@ Can a project's Rex session live on a Rex server inside its VM, so that every ta
 
 | File | What |
 |---|---|
-| `fetch-rex.sh` | Downloads `rex_1.0.1_arm64.deb` from the apt pool into `~/.smolmesh-spike/p8/dl-deb/` and checks its SHA-256 against the repo's `Packages` index. Nothing is installed on the Mac |
+| `fetch-rex.sh` | Downloads `rex_1.0.1_arm64.deb` from the apt pool into `~/.agentyard-spike/p8/dl-deb/` and checks its SHA-256 against the repo's `Packages` index. Nothing is installed on the Mac |
 | `template/init-rex.sh` | `--init` for the build VM: checks the sha, runs `dpkg -i`, makes the state dir, and adds the `/etc/profile.d` cwd hook |
 | `build-template.sh` | P5 `agent-base.smolmachine` → build VM `sm-p8-build` (with `--outbound-localhost-only` and the .deb mounted read-only) → init → `pack create --from-vm` → `out/agent-rex.smolmachine` |
-| `mkagent-rex.sh` | Creates an instance whose workload is `rex server run`, with the socket exposed at `~/.smolmesh-spike/p8/sock/<name>.sock`. `ROOT_SERVER=1` selects the hardened variant |
+| `mkagent-rex.sh` | Creates an instance whose workload is `rex server run`, with the socket exposed at `~/.agentyard-spike/p8/sock/<name>.sock`. `ROOT_SERVER=1` selects the hardened variant |
 | `template/agent-login.sh`, `template/init-rootsrv.sh` | The hardened variant: the server runs as guest root, and root's login shell drops to `agent` |
 | `rx` | `rx <vm> <rex args>` = `rex -S unix://…/<vm>.sock --autostart=false …` |
 | `tabs-test.sh` | The done-when check: opens blocks as a person would and asks each one for its OS, user and cwd |
@@ -37,7 +37,7 @@ cd spikes/08-rex-in-vm
 ROOT_SERVER=1 ./mkagent-rex.sh sm-p8-r ../_fixtures/backend --allow-host api.anthropic.com   # hardened
 ./rx sm-p8-a server status
 ./tabs-test.sh sm-p8-a ; ./tabs-test.sh sm-p8-r
-python3 -I latency.py unix://$HOME/.smolmesh-spike/p8/sock/sm-p8-a.sock 20
+python3 -I latency.py unix://$HOME/.agentyard-spike/p8/sock/sm-p8-a.sock 20
 ./isolation.sh sm-p8-a
 smolvm machine delete --name sm-p8-a -f ; smolvm machine delete --name sm-p8-r -f
 ```
@@ -47,7 +47,7 @@ The instance command (`mkagent-rex.sh`, default variant):
 ```sh
 smolvm machine create --name <vm> --from out/agent-rex.smolmachine \
   -u agent -w /workspace -v <ws>:/workspace -e USER=agent \
-  --expose-socket /home/agent/.local/state/rex/run/server.sock:$HOME/.smolmesh-spike/p8/sock/<vm>.sock \
+  --expose-socket /home/agent/.local/state/rex/run/server.sock:$HOME/.agentyard-spike/p8/sock/<vm>.sock \
   [egress flags] -- rex server run --log-format text
 smolvm machine start --name <vm>
 ```
@@ -107,8 +107,8 @@ OS=Linux aarch64 USER=agent PWD=/home/agent SHELL=/bin/bash TERM=xterm-rex      
 ```
 
 - **write** (the driver's `block.method write`, one bracketed paste + CR): `{"bytes_written":58}` in 26 ms. The two pasted lines ran as one paste (bash has `bracketed_paste` set).
-- **OSC 7501** (`printf` in the block): both the root record and a child `id=smolmesh` record were set. `program_status_changed` arrived on `rex events -s <id> --json`:
-  `{"records":[{"state":"working","app":"claude-code","msg":"thinking hard",…,"owner":{"pid":36,"name":"bash"}},{"id":"smolmesh","state":"blocked","kind":"permission",…}]}`
+- **OSC 7501** (`printf` in the block): both the root record and a child `id=agentyard` record were set. `program_status_changed` arrived on `rex events -s <id> --json`:
+  `{"records":[{"state":"working","app":"claude-code","msg":"thinking hard",…,"owner":{"pid":36,"name":"bash"}},{"id":"agentyard","state":"blocked","kind":"permission",…}]}`
 - **New: Rex sees the real guest process.** `process` → `{"child":{"pid":36,"user":"agent","name":"bash","cwd":"/home/agent"},…}`, and `process_changed` events name the foreground program (`sleep`). Through `smolvm machine exec -it` on the host server, Rex only ever saw `smolvm-bin` (P1).
 - **Close vs crash** (filtered event stream). This matches the host server and `internal/driver/rex` exactly:
   ```
@@ -132,7 +132,7 @@ e69820  [os=Linux user=agent pwd=/tmp shell=-bash term=xterm-rex]              #
 
 Rex 1.0.1 has **no server-side default shell or cwd setting**: `init.lua` has resume rules, actions and Lua events, nothing else. The defaults come from the OS:
 - **Shell:** the account's passwd shell, as a login shell. Change it with `chsh`, or per block with `--shell`.
-- **cwd:** the requested cwd if it exists in the VM. Otherwise, or with none given (the host CLI sends a Mac path), the block starts in `$HOME`. The template's `/etc/profile.d/smolmesh-workspace.sh` sends a Rex terminal that starts in `$HOME` to `/workspace`, and the hardened wrapper does the same.
+- **cwd:** the requested cwd if it exists in the VM. Otherwise, or with none given (the host CLI sends a Mac path), the block starts in `$HOME`. The template's `/etc/profile.d/agentyard-workspace.sh` sends a Rex terminal that starts in `$HOME` to `/workspace`, and the hardened wrapper does the same.
 - **Rex.app:** has a per-remote-host "shell each one starts" setting (Settings > Remote Hosts). That is client-side and not needed here.
 
 Env vars passed with `create -e` reach every tab, because the workload's env is the server's env. So do the pack's baked env vars (seen: `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_AUTOUPDATER=1`). Rex adds `COLORTERM=truecolor`, `TERM=xterm-rex` (the terminfo is in the template), `REX_BLOCK`, `OSC7577_TOKEN`, a per-terminal `SSH_AUTH_SOCK`, and `BROWSER=rex-open`. The guest has no `TZ`, so pass `-e TZ=<host tz>` at create.
@@ -176,7 +176,7 @@ A throwaway HTTP server on host `127.0.0.1:<random>` stood in for any host servi
 
 ### 7. What launches the server
 
-The machine's **workload** (`machine create … -- rex server run --log-format text`) starts on every `machine start`, after `--init` on the first start. smolvm stops it with SIGTERM (clean save, default 10 s timeout). `machine exec` processes share its PID namespace (`ps` shows `rex server run` as pid 2 next to exec'd commands), and exec'd commands as `agent` can use the server in the default variant. The hooks socket (`--mount-socket`) and `smolmesh-guest` are unaffected. A plain `nohup rex server run &` from a non-tty exec also survives the exec, but the workload is the right launcher.
+The machine's **workload** (`machine create … -- rex server run --log-format text`) starts on every `machine start`, after `--init` on the first start. smolvm stops it with SIGTERM (clean save, default 10 s timeout). `machine exec` processes share its PID namespace (`ps` shows `rex server run` as pid 2 next to exec'd commands), and exec'd commands as `agent` can use the server in the default variant. The hooks socket (`--mount-socket`) and `agentyard-guest` are unaffected. A plain `nohup rex server run &` from a non-tty exec also survives the exec, but the workload is the right launcher.
 
 ## Answers (PLAN §10 P8 checks, and the 8 questions)
 
@@ -189,15 +189,15 @@ The machine's **workload** (`machine create … -- rex server run --log-format t
 7. **Isolation:** the in-VM server can't reach the host's Rex server. The host server is Unix-only and not mounted, the VM's egress allowlist blocks host loopback and the gateway, and Rex makes no network calls. **But an agent-owned in-VM server can drive whatever app attaches to it** (`rex open`, and possibly `rex -C <app> do client.*`). The hardened variant (server as root, tabs dropped to `agent`, `REX_BROWSER=off`, `REX_AUTOSTART=0`) leaves the agent no way to reach the server, and it was tested to keep everything else working.
 8. **Launch:** as the machine's workload (`create … -- rex server run`), next to `machine exec`'d processes, with the same PID namespace and a clean SIGTERM save on stop.
 
-**Done-when status:** the CLI half is met: a tab opened with no command reports Linux and `/workspace`, and delivery, badges, close-is-stop and the restart signals behave as in Phase 2. **Not yet shown:** a person opening a tab in Rex.app attached to the VM, and the real `smolmesh open` wiring.
+**Done-when status:** the CLI half is met: a tab opened with no command reports Linux and `/workspace`, and delivery, badges, close-is-stop and the restart signals behave as in Phase 2. **Not yet shown:** a person opening a tab in Rex.app attached to the VM, and the real `agentyard open` wiring.
 
 ## Proposed plan changes
 
 1. **§5 "Tabs run in the VM": P8 is confirmed, so drop the fallback to a footnote.** Spell out the mechanism:
    - The template has the Rex .deb at the host's version (sha-pinned; Rex version in the template hash).
    - The workload is `rex server run --log-format text`, as guest **root**, with root's login shell = a `setpriv` wrapper to `agent` that `cd`s to `/workspace` and sets `REX_AUTOSTART=0`, plus `-e REX_BROWSER=off`.
-   - The socket goes to the host with `--expose-socket /root/.local/state/rex/run/server.sock:~/.smolmesh/rex/<project>.sock`.
-   - The daemon talks to it with `rex -S unix://~/.smolmesh/rex/<project>.sock --autostart=false`.
+   - The socket goes to the host with `--expose-socket /root/.local/state/rex/run/server.sock:~/.agentyard/rex/<project>.sock`.
+   - The daemon talks to it with `rex -S unix://~/.agentyard/rex/<project>.sock --autostart=false`.
 2. **§5 principle "Agents never get the Rex socket":** widen it to **"…not even their own VM's"**, because a Rex server can drive the clients attached to it (`rex open`, client actions). The hardened variant enforces this. `exec` must always pass `-u agent`, because the create user becomes root.
 3. **§2.1 step 3 runtime flags:** add `--expose-socket …` (create-only), the workload command, `-e TZ=<host tz>`, `-e REX_BROWSER=off`, and `-u root` for the workload (exec still `-u agent`). `COLORTERM` and `TERM` now come from Rex (`truecolor`, `xterm-rex`), so `-e COLORTERM` is no longer needed.
 4. **§2.1 step 5 (Rex):** the session lives on the VM's server: `rex -S <vm> new <project> --window shell`, then `rex -S <vm> window new agent -- claude --model … --permission-mode … [--continue] "<envelope>"`. **There is no `smolvm machine exec` in the command any more.** The agent runs as a plain child of the in-VM Rex.
@@ -213,7 +213,7 @@ The machine's **workload** (`machine create … -- rex server run --log-format t
 ## Open questions
 
 - **Does Rex.app accept a `unix://` remote host, and with no prompt?** `rex hosts add` documents `unix://` endpoints ("works only on a device where the path exists"). The app's "Add Remote Host…" is untested. If the app needs a TCP or SSH address, the anonymous TCP listener is a regression, so prefer finding a Unix or SSH path.
-- **Registering one host per project with no user step.** `rex hosts add` writes to your Rex home (synced to other devices, where a `unix://` endpoint is skipped). The docs also say "`rex hosts` today is CLI-only. It doesn't sync to your GUI client". So today smolmesh probably can't add hosts to the app for you, which means one "Add Remote Host…" per project. Cross-server blocks (`host` in block creation: "the block appears in this session, and the host's server runs it") could keep sessions on the host server while blocks run in the VM. Untested, because it needs a `hosts.list` record.
+- **Registering one host per project with no user step.** `rex hosts add` writes to your Rex home (synced to other devices, where a `unix://` endpoint is skipped). The docs also say "`rex hosts` today is CLI-only. It doesn't sync to your GUI client". So today agentyard probably can't add hosts to the app for you, which means one "Add Remote Host…" per project. Cross-server blocks (`host` in block creation: "the block appears in this session, and the host's server runs it") could keep sessions on the host server while blocks run in the VM. Untested, because it needs a `hosts.list` record.
 - **Does Rex.app run client actions or `rex open` asked for by a remote server?** This decides whether the hardened variant is required or only prudent.
 - Terminal-borne paths that no Rex setting closes. They apply to both variants and to today's `exec -it` design: OSC 52 clipboard writes, OSC 7577 resume hints (they need `OSC7577_TOKEN`, which is in the tab's env), and hyperlinks.
 - Resume after a server restart: Claude is now a direct child of Rex, so a `resume.trust` rule in root's `init.lua` (or Rex's built-in Claude rule) might bring it back by itself. Untested with real Claude.
@@ -232,7 +232,7 @@ These steps add a host to Rex.app. That is a saved setting in the app, and it ma
    ROOT_SERVER=1 ./mkagent-rex.sh sm-p8-uir ../_fixtures/backend  # hardened
    ./rx sm-p8-ui new sm-p8 --window shell ; ./rx sm-p8-uir new sm-p8 --window shell
    ```
-2. In Rex.app choose **Add Remote Host…** and enter `unix:///Users/prashantgupta/.smolmesh-spike/p8/sock/sm-p8-ui.sock`. Note whether it accepts a `unix://` address, and whether it asks for pairing, a login or Tailscale.
+2. In Rex.app choose **Add Remote Host…** and enter `unix:///Users/prashantgupta/.agentyard-spike/p8/sock/sm-p8-ui.sock`. Note whether it accepts a `unix://` address, and whether it asks for pairing, a login or Tailscale.
 3. Open session `sm-p8` on that host, press **new tab** (⌘T), and run `uname -a; id; pwd`. Expect `Linux … aarch64`, `uid=1000(agent)` and `/workspace`. Also split a pane and check the same. Resize the window and check that `stty size` follows.
 4. **The isolation check, in a tab on `sm-p8-ui`.** Each command answers one question:
    - `rex client ls`: your app should appear, and its id is what `-C` needs;

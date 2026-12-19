@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 const (

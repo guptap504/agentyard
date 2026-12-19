@@ -1,6 +1,6 @@
-// Package config parses and validates smolmesh's two config files: the
-// personal mesh config (~/.smolmesh/mesh.yaml) and each project's checked-in
-// agent spec (<project>/.smolmesh.yaml). See PLAN.md §8.
+// Package config parses and validates agentyard's two config files: the
+// personal mesh config (~/.agentyard/mesh.yaml) and each project's checked-in
+// agent spec (<project>/.agentyard.yaml). See PLAN.md §8.
 //
 // Errors point at file:line:col. Unknown keys are rejected. Peers and auth
 // come only from mesh.yaml, never from a repo, so a cloned repo can't grant
@@ -47,10 +47,10 @@ type Mesh struct {
 type Host struct {
 	Name string
 	URL  string // ssh://user@host[:port]; "" = accept its links, never dial
-	// Smolmesh is the smolmesh command on the host ("" = smolmesh, found
+	// Agentyard is the agentyard command on the host ("" = agentyard, found
 	// on its non-interactive login PATH). An absolute path is safer.
-	Smolmesh string
-	// Home is the host's smolmesh home ("" = its default, ~/.smolmesh).
+	Agentyard string
+	// Home is the host's agentyard home ("" = its default, ~/.agentyard).
 	Home string
 	// SSHArgs are extra ssh arguments before the target (an identity, a
 	// known_hosts file, -F): your ~/.ssh/config applies without them.
@@ -160,7 +160,7 @@ func ParseMesh(file string, data []byte, home string) (*Mesh, error) {
 }
 
 func (m *Mesh) parseHosts(d *decoder, n *yaml.Node) {
-	keys := []string{"url", "smolmesh", "home", "ssh_args", "autostart", "forward_login"}
+	keys := []string{"url", "agentyard", "home", "ssh_args", "autostart", "forward_login"}
 	d.mapping(n, "hosts", func(name string, k, v *yaml.Node) {
 		what := "hosts." + name
 		if name == LocalHost {
@@ -187,9 +187,9 @@ func (m *Mesh) parseHosts(d *decoder, n *yaml.Node) {
 					if s, ok := d.str(vv, what+".url"); ok {
 						checkURL(vv, s)
 					}
-				case "smolmesh":
-					if s, ok := d.str(vv, what+".smolmesh"); ok {
-						h.Smolmesh = s
+				case "agentyard":
+					if s, ok := d.str(vv, what+".agentyard"); ok {
+						h.Agentyard = s
 					}
 				case "home":
 					if s, ok := d.str(vv, what+".home"); ok {
@@ -218,7 +218,7 @@ func (m *Mesh) parseHosts(d *decoder, n *yaml.Node) {
 			}
 			checkURL(v, s)
 		}
-		for _, s := range []string{h.Smolmesh, h.Home} {
+		for _, s := range []string{h.Agentyard, h.Home} {
 			if strings.ContainsAny(s, "'\\\n") {
 				d.errorf(v, "%s: %q can't hold quotes, backslashes or newlines (it's part of the remote command line)", what, s)
 			}

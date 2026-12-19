@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/checkpoint"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/checkpoint"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // The walking skeleton's five runs (skeleton/README.md "Runs"), replayed as
@@ -127,7 +127,7 @@ func TestRun2BackgroundHandOff(t *testing.T) {
 	h.advance(37 * time.Second)
 
 	h.mustCall("backend", wire.MethodReply, map[string]any{"task_id": "t-1", "summary": "Paginated GET /users.",
-		"artifacts": map[string]any{"commit": "5ef9f32", "branch": "smolmesh/t-1", "breaking": "GET /users now returns {users, page, page_size, total}"}})
+		"artifacts": map[string]any{"commit": "5ef9f32", "branch": "agentyard/t-1", "breaking": "GET /users now returns {users, page, page_size, total}"}})
 	res := call.result(t)
 	if res["status"] != wire.TaskCompleted || res["summary"] != "Paginated GET /users." || res["artifacts"].(map[string]any)["breaking"] == nil {
 		t.Fatalf("tool result = %v", res)
@@ -211,7 +211,7 @@ func TestRun5HumanActiveHold(t *testing.T) {
 	}
 }
 
-// The same hold when the human is in a terminal with `smolmesh attach`
+// The same hold when the human is in a terminal with `agentyard attach`
 // (P12): Rex.app isn't even open, but the attached terminal owns the
 // agent's block, so the person counts as at the pane.
 func TestHumanAtAttachedTerminalHold(t *testing.T) {
@@ -325,7 +325,7 @@ func TestChildExitedRecovery(t *testing.T) {
 	}
 }
 
-// badges returns the smolmesh badges written into an agent (decoded).
+// badges returns the agentyard badges written into an agent (decoded).
 func (h *harness) badges(addr string) []string {
 	var out []string
 	for _, argv := range h.vm.Execs(addr + "-agent") {

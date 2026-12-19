@@ -20,7 +20,7 @@ type Status struct {
 	Via       string    // the machine that forwarded it ("": this one's own)
 	// Stale: the projected token is close to expiring and the host login
 	// holds nothing newer, because nobody has used the host Claude since
-	// its last refresh. smolmesh asks the user to run it once (§11
+	// its last refresh. agentyard asks the user to run it once (§11
 	// decision 6); it never refreshes the host login itself.
 	Stale bool
 	// LoginEnding: the host login itself ends within LoginWarn.

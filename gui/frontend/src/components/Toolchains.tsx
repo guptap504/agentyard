@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 
 // TOOLCHAINS are the ones an agent can be given (internal/detect
 // Toolchains): each a shared tool layer or a Debian package, at the
-// version the folder's files name, else smolmesh's pinned one.
+// version the folder's files name, else agentyard's pinned one.
 export const TOOLCHAINS: { key: string; label: string; detail: string }[] = [
   { key: "go", label: "Go", detail: "go.mod's version, else the latest" },
   { key: "node", label: "Node.js", detail: "with the project's npm, pnpm, yarn or bun" },

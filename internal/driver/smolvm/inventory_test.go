@@ -8,16 +8,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/disk"
+	"github.com/guptap504/agentyard/internal/disk"
 )
 
 func TestMachines(t *testing.T) {
 	c, _ := newFake(map[string]reply{
-		"machine ls": {out: `[{"name":"backend-agent","state":"stopped","labels":{"smolmesh.agent":"backend"},"cpus":4,
-			"shared_folders":[{"guest":"/state","host":"/h/.smolmesh/state/backend","mode":"rw"}]},{"name":"x","state":"running","labels":{}}]`},
+		"machine ls": {out: `[{"name":"backend-agent","state":"stopped","labels":{"agentyard.agent":"backend"},"cpus":4,
+			"shared_folders":[{"guest":"/state","host":"/h/.agentyard/state/backend","mode":"rw"}]},{"name":"x","state":"running","labels":{}}]`},
 	})
 	ms, err := c.Machines(context.Background())
-	if err != nil || len(ms) != 2 || ms[0].Running() || !ms[1].Running() || ms[0].Folders[0].Host != "/h/.smolmesh/state/backend" || ms[0].Labels["smolmesh.agent"] != "backend" {
+	if err != nil || len(ms) != 2 || ms[0].Running() || !ms[1].Running() || ms[0].Folders[0].Host != "/h/.agentyard/state/backend" || ms[0].Labels["agentyard.agent"] != "backend" {
 		t.Fatalf("machines = %+v, %v", ms, err)
 	}
 }

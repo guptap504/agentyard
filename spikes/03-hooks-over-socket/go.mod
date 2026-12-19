@@ -1,4 +1,4 @@
-module smolmesh-spike/p3
+module agentyard-spike/p3
 
 go 1.27
 

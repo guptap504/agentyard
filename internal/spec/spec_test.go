@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	toollayer "github.com/smolmesh/smolmesh/internal/layer"
+	"github.com/guptap504/agentyard/internal/config"
+	toollayer "github.com/guptap504/agentyard/internal/layer"
 )
 
-// setup writes project folders (with optional .smolmesh.yaml) under a temp
+// setup writes project folders (with optional .agentyard.yaml) under a temp
 // root and parses meshYAML, in which $ROOT stands for that root.
 func setup(t *testing.T, meshYAML string, specs map[string]string) (*config.Mesh, string) {
 	t.Helper()
@@ -94,7 +94,7 @@ projects:
 			t.Errorf("%s.%s source = %q, want %q", tc.name, tc.key, s.Sources[tc.key], tc.src)
 		}
 	}
-	if s := mustResolve(t, m, "a"); !strings.HasSuffix(s.SpecFile, "a/.smolmesh.yaml") {
+	if s := mustResolve(t, m, "a"); !strings.HasSuffix(s.SpecFile, "a/.agentyard.yaml") {
 		t.Errorf("spec file = %q", s.SpecFile)
 	}
 	if s := mustResolve(t, m, "c"); s.SpecFile != "" {
@@ -192,7 +192,7 @@ func TestWarnings(t *testing.T) {
 func TestRepoSpecErrorFails(t *testing.T) {
 	m, _ := setup(t, "projects:\n  a: { path: $ROOT/a }\n", map[string]string{"a": "agent: { modle: x }\n"})
 	_, err := Resolve(m, "a")
-	if err == nil || !strings.Contains(err.Error(), `.smolmesh.yaml:1:10: agent: unknown key "modle"`) {
+	if err == nil || !strings.Contains(err.Error(), `.agentyard.yaml:1:10: agent: unknown key "modle"`) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -256,7 +256,7 @@ projects:
 	if be.Template.Path != "/sm/templates/"+hash+".smolmachine" || be.Template.Hash != hash || be.Template.BuildDir != "/sm/templates/build/"+hash {
 		t.Errorf("template = %+v", be.Template)
 	}
-	if len(be.Template.Files) != 2 || strings.Contains(be.Template.Files[1].Content, "smolmesh-build/smolmesh") {
+	if len(be.Template.Files) != 2 || strings.Contains(be.Template.Files[1].Content, "agentyard-build/agentyard") {
 		t.Errorf("the guest binary is mounted, not baked: %+v", be.Template.Files)
 	}
 	create := be.Instance.Recreate[1].String()
@@ -266,12 +266,12 @@ projects:
 	}
 	for _, want := range []string{
 		"smolvm machine create --name backend-agent --from /sm/templates/" + hash + ".smolmachine -u agent -w /workspace --cpus 4 --mem 4096",
-		"-v " + root + "/backend:/workspace -v /sm/state/backend:/state -v /sm/guest:/opt/smolmesh:ro",
+		"-v " + root + "/backend:/workspace -v /sm/state/backend:/state -v /sm/guest:/opt/agentyard:ro",
 		"--allow-host api.anthropic.com --allow-host proxy.golang.org -p 8080:80",
-		"--mount-socket /sm/agents/backend.sock:/run/smolmesh.sock",
-		"--secret-file SMOLMESH_CLAUDE_TOKEN=/sm/secrets/claude-access-token --credential claude=SMOLMESH_CLAUDE_TOKEN@api.anthropic.com",
-		"--label smolmesh.agent=backend --label smolmesh.template=" + hash + " --label smolmesh.create=" + lb[LabelCreate],
-		"-e 'GIT_AUTHOR_NAME=backend (smolmesh)'",
+		"--mount-socket /sm/agents/backend.sock:/run/agentyard.sock",
+		"--secret-file AGENTYARD_CLAUDE_TOKEN=/sm/secrets/claude-access-token --credential claude=AGENTYARD_CLAUDE_TOKEN@api.anthropic.com",
+		"--label agentyard.agent=backend --label agentyard.template=" + hash + " --label agentyard.create=" + lb[LabelCreate],
+		"-e 'GIT_AUTHOR_NAME=backend (agentyard)'",
 		"-e ENABLE_CLAUDEAI_MCP_SERVERS=false",
 	} {
 		if !strings.Contains(create, want) {
@@ -298,7 +298,7 @@ projects:
 	if len(settings.Hooks) != 21 || settings.DisableAutoMode != "disable" || settings.Permissions["defaultMode"] != "bypassPermissions" {
 		t.Errorf("settings = %+v", settings)
 	}
-	if !strings.Contains(be.Render[0].Content, `"/opt/smolmesh/smolmesh guest hook Stop"`) || !strings.Contains(be.Render[1].Content, `"command": "/opt/smolmesh/smolmesh"`) {
+	if !strings.Contains(be.Render[0].Content, `"/opt/agentyard/agentyard guest hook Stop"`) || !strings.Contains(be.Render[1].Content, `"command": "/opt/agentyard/agentyard"`) {
 		t.Errorf("hooks and MCP must run the mounted guest binary:\n%s\n%s", be.Render[0].Content, be.Render[1].Content)
 	}
 	if be.Rex.Note != "" {
@@ -312,7 +312,7 @@ projects:
 		t.Fatal(err)
 	}
 	if be2.Instance.Labels[LabelTemplate] == "" || be2.Instance.Labels[LabelCreate] == lb[LabelCreate] {
-		t.Errorf("memory change must change smolmesh.create: %v vs %v", be2.Instance.Labels, lb)
+		t.Errorf("memory change must change agentyard.create: %v vs %v", be2.Instance.Labels, lb)
 	}
 
 	// session: resume with no conversation yet: no --continue.
@@ -370,7 +370,7 @@ orchestrator:
 		t.Fatal(err)
 	}
 	create := p.Instance.Recreate[1].String()
-	if !strings.Contains(create, "-w /projects -v /sm/state/lead:/state -v /sm/guest:/opt/smolmesh:ro -v "+root+"/a:/projects/a:ro") || strings.Contains(create, ":/workspace") {
+	if !strings.Contains(create, "-w /projects -v /sm/state/lead:/state -v /sm/guest:/opt/agentyard:ro -v "+root+"/a:/projects/a:ro") || strings.Contains(create, ":/workspace") {
 		t.Errorf("lead create = %s", create)
 	}
 	if p.Rex.Session != "mesh" || p.Rex.Window != "lead" {
@@ -411,7 +411,7 @@ func TestSmolfileAndInit(t *testing.T) {
 	m, _ := setup(t, "projects:\n  a: { path: $ROOT/a }\n", map[string]string{"a": "toolchain: { image: debian:trixie-slim, init: [apt-get install -y golang], mcp_packages: [\"@x/y\"] }\nresources: { cpus: 2 }\n"})
 	s := mustResolve(t, m, "a")
 	sf := s.Smolfile("/sm/templates/build/h")
-	for _, want := range []string{`image = "debian:trixie-slim"`, `volumes = ["/sm/templates/build/h:/smolmesh-build:ro"]`, "template " + s.TemplateHash()} {
+	for _, want := range []string{`image = "debian:trixie-slim"`, `volumes = ["/sm/templates/build/h:/agentyard-build:ro"]`, "template " + s.TemplateHash()} {
 		if !strings.Contains(sf, want) {
 			t.Errorf("Smolfile missing %q:\n%s", want, sf)
 		}
@@ -423,7 +423,7 @@ func TestSmolfileAndInit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"apt-get install -y golang\n", "npm install -g @x/y", "/etc/profile.d/smolmesh-layers.sh", "harness=layer"} {
+	for _, want := range []string{"apt-get install -y golang\n", "npm install -g @x/y", "/etc/profile.d/agentyard-layers.sh", "harness=layer"} {
 		if !strings.Contains(init, want) {
 			t.Errorf("init.sh missing %q:\n%s", want, init)
 		}
@@ -436,7 +436,7 @@ func TestSmolfileAndInit(t *testing.T) {
 	if !strings.Contains(init2, "bash -s -- stable") {
 		t.Errorf("an unpinned Claude is installed into the template:\n%s", init2)
 	}
-	if strings.Contains(init, "smolmesh-build/smolmesh") {
+	if strings.Contains(init, "agentyard-build/agentyard") {
 		t.Errorf("init.sh installs the guest binary; it's mounted instead:\n%s", init)
 	}
 }
@@ -579,7 +579,7 @@ func TestPlanToolLayers(t *testing.T) {
 	for _, want := range []string{
 		"-v /sm/layers:/opt/layers:ro",
 		"-e PATH=" + dirs + ":/usr/local/sbin:",
-		"-e SMOLMESH_PATH=" + dirs + " ",
+		"-e AGENTYARD_PATH=" + dirs + " ",
 		"-e NPM_CONFIG_PREFIX=/home/agent/.npm-global",
 	} {
 		if !strings.Contains(create, want) {

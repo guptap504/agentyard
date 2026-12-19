@@ -1,4 +1,4 @@
-// Package broker is smolmesh's daemon core (PLAN.md §3, §4): the registry
+// Package broker is agentyard's daemon core (PLAN.md §3, §4): the registry
 // and ACL, tasks and inboxes, the delivery state machine with its guards,
 // spawning stopped agents, recovery, trace stamping and guardrails,
 // approvals, checkpoints and the audit trail.
@@ -16,7 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	hostdrv "github.com/smolmesh/smolmesh/internal/driver/host"
+	hostdrv "github.com/guptap504/agentyard/internal/driver/host"
 	"maps"
 	"net"
 	"sort"
@@ -24,15 +24,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/checkpoint"
-	"github.com/smolmesh/smolmesh/internal/clock"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/checkpoint"
+	"github.com/guptap504/agentyard/internal/clock"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // Checkpointer records a project folder before an inbound task (§4.2).
@@ -54,7 +54,7 @@ type Options struct {
 	MaxWait        time.Duration // and its cap (60 min)
 	QuietSample    time.Duration // human active: the box must be unchanged across this gap (1 s)
 	MaxInline      int           // envelopes longer than this are pasted as a notice (16 KiB)
-	DeferQuiet     time.Duration // smolmesh defer: how long nobody must be at the pane before it's typed (1 min)
+	DeferQuiet     time.Duration // agentyard defer: how long nobody must be at the pane before it's typed (1 min)
 	GitPoll        time.Duration // how often a running project's .git is compared with the accepted one (60 s; < 0: never, no git watch)
 }
 
@@ -81,7 +81,7 @@ func (o *Options) defaults() {
 
 // Config is what a broker needs.
 type Config struct {
-	Dir  string       // smolmesh home: agents/, state/, templates/
+	Dir  string       // agentyard home: agents/, state/, templates/
 	Mesh *config.Mesh // the mesh at start; SetMesh replaces it
 	TZ   string       // host time zone, passed to agents
 	// Isolation is the best this machine has: spec.IsolationNone with no
@@ -175,7 +175,7 @@ type Broker struct {
 	// each agent's listener.
 	listenCtx context.Context
 	listeners map[string]net.Listener
-	// smolmesh pause (emergency.go): all delivery, or these traces'.
+	// agentyard pause (emergency.go): all delivery, or these traces'.
 	pausedAll    bool
 	pausedTraces map[string]bool
 	// rs is the multi-host link's state (remote.go); nil until SetRemote.

@@ -74,7 +74,7 @@ func TestGVisorPlanWritesABundleFromTheSpec(t *testing.T) {
 			t.Errorf("/workspace from %s", m.Source)
 		}
 	}
-	for _, want := range []string{"/opt/smolmesh", "/peers/b", ContainerTrust} {
+	for _, want := range []string{"/opt/agentyard", "/peers/b", ContainerTrust} {
 		if !slices.Contains(ro, want) {
 			t.Errorf("not read-only: %s (ro: %v)", want, ro)
 		}

@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/creds"
-	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
-	"github.com/smolmesh/smolmesh/internal/harness"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 const ph = "SMOL_PLACEHOLDER_AGY_0123456789ABCDEF0123456789ABCDEF"
@@ -81,7 +81,7 @@ func TestRenderReuse(t *testing.T) {
 	if err := r.Render(context.Background(), s, p, true); err != nil {
 		t.Fatal(err)
 	}
-	if fc.n != 1 || len(vm.calls) != 1 || !strings.Contains(strings.Join(vm.calls[0], " "), "$SMOLMESH_AGY_TOKEN") {
+	if fc.n != 1 || len(vm.calls) != 1 || !strings.Contains(strings.Join(vm.calls[0], " "), "$AGENTYARD_AGY_TOKEN") {
 		t.Errorf("creds %d, vm calls %v", fc.n, vm.calls)
 	}
 	if fi, err := os.Stat(spec.AgyConfigDir(s.StateDir(home))); err != nil || fi.Mode().Perm() != 0o700 {
@@ -126,8 +126,8 @@ func TestRenderMerges(t *testing.T) {
 	os.MkdirAll(filepath.Join(dir, "antigravity-cli"), 0o700)
 	os.MkdirAll(filepath.Join(dir, "config"), 0o700)
 	// What agy and the user left there.
-	os.WriteFile(filepath.Join(dir, spec.AgySettings), []byte(`{"trustedWorkspaces":["/peers/x"],"permissions":{"allow":["mcp(smolmesh/*)"],"deny":["x"]},"colorScheme":"dark","modelProvider":"vertex"}`), 0o600)
-	os.WriteFile(filepath.Join(dir, spec.AgyHooks), []byte(`{"mine":{"Stop":[{"type":"command","command":"say done"}]},"smolmesh":{"Stop":[]}}`), 0o600)
+	os.WriteFile(filepath.Join(dir, spec.AgySettings), []byte(`{"trustedWorkspaces":["/peers/x"],"permissions":{"allow":["mcp(agentyard/*)"],"deny":["x"]},"colorScheme":"dark","modelProvider":"vertex"}`), 0o600)
+	os.WriteFile(filepath.Join(dir, spec.AgyHooks), []byte(`{"mine":{"Stop":[{"type":"command","command":"say done"}]},"agentyard":{"Stop":[]}}`), 0o600)
 	os.WriteFile(filepath.Join(dir, spec.AgyMCP), []byte(`{"mcpServers":{"added-in-vm":{"command":"x"}},"other":1}`), 0o600)
 	os.WriteFile(filepath.Join(dir, spec.AgyToken), []byte(`{"token":{"access_token":"SMOL_PLACEHOLDER_OLD"}}`), 0o600)
 	r := &Renderer{VM: &fakeVM{}, Home: home}
@@ -145,12 +145,12 @@ func TestRenderMerges(t *testing.T) {
 		t.Errorf("permissions %v (skip mode leaves agy's own rules)", perms)
 	}
 	hooks := readJSON(t, filepath.Join(dir, spec.AgyHooks))
-	if hooks["mine"] == nil || len(hooks["smolmesh"].(map[string]any)) != len(spec.AgyHookEvents) {
+	if hooks["mine"] == nil || len(hooks["agentyard"].(map[string]any)) != len(spec.AgyHookEvents) {
 		t.Errorf("hooks %v", hooks)
 	}
 	mcp := readJSON(t, filepath.Join(dir, spec.AgyMCP))
 	servers := mcp["mcpServers"].(map[string]any)
-	if servers["added-in-vm"] != nil || servers["smolmesh"] == nil || mcp["other"] == nil {
+	if servers["added-in-vm"] != nil || servers["agentyard"] == nil || mcp["other"] == nil {
 		t.Errorf("mcp %v", mcp)
 	}
 	if l := servers["linear"].(map[string]any); l["serverUrl"] != "https://mcp.linear.app/mcp" {

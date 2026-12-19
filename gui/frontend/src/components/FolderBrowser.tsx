@@ -7,7 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { Svc, errText } from "@/lib/api";
-import type * as M from "../../bindings/github.com/smolmesh/smolmesh/gui/models";
+import type * as M from "../../bindings/github.com/guptap504/agentyard/gui/models";
 
 export function FolderBrowser({ host, value, onPick }: { host: string; value: string; onPick: (path: string) => void }) {
   const [open, setOpen] = useState(false);

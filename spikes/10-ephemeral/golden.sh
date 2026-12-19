@@ -7,10 +7,10 @@
 G=sm-p10-g; guard golden
 printf 'p10:secret-%s' $G | base64 | tr -d '\n' > "$P10/fake-token.$G"; chmod 600 "$P10/fake-token.$G"
 smolvm machine create --name $G --from "$TEMPLATE" -u agent -w /workspace \
-  -e USER=agent -e SMOLMESH_AGENT=$G --allow-host httpbin.org \
-  --mount-socket "$P10/agents/$G.sock:/run/smolmesh.sock" \
+  -e USER=agent -e AGENTYARD_AGENT=$G --allow-host httpbin.org \
+  --mount-socket "$P10/agents/$G.sock:/run/agentyard.sock" \
   --expose-socket "/tmp/expose.sock:$P10/agents/$G-expose.sock" \
   --secret-file "FAKE_TOKEN=$P10/fake-token.$G" --credential "fake=FAKE_TOKEN@httpbin.org" \
-  --label smolmesh.p10=1 --label smolmesh.role=golden \
+  --label agentyard.p10=1 --label agentyard.role=golden \
   -- perl -MIO::Socket::UNIX -e 'unlink "/tmp/expose.sock"; my $s=IO::Socket::UNIX->new(Local=>"/tmp/expose.sock",Listen=>5) or die $!; chmod 0777,"/tmp/expose.sock"; while(my $c=$s->accept){ my $h=`hostname`; print $c $h; close $c }' >/dev/null
 s=$(ms); smolvm machine start --name $G --branchable >/dev/null; x $G true; echo "golden start(--branchable)+exec: $(( $(ms)-s )) ms"

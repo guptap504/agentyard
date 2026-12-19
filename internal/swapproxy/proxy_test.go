@@ -171,7 +171,7 @@ func TestSwap(t *testing.T) {
 		t.Errorf("echo scrubbed: %d %q %q", code, body, hdr.Get("X-Echo"))
 	}
 	// Without the session token the proxy refuses even to tunnel.
-	u, _ := url.Parse(strings.Replace(p.URL(), "smolmesh:"+p.token+"@", "", 1))
+	u, _ := url.Parse(strings.Replace(p.URL(), "agentyard:"+p.token+"@", "", 1))
 	bare := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u), TLSClientConfig: &tls.Config{RootCAs: roots}}}
 	if _, err := bare.Get("https://" + other + "/"); err == nil || !strings.Contains(err.Error(), "Proxy Authentication Required") {
 		t.Errorf("no session token: %v", err)

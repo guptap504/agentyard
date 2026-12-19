@@ -1,4 +1,4 @@
-# smolmesh P5: agent base template (toolchain only, no secrets, no logins).
+# agentyard P5: agent base template (toolchain only, no secrets, no logins).
 # Build:  ../build-template.sh   (create -> first start runs init -> stop -> pack create --from-vm)
 image = "debian:trixie-slim"
 net = true              # build-time only matters; instances get their own egress flags at create
@@ -15,5 +15,5 @@ workdir = "/workspace"
 [dev]
 # Only the build machine sees this mount; host mounts are not packed.
 # "." is resolved against the CWD of `machine create`, so build-template.sh cds here first.
-volumes = [".:/smolmesh-build:ro"]
-init = ["sh /smolmesh-build/init.sh"]
+volumes = [".:/agentyard-build:ro"]
+init = ["sh /agentyard-build/init.sh"]

@@ -21,19 +21,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/broker"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/creds"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/driver/rex"
-	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
-	"github.com/smolmesh/smolmesh/internal/ittest"
-	"github.com/smolmesh/smolmesh/internal/screen"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/template"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/driver/rex"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/ittest"
+	"github.com/guptap504/agentyard/internal/screen"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/template"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // TestITAgy is one real agy agent end to end, with no Google call and no
@@ -54,7 +54,7 @@ import (
 //     and confirmed the same way.
 //
 // It cleans up its VMs, the pack and the storage seed smolvm made from it.
-// SMOLMESH_IT_AGY_TAR_DIR may hold the tarball already (else it's
+// AGENTYARD_IT_AGY_TAR_DIR may hold the tarball already (else it's
 // downloaded, 116 MB).
 func TestITAgy(t *testing.T) {
 	ittest.Require(t)
@@ -73,9 +73,9 @@ func TestITAgy(t *testing.T) {
 	guestDir := filepath.Join(home, "guest")
 	buildGuest(t, guestDir)
 
-	t.Setenv("SMOLMESH_IT_AGY_KEY", "fake-gemini-key-for-the-it")
+	t.Setenv("AGENTYARD_IT_AGY_KEY", "fake-gemini-key-for-the-it")
 	mesh, err := config.ParseMesh("mesh.yaml", []byte(fmt.Sprintf(`projects:
-  %s: { path: %s, harness: agy, model: gemini-3.1-pro, description: "agy under test", instructions: "SMOLMESH-IT-INSTRUCTIONS: answer tersely.", auth: { agy: { api_key: "env:SMOLMESH_IT_AGY_KEY" } } }
+  %s: { path: %s, harness: agy, model: gemini-3.1-pro, description: "agy under test", instructions: "AGENTYARD-IT-INSTRUCTIONS: answer tersely.", auth: { agy: { api_key: "env:AGENTYARD_IT_AGY_KEY" } } }
   %s: { path: %s }
 peers:
   %s: [%s]
@@ -176,7 +176,7 @@ peers:
 			}
 			if time.Now().After(deadline) || live().st == state.Error {
 				diag, _ := vm.Output(ctx, name+"-agent", smolvm.ExecOpts{User: "root"}, []string{"sh", "-c",
-					`ps -eo pid,user,args | grep -v ']$'; ls -la /opt/smolmesh /state; tail -c 3000 /state/fakegemini.jsonl; for p in $(pgrep -f antigravity); do tr '\0' '\n' < /proc/$p/environ | grep -E 'GEMINI|HOME'; done; cat /state/fakegemini.out`})
+					`ps -eo pid,user,args | grep -v ']$'; ls -la /opt/agentyard /state; tail -c 3000 /state/fakegemini.jsonl; for p in $(pgrep -f antigravity); do tr '\0' '\n' < /proc/$p/environ | grep -E 'GEMINI|HOME'; done; cat /state/fakegemini.out`})
 				t.Fatalf("task %s still %s (agent %+v); screen:\n%s\nguest:\n%s", id, tk.Status, live(), plain(screenVT()), diag)
 			}
 			time.Sleep(250 * time.Millisecond)
@@ -236,7 +236,7 @@ peers:
 
 	// What the model saw, and what the broker heard.
 	log, _ := os.ReadFile(filepath.Join(s.StateDir(home), "fakegemini.jsonl"))
-	for _, want := range []string{"smolmesh brief", "mcp_smolmesh_a2a_reply", "SMOLMESH-IT-INSTRUCTIONS", "\"api_key_header\":true"} {
+	for _, want := range []string{"agentyard brief", "mcp_agentyard_a2a_reply", "AGENTYARD-IT-INSTRUCTIONS", "\"api_key_header\":true"} {
 		if !strings.Contains(string(log), want) {
 			t.Errorf("fakegemini's requests lack %q", want)
 		}
@@ -289,19 +289,19 @@ func withFakeGemini(argv []string) []string {
 		return argv
 	}
 	// A second start (a restart) can't bind the port and exits.
-	sh := `(nohup /opt/smolmesh/fakegemini -log /state/fakegemini.jsonl >>/state/fakegemini.out 2>&1 &); sleep 0.3; GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8089 exec "$0" "$@"`
+	sh := `(nohup /opt/agentyard/fakegemini -log /state/fakegemini.jsonl >>/state/fakegemini.out 2>&1 &); sleep 0.3; GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8089 exec "$0" "$@"`
 	return append(append(slices.Clone(argv[:i]), "sh", "-c", sh), argv[i:]...)
 }
 
-// buildGuest builds the linux/arm64 smolmesh binary and P9's fakegemini
-// into dir (the guest dir every VM mounts at /opt/smolmesh).
+// buildGuest builds the linux/arm64 agentyard binary and P9's fakegemini
+// into dir (the guest dir every VM mounts at /opt/agentyard).
 func buildGuest(t *testing.T, dir string) {
 	t.Helper()
 	_, here, _, _ := runtime.Caller(0)
 	repo := filepath.Join(filepath.Dir(here), "..", "..", "..")
 	fg := fakeGeminiSrc(t, filepath.Join(repo, "spikes", "09-agy", "cmd", "fakegemini", "main.go"))
 	for _, b := range []struct{ dir, pkg, out string }{
-		{repo, "./cmd/smolmesh", "smolmesh"},
+		{repo, "./cmd/agentyard", "agentyard"},
 		{fg, ".", "fakegemini"},
 	} {
 		cmd := exec.Command("go", "build", "-trimpath", "-o", filepath.Join(dir, b.out), b.pkg)
@@ -315,7 +315,7 @@ func buildGuest(t *testing.T, dir string) {
 
 // fakeGeminiSrc copies P9's fakegemini (spikes/ stays untouched) into a
 // module of its own, with one change: a CALL's JSON args end where the
-// first JSON value does, since smolmesh's envelope follows the message
+// first JSON value does, since agentyard's envelope follows the message
 // (P9's took everything up to the last "}" of the turn).
 func fakeGeminiSrc(t *testing.T, src string) string {
 	t.Helper()
@@ -342,7 +342,7 @@ func fakeGeminiSrc(t *testing.T, src string) string {
 // agyTarDir is a host dir holding the pinned tarball, checked.
 func agyTarDir(t *testing.T) string {
 	t.Helper()
-	dir := os.Getenv("SMOLMESH_IT_AGY_TAR_DIR")
+	dir := os.Getenv("AGENTYARD_IT_AGY_TAR_DIR")
 	if dir == "" {
 		dir = t.TempDir()
 	}
@@ -473,9 +473,9 @@ func itWait(t *testing.T, d time.Duration, f func() bool) {
 }
 
 // saveVT keeps a capture for screen fixtures, in the test's temp dir
-// unless SMOLMESH_IT_AGY_SCREENS names one.
+// unless AGENTYARD_IT_AGY_SCREENS names one.
 func saveVT(t *testing.T, name string, c driver.Capture) {
-	dir := os.Getenv("SMOLMESH_IT_AGY_SCREENS")
+	dir := os.Getenv("AGENTYARD_IT_AGY_SCREENS")
 	if dir == "" {
 		return
 	}

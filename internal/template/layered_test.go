@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 func layeredPlan(t *testing.T, toolchain string) spec.TemplatePlan {
 	t.Helper()
 	dir := t.TempDir()
 	if toolchain != "" {
-		if err := os.WriteFile(dir+"/.smolmesh.yaml", []byte(toolchain), 0o644); err != nil {
+		if err := os.WriteFile(dir+"/.agentyard.yaml", []byte(toolchain), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -71,7 +71,7 @@ func TestFillLayers(t *testing.T) {
 		}
 	}
 	// The template is built before the fills, which are made from it.
-	if strings.Index(joined, "pack create") > strings.Index(joined, "smolmesh-layer-") {
+	if strings.Index(joined, "pack create") > strings.Index(joined, "agentyard-layer-") {
 		t.Error("a layer was filled before its template was built")
 	}
 	n := len(vm.calls)
@@ -85,7 +85,7 @@ func TestFillLayers(t *testing.T) {
 
 func TestFillFailureLeavesNothing(t *testing.T) {
 	tp := layeredPlan(t, "")
-	vm := &fakeVM{failOn: "smolmesh-layer"}
+	vm := &fakeVM{failOn: "agentyard-layer"}
 	b := &Builder{VM: vm}
 	err := b.Build(context.Background(), tp)
 	if err == nil || !strings.Contains(err.Error(), "layer claude@2.1.351, step 1") {

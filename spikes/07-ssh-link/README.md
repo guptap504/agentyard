@@ -2,7 +2,7 @@
 
 macOS arm64 (Darwin 27.2), OpenSSH_10.5p1 / LibreSSL 3.3.6 on both ends, Go 1.27.5. 2026-12-18. Both "hosts" are this Mac. The "remote" is a private, user-level `sshd` on 127.0.0.1:2222. Its login shell is the user's `fish`.
 
-**Verdict: yes. Framed JSON-RPC over `ssh <host> smolmesh link --stdio` holds up as the daemon-to-daemon link, given the rules below.** The test sent 1000 tasks while the connection was dropped 50 times by six methods. Nothing was lost and nothing was duplicated, in 3 of 3 seeded runs. A fourth run added 5 `kill -9` crashes of the remote daemon. It also lost nothing, and the caller saw each reply once. That run re-executed tasks that were running at the moment of a crash, as expected.
+**Verdict: yes. Framed JSON-RPC over `ssh <host> agentyard link --stdio` holds up as the daemon-to-daemon link, given the rules below.** The test sent 1000 tasks while the connection was dropped 50 times by six methods. Nothing was lost and nothing was duplicated, in 3 of 3 seeded runs. A fourth run added 5 `kill -9` crashes of the remote daemon. It also lost nothing, and the caller saw each reply once. That run re-executed tasks that were running at the moment of a crash, as expected.
 
 Over loopback ssh:
 - a message round trip takes 63 µs (p50);
@@ -18,7 +18,7 @@ What this spike can't answer (smolvm on Linux/KVM, remote Rex, real networks) is
 
 ## Question
 
-Does framed JSON-RPC over `ssh <host> smolmesh link --stdio` hold up as the daemon-to-daemon link for multi-host meshes (PLAN §7, §4.1 "Across hosts", §10 P7)? Done when: messages survive a dropped connection with nothing lost or duplicated.
+Does framed JSON-RPC over `ssh <host> agentyard link --stdio` hold up as the daemon-to-daemon link for multi-host meshes (PLAN §7, §4.1 "Across hosts", §10 P7)? Done when: messages survive a dropped connection with nothing lost or duplicated.
 
 ## Setup
 
@@ -28,7 +28,7 @@ Nothing outside the scratch dirs is touched:
 - The user's ssh-agent isn't used (`IdentityAgent=none`, `SSH_AUTH_SOCK=` for the child).
 - No VMs.
 
-Scratch is this folder plus `~/.smolmesh-spike/p7/`.
+Scratch is this folder plus `~/.agentyard-spike/p7/`.
 
 | Path | What |
 |---|---|
@@ -45,7 +45,7 @@ Scratch is this folder plus `~/.smolmesh-spike/p7/`.
 The private sshd. sshd runs fine as a normal user with no root, PAM or Remote Login. The only noise is a harmless `BSM audit: setaudit_addr failed: Operation not permitted` per login:
 
 ```sh
-P=~/.smolmesh-spike/p7; mkdir -p $P; chmod 700 $P
+P=~/.agentyard-spike/p7; mkdir -p $P; chmod 700 $P
 ssh-keygen -q -t ed25519 -N '' -f $P/hostkey; ssh-keygen -q -t ed25519 -N '' -f $P/id
 cp $P/id.pub $P/authorized_keys
 cat > $P/sshd_config <<EOF
@@ -78,7 +78,7 @@ ssh -F /dev/null -i $P/id -o IdentitiesOnly=yes -o IdentityAgent=none \
 
 Run: `./run-all.sh` (about 6 minutes), or one scenario, e.g. `./bin/p7 test chaos -n 1000 -drops 50 -seed 1`.
 
-Every scenario starts its own `p7 remoted` on `~/.smolmesh-spike/p7/remote.sock` (host id `devbox`, agents `trainer` and `builder`). The test process is the local daemon (host id `mac`, agent `frontend`). Faults go through an in-process TCP proxy that sits between `ssh` and sshd.
+Every scenario starts its own `p7 remoted` on `~/.agentyard-spike/p7/remote.sock` (host id `devbox`, agents `trainer` and `builder`). The test process is the local daemon (host id `mac`, agent `frontend`). Faults go through an in-process TCP proxy that sits between `ssh` and sshd.
 
 ## Protocol (as built and validated)
 
@@ -235,8 +235,8 @@ A second gotcha: a mux client hands its stdin, stdout and stderr to the master (
 | Login shell prints lines before `link` starts (`echo Welcome…`; `echo '{"not":"rpc"}'`) | hello OK; 2 bad lines skipped (`wire.LineError`, the reader keeps going) |
 | Banner with no trailing newline | hello OK, because `link` writes a leading `\n` that ends the partial line. **Without that newline: hello times out** (the banner and the hello result merge into one bad line) |
 | `-tt` (a pty) instead of `-T` | broken: the pty **echoes our own hello back**. The dialer answered itself and saw host `mac` instead of `devbox`. Never use a pty |
-| `smolmesh` not on the remote's non-interactive PATH | ssh exit **127** in 66 ms; stderr `fish: Unknown command: …`. The remote command runs through the user's login shell (`fish -c …` here), with that shell's PATH and rc files |
-| Remote daemon not running, no autostart | `link` prints one `link_error` line and exits 3. The dialer reports `remote: no smolmesh daemon on this host: …` in 69 ms instead of a hello timeout |
+| `agentyard` not on the remote's non-interactive PATH | ssh exit **127** in 66 ms; stderr `fish: Unknown command: …`. The remote command runs through the user's login shell (`fish -c …` here), with that shell's PATH and rc files |
+| Remote daemon not running, no autostart | `link` prints one `link_error` line and exits 3. The dialer reports `remote: no agentyard daemon on this host: …` in 69 ms instead of a hello timeout |
 | `link -autostart` | starts `remoted` with `setsid`, hello in 128 ms, and the daemon **outlives the ssh session** |
 | Wrong key + `BatchMode=yes` | exit 255 in 31 ms, `Permission denied (publickey).` No prompt, no hang |
 | Same host dials twice | the first session closed right after the second hello (`superseded by a newer session from devbox`); the second stayed up |
@@ -256,16 +256,16 @@ A second gotcha: a mux client hands its stdin, stdout and stderr to the master (
 ## Proposed plan changes
 
 **§7, the link bullet**, replacing "carries framed JSON-RPC and reconnects with a queue":
-- The local daemon runs `ssh -T -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -e none <host> <smolmesh> link --stdio`.
+- The local daemon runs `ssh -T -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -e none <host> <agentyard> link --stdio`.
   - `-T`: a pty echoes the stream back.
   - `BatchMode`: fail in milliseconds instead of waiting on a prompt nobody sees.
   - No mux: a stuck master hangs redials, and fd passing hides EOF.
   - `ServerAlive`: only a backstop.
   - The user's `~/.ssh/config` still applies (Host aliases, `ProxyJump`, `IdentityFile`), and command-line `-o` wins over it.
   - ssh's stderr is captured into the link log.
-  - Exit 127 means "smolmesh not installed on that host". Exit 255 means an ssh failure (auth, network). Show either with the stderr line.
-- `<smolmesh>` is an absolute path, `hosts.<name>.smolmesh` (default `~/.local/bin/smolmesh`). The remote command runs through the user's login shell, whose non-interactive PATH often lacks the install dir.
-- `smolmesh link --stdio` is a **stateless pump** into the host's daemon socket (`~/.smolmesh/smolmeshd.sock`). It writes a leading `\n`, and the reader skips non-JSON-RPC lines until hello, which absorbs shell rc output.
+  - Exit 127 means "agentyard not installed on that host". Exit 255 means an ssh failure (auth, network). Show either with the stderr line.
+- `<agentyard>` is an absolute path, `hosts.<name>.agentyard` (default `~/.local/bin/agentyard`). The remote command runs through the user's login shell, whose non-interactive PATH often lacks the install dir.
+- `agentyard link --stdio` is a **stateless pump** into the host's daemon socket (`~/.agentyard/agentyardd.sock`). It writes a leading `\n`, and the reader skips non-JSON-RPC lines until hello, which absorbs shell rc output.
   - If the daemon isn't running, it prints a `link_error` line and exits 3.
   - On Linux the daemon is the systemd user unit. A `--autostart` (setsid) fallback works for hosts without one.
 - Both daemons run the same code. Either one may send any method. Each enforces its own ACLs and checks `peers` on what it receives.
@@ -278,7 +278,7 @@ A second gotcha: a mux client hands its stdin, stdout and stderr to the master (
 - Error codes: `-32001 busy` and `-32002 hello first` are retryable and never drop a message. Other errors are permanent and fail the task back to the caller.
 - The sender rejects any message over the line cap. Payloads over **1 MB** (a file, a diff, a tarball) go as a reference to a blob sent in ≤256 KB `blob` chunks (or by `scp`/`sftp` on the same host alias), so one big task can't block pings and acks for seconds.
 - Keepalive: `ping` both ways every 15 s, dead after 45 s with no bytes received. 15 s stays under typical NAT and Wi-Fi idle timeouts.
-- Reconnect: immediate first retry, then 1 s × 2ⁿ with jitter, capped at 30 s, reset on hello. "Retry now" on a network change, a Mac wake, or `smolmesh hosts check`.
+- Reconnect: immediate first retry, then 1 s × 2ⁿ with jitter, capped at 30 s, reset on hello. "Retry now" on a network change, a Mac wake, or `agentyard hosts check`.
 - The owning daemon owns a delegated task across link drops (the same rule as the guest socket, §4.1). After a daemon restart it re-attaches to running agents instead of re-running their tasks. Only a stub-like stateless task may be re-run, and it is flagged `resumed`.
 
 **§4.1, "Across hosts"**: cards cross the link as a snapshot on every hello plus versioned deltas. The receiver adds `@host`. A new incarnation (the peer restarted) replaces the whole set.
@@ -304,7 +304,7 @@ A second gotcha: a mux client hands its stdin, stdout and stderr to the master (
 **sshd and accounts on a real Linux box**
 - Shell rc noise for non-interactive ssh: Debian's bash sources `.bashrc` for sshd commands, and many `.bashrc` files print or run `exec` tricks. The pre-hello skip should cover it; check against real dotfiles.
 - `systemd-logind` `KillUserProcesses=yes` (the default on some distros) kills `setsid` children when the ssh session ends. That breaks `--autostart`, so the systemd user unit with linger is the real answer. Test both.
-- The daemon socket: `$XDG_RUNTIME_DIR` is removed on the last logout unless linger is on. Use `~/.smolmesh/`, or require linger.
+- The daemon socket: `$XDG_RUNTIME_DIR` is removed on the last logout unless linger is on. Use `~/.agentyard/`, or require linger.
 - sshd's `MaxSessions`/`MaxStartups`, and `ClientAliveInterval` defaults: they don't matter with app pings, but they're worth recording.
 
 **Real networks and keys**
@@ -317,7 +317,7 @@ A second gotcha: a mux client hands its stdin, stdout and stderr to the master (
 ## Left on disk
 
 - `spikes/07-ssh-link/`: the source, `bin/p7` (5.4 MB), `results/`.
-- `~/.smolmesh-spike/p7/`:
+- `~/.agentyard-spike/p7/`:
   - scratch host key, client keys `id` and `id-wrong`, `authorized_keys`, `known_hosts`, `sshd_config`;
   - `sshd.log`, `remoted-*.log`, one test journal.
 - sshd is stopped; no `p7` processes and no ssh masters are left.

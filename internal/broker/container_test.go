@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/driver/fake"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/driver/fake"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // fakeEngine is a container engine whose create reads the

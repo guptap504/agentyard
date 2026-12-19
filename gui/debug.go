@@ -15,12 +15,12 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// A test hook, built only with -tags debug: $SMOLMESH_GUI_DEBUG_SOCK is a
+// A test hook, built only with -tags debug: $AGENTYARD_GUI_DEBUG_SOCK is a
 // Unix socket where POST /eval runs a JS expression in the window and
 // answers with its JSON value, so a test can drive the app from a shell.
 func init() {
 	debugHook = func(app *application.App, win func() application.Window) {
-		path := os.Getenv("SMOLMESH_GUI_DEBUG_SOCK")
+		path := os.Getenv("AGENTYARD_GUI_DEBUG_SOCK")
 		if path == "" {
 			return
 		}

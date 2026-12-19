@@ -35,11 +35,11 @@ git config --system --add safe.directory '*'
   echo "claude=$(su - agent -c 'claude --version')"
   echo "rg=$(rg --version | head -1)"
   echo "git=$(git --version)"
-} > /etc/smolmesh-template
+} > /etc/agentyard-template
 
 # Strip anything the installer wrote to the default config dir; instances use CLAUDE_CONFIG_DIR=/state/claude.
 rm -rf /home/agent/.claude /home/agent/.claude.json /root/.claude /root/.claude.json
 apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/* /home/agent/.cache /root/.cache /root/.config/go
 
-cat /etc/smolmesh-template
+cat /etc/agentyard-template

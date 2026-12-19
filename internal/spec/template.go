@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	toollayer "github.com/smolmesh/smolmesh/internal/layer"
+	toollayer "github.com/guptap504/agentyard/internal/layer"
 )
 
 // TemplateFormat versions the template layout itself (what init.sh does
@@ -30,7 +30,7 @@ const TemplateFormat = 8
 // hash: the toolchain section plus the harness and its pinned version.
 // Model, MCP servers, permissions, mounts, egress and credentials are not
 // inputs: they're rendered at every start (§2.1). Nor are cpus and memory
-// (create-time) or the smolmesh guest binary (mounted at /opt/smolmesh).
+// (create-time) or the agentyard guest binary (mounted at /opt/agentyard).
 type TemplateInputs struct {
 	Format         int      `json:"format"`
 	Harness        string   `json:"harness"`
@@ -93,13 +93,13 @@ func (s *Spec) TemplatePath(dir string) string {
 	return filepath.Join(dir, "templates", s.TemplateHash()+".smolmachine")
 }
 
-// GuestMount is where the host's smolmesh guest binary is mounted read-only
+// GuestMount is where the host's agentyard guest binary is mounted read-only
 // in every VM, so guest and daemon always speak the same wire version and an
 // upgrade never rebuilds a template (§2.1).
-const GuestMount = "/opt/smolmesh"
+const GuestMount = "/opt/agentyard"
 
 // guestBinary runs the guest subcommands (hooks and the MCP shim).
-const guestBinary = GuestMount + "/smolmesh"
+const guestBinary = GuestMount + "/agentyard"
 
 // Smolfile renders the build machine's Smolfile. buildDir holds init.sh;
 // it's mounted by absolute path, because a relative Smolfile volume
@@ -107,7 +107,7 @@ const guestBinary = GuestMount + "/smolmesh"
 // smolvm: they're create-time settings of each instance.
 func (s *Spec) Smolfile(buildDir string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# smolmesh template %s: toolchain only, no secrets, no logins.\n", s.TemplateHash())
+	fmt.Fprintf(&b, "# agentyard template %s: toolchain only, no secrets, no logins.\n", s.TemplateHash())
 	fmt.Fprintf(&b, "image = %s\n", tomlString(s.Toolchain.Image))
 	b.WriteString("net = true  # for init only; every instance gets an explicit egress allowlist\n")
 	baked := claudeEnv
@@ -125,8 +125,8 @@ func (s *Spec) Smolfile(buildDir string) string {
 		fmt.Fprintf(&b, "env = [%s]  # baked in too, so the harness never updates itself away from its pin\n", strings.Join(env, ", "))
 	}
 	b.WriteString("workdir = \"/workspace\"\n\n[dev]\n")
-	fmt.Fprintf(&b, "volumes = [%s]\n", tomlString(buildDir+":/smolmesh-build:ro"))
-	b.WriteString("init = [\"sh /smolmesh-build/init.sh\"]\n")
+	fmt.Fprintf(&b, "volumes = [%s]\n", tomlString(buildDir+":/agentyard-build:ro"))
+	b.WriteString("init = [\"sh /agentyard-build/init.sh\"]\n")
 	return b.String()
 }
 
@@ -139,7 +139,7 @@ func (s *Spec) InitScript() (string, error) {
 	}
 	var b strings.Builder
 	v := s.Toolchain.HarnessVersion
-	b.WriteString("#!/bin/sh\n# smolmesh template init: toolchain only. Never writes credentials.\nset -eux\n")
+	b.WriteString("#!/bin/sh\n# agentyard template init: toolchain only. Never writes credentials.\nset -eux\n")
 	// The base tools on Debian (the default image, P5). Other images bring
 	// their own (an image without apt-get must have curl and git already).
 	b.WriteString("if command -v apt-get >/dev/null 2>&1; then\n")
@@ -187,7 +187,7 @@ func (s *Spec) InitScript() (string, error) {
 		b.WriteString(layer)
 	}
 	b.WriteString("git config --system --add safe.directory '*'\n")
-	b.WriteString("cat > /etc/profile.d/smolmesh-layers.sh <<'SMOLMESH_EOF'\n" + toollayer.ProfileHook + "SMOLMESH_EOF\n")
+	b.WriteString("cat > /etc/profile.d/agentyard-layers.sh <<'AGENTYARD_EOF'\n" + toollayer.ProfileHook + "AGENTYARD_EOF\n")
 	marker := `echo "harness=$(su - agent -c '` + s.Harness + ` --version')"; echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"`
 	if s.HarnessLayered() {
 		marker = `echo "harness=layer"; echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"`
@@ -195,7 +195,7 @@ func (s *Spec) InitScript() (string, error) {
 	if s.Toolchain.RexVersion != "" {
 		marker += `; echo "rex=$(rex version | head -1)"`
 	}
-	b.WriteString("{ " + marker + "; } > /etc/smolmesh-template\n")
+	b.WriteString("{ " + marker + "; } > /etc/agentyard-template\n")
 	b.WriteString("if command -v apt-get >/dev/null 2>&1; then apt-get clean; rm -rf /var/lib/apt/lists/*; fi\n")
 	b.WriteString("rm -rf /home/agent/.claude /home/agent/.claude.json /root/.claude /root/.claude.json /tmp/* /root/.cache /home/agent/.cache /root/.config/go\n")
 	return b.String(), nil
@@ -206,7 +206,7 @@ func tomlString(s string) string {
 	return string(b)
 }
 
-// RexDebs pins the Linux arm64 Rex package of each Rex version smolmesh
+// RexDebs pins the Linux arm64 Rex package of each Rex version agentyard
 // knows, by its SHA-256 in the apt repo's Packages index (P8). rex: vm
 // needs the host's version here.
 var RexDebs = map[string]string{
@@ -225,7 +225,7 @@ func RexDebName(version string) string { return "rex_" + version + "_arm64.deb" 
 // RexDebMount is where a build may find the .deb already downloaded (a
 // read-only mount of a host dir holding RexDebName); without it the build
 // VM downloads it from RexDebURL.
-const RexDebMount = "/smolmesh-rex"
+const RexDebMount = "/agentyard-rex"
 
 // RexSocket is the in-VM Rex server's socket: guest root's default, which
 // the agent user can't open (/root is 0700).
@@ -243,7 +243,7 @@ const AgentLogin = "/usr/local/bin/agent-login"
 func RexLayerScript(version string) (string, error) {
 	sha, ok := RexDebs[version]
 	if !ok {
-		return "", fmt.Errorf("rex: vm: smolmesh has no pinned Linux package for Rex %s (it knows %s)", version, strings.Join(knownRex(), ", "))
+		return "", fmt.Errorf("rex: vm: agentyard has no pinned Linux package for Rex %s (it knows %s)", version, strings.Join(knownRex(), ", "))
 	}
 	name := RexDebName(version)
 	var b strings.Builder
@@ -254,11 +254,11 @@ func RexLayerScript(version string) (string, error) {
 	b.WriteString("dpkg -i \"$deb\" >/dev/null\nrm -f /tmp/" + name + "\n")
 	fmt.Fprintf(&b, "rex version | grep -F %s\n", shellQuote("rex "+version))
 	b.WriteString("install -d -m 0700 /root/.local /root/.local/state /root/.local/state/rex\n")
-	b.WriteString("cat > " + AgentLogin + " <<'SMOLMESH_EOF'\n" + agentLoginScript + "SMOLMESH_EOF\n")
+	b.WriteString("cat > " + AgentLogin + " <<'AGENTYARD_EOF'\n" + agentLoginScript + "AGENTYARD_EOF\n")
 	b.WriteString("chmod 0755 " + AgentLogin + "\n")
 	b.WriteString("grep -qx " + AgentLogin + " /etc/shells || echo " + AgentLogin + " >> /etc/shells\n")
 	b.WriteString("usermod -s " + AgentLogin + " root\n")
-	b.WriteString("cat > /etc/profile.d/smolmesh-workspace.sh <<'SMOLMESH_EOF'\n" + workspaceHook + "SMOLMESH_EOF\n")
+	b.WriteString("cat > /etc/profile.d/agentyard-workspace.sh <<'AGENTYARD_EOF'\n" + workspaceHook + "AGENTYARD_EOF\n")
 	return b.String(), nil
 }
 
@@ -277,7 +277,7 @@ func knownRex() []string {
 // can't open /root: nothing in a tab can reach the server or the clients
 // attached to it (P8, hardened variant).
 const agentLoginScript = `#!/bin/sh
-# smolmesh (rex: vm): every terminal of the in-VM Rex server runs as agent.
+# agentyard (rex: vm): every terminal of the in-VM Rex server runs as agent.
 case "$PWD" in ""|/|/root|/root/*) cd /workspace 2>/dev/null || cd /projects 2>/dev/null || cd /home/agent ;; esac
 # REX_AUTOSTART=0: a rex command in a tab must not start a private server for agent.
 exec setpriv --reuid=agent --regid=agent --init-groups \
@@ -286,7 +286,7 @@ exec setpriv --reuid=agent --regid=agent --init-groups \
 
 // workspaceHook sends a Rex terminal that starts in $HOME (no cwd, or a
 // Mac path from the host CLI) to the project folder.
-const workspaceHook = `# smolmesh: Rex terminals that would start in $HOME start in the project instead.
+const workspaceHook = `# agentyard: Rex terminals that would start in $HOME start in the project instead.
 if [ -n "${REX_BLOCK:-}" ] && [ "$PWD" = "$HOME" ]; then
   if [ -d /workspace ]; then cd /workspace; elif [ -d /projects ]; then cd /projects; fi
 fi

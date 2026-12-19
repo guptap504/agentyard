@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/setup"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/setup"
 )
 
-// runSetup is `smolmesh setup [--check]`: install what smolmesh runs on
+// runSetup is `agentyard setup [--check]`: install what agentyard runs on
 // (smolvm, Rex) as this user, or with --check only say what's there. Any
 // daemon start runs it first when it's needed, so it's rarely typed.
 func runSetup(ctx context.Context, args []string, env Env) error {
@@ -23,7 +23,7 @@ func runSetup(ctx context.Context, args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) > 0 {
-		return usagef("usage: smolmesh setup [--check]")
+		return usagef("usage: agentyard setup [--check]")
 	}
 	r, err := pf.renderer(env, []string{"setup"}, false)
 	if err != nil {
@@ -38,7 +38,7 @@ func runSetup(ctx context.Context, args []string, env Env) error {
 		m, err = setup.Ensure(ctx, o, rep)
 	}
 	if errors.Is(err, setup.ErrMissing) {
-		return errors.New("setup is needed: run smolmesh setup (any command that starts the daemon runs it too)")
+		return errors.New("setup is needed: run agentyard setup (any command that starts the daemon runs it too)")
 	}
 	if err != nil {
 		return err
@@ -50,13 +50,13 @@ func runSetup(ctx context.Context, args []string, env Env) error {
 				fmt.Fprintf(env.Stdout, "For %s, an admin runs once:\n\n    %s\n\nthen %s.\n", u.Gives, u.Command, u.Then)
 			}
 		} else if !*check {
-			fmt.Fprintf(env.Stdout, "\nReady: smolmesh finds these in %s.\n", setup.BinDir(env.dir()))
+			fmt.Fprintf(env.Stdout, "\nReady: agentyard finds these in %s.\n", setup.BinDir(env.dir()))
 		}
 	}
 	return nil
 }
 
-// withSetup runs setup before start when this smolmesh's pins aren't set
+// withSetup runs setup before start when this agentyard's pins aren't set
 // up yet: the first daemon start on a machine (or after an upgrade). Its
 // steps go to the Reporter in ctx (the app's), else as text to w.
 func withSetup(start func(ctx context.Context, dir, rexServer string) error, w io.Writer, user string) func(ctx context.Context, dir, rexServer string) error {

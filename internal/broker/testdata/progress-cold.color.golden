@@ -11,7 +11,7 @@
 [1mbackend[0m      [32m✓[0m 3/3 pack create
 [1mbackend[0m  [32m✓[0m template  built template a58a02214b75
 [1mbackend[0m  [32m✓[0m vm        created backend-agent (new) from template a58a02214b75
-[1mbackend[0m  [2m·[0m vm        mounts: /workspace ← $ROOT/backend, /state ← $HOME/state/backend, /opt/smolmesh ← $HOME/guest (ro), /opt/layers ← $HOME/layers (ro)
+[1mbackend[0m  [2m·[0m vm        mounts: /workspace ← $ROOT/backend, /state ← $HOME/state/backend, /opt/agentyard ← $HOME/guest (ro), /opt/layers ← $HOME/layers (ro)
 [1mbackend[0m  [2m·[0m vm        egress: api.anthropic.com
 [1mbackend[0m  [32m✓[0m creds     reusing the host Claude login (expires 02:35)
 [1mbackend[0m  [32m✓[0m render    rendered claude's config into $HOME/state/backend

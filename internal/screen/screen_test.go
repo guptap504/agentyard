@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // Real captures from the walking skeleton (skeleton/logs/runN/pane-*.txt,

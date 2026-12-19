@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
 )
 
 // progressFlags are the output flags of the commands that show progress
@@ -105,7 +105,7 @@ func waitEvents(ctx context.Context, st *control.EventStream, r *progress.Render
 			for _, a := range slices.Sorted(maps.Keys(pending)) {
 				r.Event(progress.Event{Time: time.Now(), Agent: a, Step: progress.StepReady, Status: progress.Fail,
 					Msg:    fmt.Sprintf("no progress for %s; it may still be starting", progress.Dur(noProgressFor)),
-					Detail: map[string]any{progress.DetailHint: "smolmesh status; smolmesh events " + a}})
+					Detail: map[string]any{progress.DetailHint: "agentyard status; agentyard events " + a}})
 				failed = append(failed, a)
 			}
 			pending = nil
@@ -115,12 +115,12 @@ func waitEvents(ctx context.Context, st *control.EventStream, r *progress.Render
 	}
 	if len(failed) > 0 {
 		slices.Sort(failed)
-		return fmt.Errorf("%s didn't come up cleanly: see smolmesh status and smolmesh log --agent %s", strings.Join(failed, ", "), failed[0])
+		return fmt.Errorf("%s didn't come up cleanly: see agentyard status and agentyard log --agent %s", strings.Join(failed, ", "), failed[0])
 	}
 	return nil
 }
 
-// runEvents is `smolmesh events [--json] [agents…]`: the daemon's live
+// runEvents is `agentyard events [--json] [agents…]`: the daemon's live
 // progress (spawns started by messages as well as by commands), until
 // interrupted.
 func runEvents(ctx context.Context, args []string, env Env) error {
@@ -151,14 +151,14 @@ func runEvents(ctx context.Context, args []string, env Env) error {
 		st, err = subscribe(ctx, src, pos)
 	}
 	if errors.Is(err, progress.ErrUnsupported) {
-		return errors.New("the running daemon is older than this smolmesh and doesn't stream progress; restart it to use events")
+		return errors.New("the running daemon is older than this agentyard and doesn't stream progress; restart it to use events")
 	}
 	if err != nil {
 		return err
 	}
 	defer st.Close()
 	if !pf.json && env.IsTTY {
-		fmt.Fprintln(env.Stderr, "smolmesh: streaming progress; Ctrl-C to stop")
+		fmt.Fprintln(env.Stderr, "agentyard: streaming progress; Ctrl-C to stop")
 	}
 	for e := range st.C {
 		r.Event(e)

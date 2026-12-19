@@ -16,12 +16,12 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/setup"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/setup"
 )
 
-// Steps of smolmesh host add, after setup's own (which the remote runs).
+// Steps of agentyard host add, after setup's own (which the remote runs).
 const (
 	stepSSH    = "ssh"
 	stepCopy   = "copy"
@@ -29,10 +29,10 @@ const (
 	stepDaemon = "daemon"
 )
 
-// remoteBin is where host add puts smolmesh on the other machine: the
-// user's own smolmesh home, like VS Code Remote's server, never a system
+// remoteBin is where host add puts agentyard on the other machine: the
+// user's own agentyard home, like VS Code Remote's server, never a system
 // path.
-const remoteBin = "~/.smolmesh/bin/smolmesh"
+const remoteBin = "~/.agentyard/bin/agentyard"
 
 // sshRun runs ssh with args, stdin and stdout (tests replace it).
 var sshRun = func(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
@@ -56,7 +56,7 @@ func lastLine(s string) string {
 	return s
 }
 
-// runHost is `smolmesh host add <name> <ssh-target>`.
+// runHost is `agentyard host add <name> <ssh-target>`.
 func runHost(ctx context.Context, args []string, env Env) error {
 	if len(args) == 2 && args[0] == "allow" {
 		// What host add runs on the other machine: accept links from the
@@ -71,7 +71,7 @@ func runHost(ctx context.Context, args []string, env Env) error {
 		return runHostForward(env, args[1:])
 	}
 	if len(args) == 0 || args[0] != "add" {
-		return usagef("usage: smolmesh host add <name> <ssh-target> [--ssh-arg ARG]… [--forward-login yes|no], or smolmesh host forward <name> on|off")
+		return usagef("usage: agentyard host add <name> <ssh-target> [--ssh-arg ARG]… [--forward-login yes|no], or agentyard host forward <name> on|off")
 	}
 	fs := newFlagSet("host add", "host add <name> <ssh-target> [--ssh-arg ARG]…", env)
 	var pf progressFlags
@@ -84,7 +84,7 @@ func runHost(ctx context.Context, args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) != 2 {
-		return usagef("usage: smolmesh host add <name> <ssh-target> (for example: smolmesh host add devbox me@devbox.example.com)")
+		return usagef("usage: agentyard host add <name> <ssh-target> (for example: agentyard host add devbox me@devbox.example.com)")
 	}
 	r, err := pf.renderer(env, []string{pos[0]}, false)
 	if err != nil {
@@ -117,7 +117,7 @@ func runHost(ctx context.Context, args []string, env Env) error {
 		return err
 	}
 	if !pf.json && !pf.quiet {
-		fmt.Fprintf(env.Stdout, "\n%s is in %s. Add a project there with smolmesh add, or in mesh.yaml with host: %s.\n", res.Name, config.AbbrevPath(config.MeshFile(env.dir()), env.UserHome), res.Name)
+		fmt.Fprintf(env.Stdout, "\n%s is in %s. Add a project there with agentyard add, or in mesh.yaml with host: %s.\n", res.Name, config.AbbrevPath(config.MeshFile(env.dir()), env.UserHome), res.Name)
 		if res.Manifest.Sandbox == setup.SandboxNone {
 			fmt.Fprintf(env.Stdout, "Agents there run without isolation (%s).\n", res.Manifest.SandboxWhy)
 			if u := res.Manifest.AdminStep(); u != nil {
@@ -127,9 +127,9 @@ func runHost(ctx context.Context, args []string, env Env) error {
 		switch {
 		case res.ClaudeLogin:
 		case res.Forward:
-			fmt.Fprintf(env.Stdout, "Agents there sign in with short-lived access tokens of this machine's Claude login while it's linked, never its refresh token (turn it off with smolmesh host forward %s off).\n", res.Name)
+			fmt.Fprintf(env.Stdout, "Agents there sign in with short-lived access tokens of this machine's Claude login while it's linked, never its refresh token (turn it off with agentyard host forward %s off).\n", res.Name)
 		default:
-			fmt.Fprintf(env.Stdout, "There's no Claude login on %s yet: an agent there asks you to log in once in its window (or forward this machine's: smolmesh host forward %s on).\n", res.Name, res.Name)
+			fmt.Fprintf(env.Stdout, "There's no Claude login on %s yet: an agent there asks you to log in once in its window (or forward this machine's: agentyard host forward %s on).\n", res.Name, res.Name)
 		}
 	}
 	return nil
@@ -152,9 +152,9 @@ type hostAddResult struct {
 	Forward     bool // forward_login was set
 }
 
-// addHost sets up another machine for smolmesh over ssh, as its user and
-// never as root: it copies this smolmesh (the build for that machine's
-// OS and CPU) into ~/.smolmesh/bin there, runs smolmesh setup there, and
+// addHost sets up another machine for agentyard over ssh, as its user and
+// never as root: it copies this agentyard (the build for that machine's
+// OS and CPU) into ~/.agentyard/bin there, runs agentyard setup there, and
 // adds the host to mesh.yaml. Running it again updates the binary.
 func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Reporter) (hostAddResult, error) {
 	res := hostAddResult{Name: req.Name}
@@ -183,14 +183,14 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	}
 	goos, arch, ok := platformOf(uname)
 	if !ok {
-		rep.Fail(stepSSH, "", fmt.Errorf("%s runs %s, which smolmesh doesn't support yet", req.Target, uname), "", nil)
-		return res, fmt.Errorf("%s runs %s, which smolmesh doesn't support yet (Linux and macOS on arm64 or x86_64)", req.Target, uname)
+		rep.Fail(stepSSH, "", fmt.Errorf("%s runs %s, which agentyard doesn't support yet", req.Target, uname), "", nil)
+		return res, fmt.Errorf("%s runs %s, which agentyard doesn't support yet (Linux and macOS on arm64 or x86_64)", req.Target, uname)
 	}
 	res.OS, res.Arch = goos, arch
 	rep.OK(stepSSH, "reached "+req.Target+": "+platformName(goos, arch), map[string]any{"os": goos, "arch": arch})
 
-	// 2. This smolmesh, built for it, into ~/.smolmesh/bin there.
-	rep.Start(stepCopy, "copying smolmesh to "+remoteBin+" on "+req.Name, nil)
+	// 2. This agentyard, built for it, into ~/.agentyard/bin there.
+	rep.Start(stepCopy, "copying agentyard to "+remoteBin+" on "+req.Name, nil)
 	bin, err := binaryFor(env.Exe, goos, arch)
 	if err != nil {
 		rep.Fail(stepCopy, "", err, "", nil)
@@ -204,24 +204,24 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	want := hex.EncodeToString(sum[:])
 	have, _ := out("sha256sum " + remoteBin + " 2>/dev/null || shasum -a 256 " + remoteBin + " 2>/dev/null")
 	if strings.HasPrefix(have, want) {
-		rep.OK(stepCopy, "smolmesh on "+req.Name+" is already this build", map[string]any{"sha256": want[:12]})
+		rep.OK(stepCopy, "agentyard on "+req.Name+" is already this build", map[string]any{"sha256": want[:12]})
 	} else {
-		cmd := "mkdir -p ~/.smolmesh/bin && cat > " + remoteBin + ".new && chmod 755 " + remoteBin + ".new && mv -f " + remoteBin + ".new " + remoteBin +
+		cmd := "mkdir -p ~/.agentyard/bin && cat > " + remoteBin + ".new && chmod 755 " + remoteBin + ".new && mv -f " + remoteBin + ".new " + remoteBin +
 			" && { sha256sum " + remoteBin + " 2>/dev/null || shasum -a 256 " + remoteBin + "; }"
 		var got bytes.Buffer
 		if err := run(cmd, bytes.NewReader(data), &got); err != nil {
 			rep.Fail(stepCopy, "", err, "", nil)
-			return res, fmt.Errorf("copying smolmesh to %s: %w", req.Name, err)
+			return res, fmt.Errorf("copying agentyard to %s: %w", req.Name, err)
 		}
 		if !strings.HasPrefix(strings.TrimSpace(got.String()), want) {
 			err := fmt.Errorf("the copy on %s doesn't match (sha256 %q, want %s)", req.Name, strings.TrimSpace(got.String()), want[:12])
 			rep.Fail(stepCopy, "", err, "", nil)
 			return res, err
 		}
-		rep.OK(stepCopy, fmt.Sprintf("copied smolmesh (%d MB) to %s on %s; checksum matches", len(data)>>20, remoteBin, req.Name), map[string]any{"sha256": want[:12]})
+		rep.OK(stepCopy, fmt.Sprintf("copied agentyard (%d MB) to %s on %s; checksum matches", len(data)>>20, remoteBin, req.Name), map[string]any{"sha256": want[:12]})
 	}
 
-	// 3. smolmesh setup there, as its user: its steps show here.
+	// 3. agentyard setup there, as its user: its steps show here.
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() { done <- run(remoteBin+" setup --json", nil, pw); pw.Close() }()
@@ -237,11 +237,11 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	}
 	io.Copy(io.Discard, pr)
 	if err := <-done; err != nil {
-		return res, fmt.Errorf("smolmesh setup on %s: %w", req.Name, err)
+		return res, fmt.Errorf("agentyard setup on %s: %w", req.Name, err)
 	}
-	manifest, err := out("cat ~/.smolmesh/runtime/manifest.json")
+	manifest, err := out("cat ~/.agentyard/runtime/manifest.json")
 	if err != nil || json.Unmarshal([]byte(manifest), &res.Manifest) != nil {
-		return res, fmt.Errorf("smolmesh setup on %s left no manifest (%v)", req.Name, err)
+		return res, fmt.Errorf("agentyard setup on %s left no manifest (%v)", req.Name, err)
 	}
 	_, err = out("test -f ~/.claude/.credentials.json")
 	res.ClaudeLogin = err == nil
@@ -271,7 +271,7 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	if req.Forward != nil {
 		res.Forward = req.Forward(res)
 	}
-	h := config.Host{Name: req.Name, URL: "ssh://" + req.Target, Smolmesh: remoteBin, SSHArgs: req.SSHArgs, ForwardLogin: res.Forward}
+	h := config.Host{Name: req.Name, URL: "ssh://" + req.Target, Agentyard: remoteBin, SSHArgs: req.SSHArgs, ForwardLogin: res.Forward}
 	if err := config.SetHost(config.MeshFile(env.dir()), env.UserHome, h); err != nil {
 		rep.Fail(stepMesh, "", err, "", nil)
 		return res, err
@@ -305,8 +305,8 @@ func platformOf(uname string) (goos, arch string, ok bool) {
 	return goos, arch, true
 }
 
-// binaryFor finds this build of smolmesh for goos/arch: exe (the CLI;
-// "" = this executable) when it matches, else linux-<arch>/smolmesh
+// binaryFor finds this build of agentyard for goos/arch: exe (the CLI;
+// "" = this executable) when it matches, else linux-<arch>/agentyard
 // beside it (bin/ of a build) or in the app bundle's Resources.
 func binaryFor(exe, goos, arch string) (string, error) {
 	if exe == "" {
@@ -319,24 +319,24 @@ func binaryFor(exe, goos, arch string) (string, error) {
 		return exe, nil
 	}
 	if goos != "linux" {
-		return "", fmt.Errorf("this smolmesh can't set up a %s machine: copy a %s build there yourself", platformName(goos, arch), platformName(goos, arch))
+		return "", fmt.Errorf("this agentyard can't set up a %s machine: copy a %s build there yourself", platformName(goos, arch), platformName(goos, arch))
 	}
 	dir := filepath.Dir(exe)
 	for _, p := range []string{
-		filepath.Join(dir, "linux-"+arch, "smolmesh"),
-		filepath.Join(dir, "..", "Resources", "linux-"+arch, "smolmesh"),
+		filepath.Join(dir, "linux-"+arch, "agentyard"),
+		filepath.Join(dir, "..", "Resources", "linux-"+arch, "agentyard"),
 	} {
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
 			return p, nil
 		}
 	}
-	return "", errors.New("no linux-" + arch + " build of smolmesh beside " + exe + " (make linux builds it)")
+	return "", errors.New("no linux-" + arch + " build of agentyard beside " + exe + " (make linux builds it)")
 }
 
 // runHostForward turns forward_login on or off for a host in mesh.yaml.
 func runHostForward(env Env, args []string) error {
 	if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
-		return usagef("usage: smolmesh host forward <name> on|off")
+		return usagef("usage: agentyard host forward <name> on|off")
 	}
 	if err := setForwardLogin(env, args[0], args[1] == "on"); err != nil {
 		return err
@@ -357,7 +357,7 @@ func setForwardLogin(env Env, host string, on bool) error {
 	}
 	h := m.Host(host)
 	if h == nil {
-		return fmt.Errorf("mesh.yaml has no host named %s (add one with smolmesh host add)", host)
+		return fmt.Errorf("mesh.yaml has no host named %s (add one with agentyard host add)", host)
 	}
 	nh := *h
 	nh.ForwardLogin = on

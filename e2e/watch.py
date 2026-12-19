@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """watch.py <run> [--action kill-exec|close-window|restart-daemon] [--after S] [--timeout S]
 
-Watches one scenario-1 run through the real `smolmesh` CLI (status --json, list),
+Watches one scenario-1 run through the real `agentyard` CLI (status --json, list),
 writes a state/task timeline to e2e/logs/<run>/timeline.txt, optionally does one
 disruptive action once backend has been working on its task for --after seconds,
 and exits 0 when the run passed:
 
   default / kill-exec / restart-daemon: a frontend→backend task completed, backend
     and frontend each committed on top of base, frontend is idle again, every task
-    is closed, and `smolmesh list` agrees with status.
+    is closed, and `agentyard list` agrees with status.
   close-window: the task failed back as "stopped by user", backend is stopped and
     stays stopped (no respawn), and frontend was told (the failure was typed in or
     read through a tool).
@@ -16,9 +16,9 @@ and exits 0 when the run passed:
 import argparse, json, os, signal, subprocess, sys, time
 
 E2E = os.path.dirname(os.path.abspath(__file__))
-SM = os.path.join(E2E, "..", "bin", "smolmesh")
+SM = os.path.join(E2E, "..", "bin", "agentyard")
 PROJ = os.environ["E2E_PROJECTS"]
-HOME = os.environ["SMOLMESH_HOME"]
+HOME = os.environ["AGENTYARD_HOME"]
 
 
 def sh(*args, check=False):
@@ -48,7 +48,7 @@ def commits(project):
 
 
 def rex(*args):
-    return sh("rex", "-S", os.environ["SMOLMESH_REX_SERVER"], "--autostart=false", *args)
+    return sh("rex", "-S", os.environ["AGENTYARD_REX_SERVER"], "--autostart=false", *args)
 
 
 def main():
@@ -116,16 +116,16 @@ def main():
                     p = rex("window", "close", "-s", "backend", "agent")
                     note(f"ACTION close-window: rex window close exit {p.returncode} {p.stderr.strip()}")
                 elif a.action == "restart-daemon":
-                    pid = int(open(os.path.join(HOME, "smolmeshd.pid")).read().strip())
+                    pid = int(open(os.path.join(HOME, "agentyardd.pid")).read().strip())
                     os.kill(pid, signal.SIGTERM)
                     note(f"ACTION restart-daemon: SIGTERM {pid}")
                     for _ in range(50):
-                        if not os.path.exists(os.path.join(HOME, "smolmeshd.sock")):
+                        if not os.path.exists(os.path.join(HOME, "agentyardd.sock")):
                             break
                         time.sleep(0.1)
                     time.sleep(2)
                     p = sh(SM, "up", "--no-wait")  # autostarts the daemon; backend is running already
-                    note(f"ACTION restart-daemon: smolmesh up → {p.stdout.strip()} {p.stderr.strip()}")
+                    note(f"ACTION restart-daemon: agentyard up → {p.stdout.strip()} {p.stderr.strip()}")
                     p = sh(SM, "status")
                     note("status after restart:\n" + p.stdout)
 

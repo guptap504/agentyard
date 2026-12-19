@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/guptap504/agentyard/internal/progress"
 )
 
 // DevcontainerCLIVersion is the devcontainer CLI (@devcontainers/cli) that
@@ -46,7 +46,7 @@ type Container struct {
 }
 
 // podmanInstall is the admin step that installs rootless Podman with this
-// Linux machine's package manager ("" if it has none smolmesh knows).
+// Linux machine's package manager ("" if it has none agentyard knows).
 func podmanInstall(o Options) *Upgrade {
 	for _, pm := range []struct{ bin, cmd string }{
 		{"apt-get", "sudo apt-get install -y podman"},
@@ -56,7 +56,7 @@ func podmanInstall(o Options) *Upgrade {
 		{"apk", "sudo apk add podman"},
 	} {
 		if _, err := o.LookPath(pm.bin); err == nil {
-			return &Upgrade{Command: pm.cmd, Then: "run smolmesh setup", Gives: "dev containers in rootless Podman (an escape stays your account)"}
+			return &Upgrade{Command: pm.cmd, Then: "run agentyard setup", Gives: "dev containers in rootless Podman (an escape stays your account)"}
 		}
 	}
 	return nil
@@ -126,18 +126,18 @@ func DetectContainer(ctx context.Context, o Options) *Container {
 	if c.Engine == "" {
 		c.Engine = found[0]
 		c.Why = filepath.Base(found[0]) + " is installed but doesn't answer (" + strings.Join(down, ", ") + ")"
-		c.Fix = "start it (OrbStack or Docker Desktop on a Mac), then smolmesh setup"
+		c.Fix = "start it (OrbStack or Docker Desktop on a Mac), then agentyard setup"
 		if o.GOOS == "linux" {
-			c.Fix = "start it, or for Docker an admin adds this account to the docker group (which is root on this machine), then smolmesh setup"
+			c.Fix = "start it, or for Docker an admin adds this account to the docker group (which is root on this machine), then agentyard setup"
 			if filepath.Base(c.Engine) == "docker" {
-				c.Upgrade = &Upgrade{Command: "sudo usermod -aG docker " + o.Username, Then: "log in again, then run smolmesh setup",
+				c.Upgrade = &Upgrade{Command: "sudo usermod -aG docker " + o.Username, Then: "log in again, then run agentyard setup",
 					Gives: "dev containers in Docker, which runs as root here (the docker group is root on this machine)", Relogin: true}
 			}
 		}
 		return c
 	}
 	if o.GOOS == "linux" && c.Kind == "docker" && c.Rootless {
-		// The agent is a subordinate uid here: smolmesh shares its
+		// The agent is a subordinate uid here: agentyard shares its
 		// folders with it (internal/userns).
 		if o.AgentUID != nil {
 			c.AgentUID, _ = o.AgentUID()
@@ -147,7 +147,7 @@ func DetectContainer(ctx context.Context, o Options) *Container {
 	c.Node, c.CLI = findCLI(o)
 	if c.CLI == "" {
 		c.Why = cliMissing
-		c.Fix = "smolmesh setup installs it (it needs Node.js and npm)"
+		c.Fix = "agentyard setup installs it (it needs Node.js and npm)"
 	}
 	return c
 }
@@ -272,7 +272,7 @@ func ensureContainer(ctx context.Context, o Options, rep *progress.Reporter, ins
 			return c
 		}
 		if err := installCLI(ctx, o, rep); err != nil {
-			c.Why, c.Fix = "the devcontainer CLI couldn't be installed: "+err.Error(), "smolmesh setup again"
+			c.Why, c.Fix = "the devcontainer CLI couldn't be installed: "+err.Error(), "agentyard setup again"
 			rep.Warn(StepContainer, "dev containers: "+c.Why, nil)
 			return c
 		}
@@ -288,10 +288,10 @@ func ensureContainer(ctx context.Context, o Options, rep *progress.Reporter, ins
 	}
 	if o.GOOS == "linux" && c.Kind == "docker" && c.Rootless {
 		if c.AgentUID <= 0 {
-			rep.Warn(StepContainer, "dev containers: rootless Docker "+c.Version+", but smolmesh couldn't find which uid the agent is on this machine (its daemon's uid_map)", nil)
+			rep.Warn(StepContainer, "dev containers: rootless Docker "+c.Version+", but agentyard couldn't find which uid the agent is on this machine (its daemon's uid_map)", nil)
 			return c
 		}
-		rep.Warn(StepContainer, fmt.Sprintf("dev containers: rootless Docker %s, with a difference: the agent is uid %d on this machine, so smolmesh shares its folders with it through ACLs, and what it creates shows as owned by %d until it stops (rootless Podman or the kvm group avoid this)", c.Version, c.AgentUID, c.AgentUID), map[string]any{"engine": c.Engine, "rootless": true, "agent_uid": c.AgentUID})
+		rep.Warn(StepContainer, fmt.Sprintf("dev containers: rootless Docker %s, with a difference: the agent is uid %d on this machine, so agentyard shares its folders with it through ACLs, and what it creates shows as owned by %d until it stops (rootless Podman or the kvm group avoid this)", c.Version, c.AgentUID, c.AgentUID), map[string]any{"engine": c.Engine, "rootless": true, "agent_uid": c.AgentUID})
 		return c
 	}
 	rep.OK(StepContainer, fmt.Sprintf("dev containers: %s %s (%s), devcontainer CLI %s", c.Kind, c.Version, how, DevcontainerCLIVersion), map[string]any{"engine": c.Engine, "rootless": c.Rootless})

@@ -5,9 +5,9 @@ package broker
 // harness (no Claude): a task gets its worker, whose git clone --shared is
 // /workspace in a new VM; the script commits there; the worker's reply is
 // held until its turn ends; then git bundle in the VM, verify and fetch on
-// the host land smolmesh/<task> in the project, and the worker's VM,
-// clone, state and socket are removed. It needs SMOLMESH_IT=1, smolvm, rex
-// and a template: SMOLMESH_IT_TEMPLATE (copied with cp -c, so no build and
+// the host land agentyard/<task> in the project, and the worker's VM,
+// clone, state and socket are removed. It needs AGENTYARD_IT=1, smolvm, rex
+// and a template: AGENTYARD_IT_TEMPLATE (copied with cp -c, so no build and
 // no new storage seed), else one in the shared IT home.
 
 import (
@@ -22,17 +22,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/disk"
-	"github.com/smolmesh/smolmesh/internal/driver/fake"
-	"github.com/smolmesh/smolmesh/internal/driver/rex"
-	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
-	"github.com/smolmesh/smolmesh/internal/ittest"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/template"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/driver/fake"
+	"github.com/guptap504/agentyard/internal/driver/rex"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/ittest"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/template"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 func TestITEphemeral(t *testing.T) {
@@ -70,7 +70,7 @@ func TestITEphemeral(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.MkdirAll(filepath.Dir(p.Template.Path), 0o700)
-	if src := os.Getenv("SMOLMESH_IT_TEMPLATE"); src != "" {
+	if src := os.Getenv("AGENTYARD_IT_TEMPLATE"); src != "" {
 		if out, err := exec.Command("cp", "-c", src, p.Template.Path).CombinedOutput(); err != nil {
 			t.Fatalf("cp -c %s: %v %s", src, err, out)
 		}
@@ -148,7 +148,7 @@ func TestITEphemeral(t *testing.T) {
 			t.Logf("  %s %-8s %-12s %-5s %s %v", e.Time.Format("15:04:05.000"), e.Op, e.Step, e.Status, e.Msg, e.Detail)
 		}
 	})
-	itWait(t, 30*time.Second, func() bool { return git(clone, "rev-parse", "--abbrev-ref", "HEAD") == "smolmesh/t-1" })
+	itWait(t, 30*time.Second, func() bool { return git(clone, "rev-parse", "--abbrev-ref", "HEAD") == "agentyard/t-1" })
 	mark("clone made")
 	itWait(t, 3*time.Minute, func() bool {
 		b.mu.Lock()
@@ -171,13 +171,13 @@ func TestITEphemeral(t *testing.T) {
 	mark("task typed in")
 	prompt, _ := json.Marshal(map[string]string{"prompt": header + " add from-vm.txt"})
 	b.Hook(worker, wire.HookParams{Event: "UserPromptSubmit", Input: prompt}, time.Now())
-	itWait(t, time.Minute, func() bool { c := git(clone, "rev-parse", "smolmesh/t-1"); return c != "" && c != base })
+	itWait(t, time.Minute, func() bool { c := git(clone, "rev-parse", "agentyard/t-1"); return c != "" && c != base })
 	mark("committed in the VM")
-	made := git(clone, "rev-parse", "smolmesh/t-1")
+	made := git(clone, "rev-parse", "agentyard/t-1")
 
 	raw, _ := json.Marshal(map[string]any{"task_id": "t-1", "summary": "added from-vm.txt", "artifacts": map[string]any{"files": []string{"from-vm.txt"}}})
 	res, err := b.Call(context.Background(), worker, wire.MethodReply, raw, nil)
-	if err != nil || !strings.Contains(res.(wire.ReplyResult).Note, "smolmesh/t-1") {
+	if err != nil || !strings.Contains(res.(wire.ReplyResult).Note, "agentyard/t-1") {
 		t.Fatalf("reply: %+v %v", res, err)
 	}
 	if _, err := b.Call(context.Background(), worker, wire.MethodSendTask, json.RawMessage(`{"peer":"x","message":"y"}`), nil); err == nil {
@@ -192,10 +192,10 @@ func TestITEphemeral(t *testing.T) {
 	})
 	step["land (turn end → reply)"] = time.Since(tReply)
 	mark("landed + replied")
-	if got.Status != wire.TaskCompleted || got.Artifacts == nil || got.Artifacts.Branch != "smolmesh/t-1" || got.Artifacts.Commit != made {
+	if got.Status != wire.TaskCompleted || got.Artifacts == nil || got.Artifacts.Branch != "agentyard/t-1" || got.Artifacts.Commit != made {
 		t.Fatalf("task = %+v %+v", got, got.Artifacts)
 	}
-	if b := git(ws, "rev-parse", "refs/heads/smolmesh/t-1"); b != made {
+	if b := git(ws, "rev-parse", "refs/heads/agentyard/t-1"); b != made {
 		t.Errorf("project branch = %s, want %s", b, made)
 	}
 	if git(ws, "rev-parse", "HEAD") != base || git(ws, "rev-parse", "--abbrev-ref", "HEAD") != "main" {
@@ -204,7 +204,7 @@ func TestITEphemeral(t *testing.T) {
 	if c, _ := os.ReadFile(filepath.Join(ws, "main.go")); !strings.Contains(string(c), "uncommitted edit") || exists(filepath.Join(ws, "from-vm.txt")) {
 		t.Error("the user's checkout was written")
 	}
-	if show := git(ws, "show", "smolmesh/t-1:from-vm.txt"); show != "made in the VM" {
+	if show := git(ws, "show", "agentyard/t-1:from-vm.txt"); show != "made in the VM" {
 		t.Errorf("from-vm.txt on the branch = %q", show)
 	}
 	itWait(t, time.Minute, func() bool {

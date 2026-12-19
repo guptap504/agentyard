@@ -1,4 +1,4 @@
-// Package cli is the smolmesh command line. Run takes everything it touches
+// Package cli is the agentyard command line. Run takes everything it touches
 // from Env, so tests drive it without a terminal, a home dir or a daemon.
 package cli
 
@@ -11,13 +11,13 @@ import (
 	"os"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/attachui"
-	"github.com/smolmesh/smolmesh/internal/clean"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/rexattach"
-	"github.com/smolmesh/smolmesh/internal/setup"
+	"github.com/guptap504/agentyard/internal/attachui"
+	"github.com/guptap504/agentyard/internal/clean"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/setup"
 )
 
 // Version is set at build time with -ldflags "-X …/cli.Version=…".
@@ -30,7 +30,7 @@ type Env struct {
 	Getenv         func(string) string
 	UserHome       string
 	Cwd            string
-	// Exe is the smolmesh CLI: what host add copies to a machine like this
+	// Exe is the agentyard CLI: what host add copies to a machine like this
 	// one ("" = this executable; the app sets the CLI beside it).
 	Exe    string
 	IsTTY  bool // stdout is a terminal
@@ -93,10 +93,10 @@ func (e usageError) Error() string { return e.msg }
 
 func usagef(format string, args ...any) error { return usageError{msg: fmt.Sprintf(format, args...)} }
 
-const usage = `smolmesh runs one coding agent per project, each in its own smolvm VM and
+const usage = `agentyard runs one coding agent per project, each in its own smolvm VM and
 its own Rex session, and lets the agents hand work to each other.
 
-Usage: smolmesh [-S rex-server] <command> …
+Usage: agentyard [-S rex-server] <command> …
 
 Start here
   add <path> [--name N] [--peer P]…  register a project folder; detects its toolchain (--no-detect skips);
@@ -106,7 +106,7 @@ Start here
   attach <project> [--window W]      the agent's window in this terminal (kitty, Ghostty…), like tmux attach; ctrl-\ detaches;
                                      ctrl-] then n/p window, j/k agent, c new shell, g go to (--shell starts in a new shell)
   shell <project> [--host] [-- cmd]  a new window in the session: a shell (or cmd) in its VM; --host: a Mac shell
-  list [flags]                       one line per agent, for pipes (smolmesh list -h)
+  list [flags]                       one line per agent, for pipes (agentyard list -h)
   status [--json]                    the daemon, each agent's state and inbox, tasks and traces
 
 Agents
@@ -121,7 +121,7 @@ Agents
   remove <project> [--purge]         unregister a project (--stop stops it first; --purge deletes its VM and state)
 
 Tasks
-  log [-f] [--trace T] …             the audit log (smolmesh log -h)
+  log [-f] [--trace T] …             the audit log (agentyard log -h)
   accept <task> / defer <task>       hand a held message to its agent now, or once nobody is at its pane
   approve <task> / deny <task>       let a task through to an approval_required agent, or refuse it
   rollback <agent> <task> [--yes]    show what undoing a task would remove; --yes restores the checkpoint
@@ -142,29 +142,29 @@ Maintenance
   version
 
 Hosts (agents on other machines are name@host; see hosts: in mesh.yaml)
-  host add <name> <ssh-target>       set up another machine over ssh, as you (no root): smolmesh in ~/.smolmesh/bin, its setup, hosts: in mesh.yaml
+  host add <name> <ssh-target>       set up another machine over ssh, as you (no root): agentyard in ~/.agentyard/bin, its setup, hosts: in mesh.yaml
   host forward <name> on|off         let that machine's agents borrow short-lived tokens of this machine's Claude login (never the refresh token)
   setup [--check]                    install smolvm and Rex as you, no root (the first daemon start does it)
   service install|uninstall|status   run the daemon at login (launchd on macOS, systemd --user on Linux)
   link --stdio [--autostart]         what another host's daemon runs here over ssh (not for you to run)
 
-Every tab in a project's session runs in its VM: smolmesh shell, the spec's
+Every tab in a project's session runs in its VM: agentyard shell, the spec's
 windows:, and a plain tab you open in Rex.app (it becomes a VM shell). Mac
-shells: smolmesh shell --host, host: true windows, or tabs: host in mesh.yaml.
+shells: agentyard shell --host, host: true windows, or tabs: host in mesh.yaml.
 
 up, open, shell, restart, build and events show progress step by step: coloured on a
 terminal (--color auto|always|never, NO_COLOR), plain in a pipe, --json for
 JSON Lines; -q prints only the final line, -v adds the template build output.
 
-Config: $SMOLMESH_HOME/mesh.yaml (default ~/.smolmesh/mesh.yaml). Rex server:
--S, else $SMOLMESH_REX_SERVER, else your default server.
+Config: $AGENTYARD_HOME/mesh.yaml (default ~/.agentyard/mesh.yaml). Rex server:
+-S, else $AGENTYARD_REX_SERVER, else your default server.
 `
 
 // gettingStarted leads the help when there's no mesh.yaml yet.
 const gettingStarted = `Getting started:
-  smolmesh add <path>    register a project folder (repeat for each project)
-  smolmesh peer a b      let agents a and b hand work to each other
-  smolmesh open a        start a's agent in its Rex session and show it
+  agentyard add <path>    register a project folder (repeat for each project)
+  agentyard peer a b      let agents a and b hand work to each other
+  agentyard open a        start a's agent in its Rex session and show it
 
 `
 
@@ -179,7 +179,7 @@ func printUsage(w io.Writer, env Env) {
 
 var planned []string // commands named in the help but not built yet
 
-// Run runs one smolmesh command and returns its exit code.
+// Run runs one agentyard command and returns its exit code.
 func Run(ctx context.Context, args []string, env Env) int {
 	if env.Dial == nil {
 		env.Dial = func(context.Context, string) (registry.Source, error) { return nil, registry.ErrNoDaemon }
@@ -241,7 +241,7 @@ func Run(ctx context.Context, args []string, env Env) int {
 	case "guest":
 		return runGuest(ctx, rest, env) // inside agent VMs; its own exit rules
 	case "version", "--version":
-		fmt.Fprintln(env.Stdout, "smolmesh", Version)
+		fmt.Fprintln(env.Stdout, "agentyard", Version)
 	case "help", "-h", "--help":
 		if len(rest) > 0 && rest[0] == "guest" {
 			fmt.Fprint(env.Stdout, guestUsage)
@@ -288,12 +288,12 @@ func Run(ctx context.Context, args []string, env Env) int {
 		var ue usageError
 		errors.As(err, &ue)
 		if !ue.quiet {
-			fmt.Fprintf(env.Stderr, "smolmesh: %v\nRun smolmesh help for usage.\n", err)
+			fmt.Fprintf(env.Stderr, "agentyard: %v\nRun agentyard help for usage.\n", err)
 		}
 		return exitUsage
 	default:
 		for _, line := range strings.Split(err.Error(), "\n") {
-			fmt.Fprintf(env.Stderr, "smolmesh: %s\n", line)
+			fmt.Fprintf(env.Stderr, "agentyard: %s\n", line)
 		}
 		return exitFail
 	}
@@ -312,7 +312,7 @@ func (env Env) loadMesh() (*config.Mesh, error) {
 
 func (env Env) warn(warnings []string) {
 	for _, w := range warnings {
-		fmt.Fprintf(env.Stderr, "smolmesh: warning: %s\n", w)
+		fmt.Fprintf(env.Stderr, "agentyard: warning: %s\n", w)
 	}
 }
 
@@ -340,7 +340,7 @@ func newFlagSet(name, synopsis string, env Env) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(env.Stderr, "Usage: smolmesh %s\n", synopsis)
+		fmt.Fprintf(env.Stderr, "Usage: agentyard %s\n", synopsis)
 		fs.PrintDefaults()
 	}
 	return fs

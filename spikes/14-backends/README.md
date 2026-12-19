@@ -10,7 +10,7 @@
 | every later VM from that pack: create + start + first exec | **0.5 s** |
 | restart of a stopped VM | 0.26 s |
 | `claude --version` in the VM | 0.14 s |
-| tessera's real `smolmesh up`, stopped → idle and ready (daemon log) | **0.63 s** |
+| tessera's real `agentyard up`, stopped → idle and ready (daemon log) | **0.63 s** |
 
 The 13–75 s figures in P13 are template *builds*, which happen once per new combination of layers, never per agent start.
 
@@ -37,8 +37,8 @@ Times measured on this Mac. Apple `container` 1.0 is installed, but its service 
 | Docker Sandboxes | microVM per sandbox | undocumented | undocumented | built in | built in |
 
 - **OrbStack** is fastest and shares layers, but every agent shares one kernel. One agent escaping its container reaches every other agent and every mounted project. Its docs say not to rely on it against untrusted code.
-- **Apple `container`** has the same disk model as smolvm (flatten, then clone), and no egress allowlist or credential injection: smolmesh would have to build both.
-- **Docker Sandboxes** matches smolvm's model but is proprietary, needs a Docker account, and would replace smolmesh rather than run under it.
+- **Apple `container`** has the same disk model as smolvm (flatten, then clone), and no egress allowlist or credential injection: agentyard would have to build both.
+- **Docker Sandboxes** matches smolvm's model but is proprietary, needs a Docker account, and would replace agentyard rather than run under it.
 
 ## Wider survey (docs and source only, nothing run)
 
@@ -68,7 +68,7 @@ Hosts are Mac (Apple Silicon), Linux and Windows x86_64. Speeds in this table ar
 Keep smolvm. It already starts a cached agent in about half a second, and it is the only free option with per-agent egress and credential injection. Get the layer sharing from shared read-only folders instead of image layers:
 
 - **template:** OS image + base packages only, one per image (built once, about 1 min);
-- **layers:** each harness version and toolchain version is a folder kept once under `~/.smolmesh/layers/<name>-<version>/`, filled by one download, mounted read-only;
+- **layers:** each harness version and toolchain version is a folder kept once under `~/.agentyard/layers/<name>-<version>/`, filled by one download, mounted read-only;
 - **packages that can't live in a folder** (e.g. `apt install libpq-dev`) stay in a template build on top of the base, as P13's L2.
 
 ## Sources

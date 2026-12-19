@@ -1,4 +1,4 @@
-module smolmesh-spike/p16
+module agentyard-spike/p16
 
 go 1.27
 

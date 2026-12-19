@@ -1,11 +1,11 @@
-// Package daemon is `smolmesh daemon`: one per host, in the foreground. It
+// Package daemon is `agentyard daemon`: one per host, in the foreground. It
 // wires the broker to the real drivers (smolvm, Rex, the template builder,
 // the claude and agy adapters), serves the agent sockets and the control
 // socket, keeps the reused host logins' token files fresh, and holds a pid
-// lock in the smolmesh home.
+// lock in the agentyard home.
 //
-// Shutting the daemon down leaves every agent running: smolmesh never
-// stops an agent on its own (§2). Only `smolmesh stop`, `down` or closing
+// Shutting the daemon down leaves every agent running: agentyard never
+// stops an agent on its own (§2). Only `agentyard stop`, `down` or closing
 // the agent's window does.
 package daemon
 
@@ -28,55 +28,56 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/broker"
-	"github.com/smolmesh/smolmesh/internal/buildid"
-	"github.com/smolmesh/smolmesh/internal/clean"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/creds"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/driver/container"
-	"github.com/smolmesh/smolmesh/internal/driver/gvisor"
-	hostdrv "github.com/smolmesh/smolmesh/internal/driver/host"
-	"github.com/smolmesh/smolmesh/internal/driver/rex"
-	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
-	"github.com/smolmesh/smolmesh/internal/harness"
-	"github.com/smolmesh/smolmesh/internal/harness/agy"
-	"github.com/smolmesh/smolmesh/internal/harness/claude"
-	"github.com/smolmesh/smolmesh/internal/link"
-	"github.com/smolmesh/smolmesh/internal/logx"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/relay"
-	"github.com/smolmesh/smolmesh/internal/setup"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/swapproxy"
-	"github.com/smolmesh/smolmesh/internal/template"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/buildid"
+	"github.com/guptap504/agentyard/internal/clean"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/driver/container"
+	"github.com/guptap504/agentyard/internal/driver/gvisor"
+	hostdrv "github.com/guptap504/agentyard/internal/driver/host"
+	"github.com/guptap504/agentyard/internal/driver/rex"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/flock"
+	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/harness/agy"
+	"github.com/guptap504/agentyard/internal/harness/claude"
+	"github.com/guptap504/agentyard/internal/link"
+	"github.com/guptap504/agentyard/internal/logx"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/relay"
+	"github.com/guptap504/agentyard/internal/setup"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/swapproxy"
+	"github.com/guptap504/agentyard/internal/template"
 )
 
 // EnvRexServer names the Rex server (rex -S) when no flag does.
-const EnvRexServer = "SMOLMESH_REX_SERVER"
+const EnvRexServer = "AGENTYARD_REX_SERVER"
 
 // Options configure a daemon.
 type Options struct {
-	Dir       string // the smolmesh home
+	Dir       string // the agentyard home
 	UserHome  string
 	RexServer string // rex -S address; "" is the user's default server
 	TZ        string
 	Getenv    func(string) string
 	Log       io.Writer
-	// LogTTY says Log is a terminal (`smolmesh daemon` in the
+	// LogTTY says Log is a terminal (`agentyard daemon` in the
 	// foreground): readable text, coloured if LogColor. Otherwise the log
-	// is JSON Lines. $SMOLMESH_LOG_LEVEL=debug adds template build output.
+	// is JSON Lines. $AGENTYARD_LOG_LEVEL=debug adds template build output.
 	LogTTY   bool
 	LogColor bool
-	// GuestBinary is the linux/arm64 smolmesh mounted into every VM. ""
-	// looks for linux-arm64/smolmesh beside this executable, or in the
+	// GuestBinary is the linux/arm64 agentyard mounted into every VM. ""
+	// looks for linux-arm64/agentyard beside this executable, or in the
 	// app bundle's Resources (guestBeside).
 	GuestBinary string
-	// Version is smolmesh's, for the A2A agent cards.
+	// Version is agentyard's, for the A2A agent cards.
 	Version string
 
 	// Drivers, if set, replace smolvm, Rex, the template builder and the
@@ -98,10 +99,10 @@ type Options struct {
 }
 
 // PIDFile holds the running daemon's pid, under an flock.
-func PIDFile(dir string) string { return filepath.Join(dir, "smolmeshd.pid") }
+func PIDFile(dir string) string { return filepath.Join(dir, "agentyardd.pid") }
 
 // LogFile is where an autostarted daemon logs.
-func LogFile(dir string) string { return filepath.Join(dir, "smolmeshd.log") }
+func LogFile(dir string) string { return filepath.Join(dir, "agentyardd.log") }
 
 // AuditFile is the audit and state database.
 func AuditFile(dir string) string { return filepath.Join(dir, "audit.db") }
@@ -139,7 +140,7 @@ type Daemon struct {
 	meshLoaded time.Time
 	refreshed  time.Time // the last Broker.Refresh (repo specs)
 
-	downAll atomic.Bool // smolmesh down stopped every agent
+	downAll atomic.Bool // agentyard down stopped every agent
 
 	a2a atomic.Pointer[a2aState] // the A2A HTTP endpoint (a2a.go)
 
@@ -208,7 +209,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	var d *Daemon
 	// The free-space preflight before builds and creates; its message says
-	// what smolmesh clean would free on the current mesh.
+	// what agentyard clean would free on the current mesh.
 	check := clean.DiskCheck(o.Dir, o.UserHome, smolvm.CacheDir(), func() *config.Mesh { return d.Broker.Mesh() }, vm)
 	vm.Disk = check
 	var rexOpts []rex.Option
@@ -275,7 +276,7 @@ func Run(ctx context.Context, o Options) error {
 		bcfg.Isolation = spec.IsolationNone
 		bcfg.HostWhy = man.SandboxWhy
 		if man.AdminStep() != nil {
-			bcfg.HostWhy += "; an admin step would isolate them: smolmesh setup --check"
+			bcfg.HostWhy += "; an admin step would isolate them: agentyard setup --check"
 		}
 		d.unisolated = true
 		lg.Warn("no sandbox on this machine: agents run as " + bcfg.HostUser + ", without isolation (" + man.SandboxWhy + ")")
@@ -406,7 +407,7 @@ func Run(ctx context.Context, o Options) error {
 // runs; otherwise the agents that keep running, by name.
 func (d *Daemon) shutdownMsg() string {
 	if d.downAll.Load() {
-		return "shutting down after smolmesh down: every agent is stopped"
+		return "shutting down after agentyard down: every agent is stopped"
 	}
 	live, _ := d.Live(context.Background())
 	var running []string
@@ -463,10 +464,10 @@ func lockPID(dir string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := flock(f); err != nil {
+	if err := flock.TryLock(f); err != nil {
 		b, _ := os.ReadFile(PIDFile(dir))
 		f.Close()
-		return nil, fmt.Errorf("a smolmesh daemon is already running for %s (pid %s)", dir, string(b))
+		return nil, fmt.Errorf("a agentyard daemon is already running for %s (pid %s)", dir, string(b))
 	}
 	_ = f.Truncate(0)
 	_, _ = f.WriteAt([]byte(fmt.Sprint(os.Getpid())), 0)
@@ -476,28 +477,28 @@ func lockPID(dir string) (func(), error) {
 	}, nil
 }
 
-// guestBeside is where the guest binary is for the smolmesh at exe:
-// linux-arm64/smolmesh beside it (bin/ of a build), or in the app bundle's
-// Resources when exe is the CLI inside smolmesh.app (Contents/MacOS: only
+// guestBeside is where the guest binary is for the agentyard at exe:
+// linux-arm64/agentyard beside it (bin/ of a build), or in the app bundle's
+// Resources when exe is the CLI inside agentyard.app (Contents/MacOS: only
 // Mach-O code may live there, or the bundle's signature breaks).
 func guestBeside(exe string) string {
 	dir := filepath.Dir(exe)
 	sub := "linux-" + runtime.GOARCH // VMs run the host's own architecture
-	p := filepath.Join(dir, sub, "smolmesh")
+	p := filepath.Join(dir, sub, "agentyard")
 	if _, err := os.Stat(p); err == nil {
 		return p
 	}
 	if filepath.Base(dir) == "MacOS" {
-		return filepath.Join(filepath.Dir(dir), "Resources", sub, "smolmesh")
+		return filepath.Join(filepath.Dir(dir), "Resources", sub, "agentyard")
 	}
 	if runtime.GOOS == "linux" {
-		return exe // a Linux host's smolmesh is the static build its VMs run
+		return exe // a Linux host's agentyard is the static build its VMs run
 	}
 	return p
 }
 
 // installGuest copies the linux/arm64 guest binary to <home>/guest, the
-// dir every VM mounts read-only at /opt/smolmesh, when it differs.
+// dir every VM mounts read-only at /opt/agentyard, when it differs.
 func installGuest(o Options) error {
 	src := o.GuestBinary
 	if src == "" {
@@ -511,7 +512,7 @@ func installGuest(o Options) error {
 	if err != nil {
 		return fmt.Errorf("%w (build it with make guest; the app bundles it with make gui)", err)
 	}
-	dst := filepath.Join(o.Dir, "guest", "smolmesh")
+	dst := filepath.Join(o.Dir, "guest", "agentyard")
 	if have, err := os.ReadFile(dst); err == nil && slices.Equal(have, want) {
 		return nil
 	}
@@ -674,7 +675,7 @@ func (d *Daemon) specOf(addr string) (*spec.Spec, error) {
 	case s != nil && !removed:
 		return s, nil
 	case s != nil:
-		return nil, fmt.Errorf("%s was removed from %s; it runs until you stop it (smolmesh stop %s)", addr, d.Mesh().File, addr)
+		return nil, fmt.Errorf("%s was removed from %s; it runs until you stop it (agentyard stop %s)", addr, d.Mesh().File, addr)
 	}
 	var names []string
 	for _, s := range d.local() {
@@ -690,7 +691,7 @@ func (d *Daemon) specOf(addr string) (*spec.Spec, error) {
 	return nil, errors.New(msg)
 }
 
-// Info describes the daemon (smolmesh status).
+// Info describes the daemon (agentyard status).
 func (d *Daemon) Info() control.DaemonInfo {
 	d.meshMu.Lock()
 	meshErr, loaded := d.meshErr, d.meshLoaded
@@ -709,7 +710,7 @@ func (d *Daemon) Info() control.DaemonInfo {
 	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.o.RexServer, Login: d.login, AgyLogin: d.agyLogin, Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
 }
 
-// ResetAgent forgets the agent's tasks before `smolmesh reset` wipes its
+// ResetAgent forgets the agent's tasks before `agentyard reset` wipes its
 // state (control.Resetter). It must be stopped.
 func (d *Daemon) ResetAgent(ctx context.Context, agent string) (control.ResetResult, error) {
 	if !d.Has(agent) {
@@ -913,7 +914,7 @@ func (d *Daemon) Open(ctx context.Context, agent string) (control.OpenResult, er
 			return control.OpenResult{}, fmt.Errorf("%s: %s (%s)", agent, failure, d.RetryText(agent))
 		}
 		if time.Now().After(deadline) {
-			return control.OpenResult{}, errors.New(agent + " didn't start within 5 minutes; see smolmesh log --agent " + agent)
+			return control.OpenResult{}, errors.New(agent + " didn't start within 5 minutes; see agentyard log --agent " + agent)
 		}
 		select {
 		case <-ctx.Done():

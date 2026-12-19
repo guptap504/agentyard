@@ -20,7 +20,7 @@ export function DaemonStatus() {
       {snap?.daemon_older && (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-amber-200">
           <div className="mb-1 flex items-center gap-1 font-medium">
-            <AlertTriangle className="size-3.5" /> The daemon is an older smolmesh
+            <AlertTriangle className="size-3.5" /> The daemon is an older agentyard
           </div>
           <p className="mb-2 text-amber-200/80">It may not understand what this app writes. Restarting it keeps agents running.</p>
           <Button size="xs" variant="outline" onClick={() => act("Restarting the daemon", () => Svc.RestartDaemon(), (m) => m)}>
@@ -94,7 +94,7 @@ export function DaemonStatus() {
                 onClick={() =>
                   confirmAction({
                     title: "Stop everything?",
-                    body: "Every agent stops, then the daemon exits (smolmesh down). Their state is kept; they resume when started again.",
+                    body: "Every agent stops, then the daemon exits (agentyard down). Their state is kept; they resume when started again.",
                     action: "Stop everything",
                     danger: true,
                     run: () => act("Stopping everything", () => Svc.Down(), () => "everything stopped"),

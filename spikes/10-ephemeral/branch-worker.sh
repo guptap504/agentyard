@@ -7,9 +7,9 @@ rm -rf "${W:?}/${n:?}"; cp -c -R "$P10/repo-small" "$W/$n"; echo "$n" > "$W/$n/.
 printf 'p10:secret-%s' "$n" | base64 | tr -d '\n' > "$P10/fake-token.$n"; chmod 600 "$P10/fake-token.$n"
 openssl rand -hex 16 > "$P10/id-token.$n"; chmod 600 "$P10/id-token.$n"
 s=$(ms)
-smolvm machine branch --from "$G" --name "$n" -e SMOLMESH_AGENT="$n" -e TASK="${n#sm-p10-}" \
-  --secret-file "FAKE_TOKEN=$P10/fake-token.$n" --secret-file "SMOLMESH_ID_TOKEN=$P10/id-token.$n" \
-  --label smolmesh.role=worker --label smolmesh.task="${n#sm-p10-}" >/dev/null 2>&1
+smolvm machine branch --from "$G" --name "$n" -e AGENTYARD_AGENT="$n" -e TASK="${n#sm-p10-}" \
+  --secret-file "FAKE_TOKEN=$P10/fake-token.$n" --secret-file "AGENTYARD_ID_TOKEN=$P10/id-token.$n" \
+  --label agentyard.role=worker --label agentyard.task="${n#sm-p10-}" >/dev/null 2>&1
 b=$(ms)
 smolvm machine mount add --name "$n" -v "$W/$n:/workspace" >/dev/null
 smolvm machine mount add --name "$n" -v "$P10/state/$n:/state" >/dev/null

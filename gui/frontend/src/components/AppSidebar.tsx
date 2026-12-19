@@ -22,12 +22,12 @@ import type { Agent } from "@/lib/api";
 import { AgentMenu } from "./AgentMenu";
 import { DaemonStatus } from "./DaemonStatus";
 
-// outdatedText says how a host's smolmesh differs from this app's (mine:
+// outdatedText says how a host's agentyard differs from this app's (mine:
 // its version stamp, a build date): older, newer, or another build.
 export function outdatedText(l: { host: string; version?: string }, mine = "") {
-  if (!l.version || (mine && l.version < mine)) return `${l.host} runs an older smolmesh${l.version ? ` (${l.version})` : ""} than this app`;
-  if (mine && l.version > mine) return `${l.host} runs a newer smolmesh (${l.version}) than this app`;
-  return `${l.host} runs another build of smolmesh than this app`;
+  if (!l.version || (mine && l.version < mine)) return `${l.host} runs an older agentyard${l.version ? ` (${l.version})` : ""} than this app`;
+  if (mine && l.version > mine) return `${l.host} runs a newer agentyard (${l.version}) than this app`;
+  return `${l.host} runs another build of agentyard than this app`;
 }
 
 export function AppSidebar() {
@@ -47,7 +47,7 @@ export function AppSidebar() {
       <SidebarHeader className="pt-10">
         <div className="flex items-center justify-between px-2">
           <button onClick={() => show({ kind: "home" })} className="text-sm font-semibold tracking-tight [--wails-draggable:no-drag]" title="Agents">
-            smolmesh
+            agentyard
           </button>
           {need > 0 && (
             <Tooltip>
@@ -81,7 +81,7 @@ export function AppSidebar() {
                   <TooltipTrigger
                     render={
                       <button
-                        aria-label={`${g.host} runs another smolmesh`}
+                        aria-label={`${g.host} runs another agentyard`}
                         className="text-amber-500 hover:text-amber-400"
                         onClick={() => show({ kind: "machines" })}
                       />

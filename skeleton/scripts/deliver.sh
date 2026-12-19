@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # deliver.sh (walking-skeleton copy of spikes/02-typing-into-agent/deliver.sh; changes marked SKEL)
-# deliver.sh: put one smolmesh message into an agent's prompt, applying PLAN.md §3 guards.
+# deliver.sh: put one agentyard message into an agent's prompt, applying PLAN.md §3 guards.
 # Spike code (P2). Needs: rex (1.0.1 tested), jq, python3. Not for import into the real project.
 #
 # usage: deliver.sh -s SESSION [-b BLOCK] [-f FROM] [-t TASK] [-p ask|auto|queue] [MESSAGE]
 #        (MESSAGE from stdin when omitted)
 #
 # State comes from two places, and both must agree (part 2, real Claude 2.1.351):
-#   1. smolmesh hooks: hostd's state file "<state> <since_s> <seq> <event> <last_ms> <since_ms>"
-#      (SM_HOOK_STATE, default ~/.smolmesh-spike/agents/$SM_VM.state)
+#   1. agentyard hooks: hostd's state file "<state> <since_s> <seq> <event> <last_ms> <since_ms>"
+#      (SM_HOOK_STATE, default ~/.agentyard-spike/agents/$SM_VM.state)
 #   2. Claude's own OSC 7501 status, which Claude writes to its tty and Rex keeps as the block's
 #      root program_status record (idle/working/done/blocked, app=claude-code)
 #   Hooks miss Esc-interrupts (no Stop fires; the hook state stays blocked/working), OSC misses
@@ -38,7 +38,7 @@ if [ $# -gt 0 ]; then MSG="$*"; else MSG=$(cat); fi
 
 UI=${SM_UI:-claude}; PROMPT_RE=${SM_PROMPT_RE:-'^> ?$'}
 STABLE_IDLE=${SM_STABLE_IDLE:-2}; QUIET=${SM_QUIET:-1}; CONFIRM=${SM_CONFIRM:-8}; MAX_INLINE=${SM_MAX_INLINE:-2000}
-HOOK_STATE=${SM_HOOK_STATE:-$HOME/.smolmesh-spike/agents/${SM_VM:-none}.state}
+HOOK_STATE=${SM_HOOK_STATE:-$HOME/.agentyard-spike/agents/${SM_VM:-none}.state}
 
 log()   { printf 'deliver: %s\n' "$*" >&2; }
 queue() { log "QUEUE: $*"; exit 75; }
@@ -111,7 +111,7 @@ badge() {  # badge STATE MSG
   local m; m=$(printf '%s' "$2" | tr -d '\000-\037\177' | head -c 1500 | base64 | tr -d '\n')
   local kind=""; [ "$1" = blocked ] && kind=":kind=question"
   # the guest pty is claude's stdin (/dev/pts/N; each `exec -it` gets its own)
-  smolvm machine exec --name "$SM_VM" -- sh -c "p=\$(readlink /proc/\$(pgrep -xo claude)/fd/0) && printf '\033]7501;state=$1$kind:id=smolmesh:app=smolmesh:msg=$m\033\\\\' > \"\$p\"" 2>/dev/null
+  smolvm machine exec --name "$SM_VM" -- sh -c "p=\$(readlink /proc/\$(pgrep -xo claude)/fd/0) && printf '\033]7501;state=$1$kind:id=agentyard:app=agentyard:msg=$m\033\\\\' > \"\$p\"" 2>/dev/null
   log "badge raised: $1 $2"
 }
 

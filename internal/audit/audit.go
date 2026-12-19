@@ -1,5 +1,5 @@
 // Package audit is the broker's audit trail (PLAN.md §4.2): one SQLite
-// database per host, ~/.smolmesh/audit.db, read by `smolmesh log`. It uses
+// database per host, ~/.agentyard/audit.db, read by `agentyard log`. It uses
 // modernc.org/sqlite, a pure-Go driver, so the binary stays static.
 //
 // The same database keeps the broker's persistent state (tasks, traces, id

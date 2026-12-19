@@ -23,7 +23,7 @@ import (
 	"syscall"
 	"time"
 
-	"smolmesh-spike/p7/wire"
+	"agentyard-spike/p7/wire"
 )
 
 var (
@@ -48,18 +48,18 @@ func vlogf(f string, a ...any) {
 // ---------- environment ----------
 
 type Env struct {
-	name    string
-	sock    string
-	journal string
-	rem     *exec.Cmd
-	remKA   time.Duration
-	d       *Daemon
-	local   *Local
-	cancel  context.CancelFunc
-	acks    chan ackEv
-	replies chan ReplyParams
-	fails   chan string
-	mu      sync.Mutex
+	name     string
+	sock     string
+	journal  string
+	rem      *exec.Cmd
+	remKA    time.Duration
+	d        *Daemon
+	local    *Local
+	cancel   context.CancelFunc
+	acks     chan ackEv
+	replies  chan ReplyParams
+	fails    chan string
+	mu       sync.Mutex
 	gotReply map[string]int
 	progress map[string]int
 	results  *os.File
@@ -784,8 +784,8 @@ func testInflight() {
 	ms := func() string { return fmt.Sprintf("t=%5dms", time.Since(t0).Milliseconds()) }
 	out := map[string]any{}
 	for _, c := range []struct {
-		label        string
-		holdMs       int
+		label  string
+		holdMs int
 	}{{"reconnect-after-task-finished", 5000}, {"reconnect-while-task-running", 800}} {
 		t0 = time.Now()
 		id := "inflight-" + c.label
@@ -830,11 +830,11 @@ func testDeadlink() {
 	defer p.Close()
 	out := map[string]any{}
 	type tc struct {
-		label   string
-		ssh     int // ServerAliveInterval
-		app     time.Duration
-		fault   string // blackhole | stop-remoted | stop-link
-		remKA   time.Duration
+		label string
+		ssh   int // ServerAliveInterval
+		app   time.Duration
+		fault string // blackhole | stop-remoted | stop-link
+		remKA time.Duration
 	}
 	cases := []tc{
 		{"blackhole/ssh ServerAlive 1s×3", 1, 0, "blackhole", 0},
@@ -1080,7 +1080,7 @@ func testEdge() {
 	try("rc prints banner w/o newline", SSHOpts{RemoteCmd: "printf 'motd-without-newline'; " + remoteCmd("")}, 5*time.Second)
 	try("…same, link w/o leading \\n", SSHOpts{RemoteCmd: "printf 'motd-without-newline'; " + remoteCmd(" -no-leading-newline")}, 3*time.Second)
 	try("-tt (pty) instead of -T", SSHOpts{TTY: true}, 3*time.Second)
-	try("smolmesh not on remote PATH", SSHOpts{RemoteCmd: "smolmesh-p7-missing link --stdio"}, 3*time.Second)
+	try("agentyard not on remote PATH", SSHOpts{RemoteCmd: "agentyard-p7-missing link --stdio"}, 3*time.Second)
 	try("no daemon running", SSHOpts{RemoteCmd: remoteCmd("") + "-nope"}, 3*time.Second)
 	// autostart: daemon not running; link starts it; it survives the link
 	alt := filepath.Join(scratch, "auto.sock")
@@ -1120,6 +1120,9 @@ func testEdge() {
 		fmt.Printf("%-34s first session NOT closed\n", "same host dials twice")
 		out["supersede"] = map[string]any{"first_closed": false}
 	}
-	a.Close(nil); b.Close(nil); ca.Close(); cb.Close()
+	a.Close(nil)
+	b.Close(nil)
+	ca.Close()
+	cb.Close()
 	e.record("edge", out)
 }

@@ -12,7 +12,7 @@ var procRoot = "/proc"
 
 // controllingTTY is the terminal the agent's harness runs on, e.g.
 // /dev/pts/0, or "" if there is none (or no /proc, as on macOS). Only the
-// guest can see it, and the broker needs it to write smolmesh's badge
+// guest can see it, and the broker needs it to write agentyard's badge
 // records to the agent's pty (PLAN.md §3 "Badges").
 //
 // A hook's own stdio are pipes, and Claude Code starts hooks without its

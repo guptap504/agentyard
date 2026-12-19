@@ -8,12 +8,12 @@ import (
 	"context"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/detect"
-	"github.com/smolmesh/smolmesh/internal/gitguard"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/detect"
+	"github.com/guptap504/agentyard/internal/gitguard"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Backend is everything a UI reads and does.
@@ -83,8 +83,8 @@ type Backend interface {
 	Hosts() ([]Host, error)
 	// SSHTargets are the Host aliases in ~/.ssh/config, to choose from.
 	SSHTargets() []SSHTarget
-	// AddHost is smolmesh host add: over ssh, as the user there, it puts
-	// this smolmesh there, runs setup and adds the host to both machines'
+	// AddHost is agentyard host add: over ssh, as the user there, it puts
+	// this agentyard there, runs setup and adds the host to both machines'
 	// mesh.yaml. Again for a host that's there updates it, keeping its
 	// login forwarding. step gets each step as it happens.
 	AddHost(ctx context.Context, req HostRequest, step func(progress.Event)) (Machine, error)
@@ -161,7 +161,7 @@ type Sandbox struct {
 	Warning   string   // available, with a difference to know before choosing it
 }
 
-// Upgrade is an admin step smolmesh shows and never runs.
+// Upgrade is an admin step agentyard shows and never runs.
 type Upgrade struct {
 	Command, Then string
 	Gives         string // what it changes
@@ -193,7 +193,7 @@ type Choice struct {
 type Snapshot struct {
 	At       time.Time
 	MeshFile string // ~-abbreviated
-	Home     string // the smolmesh home, ~-abbreviated
+	Home     string // the agentyard home, ~-abbreviated
 	// Err is why the mesh or the daemon couldn't be read; the rest is
 	// what could be.
 	Err      error
@@ -213,7 +213,7 @@ type Snapshot struct {
 	Git    []gitguard.Warning
 }
 
-// LogLine is one audit entry, worded as `smolmesh log` words it.
+// LogLine is one audit entry, worded as `agentyard log` words it.
 type LogLine struct {
 	ID    int64
 	At    time.Time
@@ -237,7 +237,7 @@ type AddRequest struct {
 	Python                     string // a Python project's environment: "" (detection picks), uv, pyenv or conda
 	// Toolchains, when not nil, are exactly the ones it gets (go, node,
 	// python, rust, ruby, java, cmake), each at the version the folder's
-	// files name, else smolmesh's pinned one. nil: what the folder has.
+	// files name, else agentyard's pinned one. nil: what the folder has.
 	Toolchains []string
 }
 

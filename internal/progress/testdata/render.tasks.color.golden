@@ -1,5 +1,5 @@
 [1mbackend [0m  [36m→[0m task      t-1 from frontend: “Add page and page_size to GET /users”
-[1mbackend [0m  [2m·[0m task      t-1 from frontend held: you're at the pane: auto asks first (smolmesh accept)
+[1mbackend [0m  [2m·[0m task      t-1 from frontend held: you're at the pane: auto asks first (agentyard accept)
 [1mbackend [0m  [32m✓[0m task      t-1 from frontend: checkpointed ~/code/backend at 5d2c1e0
 [1mbackend [0m  [32m✓[0m task      t-1 from frontend: delivered in 4.3s (typed into its pane)
 [1mbackend [0m  [2m·[0m task      t-1 from frontend: backend is working on it
@@ -7,4 +7,4 @@
 [1mfrontend[0m  [32m✓[0m task      t-1 to backend: reply returned to frontend's waiting a2a_send_task after 30s
 [1mbackend [0m  [2m·[0m state     idle
 [1mbackend [0m  [31m✗[0m [31mtask    [0m  [31mt-2 from frontend failed: stopped by user[0m
-[1mbackend [0m  [32m✓[0m stopped   stopped (smolmesh stop): stopped its VM backend-agent
+[1mbackend [0m  [32m✓[0m stopped   stopped (agentyard stop): stopped its VM backend-agent

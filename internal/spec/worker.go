@@ -6,21 +6,21 @@ import (
 	"regexp"
 	"slices"
 
-	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/guptap504/agentyard/internal/config"
 )
 
 // lifecycle: ephemeral (PLAN.md §2, spikes/10-ephemeral): the project has
 // no long-lived agent. Each task sent to it gets its own worker: a VM
 // created cold from the project's template, with a `git clone --shared`
 // of the project as /workspace, a fresh state dir and its own socket. Its
-// commits come back as branch smolmesh/<task>, through a git bundle, and
+// commits come back as branch agentyard/<task>, through a git bundle, and
 // the worker is deleted afterwards.
 
-// Worker labels, beside smolmesh.agent (the project), template, create and
+// Worker labels, beside agentyard.agent (the project), template, create and
 // home.
 const (
-	LabelTask  = "smolmesh.task"
-	LabelRole  = "smolmesh.role"
+	LabelTask  = "agentyard.task"
+	LabelRole  = "agentyard.role"
 	RoleWorker = "worker"
 )
 
@@ -28,7 +28,7 @@ const (
 // 104 bytes, NUL included).
 const MaxSocketPath = 103
 
-// taskIDRE is a smolmesh task id: workers are named after one.
+// taskIDRE is a agentyard task id: workers are named after one.
 var taskIDRE = regexp.MustCompile(`^t-[0-9]+$`)
 
 // WorkerAddress is a worker's address: <project>#<task>.
@@ -52,7 +52,7 @@ func ParseWorker(addr string) (project, task string, ok bool) {
 func WorkerVM(project, task string) string { return project + "-" + task }
 
 // WorkerSocket is a worker's agent socket, bridged into its VM at
-// /run/smolmesh.sock like any agent's: the path is the identity.
+// /run/agentyard.sock like any agent's: the path is the identity.
 func WorkerSocket(dir, project, task string) string {
 	return filepath.Join(dir, "agents", project+"--"+task+".sock")
 }
@@ -74,7 +74,7 @@ func WorkerStateDir(dir, project, task string) string {
 }
 
 // WorkerBranch is the branch a worker works on, and lands as.
-func WorkerBranch(task string) string { return "smolmesh/" + task }
+func WorkerBranch(task string) string { return "agentyard/" + task }
 
 // Worker reports whether the spec is a worker's (ForTask).
 func (s *Spec) Worker() bool { return s.Task != "" }
@@ -151,7 +151,7 @@ func (s *Spec) ForTask(task string) *Spec {
 // its workspace and how its result comes back.
 type WorkerPlan struct {
 	Task    string `json:"task"`
-	Branch  string `json:"branch"`  // smolmesh/<task>: the worker's branch, and the one it lands as
+	Branch  string `json:"branch"`  // agentyard/<task>: the worker's branch, and the one it lands as
 	Clone   string `json:"clone"`   // host workspace, mounted at /workspace
 	Objects string `json:"objects"` // the project's object store, mounted read-only at the same path (the clone's alternates)
 	Out     string `json:"out"`     // the result dir, mounted at /out
@@ -161,7 +161,7 @@ type WorkerPlan struct {
 // checkSocket refuses a socket path macOS can't bind.
 func checkSocket(path string) error {
 	if len(path) > MaxSocketPath {
-		return fmt.Errorf("the agent socket %s is %d bytes, over macOS's limit of %d: use a shorter project name or smolmesh home", path, len(path), MaxSocketPath)
+		return fmt.Errorf("the agent socket %s is %d bytes, over macOS's limit of %d: use a shorter project name or agentyard home", path, len(path), MaxSocketPath)
 	}
 	return nil
 }

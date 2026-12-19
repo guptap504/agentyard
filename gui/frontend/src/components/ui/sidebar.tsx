@@ -96,7 +96,7 @@ function SidebarProvider({
   // Adds a keyboard shortcut to toggle the sidebar.
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      // smolmesh: ⌘B on macOS, Ctrl+Shift+B elsewhere. Plain Ctrl+B is
+      // agentyard: ⌘B on macOS, Ctrl+Shift+B elsewhere. Plain Ctrl+B is
       // the terminal program's (readline, Claude Code).
       const mac = navigator.userAgent.includes("Mac")
       if (

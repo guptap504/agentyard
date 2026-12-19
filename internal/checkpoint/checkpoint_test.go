@@ -162,7 +162,7 @@ func TestRestore(t *testing.T) {
 	}
 }
 
-// A repo config written by the agent can't make smolmesh's git run a
+// A repo config written by the agent can't make agentyard's git run a
 // command on the host: fsmonitor, hooks (reference-transaction runs on
 // update-ref) and a clean filter all point at a script that leaves a mark.
 func TestCheckpointIgnoresRepoCommands(t *testing.T) {
@@ -217,8 +217,8 @@ func TestHasBranch(t *testing.T) {
 	write(t, filepath.Join(dir, "a"), "a\n")
 	run(t, dir, "add", ".")
 	run(t, dir, "commit", "-qm", "base")
-	run(t, dir, "branch", "smolmesh/t-9")
-	if !HasBranch(ctx, dir, "smolmesh/t-9") || HasBranch(ctx, dir, "smolmesh/t-8") {
+	run(t, dir, "branch", "agentyard/t-9")
+	if !HasBranch(ctx, dir, "agentyard/t-9") || HasBranch(ctx, dir, "agentyard/t-8") {
 		t.Error("HasBranch is wrong")
 	}
 }

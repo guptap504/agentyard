@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // withShortDir puts the broker's sockets under a short temp path: macOS

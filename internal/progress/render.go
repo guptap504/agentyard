@@ -16,7 +16,7 @@ type RenderOptions struct {
 	Quiet   bool // only each agent's final line
 	Verbose bool // build output lines too
 	// Time prefixes each text line with the event's clock time (for the
-	// long-running `smolmesh events`), in Loc (nil: local).
+	// long-running `agentyard events`), in Loc (nil: local).
 	Time bool
 	Loc  *time.Location
 	// Agents pads the agent column to the longest of these names.

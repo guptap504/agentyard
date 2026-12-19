@@ -12,7 +12,7 @@ import { SettingsTabs } from "./SettingsTabs";
 
 
 // AgentSettings edits a project's own keys in mesh.yaml. An empty field
-// leaves the key unset: the repo's .smolmesh.yaml or the mesh defaults
+// leaves the key unset: the repo's .agentyard.yaml or the mesh defaults
 // apply. The repo's own .mcp.json, .claude/settings.json and CLAUDE.md
 // apply too; these come on top of them.
 export function AgentSettings() {
@@ -111,7 +111,7 @@ export function AgentSettings() {
               )}
             </SheetTitle>
             <SheetDescription>
-              Its own keys in {host ? `${host}'s mesh.yaml` : meshFile}. "Default" leaves a key unset, so the project's .smolmesh.yaml or your mesh defaults apply.
+              Its own keys in {host ? `${host}'s mesh.yaml` : meshFile}. "Default" leaves a key unset, so the project's .agentyard.yaml or your mesh defaults apply.
             </SheetDescription>
           </SheetHeader>
           <div className="min-h-0 flex-1 overflow-y-auto px-4">

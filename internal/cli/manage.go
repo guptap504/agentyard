@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/detect"
-	"github.com/smolmesh/smolmesh/internal/ui"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/detect"
+	"github.com/guptap504/agentyard/internal/ui"
 )
 
 // Managing a machine's agents from the one that set it up (the app's add
@@ -149,7 +149,7 @@ func (m *manager) handle(ctx context.Context, method string, params json.RawMess
 		}
 		return struct{}{}, m.b.SaveSettings(p.Agent, p.Settings)
 	}
-	return nil, fmt.Errorf("unknown request %q (this machine's smolmesh may be older: update it in Machines)", method)
+	return nil, fmt.Errorf("unknown request %q (this machine's agentyard may be older: update it in Machines)", method)
 }
 
 // ownAgent checks that agent is one of this machine's own projects.
@@ -225,11 +225,11 @@ func (b *uiBackend) manage(ctx context.Context, host, method string, params, out
 	}
 	hm, ok := src.(hostManager)
 	if !ok {
-		return errors.New("this daemon can't manage other machines: smolmesh daemon restart")
+		return errors.New("this daemon can't manage other machines: agentyard daemon restart")
 	}
 	if err := hm.Manage(ctx, host, method, params, out); err != nil {
 		if strings.Contains(err.Error(), "unknown method manage") {
-			return errors.New("the daemon here is older than this app: smolmesh daemon restart")
+			return errors.New("the daemon here is older than this app: agentyard daemon restart")
 		}
 		return err
 	}

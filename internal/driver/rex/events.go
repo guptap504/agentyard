@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/guptap504/agentyard/internal/driver"
 )
 
 type ioReadCloser = io.ReadCloser

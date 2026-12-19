@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Reloading mesh.yaml and the repos' specs while the daemon runs (§2
@@ -172,7 +172,7 @@ func (c MeshChange) Empty() bool {
 }
 
 // Refresh re-resolves every agent's spec on the current mesh, to notice
-// edits to the repos' .smolmesh.yaml files (stale agents, the policy that
+// edits to the repos' .agentyard.yaml files (stale agents, the policy that
 // applies now). It is SetMesh with the same mesh.
 func (b *Broker) Refresh() MeshChange { return b.SetMesh(b.mesh()) }
 
@@ -181,7 +181,7 @@ func (b *Broker) Refresh() MeshChange { return b.SetMesh(b.mesh()) }
 // stopped, but gets no new tasks: its undelivered ones fail, and once
 // stopped it is forgotten. A spec that no longer resolves keeps the last
 // good one (the next start reports the error). Nothing is started,
-// stopped or restarted (§2: smolmesh never does that on its own).
+// stopped or restarted (§2: agentyard never does that on its own).
 func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 	type resolved struct {
 		addr string
@@ -271,17 +271,17 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		}
 	}
 	for _, addr := range ch.Added {
-		b.note(addr, progress.OpState, progress.StepState, "added: it's in mesh.yaml now; stopped until a task, smolmesh up or open starts it", map[string]any{"change": "added"})
+		b.note(addr, progress.OpState, progress.StepState, "added: it's in mesh.yaml now; stopped until a task, agentyard up or open starts it", map[string]any{"change": "added"})
 	}
 	for _, addr := range ch.Removed {
 		msg := "removed from mesh.yaml: it takes no new tasks"
 		if a := b.agents[addr]; a != nil && !b.stoppedNow(a, now) {
-			msg += ", and runs until you stop it (smolmesh stop " + addr + ")"
+			msg += ", and runs until you stop it (agentyard stop " + addr + ")"
 		}
 		b.note(addr, progress.OpState, progress.StepState, msg, map[string]any{"change": "removed"})
 	}
 	for _, addr := range ch.Stale {
-		b.note(addr, progress.OpState, progress.StepState, "stale (spec changed): it runs the spec it started with; smolmesh restart "+addr+" applies the new one", map[string]any{"change": "stale"})
+		b.note(addr, progress.OpState, progress.StepState, "stale (spec changed): it runs the spec it started with; agentyard restart "+addr+" applies the new one", map[string]any{"change": "stale"})
 	}
 	b.pruneLocked()
 	b.persistLocked()
@@ -332,7 +332,7 @@ func (b *Broker) pruneLocked() {
 }
 
 // SpecErrors are the agents whose spec doesn't resolve now (a broken
-// .smolmesh.yaml), with why. They run on the last good spec.
+// .agentyard.yaml), with why. They run on the last good spec.
 func (b *Broker) SpecErrors() map[string]string {
 	b.mu.Lock()
 	defer b.mu.Unlock()

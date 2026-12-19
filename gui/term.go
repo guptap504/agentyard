@@ -5,8 +5,8 @@ import (
 	"io"
 	"sync"
 
-	"github.com/smolmesh/smolmesh/internal/cli"
-	"github.com/smolmesh/smolmesh/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/rexattach"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 

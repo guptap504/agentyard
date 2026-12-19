@@ -141,7 +141,7 @@ export function CodeBox({ code }: { code: string }) {
 }
 
 // Opt is one choice of a dropdown: "" is the unset choice (the key stays
-// unset, so the repo's .smolmesh.yaml or the mesh defaults apply).
+// unset, so the repo's .agentyard.yaml or the mesh defaults apply).
 export interface Opt {
   value: string;
   label: string;

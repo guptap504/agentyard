@@ -1,6 +1,6 @@
 # Shared helpers for P10. Source it: . ./common.sh
 set -euo pipefail
-P10=${P10:-$HOME/.smolmesh-spike/p10}
+P10=${P10:-$HOME/.agentyard-spike/p10}
 TEMPLATE_SRC=${TEMPLATE_SRC:-/tmp/e2e-sm/templates/5754b1d78f08.smolmachine}
 TEMPLATE=$P10/template.smolmachine          # an APFS clone (cp -c) of TEMPLATE_SRC: same content hash, same storage seed
 mkdir -p "$P10" "$P10/agents" "$P10/state" "$P10/log"

@@ -2,7 +2,7 @@
 // step 4): from the host, before the harness starts, it writes the agent's
 // $CLAUDE_CONFIG_DIR (<state>/claude, mounted at /state/claude):
 //
-//   - settings.json: smolmesh's hooks, permission mode, disableAutoMode
+//   - settings.json: agentyard's hooks, permission mode, disableAutoMode
 //     when permissions are skipped, and env. Other keys are kept.
 //   - .claude.json: merged into what's there (session history, tips, …):
 //     onboarding done, the workdir trusted, the MCP servers.
@@ -29,12 +29,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/atomicfile"
-	"github.com/smolmesh/smolmesh/internal/creds"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // VM reads values from a running VM; *smolvm.CLI implements it.
@@ -52,7 +52,7 @@ type Credentials interface {
 type Renderer struct {
 	VM    VM
 	Creds Credentials
-	// Home is the smolmesh home, where creds keeps the login's metadata.
+	// Home is the agentyard home, where creds keeps the login's metadata.
 	Home string
 	Now  func() time.Time
 }
@@ -67,9 +67,9 @@ const (
 	credentialsName = ".credentials.json"
 )
 
-// instructionsHeader marks a CLAUDE.md smolmesh wrote, so it's removed
+// instructionsHeader marks a CLAUDE.md agentyard wrote, so it's removed
 // again when the spec drops its instructions.
-const instructionsHeader = "<!-- smolmesh: rendered from the agent spec's instructions at every start; edits here are overwritten -->\n"
+const instructionsHeader = "<!-- agentyard: rendered from the agent spec's instructions at every start; edits here are overwritten -->\n"
 
 // placeholderRE is the shape of a smolvm credential placeholder (P6).
 var placeholderRE = regexp.MustCompile(`^SMOL_PLACEHOLDER_[A-Z0-9_]+$`)
@@ -206,7 +206,7 @@ func (r *Renderer) placeholder(ctx context.Context, p *spec.Plan) (string, error
 	return ph, nil
 }
 
-// mergeSettings replaces smolmesh's keys in settings.json and keeps the
+// mergeSettings replaces agentyard's keys in settings.json and keeps the
 // rest (the user may have changed settings in the VM).
 func mergeSettings(root *os.Root, f *spec.RenderedFile) error {
 	var ours map[string]any

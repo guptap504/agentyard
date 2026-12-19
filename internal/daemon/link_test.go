@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/link"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/link"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // testManage is what the test daemons answer manage requests with (the
@@ -35,7 +35,7 @@ var testManage = func(ctx context.Context, method string, params json.RawMessage
 }
 
 // unixConn is a link straight into another daemon's link socket: what
-// ssh … smolmesh link --stdio amounts to, without ssh.
+// ssh … agentyard link --stdio amounts to, without ssh.
 type unixConn struct{ net.Conn }
 
 func (unixConn) Why() string { return "" }

@@ -13,24 +13,24 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/broker"
-	"github.com/smolmesh/smolmesh/internal/buildid"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/creds"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/link"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/buildid"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/link"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Multi-host (PLAN.md §7): the daemon's links to the hosts under hosts:
-// in mesh.yaml. It dials the ones with a URL (ssh … smolmesh link
+// in mesh.yaml. It dials the ones with a URL (ssh … agentyard link
 // --stdio), takes the ones the other hosts open through its link socket
-// (smolmeshd-link.sock), and connects the broker to them: tasks for
+// (agentyardd-link.sock), and connects the broker to them: tasks for
 // name@host go out, tasks from other hosts' agents come in, and each
 // side's cards keep the other's list and status current.
 
@@ -147,7 +147,7 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 	}
 }
 
-// Links is every link, for smolmesh status (control.Linker).
+// Links is every link, for agentyard status (control.Linker).
 func (d *Daemon) Links() []control.LinkInfo {
 	mgr := d.links.Load()
 	if mgr == nil {
@@ -200,7 +200,7 @@ func (d *Daemon) control(ctx context.Context, host, method string, params, resul
 	return json.Unmarshal(res, result)
 }
 
-// openRemote is smolmesh open for an agent on another host: its daemon
+// openRemote is agentyard open for an agent on another host: its daemon
 // opens the session there, on that host's Rex server.
 func (d *Daemon) openRemote(ctx context.Context, host, name string) (control.OpenResult, error) {
 	var res control.OpenResult
@@ -303,7 +303,7 @@ func (l *linkLocal) Step(host string, p link.StepParams) {
 }
 
 // Control is the dialing host's user opening one of our agents' sessions,
-// or a shell in it: the same as smolmesh open and shell here.
+// or a shell in it: the same as agentyard open and shell here.
 func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlParams) (any, error) {
 	// As the control socket does: act on mesh.yaml as it is now, not as the
 	// last watch saw it, so an agent just added there can be opened at once.
@@ -368,7 +368,7 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 			return nil, err
 		}
 		if l.d.o.Manage == nil {
-			return nil, fmt.Errorf("%s's smolmesh can't manage projects from another machine: update it (Machines, Update)", l.d.Broker.Mesh().SelfName())
+			return nil, fmt.Errorf("%s's agentyard can't manage projects from another machine: update it (Machines, Update)", l.d.Broker.Mesh().SelfName())
 		}
 		l.d.log.Info("links: "+host+" asks to "+mp.Method, "host", host)
 		return l.d.o.Manage(ctx, mp.Method, mp.Params)
@@ -401,7 +401,7 @@ func (d *Daemon) Manage(ctx context.Context, host, method string, params json.Ra
 	var raw json.RawMessage
 	if err := d.control(ctx, host, "manage", control.ManageParams{Method: method, Params: params}, &raw); err != nil {
 		if strings.Contains(err.Error(), "unknown control method") {
-			return nil, fmt.Errorf("%s's smolmesh is older than this one: update it in Machines (or smolmesh host add %s again)", host, host)
+			return nil, fmt.Errorf("%s's agentyard is older than this one: update it in Machines (or agentyard host add %s again)", host, host)
 		}
 		return nil, err
 	}

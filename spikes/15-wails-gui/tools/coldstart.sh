@@ -1,7 +1,7 @@
 #!/bin/sh
 # coldstart.sh <widget> [n]: ms from exec to the first terminal on screen.
 cd "$(dirname "$0")/.."
-P=$HOME/.smolmesh-spike/p15
+P=$HOME/.agentyard-spike/p15
 for i in $(seq 1 "${2:-5}"); do
   t0=$(python3 -c 'import time;print(int(time.time()*1000))')
   ./p15.sh run WAILSGUI_WIDGET="$1" >/dev/null 2>&1

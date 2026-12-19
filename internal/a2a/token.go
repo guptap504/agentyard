@@ -11,11 +11,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/atomicfile"
-	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/guptap504/agentyard/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/config"
 )
 
-// TokenFile is the endpoint's generated token: <smolmesh home>/secrets/a2a-token.
+// TokenFile is the endpoint's generated token: <agentyard home>/secrets/a2a-token.
 func TokenFile(dir string) string { return filepath.Join(dir, "secrets", "a2a-token") }
 
 // Secrets reads the secrets mesh.yaml refers to (keychain:, env:, file:).
@@ -66,7 +66,7 @@ func (s Secrets) Resolve(ctx context.Context, ref config.SecretRef) (string, err
 }
 
 // TokenSource says where a token comes from, for people: "file ~/…",
-// "env WEBTOOL_TOKEN" or "keychain smolmesh-a2a". Never the value.
+// "env WEBTOOL_TOKEN" or "keychain agentyard-a2a". Never the value.
 func TokenSource(dir, home string, ref *config.SecretRef) string {
 	if ref == nil {
 		return "file " + config.AbbrevPath(TokenFile(dir), home) + " (generated)"
@@ -109,5 +109,5 @@ func NewToken() (string, error) {
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	return "smolmesh-a2a-" + base64.RawURLEncoding.EncodeToString(b), nil
+	return "agentyard-a2a-" + base64.RawURLEncoding.EncodeToString(b), nil
 }

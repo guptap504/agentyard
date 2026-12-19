@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/driver/fake"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/driver/fake"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 func init() {
@@ -143,7 +143,7 @@ func TestTabAgentStopped(t *testing.T) {
 		t.Fatalf("replacements = %+v", rs)
 	}
 	e := findStep(log.news(), progress.StepTabs)
-	if e == nil || !strings.Contains(e.Msg, "as a Mac shell") || !strings.Contains(e.Msg, "smolmesh shell backend") {
+	if e == nil || !strings.Contains(e.Msg, "as a Mac shell") || !strings.Contains(e.Msg, "agentyard shell backend") {
 		t.Errorf("event = %+v", e)
 	}
 	if h.running("backend-agent") {
@@ -354,7 +354,7 @@ func TestRexVM(t *testing.T) {
 		t.Fatalf("sessions: host %q vm %q", h.rex.Sessions(), h.vmrex.Sessions())
 	}
 	l := h.vmrex.Launches()[0]
-	if j := strings.Join(l.Argv, " "); strings.Contains(j, "smolvm") || !strings.Contains(j, "-- /opt/smolmesh/") && !strings.Contains(j, "claude") {
+	if j := strings.Join(l.Argv, " "); strings.Contains(j, "smolvm") || !strings.Contains(j, "-- /opt/agentyard/") && !strings.Contains(j, "claude") {
 		t.Errorf("launch = %q", j)
 	}
 	// (its create argv, --expose-socket and the rex server workload: spec's TestPlanRexVM)
@@ -419,7 +419,7 @@ func TestRexVMServerDied(t *testing.T) {
 	}
 }
 
-// The tabs smolmesh knows survive a daemon restart.
+// The tabs agentyard knows survive a daemon restart.
 func TestTabsPersisted(t *testing.T) {
 	h := newHarness(t, withStore())
 	h.up("backend")

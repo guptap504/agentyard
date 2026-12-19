@@ -36,12 +36,12 @@ func (l *lockedBuf) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l
 
 // Conn is one dialed link: the ssh (or local link) process and its pipes.
 type Conn struct {
-	R      io.Reader
-	W      io.WriteCloser
-	Proc   *os.Process
-	Stderr *lockedBuf
-	Exited chan struct{}
-	ExitErr error
+	R         io.Reader
+	W         io.WriteCloser
+	Proc      *os.Process
+	Stderr    *lockedBuf
+	Exited    chan struct{}
+	ExitErr   error
 	closeOnce sync.Once
 }
 
@@ -97,14 +97,14 @@ func dialExec(cmd *exec.Cmd) (*Conn, error) {
 // ---- ssh command lines ----
 
 type SSHOpts struct {
-	Port        int
-	ServerAlive int // seconds, 0 = off
-	AliveCount  int
+	Port          int
+	ServerAlive   int // seconds, 0 = off
+	AliveCount    int
 	ControlMaster bool
-	NoMux       bool // -o ControlPath=none: never ride a user's mux
-	TTY         bool // -tt instead of -T (to show why not)
-	Identity    string
-	RemoteCmd   string
+	NoMux         bool // -o ControlPath=none: never ride a user's mux
+	TTY           bool // -tt instead of -T (to show why not)
+	Identity      string
+	RemoteCmd     string
 }
 
 func sshArgs(o SSHOpts) []string {
@@ -177,22 +177,22 @@ type DropEvent struct {
 }
 
 type Local struct {
-	D       *Daemon
-	PeerID  string
-	Mk      func() *exec.Cmd
-	Backoff Backoff
+	D            *Daemon
+	PeerID       string
+	Mk           func() *exec.Cmd
+	Backoff      Backoff
 	HelloTimeout time.Duration
-	logf    func(string, ...any)
+	logf         func(string, ...any)
 
-	mu      sync.Mutex
-	cur     *Session
-	conn    *Conn
-	Drops   []DropEvent
-	Attempts []time.Time
+	mu          sync.Mutex
+	cur         *Session
+	conn        *Conn
+	Drops       []DropEvent
+	Attempts    []time.Time
 	AttemptErrs []string
-	Connects []time.Duration
-	Hold    atomic.Bool
-	up      chan struct{}
+	Connects    []time.Duration
+	Hold        atomic.Bool
+	up          chan struct{}
 }
 
 func NewLocal(d *Daemon, peerID string, mk func() *exec.Cmd, logf func(string, ...any)) *Local {
@@ -243,7 +243,10 @@ func (l *Local) Loop(ctx context.Context) {
 			continue
 		}
 		s := NewSession("link", c.R, c.W, c.Close, l.logf)
-		go func() { <-c.Exited; s.Close(fmt.Errorf("ssh exited: %v %s", c.ExitErr, strings.TrimSpace(c.Stderr.String()))) }()
+		go func() {
+			<-c.Exited
+			s.Close(fmt.Errorf("ssh exited: %v %s", c.ExitErr, strings.TrimSpace(c.Stderr.String())))
+		}()
 		l.mu.Lock()
 		l.cur, l.conn = s, c
 		l.mu.Unlock()
@@ -285,16 +288,16 @@ func (l *Local) attemptErr(e string) {
 // ---- chaos proxy between ssh and sshd ----
 
 type Proxy struct {
-	ln     net.Listener
-	target string
-	mu     sync.Mutex
-	conns  map[*pconn]bool
-	hole   chan struct{} // non-nil while black-holed; closed on heal
-	oneWay bool          // hold one direction only
-	holdToClient bool    // which one: server→client (true) or client→server
-	reject bool
-	bw     int // bytes/s per direction, 0 = unlimited
-	Accepted atomic.Int64
+	ln           net.Listener
+	target       string
+	mu           sync.Mutex
+	conns        map[*pconn]bool
+	hole         chan struct{} // non-nil while black-holed; closed on heal
+	oneWay       bool          // hold one direction only
+	holdToClient bool          // which one: server→client (true) or client→server
+	reject       bool
+	bw           int // bytes/s per direction, 0 = unlimited
+	Accepted     atomic.Int64
 }
 
 type pconn struct{ c, s net.Conn }
@@ -400,11 +403,21 @@ func (p *Proxy) Blackhole() { p.blackhole(false) }
 
 // BlackholeReturn holds only the server→client direction: requests arrive,
 // their acks don't. This is what makes a resend a duplicate.
-func (p *Proxy) BlackholeReturn() { p.blackhole(true); p.mu.Lock(); p.holdToClient = true; p.mu.Unlock() }
+func (p *Proxy) BlackholeReturn() {
+	p.blackhole(true)
+	p.mu.Lock()
+	p.holdToClient = true
+	p.mu.Unlock()
+}
 
 // BlackholeForward holds only client→server: the remote's replies arrive,
 // our acks for them don't, so the remote resends replies.
-func (p *Proxy) BlackholeForward() { p.blackhole(true); p.mu.Lock(); p.holdToClient = false; p.mu.Unlock() }
+func (p *Proxy) BlackholeForward() {
+	p.blackhole(true)
+	p.mu.Lock()
+	p.holdToClient = false
+	p.mu.Unlock()
+}
 
 func (p *Proxy) blackhole(oneWay bool) {
 	p.mu.Lock()
@@ -435,6 +448,6 @@ func (p *Proxy) Heal() {
 	}
 }
 
-func (p *Proxy) SetReject(on bool) { p.mu.Lock(); p.reject = on; p.mu.Unlock() }
+func (p *Proxy) SetReject(on bool)    { p.mu.Lock(); p.reject = on; p.mu.Unlock() }
 func (p *Proxy) SetBandwidth(bps int) { p.mu.Lock(); p.bw = bps; p.mu.Unlock() }
 func (p *Proxy) Close()               { p.ln.Close(); p.Heal(); p.Cut() }

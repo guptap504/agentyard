@@ -37,7 +37,7 @@ const (
 	ReasonNoInputBox      Reason = "no_input_box"     // blocked: the screen shows a dialog or menu, whatever the hooks say
 	// error, with nothing running: the last start failed in a way that
 	// retrying won't fix, so it isn't retried until something changes
-	// (the spec, the template, free space, or smolmesh up/open/restart).
+	// (the spec, the template, free space, or agentyard up/open/restart).
 	ReasonStartFailed Reason = "start_failed"
 	ReasonNoDiskSpace Reason = "no_disk_space" // start_failed, for want of disk space
 	// unknown, for an agent on another host (§7): the link to its host is
@@ -54,7 +54,7 @@ func (r Reason) StartFailed() bool { return r == ReasonStartFailed || r == Reaso
 // was received (guest clocks drift, so the host timestamps).
 type Signal interface{ at() time.Time }
 
-// Hook is one smolmesh hook from the agent's VM. Input is Claude Code's hook
+// Hook is one agentyard hook from the agent's VM. Input is Claude Code's hook
 // stdin JSON.
 type Hook struct {
 	Event string

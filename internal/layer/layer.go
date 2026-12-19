@@ -1,4 +1,4 @@
-// Package layer is smolmesh's catalogue of tool layers (P13, P14): a
+// Package layer is agentyard's catalogue of tool layers (P13, P14): a
 // harness or toolchain at one version, filled once into a folder under
 // <home>/layers and mounted read-only at /opt/layers in every VM that
 // lists it. A template then holds only the image and base packages, so
@@ -31,7 +31,7 @@ const Format = 1
 // layer. Each layer is the folder Mount/<key>.
 const Mount = "/opt/layers"
 
-// Dir is the layers folder under the smolmesh home.
+// Dir is the layers folder under the agentyard home.
 const Dir = "layers"
 
 // Layer is one tool at one version for one guest architecture.
@@ -194,7 +194,7 @@ mv "$(find /tmp/py -mindepth 1 -maxdepth 1 -type d -name 'cpython-*' | head -1)"
 # both, and curses falls back to the system's.
 rm -rf "$L/python/share/terminfo"
 cd "$L/python/bin" && { [ -e python ] || ln -s python3 python; }
-for d in "$L"/python/lib/python3.*/; do printf '[externally-managed]\nError=This Python is a read-only smolmesh layer: make a venv first (python3 -m venv .venv), or use uv.\n' > "$d/EXTERNALLY-MANAGED"; done
+for d in "$L"/python/lib/python3.*/; do printf '[externally-managed]\nError=This Python is a read-only agentyard layer: make a venv first (python3 -m venv .venv), or use uv.\n' > "$d/EXTERNALLY-MANAGED"; done
 "$L/python/bin/python3" --version | grep -F 'Python %s'`, uvFill, v, v),
 			Hosts: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"},
 		}
@@ -216,7 +216,7 @@ export PYENV_ROOT="$L/pyenv"
 "$PYENV_ROOT/bin/pyenv" install %s
 "$PYENV_ROOT/bin/pyenv" versions --bare | head -1 > "$PYENV_ROOT/version"
 "$PYENV_ROOT/bin/pyenv" rehash
-for d in "$PYENV_ROOT"/versions/*/lib/python3.*/; do printf '[externally-managed]\nError=This Python is a read-only smolmesh layer: make a venv first (python3 -m venv .venv).\n' > "$d/EXTERNALLY-MANAGED"; done
+for d in "$PYENV_ROOT"/versions/*/lib/python3.*/; do printf '[externally-managed]\nError=This Python is a read-only agentyard layer: make a venv first (python3 -m venv .venv).\n' > "$d/EXTERNALLY-MANAGED"; done
 "$PYENV_ROOT/shims/python3" --version | grep -F 'Python %s'`, strings.Join(PyenvBuildDeps, " "), PyenvTag, v, v),
 			Hosts: []string{"deb.debian.org", "github.com", "www.python.org"},
 			Fixed: true,
@@ -303,7 +303,7 @@ func Parse(ref string) (name, version string, err error) {
 	}
 	r, ok := recipes[name]
 	if !ok {
-		return "", "", fmt.Errorf("layer %q: smolmesh has no %s layer (known: %s); install it with toolchain.init instead", ref, name, strings.Join(Known(), ", "))
+		return "", "", fmt.Errorf("layer %q: agentyard has no %s layer (known: %s); install it with toolchain.init instead", ref, name, strings.Join(Known(), ", "))
 	}
 	if !r.version.MatchString(version) {
 		return "", "", fmt.Errorf("layer %q: %s needs an exact version (like %s), since layers are cached by it", ref, name, map[bool]string{true: "1.27.5", false: "9"}[r.version == semver])
@@ -355,7 +355,7 @@ func Resolve(refs []string, arch string) ([]Layer, error) {
 func FillScript(l Layer, out string, needs []string) string {
 	var b strings.Builder
 	b.WriteString("set -eu\n")
-	stage := "/tmp/smolmesh-layer"
+	stage := "/tmp/agentyard-layer"
 	if l.Fixed {
 		stage = l.Guest() // where agents will see it
 	}
@@ -376,7 +376,7 @@ func FillScript(l Layer, out string, needs []string) string {
 	b.WriteString(`cp -a --no-preserve=ownership "$L/." "$O/"
 manifest "$L" > /tmp/layer.want; manifest "$O" > /tmp/layer.got
 if ! cmp -s /tmp/layer.want /tmp/layer.got; then
-  echo "smolmesh: this host's folder didn't keep the layer as Linux wrote it:" >&2
+  echo "agentyard: this host's folder didn't keep the layer as Linux wrote it:" >&2
   dups=$(cut -d' ' -f1 /tmp/layer.want | LC_ALL=C sort -f | uniq -di | head -5)
   [ -z "$dups" ] || echo "  names that differ only in case (the host's disk is case-insensitive): $dups" >&2
   diff /tmp/layer.want /tmp/layer.got | head -10 >&2 || true
@@ -390,11 +390,11 @@ echo "== layer ok: $(wc -l < /tmp/layer.want) paths, $(du -sh "$L" | cut -f1)"
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // ProfileHook is the template's /etc/profile.d script: login shells reset
-// PATH, so they put the agent's layers (SMOLMESH_PATH, set at create)
+// PATH, so they put the agent's layers (AGENTYARD_PATH, set at create)
 // back in front.
-const ProfileHook = `# smolmesh: the agent's tool layers (/opt/layers) stay on the PATH of login shells.
-if [ -n "${SMOLMESH_PATH:-}" ]; then
-  case ":$PATH:" in *":${SMOLMESH_PATH%%:*}:"*) ;; *) PATH="$SMOLMESH_PATH:$PATH"; export PATH ;; esac
+const ProfileHook = `# agentyard: the agent's tool layers (/opt/layers) stay on the PATH of login shells.
+if [ -n "${AGENTYARD_PATH:-}" ]; then
+  case ":$PATH:" in *":${AGENTYARD_PATH%%:*}:"*) ;; *) PATH="$AGENTYARD_PATH:$PATH"; export PATH ;; esac
 fi
 `
 

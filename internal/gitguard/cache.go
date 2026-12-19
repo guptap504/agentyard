@@ -3,7 +3,6 @@ package gitguard
 import (
 	"os"
 	"sync"
-	"syscall"
 )
 
 // Cache keeps what was read from each config file and hook, keyed by the
@@ -40,14 +39,7 @@ func idOf(path string) (fileID, bool) {
 	if err != nil {
 		return fileID{}, false
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return fileID{}, false
-	}
-	return fileID{
-		dev: uint64(st.Dev), ino: st.Ino, size: st.Size, mode: uint32(st.Mode),
-		mtimeNs: fi.ModTime().UnixNano(), ctimeNs: ctimeNs(st),
-	}, true
+	return statID(fi)
 }
 
 func (c *Cache) getConfig(path string, id fileID) ([]keyValue, bool) {

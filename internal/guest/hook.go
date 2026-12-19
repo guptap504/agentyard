@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // HookLimits bound one hook run. A hook must never hold Claude up.
@@ -28,12 +28,12 @@ var DefaultHookLimits = HookLimits{Connect: 250 * time.Millisecond, Total: 400 *
 
 const maxHookInput = 4 << 20
 
-// HookOptions is one `smolmesh guest hook <Event>` run.
+// HookOptions is one `agentyard guest hook <Event>` run.
 type HookOptions struct {
 	Event  string    // the hook event; "" = hook_event_name (agy: hookEventName) from the input
 	Stdin  io.Reader // the hook's JSON input
 	Stdout io.Writer // gets the broker's answer (the SessionStart brief) and nothing else
-	Stderr io.Writer // used only with SMOLMESH_DEBUG
+	Stderr io.Writer // used only with AGENTYARD_DEBUG
 	Getenv func(string) string
 	Start  time.Time     // when the process started; zero = now
 	Limits HookLimits    // zero fields take DefaultHookLimits
@@ -47,7 +47,7 @@ type HookOptions struct {
 // first), and prints what the broker answers (for SessionStart, the brief,
 // which Claude Code adds to the session's context). It never fails and never
 // blocks for longer than the limits: when the broker doesn't ack in time, the
-// hook goes to the spool ($SMOLMESH_STATE/smolmesh-spool.jsonl) and is replayed,
+// hook goes to the spool ($AGENTYARD_STATE/agentyard-spool.jsonl) and is replayed,
 // in order and flagged replayed, by the next hook run that reaches the broker.
 // The caller exits 0 whatever happens.
 func Hook(ctx context.Context, o HookOptions) {
@@ -66,8 +66,8 @@ func Hook(ctx context.Context, o HookOptions) {
 		o.Getenv = os.Getenv
 	}
 	debug := func(format string, args ...any) {
-		if o.Getenv("SMOLMESH_DEBUG") != "" && o.Stderr != nil {
-			fmt.Fprintf(o.Stderr, "smolmesh guest hook: "+format+"\n", args...)
+		if o.Getenv("AGENTYARD_DEBUG") != "" && o.Stderr != nil {
+			fmt.Fprintf(o.Stderr, "agentyard guest hook: "+format+"\n", args...)
 		}
 	}
 	lim := o.Limits
@@ -108,20 +108,20 @@ func Hook(ctx context.Context, o HookOptions) {
 		debug("no event name")
 		return
 	}
-	sock := envOr(o.Getenv, "SMOLMESH_SOCK", DefaultSock)
+	sock := envOr(o.Getenv, "AGENTYARD_SOCK", DefaultSock)
 	if _, err := os.Stat(sock); err != nil {
-		debug("no agent socket: %v", err) // not in a smolmesh VM: nothing to report to
+		debug("no agent socket: %v", err) // not in a agentyard VM: nothing to report to
 		return
 	}
 	tty := controllingTTY
 	if o.TTY != nil {
 		tty = o.TTY
 	}
-	params := wire.HookParams{AgentHint: o.Getenv("SMOLMESH_AGENT"), Event: event, SentNs: start.UnixNano(), Input: input, TTY: tty(), Harness: o.Harness}
+	params := wire.HookParams{AgentHint: o.Getenv("AGENTYARD_AGENT"), Event: event, SentNs: start.UnixNano(), Input: input, TTY: tty(), Harness: o.Harness}
 
 	// Hold the spool for the whole run, so hooks stay in order. Give up on
 	// it halfway through the budget rather than lose the hook.
-	path := filepath.Join(envOr(o.Getenv, "SMOLMESH_STATE", DefaultState), SpoolName)
+	path := filepath.Join(envOr(o.Getenv, "AGENTYARD_STATE", DefaultState), SpoolName)
 	sp, err := openSpool(path, start.Add(budget/2))
 	if err != nil {
 		debug("spool unavailable, sending unordered: %v", err)

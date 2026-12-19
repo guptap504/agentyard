@@ -3,7 +3,7 @@
     "name": "backend",
     "kind": "project",
     "path": "$HOME/code/backend",
-    "spec_file": "~/code/backend/.smolmesh.yaml",
+    "spec_file": "~/code/backend/.agentyard.yaml",
     "harness": "claude",
     "model": "opus",
     "description": "Go/Postgres API service; owns the OpenAPI schema.",
@@ -29,7 +29,7 @@
       }
     ],
     "toolchain": {
-      "image": "ghcr.io/smolmesh/agent-base:latest",
+      "image": "ghcr.io/agentyard/agent-base:latest",
       "init": [
         "apk add go postgresql-client"
       ],
@@ -132,13 +132,13 @@
     "warnings": []
   },
   "template": {
-    "hash": "24afa0b3fda5",
-    "path": "$HOME/.smolmesh/templates/24afa0b3fda5.smolmachine",
+    "hash": "d3ad78bca155",
+    "path": "$HOME/.agentyard/templates/d3ad78bca155.smolmachine",
     "inputs": {
       "format": 8,
       "harness": "",
       "harness_version": "",
-      "image": "ghcr.io/smolmesh/agent-base:latest",
+      "image": "ghcr.io/agentyard/agent-base:latest",
       "init": [
         "apk add go postgresql-client"
       ],
@@ -150,13 +150,13 @@
   "plan": {
     "address": "backend",
     "template": {
-      "hash": "24afa0b3fda5",
-      "path": "$HOME/.smolmesh/templates/24afa0b3fda5.smolmachine",
+      "hash": "d3ad78bca155",
+      "path": "$HOME/.agentyard/templates/d3ad78bca155.smolmachine",
       "inputs": {
         "format": 8,
         "harness": "",
         "harness_version": "",
-        "image": "ghcr.io/smolmesh/agent-base:latest",
+        "image": "ghcr.io/agentyard/agent-base:latest",
         "init": [
           "apk add go postgresql-client"
         ],
@@ -164,17 +164,17 @@
           "@modelcontextprotocol/server-postgres"
         ]
       },
-      "build_dir": "$HOME/.smolmesh/templates/build/24afa0b3fda5",
+      "build_dir": "$HOME/.agentyard/templates/build/d3ad78bca155",
       "files": [
         {
-          "path": "$HOME/.smolmesh/templates/build/24afa0b3fda5/Smolfile",
+          "path": "$HOME/.agentyard/templates/build/d3ad78bca155/Smolfile",
           "purpose": "build machine: image, init",
-          "content": "# smolmesh template 24afa0b3fda5: toolchain only, no secrets, no logins.\nimage = \"ghcr.io/smolmesh/agent-base:latest\"\nnet = true  # for init only; every instance gets an explicit egress allowlist\nworkdir = \"/workspace\"\n\n[dev]\nvolumes = [\"$HOME/.smolmesh/templates/build/24afa0b3fda5:/smolmesh-build:ro\"]\ninit = [\"sh /smolmesh-build/init.sh\"]\n"
+          "content": "# agentyard template d3ad78bca155: toolchain only, no secrets, no logins.\nimage = \"ghcr.io/agentyard/agent-base:latest\"\nnet = true  # for init only; every instance gets an explicit egress allowlist\nworkdir = \"/workspace\"\n\n[dev]\nvolumes = [\"$HOME/.agentyard/templates/build/d3ad78bca155:/agentyard-build:ro\"]\ninit = [\"sh /agentyard-build/init.sh\"]\n"
         },
         {
-          "path": "$HOME/.smolmesh/templates/build/24afa0b3fda5/init.sh",
+          "path": "$HOME/.agentyard/templates/build/d3ad78bca155/init.sh",
           "purpose": "toolchain install: base packages, spec init, MCP packages (claude 2.1.351 is a layer)",
-          "content": "#!/bin/sh\n# smolmesh template init: toolchain only. Never writes credentials.\nset -eux\nif command -v apt-get >/dev/null 2>&1; then\n  export DEBIAN_FRONTEND=noninteractive\n  apt-get update -qq\n  apt-get install -yqq --no-install-recommends ca-certificates curl git ripgrep openssh-client procps less jq util-linux libatomic1 make build-essential vim libreadline8t64 nodejs npm >/dev/null\nfi\nid agent >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash agent\nmkdir -p /state /workspace && chown agent:agent /state\napk add go postgresql-client\nnpm install -g @modelcontextprotocol/server-postgres\ngit config --system --add safe.directory '*'\ncat > /etc/profile.d/smolmesh-layers.sh <<'SMOLMESH_EOF'\n# smolmesh: the agent's tool layers (/opt/layers) stay on the PATH of login shells.\nif [ -n \"${SMOLMESH_PATH:-}\" ]; then\n  case \":$PATH:\" in *\":${SMOLMESH_PATH%%:*}:\"*) ;; *) PATH=\"$SMOLMESH_PATH:$PATH\"; export PATH ;; esac\nfi\nSMOLMESH_EOF\n{ echo \"harness=layer\"; echo \"built=$(date -u +%Y-%m-%dT%H:%M:%SZ)\"; } > /etc/smolmesh-template\nif command -v apt-get >/dev/null 2>&1; then apt-get clean; rm -rf /var/lib/apt/lists/*; fi\nrm -rf /home/agent/.claude /home/agent/.claude.json /root/.claude /root/.claude.json /tmp/* /root/.cache /home/agent/.cache /root/.config/go\n"
+          "content": "#!/bin/sh\n# agentyard template init: toolchain only. Never writes credentials.\nset -eux\nif command -v apt-get >/dev/null 2>&1; then\n  export DEBIAN_FRONTEND=noninteractive\n  apt-get update -qq\n  apt-get install -yqq --no-install-recommends ca-certificates curl git ripgrep openssh-client procps less jq util-linux libatomic1 make build-essential vim libreadline8t64 nodejs npm >/dev/null\nfi\nid agent >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash agent\nmkdir -p /state /workspace && chown agent:agent /state\napk add go postgresql-client\nnpm install -g @modelcontextprotocol/server-postgres\ngit config --system --add safe.directory '*'\ncat > /etc/profile.d/agentyard-layers.sh <<'AGENTYARD_EOF'\n# agentyard: the agent's tool layers (/opt/layers) stay on the PATH of login shells.\nif [ -n \"${AGENTYARD_PATH:-}\" ]; then\n  case \":$PATH:\" in *\":${AGENTYARD_PATH%%:*}:\"*) ;; *) PATH=\"$AGENTYARD_PATH:$PATH\"; export PATH ;; esac\nfi\nAGENTYARD_EOF\n{ echo \"harness=layer\"; echo \"built=$(date -u +%Y-%m-%dT%H:%M:%SZ)\"; } > /etc/agentyard-template\nif command -v apt-get >/dev/null 2>&1; then apt-get clean; rm -rf /var/lib/apt/lists/*; fi\nrm -rf /home/agent/.claude /home/agent/.claude.json /root/.claude /root/.claude.json /tmp/* /root/.cache /home/agent/.cache /root/.config/go\n"
         }
       ],
       "build": [
@@ -184,9 +184,9 @@
             "machine",
             "create",
             "--name",
-            "smolmesh-build-24afa0b3fda5",
+            "agentyard-build-d3ad78bca155",
             "--smolfile",
-            "$HOME/.smolmesh/templates/build/24afa0b3fda5/Smolfile"
+            "$HOME/.agentyard/templates/build/d3ad78bca155/Smolfile"
           ]
         },
         {
@@ -195,7 +195,7 @@
             "machine",
             "start",
             "--name",
-            "smolmesh-build-24afa0b3fda5"
+            "agentyard-build-d3ad78bca155"
           ]
         },
         {
@@ -204,7 +204,7 @@
             "machine",
             "stop",
             "--name",
-            "smolmesh-build-24afa0b3fda5"
+            "agentyard-build-d3ad78bca155"
           ]
         },
         {
@@ -213,7 +213,7 @@
             "machine",
             "update",
             "--name",
-            "smolmesh-build-24afa0b3fda5",
+            "agentyard-build-d3ad78bca155",
             "--outbound-localhost-only"
           ]
         },
@@ -223,9 +223,9 @@
             "pack",
             "create",
             "--from-vm",
-            "smolmesh-build-24afa0b3fda5",
+            "agentyard-build-d3ad78bca155",
             "-o",
-            "$HOME/.smolmesh/templates/24afa0b3fda5"
+            "$HOME/.agentyard/templates/d3ad78bca155"
           ]
         },
         {
@@ -234,7 +234,7 @@
             "machine",
             "delete",
             "--name",
-            "smolmesh-build-24afa0b3fda5",
+            "agentyard-build-d3ad78bca155",
             "-f"
           ]
         }
@@ -254,8 +254,8 @@
             "downloads.claude.ai"
           ],
           "key": "claude-2.1.351-arm64-b122f105",
-          "path": "$HOME/.smolmesh/layers/claude-2.1.351-arm64-b122f105",
-          "staging": "$HOME/.smolmesh/layers/.fill-claude-2.1.351-arm64-b122f105",
+          "path": "$HOME/.agentyard/layers/claude-2.1.351-arm64-b122f105",
+          "staging": "$HOME/.agentyard/layers/.fill-claude-2.1.351-arm64-b122f105",
           "cmds": [
             {
               "argv": [
@@ -263,15 +263,15 @@
                 "machine",
                 "create",
                 "--name",
-                "smolmesh-layer-claude-2-1-351-arm64-b122f105",
+                "agentyard-layer-claude-2-1-351-arm64-b122f105",
                 "--from",
-                "$HOME/.smolmesh/templates/24afa0b3fda5.smolmachine",
+                "$HOME/.agentyard/templates/d3ad78bca155.smolmachine",
                 "-u",
                 "root",
                 "-v",
-                "$HOME/.smolmesh/layers/.fill-claude-2.1.351-arm64-b122f105:/out",
+                "$HOME/.agentyard/layers/.fill-claude-2.1.351-arm64-b122f105:/out",
                 "-v",
-                "$HOME/.smolmesh/layers:/opt/layers:ro",
+                "$HOME/.agentyard/layers:/opt/layers:ro",
                 "--allow-host",
                 "claude.ai",
                 "--allow-host",
@@ -284,7 +284,7 @@
                 "machine",
                 "start",
                 "--name",
-                "smolmesh-layer-claude-2-1-351-arm64-b122f105"
+                "agentyard-layer-claude-2-1-351-arm64-b122f105"
               ]
             },
             {
@@ -293,13 +293,13 @@
                 "machine",
                 "exec",
                 "--name",
-                "smolmesh-layer-claude-2-1-351-arm64-b122f105",
+                "agentyard-layer-claude-2-1-351-arm64-b122f105",
                 "-u",
                 "root",
                 "--",
                 "sh",
                 "-c",
-                "set -eu\nL='/tmp/smolmesh-layer' ARCH=arm64\nexport L ARCH\nrm -rf \"$L\" && mkdir -p \"$L\"\necho '== filling layer claude-2.1.351-arm64-b122f105 (Claude Code 2.1.351)'\n(\nset -x\nexport HOME=/tmp/claude-home DISABLE_AUTOUPDATER=1\nmkdir -p \"$HOME\" \"$L/bin\"\ncurl -fsSL https://claude.ai/install.sh | bash -s -- 2.1.351\ncp -L \"$HOME/.local/bin/claude\" \"$L/bin/claude\"\n\"$L/bin/claude\" --version | grep -F 2.1.351\n)\nchmod -R a+rX \"$L\"\nmanifest() { (cd \"$1\" && find . -mindepth 1 \\( -type l -printf '%P l %l\\n' \\) -o \\( -type f -printf '%P f %m %s\\n' \\) -o -printf '%P %y %m\\n' | LC_ALL=C sort); }\nO='/out'\ncp -a --no-preserve=ownership \"$L/.\" \"$O/\"\nmanifest \"$L\" > /tmp/layer.want; manifest \"$O\" > /tmp/layer.got\nif ! cmp -s /tmp/layer.want /tmp/layer.got; then\n  echo \"smolmesh: this host's folder didn't keep the layer as Linux wrote it:\" >&2\n  dups=$(cut -d' ' -f1 /tmp/layer.want | LC_ALL=C sort -f | uniq -di | head -5)\n  [ -z \"$dups\" ] || echo \"  names that differ only in case (the host's disk is case-insensitive): $dups\" >&2\n  diff /tmp/layer.want /tmp/layer.got | head -10 >&2 || true\n  exit 3\nfi\necho \"== layer ok: $(wc -l < /tmp/layer.want) paths, $(du -sh \"$L\" | cut -f1)\"\n"
+                "set -eu\nL='/tmp/agentyard-layer' ARCH=arm64\nexport L ARCH\nrm -rf \"$L\" && mkdir -p \"$L\"\necho '== filling layer claude-2.1.351-arm64-b122f105 (Claude Code 2.1.351)'\n(\nset -x\nexport HOME=/tmp/claude-home DISABLE_AUTOUPDATER=1\nmkdir -p \"$HOME\" \"$L/bin\"\ncurl -fsSL https://claude.ai/install.sh | bash -s -- 2.1.351\ncp -L \"$HOME/.local/bin/claude\" \"$L/bin/claude\"\n\"$L/bin/claude\" --version | grep -F 2.1.351\n)\nchmod -R a+rX \"$L\"\nmanifest() { (cd \"$1\" && find . -mindepth 1 \\( -type l -printf '%P l %l\\n' \\) -o \\( -type f -printf '%P f %m %s\\n' \\) -o -printf '%P %y %m\\n' | LC_ALL=C sort); }\nO='/out'\ncp -a --no-preserve=ownership \"$L/.\" \"$O/\"\nmanifest \"$L\" > /tmp/layer.want; manifest \"$O\" > /tmp/layer.got\nif ! cmp -s /tmp/layer.want /tmp/layer.got; then\n  echo \"agentyard: this host's folder didn't keep the layer as Linux wrote it:\" >&2\n  dups=$(cut -d' ' -f1 /tmp/layer.want | LC_ALL=C sort -f | uniq -di | head -5)\n  [ -z \"$dups\" ] || echo \"  names that differ only in case (the host's disk is case-insensitive): $dups\" >&2\n  diff /tmp/layer.want /tmp/layer.got | head -10 >&2 || true\n  exit 3\nfi\necho \"== layer ok: $(wc -l < /tmp/layer.want) paths, $(du -sh \"$L\" | cut -f1)\"\n"
               ]
             },
             {
@@ -308,7 +308,7 @@
                 "machine",
                 "delete",
                 "--name",
-                "smolmesh-layer-claude-2-1-351-arm64-b122f105",
+                "agentyard-layer-claude-2-1-351-arm64-b122f105",
                 "-f"
               ]
             }
@@ -319,9 +319,9 @@
     "instance": {
       "name": "backend-agent",
       "labels": {
-        "smolmesh.agent": "backend",
-        "smolmesh.create": "<create-hash>",
-        "smolmesh.template": "24afa0b3fda5"
+        "agentyard.agent": "backend",
+        "agentyard.create": "<create-hash>",
+        "agentyard.template": "d3ad78bca155"
       },
       "start": {
         "argv": [
@@ -351,7 +351,7 @@
             "--name",
             "backend-agent",
             "--from",
-            "$HOME/.smolmesh/templates/24afa0b3fda5.smolmachine",
+            "$HOME/.agentyard/templates/d3ad78bca155.smolmachine",
             "-u",
             "agent",
             "-w",
@@ -363,29 +363,29 @@
             "-v",
             "$HOME/code/backend:/workspace",
             "-v",
-            "$HOME/.smolmesh/state/backend:/state",
+            "$HOME/.agentyard/state/backend:/state",
             "-v",
-            "$HOME/.smolmesh/guest:/opt/smolmesh:ro",
+            "$HOME/.agentyard/guest:/opt/agentyard:ro",
             "-v",
-            "$HOME/.smolmesh/layers:/opt/layers:ro",
+            "$HOME/.agentyard/layers:/opt/layers:ro",
             "-e",
             "PATH=/opt/layers/claude-2.1.351-arm64-b122f105/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "-e",
-            "SMOLMESH_PATH=/opt/layers/claude-2.1.351-arm64-b122f105/bin",
+            "AGENTYARD_PATH=/opt/layers/claude-2.1.351-arm64-b122f105/bin",
             "-e",
             "CLAUDE_CONFIG_DIR=/state/claude",
             "-e",
             "USER=agent",
             "-e",
-            "SMOLMESH_AGENT=backend",
+            "AGENTYARD_AGENT=backend",
             "-e",
-            "GIT_AUTHOR_NAME=backend (smolmesh)",
+            "GIT_AUTHOR_NAME=backend (agentyard)",
             "-e",
-            "GIT_AUTHOR_EMAIL=backend-agent@smolmesh.invalid",
+            "GIT_AUTHOR_EMAIL=backend-agent@agentyard.invalid",
             "-e",
-            "GIT_COMMITTER_NAME=backend (smolmesh)",
+            "GIT_COMMITTER_NAME=backend (agentyard)",
             "-e",
-            "GIT_COMMITTER_EMAIL=backend-agent@smolmesh.invalid",
+            "GIT_COMMITTER_EMAIL=backend-agent@agentyard.invalid",
             "-e",
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
             "-e",
@@ -407,19 +407,19 @@
             "--allow-host",
             "mcp.linear.app",
             "--mount-socket",
-            "$HOME/.smolmesh/agents/backend.sock:/run/smolmesh.sock",
+            "$HOME/.agentyard/agents/backend.sock:/run/agentyard.sock",
             "--secret-file",
-            "SMOLMESH_CLAUDE_TOKEN=$HOME/.smolmesh/secrets/claude-access-token",
+            "AGENTYARD_CLAUDE_TOKEN=$HOME/.agentyard/secrets/claude-access-token",
             "--credential",
-            "claude=SMOLMESH_CLAUDE_TOKEN@api.anthropic.com",
+            "claude=AGENTYARD_CLAUDE_TOKEN@api.anthropic.com",
             "--label",
-            "smolmesh.agent=backend",
+            "agentyard.agent=backend",
             "--label",
-            "smolmesh.template=24afa0b3fda5",
+            "agentyard.template=d3ad78bca155",
             "--label",
-            "smolmesh.create=<create-hash>",
+            "agentyard.create=<create-hash>",
             "--label",
-            "smolmesh.home=<home-id>"
+            "agentyard.home=<home-id>"
           ]
         },
         {
@@ -435,33 +435,33 @@
     },
     "render": [
       {
-        "path": "$HOME/.smolmesh/state/backend/claude/settings.json",
-        "purpose": "smolmesh hooks (21 events), permission mode bypassPermissions",
-        "content": "{\n  \"disableAutoMode\": \"disable\",\n  \"env\": {\n    \"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC\": \"1\",\n    \"CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL\": \"1\",\n    \"DISABLE_AUTOUPDATER\": \"1\",\n    \"ENABLE_CLAUDEAI_MCP_SERVERS\": \"false\"\n  },\n  \"hooks\": {\n    \"Elicitation\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook Elicitation\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"ElicitationResult\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook ElicitationResult\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Interrupt\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook Interrupt\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Notification\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook Notification\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PermissionDenied\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook PermissionDenied\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PermissionRequest\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook PermissionRequest\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PostCompact\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook PostCompact\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PostToolBatch\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook PostToolBatch\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook PostToolUse\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PostToolUseFailure\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook PostToolUseFailure\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PreCompact\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook PreCompact\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook PreToolUse\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"SessionEnd\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook SessionEnd\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook SessionStart\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook Stop\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"StopFailure\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook StopFailure\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"SubagentStart\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook SubagentStart\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"SubagentStop\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook SubagentStop\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"TeammateIdle\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook TeammateIdle\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptExpansion\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook UserPromptExpansion\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/smolmesh/smolmesh guest hook UserPromptSubmit\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ]\n  },\n  \"permissions\": {\n    \"defaultMode\": \"bypassPermissions\",\n    \"disableAutoMode\": \"disable\"\n  },\n  \"skipDangerousModePermissionPrompt\": true\n}\n"
+        "path": "$HOME/.agentyard/state/backend/claude/settings.json",
+        "purpose": "agentyard hooks (21 events), permission mode bypassPermissions",
+        "content": "{\n  \"disableAutoMode\": \"disable\",\n  \"env\": {\n    \"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC\": \"1\",\n    \"CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL\": \"1\",\n    \"DISABLE_AUTOUPDATER\": \"1\",\n    \"ENABLE_CLAUDEAI_MCP_SERVERS\": \"false\"\n  },\n  \"hooks\": {\n    \"Elicitation\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook Elicitation\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"ElicitationResult\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook ElicitationResult\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Interrupt\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook Interrupt\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Notification\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook Notification\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PermissionDenied\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook PermissionDenied\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PermissionRequest\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook PermissionRequest\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PostCompact\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook PostCompact\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PostToolBatch\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook PostToolBatch\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook PostToolUse\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PostToolUseFailure\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook PostToolUseFailure\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PreCompact\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook PreCompact\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook PreToolUse\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"SessionEnd\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook SessionEnd\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook SessionStart\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook Stop\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"StopFailure\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook StopFailure\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"SubagentStart\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook SubagentStart\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"SubagentStop\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook SubagentStop\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"TeammateIdle\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook TeammateIdle\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptExpansion\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook UserPromptExpansion\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/agentyard/agentyard guest hook UserPromptSubmit\",\n            \"timeout\": 5,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ]\n  },\n  \"permissions\": {\n    \"defaultMode\": \"bypassPermissions\",\n    \"disableAutoMode\": \"disable\"\n  },\n  \"skipDangerousModePermissionPrompt\": true\n}\n"
       },
       {
-        "path": "$HOME/.smolmesh/state/backend/claude/.claude.json",
+        "path": "$HOME/.agentyard/state/backend/claude/.claude.json",
         "purpose": "merged into the existing file: onboarding done, /workspace trusted, MCP servers",
-        "content": "{\n  \"bypassPermissionsModeAccepted\": true,\n  \"hasCompletedOnboarding\": true,\n  \"lastOnboardingVersion\": \"2.1.351\",\n  \"mcpServers\": {\n    \"linear\": {\n      \"type\": \"http\",\n      \"url\": \"https://mcp.linear.app/mcp\"\n    },\n    \"postgres\": {\n      \"args\": [\n        \"-y\",\n        \"@modelcontextprotocol/server-postgres\",\n        \"postgresql://localhost/dev\"\n      ],\n      \"command\": \"npx\",\n      \"type\": \"stdio\"\n    },\n    \"smolmesh\": {\n      \"args\": [\n        \"guest\",\n        \"mcp\"\n      ],\n      \"command\": \"/opt/smolmesh/smolmesh\",\n      \"type\": \"stdio\"\n    }\n  },\n  \"projects\": {\n    \"/workspace\": {\n      \"hasTrustDialogAccepted\": true\n    }\n  },\n  \"theme\": \"dark\"\n}\n"
+        "content": "{\n  \"bypassPermissionsModeAccepted\": true,\n  \"hasCompletedOnboarding\": true,\n  \"lastOnboardingVersion\": \"2.1.351\",\n  \"mcpServers\": {\n    \"agentyard\": {\n      \"args\": [\n        \"guest\",\n        \"mcp\"\n      ],\n      \"command\": \"/opt/agentyard/agentyard\",\n      \"type\": \"stdio\"\n    },\n    \"linear\": {\n      \"type\": \"http\",\n      \"url\": \"https://mcp.linear.app/mcp\"\n    },\n    \"postgres\": {\n      \"args\": [\n        \"-y\",\n        \"@modelcontextprotocol/server-postgres\",\n        \"postgresql://localhost/dev\"\n      ],\n      \"command\": \"npx\",\n      \"type\": \"stdio\"\n    }\n  },\n  \"projects\": {\n    \"/workspace\": {\n      \"hasTrustDialogAccepted\": true\n    }\n  },\n  \"theme\": \"dark\"\n}\n"
       },
       {
-        "path": "$HOME/.smolmesh/state/backend/claude/.credentials.json",
+        "path": "$HOME/.agentyard/state/backend/claude/.credentials.json",
         "purpose": "subscription login with the placeholder as accessToken and no refresh token (re-rendered at every create)"
       },
       {
-        "path": "$HOME/.smolmesh/state/backend/claude/CLAUDE.md",
+        "path": "$HOME/.agentyard/state/backend/claude/CLAUDE.md",
         "purpose": "the spec's instructions (the repo's own CLAUDE.md is still read)",
         "content": "When another project asks for an API change, update openapi.yaml and reply with the diff.\n"
       }
     ],
     "credentials": [
       {
-        "env": "SMOLMESH_CLAUDE_TOKEN",
+        "env": "AGENTYARD_CLAUDE_TOKEN",
         "hosts": [
           "api.anthropic.com"
         ],
         "source": "the host's Claude Code login (macOS Keychain): access token only, never the refresh token; rewritten before it expires",
-        "file": "$HOME/.smolmesh/secrets/claude-access-token",
+        "file": "$HOME/.agentyard/secrets/claude-access-token",
         "in_vm": "a placeholder (also the accessToken in .credentials.json); smolvm swaps in the token on requests to api.anthropic.com"
       }
     ],

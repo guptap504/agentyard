@@ -8,7 +8,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/guptap504/agentyard/internal/driver"
 )
 
 // Rex is a fake Rex server. Each block shows a Claude-like screen: an input
@@ -49,7 +49,7 @@ type session struct {
 	removed   bool
 	attached  bool
 	focused   string
-	terminals []string // blocks a smolmesh attach terminal owns
+	terminals []string // blocks a agentyard attach terminal owns
 	watchers  map[int]func(driver.Event)
 }
 
@@ -560,7 +560,7 @@ func (r *Rex) Attach(sessionID string, attached bool, focused string) {
 	}
 }
 
-// AttachTerminal says which of the session's blocks a `smolmesh attach`
+// AttachTerminal says which of the session's blocks a `agentyard attach`
 // terminal owns (none: nobody is attached that way).
 func (r *Rex) AttachTerminal(sessionID string, blocks ...string) {
 	r.mu.Lock()

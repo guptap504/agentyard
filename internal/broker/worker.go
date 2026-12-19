@@ -12,16 +12,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/checkpoint"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/disk"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/checkpoint"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // lifecycle: ephemeral (PLAN.md §2, spikes/10-ephemeral). An ephemeral
@@ -36,11 +36,11 @@ import (
 // The task is retargeted to the worker (Task.To), so replies, get_task,
 // cancels and stops work as for any agent. A worker's a2a_reply is held
 // until its turn ends; then its commits are bundled in the VM, verified
-// and fetched into the project as smolmesh/<task> on the host, and the
+// and fetched into the project as agentyard/<task> on the host, and the
 // reply goes out with the branch and commit. The user's checkout is never
 // written. Then the worker is removed: VM, clone, state and socket, unless
 // a person touched it (kept until its window closes) or its task failed
-// with keep_failed (kept until smolmesh discard).
+// with keep_failed (kept until agentyard discard).
 
 // workerFloor is the free space under which no new worker is made: its
 // tasks queue until there's room.
@@ -65,7 +65,7 @@ type workerState struct {
 	reply   *wire.ReplyParams
 	landing bool
 	landed  bool
-	commit  string // what landed on smolmesh/<task>; "" with landed: no commits
+	commit  string // what landed on agentyard/<task>; "" with landed: no commits
 	landErr string
 	kept    string // why it's kept (kept*); "" while it isn't
 	removed bool   // cleanup has begun
@@ -109,9 +109,9 @@ func (b *Broker) dispatches(a *agent) bool {
 func (b *Broker) workerRefusal(a *agent) error {
 	switch {
 	case a.worker != nil:
-		return fmt.Errorf("%s is a worker: it starts with its task, and smolmesh discard %s removes it", a.addr, a.addr)
+		return fmt.Errorf("%s is a worker: it starts with its task, and agentyard discard %s removes it", a.addr, a.addr)
 	case b.dispatches(a):
-		return fmt.Errorf("%s is ephemeral: it has no agent to start; each task sent to it gets its own worker (smolmesh list shows them as %s#<task>)", a.addr, a.addr)
+		return fmt.Errorf("%s is ephemeral: it has no agent to start; each task sent to it gets its own worker (agentyard list shows them as %s#<task>)", a.addr, a.addr)
 	}
 	return nil
 }
@@ -143,7 +143,7 @@ func (b *Broker) busyWorkers(project string) (mine, all int) {
 	return mine, all
 }
 
-// freeSpace is the free space on the smolmesh home's volume.
+// freeSpace is the free space on the agentyard home's volume.
 func (b *Broker) freeSpace() (int64, error) {
 	if b.cfg.FreeSpace != nil {
 		return b.cfg.FreeSpace(b.cfg.Dir)
@@ -202,7 +202,7 @@ func (b *Broker) dispatchOnce(a *agent) bool {
 		case all >= maxAll:
 			why = fmt.Sprintf("queued (%d workers busy on this host, max_workers %d)", all, maxAll)
 		case ferr == nil && free < workerFloor:
-			why = fmt.Sprintf("queued (only %s free; a new worker needs %s: smolmesh clean shows what it can free)", disk.Human(free), disk.Human(workerFloor))
+			why = fmt.Sprintf("queued (only %s free; a new worker needs %s: agentyard clean shows what it can free)", disk.Human(free), disk.Human(workerFloor))
 		}
 		if why != "" {
 			if key := "workers|" + why; d.heldWhy != key {
@@ -331,7 +331,7 @@ func (b *Broker) gitObjectsOf(a *agent) string {
 }
 
 // workerWorkspace is a worker's start step between its spec and its
-// template: its git clone --shared of the project on smolmesh/<task> at
+// template: its git clone --shared of the project on agentyard/<task> at
 // its base (kept from an earlier start), its result dir, its socket, and
 // a copy of the project agent's Claude memory for a new state dir. It
 // returns the plan, made again if the clone borrows from somewhere else
@@ -454,7 +454,7 @@ func (b *Broker) workerDelivery(w *agent, t *Task) *delivery {
 	if ws.dirty {
 		dirty = fmt.Sprintf(" Uncommitted changes in the user's checkout of %s are not in this copy.", ws.project)
 	}
-	body := fmt.Sprintf("%s\n\n(smolmesh: task %s from %s. You are a fresh worker for %s, made for this task only: /workspace is a git clone of the project on branch %s, from %s.%s Commit your work on %s. When done, call a2a_reply once with task_id %q, a summary %s can act on, and artifacts {files, tests, deviations, breaking}: deviations is anything you did differently from what was asked, breaking is any contract change. smolmesh then lands your commits in the project as branch %s and adds the branch and commit to your reply. Anything not committed is discarded with this worker.)",
+	body := fmt.Sprintf("%s\n\n(agentyard: task %s from %s. You are a fresh worker for %s, made for this task only: /workspace is a git clone of the project on branch %s, from %s.%s Commit your work on %s. When done, call a2a_reply once with task_id %q, a summary %s can act on, and artifacts {files, tests, deviations, breaking}: deviations is anything you did differently from what was asked, breaking is any contract change. agentyard then lands your commits in the project as branch %s and adds the branch and commit to your reply. Anything not committed is discarded with this worker.)",
 		t.Message, t.ID, t.From, ws.project, branch, shortSHA(ws.base), dirty, branch, t.ID, t.From, branch)
 	return b.newDelivery(kindTask, t.From, t, body)
 }
@@ -467,7 +467,7 @@ func (b *Broker) workerBrief(a *agent) string {
 		from = " from `" + t.From + "`"
 	}
 	var w strings.Builder
-	fmt.Fprintf(&w, "smolmesh brief (replaces any earlier smolmesh brief): you are `%s`, a worker for the project `%s`, made for one task (%s%s) in a smolmesh mesh of project agents. /workspace is a fresh git clone of the project on branch %s; the user's own checkout isn't here, and nothing outside your commits survives the task.",
+	fmt.Fprintf(&w, "agentyard brief (replaces any earlier agentyard brief): you are `%s`, a worker for the project `%s`, made for one task (%s%s) in a agentyard mesh of project agents. /workspace is a fresh git clone of the project on branch %s; the user's own checkout isn't here, and nothing outside your commits survives the task.",
 		a.addr, ws.project, ws.task, from, spec.WorkerBranch(ws.task))
 	var ro []string
 	for _, r := range s.Reads {
@@ -478,7 +478,7 @@ func (b *Broker) workerBrief(a *agent) string {
 	if len(ro) > 0 {
 		fmt.Fprintf(&w, " Read-only copies of other projects are mounted for you: %s.", strings.Join(ro, ", "))
 	}
-	fmt.Fprintf(&w, " Messages that start with `[a2a · from <agent> · task %s]` are your task: do the work, commit it on %s, then call a2a_reply(task_id, summary, artifacts) once; smolmesh lands your branch in the project and sends the reply with its commit."+
+	fmt.Fprintf(&w, " Messages that start with `[a2a · from <agent> · task %s]` are your task: do the work, commit it on %s, then call a2a_reply(task_id, summary, artifacts) once; agentyard lands your branch in the project and sends the reply with its commit."+
 		" You can't delegate: a2a_send_task, a2a_list_peers and a2a_cancel_task aren't available to workers. a2a_get_task shows your task, and a2a_check_inbox its full text.", ws.task, spec.WorkerBranch(ws.task))
 	return w.String()
 }
@@ -513,7 +513,7 @@ func (b *Broker) holdWorkerReply(caller string, t *Task, p wire.ReplyParams) (wi
 	b.note(caller, progress.OpWorker, progress.StepLand, fmt.Sprintf("%s replied to %s; its commits land as %s once its turn ends", caller, t.ID, branch), map[string]any{progress.DetailTask: t.ID, "branch": branch})
 	b.persistLocked()
 	return wire.ReplyResult{OK: true, TaskID: t.ID, DeliveredTo: t.From,
-		Note: fmt.Sprintf("Received. When this turn ends, smolmesh lands your commits on %s in the project and sends your reply to %s with the branch and commit. Make no more changes; end your turn now.", branch, t.From)}, true
+		Note: fmt.Sprintf("Received. When this turn ends, agentyard lands your commits on %s in the project and sends your reply to %s with the branch and commit. Make no more changes; end your turn now.", branch, t.From)}, true
 }
 
 // landable reports whether a worker's turn is over, so its commits can be
@@ -560,7 +560,7 @@ func (b *Broker) workerTick() {
 			b.persistLocked()
 		case t.Status != wire.TaskCompleted && w.policy().Ephemeral != nil && w.policy().Ephemeral.KeepFailed:
 			ws.kept = keptFailed
-			b.note(w.addr, progress.OpWorker, progress.StepCleanup, fmt.Sprintf("%s %s, and keep_failed is set: the worker is kept (VM %s, workspace %s); smolmesh discard %s removes it", t.ID, t.Status, w.spec.VMName(), config.AbbrevPath(spec.WorkerClone(b.cfg.Dir, w.spec.Name, ws.task), b.mesh().Home), w.addr), map[string]any{"kept": keptFailed})
+			b.note(w.addr, progress.OpWorker, progress.StepCleanup, fmt.Sprintf("%s %s, and keep_failed is set: the worker is kept (VM %s, workspace %s); agentyard discard %s removes it", t.ID, t.Status, w.spec.VMName(), config.AbbrevPath(spec.WorkerClone(b.cfg.Dir, w.spec.Name, ws.task), b.mesh().Home), w.addr), map[string]any{"kept": keptFailed})
 			b.persistLocked()
 		case w.touched && !b.stoppedNow(w, now):
 			ws.kept = keptTouched
@@ -592,7 +592,7 @@ func (b *Broker) workerTick() {
 
 // relandAndRemove removes a touched worker once its window has closed.
 // A person may have committed more in it after its reply: those commits
-// land first, as a fast-forward of smolmesh/<task>. If they can't, it's
+// land first, as a fast-forward of agentyard/<task>. If they can't, it's
 // kept. Called without the lock.
 func (b *Broker) relandAndRemove(addr string) {
 	b.mu.Lock()
@@ -613,7 +613,7 @@ func (b *Broker) relandAndRemove(addr string) {
 		case err != nil:
 			ws.removed, ws.kept, ws.landErr = false, keptLand, err.Error()
 			progress.NewReporter(b.sink(), addr, progress.OpWorker, b.clk.Now).Fail(progress.StepLand, "couldn't land what was committed in "+addr+" after its reply: "+err.Error(), err,
-				"the worker is kept with its commits; smolmesh discard "+addr+" removes it", map[string]any{"branch": branch})
+				"the worker is kept with its commits; agentyard discard "+addr+" removes it", map[string]any{"branch": branch})
 			b.persistLocked()
 			b.mu.Unlock()
 			b.publish()
@@ -629,7 +629,7 @@ func (b *Broker) relandAndRemove(addr string) {
 
 // landWorker bundles a worker's commits in its VM (started, or recreated
 // cold with the same mounts, if it's down), verifies and fetches the
-// bundle into the project as smolmesh/<task>, and sends its held reply
+// bundle into the project as agentyard/<task>, and sends its held reply
 // with the branch and commit. If they can't land, the task fails and the
 // worker is kept, so nothing is lost. Called without the lock.
 func (b *Broker) landWorker(addr string) {
@@ -662,7 +662,7 @@ func (b *Broker) landWorker(addr string) {
 	if err != nil {
 		ws.landErr, ws.kept = err.Error(), keptLand
 		detail[progress.DetailError] = err.Error()
-		rep.Fail(progress.StepLand, "couldn't land "+addr+"'s commits as "+branch+": "+err.Error(), err, "the worker is kept with its commits; smolmesh discard "+addr+" removes it", detail)
+		rep.Fail(progress.StepLand, "couldn't land "+addr+"'s commits as "+branch+": "+err.Error(), err, "the worker is kept with its commits; agentyard discard "+addr+" removes it", detail)
 		b.failTask(t, fmt.Sprintf("its commits couldn't land as %s (%v); the worker %s is kept with them", branch, err, addr))
 		b.persistLocked()
 		b.mu.Unlock()
@@ -681,7 +681,7 @@ func (b *Broker) landWorker(addr string) {
 		rep.OK(progress.StepLand, fmt.Sprintf("landed %s's commits in %s as %s at %s (your checkout is untouched)", addr, config.AbbrevPath(s.Path, b.mesh().Home), branch, shortSHA(commit)), detail)
 	} else {
 		arts.Branch, arts.Commit = "", ""
-		p.Summary += "\n(smolmesh: the worker made no commits, so no branch was landed.)"
+		p.Summary += "\n(agentyard: the worker made no commits, so no branch was landed.)"
 		rep.OK(progress.StepLand, addr+" made no commits: nothing to land", detail)
 	}
 	p.Artifacts = &arts
@@ -740,7 +740,7 @@ func (b *Broker) bundleAndFetch(s *spec.Spec, vm, branch, base, objects, out str
 	return checkpoint.LandBundle(ctx, s.Path, bundle, branch)
 }
 
-// Discard removes a worker now (smolmesh discard, or smolmesh stop on a
+// Discard removes a worker now (agentyard discard, or agentyard stop on a
 // worker): its task fails if it's still open, and its window, VM, clone,
 // state and socket go, kept or not.
 func (b *Broker) Discard(addr string) error {
@@ -749,9 +749,9 @@ func (b *Broker) Discard(addr string) error {
 	if w == nil || w.worker == nil {
 		b.mu.Unlock()
 		if _, _, ok := spec.ParseWorker(addr); ok {
-			return fmt.Errorf("no worker %s (smolmesh list shows them)", addr)
+			return fmt.Errorf("no worker %s (agentyard list shows them)", addr)
 		}
-		return fmt.Errorf("%s isn't a worker: smolmesh discard takes <project>#<task>", addr)
+		return fmt.Errorf("%s isn't a worker: agentyard discard takes <project>#<task>", addr)
 	}
 	if t := b.tasks[w.worker.task]; t != nil && t.open() {
 		b.failTask(t, "discarded by the user")
@@ -840,7 +840,7 @@ func (b *Broker) removeWorker(addr, why string) error {
 	b.audit(audit.Entry{Kind: "worker_removed", Agent: addr, Task: ws.task, Detail: map[string]any{"why": why, "error": errString(err)}})
 	msg := "removed (" + why + "): " + strings.Join(parts, "; ")
 	if err != nil {
-		rep.Fail(progress.StepCleanup, msg, err, "smolvm machine ls shows what's left; smolmesh clean removes leftovers", detail)
+		rep.Fail(progress.StepCleanup, msg, err, "smolvm machine ls shows what's left; agentyard clean removes leftovers", detail)
 	} else {
 		rep.OK(progress.StepCleanup, msg, detail)
 	}
@@ -912,9 +912,9 @@ func (b *Broker) restoreWorkers(recs map[string]agentRecord) {
 }
 
 // sweepWorkers handles worker VMs at start that no record explains (P10
-// "reconcile the smolmesh.role=worker VMs"): one whose workspace is gone
+// "reconcile the agentyard.role=worker VMs"): one whose workspace is gone
 // is deleted; one with its workspace still there is kept as an orphan,
-// listed, for smolmesh discard. Only this home's VMs are looked at.
+// listed, for agentyard discard. Only this home's VMs are looked at.
 // Called without the lock.
 func (b *Broker) sweepWorkers() {
 	lister, ok := b.cfg.VM.(machineLister)
@@ -952,7 +952,7 @@ func (b *Broker) sweepWorkers() {
 			w := &agent{addr: addr, spec: s, want: s, m: state.New(), tabs: map[string]string{}, worker: &workerState{project: project, task: task, kept: keptOrphan}}
 			w.m.Apply(state.ChildExited{At: b.clk.Now()})
 			b.agents[addr] = w
-			b.note(addr, progress.OpRecover, progress.StepRecover, "found worker VM "+m.Name+" with no record of its task, and its workspace is still there: kept (smolmesh discard "+addr+" removes it)", map[string]any{"vm": m.Name})
+			b.note(addr, progress.OpRecover, progress.StepRecover, "found worker VM "+m.Name+" with no record of its task, and its workspace is still there: kept (agentyard discard "+addr+" removes it)", map[string]any{"vm": m.Name})
 			b.persistLocked()
 			b.mu.Unlock()
 			if m.Running {
@@ -1006,11 +1006,11 @@ func (b *Broker) workerLive(a *agent) *registry.WorkerInfo {
 	case ws.kept == keptTouched:
 		info.Note = "done · touched: close its window to discard"
 	case ws.kept == keptFailed:
-		info.Note = "kept (keep_failed): smolmesh discard " + a.addr + " removes it"
+		info.Note = "kept (keep_failed): agentyard discard " + a.addr + " removes it"
 	case ws.kept == keptLand:
-		info.Note = "kept: its commits couldn't land (" + oneLine(ws.landErr, 80) + "): smolmesh discard " + a.addr + " removes it"
+		info.Note = "kept: its commits couldn't land (" + oneLine(ws.landErr, 80) + "): agentyard discard " + a.addr + " removes it"
 	case ws.kept == keptOrphan:
-		info.Note = "kept: no record of its task: smolmesh discard " + a.addr + " removes it"
+		info.Note = "kept: no record of its task: agentyard discard " + a.addr + " removes it"
 	case ws.landed && ws.commit != "":
 		info.Note = "landed " + branch + " at " + shortSHA(ws.commit)
 	case ws.landed:

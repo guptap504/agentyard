@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/link"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/link"
 )
 
 // Another machine's terminals in the app: its agents' Rex sessions are on
@@ -92,7 +92,7 @@ func (t *tunnels) rexTunnel(ctx context.Context, env Env, h config.Host, remote 
 			if why == "" {
 				why = "ssh exited"
 			}
-			return "", fmt.Errorf("reaching %s's terminals over ssh: %s (smolmesh attach <agent>@%s works in a terminal)", h.Name, why, h.Name)
+			return "", fmt.Errorf("reaching %s's terminals over ssh: %s (agentyard attach <agent>@%s works in a terminal)", h.Name, why, h.Name)
 		case <-ctx.Done():
 			tn.stop()
 			return "", ctx.Err()
@@ -149,12 +149,12 @@ func stopLeftover(local string) {
 	}
 }
 
-// tunnelSocket is where host's tunnel listens here: under the smolmesh
+// tunnelSocket is where host's tunnel listens here: under the agentyard
 // home, or the temp folder when that path is too long for a socket.
 func tunnelSocket(home, host string) string {
 	p := filepath.Join(home, "run", "rex-"+host+".sock")
 	if len(p) > 100 {
-		p = filepath.Join(os.TempDir(), fmt.Sprintf("smolmesh-%d", os.Getuid()), "rex-"+host+".sock")
+		p = filepath.Join(os.TempDir(), fmt.Sprintf("agentyard-%d", os.Getuid()), "rex-"+host+".sock")
 	}
 	return p
 }
@@ -171,7 +171,7 @@ func remoteEndpoint(addr string) (string, error) {
 	case strings.HasPrefix(addr, "/"):
 		return addr, nil
 	case addr == "":
-		return "", errors.New("that machine's daemon didn't say where its Rex server is: update its smolmesh (Machines, Update)")
+		return "", errors.New("that machine's daemon didn't say where its Rex server is: update its agentyard (Machines, Update)")
 	}
 	if _, _, err := net.SplitHostPort(addr); err != nil {
 		return "", fmt.Errorf("bad Rex server address %q", addr)

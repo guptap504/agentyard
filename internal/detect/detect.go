@@ -21,7 +21,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/layer"
+	"github.com/guptap504/agentyard/internal/layer"
 )
 
 // Pinned versions for toolchains whose project files don't name an exact
@@ -61,7 +61,7 @@ type Finding struct {
 	Apt    []string `json:"apt,omitempty"`  // Debian packages
 	Init   []string `json:"init,omitempty"` // commands after the apt line, in order
 	// Layer is the tool layer (name@version) that installs it instead of
-	// Init, when smolmesh has one (P14): shared, read-only, filled once.
+	// Init, when agentyard has one (P14): shared, read-only, filled once.
 	// Init stays as the fallback (e.g. pnpm with no node layer).
 	Layer   string   `json:"layer,omitempty"`
 	Build   []string `json:"build"`   // hosts the init commands fetch from
@@ -172,7 +172,7 @@ func (p Proposal) Titles() string {
 }
 
 // owned are the starts of every init line this package writes, so a later
-// `smolmesh detect` can tell its own lines (which it may replace) from
+// `agentyard detect` can tell its own lines (which it may replace) from
 // yours (which it never touches).
 var owned = []string{
 	AptPrefix,
@@ -656,7 +656,7 @@ func nodeVersion(want string) (v, note string) {
 	if v, ok := NodeLatest[major]; ok {
 		return v, ""
 	}
-	return NodeLatest[NodeDefault], fmt.Sprintf("Node %d isn't a release smolmesh knows: pinned to %s; set toolchain.init yourself for another", major, NodeLatest[NodeDefault])
+	return NodeLatest[NodeDefault], fmt.Sprintf("Node %d isn't a release agentyard knows: pinned to %s; set toolchain.init yourself for another", major, NodeLatest[NodeDefault])
 }
 
 var lockfileVersion = regexp.MustCompile(`(?m)^lockfileVersion:\s*'?(\d+)`)

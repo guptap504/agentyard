@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "smolmesh": {
-      "command": "/opt/smolmesh/shim",
-      "env": { "SMOLMESH_SHIM_LOG": "/tmp/shim.log" }
+    "agentyard": {
+      "command": "/opt/agentyard/shim",
+      "env": { "AGENTYARD_SHIM_LOG": "/tmp/shim.log" }
     }
   }
 }

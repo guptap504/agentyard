@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // news is the log's task, state and stop events (not a start's steps), in
@@ -55,7 +55,7 @@ func checkGolden(t *testing.T, name, got string) {
 	}
 }
 
-// B3: a delegation as `smolmesh events` shows it, from a2a_send_task to
+// B3: a delegation as `agentyard events` shows it, from a2a_send_task to
 // the reply returning to the waiting call: created, checkpointed,
 // delivered, worked on, replied (commit, deviations), returned; and the
 // agents' state changes around it (testdata/task-events.*.golden).
@@ -82,7 +82,7 @@ func TestTaskEventsRendered(t *testing.T) {
 	h.advance(3 * time.Second)
 
 	evs := log.news()
-	sha := h.gitRef("backend", "refs/smolmesh/checkpoints/t-1")
+	sha := h.gitRef("backend", "refs/agentyard/checkpoints/t-1")
 	for i := range evs {
 		evs[i].Msg = strings.ReplaceAll(evs[i].Msg, sha[:7], "c0c0c0c")
 		evs[i].Msg = strings.ReplaceAll(evs[i].Msg, h.root, "~/code")

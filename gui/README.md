@@ -1,18 +1,18 @@
-# smolmesh desktop app
+# agentyard desktop app
 
 A Wails v3 app: a sidebar of agents, each agent's Rex windows as tabs, and a live terminal (xterm.js) per window. It also has Messages (the tasks agents send each other and the ones you send them, each opening to its whole message and reply, with accept/approve and removal), Activity (the daemon's progress and the audit log), Peers, Machines (other computers over ssh: add, update, remove), add-project (here or on a linked machine, with a folder browser for it) and per-agent settings (read and saved on the agent's own machine). It drives the daemon through the same code as the CLI (`internal/ui` is the contract; `internal/cli/gui.go` and `internal/cli/uibackend.go` implement it), so it adds no second way of doing anything.
 
-This is its own Go module (`replace github.com/smolmesh/smolmesh => ../`), so cgo and Wails stay out of the CLI. `go test ./...` at the root doesn't build it.
+This is its own Go module (`replace github.com/guptap504/agentyard => ../`), so cgo and Wails stay out of the CLI. `go test ./...` at the root doesn't build it.
 
 ## Build
 
 ```sh
-make gui        # from the repo root: bin/smolmesh.app on macOS (the CLI inside), bin/smolmesh-gui elsewhere
+make gui        # from the repo root: bin/agentyard.app on macOS (the CLI inside), bin/agentyard-gui elsewhere
 ```
 
 It needs Node (npm) for the frontend. `make gui` installs `wails3` v3.1.0 into `gui/.bin` the first time (never globally), generates the TypeScript bindings, builds the frontend and the binary, and on macOS assembles and ad-hoc signs the bundle.
 
-The app starts the daemon with the smolmesh CLI. It looks for it in this order: `$SMOLMESH_BIN`, then beside its own executable (the bundle's `Contents/MacOS/smolmesh`), then `../../bin/smolmesh` (a dev build in `gui/bin`), then `PATH`. It compares the daemon's build with that CLI's, and offers a restart when the daemon is older (agents keep running). `SMOLMESH_HOME` and `SMOLMESH_REX_SERVER` work as they do for the CLI.
+The app starts the daemon with the agentyard CLI. It looks for it in this order: `$AGENTYARD_BIN`, then beside its own executable (the bundle's `Contents/MacOS/agentyard`), then `../../bin/agentyard` (a dev build in `gui/bin`), then `PATH`. It compares the daemon's build with that CLI's, and offers a restart when the daemon is older (agents keep running). `AGENTYARD_HOME` and `AGENTYARD_REX_SERVER` work as they do for the CLI.
 
 ## Layout
 
@@ -43,8 +43,8 @@ The app starts the daemon with the smolmesh CLI. It looks for it in this order: 
 ## Developing
 
 ```sh
-cd gui/frontend && npm run build:dev && cd .. && go build -tags debug -o bin/smolmesh-gui-debug .
-SMOLMESH_HOME=/tmp/e2e-sm SMOLMESH_REX_SERVER=unix:///tmp/e2e-rex/rx.sock SMOLMESH_GUI_DEBUG_SOCK=/tmp/sm-gui.sock bin/smolmesh-gui-debug
+cd gui/frontend && npm run build:dev && cd .. && go build -tags debug -o bin/agentyard-gui-debug .
+AGENTYARD_HOME=/tmp/e2e-sm AGENTYARD_REX_SERVER=unix:///tmp/e2e-rex/rx.sock AGENTYARD_GUI_DEBUG_SOCK=/tmp/sm-gui.sock bin/agentyard-gui-debug
 curl -s --unix-socket /tmp/sm-gui.sock -X POST --data-binary '__sm.getState().snap.agents.map(a=>a.state)' http://x/eval
 ```
 
@@ -55,6 +55,6 @@ The debug build (`-tags debug`, `debug.go`) serves a socket where POST `/eval` r
 - `__smErrors`;
 - `__smFocusLog`.
 
-Production builds contain neither. Use `e2e/setup.sh` for a throwaway home and Rex server, never your own. `SMOLMESH_GUI_DEVTOOLS=1` opens the inspector.
+Production builds contain neither. Use `e2e/setup.sh` for a throwaway home and Rex server, never your own. `AGENTYARD_GUI_DEVTOOLS=1` opens the inspector.
 
 After changing a bound method: `.bin/wails3 generate bindings -clean=true -ts -i`.

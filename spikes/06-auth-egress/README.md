@@ -10,13 +10,13 @@ Can each harness reuse the host's existing login inside a VM, with no setup by t
 
 Inputs (written once by the main session from the macOS Keychain item `Claude Code-credentials`; this spike never read the Keychain):
 
-| File (`~/.smolmesh-spike/secrets/`, 0600) | Shape |
+| File (`~/.agentyard-spike/secrets/`, 0600) | Shape |
 |---|---|
 | `claude-access-token` | 108 chars, `sk-ant-oat01-…`, no newline. **Access token only** |
 | `claude-access-token.expiresAt` | epoch ms. Expires 2026-12-18 00:49 IST, about 8 h after the host's last refresh |
 | `claude-oauth-meta.json` | `expiresAt`, `refreshTokenExpiresAt` (2027-01-05: the login's fixed end), `scopes[7]`, `subscriptionType`, `subscriptionTypeSource`, `rateLimitTier`. No token |
 
-The spike worked on its own 0600 copy, `~/.smolmesh-spike/p6/tok`, so it could swap in garbage without disturbing other spikes. Every "garbage" token below is random bytes in the `sk-ant-oat01-` shape. The only refresh token ever put in a VM was a **dummy** (`sk-ant-ort01-DUMMY…`).
+The spike worked on its own 0600 copy, `~/.agentyard-spike/p6/tok`, so it could swap in garbage without disturbing other spikes. Every "garbage" token below is random bytes in the `sk-ant-oat01-` shape. The only refresh token ever put in a VM was a **dummy** (`sk-ant-ort01-DUMMY…`).
 
 Helpers in this folder:
 
@@ -33,8 +33,8 @@ Reproduce the main paths:
 ```bash
 cd spikes/05-templates-state
 # 1. --secret-file timing (dummy secret)
-printf dummy-v1 > ~/.smolmesh-spike/p6/dummy.txt
-NO_SOCKET=1 ./mkagent.sh sm-p6-s ../_fixtures/backend --secret-file DUMMY=$HOME/.smolmesh-spike/p6/dummy.txt --allow-host example.com
+printf dummy-v1 > ~/.agentyard-spike/p6/dummy.txt
+NO_SOCKET=1 ./mkagent.sh sm-p6-s ../_fixtures/backend --secret-file DUMMY=$HOME/.agentyard-spike/p6/dummy.txt --allow-host example.com
 smolvm machine exec --name sm-p6-s -- sh -c 'echo $DUMMY'      # change the file, exec again, stop/start, delete the file …
 
 # 4. token as a credential placeholder (env form)
@@ -43,7 +43,7 @@ rex new sm-p6 --window shell
 rex run -s sm-p6 --label k --focus=false -- smolvm machine exec -it --name sm-p6-k -- claude --model haiku
 
 # 2. access-token-only credentials file
-../06-auth-egress/project-claude-cred.sh ~/.smolmesh-spike/state/sm-p6-f/claude/.credentials.json
+../06-auth-egress/project-claude-cred.sh ~/.agentyard-spike/state/sm-p6-f/claude/.credentials.json
 NO_SOCKET=1 ./mkagent.sh sm-p6-f ../_fixtures/backend --allow-host api.anthropic.com
 
 # recommended: placeholder inside the credentials file
@@ -146,7 +146,7 @@ Claude re-reads `.credentials.json` for each request in both directions. It does
 
 ### Combined: a placeholder inside the credentials file (`mkclaude-hybrid.sh`)
 
-The binding uses a variable Claude doesn't read (`SMOLMESH_CLAUDE_TOKEN`). Its placeholder becomes the `accessToken` of the credentials file, with `expiresAt` one year out:
+The binding uses a variable Claude doesn't read (`AGENTYARD_CLAUDE_TOKEN`). Its placeholder becomes the `accessToken` of the credentials file, with `expiresAt` one year out:
 
 ```
 placeholder shape: SMOL_PLACEHOLDER_CLAUDE_<32hex> len 56     → accessToken "<str 56>"
@@ -164,7 +164,7 @@ This gives the full subscription identity (plan, rate tier) with **no secret in 
 - **`-p`:** `Failed to authenticate. API Error: 401 OAuth access token is invalid.`
 - With an access-token-only file, nothing was deleted or rewritten, and `auth status` still says `loggedIn: true`. That status is local and does not prove the token is valid.
 
-So smolmesh has to (i) refresh the host-side token file before expiry, and (ii) if an agent hit a 401 anyway, re-deliver its last message once the token is fresh. It can detect that from the pane text or a hook (open: which hook event fires on an API error).
+So agentyard has to (i) refresh the host-side token file before expiry, and (ii) if an agent hit a 401 anyway, re-deliver its last message once the token is fresh. It can detect that from the pane text or a hook (open: which hook event fires on an API error).
 
 ### 5. `api_key` mode (dummy key)
 
@@ -179,7 +179,7 @@ claude auth status → {"loggedIn":true,"authMethod":"api_key","apiKeySource":"A
 httpbin echo of x-api-key → SMOL_PLACEHOLDER_ANTHROPIC_… (the value echoed back is scrubbed to the placeholder)
 ```
 
-The interceptor recognises the minted placeholder, swaps it, and Anthropic rejects the dummy key. The Basic-auth test in 4 proves the swap carries the real value. With a real key this is the whole of mode 1. Not checked: interactive Claude asks once to approve a custom API key, keyed on the last 20 characters, which here are the placeholder's. That changes on every recreate, so smolmesh would pre-seed `customApiKeyResponses.approved` in `.claude.json`.
+The interceptor recognises the minted placeholder, swaps it, and Anthropic rejects the dummy key. The Basic-auth test in 4 proves the swap carries the real value. With a real key this is the whole of mode 1. Not checked: interactive Claude asks once to approve a custom API key, keyed on the last 20 characters, which here are the placeholder's. That changes on every recreate, so agentyard would pre-seed `customApiKeyResponses.approved` in `.claude.json`.
 
 ### 6. Egress
 
@@ -268,29 +268,29 @@ From the official docs and source (a sub-agent read the current default branches
 | pi | Anthropic: the Claude token again, as `ANTHROPIC_OAUTH_TOKEN` placeholder bound to api.anthropic.com (pi's own Anthropic OAuth rotates and is stale on this host). Static keys: `--credential <ENV>@<provider host>` | Never copy pi's refresh token. pi is Node, so it should trust the CA via `NODE_EXTRA_CA_CERTS` | proposed, untested |
 | opencode | Static keys and Copilot `gho_`: `--credential` placeholders. Anthropic: through Claude's projection (opencode drives the Claude Agent SDK). OpenAI OAuth: `login` mode in the VM | OpenAI refresh rotates | proposed |
 | codex | `api_key` via `--credential CODEX_API_KEY@api.openai.com`, or `login` (`codex login --device-auth`) in the VM: an independent grant, so no conflict with the host | ChatGPT refresh rotates; whether codex accepts an access-token-only `auth.json` is unknown | proposed |
-| Copilot | `COPILOT_GITHUB_TOKEN` placeholder bound to `api.github.com`, `*.githubcopilot.com` | `gho_` doesn't rotate (per docs). The macOS Keychain is read by smolmesh on the host like Claude's | proposed |
+| Copilot | `COPILOT_GITHUB_TOKEN` placeholder bound to `api.github.com`, `*.githubcopilot.com` | `gho_` doesn't rotate (per docs). The macOS Keychain is read by agentyard on the host like Claude's | proposed |
 | Gemini CLI | Host keeps refreshing; `GOOGLE_CLOUD_ACCESS_TOKEN` placeholder + `GOOGLE_GENAI_USE_GCA`; or (c) full copy, since the refresh doesn't rotate (but it is a long-lived secret in the VM) | (a) via substitution keeps the refresh token on the host | proposed |
 | agy | `api_key` (`GEMINI_API_KEY`) or `login`. A Linux VM has no Secret Service to hold a login | keyring-only login | proposed |
 
-**How the 8 h expiry is handled with no restart (Claude):** smolmesh owns a host-only file per login (e.g. `~/.smolmesh/secrets/claude.token`, 0600, never mounted). Before the access token expires it re-reads the host login (Keychain, after the host Claude has refreshed) and rewrites that file atomically. smolvm reads it on the next request; the agent never notices. The open gap: if the host Claude isn't used for more than 8 h, nobody refreshes the Keychain item. Options are in the open questions.
+**How the 8 h expiry is handled with no restart (Claude):** agentyard owns a host-only file per login (e.g. `~/.agentyard/secrets/claude.token`, 0600, never mounted). Before the access token expires it re-reads the host login (Keychain, after the host Claude has refreshed) and rewrites that file atomically. smolvm reads it on the next request; the agent never notices. The open gap: if the host Claude isn't used for more than 8 h, nobody refreshes the Keychain item. Options are in the open questions.
 
 ## Proposed plan changes
 
-1. **§6 mode 2 (`reuse`), "Secret in VM?": No (for Claude, and for any harness whose token travels in a header to fixed hosts).** Replace "project only that credential into the agent's state dir" with: smolmesh keeps the credential in a **host-only** file and binds it with `--secret-file VAR=<file> --credential name=VAR@<hosts>`. The guest gets a placeholder. For Claude, the placeholder is written as `accessToken` in `$CLAUDE_CONFIG_DIR/.credentials.json`, with the subscription fields, no `refreshToken`, and a far-future `expiresAt`. Writing a real token into the state dir becomes the fallback for harnesses that can't use substitution (body-signed requests, WebSocket or gRPC on the credential host, pinned trust stores).
-2. **§6 projection (a), last sentence:** "smolvm can refresh the value while running" is **confirmed**. A `--secret-file` feeding a `--credential` is re-read on every request. Rewrite (a) as: "smolmesh refreshes the host-side file; no restart". Plain `--secret-file` env is resolved per `exec` only, so it is not enough on its own.
-3. **§6 "The secret is read on the host, at spawn":** change to "read on the host by smolmesh, at spawn and again before each expiry, and written only to a host-only 0600 file that smolvm reads per request. Never into the state dir, a template, a command line or a log."
+1. **§6 mode 2 (`reuse`), "Secret in VM?": No (for Claude, and for any harness whose token travels in a header to fixed hosts).** Replace "project only that credential into the agent's state dir" with: agentyard keeps the credential in a **host-only** file and binds it with `--secret-file VAR=<file> --credential name=VAR@<hosts>`. The guest gets a placeholder. For Claude, the placeholder is written as `accessToken` in `$CLAUDE_CONFIG_DIR/.credentials.json`, with the subscription fields, no `refreshToken`, and a far-future `expiresAt`. Writing a real token into the state dir becomes the fallback for harnesses that can't use substitution (body-signed requests, WebSocket or gRPC on the credential host, pinned trust stores).
+2. **§6 projection (a), last sentence:** "smolvm can refresh the value while running" is **confirmed**. A `--secret-file` feeding a `--credential` is re-read on every request. Rewrite (a) as: "agentyard refreshes the host-side file; no restart". Plain `--secret-file` env is resolved per `exec` only, so it is not enough on its own.
+3. **§6 "The secret is read on the host, at spawn":** change to "read on the host by agentyard, at spawn and again before each expiry, and written only to a host-only 0600 file that smolvm reads per request. Never into the state dir, a template, a command line or a log."
 4. **§6 Claude Code hosts:** replace the four-host list with **`api.anthropic.com` only** for `reuse` and `api_key`, and add `platform.claude.com`, `claude.ai` and `claude.com` only for `login`, only while logging in. Add the required env next to `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`: `DISABLE_AUTOUPDATER=1`, **`CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1`** (otherwise `github.com` + `downloads.claude.ai` at every start) and **`ENABLE_CLAUDEAI_MCP_SERVERS=false`** (otherwise `mcp-proxy.anthropic.com`, which would expose the user's claude.ai connectors to the agent).
-5. **§6 rules, add:** "Never give a VM a refresh token. Claude refreshes only when one is present, so an access-token-only login can never rotate the host's." And: "Denied egress is visible only on the host (`smolvm machine egress-events`); the guest sees `ENOTFOUND`. smolmesh surfaces denials in `smolmesh status`."
+5. **§6 rules, add:** "Never give a VM a refresh token. Claude refreshes only when one is present, so an access-token-only login can never rotate the host's." And: "Denied egress is visible only on the host (`smolvm machine egress-events`); the guest sees `ENOTFOUND`. agentyard surfaces denials in `agentyard status`."
 6. **§6 mode 1 (`api_key`):** confirmed as written. Add: pre-approve the key in `.claude.json` (`customApiKeyResponses`) using the placeholder's last 20 characters, re-rendered on every create because placeholders are minted at create.
 7. **§2.1 step 4 (render config):** add a non-secret `.claude.json` seed, `hasCompletedOnboarding`, `lastOnboardingVersion`, and `projects["/workspace"].hasTrustDialogAccepted`, or the first interactive start stops on wizard screens (the trust prompt defaults to "No, exit").
-8. **§3 delivery / guardrails:** a 401 ends the turn with `Please run /login · API Error: 401…` and Claude does not retry. smolmesh should detect it (pane text or hook), refresh the token, and re-deliver the last message.
+8. **§3 delivery / guardrails:** a 401 ends the turn with `Please run /login · API Error: 401…` and Claude does not retry. agentyard should detect it (pane text or hook), refresh the token, and re-deliver the last message.
 9. **§10 P6 "Done when":** Claude is met. Keep pi/opencode/codex/copilot/agy as "projection proposed, runtime check when installed".
 
 ## Open questions
 
-- **Who refreshes when the host Claude is idle for more than 8 h?** Options, in order: (1) smolmesh notices the Keychain token is stale and asks the user to run any `claude` command (one-off), or runs a host `claude` command itself, if one is found that refreshes without starting a session (untested; host `claude` was off-limits here); (2) `smolmesh login claude` → `setup-token` (projection (b), a 1-year token, but claude.ai connectors don't work with it, which we disable anyway); (3) smolmesh refreshes the Keychain login itself and writes both tokens back, acting as the host Claude would. That races with the host Claude's own refresh lock, so it is risky; don't, unless Claude's lock protocol is documented.
-- The login has a fixed end (`refreshTokenExpiresAt`, 2027-01-05 for this login); after that the host user has to log in again. smolmesh should show it in `status`.
-- Which hook event (if any) fires on an API 401, so smolmesh can re-deliver without screen-scraping? (P3 follow-up.)
+- **Who refreshes when the host Claude is idle for more than 8 h?** Options, in order: (1) agentyard notices the Keychain token is stale and asks the user to run any `claude` command (one-off), or runs a host `claude` command itself, if one is found that refreshes without starting a session (untested; host `claude` was off-limits here); (2) `agentyard login claude` → `setup-token` (projection (b), a 1-year token, but claude.ai connectors don't work with it, which we disable anyway); (3) agentyard refreshes the Keychain login itself and writes both tokens back, acting as the host Claude would. That races with the host Claude's own refresh lock, so it is risky; don't, unless Claude's lock protocol is documented.
+- The login has a fixed end (`refreshTokenExpiresAt`, 2027-01-05 for this login); after that the host user has to log in again. agentyard should show it in `status`.
+- Which hook event (if any) fires on an API 401, so agentyard can re-deliver without screen-scraping? (P3 follow-up.)
 - Does the credential interceptor's HTTP/1.1-only limit bite any Claude feature? None seen in prompts, tools, WebSearch or `/usage`. Not checked: very long streams, image uploads (8 MiB request buffer), Remote Control.
 - When the host file is missing, requests get `502 credential unavailable`. How does interactive Claude present that, and how long does it retry? (Not observed; atomic rename avoids the window.)
 - pi/codex/copilot/gemini: confirm at runtime that each Node/Rust/Go client trusts `/run/smolvm/ca-bundle.pem` and that its auth traffic is header-only (codex is Rust and may use its own roots: needs `SSL_CERT_FILE` or `--extra-ca-roots`).

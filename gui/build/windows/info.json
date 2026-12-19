@@ -8,9 +8,9 @@
 			"FileVersion": "0.1.0",
 			"ProductVersion": "0.1.0",
 			"CompanyName": "My Company",
-			"FileDescription": "smolmesh: coding agents in microVMs",
+			"FileDescription": "agentyard: coding agents in microVMs",
 			"LegalCopyright": "© 2026, My Company",
-			"ProductName": "smolmesh",
+			"ProductName": "agentyard",
 			"Comments": "This is a comment"
 		}
 	}

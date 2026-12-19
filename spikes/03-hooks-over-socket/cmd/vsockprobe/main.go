@@ -1,7 +1,7 @@
 //go:build linux
 
 // vsockprobe (guest) looks for ways out of the VM other than its own
-// /run/smolmesh.sock: it tries AF_VSOCK connects to host-side CIDs over a
+// /run/agentyard.sock: it tries AF_VSOCK connects to host-side CIDs over a
 // port range (in parallel), and can speak JSON-RPC "whoami" to an open port
 // to see which agent socket on the host it lands on.
 //

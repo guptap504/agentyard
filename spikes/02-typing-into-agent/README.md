@@ -89,7 +89,7 @@ Legend: **[obs]** = I ran it and saw it; **[help]** = from 1.0.1's own help/`api
 
 - **No API sets program status.** Status comes only from **OSC 7501 written by a program into the terminal's output** ([spec](https://www.superlogical.com/rex/docs/build/program-status.md): `ESC]7501;state=idle|working|done|blocked|error|clear[:kind=permission|question|auth][:id=a/b][:app=..][:msg=<b64>][:title=<b64>]ESC\`). Records are read with method `program_status`; changes fire `terminal.program_status_changed`. Rex.app turns them into tab spinners/symbols, a session-picker indicator, an "Activity" view, optional system notifications, sounds and a Dock badge (Mac settings `client.setting.notifications.activity.*`). [docs][help]
 - **[obs] It works through the VM:** `printf '\e]7501;state=blocked:kind=permission:app=claude-code:msg=…\e\\'` in the guest → a record on the block (owner `smolvm-bin`).
-- **[obs] An outside program can set it:** `smolvm machine exec --name VM -- sh -c "printf '\033]7501;…' > /dev/pts/0"` (writing to the agent's **guest pty** from a separate, non-tty exec) → the record changed to `working` and `program_status_changed` fired. So the host broker can mirror hook state into Rex badges with no wrapper and no Rex socket in the VM. It only needs the agent's guest pty path. `deliver.sh` uses a child record `id=smolmesh`, so it never clobbers the root (Claude's own) record, and clears it after a delivery.
+- **[obs] An outside program can set it:** `smolvm machine exec --name VM -- sh -c "printf '\033]7501;…' > /dev/pts/0"` (writing to the agent's **guest pty** from a separate, non-tty exec) → the record changed to `working` and `program_status_changed` fired. So the host broker can mirror hook state into Rex badges with no wrapper and no Rex socket in the VM. It only needs the agent's guest pty path. `deliver.sh` uses a child record `id=agentyard`, so it never clobbers the root (Claude's own) record, and clears it after a delivery.
 - Other: OSC 9/777 desktop notifications (`terminal.desktop_notification`); Rex.app action `client.tab.unread` (mark a pane unread), which needs Remote Control. [docs]
 
 ### Rex's own Claude integration
@@ -102,7 +102,7 @@ Legend: **[obs]** = I ran it and saw it; **[help]** = from 1.0.1's own help/`api
 
 ## Part B: `deliver.sh` (draft)
 
-Flow: resolve block → **alive** (`process.last_exit == null`; a send to a dead `--keep-open` pane "succeeds" with rc 0) → **stable idle** (stub `SM_STATE_CMD`, idle ≥ 2 s; `blocked` → never type, `error` → badge) → **primary screen** → **input box empty** (cursor line matches `SM_PROMPT_RE`) → **human present** (a Rex `app` client is attached **and** the session's active window/focused block is this one) → per `inbound` policy: `queue` holds; `ask` raises an OSC 7501 `blocked/question` badge (`id=smolmesh`) and holds; `auto` samples the input line twice `SM_QUIET` s apart and holds if it changed → **envelope** `[a2a · from F · task T] …` with C0/C1 controls stripped except `\n` → **size** (> `SM_MAX_INLINE` → notice to run `a2a_check_inbox`) → **re-check** idle + empty → **one-step send** (`rex send --submit` if this rex has it; else one `write` of `ESC[200~ env ESC[201~ CR`; if the program has no bracketed paste, newlines are flattened) → **confirm** (state `working` or a new state timestamp within `SM_CONFIRM` s) → retry once **only if** the input box is empty *and* the `task T]` header never reached the screen → otherwise badge `error`, exit 2.
+Flow: resolve block → **alive** (`process.last_exit == null`; a send to a dead `--keep-open` pane "succeeds" with rc 0) → **stable idle** (stub `SM_STATE_CMD`, idle ≥ 2 s; `blocked` → never type, `error` → badge) → **primary screen** → **input box empty** (cursor line matches `SM_PROMPT_RE`) → **human present** (a Rex `app` client is attached **and** the session's active window/focused block is this one) → per `inbound` policy: `queue` holds; `ask` raises an OSC 7501 `blocked/question` badge (`id=agentyard`) and holds; `auto` samples the input line twice `SM_QUIET` s apart and holds if it changed → **envelope** `[a2a · from F · task T] …` with C0/C1 controls stripped except `\n` → **size** (> `SM_MAX_INLINE` → notice to run `a2a_check_inbox`) → **re-check** idle + empty → **one-step send** (`rex send --submit` if this rex has it; else one `write` of `ESC[200~ env ESC[201~ CR`; if the program has no bracketed paste, newlines are flattened) → **confirm** (state `working` or a new state timestamp within `SM_CONFIRM` s) → retry once **only if** the input box is empty *and* the `task T]` header never reached the screen → otherwise badge `error`, exit 2.
 
 Exit codes: 0 delivered · 75 queue it (reason on stderr) · 2 sent, not confirmed · 3 target not running.
 
@@ -115,7 +115,7 @@ Exit codes: 0 delivered · 75 queue it (reason on stderr) · 2 sent, not confirm
 --- multi-line + ESC/BEL    delivered; inbox: "[a2a · from frontend · task t-83] line A\nline B[31m red? bell\n/slash at line start"
 --- human typed into box    deliver: badge raised: blocked frontend → t-84 waiting (input box not empty)
                             deliver: QUEUE: unsent input in input box: '> half a thought'    exit=75
-                            program_status → {"id":"smolmesh","state":"blocked","kind":"question",…}
+                            program_status → {"id":"agentyard","state":"blocked","kind":"question",…}
 --- permission dialog       deliver: QUEUE: agent is blocked (permission/question/dialog): never type into a dialog
 --- 8 KB message            delivered as notice "New task (8000 bytes). Run a2a_check_inbox for the full text."
 --- 10 KB inline            delivered (10167 bytes); sha256 of the received body == the source file's
@@ -154,7 +154,7 @@ Bugs found and fixed while testing: (1) the first draft **retried after a missin
 
 1. **§3 guard 4 / everywhere `rex send --submit` appears:** 1.0.1 has no `--submit` (and no terminal `input` method); they're documented for a newer Rex. Either require a newer Rex, or (works today) send **one `write` with `ESC[200~ … ESC[201~` + CR**, only when `modes` says `bracketed_paste` is on. `deliver.sh` feature-detects and does both.
 2. **§3 "Human active":** replace with what Rex exposes: *a Rex app client (`info.kind == "app"`) is attached to the session **and** the session's active window is the agent window with the agent block focused, **and** (the input line is non-empty **or** it changed between two samples N s apart).* Rex has no keystroke events. Also note: focus is per session (not per client) and doesn't tell whether Rex.app is frontmost or even showing that session. So with `ask` as the default, a session left focused on the agent window holds messages until accepted. That argues for open decision 2: **`ask` only while the pane is focused and the input is non-empty; otherwise `auto`**, or a short `auto` with the quiet-sample.
-3. **§3 "Where state comes from":** the broker *can* mirror state into Rex: write OSC 7501 into the agent's guest pty via a non-tty `smolvm machine exec`, or let the guest hook write it to its own tty. Use a child record (`id=smolmesh/…`) for mesh badges ("frontend → backend: …") so the root record stays the agent's. This needs the guest pty path: the `SessionStart` hook can record it (P3).
+3. **§3 "Where state comes from":** the broker *can* mirror state into Rex: write OSC 7501 into the agent's guest pty via a non-tty `smolvm machine exec`, or let the guest hook write it to its own tty. Use a child record (`id=agentyard/…`) for mesh badges ("frontend → backend: …") so the root record stays the agent's. This needs the guest pty path: the `SessionStart` hook can record it (P3).
 4. **§3 guard 5 (confirm/retry):** retry only when the envelope's task header can't be found on screen; otherwise a slow hook means a double send. Use the hook's `UserPromptSubmit` (with the prompt text) as the real confirmation (P3).
 5. **§3 table:** add "target block not running a program (`process.last_exit` set)" → treat as *not running* (spawn path). `rex send` to a dead pane returns success.
 6. **§5 Rex driver:** subscribe with `rex events -s <session> --json` and filter out `kind: cli` clients (each CLI call shows up as connect/disconnect). Use full block IDs.
@@ -178,7 +178,7 @@ New files:
 - `claude-box.py`: reads Claude's input box from `rex block call format {"format":"vt","extra_cursor":true}` → `empty` / `text` / `none` (no box: a dialog or menu)
 - `deliver.sh`: rewritten for real Claude (state from hooks **and** Claude's own OSC 7501; box from `claude-box.py`; confirm from the `UserPromptSubmit` hook)
 - `stress-claude.sh N`: the 100-send run against real Claude, checked from hostd's event log
-- `hooks/`: copy of P3's `hostd`/`hook-relay` (module `smolmesh-spike/p2`), changed so that every hook is an acked request, hostd writes a state file per agent (`<agent>.state`: `state since_s seq event last_ms since_ms`) and logs the full hook input, and `PreToolUse(AskUserQuestion|ExitPlanMode)` → `blocked`, `StopFailure` → `error`. `hooks/claude-hooks.settings.json` wires 11 events.
+- `hooks/`: copy of P3's `hostd`/`hook-relay` (module `agentyard-spike/p2`), changed so that every hook is an acked request, hostd writes a state file per agent (`<agent>.state`: `state since_s seq event last_ms since_ms`) and logs the full hook input, and `PreToolUse(AskUserQuestion|ExitPlanMode)` → `blocked`, `StopFailure` → `error`. `hooks/claude-hooks.settings.json` wires 11 events.
 
 ## Setup (repro)
 
@@ -186,22 +186,22 @@ New files:
 cd spikes/02-typing-into-agent
 (cd hooks && go build -o bin/hostd ./cmd/hostd && \
   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o bin/linux-arm64/hook-relay ./cmd/hook-relay)
-hooks/bin/hostd -log ~/.smolmesh-spike/p2/events.jsonl sm-p1-a sm-p2-a &
+hooks/bin/hostd -log ~/.agentyard-spike/p2/events.jsonl sm-p1-a sm-p2-a &
 cp -R ../_fixtures/backend ws-backend
-mkdir -p ~/.smolmesh-spike/state/sm-p2-a/claude
-cp hooks/claude-hooks.settings.json ~/.smolmesh-spike/state/sm-p2-a/claude/settings.json      # rendered before Claude starts
+mkdir -p ~/.agentyard-spike/state/sm-p2-a/claude
+cp hooks/claude-hooks.settings.json ~/.agentyard-spike/state/sm-p2-a/claude/settings.json      # rendered before Claude starts
 (cd ../05-templates-state && WITH_CLAUDE_TOKEN=1 ./mkagent.sh sm-p2-a ../02-typing-into-agent/ws-backend \
-  -v "$PWD/../02-typing-into-agent/hooks/bin/linux-arm64:/opt/smolmesh:ro" \
+  -v "$PWD/../02-typing-into-agent/hooks/bin/linux-arm64:/opt/agentyard:ro" \
   --allow-host api.anthropic.com --allow-host claude.ai --allow-host platform.claude.com --allow-host claude.com)
 # skip theme / security notes / trust dialogs (see P1 part 2):
-f=~/.smolmesh-spike/state/sm-p2-a/claude/.claude.json
+f=~/.agentyard-spike/state/sm-p2-a/claude/.claude.json
 jq '. + {hasCompletedOnboarding:true, lastOnboardingVersion:"2.1.351", projects:{"/workspace":{hasTrustDialogAccepted:true}}}' $f > $f.tmp && mv $f.tmp $f
 rex new sm-p2 --window shell
 rex window new -s sm-p2 agent --focus=false --keep-open -- smolvm machine exec -it --name sm-p2-a \
   -e COLORTERM=truecolor -e TZ=Asia/Kolkata -- claude --model haiku --permission-mode default
 rex block call -s sm-p2 -b <block> resize '{"columns":120,"rows":40}'
 
-export SM_VM=sm-p2-a SM_EVENTS=~/.smolmesh-spike/p2/events.jsonl
+export SM_VM=sm-p2-a SM_EVENTS=~/.agentyard-spike/p2/events.jsonl
 ./deliver.sh -s sm-p2 -b <block> -f frontend -t t-1 -p auto 'reply with the word ack-t1'
 SM_BLOCK=<block> ./stress-claude.sh 100
 ```
@@ -269,7 +269,7 @@ VM stop / Rex stop / exec killed   (nothing)
 Rewind dialog, / menu, trust dialog (nothing)
 ```
 
-**New: Claude Code itself emits OSC 7501 program status**, and it passes through `exec -it`, so Rex keeps a root `program_status` record for the VM block (`app=claude-code`, owner `smolvm-bin`) with no Rex hook and no smolmesh code:
+**New: Claude Code itself emits OSC 7501 program status**, and it passes through `exec -it`, so Rex keeps a root `program_status` record for the VM block (`app=claude-code`, owner `smolvm-bin`) with no Rex hook and no agentyard code:
 
 ```text
 working  msg=""                                   (turn starts)
@@ -313,9 +313,9 @@ Kinds: 0/9 idle · 1 right after a send · 2 permission · 3 AskUserQuestion · 
 
 ### 6. Badges via OSC 7501 into the guest pty
 
-`smolvm machine exec --name sm-p1-a -- sh -c 'p=$(readlink /proc/$(pgrep -xo claude)/fd/0); printf "\033]7501;state=blocked:kind=question:id=smolmesh:app=smolmesh:msg=<b64>\033\\" > $p'`, 40–50 writes at 80–100 ms intervals **while Claude streamed an answer**, in both the classic and the fullscreen renderer: no stray bytes on screen (`rex capture` has no `7501`/`badge`), the input box parses `empty` afterwards, and Claude's root record went `working → done` on its own beside the `smolmesh` child record. `state=clear:id=smolmesh` removes the child. The guest pty is `/dev/pts/0` for the first exec; `pgrep -xo claude` + `/proc/<pid>/fd/0` finds it (process name is `claude`).
+`smolvm machine exec --name sm-p1-a -- sh -c 'p=$(readlink /proc/$(pgrep -xo claude)/fd/0); printf "\033]7501;state=blocked:kind=question:id=agentyard:app=agentyard:msg=<b64>\033\\" > $p'`, 40–50 writes at 80–100 ms intervals **while Claude streamed an answer**, in both the classic and the fullscreen renderer: no stray bytes on screen (`rex capture` has no `7501`/`badge`), the input box parses `empty` afterwards, and Claude's root record went `working → done` on its own beside the `agentyard` child record. `state=clear:id=agentyard` removes the child. The guest pty is `/dev/pts/0` for the first exec; `pgrep -xo claude` + `/proc/<pid>/fd/0` finds it (process name is `claude`).
 
-Since Claude already reports its own state to Rex, **Rex badges/spinners for VM agents work with no mirroring**. smolmesh only needs child records for mesh-specific notices ("frontend → backend: …").
+Since Claude already reports its own state to Rex, **Rex badges/spinners for VM agents work with no mirroring**. agentyard only needs child records for mesh-specific notices ("frontend → backend: …").
 
 ## Answers (PLAN §10 P2, part 2)
 
@@ -332,7 +332,7 @@ Since Claude already reports its own state to Rex, **Rex badges/spinners for VM 
 1. **§3 guard 4:** "one write of `ESC[200~ envelope ESC[201~ CR`" is proven against real Claude for all sizes. Keep `rex send --submit` as the preferred call when Rex has it, but it isn't needed.
 2. **§3 guard 5 (confirm):** confirm with the **`UserPromptSubmit` hook whose `prompt` contains the envelope header** (it's verbatim, or wrapped in `<pasted_content>`). Never confirm or de-duplicate by searching the screen: collapsed pastes hide the header, and fullscreen mode keeps no scrollback in Rex.
 3. **§3 guard 6 (size):** inline up to a few KB is fine for delivery itself (100 KB worked); the limit is context cost, not transport. Pastes over 3 lines show as a chip, so the human sees `[Pasted text #N +k lines]` in the pane, not the message: for readability, keep the envelope's first line a one-line summary.
-4. **§3 "Where state comes from":** add **Claude's own OSC 7501** (Rex `program_status` root record, `app=claude-code`): `working`/`blocked{permission,question}`/`done`/`idle`, with a human-readable `msg`. Use hooks for identity and payloads (prompt text, session id, tool names), OSC for "is it really idle now" (it's correct after Esc, where no hook fires). Treat it as a cross-check, since it's not a documented Claude interface. Badges: Rex already shows Claude's state for VM agents; smolmesh writes only child records (`id=smolmesh/…`).
+4. **§3 "Where state comes from":** add **Claude's own OSC 7501** (Rex `program_status` root record, `app=claude-code`): `working`/`blocked{permission,question}`/`done`/`idle`, with a human-readable `msg`. Use hooks for identity and payloads (prompt text, session id, tool names), OSC for "is it really idle now" (it's correct after Esc, where no hook fires). Treat it as a cross-check, since it's not a documented Claude interface. Badges: Rex already shows Claude's state for VM agents; agentyard writes only child records (`id=agentyard/…`).
 5. **§3 guard 2:** the Rewind dialog (Esc-Esc on an empty box) and the `/` menu fire no hook and leave OSC at `idle`: the screen check is required, not optional. Drop the part-1 "primary screen" guard: Claude is on the alternate screen all the time in fullscreen mode.
 6. **§3 table:** a VM stop, Rex stop or exec death fires no hook → the broker must watch `terminal.child_exited` for the agent block and mark it *not running* (PLAN P1 part 2).
 7. **§3 "Human active"**, replace with:

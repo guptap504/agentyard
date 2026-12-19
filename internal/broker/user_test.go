@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // A task from the user reaches the agent like a peer's, names the user as

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // fakeBroker is a scriptable broker on a unix socket, speaking internal/wire.

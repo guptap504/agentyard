@@ -1,21 +1,27 @@
-# smolmesh
+<p align="center"><img src="assets/icon.png" width="128" alt="agentyard"></p>
 
-smolmesh links project agents into a mesh. Each agent is a coding harness (Claude Code first) running in its own **smolvm** microVM, bound to one project folder, in that project's **Rex** session. The agents can hand work to each other safely, on one machine and later across machines over SSH. smolmesh is the identity, delivery and policy layer between them. Rex is the terminal multiplexer and smolvm is the sandbox.
+# agentyard
+
+[![CI](https://github.com/guptap504/agentyard/actions/workflows/ci.yml/badge.svg)](https://github.com/guptap504/agentyard/actions/workflows/ci.yml)
+
+agentyard runs a coding agent for each of your projects (Claude Code first), each in its own isolation: a **smolvm** microVM, a rootless **gVisor** sandbox, a **dev container**, or none, whichever the machine can run, chosen per agent. Agents run on your computer and on other machines over ssh, set up as your user with no root. Each is bound to one project folder in that project's **Rex** session, and they hand work to each other safely, on one machine or across machines. agentyard is the identity, delivery and policy layer between them; Rex is the terminal multiplexer, and the sandboxes are smolvm, gVisor and Docker or Podman.
+
+Site: [prashgu.pt/agentyard](https://prashgu.pt/agentyard/). Not released yet: build it from source (below).
 
 The design, and the findings of every spike behind it, are in [PLAN.md](PLAN.md).
 
 ## Status
 
-Phase 2 is complete: scenario 1 runs end to end through the real `smolmesh` binary (see [End to end](#end-to-end)). The daemon drives real smolvm VMs, a real Rex server and Claude Code, reusing the host's Claude login.
+Phase 2 is complete: scenario 1 runs end to end through the real `agentyard` binary (see [End to end](#end-to-end)). The daemon drives real smolvm VMs, a real Rex server and Claude Code, reusing the host's Claude login.
 
 | Works now | Not built yet |
 |---|---|
-| `mesh.yaml` and `.smolmesh.yaml` parsing and validation, with `file:line:col` errors; spec resolution with the source of every value; template hash and the exact spawn plan (`smolmesh spec`) | `defer`, `pause`, `resume`, `kill` |
-| the daemon (`smolmesh daemon`, started on demand by the commands that need it): one per home (pid lock), the agent sockets, the control socket, the real smolvm/Rex/template/Claude drivers, and the host login's token file kept fresh (it asks you to run `claude` on the host when nothing has refreshed it; it never refreshes the login itself) | multi-host delivery and `link` (Phase 4) |
-| the broker: a2a tools, the §3 delivery state machine and guards, spawn and recovery (exec or VM death, Rex restart), stops by `smolmesh stop`, a closed window or `/exit`, checkpoints, traces and guardrails, approvals, badges on the agent's own pty | other harnesses (Phase 3) |
+| `mesh.yaml` and `.agentyard.yaml` parsing and validation, with `file:line:col` errors; spec resolution with the source of every value; template hash and the exact spawn plan (`agentyard spec`) | `defer`, `pause`, `resume`, `kill` |
+| the daemon (`agentyard daemon`, started on demand by the commands that need it): one per home (pid lock), the agent sockets, the control socket, the real smolvm/Rex/template/Claude drivers, and the host login's token file kept fresh (it asks you to run `claude` on the host when nothing has refreshed it; it never refreshes the login itself) | Windows machines (the code builds there; agents don't run on one yet) |
+| the broker: a2a tools, the §3 delivery state machine and guards, spawn and recovery (exec or VM death, Rex restart), stops by `agentyard stop`, a closed window or `/exit`, checkpoints, traces and guardrails, approvals, badges on the agent's own pty | other harnesses (Phase 3) |
 | persistence: tasks, traces, id counters and agent blocks live in the audit SQLite database, so a daemon restart loses no task; audit writes go through a queue | noticing repo spec changes between spawns (a file watcher) |
 | `add` (with toolchain detection), `remove` (`--stop`, `--purge`), `clean`, `peer`, `unpeer`, `detect`, `list` (live, `--watch --json`), `spec`, `status`, `up`, `down`, `open` (shows the session in Rex.app), `shell` (a VM or Mac shell in the session), `stop`, `restart`, `accept`, `approve`, `deny`, `log`, `rollback`, `build`, `reset`, `events` | |
-| step-by-step progress for every start (spec, template cached or built, credentials, VM, config, Rex, harness, ready), shown by `up`, `open`, `restart`, `build` and `events`, and written to the daemon log (JSON Lines in `smolmeshd.log`) | |
+| step-by-step progress for every start (spec, template cached or built, credentials, VM, config, Rex, harness, ready), shown by `up`, `open`, `restart`, `build` and `events`, and written to the daemon log (JSON Lines in `agentyardd.log`) | |
 
 **Backends tested live** (build, start, the isolation and key-swap checks, ports, a daemon restart, stop and up, `remove --purge` and `clean`):
 
@@ -26,50 +32,50 @@ Phase 2 is complete: scenario 1 runs end to end through the real `smolmesh` bina
 | Linux arm64 (Ubuntu 26.04, no KVM) | no hypervisor | ✓ the default | no engine there: refused with the reason | ✓ beside gVisor |
 | Linux x86_64 cloud VM (Ubuntu 26.04, 2 cores, AppArmor on, rootless Docker) | admin step shown; ✓ after it (the kvm group), the default | admin step shown | ✓ rootless Docker, with a warning (ACL sharing) | ✓ the default before the kvm group |
 
-**smolmesh never stops an agent on its own.** Stopping the daemon (Ctrl-C, SIGTERM) leaves every agent running; the next daemon adopts them (`unknown` until their next hook). Only `smolmesh stop <project>`, `smolmesh down`, closing the agent's window or `/exit` in it stops one.
+**agentyard never stops an agent on its own.** Stopping the daemon (Ctrl-C, SIGTERM) leaves every agent running; the next daemon adopts them (`unknown` until their next hook). Only `agentyard stop <project>`, `agentyard down`, closing the agent's window or `/exit` in it stops one.
 
 ## Setup
 
-There's nothing to install by hand. The first time anything starts the daemon (the app, `smolmesh up`, or another host's link), smolmesh sets the machine up as you, with no root:
-- **smolvm and Rex:** it uses the pinned versions if they're already installed (Homebrew's smolvm, Rex.app). Otherwise it downloads those releases from smol machines and Superlogical into `~/.smolmesh/runtime`, and checks their pinned checksums and, on macOS, their signatures.
+There's nothing to install by hand. The first time anything starts the daemon (the app, `agentyard up`, or another host's link), agentyard sets the machine up as you, with no root:
+- **smolvm and Rex:** it uses the pinned versions if they're already installed (Homebrew's smolvm, Rex.app). Otherwise it downloads those releases from smol machines and Superlogical into `~/.agentyard/runtime`, and checks their pinned checksums and, on macOS, their signatures.
 - **Sandbox check:** agents run in smolvm microVMs when the machine has Hypervisor.framework or a `/dev/kvm` you can open. On Linux without one (most cloud VMs have no `/dev/kvm`), they run in rootless gVisor sandboxes (below).
 
-**Machines with no sandbox** (no hypervisor, and gVisor can't run either): agents still run, without isolation. Each agent is your own Claude Code, started in its project folder in the project's Rex session. It uses your login and settings, and smolmesh adds only its hooks, its MCP server and the spec's instructions (`--settings`, `--mcp-config`, `--append-system-prompt-file`). Setup uses the `claude` already installed, or installs it with Anthropic's installer into `~/.local/bin`. It can read and change everything your account can, so:
+**Machines with no sandbox** (no hypervisor, and gVisor can't run either): agents still run, without isolation. Each agent is your own Claude Code, started in its project folder in the project's Rex session. It uses your login and settings, and agentyard adds only its hooks, its MCP server and the spec's instructions (`--settings`, `--mcp-config`, `--append-system-prompt-file`). Setup uses the `claude` already installed, or installs it with Anthropic's installer into `~/.local/bin`. It can read and change everything your account can, so:
 - Claude asks before each tool use unless the spec sets `permissions: skip`.
-- Every start, `smolmesh add`, setup and the app say that the agent isn't isolated, and why.
-- When an admin step would give isolation (a `/dev/kvm` you aren't allowed to open, Ubuntu's AppArmor rule that blocks gVisor, or Podman for dev containers), smolmesh shows the exact command, such as `sudo usermod -aG kvm you`, and never runs it itself. In the app, each unavailable sandbox says so on its card. Below the cards, each fix is numbered steps: the command with a Copy button, logging in again when it adds a group, then **Check again** (on another machine, the command to run there). The Home screen shows the same steps while agents run unisolated. In the CLI, `smolmesh setup` again and `smolmesh daemon restart` switch to what's now available.
+- Every start, `agentyard add`, setup and the app say that the agent isn't isolated, and why.
+- When an admin step would give isolation (a `/dev/kvm` you aren't allowed to open, Ubuntu's AppArmor rule that blocks gVisor, or Podman for dev containers), agentyard shows the exact command, such as `sudo usermod -aG kvm you`, and never runs it itself. In the app, each unavailable sandbox says so on its card. Below the cards, each fix is numbered steps: the command with a Copy button, logging in again when it adds a group, then **Check again** (on another machine, the command to run there). The Home screen shows the same steps while agents run unisolated. In the CLI, `agentyard setup` again and `agentyard daemon restart` switch to what's now available.
 - Not yet without a sandbox: agy, `rex: vm`, orchestrators and ephemeral workers. A start of one says it needs a VM.
 
-On a new machine the first start stops at Claude's own first-run screens (theme, login). Answer them once in the agent's window (`smolmesh attach <project>`).
+On a new machine the first start stops at Claude's own first-run screens (theme, login). Answer them once in the agent's window (`agentyard attach <project>`).
 
-**gVisor sandboxes** (`isolation: gvisor`; the default on Linux without a usable hypervisor): the agent runs in a rootless [gVisor](https://gvisor.dev) sandbox, whose own kernel answers the agent's system calls, so it doesn't share the machine's. Setup installs gVisor 20261214 into `~/.smolmesh/runtime/gvisor` (checksum-pinned, about 77 MB) and checks that a rootless sandbox starts. Nothing needs root, Docker or a daemon.
-- **Template:** the same base and init as the VM templates, pulled from the registry into a plain folder (`~/.smolmesh/templates/<hash>.rootfs`) and built in a sandbox. The tool layers are the same folders, shared with VM and container agents.
+**gVisor sandboxes** (`isolation: gvisor`; the default on Linux without a usable hypervisor): the agent runs in a rootless [gVisor](https://gvisor.dev) sandbox, whose own kernel answers the agent's system calls, so it doesn't share the machine's. Setup installs gVisor 20261214 into `~/.agentyard/runtime/gvisor` (checksum-pinned, about 77 MB) and checks that a rootless sandbox starts. Nothing needs root, Docker or a daemon.
+- **Template:** the same base and init as the VM templates, pulled from the registry into a plain folder (`~/.agentyard/templates/<hash>.rootfs`) and built in a sandbox. The tool layers are the same folders, shared with VM and container agents.
 - **No network of its own:** the sandbox has only `lo`. Hooks, egress and ports go through the same relay as dev containers, so egress gets the daemon's allowlist and credential swap, and the sandbox only holds a placeholder.
 - **What maps:** folders, the egress allowlist, the credential swap, ports, the env, git identity, the timezone, and every harness but agy. **Disabled:** agy, `rex: vm`, ephemeral workers, and CPU and memory limits (a rootless sandbox gets no cgroup of its own, so they aren't enforced; the settings sheet says so).
 - **Differences from a microVM:** the agent is the sandbox's root, mapped to your account, so files it writes are yours. Anything outside the mounted folders (packages it installs, `/tmp`) is lost when the agent stops. Builds are slower than in a VM.
-- **Ubuntu 24.04 and later** block the user namespaces gVisor needs. Setup then writes an AppArmor profile for runsc into `~/.smolmesh/runtime/gvisor/` and shows the one admin command that installs it (`sudo install … /etc/apparmor.d/smolmesh-runsc && sudo apparmor_parser -r …`). Until that's done, agents run unisolated.
+- **Ubuntu 24.04 and later** block the user namespaces gVisor needs. Setup then writes an AppArmor profile for runsc into `~/.agentyard/runtime/gvisor/` and shows the one admin command that installs it (`sudo install … /etc/apparmor.d/agentyard-runsc && sudo apparmor_parser -r …`). Until that's done, agents run unisolated.
 
-**Isolation per agent.** An agent gets the machine's best by default. `isolation: none` in its mesh.yaml entry runs it unisolated even where a sandbox exists (Claude Code is installed as you on its first start, if the machine has none); `isolation: vm` refuses to start it on a machine without microVMs, and `isolation: gvisor` on one without gVisor. A repo's `.smolmesh.yaml` can't set isolation. The add dialog and the settings sheet ask for it with cards that say what each option gives, why one isn't available, and the admin command that would make it so.
+**Isolation per agent.** An agent gets the machine's best by default. `isolation: none` in its mesh.yaml entry runs it unisolated even where a sandbox exists (Claude Code is installed as you on its first start, if the machine has none); `isolation: vm` refuses to start it on a machine without microVMs, and `isolation: gvisor` on one without gVisor. A repo's `.agentyard.yaml` can't set isolation. The add dialog and the settings sheet ask for it with cards that say what each option gives, why one isn't available, and the admin command that would make it so.
 
-**Dev containers** (`isolation: devcontainer`, never the default): the agent runs in a Docker or Podman container instead of a microVM. There's no devcontainer.json in the repo: smolmesh writes one from the agent's settings into `~/.smolmesh/containers/<agent>/`, where the agent can't change it, and runs it with the devcontainer CLI (setup installs a pinned copy, and Node if the machine's is older than 22.12). The template is an image built from the same base and init as the VM templates, and the tool layers are the same folders, shared with VM agents.
+**Dev containers** (`isolation: devcontainer`, never the default): the agent runs in a Docker or Podman container instead of a microVM. There's no devcontainer.json in the repo: agentyard writes one from the agent's settings into `~/.agentyard/containers/<agent>/`, where the agent can't change it, and runs it with the devcontainer CLI (setup installs a pinned copy, and Node if the machine's is older than 22.12). The template is an image built from the same base and init as the VM templates, and the tool layers are the same folders, shared with VM agents.
 - **What maps:** folders (read-write or read-only), the egress allowlist, the credential swap, ports, CPUs and memory, the env, git identity, the timezone, and every harness but agy.
 - **No network of its own:** the container has `--network=none`, no capabilities and `no-new-privileges`. Hooks, egress and ports go through a relay on the stdio of a `docker exec` (one yamux session; OrbStack can't pass a Mac socket into a container). Egress goes to the daemon's proxy, which allows only the allowlist and swaps in the credential, so the container only ever holds a placeholder and the proxy's CA (never its key). Tools must honour `HTTPS_PROXY`, and plain http is refused.
 - **Disabled, because they don't map:** agy (it runs only in a microVM so far), `rex: vm`, ephemeral workers (each task's fresh clone needs a microVM), and `auth: login` (it falls back to reuse, and says so).
 
 **Rootless Docker on Linux** works, with a warning. Rootless Podman maps the agent to your account with `keep-id`. Rootless Docker can't: the agent (uid 1000 inside) is a subordinate uid on the machine, such as 100999. The agent never runs as root. Instead:
-- smolmesh shares the project, the agent's state and its writable folders with that uid through POSIX ACLs. You set those as the files' owner: no root, no `setfacl`. Default ACLs keep what either side creates open to both.
-- When the agent stops, or is removed or purged, smolmesh gives its files back to you. It runs `smolmesh guest reclaim` in rootless Docker's own user namespace, through `nsenter`, which needs no sudo because you own that namespace.
+- agentyard shares the project, the agent's state and its writable folders with that uid through POSIX ACLs. You set those as the files' owner: no root, no `setfacl`. Default ACLs keep what either side creates open to both.
+- When the agent stops, or is removed or purged, agentyard gives its files back to you. It runs `agentyard guest reclaim` in rootless Docker's own user namespace, through `nsenter`, which needs no sudo because you own that namespace.
 - Until then, files the agent made show as owned by its uid, and a file it makes private stays private to it.
 
 Setup and the app say all this before you choose it. Rootless Podman, or the kvm group for a microVM, avoid the difference.
 - **How strong:** a container shares the kernel. On a Mac the engine runs in its own Linux VM, so an escape lands in that VM. With rootful Docker on Linux an escape is root on that machine, and the add dialog says so; rootless Podman keeps it to your account.
-- `smolmesh clean` and `remove --purge` delete an agent's container, its generated files and template images nothing uses.
+- `agentyard clean` and `remove --purge` delete an agent's container, its generated files and template images nothing uses.
 
-**Other machines** (`smolmesh host add devbox me@devbox`): over ssh, as your user there and never root (like VS Code Remote-SSH), it copies the right smolmesh build for that machine's OS and CPU into `~/.smolmesh/bin`, runs setup there, and adds the host to both machines' mesh.yaml so the daemon links to it. Running it again updates the binary. In the app, **Machines** (top bar, or **Add a machine…** in the sidebar) does the same: pick a Host from your `~/.ssh/config` or type `user@host`, and each step shows as it runs. Then come the machine's isolation, any admin command it needs, and, when it has no Claude login, whether to forward this one's. Each machine there shows whether it's linked (or the ssh error when it isn't), with **Update** (host add again) and **Remove**. Remove takes it out of this mesh.yaml, along with the entries and peers for its agents here, and changes nothing on the machine.
+**Other machines** (`agentyard host add devbox me@devbox`): over ssh, as your user there and never root (like VS Code Remote-SSH), it copies the right agentyard build for that machine's OS and CPU into `~/.agentyard/bin`, runs setup there, and adds the host to both machines' mesh.yaml so the daemon links to it. Running it again updates the binary. In the app, **Machines** (top bar, or **Add a machine…** in the sidebar) does the same: pick a Host from your `~/.ssh/config` or type `user@host`, and each step shows as it runs. Then come the machine's isolation, any admin command it needs, and, when it has no Claude login, whether to forward this one's. Each machine there shows whether it's linked (or the ssh error when it isn't), with **Update** (host add again) and **Remove**. Remove takes it out of this mesh.yaml, along with the entries and peers for its agents here, and changes nothing on the machine.
 
-**Projects on other machines:** in the app, **Add a project** has a Machine row once a machine is linked (also **+** on a machine's sidebar group, and **Add a project** on its Machines card). The folder browser lists that machine's folders (git repositories first), its toolchains come from the files there, and the isolation and login choices are that machine's. The project goes in that machine's mesh.yaml, as if `smolmesh add` had run there, and `name: { host: devbox }` goes in this one's, so it shows here as `name@devbox`. Start, stop, restart, settings, remove and the terminal (Rex's server there, reached through an `ssh -L` tunnel to its socket) all work from here. Only the computer that dials a machine can manage it: that side logs in over ssh as you, so the machine shares all its agents with it, and takes start, stop and settings from no one else. A machine with an older smolmesh says so: **Update** it in Machines. From the CLI, `ssh devbox '~/.smolmesh/bin/smolmesh add ~/code/project'` and then `name: { host: devbox }` here does the same.
+**Projects on other machines:** in the app, **Add a project** has a Machine row once a machine is linked (also **+** on a machine's sidebar group, and **Add a project** on its Machines card). The folder browser lists that machine's folders (git repositories first), its toolchains come from the files there, and the isolation and login choices are that machine's. The project goes in that machine's mesh.yaml, as if `agentyard add` had run there, and `name: { host: devbox }` goes in this one's, so it shows here as `name@devbox`. Start, stop, restart, settings, remove and the terminal (Rex's server there, reached through an `ssh -L` tunnel to its socket) all work from here. Only the computer that dials a machine can manage it: that side logs in over ssh as you, so the machine shares all its agents with it, and takes start, stop and settings from no one else. A machine with an older agentyard says so: **Update** it in Machines. From the CLI, `ssh devbox '~/.agentyard/bin/agentyard add ~/code/project'` and then `name: { host: devbox }` here does the same.
 
-**Logins on other machines.** Nothing is copied: an agent reuses the login of the machine it runs on. When that machine has none, `host add` asks whether to forward this machine's login there instead (`--forward-login yes|no`; later `smolmesh host forward devbox on|off`, or the machine's sheet in the app, from the gear on its sidebar group). Forwarding means the other machine's daemon asks this one over the link for a short-lived access token:
+**Logins on other machines.** Nothing is copied: an agent reuses the login of the machine it runs on. When that machine has none, `host add` asks whether to forward this machine's login there instead (`--forward-login yes|no`; later `agentyard host forward devbox on|off`, or the machine's sheet in the app, from the gear on its sidebar group). Forwarding means the other machine's daemon asks this one over the link for a short-lived access token:
 - never the refresh token, which stays here (it isn't even decoded);
 - only while this machine is linked to it, and only for hosts with `forward_login: true` here; each answer is logged and audited, without the token;
 - the agent never holds it, isolated or not: in a microVM smolvm's proxy swaps it in for a placeholder, and without isolation the daemon's own swap proxy does the same (below);
@@ -79,26 +85,26 @@ An agent can also say so itself: `auth: {claude: {mode: forward}}`.
 
 **Agents without isolation never hold a credential either.** When the account has no Claude login of its own (or the agent forwards one, or names an API key), the daemon runs a swap proxy on loopback. Claude gets a placeholder and `HTTPS_PROXY`; the proxy swaps the real token in on its way to Anthropic, re-reading it on every request, so a token can rotate under a running agent. Any harness can use it: a credential is an env var, the hosts it may go to, and a secret file. The proxy's certificate authority can only vouch for those API hosts, and only the agent's own processes trust it. The proxy only serves processes holding its session token (from the agent's private env file), and it scrubs the secret from any response that echoes it.
 
-`smolmesh setup --check` shows what's there and changes nothing. `smolmesh setup` runs it now.
+`agentyard setup --check` shows what's there and changes nothing. `agentyard setup` runs it now.
 
 ## Build and test
 
 Requires Go 1.27.
 
 ```sh
-make                                # bin/smolmesh (host) and bin/linux-arm64/smolmesh (guest, mounted into every VM)
-make linux                          # bin/linux-{arm64,amd64}/smolmesh, which host add copies to other machines
+make                                # bin/agentyard (host) and bin/linux-arm64/agentyard (guest, mounted into every VM)
+make linux                          # bin/linux-{arm64,amd64}/agentyard, which host add copies to other machines
 go vet ./... && go test -race ./...
 go test ./internal/cli -update      # rewrite the golden files after an intended output change
-SMOLMESH_IT=1 SMOLMESH_CLAUDE_TOKEN_FILE=… go test -count=1 -run IT ./...   # real smolvm, throwaway Rex servers, real Claude
+AGENTYARD_IT=1 AGENTYARD_CLAUDE_TOKEN_FILE=… go test -count=1 -run IT ./...   # real smolvm, throwaway Rex servers, real Claude
 ```
 
-The integration tests never touch your default Rex server or `~/.claude`, and never read the Keychain: they need `SMOLMESH_CLAUDE_TOKEN_FILE`, a host-only file holding an access token.
+The integration tests never touch your default Rex server or `~/.claude`, and never read the Keychain: they need `AGENTYARD_CLAUDE_TOKEN_FILE`, a host-only file holding an access token.
 
 ## The desktop app
 
 ```sh
-make gui                            # bin/smolmesh.app on macOS (drag it to /Applications), bin/smolmesh-gui elsewhere; needs Node
+make gui                            # bin/agentyard.app on macOS (drag it to /Applications), bin/agentyard-gui elsewhere; needs Node
 ```
 
 Every agent in a sidebar and its windows as tabs, each a live terminal in the agent's VM. Messages, Activity and Peers are buttons at the right of the top bar.
@@ -114,39 +120,39 @@ Every agent in a sidebar and its windows as tabs, each a live terminal in the ag
 
 ## Using it
 
-`SMOLMESH_HOME` replaces `~/.smolmesh` (where `mesh.yaml`, templates, state, sockets, the daemon's log and `audit.db` live), so you can try it without touching your real config. `-S <server>` (or `SMOLMESH_REX_SERVER`) picks the Rex server; the default is your default server.
+`AGENTYARD_HOME` replaces `~/.agentyard` (where `mesh.yaml`, templates, state, sockets, the daemon's log and `audit.db` live), so you can try it without touching your real config. `-S <server>` (or `AGENTYARD_REX_SERVER`) picks the Rex server; the default is your default server.
 
 ```sh
-export SMOLMESH_HOME=$(mktemp -d)
-bin/smolmesh                        # grouped help; with no mesh.yaml yet it starts with these three steps:
-bin/smolmesh add ~/code/backend     # register a folder; detects its toolchain and writes it to its mesh.yaml entry
-bin/smolmesh add ~/code/frontend --peer backend   # --peer (repeatable) connects it both ways
-bin/smolmesh open frontend          # its Rex session, the agent started if stopped, shown in Rex.app
+export AGENTYARD_HOME=$(mktemp -d)
+bin/agentyard                        # grouped help; with no mesh.yaml yet it starts with these three steps:
+bin/agentyard add ~/code/backend     # register a folder; detects its toolchain and writes it to its mesh.yaml entry
+bin/agentyard add ~/code/frontend --peer backend   # --peer (repeatable) connects it both ways
+bin/agentyard open frontend          # its Rex session, the agent started if stopped, shown in Rex.app
 ```
 
 Then:
 
 ```sh
-bin/smolmesh shell frontend         # a new window in frontend's session: a login shell in its VM, as agent in /workspace
-bin/smolmesh shell frontend -- nvim .   # a command in the VM instead of a shell
-bin/smolmesh shell frontend --host  # a Mac shell in the project folder (no VM, the agent isn't started)
+bin/agentyard shell frontend         # a new window in frontend's session: a login shell in its VM, as agent in /workspace
+bin/agentyard shell frontend -- nvim .   # a command in the VM instead of a shell
+bin/agentyard shell frontend --host  # a Mac shell in the project folder (no VM, the agent isn't started)
 ```
 
 And:
 
 ```sh
-bin/smolmesh peer frontend backend  # let them message each other (--one-way: only frontend → backend); unpeer takes it back
-bin/smolmesh detect backend         # re-run toolchain detection and show the diff; --apply writes it
-bin/smolmesh spec backend           # the resolved spec, template hash and spawn plan
-bin/smolmesh build                  # optional: build the templates now (about a minute each)
-bin/smolmesh up                     # start the resident agents (starts the daemon if needed), step by step
-bin/smolmesh events --json          # live progress from the daemon (spawns started by messages too), until Ctrl-C
-bin/smolmesh list                   # a table on a terminal, TSV in a pipe, --json for JSON Lines; --watch streams
-bin/smolmesh status                 # the daemon (or "not running"), the login's expiry, agents, tasks, active traces
-bin/smolmesh log -f --trace tr-1    # the audit trail: sentences on a terminal, columns in a pipe, --json
-bin/smolmesh rollback backend t-1   # put backend's folder back to before task t-1 (the replaced state is kept at refs/smolmesh/rollbacks/t-1)
-bin/smolmesh stop backend           # its in-flight tasks fail back to their senders as "stopped by user"
-bin/smolmesh down                   # stop every agent, then the daemon
+bin/agentyard peer frontend backend  # let them message each other (--one-way: only frontend → backend); unpeer takes it back
+bin/agentyard detect backend         # re-run toolchain detection and show the diff; --apply writes it
+bin/agentyard spec backend           # the resolved spec, template hash and spawn plan
+bin/agentyard build                  # optional: build the templates now (about a minute each)
+bin/agentyard up                     # start the resident agents (starts the daemon if needed), step by step
+bin/agentyard events --json          # live progress from the daemon (spawns started by messages too), until Ctrl-C
+bin/agentyard list                   # a table on a terminal, TSV in a pipe, --json for JSON Lines; --watch streams
+bin/agentyard status                 # the daemon (or "not running"), the login's expiry, agents, tasks, active traces
+bin/agentyard log -f --trace tr-1    # the audit trail: sentences on a terminal, columns in a pipe, --json
+bin/agentyard rollback backend t-1   # put backend's folder back to before task t-1 (the replaced state is kept at refs/agentyard/rollbacks/t-1)
+bin/agentyard stop backend           # its in-flight tasks fail back to their senders as "stopped by user"
+bin/agentyard down                   # stop every agent, then the daemon
 ```
 
 **Toolchain detection.** `add` looks at the folder's top level and proposes what its template needs, for the default `debian:trixie-slim` image:
@@ -161,13 +167,13 @@ bin/smolmesh down                   # stop every agent, then the daemon
 
 Every template's base has `make`, `build-essential` (a C toolchain) and `vim` besides git, curl, ripgrep and the like, so a project needs a template of its own only for what the base lacks: a Makefile alone, or no toolchain at all, shares one. An older entry's `apt-get install make` (or `build-essential`) is left out of its template for the same reason.
 
-It writes the `init` lines and the egress hosts into the project's entry in `mesh.yaml` (never into the repo's `.smolmesh.yaml`), with a comment saying where they came from, and says what it costs: the template builds once at the next start (about a minute plus the downloads). The template build itself has open network; only agents get an allowlist. Before packing, the build machine is set to `--outbound-localhost-only`, so a template (and anything created from it without its own egress flags) is closed to the network by default. Nothing is written if the repo spec sets its own `toolchain`, if your other `init` lines already install that toolchain, or if the image isn't Debian trixie (`detect --apply` writes it anyway). `--no-detect` skips it.
+It writes the `init` lines and the egress hosts into the project's entry in `mesh.yaml` (never into the repo's `.agentyard.yaml`), with a comment saying where they came from, and says what it costs: the template builds once at the next start (about a minute plus the downloads). The template build itself has open network; only agents get an allowlist. Before packing, the build machine is set to `--outbound-localhost-only`, so a template (and anything created from it without its own egress flags) is closed to the network by default. Nothing is written if the repo spec sets its own `toolchain`, if your other `init` lines already install that toolchain, or if the image isn't Debian trixie (`detect --apply` writes it anyway). `--no-detect` skips it.
 
 **`open` and Rex.app.** After the daemon has the session, `open` asks Rex.app to show it (`rex -C <app> do session.select`). If the app isn't running and the server is your default one, it starts it (`open -a Rex`) and waits up to 5 s for it to connect. If the app refuses, turn on Rex.app › Settings › General › Remote Control (or press ⌘K S and pick the session). `--no-focus` skips all this; `--json` carries the session id and whether it worked.
 
-**Every tab runs in the VM.** Claude runs on Linux in the project's VM, so the other tabs of its session do too: `smolmesh shell`, the spec's `windows:` (opened by `open` and when the agent starts, if the session lacks them) and, by default, a plain tab you open in the session from Rex.app (new tab or split). Rex starts that one with your Mac shell; the daemon sees it appear and, about 0.1 s later, before you type, puts a VM shell in its place (a split anchored on it, then a close of the Mac one: Rex 1.0.1 can't change a running block's command). A tab running a command of your own is left alone, and so is a tab opened while the agent is stopped (its VM is down; `smolmesh shell` starts it). Mac shells: `smolmesh shell --host`, a `windows:` entry with `host: true` (`mac: { host: true }`, `logs: { host: true, cmd: [tail, -f, log] }`), or `tabs: host` on the project in `mesh.yaml`, which turns the replacement off. None of these tabs is the agent's: closing one or its shell exiting isn't a stop or a crash, typing in one doesn't hold the agent's inbound tasks, and a stop keeps a session that has other windows. A VM tab ends when the VM stops.
+**Every tab runs in the VM.** Claude runs on Linux in the project's VM, so the other tabs of its session do too: `agentyard shell`, the spec's `windows:` (opened by `open` and when the agent starts, if the session lacks them) and, by default, a plain tab you open in the session from Rex.app (new tab or split). Rex starts that one with your Mac shell; the daemon sees it appear and, about 0.1 s later, before you type, puts a VM shell in its place (a split anchored on it, then a close of the Mac one: Rex 1.0.1 can't change a running block's command). A tab running a command of your own is left alone, and so is a tab opened while the agent is stopped (its VM is down; `agentyard shell` starts it). Mac shells: `agentyard shell --host`, a `windows:` entry with `host: true` (`mac: { host: true }`, `logs: { host: true, cmd: [tail, -f, log] }`), or `tabs: host` on the project in `mesh.yaml`, which turns the replacement off. None of these tabs is the agent's: closing one or its shell exiting isn't a stop or a crash, typing in one doesn't hold the agent's inbound tasks, and a stop keeps a session that has other windows. A VM tab ends when the VM stops.
 
-**`rex: vm` (opt-in, `mesh.yaml` only).** With `rex: vm` on a project (or in `defaults`), the project's Rex session lives on a Rex server inside its VM instead of your Mac's: every tab is a Linux shell by construction, with nothing to replace. The template gets the Rex .deb for the host's `rex version` (sha-pinned; the version is in the template hash), the VM runs `rex server run` as its workload (hardened: the server runs as root, its tabs drop to `agent` in `/workspace`, and the agent can't reach the server's socket), and the socket is exposed at `~/.smolmesh/rex/<project>.sock`. smolmesh never adds it to your Rex hosts: `open` and `shell` print the one-time `rex hosts add <project>-vm unix://…` and say which host and session to pick in Rex.app. `host: true` windows are skipped there.
+**`rex: vm` (opt-in, `mesh.yaml` only).** With `rex: vm` on a project (or in `defaults`), the project's Rex session lives on a Rex server inside its VM instead of your Mac's: every tab is a Linux shell by construction, with nothing to replace. The template gets the Rex .deb for the host's `rex version` (sha-pinned; the version is in the template hash), the VM runs `rex server run` as its workload (hardened: the server runs as root, its tabs drop to `agent` in `/workspace`, and the agent can't reach the server's socket), and the socket is exposed at `~/.agentyard/rex/<project>.sock`. agentyard never adds it to your Rex hosts: `open` and `shell` print the one-time `rex hosts add <project>-vm unix://…` and say which host and session to pick in Rex.app. `host: true` windows are skipped there.
 
 `up`, `open`, `shell`, `restart`, `build` and `events` print each step as it happens: coloured on a terminal (`--color auto|always|never`, `NO_COLOR`), plain in a pipe, `--json` for JSON Lines (one event per line: `time`, `agent`, `op`, `step`, `status`, `msg`, `detail`, `elapsed_ms`; fields are only ever added). `-q` prints only each agent's final line, `-v` adds the template build's output. A failed step carries the error and the next command to run (`detail.hint`).
 
@@ -180,7 +186,7 @@ Outside A2A clients (another A2A agent, a web tool, a script) can discover the m
 ```yaml
 a2a:
   listen: 127.0.0.1:7841        # loopback only, unless allow_remote: true
-  # token: env:VAR | file:PATH | keychain:SERVICE   (default: generated into ~/.smolmesh/secrets/a2a-token, 0600)
+  # token: env:VAR | file:PATH | keychain:SERVICE   (default: generated into ~/.agentyard/secrets/a2a-token, 0600)
   clients:
     webtool: { peers: [backend] }                    # the principal http:webtool may message backend
     ci:      { peers: [backend], token: env:CI_A2A } # a client can have its own token
@@ -188,16 +194,16 @@ a2a:
   # limits: { requests_per_minute: 60, burst: 20, max_body_kb: 256, max_streams: 4, max_open_tasks: 10 }
 ```
 
-`smolmesh a2a status` shows the address, the clients and their peers, where the token comes from and the limits, with a curl line to try; `smolmesh a2a token` prints the token (`--client C` for a client's own). `smolmesh status` has an `a2a:` line while it's served.
+`agentyard a2a status` shows the address, the clients and their peers, where the token comes from and the limits, with a curl line to try; `agentyard a2a token` prints the token (`--client C` for a client's own). `agentyard status` has an `a2a:` line while it's served.
 
 It speaks **A2A 1.0**, JSON-RPC binding (the framing is the official Go SDK's, `github.com/a2aproject/a2a-go/v2`): `SendMessage` (blocking by default; `configuration.returnImmediately` returns the submitted task), `SendStreamingMessage` (SSE: the task, a status update per step and state change, the reply as the artifact `reply`, then the final status), `GetTask`, `CancelTask`, `ListTasks`, `SubscribeToTask` and `GetExtendedAgentCard`. A2A 0.3 names (`message/send`, `tasks/get`, …) get an error naming the 1.0 method; push notifications aren't served.
 
 - **Discovery.** Each agent is an A2A agent: its card is `/agents/<name>/.well-known/agent-card.json` (also `GET /agents/<name>`), its JSON-RPC endpoint `POST /agents/<name>`. The mesh card at `/.well-known/agent-card.json` is a router agent at `POST /` with one skill per agent, routing by `metadata.agent`. Cards list only the client's peers; without a token the mesh card lists nothing.
-- **A task from outside is an ordinary task** from `http:<client>`: its `peers` are its ACL, and the target's inbound policy (`ask`/`queue`/`auto`), `approval_required`, guardrails, `pause`/`kill` and checkpoints all apply. The task id is the smolmesh id (`t-7`), `contextId` is its trace (send the same `contextId` to group tasks, where `max_tasks_per_trace` applies). States: submitted (also while held for approval or accept), working, completed, canceled, failed, and rejected for a task you `deny`. The reply is the final status message and an artifact: the summary as text, `{files, commit, branch, tests, deviations, breaking}` as data. The audit log records the `http:` principal.
+- **A task from outside is an ordinary task** from `http:<client>`: its `peers` are its ACL, and the target's inbound policy (`ask`/`queue`/`auto`), `approval_required`, guardrails, `pause`/`kill` and checkpoints all apply. The task id is the agentyard id (`t-7`), `contextId` is its trace (send the same `contextId` to group tasks, where `max_tasks_per_trace` applies). States: submitted (also while held for approval or accept), working, completed, canceled, failed, and rejected for a task you `deny`. The reply is the final status message and an artifact: the summary as text, `{files, commit, branch, tests, deviations, breaking}` as data. The audit log records the `http:` principal.
 - **Safety.** A bearer token on every call (constant-time compare, never logged; bad tokens are audited as `a2a_refused` and rate limited), loopback only, and a `Host` check against DNS rebinding unless `allow_remote`; per-client request rate, body size, open streams and open tasks are capped; no CORS unless `a2a.cors` lists the origin, and any other browser origin is refused.
 
 ```sh
-TOKEN=$(smolmesh a2a token)
+TOKEN=$(agentyard a2a token)
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7841/agents/backend/.well-known/agent-card.json
 curl -sN -H "Authorization: Bearer $TOKEN" -H 'A2A-Version: 1.0' -H 'Content-Type: application/json' http://127.0.0.1:7841/agents/backend \
   -d '{"jsonrpc":"2.0","id":1,"method":"SendStreamingMessage","params":{"message":{"role":"ROLE_USER","messageId":"m1","parts":[{"text":"Add a /healthz endpoint."}]}}}'
@@ -205,44 +211,44 @@ curl -sN -H "Authorization: Bearer $TOKEN" -H 'A2A-Version: 1.0' -H 'Content-Typ
 
 ## Disk use
 
-What smolmesh puts on disk, roughly:
+What agentyard puts on disk, roughly:
 
 | What | Where | Size |
 |---|---|---|
-| a template (one per toolchain, shared by agents with the same one) | `~/.smolmesh/templates/<hash>.smolmachine` | about 0.3 GB |
+| a template (one per toolchain, shared by agents with the same one) | `~/.agentyard/templates/<hash>.smolmachine` | about 0.3 GB |
 | its storage seed (macOS: smolvm prepares one per template at the first VM create from it) | `~/Library/Caches/smolvm/vms/_pack-storage-seeds/` | 0.6 to 0.9 GB |
 | an agent's VM | smolvm's cache, `vms/<hash of the name>/` | about 0.6 GB, growing with what the agent installs |
-| an agent's state (logins, conversation history) | `~/.smolmesh/state/<project>/` | MBs |
+| an agent's state (logins, conversation history) | `~/.agentyard/state/<project>/` | MBs |
 | a template build while it runs | the build VM, the pack and its temp copy | about 3 × the template |
 
 smolvm caps its seed cache at 20 GiB and evicts the oldest seeds past that (`SMOLVM_PACK_CACHE_MAX_BYTES` sets a lower budget). Evicting a seed doesn't affect VMs already made from it: the next create from that template prepares it again.
 
-**Before a build or a VM create**, smolmesh checks the free space on the volumes of the home and of smolvm's cache. A build needs about 3 × the expected template size (at least 3 GB), a create about 1 GB. If there isn't enough, it fails at once, before any smolvm call: the `template` or `vm` step says how much is free, how much it needs, the biggest things smolmesh has, and what `smolmesh clean` would free. If less than 5 GB would be left afterwards, it goes ahead with a warning.
+**Before a build or a VM create**, agentyard checks the free space on the volumes of the home and of smolvm's cache. A build needs about 3 × the expected template size (at least 3 GB), a create about 1 GB. If there isn't enough, it fails at once, before any smolvm call: the `template` or `vm` step says how much is free, how much it needs, the biggest things agentyard has, and what `agentyard clean` would free. If less than 5 GB would be left afterwards, it goes ahead with a warning.
 
-**A start that fails is retried only if retrying can help.** Out of disk space, a bad spec or a failed template build (init, pack, the template's marker) won't fix itself: the agent shows `error` (`state_reason` `no_disk_space` or `start_failed`) in `list` and `status`, its queued tasks stay queued, and a sender waiting on it is told why (`backend: can't start: out of disk space …`). It starts again by itself when its spec or template inputs change, when its template appears (`smolmesh build`) or when there's room again (checked every 15 s, so after `smolmesh clean`), and at once on `smolmesh up`, `open` or `restart`. Anything else (smolvm busy, Rex unreachable, a VM that didn't boot) is retried after 30 s, 1 m, 2 m, then every 5 m.
+**A start that fails is retried only if retrying can help.** Out of disk space, a bad spec or a failed template build (init, pack, the template's marker) won't fix itself: the agent shows `error` (`state_reason` `no_disk_space` or `start_failed`) in `list` and `status`, its queued tasks stay queued, and a sender waiting on it is told why (`backend: can't start: out of disk space …`). It starts again by itself when its spec or template inputs change, when its template appears (`agentyard build`) or when there's room again (checked every 15 s, so after `agentyard clean`), and at once on `agentyard up`, `open` or `restart`. Anything else (smolvm busy, Rex unreachable, a VM that didn't boot) is retried after 30 s, 1 m, 2 m, then every 5 m.
 
 `status` has a disk line (`disk: templates 0.6 GB, VMs 2.9 GB, free 4.2 GB`) and warns under 5 GB free.
 
-`smolmesh clean` lists what nothing uses any more, with sizes and why, and removes nothing; `--yes` removes it, `--json` prints the plan (and what was done) as one object:
+`agentyard clean` lists what nothing uses any more, with sizes and why, and removes nothing; `--yes` removes it, `--json` prints the plan (and what was done) as one object:
 
 - templates no agent's current plan uses (unless a running VM uses it, or a build holds it);
-- build leftovers: `templates/.build-*` and `templates/build/<hash>` with no build running, and build VMs (`smolmesh-build-<hash>`) left by a build that didn't finish;
-- VMs of agents no longer in `mesh.yaml`, and their state dirs (logins and history), if they're this home's: a `smolmesh.home` label (set at create since this version) or a mount under the home says so;
+- build leftovers: `templates/.build-*` and `templates/build/<hash>` with no build running, and build VMs (`agentyard-build-<hash>`) left by a build that didn't finish;
+- VMs of agents no longer in `mesh.yaml`, and their state dirs (logins and history), if they're this home's: a `agentyard.home` label (set at create since this version) or a mount under the home says so;
 - with `--seeds`, smolvm's storage seeds of templates nothing uses. A seed is tied to its template by the pack's SHA-256, which smolvm records in the seed's `seed.json` and caches in `.digests`; seeds of other packs are only counted.
 
 It never touches a running VM, a template a running VM or a plan uses, or a VM it can't tie to this home: other homes' VMs and unlabelled ones are listed under "Not ours, left alone".
 
-`smolmesh remove <project>` needs the agent stopped (`--stop` stops it). It says what it leaves behind (the VM, the state dir, the template if no other agent uses it), which `smolmesh clean` removes later; `--purge` deletes them at once (the state dir holds the agent's logins and conversation history).
+`agentyard remove <project>` needs the agent stopped (`--stop` stops it). It says what it leaves behind (the VM, the state dir, the template if no other agent uses it), which `agentyard clean` removes later; `--purge` deletes them at once (the state dir holds the agent's logins and conversation history).
 
 ## End to end
 
-`e2e/` runs scenario 1 (frontend asks backend for an API change, backend makes it and replies, frontend carries on) through the real binary, the way the skeleton did, but with nothing hand-made: `smolmesh up` starts backend (resident), `smolmesh open frontend` starts frontend, and a script types the one human prompt into frontend's pane. Everything is throwaway: `SMOLMESH_HOME=/tmp/e2e-sm`, fixture copies in `/tmp/e2e-sm-projects` (cloned from `skeleton/projects`, reset to the `base` or `base-slow` tag before each run), and a Rex server of its own on `/tmp/e2e-rex/rx.sock`. The default Rex server is never touched.
+`e2e/` runs scenario 1 (frontend asks backend for an API change, backend makes it and replies, frontend carries on) through the real binary, the way the skeleton did, but with nothing hand-made: `agentyard up` starts backend (resident), `agentyard open frontend` starts frontend, and a script types the one human prompt into frontend's pane. Everything is throwaway: `AGENTYARD_HOME=/tmp/e2e-sm`, fixture copies in `/tmp/e2e-sm-projects` (cloned from `skeleton/projects`, reset to the `base` or `base-slow` tag before each run), and a Rex server of its own on `/tmp/e2e-rex/rx.sock`. The default Rex server is never touched.
 
 ```sh
 make
-export SMOLMESH_CLAUDE_TOKEN_FILE=~/path/to/host-only-access-token   # never the Keychain in tests
+export AGENTYARD_CLAUDE_TOKEN_FILE=~/path/to/host-only-access-token   # never the Keychain in tests
 e2e/setup.sh                        # Rex server, home, mesh.yaml (e2e/mesh.yaml), fixtures
-SMOLMESH_HOME=/tmp/e2e-sm bin/smolmesh build
+AGENTYARD_HOME=/tmp/e2e-sm bin/agentyard build
 e2e/series.sh run 3                 # three runs in a row: down, reset, up, open, the prompt, watch until it passes
 e2e/run.sh slow1 base-slow          # backend's pre-commit check takes 100 s: the >2 min background hand-off
 e2e/run.sh kill1 base --action kill-exec --after 15        # kill backend's exec mid-task: recovery re-delivers
@@ -251,7 +257,7 @@ e2e/run.sh restart1 base-slow --action restart-daemon --after 15  # restart the 
 e2e/down.sh                         # stop agents and daemon, delete the e2e VMs, stop the Rex server
 ```
 
-`e2e/watch.py` watches through `smolmesh status --json`, `list` and `log`, writes `e2e/logs/<run>/timeline.txt`, and decides pass or fail; `e2e/collect.sh` keeps the evidence (daemon log, audit, status, panes, git state and diffs, both transcripts, egress denials) in `e2e/logs/<run>/`.
+`e2e/watch.py` watches through `agentyard status --json`, `list` and `log`, writes `e2e/logs/<run>/timeline.txt`, and decides pass or fail; `e2e/collect.sh` keeps the evidence (daemon log, audit, status, panes, git state and diffs, both transcripts, egress denials) in `e2e/logs/<run>/`.
 
 Results (2026-12-17, smolvm 1.41.4, Rex 1.0.1, Claude Code 2.1.351, haiku; IST). "Delegation" is from `a2a_send_task` reaching the broker to backend's `a2a_reply`. Backend's pane was never touched, and frontend's got only the one prompt.
 
@@ -261,7 +267,7 @@ Results (2026-12-17, smolvm 1.41.4, Rex 1.0.1, Claude Code 2.1.351, haiku; IST).
 | slow1 | base-slow | the >2 min delegation | 142 s | Claude moved the call to a background task at 2 min (frontend `waiting`); the reply came back as its result and started a turn by itself | pass |
 | kill2 | base | backend's `smolvm machine exec` killed 15 s into the task | 43 s | `child_exited` → relaunched with `--continue` and the task as first prompt in 0.2 s, delivered, replied | pass |
 | close1 | base | backend's agent window closed 15 s into the task | — | `block_closed` with no `child_exited` → stop: t-1 failed back as "stopped by user" (tool result), backend's VM stopped, nothing respawned; frontend asked whether to re-send | pass |
-| restart1 | base-slow | the daemon killed (SIGTERM) 15 s into the task and started again by `smolmesh up` | 137 s | t-1 reloaded from SQLite; both agents adopted (`unknown` until their next hook); frontend's waiting call ended, so the reply was typed into its pane | pass |
+| restart1 | base-slow | the daemon killed (SIGTERM) 15 s into the task and started again by `agentyard up` | 137 s | t-1 reloaded from SQLite; both agents adopted (`unknown` until their next hook); frontend's waiting call ended, so the reply was typed into its pane | pass |
 
 Two more runs passed but don't count as checks: smoke2 (the first pass) and kill1-nokill (the kill matched no process, so it was a plain run).
 
@@ -269,7 +275,7 @@ Two more runs passed but don't count as checks: smoke2 (the first pass) and kill
 
 | Path | What |
 |---|---|
-| `cmd/smolmesh` | The one binary: CLI, daemon and `guest` subcommands. `main` only gathers the environment (TTY, width, home, time zone) and calls `internal/cli` |
+| `cmd/agentyard` | The one binary: CLI, daemon and `guest` subcommands. `main` only gathers the environment (TTY, width, home, time zone) and calls `internal/cli` |
 | `internal/cli` | Commands. `Run(ctx, args, Env)` takes everything from `Env`, including a `Dial` for the daemon, so tests need no terminal, home or daemon. Golden files are in `testdata/` |
 | `internal/config` | The two config files: parsing over `yaml.v3` nodes (positioned errors, unknown keys rejected, typo hints), validation of cross-references (hosts, peers, reads, coordinates, `name@host` addresses), `~` expansion, and comment-preserving `add`/`remove`/`peer`/`unpeer`/`detect --apply` edits with atomic writes (text edits in place where the file's shape allows, so the rest stays byte for byte) |
 | `internal/detect` | Toolchain detection from a project's files: init commands for Debian trixie (pinned), the hosts the build fetches from, and the run-time egress the package managers need |
@@ -279,20 +285,20 @@ Two more runs passed but don't count as checks: smoke2 (the first pass) and kill
 | `internal/broker` | The daemon core (§3, §4): tasks, inboxes, the a2a tools (`Call`), hooks (`Hook`), the delivery decision (`policy.go`: the §3 table, inbound policies and guards as one pure function) and its pump (`deliver.go`), spawn and recovery (`spawn.go`), stops (`lifecycle.go`), persistence (`persist.go`), agent sockets (`listen.go`). It implements `registry.Watcher`. Scenario tests drive it on a fake clock against fake drivers, replaying the skeleton's runs |
 | `internal/driver` | Interfaces for smolvm (`VM`, `Templates`), the harness renderer and Rex (sessions, windows, writes, captures, focus, event streams, block close, server instance); `driver/smolvm` and `driver/rex` are the real ones (CLIs), `driver/fake` has scripted fakes. `internal/template` builds templates, `internal/harness/claude` renders Claude's config, `internal/creds` projects the host login |
 | `internal/disk` | Free space, sizes on disk, and the free-space preflight before builds and creates (`ErrNoSpace`: free, needed, what clean frees) |
-| `internal/clean` | `smolmesh clean` and `remove --purge`: what this home has on disk, what nothing uses, and whose each VM is (`smolmesh.home` label or mounts); smolvm's VM dirs and storage seeds are mapped in `driver/smolvm/inventory.go` |
+| `internal/clean` | `agentyard clean` and `remove --purge`: what this home has on disk, what nothing uses, and whose each VM is (`agentyard.home` label or mounts); smolvm's VM dirs and storage seeds are mapped in `driver/smolvm/inventory.go` |
 | `e2e/` | The end-to-end harness (scripts, the e2e `mesh.yaml`) and the logs of every run |
 | `internal/screen` | The input-box classifier, a port of spikes/02's `claude-box.py`, tested on real captures |
 | `internal/progress` | Progress events (`Event`: time, agent, op, step, status, msg, detail, elapsed), the `Reporter` the spawn path and drivers report through, the daemon's `Hub` (fan-out to control-socket subscribers and the log), and the `Renderer` (colour on a terminal, plain in a pipe, JSON Lines) |
-| `internal/logx` | The daemon's `log/slog` logger: JSON Lines in `smolmeshd.log`, readable coloured text when `smolmesh daemon` runs on a terminal; `SMOLMESH_LOG_LEVEL=debug` adds template build output |
-| `internal/setup` | `smolmesh setup`: pinned smolvm and Rex releases (URLs and SHA-256s), installed as the user under `runtime/` or found already installed, the sandbox this machine can run (and, with none, the account's Claude Code), the manifest, and `runtime/bin` on PATH |
+| `internal/logx` | The daemon's `log/slog` logger: JSON Lines in `agentyardd.log`, readable coloured text when `agentyard daemon` runs on a terminal; `AGENTYARD_LOG_LEVEL=debug` adds template build output |
+| `internal/setup` | `agentyard setup`: pinned smolvm and Rex releases (URLs and SHA-256s), installed as the user under `runtime/` or found already installed, the sandbox this machine can run (and, with none, the account's Claude Code), the manifest, and `runtime/bin` on PATH |
 | `internal/driver/host` | the backend with no sandbox: the host as an always-running machine, nothing to build, and the rendered `--settings`/`--mcp-config` files written as they are |
-| `internal/daemon` | `smolmesh daemon`: the pid lock, the real drivers wired into the broker, the agent and control sockets, the guest binary install, the login refresh loop, and `up`/`down`/`open`/`stop`/`restart` |
+| `internal/daemon` | `agentyard daemon`: the pid lock, the real drivers wired into the broker, the agent and control sockets, the guest binary install, the login refresh loop, and `up`/`down`/`open`/`stop`/`restart` |
 | `internal/a2a` | The A2A 1.0 HTTP endpoint (`a2a:` in `mesh.yaml`): agent cards, JSON-RPC and SSE through the a2a-go SDK's transport, bearer tokens, the loopback, Host, CORS, size and rate checks. The broker's `SendExternal`/`ExternalTask`/`CancelExternal` (`broker/external.go`) do the task work; the daemon runs it (`daemon/a2a.go`) |
-| `internal/control` | The host control socket (`smolmeshd.sock`): live state, watch, status, accept/approve/deny. Its `Client` is the CLI's `registry.Watcher` |
+| `internal/control` | The host control socket (`agentyardd.sock`): live state, watch, status, accept/approve/deny. Its `Client` is the CLI's `registry.Watcher` |
 | `internal/ui` | What the desktop app drives: the `Backend` contract (snapshot, events, log, lifecycle, tasks, add, settings, peers), which `internal/cli/uibackend.go` implements with the commands' own code |
-| `internal/attachui` | The terminal side of `smolmesh attach`: the keys after its prefix (window and agent navigation) and the go-to picker with its preview |
+| `internal/attachui` | The terminal side of `agentyard attach`: the keys after its prefix (window and agent navigation) and the go-to picker with its preview |
 | `internal/audit` | The audit trail in SQLite (`modernc.org/sqlite`, pure Go), the broker's persisted state (a key-value table), and the write queue |
-| `internal/checkpoint` | `refs/smolmesh/checkpoints/<task>`: a commit of the working tree (tracked, staged, untracked) that leaves HEAD, the index and the branch alone |
+| `internal/checkpoint` | `refs/agentyard/checkpoints/<task>`: a commit of the working tree (tracked, staged, untracked) that leaves HEAD, the index and the branch alone |
 | `internal/clock` | Real and fake clocks; the fake runs timers inside `Advance` |
 | `internal/wire` | Newline-delimited JSON-RPC 2.0 (hello, hook, ping, progress, cancel, tool calls) with a bounded line reader |
 | `spikes/`, `skeleton/` | Phase 0 and 1, kept as evidence. Each has its own `go.mod`, so the root module never builds them. Nothing in `internal/` imports them |
@@ -301,6 +307,6 @@ Dependencies: `go.yaml.in/yaml/v3` (the maintained home of `gopkg.in/yaml.v3`), 
 
 ## Config in brief
 
-`~/.smolmesh/mesh.yaml` is personal. It says which projects exist, where they live, who may message whom (`peers`), what each may read (`reads`), and how each authenticates (`auth`). `<project>/.smolmesh.yaml` is checked in, and describes the agent: harness, model, permissions (default `skip`: the VM, egress allowlist and checkpoints are the boundary), MCP servers, toolchain (the template), resources (`cpus`/`memory`, create-time, not in the template hash), egress and windows (`name: [cmd…]`, `{}` for a shell, `{ host: true }` for a Mac one). A mesh entry can override any spec key (`backend: { path: …, model: sonnet }`). `egress`, `ports`, `mcp` and `init` add up across mesh defaults, the repo spec and the mesh entry rather than replacing each other; a mesh entry can drop hosts with `egress_remove: [...]`, and `smolmesh spec` shows where every entry came from. `smolmesh add` prints the egress and MCP servers a repo asks for. A repo can never set `peers`, `auth`, `reads` or personal policy (`lifecycle`, `inbound`, `idle_timeout`, `approval_required`, `rex`, `tabs`), so a cloned repo can't grant itself access. The full examples are in PLAN.md §8 and `internal/config/testdata/`.
+`~/.agentyard/mesh.yaml` is personal. It says which projects exist, where they live, who may message whom (`peers`), what each may read (`reads`), and how each authenticates (`auth`). `<project>/.agentyard.yaml` is checked in, and describes the agent: harness, model, permissions (default `skip`: the VM, egress allowlist and checkpoints are the boundary), MCP servers, toolchain (the template), resources (`cpus`/`memory`, create-time, not in the template hash), egress and windows (`name: [cmd…]`, `{}` for a shell, `{ host: true }` for a Mac one). A mesh entry can override any spec key (`backend: { path: …, model: sonnet }`). `egress`, `ports`, `mcp` and `init` add up across mesh defaults, the repo spec and the mesh entry rather than replacing each other; a mesh entry can drop hosts with `egress_remove: [...]`, and `agentyard spec` shows where every entry came from. `agentyard add` prints the egress and MCP servers a repo asks for. A repo can never set `peers`, `auth`, `reads` or personal policy (`lifecycle`, `inbound`, `idle_timeout`, `approval_required`, `rex`, `tabs`), so a cloned repo can't grant itself access. The full examples are in PLAN.md §8 and `internal/config/testdata/`.
 
 `auth: {}`, the default, reuses the host's existing login: the VM gets a placeholder, and the host swaps in the real token on egress (§6). An explicit key is a reference such as `keychain:anthropic`, `env:VAR` or `file:~/path`, never the key itself.

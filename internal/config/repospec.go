@@ -9,14 +9,14 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// RepoSpec is a project's checked-in agent spec, <project>/.smolmesh.yaml.
+// RepoSpec is a project's checked-in agent spec, <project>/.agentyard.yaml.
 type RepoSpec struct {
 	File     string // as shown in messages
 	Layer    Layer
 	Warnings []string
 }
 
-// LoadRepoSpec reads dir/.smolmesh.yaml. A missing file is not an error:
+// LoadRepoSpec reads dir/.agentyard.yaml. A missing file is not an error:
 // it returns (nil, nil). home is used only to shorten the file name in
 // messages.
 func LoadRepoSpec(dir, home string) (*RepoSpec, error) {
@@ -41,12 +41,12 @@ var repoSections = map[string]string{
 // repoHints explain keys that look reasonable in a repo but belong in the
 // personal mesh config.
 var repoHints = map[string]string{
-	"peers":    "peers come only from ~/.smolmesh/mesh.yaml, so a cloned repo can't grant itself access",
-	"auth":     "auth comes only from ~/.smolmesh/mesh.yaml, so a cloned repo can't choose credentials",
-	"projects": "projects are registered in ~/.smolmesh/mesh.yaml (smolmesh add <path>)",
+	"peers":    "peers come only from ~/.agentyard/mesh.yaml, so a cloned repo can't grant itself access",
+	"auth":     "auth comes only from ~/.agentyard/mesh.yaml, so a cloned repo can't choose credentials",
+	"projects": "projects are registered in ~/.agentyard/mesh.yaml (agentyard add <path>)",
 }
 
-// ParseRepoSpec parses the text of a .smolmesh.yaml.
+// ParseRepoSpec parses the text of a .agentyard.yaml.
 func ParseRepoSpec(file string, data []byte) (*RepoSpec, error) {
 	root, err := parseDoc(file, data)
 	if err != nil {
@@ -71,7 +71,7 @@ func ParseRepoSpec(file string, data []byte) (*RepoSpec, error) {
 	})
 	if rs.Layer.Reads.Set {
 		if len(rs.Layer.Reads.V) > 0 {
-			d.warnf(nil, "access.reads is ignored: read-only mounts of other projects come only from ~/.smolmesh/mesh.yaml (projects.<name>.reads), so a repo can't grant itself access")
+			d.warnf(nil, "access.reads is ignored: read-only mounts of other projects come only from ~/.agentyard/mesh.yaml (projects.<name>.reads), so a repo can't grant itself access")
 		}
 		rs.Layer.Reads = Opt[[]string]{}
 	}
@@ -97,9 +97,9 @@ func (d *decoder) section(n *yaml.Node, name, sec string, l *Layer) {
 		case f != nil && f.section == sec:
 			f.parse(d, v, name+"."+key, l)
 		case f != nil && f.section == entryOnly:
-			d.unknownKey(k, name, allowed, key+" is personal policy: set it in your ~/.smolmesh/mesh.yaml entry for the project, not in the repo")
+			d.unknownKey(k, name, allowed, key+" is personal policy: set it in your ~/.agentyard/mesh.yaml entry for the project, not in the repo")
 		case f != nil && f.section == meshOnly:
-			d.unknownKey(k, name, allowed, key+" is personal policy: set it in ~/.smolmesh/mesh.yaml (defaults or the project's entry), not in the repo")
+			d.unknownKey(k, name, allowed, key+" is personal policy: set it in ~/.agentyard/mesh.yaml (defaults or the project's entry), not in the repo")
 		case f != nil:
 			section := f.section
 			if section == secTop {

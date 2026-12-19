@@ -8,12 +8,12 @@ The UX takes ideas from herdr (agent > windows as tabs > panes, state roll-up, a
 
 ## What was built
 
-`spikes/15-wails-gui/` is its own Go module (`github.com/smolmesh/smolmesh/spikes/wailsgui`, `replace … => ../..`). It imports `internal/rexattach`, so Wails and cgo stay out of the main module: `go list ./...` at the repo root lists no spike package, and `go build ./...` and the `rexattach`/`cli` tests pass.
+`spikes/15-wails-gui/` is its own Go module (`github.com/guptap504/agentyard/spikes/wailsgui`, `replace … => ../..`). It imports `internal/rexattach`, so Wails and cgo stay out of the main module: `go list ./...` at the repo root lists no spike package, and `go build ./...` and the `rexattach`/`cli` tests pass.
 
 | Part | What it does |
 |---|---|
 | `term.go` | One Rex window on screen: `rexattach.Attach` with `Out` going to the frontend and `In` coming from it. Output is coalesced up to 256 KB per frame. |
-| `mesh.go` | The bound service. It lists Rex sessions and their windows (`rex ls --json` and `rexattach.Look`), opens a shell (`rex window new`), and handles `Open`, `Input`, `Resize`, `Close`. Agent state comes from the daemon (`smolmesh list --json --watch`, when `WAILSGUI_SMOLMESH` is set), else from an activity heuristic (a read-only attach per session: working while output flows, idle after 2 s quiet). Plus the unseen "done" marker and a mock remote host. |
+| `mesh.go` | The bound service. It lists Rex sessions and their windows (`rex ls --json` and `rexattach.Look`), opens a shell (`rex window new`), and handles `Open`, `Input`, `Resize`, `Close`. Agent state comes from the daemon (`agentyard list --json --watch`, when `WAILSGUI_AGENTYARD` is set), else from an activity heuristic (a read-only attach per session: working while output flows, idle after 2 s quiet). Plus the unseen "done" marker and a mock remote host. |
 | `main.go` | The app, the window (hidden-inset title bar), the `term` stream handler, and a menu without ⌘R Reload (it would drop every terminal). |
 | `debug.go` | Tests only (`WAILSGUI_DEBUG_SOCK`): evaluates JS in the window from the shell. |
 | `frontend/src/term/` | `widget.ts` puts both widgets behind one interface, with key fix-ups. `conn.ts` handles both transports. `host.ts` holds both switching models. |
@@ -32,15 +32,15 @@ cd spikes/15-wails-gui
 GOBIN=$PWD/.bin go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0   # spike-local CLI (latest stable; v3.0.0 also has Streams)
 (cd frontend && npm install)
 ./p15.sh build          # wails3 package → bin/wailsgui.app
-./p15.sh rex            # throwaway Rex at ~/.smolmesh-spike/p15/rx.sock: sm-p15-a/b/bench sessions, 5 MB stress file
+./p15.sh rex            # throwaway Rex at ~/.agentyard-spike/p15/rx.sock: sm-p15-a/b/bench sessions, 5 MB stress file
 ./p15.sh run WAILSGUI_DEMO=1            # the app on it (WAILSGUI_WIDGET=xterm, WAILSGUI_TRANSPORT=events, WAILSGUI_SWITCH=repaint…)
 tools/keytest.sh ghostty; tools/keytest.sh xterm          # key delivery
-./p15.sh run WAILSGUI_BENCH=all:$HOME/.smolmesh-spike/p15/big.txt WAILSGUI_ONTOP=1   # bench → report.jsonl
+./p15.sh run WAILSGUI_BENCH=all:$HOME/.agentyard-spike/p15/big.txt WAILSGUI_ONTOP=1   # bench → report.jsonl
 tools/coldstart.sh ghostty 5
 ./p15.sh stop
 ```
 
-Claude Code: `make host guest`, `e2e/setup.sh`, then a one-project `mesh.yaml` (the `_fixtures/frontend` copy, Haiku, no layers), `bin/smolmesh open frontend`, and the app run with `WAILSGUI_REX=unix:///tmp/e2e-rex/rx.sock WAILSGUI_SMOLMESH=bin/smolmesh`. The template build took 62 s. Claude was given three tiny prompts. Then `e2e/down.sh`, the `/tmp/e2e-*` directories removed, and the one pack seed it made deleted (together with its digest entry and lock).
+Claude Code: `make host guest`, `e2e/setup.sh`, then a one-project `mesh.yaml` (the `_fixtures/frontend` copy, Haiku, no layers), `bin/agentyard open frontend`, and the app run with `WAILSGUI_REX=unix:///tmp/e2e-rex/rx.sock WAILSGUI_AGENTYARD=bin/agentyard`. The template build took 62 s. Claude was given three tiny prompts. Then `e2e/down.sh`, the `/tmp/e2e-*` directories removed, and the one pack seed it made deleted (together with its digest entry and lock).
 
 macOS 27.2 on Apple silicon, Go 1.27.5, Wails v3.1.0, React 19.3, ghostty-web 0.4.0, @xterm/xterm 6.0.0 (WebGL and Unicode 11 addons).
 
@@ -98,7 +98,7 @@ What the program received for ordinary keys:
 
 ghostty-web's source confirms the kitty gap. Enter, Tab and Esc are hard-coded before its key encoder runs, and the WASM API has no way to read the terminal's kitty flags, so `setKittyFlags` is never called. xterm.js 6.0 has no kitty keyboard support either. **Neither widget speaks the kitty keyboard protocol.** Claude still works: Shift+Enter as `ESC CR` gave a real two-line prompt, and Enter submitted it.
 
-### Claude Code (real, Haiku, in a smolmesh VM; screenshots in `screenshots/`)
+### Claude Code (real, Haiku, in a agentyard VM; screenshots in `screenshots/`)
 
 | check | ghostty-web | xterm.js |
 |---|---|---|
@@ -164,11 +164,11 @@ Rendering stops while the window is hidden or occluded (`visibilityState` "hidde
 
 ## Recommendation (what the production app needs)
 
-**Stack:** Wails v3 (≥ 3.0.0, built here with 3.1.0), React + TypeScript + Tailwind + shadcn/ui, **xterm.js 6 with WebGL**, a **Wails Stream per terminal**, **keep-alive panes** (capped, with LRU repaint), and `rexattach.Attach` with `NoDetach` on the Go side. It is one Go module under `cmd/smolmesh-gui` or similar; the frontend builds into `embed`.
+**Stack:** Wails v3 (≥ 3.0.0, built here with 3.1.0), React + TypeScript + Tailwind + shadcn/ui, **xterm.js 6 with WebGL**, a **Wails Stream per terminal**, **keep-alive panes** (capped, with LRU repaint), and `rexattach.Attach` with `NoDetach` on the Go side. It is one Go module under `cmd/agentyard-gui` or similar; the frontend builds into `embed`.
 
 **Go side (production):**
 - Take agents and state from the daemon, not `rex ls` or the heuristic: follow its progress events (or `list --watch`), which already have blocked, working, idle, starting, error, stopped and inbox counts.
-- Make "+ shell" the daemon's `smolmesh shell` (a VM shell as `agent`), not a host `rex window new`.
+- Make "+ shell" the daemon's `agentyard shell` (a VM shell as `agent`), not a host `rex window new`.
 - Do actions (start, stop, restart, accept, approve, pause, kill) through the same control client `uiBackend` uses. `tui.Backend` already has the right shape, so a `guiBackend` can share it.
 - For remote agents, attach through the link (P7), not ssh in a terminal.
 

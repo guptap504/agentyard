@@ -4,14 +4,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // idle_timeout (PLAN §2 "Agent lifecycle"): off by default. When set, it
 // stops an agent that has had nothing to do for that long, but only one
-// smolmesh started for a message (not by up, open or restart) that nobody
+// agentyard started for a message (not by up, open or restart) that nobody
 // has focused or typed into since. A touch lasts until the agent stops;
 // resident agents are never idle-stopped.
 
@@ -41,7 +41,7 @@ func (b *Broker) touch(a *agent, how string) {
 
 var touchWords = map[string]string{"focused": "focused", "typed": "typed into", "open": "opened"}
 
-// Touch is touch for the daemon: smolmesh open on a running agent.
+// Touch is touch for the daemon: agentyard open on a running agent.
 func (b *Broker) Touch(addr, how string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

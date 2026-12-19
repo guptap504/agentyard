@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/driver/fake"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/driver/fake"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // agyMesh makes frontend an agy agent; backend stays Claude.
@@ -144,7 +144,7 @@ func TestAgySignInScreen(t *testing.T) {
 	h.advance(8 * time.Second)
 	evs := log.take("frontend")
 	e := evs[len(evs)-1]
-	if e.Step != progress.StepReady || e.Status != progress.Fail || !strings.Contains(e.Msg, "sign-in screen") || !strings.Contains(e.Str(progress.DetailHint), "smolmesh open frontend and sign in") {
+	if e.Step != progress.StepReady || e.Status != progress.Fail || !strings.Contains(e.Msg, "sign-in screen") || !strings.Contains(e.Str(progress.DetailHint), "agentyard open frontend and sign in") {
 		t.Errorf("ready: %s %s %q %v", e.Step, e.Status, e.Msg, e.Detail)
 	}
 }
@@ -168,18 +168,18 @@ func TestAgySpawnWithTask(t *testing.T) {
 		t.Errorf("frontend %s", st)
 	}
 	res := h.agyHook("frontend", "SessionStart", map[string]any{"source": "startup"})
-	for _, want := range []string{"mcp_smolmesh_a2a_send_task", "mcp_smolmesh_a2a_reply", "waits up to about 2 minutes"} {
+	for _, want := range []string{"mcp_agentyard_a2a_send_task", "mcp_agentyard_a2a_reply", "waits up to about 2 minutes"} {
 		if !strings.Contains(res.Stdout, want) {
 			t.Errorf("agy brief lacks %q:\n%s", want, res.Stdout)
 		}
 	}
-	if strings.Contains(strings.ReplaceAll(res.Stdout, "mcp_smolmesh_a2a_", ""), "a2a_send_task") || res.Instructions != "Answer in one line." {
+	if strings.Contains(strings.ReplaceAll(res.Stdout, "mcp_agentyard_a2a_", ""), "a2a_send_task") || res.Instructions != "Answer in one line." {
 		t.Errorf("brief:\n%s\ninstructions %q", res.Stdout, res.Instructions)
 	}
 	// Claude's brief and result are unchanged.
 	raw, _ := json.Marshal(map[string]any{"source": "startup"})
 	cres, _ := h.b.Hook("backend", wire.HookParams{Event: "SessionStart", Input: raw}, h.clk.Now())
-	if strings.Contains(cres.Stdout, "mcp_smolmesh") || cres.Instructions != "" || !strings.Contains(cres.Stdout, "a2a_send_task") {
+	if strings.Contains(cres.Stdout, "mcp_agentyard") || cres.Instructions != "" || !strings.Contains(cres.Stdout, "a2a_send_task") {
 		t.Errorf("claude brief:\n%s", cres.Stdout)
 	}
 }

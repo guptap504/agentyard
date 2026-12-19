@@ -21,10 +21,10 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
 	"github.com/a2aproject/a2a-go/v2/a2aclient/agentcard"
 
-	"github.com/smolmesh/smolmesh/internal/a2a"
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/a2a"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // The A2A HTTP endpoint end to end (PLAN.md §4.3): an httptest server in
@@ -158,7 +158,7 @@ func TestA2ADiscovery(t *testing.T) {
 
 	// No token: the mesh card is public but lists nothing.
 	code, card := h.get("/.well-known/agent-card.json", "")
-	if code != 200 || card["name"] != "smolmesh" || len(card["skills"].([]any)) != 0 || !strings.Contains(card["description"].(string), "Bearer") {
+	if code != 200 || card["name"] != "agentyard" || len(card["skills"].([]any)) != 0 || !strings.Contains(card["description"].(string), "Bearer") {
 		t.Fatalf("public card = %d %v", code, card)
 	}
 	if path(card, "capabilities", "extendedAgentCard") != true || path(card, "securitySchemes", "bearer", "httpAuthSecurityScheme", "scheme") != "Bearer" {
@@ -214,7 +214,7 @@ func TestA2ASendAndReply(t *testing.T) {
 	if task["id"] != "t-1" || task["contextId"] != "tr-1" || path(task, "status", "state") != "TASK_STATE_SUBMITTED" {
 		t.Fatalf("SendMessage = %v", res)
 	}
-	if path(task, "metadata", "smolmesh", "from") != "http:webtool" || task["history"] == nil {
+	if path(task, "metadata", "agentyard", "from") != "http:webtool" || task["history"] == nil {
 		t.Errorf("task metadata/history = %v", task)
 	}
 	h.advance(2 * time.Second)
@@ -359,7 +359,7 @@ func TestA2ARefusals(t *testing.T) {
 		t.Errorf("bad token = %d %v", code, e)
 	}
 	_, e, code = h.rpc("/agents/backend", "", "GetTask", map[string]any{"id": "t-1"})
-	if code != 401 || e == nil || !strings.Contains(e.Message, "smolmesh a2a token") {
+	if code != 401 || e == nil || !strings.Contains(e.Message, "agentyard a2a token") {
 		t.Errorf("no token = %d %v", code, e)
 	}
 	if es, _ := h.aud.Query(context.Background(), audit.Filter{Kind: "a2a_refused"}); len(es) != 1 {
@@ -385,7 +385,7 @@ func TestA2ARefusals(t *testing.T) {
 func TestA2AApproval(t *testing.T) {
 	h := newA2AHarness(t)
 	res := h.mustRPC("/agents/infra", "SendMessage", sendNow("Open port 443."))
-	if path(res, "task", "status", "state") != "TASK_STATE_SUBMITTED" || path(res, "task", "metadata", "smolmesh", "held") != "approval" {
+	if path(res, "task", "status", "state") != "TASK_STATE_SUBMITTED" || path(res, "task", "metadata", "agentyard", "held") != "approval" {
 		t.Fatalf("approval_required send = %v", res)
 	}
 	if msg := path(res, "task", "status", "message", "parts").([]any)[0].(map[string]any)["text"]; !strings.Contains(msg.(string), "approval") {
@@ -600,10 +600,10 @@ func waitFor(t *testing.T, cond func() bool) {
 }
 
 // TestA2ACurlDemo runs curl against the endpoint and prints the session
-// (SMOLMESH_A2A_DEMO=1 go test -run CurlDemo -v ./internal/broker).
+// (AGENTYARD_A2A_DEMO=1 go test -run CurlDemo -v ./internal/broker).
 func TestA2ACurlDemo(t *testing.T) {
-	if os.Getenv("SMOLMESH_A2A_DEMO") != "1" {
-		t.Skip("set SMOLMESH_A2A_DEMO=1 to print a curl session")
+	if os.Getenv("AGENTYARD_A2A_DEMO") != "1" {
+		t.Skip("set AGENTYARD_A2A_DEMO=1 to print a curl session")
 	}
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("no curl")

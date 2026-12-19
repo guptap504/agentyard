@@ -11,24 +11,24 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/checkpoint"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/daemon"
-	"github.com/smolmesh/smolmesh/internal/disk"
-	"github.com/smolmesh/smolmesh/internal/driver/container"
-	"github.com/smolmesh/smolmesh/internal/driver/gvisor"
-	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/setup"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/template"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/checkpoint"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/daemon"
+	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/driver/container"
+	"github.com/guptap504/agentyard/internal/driver/gvisor"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/setup"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/template"
 )
 
-// runLog is `smolmesh log [-f] [--trace T] [--task T] [--agent A] [--kind K] [-n N] [--json]`.
+// runLog is `agentyard log [-f] [--trace T] [--task T] [--agent A] [--kind K] [-n N] [--json]`.
 func runLog(ctx context.Context, args []string, env Env) error {
 	fs := newFlagSet("log", "log [-f] [--trace T] [--task T] [--agent A] [--kind K] [-n N] [--json]  (sentences on a terminal; columns in a pipe)", env)
 	follow := fs.Bool("f", false, "keep printing new entries")
@@ -53,7 +53,7 @@ func runLog(ctx context.Context, args []string, env Env) error {
 	}
 	path := daemon.AuditFile(env.dir())
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		fmt.Fprintln(env.Stderr, "smolmesh: no audit log yet (the daemon writes "+path+")")
+		fmt.Fprintln(env.Stderr, "agentyard: no audit log yet (the daemon writes "+path+")")
 		return nil
 	}
 	db, err := audit.Open(path)
@@ -166,12 +166,12 @@ func (env Env) liveState(ctx context.Context, addr string) (state.State, error) 
 	return live[addr].State, nil
 }
 
-// runRollback is `smolmesh rollback <agent> <task> [--yes] [--force]`:
+// runRollback is `agentyard rollback <agent> <task> [--yes] [--force]`:
 // show what restoring the project folder to the checkpoint taken before
 // the task would undo (its commits and diffstat), and with --yes do it.
 // It refuses while the agent is working, or while the folder has
 // uncommitted changes, unless --force; either way what it replaces is
-// kept at refs/smolmesh/undone/<task>.
+// kept at refs/agentyard/undone/<task>.
 func runRollback(ctx context.Context, args []string, env Env) error {
 	fs := newFlagSet("rollback", "rollback <agent> <task> [--yes] [--force]  (without --yes it only shows what it would undo)", env)
 	yes := fs.Bool("yes", false, "roll back (without it, only show what would be undone)")
@@ -181,7 +181,7 @@ func runRollback(ctx context.Context, args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) != 2 {
-		return usagef("usage: smolmesh rollback <agent> <task> [--yes] [--force]")
+		return usagef("usage: agentyard rollback <agent> <task> [--yes] [--force]")
 	}
 	s, err := env.localSpec(pos[0])
 	if err != nil {
@@ -220,7 +220,7 @@ func runRollback(ctx context.Context, args []string, env Env) error {
 		if l.Task != nil {
 			what += " on " + *l.Task
 		}
-		refuse = append(refuse, fmt.Sprintf("%s is %s in that folder: let it finish, or smolmesh stop %s", s.Address(), what, s.Address()))
+		refuse = append(refuse, fmt.Sprintf("%s is %s in that folder: let it finish, or agentyard stop %s", s.Address(), what, s.Address()))
 	}
 	if len(pv.Dirty) > 0 {
 		refuse = append(refuse, fmt.Sprintf("%s has uncommitted changes (%s): commit or stash them first", where, plural(len(pv.Dirty), "path")))
@@ -229,7 +229,7 @@ func runRollback(ctx context.Context, args []string, env Env) error {
 		return fmt.Errorf("not rolling back: %s. --force rolls back anyway (what it replaces is kept at %s)", strings.Join(refuse, "; "), checkpoint.UndoneRef(task))
 	}
 	if !*yes {
-		fmt.Fprintf(w, "Nothing changed yet: smolmesh rollback %s %s --yes rolls back.\n", s.Address(), task)
+		fmt.Fprintf(w, "Nothing changed yet: agentyard rollback %s %s --yes rolls back.\n", s.Address(), task)
 		return nil
 	}
 	saved, err := g.Restore(ctx, s.Path, task)
@@ -244,7 +244,7 @@ func runRollback(ctx context.Context, args []string, env Env) error {
 // writeRollbackPreview says what a rollback undoes: the commits since the
 // checkpoint and the files that differ from it.
 func writeRollbackPreview(w io.Writer, addr, where, task string, pv checkpoint.Preview) {
-	fmt.Fprintf(w, "smolmesh rollback %s %s puts %s back to the checkpoint taken before %s (%s", addr, task, where, task, short7(pv.Checkpoint))
+	fmt.Fprintf(w, "agentyard rollback %s %s puts %s back to the checkpoint taken before %s (%s", addr, task, where, task, short7(pv.Checkpoint))
 	if pv.Base != "" {
 		fmt.Fprintf(w, ", on top of %s", short7(pv.Base))
 	}
@@ -303,7 +303,7 @@ func (env Env) liveOf(ctx context.Context, addr string) (*registry.Live, error) 
 
 func short(sha string) string { return sha[:min(len(sha), 12)] }
 
-// runBuild is `smolmesh build [project]`: build missing templates ahead of
+// runBuild is `agentyard build [project]`: build missing templates ahead of
 // the next spawn. It builds in this process (no daemon needed) and shows
 // the same progress events a spawn's build does.
 func runBuild(ctx context.Context, args []string, env Env) error {
@@ -315,7 +315,7 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) > 1 {
-		return usagef("usage: smolmesh build [project]")
+		return usagef("usage: agentyard build [project]")
 	}
 	m, err := env.loadMesh()
 	if err != nil {
@@ -353,7 +353,7 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 		hostIsolation(env, &penv)
 		p, err := spec.PlanSpawn(s, penv)
 		if err != nil {
-			rep.Fail(progress.StepSpec, "", err, "smolmesh spec "+s.Address(), nil)
+			rep.Fail(progress.StepSpec, "", err, "agentyard spec "+s.Address(), nil)
 			return err
 		}
 		if p.Isolation == spec.IsolationNone {
@@ -374,7 +374,7 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 		if p.Isolation == spec.IsolationGVisor {
 			g := env.gvisorCLI()
 			if g == nil {
-				return errors.New("isolation: gvisor: gVisor isn't set up here (smolmesh setup)")
+				return errors.New("isolation: gvisor: gVisor isn't set up here (agentyard setup)")
 			}
 			b = &template.Builder{VM: g, Disk: env.diskCheck(m)}
 		}
@@ -421,7 +421,7 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 		}
 		if err := b.Build(progress.With(ctx, rep), p.Template); err != nil {
 			step := rep.Current()
-			hint := "smolmesh build " + s.Address() + " -v shows each step's output"
+			hint := "agentyard build " + s.Address() + " -v shows each step's output"
 			var ns *disk.ErrNoSpace
 			if errors.As(err, &ns) {
 				hint = ns.Hint()
@@ -434,7 +434,7 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 	return nil
 }
 
-// runReset is `smolmesh reset <project> --yes`: wipe the agent's state
+// runReset is `agentyard reset <project> --yes`: wipe the agent's state
 // (its logins, conversation history and harness memory). The agent must
 // be stopped.
 // resetter is a daemon connection that can drop an agent's tasks.
@@ -450,7 +450,7 @@ func runReset(ctx context.Context, args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) != 1 {
-		return usagef("usage: smolmesh reset <project> --yes")
+		return usagef("usage: agentyard reset <project> --yes")
 	}
 	s, err := env.localSpec(pos[0])
 	if err != nil {
@@ -465,11 +465,11 @@ func runReset(ctx context.Context, args []string, env Env) error {
 		return err
 	}
 	if st != "" && st != state.Stopped {
-		return fmt.Errorf("%s is %s: smolmesh stop %s first", s.Address(), st, s.Address())
+		return fmt.Errorf("%s is %s: agentyard stop %s first", s.Address(), st, s.Address())
 	}
 	if st == "" { // no daemon: ask smolvm
 		if m, err := smolvm.New(env.dir()).Machine(ctx, s.Name+"-agent"); err == nil && m.Running {
-			return fmt.Errorf("%s's VM is running: smolmesh stop %s first", s.Address(), s.Address())
+			return fmt.Errorf("%s's VM is running: agentyard stop %s first", s.Address(), s.Address())
 		}
 	}
 	if st != "" { // a daemon runs: it drops the agent's tasks first
@@ -512,7 +512,7 @@ func (env Env) gvisorCLI() *gvisor.CLI {
 func (env Env) containerCLI(ctx context.Context) (*container.CLI, error) {
 	m, ok := setup.Load(env.dir())
 	if !ok || m.Container == nil || m.Container.Engine == "" {
-		return nil, errors.New("isolation: devcontainer: no container engine set up here (smolmesh setup)")
+		return nil, errors.New("isolation: devcontainer: no container engine set up here (agentyard setup)")
 	}
 	c := m.Container
 	return &container.CLI{Home: env.dir(), Engine: c.Engine, Node: c.Node, Script: c.CLI, Ctx: ctx}, nil

@@ -5,7 +5,7 @@
 // smolvm and rex CLIs (a later slice).
 //
 // Every method that starts something takes the exact argv from spec.Plan,
-// so `smolmesh spec` shows what a spawn really runs.
+// so `agentyard spec` shows what a spawn really runs.
 package driver
 
 import (
@@ -13,7 +13,7 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // ErrNoBlock is returned for a Rex block or session that no longer exists.
@@ -114,13 +114,13 @@ type Capture struct {
 type View struct {
 	AppAttached  bool   // a Rex app client is attached to the session
 	FocusedBlock string // the focused block of the session's active window
-	// Attached are the blocks a terminal attached with `smolmesh attach`
+	// Attached are the blocks a terminal attached with `agentyard attach`
 	// owns: someone is at that pane, whatever Rex.app shows.
 	Attached []string
 }
 
 // Watched reports whether a person is at the block's pane: Rex.app shows
-// it focused, or a `smolmesh attach` terminal holds it.
+// it focused, or a `agentyard attach` terminal holds it.
 func (v View) Watched(block string) bool {
 	return (v.AppAttached && v.FocusedBlock == block) || slices.Contains(v.Attached, block)
 }
@@ -136,12 +136,12 @@ const (
 	EventServerRestarted EventKind = "server_restarted"       // the Rex server restarted: every exec client died
 	// EventBlockClosed: a block is gone for good. ByUser says no
 	// child_exited came before it: a person closed the window, the pane or
-	// the session (smolmesh stop), rather than the program exiting. A
+	// the session (agentyard stop), rather than the program exiting. A
 	// window an attached Rex app closes stays undoable for about a minute
 	// with the program still running; block_closed comes only after that.
 	EventBlockClosed EventKind = "block_closed"
 	// EventBlockCreated: a block appeared in the session (anyone's: a new
-	// tab, a split, smolmesh's own windows). EventWindowCreated: a window
+	// tab, a split, agentyard's own windows). EventWindowCreated: a window
 	// appeared, new or brought back by an undo, which sends no
 	// block_created for its blocks.
 	EventBlockCreated  EventKind = "block_created"
@@ -165,8 +165,8 @@ type Event struct {
 }
 
 // ProgramStatus is one OSC 7501 record. ID "" is the root record, which
-// Claude Code writes itself (App "claude-code"); smolmesh's badges use the
-// child record ID "smolmesh".
+// Claude Code writes itself (App "claude-code"); agentyard's badges use the
+// child record ID "agentyard".
 type ProgramStatus struct {
 	ID    string
 	App   string

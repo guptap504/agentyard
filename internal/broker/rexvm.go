@@ -2,7 +2,7 @@ package broker
 
 // rex: vm (PLAN §5 "Tabs run in the VM", P8): the project's Rex session
 // lives on a Rex server inside its VM, the machine's workload, reached
-// through smolvm --expose-socket at ~/.smolmesh/rex/<project>.sock. The
+// through smolvm --expose-socket at ~/.agentyard/rex/<project>.sock. The
 // broker keeps one Rex driver and one server-level subscription per VM
 // server.
 //
@@ -26,10 +26,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // vmServerWait is how long a start waits for the in-VM Rex server to

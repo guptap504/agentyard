@@ -7,13 +7,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Multi-host (PLAN.md §7). An agent on another host is name@host. A task
@@ -234,7 +234,7 @@ func (b *Broker) remoteCancelLocked(t *Task, why string) {
 	b.remoteNudgeLocked()
 }
 
-// remoteKillLocked sends smolmesh kill to every other host the killed
+// remoteKillLocked sends agentyard kill to every other host the killed
 // tasks' traces crossed to, but not back to from. Callers hold mu.
 func (b *Broker) remoteKillLocked(killed []*Task, from string) {
 	if b.rs == nil {
@@ -386,7 +386,7 @@ func (b *Broker) RemoteTask(from string, rt RemoteTask) (id, status string, err 
 	b.taskEvent(rt.To, t, progress.StepTaskCreated, progress.Start, fmt.Sprintf("%s from %s (their %s, over the link): %s", t.ID, sender, rt.ID, preview(rt.Message)),
 		map[string]any{"hop": t.Hop, "host": from, "their_task": rt.ID, "preview": oneLine(clean(rt.Message), 80), "bytes": len(rt.Message)}, 0)
 	if t.Status == wire.TaskAwaitingApproval {
-		b.taskEvent(rt.To, t, progress.StepTaskApproval, progress.Info, fmt.Sprintf("%s from %s waits for your approval: %s is approval_required (smolmesh approve %s, or smolmesh deny %s)", t.ID, sender, rt.To, t.ID, t.ID), map[string]any{"reason": "approval_required"}, 0)
+		b.taskEvent(rt.To, t, progress.StepTaskApproval, progress.Info, fmt.Sprintf("%s from %s waits for your approval: %s is approval_required (agentyard approve %s, or agentyard deny %s)", t.ID, sender, rt.To, t.ID, t.ID), map[string]any{"reason": "approval_required"}, 0)
 	}
 	b.enqueue(target, b.taskDelivery(t, target.policy().Land), false)
 	b.persistLocked()
@@ -510,7 +510,7 @@ func (b *Broker) RemoteCancel(host, theirID, why string) error {
 	return nil // never arrived, or already gone: nothing to cancel
 }
 
-// RemoteKill is smolmesh kill of a trace on host that crossed to here.
+// RemoteKill is agentyard kill of a trace on host that crossed to here.
 func (b *Broker) RemoteKill(host, trace string) error {
 	killed, err := b.killFrom(trace, host)
 	if err == nil && len(killed) > 0 {

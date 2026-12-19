@@ -4,8 +4,8 @@ import { toast } from "sonner";
 import {
   Bell, BellOff, Command as CommandIcon, Cpu, Monitor, Moon, Plus, Server, Settings2, Sun, SquareTerminal, Bot, Zap,
 } from "lucide-react";
-import * as Mesh from "../bindings/github.com/smolmesh/smolmesh/spikes/wailsgui/mesh";
-import type { Agent, Config } from "../bindings/github.com/smolmesh/smolmesh/spikes/wailsgui/models";
+import * as Mesh from "../bindings/github.com/guptap504/agentyard/spikes/wailsgui/mesh";
+import type { Agent, Config } from "../bindings/github.com/guptap504/agentyard/spikes/wailsgui/models";
 import { TermHost, type SwitchMode } from "@/term/host";
 import { themes, type WidgetKind } from "@/term/widget";
 import type { Transport } from "@/term/conn";
@@ -306,7 +306,7 @@ export default function App() {
               <SidebarHeader className="drag pt-[38px]">
                 <div className="flex items-center gap-2 px-2 pb-1">
                   <Bot className="size-4 text-muted-foreground" />
-                  <span className="text-sm font-semibold tracking-tight">smolmesh</span>
+                  <span className="text-sm font-semibold tracking-tight">agentyard</span>
                   {attention.length > 0 && (
                     <Tooltip>
                       <TooltipTrigger asChild>

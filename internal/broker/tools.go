@@ -10,13 +10,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/clock"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/clock"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // ProgressFunc sends a progress notification to a waiting caller.
@@ -167,7 +167,7 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 	cdetail := map[string]any{"hop": hop, "wait": wait, "timeout_s": int(timeout.Seconds()), "preview": oneLine(clean(p.Message), 80), "bytes": len(p.Message)}
 	b.taskEvent(p.Peer, t, progress.StepTaskCreated, progress.Start, fmt.Sprintf("%s from %s: %s", t.ID, caller, preview(p.Message)), cdetail, 0)
 	if t.Status == wire.TaskAwaitingApproval {
-		b.taskEvent(p.Peer, t, progress.StepTaskApproval, progress.Info, fmt.Sprintf("%s from %s waits for your approval: %s is approval_required (smolmesh approve %s, or smolmesh deny %s)", t.ID, caller, p.Peer, t.ID, t.ID), map[string]any{"reason": "approval_required"}, 0)
+		b.taskEvent(p.Peer, t, progress.StepTaskApproval, progress.Info, fmt.Sprintf("%s from %s waits for your approval: %s is approval_required (agentyard approve %s, or agentyard deny %s)", t.ID, caller, p.Peer, t.ID, t.ID), map[string]any{"reason": "approval_required"}, 0)
 	}
 	paused := b.pausedTrace(trace)
 	if remote != nil {
@@ -195,9 +195,9 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 		case remote != nil:
 			v.Note = fmt.Sprintf("Sent to host %s. %s", remote.Host, v.Note)
 		case t.Status == wire.TaskAwaitingApproval:
-			v.Note = fmt.Sprintf("Sent, but %s is approval_required: it waits for the user's approval in smolmesh (smolmesh approve %s). ", p.Peer, t.ID) + v.Note
+			v.Note = fmt.Sprintf("Sent, but %s is approval_required: it waits for the user's approval in agentyard (agentyard approve %s). ", p.Peer, t.ID) + v.Note
 		case paused:
-			v.Note = "Sent, but smolmesh delivery is paused by the user: it's queued until they resume. " + v.Note
+			v.Note = "Sent, but agentyard delivery is paused by the user: it's queued until they resume. " + v.Note
 		}
 		return v, nil
 	}
@@ -327,7 +327,7 @@ wait:
 // "working · Editing main.go". Callers hold mu.
 func (b *Broker) peerState(t *Task) string {
 	if note := b.holdNote(t); note != "" {
-		return note // smolmesh holds it: approval, accept, defer or pause
+		return note // agentyard holds it: approval, accept, defer or pause
 	}
 	a := b.agents[t.To]
 	if a == nil {
@@ -351,7 +351,7 @@ func (b *Broker) peerState(t *Task) string {
 		s += " · " + oneLine(msg, 100)
 	}
 	if t.open() && b.pausedTrace(t.Trace) {
-		s += " (smolmesh delivery is paused by you)"
+		s += " (agentyard delivery is paused by you)"
 	}
 	return s
 }
@@ -398,9 +398,9 @@ func (b *Broker) getTask(caller, id string) any {
 	defer b.mu.Unlock()
 	t := b.tasks[id]
 	if t == nil || (t.From != caller && t.To != caller) {
-		note := "Your open smolmesh tasks."
+		note := "Your open agentyard tasks."
 		if id != "" {
-			note = fmt.Sprintf("No task %q is visible to you. smolmesh task ids look like t-N (not Claude's background task id). Your open tasks:", id)
+			note = fmt.Sprintf("No task %q is visible to you. agentyard task ids look like t-N (not Claude's background task id). Your open tasks:", id)
 		}
 		return wire.OpenTasks{Note: note, Tasks: b.openTasks(caller)}
 	}
@@ -571,9 +571,9 @@ func (b *Broker) cancelLocked(t *Task, why string) {
 	}
 }
 
-// --- host-side controls (smolmesh accept / approve / deny) ---
+// --- host-side controls (agentyard accept / approve / deny) ---
 
-// Accept hands a held delivery to its agent (smolmesh accept): it skips the
+// Accept hands a held delivery to its agent (agentyard accept): it skips the
 // inbound policy, never the send guards.
 func (b *Broker) Accept(taskID string) error {
 	b.mu.Lock()
@@ -582,7 +582,7 @@ func (b *Broker) Accept(taskID string) error {
 		for _, d := range a.queue {
 			if d.taskID() == taskID && taskID != "" {
 				if d.kind == kindTask && d.task.Status == wire.TaskAwaitingApproval {
-					return fmt.Errorf("%s is waiting for approval, not for accept: smolmesh approve %s (or deny)", taskID, taskID)
+					return fmt.Errorf("%s is waiting for approval, not for accept: agentyard approve %s (or deny)", taskID, taskID)
 				}
 				d.accepted, d.deferred = true, false
 				b.audit(audit.Entry{Kind: "accepted", Agent: a.addr, Task: taskID, Trace: d.task.Trace})
@@ -603,7 +603,7 @@ func (b *Broker) notQueued(taskID string) error {
 	t := b.tasks[taskID]
 	switch {
 	case t == nil:
-		return fmt.Errorf("no task %s (smolmesh status lists them)", taskID)
+		return fmt.Errorf("no task %s (agentyard status lists them)", taskID)
 	case !t.open():
 		return fmt.Errorf("task %s is already %s", taskID, t.Status)
 	case t.Status == wire.TaskWorking:
@@ -612,8 +612,8 @@ func (b *Broker) notQueued(taskID string) error {
 	return fmt.Errorf("nothing queued for task %s", taskID)
 }
 
-// Defer puts a task that's waiting for smolmesh accept back in the queue
-// (smolmesh defer): it's typed in by itself once the agent is idle and
+// Defer puts a task that's waiting for agentyard accept back in the queue
+// (agentyard defer): it's typed in by itself once the agent is idle and
 // nobody has been at its pane for Options.DeferQuiet, with no more asking.
 func (b *Broker) Defer(taskID string) error {
 	b.mu.Lock()
@@ -624,14 +624,14 @@ func (b *Broker) Defer(taskID string) error {
 				continue
 			}
 			if d.kind == kindTask && d.task.Status == wire.TaskAwaitingApproval {
-				return fmt.Errorf("%s is waiting for approval: smolmesh approve %s or smolmesh deny %s", taskID, taskID, taskID)
+				return fmt.Errorf("%s is waiting for approval: agentyard approve %s or agentyard deny %s", taskID, taskID, taskID)
 			}
 			now := b.clk.Now()
 			d.deferred, d.deferredAt, d.accepted, d.asked = true, now, false, false
 			b.audit(audit.Entry{Kind: "deferred", Agent: a.addr, Task: taskID, Trace: d.trace(), Detail: map[string]any{"kind": d.kind}})
 			if d.kind == kindTask {
 				b.taskEvent(a.addr, d.task, progress.StepTaskHeld, progress.Info,
-					fmt.Sprintf("%s from %s deferred by you: typed into %s once it's idle and nobody has been at its pane for %s (smolmesh accept %s hands it over sooner)", taskID, d.task.From, a.addr, progress.Short(b.cfg.Options.DeferQuiet), taskID),
+					fmt.Sprintf("%s from %s deferred by you: typed into %s once it's idle and nobody has been at its pane for %s (agentyard accept %s hands it over sooner)", taskID, d.task.From, a.addr, progress.Short(b.cfg.Options.DeferQuiet), taskID),
 					map[string]any{"reason": "deferred"}, 0)
 			}
 			b.kick(a)
@@ -671,7 +671,7 @@ func (b *Broker) Deny(taskID string) error {
 	return nil
 }
 
-// Tasks lists every task (for `smolmesh status`).
+// Tasks lists every task (for `agentyard status`).
 func (b *Broker) Tasks() []wire.Task {
 	b.mu.Lock()
 	defer b.mu.Unlock()

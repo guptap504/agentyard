@@ -10,16 +10,16 @@
 [0m[1m[38;5;4m  CALL:a2a_reply:{"toolSummary":"reply","task_id":"t-1","summary":"done from[0m
 [0m[1m[38;5;4m  agy"}[0m
 [0m[1m[38;5;4m  [0m
-[0m[1m[38;5;4m  (smolmesh: task t-1 from smtest-agy-l. Do the work in your project. Commit on[0m
+[0m[1m[38;5;4m  (agentyard: task t-1 from smtest-agy-l. Do the work in your project. Commit on[0m
 [0m[1m[38;5;4m  your current branch, and put the commit SHA in the reply. When done, call[0m
 [0m[1m[38;5;4m  a2a_reply once with task_id "t-1", a summary smtest-agy-l can act on, and[0m
 [0m[1m[38;5;4m  artifacts {files, commit, branch, tests, deviations, breaking}: deviations is[0m
 [0m[1m[38;5;4m  anything you did differently from what was asked, breaking is any contract[0m
 [0m[1m[38;5;4m  change.)[0m
 
-[0m[38;5;2m●[0m [0m[1m[38;5;3mUsed[0m McpSmolmeshA2aReply [0m[38;5;7m(Executed reply)[0m [0m[38;5;7m(ctrl+o to expand)[0m
+[0m[38;5;2m●[0m [0m[1m[38;5;3mUsed[0m McpAgentyardA2aReply [0m[38;5;7m(Executed reply)[0m [0m[38;5;7m(ctrl+o to expand)[0m
 
-  DONE mcp_smolmesh_a2a_reply: {"output":"{\"ok\":true,\"task_id\":\"t-
+  DONE mcp_agentyard_a2a_reply: {"output":"{\"ok\":true,\"task_id\":\"t-
   1\",\"delivered_to\":\"smtest-agy-l\"}"}
 
 [0m[38;5;8m────────────────────────────────────────────────────────────────────────────────[0m

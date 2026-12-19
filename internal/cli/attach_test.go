@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/attachui"
-	"github.com/smolmesh/smolmesh/internal/rexattach"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/attachui"
+	"github.com/guptap504/agentyard/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 func TestAttachNeedsATerminal(t *testing.T) {
@@ -20,7 +20,7 @@ func TestAttachNeedsATerminal(t *testing.T) {
 
 func TestAttachUsage(t *testing.T) {
 	f := newFixture(t)
-	if code := f.run("attach"); code != 2 || !strings.Contains(f.err.String(), "usage: smolmesh attach") {
+	if code := f.run("attach"); code != 2 || !strings.Contains(f.err.String(), "usage: agentyard attach") {
 		t.Fatalf("no project: exit %d, stderr %q", code, f.err.String())
 	}
 	if code := f.run("attach", "--detach-key", "alt-x", "backend"); code != 2 || !strings.Contains(f.err.String(), "ctrl-<key>") {
@@ -164,7 +164,7 @@ func TestAttachNavigateNowhere(t *testing.T) {
 	if _, err := n.run(ctx, attachui.Spot{Agent: "backend"}, false); err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range []string{"smolmesh: backend · agent", "has one window", "no other agent is running", "no other agent needs you", "nowhere to go back to"} {
+	for i, want := range []string{"agentyard: backend · agent", "has one window", "no other agent is running", "no other agent needs you", "nowhere to go back to"} {
 		if i >= len(titles) || !strings.Contains(titles[i], want) {
 			t.Errorf("title %d = %q, want %q", i, titles[min(i, len(titles)-1)], want)
 		}

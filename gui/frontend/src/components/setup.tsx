@@ -67,7 +67,7 @@ export function useMachine(host: string, active: boolean) {
   return { machine: m ?? FALLBACK, loaded: !!m, err };
 }
 
-// The harness an unset one resolves to (smolmesh's own default).
+// The harness an unset one resolves to (agentyard's own default).
 export const harnessOf = (h: string) => h || "claude";
 
 export function loginOf(m: Machine, harness: string): Login | undefined {
@@ -75,7 +75,7 @@ export function loginOf(m: Machine, harness: string): Login | undefined {
 }
 
 // isolationOf is the isolation an agent gets: its own, else the machine's
-// best (the repo's .smolmesh.yaml could still choose, which the form can't
+// best (the repo's .agentyard.yaml could still choose, which the form can't
 // see).
 export const isolationOf = (m: Machine, iso: string) => iso || m.default;
 
@@ -95,7 +95,7 @@ const isoIcon: Record<string, LucideIcon> = { vm: Box, gvisor: ShieldCheck, devc
 
 // IsolationPicker chooses how the agent is contained: Automatic (the
 // machine's best), or one of its sandboxes. Unavailable ones say why and
-// show the admin step that would make them available, which smolmesh
+// show the admin step that would make them available, which agentyard
 // never runs.
 export function IsolationPicker({ machine, value, onChange, loaded }: { machine: Machine; value: string; onChange: (v: string) => void; loaded: boolean }) {
   const boxes = machine.sandboxes ?? [];
@@ -114,7 +114,7 @@ export function IsolationPicker({ machine, value, onChange, loaded }: { machine:
           icon={Wand2}
           label="Automatic"
           badge={machine.default ? sandboxLabel(machine, machine.default) : undefined}
-          detail={`The best ${machine.host || here} has, unless your mesh defaults choose (a repo's .smolmesh.yaml can't set isolation).`}
+          detail={`The best ${machine.host || here} has, unless your mesh defaults choose (a repo's .agentyard.yaml can't set isolation).`}
         />
         {boxes.map((s) => (
           <SandboxCard key={s.id} s={s} />
@@ -139,11 +139,11 @@ export function IsolationPicker({ machine, value, onChange, loaded }: { machine:
 export const adminSteps = (m: Machine, defaults?: boolean) =>
   (m.sandboxes ?? []).filter((s) => !s.available && s.upgrade && (!defaults || s.id !== "devcontainer"));
 
-const REMOTE_BIN = "~/.smolmesh/bin/smolmesh";
+const REMOTE_BIN = "~/.agentyard/bin/agentyard";
 
 // AdminSteps says, for each sandbox an admin could make available, the
 // exact command to copy, what to do after it, and a button that checks
-// again (on this machine) or the command that does (on another). smolmesh
+// again (on this machine) or the command that does (on another). agentyard
 // never runs any of it.
 export function AdminSteps({ machine, defaults, onChecked }: { machine: Machine; defaults?: boolean; onChecked?: () => void }) {
   const steps = adminSteps(machine, defaults);
@@ -223,7 +223,7 @@ function StepBody({ s, u, machine, where, busy, recheck }: { s: Sandbox; u: NonN
           <p className="opacity-80">sets {here} up again and restarts the daemon; running agents keep going.</p>
         </div>
       )}
-      <p className="opacity-70">smolmesh never runs admin commands itself.</p>
+      <p className="opacity-70">agentyard never runs admin commands itself.</p>
     </div>
   );
 }
@@ -454,7 +454,7 @@ function LoginStatus({ login, harness, machine }: { login?: Login; harness: stri
   if (!login)
     return (
       <p className="flex items-center gap-2 text-xs text-muted-foreground">
-        <CircleHelp className="size-4 shrink-0" /> smolmesh doesn't check {name}'s login on {machine.host || here}.
+        <CircleHelp className="size-4 shrink-0" /> agentyard doesn't check {name}'s login on {machine.host || here}.
       </p>
     );
   return (

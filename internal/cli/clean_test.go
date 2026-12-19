@@ -10,11 +10,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/disk"
-	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
-	"github.com/smolmesh/smolmesh/internal/layer"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/layer"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // fakeVMs is smolvm's machine list for clean, remove and status.
@@ -75,7 +75,7 @@ type diskFixture struct {
 	*fixture
 	vms   *fakeVMs
 	cache string
-	dir   string // the smolmesh home
+	dir   string // the agentyard home
 	used  string // backend's template hash
 	free  int64
 }
@@ -88,7 +88,7 @@ const (
 func newDiskFixture(t *testing.T) *diskFixture {
 	t.Helper()
 	f := &diskFixture{fixture: newFixture(t), vms: &fakeVMs{}, cache: filepath.Join(t.TempDir(), "smolvm"), free: 30 * disk.GB}
-	f.dir = filepath.Join(f.home, ".smolmesh")
+	f.dir = filepath.Join(f.home, ".agentyard")
 	m, err := config.LoadMesh(config.MeshFile(f.dir), f.home)
 	if err != nil {
 		t.Fatal(err)
@@ -123,10 +123,10 @@ func newDiskFixture(t *testing.T) *diskFixture {
 	vm("frontend-agent", "stopped", map[string]string{spec.LabelAgent: "frontend", spec.LabelTemplate: "aaaaaaaaaaaa", spec.LabelHome: "ffffffffffff"}, "/Users/someone/other-home/state/frontend", 800_000_000)
 	vm("legacy-agent", "stopped", map[string]string{spec.LabelAgent: "legacy", spec.LabelTemplate: "bbbbbbbbbbbb"}, "/Users/someone/other-home/state/legacy", 500_000_000)
 	vm("stray-agent", "stopped", nil, "", 100_000_000)
-	vm("tessera", "running", nil, "", 400_000_000) // not smolmesh's: not listed
-	f.vms.ms = append(f.vms.ms, smolvm.MachineInfo{Name: "smolmesh-build-" + buildHash, State: "stopped",
-		Folders: []smolvm.Folder{{Host: filepath.Join(tpl, "build", buildHash), Guest: "/smolmesh-build", Mode: "ro"}}})
-	sparse(t, filepath.Join(smolvm.VMDir(f.cache, "smolmesh-build-"+buildHash), "storage.raw"), 650_000_000)
+	vm("tessera", "running", nil, "", 400_000_000) // not agentyard's: not listed
+	f.vms.ms = append(f.vms.ms, smolvm.MachineInfo{Name: "agentyard-build-" + buildHash, State: "stopped",
+		Folders: []smolvm.Folder{{Host: filepath.Join(tpl, "build", buildHash), Guest: "/agentyard-build", Mode: "ro"}}})
+	sparse(t, filepath.Join(smolvm.VMDir(f.cache, "agentyard-build-"+buildHash), "storage.raw"), 650_000_000)
 	// Seeds: one per template here (smolvm recorded their digests), and
 	// one from some other pack.
 	seed := func(artifact string, size int64, of string) {
@@ -200,7 +200,7 @@ func TestCleanYes(t *testing.T) {
 		t.Fatalf("clean --yes: exit %d: %s%s", code, f.out, f.err)
 	}
 	slices.Sort(f.vms.deleted)
-	if !slices.Equal(f.vms.deleted, []string{"old-agent", "smolmesh-build-" + buildHash}) {
+	if !slices.Equal(f.vms.deleted, []string{"agentyard-build-" + buildHash, "old-agent"}) {
 		t.Errorf("deleted %v", f.vms.deleted)
 	}
 	tpl := filepath.Join(f.dir, "templates")
@@ -241,7 +241,7 @@ func TestCleanYes(t *testing.T) {
 
 // A build with too little free space fails before any smolvm call, at the
 // template step, saying how much is free, how much it needs, the biggest
-// things smolmesh has, and what clean would free.
+// things agentyard has, and what clean would free.
 func TestBuildPreflight(t *testing.T) {
 	f := newDiskFixture(t)
 	os.Remove(filepath.Join(f.dir, "templates", f.used+".smolmachine"))
@@ -268,7 +268,7 @@ func TestStatusDisk(t *testing.T) {
 	}
 	out := f.out.String()
 	if !strings.Contains(out, "disk:   templates 0.6 GB, VMs 2.9 GB, free 4.2 GB\n") ||
-		!strings.Contains(out, "warning: only 4.2 GB free on the volume of ~/.smolmesh (under 5.0 GB): builds and VM creates may fail; smolmesh clean frees 1.6 GB\n") {
+		!strings.Contains(out, "warning: only 4.2 GB free on the volume of ~/.agentyard (under 5.0 GB): builds and VM creates may fail; agentyard clean frees 1.6 GB\n") {
 		t.Errorf("status:\n%s", out)
 	}
 	if code := f.run("status", "--json"); code != 0 {
@@ -305,7 +305,7 @@ func TestRemoveLeftovers(t *testing.T) {
 		Folders: []smolvm.Folder{{Host: filepath.Join(f.dir, "state", "infra"), Guest: "/state"}}})
 	sparse(t, filepath.Join(smolvm.VMDir(f.cache, "infra-agent"), "storage.raw"), 700_000_000)
 
-	if code := f.run("remove", "infra"); code != 1 || !strings.Contains(f.err.String(), "infra is running (its VM is up): stop it first (smolmesh stop infra), or smolmesh remove infra --stop") {
+	if code := f.run("remove", "infra"); code != 1 || !strings.Contains(f.err.String(), "infra is running (its VM is up): stop it first (agentyard stop infra), or agentyard remove infra --stop") {
 		t.Fatalf("remove of a running agent: exit %d %q", code, f.err)
 	}
 	if code := f.run("remove", "infra", "--stop"); code != 0 {
@@ -316,8 +316,8 @@ func TestRemoveLeftovers(t *testing.T) {
 	}
 	// infra's template is frontend's and lead's too: it stays.
 	if want := "infra: stopped\nremoved infra (also from orchestrator.lead.coordinates, peers.backend)\n" +
-		"left behind: VM infra-agent (0.7 GB), state dir ~/.smolmesh/state/infra (3 MB: its logins and conversation history)\n" +
-		"smolmesh clean removes them later (0.7 GB); smolmesh remove --purge deletes them at once\n" +
+		"left behind: VM infra-agent (0.7 GB), state dir ~/.agentyard/state/infra (3 MB: its logins and conversation history)\n" +
+		"agentyard clean removes them later (0.7 GB); agentyard remove --purge deletes them at once\n" +
 		"kept: template " + h + " (used by frontend, lead)\n"; f.out.String() != want {
 		t.Errorf("remove --stop:\n%s\nwant:\n%s", f.out, want)
 	}
@@ -338,7 +338,7 @@ func TestRemoveLeftovers(t *testing.T) {
 		t.Fatalf("remove --purge: exit %d %s", code, f2.err)
 	}
 	out := f2.out.String()
-	if !strings.Contains(out, "deleted state dir ~/.smolmesh/state/frontend (4 MB): frontend's logins and conversation history are gone\n") ||
+	if !strings.Contains(out, "deleted state dir ~/.agentyard/state/frontend (4 MB): frontend's logins and conversation history are gone\n") ||
 		!strings.Contains(out, "deleted VM frontend-agent (0.8 GB)\n") {
 		t.Errorf("remove --purge:\n%s", out)
 	}

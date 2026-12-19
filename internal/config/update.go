@@ -237,7 +237,7 @@ func readMeshForEdit(path, home string) ([]byte, *Mesh, error) {
 	file := AbbrevPath(path, home)
 	m, err := ParseMesh(file, data, home)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w\n(fix %s before editing it with smolmesh)", err, file)
+		return nil, nil, fmt.Errorf("%w\n(fix %s before editing it with agentyard)", err, file)
 	}
 	return data, m, nil
 }

@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/creds"
-	"github.com/smolmesh/smolmesh/internal/setup"
-	"github.com/smolmesh/smolmesh/internal/ui"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/setup"
+	"github.com/guptap504/agentyard/internal/ui"
 )
 
 // ClaudeModels are the model choices the setup forms offer for Claude
@@ -44,7 +44,7 @@ func (b *uiBackend) Machine(ctx context.Context, host string) (ui.Machine, error
 			man = m
 		}
 	}
-	return machineOf(runtime.GOOS, runtime.GOARCH, man, b.claudeLogin(ctx, man), "this machine hasn't been set up yet (smolmesh setup)"), nil
+	return machineOf(runtime.GOOS, runtime.GOARCH, man, b.claudeLogin(ctx, man), "this machine hasn't been set up yet (agentyard setup)"), nil
 }
 
 // machiner is a daemon connection that describes machines.
@@ -64,7 +64,7 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 	mi, err := mc.Machine(ctx, host)
 	if err != nil {
 		if strings.Contains(err.Error(), "unknown method") || strings.Contains(err.Error(), "unknown control method") {
-			return ui.Machine{}, fmt.Errorf("%s's smolmesh is older than this one: update it in Machines (or smolmesh host add %s again)", host, host)
+			return ui.Machine{}, fmt.Errorf("%s's agentyard is older than this one: update it in Machines (or agentyard host add %s again)", host, host)
 		}
 		return ui.Machine{}, fmt.Errorf("asking %s: %w", host, err)
 	}
@@ -87,7 +87,7 @@ func remoteMachineOf(host, self, goos, arch string, man setup.Manifest, hasLogin
 	default:
 		l.CanForward, l.Detail = true, "no Claude login of its own yet"
 	}
-	m := machineOf(goos, arch, man, l, host+" hasn't been set up yet (Update it in Machines, or smolmesh host add "+host+")")
+	m := machineOf(goos, arch, man, l, host+" hasn't been set up yet (Update it in Machines, or agentyard host add "+host+")")
 	m.Host = host
 	if man.Sandbox == setup.SandboxNone {
 		for i := range m.Sandboxes {
@@ -189,7 +189,7 @@ func (b *uiBackend) ForwardLogin(host string, on bool) error { return setForward
 // devcontainerSandbox describes isolation: devcontainer on a machine.
 func devcontainerSandbox(goos string, c *setup.Container, unset string) ui.Sandbox {
 	sb := ui.Sandbox{ID: config.IsolationContainer, Label: "Dev container", Isolated: true,
-		Detail: "a container from a devcontainer.json smolmesh writes: its project folder, no network of its own, only the hosts you allow through smolmesh's proxy. Claude Code only, no ephemeral workers"}
+		Detail: "a container from a devcontainer.json agentyard writes: its project folder, no network of its own, only the hosts you allow through agentyard's proxy. Claude Code only, no ephemeral workers"}
 	switch {
 	case c == nil:
 		sb.Why = unset
@@ -205,7 +205,7 @@ func devcontainerSandbox(goos string, c *setup.Container, unset string) ui.Sandb
 	sb.Available = true
 	if goos == "linux" && c.Kind == "docker" && c.Rootless {
 		sb.Detail = "Docker, rootless: " + sb.Detail
-		sb.Warning = fmt.Sprintf("Rootless Docker makes the agent uid %d on this machine, not you. smolmesh shares the project and the agent's state with that uid (ACLs, set as you; no root anywhere), and gives the agent's files back to you when it stops. Until then, files it creates show as owned by %d, and a file it creates private stays private to it. Rootless Podman or a microVM don't have this.", c.AgentUID, c.AgentUID)
+		sb.Warning = fmt.Sprintf("Rootless Docker makes the agent uid %d on this machine, not you. agentyard shares the project and the agent's state with that uid (ACLs, set as you; no root anywhere), and gives the agent's files back to you when it stops. Until then, files it creates show as owned by %d, and a file it creates private stays private to it. Rootless Podman or a microVM don't have this.", c.AgentUID, c.AgentUID)
 		return sb
 	}
 	kind := map[string]string{"docker": "Docker", "podman": "Podman"}[c.Kind]

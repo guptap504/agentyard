@@ -1,5 +1,5 @@
 // Package checkpoint records a project folder's state in git before an
-// inbound task (PLAN.md §4.2 "Checkpoints"), so `smolmesh rollback` can
+// inbound task (PLAN.md §4.2 "Checkpoints"), so `agentyard rollback` can
 // undo the task in one step. Project folders are host mounts, so VM
 // checkpoints don't capture them; git does.
 package checkpoint
@@ -16,7 +16,7 @@ import (
 )
 
 // RefPrefix is where checkpoints live.
-const RefPrefix = "refs/smolmesh/checkpoints/"
+const RefPrefix = "refs/agentyard/checkpoints/"
 
 // ErrNotRepo means the folder isn't in a git work tree.
 var ErrNotRepo = errors.New("not a git work tree")
@@ -28,7 +28,7 @@ type Git struct{}
 func Ref(task string) string { return RefPrefix + task }
 
 // Checkpoint commits dir's current state, tracked and untracked files (but
-// not ignored ones), to refs/smolmesh/checkpoints/<task>, with HEAD as the
+// not ignored ones), to refs/agentyard/checkpoints/<task>, with HEAD as the
 // parent. It uses a throwaway index, so the working tree, the index, HEAD
 // and the branch are untouched. It returns the commit's SHA.
 func (Git) Checkpoint(ctx context.Context, dir, task string) (string, error) {
@@ -36,7 +36,7 @@ func (Git) Checkpoint(ctx context.Context, dir, task string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	args := []string{"commit-tree", tree, "-m", "smolmesh checkpoint before task " + task}
+	args := []string{"commit-tree", tree, "-m", "agentyard checkpoint before task " + task}
 	if head != "" {
 		args = append(args, "-p", head)
 	}
@@ -50,10 +50,10 @@ func (Git) Checkpoint(ctx context.Context, dir, task string) (string, error) {
 	return sha, nil
 }
 
-// identity is the committer of smolmesh's own commits.
+// identity is the committer of agentyard's own commits.
 var identity = []string{
-	"GIT_AUTHOR_NAME=smolmesh", "GIT_AUTHOR_EMAIL=checkpoint@smolmesh.invalid",
-	"GIT_COMMITTER_NAME=smolmesh", "GIT_COMMITTER_EMAIL=checkpoint@smolmesh.invalid",
+	"GIT_AUTHOR_NAME=agentyard", "GIT_AUTHOR_EMAIL=checkpoint@agentyard.invalid",
+	"GIT_COMMITTER_NAME=agentyard", "GIT_COMMITTER_EMAIL=checkpoint@agentyard.invalid",
 }
 
 // snapshot writes dir's current files, tracked and untracked (not
@@ -64,7 +64,7 @@ func snapshot(ctx context.Context, dir string) (tree, head string, err error) {
 	if out, err := git(ctx, dir, nil, "rev-parse", "--is-inside-work-tree"); err != nil || out != "true" {
 		return "", "", fmt.Errorf("checkpoint %s: %w", dir, ErrNotRepo)
 	}
-	tmp, err := os.MkdirTemp("", "smolmesh-index-")
+	tmp, err := os.MkdirTemp("", "agentyard-index-")
 	if err != nil {
 		return "", "", err
 	}
@@ -108,7 +108,7 @@ func HasBranch(ctx context.Context, dir, branch string) bool {
 // UndoneRef is where Restore saves the state it replaced, so a rollback
 // can be undone too: a commit of the files as they were (uncommitted ones
 // included), whose parent is the HEAD they were on.
-func UndoneRef(task string) string { return "refs/smolmesh/undone/" + task }
+func UndoneRef(task string) string { return "refs/agentyard/undone/" + task }
 
 // UndoCommand is the shell command that undoes a rollback of task in dir:
 // the branch back to its old HEAD, then the files as they were, with
@@ -188,7 +188,7 @@ func lines(s string) []string {
 	return strings.Split(s, "\n")
 }
 
-// Restore puts dir back to the checkpoint taken before task (smolmesh
+// Restore puts dir back to the checkpoint taken before task (agentyard
 // rollback): the branch moves back to the commit that was HEAD then, and
 // the working tree gets the checkpoint's files, uncommitted changes
 // included, with nothing staged. Ignored files are left alone. What it

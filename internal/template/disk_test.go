@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/disk"
+	"github.com/guptap504/agentyard/internal/disk"
 )
 
 // A build with too little room fails before its first smolvm call, and

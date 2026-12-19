@@ -5,5 +5,5 @@
 "$SM" down 2>&1
 for vm in frontend-agent backend-agent; do smolvm machine delete --name "$vm" -f 2>/dev/null; done
 [ -f "$E2E_REX_DIR/server.pid" ] && kill "$(cat "$E2E_REX_DIR/server.pid")" 2>/dev/null
-pkill -f "rex server run --listen $SMOLMESH_REX_SERVER" 2>/dev/null
+pkill -f "rex server run --listen $AGENTYARD_REX_SERVER" 2>/dev/null
 echo down

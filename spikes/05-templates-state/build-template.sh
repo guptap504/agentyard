@@ -13,7 +13,7 @@ smolvm machine delete --name "$BUILD_VM" -f >/dev/null 2>&1 || true
 smolvm machine start --name "$BUILD_VM"          # first start runs init
 t1=$(date +%s)
 # Assert the provisioning actually happened before packing (a pack of an empty machine still boots).
-smolvm machine exec --name "$BUILD_VM" -- cat /etc/smolmesh-template
+smolvm machine exec --name "$BUILD_VM" -- cat /etc/agentyard-template
 smolvm machine exec --name "$BUILD_VM" -u agent -- claude --version
 smolvm machine stop --name "$BUILD_VM"
 t2=$(date +%s)

@@ -17,21 +17,21 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/smolmesh/smolmesh/internal/broker"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // TestIT runs the real linux/arm64 binary inside a smolvm VM against broker
 // sockets on the host: the real broker (internal/broker on fake drivers)
 // for the happy paths, and the scripted fake broker for outages, losses and
 // cancels. It needs smolvm and the P5 template, so it runs only with
-// SMOLMESH_IT=1 (make it).
+// AGENTYARD_IT=1 (make it).
 //
 // The VM is smtest-c-1, created with spikes/05-templates-state/mkagent.sh,
 // and deleted at the end.
 func TestIT(t *testing.T) {
-	if os.Getenv("SMOLMESH_IT") == "" {
-		t.Skip("set SMOLMESH_IT=1 to run the VM integration test")
+	if os.Getenv("AGENTYARD_IT") == "" {
+		t.Skip("set AGENTYARD_IT=1 to run the VM integration test")
 	}
 	const vm = "smtest-c-1"
 	_, here, _, _ := runtime.Caller(0)
@@ -40,7 +40,7 @@ func TestIT(t *testing.T) {
 
 	dir := shortDir(t)
 	guestDir := filepath.Join(dir, "guest")
-	build := exec.Command("go", "build", "-trimpath", "-o", filepath.Join(guestDir, "smolmesh"), "./cmd/smolmesh")
+	build := exec.Command("go", "build", "-trimpath", "-o", filepath.Join(guestDir, "agentyard"), "./cmd/agentyard")
 	build.Dir = repo
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=arm64")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -51,7 +51,7 @@ func TestIT(t *testing.T) {
 
 	sock, stopReal := startRealBroker(t, dir, broker.Options{ProgressEvery: 300 * time.Millisecond})
 	home, _ := os.UserHomeDir()
-	stateDir := filepath.Join(home, ".smolmesh-spike", "state", vm)
+	stateDir := filepath.Join(home, ".agentyard-spike", "state", vm)
 	spoolPath := filepath.Join(stateDir, SpoolName)
 
 	run := func(name string, args ...string) string {
@@ -70,7 +70,7 @@ func TestIT(t *testing.T) {
 		exec.Command("smolvm", "machine", "delete", "--name", vm, "-f").Run()
 		os.RemoveAll(stateDir)
 	})
-	create := exec.Command("sh", mkagent, vm, ws, "-v", guestDir+":/opt/smolmesh:ro", "--mount-socket", sock+":/run/smolmesh.sock", "-e", "SMOLMESH_AGENT=frontend")
+	create := exec.Command("sh", mkagent, vm, ws, "-v", guestDir+":/opt/agentyard:ro", "--mount-socket", sock+":/run/agentyard.sock", "-e", "AGENTYARD_AGENT=frontend")
 	create.Env = append(os.Environ(), "NO_SOCKET=1")
 	st := time.Now()
 	if out, err := create.CombinedOutput(); err != nil {
@@ -81,7 +81,7 @@ func TestIT(t *testing.T) {
 	// guestHook runs one hook in the VM and returns its stdout and stderr.
 	guestHook := func(event, input string) (string, string) {
 		t.Helper()
-		cmd := exec.Command("smolvm", "machine", "exec", "--name", vm, "-i", "--", "/opt/smolmesh/smolmesh", "guest", "hook", event)
+		cmd := exec.Command("smolvm", "machine", "exec", "--name", vm, "-i", "--", "/opt/agentyard/agentyard", "guest", "hook", event)
 		cmd.Stdin = strings.NewReader(input)
 		var out, errb bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &errb
@@ -104,7 +104,7 @@ func TestIT(t *testing.T) {
 
 	t.Run("hook latency in the guest", func(t *testing.T) {
 		// 20 hooks in one exec, timed by the guest's own clock.
-		script := `s=$(date +%s%N); i=0; while [ $i -lt 20 ]; do echo '{"hook_event_name":"PreToolUse"}' | /opt/smolmesh/smolmesh guest hook PreToolUse; i=$((i+1)); done; e=$(date +%s%N); echo $(( (e-s)/20000 ))`
+		script := `s=$(date +%s%N); i=0; while [ $i -lt 20 ]; do echo '{"hook_event_name":"PreToolUse"}' | /opt/agentyard/agentyard guest hook PreToolUse; i=$((i+1)); done; e=$(date +%s%N); echo $(( (e-s)/20000 ))`
 		out := strings.TrimSpace(run("smolvm", "machine", "exec", "--name", vm, "--", "sh", "-c", script))
 		t.Logf("guest hook: %s µs per run (process start, hello, ack, exit)", out)
 	})
@@ -156,7 +156,7 @@ func TestIT(t *testing.T) {
 		// Under a pty (machine exec -t, as the agent window runs Claude), the
 		// hook reports it for badge writes.
 		pty := exec.Command("script", "-q", "/dev/null", "smolvm", "machine", "exec", "--name", vm, "-i", "-t", "--",
-			"sh", "-c", `echo '{}' | /opt/smolmesh/smolmesh guest hook Notification`)
+			"sh", "-c", `echo '{}' | /opt/agentyard/agentyard guest hook Notification`)
 		if out, err := pty.CombinedOutput(); err != nil {
 			t.Logf("pty run: %v %q", err, out)
 		}
@@ -175,7 +175,7 @@ func TestIT(t *testing.T) {
 	t.Run("mcp over machine exec -i", func(t *testing.T) {
 		var progress []string
 		var pmu sync.Mutex
-		client := mcp.NewClient(&mcp.Implementation{Name: "smolmesh-it", Version: "1"}, &mcp.ClientOptions{
+		client := mcp.NewClient(&mcp.Implementation{Name: "agentyard-it", Version: "1"}, &mcp.ClientOptions{
 			ProgressNotificationHandler: func(_ context.Context, req *mcp.ProgressNotificationClientRequest) {
 				pmu.Lock()
 				progress = append(progress, req.Params.Message)
@@ -183,7 +183,7 @@ func TestIT(t *testing.T) {
 			},
 		})
 		ctx := context.Background()
-		cmd := exec.Command("smolvm", "machine", "exec", "--name", vm, "-i", "--", "/opt/smolmesh/smolmesh", "guest", "mcp")
+		cmd := exec.Command("smolvm", "machine", "exec", "--name", vm, "-i", "--", "/opt/agentyard/agentyard", "guest", "mcp")
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		st := time.Now()

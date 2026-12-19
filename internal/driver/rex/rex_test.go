@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/guptap504/agentyard/internal/driver"
 )
 
 func osc7501(st, msg string) string {
-	return "\x1b]7501;state=" + st + ":id=smolmesh:app=smolmesh:msg=" + base64.StdEncoding.EncodeToString([]byte(msg)) + "\x1b\\"
+	return "\x1b]7501;state=" + st + ":id=agentyard:app=agentyard:msg=" + base64.StdEncoding.EncodeToString([]byte(msg)) + "\x1b\\"
 }
 
 // script is a fake rex: API calls answered by method, spawns by
@@ -175,8 +175,8 @@ func TestTranslateProgramStatus(t *testing.T) {
 	var got []driver.Event
 	for _, l := range []string{
 		blockEv(blkA, "program_status_changed", `{"id":"","record":{"state":"working","app":"claude-code","effective_app":"claude-code","msg":"hello badge","updated_at":"2026-12-17T20:59:27.028772+05:30","owner":{"pid":39020,"name":"bash"}},"reason":"report"}`),
-		blockEv(blkA, "program_status_changed", `{"id":"smolmesh","record":{"id":"smolmesh","state":"blocked","kind":"question","app":"smolmesh","effective_app":"smolmesh","msg":"hello badge","owner":{"pid":40225,"name":"smolvm-bin"}},"reason":"report"}`),
-		blockEv(blkA, "program_status_removed", `{"ids":["smolmesh"],"reason":"clear"}`),
+		blockEv(blkA, "program_status_changed", `{"id":"agentyard","record":{"id":"agentyard","state":"blocked","kind":"question","app":"agentyard","effective_app":"agentyard","msg":"hello badge","owner":{"pid":40225,"name":"smolvm-bin"}},"reason":"report"}`),
+		blockEv(blkA, "program_status_removed", `{"ids":["agentyard"],"reason":"clear"}`),
 		blockEv(blkA, "title_changed", `{"title":"Claude Code"}`),
 		`not json`,
 	} {
@@ -185,8 +185,8 @@ func TestTranslateProgramStatus(t *testing.T) {
 	}
 	want := []driver.Event{
 		{Kind: driver.EventProgramStatus, SessionID: sid, Block: blkA, Status: driver.ProgramStatus{App: "claude-code", State: "working", Msg: "hello badge"}},
-		{Kind: driver.EventProgramStatus, SessionID: sid, Block: blkA, Status: driver.ProgramStatus{ID: "smolmesh", App: "smolmesh", State: "blocked", Kind: "question", Msg: "hello badge"}},
-		{Kind: driver.EventProgramStatus, SessionID: sid, Block: blkA, Status: driver.ProgramStatus{ID: "smolmesh", State: "clear"}},
+		{Kind: driver.EventProgramStatus, SessionID: sid, Block: blkA, Status: driver.ProgramStatus{ID: "agentyard", App: "agentyard", State: "blocked", Kind: "question", Msg: "hello badge"}},
+		{Kind: driver.EventProgramStatus, SessionID: sid, Block: blkA, Status: driver.ProgramStatus{ID: "agentyard", State: "clear"}},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)

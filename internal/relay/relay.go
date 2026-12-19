@@ -1,12 +1,12 @@
 // Package relay connects a dev container (isolation: devcontainer) with
 // the daemon, over one byte stream: the stdio of `<engine> exec -i
-// <container> smolmesh guest relay`. A container has no network
+// <container> agentyard guest relay`. A container has no network
 // (--network=none), and a host socket mounted into it doesn't work
 // everywhere (OrbStack and Docker Desktop don't pass macOS sockets
 // through), so everything the agent needs from the host rides here,
 // multiplexed with yamux, one stream per connection:
 //
-//   - hook: the agent socket (/run/smolmesh.sock in the container), which
+//   - hook: the agent socket (/run/agentyard.sock in the container), which
 //     its hooks and MCP server dial.
 //   - egress: its HTTPS proxy (127.0.0.1:<port> in the container), served
 //     by the daemon's swap proxy with the agent's allowlist.

@@ -8,7 +8,7 @@ PLAN.md §2 promises `lifecycle: ephemeral`: "a fresh VM copy per task, discarde
 
 ## Setup
 
-All scratch is in `~/.smolmesh-spike/p10/` (deleted by `cleanup.sh`). The template is an APFS clone (`cp -c`) of the e2e template `/tmp/e2e-sm/templates/5754b1d78f08.smolmachine`. It has the same content hash, so smolvm reuses that template's existing storage seed (`_pack-storage-seeds/v2-274492…`), and **no new seed was made**.
+All scratch is in `~/.agentyard-spike/p10/` (deleted by `cleanup.sh`). The template is an APFS clone (`cp -c`) of the e2e template `/tmp/e2e-sm/templates/5754b1d78f08.smolmachine`. It has the same content hash, so smolvm reuses that template's existing storage seed (`_pack-storage-seeds/v2-274492…`), and **no new seed was made**.
 
 | File | What |
 |---|---|
@@ -22,7 +22,7 @@ All scratch is in `~/.smolmesh-spike/p10/` (deleted by `cleanup.sh`). The templa
 | `ask-expose.py PATH` | Asks an exposed guest socket who answers |
 | `restore-worker.sh NAME CKPT` | **Option (c)**: a worker created from a checkpoint (`machine create --from X.checkpoint`) |
 | `ws-host.sh REPO N` | Host cost of each per-task workspace method |
-| `ws-vm.sh` | Each workspace method end to end in a worker: status, edit and commit in the VM, then land the commit as `smolmesh/<task>` |
+| `ws-vm.sh` | Each workspace method end to end in a worker: status, edit and commit in the VM, then land the commit as `agentyard/<task>` |
 | `cleanup.sh` | Deletes every `sm-p10-*` VM (`--cascade`), stops the logger and removes the scratch dir |
 
 How the credential check works: smolvm scrubs echoed secrets back to the placeholder (P6), so an httpbin echo proves nothing. Instead, the host file holds `base64("p10:secret-<vm>")`, and the guest sends `Authorization: Basic $FAKE_TOKEN` to `httpbin.org/basic-auth/p10/secret-<vm>`. A **200** means the host swapped in that VM's own secret. A 401 would mean someone else's secret, or no swap.
@@ -66,7 +66,7 @@ Host side (`ws-host.sh`, 3 runs each):
 
 | Method | Time | Disk (df) | What the worker gets |
 |---|---|---|---|
-| `git worktree add -b smolmesh/<t>` | 0.55–0.60 s | 83 MB | A clean checkout of HEAD. Its `.git` file points at `REPO/.git/worktrees/<t>` (absolute path), so the VM must mount **REPO/.git read-write** |
+| `git worktree add -b agentyard/<t>` | 0.55–0.60 s | 83 MB | A clean checkout of HEAD. Its `.git` file points at `REPO/.git/worktrees/<t>` (absolute path), so the VM must mount **REPO/.git read-write** |
 | `git clone --shared` (alternates) | 0.73–0.82 s | 83 MB | A clean checkout of HEAD with **its own `.git`**. It borrows objects from `REPO/.git/objects`, which the VM mounts **read-only** at the same path |
 | `cp -c -R` of the whole folder | **2.9–3.05 s** (30 k files) | 10–28 MB | Everything, including ignored `node_modules` (Mac-native, decision 7) and **the uncommitted edit and untracked file** |
 | `cp -c` of everything except ignored dirs | 0.91–0.93 s | 3 MB | The exact working tree with its own `.git` (APFS-cloned objects) |
@@ -76,10 +76,10 @@ On the 200-file repo, every host method took 46–84 ms.
 
 In the VM (`ws-vm.sh`):
 
-| Method | First `git status` | Warm `git status` | Commit | Result lands as `smolmesh/<t>` |
+| Method | First `git status` | Warm `git status` | Commit | Result lands as `agentyard/<t>` |
 |---|---|---|---|---|
 | worktree | 1272 ms (virtiofs index refresh) | — | 39 ms | Directly: the commit is already in REPO, since it's the same `.git` |
-| shared clone | 932 ms | 3 ms | 18 ms | Bundle in the VM → `git bundle verify` + `git fetch bundle smolmesh/t:smolmesh/t` on the host: **~100 ms** |
+| shared clone | 932 ms | 3 ms | 18 ms | Bundle in the VM → `git bundle verify` + `git fetch bundle agentyard/t:agentyard/t` on the host: **~100 ms** |
 | cp -c | 800 ms (2 changes inherited) | 3 ms | 18 ms | Bundle, ~100 ms. The task's commit also swept in the user's uncommitted README edit (`commit -a`) |
 | VM-internal clone | 76 ms (VM disk) | 3 ms | 337 ms (first) | Bundle via a small read-write `/out` mount, ~100 ms |
 
@@ -99,7 +99,7 @@ Cleanup costs: `git worktree remove` 369 ms; `rm -rf` of a shared clone 373 ms, 
 - A branch source can't be deleted while children exist. When the children go, the source still keeps the last generation's RAM snapshot (319 MB) until it is deleted itself.
 - `--hold` slots must be replaced after use ("a consumed slot is disposable").
 - Checkpoint restores: no `_restore-checkpoints` cache appeared on 1.41.4 after `create --from X.checkpoint` (the docs describe one from v1.22.0), and nothing was left after deleting the machine and the file.
-- After `cleanup.sh`: `~/Library/Caches/smolvm/vms/` holds only what was there before (`_pack-storage-seeds` with the same 5 seeds, and tessera-agent's `050c8baa946df518`). `smolvm machine ls` lists no `sm-p10-*`. `~/.smolmesh-spike/p10` is gone. The df noise on this volume is ±200 MB from other processes, so small deltas above are approximate.
+- After `cleanup.sh`: `~/Library/Caches/smolvm/vms/` holds only what was there before (`_pack-storage-seeds` with the same 5 seeds, and tessera-agent's `050c8baa946df518`). `smolvm machine ls` lists no `sm-p10-*`. `~/.agentyard-spike/p10` is gone. The df noise on this volume is ±200 MB from other processes, so small deltas above are approximate.
 
 ## Answers
 
@@ -108,7 +108,7 @@ Cleanup costs: `git worktree remove` 369 ms; `rm -rf` of a shared clone 373 ms, 
 | 1. Copy mechanisms | Create-from-template; `branch` (live CoW fork, `--branchable` at start, `--hold` pools); checkpoint → `create --from`. Live `mount add` and `credentials add`; no live sockets |
 | 2. Cheapest ready copy | **Cold create: 0.43 s, ~0 disk**, and 3 in parallel in 0.58 s. A branch is no faster (0.35–0.8 s), costs a ~300 MB RAM snapshot per source, and only a pre-booted held slot beats it (0.19 s). A restore is 10× slower (5 s) and can't carry the agent socket |
 | 2. Does a copy keep the parent's processes? | Branch and restore: **yes**, including an orphaned copy of the pane's harness. Cold: no, which is what a worker wants |
-| 3. Workspace | **Host `git clone --shared`**, mounted at `/workspace`, with the main `.git/objects` read-only at its host path. Results come back as a bundle fetched to `smolmesh/<task>`. Avoid `git worktree`, which needs the main `.git` read-write: a worker could then set `core.fsmonitor` or `core.hooksPath` in the main repo's config, which would run on the Mac at the user's next `git status` |
+| 3. Workspace | **Host `git clone --shared`**, mounted at `/workspace`, with the main `.git/objects` read-only at its host path. Results come back as a bundle fetched to `agentyard/<task>`. Avoid `git worktree`, which needs the main `.git` read-write: a worker could then set `core.fsmonitor` or `core.hooksPath` in the main repo's config, which would run on the Mac at the user's next `git status` |
 | 4. State and creds | A fresh state dir per worker, rendered from the spec, with the agent's memory copied in as a read-only snapshot. The shared host token file is bound per worker with its own placeholder. A branch would keep the parent's mounts, socket and placeholder; it can get new mounts (`mount add`) but **never its own socket** |
 | 5. Cleanup | Bundle → fetch → `machine delete` → remove the clone, state and socket. A cold worker leaves nothing in `~/Library/Caches/smolvm`. A branch would pin its source and that source's RAM snapshot |
 
@@ -136,8 +136,8 @@ Cleanup costs: `git worktree remove` 369 ms; `rm -rf` of a shared clone 373 ms, 
 | Task id | e.g. `t-81` |
 | Worker address | **`<project>#<task>`** (`backend#t-81`) |
 | VM | `<project>-<task>` (`backend-t-81`) |
-| Labels | `smolmesh.agent=<project>`, `smolmesh.task=<task>`, `smolmesh.role=worker`, plus the usual `template`, `create` and `home` |
-| Socket | **`~/.smolmesh/agents/<project>--<task>.sock`**, its own `--mount-socket`, so the path is the identity as today. Keep task ids short: macOS socket paths are limited to 104 bytes |
+| Labels | `agentyard.agent=<project>`, `agentyard.task=<task>`, `agentyard.role=worker`, plus the usual `template`, `create` and `home` |
+| Socket | **`~/.agentyard/agents/<project>--<task>.sock`**, its own `--mount-socket`, so the path is the identity as today. Keep task ids short: macOS socket paths are limited to 104 bytes |
 
 The broker registers `backend#t-81` as a child of `backend`:
 - It reports to `backend` in `status` and `list`. Its card isn't discoverable by peers.
@@ -147,20 +147,20 @@ The broker registers `backend#t-81` as a child of `backend`:
 **Spawn per task** (the §2.1 sequence with these changes):
 1. **Admission:** if `max_parallel` workers of this project are running (or the global `max_workers`, default 8), the task queues and the sender sees `backend: queued (4 workers busy)`.
 2. **Template:** as today (the hash is shared with any non-ephemeral use).
-3. **Workspace:** `git clone --shared --no-hardlinks -q <project> ~/.smolmesh/work/<project>/<task>`, then `git checkout -b smolmesh/<task> <base>` (0.06 s for 200 files, 0.8 s for 10 k).
+3. **Workspace:** `git clone --shared --no-hardlinks -q <project> ~/.agentyard/work/<project>/<task>`, then `git checkout -b agentyard/<task> <base>` (0.06 s for 200 files, 0.8 s for 10 k).
    - If the main checkout is dirty, say so in the envelope ("uncommitted changes in your checkout are not in this copy").
    - Never `cp -c` the folder by default: it is 3–5× slower with ignored dirs, and it carries Mac-native build output and the user's uncommitted edits into the task's commit.
-4. **State:** create `~/.smolmesh/state/<project>/tasks/<task>/` (0700) and render the harness config into it as for any create: `settings.json`, `.claude.json` seeded with `/workspace` trusted, and `.credentials.json` with this VM's placeholder.
+4. **State:** create `~/.agentyard/state/<project>/tasks/<task>/` (0700) and render the harness config into it as for any create: `settings.json`, `.claude.json` seeded with `/workspace` trusted, and `.credentials.json` with this VM's placeholder.
    - Optional: `cp -c` the agent's `claude/projects/-workspace/memory/` into it, a snapshot that is discarded with the task.
    - Never mount the agent's own state dir.
 5. **Instance:** `machine create --name backend-t-81 --from <template>` with PlanSpawn's flags, except:
    - `-v <clone>:/workspace`;
    - `-v <project>/.git/objects:<project>/.git/objects:ro`, the alternates target, at its host path;
    - `-v <task state>:/state`;
-   - `-v ~/.smolmesh/work/<project>/<task>.out:/out`, for the result bundle;
-   - `--mount-socket …/<project>--<task>.sock:/run/smolmesh.sock`;
-   - `-e SMOLMESH_AGENT=backend#t-81`;
-   - the same `--secret-file SMOLMESH_CLAUDE_TOKEN=<shared host token file> --credential claude=…@api.anthropic.com`.
+   - `-v ~/.agentyard/work/<project>/<task>.out:/out`, for the result bundle;
+   - `--mount-socket …/<project>--<task>.sock:/run/agentyard.sock`;
+   - `-e AGENTYARD_AGENT=backend#t-81`;
+   - the same `--secret-file AGENTYARD_CLAUDE_TOKEN=<shared host token file> --credential claude=…@api.anthropic.com`.
 
    Then `start`. Measured: 0.43 s, 0.58 s for three at once.
 6. **Rex:** `rex window new -s <project> <task> -- smolvm machine exec -it … --name backend-t-81 -- claude … "<envelope>"`, so there is **one window per worker in the project's session**, named after the task. Two follow-ups:
@@ -171,9 +171,9 @@ The broker registers `backend#t-81` as a child of `backend`:
 **How results land.**
 - **When the worker calls `a2a_reply`:**
   1. The broker waits for its `Stop` (idle).
-  2. It runs `git bundle create /out/result.bundle smolmesh/<task> ^<base>` in the worker (`machine exec -u agent`).
-  3. On the host it runs `git -C <project> bundle verify` and `git fetch <bundle> smolmesh/<task>:smolmesh/<task>`.
-  4. The reply's artifacts carry `branch: smolmesh/<task>` and the head commit.
+  2. It runs `git bundle create /out/result.bundle agentyard/<task> ^<base>` in the worker (`machine exec -u agent`).
+  3. On the host it runs `git -C <project> bundle verify` and `git fetch <bundle> agentyard/<task>:agentyard/<task>`.
+  4. The reply's artifacts carry `branch: agentyard/<task>` and the head commit.
 - **The user's checkout is never written:** no checkpoint ref is needed and HEAD doesn't move. That is decision 3's `land: branch`, without its drawback.
 - **The host never runs git inside the worker's clone.** A bundle is data only, while the clone's `.git/config` is worker-controlled. If the VM died first, the broker recreates it cold (0.5 s, the same mounts) just to make the bundle.
 - **No commits:** the reply says so, and no branch is made.
@@ -186,8 +186,8 @@ The broker registers `backend#t-81` as a child of `backend`:
 
   Nothing is left in `~/Library/Caches/smolvm`.
 - **Touched workers:** a worker you have touched (focused or typed into) is never discarded automatically, per the §2 rule. It shows `done · touched: close its window to discard`.
-- **Failures:** a failed or cancelled task deletes the worker, unless `keep_failed` is set, in which case `smolmesh discard <project>#<task>` removes it.
-- **At daemon start:** reconcile the `smolmesh.role=worker` VMs.
+- **Failures:** a failed or cancelled task deletes the worker, unless `keep_failed` is set, in which case `agentyard discard <project>#<task>` removes it.
+- **At daemon start:** reconcile the `agentyard.role=worker` VMs.
   - If its task is open, relaunch `--continue` from the kept task state.
   - If its task is closed, land the result if it hasn't landed, then delete.
   - Delete orphans whose clone dir is gone.
@@ -199,7 +199,7 @@ The broker registers `backend#t-81` as a child of `backend`:
   - `max_parallel: 4` per project;
   - `max_workers: 8` per host;
   - refuse new workers below 2 GB free disk, as a guardrail with a clear message.
-- **Every worker shares the subscription's usage limits** (§6). `smolmesh status` counts them, and `pause` covers workers.
+- **Every worker shares the subscription's usage limits** (§6). `agentyard status` counts them, and `pause` covers workers.
 
 **Not chosen, and when to revisit.**
 - **A held branch pool:** a golden per template parked in `smolvm-branch-ready`, with `--hold` slots released per task. It gives a 0.19 s ready worker, but it needs a token-authenticated shared socket and keeps ~300 MB of RAM snapshot plus a resident VM per template. Revisit only if smolvm adds per-branch `--mount-socket`, or if in-VM warm-up (e.g. `npm ci`) dominates and can be done before the branch point.
@@ -207,10 +207,10 @@ The broker registers `backend#t-81` as a child of `backend`:
 
 ## Proposed plan changes
 
-1. **§2 Agent lifecycle, `ephemeral`:** "A fresh VM per task, created cold from the template (0.4 s) with its own `git clone --shared` workspace, state dir and socket (`<project>#<task>`). The result lands as branch `smolmesh/<task>`, and the worker is deleted afterwards."
+1. **§2 Agent lifecycle, `ephemeral`:** "A fresh VM per task, created cold from the template (0.4 s) with its own `git clone --shared` workspace, state dir and socket (`<project>#<task>`). The result lands as branch `agentyard/<task>`, and the worker is deleted afterwards."
 2. **§2.1 "Later" line:** replace it with: "Branching was measured in P10 and rejected for workers. A branch keeps its source's mounts (read-write), its `--mount-socket` (same identity) and its explicit `--expose-socket` host path (taken over). It runs the source's processes, and it pins the source plus a RAM-sized snapshot. Cold creates are as fast."
 3. **§4.1 identity:** add worker addresses `<project>#<task>`, with their socket at `agents/<project>--<task>.sock`.
-4. **Decision 3:** ephemeral projects always land on `smolmesh/<task>`, through a bundle, and never touch the checkout.
+4. **Decision 3:** ephemeral projects always land on `agentyard/<task>`, through a bundle, and never touch the checkout.
 5. **§9 Safety:** a writable mount of a repo's `.git` lets the guest set `core.fsmonitor` or `core.hooksPath`, which then runs on the Mac at the next host `git status`. That's true of today's resident agents too, whose `/workspace` includes `.git`, so it's worth a note or a read-only `.git/config` and `.git/hooks` overlay.
 6. **§8 config:** `ephemeral: {max_parallel, base, keep_failed}` and a global `max_workers`.
 
@@ -218,5 +218,5 @@ The broker registers `backend#t-81` as a child of `backend`:
 
 - Claude's own memory per worker and its start time to SessionStart in a cold worker. Both need a logged-in run, and both set the real `max_parallel` default.
 - `rex: vm` projects: where worker windows live (a host-side `<project>-workers` session?), and how a tab next to a worker reaches the worker's VM under `rex: host` (map by window).
-- Should a worker see the user's uncommitted changes? The `base: dirty` option would be `cp -c` of the tracked files only (0.9 s for 10 k, no ignored dirs), committed as a base commit on `smolmesh/<task>`.
+- Should a worker see the user's uncommitted changes? The `base: dirty` option would be `cp -c` of the tracked files only (0.9 s for 10 k, no ignored dirs), committed as a base commit on `agentyard/<task>`.
 - `git clone --shared` depends on the main repo not pruning objects the clone borrows during the task. That's fine for normal `gc` (reachable or recent objects); a history rewrite plus `gc --prune=now` mid-task would break the worker.

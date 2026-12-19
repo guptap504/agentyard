@@ -1,9 +1,9 @@
-module github.com/smolmesh/smolmesh/spikes/wailsgui
+module github.com/guptap504/agentyard/spikes/wailsgui
 
 go 1.27
 
 require (
-	github.com/smolmesh/smolmesh v0.0.0
+	github.com/guptap504/agentyard v0.0.0
 	github.com/wailsapp/wails/v3 v3.1.0
 )
 
@@ -16,4 +16,4 @@ require (
 	golang.org/x/term v0.49.0 // indirect
 )
 
-replace github.com/smolmesh/smolmesh => ../..
+replace github.com/guptap504/agentyard => ../..

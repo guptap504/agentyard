@@ -8,13 +8,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/screen"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/screen"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Bracketed paste: one write of ESC[200~ … ESC[201~ then CR submits the
@@ -81,9 +81,9 @@ func (b *Broker) taskDelivery(t *Task, land string) *delivery {
 	}
 	where := "Commit on your current branch, and put the commit SHA in the reply."
 	if land == "branch" {
-		where = fmt.Sprintf("Commit on a new branch smolmesh/%s from the current HEAD (git switch -c smolmesh/%s), leave it checked out, and name the branch and SHA in the reply.", t.ID, t.ID)
+		where = fmt.Sprintf("Commit on a new branch agentyard/%s from the current HEAD (git switch -c agentyard/%s), leave it checked out, and name the branch and SHA in the reply.", t.ID, t.ID)
 	}
-	body := fmt.Sprintf("%s\n\n(smolmesh: task %s from %s. Do the work in your project. %s When done, call a2a_reply once with task_id %q, a summary %s can act on, and artifacts {files, commit, branch, tests, deviations, breaking}: deviations is anything you did differently from what was asked, breaking is any contract change.)",
+	body := fmt.Sprintf("%s\n\n(agentyard: task %s from %s. Do the work in your project. %s When done, call a2a_reply once with task_id %q, a summary %s can act on, and artifacts {files, commit, branch, tests, deviations, breaking}: deviations is anything you did differently from what was asked, breaking is any contract change.)",
 		t.Message, t.ID, t.From, where, t.ID, t.From)
 	return b.newDelivery(kindTask, t.From, t, body)
 }
@@ -106,9 +106,9 @@ func (b *Broker) replyDelivery(t *Task) *delivery {
 				body.WriteString("\nartifacts: " + s)
 			}
 		}
-		fmt.Fprintf(&body, "\n(smolmesh: this is %s's reply to your task %s. Continue your work with it.)", t.To, t.ID)
+		fmt.Fprintf(&body, "\n(agentyard: this is %s's reply to your task %s. Continue your work with it.)", t.To, t.ID)
 	default:
-		fmt.Fprintf(&body, "(smolmesh: your task %s for %s %s: %s)", t.ID, t.To, t.Status, t.Error)
+		fmt.Fprintf(&body, "(agentyard: your task %s for %s %s: %s)", t.ID, t.To, t.Status, t.Error)
 	}
 	return b.newDelivery(kindReply, t.To, t, body.String())
 }
@@ -380,7 +380,7 @@ func (b *Broker) unconfirmed(a *agent, d *delivery) {
 		}
 		b.audit(audit.Entry{Kind: "undeliverable", Agent: a.addr, Task: d.taskID(), Trace: d.trace(), Detail: map[string]any{"kind": d.kind}})
 		if d.kind == kindTask {
-			b.failTask(d.task, "smolmesh couldn't deliver it to "+a.addr)
+			b.failTask(d.task, "agentyard couldn't deliver it to "+a.addr)
 		}
 	}
 	b.mu.Unlock()
@@ -391,7 +391,7 @@ func (b *Broker) unconfirmed(a *agent, d *delivery) {
 // if it carries that delivery's header, and counts the turn against the
 // agent's current task. Callers hold mu.
 func (b *Broker) confirmed(a *agent, prompt string) {
-	if !smolmeshPrompt(prompt) {
+	if !agentyardPrompt(prompt) {
 		b.touch(a, "typed") // a person typed into the agent block
 		a.killed = ""       // a new turn of theirs: it may delegate again
 	}
@@ -432,8 +432,8 @@ func (b *Broker) confirmed(a *agent, prompt string) {
 
 // --- badges (§3 "Badges") ---
 
-// badgeFor is the smolmesh badge an agent should show: a child status
-// record (id=smolmesh) beside Claude's own. "" means none. Callers hold mu.
+// badgeFor is the agentyard badge an agent should show: a child status
+// record (id=agentyard) beside Claude's own. "" means none. Callers hold mu.
 func (b *Broker) badgeFor(a *agent, now time.Time) string {
 	queued := 0
 	var ask *delivery
@@ -454,7 +454,7 @@ func (b *Broker) badgeFor(a *agent, now time.Time) string {
 	case a.failure != "":
 		return osc7501("error", "", a.failure)
 	case ask != nil:
-		return osc7501("blocked", "question", fmt.Sprintf("%s → %s waiting: %s · smolmesh accept %s", ask.from, ask.task.ID, ask.summary, ask.task.ID))
+		return osc7501("blocked", "question", fmt.Sprintf("%s → %s waiting: %s · agentyard accept %s", ask.from, ask.task.ID, ask.summary, ask.task.ID))
 	case a.m.State(now) == state.Error && queued > 0:
 		return osc7501("error", "", fmt.Sprintf("%d queued: the agent is in error", queued))
 	}
@@ -470,18 +470,18 @@ func (b *Broker) badgeFor(a *agent, now time.Time) string {
 	return ""
 }
 
-// osc7501 encodes a smolmesh child status record. msg is base64, so it
+// osc7501 encodes a agentyard child status record. msg is base64, so it
 // can't break out of the sequence.
 func osc7501(st, kind, msg string) string {
 	s := "\x1b]7501;state=" + st
 	if kind != "" {
 		s += ":kind=" + kind
 	}
-	s += ":id=smolmesh:app=smolmesh:msg=" + base64.StdEncoding.EncodeToString([]byte(msg)) + "\x1b\\"
+	s += ":id=agentyard:app=agentyard:msg=" + base64.StdEncoding.EncodeToString([]byte(msg)) + "\x1b\\"
 	return s
 }
 
-const clearBadge = "\x1b]7501;state=clear:id=smolmesh\x1b\\"
+const clearBadge = "\x1b]7501;state=clear:id=agentyard\x1b\\"
 
 // badgeArgv writes an OSC sequence to the harness's pty from a separate
 // exec (P2: it never disturbs Claude's TUI): the pty the agent's own
@@ -491,9 +491,9 @@ const clearBadge = "\x1b]7501;state=clear:id=smolmesh\x1b\\"
 // sequence are arguments, never interpolated into the script.
 func badgeArgv(tty, seq string) []string {
 	if tty != "" {
-		return []string{"sh", "-c", `[ -c "$1" ] && printf %s "$2" > "$1"`, "smolmesh-badge", tty, seq}
+		return []string{"sh", "-c", `[ -c "$1" ] && printf %s "$2" > "$1"`, "agentyard-badge", tty, seq}
 	}
-	return []string{"sh", "-c", `p=$(readlink /proc/$(pgrep -xo claude)/fd/0) && printf '%s' "$1" > "$p"`, "smolmesh-badge", seq}
+	return []string{"sh", "-c", `p=$(readlink /proc/$(pgrep -xo claude)/fd/0) && printf '%s' "$1" > "$p"`, "agentyard-badge", seq}
 }
 
 // syncBadge writes the agent's badge if it changed and the harness is up.
@@ -543,9 +543,9 @@ func (b *Broker) checkpoint(a *agent, t *Task) {
 	where := config.AbbrevPath(dir, b.mesh().Home)
 	if err != nil {
 		e.Detail = map[string]any{"error": err.Error()}
-		b.taskEvent(a.addr, t, progress.StepTaskCheckpoint, progress.Info, fmt.Sprintf("%s from %s: no checkpoint of %s (%v); smolmesh rollback won't have one", t.ID, t.From, where, err), map[string]any{progress.DetailError: err.Error()}, 0)
+		b.taskEvent(a.addr, t, progress.StepTaskCheckpoint, progress.Info, fmt.Sprintf("%s from %s: no checkpoint of %s (%v); agentyard rollback won't have one", t.ID, t.From, where, err), map[string]any{progress.DetailError: err.Error()}, 0)
 	} else {
-		b.taskEvent(a.addr, t, progress.StepTaskCheckpoint, progress.OK, fmt.Sprintf("%s from %s: checkpointed %s at %s (smolmesh rollback %s %s undoes the task)", t.ID, t.From, where, shortSHA(sha), a.addr, t.ID), map[string]any{"sha": sha, "ref": "refs/smolmesh/checkpoints/" + t.ID}, 0)
+		b.taskEvent(a.addr, t, progress.StepTaskCheckpoint, progress.OK, fmt.Sprintf("%s from %s: checkpointed %s at %s (agentyard rollback %s %s undoes the task)", t.ID, t.From, where, shortSHA(sha), a.addr, t.ID), map[string]any{"sha": sha, "ref": "refs/agentyard/checkpoints/" + t.ID}, 0)
 	}
 	t.Checkpoint = sha
 	b.audit(e)
@@ -565,13 +565,13 @@ func policyFor(a *agent, d *delivery) string {
 func (b *Broker) briefDelivery(a *agent) *delivery {
 	h := "[" + kindBrief + "]"
 	a.briefed = b.brief(a)
-	return &delivery{kind: kindBrief, header: h, text: h + " " + clean(b.brief(a)), summary: "smolmesh brief", queued: b.clk.Now()}
+	return &delivery{kind: kindBrief, header: h, text: h + " " + clean(b.brief(a)), summary: "agentyard brief", queued: b.clk.Now()}
 }
 
-// smolmeshPrompt reports whether a submitted prompt is one smolmesh or
-// Claude itself put in (an envelope smolmesh typed or launched with, the
+// agentyardPrompt reports whether a submitted prompt is one agentyard or
+// Claude itself put in (an envelope agentyard typed or launched with, the
 // brief, or a background task's notification), not one a person typed.
-func smolmeshPrompt(prompt string) bool {
+func agentyardPrompt(prompt string) bool {
 	if strings.Contains(prompt, "<task-notification>") {
 		return true
 	}

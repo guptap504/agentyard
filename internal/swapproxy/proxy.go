@@ -39,7 +39,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/atomicfile"
 )
 
 // Binding is one credential the proxy swaps in.
@@ -166,7 +166,7 @@ func Start(ctx context.Context, o Options) (*Proxy, error) {
 // so only a process that was given it can use the proxy at all (another
 // account on the machine can reach loopback, but not read the agent's
 // env file).
-func (p *Proxy) URL() string { return "http://smolmesh:" + p.token + "@" + p.ln.Addr().String() }
+func (p *Proxy) URL() string { return "http://agentyard:" + p.token + "@" + p.ln.Addr().String() }
 
 // loadToken reads the proxy's session token, or makes one: 32 random
 // bytes, kept across daemon restarts so running agents keep working.
@@ -348,14 +348,14 @@ func (p *Proxy) handle(c net.Conn, allow []string) {
 	}
 	_ = c.SetReadDeadline(time.Time{})
 	if allow == nil && !p.authorized(req.Header.Get("Proxy-Authorization")) {
-		fmt.Fprintf(c, "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"smolmesh\"\r\nContent-Length: 0\r\n\r\n")
+		fmt.Fprintf(c, "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"agentyard\"\r\nContent-Length: 0\r\n\r\n")
 		c.Close()
 		return
 	}
 	if req.Method != http.MethodConnect {
 		// Plain http:// through a proxy: there's nothing to swap there
 		// (a secret never goes over cleartext), so refuse it.
-		fmt.Fprintf(c, "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nX-Smolmesh: only CONNECT (https)\r\n\r\n")
+		fmt.Fprintf(c, "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nX-Agentyard: only CONNECT (https)\r\n\r\n")
 		c.Close()
 		return
 	}
@@ -366,7 +366,7 @@ func (p *Proxy) handle(c net.Conn, allow []string) {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	if allow != nil && !Allowed(allow, host) {
 		p.o.Log.Info("egress refused: not on the agent's allowlist", "host", host)
-		fmt.Fprintf(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nX-Smolmesh: %s isn't on this agent's network allowlist\r\n\r\n", host)
+		fmt.Fprintf(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nX-Agentyard: %s isn't on this agent's network allowlist\r\n\r\n", host)
 		c.Close()
 		return
 	}
@@ -418,7 +418,7 @@ func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
 		reqHost = h
 	}
 	if reqHost != host {
-		http.Error(w, "smolmesh: Host "+reqHost+" isn't the tunnel's "+host, http.StatusForbidden)
+		http.Error(w, "agentyard: Host "+reqHost+" isn't the tunnel's "+host, http.StatusForbidden)
 		return
 	}
 	var swapped []string
@@ -438,14 +438,14 @@ func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
 		}
 		if !slices.Contains(b.Hosts, host) {
 			p.o.Log.Warn("credential swap: refused a placeholder sent to a host it isn't for", "binding", b.ID, "host", host)
-			http.Error(w, "smolmesh: that credential isn't for "+host, http.StatusForbidden)
+			http.Error(w, "agentyard: that credential isn't for "+host, http.StatusForbidden)
 			return
 		}
 		secret, err := os.ReadFile(b.File)
 		if err != nil || len(strings.TrimSpace(string(secret))) == 0 {
 			clear(secret)
 			p.o.Log.Warn("credential swap: no secret to swap in", "binding", b.ID, "host", host)
-			http.Error(w, "smolmesh: the credential for "+b.ID+" isn't available on this machine now", http.StatusBadGateway)
+			http.Error(w, "agentyard: the credential for "+b.ID+" isn't available on this machine now", http.StatusBadGateway)
 			return
 		}
 		s := strings.TrimSpace(string(secret))

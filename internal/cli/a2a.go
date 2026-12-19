@@ -8,14 +8,14 @@ import (
 	"io"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/a2a"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/creds"
+	"github.com/guptap504/agentyard/internal/a2a"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/creds"
 )
 
-const a2aUsage = `Usage: smolmesh a2a status [--json]    the A2A HTTP endpoint: address, clients, token source, limits
-       smolmesh a2a token [--client C]  print the bearer token (the endpoint's, or client C's own)
+const a2aUsage = `Usage: agentyard a2a status [--json]    the A2A HTTP endpoint: address, clients, token source, limits
+       agentyard a2a token [--client C]  print the bearer token (the endpoint's, or client C's own)
 
 Turn it on in mesh.yaml (the daemon picks it up within seconds):
 
@@ -24,13 +24,13 @@ Turn it on in mesh.yaml (the daemon picks it up within seconds):
     clients:
       webtool: { peers: [backend] }   # the principal http:webtool may message backend
 
-The token is generated into $SMOLMESH_HOME/secrets/a2a-token (default
-~/.smolmesh) on first use
+The token is generated into $AGENTYARD_HOME/secrets/a2a-token (default
+~/.agentyard) on first use
 (or set token: env:VAR, file:PATH or keychain:SERVICE). A client may have
 its own token: clients.<name>.token.
 `
 
-// runA2A is `smolmesh a2a status|token`.
+// runA2A is `agentyard a2a status|token`.
 func runA2A(ctx context.Context, args []string, env Env) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprint(env.Stdout, a2aUsage)
@@ -50,7 +50,7 @@ func (env Env) secrets() a2a.Secrets {
 }
 
 // runA2AToken prints a token, generating the endpoint's default one if
-// it's missing. Only the token goes to stdout, for $(smolmesh a2a token).
+// it's missing. Only the token goes to stdout, for $(agentyard a2a token).
 func runA2AToken(ctx context.Context, args []string, env Env) error {
 	fs := newFlagSet("a2a token", "a2a token [--client C]", env)
 	client := fs.String("client", "", "print this client's own token (clients.<name>.token)")
@@ -67,7 +67,7 @@ func runA2AToken(ctx context.Context, args []string, env Env) error {
 	}
 	cfg := m.A2A
 	if cfg == nil {
-		return errors.New("the A2A endpoint is off: add an a2a: section to " + m.File + " (smolmesh a2a shows how)")
+		return errors.New("the A2A endpoint is off: add an a2a: section to " + m.File + " (agentyard a2a shows how)")
 	}
 	if *client != "" {
 		c := cfg.Client(*client)
@@ -89,7 +89,7 @@ func runA2AToken(ctx context.Context, args []string, env Env) error {
 		return fmt.Errorf("the endpoint token (%s): %w", a2a.TokenSource(env.dir(), env.UserHome, cfg.Token), err)
 	}
 	if generated {
-		fmt.Fprintf(env.Stderr, "smolmesh: generated the A2A token in %s (0600)\n", config.AbbrevPath(a2a.TokenFile(env.dir()), env.UserHome))
+		fmt.Fprintf(env.Stderr, "agentyard: generated the A2A token in %s (0600)\n", config.AbbrevPath(a2a.TokenFile(env.dir()), env.UserHome))
 	}
 	fmt.Fprintln(env.Stdout, tok)
 	return nil
@@ -209,14 +209,14 @@ func writeA2AStatus(w io.Writer, m *config.Mesh, st a2aStatus) {
 		base = *st.URL
 		fmt.Fprintf(w, "a2a:      serving at %s (A2A %s, JSON-RPC)\n", base, a2a.ProtocolVersion)
 	case !st.Daemon:
-		fmt.Fprintf(w, "a2a:      %s, not serving: the daemon isn't running (smolmesh up starts it)\n", *st.Listen)
+		fmt.Fprintf(w, "a2a:      %s, not serving: the daemon isn't running (agentyard up starts it)\n", *st.Listen)
 	case st.Error != nil:
 		fmt.Fprintf(w, "a2a:      %s, not serving: %s\n", *st.Listen, *st.Error)
 	default:
 		fmt.Fprintf(w, "a2a:      %s, starting (the daemon picks up mesh.yaml within seconds)\n", *st.Listen)
 	}
 	fmt.Fprintf(w, "card:     %s/.well-known/agent-card.json\n", base)
-	fmt.Fprintf(w, "token:    %s; smolmesh a2a token prints it\n", *st.Token)
+	fmt.Fprintf(w, "token:    %s; agentyard a2a token prints it\n", *st.Token)
 	if len(st.Clients) == 0 {
 		fmt.Fprintf(w, "clients:  none, so nobody can send tasks: add one under a2a.clients, e.g. webtool: { peers: [backend] }\n")
 	}
@@ -247,7 +247,7 @@ func writeA2AStatus(w io.Writer, m *config.Mesh, st a2aStatus) {
 	}
 	fmt.Fprintf(w, `
 Try it:
-  TOKEN=$(smolmesh a2a token)
+  TOKEN=$(agentyard a2a token)
   curl -s -H "Authorization: Bearer $TOKEN" %[1]s/.well-known/agent-card.json
   curl -sN -H "Authorization: Bearer $TOKEN" -H 'A2A-Version: 1.0' -H 'Content-Type: application/json' %[1]s/agents/%[2]s \
     -d '{"jsonrpc":"2.0","id":1,"method":"SendStreamingMessage","params":{"message":{"role":"ROLE_USER","messageId":"m1","parts":[{"text":"What does this project do?"}]}}}'
@@ -262,7 +262,7 @@ func writeA2ALine(w io.Writer, a *control.A2AInfo) {
 	clients := orNone(a.Clients)
 	switch {
 	case a.Serving:
-		fmt.Fprintf(w, "a2a:    serving at %s (clients: %s; smolmesh a2a status)\n", a.URL, clients)
+		fmt.Fprintf(w, "a2a:    serving at %s (clients: %s; agentyard a2a status)\n", a.URL, clients)
 	case a.Error != "":
 		fmt.Fprintf(w, "a2a:    not serving on %s: %s\n", a.Listen, a.Error)
 	default:

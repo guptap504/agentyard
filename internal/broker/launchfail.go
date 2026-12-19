@@ -5,10 +5,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/screen"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/screen"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // A harness that dies before SessionStart leaves its reason on its
@@ -127,7 +127,7 @@ func (b *Broker) launchTimedOut(a *agent, rep *progress.Reporter, msg, hint stri
 			// This account's own Claude: on a new machine it first asks
 			// for a theme and a login, once, in its window.
 			msg = "claude is up but waiting for you: on this account it's usually Claude's first-run setup or login, answered once in its window"
-			hint = "smolmesh attach " + a.addr + " and finish it there; the agent is ready as soon as Claude starts its session"
+			hint = "agentyard attach " + a.addr + " and finish it there; the agent is ready as soon as Claude starts its session"
 			detail["waiting"] = "user"
 		}
 		if reason != "" {
@@ -148,7 +148,7 @@ func (b *Broker) launchDied(a *agent, reason string, stuck bool) (closeIt driver
 	if stuck {
 		closeIt = a.block
 	} else {
-		a.deadLaunch = a.block // kept for smolmesh open to show; the next start closes it
+		a.deadLaunch = a.block // kept for agentyard open to show; the next start closes it
 	}
 	if strings.Contains(reason, staleExecMark) && !a.vmReset && a.spec != nil {
 		a.vmReset = true
@@ -177,7 +177,7 @@ func (b *Broker) launchDied(a *agent, reason string, stuck bool) (closeIt driver
 		msg += ": " + reason
 	}
 	f := &startFail{msg: msg, step: progress.StepReady, attempts: a.launchFails, checked: now, print: a.wantPrint, specErr: a.specErr,
-		hint: "smolmesh open " + a.addr + " to see its window; smolmesh up " + a.addr + " tries again now"}
+		hint: "agentyard open " + a.addr + " to see its window; agentyard up " + a.addr + " tries again now"}
 	f.retryIn = backoff(f.attempts)
 	f.short = "its harness exits at launch (" + oneLine(msg, 120) + "); retrying in " + waitText(f.retryIn)
 	a.startFail, a.retryAfter = f, now.Add(f.retryIn)

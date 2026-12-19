@@ -63,7 +63,7 @@ func TestParseMeshPlanExample(t *testing.T) {
 }
 
 func TestParseRepoSpecPlanExample(t *testing.T) {
-	rs, err := ParseRepoSpec(".smolmesh.yaml", mustRead(t, "testdata/spec.yaml"))
+	rs, err := ParseRepoSpec(".agentyard.yaml", mustRead(t, "testdata/spec.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestMeshErrors(t *testing.T) {
 		{"ports bad", "projects:\n  a: { path: /a, ports: [\"80:99999\"] }\n", []string{`projects.a.ports[0]: "80:99999" is not a port`}},
 		{"mcp needs one", "defaults:\n  mcp: { x: {} }\n", []string{"defaults.mcp.x: needs command or url"}},
 		{"mcp both", "defaults:\n  mcp: { x: { command: [a], url: \"https://x\" } }\n", []string{"defaults.mcp.x: has both command and url"}},
-		{"mcp reserved", "defaults:\n  mcp: { smolmesh: { command: [a] } }\n", []string{"the name smolmesh is reserved"}},
+		{"mcp reserved", "defaults:\n  mcp: { agentyard: { command: [a] } }\n", []string{"the name agentyard is reserved"}},
 		{"window agent reserved", "defaults:\n  windows: { agent: [x] }\n", []string{"the window name agent is reserved"}},
 		{"rex mode", "defaults:\n  rex: guest\n", []string{`defaults.rex: "guest" is not one of host, vm`}},
 		{"tabs mode", "projects:\n  a: { path: /a, tabs: mac }\n", []string{`projects.a.tabs: "mac" is not one of vm, host`}},
@@ -188,9 +188,9 @@ func TestRepoSpecErrors(t *testing.T) {
 	cases := []struct {
 		name, yaml, want string
 	}{
-		{"peers refused", "peers:\n  backend: [infra]\n", `.smolmesh.yaml:1:1: spec: unknown key "peers": peers come only from ~/.smolmesh/mesh.yaml, so a cloned repo can't grant itself access`},
-		{"auth refused", "auth: { claude: { api_key: env:K } }\n", `spec: unknown key "auth": auth comes only from ~/.smolmesh/mesh.yaml`},
-		{"policy key in agent", "agent:\n  inbound: auto\n", `.smolmesh.yaml:2:3: agent: unknown key "inbound": inbound is personal policy`},
+		{"peers refused", "peers:\n  backend: [infra]\n", `.agentyard.yaml:1:1: spec: unknown key "peers": peers come only from ~/.agentyard/mesh.yaml, so a cloned repo can't grant itself access`},
+		{"auth refused", "auth: { claude: { api_key: env:K } }\n", `spec: unknown key "auth": auth comes only from ~/.agentyard/mesh.yaml`},
+		{"policy key in agent", "agent:\n  inbound: auto\n", `.agentyard.yaml:2:3: agent: unknown key "inbound": inbound is personal policy`},
 		{"key in wrong section", "agent:\n  image: x\n", `agent: unknown key "image": image belongs under toolchain:, not agent:`},
 		{"windows in a section", "access:\n  windows: {}\n", `access: unknown key "windows": windows is a top-level key`},
 		{"typo", "agent:\n  modle: opus\n", `agent: unknown key "modle" (did you mean "model"?)`},
@@ -199,8 +199,8 @@ func TestRepoSpecErrors(t *testing.T) {
 		{"session enum", "agent: { session: forever }\n", `agent.session: "forever" is not one of resume, fresh`},
 		{"init not a list", "toolchain: { init: apk add go }\n", `toolchain.init: expected a list, got a scalar`},
 		{"cpus moved to resources", "toolchain: { cpus: 2 }\n", `toolchain: unknown key "cpus": cpus belongs under resources:, not toolchain:`},
-		{"egress_remove refused", "access: { egress_remove: [github.com] }\n", `access: unknown key "egress_remove": egress_remove is personal policy: set it in your ~/.smolmesh/mesh.yaml entry`},
-		{"mcp unknown key", "agent:\n  mcp:\n    pg: { cmd: [x] }\n", `.smolmesh.yaml:3:11: agent.mcp.pg: unknown key "cmd"`},
+		{"egress_remove refused", "access: { egress_remove: [github.com] }\n", `access: unknown key "egress_remove": egress_remove is personal policy: set it in your ~/.agentyard/mesh.yaml entry`},
+		{"mcp unknown key", "agent:\n  mcp:\n    pg: { cmd: [x] }\n", `.agentyard.yaml:3:11: agent.mcp.pg: unknown key "cmd"`},
 		{"mcp bad url", "agent:\n  mcp:\n    x: { url: ftp://x }\n", `agent.mcp.x.url: "ftp://x" is not an http(s) URL`},
 		{"window shape", "windows:\n  nvim: nvim\n", `windows.nvim: expected a command list like [nvim, .], {} for a shell, or { host: true, cmd: [...] }`},
 		{"window unknown key", "windows:\n  mac: { hots: true }\n", `windows.mac: unknown key "hots" (did you mean "host"?)`},
@@ -210,7 +210,7 @@ func TestRepoSpecErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseRepoSpec(".smolmesh.yaml", []byte(tc.yaml))
+			_, err := ParseRepoSpec(".agentyard.yaml", []byte(tc.yaml))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("got  %v\nwant %s", err, tc.want)
 			}
@@ -291,13 +291,13 @@ func TestPathsAndAddresses(t *testing.T) {
 			t.Errorf("SanitizeName(%q) = %q, want %q", in, got, want)
 		}
 	}
-	if Dir(func(string) string { return "" }, home) != "/home/me/.smolmesh" || Dir(func(string) string { return "/t" }, home) != "/t" {
-		t.Error("Dir / SMOLMESH_HOME")
+	if Dir(func(string) string { return "" }, home) != "/home/me/.agentyard" || Dir(func(string) string { return "/t" }, home) != "/t" {
+		t.Error("Dir / AGENTYARD_HOME")
 	}
 }
 
 func TestWindowsHostAndRexKeys(t *testing.T) {
-	rs, err := ParseRepoSpec(".smolmesh.yaml", []byte("windows:\n  nvim: [nvim, .]\n  shell: {}\n  mac: { host: true }\n  logs: { host: true, cmd: [tail, -f, log.txt] }\n  top: { cmd: [htop] }\n  bare:\n"))
+	rs, err := ParseRepoSpec(".agentyard.yaml", []byte("windows:\n  nvim: [nvim, .]\n  shell: {}\n  mac: { host: true }\n  logs: { host: true, cmd: [tail, -f, log.txt] }\n  top: { cmd: [htop] }\n  bare:\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

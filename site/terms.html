@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Terms of Use | agentyard</title>
+    <meta
+      name="description"
+      content="Terms of use for agentyard, early-preview software that runs isolated AI coding agents on your own machines. Provided as is, with no warranty."
+    />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0b0c0e" />
+    <link rel="canonical" href="https://prashgu.pt/agentyard/terms.html" />
+    <meta property="og:site_name" content="agentyard" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://prashgu.pt/agentyard/terms.html" />
+    <meta property="og:title" content="Terms of Use | agentyard" />
+    <meta
+      property="og:description"
+      content="Terms of use for agentyard, early-preview software that runs isolated AI coding agents on your own machines. Provided as is, with no warranty."
+    />
+    <meta property="og:image" content="https://prashgu.pt/agentyard/og-card.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Terms of Use | agentyard" />
+    <meta
+      name="twitter:description"
+      content="Terms of use for agentyard, early-preview software that runs isolated AI coding agents on your own machines. Provided as is, with no warranty."
+    />
+    <meta name="twitter:image" content="https://prashgu.pt/agentyard/og-card.png" />
+    <link rel="icon" type="image/png" href="./favicon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=optional"
+      rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=optional"
+        rel="stylesheet"
+      />
+    </noscript>
+    <style>
+      :root {
+        --bg: #0b0c0e;
+        --bg-panel: #121419;
+        --line: rgba(232, 230, 225, 0.085);
+        --line-strong: rgba(232, 230, 225, 0.18);
+        --text: #ecebe6;
+        --text-soft: #aeb2ba;
+        --text-dim: #868b95;
+        --amber: #f5a524;
+        --amber-hi: #ffc062;
+        --font-display: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+        --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+        --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font-sans);
+        font-size: 16px;
+        line-height: 1.68;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--amber);
+        outline-offset: 2px;
+        border-radius: 4px;
+      }
+
+      .container {
+        max-width: 820px;
+        margin: 0 auto;
+        padding: 0 24px;
+      }
+
+      .site-nav {
+        position: sticky;
+        top: 0;
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        background: rgba(11, 12, 14, 0.86);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .nav-inner {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 0 24px;
+        height: 64px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 11px;
+        min-height: 44px;
+        color: var(--text);
+        text-decoration: none;
+        font-family: var(--font-mono);
+        font-weight: 600;
+        font-size: 18px;
+      }
+
+      .brand-mark {
+        position: relative;
+        width: 34px;
+        height: 34px;
+        flex-shrink: 0;
+        border-radius: 8px;
+        border: 1px solid var(--line-strong);
+        background: #111317;
+        overflow: hidden;
+      }
+
+      .brand-mark img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+
+      .brand-mark.no-logo::before {
+        content: 'ay';
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        color: #120d04;
+        background: linear-gradient(160deg, var(--amber-hi), var(--amber));
+      }
+
+      .back-link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 6px;
+        color: var(--text-soft);
+        text-decoration: none;
+        font-size: 14px;
+      }
+
+      .back-link:hover {
+        color: var(--text);
+      }
+
+      main {
+        padding: 56px 0 88px;
+      }
+
+      .eyebrow {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--amber);
+        margin-bottom: 10px;
+      }
+
+      .eyebrow::before {
+        content: '// ';
+        color: var(--text-dim);
+      }
+
+      h1 {
+        font-family: var(--font-display);
+        font-size: clamp(2rem, 4vw, 2.75rem);
+        letter-spacing: -0.03em;
+        line-height: 1.15;
+        margin: 0 0 12px;
+      }
+
+      .updated {
+        font-family: var(--font-mono);
+        font-size: 13px;
+        color: var(--text-dim);
+        margin-bottom: 36px;
+      }
+
+      .callout {
+        background: var(--bg-panel);
+        border: 1px solid var(--line-strong);
+        border-left: 3px solid var(--amber);
+        border-radius: 12px;
+        padding: 18px 22px;
+        margin-bottom: 36px;
+        color: var(--text-soft);
+      }
+
+      .callout strong {
+        color: var(--text);
+      }
+
+      h2 {
+        font-family: var(--font-display);
+        font-size: 1.35rem;
+        letter-spacing: -0.015em;
+        margin: 36px 0 12px;
+        color: var(--text);
+      }
+
+      p,
+      li {
+        color: var(--text-soft);
+      }
+
+      ul {
+        padding-left: 22px;
+      }
+
+      li {
+        margin-bottom: 10px;
+      }
+
+      strong {
+        color: var(--text);
+      }
+
+      code {
+        font-family: var(--font-mono);
+        font-size: 0.88em;
+        background: rgba(245, 165, 36, 0.07);
+        border: 1px solid rgba(245, 165, 36, 0.14);
+        border-radius: 5px;
+        padding: 1px 6px;
+        color: #f3e3c3;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      a {
+        color: var(--amber-hi);
+        text-underline-offset: 3px;
+        overflow-wrap: anywhere;
+      }
+
+      footer {
+        border-top: 1px solid var(--line);
+        padding: 28px 0;
+        font-size: 13.5px;
+        color: var(--text-dim);
+      }
+
+      .footer-inner {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 0 24px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .footer-inner a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 6px;
+        color: var(--text-soft);
+        text-decoration: none;
+        margin-left: 10px;
+      }
+
+      .footer-inner a:hover {
+        color: var(--text);
+      }
+    </style>
+  </head>
+  <body>
+    <header class="site-nav">
+      <div class="nav-inner">
+        <a href="./" class="brand">
+          <span class="brand-mark">
+            <img
+              src="./logo.png"
+              alt=""
+              width="34"
+              height="34"
+              decoding="async"
+              onerror="this.parentNode.classList.add('no-logo');this.remove()"
+            />
+          </span>
+          <span>agentyard</span>
+        </a>
+        <a href="./" class="back-link">← Back to overview</a>
+      </div>
+    </header>
+
+    <main class="container">
+      <div class="eyebrow">Early-preview software</div>
+      <h1>Terms of Use</h1>
+      <div class="updated">Last updated: December 2026</div>
+
+      <h2>1. Software you run yourself</h2>
+      <p>
+        agentyard is software whose source is published at
+        <a href="https://github.com/guptap504/agentyard" target="_blank" rel="noopener noreferrer">github.com/guptap504/agentyard</a>. You build, install and run it on your own machines, and you remain responsible for those machines, the accounts you use on them, and the machines you add over ssh. The license published in the repository governs your use of the code.
+      </p>
+
+      <h2>2. Early preview</h2>
+      <p>
+        agentyard has not been released. It is under active development, its configuration and behaviour may change without notice, and it has been tested only on the machines and setups described in its documentation.
+      </p>
+
+      <h2>3. AI agents act on your behalf</h2>
+      <p>
+        The agents agentyard starts can read, change and delete files in the folders you give them, run commands, and send your code to their model provider. Isolation lowers that risk but does not remove it: where a machine can't run a sandbox, agents run unisolated with your account's access, and a message from one agent can carry instructions into another. Review what your agents do, keep backups, and use the approval and checkpoint features where it matters.
+      </p>
+
+      <h2>4. Third-party services and terms</h2>
+      <p>
+        agentyard runs official harness CLIs (such as Claude Code) with your own logins and subscriptions, and downloads third-party tools such as smolvm, gVisor and Rex. Your use of those services and tools is subject to their own terms, including each provider's terms for automated use of its CLI and its usage limits. All agents on one subscription share its limits.
+      </p>
+
+      <h2>5. No warranty ("as is")</h2>
+      <p>
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, DATA LOSS, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+      </p>
+
+      <h2>6. Source code and issues</h2>
+      <p>
+        Source code and issue tracking are maintained at
+        <a href="https://github.com/guptap504/agentyard" target="_blank" rel="noopener noreferrer">github.com/guptap504/agentyard</a>.
+      </p>
+    </main>
+
+    <footer>
+      <div class="footer-inner">
+        <span>agentyard · local software, no telemetry</span>
+        <div>
+          <a href="./">Home</a>
+          <a href="./privacy.html">Privacy Policy</a>
+          <a href="https://github.com/guptap504/agentyard">GitHub</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

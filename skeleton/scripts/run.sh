@@ -3,9 +3,9 @@
 # start a fresh broker and fresh agents, ready for the human prompt.
 set -eu
 SK="$(cd "$(dirname "$0")/.." && pwd)"; RUN="$1"; shift
-LAST="$HOME/.smolmesh-spike/sk/last-run"; PREV=$(cat "$LAST" 2>/dev/null || echo none)
+LAST="$HOME/.agentyard-spike/sk/last-run"; PREV=$(cat "$LAST" 2>/dev/null || echo none)
 [ "$PREV" != none ] && "$SK/scripts/collect.sh" "$PREV" >/dev/null
-[ -f "$HOME/.smolmesh-spike/sk/broker.pid" ] && kill "$(cat "$HOME/.smolmesh-spike/sk/broker.pid")" 2>/dev/null || true
+[ -f "$HOME/.agentyard-spike/sk/broker.pid" ] && kill "$(cat "$HOME/.agentyard-spike/sk/broker.pid")" 2>/dev/null || true
 pkill -f "$SK/bin/broker" 2>/dev/null || true
 pkill -f "rex events -s sk-" 2>/dev/null || true
 "$SK/scripts/down.sh"

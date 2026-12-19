@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/guptap504/agentyard/internal/progress"
 )
 
 // ensureSmolvm finds smolvm at the pinned version (runtime/bin, then the
@@ -44,7 +44,7 @@ func ensureSmolvm(ctx context.Context, o Options, rep *progress.Reporter, instal
 			rep.OK(StepSmolvm, "smolvm "+v+", already installed at "+p, map[string]any{"path": target})
 			return &Tool{Path: ours, Version: v, Source: p}, nil
 		} else if v != "" {
-			rep.Info(StepSmolvm, fmt.Sprintf("smolvm %s at %s isn't the version smolmesh is tested with (%s): it's left as it is, and smolmesh uses its own", v, p, SmolvmVersion), nil)
+			rep.Info(StepSmolvm, fmt.Sprintf("smolvm %s at %s isn't the version agentyard is tested with (%s): it's left as it is, and agentyard uses its own", v, p, SmolvmVersion), nil)
 		}
 	}
 	a, ok := o.SmolvmAssets[o.platform()]
@@ -78,7 +78,7 @@ func ensureSmolvm(ctx context.Context, o Options, rep *progress.Reporter, instal
 		return nil, err
 	}
 	rep.OK(StepSmolvm, "smolvm "+SmolvmVersion+" installed in "+dir, map[string]any{"path": bin})
-	return &Tool{Path: ours, Version: SmolvmVersion, Source: "installed by smolmesh"}, nil
+	return &Tool{Path: ours, Version: SmolvmVersion, Source: "installed by agentyard"}, nil
 }
 
 // ensureRex finds Superlogical's rex (runtime/bin, the PATH, Rex.app),
@@ -160,7 +160,7 @@ func ensureRex(ctx context.Context, o Options, rep *progress.Reporter, install b
 		return nil, err
 	}
 	rep.OK(StepRex, "Rex "+v+" installed in "+where, map[string]any{"path": bin})
-	return &Tool{Path: ours, Version: v, Source: "installed by smolmesh"}, nil
+	return &Tool{Path: ours, Version: v, Source: "installed by agentyard"}, nil
 }
 
 // rexInApp is the rex command inside a Rex.app.
@@ -192,7 +192,7 @@ func sourceOf(home, target string) string {
 		dir = d // target is resolved too (/var is /private/var on macOS)
 	}
 	if strings.HasPrefix(target, dir+string(filepath.Separator)) {
-		return "installed by smolmesh"
+		return "installed by agentyard"
 	}
 	if target == "" {
 		return "runtime/bin"
@@ -264,5 +264,5 @@ func ensureClaude(ctx context.Context, o Options, rep *progress.Reporter, instal
 		return nil, err
 	}
 	rep.OK(StepClaude, "Claude Code "+v+" installed in ~/.local/bin; log in once in an agent's window (claude asks)", map[string]any{"path": local})
-	return &Tool{Path: ours, Version: v, Source: "installed by smolmesh"}, nil
+	return &Tool{Path: ours, Version: v, Source: "installed by agentyard"}, nil
 }

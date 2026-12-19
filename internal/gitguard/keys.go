@@ -7,7 +7,7 @@ import "strings"
 // git prints them; "*" is any subsection.
 //
 // It is wider than checkpoint's -c overrides (internal/checkpoint/safe.go):
-// those cover what smolmesh's own git commands could trigger; this is
+// those cover what agentyard's own git commands could trigger; this is
 // everything the user's git might, from git status to git send-email.
 var watched = []struct {
 	section, sub, name string

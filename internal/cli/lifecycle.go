@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/smolmesh/smolmesh/internal/buildid"
+	"github.com/guptap504/agentyard/internal/buildid"
 	"maps"
 	"os"
 	"os/exec"
@@ -13,15 +13,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/daemon"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/daemon"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // lifecycler is a daemon connection that starts and stops agents.
@@ -34,7 +33,7 @@ type lifecycler interface {
 	Shutdown(ctx context.Context) error
 }
 
-// rexServer is the Rex server for this run: -S, else $SMOLMESH_REX_SERVER.
+// rexServer is the Rex server for this run: -S, else $AGENTYARD_REX_SERVER.
 func (env Env) rexServer() string {
 	if env.RexServer != "" {
 		return env.RexServer
@@ -61,7 +60,7 @@ func (env Env) daemon(ctx context.Context) (lifecycler, registry.Source, error) 
 	}
 	if st, ok := src.(statuser); ok {
 		if s, err := st.Status(ctx); err == nil && (s.Daemon == nil || s.Daemon.Older(buildid.ID())) {
-			fmt.Fprintf(env.Stderr, "smolmesh: warning: %s\n", OlderDaemon)
+			fmt.Fprintf(env.Stderr, "agentyard: warning: %s\n", OlderDaemon)
 		}
 	}
 	return lc, src, nil
@@ -69,17 +68,17 @@ func (env Env) daemon(ctx context.Context) (lifecycler, registry.Source, error) 
 
 // OlderDaemon says the daemon is another (usually older) build than this
 // command, and what to do.
-const OlderDaemon = "the daemon runs another smolmesh build than this one (started before an upgrade?), so it may not know what this one writes, such as a new mesh.yaml key: smolmesh daemon restart (agents keep running)"
+const OlderDaemon = "the daemon runs another agentyard build than this one (started before an upgrade?), so it may not know what this one writes, such as a new mesh.yaml key: agentyard daemon restart (agents keep running)"
 
-// runDaemon is `smolmesh daemon`: the daemon, in the foreground. Its log
+// runDaemon is `agentyard daemon`: the daemon, in the foreground. Its log
 // goes to stderr: readable and coloured on a terminal, JSON Lines
-// otherwise (as in smolmeshd.log).
+// otherwise (as in agentyardd.log).
 func runDaemon(ctx context.Context, args []string, env Env) error {
 	if len(args) > 0 && args[0] == "restart" {
 		return runDaemonRestart(ctx, args[1:], env)
 	}
 	fs := newFlagSet("daemon", "daemon [-S server] [--color auto|always|never]", env)
-	server := fs.String("S", env.rexServer(), "the Rex server (rex -S); default $SMOLMESH_REX_SERVER, else your default server")
+	server := fs.String("S", env.rexServer(), "the Rex server (rex -S); default $AGENTYARD_REX_SERVER, else your default server")
 	colorMode := fs.String("color", "auto", "log colour on a terminal: auto, always or never")
 	if _, err := parseFlags(fs, args); err != nil {
 		return flagErr(err)
@@ -95,7 +94,7 @@ func runDaemon(ctx context.Context, args []string, env Env) error {
 	})
 }
 
-// runUp is `smolmesh up [projects…]`: start resident agents (or the named
+// runUp is `agentyard up [projects…]`: start resident agents (or the named
 // ones) and show each one's progress until it's up.
 func runUp(ctx context.Context, args []string, env Env) error {
 	fs := newFlagSet("up", "up [--no-wait] [--json] [-q] [-v] [--color auto|always|never] [projects…]", env)
@@ -130,7 +129,7 @@ func runUp(ctx context.Context, args []string, env Env) error {
 		return err
 	}
 	if len(res) == 0 {
-		fmt.Fprintln(env.Stdout, "no resident agents (name the projects to start: smolmesh up <project>…)")
+		fmt.Fprintln(env.Stdout, "no resident agents (name the projects to start: agentyard up <project>…)")
 		return nil
 	}
 	agents := slices.Sorted(maps.Keys(res))
@@ -201,16 +200,16 @@ func waitUp(ctx context.Context, env Env, src registry.Source, agents []string) 
 		}
 	}
 	if len(failed) > 0 {
-		return fmt.Errorf("%s didn't come up cleanly: see smolmesh status and smolmesh log --agent %s", strings.Join(failed, ", "), failed[0])
+		return fmt.Errorf("%s didn't come up cleanly: see agentyard status and agentyard log --agent %s", strings.Join(failed, ", "), failed[0])
 	}
 	return nil
 }
 
-// runDown is `smolmesh down`: stop every agent, then the daemon. It's the
+// runDown is `agentyard down`: stop every agent, then the daemon. It's the
 // only bulk stop.
 func runDown(ctx context.Context, args []string, env Env) error {
 	if len(args) > 0 {
-		return usagef("down takes no arguments: it stops every agent (smolmesh stop <project> stops one)")
+		return usagef("down takes no arguments: it stops every agent (agentyard stop <project> stops one)")
 	}
 	lc, _, err := env.daemon(ctx)
 	if err != nil {
@@ -234,10 +233,10 @@ func runDown(ctx context.Context, args []string, env Env) error {
 	return errors.New("the daemon is still running after down")
 }
 
-// runOne is `smolmesh stop <project>`.
+// runOne is `agentyard stop <project>`.
 func runOne(ctx context.Context, cmd string, args []string, env Env) error {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
-		return usagef("usage: smolmesh %s <project>", cmd)
+		return usagef("usage: agentyard %s <project>", cmd)
 	}
 	if err := env.checkAgents(args[0]); err != nil {
 		return err
@@ -253,7 +252,7 @@ func runOne(ctx context.Context, cmd string, args []string, env Env) error {
 	return nil
 }
 
-// runRestart is `smolmesh restart <project>`: stop the agent and start it
+// runRestart is `agentyard restart <project>`: stop the agent and start it
 // again from its spec, showing the progress until it's back.
 func runRestart(ctx context.Context, args []string, env Env) error {
 	fs := newFlagSet("restart", "restart [--no-wait] [--json] [-q] [-v] [--color auto|always|never] <project>", env)
@@ -265,7 +264,7 @@ func runRestart(ctx context.Context, args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) != 1 {
-		return usagef("usage: smolmesh restart <project>")
+		return usagef("usage: agentyard restart <project>")
 	}
 	agent := pos[0]
 	if err := env.checkAgents(agent); err != nil {
@@ -300,7 +299,7 @@ func runRestart(ctx context.Context, args []string, env Env) error {
 	return waitEvents(ctx, st, r, pos)
 }
 
-// runOpen is `smolmesh open <project>`: the project's Rex session with its
+// runOpen is `agentyard open <project>`: the project's Rex session with its
 // agent (started if stopped, with its progress shown until it's ready)
 // and the spec's windows. It succeeds once the session is there, whatever
 // state the agent ends in (you're about to look at it).
@@ -314,7 +313,7 @@ func runOpen(ctx context.Context, args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) != 1 {
-		return usagef("usage: smolmesh open <project>")
+		return usagef("usage: agentyard open <project>")
 	}
 	agent := pos[0]
 	if err := env.checkAgents(agent); err != nil {
@@ -440,8 +439,8 @@ func (env Env) checkAgents(names ...string) error {
 	return nil
 }
 
-// startDaemon is the default Env.StartDaemon: `smolmesh daemon` in the
-// background, in its own session, logging to $SMOLMESH_HOME/smolmeshd.log.
+// startDaemon is the default Env.StartDaemon: `agentyard daemon` in the
+// background, in its own session, logging to $AGENTYARD_HOME/agentyardd.log.
 // It returns once the control socket answers.
 func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile string, args []string) (wait func() error, err error), dial func(context.Context, string) (registry.Source, error)) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -518,7 +517,7 @@ func SpawnDaemon(exe string, dial func(context.Context, string) (registry.Source
 			defer f.Close()
 			cmd := exec.Command(exe, args...)
 			cmd.Stdout, cmd.Stderr = f, f
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			detach(cmd)
 			if err := cmd.Start(); err != nil {
 				return nil, err
 			}
@@ -528,15 +527,15 @@ func SpawnDaemon(exe string, dial func(context.Context, string) (registry.Source
 	}
 }
 
-// runDiscard is `smolmesh discard <project>#<task>`: remove an ephemeral
+// runDiscard is `agentyard discard <project>#<task>`: remove an ephemeral
 // worker now, kept or not (its task fails if it's still open).
 func runDiscard(ctx context.Context, args []string, env Env) error {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
-		return usagef("usage: smolmesh discard <project>#<task>")
+		return usagef("usage: agentyard discard <project>#<task>")
 	}
 	project, _, ok := spec.ParseWorker(args[0])
 	if !ok {
-		return usagef("discard %q: takes a worker, <project>#<task> (smolmesh list --kind worker shows them)", args[0])
+		return usagef("discard %q: takes a worker, <project>#<task> (agentyard list --kind worker shows them)", args[0])
 	}
 	if err := env.checkAgents(project); err != nil {
 		return err
@@ -552,7 +551,7 @@ func runDiscard(ctx context.Context, args []string, env Env) error {
 	return nil
 }
 
-// runDaemonRestart is `smolmesh daemon restart`: stop the daemon with
+// runDaemonRestart is `agentyard daemon restart`: stop the daemon with
 // SIGTERM, which leaves the agents running (the next daemon adopts them),
 // and start this binary's in its place, e.g. after an upgrade, when the
 // running one is an older build.
@@ -614,13 +613,13 @@ func (env Env) restartDaemon(ctx context.Context) (int, error) {
 			}
 		}
 		if pid == 0 { // an older daemon without details: its pid file
-			b, _ := os.ReadFile(filepath.Join(env.dir(), "smolmeshd.pid"))
+			b, _ := os.ReadFile(filepath.Join(env.dir(), "agentyardd.pid"))
 			pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 		}
 		if pid <= 0 {
-			return 0, errors.New("a daemon answers, but its pid is unknown: stop it with smolmesh down")
+			return 0, errors.New("a daemon answers, but its pid is unknown: stop it with agentyard down")
 		}
-		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		if err := terminate(pid); err != nil {
 			return 0, fmt.Errorf("stopping the daemon (pid %d): %w", pid, err)
 		}
 		deadline := time.Now().Add(20 * time.Second)
@@ -639,7 +638,7 @@ func (env Env) restartDaemon(ctx context.Context) (int, error) {
 		}
 	}
 	if env.StartDaemon == nil {
-		return pid, errors.New("this smolmesh can't start a daemon")
+		return pid, errors.New("this agentyard can't start a daemon")
 	}
 	if err := env.StartDaemon(ctx, env.dir(), env.rexServer()); err != nil {
 		// Another start can win the race once the old one is gone (a link

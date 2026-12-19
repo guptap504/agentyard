@@ -7,5 +7,5 @@
 {"time":"2026-12-17T18:35:51.9Z","agent":"tessera","op":"up","step":"vm","status":"ok","msg":"created tessera-agent (new) from template 3f2a9c1b04de","detail":null,"elapsed_ms":600}
 {"time":"2026-12-17T18:35:51.9Z","agent":"tessera","op":"up","step":"vm","status":"info","msg":"egress: api.anthropic.com, github.com","detail":null,"elapsed_ms":null}
 {"time":"2026-12-17T18:35:52Z","agent":"cache","op":"up","step":"creds","status":"skip","msg":"no credentials to project","detail":null,"elapsed_ms":null}
-{"time":"2026-12-17T18:35:52Z","agent":"cache","op":"up","step":"vm","status":"fail","msg":"start failed at vm (retrying in 30s): smolvm machine create: no space left","detail":{"error":"smolvm machine create: no space left","hint":"smolmesh log --agent cache"},"elapsed_ms":200}
+{"time":"2026-12-17T18:35:52Z","agent":"cache","op":"up","step":"vm","status":"fail","msg":"start failed at vm (retrying in 30s): smolvm machine create: no space left","detail":{"error":"smolvm machine create: no space left","hint":"agentyard log --agent cache"},"elapsed_ms":200}
 {"time":"2026-12-17T18:35:54.4Z","agent":"tessera","op":"up","step":"ready","status":"ok","msg":"idle and ready","detail":{"state":"idle"},"elapsed_ms":54400}

@@ -17,9 +17,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/smolmesh/smolmesh/internal/disk"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
 )
 
 // Sentinel errors; match with errors.Is.
@@ -82,7 +82,7 @@ type Runner func(ctx context.Context, args []string, stdin []byte) (stdout, stde
 type CLI struct {
 	// Bin is the smolvm binary; default "smolvm" on PATH.
 	Bin string
-	// Home is the smolmesh home. Create makes the host side of -v mounts
+	// Home is the agentyard home. Create makes the host side of -v mounts
 	// under it (the agent's state dir, the guest binary dir) if missing,
 	// since smolvm refuses a missing mount source. Other mounts (the
 	// project folder) must exist already.

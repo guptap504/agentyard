@@ -14,24 +14,24 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/layer"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/layer"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
 
-var createHash = regexp.MustCompile(`(smolmesh\.create(?:=|": "))[0-9a-f]{12}`)
+var createHash = regexp.MustCompile(`(agentyard\.create(?:=|": "))[0-9a-f]{12}`)
 
-// homeLabel is the smolmesh.home label: it hashes the temp home.
-var homeLabel = regexp.MustCompile(`(smolmesh\.home(?:=|": "))[0-9a-f]{12}`)
+// homeLabel is the agentyard.home label: it hashes the temp home.
+var homeLabel = regexp.MustCompile(`(agentyard\.home(?:=|": "))[0-9a-f]{12}`)
 
 // fixture is a fake user home with the PLAN.md §8 example mesh: projects
-// under ~/code, specs for backend and frontend, and ~/.smolmesh/mesh.yaml.
+// under ~/code, specs for backend and frontend, and ~/.agentyard/mesh.yaml.
 type fixture struct {
 	home string
 	env  Env
@@ -47,9 +47,9 @@ func newFixture(t *testing.T) *fixture {
 			t.Fatal(err)
 		}
 	}
-	copyFile(t, "testdata/backend.smolmesh.yaml", filepath.Join(home, "code/backend/.smolmesh.yaml"))
-	copyFile(t, "testdata/frontend.smolmesh.yaml", filepath.Join(home, "code/frontend/.smolmesh.yaml"))
-	copyFile(t, "testdata/mesh.yaml", filepath.Join(home, ".smolmesh/mesh.yaml"))
+	copyFile(t, "testdata/backend.agentyard.yaml", filepath.Join(home, "code/backend/.agentyard.yaml"))
+	copyFile(t, "testdata/frontend.agentyard.yaml", filepath.Join(home, "code/frontend/.agentyard.yaml"))
+	copyFile(t, "testdata/mesh.yaml", filepath.Join(home, ".agentyard/mesh.yaml"))
 	f := &fixture{home: home, out: &bytes.Buffer{}, err: &bytes.Buffer{}}
 	f.env = Env{
 		Stdout:   f.out,
@@ -194,7 +194,7 @@ func TestListWithLiveState(t *testing.T) {
 
 func TestListEdgeCases(t *testing.T) {
 	f := newFixture(t)
-	f.env.Getenv = func(k string) string { return map[string]string{"SMOLMESH_HOME": filepath.Join(f.home, "empty")}[k] }
+	f.env.Getenv = func(k string) string { return map[string]string{"AGENTYARD_HOME": filepath.Join(f.home, "empty")}[k] }
 	if code := f.run("list"); code != 0 || f.out.Len() != 0 {
 		t.Errorf("no mesh.yaml: exit %d, out %q (want 0 and nothing)", code, f.out)
 	}
@@ -203,14 +203,14 @@ func TestListEdgeCases(t *testing.T) {
 	}
 
 	f = newFixture(t)
-	os.WriteFile(filepath.Join(f.home, ".smolmesh/mesh.yaml"), []byte("projects:\n  a: { path: ~/a, inbound: never }\n"), 0o600)
-	if code := f.run("list"); code != 1 || !strings.Contains(f.err.String(), `smolmesh: ~/.smolmesh/mesh.yaml:2:28: projects.a.inbound: "never" is not one of auto, ask, queue`) {
+	os.WriteFile(filepath.Join(f.home, ".agentyard/mesh.yaml"), []byte("projects:\n  a: { path: ~/a, inbound: never }\n"), 0o600)
+	if code := f.run("list"); code != 1 || !strings.Contains(f.err.String(), `agentyard: ~/.agentyard/mesh.yaml:2:28: projects.a.inbound: "never" is not one of auto, ask, queue`) {
 		t.Errorf("bad config: exit %d, stderr %q", code, f.err)
 	}
 
 	f = newFixture(t)
-	os.WriteFile(filepath.Join(f.home, "code/backend/.smolmesh.yaml"), []byte("peers: [x]\n"), 0o600)
-	if code := f.run("list"); code != 1 || !strings.Contains(f.err.String(), "~/code/backend/.smolmesh.yaml:1:1: spec: unknown key \"peers\"") {
+	os.WriteFile(filepath.Join(f.home, "code/backend/.agentyard.yaml"), []byte("peers: [x]\n"), 0o600)
+	if code := f.run("list"); code != 1 || !strings.Contains(f.err.String(), "~/code/backend/.agentyard.yaml:1:1: spec: unknown key \"peers\"") {
 		t.Errorf("bad repo spec: exit %d, stderr %q", code, f.err)
 	}
 
@@ -225,7 +225,7 @@ func TestListEdgeCases(t *testing.T) {
 		code int
 		err  string
 	}{
-		{[]string{"list", "--watch", "--json"}, 1, "list --watch needs the smolmesh daemon"},
+		{[]string{"list", "--watch", "--json"}, 1, "list --watch needs the agentyard daemon"},
 		{[]string{"list", "--watch"}, 2, "--watch prints JSON Lines: add --json"},
 		{[]string{"list", "--json", "--format", "tsv"}, 2, "--json conflicts with --format tsv"},
 		{[]string{"list", "--format", "yaml"}, 2, `--format "yaml": use table, tsv or json`},
@@ -269,16 +269,16 @@ func TestSpecGolden(t *testing.T) {
 	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.Spec.Name != "backend" || len(out.Template.Hash) != 12 || out.Plan.Credentials[0].Env != "SMOLMESH_CLAUDE_TOKEN" {
+	if out.Spec.Name != "backend" || len(out.Template.Hash) != 12 || out.Plan.Credentials[0].Env != "AGENTYARD_CLAUDE_TOKEN" {
 		t.Errorf("spec json = %+v", out)
 	}
 
 	// A conversation in the state dir turns on --continue; egress_remove shows.
-	conv := filepath.Join(f.home, ".smolmesh/state/backend/claude/projects/-workspace")
+	conv := filepath.Join(f.home, ".agentyard/state/backend/claude/projects/-workspace")
 	os.MkdirAll(conv, 0o700)
 	os.WriteFile(filepath.Join(conv, "s1.jsonl"), []byte("{}\n"), 0o600)
-	mesh, _ := os.ReadFile(filepath.Join(f.home, ".smolmesh/mesh.yaml"))
-	os.WriteFile(filepath.Join(f.home, ".smolmesh/mesh.yaml"),
+	mesh, _ := os.ReadFile(filepath.Join(f.home, ".agentyard/mesh.yaml"))
+	os.WriteFile(filepath.Join(f.home, ".agentyard/mesh.yaml"),
 		[]byte(strings.Replace(string(mesh), "lifecycle: resident }", "lifecycle: resident, egress_remove: [registry.npmjs.org] }", 1)), 0o600)
 	if code := f.run("spec", "backend"); code != 0 {
 		t.Fatal(f.err)
@@ -299,7 +299,7 @@ func TestSpecGolden(t *testing.T) {
 		err  string
 	}{
 		{[]string{"spec"}, 2, "spec takes one agent"},
-		{[]string{"spec", "nope"}, 1, `no agent "nope" (agents: backend, frontend, infra, lead, trainer@devbox; see smolmesh list)`},
+		{[]string{"spec", "nope"}, 1, `no agent "nope" (agents: backend, frontend, infra, lead, trainer@devbox; see agentyard list)`},
 		{[]string{"spec", "backnd"}, 1, "did you mean backend?"},
 		{[]string{"spec", "trainer"}, 1, `no agent "trainer": trainer is on host devbox, so write trainer@devbox`},
 	} {
@@ -312,21 +312,21 @@ func TestSpecGolden(t *testing.T) {
 func TestAddRemove(t *testing.T) {
 	f := newFixture(t)
 	os.MkdirAll(filepath.Join(f.home, "code", "My Docs"), 0o755)
-	os.WriteFile(filepath.Join(f.home, "code", "My Docs", ".smolmesh.yaml"), []byte("access: { reads: [backend] }\n"), 0o600)
+	os.WriteFile(filepath.Join(f.home, "code", "My Docs", ".agentyard.yaml"), []byte("access: { reads: [backend] }\n"), 0o600)
 	f.env.Cwd = filepath.Join(f.home, "code")
 	if code := f.run("add", "My Docs"); code != 0 {
 		t.Fatalf("add: %s", f.err)
 	}
 	if want := "added my-docs (~/code/My Docs)\n" +
-		"  spec      ~/code/My Docs/.smolmesh.yaml\n" +
+		"  spec      ~/code/My Docs/.agentyard.yaml\n" +
 		"  agent     claude, the harness's default model, permissions skip, lifecycle on-demand\n" +
 		"  toolchain none detected: the template has git, curl, ripgrep, jq, vim, make and a C compiler (add toolchain init for more)\n" +
 		"  git       not a git repository: checkpoints, rollback and land need git (run git init in it to enable them)\n" +
-		"  template  cf57240d0cb5 isn't built yet: the first start builds it (about a minute), or run smolmesh build my-docs now\n" +
-		"next: smolmesh open my-docs\n"; f.out.String() != want || !strings.Contains(f.err.String(), "access.reads is ignored") {
+		"  template  d0c4282bbb9d isn't built yet: the first start builds it (about a minute), or run agentyard build my-docs now\n" +
+		"next: agentyard open my-docs\n"; f.out.String() != want || !strings.Contains(f.err.String(), "access.reads is ignored") {
 		t.Errorf("add output %q, stderr %q", f.out, f.err)
 	}
-	mesh, _ := os.ReadFile(filepath.Join(f.home, ".smolmesh/mesh.yaml"))
+	mesh, _ := os.ReadFile(filepath.Join(f.home, ".agentyard/mesh.yaml"))
 	if !strings.Contains(string(mesh), "  my-docs: { path: ~/code/My Docs }\n") || !strings.Contains(string(mesh), "# who may message whom") {
 		t.Errorf("mesh.yaml after add:\n%s", mesh)
 	}
@@ -334,12 +334,12 @@ func TestAddRemove(t *testing.T) {
 	if !strings.Contains(f.out.String(), "my-docs\n") {
 		t.Errorf("list after add: %q", f.out)
 	}
-	os.WriteFile(filepath.Join(f.home, "code", "My Docs", ".smolmesh.yaml"), nil, 0o600)
+	os.WriteFile(filepath.Join(f.home, "code", "My Docs", ".agentyard.yaml"), nil, 0o600)
 	if code := f.run("remove", "my-docs"); code != 0 {
 		t.Fatal(f.err)
 	}
 	os.MkdirAll(filepath.Join(f.home, "code", "api"), 0o755)
-	copyFile(t, "testdata/backend.smolmesh.yaml", filepath.Join(f.home, "code", "api", ".smolmesh.yaml"))
+	copyFile(t, "testdata/backend.agentyard.yaml", filepath.Join(f.home, "code", "api", ".agentyard.yaml"))
 	// A cached template: the first start takes seconds.
 	s, err := spec.Resolve(mustMesh(t, f), "backend")
 	if err != nil {
@@ -350,23 +350,23 @@ func TestAddRemove(t *testing.T) {
 		t.Fatal(f.err)
 	}
 	if want := "added api (~/code/api)\n" +
-		"  spec      ~/code/api/.smolmesh.yaml\n" +
+		"  spec      ~/code/api/.agentyard.yaml\n" +
 		"  agent     claude, model opus, permissions skip, lifecycle on-demand\n" +
-		"  toolchain the repo's .smolmesh.yaml sets its toolchain: detection skipped\n" +
+		"  toolchain the repo's .agentyard.yaml sets its toolchain: detection skipped\n" +
 		"  egress    the repo asks for proxy.golang.org, sum.golang.org, mcp.linear.app\n" +
 		"  mcp       the repo asks for linear (https://mcp.linear.app/mcp); postgres (npx -y @modelcontextprotocol/server-postgres postgresql://localhost/dev)\n" +
 		"  git       not a git repository: checkpoints, rollback and land need git (run git init in it to enable them)\n" +
 		"  template  " + s.TemplateHash() + " is cached: the first start takes seconds\n" +
-		"next: smolmesh open api\n"; f.out.String() != want {
+		"next: agentyard open api\n"; f.out.String() != want {
 		t.Errorf("add with requests:\n%s\nwant\n%s", f.out, want)
 	}
 	if code := f.run("add", "~/code/backend", "--name", "be2"); code != 1 || !strings.Contains(f.err.String(), "already registered as backend") {
 		t.Errorf("duplicate path: exit %d %q", code, f.err)
 	}
-	if code := f.run("add", "~/code/backend"); code != 0 || f.out.String() != "~/code/backend is already in the mesh as backend (smolmesh spec backend shows it)\n" {
+	if code := f.run("add", "~/code/backend"); code != 0 || f.out.String() != "~/code/backend is already in the mesh as backend (agentyard spec backend shows it)\n" {
 		t.Errorf("re-adding a registered path: exit %d %q %q", code, f.out, f.err)
 	}
-	if code := f.run("add", "~/nope"); code != 1 || f.err.String() != "smolmesh: no folder at ~/nope\n" {
+	if code := f.run("add", "~/nope"); code != 1 || f.err.String() != "agentyard: no folder at ~/nope\n" {
 		t.Errorf("missing folder: exit %d %q", code, f.err)
 	}
 	if code := f.run("add"); code != 2 {
@@ -375,14 +375,14 @@ func TestAddRemove(t *testing.T) {
 	if code := f.run("remove", "backend"); code != 0 || !strings.HasPrefix(f.out.String(), "removed backend (also from projects.frontend.reads, orchestrator.lead.coordinates, peers.backend, peers.frontend, peers.trainer@devbox)") {
 		t.Errorf("remove: exit %d %q %q", code, f.out, f.err)
 	}
-	if code := f.run("remove", "backend"); code != 1 || !strings.Contains(f.err.String(), `no agent "backend" (agents: api, frontend, infra, lead, trainer@devbox; see smolmesh list)`) {
+	if code := f.run("remove", "backend"); code != 1 || !strings.Contains(f.err.String(), `no agent "backend" (agents: api, frontend, infra, lead, trainer@devbox; see agentyard list)`) {
 		t.Errorf("remove twice: exit %d %q", code, f.err)
 	}
 }
 
 func mustMesh(t *testing.T, f *fixture) *config.Mesh {
 	t.Helper()
-	m, err := config.LoadMesh(filepath.Join(f.home, ".smolmesh", "mesh.yaml"), f.home)
+	m, err := config.LoadMesh(filepath.Join(f.home, ".agentyard", "mesh.yaml"), f.home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +397,7 @@ func TestAddNoSpec(t *testing.T) {
 		t.Fatal(f.err)
 	}
 	out := f.out.String()
-	for _, want := range []string{"added tools (~/code/tools)\n", "  spec      none (no .smolmesh.yaml in the folder): your mesh defaults apply\n", "  agent     claude, ", "isn't built yet: the first start builds it (about a minute)", "next: smolmesh open tools\n"} {
+	for _, want := range []string{"added tools (~/code/tools)\n", "  spec      none (no .agentyard.yaml in the folder): your mesh defaults apply\n", "  agent     claude, ", "isn't built yet: the first start builds it (about a minute)", "next: agentyard open tools\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("add output lacks %q:\n%s", want, out)
 		}
@@ -419,10 +419,10 @@ func TestAddNoSpec(t *testing.T) {
 	}
 }
 
-func TestAddCreatesMeshInSmolmeshHome(t *testing.T) {
+func TestAddCreatesMeshInAgentyardHome(t *testing.T) {
 	f := newFixture(t)
 	smHome := filepath.Join(f.home, "custom-sm")
-	f.env.Getenv = func(k string) string { return map[string]string{"SMOLMESH_HOME": smHome}[k] }
+	f.env.Getenv = func(k string) string { return map[string]string{"AGENTYARD_HOME": smHome}[k] }
 	if code := f.run("add", filepath.Join(f.home, "code/infra")); code != 0 {
 		t.Fatal(f.err)
 	}
@@ -438,23 +438,23 @@ func TestTopLevel(t *testing.T) {
 		strings.Contains(f.out.String(), "PLAN.md") || strings.Contains(f.out.String(), "Getting started") {
 		t.Errorf("no args: %d\n%s", code, f.out)
 	}
-	if code := f.run("help", "guest"); code != 0 || !strings.Contains(f.out.String(), "smolmesh guest hook [--harness agy] <Event>") {
+	if code := f.run("help", "guest"); code != 0 || !strings.Contains(f.out.String(), "agentyard guest hook [--harness agy] <Event>") {
 		t.Errorf("help guest: %d %q", code, f.out)
 	}
-	f.env.Getenv = func(k string) string { return map[string]string{"SMOLMESH_HOME": filepath.Join(f.home, "fresh")}[k] }
-	if code := f.run(); code != 0 || !strings.HasPrefix(f.out.String(), "Getting started:\n  smolmesh add <path>") {
+	f.env.Getenv = func(k string) string { return map[string]string{"AGENTYARD_HOME": filepath.Join(f.home, "fresh")}[k] }
+	if code := f.run(); code != 0 || !strings.HasPrefix(f.out.String(), "Getting started:\n  agentyard add <path>") {
 		t.Errorf("no args, no mesh: %d\n%s", code, f.out)
 	}
 	if code := f.run("frobnicate"); code != 2 || !strings.Contains(f.err.String(), `unknown command "frobnicate"`) {
 		t.Errorf("unknown: %d %q", code, f.err)
 	}
-	if code := f.run("link"); code != 2 || !strings.Contains(f.err.String(), "usage: smolmesh link --stdio") {
+	if code := f.run("link"); code != 2 || !strings.Contains(f.err.String(), "usage: agentyard link --stdio") {
 		t.Errorf("link without --stdio: %d %q", code, f.err)
 	}
-	if code := f.run("help"); code != 0 || !strings.Contains(f.out.String(), "smolmesh list") {
+	if code := f.run("help"); code != 0 || !strings.Contains(f.out.String(), "agentyard list") {
 		t.Errorf("help: %d", code)
 	}
-	if code := f.run("list", "-h"); code != 0 || !strings.Contains(f.err.String(), "Usage: smolmesh list") {
+	if code := f.run("list", "-h"); code != 0 || !strings.Contains(f.err.String(), "Usage: agentyard list") {
 		t.Errorf("list -h: %d %q", code, f.err)
 	}
 }
@@ -537,7 +537,7 @@ func TestAddHarnessAndModel(t *testing.T) {
 	if !strings.Contains(f.out.String(), "  agent     agy, ") {
 		t.Errorf("add output doesn't name agy:\n%s", f.out)
 	}
-	data, _ := os.ReadFile(filepath.Join(f.home, ".smolmesh", "mesh.yaml"))
+	data, _ := os.ReadFile(filepath.Join(f.home, ".agentyard", "mesh.yaml"))
 	for _, want := range []string{"    harness: agy\n", "    model: gemini-3.6-flash-low\n"} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("mesh.yaml lacks %q:\n%s", want, data)
@@ -556,7 +556,7 @@ func TestAddHarnessAndModel(t *testing.T) {
 // the test runs reaches smolvm to build them.
 func (f *fixture) seedCached(t *testing.T, s *spec.Spec) {
 	t.Helper()
-	dir := filepath.Join(f.home, ".smolmesh")
+	dir := filepath.Join(f.home, ".agentyard")
 	tpl := s.TemplatePath(dir)
 	os.MkdirAll(filepath.Dir(tpl), 0o755)
 	os.WriteFile(tpl, []byte("pack"), 0o644)

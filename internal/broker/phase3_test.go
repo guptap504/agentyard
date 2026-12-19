@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Phase 3: orchestrators, reads, idle_timeout, ask/accept/defer,
@@ -374,20 +374,20 @@ func TestAskAcceptDefer(t *testing.T) {
 	if in := h.live("backend")["inbox"].(map[string]any); in["awaiting_accept"] != 1.0 {
 		t.Errorf("inbox = %v", in)
 	}
-	if !h.badged("backend", "blocked", "frontend → t-1 waiting: rename the users table · smolmesh accept t-1") {
+	if !h.badged("backend", "blocked", "frontend → t-1 waiting: rename the users table · agentyard accept t-1") {
 		t.Errorf("badges = %q", h.badges("backend"))
 	}
-	if tk := h.taskView("t-1"); tk.Held != "accept" || !strings.Contains(tk.PeerState, "idle, but the user is at its pane: waiting for them to hand it over (smolmesh accept t-1, or smolmesh defer t-1)") {
+	if tk := h.taskView("t-1"); tk.Held != "accept" || !strings.Contains(tk.PeerState, "idle, but the user is at its pane: waiting for them to hand it over (agentyard accept t-1, or agentyard defer t-1)") {
 		t.Errorf("status task = %+v", tk)
 	}
 	h.advance(30 * time.Second)
 	msgs := call.messages()
-	if !strings.HasPrefix(msgs[len(msgs)-1], "backend: idle, but the user is at its pane: waiting for them to hand it over (smolmesh accept t-1, or smolmesh defer t-1) · task t-1") {
+	if !strings.HasPrefix(msgs[len(msgs)-1], "backend: idle, but the user is at its pane: waiting for them to hand it over (agentyard accept t-1, or agentyard defer t-1) · task t-1") {
 		t.Errorf("sender's progress = %q", msgs)
 	}
 	t.Logf("sender sees: %s", msgs[len(msgs)-1])
 	held := eventsOf(log.all(), progress.OpTasks, progress.StepTaskHeld)
-	if len(held) == 0 || !strings.Contains(held[0].Msg, "you're at the pane: ask asks first (smolmesh accept)") {
+	if len(held) == 0 || !strings.Contains(held[0].Msg, "you're at the pane: ask asks first (agentyard accept)") {
 		t.Errorf("held events = %s", dump(held))
 	}
 
@@ -479,11 +479,11 @@ func TestApprovalFlow(t *testing.T) {
 	h.up("backend")
 	call := h.callAsync("backend", wire.MethodSendTask, map[string]any{"peer": "infra", "message": "plan the db"})
 	call.waitStarted(t)
-	if msgs := call.messages(); len(msgs) != 1 || msgs[0] != "task t-1 sent to infra: waiting for your approval in smolmesh (smolmesh approve t-1)" {
+	if msgs := call.messages(); len(msgs) != 1 || msgs[0] != "task t-1 sent to infra: waiting for your approval in agentyard (agentyard approve t-1)" {
 		t.Fatalf("first progress = %q", msgs)
 	}
 	h.advance(30 * time.Second)
-	if msgs := call.messages(); msgs[len(msgs)-1] != "infra: waiting for your approval in smolmesh (smolmesh approve t-1) · task t-1 · 30s" {
+	if msgs := call.messages(); msgs[len(msgs)-1] != "infra: waiting for your approval in agentyard (agentyard approve t-1) · task t-1 · 30s" {
 		t.Errorf("progress = %q", msgs)
 	}
 	if tk := h.taskView("t-1"); tk.Held != "approval" || tk.Status != wire.TaskAwaitingApproval {
@@ -507,7 +507,7 @@ func TestApprovalFlow(t *testing.T) {
 		t.Errorf("result = %v", res)
 	}
 	res := h.mustCall("backend", wire.MethodSendTask, map[string]any{"peer": "infra", "message": "drop the db", "wait": false})
-	if !strings.Contains(res["note"].(string), "waits for the user's approval in smolmesh (smolmesh approve t-2)") {
+	if !strings.Contains(res["note"].(string), "waits for the user's approval in agentyard (agentyard approve t-2)") {
 		t.Errorf("wait=false note = %v", res["note"])
 	}
 	if err := h.b.Deny("t-2"); err != nil {
@@ -517,7 +517,7 @@ func TestApprovalFlow(t *testing.T) {
 	if got := steps(ap); !slices.Equal(got, []string{"task.approval info", "task.approval ok", "task.approval info", "task.approval fail"}) {
 		t.Fatalf("approval events:\n%s", dump(ap))
 	}
-	if !strings.Contains(ap[0].Msg, "t-1 from backend waits for your approval: infra is approval_required (smolmesh approve t-1, or smolmesh deny t-1)") || ap[0].Agent != "infra" {
+	if !strings.Contains(ap[0].Msg, "t-1 from backend waits for your approval: infra is approval_required (agentyard approve t-1, or agentyard deny t-1)") || ap[0].Agent != "infra" {
 		t.Errorf("waiting event = %+v", ap[0])
 	}
 	t.Logf("approval events:\n%s", dump(ap))
@@ -534,7 +534,7 @@ func TestPauseResume(t *testing.T) {
 	}
 	// Nothing is started for a message while paused…
 	res := h.mustCall("frontend", wire.MethodSendTask, map[string]any{"peer": "backend", "message": "one", "wait": false})
-	if !strings.HasPrefix(res["note"].(string), "Sent, but smolmesh delivery is paused by the user: it's queued until they resume.") {
+	if !strings.HasPrefix(res["note"].(string), "Sent, but agentyard delivery is paused by the user: it's queued until they resume.") {
 		t.Errorf("note = %v", res["note"])
 	}
 	h.advance(10 * time.Second)
@@ -545,7 +545,7 @@ func TestPauseResume(t *testing.T) {
 		t.Errorf("task = %+v", tk)
 	}
 	held := eventsOf(log.all(), progress.OpTasks, progress.StepTaskHeld)
-	if len(held) != 1 || held[0].Msg != "t-1 from frontend held: paused by you (smolmesh resume)" {
+	if len(held) != 1 || held[0].Msg != "t-1 from frontend held: paused by you (agentyard resume)" {
 		t.Errorf("held events:\n%s", dump(held))
 	}
 	t.Logf("paused task event: %s", held[0].Msg)
@@ -620,7 +620,7 @@ func TestKill(t *testing.T) {
 	}
 	// The waiting call returns at once, cancelled.
 	res := call.result(t)
-	if res["status"] != wire.TaskCanceled || res["error"] != "killed by you (smolmesh kill)" {
+	if res["status"] != wire.TaskCanceled || res["error"] != "killed by you (agentyard kill)" {
 		t.Fatalf("waiting call = %v", res)
 	}
 	// backend keeps running; nothing is typed into it, and it can't start
@@ -628,7 +628,7 @@ func TestKill(t *testing.T) {
 	if st := h.state("backend"); st != state.Working {
 		t.Errorf("backend after kill = %s", st)
 	}
-	if _, err := h.call("backend", wire.MethodSendTask, map[string]any{"peer": "frontend", "message": "help", "wait": false}); err == nil || !strings.Contains(err.Error(), "the user stopped trace tr-1 (smolmesh kill)") {
+	if _, err := h.call("backend", wire.MethodSendTask, map[string]any{"peer": "frontend", "message": "help", "wait": false}); err == nil || !strings.Contains(err.Error(), "the user stopped trace tr-1 (agentyard kill)") {
 		t.Errorf("send after kill: %v", err)
 	}
 	if _, err := h.call("backend", wire.MethodReply, map[string]any{"task_id": "t-1", "summary": "x"}); err == nil || !strings.Contains(err.Error(), "already canceled") {
@@ -645,7 +645,7 @@ func TestKill(t *testing.T) {
 	// Its turn is over: it may send again.
 	sendNoWait(h, "backend", "frontend", "a new question")
 	cancelled := eventsOf(log.all(), progress.OpTasks, progress.StepTaskCancelled)
-	if len(cancelled) != 1 || !strings.Contains(cancelled[0].Msg, "t-1 from frontend: killed by you (smolmesh kill); backend keeps running, and nothing more is typed for this task") {
+	if len(cancelled) != 1 || !strings.Contains(cancelled[0].Msg, "t-1 from frontend: killed by you (agentyard kill); backend keeps running, and nothing more is typed for this task") {
 		t.Errorf("events:\n%s", dump(cancelled))
 	}
 	t.Logf("kill event: %s", cancelled[0].Msg)
@@ -671,11 +671,11 @@ func TestRecreateGuard(t *testing.T) {
 		want string
 	}{
 		{"another home's label", driver.Machine{Labels: map[string]string{spec.LabelAgent: "backend", spec.LabelTemplate: "0ld", spec.LabelHome: "0ther0home00"}},
-			"a VM named backend-agent belongs to another smolmesh home (smolmesh.home=0ther0home00): smolmesh clean there, or rename this project in mesh.yaml"},
-		{"another home's /state", driver.Machine{Labels: map[string]string{spec.LabelAgent: "backend", spec.LabelTemplate: "0ld"}, Mounts: []driver.Mount{{Host: "/Users/someone/.smolmesh/state/backend", Guest: "/state"}}},
-			"a VM named backend-agent belongs to another smolmesh home (its /state is /Users/someone/.smolmesh/state/backend)"},
-		{"no smolmesh labels", driver.Machine{},
-			"a VM named backend-agent exists, and smolmesh didn't make it (it has no smolmesh labels): delete it yourself if it isn't needed (smolvm machine delete --name backend-agent), or rename this project in mesh.yaml"},
+			"a VM named backend-agent belongs to another agentyard home (agentyard.home=0ther0home00): agentyard clean there, or rename this project in mesh.yaml"},
+		{"another home's /state", driver.Machine{Labels: map[string]string{spec.LabelAgent: "backend", spec.LabelTemplate: "0ld"}, Mounts: []driver.Mount{{Host: "/Users/someone/.agentyard/state/backend", Guest: "/state"}}},
+			"a VM named backend-agent belongs to another agentyard home (its /state is /Users/someone/.agentyard/state/backend)"},
+		{"no agentyard labels", driver.Machine{},
+			"a VM named backend-agent exists, and agentyard didn't make it (it has no agentyard labels): delete it yourself if it isn't needed (smolvm machine delete --name backend-agent), or rename this project in mesh.yaml"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

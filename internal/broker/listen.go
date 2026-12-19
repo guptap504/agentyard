@@ -11,11 +11,11 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // SocketPath is an agent's socket, bridged into its VM at
-// /run/smolmesh.sock. The socket is the identity (§4.1).
+// /run/agentyard.sock. The socket is the identity (§4.1).
 func SocketPath(dir, name string) string { return filepath.Join(dir, "agents", name+".sock") }
 
 // ListenAgents opens every local agent's socket and serves it until ctx

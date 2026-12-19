@@ -135,7 +135,7 @@ func Share(dir string, uid int, write bool) error {
 			return nil // not this user's: only its owner can set an ACL
 		}
 		if !write {
-			// Already readable by everyone (layers, smolmesh's own
+			// Already readable by everyone (layers, agentyard's own
 			// files): nothing to add.
 			m := info.Mode().Perm()
 			if m&0o004 != 0 && (!d.IsDir() || m&0o001 != 0) {

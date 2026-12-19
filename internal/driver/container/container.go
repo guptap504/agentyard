@@ -4,7 +4,7 @@
 // container its hooks, egress and ports (package relay).
 //
 // The relay is the daemon's: `<engine> exec -i -u root <container>
-// smolmesh guest relay` with yamux on its stdio. Machine, Start and the
+// agentyard guest relay` with yamux on its stdio. Machine, Start and the
 // startup sweep bring it up for every running container of this home,
 // and a supervisor restarts it while the container runs.
 package container
@@ -24,12 +24,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/clean"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/relay"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/userns"
+	"github.com/guptap504/agentyard/internal/clean"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/relay"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/userns"
 )
 
 // CLI drives one engine.
@@ -68,7 +68,7 @@ func (c *CLI) run(ctx context.Context, args ...string) ([]byte, error) {
 func (c *CLI) runArgv(ctx context.Context, argv []string, line func(string)) ([]byte, error) {
 	if len(argv) > 0 && argv[0] == "devcontainer" {
 		if c.Node == "" || c.Script == "" {
-			return nil, errors.New("the devcontainer CLI isn't installed: run smolmesh setup (it needs Node.js and npm)")
+			return nil, errors.New("the devcontainer CLI isn't installed: run agentyard setup (it needs Node.js and npm)")
 		}
 		argv = append([]string{c.Node, c.Script}, argv[1:]...)
 	}
@@ -146,7 +146,7 @@ func (c *CLI) Machine(ctx context.Context, name string) (driver.Machine, error) 
 	return m, nil
 }
 
-// List is every container smolmesh made, of any home.
+// List is every container agentyard made, of any home.
 func (c *CLI) List(ctx context.Context) ([]driver.Machine, error) {
 	out, err := c.run(ctx, "ps", "-a", "--filter", "label="+spec.LabelAgent, "--format", "{{.Names}}")
 	if err != nil {
@@ -322,10 +322,10 @@ func (c *CLI) sup() *relay.Supervisor {
 		c.relays = &relay.Supervisor{
 			Cmd: func(ctx context.Context, cfg spec.Relay) *exec.Cmd {
 				return exec.CommandContext(ctx, c.Engine, "exec", "-i", "-u", "root", cfg.Container,
-					spec.GuestMount+"/smolmesh", "guest", "relay", "--proxy-port", fmt.Sprint(cfg.ProxyPort))
+					spec.GuestMount+"/agentyard", "guest", "relay", "--proxy-port", fmt.Sprint(cfg.ProxyPort))
 			},
 			Probe: func(ctx context.Context, cfg spec.Relay) error {
-				_, err := c.run(ctx, "exec", "-u", "agent", cfg.Container, "test", "-S", "/run/smolmesh.sock")
+				_, err := c.run(ctx, "exec", "-u", "agent", cfg.Container, "test", "-S", "/run/agentyard.sock")
 				return err
 			},
 			Running: func(ctx context.Context, name string) bool {

@@ -15,10 +15,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/creds"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // Name is the one "machine" every unisolated agent runs on.
@@ -107,7 +107,7 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 // placeholder. With no login to reuse or forward (and none asked for by
 // name), it's empty, and Claude asks for its own login in its window.
 func (h Harness) swapEnv(ctx context.Context, s *spec.Spec, p *spec.Plan) ([]string, error) {
-	lines := []string{"# written by smolmesh at each start: placeholders, never a credential"}
+	lines := []string{"# written by agentyard at each start: placeholders, never a credential"}
 	if h.Creds == nil || h.Swap == nil {
 		return nil, errors.New("this daemon has no swap proxy for an unisolated agent's credentials")
 	}

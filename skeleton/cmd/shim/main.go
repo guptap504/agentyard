@@ -1,10 +1,10 @@
 // shim: the walking skeleton's guest MCP server (stdio). Stateless: every
 // tool call is forwarded as one JSON-RPC request over the agent socket
-// (SMOLMESH_SOCK, default /run/smolmesh.sock) to the host broker, which is
+// (AGENTYARD_SOCK, default /run/agentyard.sock) to the host broker, which is
 // where identity (the socket), tasks and policy live. Ported from the P4 spike
 // (connection handling, hello, progress relay, cancel) with the a2a_* tools.
 //
-// Env: SMOLMESH_SOCK, SMOLMESH_SHIM_LOG (append log here; stderr otherwise).
+// Env: AGENTYARD_SOCK, AGENTYARD_SHIM_LOG (append log here; stderr otherwise).
 package main
 
 import (
@@ -23,11 +23,11 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"smolmesh-skeleton/wire"
+	"agentyard-skeleton/wire"
 )
 
 var (
-	sockPath = envOr("SMOLMESH_SOCK", "/run/smolmesh.sock")
+	sockPath = envOr("AGENTYARD_SOCK", "/run/agentyard.sock")
 	nextID   atomic.Int64
 )
 
@@ -157,7 +157,7 @@ func forward(ctx context.Context, req *mcp.CallToolRequest, method string, param
 	start := time.Now()
 	bc, err := getConn()
 	if err != nil {
-		return nil, fmt.Errorf("smolmesh broker unreachable (%v). The host side is down or restarting; nothing was sent. Retry in a few seconds", err)
+		return nil, fmt.Errorf("agentyard broker unreachable (%v). The host side is down or restarting; nothing was sent. Retry in a few seconds", err)
 	}
 	id := wire.MustJSON(nextID.Add(1))
 	pd := &pending{progress: make(chan wire.Progress, 64), done: make(chan wire.Msg, 1)}
@@ -167,7 +167,7 @@ func forward(ctx context.Context, req *mcp.CallToolRequest, method string, param
 	defer func() { bc.mu.Lock(); delete(bc.pend, string(id)); bc.mu.Unlock() }()
 	if err := bc.w.Send(wire.Msg{ID: id, Method: method, Params: wire.MustJSON(params)}); err != nil {
 		bc.kill(err)
-		return nil, fmt.Errorf("smolmesh broker connection broke while sending (%v); the call was probably not delivered. Retry", err)
+		return nil, fmt.Errorf("agentyard broker connection broke while sending (%v); the call was probably not delivered. Retry", err)
 	}
 	token := req.Params.GetProgressToken()
 	taskID := ""
@@ -199,9 +199,9 @@ func forward(ctx context.Context, req *mcp.CallToolRequest, method string, param
 			default:
 			}
 			if taskID != "" {
-				return nil, fmt.Errorf("lost the smolmesh broker connection after %s (%v). Task %s is owned by the broker and keeps going; call a2a_get_task(%q) to check it, or wait for the reply to be delivered to you", time.Since(start).Round(time.Second), bc.err, taskID, taskID)
+				return nil, fmt.Errorf("lost the agentyard broker connection after %s (%v). Task %s is owned by the broker and keeps going; call a2a_get_task(%q) to check it, or wait for the reply to be delivered to you", time.Since(start).Round(time.Second), bc.err, taskID, taskID)
 			}
-			return nil, fmt.Errorf("lost the smolmesh broker connection mid-call after %s (%v); outcome unknown. Retry (the next call reconnects)", time.Since(start).Round(time.Second), bc.err)
+			return nil, fmt.Errorf("lost the agentyard broker connection mid-call after %s (%v); outcome unknown. Retry (the next call reconnects)", time.Since(start).Round(time.Second), bc.err)
 		case <-ctx.Done():
 			_ = bc.w.Send(wire.Msg{Method: "cancel", Params: wire.MustJSON(wire.Cancel{ID: id})})
 			log.Printf("id=%s %s cancelled by MCP client after %s", id, method, time.Since(start).Round(time.Millisecond))
@@ -234,7 +234,7 @@ type taskIn struct {
 }
 
 func main() {
-	if p := os.Getenv("SMOLMESH_SHIM_LOG"); p != "" {
+	if p := os.Getenv("AGENTYARD_SHIM_LOG"); p != "" {
 		if f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 			log.SetOutput(f)
 		}
@@ -243,8 +243,8 @@ func main() {
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 	log.Printf("start sock=%s", sockPath)
 
-	s := mcp.NewServer(&mcp.Implementation{Name: "smolmesh", Version: "skeleton"}, nil)
-	mcp.AddTool(s, &mcp.Tool{Name: "a2a_list_peers", Description: "List the smolmesh peer agents you may delegate to, with their project, description and live state."},
+	s := mcp.NewServer(&mcp.Implementation{Name: "agentyard", Version: "skeleton"}, nil)
+	mcp.AddTool(s, &mcp.Tool{Name: "a2a_list_peers", Description: "List the agentyard peer agents you may delegate to, with their project, description and live state."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, any, error) {
 			raw, err := forward(ctx, req, "a2a_list_peers", map[string]any{})
 			if err != nil {

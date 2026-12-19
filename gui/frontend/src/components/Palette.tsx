@@ -118,7 +118,7 @@ export function Palette() {
                 ))}
             </CommandGroup>
           )}
-          <CommandGroup heading="smolmesh">
+          <CommandGroup heading="agentyard">
             <CommandItem
               value="messages tasks approvals"
               onSelect={run(() => show({ kind: "messages" }))}

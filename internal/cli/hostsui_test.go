@@ -9,24 +9,24 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/setup"
-	"github.com/smolmesh/smolmesh/internal/ui"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/setup"
+	"github.com/guptap504/agentyard/internal/ui"
 )
 
 // The app's Machines: adding one reports each step and keeps forwarding
 // on an update, the list shows the agents there, and removing takes them
 // out of mesh.yaml.
 func TestMachinesFromTheApp(t *testing.T) {
-	exe := filepath.Join(t.TempDir(), "smolmesh")
+	exe := filepath.Join(t.TempDir(), "agentyard")
 	if err := os.WriteFile(exe, []byte("the cli"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.GOOS != "linux" {
 		dir := filepath.Join(filepath.Dir(exe), "linux-"+runtime.GOARCH)
 		os.MkdirAll(dir, 0o755)
-		if err := os.WriteFile(filepath.Join(dir, "smolmesh"), []byte("linux build"), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "agentyard"), []byte("linux build"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -36,7 +36,7 @@ func TestMachinesFromTheApp(t *testing.T) {
 	t.Cleanup(func() { sshRun = old })
 	home := t.TempDir()
 	env := Env{Getenv: func(k string) string {
-		if k == "SMOLMESH_HOME" {
+		if k == "AGENTYARD_HOME" {
 			return home
 		}
 		return ""

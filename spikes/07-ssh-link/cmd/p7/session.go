@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"smolmesh-spike/p7/wire"
+	"agentyard-spike/p7/wire"
 )
 
 var errClosed = errors.New("link closed")

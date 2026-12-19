@@ -13,7 +13,7 @@ import (
 const SubscriberBuffer = 1024
 
 // HistorySize is how many recent events the hub keeps for replay
-// (`smolmesh events --since`), across all agents.
+// (`agentyard events --since`), across all agents.
 const HistorySize = 1000
 
 // Hub fans events out to subscribers and writes each one to a log. It is a

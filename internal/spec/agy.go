@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // The agy (Google Antigravity CLI) adapter's plan (P9, spikes/09-agy).
@@ -18,7 +18,7 @@ import (
 // pair with the comma as a dash, as in its download URL.
 const AgyVersion = "1.5.32-6473668667244544"
 
-// AgyTarballs pins the linux-arm64 tarball of each agy version smolmesh
+// AgyTarballs pins the linux-arm64 tarball of each agy version agentyard
 // knows, by the SHA-256 the cask lists for arm64_linux.
 var AgyTarballs = map[string]string{
 	AgyVersion: "81645d3773b58e47a172b714110cc86ac98ff3533d60bd6169b736234817fa32",
@@ -36,7 +36,7 @@ const AgyTarballName = "cli_linux_arm64.tar.gz"
 // AgyTarMount is where a build may find the tarball already downloaded (a
 // read-only mount of a host dir holding AgyTarballName); without it the
 // build VM downloads it from AgyTarballURL.
-const AgyTarMount = "/smolmesh-agy"
+const AgyTarMount = "/agentyard-agy"
 
 // AgyHome is agy's config dir in the guest. agy has no variable for it
 // (always $HOME/.gemini), so the template makes it a symlink to
@@ -93,16 +93,16 @@ var agyMatcherEvents = map[string]bool{"PreToolUse": true, "PostToolUse": true}
 // typed in (§4.2).
 const AgyWaitCapSeconds = 120
 
-// agyMCPTimeout is the smolmesh server's timeoutSeconds: the wait cap plus
+// agyMCPTimeout is the agentyard server's timeoutSeconds: the wait cap plus
 // a minute, so a capped wait always returns before agy gives up on it.
 const agyMCPTimeout = AgyWaitCapSeconds + 60
 
 // AgyTools are the a2a tools, declared eager so the model sees each one
-// (mcp_smolmesh_<tool>) instead of a generic call_mcp_tool.
+// (mcp_agentyard_<tool>) instead of a generic call_mcp_tool.
 var AgyTools = []string{wire.MethodListPeers, wire.MethodSendTask, wire.MethodGetTask, wire.MethodCheckInbox, wire.MethodReply, wire.MethodCancelTask}
 
 // AgyToolName is the name agy gives an eager MCP tool.
-func AgyToolName(tool string) string { return "mcp_smolmesh_" + tool }
+func AgyToolName(tool string) string { return "mcp_agentyard_" + tool }
 
 // SetHostLogin sets the check of whether the host has a fresh login of a
 // harness that reuse can project: agy's default auth is reuse when it
@@ -120,7 +120,7 @@ func HostLogin(harness string) bool {
 
 // AgyAuth is agy's effective auth mode, with a note when it was picked by
 // default. A default is sticky: a state dir holding a login made in the
-// pane keeps login, and one holding smolmesh's placeholder keeps reuse, so
+// pane keeps login, and one holding agentyard's placeholder keeps reuse, so
 // the choice (and the instance) doesn't flip as the host token comes and
 // goes. Only a first start asks the host: fresh, or HostLogin if nil.
 func AgyAuth(s *Spec, stateDir string, fresh func(harness string) bool) (mode, note string) {
@@ -146,12 +146,12 @@ type agyTokenKind int
 
 const (
 	agyTokenNone agyTokenKind = iota
-	agyTokenOurs              // smolmesh's placeholder (reuse)
+	agyTokenOurs              // agentyard's placeholder (reuse)
 	agyTokenVM                // a login made in the VM (login)
 )
 
 // agyTokenState looks at the agent's agy token file without decoding it:
-// smolmesh's has a smolvm placeholder for its access token.
+// agentyard's has a smolvm placeholder for its access token.
 func agyTokenState(stateDir string) agyTokenKind {
 	f := filepath.Join(AgyConfigDir(stateDir), AgyToken)
 	fi, err := os.Lstat(f)
@@ -192,7 +192,7 @@ func agyCredential(s *Spec, env Env, mode string) []Credential {
 		}}
 	case AuthReuse:
 		return []Credential{{
-			Env: "SMOLMESH_AGY_TOKEN", Hosts: AgyReuseHosts,
+			Env: "AGENTYARD_AGY_TOKEN", Hosts: AgyReuseHosts,
 			Source: "the host's agy login (macOS Keychain): access token only, never the refresh token; rewritten when the host agy refreshes it",
 			File:   filepath.Join(env.Dir, "secrets", "agy-access-token"),
 			InVM:   "a placeholder (also the access_token in " + AgyToken + "); smolvm swaps in the token on requests to " + strings.Join(AgyReuseHosts, ", "),
@@ -253,8 +253,8 @@ func agyRender(s *Spec, cfg, mode string) ([]RenderedFile, error) {
 	out := []RenderedFile{
 		{Path: filepath.Join(cfg, AgySettings), Purpose: purpose, Content: st},
 		{Path: filepath.Join(cfg, AgyOnboarding), Purpose: "first-run screens done (colour scheme, terms)", Content: onb},
-		{Path: filepath.Join(cfg, AgyHooks), Purpose: fmt.Sprintf("the named hook \"smolmesh\" (%d events); other named hooks are kept", len(AgyHookEvents)), Content: hooks},
-		{Path: filepath.Join(cfg, AgyMCP), Purpose: fmt.Sprintf("MCP servers: smolmesh (a2a tools eager, timeoutSeconds %d) and the spec's", agyMCPTimeout), Content: mcp},
+		{Path: filepath.Join(cfg, AgyHooks), Purpose: fmt.Sprintf("the named hook \"agentyard\" (%d events); other named hooks are kept", len(AgyHookEvents)), Content: hooks},
+		{Path: filepath.Join(cfg, AgyMCP), Purpose: fmt.Sprintf("MCP servers: agentyard (a2a tools eager, timeoutSeconds %d) and the spec's", agyMCPTimeout), Content: mcp},
 	}
 	if mode == AuthReuse {
 		out = append(out, RenderedFile{Path: filepath.Join(cfg, AgyToken), Purpose: "the login agy sees: the placeholder as access_token, no refresh_token (re-rendered at every start)"})
@@ -275,7 +275,7 @@ func agyHooksJSON() (string, error) {
 			ours[ev] = []any{h}
 		}
 	}
-	return marshal(map[string]any{"smolmesh": ours})
+	return marshal(map[string]any{"agentyard": ours})
 }
 
 func agyMCPJSON(s *Spec) (string, error) {
@@ -284,9 +284,9 @@ func agyMCPJSON(s *Spec) (string, error) {
 		tools[t] = map[string]any{"eager": true}
 	}
 	servers := map[string]any{
-		"smolmesh": map[string]any{
+		"agentyard": map[string]any{
 			"command": guestBinary, "args": []string{"guest", "mcp"},
-			"env":            map[string]string{"SMOLMESH_HARNESS": "agy"},
+			"env":            map[string]string{"AGENTYARD_HARNESS": "agy"},
 			"disabled":       false,
 			"timeoutSeconds": agyMCPTimeout,
 			"tools":          tools,
@@ -333,7 +333,7 @@ const PromptFlag = "-i"
 func AgyLayerScript(version string) (string, error) {
 	sha, ok := AgyTarballs[version]
 	if !ok {
-		return "", fmt.Errorf("agy: smolmesh has no pinned linux-arm64 tarball for agy %s (it knows %s)", version, AgyVersion)
+		return "", fmt.Errorf("agy: agentyard has no pinned linux-arm64 tarball for agy %s (it knows %s)", version, AgyVersion)
 	}
 	plain, _, _ := strings.Cut(version, "-")
 	var b strings.Builder
@@ -342,7 +342,7 @@ func AgyLayerScript(version string) (string, error) {
 	fmt.Fprintf(&b, "if [ ! -f \"$tar\" ]; then tar=/tmp/%s; curl -fsSL -o \"$tar\" %s; fi\n", AgyTarballName, shellQuote(AgyTarballURL(version)))
 	fmt.Fprintf(&b, "echo \"%s  $tar\" | sha256sum -c -\n", sha)
 	b.WriteString("mkdir -p /opt/agy\ntar -xzf \"$tar\" -C /opt/agy\nrm -f /tmp/" + AgyTarballName + "\nchmod 755 /opt/agy/antigravity\n")
-	b.WriteString("cat > /usr/local/bin/agy <<'SMOLMESH_EOF'\n#!/bin/sh\n# smolmesh: the version is pinned by the template hash, so never update.\nAGY_CLI_DISABLE_AUTO_UPDATE=true exec /opt/agy/antigravity \"$@\"\nSMOLMESH_EOF\n")
+	b.WriteString("cat > /usr/local/bin/agy <<'AGENTYARD_EOF'\n#!/bin/sh\n# agentyard: the version is pinned by the template hash, so never update.\nAGY_CLI_DISABLE_AUTO_UPDATE=true exec /opt/agy/antigravity \"$@\"\nAGENTYARD_EOF\n")
 	b.WriteString("chmod 755 /usr/local/bin/agy\n")
 	fmt.Fprintf(&b, "su - agent -c 'agy --version' | grep -F %s\n", shellQuote(plain))
 	// agy keeps everything in $HOME/.gemini: point it at the agent state.

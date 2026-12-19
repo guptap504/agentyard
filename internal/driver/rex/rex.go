@@ -42,9 +42,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/rexattach"
-	"github.com/smolmesh/smolmesh/internal/screen"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/screen"
 )
 
 // ErrNoBlock is driver.ErrNoBlock: a block or session that no longer
@@ -691,7 +691,7 @@ func (d *Driver) view(ctx context.Context, session string) (viewResult, error) {
 
 // View reports whether a Rex app client is attached to the session, which
 // block of its active window is focused, and which blocks a terminal
-// attached with `smolmesh attach` owns. Rex 1.0.1 has no per-client
+// attached with `agentyard attach` owns. Rex 1.0.1 has no per-client
 // focus, and focus changes arrive only as session_view_changed and
 // active_window_changed, so this is a sample, taken when asked.
 func (d *Driver) View(ctx context.Context, sessionID string) (driver.View, error) {
@@ -709,7 +709,7 @@ func (d *Driver) View(ctx context.Context, sessionID string) (driver.View, error
 		return driver.View{}, err
 	}
 	var v driver.View
-	attach := map[string]bool{} // connected `smolmesh attach` clients
+	attach := map[string]bool{} // connected `agentyard attach` clients
 	for _, c := range cl.Clients {
 		// A lost connection may come back within 60 s, but nobody is
 		// looking through it now.
@@ -870,7 +870,7 @@ func (d *Driver) StartServer(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	if !d.localServer() {
-		return false, fmt.Errorf("no Rex server answers at %s; smolmesh starts only a local one", d.server)
+		return false, fmt.Errorf("no Rex server answers at %s; agentyard starts only a local one", d.server)
 	}
 	if _, err := d.run.Run(ctx, append(d.global(), "server", "start"), nil); err != nil {
 		return false, fmt.Errorf("starting the Rex server (rex server start): %w", err)

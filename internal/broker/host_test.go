@@ -6,14 +6,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // withHost is a machine with no sandbox: agents run on the host as ada.
 func withHost() option {
 	return func(_ *harness, c *Config) {
-		c.Isolation, c.HostExe, c.HostUser = spec.IsolationNone, "/opt/sm/smolmesh", "ada"
+		c.Isolation, c.HostExe, c.HostUser = spec.IsolationNone, "/opt/sm/agentyard", "ada"
 	}
 }
 
@@ -33,7 +33,7 @@ func TestHostAgentStartsWithoutAVM(t *testing.T) {
 	}
 	ls := h.rex.Launches()
 	launch := strings.Join(ls[len(ls)-1].Argv, " ")
-	for _, want := range []string{"SMOLMESH_SOCK=", "--settings ", "--permission-mode default", h.root + "/backend"} {
+	for _, want := range []string{"AGENTYARD_SOCK=", "--settings ", "--permission-mode default", h.root + "/backend"} {
 		if !strings.Contains(launch, want) {
 			t.Errorf("launch lacks %q: %s", want, launch)
 		}
@@ -56,7 +56,7 @@ func TestHostAgentStartsWithoutAVM(t *testing.T) {
 func TestIsolationNoneIsPerAgent(t *testing.T) {
 	var log eventLog
 	h := newHarness(t, withEvents(&log), withMesh(strings.Replace(testMesh, "backend:  { path: $ROOT/backend", "backend:  { isolation: none, path: $ROOT/backend", 1)),
-		func(_ *harness, c *Config) { c.HostExe, c.HostUser = "/opt/sm/smolmesh", "ada" })
+		func(_ *harness, c *Config) { c.HostExe, c.HostUser = "/opt/sm/agentyard", "ada" })
 	h.up("backend")
 	evs := log.take("backend")
 	if e := find(t, evs, progress.StepVM, progress.Warn); !strings.HasPrefix(e.Msg, "isolation: none in its settings") {

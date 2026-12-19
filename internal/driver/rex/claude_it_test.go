@@ -2,13 +2,13 @@ package rex
 
 // A manual integration test against a real Claude Code running in a VM in
 // a Rex block that the caller set up (see the package README notes in the
-// final report). It runs only when every SMOLMESH_IT_CLAUDE_* variable is
+// final report). It runs only when every AGENTYARD_IT_CLAUDE_* variable is
 // set:
 //
-//	SMOLMESH_IT_CLAUDE_REX    the throwaway Rex server, unix:///…/rx.sock
-//	SMOLMESH_IT_CLAUDE_BLOCK  the agent block (Claude idle at an empty box)
-//	SMOLMESH_IT_CLAUDE_VM     the smolvm machine Claude runs in
-//	SMOLMESH_IT_CLAUDE_STATE  the host state dir mounted at /state
+//	AGENTYARD_IT_CLAUDE_REX    the throwaway Rex server, unix:///…/rx.sock
+//	AGENTYARD_IT_CLAUDE_BLOCK  the agent block (Claude idle at an empty box)
+//	AGENTYARD_IT_CLAUDE_VM     the smolvm machine Claude runs in
+//	AGENTYARD_IT_CLAUDE_STATE  the host state dir mounted at /state
 //
 // It spends one short haiku turn.
 
@@ -24,30 +24,30 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/screen"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/screen"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 func claudeEnv(t *testing.T) (server, block, vm, stateDir string) {
 	t.Helper()
-	server, block = os.Getenv("SMOLMESH_IT_CLAUDE_REX"), os.Getenv("SMOLMESH_IT_CLAUDE_BLOCK")
-	vm, stateDir = os.Getenv("SMOLMESH_IT_CLAUDE_VM"), os.Getenv("SMOLMESH_IT_CLAUDE_STATE")
+	server, block = os.Getenv("AGENTYARD_IT_CLAUDE_REX"), os.Getenv("AGENTYARD_IT_CLAUDE_BLOCK")
+	vm, stateDir = os.Getenv("AGENTYARD_IT_CLAUDE_VM"), os.Getenv("AGENTYARD_IT_CLAUDE_STATE")
 	if server == "" || block == "" || vm == "" || stateDir == "" {
-		t.Skip("needs SMOLMESH_IT_CLAUDE_{REX,BLOCK,VM,STATE}: a real Claude in a VM in a throwaway Rex server")
+		t.Skip("needs AGENTYARD_IT_CLAUDE_{REX,BLOCK,VM,STATE}: a real Claude in a VM in a throwaway Rex server")
 	}
 	return
 }
 
 // pgrepBadge is the broker's badge command today (broker.badgeArgv).
 func pgrepBadge(seq string) []string {
-	return []string{"sh", "-c", `p=$(readlink /proc/$(pgrep -xo claude)/fd/0) && printf '%s' "$1" > "$p"`, "smolmesh-badge", seq}
+	return []string{"sh", "-c", `p=$(readlink /proc/$(pgrep -xo claude)/fd/0) && printf '%s' "$1" > "$p"`, "agentyard-badge", seq}
 }
 
 // ttyBadge writes to a pty the SessionStart hook reported (wire.HookParams
 // TTY), checking it's still a character device.
 func ttyBadge(tty, seq string) []string {
-	return []string{"sh", "-c", `[ -c "$1" ] && printf '%s' "$2" > "$1"`, "smolmesh-badge", tty, seq}
+	return []string{"sh", "-c", `[ -c "$1" ] && printf '%s' "$2" > "$1"`, "agentyard-badge", tty, seq}
 }
 
 func vmExec(t *testing.T, vm string, argv ...string) string {
@@ -89,17 +89,17 @@ func TestITClaudeWriteAndBadge(t *testing.T) {
 	vmExec(t, vm, pgrepBadge(osc7501("working", msg))...)
 	t.Logf("pgrep badge exec took %s", time.Since(start))
 	b := evs.wait(t, 5*time.Second, "badge record", func(ev driver.Event) bool {
-		return ev.Kind == driver.EventProgramStatus && ev.Status.ID == "smolmesh" && ev.Status.State == "working"
+		return ev.Kind == driver.EventProgramStatus && ev.Status.ID == "agentyard" && ev.Status.State == "working"
 	})
-	if b.Block != block || b.Status.Msg != msg || b.Status.App != "smolmesh" {
+	if b.Block != block || b.Status.Msg != msg || b.Status.App != "agentyard" {
 		t.Fatalf("badge event = %+v", b)
 	}
 	// The pty the SessionStart hook saw: /proc/<claude>/fd/0 from the hook's
-	// parent (the probe hook writes it under /state/smolmesh-hook).
+	// parent (the probe hook writes it under /state/agentyard-hook).
 	tty := strings.TrimSpace(vmExec(t, vm, "sh", "-c", `readlink /proc/$(pgrep -xo claude)/fd/0`))
-	vmExec(t, vm, ttyBadge(tty, "\x1b]7501;state=clear:id=smolmesh\x1b\\")...)
+	vmExec(t, vm, ttyBadge(tty, "\x1b]7501;state=clear:id=agentyard\x1b\\")...)
 	evs.wait(t, 5*time.Second, "badge cleared", func(ev driver.Event) bool {
-		return ev.Kind == driver.EventProgramStatus && ev.Status.ID == "smolmesh" && ev.Status.State == "clear"
+		return ev.Kind == driver.EventProgramStatus && ev.Status.ID == "agentyard" && ev.Status.State == "clear"
 	})
 	time.Sleep(300 * time.Millisecond)
 	if c, _ := d.Capture(ctx, block); screen.Classify(c.VT, c.Rows, c.CursorRow, c.CursorCol).Box != state.BoxEmpty {
@@ -274,7 +274,7 @@ func TestITClaudeCloseRelaunchCrash(t *testing.T) {
 	}
 	resize(agent.ID)
 	waitBox(agent.ID)
-	probes, _ := filepath.Glob(filepath.Join(stateDir, "smolmesh-hook", "probe-*"))
+	probes, _ := filepath.Glob(filepath.Join(stateDir, "agentyard-hook", "probe-*"))
 	sort.Strings(probes)
 	if len(probes) == 0 {
 		t.Fatal("no SessionStart probe record")

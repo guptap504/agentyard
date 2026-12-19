@@ -1,5 +1,5 @@
 // Package control is the daemon's host control socket
-// (<dir>/smolmeshd.sock): the CLI's way to read live state (`list`,
+// (<dir>/agentyardd.sock): the CLI's way to read live state (`list`,
 // `list --watch`, `status`) and to hand over held messages (`accept`,
 // `approve`, `deny`). It speaks the same newline-delimited JSON-RPC as the
 // agent sockets (internal/wire).
@@ -17,10 +17,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/gitguard"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/gitguard"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Methods.
@@ -56,7 +56,7 @@ const (
 )
 
 // SocketPath is the daemon's control socket.
-func SocketPath(dir string) string { return filepath.Join(dir, "smolmeshd.sock") }
+func SocketPath(dir string) string { return filepath.Join(dir, "agentyardd.sock") }
 
 // Change is one agent's new live state.
 type Change struct {
@@ -64,13 +64,13 @@ type Change struct {
 	Live  registry.Live `json:"live"`
 }
 
-// Status is `smolmesh status`: every agent's live state and every task,
+// Status is `agentyard status`: every agent's live state and every task,
 // and (from a Lifecycle daemon) the daemon itself.
 type Status struct {
 	Daemon *DaemonInfo              `json:"daemon,omitempty"`
 	Live   map[string]registry.Live `json:"live"`
 	Tasks  []wire.Task              `json:"tasks"`
-	// Paused is what smolmesh pause holds (nil: nothing, or an older
+	// Paused is what agentyard pause holds (nil: nothing, or an older
 	// daemon).
 	Paused *PauseInfo `json:"paused,omitempty"`
 	// Kinds is each agent's kind: project or orchestrator.
@@ -98,16 +98,16 @@ type LinkInfo struct {
 	Outbox    int       `json:"outbox"`                 // durable messages waiting for the host's ack
 	Oldest    time.Time `json:"oldest_queued,omitzero"` // the oldest of them
 	LastError string    `json:"last_error,omitempty"`   // why it's down
-	HostID    string    `json:"host_id,omitempty"`      // the host's smolmesh home id
+	HostID    string    `json:"host_id,omitempty"`      // the host's agentyard home id
 	Sessions  int       `json:"sessions"`               // sessions since the daemon started
 	Resends   int64     `json:"resends"`                // durable messages sent again after a drop
 	Self      string    `json:"self,omitempty"`         // this host's name, as it introduces itself
-	// The host's smolmesh, from its last hello ("": older than that).
+	// The host's agentyard, from its last hello ("": older than that).
 	Build    string `json:"build,omitempty"`    // buildid.ID
 	Version  string `json:"version,omitempty"`  // version stamp
 	Platform string `json:"platform,omitempty"` // GOOS/GOARCH
 	// Outdated: it isn't the build this computer's app would install
-	// there (smolmesh host add --update); set by the UI, not the daemon.
+	// there (agentyard host add --update); set by the UI, not the daemon.
 	Outdated bool `json:"outdated,omitempty"`
 }
 
@@ -116,7 +116,7 @@ type Linker interface {
 	Links() []LinkInfo
 }
 
-// PauseInfo is smolmesh pause's hold: all delivery, and/or some traces.
+// PauseInfo is agentyard pause's hold: all delivery, and/or some traces.
 type PauseInfo struct {
 	All    bool     `json:"all"`
 	Traces []string `json:"traces"`
@@ -132,7 +132,7 @@ type TasksResult struct {
 	Tasks []string `json:"tasks"`
 }
 
-// Emergency is a daemon with smolmesh pause, resume and kill.
+// Emergency is a daemon with agentyard pause, resume and kill.
 type Emergency interface {
 	Pause(trace string) ([]string, error)
 	Resume(trace string) ([]string, error)
@@ -140,7 +140,7 @@ type Emergency interface {
 	PauseState() (all bool, traces []string)
 }
 
-// Deferrer is a daemon with smolmesh defer.
+// Deferrer is a daemon with agentyard defer.
 type Deferrer interface {
 	Defer(task string) error
 }
@@ -204,7 +204,7 @@ type DaemonInfo struct {
 	Notice    string    `json:"notice,omitempty"`           // e.g. "run claude on the host once" (§11 decision 6)
 	LastError string    `json:"last_error,omitempty"`       // the last credentials check error
 	// MeshError is why the last edit of mesh.yaml (or a repo's
-	// .smolmesh.yaml) didn't load: the daemon runs on the last good one.
+	// .agentyard.yaml) didn't load: the daemon runs on the last good one.
 	MeshError string `json:"mesh_error,omitempty"`
 	// MeshLoaded is when the daemon last loaded mesh.yaml.
 	MeshLoaded time.Time `json:"mesh_loaded,omitzero"`
@@ -218,7 +218,7 @@ type DaemonInfo struct {
 // Older reports whether the daemon is a different build than mine (a
 // client's buildid.ID): one that predates build IDs counts. A daemon from
 // another build may not know what this one writes, e.g. a new mesh.yaml
-// key, so the client says to restart it (smolmesh daemon restart).
+// key, so the client says to restart it (agentyard daemon restart).
 func (d *DaemonInfo) Older(mine string) bool {
 	return d != nil && mine != "" && d.Build != mine
 }
@@ -252,7 +252,7 @@ type EventsParams struct {
 	Last    int      `json:"last,omitempty"`
 }
 
-// ResetResult is what `smolmesh reset` did to the agent's tasks before its
+// ResetResult is what `agentyard reset` did to the agent's tasks before its
 // state was wiped.
 type ResetResult struct {
 	Failed    []string `json:"failed"`    // open tasks sent to it: failed back to their senders
@@ -265,7 +265,7 @@ type AgentsResult struct {
 	Agents map[string]string `json:"agents"` // address → "started", "already running", "stopped", …
 }
 
-// OpenResult is the project's Rex session after `smolmesh open`.
+// OpenResult is the project's Rex session after `agentyard open`.
 type OpenResult struct {
 	Session   string   `json:"session"`    // label
 	SessionID string   `json:"session_id"` // Rex ID
@@ -290,7 +290,7 @@ type ShellParams struct {
 	NoFocus bool     `json:"no_focus,omitempty"` // keep the session's active window
 }
 
-// ShellResult is the window `smolmesh shell` opened.
+// ShellResult is the window `agentyard shell` opened.
 type ShellResult struct {
 	OpenResult
 	Window   string `json:"window"`    // its label
@@ -318,12 +318,12 @@ type Progress interface {
 }
 
 // Replayer is a Progress daemon that remembers recent events, so a
-// subscription can start with them (`smolmesh events --since 10m`).
+// subscription can start with them (`agentyard events --since 10m`).
 type Replayer interface {
 	SubscribeEventsReplay(agents []string, r progress.Replay) (<-chan progress.Event, func())
 }
 
-// Sheller is a daemon that opens shells in a project's session (smolmesh
+// Sheller is a daemon that opens shells in a project's session (agentyard
 // shell).
 type Sheller interface {
 	Shell(ctx context.Context, p ShellParams) (ShellResult, error)
@@ -354,7 +354,7 @@ type MachineInfo struct {
 	ForwardLogin bool `json:"forward_login,omitempty"`
 }
 
-// Resetter is a daemon that can forget an agent's tasks before `smolmesh
+// Resetter is a daemon that can forget an agent's tasks before `agentyard
 // reset` wipes its state.
 type Resetter interface {
 	ResetAgent(ctx context.Context, agent string) (ResetResult, error)
@@ -748,7 +748,7 @@ func (c *Client) Deny(ctx context.Context, task string) error {
 	return c.call(ctx, MethodDeny, TaskParams{TaskID: task}, nil)
 }
 
-// Defer puts a task waiting for accept back in the queue (smolmesh defer).
+// Defer puts a task waiting for accept back in the queue (agentyard defer).
 func (c *Client) Defer(ctx context.Context, task string) error {
 	return c.call(ctx, MethodDefer, TaskParams{TaskID: task}, nil)
 }
@@ -898,7 +898,7 @@ func (c *Client) Watch(ctx context.Context, cards []registry.Card, fn func(regis
 		case ctx.Err() != nil:
 			return nil
 		case errors.Is(err, io.EOF):
-			return errors.New("the smolmesh daemon went away")
+			return errors.New("the agentyard daemon went away")
 		case err != nil:
 			return err
 		}
@@ -956,7 +956,7 @@ func (c *Client) Events(ctx context.Context, agents []string) (*EventStream, err
 }
 
 // EventsReplay is Events, starting with the daemon's remembered events
-// from the last since and/or the last n of them (`smolmesh events --since
+// from the last since and/or the last n of them (`agentyard events --since
 // 10m`, `--last 50`). A daemon that doesn't remember events streams live
 // ones only.
 func (c *Client) EventsReplay(ctx context.Context, agents []string, since time.Duration, n int) (*EventStream, error) {
@@ -996,7 +996,7 @@ func (c *Client) EventsReplay(ctx context.Context, agents []string, since time.D
 				}
 				s.mu.Lock()
 				if ctx.Err() == nil && !errors.Is(err, net.ErrClosed) {
-					s.err = errors.New("the smolmesh daemon went away")
+					s.err = errors.New("the agentyard daemon went away")
 				}
 				s.mu.Unlock()
 				return

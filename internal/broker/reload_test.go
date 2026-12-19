@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // meshWith is testMesh with extra text under projects: (and peers).
@@ -139,11 +139,11 @@ func TestRestartKeepsVMForHarnessChange(t *testing.T) {
 	}
 }
 
-// B1: an edit to the repo's .smolmesh.yaml shows at the next Refresh.
+// B1: an edit to the repo's .agentyard.yaml shows at the next Refresh.
 func TestRefreshSeesRepoSpec(t *testing.T) {
 	h := newHarness(t)
 	h.up("backend")
-	os.WriteFile(filepath.Join(h.root, "backend", ".smolmesh.yaml"), []byte("agent:\n  model: haiku\n"), 0o644)
+	os.WriteFile(filepath.Join(h.root, "backend", ".agentyard.yaml"), []byte("agent:\n  model: haiku\n"), 0o644)
 	if ch := h.b.Refresh(); !slices.Equal(ch.Stale, []string{"backend"}) {
 		t.Fatalf("refresh = %+v", ch)
 	}
@@ -151,7 +151,7 @@ func TestRefreshSeesRepoSpec(t *testing.T) {
 		t.Errorf("stale = %v", s)
 	}
 	// A broken repo spec: reported once, and the last good one stays.
-	os.WriteFile(filepath.Join(h.root, "backend", ".smolmesh.yaml"), []byte("agent:\n  modle: haiku\n"), 0o644)
+	os.WriteFile(filepath.Join(h.root, "backend", ".agentyard.yaml"), []byte("agent:\n  modle: haiku\n"), 0o644)
 	if ch := h.b.Refresh(); len(ch.Errors) != 1 || !strings.HasPrefix(ch.Errors[0], "backend: ") {
 		t.Fatalf("refresh = %+v", ch)
 	}

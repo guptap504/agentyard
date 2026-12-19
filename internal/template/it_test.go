@@ -8,15 +8,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
-	"github.com/smolmesh/smolmesh/internal/ittest"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/ittest"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // TestITBuildDefault builds the built-in default template for real (about
 // a minute), unless the shared IT home has it already
-// (SMOLMESH_IT_REBUILD=1 forces a build), then checks an instance of it.
+// (AGENTYARD_IT_REBUILD=1 forces a build), then checks an instance of it.
 func TestITBuildDefault(t *testing.T) {
 	ittest.Require(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -36,11 +36,11 @@ func TestITBuildDefault(t *testing.T) {
 	}
 	vm := smolvm.New(home)
 	b := &Builder{VM: vm, OnProgress: func(p Progress) { t.Logf("building %s: step %d/%d %s", p.Hash, p.Step, p.Of, p.What) }}
-	if os.Getenv("SMOLMESH_IT_REBUILD") == "1" {
+	if os.Getenv("AGENTYARD_IT_REBUILD") == "1" {
 		os.Remove(p.Template.Path)
 	}
 	if ok, _ := b.Have(ctx, p.Template); ok {
-		t.Logf("template %s already built; SMOLMESH_IT_REBUILD=1 rebuilds it", p.Template.Hash)
+		t.Logf("template %s already built; AGENTYARD_IT_REBUILD=1 rebuilds it", p.Template.Hash)
 	} else {
 		start := time.Now()
 		if err := b.Build(ctx, p.Template); err != nil {

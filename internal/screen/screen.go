@@ -18,7 +18,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // Result is one classification.

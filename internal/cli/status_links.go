@@ -7,7 +7,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/control"
+	"github.com/guptap504/agentyard/internal/control"
 )
 
 // writeLinks is status's links to other hosts (hosts: in mesh.yaml).
@@ -57,7 +57,7 @@ func writeLinks(w io.Writer, links []control.LinkInfo, now time.Time) {
 }
 
 // remoteRexHint says how to see a session another host's daemon opened on
-// its own Rex server: Rex reaches it over ssh. smolmesh never adds the
+// its own Rex server: Rex reaches it over ssh. agentyard never adds the
 // host to Rex itself.
 func remoteRexHint(agent string, res control.OpenResult) string {
 	ep := res.RemoteURL
@@ -67,7 +67,7 @@ func remoteRexHint(agent string, res control.OpenResult) string {
 	if p, ok := strings.CutPrefix(res.RexServer, "unix://"); ok {
 		ep = strings.TrimSuffix(ep, "/") + p // rex: vm there: the VM's server, on that host
 	}
-	return fmt.Sprintf("%s runs on host %s: its daemon opened session %s there, on %s's Rex server. In this terminal: smolmesh attach %s\n"+
+	return fmt.Sprintf("%s runs on host %s: its daemon opened session %s there, on %s's Rex server. In this terminal: agentyard attach %s\n"+
 		"To see it in Rex.app instead, add the host once:\n"+
 		"  rex hosts add %s %s\n"+
 		"then pick host %s in Rex.app and open session %s.",

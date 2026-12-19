@@ -1,6 +1,6 @@
 // Package logx makes the daemon's structured logger (log/slog): JSON Lines
-// when the log is a file (smolmeshd.log, for jq and tools), and readable
-// text, coloured unless NO_COLOR, when `smolmesh daemon` runs on a
+// when the log is a file (agentyardd.log, for jq and tools), and readable
+// text, coloured unless NO_COLOR, when `agentyard daemon` runs on a
 // terminal.
 package logx
 
@@ -17,7 +17,7 @@ import (
 )
 
 // EnvLevel sets the level: debug, info (default), warn or error.
-const EnvLevel = "SMOLMESH_LOG_LEVEL"
+const EnvLevel = "AGENTYARD_LOG_LEVEL"
 
 // Options say how to log.
 type Options struct {

@@ -4,7 +4,7 @@
 # programs received and which app actions fired.
 set -eu
 cd "$(dirname "$0")/.."
-P=$HOME/.smolmesh-spike/p15
+P=$HOME/.agentyard-spike/p15
 : > "$P/keylog.txt"; : > "$P/keylog-kitty.txt"
 ./p15.sh run WAILSGUI_WIDGET="$1" WAILSGUI_DEMO=1 >/dev/null; sleep 3
 ORD="text:A1 ctrl+c ctrl+b esc up down left right alt+x alt+b shift+return return ctrl+[ ctrl+\\ ctrl+i tab text:é text:Z9"

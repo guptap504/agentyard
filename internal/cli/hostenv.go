@@ -9,16 +9,16 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/disk"
-	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
-	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/registry"
 )
 
 // HostEnv is the real environment on this host: the process's stdio,
 // environment, home and time zone, the local daemon's control socket, and
-// smolvm. exe is the smolmesh binary to run the daemon with (the GUI isn't
-// one, so it passes the smolmesh it ships with).
+// smolvm. exe is the agentyard binary to run the daemon with (the GUI isn't
+// one, so it passes the agentyard it ships with).
 func HostEnv(exe string, stdin io.Reader, stdout, stderr *os.File) Env {
 	home, _ := os.UserHomeDir()
 	cwd, _ := os.Getwd()

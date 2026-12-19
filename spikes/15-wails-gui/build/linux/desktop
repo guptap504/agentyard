@@ -1,6 +1,6 @@
 [Desktop Entry]
 Version=1.0
-Name=smolmesh
+Name=agentyard
 Comment=A wailsgui application
 # The Exec line includes %u to pass the URL to the application
 Exec=/usr/local/bin/wailsgui %u

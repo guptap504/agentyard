@@ -3,26 +3,26 @@
 #
 # The lines below are called `modelines`. See `:help modeline`
 
-name: "smolmesh-gui"
+name: "agentyard-gui"
 arch: ${GOARCH}
 platform: "linux"
 version: "0.1.0"
 section: "default"
 priority: "extra"
 maintainer: ${GIT_COMMITTER_NAME} <${GIT_COMMITTER_EMAIL}>
-description: "smolmesh: coding agents in microVMs"
+description: "agentyard: coding agents in microVMs"
 vendor: "My Company"
 homepage: "https://wails.io"
 license: "MIT"
 release: "1"
 
 contents:
-  - src: "./bin/smolmesh-gui"
-    dst: "/usr/local/bin/smolmesh-gui"
+  - src: "./bin/agentyard-gui"
+    dst: "/usr/local/bin/agentyard-gui"
   - src: "./build/appicon.png"
-    dst: "/usr/share/icons/hicolor/128x128/apps/smolmesh-gui.png"
-  - src: "./build/linux/smolmesh-gui.desktop"
-    dst: "/usr/share/applications/smolmesh-gui.desktop"
+    dst: "/usr/share/icons/hicolor/128x128/apps/agentyard-gui.png"
+  - src: "./build/linux/agentyard-gui.desktop"
+    dst: "/usr/share/applications/agentyard-gui.desktop"
 
 # Default dependencies for the GTK4 + WebKitGTK 6.0 stack (Ubuntu 24.04+ / Debian 13+)
 depends:

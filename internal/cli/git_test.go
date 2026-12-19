@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/gitguard"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/gitguard"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // gitDaemon is a daemon with the .git watch over one real repo (the broker's
@@ -61,7 +61,7 @@ func (d *gitDaemon) GitReview(agent string) (gitguard.Review, error) {
 func (d *gitDaemon) GitAccept(agent string) (gitguard.Review, error) {
 	s, cs := d.snap()
 	if len(cs) > 0 && d.reviewed != s.Fingerprint() {
-		return gitguard.Review{}, fmt.Errorf("%s's .git changed since smolmesh git review showed it: look again (smolmesh git review %s)", agent, agent)
+		return gitguard.Review{}, fmt.Errorf("%s's .git changed since agentyard git review showed it: look again (agentyard git review %s)", agent, agent)
 	}
 	r := d.review(s, cs)
 	d.base = s
@@ -114,7 +114,7 @@ func TestGitReviewAccept(t *testing.T) {
 	if code := f.run("status"); code != 0 {
 		t.Fatalf("status: %d %s", code, f.err)
 	}
-	want := "warning: backend changed .git (core.fsmonitor set; .git/hooks/pre-commit added): don't run git in ~/code/backend until you look. smolmesh git review backend, then smolmesh git accept backend if you asked for it (since 3m0s ago)"
+	want := "warning: backend changed .git (core.fsmonitor set; .git/hooks/pre-commit added): don't run git in ~/code/backend until you look. agentyard git review backend, then agentyard git accept backend if you asked for it (since 3m0s ago)"
 	if !strings.Contains(f.out.String(), want) {
 		t.Errorf("status lacks the warning:\n%s", f.out)
 	}
@@ -140,7 +140,7 @@ func TestGitReviewAccept(t *testing.T) {
 		"  hook    .git/hooks/pre-commit added\n          + file 0755 sha256:",
 		"          | echo '\\x1b]0;owned\\x07'\n          | echo planted\n\n", // shown escaped, not sent to the terminal
 		"  git config --file .git/config --unset-all core.fsmonitor\n  rm .git/hooks/pre-commit\n",
-		"If you asked backend for this, accept it: smolmesh git accept backend",
+		"If you asked backend for this, accept it: agentyard git accept backend",
 	} {
 		if !strings.Contains(out, w) {
 			t.Errorf("review lacks %q", w)
@@ -167,7 +167,7 @@ func TestGitReviewAccept(t *testing.T) {
 	if code := f.run("git", "review"); code != 2 {
 		t.Errorf("git review with no project: %d", code)
 	}
-	if code := f.run("git"); code != 0 || !strings.Contains(f.out.String(), "smolmesh git review <project>") {
+	if code := f.run("git"); code != 0 || !strings.Contains(f.out.String(), "agentyard git review <project>") {
 		t.Errorf("git help: %d %q", code, f.out)
 	}
 }

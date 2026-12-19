@@ -11,15 +11,15 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 const listSynopsis = "list [--format table|tsv|json] [--json] [-q] [--state S,…] [--host H] [--kind project|orchestrator|worker] [--watch]"
 
-// runList is `smolmesh list` (PLAN.md §8.1).
+// runList is `agentyard list` (PLAN.md §8.1).
 func runList(ctx context.Context, args []string, env Env) error {
 	fs := newFlagSet("list", listSynopsis, env)
 	format := fs.String("format", "", "table (default on a terminal), tsv (default in a pipe) or json")
@@ -91,7 +91,7 @@ func runList(ctx context.Context, args []string, env Env) error {
 	switch {
 	case errors.Is(err, registry.ErrNoDaemon):
 		if *watch {
-			return fmt.Errorf("list --watch needs the smolmesh daemon, which isn't running (smolmesh up starts it)")
+			return fmt.Errorf("list --watch needs the agentyard daemon, which isn't running (agentyard up starts it)")
 		}
 		live = env.offlineLive(ctx, specs)
 	case err != nil:
@@ -109,9 +109,9 @@ func runList(ctx context.Context, args []string, env Env) error {
 	cards := filter.Apply(all)
 	if len(cards) == 0 && env.IsTTY && !*watch {
 		if len(all) == 0 {
-			fmt.Fprintln(env.Stderr, "no agents yet: smolmesh add <path>")
+			fmt.Fprintln(env.Stderr, "no agents yet: agentyard add <path>")
 		} else {
-			fmt.Fprintf(env.Stderr, "no agents match (%d in the mesh; smolmesh list shows them all)\n", len(all))
+			fmt.Fprintf(env.Stderr, "no agents match (%d in the mesh; agentyard list shows them all)\n", len(all))
 		}
 	}
 

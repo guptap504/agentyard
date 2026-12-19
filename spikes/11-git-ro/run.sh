@@ -15,7 +15,7 @@ smolvm machine create --name sm-p11-file --from "$TEMPLATE" -u agent -w /workspa
 
 h "2. folder mount of .git/hooks over the rw /workspace"
 smolvm machine create --name $VM --from "$TEMPLATE" -u agent -w /workspace -e USER=agent \
-  -v "$R:/workspace" -v "$R/.git/hooks:/workspace/.git/hooks:ro" --label smolmesh.p11=1 >/dev/null
+  -v "$R:/workspace" -v "$R/.git/hooks:/workspace/.git/hooks:ro" --label agentyard.p11=1 >/dev/null
 smolvm machine start --name $VM | tail -1
 x $VM sh -c 'id; grep workspace /proc/self/mountinfo | head -2'
 

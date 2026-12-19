@@ -13,7 +13,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // MetaToolUseID is where Claude Code puts its tool_use id in a call's _meta.
@@ -25,7 +25,7 @@ const MetaToolUseID = "claudecode/toolUseId"
 // as "antigravity:<conversation id>".
 const MetaAgyConversation = "antigravity.google/conversation_id"
 
-// MCPOptions is one `smolmesh guest mcp` run.
+// MCPOptions is one `agentyard guest mcp` run.
 type MCPOptions struct {
 	In      io.ReadCloser  // MCP stdio from the harness
 	Out     io.WriteCloser // and to it
@@ -53,11 +53,11 @@ func ServeMCP(ctx context.Context, o MCPOptions) error {
 		o.Version = "dev"
 	}
 	b := &bridge{
-		sock:    envOr(o.Getenv, "SMOLMESH_SOCK", DefaultSock),
-		hint:    o.Getenv("SMOLMESH_AGENT"),
-		harness: o.Getenv("SMOLMESH_HARNESS"),
+		sock:    envOr(o.Getenv, "AGENTYARD_SOCK", DefaultSock),
+		hint:    o.Getenv("AGENTYARD_AGENT"),
+		harness: o.Getenv("AGENTYARD_HARNESS"),
 		hello:   o.HelloTimeout,
-		log:     log.New(o.Log, "smolmesh guest mcp: ", log.LstdFlags|log.Lmicroseconds),
+		log:     log.New(o.Log, "agentyard guest mcp: ", log.LstdFlags|log.Lmicroseconds),
 	}
 	defer b.close()
 	s := NewMCPServer(b, o.Version)
@@ -75,7 +75,7 @@ func NewMCPServer(b *bridge, version string) *mcp.Server {
 	if b.harness == HarnessAgy {
 		instr, defs = agyInstructions, agyTools(defs)
 	}
-	s := mcp.NewServer(&mcp.Implementation{Name: "smolmesh", Title: "smolmesh", Version: version}, &mcp.ServerOptions{
+	s := mcp.NewServer(&mcp.Implementation{Name: "agentyard", Title: "agentyard", Version: version}, &mcp.ServerOptions{
 		Instructions: instr,
 		Capabilities: &mcp.ServerCapabilities{}, // tools only (inferred); no logging
 	})
@@ -89,7 +89,7 @@ func NewMCPServer(b *bridge, version string) *mcp.Server {
 // state: losing it loses nothing but the calls in flight.
 type bridge struct {
 	sock, hint string
-	harness    string // SMOLMESH_HARNESS: "" (Claude Code) or agy
+	harness    string // AGENTYARD_HARNESS: "" (Claude Code) or agy
 	hello      time.Duration
 	log        *log.Logger
 
@@ -212,13 +212,13 @@ func (b *bridge) handler(td toolDef) mcp.ToolHandler {
 			if we.Code == wire.CodeToolError {
 				return toolError("%s", we.Message), nil
 			}
-			return toolError("smolmesh broker error (%d): %s", we.Code, we.Message), nil
+			return toolError("agentyard broker error (%d): %s", we.Code, we.Message), nil
 		case errors.As(err, &ns):
 			b.log.Printf("%s: broker unreachable: %v", name, ns.err)
-			return toolError("smolmesh broker unreachable (%s: %v). Nothing was sent. The host side is down or restarting: retry in a few seconds.", b.sock, ns.err), nil
+			return toolError("agentyard broker unreachable (%s: %v). Nothing was sent. The host side is down or restarting: retry in a few seconds.", b.sock, ns.err), nil
 		case errors.As(err, &lost):
 			b.log.Printf("%s: lost the broker after %s: %v", name, lost.after.Round(time.Millisecond), lost.err)
-			return toolError("Lost the connection to the smolmesh broker %s into this call (%v), so its outcome is unknown. The host may be restarting. %s",
+			return toolError("Lost the connection to the agentyard broker %s into this call (%v), so its outcome is unknown. The host may be restarting. %s",
 				roughly(lost.after), lost.err, td.lost(id)), nil
 		default:
 			return toolError("%s: %v", name, err), nil

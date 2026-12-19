@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// serviceEnv runs smolmesh service against a temp HOME, with launchctl,
+// serviceEnv runs agentyard service against a temp HOME, with launchctl,
 // systemctl and loginctl recorded, never run.
 func serviceEnv(t *testing.T, goos string) (Env, *[]string, *bytes.Buffer) {
 	t.Helper()
@@ -26,9 +26,9 @@ func serviceEnv(t *testing.T, goos string) (Env, *[]string, *bytes.Buffer) {
 		}
 		return nil, nil
 	}
-	serviceExe = func() (string, error) { return "/opt/smol mesh/bin/smolmesh", nil }
+	serviceExe = func() (string, error) { return "/opt/smol mesh/bin/agentyard", nil }
 	serviceUID = func() int { return 501 }
-	vars := map[string]string{"PATH": "/usr/bin:/bin", "USER": "me", "SMOLMESH_REX_SERVER": "unix:///tmp/r.sock"}
+	vars := map[string]string{"PATH": "/usr/bin:/bin", "USER": "me", "AGENTYARD_REX_SERVER": "unix:///tmp/r.sock"}
 	var out bytes.Buffer
 	env := Env{Stdout: &out, Stderr: &out, UserHome: home, Getenv: func(k string) string { return vars[k] }}
 	return env, &ran, &out
@@ -43,7 +43,7 @@ func TestServiceLaunchd(t *testing.T) {
 	if code := Run(ctx, []string{"service", "install"}, env); code != 0 {
 		t.Fatalf("install: %d %s", code, out)
 	}
-	plist := filepath.Join(env.UserHome, "Library", "LaunchAgents", "dev.smolmesh.daemon.plist")
+	plist := filepath.Join(env.UserHome, "Library", "LaunchAgents", "dev.agentyard.daemon.plist")
 	raw, err := os.ReadFile(plist)
 	if err != nil {
 		t.Fatal(err)
@@ -52,20 +52,20 @@ func TestServiceLaunchd(t *testing.T) {
 		t.Errorf("not XML: %v", err)
 	}
 	for _, want := range []string{
-		"<string>dev.smolmesh.daemon</string>",
-		"<string>/opt/smol mesh/bin/smolmesh</string>\n\t\t<string>daemon</string>",
+		"<string>dev.agentyard.daemon</string>",
+		"<string>/opt/smol mesh/bin/agentyard</string>\n\t\t<string>daemon</string>",
 		"<key>PATH</key>\n\t\t<string>/opt/smol mesh/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>",
-		"<key>SMOLMESH_HOME</key>\n\t\t<string>" + filepath.Join(env.UserHome, ".smolmesh") + "</string>",
-		"<key>SMOLMESH_REX_SERVER</key>",
+		"<key>AGENTYARD_HOME</key>\n\t\t<string>" + filepath.Join(env.UserHome, ".agentyard") + "</string>",
+		"<key>AGENTYARD_REX_SERVER</key>",
 		"<key>RunAtLoad</key>\n\t<true/>",
 		"<key>SuccessfulExit</key>\n\t\t<false/>",
-		"smolmeshd.log</string>",
+		"agentyardd.log</string>",
 	} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("plist lacks %q:\n%s", want, raw)
 		}
 	}
-	if got := strings.Join(*ran, "\n"); got != "launchctl bootout gui/501/dev.smolmesh.daemon\nlaunchctl bootstrap gui/501 "+plist {
+	if got := strings.Join(*ran, "\n"); got != "launchctl bootout gui/501/dev.agentyard.daemon\nlaunchctl bootstrap gui/501 "+plist {
 		t.Errorf("ran:\n%s", got)
 	}
 	out.Reset()
@@ -79,7 +79,7 @@ func TestServiceLaunchd(t *testing.T) {
 	if _, err := os.Stat(plist); !os.IsNotExist(err) {
 		t.Error("the plist is still there")
 	}
-	if got := strings.Join(*ran, "\n"); got != "launchctl bootout gui/501/dev.smolmesh.daemon" {
+	if got := strings.Join(*ran, "\n"); got != "launchctl bootout gui/501/dev.agentyard.daemon" {
 		t.Errorf("uninstall ran:\n%s", got)
 	}
 }
@@ -87,30 +87,30 @@ func TestServiceLaunchd(t *testing.T) {
 func TestServiceSystemd(t *testing.T) {
 	env, ran, out := serviceEnv(t, "linux")
 	ctx := context.Background()
-	if code := Run(ctx, []string{"service", "install", "--print"}, env); code != 0 || !strings.Contains(out.String(), "# then: systemctl --user enable --now smolmesh.service") || len(*ran) != 0 {
+	if code := Run(ctx, []string{"service", "install", "--print"}, env); code != 0 || !strings.Contains(out.String(), "# then: systemctl --user enable --now agentyard.service") || len(*ran) != 0 {
 		t.Fatalf("--print: %d %s %v", code, out, *ran)
 	}
 	out.Reset()
 	if code := Run(ctx, []string{"service", "install"}, env); code != 0 {
 		t.Fatalf("install: %d %s", code, out)
 	}
-	unit := filepath.Join(env.UserHome, ".config", "systemd", "user", "smolmesh.service")
+	unit := filepath.Join(env.UserHome, ".config", "systemd", "user", "agentyard.service")
 	raw, err := os.ReadFile(unit)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`ExecStart="/opt/smol mesh/bin/smolmesh" daemon`,
+		`ExecStart="/opt/smol mesh/bin/agentyard" daemon`,
 		`Environment="PATH=/opt/smol mesh/bin:/usr/bin:/bin:/usr/sbin:/sbin"`,
-		"Environment=SMOLMESH_HOME=" + filepath.Join(env.UserHome, ".smolmesh"),
+		"Environment=AGENTYARD_HOME=" + filepath.Join(env.UserHome, ".agentyard"),
 		"Restart=on-failure", "KillMode=process", "WantedBy=default.target",
-		"StandardError=append:" + filepath.Join(env.UserHome, ".smolmesh", "smolmeshd.log"),
+		"StandardError=append:" + filepath.Join(env.UserHome, ".agentyard", "agentyardd.log"),
 	} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("unit lacks %q:\n%s", want, raw)
 		}
 	}
-	if got := strings.Join(*ran, "\n"); got != "systemctl --user daemon-reload\nsystemctl --user enable --now smolmesh.service\nloginctl show-user me --property=Linger" {
+	if got := strings.Join(*ran, "\n"); got != "systemctl --user daemon-reload\nsystemctl --user enable --now agentyard.service\nloginctl show-user me --property=Linger" {
 		t.Errorf("ran:\n%s", got)
 	}
 	if !strings.Contains(out.String(), "loginctl enable-linger me") {
@@ -120,7 +120,7 @@ func TestServiceSystemd(t *testing.T) {
 	if code := Run(ctx, []string{"service", "uninstall"}, env); code != 0 {
 		t.Fatal(out)
 	}
-	if got := strings.Join(*ran, "\n"); got != "systemctl --user disable --now smolmesh.service\nsystemctl --user daemon-reload" {
+	if got := strings.Join(*ran, "\n"); got != "systemctl --user disable --now agentyard.service\nsystemctl --user daemon-reload" {
 		t.Errorf("uninstall ran:\n%s", got)
 	}
 	if code := Run(ctx, []string{"service", "frob"}, env); code != 2 {
@@ -138,7 +138,7 @@ func TestServicePath(t *testing.T) {
 		os.WriteFile(filepath.Join(tools, f), []byte("#!/bin/sh\n"), 0o755)
 	}
 	os.WriteFile(filepath.Join(session, "rm"), []byte("#!/bin/sh\n"), 0o755)
-	got := servicePath(session+":"+tools+":/usr/bin", "/opt/sm/bin/smolmesh")
+	got := servicePath(session+":"+tools+":/usr/bin", "/opt/sm/bin/agentyard")
 	if want := "/opt/sm/bin:" + tools + ":/usr/bin:/bin:/usr/sbin:/sbin"; got != want {
 		t.Errorf("servicePath = %q, want %q", got, want)
 	}

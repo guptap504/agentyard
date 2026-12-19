@@ -9,19 +9,19 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/gitguard"
-	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/gitguard"
+	"github.com/guptap504/agentyard/internal/registry"
 )
 
-const gitUsage = `Usage: smolmesh git review <project> [--json]  what changed in the project's .git since you last accepted it, values in full
-       smolmesh git accept <project>          take the .git that review showed as the accepted state
+const gitUsage = `Usage: agentyard git review <project> [--json]  what changed in the project's .git since you last accepted it, values in full
+       agentyard git accept <project>          take the .git that review showed as the accepted state
 
 An agent writes its project's .git, so it could set a config key (core.fsmonitor,
 a filter, core.hooksPath, …) or add a hook that runs a command the next time
 you run git in that folder on your Mac. The daemon keeps an accepted snapshot of
 those keys and hooks, compares it after every turn and task and every minute,
-and warns in smolmesh status, the log and smolmesh events until you look.
+and warns in agentyard status, the log and agentyard events until you look.
 Nothing is blocked: agents may add hooks because you asked them to.
 `
 
@@ -31,7 +31,7 @@ type gitGuarder interface {
 	GitAccept(ctx context.Context, agent string) (gitguard.Review, error)
 }
 
-// runGit is `smolmesh git review|accept <project>`.
+// runGit is `agentyard git review|accept <project>`.
 func runGit(ctx context.Context, args []string, env Env) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprint(env.Stdout, gitUsage)
@@ -48,18 +48,18 @@ func runGit(ctx context.Context, args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) != 1 {
-		return usagef("usage: smolmesh git %s <project>", sub)
+		return usagef("usage: agentyard git %s <project>", sub)
 	}
 	src, err := env.Dial(ctx, env.dir())
 	if errors.Is(err, registry.ErrNoDaemon) {
-		return fmt.Errorf("git %s: the daemon isn't running, and the .git watch runs in it (smolmesh up starts it)", sub)
+		return fmt.Errorf("git %s: the daemon isn't running, and the .git watch runs in it (agentyard up starts it)", sub)
 	}
 	if err != nil {
 		return err
 	}
 	g, ok := src.(gitGuarder)
 	if !ok {
-		return fmt.Errorf("git %s: this daemon has no .git watch (restart it: smolmesh down, then smolmesh up)", sub)
+		return fmt.Errorf("git %s: this daemon has no .git watch (restart it: agentyard down, then agentyard up)", sub)
 	}
 	if sub == "accept" {
 		r, err := g.GitAccept(ctx, pos[0])
@@ -128,14 +128,14 @@ func writeReview(w io.Writer, r gitguard.Review, home string) {
 			undo = append(undo, u)
 		}
 	}
-	fmt.Fprintln(w, "\nsmolmesh ran none of this.")
+	fmt.Fprintln(w, "\nagentyard ran none of this.")
 	if len(undo) > 0 {
 		fmt.Fprintf(w, "To undo it, in %s:\n", path)
 		for _, u := range undo {
 			fmt.Fprintf(w, "  %s\n", gitguard.Printable(u))
 		}
 	}
-	fmt.Fprintf(w, "If you asked %s for this, accept it: smolmesh git accept %s\n", r.Agent, r.Agent)
+	fmt.Fprintf(w, "If you asked %s for this, accept it: agentyard git accept %s\n", r.Agent, r.Agent)
 }
 
 // valueLines is a value's lines, with control characters escaped so a

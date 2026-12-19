@@ -1,10 +1,10 @@
-# P9: Antigravity CLI (`agy`) as a smolmesh agent
+# P9: Antigravity CLI (`agy`) as a agentyard agent
 
 agy 1.5.32 (build 6473668667244544, the host's Homebrew cask version), smolvm 1.41.4, Rex (throwaway server), P5 `agent-base` template (Debian trixie), macOS arm64, 2026-12-18.
 
 ## Question
 
-Can agy run as a smolmesh agent inside a smolvm VM, the way Claude Code does? That means: install it into the template, reuse the host login without the VM ever holding a refresh token, launch it interactively in a Rex pane, get its state from hooks and its own status, and serve it the smolmesh MCP tools.
+Can agy run as a agentyard agent inside a smolvm VM, the way Claude Code does? That means: install it into the template, reuse the host login without the VM ever holding a refresh token, launch it interactively in a Rex pane, get its state from hooks and its own status, and serve it the agentyard MCP tools.
 
 **Verdict: yes, with two caveats.**
 - **Working end to end:** install, `api_key` auth through `--credential`, interactive launch with no first-run screens, a hook→state map, the stdio MCP bridge with progress, one-write delivery, and OSC 7501.
@@ -19,7 +19,7 @@ No real model call was made in this spike, so no quota was used. Every model tur
 |---|---|
 | `template/install-agy.sh` | Runs as root in a build VM. Downloads the pinned linux-arm64 tarball (the same GCS URL and sha256 as the Homebrew cask), unpacks it to `/opt/agy`, and writes `/usr/local/bin/agy`, a wrapper that sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` |
 | `build-template.sh` | P5 `agent-base` + `install-agy.sh` → `out/agy-base.smolmachine`. Build egress: `storage.googleapis.com` only |
-| `mkagy.sh <name> <ws>` | Instance for the tests. Created from `agent-base`, with agy installed at first start (see "Results 1" for why). Mounts: `/workspace`, `/state` (with `HOME=/state/home`, so agy's `~/.gemini` lives in host-visible agent state), `guestbin` at `/opt/smolmesh`, and the agent socket at `/run/smolmesh.sock`. Egress: `storage.googleapis.com` while installing, then `$EGRESS` (default: a dummy host, so every request is denied and logged) |
+| `mkagy.sh <name> <ws>` | Instance for the tests. Created from `agent-base`, with agy installed at first start (see "Results 1" for why). Mounts: `/workspace`, `/state` (with `HOME=/state/home`, so agy's `~/.gemini` lives in host-visible agent state), `guestbin` at `/opt/agentyard`, and the agent socket at `/run/agentyard.sock`. Egress: `storage.googleapis.com` while installing, then `$EGRESS` (default: a dummy host, so every request is denied and logged) |
 | `build.sh` | Assembles `guestbin/` (git-ignored): `fakegemini`, the P4 `shim`, and the `guest/*.sh` scripts |
 | `cmd/fakegemini` | Scripted Gemini API v1beta stand-in (`streamGenerateContent`, `generateContent`, `countTokens`, `models`). The last user text drives it: `CALL:<tool-suffix>:<json>` replies with a functionCall, `SAY:<text>` with text, and anything else gets `PONG`. Every request is logged: path, header names, whether `x-goog-api-key` is present, declared tools |
 | `guest/hook-cap.sh` | Hook stand-in. Appends `{label, stdin}` to `/state/hooks.jsonl` and prints `{}` |
@@ -32,7 +32,7 @@ Reproduce (the host needs about 1.5 GB free; a pack needs another 1.2 GB):
 
 ```bash
 cd spikes/09-agy && ./build.sh
-../04-mcp-bridge/bin/brokerstub -every 10s sm-p9-a &                # stub broker on ~/.smolmesh-spike/agents/sm-p9-a.sock
+../04-mcp-bridge/bin/brokerstub -every 10s sm-p9-a &                # stub broker on ~/.agentyard-spike/agents/sm-p9-a.sock
 ./mkagy.sh sm-p9-a ../_fixtures/backend                              # deny-all egress after install
 # api_key mode with a dummy key (machine stopped for the egress change)
 smolvm machine stop --name sm-p9-a; smolvm machine update --name sm-p9-a --allow-host generativelanguage.googleapis.com
@@ -43,9 +43,9 @@ GEMINI_API_KEY=<dummy> smolvm machine credentials add --name sm-p9-a --credentia
 #   ~/.gemini/antigravity-cli/settings.json        {"modelProvider":"gemini","trustedWorkspaces":["/workspace"]}
 #   ~/.gemini/antigravity-cli/cache/onboarding.json {"consumerOnboardingComplete":true,"enterpriseOnboardingComplete":false,"onboardingComplete":true}
 #   ~/.gemini/config/hooks.json, ~/.gemini/config/mcp_config.json   (results/*.rendered.json)
-rx() { rex -S unix://$HOME/.smolmesh-spike/p9/rx.sock --autostart=false "$@"; }   # throwaway Rex server
+rx() { rex -S unix://$HOME/.agentyard-spike/p9/rx.sock --autostart=false "$@"; }   # throwaway Rex server
 rx new sm-p9 --window shell
-rx run -s sm-p9 --label fake --focus=false -- smolvm machine exec -it --name sm-p9-a -- /opt/smolmesh/fakegemini
+rx run -s sm-p9 --label fake --focus=false -- smolvm machine exec -it --name sm-p9-a -- /opt/agentyard/fakegemini
 rx run -s sm-p9 --label agy --focus=false -- smolvm machine exec -it --name sm-p9-a -e COLORTERM=truecolor \
    -e GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8089 -- agy --dangerously-skip-permissions -i 'CALL:a2a_ping:{"toolSummary":"ping"}'
 ```
@@ -76,7 +76,7 @@ What is on disk on the host (file names and key names only):
 | `~/.gemini/config/mcp_config.json` | empty | no |
 | **token** | no file. The host log reads `keyringAuth: loaded token, expiry=…` and then `ChainedAuth: authenticated via keyring (effective: keyring)` | **macOS Keychain** (go-keyring) |
 
-**The login is in the Keychain, so this line stopped here, as instructed.** The Keychain was not read. Nothing was put in `~/.smolmesh-spike/secrets/`, and host `agy` ran only for `--version` and `--help`.
+**The login is in the Keychain, so this line stopped here, as instructed.** The Keychain was not read. Nothing was put in `~/.agentyard-spike/secrets/`, and host `agy` ran only for `--version` and `--help`.
 
 **Token lifetime, measured from the host's own log** (30 refresh lines, timestamps only):
 - The access token lives exactly **3,600 s** (`token refreshed, new expiry=<refresh time + 59:59>`).
@@ -173,7 +173,7 @@ Observed order for one tool turn (`results/hooks-tool-turn.json`, from a fresh c
 ```
 SessionStart   (first prompt of a NEW conversation only; it fires when the first prompt arrives, not at launch; NOT on --continue)
 PreInvocation  invocationNum=0, lastUserInput="<the whole prompt>"     ← the prompt was submitted
-PreToolUse     toolCall{id,name:"mcp_smolmesh_a2a_ping",args}, stepIdx
+PreToolUse     toolCall{id,name:"mcp_agentyard_a2a_ping",args}, stepIdx
 PostToolUse    same toolCall.id, error:"" (or the error text)
 PostInvocation invocationNum=0
 PreInvocation  invocationNum=1 … PostInvocation
@@ -182,13 +182,13 @@ Stop           terminationReason:"NO_TOOL_CALL", fullyIdle:true, error:""
 
 Every payload carries `conversationId, rootConversationId, cwd, workspacePaths, transcriptPath, artifactDirectoryPath, modelName, lastUserInput, hookEventName`.
 
-**The brief:** a `SessionStart` hook that prints `{"injectSteps":[{"systemMessage":{"systemMessage":"SMOLMESH-BRIEF: …"}}]}` puts it in the model's context, seen in the request at `fakegemini`. The step persists in the conversation. It is **not** re-injected on `--continue`, because SessionStart doesn't fire then.
+**The brief:** a `SessionStart` hook that prints `{"injectSteps":[{"systemMessage":{"systemMessage":"AGENTYARD-BRIEF: …"}}]}` puts it in the model's context, seen in the request at `fakegemini`. The step persists in the conversation. It is **not** re-injected on `--continue`, because SessionStart doesn't fire then.
 
 Other cases:
 
 | Case | Hooks | OSC 7501 |
 |---|---|---|
-| permission prompt (MCP tool) | `PreToolUse`, then nothing while the dialog is up | `blocked`, kind `permission`, "Approve McpTool: smolmesh/a2a_ping" |
+| permission prompt (MCP tool) | `PreToolUse`, then nothing while the dialog is up | `blocked`, kind `permission`, "Approve McpTool: agentyard/a2a_ping" |
 | `ask_question` | `PreToolUse` (`ask_question`), then nothing | `blocked`, kind `question`, "Pick one" |
 | Esc during a 60 s MCP call | **nothing** (no PostToolUse, no Stop). The MCP call gets a cancel | `idle` at once. The screen says "Interrupted · What should Antigravity CLI do instead?" |
 | API error (bad key) | `Stop` with `terminationReason:"ERROR"` and `error:"generating and executing: Error 400, … API key not valid…"` | `error`, with the message |
@@ -196,7 +196,7 @@ Other cases:
 
 **State map:**
 
-| Signal | smolmesh state |
+| Signal | agentyard state |
 |---|---|
 | spawn → first OSC `idle` | `starting` → `idle`. Start check: OSC `blocked`/`auth` = no login; `blocked`/`question` "Finish setup" = an unseeded state dir |
 | `PreInvocation` with `invocationNum == 0` | `working`. Confirm delivery here: `lastUserInput` contains the task header |
@@ -211,17 +211,17 @@ Other cases:
 ### 6. MCP
 
 - **Config.** stdio servers come from `~/.gemini/config/mcp_config.json` (`{"mcpServers":{name:{command,args,env,disabled,timeoutSeconds,tools}}}`). `agy mcp add` writes the same thing.
-- **Protocol.** agy speaks **MCP 2026-07-28** (`server/discover`, then `tools/list`, `subscriptions/listen`), and the P4 shim (Go SDK v1.9.1) handled it unchanged. VM → shim → `/run/smolmesh.sock` → host broker worked first time (`results/mcp-agy-to-shim.head.jsonl`).
+- **Protocol.** agy speaks **MCP 2026-07-28** (`server/discover`, then `tools/list`, `subscriptions/listen`), and the P4 shim (Go SDK v1.9.1) handled it unchanged. VM → shim → `/run/agentyard.sock` → host broker worked first time (`results/mcp-agy-to-shim.head.jsonl`).
 - **`_meta` on calls:** `antigravity.google/conversation_id`, `root_conversation_id` and `artifacts_dir`, worth logging in the audit trail (the equivalent of `claudecode/toolUseId`).
 - **progressToken:** sent on every call (`<uuid>:<n>`). The broker's progress notifications reached agy (17 in 3 min, 19 in 3m20s; `results/mcp-progress-sample.jsonl`). The pane shows "Calling MCP tool… 1m 2s".
 - **Lazy tools by default.** The model sees one generic tool, `call_mcp_tool(ServerName, ToolName, Arguments)`, and is told to read the tool's schema file first (`results/tool-decls.json`).
-  - `"tools": {"a2a_ping": {"eager": true}, …}` declares each tool directly as `mcp_smolmesh_a2a_ping`.
+  - `"tools": {"a2a_ping": {"eager": true}, …}` declares each tool directly as `mcp_agentyard_a2a_ping`.
   - **An eager tool gets an extra required `toolSummary` argument.** `{"eager": true}` at the `tools` level is invalid, and the whole server is then **skipped** (`Skipping invalid MCP server config`; only the log says so).
 - **Timeout: no background hand-off.**
 
   | Call | `timeoutSeconds` | Result |
   |---|---|---|
-  | `a2a_wait` 300 s, progress every 10 s | default | at **3m0s** agy sends a cancel (the shim relays it to the broker) and the model gets `MCP tool call to server "smolmesh" timed out after 3m0s: context deadline exceeded` (`PostToolUse` `error`) |
+  | `a2a_wait` 300 s, progress every 10 s | default | at **3m0s** agy sends a cancel (the shim relays it to the broker) and the model gets `MCP tool call to server "agentyard" timed out after 3m0s: context deadline exceeded` (`PostToolUse` `error`) |
   | `a2a_wait` 200 s, progress | `600` | finished in 3m20s, 19 progress, result returned |
 
   Progress does **not** extend the 3-minute limit. Throughout the wait OSC says `working` and the pane can't take work. Esc cancels the call.
@@ -237,7 +237,7 @@ One `rex block call write` of `ESC[200~ … ESC[201~\r` (deliver.sh's `send_once
 | 5 lines | one turn; full text (86 chars) in `lastUserInput`. Shown in full, **not** collapsed into a chip |
 | 50,543 bytes | one turn; 50,676 chars of user text reached the model. The header stays visible on screen |
 
-agy has `queuedMessages: "queue"`: input typed while it's working is queued by agy itself. smolmesh still queues on its own side (§3) and shouldn't rely on this.
+agy has `queuedMessages: "queue"`: input typed while it's working is queued by agy itself. agentyard still queues on its own side (§3) and shouldn't rely on this.
 
 ### 8. Status OSC
 
@@ -269,12 +269,12 @@ agy has `queuedMessages: "queue"`: input typed while it's working is queued by a
 
 **Render** (from the host, before agy starts):
 
-| File (under `~/.gemini/`) | Keys smolmesh owns | Merge rule |
+| File (under `~/.gemini/`) | Keys agentyard owns | Merge rule |
 |---|---|---|
 | `antigravity-cli/settings.json` | `trustedWorkspaces` ∋ `/workspace`; `modelProvider: "gemini"` in `api_key` mode only (removed in `reuse`); `model` only if the spec pins one (the flag wins anyway); `permissions` from the spec | merge: agy itself writes "always allow" rules here |
 | `antigravity-cli/cache/onboarding.json` | `consumerOnboardingComplete: true, enterpriseOnboardingComplete: false, onboardingComplete: true` | overwrite |
-| `config/hooks.json` | the named hook `"smolmesh"`: `SessionStart` (relay + brief), `PreInvocation`, `PostInvocation`, `Stop` (flat lists), `PreToolUse` / `PostToolUse` (`[{matcher:"*", hooks:[…]}]`), every handler `{type:"command", command:"/opt/smolmesh/smolmesh-guest hook agy <Event>", timeout:10}` | the spec owns key `"smolmesh"` and keeps other named hooks. The relay must print valid JSON (`{}`, or the brief for SessionStart) |
-| `config/mcp_config.json` | `mcpServers.smolmesh = {command:"/opt/smolmesh/smolmesh-guest", args:["mcp"], timeoutSeconds:<wait cap + 60>, tools:{"a2a_list_peers":{"eager":true}, …each a2a_* tool…}}`, plus the spec's other servers | the spec owns `mcpServers` (as for Claude). **Validate before writing**: an invalid entry is silently skipped |
+| `config/hooks.json` | the named hook `"agentyard"`: `SessionStart` (relay + brief), `PreInvocation`, `PostInvocation`, `Stop` (flat lists), `PreToolUse` / `PostToolUse` (`[{matcher:"*", hooks:[…]}]`), every handler `{type:"command", command:"/opt/agentyard/agentyard-guest hook agy <Event>", timeout:10}` | the spec owns key `"agentyard"` and keeps other named hooks. The relay must print valid JSON (`{}`, or the brief for SessionStart) |
+| `config/mcp_config.json` | `mcpServers.agentyard = {command:"/opt/agentyard/agentyard-guest", args:["mcp"], timeoutSeconds:<wait cap + 60>, tools:{"a2a_list_peers":{"eager":true}, …each a2a_* tool…}}`, plus the spec's other servers | the spec owns `mcpServers` (as for Claude). **Validate before writing**: an invalid entry is silently skipped |
 | `config/AGENTS.md` | the spec's instructions (the global rules file; `GEMINI.md` also works) | marker header, as for Claude's `CLAUDE.md` |
 | `antigravity-cli/antigravity-oauth-token` | `reuse` only: a placeholder access token, far-future expiry, **no refresh token**, in agy's file format (still to be confirmed, see Open questions) | overwrite at every start (placeholders change per create) |
 
@@ -282,7 +282,7 @@ The repo's own `<ws>/.agents/hooks.json` and `AGENTS.md` / `GEMINI.md` still app
 
 **Credentials:**
 - **`api_key` (verified):** `--secret-file GEMINI_API_KEY=<host-only key file> --credential gemini=GEMINI_API_KEY@generativelanguage.googleapis.com`. The guest's `GEMINI_API_KEY` then holds only the placeholder. Egress allowlist: `generativelanguage.googleapis.com`.
-- **`reuse` (proposed, not verified):** a host-only token file fed by smolmesh's read of the agy Keychain item, plus `--credential agy=SMOLMESH_AGY_TOKEN@daily-cloudcode-pa.googleapis.com,cloudcode-pa.googleapis.com,aicode.googleapis.com,www.googleapis.com`.
+- **`reuse` (proposed, not verified):** a host-only token file fed by agentyard's read of the agy Keychain item, plus `--credential agy=AGENTYARD_AGY_TOKEN@daily-cloudcode-pa.googleapis.com,cloudcode-pa.googleapis.com,aicode.googleapis.com,www.googleapis.com`.
   - The placeholder goes into the token file above.
   - Egress: those hosts, with `oauth2.googleapis.com` denied.
   - **Lifetime 1 h.** It is refreshed only while the user's host agy is running (see Open questions).
@@ -311,7 +311,7 @@ smolvm machine exec -it -e COLORTERM=truecolor -e TZ=<host tz> --name <p>-agent 
 2. **§6 recommended projection for agy:** "`api_key`, verified via `x-goog-api-key` substitution. `reuse` = placeholder in `~/.gemini/antigravity-cli/antigravity-oauth-token`, file storage chosen because the VM has no D-Bus; the format is pending. The access token lives 1 h and only the running host agy refreshes it." Replace P6's "agy: keyring-only, no file fallback" (wrong: there is a file fallback).
 3. **§4.2 long calls, per harness:** agy has no background hand-off and a 3-minute default per-call MCP limit that progress doesn't extend. Render `timeoutSeconds` ≥ the wait cap. For agy, default `a2a_send_task(wait=true)` to a cap of about 2 minutes, then return `{status:"working", task_id}` so the turn ends and the reply comes back typed in (§3). A longer cap locks the pane for the whole wait.
 4. **§3 state sources:** add agy's hook map (Results 5) and the rule "agy has no permission hook: `blocked` comes from OSC 7501 alone (`kind` permission/question/auth)". agy's OSC carries a `kind`, so the start check needs no screen parse.
-5. **§4.1 brief:** agy's SessionStart fires on the first prompt of a new conversation, never on `--continue`, and its output is `injectSteps` (not stdout text). The brief persists in the conversation. For changes, inject with `PreInvocation` at `invocationNum == 0`. MCP tools are lazy (`call_mcp_tool`) unless rendered `eager`. Render the `a2a_*` tools eager and name them `mcp_smolmesh_a2a_*` in the brief.
+5. **§4.1 brief:** agy's SessionStart fires on the first prompt of a new conversation, never on `--continue`, and its output is `injectSteps` (not stdout text). The brief persists in the conversation. For changes, inject with `PreInvocation` at `invocationNum == 0`. MCP tools are lazy (`call_mcp_tool`) unless rendered `eager`. Render the `a2a_*` tools eager and name them `mcp_agentyard_a2a_*` in the brief.
 6. **§2.1 rule "never mount a harness's config dir":** also holds for agy. Its host token is in the Keychain anyway, and `~/.gemini/config/hooks.json` would be a host-escape vector.
 7. **§10:** add P9 to the Phase 0 table. `reuse` for agy stays open until the Keychain projection is done.
 
@@ -320,11 +320,11 @@ smolvm machine exec -it -e COLORTERM=truecolor -e TZ=<host tz> --name <p>-agent 
 - **The token-file format.** Read the agy Keychain item on the host (the user or the main session) and record its key names. Write that shape with a placeholder access token and no refresh token, then check that `agy login --status` exits 0. Then verify the header and hosts with `--credential` against the real login, using one cheap call.
 - **What a VM agy does at expiry with no refresh token.** Does it send the stale token anyway (as Claude does) or try `oauth2.googleapis.com`? With that host denied, the only risk is a failed turn, not a rotated login. Google refresh tokens normally don't rotate, but that's unverified for this client.
 - **Who refreshes after the 1-hour mark.** A running host agy refreshes every 55 minutes; a closed one doesn't. Options:
-  - (a) ask the user to keep agy open, or show `stale` in `smolmesh status`;
+  - (a) ask the user to keep agy open, or show `stale` in `agentyard status`;
   - (b) `api_key`;
   - (c) `login` in the VM;
-  - (d) smolmesh refreshes from the Keychain refresh token on the host. This is ruled out by the current rule, and it needs a decision because Google's token endpoint doesn't rotate.
-- Which `toolPermission` / `permissions` values pre-approve the smolmesh MCP tools without `--dangerously-skip-permissions` (`mcp(smolmesh/*)`?).
+  - (d) agentyard refreshes from the Keychain refresh token on the host. This is ruled out by the current rule, and it needs a decision because Google's token endpoint doesn't rotate.
+- Which `toolPermission` / `permissions` values pre-approve the agentyard MCP tools without `--dangerously-skip-permissions` (`mcp(agentyard/*)`?).
 - Does `SessionEnd` exist (it's in the binary's strings) and fire on exit? Not captured.
 - Does the trust dialog appear when `trustedWorkspaces` isn't seeded, and what is its default? Not tested, because it was always seeded.
 - The pack step didn't run on this host (disk). `build-template.sh` is written but its pack is untested.

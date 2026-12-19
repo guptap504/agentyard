@@ -1,7 +1,7 @@
 // Package creds reuses the host's harness logins for agents (§6): Claude
 // Code's (P6) and agy's (P9, creds/agy.go).
 //
-// smolmesh reads the host login (the macOS Keychain item Claude Code keeps)
+// agentyard reads the host login (the macOS Keychain item Claude Code keeps)
 // and writes ONLY its access token to a host-only file,
 // <home>/secrets/claude-access-token (0600). Each VM binds that file with
 // `--secret-file … --credential claude=…@api.anthropic.com`, so the guest
@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/atomicfile"
 )
 
 // Meta is the non-secret part of a Claude login, in the field names of
@@ -41,8 +41,8 @@ type Meta struct {
 	TokenType  string `json:"token_type,omitempty"`
 	Email      string `json:"id_token_email,omitempty"`
 	// Via says where a login came from when it isn't this machine's own:
-	// "prashants-mac" for one forwarded over the link (smolmesh's own).
-	Via string `json:"smolmesh_via,omitempty"`
+	// "prashants-mac" for one forwarded over the link (agentyard's own).
+	Via string `json:"agentyard_via,omitempty"`
 }
 
 // Expires is when the access token expires (zero if unknown).
@@ -227,7 +227,7 @@ func parseClaudeCredentials(b []byte) (Login, error) {
 }
 
 // File reads a token from a file someone else keeps fresh: a dev and test
-// source (SMOLMESH_CLAUDE_TOKEN_FILE). Optional files beside it give the
+// source (AGENTYARD_CLAUDE_TOKEN_FILE). Optional files beside it give the
 // metadata: <Path>.expiresAt (epoch ms) and claude-oauth-meta.json (Meta).
 type File struct {
 	Path string
@@ -256,9 +256,9 @@ func (f File) Login(context.Context) (Login, error) {
 }
 
 // EnvTokenFile names a token file to use instead of the Keychain.
-const EnvTokenFile = "SMOLMESH_CLAUDE_TOKEN_FILE"
+const EnvTokenFile = "AGENTYARD_CLAUDE_TOKEN_FILE"
 
-// FromEnv picks the source: a File if SMOLMESH_CLAUDE_TOKEN_FILE is set,
+// FromEnv picks the source: a File if AGENTYARD_CLAUDE_TOKEN_FILE is set,
 // else the Keychain via run.
 func FromEnv(getenv func(string) string, run Runner) Source {
 	if p := getenv(EnvTokenFile); p != "" {

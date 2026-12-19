@@ -6,18 +6,18 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // stoppedByUser is what a stopped agent's open tasks fail with.
 const stoppedByUser = "stopped by user"
 
-// Stop stops an agent explicitly (smolmesh stop): its open tasks fail back
+// Stop stops an agent explicitly (agentyard stop): its open tasks fail back
 // to their senders as "stopped by user", its agent block is closed and its
 // VM stopped, and a Rex session that this leaves with no windows is
 // destroyed. Nothing restarts it except Up, Restart or a new task.
@@ -69,7 +69,7 @@ func (b *Broker) stopIf(addr, how string, ok func(*agent) bool) error {
 	return errors.Join(errs...)
 }
 
-// Down stops every local agent (smolmesh down, the only bulk stop).
+// Down stops every local agent (agentyard down, the only bulk stop).
 func (b *Broker) Down() error {
 	b.mu.Lock()
 	agents := b.agentList()
@@ -85,8 +85,8 @@ func (b *Broker) Down() error {
 
 // stopWords says how an agent stopped, for people.
 var stopWords = map[string]string{
-	"user":           "smolmesh stop",
-	"down":           "smolmesh down",
+	"user":           "agentyard stop",
+	"down":           "agentyard down",
 	"window_closed":  "its window was closed",
 	"exit":           "/exit in its pane",
 	"session_closed": "its Rex session was closed",
@@ -227,7 +227,7 @@ func (b *Broker) dropEmptySession(addr, session string, errs *[]error, parts *[]
 }
 
 // Restart stops an agent's harness and starts it again from its spec with
-// --continue (smolmesh restart, to pick up spec changes). No task fails:
+// --continue (agentyard restart, to pick up spec changes). No task fails:
 // the turn that was cut off is re-delivered, as in recovery.
 //
 // Its VM keeps running, with its shells and whatever else runs in it,
@@ -338,7 +338,7 @@ func (b *Broker) stopVM(s *spec.Spec, name string) (ran bool, err error) {
 	return true, vm.Stop(b.ctx, name)
 }
 
-// userStopped records that a person stopped the agent: smolmesh stop, its
+// userStopped records that a person stopped the agent: agentyard stop, its
 // window closed, or /exit in its pane. Its open tasks fail back to their
 // senders, replies waiting to be typed into it are kept for
 // a2a_check_inbox only, and nothing respawns it. Callers hold mu.
@@ -382,7 +382,7 @@ func (b *Broker) userStopped(a *agent, how string) {
 	b.persistLocked()
 }
 
-// Reset forgets an agent's work before its state is wiped (smolmesh
+// Reset forgets an agent's work before its state is wiped (agentyard
 // reset), so a fresh agent never receives stale work: the open tasks sent
 // to it fail, the open tasks it sent are cancelled, and replies held for
 // it are dropped. It must be stopped.
@@ -394,7 +394,7 @@ func (b *Broker) Reset(addr string) (failed, cancelled, dropped []string, err er
 		return nil, nil, nil, fmt.Errorf("no local agent %s", addr)
 	}
 	if !b.stoppedNow(a, b.clk.Now()) {
-		return nil, nil, nil, fmt.Errorf("%s is %s: smolmesh stop %s first", addr, a.m.State(b.clk.Now()), addr)
+		return nil, nil, nil, fmt.Errorf("%s is %s: agentyard stop %s first", addr, a.m.State(b.clk.Now()), addr)
 	}
 	why := addr + " was reset (its state was wiped)"
 	for _, t := range b.sortedTasks() {
@@ -442,7 +442,7 @@ func (b *Broker) SpawnAttempt(addr string) (n int, spawning bool, failure string
 	return a.spawns, a.spawning, failure
 }
 
-// AgentBlock is the agent's current Rex block (for smolmesh open).
+// AgentBlock is the agent's current Rex block (for agentyard open).
 func (b *Broker) AgentBlock(addr string) (driver.Block, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

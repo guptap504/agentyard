@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/guptap504/agentyard/internal/config"
 )
 
-// runPeer is `smolmesh peer <a> <b> [--one-way]` (add) and `smolmesh
+// runPeer is `agentyard peer <a> <b> [--one-way]` (add) and `agentyard
 // unpeer <a> <b> [--one-way]`: who may message whom, in mesh.yaml's
 // peers: section (PLAN.md §8). Both ways by default.
 func runPeer(args []string, env Env, add bool) error {
@@ -22,7 +22,7 @@ func runPeer(args []string, env Env, add bool) error {
 		return flagErr(err)
 	}
 	if len(pos) != 2 {
-		return usagef("usage: smolmesh %s <a> <b> [--one-way], e.g. smolmesh %s frontend backend", cmd, cmd)
+		return usagef("usage: agentyard %s <a> <b> [--one-way], e.g. agentyard %s frontend backend", cmd, cmd)
 	}
 	path := config.MeshFile(env.dir())
 	edit := config.Peer
@@ -61,6 +61,6 @@ func runPeer(args []string, env Env, add bool) error {
 		fmt.Fprintf(env.Stdout, "nothing to change in %s\n", file)
 		return nil
 	}
-	fmt.Fprintf(env.Stdout, "updated peers in %s (%s); smolmesh list shows them\n", file, strings.Join(did, ", "))
+	fmt.Fprintf(env.Stdout, "updated peers in %s (%s); agentyard list shows them\n", file, strings.Join(did, ", "))
 	return nil
 }

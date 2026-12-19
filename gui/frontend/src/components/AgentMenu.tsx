@@ -123,7 +123,7 @@ export function agentActions(a: Agent, menu = false): (ActionItem | "-")[] {
     run: () =>
       confirmAction({
         title: `Remove ${name}?`,
-        body: `Its agent stops and its entry leaves ${local ? "mesh.yaml" : `${a.host}'s mesh.yaml (and this computer's list)`}. The project folder${a.path ? " (" + a.path + ")" : ""} stays, and so do the agent's VM and saved state (history, logins): adding the folder again picks them up, and smolmesh remove --purge deletes them.`,
+        body: `Its agent stops and its entry leaves ${local ? "mesh.yaml" : `${a.host}'s mesh.yaml (and this computer's list)`}. The project folder${a.path ? " (" + a.path + ")" : ""} stays, and so do the agent's VM and saved state (history, logins): adding the folder again picks them up, and agentyard remove --purge deletes them.`,
         action: "Remove",
         danger: true,
         run: () => act("Removing " + name, () => Svc.Remove(name), () => name + " removed"),

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/progress"
 )
 
 // sheller is a daemon connection that opens shells (control.Client).
@@ -17,7 +17,7 @@ type sheller interface {
 	Shell(ctx context.Context, p control.ShellParams) (control.ShellResult, error)
 }
 
-// runShell is `smolmesh shell <project> [--host] [-- cmd…]`: a new window
+// runShell is `agentyard shell <project> [--host] [-- cmd…]`: a new window
 // in the project's Rex session running a login shell (or cmd) in its VM,
 // as agent in /workspace, the agent started first if it's stopped; with
 // --host, a Mac shell in the project folder instead. The window is shown
@@ -37,7 +37,7 @@ func runShell(ctx context.Context, args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) != 1 {
-		return usagef("usage: smolmesh shell <project> [--host] [-- cmd…]")
+		return usagef("usage: agentyard shell <project> [--host] [-- cmd…]")
 	}
 	agent := pos[0]
 	if err := env.checkAgents(agent); err != nil {
@@ -49,12 +49,12 @@ func runShell(ctx context.Context, args []string, env Env) error {
 	}
 	sh, ok := src.(sheller)
 	if !ok {
-		return errors.New("this daemon can't open shells; restart it (smolmesh down, then smolmesh up)")
+		return errors.New("this daemon can't open shells; restart it (agentyard down, then agentyard up)")
 	}
 	call := func() (control.ShellResult, error) {
 		res, err := sh.Shell(ctx, control.ShellParams{Agent: agent, Host: *host, Command: cmd, NoFocus: *noFocus})
 		if err != nil && strings.Contains(err.Error(), "unknown method "+control.MethodShell) {
-			err = errors.New("the running daemon is older than this smolmesh and can't open shells; restart it (smolmesh down, then smolmesh up)")
+			err = errors.New("the running daemon is older than this agentyard and can't open shells; restart it (agentyard down, then agentyard up)")
 		}
 		return res, err
 	}
@@ -164,14 +164,14 @@ func awaitWithProgress[T any](ctx context.Context, st *control.EventStream, r *p
 }
 
 // rexVMAttach says how to see a rex: vm session, which lives on the VM's
-// own Rex server, in Rex.app. smolmesh never adds the host itself (it's
+// own Rex server, in Rex.app. agentyard never adds the host itself (it's
 // the user's Rex config).
 func rexVMAttach(env Env, agent, session, server string) string {
 	shown := server
 	if p, ok := strings.CutPrefix(server, "unix://"); ok {
 		shown = "unix://" + config.AbbrevPath(p, env.UserHome)
 	}
-	return fmt.Sprintf("%s's session lives on the Rex server in its VM (rex: vm), at %s. In this terminal: smolmesh attach %s\n"+
+	return fmt.Sprintf("%s's session lives on the Rex server in its VM (rex: vm), at %s. In this terminal: agentyard attach %s\n"+
 		"To see it in Rex.app instead, once:\n"+
 		"  rex hosts add %s-vm %s\n"+
 		"then pick host %s-vm in Rex.app and open session %s.",

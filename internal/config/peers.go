@@ -39,7 +39,7 @@ func Unpeer(path, home, a, b string, oneWay bool) ([]PeerChange, error) {
 func editPeers(path, home, a, b string, oneWay, add bool) ([]PeerChange, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("no mesh yet (%s doesn't exist): smolmesh add <path> first", AbbrevPath(path, home))
+		return nil, fmt.Errorf("no mesh yet (%s doesn't exist): agentyard add <path> first", AbbrevPath(path, home))
 	}
 	if err != nil {
 		return nil, err
@@ -47,7 +47,7 @@ func editPeers(path, home, a, b string, oneWay, add bool) ([]PeerChange, error) 
 	file := AbbrevPath(path, home)
 	m, err := ParseMesh(file, data, home)
 	if err != nil {
-		return nil, fmt.Errorf("%w\n(fix %s before editing it with smolmesh)", err, file)
+		return nil, fmt.Errorf("%w\n(fix %s before editing it with agentyard)", err, file)
 	}
 	from, err := m.peerAddress(a)
 	if err != nil {
@@ -321,9 +321,9 @@ func (m *Mesh) NoAgent(name string) error {
 		}
 	}
 	if len(names) == 0 {
-		return fmt.Errorf("no agent %q: the mesh is empty (add one with smolmesh add <path>)", name)
+		return fmt.Errorf("no agent %q: the mesh is empty (add one with agentyard add <path>)", name)
 	}
-	msg := fmt.Sprintf("no agent %q (agents: %s; see smolmesh list)", name, strings.Join(names, ", "))
+	msg := fmt.Sprintf("no agent %q (agents: %s; see agentyard list)", name, strings.Join(names, ", "))
 	base, _, _ := strings.Cut(name, "@")
 	if c := closest(base, names); c != "" && c != name {
 		msg += fmt.Sprintf("\ndid you mean %s?", c)

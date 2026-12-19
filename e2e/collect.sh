@@ -3,7 +3,7 @@
 set -u
 . "$(dirname "$0")/env.sh"
 RUN=$1; OUT="$E2E_DIR/logs/$RUN"; mkdir -p "$OUT"
-cp "$SMOLMESH_HOME/smolmeshd.log" "$OUT/smolmeshd.log" 2>/dev/null
+cp "$AGENTYARD_HOME/agentyardd.log" "$OUT/agentyardd.log" 2>/dev/null
 "$SM" log --json > "$OUT/audit.jsonl" 2>/dev/null
 "$SM" log > "$OUT/audit.txt" 2>/dev/null
 "$SM" status > "$OUT/status.txt" 2>&1
@@ -14,7 +14,7 @@ for P in frontend backend; do
   git -C "$E2E_PROJECTS/$P" log --oneline --all --decorate -n 12 > "$OUT/git-$P.txt" 2>&1
   git -C "$E2E_PROJECTS/$P" diff base --stat >> "$OUT/git-$P.txt" 2>&1
   git -C "$E2E_PROJECTS/$P" diff base > "$OUT/diff-$P.patch" 2>&1
-  for f in "$SMOLMESH_HOME"/state/$P/claude/projects/*/*.jsonl; do [ -f "$f" ] && cp "$f" "$OUT/transcript-$P-$(basename "$f")"; done
+  for f in "$AGENTYARD_HOME"/state/$P/claude/projects/*/*.jsonl; do [ -f "$f" ] && cp "$f" "$OUT/transcript-$P-$(basename "$f")"; done
   smolvm machine egress-events --name "$P-agent" --json > "$OUT/egress-$P.json" 2>/dev/null
 done
 echo "collected $OUT"

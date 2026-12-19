@@ -4,7 +4,7 @@
 
 **How.** `run.sh <dir>` builds with smolvm 1.41.4 under its own `--state-dir`, so every byte is measured and removed with the folder. Disk is the drop in `df` free space, since `du` counts APFS clones in full. The checkpoint half was run by hand; its commands are below.
 
-## Packs (what smolmesh uses today)
+## Packs (what agentyard uses today)
 
 | step | time | pack |
 |---|---|---|
@@ -33,7 +33,7 @@ checkpoint l2go --host-mounts --store S -o S/go.checkpoint         # 218 MB writ
   - the workload user ("the captured workload is already running");
   - an egress policy ("captured on the TSI backend, which cannot enforce one");
   - credential bindings other than the captured ones;
-  - published sockets (smolmesh.sock);
+  - published sockets (agentyard.sock);
   - cpus and memory;
   - new mounts.
 
@@ -44,4 +44,4 @@ checkpoint l2go --host-mounts --store S -o S/go.checkpoint         # 218 MB writ
 
 - **Adopt:** layered packs. L1 is keyed by image + base packages + harness + version, and L2 by L1 + the toolchain's init. Agents are made from L2 packs with today's create flags. This gives faster setup now; storage stays one pack + one seed per toolchain (one per agent never happens).
 - **Not adopted:** checkpoints as agent bases. Storage sharing across toolchains needs smolvm to keep a pack's parent layers apart, or to seed a pack's disk as a clone of its parent's. Neither exists in 1.41.4.
-- **`smolmesh clean`** should count smolvm's seed cache: seeds outlive their templates.
+- **`agentyard clean`** should count smolvm's seed cache: seeds outlive their templates.

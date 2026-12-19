@@ -34,11 +34,11 @@ const apiRevision = 31
 
 // ClientName is how an attached terminal names itself to Rex. The broker
 // counts a block owned by a client of this name as a person at the pane.
-const ClientName = "smolmesh attach"
+const ClientName = "agentyard attach"
 
 // LookName is the name Rex shows for Look's short connections, which never
 // own a block.
-const LookName = "smolmesh look"
+const LookName = "agentyard look"
 
 // Subprotocols.
 const (

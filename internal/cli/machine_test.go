@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/setup"
-	"github.com/smolmesh/smolmesh/internal/ui"
+	"github.com/guptap504/agentyard/internal/setup"
+	"github.com/guptap504/agentyard/internal/ui"
 )
 
 func sandboxNamed(m ui.Machine, id string) ui.Sandbox {
@@ -24,7 +24,7 @@ func sandboxNamed(m ui.Machine, id string) ui.Sandbox {
 // Ubuntu's AppArmor rule must not show the runsc profile as the way to get
 // microVMs.
 func TestMachineCardsCarryTheirOwnAdminStep(t *testing.T) {
-	apparmor := &setup.Upgrade{Command: "sudo install -m 644 /h/runtime/gvisor/smolmesh-runsc.apparmor /etc/apparmor.d/smolmesh-runsc && sudo apparmor_parser -r /etc/apparmor.d/smolmesh-runsc", Then: "run smolmesh daemon restart", Gives: "isolation in gVisor sandboxes"}
+	apparmor := &setup.Upgrade{Command: "sudo install -m 644 /h/runtime/gvisor/agentyard-runsc.apparmor /etc/apparmor.d/agentyard-runsc && sudo apparmor_parser -r /etc/apparmor.d/agentyard-runsc", Then: "run agentyard daemon restart", Gives: "isolation in gVisor sandboxes"}
 	kvm := &setup.Upgrade{Command: "sudo usermod -aG kvm civo", Gives: "isolation in smolvm microVMs", Relogin: true}
 	podman := &setup.Upgrade{Command: "sudo apt-get install -y podman", Gives: "dev containers in rootless Podman"}
 	cases := map[string]struct {
@@ -81,7 +81,7 @@ func TestMachineCardsCarryTheirOwnAdminStep(t *testing.T) {
 			t.Errorf("civo: dev container warning %q", s.Warning)
 		}
 	}
-	if out := os.Getenv("SMOLMESH_MACHINE_PREVIEW"); out != "" { // for a UI preview
+	if out := os.Getenv("AGENTYARD_MACHINE_PREVIEW"); out != "" { // for a UI preview
 		b, _ := json.MarshalIndent(previews, "", "  ")
 		os.WriteFile(out, b, 0o644)
 	}

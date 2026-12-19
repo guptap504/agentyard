@@ -8,19 +8,19 @@ import (
 	"strings"
 )
 
-// Dir is the smolmesh home: $SMOLMESH_HOME, or ~/.smolmesh.
+// Dir is the agentyard home: $AGENTYARD_HOME, or ~/.agentyard.
 func Dir(getenv func(string) string, userHome string) string {
-	if d := getenv("SMOLMESH_HOME"); d != "" {
+	if d := getenv("AGENTYARD_HOME"); d != "" {
 		return d
 	}
-	return filepath.Join(userHome, ".smolmesh")
+	return filepath.Join(userHome, ".agentyard")
 }
 
-// MeshFile is the mesh config inside the smolmesh home.
+// MeshFile is the mesh config inside the agentyard home.
 func MeshFile(dir string) string { return filepath.Join(dir, "mesh.yaml") }
 
 // SpecFileName is the per-project agent spec, checked into the repo.
-const SpecFileName = ".smolmesh.yaml"
+const SpecFileName = ".agentyard.yaml"
 
 // ExpandPath turns "~" and "~/…" into paths under home and cleans the
 // result. Paths must be absolute after expansion; "~user" isn't supported.
@@ -74,7 +74,7 @@ func ValidName(s string) error {
 	return nil
 }
 
-// SanitizeName derives a name from a folder name for `smolmesh add`:
+// SanitizeName derives a name from a folder name for `agentyard add`:
 // lowercase, with runs of other characters turned into single dashes.
 func SanitizeName(s string) string {
 	var b strings.Builder
@@ -126,6 +126,6 @@ func ParseAddress(s string) (Address, error) {
 	return Address{Name: name, Host: host}, nil
 }
 
-// LocalHost is how the local host is shown (`smolmesh list`'s host column).
+// LocalHost is how the local host is shown (`agentyard list`'s host column).
 // It can't be used as a host name in mesh.yaml.
 const LocalHost = "local"

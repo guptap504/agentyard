@@ -6,18 +6,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/disk"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // Failed starts (D3). A failure that trying again can't fix (no disk
 // space, a bad spec, a template build that failed) is deterministic: the
 // agent shows error and isn't started again until something changes (its
 // spec or template inputs, its template appearing, free space coming
-// back) or a person asks (smolmesh up, open, restart). Anything else is
+// back) or a person asks (agentyard up, open, restart). Anything else is
 // transient (smolvm busy, Rex unreachable, a boot timeout) and is retried
 // with backoff. Queued tasks stay queued either way, and their senders
 // hear why.
@@ -120,7 +120,7 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 		f.hint = ns.Hint() + "; " + a.addr + " starts by itself once there's room"
 		f.short = fmt.Sprintf("out of disk space (%s free, needs about %s)", disk.Human(ns.Free), disk.Human(ns.Need))
 		if ns.Frees > 0 {
-			f.short += "; smolmesh clean frees " + disk.Human(ns.Frees)
+			f.short += "; agentyard clean frees " + disk.Human(ns.Frees)
 		}
 		detail["free_bytes"], detail["need_bytes"], detail["clean_frees_bytes"] = ns.Free, ns.Need, ns.Frees
 	case f.reason == state.ReasonNoDiskSpace:
@@ -130,12 +130,12 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 		}
 		dir := b.cfg.Dir
 		f.room = func() bool { free, err := disk.Free(dir); return err == nil && free >= need }
-		f.hint = "free some disk space (smolmesh clean shows what smolmesh can remove); " + a.addr + " starts by itself once there's room"
+		f.hint = "free some disk space (agentyard clean shows what agentyard can remove); " + a.addr + " starts by itself once there's room"
 		f.short = "out of disk space"
 	case f.permanent && step == progress.StepSpec:
-		f.short = "its spec doesn't resolve (smolmesh spec " + a.addr + ")"
+		f.short = "its spec doesn't resolve (agentyard spec " + a.addr + ")"
 	case f.permanent:
-		f.short = "its template build failed (smolmesh build " + a.addr + " -v)"
+		f.short = "its template build failed (agentyard build " + a.addr + " -v)"
 	}
 	if f.permanent {
 		a.retryAfter = time.Time{}
@@ -237,7 +237,7 @@ func (a *agent) startNote(now time.Time) string {
 	return ""
 }
 
-// retryText says when a failed start is tried again, for smolmesh open.
+// retryText says when a failed start is tried again, for agentyard open.
 func (b *Broker) RetryText(addr string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -248,7 +248,7 @@ func (b *Broker) RetryText(addr string) string {
 	if f := a.startFail; f.permanent {
 		return "it isn't retried until that's fixed: " + f.hint
 	}
-	return "it tries again in " + waitText(a.startFail.retryIn) + "; smolmesh log --agent " + addr
+	return "it tries again in " + waitText(a.startFail.retryIn) + "; agentyard log --agent " + addr
 }
 
 // waitText is a backoff for people: 30s, 1m, 2m30s.

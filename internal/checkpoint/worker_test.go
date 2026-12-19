@@ -74,27 +74,27 @@ func TestWorkerClone(t *testing.T) {
 	}
 
 	clone := filepath.Join(t.TempDir(), "work", "t-1")
-	objects, err := CloneWorker(ctx, dir, clone, "smolmesh/t-1", sha)
+	objects, err := CloneWorker(ctx, dir, clone, "agentyard/t-1", sha)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if objects != filepath.Join(dir, ".git", "objects") {
 		t.Errorf("alternates = %s", objects)
 	}
-	if b := wgit(t, clone, "rev-parse", "--abbrev-ref", "HEAD"); b != "smolmesh/t-1" {
+	if b := wgit(t, clone, "rev-parse", "--abbrev-ref", "HEAD"); b != "agentyard/t-1" {
 		t.Errorf("branch = %s", b)
 	}
 	if c, _ := os.ReadFile(filepath.Join(clone, "a")); string(c) != "a\n" {
 		t.Errorf("clone has the uncommitted edit: %q", c)
 	}
-	if _, err := CloneWorker(ctx, dir, clone, "smolmesh/t-1", sha); err == nil {
+	if _, err := CloneWorker(ctx, dir, clone, "agentyard/t-1", sha); err == nil {
 		t.Error("cloned over an existing clone")
 	}
 
 	out := filepath.Join(t.TempDir(), "out")
 	os.MkdirAll(out, 0o700)
 	// No commits: /out/none.
-	if err := runBundle(t, clone, out, "smolmesh/t-1", sha); err != nil {
+	if err := runBundle(t, clone, out, "agentyard/t-1", sha); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(out, "none")); err != nil {
@@ -102,10 +102,10 @@ func TestWorkerClone(t *testing.T) {
 	}
 	// Commits land as the branch; the checkout and HEAD stay.
 	c1 := wcommit(t, clone, "b")
-	if err := runBundle(t, clone, out, "smolmesh/t-1", sha); err != nil {
+	if err := runBundle(t, clone, out, "agentyard/t-1", sha); err != nil {
 		t.Fatal(err)
 	}
-	got, err := LandBundle(ctx, dir, filepath.Join(out, "result.bundle"), "smolmesh/t-1")
+	got, err := LandBundle(ctx, dir, filepath.Join(out, "result.bundle"), "agentyard/t-1")
 	if err != nil || got != c1 {
 		t.Fatalf("land = %s %v", got, err)
 	}
@@ -114,30 +114,30 @@ func TestWorkerClone(t *testing.T) {
 	}
 	// More commits fast-forward it.
 	c2 := wcommit(t, clone, "c")
-	runBundle(t, clone, out, "smolmesh/t-1", sha)
-	if got, err := LandBundle(ctx, dir, filepath.Join(out, "result.bundle"), "smolmesh/t-1"); err != nil || got != c2 {
+	runBundle(t, clone, out, "agentyard/t-1", sha)
+	if got, err := LandBundle(ctx, dir, filepath.Join(out, "result.bundle"), "agentyard/t-1"); err != nil || got != c2 {
 		t.Errorf("fast-forward = %s %v", got, err)
 	}
 	// A rewritten branch isn't forced over the landed one.
 	wgit(t, clone, "reset", "-q", "--hard", sha)
 	wcommit(t, clone, "d")
-	runBundle(t, clone, out, "smolmesh/t-1", sha)
-	if _, err := LandBundle(ctx, dir, filepath.Join(out, "result.bundle"), "smolmesh/t-1"); err == nil {
+	runBundle(t, clone, out, "agentyard/t-1", sha)
+	if _, err := LandBundle(ctx, dir, filepath.Join(out, "result.bundle"), "agentyard/t-1"); err == nil {
 		t.Error("a non-fast-forward landed")
 	}
-	if wgit(t, dir, "rev-parse", "smolmesh/t-1") != c2 {
+	if wgit(t, dir, "rev-parse", "agentyard/t-1") != c2 {
 		t.Error("the landed branch moved")
 	}
 	// A bundle of another ref is refused.
 	wgit(t, clone, "branch", "other")
 	wgit(t, clone, "bundle", "create", "-q", filepath.Join(out, "x.bundle"), "refs/heads/other", "^"+sha)
-	if _, err := LandBundle(ctx, dir, filepath.Join(out, "x.bundle"), "smolmesh/t-1"); !errors.Is(err, ErrBundleRefs) {
+	if _, err := LandBundle(ctx, dir, filepath.Join(out, "x.bundle"), "agentyard/t-1"); !errors.Is(err, ErrBundleRefs) {
 		t.Errorf("other ref: %v", err)
 	}
 	// The branch gone: an error, not "no commits".
 	wgit(t, clone, "checkout", "-q", "other")
-	wgit(t, clone, "branch", "-q", "-D", "smolmesh/t-1")
-	if err := runBundle(t, clone, out, "smolmesh/t-1", sha); err == nil {
+	wgit(t, clone, "branch", "-q", "-D", "agentyard/t-1")
+	if err := runBundle(t, clone, out, "agentyard/t-1", sha); err == nil {
 		t.Error("bundle of a deleted branch succeeded")
 	}
 }

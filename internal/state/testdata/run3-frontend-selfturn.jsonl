@@ -3,11 +3,11 @@
 {"t":"2026-12-17T18:46:03.849842+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"65ff1738"}}
 {"t":"2026-12-17T18:46:05.000+05:30","check":"working"}
 {"t":"2026-12-17T18:46:06.206809+05:30","event":"osc7501","input":{"state":"working"}}
-{"t":"2026-12-17T18:46:06.209442+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"65ff1738","tool_name":"mcp__smolmesh__a2a_get_task"}}
-{"t":"2026-12-17T18:46:06.232745+05:30","event":"PostToolUseFailure","input":{"hook_event_name":"PostToolUseFailure","session_id":"65ff1738","tool_name":"mcp__smolmesh__a2a_get_task","error":"no task \"kim2r6ypk\" visible to you"}}
+{"t":"2026-12-17T18:46:06.209442+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"65ff1738","tool_name":"mcp__agentyard__a2a_get_task"}}
+{"t":"2026-12-17T18:46:06.232745+05:30","event":"PostToolUseFailure","input":{"hook_event_name":"PostToolUseFailure","session_id":"65ff1738","tool_name":"mcp__agentyard__a2a_get_task","error":"no task \"kim2r6ypk\" visible to you"}}
 {"t":"2026-12-17T18:46:06.237641+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"65ff1738"}}
-{"t":"2026-12-17T18:46:07.78989+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"65ff1738","tool_name":"mcp__smolmesh__a2a_get_task"}}
-{"t":"2026-12-17T18:46:07.802679+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"65ff1738","tool_name":"mcp__smolmesh__a2a_get_task"}}
+{"t":"2026-12-17T18:46:07.78989+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"65ff1738","tool_name":"mcp__agentyard__a2a_get_task"}}
+{"t":"2026-12-17T18:46:07.802679+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"65ff1738","tool_name":"mcp__agentyard__a2a_get_task"}}
 {"t":"2026-12-17T18:46:07.810127+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"65ff1738"}}
 {"t":"2026-12-17T18:46:11.060693+05:30","event":"Stop","input":{"hook_event_name":"Stop","session_id":"65ff1738","background_tasks":[],"session_crons":[]}}
 {"t":"2026-12-17T18:46:11.070+05:30","check":"idle"}

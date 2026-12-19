@@ -8,5 +8,5 @@
 [1mtessera[0m  [2m·[0m vm        egress: api.anthropic.com, github.com
 [1mcache  [0m  [2m–[0m creds     no credentials to project
 [1mcache  [0m  [31m✗[0m [31mvm      [0m  [31mstart failed at vm (retrying in 30s): smolvm machine create: no space left[0m  [2m0.2s[0m
-           [33mhint: smolmesh log --agent cache[0m
+           [33mhint: agentyard log --agent cache[0m
 [1mtessera[0m  [32m✓[0m ready     idle and ready  [2m54.4s[0m

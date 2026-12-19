@@ -20,5 +20,5 @@ W
 chmod 755 /usr/local/bin/agy
 su - agent -c 'agy --version'
 rm -rf /home/agent/.gemini /root/.gemini
-echo "agy=$(agy --version 2>/dev/null)" >> /etc/smolmesh-template
-cat /etc/smolmesh-template
+echo "agy=$(agy --version 2>/dev/null)" >> /etc/agentyard-template
+cat /etc/agentyard-template

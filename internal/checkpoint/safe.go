@@ -9,8 +9,8 @@ import (
 
 // An agent can write its project's .git (it commits there), so the repo's
 // config is the agent's to set. Keys that name a command would then run
-// that command on the host when smolmesh runs git there: safeConfig
-// turns them all off for smolmesh's own git calls (command-line -c wins
+// that command on the host when agentyard runs git there: safeConfig
+// turns them all off for agentyard's own git calls (command-line -c wins
 // over every config file).
 var fixedOverrides = []string{
 	"core.fsmonitor=false",

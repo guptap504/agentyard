@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// smolmesh shell: a VM shell (or a command) in the session, or a Mac
+// agentyard shell: a VM shell (or a command) in the session, or a Mac
 // shell with --host; the window is shown in Rex.app.
 func TestShell(t *testing.T) {
 	app := RexClient{ID: "client:app", Name: "Rex", Local: true}
@@ -75,7 +75,7 @@ func TestRexVMAttachSteps(t *testing.T) {
 			if len(rex.calls) != 0 {
 				t.Errorf("asked Rex.app: %q", rex.calls)
 			}
-			for _, want := range []string{"rex: vm", "rex hosts add frontend-vm unix:///h/.smolmesh/rex/frontend.sock", "open session frontend"} {
+			for _, want := range []string{"rex: vm", "rex hosts add frontend-vm unix:///h/.agentyard/rex/frontend.sock", "open session frontend"} {
 				if !strings.Contains(f.err.String(), want) {
 					t.Errorf("hint %q: no %q", f.err, want)
 				}

@@ -11,8 +11,8 @@
 set -uo pipefail
 N=${1:-100}; S=sm-p2; VM=sm-p2-a; HERE=$(cd "$(dirname "$0")" && pwd)
 B=${SM_BLOCK:?set SM_BLOCK to the agent block id}
-export SM_VM=$VM SM_EVENTS=$HOME/.smolmesh-spike/p2/events.jsonl SM_STABLE_IDLE=${SM_STABLE_IDLE:-2} SM_MAX_INLINE=4000
-OUT=$(mktemp -d "$HOME/.smolmesh-spike/p2/stress.XXXX"); : > "$OUT/sent"; : > "$OUT/kinds"
+export SM_VM=$VM SM_EVENTS=$HOME/.agentyard-spike/p2/events.jsonl SM_STABLE_IDLE=${SM_STABLE_IDLE:-2} SM_MAX_INLINE=4000
+OUT=$(mktemp -d "$HOME/.agentyard-spike/p2/stress.XXXX"); : > "$OUT/sent"; : > "$OUT/kinds"
 EV0=$(wc -l < "$SM_EVENTS")
 PS() { local t; t=$(cat); rex block call -s $S -b "$B" write "$(jq -nc --arg d $'\e[200~'"$t"$'\e[201~\r' '{data:$d}')" >/dev/null; }
 box() { rex block call -s $S -b "$B" format '{"format":"vt","extra_cursor":true}' | jq -r .content | python3 "$HERE/claude-box.py" "$(rex block call -s $S -b "$B" size | jq -r .rows)"; }
@@ -50,7 +50,7 @@ done
 echo "rc counts (kind:rc=n): $(for k in $(printf '%s\n' "${!rc_count[@]}" | sort -n); do printf '%s=%s ' "$k" "${rc_count[$k]}"; done)"
 echo "setup failures (dialog never came up): $setup_fail"
 tail -n +"$((EV0 + 1))" "$SM_EVENTS" > "$OUT/events.jsonl"
-ls /Users/prashantgupta/Documents/Coding/probe/smolmesh/spikes/02-typing-into-agent/ws-backend > "$OUT/ws-files"
+ls /Users/prashantgupta/Documents/Coding/probe/agentyard/spikes/02-typing-into-agent/ws-backend > "$OUT/ws-files"
 python3 - "$OUT" <<'EOF'
 import sys, json, base64, re, collections
 out = sys.argv[1]

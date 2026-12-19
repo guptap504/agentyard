@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/rexattach"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -29,7 +29,7 @@ type Mesh struct {
 	mu       sync.Mutex
 	terms    map[string]*term
 	activity map[string]*activity  // by session ID
-	daemon   map[string]daemonCard // by Rex session label, from smolmesh list --watch
+	daemon   map[string]daemonCard // by Rex session label, from agentyard list --watch
 	watching map[string]bool       // sessions with an activity watcher
 }
 
@@ -254,7 +254,7 @@ func (m *Mesh) Seen(sid string) {
 	}
 }
 
-// followDaemon runs `smolmesh list --json --watch` and keeps each agent's
+// followDaemon runs `agentyard list --json --watch` and keeps each agent's
 // card, so real agents get the daemon's state (blocked, working…).
 func (m *Mesh) followDaemon(bin string) {
 	for {
@@ -283,7 +283,7 @@ func (m *Mesh) followDaemon(bin string) {
 }
 
 // NewShell opens a shell window in the session and returns it. (In the
-// production app: the daemon's `smolmesh shell`, a shell in the agent's VM.)
+// production app: the daemon's `agentyard shell`, a shell in the agent's VM.)
 func (m *Mesh) NewShell(sid string) (Window, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

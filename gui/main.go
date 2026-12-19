@@ -1,11 +1,11 @@
-// Command smolmesh-gui is smolmesh's desktop app: every agent in a sidebar,
+// Command agentyard-gui is agentyard's desktop app: every agent in a sidebar,
 // each agent's windows (its harness, shells) as tabs around a live
 // terminal, and the mesh around them: messages between agents, approvals,
 // peers, projects and the daemon's progress.
 //
 // It is a client like the CLI: it drives the daemon through internal/cli
 // and shows Rex windows through internal/rexattach. Closing it stops
-// nothing. It is its own module so Wails (and cgo) stay out of smolmesh.
+// nothing. It is its own module so Wails (and cgo) stay out of agentyard.
 package main
 
 import (
@@ -25,12 +25,12 @@ var debugHook func(app *application.App, win func() application.Window)
 func main() {
 	svc, err := newService()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "smolmesh-gui:", err)
+		fmt.Fprintln(os.Stderr, "agentyard-gui:", err)
 		os.Exit(1)
 	}
 	defer svc.close()
 	app := application.New(application.Options{
-		Name:        "smolmesh",
+		Name:        "agentyard",
 		Description: "Coding agents in microVMs",
 		Services:    []application.Service{application.NewService(svc)},
 		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
@@ -42,7 +42,7 @@ func main() {
 	svc.run()
 
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:            "smolmesh",
+		Title:            "agentyard",
 		Width:            1320,
 		Height:           840,
 		MinWidth:         760,
@@ -77,7 +77,7 @@ func appMenu(app *application.App) *application.Menu {
 	view.AddRole(application.ZoomOut)
 	view.AddSeparator()
 	view.AddRole(application.ToggleFullscreen)
-	if os.Getenv("SMOLMESH_GUI_DEVTOOLS") != "" {
+	if os.Getenv("AGENTYARD_GUI_DEVTOOLS") != "" {
 		view.AddRole(application.OpenDevTools)
 	}
 	g := m.AddSubmenu("Go")

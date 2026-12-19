@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/smolmesh/smolmesh/internal/detect"
+	"github.com/guptap504/agentyard/internal/detect"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,13 +15,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/buildid"
-	"github.com/smolmesh/smolmesh/internal/cli"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/ui"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/buildid"
+	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/ui"
+	"github.com/guptap504/agentyard/internal/wire"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -74,15 +74,15 @@ func newService() (*Service, error) {
 	}, nil
 }
 
-// findCLI is the smolmesh binary the app drives (it starts the daemon with
-// it): $SMOLMESH_BIN, else the one shipped beside the app's own binary (in
+// findCLI is the agentyard binary the app drives (it starts the daemon with
+// it): $AGENTYARD_BIN, else the one shipped beside the app's own binary (in
 // the .app, Contents/MacOS), else the repo's bin/ in development, else
-// smolmesh on PATH.
+// agentyard on PATH.
 func findCLI() (string, error) {
-	if p := os.Getenv("SMOLMESH_BIN"); p != "" {
+	if p := os.Getenv("AGENTYARD_BIN"); p != "" {
 		return p, nil
 	}
-	name := "smolmesh"
+	name := "agentyard"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
@@ -97,7 +97,7 @@ func findCLI() (string, error) {
 	if p, err := exec.LookPath(name); err == nil {
 		return p, nil
 	}
-	return "", errors.New("can't find the smolmesh command: install it, or set SMOLMESH_BIN to its path")
+	return "", errors.New("can't find the agentyard command: install it, or set AGENTYARD_BIN to its path")
 }
 
 func (s *Service) close() {
@@ -152,7 +152,7 @@ func (s *Service) emit(name string, data any) {
 	}
 }
 
-// Info is about the app and the smolmesh it drives.
+// Info is about the app and the agentyard it drives.
 func (s *Service) Info() Info {
 	return Info{Version: cli.Version, CLI: s.cliPath, CLIBuild: s.cliBuild, OS: runtime.GOOS}
 }
@@ -341,7 +341,7 @@ func (s *Service) Down() error {
 	return s.b.Down(s.ctx)
 }
 
-// RestartDaemon replaces the daemon with this smolmesh's build; agents keep
+// RestartDaemon replaces the daemon with this agentyard's build; agents keep
 // running.
 func (s *Service) RestartDaemon() (string, error) {
 	defer s.forceRefresh()
@@ -701,7 +701,7 @@ func (s *Service) SSHTargets() []SSHTarget {
 }
 
 // AddHost sets up another machine over ssh, as the user there, and adds
-// it to mesh.yaml (smolmesh host add); again for one that's there updates
+// it to mesh.yaml (agentyard host add); again for one that's there updates
 // it. Each step goes out as a "host-progress" event as it happens.
 // Cancelling the call stops it.
 func (s *Service) AddHost(ctx context.Context, name, target string, sshArgs []string) (Machine, error) {

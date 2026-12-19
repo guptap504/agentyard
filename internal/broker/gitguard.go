@@ -10,24 +10,24 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/gitguard"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/gitguard"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // The .git watch (PLAN.md §11 decision 8, spikes/11-git-ro). An agent
 // writes its project's .git, so it can plant a config key or hook that
 // runs a command the next time the user runs git in that folder on the
-// Mac. smolmesh's own git turns those off (checkpoint/safe.go); for the
+// Mac. agentyard's own git turns those off (checkpoint/safe.go); for the
 // user's, the broker keeps an accepted snapshot of each project's
 // command-running config and hooks (package gitguard), taken when the
 // agent first starts, and compares it at every turn end, task end and
 // stop, and every Options.GitPoll while the agent runs. A difference is a
 // warning (a progress event, an audit entry, a status line) until the user
-// runs smolmesh git accept. It never holds up a task: agents may add hooks
+// runs agentyard git accept. It never holds up a task: agents may add hooks
 // because they were asked to.
 
 const keyGitGuard = "broker/gitguard/"
@@ -48,7 +48,7 @@ type gitGuard struct {
 	cache    *gitguard.Cache
 	recs     map[string]*gitRecord
 	changes  map[string][]gitguard.Change // Diff(Baseline, Pending), full values
-	reviewed map[string]string            // the fingerprint smolmesh git review last showed
+	reviewed map[string]string            // the fingerprint agentyard git review last showed
 
 	mu     sync.Mutex
 	last   map[string]registry.Live // the live state last seen, for turn and task ends
@@ -256,7 +256,7 @@ func (b *Broker) gitCheckNow(addr, why string) (*gitguard.State, []gitguard.Chan
 	home, _ := os.UserHomeDir()
 	b.gitEvent(addr, progress.Warn, gitguard.WarningText(addr, dir, summary, home), map[string]any{
 		"path": dir, "why": why, "summary": summary, "changes": gitguard.Names(changes), "fingerprint": fp,
-		progress.DetailHint: "smolmesh git review " + addr,
+		progress.DetailHint: "agentyard git review " + addr,
 	})
 	return snap, changes, nil
 }
@@ -277,7 +277,7 @@ func (b *Broker) putGit(addr string) {
 }
 
 // GitWarnings is every project whose .git differs from what was accepted,
-// for smolmesh status: changes named, values cut.
+// for agentyard status: changes named, values cut.
 func (b *Broker) GitWarnings() []gitguard.Warning {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -299,9 +299,9 @@ func (b *Broker) GitWarnings() []gitguard.Warning {
 	return out
 }
 
-// GitReview is smolmesh git review: a fresh snapshot of the project's .git
+// GitReview is agentyard git review: a fresh snapshot of the project's .git
 // and every change from the accepted one, values in full. What it shows is
-// what smolmesh git accept will take.
+// what agentyard git accept will take.
 func (b *Broker) GitReview(addr string) (gitguard.Review, error) {
 	snap, changes, err := b.gitCheckNow(addr, "review")
 	if err != nil {
@@ -317,8 +317,8 @@ func (b *Broker) GitReview(addr string) (gitguard.Review, error) {
 	return b.review(addr, snap, changes), nil
 }
 
-// GitAccept is smolmesh git accept: the project's current .git becomes
-// the accepted one, but only if it's exactly what smolmesh git review last
+// GitAccept is agentyard git accept: the project's current .git becomes
+// the accepted one, but only if it's exactly what agentyard git review last
 // showed (an agent may have changed it since).
 func (b *Broker) GitAccept(addr string) (gitguard.Review, error) {
 	snap, changes, err := b.gitCheckNow(addr, "accept")
@@ -336,10 +336,10 @@ func (b *Broker) GitAccept(addr string) (gitguard.Review, error) {
 	fp := snap.Fingerprint()
 	switch shown := gg.reviewed[addr]; {
 	case shown == "":
-		return gitguard.Review{}, fmt.Errorf("run smolmesh git review %s first: accept takes exactly what review showed you", addr)
+		return gitguard.Review{}, fmt.Errorf("run agentyard git review %s first: accept takes exactly what review showed you", addr)
 	case shown != fp:
 		delete(gg.reviewed, addr)
-		return gitguard.Review{}, fmt.Errorf("%s's .git changed since smolmesh git review showed it: look again (smolmesh git review %s)", addr, addr)
+		return gitguard.Review{}, fmt.Errorf("%s's .git changed since agentyard git review showed it: look again (agentyard git review %s)", addr, addr)
 	}
 	rec := gg.recs[addr]
 	now := b.clk.Now()

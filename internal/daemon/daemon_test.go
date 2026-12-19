@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/broker"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/driver/fake"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/driver/fake"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 func TestLockPID(t *testing.T) {
@@ -41,13 +41,13 @@ func TestLockPID(t *testing.T) {
 
 func TestInstallGuest(t *testing.T) {
 	dir := t.TempDir()
-	src := filepath.Join(t.TempDir(), "smolmesh")
+	src := filepath.Join(t.TempDir(), "agentyard")
 	os.WriteFile(src, []byte("v1"), 0o755)
 	o := Options{Dir: dir, GuestBinary: src}
 	if err := installGuest(o); err != nil {
 		t.Fatal(err)
 	}
-	dst := filepath.Join(dir, "guest", "smolmesh")
+	dst := filepath.Join(dir, "guest", "agentyard")
 	fi, err := os.Stat(dst)
 	if err != nil || fi.Mode().Perm() != 0o755 {
 		t.Fatalf("guest binary: %v %v", fi, err)
@@ -166,7 +166,7 @@ func TestOpenStartFailure(t *testing.T) {
 	start := time.Now()
 	_, err = d.Open(context.Background(), "backend")
 	// Out of disk space is deterministic: not retried until there's room.
-	if err == nil || !strings.Contains(err.Error(), "start failed: no space left") || !strings.Contains(err.Error(), "isn't retried until that's fixed") || !strings.Contains(err.Error(), "smolmesh clean") {
+	if err == nil || !strings.Contains(err.Error(), "start failed: no space left") || !strings.Contains(err.Error(), "isn't retried until that's fixed") || !strings.Contains(err.Error(), "agentyard clean") {
 		t.Fatalf("open: %v", err)
 	}
 	if time.Since(start) > 5*time.Second {
@@ -290,7 +290,7 @@ func TestReloadMesh(t *testing.T) {
 	if err != nil || res["docs"] != "stopped" {
 		t.Errorf("down = %v, %v", res, err)
 	}
-	if msg := d.shutdownMsg(); msg != "shutting down after smolmesh down: every agent is stopped" {
+	if msg := d.shutdownMsg(); msg != "shutting down after agentyard down: every agent is stopped" {
 		t.Errorf("shutdown msg after down = %q", msg)
 	}
 }

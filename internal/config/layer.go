@@ -20,7 +20,7 @@ type Opt[T any] struct {
 func some[T any](v T) Opt[T] { return Opt[T]{V: v, Set: true} }
 
 // Layer is one layer of agent settings: the built-in defaults, mesh.yaml
-// `defaults:`, a repo's .smolmesh.yaml, or a mesh.yaml project entry. The
+// `defaults:`, a repo's .agentyard.yaml, or a mesh.yaml project entry. The
 // resolver (package spec) stacks layers; a key comes from the highest layer
 // that sets it, except egress, ports, mcp and init, which union across
 // layers (PLAN.md §8 "Spec rules").
@@ -81,7 +81,7 @@ type Ephemeral struct {
 	// branch's HEAD, the default) or a ref.
 	Base string `json:"base"`
 	// KeepFailed keeps a failed or cancelled task's worker (VM, clone and
-	// state) until smolmesh discard removes it.
+	// state) until agentyard discard removes it.
 	KeepFailed bool `json:"keep_failed"`
 }
 
@@ -165,7 +165,7 @@ const (
 	IsolationVM     = "vm"     // a smolvm microVM
 	IsolationGVisor = "gvisor" // a rootless gVisor sandbox (P16; not built yet)
 	// IsolationContainer is a dev container: Docker or Podman, through a
-	// devcontainer.json smolmesh writes from the spec (P17).
+	// devcontainer.json agentyard writes from the spec (P17).
 	IsolationContainer = "devcontainer"
 	IsolationNone      = "none" // on the host, as the user
 )
@@ -173,7 +173,7 @@ const (
 // Isolations are the values isolation: may take.
 var Isolations = []string{IsolationVM, IsolationGVisor, IsolationContainer, IsolationNone}
 
-// SecretRef points at a secret on the host. smolmesh reads it at spawn; the
+// SecretRef points at a secret on the host. agentyard reads it at spawn; the
 // value never appears in config, command lines, templates or the VM.
 type SecretRef struct {
 	Scheme string `json:"scheme"` // keychain, env or file
@@ -182,7 +182,7 @@ type SecretRef struct {
 
 func (r SecretRef) String() string { return r.Scheme + ":" + r.Name }
 
-// Harnesses smolmesh knows. claude and agy have adapters; codex not yet.
+// Harnesses agentyard knows. claude and agy have adapters; codex not yet.
 var Harnesses = []string{"claude", "agy", "codex"}
 
 var (
@@ -348,8 +348,8 @@ func parseMCP(d *decoder, n *yaml.Node, w string, l *Layer) {
 	servers := map[string]MCPServer{}
 	d.mapping(n, w, func(name string, k, v *yaml.Node) {
 		what := w + "." + name
-		if name == "smolmesh" {
-			d.errorf(k, "%s: the name smolmesh is reserved for the mesh's own MCP server", what)
+		if name == "agentyard" {
+			d.errorf(k, "%s: the name agentyard is reserved for the mesh's own MCP server", what)
 			return
 		}
 		var s MCPServer

@@ -8,13 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/screen"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/screen"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Hook applies one hook from an agent's socket, received at at (the host
@@ -31,7 +31,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 	if b.stoppedNow(a, b.clk.Now()) {
 		// Stopped, and no start under way: the hook is the old session's
 		// (spooled before the stop, or raced it), or from a harness
-		// smolmesh didn't start. It must not bring the agent back to
+		// agentyard didn't start. It must not bring the agent back to
 		// life (PLAN "Stops and restarts"). A SessionStart still gets its
 		// brief: whoever started it should know the mesh.
 		b.audit(audit.Entry{At: at, Kind: "hook_ignored", Agent: addr, Detail: map[string]any{"event": p.Event, "replayed": p.Replayed, "why": "stopped"}})
@@ -59,9 +59,9 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 				// The mesh changed since the session's brief (or the daemon
 				// restarted, so what it got isn't known): the new one comes
 				// with this prompt, as context, typed into nothing.
-				lead := "smolmesh: your peers changed since your last brief. "
+				lead := "agentyard: your peers changed since your last brief. "
 				if a.briefed == "" {
-					lead = "smolmesh: your current brief, in case your peers changed. "
+					lead = "agentyard: your current brief, in case your peers changed. "
 				}
 				a.briefed = t
 				res.Stdout = lead + b.harnessBrief(a)
@@ -159,7 +159,7 @@ func classifyBox(s *spec.Spec, c driver.Capture) screen.Result {
 var agyToolRE = regexp.MustCompile(`\ba2a_(list_peers|send_task|get_task|check_inbox|reply|cancel_task)\b`)
 
 // harnessBrief is brief in the harness's terms: agy names eager MCP tools
-// mcp_smolmesh_<tool>, and returns a wait=true call at about 2 minutes
+// mcp_agentyard_<tool>, and returns a wait=true call at about 2 minutes
 // (tools.go), after which the reply is typed in. Callers hold mu.
 func (b *Broker) harnessBrief(a *agent) string {
 	t := b.brief(a)
@@ -201,15 +201,15 @@ func (b *Broker) brief(a *agent) string {
 		peers = append(peers, d)
 	}
 	var w strings.Builder
-	fmt.Fprintf(&w, "smolmesh brief (replaces any earlier smolmesh brief): you are `%s`", s.Name)
+	fmt.Fprintf(&w, "agentyard brief (replaces any earlier agentyard brief): you are `%s`", s.Name)
 	if orch {
-		w.WriteString(", an orchestrator in a smolmesh mesh of project agents. You have no project of your own: the projects you coordinate are mounted read-only at /projects/<name>. Read them to plan, but you can't change them; their agents make every change.")
+		w.WriteString(", an orchestrator in a agentyard mesh of project agents. You have no project of your own: the projects you coordinate are mounted read-only at /projects/<name>. Read them to plan, but you can't change them; their agents make every change.")
 	} else {
 		where := "/workspace"
 		if host {
 			where = s.Path // no VM: the folder itself
 		}
-		w.WriteString(", the agent for the project in " + where + ", in a smolmesh mesh of project agents.")
+		w.WriteString(", the agent for the project in " + where + ", in a agentyard mesh of project agents.")
 	}
 	// reads: peeks at projects that aren't peers (peers' mounts are named above).
 	var ro []string
@@ -233,6 +233,6 @@ func (b *Broker) brief(a *agent) string {
 		w.WriteString(" When your work needs a change in a peer's project, don't make it or work around it yourself: delegate it with the a2a_send_task tool (peer, message), saying exactly what you need. Use it too whenever the user asks you to ask, tell or check with a peer, or a question is best answered by the peer that owns that code. It waits for the reply by default; the reply carries a summary, a commit, and any deviations or breaking changes: read those first.")
 	}
 	w.WriteString(" Messages that start with `[a2a · from <agent> · task <id>]` are tasks for you: do the work, then call a2a_reply(task_id, summary, artifacts) once. `[a2a reply · …]` messages are replies to tasks you sent, and `[a2a cancel · …]` cancels a task you have." +
-		" smolmesh task ids look like t-N. a2a_get_task with no id lists your open tasks, a2a_check_inbox shows full message bodies, a2a_list_peers shows peers' live state, and a2a_cancel_task stops a task you sent.")
+		" agentyard task ids look like t-N. a2a_get_task with no id lists your open tasks, a2a_check_inbox shows full message bodies, a2a_list_peers shows peers' live state, and a2a_cancel_task stops a task you sent.")
 	return w.String()
 }

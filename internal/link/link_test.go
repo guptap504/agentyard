@@ -20,8 +20,8 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // fakeLocal is a daemon: it runs each task it's given for a while, then
@@ -689,7 +689,7 @@ func TestStepsGoToTheOwner(t *testing.T) {
 	}
 }
 
-// Each side's hello says which smolmesh it runs; the other's Status has
+// Each side's hello says which agentyard it runs; the other's Status has
 // it. a sends none, as a daemon older than builds in hellos would.
 func TestHelloSaysTheBuild(t *testing.T) {
 	p := newPair(t, nil, nil)
@@ -712,7 +712,7 @@ func TestHelloSaysTheBuild(t *testing.T) {
 }
 
 func TestSSHCommandLine(t *testing.T) {
-	h := config.Host{Name: "devbox", URL: "ssh://me@devbox:2222", Smolmesh: "/opt/smol mesh/bin/smolmesh", Home: "~/.smolmesh-b",
+	h := config.Host{Name: "devbox", URL: "ssh://me@devbox:2222", Agentyard: "/opt/smol mesh/bin/agentyard", Home: "~/.agentyard-b",
 		SSHArgs: []string{"-i", "/k/id"}}
 	args, err := SSHArgs(h)
 	if err != nil {
@@ -724,10 +724,10 @@ func TestSSHCommandLine(t *testing.T) {
 			t.Errorf("ssh args lack %q: %s", want, got)
 		}
 	}
-	if cmd := args[len(args)-1]; cmd != `'/opt/smol mesh/bin/smolmesh' link --stdio --autostart --home ~/.smolmesh-b` {
+	if cmd := args[len(args)-1]; cmd != `'/opt/smol mesh/bin/agentyard' link --stdio --autostart --home ~/.agentyard-b` {
 		t.Errorf("remote command = %s", cmd)
 	}
-	if c := RemoteCommand(config.Host{Name: "d", NoAutostart: true}); c != "smolmesh link --stdio" {
+	if c := RemoteCommand(config.Host{Name: "d", NoAutostart: true}); c != "agentyard link --stdio" {
 		t.Errorf("default remote command = %s", c)
 	}
 	if _, err := SSHArgs(config.Host{Name: "d", URL: "me@d"}); err == nil {
@@ -749,7 +749,7 @@ func TestStdio(t *testing.T) {
 	}
 	var out bytes.Buffer
 	code := Stdio(context.Background(), dir, strings.NewReader(""), &out, nil)
-	if code != ExitNoDaemon || !strings.HasPrefix(out.String(), "\n{") || !strings.Contains(out.String(), `"method":"link_error"`) || !strings.Contains(out.String(), "no smolmesh daemon on this host") {
+	if code != ExitNoDaemon || !strings.HasPrefix(out.String(), "\n{") || !strings.Contains(out.String(), `"method":"link_error"`) || !strings.Contains(out.String(), "no agentyard daemon on this host") {
 		t.Errorf("no daemon: exit %d, %q", code, out.String())
 	}
 	// With a daemon: bytes go both ways.
@@ -833,14 +833,14 @@ func shortTemp(t *testing.T) (string, error) {
 }
 
 func TestAttachSSHArgs(t *testing.T) {
-	h := config.Host{Name: "devbox", URL: "ssh://me@devbox:2222", Smolmesh: "~/bin/smolmesh", Home: "/srv/sm home", SSHArgs: []string{"-i", "/k/id"}}
+	h := config.Host{Name: "devbox", URL: "ssh://me@devbox:2222", Agentyard: "~/bin/agentyard", Home: "/srv/sm home", SSHArgs: []string{"-i", "/k/id"}}
 	args, err := AttachSSHArgs(h, "trainer", "agent", true, "ctrl-]")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := strings.Join(args, " ")
 	want := "-t -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -p 2222 -i /k/id -- me@devbox " +
-		"~/bin/smolmesh attach --home '/srv/sm home' --window agent --read-only --detach-key 'ctrl-]' trainer"
+		"~/bin/agentyard attach --home '/srv/sm home' --window agent --read-only --detach-key 'ctrl-]' trainer"
 	if got != want {
 		t.Fatalf("args:\n got %s\nwant %s", got, want)
 	}
@@ -848,7 +848,7 @@ func TestAttachSSHArgs(t *testing.T) {
 		t.Error("attach is interactive: ssh may need to ask")
 	}
 	args, _ = AttachSSHArgs(config.Host{Name: "d", URL: "ssh://d"}, "x", "", false, `ctrl-\`)
-	if got := args[len(args)-1]; got != "smolmesh attach x" {
+	if got := args[len(args)-1]; got != "agentyard attach x" {
 		t.Errorf("defaults: remote command %q", got)
 	}
 }

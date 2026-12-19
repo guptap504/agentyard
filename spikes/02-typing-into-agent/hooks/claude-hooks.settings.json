@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/opt/smolmesh/hook-relay SessionStart",
+            "command": "/opt/agentyard/hook-relay SessionStart",
             "timeout": 5
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/opt/smolmesh/hook-relay UserPromptSubmit",
+            "command": "/opt/agentyard/hook-relay UserPromptSubmit",
             "timeout": 5
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/opt/smolmesh/hook-relay PreToolUse",
+            "command": "/opt/agentyard/hook-relay PreToolUse",
             "timeout": 5
           }
         ]
@@ -40,7 +40,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/opt/smolmesh/hook-relay PostToolUse",
+            "command": "/opt/agentyard/hook-relay PostToolUse",
             "timeout": 5
           }
         ]
@@ -52,7 +52,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/opt/smolmesh/hook-relay PostToolUseFailure",
+            "command": "/opt/agentyard/hook-relay PostToolUseFailure",
             "timeout": 5
           }
         ]
@@ -64,7 +64,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/opt/smolmesh/hook-relay PermissionRequest",
+            "command": "/opt/agentyard/hook-relay PermissionRequest",
             "timeout": 5
           }
         ]
@@ -76,7 +76,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/opt/smolmesh/hook-relay Notification",
+            "command": "/opt/agentyard/hook-relay Notification",
             "timeout": 5
           }
         ]
@@ -87,7 +87,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/opt/smolmesh/hook-relay Stop",
+            "command": "/opt/agentyard/hook-relay Stop",
             "timeout": 5
           }
         ]
@@ -98,7 +98,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/opt/smolmesh/hook-relay StopFailure",
+            "command": "/opt/agentyard/hook-relay StopFailure",
             "timeout": 5
           }
         ]
@@ -109,7 +109,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/opt/smolmesh/hook-relay SubagentStop",
+            "command": "/opt/agentyard/hook-relay SubagentStop",
             "timeout": 5
           }
         ]
@@ -120,7 +120,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/opt/smolmesh/hook-relay SessionEnd",
+            "command": "/opt/agentyard/hook-relay SessionEnd",
             "timeout": 5
           }
         ]

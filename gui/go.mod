@@ -1,9 +1,9 @@
-module github.com/smolmesh/smolmesh/gui
+module github.com/guptap504/agentyard/gui
 
 go 1.27
 
 require (
-	github.com/smolmesh/smolmesh v0.0.0
+	github.com/guptap504/agentyard v0.0.0
 	github.com/wailsapp/wails/v3 v3.1.0
 )
 
@@ -59,4 +59,4 @@ require (
 	modernc.org/sqlite v1.64.0 // indirect
 )
 
-replace github.com/smolmesh/smolmesh => ../
+replace github.com/guptap504/agentyard => ../

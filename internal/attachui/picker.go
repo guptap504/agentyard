@@ -10,9 +10,9 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/rexattach"
-	"github.com/smolmesh/smolmesh/internal/ui"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/ui"
 )
 
 // PickAgent is one agent in the go-to picker, with its windows (none when
@@ -41,7 +41,7 @@ type PickResult struct {
 }
 
 // Pick shows the go-to picker on the terminal until the user picks a
-// window, asks for a shell or detaches. smolmesh attach runs it between two
+// window, asks for a shell or detaches. agentyard attach runs it between two
 // attaches, with the terminal in raw mode, so it owns the whole screen.
 //
 // It reads keys itself, one read at a time, and sends the terminal no
@@ -57,7 +57,7 @@ func Pick(ctx context.Context, req PickRequest, in io.Reader, out io.Writer, siz
 			}
 		}
 		screen := strings.ReplaceAll(p.render(), "\n", "\r\n")
-		io.WriteString(out, "\x1b[H\x1b[2J\x1b]2;smolmesh: go to\x07"+screen)
+		io.WriteString(out, "\x1b[H\x1b[2J\x1b]2;agentyard: go to\x07"+screen)
 	}
 	peek := func() {
 		cmd := p.peekCmd()

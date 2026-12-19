@@ -1,12 +1,12 @@
 #!/bin/sh
 # P16 setup on the Linux test host, as the ssh user, no root. Run from the Mac:
 #   (cd spikes/16-gvisor && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o bin/g16-arm64 ./g16)
-#   ssh orb mkdir -p smolmesh-spikes/gvisor/bin
-#   scp bin/g16-arm64 orb:smolmesh-spikes/gvisor/bin/g16
-#   scp *.sh mkbundle.py orb:smolmesh-spikes/gvisor/
-#   ssh orb smolmesh-spikes/gvisor/setup.sh
+#   ssh orb mkdir -p agentyard-spikes/gvisor/bin
+#   scp bin/g16-arm64 orb:agentyard-spikes/gvisor/bin/g16
+#   scp *.sh mkbundle.py orb:agentyard-spikes/gvisor/
+#   ssh orb agentyard-spikes/gvisor/setup.sh
 # Fills: bin/runsc (+ gvisor-bin/), images/golang (rootfs), layers/{claude,node,rex},
-# gomodcache, ws/proj/{smolmesh,prom,hello,npmtest}, g16bin/. Every download is checksum-verified.
+# gomodcache, ws/proj/{agentyard,prom,hello,npmtest}, g16bin/. Every download is checksum-verified.
 set -eu
 cd "$(dirname "$0")"
 mkdir -p dl bin layers g16bin ws/proj ws/other logs
@@ -48,12 +48,12 @@ mkdir -p dl/rex && curl -fsSL -o dl/rex/rex_1.0.1_arm64.deb https://pkgs.superlo
 echo "17e27134ab9568cac696ab0661597b4d7789d606fb035dc684b6e2d9e86f280a  dl/rex/rex_1.0.1_arm64.deb" | sha256sum -c -
 rm -rf layers/rex && dpkg-deb -x dl/rex/rex_1.0.1_arm64.deb layers/rex
 
-# 6. Workloads. smolmesh's source comes from the Mac:
-#   git archive --format=tar HEAD -- go.mod go.sum cmd internal | ssh orb 'mkdir -p ~/smolmesh-spikes/gvisor/ws/proj/smolmesh && tar -C ~/smolmesh-spikes/gvisor/ws/proj/smolmesh -xf -'
+# 6. Workloads. agentyard's source comes from the Mac:
+#   git archive --format=tar HEAD -- go.mod go.sum cmd internal | ssh orb 'mkdir -p ~/agentyard-spikes/gvisor/ws/proj/agentyard && tar -C ~/agentyard-spikes/gvisor/ws/proj/agentyard -xf -'
 echo "hello from proj" > ws/proj/README; echo "other project" > ws/other/NOTE
-if [ -d ws/proj/smolmesh ]; then
+if [ -d ws/proj/agentyard ]; then
   (export PATH=$PWD/images/golang/usr/local/go/bin:$PATH GOROOT=$PWD/images/golang/usr/local/go GOMODCACHE=$PWD/gomodcache GOTOOLCHAIN=local GOFLAGS=-mod=mod
-   cd ws/proj/smolmesh && go mod download)
+   cd ws/proj/agentyard && go mod download)
 fi
 mkdir -p ws/proj/hello ws/proj/npmtest
 cat > ws/proj/hello/main.go <<'EOF'

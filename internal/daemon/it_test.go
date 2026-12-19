@@ -4,8 +4,8 @@ package daemon
 // template builder, the Claude adapter) on one agent and no prompts: up,
 // restart (--continue), a daemon restart that adopts the running agent,
 // stop (block closed, VM stopped), and a person closing the window. It
-// needs SMOLMESH_IT=1, smolvm, rex, the guest build (make guest) and
-// SMOLMESH_CLAUDE_TOKEN_FILE (the Keychain is never read in tests).
+// needs AGENTYARD_IT=1, smolvm, rex, the guest build (make guest) and
+// AGENTYARD_CLAUDE_TOKEN_FILE (the Keychain is never read in tests).
 
 import (
 	"bytes"
@@ -20,11 +20,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/creds"
-	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
-	"github.com/smolmesh/smolmesh/internal/ittest"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/ittest"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 func TestITLifecycle(t *testing.T) {
@@ -34,7 +34,7 @@ func TestITLifecycle(t *testing.T) {
 	}
 	_, file, _, _ := runtime.Caller(0)
 	repo := filepath.Join(filepath.Dir(file), "../..")
-	guest := filepath.Join(repo, "bin", "linux-arm64", "smolmesh")
+	guest := filepath.Join(repo, "bin", "linux-arm64", "agentyard")
 	if _, err := os.Stat(guest); err != nil {
 		t.Skip("no guest build: make guest")
 	}
@@ -133,7 +133,7 @@ func TestITLifecycle(t *testing.T) {
 		t.Error("the daemon restart stopped the VM")
 	}
 
-	// smolmesh stop: block closed, VM stopped.
+	// agentyard stop: block closed, VM stopped.
 	if err := c().Stop(ctx, name); err != nil {
 		t.Fatal(err)
 	}

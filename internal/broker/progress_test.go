@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // eventLog collects a broker's progress events.
@@ -165,13 +165,13 @@ func TestProgressColdSpawn(t *testing.T) {
 			infos = append(infos, e.Msg)
 		}
 	}
-	if len(infos) != 2 || !strings.HasPrefix(infos[0], "mounts: /workspace ← ") || !strings.HasSuffix(infos[0], ", and 3 more (/state, /opt/smolmesh, /opt/layers)") ||
+	if len(infos) != 2 || !strings.HasPrefix(infos[0], "mounts: /workspace ← ") || !strings.HasSuffix(infos[0], ", and 3 more (/state, /opt/agentyard, /opt/layers)") ||
 		!strings.HasPrefix(infos[1], "egress: api.anthropic.com") {
 		t.Errorf("vm infos = %q", infos)
 	}
 	for _, e := range evs {
 		if e.Step == progress.StepVM && e.Status == progress.Info && strings.HasPrefix(e.Msg, "mounts:") {
-			if full := e.Str(progress.DetailFull); !strings.Contains(full, "/opt/smolmesh ← ") || !strings.Contains(full, " (ro)") {
+			if full := e.Str(progress.DetailFull); !strings.Contains(full, "/opt/agentyard ← ") || !strings.Contains(full, " (ro)") {
 				t.Errorf("mounts in full = %q", full)
 			}
 		}
@@ -239,11 +239,11 @@ func TestProgressFailure(t *testing.T) {
 	checkSteps(t, evs, []string{"spec ok", "template ok", "vm fail"})
 	e := evs[len(evs)-1]
 	if !e.Final() || !strings.Contains(e.Msg, "start failed (retrying in 30s)") || e.Str(progress.DetailError) != "smolvm machine create: the machine database is busy (STORAGE_ERROR)" ||
-		!strings.Contains(e.Str(progress.DetailHint), "smolmesh log --agent backend") {
+		!strings.Contains(e.Str(progress.DetailHint), "agentyard log --agent backend") {
 		t.Errorf("fail: %q %v", e.Msg, e.Detail)
 	}
 
-	// A failed build points at smolmesh build -v.
+	// A failed build points at agentyard build -v.
 	s, _ := spec.Resolve(h.mesh, "frontend")
 	h.tpl.Forget(s.TemplateHash())
 	h.tpl.Steps = []string{"machine create", "pack create"}
@@ -253,7 +253,7 @@ func TestProgressFailure(t *testing.T) {
 	h.advance(2 * time.Second)
 	evs = log.take("frontend")
 	checkSteps(t, evs, []string{"spec ok", "template start", "template.step start", "template.output info", "template.step ok", "template.step start", "template.step fail"})
-	if e := evs[len(evs)-1]; !strings.Contains(e.Str(progress.DetailHint), "smolmesh build frontend -v") {
+	if e := evs[len(evs)-1]; !strings.Contains(e.Str(progress.DetailHint), "agentyard build frontend -v") {
 		t.Errorf("build fail hint: %v", e.Detail)
 	}
 
@@ -265,7 +265,7 @@ func TestProgressFailure(t *testing.T) {
 	h2.advance(7 * time.Second)
 	evs = log.take("backend")
 	e = evs[len(evs)-1]
-	if e.Step != progress.StepReady || e.Status != progress.Fail || !strings.HasPrefix(e.Msg, "blocked (start_dialog)") || e.Str(progress.DetailHint) != "smolmesh open backend and answer it" {
+	if e.Step != progress.StepReady || e.Status != progress.Fail || !strings.HasPrefix(e.Msg, "blocked (start_dialog)") || e.Str(progress.DetailHint) != "agentyard open backend and answer it" {
 		t.Errorf("blocked start: %s %s %q %v", e.Step, e.Status, e.Msg, e.Detail)
 	}
 }
@@ -332,10 +332,10 @@ func TestProgressSpawnForTask(t *testing.T) {
 
 var update = flag.Bool("update", false, "rewrite the golden files")
 
-// The cold start's events as `smolmesh up` prints them: on a terminal, in
+// The cold start's events as `agentyard up` prints them: on a terminal, in
 // a pipe, and as JSON Lines (testdata/progress-cold.*.golden; go test
 // -update rewrites them). Temp paths read $ROOT (projects) and $HOME (the
-// smolmesh home).
+// agentyard home).
 func TestProgressColdSpawnRendered(t *testing.T) {
 	var log eventLog
 	h := newHarness(t, withEvents(&log), withCredsHarness())

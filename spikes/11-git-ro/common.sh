@@ -1,6 +1,6 @@
 # Shared helpers for P11. Source it: . ./common.sh
 set -euo pipefail
-P11=${P11:-$HOME/.smolmesh-spike/p11}
+P11=${P11:-$HOME/.agentyard-spike/p11}
 TEMPLATE_SRC=${TEMPLATE_SRC:-/tmp/e2e-sm/templates/5754b1d78f08.smolmachine}
 TEMPLATE=$P11/template.smolmachine   # an APFS clone (cp -c): same content hash, so smolvm reuses the existing storage seed
 mkdir -p "$P11"

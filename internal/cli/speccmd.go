@@ -3,22 +3,22 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/smolmesh/smolmesh/internal/setup"
+	"github.com/guptap504/agentyard/internal/setup"
 	"io"
 	"os"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/creds"
-	"github.com/smolmesh/smolmesh/internal/driver/container"
-	"github.com/smolmesh/smolmesh/internal/driver/gvisor"
-	"github.com/smolmesh/smolmesh/internal/layer"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/driver/container"
+	"github.com/guptap504/agentyard/internal/driver/gvisor"
+	"github.com/guptap504/agentyard/internal/layer"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
-// specOutput is `smolmesh spec --json`.
+// specOutput is `agentyard spec --json`.
 type specOutput struct {
 	Spec     *spec.Spec   `json:"spec"`
 	Template templateInfo `json:"template"`
@@ -32,7 +32,7 @@ type templateInfo struct {
 	Inputs spec.TemplateInputs `json:"inputs"`
 }
 
-// runSpec is `smolmesh spec <project>`: the resolved spec, the template
+// runSpec is `agentyard spec <project>`: the resolved spec, the template
 // hash and what a spawn would run.
 func runSpec(args []string, env Env) error {
 	fs := newFlagSet("spec", "spec <project> [--json]", env)
@@ -42,7 +42,7 @@ func runSpec(args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) != 1 {
-		return usagef("spec takes one agent name or address, e.g. smolmesh spec backend")
+		return usagef("spec takes one agent name or address, e.g. agentyard spec backend")
 	}
 	m, err := env.loadMesh()
 	if err != nil {
@@ -232,7 +232,7 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 	for _, f := range p.Render {
 		fmt.Fprintf(w, "     %s  (%s)\n", short(f.Path), f.Purpose)
 	}
-	fmt.Fprintln(w, "4. credentials (references only; smolmesh reads the value on the host at spawn):")
+	fmt.Fprintln(w, "4. credentials (references only; agentyard reads the value on the host at spawn):")
 	for _, c := range p.Credentials {
 		fmt.Fprintf(w, "     %s for %s\n", c.Env, strings.Join(c.Hosts, ", "))
 		fmt.Fprintf(w, "       from   %s\n", c.Source)

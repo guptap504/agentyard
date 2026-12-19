@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/guptap504/agentyard/internal/progress"
 )
 
 var t0 = time.Date(2026, 12, 17, 18, 35, 1, 250e6, time.UTC)

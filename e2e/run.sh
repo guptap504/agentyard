@@ -1,7 +1,7 @@
 #!/bin/sh
 # run.sh <run> [base|base-slow] [watch.py args…]: one scenario-1 run through the real
-# smolmesh binary. Stops everything, resets the fixtures and both agents' state, then
-# `smolmesh up` (backend is resident) and `smolmesh open frontend`, types the one human
+# agentyard binary. Stops everything, resets the fixtures and both agents' state, then
+# `agentyard up` (backend is resident) and `agentyard open frontend`, types the one human
 # prompt into frontend's pane, and watches until it passes or fails. Logs: e2e/logs/<run>.
 set -u
 . "$(dirname "$0")/env.sh"
@@ -13,8 +13,8 @@ log "run $RUN ($BASE): down"
 "$SM" down >> "$RUNLOG" 2>&1
 "$E2E_DIR/reset.sh" "$RUN" "$BASE" >> "$RUNLOG" 2>&1 || { log "reset failed"; exit 1; }
 # Each run starts with an empty audit/state database (the last run's is in its logs).
-rm -f "$SMOLMESH_HOME"/audit.db*
-: > "$SMOLMESH_HOME/smolmeshd.log"
+rm -f "$AGENTYARD_HOME"/audit.db*
+: > "$AGENTYARD_HOME/agentyardd.log"
 log "up"; "$SM" up 2>&1 | tee -a "$RUNLOG"
 log "open frontend"; "$SM" open frontend 2>&1 | tee -a "$RUNLOG"
 "$SM" list | tee -a "$RUNLOG"

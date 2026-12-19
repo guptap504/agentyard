@@ -22,7 +22,7 @@ This half tests the transport with **simulated** hook events (sample hook JSON p
 ### hostd
 
 ```text
-hostd [-dir ~/.smolmesh-spike/agents] [-log events.jsonl] <agent>...   # listen
+hostd [-dir ~/.agentyard-spike/agents] [-log events.jsonl] <agent>...   # listen
 hostd stats events.jsonl                                               # p50/p95 of one-way latency per agent/method/event
 ```
 
@@ -38,7 +38,7 @@ hostd stats events.jsonl                                               # p50/p95
 hook-relay <Event>        < hook-stdin.json    # one "hook" notification, exit 0
 hook-relay SessionStart   < hook-stdin.json    # request; prints the host's reply text to stdout
 hook-relay ping [N]       # N round trips on fresh connections, N on one connection, clock offset
-env: SMOLMESH_SOCK (default /run/smolmesh.sock), SMOLMESH_AGENT (hint only), SMOLMESH_DEBUG=1 (errors to stderr)
+env: AGENTYARD_SOCK (default /run/agentyard.sock), AGENTYARD_AGENT (hint only), AGENTYARD_DEBUG=1 (errors to stderr)
 ```
 
 - Always exits 0, never prints anything except the SessionStart brief. Event name is `argv[1]`, falling back to the input's `hook_event_name`.
@@ -53,20 +53,20 @@ go build -o bin/hostd ./cmd/hostd
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o bin/linux-arm64/hook-relay ./cmd/hook-relay
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o bin/linux-arm64/vsockprobe ./cmd/vsockprobe
 
-mkdir -p ~/.smolmesh-spike/agents ~/.smolmesh-spike/p3
-./bin/hostd -log ~/.smolmesh-spike/p3/events.jsonl sm-p3-a sm-p3-b &    # timeline on stdout
+mkdir -p ~/.agentyard-spike/agents ~/.agentyard-spike/p3
+./bin/hostd -log ~/.agentyard-spike/p3/events.jsonl sm-p3-a sm-p3-b &    # timeline on stdout
 
 for n in sm-p3-a sm-p3-b; do
   smolvm machine create --name $n --image alpine \
-    --mount-socket ~/.smolmesh-spike/agents/$n.sock:/run/smolmesh.sock \
-    -v $PWD/bin/linux-arm64:/opt/smolmesh:ro -v $PWD/samples:/samples:ro \
-    -e SMOLMESH_AGENT=$n
+    --mount-socket ~/.agentyard-spike/agents/$n.sock:/run/agentyard.sock \
+    -v $PWD/bin/linux-arm64:/opt/agentyard:ro -v $PWD/samples:/samples:ro \
+    -e AGENTYARD_AGENT=$n
   smolvm machine start --name $n
 done
 
 # simulated events
 smolvm machine exec --name sm-p3-a -- sh -c '
-  R=/opt/smolmesh/hook-relay; S=/samples
+  R=/opt/agentyard/hook-relay; S=/samples
   $R SessionStart < $S/SessionStart.json            # prints the brief
   $R UserPromptSubmit < $S/UserPromptSubmit.json
   $R PermissionRequest < $S/PermissionRequest.json
@@ -75,17 +75,17 @@ smolvm machine exec --name sm-p3-a -- sh -c '
   $R Notification < $S/Notification-idle.json'
 
 # latency
-smolvm machine exec --name sm-p3-a -- /opt/smolmesh/hook-relay ping 200
+smolvm machine exec --name sm-p3-a -- /opt/agentyard/hook-relay ping 200
 smolvm machine exec --name sm-p3-a -- sh -c 'i=0; while [ $i -lt 200 ]; do
-  /opt/smolmesh/hook-relay UserPromptSubmit < /samples/UserPromptSubmit.json; i=$((i+1)); done'
-./bin/hostd stats ~/.smolmesh-spike/p3/events.jsonl      # subtract the ping clock offset
+  /opt/agentyard/hook-relay UserPromptSubmit < /samples/UserPromptSubmit.json; i=$((i+1)); done'
+./bin/hostd stats ~/.agentyard-spike/p3/events.jsonl      # subtract the ping clock offset
 smolvm machine exec --name sm-p3-a -- sh -c 'time sh -c "i=0; while [ \$i -lt 1000 ]; do
-  SMOLMESH_SOCK=/run/nope.sock /opt/smolmesh/hook-relay Stop < /samples/Stop.json; i=\$((i+1)); done"'
+  AGENTYARD_SOCK=/run/nope.sock /opt/agentyard/hook-relay Stop < /samples/Stop.json; i=\$((i+1)); done"'
 
 # spoofing
-smolvm machine exec --name sm-p3-a -- /opt/smolmesh/vsockprobe whoami 2 6100
-smolvm machine exec --name sm-p3-a -- /opt/smolmesh/vsockprobe scan 1-65535 2      # ~2 min
-smolvm machine exec --name sm-p3-a -- /opt/smolmesh/vsockprobe scan 1-2048 1 3 4
+smolvm machine exec --name sm-p3-a -- /opt/agentyard/vsockprobe whoami 2 6100
+smolvm machine exec --name sm-p3-a -- /opt/agentyard/vsockprobe scan 1-65535 2      # ~2 min
+smolvm machine exec --name sm-p3-a -- /opt/agentyard/vsockprobe scan 1-2048 1 3 4
 
 # cleanup
 kill %1; for n in sm-p3-a sm-p3-b; do smolvm machine stop --name $n; smolvm machine delete --name $n; done
@@ -100,8 +100,8 @@ Environment: macOS arm64, smolvm 1.41.4, Go 1.27.5, guest kernel 6.18.67 aarch64
 ### What the guest sees
 
 ```text
-srwxrwxrwx    1 root     root             0 Dec 17 11:26 /run/smolmesh.sock
-overlay on /run/smolmesh.sock type overlay (rw,...)            # bind of the next line into the container
+srwxrwxrwx    1 root     root             0 Dec 17 11:26 /run/agentyard.sock
+overlay on /run/agentyard.sock type overlay (rw,...)            # bind of the next line into the container
 /proc/net/unix:  ... /run/smolvm/published-sockets/6100.sock   # the guest-side listener smolvm creates
 ```
 
@@ -125,7 +125,7 @@ The workload runs in a container inside the VM (`PID 1 = /run/smolvm/init contai
 (`lat` here includes a ~1.15 ms guest clock offset.) All 5,071 logged messages (hooks and pings) were attributed to the VM they came from. In every record the payload hint, which the guest sets to its own name, matched the socket. The SessionStart round trip printed in the guest:
 
 ```text
-You are `sm-p3-b` in a smolmesh mesh. Peers: `sm-p3-a` (idle). Use a2a_send_task to ask a peer for changes in its project; don't edit other projects yourself.
+You are `sm-p3-b` in a agentyard mesh. Peers: `sm-p3-a` (idle). Use a2a_send_task to ask a peer for changes in its project; don't edit other projects yourself.
 ```
 
 ### Latency
@@ -156,7 +156,7 @@ Whole relay process, wall time per run, from `time` over 1,000 runs in a busybox
 |---|---|
 | socket present, notification | 0.36 ms (0.55 ms in a 200-run loop) |
 | SessionStart request + reply | 0.50 ms |
-| **socket absent** (`SMOLMESH_SOCK=/run/nope.sock`) | **0.30 ms**, exit 0, no output |
+| **socket absent** (`AGENTYARD_SOCK=/run/nope.sock`) | **0.30 ms**, exit 0, no output |
 | path is a plain file (connect refused) | 0.32 ms, exit 0 |
 | `/bin/true` baseline | 0.06 ms |
 
@@ -168,7 +168,7 @@ Under load: 50 relays started at once in one VM all arrived, with one-way latenc
 
 | Situation | Result |
 |---|---|
-| hostd killed (host socket file removed), VM running | Guest `/run/smolmesh.sock` still exists. **connect() succeeds and the write succeeds**, then the connection is reset: `read unix @->/run/smolvm/published-sockets/6100.sock: read: connection reset by peer`. A notification is **lost silently** (relay sees no error). A request (SessionStart, ping) fails fast (<10 ms). Relay exits 0 either way. |
+| hostd killed (host socket file removed), VM running | Guest `/run/agentyard.sock` still exists. **connect() succeeds and the write succeeds**, then the connection is reset: `read unix @->/run/smolvm/published-sockets/6100.sock: read: connection reset by peer`. A notification is **lost silently** (relay sees no error). A request (SessionStart, ping) fails fast (<10 ms). Relay exits 0 either way. |
 | hostd restarted (new socket file, new inode), VM untouched | Works at once: `host says agent="sm-p3-a"`, events attributed correctly. No VM action needed. |
 | `machine stop` + `machine start` | Works: guest path recreated, SessionStart brief returned, ping fine. |
 | Host socket missing at `machine create` and at `machine start` (sm-p3-c) | Create and start both succeed with no warning. Guest path exists (`srwxrwxrwx`); connections reset as above. Starting a hostd for `sm-p3-c` later made it work with **no VM restart**. |
@@ -186,7 +186,7 @@ Under load: 50 relays started at once in one VM all arrived, with one-way latenc
   ```
 - `vsockprobe whoami 2 6100` from sm-p3-a returns `{"agent":"sm-p3-a"}`. From sm-p3-b, the same CID and port return `{"agent":"sm-p3-b"}`. The mapping belongs to each VM's own process, so the same port leads to that VM's own socket.
 - Port 5001 accepts connections but doesn't answer JSON. It looks like smolvm's own guest↔host channel and is the same in every VM. It isn't ours, and it gave no route to another agent's socket.
-- **Result: no way found from sm-p3-a to sm-p3-b's socket.** The payload `agent_hint` is ignored by design. I checked a forged hint only in the host smoke test: `SMOLMESH_AGENT=sm-p3-y` sent on `sm-p3-x.sock` was logged as `sm-p3-x  ... (payload hint "sm-p3-y" ignored)`. I didn't repeat it inside a VM, but the code path is the same.
+- **Result: no way found from sm-p3-a to sm-p3-b's socket.** The payload `agent_hint` is ignored by design. I checked a forged hint only in the host smoke test: `AGENTYARD_AGENT=sm-p3-y` sent on `sm-p3-x.sock` was logged as `sm-p3-x  ... (payload hint "sm-p3-y" ignored)`. I didn't repeat it inside a VM, but the code path is the same.
 
 ## Answers (PLAN.md §10 P3 checks)
 
@@ -202,7 +202,7 @@ Under load: 50 relays started at once in one VM all arrived, with one-way latenc
 ## Proposed plan changes
 
 1. **§4.1 / §5 identity argument holds.** `--mount-socket` works as hoped. No fallback (vsock with our own ports, or a forwarded port plus token) is needed.
-2. **Hooks should be acknowledged requests, not bare notifications.** When the broker is down, the guest's connect *and* write succeed and the line is dropped, so a notification can't tell it was lost. One round trip is ~0.2 ms, so: relay sends every hook as a request, waits ≤ 500 ms for the ack, and on failure appends the line to a guest spool file (e.g. `/run/smolmesh-spool.jsonl`) that the next successful relay run flushes first. Either way, the broker should treat an agent's state as `unknown` after its own restart until the next hook or a Rex capture. Update the spikes/README wire note (`hook` as request; SessionStart reply `{"stdout":…}`).
+2. **Hooks should be acknowledged requests, not bare notifications.** When the broker is down, the guest's connect *and* write succeed and the line is dropped, so a notification can't tell it was lost. One round trip is ~0.2 ms, so: relay sends every hook as a request, waits ≤ 500 ms for the ack, and on failure appends the line to a guest spool file (e.g. `/run/agentyard-spool.jsonl`) that the next successful relay run flushes first. Either way, the broker should treat an agent's state as `unknown` after its own restart until the next hook or a Rex capture. Update the spikes/README wire note (`hook` as request; SessionStart reply `{"stdout":…}`).
 3. **The broker timestamps on receive.** Guest clocks start hundreds of ms off and get stepped later. Keep `sent_ns` for diagnostics only.
 4. **§3 "Where state comes from": add hooks.** `PermissionRequest` (immediate `blocked`), `PostToolUse` (back to `working` after an approval), `Interrupt` (`idle` after Esc, since Stop doesn't fire then), `StopFailure` (`error`), `SessionEnd` (`stopped`). Keep `Notification` for `idle_prompt`/`elicitation_dialog`. This is still to be confirmed by the second half.
 5. **§2.1 / smolvm driver: `--mount-socket` is fixed at `machine create`.** The socket path has to be decided when the instance is created, which is fine because it's derived from the name. It can't be added to a running or stopped machine. The broker may create or recreate the host socket at any time, before or after the VM starts.
@@ -223,20 +223,20 @@ Under load: 50 relays started at once in one VM all arrived, with one-way latenc
 ```json
 {
   "hooks": {
-    "SessionStart":      [ { "hooks": [ { "type": "command", "command": "/opt/smolmesh/hook-relay SessionStart", "timeout": 5 } ] } ],
-    "UserPromptSubmit":  [ { "hooks": [ { "type": "command", "command": "/opt/smolmesh/hook-relay UserPromptSubmit", "timeout": 5 } ] } ],
-    "Stop":              [ { "hooks": [ { "type": "command", "command": "/opt/smolmesh/hook-relay Stop", "timeout": 5 } ] } ],
-    "Notification":      [ { "matcher": "", "hooks": [ { "type": "command", "command": "/opt/smolmesh/hook-relay Notification", "timeout": 5 } ] } ],
-    "PermissionRequest": [ { "matcher": "", "hooks": [ { "type": "command", "command": "/opt/smolmesh/hook-relay PermissionRequest", "timeout": 5 } ] } ],
-    "PostToolUse":       [ { "matcher": "", "hooks": [ { "type": "command", "command": "/opt/smolmesh/hook-relay PostToolUse", "timeout": 5 } ] } ],
-    "SessionEnd":        [ { "hooks": [ { "type": "command", "command": "/opt/smolmesh/hook-relay SessionEnd", "timeout": 5 } ] } ]
+    "SessionStart":      [ { "hooks": [ { "type": "command", "command": "/opt/agentyard/hook-relay SessionStart", "timeout": 5 } ] } ],
+    "UserPromptSubmit":  [ { "hooks": [ { "type": "command", "command": "/opt/agentyard/hook-relay UserPromptSubmit", "timeout": 5 } ] } ],
+    "Stop":              [ { "hooks": [ { "type": "command", "command": "/opt/agentyard/hook-relay Stop", "timeout": 5 } ] } ],
+    "Notification":      [ { "matcher": "", "hooks": [ { "type": "command", "command": "/opt/agentyard/hook-relay Notification", "timeout": 5 } ] } ],
+    "PermissionRequest": [ { "matcher": "", "hooks": [ { "type": "command", "command": "/opt/agentyard/hook-relay PermissionRequest", "timeout": 5 } ] } ],
+    "PostToolUse":       [ { "matcher": "", "hooks": [ { "type": "command", "command": "/opt/agentyard/hook-relay PostToolUse", "timeout": 5 } ] } ],
+    "SessionEnd":        [ { "hooks": [ { "type": "command", "command": "/opt/agentyard/hook-relay SessionEnd", "timeout": 5 } ] } ]
   }
 }
 ```
 
 The first four are the PLAN.md §3 set. `PermissionRequest`, `PostToolUse` and `SessionEnd` are the proposed additions. Consider `Interrupt` and `StopFailure` too, once the second half confirms they exist in the installed Claude version. Hook field facts come from https://code.claude.com/docs/en/hooks.md and are not yet verified against a live Claude.
 
-Second half, in short: mount `bin/linux-arm64` at `/opt/smolmesh:ro` in the Claude template VM, install this settings file, run hostd, drive a real session through prompt → tool permission → approve → stop → idle, and read the timeline. Then ask Claude "what is your smolmesh name?" to confirm SessionStart context.
+Second half, in short: mount `bin/linux-arm64` at `/opt/agentyard:ro` in the Claude template VM, install this settings file, run hostd, drive a real session through prompt → tool permission → approve → stop → idle, and read the timeline. Then ask Claude "what is your agentyard name?" to confirm SessionStart context.
 
 ---
 
@@ -256,7 +256,7 @@ go build -o bin/hostd ./cmd/hostd
 go build -o bin/screenwatch ./cmd/screenwatch
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o bin/linux-arm64/hook-relay ./cmd/hook-relay
 cp -R ../_fixtures/backend ws-backend
-mkdir -p ~/.smolmesh-spike/p3/run2; R=~/.smolmesh-spike/p3/run2
+mkdir -p ~/.agentyard-spike/p3/run2; R=~/.agentyard-spike/p3/run2
 
 # 1. broker first (the socket must exist for mkagent.sh)
 ./bin/hostd -log $R/events.jsonl \
@@ -269,7 +269,7 @@ mkdir -p ~/.smolmesh-spike/p3/run2; R=~/.smolmesh-spike/p3/run2
 # 3. logged-in VM
 WITH_CLAUDE_TOKEN=1 ../05-templates-state/mkagent.sh sm-p3-a $PWD/ws-backend \
   --allow-host api.anthropic.com --allow-host claude.ai --allow-host platform.claude.com --allow-host claude.com \
-  -v $PWD/bin/linux-arm64:/opt/smolmesh:ro -e SMOLMESH_AGENT=sm-p3-a
+  -v $PWD/bin/linux-arm64:/opt/agentyard:ro -e AGENTYARD_AGENT=sm-p3-a
 
 # 4. Rex window, Claude interactive, screen logger with host timestamps
 rex new sm-p3 --window agent --json              # -> block id $B
@@ -280,7 +280,7 @@ rex send -b $B 'smolvm machine exec -it --name sm-p3-a -- claude --model haiku';
 
 # second VM (pre-seeded, two agents at once)
 ./render-settings.sh sm-p3-b
-WITH_CLAUDE_TOKEN=1 ../05-templates-state/mkagent.sh sm-p3-b $PWD/ws-backend-b … -e SMOLMESH_AGENT=sm-p3-b
+WITH_CLAUDE_TOKEN=1 ../05-templates-state/mkagent.sh sm-p3-b $PWD/ws-backend-b … -e AGENTYARD_AGENT=sm-p3-b
 rex window new -s sm-p3 agent-b --json -- smolvm machine exec -it --name sm-p3-b -- claude --model haiku
 
 # API error: live egress change on the running machine
@@ -299,16 +299,16 @@ New/changed code:
 
 | Path | What |
 |---|---|
-| `cmd/hook-relay` | Every hook is now a **request**. Per run: dial (150 ms) → `hello` (acked) → replay the spool → `hook` (acked). The whole run has a **400 ms** budget (SessionStart: 2 s, to wait for the brief). If hello or the hook ack fails, the hook's params are appended (flagged `"replayed":true`, original `sent_ns`) to `SMOLMESH_SPOOL`, default `/state/smolmesh-spool.jsonl`, under `flock`, capped at 8 MiB. The next run that gets a hello ack sends the spool **before** its own hook, so the host sees events in order. Always exits 0, prints only the brief. |
+| `cmd/hook-relay` | Every hook is now a **request**. Per run: dial (150 ms) → `hello` (acked) → replay the spool → `hook` (acked). The whole run has a **400 ms** budget (SessionStart: 2 s, to wait for the brief). If hello or the hook ack fails, the hook's params are appended (flagged `"replayed":true`, original `sent_ns`) to `AGENTYARD_SPOOL`, default `/state/agentyard-spool.jsonl`, under `flock`, capped at 8 MiB. The next run that gets a hello ack sends the spool **before** its own hook, so the host sees events in order. Always exits 0, prints only the brief. |
 | `cmd/hostd` | `hello` → `{"agent","proto":1}`. Hook ack `{}`, SessionStart ack `{"stdout": brief}`. Logs full hook input. Timeline prints the fields that matter (`source/reason/trigger/notification_type/tool_name/error…`). Final state mapping (below). `hostd replay <log>`. `-peers name=desc;…` for the brief, which carries a counter and the `source` so we can see which brief Claude has. |
 | `cmd/screenwatch` | Polls `rex capture --trim` every 40 ms (a capture takes 23 ms p50, 41 ms max), logs every screen change with a host timestamp and a rough class. |
 | `render-settings.sh` | Host-side render of `samples/claude-hooks.settings.json` into `$STATE/claude/settings.json` (keeps other keys). Seeds `$STATE/claude/.claude.json` if it doesn't exist. |
-| `samples/claude-hooks.settings.json` | Final settings, 21 events, all `"/opt/smolmesh/hook-relay <Event>"`, `timeout: 5`, synchronous, no matcher (= all). |
+| `samples/claude-hooks.settings.json` | Final settings, 21 events, all `"/opt/agentyard/hook-relay <Event>"`, `timeout: 5`, synchronous, no matcher (= all). |
 | `results/` | `part2-events.jsonl` (every hook with its full input and host receive time), `part2-timeline.txt` (`hostd replay`), `part2-merged.txt`, `part2-hook-vs-screen.txt`, `part2-marks.jsonl` (when each scenario action was sent), `tl.py`, `lat.py`. |
 
 ### Which hook events exist
 
-The hooks docs (https://code.claude.com/docs/en/hooks, fetched 2026-12-17) list 35 events. I wired every one that can say something about state: `SessionStart, UserPromptSubmit, UserPromptExpansion, PreToolUse, PermissionRequest, PermissionDenied, PostToolUse, PostToolUseFailure, PostToolBatch, Notification, SubagentStart, SubagentStop, Stop, StopFailure, Interrupt, PreCompact, PostCompact, Elicitation, ElicitationResult, TeammateIdle, SessionEnd`. Not wired: `Setup, InstructionsLoaded, PreSkillShellCommand, TaskCreated/Completed, ConfigChange, CwdChanged, DirectoryAdded, FileChanged, Worktree*, Pre/PostModelSwitch` (no state meaning), and `MessageDisplay` (fires per streamed line and can rewrite the display; a possible "streaming" signal, not needed). `claude --help` adds one fact: **`--bare` skips all hooks**, so smolmesh must never launch with it. `Interrupt` exists (docs say since v2.1.335) and is the key addition.
+The hooks docs (https://code.claude.com/docs/en/hooks, fetched 2026-12-17) list 35 events. I wired every one that can say something about state: `SessionStart, UserPromptSubmit, UserPromptExpansion, PreToolUse, PermissionRequest, PermissionDenied, PostToolUse, PostToolUseFailure, PostToolBatch, Notification, SubagentStart, SubagentStop, Stop, StopFailure, Interrupt, PreCompact, PostCompact, Elicitation, ElicitationResult, TeammateIdle, SessionEnd`. Not wired: `Setup, InstructionsLoaded, PreSkillShellCommand, TaskCreated/Completed, ConfigChange, CwdChanged, DirectoryAdded, FileChanged, Worktree*, Pre/PostModelSwitch` (no state meaning), and `MessageDisplay` (fires per streamed line and can rewrite the display; a possible "streaming" signal, not needed). `claude --help` adds one fact: **`--bare` skips all hooks**, so agentyard must never launch with it. `Interrupt` exists (docs say since v2.1.335) and is the key addition.
 
 ## Results
 
@@ -337,7 +337,7 @@ The time in brackets is the scenario action from `results/part2-marks.jsonl`. "s
 ```text
 [17:44:28.663 prompt sent]
 17:44:28.720  UserPromptSubmit   idle->working       screen "esc to interrupt" +37ms
-17:44:30.614  Stop               working->idle       last_assistant_message="I am `sm-p3-a` in the smolmesh mesh, …"
+17:44:30.614  Stop               working->idle       last_assistant_message="I am `sm-p3-a` in the agentyard mesh, …"
 ```
 
 **Tool needing permission → approve** (manual mode, `date > /workspace/stamp.txt && cat …`)
@@ -401,7 +401,7 @@ screen: "⎿  Interrupted · What should Claude do instead?"
 17:49:47.859  SubagentStop  agent_type=""   (the summariser runs as a subagent)
 17:49:47.866  SessionStart  source=compact  ← re-fires, and the brief is re-injected
 17:49:47.868  PostCompact   working->idle   trigger=manual
-screen: "PreCompact [/opt/smolmesh/hook-relay PreCompact] completed successfully" (and PostCompact): the only place our hooks are visible to the user
+screen: "PreCompact [/opt/agentyard/hook-relay PreCompact] completed successfully" (and PostCompact): the only place our hooks are visible to the user
 ```
 
 **`/clear`**: `SessionEnd reason=clear` then 12 ms later `SessionStart source=clear`. **The session id changes** (`cccb779c-…` → `15a7b40d-…`).
@@ -478,7 +478,7 @@ Every hook lands within the screen's sampling error of the change it stands for:
 
 ### Spool and ack (real Claude)
 
-hostd was killed while sm-p3-a was live, and one prompt was answered meanwhile. Claude was unaffected. The guest spool (`~/.smolmesh-spike/state/sm-p3-a/smolmesh-spool.jsonl` on the host, 1019 bytes, owned by the host user through the idmap) held:
+hostd was killed while sm-p3-a was live, and one prompt was answered meanwhile. Claude was unaffected. The guest spool (`~/.agentyard-spike/state/sm-p3-a/agentyard-spool.jsonl` on the host, 1019 bytes, owned by the host user through the idmap) held:
 ```text
 {"event":"UserPromptSubmit","replayed":true,"sent_ns":1797509872755071106}
 {"event":"Stop","replayed":true,"sent_ns":1797509874158996690}
@@ -494,14 +494,14 @@ A replayed event's receive time is not when it happened. Use its `sent_ns` (gues
 
 ### SessionStart brief
 
-hostd replied: ``You are `sm-p3-a` in a smolmesh mesh. Your peers: `frontend`, the React web app in ../frontend that consumes this backend's HTTP API (stopped). Use a2a_send_task … (smolmesh brief #N, source=<source>)``. The relay printed it as plain stdout, which works:
+hostd replied: ``You are `sm-p3-a` in a agentyard mesh. Your peers: `frontend`, the React web app in ../frontend that consumes this backend's HTTP API (stopped). Use a2a_send_task … (agentyard brief #N, source=<source>)``. The relay printed it as plain stdout, which works:
 
 | When | SessionStart `source` | What Claude said it sees (asked "without tools") |
 |---|---|---|
-| startup | `startup` | "I am sm-p3-a in the smolmesh mesh, my peer is frontend (the React app in ../frontend, currently stopped), and I received smolmesh brief #1 from the startup source." |
+| startup | `startup` | "I am sm-p3-a in the agentyard mesh, my peer is frontend (the React app in ../frontend, currently stopped), and I received agentyard brief #1 from the startup source." |
 | `--continue` (after Ctrl-C exit) | `resume` | "Brief #1, source=startup; brief #1, source=resume." (the counter restarted with hostd), so **both** briefs are in context |
 | `/compact` | `compact` | "Brief #2, source=compact; brief #1, source=startup; brief #1, source=resume." (the summary keeps the old ones) |
-| `/clear` | `clear` | "smolmesh brief #3 (source=clear) … It is the only one in my context." |
+| `/clear` | `clear` | "agentyard brief #3 (source=clear) … It is the only one in my context." |
 | `--resume <id>` (after VM stop) | `resume` | (not asked, same event as `--continue`) |
 
 ### Port 5001 (side item)
@@ -520,7 +520,7 @@ Port 5001 is **smolvm's workload-log sink**, `WORKLOAD_LOGS = 5001` in `crates/s
 | Socket survives VM restart | Yes again with Claude (stop under a live session → start → `--resume` → hooks flow, brief returned). |
 | Two VMs, host tells them apart | Yes, with real Claude (sequence above). |
 | Done-when: live `starting → idle → working → blocked → idle` for two VMs | **Met**, with the caveat that `starting` has no hook: it is "spawned, no SessionStart yet". |
-| States hooks can't see (what `rex capture` must supplement) | (1) First-run theme/security/**trust** screens, before SessionStart (fixed by seeding `.claude.json`; keep a capture check for "SessionStart didn't arrive in N s"). (2) **API retries**: ~3 min of "retrying … attempt N/10" while hooks say `working`. (3) Between approving a tool and its PostToolUse. (4) **The VM or `exec` dying**: no hook at all, the pane shows `Error: io operation failed: connection closed`. smolmeshd needs the Rex block's process exit (`child_exited`/`process_changed`) or `smolvm machine status`. (5) The input box (typing, "human active", from P2). (6) Other dialogs that aren't tool permissions (`/model`, `/config`, the ctrl+c-again-to-exit hint) weren't tested and probably fire nothing. |
+| States hooks can't see (what `rex capture` must supplement) | (1) First-run theme/security/**trust** screens, before SessionStart (fixed by seeding `.claude.json`; keep a capture check for "SessionStart didn't arrive in N s"). (2) **API retries**: ~3 min of "retrying … attempt N/10" while hooks say `working`. (3) Between approving a tool and its PostToolUse. (4) **The VM or `exec` dying**: no hook at all, the pane shows `Error: io operation failed: connection closed`. agentyardd needs the Rex block's process exit (`child_exited`/`process_changed`) or `smolvm machine status`. (5) The input box (typing, "human active", from P2). (6) Other dialogs that aren't tool permissions (`/model`, `/config`, the ctrl+c-again-to-exit hint) weren't tested and probably fire nothing. |
 
 ## Event → state (definitive for 2.1.351; implemented in `hostd` `transition`)
 
@@ -550,10 +550,10 @@ Rule 0: a hook whose input has `agent_id` comes from a subagent and doesn't chan
 2. **§3 delivery guards:** "stable idle" also needs `Stop.background_tasks == []` (and no `session_crons`). Otherwise Claude starts its own turn about 0.7 s later and races the paste. A send-confirm of `UserPromptSubmit` within ~100 ms is realistic (observed 50–60 ms).
 3. **§3 `blocked`:** a question (AskUserQuestion) arrives as a `PermissionRequest` with `tool_name=AskUserQuestion`. Use it in the badge text ("backend asks: …", from `tool_input`). Note that the hooks can't tell when an approval *starts* a slow tool. That doesn't matter for delivery.
 4. **§2.1 step 4 (render config):** also render `$STATE/claude/.claude.json` with `hasCompletedOnboarding`, `theme` and `projects["/workspace"].hasTrustDialogAccepted`, only if it's missing. Otherwise a new agent sits on three first-run screens with no hook, and the trust dialog defaults to **"No, exit"**. Also set `permissions.defaultMode` explicitly: 2.1.351 defaults to **auto mode**, which changes how often `blocked` happens.
-5. **§4.1 brief:** the brief re-fires on resume, compact and clear, so copies pile up. Word it to replace earlier ones ("This replaces any earlier smolmesh brief"). Leave out volatile peer state, or date it "as of", and point at `a2a_list_peers` for fresh state.
-6. **Wire (spikes/README):** hooks are acked requests with a `hello` first, done and measured. Add the `replayed:true` flag and the spool path `/state/smolmesh-spool.jsonl` (written by the agent user, so readable afterwards). The relay budget is 400 ms (SessionStart 2 s).
+5. **§4.1 brief:** the brief re-fires on resume, compact and clear, so copies pile up. Word it to replace earlier ones ("This replaces any earlier agentyard brief"). Leave out volatile peer state, or date it "as of", and point at `a2a_list_peers` for fresh state.
+6. **Wire (spikes/README):** hooks are acked requests with a `hello` first, done and measured. Add the `replayed:true` flag and the spool path `/state/agentyard-spool.jsonl` (written by the agent user, so readable afterwards). The relay budget is 400 ms (SessionStart 2 s).
 7. **Broker:** track `session_id` per agent from SessionStart. It changes on `/clear`, and `--resume <id>` needs the latest one (`--continue` also worked here).
-8. **§9 Safety / §4.1 caveat:** host vsock 5001 is smolvm's per-VM log sink, harmless. But smolmesh must never treat `smolvm machine logs` output as trusted, or print it raw to a terminal, because a guest can write anything into it.
+8. **§9 Safety / §4.1 caveat:** host vsock 5001 is smolvm's per-VM log sink, harmless. But agentyard must never treat `smolvm machine logs` output as trusted, or print it raw to a terminal, because a guest can write anything into it.
 9. **smolvm driver:** `machine update --remove-allow-host` works on a running machine but only blocks *new* connections (DNS). Open connections continue. Revoking egress live is therefore not instant.
 
 ## Open questions

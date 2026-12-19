@@ -1,10 +1,10 @@
 {
   "mcpServers": {
-    "smolmesh": {
+    "agentyard": {
       "args": [
         "p9"
       ],
-      "command": "/opt/smolmesh/mcp-tee.sh",
+      "command": "/opt/agentyard/mcp-tee.sh",
       "disabled": false,
       "timeoutSeconds": 600,
       "tools": {

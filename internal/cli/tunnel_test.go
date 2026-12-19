@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/guptap504/agentyard/internal/config"
 )
 
 func TestRexTunnel(t *testing.T) {
@@ -60,7 +60,7 @@ func TestRexTunnel(t *testing.T) {
 	var tn tunnels
 	t.Cleanup(tn.close)
 	h := config.Host{Name: "devbox", URL: "ssh://me@devbox:2222", SSHArgs: []string{"-i", "k"}}
-	addr, err := tn.rexTunnel(context.Background(), env, h, "unix:///home/me/.smolmesh/runtime/rex%20x.sock")
+	addr, err := tn.rexTunnel(context.Background(), env, h, "unix:///home/me/.agentyard/runtime/rex%20x.sock")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,19 +68,19 @@ func TestRexTunnel(t *testing.T) {
 		t.Errorf("addr %q", addr)
 	}
 	a := strings.Join(runs[0], " ")
-	for _, want := range []string{"-N", "ExitOnForwardFailure=yes", "-p 2222", "-i k", ":/home/me/.smolmesh/runtime/rex x.sock", "-- me@devbox"} {
+	for _, want := range []string{"-N", "ExitOnForwardFailure=yes", "-p 2222", "-i k", ":/home/me/.agentyard/runtime/rex x.sock", "-- me@devbox"} {
 		if !strings.Contains(a, want) {
 			t.Errorf("ssh %s: no %q", a, want)
 		}
 	}
 	// Open again: the same tunnel.
-	if again, err := tn.rexTunnel(context.Background(), env, h, "unix:///home/me/.smolmesh/runtime/rex%20x.sock"); err != nil || again != addr || len(runs) != 1 {
+	if again, err := tn.rexTunnel(context.Background(), env, h, "unix:///home/me/.agentyard/runtime/rex%20x.sock"); err != nil || again != addr || len(runs) != 1 {
 		t.Errorf("again: %q %v, %d ssh runs", again, err, len(runs))
 	}
 	// ssh can't forward: its words, and what works instead.
 	fail = true
 	h2 := config.Host{Name: "other", URL: "ssh://other"}
-	if _, err := tn.rexTunnel(context.Background(), env, h2, "/run/rex.sock"); err == nil || !strings.Contains(err.Error(), "cannot listen") || !strings.Contains(err.Error(), "smolmesh attach") {
+	if _, err := tn.rexTunnel(context.Background(), env, h2, "/run/rex.sock"); err == nil || !strings.Contains(err.Error(), "cannot listen") || !strings.Contains(err.Error(), "agentyard attach") {
 		t.Errorf("failed forward: %v", err)
 	}
 	if _, err := tn.rexTunnel(context.Background(), env, h2, ""); err == nil || !strings.Contains(err.Error(), "update") {

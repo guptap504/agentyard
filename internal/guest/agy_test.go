@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // p9Turn is P9's recorded tool turn: the hooks agy 1.5.32 fired for one
-// prompt that called mcp_smolmesh_a2a_ping, in order, with their stdin.
+// prompt that called mcp_agentyard_a2a_ping, in order, with their stdin.
 func p9Turn(t *testing.T) []struct {
 	Label string          `json:"label"`
 	Stdin json.RawMessage `json:"stdin"`
@@ -58,7 +58,7 @@ func TestTranslateAgyP9Turn(t *testing.T) {
 	if ins[1]["prompt"] != `CALL:a2a_ping:{"toolSummary":"ping the broker"}` {
 		t.Errorf("prompt %v: delivery confirmation needs lastUserInput", ins[1]["prompt"])
 	}
-	if ins[2]["tool_name"] != "mcp_smolmesh_a2a_ping" || ins[2]["tool_use_id"] != "ba77bbae-0cfd-4084-894d-0b587ca423a7" {
+	if ins[2]["tool_name"] != "mcp_agentyard_a2a_ping" || ins[2]["tool_use_id"] != "ba77bbae-0cfd-4084-894d-0b587ca423a7" {
 		t.Errorf("PreToolUse %v", ins[2])
 	}
 	for i, m := range ins {
@@ -125,7 +125,7 @@ func TestAgyStateMap(t *testing.T) {
 }
 
 func TestTranslateAgyEdges(t *testing.T) {
-	ev, in := TranslateAgyHook("PostToolUse", json.RawMessage(`{"hookEventName":"PostToolUse","error":"MCP tool call to server \"smolmesh\" timed out after 3m0s","toolCall":{"id":"x","name":"mcp_smolmesh_a2a_send_task"}}`))
+	ev, in := TranslateAgyHook("PostToolUse", json.RawMessage(`{"hookEventName":"PostToolUse","error":"MCP tool call to server \"agentyard\" timed out after 3m0s","toolCall":{"id":"x","name":"mcp_agentyard_a2a_send_task"}}`))
 	if ev != "PostToolUseFailure" || !strings.Contains(string(in), "timed out") {
 		t.Errorf("%s %s", ev, in)
 	}
@@ -153,8 +153,8 @@ func TestAgyOutput(t *testing.T) {
 			} `json:"systemMessage"`
 		} `json:"injectSteps"`
 	}
-	if err := json.Unmarshal([]byte(agyOutput("SessionStart", "smolmesh brief: you are `a`", "Be terse.")), &v); err != nil || len(v.Steps) != 2 ||
-		v.Steps[0].SystemMessage.SystemMessage != "smolmesh brief: you are `a`" || v.Steps[1].SystemMessage.SystemMessage != "Be terse." {
+	if err := json.Unmarshal([]byte(agyOutput("SessionStart", "agentyard brief: you are `a`", "Be terse.")), &v); err != nil || len(v.Steps) != 2 ||
+		v.Steps[0].SystemMessage.SystemMessage != "agentyard brief: you are `a`" || v.Steps[1].SystemMessage.SystemMessage != "Be terse." {
 		t.Errorf("injectSteps %+v %v", v, err)
 	}
 }
@@ -170,10 +170,10 @@ func TestHookAgy(t *testing.T) {
 		var p wire.HookParams
 		fc.m.DecodeParams(&p)
 		if p.Event == "SessionStart" && p.Harness == "agy" {
-			return wire.HookResult{Stdout: "smolmesh brief: you are `frontend`", Instructions: "Reply with diffs."}, nil
+			return wire.HookResult{Stdout: "agentyard brief: you are `frontend`", Instructions: "Reply with diffs."}, nil
 		}
 		if p.Event == "UserPromptSubmit" { // the mesh changed: a new brief with the prompt
-			return wire.HookResult{Stdout: "smolmesh: your peers changed"}, nil
+			return wire.HookResult{Stdout: "agentyard: your peers changed"}, nil
 		}
 		return wire.HookResult{}, nil
 	})

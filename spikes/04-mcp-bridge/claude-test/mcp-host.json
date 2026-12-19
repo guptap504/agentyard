@@ -1,10 +1,10 @@
 {
   "mcpServers": {
-    "smolmesh": {
-      "command": "/Users/prashantgupta/Documents/Coding/probe/smolmesh/spikes/04-mcp-bridge/bin/shim-darwin",
+    "agentyard": {
+      "command": "/Users/prashantgupta/Documents/Coding/probe/agentyard/spikes/04-mcp-bridge/bin/shim-darwin",
       "env": {
-        "SMOLMESH_SOCK": "/Users/prashantgupta/.smolmesh-spike/agents/sm-p4-host.sock",
-        "SMOLMESH_SHIM_LOG": "/Users/prashantgupta/Documents/Coding/probe/smolmesh/spikes/04-mcp-bridge/logs/claude-host-shim.log"
+        "AGENTYARD_SOCK": "/Users/prashantgupta/.agentyard-spike/agents/sm-p4-host.sock",
+        "AGENTYARD_SHIM_LOG": "/Users/prashantgupta/Documents/Coding/probe/agentyard/spikes/04-mcp-bridge/logs/claude-host-shim.log"
       }
     }
   }

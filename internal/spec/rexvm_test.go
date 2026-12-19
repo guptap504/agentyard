@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/guptap504/agentyard/internal/config"
 )
 
 func TestMain(m *testing.M) {
@@ -33,7 +33,7 @@ func TestRexAndTabsKeys(t *testing.T) {
 	if a.TemplateHash() == b.TemplateHash() {
 		t.Error("rex: vm didn't change the template hash")
 	}
-	// A host Rex version smolmesh has no package for: a warning, and no plan.
+	// A host Rex version agentyard has no package for: a warning, and no plan.
 	old := HostRexVersion
 	HostRexVersion = func() string { return "9.9.9" }
 	defer func() { HostRexVersion = old }()
@@ -82,7 +82,7 @@ func TestPlanRexVM(t *testing.T) {
 	}
 	init := p.Template.Files[1].Content
 	for _, want := range []string{
-		"/smolmesh-rex/rex_1.0.1_arm64.deb",
+		"/agentyard-rex/rex_1.0.1_arm64.deb",
 		"https://pkgs.superlogical.com/rex/apt/pool/main/r/rex/rex_1.0.1_arm64.deb",
 		"17e27134ab9568cac696ab0661597b4d7789d606fb035dc684b6e2d9e86f280a  $deb\" | sha256sum -c -",
 		"dpkg -i",
@@ -97,7 +97,7 @@ func TestPlanRexVM(t *testing.T) {
 		}
 	}
 	// The marker is still written last.
-	if i, j := strings.Index(init, "usermod -s"), strings.Index(init, "> /etc/smolmesh-template"); i < 0 || j < i {
+	if i, j := strings.Index(init, "usermod -s"), strings.Index(init, "> /etc/agentyard-template"); i < 0 || j < i {
 		t.Error("the marker must come after the Rex layer")
 	}
 
@@ -130,7 +130,7 @@ func TestTemplateClosedByDefault(t *testing.T) {
 		t.Errorf("build steps = %s", got)
 	}
 	upd := p.Template.Build[3].String()
-	if upd != "smolvm machine update --name smolmesh-build-"+p.Template.Hash+" --outbound-localhost-only" {
+	if upd != "smolvm machine update --name agentyard-build-"+p.Template.Hash+" --outbound-localhost-only" {
 		t.Errorf("update step = %s", upd)
 	}
 }

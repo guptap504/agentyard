@@ -6,11 +6,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/a2a"
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/creds"
+	"github.com/guptap504/agentyard/internal/a2a"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/creds"
 )
 
 // The A2A HTTP endpoint (PLAN.md §4.3), off unless mesh.yaml has a2a:.
@@ -105,7 +105,7 @@ func (d *Daemon) syncA2A(ctx context.Context) {
 		d.a2aFailed(fmt.Sprintf("the endpoint token (%s) can't be read: %v", a2a.TokenSource(d.o.Dir, d.o.UserHome, cfg.Token), err))
 		return
 	} else if generated {
-		d.log.Info("a2a: generated the endpoint token", "file", config.AbbrevPath(a2a.TokenFile(d.o.Dir), d.o.UserHome), "show", "smolmesh a2a token")
+		d.log.Info("a2a: generated the endpoint token", "file", config.AbbrevPath(a2a.TokenFile(d.o.Dir), d.o.UserHome), "show", "agentyard a2a token")
 	}
 	ln, err := a2a.Listen(cfg)
 	if err != nil {

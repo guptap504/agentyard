@@ -14,12 +14,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
-// Card is one agent's record: `smolmesh list --json` prints one per line.
+// Card is one agent's record: `agentyard list --json` prints one per line.
 // It's a superset of the A2A-shaped agent card. Fields are only ever added;
 // absent values are null, never omitted (§8.1).
 type Card struct {
@@ -104,8 +104,8 @@ type WorkerInfo struct {
 	From    string `json:"from,omitempty"` // who sent the task
 	Path    string `json:"path,omitempty"` // its workspace, ~-abbreviated
 	// Note is where the worker is in its life: "landing", "landed
-	// smolmesh/t-1 at 3f2a9c1", "done · touched: close its window to
-	// discard", "kept (keep_failed): smolmesh discard …".
+	// agentyard/t-1 at 3f2a9c1", "done · touched: close its window to
+	// discard", "kept (keep_failed): agentyard discard …".
 	Note string `json:"note,omitempty"`
 }
 
@@ -135,8 +135,8 @@ type Watcher interface {
 	Watch(ctx context.Context, cards []Card, fn func(Card) error) error
 }
 
-// ErrNoDaemon means no smolmesh daemon is reachable.
-var ErrNoDaemon = errors.New("the smolmesh daemon isn't running")
+// ErrNoDaemon means no agentyard daemon is reachable.
+var ErrNoDaemon = errors.New("the agentyard daemon isn't running")
 
 // Offline is the Source used when there's no daemon: nothing is known.
 type Offline struct{}

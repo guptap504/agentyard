@@ -1,6 +1,6 @@
 #!/bin/sh
 # render-settings.sh <agent-name>: from the HOST, before Claude starts, write
-#  - the smolmesh hooks into the agent's Claude user settings
+#  - the agentyard hooks into the agent's Claude user settings
 #    ($STATE/claude/settings.json; non-hook keys kept, "hooks" replaced wholesale)
 #  - if absent, a minimal $STATE/claude/.claude.json that skips the first-run
 #    theme / security-notes / trust-folder screens (P3 part 2: they fire no
@@ -8,7 +8,7 @@
 # Never run while that agent's Claude is running (host<->guest locks aren't shared).
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
-STATE="$HOME/.smolmesh-spike/state/$1"
+STATE="$HOME/.agentyard-spike/state/$1"
 S="$STATE/claude"
 mkdir -p "$S"; chmod 700 "$STATE"
 f="$S/settings.json"

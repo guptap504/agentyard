@@ -19,7 +19,7 @@ import (
 // hour, and only a running host agy refreshes it (about 5 minutes before
 // it expires).
 //
-// smolmesh projects only the access token, into <home>/secrets/
+// agentyard projects only the access token, into <home>/secrets/
 // agy-access-token (0600), which VMs bind with --secret-file and
 // --credential agy=…@daily-cloudcode-pa.googleapis.com,aicode.googleapis.com.
 // The refresh token is never decoded into anything kept, stored, logged or
@@ -108,7 +108,7 @@ func ParseAgyLogin(b []byte) (Login, error) {
 }
 
 // AgyFile reads agy's login record from a file someone else keeps fresh
-// (SMOLMESH_AGY_LOGIN_FILE): a dev and test source, in the Keychain
+// (AGENTYARD_AGY_LOGIN_FILE): a dev and test source, in the Keychain
 // value's format.
 type AgyFile struct {
 	Path string
@@ -124,9 +124,9 @@ func (f AgyFile) Login(context.Context) (Login, error) {
 }
 
 // EnvAgyLoginFile names an agy login file to use instead of the Keychain.
-const EnvAgyLoginFile = "SMOLMESH_AGY_LOGIN_FILE"
+const EnvAgyLoginFile = "AGENTYARD_AGY_LOGIN_FILE"
 
-// AgyFromEnv picks agy's source: an AgyFile if SMOLMESH_AGY_LOGIN_FILE is
+// AgyFromEnv picks agy's source: an AgyFile if AGENTYARD_AGY_LOGIN_FILE is
 // set, else the Keychain via run.
 func AgyFromEnv(getenv func(string) string, run Runner) Source {
 	if p := getenv(EnvAgyLoginFile); p != "" {
@@ -189,7 +189,7 @@ func (c *HostLoginCheck) Fresh(harness string) bool {
 
 // AgyProjectedFresh is HostLogin without the Keychain, for the CLI: whether
 // the host agy login the daemon last projected (its meta, beside the token
-// file) has more than AgyFresh left. `smolmesh spec` shows the default the
+// file) has more than AgyFresh left. `agentyard spec` shows the default the
 // daemon would pick from that.
 func AgyProjectedFresh(home string, now time.Time) func(harness string) bool {
 	return func(harness string) bool {

@@ -72,7 +72,7 @@ func DialControl(ctx context.Context, sock string) (*Control, error) {
 	c.SetReadLimit(1 << 20)
 	hello, _ := json.Marshal(map[string]any{
 		"type": "hello", "api_revision": apiRevision,
-		"client": map[string]string{"kind": "cli", "name": "smolmesh-attach-spike", "version": "0.0.1", "platform": "macos"},
+		"client": map[string]string{"kind": "cli", "name": "agentyard-attach-spike", "version": "0.0.1", "platform": "macos"},
 	})
 	if err := c.Write(ctx, websocket.MessageText, hello); err != nil {
 		return nil, err

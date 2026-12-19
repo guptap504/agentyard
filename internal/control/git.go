@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/smolmesh/smolmesh/internal/gitguard"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/gitguard"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
-// The .git watch (smolmesh git review|accept, status's git_guard).
+// The .git watch (agentyard git review|accept, status's git_guard).
 const (
 	MethodGitReview = "git_review" // AgentParams → gitguard.Review (a GitGuard daemon only)
 	MethodGitAccept = "git_accept" // AgentParams → gitguard.Review

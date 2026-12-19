@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Store is the link's journal, in the daemon's SQLite database (audit.db):

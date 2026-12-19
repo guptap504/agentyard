@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/atomicfile"
 )
 
 // The interception CA is name-constrained to the hosts the proxy may
@@ -45,7 +45,7 @@ func loadCA(dir string, hosts []string) (*ca, error) {
 	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
 	tmpl := &x509.Certificate{
 		SerialNumber:                serial,
-		Subject:                     pkix.Name{CommonName: "smolmesh credential swap (this account only)"},
+		Subject:                     pkix.Name{CommonName: "agentyard credential swap (this account only)"},
 		NotBefore:                   time.Now().Add(-time.Hour),
 		NotAfter:                    time.Now().AddDate(2, 0, 0),
 		IsCA:                        true,

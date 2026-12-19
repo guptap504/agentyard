@@ -5,14 +5,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Progress events about delegations (op task) and agent state (op state),
-// for `smolmesh events` and the daemon log: what happened to each task,
+// for `agentyard events` and the daemon log: what happened to each task,
 // from a2a_send_task to the reply reaching its sender.
 
 // taskEvent emits one task event under agent (the target, or the sender
@@ -38,7 +38,7 @@ func holdKind(act action, why string, st state.State) string {
 	switch {
 	case act == actAsk, strings.HasPrefix(why, "inbound queue"):
 		return "held"
-	case strings.HasPrefix(why, "awaiting smolmesh approve"), why == pausedWhy, strings.HasPrefix(why, "deferred by you"):
+	case strings.HasPrefix(why, "awaiting agentyard approve"), why == pausedWhy, strings.HasPrefix(why, "deferred by you"):
 		return "held"
 	}
 	switch st {
@@ -215,7 +215,7 @@ func (b *Broker) stateEvent(a *agent, old, l registry.Live, starting bool, now t
 		} else if k := a.m.OSCKind(); k != "" {
 			msg += " (" + k + ")"
 		}
-		msg += ": it's waiting for you in its pane (smolmesh open " + a.addr + ")"
+		msg += ": it's waiting for you in its pane (agentyard open " + a.addr + ")"
 	case state.Waiting:
 		msg += " on background tasks"
 	case state.Unknown, state.Error:

@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/clock"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/driver/fake"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/clock"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/driver/fake"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 var t0 = time.Date(2026, 12, 17, 18, 35, 0, 0, time.UTC)
@@ -54,7 +54,7 @@ type harness struct {
 	aud   *audit.Log
 	b     *Broker
 	cfg   Config
-	dir   string // smolmesh home
+	dir   string // agentyard home
 	root  string // project repos
 	mesh  *config.Mesh
 	mu    sync.Mutex

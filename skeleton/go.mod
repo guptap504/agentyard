@@ -1,4 +1,4 @@
-module smolmesh-skeleton
+module agentyard-skeleton
 
 go 1.27
 

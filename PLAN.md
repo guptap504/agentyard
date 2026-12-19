@@ -1,8 +1,8 @@
-# smolmesh — A Mesh of Project Agents on smolvm + Rex
+# agentyard — A Mesh of Project Agents on smolvm + Rex
 
 ## 1. Vision
 
-Every project you work on has an **agent**: a coding harness (Claude Code, `agy`, later Codex) running in its own **smolvm** microVM, bound to that project's folder. It lives in that project's **Rex** session next to your editor and shells. smolmesh links these agents into a **mesh**, so they can hand work to each other safely, on one machine or across machines over SSH.
+Every project you work on has an **agent**: a coding harness (Claude Code, `agy`, later Codex) running in its own **smolvm** microVM, bound to that project's folder. It lives in that project's **Rex** session next to your editor and shells. agentyard links these agents into a **mesh**, so they can hand work to each other safely, on one machine or across machines over SSH.
 
 Three ways it gets used:
 
@@ -10,43 +10,43 @@ Three ways it gets used:
 2. **Agents work while you're elsewhere.** A message arrives for a project you're not looking at. Its agent starts (or wakes), does the task and reports back. You see a badge in Rex.
 3. **An orchestrator session coordinates projects.** You talk to one `lead` agent, which plans across projects and delegates to the project agents. Those agents may also be driven by you directly at the same time.
 
-What smolmesh is not: a terminal multiplexer (that's Rex) or a sandbox (that's smolvm). It is the **identity, delivery and policy layer** between project agents.
+What agentyard is not: a terminal multiplexer (that's Rex) or a sandbox (that's smolvm). It is the **identity, delivery and policy layer** between project agents.
 
 | Layer | Owner | Gives us |
 |---|---|---|
 | Workspace & terminals | **Rex** | A session per project, windows/panes, `rex send`/`capture`/`events`, agent status, persistence, remote hosts over `ssh://` |
 | Isolation | **smolvm** | 1 microVM per agent, folder mounts, egress allowlist, credential substitution, host-socket bridging, checkpoints |
-| Mesh | **smolmesh** | Agent cards, peer ACLs, inboxes, delivery decisions, replies, loop/budget limits, approvals, audit, multi-host links |
+| Mesh | **agentyard** | Agent cards, peer ACLs, inboxes, delivery decisions, replies, loop/budget limits, approvals, audit, multi-host links |
 
 ---
 
 ## 2. Model
 
-- **Project:** a folder on some host (`~/code/backend`), with an optional `.smolmesh.yaml` checked into the repo.
+- **Project:** a folder on some host (`~/code/backend`), with an optional `.agentyard.yaml` checked into the repo.
 - **Agent:** one per project, made of a harness, a smolvm machine (`<project>-agent`) with the folder mounted at `/workspace`, and a Rex window labelled `agent` in the project's Rex session.
 - **Rex session per project:** e.g. `backend`, holding windows `agent`, `nvim` and `shell`. This is your existing tmux habit, moved to Rex.
-- **Every tab in a project's session runs in that project's VM.** That includes tabs you open yourself with Rex's "new tab", not just the ones smolmesh opens. A shell next to the agent must see what the agent sees: the same OS, tools, PATH and egress. Otherwise a command that works for the agent fails in your tab, or the reverse, with nothing on screen to say why. A Mac shell appears only if you ask for one (`smolmesh shell --host`, or `host: true` on a `windows:` entry). See §5 for how, and open decision 7 for the build output both sides share.
-- **Mesh:** the set of projects registered with your smolmesh daemon(s), plus who may talk to whom. It is personal config, not checked into any repo.
+- **Every tab in a project's session runs in that project's VM.** That includes tabs you open yourself with Rex's "new tab", not just the ones agentyard opens. A shell next to the agent must see what the agent sees: the same OS, tools, PATH and egress. Otherwise a command that works for the agent fails in your tab, or the reverse, with nothing on screen to say why. A Mac shell appears only if you ask for one (`agentyard shell --host`, or `host: true` on a `windows:` entry). See §5 for how, and open decision 7 for the build output both sides share.
+- **Mesh:** the set of projects registered with your agentyard daemon(s), plus who may talk to whom. It is personal config, not checked into any repo.
 - **Orchestrator:** an agent with no project of its own. It has read-only mounts of the projects it coordinates and may message all of them. It gets its own Rex session, `mesh`.
 
 ### Agent lifecycle
 
 | `lifecycle` | Behaviour |
 |---|---|
-| `resident` | Started by `smolmesh up` (or when you open the project) and kept running. |
-| `on-demand` (default) | Started when a message arrives or you open it, and then left running. Adding a project in the app starts it straight away (`smolmesh add` doesn't). |
+| `resident` | Started by `agentyard up` (or when you open the project) and kept running. |
+| `on-demand` (default) | Started when a message arrives or you open it, and then left running. Adding a project in the app starts it straight away (`agentyard add` doesn't). |
 | `ephemeral` (later) | A fresh VM copy per task, discarded afterwards. For parallel throwaway workers. |
 
-**smolmesh never stops or restarts a running agent on its own.** Once an agent is up, whoever started it, it keeps running until you stop it (`smolmesh stop <project>`, or by closing its window):
-- **Spec or template changes** never restart a live agent. `smolmesh status` marks it `stale (spec changed)`, and the change applies on the next start or `smolmesh restart <project>`. While it's stale, its status lists the changes (`changes`) and says whether applying them needs a new VM (`new_vm`, with the reason); the app shows both above its terminal.
+**agentyard never stops or restarts a running agent on its own.** Once an agent is up, whoever started it, it keeps running until you stop it (`agentyard stop <project>`, or by closing its window):
+- **Spec or template changes** never restart a live agent. `agentyard status` marks it `stale (spec changed)`, and the change applies on the next start or `agentyard restart <project>`. While it's stale, its status lists the changes (`changes`) and says whether applying them needs a new VM (`new_vm`, with the reason); the app shows both above its terminal.
 - **A restart keeps the VM.** `restart` stops the harness and starts it again with `--continue` in the same VM, so its shells, servers and anything installed in it carry on. That covers model, permissions, instructions, MCP servers, session and auth. The VM is replaced only when the spec needs a different one:
   - **its template changed:** image, setup commands (`init`), `mcp_packages` or the harness version;
   - **its create args changed:** the folders it mounts (`reads`, tool layers), `egress`, `ports`, `cpus` or `memory`;
   - **`rex: vm` only:** the Rex server inside it died, and only a VM start brings it back.
 
   Then the VM is stopped and recreated from the template: its shells close, and anything installed outside `/workspace` and the agent's state is lost. The restart's first step says which case it is, and the app asks first. Apart from that, only `stop`, `down` and `idle_timeout` stop a VM (a stop keeps its disk), and stopping and starting is the way to reboot one on purpose.
-- **Idle stop is opt-in.** `idle_timeout` is off by default. If you set it, it applies only to agents smolmesh started for a message that you have never focused or typed into. An agent you've touched is never stopped automatically.
-  - **What counts as a touch:** focusing its block, typing a prompt into it, or `smolmesh open`. A touch lasts until the agent is stopped, and it survives daemon restarts.
+- **Idle stop is opt-in.** `idle_timeout` is off by default. If you set it, it applies only to agents agentyard started for a message that you have never focused or typed into. An agent you've touched is never stopped automatically.
+  - **What counts as a touch:** focusing its block, typing a prompt into it, or `agentyard open`. A touch lasts until the agent is stopped, and it survives daemon restarts.
   - **What blocks the stop:** any open task to or from the agent, or anything queued.
   - **Never stopped this way:** `resident` agents.
   - **The record:** the stop event reads "stopped after N min idle (idle_timeout)", with an `idle_stopped` audit entry.
@@ -62,22 +62,22 @@ The spec splits into three tiers by how often each part changes, so a model chan
 
 | Tier | Contains | Lives in | Changes when |
 |---|---|---|---|
-| **Template** (slow, cached) | Base image, harness binary at a pinned version (claude / agy / codex), language toolchains, MCP server packages | A packed smolvm image, `~/.smolmesh/templates/<hash>.smolmachine`, named by hash only so projects with the same toolchain share one. Built with Smolfile `init` then `pack create --from-vm` | `toolchain:` changes, including `harness_version` (keyed by hash) |
+| **Template** (slow, cached) | Base image, harness binary at a pinned version (claude / agy / codex), language toolchains, MCP server packages | A packed smolvm image, `~/.agentyard/templates/<hash>.smolmachine`, named by hash only so projects with the same toolchain share one. Built with Smolfile `init` then `pack create --from-vm` | `toolchain:` changes, including `harness_version` (keyed by hash) |
 | **Rendered config** (fast, every start) | Model, MCP server list, permissions, hooks, extra instructions, mounts, egress, credentials, peers | Generated by the harness adapter into the agent's state dir, plus smolvm flags | Any spec edit. It applies on the next start, with no rebuild |
-| **Agent state** (persistent) | Harness session history, `login`-mode credentials, harness memory, OAuth for remote MCP servers | Host dir `~/.smolmesh/state/<project>/` (`0700`), mounted into the VM (e.g. `CLAUDE_CONFIG_DIR`) | Never reset by a rebuild. `smolmesh reset <project>` wipes it |
+| **Agent state** (persistent) | Harness session history, `login`-mode credentials, harness memory, OAuth for remote MCP servers | Host dir `~/.agentyard/state/<project>/` (`0700`), mounted into the VM (e.g. `CLAUDE_CONFIG_DIR`) | Never reset by a rebuild. `agentyard reset <project>` wipes it |
 
 Rules:
 - **Templates never contain secrets or logins.** They hold toolchain only, so they're safe to cache, share and copy to other hosts.
-- **`smolmesh-guest` is mounted, not baked:** the host's own binary, mounted read-only at `/opt/smolmesh`, as in the spikes. Guest and daemon then always speak the same wire version, and upgrading smolmesh never rebuilds a template.
+- **`agentyard-guest` is mounted, not baked:** the host's own binary, mounted read-only at `/opt/agentyard`, as in the spikes. Guest and daemon then always speak the same wire version, and upgrading agentyard never rebuilds a template.
 - **Tool layers are shared folders, not template content** (P13, P14). The harness at a pinned version and the toolchains `detect` knows (Go, Node, pnpm, yarn, Rust, Python, uv) are layers: `toolchain.layers: [go@1.27.5, node@26.15.1, rust@1.100.1, python@3.13]`, plus `claude@<harness_version>` automatically.
-  - **Storage:** each layer is filled once into `~/.smolmesh/layers/<name>-<version>-<arch>-<recipe hash>/` and mounted read-only at `/opt/layers` in every VM that uses it. The agent's `PATH` (and `SMOLMESH_PATH`, which the template's profile hook puts back for login shells) picks its own.
+  - **Storage:** each layer is filled once into `~/.agentyard/layers/<name>-<version>-<arch>-<recipe hash>/` and mounted read-only at `/opt/layers` in every VM that uses it. The agent's `PATH` (and `AGENTYARD_PATH`, which the template's profile hook puts back for login shells) picks its own.
   - **Rust, Python and uv layers.** Rust: rustup's minimal profile with rustfmt and clippy, into a throwaway rustup home; the layer keeps the toolchain folder only, and agents run its `cargo` and `rustc` directly, with no rustup proxy that would write to the read-only folder. Crates go to the agent's own `~/.cargo`. Python: a standalone CPython installed by uv (a minor such as `3.13` caches its newest patch). It's marked `EXTERNALLY-MANAGED`, so `pip install` outside a venv says to make one instead of failing on the read-only folder. Its bundled terminfo is dropped, since it has both `x` and `X` and a case-insensitive host disk can't keep both; curses uses the system's. uv is its own layer, which also fixes detection's uv download, which was arm64-only. A Rust channel (`stable`, `nightly-…`) or a non-CPython `.python-version` still installs through `init`. Checked live on this Mac: Rust filled in 17 s (526 MB) and Python in 5 s (73 MB). A Rust and a Python project shared one template. `cargo run`, rustfmt and clippy worked, as did `venv`, ssl, sqlite3, curses and ctypes, and pip refused the layer with the externally-managed message.
   - **Python environments: uv, pyenv or conda**, each a layer. Detection picks conda for an `environment.yml`, else uv. The user can choose with `add --python`, `detect --python`, a Python choice in the add dialog, or one in the settings sheet's Advanced tab. Saving a different one there re-runs detection with it, which swaps the layers and hosts. `uv`: `python@` (standalone CPython) plus `uv@`. `pyenv@<3.x>`: pyenv v2.9.1 and CPython built by it (55 s, 349 MB), with pyenv's global version set. Its shims and the scripts' `#!` lines name its path, so it is a **fixed** layer: the fill installs straight into `/opt/layers/<key>` on the fill VM's disk (without the read-only `/opt/layers` mount) before the usual copy and compare. Its Python links readline, so `libreadline8t64` joined the base (format 8). Tk is left out, because agents have none. `conda@26.9.4-2`: Miniforge, also fixed, since conda writes its prefix into files (21 s, 437 MB). The base env is read-only; `CONDA_ENVS_PATH` and `CONDA_PKGS_DIRS` point at the agent's `~/.conda`, and `conda.anaconda.org` is added to its egress. Checked live: pyenv's stdlib all loads with no unlinked library, a venv's pip works, and pyenv follows `.python-version`. In a VM allowed only `conda.anaconda.org`, `conda create -n t python=3.12` made `~/.conda/envs/t` with 3.12.16.
   - **Base packages include `make`, `build-essential` and `vim`** (format 7). Seen live: tessera's template differed from a toolchain-less one only by `apt-get install make` (83 MB each), and every Rust project installed build-essential itself. Now detection doesn't ask for base packages, and an `init` step that only apt-installs them is left out of the template and its hash. The cost is 82 MB per template (165 MB instead of 83 MB); checked live, `cc` builds and runs a C program in it. Rust is now a layer too (below).
   - **Template:** only the image, base packages, your `init` and MCP packages. Agents with different toolchains share one template, and a new combination costs no build. Measured: template 79 MB instead of 228–303 MB, and 246 MB unpacked instead of 822 MB.
-  - **Filling:** the recipe runs as root in a short-lived VM made from the template (`smolmesh-layer-<key>`), with an egress allowlist of the recipe's hosts only. It installs onto the VM's own Linux disk first, then copies into the host folder. The copy must match file for file (type, mode, size, link target). A host whose folders can't keep what Linux wrote, such as one with names that differ only in case on a case-insensitive disk, fails the fill and says what differed. Measured: Claude 61 s (its installer's download), Go 18 s, each once.
+  - **Filling:** the recipe runs as root in a short-lived VM made from the template (`agentyard-layer-<key>`), with an egress allowlist of the recipe's hosts only. It installs onto the VM's own Linux disk first, then copies into the host folder. The copy must match file for file (type, mode, size, link target). A host whose folders can't keep what Linux wrote, such as one with names that differ only in case on a case-insensitive disk, fails the fill and says what differed. Measured: Claude 61 s (its installer's download), Go 18 s, each once.
   - **Kept in the template:** agy, Claude at `latest` or `stable`, and anything installed with `init`.
-  - **`smolmesh clean`** removes layers no agent lists, and a fill's leftovers. It keeps every layer while a running VM the mesh doesn't know might be using it.
+  - **`agentyard clean`** removes layers no agent lists, and a fill's leftovers. It keeps every layer while a running VM the mesh doesn't know might be using it.
 - **`cpus` and `memory` are create-time settings** (`resources:`), not part of the template hash. Changing them recreates the instance (about 0.5 s) instead of rebuilding the template (about a minute).
 - **The instance is disposable.** `<project>-agent` is created from the template plus runtime flags. It is started on demand and, if the template hash has changed, recreated at its next start, never while running. Nothing on its own disk matters except caches.
 - **The repo's own harness config still applies.** `/workspace/.mcp.json`, `/workspace/.claude/settings.json` and `CLAUDE.md` are in the mounted folder, and the harness reads them as usual. The spec only adds agent-level settings on top. Don't duplicate them.
@@ -85,18 +85,18 @@ Rules:
 
 #### Spawn sequence (message arrives for a stopped `backend`)
 
-1. Resolve the spec: `backend/.smolmesh.yaml`, then personal overrides in `mesh.yaml`, then defaults. Compute the template hash. A pinned harness is a tool layer, keyed by its version. An unpinned one is installed into the template, so its version is part of the hash.
+1. Resolve the spec: `backend/.agentyard.yaml`, then personal overrides in `mesh.yaml`, then defaults. Compute the template hash. A pinned harness is a tool layer, keyed by its version. An unpinned one is installed into the template, so its version is part of the hash.
 2. **Template missing or stale:** build it. This takes about a minute (P5), so the message waits in the queue and the sender sees `backend: building…`. Then fill any missing layer (seconds plus its download, once).
-3. **Instance:** recreating costs about 0.5 s against 0.27 s for a warm start (P5). So `machine start` if the instance's `smolmesh.template=<hash>` label matches. Otherwise delete it, `machine create --name backend-agent --from <template>`, then start. The runtime flags override what the pack carries, and these must always be passed:
+3. **Instance:** recreating costs about 0.5 s against 0.27 s for a warm start (P5). So `machine start` if the instance's `agentyard.template=<hash>` label matches. Otherwise delete it, `machine create --name backend-agent --from <template>`, then start. The runtime flags override what the pack carries, and these must always be passed:
    - `-u agent`, or exec defaults to root;
    - **an explicit egress allowlist**, since the pack carries network-on and there's no network-off instance;
-   - `--label smolmesh.template=<hash>`;
+   - `--label agentyard.template=<hash>`;
    - `-v` for the workspace, state and reads;
    - `--mount-socket`, which is create-only;
    - the credential flags from §6.
 4. **Render the harness config into the state dir from the host, before the harness starts.** Host and guest don't share file locks (P5), so never render into a live session. For Claude:
-   - `settings.json` with the smolmesh hooks (§3) and an explicit permission mode, because Claude 2.1.351 defaults to auto mode. When permissions are skipped (`bypassPermissions`), also render `disableAutoMode: "disable"`, `skipDangerousModePermissionPrompt` and `bypassPermissionsModeAccepted`. Without the last two, Claude stops on a bypass warning whose default answer is "No, exit" (e2e). Otherwise a "Make auto mode your default?" dialog appears after SessionStart, and its default answer switches the agent to auto mode (skeleton). Seeding `.claude.json` doesn't prevent it;
-   - a git identity per agent (e.g. `backend (smolmesh) <…>`), since the template has none;
+   - `settings.json` with the agentyard hooks (§3) and an explicit permission mode, because Claude 2.1.351 defaults to auto mode. When permissions are skipped (`bypassPermissions`), also render `disableAutoMode: "disable"`, `skipDangerousModePermissionPrompt` and `bypassPermissionsModeAccepted`. Without the last two, Claude stops on a bypass warning whose default answer is "No, exit" (e2e). Otherwise a "Make auto mode your default?" dialog appears after SessionStart, and its default answer switches the agent to auto mode (skeleton). Seeding `.claude.json` doesn't prevent it;
+   - a git identity per agent (e.g. `backend (agentyard) <…>`), since the template has none;
    - the MCP config;
    - `.claude.json` seeded with onboarding done and `/workspace` trusted. Otherwise there are three first-run screens, and no hook fires before trust. The trust dialog's default is "No, exit";
    - the credential placeholder (§6).
@@ -109,7 +109,7 @@ Rules:
 6. The `SessionStart` hook reports to the broker, and the broker replies with the brief (§4.1). The agent is `starting` from spawn until SessionStart, and `working` once UserPromptSubmit arrives. **Start check:** the input box must read empty within about 5 s of SessionStart. Otherwise a first-run dialog is up while the hooks say idle, and the agent counts as `blocked`.
 
 **Recovery** (P1):
-- **Rex restart:** this kills every exec client and the Claude inside it, though the VM keeps running. Rex restores the layout with plain shells, and smolmeshd sees this from Rex events and relaunches `claude --continue`, which is back in about 0.3 s.
+- **Rex restart:** this kills every exec client and the Claude inside it, though the VM keeps running. Rex restores the layout with plain shells, and agentyardd sees this from Rex events and relaunches `claude --continue`, which is back in about 0.3 s.
 - **VM stops or the exec dies:** no hook fires; the broker sees the agent block's `child_exited`. `machine start` plus `--continue` restores everything except the in-flight turn, about 4 s in total. The broker re-delivers that turn's message.
 
 **Session continuity** is set by `session:` in the spec. `resume` continues the agent's last conversation, keeping its context. `fresh` starts a new conversation per task, which keeps context small and is better for on-demand workers. Either way the conversation history stays in the agent's state dir.
@@ -134,7 +134,7 @@ The broker owns every message. There are two ways to get one into an agent:
 | `error` | either | Queue it, and raise a badge |
 | `unknown` (the broker just restarted, or the signals disagree) | either | Queue until the next hook settles it |
 
-`inbound` policies. "Human active" is defined below. An `ask` shows a Rex badge, and you accept with `smolmesh accept` or a key binding.
+`inbound` policies. "Human active" is defined below. An `ask` shows a Rex badge, and you accept with `agentyard accept` or a key binding.
 
 | Policy | You're human-active in the pane | Pane focused, but the box is empty and still | Pane not focused |
 |---|---|---|---|
@@ -151,12 +151,12 @@ Guards on every send (P2: 100 scripted sends gave 0 corrupted prompts, 0 duplica
 6. **Confirm via the `UserPromptSubmit` hook carrying the task header, never the screen.** Pastes of more than 3 lines (or about 1000 characters) collapse into a `[Pasted text #N]` chip, which hides the header. Retry once only if no such hook arrives.
 7. **No hazardous keys:** never send Ctrl-C (a second one exits Claude) or Esc (Esc-Esc opens Rewind).
 8. **Seen replies aren't typed:** a reply the sender already read through `a2a_get_task` or `a2a_check_inbox` is marked seen, and its queued typed delivery is dropped. In the skeleton, a duplicate cost a wasted turn.
-9. **Badge:** every typed task also gets a smolmesh badge on the target with a one-line summary. Typed tasks always collapse into a `[Pasted text]` chip, so the pane alone doesn't say what arrived.
+9. **Badge:** every typed task also gets a agentyard badge on the target with a one-line summary. Typed tasks always collapse into a `[Pasted text]` chip, so the pane alone doesn't say what arrived.
 10. **Size:** large bodies submit intact. Past a configurable size, paste a notice ("…run `a2a_check_inbox` for the full task") and serve the body over MCP.
 
 **Where state comes from** (P3; the full map is in `spikes/03-hooks-over-socket`). Four signals are combined:
 
-1. **smolmesh's hooks in the VM.** They are acked requests, spooled in the guest while the broker is down and replayed in order. The host timestamps them on receipt.
+1. **agentyard's hooks in the VM.** They are acked requests, spooled in the guest while the broker is down and replayed in order. The host timestamps them on receipt.
 
    | Hook | State |
    |---|---|
@@ -186,11 +186,11 @@ Rules for combining them:
 
 A person is **at the pane** when either:
 - a Rex app client is attached to the session, and the agent's window and block are focused; or
-- a terminal attached with `smolmesh attach` owns the agent's block (P12). The block's `owner` in `session.view` is a connected client named `smolmesh attach`, whatever Rex.app shows. A `--read-only` attach takes no ownership, so it doesn't count.
+- a terminal attached with `agentyard attach` owns the agent's block (P12). The block's `owner` in `session.view` is a connected client named `agentyard attach`, whatever Rex.app shows. A `--read-only` attach takes no ownership, so it doesn't count.
 
 **Background-task replies ignore the `inbound` policy.** They are Claude's own turns, not typed input. The skeleton confirmed they never submit, merge with or clear half-typed text in the box. If that ever needs control, the broker holds the call's answer.
 
-**Badges:** smolmesh's own badges (e.g. "2 queued") are a child status record (`id=smolmesh`), written to the guest pty by a separate `machine exec`. They never overwrite Claude's own record.
+**Badges:** agentyard's own badges (e.g. "2 queued") are a child status record (`id=agentyard`), written to the guest pty by a separate `machine exec`. They never overwrite Claude's own record.
 
 ---
 
@@ -201,7 +201,7 @@ A person is **at the pane** when either:
 **There's no central MCP server. The broker is central, and every agent has its own thin MCP endpoint.**
 
 ```text
-claude (backend VM) ──stdio──▶ smolmesh guest mcp ──/run/smolmesh.sock──▶ smolmeshd broker ◀── same, from every other VM
+claude (backend VM) ──stdio──▶ agentyard guest mcp ──/run/agentyard.sock──▶ agentyardd broker ◀── same, from every other VM
                                (per-agent shim,      (bridged host socket:
                                 no state)             the path *is* the identity)
 ```
@@ -209,18 +209,18 @@ claude (backend VM) ──stdio──▶ smolmesh guest mcp ──/run/smolmesh.
 - **Registry = config, not liveness.** The broker builds the registry from `mesh.yaml` (which projects exist, plus peers) and each project's spec (description, harness, host). It then adds live state from hooks and Rex (`stopped` / `starting` / `idle` / `working` / `blocked`). Stopped agents are still discoverable, because sending them a message spawns them (§2.1). Agents don't announce themselves; the broker already knows the mesh.
 - **Agent cards:** `{name, address (backend or trainer@devbox), description, harness, state, accepts (inbound policy), approval_required}`, shaped like A2A Agent Cards so they can be served over HTTP later.
 - **Filtered per caller:** `a2a_list_peers()` returns only the cards the caller's `peers` ACL allows. An agent can't discover agents it isn't allowed to message.
-- **Told at startup:** the `SessionStart` hook (whose output Claude Code adds to context) injects a short brief: *"You are `frontend` in a smolmesh mesh. Peers: `backend`, the Go/Postgres API that owns the OpenAPI schema (idle). Use `a2a_send_task` to ask a peer for changes in its project; don't edit other projects yourself."* The agent knows its peers before calling any tool (P3 confirmed the brief reaches context). It is re-sent on resume, compact and `/clear`, and earlier copies stay in context, so the brief says it replaces any earlier brief and carries no volatile state such as peer status. It names the `a2a_*` tools exactly: Claude defers MCP tools, so each session spends a ToolSearch call before first use. `a2a_list_peers` is for fresh state. **When the peers change under a running session** (a link made in the app, a peer's description), the next prompt's `UserPromptSubmit` hook returns the new brief, which Claude adds to context with that prompt; nothing is typed into the pane. agy gets it as `injectSteps` on `PreInvocation` 0. The same happens on the first prompt after a daemon restart, since what the session got isn't known then. Seen live: an agent linked two minutes after it started had been told it had no peers, and needed telling to use `a2a_send_task`.
+- **Told at startup:** the `SessionStart` hook (whose output Claude Code adds to context) injects a short brief: *"You are `frontend` in a agentyard mesh. Peers: `backend`, the Go/Postgres API that owns the OpenAPI schema (idle). Use `a2a_send_task` to ask a peer for changes in its project; don't edit other projects yourself."* The agent knows its peers before calling any tool (P3 confirmed the brief reaches context). It is re-sent on resume, compact and `/clear`, and earlier copies stay in context, so the brief says it replaces any earlier brief and carries no volatile state such as peer status. It names the `a2a_*` tools exactly: Claude defers MCP tools, so each session spends a ToolSearch call before first use. `a2a_list_peers` is for fresh state. **When the peers change under a running session** (a link made in the app, a peer's description), the next prompt's `UserPromptSubmit` hook returns the new brief, which Claude adds to context with that prompt; nothing is typed into the pane. agy gets it as `injectSteps` on `PreInvocation` 0. The same happens on the first prompt after a daemon restart, since what the session got isn't known then. Seen live: an agent linked two minutes after it started had been told it had no peers, and needed telling to use `a2a_send_task`.
 - **Across hosts:** when two daemons link (§7), they exchange the cards each side is allowed to see, and updates flow both ways. Remote cards carry `@host`.
 
 **Why not one central MCP server on the host** (e.g. HTTP MCP that every VM connects to)?
-- **Identity:** a shared endpoint would need a token per agent, and VMs would need network access to the host (`--allow-host-loopback`, which exposes everything on the host's localhost). A per-agent socket gives identity for free and opens no network path. P3 confirmed this: 5,071 messages from two VMs were all attributed correctly, and no VM could reach another's socket. The socket is fixed at `machine create`. Guest root can still reach smolvm's own vsock ports: its socket bridge, and a per-VM log sink on port 5001. Neither leads to another agent, but a guest can forge its own `machine logs`, so smolmesh never trusts or prints them raw.
+- **Identity:** a shared endpoint would need a token per agent, and VMs would need network access to the host (`--allow-host-loopback`, which exposes everything on the host's localhost). A per-agent socket gives identity for free and opens no network path. P3 confirmed this: 5,071 messages from two VMs were all attributed correctly, and no VM could reach another's socket. The socket is fixed at `machine create`. Guest root can still reach smolvm's own vsock ports: its socket bridge, and a per-VM log sink on port 5001. Neither leads to another agent, but a guest can forge its own `machine logs`, so agentyard never trusts or prints them raw.
 - **One less shared failure:** if the shim for one agent breaks, only that agent is affected. The shim holds no state, so restarting it loses nothing.
 - **Same logic anyway:** the shim only forwards calls, and all routing and policy runs in the broker. In that sense the broker is the central MCP server, reached over one private pipe per agent.
-- **Host-side callers:** agents not in a VM, such as an orchestrator on the host or a Claude you opened yourself, can use the same shim pointed at a host socket. That's also how an agent smolmesh didn't start could later **join** the mesh (`smolmesh adopt`, Phase 3+).
+- **Host-side callers:** agents not in a VM, such as an orchestrator on the host or a Claude you opened yourself, can use the same shim pointed at a host socket. That's also how an agent agentyard didn't start could later **join** the mesh (`agentyard adopt`, Phase 3+).
 
 ### 4.2 The agent-facing tools
 
-Each VM runs `smolmesh guest mcp` as an MCP server (stdio). It talks to the host broker over the bridged agent socket.
+Each VM runs `agentyard guest mcp` as an MCP server (stdio). It talks to the host broker over the bridged agent socket.
 
 | Tool | Purpose |
 |---|---|
@@ -243,7 +243,7 @@ Each VM runs `smolmesh guest mcp` as an MCP server (stdio). It talks to the host
 - **The broker owns the task, not the call.** If the waiter goes (Esc, Ctrl-C, TaskStop, `/exit`, a broker restart, or Claude's idle abort, which is silent), the reply goes by §3. It is also kept for `a2a_check_inbox`, since a written result isn't proof it was read.
 - **Protocol:** the guest MCP server must speak MCP protocol 2026-07-28 (`server/discover`); Go SDK v1.9.1 does. Log `claudecode/toolUseId` in the audit trail. Revisit the MCP tasks extension once the Go SDK implements it.
 
-**Asynchronous:** the reply is delivered to the sender exactly like any inbound message (§3): `[a2a reply · from backend · task t-81] Added cursor pagination to /users; commit 3f2a9c1 on smolmesh/t-81.` If you're active in the sender's pane, the `inbound` policy applies, so replies never type over you.
+**Asynchronous:** the reply is delivered to the sender exactly like any inbound message (§3): `[a2a reply · from backend · task t-81] Added cursor pagination to /users; commit 3f2a9c1 on agentyard/t-81.` If you're active in the sender's pane, the `inbound` policy applies, so replies never type over you.
 
 **Read-only peeks:** often an agent only needs to *read* another project (an API schema, types). `reads: [backend]` mounts that folder read-only at `/peers/backend`, with no messaging needed. In the skeleton, frontend also built and ran the real backend from there to check its own work, so give `reads:` to every peer you delegate to.
 
@@ -254,7 +254,7 @@ Outside A2A clients, such as another A2A agent or a web tool, can reach mesh age
 - **Discovery:** each agent has its own card at `/agents/<name>/.well-known/agent-card.json`, with its endpoint at `POST /agents/<name>`. A2A 1.0 has no list-of-agents document, so the mesh card at `/.well-known/agent-card.json` is a router agent: one skill per agent, routed by `metadata.agent`.
 - **Who may send what:** the caller is the principal `http:<client>`, and `a2a.clients.<c>.peers` is its ACL, enforced by the broker. Cards are filtered per client. Inbound policy, approvals, pause/kill, checkpoints and guardrails all apply.
 - **Mapping:**
-  - **Ids:** the task id is the smolmesh task, and `contextId` is the trace; reusing one joins that trace.
+  - **Ids:** the task id is the agentyard task, and `contextId` is the trace; reusing one joins that trace.
   - **States:** submitted (also while held), working, completed, canceled, failed, and rejected for a deny.
   - **The reply:** the final status message, plus an artifact `reply` holding the summary and data.
   - **Blocking `SendMessage`** waits for the reply, capped at 30 min.
@@ -263,10 +263,10 @@ Outside A2A clients, such as another A2A agent or a web tool, can reach mesh age
 ### Policy & guardrails
 - **Peer ACL:** per-mesh `peers` map, enforced by the broker on send and on discovery.
 - **Trace stamping:** the broker assigns `trace_id` and `hop` from the sender's current task. Agents never copy IDs.
-- **Limits per trace:** `max_hops`, `max_tasks_per_trace` (fan-out), `max_turns_per_task`. Plus `smolmesh pause` / `kill [trace]`.
-- **Approval:** `approval_required` on sensitive agents (e.g. infra) means every inbound task waits for `smolmesh approve`.
-- **Checkpoints:** before an inbound task, the broker commits the target's folder state to `refs/smolmesh/checkpoints/<task>`. `smolmesh rollback <agent> <task>` restores it.
-- **Audit:** SQLite on each host, plus `smolmesh log [--trace T]`.
+- **Limits per trace:** `max_hops`, `max_tasks_per_trace` (fan-out), `max_turns_per_task`. Plus `agentyard pause` / `kill [trace]`.
+- **Approval:** `approval_required` on sensitive agents (e.g. infra) means every inbound task waits for `agentyard approve`.
+- **Checkpoints:** before an inbound task, the broker commits the target's folder state to `refs/agentyard/checkpoints/<task>`. `agentyard rollback <agent> <task>` restores it.
+- **Audit:** SQLite on each host, plus `agentyard log [--trace T]`.
 - **Method names** follow current A2A (`SendMessage`, `GetTask`, `CancelTask`), so an HTTP endpoint is a later transport.
 
 ---
@@ -282,49 +282,49 @@ Host (macOS, Apple Silicon)
 │        each `agent` window runs:  smolvm machine exec -it --name <p>-agent -- claude …
 │        every other window also runs in <p>-agent (§2); with P8 the session lives on a Rex server inside the VM
 │
-├── smolmeshd (one daemon per machine)
+├── agentyardd (one daemon per machine)
 │   ├── Broker: registry · ACL · inboxes · delivery state machine · guardrails · audit (SQLite)
 │   ├── Rex driver: rex new/run/send/capture, `rex events --json` subscription
 │   ├── smolvm driver: machine create/start/stop/checkpoint with mounts, egress, credentials
-│   ├── Agent sockets: ~/.smolmesh/agents/<name>.sock  (bridged into each VM, so socket = identity)
-│   └── Host links: ssh <host> smolmesh link --stdio   (§7)
+│   ├── Agent sockets: ~/.agentyard/agents/<name>.sock  (bridged into each VM, so socket = identity)
+│   └── Host links: ssh <host> agentyard link --stdio   (§7)
 │
 └── smolvm machines
     ├── frontend-agent: /workspace ← ~/code/frontend  ·  /peers/backend ← ~/code/backend (ro, optional)
     ├── backend-agent:  /workspace ← ~/code/backend
     └── lead-agent:     /projects/* ← all coordinated projects (ro)
-        each: /run/smolmesh.sock · smolmesh-guest (MCP + hooks) · harness
+        each: /run/agentyard.sock · agentyard-guest (MCP + hooks) · harness
 ```
 
 Principles:
-- **Agents never get the Rex socket, not even their own VM's** (P8). A Rex connection can control every pane and run host programs, and a server can drive the clients attached to it. VMs reach only smolmesh, through their own socket. Don't run `rex skill setup` in VMs.
+- **Agents never get the Rex socket, not even their own VM's** (P8). A Rex connection can control every pane and run host programs, and a server can drive the clients attached to it. VMs reach only agentyard, through their own socket. Don't run `rex skill setup` in VMs.
 - **No daemon in the guest.** All state lives in the host broker, so VMs can be wiped freely.
 - **Subscribe to Rex events by session ID, never by label,** and follow server-level session events. `rex events -s <label>` stays attached to a killed session forever, so a recreated session with the same label goes unseen. Resubscribe whenever a session is recreated.
-- **No pane wrapper** (confirmed by P1). Rex runs `smolvm machine exec -it` directly, and smolmeshd handles recovery (§2.1). A per-agent Rex resume rule that re-runs `claude --continue` itself is an optional extra.
+- **No pane wrapper** (confirmed by P1). Rex runs `smolvm machine exec -it` directly, and agentyardd handles recovery (§2.1). A per-agent Rex resume rule that re-runs `claude --continue` itself is an optional extra.
 - **Tabs run in the VM** (§2). Rex 1.0.1 has no per-session default command: "new tab" always starts the Rex server's own shell, which today means a Mac shell. So:
   - **`rex: vm` (P8, confirmed from the CLI).** A Rex server runs inside each VM as its workload, and the project's session lives there. Every tab, split and restored block is Linux, as `agent`, in `/workspace`. Details (`spikes/08-rex-in-vm/`):
     - **Template:** the Rex `.deb` at the host's version, sha-pinned, with the version in the template hash. It adds about 18 MB.
     - **Workload:** `rex server run`, running as guest **root**. Root's login shell is a wrapper that drops to `agent`, `cd`s to `/workspace` and sets `REX_AUTOSTART=0`, plus `-e REX_BROWSER=off`. So `agent` gets "permission denied" on the server socket, and `rex open` fails. As P8 first built it, with the server owned by `agent`, Claude could have driven the attached Rex.app: `rex open` on the Mac, and possibly client actions such as changing the Mac's default shell. `exec` must therefore always pass `-u agent`.
-    - **Host access:** `--expose-socket /root/.local/state/rex/run/server.sock:~/.smolmesh/rex/<project>.sock` (create-only). The daemon uses `rex -S unix://… --autostart=false`, with no pairing or login. That costs 18.5 ms per call vs 17 ms against a host server. Never use `-p` with `--allow-anonymous`, which gives every Mac process full access.
+    - **Host access:** `--expose-socket /root/.local/state/rex/run/server.sock:~/.agentyard/rex/<project>.sock` (create-only). The daemon uses `rex -S unix://… --autostart=false`, with no pairing or login. That costs 18.5 ms per call vs 17 ms against a host server. Never use `-p` with `--allow-anonymous`, which gives every Mac process full access.
     - **Claude is a plain child of the in-VM Rex.** No `smolvm machine exec` is involved, and Rex sees the real `claude` process and its cwd.
     - **Close vs crash** events match the host server's.
     - **VM stop:** the stream ends ("server went away") with no `child_exited`. Confirm with `smolvm machine status`, then mark the agent `stopped`.
     - **Server restart:** detected by a changed `instance_id`. Blocks come back as plain shells with no scrollback, and the daemon relaunches `claude --continue`. A server that dies with the VM still up gets a machine stop and start.
-    - **Two caveats:** each project is a separate Rex **host** in the app, not a session on one host. And P8 couldn't check whether Rex.app attaches to a `unix://` host, or whether smolmesh can register hosts for you: `rex hosts add` writes to your synced Rex home.
-  - **`rex: host` (default until Rex.app attachment is checked by hand):** the session stays on the host server, with `smolmesh shell`. The daemon replaces any plain tab it didn't open with a VM shell. Measured on a real server:
+    - **Two caveats:** each project is a separate Rex **host** in the app, not a session on one host. And P8 couldn't check whether Rex.app attaches to a `unix://` host, or whether agentyard can register hosts for you: `rex hosts add` writes to your synced Rex home.
+  - **`rex: host` (default until Rex.app attachment is checked by hand):** the session stays on the host server, with `agentyard shell`. The daemon replaces any plain tab it didn't open with a VM shell. Measured on a real server:
     - **How:** on `block_created` it polls `block.method process` until it sees a login shell (the child is `login` on macOS). It then splits anchored on that block, with the VM exec as the command and focus kept, and `block.close`s the plain one. Rex 1.0.1 can't change a running block's command.
     - **Speed:** the replacement takes 66–75 ms, and a plain tab is gone 137–181 ms after it opens, before you can type.
-    - **What it leaves alone:** tabs running a command of their own, blocks smolmesh opens itself (agent, `windows:`, `shell --host`, `host: true`), and every tab under `tabs: host`.
+    - **What it leaves alone:** tabs running a command of their own, blocks agentyard opens itself (agent, `windows:`, `shell --host`, `host: true`), and every tab under `tabs: host`.
     - **Undo:** a tab you close and then bring back with Rex.app's undo is replaced on `window_created`.
     - **Limits:**
-      - Tabs opened while the agent is stopped stay Mac shells, with a note pointing to `smolmesh shell`. A tab opened while the agent is starting waits up to about 2 s.
+      - Tabs opened while the agent is stopped stay Mac shells, with a note pointing to `agentyard shell`. A tab opened while the agent is starting waits up to about 2 s.
       - Tabs opened while the daemon was down aren't scanned when it adopts the agent.
       - Stopping the agent, or an idle exit, takes the VM down, and with it every VM tab.
     - **`rex` and `tabs` are personal policy:** they can only be set in `mesh.yaml`.
   - **`rex: vm` is built and opt-in.** Per agent there's a Rex driver and an event subscription on its VM's server, with P8's recovery rules. `host: true` windows are skipped and `shell --host` refuses. `open` prints the `rex hosts add` steps and never runs them. What's left is a check in Rex.app by hand: attaching over `unix://`, a new tab there, and real Claude through the wrapper.
   - **Templates are closed by default.** Every template ends with `machine update --outbound-localhost-only` before `pack create`, and agents still get their allowlists (verified). `TemplateFormat` 4 rebuilds every template once.
   - **A pack inherits its build VM's egress policy** (P8). The last build layer therefore runs closed (`--outbound-localhost-only`), so an instance missing its egress flags gets no network rather than the open internet.
-  - **Either way:** `smolmesh shell <project> [-- cmd]` opens a VM tab explicitly (`exec -it` as `agent`, cwd `/workspace`). Every `windows:` entry runs in the VM unless it says `host: true`. Tabs other than `agent` never count as the agent's block, so closing one isn't `stop`, and typing in one isn't human-active.
+  - **Either way:** `agentyard shell <project> [-- cmd]` opens a VM tab explicitly (`exec -it` as `agent`, cwd `/workspace`). Every `windows:` entry runs in the VM unless it says `host: true`. Tabs other than `agent` never count as the agent's block, so closing one isn't `stop`, and typing in one isn't human-active.
 - **A VM shell has the agent's access, no more.** It shares the egress allowlist and the token substitution for allowed hosts (§6), so a request from it to `api.anthropic.com` is signed with your login, the same exposure the agent already has. Tools must be in the template (`toolchain.init`), because egress blocks package installs at runtime. Your editor config isn't in the VM unless you opt in, e.g. a read-only `~/.config/nvim` mount.
 
 ---
@@ -338,23 +338,23 @@ Each harness adapter resolves auth in this order:
 | # | Mode | When | How | Secret in VM? |
 |---|---|---|---|---|
 | 1 | `api_key` | The config explicitly names an API key for this agent (e.g. `auth: { claude: { api_key: keychain:anthropic } }`) | smolvm `--credential NAME=ENV@host`: the guest sees a placeholder, and the host swaps in the real value on egress | No |
-| 2 | `reuse` (**default**) | The host harness is already logged in | smolmesh reads the credential from wherever that harness keeps it on the host (macOS Keychain for Claude, `~/.pi/agent/auth.json` for pi, …) and projects **only that credential** into the agent's own state dir, in the form the Linux harness expects (e.g. `$CLAUDE_CONFIG_DIR/.credentials.json`), or as a token env var | **No** for harnesses that send a header token, such as Claude: the VM gets a placeholder, and the host swaps in the real token on egress (`--credential`). Otherwise a copy of the access credential only, never a refresh token |
+| 2 | `reuse` (**default**) | The host harness is already logged in | agentyard reads the credential from wherever that harness keeps it on the host (macOS Keychain for Claude, `~/.pi/agent/auth.json` for pi, …) and projects **only that credential** into the agent's own state dir, in the form the Linux harness expects (e.g. `$CLAUDE_CONFIG_DIR/.credentials.json`), or as a token env var | **No** for harnesses that send a header token, such as Claude: the VM gets a placeholder, and the host swaps in the real token on egress (`--credential`). Otherwise a copy of the access credential only, never a refresh token |
 | 3 | `login` | Nothing on the host to reuse | The harness's own login flow in the agent's Rex window. Its link opens in your host browser via `rex open`. Kept in agent state | Yes (disk) |
 
 Rules:
 - **Never mount a harness's config dir** (`~/.claude`, `~/.codex`, …) into a VM. It doesn't carry the login on macOS (Claude keeps it in the Keychain). A writable mount lets an agent plant hooks or MCP servers that then run on the host, which is a sandbox escape. Host and guest also don't share file locks (P5), so shared files get corrupted. Your personal settings (global `CLAUDE.md`, default model) are copied in selectively through the spec.
 - **Refresh-token rotation is the risk in `reuse`.** A copied OAuth login that refreshes may log out the host's copy. Rule: **never give a VM a refresh token.** Claude refreshes only when it has one (P6), so an access-token-only login can never rotate the host's login.
 - **Claude, decided (P6):**
-  - The token never enters the VM: `--secret-file SMOLMESH_CLAUDE_TOKEN=<host-only file> --credential claude=SMOLMESH_CLAUDE_TOKEN@api.anthropic.com`.
+  - The token never enters the VM: `--secret-file AGENTYARD_CLAUDE_TOKEN=<host-only file> --credential claude=AGENTYARD_CLAUDE_TOKEN@api.anthropic.com`.
   - The VM's `.credentials.json` holds that placeholder as the `accessToken`, with the subscription fields and no refresh token, so Claude shows the normal plan login.
   - Claude's runtime trusts smolvm's interception CA with no setup.
-  - **8-hour expiry:** smolvm re-reads the host file on every request. Before the access token expires, smolmesh rewrites the file from the host login, and running agents pick it up with no restart.
+  - **8-hour expiry:** smolvm re-reads the host file on every request. Before the access token expires, agentyard rewrites the file from the host login, and running agents pick it up with no restart.
   - Gap: open decision 6. Placeholders change on every recreate, so re-render them at create.
   - A 401 ends only that turn, with no retry, so the broker re-delivers the message once the token is fixed.
 - **Other harnesses:** the proposed projections (pi, opencode, codex, Copilot, Gemini CLI, agy) are in `spikes/06-auth-egress/README.md`, untested. Header-token harnesses follow Claude's pattern; codex and OpenAI logins use `login` in the VM (a separate grant) or `api_key`.
-- **The secret is read on the host by smolmesh, at spawn and again before each expiry,** and written only to a host-only file (0600). It never goes on a command line, into a template, into the VM, or into a log.
+- **The secret is read on the host by agentyard, at spawn and again before each expiry,** and written only to a host-only file (0600). It never goes on a command line, into a template, into the VM, or into a log.
 
-- Interactive delivery (§3) means smolmesh only ever runs the official CLIs the way you would. No headless `-p` on subscriptions.
+- Interactive delivery (§3) means agentyard only ever runs the official CLIs the way you would. No headless `-p` on subscriptions.
 - The egress allowlist limits where a secret held in the VM can go. Keep it short.
 - **Claude Code hosts:** `api.anthropic.com` only (P6). Set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_AUTOUPDATER=1`, `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1` (plugin auto-install otherwise tries `github.com` and `downloads.claude.ai` at every start) and `ENABLE_CLAUDEAI_MCP_SERVERS=false` (keeps your claude.ai connectors out of agents). `login` mode adds `platform.claude.com`, `claude.ai` and `claude.com`, only while logging in. smolvm reports denials with `machine egress-events --json`. Removing a host from a running machine blocks new connections only.
 - **agy** (P9, `spikes/09-agy/`, Antigravity CLI 1.5.32):
@@ -381,7 +381,7 @@ Rules:
       - **The placeholder token** has a 365-day expiry, so agy never tries a refresh. The host re-reads the Keychain within 10 minutes of the real expiry.
       - **`login` mode only** adds `accounts.google.com` and `oauth2.googleapis.com` egress, for the sign-in in the pane.
 - Never set both `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` (or a credentials file): the API key takes precedence.
-- Every agent on one subscription shares its usage limits. `smolmesh status` shows the active agents, and guardrails can pause on-demand workers before you hit the limit.
+- Every agent on one subscription shares its usage limits. `agentyard status` shows the active agents, and guardrails can pause on-demand workers before you hit the limit.
 - Check each provider's current terms for automated use of its CLI.
 
 ---
@@ -391,16 +391,16 @@ Rules:
 The pattern is one daemon per machine, local sockets only, and SSH as the only transport.
 
 - In mesh config, a project can be `host: devbox`. Its address is then `trainer@devbox`, and a bare name means local.
-- The local daemon runs `ssh devbox smolmesh link --stdio`, which carries framed JSON-RPC and reconnects with a queue. Your SSH keys and config apply, and no ports are opened.
+- The local daemon runs `ssh devbox agentyard link --stdio`, which carries framed JSON-RPC and reconnects with a queue. Your SSH keys and config apply, and no ports are opened.
 - Each daemon enforces ACLs for its own agents, and both ends check `peers`. Trace and hop data travel with messages.
 - Remote agents' Rex sessions live on the remote Rex server and appear in your Rex sidebar (`rex -S devbox`). Delivery there uses `rex -S devbox send …`, issued by the remote daemon itself.
-- ~~On Linux hosts: `rex server install`, `loginctl enable-linger`, and a systemd user unit for `smolmeshd`.~~ Replaced (2026-12-18) by setup as the user, below: a host is set up the way VS Code Remote-SSH sets one up, never as root and with nothing for the user to do.
-- **Setup (`internal/setup`, `smolmesh setup`).** Whatever starts the daemon first runs setup when this build's pins aren't set up yet: the CLI, the app, or a remote's `link --stdio --autostart`. The daemon checks too.
-  - **Pinned releases with pinned checksums**, installed under `$SMOLMESH_HOME/runtime`:
+- ~~On Linux hosts: `rex server install`, `loginctl enable-linger`, and a systemd user unit for `agentyardd`.~~ Replaced (2026-12-18) by setup as the user, below: a host is set up the way VS Code Remote-SSH sets one up, never as root and with nothing for the user to do.
+- **Setup (`internal/setup`, `agentyard setup`).** Whatever starts the daemon first runs setup when this build's pins aren't set up yet: the CLI, the app, or a remote's `link --stdio --autostart`. The daemon checks too.
+  - **Pinned releases with pinned checksums**, installed under `$AGENTYARD_HOME/runtime`:
     - smolvm 1.41.4's release tarball for darwin-arm64, linux-arm64 and linux-x86_64, about 50 MB. On macOS its signature (team RG535A3492) is checked.
     - Rex 1.0.1 from Superlogical. On macOS that's the notarized Rex.app, installed into `~/Applications` after its signature (team AG92C3PT77) is checked. On Linux, the apt repo's .deb, whose `rex` and terminfo are unpacked in Go: no dpkg, ar, xz or root needed.
-  - **What's already there is used** when it's the pinned version: Homebrew's smolvm, or any Superlogical Rex, which is told apart from Homebrew's unrelated `rex`. A smolvm at another version is left alone, and smolmesh uses its own.
-  - **`runtime/bin` is first on every smolmesh process's PATH,** linking the chosen smolvm and rex. The daemon, the app and the CLI then find the same ones, including an app opened from the Dock, whose PATH has no Homebrew.
+  - **What's already there is used** when it's the pinned version: Homebrew's smolvm, or any Superlogical Rex, which is told apart from Homebrew's unrelated `rex`. A smolvm at another version is left alone, and agentyard uses its own.
+  - **`runtime/bin` is first on every agentyard process's PATH,** linking the chosen smolvm and rex. The daemon, the app and the CLI then find the same ones, including an app opened from the Dock, whose PATH has no Homebrew.
   - **The sandbox is chosen per machine:** smolvm with Hypervisor.framework or a usable `/dev/kvm`. Otherwise setup says why not ("no /dev/kvm", or "/dev/kvm is there but this user isn't in the kvm group") and still sets up the daemon and Rex. Without one, Linux agents run in rootless gVisor (P16, below), and otherwise unisolated (below).
   - **Tested:**
     - this Mac, both with Homebrew present and with Homebrew hidden (the download path, then a VM booted on it);
@@ -408,14 +408,14 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
     - the app's first run with a Dock-like PATH: the footer shows "setting up: downloading smolvm…", then the daemon starts and an agent comes up on the downloaded smolvm;
     - orb (Ubuntu 26.04 arm64, no KVM) and wtt (Ubuntu 24.04 x86_64, KVM but no kvm group), both as the user, in 3–5 s: Rex installed, and the reason no sandbox can run there.
   - **On orb, the daemon:** a rootless daemon started a persistent Rex server and survived the ssh session ending.
-  - **A Linux host's smolmesh is its own guest binary** (static, same CPU type), so the daemon needs nothing beside it.
+  - **A Linux host's agentyard is its own guest binary** (static, same CPU type), so the daemon needs nothing beside it.
 - **Hosts without a usable hypervisor (P16, `spikes/16-gvisor/`):**
   - **Rootless gVisor works** where unprivileged user namespaces are allowed. It needs our own egress proxy on the host for the allowlist and the credential swap; Claude Code honours `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS`.
   - **On stock Ubuntu 24.04+ nothing rootless runs**, because AppArmor restricts user namespaces and that blocks every runsc mode (tested on wtt). Such a host needs one admin step: kvm group membership (then smolvm runs), an AppArmor profile for runsc, or the sysctl.
-  - **Decided:** smolmesh never runs an admin step, even with passwordless sudo. Setup, `smolmesh add`, every start and the app show the exact command and why. Until it's done, agents run unisolated (below).
+  - **Decided:** agentyard never runs an admin step, even with passwordless sudo. Setup, `agentyard add`, every start and the app show the exact command and why. Until it's done, agents run unisolated (below).
   - **Built (`isolation: gvisor`; `internal/spec/gvisor.go`, `internal/driver/gvisor`, `internal/setup/gvisor.go`):** the machine default on Linux when there's no usable hypervisor and gVisor runs.
-    - **Setup** downloads gVisor 20261214's release tarball (x86_64 and aarch64, sha256-pinned), unpacks `runsc` and the four `gvisor-bin` sidecars it needs into `runtime/gvisor/20261214/` (klauspost zstd), and probes `runsc --rootless --network=none do true`. Under Ubuntu's `apparmor_restrict_unprivileged_userns=1`, with no `/etc/apparmor.d/smolmesh-runsc`, it downloads nothing: it writes the profile to `runtime/gvisor/smolmesh-runsc.apparmor` and shows `sudo install -m 644 … && sudo apparmor_parser -r …`. The manifest is set up again once the profile is there.
-    - **State:** `runsc --root runtime/gvisor/state --rootless`. A sandbox is an OCI bundle in `sandboxes/<vm>/` (config.json with the template, mounts, env and annotations, relay.json, a `made` marker), run with `--network=none run --detach`. `smolmesh.create` hashes the bundle and relay.json, so changed folders, egress or ports recreate it (0.2 s). Stop is `kill --all TERM` then `delete --force`; the root overlay goes with it.
+    - **Setup** downloads gVisor 20261214's release tarball (x86_64 and aarch64, sha256-pinned), unpacks `runsc` and the four `gvisor-bin` sidecars it needs into `runtime/gvisor/20261214/` (klauspost zstd), and probes `runsc --rootless --network=none do true`. Under Ubuntu's `apparmor_restrict_unprivileged_userns=1`, with no `/etc/apparmor.d/agentyard-runsc`, it downloads nothing: it writes the profile to `runtime/gvisor/agentyard-runsc.apparmor` and shows `sudo install -m 644 … && sudo apparmor_parser -r …`. The manifest is set up again once the profile is there.
+    - **State:** `runsc --root runtime/gvisor/state --rootless`. A sandbox is an OCI bundle in `sandboxes/<vm>/` (config.json with the template, mounts, env and annotations, relay.json, a `made` marker), run with `--network=none run --detach`. `agentyard.create` hashes the bundle and relay.json, so changed folders, egress or ports recreate it (0.2 s). Stop is `kill --all TERM` then `delete --force`; the root overlay goes with it.
     - **Template:** `templates/<hash>.rootfs`, pulled with go-containerregistry for the machine's CPU and extracted through `os.Root` (no escaping symlinks; device nodes skipped). init.sh runs in a sandbox with host networking (no network namespace in the bundle: in one, `--network=host` sees only `lo`) on an overlay over the pulled folder, and `export.sh` copies the result out without owners. Built in place, dpkg and apt can't chown in a rootless sandbox and fail. Layers fill the same way, with only their staging folder bound.
     - **The agent** is uid 0 in the sandbox (only the user's uid is mapped), with `HOME=/root` and `IS_SANDBOX=1`. Its relay is the dev containers' one, through `runsc exec`, under the same supervisor (`internal/relay/supervise.go`), restored for running sandboxes when the daemon starts.
     - **Not mapped, and disabled in the UI:** agy, `rex: vm`, ephemeral workers, and CPU and memory limits (no cgroup).
@@ -439,7 +439,7 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
         - On every backend: the agent edited and committed, the port forwarded, other egress was refused, a daemon restart kept it idle, and no file ended up with another owner.
         - Fixed from these runs:
           - purge and clean now remove a gVisor sandbox's bundle folder;
-          - `smolmesh spec` no longer says an `isolation: none` agent can't start on a sandboxed machine;
+          - `agentyard spec` no longer says an `isolation: none` agent can't start on a sandboxed machine;
           - stopping an agent whose isolation can't run here (orb: a dev container, no engine) succeeds, instead of failing in smolvm.
         - Unisolated agents stop at Claude's first-run screen, as expected.
         - wtt, rootless Docker: the uidmap package was installed (an admin step), then a throwaway rootless dockerd ran beside the rootful one. The dev container passed as on civo: the agent was uid 1000 inside and 100999 here, 16 of its files were shared while it ran, all were the user's after the stop, and it was up again in 2.1 s.
@@ -447,12 +447,12 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
     - **Found and fixed while testing:** a daemon that wouldn't start when an agent's isolation can't run on the machine (its startup check fell back to smolvm, which wasn't there; the agent is now just stopped, and its start says why); sidecars missing from the unpack ("sidecar not usable"); DNS in builds (the network namespace, and systemd-resolved's loopback stub, for which builds bind `/run/systemd/resolve/resolv.conf`); dpkg chown failures (the overlay build); `run --detach` blocking because the sandbox held the caller's pipes (it now writes `sandboxes/<vm>/runsc.log`); `clean` keeping everything on a machine without smolvm; setup tests downloading the real release.
 - **Unisolated agents, on machines with no sandbox** (`setup`'s sandbox `none`; `internal/spec/host.go`, `internal/driver/host`):
   - **The agent is the account's own Claude Code**, in the project folder, in the project's Rex session on the host. It uses the account's own `~/.claude` login, settings and conversations; no `CLAUDE_CONFIG_DIR` and no credential projection.
-  - **smolmesh adds, never replaces:**
-    - `--settings` (hooks running the daemon's own binary as `smolmesh guest hook`, plus the permission mode);
-    - `--mcp-config` (`smolmesh guest mcp` and the spec's servers);
+  - **agentyard adds, never replaces:**
+    - `--settings` (hooks running the daemon's own binary as `agentyard guest hook`, plus the permission mode);
+    - `--mcp-config` (`agentyard guest mcp` and the spec's servers);
     - `--append-system-prompt-file` (the spec's instructions; the repo's CLAUDE.md is still read).
     
-    The guest commands find the agent's socket and state through `SMOLMESH_SOCK` and `SMOLMESH_STATE`.
+    The guest commands find the agent's socket and state through `AGENTYARD_SOCK` and `AGENTYARD_STATE`.
   - **Permissions:** Claude asks before each tool use, unless the spec itself sets `permissions: skip`. The built-in skip default assumes a VM.
   - **Claude Code:** setup uses the one on the PATH or in `~/.local/bin`, else runs Anthropic's installer as the user for the pinned version. `runtime/bin/claude` links it, so a Rex server started without `~/.local/bin` on its PATH still finds it.
   - **The broker's path is unchanged:**
@@ -461,31 +461,31 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
     - shells open in the project folder;
     - restarts never touch a VM;
     - a badge is written only to the agent's own tty, never by `pgrep claude`, which could find the user's own Claude.
-  - **A new account's first start stops at Claude's own theme and login screens.** smolmesh doesn't answer them for the user (it's their `~/.claude.json`). The start says Claude is waiting in its window and points to `smolmesh attach`.
+  - **A new account's first start stops at Claude's own theme and login screens.** agentyard doesn't answer them for the user (it's their `~/.claude.json`). The start says Claude is waiting in its window and points to `agentyard attach`.
   - **Not yet unisolated:** agy, `rex: vm`, orchestrators and ephemeral workers. Their plans fail with "needs a sandbox".
   - **Tested on orb, as the user, in a throwaway home and Rex server:**
     - setup installed Rex and Claude Code 2.1.351 in 51 s, without touching any rc file;
     - `up` reached Claude's first-run screen;
     - a SessionStart sent through the rendered hook command reached the broker over the agent socket, and the brief named the real folder;
-    - `smolmesh shell` opened in the folder as the user.
+    - `agentyard shell` opened in the folder as the user.
     
     Afterwards orb's home was restored to its state before the test.
 - **Isolation is per agent** (`isolation: vm|gvisor|devcontainer|none`, mesh.yaml only, so a repo can't lower it). Unset is the machine's best. `none` runs unisolated beside microVM agents (host drivers per agent, not per daemon); `vm` on a machine without one fails with "needs a sandbox", and `gvisor` on one without gVisor (macOS, or blocked) says why. The UI asks for it through `ui.Backend.Machine(host)`: each sandbox with whether it's available, why not, and the admin step that would make it so.
 - **Dev containers (P17, `isolation: devcontainer`; `internal/spec/container.go`, `internal/driver/container`, `internal/relay`):** explicit only, never the machine's default.
-  - **No devcontainer.json in the repo.** The plan writes devcontainer.json and relay.json to `<home>/containers/<agent>/`, outside the agent-writable state dir. `devcontainer up --id-label smolmesh.agent=… --id-label smolmesh.home=…` makes the container. `smolmesh.create` hashes both files, so a changed egress host, mount or port recreates it, and nothing else does.
-  - **Template:** `smolmesh-template:<hash>`, built by `<engine> build` from a Dockerfile running the same init.sh; the same TemplateHash as the VM template, with marker `templates/<hash>.image`. Layers are the same `<home>/layers` folders, filled by `<engine> run --rm` and mounted read-only at `/opt/layers`.
+  - **No devcontainer.json in the repo.** The plan writes devcontainer.json and relay.json to `<home>/containers/<agent>/`, outside the agent-writable state dir. `devcontainer up --id-label agentyard.agent=… --id-label agentyard.home=…` makes the container. `agentyard.create` hashes both files, so a changed egress host, mount or port recreates it, and nothing else does.
+  - **Template:** `agentyard-template:<hash>`, built by `<engine> build` from a Dockerfile running the same init.sh; the same TemplateHash as the VM template, with marker `templates/<hash>.image`. Layers are the same `<home>/layers` folders, filled by `<engine> run --rm` and mounted read-only at `/opt/layers`.
   - **Flags:** `--network=none --cap-drop=ALL --security-opt no-new-privileges`, `--cpus`, `--memory`, and labels. Rootless Podman adds `--userns=keep-id:uid=1000,gid=1000`. Rootful Docker on Linux uses `updateRemoteUserUID` (the CLI builds a `vsc-…-uid` image, which clean removes with its template). Rootless Docker on Linux runs with a warning:
     - The agent stays uid 1000 inside, which is a subordinate uid here (from dockerd's `uid_map`, at setup).
     - `internal/userns` shares the rw mounts with that uid through POSIX ACL xattrs, set as the owner, with defaults for new files. It does this at create and at each start, skipping ACLs already set.
-    - At stop, delete, purge, or a clean that hits a permission error, it gives the files back: `nsenter -U --preserve-credentials -t <dockerd> -- smolmesh guest reclaim DIR…` chowns 1000's files to 0, which is the user outside.
+    - At stop, delete, purge, or a clean that hits a permission error, it gives the files back: `nsenter -U --preserve-credentials -t <dockerd> -- agentyard guest reclaim DIR…` chowns 1000's files to 0, which is the user outside.
     - git gets `safe.directory=*` through `GIT_CONFIG_*`, and `updateRemoteUserUID` stays off.
-  - **The relay:** OrbStack doesn't pass a macOS unix socket into a container (spiked: connection refused), so hooks, egress and ports run over one yamux v0.1.2 session on the stdio of `<engine> exec -i -u root <ctr> smolmesh guest relay`. Each stream starts with a header line:
-    - `hook`: `/run/smolmesh.sock` in the container goes to the agent's host socket;
+  - **The relay:** OrbStack doesn't pass a macOS unix socket into a container (spiked: connection refused), so hooks, egress and ports run over one yamux v0.1.2 session on the stdio of `<engine> exec -i -u root <ctr> agentyard guest relay`. Each stream starts with a header line:
+    - `hook`: `/run/agentyard.sock` in the container goes to the agent's host socket;
     - `egress`: `127.0.0.1:47391` in the container goes to the swap proxy's `ServeConn(conn, allowlist)`, which takes no token (the stream is the agent's) and answers 403 off the allowlist;
     - `port N`: the host listens on `127.0.0.1:host` and dials the container's `127.0.0.1:guest`.
     
     The driver supervises it with backoff, and the daemon restores it for running containers on start.
-  - **Credentials:** the daemon's swap proxy binds a placeholder, which Claude's `.credentials.json` or the 0600 `/state/env` (API keys) holds. The trust dir mounted at `/opt/smolmesh-trust` holds the CA cert and bundle, never the key.
+  - **Credentials:** the daemon's swap proxy binds a placeholder, which Claude's `.credentials.json` or the 0600 `/state/env` (API keys) holds. The trust dir mounted at `/opt/agentyard-trust` holds the CA cert and bundle, never the key.
   - **Refused, and disabled in the UI:** agy, `rex: vm`, ephemeral workers and lifecycle, and `auth: login`, which falls back to reuse with a note.
   - **Setup:** finds docker or podman (PATH, `~/.orbstack/bin`, and more) and runs `info` for kind and rootless. It unpacks the pinned `@devcontainers/cli` 0.93.0 tarball (no dependencies, sha256-pinned; npm isn't needed), and Node 26.15.1's `bin/node` only when the machine's Node is older than 22.12.
   - **Tested live:**
@@ -505,9 +505,9 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
       - the port worked;
       - `remove --purge` and `clean` removed the container, the image and the layer.
   - **Not yet:** status disk doesn't count containers or images, and some messages still say "VM".
-- **`smolmesh host add <name> <ssh-target>`** (`internal/cli/hostadd.go`), all as the user over ssh with `BatchMode`:
+- **`agentyard host add <name> <ssh-target>`** (`internal/cli/hostadd.go`), all as the user over ssh with `BatchMode`:
   1. `uname -sm` picks the build (`make linux` builds both architectures; the app bundles them);
-  2. it's copied to `~/.smolmesh/bin/smolmesh` and checked by sha256, and skipped when it's the same build;
+  2. it's copied to `~/.agentyard/bin/agentyard` and checked by sha256, and skipped when it's the same build;
   3. the remote `setup --json` runs, and its events are relayed;
   4. its manifest and `~/.claude/.credentials.json` are read;
   5. the remote `host allow <self>` and the local `config.SetHost` write each side's hosts entry, by text insertion so comments stay.
@@ -518,7 +518,7 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
   - **Only the access token and its expiry cross,** never the refresh token: `parseClaudeCredentials` doesn't decode it. Each answer is logged and audited without the token.
   - **On the remote,** the daemon's Claude source is a `creds.Fallback`: its own login (the Keychain on macOS, `~/.claude/.credentials.json` on Linux), then a forwarded one. The refresher and projector are unchanged, so VM agents get it through the placeholder swap and rotation.
   - **Unisolated agents get it through the swap proxy** (below), like any credential the daemon holds.
-  - **Consent is asked where the login lives:** `host add` asks when the host has none (`--forward-login`), `smolmesh host forward <h> on|off` changes it, and the app's machine sheet asks too.
+  - **Consent is asked where the login lives:** `host add` asks when the host has none (`--forward-login`), `agentyard host forward <h> on|off` changes it, and the app's machine sheet asks too.
   - **Tested** in-process between two daemons (refused without consent, answered with it, never by the dialee, the token absent from logs), and live: orb's daemon answered the Mac's `machine` request over the link with its manifest, no login, and `forward_login` on.
 - **The credential swap proxy for unisolated agents** (`internal/swapproxy`, `internal/driver/host`): smolvm's placeholder swap, on the host, for every harness.
   - **How:** P16's egress proxy, promoted into the daemon on loopback. For the hosts a binding names it terminates TLS with a CA name-constrained to `spec.SwapHosts()` (only the agent's processes trust it, through `NODE_EXTRA_CA_CERTS` and an `SSL_CERT_FILE` bundle, never the system store). It replaces a binding's placeholder in any request header with the secret, re-read from its 0600 file on every request, and splices every other connection through untouched. A placeholder sent to a host its binding doesn't name is refused.
@@ -550,7 +550,7 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
   - **Durable messages:** `task`, `cancel` and `reply` are requests with idempotency keys, and the response is the ack. Each peer has a journaled, ordered outbox with up to 256 in flight, and everything unacked is resent on each new session. The receiver journals before acking and dedupes. `progress` and `card` are best effort.
   - **Liveness:** an app-level ping on both ends, judged on bytes received, catches a black hole, a hung daemon or a hung link in about 2.7 s at 1 s × 3. ssh `ServerAlive` alone missed a hung daemon. Reconnect backs off from 100 ms, doubling with jitter.
   - **Size:** check at enqueue against the 16 MiB line cap. Payloads over 1 MB go by reference.
-  - **ssh flags:** `-T -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ServerAliveInterval=15 -o ServerAliveCountMax=3`, plus an absolute path to the remote `smolmesh`. A pty echoes the stream back, and a mux master hangs on redial when its network is black-holed.
+  - **ssh flags:** `-T -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ServerAliveInterval=15 -o ServerAliveCountMax=3`, plus an absolute path to the remote `agentyard`. A pty echoes the stream back, and a mux master hangs on redial when its network is black-holed.
   - **Loopback numbers:** connect and hello take 72 ms, a ping round trip 63 µs at p50, and 1000 pipelined acks 14 ms.
 - **Built (Phase 4):**
   - **Routing:**
@@ -561,24 +561,24 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
   - **What a host sees:** only the agents named in some `*@thathost` peers entry, plus orchestrators coordinating there. Others show `unknown` (`not_shared`); behind a down link, `unknown` (`link_down`), never dropped.
   - **Cancel and kill** propagate without echo. open/shell for `y@b` are accepted only from the side that dialled: b's daemon opens the session on its own Rex server, and the local side prints how to see it (never `rex hosts add`).
   - **Transport:**
-    - **Sockets and errors:** `smolmeshd-link.sock` (0600), separate from control. Error codes run -32001 busy and -32002 hello-first, both retryable; -32003 unknown host, -32004 refused and -32005 too large are permanent.
+    - **Sockets and errors:** `agentyardd-link.sock` (0600), separate from control. Error codes run -32001 busy and -32002 hello-first, both retryable; -32003 unknown host, -32004 refused and -32005 too large are permanent.
     - **Storage:** the outbox and dedupe tables live in audit.db.
     - **A replaced remote home** (changed host_id) is warned about and re-pinned.
   - **Config:**
-    - `hosts:` takes a URL or `{url, smolmesh, home, ssh_args, autostart}`, and `{}` means accept-only.
+    - `hosts:` takes a URL or `{url, agentyard, home, ssh_args, autostart}`, and `{}` means accept-only.
     - The top-level `self:` defaults to the short hostname.
     - A remote project's `path` is optional.
-  - **`status`** has a Links table (up/down, since, rtt, outbox, dialed/accepted, last error). ssh exit 127 means smolmesh isn't installed there, and 255 is an ssh failure.
-  - **`smolmesh service install|uninstall|status`:** a launchd agent on macOS (`dev.smolmesh.daemon`) or a systemd user unit on Linux (`KillMode=process`, so agents outlive a stop; with a linger hint).
+  - **`status`** has a Links table (up/down, since, rtt, outbox, dialed/accepted, last error). ssh exit 127 means agentyard isn't installed there, and 255 is an ssh failure.
+  - **`agentyard service install|uninstall|status`:** a launchd agent on macOS (`dev.agentyard.daemon`) or a systemd user unit on Linux (`KillMode=process`, so agents outlive a stop; with a linger hint).
   - **Tested:** two daemons over a private sshd on 127.0.0.1, `TestITMultiHost`. It covers a reply in 2.4 s, an ssh SIGKILL mid-task with the reply after reconnect, a cancel and a kill across hosts, and remote open.
   - **Still needs a real Linux host:** smolvm on KVM, `rex server install` and `rex -S devbox`, linger and `KillUserProcesses`, WAN, NAT and sleep/wake, and FIDO or passphrase keys under BatchMode.
-- Later: `smolmesh move <agent> --to devbox` via smolvm's arm64 Mac→Linux checkpoint.
+- Later: `agentyard move <agent> --to devbox` via smolvm's arm64 Mac→Linux checkpoint.
 
 ---
 
 ## 8. Configuration
 
-**Mesh config** (personal): `~/.smolmesh/mesh.yaml`
+**Mesh config** (personal): `~/.agentyard/mesh.yaml`
 
 ```yaml
 version: 1
@@ -589,7 +589,7 @@ defaults:
   harness: claude
   image: debian:trixie-slim
   lifecycle: on-demand
-  idle_timeout: off            # opt-in; only for agents smolmesh started for a message and you never touched
+  idle_timeout: off            # opt-in; only for agents agentyard started for a message and you never touched
   inbound: auto                # auto (default: send unless you're active in the pane, then ask) | ask | queue
   auth: {}                     # empty = reuse host logins; per harness e.g. claude: { api_key: keychain:anthropic }
   egress: [github.com, registry.npmjs.org, proxy.golang.org]
@@ -610,7 +610,7 @@ peers:                         # who may message whom (the orchestrator gets its
   trainer@devbox: [backend]
 ```
 
-**Agent spec** (checked in, so the whole team gets the same agent): `<project>/.smolmesh.yaml`
+**Agent spec** (checked in, so the whole team gets the same agent): `<project>/.agentyard.yaml`
 
 ```yaml
 agent:
@@ -619,7 +619,7 @@ agent:
   description: "Go/Postgres API service; owns the OpenAPI schema."   # → agent card
   permissions: skip                # skip (default: the VM, egress allowlist and checkpoints are the boundary) | default | allow: [Bash(go test:*), …]
   session: resume                  # resume | fresh
-  land: current                    # current (default; checkpoint + commit SHA in the reply) | branch (smolmesh/<task>)
+  land: current                    # current (default; checkpoint + commit SHA in the reply) | branch (agentyard/<task>)
   instructions: |                  # extra system-prompt text for mesh work (CLAUDE.md is still read as usual)
     When another project asks for an API change, update openapi.yaml and reply with the diff.
   mcp:                             # agent-level servers, on top of the repo's own .mcp.json
@@ -648,7 +648,7 @@ windows:                           # Rex windows besides `agent`; all run in the
 
 **Spec rules** (settled in Phase 2):
 - **What only `mesh.yaml` may set:** `peers`, `auth` and `reads`. A repo spec that sets them is rejected (`peers`, `auth`) or ignored with a warning (`reads`), because each would let a cloned repo grant itself access to other projects or secrets.
-- **List keys union across layers.** Defaults, then repo spec, then mesh override, for `egress`, `ports`, `mcp` and `init`. A mesh override can remove entries with `egress_remove: [...]`. `smolmesh spec` shows the source of every entry. `smolmesh add`, and any later change to a repo's requested `egress` or `mcp`, lists the additions for you to see before the next spawn.
+- **List keys union across layers.** Defaults, then repo spec, then mesh override, for `egress`, `ports`, `mcp` and `init`. A mesh override can remove entries with `egress_remove: [...]`. `agentyard spec` shows the source of every entry. `agentyard add`, and any later change to a repo's requested `egress` or `mcp`, lists the additions for you to see before the next spawn.
 - **Default `permissions: skip`.** An unattended worker must not block at its first prompt. Skipping is rendered together with `disableAutoMode: "disable"` (§2.1).
 - **`session: resume`** passes `--continue` only when the agent's state dir already has a conversation.
 - **Orchestrators** take the same override keys as projects, minus `reads` and `land`. They use Rex session `mesh` with one window per orchestrator, and mount `/projects/*` read-only.
@@ -658,7 +658,7 @@ windows:                           # Rex windows besides `agent`; all run in the
   - **What it proposes:** pinned `init` lines for `debian:trixie` (Go, Node and its package manager, Python/uv, Rust, plus Debian packages for Ruby, the JDK, cmake and make), and the run-time egress the toolchain's package fetches need. It reads only the top level of the folder.
   - **Where it writes:** the project's `mesh.yaml` entry, never the repo spec.
   - **When it's skipped:** the repo spec sets `toolchain.init` or `image`, or another layer already installs that toolchain. For a non-trixie image it shows the proposal but doesn't write it.
-  - **Re-checking:** `smolmesh detect <p> [--apply]` shows the diff. It changes only the lines and hosts it wrote itself.
+  - **Re-checking:** `agentyard detect <p> [--apply]` shows the diff. It changes only the lines and hosts it wrote itself.
   - **Build network:** template builds run with the network open. Only agents get an allowlist.
 - **Two state rules beyond the §3 table:**
   - while `waiting`, Claude's OSC status says `working` ("1 MCP task still running"), and that counts as agreeing;
@@ -667,24 +667,24 @@ windows:                           # Rex windows besides `agent`; all run in the
 **Broker rules** (settled after slice 2):
 - **Start check:** the agent shows `starting` until an input box (empty or not) or a submitted prompt is seen. Past 5 s after SessionStart without one, it's `blocked` (`start_dialog`).
 - **Recovery re-delivers as the first prompt.** After a Rex restart or `child_exited`, the cut-off message is passed again as the relaunch's first prompt, with `--continue`. Agents with nothing in flight are relaunched with `--continue` and no prompt.
-- **Closing the agent's window is `smolmesh stop`.** In-flight tasks then return to the sender as `failed: stopped by user`, and nothing respawns. Slice 3 found how to tell a close from a crash on Rex 1.0.1:
+- **Closing the agent's window is `agentyard stop`.** In-flight tasks then return to the sender as `failed: stopped by user`, and nothing respawns. Slice 3 found how to tell a close from a crash on Rex 1.0.1:
   - **A person closed it:** a `block_closed` with no `child_exited` before it.
   - **A crash:** `child_exited` first (exit code 1 when the VM stops).
   - **Ignore `window_closed`.** Rex.app's close can be undone for 60 s, during which the block keeps running, and `block_closed` arrives when that window expires.
   - **`/exit` in the agent pane is also a stop.** It's a `SessionEnd` (`prompt_input_exit`) followed by `child_exited` with code 0.
 - **After a Rex restart,** IDs and labels survive, but every block comes back as a plain shell, and no event marks it. The driver detects the restart from the server's `instance_id`. The broker persists that id with each block id, closes the stale shell block and relaunches with `--continue`.
 - **Badges** are written to the pty that the agent's own `SessionStart` hook reports (`tty`), which is cleared on every spawn. `pgrep` is the fallback only when no tty is known: with two Claudes in one VM it picked the wrong one.
-- **Session labels belong to smolmesh.** A duplicate label is an error, never a guess.
-- **Instances carry two labels:** `smolmesh.template=<hash>` and `smolmesh.create=<hash of the create command>`. Either one changing means recreate at the next start.
+- **Session labels belong to agentyard.** A duplicate label is an error, never a guess.
+- **Instances carry two labels:** `agentyard.template=<hash>` and `agentyard.create=<hash of the create command>`. Either one changing means recreate at the next start.
 - **Persistence:** tasks, traces, id counters and block ids live in the audit SQLite database, so a broker restart loses no task and never reuses an id. Audit writes go through a queue, never under the broker's lock.
-- **`session: fresh`** applies at spawn only. A running agent keeps its conversation, and smolmesh never types `/clear`.
+- **`session: fresh`** applies at spawn only. A running agent keeps its conversation, and agentyard never types `/clear`.
 - **Stops and restarts** (e2e):
   - **A stopped agent restarts only for a new task.** That includes a user stop. A stop fails the in-flight tasks back to their senders, and nothing is retried on its own.
-  - **A block that vanished while the daemon was down counts as stopped,** not crashed. Its working task fails ("closed while the smolmesh daemon was down"), its replies are held, and the agent waits for the next task: smolmesh never starts an agent on its own.
+  - **A block that vanished while the daemon was down counts as stopped,** not crashed. Its working task fails ("closed while the agentyard daemon was down"), its replies are held, and the agent waits for the next task: agentyard never starts an agent on its own.
   - **A Rex session that disappears is a stop** (you closed it, or its last tab, in Rex.app). So is closing the agent's window. Both stop the VM and fail the in-flight tasks as stopped by user.
   - **A harness that exits idle stops its VM.** Nothing in flight means nothing to recover, and a running VM holds its memory (the user test found one left at 8 GB).
   - **Failures to stop a VM are logged and audited** (`vm_stop_failed`), never swallowed.
-  - **The startup sweep** stops a VM that is running while its agent is stopped. It acts only when the `smolmesh.agent` label names that agent and `smolmesh.create` matches its recorded or planned create args, so other homes' VMs are never touched.
+  - **The startup sweep** stops a VM that is running while its agent is stopped. It acts only when the `agentyard.agent` label names that agent and `agentyard.create` matches its recorded or planned create args, so other homes' VMs are never touched.
   - **A session left with no windows after a stop is destroyed** (`session_destroyed`). A session emptied by you is still reused by the next start.
   - **Hooks from a stopped agent's old session are ignored.**
 - **`reset <project>`** goes through the daemon when one runs. Tasks sent to the agent fail, tasks it sent are cancelled, and replies held for it are dropped, so a fresh agent never receives stale work.
@@ -697,7 +697,7 @@ windows:                           # Rex windows besides `agent`; all run in the
 - **Progress events beyond starts:**
   - ops `task` (`task.created`, `held`, `queued`, `checkpoint`, `delivered`, `working`, `replied`, `returned`, `wait_ended`, `cancelled`, `failed`), `state` and `stop`;
   - only start events are final, so these never end a CLI wait;
-  - the hub remembers the last 1000 for `smolmesh events --since DUR` and `--last N`;
+  - the hub remembers the last 1000 for `agentyard events --since DUR` and `--last N`;
   - an agent filter also matches a task's sender and target.
 - **The broker applies `Spawned` when it requests the launch, not when the launch returns.** SessionStart can arrive first. The spawn retry delay applies to every relaunch path.
 - **A daemon restart ends any waiting `wait=true` call.** The reply is then typed in instead (§3), and the sender may go idle in between.
@@ -706,10 +706,10 @@ windows:                           # Rex windows besides `agent`; all run in the
 - **`max_turns_per_task`** counts every main-session prompt while the task is current, and only fails the task. It never sends a key.
 - **Disk** (the user test ran the Mac down to 1.3 GB free):
   - **Preflight before any smolvm call:** a build needs max(3 × the largest template, 3 GB) and a create needs 1 GB, on both the home's volume and smolvm's cache volume. It warns when under 5 GB would be left.
-  - **When it fails,** the message gives free space, what's needed, the biggest smolmesh items and what `clean` would free.
+  - **When it fails,** the message gives free space, what's needed, the biggest agentyard items and what `clean` would free.
   - **What it costs:** each template is about 0.3 GB, plus a 0.6–0.9 GB smolvm storage seed in `~/Library/Caches/smolvm/vms/_pack-storage-seeds/v2-<sha256 of the .smolmachine>-*`. That cache has a 20 GiB budget, set with `SMOLVM_PACK_CACHE_MAX_BYTES`, and `smolvm pack prune` doesn't touch it. Each VM is about 0.6 GB.
   - **`status`** has a disk line.
-  - **Ownership label:** creates add `--label smolmesh.home=<id>`, outside the create hash. Follow-up: a same-named VM from another home should never be deleted by spawn's recreate path.
+  - **Ownership label:** creates add `--label agentyard.home=<id>`, outside the create hash. Follow-up: a same-named VM from another home should never be deleted by spawn's recreate path.
 - **Start failures:**
   - **Deterministic ones are not retried:** out of disk space, a spec error, an init step, or the pack. The agent shows `error` (`no_disk_space` or `start_failed`, plus `start_error`). The retry happens once the plan changes, the template appears, space frees up (checked every 15 s), or you run `up`, `open` or `restart`.
   - **Transient ones back off:** 30 s, 1 m, 2 m, then every 5 m.
@@ -722,38 +722,38 @@ Personal `mesh.yaml` entries can override any spec key per project (e.g. `backen
 
 | Command | Does |
 |---|---|
-| `smolmesh add <path> [--peer P]… [--harness H] [--model M] [--no-detect]` / `remove` | Register a project in the mesh. It detects the toolchain, warns if the folder isn't a git repo, and an already-registered path is a no-op |
-| `smolmesh peer` / `unpeer <a> <b> [--one-way]` | Let agents message each other (both ways by default), editing `mesh.yaml` with comments kept |
-| `smolmesh detect <project> [--apply]` | Re-run toolchain detection and show or apply the diff |
-| `smolmesh open <project> [--no-focus]` | Create or attach the project's Rex session (agent + windows), and show it in Rex.app (`session.select` through the app client; it launches Rex.app on the default server, and gives a Remote Control hint if the app refuses) |
-| `smolmesh-gui` (the desktop app) | Add and configure projects, peer them, watch agents and the messages between them, start, stop, restart, live terminals, accept, approve, pause, resume and kill. Each agent's windows are tabs, each a live terminal. Uses the same code as the commands |
-| `smolmesh attach <project> [--window W \| --shell] [--read-only] [--detach-key K] [--prefix-key K]` | Show the agent's window in this terminal (kitty, Ghostty, iTerm…), as `tmux attach` does, without Rex.app (P12). It starts the agent first if it's stopped. Rex keeps the session; `ctrl-\` detaches and leaves it as it was. `--shell` opens a new VM shell window and shows it. While attached, `ctrl-]` then a key switches without detaching: `n`/`p` (or `l`/`h`, `→`/`←`) the agent's next/previous window, `1`–`9` window N, `c` a new shell, `j`/`k` the next/previous running agent, `a` the next one that needs you, `tab` back to where you were, `g` the go-to picker (every agent and window, with a preview), `d` detach; `ctrl-]` twice types it (`--prefix-key none` turns this off). The terminal takes ownership of the block and sets its size; with Rex.app open on the same agent, whichever attached last sets the size. An agent on another host is attached over `ssh -t <host> smolmesh attach <name>`; under `rex: vm`, on the VM's own server |
-| `smolmesh shell <project> [-- cmd]` | Open a tab in the project's session that runs in its VM (as `agent`, in `/workspace`). `--host` opens a host shell instead |
-| `smolmesh up [projects…]` / `down` | Start resident agents / stop everything (the only bulk stop) |
-| `smolmesh stop` / `restart <project>` | Stop one agent explicitly / restart it to pick up spec changes |
-| `smolmesh list` | One line per agent, made for pipes (`fzf`, `jq`, scripts, web tools). See §8.1 |
-| `smolmesh status` | Agents, states, inboxes, active traces, subscription load. For people; its layout may change. Works with no daemon (exit 0; `daemon_running` in JSON) |
-| `smolmesh accept` / `defer <task>` | Hand an inbound task to an agent you're driving, or put it back until the agent is idle and nobody has been at its pane for 1 min |
-| `smolmesh approve` / `deny <task>` | Approval gate |
-| `smolmesh pause` / `resume` / `kill [trace]` | Emergency stops. **pause** holds every delivery and start-for-a-message (persisted; senders see "paused by you"). **kill** cancels the open tasks, returns waiting calls as cancelled and drops queued deliveries. Agents keep running |
-| `smolmesh log [-f] [--trace T]` | Audit log: sentences on a terminal, JSON when piped or with `--json` |
-| `smolmesh rollback <agent> <task> [--yes] [--force]` | Preview the commits and diffstat since the task's checkpoint, then with `--yes` restore it. It refuses while the agent works or the tree is dirty (unless `--force`), keeps what it replaced at `refs/smolmesh/undone/<task>`, and prints the undo command |
-| `smolmesh build [project]` | Build or refresh the template ahead of time |
-| `smolmesh events [--json] [agents…]` | Stream the daemon's live progress (each start's steps: spec, template, credentials, VM, render, Rex, harness, ready; recovery decisions). `up`, `open`, `restart` and `build` show the same events for their own agents |
-| `smolmesh spec <project>` | Show the resolved spec and template hash, and what a spawn would run |
-| `smolmesh clean [--yes] [--seeds] [--json]` | Show, then with `--yes` remove, what this home no longer uses: templates no plan uses, unfinished build dirs and build VMs, and stopped VMs and state of agents not in the mesh. `--seeds` also removes smolvm's storage seeds of removed templates. It never touches a running VM, or another home's or an unlabelled VM |
-| `smolmesh remove <project> [--stop] [--purge]` | The agent must be stopped (`--stop` stops it). `--purge` deletes its VM, its state (logins, history) and a template nobody else uses. Otherwise it lists what's left for `clean` |
-| `smolmesh reset <project>` | Wipe agent state (logins, history) |
-| `smolmesh link --stdio` | Daemon-to-daemon link (run over ssh) |
-| `smolmesh git review <project> [--json]` / `git accept <project>` | What the agent changed in the project's `.git` (command-running config keys, hooks), with undo commands / take it as the new baseline (decision 8) |
-| `smolmesh a2a status [--json]` / `a2a token [--client C]` | The A2A endpoint (§4.3): its address, token source (never the value), clients and limits, and curl lines to try / print a token |
+| `agentyard add <path> [--peer P]… [--harness H] [--model M] [--no-detect]` / `remove` | Register a project in the mesh. It detects the toolchain, warns if the folder isn't a git repo, and an already-registered path is a no-op |
+| `agentyard peer` / `unpeer <a> <b> [--one-way]` | Let agents message each other (both ways by default), editing `mesh.yaml` with comments kept |
+| `agentyard detect <project> [--apply]` | Re-run toolchain detection and show or apply the diff |
+| `agentyard open <project> [--no-focus]` | Create or attach the project's Rex session (agent + windows), and show it in Rex.app (`session.select` through the app client; it launches Rex.app on the default server, and gives a Remote Control hint if the app refuses) |
+| `agentyard-gui` (the desktop app) | Add and configure projects, peer them, watch agents and the messages between them, start, stop, restart, live terminals, accept, approve, pause, resume and kill. Each agent's windows are tabs, each a live terminal. Uses the same code as the commands |
+| `agentyard attach <project> [--window W \| --shell] [--read-only] [--detach-key K] [--prefix-key K]` | Show the agent's window in this terminal (kitty, Ghostty, iTerm…), as `tmux attach` does, without Rex.app (P12). It starts the agent first if it's stopped. Rex keeps the session; `ctrl-\` detaches and leaves it as it was. `--shell` opens a new VM shell window and shows it. While attached, `ctrl-]` then a key switches without detaching: `n`/`p` (or `l`/`h`, `→`/`←`) the agent's next/previous window, `1`–`9` window N, `c` a new shell, `j`/`k` the next/previous running agent, `a` the next one that needs you, `tab` back to where you were, `g` the go-to picker (every agent and window, with a preview), `d` detach; `ctrl-]` twice types it (`--prefix-key none` turns this off). The terminal takes ownership of the block and sets its size; with Rex.app open on the same agent, whichever attached last sets the size. An agent on another host is attached over `ssh -t <host> agentyard attach <name>`; under `rex: vm`, on the VM's own server |
+| `agentyard shell <project> [-- cmd]` | Open a tab in the project's session that runs in its VM (as `agent`, in `/workspace`). `--host` opens a host shell instead |
+| `agentyard up [projects…]` / `down` | Start resident agents / stop everything (the only bulk stop) |
+| `agentyard stop` / `restart <project>` | Stop one agent explicitly / restart it to pick up spec changes |
+| `agentyard list` | One line per agent, made for pipes (`fzf`, `jq`, scripts, web tools). See §8.1 |
+| `agentyard status` | Agents, states, inboxes, active traces, subscription load. For people; its layout may change. Works with no daemon (exit 0; `daemon_running` in JSON) |
+| `agentyard accept` / `defer <task>` | Hand an inbound task to an agent you're driving, or put it back until the agent is idle and nobody has been at its pane for 1 min |
+| `agentyard approve` / `deny <task>` | Approval gate |
+| `agentyard pause` / `resume` / `kill [trace]` | Emergency stops. **pause** holds every delivery and start-for-a-message (persisted; senders see "paused by you"). **kill** cancels the open tasks, returns waiting calls as cancelled and drops queued deliveries. Agents keep running |
+| `agentyard log [-f] [--trace T]` | Audit log: sentences on a terminal, JSON when piped or with `--json` |
+| `agentyard rollback <agent> <task> [--yes] [--force]` | Preview the commits and diffstat since the task's checkpoint, then with `--yes` restore it. It refuses while the agent works or the tree is dirty (unless `--force`), keeps what it replaced at `refs/agentyard/undone/<task>`, and prints the undo command |
+| `agentyard build [project]` | Build or refresh the template ahead of time |
+| `agentyard events [--json] [agents…]` | Stream the daemon's live progress (each start's steps: spec, template, credentials, VM, render, Rex, harness, ready; recovery decisions). `up`, `open`, `restart` and `build` show the same events for their own agents |
+| `agentyard spec <project>` | Show the resolved spec and template hash, and what a spawn would run |
+| `agentyard clean [--yes] [--seeds] [--json]` | Show, then with `--yes` remove, what this home no longer uses: templates no plan uses, unfinished build dirs and build VMs, and stopped VMs and state of agents not in the mesh. `--seeds` also removes smolvm's storage seeds of removed templates. It never touches a running VM, or another home's or an unlabelled VM |
+| `agentyard remove <project> [--stop] [--purge]` | The agent must be stopped (`--stop` stops it). `--purge` deletes its VM, its state (logins, history) and a template nobody else uses. Otherwise it lists what's left for `clean` |
+| `agentyard reset <project>` | Wipe agent state (logins, history) |
+| `agentyard link --stdio` | Daemon-to-daemon link (run over ssh) |
+| `agentyard git review <project> [--json]` / `git accept <project>` | What the agent changed in the project's `.git` (command-running config keys, hooks), with undo commands / take it as the new baseline (decision 8) |
+| `agentyard a2a status [--json]` / `a2a token [--client C]` | The A2A endpoint (§4.3): its address, token source (never the value), clients and limits, and curl lines to try / print a token |
 
-### 8.1 `smolmesh list`
+### 8.1 `agentyard list`
 
 `status` is a dashboard for people. `list` is the stable, scriptable view: one record per agent, and every other command takes that record's first field as its argument.
 
 ```text
-smolmesh list [--format table|tsv|json] [--json] [-q] [--state S,…] [--host H] [--kind project|orchestrator] [--watch]
+agentyard list [--format table|tsv|json] [--json] [-q] [--state S,…] [--host H] [--kind project|orchestrator] [--watch]
 ```
 
 **Output format: there are three, and the default depends on where stdout goes** (the same rule `gh` and `ls` use):
@@ -767,7 +767,7 @@ smolmesh list [--format table|tsv|json] [--json] [-q] [--state S,…] [--host H]
 Why JSON Lines and not one JSON array, and why it isn't the default:
 - **Line-oriented means it still works with line tools.** `fzf`, `grep`, `head` and `wc -l` each see one agent per line, even in JSON mode.
 - **It streams.** `--watch` (JSON only) prints a fresh line for an agent each time its state changes. A web tool or `jq` can consume that indefinitely, which an array can't do.
-- **An array is one step away:** `smolmesh list --json | jq -s .`.
+- **An array is one step away:** `agentyard list --json | jq -s .`.
 - **TSV stays the piped default** because the main use, picking an agent in `fzf` and passing it to `open`/`stop`/`log`, needs only `cut -f1`, with no `jq` installed.
 
 **Columns** (`table` and `tsv`, in this fixed order; new columns are only ever appended):
@@ -801,13 +801,13 @@ Examples:
 
 ```sh
 # Pick an agent and open its Rex session
-smolmesh open "$(smolmesh list | fzf --delimiter '\t' --with-nth 1,3,8 | cut -f1)"
+agentyard open "$(agentyard list | fzf --delimiter '\t' --with-nth 1,3,8 | cut -f1)"
 
 # Anything stuck at a permission prompt or dialog?
-smolmesh list -q --state blocked
+agentyard list -q --state blocked
 
 # Feed a web dashboard a live stream of agent state
-smolmesh list --json --watch | websocat -s 8787
+agentyard list --json --watch | websocat -s 8787
 ```
 
 ---
@@ -832,7 +832,7 @@ smolmesh list --json --watch | websocat -s 8787
 
 ## 10. Roadmap
 
-smolmesh is mostly glue between Rex, smolvm and the harness, so most of the risk is in how those three behave, not in smolmesh's own logic. The roadmap follows from that:
+agentyard is mostly glue between Rex, smolvm and the harness, so most of the risk is in how those three behave, not in agentyard's own logic. The roadmap follows from that:
 1. **Proofs of concept** test each seam alone, in a small throwaway project.
 2. **A walking skeleton** joins them, to find what breaks only when the pieces meet.
 3. **Only then does the real Go project start**, built against behaviour we've seen rather than behaviour we assumed.
@@ -866,7 +866,7 @@ P7 ssh link               deferred until just before Phase 4
   - whether Rex resume after a restart brings the agent window back
   - what the pane shows when the VM stops underneath it
 - **Done when:** a real coding session in it feels no different from Claude on the host.
-- **If it fails:** add the `smolmesh agent` wrapper (§5) to own the pty and reconnects. If `exec -it` itself is the problem, reach the VM another way, such as its console or ssh.
+- **If it fails:** add the `agentyard agent` wrapper (§5) to own the pty and reconnects. If `exec -it` itself is the problem, reach the VM another way, such as its console or ssh.
 
 #### P2: Typing into an agent (the highest risk)
 - **Question:** can a program safely put a message into a running Claude prompt, and know when it's safe to?
@@ -885,7 +885,7 @@ P7 ssh link               deferred until just before Phase 4
 - **Question:** can hooks inside the VM reach a host process over a bridged socket, with the socket path as identity, quickly enough to drive delivery?
 - **Build:**
   - a host Unix socket bridged in with `--mount-socket`, and a small Go listener on the host that logs what arrives
-  - Claude hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, `Notification`) that call a static `linux/arm64` relay binary, which writes one JSON line to `/run/smolmesh.sock`
+  - Claude hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, `Notification`) that call a static `linux/arm64` relay binary, which writes one JSON line to `/run/agentyard.sock`
 - **Check:**
   - hook latency
   - which hook marks `blocked` (a permission prompt or a question) as distinct from `idle`
@@ -930,7 +930,7 @@ P7 ssh link               deferred until just before Phase 4
 - **Done when:** each harness adapter has a chosen projection, with evidence that neither side gets logged out, and §6 has real egress hosts.
 
 #### P7: SSH link (just before Phase 4)
-- **Question:** does framed JSON-RPC over `ssh <host> smolmesh link --stdio` hold up, and do smolvm on Linux/KVM and remote Rex (`rex -S`) behave like the Mac setup?
+- **Question:** does framed JSON-RPC over `ssh <host> agentyard link --stdio` hold up, and do smolvm on Linux/KVM and remote Rex (`rex -S`) behave like the Mac setup?
 - **Done when:** messages survive a dropped connection with nothing lost or duplicated.
 
 #### P8: Rex server inside the VM (added after Phase 2)
@@ -941,7 +941,7 @@ P7 ssh link               deferred until just before Phase 4
   - what `rex events`, `send`, `capture` and OSC 7501 status look like through it;
   - what happens to the session across a VM stop and start, and a daemon restart;
   - whether the in-VM server can be kept from reaching the host's Rex server.
-- **Done when:** in a session opened by `smolmesh open`, a tab you open by hand reports Linux and `/workspace`, and the agent block behaves as in Phase 2 (delivery, badges, close-is-stop, recovery).
+- **Done when:** in a session opened by `agentyard open`, a tab you open by hand reports Linux and `/workspace`, and the agent block behaves as in Phase 2 (delivery, badges, close-is-stop, recovery).
 - **Fallback:** the daemon replaces blocks it didn't open with VM shells (§5).
 
 #### P13: layered templates (done, [spikes/13-layers](spikes/13-layers/))
@@ -950,7 +950,7 @@ P7 ssh link               deferred until just before Phase 4
   - A toolchain built `--from` a cached L1 pack takes 13–24 s instead of 75 s.
   - Each pack holds L1 again (L2 go 304 MB vs flat 303 MB). The first VM from each pack unpacks an 800–860 MB seed.
   - Agents of one template already share it: a second VM costs 0 MB.
-- **Checkpoint store:** it shares disk across layers (L1 + go + node: 783 MB vs ~2.2 GB of seeds). But a restore refuses the things that make an agent its own: its user, egress allowlist, credentials, smolmesh.sock, cpus and memory, and new mounts. So checkpoints can't be agent bases in smolvm 1.41.4.
+- **Checkpoint store:** it shares disk across layers (L1 + go + node: 783 MB vs ~2.2 GB of seeds). But a restore refuses the things that make an agent its own: its user, egress allowlist, credentials, agentyard.sock, cpus and memory, and new mounts. So checkpoints can't be agent bases in smolvm 1.41.4.
 - **Superseded by P14:** layers are shared read-only folders, not packs. Built: see §2.1 "Tool layers".
 
 #### P14: backends and cached starts (done, [spikes/14-backends](spikes/14-backends/))
@@ -978,15 +978,15 @@ The design isn't frozen until this is done.
 
 ### Phase 2: Core (the real Go project)
 Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The build order goes from the parts that are testable without VMs to the parts that need them:
-- [x] Go module: one `smolmesh` binary (host CLI + daemon, plus `guest` subcommands cross-compiled for `linux/arm64`).
+- [x] Go module: one `agentyard` binary (host CLI + daemon, plus `guest` subcommands cross-compiled for `linux/arm64`).
 - [x] Mesh and project config, the spec resolver (repo spec, then mesh overrides, then defaults), `add`, `list` and `spec`. All of this is unit-testable with no VMs. Slice 1 also includes the state machine (`internal/state`) and wire framing (`internal/wire`); 239 tests pass.
 - [x] Broker: ACL, inboxes, delivery state machine with guards, async replies, trace stamping, guardrails, audit. Tested against fake Rex and smolvm drivers (slice 2: 379 tests, including the five skeleton runs as scripted scenarios). Also the control socket, plus `status`, `accept`, `approve`, `deny` and live `list --watch`.
-- [x] smolvm and Rex drivers, the template builder and cache, and the Claude harness adapter (install / render / launch / hooks). All are tested against real smolvm, real Rex (throwaway servers) and real Claude under `SMOLMESH_IT=1`.
-- [x] Guest MCP server and hooks (`smolmesh guest mcp|hook`, a static linux/arm64 build mounted at `/opt/smolmesh`). Base image with Claude Code.
+- [x] smolvm and Rex drivers, the template builder and cache, and the Claude harness adapter (install / render / launch / hooks). All are tested against real smolvm, real Rex (throwaway servers) and real Claude under `AGENTYARD_IT=1`.
+- [x] Guest MCP server and hooks (`agentyard guest mcp|hook`, a static linux/arm64 build mounted at `/opt/agentyard`). Base image with Claude Code.
 - [x] `daemon`, `open`, `up`, `down`, `stop`, `restart`, `status`, `log`, `rollback`, `build`, `reset`. State is persisted in SQLite.
 - [x] Scenario 1 works end to end through the real binary: 3 of 3 runs in a row on haiku, plus a long (background) delegation, recovery from a killed exec, a user stop and a daemon restart mid-task (`e2e/`, 2026-12-17).
 - [x] Follow-ups found by the e2e run: the stop/restart rules; `make e2e` (reuses the host login itself; passed again on 2026-12-18 in 116 s); the guest IT flake (a test-harness race, 25 of 25 after the fix).
-- [x] VM tabs (§2, §5): `smolmesh shell`, `windows:` opened in the VM (`host: true` opt-out), non-agent tabs kept out of stop and human-active detection, the `rex: host` tab replacement, and `rex: vm` (the P8 template layer, the hardened root workload, one Rex driver per VM server). `rex: vm` becomes the default once Rex.app attaches to a VM's server.
+- [x] VM tabs (§2, §5): `agentyard shell`, `windows:` opened in the VM (`host: true` opt-out), non-agent tabs kept out of stop and human-active detection, the `rex: host` tab replacement, and `rex: vm` (the P8 template layer, the hardened root workload, one Rex driver per VM server). `rex: vm` becomes the default once Rex.app attaches to a VM's server.
 
 ### Phase 3: Lifecycle & coordination
 - [x] `on-demand` start and stop (verified for real: 0.6 s to a delivered first prompt), `wait=true`, `inbound: ask` with `accept` and `defer`, `queue`, `idle_timeout`.
@@ -1005,35 +1005,35 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
 - [x] P10, ephemeral workers (`spikes/10-ephemeral`).
   - **The VM:** a cold `machine create --from <template>` per task (0.43 s; 3 at once in 0.58 s). A fork shares the parent's mounts, agent socket and exposed sockets, and none of them can be replaced. A checkpoint restore refuses sockets and takes 5 s.
   - **The workspace:** a host `git clone --shared` per task (0.8 s for 10k files), with the main repo's objects mounted read-only. Not `git worktree`: that needs the main `.git` writable (decision 8).
-  - **Results** come back as a git bundle fetched into `smolmesh/<task>`.
+  - **Results** come back as a git bundle fetched into `agentyard/<task>`.
   - **The rest** (state, sockets `<project>--<task>.sock`, Rex windows, cleanup, limits) is in its README.
 - [x] `lifecycle: ephemeral` (to the P10 spec, `internal/broker/worker.go`).
   - **Spec:** `ephemeral: { max_parallel: 4, base: head, keep_failed: false }` and `defaults.max_workers: 8`, with no new worker under 2 GB free. `session` is forced to fresh, and ports and `rex: vm` are dropped (with a warning).
-  - **Dispatch:** the project's own agent never starts and only dispatches. Each task gets a worker `p#t`, with VM `p-t` labelled `smolmesh.role=worker` and `smolmesh.task`, and socket `agents/p--t.sock`. Tasks over a limit queue, and the sender sees why (`held: workers`).
-  - **Workspace and state:** a `git clone --shared` at `work/<p>/<t>` on branch `smolmesh/<t>`, with the main repo's objects mounted read-only, plus `/out`. Each worker has its own state dir, seeded with a snapshot copy of the agent's Claude memory.
+  - **Dispatch:** the project's own agent never starts and only dispatches. Each task gets a worker `p#t`, with VM `p-t` labelled `agentyard.role=worker` and `agentyard.task`, and socket `agents/p--t.sock`. Tasks over a limit queue, and the sender sees why (`held: workers`).
+  - **Workspace and state:** a `git clone --shared` at `work/<p>/<t>` on branch `agentyard/<t>`, with the main repo's objects mounted read-only, plus `/out`. Each worker has its own state dir, seeded with a snapshot copy of the agent's Claude memory.
   - **What a worker may call:** reply, get_task and check_inbox only.
-  - **Landing:** the reply is held until the turn ends. Then the VM makes a bundle, and the host verifies it (only `refs/heads/smolmesh/<t>`) and fetches it fast-forward only, with fsck. The reply carries `artifacts.branch` and `artifacts.commit`, and your checkout is never written.
-  - **Cleanup:** window, VM, clone, state, socket, and the Rex session once it's empty. A worker is kept if you touched it (until its window closes), if `keep_failed` applies, or if landing failed. `smolmesh discard p#t` removes a kept one.
+  - **Landing:** the reply is held until the turn ends. Then the VM makes a bundle, and the host verifies it (only `refs/heads/agentyard/<t>`) and fetches it fast-forward only, with fsck. The reply carries `artifacts.branch` and `artifacts.commit`, and your checkout is never written.
+  - **Cleanup:** window, VM, clone, state, socket, and the Rex session once it's empty. A worker is kept if you touched it (until its window closes), if `keep_failed` applies, or if landing failed. `agentyard discard p#t` removes a kept one.
   - **Restart:** a label sweep at start removes worker VMs with no record and no clone.
   - **CLI:** list and status show `p#t` rows of kind `worker` (`list --kind worker`). Progress has op `worker` with steps `workspace`, `land` and `cleanup`.
   - **Real-VM test** (fake harness): clone 42 ms, VM create 0.56 s, delivered 0.86 s, land 0.13 s, cleanup 0.15 s; 1.85 s in all.
   - **Left:** `rex: vm` workers; merging a worker's memory back; `clean` of leftover `work/` dirs; a run with real Claude.
-- [x] **`smolmesh attach` (P12, `spikes/12-rex-attach/`, `internal/rexattach`).** It speaks Rex's documented API (`GET /llms.txt` on any server), not the CLI:
+- [x] **`agentyard attach` (P12, `spikes/12-rex-attach/`, `internal/rexattach`).** It speaks Rex's documented API (`GET /llms.txt` on any server), not the CLI:
   - **Control** (`rex.control.v1`, JSON over a WebSocket at `/api/control`): `session.attach`, `session.own_block` / `disown_block`, `terminal.resize` on SIGWINCH, `terminal.write` for raw input. Keys aren't translated, so kitty's keyboard protocol passes end to end: the program turns it on, the stream carries that to kitty, and kitty's encoded keys go back as they are.
   - **Stream** (`rex.data.terminal.v1`, binary WebSocket at `/api/data`): it opens with a Ghostty snapshot (`GHOSTSNP`), which only Ghostty-based clients can read. Attach skips to the first nonce-marked Rex message and paints with `terminal.format` (`vt` plus every `extra_*`) instead. Rex's own messages (`ESC _ rex1;<nonce>;…`) are filtered out; `child_exited` ends the attach. A dropped stream is RESUMEd from the exact byte count, and a refused or `1013` one is reopened and repainted.
   - **Your terminal:** what was on screen is scrolled into scrollback, not erased. At detach, the modes the program left on are reset (kitty flags, mouse, bracketed paste, focus, cursor), the alternate screen is left only if the program was in it, and the title is popped.
-  - **Checked:** a shell, vim and real Claude (haiku) in a VM (start from stopped, prompt, reply, detach, re-attach); kitty-encoded keys; a dropped connection resumed with no gap or repeat; read-only; two viewers. Integration tests: `SMOLMESH_IT=1 go test ./internal/rexattach ./internal/driver/rex`.
+  - **Checked:** a shell, vim and real Claude (haiku) in a VM (start from stopped, prompt, reply, detach, re-attach); kitty-encoded keys; a dropped connection resumed with no gap or repeat; read-only; two viewers. Integration tests: `AGENTYARD_IT=1 go test ./internal/rexattach ./internal/driver/rex`.
   - **Left:** a session in real kitty and next to Rex.app, by hand; `theme` messages are ignored, so your terminal's own colours show.
-- [x] **Navigation in `smolmesh attach`** (`internal/attachui`; in the style of herdr, a terminal multiplexer for coding agents), so a plain terminal such as kitty switches between agents and windows too:
-  - **While attached** (in `smolmesh attach` itself, so it works from a plain terminal too): one prefix, `ctrl-]`, then a plain key (`attachui.AttachKeys`). Windows go across as tabs do (`n`/`p`, `h`/`l`, `←`/`→`, `1`–`9`) and agents go down the list (`j`/`k`, `↓`/`↑`). There's also `c` for a new shell, `a` for the next agent that needs you (blocked, or holding a task for you), `tab` for the last spot, `g` for the go-to picker and `d` to detach. No bare key is taken, so Claude Code, shells and nvim keep `ctrl-a/b/e/r/l/w`, and the prefix twice types `ctrl-]` (nvim's tag jump). `ctrl-\` still means "back to the dashboard".
-  - **How a switch works:** the input loop reads keys before forwarding them (as it does for `ctrl-\`), in legacy and kitty encodings, and ignores kitty key releases. A bound key ends that attach with an action. `attach` then works out the next spot and attaches there, painting over the screen instead of scrolling it into the scrollback. It uses the agent's `smolmesh open` result (cached per agent) and the session's windows from Rex. Measured on a throwaway Rex server: a window or agent switch takes 30–32 ms, keys to the new prompt.
+- [x] **Navigation in `agentyard attach`** (`internal/attachui`; in the style of herdr, a terminal multiplexer for coding agents), so a plain terminal such as kitty switches between agents and windows too:
+  - **While attached** (in `agentyard attach` itself, so it works from a plain terminal too): one prefix, `ctrl-]`, then a plain key (`attachui.AttachKeys`). Windows go across as tabs do (`n`/`p`, `h`/`l`, `←`/`→`, `1`–`9`) and agents go down the list (`j`/`k`, `↓`/`↑`). There's also `c` for a new shell, `a` for the next agent that needs you (blocked, or holding a task for you), `tab` for the last spot, `g` for the go-to picker and `d` to detach. No bare key is taken, so Claude Code, shells and nvim keep `ctrl-a/b/e/r/l/w`, and the prefix twice types `ctrl-]` (nvim's tag jump). `ctrl-\` still means "back to the dashboard".
+  - **How a switch works:** the input loop reads keys before forwarding them (as it does for `ctrl-\`), in legacy and kitty encodings, and ignores kitty key releases. A bound key ends that attach with an action. `attach` then works out the next spot and attaches there, painting over the screen instead of scrolling it into the scrollback. It uses the agent's `agentyard open` result (cached per agent) and the session's windows from Rex. Measured on a throwaway Rex server: a window or agent switch takes 30–32 ms, keys to the new prompt.
   - **The go-to picker** runs between two attaches and owns the screen. It lists every agent (stopped ones start when picked; another host's agent attaches over ssh) and the windows of the running ones, with a preview of the row under the cursor. `enter` goes there, `1`–`9` picks window N, `c` opens a shell and `esc` stays. It reads keys itself one read at a time and sends the terminal no queries, so nothing is left reading stdin and no late reply gets typed into the next window.
-  - **Discoverability:** the attach notice lists the switch keys, the window title says `smolmesh: backend · shell (2/2) · ctrl-\ detaches · ctrl-] then n/p window, j/k agent, g go to` and changes while a key after the prefix is awaited, a key that leads nowhere says why in the title (one window, nobody else running), and `?` in the picker lists the keys.
-  - **Checked:** unit tests for key decoding, the prefix state machine (split reads, kitty, releases, a literal prefix, cancel), the navigation over a fake daemon (`n`, `j`, `tab`, `c`, `1`, `a`, `k`, `g`) and the picker. Integration (`SMOLMESH_IT=1`) on a throwaway Rex server with plain shells: Look, a prefix action, and one `attach` run switching window → agent → back → picker → detach. Not yet: a person in real kitty or Ghostty, or Claude itself in the switched-to windows.
-- [x] ~~**`smolmesh ui`**, a terminal dashboard~~ (Bubble Tea): removed on 2026-12-18 once the desktop app did all it did (agents, windows and preview, add, settings, messages, peers, events). Its backend contract stays as `internal/ui` (`Backend`, `Snapshot`, `Settings`, add-project), implemented by `internal/cli/uibackend.go` for the app; its attach navigation and picker stay as `internal/attachui`. On a host with no desktop, the CLI covers it: `list`, `status`, `events`, `up`, `stop`, `restart`, `accept`/`approve`, `attach`.
-- [x] **The desktop app** (`gui/`, Wails v3 + React + shadcn on Base UI + xterm.js; spike P15). `make gui` builds `bin/smolmesh.app`, with the CLI inside. It's its own Go module, so the CLI stays cgo-free. See `gui/README.md`.
+  - **Discoverability:** the attach notice lists the switch keys, the window title says `agentyard: backend · shell (2/2) · ctrl-\ detaches · ctrl-] then n/p window, j/k agent, g go to` and changes while a key after the prefix is awaited, a key that leads nowhere says why in the title (one window, nobody else running), and `?` in the picker lists the keys.
+  - **Checked:** unit tests for key decoding, the prefix state machine (split reads, kitty, releases, a literal prefix, cancel), the navigation over a fake daemon (`n`, `j`, `tab`, `c`, `1`, `a`, `k`, `g`) and the picker. Integration (`AGENTYARD_IT=1`) on a throwaway Rex server with plain shells: Look, a prefix action, and one `attach` run switching window → agent → back → picker → detach. Not yet: a person in real kitty or Ghostty, or Claude itself in the switched-to windows.
+- [x] ~~**`agentyard ui`**, a terminal dashboard~~ (Bubble Tea): removed on 2026-12-18 once the desktop app did all it did (agents, windows and preview, add, settings, messages, peers, events). Its backend contract stays as `internal/ui` (`Backend`, `Snapshot`, `Settings`, add-project), implemented by `internal/cli/uibackend.go` for the app; its attach navigation and picker stay as `internal/attachui`. On a host with no desktop, the CLI covers it: `list`, `status`, `events`, `up`, `stop`, `restart`, `accept`/`approve`, `attach`.
+- [x] **The desktop app** (`gui/`, Wails v3 + React + shadcn on Base UI + xterm.js; spike P15). `make gui` builds `bin/agentyard.app`, with the CLI inside. It's its own Go module, so the CLI stays cgo-free. See `gui/README.md`.
   - **What it is:** a sidebar of agents (state, inbox, "finished since you looked", who needs you), each agent's Rex windows as tabs, and a live terminal per window that takes every key. Plus Messages, Activity (progress and the audit log), Peers (a from/to grid), add project (folder picker, detection preview, the exact mesh.yaml entry), per-agent settings, a ⌘K palette and toasts. The toasts cover a task held for you (Accept/Later, Approve/Deny on the toast itself), an agent that finished while you looked elsewhere, and one that's blocked. Navigation follows herdr: ⌘↑/↓ agents, ⌘1–9 windows, ⌘J whoever needs you, ⌘T a shell in the VM, ⌘⌫ back. On Linux and Windows it's Ctrl+Shift, so no terminal key is taken.
-  - **How it drives smolmesh:** `internal/cli/gui.go` exposes the UI backend (`uiBackend`) plus `Open`/`Windows`/`Shell` to the app's module, so every action is the CLI's own code. Terminals are `rexattach.Attach` with `NoDetach`, streamed to the page. Windows stay attached while hidden (8 at most) so a switch is instant, and only the one on screen holds its block (`rexattach.Options.Own`, new). Holding is how the daemon knows you're at a pane, so a terminal kept alive off screen doesn't make an agent's tasks wait for you.
+  - **How it drives agentyard:** `internal/cli/gui.go` exposes the UI backend (`uiBackend`) plus `Open`/`Windows`/`Shell` to the app's module, so every action is the CLI's own code. Terminals are `rexattach.Attach` with `NoDetach`, streamed to the page. Windows stay attached while hidden (8 at most) so a switch is instant, and only the one on screen holds its block (`rexattach.Options.Own`, new). Holding is how the daemon knows you're at a pane, so a terminal kept alive off screen doesn't make an agent's tasks wait for you.
   - **Fixed on the way:**
     - an agent `unknown (broker_restart)` after a daemon restart now counts as running everywhere (`tui.Running`). The daemon knows which agents are stopped, so unknown is one it adopted, and the UIs showed its live session as stopped;
     - the shadcn `CommandDialog` no longer wraps `Command`;
@@ -1062,17 +1062,17 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
   - **Not yet:**
     - Linux and Windows builds;
     - IME, mouse reporting and copy/paste in the terminal;
-    - another host's agents' terminals (the app says to use `smolmesh attach`);
+    - another host's agents' terminals (the app says to use `agentyard attach`);
     - system notifications (they need a signed app);
     - a light theme (the app is dark, as the terminal is);
-- [x] **A launch that dies says why** (`internal/broker/launchfail.go`). When the harness exits before SessionStart, or start_timeout fires, the broker reads the agent's window (`screen.Text`) and keeps its error: it ends the start's progress (`its window shows: …`), shows as `error (start_failed)` with `start_error` in status, list and the UI, and goes in the audit log (`the agent exited at launch: …`). Such a start isn't retried until asked; a message waiting for it backs off like any failed start, so a launch that always dies doesn't loop. The dead window stays for `smolmesh open` and is closed at the next start.
+- [x] **A launch that dies says why** (`internal/broker/launchfail.go`). When the harness exits before SessionStart, or start_timeout fires, the broker reads the agent's window (`screen.Text`) and keeps its error: it ends the start's progress (`its window shows: …`), shows as `error (start_failed)` with `start_error` in status, list and the UI, and goes in the audit log (`the agent exited at launch: …`). Such a start isn't retried until asked; a message waiting for it backs off like any failed start, so a launch that always dies doesn't loop. The dead window stays for `agentyard open` and is closed at the next start.
   - **smolvm's broken exec** (`run interactive: File exists (os error 17)`): seen on a VM whose persistent container had ended while the VM ran on; every interactive exec fails until the VM restarts. The broker restarts the VM once and starts the agent again in the same start. smolvm 1.41.4 normally cleans this state itself ("main container not running, cleaning up stale state"); the failing case wasn't reproduced on demand, so the recovery is covered by the broker tests only.
-- [x] **Tool layers** (`internal/layer`, P13, P14). Claude at its pinned version and the toolchains `detect` proposes (Go, Node, pnpm, yarn, Rust, Python, uv) are read-only shared folders under `~/.smolmesh/layers`, not template content (§2.1). `smolmesh detect <project> --apply` moves an older entry's own `curl` lines to layers. `spec` shows each layer and its fill, `build` and `up` say what's filled and what's missing, and `clean` removes unused ones.
+- [x] **Tool layers** (`internal/layer`, P13, P14). Claude at its pinned version and the toolchains `detect` proposes (Go, Node, pnpm, yarn, Rust, Python, uv) are read-only shared folders under `~/.agentyard/layers`, not template content (§2.1). `agentyard detect <project> --apply` moves an older entry's own `curl` lines to layers. `spec` shows each layer and its fill, `build` and `up` say what's filled and what's missing, and `clean` removes unused ones.
   - **Live run (e2e, Haiku):** the cold build (template, then Claude, then Go) took 93 s. The second project needed nothing (0.02 s). `up` reached idle in 1 s, VM creation included. Inside the VM, Claude ran `go version` from the layers, and a login shell had both on its `PATH`. 17,390 Go paths came through the Mac's virtiofs unchanged.
-  - **Not yet tried:** `rex: vm` (its login drop keeps the environment, so `SMOLMESH_PATH` should survive), pnpm and yarn fills, an x86_64 host, and Windows.
-- [ ] Codex harness, `smolmesh move` (needs a Linux host), Windows.
+  - **Not yet tried:** `rex: vm` (its login drop keeps the environment, so `AGENTYARD_PATH` should survive), pnpm and yarn fills, an x86_64 host, and Windows.
+- [ ] Codex harness, `agentyard move` (needs a Linux host), Windows.
 - **Checked with real Claude (haiku) on 2026-12-18**, through the A2A endpoint with curl as the outside client:
-  - **ephemeral backend:** a worker committed and landed `smolmesh/t-2` in 29 s, with its tests passing. Your checkout stayed on main, and the VM and clone were removed.
+  - **ephemeral backend:** a worker committed and landed `agentyard/t-2` in 29 s, with its tests passing. Your checkout stayed on main, and the VM and clone were removed.
   - **pause / kill / resume:** the task was held as `paused`, kill cancelled it, and no worker started after resume.
   - **rollback:** the preview was clear, and a worker's task points at its branch.
   - **idle_timeout:** an on-demand agent stopped at exactly 60 s.
@@ -1088,8 +1088,8 @@ Each one is settled at the point named in brackets.
 2. **Default `inbound` when you're driving the target** [P2]: **Decided: `auto` unless active.** Messages are sent automatically, except while you're human-active in the pane (§3), when they ask first. `ask` and `queue` stay available per agent.
 3. **Where backend's changes land** [walking skeleton]: **Decided: the current branch by default.**
    - It worked 4 of 4 times in the skeleton, and it's what you'd get running Claude in the repo yourself.
-   - Every inbound task is checkpointed first (`refs/smolmesh/checkpoints/<task>`), and the reply carries the commit SHA, so `smolmesh rollback` undoes it in one step.
-   - The per-project opt-in `land: branch` lands on `smolmesh/<task>` from the current HEAD. It isn't the default: it moves your checkout, so your editor's view switches branch, and a second task stacks on the first.
+   - Every inbound task is checkpointed first (`refs/agentyard/checkpoints/<task>`), and the reply carries the commit SHA, so `agentyard rollback` undoes it in one step.
+   - The per-project opt-in `land: branch` lands on `agentyard/<task>` from the current HEAD. It isn't the default: it moves your checkout, so your editor's view switches branch, and a second task stacks on the first.
 4. **Orchestrator placement** [Phase 3]: **Decided: a VM with read-only mounts.**
    - **Where it runs:** `lead` runs in `lead-agent`, with each coordinated project read-only at `/projects/<name>`. It has no `/workspace` and no write access, and its peers are its coordinates list.
    - **Where you see it:** Rex session `mesh`, with one window per orchestrator. It never gets a Rex socket.
@@ -1097,19 +1097,19 @@ Each one is settled at the point named in brackets.
    - **Rejected:** the host, with full Rex access, because a Rex connection can drive any pane and run host programs (P8).
 5. **`wait=true` behaviour** [P4]: **Decided: keep Claude's default 2-minute hand-off to the background.** Short delegations return in the turn. Longer ones run as a background task, and the reply starts a new turn by itself (§4.2).
 6. **Host login unused for 8 h or more** [P6]: **Decided:**
-   - **Default:** when the host login is close to expiring and nothing has refreshed it, smolmesh asks you (a Rex badge or notification) to run the host harness once.
-   - **Opt-in for always-on agents:** a long-lived token from `smolmesh login claude` (it runs `setup-token`; one browser click), used instead of the host login.
-   - **Never:** smolmesh refreshing the host login itself.
+   - **Default:** when the host login is close to expiring and nothing has refreshed it, agentyard asks you (a Rex badge or notification) to run the host harness once.
+   - **Opt-in for always-on agents:** a long-lived token from `agentyard login claude` (it runs `setup-token`; one browser click), used instead of the host login.
+   - **Never:** agentyard refreshing the host login itself.
    - The login's hard end (`refreshTokenExpiresAt`) gets the same prompt.
 7. **Build output shared by the VM and the host** [P8]: `/workspace` is the same folder on both sides, so platform-specific output collides. `npm install` in the VM writes Linux native modules into `node_modules`, which then break on the Mac, and the same goes for Python venvs, Rust `target/` and compiled extensions. This happens whenever you also work on the project from your Mac, even with every tab in the VM. Options:
    - **(a)** mount VM-only storage over known output folders (`node_modules`, `.venv`, `target`), listed in the spec with defaults per toolchain. The agent and VM tabs see their own copy, and the Mac keeps its own.
    - **(b)** do nothing, and document that the project is built in one place.
    - **(c)** set per-platform paths through environment variables (`CARGO_TARGET_DIR`, `UV_PROJECT_ENVIRONMENT`), where the tool supports it.
 8. **An agent can write the project's `.git`** [P10]: it commits there. A repo's config and hooks can name commands (`core.fsmonitor`, `core.hooksPath`, `filter.<x>.clean`, `diff.<x>.textconv`, …), so an agent could plant one that runs on the Mac the next time anyone runs git in that folder.
-   - **smolmesh's own git is safe (built).** Every host git call turns off each command-running key with `-c`. A test plants a hook, an fsmonitor and a filter, and checks that none runs; without the fix, a `reference-transaction` hook ran during a checkpoint.
+   - **agentyard's own git is safe (built).** Every host git call turns off each command-running key with `-c`. A test plants a hook, an fsmonitor and a filter, and checks that none runs; without the fix, a `reference-transaction` hook ran during a checkpoint.
    - **Your own git: Decided: (b), a watch, on by default.**
      - **What it records:** each project's command-running config keys and hooks, at the agent's first start. That includes commondir, a `.git` file, includes, `config.worktree`, submodules and hooksPath folders, all read without running anything the repo controls.
      - **When it compares:** at every task end, turn end and stop, and every 60 s while the agent runs.
-     - **A change** raises a `git.guard` warn event, an audit `git_config_changed`, and a `status` warning until `smolmesh git review` then `smolmesh git accept`. Accept only takes the exact state review showed. It never blocks a task.
+     - **A change** raises a `git.guard` warn event, an audit `git_config_changed`, and a `status` warning until `agentyard git review` then `agentyard git accept`. Accept only takes the exact state review showed. It never blocks a task.
      - **(a), read-only mounts, is rejected** (P11). smolvm mounts only folders, and a read-only `.git/hooks` mount is bypassed by `core.hooksPath`, `.git/commondir`, or renaming `.git`.
      - **Gaps:** nested repos the agent makes, other worktrees' `config.worktree`, and a change you make while the agent is stopped (it is blamed on the agent, and needs one accept).

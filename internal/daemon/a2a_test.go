@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/a2a"
+	"github.com/guptap504/agentyard/internal/a2a"
 )
 
 // The endpoint follows mesh.yaml: adding a2a: starts it (generating the

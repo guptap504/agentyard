@@ -9,8 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/gitguard"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/gitguard"
 )
 
 // logPrinter renders audit entries as sentences for a person at a
@@ -47,7 +47,7 @@ func (p *logPrinter) whoOf(e audit.Entry) string {
 		}
 	}
 	if e.Agent == "" {
-		return "smolmesh"
+		return "agentyard"
 	}
 	return e.Agent
 }
@@ -128,7 +128,7 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 		if err := detailStr(d, "error"); err != "" {
 			return "checkpoint failed: " + err, "31"
 		}
-		return "checkpoint " + sha7(detailStr(d, "sha")) + " (smolmesh rollback " + e.Agent + " " + e.Task + " goes back to it)", "2"
+		return "checkpoint " + sha7(detailStr(d, "sha")) + " (agentyard rollback " + e.Agent + " " + e.Task + " goes back to it)", "2"
 	case "replied":
 		s := "replied"
 		if t, ok := p.created[e.Task]; ok {
@@ -169,29 +169,29 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 	case "task_canceled":
 		s := "canceled the task"
 		if b, _ := d["killed"].(bool); b {
-			s = "killed the task (smolmesh kill)"
+			s = "killed the task (agentyard kill)"
 		}
 		if b, _ := d["delivered"].(bool); b {
 			s += " (after it was delivered)"
 		}
 		return s, "33"
 	case "accepted":
-		return "accepted (smolmesh accept)", ""
+		return "accepted (agentyard accept)", ""
 	case "deferred":
-		return "deferred (smolmesh defer): typed in once nobody is at the pane", ""
+		return "deferred (agentyard defer): typed in once nobody is at the pane", ""
 	case "paused", "resumed":
 		what := "all delivery"
 		if e.Trace != "" {
 			what = "trace " + e.Trace
 		}
 		verb := map[string]string{"paused": "paused ", "resumed": "resumed "}[e.Kind]
-		return verb + what + " (smolmesh " + strings.TrimSuffix(e.Kind, "d") + ")" + listDetail(d, "open", "open: "), "33"
+		return verb + what + " (agentyard " + strings.TrimSuffix(e.Kind, "d") + ")" + listDetail(d, "open", "open: "), "33"
 	case "killed":
 		what := "every trace"
 		if e.Trace != "" {
 			what = "trace " + e.Trace
 		}
-		return "killed " + what + " (smolmesh kill)" + listDetail(d, "tasks", "cancelled: "), "31"
+		return "killed " + what + " (agentyard kill)" + listDetail(d, "tasks", "cancelled: "), "31"
 	case "touched":
 		return "a person " + map[string]string{"focused": "focused it", "typed": "typed into it", "open": "opened it"}[detailStr(d, "how")] + ": idle_timeout no longer applies", "2"
 	case "idle_stopped":
@@ -207,13 +207,13 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 	case "idle_stop_failed":
 		return "idle_timeout: couldn't stop it" + reason(d, "error"), "31"
 	case "approved":
-		return "approved (smolmesh approve)", "32"
+		return "approved (agentyard approve)", "32"
 	case "denied":
-		return "denied (smolmesh deny)", "33"
+		return "denied (agentyard deny)", "33"
 	case "guardrail":
 		s := "stopped by guardrail " + or(detailStr(d, "limit"), "?")
 		if detailStr(d, "limit") == "killed" {
-			s = "send refused: you killed this trace (smolmesh kill)"
+			s = "send refused: you killed this trace (agentyard kill)"
 		}
 		if to := detailStr(d, "to"); to != "" {
 			s += " (sending to " + to + ")"
@@ -261,7 +261,7 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 		}
 		return s, "33"
 	case "restarted":
-		return "restarted (smolmesh restart)", "34"
+		return "restarted (agentyard restart)", "34"
 	case "stopped":
 		s := "stopped"
 		if by := detailStr(d, "by"); by != "" {
@@ -301,7 +301,7 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 	case "session_destroyed":
 		return "removed its empty Rex session " + or(detailStr(d, "label"), detailStr(d, "session")), "2"
 	case "reset":
-		return "state wiped (smolmesh reset)" + counts(d, "failed", "cancelled", "dropped"), "33"
+		return "state wiped (agentyard reset)" + counts(d, "failed", "cancelled", "dropped"), "33"
 	case "agent_added":
 		return "added to the mesh (mesh.yaml reloaded)", "34"
 	case "agent_readded":
@@ -313,9 +313,9 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 	case "listen_failed":
 		return "couldn't open its agent socket" + reason(d, "error"), "31"
 	case "git_config_changed":
-		return "changed .git in a way that can run a command on the host: " + gitguard.Printable(detailStr(d, "summary")) + " (smolmesh git review " + e.Agent + ")", "33"
+		return "changed .git in a way that can run a command on the host: " + gitguard.Printable(detailStr(d, "summary")) + " (agentyard git review " + e.Agent + ")", "33"
 	case "git_config_accepted":
-		return "its .git accepted as it is (smolmesh git accept): " + gitguard.Printable(detailStr(d, "summary")), "34"
+		return "its .git accepted as it is (agentyard git accept): " + gitguard.Printable(detailStr(d, "summary")), "34"
 	case "git_config_restored":
 		return "its .git is back to the accepted state", "2"
 	}
@@ -414,7 +414,7 @@ func deliveryWhat(kind string) string {
 		return "the reply"
 	case "a2a cancel", "cancel":
 		return "the cancel notice"
-	case "smolmesh brief", "brief":
+	case "agentyard brief", "brief":
 		return "the brief"
 	case "":
 		return "a message"
@@ -440,7 +440,7 @@ func counts(d map[string]any, keys ...string) string {
 	return paren(parts)
 }
 
-// writeTaskFooter ends `smolmesh log --task T` on a terminal with the
+// writeTaskFooter ends `agentyard log --task T` on a terminal with the
 // task's git trail: the checkpoint taken before it, the commit its reply
 // named, and how to undo it.
 func writeTaskFooter(w io.Writer, task string, entries []audit.Entry) {
@@ -465,7 +465,7 @@ func writeTaskFooter(w io.Writer, task string, entries []audit.Entry) {
 	}
 	var parts []string
 	if cp != "" {
-		parts = append(parts, "checkpoint "+sha7(cp)+" before it ("+"refs/smolmesh/checkpoints/"+task+")")
+		parts = append(parts, "checkpoint "+sha7(cp)+" before it ("+"refs/agentyard/checkpoints/"+task+")")
 	} else {
 		parts = append(parts, "no checkpoint")
 	}
@@ -476,7 +476,7 @@ func writeTaskFooter(w io.Writer, task string, entries []audit.Entry) {
 	}
 	fmt.Fprintf(w, "\n%s: %s.", task, strings.Join(parts, "; "))
 	if cp != "" && agent != "" {
-		fmt.Fprintf(w, " smolmesh rollback %s %s shows what undoing it removes.", agent, task)
+		fmt.Fprintf(w, " agentyard rollback %s %s shows what undoing it removes.", agent, task)
 	}
 	fmt.Fprintln(w)
 }

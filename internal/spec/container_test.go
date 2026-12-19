@@ -42,13 +42,13 @@ func TestContainerPlanWritesADevcontainerFromTheSpec(t *testing.T) {
 		t.Error("rootful Docker on Linux: agent should take this user's uid")
 	}
 	run := strings.Join(toStrings(dc["runArgs"]), " ")
-	for _, want := range []string{"--network=none", "--cap-drop=ALL", "--cpus 2", "--memory 2048m", "--label smolmesh.agent=a", "--label smolmesh.create=" + p.Instance.Labels[LabelCreate]} {
+	for _, want := range []string{"--network=none", "--cap-drop=ALL", "--cpus 2", "--memory 2048m", "--label agentyard.agent=a", "--label agentyard.create=" + p.Instance.Labels[LabelCreate]} {
 		if !strings.Contains(run, want) {
 			t.Errorf("runArgs lack %q: %s", want, run)
 		}
 	}
 	mounts := strings.Join(toStrings(dc["mounts"]), "\n")
-	for _, want := range []string{"target=/state,type=bind", "target=/opt/smolmesh,type=bind,readonly", "target=/peers/b,type=bind,readonly", "target=" + ContainerTrust + ",type=bind,readonly"} {
+	for _, want := range []string{"target=/state,type=bind", "target=/opt/agentyard,type=bind,readonly", "target=/peers/b,type=bind,readonly", "target=" + ContainerTrust + ",type=bind,readonly"} {
 		if !strings.Contains(mounts, want) {
 			t.Errorf("mounts lack %q:\n%s", want, mounts)
 		}
@@ -127,7 +127,7 @@ func TestContainerPlanRootlessPodmanKeepsTheUser(t *testing.T) {
 		t.Fatalf("no go layer: %+v", p.Template.Layers)
 	}
 	fill := strings.Join(p.Template.Layers[i].Cmds[0].Argv, " ")
-	if !strings.HasPrefix(fill, "podman run --rm --name smolmesh-fill-go-") || strings.Contains(fill, "chown -R") {
+	if !strings.HasPrefix(fill, "podman run --rm --name agentyard-fill-go-") || strings.Contains(fill, "chown -R") {
 		t.Errorf("fill: %s", fill)
 	}
 	b, _ := json.Marshal(p)

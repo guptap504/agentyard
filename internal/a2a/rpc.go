@@ -13,9 +13,9 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // rpc serves one JSON-RPC call for one client (a2asrv.RequestHandler).
@@ -65,7 +65,7 @@ func (h *rpc) create(req *a2a.SendMessageRequest) (wire.Task, error) {
 		return wire.Task{}, a2a.NewError(a2a.ErrInvalidParams, fmt.Sprintf("say which agent: set metadata.agent (one of %s), or POST to /agents/<name>", orNone(names)))
 	}
 	if m.TaskID != "" {
-		return wire.Task{}, a2a.NewError(a2a.ErrUnsupportedOperation, fmt.Sprintf("a smolmesh task takes one message, so %s can't be continued: send a new message (referenceTaskIds and the same contextId are fine)", m.TaskID))
+		return wire.Task{}, a2a.NewError(a2a.ErrUnsupportedOperation, fmt.Sprintf("a agentyard task takes one message, so %s can't be continued: send a new message (referenceTaskIds and the same contextId are fine)", m.TaskID))
 	}
 	text, err := messageText(m)
 	if err != nil {
@@ -104,7 +104,7 @@ func messageText(m *a2a.Message) (string, error) {
 			}
 			out = append(out, "```json\n"+string(b)+"\n```")
 		default:
-			return "", a2a.NewError(a2a.ErrUnsupportedContentType, "smolmesh agents take text and data parts, not files: put the file's path or contents in the text")
+			return "", a2a.NewError(a2a.ErrUnsupportedContentType, "agentyard agents take text and data parts, not files: put the file's path or contents in the text")
 		}
 	}
 	text := strings.TrimSpace(strings.Join(out, "\n\n"))
@@ -260,14 +260,14 @@ func (h *rpc) stream(ctx context.Context, t wire.Task, hist *int, events <-chan 
 		}
 	}
 	final := a2a.NewStatusUpdateEvent(taskInfo(v), state(v), finalMessage(v))
-	final.Metadata = map[string]any{"smolmesh": taskMeta(v)}
+	final.Metadata = map[string]any{"agentyard": taskMeta(v)}
 	yield(final, nil)
 	h.logEnd(v)
 }
 
 func statusEvent(v wire.Task, text string, meta map[string]any) *a2a.TaskStatusUpdateEvent {
 	ev := a2a.NewStatusUpdateEvent(taskInfo(v), state(v), agentMessage(v, "", text))
-	ev.Metadata = map[string]any{"smolmesh": meta}
+	ev.Metadata = map[string]any{"agentyard": meta}
 	return ev
 }
 
@@ -382,7 +382,7 @@ func (h *rpc) GetExtendedAgentCard(context.Context, *a2a.GetExtendedAgentCardReq
 	return nil, a2a.NewError(a2a.ErrUnauthorized, fmt.Sprintf("%s has no peer %q", h.principal(), h.agent))
 }
 
-// --- smolmesh tasks as A2A tasks ---
+// --- agentyard tasks as A2A tasks ---
 
 func closed(status string) bool {
 	return status == wire.TaskCompleted || status == wire.TaskCanceled || status == wire.TaskFailed
@@ -438,7 +438,7 @@ func finalMessage(v wire.Task) *a2a.Message {
 }
 
 // openText is an open task's status message: what the target is doing
-// ("backend: working · Editing main.go"), or why smolmesh holds it.
+// ("backend: working · Editing main.go"), or why agentyard holds it.
 func openText(v wire.Task) string {
 	if strings.HasPrefix(v.PeerState, v.To+": ") || strings.HasPrefix(v.PeerState, v.To+"#") {
 		return v.PeerState // it names the agent already
@@ -493,7 +493,7 @@ func historyLength(c *a2a.SendMessageConfig) *int {
 	return c.HistoryLength
 }
 
-// toTask is a smolmesh task as an A2A task: id t-N, contextId its trace,
+// toTask is a agentyard task as an A2A task: id t-N, contextId its trace,
 // the request in its history, and once completed the reply as both the
 // final status message and the artifact "reply".
 func toTask(v wire.Task, hist *int) *a2a.Task {
@@ -501,7 +501,7 @@ func toTask(v wire.Task, hist *int) *a2a.Task {
 	t := &a2a.Task{
 		ID: a2a.TaskID(v.TaskID), ContextID: v.Trace,
 		Status:   a2a.TaskStatus{State: state(v), Message: finalMessage(v), Timestamp: &now},
-		Metadata: map[string]any{"smolmesh": taskMeta(v)},
+		Metadata: map[string]any{"agentyard": taskMeta(v)},
 	}
 	if v.Status == wire.TaskCompleted {
 		t.Artifacts = []*a2a.Artifact{replyArtifact(v)}

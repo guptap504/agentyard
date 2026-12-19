@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// RexApp is what `smolmesh open` needs from Rex to show a session in
+// RexApp is what `agentyard open` needs from Rex to show a session in
 // Rex.app. The real one runs the rex CLI; tests use a fake.
 type RexApp interface {
 	// AppClients lists the app clients (Rex.app) connected to the server
@@ -185,7 +185,7 @@ func focusInRex(ctx context.Context, env Env, session, sessionID, windowID strin
 	case err == nil:
 		return true, ""
 	case refusedByApp(err):
-		return false, fmt.Sprintf("Turn on Rex.app › Settings › General › Remote Control so smolmesh open can switch to the session, or press ⌘K S and pick %s", session)
+		return false, fmt.Sprintf("Turn on Rex.app › Settings › General › Remote Control so agentyard open can switch to the session, or press ⌘K S and pick %s", session)
 	default:
 		return false, fmt.Sprintf("couldn't switch Rex.app to %s (%v): %s", session, err, pick)
 	}

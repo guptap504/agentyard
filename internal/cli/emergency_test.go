@@ -9,10 +9,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // phase3Daemon has held tasks, pause state, kinds, and pause, resume,
@@ -28,11 +28,11 @@ type phase3Daemon struct {
 func (d *phase3Daemon) Tasks() []wire.Task {
 	return []wire.Task{
 		{TaskID: "t-3", From: "backend", To: "infra", Status: wire.TaskAwaitingApproval, Held: "approval", Trace: "tr-2", Message: "Plan the db migration",
-			PeerState: "waiting for your approval in smolmesh (smolmesh approve t-3)"},
+			PeerState: "waiting for your approval in agentyard (agentyard approve t-3)"},
 		{TaskID: "t-4", From: "lead", To: "frontend", Status: wire.TaskSubmitted, Held: "accept", Trace: "tr-3", Message: "Page through users",
-			PeerState: "idle, but the user is at its pane: waiting for them to hand it over (smolmesh accept t-4, or smolmesh defer t-4)"},
+			PeerState: "idle, but the user is at its pane: waiting for them to hand it over (agentyard accept t-4, or agentyard defer t-4)"},
 		{TaskID: "t-5", From: "lead", To: "backend", Status: wire.TaskSubmitted, Held: "deferred", Trace: "tr-3", Message: "Paginate GET /users",
-			PeerState: "deferred by the user: typed in once it's idle and nobody is at its pane (smolmesh accept t-5 hands it over now)"},
+			PeerState: "deferred by the user: typed in once it's idle and nobody is at its pane (agentyard accept t-5 hands it over now)"},
 	}
 }
 func (d *phase3Daemon) Kinds() map[string]string {
@@ -51,7 +51,7 @@ func (d *phase3Daemon) note(s string) {
 func (d *phase3Daemon) Pause(tr string) ([]string, error) {
 	d.note("pause " + tr)
 	if tr == "tr-9" {
-		return nil, fmt.Errorf("no trace tr-9 (smolmesh status lists the active traces)")
+		return nil, fmt.Errorf("no trace tr-9 (agentyard status lists the active traces)")
 	}
 	d.mu.Lock()
 	if tr == "" {
@@ -116,10 +116,10 @@ func TestStatusHeldAndPaused(t *testing.T) {
 	out := f.out.String()
 	t.Logf("status:\n%s", out)
 	for _, want := range []string{
-		"delivery: PAUSED by you: nothing is typed into agents or started for a message; tasks queue (smolmesh resume)\n",
-		"\nWaiting for your approval:\n  t-3  backend → infra  “Plan the db migration”  smolmesh approve t-3  ·  smolmesh deny t-3\n",
-		"\nWaiting for you to hand over (you're at the agent's pane):\n  t-4  lead → frontend  “Page through users”  smolmesh accept t-4  ·  smolmesh defer t-4\n",
-		"\nDeferred by you (typed in once nobody is at the agent's pane):\n  t-5  lead → backend  “Paginate GET /users”  smolmesh accept t-5\n",
+		"delivery: PAUSED by you: nothing is typed into agents or started for a message; tasks queue (agentyard resume)\n",
+		"\nWaiting for your approval:\n  t-3  backend → infra  “Plan the db migration”  agentyard approve t-3  ·  agentyard deny t-3\n",
+		"\nWaiting for you to hand over (you're at the agent's pane):\n  t-4  lead → frontend  “Page through users”  agentyard accept t-4  ·  agentyard defer t-4\n",
+		"\nDeferred by you (typed in once nobody is at the agent's pane):\n  t-5  lead → backend  “Paginate GET /users”  agentyard accept t-5\n",
 		"AGENT     KIND          STATE    INBOX",
 		"lead      orchestrator  working",
 		"infra     project       stopped  1 awaiting approval",
@@ -136,7 +136,7 @@ func TestStatusHeldAndPaused(t *testing.T) {
 	d.traces = []string{"tr-3"}
 	d.mu.Unlock()
 	f.run("status")
-	if !strings.Contains(f.out.String(), "delivery: paused for tr-3: their messages queue (smolmesh resume <trace>)") {
+	if !strings.Contains(f.out.String(), "delivery: paused for tr-3: their messages queue (agentyard resume <trace>)") {
 		t.Errorf("status with a paused trace:\n%s", f.out)
 	}
 }
@@ -152,10 +152,10 @@ func TestEmergencyCommands(t *testing.T) {
 		code int
 		out  string
 	}{
-		{[]string{"pause"}, 0, "paused: smolmesh types nothing more into any agent and starts none for a message. New tasks still queue, and their senders see \"paused by you\". Agents keep running.\nheld: t-4, t-5\nsmolmesh resume lets it go; smolmesh kill cancels it.\n"},
-		{[]string{"pause", "tr-3"}, 0, "paused tr-3: nothing more of it is typed into an agent or started. Agents keep running.\nheld: t-4, t-5\nsmolmesh resume tr-3 lets it go; smolmesh kill tr-3 cancels it.\n"},
+		{[]string{"pause"}, 0, "paused: agentyard types nothing more into any agent and starts none for a message. New tasks still queue, and their senders see \"paused by you\". Agents keep running.\nheld: t-4, t-5\nagentyard resume lets it go; agentyard kill cancels it.\n"},
+		{[]string{"pause", "tr-3"}, 0, "paused tr-3: nothing more of it is typed into an agent or started. Agents keep running.\nheld: t-4, t-5\nagentyard resume tr-3 lets it go; agentyard kill tr-3 cancels it.\n"},
 		{[]string{"resume", "tr-3"}, 0, "resumed tr-3: queued messages are typed in again as each agent is ready.\nmoving again: t-4, t-5\n"},
-		{[]string{"kill", "tr-3"}, 0, "killed tr-3: cancelled t-4, t-5.\nTheir waiting calls returned as cancelled, and nothing more is typed for them. The agents keep running (smolmesh stop <agent> stops one); a2a_check_inbox still shows what was killed.\n"},
+		{[]string{"kill", "tr-3"}, 0, "killed tr-3: cancelled t-4, t-5.\nTheir waiting calls returned as cancelled, and nothing more is typed for them. The agents keep running (agentyard stop <agent> stops one); a2a_check_inbox still shows what was killed.\n"},
 		{[]string{"kill", "tr-1"}, 0, "killed tr-1: no open tasks to cancel.\n"},
 		{[]string{"defer", "t-4"}, 0, "defer: t-4\n"},
 	} {
@@ -163,7 +163,7 @@ func TestEmergencyCommands(t *testing.T) {
 		if code != c.code || !strings.HasPrefix(f.out.String(), c.out) {
 			t.Errorf("%v: %d\n got  %q\n want %q (stderr %q)", c.args, code, f.out, c.out, f.err)
 		}
-		t.Logf("$ smolmesh %s\n%s", strings.Join(c.args, " "), f.out)
+		t.Logf("$ agentyard %s\n%s", strings.Join(c.args, " "), f.out)
 	}
 	if code := f.run("pause", "tr-9"); code != 1 || !strings.Contains(f.err.String(), "no trace tr-9") {
 		t.Errorf("pause tr-9: %d %q", code, f.err)

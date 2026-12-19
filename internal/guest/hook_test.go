@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 type hookEnv struct {
@@ -36,11 +36,11 @@ func newHookEnv(t *testing.T) *hookEnv {
 
 func (e *hookEnv) getenv(k string) string {
 	switch k {
-	case "SMOLMESH_SOCK":
+	case "AGENTYARD_SOCK":
 		return e.sock
-	case "SMOLMESH_STATE":
+	case "AGENTYARD_STATE":
 		return e.state
-	case "SMOLMESH_AGENT":
+	case "AGENTYARD_AGENT":
 		return "frontend"
 	}
 	return ""
@@ -95,13 +95,13 @@ func TestHookAckedAndBrief(t *testing.T) {
 		var p wire.HookParams
 		fc.m.DecodeParams(&p)
 		if p.Event == "SessionStart" {
-			return wire.HookResult{Stdout: "smolmesh brief: you are `frontend`"}, nil
+			return wire.HookResult{Stdout: "agentyard brief: you are `frontend`"}, nil
 		}
 		return wire.HookResult{}, nil
 	})
 
 	out, _ := e.run("SessionStart", `{"hook_event_name":"SessionStart","source":"startup","session_id":"s1"}`)
-	if out != "smolmesh brief: you are `frontend`\n" {
+	if out != "agentyard brief: you are `frontend`\n" {
 		t.Errorf("SessionStart stdout = %q", out)
 	}
 	out, _ = e.run("Stop", `{"hook_event_name":"Stop","background_tasks":[]}`)
@@ -302,7 +302,7 @@ func TestHookTimeLimits(t *testing.T) {
 }
 
 func TestHookNoSocketDoesNothing(t *testing.T) {
-	e := newHookEnv(t) // no broker, no socket file: not in a smolmesh VM
+	e := newHookEnv(t) // no broker, no socket file: not in a agentyard VM
 	out, took := e.run("Stop", "{}")
 	if out != "" || took > 50*time.Millisecond {
 		t.Errorf("stdout %q after %s", out, took)
@@ -346,7 +346,7 @@ func TestTTYFromProc(t *testing.T) {
 		os.WriteFile(filepath.Join(root, pid, "stat"), []byte(stat), 0o644)
 	}
 	// pid (comm) state ppid pgrp session tty_nr ...; /dev/pts/3 is major 136, minor 3.
-	write("self", "40 (smolmesh) S 30 40 20 34819 40 0 0")
+	write("self", "40 (agentyard) S 30 40 20 34819 40 0 0")
 	if got := controllingTTY(); got != "/dev/pts/3" {
 		t.Errorf("tty_nr: got %q", got)
 	}

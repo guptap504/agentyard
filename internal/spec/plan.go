@@ -10,11 +10,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	toollayer "github.com/smolmesh/smolmesh/internal/layer"
+	"github.com/guptap504/agentyard/internal/config"
+	toollayer "github.com/guptap504/agentyard/internal/layer"
 )
 
-// ErrNoAdapter means smolmesh has no adapter for the agent's harness yet.
+// ErrNoAdapter means agentyard has no adapter for the agent's harness yet.
 var ErrNoAdapter = errors.New("no harness adapter yet")
 
 // ErrRemote means the agent runs on another host, whose daemon plans and
@@ -23,9 +23,9 @@ var ErrRemote = errors.New("the agent runs on another host")
 
 // Env is what a plan needs from the host.
 type Env struct {
-	Dir      string // smolmesh home (~/.smolmesh or $SMOLMESH_HOME)
+	Dir      string // agentyard home (~/.agentyard or $AGENTYARD_HOME)
 	TZ       string // host time zone, passed to the harness
-	GuestDir string // host dir holding the linux/arm64 smolmesh binary; default <Dir>/guest
+	GuestDir string // host dir holding the linux/arm64 agentyard binary; default <Dir>/guest
 	// HasConversation says the agent's state dir already holds a
 	// conversation (see HasConversation), so session: resume passes
 	// --continue.
@@ -38,7 +38,7 @@ type Env struct {
 	// none and agents run on the host, as the user (setup's SandboxNone;
 	// PlanHost).
 	Isolation string
-	// HostExe is this smolmesh binary, which an unisolated agent's hooks
+	// HostExe is this agentyard binary, which an unisolated agent's hooks
 	// and MCP server run (its guest commands, on the host).
 	HostExe string
 	// UserHome is the user's home directory, where an unisolated Claude
@@ -143,7 +143,7 @@ type LayerPlan struct {
 }
 
 // LayerVMPrefix starts every fill machine's name (LayerVMName).
-const LayerVMPrefix = "smolmesh-layer-"
+const LayerVMPrefix = "agentyard-layer-"
 
 // LayerVMName is the fill machine of the layer with this key: smolvm
 // names can't hold dots, so the version's become dashes.
@@ -187,7 +187,7 @@ func layerPlans(home, tpl string, ls []toollayer.Layer) []LayerPlan {
 
 // InstancePlan: Start if the instance carries every one of Labels,
 // otherwise Recreate (the delete is skipped when no instance exists).
-// smolmesh.template is the template hash; smolmesh.create hashes the rest
+// agentyard.template is the template hash; agentyard.create hashes the rest
 // of the create argv, so changed mounts, egress, ports or resources also
 // recreate it (about 0.5 s) at the next start.
 type InstancePlan struct {
@@ -199,16 +199,16 @@ type InstancePlan struct {
 
 // Instance labels.
 const (
-	LabelAgent    = "smolmesh.agent"
-	LabelTemplate = "smolmesh.template"
-	LabelCreate   = "smolmesh.create"
-	// LabelHome is HomeID of the smolmesh home that made the instance, so
-	// smolmesh clean tells its own VMs from another home's. It isn't in
+	LabelAgent    = "agentyard.agent"
+	LabelTemplate = "agentyard.template"
+	LabelCreate   = "agentyard.create"
+	// LabelHome is HomeID of the agentyard home that made the instance, so
+	// agentyard clean tells its own VMs from another home's. It isn't in
 	// InstancePlan.Labels: an instance without it isn't recreated.
-	LabelHome = "smolmesh.home"
+	LabelHome = "agentyard.home"
 )
 
-// HomeID identifies a smolmesh home dir: the first 12 hex digits of the
+// HomeID identifies a agentyard home dir: the first 12 hex digits of the
 // SHA-256 of its path, symlinks resolved.
 func HomeID(dir string) string {
 	p := filepath.Clean(dir)
@@ -219,7 +219,7 @@ func HomeID(dir string) string {
 	return hex.EncodeToString(sum[:])[:12]
 }
 
-// RenderedFile is a file smolmesh writes on the host before a spawn.
+// RenderedFile is a file agentyard writes on the host before a spawn.
 type RenderedFile struct {
 	Path    string `json:"path"`
 	Purpose string `json:"purpose"`
@@ -327,7 +327,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 
 	// 1. Template.
 	buildDir := filepath.Join(env.Dir, "templates", "build", hash)
-	buildVM := "smolmesh-build-" + hash
+	buildVM := "agentyard-build-" + hash
 	initSh, err := s.InitScript()
 	if err != nil {
 		return nil, err
@@ -390,7 +390,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		}
 	} else {
 		cred = Credential{
-			Env: "SMOLMESH_CLAUDE_TOKEN", Hosts: []string{claudeAPIHost},
+			Env: "AGENTYARD_CLAUDE_TOKEN", Hosts: []string{claudeAPIHost},
 			Source: "the host's Claude Code login (macOS Keychain): access token only, never the refresh token; rewritten before it expires",
 			File:   filepath.Join(env.Dir, "secrets", "claude-access-token"),
 			InVM:   "a placeholder (also the accessToken in .credentials.json); smolvm swaps in the token on requests to " + claudeAPIHost,
@@ -436,7 +436,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	}
 	if len(tools) > 0 {
 		// Every layer folder is mounted, read-only; the agent's PATH picks
-		// its own. Login shells reset PATH, so SMOLMESH_PATH puts them back
+		// its own. Login shells reset PATH, so AGENTYARD_PATH puts them back
 		// (the template's profile hook).
 		var dirs, lenv []string
 		for _, l := range tools {
@@ -444,21 +444,21 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 			lenv = append(lenv, l.GuestEnv()...)
 		}
 		create = append(create, "-v", filepath.Join(env.Dir, toollayer.Dir)+":"+toollayer.Mount+":ro",
-			"-e", "PATH="+strings.Join(dirs, ":")+":"+toollayer.BasePath, "-e", "SMOLMESH_PATH="+strings.Join(dirs, ":"))
+			"-e", "PATH="+strings.Join(dirs, ":")+":"+toollayer.BasePath, "-e", "AGENTYARD_PATH="+strings.Join(dirs, ":"))
 		for _, e := range lenv {
 			create = append(create, "-e", e)
 		}
 	}
-	gitName := s.Address() + " (smolmesh)"
-	gitEmail := vm + "@smolmesh.invalid"
+	gitName := s.Address() + " (agentyard)"
+	gitEmail := vm + "@agentyard.invalid"
 	harnessEnv := claudeEnv
 	if agy {
-		harnessEnv = append([]string{"SMOLMESH_HARNESS=agy"}, agyEnv...)
+		harnessEnv = append([]string{"AGENTYARD_HARNESS=agy"}, agyEnv...)
 	} else {
 		create = append(create, "-e", "CLAUDE_CONFIG_DIR=/state/claude")
 	}
 	create = append(create,
-		"-e", "USER=agent", "-e", "SMOLMESH_AGENT="+s.Address(),
+		"-e", "USER=agent", "-e", "AGENTYARD_AGENT="+s.Address(),
 		"-e", "GIT_AUTHOR_NAME="+gitName, "-e", "GIT_AUTHOR_EMAIL="+gitEmail,
 		"-e", "GIT_COMMITTER_NAME="+gitName, "-e", "GIT_COMMITTER_EMAIL="+gitEmail)
 	for _, e := range harnessEnv {
@@ -480,7 +480,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	for _, port := range s.Ports {
 		create = append(create, "-p", port.String())
 	}
-	create = append(create, "--mount-socket", s.SocketPath(env.Dir)+":/run/smolmesh.sock")
+	create = append(create, "--mount-socket", s.SocketPath(env.Dir)+":/run/agentyard.sock")
 	for _, c := range p.Credentials {
 		name := credName(c.Env)
 		if agy {
@@ -568,7 +568,7 @@ func claudeRender(s *Spec, p *Plan, cfg, workdir string) error {
 		return err
 	}
 	p.Render = []RenderedFile{
-		{Path: filepath.Join(cfg, "settings.json"), Purpose: "smolmesh hooks (" + fmt.Sprint(len(claudeHooks)) + " events), permission mode " + permissionMode(s), Content: settings},
+		{Path: filepath.Join(cfg, "settings.json"), Purpose: "agentyard hooks (" + fmt.Sprint(len(claudeHooks)) + " events), permission mode " + permissionMode(s), Content: settings},
 		{Path: filepath.Join(cfg, ".claude.json"), Purpose: "merged into the existing file: onboarding done, " + workdir + " trusted, MCP servers", Content: seed},
 	}
 	if s.Auth.Mode == AuthReuse || s.Auth.Mode == AuthLogin {
@@ -661,7 +661,7 @@ func claudeSettingsWith(s *Spec, exe string, env map[string]string) (string, err
 	return marshal(settings)
 }
 
-// claudeSeed renders the keys smolmesh owns in $CLAUDE_CONFIG_DIR/.claude.json.
+// claudeSeed renders the keys agentyard owns in $CLAUDE_CONFIG_DIR/.claude.json.
 func claudeSeed(s *Spec, workdir string) (string, error) {
 	servers := claudeServers(s, guestBinary)
 	seed := map[string]any{
@@ -680,11 +680,11 @@ func claudeSeed(s *Spec, workdir string) (string, error) {
 	return marshal(seed)
 }
 
-// claudeServers is the agent's MCP servers: smolmesh's own (exe's guest
+// claudeServers is the agent's MCP servers: agentyard's own (exe's guest
 // mcp) and the spec's.
 func claudeServers(s *Spec, exe string) map[string]any {
 	servers := map[string]any{
-		"smolmesh": map[string]any{"type": "stdio", "command": exe, "args": []string{"guest", "mcp"}},
+		"agentyard": map[string]any{"type": "stdio", "command": exe, "args": []string{"guest", "mcp"}},
 	}
 	for _, m := range s.MCP {
 		switch {
@@ -752,7 +752,7 @@ func rexServer(s *Spec, env Env) string {
 }
 
 // VMExec is the smolvm command line that runs argv in the agent's VM as
-// agent, interactively (rex: host's agent window, smolmesh shell and
+// agent, interactively (rex: host's agent window, agentyard shell and
 // windows: entries). workdir "" keeps the instance's own (-w at create).
 // No argv: a login shell.
 func VMExec(vm, tz, workdir string, argv []string) []string {

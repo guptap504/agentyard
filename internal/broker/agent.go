@@ -4,13 +4,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/clock"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/clock"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // agent is one local agent as the broker sees it. Guarded by Broker.mu.
@@ -32,11 +32,11 @@ type agent struct {
 	// whether applying it takes a new VM (newVM).
 	wantVM    wanted
 	spawned   *specSummary // what it was started from, to say what changed
-	createdAs string       // the smolmesh.create label of the instance it started, for the startup sweep
+	createdAs string       // the agentyard.create label of the instance it started, for the startup sweep
 	// removed: its project left mesh.yaml while it ran. It runs on until
 	// stopped, gets no new tasks, and is forgotten once stopped.
 	removed bool
-	specErr string // the current spec doesn't resolve (a broken .smolmesh.yaml); want is the last good one
+	specErr string // the current spec doesn't resolve (a broken .agentyard.yaml); want is the last good one
 
 	block     driver.Block // the agent's Rex block; ID "" when none
 	watching  string       // the Rex session ID we follow
@@ -60,7 +60,7 @@ type agent struct {
 	// under it (a peer linked or unlinked, a peer's description), the next
 	// prompt's hook adds the new one to its context.
 	briefed string
-	// stoppedByUser: a person stopped it (smolmesh stop, closing its window,
+	// stoppedByUser: a person stopped it (agentyard stop, closing its window,
 	// /exit). Only Up, Restart or a new task starts it again; replies wait.
 	stoppedByUser bool
 
@@ -88,7 +88,7 @@ type agent struct {
 	stopWhy     string // how it last stopped, for the stopped state event
 	stopSession string // the Rex session it stopped in, for B4's empty-session cleanup
 
-	// idle_timeout (idle.go): forMessage says smolmesh started it for a
+	// idle_timeout (idle.go): forMessage says agentyard started it for a
 	// message (not up, open or restart); touched, that a person has since
 	// focused it or typed into it, which exempts it until it's stopped.
 	// idleSince is when it last had anything to do; lookedAt, when its
@@ -102,13 +102,13 @@ type agent struct {
 	// prompt they typed): a deferred delivery waits until they've been
 	// away for a while.
 	lastHuman time.Time
-	// killed is the trace smolmesh kill cancelled under it: its sends are
+	// killed is the trace agentyard kill cancelled under it: its sends are
 	// refused until its turn ends, so it can't start the work again in a
 	// fresh trace.
 	killed string
 
 	// Tabs other than the agent's in its session (tabs.go): block ID →
-	// tabVM, tabHost or tabOwn. opening counts windows smolmesh is opening
+	// tabVM, tabHost or tabOwn. opening counts windows agentyard is opening
 	// (their block_created can come first); checking, the blocks being
 	// looked at.
 	tabs     map[string]string
@@ -214,10 +214,10 @@ func (a *agent) inbox() *registry.Inbox {
 
 // delivery kinds: what the envelope header says.
 const (
-	kindTask   = "a2a"            // a new task for the agent
-	kindReply  = "a2a reply"      // a reply (or failure notice) for a task the agent sent
-	kindCancel = "a2a cancel"     // the sender cancelled a task the agent has
-	kindBrief  = "smolmesh brief" // the brief, typed after a replayed SessionStart (no task)
+	kindTask   = "a2a"             // a new task for the agent
+	kindReply  = "a2a reply"       // a reply (or failure notice) for a task the agent sent
+	kindCancel = "a2a cancel"      // the sender cancelled a task the agent has
+	kindBrief  = "agentyard brief" // the brief, typed after a replayed SessionStart (no task)
 )
 
 // delivery is one message to type into an agent (§3).
@@ -230,9 +230,9 @@ type delivery struct {
 	summary  string // one line, for badges
 	queued   time.Time
 	attempts int  // sends so far (a launch counts)
-	accepted bool // smolmesh accept
+	accepted bool // agentyard accept
 	asked    bool // an ask badge is up for it
-	// deferred: smolmesh defer put it back until the agent is idle and
+	// deferred: agentyard defer put it back until the agent is idle and
 	// nobody has been at its pane for Options.DeferQuiet.
 	deferred   bool
 	deferredAt time.Time

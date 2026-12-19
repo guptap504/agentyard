@@ -11,9 +11,9 @@ sock=$P10/agents/$name.sock
 printf 'p10:secret-%s' "$name" | base64 | tr -d '\n' > "$P10/fake-token.$name"; chmod 600 "$P10/fake-token.$name"
 smolvm machine create --name "$name" --from "$TEMPLATE" -u agent -w /workspace \
   -v "$ws:/workspace" -v "$state:/state" \
-  -e CLAUDE_CONFIG_DIR=/state/claude -e USER=agent -e SMOLMESH_AGENT="$name" \
+  -e CLAUDE_CONFIG_DIR=/state/claude -e USER=agent -e AGENTYARD_AGENT="$name" \
   --allow-host httpbin.org \
-  --mount-socket "$sock:/run/smolmesh.sock" \
+  --mount-socket "$sock:/run/agentyard.sock" \
   --secret-file "FAKE_TOKEN=$P10/fake-token.$name" --credential "fake=FAKE_TOKEN@httpbin.org" \
-  --label smolmesh.agent="$name" --label smolmesh.p10=1 "$@" >/dev/null
+  --label agentyard.agent="$name" --label agentyard.p10=1 "$@" >/dev/null
 [ "${NO_START:-}" = 1 ] || smolvm machine start --name "$name" ${START_FLAGS:-} >/dev/null

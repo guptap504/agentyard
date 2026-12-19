@@ -1,15 +1,15 @@
-// Package guest is the inside-the-VM half of smolmesh: the hook relay
-// (`smolmesh guest hook <Event>`) and the stdio MCP server (`smolmesh guest
+// Package guest is the inside-the-VM half of agentyard: the hook relay
+// (`agentyard guest hook <Event>`) and the stdio MCP server (`agentyard guest
 // mcp`). Both are stateless clients of the host broker, reached over the
-// agent socket bridged in at /run/smolmesh.sock (PLAN.md §4.1). The socket is
+// agent socket bridged in at /run/agentyard.sock (PLAN.md §4.1). The socket is
 // the identity; nothing here is trusted by the broker beyond that.
 //
 // Environment (both commands):
 //
-//	SMOLMESH_SOCK   the agent socket (default /run/smolmesh.sock)
-//	SMOLMESH_STATE  the agent's state dir, home of the hook spool (default /state)
-//	SMOLMESH_AGENT  the agent's name, sent as a diagnostic hint only
-//	SMOLMESH_DEBUG  non-empty: say on stderr why something failed
+//	AGENTYARD_SOCK   the agent socket (default /run/agentyard.sock)
+//	AGENTYARD_STATE  the agent's state dir, home of the hook spool (default /state)
+//	AGENTYARD_AGENT  the agent's name, sent as a diagnostic hint only
+//	AGENTYARD_DEBUG  non-empty: say on stderr why something failed
 package guest
 
 import (
@@ -22,14 +22,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Defaults.
 const (
-	DefaultSock  = "/run/smolmesh.sock"
+	DefaultSock  = "/run/agentyard.sock"
 	DefaultState = "/state"
-	SpoolName    = "smolmesh-spool.jsonl"
+	SpoolName    = "agentyard-spool.jsonl"
 )
 
 // errNotSent: the request never reached the broker (dial, hello or the

@@ -10,11 +10,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/detect"
-	"github.com/smolmesh/smolmesh/internal/layer"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/detect"
+	"github.com/guptap504/agentyard/internal/layer"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // stringList is a repeatable string flag.
@@ -38,7 +38,7 @@ func runAdd(args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) != 1 {
-		return usagef("add takes one folder, e.g. smolmesh add ~/code/backend")
+		return usagef("add takes one folder, e.g. agentyard add ~/code/backend")
 	}
 	if msg := detect.PyFlavorProblem(*python); msg != "" {
 		return usagef("--%s", msg)
@@ -51,7 +51,7 @@ func runAdd(args []string, env Env) error {
 		return err
 	}
 	if plan.Already != "" {
-		fmt.Fprintf(env.Stdout, "%s is already in the mesh as %s (smolmesh spec %s shows it)\n", config.AbbrevPath(plan.Dir, env.UserHome), plan.Already, plan.Already)
+		fmt.Fprintf(env.Stdout, "%s is already in the mesh as %s (agentyard spec %s shows it)\n", config.AbbrevPath(plan.Dir, env.UserHome), plan.Already, plan.Already)
 		return nil
 	}
 	peered, err := env.applyAdd(plan)
@@ -62,7 +62,7 @@ func runAdd(args []string, env Env) error {
 	return nil
 }
 
-// addRequest is what `smolmesh add` (or the UI's add form) asks for.
+// addRequest is what `agentyard add` (or the UI's add form) asks for.
 type addRequest struct {
 	Path, Name, Harness, Model string
 	Peers                      []string
@@ -85,7 +85,7 @@ type addPlan struct {
 }
 
 // notAboveHome refuses, for an isolated agent, the home folder as its
-// project: its sandbox would get everything there (ssh keys, smolmesh's
+// project: its sandbox would get everything there (ssh keys, agentyard's
 // own secrets and control socket, every other project), which undoes the
 // isolation. An agent with no isolation runs as you and sees all that
 // anyway, so its home folder is its own call. The folders above home are
@@ -103,7 +103,7 @@ func notAboveHome(dir, home string, isolated bool) error {
 	}
 	switch {
 	case d == h && isolated:
-		return fmt.Errorf("%s is the home folder: an isolated agent's sandbox would get everything in it (ssh keys, smolmesh's own secrets and control socket, every other project), which undoes the isolation. Add the project's own folder, such as ~/code/myproject; or, to have it work on this machine as you, choose No isolation", config.AbbrevPath(dir, home))
+		return fmt.Errorf("%s is the home folder: an isolated agent's sandbox would get everything in it (ssh keys, agentyard's own secrets and control socket, every other project), which undoes the isolation. Add the project's own folder, such as ~/code/myproject; or, to have it work on this machine as you, choose No isolation", config.AbbrevPath(dir, home))
 	case d != h && (d == filepath.Dir(d) || strings.HasPrefix(h, strings.TrimSuffix(d, string(filepath.Separator))+string(filepath.Separator))):
 		return fmt.Errorf("%s is above the home folder: add the project's own folder, such as ~/code/myproject", config.AbbrevPath(dir, home))
 	}
@@ -149,7 +149,7 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 	for _, p := range m.Projects {
 		if p.Host == "" && p.Path == dir {
 			if name != "" && name != p.Name {
-				return addPlan{}, fmt.Errorf("%s is already registered as %s (one folder, one agent: smolmesh remove %s first to rename it)", config.AbbrevPath(dir, env.UserHome), p.Name, p.Name)
+				return addPlan{}, fmt.Errorf("%s is already registered as %s (one folder, one agent: agentyard remove %s first to rename it)", config.AbbrevPath(dir, env.UserHome), p.Name, p.Name)
 			}
 			return addPlan{Dir: dir, Name: p.Name, Already: p.Name}, nil
 		}
@@ -199,7 +199,7 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 	}
 	var entry config.Entry
 	if tp != nil && tp.changed() && tp.ImageOK {
-		entry = tp.entry(name, "smolmesh add")
+		entry = tp.entry(name, "agentyard add")
 	}
 	entry.Harness, entry.Model, entry.Isolation, entry.Auth = req.Harness, req.Model, req.Isolation, req.Auth
 	return addPlan{Dir: dir, Name: name, Tool: tp, Entry: entry, Peers: req.Peers}, nil
@@ -275,9 +275,9 @@ func addedSummary(env Env, name, dir string, tp *toolPlan, wrote bool, peered []
 		file := short(config.MeshFile(env.dir()))
 		switch {
 		case wrote:
-			line("written", fmt.Sprintf("to %s (projects.%s); smolmesh detect %s re-checks it, add --no-detect skips it", file, name, name))
+			line("written", fmt.Sprintf("to %s (projects.%s); agentyard detect %s re-checks it, add --no-detect skips it", file, name, name))
 		case tp.changed() && !tp.ImageOK:
-			line("", fmt.Sprintf("not written: smolmesh detect %s --apply writes it anyway", name))
+			line("", fmt.Sprintf("not written: agentyard detect %s --apply writes it anyway", name))
 		}
 	}
 	if rs != nil {
@@ -290,7 +290,7 @@ func addedSummary(env Env, name, dir string, tp *toolPlan, wrote bool, peered []
 		line("git", paint("\x1b[33m", "not a git repository: checkpoints, rollback and land need git (run git init in it to enable them)"))
 	}
 	if s != nil && unisolated(env) {
-		line("sandbox", paint("\x1b[33m", "none on this machine: the agent runs as you, with this machine's tools, and can read and change everything your account can (smolmesh setup --check says why)"))
+		line("sandbox", paint("\x1b[33m", "none on this machine: the agent runs as you, with this machine's tools, and can read and change everything your account can (agentyard setup --check says why)"))
 	} else if s != nil {
 		cost := "about a minute"
 		if wrote && tp != nil && tp.HashAfter != tp.HashBefore {
@@ -302,10 +302,10 @@ func addedSummary(env Env, name, dir string, tp *toolPlan, wrote bool, peered []
 		} else if err == nil && fi.Size() > 0 {
 			line("template", s.TemplateHash()+" is cached; the first start fills layers "+strings.Join(missing, ", ")+" (once each: seconds plus the download)")
 		} else {
-			line("template", s.TemplateHash()+" isn't built yet: the first start builds it ("+cost+"), or run smolmesh build "+name+" now")
+			line("template", s.TemplateHash()+" isn't built yet: the first start builds it ("+cost+"), or run agentyard build "+name+" now")
 		}
 	}
-	fmt.Fprintf(env.Stdout, "%s smolmesh open %s\n", paint("\x1b[1m", "next:"), name)
+	fmt.Fprintf(env.Stdout, "%s agentyard open %s\n", paint("\x1b[1m", "next:"), name)
 }
 
 // inGitRepo reports whether dir is inside a git work tree (it, or a

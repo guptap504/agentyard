@@ -23,7 +23,7 @@ type Options struct {
 	// attach ends only when ctx ends or the block's program does. For a
 	// GUI, which detaches by closing the view (spikes/15-wails-gui).
 	NoDetach bool
-	Version  string // smolmesh's version, shown to Rex
+	Version  string // agentyard's version, shown to Rex
 	Title    string // the terminal's title while attached ("" leaves it)
 	// Prefix, when it has a Name, is a key whose next key is looked up in
 	// Bind instead of typed: a bound key ends the attach with that
@@ -39,7 +39,7 @@ type Options struct {
 
 	// Own, when set, says whether the attach holds the block: true takes
 	// it (and sets its size again), false lets it go while output and
-	// input go on. Holding the block is what tells smolmesh a person is
+	// input go on. Holding the block is what tells agentyard a person is
 	// at the pane, so a GUI that keeps terminals alive while they're off
 	// screen lets go of those (inbound: auto unless active). It starts
 	// held.

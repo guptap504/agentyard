@@ -1,30 +1,30 @@
 {
-  "smolmesh": {
+  "agentyard": {
     "SessionStart": [
       {
         "type": "command",
-        "command": "/opt/smolmesh/hook-brief.sh",
+        "command": "/opt/agentyard/hook-brief.sh",
         "timeout": 10
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "/opt/smolmesh/hook-cap.sh PreInvocation",
+        "command": "/opt/agentyard/hook-cap.sh PreInvocation",
         "timeout": 10
       }
     ],
     "PostInvocation": [
       {
         "type": "command",
-        "command": "/opt/smolmesh/hook-cap.sh PostInvocation",
+        "command": "/opt/agentyard/hook-cap.sh PostInvocation",
         "timeout": 10
       }
     ],
     "Stop": [
       {
         "type": "command",
-        "command": "/opt/smolmesh/hook-cap.sh Stop",
+        "command": "/opt/agentyard/hook-cap.sh Stop",
         "timeout": 10
       }
     ],
@@ -34,7 +34,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/opt/smolmesh/hook-cap.sh PreToolUse",
+            "command": "/opt/agentyard/hook-cap.sh PreToolUse",
             "timeout": 10
           }
         ]
@@ -46,32 +46,32 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/opt/smolmesh/hook-cap.sh PostToolUse",
+            "command": "/opt/agentyard/hook-cap.sh PostToolUse",
             "timeout": 10
           }
         ]
       }
     ]
   },
-  "smolmesh-undoc": {
+  "agentyard-undoc": {
     "SessionEnd": [
       {
         "type": "command",
-        "command": "/opt/smolmesh/hook-cap.sh SessionEnd",
+        "command": "/opt/agentyard/hook-cap.sh SessionEnd",
         "timeout": 10
       }
     ],
     "Notification": [
       {
         "type": "command",
-        "command": "/opt/smolmesh/hook-cap.sh Notification",
+        "command": "/opt/agentyard/hook-cap.sh Notification",
         "timeout": 10
       }
     ],
     "UserPromptSubmit": [
       {
         "type": "command",
-        "command": "/opt/smolmesh/hook-cap.sh UserPromptSubmit",
+        "command": "/opt/agentyard/hook-cap.sh UserPromptSubmit",
         "timeout": 10
       }
     ]

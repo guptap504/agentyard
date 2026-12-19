@@ -1,3 +1,3 @@
 cache  ✗ vm        start failed at vm (retrying in 30s): smolvm machine create: no space left  0.2s
-         hint: smolmesh log --agent cache
+         hint: agentyard log --agent cache
 tessera  ✓ ready     idle and ready  54.4s

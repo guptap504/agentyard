@@ -9,7 +9,7 @@ import (
 )
 
 // Warning is one project whose .git differs from what was accepted, as
-// `smolmesh status` shows it: the changes are named, their values cut.
+// `agentyard status` shows it: the changes are named, their values cut.
 type Warning struct {
 	Agent       string    `json:"agent"`
 	Path        string    `json:"path"`
@@ -19,7 +19,7 @@ type Warning struct {
 	Fingerprint string    `json:"fingerprint"`
 }
 
-// Review is `smolmesh git review` and `smolmesh git accept`: the changes
+// Review is `agentyard git review` and `agentyard git accept`: the changes
 // with their values in full.
 type Review struct {
 	Agent string `json:"agent"`
@@ -137,6 +137,6 @@ func WarningText(agent, path, summary, home string) string {
 			path = "~/" + rest
 		}
 	}
-	return fmt.Sprintf("%s changed .git (%s): don't run git in %s until you look. smolmesh git review %s, then smolmesh git accept %s if you asked for it",
+	return fmt.Sprintf("%s changed .git (%s): don't run git in %s until you look. agentyard git review %s, then agentyard git accept %s if you asked for it",
 		agent, Printable(summary), path, agent, agent)
 }

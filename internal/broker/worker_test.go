@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/checkpoint"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/checkpoint"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // lifecycle: ephemeral (worker.go, spikes/10-ephemeral): every task sent to
@@ -157,9 +157,9 @@ func TestWorkerSpawn(t *testing.T) {
 		"-v " + objects + ":" + objects + ":ro",
 		"-v " + spec.WorkerOut(h.dir, "backend", id) + ":/out",
 		"-v " + spec.WorkerStateDir(h.dir, "backend", id) + ":/state",
-		"--mount-socket " + filepath.Join(h.dir, "agents", "backend--"+id+".sock") + ":/run/smolmesh.sock",
-		"SMOLMESH_AGENT=backend#" + id,
-		"--label smolmesh.agent=backend", "--label smolmesh.task=" + id, "--label smolmesh.role=worker",
+		"--mount-socket " + filepath.Join(h.dir, "agents", "backend--"+id+".sock") + ":/run/agentyard.sock",
+		"AGENTYARD_AGENT=backend#" + id,
+		"--label agentyard.agent=backend", "--label agentyard.task=" + id, "--label agentyard.role=worker",
 	} {
 		if !strings.Contains(argv, want) {
 			t.Errorf("create argv lacks %q:\n%s", want, argv)
@@ -171,7 +171,7 @@ func TestWorkerSpawn(t *testing.T) {
 	// The clone is on its branch at the project's HEAD, and the edit isn't in it.
 	head := h.gitRef("backend", "HEAD")
 	out, _ := exec.Command("git", "-C", clone, "rev-parse", "--abbrev-ref", "HEAD").Output()
-	if b := strings.TrimSpace(string(out)); b != "smolmesh/"+id {
+	if b := strings.TrimSpace(string(out)); b != "agentyard/"+id {
 		t.Errorf("clone branch = %q", b)
 	}
 	if out, _ := exec.Command("git", "-C", clone, "rev-parse", "HEAD").Output(); strings.TrimSpace(string(out)) != head {
@@ -186,7 +186,7 @@ func TestWorkerSpawn(t *testing.T) {
 		t.Errorf("launch = %q", l.Argv)
 	}
 	prompt := h.claude(w).prompts
-	if len(prompt) != 1 || !strings.Contains(prompt[0], "/workspace is a git clone of the project on branch smolmesh/"+id) ||
+	if len(prompt) != 1 || !strings.Contains(prompt[0], "/workspace is a git clone of the project on branch agentyard/"+id) ||
 		!strings.Contains(prompt[0], "Uncommitted changes in the user's checkout of backend are not in this copy") {
 		t.Errorf("envelope = %q", prompt)
 	}
@@ -211,7 +211,7 @@ func TestWorkerSpawn(t *testing.T) {
 }
 
 // The reply is held until the turn ends; then the bundle lands as
-// smolmesh/<task> in the project, the reply carries the branch and commit,
+// agentyard/<task> in the project, the reply carries the branch and commit,
 // and the worker is removed. The user's checkout is never written.
 func TestWorkerLandAndCleanup(t *testing.T) {
 	h := newWorkerHarness(t)
@@ -226,7 +226,7 @@ func TestWorkerLandAndCleanup(t *testing.T) {
 	sha := commitIn(t, clone, "page.go", "package main // pagination\n")
 
 	res := h.mustCall(w, wire.MethodReply, map[string]any{"task_id": id, "summary": "added pagination", "artifacts": map[string]any{"commit": "made-up"}})
-	if !strings.Contains(res["note"].(string), "smolmesh/"+id) {
+	if !strings.Contains(res["note"].(string), "agentyard/"+id) {
 		t.Errorf("reply result = %v", res)
 	}
 	h.advance(time.Second)
@@ -238,10 +238,10 @@ func TestWorkerLandAndCleanup(t *testing.T) {
 	h.advance(2 * time.Second)
 
 	got := h.wtask(id)
-	if got.Status != wire.TaskCompleted || got.Artifacts == nil || got.Artifacts.Branch != "smolmesh/"+id {
+	if got.Status != wire.TaskCompleted || got.Artifacts == nil || got.Artifacts.Branch != "agentyard/"+id {
 		t.Fatalf("task = %+v", got)
 	}
-	landed := h.gitRef("backend", "refs/heads/smolmesh/"+id)
+	landed := h.gitRef("backend", "refs/heads/agentyard/"+id)
 	if landed == "" || landed == sha || got.Artifacts.Commit != landed { // the later commit of the same turn landed too
 		t.Errorf("landed %s, worker %s, reply %+v", landed, sha, got.Artifacts)
 	}
@@ -257,7 +257,7 @@ func TestWorkerLandAndCleanup(t *testing.T) {
 	// The reply reaches frontend with the branch and commit.
 	h.advance(5 * time.Second)
 	pasted := strings.Join(h.pastes("frontend"), "\n")
-	if !strings.Contains(pasted, "branch smolmesh/"+id) || !strings.Contains(pasted, "commit "+landed) {
+	if !strings.Contains(pasted, "branch agentyard/"+id) || !strings.Contains(pasted, "commit "+landed) {
 		t.Errorf("frontend got %q", pasted)
 	}
 	// Cleanup: VM, clone, out, state, socket and the agent are gone.
@@ -288,7 +288,7 @@ func TestWorkerNoCommits(t *testing.T) {
 	if got.Status != wire.TaskCompleted || got.Artifacts.Branch != "" || !strings.Contains(got.Summary, "no commits") {
 		t.Errorf("task = %+v", got)
 	}
-	if h.gitRef("backend", "refs/heads/smolmesh/"+id) != "" {
+	if h.gitRef("backend", "refs/heads/agentyard/"+id) != "" {
 		t.Error("a branch was made")
 	}
 }
@@ -375,7 +375,7 @@ func TestWorkerACL(t *testing.T) {
 }
 
 // A cancelled task's worker is removed; with keep_failed it's kept until
-// smolmesh discard.
+// agentyard discard.
 func TestWorkerFailure(t *testing.T) {
 	h := newWorkerHarness(t)
 	h.up("frontend")
@@ -432,15 +432,15 @@ func TestWorkerTouched(t *testing.T) {
 	if !ok || l.Worker == nil || l.Worker.Note != "done · touched: close its window to discard" {
 		t.Fatalf("touched worker: %+v", l.Worker)
 	}
-	first := h.gitRef("backend", "refs/heads/smolmesh/"+id)
+	first := h.gitRef("backend", "refs/heads/agentyard/"+id)
 	second := commitIn(t, clone, "b.go", "package main\n")
 	h.rex.CloseByUser(c.block)
 	h.advance(2 * time.Second)
 	if h.b.Has(w) {
 		t.Fatal("kept after its window closed")
 	}
-	if got := h.gitRef("backend", "refs/heads/smolmesh/"+id); got != second || got == first {
-		t.Errorf("smolmesh/%s = %s, want the later commit %s", id, got, second)
+	if got := h.gitRef("backend", "refs/heads/agentyard/"+id); got != second || got == first {
+		t.Errorf("agentyard/%s = %s, want the later commit %s", id, got, second)
 	}
 }
 
@@ -472,7 +472,7 @@ func TestWorkerReconcile(t *testing.T) {
 		t.Errorf("%s = %s", a, st)
 	}
 	// b's held reply survived: its commits land, and it's sent.
-	if got := h.wtask(b); got.Status != wire.TaskCompleted || got.Artifacts == nil || got.Artifacts.Branch != "smolmesh/"+b {
+	if got := h.wtask(b); got.Status != wire.TaskCompleted || got.Artifacts == nil || got.Artifacts.Branch != "agentyard/"+b {
 		t.Errorf("%s = %+v", b, got)
 	}
 	if h.b.Has("backend#" + b) {

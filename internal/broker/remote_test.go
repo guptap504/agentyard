@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // remoteMesh has backend here and trainer on devbox, each a peer of the
@@ -240,7 +240,7 @@ func TestRemoteCancelAndKill(t *testing.T) {
 		return slices.ContainsFunc(r.snapshot().replies, func(p RemoteReply) bool { return p.TaskID == "t-9" && p.Status == wire.TaskCanceled })
 	})
 
-	// smolmesh kill here reaches devbox; a kill from devbox isn't sent back.
+	// agentyard kill here reaches devbox; a kill from devbox isn't sent back.
 	res = h.mustCall("backend", wire.MethodSendTask, map[string]any{"peer": "trainer@devbox", "message": "y", "wait": false})
 	tr := h.mustCall("backend", wire.MethodGetTask, map[string]any{"task_id": res["task_id"]})["trace"].(string)
 	if _, err := h.b.Kill(tr); err != nil {

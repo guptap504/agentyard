@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/guptap504/agentyard/internal/config"
 )
 
 // Conn is one dialled link: a byte stream to the other daemon, plus what
@@ -61,8 +61,8 @@ func SSHArgs(h config.Host) ([]string, error) {
 	return append(args, "--", target, RemoteCommand(h)), nil
 }
 
-// AttachSSHArgs is the ssh command line for `smolmesh attach` on the
-// agent's host: ssh -t, so the host's smolmesh gets a terminal, and no
+// AttachSSHArgs is the ssh command line for `agentyard attach` on the
+// agent's host: ssh -t, so the host's agentyard gets a terminal, and no
 // BatchMode, so ssh may ask for a passphrase. The host's own ssh config
 // and hosts: ssh_args apply as for the link.
 func AttachSSHArgs(h config.Host, agent, window string, readOnly bool, detachKey string) ([]string, error) {
@@ -79,9 +79,9 @@ func AttachSSHArgs(h config.Host, agent, window string, readOnly bool, detachKey
 	if u.User != nil && u.User.Username() != "" {
 		target = u.User.Username() + "@" + target
 	}
-	bin := h.Smolmesh
+	bin := h.Agentyard
 	if bin == "" {
-		bin = "smolmesh"
+		bin = "agentyard"
 	}
 	cmd := []string{shellWord(bin), "attach"}
 	if h.Home != "" {
@@ -125,11 +125,11 @@ func TunnelSSHArgs(h config.Host, local, remote string) ([]string, error) {
 }
 
 // RemoteCommand is what sshd runs on the host, through the user's login
-// shell (bash, zsh or fish): `smolmesh link --stdio --autostart`.
+// shell (bash, zsh or fish): `agentyard link --stdio --autostart`.
 func RemoteCommand(h config.Host) string {
-	bin := h.Smolmesh
+	bin := h.Agentyard
 	if bin == "" {
-		bin = "smolmesh"
+		bin = "agentyard"
 	}
 	parts := []string{shellWord(bin), "link", "--stdio"}
 	if !h.NoAutostart {
@@ -249,7 +249,7 @@ func (c *execConn) Close() error {
 	return nil
 }
 
-// Why turns ssh's exit into a sentence: 127 is "smolmesh isn't installed
+// Why turns ssh's exit into a sentence: 127 is "agentyard isn't installed
 // there", 255 an ssh failure (auth, network), 3 `link --stdio` finding no
 // daemon. It waits briefly for the process to exit.
 func (c *execConn) Why() string {
@@ -269,7 +269,7 @@ func (c *execConn) Why() string {
 	}
 	switch code {
 	case 127:
-		return fmt.Sprintf("smolmesh isn't installed on %s, or isn't on its non-interactive PATH: set hosts.%s.smolmesh to its absolute path (%s)", c.host, c.host, or(last, "exit 127"))
+		return fmt.Sprintf("agentyard isn't installed on %s, or isn't on its non-interactive PATH: set hosts.%s.agentyard to its absolute path (%s)", c.host, c.host, or(last, "exit 127"))
 	case 255:
 		return fmt.Sprintf("ssh to %s failed: %s", c.host, or(last, "exit 255"))
 	case -1:

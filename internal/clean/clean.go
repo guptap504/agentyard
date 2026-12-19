@@ -1,12 +1,12 @@
-// Package clean finds what smolmesh left on disk that nothing uses any
+// Package clean finds what agentyard left on disk that nothing uses any
 // more (templates no plan names, build leftovers, VMs and state dirs of
 // agents no longer in mesh.yaml, storage seeds of unused templates) and
-// removes it: `smolmesh clean`, `smolmesh remove --purge` and the
-// free-space preflight's "smolmesh clean frees N GB".
+// removes it: `agentyard clean`, `agentyard remove --purge` and the
+// free-space preflight's "agentyard clean frees N GB".
 //
 // It never touches a running VM, a template a running VM or a current
 // plan uses, a build in progress, or anything it can't tie to this
-// smolmesh home: VMs of other homes and unlabelled ones are listed as not
+// agentyard home: VMs of other homes and unlabelled ones are listed as not
 // ours and left alone.
 package clean
 
@@ -22,14 +22,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/disk"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
-	"github.com/smolmesh/smolmesh/internal/layer"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/template"
-	"github.com/smolmesh/smolmesh/internal/userns"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/layer"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/template"
+	"github.com/guptap504/agentyard/internal/userns"
 )
 
 // VMs is the part of smolvm clean needs; *smolvm.CLI implements it.
@@ -102,7 +102,7 @@ func UsesGVisor(home string) bool {
 
 // Inputs is what a plan looks at.
 type Inputs struct {
-	Home     string       // the smolmesh home
+	Home     string       // the agentyard home
 	UserHome string       // for ~ in paths shown
 	Mesh     *config.Mesh // the current mesh
 	// VMs lists and deletes machines. nil: VMs aren't looked at, and no
@@ -254,7 +254,7 @@ func meshAgents(m *config.Mesh) agents {
 // Make plans a clean. It only reads.
 func Make(ctx context.Context, in Inputs) (*Plan, error) {
 	if in.Home == "" {
-		return nil, errors.New("clean: no smolmesh home")
+		return nil, errors.New("clean: no agentyard home")
 	}
 	p := &Plan{in: in, ledger: map[string]string{}, homeIDs: homeIDs(in.Home)}
 	ag := meshAgents(in.Mesh)
@@ -345,7 +345,7 @@ func (p *Plan) under(path string, sub ...string) bool {
 	return false
 }
 
-// owner says whether a machine is this home's: its smolmesh.home label,
+// owner says whether a machine is this home's: its agentyard.home label,
 // or, for one made before that label, a shared folder under the home (its
 // /state, the guest binary, a build's input dir). why says otherwise.
 func (p *Plan) owner(m smolvm.MachineInfo) (ours bool, why string) {
@@ -354,7 +354,7 @@ func (p *Plan) owner(m smolvm.MachineInfo) (ours bool, why string) {
 		if h == id {
 			return true, ""
 		}
-		return false, "made by another smolmesh home (smolmesh.home=" + h + ")"
+		return false, "made by another agentyard home (agentyard.home=" + h + ")"
 	}
 	var state string
 	for _, f := range m.Folders {
@@ -366,12 +366,12 @@ func (p *Plan) owner(m smolvm.MachineInfo) (ours bool, why string) {
 		}
 	}
 	if m.Labels[spec.LabelAgent] == "" && !strings.HasPrefix(m.Name, template.BuildVMPrefix) {
-		return false, "no smolmesh labels"
+		return false, "no agentyard labels"
 	}
 	if state != "" {
-		return false, "another smolmesh home's (its /state is " + p.in.abbrev(state) + ")"
+		return false, "another agentyard home's (its /state is " + p.in.abbrev(state) + ")"
 	}
-	return false, "nothing ties it to this home (no smolmesh.home label, no mount under it)"
+	return false, "nothing ties it to this home (no agentyard.home label, no mount under it)"
 }
 
 func (p *Plan) vmSize(name string) int64 {
@@ -391,7 +391,7 @@ func (p *Plan) planVMs(ctx context.Context, machines []smolvm.MachineInfo, ag ag
 		build := strings.HasPrefix(m.Name, template.BuildVMPrefix)
 		looks := agent != "" || build || strings.HasSuffix(m.Name, "-agent")
 		if !looks {
-			continue // not smolmesh's at all: not even listed
+			continue // not agentyard's at all: not even listed
 		}
 		it := disk.Item{Kind: KindVM, Name: m.Name, Bytes: p.vmSize(m.Name)}
 		if build {
@@ -419,9 +419,9 @@ func (p *Plan) planVMs(ctx context.Context, machines []smolvm.MachineInfo, ag ag
 			}
 		case m.Labels[spec.LabelRole] == spec.RoleWorker && m.Labels[spec.LabelTask] != "":
 			// An ephemeral worker's: the daemon removes it with its task,
-			// or at its next start; smolmesh discard removes a kept one.
+			// or at its next start; agentyard discard removes a kept one.
 			addr := spec.WorkerAddress(agent, m.Labels[spec.LabelTask])
-			it.Why = "worker " + addr + "'s VM (smolmesh discard " + addr + " removes it)"
+			it.Why = "worker " + addr + "'s VM (agentyard discard " + addr + " removes it)"
 			p.Kept = append(p.Kept, it)
 		case ag.names[agent]:
 			it.Why = agent + "'s VM"
@@ -430,7 +430,7 @@ func (p *Plan) planVMs(ctx context.Context, machines []smolvm.MachineInfo, ag ag
 			}
 			p.Kept = append(p.Kept, it)
 		case m.Running():
-			it.Why = "running, though " + agent + " isn't in mesh.yaml; stop it first (smolmesh stop " + agent + ", or smolvm machine stop --name " + m.Name + ")"
+			it.Why = "running, though " + agent + " isn't in mesh.yaml; stop it first (agentyard stop " + agent + ", or smolvm machine stop --name " + m.Name + ")"
 			p.Kept = append(p.Kept, it)
 		default:
 			if agent == "" {
@@ -456,7 +456,7 @@ func (p *Plan) planContainers(ctx context.Context, eng Containers, ctrs []driver
 		it := disk.Item{Kind: kSandbox, Name: c.Name}
 		switch {
 		case c.Labels[spec.LabelHome] != id:
-			it.Why = "made by another smolmesh home"
+			it.Why = "made by another agentyard home"
 			p.NotOurs = append(p.NotOurs, it)
 			continue
 		case ag.names[agent]:
@@ -466,7 +466,7 @@ func (p *Plan) planContainers(ctx context.Context, eng Containers, ctrs []driver
 			}
 			p.Kept = append(p.Kept, it)
 		case c.Running:
-			it.Why = "running, though " + agent + " isn't in mesh.yaml; stop it first (smolmesh stop " + agent + ")"
+			it.Why = "running, though " + agent + " isn't in mesh.yaml; stop it first (agentyard stop " + agent + ")"
 			p.Kept = append(p.Kept, it)
 		default:
 			it.Why = agent + " isn't in mesh.yaml"
@@ -1019,7 +1019,7 @@ func (p *Plan) Do(ctx context.Context) Result {
 				case lerr != nil:
 					err = lerr
 				case !ok:
-					err = errors.New("smolvm is using its seed cache now; run smolmesh clean --seeds again in a moment")
+					err = errors.New("smolvm is using its seed cache now; run agentyard clean --seeds again in a moment")
 				default:
 					seedUnlock, seedsLocked = unlock, true
 				}
@@ -1101,7 +1101,7 @@ func (p *Plan) Usage() Usage {
 }
 
 // DiskCheck is the free-space preflight for a home: it checks the home's
-// volume and smolvm's cache's, and says what smolmesh clean would free.
+// volume and smolvm's cache's, and says what agentyard clean would free.
 // mesh is called at each check (the daemon's mesh changes).
 func DiskCheck(home, userHome, cache string, mesh func() *config.Mesh, vms VMs) *disk.Check {
 	return &disk.Check{

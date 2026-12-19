@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/disk"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 func TestClassify(t *testing.T) {
@@ -26,9 +26,9 @@ func TestClassify(t *testing.T) {
 	}{
 		{progress.StepVM, ns, true, state.ReasonNoDiskSpace},
 		{progress.StepTemplateStep, errors.New("template abc, step 4 (pack create): smolvm pack create: No space left on device (os error 28)"), true, state.ReasonNoDiskSpace},
-		{progress.StepSpec, errors.New("backend/.smolmesh.yaml:3:1: unknown key"), true, state.ReasonStartFailed},
+		{progress.StepSpec, errors.New("backend/.agentyard.yaml:3:1: unknown key"), true, state.ReasonStartFailed},
 		{progress.StepTemplateStep, errors.New("template abc, step 2 (machine start (runs init)): exit 1"), true, state.ReasonStartFailed},
-		{progress.StepTemplate, errors.New("template abc: init didn't finish (no /etc/smolmesh-template)"), true, state.ReasonStartFailed},
+		{progress.StepTemplate, errors.New("template abc: init didn't finish (no /etc/agentyard-template)"), true, state.ReasonStartFailed},
 		{progress.StepTemplateStep, errors.New("template abc, step 1 (machine create): the machine database is locked"), false, ""},
 		{progress.StepVM, context.DeadlineExceeded, false, ""},
 		{progress.StepVM, errors.New("smolvm machine start: the VM didn't boot within 30 s"), false, ""},
@@ -87,12 +87,12 @@ func TestStartFailNoSpace(t *testing.T) {
 	evs := log.takeAll("backend")
 	fail := find(t, evs, progress.StepVM, progress.Fail)
 	if !strings.HasPrefix(fail.Msg, "start failed, not retried until that's fixed: not enough disk space") || fail.Detail["retry"] != false ||
-		!strings.Contains(fail.Str(progress.DetailHint), "smolmesh clean shows what it would remove (2.0 GB)") || !strings.Contains(fail.Str(progress.DetailHint), "starts by itself once there's room") {
+		!strings.Contains(fail.Str(progress.DetailHint), "agentyard clean shows what it would remove (2.0 GB)") || !strings.Contains(fail.Str(progress.DetailHint), "starts by itself once there's room") {
 		t.Errorf("vm fail: %q %v", fail.Msg, fail.Detail)
 	}
 	var told bool
 	for _, e := range evs {
-		if e.Step == progress.StepTaskQueued && strings.Contains(e.Msg, "waits: backend can't start: out of disk space (1.3 GB free, needs about 2.0 GB); smolmesh clean frees 2.0 GB") {
+		if e.Step == progress.StepTaskQueued && strings.Contains(e.Msg, "waits: backend can't start: out of disk space (1.3 GB free, needs about 2.0 GB); agentyard clean frees 2.0 GB") {
 			told = true
 		}
 	}
@@ -111,7 +111,7 @@ func TestStartFailNoSpace(t *testing.T) {
 	if last := msgs[len(msgs)-1]; !strings.Contains(last, "backend: can't start: out of disk space") {
 		t.Errorf("sender's progress: %q", last)
 	}
-	// smolmesh clean frees space: the start goes ahead within 15 s.
+	// agentyard clean frees space: the start goes ahead within 15 s.
 	free.Store(10 * disk.GB)
 	h.advance(16 * time.Second)
 	if n := h.creates("backend-agent"); n != 2 {
@@ -131,7 +131,7 @@ func TestStartFailNoSpace(t *testing.T) {
 }
 
 // A failed template build (init failed) isn't retried by itself: building
-// it (smolmesh build) or smolmesh up tries again.
+// it (agentyard build) or agentyard up tries again.
 func TestStartFailBuild(t *testing.T) {
 	var log eventLog
 	h := newHarness(t, withEvents(&log))
@@ -157,14 +157,14 @@ func TestStartFailBuild(t *testing.T) {
 	if l := live["backend"]; l.State != state.Error || l.StateReason != state.ReasonStartFailed {
 		t.Fatalf("backend: %+v", l)
 	}
-	// smolmesh up tries at once (and fails again).
+	// agentyard up tries at once (and fails again).
 	h.tpl.Fail = errors.New("exit 1")
 	h.b.Up("backend")
 	h.advance(time.Second)
 	if n := builds(); n != 1 {
 		t.Fatalf("builds after up = %d, want 1 more", n)
 	}
-	// smolmesh build made the template: the start goes ahead by itself.
+	// agentyard build made the template: the start goes ahead by itself.
 	h.tpl.Build(context.Background(), spec.TemplatePlan{Hash: s.TemplateHash()})
 	h.advance(2 * time.Second)
 	if st := h.state("backend"); st != state.Idle {
@@ -209,7 +209,7 @@ func TestStartFailBackoff(t *testing.T) {
 	}
 }
 
-// smolmesh stop on an agent whose start failed: it shows stopped, and the
+// agentyard stop on an agent whose start failed: it shows stopped, and the
 // next task tries a start again (once: it fails the same way).
 func TestStartFailStop(t *testing.T) {
 	h := newHarness(t)

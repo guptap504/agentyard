@@ -1,5 +1,5 @@
 #!/bin/sh
-# build.sh: assemble guestbin/ (mounted read-only at /opt/smolmesh in the VM; git-ignored build output):
+# build.sh: assemble guestbin/ (mounted read-only at /opt/agentyard in the VM; git-ignored build output):
 #   fakegemini  scripted Gemini API stand-in (cmd/fakegemini, linux/arm64, static)
 #   shim        the P4 stdio MCP shim (../04-mcp-bridge, built there by its build.sh)
 #   *.sh        the guest scripts from guest/

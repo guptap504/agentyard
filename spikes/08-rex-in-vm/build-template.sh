@@ -11,10 +11,10 @@ mkdir -p "$HERE/out"
 t0=$(date +%s)
 smolvm machine delete --name "$BUILD_VM" -f >/dev/null 2>&1 || true
 smolvm machine create --name "$BUILD_VM" --from "$P5" --outbound-localhost-only \
-  -v "$HOME/.smolmesh-spike/p8/dl-deb:/p8dl:ro" -v "$HERE/template:/p8build:ro" \
+  -v "$HOME/.agentyard-spike/p8/dl-deb:/p8dl:ro" -v "$HERE/template:/p8build:ro" \
   --init 'sh /p8build/init-rex.sh'
 smolvm machine start --name "$BUILD_VM"
-smolvm machine exec --name "$BUILD_VM" -- sh -c 'grep ^rex= /etc/smolmesh-template && rex version'
+smolvm machine exec --name "$BUILD_VM" -- sh -c 'grep ^rex= /etc/agentyard-template && rex version'
 smolvm machine stop --name "$BUILD_VM"
 rm -f "$OUT" "$OUT.smolmachine"
 smolvm pack create --from-vm "$BUILD_VM" -o "$OUT"

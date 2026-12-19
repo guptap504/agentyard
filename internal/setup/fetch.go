@@ -53,7 +53,7 @@ func fetch(ctx context.Context, c *http.Client, a asset, dir string) (string, er
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != a.SHA {
 		os.Remove(f.Name())
-		return "", fmt.Errorf("%s isn't the file smolmesh pins: its SHA-256 is %s, not %s", a.URL, got, a.SHA)
+		return "", fmt.Errorf("%s isn't the file agentyard pins: its SHA-256 is %s, not %s", a.URL, got, a.SHA)
 	}
 	return f.Name(), nil
 }

@@ -1,5 +1,5 @@
-backend  → template  building template <used-hash>. from ghcr.io/smolmesh/agent-base:latest (about a minute)
-backend  ✗ template  build failed: not enough disk space to build template <used-hash>.: 1.3 GB free on the volume of $HOME/.smolmesh, needs about 3.0 GB; biggest smolmesh items: VM backend-agent 0.9 GB, VM gone-agent 0.7 GB, build VM smolmesh-build-deadbeef0000 0.7 GB; smolmesh clean frees 1.6 GB  0.0s
-           hint: smolmesh clean shows what it would remove (1.6 GB); smolmesh clean --yes removes it
+backend  → template  building template <used-hash>. from ghcr.io/agentyard/agent-base:latest (about a minute)
+backend  ✗ template  build failed: not enough disk space to build template <used-hash>.: 1.3 GB free on the volume of $HOME/.agentyard, needs about 3.0 GB; biggest agentyard items: VM backend-agent 0.9 GB, VM gone-agent 0.7 GB, build VM agentyard-build-deadbeef0000 0.7 GB; agentyard clean frees 1.6 GB  0.0s
+           hint: agentyard clean shows what it would remove (1.6 GB); agentyard clean --yes removes it
 --- stderr
-smolmesh: not enough disk space to build template <used-hash>.: 1.3 GB free on the volume of $HOME/.smolmesh, needs about 3.0 GB; biggest smolmesh items: VM backend-agent 0.9 GB, VM gone-agent 0.7 GB, build VM smolmesh-build-deadbeef0000 0.7 GB; smolmesh clean frees 1.6 GB
+agentyard: not enough disk space to build template <used-hash>.: 1.3 GB free on the volume of $HOME/.agentyard, needs about 3.0 GB; biggest agentyard items: VM backend-agent 0.9 GB, VM gone-agent 0.7 GB, build VM agentyard-build-deadbeef0000 0.7 GB; agentyard clean frees 1.6 GB

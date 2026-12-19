@@ -9,16 +9,16 @@ set -eu
 [ $# -ge 2 ] || { sed -n '2,8p' "$0"; exit 2; }
 NAME="$1"; WS="$2"; shift 2
 HERE="$(cd "$(dirname "$0")" && pwd)"
-TOK="${TOKEN_FILE:-$HOME/.smolmesh-spike/secrets/claude-access-token}"
-STATE="$HOME/.smolmesh-spike/state/$NAME/claude"
+TOK="${TOKEN_FILE:-$HOME/.agentyard-spike/secrets/claude-access-token}"
+STATE="$HOME/.agentyard-spike/state/$NAME/claude"
 "$HERE/../05-templates-state/mkagent.sh" "$NAME" "$WS" \
   --allow-host api.anthropic.com \
-  --secret-file SMOLMESH_CLAUDE_TOKEN="$TOK" --credential claude=SMOLMESH_CLAUDE_TOKEN@api.anthropic.com \
+  --secret-file AGENTYARD_CLAUDE_TOKEN="$TOK" --credential claude=AGENTYARD_CLAUDE_TOKEN@api.anthropic.com \
   -e CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1 -e ENABLE_CLAUDEAI_MCP_SERVERS=false "$@"
 # The placeholder is not a secret: it is minted at create and stable for the machine's lifetime.
 umask 077
 PH="$(mktemp "${TMPDIR:-/tmp}/ph.XXXXXX")"
-smolvm machine exec --name "$NAME" -- sh -c 'printf %s "$SMOLMESH_CLAUDE_TOKEN"' > "$PH"
+smolvm machine exec --name "$NAME" -- sh -c 'printf %s "$AGENTYARD_CLAUDE_TOKEN"' > "$PH"
 # expiresAt one year out: with no refreshToken Claude never tries to refresh, and it never sees a real expiry.
 TOKEN_FILE="$PH" "$HERE/project-claude-cred.sh" "$STATE/.credentials.json" $(( ($(date +%s) + 31536000) * 1000 ))
 rm -f "$PH"

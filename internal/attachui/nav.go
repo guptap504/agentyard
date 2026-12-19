@@ -1,4 +1,4 @@
-// Package attachui is the terminal side of smolmesh attach: the keys that
+// Package attachui is the terminal side of agentyard attach: the keys that
 // work after its prefix (window and agent navigation) and the go-to picker
 // with its preview.
 package attachui
@@ -14,7 +14,7 @@ type Spot struct {
 	Agent, Window string
 }
 
-// AttachRequest is what `smolmesh attach` is asked to show.
+// AttachRequest is what `agentyard attach` is asked to show.
 type AttachRequest struct {
 	Spot
 	Shell bool // open a new shell window in the agent's VM and show it
@@ -111,5 +111,5 @@ func AttachHelp(prefix, detach string) []string {
 // PrefixTitle is the terminal title while attach waits for the key after
 // the prefix.
 func PrefixTitle(prefix string) string {
-	return "smolmesh: " + prefix + " … n/p window · j/k agent · c shell · g go to · tab last · esc cancels"
+	return "agentyard: " + prefix + " … n/p window · j/k agent · c shell · g go to · tab last · esc cancels"
 }

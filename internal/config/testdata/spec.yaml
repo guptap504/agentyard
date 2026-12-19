@@ -4,7 +4,7 @@ agent:
   description: "Go/Postgres API service; owns the OpenAPI schema."   # → agent card
   permissions: skip                # skip (inside the VM) | default | allow: [Bash(go test:*), …]
   session: resume                  # resume | fresh
-  land: current                    # current (default; checkpoint + commit SHA in the reply) | branch (smolmesh/<task>)
+  land: current                    # current (default; checkpoint + commit SHA in the reply) | branch (agentyard/<task>)
   instructions: |                  # extra system-prompt text for mesh work (CLAUDE.md is still read as usual)
     When another project asks for an API change, update openapi.yaml and reply with the diff.
   mcp:                             # agent-level servers, on top of the repo's own .mcp.json
@@ -12,7 +12,7 @@ agent:
     linear:   { url: "https://mcp.linear.app/mcp" }        # remote: needs egress + an OAuth login kept in agent state
 
 toolchain:                         # → template (rebuilt only when this section changes)
-  image: ghcr.io/smolmesh/agent-base:latest
+  image: ghcr.io/agentyard/agent-base:latest
   init: ["apk add go postgresql-client"]
   mcp_packages: ["@modelcontextprotocol/server-postgres"]   # preinstalled so start needs no npm egress
   harness_version: 2.1.351          # pinned; part of the template hash (unpinned = latest, with a warning)

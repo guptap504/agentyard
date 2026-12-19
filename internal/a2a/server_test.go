@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // fakeBackend stands in for the broker: it records sends and keeps tasks.
@@ -356,7 +356,7 @@ func TestStreamLimit(t *testing.T) {
 func TestEnsureToken(t *testing.T) {
 	dir := t.TempDir()
 	tok, gen, err := EnsureToken(context.Background(), dir, &config.A2A{}, Secrets{})
-	if err != nil || !gen || !strings.HasPrefix(tok, "smolmesh-a2a-") || len(tok) < 50 {
+	if err != nil || !gen || !strings.HasPrefix(tok, "agentyard-a2a-") || len(tok) < 50 {
 		t.Fatalf("EnsureToken = %q %v %v", tok, gen, err)
 	}
 	fi, err := os.Stat(TokenFile(dir))

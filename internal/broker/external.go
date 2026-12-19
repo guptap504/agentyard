@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Tasks from outside the mesh: an A2A HTTP client (package a2a, PLAN.md
@@ -125,7 +125,7 @@ func (b *Broker) SendExternal(principal, peer, message, contextTrace string) (wi
 	b.taskEvent(peer, t, progress.StepTaskCreated, progress.Start, fmt.Sprintf("%s from %s (A2A): %s", t.ID, principal, preview(message)),
 		map[string]any{"hop": 1, "wait": false, "via": "a2a", "preview": oneLine(clean(message), 80), "bytes": len(message)}, 0)
 	if t.Status == wire.TaskAwaitingApproval {
-		b.taskEvent(peer, t, progress.StepTaskApproval, progress.Info, fmt.Sprintf("%s from %s waits for your approval: %s is approval_required (smolmesh approve %s, or smolmesh deny %s)", t.ID, principal, peer, t.ID, t.ID), map[string]any{"reason": "approval_required"}, 0)
+		b.taskEvent(peer, t, progress.StepTaskApproval, progress.Info, fmt.Sprintf("%s from %s waits for your approval: %s is approval_required (agentyard approve %s, or agentyard deny %s)", t.ID, principal, peer, t.ID, t.ID), map[string]any{"reason": "approval_required"}, 0)
 	}
 	b.enqueue(target, b.taskDelivery(t, target.policy().Land), false)
 	v := b.externalView(t)
@@ -154,7 +154,7 @@ func (b *Broker) externalView(t *Task) wire.Task {
 		v.PeerState = b.peerState(t)
 		v.Held = b.heldKind(t)
 		if v.Held == "approval" {
-			v.PeerState = "waiting for the host user's approval in smolmesh (" + t.To + " is approval_required)"
+			v.PeerState = "waiting for the host user's approval in agentyard (" + t.To + " is approval_required)"
 		}
 	}
 	return v

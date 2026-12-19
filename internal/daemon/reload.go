@@ -9,9 +9,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/broker"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // Reloading mesh.yaml while the daemon runs (B1). The daemon checks the
@@ -53,7 +53,7 @@ func (s fileStamp) unchanged(path string) bool {
 
 // meshEvery is how often the daemon looks at mesh.yaml between requests;
 // refreshEvery how often it re-resolves the repos' specs (to notice a
-// .smolmesh.yaml edit).
+// .agentyard.yaml edit).
 const (
 	meshEvery    = 2 * time.Second
 	refreshEvery = 2 * time.Second

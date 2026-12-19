@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // plantedCmd is long enough that a cut value can't hold it whole.
@@ -78,10 +78,10 @@ func TestGitGuardTaskEnd(t *testing.T) {
 	}
 	e := evs[0]
 	if !strings.HasPrefix(e.Msg, "backend changed .git (core.fsmonitor set): don't run git in ") ||
-		!strings.HasSuffix(e.Msg, "until you look. smolmesh git review backend, then smolmesh git accept backend if you asked for it") {
+		!strings.HasSuffix(e.Msg, "until you look. agentyard git review backend, then agentyard git accept backend if you asked for it") {
 		t.Errorf("msg = %q", e.Msg)
 	}
-	if e.Str("why") != "task end" || e.Str(progress.DetailHint) != "smolmesh git review backend" {
+	if e.Str("why") != "task end" || e.Str(progress.DetailHint) != "agentyard git review backend" {
 		t.Errorf("detail = %v", e.Detail)
 	}
 	es := h.gitAudit("git_config_changed")
@@ -104,7 +104,7 @@ func TestGitGuardTaskEnd(t *testing.T) {
 	}
 
 	// Accept needs a review, and takes only what the review showed.
-	if _, err := h.b.GitAccept("backend"); err == nil || !strings.Contains(err.Error(), "smolmesh git review backend first") {
+	if _, err := h.b.GitAccept("backend"); err == nil || !strings.Contains(err.Error(), "agentyard git review backend first") {
 		t.Fatalf("accept with no review: %v", err)
 	}
 	r, err := h.b.GitReview("backend")
@@ -115,7 +115,7 @@ func TestGitGuardTaskEnd(t *testing.T) {
 		t.Fatalf("review = %+v", r)
 	}
 	h.plant("backend", ".git/hooks/pre-commit", "#!/bin/sh\necho also planted\n", 0o755)
-	if _, err := h.b.GitAccept("backend"); err == nil || !strings.Contains(err.Error(), "changed since smolmesh git review showed it") {
+	if _, err := h.b.GitAccept("backend"); err == nil || !strings.Contains(err.Error(), "changed since agentyard git review showed it") {
 		t.Fatalf("accept after a further change: %v", err)
 	}
 	evs = gitEvents(ev, "backend")

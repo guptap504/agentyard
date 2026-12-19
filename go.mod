@@ -1,4 +1,4 @@
-module github.com/smolmesh/smolmesh
+module github.com/guptap504/agentyard
 
 go 1.27
 

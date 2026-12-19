@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/ui"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/ui"
 )
 
 // managedDaemon is this machine's daemon relaying manage requests to a
@@ -45,7 +45,7 @@ func (d managedDaemon) Manage(ctx context.Context, host, method string, params, 
 
 func testEnv(t *testing.T, home, user string, dial func(context.Context, string) (registry.Source, error)) Env {
 	return Env{Getenv: func(k string) string {
-		if k == "SMOLMESH_HOME" {
+		if k == "AGENTYARD_HOME" {
 			return home
 		}
 		return ""

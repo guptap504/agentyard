@@ -210,7 +210,7 @@ func (p *proxy) handle(c net.Conn) {
 	c.SetReadDeadline(time.Time{})
 	if req.Method != http.MethodConnect {
 		p.log(map[string]any{"event": "deny", "conn": id, "why": "not CONNECT", "method": req.Method, "url": req.URL.String()})
-		fmt.Fprintf(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nX-Smolmesh-Denied: only CONNECT\r\n\r\n")
+		fmt.Fprintf(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nX-Agentyard-Denied: only CONNECT\r\n\r\n")
 		c.Close()
 		return
 	}
@@ -221,7 +221,7 @@ func (p *proxy) handle(c net.Conn) {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	if !p.allowed(host) || !p.ports[port] {
 		p.log(map[string]any{"event": "deny", "conn": id, "host": host, "port": port})
-		fmt.Fprintf(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nX-Smolmesh-Denied: %s\r\n\r\n", host)
+		fmt.Fprintf(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nX-Agentyard-Denied: %s\r\n\r\n", host)
 		c.Close()
 		return
 	}
@@ -291,7 +291,7 @@ func (p *proxy) serveMITM(w http.ResponseWriter, r *http.Request, rp *httputil.R
 			if err != nil {
 				entry["deny"] = "token file: " + err.Error()
 				p.log(entry)
-				http.Error(w, "smolmesh: credential unavailable", http.StatusBadGateway)
+				http.Error(w, "agentyard: credential unavailable", http.StatusBadGateway)
 				return
 			}
 			r.Header.Set(hn, strings.ReplaceAll(v, p.placeholder, strings.TrimSpace(string(tok))))
@@ -299,7 +299,7 @@ func (p *proxy) serveMITM(w http.ResponseWriter, r *http.Request, rp *httputil.R
 		} else if strings.Contains(v, "SMOL_PLACEHOLDER_") {
 			entry["deny"] = "unknown placeholder in " + hn
 			p.log(entry)
-			http.Error(w, "smolmesh: unknown placeholder", http.StatusForbidden)
+			http.Error(w, "agentyard: unknown placeholder", http.StatusForbidden)
 			return
 		}
 	}

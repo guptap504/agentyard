@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/rexattach"
-	"github.com/smolmesh/smolmesh/internal/setup"
-	"github.com/smolmesh/smolmesh/internal/ui"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/setup"
+	"github.com/guptap504/agentyard/internal/ui"
 )
 
 // GUI is what the desktop app (gui/) drives: the ui.Backend, plus what its terminals need: where an agent's windows are,
@@ -18,7 +18,7 @@ type GUI struct {
 	tunnels tunnels // to other machines' Rex servers (tunnel.go)
 }
 
-// NewGUI is the GUI's backend. build is the build ID of the smolmesh binary
+// NewGUI is the GUI's backend. build is the build ID of the agentyard binary
 // the daemon runs (the one the app ships with, buildid.Of), so a daemon
 // from another build is reported as older.
 func NewGUI(env Env, build string) *GUI {
@@ -53,7 +53,7 @@ func (g *GUI) EnsureDaemon(ctx context.Context) (started bool, err error) {
 		return false, err
 	}
 	if env.StartDaemon == nil {
-		return false, errors.New("this smolmesh can't start a daemon")
+		return false, errors.New("this agentyard can't start a daemon")
 	}
 	if err := env.StartDaemon(ctx, env.dir(), env.rexServer()); err != nil {
 		return false, fmt.Errorf("starting the daemon: %w", err)
@@ -121,7 +121,7 @@ func (g *GUI) Open(ctx context.Context, agent string) (Target, error) {
 
 // CloseWindow closes one of the session's windows, a shell's or another
 // tab's, ending what runs in it. The agent's own window isn't one: closing
-// it would stop the agent (smolmesh stop does that, saying so).
+// it would stop the agent (agentyard stop does that, saying so).
 func (g *GUI) CloseWindow(ctx context.Context, t Target, window string) error {
 	if window == t.Agent {
 		return errors.New("that's the agent's own window: stop the agent instead")
@@ -149,7 +149,7 @@ func (g *GUI) windows(ctx context.Context, t Target) ([]ui.Window, error) {
 	return out, nil
 }
 
-// Shell opens a new shell window in the agent's VM (as smolmesh shell
+// Shell opens a new shell window in the agent's VM (as agentyard shell
 // --no-focus does) and returns its ID.
 func (g *GUI) Shell(ctx context.Context, agent string) (string, error) {
 	src, err := g.b.src(ctx)

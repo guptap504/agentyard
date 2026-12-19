@@ -1,4 +1,4 @@
-// AddMachine sets up another machine over ssh (smolmesh host add): as
+// AddMachine sets up another machine over ssh (agentyard host add): as
 // your user there, never root. You pick or type the ssh host, and it
 // shows each step as it runs, then what the machine offers agents and,
 // when it has no Claude login, how they should sign in.
@@ -146,7 +146,7 @@ export function AddMachine() {
             </DialogTitle>
             <DialogDescription>
               {update
-                ? `Copies this build of smolmesh to ${req?.name} again and re-runs its setup. Its agents and settings stay.`
+                ? `Copies this build of agentyard to ${req?.name} again and re-runs its setup. Its agents and settings stay.`
                 : "Another computer for agents, over ssh: a dev box, a cloud VM, a server. Set up as your user there, never as root, like VS Code Remote-SSH."}
             </DialogDescription>
           </DialogHeader>
@@ -193,7 +193,7 @@ export function AddMachine() {
                 {problem && <p className="text-xs text-amber-700 dark:text-amber-200">{problem}</p>}
                 <Note tone="info" title="What it does there, as you">
                   <ul className="list-disc space-y-0.5 pl-4">
-                    <li>Copies smolmesh for that machine's OS and CPU to ~/.smolmesh/bin.</li>
+                    <li>Copies agentyard for that machine's OS and CPU to ~/.agentyard/bin.</li>
                     <li>Sets up isolation (a microVM, else gVisor) and Rex under your home: a few minutes the first time.</li>
                     <li>Adds each machine to the other's mesh.yaml, so they link over ssh. Nothing listens on a port.</li>
                     <li>If isolation there needs an admin (the kvm group, say), it shows the command and runs nothing.</li>

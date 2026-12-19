@@ -303,7 +303,7 @@ export function AddProject() {
             </div>
           </Row>
         )}
-        <Row group label="Folder" icon={FolderOpen} hint={host ? `A folder on ${host}. A git repository is best: smolmesh checkpoints it.` : "A git repository is best: smolmesh checkpoints it."}>
+        <Row group label="Folder" icon={FolderOpen} hint={host ? `A folder on ${host}. A git repository is best: agentyard checkpoints it.` : "A git repository is best: agentyard checkpoints it."}>
           <div className="flex gap-2">
             <Input value={path} onChange={(e) => setPath(e.target.value)} placeholder="~/code/myproject" className="font-mono text-xs" aria-label="Folder" autoFocus />
             {host ? (
@@ -351,7 +351,7 @@ export function AddProject() {
               {plan ? `Add ${plan.name}?` : "Add a project"}
             </DialogTitle>
             <DialogDescription>
-              Nothing in the folder changes; the entry goes in {host ? `${host}'s mesh.yaml` : meshFile}. "Default" leaves a key unset, so the project's .smolmesh.yaml or your mesh defaults apply.
+              Nothing in the folder changes; the entry goes in {host ? `${host}'s mesh.yaml` : meshFile}. "Default" leaves a key unset, so the project's .agentyard.yaml or your mesh defaults apply.
             </DialogDescription>
           </DialogHeader>
 

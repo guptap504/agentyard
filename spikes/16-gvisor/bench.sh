@@ -20,7 +20,7 @@ R="$PWD/bin/runsc --rootless --network=none --host-uds=open --platform=$mode ${R
 trap 'kill $PX 2>/dev/null; $R delete -force $A >/dev/null 2>&1 || true' EXIT
 python3 -I mkbundle.py bundles/$A --rootfs images/golang \
   --rw ws/proj:/workspace --ro gomodcache:/gomodcache --ro layers/claude:/opt/claude --ro layers/node:/opt/node \
-  --ro g16bin:/opt/g16 --rw "$RUN:/run/smolmesh" --cwd /workspace \
+  --ro g16bin:/opt/g16 --rw "$RUN:/run/agentyard" --cwd /workspace \
   --env HTTPS_PROXY=http://127.0.0.1:3128 --env CACHE="${cache:-/root/bench-cache}" --env RUNS=${RUNS:-3} \
-  -- sh -c '/opt/g16/g16 fwd 127.0.0.1:3128 /run/smolmesh/egress.sock 2>/dev/null & sleep 0.2; exec bash /workspace/.bench-inside.sh'
+  -- sh -c '/opt/g16/g16 fwd 127.0.0.1:3128 /run/agentyard/egress.sock 2>/dev/null & sleep 0.2; exec bash /workspace/.bench-inside.sh'
 $R run --bundle bundles/$A $A

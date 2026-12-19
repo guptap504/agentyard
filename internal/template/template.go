@@ -15,18 +15,18 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/atomicfile"
-	"github.com/smolmesh/smolmesh/internal/disk"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/flock"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // Marker is the file init.sh writes once the toolchain is installed.
-const Marker = "/etc/smolmesh-template"
+const Marker = "/etc/agentyard-template"
 
 // Smolvm runs smolvm command lines; *smolvm.CLI implements it.
 type Smolvm interface {
@@ -230,7 +230,7 @@ func LockFile(templates, hash string) string {
 	return filepath.Join(templates, "."+hash+".lock")
 }
 
-// TryLock takes hash's build lock if no build holds it, for smolmesh clean
+// TryLock takes hash's build lock if no build holds it, for agentyard clean
 // to remove the template or its build leftovers meanwhile. ok is false if
 // a build (in any process) holds it.
 func TryLock(templates, hash string) (unlock func(), ok bool, err error) {
@@ -241,14 +241,14 @@ func TryLock(templates, hash string) (unlock func(), ok bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := flock.TryLock(f); err != nil {
 		f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
+		if errors.Is(err, flock.ErrBusy) {
 			return nil, false, nil
 		}
 		return nil, false, err
 	}
-	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, true, nil
+	return func() { flock.Unlock(f); f.Close() }, true, nil
 }
 
 // Building reports whether a build of hash holds its lock now.
@@ -264,8 +264,8 @@ func Building(templates, hash string) bool {
 }
 
 // BuildVMPrefix starts every build machine's name (spec.PlanSpawn names
-// it smolmesh-build-<hash>).
-const BuildVMPrefix = "smolmesh-build-"
+// it agentyard-build-<hash>).
+const BuildVMPrefix = "agentyard-build-"
 
 // TempPrefix starts the temp dir a build packs into, in the templates dir:
 // .build-<hash>-<random>.
@@ -386,14 +386,14 @@ func (b *Builder) lock(ctx context.Context, dir, key string, waiting func()) (fu
 		return nil, err
 	}
 	for told := false; ; told = true {
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err = flock.TryLock(f)
 		if err == nil {
 			break
 		}
 		if !told {
 			waiting()
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
+		if !errors.Is(err, flock.ErrBusy) {
 			f.Close()
 			m.Unlock()
 			return nil, err
@@ -407,7 +407,7 @@ func (b *Builder) lock(ctx context.Context, dir, key string, waiting func()) (fu
 		}
 	}
 	return func() {
-		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		flock.Unlock(f)
 		f.Close()
 		m.Unlock()
 	}, nil

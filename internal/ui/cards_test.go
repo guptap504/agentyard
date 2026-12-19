@@ -3,8 +3,8 @@ package ui
 import (
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 func TestRunning(t *testing.T) {

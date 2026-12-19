@@ -3,14 +3,14 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"github.com/smolmesh/smolmesh/internal/buildid"
+	"github.com/guptap504/agentyard/internal/buildid"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/registry"
 )
 
 type a2aDaemon struct{ info *control.A2AInfo }
@@ -22,7 +22,7 @@ func (d a2aDaemon) Status(context.Context) (control.Status, error) {
 
 func (f *fixture) addA2A(t *testing.T, section string) {
 	t.Helper()
-	p := filepath.Join(f.home, ".smolmesh/mesh.yaml")
+	p := filepath.Join(f.home, ".agentyard/mesh.yaml")
 	b, err := os.ReadFile(p)
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestA2AStatusAndToken(t *testing.T) {
 	out := f.out.String()
 	for _, want := range []string{
 		"a2a:      127.0.0.1:7841, not serving: the daemon isn't running",
-		"token:    file ~/.smolmesh/secrets/a2a-token (generated); smolmesh a2a token prints it",
+		"token:    file ~/.agentyard/secrets/a2a-token (generated); agentyard a2a token prints it",
 		"clients:  http:webtool → backend",
 		"          http:ci → backend, frontend (own token: env CI_A2A)",
 		"limits:   per client 60 requests/min (burst 20), 256 KiB bodies, 4 streams, 10 open tasks",
@@ -80,10 +80,10 @@ func TestA2AStatusAndToken(t *testing.T) {
 		t.Fatalf("token: %d %s", code, f.err)
 	}
 	tok := strings.TrimSpace(f.out.String())
-	if !strings.HasPrefix(tok, "smolmesh-a2a-") || !strings.Contains(f.err.String(), "generated the A2A token") {
+	if !strings.HasPrefix(tok, "agentyard-a2a-") || !strings.Contains(f.err.String(), "generated the A2A token") {
 		t.Errorf("token = %q, stderr %q", tok, f.err)
 	}
-	fi, err := os.Stat(filepath.Join(f.home, ".smolmesh/secrets/a2a-token"))
+	fi, err := os.Stat(filepath.Join(f.home, ".agentyard/secrets/a2a-token"))
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("token file %v %v", fi, err)
 	}
@@ -121,9 +121,9 @@ func TestA2AStatusAndToken(t *testing.T) {
 	if strings.Contains(f.out.String(), tok) {
 		t.Error("status printed the token")
 	}
-	// smolmesh status has its line.
+	// agentyard status has its line.
 	f.run("status")
-	if !strings.Contains(f.out.String(), "a2a:    serving at http://127.0.0.1:7841 (clients: http:webtool, http:ci; smolmesh a2a status)") {
+	if !strings.Contains(f.out.String(), "a2a:    serving at http://127.0.0.1:7841 (clients: http:webtool, http:ci; agentyard a2a status)") {
 		t.Errorf("status = %s", f.out)
 	}
 	if code := f.run("a2a", "nope"); code != 2 {

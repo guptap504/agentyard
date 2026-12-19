@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/guptap504/agentyard/internal/progress"
 )
 
 // streamVM is a fakeVM that prints a line per command.

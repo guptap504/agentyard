@@ -1,9 +1,9 @@
-// Package setup installs what smolmesh runs on, as the user and without
+// Package setup installs what agentyard runs on, as the user and without
 // root, the way VS Code Remote-SSH sets up a host: smolvm and Rex, each a
-// pinned release with a pinned checksum, under $SMOLMESH_HOME/runtime. A
+// pinned release with a pinned checksum, under $AGENTYARD_HOME/runtime. A
 // copy already on the machine at the pinned version is used in place.
 //
-// Every smolmesh process puts runtime/bin first on its PATH (UsePath), so
+// Every agentyard process puts runtime/bin first on its PATH (UsePath), so
 // the daemon, the app and the CLI find the same smolvm and rex however
 // they were started (an app opened from the Dock gets no Homebrew PATH).
 //
@@ -16,7 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/smolmesh/smolmesh/internal/userns"
+	"github.com/guptap504/agentyard/internal/userns"
 	"net/http"
 	"os"
 	"os/exec"
@@ -26,11 +26,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/guptap504/agentyard/internal/progress"
 )
 
-// The pins: what this smolmesh was tested against. A new pin is a new
-// install (the old one stays until smolmesh clean).
+// The pins: what this agentyard was tested against. A new pin is a new
+// install (the old one stays until agentyard clean).
 const (
 	SmolvmVersion = "1.41.4"
 	RexVersion    = "1.0.1"
@@ -82,7 +82,7 @@ const (
 type Tool struct {
 	Path    string `json:"path"`    // what runtime/bin links to
 	Version string `json:"version"` // as it reports it
-	Source  string `json:"source"`  // "installed by smolmesh", or where it was found
+	Source  string `json:"source"`  // "installed by agentyard", or where it was found
 }
 
 // Manifest is what setup found and installed: runtime/manifest.json.
@@ -92,7 +92,7 @@ type Manifest struct {
 	Sandbox    string `json:"sandbox"`               // SandboxSmolvm, SandboxGVisor or SandboxNone
 	SandboxWhy string `json:"sandbox_why,omitempty"` // why none
 	// Upgrade is the one step, as root, that would give this machine a
-	// sandbox. smolmesh never runs it: it shows it, so the user knows.
+	// sandbox. agentyard never runs it: it shows it, so the user knows.
 	Upgrade *Upgrade `json:"upgrade,omitempty"`
 	Smolvm  *Tool    `json:"smolvm,omitempty"`
 	Claude  *Tool    `json:"claude,omitempty"` // with no sandbox: the account's own Claude Code
@@ -135,7 +135,7 @@ func pins() string {
 
 // Options is the machine setup works on. Zero values are the real one.
 type Options struct {
-	Home   string // the smolmesh home ($SMOLMESH_HOME)
+	Home   string // the agentyard home ($AGENTYARD_HOME)
 	User   string // the user's home directory (for ~/Applications, ~/.terminfo)
 	GOOS   string
 	GOARCH string
@@ -318,7 +318,7 @@ func EnsureHostClaude(ctx context.Context, o Options, rep *progress.Reporter) (s
 }
 
 // ErrMissing is Check's error when something would be installed.
-var ErrMissing = errors.New("setup needed: run smolmesh setup")
+var ErrMissing = errors.New("setup needed: run agentyard setup")
 
 func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (Manifest, error) {
 	o.fill()
@@ -328,7 +328,7 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 	case "darwin/arm64", "linux/arm64", "linux/amd64":
 		rep.OK(StepPlatform, platformName(o.GOOS, o.GOARCH), map[string]any{"platform": m.Platform})
 	default:
-		err := fmt.Errorf("smolmesh doesn't run on %s yet: macOS on Apple silicon and Linux (arm64, x86_64) do", m.Platform)
+		err := fmt.Errorf("agentyard doesn't run on %s yet: macOS on Apple silicon and Linux (arm64, x86_64) do", m.Platform)
 		rep.Fail(StepPlatform, err.Error(), err, "", nil)
 		return m, err
 	}
@@ -338,7 +338,7 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 	unisolated := func() {
 		rep.Warn(StepSandbox, fmt.Sprintf("agents here run without isolation, as %s: they can read and change everything this account can (%s)", o.Username, m.SandboxWhy), map[string]any{"sandbox": m.Sandbox})
 		if u := m.AdminStep(); u != nil {
-			rep.Info(StepSandbox, fmt.Sprintf("to give them %s, an admin runs once: %s; then %s (smolmesh never runs it itself)", u.Gives, u.Command, u.Then), map[string]any{"upgrade": u.Command})
+			rep.Info(StepSandbox, fmt.Sprintf("to give them %s, an admin runs once: %s; then %s (agentyard never runs it itself)", u.Gives, u.Command, u.Then), map[string]any{"upgrade": u.Command})
 		}
 	}
 	switch {
@@ -445,7 +445,7 @@ func sandboxOf(ctx context.Context, o Options) (string, string, *Upgrade) {
 	case KVMDenied:
 		return SandboxNone, "/dev/kvm is there, but this account isn't in the kvm group", &Upgrade{
 			Command: "sudo usermod -aG kvm " + o.Username,
-			Then:    "log in again (the group applies from the next login) and run smolmesh daemon restart: it switches to microVMs",
+			Then:    "log in again (the group applies from the next login) and run agentyard daemon restart: it switches to microVMs",
 			Gives:   "isolation in smolvm microVMs",
 			Relogin: true,
 		}

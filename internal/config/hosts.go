@@ -12,7 +12,7 @@ import (
 )
 
 // SetHost adds hosts.<h.Name> to mesh.yaml as one line: its url, and the
-// smolmesh command and home there when set. The rest of the file stays as
+// agentyard command and home there when set. The rest of the file stays as
 // it was. A host that's already there is replaced the same way only when
 // its line can be found; otherwise the file is left alone and an error
 // says to edit it.
@@ -30,7 +30,7 @@ func SetHost(path, home string, h Host) error {
 	file := AbbrevPath(path, home)
 	m, err := ParseMesh(file, data, home)
 	if err != nil {
-		return fmt.Errorf("%w\n(fix %s before editing it with smolmesh)", err, file)
+		return fmt.Errorf("%w\n(fix %s before editing it with agentyard)", err, file)
 	}
 	if m.Project(h.Name) != nil || m.Orchestrator(h.Name) != nil {
 		return fmt.Errorf("%s is already an agent's name; give the host another", h.Name)
@@ -58,10 +58,10 @@ func SetHost(path, home string, h Host) error {
 	return WriteFileAtomic(path, out)
 }
 
-// hostLine is "<name>: { url: …, smolmesh: … }\n", or "<name>: {}\n" for
+// hostLine is "<name>: { url: …, agentyard: … }\n", or "<name>: {}\n" for
 // a host that dials in and is never dialled.
 func hostLine(h Host) (string, error) {
-	if h.URL == "" && h.Smolmesh == "" && h.Home == "" && len(h.SSHArgs) == 0 && !h.NoAutostart && !h.ForwardLogin {
+	if h.URL == "" && h.Agentyard == "" && h.Home == "" && len(h.SSHArgs) == 0 && !h.NoAutostart && !h.ForwardLogin {
 		return h.Name + ": {}\n", nil
 	}
 	var parts []string
@@ -78,8 +78,8 @@ func hostLine(h Host) (string, error) {
 			return "", err
 		}
 	}
-	if h.Smolmesh != "" {
-		if err := add("smolmesh", h.Smolmesh); err != nil {
+	if h.Agentyard != "" {
+		if err := add("agentyard", h.Agentyard); err != nil {
 			return "", err
 		}
 	}
@@ -273,7 +273,7 @@ func AddRemoteProject(path, home, name, host string) error {
 	file := AbbrevPath(path, home)
 	m, err := ParseMesh(file, data, home)
 	if err != nil {
-		return fmt.Errorf("%w\n(fix %s before editing it with smolmesh)", err, file)
+		return fmt.Errorf("%w\n(fix %s before editing it with agentyard)", err, file)
 	}
 	switch p := m.Project(name); {
 	case m.Host(host) == nil:

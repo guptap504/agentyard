@@ -7,14 +7,14 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/guptap504/agentyard/internal/progress"
 )
 
 // TestITRexApp installs the real Rex.app from Superlogical's disk image
-// into a temporary Applications folder (macOS; SMOLMESH_IT=1; 55 MB).
+// into a temporary Applications folder (macOS; AGENTYARD_IT=1; 55 MB).
 func TestITRexApp(t *testing.T) {
-	if os.Getenv("SMOLMESH_IT") == "" || runtime.GOOS != "darwin" {
-		t.Skip("SMOLMESH_IT=1 on macOS")
+	if os.Getenv("AGENTYARD_IT") == "" || runtime.GOOS != "darwin" {
+		t.Skip("AGENTYARD_IT=1 on macOS")
 	}
 	apps := t.TempDir()
 	o := Options{Home: t.TempDir(), User: t.TempDir(), Apps: []string{apps},
@@ -26,7 +26,7 @@ func TestITRexApp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tool.Version != RexVersion || tool.Source != "installed by smolmesh" {
+	if tool.Version != RexVersion || tool.Source != "installed by agentyard" {
 		t.Errorf("tool %+v", tool)
 	}
 	if err := checkSigned(context.Background(), o, filepath.Join(apps, "Rex.app"), RexTeam); err != nil {

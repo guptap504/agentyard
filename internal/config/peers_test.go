@@ -75,7 +75,7 @@ func TestPeerCreatesSectionAndRefuses(t *testing.T) {
 		t.Errorf("new peers section:\n%s\nwant\n%s", got, want)
 	}
 	for _, tc := range []struct{ a, b, want string }{
-		{"a", "nope", `no agent "nope" (agents: a, b, lead; see smolmesh list)`},
+		{"a", "nope", `no agent "nope" (agents: a, b, lead; see agentyard list)`},
 		{"aa", "b", "did you mean a?"},
 		{"lead", "a", "lead is an orchestrator"},
 		{"a", "a", "can't be its own peer"},
@@ -87,7 +87,7 @@ func TestPeerCreatesSectionAndRefuses(t *testing.T) {
 	if string(mustRead(t, path)) != got {
 		t.Error("a refused edit changed the file")
 	}
-	if _, err := Peer(filepath.Join(t.TempDir(), "none.yaml"), home, "a", "b", false); err == nil || !strings.Contains(err.Error(), "smolmesh add <path> first") {
+	if _, err := Peer(filepath.Join(t.TempDir(), "none.yaml"), home, "a", "b", false); err == nil || !strings.Contains(err.Error(), "agentyard add <path> first") {
 		t.Errorf("no mesh: %v", err)
 	}
 
@@ -108,7 +108,7 @@ func TestAddProjectEntryWithLists(t *testing.T) {
 	os.WriteFile(path, []byte(orig), 0o600)
 	e := Entry{
 		Init:          []string{"curl -fsSL https://go.dev/dl/go1.27.5.linux-arm64.tar.gz | tar -C /usr/local -xz", "echo 'a: b'"},
-		InitComment:   "# toolchain detected by smolmesh add",
+		InitComment:   "# toolchain detected by agentyard add",
 		Egress:        []string{"proxy.golang.org", "sum.golang.org"},
 		EgressComment: "# runtime: Go modules",
 	}
@@ -116,7 +116,7 @@ func TestAddProjectEntryWithLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	trainer := "  trainer:  { path: ~/code/ml, host: devbox, inbound: auto }\n"
-	block := "  api:\n    path: ~/code/api\n    # toolchain detected by smolmesh add\n    init:\n" +
+	block := "  api:\n    path: ~/code/api\n    # toolchain detected by agentyard add\n    init:\n" +
 		"      - curl -fsSL https://go.dev/dl/go1.27.5.linux-arm64.tar.gz | tar -C /usr/local -xz\n      - 'echo ''a: b'''\n" +
 		"    egress: [proxy.golang.org, sum.golang.org] # runtime: Go modules\n"
 	if got, want := string(mustRead(t, path)), strings.Replace(orig, trainer, trainer+block, 1); got != want {

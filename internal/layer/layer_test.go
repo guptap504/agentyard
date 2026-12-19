@@ -94,7 +94,7 @@ func TestFillScript(t *testing.T) {
 func TestProfileHook(t *testing.T) {
 	run := func(path, layers string) string {
 		c := exec.Command("sh", "-c", ProfileHook+`printf %s "$PATH"`)
-		c.Env = []string{"PATH=" + path, "SMOLMESH_PATH=" + layers}
+		c.Env = []string{"PATH=" + path, "AGENTYARD_PATH=" + layers}
 		out, err := c.Output()
 		if err != nil {
 			t.Fatal(err)

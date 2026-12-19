@@ -9,9 +9,9 @@ mkdir -p "$HERE/out"
 t0=$(date +%s)
 smolvm machine delete --name "$BUILD_VM" -f >/dev/null 2>&1 || true
 smolvm machine create --name "$BUILD_VM" --from "$BASE" \
-  -v "$HERE/template:/smolmesh-build:ro" --allow-host storage.googleapis.com
+  -v "$HERE/template:/agentyard-build:ro" --allow-host storage.googleapis.com
 smolvm machine start --name "$BUILD_VM"
-smolvm machine exec --name "$BUILD_VM" -u root -- sh /smolmesh-build/install-agy.sh
+smolvm machine exec --name "$BUILD_VM" -u root -- sh /agentyard-build/install-agy.sh
 t1=$(date +%s)
 smolvm machine egress-events --name "$BUILD_VM" --json > "$HERE/out/build-egress.json" || true
 smolvm machine stop --name "$BUILD_VM"

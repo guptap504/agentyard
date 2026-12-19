@@ -1,4 +1,4 @@
-// Command smolmesh is the host CLI (also the daemon and the guest
+// Command agentyard is the host CLI (also the daemon and the guest
 // subcommands). All behaviour lives in internal/cli.
 package main
 
@@ -8,7 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/smolmesh/smolmesh/internal/cli"
+	"github.com/guptap504/agentyard/internal/cli"
 )
 
 func main() {

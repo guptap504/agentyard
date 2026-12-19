@@ -1,13 +1,13 @@
 // shim: a stateless stdio MCP server. Every tool call is forwarded as a
-// JSON-RPC request over the agent socket (SMOLMESH_SOCK, default
-// /run/smolmesh.sock). Broker "progress" notifications are relayed as MCP
+// JSON-RPC request over the agent socket (AGENTYARD_SOCK, default
+// /run/agentyard.sock). Broker "progress" notifications are relayed as MCP
 // progress notifications when the MCP client supplied a progress token.
 //
 // Env:
 //
-//	SMOLMESH_SOCK      socket path (default /run/smolmesh.sock)
-//	SMOLMESH_DIAL      "persistent" (default: one lazily-dialled conn, redialled after failure) or "per-call"
-//	SMOLMESH_SHIM_LOG  append a log here (stderr is used otherwise)
+//	AGENTYARD_SOCK      socket path (default /run/agentyard.sock)
+//	AGENTYARD_DIAL      "persistent" (default: one lazily-dialled conn, redialled after failure) or "per-call"
+//	AGENTYARD_SHIM_LOG  append a log here (stderr is used otherwise)
 package main
 
 import (
@@ -26,12 +26,12 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"smolmesh-spike/p4/internal/wire"
+	"agentyard-spike/p4/internal/wire"
 )
 
 var (
-	sockPath = envOr("SMOLMESH_SOCK", "/run/smolmesh.sock")
-	perCall  = os.Getenv("SMOLMESH_DIAL") == "per-call"
+	sockPath = envOr("AGENTYARD_SOCK", "/run/agentyard.sock")
+	perCall  = os.Getenv("AGENTYARD_DIAL") == "per-call"
 	nextID   atomic.Int64
 )
 
@@ -180,7 +180,7 @@ func forward(ctx context.Context, req *mcp.CallToolRequest, method string, param
 	start := time.Now()
 	bc, err := getConn()
 	if err != nil {
-		return nil, fmt.Errorf("smolmesh broker unreachable (%s: %v). The host side is down or restarting; nothing was sent. Retry in a few seconds", sockPath, err)
+		return nil, fmt.Errorf("agentyard broker unreachable (%s: %v). The host side is down or restarting; nothing was sent. Retry in a few seconds", sockPath, err)
 	}
 	if perCall {
 		defer bc.kill(errors.New("per-call close"))
@@ -194,7 +194,7 @@ func forward(ctx context.Context, req *mcp.CallToolRequest, method string, param
 
 	if err := bc.w.Send(wire.Msg{ID: id, Method: method, Params: wire.MustJSON(params)}); err != nil {
 		bc.kill(err)
-		return nil, fmt.Errorf("smolmesh broker connection broken while sending (%v); the call was probably not delivered. Retry", err)
+		return nil, fmt.Errorf("agentyard broker connection broken while sending (%v); the call was probably not delivered. Retry", err)
 	}
 	token := req.Params.GetProgressToken()
 	var nprog int
@@ -223,7 +223,7 @@ func forward(ctx context.Context, req *mcp.CallToolRequest, method string, param
 				}
 			default:
 			}
-			return nil, fmt.Errorf("lost the smolmesh broker connection mid-call after %s (%v). The host may have restarted; this call's outcome is unknown. Retry (the next call reconnects)", time.Since(start).Round(time.Second), bc.err)
+			return nil, fmt.Errorf("lost the agentyard broker connection mid-call after %s (%v). The host may have restarted; this call's outcome is unknown. Retry (the next call reconnects)", time.Since(start).Round(time.Second), bc.err)
 		case <-ctx.Done():
 			_ = bc.w.Send(wire.Msg{Method: "cancel", Params: wire.MustJSON(wire.Cancel{ID: id})})
 			log.Printf("id=%s %s cancelled by MCP client after %s", id, method, time.Since(start).Round(time.Millisecond))
@@ -254,7 +254,7 @@ func result(raw json.RawMessage, req *mcp.CallToolRequest, start time.Time) *mcp
 }
 
 func main() {
-	if p := os.Getenv("SMOLMESH_SHIM_LOG"); p != "" {
+	if p := os.Getenv("AGENTYARD_SHIM_LOG"); p != "" {
 		if f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 			log.SetOutput(f)
 		}
@@ -263,8 +263,8 @@ func main() {
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 	log.Printf("start sock=%s per-call=%v", sockPath, perCall)
 
-	s := mcp.NewServer(&mcp.Implementation{Name: "smolmesh-shim-spike", Version: "p4"}, nil)
-	mcp.AddTool(s, &mcp.Tool{Name: "a2a_ping", Description: "Round-trip to the smolmesh host broker; returns pong and the host's time."},
+	s := mcp.NewServer(&mcp.Implementation{Name: "agentyard-shim-spike", Version: "p4"}, nil)
+	mcp.AddTool(s, &mcp.Tool{Name: "a2a_ping", Description: "Round-trip to the agentyard host broker; returns pong and the host's time."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ pingIn) (*mcp.CallToolResult, any, error) {
 			start := time.Now()
 			raw, err := forward(ctx, req, "a2a_ping", map[string]any{})
@@ -273,7 +273,7 @@ func main() {
 			}
 			return result(raw, req, start), nil, nil
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "a2a_wait", Description: "Ask the smolmesh host broker to block for N seconds before replying (timeout test). Optional progress notifications every 10 s."},
+	mcp.AddTool(s, &mcp.Tool{Name: "a2a_wait", Description: "Ask the agentyard host broker to block for N seconds before replying (timeout test). Optional progress notifications every 10 s."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in waitIn) (*mcp.CallToolResult, any, error) {
 			start := time.Now()
 			log.Printf("a2a_wait seconds=%d progress=%v token=%v", in.Seconds, in.Progress, req.Params.GetProgressToken())

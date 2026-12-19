@@ -24,7 +24,7 @@ func hostPlanWith(t *testing.T, mesh string, env Env) (*Spec, *Plan, error) {
 	if env.Dir == "" {
 		env.Dir = t.TempDir()
 	}
-	env.TZ, env.Isolation, env.HostExe = "UTC", IsolationNone, "/opt/sm/smolmesh"
+	env.TZ, env.Isolation, env.HostExe = "UTC", IsolationNone, "/opt/sm/agentyard"
 	p, err := PlanSpawn(s, env)
 	return s, p, err
 }
@@ -41,9 +41,9 @@ func TestHostPlanRunsTheUsersClaudeInTheFolder(t *testing.T) {
 	argv := p.Rex.NewSession.Argv
 	joined := strings.Join(argv, " ")
 	for _, want := range []string{
-		"SMOLMESH_SOCK=" + filepath.Join(dir, "agents", "a.sock"),
-		"SMOLMESH_STATE=" + s.StateDir(dir),
-		"SMOLMESH_AGENT=a",
+		"AGENTYARD_SOCK=" + filepath.Join(dir, "agents", "a.sock"),
+		"AGENTYARD_STATE=" + s.StateDir(dir),
+		"AGENTYARD_AGENT=a",
 		"--settings " + filepath.Join(s.StateDir(dir), "host", "settings.json"),
 		"--mcp-config " + filepath.Join(s.StateDir(dir), "host", "mcp.json"),
 		"--append-system-prompt-file",
@@ -74,7 +74,7 @@ func TestHostPlanRunsTheUsersClaudeInTheFolder(t *testing.T) {
 			}
 		}
 	}
-	if c := settings.Hooks["Stop"][0].Hooks[0].Command; c != "/opt/sm/smolmesh guest hook Stop" {
+	if c := settings.Hooks["Stop"][0].Hooks[0].Command; c != "/opt/sm/agentyard guest hook Stop" {
 		t.Errorf("hook %q", c)
 	}
 	if settings.Permissions.DefaultMode != "default" || settings.Env != nil {
@@ -126,7 +126,7 @@ func TestHostPlanRefusesWhatNeedsAVM(t *testing.T) {
 
 func TestHostExecRunsInTheFolder(t *testing.T) {
 	got := HostExec("/p q", []string{"vim", "x"})
-	want := []string{"sh", "-c", `cd "$1" && shift && exec "$@"`, "smolmesh-agent", "/p q", "vim", "x"}
+	want := []string{"sh", "-c", `cd "$1" && shift && exec "$@"`, "agentyard-agent", "/p q", "vim", "x"}
 	if !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}

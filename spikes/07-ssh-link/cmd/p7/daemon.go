@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"smolmesh-spike/p7/wire"
+	"agentyard-spike/p7/wire"
 )
 
 type peer struct {
@@ -57,24 +57,24 @@ type Counters struct {
 }
 
 type Daemon struct {
-	HostID      string
-	Inc         string
-	Keepalive   time.Duration
-	Misses      int
-	Window      int
-	j           *Journal
-	logf        func(string, ...any)
-	C           Counters
+	HostID    string
+	Inc       string
+	Keepalive time.Duration
+	Misses    int
+	Window    int
+	j         *Journal
+	logf      func(string, ...any)
+	C         Counters
 
-	mu       sync.Mutex
-	peers    map[string]*peer
-	seen     map[string]json.RawMessage // idempotency key → the ack we sent
-	tasks    map[string]*rtask          // owned here, by task id
-	execs    map[string]int
-	busy     map[string]int
-	cards    map[string]Card // own agents
-	cardVer  int64
-	replies  map[string]ReplyParams // as caller: first reply per task id
+	mu      sync.Mutex
+	peers   map[string]*peer
+	seen    map[string]json.RawMessage // idempotency key → the ack we sent
+	tasks   map[string]*rtask          // owned here, by task id
+	execs   map[string]int
+	busy    map[string]int
+	cards   map[string]Card // own agents
+	cardVer int64
+	replies map[string]ReplyParams // as caller: first reply per task id
 
 	OnReply    func(r ReplyParams, dup bool)
 	OnProgress func(peer string, p ProgressParams)
@@ -311,7 +311,9 @@ func (d *Daemon) setBusy(agent string, delta int) {
 func (d *Daemon) handle(s *Session, m *wire.Message) {
 	if m.Method == "link_error" {
 		// the remote `link --stdio` couldn't reach its daemon
-		var e struct{ Message string `json:"message"` }
+		var e struct {
+			Message string `json:"message"`
+		}
 		m.DecodeParams(&e)
 		s.Close(fmt.Errorf("remote: %s", e.Message))
 		return
@@ -577,27 +579,27 @@ func truncate(s string, n int) string {
 }
 
 type Stats struct {
-	Host          string           `json:"host"`
-	Inc           string           `json:"incarnation"`
-	TasksRecv     int64            `json:"tasks_recv"`
-	TasksDup      int64            `json:"tasks_dup"`
-	TasksUnique   int              `json:"tasks_unique"`
-	TasksExec     int64            `json:"tasks_exec"`
-	MultiExec     int              `json:"keys_executed_more_than_once"`
-	Running       int              `json:"running"`
-	Replies       int64            `json:"replies_enqueued"`
-	RepliesRecv   int64            `json:"replies_recv"`
-	RepliesDup    int64            `json:"replies_dup"`
-	Progress      int64            `json:"progress"`
-	ProgressDrop  int64            `json:"progress_dropped"`
-	Hellos        int64            `json:"hellos"`
-	Superseded    int64            `json:"superseded"`
-	CardVersion   int64            `json:"card_version"`
-	CardGaps      int64            `json:"card_gaps"`
-	Outbox        map[string]int   `json:"outbox"`
-	Resends       map[string]int64 `json:"resends"`
-	Cards         []Card           `json:"cards"`
-	MaxMsgGapMs   map[string]int64 `json:"current_session_max_gap_between_whole_messages_ms"`
+	Host         string           `json:"host"`
+	Inc          string           `json:"incarnation"`
+	TasksRecv    int64            `json:"tasks_recv"`
+	TasksDup     int64            `json:"tasks_dup"`
+	TasksUnique  int              `json:"tasks_unique"`
+	TasksExec    int64            `json:"tasks_exec"`
+	MultiExec    int              `json:"keys_executed_more_than_once"`
+	Running      int              `json:"running"`
+	Replies      int64            `json:"replies_enqueued"`
+	RepliesRecv  int64            `json:"replies_recv"`
+	RepliesDup   int64            `json:"replies_dup"`
+	Progress     int64            `json:"progress"`
+	ProgressDrop int64            `json:"progress_dropped"`
+	Hellos       int64            `json:"hellos"`
+	Superseded   int64            `json:"superseded"`
+	CardVersion  int64            `json:"card_version"`
+	CardGaps     int64            `json:"card_gaps"`
+	Outbox       map[string]int   `json:"outbox"`
+	Resends      map[string]int64 `json:"resends"`
+	Cards        []Card           `json:"cards"`
+	MaxMsgGapMs  map[string]int64 `json:"current_session_max_gap_between_whole_messages_ms"`
 }
 
 func (d *Daemon) Stats() Stats {

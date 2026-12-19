@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/attachui"
-	"github.com/smolmesh/smolmesh/internal/rexattach"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/attachui"
+	"github.com/guptap504/agentyard/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // termBuf is the user's terminal: everything written to it.
@@ -39,10 +39,10 @@ func (s *termBuf) wait(t *testing.T, want string) {
 
 // A real Rex server with two sessions of plain shells (no VMs): attach
 // switches windows and sessions with the prefix keys and the picker, all
-// in one run. SMOLMESH_IT=1 go test -run TestITAttachNav ./internal/cli
+// in one run. AGENTYARD_IT=1 go test -run TestITAttachNav ./internal/cli
 func TestITAttachNav(t *testing.T) {
-	if os.Getenv("SMOLMESH_IT") != "1" {
-		t.Skip("integration test: set SMOLMESH_IT=1 (needs rex)")
+	if os.Getenv("AGENTYARD_IT") != "1" {
+		t.Skip("integration test: set AGENTYARD_IT=1 (needs rex)")
 	}
 	if _, err := exec.LookPath("rex"); err != nil {
 		t.Skip("no rex on PATH")
@@ -114,10 +114,10 @@ func TestITAttachNav(t *testing.T) {
 		}
 	}
 	scr.wait(t, "backend-agent> ")
-	scr.wait(t, "smolmesh: backend · agent (1/2)")
+	scr.wait(t, "agentyard: backend · agent (1/2)")
 	t0 := time.Now()
 	typ("\x1dn") // next window: the shell
-	scr.wait(t, "smolmesh: backend · shell (2/2)")
+	scr.wait(t, "agentyard: backend · shell (2/2)")
 	scr.wait(t, "backend-shell> ")
 	t.Logf("a window switch: %v", time.Since(t0).Round(time.Millisecond))
 	typ("echo in-$((6*7))\r")
@@ -126,16 +126,16 @@ func TestITAttachNav(t *testing.T) {
 	typ("\x1dj") // next agent
 	scr.wait(t, "frontend-agent> ")
 	t.Logf("an agent switch: %v", time.Since(t0).Round(time.Millisecond))
-	scr.wait(t, "smolmesh: frontend · agent")
+	scr.wait(t, "agentyard: frontend · agent")
 	typ("\x1d\t") // back to backend's shell
-	scr.wait(t, "smolmesh: backend · shell (2/2)")
+	scr.wait(t, "agentyard: backend · shell (2/2)")
 	typ("\x1dg") // the picker: backend agent, backend shell (here), frontend agent
 	scr.wait(t, "Go to")
 	scr.wait(t, "← you were here")
 	typ("j")
 	scr.wait(t, "frontend · agent") // the preview header follows the cursor
 	typ("\r")
-	scr.wait(t, "smolmesh: frontend · agent ·")
+	scr.wait(t, "agentyard: frontend · agent ·")
 	typ("echo there\r")
 	scr.wait(t, "there")
 	typ("\x1c")

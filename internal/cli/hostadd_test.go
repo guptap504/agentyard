@@ -13,9 +13,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/setup"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/setup"
 )
 
 // fakeRemote plays a Linux machine of this CPU type over ssh.
@@ -40,7 +40,7 @@ func (f *fakeRemote) run(_ context.Context, args []string, stdin io.Reader, stdo
 			return &exitErr{}
 		}
 		io.WriteString(stdout, sum())
-	case strings.HasPrefix(cmd, "mkdir -p ~/.smolmesh/bin && cat >"):
+	case strings.HasPrefix(cmd, "mkdir -p ~/.agentyard/bin && cat >"):
 		f.bin, _ = io.ReadAll(stdin)
 		io.WriteString(stdout, sum())
 	case cmd == remoteBin+" setup --json":
@@ -49,7 +49,7 @@ func (f *fakeRemote) run(_ context.Context, args []string, stdin io.Reader, stdo
 			stdout.Write(append(b, '\n'))
 		}
 		io.WriteString(stdout, "\nAgents on this machine run without isolation.\n") // text after the events is skipped
-	case strings.HasPrefix(cmd, "cat ~/.smolmesh/runtime/manifest.json"):
+	case strings.HasPrefix(cmd, "cat ~/.agentyard/runtime/manifest.json"):
 		json.NewEncoder(stdout).Encode(f.man)
 	case strings.HasPrefix(cmd, remoteBin+" host allow "):
 		f.allowed = strings.TrimPrefix(cmd, remoteBin+" host allow ")
@@ -74,7 +74,7 @@ func TestHostAdd(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "smolmesh"), []byte("linux build"), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "agentyard"), []byte("linux build"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { os.RemoveAll(dir) })
@@ -85,7 +85,7 @@ func TestHostAdd(t *testing.T) {
 	t.Cleanup(func() { sshRun = old })
 	home := t.TempDir()
 	env := Env{Getenv: func(k string) string {
-		if k == "SMOLMESH_HOME" {
+		if k == "AGENTYARD_HOME" {
 			return home
 		}
 		return ""
@@ -119,7 +119,7 @@ func TestHostAdd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h := m.Host("devbox"); h == nil || h.URL != "ssh://me@devbox" || h.Smolmesh != remoteBin {
+	if h := m.Host("devbox"); h == nil || h.URL != "ssh://me@devbox" || h.Agentyard != remoteBin {
 		t.Errorf("host %+v", h)
 	}
 	if h := m.Host("devbox"); h != nil && h.ForwardLogin {

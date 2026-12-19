@@ -22,3 +22,8 @@ spikes/*/results/*.txt
 spikes/*/ws-*/
 skeleton/projects/
 !internal/state/testdata/*.jsonl
+
+# remote-desktop files (hosts, usernames)
+*.rdp
+# spike results kept local
+spikes/16-gvisor/results/

@@ -1,6 +1,6 @@
 
 
-● MCP task kim2r6ypk (smolmesh/a2a_send_task) completed.
+● MCP task kim2r6ypk (agentyard/a2a_send_task) completed.
 
 ● The backend reports pagination is committed as 4c91d87, and its contract matches what I built against. I'll confirm it
   against the real backend, not just my stub: run the backend locally and run the frontend against it.

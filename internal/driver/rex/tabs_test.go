@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/guptap504/agentyard/internal/driver"
 )
 
 // block_created and window_created, as Rex 1.0.1 sends them (an undo sends

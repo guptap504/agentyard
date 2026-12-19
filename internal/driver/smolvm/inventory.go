@@ -1,6 +1,8 @@
 package smolvm
 
 import (
+	"github.com/guptap504/agentyard/internal/flock"
+
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,11 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
 
-// What smolmesh knows about smolvm's own files, for disk accounting and
-// `smolmesh clean` (smolvm 1.41, read from its source):
+// What agentyard knows about smolvm's own files, for disk accounting and
+// `agentyard clean` (smolvm 1.41, read from its source):
 //
 //   - A machine's data (its disks) is <cache>/vms/<first 8 bytes of
 //     SHA-256(name), hex>.
@@ -145,26 +146,24 @@ func LockSeeds(cache string) (unlock func(), ok bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := flock.TryLock(f); err != nil {
 		f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
+		if errors.Is(err, flock.ErrBusy) {
 			return nil, false, nil
 		}
 		return nil, false, err
 	}
-	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, true, nil
+	return func() { flock.Unlock(f); f.Close() }, true, nil
 }
 
 // DigestKey is the name of the file in .digests where smolvm caches the
 // digest of the pack at path: the SHA-256 of its identity (dev, inode,
 // size, mtime, ctime), printed as a Rust [u64; 7].
 func DigestKey(path string) (string, error) {
-	var st syscall.Stat_t
-	if err := syscall.Stat(path, &st); err != nil {
+	id, err := packIdentity(path)
+	if err != nil {
 		return "", err
 	}
-	mt, ct := statTimes(&st)
-	id := fmt.Sprintf("[%d, %d, %d, %d, %d, %d, %d]", uint64(st.Dev), uint64(st.Ino), uint64(st.Size), uint64(mt.Sec), uint64(mt.Nsec), uint64(ct.Sec), uint64(ct.Nsec))
 	key := sha256.Sum256([]byte(id))
 	return hex.EncodeToString(key[:]), nil
 }

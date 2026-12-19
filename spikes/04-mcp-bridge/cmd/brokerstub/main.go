@@ -6,7 +6,7 @@
 //	a2a_wait{seconds,progress} -> sleeps, optionally a "progress" notification every -every, then replies
 //	"cancel"{id} notification aborts an in-flight request.
 //
-// Usage: brokerstub [-dir ~/.smolmesh-spike/agents] [-every 10s] name...
+// Usage: brokerstub [-dir ~/.agentyard-spike/agents] [-every 10s] name...
 package main
 
 import (
@@ -24,7 +24,7 @@ import (
 	"syscall"
 	"time"
 
-	"smolmesh-spike/p4/internal/wire"
+	"agentyard-spike/p4/internal/wire"
 )
 
 var (
@@ -37,7 +37,7 @@ var (
 
 func main() {
 	home, _ := os.UserHomeDir()
-	dir := flag.String("dir", filepath.Join(home, ".smolmesh-spike", "agents"), "socket directory")
+	dir := flag.String("dir", filepath.Join(home, ".agentyard-spike", "agents"), "socket directory")
 	flag.Parse()
 	if flag.NArg() == 0 {
 		log.Fatal("usage: brokerstub [-dir D] [-every 10s] agent-name...")

@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/atomicfile"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/userns"
+	"github.com/guptap504/agentyard/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/userns"
 )
 
 // Swapper is the swap proxy, as a dev container's render needs it
@@ -56,7 +56,7 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 		return fmt.Errorf("the swap proxy's CA for the container: %w", err)
 	}
 	ph := ""
-	lines := []string{"# written by smolmesh at each start: placeholders, never a credential"}
+	lines := []string{"# written by agentyard at each start: placeholders, never a credential"}
 	if len(p.Credentials) > 0 {
 		c := p.Credentials[0]
 		if ph, err = px.Bind(filepath.Base(c.File), c.Prefix, c.File, c.Hosts); err != nil {

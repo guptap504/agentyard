@@ -2,8 +2,8 @@
 // It needs a session "sm-p15-bench" with windows "echo" (raw cat), "sh"
 // (a shell) and "w1", "w2" (shells with some output), and $P15_BIG (a file
 // to cat) named in WAILSGUI_BENCH as "all:<path>".
-import * as Mesh from "../bindings/github.com/smolmesh/smolmesh/spikes/wailsgui/mesh";
-import type { Config } from "../bindings/github.com/smolmesh/smolmesh/spikes/wailsgui/models";
+import * as Mesh from "../bindings/github.com/guptap504/agentyard/spikes/wailsgui/mesh";
+import type { Config } from "../bindings/github.com/guptap504/agentyard/spikes/wailsgui/models";
 import { TermHost } from "@/term/host";
 import { themes, type WidgetKind } from "@/term/widget";
 import type { Transport } from "@/term/conn";

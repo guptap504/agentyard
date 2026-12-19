@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Scenario tests for each send guard and each part of §3 not covered by
@@ -138,7 +138,7 @@ func TestGuardEnvelope(t *testing.T) {
 	if len(p) != 1 {
 		t.Fatalf("writes = %q", p)
 	}
-	if !strings.HasPrefix(p[0], "[a2a · from frontend · task t-1] line one\nline two[201~\n tail\tend\n\n(smolmesh: task t-1") {
+	if !strings.HasPrefix(p[0], "[a2a · from frontend · task t-1] line one\nline two[201~\n tail\tend\n\n(agentyard: task t-1") {
 		t.Errorf("envelope = %q", p[0])
 	}
 }
@@ -276,7 +276,7 @@ func TestInboundFocusedStill(t *testing.T) {
 			}
 			h.advance(time.Second)
 			if len(h.pastes("backend")) != 1 {
-				t.Fatal("not typed after smolmesh accept")
+				t.Fatal("not typed after agentyard accept")
 			}
 		})
 	}
@@ -438,7 +438,7 @@ func TestCheckpointBeforeTask(t *testing.T) {
 	h.up("backend")
 	sendNoWait(h, "frontend", "backend", "one")
 	h.advance(3 * time.Second)
-	sha := h.gitRef("backend", "refs/smolmesh/checkpoints/t-1")
+	sha := h.gitRef("backend", "refs/agentyard/checkpoints/t-1")
 	if sha == "" {
 		t.Fatal("no checkpoint")
 	}
@@ -487,7 +487,7 @@ func TestGuardrails(t *testing.T) {
 	}
 }
 
-// approval_required: the task waits for smolmesh approve before anything
+// approval_required: the task waits for agentyard approve before anything
 // happens (no spawn); deny fails it and tells the sender.
 func TestApproval(t *testing.T) {
 	h := newHarness(t)
@@ -546,7 +546,7 @@ func TestACL(t *testing.T) {
 	}
 }
 
-// get_task with no id, or a task id that isn't smolmesh's, lists the
+// get_task with no id, or a task id that isn't agentyard's, lists the
 // caller's open tasks.
 func TestGetTaskUnknown(t *testing.T) {
 	h := newHarness(t)

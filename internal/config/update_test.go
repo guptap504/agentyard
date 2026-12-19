@@ -227,7 +227,7 @@ func TestUpdateProjectRefusals(t *testing.T) {
 		u             ProjectUpdate
 		want          string
 	}{
-		{"unknown", "nope", ProjectUpdate{Model: ptr("x")}, `no agent "nope" (agents: backend, docs, infra, lead, trainer@devbox, web; see smolmesh list)`},
+		{"unknown", "nope", ProjectUpdate{Model: ptr("x")}, `no agent "nope" (agents: backend, docs, infra, lead, trainer@devbox, web; see agentyard list)`},
 		{"typo", "infr", ProjectUpdate{Model: ptr("x")}, "did you mean infra?"},
 		{"remote", "trainer", ProjectUpdate{Model: ptr("x")}, "trainer@devbox runs on host devbox: change its settings in the mesh.yaml on devbox"},
 		{"remote address", "trainer@devbox", ProjectUpdate{Model: ptr("x")}, "runs on host devbox"},
@@ -433,25 +433,25 @@ func TestUpdateProjectIsolationAndAuth(t *testing.T) {
 		t.Errorf("after clearing:\n%s", b)
 	}
 	// A repo spec can't choose its own isolation.
-	if _, err := ParseRepoSpec("x/.smolmesh.yaml", []byte("isolation: none\n")); err == nil {
+	if _, err := ParseRepoSpec("x/.agentyard.yaml", []byte("isolation: none\n")); err == nil {
 		t.Error("a repo spec set isolation")
 	}
 }
 
 func TestSetHost(t *testing.T) {
 	path := writeMesh(t, updateMesh)
-	if err := SetHost(path, "/home/me", Host{Name: "orb", URL: "ssh://orb", Smolmesh: "~/.smolmesh/bin/smolmesh"}); err != nil {
+	if err := SetHost(path, "/home/me", Host{Name: "orb", URL: "ssh://orb", Agentyard: "~/.agentyard/bin/agentyard"}); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(path)
-	if !strings.Contains(string(b), "  orb: { url: ssh://orb, smolmesh: ~/.smolmesh/bin/smolmesh }\n") || !strings.Contains(string(b), "# my projects") {
+	if !strings.Contains(string(b), "  orb: { url: ssh://orb, agentyard: ~/.agentyard/bin/agentyard }\n") || !strings.Contains(string(b), "# my projects") {
 		t.Errorf("written:\n%s", b)
 	}
 	m, err := ParseMesh("mesh.yaml", b, "/home/me")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h := m.Host("orb"); h == nil || h.Smolmesh != "~/.smolmesh/bin/smolmesh" {
+	if h := m.Host("orb"); h == nil || h.Agentyard != "~/.agentyard/bin/agentyard" {
 		t.Errorf("host %+v", h)
 	}
 	if err := SetHost(path, "/home/me", Host{Name: "docs", URL: "ssh://x"}); err == nil {

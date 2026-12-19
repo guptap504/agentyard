@@ -1,14 +1,14 @@
 // hook-relay is what a Claude Code hook runs inside the VM. It wraps the
 // hook's stdin JSON as a JSON-RPC "hook" message and writes one line to
-// /run/smolmesh.sock. It must never block or fail Claude: every error path
+// /run/agentyard.sock. It must never block or fail Claude: every error path
 // exits 0 silently, and the whole run is bounded by a short deadline.
 //
 //	hook-relay <Event>            < hook-input.json   (notification)
 //	hook-relay SessionStart       < hook-input.json   (request; prints the host's brief)
 //	hook-relay ping [N]           round-trip benchmark (prints p50/p95)
 //
-// Env: SMOLMESH_SOCK (default /run/smolmesh.sock), SMOLMESH_AGENT (hint only),
-// SMOLMESH_DEBUG=1 prints errors to stderr.
+// Env: AGENTYARD_SOCK (default /run/agentyard.sock), AGENTYARD_AGENT (hint only),
+// AGENTYARD_DEBUG=1 prints errors to stderr.
 package main
 
 import (
@@ -22,7 +22,7 @@ import (
 	"strconv"
 	"time"
 
-	"smolmesh-spike/p2/wire"
+	"agentyard-spike/p2/wire"
 )
 
 const (
@@ -36,9 +36,9 @@ const (
 func main() {
 	start := time.Now()
 	defer func() { recover(); os.Exit(0) }()
-	sock := os.Getenv("SMOLMESH_SOCK")
+	sock := os.Getenv("AGENTYARD_SOCK")
 	if sock == "" {
-		sock = "/run/smolmesh.sock"
+		sock = "/run/agentyard.sock"
 	}
 	if len(os.Args) > 1 && os.Args[1] == "ping" {
 		n := 200
@@ -76,7 +76,7 @@ func main() {
 	} else {
 		c.SetDeadline(start.Add(writeBudget))
 	}
-	hint := os.Getenv("SMOLMESH_AGENT")
+	hint := os.Getenv("AGENTYARD_AGENT")
 	if hint == "" {
 		hint, _ = os.Hostname()
 	}
@@ -204,7 +204,7 @@ func report(name string, v []time.Duration) {
 }
 
 func debug(err error) {
-	if os.Getenv("SMOLMESH_DEBUG") != "" {
+	if os.Getenv("AGENTYARD_DEBUG") != "" {
 		fmt.Fprintln(os.Stderr, "hook-relay:", err)
 	}
 }

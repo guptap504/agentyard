@@ -1,7 +1,7 @@
 package rex
 
 // Integration tests against a real Rex server. They run only with
-// SMOLMESH_IT=1, and each starts its own throwaway server (rex server run
+// AGENTYARD_IT=1, and each starts its own throwaway server (rex server run
 // with its own socket, state dir and empty config): the user's default
 // server is never touched.
 
@@ -11,7 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/smolmesh/smolmesh/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/rexattach"
 	"io"
 	"os"
 	"os/exec"
@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/driver"
+	"github.com/guptap504/agentyard/internal/driver"
 )
 
 type itServer struct {
@@ -37,8 +37,8 @@ type itServer struct {
 
 func needIT(t *testing.T) {
 	t.Helper()
-	if os.Getenv("SMOLMESH_IT") != "1" {
-		t.Skip("integration test: set SMOLMESH_IT=1 (needs rex)")
+	if os.Getenv("AGENTYARD_IT") != "1" {
+		t.Skip("integration test: set AGENTYARD_IT=1 (needs rex)")
 	}
 	if _, err := exec.LookPath("rex"); err != nil {
 		t.Skip("no rex on PATH")
@@ -55,7 +55,7 @@ func startServer(t *testing.T) *itServer {
 		t.Fatal(err)
 	}
 	s := &itServer{t: t, dir: dir, addr: "unix://" + filepath.Join(dir, "rx.sock"), label: "smtest-b-" + strings.ToLower(t.Name())}
-	if err := os.WriteFile(filepath.Join(dir, "init.lua"), []byte("-- smolmesh test server: no config\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "init.lua"), []byte("-- agentyard test server: no config\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s.start()
@@ -459,8 +459,8 @@ func TestITProgramStatus(t *testing.T) {
 	d := s.drv
 	b := s.newSession(ctx, s.label, "agent", "/bin/sh", "-c", "read x; "+
 		`printf '\033]7501;state=working:app=claude-code:msg=%s\033\\' "$(printf 'on it' | base64)"; `+
-		`printf '\033]7501;state=blocked:kind=question:id=smolmesh:app=smolmesh:msg=%s\033\\' "$(printf 'frontend → t-1 waiting' | base64)"; `+
-		`printf '\033]7501;state=clear:id=smolmesh\033\\'; sleep 600`)
+		`printf '\033]7501;state=blocked:kind=question:id=agentyard:app=agentyard:msg=%s\033\\' "$(printf 'frontend → t-1 waiting' | base64)"; `+
+		`printf '\033]7501;state=clear:id=agentyard\033\\'; sleep 600`)
 	var sess events
 	stop, err := d.Watch(ctx, b.SessionID, sess.add)
 	if err != nil {
@@ -478,13 +478,13 @@ func TestITProgramStatus(t *testing.T) {
 		t.Fatalf("root = %+v", root)
 	}
 	child := sess.wait(t, 5*time.Second, "child record", func(ev driver.Event) bool {
-		return ev.Kind == driver.EventProgramStatus && ev.Status.ID == "smolmesh" && ev.Status.State == "blocked"
+		return ev.Kind == driver.EventProgramStatus && ev.Status.ID == "agentyard" && ev.Status.State == "blocked"
 	})
 	if child.Status.Kind != "question" || child.Status.Msg != "frontend → t-1 waiting" {
 		t.Fatalf("child = %+v", child)
 	}
 	sess.wait(t, 5*time.Second, "clear", func(ev driver.Event) bool {
-		return ev.Kind == driver.EventProgramStatus && ev.Status.ID == "smolmesh" && ev.Status.State == "clear"
+		return ev.Kind == driver.EventProgramStatus && ev.Status.ID == "agentyard" && ev.Status.State == "clear"
 	})
 	// What a broker adopting the block reads: the records as they stand
 	// (the cleared child is gone).
@@ -641,7 +641,7 @@ func TestITAdoptAndCloseStaleBlock(t *testing.T) {
 	}
 }
 
-// A terminal attached with `smolmesh attach` owns its block: View says a
+// A terminal attached with `agentyard attach` owns its block: View says a
 // person is at that pane, though no Rex.app client is attached (P12).
 func TestITViewAttachedTerminal(t *testing.T) {
 	s := startServer(t)

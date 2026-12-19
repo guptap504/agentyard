@@ -6,8 +6,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // Mux renders with the adapter the spec names.

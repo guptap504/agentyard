@@ -10,9 +10,9 @@ R="$PWD/bin/runsc --rootless --network=none --host-uds=$HUDS --platform=${PLATFO
 $R delete -force $A >/dev/null 2>&1 || true
 rm -rf "$RUN"; mkdir -p "$RUN"
 python3 -I mkbundle.py bundles/$A --rootfs images/golang \
-  --rw ws/proj:/workspace --ro layers/rex/usr/bin:/opt/rex/bin --ro layers/claude:/opt/claude --ro layers/rex/usr/share/terminfo:/opt/rex/terminfo --rw "$RUN:/run/smolmesh" \
+  --rw ws/proj:/workspace --ro layers/rex/usr/bin:/opt/rex/bin --ro layers/claude:/opt/claude --ro layers/rex/usr/share/terminfo:/opt/rex/terminfo --rw "$RUN:/run/agentyard" \
   --cwd /workspace --env TERM=xterm-256color --env TERMINFO_DIRS=/opt/rex/terminfo:/usr/share/terminfo \
-  -- /opt/rex/bin/rex server run --listen unix:///run/smolmesh/rex.sock --socket-mode 0600 --log-format text
+  -- /opt/rex/bin/rex server run --listen unix:///run/agentyard/rex.sock --socket-mode 0600 --log-format text
 s=$(date +%s%N)
 mkdir -p logs; $R run --detach --bundle bundles/$A $A >logs/rex-server.log 2>&1 </dev/null
 H="$PWD/layers/rex/usr/bin/rex"
@@ -31,7 +31,7 @@ rx send-key -s p16 -b "$B" enter
 sleep 1
 echo "--- capture:"; rx capture -s p16 -b "$B" --trim | tail -8
 echo "--- the same socket from inside the sandbox (who else can drive this server):"
-$R exec $A /opt/rex/bin/rex -S unix:///run/smolmesh/rex.sock --autostart=false server status 2>&1 | head -2
+$R exec $A /opt/rex/bin/rex -S unix:///run/agentyard/rex.sock --autostart=false server status 2>&1 | head -2
 rx window new -s p16 vim --focus=false -- sh -c 'printf "\033[?1049h\033[2J\033[Halt-screen ok rows=%s\n" "$(tput lines)"; sleep 30' >/dev/null
 sleep 1
 B2=$(rx block ls -s p16 --json | python3 -I -c 'import json,sys

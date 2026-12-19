@@ -2,7 +2,7 @@
 // NDJSON JSON-RPC 2.0, a printed timeline. The agent is identified only by
 // the socket a connection arrived on, never by anything in the payload.
 //
-//	hostd [-dir ~/.smolmesh-spike/agents] [-log events.jsonl] sm-p3-a sm-p3-b
+//	hostd [-dir ~/.agentyard-spike/agents] [-log events.jsonl] sm-p3-a sm-p3-b
 //	hostd stats events.jsonl
 package main
 
@@ -22,7 +22,7 @@ import (
 	"syscall"
 	"time"
 
-	"smolmesh-spike/p3/wire"
+	"agentyard-spike/p3/wire"
 )
 
 type logRec struct {
@@ -69,7 +69,7 @@ func main() {
 		return
 	}
 	home, _ := os.UserHomeDir()
-	dir := flag.String("dir", filepath.Join(home, ".smolmesh-spike", "agents"), "socket directory")
+	dir := flag.String("dir", filepath.Join(home, ".agentyard-spike", "agents"), "socket directory")
 	logPath := flag.String("log", "", "append JSONL event records here (with full hook input)")
 	peers := flag.String("peers", "", "extra peers for the SessionStart brief: name=description;name2=description2")
 	flag.Parse()
@@ -323,7 +323,7 @@ func (s *server) brief(agent string, input json.RawMessage) string {
 		}
 	}
 	s.mu.Unlock()
-	return fmt.Sprintf("You are `%s` in a smolmesh mesh. Your peers: %s. Use a2a_send_task to ask a peer for changes in its project; don't edit other projects yourself. (smolmesh brief #%d, source=%s)",
+	return fmt.Sprintf("You are `%s` in a agentyard mesh. Your peers: %s. Use a2a_send_task to ask a peer for changes in its project; don't edit other projects yourself. (agentyard brief #%d, source=%s)",
 		agent, strings.Join(peers, "; "), n, in.Source)
 }
 

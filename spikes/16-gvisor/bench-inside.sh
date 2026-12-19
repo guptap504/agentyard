@@ -1,7 +1,7 @@
 #!/bin/bash
 # P16 Q5 workloads. The same script runs natively (nat.sh: a userns chroot into
 # the same rootfs) and inside gVisor, so binaries and inputs are identical.
-# Expects: /workspace/smolmesh (source), /workspace/prom (git repo),
+# Expects: /workspace/agentyard (source), /workspace/prom (git repo),
 # /workspace/hello (std-only program), /workspace/npmtest (package.json),
 # /gomodcache (read-only, prefilled), /opt/claude, /opt/node.
 # Writes "name run seconds" lines.
@@ -29,10 +29,10 @@ for r in $(seq 1 $RUNS); do
 done
 for r in $(seq 1 $RUNS); do
   export GOCACHE=$CACHE/go-sm-$r; rm -rf $GOCACHE
-  cd /workspace/smolmesh
-  t smolmesh-cold-build $r go build -o /tmp/smolmesh ./cmd/smolmesh
-  t smolmesh-warm-build $r go build -o /tmp/smolmesh ./cmd/smolmesh
-  t smolmesh-vet $r go vet ./...
+  cd /workspace/agentyard
+  t agentyard-cold-build $r go build -o /tmp/agentyard ./cmd/agentyard
+  t agentyard-warm-build $r go build -o /tmp/agentyard ./cmd/agentyard
+  t agentyard-vet $r go vet ./...
 done
 rm -rf $CACHE/go-*
 cd /workspace/prom

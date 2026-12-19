@@ -51,15 +51,15 @@ type CardParams struct {
 
 // task (request, acked): idempotency key = task id, chosen by the sender.
 type TaskParams struct {
-	Key           string `json:"key"`
-	TaskID        string `json:"task_id"`
-	From          string `json:"from"` // frontend@mac
-	To            string `json:"to"`   // trainer (local to the receiver)
-	Text          string `json:"text"`
-	Payload       string `json:"payload,omitempty"`
-	PayloadSHA256 string `json:"payload_sha256,omitempty"`
-	WorkMs        int    `json:"work_ms"`
-	ProgressMs    int    `json:"progress_ms,omitempty"`
+	Key           string   `json:"key"`
+	TaskID        string   `json:"task_id"`
+	From          string   `json:"from"` // frontend@mac
+	To            string   `json:"to"`   // trainer (local to the receiver)
+	Text          string   `json:"text"`
+	Payload       string   `json:"payload,omitempty"`
+	PayloadSHA256 string   `json:"payload_sha256,omitempty"`
+	WorkMs        int      `json:"work_ms"`
+	ProgressMs    int      `json:"progress_ms,omitempty"`
 	Trace         []string `json:"trace,omitempty"` // hops, for loops and audit
 }
 
@@ -87,16 +87,16 @@ type CancelParams struct {
 // reply (request, acked, from the task's owner back to the sender):
 // key "reply:<task_id>". Exactly one reply reaches the caller.
 type ReplyParams struct {
-	Key       string `json:"key"`
-	TaskID    string `json:"task_id"`
-	State     string `json:"state"` // completed, canceled, failed
-	Text      string `json:"text"`
-	PayloadSHA256 string `json:"payload_sha256,omitempty"`
-	PayloadLen    int    `json:"payload_len,omitempty"`
-	Progresses    int    `json:"progresses"`
-	ProgressDropped int  `json:"progress_dropped"`
-	Resumed   bool   `json:"resumed_after_restart,omitempty"`
-	DoneNs    int64  `json:"done_ns"`
+	Key             string `json:"key"`
+	TaskID          string `json:"task_id"`
+	State           string `json:"state"` // completed, canceled, failed
+	Text            string `json:"text"`
+	PayloadSHA256   string `json:"payload_sha256,omitempty"`
+	PayloadLen      int    `json:"payload_len,omitempty"`
+	Progresses      int    `json:"progresses"`
+	ProgressDropped int    `json:"progress_dropped"`
+	Resumed         bool   `json:"resumed_after_restart,omitempty"`
+	DoneNs          int64  `json:"done_ns"`
 }
 
 func randID(n int) string {

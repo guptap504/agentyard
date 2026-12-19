@@ -1,6 +1,6 @@
 #!/bin/sh
 # P16 Q4: egress allowlist + token swap for a --network=none gVisor sandbox.
-# Runs on the Linux host (orb) as the ssh user, from ~/smolmesh-spikes/gvisor.
+# Runs on the Linux host (orb) as the ssh user, from ~/agentyard-spikes/gvisor.
 # Nothing real: the "real" token is fake, the upstream is local and self-signed.
 set -eu
 cd "$(dirname "$0")"
@@ -18,7 +18,7 @@ PH=SMOL_PLACEHOLDER_CLAUDE_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 [ -f certs/ca.pem ] || $G certs certs api.fake-anthropic.test api.anthropic.com
 # The sandbox's CA bundle: the image's system roots + our CA (per sandbox, mounted over the image's file).
 cat images/golang/etc/ssl/certs/ca-certificates.crt certs/ca.pem > "$RUN/ca-bundle.pem"
-cp certs/ca.pem "$RUN/smolmesh-ca.pem"
+cp certs/ca.pem "$RUN/agentyard-ca.pem"
 
 # 2. Fake upstream and the proxy (both outside the sandbox).
 pkill -f "g16 upstream" 2>/dev/null || true; pkill -f "g16 proxy --listen unix:$RUN" 2>/dev/null || true
@@ -37,7 +37,7 @@ sleep 0.3
 # 3. The sandbox: no network, one Unix socket out, a loopback forwarder, HTTPS_PROXY.
 cat > "$RUN/inside.sh" <<'EOF'
 #!/bin/sh
-/opt/g16/g16 fwd 127.0.0.1:3128 /run/smolmesh/egress.sock 2>/dev/null &
+/opt/g16/g16 fwd 127.0.0.1:3128 /run/agentyard/egress.sock 2>/dev/null &
 sleep 0.2
 echo "--- env the sandbox holds:"; env | grep -E 'PROXY|ANTHROPIC|CA_|CERT' | sort
 c() { rm -f /tmp/body; curl -sS -o /tmp/body -w "%{http_code}" --max-time 10 "$@"; echo " $(head -c 200 /tmp/body 2>/dev/null | tr '\n' ' ')"; }
@@ -63,16 +63,16 @@ fi
 EOF
 chmod +x "$RUN/inside.sh"
 python3 -I mkbundle.py bundles/$A --rootfs images/golang \
-  --rw ws/proj:/workspace --ro g16bin:/opt/g16 --ro layers/claude:/opt/claude --rw "$RUN:/run/smolmesh" \
+  --rw ws/proj:/workspace --ro g16bin:/opt/g16 --ro layers/claude:/opt/claude --rw "$RUN:/run/agentyard" \
   --ro "$RUN/ca-bundle.pem:/etc/ssl/certs/ca-certificates.crt" \
   --cwd /workspace \
   --env HTTPS_PROXY=http://127.0.0.1:3128 --env https_proxy=http://127.0.0.1:3128 \
   --env HTTP_PROXY=http://127.0.0.1:3128 --env http_proxy=http://127.0.0.1:3128 --env NO_PROXY=localhost,127.0.0.1 \
-  --env NODE_EXTRA_CA_CERTS=/run/smolmesh/smolmesh-ca.pem --env SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+  --env NODE_EXTRA_CA_CERTS=/run/agentyard/agentyard-ca.pem --env SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
   --env ANTHROPIC_API_KEY="$PH" --env IS_SANDBOX=1 \
   --env CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 --env DISABLE_AUTOUPDATER=1 \
   --env CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1 --env ENABLE_CLAUDEAI_MCP_SERVERS=false \
-  -- /run/smolmesh/inside.sh
+  -- /run/agentyard/inside.sh
 $R run --bundle bundles/$A $A
 echo "=== proxy log (host side)"; cat logs/proxy.jsonl
 echo "=== upstream log (host side; what the API received)"; cat logs/upstream.jsonl

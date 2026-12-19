@@ -27,7 +27,7 @@ func scrubResponse(res *http.Response) error {
 		// Still encoded (an encoding the transport doesn't undo): what can't
 		// be read can't be scrubbed, so it isn't passed on.
 		res.Body.Close()
-		res.Body = io.NopCloser(strings.NewReader("smolmesh: refused a response to a credentialed request that it couldn't scan (Content-Encoding " + res.Header.Get("Content-Encoding") + ")"))
+		res.Body = io.NopCloser(strings.NewReader("agentyard: refused a response to a credentialed request that it couldn't scan (Content-Encoding " + res.Header.Get("Content-Encoding") + ")"))
 		res.StatusCode, res.Status = http.StatusBadGateway, "502 Bad Gateway"
 		res.Header = http.Header{"Content-Type": {"text/plain"}}
 		res.ContentLength = -1

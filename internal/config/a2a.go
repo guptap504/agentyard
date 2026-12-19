@@ -15,13 +15,13 @@ import (
 //
 //	a2a:
 //	  listen: 127.0.0.1:7841
-//	  token: file:~/.smolmesh/secrets/a2a-token   # the default: generated on first enable
+//	  token: file:~/.agentyard/secrets/a2a-token   # the default: generated on first enable
 //	  clients:
 //	    webtool: { peers: [backend] }
 type A2A struct {
 	Listen string // host:port; loopback unless AllowRemote
 	// Token is the endpoint's bearer token. nil: the file
-	// <smolmesh home>/secrets/a2a-token, generated when it's missing.
+	// <agentyard home>/secrets/a2a-token, generated when it's missing.
 	Token       *SecretRef
 	AllowRemote bool
 	CORS        []string     // browser origins allowed to call it (none: no CORS)

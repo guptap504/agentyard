@@ -34,7 +34,7 @@ func sample() []Event {
 		{Time: at(51.9), Agent: "tessera", Op: OpUp, Step: StepVM, Status: Info, Msg: "egress: api.anthropic.com, github.com"},
 		{Time: at(52), Agent: "cache", Op: OpUp, Step: StepCreds, Status: Skip, Msg: "no credentials to project"},
 		{Time: at(52), Agent: "cache", Op: OpUp, Step: StepVM, Status: Fail, Msg: "start failed at vm (retrying in 30s): smolvm machine create: no space left",
-			Detail: map[string]any{DetailError: "smolvm machine create: no space left", DetailHint: "smolmesh log --agent cache"}, Elapsed: 200 * time.Millisecond},
+			Detail: map[string]any{DetailError: "smolvm machine create: no space left", DetailHint: "agentyard log --agent cache"}, Elapsed: 200 * time.Millisecond},
 		{Time: at(54.4), Agent: "tessera", Op: OpUp, Step: StepReady, Status: OK, Msg: "idle and ready", Detail: map[string]any{DetailState: "idle"}, Elapsed: 54400 * time.Millisecond},
 	}
 }
@@ -265,7 +265,7 @@ func taskSample() []Event {
 	}
 	return []Event{
 		{Time: at(0), Agent: "backend", Op: OpTasks, Step: StepTaskCreated, Status: Start, Msg: "t-1 from frontend: “Add page and page_size to GET /users”", Detail: td(nil)},
-		{Time: at(0), Agent: "backend", Op: OpTasks, Step: StepTaskHeld, Status: Info, Msg: "t-1 from frontend held: you're at the pane: auto asks first (smolmesh accept)", Detail: td(nil)},
+		{Time: at(0), Agent: "backend", Op: OpTasks, Step: StepTaskHeld, Status: Info, Msg: "t-1 from frontend held: you're at the pane: auto asks first (agentyard accept)", Detail: td(nil)},
 		{Time: at(4), Agent: "backend", Op: OpTasks, Step: StepTaskCheckpoint, Status: OK, Msg: "t-1 from frontend: checkpointed ~/code/backend at 5d2c1e0", Detail: td(nil)},
 		{Time: at(4.3), Agent: "backend", Op: OpTasks, Step: StepTaskDelivered, Status: OK, Msg: "t-1 from frontend: delivered in 4.3s (typed into its pane)", Detail: td(nil), Elapsed: 4300 * time.Millisecond},
 		{Time: at(4.3), Agent: "backend", Op: OpTasks, Step: StepTaskWorking, Status: Info, Msg: "t-1 from frontend: backend is working on it", Detail: td(nil)},
@@ -273,7 +273,7 @@ func taskSample() []Event {
 		{Time: at(30), Agent: "frontend", Op: OpTasks, Step: StepTaskReturned, Status: OK, Msg: "t-1 to backend: reply returned to frontend's waiting a2a_send_task after 30s", Detail: td(nil)},
 		{Time: at(30), Agent: "backend", Op: OpState, Step: StepState, Status: Info, Msg: "idle", Detail: map[string]any{DetailState: "idle"}},
 		{Time: at(40), Agent: "backend", Op: OpTasks, Step: StepTaskFailed, Status: Fail, Msg: "t-2 from frontend failed: stopped by user", Detail: td(map[string]any{DetailTask: "t-2"})},
-		{Time: at(40), Agent: "backend", Op: OpStop, Step: StepStopped, Status: OK, Msg: "stopped (smolmesh stop): stopped its VM backend-agent", Elapsed: 900 * time.Millisecond},
+		{Time: at(40), Agent: "backend", Op: OpStop, Step: StepStopped, Status: OK, Msg: "stopped (agentyard stop): stopped its VM backend-agent", Elapsed: 900 * time.Millisecond},
 	}
 }
 

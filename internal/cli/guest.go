@@ -8,25 +8,25 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/guest"
-	"github.com/smolmesh/smolmesh/internal/relay"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/userns"
+	"github.com/guptap504/agentyard/internal/guest"
+	"github.com/guptap504/agentyard/internal/relay"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/userns"
 )
 
 const guestUsage = `Usage (inside an agent VM; the harness runs these, not you):
-  smolmesh guest hook [--harness agy] <Event>
+  agentyard guest hook [--harness agy] <Event>
                                 relay one harness hook (JSON on stdin) to the broker; always exits 0
                                 (agy's hooks are translated, and print JSON)
-  smolmesh guest mcp            the a2a MCP server on stdio
-  smolmesh guest relay [--proxy-port N]
+  agentyard guest mcp            the a2a MCP server on stdio
+  agentyard guest relay [--proxy-port N]
                                 a dev container's end of its relay to the daemon, on stdio:
                                 the agent socket and the HTTPS proxy in, forwarded ports out
-  smolmesh guest reclaim DIR...  (on the host, in rootless Docker's user namespace) give a
+  agentyard guest reclaim DIR...  (on the host, in rootless Docker's user namespace) give a
                                 stopped agent's files back to this user
 
-Env: SMOLMESH_SOCK (default /run/smolmesh.sock), SMOLMESH_STATE (default /state),
-SMOLMESH_AGENT (a hint only), SMOLMESH_DEBUG=1 (say why on stderr).
+Env: AGENTYARD_SOCK (default /run/agentyard.sock), AGENTYARD_STATE (default /state),
+AGENTYARD_AGENT (a hint only), AGENTYARD_DEBUG=1 (say why on stderr).
 `
 
 // runGuest runs the guest subcommands. A hook always exits 0 and prints
@@ -52,7 +52,7 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 			In: in, Out: nopWriteCloser{env.Stdout}, Log: env.Stderr, Getenv: env.Getenv, Version: Version,
 		})
 		if err != nil {
-			fmt.Fprintf(env.Stderr, "smolmesh guest mcp: %v\n", err)
+			fmt.Fprintf(env.Stderr, "agentyard guest mcp: %v\n", err)
 			return exitFail
 		}
 		return exitOK
@@ -62,7 +62,7 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 			return exitUsage
 		}
 		if err := userns.ChownBack(args[1:]); err != nil {
-			fmt.Fprintf(env.Stderr, "smolmesh guest reclaim: %v\n", err)
+			fmt.Fprintf(env.Stderr, "agentyard guest reclaim: %v\n", err)
 			return exitFail
 		}
 		return exitOK
@@ -77,13 +77,13 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		if !ok {
 			in = io.NopCloser(env.Stdin)
 		}
-		sock := env.Getenv("SMOLMESH_SOCK")
+		sock := env.Getenv("AGENTYARD_SOCK")
 		if sock == "" {
 			sock = guest.DefaultSock
 		}
 		rw := relay.Stdio{Reader: in, WriteCloser: nopWriteCloser{env.Stdout}, OnClose: in.Close}
 		if err := relay.Guest(ctx, rw, sock, fmt.Sprintf("127.0.0.1:%d", port), nil); err != nil {
-			fmt.Fprintf(env.Stderr, "smolmesh guest relay: %v\n", err)
+			fmt.Fprintf(env.Stderr, "agentyard guest relay: %v\n", err)
 			return exitFail
 		}
 		return exitOK
@@ -91,7 +91,7 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		fmt.Fprint(env.Stdout, guestUsage)
 		return exitOK
 	}
-	fmt.Fprintf(env.Stderr, "smolmesh guest: unknown subcommand %q\n%s", args[0], guestUsage)
+	fmt.Fprintf(env.Stderr, "agentyard guest: unknown subcommand %q\n%s", args[0], guestUsage)
 	return exitUsage
 }
 

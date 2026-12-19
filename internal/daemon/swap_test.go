@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/guptap504/agentyard/internal/config"
 )
 
 // TestSwapProxyUpAfterARestart: an agent that kept running through a

@@ -1,5 +1,5 @@
 // Machines: this computer and the others agents run on, linked over ssh.
-// Add one, see whether it's linked, update its smolmesh, open its
+// Add one, see whether it's linked, update its agentyard, open its
 // isolation and login, or remove it.
 import { useEffect, useState } from "react";
 import { ArrowUpCircle, FolderPlus, Monitor, Plus, Server, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
@@ -40,7 +40,7 @@ export function Machines() {
       body:
         `This computer stops linking to ${h.name}, and ${meshFile} forgets it` +
         (there.length ? `, with ${there.join(", ")} and their peers entries` : "") +
-        `. Nothing changes on ${h.name}: its smolmesh, agents and files stay there. Add it again any time.`,
+        `. Nothing changes on ${h.name}: its agentyard, agents and files stay there. Add it again any time.`,
       action: "Remove",
       danger: true,
       run: async () => {
@@ -77,7 +77,7 @@ export function Machines() {
               <EmptyHeader>
                 <EmptyTitle>No other machines yet</EmptyTitle>
                 <EmptyDescription>
-                  Add a dev box, a cloud VM or a server you can ssh to. smolmesh sets it up as your user there, with no root, and agents on either machine can then work with each other.
+                  Add a dev box, a cloud VM or a server you can ssh to. agentyard sets it up as your user there, with no root, and agents on either machine can then work with each other.
                 </EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
@@ -160,7 +160,7 @@ function HostCard({ h, onRemove }: { h: Host; onRemove: () => void }) {
           )}
         </Fact>
         {link?.up && (
-          <Fact k="smolmesh">
+          <Fact k="agentyard">
             <span className={cn("font-mono text-xs", outdated && "text-amber-700 dark:text-amber-300")}>
               {[link.version || "older than build stamps", link.platform].filter(Boolean).join(" · ")}
             </span>
@@ -179,7 +179,7 @@ function HostCard({ h, onRemove }: { h: Host; onRemove: () => void }) {
           <ShieldCheck /> Isolation and login
         </Button>
         {h.target && (
-          <Button size="xs" variant={outdated ? "default" : "ghost"} onClick={update} title="Copy this build of smolmesh there again and re-run its setup">
+          <Button size="xs" variant={outdated ? "default" : "ghost"} onClick={update} title="Copy this build of agentyard there again and re-run its setup">
             <ArrowUpCircle /> Update
           </Button>
         )}

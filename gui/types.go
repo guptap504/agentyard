@@ -3,12 +3,12 @@ package main
 import (
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/gitguard"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/ui"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/gitguard"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/ui"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // What the frontend sees. These mirror internal/tui's types, with JSON
@@ -17,7 +17,7 @@ import (
 // Info is about the app itself.
 type Info struct {
 	Version  string `json:"version"`
-	CLI      string `json:"cli"`       // the smolmesh binary the app drives
+	CLI      string `json:"cli"`       // the agentyard binary the app drives
 	CLIBuild string `json:"cli_build"` // its build ID
 	OS       string `json:"os"`        // darwin, linux, windows
 }
@@ -89,7 +89,7 @@ func eventOf(e progress.Event) Event {
 		Msg: e.Msg, Detail: e.Detail, ElapsedMs: e.Elapsed.Milliseconds()}
 }
 
-// LogLine is one audit entry, worded as `smolmesh log` words it.
+// LogLine is one audit entry, worded as `agentyard log` words it.
 type LogLine struct {
 	ID    int64     `json:"id"`
 	At    time.Time `json:"at"`
@@ -118,7 +118,7 @@ type AddRequest struct {
 	// for an environment.yml, else uv) | uv | pyenv | conda.
 	Python string `json:"python"`
 	// Toolchains are exactly the ones it gets (go, node, python, rust,
-	// ruby, java, cmake): at the version the folder names, else smolmesh's.
+	// ruby, java, cmake): at the version the folder names, else agentyard's.
 	Toolchains []string `json:"toolchains"`
 }
 
@@ -196,7 +196,7 @@ type Sandbox struct {
 	Detail    string   `json:"detail"`
 	Available bool     `json:"available"`
 	Why       string   `json:"why"`     // why it isn't available
-	Upgrade   *Upgrade `json:"upgrade"` // the admin step that would make it available (smolmesh never runs it)
+	Upgrade   *Upgrade `json:"upgrade"` // the admin step that would make it available (agentyard never runs it)
 	Isolated  bool     `json:"isolated"`
 	Warning   string   `json:"warning"` // available, with a difference to know before choosing it
 }

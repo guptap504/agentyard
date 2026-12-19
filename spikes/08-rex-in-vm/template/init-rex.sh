@@ -16,9 +16,9 @@ install -d -o agent -g agent -m 0700 /home/agent/.local /home/agent/.local/state
 # Default shell for new blocks is the account's passwd shell (/bin/bash, login). Rex has no server-side
 # default cwd: a block with no cwd, or a cwd that doesn't exist here (a Mac path from the host CLI),
 # starts in $HOME. Send those to /workspace instead. Login shells read /etc/profile.d.
-cat > /etc/profile.d/smolmesh-workspace.sh <<'EOF'
-# smolmesh: Rex terminals that would start in $HOME start in the project instead.
+cat > /etc/profile.d/agentyard-workspace.sh <<'EOF'
+# agentyard: Rex terminals that would start in $HOME start in the project instead.
 if [ -n "${REX_BLOCK:-}" ] && [ "$PWD" = "$HOME" ] && [ -d /workspace ]; then cd /workspace; fi
 EOF
-echo "rex=$(rex version | head -1) $(rex version | sed -n 2p)" >> /etc/smolmesh-template
-cat /etc/smolmesh-template
+echo "rex=$(rex version | head -1) $(rex version | sed -n 2p)" >> /etc/agentyard-template
+cat /etc/agentyard-template

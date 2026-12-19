@@ -72,7 +72,7 @@ func CloneWorker(ctx context.Context, dir, dst, branch, base string) (objects st
 }
 
 // Alternates is the object store a clone made by CloneWorker borrows from.
-// It reads the file smolmesh's own clone wrote, before any VM runs.
+// It reads the file agentyard's own clone wrote, before any VM runs.
 func Alternates(clone string) (string, error) {
 	f, err := os.Open(filepath.Join(clone, ".git", "objects", "info", "alternates"))
 	if err != nil {
@@ -138,4 +138,4 @@ if [ -z "$(git rev-list -n 1 "refs/heads/$1" "^$2" --)" ]; then
   : > /out/none
   exit 0
 fi
-git bundle create -q /out/result.bundle "refs/heads/$1" "^$2"`, "smolmesh-bundle"}
+git bundle create -q /out/result.bundle "refs/heads/$1" "^$2"`, "agentyard-bundle"}

@@ -6,24 +6,24 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
-// Emergency stops (PLAN §4 "Policy & guardrails", §8 CLI): smolmesh pause
+// Emergency stops (PLAN §4 "Policy & guardrails", §8 CLI): agentyard pause
 // and resume hold or release delivery, for every agent or one trace; kill
 // cancels a trace's open tasks (or every open task). Neither stops an
-// agent: they only decide what smolmesh types and starts.
+// agent: they only decide what agentyard types and starts.
 
 // pausedWhy is the hold reason while delivery is paused, as senders and
-// smolmesh events see it.
-const pausedWhy = "paused by you (smolmesh resume)"
+// agentyard events see it.
+const pausedWhy = "paused by you (agentyard resume)"
 
 // killedWhy is what a killed task fails with.
-const killedWhy = "killed by you (smolmesh kill)"
+const killedWhy = "killed by you (agentyard kill)"
 
-// pausedFor reports whether smolmesh pause holds a delivery. Callers hold
+// pausedFor reports whether agentyard pause holds a delivery. Callers hold
 // mu.
 func (b *Broker) pausedFor(d *delivery) bool {
 	return b.pausedAll || (d.trace() != "" && b.pausedTraces[d.trace()])
@@ -35,7 +35,7 @@ func (b *Broker) pausedTrace(trace string) bool {
 	return b.pausedAll || (trace != "" && b.pausedTraces[trace])
 }
 
-// PauseState is what smolmesh pause holds now: everything, and/or these
+// PauseState is what agentyard pause holds now: everything, and/or these
 // traces.
 func (b *Broker) PauseState() (all bool, traces []string) {
 	b.mu.Lock()
@@ -72,7 +72,7 @@ func (b *Broker) openIn(trace string) []*Task {
 
 func (b *Broker) checkTrace(trace string) error {
 	if trace != "" && b.traces[trace] == 0 {
-		return fmt.Errorf("no trace %s (smolmesh status lists the active traces)", trace)
+		return fmt.Errorf("no trace %s (agentyard status lists the active traces)", trace)
 	}
 	return nil
 }
@@ -111,7 +111,7 @@ func (b *Broker) Resume(trace string) ([]string, error) {
 		b.pausedAll = false
 		clear(b.pausedTraces)
 	case !b.pausedTraces[trace] && b.pausedAll:
-		return nil, fmt.Errorf("everything is paused, not just %s: smolmesh resume (with no trace) resumes it all", trace)
+		return nil, fmt.Errorf("everything is paused, not just %s: agentyard resume (with no trace) resumes it all", trace)
 	case !b.pausedTraces[trace]:
 		return nil, fmt.Errorf("trace %s isn't paused", trace)
 	default:
@@ -153,7 +153,7 @@ func (b *Broker) killFrom(trace, from string) ([]string, error) {
 	var crossed []*Task
 	why := killedWhy
 	if from != "" {
-		why = "killed on " + from + " (smolmesh kill there)"
+		why = "killed on " + from + " (agentyard kill there)"
 	}
 	now := b.clk.Now()
 	in := func(t *Task) bool { return t != nil && (trace == "" || t.Trace == trace) }
@@ -203,14 +203,14 @@ func killRefusal(a *agent) string {
 	if a == nil || a.killed == "" {
 		return ""
 	}
-	return fmt.Sprintf("refused: the user stopped trace %s (smolmesh kill), so don't send more tasks for that work. Finish your turn, say what you had done, and wait for them.", a.killed)
+	return fmt.Sprintf("refused: the user stopped trace %s (agentyard kill), so don't send more tasks for that work. Finish your turn, say what you had done, and wait for them.", a.killed)
 }
 
-// holdNote is what a waiting sender's progress says about a task smolmesh
+// holdNote is what a waiting sender's progress says about a task agentyard
 // is holding, or "" when it isn't held. Callers hold mu.
 func (b *Broker) holdNote(t *Task) string {
 	if t.Status == wire.TaskAwaitingApproval {
-		return "waiting for your approval in smolmesh (smolmesh approve " + t.ID + ")"
+		return "waiting for your approval in agentyard (agentyard approve " + t.ID + ")"
 	}
 	if note := b.dispatchNote(t); note != "" {
 		return note // an ephemeral project's task waiting for a worker
@@ -227,18 +227,18 @@ func (b *Broker) holdNote(t *Task) string {
 		case b.pausedFor(d):
 			return pausedWhy
 		case d.deferred:
-			return "deferred by the user: typed in once it's idle and nobody is at its pane (smolmesh accept " + t.ID + " hands it over now)"
+			return "deferred by the user: typed in once it's idle and nobody is at its pane (agentyard accept " + t.ID + " hands it over now)"
 		case d.asked:
-			return "idle, but the user is at its pane: waiting for them to hand it over (smolmesh accept " + t.ID + ", or smolmesh defer " + t.ID + ")"
+			return "idle, but the user is at its pane: waiting for them to hand it over (agentyard accept " + t.ID + ", or agentyard defer " + t.ID + ")"
 		case strings.HasPrefix(d.heldWhy, "held|inbound queue"):
-			return "its inbound policy is queue and the user is at its pane: waiting for them to hand it over (smolmesh accept " + t.ID + ")"
+			return "its inbound policy is queue and the user is at its pane: waiting for them to hand it over (agentyard accept " + t.ID + ")"
 		}
 	}
 	return ""
 }
 
-// heldKind is the Held field of a task in smolmesh status: approval,
-// accept, deferred or paused ("" when smolmesh isn't holding it). Callers
+// heldKind is the Held field of a task in agentyard status: approval,
+// accept, deferred or paused ("" when agentyard isn't holding it). Callers
 // hold mu.
 func (b *Broker) heldKind(t *Task) string {
 	if t.Status == wire.TaskAwaitingApproval {
@@ -289,7 +289,7 @@ func orNil(s []string) []string {
 	return s
 }
 
-// Kinds is every agent's kind, project or orchestrator (smolmesh status).
+// Kinds is every agent's kind, project or orchestrator (agentyard status).
 // Lifecycles is each agent's lifecycle (status shows an ephemeral
 // project as ready, not stopped).
 func (b *Broker) Lifecycles() map[string]string {

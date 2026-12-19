@@ -3,7 +3,7 @@ package broker
 // Tabs other than the agent's (PLAN §2 "Every tab in a project's session
 // runs in that project's VM", §5 "Tabs run in the VM").
 //
-// The daemon opens VM tabs itself (smolmesh shell, the spec's windows:),
+// The daemon opens VM tabs itself (agentyard shell, the spec's windows:),
 // and under rex: host it replaces a plain tab a person opens in the
 // session (Rex's "new tab" or a split, which run a Mac shell) with a VM
 // shell at the same spot. Rex 1.0.1 can't change a running block's
@@ -20,16 +20,16 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // Tab kinds (agent.tabs).
 const (
-	tabVM   = "vm"   // runs in the VM: smolmesh shell, a windows: entry, a replaced tab
+	tabVM   = "vm"   // runs in the VM: agentyard shell, a windows: entry, a replaced tab
 	tabHost = "host" // a Mac shell someone asked for (shell --host, host: true), or a tab left as one
 	tabOwn  = "own"  // a person's tab running a command of their own: left alone
 )
@@ -145,7 +145,7 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 	}()
 
 	if !again {
-		// A window smolmesh is opening (the agent's, shell --host, windows:,
+		// A window agentyard is opening (the agent's, shell --host, windows:,
 		// a replacement) can announce its block before the call that opens
 		// it returns: wait for it, then look again.
 		for i := 0; ; i++ {
@@ -204,14 +204,14 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 		return
 	}
 	if a.block.ID == "" && !again {
-		// The VM is down with the agent, and smolmesh doesn't start one on
+		// The VM is down with the agent, and agentyard doesn't start one on
 		// its own: the tab stays a Mac shell.
 		a.tabs[block] = tabHost
 		why := "isn't running"
 		if a.spawning {
 			why = "is still starting"
 		}
-		b.note(a.addr, progress.OpTabs, progress.StepTabs, fmt.Sprintf("left the new tab (block %s) as a Mac shell: %s's VM %s; smolmesh shell %s opens a VM shell", shortID(block), a.addr, why, a.addr), map[string]any{"block": block, "action": "left"})
+		b.note(a.addr, progress.OpTabs, progress.StepTabs, fmt.Sprintf("left the new tab (block %s) as a Mac shell: %s's VM %s; agentyard shell %s opens a VM shell", shortID(block), a.addr, why, a.addr), map[string]any{"block": block, "action": "left"})
 		b.persistLocked()
 		b.mu.Unlock()
 		return
@@ -282,7 +282,7 @@ type WindowSpec struct {
 	Focus   bool     // make it the active window
 }
 
-// Opened is a window smolmesh opened.
+// Opened is a window agentyard opened.
 type Opened struct {
 	Label     string
 	Block     driver.Block
@@ -317,7 +317,7 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 		return Opened{}, fmt.Errorf("%s's Rex session lives in its VM (rex: vm), so a Mac shell can't open in it; open one in your own Rex session (or set rex: host)", addr)
 	}
 	if !w.Host && blk.ID == "" {
-		return Opened{}, fmt.Errorf("%s isn't running, so its VM is down: start it first (smolmesh shell and smolmesh open do)", addr)
+		return Opened{}, fmt.Errorf("%s isn't running, so its VM is down: start it first (agentyard shell and agentyard open do)", addr)
 	}
 	label := w.Label
 	if label == "" {

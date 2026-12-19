@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/ui"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/ui"
 )
 
 // The app's Machines: the hosts in mesh.yaml, adding one (host add), and

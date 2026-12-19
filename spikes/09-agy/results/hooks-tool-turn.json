@@ -49,7 +49,7 @@
           "toolSummary": "ping the broker"
         },
         "id": "ba77bbae-0cfd-4084-894d-0b587ca423a7",
-        "name": "mcp_smolmesh_a2a_ping"
+        "name": "mcp_agentyard_a2a_ping"
       },
       "transcriptPath": "/state/home2/.gemini/antigravity-cli/brain/18ab9600-af07-4d0a-a7fb-0be4ef870931/.system_generated/logs/transcript_full.jsonl",
       "workspacePaths": [
@@ -75,7 +75,7 @@
           "toolSummary": "ping the broker"
         },
         "id": "ba77bbae-0cfd-4084-894d-0b587ca423a7",
-        "name": "mcp_smolmesh_a2a_ping"
+        "name": "mcp_agentyard_a2a_ping"
       },
       "transcriptPath": "/state/home2/.gemini/antigravity-cli/brain/18ab9600-af07-4d0a-a7fb-0be4ef870931/.system_generated/logs/transcript_full.jsonl",
       "workspacePaths": [

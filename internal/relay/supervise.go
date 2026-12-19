@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // Egress is the daemon's swap proxy, as a relay serves it.
@@ -24,7 +24,7 @@ type Egress interface {
 // yamux on its stdio, and is restarted with backoff while the sandbox
 // runs.
 type Supervisor struct {
-	// Cmd is the guest end's command in a sandbox: `<exec> smolmesh
+	// Cmd is the guest end's command in a sandbox: `<exec> agentyard
 	// guest relay --proxy-port N`, as root.
 	Cmd func(ctx context.Context, cfg spec.Relay) *exec.Cmd
 	// Probe succeeds once the guest end listens (its socket answers).

@@ -8,8 +8,8 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/registry"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/registry"
 )
 
 // Discovery (PLAN.md §4.3). A2A 1.0 has no "list of agents" document: an
@@ -26,9 +26,9 @@ import (
 // that lists nothing and says how to authenticate; the full one is the
 // same URL with the token, or GetExtendedAgentCard.
 
-// ExtensionURI marks the smolmesh fields an agent card carries (its
+// ExtensionURI marks the agentyard fields an agent card carries (its
 // capabilities.extensions params): state, kind, harness, inbound policy.
-const ExtensionURI = "https://github.com/smolmesh/smolmesh/a2a/agent-state/v1"
+const ExtensionURI = "https://github.com/guptap504/agentyard/a2a/agent-state/v1"
 
 var (
 	inputModes  = []string{"text/plain", "application/json"}
@@ -37,7 +37,7 @@ var (
 
 func security() (a2a.NamedSecuritySchemes, a2a.SecurityRequirementsOptions) {
 	return a2a.NamedSecuritySchemes{
-		"bearer": a2a.HTTPAuthSecurityScheme{Scheme: "Bearer", Description: "the smolmesh A2A token: smolmesh a2a token prints it"},
+		"bearer": a2a.HTTPAuthSecurityScheme{Scheme: "Bearer", Description: "the agentyard A2A token: agentyard a2a token prints it"},
 	}, a2a.SecurityRequirementsOptions{
 		{"bearer": a2a.SecuritySchemeScopes{}},
 	}
@@ -63,7 +63,7 @@ func (s *Server) agentCard(base string, c registry.Card) *a2a.AgentCard {
 		desc = *c.Description
 	}
 	if desc == "" {
-		desc = fmt.Sprintf("The %s agent of a smolmesh mesh (%s).", c.Address, c.Harness)
+		desc = fmt.Sprintf("The %s agent of a agentyard mesh (%s).", c.Address, c.Harness)
 	}
 	return &a2a.AgentCard{
 		Name:        c.Address,
@@ -76,7 +76,7 @@ func (s *Server) agentCard(base string, c registry.Card) *a2a.AgentCard {
 			Streaming: true,
 			Extensions: []a2a.AgentExtension{{
 				URI:         ExtensionURI,
-				Description: "smolmesh agent state",
+				Description: "agentyard agent state",
 				Params:      agentParams(c),
 			}},
 		},
@@ -91,7 +91,7 @@ func (s *Server) agentCard(base string, c registry.Card) *a2a.AgentCard {
 func skill(c registry.Card, desc string) a2a.AgentSkill {
 	return a2a.AgentSkill{
 		ID: c.Address, Name: c.Address, Description: desc,
-		Tags:       []string{"smolmesh", string(c.Kind), c.Harness},
+		Tags:       []string{"agentyard", string(c.Kind), c.Harness},
 		InputModes: inputModes, OutputModes: outputModes,
 	}
 }
@@ -112,7 +112,7 @@ func agentParams(c registry.Card) map[string]any {
 func (s *Server) meshCard(base string, c *config.A2AClient) *a2a.AgentCard {
 	schemes, reqs := security()
 	card := &a2a.AgentCard{
-		Name:    "smolmesh",
+		Name:    "agentyard",
 		Version: s.o.Version,
 		SupportedInterfaces: []*a2a.AgentInterface{
 			{URL: base + "/", ProtocolBinding: a2a.TransportProtocolJSONRPC, ProtocolVersion: a2a.Version},
@@ -125,7 +125,7 @@ func (s *Server) meshCard(base string, c *config.A2AClient) *a2a.AgentCard {
 		SecurityRequirements: reqs,
 	}
 	if c == nil {
-		card.Description = "A smolmesh mesh of coding agents. Send Authorization: Bearer <token> (smolmesh a2a token) to see the agents you may message."
+		card.Description = "A agentyard mesh of coding agents. Send Authorization: Bearer <token> (agentyard a2a token) to see the agents you may message."
 		return card
 	}
 	cards := s.localCards(c)
@@ -143,11 +143,11 @@ func (s *Server) meshCard(base string, c *config.A2AClient) *a2a.AgentCard {
 		p["url"] = base + "/agents/" + ac.Address
 		agents = append(agents, p)
 	}
-	card.Description = fmt.Sprintf("A smolmesh mesh of coding agents, as %s sees it: %s. Message one at POST /agents/<name> (its own card is /agents/<name>/.well-known/agent-card.json), or here with metadata.agent set to its name.", c.Principal(), orNone(names))
+	card.Description = fmt.Sprintf("A agentyard mesh of coding agents, as %s sees it: %s. Message one at POST /agents/<name> (its own card is /agents/<name>/.well-known/agent-card.json), or here with metadata.agent set to its name.", c.Principal(), orNone(names))
 	if agents == nil {
 		agents = []any{}
 	}
-	card.Capabilities.Extensions = []a2a.AgentExtension{{URI: ExtensionURI, Description: "smolmesh agents", Params: map[string]any{"client": c.Principal(), "agents": agents}}}
+	card.Capabilities.Extensions = []a2a.AgentExtension{{URI: ExtensionURI, Description: "agentyard agents", Params: map[string]any{"client": c.Principal(), "agents": agents}}}
 	return card
 }
 
@@ -165,7 +165,7 @@ func (s *Server) serveCard(w http.ResponseWriter, r *http.Request, c *config.A2A
 		}
 		if card == nil {
 			// Not a peer looks the same as no such agent (§4.1).
-			http.Error(w, fmt.Sprintf("smolmesh a2a: %s has no peer %q (a2a.clients.%s.peers in mesh.yaml)", c.Principal(), agent, c.Name), http.StatusNotFound)
+			http.Error(w, fmt.Sprintf("agentyard a2a: %s has no peer %q (a2a.clients.%s.peers in mesh.yaml)", c.Principal(), agent, c.Name), http.StatusNotFound)
 			return
 		}
 	}

@@ -23,16 +23,16 @@ PH=SMOL_PLACEHOLDER_CLAUDE_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 a0=$(avail)
 for i in $(seq 1 $N); do
   A=idle$i; RUN=$PWD/run/$A; rm -rf "$RUN"; mkdir -p "$RUN" ws/idle$i
-  cat images/golang/etc/ssl/certs/ca-certificates.crt certs/ca.pem > "$RUN/ca-bundle.pem"; cp certs/ca.pem "$RUN/smolmesh-ca.pem"
+  cat images/golang/etc/ssl/certs/ca-certificates.crt certs/ca.pem > "$RUN/ca-bundle.pem"; cp certs/ca.pem "$RUN/agentyard-ca.pem"
   $G proxy --listen "unix:$RUN/egress.sock" --allow api.anthropic.com --swap api.anthropic.com --placeholder "$PH" \
     --token-file secrets/token --ca certs --log logs/proxy-$A.jsonl 2>/dev/null &
   python3 -I mkbundle.py bundles/$A --rootfs images/golang \
     --rw ws/idle$i:/workspace --ro layers/rex/usr/bin:/opt/rex/bin --ro layers/claude:/opt/claude --ro g16bin:/opt/g16 \
-    --rw "$RUN:/run/smolmesh" --ro "$RUN/ca-bundle.pem:/etc/ssl/certs/ca-certificates.crt" --cwd /workspace \
-    --env HTTPS_PROXY=http://127.0.0.1:3128 --env NO_PROXY=localhost,127.0.0.1 --env NODE_EXTRA_CA_CERTS=/run/smolmesh/smolmesh-ca.pem \
-    --env ANTHROPIC_API_KEY="$PH" --env IS_SANDBOX=1 --env CLAUDE_CONFIG_DIR=/run/smolmesh/claude --env CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 --env DISABLE_AUTOUPDATER=1 \
+    --rw "$RUN:/run/agentyard" --ro "$RUN/ca-bundle.pem:/etc/ssl/certs/ca-certificates.crt" --cwd /workspace \
+    --env HTTPS_PROXY=http://127.0.0.1:3128 --env NO_PROXY=localhost,127.0.0.1 --env NODE_EXTRA_CA_CERTS=/run/agentyard/agentyard-ca.pem \
+    --env ANTHROPIC_API_KEY="$PH" --env IS_SANDBOX=1 --env CLAUDE_CONFIG_DIR=/run/agentyard/claude --env CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 --env DISABLE_AUTOUPDATER=1 \
     --env CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1 --env ENABLE_CLAUDEAI_MCP_SERVERS=false \
-    -- sh -c '/opt/g16/g16 fwd 127.0.0.1:3128 /run/smolmesh/egress.sock 2>/dev/null & exec /opt/rex/bin/rex server run --listen unix:///run/smolmesh/rex.sock --log-format text'
+    -- sh -c '/opt/g16/g16 fwd 127.0.0.1:3128 /run/agentyard/egress.sock 2>/dev/null & exec /opt/rex/bin/rex server run --listen unix:///run/agentyard/rex.sock --log-format text'
   # Seed Claude's state as P6 does (skips onboarding, which checks platform.claude.com; pre-approves the placeholder key).
   mkdir -p "$RUN/claude"; printf '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.352","projects":{"/workspace":{"hasTrustDialogAccepted":true}},"customApiKeyResponses":{"approved":["%s"],"rejected":[]}}' "${PH: -20}" > "$RUN/claude/.claude.json"
   $R run --detach --bundle bundles/$A $A >logs/$A.log 2>&1 </dev/null

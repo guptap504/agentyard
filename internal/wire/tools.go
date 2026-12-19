@@ -48,7 +48,7 @@ type Artifacts struct {
 // Task statuses.
 const (
 	TaskSubmitted        = "submitted"         // queued for delivery to the peer
-	TaskAwaitingApproval = "awaiting_approval" // the peer has approval_required: waits for smolmesh approve
+	TaskAwaitingApproval = "awaiting_approval" // the peer has approval_required: waits for agentyard approve
 	TaskWorking          = "working"           // delivered: the peer is on it
 	TaskCompleted        = "completed"
 	TaskCanceled         = "canceled"
@@ -70,7 +70,7 @@ type Task struct {
 	Hop       int        `json:"hop,omitempty"`
 	ElapsedS  int        `json:"elapsed_s,omitempty"`
 	Note      string     `json:"note,omitempty"` // what happens next, for the model
-	// Held is why smolmesh holds an undelivered task (smolmesh status):
+	// Held is why agentyard holds an undelivered task (agentyard status):
 	// approval, accept, deferred or paused.
 	Held string `json:"held,omitempty"`
 	// Created and Updated (RFC 3339, UTC): in the task list only.

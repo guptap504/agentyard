@@ -8,8 +8,8 @@
 //     the spec. Every other key is kept: agy writes its own "always allow"
 //     rules here.
 //   - antigravity-cli/cache/onboarding.json: the first-run screens done.
-//   - config/hooks.json: the named hook "smolmesh"; others are kept.
-//   - config/mcp_config.json: the spec owns mcpServers (smolmesh with the
+//   - config/hooks.json: the named hook "agentyard"; others are kept.
+//   - config/mcp_config.json: the spec owns mcpServers (agentyard with the
 //     a2a tools eager, plus the spec's servers). It's validated first: agy
 //     silently skips a server it can't read.
 //   - antigravity-cli/antigravity-oauth-token (auth reuse): the login agy
@@ -38,12 +38,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/atomicfile"
-	"github.com/smolmesh/smolmesh/internal/creds"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // VM reads values from a running VM; *smolvm.CLI implements it.
@@ -61,7 +61,7 @@ type Credentials interface {
 type Renderer struct {
 	VM    VM
 	Creds Credentials
-	// Home is the smolmesh home, where creds keeps the login's metadata.
+	// Home is the agentyard home, where creds keeps the login's metadata.
 	Home string
 	Now  func() time.Time
 }
@@ -70,7 +70,7 @@ var _ driver.Harness = (*Renderer)(nil)
 
 // LoginBackup is where a login made in the VM is moved when an explicit
 // auth reuse replaces it, so switching modes never silently loses it.
-const LoginBackup = spec.AgyToken + ".smolmesh-login-backup"
+const LoginBackup = spec.AgyToken + ".agentyard-login-backup"
 
 // placeholderRE is the shape of a smolvm credential placeholder (P6).
 var placeholderRE = regexp.MustCompile(`^SMOL_PLACEHOLDER_[A-Z0-9_]+$`)
@@ -230,7 +230,7 @@ func (r *Renderer) placeholder(ctx context.Context, p *spec.Plan) (string, error
 	return ph, nil
 }
 
-// mergeSettings sets smolmesh's keys in settings.json and keeps the rest.
+// mergeSettings sets agentyard's keys in settings.json and keeps the rest.
 // trustedWorkspaces is a union; modelProvider is ours to set or remove;
 // permissions.allow is replaced only when the spec has an allow list.
 func mergeSettings(root *os.Root, f *spec.RenderedFile) error {
@@ -262,7 +262,7 @@ func mergeSettings(root *os.Root, f *spec.RenderedFile) error {
 	return writeJSON(root, spec.AgySettings, cur)
 }
 
-// mergeHooks replaces the named hook "smolmesh" and keeps the others (the
+// mergeHooks replaces the named hook "agentyard" and keeps the others (the
 // user's own, added in the VM).
 func mergeHooks(root *os.Root, f *spec.RenderedFile) error {
 	ours, err := parseObject(f.Content, spec.AgyHooks)
@@ -270,7 +270,7 @@ func mergeHooks(root *os.Root, f *spec.RenderedFile) error {
 		return err
 	}
 	cur := readObject(root, spec.AgyHooks)
-	cur["smolmesh"] = ours["smolmesh"]
+	cur["agentyard"] = ours["agentyard"]
 	return writeJSON(root, spec.AgyHooks, cur)
 }
 
@@ -366,7 +366,7 @@ func (r *Renderer) writeToken(root *os.Root, ph string, m creds.Meta) error {
 	return writeJSON(root, spec.AgyToken, rec)
 }
 
-// tokenIsOurs reports whether the agy home's token file is smolmesh's
+// tokenIsOurs reports whether the agy home's token file is agentyard's
 // placeholder login.
 func tokenIsOurs(root *os.Root) bool {
 	b, ok, err := atomicfile.ReadRegular(root, spec.AgyToken)

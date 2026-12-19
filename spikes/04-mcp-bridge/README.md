@@ -12,11 +12,11 @@ Go 1.27, one module, official MCP Go SDK **`github.com/modelcontextprotocol/go-s
 
 | Path | What |
 |---|---|
-| `cmd/shim` → `bin/shim-darwin`, `bin/shim-linux-arm64` (static, 7.5 MB stripped) | stdio MCP server with tools `a2a_ping()` and `a2a_wait(seconds, progress?)`. Every call becomes one JSON-RPC request on `SMOLMESH_SOCK` (default `/run/smolmesh.sock`). It holds no state: there is one lazily dialled connection, which is dropped on any error and redialled on the next call. Broker `progress` notifications are relayed as MCP `notifications/progress` only if the client sent a `progressToken`. When the MCP client cancels a call, a `cancel` notification goes to the broker. `SMOLMESH_DIAL=per-call` dials once per call instead. `SMOLMESH_SHIM_LOG` sets a log file |
-| `cmd/brokerstub` → `bin/brokerstub` | host stub. `brokerstub [-every 10s] name...` listens on `~/.smolmesh-spike/agents/<name>.sock`, so the socket is the identity. `hello` returns the agent name. `a2a_ping` returns a pong with the server time and a per-agent `calls_total`. `a2a_wait` sleeps, sending progress every `-every` if asked. `cancel` aborts an in-flight request |
+| `cmd/shim` → `bin/shim-darwin`, `bin/shim-linux-arm64` (static, 7.5 MB stripped) | stdio MCP server with tools `a2a_ping()` and `a2a_wait(seconds, progress?)`. Every call becomes one JSON-RPC request on `AGENTYARD_SOCK` (default `/run/agentyard.sock`). It holds no state: there is one lazily dialled connection, which is dropped on any error and redialled on the next call. Broker `progress` notifications are relayed as MCP `notifications/progress` only if the client sent a `progressToken`. When the MCP client cancels a call, a `cancel` notification goes to the broker. `AGENTYARD_DIAL=per-call` dials once per call instead. `AGENTYARD_SHIM_LOG` sets a log file |
+| `cmd/brokerstub` → `bin/brokerstub` | host stub. `brokerstub [-every 10s] name...` listens on `~/.agentyard-spike/agents/<name>.sock`, so the socket is the identity. `hello` returns the agent name. `a2a_ping` returns a pong with the server time and a per-agent `calls_total`. `a2a_wait` sleeps, sending progress every `-every` if asked. `cancel` aborts an in-flight request |
 | `cmd/mcpclient` → `bin/mcpclient` | scripted MCP client (same SDK). It launches any command as the stdio transport and runs ops: `list, ping, ping:N` (latency stats), `wait:S, waitp:S` (with progress token), `waitnt:S` (broker progress, no token), `cancel:S` (client cancels after 2 s), `par:N` (N concurrent waits), `sleep:S`, `restart` |
 | `internal/wire` | newline-delimited JSON-RPC 2.0 framing (spikes/README.md wire format) |
-| `vm-shim.sh [vm] [exec-args]` | `smolvm machine exec -i --name <vm> -- /opt/smolmesh/shim`: the stdio transport into the VM |
+| `vm-shim.sh [vm] [exec-args]` | `smolvm machine exec -i --name <vm> -- /opt/agentyard/shim`: the stdio transport into the VM |
 | `claude-test/*.json`, `claude-timeout-test.md` | part 2: MCP configs and the exact runs for a real Claude |
 
 Wire format between shim and broker (one JSON object per line):
@@ -38,14 +38,14 @@ mkdir -p guestbin && cp bin/shim-linux-arm64 guestbin/shim
 
 # host-only path
 ./bin/brokerstub -every 2s sm-p4-host &
-export SMOLMESH_SOCK=~/.smolmesh-spike/agents/sm-p4-host.sock
+export AGENTYARD_SOCK=~/.agentyard-spike/agents/sm-p4-host.sock
 ./bin/mcpclient -ops list,ping,ping:1000,waitp:7,waitnt:5,wait:3,cancel:30,par:8,restart,ping -- ./bin/shim-darwin
 
 # VM path
 ./bin/brokerstub sm-p4-a &          # start before the VM (not required, see results)
 smolvm machine create --name sm-p4-a -I alpine \
-  --mount-socket ~/.smolmesh-spike/agents/sm-p4-a.sock:/run/smolmesh.sock \
-  -v $PWD/guestbin:/opt/smolmesh:ro
+  --mount-socket ~/.agentyard-spike/agents/sm-p4-a.sock:/run/agentyard.sock \
+  -v $PWD/guestbin:/opt/agentyard:ro
 smolvm machine start --name sm-p4-a
 ./bin/mcpclient -ops list,ping,ping:1000,waitp:12,cancel:30,restart,ping -- ./vm-shim.sh sm-p4-a
 # the 10-minute runs, side by side
@@ -69,7 +69,7 @@ Measured on macOS arm64 with smolvm 1.41.4 and an alpine guest, on 2026-12-17.
 | Path | p50 | p95 | p99 | max |
 |---|---|---|---|---|
 | host: `shim-darwin`, persistent connection | 84 µs | 148–215 µs | 228–320 µs | 0.4–1.9 ms |
-| host: `SMOLMESH_DIAL=per-call` (dial + hello for each call) | 121 µs | 211 µs | 304 µs | 32 ms (one outlier) |
+| host: `AGENTYARD_DIAL=per-call` (dial + hello for each call) | 121 µs | 211 µs | 304 µs | 32 ms (one outlier) |
 | **VM: `machine exec -i` stdio, guest shim, `--mount-socket`, persistent** | **243–266 µs** | 295–323 µs | 348–417 µs | 0.5–0.8 ms |
 | VM: per-call dial + hello | 450 µs | 553 µs | 616 µs | 0.9 ms |
 
@@ -98,10 +98,10 @@ logs/vm-wait600-progress.log
 
 | Case | What happened |
 |---|---|
-| Broker down, **host** shim | Tool error in about 1 ms: `smolmesh broker unreachable (…sm-p4-host.sock: connect: connection refused). The host side is down or restarting; nothing was sent. Retry in a few seconds` (`no such file or directory` after a clean broker exit removes the socket) |
-| Broker down, **VM** shim | **The guest `connect()` succeeds anyway.** smolvm's guest-side proxy accepts the connection, and then the first write or read fails (`write: broken pipe` / `read: connection reset by peer`, on `@->/run/smolvm/published-sockets/6100.sock`). Without a handshake this looked exactly like "lost mid-call, outcome unknown". **Fix: the shim sends `hello` on every new connection and only counts it as up after a reply.** After that: `smolmesh broker unreachable (/run/smolmesh.sock: no broker behind the socket (read …: connection reset by peer))…` |
+| Broker down, **host** shim | Tool error in about 1 ms: `agentyard broker unreachable (…sm-p4-host.sock: connect: connection refused). The host side is down or restarting; nothing was sent. Retry in a few seconds` (`no such file or directory` after a clean broker exit removes the socket) |
+| Broker down, **VM** shim | **The guest `connect()` succeeds anyway.** smolvm's guest-side proxy accepts the connection, and then the first write or read fails (`write: broken pipe` / `read: connection reset by peer`, on `@->/run/smolvm/published-sockets/6100.sock`). Without a handshake this looked exactly like "lost mid-call, outcome unknown". **Fix: the shim sends `hello` on every new connection and only counts it as up after a reply.** After that: `agentyard broker unreachable (/run/agentyard.sock: no broker behind the socket (read …: connection reset by peer))…` |
 | VM created and started **before the host socket existed** | Fine. Calls fail as above until `brokerstub` starts, and then succeed with no VM restart |
-| Broker `kill -9` mid-call (host and VM) | `a2a_wait 20` returned a tool error at the instant of the kill: `lost the smolmesh broker connection mid-call after 3s (broker closed the connection). The host may have restarted; this call's outcome is unknown. Retry (the next call reconnects)`. Calls made while the broker was down failed fast. **The first call after the restart succeeded on the same shim and the same MCP session.** The restarted broker removes and recreates the socket file, and smolvm's proxy reaches the new listener (it evidently dials the host path for each guest connection) |
+| Broker `kill -9` mid-call (host and VM) | `a2a_wait 20` returned a tool error at the instant of the kill: `lost the agentyard broker connection mid-call after 3s (broker closed the connection). The host may have restarted; this call's outcome is unknown. Retry (the next call reconnects)`. Calls made while the broker was down failed fast. **The first call after the restart succeeded on the same shim and the same MCP session.** The restarted broker removes and recreates the socket file, and smolvm's proxy reaches the new listener (it evidently dials the host path for each guest connection) |
 | Shim `kill -9` inside the VM mid-call | MCP client: `connection closed: calling "tools/call": EOF`. Broker: `conn=3 closed (EOF); abandoning 1 in-flight request(s)` within 1 ms, and it aborts the wait. A new shim worked at once. `calls_total` carried on from the broker (5 → 7), so the state lived in the broker and the shim restart lost nothing |
 | Host end of the transport (`smolvm-bin machine exec`) `kill -9` mid-call | The guest shim dies with it, with no orphan left in `ps`. The broker sees EOF, and the client sees EOF. The real process is `…/libexec/smolvm-bin machine exec …`, because the Homebrew `smolvm` wrapper execs it. A `pkill -f 'smolvm machine exec'` matches nothing: watch for this when supervising |
 | Client closes stdin (normal MCP shutdown) | The shim logs `stdin closed, exiting` and exits in 1–6 ms. The broker closes the connection |
@@ -134,7 +134,7 @@ These sources were fetched on 2026-12-17. The host has Claude Code `2.1.351`.
 
 ## Proposed plan changes
 
-1. **§4.2 Synchronous:** replace "limited by the harness's MCP tool timeout … smolmesh switches to async if the wait runs too long" with the real limits. Stdio has no per-request limit, a 30 min *idle* limit reset by progress (if Claude sends a token, still pending), and a 28 h cap. And: "In an interactive session Claude Code backgrounds any MCP call still running after 2 min (`CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS`). Claude keeps working and gets the reply when the call returns." Decide whether smolmesh sets `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0` in agent VMs to get true blocking, or leans on backgrounding. Backgrounding looks better: it's async without needing P2 typing for the reply.
+1. **§4.2 Synchronous:** replace "limited by the harness's MCP tool timeout … agentyard switches to async if the wait runs too long" with the real limits. Stdio has no per-request limit, a 30 min *idle* limit reset by progress (if Claude sends a token, still pending), and a 28 h cap. And: "In an interactive session Claude Code backgrounds any MCP call still running after 2 min (`CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS`). Claude keeps working and gets the reply when the call returns." Decide whether agentyard sets `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0` in agent VMs to get true blocking, or leans on backgrounding. Backgrounding looks better: it's async without needing P2 typing for the reply.
 2. **§4.2:** the broker sends progress at most every 60 s on every waiting `a2a_send_task` (10 s in the spike). It's cheap and guards the idle timer. The broker should also cap `wait` below the idle limit and return `{status: working, task_id}` instead of letting Claude abort the call.
 3. **§4.2 / §11:** consider the **MCP tasks extension** for `a2a_send_task`. Claude Code already handles tasks: `/tasks`, `tasks/cancel`, no time limit. It maps onto A2A `SendMessage`/`GetTask`/`CancelTask`, but Go SDK v1.9.1 doesn't implement it yet (roadmap SEP-1686).
 4. **Wire format (spikes/README.md, §5):** add a `hello` request as the first message on every connection. The broker replies with the agent name (from the socket path). It's needed because **inside a smolvm guest, `connect()` on a `--mount-socket` path succeeds even when the host isn't listening**. Add `progress` (broker → shim, `{id, progress, total, message}`) and `cancel` (shim → broker, `{id}`) notifications as used here.
@@ -146,7 +146,7 @@ These sources were fetched on 2026-12-17. The host has Claude Code `2.1.351`.
 - Part 2 (needs a login): T1 to T6 in `claude-timeout-test.md`. The biggest question is whether Claude sends `progressToken`.
 - Does `Esc` or `/tasks` stop on a plain MCP call send `notifications/cancelled`, or does it only stop waiting? This decides whether the broker can rely on `cancel`.
 - Under auto-backgrounding, does a backgrounded MCP result reach Claude while it's idle at the prompt (does it start a new turn?) or only at its next turn?
-- After a VM stop and start, does the guest `/run/smolmesh.sock` keep working? P3 covers this, and it wasn't retested here.
+- After a VM stop and start, does the guest `/run/agentyard.sock` keep working? P3 covers this, and it wasn't retested here.
 
 ---
 
@@ -158,10 +158,10 @@ Claude Code `2.1.351`, logged in inside the VM (projected access token, `--model
 
 ```sh
 cd spikes/04-mcp-bridge
-# guestbin/ (mounted at /opt/smolmesh): shim, mcp-tee.sh, mcp-<tag>.json (tags a1..a5, b1)
-#   mcp-tee.sh <tag> runs the shim with SMOLMESH_SHIM_LOG=/state/shim-<tag>.log and copies the raw
+# guestbin/ (mounted at /opt/agentyard): shim, mcp-tee.sh, mcp-<tag>.json (tags a1..a5, b1)
+#   mcp-tee.sh <tag> runs the shim with AGENTYARD_SHIM_LOG=/state/shim-<tag>.log and copies the raw
 #   MCP stdio to /state/mcp-<tag>.in.log (Claude → shim) and /state/mcp-<tag>.out.log (shim → Claude)
-#   mcp-<tag>.json: {"mcpServers":{"smolmesh":{"command":"/opt/smolmesh/mcp-tee.sh","args":["<tag>"]}}}
+#   mcp-<tag>.json: {"mcpServers":{"agentyard":{"command":"/opt/agentyard/mcp-tee.sh","args":["<tag>"]}}}
 cp -R ../_fixtures/frontend/. part2/ws-a/; cp -R ../_fixtures/frontend/. part2/ws-b/
 caffeinate -i -t 14400 &                                   # part 1: host sleep stalls every timer
 ./bin/brokerstub -every 10s sm-p4-a > logs/part2/broker-a.log 2>&1 &
@@ -169,12 +169,12 @@ caffeinate -i -t 14400 &                                   # part 1: host sleep 
 for v in a b; do
   WITH_CLAUDE_TOKEN=1 ../05-templates-state/mkagent.sh sm-p4-$v part2/ws-$v \
     --allow-host api.anthropic.com --allow-host claude.ai --allow-host platform.claude.com --allow-host claude.com \
-    -v $PWD/guestbin:/opt/smolmesh:ro
+    -v $PWD/guestbin:/opt/agentyard:ro
 done
 rex new sm-p4 --window shell
 # part2/launch.sh <tag> <vm> [ENV=VAL…] opens a Rex window running:
 #   smolvm machine exec -it --name <vm> [-e ENV=VAL…] -- claude --model haiku --strict-mcp-config \
-#     --mcp-config /opt/smolmesh/mcp-<tag>.json --allowedTools mcp__smolmesh__a2a_wait,mcp__smolmesh__a2a_ping \
+#     --mcp-config /opt/agentyard/mcp-<tag>.json --allowedTools mcp__agentyard__a2a_wait,mcp__agentyard__a2a_ping \
 #     --debug-file /state/debug-<tag>.log
 ./part2/launch.sh a1 sm-p4-a                                                   # defaults
 ./part2/launch.sh a2 sm-p4-a CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0              # held
@@ -185,12 +185,12 @@ rex new sm-p4 --window shell
 rex block call -s sm-p4 -b <tag> resize '{"columns":110,"rows":45}'
 # first launch per state dir: theme (enter), security notes (enter), trust /workspace (down, enter;
 # the default selection is "No, exit")
-rex send -s sm-p4 -b a1 'Call the smolmesh a2a_wait tool once with seconds=180 and progress=true. When it returns, print the raw tool result verbatim.'
+rex send -s sm-p4 -b a1 'Call the agentyard a2a_wait tool once with seconds=180 and progress=true. When it returns, print the raw tool result verbatim.'
 rex send-key -s sm-p4 -b a1 enter
 rex capture -s sm-p4 -b a1 --trim
 ```
 
-Every prompt had the same shape: "Call the smolmesh a2a_wait tool once with seconds=N and progress=P. Print the raw tool result verbatim, or the exact error text if it failed. Do not retry." Esc and Ctrl-C were sent with `rex send-key … escape` / `ctrl+c`. The broker was killed with `kill -9 $(pgrep -f 'bin/brokerstub -every 10s sm-p4-b')` and restarted with the same command. Raw logs: `logs/part2/` (broker logs, timeline, MCP stdio copies, shim logs, the `smolmesh` lines of each Claude debug log).
+Every prompt had the same shape: "Call the agentyard a2a_wait tool once with seconds=N and progress=P. Print the raw tool result verbatim, or the exact error text if it failed. Do not retry." Esc and Ctrl-C were sent with `rex send-key … escape` / `ctrl+c`. The broker was killed with `kill -9 $(pgrep -f 'bin/brokerstub -every 10s sm-p4-b')` and restarted with the same command. Raw logs: `logs/part2/` (broker logs, timeline, MCP stdio copies, shim logs, the `agentyard` lines of each Claude debug log).
 
 ## Results
 
@@ -211,19 +211,19 @@ Across all six sessions: 12 `server/discover`, 6 `subscriptions/listen`, 6 `tool
 
 | Run | Settings | What happened | Evidence |
 |---|---|---|---|
-| a1: wait 180 s, progress | defaults | 0–120 s: tool row `● Calling smolmesh · 48s… ⎿ waited 40s of 180s (22%)`. **At 120 s it moved to the background** and the turn ended: Claude said "moved to the background as task kstrsmzou … I'll print the raw result verbatim when the completion notification arrives". Status line `1 MCP task · ↓ to manage`. **At 180 s Claude started a new turn by itself**: `● MCP task kstrsmzou (smolmesh/a2a_wait) completed.` then printed the result | tool_result at 120 s (transcript): `MCP tool "smolmesh/a2a_wait" is still running after 120s. It was moved to the background as task kstrsmzou and keeps running; you'll receive a notification with the result when it completes. You can keep working in the meantime. To stop it, use TaskStop with task_id "kstrsmzou". Note: it does not survive exiting this session.` At 180 s a `<task-notification><task-id>kstrsmzou</task-id><status>completed</status>…<result>{…}` was enqueued, and the next API request carries `cc_turn_origin=task_notification` |
+| a1: wait 180 s, progress | defaults | 0–120 s: tool row `● Calling agentyard · 48s… ⎿ waited 40s of 180s (22%)`. **At 120 s it moved to the background** and the turn ended: Claude said "moved to the background as task kstrsmzou … I'll print the raw result verbatim when the completion notification arrives". Status line `1 MCP task · ↓ to manage`. **At 180 s Claude started a new turn by itself**: `● MCP task kstrsmzou (agentyard/a2a_wait) completed.` then printed the result | tool_result at 120 s (transcript): `MCP tool "agentyard/a2a_wait" is still running after 120s. It was moved to the background as task kstrsmzou and keeps running; you'll receive a notification with the result when it completes. You can keep working in the meantime. To stop it, use TaskStop with task_id "kstrsmzou". Note: it does not survive exiting this session.` At 180 s a `<task-notification><task-id>kstrsmzou</task-id><status>completed</status>…<result>{…}` was enqueued, and the next API request carries `cc_turn_origin=task_notification` |
 | a2: wait 180 s, progress | `AUTO_BACKGROUND_MS=0` | **Held the turn for the whole call**: `✻ Churned for 3m 4s`, result printed in the same turn, no background task | debug: `still running (150s elapsed)` … `completed successfully in 3m 0s` |
-| a3: wait 120 s, **no** progress | `IDLE_TIMEOUT=60000`, `AUTO_BG=0` | **Failed at 60 s** with a tool error | debug `12:12:15.826 Tool 'a2a_wait' aborting: no response or progress notification for 60s (idle timeout 60s)`; tool error: `MCP server "smolmesh" tool "a2a_wait" sent no response or progress for 60s; aborting. If this server is configured in your MCP settings, set a per-server "timeout" (ms) to allow longer silent runs for just this server; otherwise set CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT (ms) globally (0 disables).` **No `notifications/cancelled` was sent**: the broker ran on and finished the wait at 120 s (`conn=2 id=2 a2a_wait done after 2m0.001s`), and the shim wrote the result to a request Claude had dropped |
+| a3: wait 120 s, **no** progress | `IDLE_TIMEOUT=60000`, `AUTO_BG=0` | **Failed at 60 s** with a tool error | debug `12:12:15.826 Tool 'a2a_wait' aborting: no response or progress notification for 60s (idle timeout 60s)`; tool error: `MCP server "agentyard" tool "a2a_wait" sent no response or progress for 60s; aborting. If this server is configured in your MCP settings, set a per-server "timeout" (ms) to allow longer silent runs for just this server; otherwise set CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT (ms) globally (0 disables).` **No `notifications/cancelled` was sent**: the broker ran on and finished the wait at 120 s (`conn=2 id=2 a2a_wait done after 2m0.001s`), and the shim wrote the result to a request Claude had dropped |
 | a3: wait 120 s, progress every 10 s | same | **Survived**: `{"broker":{…,"progress_sent":11,…,"waited_s":120.001…},"progress_token_present":true,"shim_elapsed_ms":120001}` | progress resets the idle timer |
-| a5: wait 300 s, no progress | `IDLE_TIMEOUT=150000`, auto-background on | Backgrounded at 120 s, then **the idle timer still fired at 150 s, in the background**: new turn `● MCP task k0oo14zgo (smolmesh/a2a_wait) failed.` `Task failed: MCP server "smolmesh" tool "a2a_wait" sent no response or progress for 150s; aborting. …` Again no cancel: broker `done after 5m0.002s` | idle timeout applies to background tasks too |
-| a4: wait 1900 s, no progress | `AUTO_BG=0`, **default idle** | **Failed at exactly 1800 s** (30 min): `MCP server "smolmesh" tool "a2a_wait" sent no response or progress for 1800s; aborting. …` | debug `12:45:12.406Z Tool 'a2a_wait' aborting: no response or progress notification for 1800s (idle timeout 1800s)`. No cancel reached the broker (conn=4 has no cancel or abort line) |
+| a5: wait 300 s, no progress | `IDLE_TIMEOUT=150000`, auto-background on | Backgrounded at 120 s, then **the idle timer still fired at 150 s, in the background**: new turn `● MCP task k0oo14zgo (agentyard/a2a_wait) failed.` `Task failed: MCP server "agentyard" tool "a2a_wait" sent no response or progress for 150s; aborting. …` Again no cancel: broker `done after 5m0.002s` | idle timeout applies to background tasks too |
+| a4: wait 1900 s, no progress | `AUTO_BG=0`, **default idle** | **Failed at exactly 1800 s** (30 min): `MCP server "agentyard" tool "a2a_wait" sent no response or progress for 1800s; aborting. …` | debug `12:45:12.406Z Tool 'a2a_wait' aborting: no response or progress notification for 1800s (idle timeout 1800s)`. No cancel reached the broker (conn=4 has no cancel or abort line) |
 | b1: wait 120 s, **Esc** at 11 s | defaults | UI: `No result recorded for 1 call` / `Interrupted · What should Claude do instead?`. **Claude sent `notifications/cancelled`**, the shim sent `cancel`, the broker aborted | in: `{"method":"notifications/cancelled","params":{"requestId":2,"reason":"AbortError: user-cancel",…}}`; shim `id=2 a2a_wait cancelled by MCP client after 11.137s`; broker `cancel id=2` / `a2a_wait aborted after 11.135s (context canceled)` (0.2 ms apart). The next `a2a_ping` used the same connection (conn=1). Haiku later described the call as "rejected", not cancelled |
 | b1: **Ctrl-C** at 12 s | defaults | Same as Esc: `notifications/cancelled` `reason":"AbortError: user-cancel"`, broker `cancel id=4` / `aborted after 12.371s` | |
-| a5: wait 400 s, progress; after backgrounding, "Stop that task with TaskStop" | defaults | `● Stop Task ⎿ smolmesh/a2a_wait · stopped`. **TaskStop also sends `notifications/cancelled`** (`"reason":"AbortError: The operation was aborted."`), broker `cancel id=3` / `aborted after 2m14.694s`. Claude: "The stop is fire-and-forget, so the MCP server hasn't confirmed it" | |
-| b1: wait 120 s, broker `kill -9` at 28 s | defaults | Tool error in-turn: `lost the smolmesh broker connection mid-call after 28s (broker closed the connection). The host may have restarted; this call's outcome is unknown. Retry (the next call reconnects)`. Claude didn't retry (as told) and said the outcome is unknown. `a2a_ping` while down: `smolmesh broker unreachable (/run/smolmesh.sock: no broker behind the socket (read unix @->/run/smolvm/published-sockets/6100.sock: read: connection reset by peer)). The host side is down or restarting; nothing was sent. Retry in a few seconds`. **After the restart, the next `a2a_ping` succeeded** on the same shim and Claude session (`calls_total":1`, the stub lost its state as expected) | broker-b.log |
-| b1: wait 300 s, progress, broker `kill -9` at 153 s (backgrounded) | defaults | New turn by itself: `● MCP task kviz9gndt (smolmesh/a2a_wait) failed.` `Task failed: lost the smolmesh broker connection mid-call after 2m33s (broker closed the connection). …` After restarting the broker, `a2a_ping` succeeded | |
-| a1: wait 400 s, progress; after backgrounding, `/exit` | defaults | Claude asked first: `Background work is running · The following will stop when you exit: MCP task · smolmesh/a2a_wait` with `1. Exit and stop tasks / 2. Move to background and exit / 3. Stay`. With 1, Claude closed the shim's stdin. No `notifications/cancelled` was written, but the SDK cancelled the handler on stdin close, so the broker still got `cancel id=5` / `aborted after 2m21.086s`, then `closed (EOF)` | shim: `cancelled by MCP client after 2m21.086s`, `stdin closed, exiting` |
-| a1: wait 600 s, progress | defaults | Backgrounded at 120 s (task kzolkgkll). At 3 min a new prompt "read README.md and tell me its first line, then call a2a_ping" ran normally **while the wait was in flight** (concurrent call on the same shim). The task panel (`↓`, `enter`) showed `smolmesh/a2a_wait · MCP task · Status: working · 60% · waited 360s of 600s · Runtime: 4m 9s · x to stop`. At 600 s: `● MCP task kzolkgkll (smolmesh/a2a_wait) completed.` and the result `{"broker":{…,"progress_sent":59,…,"waited_s":600.002…},"progress_token_present":true,"shim_elapsed_ms":600005}` in a new turn | broker `conn=1 id=3 a2a_wait done after 10m0.001s, 59 progress sent` |
+| a5: wait 400 s, progress; after backgrounding, "Stop that task with TaskStop" | defaults | `● Stop Task ⎿ agentyard/a2a_wait · stopped`. **TaskStop also sends `notifications/cancelled`** (`"reason":"AbortError: The operation was aborted."`), broker `cancel id=3` / `aborted after 2m14.694s`. Claude: "The stop is fire-and-forget, so the MCP server hasn't confirmed it" | |
+| b1: wait 120 s, broker `kill -9` at 28 s | defaults | Tool error in-turn: `lost the agentyard broker connection mid-call after 28s (broker closed the connection). The host may have restarted; this call's outcome is unknown. Retry (the next call reconnects)`. Claude didn't retry (as told) and said the outcome is unknown. `a2a_ping` while down: `agentyard broker unreachable (/run/agentyard.sock: no broker behind the socket (read unix @->/run/smolvm/published-sockets/6100.sock: read: connection reset by peer)). The host side is down or restarting; nothing was sent. Retry in a few seconds`. **After the restart, the next `a2a_ping` succeeded** on the same shim and Claude session (`calls_total":1`, the stub lost its state as expected) | broker-b.log |
+| b1: wait 300 s, progress, broker `kill -9` at 153 s (backgrounded) | defaults | New turn by itself: `● MCP task kviz9gndt (agentyard/a2a_wait) failed.` `Task failed: lost the agentyard broker connection mid-call after 2m33s (broker closed the connection). …` After restarting the broker, `a2a_ping` succeeded | |
+| a1: wait 400 s, progress; after backgrounding, `/exit` | defaults | Claude asked first: `Background work is running · The following will stop when you exit: MCP task · agentyard/a2a_wait` with `1. Exit and stop tasks / 2. Move to background and exit / 3. Stay`. With 1, Claude closed the shim's stdin. No `notifications/cancelled` was written, but the SDK cancelled the handler on stdin close, so the broker still got `cancel id=5` / `aborted after 2m21.086s`, then `closed (EOF)` | shim: `cancelled by MCP client after 2m21.086s`, `stdin closed, exiting` |
+| a1: wait 600 s, progress | defaults | Backgrounded at 120 s (task kzolkgkll). At 3 min a new prompt "read README.md and tell me its first line, then call a2a_ping" ran normally **while the wait was in flight** (concurrent call on the same shim). The task panel (`↓`, `enter`) showed `agentyard/a2a_wait · MCP task · Status: working · 60% · waited 360s of 600s · Runtime: 4m 9s · x to stop`. At 600 s: `● MCP task kzolkgkll (agentyard/a2a_wait) completed.` and the result `{"broker":{…,"progress_sent":59,…,"waited_s":600.002…},"progress_token_present":true,"shim_elapsed_ms":600005}` in a new turn | broker `conn=1 id=3 a2a_wait done after 10m0.001s, 59 progress sent` |
 | a2: wait 600 s, progress | `AUTO_BG=0` | Held one turn for the whole call: `✻ Sautéed for 10m 3s`, result `{…"progress_sent":59,…"waited_s":600.001177},"progress_token_present":true,"shim_elapsed_ms":600002}`. The UI showed `waited Ns of 600s (P%)` under the tool row throughout | broker `conn=3 id=3 … done after 10m0.001s, 59 progress sent`; debug `completed successfully in 10m 0s` |
 
 Claude's debug log prints `Tool 'a2a_wait' still running (Ns elapsed)` every 30 s. It logs nothing explicit at the backgrounding moment. The idle abort is logged as above.
@@ -236,7 +236,7 @@ Claude's debug log prints `Tool 'a2a_wait' still running (Ns elapsed)` every 30 
 4. **Esc, Ctrl-C and TaskStop all send `notifications/cancelled`** (`AbortError: user-cancel` for Esc and Ctrl-C, `AbortError: The operation was aborted.` for TaskStop). The shim turned each into a broker `cancel` within 0.2 ms, and the broker aborted. `/exit` while a task runs asks first. "Exit and stop tasks" sends no `notifications/cancelled` but closes the shim's stdin, and the shim turns that into a `cancel` too. The session and the shim connection stay usable after Esc, Ctrl-C and TaskStop. **Only the idle-timeout abort is silent.**
 5. **10-minute wait, end to end through Claude: done, both ways.** Backgrounded (default): reply delivered in a new turn at 600 s, 59/59 progress relayed, the agent usable meanwhile. Held (`AUTO_BACKGROUND_MS=0`): one 10 min 3 s turn with live progress in the tool row.
 6. **Tasks extension: Claude offers it, the server doesn't, and Claude falls back cleanly.** Claude advertises `clientCapabilities.extensions["io.modelcontextprotocol/tasks"]`. The Go SDK v1.9.1 server declares only `logging` and `tools`, so Claude sends plain `tools/call` (no `task` field, no `tasks/*` calls) and does its own client-side backgrounding. The "MCP task" ids (`kstrsmzou`…) are Claude's, not the server's. No errors or warnings.
-7. **Broker restart mid-wait:** the call ends at once with the shim's error ("lost the smolmesh broker connection mid-call after 28s … outcome is unknown. Retry (the next call reconnects)"), in-turn if held, or as a `Task failed:` notification in a new turn if backgrounded. Claude follows the text: it reports the outcome as unknown and only retries if allowed. While the broker is down, calls fail in milliseconds with "unreachable … nothing was sent". **The first call after the restart succeeds** on the same shim and Claude session, with no restart of anything.
+7. **Broker restart mid-wait:** the call ends at once with the shim's error ("lost the agentyard broker connection mid-call after 28s … outcome is unknown. Retry (the next call reconnects)"), in-turn if held, or as a `Task failed:` notification in a new turn if backgrounded. Claude follows the text: it reports the outcome as unknown and only retries if allowed. While the broker is down, calls fail in milliseconds with "unreachable … nothing was sent". **The first call after the restart succeeds** on the same shim and Claude session, with no restart of anything.
 
 ## Proposed plan changes
 
@@ -244,7 +244,7 @@ Claude's debug log prints `Tool 'a2a_wait' still running (Ns elapsed)` every 30 
 
 > **`wait=true` (the default for scenario 1): wait in the call, hand off to the background at 2 min.** Interactive Claude always sends a progress token and moves any MCP call still running after 120 s to a background task. So a delegation that finishes within 2 min returns inside frontend's turn, like a subagent call. A longer one becomes a Claude background task: frontend stays usable, and when backend replies, the result arrives as a task notification that starts a new frontend turn by itself (P4). That is async delivery without typing into the pane, so it needs none of the §3 guards.
 >
-> - smolmesh leaves `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` at its default (120000). Setting it to `0` holds the turn for the whole delegation (verified for 10 min), which locks the pane, and Esc then cancels the wait. Leave `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` unset (30 min on stdio) and set no per-server `timeout` (it caps the whole call even with progress).
+> - agentyard leaves `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` at its default (120000). Setting it to `0` holds the turn for the whole delegation (verified for 10 min), which locks the pane, and Esc then cancels the wait. Leave `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` unset (30 min on stdio) and set no per-server `timeout` (it caps the whole call even with progress).
 > - While a call waits, the broker sends a `progress` notification **every 30 s** (P4 used 10 s, and survived a 60 s idle limit). The message is the peer's live state (`backend: working · turn 3 · 4m12s`). Send `total` only when it's meaningful, because the UI shows `progress/total` as a percentage.
 > - **The wait is capped at `timeout` (default 30 min, at most 60 min).** At the cap the broker returns a normal result `{status: "working", task_id, note: "still running; the reply will be delivered to you"}`, never an error. The reply then goes out by §3.
 > - **The waiter is not the task.** The broker owns the task. The call is only one way to deliver the reply. When the waiter is gone, the reply goes out by §3 (async delivery) instead. Gone means: a `cancel` (Esc, Ctrl-C and TaskStop all send `notifications/cancelled`, and `/exit` → "Exit and stop tasks" closes stdin, which the shim turns into `cancel`), the connection closing (shim or exec died; background tasks don't survive a Claude exit), or a broker restart. A `cancel` stops the waiting only; it does **not** `CancelTask` the peer. Cancelling backend's work takes an explicit `a2a_cancel_task(task_id)`.
@@ -264,7 +264,7 @@ Claude's debug log prints `Tool 'a2a_wait' still running (Ns elapsed)` every 30 
 ## Open questions
 
 - **A task notification while a human is typing in the pane.** It is queued (`queue-operation enqueue`) and starts a turn when Claude is idle. Whether it waits for a half-typed prompt, or what happens if the human submits first, wasn't tested. P2/§3 should check it: it's the one way this path can still interrupt a human.
-- **"Move to background and exit"** (the `/exit` dialog's option 2 while an MCP task runs) wasn't tried. Inside `machine exec -it` it's unclear what keeps running, or where. smolmesh shouldn't depend on it.
+- **"Move to background and exit"** (the `/exit` dialog's option 2 while an MCP task runs) wasn't tried. Inside `machine exec -it` it's unclear what keeps running, or where. agentyard shouldn't depend on it.
 - Does `claude --continue` after a restart know about a task that was in the background? Probably not. The §3 fallback covers it either way.
 - The `MCP_TOOL_TIMEOUT` 28 h cap wasn't tested, and doesn't matter with a 30–60 min broker cap.
 - `progress` without `total`: how the UI shows it wasn't checked (the stub always sends `total`).

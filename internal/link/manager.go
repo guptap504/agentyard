@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Local is the daemon, as the link sees it. Every name passed is a host's
@@ -137,7 +137,7 @@ type peer struct {
 	stop     context.CancelFunc // its dial loop; nil when it doesn't dial
 	wake     chan struct{}
 
-	build Build // its smolmesh, from its last hello
+	build Build // its agentyard, from its last hello
 
 	inInc string // the host's cards: its incarnation, version and set
 	inVer int64
@@ -213,7 +213,7 @@ func (m *Manager) sync(ctx context.Context) {
 	}
 	for name, p := range m.peers {
 		h, ok := want[name]
-		if ok && h.URL == p.cfg.URL && slices.Equal(h.SSHArgs, p.cfg.SSHArgs) && h.Smolmesh == p.cfg.Smolmesh && h.Home == p.cfg.Home && h.NoAutostart == p.cfg.NoAutostart {
+		if ok && h.URL == p.cfg.URL && slices.Equal(h.SSHArgs, p.cfg.SSHArgs) && h.Agentyard == p.cfg.Agentyard && h.Home == p.cfg.Home && h.NoAutostart == p.cfg.NoAutostart {
 			continue
 		}
 		if p.stop != nil {
@@ -385,10 +385,10 @@ func (m *Manager) dialOnce(ctx context.Context, p *peer) (time.Duration, error) 
 		}
 		switch {
 		case r.HostID == m.hostID:
-			res <- fmt.Errorf("%s is this smolmesh home (same host id): hosts.%s points back at this machine", p.name, p.name)
+			res <- fmt.Errorf("%s is this agentyard home (same host id): hosts.%s points back at this machine", p.name, p.name)
 			return
 		case r.Proto < MinProto:
-			res <- fmt.Errorf("%s speaks link protocol %d, and this smolmesh needs %d or later: upgrade smolmesh there", p.name, r.Proto, MinProto)
+			res <- fmt.Errorf("%s speaks link protocol %d, and this agentyard needs %d or later: upgrade agentyard there", p.name, r.Proto, MinProto)
 			return
 		}
 		// Hello is done here, in the read loop: the host's first requests
@@ -437,7 +437,7 @@ func (m *Manager) dialOnce(ctx context.Context, p *peer) (time.Duration, error) 
 	return time.Since(start), nil
 }
 
-// Serve takes the links other hosts open (through `smolmesh link --stdio`
+// Serve takes the links other hosts open (through `agentyard link --stdio`
 // on this host) until ctx ends.
 func (m *Manager) Serve(ctx context.Context, ln net.Listener) {
 	go func() { <-ctx.Done(); ln.Close() }()
@@ -518,10 +518,10 @@ func (m *Manager) onHello(s *session, msg *wire.Message) {
 	}
 	switch {
 	case h.Proto < MinProto || h.MinProto > Proto:
-		refuse(CodeRefused, "link protocol %d–%d isn't supported here (%s speaks %d–%d): run the same smolmesh version on both hosts", h.MinProto, h.Proto, self, MinProto, Proto)
+		refuse(CodeRefused, "link protocol %d–%d isn't supported here (%s speaks %d–%d): run the same agentyard version on both hosts", h.MinProto, h.Proto, self, MinProto, Proto)
 		return
 	case h.HostID == m.hostID:
-		refuse(CodeRefused, "that's this smolmesh home: a host can't link to itself")
+		refuse(CodeRefused, "that's this agentyard home: a host can't link to itself")
 		return
 	}
 	p := m.peer(h.Name)
@@ -562,7 +562,7 @@ func (m *Manager) register(p *peer, s *session, hostID, inc, theirName string, b
 	}
 	m.o.Log.Info("link: up with "+p.name, "host", p.name, "direction", dir, "host_id", hostID, "restarted", restarted, "superseded", old != nil, "queued", p.out.len())
 	if newHome {
-		m.o.Log.Warn("link: "+p.name+" is a different smolmesh home than before (its host id changed)", "host", p.name, "host_id", hostID)
+		m.o.Log.Warn("link: "+p.name+" is a different agentyard home than before (its host id changed)", "host", p.name, "host_id", hostID)
 	}
 	go s.keepalive(m.o.Keepalive, m.o.Misses)
 	go p.out.pump(s, m.o.Window)
@@ -850,7 +850,7 @@ func (m *Manager) SendReply(host string, p ReplyParams) error {
 	return pr.out.put(p.Key, MethodReply, p)
 }
 
-// SendKill queues smolmesh kill of a trace (this side's form) for host.
+// SendKill queues agentyard kill of a trace (this side's form) for host.
 func (m *Manager) SendKill(host, trace string) error {
 	pr := m.peer(host)
 	if pr == nil {
@@ -897,7 +897,7 @@ func (m *Manager) Control(ctx context.Context, host string, p ControlParams) (js
 	s := m.current(pr)
 	switch {
 	case s == nil:
-		return nil, fmt.Errorf("the link to %s is down (smolmesh status shows why)", host)
+		return nil, fmt.Errorf("the link to %s is down (agentyard status shows why)", host)
 	case !s.dialed:
 		return nil, fmt.Errorf("%s dialled in to this host, and a host only takes open and shell from the host that dials it: give %s a url under hosts: here", host, host)
 	}
@@ -923,7 +923,7 @@ func (m *Manager) Up(host string) (bool, time.Time) {
 	return p.cur != nil, p.since
 }
 
-// Status is one link, for smolmesh status.
+// Status is one link, for agentyard status.
 type Status struct {
 	Host      string        `json:"host"`
 	URL       string        `json:"url,omitempty"`
@@ -938,7 +938,7 @@ type Status struct {
 	HostID    string        `json:"host_id,omitempty"`
 	Sessions  int           `json:"sessions"`
 	Resends   int64         `json:"resends"`
-	Build     Build         `json:"build"` // its smolmesh, as its last hello said
+	Build     Build         `json:"build"` // its agentyard, as its last hello said
 }
 
 // Status lists every host's link, by name.

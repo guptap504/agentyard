@@ -36,10 +36,10 @@ func TestNeed(t *testing.T) {
 	if !errors.As(err, &ns) || ns.Path != "/a" {
 		t.Fatalf("need: %v", err)
 	}
-	if want := "not enough disk space to build template 37a054365942: 1.3 GB free on the volume of /a, needs about 3.0 GB; biggest smolmesh items: VM old-agent 0.9 GB, template ff1a6fe0f434 0.3 GB; smolmesh clean frees 2.1 GB"; err.Error() != want {
+	if want := "not enough disk space to build template 37a054365942: 1.3 GB free on the volume of /a, needs about 3.0 GB; biggest agentyard items: VM old-agent 0.9 GB, template ff1a6fe0f434 0.3 GB; agentyard clean frees 2.1 GB"; err.Error() != want {
 		t.Errorf("error:\n%s\nwant:\n%s", err, want)
 	}
-	if ns.Hint() != "smolmesh clean shows what it would remove (2.1 GB); smolmesh clean --yes removes it" {
+	if ns.Hint() != "agentyard clean shows what it would remove (2.1 GB); agentyard clean --yes removes it" {
 		t.Errorf("hint: %s", ns.Hint())
 	}
 	if ns.Enough() || !IsNoSpace(fmt.Errorf("vm: %w", err)) {
@@ -52,7 +52,7 @@ func TestNeed(t *testing.T) {
 	// Enough room, but under 5 GB left after: a warning, no error.
 	calls = 0
 	warn, err := c.Need(context.Background(), "create VM x", GB, GB)
-	if err != nil || !strings.HasPrefix(warn, "low on disk space: about 2.0 GB will be free on the volume of /a after this (under 5.0 GB); smolmesh clean frees 2.1 GB") || calls != 1 {
+	if err != nil || !strings.HasPrefix(warn, "low on disk space: about 2.0 GB will be free on the volume of /a after this (under 5.0 GB); agentyard clean frees 2.1 GB") || calls != 1 {
 		t.Errorf("warn %q, err %v, reclaim calls %d", warn, err, calls)
 	}
 	free = 20 * GB

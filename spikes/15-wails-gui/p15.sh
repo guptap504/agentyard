@@ -1,5 +1,5 @@
 #!/bin/sh
-# p15.sh: helpers for spike P15 (all state under ~/.smolmesh-spike/p15).
+# p15.sh: helpers for spike P15 (all state under ~/.agentyard-spike/p15).
 #   ./p15.sh build              frontend + bindings + .app (wails3 from .bin)
 #   ./p15.sh rex                start the throwaway Rex server and test sessions
 #   ./p15.sh run [env…]         start the app on it (debug socket on)
@@ -9,7 +9,7 @@
 #   ./p15.sh stop               stop the app and the Rex server
 set -eu
 cd "$(dirname "$0")"
-P=$HOME/.smolmesh-spike/p15
+P=$HOME/.agentyard-spike/p15
 SOCK=unix://$P/rx.sock
 R() { rex -S "$SOCK" --autostart=false "$@"; }
 tool() { t=$1; shift; [ -x "$P/bin/$t" ] || { mkdir -p "$P/bin"; swiftc -O "tools/$t.swift" -o "$P/bin/$t"; }; "$P/bin/$t" "$@"; }

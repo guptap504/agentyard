@@ -1,6 +1,6 @@
 package broker
 
-import "github.com/smolmesh/smolmesh/internal/state"
+import "github.com/guptap504/agentyard/internal/state"
 
 // action is what delivery does with the head of an agent's queue.
 type action int
@@ -32,7 +32,7 @@ const (
 type decision struct {
 	Seen             bool // a reply the sender already read (§3 guard 8)
 	AwaitingApproval bool // approval_required and not yet approved
-	Paused           bool // smolmesh pause holds it (all delivery, or its trace)
+	Paused           bool // agentyard pause holds it (all delivery, or its trace)
 	CanSpawn         bool // local, with a harness adapter
 
 	State  state.State
@@ -40,8 +40,8 @@ type decision struct {
 
 	Policy   string // inbound: auto | ask | queue
 	Presence presence
-	Accepted bool // smolmesh accept
-	// Deferred: smolmesh defer put it back until the agent is idle and
+	Accepted bool // agentyard accept
+	// Deferred: agentyard defer put it back until the agent is idle and
 	// nobody is at the pane; Away says nobody has been for DeferQuiet.
 	Deferred bool
 	Away     bool
@@ -58,7 +58,7 @@ func decide(d decision) (action, string) {
 		return actDrop, "the sender already read this reply"
 	}
 	if d.AwaitingApproval {
-		return actHold, "awaiting smolmesh approve"
+		return actHold, "awaiting agentyard approve"
 	}
 	if d.Paused {
 		return actHold, pausedWhy
@@ -66,7 +66,7 @@ func decide(d decision) (action, string) {
 	switch d.State {
 	case state.Stopped:
 		if !d.CanSpawn {
-			return actHold, "stopped, and smolmesh can't start this agent here"
+			return actHold, "stopped, and agentyard can't start this agent here"
 		}
 		return actSpawn, "not running: start it with the message"
 	case state.Building, state.Starting:
@@ -86,13 +86,13 @@ func decide(d decision) (action, string) {
 		return actHold, "state " + string(d.State)
 	}
 
-	// Idle: the inbound policy, unless you handed it over (smolmesh accept)
-	// or put it off (smolmesh defer: typed once you've left the pane).
+	// Idle: the inbound policy, unless you handed it over (agentyard accept)
+	// or put it off (agentyard defer: typed once you've left the pane).
 	switch {
 	case d.Accepted:
 	case d.Deferred:
 		if !d.Away || d.Presence != notFocused {
-			return actHold, "deferred by you: typed in once nobody has been at the pane for a while (smolmesh accept hands it over now)"
+			return actHold, "deferred by you: typed in once nobody has been at the pane for a while (agentyard accept hands it over now)"
 		}
 	default:
 		if d.Presence == sampling {
@@ -100,9 +100,9 @@ func decide(d decision) (action, string) {
 		}
 		switch policyCell(d.Policy, d.Presence) {
 		case actAsk:
-			return actAsk, "you're at the pane: " + d.Policy + " asks first (smolmesh accept)"
+			return actAsk, "you're at the pane: " + d.Policy + " asks first (agentyard accept)"
 		case actHold:
-			return actHold, "inbound queue: held until you hand over (smolmesh accept)"
+			return actHold, "inbound queue: held until you hand over (agentyard accept)"
 		}
 	}
 

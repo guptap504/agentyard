@@ -3,7 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
-	"github.com/smolmesh/smolmesh/internal/buildid"
+	"github.com/guptap504/agentyard/internal/buildid"
 	"net"
 	"os"
 	"os/exec"
@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/checkpoint"
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/checkpoint"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // lifeDaemon is a control.Lifecycle daemon: up makes agents idle after a
@@ -102,7 +102,7 @@ func (d *lifeDaemon) Open(_ context.Context, a string) (control.OpenResult, erro
 		res.SessionID = id
 	}
 	if d.rexVM {
-		res.RexServer = "unix:///h/.smolmesh/rex/" + a + ".sock"
+		res.RexServer = "unix:///h/.agentyard/rex/" + a + ".sock"
 	}
 	return res, nil
 }
@@ -117,7 +117,7 @@ func (d *lifeDaemon) Shell(_ context.Context, p control.ShellParams) (control.Sh
 	}
 	res := control.ShellResult{OpenResult: control.OpenResult{Session: p.Agent, SessionID: "session:1"}, Window: label, WindowID: "window:7", Block: "block:7", Host: p.Host}
 	if d.rexVM {
-		res.RexServer = "unix:///h/.smolmesh/rex/" + p.Agent + ".sock"
+		res.RexServer = "unix:///h/.agentyard/rex/" + p.Agent + ".sock"
 	}
 	return res, nil
 }
@@ -174,7 +174,7 @@ func TestLifecycleCommands(t *testing.T) {
 	if !strings.Contains(f.out.String(), "backend: idle (") {
 		t.Errorf("up output = %q", f.out)
 	}
-	f.env.Getenv = func(k string) string { return map[string]string{"SMOLMESH_REX_SERVER": "unix:///tmp/rx.sock"}[k] }
+	f.env.Getenv = func(k string) string { return map[string]string{"AGENTYARD_REX_SERVER": "unix:///tmp/rx.sock"}[k] }
 	if code := f.run("open", "frontend"); code != 0 || !strings.Contains(f.out.String(), "frontend: open in Rex (session frontend)\n") {
 		t.Errorf("open: %d %q %q", code, f.out, f.err)
 	}
@@ -210,7 +210,7 @@ func TestLifecycleCommands(t *testing.T) {
 func TestUpNamed(t *testing.T) {
 	f := newFixture(t)
 	f.env.RexServer = ""
-	f.env.Getenv = func(k string) string { return map[string]string{"SMOLMESH_REX_SERVER": "unix:///tmp/rx.sock"}[k] }
+	f.env.Getenv = func(k string) string { return map[string]string{"AGENTYARD_REX_SERVER": "unix:///tmp/rx.sock"}[k] }
 	d, _ := serveLife(t, f)
 	if code := f.run("up", "--no-wait", "frontend"); code != 0 || f.out.String() != "frontend: starting\n" {
 		t.Errorf("up --no-wait: %d %q %q", code, f.out, f.err)
@@ -229,7 +229,7 @@ func TestNoDaemonNoAutostart(t *testing.T) {
 
 func TestLog(t *testing.T) {
 	f := newFixture(t)
-	dir := filepath.Join(f.home, ".smolmesh")
+	dir := filepath.Join(f.home, ".agentyard")
 	db, err := audit.Open(filepath.Join(dir, "audit.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -259,7 +259,7 @@ func TestLog(t *testing.T) {
 
 func TestResetAndRollback(t *testing.T) {
 	f := newFixture(t)
-	stateDir := filepath.Join(f.home, ".smolmesh", "state", "backend")
+	stateDir := filepath.Join(f.home, ".agentyard", "state", "backend")
 	if err := os.MkdirAll(filepath.Join(stateDir, "claude"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -310,9 +310,9 @@ func TestResetAndRollback(t *testing.T) {
 		t.Fatalf("rollback preview: %d %q", code, f.err)
 	}
 	preview := f.out.String()
-	for _, want := range []string{"smolmesh rollback backend t-1 puts ~/code/backend back to the checkpoint taken before t-1",
+	for _, want := range []string{"agentyard rollback backend t-1 puts ~/code/backend back to the checkpoint taken before t-1",
 		"It removes 1 commit from main:\n  " + agentHead + " agent\n", "main.go | 2 +-", "1 file changed",
-		"kept at refs/smolmesh/undone/t-1", "Nothing changed yet: smolmesh rollback backend t-1 --yes rolls back."} {
+		"kept at refs/agentyard/undone/t-1", "Nothing changed yet: agentyard rollback backend t-1 --yes rolls back."} {
 		if !strings.Contains(preview, want) {
 			t.Errorf("preview lacks %q:\n%s", want, preview)
 		}
@@ -348,7 +348,7 @@ func TestResetAndRollback(t *testing.T) {
 	}
 	undo := f.out.String()[strings.Index(f.out.String(), "To get it back:\n  ")+len("To get it back:\n  "):]
 	undo = strings.TrimSpace(undo)
-	if !strings.Contains(undo, "refs/smolmesh/undone/t-1~1") {
+	if !strings.Contains(undo, "refs/agentyard/undone/t-1~1") {
 		t.Fatalf("undo command = %q", undo)
 	}
 	// The undo command restores the commits and the uncommitted file.

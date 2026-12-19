@@ -162,7 +162,7 @@
       "X-Goog-Api-Key"
     ],
     "tools": 19,
-    "reply": "[{\"functionCall\":{\"args\":{\"toolSummary\":\"ping the broker\"},\"name\":\"mcp_smolmesh_a2a_ping\"}}]"
+    "reply": "[{\"functionCall\":{\"args\":{\"toolSummary\":\"ping the broker\"},\"name\":\"mcp_agentyard_a2a_ping\"}}]"
   },
   {
     "path": "/v1beta/models/gemini-3.1-pro-preview:streamGenerateContent",
@@ -177,6 +177,6 @@
       "X-Goog-Api-Key"
     ],
     "tools": 19,
-    "reply": "[{\"text\":\"DONE mcp_smolmesh_a2a_ping: {\\\"output\\\":\\\"{\\\\\\\"broker\\\\\\\":{\\\\\\\"agent\\\\\\\":\\\\\\\"sm-p9-a\\\\\\\",\\\\\\\"calls_total\\\\\\\":5"
+    "reply": "[{\"text\":\"DONE mcp_agentyard_a2a_ping: {\\\"output\\\":\\\"{\\\\\\\"broker\\\\\\\":{\\\\\\\"agent\\\\\\\":\\\\\\\"sm-p9-a\\\\\\\",\\\\\\\"calls_total\\\\\\\":5"
   }
 ]

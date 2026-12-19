@@ -29,7 +29,7 @@ func cmdCerts(args []string) error {
 	caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	caT := &x509.Certificate{
 		SerialNumber:                big.NewInt(time.Now().UnixNano()),
-		Subject:                     pkix.Name{CommonName: "smolmesh P16 egress CA"},
+		Subject:                     pkix.Name{CommonName: "agentyard P16 egress CA"},
 		NotBefore:                   time.Now().Add(-time.Hour),
 		NotAfter:                    time.Now().AddDate(1, 0, 0),
 		IsCA:                        true,

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // ready is an idle agent nobody is looking at, with every guard passing.
@@ -72,7 +72,7 @@ func TestInboundPolicy(t *testing.T) {
 			if got, why := decide(d); got != c.want {
 				t.Fatalf("decide = %s (%s), want %s", got, why, c.want)
 			}
-			// smolmesh accept hands it over: then only the guards decide.
+			// agentyard accept hands it over: then only the guards decide.
 			d.Accepted = true
 			if got, _ := decide(d); got != actSend {
 				t.Errorf("accepted: %s, want send", got)

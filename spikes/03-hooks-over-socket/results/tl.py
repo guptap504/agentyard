@@ -1,5 +1,5 @@
 import json,sys,os,datetime as dt
-D=os.path.expanduser("~/.smolmesh-spike/p3/run2")
+D=os.path.expanduser("~/.agentyard-spike/p3/run2")
 since=sys.argv[1] if len(sys.argv)>1 else ""
 def T(s): return dt.datetime.fromisoformat(s.replace("Z","+00:00")).astimezone()
 rows=[]

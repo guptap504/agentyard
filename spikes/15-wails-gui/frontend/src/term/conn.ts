@@ -3,7 +3,7 @@
 // bound calls) or a Wails Stream (binary frames over the asset server,
 // input on the same stream).
 import { Events, Stream } from "@wailsio/runtime";
-import * as Mesh from "../../bindings/github.com/smolmesh/smolmesh/spikes/wailsgui/mesh";
+import * as Mesh from "../../bindings/github.com/guptap504/agentyard/spikes/wailsgui/mesh";
 import type { TermWidget } from "./widget";
 
 export type Transport = "stream" | "events";

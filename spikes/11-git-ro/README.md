@@ -8,7 +8,7 @@ An agent can write its project's `.git` (it commits there), so it can plant a co
 
 ## Setup
 
-All scratch is in `~/.smolmesh-spike/p11/` (deleted at the end). The template is an APFS clone (`cp -c`) of `/tmp/e2e-sm/templates/5754b1d78f08.smolmachine`: same content hash, so smolvm reuses that template's storage seed and **no new seed was made** (free space 4143 MB before and after).
+All scratch is in `~/.agentyard-spike/p11/` (deleted at the end). The template is an APFS clone (`cp -c`) of `/tmp/e2e-sm/templates/5754b1d78f08.smolmachine`: same content hash, so smolvm reuses that template's storage seed and **no new seed was made** (free space 4143 MB before and after).
 
 | File | What |
 |---|---|

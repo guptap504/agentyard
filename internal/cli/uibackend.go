@@ -13,19 +13,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/buildid"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/daemon"
-	"github.com/smolmesh/smolmesh/internal/detect"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/rexattach"
-	"github.com/smolmesh/smolmesh/internal/setup"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/ui"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/buildid"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/daemon"
+	"github.com/guptap504/agentyard/internal/detect"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/setup"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/ui"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // uiBackend is ui.Backend over what the commands use, for the desktop app
@@ -44,8 +44,8 @@ type uiBackend struct {
 	specs      map[string]*spec.Spec
 	daemonRex  string
 	defaultRex string // the default Rex server's address, once asked
-	// build is the smolmesh build the daemon should be (buildid.ID; the
-	// GUI, which isn't smolmesh itself, passes the one it ships with).
+	// build is the agentyard build the daemon should be (buildid.ID; the
+	// GUI, which isn't agentyard itself, passes the one it ships with).
 	build string
 	// installs caches the hash of each build host add would copy (by path,
 	// size and time): links are checked against it on every snapshot.
@@ -58,7 +58,7 @@ type install struct {
 	id   string
 }
 
-// outdated says whether a linked host runs another smolmesh than the one
+// outdated says whether a linked host runs another agentyard than the one
 // Update would copy there (this CLI, or its linux-<arch> build). A daemon
 // whose hello has no build predates them, so it's outdated too. A host
 // this build can't install (no such binary here) isn't judged.
@@ -361,7 +361,7 @@ func (b *uiBackend) sessionServer(ctx context.Context, sp *spec.Spec, daemonRex 
 func (b *uiBackend) src(ctx context.Context) (registry.Source, error) {
 	src, err := b.env.Dial(ctx, b.env.dir())
 	if errors.Is(err, registry.ErrNoDaemon) {
-		return nil, errors.New("the daemon isn't running: starting an agent starts it (or smolmesh up)")
+		return nil, errors.New("the daemon isn't running: starting an agent starts it (or agentyard up)")
 	}
 	return src, err
 }
@@ -440,7 +440,7 @@ func (b *uiBackend) messenger(ctx context.Context) (messenger, error) {
 	}
 	m, ok := src.(messenger)
 	if !ok {
-		return nil, errors.New("this daemon can't show or send tasks: smolmesh daemon restart")
+		return nil, errors.New("this daemon can't show or send tasks: agentyard daemon restart")
 	}
 	return m, nil
 }
@@ -497,7 +497,7 @@ func (b *uiBackend) PlanAdd(ctx context.Context, req ui.AddRequest) (ui.AddPlan,
 	case req.Toolchains != nil && len(req.Toolchains) == 0:
 		out.Skipped = "none chosen: the template's base only (git, curl, make, a C compiler)"
 	case tp == nil:
-		out.Skipped = "not detected: the folder's .smolmesh.yaml couldn't be read"
+		out.Skipped = "not detected: the folder's .agentyard.yaml couldn't be read"
 	case tp.Skipped != "":
 		out.Skipped = tp.Skipped
 	default:
@@ -686,7 +686,7 @@ func sameSet(a, b []string) bool {
 
 // retool re-runs detection on the agent's folder with these toolchains
 // (nil: what the folder has) and Python environment, and writes what
-// changes (its layers, init and hosts), as smolmesh detect --apply does.
+// changes (its layers, init and hosts), as agentyard detect --apply does.
 func (b *uiBackend) retool(agent string, want []string, python string) error {
 	m, err := config.LoadMesh(b.meshFile(), b.env.UserHome)
 	if err != nil {
@@ -711,9 +711,9 @@ func (b *uiBackend) retool(agent string, want []string, python string) error {
 	if !tp.changed() {
 		return nil
 	}
-	why := "smolmesh (toolchains: " + strings.Join(want, ", ") + ")"
+	why := "agentyard (toolchains: " + strings.Join(want, ", ") + ")"
 	if want == nil {
-		why = "smolmesh (Python: " + python + ")"
+		why = "agentyard (Python: " + python + ")"
 	}
 	return config.SetEntryLists(b.meshFile(), b.env.UserHome, p.Name, tp.entry(p.Name, why),
 		tp.toolchainChanged(), len(tp.AddEgress)+len(tp.DropEgress) > 0)
@@ -753,7 +753,7 @@ func (b *uiBackend) Remove(ctx context.Context, agent string) error {
 	return err
 }
 
-// RestartDaemon restarts the daemon (smolmesh daemon restart): agents keep
+// RestartDaemon restarts the daemon (agentyard daemon restart): agents keep
 // running and the new one adopts them.
 func (b *uiBackend) RestartDaemon(ctx context.Context) (string, error) {
 	old, err := b.env.restartDaemon(ctx)

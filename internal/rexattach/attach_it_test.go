@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// These need a real Rex: SMOLMESH_IT=1 go test ./internal/rexattach
+// These need a real Rex: AGENTYARD_IT=1 go test ./internal/rexattach
 
 type itRex struct {
 	t    *testing.T
@@ -23,8 +23,8 @@ type itRex struct {
 
 func startRex(t *testing.T) *itRex {
 	t.Helper()
-	if os.Getenv("SMOLMESH_IT") != "1" {
-		t.Skip("integration test: set SMOLMESH_IT=1 (needs rex)")
+	if os.Getenv("AGENTYARD_IT") != "1" {
+		t.Skip("integration test: set AGENTYARD_IT=1 (needs rex)")
 	}
 	if _, err := exec.LookPath("rex"); err != nil {
 		t.Skip("no rex on PATH")
@@ -134,7 +134,7 @@ func attachTo(t *testing.T, r *itRex, label string, mod func(*Options)) *session
 	w, h := 100, 30
 	s.size = func() (int, int, error) { mu.Lock(); defer mu.Unlock(); return w, h, nil }
 	s.setSize = func(nw, nh int) { mu.Lock(); w, h = nw, nh; mu.Unlock(); s.resized <- struct{}{} }
-	o := Options{Addr: r.addr, Session: label, Version: "test", In: pr, Out: s.scr, Size: s.size, Resized: s.resized, Title: "smolmesh: " + label}
+	o := Options{Addr: r.addr, Session: label, Version: "test", In: pr, Out: s.scr, Size: s.size, Resized: s.resized, Title: "agentyard: " + label}
 	if mod != nil {
 		mod(&o)
 	}
@@ -177,8 +177,8 @@ func TestITAttachShell(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 
 	s := attachTo(t, r, "sh", nil)
-	s.scr.wait(t, "before")                  // the first paint has the screen
-	s.scr.wait(t, "\x1b]2;smolmesh: sh\x07") // and our title
+	s.scr.wait(t, "before")                   // the first paint has the screen
+	s.scr.wait(t, "\x1b]2;agentyard: sh\x07") // and our title
 	s.type_(t, "stty size; echo hi-$((6*7))\n")
 	s.scr.wait(t, "30 100") // the block took our size
 	s.scr.wait(t, "hi-42")

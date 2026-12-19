@@ -1,6 +1,6 @@
 // Package state is the agent state model (PLAN.md §3): the set of states an
 // agent can be in, and a deterministic machine that combines the four state
-// signals (smolmesh hooks, Claude's OSC 7501 status, Rex child_exited and the
+// signals (agentyard hooks, Claude's OSC 7501 status, Rex child_exited and the
 // screen parse) into one state.
 package state
 
@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// State is an agent's combined state, as shown by `smolmesh list` and used by
+// State is an agent's combined state, as shown by `agentyard list` and used by
 // delivery (§3).
 type State string
 

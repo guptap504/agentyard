@@ -28,7 +28,7 @@ import (
 	"syscall"
 	"time"
 
-	"smolmesh-skeleton/wire"
+	"agentyard-skeleton/wire"
 )
 
 // ---------------------------------------------------------------- config (hard-coded)
@@ -48,13 +48,13 @@ var cfgs = []agentCfg{
 
 var (
 	home, _    = os.UserHomeDir()
-	spikeDir   = filepath.Join(home, ".smolmesh-spike")
+	spikeDir   = filepath.Join(home, ".agentyard-spike")
 	sockDir    = filepath.Join(spikeDir, "agents")
 	skDir      = filepath.Join(spikeDir, "sk") // state files for deliver.sh, block ids, control socket
 	ctlSock    = filepath.Join(skDir, "control.sock")
 	skelDir    string
 	runDir     string
-	branchMode = flag.String("branch-mode", "current", "where backend commits: current | task (smolmesh/<task> branch)")
+	branchMode = flag.String("branch-mode", "current", "where backend commits: current | task (agentyard/<task> branch)")
 	maxWait    = flag.Duration("max-wait", 0, "cap every wait=true call at this (0 = use the caller's timeout); for testing the typed-reply path")
 	progEvery  = flag.Duration("progress", 30*time.Second, "progress interval for waiting a2a_send_task calls")
 	runName    = flag.String("run", "dev", "log directory name under skeleton/logs/")
@@ -275,7 +275,7 @@ func (br *broker) brief(a *agent) string {
 		}
 		peers = append(peers, d)
 	}
-	s := fmt.Sprintf("smolmesh brief (replaces any earlier smolmesh brief): you are `%s`, the agent for the project in /workspace, in a smolmesh mesh of project agents. Peers: %s. "+
+	s := fmt.Sprintf("agentyard brief (replaces any earlier agentyard brief): you are `%s`, the agent for the project in /workspace, in a agentyard mesh of project agents. Peers: %s. "+
 		"When your work needs a change in a peer's project (for example an API change), don't change or work around it yourself: delegate it with the a2a_send_task tool, describing exactly what you need. The peer does the work in its project and replies with a summary (and a commit). Then continue your own work using the reply. "+
 		"Messages that start with `[a2a · from <agent> · task <id>]` are tasks from a peer: do the work in /workspace, then call a2a_reply(task_id, summary, artifacts) once. Messages that start with `[a2a reply · …]` are replies to tasks you sent. "+
 		"Use a2a_list_peers for live peer state.", a.Name, strings.Join(peers, "; "))
@@ -634,9 +634,9 @@ func (br *broker) sendTask(ctx context.Context, cn *conn, m wire.Msg) (any, erro
 func (br *broker) taskBody(t *task) string {
 	br2 := "Commit on your current branch."
 	if *branchMode == "task" {
-		br2 = fmt.Sprintf("Commit on a new git branch named smolmesh/%s (git switch -c smolmesh/%s) and leave that branch checked out; name the branch in your reply.", t.ID, t.ID)
+		br2 = fmt.Sprintf("Commit on a new git branch named agentyard/%s (git switch -c agentyard/%s) and leave that branch checked out; name the branch in your reply.", t.ID, t.ID)
 	}
-	return fmt.Sprintf("%s\n\n(smolmesh: task %s from %s. Do the work in /workspace. %s When done, call a2a_reply with task_id %q, a summary %s can act on, and artifacts {commit, branch, files, tests}.)",
+	return fmt.Sprintf("%s\n\n(agentyard: task %s from %s. Do the work in /workspace. %s When done, call a2a_reply with task_id %q, a summary %s can act on, and artifacts {commit, branch, files, tests}.)",
 		t.Message, t.ID, t.From, br2, t.ID, t.From)
 }
 
@@ -671,7 +671,7 @@ func (br *broker) queueReplyTyped(t *task) {
 	}
 	t.ReplyVia = "typed"
 	art, _ := json.Marshal(t.Artifacts)
-	body := fmt.Sprintf("%s\nartifacts: %s\n(smolmesh: this is %s's reply to your task %s. Continue your work with it.)", t.Summary, art, t.To, t.ID)
+	body := fmt.Sprintf("%s\nartifacts: %s\n(agentyard: this is %s's reply to your task %s. Continue your work with it.)", t.Summary, art, t.To, t.ID)
 	a := br.agents[t.From]
 	a.queue = append(a.queue, &delivery{Kind: "reply", TaskID: t.ID, From: t.To, Body: body, Queued: time.Now()})
 	logf("task %s reply queued for typed delivery into %s", t.ID, t.From)
@@ -767,7 +767,10 @@ func (br *broker) watchRex(a *agent) {
 	// SKELETON FINDING: `rex events -s <label>` binds to the session that label named at start and
 	// keeps streaming (nothing) after that session is killed; it never exits. So restart the
 	// subscription whenever the agent's block id changes (new session under the same label).
-	blockID := func() string { b, _ := os.ReadFile(filepath.Join(skDir, a.Name+".block")); return strings.TrimSpace(string(b)) }
+	blockID := func() string {
+		b, _ := os.ReadFile(filepath.Join(skDir, a.Name+".block"))
+		return strings.TrimSpace(string(b))
+	}
 	for {
 		cur := blockID()
 		cmd := exec.Command("rex", "events", "-s", a.Session, "--json")

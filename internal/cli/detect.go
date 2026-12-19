@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/detect"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/detect"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // toolPlan is what toolchain detection would change in a project's
@@ -152,11 +152,11 @@ func diff(a, b []string) []string {
 func (tp toolPlan) entry(name, by string) config.Entry {
 	e := config.Entry{Init: tp.Init, Layers: tp.Layers, Egress: tp.Egress}
 	if len(tp.Proposal.Findings) > 0 && len(tp.AddInit) > 0 {
-		e.InitComment = fmt.Sprintf("# toolchain detected by %s: %s\n# (smolmesh detect %s re-checks it; the template build fetches from %s)",
+		e.InitComment = fmt.Sprintf("# toolchain detected by %s: %s\n# (agentyard detect %s re-checks it; the template build fetches from %s)",
 			by, tp.Proposal.Titles(), name, strings.Join(tp.Proposal.Build, ", "))
 	}
 	if len(tp.Proposal.Findings) > 0 && len(tp.AddLayers) > 0 {
-		e.LayersComment = fmt.Sprintf("# toolchain detected by %s: %s\n# (tool layers: filled once into ~/.smolmesh/layers, shared read-only; smolmesh detect %s re-checks them)",
+		e.LayersComment = fmt.Sprintf("# toolchain detected by %s: %s\n# (tool layers: filled once into ~/.agentyard/layers, shared read-only; agentyard detect %s re-checks them)",
 			by, tp.Proposal.Titles(), name)
 	}
 	if len(tp.AddEgress) > 0 {
@@ -226,7 +226,7 @@ func (tp toolPlan) write(line func(key, value string), name string) {
 		line("build", "the template build fetches from "+strings.Join(tp.Proposal.Build, ", ")+" (its network is open; only agents get an allowlist)")
 	}
 	if len(tp.AddLayers) > 0 {
-		line("layers", "shared and read-only: each is filled once into ~/.smolmesh/layers, and later agents with it start at once")
+		line("layers", "shared and read-only: each is filled once into ~/.agentyard/layers, and later agents with it start at once")
 	}
 	if len(tp.AddEgress) > 0 {
 		var parts []string
@@ -250,7 +250,7 @@ func (tp toolPlan) write(line func(key, value string), name string) {
 	}
 }
 
-// runDetect is `smolmesh detect <project> [--apply] [--json]`: run
+// runDetect is `agentyard detect <project> [--apply] [--json]`: run
 // toolchain detection again and show what would change in the project's
 // mesh.yaml entry; --apply writes it.
 func runDetect(args []string, env Env) error {
@@ -263,7 +263,7 @@ func runDetect(args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) != 1 {
-		return usagef("usage: smolmesh detect <project> [--python uv|pyenv|conda] [--apply]")
+		return usagef("usage: agentyard detect <project> [--python uv|pyenv|conda] [--apply]")
 	}
 	if msg := detect.PyFlavorProblem(*python); msg != "" {
 		return usagef("--%s", msg)
@@ -297,7 +297,7 @@ func runDetect(args []string, env Env) error {
 	tp := planToolchain(s, p, rs, p.Path, o)
 	file := config.AbbrevPath(config.MeshFile(env.dir()), env.UserHome)
 	write := func() error {
-		return config.SetEntryLists(config.MeshFile(env.dir()), env.UserHome, p.Name, tp.entry(p.Name, "smolmesh detect"),
+		return config.SetEntryLists(config.MeshFile(env.dir()), env.UserHome, p.Name, tp.entry(p.Name, "agentyard detect"),
 			tp.toolchainChanged(), len(tp.AddEgress)+len(tp.DropEgress) > 0)
 	}
 	if *asJSON {
@@ -329,17 +329,17 @@ func runDetect(args []string, env Env) error {
 		cost = "the next start fills " + strings.Join(tp.AddLayers, ", ") + " once if no other agent has (seconds plus the download), and recreates the VM (about half a second)"
 	}
 	if tp.HashAfter != tp.HashBefore {
-		cost = fmt.Sprintf("template %s → %s: built once at the next start or smolmesh build %s (about a minute, plus downloads)", tp.HashBefore, tp.HashAfter, p.Name)
+		cost = fmt.Sprintf("template %s → %s: built once at the next start or agentyard build %s (about a minute, plus downloads)", tp.HashBefore, tp.HashAfter, p.Name)
 	}
 	line("cost", cost)
 	if !*apply {
-		fmt.Fprintf(env.Stdout, "%s smolmesh detect %s --apply writes this to %s (projects.%s)\n", paint("\x1b[1m", "next:"), p.Name, file, p.Name)
+		fmt.Fprintf(env.Stdout, "%s agentyard detect %s --apply writes this to %s (projects.%s)\n", paint("\x1b[1m", "next:"), p.Name, file, p.Name)
 		return nil
 	}
 	if err := write(); err != nil {
 		return err
 	}
-	fmt.Fprintf(env.Stdout, "%s %s (projects.%s); a running agent picks it up at smolmesh restart %s\n", paint("\x1b[32m", "wrote"), file, p.Name, p.Name)
+	fmt.Fprintf(env.Stdout, "%s %s (projects.%s); a running agent picks it up at agentyard restart %s\n", paint("\x1b[32m", "wrote"), file, p.Name, p.Name)
 	return nil
 }
 

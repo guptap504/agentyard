@@ -12,10 +12,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/daemon"
+	"github.com/guptap504/agentyard/internal/daemon"
 )
 
-// `smolmesh service install|uninstall|status`: run the daemon at login, so
+// `agentyard service install|uninstall|status`: run the daemon at login, so
 // another host's links (and A2A clients) find it without anyone running a
 // command here first. A user service only: a launchd agent in
 // ~/Library/LaunchAgents on macOS, a systemd --user unit on Linux.
@@ -38,14 +38,14 @@ var (
 )
 
 const (
-	launchdLabel = "dev.smolmesh.daemon"
-	systemdUnit  = "smolmesh.service"
+	launchdLabel = "dev.agentyard.daemon"
+	systemdUnit  = "agentyard.service"
 )
 
 // serviceSpec is what the unit runs.
 type serviceSpec struct {
 	Exe     string
-	Dir     string // the smolmesh home
+	Dir     string // the agentyard home
 	LogFile string
 	Env     [][2]string // name, value
 	Path    string      // the unit file
@@ -53,7 +53,7 @@ type serviceSpec struct {
 
 func runService(ctx context.Context, args []string, env Env) error {
 	if len(args) == 0 {
-		return usagef("usage: smolmesh service install [--print] | uninstall | status")
+		return usagef("usage: agentyard service install [--print] | uninstall | status")
 	}
 	sub, rest := args[0], args[1:]
 	fs := newFlagSet("service "+sub, "service install [--print] | uninstall | status", env)
@@ -63,7 +63,7 @@ func runService(ctx context.Context, args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) > 0 {
-		return usagef("usage: smolmesh service install [--print] | uninstall | status")
+		return usagef("usage: agentyard service install [--print] | uninstall | status")
 	}
 	s, err := newServiceSpec(env)
 	if err != nil {
@@ -87,8 +87,8 @@ func newServiceSpec(env Env) (serviceSpec, error) {
 	}
 	dir := env.dir()
 	s := serviceSpec{Exe: exe, Dir: dir, LogFile: daemon.LogFile(dir)}
-	s.Env = append(s.Env, [2]string{"PATH", servicePath(env.Getenv("PATH"), exe)}, [2]string{"SMOLMESH_HOME", dir})
-	for _, k := range []string{daemon.EnvRexServer, "SMOLMESH_LOG"} {
+	s.Env = append(s.Env, [2]string{"PATH", servicePath(env.Getenv("PATH"), exe)}, [2]string{"AGENTYARD_HOME", dir})
+	for _, k := range []string{daemon.EnvRexServer, "AGENTYARD_LOG"} {
 		if v := env.Getenv(k); v != "" {
 			s.Env = append(s.Env, [2]string{k, v})
 		}
@@ -103,7 +103,7 @@ func newServiceSpec(env Env) (serviceSpec, error) {
 		}
 		s.Path = filepath.Join(cfg, "systemd", "user", systemdUnit)
 	default:
-		return s, fmt.Errorf("smolmesh service supports macOS (launchd) and Linux (systemd --user), not %s", serviceOS)
+		return s, fmt.Errorf("agentyard service supports macOS (launchd) and Linux (systemd --user), not %s", serviceOS)
 	}
 	return s, nil
 }
@@ -127,8 +127,8 @@ func (s serviceSpec) unit() string {
 
 func (s serviceSpec) systemd() string {
 	var b strings.Builder
-	b.WriteString("# Written by smolmesh service install; smolmesh service uninstall removes it.\n")
-	b.WriteString("[Unit]\nDescription=smolmesh daemon (agents, links to other hosts)\n")
+	b.WriteString("# Written by agentyard service install; agentyard service uninstall removes it.\n")
+	b.WriteString("[Unit]\nDescription=agentyard daemon (agents, links to other hosts)\n")
 	b.WriteString("After=network-online.target\nWants=network-online.target\n\n")
 	b.WriteString("[Service]\nType=simple\n")
 	fmt.Fprintf(&b, "ExecStart=%s daemon\n", systemdQuote(s.Exe))
@@ -164,7 +164,7 @@ func (s serviceSpec) plist() string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Written by smolmesh service install; smolmesh service uninstall removes it. -->
+<!-- Written by agentyard service install; agentyard service uninstall removes it. -->
 <plist version="1.0">
 <dict>
 	<key>Label</key>
@@ -250,7 +250,7 @@ func serviceInstall(ctx context.Context, env Env, s serviceSpec, dry bool) error
 			return fmt.Errorf("%s: %v: %s", strings.Join(c, " "), err, strings.TrimSpace(string(out)))
 		}
 	}
-	fmt.Fprintf(env.Stdout, "smolmesh daemon: installed as a user service; it starts at login and restarts if it fails (log: %s)\n", s.LogFile)
+	fmt.Fprintf(env.Stdout, "agentyard daemon: installed as a user service; it starts at login and restarts if it fails (log: %s)\n", s.LogFile)
 	if serviceOS == "linux" {
 		user := env.Getenv("USER")
 		out, _ := serviceRun(ctx, "loginctl", "show-user", or(user, strconv.Itoa(serviceUID())), "--property=Linger")
@@ -263,7 +263,7 @@ func serviceInstall(ctx context.Context, env Env, s serviceSpec, dry bool) error
 
 func serviceUninstall(ctx context.Context, env Env, s serviceSpec) error {
 	if _, err := os.Stat(s.Path); err != nil {
-		fmt.Fprintf(env.Stdout, "no smolmesh service installed (%s)\n", s.Path)
+		fmt.Fprintf(env.Stdout, "no agentyard service installed (%s)\n", s.Path)
 		return nil
 	}
 	for _, c := range s.uninstallCmds() {
@@ -281,7 +281,7 @@ func serviceUninstall(ctx context.Context, env Env, s serviceSpec) error {
 
 func serviceStatus(ctx context.Context, env Env, s serviceSpec) error {
 	if _, err := os.Stat(s.Path); err != nil {
-		fmt.Fprintf(env.Stdout, "service: not installed (smolmesh service install writes %s)\n", s.Path)
+		fmt.Fprintf(env.Stdout, "service: not installed (agentyard service install writes %s)\n", s.Path)
 		return nil
 	}
 	var state string

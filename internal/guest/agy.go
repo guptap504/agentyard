@@ -25,7 +25,7 @@ import (
 // agent_id, which the state machine ignores, as for Claude's subagents.
 // Every translated input keeps harness "agy" and the original event name.
 
-// HarnessAgy names agy in `smolmesh guest hook --harness agy`.
+// HarnessAgy names agy in `agentyard guest hook --harness agy`.
 const HarnessAgy = "agy"
 
 type agyHookInput struct {
@@ -139,15 +139,15 @@ func agyOutput(event, brief, instructions string) string {
 }
 
 // agyInstructions are the MCP server instructions for agy, which names
-// the tools mcp_smolmesh_<tool> and has no background hand-off.
-const agyInstructions = `smolmesh links you to peer agents, each working in its own project in its own VM. ` +
-	`Delegate changes in a peer's project with mcp_smolmesh_a2a_send_task instead of making them yourself. ` +
-	`smolmesh task ids look like t-N. ` +
-	`Messages typed into your conversation that start with [a2a · from <agent> · task t-N] are tasks for you: do the work, then call mcp_smolmesh_a2a_reply once.`
+// the tools mcp_agentyard_<tool> and has no background hand-off.
+const agyInstructions = `agentyard links you to peer agents, each working in its own project in its own VM. ` +
+	`Delegate changes in a peer's project with mcp_agentyard_a2a_send_task instead of making them yourself. ` +
+	`agentyard task ids look like t-N. ` +
+	`Messages typed into your conversation that start with [a2a · from <agent> · task t-N] are tasks for you: do the work, then call mcp_agentyard_a2a_reply once.`
 
 // agySendTaskWait replaces the wait paragraph of a2a_send_task's
 // description: agy cancels MCP calls at 3 minutes and can't move one to
-// the background, so smolmesh returns a long wait at about 2 minutes.
+// the background, so agentyard returns a long wait at about 2 minutes.
 const agySendTaskWait = "wait=true (the default): the call waits for the reply and returns it as its result, for up to about 2 minutes. " +
 	"If the peer takes longer, the call returns status working with the task id, and the reply is typed into your conversation later as a message " +
 	"starting [a2a reply · from <peer> · task t-N]: carry on with other work or end your turn; don't poll and don't send the task again."

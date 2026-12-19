@@ -25,12 +25,12 @@ const LowWater = 5 * GB
 // Free is the space available to this user on path's volume. A path that
 // doesn't exist yet is measured at its nearest existing parent.
 func Free(path string) (int64, error) {
-	var st syscall.Statfs_t
 	p := existing(path)
-	if err := syscall.Statfs(p, &st); err != nil {
+	n, err := free(p)
+	if err != nil {
 		return 0, fmt.Errorf("free space on %s: %w", p, err)
 	}
-	return int64(st.Bavail) * int64(st.Bsize), nil
+	return n, nil
 }
 
 // existing is path, or its nearest parent that exists.
@@ -50,24 +50,13 @@ func existing(path string) string {
 
 // volume identifies path's file system, so two paths on one volume are
 // checked once. ok is false if it can't be told.
-func volume(path string) (id string, ok bool) {
-	var st syscall.Statfs_t
-	if syscall.Statfs(existing(path), &st) != nil {
-		return "", false
-	}
-	return fmt.Sprint(st.Fsid), true // Val on darwin, X__val on linux
-}
+func volume(path string) (id string, ok bool) { return volumeID(existing(path)) }
 
 // Allocated is the disk space path takes: the blocks allocated to it and,
 // for a directory, everything under it. Symlinks aren't followed. Sparse
 // files (a VM's 20 GiB storage.raw) count only what they really use.
 func Allocated(path string) int64 {
-	return walk(path, func(fi fs.FileInfo) int64 {
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-			return st.Blocks * 512
-		}
-		return fi.Size()
-	})
+	return walk(path, allocated)
 }
 
 // Apparent is the logical size of path and everything under it (tests use
@@ -92,8 +81,7 @@ func walk(path string, size func(fs.FileInfo) int64) int64 {
 		if err != nil {
 			return nil
 		}
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 && !fi.IsDir() {
-			k := [2]uint64{uint64(st.Dev), st.Ino}
+		if k, ok := hardLink(fi); ok {
 			if seen[k] {
 				return nil
 			}
@@ -120,7 +108,7 @@ func Human(n int64) string {
 	return "0 B"
 }
 
-// Item is one thing on disk that smolmesh made: a template, a VM, a build
+// Item is one thing on disk that agentyard made: a template, a VM, a build
 // dir, a state dir or a storage seed.
 type Item struct {
 	Kind  string `json:"kind"` // template, build, build_vm, vm, state, seed
@@ -139,21 +127,21 @@ func (it Item) Label() string {
 	return kind + " " + it.Name
 }
 
-// Reclaim is what `smolmesh clean` would free, and the biggest things
-// smolmesh owns, for a preflight failure's message.
+// Reclaim is what `agentyard clean` would free, and the biggest things
+// agentyard owns, for a preflight failure's message.
 type Reclaim struct {
 	Biggest []Item `json:"biggest,omitempty"`
 	Frees   int64  `json:"frees"`
 }
 
-// Check is the free-space preflight for one smolmesh home.
+// Check is the free-space preflight for one agentyard home.
 type Check struct {
-	// Paths are the volumes an operation writes to: the smolmesh home and
+	// Paths are the volumes an operation writes to: the agentyard home and
 	// smolvm's cache dir. Paths on one volume are checked once.
 	Paths []string
 	// Free replaces disk.Free (tests).
 	Free func(path string) (int64, error)
-	// Reclaim, if set, says what smolmesh clean would free. It's only
+	// Reclaim, if set, says what agentyard clean would free. It's only
 	// called when there isn't enough room, or little is left.
 	Reclaim func(ctx context.Context) Reclaim
 }
@@ -177,10 +165,10 @@ func (e *ErrNoSpace) Error() string {
 		for i, it := range e.Biggest {
 			parts[i] = it.Label() + " " + Human(it.Bytes)
 		}
-		b.WriteString("; biggest smolmesh items: " + strings.Join(parts, ", "))
+		b.WriteString("; biggest agentyard items: " + strings.Join(parts, ", "))
 	}
 	if e.Frees > 0 {
-		b.WriteString("; smolmesh clean frees " + Human(e.Frees))
+		b.WriteString("; agentyard clean frees " + Human(e.Frees))
 	}
 	return b.String()
 }
@@ -188,9 +176,9 @@ func (e *ErrNoSpace) Error() string {
 // Hint is the next thing to do.
 func (e *ErrNoSpace) Hint() string {
 	if e.Frees > 0 {
-		return "smolmesh clean shows what it would remove (" + Human(e.Frees) + "); smolmesh clean --yes removes it"
+		return "agentyard clean shows what it would remove (" + Human(e.Frees) + "); agentyard clean --yes removes it"
 	}
-	return "make room on the volume of " + e.Path + " (smolmesh clean finds nothing of smolmesh's to remove)"
+	return "make room on the volume of " + e.Path + " (agentyard clean finds nothing of agentyard's to remove)"
 }
 
 // Enough re-checks the volumes: whether the operation would fit now.
@@ -282,7 +270,7 @@ func (c *Check) Need(ctx context.Context, what string, need, use int64) (warn st
 		warn = fmt.Sprintf("low on disk space: about %s will be free on the volume of %s after this (under %s)", Human(max(lowest-use, 0)), lowPath, Human(LowWater))
 		if c.Reclaim != nil {
 			if r := c.Reclaim(ctx); r.Frees > 0 {
-				warn += "; smolmesh clean frees " + Human(r.Frees)
+				warn += "; agentyard clean frees " + Human(r.Frees)
 			}
 		}
 	}

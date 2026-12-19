@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/driver/fake"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/driver/fake"
 )
 
-// smolmesh shell --host needs no agent; smolmesh shell starts it (as open
+// agentyard shell --host needs no agent; agentyard shell starts it (as open
 // does) and opens a VM shell with the focus.
 func TestShell(t *testing.T) {
 	root := t.TempDir()
@@ -49,7 +49,7 @@ func TestShell(t *testing.T) {
 
 var _ control.Sheller = (*Daemon)(nil) // the control socket serves shell
 
-// smolmesh shell --no-focus keeps the session's active window.
+// agentyard shell --no-focus keeps the session's active window.
 func TestShellNoFocus(t *testing.T) {
 	root := t.TempDir()
 	os.MkdirAll(filepath.Join(root, "backend"), 0o755)

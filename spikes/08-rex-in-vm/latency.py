@@ -2,7 +2,7 @@
 """latency.py <endpoint> [n]: Rex control-API latency through an endpoint.
 
 Measures, n times each:
-  call    `rex api call server.status` (a CLI process per call, as the smolmesh driver does)
+  call    `rex api call server.status` (a CLI process per call, as the agentyard driver does)
   osc     host write -> shell prints OSC 7501 -> program_status_changed seen on `rex events --json`
   echo    host write of a bracketed paste -> its output visible in `rex capture`
 Uses its own session `sm-p8-lat` on that server and kills it afterwards.

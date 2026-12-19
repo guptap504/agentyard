@@ -14,7 +14,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/guptap504/agentyard/internal/progress"
 )
 
 func gvisorRelease(t *testing.T) []byte {
@@ -49,7 +49,7 @@ func gvisorOptions(t *testing.T, release []byte, restricted bool, probe error) (
 	}, &ran
 }
 
-// Setup unpacks only what smolmesh uses of the pinned release, and checks
+// Setup unpacks only what agentyard uses of the pinned release, and checks
 // that a rootless sandbox runs.
 func TestEnsureGVisorInstallsAndProbes(t *testing.T) {
 	o, ran := gvisorOptions(t, gvisorRelease(t), false, nil)
@@ -63,7 +63,7 @@ func TestEnsureGVisorInstallsAndProbes(t *testing.T) {
 		}
 	}
 	if _, err := os.Stat(filepath.Join(gvisorDir(o.Home), "containerd-shim-runsc-v1")); err == nil {
-		t.Error("unpacked a file smolmesh doesn't use")
+		t.Error("unpacked a file agentyard doesn't use")
 	}
 	if len(*ran) != 1 || !strings.Contains((*ran)[0], "--rootless --network=none do true") {
 		t.Errorf("probe: %v", *ran)
@@ -81,7 +81,7 @@ func TestEnsureGVisorShowsTheAppArmorStep(t *testing.T) {
 	if g.Ready() || g.Upgrade == nil || !strings.Contains(g.Upgrade.Command, "apparmor_parser -r "+AppArmorProfilePath) {
 		t.Fatalf("%+v", g)
 	}
-	if b, err := os.ReadFile(filepath.Join(Dir(o.Home), "gvisor", "smolmesh-runsc.apparmor")); err != nil || !strings.Contains(string(b), "userns,") {
+	if b, err := os.ReadFile(filepath.Join(Dir(o.Home), "gvisor", "agentyard-runsc.apparmor")); err != nil || !strings.Contains(string(b), "userns,") {
 		t.Errorf("profile file: %v", err)
 	}
 	if _, err := os.Stat(gvisorDir(o.Home)); err == nil || len(*ran) != 0 {

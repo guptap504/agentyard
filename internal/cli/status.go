@@ -5,25 +5,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/smolmesh/smolmesh/internal/buildid"
+	"github.com/guptap504/agentyard/internal/buildid"
 	"io"
 	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/clean"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/creds"
-	"github.com/smolmesh/smolmesh/internal/disk"
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/clean"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
-// statuser is a daemon connection that serves `smolmesh status`.
+// statuser is a daemon connection that serves `agentyard status`.
 type statuser interface {
 	Status(ctx context.Context) (control.Status, error)
 }
@@ -35,7 +35,7 @@ type controller interface {
 	Deny(ctx context.Context, task string) error
 }
 
-// runStatus is `smolmesh status [--json]`: the daemon, each local agent's
+// runStatus is `agentyard status [--json]`: the daemon, each local agent's
 // state and inbox, and every task it knows.
 func runStatus(ctx context.Context, args []string, env Env) error {
 	fs := newFlagSet("status", "status [--json]", env)
@@ -45,7 +45,7 @@ func runStatus(ctx context.Context, args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) > 0 {
-		return usagef("status takes no arguments (smolmesh spec %s shows one agent)", pos[0])
+		return usagef("status takes no arguments (agentyard spec %s shows one agent)", pos[0])
 	}
 	src, err := env.Dial(ctx, env.dir())
 	if errors.Is(err, registry.ErrNoDaemon) {
@@ -79,7 +79,7 @@ type statusOutput struct {
 }
 
 // diskUsage is status's disk line: what this home's templates and VMs
-// take, the free space, and what smolmesh clean would free.
+// take, the free space, and what agentyard clean would free.
 type diskUsage struct {
 	clean.Usage
 	Volume string `json:"volume"` // a path on the volume with the least free space
@@ -126,7 +126,7 @@ func writeDisk(w io.Writer, du *diskUsage) {
 	if du.Low {
 		msg := fmt.Sprintf("warning: only %s free on the volume of %s (under %s): builds and VM creates may fail", disk.Human(du.Free), config.AbbrevPath(du.Volume, du.home), disk.Human(disk.LowWater))
 		if du.Frees > 0 {
-			msg += "; smolmesh clean frees " + disk.Human(du.Frees)
+			msg += "; agentyard clean frees " + disk.Human(du.Frees)
 		}
 		fmt.Fprintln(w, msg)
 	}
@@ -162,10 +162,10 @@ func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
 	if asJSON {
 		return json.NewEncoder(env.Stdout).Encode(statusOutput{Status: st, Disk: du})
 	}
-	fmt.Fprintln(env.Stdout, "daemon: not running (it starts on demand: smolmesh up, open or restart)")
+	fmt.Fprintln(env.Stdout, "daemon: not running (it starts on demand: agentyard up, open or restart)")
 	writeDisk(env.Stdout, du)
 	if len(specs) == 0 {
-		fmt.Fprintln(env.Stdout, "\nno agents yet: smolmesh add <path>")
+		fmt.Fprintln(env.Stdout, "\nno agents yet: agentyard add <path>")
 		return nil
 	}
 	writeAgents(env.Stdout, st)
@@ -212,15 +212,15 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage, home string) {
 	writeTasks(w, st)
 }
 
-// writePaused says what smolmesh pause holds, first thing: an emergency
+// writePaused says what agentyard pause holds, first thing: an emergency
 // stop must not go unnoticed.
 func writePaused(w io.Writer, p *control.PauseInfo) {
 	switch {
 	case p == nil:
 	case p.All:
-		fmt.Fprintln(w, "delivery: PAUSED by you: nothing is typed into agents or started for a message; tasks queue (smolmesh resume)")
+		fmt.Fprintln(w, "delivery: PAUSED by you: nothing is typed into agents or started for a message; tasks queue (agentyard resume)")
 	case len(p.Traces) > 0:
-		fmt.Fprintf(w, "delivery: paused for %s: their messages queue (smolmesh resume <trace>)\n", strings.Join(p.Traces, ", "))
+		fmt.Fprintf(w, "delivery: paused for %s: their messages queue (agentyard resume <trace>)\n", strings.Join(p.Traces, ", "))
 	}
 }
 
@@ -228,9 +228,9 @@ func writePaused(w io.Writer, p *control.PauseInfo) {
 // accepts, then deferred ones, each with the command that moves it.
 func writeHeld(w io.Writer, tasks []wire.Task) {
 	groups := []struct{ kind, title, cmds string }{
-		{"approval", "Waiting for your approval", "smolmesh approve %[1]s  ·  smolmesh deny %[1]s"},
-		{"accept", "Waiting for you to hand over (you're at the agent's pane)", "smolmesh accept %[1]s  ·  smolmesh defer %[1]s"},
-		{"deferred", "Deferred by you (typed in once nobody is at the agent's pane)", "smolmesh accept %[1]s"},
+		{"approval", "Waiting for your approval", "agentyard approve %[1]s  ·  agentyard deny %[1]s"},
+		{"accept", "Waiting for you to hand over (you're at the agent's pane)", "agentyard accept %[1]s  ·  agentyard defer %[1]s"},
+		{"deferred", "Deferred by you (typed in once nobody is at the agent's pane)", "agentyard accept %[1]s"},
 	}
 	for _, g := range groups {
 		var rows []wire.Task
@@ -298,7 +298,7 @@ func writeAgents(w io.Writer, st control.Status) {
 	tw.Flush()
 	for _, n := range names {
 		if l := st.Live[n]; l.StartError != "" {
-			fmt.Fprintf(w, "\n%s: start failed, not retried until that's fixed (smolmesh up %s tries now): %s\n", n, n, l.StartError)
+			fmt.Fprintf(w, "\n%s: start failed, not retried until that's fixed (agentyard up %s tries now): %s\n", n, n, l.StartError)
 		}
 	}
 	fmt.Fprintf(w, "\nload: %d of %d agents active on the shared subscription\n", active, len(names))
@@ -352,15 +352,15 @@ func inboxText(in *registry.Inbox) string {
 	return strings.Join(parts, ", ")
 }
 
-// deferrer is a daemon connection with smolmesh defer.
+// deferrer is a daemon connection with agentyard defer.
 type deferrer interface {
 	Defer(ctx context.Context, task string) error
 }
 
-// runHandOver is `smolmesh accept|defer|approve|deny <task>`.
+// runHandOver is `agentyard accept|defer|approve|deny <task>`.
 func runHandOver(ctx context.Context, cmd string, args []string, env Env) error {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
-		return usagef("usage: smolmesh %s <task>", cmd)
+		return usagef("usage: agentyard %s <task>", cmd)
 	}
 	src, err := env.Dial(ctx, env.dir())
 	if err != nil {
@@ -374,7 +374,7 @@ func runHandOver(ctx context.Context, cmd string, args []string, env Env) error 
 	if cmd == "defer" {
 		d, ok := src.(deferrer)
 		if !ok {
-			return fmt.Errorf("defer: this daemon can't do that (restart it: smolmesh down, then smolmesh up)")
+			return fmt.Errorf("defer: this daemon can't do that (restart it: agentyard down, then agentyard up)")
 		}
 		f = d.Defer
 	}
@@ -383,7 +383,7 @@ func runHandOver(ctx context.Context, cmd string, args []string, env Env) error 
 	}
 	fmt.Fprintf(env.Stdout, "%s: %s\n", cmd, args[0])
 	if cmd == "defer" {
-		fmt.Fprintf(env.Stdout, "It's typed in by itself once the agent is idle and nobody has been at its pane for a minute; smolmesh accept %s hands it over sooner.\n", args[0])
+		fmt.Fprintf(env.Stdout, "It's typed in by itself once the agent is idle and nobody has been at its pane for a minute; agentyard accept %s hands it over sooner.\n", args[0])
 	}
 	return nil
 }

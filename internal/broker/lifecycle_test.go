@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // working puts backend on t-1 from frontend: delivered and in its turn.
@@ -107,7 +107,7 @@ func TestExitZeroWithoutSessionEndRecovers(t *testing.T) {
 	}
 }
 
-// smolmesh stop: the block is closed, the VM stopped, t-1 fails back; a new
+// agentyard stop: the block is closed, the VM stopped, t-1 fails back; a new
 // task later starts it on demand.
 func TestStop(t *testing.T) {
 	h := newHarness(t)
@@ -126,7 +126,7 @@ func TestStop(t *testing.T) {
 	}
 }
 
-// smolmesh restart: close, VM stop, start again with --continue and the
+// agentyard restart: close, VM stop, start again with --continue and the
 // cut-off task as the first prompt. The task doesn't fail.
 func TestRestart(t *testing.T) {
 	h := newHarness(t)
@@ -230,7 +230,7 @@ func TestReplayedSessionStartTypesBrief(t *testing.T) {
 	}
 	h.advance(4 * time.Second)
 	p := h.pastes("backend")
-	if len(p) != 1 || !strings.HasPrefix(p[0], "[smolmesh brief] smolmesh brief (replaces any earlier") {
+	if len(p) != 1 || !strings.HasPrefix(p[0], "[agentyard brief] agentyard brief (replaces any earlier") {
 		t.Fatalf("pastes = %q", p)
 	}
 	h.stop("backend", 0)

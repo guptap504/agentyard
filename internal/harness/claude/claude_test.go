@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/creds"
-	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 const ph = "SMOL_PLACEHOLDER_CLAUDE_0123456789ABCDEF0123456789ABCDEF"
@@ -80,7 +80,7 @@ func TestRenderFresh(t *testing.T) {
 	if cr.n != 1 {
 		t.Error("credentials not ensured")
 	}
-	if got := strings.Join(vm.calls[0], " "); got != `a-agent sh -c printf %s "$SMOLMESH_CLAUDE_TOKEN"` {
+	if got := strings.Join(vm.calls[0], " "); got != `a-agent sh -c printf %s "$AGENTYARD_CLAUDE_TOKEN"` {
 		t.Errorf("placeholder exec = %s", got)
 	}
 	cfg := filepath.Join(s.StateDir(home), "claude")
@@ -97,7 +97,7 @@ func TestRenderFresh(t *testing.T) {
 	st := readJSON(t, filepath.Join(cfg, settingsName))
 	hooks := st["hooks"].(map[string]any)
 	cmd := hooks["Stop"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"]
-	if cmd != "/opt/smolmesh/smolmesh guest hook Stop" {
+	if cmd != "/opt/agentyard/agentyard guest hook Stop" {
 		t.Errorf("Stop hook = %v", cmd)
 	}
 	if st["disableAutoMode"] != "disable" || st["permissions"].(map[string]any)["defaultMode"] != "bypassPermissions" {
@@ -111,8 +111,8 @@ func TestRenderFresh(t *testing.T) {
 	if cj["hasCompletedOnboarding"] != true || cj["projects"].(map[string]any)["/workspace"].(map[string]any)["hasTrustDialogAccepted"] != true {
 		t.Errorf(".claude.json = %v", cj)
 	}
-	mcp := cj["mcpServers"].(map[string]any)["smolmesh"].(map[string]any)
-	if mcp["command"] != "/opt/smolmesh/smolmesh" || mcp["args"].([]any)[1] != "mcp" {
+	mcp := cj["mcpServers"].(map[string]any)["agentyard"].(map[string]any)
+	if mcp["command"] != "/opt/agentyard/agentyard" || mcp["args"].([]any)[1] != "mcp" {
 		t.Errorf("mcp = %v", mcp)
 	}
 
@@ -186,7 +186,7 @@ func TestRenderMergesExisting(t *testing.T) {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(cfg, instructionName)); string(b) != "mine" {
-		t.Error("removed a CLAUDE.md smolmesh didn't write")
+		t.Error("removed a CLAUDE.md agentyard didn't write")
 	}
 }
 

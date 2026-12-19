@@ -35,7 +35,7 @@ func newFake(replies map[string]reply) (*CLI, *fakeRunner) {
 
 func TestMachine(t *testing.T) {
 	c, f := newFake(map[string]reply{
-		"machine status": {out: `{"name":"a-agent","state":"running","labels":{"smolmesh.template":"abc","k":"v=w"},"cpus":4}`},
+		"machine status": {out: `{"name":"a-agent","state":"running","labels":{"agentyard.template":"abc","k":"v=w"},"cpus":4}`},
 	})
 	m, err := c.Machine(context.Background(), "a-agent")
 	if err != nil {
@@ -45,7 +45,7 @@ func TestMachine(t *testing.T) {
 	if !reflect.DeepEqual(f.calls[0], want) {
 		t.Errorf("argv = %q, want %q", f.calls[0], want)
 	}
-	if !m.Exists || !m.Running || m.Labels["smolmesh.template"] != "abc" || m.Labels["k"] != "v=w" {
+	if !m.Exists || !m.Running || m.Labels["agentyard.template"] != "abc" || m.Labels["k"] != "v=w" {
 		t.Errorf("machine = %+v", m)
 	}
 
@@ -106,7 +106,7 @@ func TestCreateMakesMountDirsUnderHome(t *testing.T) {
 	c.Home = home
 	state := filepath.Join(home, "state", "a")
 	guest := filepath.Join(home, "guest")
-	argv := []string{"smolvm", "machine", "create", "--name", "a-agent", "-v", project + ":/workspace", "-v", state + ":/state", "-v", guest + ":/opt/smolmesh:ro", "--label", "k=v"}
+	argv := []string{"smolvm", "machine", "create", "--name", "a-agent", "-v", project + ":/workspace", "-v", state + ":/state", "-v", guest + ":/opt/agentyard:ro", "--label", "k=v"}
 	if err := c.Create(context.Background(), argv); err != nil {
 		t.Fatal(err)
 	}

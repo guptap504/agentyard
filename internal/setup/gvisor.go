@@ -14,7 +14,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
-	"github.com/smolmesh/smolmesh/internal/progress"
+	"github.com/guptap504/agentyard/internal/progress"
 )
 
 // GVisorVersion is the gVisor release setup installs (P16 tested it).
@@ -32,7 +32,7 @@ func gvisorURL(arch string) string {
 	return "https://storage.googleapis.com/gvisor/releases/release/" + GVisorVersion + "/" + arch + "/gvisor.tar.zstd"
 }
 
-// gvisorFiles are what smolmesh keeps of the release: runsc, and the
+// gvisorFiles are what agentyard keeps of the release: runsc, and the
 // sentry and sidecars it looks for in gvisor-bin/ beside itself.
 var gvisorFiles = []string{"runsc", "gvisor-bin/gvisor_sentry", "gvisor-bin/gvisor-sentry-prewarmer", "gvisor-bin/gvisor-proc-umounter", "gvisor-bin/runsc-fd-parking"}
 
@@ -53,20 +53,20 @@ func (g *GVisor) Ready() bool { return g != nil && g.Runsc != "" && g.Why == "" 
 
 func gvisorDir(home string) string { return filepath.Join(Dir(home), "gvisor", GVisorVersion) }
 
-// AppArmorProfile is the profile that lets smolmesh's runsc, and only
+// AppArmorProfile is the profile that lets agentyard's runsc, and only
 // it, make user namespaces on a host that restricts them (stock Ubuntu
 // 24.04 and later). Installing it is an admin's step.
 const AppArmorProfile = `abi <abi/4.0>,
 include <tunables/global>
 
-profile smolmesh-runsc @{HOME}/**/runtime/gvisor/*/runsc flags=(unconfined) {
+profile agentyard-runsc @{HOME}/**/runtime/gvisor/*/runsc flags=(unconfined) {
   userns,
-  include if exists <local/smolmesh-runsc>
+  include if exists <local/agentyard-runsc>
 }
 `
 
 // AppArmorProfilePath is where the admin step puts it.
-const AppArmorProfilePath = "/etc/apparmor.d/smolmesh-runsc"
+const AppArmorProfilePath = "/etc/apparmor.d/agentyard-runsc"
 
 // usernsRestricted reports Ubuntu's AppArmor restriction on
 // unprivileged user namespaces, which blocks rootless runsc without a
@@ -80,11 +80,11 @@ func (o Options) usernsRestricted() bool {
 }
 
 func appArmorUpgrade(home string) *Upgrade {
-	file := filepath.Join(Dir(home), "gvisor", "smolmesh-runsc.apparmor")
+	file := filepath.Join(Dir(home), "gvisor", "agentyard-runsc.apparmor")
 	return &Upgrade{
 		Command: "sudo install -m 644 " + file + " " + AppArmorProfilePath + " && sudo apparmor_parser -r " + AppArmorProfilePath,
-		Then:    "run smolmesh daemon restart",
-		Gives:   "isolation in gVisor sandboxes (this lets only smolmesh's runsc make user namespaces; AppArmor stays on for everything else)",
+		Then:    "run agentyard daemon restart",
+		Gives:   "isolation in gVisor sandboxes (this lets only agentyard's runsc make user namespaces; AppArmor stays on for everything else)",
 	}
 }
 
@@ -112,9 +112,9 @@ func ensureGVisor(ctx context.Context, o Options, rep *progress.Reporter, instal
 	}
 	if o.usernsRestricted() && !fileExists(AppArmorProfilePath) {
 		u := appArmorUpgrade(o.Home)
-		_ = writeFile(filepath.Join(Dir(o.Home), "gvisor", "smolmesh-runsc.apparmor"), []byte(AppArmorProfile), 0o644)
+		_ = writeFile(filepath.Join(Dir(o.Home), "gvisor", "agentyard-runsc.apparmor"), []byte(AppArmorProfile), 0o644)
 		g.Why, g.Upgrade = "this machine's AppArmor doesn't let unprivileged programs make user namespaces, which rootless gVisor needs", u
-		rep.Skip(StepGVisor, "gVisor sandboxes: "+g.Why+"; an admin can allow it for smolmesh's runsc only: "+u.Command, map[string]any{"upgrade": u.Command})
+		rep.Skip(StepGVisor, "gVisor sandboxes: "+g.Why+"; an admin can allow it for agentyard's runsc only: "+u.Command, map[string]any{"upgrade": u.Command})
 		return g
 	}
 	runsc := filepath.Join(gvisorDir(o.Home), "runsc")
@@ -167,7 +167,7 @@ func probeGVisor(ctx context.Context, o Options, g *GVisor) error {
 }
 
 // installGVisor fetches the pinned release and unpacks the files
-// smolmesh uses (the tarball is zstd; no host tool is needed).
+// agentyard uses (the tarball is zstd; no host tool is needed).
 func installGVisor(ctx context.Context, o Options, a asset) error {
 	file, err := fetch(ctx, o.HTTP, a, Dir(o.Home))
 	if err != nil {
@@ -226,7 +226,7 @@ func installGVisor(ctx context.Context, o Options, a asset) error {
 	}
 	if got != len(gvisorFiles) {
 		os.RemoveAll(tmp)
-		return fmt.Errorf("the release has %d of the %d files smolmesh uses", got, len(gvisorFiles))
+		return fmt.Errorf("the release has %d of the %d files agentyard uses", got, len(gvisorFiles))
 	}
 	if err := os.RemoveAll(dst); err != nil {
 		return err

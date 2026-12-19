@@ -1,13 +1,13 @@
 [Desktop Entry]
 Version=1.0
-Name=smolmesh
-Comment=smolmesh: coding agents in microVMs
+Name=agentyard
+Comment=agentyard: coding agents in microVMs
 # The Exec line includes %u to pass the URL to the application
-Exec=/usr/local/bin/smolmesh-gui %u
+Exec=/usr/local/bin/agentyard-gui %u
 Terminal=false
 Type=Application
-Icon=smolmesh-gui
+Icon=agentyard-gui
 Categories=Utility;
-StartupWMClass=smolmesh-gui
+StartupWMClass=agentyard-gui
 
  

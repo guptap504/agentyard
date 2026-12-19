@@ -18,8 +18,8 @@ agent
   peers              backend  [mesh]
   reads              -
 
-toolchain  template cf57240d0cb5
-  image              ghcr.io/smolmesh/agent-base:latest  [defaults]
+toolchain  template d0c4282bbb9d
+  image              ghcr.io/agentyard/agent-base:latest  [defaults]
   init               -
   mcp_packages       -
   harness_version    2.1.351  [built-in]

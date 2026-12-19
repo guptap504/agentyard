@@ -8,13 +8,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	toollayer "github.com/smolmesh/smolmesh/internal/layer"
+	"github.com/guptap504/agentyard/internal/config"
+	toollayer "github.com/guptap504/agentyard/internal/layer"
 )
 
 // IsolationContainer is a dev container (isolation: devcontainer, P17):
 // Docker or Podman, brought up by the devcontainer CLI from a
-// devcontainer.json smolmesh writes from the spec. The repo never has one.
+// devcontainer.json agentyard writes from the spec. The repo never has one.
 const IsolationContainer = config.IsolationContainer
 
 // ErrNoContainers: the spec asks for a dev container, and this machine
@@ -42,7 +42,7 @@ type ContainerEnv struct {
 
 // SharedNote is what an agent under rootless Docker should know.
 func SharedNote(uid int) string {
-	return fmt.Sprintf("rootless Docker: the agent stays a normal user, uid %d on this machine. smolmesh shares its project and state folders with that uid through ACLs, and gives its files back to you when it stops; until then, what it creates shows as owned by %d", uid, uid)
+	return fmt.Sprintf("rootless Docker: the agent stays a normal user, uid %d on this machine. agentyard shares its project and state folders with that uid through ACLs, and gives its files back to you when it stops; until then, what it creates shows as owned by %d", uid, uid)
 }
 
 // SharedDir is a folder shared with the agent under rootless Docker.
@@ -60,26 +60,26 @@ type Shared struct {
 
 // Dev container constants. Under a dev container the agent has no network
 // of its own (--network=none): a relay over `<engine> exec -i` carries
-// its hooks (/run/smolmesh.sock), its egress (an HTTPS proxy on its
+// its hooks (/run/agentyard.sock), its egress (an HTTPS proxy on its
 // loopback, ContainerProxyPort, which the daemon's swap proxy serves
 // with the agent's allowlist) and its ports.
 const (
 	ContainerProxyPort = 47391
 	// ContainerTrust is where the swap proxy's CA and trust bundle are
 	// mounted read-only (never its key).
-	ContainerTrust = "/opt/smolmesh-trust"
+	ContainerTrust = "/opt/agentyard-trust"
 	// ContainerEnvFile is the file the harness's launch sources: the
 	// credential placeholders, written by the daemon at every start.
 	ContainerEnvFile = "/state/env"
-	containerImage   = "smolmesh-template:"
-	fillPrefix       = "smolmesh-fill-"
+	containerImage   = "agentyard-template:"
+	fillPrefix       = "agentyard-fill-"
 )
 
 // ContainerImage is the image a template hash builds.
 func ContainerImage(hash string) string { return containerImage + hash }
 
 // ContainerDir is where an agent's devcontainer.json and relay.json live:
-// in the smolmesh home, out of the agent's reach (its state dir is
+// in the agentyard home, out of the agent's reach (its state dir is
 // mounted read-write, and a config the agent could edit would choose its
 // next container's flags).
 func ContainerDir(home, name string) string { return filepath.Join(home, "containers", name) }
@@ -243,7 +243,7 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 		run = append(run, "--userns=keep-id:uid=1000,gid=1000")
 	}
 	dc := devcontainer{
-		Name: "smolmesh " + s.Address(), Image: image,
+		Name: "agentyard " + s.Address(), Image: image,
 		WorkspaceFolder: workdir, WorkspaceMount: mounts[0], Mounts: mounts[1:],
 		RemoteUser: "agent", ContainerUser: "agent",
 		// On Linux, rootful Docker: agent takes this user's uid, so the
@@ -256,7 +256,7 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	// smolmesh.create hashes everything the container is made with, so a
+	// agentyard.create hashes everything the container is made with, so a
 	// change to any of it recreates the container at the next start.
 	pre, err := marshal(dc)
 	if err != nil {
@@ -319,8 +319,8 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 	return p, nil
 }
 
-// devcontainer is the devcontainer.json smolmesh writes (the spec's
-// containers.dev schema, the keys smolmesh sets).
+// devcontainer is the devcontainer.json agentyard writes (the spec's
+// containers.dev schema, the keys agentyard sets).
 type devcontainer struct {
 	Name                string            `json:"name"`
 	Image               string            `json:"image"`
@@ -340,7 +340,7 @@ type devcontainer struct {
 // init.sh, once, as root.
 func (s *Spec) dockerfile(hash string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# smolmesh template %s: toolchain only, no secrets, no logins.\n", hash)
+	fmt.Fprintf(&b, "# agentyard template %s: toolchain only, no secrets, no logins.\n", hash)
 	fmt.Fprintf(&b, "FROM %s\n", s.Toolchain.Image)
 	baked := claudeEnv
 	if s.HarnessLayered() {
@@ -351,8 +351,8 @@ func (s *Spec) dockerfile(hash string) string {
 		sort.Strings(env)
 		b.WriteString("ENV " + strings.Join(env, " ") + "\n")
 	}
-	b.WriteString("COPY init.sh /smolmesh-build/init.sh\n")
-	b.WriteString("RUN sh /smolmesh-build/init.sh && rm -rf /smolmesh-build\n")
+	b.WriteString("COPY init.sh /agentyard-build/init.sh\n")
+	b.WriteString("RUN sh /agentyard-build/init.sh && rm -rf /agentyard-build\n")
 	b.WriteString("WORKDIR /workspace\n")
 	return b.String()
 }
@@ -376,7 +376,7 @@ func containerLayerPlans(home, image string, c *ContainerEnv, ls []toollayer.Lay
 		script := toollayer.FillScript(l, "/out", needs)
 		if c.Linux && !c.Rootless {
 			// Root in a rootful engine's container is root here: give the
-			// layer to this user, so smolmesh clean can remove it.
+			// layer to this user, so agentyard clean can remove it.
 			script += fmt.Sprintf("chown -R %d:%d /out\n", c.UID, c.GID)
 		}
 		run := []string{c.Engine, "run", "--rm", "--name", fillPrefix + strings.ReplaceAll(l.Key(), ".", "-"), "-u", "root", "-v", staging + ":/out"}
@@ -390,7 +390,7 @@ func containerLayerPlans(home, image string, c *ContainerEnv, ls []toollayer.Lay
 }
 
 // ContainerConfig is a dev container agent's devcontainer.json as a plan
-// wrote it, for `smolmesh spec` and tests.
+// wrote it, for `agentyard spec` and tests.
 func (p *Plan) ContainerConfig() (map[string]any, error) {
 	if p.Container == nil || len(p.Container.Files) == 0 {
 		return nil, errors.New("not a dev container agent")
@@ -415,7 +415,7 @@ func sandboxCredentials(s *Spec, env Env, p *Plan, what string) {
 			p.AuthNote = "auth: login is only for agents without isolation so far, so in " + what + " the host login is reused (or set an api_key)"
 		}
 		p.AuthMode = AuthReuse
-		cred = Credential{Env: "SMOLMESH_CLAUDE_TOKEN", Prefix: "sk-ant-oat01-", Hosts: []string{claudeAPIHost},
+		cred = Credential{Env: "AGENTYARD_CLAUDE_TOKEN", Prefix: "sk-ant-oat01-", Hosts: []string{claudeAPIHost},
 			Source: "the host's Claude Code login: access token only, never the refresh token; rewritten before it expires",
 			File:   filepath.Join(env.Dir, "secrets", "claude-access-token")}
 	}
@@ -461,12 +461,12 @@ func sandboxEnv(s *Spec, env Env, tools []toollayer.Layer, name string) map[stri
 			}
 		}
 		cenv["PATH"] = strings.Join(dirs, ":") + ":" + toollayer.BasePath
-		cenv["SMOLMESH_PATH"] = strings.Join(dirs, ":")
+		cenv["AGENTYARD_PATH"] = strings.Join(dirs, ":")
 	}
-	gitName := s.Address() + " (smolmesh)"
-	gitEmail := name + "@smolmesh.invalid"
+	gitName := s.Address() + " (agentyard)"
+	gitEmail := name + "@agentyard.invalid"
 	for k, v := range map[string]string{
-		"CLAUDE_CONFIG_DIR": "/state/claude", "SMOLMESH_AGENT": s.Address(), "TZ": env.TZ,
+		"CLAUDE_CONFIG_DIR": "/state/claude", "AGENTYARD_AGENT": s.Address(), "TZ": env.TZ,
 		"GIT_AUTHOR_NAME": gitName, "GIT_AUTHOR_EMAIL": gitEmail, "GIT_COMMITTER_NAME": gitName, "GIT_COMMITTER_EMAIL": gitEmail,
 	} {
 		cenv[k] = v
@@ -500,7 +500,7 @@ func sandboxRelay(s *Spec, env Env, name string) Relay {
 // placeholders file.
 func sandboxRex(s *Spec, env Env, p *Plan, exec func([]string) []string) {
 	cont := s.Session == "resume" && env.HasConversation
-	launch := append([]string{"sh", "-c", `if [ -f "$1" ]; then set -a && . "$1" && set +a; fi; shift; exec "$@"`, "smolmesh-agent", ContainerEnvFile}, claudeLaunch(s, cont)...)
+	launch := append([]string{"sh", "-c", `if [ -f "$1" ]; then set -a && . "$1" && set +a; fi; shift; exec "$@"`, "agentyard-agent", ContainerEnvFile}, claudeLaunch(s, cont)...)
 	argv := exec(launch)
 	session, window := s.RexSession(), "agent"
 	if s.Kind == KindOrchestrator {

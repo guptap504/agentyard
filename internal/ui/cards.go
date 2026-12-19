@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"github.com/smolmesh/smolmesh/internal/registry"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // Window is one window of an agent's Rex session: the agent's own

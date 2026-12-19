@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 func (h *harness) running(vm string) bool {
@@ -73,7 +73,7 @@ func TestStopVMFailureReported(t *testing.T) {
 	h.rex.CloseByUser(be.block) // a person closed the window: a stop
 	h.advance(time.Second)
 	e := findStep(log.news(), progress.StepStopped)
-	if e == nil || e.Status != progress.Fail || !strings.Contains(e.Msg, "couldn't stop its VM backend-agent: smolmesh") && !strings.Contains(e.Msg, "machine busy") {
+	if e == nil || e.Status != progress.Fail || !strings.Contains(e.Msg, "couldn't stop its VM backend-agent: agentyard") && !strings.Contains(e.Msg, "machine busy") {
 		t.Fatalf("stop event = %+v", e)
 	}
 	if e.Final() {
@@ -104,7 +104,7 @@ func TestStopRemovesEmptiedSession(t *testing.T) {
 		t.Errorf("destroys = %v", h.rex.Destroys())
 	}
 	e := findStep(log.news(), progress.StepStopped)
-	if e == nil || e.Msg != "stopped (smolmesh stop): stopped its VM backend-agent; removed its Rex session backend, which had no windows left" {
+	if e == nil || e.Msg != "stopped (agentyard stop): stopped its VM backend-agent; removed its Rex session backend, which had no windows left" {
 		t.Errorf("stop event = %+v", e)
 	}
 	be = h.up("backend")
@@ -129,7 +129,7 @@ func TestStopRemovesEmptiedSession(t *testing.T) {
 }
 
 // PLAN "Stops and restarts": a Rex session left with no windows (not by a
-// smolmesh stop) is reused by the next start.
+// agentyard stop) is reused by the next start.
 func TestEmptiedSessionReused(t *testing.T) {
 	h := newHarness(t)
 	be := h.up("backend")
@@ -165,7 +165,7 @@ func TestVanishedBlockIsStop(t *testing.T) {
 	if n := h.launchesOf("backend-agent"); n != 1 {
 		t.Errorf("backend launched %d times", n)
 	}
-	if tk := h.task("t-1"); tk["status"] != wire.TaskFailed || !strings.Contains(tk["error"].(string), "closed while the smolmesh daemon was down") {
+	if tk := h.task("t-1"); tk["status"] != wire.TaskFailed || !strings.Contains(tk["error"].(string), "closed while the agentyard daemon was down") {
 		t.Errorf("t-1 = %v", tk)
 	}
 	if h.running("backend-agent") {
@@ -180,13 +180,13 @@ func TestVanishedBlockIsStop(t *testing.T) {
 
 // B2 startup sweep: a VM labelled as this home's agent that runs while the
 // agent is stopped is stopped at start; one that isn't this home's (another
-// home's create args, or no smolmesh labels) is left alone.
+// home's create args, or no agentyard labels) is left alone.
 func TestStartupSweep(t *testing.T) {
 	h := newHarness(t, withStore())
 	h.up("backend")
 	h.b.Stop("backend")
 	h.b.Close()
-	h.vm.Start(context.Background(), "backend-agent") // started again behind smolmesh's back
+	h.vm.Start(context.Background(), "backend-agent") // started again behind agentyard's back
 	h.vm.Put(driver.Machine{Name: "frontend-agent", Running: true, Labels: map[string]string{spec.LabelAgent: "frontend", spec.LabelCreate: "0ther0home00"}})
 	h.vm.Put(driver.Machine{Name: "infra-agent", Running: true})
 	h.restartBroker()

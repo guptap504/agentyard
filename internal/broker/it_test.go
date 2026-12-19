@@ -2,9 +2,9 @@ package broker
 
 // TestITTabs runs the broker on the real drivers (smolvm, a throwaway Rex
 // server) with a shell in place of the harness (no Claude): the agent
-// window, smolmesh shell's VM and host windows, the spec's windows, a plain
+// window, agentyard shell's VM and host windows, the spec's windows, a plain
 // tab replaced by a VM shell, an undone close, and a stop that keeps a
-// session with other windows. It needs SMOLMESH_IT=1, smolvm, rex and a
+// session with other windows. It needs AGENTYARD_IT=1, smolvm, rex and a
 // template in the shared IT home (any other IT test builds one).
 
 import (
@@ -22,16 +22,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/driver/fake"
-	"github.com/smolmesh/smolmesh/internal/driver/rex"
-	"github.com/smolmesh/smolmesh/internal/driver/smolvm"
-	"github.com/smolmesh/smolmesh/internal/ittest"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/template"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/driver/fake"
+	"github.com/guptap504/agentyard/internal/driver/rex"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/ittest"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/template"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // itRex is a throwaway Rex server: its address and a rex CLI on it.
@@ -226,12 +226,12 @@ func TestITTabs(t *testing.T) {
 		}
 	}
 
-	// smolmesh shell: a VM login shell; smolmesh shell -- cmd.
+	// agentyard shell: a VM login shell; agentyard shell -- cmd.
 	sh, err := b.OpenWindow(name, WindowSpec{Focus: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	inVM("smolmesh shell", sh.Block.ID)
+	inVM("agentyard shell", sh.Block.ID)
 	if out := run(sh.Block.ID, "echo \"[home=$HOME shell=$SHELL]\""); !strings.Contains(out, "[home=/home/agent shell=/bin/bash]") {
 		t.Errorf("shell env:\n%s", out)
 	}
@@ -380,7 +380,7 @@ func jsonField(t *testing.T, out, field string) string {
 }
 
 // itRexTemplate layers the Rex server (spec.RexLayerScript, with the .deb
-// from $SMOLMESH_IT_REX_DEB_DIR if set) onto the shared IT template, then
+// from $AGENTYARD_IT_REX_DEB_DIR if set) onto the shared IT template, then
 // closes it to the network and packs it as the plan's template: the same
 // steps as a template build, minus the base layers.
 func itRexTemplate(t *testing.T, p spec.TemplatePlan, version string) {
@@ -406,7 +406,7 @@ func itRexTemplate(t *testing.T, p spec.TemplatePlan, version string) {
 	exec.Command("smolvm", "machine", "delete", "--name", build, "-f").Run()
 	t.Cleanup(func() { exec.Command("smolvm", "machine", "delete", "--name", build, "-f").Run() })
 	create := []string{"machine", "create", "--name", build, "--from", have[0], "-u", "root"}
-	if d := os.Getenv("SMOLMESH_IT_REX_DEB_DIR"); d != "" {
+	if d := os.Getenv("AGENTYARD_IT_REX_DEB_DIR"); d != "" {
 		create = append(create, "-v", d+":"+spec.RexDebMount+":ro")
 	}
 	sm(create...)

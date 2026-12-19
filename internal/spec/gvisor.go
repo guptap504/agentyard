@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	toollayer "github.com/smolmesh/smolmesh/internal/layer"
+	toollayer "github.com/guptap504/agentyard/internal/layer"
 )
 
 // ErrNoGVisor: the spec asks for gVisor, and this machine can't run it.
@@ -16,14 +16,14 @@ var ErrNoGVisor = errors.New("isolation: gvisor can't run here")
 // GVisorEnv is this machine's gVisor (runsc), as a plan needs it.
 type GVisorEnv struct {
 	Runsc string // the runsc binary setup installed
-	Root  string // runsc's state dir (--root), per smolmesh home
+	Root  string // runsc's state dir (--root), per agentyard home
 	Arch  string // the image architecture to pull (amd64, arm64)
 	// Why says why gVisor can't run here; "" when it can.
 	Why string
 }
 
 // GVisorDir holds a gVisor sandbox's bundle (config.json) and relay.json,
-// by sandbox name: in the smolmesh home, out of the agent's reach.
+// by sandbox name: in the agentyard home, out of the agent's reach.
 func GVisorDir(home, sandbox string) string { return filepath.Join(home, "sandboxes", sandbox) }
 
 // GVisorRootfs is a template's root filesystem: a plain folder, shared
@@ -76,7 +76,7 @@ const GVisorNote = "cpus and memory aren't enforced (a rootless sandbox gets no 
 func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 	g := env.GVisor
 	if g == nil || g.Runsc == "" {
-		return nil, fmt.Errorf("%w: gVisor isn't installed (smolmesh setup installs it on Linux)", ErrNoGVisor)
+		return nil, fmt.Errorf("%w: gVisor isn't installed (agentyard setup installs it on Linux)", ErrNoGVisor)
 	}
 	if why := gvisorUnsupported(s); why != "" {
 		return nil, fmt.Errorf("isolation: gvisor: %s", why)
@@ -102,7 +102,7 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	build := []string{"gvisor", "run", "--net", "host", "-v", buildDir + ":/smolmesh-build:ro", "-v", rootfs + ".new:/out"}
+	build := []string{"gvisor", "run", "--net", "host", "-v", buildDir + ":/agentyard-build:ro", "-v", rootfs + ".new:/out"}
 	if !s.HarnessLayered() {
 		env := append([]string(nil), claudeEnv...)
 		sort.Strings(env)
@@ -110,7 +110,7 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 			build = append(build, "-e", e)
 		}
 	}
-	build = append(build, rootfs+".base", "--", "sh", "-c", "sh /smolmesh-build/init.sh && sh /smolmesh-build/export.sh")
+	build = append(build, rootfs+".base", "--", "sh", "-c", "sh /agentyard-build/init.sh && sh /agentyard-build/export.sh")
 	p.Template = TemplatePlan{
 		Hash: hash, Image: rootfs,
 		Path:     filepath.Join(env.Dir, "templates", hash+".gvisor"),
@@ -168,7 +168,7 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	// smolmesh.create hashes everything the sandbox is made with.
+	// agentyard.create hashes everything the sandbox is made with.
 	labels[LabelCreate] = argvHash([]string{pre, relayJSON})
 	bundle.Annotations = map[string]string{LabelHome: HomeID(env.Dir)}
 	for k, v := range labels {
@@ -212,7 +212,7 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 const gvisorExport = `set -eu
 find /out -mindepth 1 -delete
 for d in /*; do
-  case "$d" in /proc|/sys|/dev|/tmp|/out|/smolmesh-build) continue ;; esac
+  case "$d" in /proc|/sys|/dev|/tmp|/out|/agentyard-build) continue ;; esac
   cp -a --no-preserve=ownership "$d" /out/
 done
 mkdir -p /out/proc /out/sys /out/dev /out/tmp

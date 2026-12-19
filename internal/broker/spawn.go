@@ -9,20 +9,20 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/atomicfile"
-	"github.com/smolmesh/smolmesh/internal/audit"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/progress"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/state"
+	"github.com/guptap504/agentyard/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
-// Up starts a stopped agent with no message (the seam for `smolmesh up`).
+// Up starts a stopped agent with no message (the seam for `agentyard up`).
 // A running agent is left alone.
 func (b *Broker) Up(addr string) error { return b.UpFor(addr, progress.OpUp) }
 
-// UpFor is Up, reporting its progress under op (`smolmesh open` starts a
+// UpFor is Up, reporting its progress under op (`agentyard open` starts a
 // stopped agent too).
 func (b *Broker) UpFor(addr string, op progress.Op) error {
 	b.mu.Lock()
@@ -165,9 +165,9 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 		return
 	}
 	if p.Isolation != spec.IsolationNone && homeFolder(s.Path, b.cfg.UserHome) {
-		// Its sandbox would get all of it: ssh keys, smolmesh's own secrets
+		// Its sandbox would get all of it: ssh keys, agentyard's own secrets
 		// and control socket, every other project.
-		err = fmt.Errorf("%s's project folder is the home folder (path: %s): its sandbox would get everything in it (ssh keys, smolmesh's own secrets and control socket, every other project), which undoes its isolation. Set path: to the project's own folder; or, for an agent that works on this machine as you, isolation: none", s.Name, config.AbbrevPath(s.Path, b.cfg.UserHome))
+		err = fmt.Errorf("%s's project folder is the home folder (path: %s): its sandbox would get everything in it (ssh keys, agentyard's own secrets and control socket, every other project), which undoes its isolation. Set path: to the project's own folder; or, for an agent that works on this machine as you, isolation: none", s.Name, config.AbbrevPath(s.Path, b.cfg.UserHome))
 		return
 	}
 	if p.Isolation == spec.IsolationNone {
@@ -657,7 +657,7 @@ func (b *Broker) exited(a *agent) {
 			msg += "; its window shows: " + a.launchErr
 			detail["window"] = a.launchErr
 		}
-		rep.FinalFail(progress.StepReady, msg, "smolmesh open "+a.addr+" to see its window; smolmesh log --agent "+a.addr, detail)
+		rep.FinalFail(progress.StepReady, msg, "agentyard open "+a.addr+" to see its window; agentyard log --agent "+a.addr, detail)
 	}
 	redone := ""
 	if redo != nil && redo.kind != kindBrief && !obsolete(redo) && (redo.kind != kindTask || redo.task.open()) {
@@ -682,7 +682,7 @@ func (b *Broker) exited(a *agent) {
 		if a.launchErr != "" {
 			why = "the harness exited at launch (its window's reason is above)"
 		}
-		b.note(a.addr, progress.OpRecover, progress.StepRecover, why+"; nothing was in flight, so it stays stopped until a message or smolmesh up, and its VM is stopped", nil)
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, why+"; nothing was in flight, so it stays stopped until a message or agentyard up, and its VM is stopped", nil)
 		a.stopWhy = "idle_exit"
 		vm, addr := vmName(a.spec), a.addr
 		b.clk.AfterFunc(0, func() { _ = b.finishStop(addr, vm, session) })

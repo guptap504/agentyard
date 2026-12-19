@@ -29,13 +29,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/clean"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/relay"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/clean"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/relay"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
-// CLI drives runsc for one smolmesh home.
+// CLI drives runsc for one agentyard home.
 type CLI struct {
 	Home string
 	Env  *spec.GVisorEnv
@@ -312,11 +312,11 @@ func (c *CLI) sup() *relay.Supervisor {
 	c.once.Do(func() {
 		c.relays = &relay.Supervisor{
 			Cmd: func(ctx context.Context, cfg spec.Relay) *exec.Cmd {
-				argv := append(c.global(), "exec", cfg.Container, spec.GuestMount+"/smolmesh", "guest", "relay", "--proxy-port", fmt.Sprint(cfg.ProxyPort))
+				argv := append(c.global(), "exec", cfg.Container, spec.GuestMount+"/agentyard", "guest", "relay", "--proxy-port", fmt.Sprint(cfg.ProxyPort))
 				return exec.CommandContext(ctx, argv[0], argv[1:]...)
 			},
 			Probe: func(ctx context.Context, cfg spec.Relay) error {
-				_, err := c.runsc(ctx, "exec", cfg.Container, "test", "-S", "/run/smolmesh.sock")
+				_, err := c.runsc(ctx, "exec", cfg.Container, "test", "-S", "/run/agentyard.sock")
 				return err
 			},
 			Running: func(ctx context.Context, name string) bool {
@@ -393,7 +393,7 @@ func (c *CLI) CommandLines(ctx context.Context, argv []string, line func(string)
 func (c *CLI) runOnce(ctx context.Context, r spec.GVisorRun, line func(string)) ([]byte, error) {
 	var rb [6]byte
 	_, _ = rand.Read(rb[:])
-	id := "smolmesh-run-" + hex.EncodeToString(rb[:])
+	id := "agentyard-run-" + hex.EncodeToString(rb[:])
 	tmp := filepath.Join(c.Home, "runtime", "gvisor", "run", id)
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
 		return nil, err
@@ -415,7 +415,7 @@ func (c *CLI) runOnce(ctx context.Context, r spec.GVisorRun, line func(string)) 
 	for k, v := range r.Env {
 		env[k] = v
 	}
-	cfg, err := spec.Bundle{Rootfs: r.Rootfs, Args: r.Argv, Env: env, Cwd: "/", Hostname: "smolmesh-build", Binds: binds, HostNet: r.Net == "host"}.JSON()
+	cfg, err := spec.Bundle{Rootfs: r.Rootfs, Args: r.Argv, Env: env, Cwd: "/", Hostname: "agentyard-build", Binds: binds, HostNet: r.Net == "host"}.JSON()
 	if err != nil {
 		return nil, err
 	}

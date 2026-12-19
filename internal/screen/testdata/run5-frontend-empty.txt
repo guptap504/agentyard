@@ -24,7 +24,7 @@
   last partial page, past-the-end (including max int), page_size=100, invalid params, and method not allowed.
   artifacts: {"branch":"main","commit":"4647321c39fd1b130d772ef22bc2386800c55bf8","files":["main.go","main_test.go","op
   enapi.yaml"],"tests":"./check.sh: check: ok (go vet ok; go test ok; soak 100.004s ok)"}
-  (smolmesh: this is backend's reply to your task t-1. Continue your work with it.)
+  (agentyard: this is backend's reply to your task t-1. Continue your work with it.)
 
 ● This is the same backend reply I already read through a2a_get_task (task t-1), and the frontend in 63aea59 is built
   against it. Nothing has changed since then, so there's nothing new to do.

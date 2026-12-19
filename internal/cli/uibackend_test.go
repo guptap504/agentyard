@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smolmesh/smolmesh/internal/buildid"
-	"github.com/smolmesh/smolmesh/internal/control"
-	"github.com/smolmesh/smolmesh/internal/rexattach"
-	"github.com/smolmesh/smolmesh/internal/ui"
+	"github.com/guptap504/agentyard/internal/buildid"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/ui"
 )
 
 func TestUIBackendNoDaemon(t *testing.T) {
@@ -90,7 +90,7 @@ func TestUIBackendNoDaemon(t *testing.T) {
 	if err := b.SaveSettings("ops", got); err != nil {
 		t.Fatal(err)
 	}
-	meshPath := filepath.Join(f.home, ".smolmesh/mesh.yaml")
+	meshPath := filepath.Join(f.home, ".agentyard/mesh.yaml")
 	before, _ := os.ReadFile(meshPath)
 	again, err := b.Settings("ops")
 	if err != nil {
@@ -114,7 +114,7 @@ func TestUIBackendNoDaemon(t *testing.T) {
 	if err := b.SaveSettings("ops", got); err != nil {
 		t.Fatal(err)
 	}
-	mesh, _ := os.ReadFile(filepath.Join(f.home, ".smolmesh/mesh.yaml"))
+	mesh, _ := os.ReadFile(filepath.Join(f.home, ".agentyard/mesh.yaml"))
 	if !strings.Contains(string(mesh), "  ops: { path: ~/code/ops }\n") {
 		t.Errorf("clearing every setting should leave ops as it was added:\n%s", mesh)
 	}
@@ -173,9 +173,9 @@ func TestUIBackendLook(t *testing.T) {
 // has no build at all; a build it can't install here isn't judged.
 func TestLinkOutdated(t *testing.T) {
 	dir := t.TempDir()
-	exe := filepath.Join(dir, "smolmesh")
+	exe := filepath.Join(dir, "agentyard")
 	os.WriteFile(exe, []byte("the cli"), 0o755)
-	linux := filepath.Join(dir, "linux-amd64", "smolmesh")
+	linux := filepath.Join(dir, "linux-amd64", "agentyard")
 	os.MkdirAll(filepath.Dir(linux), 0o755)
 	os.WriteFile(linux, []byte("linux build one"), 0o755)
 	b := newUIBackend(Env{Exe: exe})

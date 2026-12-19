@@ -13,13 +13,13 @@ main output is the [integration surprises](#integration-surprises-the-main-outpu
 
 | Path | What |
 |---|---|
-| `cmd/broker/main.go` | **The single-file host broker.** It hard-codes `frontend` and `backend` (peers both ways). Each agent has one socket, `~/.smolmesh-spike/agents/sk-<agent>.sock`, and the socket is the identity. The broker runs P3's hook→state map, plus `idle-bg` (Stop with `background_tasks`). It reads Rex `rex events -s` for Claude's OSC 7501 root record and for `child_exited`. Tasks and inboxes are in memory, and the broker owns them independently of the waiting call. `a2a_send_task` (default `wait=true`) sends progress every 30 s with the peer's live state (hook state + OSC `msg`), and `task_id` rides on the first progress. Also: `a2a_reply`, `a2a_get_task`, `a2a_check_inbox`, `a2a_list_peers`. SessionStart replies with the brief. Each agent has a delivery queue that calls `scripts/deliver.sh` (inbound `auto`). There's a control socket for `broker list [--json]` and `broker tasks`. Flags: `-run`, `-branch-mode current\|task`, `-max-wait` (caps waits, to force the typed-reply path), `-progress` |
+| `cmd/broker/main.go` | **The single-file host broker.** It hard-codes `frontend` and `backend` (peers both ways). Each agent has one socket, `~/.agentyard-spike/agents/sk-<agent>.sock`, and the socket is the identity. The broker runs P3's hook→state map, plus `idle-bg` (Stop with `background_tasks`). It reads Rex `rex events -s` for Claude's OSC 7501 root record and for `child_exited`. Tasks and inboxes are in memory, and the broker owns them independently of the waiting call. `a2a_send_task` (default `wait=true`) sends progress every 30 s with the peer's live state (hook state + OSC `msg`), and `task_id` rides on the first progress. Also: `a2a_reply`, `a2a_get_task`, `a2a_check_inbox`, `a2a_list_peers`. SessionStart replies with the brief. Each agent has a delivery queue that calls `scripts/deliver.sh` (inbound `auto`). There's a control socket for `broker list [--json]` and `broker tasks`. Flags: `-run`, `-branch-mode current\|task`, `-max-wait` (caps waits, to force the typed-reply path), `-progress` |
 | `cmd/shim/main.go` | Guest stdio MCP server: P4's connection handling (hello, redial, progress relay, cancel), with the five a2a tools. If the connection is lost after the first progress, the error names the task id |
 | `cmd/hook-relay/main.go` | P3's relay, unchanged except for the import path: acked hooks and a guest spool |
 | `wire/` | P4 framing plus P3 hook types; `Progress.task_id` added |
-| `guest/` | `shim` and `hook-relay` (linux/arm64), mounted read-only at `/opt/smolmesh` |
+| `guest/` | `shim` and `hook-relay` (linux/arm64), mounted read-only at `/opt/agentyard` |
 | `scripts/deliver.sh`, `claude-box.py` | P2's script, copied; changes are marked `SKEL`. `-k` sets the header kind (`a2a` / `a2a reply`), `SM_AGENT` is used for confirm matching, and the badge is raised in `auto` too (once per delivery) |
-| `scripts/render.sh` | Host-side render, run before Claude starts: `settings.json` (P3's 21 hooks, `permissions.defaultMode`, `disableAutoMode`) and `.claude.json` (onboarding done, `/workspace` trusted, the `smolmesh` MCP server at user scope) |
+| `scripts/render.sh` | Host-side render, run before Claude starts: `settings.json` (P3's 21 hooks, `permissions.defaultMode`, `disableAutoMode`) and `.claude.json` (onboarding done, `/workspace` trusted, the `agentyard` MCP server at user scope) |
 | `scripts/up.sh` | Creates the VM from the P5 template with the P6 hybrid credential (placeholder in `.credentials.json`, token bound with `--credential`). Egress is `api.anthropic.com` only. Mounts and socket are set up, then a Rex session `sk-<agent>` with an `agent` window running `smolvm machine exec -it … -- claude --model haiku --permission-mode bypassPermissions` |
 | `scripts/run.sh`, `reset.sh`, `collect.sh`, `down.sh`, `broker.sh`, `human.sh`, `tl.py` | Run orchestration: collect the previous run, archive and reset the fixtures, restart broker and agents. `human.sh` types into a pane as a person would. `tl.py` gives a transcript timeline |
 | `projects/backend`, `projects/frontend` | Fixtures. Each is its own git repo with tags `base` and `base-slow`, and every run's result is kept on `archive/runN/*` branches |
@@ -39,7 +39,7 @@ run it before every commit, which stands in for a slow pre-commit check so that 
 - **Model: haiku throughout.** Haiku did the whole task every time, so sonnet was never needed.
 - **Go in the VM:** `GOTOOLCHAIN=local GOPROXY=off`. The fixtures have no dependencies, so the only egress needed is
   `api.anthropic.com` (`egress-events` was empty in every run).
-- **Git identity per agent** via `GIT_{AUTHOR,COMMITTER}_{NAME,EMAIL}` at create (`backend-agent@smolmesh.invalid`), so
+- **Git identity per agent** via `GIT_{AUTHOR,COMMITTER}_{NAME,EMAIL}` at create (`backend-agent@agentyard.invalid`), so
   agent commits are attributable. The template has no git identity.
 - **Fresh agents per run.** The VMs and state dirs are recreated, so each run has a fresh Claude session.
 
@@ -59,7 +59,7 @@ tail -f logs/run2/broker.out                                 # watch
 scripts/human.sh frontend "quick question: how is the backend part going?" noenter   # human-active test (no Enter)
 
 # end
-scripts/collect.sh run2; kill $(cat ~/.smolmesh-spike/sk/broker.pid); scripts/down.sh; scripts/reset.sh run2
+scripts/collect.sh run2; kill $(cat ~/.agentyard-spike/sk/broker.pid); scripts/down.sh; scripts/reset.sh run2
 ```
 
 Prompts: run 1 used "…Make the frontend show users page by page: add a `--page-size` flag (default 5), fetch one page
@@ -75,7 +75,7 @@ reached the broker. Backend's pane was never touched in any run.
 | Run | Setup | wait | Delegation → reply | Reply path | Background task | Human-active | Result |
 |---|---|---|---|---|---|---|---|
 | 1 | base, current branch | **false** (haiku's choice) | 47 s | typed into frontend (P2 guards) | no | no | pass |
-| 2 | base-slow, `smolmesh/t-1` branch | true | 2 m 38 s | tool result → `<task-notification>` turn | **yes** | no | pass |
+| 2 | base-slow, `agentyard/t-1` branch | true | 2 m 38 s | tool result → `<task-notification>` turn | **yes** | no | pass |
 | 3 | base-slow, current | true | 2 m 26 s | tool result → task-notification turn | **yes** | (missed the window) | pass |
 | 4 | base-slow, current | true | 2 m 22 s | tool result → task-notification turn | **yes** | **yes**: unsent text in the box when the reply landed | pass |
 | 5 | base-slow, current, `-max-wait 75s` | true (capped) | 2 m 38 s | **typed**, held while human-active | no (cap at 75 s) | **yes** | pass |
@@ -98,7 +98,7 @@ reached the broker. Backend's pane was never touched in any run.
           (progress every 30 s; not logged by this broker build)
 18:41:16  Claude: "still running after 120s … moved to the background as task kejm2wm8x"
 18:41:19.5  frontend Stop with background_tasks=1 → broker state idle-bg ("I haven't touched the frontend yet")
-18:41:54.5  backend a2a_reply (5ef9f32 on smolmesh/t-1, check.sh ok, TestSoak 100 s) → returned as the tool result
+18:41:54.5  backend a2a_reply (5ef9f32 on agentyard/t-1, check.sh ok, TestSoak 100 s) → returned as the tool result
 18:41:54.5  frontend UserPromptSubmit "<task-notification>… completed" (new turn, nothing typed)
 18:41:56–42:30  frontend reads the exact commit (git show 5ef9f32:openapi.yaml, git archive 5ef9f32 | tar -x), builds the real backend, writes and tests its side, commits 566ef5a
 ```
@@ -128,7 +128,7 @@ box timeline (logs/run4/box-timeline.txt): 18:50:02 text/idle-bg → 18:50:15 te
 18:53:33  cap → result {"status":"working","task_id":"t-1","note":"…will be delivered to you as a message… Don't poll."}; 18:53:35 frontend idle
 18:53:53  human types the same question, no Enter
 18:54:56.7  backend reply (4647321 on main) → waiter gone → queued for typing
-18:54:57.9  HELD: "unsent input in input box: 'quick question: …'"; broker raised the smolmesh badge (child record blocked; Claude's root record stayed done)
+18:54:57.9  HELD: "unsent input in input box: 'quick question: …'"; broker raised the agentyard badge (child record blocked; Claude's root record stayed done)
 18:55:10  human presses Enter → frontend calls a2a_get_task("t-1"), gets the completed reply, builds, tests, commits 63aea59 (35 s turn)
 18:55:11–46  held: "state=working", then "idle for <2s"
 18:55:48.8  typed reply delivered+confirmed (52 s queued, 32 attempts) → frontend: "This is the same backend reply I already read through a2a_get_task"
@@ -151,19 +151,19 @@ only, the human-active text (and the Enter in run 5).
 
 ## Decision 3 evidence: where backend's changes land
 
-| | Current branch (runs 1, 3, 4, 5) | `smolmesh/<task>` branch (run 2) |
+| | Current branch (runs 1, 3, 4, 5) | `agentyard/<task>` branch (run 2) |
 |---|---|---|
-| What backend did | committed on `main` | `git switch -c smolmesh/t-1`, committed, **left it checked out**, named the branch and SHA in its reply |
+| What backend did | committed on `main` | `git switch -c agentyard/t-1`, committed, **left it checked out**, named the branch and SHA in its reply |
 | How frontend read it | the working tree: `cat`/`Read /peers/backend/*`, `cp /peers/backend/*.go /tmp`, `go build` in `/peers/backend` | **pinned to the SHA**: `git show 5ef9f32:openapi.yaml`, `git archive 5ef9f32 \| tar -x` |
 | Worked for frontend | 4/4 | 1/1 |
-| Side effects | the change is on the user's own branch at once, with no review step, mixed with whatever the human has there | backend's `main` is untouched; frontend noted "the frontend isn't verified against a main-branch backend, because the paginated change is on smolmesh/t-1 and hasn't been merged". The backend checkout (what the human's editor and `/peers/backend` show) is now on the task branch, so a second task would stack on it |
+| Side effects | the change is on the user's own branch at once, with no review step, mixed with whatever the human has there | backend's `main` is untouched; frontend noted "the frontend isn't verified against a main-branch backend, because the paginated change is on agentyard/t-1 and hasn't been merged". The backend checkout (what the human's editor and `/peers/backend` show) is now on the task branch, so a second task would stack on it |
 
 **Read:** both worked equally well for frontend. Because the branch stayed checked out, `/peers/backend` showed the new
 code either way. The branch made frontend *more careful*, since it pinned everything to the SHA, which is what you
 want. Branch mode is better for the human: nothing lands on their branch unreviewed. Its real cost is that the
 working tree switches under the human, and §9 rules out worktrees in VMs. This is one run against four, so it isn't
-strong evidence. **Proposed decision:** land on `smolmesh/<task>` from the current HEAD, leave it checked out, and have
-the reply carry `{branch, commit}`. The sender reads by SHA and the human merges (later via `smolmesh accept`/merge).
+strong evidence. **Proposed decision:** land on `agentyard/<task>` from the current HEAD, leave it checked out, and have
+the reply carry `{branch, commit}`. The sender reads by SHA and the human merges (later via `agentyard accept`/merge).
 Add a per-project `land: current` override for solo setups, backed by the §4.2 checkpoint ref.
 
 ## Integration surprises (the main output)
@@ -196,7 +196,7 @@ change. PLAN.md was not edited.
    **Plan §4.2:**
    - `a2a_get_task` with no id, and `a2a_check_inbox`, list the caller's open tasks.
    - An unknown id returns "no task X; your open tasks: t-1 (backend, working)".
-   - The tool description says smolmesh task ids look like `t-N`.
+   - The tool description says agentyard task ids look like `t-N`.
    - Keep `task_id` in the first progress for the shim's error text only, since that is the one model-visible use.
 
 4. **`wait=true` is the default, but the model chooses `wait=false` when it has parallel work.** In run 1, haiku
@@ -222,10 +222,10 @@ change. PLAN.md was not edited.
    call while the sender pane is human-active, because it owns the timing. Proposed default: let it through.
 
 7. **The typed path holds correctly, but the policy's "ask" has nothing to accept it.** In run 5, `deliver.sh` held
-   the reply ("unsent input in input box"), raised a `smolmesh` child badge (Claude's root record was untouched), and
+   the reply ("unsent input in input box"), raised a `agentyard` child badge (Claude's root record was untouched), and
    delivered 3 s after the human’s own turn ended (52 s queued, 32 polls). With no app client focused, this counted as
    "unsent input", not "human typing". Both hold, which is right.
-   **Plan §3:** "ask" needs a real hand-over (`smolmesh accept` / a key), or the queue simply waits for "box empty and
+   **Plan §3:** "ask" needs a real hand-over (`agentyard accept` / a key), or the queue simply waits for "box empty and
    stable idle", which is what happened here and felt right. Suggest making that the `auto` behaviour while
    human-active, and keeping `accept` for `ask`.
 
@@ -238,7 +238,7 @@ change. PLAN.md was not edited.
 9. **The PLAN's state set lacks "idle, but background tasks running".** The broker needed an `idle-bg` state (from
    Stop with non-empty `background_tasks`). It is common: in runs 2 and 4 frontend sat in it for the whole wait.
    **Plan §3 / §8.1:** add a `waiting` state ("idle; waiting on N background tasks"). Its delivery action is already in
-   the §3 table (queue), and it belongs in `smolmesh list`, where `idle` would be wrong.
+   the §3 table (queue), and it belongs in `agentyard list`, where `idle` would be wrong.
 
 10. **Hooks and OSC disagree for 5–20 ms at every turn boundary.** OSC `working` arrives about 5 ms *before*
     `UserPromptSubmit`, and `Stop` arrives about 10 ms *before* OSC `done`. The combined state reads
@@ -247,16 +247,16 @@ change. PLAN.md was not edited.
     **Plan §3 combine rules:** add a settle window (~250 ms). Signals that agree within it count as agreeing, and
     display uses the newer one. Only a disagreement that lasts past the window is `disagree`.
 
-11. **MCP tools are deferred behind ToolSearch.** In Claude 2.1.351 the `mcp__smolmesh__*` tools aren't loaded up
+11. **MCP tools are deferred behind ToolSearch.** In Claude 2.1.351 the `mcp__agentyard__*` tools aren't loaded up
     front. Every agent's first a2a use cost a `ToolSearch` call (a model round trip of about 2–4 s), every session. The
     model found the tools only because the brief names them.
     **Plan §4.1:** the brief must name the tools exactly. Check whether Claude can mark one server's tools always
-    loaded, and if it can, do that for `smolmesh`.
+    loaded, and if it can, do that for `agentyard`.
 
 12. **Every typed delivery collapsed into a paste chip.** Task bodies were 1.1–1.9 KB and multi-line, so backend's pane
     showed `[Pasted text #N +k lines]`. The model got the full text inside `<pasted_content>`. A human watching
     backend's pane can't see who sent what.
-    **Plan §3:** while a delivered task is open, show a `smolmesh` child badge on the target ("frontend → t-1: add
+    **Plan §3:** while a delivered task is open, show a `agentyard` child badge on the target ("frontend → t-1: add
     pagination to GET /users"). Keep the envelope's first line as a one-line summary for the transcript.
 
 13. **The peer took liberties with the contract, and only the reply revealed it.** In run 5, backend changed
@@ -307,5 +307,5 @@ That is about 25 model calls and 17 k output tokens per scenario. Total: about 1
 
 The VMs `sk-*-agent`, the Rex sessions `sk-frontend`/`sk-backend`, the broker, the `rex events` watchers and caffeinate
 are all gone. The agent state dirs are deleted (they held only the placeholder credential; the transcripts are in
-`logs/`). The fixtures are at `base`, with each run's results on `archive/runN/*` branches. `~/.smolmesh-spike/sk/`
+`logs/`). The fixtures are at `base`, with each run's results on `archive/runN/*` branches. `~/.agentyard-spike/sk/`
 still holds small scratch files: stale block ids, state files and `last-run`.

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 func TestHookArgs(t *testing.T) {
@@ -33,8 +33,8 @@ func TestHookArgs(t *testing.T) {
 func agyFixture(t *testing.T) *fixture {
 	f := newFixture(t)
 	os.MkdirAll(filepath.Join(f.home, "code", "gem"), 0o755)
-	os.WriteFile(filepath.Join(f.home, "code", "gem", ".smolmesh.yaml"), []byte("agent: { harness: agy, model: gemini-3.6-flash-low }\n"), 0o644)
-	mesh := filepath.Join(f.home, ".smolmesh", "mesh.yaml")
+	os.WriteFile(filepath.Join(f.home, "code", "gem", ".agentyard.yaml"), []byte("agent: { harness: agy, model: gemini-3.6-flash-low }\n"), 0o644)
+	mesh := filepath.Join(f.home, ".agentyard", "mesh.yaml")
 	b, _ := os.ReadFile(mesh)
 	os.WriteFile(mesh, []byte(strings.Replace(string(b), "projects:\n", "projects:\n  gem: { path: ~/code/gem }\n", 1)), 0o600)
 	return f
@@ -61,10 +61,10 @@ func TestAgySpecAndList(t *testing.T) {
 	}
 
 	// The daemon projected a fresh host login: the default is reuse.
-	os.MkdirAll(filepath.Join(f.home, ".smolmesh", "secrets"), 0o700)
+	os.MkdirAll(filepath.Join(f.home, ".agentyard", "secrets"), 0o700)
 	meta, _ := json.Marshal(map[string]any{"expiresAt": time.Now().Add(40 * time.Minute).UnixMilli(), "auth_method": "consumer"})
-	os.WriteFile(filepath.Join(f.home, ".smolmesh", "secrets", "agy-access-token.meta.json"), meta, 0o600)
-	os.WriteFile(filepath.Join(f.home, ".smolmesh", "secrets", "agy-access-token"), []byte("ya29.fake"), 0o600)
+	os.WriteFile(filepath.Join(f.home, ".agentyard", "secrets", "agy-access-token.meta.json"), meta, 0o600)
+	os.WriteFile(filepath.Join(f.home, ".agentyard", "secrets", "agy-access-token"), []byte("ya29.fake"), 0o600)
 	f.run("spec", "gem")
 	if !strings.Contains(f.out.String(), "auth               reuse (default: the host's agy login is fresh") {
 		t.Errorf("spec gem with a fresh login:\n%s", f.out)

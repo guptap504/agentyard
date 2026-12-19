@@ -1,8 +1,8 @@
 // Package wire is the guest ↔ host protocol: newline-delimited JSON-RPC 2.0
 // over a Unix stream socket (spikes/README.md "Wire format", PLAN.md §4.1).
 //
-// The host socket is ~/.smolmesh/agents/<name>.sock, bridged into the VM at
-// /run/smolmesh.sock with smolvm --mount-socket. Rules every side follows:
+// The host socket is ~/.agentyard/agents/<name>.sock, bridged into the VM at
+// /run/agentyard.sock with smolvm --mount-socket. Rules every side follows:
 //
 //   - The agent is the socket. The broker identifies a peer only by the socket
 //     a connection arrived on. Any agent_hint in a payload is diagnostic and is
@@ -196,7 +196,7 @@ type HookParams struct {
 	Input     json.RawMessage `json:"input,omitempty"`
 	Replayed  bool            `json:"replayed,omitempty"` // sent from the guest spool after a failed ack
 	// TTY is the hook's controlling terminal inside the guest (e.g.
-	// /dev/pts/0): the harness's pty, where smolmesh's badge records are
+	// /dev/pts/0): the harness's pty, where agentyard's badge records are
 	// written (§3 "Badges"). Empty when there is none. Like everything the
 	// guest says about itself, it's a hint, not identity.
 	TTY string `json:"tty,omitempty"`

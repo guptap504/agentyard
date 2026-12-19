@@ -6,15 +6,15 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/driver"
-	"github.com/smolmesh/smolmesh/internal/spec"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // D2: spawn's recreate path deletes the agent's instance when its labels
 // differ from the plan. A VM with the same name can belong to another
-// smolmesh home (two homes with a project of the same name), or to no
-// smolmesh at all (one made by hand). Deleting it would destroy someone
+// agentyard home (two homes with a project of the same name), or to no
+// agentyard at all (one made by hand). Deleting it would destroy someone
 // else's agent, so the start refuses instead and says how to fix it.
 
 // foreignVMError is a start refused because a same-named VM isn't this
@@ -22,7 +22,7 @@ import (
 // or the spec changes.
 type foreignVMError struct {
 	vm  string
-	why string // "belongs to another smolmesh home (smolmesh.home=…)"
+	why string // "belongs to another agentyard home (agentyard.home=…)"
 	fix string // what to do
 }
 
@@ -31,28 +31,28 @@ func (e *foreignVMError) Error() string {
 }
 
 // foreignVM says whether an existing VM named like the agent's instance is
-// someone else's, and if so builds the error. Ours: its smolmesh.home label
+// someone else's, and if so builds the error. Ours: its agentyard.home label
 // is this home's; or, for a VM made before that label, it carries
-// smolmesh labels and none of its mounts point into another home (its
+// agentyard labels and none of its mounts point into another home (its
 // /state is under this home, or smolvm didn't list its mounts).
 func (b *Broker) foreignVM(m driver.Machine) *foreignVMError {
 	if !m.Exists {
 		return nil
 	}
-	cleanThere := "smolmesh clean there, or rename this project in mesh.yaml"
+	cleanThere := "agentyard clean there, or rename this project in mesh.yaml"
 	if h := m.Labels[spec.LabelHome]; h != "" {
 		if h == spec.HomeID(b.cfg.Dir) {
 			return nil
 		}
-		return &foreignVMError{vm: m.Name, why: "belongs to another smolmesh home (smolmesh.home=" + h + ")", fix: cleanThere}
+		return &foreignVMError{vm: m.Name, why: "belongs to another agentyard home (agentyard.home=" + h + ")", fix: cleanThere}
 	}
 	for _, f := range m.Mounts {
 		if f.Guest == "/state" && !underDir(f.Host, b.cfg.Dir) {
-			return &foreignVMError{vm: m.Name, why: "belongs to another smolmesh home (its /state is " + config.AbbrevPath(f.Host, b.mesh().Home) + ")", fix: cleanThere}
+			return &foreignVMError{vm: m.Name, why: "belongs to another agentyard home (its /state is " + config.AbbrevPath(f.Host, b.mesh().Home) + ")", fix: cleanThere}
 		}
 	}
 	if m.Labels[spec.LabelAgent] == "" {
-		return &foreignVMError{vm: m.Name, why: "exists, and smolmesh didn't make it (it has no smolmesh labels)",
+		return &foreignVMError{vm: m.Name, why: "exists, and agentyard didn't make it (it has no agentyard labels)",
 			fix: "delete it yourself if it isn't needed (smolvm machine delete --name " + m.Name + "), or rename this project in mesh.yaml"}
 	}
 	return nil

@@ -1,10 +1,10 @@
-// Package progress is smolmesh's step-by-step account of bringing an agent
+// Package progress is agentyard's step-by-step account of bringing an agent
 // up: resolving its spec, the template (cached or built), credentials, the
 // VM, the rendered config, the Rex session, the harness and readiness.
 //
 // The daemon emits Events from where the work happens (the broker's spawn
 // and recovery paths, the template builder, the credential projector); a
-// Hub fans them out to control-socket subscribers (`smolmesh up`, `open`,
+// Hub fans them out to control-socket subscribers (`agentyard up`, `open`,
 // `restart`, `events`) and to the daemon log. A Renderer prints them for
 // people (colour on a terminal, plain in a pipe) or as JSON Lines.
 //
@@ -24,18 +24,18 @@ import (
 type Op string
 
 const (
-	OpUp      Op = "up"             // smolmesh up
-	OpOpen    Op = "open"           // smolmesh open started it
-	OpRestart Op = "restart"        // smolmesh restart
+	OpUp      Op = "up"             // agentyard up
+	OpOpen    Op = "open"           // agentyard open started it
+	OpRestart Op = "restart"        // agentyard restart
 	OpTask    Op = "spawn-for-task" // a message arrived for a stopped agent
 	OpRecover Op = "recover"        // the harness, its VM or Rex died; or the daemon restarted
-	OpBuild   Op = "build"          // smolmesh build
-	OpStop    Op = "stop"           // the agent was stopped: smolmesh stop or down, its window or session closed, /exit
+	OpBuild   Op = "build"          // agentyard build
+	OpStop    Op = "stop"           // the agent was stopped: agentyard stop or down, its window or session closed, /exit
 	OpTasks   Op = "task"           // a delegated task's life: created, held, delivered, replied, returned, failed
 	OpState   Op = "state"          // the agent's state changed (idle, working, blocked, waiting, stopped)
 	OpTabs    Op = "tabs"           // a tab in the agent's session: opened (shell, windows:), or a plain tab replaced with a VM shell
-	OpWorker  Op = "worker"         // an ephemeral project's worker: its commits landed as smolmesh/<task>, kept, or removed
-	OpSetup   Op = "setup"          // smolmesh setup: smolvm and Rex, installed as the user
+	OpWorker  Op = "worker"         // an ephemeral project's worker: its commits landed as agentyard/<task>, kept, or removed
+	OpSetup   Op = "setup"          // agentyard setup: smolvm and Rex, installed as the user
 	OpGit     Op = "git"            // the project's .git changed in a way that can run a command on the host (git.guard)
 )
 
@@ -65,14 +65,14 @@ const (
 	StepReady          = "ready"           // ready (idle or working), or blocked or error
 	StepStop           = "stop"            // restart: the old harness and VM stopped
 	StepRecover        = "recover"         // what recovery decided (relaunch, re-deliver, adopt)
-	StepOpen           = "open"            // smolmesh open: the session and its windows
+	StepOpen           = "open"            // agentyard open: the session and its windows
 	StepTabs           = "tabs"            // a window opened in the VM or on the Mac, or a plain tab replaced (Detail "action")
 
 	// Op task: one task's life, reported under its target agent (task.returned
 	// under its sender). Detail always has DetailTask, "from", "to", "trace".
 	StepTaskCreated    = "task.created"    // a2a_send_task made it: from → to, a preview of the message
-	StepTaskHeld       = "task.held"       // the inbound policy, smolmesh defer or pause holds it, and why
-	StepTaskApproval   = "task.approval"   // approval_required: it waits for smolmesh approve (Info), was approved (OK) or denied (Fail)
+	StepTaskHeld       = "task.held"       // the inbound policy, agentyard defer or pause holds it, and why
+	StepTaskApproval   = "task.approval"   // approval_required: it waits for agentyard approve (Info), was approved (OK) or denied (Fail)
 	StepTaskQueued     = "task.queued"     // it waits for the target: working, stopped, starting…
 	StepTaskCheckpoint = "task.checkpoint" // the target's folder was checkpointed (short sha)
 	StepTaskDelivered  = "task.delivered"  // typed into the target's pane, or its first prompt (latency)
@@ -94,13 +94,13 @@ const (
 	// A worker's spawn: its git clone --shared of the project.
 	StepWorkspace = "workspace"
 	// Op worker: its commits bundled in the VM and fetched into the
-	// project as smolmesh/<task> (land), and the worker kept or removed
+	// project as agentyard/<task> (land), and the worker kept or removed
 	// (cleanup).
 	StepLand    = "land"
 	StepCleanup = "cleanup"
 	// Op git: the project's .git now has a config key or hook that runs a
 	// command, different from what was accepted (Warn); back to it, or
-	// accepted with smolmesh git accept (OK). Detail has "changes" (names
+	// accepted with agentyard git accept (OK). Detail has "changes" (names
 	// only), "summary" and "path".
 	StepGitGuard = "git.guard"
 )
@@ -131,7 +131,7 @@ type Event struct {
 }
 
 // eventJSON is Event on the wire. Absent values are null, never omitted
-// (as in `smolmesh list --json`).
+// (as in `agentyard list --json`).
 type eventJSON struct {
 	Time      time.Time      `json:"time"`
 	Agent     string         `json:"agent"`

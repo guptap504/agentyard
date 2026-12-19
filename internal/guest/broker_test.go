@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/broker"
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/driver/fake"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/driver/fake"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // These tests run the guest against the real broker (internal/broker on fake
@@ -150,7 +150,7 @@ func TestRealBrokerHookAndTools(t *testing.T) {
 	state := filepath.Join(dir, "state")
 	os.Mkdir(state, 0o700)
 	getenv := func(k string) string {
-		return map[string]string{"SMOLMESH_SOCK": sock, "SMOLMESH_STATE": state, "SMOLMESH_AGENT": "frontend"}[k]
+		return map[string]string{"AGENTYARD_SOCK": sock, "AGENTYARD_STATE": state, "AGENTYARD_AGENT": "frontend"}[k]
 	}
 
 	var out bytes.Buffer

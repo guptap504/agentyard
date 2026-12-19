@@ -6,7 +6,7 @@ package daemon
 // read or written). A's agent x sends tasks to y@b. It shows a reply, a
 // link drop mid-task with the reply delivered after the reconnect, a
 // cancel and a kill across hosts, open of a remote agent, and list and
-// status on both sides through the real CLI. It needs SMOLMESH_IT=1 and
+// status on both sides through the real CLI. It needs AGENTYARD_IT=1 and
 // /usr/sbin/sshd; it makes no VMs.
 
 import (
@@ -29,17 +29,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	"github.com/smolmesh/smolmesh/internal/creds"
-	"github.com/smolmesh/smolmesh/internal/driver/fake"
-	"github.com/smolmesh/smolmesh/internal/link"
-	"github.com/smolmesh/smolmesh/internal/spec"
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/driver/fake"
+	"github.com/guptap504/agentyard/internal/link"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 func TestITMultiHost(t *testing.T) {
-	if os.Getenv("SMOLMESH_IT") != "1" {
-		t.Skip("multi-host test: set SMOLMESH_IT=1 to run it (a private sshd on 127.0.0.1)")
+	if os.Getenv("AGENTYARD_IT") != "1" {
+		t.Skip("multi-host test: set AGENTYARD_IT=1 to run it (a private sshd on 127.0.0.1)")
 	}
 	if _, err := os.Stat("/usr/sbin/sshd"); err != nil {
 		t.Skip("no /usr/sbin/sshd")
@@ -58,11 +58,11 @@ func TestITMultiHost(t *testing.T) {
 		os.MkdirAll(d, 0o700)
 	}
 
-	// The smolmesh B's sshd runs (link --stdio), built here, not in bin/.
+	// The agentyard B's sshd runs (link --stdio), built here, not in bin/.
 	_, file, _, _ := runtime.Caller(0)
 	repo := filepath.Join(filepath.Dir(file), "../..")
-	exe := filepath.Join(tmp, "smolmesh")
-	if out, err := exec.Command("go", "build", "-o", exe, filepath.Join(repo, "cmd", "smolmesh")).CombinedOutput(); err != nil {
+	exe := filepath.Join(tmp, "agentyard")
+	if out, err := exec.Command("go", "build", "-o", exe, filepath.Join(repo, "cmd", "agentyard")).CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 
@@ -93,7 +93,7 @@ func TestITMultiHost(t *testing.T) {
 hosts:
   b:
     url: ssh://%s@127.0.0.1:%s
-    smolmesh: %s
+    agentyard: %s
     home: %s
     autostart: false
     ssh_args: [%s]
@@ -132,10 +132,10 @@ peers:
 
 	cli := func(home string, args ...string) string {
 		cmd := exec.Command(exe, args...)
-		cmd.Env = append(os.Environ(), "SMOLMESH_HOME="+home, "NO_COLOR=1")
+		cmd.Env = append(os.Environ(), "AGENTYARD_HOME="+home, "NO_COLOR=1")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			t.Logf("smolmesh %s: %v", strings.Join(args, " "), err)
+			t.Logf("agentyard %s: %v", strings.Join(args, " "), err)
 		}
 		return string(out)
 	}
@@ -158,8 +158,8 @@ peers:
 		live, _ := a.d.Broker.Live(ctx)
 		return live["y@b"].State == "idle" && live["x"].State == "idle"
 	})
-	t.Logf("A: smolmesh list\n%s", cli(homeA, "list", "--format", "table"))
-	t.Logf("A: smolmesh status\n%s", cli(homeA, "status"))
+	t.Logf("A: agentyard list\n%s", cli(homeA, "list", "--format", "table"))
+	t.Logf("A: agentyard status\n%s", cli(homeA, "status"))
 
 	// 1. A task and its reply.
 	send := func(msg string, wait bool) (*callResult, string) {
@@ -209,9 +209,9 @@ peers:
 		}
 		return false
 	})
-	t.Logf("A: smolmesh status, link down\n%s", cli(homeA, "status"))
-	t.Logf("B: smolmesh status, link down, the reply queued\n%s", cli(homeB, "status"))
-	t.Logf("A: smolmesh list, link down\n%s", cli(homeA, "list", "--format", "table"))
+	t.Logf("A: agentyard status, link down\n%s", cli(homeA, "status"))
+	t.Logf("B: agentyard status, link down, the reply queued\n%s", cli(homeB, "status"))
+	t.Logf("A: agentyard list, link down\n%s", cli(homeA, "list", "--format", "table"))
 	if c2.returned() {
 		t.Fatal("task 2's call returned while the link was down")
 	}
@@ -246,7 +246,7 @@ peers:
 	waitUntil(t, "y told of the cancel", 10*time.Second, func() bool { return b.agents.sawCancel("y") })
 	t.Logf("task 3: cancelled on A (%s), and on B as %s from %s (status %s); y got %q", id3, bTask.TaskID, bTask.From, bTask.Status, lastPrompt(b.agents.promptsOf("y")))
 
-	// 4. smolmesh kill on A reaches B.
+	// 4. agentyard kill on A reaches B.
 	b.agents.holdOn("y", true)
 	c4, _ := send("Run the long eval.", false)
 	m4 := c4.wait(t, 10*time.Second)
@@ -257,7 +257,7 @@ peers:
 			tr = tk.Trace
 		}
 	}
-	t.Logf("A: smolmesh kill %s\n%s", tr, cli(homeA, "kill", tr))
+	t.Logf("A: agentyard kill %s\n%s", tr, cli(homeA, "kill", tr))
 	waitUntil(t, "B's task killed", 10*time.Second, func() bool {
 		for _, tk := range b.d.Broker.Tasks() {
 			if tk.Trace == tr+"@a" && tk.Status == wire.TaskCanceled {
@@ -269,17 +269,17 @@ peers:
 	b.agents.release("y")
 
 	// 5. open of the remote agent: B's daemon opens it on B's Rex server.
-	t.Logf("A: smolmesh open --no-focus y@b\n%s", cli(homeA, "open", "--no-focus", "y@b"))
+	t.Logf("A: agentyard open --no-focus y@b\n%s", cli(homeA, "open", "--no-focus", "y@b"))
 
 	waitUntil(t, "y idle again on A", 15*time.Second, func() bool {
 		live, _ := a.d.Broker.Live(ctx)
 		return live["y@b"].State == "idle"
 	})
-	t.Logf("A: smolmesh list\n%s", cli(homeA, "list", "--format", "table"))
-	t.Logf("A: smolmesh list --json --host b\n%s", cli(homeA, "list", "--json", "--host", "b"))
-	t.Logf("A: smolmesh status\n%s", cli(homeA, "status"))
-	t.Logf("B: smolmesh list\n%s", cli(homeB, "list", "--format", "table"))
-	t.Logf("B: smolmesh status\n%s", cli(homeB, "status"))
+	t.Logf("A: agentyard list\n%s", cli(homeA, "list", "--format", "table"))
+	t.Logf("A: agentyard list --json --host b\n%s", cli(homeA, "list", "--json", "--host", "b"))
+	t.Logf("A: agentyard status\n%s", cli(homeA, "status"))
+	t.Logf("B: agentyard list\n%s", cli(homeB, "list", "--format", "table"))
+	t.Logf("B: agentyard status\n%s", cli(homeB, "status"))
 	if prompts := b.agents.promptsOf("y"); len(prompts) < 4 {
 		t.Errorf("y's prompts: %q", prompts)
 	}
@@ -408,7 +408,7 @@ type testDaemon struct {
 // agents, until the test ends.
 func startTestDaemon(t *testing.T, ctx context.Context, tmp, home string, lo LinkOptions) *testDaemon {
 	t.Helper()
-	guest := filepath.Join(tmp, "guest-smolmesh")
+	guest := filepath.Join(tmp, "guest-agentyard")
 	os.WriteFile(guest, []byte("#!/bin/sh\n"), 0o755)
 	m, err := config.LoadMesh(config.MeshFile(home), tmp)
 	if err != nil {

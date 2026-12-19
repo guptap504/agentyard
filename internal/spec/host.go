@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/guptap504/agentyard/internal/config"
 )
 
 // IsolationNone is an agent with no sandbox: it runs on the host itself,
@@ -26,11 +26,11 @@ const HostMachine = "host"
 var ErrNeedsSandbox = errors.New("needs a sandbox, and this machine has none")
 
 // HostSocketEnv and HostStateEnv point an unisolated agent's hooks and
-// MCP server (smolmesh guest, on the host) at its socket and state dir:
-// the paths a VM mounts at /run/smolmesh.sock and /state.
+// MCP server (agentyard guest, on the host) at its socket and state dir:
+// the paths a VM mounts at /run/agentyard.sock and /state.
 const (
-	HostSocketEnv = "SMOLMESH_SOCK"
-	HostStateEnv  = "SMOLMESH_STATE"
+	HostSocketEnv = "AGENTYARD_SOCK"
+	HostStateEnv  = "AGENTYARD_STATE"
 )
 
 // HostPermissions is an unisolated agent's permission mode when the spec
@@ -47,7 +47,7 @@ func HostPermissions(s *Spec) string {
 // PlanHost is PlanSpawn for a machine with no sandbox. The agent is this
 // account's own Claude, in the project folder, in the project's Rex
 // session on this host: it uses the account's own login and settings, and
-// smolmesh adds only its hooks, its MCP server and the spec's instructions
+// agentyard adds only its hooks, its MCP server and the spec's instructions
 // (--settings, --mcp-config and --append-system-prompt-file, which add to
 // the user's). Nothing is built or created, and nothing is contained: the
 // agent can read and change everything the account can.
@@ -90,8 +90,8 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 		Credentials: []Credential{},
 		Instance:    InstancePlan{Name: HostMachine},
 		Render: []RenderedFile{
-			{Path: settingsFile, Purpose: "smolmesh hooks (" + fmt.Sprint(len(claudeHooks)) + " events) and permission mode " + permissionMode(s) + ", added to your own settings with --settings", Content: settings},
-			{Path: mcpFile, Purpose: "smolmesh's MCP server and the spec's, added to your own with --mcp-config", Content: mcp},
+			{Path: settingsFile, Purpose: "agentyard hooks (" + fmt.Sprint(len(claudeHooks)) + " events) and permission mode " + permissionMode(s) + ", added to your own settings with --settings", Content: settings},
+			{Path: mcpFile, Purpose: "agentyard's MCP server and the spec's, added to your own with --mcp-config", Content: mcp},
 		},
 	}
 	// setup links the account's Claude into runtime/bin, so a Rex server
@@ -122,7 +122,7 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 	launch := append([]string{"env",
 		HostSocketEnv + "=" + filepath.Join(env.Dir, "agents", s.Name+".sock"),
 		HostStateEnv + "=" + state,
-		"SMOLMESH_AGENT=" + s.Address(),
+		"AGENTYARD_AGENT=" + s.Address(),
 		"COLORTERM=truecolor",
 		"TZ=" + env.TZ,
 	}, hostExecEnv(p.HostEnv, s.Path, claude)...)
@@ -143,9 +143,9 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 // for an unisolated agent's window and shells.
 func HostExec(dir string, argv []string) []string {
 	if len(argv) == 0 {
-		return []string{"sh", "-c", `cd "$1" && exec "${SHELL:-/bin/sh}" -l`, "smolmesh-shell", dir}
+		return []string{"sh", "-c", `cd "$1" && exec "${SHELL:-/bin/sh}" -l`, "agentyard-shell", dir}
 	}
-	return append([]string{"sh", "-c", `cd "$1" && shift && exec "$@"`, "smolmesh-agent", dir}, argv...)
+	return append([]string{"sh", "-c", `cd "$1" && shift && exec "$@"`, "agentyard-agent", dir}, argv...)
 }
 
 // ShellExec is how a window runs argv for this agent: in its VM, or on the
@@ -199,7 +199,7 @@ func (s *Spec) IsolationOn(env Env) (string, error) {
 	case IsolationGVisor:
 		switch g := env.GVisor; {
 		case g == nil || g.Runsc == "":
-			return "", fmt.Errorf("%w: gVisor runs on Linux, and setup didn't install it here (smolmesh setup --check says why)", ErrNoGVisor)
+			return "", fmt.Errorf("%w: gVisor runs on Linux, and setup didn't install it here (agentyard setup --check says why)", ErrNoGVisor)
 		case g.Why != "":
 			return "", fmt.Errorf("%w: %s", ErrNoGVisor, g.Why)
 		}
@@ -207,14 +207,14 @@ func (s *Spec) IsolationOn(env Env) (string, error) {
 	case IsolationContainer:
 		switch c := env.Container; {
 		case c == nil || c.Engine == "":
-			return "", fmt.Errorf("%w: it needs Docker or Podman here (smolmesh setup --check says what it found)", ErrNoContainers)
+			return "", fmt.Errorf("%w: it needs Docker or Podman here (agentyard setup --check says what it found)", ErrNoContainers)
 		case c.Why != "":
 			return "", fmt.Errorf("%w: %s", ErrNoContainers, c.Why)
 		}
 		return IsolationContainer, nil
 	case IsolationVM:
 		if machine != IsolationVM {
-			return "", fmt.Errorf("%w: isolation: vm needs a smolvm microVM, and this machine can't run one (smolmesh setup --check says why); use none to run without isolation", ErrNeedsSandbox)
+			return "", fmt.Errorf("%w: isolation: vm needs a smolvm microVM, and this machine can't run one (agentyard setup --check says why); use none to run without isolation", ErrNeedsSandbox)
 		}
 		return IsolationVM, nil
 	}
@@ -264,7 +264,7 @@ func hostExecEnv(envFile, dir string, argv []string) []string {
 	if envFile == "" {
 		return HostExec(dir, argv)
 	}
-	return append([]string{"sh", "-c", `set -a && . "$1" && set +a && cd "$2" && shift 2 && exec "$@"`, "smolmesh-agent", envFile, dir}, argv...)
+	return append([]string{"sh", "-c", `set -a && . "$1" && set +a && cd "$2" && shift 2 && exec "$@"`, "agentyard-agent", envFile, dir}, argv...)
 }
 
 // hostAuthNote says which login an unisolated agent's Claude uses.

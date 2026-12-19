@@ -1,7 +1,7 @@
 #!/bin/sh
 # mkagent-rex.sh <name> <host-workspace-dir> [extra smolvm machine create flags...]
 # Create + start an instance of out/agent-rex.smolmachine whose workload is a Rex server.
-# Its socket is exposed to the host at ~/.smolmesh-spike/p8/sock/<name>.sock (drive it with ./rx <name> …).
+# Its socket is exposed to the host at ~/.agentyard-spike/p8/sock/<name>.sock (drive it with ./rx <name> …).
 #   default        the server runs as `agent` (tabs are agent; anything in a tab can also drive the server)
 #   ROOT_SERVER=1  the server runs as guest root and root's login shell drops to `agent`, so tabs are
 #                  agent but cannot reach the server socket (recommended; see README "hardened variant")
@@ -12,7 +12,7 @@ set -eu
 NAME="$1"; WS="$(cd "$2" && pwd)"; shift 2
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TEMPLATE="${TEMPLATE:-$HERE/out/agent-rex.smolmachine}"
-SOCKDIR="$HOME/.smolmesh-spike/p8/sock"
+SOCKDIR="$HOME/.agentyard-spike/p8/sock"
 mkdir -p "$SOCKDIR"; chmod 700 "$SOCKDIR"
 if smolvm machine status --name "$NAME" >/dev/null 2>&1; then
   if [ -n "${RECREATE:-}" ]; then smolvm machine delete --name "$NAME" -f >/dev/null

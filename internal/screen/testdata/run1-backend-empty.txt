@@ -14,7 +14,7 @@
 
 ● Committed. Next I'll load the a2a reply tool and send the result back to frontend.
 
-  Called smolmesh
+  Called agentyard
 
 ● Pagination for GET /users is done and committed on main as 066398c. The reply went to frontend (task t-1), and the
   contract is exactly what they proposed.

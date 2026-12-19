@@ -2,7 +2,7 @@
 // computes its template hash and lays out the spawn plan.
 //
 // Precedence, highest first: the project's entry in mesh.yaml, the repo's
-// .smolmesh.yaml, mesh.yaml defaults:, then built-in defaults. Each key
+// .agentyard.yaml, mesh.yaml defaults:, then built-in defaults. Each key
 // comes from the highest layer that sets it, except egress, ports, mcp and
 // init, which union across the layers (lowest first) with the source of
 // every entry kept; a mesh entry's egress_remove then takes hosts out.
@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/config"
-	toollayer "github.com/smolmesh/smolmesh/internal/layer"
+	"github.com/guptap504/agentyard/internal/config"
+	toollayer "github.com/guptap504/agentyard/internal/layer"
 )
 
 // Kind is what sort of agent a spec describes.
@@ -38,7 +38,7 @@ type Source string
 
 const (
 	FromMesh     Source = "mesh"     // the agent's entry in mesh.yaml
-	FromRepo     Source = "repo"     // <project>/.smolmesh.yaml
+	FromRepo     Source = "repo"     // <project>/.agentyard.yaml
 	FromDefaults Source = "defaults" // mesh.yaml defaults:
 	FromBuiltin  Source = "built-in"
 )
@@ -167,7 +167,7 @@ func (s *Spec) Address() string {
 func (s *Spec) Local() bool { return s.Host == "" }
 
 // StateDir is the agent's persistent state dir on the host (§2.1), under
-// the smolmesh home dir. A worker's is its task's, inside the project's.
+// the agentyard home dir. A worker's is its task's, inside the project's.
 func (s *Spec) StateDir(dir string) string {
 	if s.Task != "" {
 		return WorkerStateDir(dir, s.Name, s.Task)
@@ -202,14 +202,14 @@ func (s *Spec) RexSession() string {
 const DefaultRexVersion = "1.0.1"
 
 // HarnessVersions pins the harness each template installs, so the template
-// hash changes when smolmesh moves to a new tested version. A spec can pin
+// hash changes when agentyard moves to a new tested version. A spec can pin
 // its own with toolchain.harness_version.
 var HarnessVersions = map[string]string{
 	"claude": "2.1.351",  // tested in Phase 0/1
 	"agy":    AgyVersion, // P9
 }
 
-// Builtin is the bottom layer: smolmesh's own defaults.
+// Builtin is the bottom layer: agentyard's own defaults.
 func Builtin() config.Layer {
 	set := func(s string) config.Opt[string] { return config.Opt[string]{V: s, Set: true} }
 	return config.Layer{
@@ -294,7 +294,7 @@ func self(s string) string { return s }
 func layerName(ref string) string { n, _, _ := strings.Cut(ref, "@"); return strings.TrimSpace(n) }
 
 // Resolve resolves the spec of the agent with this name or address. For a
-// local project it reads the repo's .smolmesh.yaml; a missing project
+// local project it reads the repo's .agentyard.yaml; a missing project
 // folder is a warning, not an error, so `list` keeps working.
 func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 	a, err := config.ParseAddress(nameOrAddr)
@@ -396,7 +396,7 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 			s.Toolchain.RexVersion = DefaultRexVersion
 			s.Warnings = append(s.Warnings, "rex: vm: couldn't run rex version on this Mac, so the template pins Rex "+DefaultRexVersion)
 		case !known:
-			s.Warnings = append(s.Warnings, fmt.Sprintf("rex: vm: smolmesh has no pinned Linux package for this Mac's Rex %s (it knows %s), so the agent can't start; use rex: host until smolmesh is updated", s.Toolchain.RexVersion, strings.Join(knownRex(), ", ")))
+			s.Warnings = append(s.Warnings, fmt.Sprintf("rex: vm: agentyard has no pinned Linux package for this Mac's Rex %s (it knows %s), so the agent can't start; use rex: host until agentyard is updated", s.Toolchain.RexVersion, strings.Join(knownRex(), ", ")))
 		}
 	}
 	s.IdleTimeout = Duration(get(s, layers, "idle_timeout", func(l *config.Layer) config.Opt[time.Duration] { return l.IdleTimeout }))

@@ -9,17 +9,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smolmesh/smolmesh/internal/wire"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // SocketPath is the daemon's link endpoint: a socket of its own, apart
-// from the control socket, that `smolmesh link --stdio` pumps into.
-func SocketPath(dir string) string { return filepath.Join(dir, "smolmeshd-link.sock") }
+// from the control socket, that `agentyard link --stdio` pumps into.
+func SocketPath(dir string) string { return filepath.Join(dir, "agentyardd-link.sock") }
 
 // ExitNoDaemon is `link --stdio`'s exit code when no daemon answers.
 const ExitNoDaemon = 3
 
-// Stdio is `smolmesh link --stdio`, what sshd runs on this host for the
+// Stdio is `agentyard link --stdio`, what sshd runs on this host for the
 // dialing daemon: a stateless byte pump between stdin/stdout and the
 // local daemon's link socket. A dropped link ends only the pump, never a
 // task.
@@ -48,7 +48,7 @@ func Stdio(ctx context.Context, dir string, in io.Reader, out io.Writer, autosta
 		}
 	}
 	if err != nil {
-		n, _ := wire.NewNotification(MethodLinkError, LinkErrorParams{Message: "no smolmesh daemon on this host (" + err.Error() + ")"})
+		n, _ := wire.NewNotification(MethodLinkError, LinkErrorParams{Message: "no agentyard daemon on this host (" + err.Error() + ")"})
 		_ = wire.NewWriter(out).Send(n)
 		return ExitNoDaemon
 	}

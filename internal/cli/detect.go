@@ -179,7 +179,7 @@ func (tp toolPlan) write(line func(key, value string), name string) {
 		line("toolchain", tp.Skipped+": detection skipped")
 		return
 	case len(tp.Proposal.Findings) == 0 && len(tp.Covered) == 0:
-		line("toolchain", "none detected: the template has git, curl, ripgrep and jq (add toolchain init for more)")
+		line("toolchain", "none detected: the template has git, curl, ripgrep, jq, vim, make and a C compiler (add toolchain init for more)")
 		return
 	}
 	var found []string

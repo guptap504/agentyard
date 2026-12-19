@@ -122,9 +122,10 @@ func TestScanOthers(t *testing.T) {
 	if len(fs) != 1 || fs[0].Tool != "python" || !strings.Contains(fs[0].Note, "asks for Python 3.11.4") {
 		t.Errorf("pip: %+v", fs)
 	}
-	// Rust: rustup minimal, pinned; a toolchain file's channel wins.
+	// Rust: rustup minimal, pinned; a toolchain file's channel wins. Its
+	// linker, build-essential, is in every template already.
 	p = Propose(Scan(project(t, map[string]string{"Cargo.toml": "[package]\n"})))
-	if p.Init[0] != AptPrefix+"build-essential >/dev/null" || !strings.Contains(p.Init[1], "--profile minimal") || !strings.Contains(p.Init[1], "--default-toolchain "+RustDefault+"'") {
+	if len(p.Init) != 2 || !strings.Contains(p.Init[0], "--profile minimal") || !strings.Contains(p.Init[0], "--default-toolchain "+RustDefault+"'") {
 		t.Errorf("rust: %q", p.Init)
 	}
 	if !reflect.DeepEqual(p.EgressNames(), []string{"index.crates.io", "static.crates.io", "crates.io"}) {
@@ -134,10 +135,15 @@ func TestScanOthers(t *testing.T) {
 	if fs[0].Pinned || !strings.Contains(fs[0].Init[0], "nightly-2026-01-01") || fs[0].Runtime[len(fs[0].Runtime)-1].Name != "static.rust-lang.org" {
 		t.Errorf("rust-toolchain.toml: %+v", fs[0])
 	}
-	// Ruby, Java, make: Debian packages in one apt line.
+	// Ruby, Java, make: Debian packages in one apt line, less the base's
+	// (make, build-essential).
 	p = Propose(Scan(project(t, map[string]string{"Gemfile": "", "pom.xml": "", "Makefile": ""})))
-	if want := AptPrefix + "build-essential default-jdk-headless make maven ruby-full >/dev/null"; len(p.Init) != 1 || p.Init[0] != want {
+	if want := AptPrefix + "default-jdk-headless maven ruby-full >/dev/null"; len(p.Init) != 1 || p.Init[0] != want {
 		t.Errorf("apt: %q", p.Init)
+	}
+	// A Makefile alone needs nothing the base lacks.
+	if m := Propose(Scan(project(t, map[string]string{"Makefile": ""}))); len(m.Init) != 0 || len(m.Findings) != 1 {
+		t.Errorf("make alone: %q", m.Init)
 	}
 	if !reflect.DeepEqual(p.Build, []string{"deb.debian.org"}) || !KnownHost("rubygems.org") || !KnownHost("repo.maven.apache.org") || KnownHost("example.com") {
 		t.Errorf("build %v", p.Build)

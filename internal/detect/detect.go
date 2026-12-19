@@ -119,7 +119,11 @@ func Propose(findings []Finding) Proposal {
 		if layered(f) {
 			continue
 		}
-		apt = append(apt, f.Apt...)
+		for _, a := range f.Apt {
+			if !layer.InBase(a) { // every template has it
+				apt = append(apt, a)
+			}
+		}
 		for _, h := range f.Build {
 			build[h] = true
 		}

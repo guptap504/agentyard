@@ -20,8 +20,10 @@ import (
 // VM's egress policy becomes every instance's default). 5: tool layers:
 // Claude at a pinned version is a layer, so it leaves the template, and a
 // profile hook keeps layers on login shells' PATH. 6: libatomic1 in the
-// base packages (the node layer's binary needs it).
-const TemplateFormat = 6
+// base packages (the node layer's binary needs it). 7: make,
+// build-essential and vim in the base packages, so projects that differ
+// only by them share a template.
+const TemplateFormat = 7
 
 // TemplateInputs is everything that goes into a template, and so into its
 // hash: the toolchain section plus the harness and its pinned version.
@@ -45,17 +47,31 @@ func (s *Spec) TemplateInputs() TemplateInputs {
 	if s.HarnessLayered() {
 		// The harness is a layer: the template is harness-free, so every
 		// agent with this image and init shares it.
-		return TemplateInputs{Format: TemplateFormat, Image: s.Toolchain.Image, Init: s.Toolchain.Init, MCPPackages: s.Toolchain.MCPPackages, Rex: s.Toolchain.RexVersion}
+		return TemplateInputs{Format: TemplateFormat, Image: s.Toolchain.Image, Init: s.initSteps(), MCPPackages: s.Toolchain.MCPPackages, Rex: s.Toolchain.RexVersion}
 	}
 	return TemplateInputs{
 		Format:         TemplateFormat,
 		Harness:        s.Harness,
 		HarnessVersion: s.Toolchain.HarnessVersion,
 		Image:          s.Toolchain.Image,
-		Init:           s.Toolchain.Init,
+		Init:           s.initSteps(),
 		MCPPackages:    s.Toolchain.MCPPackages,
 		Rex:            s.Toolchain.RexVersion,
 	}
+}
+
+// initSteps are the spec's init steps that add something to the base: an
+// install of base packages only (detection wrote `apt-get install make`
+// before make joined the base) is left out, of the script and the hash,
+// so it doesn't keep a project on a template of its own.
+func (s *Spec) initSteps() []string {
+	out := []string{}
+	for _, step := range s.Toolchain.Init {
+		if !toollayer.OnlyBase(step) {
+			out = append(out, step)
+		}
+	}
+	return out
 }
 
 // TemplateHash is the first 12 hex digits of the SHA-256 of the template
@@ -127,16 +143,14 @@ func (s *Spec) InitScript() (string, error) {
 	// their own (an image without apt-get must have curl and git already).
 	b.WriteString("if command -v apt-get >/dev/null 2>&1; then\n")
 	b.WriteString("  export DEBIAN_FRONTEND=noninteractive\n  apt-get update -qq\n")
-	// libatomic1: Node's official Linux binaries need it, and a layer
-	// can't apt-get (P14).
-	pkgs := "ca-certificates curl git ripgrep openssh-client procps less jq util-linux libatomic1"
+	pkgs := strings.Join(toollayer.BasePackages, " ")
 	if len(s.Toolchain.MCPPackages) > 0 {
 		pkgs += " nodejs npm"
 	}
 	fmt.Fprintf(&b, "  apt-get install -yqq --no-install-recommends %s >/dev/null\nfi\n", pkgs)
 	b.WriteString("id agent >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash agent\n")
 	b.WriteString("mkdir -p /state /workspace && chown agent:agent /state\n")
-	for _, step := range s.Toolchain.Init {
+	for _, step := range s.initSteps() {
 		b.WriteString(step + "\n")
 	}
 	switch {

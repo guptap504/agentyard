@@ -310,7 +310,7 @@
       <div class="updated">Last updated: December 2026</div>
 
       <div class="callout">
-        <strong>Summary in plain English:</strong> agentyard is software you build and run on your own machines. Its author runs no servers for it, and it collects no telemetry or analytics. It talks only to the model providers your agents use, the hosts you allow, your own machines over ssh, and the release downloads it needs to set a machine up.
+        <strong>Summary in plain English:</strong> agentyard is software you download (or build) and run on your own machines. Its author runs no servers for it, and it collects no telemetry or analytics. It talks only to the model providers your agents use, the hosts you allow, your own machines over ssh, the release downloads it needs to set a machine up, and GitHub to check for its own updates.
       </div>
 
       <h2>1. How agentyard works</h2>
@@ -328,6 +328,9 @@
         </li>
         <li>
           <strong>Your own machines, over ssh.</strong> When you add a machine, agentyard connects with your ssh keys and config, copies its own binary there, and keeps a link open between the two daemons. If you turn on login forwarding for a machine, that machine can ask this one for a short-lived access token while they're linked; the refresh token never leaves this machine.
+        </li>
+        <li>
+          <strong>Updates.</strong> An app installed from a release checks GitHub for a newer release at launch and every 6 hours: it fetches the release manifest and its signature, and the new version's archive if there is one. These are plain downloads from GitHub's release servers; they carry no identifier of you or your machine beyond what any download does (your IP address and the app's HTTP client).
         </li>
         <li>
           <strong>Setup downloads.</strong> To set a machine up, agentyard downloads pinned, checksummed releases from their publishers when they aren't already installed: smolvm (GitHub), gVisor (Google Cloud Storage), Rex (Superlogical), Node.js and the devcontainer CLI (nodejs.org and npm) for dev containers, and the Claude Code installer (claude.ai) for unisolated agents. Building an agent's template pulls a base image and the toolchains your project needs from their usual sources.

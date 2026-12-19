@@ -93,8 +93,9 @@ func (e usageError) Error() string { return e.msg }
 
 func usagef(format string, args ...any) error { return usageError{msg: fmt.Sprintf(format, args...)} }
 
-const usage = `agentyard runs one coding agent per project, each in its own smolvm VM and
-its own Rex session, and lets the agents hand work to each other.
+const usage = `agentyard runs one coding agent per project, each in its own sandbox (a microVM,
+gVisor or a dev container) and its own Rex session, and lets the agents hand
+work to each other, on this machine and across machines over ssh.
 
 Usage: agentyard [-S rex-server] <command> …
 

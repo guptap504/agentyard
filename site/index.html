@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>agentyard: One Isolated AI Coding Agent per Project, Local or over SSH</title>
+    <title>agentyard: A Desktop App for Isolated AI Coding Agents That Work Together</title>
     <meta
       name="description"
-      content="agentyard runs a Claude Code agent for each project in its own microVM, gVisor sandbox or dev container, on your Mac or Linux machines over ssh. No root, no API keys to paste."
+      content="agentyard gives each of your projects its own AI coding agent, in its own sandbox, and lets the agents hand each other work, on your Mac and across your Linux machines over ssh. Free, open source, for macOS and Linux."
     />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#0b0c0e" />
@@ -15,10 +15,10 @@
     <meta property="og:site_name" content="agentyard" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://prashgu.pt/agentyard/" />
-    <meta property="og:title" content="agentyard: One Isolated AI Coding Agent per Project" />
+    <meta property="og:title" content="agentyard: isolated AI coding agents that work together" />
     <meta
       property="og:description"
-      content="A coding agent for every project, each in its own microVM, gVisor sandbox or dev container. Agents message each other, reuse your existing logins and never hold the real credential."
+      content="An agent for every project, each in its own sandbox, handing each other work on your Mac and across your machines. One app for all of them."
     />
     <meta property="og:image" content="https://prashgu.pt/agentyard/og-card.png" />
     <meta property="og:image:width" content="1200" />
@@ -26,10 +26,10 @@
     <meta property="og:image:alt" content="agentyard: isolated AI coding agents, one per project" />
 
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="agentyard: One Isolated AI Coding Agent per Project" />
+    <meta name="twitter:title" content="agentyard: isolated AI coding agents that work together" />
     <meta
       name="twitter:description"
-      content="A coding agent for every project, each in its own microVM, gVisor sandbox or dev container. Agents message each other, reuse your existing logins and never hold the real credential."
+      content="An agent for every project, each in its own sandbox, handing each other work on your Mac and across your machines. One app for all of them."
     />
     <meta name="twitter:image" content="https://prashgu.pt/agentyard/og-card.png" />
     <meta name="twitter:image:alt" content="agentyard: isolated AI coding agents, one per project" />
@@ -60,25 +60,24 @@
             "@id": "https://prashgu.pt/agentyard/#app",
             "name": "agentyard",
             "url": "https://prashgu.pt/agentyard/",
-            "description": "agentyard runs an AI coding agent (Claude Code first) for each of your projects, each in its own isolation: a smolvm microVM, a rootless gVisor sandbox, a dev container or none, on your own machine or on Linux machines over ssh. Agents know their peers and hand work to each other.",
+            "description": "A desktop app that gives each of your projects an AI coding agent in its own sandbox (a microVM, gVisor or a dev container), on your machine or on Linux machines over ssh, and lets the agents hand each other work.",
             "applicationCategory": "DeveloperApplication",
             "operatingSystem": "macOS, Linux",
+            "softwareVersion": "0.1.0",
+            "downloadUrl": "https://github.com/guptap504/agentyard/releases/latest",
             "isAccessibleForFree": true,
+            "license": "https://opensource.org/licenses/MIT",
             "image": "https://prashgu.pt/agentyard/og-card.png",
-            "author": {
-              "@type": "Person",
-              "name": "Prashant Gupta",
-              "url": "https://prashgu.pt/"
-            },
+            "author": { "@type": "Person", "name": "Prashant Gupta", "url": "https://prashgu.pt/" },
             "featureList": [
               "One AI coding agent per project, each in its own sandbox",
-              "Isolation per machine: smolvm microVM, rootless gVisor, dev container, or none",
-              "Remote Linux machines over ssh, set up as your user with no root",
-              "Reuses your existing harness logins; agents never hold the real credential",
-              "Short-lived forwarded tokens for remote machines without a login, never the refresh token",
-              "Agents message each other through peer ACLs, with approvals and git checkpoints",
-              "Desktop app with live terminals for each agent, plus a CLI and a daemon",
-              "Optional A2A 1.0 HTTP endpoint on loopback"
+              "Agents send each other tasks and replies, on one machine or across machines",
+              "A desktop app with every agent's live terminals, messages and machines",
+              "Isolation per machine: microVM, rootless gVisor, dev container, or none",
+              "Linux machines over ssh, set up as your user with no root",
+              "Reuses your existing logins; agents never hold the real credential",
+              "A git checkpoint before every task",
+              "Signed automatic updates"
             ]
           },
           {
@@ -93,51 +92,23 @@
             "mainEntity": [
               {
                 "@type": "Question",
-                "name": "Is agentyard released?",
-                "acceptedAnswer": {
-                  "@type": "Answer",
-                  "text": "Not yet. agentyard is an early preview with no prebuilt downloads. You can build it from source with Go 1.27 (and Node for the desktop app): make builds the CLI, make gui builds the app."
-                }
-              },
-              {
-                "@type": "Question",
                 "name": "Which coding agents does agentyard run?",
-                "acceptedAnswer": {
-                  "@type": "Answer",
-                  "text": "Claude Code today, in every kind of isolation. The Antigravity CLI (agy) runs in microVMs. Codex and other harnesses are planned and not built yet."
-                }
+                "acceptedAnswer": { "@type": "Answer", "text": "Claude Code, in every kind of sandbox, and the Antigravity CLI in microVMs. Others are planned." }
               },
               {
                 "@type": "Question",
                 "name": "Does agentyard need root or sudo?",
-                "acceptedAnswer": {
-                  "@type": "Answer",
-                  "text": "No. Setup runs as your user on every machine, like VS Code Remote-SSH. When an admin step would unlock better isolation, such as joining the kvm group or installing an AppArmor profile for gVisor, agentyard shows the exact command and never runs it."
-                }
+                "acceptedAnswer": { "@type": "Answer", "text": "No. It installs and runs as your user on every machine. When an admin step would unlock a stronger sandbox, agentyard shows the exact command and never runs it." }
               },
               {
                 "@type": "Question",
                 "name": "Do I need to paste an API key?",
-                "acceptedAnswer": {
-                  "@type": "Answer",
-                  "text": "No. agentyard reuses the login of the harness already on the machine. The agent only holds a placeholder; a proxy outside the agent swaps the real token in on the way to the provider. An API key is used only if you name one in the config, as a reference such as keychain:anthropic or env:VAR."
-                }
-              },
-              {
-                "@type": "Question",
-                "name": "What happens on a machine that can't run any sandbox?",
-                "acceptedAnswer": {
-                  "@type": "Answer",
-                  "text": "Agents still run, unisolated, as your own Claude Code in the project folder. Every start, the add dialog and the app say the agent isn't isolated and why, Claude asks before each tool use unless you choose otherwise, and the agent still never holds the real credential."
-                }
+                "acceptedAnswer": { "@type": "Answer", "text": "No. agentyard reuses the login you already have. The agent only holds a placeholder; the real token is swapped in outside the sandbox." }
               },
               {
                 "@type": "Question",
                 "name": "Does agentyard send telemetry?",
-                "acceptedAnswer": {
-                  "@type": "Answer",
-                  "text": "No. agentyard has no telemetry or analytics. It talks to the model providers your agents use, the hosts in each agent's egress allowlist, your own machines over ssh, and the pinned release downloads it fetches during setup."
-                }
+                "acceptedAnswer": { "@type": "Answer", "text": "No. It talks only to the model providers your agents use, the hosts each agent may reach, your own machines over ssh, and GitHub to check for updates." }
               }
             ]
           }
@@ -151,1275 +122,701 @@
         --bg-panel: #121419;
         --bg-elevated: #181b21;
         --bg-term: #08090b;
-        --bg-row-hover: rgba(232, 230, 225, 0.045);
-
         --line: rgba(232, 230, 225, 0.085);
         --line-strong: rgba(232, 230, 225, 0.18);
-
         --text: #ecebe6;
         --text-soft: #aeb2ba;
         --text-dim: #868b95;
-
         --amber: #f5a524;
         --amber-hi: #ffc062;
         --amber-lo: rgba(245, 165, 36, 0.14);
         --ok: #7ee2a8;
         --run: #6fd3e6;
-        --warn: #f5a524;
-        --fail: #ff7a6b;
-
         --font-display: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
         --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
         --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       }
-
       *,
       *::before,
       *::after {
         box-sizing: border-box;
       }
-
       html {
         scroll-behavior: smooth;
-        scroll-padding-top: 76px;
+        scroll-padding-top: 72px;
       }
-
       body {
         margin: 0;
-        background-color: var(--bg);
+        background: var(--bg);
         color: var(--text);
         font-family: var(--font-sans);
         font-size: 16px;
-        line-height: 1.58;
+        line-height: 1.6;
         -webkit-font-smoothing: antialiased;
-        background-image:
-          radial-gradient(ellipse 60% 38% at 12% 0%, rgba(245, 165, 36, 0.12), transparent 70%),
-          radial-gradient(ellipse 45% 30% at 92% 4%, rgba(111, 211, 230, 0.05), transparent 65%);
-        background-repeat: no-repeat;
       }
-
       a {
-        color: var(--amber-hi);
-        text-underline-offset: 3px;
+        color: inherit;
       }
-
-      :focus-visible {
-        outline: 2px solid var(--amber);
-        outline-offset: 2px;
-        border-radius: 4px;
+      img,
+      video,
+      svg {
+        display: block;
+        max-width: 100%;
       }
-
       code {
         font-family: var(--font-mono);
         font-size: 0.88em;
-        color: #f3e3c3;
-        background: rgba(245, 165, 36, 0.07);
-        border: 1px solid rgba(245, 165, 36, 0.14);
+        background: var(--bg-elevated);
+        border: 1px solid var(--line);
         border-radius: 5px;
-        padding: 1px 5px;
-        overflow-wrap: anywhere;
+        padding: 0.05em 0.35em;
       }
-
+      .container {
+        width: min(1120px, 100% - 40px);
+        margin-inline: auto;
+      }
       .skip-link {
         position: absolute;
-        left: 12px;
-        top: -60px;
-        z-index: 100;
-        padding: 10px 14px;
-        border-radius: 8px;
-        background: var(--amber);
-        color: #120d04;
-        font-weight: 700;
-        text-decoration: none;
+        left: -9999px;
       }
       .skip-link:focus {
+        left: 16px;
         top: 12px;
+        z-index: 100;
+        background: var(--amber);
+        color: #111;
+        padding: 6px 12px;
+        border-radius: 6px;
       }
 
-      .sr-only {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        padding: 0;
-        margin: -1px;
-        overflow: hidden;
-        clip: rect(0, 0, 0, 0);
-        white-space: nowrap;
-        border: 0;
-      }
-
-      .grid-bg {
-        background-image:
-          linear-gradient(rgba(232, 230, 225, 0.035) 1px, transparent 1px),
-          linear-gradient(90deg, rgba(232, 230, 225, 0.035) 1px, transparent 1px);
-        background-size: 32px 32px;
-        background-position: -1px -1px;
-      }
-
-      .container {
-        width: 100%;
-        max-width: 1180px;
-        margin: 0 auto;
-        padding: 0 24px;
-      }
-
-      .mono {
-        font-family: var(--font-mono);
-        font-variant-numeric: tabular-nums;
-      }
-
-      /* Header Navigation */
+      /* nav */
       .site-nav {
         position: sticky;
         top: 0;
-        z-index: 50;
+        z-index: 20;
+        background: rgba(11, 12, 14, 0.82);
         backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
-        background: rgba(11, 12, 14, 0.84);
         border-bottom: 1px solid var(--line);
       }
-
       .nav-inner {
-        min-height: 64px;
         display: flex;
         align-items: center;
-        justify-content: space-between;
-        gap: 16px;
+        gap: 20px;
+        height: 60px;
       }
-
       .brand {
-        display: inline-flex;
-        align-items: center;
-        gap: 11px;
-        min-height: 44px;
-        text-decoration: none;
-        color: var(--text);
-      }
-
-      .brand-mark {
-        position: relative;
-        width: 34px;
-        height: 34px;
-        flex-shrink: 0;
-        border-radius: 8px;
-        border: 1px solid var(--line-strong);
-        background: #111317;
-        overflow: hidden;
-      }
-
-      .brand-mark img {
-        display: block;
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-      }
-
-      .brand-mark.no-logo::before {
-        content: 'ay';
-        position: absolute;
-        inset: 0;
         display: flex;
         align-items: center;
-        justify-content: center;
-        font-family: var(--font-mono);
-        font-weight: 600;
-        font-size: 14px;
-        color: #120d04;
-        background: linear-gradient(160deg, var(--amber-hi), var(--amber));
+        gap: 10px;
+        text-decoration: none;
+        font-family: var(--font-display);
+        font-weight: 700;
+        font-size: 19px;
+        letter-spacing: -0.01em;
       }
-
-      .brand-name {
-        font-family: var(--font-mono);
-        font-weight: 600;
-        font-size: 18px;
-        letter-spacing: -0.02em;
+      .brand img {
+        width: 30px;
+        height: 30px;
+        border-radius: 7px;
       }
-
-      .brand-name::after {
-        content: '_';
-        color: var(--amber);
-        margin-left: 1px;
-        animation: blink 1.1s steps(1) infinite;
-      }
-
-      @keyframes blink {
-        50% {
-          opacity: 0;
-        }
-      }
-
       .nav-links {
+        margin-left: auto;
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 22px;
+        font-size: 14.5px;
       }
-
       .nav-links a {
-        display: inline-flex;
-        align-items: center;
-        min-height: 44px;
-        padding: 0 9px;
-        color: var(--text-soft);
         text-decoration: none;
-        font-size: 14px;
-        font-weight: 500;
-        transition: color 0.15s ease;
+        color: var(--text-soft);
       }
-
       .nav-links a:hover {
         color: var(--text);
       }
+      .nav-links a.btn-primary,
+      .nav-links a.btn-primary:hover {
+        color: #16120a;
+      }
 
+      /* buttons */
       .btn {
         display: inline-flex;
         align-items: center;
-        justify-content: center;
         gap: 9px;
-        min-height: 46px;
-        padding: 0 20px;
-        border-radius: 9px;
-        border: 1px solid var(--line-strong);
-        background: var(--bg-elevated);
-        color: var(--text);
+        padding: 11px 18px;
+        border-radius: 10px;
         font-weight: 600;
-        font-size: 14.5px;
+        font-size: 15px;
         text-decoration: none;
-        cursor: pointer;
-        transition: transform 0.14s ease, background 0.15s ease, border-color 0.15s ease;
+        border: 1px solid var(--line-strong);
+        color: var(--text);
+        background: var(--bg-elevated);
+        transition: background 0.15s, border-color 0.15s, transform 0.15s;
       }
-
       .btn:hover {
-        background: #20242b;
         border-color: rgba(232, 230, 225, 0.32);
+        transform: translateY(-1px);
       }
-
-      .btn:active {
-        transform: translateY(1px);
-      }
-
       .btn-primary {
-        background: linear-gradient(180deg, var(--amber-hi) 0%, var(--amber) 100%);
-        border-color: rgba(255, 226, 170, 0.4);
-        color: #140e03;
-        font-weight: 700;
-        box-shadow: 0 12px 30px -12px rgba(245, 165, 36, 0.6);
-      }
-
-      .btn-primary:hover {
-        background: linear-gradient(180deg, #ffcb7d 0%, #f7b03f 100%);
-        border-color: rgba(255, 226, 170, 0.6);
-        color: #140e03;
-      }
-
-      /* Hero */
-      .hero {
-        padding: 72px 0 64px;
-      }
-
-      .hero-layout {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
-        gap: 48px;
-        align-items: center;
-      }
-
-      .kicker {
-        display: inline-flex;
-        align-items: center;
-        gap: 9px;
-        padding: 5px 12px;
-        border-radius: 999px;
-        background: rgba(232, 230, 225, 0.04);
-        border: 1px solid var(--line);
-        font-family: var(--font-mono);
-        font-size: 12px;
-        color: var(--text-soft);
-        margin-bottom: 20px;
-      }
-
-      .kicker-dot {
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
         background: var(--amber);
-        box-shadow: 0 0 0 3px rgba(245, 165, 36, 0.18);
+        border-color: var(--amber);
+        color: #16120a;
+      }
+      .btn-primary:hover {
+        background: var(--amber-hi);
+        border-color: var(--amber-hi);
+      }
+      .btn svg {
+        width: 18px;
+        height: 18px;
+      }
+      .btn-sm {
+        padding: 7px 13px;
+        font-size: 14px;
+        border-radius: 8px;
       }
 
-      .hero h1 {
+      /* sections */
+      section {
+        padding: 96px 0;
+        border-top: 1px solid var(--line);
+      }
+      .eyebrow {
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--amber);
+        margin: 0 0 12px;
+      }
+      h1,
+      h2,
+      h3 {
         font-family: var(--font-display);
-        font-size: clamp(36px, 4.7vw, 56px);
-        line-height: 1.05;
-        letter-spacing: -0.035em;
-        margin: 0 0 20px;
+        letter-spacing: -0.02em;
+        margin: 0;
+      }
+      h2 {
+        font-size: clamp(28px, 3.6vw, 40px);
+        line-height: 1.12;
+        max-width: 22ch;
+      }
+      .lead {
+        color: var(--text-soft);
+        font-size: 18px;
+        max-width: 62ch;
+        margin: 16px 0 0;
+      }
+      .center {
+        text-align: center;
+      }
+      .center h2,
+      .center .lead {
+        margin-inline: auto;
       }
 
+      /* hero */
+      .hero {
+        padding: 84px 0 72px;
+        border-top: 0;
+        background:
+          radial-gradient(900px 420px at 50% -60px, rgba(245, 165, 36, 0.12), transparent 70%),
+          linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 44px 44px,
+          linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0 / 44px 44px;
+        background-color: var(--bg);
+        mask-image: none;
+      }
+      .hero h1 {
+        font-size: clamp(38px, 6vw, 66px);
+        line-height: 1.03;
+        max-width: 16ch;
+        margin-inline: auto;
+      }
       .hero h1 em {
         font-style: normal;
         color: var(--amber);
       }
-
-      .hero-lead {
-        font-size: 17.5px;
-        color: var(--text-soft);
-        margin: 0 0 28px;
-        max-width: 540px;
+      .hero .lead {
+        font-size: clamp(17px, 2vw, 20px);
+        margin: 22px auto 0;
+        max-width: 60ch;
       }
-
-      .cta-group {
+      .cta {
         display: flex;
         flex-wrap: wrap;
+        justify-content: center;
         gap: 12px;
-        align-items: center;
+        margin-top: 32px;
       }
-
-      .status-note {
+      .cta-note {
         margin-top: 14px;
         font-size: 13.5px;
         color: var(--text-dim);
-        max-width: 520px;
       }
-
-      .status-note strong {
+      .cta-note a {
         color: var(--text-soft);
-        font-weight: 600;
       }
 
-      .hero-specs {
-        margin-top: 28px;
-        padding-top: 22px;
-        border-top: 1px solid var(--line);
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 16px;
+      /* the problem illustration */
+      .yard {
+        margin: 56px auto 0;
+        max-width: 1000px;
+        border: 1px solid var(--line);
+        border-radius: 22px;
+        background: rgba(18, 20, 25, 0.72);
+        padding: 22px 22px 8px;
       }
-
-      .spec-val {
+      .yard svg {
+        width: 100%;
+        height: auto;
+      }
+      .yard text {
         font-family: var(--font-mono);
+      }
+      .yard .t-head {
+        font-family: var(--font-sans);
         font-weight: 600;
-        font-size: 19px;
-        color: var(--text);
+        font-size: 15px;
+        fill: var(--text);
       }
-
-      .spec-val span {
-        color: var(--amber);
+      .yard .t-dim {
+        font-size: 12px;
+        fill: var(--text-dim);
       }
-
-      .spec-lbl {
-        font-size: 12.5px;
-        color: var(--text-dim);
+      .yard .t-name {
+        font-size: 15px;
+        font-weight: 600;
+        fill: var(--text);
       }
-
-      /* Faux terminal */
-      .term {
-        margin: 0;
-        background: var(--bg-term);
-        border: 1px solid var(--line-strong);
-        border-radius: 12px;
-        box-shadow:
-          0 34px 70px -24px rgba(0, 0, 0, 0.85),
-          0 0 0 1px rgba(255, 255, 255, 0.03) inset;
-        overflow: hidden;
-        min-width: 0;
+      .yard .t-tag {
+        font-size: 11px;
+        fill: var(--text-soft);
       }
-
-      .term-chrome {
-        height: 38px;
-        padding: 0 14px;
-        background: #121419;
-        border-bottom: 1px solid var(--line);
+      .yard .t-link {
+        font-size: 11.5px;
+        fill: var(--amber);
+      }
+      .packet {
+        offset-rotate: 0deg;
+        animation: travel 4.8s cubic-bezier(0.45, 0, 0.3, 1) infinite;
+      }
+      .packet.p2 {
+        animation-delay: 2.4s;
+      }
+      @keyframes travel {
+        0% {
+          offset-distance: 0%;
+          opacity: 0;
+        }
+        8% {
+          opacity: 1;
+        }
+        42% {
+          offset-distance: 100%;
+          opacity: 1;
+        }
+        48%,
+        100% {
+          offset-distance: 100%;
+          opacity: 0;
+        }
+      }
+      .three {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
+        margin: 26px auto 0;
+        max-width: 1000px;
+        text-align: left;
+      }
+      .three div {
+        padding: 18px 20px;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: var(--bg-panel);
+      }
+      .three h3 {
         display: flex;
         align-items: center;
-        gap: 14px;
-        font-family: var(--font-mono);
-        font-size: 12px;
+        gap: 10px;
+        font-size: 17px;
+        margin-bottom: 6px;
+      }
+      .three h3 svg {
+        width: 20px;
+        height: 20px;
+        color: var(--amber);
+        flex: none;
+      }
+      .three p {
+        margin: 0;
+        color: var(--text-soft);
+        font-size: 15px;
+      }
+
+      /* features */
+      .features {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 1px;
+        margin-top: 48px;
+        background: var(--line);
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        overflow: hidden;
+      }
+      .feature {
+        background: var(--bg);
+        padding: 28px 26px;
+      }
+      .feature svg {
+        width: 26px;
+        height: 26px;
+        color: var(--amber);
+        margin-bottom: 14px;
+      }
+      .feature h3 {
+        font-size: 18px;
+        margin-bottom: 6px;
+      }
+      .feature p {
+        margin: 0;
+        color: var(--text-soft);
+        font-size: 15px;
+      }
+
+      /* the app */
+      .window {
+        margin-top: 44px;
+        border: 1px solid var(--line-strong);
+        border-radius: 14px;
+        overflow: hidden;
+        background: #0b0b0e;
+        box-shadow: 0 40px 120px -40px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(0, 0, 0, 0.4);
+      }
+      .window video {
+        width: 100%;
+        height: auto;
+        aspect-ratio: 1600 / 1018;
+      }
+      .caption {
+        margin-top: 14px;
         color: var(--text-dim);
+        font-size: 14px;
+        text-align: center;
       }
-
-      .term-dots {
+      .split {
+        display: grid;
+        grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+        gap: 40px;
+        align-items: center;
+        margin-top: 72px;
+      }
+      .split h3 {
+        font-size: 26px;
+        line-height: 1.2;
+      }
+      .split p {
+        color: var(--text-soft);
+      }
+      .term {
+        border: 1px solid var(--line-strong);
+        border-radius: 12px;
+        background: var(--bg-term);
+        overflow: hidden;
+      }
+      .term-bar {
         display: flex;
-        gap: 6px;
+        gap: 7px;
+        padding: 11px 14px;
+        border-bottom: 1px solid var(--line);
       }
-      .term-dots span {
-        width: 10px;
-        height: 10px;
+      .term-bar i {
+        width: 11px;
+        height: 11px;
         border-radius: 50%;
-        background: rgba(232, 230, 225, 0.14);
+        background: #2a2d34;
       }
-
       .term pre {
         margin: 0;
         padding: 16px 18px 18px;
         font-family: var(--font-mono);
         font-size: 12.5px;
-        line-height: 1.7;
-        color: #d9d7d0;
+        line-height: 1.65;
+        color: var(--text-soft);
         overflow-x: auto;
-        white-space: pre;
-        tab-size: 4;
       }
-
       .term .p {
+        color: var(--text);
+      }
+      .term .p::before {
+        content: '$ ';
         color: var(--amber);
-        user-select: none;
-      }
-      .term .c {
-        color: #e9e6dd;
-        font-weight: 500;
-      }
-      .term .cm {
-        color: #6c717b;
-      }
-      .term .a {
-        color: #ecebe6;
-        font-weight: 600;
       }
       .term .ok {
         color: var(--ok);
       }
-      .term .run {
-        color: var(--run);
-      }
       .term .dim {
-        color: #7b808a;
-      }
-      .term .warn {
-        color: var(--warn);
-      }
-      .term .fail {
-        color: var(--fail);
-      }
-      .term .hd {
-        color: #8e939d;
-      }
-      .cursor {
-        display: inline-block;
-        width: 0.6em;
-        height: 1.15em;
-        vertical-align: -0.2em;
-        background: var(--amber);
-        animation: blink 1.1s steps(1) infinite;
-      }
-
-      .term figcaption {
-        padding: 10px 18px;
-        border-top: 1px solid var(--line);
-        background: #0e1014;
-        font-size: 12.5px;
         color: var(--text-dim);
       }
 
-      /* Sections */
-      .section {
-        padding: 80px 0;
-        border-top: 1px solid var(--line);
-      }
-
-      .section-head {
-        max-width: 700px;
-        margin-bottom: 40px;
-      }
-
-      .eyebrow {
-        font-family: var(--font-mono);
-        font-size: 12px;
-        text-transform: uppercase;
-        letter-spacing: 0.12em;
-        color: var(--amber);
-        margin-bottom: 10px;
-      }
-
-      .eyebrow::before {
-        content: '// ';
-        color: var(--text-dim);
-      }
-
-      .section-head h2 {
-        font-family: var(--font-display);
-        font-size: clamp(28px, 3.4vw, 40px);
-        line-height: 1.12;
-        letter-spacing: -0.03em;
-        margin: 0 0 14px;
-      }
-
-      .section-head p {
-        margin: 0;
-        color: var(--text-soft);
-        font-size: 16.5px;
-      }
-
-      .two-col {
+      /* security */
+      .pair {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        gap: 40px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px;
+        margin-top: 44px;
+      }
+      .card {
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        background: var(--bg-panel);
+        padding: 28px;
+      }
+      .card h3 {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 21px;
+      }
+      .card h3 svg {
+        width: 22px;
+        height: 22px;
+        color: var(--amber);
+      }
+      .card > p {
+        color: var(--text-soft);
+        margin: 10px 0 18px;
+      }
+      .swap {
+        display: flex;
+        align-items: stretch;
+        gap: 8px;
+        margin-bottom: 18px;
+        font-size: 13px;
+      }
+      .swap div {
+        flex: 1;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 10px 12px;
+        background: var(--bg);
+      }
+      .swap b {
+        display: block;
+        font-size: 13.5px;
+      }
+      .swap span {
+        color: var(--text-dim);
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+      }
+      .swap .arrow {
+        flex: none;
+        border: 0;
+        background: none;
+        padding: 0;
+        align-self: center;
+        color: var(--amber);
+      }
+      ul.ticks {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 10px;
+      }
+      ul.ticks li {
+        position: relative;
+        padding-left: 22px;
+        color: var(--text-soft);
+        font-size: 15px;
+      }
+      ul.ticks li::before {
+        content: '';
+        position: absolute;
+        left: 2px;
+        top: 0.62em;
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+        background: var(--amber);
+      }
+      .levels {
+        display: grid;
+        gap: 10px;
+        margin-bottom: 16px;
+      }
+      .level {
+        display: grid;
+        grid-template-columns: 26px minmax(0, 1fr);
+        gap: 12px;
         align-items: start;
+        padding: 12px 14px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--bg);
+      }
+      .level svg {
+        width: 22px;
+        height: 22px;
+        color: var(--text);
+        margin-top: 2px;
+      }
+      .level b {
+        font-size: 15px;
+      }
+      .level b em {
+        font-style: normal;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--amber);
+        border: 1px solid rgba(245, 165, 36, 0.4);
+        border-radius: 5px;
+        padding: 0 5px;
+        margin-left: 6px;
+        vertical-align: 2px;
+      }
+      .level span {
+        display: block;
+        color: var(--text-dim);
+        font-size: 13.5px;
+      }
+      .small {
+        color: var(--text-dim);
+        font-size: 13.5px;
+        margin: 0;
       }
 
-      /* How it works: flow */
-      .flow {
+      /* download */
+      .downloads {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 18px;
-        counter-reset: step;
+        gap: 16px;
+        margin-top: 40px;
       }
-
-      .flow-card {
-        position: relative;
-        background: var(--bg-panel);
+      .dl {
         border: 1px solid var(--line);
-        border-radius: 14px;
+        border-radius: 16px;
+        background: var(--bg-panel);
         padding: 24px;
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 12px;
       }
-
-      .flow-card:not(:last-child)::after {
-        content: '→';
-        position: absolute;
-        right: -15px;
-        top: 50%;
-        transform: translateY(-50%);
-        width: 26px;
-        height: 26px;
-        border-radius: 50%;
-        background: var(--bg);
-        border: 1px solid var(--line-strong);
-        color: var(--amber);
-        font-family: var(--font-mono);
-        font-size: 13px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        z-index: 1;
-      }
-
-      .step-num {
-        font-family: var(--font-mono);
-        font-size: 12px;
-        font-weight: 600;
-        color: var(--amber);
-        letter-spacing: 0.08em;
-      }
-
-      .flow-card h3,
-      .card h3 {
-        font-family: var(--font-display);
+      .dl h3 {
         font-size: 19px;
-        letter-spacing: -0.015em;
-        margin: 0;
       }
-
-      .flow-card p,
-      .card p {
-        margin: 0;
-        color: var(--text-soft);
-        font-size: 14.5px;
-      }
-
-      .cmd {
-        margin-top: auto;
-        padding: 10px 12px;
-        border-radius: 8px;
-        background: var(--bg-term);
-        border: 1px solid var(--line);
-        font-family: var(--font-mono);
-        font-size: 12.5px;
-        color: #e8e1d1;
-        overflow-x: auto;
-        white-space: nowrap;
-      }
-
-      .cmd::before {
-        content: '$ ';
-        color: var(--amber);
-      }
-
-      .note {
-        margin-top: 22px;
-        padding: 16px 20px;
-        border-radius: 12px;
-        background: var(--bg-panel);
-        border: 1px solid var(--line);
-        border-left: 3px solid var(--amber);
-        color: var(--text-soft);
-        font-size: 14.5px;
-        max-width: 900px;
-      }
-
-      .note strong {
-        color: var(--text);
-      }
-
-      /* Cards */
-      .cards {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-        gap: 18px;
-      }
-
-      .card {
-        background: var(--bg-panel);
-        border: 1px solid var(--line);
-        border-radius: 14px;
-        padding: 24px;
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-      }
-
-      .card-top {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-      }
-
-      .tag {
-        display: inline-flex;
-        align-items: center;
-        padding: 3px 9px;
-        border-radius: 6px;
-        font-family: var(--font-mono);
-        font-size: 11.5px;
-        color: var(--text-soft);
-        background: rgba(232, 230, 225, 0.06);
-        border: 1px solid var(--line);
-        white-space: nowrap;
-      }
-
-      .tag.amber {
-        color: var(--amber-hi);
-        background: var(--amber-lo);
-        border-color: rgba(245, 165, 36, 0.3);
-      }
-
-      .meter {
-        display: flex;
-        gap: 4px;
-        margin: 2px 0 4px;
-      }
-      .meter i {
-        width: 22px;
-        height: 5px;
-        border-radius: 2px;
-        background: rgba(232, 230, 225, 0.1);
-      }
-      .meter i.on {
-        background: var(--amber);
-      }
-
-      .card ul {
-        margin: 2px 0 0;
-        padding-left: 18px;
-        color: var(--text-soft);
-        font-size: 14px;
-      }
-
-      .card li {
-        margin-bottom: 5px;
-      }
-
-      .card-foot {
-        margin-top: auto;
-        padding-top: 10px;
-        border-top: 1px dashed var(--line);
-        font-size: 13px;
-        color: var(--text-dim);
-      }
-
-      /* Table */
-      .table-wrap {
-        margin-top: 28px;
-        overflow-x: auto;
-        border: 1px solid var(--line);
-        border-radius: 14px;
-        background: var(--bg-panel);
-      }
-
-      .avail-table {
-        width: 100%;
-        border-collapse: collapse;
-        min-width: 760px;
-        font-size: 14px;
-      }
-
-      .avail-table caption {
-        text-align: left;
-        padding: 14px 18px;
-        font-family: var(--font-mono);
-        font-size: 12px;
-        color: var(--text-dim);
-        border-bottom: 1px solid var(--line);
-      }
-
-      .avail-table th,
-      .avail-table td {
-        padding: 14px 18px;
-        text-align: left;
-        vertical-align: top;
-        border-bottom: 1px solid var(--line);
-      }
-
-      .avail-table tr:last-child th,
-      .avail-table tr:last-child td {
-        border-bottom: 0;
-      }
-
-      .avail-table thead th {
-        font-family: var(--font-display);
-        font-size: 15px;
-        font-weight: 600;
-        color: var(--text);
-        background: #0f1115;
-      }
-
-      .avail-table tbody th {
-        font-weight: 600;
-        color: var(--text);
-        width: 22%;
-      }
-
-      .avail-table td {
-        color: var(--text-soft);
-      }
-
-      .yes {
-        color: var(--ok);
-        font-weight: 600;
-      }
-      .no {
-        color: var(--text-dim);
-      }
-      .def {
-        display: inline-block;
-        margin-left: 4px;
-        padding: 0 6px;
-        border-radius: 4px;
-        font-family: var(--font-mono);
-        font-size: 11px;
-        color: #140e03;
-        background: var(--amber);
-        font-weight: 600;
-        vertical-align: 1px;
-      }
-
-      /* Lists */
-      .check-list {
-        list-style: none;
-        margin: 0;
-        padding: 0;
-        display: flex;
-        flex-direction: column;
-        gap: 14px;
-      }
-
-      .check-list li {
-        position: relative;
-        padding-left: 30px;
-        color: var(--text-soft);
-        font-size: 15px;
-      }
-
-      .check-list li::before {
-        content: '✓';
-        position: absolute;
-        left: 0;
-        top: 1px;
-        width: 20px;
-        height: 20px;
-        border-radius: 5px;
-        background: rgba(126, 226, 168, 0.12);
-        color: var(--ok);
-        font-family: var(--font-mono);
-        font-size: 12px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-
-      .check-list li strong {
-        color: var(--text);
-      }
-
-      .steps-list {
-        list-style: none;
-        counter-reset: s;
-        margin: 0;
-        padding: 0;
-        display: flex;
-        flex-direction: column;
-        gap: 0;
-        border: 1px solid var(--line);
-        border-radius: 14px;
-        background: var(--bg-panel);
-        overflow: hidden;
-      }
-
-      .steps-list li {
-        counter-increment: s;
-        position: relative;
-        padding: 16px 20px 16px 60px;
-        border-bottom: 1px solid var(--line);
-        color: var(--text-soft);
-        font-size: 14.5px;
-      }
-
-      .steps-list li:last-child {
-        border-bottom: 0;
-      }
-
-      .steps-list li::before {
-        content: counter(s, decimal-leading-zero);
-        position: absolute;
-        left: 20px;
-        top: 17px;
-        font-family: var(--font-mono);
-        font-size: 12px;
-        font-weight: 600;
-        color: var(--amber);
-      }
-
-      .steps-list li strong {
-        color: var(--text);
-      }
-
-      /* Credential flow */
-      .cred-flow {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
-        align-items: stretch;
-        gap: 10px;
-        margin-bottom: 28px;
-      }
-
-      .cred-node {
-        background: var(--bg-term);
-        border: 1px solid var(--line-strong);
-        border-radius: 12px;
-        padding: 16px 18px;
-        font-family: var(--font-mono);
-        font-size: 12.5px;
-        color: var(--text-soft);
-      }
-
-      .cred-node .lbl {
-        display: block;
-        font-family: var(--font-display);
-        font-size: 15px;
-        font-weight: 600;
-        color: var(--text);
-        margin-bottom: 6px;
-      }
-
-      .cred-node .val {
-        display: block;
-        margin-top: 4px;
-        color: #f3e3c3;
-        overflow-wrap: anywhere;
-      }
-
-      .cred-node.proxy {
-        border-color: rgba(245, 165, 36, 0.45);
-        background: linear-gradient(180deg, rgba(245, 165, 36, 0.08), rgba(245, 165, 36, 0.02));
-      }
-
-      .cred-arrow {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: var(--amber);
-        font-family: var(--font-mono);
-        font-size: 18px;
-      }
-
-      /* Desktop app mock */
-      .app-mock {
-        background: var(--bg-term);
-        border: 1px solid var(--line-strong);
-        border-radius: 12px;
-        overflow: hidden;
-        box-shadow: 0 34px 70px -24px rgba(0, 0, 0, 0.85);
-        font-size: 12.5px;
-      }
-
-      .app-top {
-        height: 40px;
-        padding: 0 12px;
-        background: #121419;
-        border-bottom: 1px solid var(--line);
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-      }
-
-      .app-top .btns {
-        display: flex;
-        gap: 6px;
-        font-family: var(--font-mono);
-        font-size: 11px;
-        color: var(--text-dim);
-      }
-
-      .app-top .btns span {
-        padding: 3px 8px;
-        border: 1px solid var(--line);
-        border-radius: 6px;
-      }
-
-      .app-top .btns span.badge {
-        color: var(--amber-hi);
-        border-color: rgba(245, 165, 36, 0.35);
-      }
-
-      .app-body {
-        display: grid;
-        grid-template-columns: 170px minmax(0, 1fr);
-        min-height: 300px;
-      }
-
-      .app-side {
-        border-right: 1px solid var(--line);
-        background: #0d0f12;
-        padding: 10px 8px;
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-      }
-
-      .app-group {
-        padding: 8px 8px 4px;
-        font-family: var(--font-mono);
-        font-size: 10.5px;
-        text-transform: uppercase;
-        letter-spacing: 0.08em;
-        color: var(--text-dim);
-      }
-
-      .app-agent {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        padding: 6px 8px;
-        border-radius: 6px;
-        color: var(--text-soft);
-        font-family: var(--font-mono);
-      }
-
-      .app-agent.active {
-        background: rgba(232, 230, 225, 0.07);
-        color: var(--text);
-      }
-
-      .app-agent small {
-        font-size: 10.5px;
-      }
-
-      .st-working {
-        color: var(--run);
-      }
-      .st-idle {
-        color: var(--ok);
-      }
-      .st-blocked {
-        color: var(--amber);
-      }
-      .st-stopped {
-        color: var(--text-dim);
-      }
-
-      .app-main {
-        display: flex;
-        flex-direction: column;
-        min-width: 0;
-      }
-
-      .app-tabs {
-        display: flex;
-        gap: 2px;
-        padding: 6px 8px 0;
-        border-bottom: 1px solid var(--line);
-        background: #0d0f12;
-        font-family: var(--font-mono);
-        font-size: 11.5px;
-      }
-
-      .app-tabs span {
-        padding: 6px 12px;
-        border-radius: 6px 6px 0 0;
-        color: var(--text-dim);
-      }
-
-      .app-tabs span.on {
-        background: var(--bg-term);
-        color: var(--text);
-        border: 1px solid var(--line);
-        border-bottom-color: var(--bg-term);
-        margin-bottom: -1px;
-      }
-
-      .app-iso {
-        padding: 6px 12px;
-        border-bottom: 1px solid var(--line);
-        font-family: var(--font-mono);
-        font-size: 11px;
-        color: var(--text-dim);
-      }
-
-      .app-iso b {
-        color: var(--amber-hi);
-        font-weight: 500;
-      }
-
-      .app-main pre {
-        margin: 0;
-        padding: 12px 14px;
-        font-family: var(--font-mono);
-        font-size: 12px;
-        line-height: 1.7;
-        color: #d9d7d0;
-        overflow-x: auto;
-      }
-
-      .app-main .p {
-        color: var(--amber);
-      }
-      .app-main .ok {
-        color: var(--ok);
-      }
-      .app-main .dim {
-        color: #7b808a;
-      }
-
-      .kbd-row {
-        margin-top: 18px;
+      .dl .btns {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px 16px;
-        font-size: 13.5px;
-        color: var(--text-dim);
+        gap: 8px;
       }
-
-      kbd {
-        font-family: var(--font-mono);
-        font-size: 12px;
-        padding: 2px 7px;
-        border-radius: 5px;
-        border: 1px solid var(--line-strong);
-        border-bottom-width: 2px;
-        background: var(--bg-elevated);
-        color: var(--text);
-      }
-
-      .stack {
-        display: flex;
-        flex-direction: column;
-        gap: 22px;
-        min-width: 0;
-      }
-
-      .sub-h {
-        font-family: var(--font-display);
-        font-size: 21px;
-        letter-spacing: -0.015em;
-        margin: 0 0 12px;
-      }
-
-      /* Build */
-      .build-grid {
-        display: grid;
-        grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
-        gap: 32px;
-        align-items: start;
-      }
-
-      .req-list {
-        list-style: none;
+      .dl p {
         margin: 0;
-        padding: 0;
-        border: 1px solid var(--line);
-        border-radius: 14px;
-        background: var(--bg-panel);
+        color: var(--text-dim);
+        font-size: 13.5px;
       }
 
-      .req-list li {
-        display: flex;
-        justify-content: space-between;
-        gap: 14px;
-        padding: 14px 18px;
+      /* faq */
+      .faq {
+        max-width: 760px;
+        margin: 40px auto 0;
+      }
+      details {
         border-bottom: 1px solid var(--line);
-        font-size: 14.5px;
-        color: var(--text-soft);
+        padding: 16px 0;
       }
-
-      .req-list li:last-child {
-        border-bottom: 0;
-      }
-
-      .req-list li span:first-child {
-        color: var(--text);
-        font-weight: 600;
-      }
-
-      .req-list li span:last-child {
-        text-align: right;
-      }
-
-      /* FAQ */
-      .faq-list {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        max-width: 880px;
-      }
-
-      .faq-item {
-        background: var(--bg-panel);
-        border: 1px solid var(--line);
-        border-radius: 12px;
-        overflow: hidden;
-      }
-
-      .faq-item summary {
-        min-height: 54px;
-        padding: 15px 20px;
+      summary {
         cursor: pointer;
-        font-family: var(--font-display);
-        font-size: 17px;
         font-weight: 600;
-        color: var(--text);
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
+        font-size: 16.5px;
         list-style: none;
       }
-
-      .faq-item summary::-webkit-details-marker {
+      summary::-webkit-details-marker {
         display: none;
       }
-
-      .faq-item summary::after {
+      summary::after {
         content: '+';
-        font-family: var(--font-mono);
-        font-size: 18px;
-        color: var(--amber);
-        flex-shrink: 0;
-      }
-
-      .faq-item[open] summary::after {
-        content: '−';
-      }
-
-      .faq-item p {
-        margin: 0;
-        padding: 0 20px 18px;
-        color: var(--text-soft);
-        font-size: 15px;
-        line-height: 1.65;
-      }
-
-      /* Footer */
-      .site-footer {
-        border-top: 1px solid var(--line);
-        padding: 36px 0 48px;
+        float: right;
         color: var(--text-dim);
-        font-size: 13.5px;
+      }
+      details[open] summary::after {
+        content: '–';
+      }
+      details p {
+        color: var(--text-soft);
+        margin: 10px 0 0;
       }
 
+      footer {
+        border-top: 1px solid var(--line);
+        padding: 32px 0 44px;
+        color: var(--text-dim);
+        font-size: 14px;
+      }
       .footer-inner {
         display: flex;
+        flex-wrap: wrap;
         justify-content: space-between;
-        align-items: center;
         gap: 16px;
-        flex-wrap: wrap;
       }
-
-      .footer-meta {
+      .footer-inner nav {
         display: flex;
-        flex-direction: column;
-        gap: 4px;
-      }
-
-      .footer-links {
-        display: flex;
-        gap: 10px;
         flex-wrap: wrap;
+        gap: 20px;
       }
-
-      .footer-links a {
-        display: inline-flex;
-        align-items: center;
-        min-height: 44px;
-        padding: 0 6px;
+      .footer-inner a {
         color: var(--text-soft);
         text-decoration: none;
       }
-      .footer-links a:hover {
+      .footer-inner a:hover {
         color: var(--text);
       }
 
-      @media (max-width: 980px) {
-        .hero-layout,
-        .two-col,
-        .build-grid {
+      @media (max-width: 900px) {
+        .features,
+        .downloads {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .split,
+        .pair {
           grid-template-columns: minmax(0, 1fr);
-        }
-        .hero {
-          padding: 44px 0 44px;
-        }
-        .flow {
-          grid-template-columns: minmax(0, 1fr);
-        }
-        .flow-card:not(:last-child)::after {
-          content: '↓';
-          right: auto;
-          left: 50%;
-          top: auto;
-          bottom: -15px;
-          transform: translateX(-50%);
-        }
-        .cred-flow {
-          grid-template-columns: minmax(0, 1fr);
-        }
-        .cred-arrow {
-          transform: rotate(90deg);
-          height: 22px;
         }
       }
-
-      @media (max-width: 720px) {
-        .nav-links a.hide-sm {
+      @media (max-width: 680px) {
+        section {
+          padding: 72px 0;
+        }
+        .hide-sm {
           display: none;
         }
-        .hero-specs {
-          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        }
-        .section {
-          padding: 60px 0;
-        }
-        .app-body {
+        .three,
+        .features,
+        .downloads {
           grid-template-columns: minmax(0, 1fr);
         }
-        .app-side {
-          border-right: 0;
-          border-bottom: 1px solid var(--line);
-          flex-direction: row;
-          flex-wrap: wrap;
+        .yard {
+          overflow-x: auto;
+          padding: 14px 14px 4px;
         }
-        .app-group {
-          width: 100%;
+        .yard svg {
+          min-width: 620px;
+        }
+        .swap {
+          flex-direction: column;
+        }
+        .swap .arrow {
+          transform: rotate(90deg);
         }
       }
-
       @media (prefers-reduced-motion: reduce) {
         html {
           scroll-behavior: auto;
         }
-        .cursor,
-        .brand-name::after {
+        .packet {
           animation: none;
+          opacity: 0;
         }
         .btn {
           transition: none;
@@ -1430,616 +827,426 @@
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
 
+    <!-- agentyard's own icons, as in the app -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-yard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="7" rx="1.5" fill="currentColor" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" fill="currentColor" />
+        </symbol>
+        <symbol id="i-iso" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="4" /><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor" />
+        </symbol>
+        <symbol id="i-peers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="6" height="6" rx="1.5" fill="currentColor" /><path d="M9 6h6M6 9v6" /><rect x="15" y="3" width="6" height="6" rx="1.5" /><rect x="3" y="15" width="6" height="6" rx="1.5" />
+        </symbol>
+        <symbol id="i-window" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="3" width="20" height="18" rx="3" /><path d="M2 8h20" /><path d="M9 13v3M15 13v3" />
+        </symbol>
+        <symbol id="i-messages" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 13v5a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-5h-5l-1.5 2.5h-5L8 13z" /><rect x="10" y="3" width="4" height="4" rx="0.5" fill="currentColor" /><path d="M12 7v2.5" />
+        </symbol>
+        <symbol id="i-machine" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="8" rx="2" /><rect x="3" y="13" width="18" height="8" rx="2" /><path d="M7 7h3M7 17h3" />
+        </symbol>
+        <symbol id="i-computer" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="3" width="20" height="14" rx="2" /><path d="M12 17v4M8 21h8" /><rect x="10" y="8" width="4" height="4" rx="0.5" fill="currentColor" />
+        </symbol>
+        <symbol id="i-cred" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="8" width="8" height="8" rx="2" /><path d="M10 12h11M21 12v3M17 12v4" />
+        </symbol>
+        <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 1 0 2.6-6.4L3 8" /><path d="M3 3v5h5" /><rect x="9.5" y="9.5" width="5" height="5" rx="1" fill="currentColor" />
+        </symbol>
+        <symbol id="i-harness" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="4" width="20" height="16" rx="3" /><path d="m6 9 3 3-3 3" /><rect x="12" y="10" width="4" height="5" rx="0.5" fill="currentColor" />
+        </symbol>
+        <symbol id="i-update" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="4" /><path d="M12 16V8M8 12l4-4 4 4" />
+        </symbol>
+        <symbol id="i-vm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="5" y="5" width="14" height="14" rx="2.5" /><rect x="10" y="10" width="4" height="4" rx="0.5" fill="currentColor" /><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" />
+        </symbol>
+        <symbol id="i-gvisor" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2 20 5v6c0 5-3.5 8.5-8 11-4.5-2.5-8-6-8-11V5z" /><rect x="10" y="9" width="4" height="4" rx="0.5" fill="currentColor" />
+        </symbol>
+        <symbol id="i-container" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="5" width="20" height="14" rx="2" /><path d="M7 9v6M12 9v6M17 9v6" />
+        </symbol>
+        <symbol id="i-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 8V6a3 3 0 0 1 3-3h2M16 3h2a3 3 0 0 1 3 3v2M21 16v2a3 3 0 0 1-3 3h-2M8 21H6a3 3 0 0 1-3-3v-2" /><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor" />
+        </symbol>
+        <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v12M7 10l5 5 5-5M4 20h16" />
+        </symbol>
+        <!-- an agent in the illustration: a filled pen with eyes and an antenna -->
+        <g id="agent">
+          <path d="M0 -40v12" stroke="#f5a524" stroke-width="4" stroke-linecap="round" />
+          <rect x="-30" y="-28" width="60" height="50" rx="13" fill="#f5a524" />
+          <path d="M-10 -10v12M10 -10v12" stroke="#16120a" stroke-width="5" stroke-linecap="round" />
+        </g>
+      </defs>
+    </svg>
+
     <header class="site-nav">
       <div class="container nav-inner">
         <a href="./" class="brand" aria-label="agentyard home">
-          <span class="brand-mark">
-            <img
-              src="./logo.png"
-              alt=""
-              width="34"
-              height="34"
-              decoding="async"
-              onerror="this.parentNode.classList.add('no-logo');this.remove()"
-            />
-          </span>
-          <span class="brand-name">agentyard</span>
+          <img src="./logo.png" alt="" width="30" height="30" decoding="async" />
+          agentyard
         </a>
         <nav class="nav-links" aria-label="Primary">
-          <a href="#how" class="hide-sm">How it works</a>
-          <a href="#isolation" class="hide-sm">Isolation</a>
-          <a href="#credentials" class="hide-sm">Credentials</a>
-          <a href="#app" class="hide-sm">App &amp; CLI</a>
-          <a href="#build">Build</a>
-          <a href="#faq" class="hide-sm">FAQ</a>
-          <a href="https://github.com/guptap504/agentyard" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+          <a href="#features" class="hide-sm">Features</a>
+          <a href="#app" class="hide-sm">The app</a>
+          <a href="#security" class="hide-sm">Security</a>
+          <a href="https://github.com/guptap504/agentyard" target="_blank" rel="noopener noreferrer" class="hide-sm">GitHub</a>
+          <a href="#download" class="btn btn-primary btn-sm">Download</a>
         </nav>
       </div>
     </header>
 
     <main id="main">
-      <section class="hero grid-bg" aria-labelledby="hero-title">
-        <div class="container hero-layout">
-          <div>
-            <div class="kicker">
-              <span class="kicker-dot" aria-hidden="true"></span>
-              <span>early preview · not released yet · all Go</span>
-            </div>
-
-            <h1 id="hero-title">One coding agent per project, each in its <em>own sandbox</em>.</h1>
-            <p class="hero-lead">
-              agentyard gives every project you work on its own AI coding agent (Claude Code first), isolated in a microVM, a rootless gVisor sandbox or a dev container, on your laptop or on Linux machines over ssh. The agents know their peers, hand work to each other, and never hold your real credentials.
-            </p>
-
-            <div class="cta-group">
-              <a class="btn btn-primary" href="#build">Build from source</a>
-              <a class="btn" href="https://github.com/guptap504/agentyard" target="_blank" rel="noopener noreferrer">View on GitHub ↗</a>
-            </div>
-            <p class="status-note">
-              <strong>Not released yet:</strong> there are no prebuilt downloads. The CLI and daemon run on macOS and Linux; the desktop app is macOS first.
-            </p>
-
-            <div class="hero-specs">
-              <div>
-                <div class="spec-val"><span>0</span> root</div>
-                <div class="spec-lbl">Set up as you, on every machine</div>
-              </div>
-              <div>
-                <div class="spec-val"><span>0</span> keys</div>
-                <div class="spec-lbl">to paste: it reuses your logins</div>
-              </div>
-              <div>
-                <div class="spec-val"><span>4</span> levels</div>
-                <div class="spec-lbl">microVM · gVisor · container · none</div>
-              </div>
-            </div>
+      <section class="hero center" aria-labelledby="hero-title">
+        <div class="container">
+          <h1 id="hero-title">Coding agents in their <em>own boxes</em>, working together.</h1>
+          <p class="lead">
+            agentyard gives every project its own AI coding agent, each in a sandbox of its own, and lets them hand each other work: on your laptop, and across your other machines.
+          </p>
+          <div class="cta">
+            <a class="btn btn-primary" id="dl-main" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-darwin-arm64.zip">
+              <svg aria-hidden="true"><use href="#i-download" /></svg>
+              <span>Download for macOS</span>
+            </a>
+            <a class="btn" href="#download">Linux and other builds</a>
           </div>
+          <p class="cta-note">Free and open source (MIT) · version 0.1.0 · updates itself</p>
 
-          <figure class="term">
-            <div class="term-chrome" aria-hidden="true">
-              <div class="term-dots"><span></span><span></span><span></span></div>
-              <span>~/code · zsh</span>
-            </div>
-            <pre aria-label="Terminal session: adding two projects and starting their agents"><span class="p">$</span> <span class="c">agentyard add ~/code/backend</span>
-<span class="p">$</span> <span class="c">agentyard add ~/code/frontend --peer backend</span>
-<span class="p">$</span> <span class="c">agentyard up</span>
-<span class="a">backend </span>  <span class="ok">✓</span> spec      claude, model sonnet, template 3f2a9c1b04de
-<span class="a">backend </span>  <span class="run">→</span> template  building template 3f2a9c1b04de: it isn't cached
-<span class="a">backend </span>  <span class="ok">✓</span> template  built template 3f2a9c1b04de  <span class="dim">51.3s</span>
-<span class="a">backend </span>  <span class="ok">✓</span> vm        created backend-agent (new) from template 3f2a9c1b04de  <span class="dim">0.6s</span>
-<span class="a">backend </span>  <span class="dim">·</span> vm        egress: api.anthropic.com, proxy.golang.org, sum.golang.org
-<span class="a">backend </span>  <span class="ok">✓</span> ready     idle and ready  <span class="dim">54.4s</span>
-<span class="p">$</span> <span class="c">agentyard open frontend</span>
-<span class="a">frontend</span>  <span class="ok">✓</span> ready     idle and ready  <span class="dim">1.0s</span>
-<span class="p">$</span> <span class="cursor" aria-hidden="true"></span></pre>
-            <figcaption>Each project's template builds once per toolchain; later starts take about a second.</figcaption>
+          <figure class="yard" aria-labelledby="yard-cap">
+            <svg viewBox="0 0 960 400" role="img" aria-labelledby="yard-title">
+              <title id="yard-title">
+                Three projects, each with an agent in its own sandbox. Two run on your Mac in microVMs, one on a Linux machine over ssh in gVisor. The agents send each other tasks, across the machines too.
+              </title>
+              <!-- this computer -->
+              <rect x="8" y="8" width="548" height="384" rx="22" fill="none" stroke="rgba(232,230,225,0.18)" stroke-width="1.5" />
+              <svg x="32" y="30" width="20" height="20" color="#ecebe6"><use href="#i-computer" /></svg>
+              <text x="62" y="45" class="t-head">Your Mac</text>
+              <!-- the other machine -->
+              <rect x="628" y="8" width="324" height="384" rx="22" fill="none" stroke="rgba(232,230,225,0.18)" stroke-width="1.5" />
+              <svg x="652" y="30" width="20" height="20" color="#ecebe6"><use href="#i-machine" /></svg>
+              <text x="682" y="45" class="t-head">devbox</text>
+              <text x="742" y="45" class="t-dim">Linux, over ssh</text>
+
+              <!-- sandboxes: a wall and an inner wall -->
+              <g fill="none" stroke="#ecebe6" stroke-width="2">
+                <rect x="36" y="84" width="224" height="272" rx="18" />
+                <rect x="300" y="84" width="224" height="272" rx="18" />
+                <rect x="678" y="84" width="224" height="272" rx="18" />
+              </g>
+              <g fill="none" stroke="rgba(232,230,225,0.22)" stroke-width="1.2" stroke-dasharray="4 5">
+                <rect x="46" y="94" width="204" height="252" rx="12" />
+                <rect x="310" y="94" width="204" height="252" rx="12" />
+                <rect x="688" y="94" width="204" height="252" rx="12" />
+              </g>
+              <!-- sandbox tags -->
+              <g>
+                <rect x="58" y="106" width="88" height="24" rx="7" fill="#181b21" stroke="rgba(232,230,225,0.18)" />
+                <svg x="65" y="111" width="14" height="14" color="#aeb2ba"><use href="#i-vm" /></svg>
+                <text x="85" y="122" class="t-tag">microVM</text>
+                <rect x="322" y="106" width="88" height="24" rx="7" fill="#181b21" stroke="rgba(232,230,225,0.18)" />
+                <svg x="329" y="111" width="14" height="14" color="#aeb2ba"><use href="#i-vm" /></svg>
+                <text x="349" y="122" class="t-tag">microVM</text>
+                <rect x="700" y="106" width="80" height="24" rx="7" fill="#181b21" stroke="rgba(232,230,225,0.18)" />
+                <svg x="707" y="111" width="14" height="14" color="#aeb2ba"><use href="#i-gvisor" /></svg>
+                <text x="727" y="122" class="t-tag">gVisor</text>
+              </g>
+
+              <!-- the A2A links: behind the agents -->
+              <g stroke="#f5a524" stroke-width="2" stroke-dasharray="6 7" fill="none" opacity="0.85">
+                <path id="l1" d="M178 215 H 382" />
+                <path id="l2" d="M442 215 H 760" />
+              </g>
+              <rect x="560" y="203" width="64" height="24" rx="12" fill="#0b0c0e" stroke="#f5a524" stroke-width="1.5" />
+              <text x="592" y="219" class="t-link" text-anchor="middle">ssh</text>
+              <text x="280" y="202" class="t-link" text-anchor="middle">task</text>
+              <text x="501" y="202" class="t-link" text-anchor="middle">task</text>
+
+              <!-- a task, then a reply, travelling -->
+              <rect class="packet" width="12" height="12" rx="3" x="-6" y="-6" fill="#ffc062" style="offset-path: path('M178 215 H 382')" />
+              <rect class="packet p2" width="12" height="12" rx="3" x="-6" y="-6" fill="#6fd3e6" style="offset-path: path('M382 215 H 178')" />
+              <rect class="packet" width="12" height="12" rx="3" x="-6" y="-6" fill="#ffc062" style="offset-path: path('M442 215 H 760')" />
+              <rect class="packet p2" width="12" height="12" rx="3" x="-6" y="-6" fill="#6fd3e6" style="offset-path: path('M760 215 H 442')" />
+
+              <!-- agents -->
+              <use href="#agent" x="148" y="215" />
+              <use href="#agent" x="412" y="215" />
+              <use href="#agent" x="790" y="215" />
+
+              <!-- projects -->
+              <text x="148" y="282" class="t-name" text-anchor="middle">web</text>
+              <text x="148" y="304" class="t-dim" text-anchor="middle">~/code/web</text>
+              <text x="412" y="282" class="t-name" text-anchor="middle">api</text>
+              <text x="412" y="304" class="t-dim" text-anchor="middle">~/code/api</text>
+              <text x="790" y="282" class="t-name" text-anchor="middle">trainer</text>
+              <text x="790" y="304" class="t-dim" text-anchor="middle">~/code/trainer</text>
+            </svg>
           </figure>
+
+          <div class="three">
+            <div>
+              <h3><svg aria-hidden="true"><use href="#i-yard" /></svg>A workspace per project</h3>
+              <p>Add a folder and it gets its own agent and terminals. Start, stop and pick up any of them from one place.</p>
+            </div>
+            <div>
+              <h3><svg aria-hidden="true"><use href="#i-iso" /></svg>A sandbox per agent</h3>
+              <p>Each agent sees only its project, in a microVM, gVisor or a dev container: the strongest your machine can run.</p>
+            </div>
+            <div>
+              <h3><svg aria-hidden="true"><use href="#i-peers" /></svg>Agents that talk, across machines</h3>
+              <p>Agents send each other tasks and get replies, on your Mac or over ssh to your Linux boxes. You choose who may talk to whom.</p>
+            </div>
+          </div>
         </div>
       </section>
 
-      <section id="how" class="section" aria-labelledby="how-title">
+      <section id="features" aria-labelledby="features-title">
         <div class="container">
-          <div class="section-head">
-            <div class="eyebrow">How it works</div>
-            <h2 id="how-title">Projects in, isolated agents out, peers wired up.</h2>
-            <p>
-              agentyard is the identity, delivery and policy layer between your project agents. The sandbox, the terminals and the harness are real, existing tools; agentyard sets them up, starts them, and carries messages between them.
+          <p class="eyebrow">Features</p>
+          <h2 id="features-title">Everything you need to run a few agents, or a yard of them.</h2>
+          <div class="features">
+            <div class="feature">
+              <svg aria-hidden="true"><use href="#i-window" /></svg>
+              <h3>Every agent in one window</h3>
+              <p>Each agent's terminals are live tabs. Jump anywhere with ⌘K; press Enter to start a stopped agent.</p>
+            </div>
+            <div class="feature">
+              <svg aria-hidden="true"><use href="#i-messages" /></svg>
+              <h3>One inbox for their messages</h3>
+              <p>See every task between agents, who sent it, where it stands and the full reply. Send your own to any agent.</p>
+            </div>
+            <div class="feature">
+              <svg aria-hidden="true"><use href="#i-peers" /></svg>
+              <h3>Peers you choose</h3>
+              <p>Link agents one way or both. They learn about their peers on their own and ask them with their own tools.</p>
+            </div>
+            <div class="feature">
+              <svg aria-hidden="true"><use href="#i-machine" /></svg>
+              <h3>Your other machines</h3>
+              <p>Add a Linux box over ssh in a few clicks. It's set up as your user with no root, and its agents show up beside yours.</p>
+            </div>
+            <div class="feature">
+              <svg aria-hidden="true"><use href="#i-iso" /></svg>
+              <h3>Isolation, said out loud</h3>
+              <p>Every agent gets the strongest sandbox the machine can run. The app says which, why, and what would unlock better.</p>
+            </div>
+            <div class="feature">
+              <svg aria-hidden="true"><use href="#i-cred" /></svg>
+              <h3>No keys to paste</h3>
+              <p>Agents reuse the login you already have, and never hold the real token.</p>
+            </div>
+            <div class="feature">
+              <svg aria-hidden="true"><use href="#i-check" /></svg>
+              <h3>A checkpoint before every task</h3>
+              <p>agentyard commits the working tree before each task, without touching your branch, so any task can be rolled back.</p>
+            </div>
+            <div class="feature">
+              <svg aria-hidden="true"><use href="#i-harness" /></svg>
+              <h3>Fast, shared toolchains</h3>
+              <p>Go, Node.js, Python, Rust and more are shared layers, built once and reused by every agent, not installed again in each.</p>
+            </div>
+            <div class="feature">
+              <svg aria-hidden="true"><use href="#i-update" /></svg>
+              <h3>Updates itself</h3>
+              <p>New versions download in the background and install when you restart. Agents keep running through it.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="app" aria-labelledby="app-title">
+        <div class="container">
+          <div class="center">
+            <p class="eyebrow">The app</p>
+            <h2 id="app-title">Watch two agents work something out.</h2>
+            <p class="lead">
+              The frontend agent is asked about the backend's API. It sends the backend agent a task, the backend checks its own code and replies, and you can follow the whole exchange.
             </p>
           </div>
-
-          <div class="flow">
-            <article class="flow-card">
-              <div class="step-num">01 · PROJECTS</div>
-              <h3>Register a folder</h3>
-              <p>
-                <code>add</code> looks at the folder and proposes what its sandbox needs: Go, Node.js, Python (uv, pyenv or conda), Rust, Ruby, Java or CMake, at the versions your files name, plus the package hosts the agent may reach.
-              </p>
-              <div class="cmd">agentyard add ~/code/backend</div>
-            </article>
-
-            <article class="flow-card">
-              <div class="step-num">02 · ISOLATED AGENTS</div>
-              <h3>Each gets its own box</h3>
-              <p>
-                The agent runs in the best isolation the machine has, with the project mounted at <code>/workspace</code>, an egress allowlist, and a placeholder where the credential would be. Its shells and extra windows run in the same box.
-              </p>
-              <div class="cmd">agentyard open backend</div>
-            </article>
-
-            <article class="flow-card">
-              <div class="step-num">03 · PEERS</div>
-              <h3>Let them talk</h3>
-              <p>
-                Peered agents can send each other tasks. Your frontend agent asks backend for an API change; backend makes it in its own repo, commits, and replies with the summary, the commit and the tests.
-              </p>
-              <div class="cmd">agentyard peer frontend backend</div>
-            </article>
+          <div class="window">
+            <video src="./media/demo.mp4" poster="./media/demo-poster.webp" autoplay muted loop playsinline preload="metadata" width="1600" height="1018" aria-label="The agentyard app: the frontend agent asks the backend agent a question; the task shows in Messages, the backend answers in its terminal, and the reply comes back."></video>
           </div>
+          <p class="caption">A real recording, not a mock-up: two Claude Code agents (Haiku), each in its own microVM on a Mac, about 30 seconds.</p>
 
-          <div class="note">
-            <strong>Your config stays yours.</strong> A repo can describe its agent in a checked-in <code>.agentyard.yaml</code> (harness, model, toolchain, MCP servers, egress), but only your personal <code>~/.agentyard/mesh.yaml</code> can set peers, logins, what an agent may read, or policy. A cloned repo can't grant itself access.
+          <div class="split">
+            <div>
+              <p class="eyebrow">And the command line</p>
+              <h3>Everything the app does is a command too.</h3>
+              <p>Script it, pipe it, or attach to an agent's terminal from kitty or Ghostty. <code>agentyard list</code> prints a table in a terminal, tab-separated lines in a pipe, and JSON with <code>--json</code>.</p>
+            </div>
+            <div class="term" aria-label="A terminal session">
+              <div class="term-bar"><i></i><i></i><i></i></div>
+<pre><span class="p">agentyard up backend frontend</span>
+frontend  <span class="ok">✓</span> harness   SessionStart: the harness is up   0.4s
+backend   <span class="ok">✓</span> harness   SessionStart: the harness is up   0.5s
+frontend  <span class="ok">✓</span> ready     idle and ready  46.3s
+backend   <span class="ok">✓</span> ready     idle and ready  46.4s
+<span class="p">agentyard list</span>
+<span class="dim">ADDRESS   KIND     STATE  HOST   HARNESS  INBOX  PEERS</span>
+backend   project  <span class="ok">idle</span>   local  claude   0      frontend
+frontend  project  <span class="ok">idle</span>   local  claude   0      backend
+<span class="p">agentyard log --trace tr-7</span>
+21:11:19.695  task_created    frontend   t-7
+21:11:19.899  checkpoint      backend    t-7
+21:11:20.044  delivered       backend    t-7   <span class="dim">348 ms</span>
+21:11:26.611  replied         backend    t-7
+21:11:26.612  reply_returned  frontend   t-7   <span class="dim">6 s</span>
+<span class="p">agentyard attach frontend</span></pre>
+            </div>
           </div>
         </div>
       </section>
 
-      <section id="isolation" class="section" aria-labelledby="iso-title">
+      <section id="security" aria-labelledby="security-title">
         <div class="container">
-          <div class="section-head">
-            <div class="eyebrow">Isolation levels</div>
-            <h2 id="iso-title">The strongest box the machine can run, said out loud.</h2>
-            <p>
-              Every agent gets the machine's best isolation by default, and you can pick another per agent. The add dialog and the settings sheet show each option as a card: what it gives, why one isn't available here, and the admin command that would make it so.
-            </p>
-          </div>
-
-          <div class="cards">
-            <article class="card">
-              <div class="card-top">
-                <h3>microVM</h3>
-                <span class="tag amber">smolvm</span>
+          <p class="eyebrow">Security</p>
+          <h2 id="security-title">Your logins stay yours. Each agent stays in its box.</h2>
+          <div class="pair">
+            <div class="card">
+              <h3><svg aria-hidden="true"><use href="#i-cred" /></svg>Credentials</h3>
+              <p>If you can run Claude Code on a machine, its agents just work. They only ever see a placeholder.</p>
+              <div class="swap" aria-label="How a request leaves an agent">
+                <div><b>The agent</b><span>holds a placeholder</span></div>
+                <div class="arrow" aria-hidden="true">→</div>
+                <div><b>The swap proxy</b><span>outside the box, adds the real token</span></div>
+                <div class="arrow" aria-hidden="true">→</div>
+                <div><b>The provider</b><span>sees your normal login</span></div>
               </div>
-              <div class="meter" role="img" aria-label="Isolation strength: 4 of 4">
-                <i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i>
-              </div>
-              <p>A lightweight VM per agent with its own kernel, built from a template per toolchain.</p>
-              <ul>
-                <li>Folder mounts, egress allowlist, credential swap</li>
-                <li>CPU and memory limits, ports</li>
-                <li>Runs every harness, including agy</li>
+              <ul class="ticks">
+                <li>Reuses the login already on the machine (on a Mac, from the Keychain) and never refreshes it itself.</li>
+                <li>A machine with no login can borrow a short-lived token from yours, if you allow it. The refresh token never leaves your computer.</li>
+                <li>An API key is used only if you name one, by reference (<code>keychain:</code>, <code>env:</code>, <code>file:</code>), never pasted into a config.</li>
               </ul>
-              <div class="card-foot">macOS (Apple silicon) · Linux with a <code>/dev/kvm</code> you can open</div>
-            </article>
-
-            <article class="card">
-              <div class="card-top">
-                <h3>gVisor</h3>
-                <span class="tag amber">rootless runsc</span>
-              </div>
-              <div class="meter" role="img" aria-label="Isolation strength: 3 of 4">
-                <i class="on"></i><i class="on"></i><i class="on"></i><i></i>
-              </div>
-              <p>A rootless sandbox whose own kernel answers the agent's system calls. No root, Docker or daemon.</p>
-              <ul>
-                <li>Only loopback: egress goes through agentyard's proxy</li>
-                <li>Files it writes are yours</li>
-                <li>No CPU or memory limits; slower builds</li>
-              </ul>
-              <div class="card-foot">Linux without a usable hypervisor (most cloud VMs) · x86_64 and arm64</div>
-            </article>
-
-            <article class="card">
-              <div class="card-top">
-                <h3>Dev container</h3>
-                <span class="tag">Docker · Podman</span>
-              </div>
-              <div class="meter" role="img" aria-label="Isolation strength: 2 of 4">
-                <i class="on"></i><i class="on"></i><i></i><i></i>
-              </div>
-              <p>A container with <code>--network=none</code>, no capabilities and <code>no-new-privileges</code>; agentyard writes its devcontainer.json where the agent can't change it.</p>
-              <ul>
-                <li>Shares a kernel: on a Mac, the engine's VM</li>
-                <li>Rootless Podman keeps an escape to your account</li>
-                <li>Never the default</li>
-              </ul>
-              <div class="card-foot">macOS (e.g. OrbStack) · Linux with Docker or Podman</div>
-            </article>
-
-            <article class="card">
-              <div class="card-top">
-                <h3>None</h3>
-                <span class="tag">your account</span>
-              </div>
-              <div class="meter" role="img" aria-label="Isolation strength: 0 of 4">
-                <i></i><i></i><i></i><i></i>
-              </div>
-              <p>Your own Claude Code in the project folder, with agentyard's hooks and tools added. The fallback when nothing else runs.</p>
-              <ul>
-                <li>Claude asks before each tool use by default</li>
-                <li>Every start says it isn't isolated, and why</li>
-                <li>Still never holds the real credential</li>
-              </ul>
-              <div class="card-foot">Any machine</div>
-            </article>
-          </div>
-
-          <div class="table-wrap">
-            <table class="avail-table">
-              <caption>Where each level runs. <span class="def">default</span> marks what a new agent gets.</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Machine</th>
-                  <th scope="col">microVM</th>
-                  <th scope="col">gVisor</th>
-                  <th scope="col">Dev container</th>
-                  <th scope="col">None</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <th scope="row">macOS, Apple silicon</th>
-                  <td><span class="yes">Yes</span> <span class="def">default</span><br />Hypervisor.framework</td>
-                  <td><span class="no">Not on macOS</span></td>
-                  <td><span class="yes">Yes</span>, with an engine such as OrbStack</td>
-                  <td><span class="yes">Yes</span></td>
-                </tr>
-                <tr>
-                  <th scope="row">Linux with a usable <code>/dev/kvm</code></th>
-                  <td><span class="yes">Yes</span> <span class="def">default</span></td>
-                  <td><span class="yes">Yes</span>, if you choose it</td>
-                  <td><span class="yes">Yes</span>: rootful Docker, rootless Docker (with a warning) or rootless Podman</td>
-                  <td><span class="yes">Yes</span></td>
-                </tr>
-                <tr>
-                  <th scope="row">Linux, <code>/dev/kvm</code> but not in the kvm group</th>
-                  <td>After one admin step: <code>sudo usermod -aG kvm you</code>, then log in again</td>
-                  <td><span class="yes">Yes</span> <span class="def">default</span> where it runs</td>
-                  <td>If Docker or Podman is there</td>
-                  <td><span class="yes">Yes</span>; the default until an admin step</td>
-                </tr>
-                <tr>
-                  <th scope="row">Linux without KVM (most cloud VMs)</th>
-                  <td><span class="no">No hypervisor</span></td>
-                  <td><span class="yes">Yes</span> <span class="def">default</span></td>
-                  <td>If Docker or Podman is there</td>
-                  <td><span class="yes">Yes</span>, beside gVisor</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div class="note">
-            <strong>Admin steps are shown, never run.</strong> Ubuntu 24.04 and later block the user namespaces gVisor needs; setup writes an AppArmor profile and shows the one command that installs it. agentyard never runs it itself, even with passwordless sudo. In the app each fix is numbered steps with a Copy button and <strong>Check again</strong>; until then agents run unisolated, and say so.
-          </div>
-        </div>
-      </section>
-
-      <section id="machines" class="section" aria-labelledby="machines-title">
-        <div class="container two-col">
-          <div>
-            <div class="section-head" style="margin-bottom: 28px">
-              <div class="eyebrow">Remote machines</div>
-              <h2 id="machines-title">Your Linux boxes over ssh. No root, ever.</h2>
-              <p>
-                Like VS Code Remote-SSH: agentyard logs in as you, with your own ssh keys and config, and sets the machine up in your home folder. No ports are opened; ssh is the only transport.
-              </p>
             </div>
-            <ul class="check-list">
-              <li><strong>Projects there show up here</strong> as <code>name@devbox</code>, with start, stop, restart, settings and their terminals, all from this computer.</li>
-              <li><strong>Agents peer across machines.</strong> An address like <code>trainer@devbox</code> routes over the ssh link; each daemon enforces the peer rules for its own agents, and both ends check them.</li>
-              <li><strong>One machine manages another.</strong> The computer that dials a machine is the one that can start, stop and configure its agents.</li>
-              <li><strong>Pick a host from <code>~/.ssh/config</code></strong> in the app's Machines view, or type <code>user@host</code>.</li>
-            </ul>
-          </div>
-
-          <div class="stack">
-            <ol class="steps-list" aria-label="What host add does">
-              <li><strong>Copies the right agentyard build</strong> for the machine's OS and CPU into <code>~/.agentyard/bin</code>.</li>
-              <li><strong>Runs setup as you:</strong> pinned, checksummed releases of the sandbox it can run (smolvm or gVisor) and the Rex terminal server, installed under your home.</li>
-              <li><strong>Picks the machine's isolation</strong> and shows any admin command that would unlock better.</li>
-              <li><strong>Offers to forward your login</strong> if the machine has none of its own (see below).</li>
-              <li><strong>Links the two daemons</strong> and adds the host to both machines' config. Running it again updates the binary.</li>
-            </ol>
-            <div class="cmd">agentyard host add devbox me@devbox</div>
-          </div>
-        </div>
-      </section>
-
-      <section id="credentials" class="section" aria-labelledby="cred-title">
-        <div class="container">
-          <div class="section-head">
-            <div class="eyebrow">Credentials</div>
-            <h2 id="cred-title">Your logins, reused. Never handed to the agent.</h2>
-            <p>
-              If you can run <code>claude</code> on the machine, its agent works with no extra step. The agent only ever sees a placeholder; the real token is swapped in on the way out, by something the agent can't reach.
-            </p>
-          </div>
-
-          <div class="cred-flow" role="group" aria-label="How a request leaves an agent">
-            <div class="cred-node">
-              <span class="lbl">The agent</span>
-              holds a placeholder:
-              <span class="val">sk-ant-…placeholder</span>
-            </div>
-            <div class="cred-arrow" aria-hidden="true">→</div>
-            <div class="cred-node proxy">
-              <span class="lbl">The swap proxy</span>
-              outside the agent, swaps in the real token, re-read on every request
-              <span class="val">only for the agent's API hosts</span>
-            </div>
-            <div class="cred-arrow" aria-hidden="true">→</div>
-            <div class="cred-node">
-              <span class="lbl">The provider</span>
-              sees your normal login
-              <span class="val">api.anthropic.com</span>
-            </div>
-          </div>
-
-          <div class="cards">
-            <article class="card">
-              <h3>Reuse what you're logged in to</h3>
-              <p>
-                agentyard reads the login from wherever the harness keeps it on the machine (the macOS Keychain for Claude) and keeps it fresh in a host-only file. A token can rotate under a running agent with no restart. agentyard never refreshes the login itself; when nothing has, it asks you to run <code>claude</code>.
-              </p>
-            </article>
-            <article class="card">
-              <h3>A placeholder in every box</h3>
-              <p>
-                In a microVM, smolvm's proxy does the swap. In gVisor and dev containers, the daemon's proxy does, and it also enforces the egress allowlist. For unisolated agents a swap proxy on loopback serves only the agent's own processes, its certificate authority can vouch only for the API hosts, and it scrubs the secret from any response that echoes it.
-              </p>
-            </article>
-            <article class="card">
-              <h3>Forwarding for remote machines</h3>
-              <p>
-                A machine with no login can borrow this one's, if you say so. It asks over the link for a short-lived access token, only while linked, and each answer is audited. The refresh token never leaves this machine. Honestly: anyone with root there could read a token until it expires, within hours.
-              </p>
-            </article>
-            <article class="card">
-              <h3>Keys only by reference</h3>
-              <p>
-                An API key is used only if you name one, and the config holds a reference, never the key: <code>keychain:anthropic</code>, <code>env:VAR</code> or <code>file:~/path</code>. Secrets never go on a command line, into a template or into a log.
-              </p>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section id="peers" class="section" aria-labelledby="peers-title">
-        <div class="container two-col">
-          <div>
-            <div class="section-head" style="margin-bottom: 28px">
-              <div class="eyebrow">Agents that talk</div>
-              <h2 id="peers-title">Peers, messages and approvals, with git as the safety net.</h2>
-              <p>
-                Agents discover the peers they're allowed to see and send them tasks with their own tools. You stay in the loop from the Messages view.
-              </p>
-            </div>
-            <ul class="check-list">
-              <li><strong>Peers are explicit:</strong> not linked, one way, or both ways, set per pair in the Peers grid or with <code>peer</code> / <code>unpeer</code>.</li>
-              <li><strong>Messages:</strong> send a task to any agent from the box at the top (a stopped one starts), see every task with sender, status and time, and open the whole reply: summary, deviations, commit, files and tests.</li>
-              <li><strong>You decide what gets in:</strong> inbound tasks can <code>ask</code>, <code>queue</code> or run <code>auto</code>; with <code>approval_required</code> they wait for <code>agentyard approve</code> or deny.</li>
-              <li><strong>A checkpoint before every task:</strong> a commit of the working tree that leaves your branch alone, so <code>agentyard rollback backend t-1</code> puts the folder back.</li>
-              <li><strong>A git guard:</strong> it warns when an agent changes something in <code>.git</code> that could make your own git run a command on the host, such as a hook or <code>core.fsmonitor</code>.</li>
-              <li><strong>Leads and workers:</strong> an orchestrator agent can split a request across projects, and ephemeral workers take a task in a fresh clone.</li>
-            </ul>
-          </div>
-
-          <figure class="term">
-            <div class="term-chrome" aria-hidden="true">
-              <div class="term-dots"><span></span><span></span><span></span></div>
-              <span>agentyard events</span>
-            </div>
-            <pre aria-label="Event log: frontend asks backend for an API change and backend replies"><span class="p">$</span> <span class="c">agentyard events</span>
-<span class="a">backend </span>  <span class="run">→</span> task      t-1 from frontend: “Add page and page_size to GET /users”
-<span class="a">backend </span>  <span class="dim">·</span> task      t-1 from frontend held: you're at the pane: auto asks first
-<span class="a">backend </span>  <span class="ok">✓</span> task      t-1 from frontend: checkpointed ~/code/backend at 5d2c1e0
-<span class="a">backend </span>  <span class="ok">✓</span> task      t-1 from frontend: delivered in 4.3s (typed into its pane)
-<span class="a">backend </span>  <span class="dim">·</span> task      t-1 from frontend: backend is working on it
-<span class="a">backend </span>  <span class="ok">✓</span> task      t-1 from frontend: replied in 30s (commit a1ed283)
-<span class="a">frontend</span>  <span class="ok">✓</span> task      t-1 to backend: reply returned to frontend's waiting a2a_send_task
-<span class="a">backend </span>  <span class="dim">·</span> state     idle</pre>
-            <figcaption>
-              Outside tools can join too: an optional <strong>A2A 1.0</strong> HTTP endpoint, off by default, loopback only, with a bearer token and per-client peers.
-            </figcaption>
-          </figure>
-        </div>
-      </section>
-
-      <section id="app" class="section" aria-labelledby="app-title">
-        <div class="container">
-          <div class="section-head">
-            <div class="eyebrow">Desktop app &amp; CLI</div>
-            <h2 id="app-title">Every agent's terminals in one window. Or none, from the shell.</h2>
-            <p>
-              The desktop app (Wails, macOS first) and the CLI drive the same daemon with the same code, so neither can do something the other can't. Opening either starts the daemon if none is running.
-            </p>
-          </div>
-
-          <div class="two-col">
-            <div class="stack">
-              <div class="app-mock" role="img" aria-label="Illustration of the agentyard desktop app: a sidebar of agents with their states, tabs for the selected agent's windows, and a live terminal">
-                <div class="app-top">
-                  <div class="term-dots"><span></span><span></span><span></span></div>
-                  <div class="btns">
-                    <span class="badge">Messages 1</span><span>Activity</span><span>Peers</span><span>Machines</span>
-                  </div>
+            <div class="card">
+              <h3><svg aria-hidden="true"><use href="#i-iso" /></svg>Isolation</h3>
+              <p>Each agent gets the strongest sandbox its machine can run, and you can choose another per agent.</p>
+              <div class="levels">
+                <div class="level">
+                  <svg aria-hidden="true"><use href="#i-vm" /></svg>
+                  <div><b>microVM<em>default</em></b><span>Its own kernel, folders, network allowlist and limits. Macs with Apple silicon, and Linux with KVM.</span></div>
                 </div>
-                <div class="app-body">
-                  <div class="app-side">
-                    <div class="app-group">This Mac</div>
-                    <div class="app-agent active">backend <small class="st-working">working</small></div>
-                    <div class="app-agent">frontend <small class="st-idle">idle</small></div>
-                    <div class="app-agent">infra <small class="st-blocked">blocked</small></div>
-                    <div class="app-group">devbox</div>
-                    <div class="app-agent">trainer <small class="st-stopped">stopped</small></div>
-                  </div>
-                  <div class="app-main">
-                    <div class="app-tabs"><span class="on">agent</span><span>shell</span><span>nvim</span><span>+</span></div>
-                    <div class="app-iso">isolation: <b>microVM</b> · egress: api.anthropic.com, proxy.golang.org</div>
-                    <pre><span class="p">agent@backend:/workspace$</span> go test ./...
-<span class="ok">ok</span>   example.com/backend/api     0.412s
-<span class="ok">ok</span>   example.com/backend/store   0.208s
-<span class="p">agent@backend:/workspace$</span> <span class="dim">▍</span></pre>
-                  </div>
+                <div class="level">
+                  <svg aria-hidden="true"><use href="#i-gvisor" /></svg>
+                  <div><b>gVisor</b><span>A rootless sandbox for Linux without a hypervisor, such as most cloud VMs.</span></div>
+                </div>
+                <div class="level">
+                  <svg aria-hidden="true"><use href="#i-container" /></svg>
+                  <div><b>Dev container</b><span>With Docker or Podman: no network or capabilities of its own. Never the default.</span></div>
+                </div>
+                <div class="level">
+                  <svg aria-hidden="true"><use href="#i-none" /></svg>
+                  <div><b>None</b><span>The fallback when nothing else runs, and every start says so.</span></div>
                 </div>
               </div>
-
-              <ul class="check-list">
-                <li><strong>A sidebar of agents</strong> with their state, inbox, and who needs you; each agent's windows (the agent, shells, your own <code>windows:</code>) as tabs, each a live terminal inside its sandbox.</li>
-                <li><strong>Messages, Activity, Peers, Machines</strong> on the top bar; Activity shows the daemon's step-by-step progress and the audit log.</li>
-                <li><strong>Settings never restart an agent behind your back.</strong> A restart keeps the VM and its shells unless the template or VM settings changed, and then it asks first.</li>
-              </ul>
-              <div class="kbd-row" aria-label="Keyboard shortcuts">
-                <span><kbd>⌘K</kbd> go anywhere</span>
-                <span><kbd>⌘J</kbd> who needs you</span>
-                <span><kbd>⌘1–9</kbd> windows</span>
-                <span><kbd>⌘T</kbd> shell in the sandbox</span>
-              </div>
-            </div>
-
-            <div class="stack">
-              <figure class="term">
-                <div class="term-chrome" aria-hidden="true">
-                  <div class="term-dots"><span></span><span></span><span></span></div>
-                  <span>agentyard list</span>
-                </div>
-                <pre aria-label="Terminal: agentyard list output"><span class="p">$</span> <span class="c">agentyard list</span>
-<span class="hd">ADDRESS         KIND     STATE    HOST    HARNESS  INBOX  PATH             PEERS</span>
-backend         project  <span class="run">working</span>  local   claude   1      ~/code/backend   frontend
-frontend        project  <span class="ok">idle   </span>  local   claude   0      ~/code/frontend  backend
-infra           project  <span class="warn">blocked</span>  local   claude   2      ~/code/infra     -
-trainer@devbox  project  <span class="dim">stopped</span>  devbox  claude   -      ~/code/ml        backend</pre>
-                <figcaption>A table on a terminal, TSV in a pipe, <code>--json</code> for JSON Lines, <code>--watch</code> to stream. (Description column trimmed here.)</figcaption>
-              </figure>
-
-              <figure class="term">
-                <div class="term-chrome" aria-hidden="true">
-                  <div class="term-dots"><span></span><span></span><span></span></div>
-                  <span>a few more commands</span>
-                </div>
-                <pre aria-label="Terminal: other agentyard commands with comments"><span class="p">$</span> <span class="c">agentyard shell frontend</span>        <span class="cm"># a login shell in its sandbox</span>
-<span class="p">$</span> <span class="c">agentyard attach backend</span>        <span class="cm"># the agent's window, in any terminal</span>
-<span class="p">$</span> <span class="c">agentyard status</span>                <span class="cm"># daemon, login expiry, agents, tasks</span>
-<span class="p">$</span> <span class="c">agentyard log -f --trace tr-1</span>   <span class="cm"># the audit trail</span>
-<span class="p">$</span> <span class="c">agentyard approve t-3</span>           <span class="cm"># let a held task through</span>
-<span class="p">$</span> <span class="c">agentyard rollback backend t-1</span>  <span class="cm"># undo a task's changes</span>
-<span class="p">$</span> <span class="c">agentyard setup --check</span>         <span class="cm"># what this machine can run</span>
-<span class="p">$</span> <span class="c">agentyard down</span>                  <span class="cm"># stop every agent, then the daemon</span></pre>
-                <figcaption>agentyard never stops an agent on its own: quitting the daemon leaves agents running, and the next one adopts them.</figcaption>
-              </figure>
+              <p class="small">No root, ever: when an admin step would unlock a stronger sandbox, the app shows the command to copy. It never runs it.</p>
             </div>
           </div>
         </div>
       </section>
 
-      <section id="build" class="section" aria-labelledby="build-title">
+      <section id="download" aria-labelledby="download-title">
         <div class="container">
-          <div class="section-head">
-            <div class="eyebrow">Build from source</div>
-            <h2 id="build-title">Not released yet. Build it in two commands.</h2>
-            <p>
-              There are no prebuilt binaries or installers yet. Everything is one Go module plus the app's own module; <code>make gui</code> installs its pinned Wails CLI into the repo, never globally.
-            </p>
+          <div class="center">
+            <p class="eyebrow">Download</p>
+            <h2 id="download-title">Get agentyard 0.1.0.</h2>
+            <p class="lead">Download, unzip and open it. The first start sets the machine up as your user, and the app keeps itself up to date after that.</p>
           </div>
-
-          <div class="build-grid">
-            <figure class="term">
-              <div class="term-chrome" aria-hidden="true">
-                <div class="term-dots"><span></span><span></span><span></span></div>
-                <span>build</span>
+          <div class="downloads">
+            <div class="dl">
+              <h3>macOS</h3>
+              <div class="btns">
+                <a class="btn btn-primary btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-darwin-arm64.zip"><svg aria-hidden="true"><use href="#i-download" /></svg>Apple silicon</a>
+                <a class="btn btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-darwin-amd64.zip">Intel</a>
               </div>
-              <pre aria-label="Build commands"><span class="p">$</span> <span class="c">git clone https://github.com/guptap504/agentyard</span>
-<span class="p">$</span> <span class="c">cd agentyard</span>
-<span class="p">$</span> <span class="c">make</span>       <span class="cm"># bin/agentyard, plus the Linux guest build</span>
-<span class="p">$</span> <span class="c">make gui</span>   <span class="cm"># bin/agentyard.app on macOS; needs Node</span>
-
-<span class="cm"># try it without touching your real config</span>
-<span class="p">$</span> <span class="c">export AGENTYARD_HOME=$(mktemp -d)</span>
-<span class="p">$</span> <span class="c">bin/agentyard add ~/code/backend</span>
-<span class="p">$</span> <span class="c">bin/agentyard open backend</span></pre>
-              <figcaption>Open <code>bin/agentyard.app</code> or drag it to /Applications. The first start sets the machine up as you, then stops at Claude's own first-run screens once.</figcaption>
-            </figure>
-
-            <div class="stack">
-              <ul class="req-list" aria-label="Requirements">
-                <li><span>Go</span><span class="mono">1.27</span></li>
-                <li><span>Node (npm)</span><span>for the desktop app's frontend</span></li>
-                <li><span>Host</span><span>macOS (Apple silicon) or Linux (x86_64, arm64)</span></li>
-                <li><span>Desktop app</span><span>macOS first; Linux and Windows builds coming</span></li>
-                <li><span>A harness login</span><span>e.g. <code>claude</code>, already signed in</span></li>
-              </ul>
-              <p class="status-note" style="margin: 0">
-                Setup downloads pinned, checksummed releases (and checks signatures on macOS) into <code>~/.agentyard/runtime</code>, or uses the ones you already have. <code>agentyard setup --check</code> shows what's there and changes nothing.
-              </p>
-              <div class="cta-group">
-                <a class="btn btn-primary" href="https://github.com/guptap504/agentyard" target="_blank" rel="noopener noreferrer">Source on GitHub ↗</a>
+              <p>Move agentyard.app to Applications. The app isn't notarized yet: the first time, right-click it and choose Open. MicroVMs need Apple silicon.</p>
+            </div>
+            <div class="dl">
+              <h3>Linux</h3>
+              <div class="btns">
+                <a class="btn btn-primary btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-linux-amd64.zip"><svg aria-hidden="true"><use href="#i-download" /></svg>x86-64</a>
+                <a class="btn btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-linux-arm64.zip">arm64</a>
               </div>
+              <p>The app needs GTK 4 and WebKitGTK 6 (<code>libgtk-4-1</code>, <code>libwebkitgtk-6.0-4</code> on Ubuntu). A Linux machine you only reach over ssh needs nothing: the app sets it up.</p>
+            </div>
+            <div class="dl">
+              <h3>Windows <span class="small">preview</span></h3>
+              <div class="btns">
+                <a class="btn btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-windows-amd64.zip"><svg aria-hidden="true"><use href="#i-download" /></svg>x86-64</a>
+              </div>
+              <p>An early build: the app starts on Windows, but agents don't run there yet, and it hasn't been tried with remote machines. Windows may warn that the app isn't signed.</p>
             </div>
           </div>
+          <p class="caption">
+            Every release is signed, and the app checks the signature before it installs an update.
+            <a href="https://github.com/guptap504/agentyard/releases">All releases</a> ·
+            <a href="https://github.com/guptap504/agentyard#build-and-test">Build from source</a>
+          </p>
         </div>
       </section>
 
-      <section id="faq" class="section" aria-labelledby="faq-title">
+      <section id="faq" aria-labelledby="faq-title">
         <div class="container">
-          <div class="section-head">
-            <div class="eyebrow">Questions</div>
-            <h2 id="faq-title">Frequently asked questions.</h2>
-            <p>What it runs, where it runs, and what it does with your credentials.</p>
-          </div>
-
-          <div class="faq-list">
-            <details class="faq-item" open>
-              <summary>Is agentyard released?</summary>
-              <p>
-                Not yet. agentyard is an early preview with no prebuilt downloads. You can build it from source with Go 1.27 (and Node for the desktop app): <code>make</code> builds the CLI, <code>make gui</code> builds the app.
-              </p>
-            </details>
-
-            <details class="faq-item">
+          <h2 id="faq-title" class="center" style="margin-inline: auto">Questions.</h2>
+          <div class="faq">
+            <details>
               <summary>Which coding agents does it run?</summary>
-              <p>
-                Claude Code today, in every kind of isolation. The Antigravity CLI (<code>agy</code>) runs in microVMs. Codex and other harnesses are planned and not built yet.
-              </p>
+              <p>Claude Code, in every kind of sandbox, and the Antigravity CLI in microVMs. Others are planned.</p>
             </details>
-
-            <details class="faq-item">
+            <details>
               <summary>Does it need root or sudo?</summary>
-              <p>
-                No. Setup runs as your user on every machine, like VS Code Remote-SSH. When an admin step would unlock better isolation, such as joining the kvm group or installing an AppArmor profile for gVisor, agentyard shows the exact command and never runs it.
-              </p>
+              <p>No. It installs and runs as your user on every machine, like VS Code Remote-SSH. When an admin step (joining the kvm group, say) would unlock a stronger sandbox, the app shows you the command and never runs it.</p>
             </details>
-
-            <details class="faq-item">
-              <summary>Do I need to paste an API key?</summary>
-              <p>
-                No. agentyard reuses the login of the harness already on the machine. The agent only holds a placeholder; a proxy outside the agent swaps the real token in on the way to the provider. An API key is used only if you name one in the config, as a reference such as <code>keychain:anthropic</code> or <code>env:VAR</code>.
-              </p>
+            <details>
+              <summary>What happens to my agents when the app closes or updates?</summary>
+              <p>They keep running. A small background service owns them; the app is only a window onto it. Closing the app, restarting it or updating it leaves every agent where it was.</p>
             </details>
-
-            <details class="faq-item">
-              <summary>What happens on a machine that can't run any sandbox?</summary>
-              <p>
-                Agents still run, unisolated, as your own Claude Code in the project folder. Every start, the add dialog and the app say the agent isn't isolated and why, Claude asks before each tool use unless you choose otherwise, and the agent still never holds the real credential.
-              </p>
+            <details>
+              <summary>Can one agent mess up another project?</summary>
+              <p>Each agent's sandbox holds only its own project folder. Agents reach each other only through tasks, only between peers you've linked, and you can require your approval for incoming tasks. Every task starts with a git checkpoint you can roll back to.</p>
             </details>
-
-            <details class="faq-item">
-              <summary>Does agentyard send telemetry?</summary>
-              <p>
-                No. agentyard has no telemetry or analytics. It talks to the model providers your agents use, the hosts in each agent's egress allowlist, your own machines over ssh, and the pinned release downloads it fetches during setup. See the <a href="./privacy.html">privacy policy</a>.
-              </p>
-            </details>
-
-            <details class="faq-item">
-              <summary>Is it safe to let agents run with permissions skipped?</summary>
-              <p>
-                Inside a sandbox, agents skip permission prompts by default: the sandbox, the egress allowlist and the per-task git checkpoints are the boundary. A peer's message still reaches an agent as if you'd typed it, so prompt injection can cross projects; peer rules, <code>ask</code> for panes you're at, <code>approval_required</code> and checkpoints are the defences, and they're on by default.
-              </p>
-            </details>
-
-            <details class="faq-item">
-              <summary>What does it build on?</summary>
-              <p>
-                <a href="https://github.com/smol-machines/smolvm" target="_blank" rel="noopener noreferrer">smolvm</a> for microVMs, <a href="https://gvisor.dev" target="_blank" rel="noopener noreferrer">gVisor</a> for rootless sandboxes, Docker or Podman with the devcontainer CLI for containers, Rex for the persistent terminal sessions, and Wails for the desktop app. agentyard itself is written entirely in Go.
-              </p>
+            <details>
+              <summary>Does it send telemetry?</summary>
+              <p>No. It talks only to the model providers your agents use, the hosts each agent may reach, your own machines over ssh, and GitHub to check for updates. See the <a href="./privacy.html">privacy policy</a>.</p>
             </details>
           </div>
         </div>
       </section>
     </main>
 
-    <footer class="site-footer">
+    <footer>
       <div class="container footer-inner">
-        <div class="footer-meta">
-          <div>agentyard · early preview · isolated AI coding agents, one per project</div>
-          <div>Written in Go · runs on your own machines · no telemetry</div>
-        </div>
-        <div class="footer-links">
+        <div>agentyard · isolated AI coding agents that work together · MIT license</div>
+        <nav aria-label="Footer">
+          <a href="https://github.com/guptap504/agentyard">GitHub</a>
+          <a href="https://github.com/guptap504/agentyard/releases">Releases</a>
+          <a href="./privacy.html">Privacy</a>
+          <a href="./terms.html">Terms</a>
           <a href="https://prashgu.pt/">Prashant Gupta</a>
-          <a href="https://github.com/guptap504/agentyard">GitHub Repository</a>
-          <a href="./privacy.html">Privacy Policy</a>
-          <a href="./terms.html">Terms of Use</a>
-        </div>
+        </nav>
       </div>
     </footer>
+
+    <script>
+      // The main button offers this visitor's platform.
+      (function () {
+        var a = document.getElementById('dl-main');
+        var ua = navigator.userAgent || '';
+        var base = 'https://github.com/guptap504/agentyard/releases/latest/download/';
+        if (/Linux/.test(ua) && !/Android/.test(ua)) {
+          a.href = base + (/aarch64|arm64/i.test(ua) ? 'agentyard-linux-arm64.zip' : 'agentyard-linux-amd64.zip');
+          a.lastElementChild.textContent = 'Download for Linux';
+        } else if (/Windows/.test(ua)) {
+          a.href = base + 'agentyard-windows-amd64.zip';
+          a.lastElementChild.textContent = 'Download for Windows (preview)';
+        }
+      })();
+    </script>
   </body>
 </html>

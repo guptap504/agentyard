@@ -310,3 +310,7 @@ Dependencies: `go.yaml.in/yaml/v3` (the maintained home of `gopkg.in/yaml.v3`), 
 `~/.agentyard/mesh.yaml` is personal. It says which projects exist, where they live, who may message whom (`peers`), what each may read (`reads`), and how each authenticates (`auth`). `<project>/.agentyard.yaml` is checked in, and describes the agent: harness, model, permissions (default `skip`: the VM, egress allowlist and checkpoints are the boundary), MCP servers, toolchain (the template), resources (`cpus`/`memory`, create-time, not in the template hash), egress and windows (`name: [cmd…]`, `{}` for a shell, `{ host: true }` for a Mac one). A mesh entry can override any spec key (`backend: { path: …, model: sonnet }`). `egress`, `ports`, `mcp` and `init` add up across mesh defaults, the repo spec and the mesh entry rather than replacing each other; a mesh entry can drop hosts with `egress_remove: [...]`, and `agentyard spec` shows where every entry came from. `agentyard add` prints the egress and MCP servers a repo asks for. A repo can never set `peers`, `auth`, `reads` or personal policy (`lifecycle`, `inbound`, `idle_timeout`, `approval_required`, `rex`, `tabs`), so a cloned repo can't grant itself access. The full examples are in PLAN.md §8 and `internal/config/testdata/`.
 
 `auth: {}`, the default, reuses the host's existing login: the VM gets a placeholder, and the host swaps in the real token on egress (§6). An explicit key is a reference such as `keychain:anthropic`, `env:VAR` or `file:~/path`, never the key itself.
+
+## License
+
+MIT: see [LICENSE](LICENSE).

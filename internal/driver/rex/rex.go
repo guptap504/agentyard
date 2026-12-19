@@ -156,6 +156,25 @@ func New(opts ...Option) *Driver {
 
 var _ driver.Rex = (*Driver)(nil)
 
+// Endpoint is the server's address, as rex -S takes it: the one it was
+// given, else where the default server listens (rex server status).
+func (d *Driver) Endpoint(ctx context.Context) (string, error) {
+	if d.server != "" {
+		return d.server, nil
+	}
+	out, err := d.run.Run(ctx, append(d.global(), "server", "status", "--json"), nil)
+	if err != nil {
+		return "", fmt.Errorf("finding the Rex server (rex server status): %w", err)
+	}
+	var st struct {
+		Endpoint string `json:"endpoint"`
+	}
+	if err := json.Unmarshal(out, &st); err != nil || st.Endpoint == "" {
+		return "", fmt.Errorf("rex server status --json printed no endpoint")
+	}
+	return st.Endpoint, nil
+}
+
 // global is the connection flags that go before every subcommand.
 func (d *Driver) global() []string {
 	var g []string

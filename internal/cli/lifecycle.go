@@ -91,6 +91,7 @@ func runDaemon(ctx context.Context, args []string, env Env) error {
 	return daemon.Run(ctx, daemon.Options{
 		Dir: env.dir(), UserHome: env.UserHome, RexServer: *server, TZ: env.TZ, Getenv: env.Getenv, Log: env.Stderr,
 		LogTTY: env.ErrTTY, LogColor: color, Version: Version,
+		Manage: newManager(env).handle,
 	})
 }
 

@@ -64,7 +64,7 @@ export function AgentMenu({ agent: a, children }: { agent: Agent; children: Reac
             </ContextMenuItem>
           ),
         )}
-        {!local && <p className="px-2 py-1 text-xs text-muted-foreground">Configured on {a.host}</p>}
+        {!local && <p className="px-2 py-1 text-xs text-muted-foreground">Runs on {a.host}</p>}
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -87,17 +87,16 @@ export function agentActions(a: Agent): (ActionItem | "-")[] {
   const out: (ActionItem | "-")[] = [];
   if (a.running) {
     out.push({ text: "Show", icon: <AppWindow />, run: () => show({ kind: "agent", agent: name }) });
-    if (local)
-      out.push({
-        text: "New shell",
-        icon: <SquareTerminal />,
-        keys: label("new-shell"),
-        run: async () => {
-          show({ kind: "agent", agent: name });
-          if (!getState().windows[name]) await openAgent(name);
-          act("Opening a shell in " + name, () => newShell(name));
-        },
-      });
+    out.push({
+      text: "New shell",
+      icon: <SquareTerminal />,
+      keys: label("new-shell"),
+      run: async () => {
+        show({ kind: "agent", agent: name });
+        if (!getState().windows[name]) await openAgent(name);
+        act("Opening a shell in " + name, () => newShell(name));
+      },
+    });
     out.push("-");
     out.push({ text: a.new_vm ? "Restart with a new VM…" : "Restart", icon: <RotateCw />, run: () => restartWithCare(name) });
     out.push({ text: "Stop", icon: <Square />, run: () => act("Stopping " + name, () => Svc.Stop(name), () => name + " stopped") });
@@ -111,24 +110,22 @@ export function agentActions(a: Agent): (ActionItem | "-")[] {
       },
     });
   }
-  if (local) {
-    out.push("-");
-    out.push({ text: "Settings…", icon: <Settings2 />, run: () => set({ settingsFor: name }) });
-    if (isMac && a.running)
-      out.push({ text: "Show in Rex", run: () => act("Showing " + name + " in Rex", () => Svc.ShowInRex(name), (note) => note || undefined) });
-    out.push({
-      text: "Remove from the mesh…",
-      icon: <Trash2 />,
-      danger: true,
-      run: () =>
-        confirmAction({
-          title: `Remove ${name}?`,
-          body: `Its agent stops and its entry leaves mesh.yaml. The project folder${a.path ? " (" + a.path + ")" : ""} stays, and so do the agent's VM and saved state (history, logins): adding the folder again picks them up, and smolmesh remove --purge deletes them.`,
-          action: "Remove",
-          danger: true,
-          run: () => act("Removing " + name, () => Svc.Remove(name), () => name + " removed"),
-        }),
-    });
-  }
+  out.push("-");
+  out.push({ text: "Settings…", icon: <Settings2 />, run: () => set({ settingsFor: name }) });
+  if (isMac && a.running && local)
+    out.push({ text: "Show in Rex", run: () => act("Showing " + name + " in Rex", () => Svc.ShowInRex(name), (note) => note || undefined) });
+  out.push({
+    text: "Remove from the mesh…",
+    icon: <Trash2 />,
+    danger: true,
+    run: () =>
+      confirmAction({
+        title: `Remove ${name}?`,
+        body: `Its agent stops and its entry leaves ${local ? "mesh.yaml" : `${a.host}'s mesh.yaml (and this computer's list)`}. The project folder${a.path ? " (" + a.path + ")" : ""} stays, and so do the agent's VM and saved state (history, logins): adding the folder again picks them up, and smolmesh remove --purge deletes them.`,
+        action: "Remove",
+        danger: true,
+        run: () => act("Removing " + name, () => Svc.Remove(name), () => name + " removed"),
+      }),
+  });
   return out;
 }

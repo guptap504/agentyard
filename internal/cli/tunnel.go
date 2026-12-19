@@ -1,0 +1,159 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/link"
+)
+
+// Another machine's terminals in the app: its agents' Rex sessions are on
+// its own Rex server, which the app reaches through one ssh -L per
+// machine, from a socket here to that server's socket there. Nothing
+// listens on a port on either side, and the user's ssh config applies.
+
+type tunnels struct {
+	mu sync.Mutex
+	m  map[string]*tunnel // by host
+}
+
+type tunnel struct {
+	local, remote string
+	cmd           *exec.Cmd
+	done          chan struct{}
+	stderr        *strings.Builder
+}
+
+// tunnelRun starts ssh (tests replace it).
+var tunnelRun = func(ctx context.Context, args []string, stderr *strings.Builder) (*exec.Cmd, error) {
+	cmd := exec.Command("ssh", args...)
+	cmd.Stderr = stderr
+	return cmd, cmd.Start()
+}
+
+// rexTunnel is a Rex server address here for host's server at remote
+// (unix:///…, a path, or host:port, as that machine's daemon says).
+func (t *tunnels) rexTunnel(ctx context.Context, env Env, h config.Host, remote string) (string, error) {
+	r, err := remoteEndpoint(remote)
+	if err != nil {
+		return "", err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.m == nil {
+		t.m = map[string]*tunnel{}
+	}
+	if tn := t.m[h.Name]; tn != nil {
+		select {
+		case <-tn.done:
+		default:
+			if tn.remote == r && dialable(tn.local) {
+				return "unix://" + tn.local, nil
+			}
+			tn.stop()
+		}
+		delete(t.m, h.Name)
+	}
+	local := tunnelSocket(env.dir(), h.Name)
+	if err := os.MkdirAll(filepath.Dir(local), 0o700); err != nil {
+		return "", err
+	}
+	os.Remove(local)
+	args, err := link.TunnelSSHArgs(h, local, r)
+	if err != nil {
+		return "", err
+	}
+	tn := &tunnel{local: local, remote: r, done: make(chan struct{}), stderr: &strings.Builder{}}
+	if tn.cmd, err = tunnelRun(ctx, args, tn.stderr); err != nil {
+		return "", fmt.Errorf("ssh to %s for its terminals: %w", h.Name, err)
+	}
+	go func() { tn.cmd.Wait(); close(tn.done) }()
+	// Up once the socket answers; ssh exits at once if it can't forward.
+	deadline := time.Now().Add(15 * time.Second)
+	for !dialable(local) {
+		select {
+		case <-tn.done:
+			why := strings.TrimSpace(tn.stderr.String())
+			if why == "" {
+				why = "ssh exited"
+			}
+			return "", fmt.Errorf("reaching %s's terminals over ssh: %s (smolmesh attach <agent>@%s works in a terminal)", h.Name, why, h.Name)
+		case <-ctx.Done():
+			tn.stop()
+			return "", ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			tn.stop()
+			return "", fmt.Errorf("reaching %s's terminals over ssh: no answer in 15 s", h.Name)
+		}
+	}
+	t.m[h.Name] = tn
+	return "unix://" + local, nil
+}
+
+// close ends every tunnel (the app quits).
+func (t *tunnels) close() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for name, tn := range t.m {
+		tn.stop()
+		delete(t.m, name)
+	}
+}
+
+func (tn *tunnel) stop() {
+	if tn.cmd != nil && tn.cmd.Process != nil {
+		tn.cmd.Process.Kill()
+	}
+	os.Remove(tn.local)
+}
+
+// tunnelSocket is where host's tunnel listens here: under the smolmesh
+// home, or the temp folder when that path is too long for a socket.
+func tunnelSocket(home, host string) string {
+	p := filepath.Join(home, "run", "rex-"+host+".sock")
+	if len(p) > 100 {
+		p = filepath.Join(os.TempDir(), fmt.Sprintf("smolmesh-%d", os.Getuid()), "rex-"+host+".sock")
+	}
+	return p
+}
+
+// remoteEndpoint is what ssh -L forwards to: a socket path, or host:port.
+func remoteEndpoint(addr string) (string, error) {
+	switch {
+	case strings.HasPrefix(addr, "unix://"):
+		u, err := url.Parse(addr)
+		if err != nil || u.Path == "" {
+			return "", fmt.Errorf("bad Rex server address %q", addr)
+		}
+		return u.Path, nil
+	case strings.HasPrefix(addr, "/"):
+		return addr, nil
+	case addr == "":
+		return "", errors.New("that machine's daemon didn't say where its Rex server is: update its smolmesh (Machines, Update)")
+	}
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		return "", fmt.Errorf("bad Rex server address %q", addr)
+	}
+	return addr, nil
+}
+
+func dialable(sock string) bool {
+	c, err := net.DialTimeout("unix", sock, 300*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}

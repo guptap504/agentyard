@@ -103,6 +103,7 @@ type LogLine struct {
 
 // AddRequest is the add-project form.
 type AddRequest struct {
+	Host    string   `json:"host"` // the machine it's on ("" = this one)
 	Path    string   `json:"path"`
 	Name    string   `json:"name"`
 	Harness string   `json:"harness"`
@@ -149,7 +150,8 @@ type Settings struct {
 	Memory      string   `json:"memory"`
 	Egress      []string `json:"egress"`
 	Init        []string `json:"init"`
-	Remote      bool     `json:"remote"` // on another host: configured there
+	Remote      bool     `json:"remote"` // on another host that can't be reached to set it
+	Host        string   `json:"host"`   // the machine it's on and configured on ("" = this one)
 
 	Reads        []string    `json:"reads"` // projects mounted read-only at /peers/<name>
 	Ports        []string    `json:"ports"` // "host:guest" or "port"
@@ -264,7 +266,7 @@ type MCPServer struct {
 func settingsOf(s ui.Settings) Settings {
 	out := Settings{Harness: s.Harness, Model: s.Model, Description: s.Description, Lifecycle: s.Lifecycle,
 		Inbound: s.Inbound, IdleTimeout: s.IdleTimeout, Approval: s.Approval, CPUs: s.CPUs, Memory: s.Memory,
-		Egress: s.Egress, Init: s.Init, Remote: s.Remote,
+		Egress: s.Egress, Init: s.Init, Remote: s.Remote, Host: s.Host,
 		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow,
 		MCP: []MCPServer{}, Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Layers: s.Layers, Python: s.Python, Toolchains: s.Toolchains}
 	for _, m := range s.MCP {
@@ -276,7 +278,7 @@ func settingsOf(s ui.Settings) Settings {
 func (s Settings) tui() ui.Settings {
 	out := ui.Settings{Harness: s.Harness, Model: s.Model, Description: s.Description, Lifecycle: s.Lifecycle,
 		Inbound: s.Inbound, IdleTimeout: s.IdleTimeout, Approval: s.Approval, CPUs: s.CPUs, Memory: s.Memory,
-		Egress: s.Egress, Init: s.Init, Remote: s.Remote,
+		Egress: s.Egress, Init: s.Init, Remote: s.Remote, Host: s.Host,
 		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow,
 		Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Python: s.Python, Toolchains: s.Toolchains}
 	for _, m := range s.MCP {
@@ -301,4 +303,18 @@ type SSHTarget struct {
 	User     string `json:"user"`
 	Port     string `json:"port"`
 	Host     string `json:"host"` // the machine it's already added as
+}
+
+// Dirs is one folder's subfolders, on some machine.
+type Dirs struct {
+	Path   string `json:"path"`   // ~-abbreviated
+	Parent string `json:"parent"` // "" at the root
+	Git    bool   `json:"git"`
+	Dirs   []Dir  `json:"dirs"`
+}
+
+// Dir is a subfolder.
+type Dir struct {
+	Name string `json:"name"`
+	Git  bool   `json:"git"`
 }

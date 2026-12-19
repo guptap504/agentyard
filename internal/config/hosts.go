@@ -205,3 +205,44 @@ func removeFromSeqFunc(n *yaml.Node, match func(string) bool) bool {
 	n.Content = slices.DeleteFunc(n.Content, func(item *yaml.Node) bool { return match(resolve(item).Value) })
 	return len(n.Content) != before
 }
+
+// AddRemoteProject declares an agent that runs on host, in its own
+// mesh.yaml there: "<name>: { host: <host> }" under projects:, so this
+// machine shows it and can reach it as name@host.
+func AddRemoteProject(path, home, name, host string) error {
+	if err := ValidName(name); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		data, err = []byte("version: 1\n"), nil
+	}
+	if err != nil {
+		return err
+	}
+	file := AbbrevPath(path, home)
+	m, err := ParseMesh(file, data, home)
+	if err != nil {
+		return fmt.Errorf("%w\n(fix %s before editing it with smolmesh)", err, file)
+	}
+	switch p := m.Project(name); {
+	case m.Host(host) == nil:
+		return fmt.Errorf("%s has no host named %s", file, host)
+	case p != nil && p.Host == host:
+		return nil // already declared
+	case p != nil || m.Orchestrator(name) != nil:
+		return fmt.Errorf("%s is already an agent's name here: give the one on %s another", name, host)
+	}
+	line := name + ": { host: " + host + " }\n"
+	out, ok := insertSectionText(data, "projects", line)
+	if !ok {
+		out, ok = newSection(data, "projects", line)
+	}
+	if !ok {
+		return fmt.Errorf("couldn't add %s to %s: add it by hand under projects:\n  %s", name, file, line)
+	}
+	if _, err := ParseMesh(file, out, home); err != nil {
+		return fmt.Errorf("the edited config would be invalid, so %s was not changed:\n%w", file, err)
+	}
+	return WriteFileAtomic(path, out)
+}

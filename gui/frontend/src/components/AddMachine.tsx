@@ -3,7 +3,7 @@
 // shows each step as it runs, then what the machine offers agents and,
 // when it has no Claude login, how they should sign in.
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, Check, CircleAlert, CircleDashed, KeyRound, Loader2, MinusCircle, Server, Tag, Terminal, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, Check, FolderPlus, CircleAlert, CircleDashed, KeyRound, Loader2, MinusCircle, Server, Tag, Terminal, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -245,10 +245,9 @@ export function AddMachine() {
                   }
                 />
                 {!update && (
-                  <Note tone="info" title={`Agents on ${finalName}`}>
-                    <p>A project there is added on that machine, which keeps its own mesh.yaml:</p>
-                    <CodeBox code={`ssh ${where} '~/.smolmesh/bin/smolmesh add ~/code/project'`} />
-                  </Note>
+                  <Button type="button" variant="outline" onClick={() => set({ machineAdd: null, addOpen: true, addHost: finalName })}>
+                    <FolderPlus /> Add a project on {finalName}
+                  </Button>
                 )}
               </div>
             )}

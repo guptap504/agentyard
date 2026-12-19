@@ -41,7 +41,9 @@ type Local interface {
 
 	// Cards is what this host shares with host now (Trace.Local and
 	// Task.Local/OriginHost filled in; the Manager turns them into ids).
-	Cards(host string) []Card
+	// owner: host dialled in over ssh, as this host's user, so it's that
+	// user (every agent here is theirs to see); otherwise peers decide.
+	Cards(host string, owner bool) []Card
 	// PeerCards is the host's shared cards (Trace.Local and Task.Local
 	// filled in), after every snapshot and change.
 	PeerCards(host string, cards []Card)
@@ -977,7 +979,8 @@ func cardJSON(c Card) string {
 
 // outCards is what we share with p now, in wire form.
 func (m *Manager) outCards(p *peer) []Card {
-	cards := m.o.Local.Cards(p.name)
+	s := m.current(p)
+	cards := m.o.Local.Cards(p.name, s != nil && !s.dialed)
 	for i := range cards {
 		c := &cards[i]
 		if c.Trace != nil {

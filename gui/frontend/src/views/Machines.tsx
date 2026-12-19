@@ -2,7 +2,7 @@
 // Add one, see whether it's linked, update its smolmesh, open its
 // isolation and login, or remove it.
 import { useEffect, useState } from "react";
-import { ArrowUpCircle, Monitor, Plus, Server, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowUpCircle, FolderPlus, Monitor, Plus, Server, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -143,13 +143,18 @@ function HostCard({ h, onRemove }: { h: Host; onRemove: () => void }) {
               ))}
             </span>
           ) : (
-            <span className="text-muted-foreground">none shared with this computer yet</span>
+            <span className="text-muted-foreground">none listed here yet</span>
           )}
         </Fact>
         <Fact k="Login">{h.forward_login ? "short-lived tokens from this computer" : "its own (or none yet: open its isolation and login)"}</Fact>
         {(link?.outbox ?? 0) > 0 && <Fact k="Waiting">{link!.outbox} message(s) to deliver when it's linked</Fact>}
       </Facts>
       <div className="mt-3 flex flex-wrap gap-1.5">
+        {h.target && (
+          <Button size="xs" variant="outline" disabled={!link?.up} title={link?.up ? undefined : `${h.name} isn't linked`} onClick={() => set({ addOpen: true, addHost: h.name })}>
+            <FolderPlus /> Add a project
+          </Button>
+        )}
         <Button size="xs" variant="outline" onClick={() => set({ hostFor: h.name })}>
           <ShieldCheck /> Isolation and login
         </Button>

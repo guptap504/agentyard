@@ -1,0 +1,327 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/smolmesh/smolmesh/internal/config"
+	"github.com/smolmesh/smolmesh/internal/detect"
+	"github.com/smolmesh/smolmesh/internal/ui"
+)
+
+// Managing a machine's agents from the one that set it up (the app's add
+// dialog, remove, and its folder picker there). The machine that dials in
+// over ssh is this machine's own user, so its daemon answers these with
+// the same code the app runs here (daemon.Options.Manage).
+
+// Manage requests, and what they carry.
+const (
+	manageToolchains   = "toolchains"    // pathParams → []detect.Found
+	manageDirs         = "dirs"          // pathParams → ui.Dirs
+	managePlanAdd      = "plan_add"      // ui.AddRequest → ui.AddPlan, Opaque a token
+	manageAdd          = "add"           // tokenParams → nameResult
+	manageRemove       = "remove"        // agentParams → {}
+	manageSettings     = "settings"      // agentParams → ui.Settings
+	manageSaveSettings = "save_settings" // saveParams → {}
+)
+
+type saveParams struct {
+	Agent    string      `json:"agent"`
+	Settings ui.Settings `json:"settings"`
+}
+
+type pathParams struct {
+	Path string `json:"path"`
+}
+
+type tokenParams struct {
+	Token string `json:"token"`
+}
+
+type agentParams struct {
+	Agent string `json:"agent"`
+}
+
+type nameResult struct {
+	Name string `json:"name"`
+}
+
+// manager answers manage requests on the machine being managed: plans
+// wait here for their add, by token, for a while.
+type manager struct {
+	b     *uiBackend
+	mu    sync.Mutex
+	next  int
+	plans map[string]plannedAdd
+}
+
+type plannedAdd struct {
+	plan ui.AddPlan
+	at   time.Time
+}
+
+const planTTL = 30 * time.Minute
+
+func newManager(env Env) *manager {
+	return &manager{b: newUIBackend(env), plans: map[string]plannedAdd{}}
+}
+
+func (m *manager) handle(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	switch method {
+	case manageToolchains:
+		var p pathParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return m.b.localToolchains(p.Path), nil
+	case manageDirs:
+		var p pathParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return listDirs(m.b.env.UserHome, p.Path)
+	case managePlanAdd:
+		var req ui.AddRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, err
+		}
+		req.Host = ""
+		plan, err := m.b.PlanAdd(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for k, p := range m.plans {
+			if time.Since(p.at) > planTTL {
+				delete(m.plans, k)
+			}
+		}
+		m.next++
+		tok := "r" + strconv.Itoa(m.next)
+		m.plans[tok] = plannedAdd{plan: plan, at: time.Now()}
+		plan.Opaque = tok
+		return plan, nil
+	case manageAdd:
+		var p tokenParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		m.mu.Lock()
+		pa, ok := m.plans[p.Token]
+		delete(m.plans, p.Token)
+		m.mu.Unlock()
+		if !ok {
+			return nil, errors.New("that plan is gone: work it out again")
+		}
+		if err := m.b.Add(ctx, pa.plan); err != nil {
+			return nil, err
+		}
+		return nameResult{Name: pa.plan.Name}, nil
+	case manageRemove, manageSettings:
+		var p agentParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := m.ownAgent(p.Agent); err != nil {
+			return nil, err
+		}
+		if method == manageSettings {
+			return m.b.Settings(p.Agent)
+		}
+		return struct{}{}, m.b.Remove(ctx, p.Agent)
+	case manageSaveSettings:
+		var p saveParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := m.ownAgent(p.Agent); err != nil {
+			return nil, err
+		}
+		return struct{}{}, m.b.SaveSettings(p.Agent, p.Settings)
+	}
+	return nil, fmt.Errorf("unknown request %q (this machine's smolmesh may be older: update it in Machines)", method)
+}
+
+// ownAgent checks that agent is one of this machine's own projects.
+func (m *manager) ownAgent(agent string) error {
+	mesh, err := config.LoadMesh(m.b.meshFile(), m.b.env.UserHome)
+	if err != nil {
+		return err
+	}
+	if p := mesh.Project(agent); p == nil || p.Host != "" {
+		return fmt.Errorf("%s isn't a project of %s", agent, mesh.SelfName())
+	}
+	return nil
+}
+
+// listDirs is a folder's subfolders, for picking a project folder on a
+// machine without a file dialog: "" is the home folder.
+func listDirs(home, path string) (ui.Dirs, error) {
+	if strings.TrimSpace(path) == "" {
+		path = "~"
+	}
+	dir, err := config.ExpandPath(path, home)
+	if err != nil {
+		return ui.Dirs{}, err
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return ui.Dirs{}, err
+	}
+	out := ui.Dirs{Path: config.AbbrevPath(dir, home), Git: isDir(filepath.Join(dir, ".git")), Dirs: []ui.Dir{}}
+	if parent := filepath.Dir(dir); parent != dir {
+		out.Parent = config.AbbrevPath(parent, home)
+	}
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		full := filepath.Join(dir, e.Name())
+		if !e.IsDir() {
+			if e.Type()&os.ModeSymlink == 0 || !isDir(full) {
+				continue
+			}
+		}
+		out.Dirs = append(out.Dirs, ui.Dir{Name: e.Name(), Git: isDir(filepath.Join(full, ".git"))})
+	}
+	slices.SortFunc(out.Dirs, func(a, b ui.Dir) int {
+		if a.Git != b.Git { // repositories first
+			if a.Git {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	return out, nil
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
+// ---- the managing side
+
+// hostManager is a daemon connection that relays manage requests.
+type hostManager interface {
+	Manage(ctx context.Context, host, method string, params, out any) error
+}
+
+func (b *uiBackend) manage(ctx context.Context, host, method string, params, out any) error {
+	src, err := b.src(ctx)
+	if err != nil {
+		return err
+	}
+	hm, ok := src.(hostManager)
+	if !ok {
+		return errors.New("this daemon can't manage other machines: smolmesh daemon restart")
+	}
+	if err := hm.Manage(ctx, host, method, params, out); err != nil {
+		if strings.Contains(err.Error(), "unknown method manage") {
+			return errors.New("the daemon here is older than this app: smolmesh daemon restart")
+		}
+		return err
+	}
+	return nil
+}
+
+// remoteEntry says whether agent (name or name@host) is declared here as
+// running on another host, and its name there.
+func (b *uiBackend) remoteEntry(agent string) (host, name string, ok bool) {
+	name = agent
+	if a, err := config.ParseAddress(agent); err == nil {
+		name = a.Name
+	}
+	m, err := config.LoadMesh(b.meshFile(), b.env.UserHome)
+	if err != nil {
+		return "", "", false
+	}
+	if p := m.Project(name); p != nil && p.Host != "" {
+		return p.Host, p.Name, true
+	}
+	return "", "", false
+}
+
+// remotePlan is a plan worked out on another machine: its token there.
+type remotePlan struct {
+	Host, Token string
+}
+
+func (b *uiBackend) planAddOn(ctx context.Context, req ui.AddRequest) (ui.AddPlan, error) {
+	if len(req.Peers) > 0 {
+		return ui.AddPlan{}, fmt.Errorf("peers across machines aren't set in the add dialog yet: add %s without peers", req.Path)
+	}
+	var plan ui.AddPlan
+	if err := b.manage(ctx, req.Host, managePlanAdd, req, &plan); err != nil {
+		return ui.AddPlan{}, err
+	}
+	tok, _ := plan.Opaque.(string)
+	plan.Opaque = remotePlan{Host: req.Host, Token: tok}
+	plan.Request = req
+	if plan.Already == "" {
+		if m, err := config.LoadMesh(b.meshFile(), b.env.UserHome); err == nil {
+			if p := m.Project(plan.Name); p != nil && p.Host != req.Host || m.Orchestrator(plan.Name) != nil {
+				return plan, fmt.Errorf("%s is already an agent's name here: give the one on %s another name", plan.Name, req.Host)
+			}
+		}
+	}
+	plan.Note = strings.TrimSpace(plan.Note + " It's added to " + req.Host + "'s own mesh.yaml, and this computer's lists it as " + plan.Name + "@" + req.Host + ".")
+	return plan, nil
+}
+
+func (b *uiBackend) addOn(ctx context.Context, rp remotePlan) error {
+	var res nameResult
+	if err := b.manage(ctx, rp.Host, manageAdd, tokenParams{Token: rp.Token}, &res); err != nil {
+		return err
+	}
+	if err := config.AddRemoteProject(b.meshFile(), b.env.UserHome, res.Name, rp.Host); err != nil {
+		return fmt.Errorf("%s was added on %s, but not here: %w", res.Name, rp.Host, err)
+	}
+	return nil
+}
+
+func (b *uiBackend) Dirs(ctx context.Context, host, path string) (ui.Dirs, error) {
+	if host == "" {
+		return listDirs(b.env.UserHome, path)
+	}
+	var d ui.Dirs
+	err := b.manage(ctx, host, manageDirs, pathParams{Path: path}, &d)
+	return d, err
+}
+
+func (b *uiBackend) Toolchains(ctx context.Context, host, path string) ([]detect.Found, error) {
+	if host == "" {
+		return b.localToolchains(path), nil
+	}
+	var found []detect.Found
+	if err := b.manage(ctx, host, manageToolchains, pathParams{Path: path}, &found); err != nil {
+		return []detect.Found{}, err
+	}
+	if found == nil {
+		found = []detect.Found{}
+	}
+	return found, nil
+}
+
+func (b *uiBackend) localToolchains(path string) []detect.Found {
+	dir, err := config.ExpandPath(path, b.env.UserHome)
+	if err != nil {
+		return []detect.Found{} // not a folder yet: nothing to show
+	}
+	found := detect.FoundIn(dir)
+	if found == nil {
+		found = []detect.Found{}
+	}
+	return found
+}

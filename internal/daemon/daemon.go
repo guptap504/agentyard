@@ -11,6 +11,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -89,6 +90,11 @@ type Options struct {
 	// Started, if set, is called once the daemon serves (tests drive its
 	// broker through it).
 	Started func(*Daemon)
+	// Manage, if set, answers what the machine that dials in over ssh (this
+	// machine's own user, as for open and shell) asks to manage agents
+	// here: add a project, list folders, remove one. It's the CLI's code,
+	// which the daemon can't import.
+	Manage func(ctx context.Context, method string, params json.RawMessage) (any, error)
 }
 
 // PIDFile holds the running daemon's pid, under an flock.
@@ -721,6 +727,30 @@ func (d *Daemon) stateOf(ctx context.Context, addr string) state.State {
 
 // Up starts agents: the named ones, or every resident one.
 func (d *Daemon) Up(ctx context.Context, agents []string) (map[string]string, error) {
+	out := map[string]string{}
+	// Another host's agents: its daemon starts them, a request per host.
+	byHost := map[string][]string{}
+	var here []string
+	for _, a := range agents {
+		if host, name, ok := d.remoteAgent(a); ok {
+			byHost[host] = append(byHost[host], name)
+		} else {
+			here = append(here, a)
+		}
+	}
+	for host, names := range byHost {
+		var res control.AgentsResult
+		if err := d.control(ctx, host, "up", control.AgentsParams{Agents: names}, &res); err != nil {
+			return out, err
+		}
+		for n, v := range res.Agents {
+			out[n+"@"+host] = v
+		}
+	}
+	if len(agents) > 0 && len(here) == 0 {
+		return out, nil
+	}
+	agents = here
 	if len(agents) == 0 {
 		for _, s := range d.local() {
 			if s.Lifecycle == "resident" {
@@ -728,7 +758,6 @@ func (d *Daemon) Up(ctx context.Context, agents []string) (map[string]string, er
 			}
 		}
 	}
-	out := map[string]string{}
 	for _, a := range agents {
 		if _, err := d.specOf(a); err != nil {
 			return out, err
@@ -769,6 +798,9 @@ func (d *Daemon) Down(ctx context.Context) (map[string]string, error) {
 
 // Stop stops one agent, a removed one still running too.
 func (d *Daemon) Stop(ctx context.Context, agent string) error {
+	if host, name, ok := d.remoteAgent(agent); ok {
+		return d.control(ctx, host, "stop", control.AgentParams{Agent: name}, &struct{}{})
+	}
 	if !d.Has(agent) {
 		_, err := d.specOf(agent)
 		return err
@@ -778,6 +810,9 @@ func (d *Daemon) Stop(ctx context.Context, agent string) error {
 }
 
 func (d *Daemon) Restart(ctx context.Context, agent string) error {
+	if host, name, ok := d.remoteAgent(agent); ok {
+		return d.control(ctx, host, "restart", control.AgentParams{Agent: name}, &struct{}{})
+	}
 	if _, err := d.specOf(agent); err != nil {
 		return err
 	}

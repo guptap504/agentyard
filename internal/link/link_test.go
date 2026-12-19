@@ -41,6 +41,7 @@ type fakeLocal struct {
 	progress  []ProgressParams
 	noLogin   bool // Login refuses
 	cards     []Card
+	owner     map[string]bool // the last Cards call's owner, by host
 	peerCards map[string][]Card
 	ups       map[string]int
 	downs     map[string]int
@@ -121,9 +122,13 @@ func (f *fakeLocal) Login(_ context.Context, host string, p LoginParams) (LoginR
 	return LoginResult{AccessToken: "tok-" + f.name + "-for-" + host, ExpiresAt: 42, SubscriptionType: "max"}, nil
 }
 
-func (f *fakeLocal) Cards(host string) []Card {
+func (f *fakeLocal) Cards(host string, owner bool) []Card {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.owner == nil {
+		f.owner = map[string]bool{}
+	}
+	f.owner[host] = owner
 	return append([]Card(nil), f.cards...)
 }
 
@@ -573,6 +578,15 @@ func TestCardsAndLinkState(t *testing.T) {
 	if c.Task.Local != "t-4" || c.Trace.Local != "tr-2" {
 		t.Errorf("a sees task %q trace %q; want its own t-4 and tr-2", c.Task.Local, c.Trace.Local)
 	}
+	// a dialled b over ssh as b's user: b shares as with its owner; a
+	// shares by peers.
+	p.la.mu.Lock()
+	p.lb.mu.Lock()
+	if !p.lb.owner["a"] || p.la.owner["b"] {
+		t.Errorf("owner: b for a %v, a for b %v", p.lb.owner["a"], p.la.owner["b"])
+	}
+	p.lb.mu.Unlock()
+	p.la.mu.Unlock()
 	// A new agent is a new set: a snapshot.
 	p.lb.mu.Lock()
 	p.lb.cards = append(p.lb.cards, Card{Name: "z", Kind: "project", State: "stopped"})

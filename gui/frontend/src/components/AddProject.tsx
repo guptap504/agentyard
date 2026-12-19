@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { AlertTriangle, ArrowLeft, Boxes, FolderOpen, FolderPlus, Loader2, Network, PackageSearch, Tag } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Boxes, FolderOpen, FolderPlus, Loader2, Monitor, Network, PackageSearch, Server, Tag } from "lucide-react";
+import { FolderBrowser } from "./FolderBrowser";
+import { cn } from "@/lib/utils";
 import { ToolchainPicker, toolchainNames } from "./Toolchains";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -33,6 +35,7 @@ const blank = (): Settings =>
     egress: [],
     init: [],
     remote: false,
+    host: "",
     reads: [],
     ports: [],
     instructions: "",
@@ -109,10 +112,15 @@ function merged(cur: Settings, st: Settings, init: string): Settings {
 // then write it to mesh.yaml and start it.
 export function AddProject() {
   const open = useStore((s) => s.addOpen);
+  const startOn = useStore((s) => s.addHost);
+  const links = useStore((s) => (s.snap?.links ?? []).filter((l) => l.dials));
+  const all = useStore((s) => agents(s));
+  const [host, setHost] = useState("");
+  // Its neighbours on the same machine, for reads.
+  const local = all.filter((a) => a.kind === "project" && (a.host ?? "") === host).map((a) => a.name);
   const meshFile = useStore((s) => s.snap?.mesh_file ?? "mesh.yaml");
   const others = useStore((s) => agents(s).filter((a) => a.kind !== "worker").map((a) => a.address));
-  const local = useStore((s) => agents(s).filter((a) => a.kind === "project" && !a.host).map((a) => a.name));
-  const { machine, loaded, err: machineErr } = useMachine("", open);
+  const { machine, loaded, err: machineErr } = useMachine(host, open);
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
   const [peers, setPeers] = useState<string[]>([]);
@@ -130,6 +138,7 @@ export function AddProject() {
 
   useEffect(() => {
     if (open) {
+      setHost(startOn);
       setPath("");
       setName("");
       setPeers([]);
@@ -154,7 +163,7 @@ export function AddProject() {
     let live = true;
     const t = setTimeout(async () => {
       try {
-        const f = await Svc.Toolchains(path);
+        const f = await Svc.Toolchains(host, path);
         if (!live) return;
         const m = Object.fromEntries((f ?? []).map((x) => [x.key, x.from]));
         setFound(m);
@@ -167,7 +176,17 @@ export function AddProject() {
       live = false;
       clearTimeout(t);
     };
-  }, [open, path, touched]);
+  }, [open, path, touched, host]);
+  const chooseHost = (h: string) => {
+    if (h === host) return;
+    setHost(h);
+    setPath("");
+    setFound({});
+    setTools([]);
+    setTouched(false);
+    setPeers([]);
+    setSt((s) => ({ ...s, isolation: "" })); // that machine's own choices
+  };
   const chooseTools = (v: string[]) => {
     setTouched(true);
     setTools(v);
@@ -184,7 +203,7 @@ export function AddProject() {
   const blocked = !path.trim() ? "Choose the project's folder." : askAuth ? "Choose how it logs in." : keyBad ? "Say where its API key is kept." : "";
   const more = extras(st, init);
 
-  const close = () => set({ addOpen: false });
+  const close = () => set({ addOpen: false, addHost: "" });
   const pick = async () => {
     try {
       const p = await Svc.PickFolder();
@@ -207,7 +226,7 @@ export function AddProject() {
       // An API key is saved with the rest, once the entry is written.
       const auth = st.auth === "api_key" ? "" : st.auth;
       const py = tools.includes("python") ? python : "";
-      setPlan(await Svc.PlanAdd({ path, name, harness: st.harness, model: st.model, peers, detect: true, isolation: st.isolation, auth, python: py, toolchains: tools }));
+      setPlan(await Svc.PlanAdd({ host, path, name, harness: st.harness, model: st.model, peers: host ? [] : peers, detect: true, isolation: st.isolation, auth, python: py, toolchains: tools }));
     } catch (e) {
       setErr(errText(e));
     } finally {
@@ -217,7 +236,7 @@ export function AddProject() {
   const add = async () => {
     if (!plan || plan.already || busy) return;
     setBusy(true);
-    const n = plan.name;
+    const n = host ? `${plan.name}@${host}` : plan.name;
     try {
       await Svc.Add(plan.token);
     } catch (e) {
@@ -237,7 +256,7 @@ export function AddProject() {
     }
     setBusy(false);
     toast.success(`Added ${n}: starting it`, {
-      description: vmLess ? "It runs on this machine, as you, with no isolation." : "Its first start builds its template (about a minute).",
+      description: vmLess ? `It runs on ${host || "this machine"}, as you, with no isolation.` : `Its first start builds its template${host ? ` on ${host}` : ""} (about a minute).`,
     });
     close();
     // Adding it here means using it: start it and show the steps.
@@ -250,18 +269,51 @@ export function AddProject() {
   const project = (
     <>
       <Section icon={FolderOpen} title="Project">
-        <Row group label="Folder" icon={FolderOpen} hint="A git repository is best: smolmesh checkpoints it.">
+        {links.length > 0 && (
+          <Row group label="Machine" icon={Server} hint={host ? `The folder is on ${host}, and so is the agent: it goes in ${host}'s mesh.yaml, and shows here as name@${host}.` : "Where the folder is, and where its agent runs."}>
+            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Machine">
+              {[{ host: "", up: true, last_error: "" }, ...links].map((l) => {
+                const on = host === l.host;
+                const Icon = l.host ? Server : Monitor;
+                return (
+                  <button
+                    key={l.host || "here"}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    disabled={!l.up}
+                    title={l.up ? undefined : `${l.host} isn't linked${l.last_error ? `: ${l.last_error}` : ""}`}
+                    onClick={() => chooseHost(l.host)}
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-sm transition-colors hover:bg-muted/60 disabled:cursor-not-allowed disabled:opacity-50",
+                      on && "border-sky-500/60 bg-sky-500/10",
+                    )}
+                  >
+                    <Icon className="size-3.5 text-muted-foreground" />
+                    {l.host || "This computer"}
+                    {!l.up && <span className="text-xs text-muted-foreground">not linked</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </Row>
+        )}
+        <Row group label="Folder" icon={FolderOpen} hint={host ? `A folder on ${host}. A git repository is best: smolmesh checkpoints it.` : "A git repository is best: smolmesh checkpoints it."}>
           <div className="flex gap-2">
             <Input value={path} onChange={(e) => setPath(e.target.value)} placeholder="~/code/myproject" className="font-mono text-xs" aria-label="Folder" autoFocus />
-            <Button type="button" variant="outline" onClick={pick}>
-              <FolderOpen /> Choose…
-            </Button>
+            {host ? (
+              <FolderBrowser host={host} value={path} onPick={setPath} />
+            ) : (
+              <Button type="button" variant="outline" onClick={pick}>
+                <FolderOpen /> Choose…
+              </Button>
+            )}
           </div>
         </Row>
         <Row label="Name" icon={Tag} hint="How other agents and the CLI address it.">
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="the folder's name" />
         </Row>
-        {others.length > 0 && (
+        {others.length > 0 && !host && (
           <Row group label="Peers" icon={Network} hint="It and these may message each other, both ways. Change it later in Peers.">
             <PickChips options={others} values={peers} onChange={setPeers} />
           </Row>
@@ -294,7 +346,7 @@ export function AddProject() {
               {plan ? `Add ${plan.name}?` : "Add a project"}
             </DialogTitle>
             <DialogDescription>
-              Nothing in the folder changes; the entry goes in {meshFile}. "Default" leaves a key unset, so the project's .smolmesh.yaml or your mesh defaults apply.
+              Nothing in the folder changes; the entry goes in {host ? `${host}'s mesh.yaml` : meshFile}. "Default" leaves a key unset, so the project's .smolmesh.yaml or your mesh defaults apply.
             </DialogDescription>
           </DialogHeader>
 

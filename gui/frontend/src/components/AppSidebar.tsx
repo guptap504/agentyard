@@ -79,9 +79,14 @@ export function AppSidebar() {
                 <Plus />
               </SidebarGroupAction>
             ) : (
-              <SidebarGroupAction title={`${g.host}: isolation and login`} onClick={() => set({ hostFor: g.host })}>
-                <Settings2 />
-              </SidebarGroupAction>
+              <>
+                <SidebarGroupAction title={`${g.host}: isolation and login`} className="right-9" onClick={() => set({ hostFor: g.host })}>
+                  <Settings2 />
+                </SidebarGroupAction>
+                <SidebarGroupAction title={`Add a project on ${g.host}`} onClick={() => set({ addOpen: true, addHost: g.host })}>
+                  <Plus />
+                </SidebarGroupAction>
+              </>
             )}
             <SidebarGroupContent>
               <SidebarMenu>

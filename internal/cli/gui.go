@@ -13,7 +13,10 @@ import (
 
 // GUI is what the desktop app (gui/) drives: the ui.Backend, plus what its terminals need: where an agent's windows are,
 // and new shells.
-type GUI struct{ b *uiBackend }
+type GUI struct {
+	b       *uiBackend
+	tunnels tunnels // to other machines' Rex servers (tunnel.go)
+}
 
 // NewGUI is the GUI's backend. build is the build ID of the smolmesh binary
 // the daemon runs (the one the app ships with, buildid.Of), so a daemon
@@ -35,8 +38,11 @@ func (g *GUI) SetupNeeded() bool { return setup.Needed(g.b.env.dir()) }
 // and config.
 func (g *GUI) Backend() ui.Backend { return g.b }
 
-// Close releases the audit log.
-func (g *GUI) Close() { g.b.close() }
+// Close releases the audit log and ends the tunnels.
+func (g *GUI) Close() {
+	g.tunnels.close()
+	g.b.close()
+}
 
 // EnsureDaemon starts the daemon if none runs, and reports whether it did.
 // A daemon starts no agents by itself: it only takes back the ones still
@@ -78,11 +84,21 @@ func (g *GUI) Open(ctx context.Context, agent string) (Target, error) {
 	if err != nil {
 		return Target{}, err
 	}
-	if res.RemoteHost != "" {
-		return Target{}, fmt.Errorf("%s runs on %s: the app can't show another host's terminals yet (smolmesh attach %s does, over ssh)", agent, res.RemoteHost, agent)
-	}
 	addr := res.RexServer
-	if addr == "" {
+	if res.RemoteHost != "" {
+		// Its machine opened it on its own Rex server: reach that over ssh.
+		m, err := g.b.env.loadMesh()
+		if err != nil {
+			return Target{}, err
+		}
+		h := m.Host(res.RemoteHost)
+		if h == nil || !h.Dials() {
+			return Target{}, fmt.Errorf("%s runs on %s, which mesh.yaml has no ssh url for", agent, res.RemoteHost)
+		}
+		if addr, err = g.tunnels.rexTunnel(ctx, g.b.env, *h, res.RexServer); err != nil {
+			return Target{}, err
+		}
+	} else if addr == "" {
 		if addr = g.b.env.daemonRex(ctx, src); addr == "" {
 			if addr, err = defaultRexServer(ctx); err != nil {
 				return Target{}, err

@@ -437,6 +437,7 @@ func startTestDaemon(t *testing.T, ctx context.Context, tmp, home string, lo Lin
 			Dir: home, UserHome: tmp, GuestBinary: guest, Log: td.log, Getenv: testGetenv(home),
 			Drivers: &Drivers{VM: fake.NewVM(), Rex: rex, Templates: tpl, Harness: &fake.Harness{}},
 			Link:    lo,
+			Manage:  testManage,
 			Started: func(d *Daemon) { ready <- d },
 		})
 	}()

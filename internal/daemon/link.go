@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -272,23 +273,102 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 			return nil, err
 		}
 		l.d.log.Info("links: "+host+" opens "+ap.Agent, "host", host)
-		return l.d.Open(ctx, ap.Agent)
+		res, err := l.d.Open(ctx, ap.Agent)
+		if err == nil && res.RexServer == "" {
+			res.RexServer = l.d.rexEndpoint(ctx) // for its app to reach, over ssh
+		}
+		return res, err
 	case "shell":
 		var sp control.ShellParams
 		if err := json.Unmarshal(p.Params, &sp); err != nil {
 			return nil, err
 		}
 		l.d.log.Info("links: "+host+" opens a shell in "+sp.Agent, "host", host, "mac_shell", sp.Host)
-		return l.d.Shell(ctx, sp)
+		res, err := l.d.Shell(ctx, sp)
+		if err == nil && res.RexServer == "" {
+			res.RexServer = l.d.rexEndpoint(ctx)
+		}
+		return res, err
 	case "machine":
 		return l.d.Machine(ctx, control.MachineParams{})
+	case "up":
+		var ap control.AgentsParams
+		if err := json.Unmarshal(p.Params, &ap); err != nil {
+			return nil, err
+		}
+		if len(ap.Agents) == 0 || slices.ContainsFunc(ap.Agents, func(a string) bool { return strings.Contains(a, "@") }) {
+			return nil, errors.New("up from another host names agents of this one")
+		}
+		l.d.log.Info("links: "+host+" starts "+strings.Join(ap.Agents, ", "), "host", host)
+		res, err := l.d.Up(ctx, ap.Agents)
+		return control.AgentsResult{Agents: res}, err
+	case "stop", "restart":
+		var ap control.AgentParams
+		if err := json.Unmarshal(p.Params, &ap); err != nil {
+			return nil, err
+		}
+		if strings.Contains(ap.Agent, "@") {
+			return nil, errors.New(p.Method + " from another host names an agent of this one")
+		}
+		l.d.log.Info("links: "+host+" asks to "+p.Method+" "+ap.Agent, "host", host)
+		if p.Method == "stop" {
+			return struct{}{}, l.d.Stop(ctx, ap.Agent)
+		}
+		return struct{}{}, l.d.Restart(ctx, ap.Agent)
+	case "manage":
+		var mp control.ManageParams
+		if err := json.Unmarshal(p.Params, &mp); err != nil {
+			return nil, err
+		}
+		if l.d.o.Manage == nil {
+			return nil, fmt.Errorf("%s's smolmesh can't manage projects from another machine: update it (Machines, Update)", l.d.Broker.Mesh().SelfName())
+		}
+		l.d.log.Info("links: "+host+" asks to "+mp.Method, "host", host)
+		return l.d.o.Manage(ctx, mp.Method, mp.Params)
 	}
 	return nil, fmt.Errorf("unknown control method %q", p.Method)
 }
 
-func (l *linkLocal) Cards(host string) []link.Card {
+// rexEndpoint is where this daemon's Rex server listens ("" if it can't
+// say).
+func (d *Daemon) rexEndpoint(ctx context.Context) string {
+	if d.o.RexServer != "" {
+		return d.o.RexServer
+	}
+	if d.o.Drivers == nil {
+		return ""
+	}
+	if e, ok := d.o.Drivers.Rex.(interface {
+		Endpoint(context.Context) (string, error)
+	}); ok {
+		if addr, err := e.Endpoint(ctx); err == nil {
+			return addr
+		}
+	}
+	return ""
+}
+
+// Manage asks host's daemon to manage its agents for this machine's user
+// (control.HostManager): the answer as it sent it.
+func (d *Daemon) Manage(ctx context.Context, host, method string, params json.RawMessage) (json.RawMessage, error) {
+	if d.Broker.Mesh().Host(host) == nil {
+		return nil, fmt.Errorf("mesh.yaml has no host named %s", host)
+	}
+	var raw json.RawMessage
+	if err := d.control(ctx, host, "manage", control.ManageParams{Method: method, Params: params}, &raw); err != nil {
+		if strings.Contains(err.Error(), "unknown control method") {
+			return nil, fmt.Errorf("%s's smolmesh is older than this one: update it in Machines (or smolmesh host add %s again)", host, host)
+		}
+		return nil, err
+	}
+	return raw, nil
+}
+
+var _ control.HostManager = (*Daemon)(nil)
+
+func (l *linkLocal) Cards(host string, owner bool) []link.Card {
 	var out []link.Card
-	for _, c := range l.d.Broker.CardsFor(host) {
+	for _, c := range l.d.Broker.CardsFor(host, owner) {
 		lc := link.Card{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
 			State: string(c.State), StateReason: string(c.Reason), Stale: c.Stale, UpdatedAt: c.UpdatedAt}

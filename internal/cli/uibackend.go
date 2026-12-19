@@ -420,19 +420,10 @@ func (b *uiBackend) Send(ctx context.Context, to, message string) (wire.Task, er
 	return m.Send(ctx, to, message)
 }
 
-func (b *uiBackend) Toolchains(path string) ([]detect.Found, error) {
-	dir, err := config.ExpandPath(path, b.env.UserHome)
-	if err != nil {
-		return []detect.Found{}, nil // not a folder yet: nothing to show
-	}
-	found := detect.FoundIn(dir)
-	if found == nil {
-		found = []detect.Found{}
-	}
-	return found, nil
-}
-
 func (b *uiBackend) PlanAdd(ctx context.Context, req ui.AddRequest) (ui.AddPlan, error) {
+	if req.Host != "" {
+		return b.planAddOn(ctx, req) // its machine works it out
+	}
 	if _, err := harnessAuth(req.Auth, ""); err != nil && req.Auth != config.AuthModes[0] {
 		return ui.AddPlan{}, err
 	}
@@ -478,6 +469,9 @@ func (b *uiBackend) PlanAdd(ctx context.Context, req ui.AddRequest) (ui.AddPlan,
 }
 
 func (b *uiBackend) Add(ctx context.Context, plan ui.AddPlan) error {
+	if rp, ok := plan.Opaque.(remotePlan); ok {
+		return b.addOn(ctx, rp)
+	}
 	p, ok := plan.Opaque.(addPlan)
 	if !ok {
 		return errors.New("that add wasn't planned here")
@@ -487,6 +481,15 @@ func (b *uiBackend) Add(ctx context.Context, plan ui.AddPlan) error {
 }
 
 func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
+	if host, name, ok := b.remoteEntry(agent); ok {
+		// Its machine's mesh.yaml has its settings: ask it.
+		var s ui.Settings
+		if err := b.manage(context.Background(), host, manageSettings, agentParams{Agent: name}, &s); err != nil {
+			return ui.Settings{Remote: true, Host: host}, nil // the sheet says it runs elsewhere
+		}
+		s.Remote, s.Host = false, host
+		return s, nil
+	}
 	f, err := config.ProjectEntry(b.meshFile(), b.env.UserHome, agent)
 	if err != nil {
 		return ui.Settings{}, err
@@ -529,6 +532,10 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 }
 
 func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
+	if host, name, ok := b.remoteEntry(agent); ok {
+		s.Host = ""
+		return b.manage(context.Background(), host, manageSaveSettings, saveParams{Agent: name, Settings: s}, nil)
+	}
 	num := func(key, v string) (*int, error) {
 		if v == "" {
 			return new(int), nil
@@ -677,9 +684,19 @@ func (b *uiBackend) Remove(ctx context.Context, agent string) error {
 	if err != nil {
 		return err
 	}
-	if p := m.Project(agent); p != nil && p.Host == "" {
+	if a, err := config.ParseAddress(agent); err == nil && a.Host != "" {
+		agent = a.Name
+	}
+	p := m.Project(agent)
+	switch {
+	case p != nil && p.Host == "":
 		if err := b.env.stopForRemove(ctx, agent, true); err != nil {
 			return err
+		}
+	case p != nil:
+		// Its machine stops it and takes it out of its own mesh.yaml.
+		if err := b.manage(ctx, p.Host, manageRemove, agentParams{Agent: p.Name}, nil); err != nil {
+			return fmt.Errorf("removing %s on %s: %w", p.Name, p.Host, err)
 		}
 	}
 	_, err = config.RemoveProject(b.meshFile(), b.env.UserHome, agent)

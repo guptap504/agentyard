@@ -41,6 +41,7 @@ const (
 	MethodTask    = "task"    // TaskParams → wire.Task in full (a Messenger daemon only)
 	MethodForget  = "forget"  // ForgetParams → ForgetResult
 	MethodSend    = "send"    // SendParams → wire.Task
+	MethodManage  = "manage"  // ManageParams → the host's answer (a HostManager daemon only)
 
 	// Lifecycle (a Lifecycle daemon only).
 	MethodUp       = "up"       // AgentsParams → AgentsResult (empty: every resident agent)
@@ -143,6 +144,20 @@ type Messenger interface {
 	TaskDetail(id string) (wire.Task, error)
 	Forget(ids []string) (removed, kept []string)
 	SendFromUser(to, message string) (wire.Task, error)
+}
+
+// HostManager is a daemon that manages agents on the hosts it dials for
+// its user: Manage asks host's daemon (ManageRequest there) to add a
+// project, list folders, remove an agent and the like.
+type HostManager interface {
+	Manage(ctx context.Context, host, method string, params json.RawMessage) (json.RawMessage, error)
+}
+
+// ManageParams is one such request: Host "" on the receiving side.
+type ManageParams struct {
+	Host   string          `json:"host,omitempty"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params,omitempty"`
 }
 
 // ForgetParams are the tasks to remove (none: every finished task).
@@ -508,6 +523,16 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 			return nil, err
 		}
 		return struct{}{}, df.Defer(p.TaskID)
+	case MethodManage:
+		hm, ok := d.(HostManager)
+		if !ok {
+			return nil, fmt.Errorf("unknown method %s", m.Method)
+		}
+		var p ManageParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		return hm.Manage(ctx, p.Host, p.Method, p.Params)
 	case MethodTask, MethodForget, MethodSend:
 		ms, ok := d.(Messenger)
 		if !ok {
@@ -750,6 +775,23 @@ func (c *Client) Send(ctx context.Context, to, message string) (wire.Task, error
 	var t wire.Task
 	err := c.call(ctx, MethodSend, SendParams{To: to, Message: message}, &t)
 	return t, err
+}
+
+// Manage asks host's daemon, through this one's link, to do method with
+// params for its user, and decodes the answer into out (if non-nil).
+func (c *Client) Manage(ctx context.Context, host, method string, params, out any) error {
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	var res json.RawMessage
+	if err := c.call(ctx, MethodManage, ManageParams{Host: host, Method: method, Params: raw}, &res); err != nil {
+		return err
+	}
+	if out == nil || len(res) == 0 {
+		return nil
+	}
+	return json.Unmarshal(res, out)
 }
 
 // Kill cancels the open tasks in a trace, or ("") every open task.

@@ -29,6 +29,7 @@ export interface State {
   last: Spot | null; // where you were before (tab: back)
   palette: boolean;
   addOpen: boolean;
+  addHost: string; // the machine the add dialog starts on ("" = this one)
   settingsFor: string; // agent whose settings sheet is open ("" = none)
   hostFor: string; // linked machine whose sheet is open ("" = none)
   // The add-a-machine dialog: open with what to fill in (update: run it
@@ -50,6 +51,7 @@ let state: State = {
   last: null,
   palette: false,
   addOpen: false,
+  addHost: "",
   settingsFor: "",
   hostFor: "",
   machineAdd: null,

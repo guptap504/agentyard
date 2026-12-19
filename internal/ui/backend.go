@@ -60,8 +60,11 @@ type Backend interface {
 	// Config (mesh.yaml).
 	PlanAdd(ctx context.Context, req AddRequest) (AddPlan, error) // detection; writes nothing
 	// Toolchains are the ones a folder's files show it uses, to start
-	// the add dialog's choice with.
-	Toolchains(path string) ([]detect.Found, error)
+	// the add dialog's choice with (host "" = this machine).
+	Toolchains(ctx context.Context, host, path string) ([]detect.Found, error)
+	// Dirs are a folder's subfolders on a machine ("" = this one), to pick
+	// a project folder where there's no file dialog.
+	Dirs(ctx context.Context, host, path string) (Dirs, error)
 	Add(ctx context.Context, plan AddPlan) error
 	Settings(agent string) (Settings, error)
 	SaveSettings(agent string, s Settings) error
@@ -108,6 +111,20 @@ type SSHTarget struct {
 	User     string
 	Port     string
 	Host     string // the mesh.yaml host it's already added as, if any
+}
+
+// Dirs is one folder's subfolders.
+type Dirs struct {
+	Path   string // ~-abbreviated
+	Parent string // "" at the root
+	Git    bool   // it's a git repository
+	Dirs   []Dir
+}
+
+// Dir is a subfolder.
+type Dir struct {
+	Name string
+	Git  bool
 }
 
 // HostRequest is the add-a-machine form.
@@ -210,6 +227,9 @@ type LogLine struct {
 
 // AddRequest is the add form.
 type AddRequest struct {
+	// Host is the machine the project is on ("" = this one): it's added
+	// to that machine's mesh.yaml, and listed here as name@host.
+	Host                       string
 	Path, Name, Harness, Model string
 	Peers                      []string
 	Detect                     bool
@@ -246,7 +266,8 @@ type Settings struct {
 	Approval                    string // "", "true", "false"
 	CPUs, Memory                string // as written
 	Egress, Init                []string
-	Remote                      bool // on another host: configured there
+	Remote                      bool   // on another host, which can't be reached to set it
+	Host                        string // the machine it's on and configured on ("" = this one)
 
 	// Access, tools and MCP.
 	Reads        []string // projects mounted read-only at /peers/<name>

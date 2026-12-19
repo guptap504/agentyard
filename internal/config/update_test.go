@@ -515,3 +515,34 @@ peers:
 		t.Errorf("an empty hosts: stayed:\n%s", b)
 	}
 }
+
+func TestAddRemoteProject(t *testing.T) {
+	path := writeMesh(t, "version: 1\nhosts:\n  orb: { url: ssh://orb }\nprojects:\n  a: { path: ~/a }\n")
+	if err := AddRemoteProject(path, "/home/me", "trainer", "orb"); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddRemoteProject(path, "/home/me", "trainer", "orb"); err != nil {
+		t.Fatalf("again: %v", err)
+	}
+	b, _ := os.ReadFile(path)
+	m, err := ParseMesh("mesh.yaml", b, "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := m.Project("trainer"); p == nil || p.Host != "orb" || strings.Count(string(b), "trainer") != 1 {
+		t.Errorf("after:\n%s", b)
+	}
+	if err := AddRemoteProject(path, "/home/me", "a", "orb"); err == nil {
+		t.Error("took a local agent's name")
+	}
+	if err := AddRemoteProject(path, "/home/me", "x", "nowhere"); err == nil {
+		t.Error("an unknown host")
+	}
+	path = writeMesh(t, "version: 1\nhosts:\n  orb: { url: ssh://orb }\n")
+	if err := AddRemoteProject(path, "/home/me", "trainer", "orb"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "projects:\n  trainer: { host: orb }") {
+		t.Errorf("new section:\n%s", b)
+	}
+}

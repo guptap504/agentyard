@@ -408,8 +408,22 @@ func (s *Service) Kill(trace string) ([]string, error) {
 
 // ---- config
 
-// Toolchains are the ones a folder's files show it uses (go.mod: Go…).
-func (s *Service) Toolchains(path string) ([]detect.Found, error) { return s.b.Toolchains(path) }
+// Toolchains are the ones a folder's files show it uses (go.mod: Go…),
+// on a machine ("" = this one).
+func (s *Service) Toolchains(host, path string) ([]detect.Found, error) {
+	return s.b.Toolchains(s.ctx, host, path)
+}
+
+// Dirs are a folder's subfolders on a machine ("" = this one; path "" =
+// the home folder), to pick a project folder there.
+func (s *Service) Dirs(host, path string) (Dirs, error) {
+	d, err := s.b.Dirs(s.ctx, host, path)
+	out := Dirs{Path: d.Path, Parent: d.Parent, Git: d.Git, Dirs: []Dir{}}
+	for _, x := range d.Dirs {
+		out.Dirs = append(out.Dirs, Dir(x))
+	}
+	return out, err
+}
 
 // PickFolder asks for a project folder ("" if cancelled).
 func (s *Service) PickFolder() (string, error) {
@@ -424,7 +438,7 @@ func (s *Service) PickFolder() (string, error) {
 // PlanAdd works out what adding a folder writes (detecting its
 // toolchain). It writes nothing; Add(plan.token) does.
 func (s *Service) PlanAdd(req AddRequest) (AddPlan, error) {
-	p, err := s.b.PlanAdd(s.ctx, ui.AddRequest{Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, Detect: req.Detect, Isolation: req.Isolation, Auth: req.Auth, Python: req.Python, Toolchains: req.Toolchains})
+	p, err := s.b.PlanAdd(s.ctx, ui.AddRequest{Host: req.Host, Path: req.Path, Name: req.Name, Harness: req.Harness, Model: req.Model, Peers: req.Peers, Detect: req.Detect, Isolation: req.Isolation, Auth: req.Auth, Python: req.Python, Toolchains: req.Toolchains})
 	if err != nil {
 		return AddPlan{}, err
 	}

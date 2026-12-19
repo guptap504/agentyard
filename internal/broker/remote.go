@@ -587,8 +587,10 @@ func (b *Broker) RemoteCards(host string, cards []RemoteCard) {
 }
 
 // CardsFor is what this host shares with host: the local agents that some
-// agent on host may message, by this mesh.yaml's peers.
-func (b *Broker) CardsFor(host string) []RemoteCard {
+// agent on host may message, by this mesh.yaml's peers; with all, every
+// local agent (host is this host's own user, who dialled in over ssh).
+// Seeing an agent isn't messaging it: peers still decide that.
+func (b *Broker) CardsFor(host string, all bool) []RemoteCard {
 	live, _ := b.Live(context.Background())
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -611,7 +613,7 @@ func (b *Broker) CardsFor(host string) []RemoteCard {
 	}
 	var out []RemoteCard
 	for _, c := range registry.Build(b.allSpecs(), live, m.Home) {
-		if c.Host != nil || !shared[c.Address] {
+		if c.Host != nil || !(all || shared[c.Address]) {
 			continue
 		}
 		rc := RemoteCard{Name: c.Name, Kind: string(c.Kind), Harness: c.Harness, Lifecycle: c.Lifecycle, Inbound: c.Inbound,

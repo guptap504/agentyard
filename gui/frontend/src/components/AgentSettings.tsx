@@ -18,17 +18,20 @@ import { SettingsTabs } from "./SettingsTabs";
 export function AgentSettings() {
   const name = useStore((s) => s.settingsFor);
   const meshFile = useStore((s) => s.snap?.mesh_file ?? "mesh.yaml");
+  const [st, setSt] = useState<Settings | null>(null);
+  // An agent on another machine is set there: its machine's options, and
+  // its neighbours there for reads.
+  const host = st?.host ?? "";
   const others = useStore((s) =>
     agents(s)
-      .filter((a) => a.kind === "project" && !a.host && a.name !== s.settingsFor)
+      .filter((a) => a.kind === "project" && (a.host ?? "") === host && a.address !== s.settingsFor && a.name !== s.settingsFor)
       .map((a) => a.name),
   );
-  const [st, setSt] = useState<Settings | null>(null);
   const [init, setInit] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState("agent");
-  const { machine, loaded, err: machineErr } = useMachine("", !!name && !!st && !st.remote);
+  const { machine, loaded, err: machineErr } = useMachine(host, !!name && !!st && !st.remote);
 
   useEffect(() => {
     setSt(null);
@@ -108,14 +111,14 @@ export function AgentSettings() {
               )}
             </SheetTitle>
             <SheetDescription>
-              Its own keys in {meshFile}. "Default" leaves a key unset, so the project's .smolmesh.yaml or your mesh defaults apply.
+              Its own keys in {host ? `${host}'s mesh.yaml` : meshFile}. "Default" leaves a key unset, so the project's .smolmesh.yaml or your mesh defaults apply.
             </SheetDescription>
           </SheetHeader>
           <div className="min-h-0 flex-1 overflow-y-auto px-4">
             {!st && !err && <Loader2 className="animate-spin text-muted-foreground" />}
             {st?.remote && (
-              <Note tone="info" icon={Globe} title={`${name} runs on another host`}>
-                Edit it there: that machine's mesh.yaml configures it.
+              <Note tone="info" icon={Globe} title={`${name} runs on ${st.host || "another machine"}, which isn't linked now`}>
+                Its settings are in that machine's mesh.yaml: they show here while it's linked (Machines says why it isn't).
               </Note>
             )}
             {st && !st.remote && (

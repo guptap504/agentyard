@@ -100,6 +100,30 @@ func AttachSSHArgs(h config.Host, agent, window string, readOnly bool, detachKey
 	return append(args, "--", target, strings.Join(cmd, " ")), nil
 }
 
+// TunnelSSHArgs is the ssh command line that forwards local, a unix
+// socket here, to remote on the host: its Rex server's socket (or
+// host:port), so the app can show that host's terminals. No command runs
+// there (-N); a forward that can't be set up fails ssh at once.
+func TunnelSSHArgs(h config.Host, local, remote string) ([]string, error) {
+	u, err := url.Parse(h.URL)
+	if err != nil || u.Scheme != "ssh" || u.Hostname() == "" {
+		return nil, fmt.Errorf("hosts.%s: %q is not an ssh:// URL", h.Name, h.URL)
+	}
+	args := []string{"-N", "-T", "-e", "none",
+		"-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none",
+		"-o", "ExitOnForwardFailure=yes", "-o", "StreamLocalBindUnlink=yes",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=10"}
+	if p := u.Port(); p != "" {
+		args = append(args, "-p", p)
+	}
+	args = append(args, h.SSHArgs...)
+	target := u.Hostname()
+	if u.User != nil && u.User.Username() != "" {
+		target = u.User.Username() + "@" + target
+	}
+	return append(args, "-L", local+":"+remote, "--", target), nil
+}
+
 // RemoteCommand is what sshd runs on the host, through the user's login
 // shell (bash, zsh or fish): `smolmesh link --stdio --autostart`.
 func RemoteCommand(h config.Host) string {

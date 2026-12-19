@@ -268,7 +268,7 @@ func TestRemoteCards(t *testing.T) {
 	h.up("backend")
 	// What devbox may see: backend (trainer@devbox's peer), not frontend.
 	var names []string
-	for _, c := range h.b.CardsFor("devbox") {
+	for _, c := range h.b.CardsFor("devbox", false) {
 		names = append(names, c.Name)
 		if c.Name == "backend" && c.State != state.Idle {
 			t.Errorf("backend card %+v", c)
@@ -276,6 +276,14 @@ func TestRemoteCards(t *testing.T) {
 	}
 	if !slices.Equal(names, []string{"backend"}) {
 		t.Errorf("shared with devbox: %v", names)
+	}
+	// Its owner, who dialled in as this host's user, sees every agent.
+	names = nil
+	for _, c := range h.b.CardsFor("devbox", true) {
+		names = append(names, c.Name)
+	}
+	if !slices.Contains(names, "backend") || !slices.Contains(names, "frontend") {
+		t.Errorf("shared with the owner: %v", names)
 	}
 
 	if l := h.rlive("trainer@devbox"); l.State != state.Unknown || l.StateReason != state.ReasonLinkDown {

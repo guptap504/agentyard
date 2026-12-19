@@ -17,6 +17,15 @@ import (
 	"github.com/smolmesh/smolmesh/internal/wire"
 )
 
+// testManage is what the test daemons answer manage requests with (the
+// CLI's in a real one).
+var testManage = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	if method == "echo" {
+		return map[string]any{"method": method, "params": params}, nil
+	}
+	return nil, fmt.Errorf("unknown request %s", method)
+}
+
 // unixConn is a link straight into another daemon's link socket: what
 // ssh … smolmesh link --stdio amounts to, without ssh.
 type unixConn struct{ net.Conn }
@@ -127,6 +136,31 @@ peers:
 	if err != nil || or.RemoteHost != "b" || or.RemoteURL != "ssh://me@b" || or.Session != "y" {
 		t.Errorf("open y@b = %+v, %v", or, err)
 	}
+	// Stop, start and manage y@b from A: B does them.
+	if err := a.d.Stop(ctx, "y@b"); err != nil {
+		t.Fatalf("stop y@b: %v", err)
+	}
+	waitUntil(t, "y stopped on B", 10*time.Second, func() bool {
+		lb, _ := b.d.Broker.Live(ctx)
+		return lb["y"].State == "stopped"
+	})
+	if res, err := a.d.Up(ctx, []string{"y@b"}); err != nil || res["y@b"] != "starting" {
+		t.Errorf("up y@b = %v, %v", res, err)
+	}
+	waitUntil(t, "y running on B", 10*time.Second, func() bool {
+		lb, _ := b.d.Broker.Live(ctx)
+		return lb["y"].State == "idle"
+	})
+	if raw, err := a.d.Manage(ctx, "b", "echo", json.RawMessage(`{"x":1}`)); err != nil || !strings.Contains(string(raw), `"x":1`) {
+		t.Errorf("manage: %s, %v", raw, err)
+	}
+	if _, err := a.d.Manage(ctx, "nowhere", "echo", nil); err == nil {
+		t.Error("managed a host that isn't in mesh.yaml")
+	}
+	if _, err := b.d.Manage(ctx, "a", "echo", nil); err == nil || !strings.Contains(err.Error(), "dialled in") {
+		t.Errorf("B managed A, which dials it: %v", err)
+	}
+
 	// B didn't dial, so it can't open A's agents.
 	if _, err := b.d.Open(ctx, "x@a"); err == nil || !strings.Contains(err.Error(), "dialled in") {
 		t.Errorf("open x@a from B: %v", err)

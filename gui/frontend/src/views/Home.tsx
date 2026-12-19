@@ -1,4 +1,4 @@
-import { AlertTriangle, FolderPlus, Play, ShieldOff } from "lucide-react";
+import { AlertTriangle, FolderPlus, Play, Server, ShieldOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
@@ -15,6 +15,7 @@ import { AdminSteps, adminSteps, sandboxLabel, useMachine } from "@/components/s
 // smolmesh wants you to know.
 export function Home() {
   const list = useStore((s) => agents(s));
+  const links = useStore((s) => (s.snap?.links ?? []).filter((l) => l.dials));
   const snap = useStore((s) => s.snap);
   const need = list.filter((a) => a.attention !== "");
   const warnings = snap?.warnings ?? [];
@@ -43,9 +44,16 @@ export function Home() {
             <p className="mb-4 text-sm text-muted-foreground">
               Add a project folder: smolmesh gives it a coding agent{loaded && machine.default !== "none" ? ` in its own ${sandboxLabel(machine, machine.default).toLowerCase()}` : ""}, with your login reused.
             </p>
-            <Button onClick={() => set({ addOpen: true })}>
-              <FolderPlus /> Add a project
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button onClick={() => set({ addOpen: true, addHost: "" })}>
+                <FolderPlus /> Add a project
+              </Button>
+              {links.map((l) => (
+                <Button key={l.host} variant="outline" disabled={!l.up} title={l.up ? undefined : `${l.host} isn't linked`} onClick={() => set({ addOpen: true, addHost: l.host })}>
+                  <Server /> On {l.host}
+                </Button>
+              ))}
+            </div>
           </div>
         )}
 

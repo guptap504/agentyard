@@ -147,7 +147,7 @@ export function Palette() {
             </CommandItem>
             <CommandItem
               value="add a project folder"
-              onSelect={run(() => set({ addOpen: true }))}
+              onSelect={run(() => set({ addOpen: true, addHost: "" }))}
             >
               <FolderPlus /> Add a project…{" "}
               <CommandShortcut>{label("add-project")}</CommandShortcut>

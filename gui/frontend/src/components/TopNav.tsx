@@ -1,13 +1,20 @@
 // TopNav is the app-wide views, at the right end of every view's top bar:
-// Messages (with the count held for you), Activity, Peers and Machines.
-import { Activity, Inbox, Network, Server, type LucideIcon } from "lucide-react";
+// Agents (the home view, and each agent's own), Messages (with the count
+// held for you), Activity, Peers and Machines.
+import { Activity, Bot, Inbox, Network, Server, type LucideIcon } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { show, useStore } from "@/lib/store";
 
-type Kind = "messages" | "activity" | "peers" | "machines";
+type Kind = "home" | "messages" | "activity" | "peers" | "machines";
 
 const items: { kind: Kind; icon: LucideIcon; label: string; tip: string }[] = [
+  {
+    kind: "home",
+    icon: Bot,
+    label: "Agents",
+    tip: "Your agents: pick one in the sidebar",
+  },
   {
     kind: "messages",
     icon: Inbox,
@@ -40,14 +47,14 @@ export function TopNav({ className }: { className?: string }) {
   return (
     <nav className={cn("flex shrink-0 items-center gap-0.5 [--wails-draggable:no-drag]", className)} aria-label="Views">
       {items.map(({ kind, icon: Icon, label, tip }) => {
-        const on = view === kind;
+        const on = view === kind || (kind === "home" && view === "agent");
         const badge = kind === "messages" && held > 0 ? held : 0;
         return (
           <Tooltip key={kind}>
             <TooltipTrigger
               render={
                 <button
-                  onClick={() => show(on ? { kind: "home" } : { kind })}
+                  onClick={() => show(on || kind === "home" ? { kind: "home" } : { kind })}
                   aria-pressed={on}
                   className={cn(
                     "relative flex h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors",

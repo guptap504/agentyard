@@ -1,4 +1,4 @@
-import { Monitor, Plus, Server, Settings2 } from "lucide-react";
+import { FolderPlus, Monitor, Plus, Server, Settings2 } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -28,14 +28,18 @@ export function AppSidebar() {
   const need = list.filter((a) => a.attention !== "").length;
   const links = useStore((s) => s.snap?.links ?? []);
   const gs = groups(list);
-  // Linked machines with no agents yet get a group too, for their sheet.
+  // This computer always comes first, and linked machines with no agents
+  // yet get a group too: each is where a project can be added.
+  if (!gs.some((g) => g.host === "")) gs.unshift({ host: "", agents: [] });
   for (const l of links) if (l.host && !gs.some((g) => g.host === l.host)) gs.push({ host: l.host, agents: [] });
 
   return (
     <Sidebar variant="sidebar" collapsible="offcanvas">
       <SidebarHeader className="pt-10">
         <div className="flex items-center justify-between px-2">
-          <span className="text-sm font-semibold tracking-tight">smolmesh</span>
+          <button onClick={() => show({ kind: "home" })} className="text-sm font-semibold tracking-tight [--wails-draggable:no-drag]" title="Agents">
+            smolmesh
+          </button>
           {need > 0 && (
             <Tooltip>
               <TooltipTrigger
@@ -58,16 +62,6 @@ export function AppSidebar() {
 
       <SidebarContent>
 
-        {gs.length === 0 && (
-          <SidebarGroup>
-            <SidebarGroupLabel>Agents</SidebarGroupLabel>
-            <SidebarGroupAction title="Add a project" onClick={() => set({ addOpen: true })}>
-              <Plus />
-            </SidebarGroupAction>
-            <p className="px-2 text-xs text-muted-foreground">No projects yet. Add a project folder to get its agent.</p>
-          </SidebarGroup>
-        )}
-
         {gs.map((g) => (
           <SidebarGroup key={g.host}>
             <SidebarGroupLabel className="gap-1.5">
@@ -75,7 +69,7 @@ export function AppSidebar() {
               {g.host === "" ? "This computer" : g.host}
             </SidebarGroupLabel>
             {g.host === "" ? (
-              <SidebarGroupAction title={`Add a project (${label("add-project")})`} onClick={() => set({ addOpen: true })}>
+              <SidebarGroupAction title={`Add a project (${label("add-project")})`} onClick={() => set({ addOpen: true, addHost: "" })}>
                 <Plus />
               </SidebarGroupAction>
             ) : (
@@ -93,6 +87,17 @@ export function AppSidebar() {
                 {g.agents.map((a) => (
                   <AgentItem key={a.address} a={a} active={view.kind === "agent" && view.agent === a.address} />
                 ))}
+                {g.agents.length === 0 && (
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      onClick={() => set({ addOpen: true, addHost: g.host })}
+                      className="text-muted-foreground"
+                      title={g.host ? `Add a project folder on ${g.host}: its agent runs there` : "Add a project folder: its agent runs here"}
+                    >
+                      <FolderPlus /> Add a project…
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )}
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>

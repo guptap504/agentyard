@@ -130,7 +130,7 @@ export function runAction(a: Action) {
       show({ kind: "activity" });
       break;
     case "add-project":
-      set({ addOpen: true });
+      set({ addOpen: true, addHost: "" });
       break;
     default: {
       const m = /^window-(\d+)$/.exec(a);

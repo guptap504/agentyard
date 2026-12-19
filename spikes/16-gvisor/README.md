@@ -369,6 +369,21 @@ Workarounds, none tested (deliberately):
 
 **So on stock Ubuntu 24.04+, smolmesh must detect the restriction and ask for a one-time admin step.** The detection is: `sysctl kernel.apparmor_restrict_unprivileged_userns` is 1 and `unshare -Ur true` fails. The admin step is a runsc AppArmor profile, or kvm group membership. There's no silent rootless path.
 
+## 9. A non-root agent (2026-12-19, orb, runsc release-20261214.0)
+
+Can the agent run as `agent` (uid 1000) in a rootless sandbox and still create files in `/workspace`? No: every way tried fails. The test used a `debian:trixie-slim` rootfs, a `/workspace` bind owned by the ssh user (uid 0 inside), and `mkbundle.py`.
+
+| Tried | Result |
+|---|---|
+| OCI `uidMappings` for the container (§3) | the gofer can't start: only the caller's uid can be mapped |
+| A nested user namespace inside gVisor (`unshare -U`), agent 1000 → the sandbox's 0 | gVisor refuses any `uid_map` whose parent id is 0, even with CAP_SETUID and CAP_SYS_ADMIN (`1000 0 1`, `0 0 1`: EPERM; `1000 1000 1`, `0 1000 1`: ok). `gid_map 1000 0 1` is allowed |
+| uid 1000 with CAP_DAC_OVERRIDE and CAP_FOWNER (ambient) | existing files can be changed, but creating a file or folder fails with `Invalid argument`: the gofer can't give it to uid 1000, which isn't mapped on the host |
+| An id-mapped `/workspace` mount (OCI 1.1 `uidMappings` on the mount, hostID 0 or 501) | runsc makes it on the host: `failed to start helper process for userns unshare: fork/exec /proc/self/exe: operation not permitted`. The bare `idmap` option is ignored |
+
+Neither `newuidmap` nor a subuid range exists on orb (wtt has both). Mapping more than the one uid takes a host userns made through `newuidmap`, as rootless Podman makes for runsc, and that takes the `uidmap` package and a subuid entry, installed by an admin.
+
+What does work rootless: the agent stays uid 0 but holds **no capabilities** (empty bounding set, `no_new_privs`). It owns every file it needs (they're all the sandbox's 0), and it can't setuid, chown, or bypass permissions. Tools still see uid 0.
+
 ## Answers
 
 | Question | Answer |

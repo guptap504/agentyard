@@ -161,9 +161,9 @@ export function NotRunning({ name }: { name: string }) {
           {a.path && <span className="block font-mono text-xs">{a.path}</span>}
         </p>
 
-        {a.state === "error" && a.state_reason && !starting && (
-          <div className="mb-4 rounded-md border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-200">
-            {a.state_reason}
+        {a.state === "error" && (a.start_error || a.state_reason) && !starting && (
+          <div className="mb-4 rounded-md border border-red-500/40 bg-red-500/10 p-3 text-sm whitespace-pre-wrap text-red-200 select-text">
+            {a.start_error || a.state_reason}
           </div>
         )}
         {err && !starting && (

@@ -109,6 +109,7 @@ func AuditFile(dir string) string { return filepath.Join(dir, "audit.db") }
 // Daemon is a running daemon: control.Daemon plus control.Lifecycle.
 type Daemon struct {
 	*broker.Broker
+	rex     driver.Rex // the Rex server agents run on (its own, or a test's)
 	o       Options
 	log     *slog.Logger
 	hub     *progress.Hub
@@ -326,6 +327,7 @@ func Run(ctx context.Context, o Options) error {
 		bcfg.GVisorEnv = ge
 	}
 	o.Drivers.apply(&bcfg)
+	d.rex = bcfg.Rex // the one it runs agents on, for rexEndpoint
 	b, err := broker.New(bcfg)
 	if err != nil {
 		return err

@@ -45,6 +45,9 @@ type Card struct {
 	// start_timeout for error, start_dialog or no_input_box for blocked.
 	// Null otherwise, and when there's no daemon.
 	StateReason *string `json:"state_reason"`
+	// StartError is why its last start failed, in words, while it waits
+	// for that to be fixed ("" otherwise).
+	StartError string `json:"start_error,omitempty"`
 	// Changes are what its spec changed since it started, while it's
 	// stale ("model haiku → sonnet", "egress +github.com"). NewVM says
 	// why applying them takes a new VM; empty: a restart keeps its VM and
@@ -241,6 +244,7 @@ func (c Card) WithLive(l Live) Card {
 	}
 	c.Stale, c.Inbox, c.Task, c.Trace, c.UpdatedAt = l.Stale, l.Inbox, l.Task, l.Trace, l.UpdatedAt
 	c.StateReason = ptr(string(l.StateReason))
+	c.StartError = l.StartError
 	c.Changes, c.NewVM = l.Changes, l.NewVM
 	if r := l.Remote; r != nil {
 		if r.Description != "" {

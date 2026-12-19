@@ -13,6 +13,7 @@ import (
 
 	"github.com/smolmesh/smolmesh/internal/config"
 	"github.com/smolmesh/smolmesh/internal/control"
+	"github.com/smolmesh/smolmesh/internal/driver"
 	"github.com/smolmesh/smolmesh/internal/link"
 	"github.com/smolmesh/smolmesh/internal/wire"
 )
@@ -204,5 +205,24 @@ peers:
 	}
 	if !strings.Contains(a.log.String(), "forwarded a short-lived Claude access token") || strings.Contains(a.log.String()+b.log.String(), "fake-access-token") {
 		t.Errorf("logs: the forward isn't logged, or the token is\n%s", a.log)
+	}
+}
+
+type endpointRex struct{ driver.Rex }
+
+func (endpointRex) Endpoint(context.Context) (string, error) {
+	return "unix:///run/user/1000/rex/server.sock", nil
+}
+
+// With no -S, the address of the Rex server its agents run on comes from
+// the driver the daemon built itself (Options.Drivers is only a test's).
+func TestRexEndpointOfTheDaemonsOwnDriver(t *testing.T) {
+	d := &Daemon{rex: endpointRex{}}
+	if got := d.rexEndpoint(context.Background()); got != "unix:///run/user/1000/rex/server.sock" {
+		t.Errorf("endpoint %q", got)
+	}
+	d = &Daemon{o: Options{RexServer: "unix:///x.sock"}, rex: endpointRex{}}
+	if got := d.rexEndpoint(context.Background()); got != "unix:///x.sock" {
+		t.Errorf("with -S: %q", got)
 	}
 }

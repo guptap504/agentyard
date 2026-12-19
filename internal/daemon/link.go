@@ -343,10 +343,7 @@ func (d *Daemon) rexEndpoint(ctx context.Context) string {
 	if d.o.RexServer != "" {
 		return d.o.RexServer
 	}
-	if d.o.Drivers == nil {
-		return ""
-	}
-	if e, ok := d.o.Drivers.Rex.(interface {
+	if e, ok := d.rex.(interface {
 		Endpoint(context.Context) (string, error)
 	}); ok {
 		if addr, err := e.Endpoint(ctx); err == nil {
@@ -379,7 +376,7 @@ func (l *linkLocal) Cards(host string, owner bool) []link.Card {
 	for _, c := range l.d.Broker.CardsFor(host, owner) {
 		lc := link.Card{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
-			State: string(c.State), StateReason: string(c.Reason), Stale: c.Stale, UpdatedAt: c.UpdatedAt}
+			State: string(c.State), StateReason: string(c.Reason), StartError: c.StartError, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
 		if c.Inbox != nil {
 			lc.Inbox = &link.Inbox{Queued: c.Inbox.Queued, AwaitingAccept: c.Inbox.AwaitingAccept, AwaitingApproval: c.Inbox.AwaitingApproval}
 		}
@@ -399,7 +396,7 @@ func (l *linkLocal) PeerCards(host string, cards []link.Card) {
 	for _, c := range cards {
 		rc := broker.RemoteCard{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
-			State: state.State(c.State), Reason: state.Reason(c.StateReason), Stale: c.Stale, UpdatedAt: c.UpdatedAt}
+			State: state.State(c.State), Reason: state.Reason(c.StateReason), StartError: c.StartError, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
 		if c.Inbox != nil {
 			rc.Inbox = &registry.Inbox{Queued: c.Inbox.Queued, AwaitingAccept: c.Inbox.AwaitingAccept, AwaitingApproval: c.Inbox.AwaitingApproval}
 		}

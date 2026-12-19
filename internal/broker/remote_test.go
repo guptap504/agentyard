@@ -293,6 +293,11 @@ func TestRemoteCards(t *testing.T) {
 	if l := h.rlive("trainer@devbox"); l.StateReason != state.ReasonNotShared {
 		t.Errorf("up, no card: %+v", l)
 	}
+	// A start that failed there: the owner sees why, in words.
+	h.b.RemoteCards("devbox", []RemoteCard{{Name: "trainer", Kind: "project", Harness: "claude", State: state.Error, Reason: state.ReasonStartTimeout, StartError: "claude is up but waiting for you"}})
+	if l := h.rlive("trainer@devbox"); l.State != state.Error || l.StartError != "claude is up but waiting for you" {
+		t.Errorf("failed start there: %+v", l)
+	}
 	h.b.RemoteCards("devbox", []RemoteCard{{Name: "trainer", Kind: "project", Description: "Trains models.", Harness: "claude", State: state.Working, Task: "t-2@mac", Trace: "tr-1", Inbox: &registry.Inbox{Queued: 1}}})
 	l := h.rlive("trainer@devbox")
 	if l.State != state.Working || l.Remote == nil || l.Remote.Description != "Trains models." || *l.Task != "t-2@mac" || l.Inbox.Queued != 1 {

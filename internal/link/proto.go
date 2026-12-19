@@ -143,6 +143,7 @@ type Card struct {
 	RexSession       string     `json:"rex_session,omitempty"`
 	State            string     `json:"state"`
 	StateReason      string     `json:"state_reason,omitempty"`
+	StartError       string     `json:"start_error,omitempty"`
 	Stale            *bool      `json:"stale,omitempty"`
 	Inbox            *Inbox     `json:"inbox,omitempty"`
 	Task             *TaskRef   `json:"task,omitempty"`

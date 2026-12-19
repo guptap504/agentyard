@@ -25,6 +25,8 @@ type VM struct {
 	creates  [][]string
 	// Fail makes the named op ("create", "start", …) fail once.
 	Fail map[string]error
+	// MachineErr makes every Machine fail (smolvm isn't installed).
+	MachineErr error
 	// OnExec, if set, runs each Exec (without the lock) and is its result:
 	// a test plays what the command does in the VM.
 	OnExec func(name string, argv []string) error
@@ -85,6 +87,9 @@ func (v *VM) record(op, name string) error {
 func (v *VM) Machine(_ context.Context, name string) (driver.Machine, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.MachineErr != nil {
+		return driver.Machine{}, v.MachineErr
+	}
 	if m := v.machines[name]; m != nil {
 		c := *m
 		return c, nil

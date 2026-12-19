@@ -195,3 +195,19 @@ func TestGVisorAgentRunsOnTheGVisorDriver(t *testing.T) {
 		t.Errorf("a second start remade the sandbox (%d creates)", n)
 	}
 }
+
+// A dev container agent on a machine with no engine and no smolvm (civo:
+// unisolated, rootless Docker) doesn't stop the daemon starting: it's
+// stopped, and its start says why.
+func TestAnAgentThatCantRunHereDoesntStopTheDaemon(t *testing.T) {
+	var log eventLog
+	h := newHarness(t, withEvents(&log),
+		withMesh(strings.Replace(testMesh, "backend:  { path: $ROOT/backend", "backend:  { isolation: devcontainer, path: $ROOT/backend", 1)),
+		func(h *harness, c *Config) {
+			c.Isolation, c.HostUser = spec.IsolationNone, "civo"
+			h.vm.MachineErr = errors.New(`smolvm machine status: exec: "smolvm": executable file not found in $PATH`)
+		})
+	if st := h.state("backend"); st != "stopped" {
+		t.Errorf("state %s", st)
+	}
+}

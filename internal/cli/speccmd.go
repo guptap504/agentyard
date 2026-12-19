@@ -191,7 +191,7 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 	fmt.Fprintln(w, "\nspawn plan (what starting this agent from stopped would run)")
 	p := o.Plan
 	if p == nil {
-		fmt.Fprintf(w, "  none: %s\n", *o.PlanNote)
+		fmt.Fprintf(w, "  it can't start here: %s\n", *o.PlanNote)
 		return
 	}
 	fmt.Fprintf(w, "1. template %s\n", short(p.Template.Path))

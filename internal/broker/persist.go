@@ -223,7 +223,14 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	ctx := b.ctx
 	m, err := b.vmOf(a.spec).Machine(ctx, vmName(a.spec))
 	if err != nil {
-		return fmt.Errorf("broker: %s: %w", a.addr, err)
+		_, perr := spec.PlanSpawn(a.spec, b.planEnv())
+		if perr == nil {
+			return fmt.Errorf("broker: %s: %w", a.addr, err)
+		}
+		// It can't run here (no engine, a blocked sandbox), so it has no
+		// machine: it's stopped, and its start says why.
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, "it can't run on this machine, so it's stopped: "+perr.Error(), nil)
+		m = driver.Machine{Name: vmName(a.spec)}
 	}
 	blk := rec.Block
 	if b.unisolated(a.spec) {

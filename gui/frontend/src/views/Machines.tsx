@@ -47,8 +47,7 @@ export function Machines() {
       danger: true,
       run: async () => {
         try {
-          const refs = await Svc.RemoveHost(h.name);
-          toast.success(`Removed ${h.name}`, { description: refs?.length ? `Also from ${refs.join(", ")}.` : undefined });
+          await Svc.RemoveHost(h.name);
         } catch (e) {
           toast.error(`Couldn't remove ${h.name}`, { description: errText(e) });
         }

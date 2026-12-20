@@ -124,7 +124,6 @@ async function forget(ids: string[]) {
     const n = r?.removed?.length ?? 0;
     const kept = r?.kept ?? [];
     if (kept.length) toast.warning(n ? `Removed ${n}; kept ${kept.length}` : "Kept it", { description: kept.join("; ") });
-    else toast.success(n === 1 ? "Removed it" : `Removed ${n} tasks`);
   } catch (e) {
     toast.error("Couldn't remove it", { description: errText(e) });
   }
@@ -152,9 +151,8 @@ function Compose() {
     if (!to || !text.trim() || busy) return;
     setBusy(true);
     try {
-      const t = await Svc.Send(to, text);
-      setText("");
-      toast.success(`Sent to ${to}`, { description: `${t?.task_id}: its reply shows here when it's done.` });
+      await Svc.Send(to, text);
+      setText(""); // it's the newest line below, and its reply shows there
     } catch (e) {
       toast.error(`Couldn't send to ${to}`, { description: errText(e) });
     } finally {

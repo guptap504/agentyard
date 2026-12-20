@@ -308,6 +308,20 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 		return "back in the mesh (mesh.yaml reloaded)", "34"
 	case "agent_removed":
 		return "removed from the mesh (mesh.yaml reloaded)", "33"
+	case "peer_added":
+		return "may now send tasks to " + detailStr(d, "peer"), "34"
+	case "peer_removed":
+		return "may no longer send tasks to " + detailStr(d, "peer"), "33"
+	case "settings_changed":
+		var ch []string
+		if l, ok := d["changes"].([]any); ok {
+			for _, x := range l {
+				ch = append(ch, fmt.Sprint(x))
+			}
+		} else if l, ok := d["changes"].([]string); ok {
+			ch = l
+		}
+		return "settings changed: " + strings.Join(ch, "; "), "34"
 	case "agent_forgotten":
 		return "forgotten: no longer in mesh.yaml", "2"
 	case "listen_failed":

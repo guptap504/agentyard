@@ -2,6 +2,7 @@ package broker
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -251,5 +252,33 @@ func TestReloadOpensSocket(t *testing.T) {
 		if _, err := os.Stat(SocketPath(h.b.cfg.Dir, name)); !os.IsNotExist(err) {
 			t.Errorf("%s's socket is left after Close: %v", name, err)
 		}
+	}
+}
+
+// A reload records the links it makes or takes back and each agent's
+// changed settings, whatever edited mesh.yaml, so Activity shows them.
+func TestReloadAuditsLinksAndSettings(t *testing.T) {
+	h := newHarness(t)
+	m := parseMesh(t, h.root, strings.Replace(testMesh, "  backend:  { path: $ROOT/backend,", "  backend:  { path: $ROOT/backend, model: opus, inbound: queue,", 1))
+	m.Peers["infra"] = []string{"frontend"}
+	m.Peers["backend"] = []string{"frontend"} // takes back backend → infra
+	h.b.SetMesh(m)
+	var got []string
+	for _, k := range []string{"peer_added", "peer_removed", "settings_changed"} {
+		for _, e := range h.gitAudit(k) {
+			got = append(got, fmt.Sprintf("%s %s %v%v", k, e.Agent, e.Detail["peer"], e.Detail["changes"]))
+		}
+	}
+	want := []string{
+		"peer_added infra frontend<nil>",
+		"peer_removed backend infra<nil>",
+		"settings_changed backend <nil>[model (default) → opus inbound auto → queue]",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("audit:\n%s", strings.Join(got, "\n"))
+	}
+	h.b.SetMesh(m) // the same mesh again: nothing new
+	if n := len(h.gitAudit("peer_added")) + len(h.gitAudit("settings_changed")); n != 2 {
+		t.Errorf("a reload with no change audited again (%d)", n)
 	}
 }

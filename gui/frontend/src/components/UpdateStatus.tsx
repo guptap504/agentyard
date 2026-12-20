@@ -1,23 +1,14 @@
 // UpdateStatus is the self-updater in the sidebar's footer: a card when
-// an update is downloaded and ready, and a note once after updating.
-import { useEffect } from "react";
-import { toast } from "sonner";
+// an update is downloaded and ready.
 import { Button } from "@/components/ui/button";
 import { UpdateIcon } from "@/components/icons";
 import { Svc } from "@/lib/api";
 import { act } from "@/lib/act";
 import { useStore } from "@/lib/store";
 
-let toldUpdated = false;
 
 export function UpdateStatus() {
   const u = useStore((s) => s.snap?.update);
-  useEffect(() => {
-    if (u?.updated && !toldUpdated) {
-      toldUpdated = true;
-      toast.success(`Updated to agentyard ${u.current}`, { description: `From ${u.updated}. Agents kept running.` });
-    }
-  }, [u?.updated, u?.current]);
   if (u?.state !== "ready") return null;
   return (
     <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-amber-100">

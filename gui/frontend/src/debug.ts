@@ -17,6 +17,7 @@ w.__sm = store;
 w.__smTerms = describeTerminals;
 w.__smSvc = Svc;
 w.__smAct = act;
+w.__smEvents = Events;
 w.__smFocusLog = focusLog;
 w.__smLostContexts = () => widget.lostContexts;
 

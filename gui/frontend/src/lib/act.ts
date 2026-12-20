@@ -1,16 +1,16 @@
-// act runs a service call for a button: a toast while it runs if it's
-// slow, its outcome, and its error in words.
+// act runs a service call for a button. Only its failure is a toast, in
+// words: what it did shows where it happened (the agent's state, the
+// list) and in Activity. done is kept for callers' wording, unused here.
 import { toast } from "sonner";
 import { errText } from "./api";
 
-export async function act<T>(what: string, fn: () => Promise<T>, done?: (r: T) => string | void): Promise<T | undefined> {
-  const id = toast.loading(what + "…");
+// Notifications are for what needs you: an error, an agent that's
+// blocked or failed, a task held for your approval. Everything else is
+// in Activity.
+export async function act<T>(what: string, fn: () => Promise<T>, _done?: (r: T) => string | void): Promise<T | undefined> {
+  const id = "act:" + what;
   try {
-    const r = await fn();
-    const msg = done?.(r);
-    if (msg) toast.success(msg, { id });
-    else toast.dismiss(id);
-    return r;
+    return await fn();
   } catch (e) {
     const text = errText(e);
     // An error stays until closed, its text can be selected, and Copy
@@ -40,5 +40,4 @@ export async function copyText(text: string) {
     document.execCommand("copy");
     ta.remove();
   }
-  toast.success("Copied", { duration: 1500 });
 }

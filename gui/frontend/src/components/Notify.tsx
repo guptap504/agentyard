@@ -19,16 +19,19 @@ import {
   windowAt,
 } from "@/lib/store";
 
-// useNotifications turns the service's events into toasts: an agent that
-// finished while you looked elsewhere, one that's blocked, and tasks held
-// for you.
+// useNotifications turns the service's events into toasts, only for what
+// needs you: an agent that's blocked or failed, and tasks held for you.
+// The rest (an agent finishing, a link made) is in Activity, and a
+// finished agent is marked in the sidebar.
 export function useNotifications() {
   useEffect(() => {
     const offs = [
-      on<string>("agent-done", (name) =>
-        toast(`${name} finished`, {
-          description: "It's idle at its prompt.",
-          action: { label: "Show", onClick: () => show({ kind: "agent", agent: name }) },
+      on<{ agent: string; why: string }>("agent-error", ({ agent, why }) =>
+        toast.error(`${agent} failed`, {
+          id: "error:" + agent,
+          description: why || "Its page says why.",
+          action: { label: "Show", onClick: () => show({ kind: "agent", agent }) },
+          duration: Infinity,
         }),
       ),
       on<string>("agent-blocked", (name) => {

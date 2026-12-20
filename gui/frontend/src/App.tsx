@@ -81,7 +81,7 @@ export default function App() {
         <HostSheet />
       </Boundary>
       <ConfirmHost />
-      <Toaster position="bottom-left" theme="dark" richColors closeButton />
+      <Toaster position="bottom-right" theme="dark" richColors closeButton />
     </TooltipProvider>
   );
 }

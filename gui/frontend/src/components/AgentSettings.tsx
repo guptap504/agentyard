@@ -1,12 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { AlertTriangle, Globe, Loader2, SlidersHorizontal } from "lucide-react";
 import { IsolationIcon } from "@/components/icons";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Svc, errText, type Settings } from "@/lib/api";
-import { agent, agents, getState, set, useStore } from "@/lib/store";
-import { restartWhenStale } from "./AgentMenu";
+import { agents, set, useStore } from "@/lib/store";
 import { ErrorBox, Note } from "./fields";
 import { isoIcon, isolationOf, keyRefProblem, needsAuth, sandboxLabel, useMachine } from "./setup";
 import { SettingsTabs } from "./SettingsTabs";
@@ -76,15 +74,7 @@ export function AgentSettings() {
     };
     try {
       await Svc.SaveSettings(name, next);
-      const a = agent(name, getState());
-      close();
-      if (a?.running)
-        toast.success(`Saved ${name}'s settings`, {
-          description: "They apply when it restarts; its page says whether that keeps its VM.",
-          action: { label: "Restart now", onClick: () => restartWhenStale(name) },
-          duration: 15000,
-        });
-      else toast.success(`Saved ${name}'s settings`);
+      close(); // a running agent's page says what changed, and offers the restart
     } catch (e) {
       setErr(errText(e));
     } finally {

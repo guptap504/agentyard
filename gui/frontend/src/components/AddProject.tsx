@@ -261,10 +261,7 @@ export function AddProject() {
       return;
     }
     setBusy(false);
-    toast.success(`Added ${n}: starting it`, {
-      description: vmLess ? `It runs on ${host || "this machine"}, as you, with no isolation.` : `Its first start builds its template${host ? ` on ${host}` : ""} (about a minute).`,
-    });
-    close();
+    close(); // its page shows the start, step by step
     // Adding it here means using it: start it and show the steps.
     setTimeout(() => {
       show({ kind: "agent", agent: n });

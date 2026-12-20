@@ -65,7 +65,6 @@ export function MachineBody({ host, m, onForwarded }: { host: string; m: Machine
     setBusy(true);
     try {
       await Svc.ForwardLogin(host, on);
-      toast.success(on ? `${self} forwards its Claude login to ${host}` : `${host} no longer gets ${self}'s login`);
       onForwarded(on);
     } catch (e) {
       toast.error(errText(e));

@@ -206,6 +206,7 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 
 	var ch MeshChange
 	b.mu.Lock()
+	old := b.cur.Load()
 	b.cur.Store(m)
 	var specs []*spec.Spec
 	seen := map[string]bool{}
@@ -282,6 +283,9 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 	}
 	for _, addr := range ch.Stale {
 		b.note(addr, progress.OpState, progress.StepState, "stale (spec changed): it runs the spec it started with; agentyard restart "+addr+" applies the new one", map[string]any{"change": "stale"})
+	}
+	if old != m { // after the adds and removals it follows from
+		b.auditMeshChange(old, m)
 	}
 	b.pruneLocked()
 	b.persistLocked()

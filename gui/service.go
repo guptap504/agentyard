@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,7 +30,7 @@ import (
 // (frontend/bindings); errors reject the call's promise with their text.
 //
 // It also pushes events: "snapshot" (the mesh changed), "progress" (a
-// daemon step), "agent-done", "agent-blocked" and "task-held" (for
+// daemon step), "agent-error", "agent-blocked" and "task-held" (for
 // toasts), and "term-end" (a terminal's window closed or its program
 // exited).
 type Service struct {
@@ -209,15 +210,26 @@ func (s *Service) refresh() Snapshot {
 	}
 	s.mu.Unlock()
 	snap.Update = s.upd.snapshot()
-	var done, blocked []string
+	var blocked []string
+	type failed struct {
+		Agent string `json:"agent"`
+		Why   string `json:"why"`
+	}
+	var errored []failed
 	var held []wire.Task
 	s.mu.Lock()
 	for _, c := range raw.Cards {
 		prev, seen := s.states[c.Address]
 		s.states[c.Address] = c.State
 		if seen && (prev == state.Working || prev == state.Waiting) && c.State == state.Idle && c.Address != s.viewing {
-			s.unseen[c.Address] = true
-			done = append(done, c.Address)
+			s.unseen[c.Address] = true // marked in the sidebar; not a notification
+		}
+		if seen && prev != state.Error && c.State == state.Error {
+			why := c.StartError
+			if why == "" && c.StateReason != nil {
+				why = strings.ReplaceAll(*c.StateReason, "_", " ")
+			}
+			errored = append(errored, failed{c.Address, why})
 		}
 		if seen && prev != state.Blocked && c.State == state.Blocked {
 			blocked = append(blocked, c.Address)
@@ -241,8 +253,8 @@ func (s *Service) refresh() Snapshot {
 	if changed {
 		s.emit("snapshot", snap)
 	}
-	for _, a := range done {
-		s.emit("agent-done", a)
+	for _, f := range errored {
+		s.emit("agent-error", f)
 	}
 	for _, a := range blocked {
 		s.emit("agent-blocked", a)

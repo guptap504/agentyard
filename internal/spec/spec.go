@@ -176,10 +176,11 @@ func (s *Spec) StateDir(dir string) string {
 }
 
 // Workdir is the agent's working directory in the VM: /workspace for a
-// project, /projects for an orchestrator.
+// project; for an orchestrator, which has no folder of its own and no copy
+// of its projects (it asks their agents), its home.
 func (s *Spec) Workdir() string {
 	if s.Kind == KindOrchestrator {
-		return "/projects"
+		return OrchestratorWorkdir
 	}
 	return "/workspace"
 }
@@ -422,7 +423,10 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 	}
 	s.Guardrails = m.Guardrails
 
-	for _, name := range append(append([]string{}, s.Reads...), s.Coordinates...) {
+	// Only reads are shared. An orchestrator's projects aren't: it asks
+	// their agents, so it can coordinate any number of them (a microVM
+	// shares at most MaxVMMounts folders).
+	for _, name := range s.Reads {
 		p := m.Project(name)
 		if p == nil || p.Host != "" {
 			continue

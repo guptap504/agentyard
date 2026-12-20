@@ -92,7 +92,7 @@ export const isoIcon: Record<string, LucideIcon> = { vm: MicroVMIcon, gvisor: GV
 // show the admin step that would make them available, which agentyard
 // never runs.
 // folder, when given, names what the sandbox gets in place of "its project
-// folder" (an orchestrator has none: it reads its projects).
+// folder" (an orchestrator has none: it asks its projects' agents).
 export function IsolationPicker({ machine, value, onChange, loaded, folder }: { machine: Machine; value: string; onChange: (v: string) => void; loaded: boolean; folder?: string }) {
   const boxes = machine.sandboxes ?? [];
   const eff = isolationOf(machine, value);

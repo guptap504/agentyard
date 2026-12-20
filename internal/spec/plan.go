@@ -429,11 +429,6 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 			create = append(create, "-v", path+":/peers/"+r+":ro")
 		}
 	}
-	for _, c := range s.Coordinates {
-		if path, ok := s.ReadPaths[c]; ok {
-			create = append(create, "-v", path+":/projects/"+c+":ro")
-		}
-	}
 	if len(tools) > 0 {
 		// Every layer folder is mounted, read-only; the agent's PATH picks
 		// its own. Login shells reset PATH, so AGENTYARD_PATH puts them back
@@ -448,6 +443,9 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		for _, e := range lenv {
 			create = append(create, "-e", e)
 		}
+	}
+	if err := checkMounts(s, create); err != nil {
+		return nil, err
 	}
 	gitName := s.Address() + " (agentyard)"
 	gitEmail := vm + "@agentyard.invalid"

@@ -292,7 +292,7 @@ Host (macOS, Apple Silicon)
 └── smolvm machines
     ├── frontend-agent: /workspace ← ~/code/frontend  ·  /peers/backend ← ~/code/backend (ro, optional)
     ├── backend-agent:  /workspace ← ~/code/backend
-    └── lead-agent:     /projects/* ← all coordinated projects (ro)
+    └── lead-agent:     no project folders (it asks its projects' agents)
         each: /run/agentyard.sock · agentyard-guest (MCP + hooks) · harness
 ```
 
@@ -651,7 +651,7 @@ windows:                           # Rex windows besides `agent`; all run in the
 - **List keys union across layers.** Defaults, then repo spec, then mesh override, for `egress`, `ports`, `mcp` and `init`. A mesh override can remove entries with `egress_remove: [...]`. `agentyard spec` shows the source of every entry. `agentyard add`, and any later change to a repo's requested `egress` or `mcp`, lists the additions for you to see before the next spawn.
 - **Default `permissions: skip`.** An unattended worker must not block at its first prompt. Skipping is rendered together with `disableAutoMode: "disable"` (§2.1).
 - **`session: resume`** passes `--continue` only when the agent's state dir already has a conversation.
-- **Orchestrators** take the same override keys as projects, minus `reads` and `land`. They use Rex session `mesh` with one window per orchestrator, and mount `/projects/*` read-only.
+- **Orchestrators** take the same override keys as projects, minus `reads` and `land`. They use Rex session `mesh` with one window per orchestrator. They mount none of their projects: a microVM boots with at most 11 shared folders, and an orchestrator of many projects would pass that, so it asks their agents instead. It works in `/home/agent`.
 - **Start timers are the broker's.** No SessionStart within 10 s means `error`. A SessionStart with no empty input box within 5 s means `blocked`.
 - **`unknown` carries a reason** (`broker_restart`, `signals_disagree` or `daemon_down`), shown by `list --json`.
 - **Toolchain detection** (`add`, `detect`):
@@ -1091,7 +1091,7 @@ Each one is settled at the point named in brackets.
    - Every inbound task is checkpointed first (`refs/agentyard/checkpoints/<task>`), and the reply carries the commit SHA, so `agentyard rollback` undoes it in one step.
    - The per-project opt-in `land: branch` lands on `agentyard/<task>` from the current HEAD. It isn't the default: it moves your checkout, so your editor's view switches branch, and a second task stacks on the first.
 4. **Orchestrator placement** [Phase 3]: **Decided: a VM with read-only mounts.**
-   - **Where it runs:** `lead` runs in `lead-agent`, with each coordinated project read-only at `/projects/<name>`. It has no `/workspace` and no write access, and its peers are its coordinates list.
+   - **Where it runs:** `lead` runs in `lead-agent`, in `/home/agent`, with none of its projects mounted (it asks their agents). It has no `/workspace` and no write access, and its peers are its coordinates list.
    - **Where you see it:** Rex session `mesh`, with one window per orchestrator. It never gets a Rex socket.
    - **How it changes anything:** every change goes through the project's own agent via `a2a_send_task`, so ACLs, approvals, checkpoints and guardrails all apply.
    - **Rejected:** the host, with full Rex access, because a Rex connection can drive any pane and run host programs (P8).

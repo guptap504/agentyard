@@ -191,8 +191,6 @@ func (b *Broker) brief(a *agent) string {
 			d += ": " + oneLine(ps.Description, 200)
 		}
 		switch {
-		case orch && mounted(p):
-			d += fmt.Sprintf(" (read-only at /projects/%s)", p)
 		case slices.Contains(s.Reads, p) && mounted(p):
 			d += fmt.Sprintf(" (its repo is mounted read-only at /peers/%s: read, build and run it there)", p)
 		case host && slices.Contains(s.Reads, p) && s.ReadPaths[p] != "":
@@ -203,7 +201,7 @@ func (b *Broker) brief(a *agent) string {
 	var w strings.Builder
 	fmt.Fprintf(&w, "agentyard brief (replaces any earlier agentyard brief): you are `%s`", s.Name)
 	if orch {
-		w.WriteString(", an orchestrator in a agentyard mesh of project agents. You have no project of your own: the projects you coordinate are mounted read-only at /projects/<name>. Read them to plan, but you can't change them; their agents make every change.")
+		w.WriteString(", an orchestrator in a agentyard mesh of project agents. You have no project of your own, and no copy of the projects you coordinate: their agents know their code. To learn how a project works, ask its agent with a2a_send_task; to change one, delegate the change to its agent.")
 	} else {
 		where := "/workspace"
 		if host {
@@ -227,7 +225,7 @@ func (b *Broker) brief(a *agent) string {
 	}
 	fmt.Fprintf(&w, " Peers: %s.", strings.Join(peers, "; "))
 	if orch {
-		w.WriteString(" Plan across the projects, then delegate each change to its project's agent with a2a_send_task (peer, message), saying exactly what you need. When pieces of work are independent, send them in parallel: several a2a_send_task calls at once, or wait=false, in which case each reply is typed into your pane as a message when it arrives. When every reply is in, check the results under /projects and summarise them for the user." +
+		w.WriteString(" Plan across the projects, then delegate each change to its project's agent with a2a_send_task (peer, message), saying exactly what you need. When pieces of work are independent, send them in parallel: several a2a_send_task calls at once, or wait=false, in which case each reply is typed into your pane as a message when it arrives. When every reply is in, check the results against what you asked (ask an agent to show you, if you need to see code) and summarise them for the user." +
 			" The replies carry a summary, a commit, and any deviations or breaking changes: read those first.")
 	} else {
 		w.WriteString(" When your work needs a change in a peer's project, don't make it or work around it yourself: delegate it with the a2a_send_task tool (peer, message), saying exactly what you need. Use it too whenever the user asks you to ask, tell or check with a peer, or a question is best answered by the peer that owns that code. It waits for the reply by default; the reply carries a summary, a commit, and any deviations or breaking changes: read those first.")

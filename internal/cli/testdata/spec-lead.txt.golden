@@ -79,12 +79,9 @@ spawn plan (what starting this agent from stopped would run)
          --name lead-agent \
          --from $HOME/.agentyard/templates/d0c4282bbb9d.smolmachine \
          -u agent \
-         -w /projects \
+         -w /home/agent \
          -v $HOME/.agentyard/state/lead:/state \
          -v $HOME/.agentyard/guest:/opt/agentyard:ro \
-         -v $HOME/code/frontend:/projects/frontend:ro \
-         -v $HOME/code/backend:/projects/backend:ro \
-         -v $HOME/code/infra:/projects/infra:ro \
          -v $HOME/.agentyard/layers:/opt/layers:ro \
          -e PATH=/opt/layers/claude-2.1.351-arm64-b122f105/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
          -e AGENTYARD_PATH=/opt/layers/claude-2.1.351-arm64-b122f105/bin \
@@ -113,7 +110,7 @@ spawn plan (what starting this agent from stopped would run)
      $ smolvm machine start --name lead-agent
 3. render on the host, before the harness starts:
      ~/.agentyard/state/lead/claude/settings.json  (agentyard hooks (21 events), permission mode bypassPermissions)
-     ~/.agentyard/state/lead/claude/.claude.json  (merged into the existing file: onboarding done, /projects trusted, MCP servers)
+     ~/.agentyard/state/lead/claude/.claude.json  (merged into the existing file: onboarding done, /home/agent trusted, MCP servers)
      ~/.agentyard/state/lead/claude/.credentials.json  (subscription login with the placeholder as accessToken and no refresh token (re-rendered at every create))
 4. credentials (references only; agentyard reads the value on the host at spawn):
      AGENTYARD_CLAUDE_TOKEN for api.anthropic.com

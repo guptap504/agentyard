@@ -435,11 +435,6 @@ func sandboxBinds(s *Spec, env Env, state, guestDir string, tools []toollayer.La
 			binds = append(binds, [3]string{path, "/peers/" + r, "ro"})
 		}
 	}
-	for _, co := range s.Coordinates {
-		if path, ok := s.ReadPaths[co]; ok {
-			binds = append(binds, [3]string{path, "/projects/" + co, "ro"})
-		}
-	}
 	if len(tools) > 0 {
 		binds = append(binds, [3]string{filepath.Join(env.Dir, toollayer.Dir), toollayer.Mount, "ro"})
 	}

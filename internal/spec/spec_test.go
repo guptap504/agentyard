@@ -3,6 +3,7 @@ package spec
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -144,12 +145,12 @@ projects:
 orchestrator:
   lead: { coordinates: [a, t@devbox], model: opus }
 `
-	m, root := setup(t, mesh, map[string]string{"a": ""})
+	m, _ := setup(t, mesh, map[string]string{"a": ""})
 	lead := mustResolve(t, m, "lead")
 	if lead.Kind != KindOrchestrator || lead.RexSession() != "mesh" || lead.Model != "opus" || lead.Land != "" {
 		t.Errorf("lead = %+v", lead)
 	}
-	if !reflect.DeepEqual(lead.Peers, []string{"a", "t@devbox"}) || lead.ReadPaths["a"] != filepath.Join(root, "a") {
+	if !reflect.DeepEqual(lead.Peers, []string{"a", "t@devbox"}) || len(lead.ReadPaths) != 0 { // it asks its projects' agents
 		t.Errorf("lead peers %v paths %v", lead.Peers, lead.ReadPaths)
 	}
 	tr := mustResolve(t, m, "t@devbox")
@@ -370,14 +371,14 @@ orchestrator:
 		t.Fatal(err)
 	}
 	create := p.Instance.Recreate[1].String()
-	if !strings.Contains(create, "-w /projects -v /sm/state/lead:/state -v /sm/guest:/opt/agentyard:ro -v "+root+"/a:/projects/a:ro") || strings.Contains(create, ":/workspace") {
+	if !strings.Contains(create, "-w /home/agent -v /sm/state/lead:/state -v /sm/guest:/opt/agentyard:ro -v /sm/layers") || strings.Contains(create, root+"/a") || strings.Contains(create, ":/workspace") {
 		t.Errorf("lead create = %s", create)
 	}
 	if p.Rex.Session != "mesh" || p.Rex.Window != "lead" {
 		t.Errorf("lead rex = %+v", p.Rex)
 	}
-	if !strings.Contains(p.Render[1].Content, `"/projects"`) {
-		t.Errorf("lead trusts /projects: %s", p.Render[1].Content)
+	if !strings.Contains(p.Render[1].Content, `"/home/agent"`) {
+		t.Errorf("lead trusts /home/agent: %s", p.Render[1].Content)
 	}
 	if _, err := PlanSpawn(mustResolve(t, m, "t@devbox"), Env{}); !errors.Is(err, ErrRemote) {
 		t.Errorf("remote: %v", err)
@@ -520,7 +521,7 @@ func TestHasConversation(t *testing.T) {
 		t.Error("transcript under -workspace only")
 	}
 	s := &Spec{Name: "lead", Kind: KindOrchestrator}
-	if s.StateDir("/sm") != "/sm/state/lead" || s.Workdir() != "/projects" {
+	if s.StateDir("/sm") != "/sm/state/lead" || s.Workdir() != "/home/agent" {
 		t.Errorf("StateDir %s Workdir %s", s.StateDir("/sm"), s.Workdir())
 	}
 }
@@ -558,8 +559,8 @@ orchestrator:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := p.Instance.Recreate[1].String(); !strings.Contains(c, root+"/a:/projects/a:ro") || strings.Contains(c, "/projects/gone") {
-		t.Errorf("lead create = %s", c)
+	if c := p.Instance.Recreate[1].String(); strings.Contains(c, "/projects") || strings.Contains(c, root+"/a") {
+		t.Errorf("lead create = %s: an orchestrator's projects aren't shared", c)
 	}
 }
 
@@ -617,3 +618,50 @@ func TestPlanToolLayers(t *testing.T) {
 // Layer keys name the guest's architecture: pin it, so expected output is
 // the same on every host.
 func init() { toollayer.GuestArch = func() string { return "arm64" } }
+
+// smolvm boots a VM with at most MaxVMMounts shared folders. An
+// orchestrator shares none of its projects, so it may coordinate any
+// number; a project reading too many others is refused before smolvm is
+// asked, saying how many it may read.
+func TestTooManyFoldersForAVM(t *testing.T) {
+	mesh := func(n int, top string) (string, map[string]string, []string) {
+		var b strings.Builder
+		files := map[string]string{top: ""}
+		var names []string
+		b.WriteString("projects:\n")
+		for i := 1; i <= n; i++ {
+			name := fmt.Sprintf("p%d", i)
+			names = append(names, name)
+			files[name] = ""
+			fmt.Fprintf(&b, "  %s: { path: $ROOT/%s }\n", name, name)
+		}
+		return b.String(), files, names
+	}
+	text, files, names := mesh(12, "web")
+	m, _ := setup(t, text+fmt.Sprintf("orchestrator:\n  lead: { coordinates: [%s] }\n", strings.Join(names, ", ")), files)
+	p, err := PlanSpawn(mustResolve(t, m, "lead"), Env{Dir: "/sm", TZ: "UTC"})
+	if err != nil {
+		t.Fatalf("an orchestrator of 12 projects: %v", err)
+	}
+	if n := strings.Count(p.Instance.Recreate[1].String(), " -v "); n != 3 {
+		t.Errorf("lead shares %d folders, want its own 3", n)
+	}
+	reading := func(n int) error {
+		text, files, names := mesh(n, "web")
+		m, _ := setup(t, text+fmt.Sprintf("  web: { path: $ROOT/web, reads: [%s] }\n", strings.Join(names, ", ")), files)
+		_, err := PlanSpawn(mustResolve(t, m, "web"), Env{Dir: "/sm", TZ: "UTC"})
+		return err
+	}
+	if err := reading(7); err != nil {
+		t.Fatalf("reading 7: %v", err)
+	}
+	err = reading(8)
+	if !errors.Is(err, ErrTooManyFolders) {
+		t.Fatalf("reading 8: err = %v, want ErrTooManyFolders", err)
+	}
+	for _, want := range []string{"web needs 12", "at most 11", "reads 8 other projects", "read at most 7 other projects"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+}

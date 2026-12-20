@@ -100,28 +100,20 @@ peers:
   frontend: [backend]
 `
 
-// An orchestrator's VM has the projects it coordinates mounted read-only
-// at /projects/<name>, no /workspace, and works in /projects. Every
+// An orchestrator's VM shares none of the projects it coordinates (it
+// asks their agents, so it can coordinate any number: a microVM shares at
+// most 11 folders), has no /workspace, and works in its home. Every
 // orchestrator gets one window in the shared Rex session mesh.
 func TestOrchestratorSpawn(t *testing.T) {
 	h := newHarness(t, withMesh(twoLeads))
 	h.up("lead")
 	argv := h.createOf("lead-agent")
-	got := mountsOf(argv)
-	for _, want := range []string{filepath.Join(h.root, "frontend") + ":/projects/frontend:ro", filepath.Join(h.root, "backend") + ":/projects/backend:ro"} {
-		if !slices.Contains(got, want) {
-			t.Errorf("lead's mounts lack %s: %v", want, got)
-		}
-	}
-	for _, m := range got {
-		if strings.Contains(m, ":/workspace") || strings.Contains(m, "infra") {
+	for _, m := range mountsOf(argv) {
+		if strings.Contains(m, h.root) || strings.Contains(m, ":/workspace") || strings.Contains(m, "/projects") {
 			t.Errorf("lead mounts %s", m)
 		}
-		if strings.Contains(m, h.root) && !strings.HasSuffix(m, ":ro") {
-			t.Errorf("a project is mounted writable: %s", m)
-		}
 	}
-	if flagValue(argv, "-w") != "/projects" {
+	if flagValue(argv, "-w") != "/home/agent" {
 		t.Errorf("workdir = %q", flagValue(argv, "-w"))
 	}
 	h.up("planner")
@@ -132,7 +124,7 @@ func TestOrchestratorSpawn(t *testing.T) {
 	if !slices.EqualFunc(rexArgv, [][]string{{"rex", "new", "mesh", "--window", "lead", "--json"}, {"rex", "window", "new", "-s", "mesh", "planner"}}, slices.Equal) {
 		t.Errorf("rex launches = %q", rexArgv)
 	}
-	if !slices.Contains(mountsOf(h.createOf("planner-agent")), filepath.Join(h.root, "infra")+":/projects/infra:ro") {
+	if slices.ContainsFunc(mountsOf(h.createOf("planner-agent")), func(m string) bool { return strings.Contains(m, h.root) }) {
 		t.Errorf("planner's mounts = %v", mountsOf(h.createOf("planner-agent")))
 	}
 	if k := h.b.Kinds(); k["lead"] != "orchestrator" || k["planner"] != "orchestrator" || k["backend"] != "project" {
@@ -140,8 +132,8 @@ func TestOrchestratorSpawn(t *testing.T) {
 	}
 
 	brief := h.briefOf("lead")
-	for _, want := range []string{"you are `lead`, an orchestrator", "mounted read-only at /projects/<name>", "`frontend`: Go CLI that lists users. (read-only at /projects/frontend)",
-		"`backend`: Go stdlib HTTP API. (read-only at /projects/backend)", "send them in parallel", "summarise them for the user", "a2a_send_task"} {
+	for _, want := range []string{"you are `lead`, an orchestrator", "no copy of the projects you coordinate", "ask its agent with a2a_send_task",
+		"`frontend`: Go CLI that lists users.;", "`backend`: Go stdlib HTTP API.", "send them in parallel", "summarise them for the user", "a2a_send_task"} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("lead's brief lacks %q:\n%s", want, brief)
 		}

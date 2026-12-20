@@ -166,7 +166,7 @@ bin/agentyard stop backend           # its in-flight tasks fail back to their se
 bin/agentyard down                   # stop every agent, then the daemon
 ```
 
-**Orchestrators.** An orchestrator is an agent with no project of its own: the projects it coordinates are mounted read-only at `/projects/<name>`, it plans across them, and it sends each agent its part. Add one in the app (the lead icon by the sidebar's **+**, or ⌘K › Add an orchestrator…: its projects, agent, model and sandbox; never unisolated), or in `mesh.yaml` as `orchestrator: { lead: { coordinates: [backend, frontend] } }`. A link from it in Peers (or `agentyard peer lead docs`) makes a project one of its own; a link to it goes one way only, since it takes tasks from you alone.
+**Orchestrators.** An orchestrator is an agent with no project of its own: it gets no copy of the projects it coordinates, so it can coordinate any number of them. It asks their agents about their code, plans across them, and sends each agent its part. Add one in the app (the lead icon by the sidebar's **+**, or ⌘K › Add an orchestrator…: its projects, agent, model and sandbox; never unisolated), or in `mesh.yaml` as `orchestrator: { lead: { coordinates: [backend, frontend] } }`. A link from it in Peers (or `agentyard peer lead docs`) makes a project one of its own; a link to it goes one way only, since it takes tasks from you alone.
 
 It also manages agentyard for you, with `agentyard_*` tools only orchestrators get:
 - **Its own projects:** `agentyard_start`, `agentyard_stop` and `agentyard_restart`, even for an agent you stopped.

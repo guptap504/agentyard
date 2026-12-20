@@ -63,7 +63,7 @@ func classify(step string, err error) (permanent bool, reason state.Reason) {
 	if disk.IsNoSpace(err) {
 		return true, state.ReasonNoDiskSpace
 	}
-	if errors.Is(err, spec.ErrNeedsSandbox) {
+	if errors.Is(err, spec.ErrNeedsSandbox) || errors.Is(err, spec.ErrTooManyFolders) {
 		return true, state.ReasonStartFailed // its spec or this machine must change first
 	}
 	var fe *foreignVMError

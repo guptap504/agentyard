@@ -87,13 +87,13 @@ export function AddOrchestrator() {
               Add an orchestrator
             </DialogTitle>
             <DialogDescription>
-              An agent with no project of its own: it reads the projects it coordinates, plans across them and sends each agent its part. It also manages
+              An agent with no project of its own: it asks the agents it coordinates about their projects, plans across them and sends each its part. It also manages
               agentyard for you. It goes in {meshFile}.
             </DialogDescription>
           </DialogHeader>
 
           <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 pb-4">
-            <Section icon={LeadIcon} title="Its projects" hint="It reads them (mounted read-only), sends their agents tasks, and may start, stop and restart them. One on another machine it can't read, only task and manage. Change them later in Peers.">
+            <Section icon={LeadIcon} title="Its projects" hint="It asks their agents about their code, sends them tasks, and may start, stop and restart them, on this computer or another. It gets no copy of their folders, so it can coordinate any number. Change them later in Peers.">
               {projects.length === 0 ? (
                 <p className="text-sm text-muted-foreground">Add a project first: an orchestrator coordinates projects.</p>
               ) : (
@@ -149,7 +149,7 @@ export function AddOrchestrator() {
             </Section>
 
             <Section icon={IsolationIcon} title="Isolation" hint="It runs in a sandbox of its own, always: it can change agentyard for you, so never unisolated.">
-              <IsolationPicker machine={sandboxed} value={isolation} onChange={setIsolation} loaded={loaded} folder="its projects, read-only" />
+              <IsolationPicker machine={sandboxed} value={isolation} onChange={setIsolation} loaded={loaded} folder="no project folders (it asks their agents)" />
               {noSandbox && (
                 <Note tone="warn" icon={AlertTriangle} title="No sandbox on this computer yet">
                   <p>An orchestrator needs a microVM, gVisor or a dev container. The steps above set one up.</p>

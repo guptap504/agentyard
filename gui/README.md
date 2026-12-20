@@ -58,6 +58,12 @@ The debug build (`-tags debug`, `debug.go`) serves a socket where POST `/eval` r
 - `__smErrors`;
 - `__smFocusLog`.
 
-Production builds contain neither. Use `e2e/setup.sh` for a throwaway home and Rex server, never your own. `AGENTYARD_GUI_DEVTOOLS=1` opens the inspector.
+On macOS it also serves:
+- POST `/snap` with a file path: writes the page as WebKit renders it, a PNG, or a JPEG 1600 px wide for a path ending in `.jpg` (video frames). It needs no Screen Recording permission. The first call also keeps the page drawing while the window is behind others, so terminals and animations don't pause.
+- GET `/lights`: where macOS draws the window's buttons.
+
+To record, run the debug binary inside an app bundle with its own identifier (copy `build/darwin/Info.dev.plist` and change `CFBundleIdentifier`), so it isn't mistaken for your installed app.
+
+Production builds contain none of this. Use `e2e/setup.sh` for a throwaway home and Rex server, never your own. `AGENTYARD_GUI_DEVTOOLS=1` opens the inspector.
 
 After changing a bound method: `.bin/wails3 generate bindings -clean=true -ts -i`.

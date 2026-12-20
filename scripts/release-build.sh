@@ -2,7 +2,8 @@
 # release-build.sh <version> <os> <arch>: builds agentyard for one platform
 # as the release ships it, in dist/agentyard-<os>-<arch>.zip:
 #   macOS:          agentyard.app (CLI in Contents/MacOS, guests in Resources)
-#   Linux, Windows: agentyard/ (the app, the CLI and the Linux guests)
+#   Linux, Windows: agentyard/ (the app, the CLI and the Linux guests;
+#                   linux-builds.txt says what those are for)
 # Every install root carries release.json, which the self-updater needs.
 # Run it from the repo root, on that OS (the app needs cgo there); the
 # frontend must be built first (gui/frontend/dist).
@@ -30,13 +31,28 @@ else
   mkdir -p "$root"
 fi
 
-# The CLI, and the static Linux builds (agents' VMs run them; Add a machine
-# copies them to Linux machines).
+# The CLI, and the static Linux builds: agents' VMs run the host's own
+# architecture's, and Add a machine copies a Linux machine's own to it. On
+# Linux the CLI is that static build already (the daemon and host add use
+# it), so only the other architecture's is added.
 GOOS=$goos GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "$ld" -o "$bin/agentyard$exe" ./cmd/agentyard
 for a in amd64 arm64; do
+  [ "$goos" = linux ] && [ "$a" = "$arch" ] && continue
   mkdir -p "$res/linux-$a"
   GOOS=linux GOARCH=$a CGO_ENABLED=0 go build -trimpath -ldflags "$ld" -o "$res/linux-$a/agentyard" ./cmd/agentyard
 done
+cat > "$res/linux-builds.txt" <<'TXT'
+The linux-amd64 and linux-arm64 folders hold agentyard's command for Linux,
+built for that architecture, whatever this download is for:
+
+- Agents' VMs run Linux on this computer's own architecture, and mount
+  its build at /opt/agentyard.
+- "Add a machine" (agentyard host add) copies a Linux machine's own
+  architecture's build to it, an x86_64 server or an arm64 one alike.
+
+A Linux download leaves out its own architecture's folder: its agentyard
+command is that build already.
+TXT
 
 # The app. On Windows: a GUI program (no console window), with its icon
 # and manifest compiled in.

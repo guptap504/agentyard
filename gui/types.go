@@ -203,6 +203,7 @@ type Settings struct {
 type Machine struct {
 	Host      string              `json:"host"` // "" = this machine
 	Platform  string              `json:"platform"`
+	OS        string              `json:"os"`        // darwin, linux or windows
 	Sandboxes []Sandbox           `json:"sandboxes"` // best first
 	Default   string              `json:"default"`   // the isolation an agent with none set gets
 	Logins    []Login             `json:"logins"`
@@ -228,6 +229,7 @@ type Upgrade struct {
 	Then    string `json:"then"`    // the CLI's words for what comes after
 	Gives   string `json:"gives"`   // what it changes
 	Relogin bool   `json:"relogin"` // it adds a group, which applies after the next login
+	Restart bool   `json:"restart"` // it applies after the machine restarts
 }
 
 // Login is one harness's login on a machine.
@@ -251,11 +253,11 @@ type Choice struct {
 }
 
 func machineOf(m ui.Machine) Machine {
-	out := Machine{Host: m.Host, Platform: m.Platform, Default: m.Default, Sandboxes: []Sandbox{}, Logins: []Login{}, Harnesses: choicesOf(m.Harnesses), Models: map[string][]Choice{}}
+	out := Machine{Host: m.Host, Platform: m.Platform, OS: m.OS, Default: m.Default, Sandboxes: []Sandbox{}, Logins: []Login{}, Harnesses: choicesOf(m.Harnesses), Models: map[string][]Choice{}}
 	for _, s := range m.Sandboxes {
 		sb := Sandbox{ID: s.ID, Label: s.Label, Detail: s.Detail, Available: s.Available, Why: s.Why, Isolated: s.Isolated, Warning: s.Warning}
 		if s.Upgrade != nil {
-			sb.Upgrade = &Upgrade{Command: s.Upgrade.Command, Then: s.Upgrade.Then, Gives: s.Upgrade.Gives, Relogin: s.Upgrade.Relogin}
+			sb.Upgrade = &Upgrade{Command: s.Upgrade.Command, Then: s.Upgrade.Then, Gives: s.Upgrade.Gives, Relogin: s.Upgrade.Relogin, Restart: s.Upgrade.Restart}
 		}
 		out.Sandboxes = append(out.Sandboxes, sb)
 	}

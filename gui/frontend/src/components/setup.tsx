@@ -31,6 +31,7 @@ const here = isMac ? "this Mac" : "this computer";
 const FALLBACK: Machine = {
   host: "",
   platform: "",
+  os: "",
   sandboxes: [],
   default: "",
   logins: [],
@@ -156,7 +157,8 @@ export function IsolationPicker({
 export const adminSteps = (m: Machine, defaults?: boolean) =>
   (m.sandboxes ?? []).filter((s) => !s.available && s.upgrade && (!defaults || s.id !== "devcontainer"));
 
-const REMOTE_BIN = "~/.agentyard/bin/agentyard";
+// The agentyard command on another machine, as its shell takes it.
+const remoteBin = (m: Machine) => (m.os === "windows" ? "%USERPROFILE%\\.agentyard\\bin\\agentyard.exe" : "~/.agentyard/bin/agentyard");
 
 // AdminSteps says, for each sandbox an admin could make available, the
 // exact command to copy, what to do after it, and a button that checks
@@ -210,13 +212,16 @@ export function AdminSteps({ machine, defaults, onChecked }: { machine: Machine;
 // StepBody is one admin step: why, the command, and what comes after.
 function StepBody({ s, u, machine, where, busy, recheck }: { s: Sandbox; u: NonNullable<Sandbox["upgrade"]>; machine: Machine; where: string; busy: boolean; recheck: () => void }) {
   let n = 1;
+  const win = machine.os === "windows";
+  const bin = remoteBin(machine);
   return (
     <div className="space-y-1">
       <p>
         {s.why ? cap(s.why) + "." : ""} {u.gives ? `This gives ${u.gives}.` : ""}
       </p>
       <p className="font-medium">
-        {n++}. Someone with admin rights runs this once on {where}:
+        {n++}. Someone with admin rights runs this once on {where}
+        {win ? ", in a Command Prompt opened with Run as administrator" : ""}:
       </p>
       <CodeBox code={u.command} />
       {u.relogin && (
@@ -224,12 +229,17 @@ function StepBody({ s, u, machine, where, busy, recheck }: { s: Sandbox; u: NonN
           {n++}. Log out and back in{machine.host ? ` (a new ssh session to ${machine.host})` : ""}: the group only applies from the next login.
         </p>
       )}
+      {u.restart && (
+        <p className="font-medium">
+          {n++}. Restart {machine.host || here}: it takes effect after a restart.
+        </p>
+      )}
       {machine.host ? (
         <>
           <p className="font-medium">
-            {n++}. Then, on {machine.host}, set it up again and restart its daemon:
+            {n++}. Then, on {machine.host}{win ? " (a Command Prompt, no admin)" : ""}, set it up again and restart its daemon:
           </p>
-          <CodeBox code={`${REMOTE_BIN} setup && ${REMOTE_BIN} daemon restart`} />
+          <CodeBox code={`${bin} setup && ${bin} daemon restart`} />
         </>
       ) : (
         <div className="flex flex-wrap items-center gap-2">

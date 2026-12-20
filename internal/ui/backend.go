@@ -144,6 +144,7 @@ type HostRequest struct {
 type Machine struct {
 	Host     string // "" = this machine
 	Platform string // e.g. "macOS on arm64"
+	OS       string // its GOOS: darwin, linux or windows
 	// Sandboxes are the isolation levels, best first; Default is the ID an
 	// agent with no isolation set gets.
 	Sandboxes []Sandbox
@@ -172,6 +173,7 @@ type Upgrade struct {
 	Command, Then string
 	Gives         string // what it changes
 	Relogin       bool   // it adds a group: only processes after the next login get it
+	Restart       bool   // it applies after the machine restarts
 }
 
 // Login is one harness's login on a machine.

@@ -18,6 +18,7 @@ var WHPUpgrade = &Upgrade{
 	Command: "dism /online /enable-feature /featurename:HypervisorPlatform /all /norestart",
 	Then:    "restart Windows (the feature applies after a restart) and run agentyard daemon restart: it switches to microVMs",
 	Gives:   "isolation in smolvm microVMs",
+	Restart: true,
 }
 
 // DevModeUpgrade turns on Developer Mode (Settings > System > For
@@ -33,6 +34,14 @@ func windowsSandbox(o Options) (string, string, *Upgrade) {
 	switch {
 	case o.GOARCH != "amd64":
 		return SandboxNone, "smolvm has no build for Windows on " + o.GOARCH + " yet", nil
+	case !o.WHP() && !o.Symlinks(Dir(o.Home)):
+		// Both: one admin prompt runs the two.
+		return SandboxNone, "the Windows Hypervisor Platform is off, and this account can't make symbolic links (Developer Mode is off), which smolvm needs", &Upgrade{
+			Command: WHPUpgrade.Command + " && " + DevModeUpgrade.Command,
+			Then:    WHPUpgrade.Then,
+			Gives:   "isolation in smolvm microVMs (the hypervisor, and Developer Mode for the Linux files smolvm unpacks, links and all)",
+			Restart: true,
+		}
 	case !o.WHP():
 		return SandboxNone, "the Windows Hypervisor Platform is off", WHPUpgrade
 	case !o.Symlinks(Dir(o.Home)):

@@ -2,10 +2,11 @@
 // Add one, see whether it's linked, update its agentyard, open its
 // isolation and login, or remove it.
 import { useEffect, useState } from "react";
-import { Trash2, TriangleAlert } from "lucide-react";
+import { ChevronDown, Trash2, TriangleAlert } from "lucide-react";
 import { AddMachineIcon, AddProjectIcon, IsolationIcon, MachineIcon, ThisComputerIcon, UpdateIcon } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
@@ -13,7 +14,7 @@ import { Svc, errText, type Host, type Machine } from "@/lib/api";
 import { set, show, useStore } from "@/lib/store";
 import { confirmAction } from "@/components/Confirm";
 import { ErrorBox } from "@/components/fields";
-import { sandboxLabel } from "@/components/setup";
+import { AdminSteps, adminSteps, sandboxLabel } from "@/components/setup";
 import { TopNav } from "@/components/TopNav";
 import { MacPermissions } from "@/components/MacPermissions";
 import { outdatedText } from "@/components/AppSidebar";
@@ -102,6 +103,7 @@ export function Machines() {
 
 function ThisComputer() {
   const [m, setM] = useState<Machine | null>(null);
+  const [nonce, setNonce] = useState(0);
   const self = useStore((s) => s.snap?.links?.find((l) => l.self)?.self);
   const n = useStore((s) => (s.snap?.agents ?? []).filter((a) => !a.host && a.kind === "project").length);
   const o = useStore((s) => (s.snap?.agents ?? []).filter((a) => !a.host && a.kind === "orchestrator").length);
@@ -109,7 +111,7 @@ function ThisComputer() {
     Svc.Machine("")
       .then(setM)
       .catch(() => setM(null));
-  }, []);
+  }, [nonce]);
   return (
     <Card icon={ThisComputerIcon} title="This computer" sub={self ? `known to others as ${self}` : undefined} tone="ok" status="here">
       <Facts>
@@ -118,8 +120,9 @@ function ThisComputer() {
         <Fact k="Agents">
           {n + o === 0 ? "none yet" : [n && `${n} project${n === 1 ? "" : "s"}`, o && `${o} orchestrator${o === 1 ? "" : "s"}`].filter(Boolean).join(", ")}
         </Fact>
+        {m && <SetupFact m={m} onChecked={() => setNonce((n) => n + 1)} />}
+        <MacPermissions />
       </Facts>
-      <MacPermissions />
     </Card>
   );
 }
@@ -130,6 +133,19 @@ function HostCard({ h, onRemove }: { h: Host; onRemove: () => void }) {
   const daemon = useStore((s) => !!s.snap?.daemon);
   const mine = useStore((s) => s.info?.version ?? "");
   const outdated = !!(link?.up && link.outdated);
+  // What it offers (platform, isolation, admin steps), once it's linked.
+  const [m, setM] = useState<Machine | null>(null);
+  const up = !!link?.up;
+  useEffect(() => {
+    if (!up) return;
+    let live = true;
+    Svc.Machine(h.name)
+      .then((r) => live && setM(r))
+      .catch(() => live && setM(null));
+    return () => {
+      live = false;
+    };
+  }, [h.name, up, link?.version]);
   const update = () => set({ machineAdd: { name: h.name, target: h.target, sshArgs: h.ssh_args ?? [], update: true } });
   let tone: "ok" | "bad" | "idle" = "idle";
   let status = "not linked: the daemon isn't running";
@@ -157,6 +173,8 @@ function HostCard({ h, onRemove }: { h: Host; onRemove: () => void }) {
         </div>
       )}
       <Facts>
+        {m && <Fact k="Platform">{m.platform}</Fact>}
+        {m && <Fact k="Isolation">{sandboxLabel(m, m.default)}</Fact>}
         <Fact k="Agents">
           {agents.length ? (
             <span className="flex flex-wrap gap-1">
@@ -173,11 +191,12 @@ function HostCard({ h, onRemove }: { h: Host; onRemove: () => void }) {
         {link?.up && (
           <Fact k="agentyard">
             <span className={cn("font-mono text-xs", outdated && "text-amber-700 dark:text-amber-300")}>
-              {[link.version || "older than build stamps", link.platform].filter(Boolean).join(" · ")}
+              {[link.version || "older than build stamps", !m && link.platform].filter(Boolean).join(" · ")}
             </span>
           </Fact>
         )}
         <Fact k="Login">{h.forward_login ? "short-lived tokens from this computer" : "its own (or none yet: open its isolation and login)"}</Fact>
+        {m && <SetupFact m={m} />}
         {(link?.outbox ?? 0) > 0 && <Fact k="Waiting">{link!.outbox} message(s) to deliver when it's linked</Fact>}
       </Facts>
       <div className="mt-3 flex flex-wrap gap-1.5">
@@ -219,6 +238,31 @@ function Card(p: { icon: typeof MachineIcon; title: string; sub?: string; tone: 
       </div>
       {p.children}
     </section>
+  );
+}
+
+// SetupFact: the admin step that would give a machine stronger isolation,
+// in one line, with the commands on hover.
+function SetupFact({ m, onChecked }: { m: Machine; onChecked?: () => void }) {
+  const steps = adminSteps(m);
+  if (steps.length === 0) return null;
+  return (
+    <Fact k="Setup">
+      <Popover>
+        <PopoverTrigger
+          openOnHover
+          delay={150}
+          className="inline-flex items-center gap-1.5 rounded-md text-left text-sm text-amber-700 decoration-dotted underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring dark:text-amber-300"
+        >
+          <TriangleAlert className="size-3.5 shrink-0 text-amber-500" />
+          {steps[0].label} needs one admin step{steps.length > 1 ? ` (or ${steps.length - 1} other choice${steps.length > 2 ? "s" : ""})` : ""}
+          <ChevronDown className="size-3 shrink-0 opacity-60" />
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-[34rem] max-w-[90vw] p-3 text-xs">
+          <AdminSteps machine={m} onChecked={onChecked} />
+        </PopoverContent>
+      </Popover>
+    </Fact>
   );
 }
 

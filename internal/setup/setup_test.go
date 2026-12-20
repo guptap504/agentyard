@@ -407,13 +407,22 @@ func TestWindowsAdminSteps(t *testing.T) {
 	}{
 		{false, true, WHPUpgrade, "Hypervisor Platform is off"},
 		{true, false, DevModeUpgrade, "Developer Mode is off"},
+		{false, false, nil, "Hypervisor Platform is off, and this account can't make symbolic links"},
 	} {
 		m := windowsMachine(t, c.whp, c.symlinks)
 		man, err := Ensure(context.Background(), m.o, m.rep())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if man.Sandbox != SandboxNone || man.Upgrade != c.want || !strings.Contains(man.SandboxWhy, c.why) || man.Smolvm != nil || man.Rex == nil {
+		if c.want == nil { // both: one step that does the two
+			c.want = &Upgrade{Command: WHPUpgrade.Command + " && " + DevModeUpgrade.Command}
+			if man.Upgrade == nil || man.Upgrade.Command != c.want.Command || !man.Upgrade.Restart {
+				t.Errorf("both off: upgrade %+v", man.Upgrade)
+			}
+		} else if man.Upgrade != c.want {
+			t.Errorf("whp %v symlinks %v: upgrade %+v", c.whp, c.symlinks, man.Upgrade)
+		}
+		if man.Sandbox != SandboxNone || !strings.Contains(man.SandboxWhy, c.why) || man.Smolvm != nil || man.Rex == nil {
 			t.Errorf("whp %v symlinks %v: %+v", c.whp, c.symlinks, man)
 		}
 		if !m.said(progress.Info, StepSandbox, c.want.Command) {

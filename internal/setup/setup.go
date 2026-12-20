@@ -132,6 +132,8 @@ type Upgrade struct {
 	// Relogin: it adds this account to a group, which applies only to
 	// processes started after the next login.
 	Relogin bool `json:"relogin,omitempty"`
+	// Restart: it applies after the machine restarts (a Windows feature).
+	Restart bool `json:"restart,omitempty"`
 }
 
 // AdminStep is the admin step to name in a summary: a hypervisor's, else

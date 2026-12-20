@@ -121,7 +121,7 @@ func (b *uiBackend) selfName() string {
 
 // machineOf builds the forms' options from a machine's setup manifest.
 func machineOf(goos, arch string, man setup.Manifest, login ui.Login, unset string) ui.Machine {
-	m := ui.Machine{Platform: platformName(goos, arch)}
+	m := ui.Machine{Platform: platformName(goos, arch), OS: goos}
 	vm := ui.Sandbox{ID: config.IsolationVM, Label: "MicroVM", Detail: "its own Linux VM (smolvm): only its project folder and the hosts you allow; your account and files stay out of reach", Isolated: true}
 	switch {
 	case man.Sandbox == setup.SandboxSmolvm:
@@ -238,7 +238,7 @@ func upgradeOf(u *setup.Upgrade) *ui.Upgrade {
 	if u == nil {
 		return nil
 	}
-	return &ui.Upgrade{Command: u.Command, Then: u.Then, Gives: u.Gives, Relogin: u.Relogin}
+	return &ui.Upgrade{Command: u.Command, Then: u.Then, Gives: u.Gives, Relogin: u.Relogin, Restart: u.Restart}
 }
 
 // gvisorSandbox is the gVisor card: a user-space kernel, rootless, for

@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { toast } from "sonner";
 import { Svc, on, type Task } from "@/lib/api";
 import { act } from "@/lib/act";
-import { actionOf, label, type Action } from "@/lib/keys";
+import { actionOf, isTextEditKey, label, type Action } from "@/lib/keys";
 import { updateLine } from "./UpdateStatus";
 import {
   agents,
@@ -181,7 +181,7 @@ export function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const a = actionOf(e);
-      if (!a) return;
+      if (!a || isTextEditKey(e)) return; // a text field's ⌘← is the field's
       e.preventDefault();
       e.stopPropagation();
       runAction(a);

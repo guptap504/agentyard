@@ -80,6 +80,24 @@ export function actionOf(e: KeyboardEvent): Action | null {
   return null;
 }
 
+// TEXT_INPUTS are the input types you type text in.
+const TEXT_INPUTS = new Set(["", "text", "search", "url", "email", "password", "number", "tel"]);
+
+// isTextEditKey says whether a key press is a text field's own: in one,
+// ⌘← and ⌘→ go to the line's start and end, ⌘↑ and ⌘↓ to the text's
+// (with Shift, select to there), and ⌘⌫ deletes to the line's start; on
+// Linux and Windows Ctrl+Shift+arrows select by word. The app's actions on
+// those keys (windows, agents, back) wait until you're out of the field.
+// The terminal's own textarea isn't a text field here: in the terminal,
+// the app's keys stay the app's, and never reach the program.
+export function isTextEditKey(e: KeyboardEvent): boolean {
+  if (!e.key.startsWith("Arrow") && e.key !== "Backspace") return false;
+  const t = e.target;
+  if (!(t instanceof HTMLElement) || t.classList.contains("xterm-helper-textarea")) return false;
+  if (t instanceof HTMLInputElement) return TEXT_INPUTS.has(t.type);
+  return t instanceof HTMLTextAreaElement || t.isContentEditable;
+}
+
 // isAppKey: the terminal ignores keys that are the app's, and the ⌘ ones
 // macOS uses itself (copy, paste, quit, hide, minimise, zoom).
 export function isAppKey(e: KeyboardEvent): boolean {

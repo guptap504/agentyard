@@ -90,7 +90,7 @@ func (o orchAdmin) RemoveProject(ctx context.Context, agent string, purge bool) 
 	if s, err := spec.Resolve(m, agent); err == nil {
 		hash = s.TemplateHash()
 	}
-	if err := env.stopForRemove(ctx, agent, true); err != nil {
+	if err := env.stopForRemove(ctx, agent); err != nil {
 		return err
 	}
 	if _, err := config.RemoveProject(config.MeshFile(env.dir()), env.UserHome, agent); err != nil {

@@ -286,7 +286,7 @@ func TestStatusDisk(t *testing.T) {
 	}
 }
 
-// remove needs the agent stopped; --stop stops it. Without --purge it says
+// remove stops a running agent first. Without --purge it says
 // what's left behind; --purge deletes the VM, the state dir and a template
 // nothing else uses.
 func TestRemoveLeftovers(t *testing.T) {
@@ -305,11 +305,8 @@ func TestRemoveLeftovers(t *testing.T) {
 		Folders: []smolvm.Folder{{Host: filepath.Join(f.dir, "state", "infra"), Guest: "/state"}}})
 	sparse(t, filepath.Join(smolvm.VMDir(f.cache, "infra-agent"), "storage.raw"), 700_000_000)
 
-	if code := f.run("remove", "infra"); code != 1 || !strings.Contains(f.err.String(), "infra is running (its VM is up): stop it first (agentyard stop infra), or agentyard remove infra --stop") {
-		t.Fatalf("remove of a running agent: exit %d %q", code, f.err)
-	}
-	if code := f.run("remove", "infra", "--stop"); code != 0 {
-		t.Fatalf("remove --stop: exit %d %s", code, f.err)
+	if code := f.run("remove", "infra"); code != 0 {
+		t.Fatalf("remove of a running agent: exit %d %s", code, f.err)
 	}
 	if !slices.Equal(f.vms.stopped, []string{"infra-agent"}) || len(f.vms.deleted) > 0 {
 		t.Errorf("stopped %v, deleted %v", f.vms.stopped, f.vms.deleted)
@@ -319,7 +316,7 @@ func TestRemoveLeftovers(t *testing.T) {
 		"left behind: VM infra-agent (0.7 GB), state dir ~/.agentyard/state/infra (3 MB: its logins and conversation history)\n" +
 		"agentyard clean removes them later (0.7 GB); agentyard remove --purge deletes them at once\n" +
 		"kept: template " + h + " (used by frontend, lead)\n"; f.out.String() != want {
-		t.Errorf("remove --stop:\n%s\nwant:\n%s", f.out, want)
+		t.Errorf("remove:\n%s\nwant:\n%s", f.out, want)
 	}
 
 	// --purge: legacy-agent is another home's (left alone); frontend's own

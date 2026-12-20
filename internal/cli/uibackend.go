@@ -738,7 +738,7 @@ func (b *uiBackend) Remove(ctx context.Context, agent string) error {
 		return err
 	}
 	if m.Orchestrator(agent) != nil {
-		if err := b.env.stopForRemove(ctx, agent, true); err != nil {
+		if err := b.env.stopForRemove(ctx, agent); err != nil {
 			return err
 		}
 		return config.RemoveOrchestrator(b.meshFile(), b.env.UserHome, agent)
@@ -749,7 +749,7 @@ func (b *uiBackend) Remove(ctx context.Context, agent string) error {
 	p := m.Project(agent)
 	switch {
 	case p != nil && p.Host == "":
-		if err := b.env.stopForRemove(ctx, agent, true); err != nil {
+		if err := b.env.stopForRemove(ctx, agent); err != nil {
 			return err
 		}
 	case p != nil:

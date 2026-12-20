@@ -233,13 +233,12 @@ func kindWord(kind string) string {
 	return kind
 }
 
-// runRemove is `agentyard remove <project> [--stop] [--purge]`: take the
-// project out of mesh.yaml. Its agent must be stopped (--stop stops it).
+// runRemove is `agentyard remove <project> [--purge]`: stop the agent if
+// it runs, as the app's Remove does, and take the project out of mesh.yaml.
 // --purge also deletes its VM, its state dir (logins, history) and its
 // template if no other agent uses it; otherwise remove says what's left.
 func runRemove(ctx context.Context, args []string, env Env) error {
-	fs := newFlagSet("remove", "remove <project> [--stop] [--purge]", env)
-	stop := fs.Bool("stop", false, "stop the agent first if it's running")
+	fs := newFlagSet("remove", "remove <project> [--purge]", env)
 	purge := fs.Bool("purge", false, "also delete its VM, its state dir (logins, conversation history) and its template if no other agent uses it")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
@@ -260,7 +259,7 @@ func runRemove(ctx context.Context, args []string, env Env) error {
 		if s, err := spec.Resolve(m, name); err == nil {
 			hash = s.TemplateHash()
 		}
-		if err := env.stopForRemove(ctx, name, *stop); err != nil {
+		if err := env.stopForRemove(ctx, name); err != nil {
 			return err
 		}
 	}
@@ -279,9 +278,9 @@ func runRemove(ctx context.Context, args []string, env Env) error {
 	return env.removeLeftovers(ctx, name, hash, *purge)
 }
 
-// stopForRemove makes sure name's agent isn't running: with stop, it
-// stops it (through the daemon, or smolvm when none runs).
-func (env Env) stopForRemove(ctx context.Context, name string, stop bool) error {
+// stopForRemove makes sure name's agent isn't running: it stops it
+// (through the daemon, or smolvm when none runs).
+func (env Env) stopForRemove(ctx context.Context, name string) error {
 	running := ""
 	src, err := env.Dial(ctx, env.dir())
 	switch {
@@ -309,9 +308,6 @@ func (env Env) stopForRemove(ctx context.Context, name string, stop bool) error 
 	}
 	if running == "" {
 		return nil
-	}
-	if !stop {
-		return fmt.Errorf("%s is %s: stop it first (agentyard stop %s), or agentyard remove %s --stop", name, running, name, name)
 	}
 	if lc, ok := src.(lifecycler); ok && src != nil {
 		if err := lc.Stop(ctx, name); err != nil {

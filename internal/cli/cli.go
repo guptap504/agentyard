@@ -121,7 +121,7 @@ Agents
   spec <project> [--json]            resolved spec, template hash and the spawn plan
   detect <project> [--apply]         re-run toolchain detection and show (or write) what changed
   unpeer <a> <b> [--one-way]         take back what peer allowed
-  remove <project> [--purge]         unregister a project (--stop stops it first; --purge deletes its VM and state)
+  remove <project> [--purge]         stop its agent and unregister the project (--purge also deletes its VM and state)
 
 Tasks
   log [-f] [--trace T] …             the audit log (agentyard log -h)
@@ -267,7 +267,7 @@ func Run(ctx context.Context, args []string, env Env) int {
 		return runSend(ctx, rest, env)
 	case "task":
 		return runTask(ctx, rest, env)
-	case "skills", "skill":
+	case "skills":
 		err = runSkills(rest, env)
 	case "git":
 		err = runGit(ctx, rest, env)

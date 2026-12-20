@@ -22,7 +22,7 @@ The design, and the findings of every spike behind it, are in [PLAN.md](PLAN.md)
 | the daemon (`agentyard daemon`, started on demand by the commands that need it): one per home (pid lock), the agent sockets, the control socket, the real smolvm/Rex/template/Claude drivers, and the host login's token file kept fresh (it asks you to run `claude` on the host when nothing has refreshed it; it never refreshes the login itself) | Windows machines (the code builds there; agents don't run on one yet) |
 | the broker: a2a tools, the §3 delivery state machine and guards, spawn and recovery (exec or VM death, Rex restart), stops by `agentyard stop`, a closed window or `/exit`, checkpoints, traces and guardrails, approvals, held messages (`accept`, `defer`), emergency stops (`pause`, `resume`, `kill`), badges on the agent's own pty | remote Windows machines (untested; the app runs on Windows as a preview) |
 | persistence: tasks, traces, id counters and agent blocks live in the audit SQLite database, so a daemon restart loses no task; audit writes go through a queue | noticing repo spec changes between spawns (a file watcher) |
-| `add` (with toolchain detection), `remove` (`--stop`, `--purge`), `clean`, `peer`, `unpeer`, `detect`, `list` (live, `--watch --json`), `spec`, `status`, `up`, `down`, `open` (shows the session in Rex.app), `attach` (the session in your own terminal), `shell` (a VM or Mac shell in the session), `stop`, `restart`, `discard`, `accept`, `defer`, `approve`, `deny`, `pause`, `resume`, `kill`, `log`, `rollback`, `git review\|accept`, `build`, `reset`, `events`, `a2a`, `host add\|forward`, `setup`, `service`, `daemon restart`, `version` | |
+| `add` (with toolchain detection), `remove` (`--purge`), `clean`, `peer`, `unpeer`, `detect`, `list` (live, `--watch --json`), `spec`, `status`, `up`, `down`, `open` (shows the session in Rex.app), `attach` (the session in your own terminal), `shell` (a VM or Mac shell in the session), `stop`, `restart`, `discard`, `accept`, `defer`, `approve`, `deny`, `pause`, `resume`, `kill`, `log`, `rollback`, `git review\|accept`, `build`, `reset`, `events`, `send`, `task`, `a2a`, `mcp`, `skills`, `host add\|forward`, `setup`, `service`, `daemon restart`, `version` | |
 | harnesses: Claude Code, and agy (Antigravity's CLI) in a microVM; other machines over ssh (`host add`), with forwarded short-lived logins; the A2A 1.0 HTTP endpoint; the desktop app, with signed self-updates | |
 | step-by-step progress for every start (spec, template cached or built, credentials, VM, config, Rex, harness, ready), shown by `up`, `open`, `restart`, `build` and `events`, and written to the daemon log (JSON Lines in `agentyardd.log`) | |
 
@@ -160,6 +160,7 @@ bin/agentyard up                     # start the resident agents (starts the dae
 bin/agentyard events --json          # live progress from the daemon (spawns started by messages too), until Ctrl-C
 bin/agentyard list                   # a table on a terminal, TSV in a pipe, --json for JSON Lines; --watch streams
 bin/agentyard status                 # the daemon (or "not running"), the login's expiry, agents, tasks, active traces
+bin/agentyard send backend "add a /health endpoint" --wait 600   # a task from you, and its reply
 bin/agentyard log -f --trace tr-1    # the audit trail: sentences on a terminal, columns in a pipe, --json
 bin/agentyard rollback backend t-1   # put backend's folder back to before task t-1 (the replaced state is kept at refs/agentyard/rollbacks/t-1)
 bin/agentyard stop backend           # its in-flight tasks fail back to their senders as "stopped by user"
@@ -270,7 +271,7 @@ smolvm caps its seed cache at 20 GiB and evicts the oldest seeds past that (`SMO
 
 It never touches a running VM, a template a running VM or a plan uses, or a VM it can't tie to this home: other homes' VMs and unlabelled ones are listed under "Not ours, left alone".
 
-`agentyard remove <project>` needs the agent stopped (`--stop` stops it). It says what it leaves behind (the VM, the state dir, the template if no other agent uses it), which `agentyard clean` removes later; `--purge` deletes them at once (the state dir holds the agent's logins and conversation history).
+`agentyard remove <project>` stops the agent first if it runs. It says what it leaves behind (the VM, the state dir, the template if no other agent uses it), which `agentyard clean` removes later; `--purge` deletes them at once (the state dir holds the agent's logins and conversation history).
 
 ## End to end
 

@@ -103,14 +103,13 @@ type LogLine struct {
 }
 
 // AddRequest is the add-project form.
-// MacPermissions is what macOS allows Mac shells and agents without
-// isolation here (it asks on behalf of App, Rex Server).
-type MacPermissions struct {
-	Supported       bool   `json:"supported"`
-	App             string `json:"app"`
-	ScreenRecording bool   `json:"screen_recording"`
-	Accessibility   bool   `json:"accessibility"`
-	Why             string `json:"why,omitempty"`
+// MacProgram is a program agents without isolation run on this Mac, for
+// granting it macOS permissions by hand.
+type MacProgram struct {
+	Harness string `json:"harness"`
+	Label   string `json:"label"`
+	Version string `json:"version,omitempty"`
+	Path    string `json:"path"`
 }
 
 // OrchestratorRequest is a new orchestrator: its name, the projects it

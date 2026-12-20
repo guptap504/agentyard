@@ -520,12 +520,27 @@ func (s *Service) Unpeer(a, b string, oneWay bool) error {
 }
 
 // Remove takes the project out of the mesh (its agent stopped first).
-// MacPermissions is what Mac shells and agents without isolation may do
-// here; ask ("screen-recording" or "accessibility") has macOS show its
-// prompt for it first.
-func (s *Service) MacPermissions(ask string) (MacPermissions, error) {
-	p, err := s.b.MacPermissions(s.ctx, ask)
-	return MacPermissions{Supported: p.Supported, App: p.App, ScreenRecording: p.ScreenRecording, Accessibility: p.Accessibility, Why: p.Why}, err
+// MacPrograms are the programs agents without isolation run here, to add
+// to macOS's privacy lists by hand.
+func (s *Service) MacPrograms() ([]MacProgram, error) {
+	ps, err := s.b.MacPrograms(s.ctx)
+	out := []MacProgram{}
+	for _, p := range ps {
+		out = append(out, MacProgram{Harness: p.Harness, Label: p.Label, Version: p.Version, Path: p.Path})
+	}
+	return out, err
+}
+
+// RevealInFinder selects path in a Finder window (macOS), so it can be
+// dragged into a System Settings list.
+func (s *Service) RevealInFinder(path string) error {
+	if runtime.GOOS != "darwin" || !filepath.IsAbs(path) {
+		return fmt.Errorf("can't show %q in Finder", path)
+	}
+	if _, err := os.Stat(path); err != nil {
+		return err
+	}
+	return exec.Command("open", "-R", path).Run()
 }
 
 // OpenPrivacySettings opens System Settings at the permission's list.

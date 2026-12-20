@@ -1,97 +1,80 @@
-// MacPermissions: what macOS lets Mac shells and agents without isolation
-// do here, and a way to ask it properly. macOS grants Screen Recording and
-// Accessibility to the app it holds responsible for a process: for those
-// it's Rex Server (Rex.app), which runs their sessions, and macOS never
-// asks for these two by itself, so without this they just fail. Asking
-// runs the request in a Rex session, so macOS's own prompt names Rex
-// Server and puts it in the list, ready to switch on.
-import { useCallback, useEffect, useState } from "react";
-import { Check, ExternalLink, Loader2, ShieldAlert } from "lucide-react";
+// MacPermissions: how to let an agent without isolation record the screen
+// or control other apps (computer use, screenshots) on this Mac.
+//
+// macOS gives these to the app responsible for a process. A terminal app
+// like kitty vouches for everything run in it; Rex doesn't, so macOS
+// judges each program in a Rex session by itself, and never asks for these
+// two on its own. The grant has to go to the program: the agent's harness,
+// added by hand. Nothing can read back whether it's on (that's macOS's
+// private list), so this says how, not whether.
+import { useEffect, useState } from "react";
+import { Copy, ExternalLink, FolderSearch, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Svc, errText, isMac } from "@/lib/api";
 import { Note } from "./fields";
-import { cn } from "@/lib/utils";
 
-type Perms = { supported: boolean; app: string; screen_recording: boolean; accessibility: boolean; why?: string };
+type Program = { harness: string; label: string; version?: string; path: string };
 
-const PERMS = [
-  { id: "screen-recording", key: "screen_recording" as const, label: "Screen Recording", what: "take screenshots and record the screen" },
-  { id: "accessibility", key: "accessibility" as const, label: "Accessibility", what: "click and type in other apps" },
+const LISTS = [
+  { id: "screen-recording", label: "Screen Recording", what: "screenshots and recording the screen" },
+  { id: "accessibility", label: "Accessibility", what: "clicking and typing in other apps (Device Control and Data Access on newer macOS)" },
 ];
 
 export function MacPermissions() {
-  const [p, setP] = useState<Perms | null>(null);
+  const [ps, setPs] = useState<Program[] | null>(null);
   const [err, setErr] = useState("");
-  const [busy, setBusy] = useState("");
-  const [asked, setAsked] = useState("");
-  const check = useCallback((ask = "") => {
-    setBusy(ask || "check");
-    setErr("");
-    return Svc.MacPermissions(ask)
-      .then((r) => setP(r as Perms))
-      .catch((e) => setErr(errText(e)))
-      .finally(() => setBusy(""));
-  }, []);
+  const [copied, setCopied] = useState("");
   useEffect(() => {
-    if (!isMac) return;
-    check();
-    // Switched on in System Settings: see it when you come back.
-    const again = () => check();
-    window.addEventListener("focus", again);
-    return () => window.removeEventListener("focus", again);
-  }, [check]);
-  if (!isMac) return null;
-  const app = p?.app || "Rex Server";
+    if (isMac)
+      Svc.MacPrograms()
+        .then((r) => setPs(r as Program[]))
+        .catch((e) => setErr(errText(e)));
+  }, []);
+  if (!isMac || (ps && ps.length === 0 && !err)) return null;
+  const fail = (e: unknown) => setErr(errText(e));
   return (
     <div className="mt-4 border-t border-border/60 pt-3">
       <h3 className="text-sm font-medium">Mac permissions</h3>
       <p className="mt-0.5 mb-2.5 text-xs text-muted-foreground">
-        For Mac shells and agents without isolation. macOS asks on behalf of “{app}”, the part of Rex.app their sessions run in, and never asks for
-        these two by itself. Agents in a sandbox run Linux and don't need them.
+        For computer use or screenshots by an agent without isolation. In Rex, macOS judges each program by itself (a terminal app vouches for what
+        runs in it; Rex doesn't), and never asks for these two on its own: add the agent's program to each list yourself. Agents in a sandbox run
+        Linux and can't use them.
       </p>
       {err && <p className="mb-2 text-xs text-red-300 select-text">{err}</p>}
-      {p && !p.supported && <p className="text-xs text-muted-foreground">Can't tell: {p.why || "this build can't ask macOS"}.</p>}
-      {!p && !err && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
-      {p?.supported && (
-        <div className="space-y-2">
-          {PERMS.map((x) => {
-            const on = p[x.key];
-            return (
-              <div key={x.id} className="flex items-center gap-3 text-sm">
-                <span className={cn("flex size-4 shrink-0 items-center justify-center rounded-full", on ? "bg-emerald-500/20 text-emerald-400" : "bg-zinc-500/20")}>
-                  {on && <Check className="size-3" />}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <span>{x.label}</span>
-                  <span className="ml-2 text-xs text-muted-foreground">{on ? "allowed" : "off"}: to {x.what}</span>
-                </div>
-                {!on && (
-                  <Button size="sm" variant="outline" disabled={!!busy} onClick={() => check(x.id).then(() => setAsked(x.id))}>
-                    {busy === x.id && <Loader2 className="animate-spin" />} Ask macOS
-                  </Button>
-                )}
-                <Button size="sm" variant="ghost" title={`System Settings › Privacy & Security › ${x.label}`} onClick={() => Svc.OpenPrivacySettings(x.id).catch((e) => setErr(errText(e)))}>
-                  <ExternalLink /> Settings
-                </Button>
-              </div>
-            );
-          })}
-          {asked && !p[PERMS.find((x) => x.id === asked)!.key] && (
-            <Note tone="info" title={`macOS is asking about ${app}`}>
-              <p>
-                In its prompt choose Open System Settings, and switch {app} on under {PERMS.find((x) => x.id === asked)!.label}. No prompt? It was asked
-                before: use Settings here. This page checks again when you come back.
-              </p>
-            </Note>
-          )}
-          <Note tone="warn" icon={ShieldAlert}>
-            <p>Once on, every Mac shell and every agent without isolation, in any Rex session, has it too.</p>
-          </Note>
-          <button type="button" className="text-xs text-muted-foreground hover:underline disabled:opacity-50" disabled={!!busy} onClick={() => check()}>
-            {busy === "check" ? "Checking…" : "Check again"}
-          </button>
+      {(ps ?? []).map((p) => (
+        <div key={p.harness} className="space-y-2">
+          <div className="flex items-center gap-2 text-sm">
+            <span className="font-medium">{p.label}</span>
+            {p.version && <span className="text-xs text-muted-foreground">{p.version}</span>}
+            <span className="ml-auto flex gap-1">
+              <Button size="sm" variant="ghost" onClick={() => Svc.RevealInFinder(p.path).catch(fail)}>
+                <FolderSearch /> Show in Finder
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => navigator.clipboard.writeText(p.path).then(() => setCopied(p.harness), fail)}>
+                <Copy /> {copied === p.harness ? "Copied" : "Copy path"}
+              </Button>
+            </span>
+          </div>
+          <p className="font-mono text-xs break-all text-muted-foreground select-text">{p.path}</p>
+          <ol className="list-decimal space-y-1.5 pl-4 text-xs text-muted-foreground">
+            {LISTS.map((l) => (
+              <li key={l.id}>
+                <button type="button" className="inline-flex items-center gap-1 text-foreground underline" onClick={() => Svc.OpenPrivacySettings(l.id).catch(fail)}>
+                  <ExternalLink className="size-3" /> {l.label}
+                </button>
+                , for {l.what}: drag the file in from Finder (or click +, press ⌘⇧G and paste the path), and switch it on.
+              </li>
+            ))}
+          </ol>
+          <p className="text-xs text-muted-foreground">
+            A running agent gets it at its next restart. An update moves the file: add the new one then. What it starts itself (screencapture, a
+            script) is judged on its own too.
+          </p>
         </div>
-      )}
+      ))}
+      <Note tone="warn" icon={ShieldAlert} className="mt-3">
+        <p>Once on, every agent without isolation that runs this program can see your screen or control your Mac.</p>
+      </Note>
     </div>
   );
 }

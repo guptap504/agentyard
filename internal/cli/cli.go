@@ -270,8 +270,6 @@ func Run(ctx context.Context, args []string, env Env) int {
 		err = runHost(ctx, rest, env)
 	case "service":
 		err = runService(ctx, rest, env)
-	case "macos-permissions": // the app's check, run in a Rex session (macperms.go)
-		err = runMacPerms(rest, env)
 	default:
 		for _, p := range planned {
 			if cmd == p {

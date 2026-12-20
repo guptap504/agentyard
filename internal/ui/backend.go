@@ -74,11 +74,9 @@ type Backend interface {
 	// AddOrchestrator writes a new orchestrator into mesh.yaml and starts
 	// it.
 	AddOrchestrator(ctx context.Context, req OrchestratorRequest) error
-	// MacPermissions is what Mac shells and agents without isolation may
-	// do on this Mac (macOS asks on behalf of Rex Server for them); ask
-	// (macperm.Screen or macperm.Accessibility) has macOS show its prompt
-	// first. Off macOS, Supported is false.
-	MacPermissions(ctx context.Context, ask string) (MacPermissions, error)
+	// MacPrograms are the programs agents without isolation run on this
+	// Mac, for granting them macOS permissions by hand (nil off macOS).
+	MacPrograms(ctx context.Context) ([]MacProgram, error)
 	// Machine is what a machine offers an agent ("" = this one): its
 	// sandboxes, logins, harnesses and models, for the setup forms'
 	// choices.
@@ -249,14 +247,15 @@ type AddRequest struct {
 	Toolchains []string
 }
 
-// MacPermissions is what macOS allows the app it holds responsible for
-// Mac shells and agents without isolation (App, "Rex Server").
-type MacPermissions struct {
-	Supported       bool
-	App             string
-	ScreenRecording bool
-	Accessibility   bool
-	Why             string // why it can't tell, when Supported is false on macOS
+// MacProgram is a program agents without isolation run on a Mac. In Rex
+// no app vouches for what runs in its sessions, so macOS judges each
+// program by itself: Screen Recording and Accessibility (Device Control)
+// go to the program, here the harness, and only by hand.
+type MacProgram struct {
+	Harness string // "claude"
+	Label   string // "Claude Code"
+	Version string
+	Path    string // the file itself, links resolved: what macOS knows it by
 }
 
 // OrchestratorRequest is a new orchestrator: an agent with no project of

@@ -24,6 +24,9 @@ const guestUsage = `Usage (inside an agent VM; the harness runs these, not you):
                                 the agent socket and the HTTPS proxy in, forwarded ports out
   agentyard guest reclaim DIR...  (on the host, in rootless Docker's user namespace) give a
                                 stopped agent's files back to this user
+  agentyard guest launch [--cd DIR] [--env-file F] [--env K=V]... -- [CMD...]
+                                (on a Windows host, which has no env or sh) start an unisolated
+                                agent's window: its variables and folder, then CMD or a shell
 
 Env: AGENTYARD_SOCK (default /run/agentyard.sock), AGENTYARD_STATE (default /state),
 AGENTYARD_AGENT (a hint only), AGENTYARD_DEBUG=1 (say why on stderr).
@@ -60,6 +63,8 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 			return exitFail
 		}
 		return exitOK
+	case "launch":
+		return runLaunch(args[1:], env)
 	case "reclaim":
 		if len(args) < 2 {
 			fmt.Fprint(env.Stderr, guestUsage)

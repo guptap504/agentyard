@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/config"
@@ -21,6 +22,14 @@ const (
 
 // HostMachine is the instance name of every unisolated agent: the host.
 const HostMachine = "host"
+
+// HostLauncher is agentyard's own binary (the daemon sets it). Windows has
+// no env or sh, so there an unisolated agent's windows start through
+// `agentyard guest launch`, which sets their environment and folder.
+var HostLauncher = "agentyard"
+
+// hostOS is the OS unisolated agents run on (tests change it).
+var hostOS = runtime.GOOS
 
 // ErrNeedsSandbox: what the spec asks for only works in a VM.
 var ErrNeedsSandbox = errors.New("needs a sandbox")
@@ -79,7 +88,7 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 	settingsFile := filepath.Join(dir, "settings.json")
 	mcpFile := filepath.Join(dir, "mcp.json")
 
-	settings, err := claudeSettingsWith(s, shellQuote(env.HostExe), nil)
+	settings, err := claudeSettingsWith(s, hookExe(env.HostExe), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -104,6 +113,8 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 	exe := "claude"
 	if linked := filepath.Join(env.Dir, "runtime", "bin", "claude"); fileExists(linked) {
 		exe = linked
+	} else if b, err := os.ReadFile(linked + ".path"); err == nil && fileExists(strings.TrimSpace(string(b))) {
+		exe = strings.TrimSpace(string(b)) // Windows: setup records where it is
 	}
 	claude := []string{exe, "--settings", settingsFile, "--mcp-config", mcpFile}
 	if s.Instructions != "" {
@@ -124,13 +135,19 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 
 	hostCredentials(s, env, p, state)
 
-	launch := append([]string{"env",
+	vars := []string{
 		HostSocketEnv + "=" + filepath.Join(env.Dir, "agents", s.Name+".sock"),
 		HostStateEnv + "=" + state,
 		"AGENTYARD_AGENT=" + s.Address(),
 		"COLORTERM=truecolor",
 		"TZ=" + env.TZ,
-	}, hostExecEnv(p.HostEnv, s.Path, claude)...)
+	}
+	var launch []string
+	if hostOS == "windows" {
+		launch = launchArgs(vars, p.HostEnv, s.Path, claude)
+	} else {
+		launch = append(append([]string{"env"}, vars...), hostExecEnv(p.HostEnv, s.Path, claude)...)
+	}
 	session, window := s.RexSession(), "agent"
 	p.Rex = RexPlan{
 		Session:    session,
@@ -147,6 +164,9 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 // HostExec runs argv in dir on the host (no argv: a login shell there),
 // for an unisolated agent's window and shells.
 func HostExec(dir string, argv []string) []string {
+	if hostOS == "windows" {
+		return launchArgs(nil, "", dir, argv) // no argv: PowerShell there
+	}
 	if len(argv) == 0 {
 		return []string{"sh", "-c", hostPrelude + `cd "$1" && exec "${SHELL:-/bin/sh}" -l`, "agentyard-shell", dir}
 	}
@@ -270,6 +290,34 @@ func hostExecEnv(envFile, dir string, argv []string) []string {
 		return HostExec(dir, argv)
 	}
 	return append([]string{"sh", "-c", hostPrelude + `set -a && . "$1" && set +a && cd "$2" && shift 2 && exec "$@"`, "agentyard-agent", envFile, dir}, argv...)
+}
+
+// launchArgs is `agentyard guest launch`: argv run in dir, with vars set and
+// envFile's lines applied first (no argv: a shell).
+func launchArgs(vars []string, envFile, dir string, argv []string) []string {
+	out := []string{HostLauncher, "guest", "launch", "--cd", dir}
+	if envFile != "" {
+		out = append(out, "--env-file", envFile)
+	}
+	for _, v := range vars {
+		out = append(out, "--env", v)
+	}
+	return append(append(out, "--"), argv...)
+}
+
+// hookExe is how a hook command names agentyard. On Windows, Claude Code
+// runs hooks in Git Bash if it's installed and in PowerShell if not; a
+// bare path with forward slashes and no spaces works in both (the short
+// 8.3 name drops the spaces).
+func hookExe(exe string) string {
+	if hostOS != "windows" {
+		return shellQuote(exe)
+	}
+	p := strings.ReplaceAll(shortPath(exe), `\`, "/")
+	if strings.ContainsAny(p, " '\"&;|()$`") {
+		return shellQuote(p) // Git Bash's way; PowerShell would need & first
+	}
+	return p
 }
 
 // hostAuthNote says which login an unisolated agent's Claude uses.

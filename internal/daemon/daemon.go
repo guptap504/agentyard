@@ -256,7 +256,7 @@ func Run(ctx context.Context, o Options) error {
 	// sandbox (setup's SandboxNone), run on the host as the user; every
 	// start of one says so.
 	if exe, err := os.Executable(); err == nil {
-		bcfg.HostExe = exe
+		bcfg.HostExe, spec.HostLauncher = exe, exe
 	}
 	bcfg.UserHome, bcfg.HostUser = o.UserHome, setupUser()
 	// An unisolated Claude uses the account's own login when it has one

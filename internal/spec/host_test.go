@@ -172,3 +172,41 @@ func TestHostPlanSwapsInTheDaemonsCredential(t *testing.T) {
 		})
 	}
 }
+
+func TestHostPlanOnWindows(t *testing.T) {
+	old, oldL := hostOS, HostLauncher
+	hostOS, HostLauncher = "windows", `C:\ay\agentyard.exe`
+	t.Cleanup(func() { hostOS, HostLauncher = old, oldL })
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "runtime", "bin")
+	claude := filepath.Join(dir, "claude.exe")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(claude, nil, 0o755)
+	os.WriteFile(filepath.Join(bin, "claude.path"), []byte(claude+"\n"), 0o644)
+	s, p, err := hostPlan(t, "projects:\n  a: { path: $ROOT/a }\n", Env{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv := p.Rex.NewSession.Argv
+	i := slices.Index(argv, "--")
+	launch := argv[i+1:]
+	// agentyard guest launch, not env and sh.
+	want := []string{`C:\ay\agentyard.exe`, "guest", "launch", "--cd", s.Path, "--env", "AGENTYARD_SOCK=" + filepath.Join(dir, "agents", "a.sock")}
+	if !slices.Equal(launch[:len(want)], want) || slices.Contains(launch, "sh") || slices.Contains(launch, "env") {
+		t.Errorf("launch %q", launch)
+	}
+	j := slices.Index(launch, "--")
+	if j < 0 || launch[j+1] != claude {
+		t.Errorf("claude isn't the recorded one: %q", launch)
+	}
+	if got := HostExec(`C:\p`, nil); !slices.Equal(got, []string{`C:\ay\agentyard.exe`, "guest", "launch", "--cd", `C:\p`, "--"}) {
+		t.Errorf("a shell: %q", got)
+	}
+	// Hooks name agentyard with forward slashes, unquoted: PowerShell and
+	// Git Bash both run that.
+	if got := hookExe(`C:\ay\agentyard.exe`); got != "C:/ay/agentyard.exe" {
+		t.Errorf("hook exe %q", got)
+	}
+}

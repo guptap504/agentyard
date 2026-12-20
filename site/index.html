@@ -62,8 +62,7 @@
             "url": "https://prashgu.pt/agentyard/",
             "description": "A desktop app that gives each of your projects an AI coding agent in its own sandbox (a microVM, gVisor or a dev container), on your machine or on Linux machines over ssh, and lets the agents hand each other work.",
             "applicationCategory": "DeveloperApplication",
-            "operatingSystem": "macOS, Linux",
-            "softwareVersion": "0.1.0",
+            "operatingSystem": "macOS, Linux, Windows",
             "downloadUrl": "https://github.com/guptap504/agentyard/releases/latest",
             "isAccessibleForFree": true,
             "license": "https://opensource.org/licenses/MIT",
@@ -914,11 +913,11 @@
           <div class="cta">
             <a class="btn btn-primary" id="dl-main" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-darwin-arm64.zip">
               <svg aria-hidden="true"><use href="#i-download" /></svg>
-              <span>Download for macOS</span>
+              <span>Download latest for macOS</span>
             </a>
             <a class="btn" href="#download">Linux and other builds</a>
           </div>
-          <p class="cta-note">Free and open source (MIT) · version 0.1.0 · updates itself</p>
+          <p class="cta-note">Free and open source (MIT) · always the latest release · updates itself</p>
 
           <figure class="yard" aria-labelledby="yard-cap">
             <svg viewBox="0 0 960 400" role="img" aria-labelledby="yard-title">
@@ -1156,7 +1155,7 @@ frontend  project  <span class="ok">idle</span>   local  claude   0      backend
         <div class="container">
           <div class="center">
             <p class="eyebrow">Download</p>
-            <h2 id="download-title">Get agentyard 0.1.0.</h2>
+            <h2 id="download-title">Get the latest agentyard.</h2>
             <p class="lead">Download, unzip and open it. The first start sets the machine up as your user, and the app keeps itself up to date after that.</p>
           </div>
           <div class="downloads">
@@ -1244,10 +1243,10 @@ frontend  project  <span class="ok">idle</span>   local  claude   0      backend
         var base = 'https://github.com/guptap504/agentyard/releases/latest/download/';
         if (/Linux/.test(ua) && !/Android/.test(ua)) {
           a.href = base + (/aarch64|arm64/i.test(ua) ? 'agentyard-linux-arm64.zip' : 'agentyard-linux-amd64.zip');
-          a.lastElementChild.textContent = 'Download for Linux';
+          a.lastElementChild.textContent = 'Download latest for Linux';
         } else if (/Windows/.test(ua)) {
           a.href = base + 'agentyard-windows-amd64.zip';
-          a.lastElementChild.textContent = 'Download for Windows (preview)';
+          a.lastElementChild.textContent = 'Download latest for Windows (preview)';
         }
       })();
     </script>

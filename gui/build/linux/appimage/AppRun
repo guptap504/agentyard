@@ -39,7 +39,8 @@ if [ -n "$missing" ]; then
   exit 1
 fi
 
-version() { sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$1/release.json" 2>/dev/null; }
+# version is the install root's version, or nothing (none there yet).
+version() { sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$1/release.json" 2>/dev/null || true; }
 mine=$(version "$src")
 have=$(version "$dest")
 # Copy when there's none yet, or this AppImage's is newer: an older

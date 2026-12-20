@@ -43,7 +43,14 @@ done
 appld=$ld
 if [ "$goos" = windows ]; then
   appld="$ld -H windowsgui"
-  (cd gui/build && ../.bin/wails3 generate syso -arch "$arch" -icon windows/icon.ico -manifest windows/wails.exe.manifest -info windows/info.json -out "../wails_windows_$arch.syso")
+  # The file's version properties: this release's, numbers only (a
+  # manifest takes no -rc1).
+  num=${v%%-*}
+  stamp=$(mktemp -d)
+  sed "s/\"0\.1\.0\"/\"$num\"/g" gui/build/windows/info.json > "$stamp/info.json"
+  sed "s/version=\"0\.1\.0\"/version=\"$num\"/" gui/build/windows/wails.exe.manifest > "$stamp/wails.exe.manifest"
+  (cd gui/build && ../.bin/wails3 generate syso -arch "$arch" -icon windows/icon.ico -manifest "$stamp/wails.exe.manifest" -info "$stamp/info.json" -out "../wails_windows_$arch.syso")
+  rm -rf "$stamp"
 fi
 (cd gui && GOOS=$goos GOARCH=$arch CGO_ENABLED=1 go build -tags production -trimpath -ldflags "$appld" -o "../$bin/agentyard-gui$exe" .)
 rm -f gui/wails_windows_*.syso

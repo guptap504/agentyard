@@ -35,7 +35,7 @@ The app starts the daemon with the agentyard CLI. It looks for it in this order:
 | ⌘K | Ctrl+Shift+K | commands: the agent in view's actions, views, add a project or machine, delivery, the daemon |
 | ⌘J | Ctrl+Shift+J | the next agent that needs you |
 | ⌘↓ / ⌘↑ | Ctrl+Shift+↓ / ↑ | next / previous agent |
-| ⌘1–9, ⌘⇧] / ⌘⇧[ | Ctrl+Shift+1–9, ] / [ | window N, next / previous window |
+| ⌘1–9, ⌘→ / ⌘← (or ⌘⇧] / ⌘⇧[) | Ctrl+Shift+1–9, → / ← (or ] / [) | window N, next / previous window |
 | ⌘T | Ctrl+Shift+T | a new shell in the agent's VM |
 | ⌘W | Ctrl+Shift+W | close the shell tab on screen (not the agent's own window) |
 | ⌘⌫ | Ctrl+Shift+` | back to where you were |

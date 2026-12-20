@@ -127,9 +127,9 @@ export function label(a: Action): string {
     case "prev-agent":
       return m + "↑";
     case "next-window":
-      return sm + "]";
+      return m + "→";
     case "prev-window":
-      return sm + "[";
+      return m + "←";
     case "new-shell":
       return m + "T";
     case "close-window":
@@ -187,7 +187,7 @@ export function shortcuts(): { title: string; items: { keys: string[]; text: str
       title: "Windows",
       items: [
         { keys: [label("window-0") + "–9"], text: "A window of this agent, by its place" },
-        { keys: k("next-window", "prev-window"), text: "Next, previous window" },
+        { keys: k("next-window", "prev-window"), text: "Next, previous window (" + (isMac ? "⌘⇧] and ⌘⇧[" : "Ctrl+Shift+] and [") + " too)" },
         { keys: k("new-shell"), text: "A new shell where the agent runs" },
         { keys: k("close-window"), text: "Close the shell (the agent's own window stays)" },
       ],

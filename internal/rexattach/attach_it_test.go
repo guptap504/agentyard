@@ -3,6 +3,7 @@ package rexattach
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"os"
@@ -428,4 +429,51 @@ func (r *itRex) sessionID(label string) string {
 	}
 	r.t.Fatalf("no session %q", label)
 	return ""
+}
+
+// With Options.Theme, Rex answers a program's color queries itself, from
+// the attach's colors and before its answer to DA1 (where bat and the
+// like stop waiting). It still passes the queries on to the user's
+// terminal, which mustn't answer them again: its answers would reach the
+// program as typed input (gui's terminal widget stays quiet).
+func TestITAttachTheme(t *testing.T) {
+	r := startRex(t)
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3 to ask for colors in raw mode")
+	}
+	probe := `import os, sys, termios, tty, select, time
+fd = 0
+print("ready", flush=True)
+sys.stdin.readline()
+old = termios.tcgetattr(fd); tty.setraw(fd)
+os.write(1, b"\x1b]11;?\x1b\\\x1b]10;?\x1b\\\x1b]4;1;?\x1b\\\x1b[c")
+got, t0 = b"", time.time()
+while b"c" not in got.split(b"\x1b[?")[-1] and time.time() - t0 < 3:
+    if select.select([fd], [], [], 0.1)[0]:
+        got += os.read(fd, 4096)
+termios.tcsetattr(fd, termios.TCSADRAIN, old)
+print("got " + got.hex() + " end", flush=True)
+time.sleep(30)
+`
+	r.run("new", "th", "--shell", "none", "--", py, "-c", probe)
+	s := attachTo(t, r, "th", func(o *Options) {
+		o.Theme = &Theme{Background: "#0b0b0e", Foreground: "#d8dae0", Cursor: "#e6e6e6", Scheme: "dark", Palette: []string{"1=#f2777a"}}
+	})
+	s.scr.wait(t, "ready")
+	s.type_(t, "go\r")
+	s.scr.wait(t, " end")
+	scr := s.scr.String()
+	hexed := scr[strings.Index(scr, "got ")+4 : strings.Index(scr, " end")]
+	raw, err := hex.DecodeString(hexed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(raw)
+	da := strings.Index(got, "\x1b[?")
+	for _, want := range []string{"\x1b]11;rgb:0b0b/0b0b/0e0e", "\x1b]10;rgb:d8d8/dada/e0e0", "\x1b]4;1;rgb:f2f2/7777/7a7a"} {
+		if i := strings.Index(got, want); i < 0 || da < i {
+			t.Errorf("answer %q missing or after DA1's in %q", want, got)
+		}
+	}
 }

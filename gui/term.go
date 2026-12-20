@@ -108,6 +108,7 @@ func (t *term) start(tg cli.Target) {
 			// and the copy it had; as many lines as xterm keeps.
 			Replace: true, History: rexattach.History,
 			Version: cli.Version, In: inR, Out: t, Size: t.size, Resized: t.resized, Own: t.own,
+			Theme: termTheme, // Rex answers color queries from it (termtheme.go)
 		})
 		reason := res.Reason
 		if err != nil && ctx.Err() == nil {

@@ -9,6 +9,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 export let lostContexts = 0;
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import "@xterm/xterm/css/xterm.css";
+import themeJSON from "./theme.json";
 
 // FONT is the text font, then Nerd Font symbols for the icons programs
 // draw from the private use area (nvim's file icons, prompts, powerline
@@ -35,30 +36,41 @@ symbols.load().then(
 
 // The terminal stays dark in both app themes: Claude Code draws dark
 // highlight bars whatever the terminal says, so a light terminal looks
-// patchy.
-export const theme: ITheme = {
-  background: "#0b0b0e",
-  foreground: "#d8dae0",
-  cursor: "#e6e6e6",
-  cursorAccent: "#0b0b0e",
-  selectionBackground: "#3a4256",
-  black: "#1c1f26",
-  red: "#f2777a",
-  green: "#99cc99",
-  yellow: "#ffcc66",
-  blue: "#6699cc",
-  magenta: "#cc99cc",
-  cyan: "#66cccc",
-  white: "#d3d0c8",
-  brightBlack: "#5c6370",
-  brightRed: "#ff8c8f",
-  brightGreen: "#b5e8b5",
-  brightYellow: "#ffe08a",
-  brightBlue: "#8cb4ff",
-  brightMagenta: "#e0b0e0",
-  brightCyan: "#8ae6e6",
-  brightWhite: "#ffffff",
-};
+// patchy. theme.json is also what the app gives Rex (gui/term.go), which
+// answers programs' color queries from it.
+export const theme: ITheme = themeJSON;
+
+// quietReports keeps the terminal from answering programs' queries. Every
+// terminal here shows a Rex block, and Rex, the program's terminal on its
+// own machine, answers them itself at once: the device attributes, cursor
+// and status reports, its version, modes and settings, and the colors,
+// from the theme the app gives it (gui/term.go). Rex passes the queries
+// on to the app as well, and an answer from here would come after Rex's,
+// over ssh, and reach the program as typed input. A program's own color
+// changes (OSC 4, 10, 11 and 12 with a color) still apply here.
+function quietReports(t: Terminal) {
+  const p = t.parser;
+  const quiet = () => true; // handled: xterm.js's own handler doesn't answer
+  for (const id of [
+    { final: "c" }, // DA1
+    { prefix: ">", final: "c" }, // DA2
+    { prefix: "=", final: "c" }, // DA3
+    { final: "n" }, // DSR: status, cursor position
+    { prefix: "?", final: "n" }, // DEC DSR
+    { prefix: ">", final: "q" }, // XTVERSION
+    { intermediates: "$", final: "p" }, // DECRQM, ANSI modes
+    { prefix: "?", intermediates: "$", final: "p" }, // DECRQM, DEC modes
+  ])
+    p.registerCsiHandler(id, quiet);
+  p.registerDcsHandler({ intermediates: "$", final: "q" }, quiet); // DECRQSS
+  // OSC 10, 11, 12: "?" asks, and one OSC can ask for the next ones too
+  // (10;?;? asks for 10 and 11). OSC 4: index;? pairs.
+  for (const id of [10, 11, 12]) p.registerOscHandler(id, (d) => d.split(";").every((x) => x === "?"));
+  p.registerOscHandler(4, (d) => {
+    const v = d.split(";");
+    return v.length % 2 === 0 && v.every((x, i) => i % 2 === 0 || x === "?");
+  });
+}
 
 // isAppKey says whether a key is one of the app's shortcuts, which must
 // never reach the program.
@@ -84,6 +96,7 @@ export class TermWidget {
       cursorBlink: true,
     });
     live.add(this.t);
+    quietReports(this.t);
     this.t.loadAddon(this.fitter);
     this.t.loadAddon(new Unicode11Addon());
     this.t.unicode.activeVersion = "11";

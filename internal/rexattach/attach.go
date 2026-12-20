@@ -45,6 +45,13 @@ type Options struct {
 	Replace bool
 	// History is how many lines of scrollback are painted (0: History).
 	History int
+	// Theme, when set, is the user's terminal colors, given to Rex while
+	// the attach holds the block. Rex answers programs' color queries
+	// (OSC 10, 11 and 4, and the light or dark scheme) from it at once, on
+	// the program's machine, as it answers DA1: a program such as bat,
+	// which stops waiting at DA1's answer, gets them from no round trip to
+	// the user's terminal.
+	Theme *Theme
 
 	// Own, when set, says whether the attach holds the block: true takes
 	// it (and sets its size again), false lets it go while output and
@@ -58,6 +65,13 @@ type Options struct {
 	Out     io.Writer                          // the user's terminal
 	Size    func() (cols, rows int, err error) // the user's terminal size
 	Resized <-chan struct{}                    // a value whenever Size changes (SIGWINCH)
+}
+
+// Theme is a terminal's default colors, as hex #RRGGBB.
+type Theme struct {
+	Background, Foreground, Cursor string
+	Scheme                         string   // "dark" or "light" ("": from the background)
+	Palette                        []string // index=#RRGGBB, such as 1=#f2777a
 }
 
 // Result is how an attach ended.
@@ -102,6 +116,7 @@ func Attach(ctx context.Context, o Options) (Result, error) {
 			stop()
 		}()
 		a.resize(ctx)
+		a.theme(ctx)
 	}
 	if err := a.open(ctx, true); err != nil {
 		return Result{}, err
@@ -219,6 +234,19 @@ func (a *attacher) resize(ctx context.Context) {
 	if w, h, err := a.o.Size(); err == nil && w > 0 && h > 0 {
 		a.ct.blockCall(ctx, "com.superlogical.terminal.resize", a.sid, a.bid, map[string]int{"columns": w, "rows": h}, nil)
 	}
+}
+
+// theme gives Rex the user's colors (Options.Theme). As with resize, Rex
+// uses them while this attach holds the block. A Rex without set_theme
+// is left be: programs' color queries then go unanswered, as before.
+func (a *attacher) theme(ctx context.Context) {
+	th := a.o.Theme
+	if a.o.ReadOnly || th == nil {
+		return
+	}
+	a.ct.blockCall(ctx, "com.superlogical.terminal.set_theme", a.sid, a.bid, map[string]any{
+		"background": th.Background, "foreground": th.Foreground, "cursor": th.Cursor, "scheme": th.Scheme, "palette": th.Palette,
+	}, nil)
 }
 
 // open starts a fresh stream: a ticket and a HELLO, the Ghostty snapshot
@@ -373,6 +401,7 @@ func (a *attacher) own(ctx context.Context, own bool) {
 	if own {
 		a.ct.call(ctx, "session.own_block", map[string]any{"session_id": a.sid, "block_ids": []string{a.bid}, "mode": "take"}, nil)
 		a.resize(ctx)
+		a.theme(ctx)
 		return
 	}
 	a.ct.call(ctx, "session.disown_block", map[string]any{"session_id": a.sid, "block_ids": []string{a.bid}}, nil)

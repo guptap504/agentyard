@@ -284,9 +284,14 @@ func TestA2AStream(t *testing.T) {
 	h.advance(2 * time.Second)
 	h.work("backend", "Running go test")
 	h.advance(time.Second)
-	// Steps and state changes come as status updates while it works.
+	// Steps and state changes come as status updates while it works. A
+	// state change can carry the work's text before the delivered step's
+	// own update arrives (a slow machine), so read until both are in.
 	var states, texts []string
-	for len(texts) < 10 {
+	has := func(sub string) bool {
+		return slices.ContainsFunc(texts, func(s string) bool { return strings.Contains(s, sub) })
+	}
+	for len(texts) < 10 && !(has("delivered") && has("Running go test")) {
 		ev := events.next(t)
 		su := path(ev, "statusUpdate")
 		if su == nil {
@@ -295,11 +300,8 @@ func TestA2AStream(t *testing.T) {
 		states = append(states, path(su, "status", "state").(string))
 		text := path(su, "status", "message", "parts").([]any)[0].(map[string]any)["text"].(string)
 		texts = append(texts, text)
-		if strings.Contains(text, "Running go test") {
-			break
-		}
 	}
-	if !slices.Contains(states, "TASK_STATE_WORKING") || !slices.ContainsFunc(texts, func(s string) bool { return strings.Contains(s, "delivered") }) {
+	if !slices.Contains(states, "TASK_STATE_WORKING") || !has("delivered") {
 		t.Errorf("progress: states %v, texts %q", states, texts)
 	}
 

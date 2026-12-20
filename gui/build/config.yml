@@ -5,11 +5,11 @@ version: '3'
 
 # This information is used to generate the build assets.
 info:
-  companyName: "agentyard" # The name of the company
+  companyName: "Prashant Gupta" # The name of the company
   productName: "agentyard" # The name of the application
   productIdentifier: "dev.agentyard.app" # The unique product identifier
-  description: "Coding agents in microVMs" # The application description
-  copyright: "(c) 2026 agentyard" # Copyright text
+  description: "Coding agents in their own sandboxes, working together" # The application description
+  copyright: "© 2026 Prashant Gupta" # Copyright text
   comments: "" # Comments
   version: "0.0.1" # The application version
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)

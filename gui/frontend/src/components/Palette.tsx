@@ -4,7 +4,7 @@ import {
   Play,
   RotateCw,
 } from "lucide-react";
-import { ActivityIcon, AddMachineIcon, AddProjectIcon, AgentIcon, MachineIcon, MessagesIcon, PeersIcon } from "@/components/icons";
+import { ActivityIcon, AddMachineIcon, AddProjectIcon, AgentIcon, MachineIcon, MessagesIcon, PeersIcon, UpdateIcon } from "@/components/icons";
 import {
   Command,
   CommandDialog,
@@ -20,6 +20,7 @@ import { act } from "@/lib/act";
 import { label } from "@/lib/keys";
 import { agents, set, show, useStore } from "@/lib/store";
 import { agentActions } from "./AgentMenu";
+import { checkUpdates } from "./Notify";
 import { focusTerminal } from "./TermArea";
 
 // Palette is ⌘K: do something, to the agent in view or to agentyard.
@@ -29,6 +30,7 @@ export function Palette() {
   const list = useStore((s) => agents(s));
   const view = useStore((s) => s.view);
   const paused = useStore((s) => !!s.snap?.paused?.all);
+  const updateReady = useStore((s) => (s.snap?.update?.state === "ready" ? s.snap.update.latest : ""));
   const here =
     view.kind === "agent"
       ? list.find((a) => a.address === view.agent)
@@ -72,6 +74,9 @@ export function Palette() {
             </CommandGroup>
           )}
           <CommandGroup heading="agentyard">
+            <CommandItem value="check for updates update upgrade version new release" onSelect={run(checkUpdates)}>
+              <UpdateIcon /> {updateReady ? `Restart to update to ${updateReady}` : "Check for updates"}
+            </CommandItem>
             <CommandItem value="keyboard shortcuts keys help" onSelect={run(() => set({ shortcuts: true }))}>
               <Keyboard /> Keyboard shortcuts
               <CommandShortcut>{label("shortcuts")}</CommandShortcut>

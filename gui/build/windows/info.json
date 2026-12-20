@@ -7,11 +7,11 @@
 		"0409": {
 			"FileVersion": "0.1.0",
 			"ProductVersion": "0.1.0",
-			"CompanyName": "My Company",
-			"FileDescription": "agentyard: coding agents in microVMs",
-			"LegalCopyright": "© 2026, My Company",
+			"CompanyName": "Prashant Gupta",
+			"FileDescription": "agentyard: coding agents in their own sandboxes",
+			"LegalCopyright": "© 2026 Prashant Gupta",
 			"ProductName": "agentyard",
-			"Comments": "This is a comment"
+			"Comments": "MIT License · https://prashgu.pt/agentyard"
 		}
 	}
 }

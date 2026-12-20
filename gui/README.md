@@ -29,6 +29,7 @@ The app starts the daemon with the agentyard CLI. It looks for it in this order:
 
 | macOS | Linux, Windows | |
 |---|---|---|
+| (menu) | (menu) | **Check for Updates…**: agentyard › Check for Updates on macOS, Help › Check for Updates elsewhere, and in ⌘K; restarts into a downloaded update when one is ready |
 | ⌘/ | Ctrl+Shift+/ | every shortcut, in one sheet (also Help › Keyboard Shortcuts) |
 | ⌘L | Ctrl+Shift+L | go to an agent (type to find a window too) |
 | ⌘K | Ctrl+Shift+K | commands: the agent in view's actions, views, add a project or machine, delivery, the daemon |

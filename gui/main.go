@@ -12,6 +12,7 @@ import (
 	"embed"
 	"fmt"
 	"os"
+	"runtime"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -31,7 +32,7 @@ func main() {
 	defer svc.close()
 	app := application.New(application.Options{
 		Name:        "agentyard",
-		Description: "Coding agents in microVMs",
+		Description: aboutText(svc.upd.snapshot().Current),
 		Services:    []application.Service{application.NewService(svc)},
 		Assets:      application.AssetOptions{Handler: withFonts(application.AssetFileServerFS(assets))},
 		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
@@ -69,7 +70,21 @@ func main() {
 // the terminal, on every platform.
 func appMenu(app *application.App) *application.Menu {
 	m := application.NewMenu()
-	m.AddRole(application.AppMenu)
+	checkUpdates := func(*application.Context) { app.Event.Emit("nav", "check-updates") }
+	if runtime.GOOS == "darwin" {
+		// The standard app menu, with Check for Updates under About.
+		am := m.AddSubmenu("agentyard")
+		am.AddRole(application.About)
+		am.Add("Check for Updates…").OnClick(checkUpdates)
+		am.AddSeparator()
+		am.AddRole(application.ServicesMenu)
+		am.AddSeparator()
+		am.AddRole(application.Hide)
+		am.AddRole(application.HideOthers)
+		am.AddRole(application.UnHide)
+		am.AddSeparator()
+		am.AddRole(application.Quit)
+	}
 	m.AddRole(application.EditMenu)
 	view := m.AddSubmenu("View")
 	view.AddRole(application.ResetZoom)
@@ -107,5 +122,18 @@ func appMenu(app *application.App) *application.Menu {
 	win.AddRole(application.Zoom)
 	help := m.AddSubmenu("Help")
 	help.Add("Keyboard Shortcuts").OnClick(func(*application.Context) { app.Event.Emit("nav", "shortcuts") })
+	if runtime.GOOS != "darwin" { // macOS has these in the app menu
+		help.Add("Check for Updates…").OnClick(checkUpdates)
+		help.AddSeparator()
+		help.AddRole(application.About)
+	}
 	return m
+}
+
+// aboutText is what About agentyard says, under the name and icon.
+func aboutText(version string) string {
+	return "Coding agents in their own sandboxes, working together.\n\n" +
+		"Version " + version + "\n" +
+		"© 2026 Prashant Gupta · MIT License\n" +
+		"https://prashgu.pt/agentyard"
 }

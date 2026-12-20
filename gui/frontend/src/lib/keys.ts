@@ -8,6 +8,7 @@ export type Action =
   | "palette"
   | "agents"
   | "shortcuts"
+  | "check-updates" // the menus' Check for Updates (no key)
   | "attention"
   | "next-agent"
   | "prev-agent"

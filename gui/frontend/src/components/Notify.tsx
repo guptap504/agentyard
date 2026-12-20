@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Svc, on, type Task } from "@/lib/api";
 import { act } from "@/lib/act";
 import { actionOf, type Action } from "@/lib/keys";
+import { updateLine } from "./UpdateStatus";
 import {
   agents,
   attention,
@@ -82,6 +83,23 @@ function heldToast(t: Task) {
   });
 }
 
+// checkUpdates is Check for Updates: restart into a downloaded update, or
+// look for one now (it downloads in the background; Restart to update
+// shows at the bottom of the sidebar).
+export function checkUpdates() {
+  const u = getState().snap?.update;
+  if (u?.state === "ready") {
+    act("Updating agentyard", () => Svc.RestartToUpdate());
+  } else if (!u || u.state === "off") {
+    toast(updateLine(u) || "This agentyard doesn't update itself");
+  } else if (u.state === "checking" || u.state === "downloading") {
+    toast(updateLine(u));
+  } else {
+    Svc.CheckForUpdates();
+    toast(`Checking for updates (agentyard ${u.current})`, { description: "A newer release downloads in the background; Restart to update shows at the bottom of the sidebar." });
+  }
+}
+
 // runAction does one of the app's actions (a shortcut or a Go menu item).
 export function runAction(a: Action) {
   const list = agents().filter((x) => x.kind !== "worker");
@@ -91,6 +109,9 @@ export function runAction(a: Action) {
       break;
     case "agents":
       set((s) => ({ switcher: !s.switcher, palette: false }));
+      break;
+    case "check-updates":
+      checkUpdates();
       break;
     case "shortcuts":
       set((s) => ({ shortcuts: !s.shortcuts, palette: false, switcher: false }));

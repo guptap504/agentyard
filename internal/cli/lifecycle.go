@@ -81,8 +81,13 @@ func runDaemon(ctx context.Context, args []string, env Env) error {
 	fs := newFlagSet("daemon", "daemon [-S server] [--color auto|always|never]", env)
 	server := fs.String("S", env.rexServer(), "the Rex server (rex -S); default $AGENTYARD_REX_SERVER, else your default server")
 	colorMode := fs.String("color", "auto", "log colour on a terminal: auto, always or never")
-	if _, err := parseFlags(fs, args); err != nil {
+	pos, err := parseFlags(fs, args)
+	if err != nil {
 		return flagErr(err)
+	}
+	if len(pos) > 0 {
+		// daemon stop would otherwise start a second daemon.
+		return usagef("daemon takes no %q: it runs the daemon (agentyard down stops it and every agent; daemon restart restarts it)", pos[0])
 	}
 	color, err := progress.ColorEnabled(*colorMode, env.ErrTTY, env.Getenv)
 	if err != nil {

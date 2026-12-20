@@ -62,10 +62,17 @@ jobs:
           VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
         run: scripts/release-build.sh "${VERSION#v}" ${{ matrix.os }} ${{ matrix.arch }}
 
+      # The zip is what the self-updater installs; the installer is for
+      # the first install (a dmg on macOS).
+      - name: Installer
+        env:
+          VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+        run: scripts/release-installer.sh "${VERSION#v}" ${{ matrix.os }} ${{ matrix.arch }}
+
       - uses: actions/upload-artifact@v4
         with:
           name: agentyard-${{ matrix.os }}-${{ matrix.arch }}
-          path: dist/agentyard-${{ matrix.os }}-${{ matrix.arch }}.zip
+          path: dist/agentyard-${{ matrix.os }}-${{ matrix.arch }}*
           if-no-files-found: error
 
   publish:
@@ -119,4 +126,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --title "agentyard ${GITHUB_REF_NAME#v}" --notes-file dist/notes.md \
             $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease) \
-            dist/agentyard-*.zip dist/latest.json dist/latest.json.sig
+            dist/agentyard-*.zip dist/agentyard-*.dmg dist/latest.json dist/latest.json.sig

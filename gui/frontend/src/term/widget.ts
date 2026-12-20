@@ -10,6 +10,7 @@ export let lostContexts = 0;
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import "@xterm/xterm/css/xterm.css";
 import themeJSON from "./theme.json";
+import { WheelReporter, namesSGR } from "./wheel";
 
 // FONT is the text font, then Nerd Font symbols for the icons programs
 // draw from the private use area (nvim's file icons, prompts, powerline
@@ -81,6 +82,8 @@ export class TermWidget {
   private fitter = new FitAddon();
   private sendFn?: (s: string) => void;
   private retry = 0; // the WebGL retry after a lost context
+  private wheel = new WheelReporter();
+  private sgrMouse = false; // the program asked for SGR mouse reports (1006)
   private disposed = false;
 
   constructor(isAppKey: AppKeyFilter) {
@@ -100,6 +103,11 @@ export class TermWidget {
     this.t.loadAddon(this.fitter);
     this.t.loadAddon(new Unicode11Addon());
     this.t.unicode.activeVersion = "11";
+    // Which mouse encoding the program asked for: DECSET/DECRST 1006.
+    // false lets xterm.js apply the mode as well.
+    this.t.parser.registerCsiHandler({ prefix: "?", final: "h" }, (ps) => ((this.sgrMouse ||= namesSGR(ps)), false));
+    this.t.parser.registerCsiHandler({ prefix: "?", final: "l" }, (ps) => ((this.sgrMouse &&= !namesSGR(ps)), false));
+    this.t.attachCustomWheelEventHandler((e) => this.onWheel(e));
     this.t.attachCustomKeyEventHandler((e) => {
       if (isAppKey(e)) return false; // the app's, not the program's
       // Shift+Enter: neither widget speaks the kitty keyboard protocol, so
@@ -110,6 +118,37 @@ export class TermWidget {
       }
       return true;
     });
+  }
+
+  // onWheel scrolls a program that has the screen to itself by the lines
+  // the wheel moved, not one step per event (wheel.ts). The main screen's
+  // scrollback is xterm.js's own. false: handled here.
+  private onWheel(e: WheelEvent): boolean {
+    const mouse = this.t.modes.mouseTrackingMode !== "none";
+    const alt = this.t.buffer.active.type === "alternate";
+    if (e.shiftKey || !this.sendFn || (mouse ? !this.sgr() : !alt)) return true;
+    const screen = this.t.element?.querySelector(".xterm-screen")?.getBoundingClientRect();
+    if (!screen || screen.height <= 0) return true;
+    e.preventDefault();
+    const n = this.wheel.lines(e, screen.height / this.t.rows, this.t.rows);
+    if (n === 0) return false;
+    if (mouse) {
+      const col = Math.min(this.t.cols, Math.max(1, Math.floor(((e.clientX - screen.left) / screen.width) * this.t.cols) + 1));
+      const row = Math.min(this.t.rows, Math.max(1, Math.floor(((e.clientY - screen.top) / screen.height) * this.t.rows) + 1));
+      this.sendFn(this.wheel.reports(n, col, row, e));
+    } else {
+      // No mouse: arrow keys, as xterm.js sends, one per line.
+      const arrow = "\x1b" + (this.t.modes.applicationCursorKeysMode ? "O" : "[") + (n < 0 ? "A" : "B");
+      this.sendFn(arrow.repeat(Math.abs(n)));
+    }
+    return false;
+  }
+
+  // sgr: the program reads SGR mouse reports. xterm.js knows its active
+  // encoding (internal, so read with care); the modes seen are the fallback.
+  private sgr(): boolean {
+    const enc = (this.t as unknown as { _core?: { coreMouseService?: { activeEncoding?: string } } })._core?.coreMouseService?.activeEncoding;
+    return typeof enc === "string" ? enc === "SGR" : this.sgrMouse;
   }
 
   open(el: HTMLElement) {

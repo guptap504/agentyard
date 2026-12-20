@@ -111,8 +111,7 @@ func (v *VM) Create(_ context.Context, argv []string) error {
 			k, val, _ := strings.Cut(argv[i+1], "=")
 			m.Labels[k] = val
 		case "-v":
-			host, guest, _ := strings.Cut(argv[i+1], ":")
-			guest, _, _ = strings.Cut(guest, ":")
+			host, guest, _, _ := spec.SplitVolume(argv[i+1])
 			m.Mounts = append(m.Mounts, driver.Mount{Host: host, Guest: guest})
 		}
 	}

@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/config"
@@ -59,6 +61,18 @@ type Env struct {
 	// means <project>/.git/objects.
 	GitObjects string
 }
+
+// DefaultMemory is a VM's memory in MiB when its spec sets none (0:
+// smolvm's own, half the host's RAM up to 8 GiB). On Windows a running VM
+// reserves all of it against RAM plus the page file, so it's 2 GiB there.
+var DefaultMemory = map[string]int{"windows": 2048}[runtime.GOOS]
+
+// AgentOwns ends a writable -v mount on Windows: NTFS records no Unix
+// owner, so smolvm shows a file as root's, mode 755, and the agent (uid
+// 1000) couldn't write the project. With it, a file that records no owner
+// of its own is the agent's. On macOS and Linux every file has an owner,
+// so it would change nothing but the create args (and recreate VMs).
+var AgentOwns = map[string]string{"windows": ":uid=1000,gid=1000"}[runtime.GOOS]
 
 // EnvelopeArg is the placeholder for the first prompt, the last argument of
 // the harness command line. The broker replaces it with the message's
@@ -411,19 +425,19 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	if s.Resources.CPUs > 0 {
 		create = append(create, "--cpus", fmt.Sprint(s.Resources.CPUs))
 	}
-	if s.Resources.Memory > 0 {
-		create = append(create, "--mem", fmt.Sprint(s.Resources.Memory))
+	if mem := cmp.Or(s.Resources.Memory, DefaultMemory); mem > 0 {
+		create = append(create, "--mem", fmt.Sprint(mem))
 	}
 	switch {
 	case s.Kind == KindProject:
-		create = append(create, "-v", s.Path+":/workspace")
+		create = append(create, "-v", s.Path+":/workspace"+AgentOwns)
 	case p.Worker != nil:
 		// The clone borrows the project's objects (alternates) at their
 		// host path, read-only: the worker can't touch the project's .git.
-		create = append(create, "-v", p.Worker.Clone+":/workspace",
-			"-v", p.Worker.Objects+":"+p.Worker.Objects+":ro", "-v", p.Worker.Out+":/out")
+		create = append(create, "-v", p.Worker.Clone+":/workspace"+AgentOwns,
+			"-v", p.Worker.Objects+":"+p.Worker.Objects+":ro", "-v", p.Worker.Out+":/out"+AgentOwns)
 	}
-	create = append(create, "-v", state+":/state", "-v", guestDir+":"+GuestMount+":ro")
+	create = append(create, "-v", state+":/state"+AgentOwns, "-v", guestDir+":"+GuestMount+":ro")
 	for _, r := range s.Reads {
 		if path, ok := s.ReadPaths[r]; ok { // a missing folder is left out (a spec warning)
 			create = append(create, "-v", path+":/peers/"+r+":ro")
@@ -764,6 +778,9 @@ func rexServer(s *Spec, env Env) string {
 // No argv: a login shell.
 func VMExec(vm, tz, workdir string, argv []string) []string {
 	out := []string{SmolvmBin, "machine", "exec", "-it", "-u", "agent"}
+	if SmolvmStateDir != "" {
+		out = append(out, "--state-dir", SmolvmStateDir)
+	}
 	if workdir != "" {
 		out = append(out, "-w", workdir)
 	}
@@ -782,6 +799,11 @@ func VMExec(vm, tz, workdir string, argv []string) []string {
 // to the one setup installed: a Rex server it didn't start (a systemd
 // unit's, one from a plain shell) has no runtime/bin on its PATH.
 var SmolvmBin = "smolvm"
+
+// SmolvmStateDir is the daemon's smolvm state folder when it isn't
+// smolvm's default ($SMOLVM_DATA_DIR): its windows name it, because the
+// Rex server that runs them has its own environment.
+var SmolvmStateDir = os.Getenv("SMOLVM_DATA_DIR")
 
 // LoginShell is the agent user's login shell (the template makes agent
 // with /bin/bash).

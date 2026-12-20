@@ -24,6 +24,7 @@ type fakeVM struct {
 	packs   atomic.Int32
 	failOn  string
 	delay   time.Duration
+	windows bool // pack writes <out>.exe and <out>.exe.smolmachine, as smolvm does on Windows
 }
 
 func (f *fakeVM) Command(_ context.Context, argv []string) ([]byte, error) {
@@ -37,6 +38,10 @@ func (f *fakeVM) Command(_ context.Context, argv []string) ([]byte, error) {
 		time.Sleep(f.delay)
 		f.packs.Add(1)
 		out := flag(argv, "-o")
+		if f.windows {
+			os.WriteFile(out+".exe", []byte("MZ"), 0o755)
+			out += ".exe"
+		}
 		return nil, os.WriteFile(out+".smolmachine", []byte("pack"), 0o644)
 	}
 	return nil, nil
@@ -110,6 +115,18 @@ func TestBuild(t *testing.T) {
 	n := len(vm.calls)
 	if err := b.Build(ctx, tp); err != nil || len(vm.calls) != n {
 		t.Errorf("rebuild: %v, %d new calls", err, len(vm.calls)-n)
+	}
+}
+
+// smolvm on Windows names the pack <out>.exe.smolmachine: it's the template.
+func TestBuildWindowsPackName(t *testing.T) {
+	tp := plan(t)
+	b := &Builder{VM: &fakeVM{windows: true}}
+	if err := b.Build(context.Background(), tp); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(tp.Path); err != nil || string(b) != "pack" {
+		t.Errorf("template %q, %v", b, err)
 	}
 }
 

@@ -44,15 +44,13 @@ func runSetup(ctx context.Context, args []string, env Env) error {
 		return err
 	}
 	if !pf.json && !pf.quiet {
-		if m.ClientOnly {
-			fmt.Fprintf(env.Stdout, "\nThis machine runs no agents of its own: %s.\n", m.SandboxWhy)
-		} else if m.Sandbox == setup.SandboxNone {
+		if m.Sandbox == setup.SandboxNone {
 			fmt.Fprintf(env.Stdout, "\nAgents on this machine run without isolation (%s).\n", m.SandboxWhy)
 			if u := m.AdminStep(); u != nil {
 				fmt.Fprintf(env.Stdout, "For %s, an admin runs once:\n\n    %s\n\nthen %s.\n", u.Gives, u.Command, u.Then)
 			}
 		} else if !*check {
-			fmt.Fprintf(env.Stdout, "\nReady: agentyard finds these in %s.\n", setup.BinDir(env.dir()))
+			fmt.Fprintf(env.Stdout, "\nReady: agentyard finds these through %s.\n", setup.BinDir(env.dir()))
 		}
 	}
 	return nil

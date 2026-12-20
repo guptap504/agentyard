@@ -21,9 +21,9 @@ func ensureSmolvm(ctx context.Context, o Options, rep *progress.Reporter, instal
 		}
 		return strings.TrimPrefix(strings.TrimSpace(firstLine(string(out))), "smolvm ")
 	}
-	ours := filepath.Join(BinDir(o.Home), "smolvm")
-	if v := version(ours); v == SmolvmVersion {
-		target, _ := filepath.EvalSymlinks(ours)
+	ours := toolPath(o.GOOS, o.Home, "smolvm")
+	if v := version(ours); ours != "" && v == SmolvmVersion {
+		target := linkedTarget(o.GOOS, o.Home, "smolvm")
 		t := &Tool{Path: ours, Version: v, Source: sourceOf(o.Home, target)}
 		rep.OK(StepSmolvm, "smolvm "+v+" ("+t.Source+")", map[string]any{"path": target})
 		return t, nil
@@ -38,11 +38,11 @@ func ensureSmolvm(ctx context.Context, o Options, rep *progress.Reporter, instal
 			if err != nil {
 				return nil, err
 			}
-			if err := link(o.Home, "smolvm", target); err != nil {
+			if err := link(o.GOOS, o.Home, "smolvm", target); err != nil {
 				return nil, err
 			}
 			rep.OK(StepSmolvm, "smolvm "+v+", already installed at "+p, map[string]any{"path": target})
-			return &Tool{Path: ours, Version: v, Source: p}, nil
+			return &Tool{Path: toolPath(o.GOOS, o.Home, "smolvm"), Version: v, Source: p}, nil
 		} else if v != "" {
 			rep.Info(StepSmolvm, fmt.Sprintf("smolvm %s at %s isn't the version agentyard is tested with (%s): it's left as it is, and agentyard uses its own", v, p, SmolvmVersion), nil)
 		}
@@ -62,10 +62,14 @@ func ensureSmolvm(ctx context.Context, o Options, rep *progress.Reporter, instal
 		return nil, err
 	}
 	defer os.Remove(file)
-	if err := untarGz(file, dir, 1); err != nil {
+	unpack := untarGz
+	if strings.HasSuffix(a.URL, ".zip") {
+		unpack = unzip
+	}
+	if err := unpack(file, dir, 1); err != nil {
 		return nil, fmt.Errorf("unpacking %s: %w", filepath.Base(a.URL), err)
 	}
-	bin := filepath.Join(dir, "smolvm")
+	bin := filepath.Join(dir, exe(o.GOOS, "smolvm"))
 	if o.GOOS == "darwin" {
 		if err := checkSigned(ctx, o, filepath.Join(dir, "smolvm-bin"), ""); err != nil {
 			return nil, err
@@ -74,21 +78,22 @@ func ensureSmolvm(ctx context.Context, o Options, rep *progress.Reporter, instal
 	if v := version(bin); v != SmolvmVersion {
 		return nil, fmt.Errorf("the unpacked smolvm reports %q, not %s", v, SmolvmVersion)
 	}
-	if err := link(o.Home, "smolvm", bin); err != nil {
+	if err := link(o.GOOS, o.Home, "smolvm", bin); err != nil {
 		return nil, err
 	}
 	rep.OK(StepSmolvm, "smolvm "+SmolvmVersion+" installed in "+dir, map[string]any{"path": bin})
-	return &Tool{Path: ours, Version: SmolvmVersion, Source: "installed by agentyard"}, nil
+	return &Tool{Path: toolPath(o.GOOS, o.Home, "smolvm"), Version: SmolvmVersion, Source: "installed by agentyard"}, nil
 }
 
 // ensureRex finds Superlogical's rex (runtime/bin, the PATH, Rex.app),
 // else installs the pinned release: Rex.app into ~/Applications on macOS,
-// the .deb's rex unpacked into runtime/rex-<version> on Linux.
+// the .deb's rex unpacked into runtime/rex-<version> on Linux, the zip's
+// rex.exe and OpenConsole.exe there on Windows.
 func ensureRex(ctx context.Context, o Options, rep *progress.Reporter, install bool) (*Tool, error) {
 	rep.Begin(StepRex)
-	ours := filepath.Join(BinDir(o.Home), "rex")
-	if v := rexVersion(ctx, o, ours); v != "" {
-		target, _ := filepath.EvalSymlinks(ours)
+	ours := toolPath(o.GOOS, o.Home, "rex")
+	if v := rexVersion(ctx, o, ours); ours != "" && v != "" {
+		target := linkedTarget(o.GOOS, o.Home, "rex")
 		t := &Tool{Path: ours, Version: v, Source: sourceOf(o.Home, target)}
 		rep.OK(StepRex, "Rex "+v+" ("+t.Source+")", map[string]any{"path": target})
 		return t, nil
@@ -118,11 +123,11 @@ func ensureRex(ctx context.Context, o Options, rep *progress.Reporter, install b
 			rep.Info(StepRex, "Rex "+v+" at "+p+": setup will use it", nil)
 			return nil, ErrMissing
 		}
-		if err := link(o.Home, "rex", target); err != nil {
+		if err := link(o.GOOS, o.Home, "rex", target); err != nil {
 			return nil, err
 		}
 		rep.OK(StepRex, "Rex "+v+", already installed at "+p, map[string]any{"path": target})
-		return &Tool{Path: ours, Version: v, Source: p}, nil
+		return &Tool{Path: toolPath(o.GOOS, o.Home, "rex"), Version: v, Source: p}, nil
 	}
 	a, ok := o.RexAssets[o.platform()]
 	if !ok {
@@ -139,13 +144,20 @@ func ensureRex(ctx context.Context, o Options, rep *progress.Reporter, install b
 	}
 	defer os.Remove(file)
 	var bin, where string
-	if o.GOOS == "darwin" {
+	switch o.GOOS {
+	case "darwin":
 		app := filepath.Join(o.Apps[len(o.Apps)-1], "Rex.app")
 		if err := installApp(ctx, o, file, app); err != nil {
 			return nil, err
 		}
 		bin, where = rexInApp(app), app
-	} else {
+	case "windows":
+		dir := filepath.Join(Dir(o.Home), "rex-"+RexVersion)
+		if err := unzip(file, dir, 0); err != nil {
+			return nil, fmt.Errorf("unpacking %s: %w", filepath.Base(a.URL), err)
+		}
+		bin, where = filepath.Join(dir, "rex.exe"), dir
+	default:
 		dir := filepath.Join(Dir(o.Home), "rex-"+RexVersion)
 		if err := unpackRexDeb(file, dir, filepath.Join(o.User, ".terminfo")); err != nil {
 			return nil, fmt.Errorf("unpacking %s: %w", filepath.Base(a.URL), err)
@@ -156,11 +168,11 @@ func ensureRex(ctx context.Context, o Options, rep *progress.Reporter, install b
 	if v == "" {
 		return nil, fmt.Errorf("the installed rex (%s) doesn't run", bin)
 	}
-	if err := link(o.Home, "rex", bin); err != nil {
+	if err := link(o.GOOS, o.Home, "rex", bin); err != nil {
 		return nil, err
 	}
 	rep.OK(StepRex, "Rex "+v+" installed in "+where, map[string]any{"path": bin})
-	return &Tool{Path: ours, Version: v, Source: "installed by agentyard"}, nil
+	return &Tool{Path: toolPath(o.GOOS, o.Home, "rex"), Version: v, Source: "installed by agentyard"}, nil
 }
 
 // rexInApp is the rex command inside a Rex.app.
@@ -187,12 +199,14 @@ func rexVersion(ctx context.Context, o Options, path string) string {
 
 // sourceOf says where runtime/bin's link leads.
 func sourceOf(home, target string) string {
-	dir := Dir(home)
-	if d, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = d // target is resolved too (/var is /private/var on macOS)
+	dirs := []string{Dir(home)}
+	if d, err := filepath.EvalSymlinks(dirs[0]); err == nil {
+		dirs = append(dirs, d) // a link's target is resolved (/var is /private/var on macOS); a record's isn't
 	}
-	if strings.HasPrefix(target, dir+string(filepath.Separator)) {
-		return "installed by agentyard"
+	for _, dir := range dirs {
+		if strings.HasPrefix(target, dir+string(filepath.Separator)) {
+			return "installed by agentyard"
+		}
 	}
 	if target == "" {
 		return "runtime/bin"
@@ -222,12 +236,11 @@ func ensureClaude(ctx context.Context, o Options, rep *progress.Reporter, instal
 		v, _, _ := strings.Cut(strings.TrimSpace(firstLine(string(out))), " ")
 		return v
 	}
-	ours := filepath.Join(BinDir(o.Home), "claude")
 	var candidates []string
 	if p, err := o.LookPath("claude"); err == nil {
 		candidates = append(candidates, p)
 	}
-	local := filepath.Join(o.User, ".local", "bin", "claude")
+	local := filepath.Join(o.User, ".local", "bin", exe(o.GOOS, "claude"))
 	candidates = append(candidates, local)
 	for _, p := range candidates {
 		target, err := filepath.EvalSymlinks(p)
@@ -242,27 +255,35 @@ func ensureClaude(ctx context.Context, o Options, rep *progress.Reporter, instal
 			rep.Info(StepClaude, "Claude Code "+v+" at "+p+": agents will use it", nil)
 			return nil, ErrMissing
 		}
-		if err := link(o.Home, "claude", target); err != nil {
+		if err := link(o.GOOS, o.Home, "claude", target); err != nil {
 			return nil, err
 		}
 		rep.OK(StepClaude, "Claude Code "+v+", already installed at "+p+" (agents use your own Claude: its login and settings)", map[string]any{"path": target})
-		return &Tool{Path: ours, Version: v, Source: p}, nil
+		return &Tool{Path: toolPath(o.GOOS, o.Home, "claude"), Version: v, Source: p}, nil
 	}
 	if !install {
 		rep.Info(StepClaude, "Claude Code "+ClaudeVersion+" will be installed with Anthropic's installer, into ~/.local/bin", nil)
 		return nil, ErrMissing
 	}
-	rep.Start(StepClaude, "installing Claude Code "+ClaudeVersion+" with Anthropic's installer (claude.ai/install.sh), as you, into ~/.local/bin", nil)
-	if _, err := o.Run(ctx, "sh", "-c", `curl -fsSL https://claude.ai/install.sh | bash -s -- "$1"`, "install-claude", ClaudeVersion); err != nil {
-		return nil, fmt.Errorf("Anthropic's installer failed: %w", err)
+	if o.GOOS == "windows" {
+		rep.Start(StepClaude, "installing Claude Code "+ClaudeVersion+" with Anthropic's installer (claude.ai/install.ps1), as you, into ~/.local/bin", nil)
+		ps := `& ([scriptblock]::Create((irm https://claude.ai/install.ps1))) ` + ClaudeVersion
+		if _, err := o.Run(ctx, "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps); err != nil {
+			return nil, fmt.Errorf("Anthropic's installer failed: %w", err)
+		}
+	} else {
+		rep.Start(StepClaude, "installing Claude Code "+ClaudeVersion+" with Anthropic's installer (claude.ai/install.sh), as you, into ~/.local/bin", nil)
+		if _, err := o.Run(ctx, "sh", "-c", `curl -fsSL https://claude.ai/install.sh | bash -s -- "$1"`, "install-claude", ClaudeVersion); err != nil {
+			return nil, fmt.Errorf("Anthropic's installer failed: %w", err)
+		}
 	}
 	v := version(local)
 	if v == "" {
 		return nil, fmt.Errorf("the installer ran, but %s doesn't run", local)
 	}
-	if err := link(o.Home, "claude", local); err != nil {
+	if err := link(o.GOOS, o.Home, "claude", local); err != nil {
 		return nil, err
 	}
 	rep.OK(StepClaude, "Claude Code "+v+" installed in ~/.local/bin; log in once in an agent's window (claude asks)", map[string]any{"path": local})
-	return &Tool{Path: ours, Version: v, Source: "installed by agentyard"}, nil
+	return &Tool{Path: toolPath(o.GOOS, o.Home, "claude"), Version: v, Source: "installed by agentyard"}, nil
 }

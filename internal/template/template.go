@@ -348,6 +348,12 @@ func (b *Builder) build(ctx context.Context, t spec.TemplatePlan) error {
 		}
 	}
 	built := packOut + ".smolmachine"
+	if _, err := os.Stat(built); err != nil {
+		// On Windows the stub is <out>.exe, and its assets <out>.exe.smolmachine.
+		if _, werr := os.Stat(packOut + ".exe.smolmachine"); werr == nil {
+			built = packOut + ".exe.smolmachine"
+		}
+	}
 	if fi, err := os.Stat(built); err != nil || fi.Size() == 0 {
 		return fmt.Errorf("template %s: pack wrote no %s", t.Hash, filepath.Base(built))
 	}

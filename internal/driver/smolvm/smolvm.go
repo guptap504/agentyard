@@ -9,11 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/guptap504/agentyard/internal/spec"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -129,6 +131,53 @@ func (c *CLI) run(ctx context.Context, nargs int, args []string, stdin []byte) (
 	return out, nil
 }
 
+// socketArgs fits --mount-socket (HOST:GUEST) and --expose-socket
+// (GUEST:HOST) to smolvm on Windows, which splits them at their first
+// colon, so a host path's drive letter breaks them. The host path loses
+// its drive, and smolvm runs in that drive's root, where \x\a.sock is the
+// same file (-v takes drive letters as they are). dir is "" when nothing
+// changes; a socket on a second drive keeps its letter, and fails loudly.
+func socketArgs(goos string, args []string) (out []string, dir string) {
+	if goos != "windows" {
+		return args, ""
+	}
+	out = append([]string(nil), args...)
+	for i := 1; i < len(out); i++ {
+		var guest, host string
+		switch out[i-1] {
+		case "--mount-socket":
+			if len(out[i]) < 2 || out[i][1] != ':' {
+				continue
+			}
+			c := strings.Index(out[i][2:], ":")
+			if c < 0 {
+				continue
+			}
+			host, guest = out[i][:2+c], out[i][3+c:]
+		case "--expose-socket":
+			var ok bool
+			if guest, host, ok = strings.Cut(out[i], ":"); !ok || len(host) < 2 || host[1] != ':' {
+				continue
+			}
+		default:
+			continue
+		}
+		drive := strings.ToUpper(host[:2]) + `\`
+		if dir == "" {
+			dir = drive
+		}
+		if drive != dir {
+			continue
+		}
+		if out[i-1] == "--mount-socket" {
+			out[i] = host[2:] + ":" + guest
+		} else {
+			out[i] = guest + ":" + host[2:]
+		}
+	}
+	return out, dir
+}
+
 // invoke runs `smolvm <args>` with --error-format json inserted after the
 // subcommand (nargs words, e.g. 2 for "machine create"), so it lands
 // before any `--` that ends the options.
@@ -149,7 +198,9 @@ func (c *CLI) invoke(ctx context.Context, nargs int, args []string, stdin []byte
 }
 
 func (c *CLI) exec(ctx context.Context, args []string, stdin []byte) ([]byte, []byte, int, error) {
+	args, dir := socketArgs(runtime.GOOS, args)
 	cmd := exec.CommandContext(ctx, c.bin(), args...)
+	cmd.Dir = dir
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if fn := linesFrom(ctx); fn != nil {
@@ -372,7 +423,7 @@ func (c *CLI) ensureMountDirs(argv []string) error {
 		if argv[i] != "-v" && argv[i] != "--volume" {
 			continue
 		}
-		host, _, ok := strings.Cut(argv[i+1], ":")
+		host, _, _, ok := spec.SplitVolume(argv[i+1])
 		if !ok || !filepath.IsAbs(host) || !strings.HasPrefix(filepath.Clean(host)+string(filepath.Separator), home) {
 			continue
 		}

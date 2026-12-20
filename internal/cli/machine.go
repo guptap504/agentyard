@@ -155,13 +155,6 @@ func machineOf(goos, arch string, man setup.Manifest, login ui.Login, unset stri
 		{ID: "codex", Label: "Codex", Detail: "OpenAI's coding agent", Why: "no adapter yet"},
 	}
 	m.Models = map[string][]ui.Choice{"claude": ClaudeModels, "agy": {{ID: "", Label: "Default", Detail: "the agy CLI's own default", Available: true}}}
-	if man.ClientOnly {
-		// No agent runs here, so no way to run one is offered.
-		for i := range m.Sandboxes {
-			m.Sandboxes[i].Available, m.Sandboxes[i].Why, m.Sandboxes[i].Upgrade = false, man.SandboxWhy, nil
-		}
-		m.Default, m.ClientOnly = "", true
-	}
 	return m
 }
 

@@ -50,18 +50,35 @@ var smolvmAssets = map[string]asset{
 	"darwin/arm64": {smolvmURL("darwin-arm64"), "7f9a4cb5ef230aa05b48f8740dc6082350c7bcf40ddf997e8cd0f4fbf2f41c53", 48261152},
 	"linux/arm64":  {smolvmURL("linux-arm64"), "c251ee8121fc8c9c74f0e80527c53e3632e84ac299589835b3d15638fa8e7bb1", 57005968},
 	"linux/amd64":  {smolvmURL("linux-x86_64"), "e22af1f25fd09c83f6c93e45d747fe853a2428c6d30abbbd071eac984ea40ee6", 59672214},
+	// A zip: smolvm.exe with its DLLs, guest root and disk templates.
+	"windows/amd64": {smolvmURL("windows-x86_64"), "280747dfd376a5641d785933bfe118f73ed5dc423229ce65cdc742b17f29a435", 47815534},
 }
 
 func smolvmURL(platform string) string {
-	return "https://github.com/smol-machines/smolvm/releases/download/v" + SmolvmVersion + "/smolvm-" + SmolvmVersion + "-" + platform + ".tar.gz"
+	ext := ".tar.gz"
+	if strings.HasPrefix(platform, "windows") {
+		ext = ".zip"
+	}
+	return "https://github.com/smol-machines/smolvm/releases/download/v" + SmolvmVersion + "/smolvm-" + SmolvmVersion + "-" + platform + ext
 }
 
 // rexAssets are Superlogical's own packages: the notarized app on macOS,
-// the apt repo's .deb on Linux (SHA-256s from its Packages index).
+// the apt repo's .deb on Linux (SHA-256s from its Packages index), and on
+// Windows the per-user zip (rex.exe and OpenConsole.exe) of the build
+// "latest" named when 1.0.1 was it: its URL holds Rex's commit.
 var rexAssets = map[string]asset{
-	"darwin/arm64": {"https://blob.superlogical.com/public/rex-app/stable-arm64/Rex-1.0.1-2429.dmg", "cc238bab7283b756937d3af2b960f61fd894b4ac36c20d9b585e3a0cc0c07f05", 54700656},
-	"linux/arm64":  {rexDebURL("arm64"), "17e27134ab9568cac696ab0661597b4d7789d606fb035dc684b6e2d9e86f280a", 17 << 20},
-	"linux/amd64":  {rexDebURL("amd64"), "184bdd3c16baac8f9aa5b9624b129962ad3e9e6b717b13a6388be1ee07a13810", 17784524},
+	"darwin/arm64":  {"https://blob.superlogical.com/public/rex-app/stable-arm64/Rex-1.0.1-2429.dmg", "cc238bab7283b756937d3af2b960f61fd894b4ac36c20d9b585e3a0cc0c07f05", 54700656},
+	"linux/arm64":   {rexDebURL("arm64"), "17e27134ab9568cac696ab0661597b4d7789d606fb035dc684b6e2d9e86f280a", 17 << 20},
+	"linux/amd64":   {rexDebURL("amd64"), "184bdd3c16baac8f9aa5b9624b129962ad3e9e6b717b13a6388be1ee07a13810", 17784524},
+	"windows/amd64": {rexZipURL("amd64"), "2111c3e53295ca0877a0a840fbff7c165aa19194f2b17adf3e14bc9aa0869c22", 20527658},
+	"windows/arm64": {rexZipURL("arm64"), "c197f6d8fce08a86e5475a6162ee328bd646e763cfc0ead58d534464d98f087f", 18519253},
+}
+
+// RexCommit is the Rex 1.0.1 build, as rex version reports it.
+const RexCommit = "fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0"
+
+func rexZipURL(arch string) string {
+	return "https://blob.superlogical.com/download/rex/stable/" + RexCommit + "/rex-windows-" + arch + ".zip"
 }
 
 func rexDebURL(arch string) string {
@@ -92,10 +109,6 @@ type Manifest struct {
 	Platform   string `json:"platform"`
 	Sandbox    string `json:"sandbox"`               // SandboxSmolvm, SandboxGVisor or SandboxNone
 	SandboxWhy string `json:"sandbox_why,omitempty"` // why none
-	// ClientOnly: agents don't run on this machine at all (Windows, for
-	// now): it manages agents on the user's other machines. SandboxWhy
-	// says why.
-	ClientOnly bool `json:"client_only,omitempty"`
 	// Upgrade is the one step, as root, that would give this machine a
 	// sandbox. agentyard never runs it: it shows it, so the user knows.
 	Upgrade *Upgrade `json:"upgrade,omitempty"`
@@ -150,6 +163,11 @@ type Options struct {
 	HTTP *http.Client
 	// KVM says whether this user can open /dev/kvm (kvmAccess).
 	KVM func() KVMAccess
+	// WHP says whether the Windows Hypervisor Platform is on, and
+	// Symlinks whether this account can make a symbolic link in a folder
+	// (Windows: Developer Mode, or elevated).
+	WHP      func() bool
+	Symlinks func(dir string) bool
 	// Userns reports Ubuntu's AppArmor userns restriction (nil: read it
 	// from /proc).
 	Userns func() bool
@@ -188,6 +206,12 @@ func (o *Options) fill() {
 	if o.KVM == nil {
 		o.KVM = kvmAccess
 	}
+	if o.WHP == nil {
+		o.WHP = whpPresent
+	}
+	if o.Symlinks == nil {
+		o.Symlinks = canSymlink
+	}
 	if o.AgentUID == nil {
 		o.AgentUID = userns.AgentHostUID
 	}
@@ -200,7 +224,8 @@ func (o *Options) fill() {
 	}
 	if o.LookPath == nil {
 		bin := BinDir(o.Home)
-		o.LookPath = func(name string) (string, error) { return lookPathExcept(name, bin) }
+		goos := o.GOOS
+		o.LookPath = func(name string) (string, error) { return lookPathExcept(exe(goos, name), bin) }
 	}
 	if o.Apps == nil {
 		o.Apps = []string{"/Applications", filepath.Join(o.User, "Applications")}
@@ -223,16 +248,36 @@ func manifestFile(home string) string { return filepath.Join(Dir(home), "manifes
 
 // UsePath puts runtime/bin first on this process's PATH, so it and every
 // program it starts find setup's smolvm and rex. A missing dir is skipped.
+// On Windows, where runtime/bin holds records, not links, it's the
+// folders of the programs they name.
 func UsePath(home string) {
+	usePath(runtime.GOOS, home)
+}
+
+func usePath(goos, home string) {
 	bin := BinDir(home)
 	if fi, err := os.Stat(bin); err != nil || !fi.IsDir() {
 		return
 	}
-	path := os.Getenv("PATH")
-	if slices.Contains(filepath.SplitList(path), bin) {
-		return
+	dirs := []string{bin}
+	if goos == "windows" {
+		dirs = nil
+		for _, name := range []string{"smolvm", "rex", "claude"} {
+			if t := linkedTarget(goos, home, name); t != "" && !slices.Contains(dirs, filepath.Dir(t)) {
+				dirs = append(dirs, filepath.Dir(t))
+			}
+		}
 	}
-	os.Setenv("PATH", bin+string(filepath.ListSeparator)+path)
+	path := filepath.SplitList(os.Getenv("PATH"))
+	var add []string
+	for _, d := range dirs {
+		if !slices.Contains(path, d) {
+			add = append(add, d)
+		}
+	}
+	if len(add) > 0 {
+		os.Setenv("PATH", strings.Join(append(add, path...), string(filepath.ListSeparator)))
+	}
 }
 
 // Load reads the manifest; ok is false when there is none, or it was made
@@ -249,15 +294,15 @@ func Load(home string) (m Manifest, ok bool) {
 			}
 		}
 	}
-	if m.ClientOnly {
-		return m, true // nothing installed to check
-	}
 	if m.Rex == nil || m.Container == nil || m.GVisor == nil {
 		return m, false
 	}
 	// A sandbox that has become usable (the admin step was taken) means
 	// setting up again, to install it and switch to it.
 	if m.Sandbox != SandboxSmolvm && runtime.GOOS == "linux" && kvmAccess() == KVMOK {
+		return m, false
+	}
+	if m.Sandbox != SandboxSmolvm && m.Platform == "windows/amd64" && whpPresent() && canSymlink(Dir(home)) {
 		return m, false
 	}
 	if !m.GVisor.Ready() && m.GVisor.Upgrade != nil && fileExists(AppArmorProfilePath) {
@@ -306,7 +351,7 @@ func EnsureHostClaude(ctx context.Context, o Options, rep *progress.Reporter) (s
 	if m, ok := Load(o.Home); ok && m.Claude != nil && fileExists(m.Claude.Path) {
 		return m.Claude.Path, nil
 	}
-	if p := filepath.Join(BinDir(o.Home), "claude"); fileExists(p) {
+	if p := toolPath(o.GOOS, o.Home, "claude"); p != "" && fileExists(p) {
 		return p, nil
 	}
 	c, err := ensureClaude(ctx, o, rep, true)
@@ -331,24 +376,10 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 	m := Manifest{Pins: pins(), Platform: o.platform()}
 	rep.Begin(StepPlatform)
 	switch m.Platform {
-	case "darwin/arm64", "linux/arm64", "linux/amd64":
+	case "darwin/arm64", "linux/arm64", "linux/amd64", "windows/amd64", "windows/arm64":
 		rep.OK(StepPlatform, platformName(o.GOOS, o.GOARCH), map[string]any{"platform": m.Platform})
-	case "windows/amd64", "windows/arm64":
-		// Agents don't run here yet: nothing to install. The daemon links
-		// to the user's other machines and runs their agents there.
-		m.Sandbox, m.SandboxWhy, m.ClientOnly = SandboxNone, ClientOnlyWhy, true
-		rep.OK(StepPlatform, platformName(o.GOOS, o.GOARCH)+": this PC manages agents on your other machines", map[string]any{"platform": m.Platform, "client_only": true})
-		for _, s := range []string{StepSandbox, StepSmolvm, StepRex} {
-			rep.Skip(s, "not needed on a machine that runs no agents", nil)
-		}
-		if !install {
-			return m, nil
-		}
-		m.Checked = time.Now().UTC()
-		b, _ := json.MarshalIndent(m, "", "  ")
-		return m, writeFile(manifestFile(o.Home), append(b, '\n'), 0o644)
 	default:
-		err := fmt.Errorf("agentyard doesn't run on %s yet: macOS on Apple silicon and Linux (arm64, x86_64) do", m.Platform)
+		err := fmt.Errorf("agentyard doesn't run on %s yet: macOS on Apple silicon, Linux (arm64, x86_64) and Windows do", m.Platform)
 		rep.Fail(StepPlatform, err.Error(), err, "", nil)
 		return m, err
 	}
@@ -433,9 +464,6 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 	return m, nil
 }
 
-// ClientOnlyWhy is why a Windows PC runs no agents of its own.
-const ClientOnlyWhy = "agents don't run on Windows yet: add a Linux or macOS machine (Machines, or agentyard host add) and its agents show here"
-
 func platformName(goos, goarch string) string {
 	os := map[string]string{"darwin": "macOS", "linux": "Linux", "windows": "Windows"}[goos]
 	arch := map[string]string{"arm64": "arm64", "amd64": "x86_64"}[goarch]
@@ -446,8 +474,11 @@ func platformName(goos, goarch string) string {
 }
 
 func hypervisorName(goos string) string {
-	if goos == "darwin" {
+	switch goos {
+	case "darwin":
 		return "Hypervisor.framework"
+	case "windows":
+		return "Windows Hypervisor Platform"
 	}
 	return "KVM"
 }
@@ -461,6 +492,9 @@ func sandboxOf(ctx context.Context, o Options) (string, string, *Upgrade) {
 			return SandboxSmolvm, "", nil
 		}
 		return SandboxNone, "this Mac doesn't offer Hypervisor.framework", nil
+	}
+	if o.GOOS == "windows" {
+		return windowsSandbox(o)
 	}
 	switch k := o.KVM(); k {
 	case KVMOK:
@@ -508,18 +542,21 @@ func lookPathExcept(name, skip string) (string, error) {
 			continue
 		}
 		p := filepath.Join(d, name)
-		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && (fi.Mode()&0o111 != 0 || runtime.GOOS == "windows") {
 			return p, nil
 		}
 	}
 	return "", exec.ErrNotFound
 }
 
-// link points runtime/bin/name at target.
-func link(home, name, target string) error {
+// link points runtime/bin/name at target (on Windows, records it).
+func link(goos, home, name, target string) error {
 	bin := BinDir(home)
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		return err
+	}
+	if goos == "windows" {
+		return writeFile(linkRecord(home, name), []byte(target+"\n"), 0o644)
 	}
 	dst := filepath.Join(bin, name)
 	tmp := dst + ".new"

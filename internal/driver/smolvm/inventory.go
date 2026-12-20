@@ -61,8 +61,12 @@ func (c *CLI) Machines(ctx context.Context) ([]MachineInfo, error) {
 
 // CacheDir is smolvm's cache dir (…/smolvm), where machine disks and
 // storage seeds live: the user cache dir (~/Library/Caches on macOS,
-// $XDG_CACHE_HOME or ~/.cache on Linux) plus smolvm.
+// $XDG_CACHE_HOME or ~/.cache on Linux, %LOCALAPPDATA% on Windows) plus
+// smolvm, or under $SMOLVM_DATA_DIR when that moves smolvm's state.
 func CacheDir() string {
+	if d := os.Getenv("SMOLVM_DATA_DIR"); d != "" {
+		return filepath.Join(d, "smolvm")
+	}
 	d, err := os.UserCacheDir()
 	if err != nil {
 		return ""

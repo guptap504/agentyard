@@ -42,3 +42,22 @@ func checkMounts(s *Spec, argv []string) error {
 	return fmt.Errorf("%w: %s needs %d shared folders and a microVM starts with at most %d: it reads %d other projects (%s), each shared read-only, plus %d it always has. To start it, read at most %d other projects (reads: in mesh.yaml); it can still ask a peer about its project",
 		ErrTooManyFolders, s.Address(), n, MaxVMMounts, len(reads), strings.Join(reads, ", "), own, MaxVMMounts-own)
 }
+
+// SplitVolume reads a -v HOST:GUEST[:ro][:uid=N,gid=N] value. A Windows
+// host path keeps its drive letter (C:\code\x:/workspace), as smolvm
+// reads it.
+func SplitVolume(v string) (host, guest string, ro, ok bool) {
+	drive := ""
+	if len(v) > 2 && v[1] == ':' && (v[2] == '\\' || v[2] == '/') && ('a' <= v[0]|0x20 && v[0]|0x20 <= 'z') {
+		drive, v = v[:2], v[2:]
+	}
+	host, rest, ok := strings.Cut(v, ":")
+	if !ok {
+		return "", "", false, false
+	}
+	guest, opts, _ := strings.Cut(rest, ":")
+	for o := range strings.SplitSeq(opts, ":") {
+		ro = ro || o == "ro"
+	}
+	return drive + host, guest, ro, true
+}

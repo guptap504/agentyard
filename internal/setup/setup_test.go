@@ -2,6 +2,7 @@ package setup
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -226,7 +227,7 @@ func newMachine(t *testing.T, kvm bool, rexDeb []byte) *machine {
 					return []byte(out), nil
 				}
 			}
-			if strings.HasSuffix(p, "/rex-"+RexVersion+"/rex") { // the unpacked one
+			if strings.HasSuffix(filepath.ToSlash(p), "/rex-"+RexVersion+"/rex") { // the unpacked one
 				return []byte("rex " + RexVersion + "\ncommit: abc\n"), nil
 			}
 			return nil, errors.New("exit 127")
@@ -269,7 +270,7 @@ func TestEnsureOnALinuxHostWithoutKVM(t *testing.T) {
 	if !m.said(progress.Warn, StepSandbox, "without isolation, as ada") || !m.said(progress.Skip, StepSmolvm, "") || !m.said(progress.OK, StepRex, "installed in") {
 		t.Errorf("events %+v", m.events)
 	}
-	if target, _ := filepath.EvalSymlinks(filepath.Join(BinDir(m.o.Home), "rex")); !strings.HasSuffix(target, "runtime/rex-"+RexVersion+"/rex") {
+	if target, _ := filepath.EvalSymlinks(filepath.Join(BinDir(m.o.Home), "rex")); !strings.HasSuffix(filepath.ToSlash(target), "runtime/rex-"+RexVersion+"/rex") {
 		t.Errorf("runtime/bin/rex → %q", target)
 	}
 	if Needed(m.o.Home) {
@@ -310,17 +311,117 @@ func TestEnsureUsesWhatsThere(t *testing.T) {
 	}
 }
 
-// Windows runs no agents of its own yet: setup succeeds as a client of
-// the user's other machines, with no sandbox, smolvm or Rex.
-func TestWindowsIsClientOnly(t *testing.T) {
-	m := newMachine(t, true, nil)
-	m.o.GOOS, m.o.GOARCH = "windows", "amd64"
-	man, err := Ensure(context.Background(), m.o, m.rep())
-	if err != nil || !man.ClientOnly || man.Sandbox != SandboxNone || man.SandboxWhy != ClientOnlyWhy || man.Rex != nil || man.Smolvm != nil {
-		t.Errorf("windows: %+v, %v", man, err)
+// zipOf is a zip of files (name → body).
+func zipOf(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Write([]byte(body))
 	}
-	if !m.said(progress.OK, StepPlatform, "manages agents on your other machines") {
-		t.Errorf("events: %+v", m.events)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// windowsMachine is a fake Windows PC: smolvm's and Rex's zips to
+// download, and what the unpacked programs report.
+func windowsMachine(t *testing.T, whp, symlinks bool) *machine {
+	smol := zipOf(t, map[string]string{
+		"smolvm-" + SmolvmVersion + "-windows-x86_64/smolvm.exe": "MZ",
+		"smolvm-" + SmolvmVersion + "-windows-x86_64/krun.dll":   "MZ",
+	})
+	rex := zipOf(t, map[string]string{"rex.exe": "MZ", "OpenConsole.exe": "MZ"})
+	srv := serve(t, map[string][]byte{"/smolvm.zip": smol, "/rex.zip": rex})
+	m := newMachine(t, false, nil)
+	m.o.GOOS, m.o.GOARCH, m.o.HTTP = "windows", "amd64", srv.Client()
+	m.o.WHP = func() bool { return whp }
+	m.o.Symlinks = func(string) bool { return symlinks }
+	m.o.SmolvmAssets = map[string]asset{"windows/amd64": {URL: srv.URL + "/smolvm.zip", SHA: shaOf(smol), Size: int64(len(smol))}}
+	m.o.RexAssets = map[string]asset{"windows/amd64": {URL: srv.URL + "/rex.zip", SHA: shaOf(rex), Size: int64(len(rex))}}
+	fake := m.o.Run
+	m.o.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		switch {
+		case strings.HasSuffix(name, filepath.Join("smolvm-"+SmolvmVersion, "smolvm.exe")):
+			return []byte("smolvm " + SmolvmVersion + "\n"), nil
+		case strings.HasSuffix(name, filepath.Join("rex-"+RexVersion, "rex.exe")):
+			return []byte("rex " + RexVersion + "\ncommit: " + RexCommit + "\n"), nil
+		case name == "powershell": // Anthropic's installer
+			m.installed = append(m.installed, args[len(args)-1])
+			bin := filepath.Join(m.o.User, ".local", "bin", "claude.exe")
+			os.MkdirAll(filepath.Dir(bin), 0o755)
+			m.version[bin] = ClaudeVersion + " (Claude Code)\n"
+			return nil, os.WriteFile(bin, []byte("MZ"), 0o755)
+		}
+		return fake(ctx, name, args...)
+	}
+	return m
+}
+
+// On Windows, setup installs smolvm's and Rex's zips, and records where
+// they are (a symlink there needs Developer Mode): agentyard runs them,
+// and their folders go on PATH.
+func TestWindowsSetup(t *testing.T) {
+	m := windowsMachine(t, true, true)
+	man, err := Ensure(context.Background(), m.o, m.rep())
+	if err != nil {
+		t.Fatal(err)
+	}
+	smolvm := filepath.Join(Dir(m.o.Home), "smolvm-"+SmolvmVersion, "smolvm.exe")
+	rex := filepath.Join(Dir(m.o.Home), "rex-"+RexVersion, "rex.exe")
+	if man.Sandbox != SandboxSmolvm || man.Smolvm == nil || man.Smolvm.Path != smolvm || man.Rex == nil || man.Rex.Path != rex {
+		t.Fatalf("manifest %+v %+v %+v", man, man.Smolvm, man.Rex)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(smolvm), "krun.dll")); err != nil {
+		t.Error("smolvm's DLL isn't beside it:", err)
+	}
+	if !m.said(progress.OK, StepSandbox, "Windows Hypervisor Platform") || !m.said(progress.Skip, StepContainer, "not supported on Windows yet") {
+		t.Errorf("events %+v", m.events)
+	}
+	t.Setenv("PATH", "/usr/bin")
+	usePath("windows", m.o.Home)
+	usePath("windows", m.o.Home)
+	if want := strings.Join([]string{filepath.Dir(smolvm), filepath.Dir(rex), "/usr/bin"}, string(filepath.ListSeparator)); os.Getenv("PATH") != want {
+		t.Errorf("PATH %q, want %q", os.Getenv("PATH"), want)
+	}
+	// Again: what's recorded is used, nothing downloaded.
+	m.events = nil
+	m.o.SmolvmAssets, m.o.RexAssets = nil, nil
+	if _, err := Ensure(context.Background(), m.o, m.rep()); err != nil || !m.said(progress.OK, StepSmolvm, "installed by agentyard") || !m.said(progress.OK, StepRex, "installed by agentyard") {
+		t.Errorf("second run: %v %+v", err, m.events)
+	}
+}
+
+// Without the hypervisor, or without symlinks, a Windows PC runs agents
+// unisolated, and setup names the admin step that would change that.
+func TestWindowsAdminSteps(t *testing.T) {
+	for _, c := range []struct {
+		whp, symlinks bool
+		want          *Upgrade
+		why           string
+	}{
+		{false, true, WHPUpgrade, "Hypervisor Platform is off"},
+		{true, false, DevModeUpgrade, "Developer Mode is off"},
+	} {
+		m := windowsMachine(t, c.whp, c.symlinks)
+		man, err := Ensure(context.Background(), m.o, m.rep())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if man.Sandbox != SandboxNone || man.Upgrade != c.want || !strings.Contains(man.SandboxWhy, c.why) || man.Smolvm != nil || man.Rex == nil {
+			t.Errorf("whp %v symlinks %v: %+v", c.whp, c.symlinks, man)
+		}
+		if !m.said(progress.Info, StepSandbox, c.want.Command) {
+			t.Errorf("the admin step isn't shown: %+v", m.events)
+		}
+		if man.Claude == nil || !strings.HasSuffix(man.Claude.Path, filepath.Join(".local", "bin", "claude.exe")) || len(m.installed) != 1 {
+			t.Errorf("unisolated agents' Claude: %+v %v", man.Claude, m.installed)
+		}
 	}
 }
 

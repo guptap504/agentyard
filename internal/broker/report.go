@@ -101,10 +101,7 @@ func mounts(argv []string, home string) (short, full string, detail []map[string
 		if argv[i] != "-v" && argv[i] != "--volume" {
 			continue
 		}
-		v := argv[i+1]
-		ro := strings.HasSuffix(v, ":ro")
-		v = strings.TrimSuffix(v, ":ro")
-		host, guest, ok := strings.Cut(v, ":")
+		host, guest, ro, ok := spec.SplitVolume(argv[i+1])
 		if !ok {
 			continue
 		}

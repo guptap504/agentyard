@@ -153,9 +153,6 @@ type Machine struct {
 	Logins    []Login
 	Harnesses []Choice
 	Models    map[string][]Choice // by harness ID
-	// ClientOnly: no agent runs on this machine (a Windows PC, for now);
-	// Sandboxes say why. Projects go on the user's other machines.
-	ClientOnly bool
 }
 
 // Sandbox is one isolation level (spec isolation: vm, gvisor or none).
@@ -220,9 +217,6 @@ type Snapshot struct {
 	Paused *control.PauseInfo
 	Links  []control.LinkInfo
 	Git    []gitguard.Warning
-	// NoAgentsHere, when set, is why no agent runs on this machine (a
-	// Windows PC): it shows its other machines' agents only.
-	NoAgentsHere string
 }
 
 // LogLine is one audit entry, worded as `agentyard log` words it.

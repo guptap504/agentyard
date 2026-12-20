@@ -2,6 +2,7 @@ package setup
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bufio"
 	"bytes"
 	"compress/gzip"
@@ -68,6 +69,60 @@ func untarGz(file, dst string, strip int) error {
 		}
 		return filepath.Join(parts[strip:]...)
 	})
+}
+
+// unzip unpacks a .zip into dst (replacing it), dropping the first strip
+// path elements: the Windows releases are zips of plain files.
+func unzip(file, dst string, strip int) error {
+	zr, err := zip.OpenReader(file)
+	if err != nil {
+		return err
+	}
+	defer zr.Close()
+	tmp := dst + ".new"
+	if err := os.RemoveAll(tmp); err != nil {
+		return err
+	}
+	write := func(f *zip.File) error {
+		parts := strings.Split(strings.TrimPrefix(f.Name, "./"), "/")
+		if len(parts) <= strip || f.FileInfo().IsDir() {
+			return nil
+		}
+		p, err := inside(tmp, filepath.Join(parts[strip:]...))
+		if err != nil {
+			return err
+		}
+		if !f.Mode().IsRegular() {
+			return nil // links, devices: nothing a release needs
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		r, err := f.Open()
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		w, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, f.Mode()&0o755|0o600)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(w, r)
+		if cerr := w.Close(); err == nil {
+			err = cerr
+		}
+		return err
+	}
+	for _, f := range zr.File {
+		if err := write(f); err != nil {
+			os.RemoveAll(tmp)
+			return err
+		}
+	}
+	if err := os.RemoveAll(dst); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
 }
 
 // untarGzWith unpacks the entries rename maps to a path into dst

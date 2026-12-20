@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -168,5 +169,26 @@ func TestExec(t *testing.T) {
 	c, _ = newFake(map[string]reply{"machine exec": {err: `{"error":{"code":"SMOLVM_ERROR","message":"agent operation failed: connect: machine 'a' is not running."}}`, code: 1}})
 	if _, err := c.Output(context.Background(), "a", ExecOpts{}, []string{"true"}); !errors.Is(err, ErrNotRunning) {
 		t.Errorf("stopped exec = %v", err)
+	}
+}
+
+// smolvm on Windows splits a socket flag at its first colon: the host path
+// goes without its drive, and smolvm runs in that drive's root.
+func TestSocketArgsOnWindows(t *testing.T) {
+	args := []string{"machine", "create", "-v", `C:\p:/workspace`,
+		"--mount-socket", `C:\h\agents\a.sock:/run/agentyard.sock`,
+		"--expose-socket", `/run/rex.sock:C:\h\rex\a.sock`}
+	got, dir := socketArgs("windows", args)
+	want := []string{"machine", "create", "-v", `C:\p:/workspace`,
+		"--mount-socket", `\h\agents\a.sock:/run/agentyard.sock`,
+		"--expose-socket", `/run/rex.sock:\h\rex\a.sock`}
+	if dir != `C:\` || !slices.Equal(got, want) {
+		t.Errorf("got %q in %q", got, dir)
+	}
+	if args[5] != `C:\h\agents\a.sock:/run/agentyard.sock` {
+		t.Error("changed the caller's args")
+	}
+	if got, dir := socketArgs("linux", args); dir != "" || !slices.Equal(got, args) {
+		t.Errorf("linux: %q %q", got, dir)
 	}
 }

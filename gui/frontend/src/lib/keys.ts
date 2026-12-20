@@ -6,6 +6,7 @@ import { isMac } from "./api";
 
 export type Action =
   | "palette"
+  | "agents"
   | "attention"
   | "next-agent"
   | "prev-agent"
@@ -34,6 +35,8 @@ export function actionOf(e: KeyboardEvent): Action | null {
   switch (true) {
     case k === "k" && (!isMac || !e.shiftKey):
       return "palette";
+    case k === "l" && (!isMac || !e.shiftKey):
+      return "agents";
     case k === "j":
       return "attention";
     case k === "ArrowDown":
@@ -78,6 +81,8 @@ export function label(a: Action): string {
   switch (a) {
     case "palette":
       return m + "K";
+    case "agents":
+      return m + "L";
     case "attention":
       return m + "J";
     case "next-agent":

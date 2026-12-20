@@ -3,7 +3,7 @@ import {
   Play,
   RotateCw,
 } from "lucide-react";
-import { ActivityIcon, AddMachineIcon, AddProjectIcon, AgentWindowIcon, MachineIcon, MessagesIcon, PeersIcon, ShellIcon } from "@/components/icons";
+import { ActivityIcon, AddMachineIcon, AddProjectIcon, AgentIcon, MachineIcon, MessagesIcon, PeersIcon } from "@/components/icons";
 import {
   Command,
   CommandDialog,
@@ -14,20 +14,18 @@ import {
   CommandList,
   CommandShortcut,
 } from "@/components/ui/command";
-import { cn } from "@/lib/utils";
-import { dot, groups, status, tone } from "@/lib/agents";
 import { Svc } from "@/lib/api";
 import { act } from "@/lib/act";
 import { label } from "@/lib/keys";
-import { agents, selectWindow, set, show, useStore } from "@/lib/store";
+import { agents, set, show, useStore } from "@/lib/store";
 import { agentActions } from "./AgentMenu";
 import { focusTerminal } from "./TermArea";
 
-// Palette is ⌘K: go to any agent or window, or do something.
+// Palette is ⌘K: do something, to the agent in view or to agentyard.
+// Going to an agent or a window is ⌘L's (AgentSwitcher).
 export function Palette() {
   const open = useStore((s) => s.palette);
   const list = useStore((s) => agents(s));
-  const windows = useStore((s) => s.windows);
   const view = useStore((s) => s.view);
   const paused = useStore((s) => !!s.snap?.paused?.all);
   const here =
@@ -48,52 +46,13 @@ export function Palette() {
     <CommandDialog
       open={open}
       onOpenChange={(v) => (v ? set({ palette: true }) : close())}
-      title="Go to"
-      description="Agents, windows and actions"
+      title="Commands"
+      description="Actions for this agent and for agentyard"
     >
       <Command>
-        <CommandInput placeholder="Go to an agent or window, or do something…" />
+        <CommandInput placeholder={here ? `Do something to ${here.name}, or anything else…` : "Do something…"} />
         <CommandList>
           <CommandEmpty>Nothing matches.</CommandEmpty>
-          <CommandGroup heading="Agents">
-            {groups(list).flatMap((g) =>
-              g.agents.map((a) => (
-                <CommandItem
-                  key={a.address}
-                  value={`agent ${a.name} ${g.host} ${a.state}`}
-                  onSelect={run(() =>
-                    show({ kind: "agent", agent: a.address }),
-                  )}
-                >
-                  <span className={cn("size-2 rounded-full", dot[tone(a)])} />
-                  {a.name}
-                  {g.host && (
-                    <span className="text-muted-foreground">on {g.host}</span>
-                  )}
-                  <CommandShortcut className="tracking-normal">
-                    {a.attention || status(a)}
-                  </CommandShortcut>
-                </CommandItem>
-              )),
-            )}
-          </CommandGroup>
-          {Object.keys(windows).length > 0 && (
-            <CommandGroup heading="Windows">
-              {Object.entries(windows).flatMap(([name, ws]) =>
-                ws.map((w) => (
-                  <CommandItem
-                    key={name + w.id}
-                    value={`window ${name} ${w.label || "shell"}`}
-                    onSelect={run(() => selectWindow(name, w.id))}
-                  >
-                    {w.agent ? <AgentWindowIcon /> : <ShellIcon />}
-                    {name} <span className="text-muted-foreground">›</span>{" "}
-                    {w.label || (w.agent ? "agent" : "shell")}
-                  </CommandItem>
-                )),
-              )}
-            </CommandGroup>
-          )}
           {here && (
             <CommandGroup heading={here.name}>
               {agentActions(here)
@@ -112,6 +71,10 @@ export function Palette() {
             </CommandGroup>
           )}
           <CommandGroup heading="agentyard">
+            <CommandItem value="go to an agent switch agents list" onSelect={run(() => set({ switcher: true }))}>
+              <AgentIcon /> Go to an agent…
+              <CommandShortcut>{label("agents")}</CommandShortcut>
+            </CommandItem>
             <CommandItem
               value="messages tasks approvals"
               onSelect={run(() => show({ kind: "messages" }))}

@@ -29,7 +29,8 @@ The app starts the daemon with the agentyard CLI. It looks for it in this order:
 
 | macOS | Linux, Windows | |
 |---|---|---|
-| ⌘K | Ctrl+Shift+K | go to anything (agents, windows, actions) |
+| ⌘L | Ctrl+Shift+L | go to an agent (type to find a window too) |
+| ⌘K | Ctrl+Shift+K | commands: the agent in view's actions, views, add a project or machine, delivery, the daemon |
 | ⌘J | Ctrl+Shift+J | the next agent that needs you |
 | ⌘↓ / ⌘↑ | Ctrl+Shift+↓ / ↑ | next / previous agent |
 | ⌘1–9, ⌘⇧] / ⌘⇧[ | Ctrl+Shift+1–9, ] / [ | window N, next / previous window |

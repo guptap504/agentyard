@@ -82,7 +82,8 @@ func appMenu(app *application.App) *application.Menu {
 	}
 	g := m.AddSubmenu("Go")
 	for _, it := range []struct{ label, action string }{
-		{"Command Palette", "palette"},
+		{"Go to Agent…", "agents"},
+		{"Commands…", "palette"},
 		{"Next Agent Needing You", "attention"},
 		{"Next Agent", "next-agent"},
 		{"Previous Agent", "prev-agent"},

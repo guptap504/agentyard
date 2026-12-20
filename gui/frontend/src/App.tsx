@@ -6,6 +6,7 @@ import { AppSidebar } from "@/components/AppSidebar";
 import { AgentHeader, NotRunning, PendingChanges, useOpenWhenRunning } from "@/components/AgentView";
 import { TermArea } from "@/components/TermArea";
 import { Palette } from "@/components/Palette";
+import { AgentSwitcher } from "@/components/AgentSwitcher";
 import { AddProject } from "@/components/AddProject";
 import { HostSheet } from "./components/HostSheet";
 import { AgentSettings } from "@/components/AgentSettings";
@@ -61,6 +62,9 @@ export default function App() {
       </SidebarProvider>
       <Boundary name="palette">
         <Palette />
+      </Boundary>
+      <Boundary name="agent switcher">
+        <AgentSwitcher />
       </Boundary>
       <Boundary name="add dialog">
         <AddProject />

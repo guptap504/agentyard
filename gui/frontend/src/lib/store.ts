@@ -27,7 +27,8 @@ export interface State {
   opening: Record<string, boolean>; // Open in flight (may be starting it)
   openError: Record<string, string>;
   last: Spot | null; // where you were before (tab: back)
-  palette: boolean;
+  palette: boolean; // ⌘K: commands
+  switcher: boolean; // ⌘L: agents and their windows
   addOpen: boolean;
   addHost: string; // the machine the add dialog starts on ("" = this one)
   settingsFor: string; // agent whose settings sheet is open ("" = none)
@@ -50,6 +51,7 @@ let state: State = {
   openError: {},
   last: null,
   palette: false,
+  switcher: false,
   addOpen: false,
   addHost: "",
   settingsFor: "",

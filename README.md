@@ -114,7 +114,7 @@ Every agent in a sidebar and its windows as tabs, each a live terminal in the ag
 - **Machines:** this computer and the others over ssh: add, update or remove one, or add a project on one (see Other machines above).
 - **Toolchains:** adding a project, you tick the ones its sandbox gets: Go, Node.js, Python, Rust, Ruby, Java, CMake. The ones the folder's files call for start ticked, marked with the file (`in go.mod`). Each gets the version the files name, else the pinned one. Python's environment (uv, pyenv or conda) is asked only when Python is ticked. An agent's settings have the same boxes; saving another choice re-plans its layers, and its template rebuilds at the next start.
 
-⌘K goes anywhere, ⌘J to whoever needs you, ⌘↑/↓ and ⌘1–9 switch agents and windows, ⌘T opens a shell in the VM, ⌘W closes it. Opening the app starts the daemon if none runs, and the daemon starts the Rex server if none runs. See `gui/README.md`.
+⌘L goes to an agent (type to find one of its windows too), ⌘K runs a command, ⌘J goes to whoever needs you, ⌘↑/↓ and ⌘1–9 switch agents and windows, ⌘T opens a shell in the VM, ⌘W closes it. Opening the app starts the daemon if none runs, and the daemon starts the Rex server if none runs. See `gui/README.md`.
 
 **When a VM restarts.** Changing an agent's settings never restarts it; it shows what changed above its terminal. A restart then restarts only the agent (Claude, with its conversation) in the same VM, so shells and anything running there carry on. The VM is replaced only when its template (image, setup, MCP packages, harness version) or its VM settings (folders, network, ports, tool layers, CPUs, memory) changed, which closes its shells and loses what was installed outside `/workspace`. The app says so and asks first.
 

@@ -144,8 +144,8 @@ export function Home() {
         )}
 
         <p className="text-xs text-muted-foreground">
-          <Kbd>{label("palette")}</Kbd> go to anything · <Kbd>{label("attention")}</Kbd> whoever needs you · <Kbd>{label("next-agent")}</Kbd>
-          <Kbd>{label("prev-agent")}</Kbd> agents · <Kbd>{label("window-0")}</Kbd>… windows · <Kbd>{label("new-shell")}</Kbd> new shell
+          <Kbd>{label("agents")}</Kbd> agents · <Kbd>{label("palette")}</Kbd> commands · <Kbd>{label("attention")}</Kbd> whoever needs you · <Kbd>{label("next-agent")}</Kbd>
+          <Kbd>{label("prev-agent")}</Kbd> next, previous · <Kbd>{label("window-0")}</Kbd>… windows · <Kbd>{label("new-shell")}</Kbd> new shell
         </p>
       </div>
     </div>

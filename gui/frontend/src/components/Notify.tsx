@@ -87,7 +87,10 @@ export function runAction(a: Action) {
   const list = agents().filter((x) => x.kind !== "worker");
   switch (a) {
     case "palette":
-      set((s) => ({ palette: !s.palette }));
+      set((s) => ({ palette: !s.palette, switcher: false }));
+      break;
+    case "agents":
+      set((s) => ({ switcher: !s.switcher, palette: false }));
       break;
     case "attention":
       if (!attention(list)) toast("Nobody needs you right now");

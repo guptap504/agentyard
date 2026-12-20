@@ -1,3 +1,6 @@
-# Test fixtures and goldens are compared byte for byte: a Windows checkout
-# (core.autocrlf) must not turn their line endings into CRLF.
+# Text files are checked out with LF everywhere: a Windows checkout
+# (core.autocrlf) would otherwise turn them into CRLF, and the Windows
+# builds embed some (skills/agentyard/SKILL.md) and run the scripts.
+* text=auto eol=lf
+# Test fixtures and goldens are compared byte for byte.
 **/testdata/** -text

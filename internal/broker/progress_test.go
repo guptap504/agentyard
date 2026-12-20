@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"github.com/guptap504/agentyard/internal/testpath"
 	"os"
 	"path/filepath"
 	"slices"
@@ -360,7 +361,7 @@ func TestProgressColdSpawnRendered(t *testing.T) {
 		for _, e := range evs {
 			r.Event(e)
 		}
-		got := strings.NewReplacer(h.root, "$ROOT", h.dir, "$HOME").Replace(buf.String())
+		got := testpath.UnixUnder(testpath.UnixUnder(strings.NewReplacer(h.root, "$ROOT", h.dir, "$HOME").Replace(buf.String()), "$ROOT"), "$HOME")
 		path := filepath.Join("testdata", tc.name+".golden")
 		if *update {
 			os.MkdirAll("testdata", 0o755)

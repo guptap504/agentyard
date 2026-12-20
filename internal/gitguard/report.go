@@ -132,11 +132,7 @@ func (w Warning) Text(home string) string {
 
 // WarningText is the one-line warning about a project's .git.
 func WarningText(agent, path, summary, home string) string {
-	if h := strings.TrimSuffix(home, "/"); h != "" {
-		if rest, ok := strings.CutPrefix(path, h+"/"); ok {
-			path = "~/" + rest
-		}
-	}
+	path = underHome(path, home)
 	return fmt.Sprintf("%s changed .git (%s): don't run git in %s until you look. agentyard git review %s, then agentyard git accept %s if you asked for it",
 		agent, Printable(summary), path, agent, agent)
 }

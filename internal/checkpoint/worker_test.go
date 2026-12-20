@@ -74,7 +74,7 @@ func TestWorkerClone(t *testing.T) {
 	}
 
 	clone := filepath.Join(t.TempDir(), "work", "t-1")
-	objects, err := CloneWorker(ctx, dir, clone, "agentyard/t-1", sha)
+	objects, err := CloneWorker(ctx, dir, clone, "agentyard/t-1", sha, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,8 +87,24 @@ func TestWorkerClone(t *testing.T) {
 	if c, _ := os.ReadFile(filepath.Join(clone, "a")); string(c) != "a\n" {
 		t.Errorf("clone has the uncommitted edit: %q", c)
 	}
-	if _, err := CloneWorker(ctx, dir, clone, "agentyard/t-1", sha); err == nil {
+	if _, err := CloneWorker(ctx, dir, clone, "agentyard/t-1", sha, ""); err == nil {
 		t.Error("cloned over an existing clone")
+	}
+
+	// On Windows the VM sees the object store at a path of its own: the
+	// clone's alternates name it, and Alternates still says the host's.
+	vmClone := filepath.Join(t.TempDir(), "work", "t-2")
+	if o, err := CloneWorker(ctx, dir, vmClone, "agentyard/t-2", sha, "/opt/agentyard-objects"); err != nil || o != objects {
+		t.Fatalf("clone for a Windows host: %s %v", o, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(vmClone, ".git", "objects", "info", "alternates")); string(b) != "/opt/agentyard-objects\n" {
+		t.Errorf("alternates = %q", b)
+	}
+	if o, err := Alternates(vmClone); err != nil || o != objects {
+		t.Errorf("Alternates = %s %v", o, err)
+	}
+	if c, _ := os.ReadFile(filepath.Join(vmClone, "a")); string(c) != "a\n" {
+		t.Errorf("checked out as %q: the clone keeps the committed bytes", c)
 	}
 
 	out := filepath.Join(t.TempDir(), "out")

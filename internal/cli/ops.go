@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -191,13 +192,17 @@ func runRollback(ctx context.Context, args []string, env Env) error {
 		return fmt.Errorf("%s has no project folder of its own (an orchestrator's projects are rolled back through their own agents)", s.Address())
 	}
 	task, where := pos[1], config.AbbrevPath(s.Path, env.UserHome)
+	gitDir, undoDir := where, where // the folder as a git command here names it
+	if runtime.GOOS == "windows" {
+		gitDir, undoDir = `"`+s.Path+`"`, s.Path // no ~ in cmd or PowerShell
+	}
 	g := checkpoint.Git{}
 	pv, err := g.Preview(ctx, s.Path, task)
 	if err != nil {
 		// A worker's task never touched the checkout: it landed as a branch.
 		branch := spec.WorkerBranch(task)
 		if checkpoint.HasBranch(ctx, s.Path, branch) {
-			return fmt.Errorf("%s ran in an ephemeral worker and landed as branch %s; %s itself wasn't touched, so there's nothing to roll back (git -C %s branch -D %s drops the branch)", task, branch, where, where, branch)
+			return fmt.Errorf("%s ran in an ephemeral worker and landed as branch %s; %s itself wasn't touched, so there's nothing to roll back (git -C %s branch -D %s drops the branch)", task, branch, where, gitDir, branch)
 		}
 		return err
 	}
@@ -237,7 +242,7 @@ func runRollback(ctx context.Context, args []string, env Env) error {
 		return err
 	}
 	fmt.Fprintf(w, "%s: rolled %s back to before %s.\n", s.Address(), where, task)
-	fmt.Fprintf(w, "What it replaced is kept at %s (%s). To get it back:\n  %s\n", checkpoint.UndoneRef(task), short7(saved), checkpoint.UndoCommand(where, task))
+	fmt.Fprintf(w, "What it replaced is kept at %s (%s). To get it back:\n  %s\n", checkpoint.UndoneRef(task), short7(saved), checkpoint.UndoCommand(undoDir, task))
 	return nil
 }
 

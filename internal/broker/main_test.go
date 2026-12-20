@@ -1,0 +1,18 @@
+package broker
+
+import (
+	"os"
+	"testing"
+	_ "time/tzdata" // the zones tests name, where the system has no database (Windows)
+
+	"github.com/guptap504/agentyard/internal/spec"
+)
+
+func TestMain(m *testing.M) {
+	// The tests check VM plans as on macOS and Linux; on Windows a VM's
+	// default memory, its folders' owner and where a worker sees the
+	// project's objects differ (spec's
+	// TestWindowsVMPlanValues).
+	spec.DefaultMemory, spec.AgentOwns, spec.WorkerObjectsAt = 0, "", ""
+	os.Exit(m.Run())
+}

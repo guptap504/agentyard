@@ -36,7 +36,7 @@ const UnixModes = !Windows
 var (
 	drive  = regexp.MustCompile(`(^|[\s'"=])[A-Za-z]:\\`) // a drive starts a word
 	quoted = regexp.MustCompile(`'[^']*'`)
-	plain  = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./$-]+$`) // and $HOME, which goldens write
+	plain  = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./$~-]+$`) // and $HOME, which goldens write, and RUNNER~1
 )
 
 // Unix is a command line or path as it reads on Unix: on Windows, its

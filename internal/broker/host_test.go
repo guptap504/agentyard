@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -33,7 +34,7 @@ func TestHostAgentStartsWithoutAVM(t *testing.T) {
 	}
 	ls := h.rex.Launches()
 	launch := strings.Join(ls[len(ls)-1].Argv, " ")
-	for _, want := range []string{"AGENTYARD_SOCK=", "--settings ", "--permission-mode default", h.root + "/backend"} {
+	for _, want := range []string{"AGENTYARD_SOCK=", "--settings ", "--permission-mode default", filepath.Join(h.root, "backend")} {
 		if !strings.Contains(launch, want) {
 			t.Errorf("launch lacks %q: %s", want, launch)
 		}

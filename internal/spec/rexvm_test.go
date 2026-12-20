@@ -13,14 +13,14 @@ import (
 
 // defaultMemory and agentOwns: this OS's values, before TestMain sets
 // the macOS and Linux ones.
-var defaultMemory, agentOwns = DefaultMemory, AgentOwns
+var defaultMemory, agentOwns, workerObjectsAt = DefaultMemory, AgentOwns, WorkerObjectsAt
 
 func TestMain(m *testing.M) {
 	HostRexVersion = func() string { return "1.0.1" } // never run the host's rex in unit tests
 	// The tests check the Unix forms of host agents' commands, on every
 	// OS; TestHostPlanOnWindows sets windows for the Windows ones.
 	hostOS = "linux"
-	DefaultMemory, AgentOwns = 0, "" // as on macOS and Linux; TestWindowsVMPlanValues has Windows'
+	DefaultMemory, AgentOwns, WorkerObjectsAt = 0, "", "" // as on macOS and Linux; TestWindowsVMPlanValues has Windows'
 	os.Exit(m.Run())
 }
 
@@ -164,12 +164,13 @@ func TestParseRexVersion(t *testing.T) {
 	}
 }
 
-// On Windows a VM gets 2 GiB unless its spec says, and owns the folders
-// it writes (TestMain sets the macOS and Linux values for the others).
+// On Windows a VM gets 2 GiB unless its spec says, owns the folders it
+// writes, and sees a worker's object store at a Linux path (TestMain sets the macOS and Linux values for the others).
 func TestWindowsVMPlanValues(t *testing.T) {
 	mem := map[string]int{"windows": 2048}[runtime.GOOS]
 	owns := map[string]string{"windows": ":uid=1000,gid=1000"}[runtime.GOOS]
-	if defaultMemory != mem || agentOwns != owns {
-		t.Errorf("DefaultMemory %d, AgentOwns %q on %s", defaultMemory, agentOwns, runtime.GOOS)
+	objects := map[string]string{"windows": "/opt/agentyard-objects"}[runtime.GOOS]
+	if defaultMemory != mem || agentOwns != owns || workerObjectsAt != objects {
+		t.Errorf("DefaultMemory %d, AgentOwns %q, WorkerObjectsAt %q on %s", defaultMemory, agentOwns, workerObjectsAt, runtime.GOOS)
 	}
 }

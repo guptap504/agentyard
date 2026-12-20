@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -115,6 +116,13 @@ func UndoneRef(task string) string { return "refs/agentyard/undone/" + task }
 // nothing staged.
 func UndoCommand(dir, task string) string {
 	ref := UndoneRef(task)
+	if runtime.GOOS == "windows" {
+		// cmd and PowerShell read neither ~ nor '…', and Windows
+		// PowerShell has no &&: one git per line, dir (a full path) in
+		// double quotes, which no Windows path holds.
+		d := `"` + dir + `"`
+		return fmt.Sprintf("git -C %s reset -q --hard %s~1\n  git -C %s checkout %s -- .\n  git -C %s reset -q", d, ref, d, ref, d)
+	}
 	return fmt.Sprintf("git -C %s reset -q --hard %s~1 && git -C %s checkout %s -- . && git -C %s reset -q", quote(dir), ref, quote(dir), ref, quote(dir))
 }
 

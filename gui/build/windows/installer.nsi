@@ -100,4 +100,7 @@ Section "Uninstall"
   ${If} $0 == "agentyard"
     RMDir /r "$INSTDIR"
   ${EndIf}
+  ; The window's WebView2 data (its cache and web storage: the app's
+  ; layout and such), which WebView2 names after the app's executable.
+  RMDir /r "$APPDATA\agentyard-gui.exe"
 SectionEnd

@@ -363,7 +363,7 @@ func (b *Broker) workerWorkspace(ctx context.Context, a *agent, s *spec.Spec, p 
 	} else {
 		start := b.clk.Now()
 		var err error
-		if objects, err = checkpoint.CloneWorker(ctx, s.Path, w.Clone, w.Branch, base); err != nil {
+		if objects, err = checkpoint.CloneWorker(ctx, s.Path, w.Clone, w.Branch, base, spec.WorkerObjectsAt); err != nil {
 			return p, err
 		}
 		msg = fmt.Sprintf("git clone --shared of %s into %s, on new branch %s at %s", config.AbbrevPath(s.Path, b.mesh().Home), config.AbbrevPath(w.Clone, b.mesh().Home), w.Branch, shortSHA(base))

@@ -10,8 +10,9 @@ import (
 
 func TestMain(m *testing.M) {
 	// The goldens show plans as on macOS and Linux; on Windows a VM's
-	// default memory and its folders' owner differ (spec's
+	// default memory, its folders' owner and where a worker sees the
+	// project's objects differ (spec's
 	// TestWindowsVMPlanValues).
-	spec.DefaultMemory, spec.AgentOwns = 0, ""
+	spec.DefaultMemory, spec.AgentOwns, spec.WorkerObjectsAt = 0, "", ""
 	os.Exit(m.Run())
 }

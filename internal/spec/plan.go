@@ -74,6 +74,11 @@ var DefaultMemory = map[string]int{"windows": 2048}[runtime.GOOS]
 // so it would change nothing but the create args (and recreate VMs).
 var AgentOwns = map[string]string{"windows": ":uid=1000,gid=1000"}[runtime.GOOS]
 
+// WorkerObjectsAt is where a worker's VM sees the project's object store
+// (which its clone borrows from), when not at the host's own path: on
+// Windows the host's C:\… means nothing to Linux git.
+var WorkerObjectsAt = map[string]string{"windows": "/opt/agentyard-objects"}[runtime.GOOS]
+
 // EnvelopeArg is the placeholder for the first prompt, the last argument of
 // the harness command line. The broker replaces it with the message's
 // envelope, or drops it when there's no message.
@@ -435,7 +440,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		// The clone borrows the project's objects (alternates) at their
 		// host path, read-only: the worker can't touch the project's .git.
 		create = append(create, "-v", p.Worker.Clone+":/workspace"+AgentOwns,
-			"-v", p.Worker.Objects+":"+p.Worker.Objects+":ro", "-v", p.Worker.Out+":/out"+AgentOwns)
+			"-v", p.Worker.Objects+":"+cmp.Or(WorkerObjectsAt, p.Worker.Objects)+":ro", "-v", p.Worker.Out+":/out"+AgentOwns)
 	}
 	create = append(create, "-v", state+":/state"+AgentOwns, "-v", guestDir+":"+GuestMount+":ro")
 	for _, r := range s.Reads {

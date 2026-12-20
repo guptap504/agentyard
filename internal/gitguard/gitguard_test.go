@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -143,7 +144,7 @@ func TestIncludes(t *testing.T) {
 	write(t, filepath.Join(outside, "cond.cfg"), "[core]\n\tsshCommand = ./planted-ssh\n", 0o644)
 	base := snap(t, dir)
 	appendFile(t, filepath.Join(dir, ".git/config"),
-		"[include]\n\tpath = extra.cfg\n[includeIf \"gitdir:/no/such/place/\"]\n\tpath = "+filepath.Join(outside, "cond.cfg")+"\n")
+		"[include]\n\tpath = extra.cfg\n[includeIf \"gitdir:/no/such/place/\"]\n\tpath = "+filepath.ToSlash(filepath.Join(outside, "cond.cfg"))+"\n") // a \ in git config is an escape
 	d := Diff(base, snap(t, dir))
 	got := shorts(d)
 	for _, w := range []string{
@@ -192,6 +193,9 @@ func TestHooksPathOutsideGit(t *testing.T) {
 }
 
 func TestExecBitFlip(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("NTFS keeps no execute bit: every hook file is git's to run (executable)")
+	}
 	dir := repo(t)
 	hook := filepath.Join(dir, ".git/hooks/post-merge")
 	write(t, hook, "#!/bin/sh\necho hi\n", 0o644)

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -43,7 +44,7 @@ func newWorkerHarness(t *testing.T, opts ...option) *harness {
 		c.FreeSpace = func(string) (int64, error) { return 50e9, nil }
 		// A short home: a worker's socket path must fit macOS's 104 bytes,
 		// and t.TempDir() under /var/folders doesn't leave room.
-		dir, err := os.MkdirTemp("/tmp", "smw")
+		dir, err := os.MkdirTemp(map[bool]string{true: "/tmp"}[runtime.GOOS != "windows"], "smw") // Windows' temp folder is short
 		if err != nil {
 			t.Fatal(err)
 		}

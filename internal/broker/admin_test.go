@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/guptap504/agentyard/internal/testpath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -146,16 +148,24 @@ func TestAdminApproval(t *testing.T) {
 // in it are the user's to add.
 func TestAdminAddableFolder(t *testing.T) {
 	h := newHarness(t, withAdmin(&fakeAdmin{}))
-	h.b.cfg.UserHome = "/Users/you"
-	for path, ok := range map[string]bool{
+	h.b.cfg.UserHome = testpath.Abs("/Users/you")
+	local := map[string]bool{
 		"/Users/you": false, "~": false, "/Users": false, "/": false, "~/.ssh": false, "/Users/you/.config/gh": false,
 		"~/Library/Mobile Documents": false, "~/code/app": true, "/Users/you/code": true, "/srv/repo": true,
-	} {
+	}
+	if runtime.GOOS == "windows" {
+		local[`C:\`], local[`C:\Users`], local[`~\AppData\Roaming`], local[`C:\Users\you\code`] = false, false, false, true
+	}
+	for path, ok := range local {
 		if err := h.b.addableFolder("", path); (err == nil) != ok {
 			t.Errorf("%s: %v", path, err)
 		}
 	}
-	for path, ok := range map[string]bool{"~": false, "/home/you": false, "~/.aws": false, "~/src/api": true, "/home/you/src": true, "src": false} {
+	// Another machine's folder, by its rules, whatever this one is.
+	for path, ok := range map[string]bool{
+		"~": false, "/home/you": false, "~/.aws": false, "~/src/api": true, "/home/you/src": true, "src": false,
+		`C:\Users\you`: false, `C:\`: false, `C:\Users\you\src`: true, `~\src`: true, `~\.ssh`: false,
+	} {
 		if err := h.b.addableFolder("orb", path); (err == nil) != ok {
 			t.Errorf("on orb %s: %v", path, err)
 		}

@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	pathpkg "path"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -322,41 +324,47 @@ func (b *Broker) addableFolder(host, path string) error {
 		return toolErr("%s %s: a project's folder is shared with its agent, so only the user may add it", path, why)
 	}
 	var rel string // under the home folder, or "" when it isn't
+	sep := string(filepath.Separator)
 	switch {
-	case host != "": // another machine's: judge the path as written
-		if path == "~" || path == "~/" || path == "/" {
+	case host != "": // another machine's: judge the path by its rules (Unix or Windows)
+		p := path
+		if config.IsWindowsPath(p) || strings.HasPrefix(p, `~\`) {
+			p = strings.ReplaceAll(p, `\`, "/")
+		}
+		if p == "~" || p == "~/" || p == "/" {
 			return refuse("is a home folder or above it")
 		}
-		if !strings.HasPrefix(path, "~/") {
-			if !filepath.IsAbs(path) {
+		if !strings.HasPrefix(p, "~/") {
+			if config.IsWindowsPath(path) {
+				p = p[2:] // the drive
+			} else if !strings.HasPrefix(p, "/") {
 				return toolErr("give an absolute path, or one starting with ~/")
 			}
-			if strings.Count(filepath.Clean(path), "/") < 3 { // /home/you and above
+			if strings.Count(pathpkg.Clean(p), "/") < 3 { // /home/you, C:\Users\you and above
 				return refuse("is a home folder or above it")
 			}
 			return nil
 		}
-		rel = filepath.Clean(strings.TrimPrefix(path, "~/"))
+		rel, sep = pathpkg.Clean(strings.TrimPrefix(p, "~/")), "/"
 	default:
 		home := b.cfg.UserHome
-		p := path
-		if after, ok := strings.CutPrefix(p, "~"); ok {
-			p = filepath.Join(home, after)
-		}
-		p = filepath.Clean(p)
 		if home == "" {
 			return nil
 		}
-		if p == home || p == "/" || strings.HasPrefix(home, p+string(filepath.Separator)) {
+		p, err := config.ExpandPath(path, home)
+		if err != nil {
+			return nil // not a path add takes: it says why
+		}
+		if p == home || filepath.Dir(p) == p || strings.HasPrefix(home, strings.TrimSuffix(p, sep)+sep) {
 			return refuse("is your home folder or above it")
 		}
 		r, err := filepath.Rel(home, p)
-		if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		if err != nil || r == ".." || strings.HasPrefix(r, ".."+sep) {
 			return nil // outside the home folder
 		}
 		rel = r
 	}
-	first, _, _ := strings.Cut(rel, string(filepath.Separator))
+	first, _, _ := strings.Cut(rel, sep)
 	if strings.HasPrefix(first, ".") || first == "Library" || first == "AppData" {
 		return refuse("is in ~/" + first + ", which holds logins, keys and app data,")
 	}

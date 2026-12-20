@@ -352,7 +352,7 @@ func TestResetAndRollback(t *testing.T) {
 		t.Fatalf("undo command = %q", undo)
 	}
 	// The undo command restores the commits and the uncommitted file.
-	cmd := exec.Command("sh", "-c", strings.ReplaceAll(undo, "~/", f.home+"/"))
+	cmd := exec.Command("sh", "-c", strings.ReplaceAll(undo, "~/", f.home+"/")) // on Windows, Git's sh: a line a command
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("undo %q: %v %s", undo, err, out)
 	}

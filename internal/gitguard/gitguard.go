@@ -28,6 +28,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -72,6 +73,14 @@ type Hook struct {
 // the like never run, executable or not.
 func (h Hook) Runs() bool {
 	return h.Exec && !strings.Contains(filepath.Base(h.Path), ".")
+}
+
+// executable reports whether git treats a hook file as executable. NTFS
+// keeps no execute bit: Git for Windows runs any hook file there, and
+// smolvm shows a Windows folder's files to a VM as mode 755, so on
+// Windows every file is.
+func executable(fi fs.FileInfo) bool {
+	return runtime.GOOS == "windows" || fi.Mode().Perm()&0o111 != 0
 }
 
 // Options are Snapshot's settings.
@@ -344,14 +353,14 @@ func (r *reader) hooks(dir string) {
 			h.Kind = "symlink"
 			h.Target, _ = os.Readlink(p)
 			if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
-				h.Size, h.Exec = st.Size(), st.Mode().Perm()&0o111 != 0
+				h.Size, h.Exec = st.Size(), executable(st)
 				h.SHA256 = r.hash(p)
 			}
 		case fi.IsDir():
 			h.Kind = "dir"
 		case fi.Mode().IsRegular():
 			h.Kind = "file"
-			h.Size, h.Exec = fi.Size(), fi.Mode().Perm()&0o111 != 0
+			h.Size, h.Exec = fi.Size(), executable(fi)
 			h.SHA256 = r.hash(p)
 		default:
 			h.Kind = "other"
@@ -376,12 +385,19 @@ func (r *reader) note(format string, args ...any) {
 // show is how a path is named: relative to the project folder when inside
 // it, with ~ for the home folder otherwise.
 func (r *reader) show(p string) string {
-	if rel, err := filepath.Rel(r.s.Dir, p); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+	if rel, err := filepath.Rel(r.s.Dir, p); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return filepath.ToSlash(rel)
 	}
-	if h := strings.TrimSuffix(r.o.Home, "/"); h != "" {
-		if rest, ok := strings.CutPrefix(p, h+"/"); ok {
-			return "~/" + rest
+	return underHome(p, r.o.Home)
+}
+
+// underHome is p with ~/ for the home folder, when it's in it (~/ on
+// Windows too).
+func underHome(p, home string) string {
+	sep := string(filepath.Separator)
+	if h := strings.TrimSuffix(home, sep); h != "" {
+		if rest, ok := strings.CutPrefix(p, h+sep); ok {
+			return "~/" + filepath.ToSlash(rest)
 		}
 	}
 	return p

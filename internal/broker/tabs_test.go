@@ -2,6 +2,8 @@ package broker
 
 import (
 	"context"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -284,7 +286,13 @@ func TestSpecWindows(t *testing.T) {
 		}
 		vmCmds = append(vmCmds, cmdAfterDashes(t, h.rex, l.Block.ID))
 	}
-	if len(vmCmds) != 2 || host == nil || slices.Contains(host, "--") || !slices.Contains(host, h.root+"/backend") {
+	// A host window starts in the project's folder: through sh, or on
+	// Windows through agentyard guest launch --cd (spec.HostExec).
+	hostForm := !slices.Contains(host, "--") && slices.Contains(host, h.root+"/backend")
+	if runtime.GOOS == "windows" {
+		hostForm = slices.Contains(host, "launch") && slices.Contains(host, filepath.Join(h.root, "backend"))
+	}
+	if len(vmCmds) != 2 || host == nil || !hostForm {
 		t.Fatalf("windows: vm %q host %q", vmCmds, host)
 	}
 	for _, c := range vmCmds {
@@ -329,7 +337,7 @@ func withVMRex() option {
 		h.vmrex.OnLaunch = h.onLaunch
 		h.vmrex.OnWrite = h.onWrite
 		c.VMRex = func(server string) driver.Rex {
-			if !strings.HasPrefix(server, "unix://"+h.dir+"/rex/") {
+			if !strings.HasPrefix(server, "unix://"+filepath.Join(h.dir, "rex")+string(filepath.Separator)) {
 				h.t.Errorf("VM server = %s", server)
 			}
 			return h.vmrex

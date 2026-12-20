@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -173,15 +174,22 @@ func TestGitGuardPollAndUndo(t *testing.T) {
 	h.plant("backend", ".git/hooks/post-checkout", "#!/bin/sh\n", 0o644)
 	h.advance(61 * time.Second)
 	evs := gitEvents(ev, "backend")
-	if len(evs) != 1 || !strings.Contains(evs[0].Msg, "post-checkout added (not executable") || evs[0].Str("why") != "poll" {
-		t.Fatalf("poll: %s", dump(evs))
-	}
-	if err := os.Chmod(hook, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	h.advance(61 * time.Second)
-	if evs := gitEvents(ev, "backend"); len(evs) != 1 || !strings.Contains(evs[0].Msg, "(.git/hooks/post-checkout added)") {
-		t.Fatalf("exec bit: %s", dump(evs))
+	if runtime.GOOS == "windows" {
+		// NTFS keeps no execute bit: git runs the hook as it is.
+		if len(evs) != 1 || !strings.Contains(evs[0].Msg, "(.git/hooks/post-checkout added)") || evs[0].Str("why") != "poll" {
+			t.Fatalf("poll: %s", dump(evs))
+		}
+	} else {
+		if len(evs) != 1 || !strings.Contains(evs[0].Msg, "post-checkout added (not executable") || evs[0].Str("why") != "poll" {
+			t.Fatalf("poll: %s", dump(evs))
+		}
+		if err := os.Chmod(hook, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		h.advance(61 * time.Second)
+		if evs := gitEvents(ev, "backend"); len(evs) != 1 || !strings.Contains(evs[0].Msg, "(.git/hooks/post-checkout added)") {
+			t.Fatalf("exec bit: %s", dump(evs))
+		}
 	}
 	if err := os.Remove(hook); err != nil {
 		t.Fatal(err)

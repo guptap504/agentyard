@@ -70,6 +70,28 @@ jobs:
           VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
         run: scripts/release-installer.sh "${VERSION#v}" ${{ matrix.os }} ${{ matrix.arch }}
 
+      # On this throwaway runner: the setup installs, and the uninstaller
+      # leaves nothing of the app behind, its window's WebView2 data too
+      # (%APPDATA%\agentyard-gui.exe, made here as the app would).
+      - name: Installer round trip
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $setup = Get-Item dist/agentyard-windows-${{ matrix.arch }}-setup.exe
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $dir = "$env:LOCALAPPDATA\Programs\agentyard"
+          if (-not (Test-Path "$dir\app\agentyard.exe")) { throw "not installed in $dir" }
+          $web = "$env:APPDATA\agentyard-gui.exe"
+          New-Item -ItemType Directory -Force "$web\EBWebView" | Out-Null
+          Set-Content "$web\EBWebView\Local State" '{}'
+          Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
+          # The uninstaller runs on from a copy of itself: wait for it.
+          for ($i = 0; $i -lt 60 -and ((Test-Path $dir) -or (Test-Path $web)); $i++) { Start-Sleep 1 }
+          if (Test-Path $dir) { throw "$dir is left" }
+          if (Test-Path $web) { throw "$web is left" }
+          if (Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\agentyard' -ErrorAction SilentlyContinue) { throw "the Apps entry is left" }
+          "installed and uninstalled cleanly"
+
       - uses: actions/upload-artifact@v4
         with:
           name: agentyard-${{ matrix.os }}-${{ matrix.arch }}

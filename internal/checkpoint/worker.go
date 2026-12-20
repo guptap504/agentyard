@@ -48,15 +48,19 @@ func WorkerBase(ctx context.Context, dir, base string) (sha string, dirty bool, 
 // CloneWorker makes dst a `git clone --shared` of the project dir, checked
 // out on a new branch at base. dst must not exist. It returns the object
 // store the clone borrows from (its alternates), which the worker's VM
-// mounts read-only at the same path.
-func CloneWorker(ctx context.Context, dir, dst, branch, base string) (objects string, err error) {
+// mounts read-only: at the same path, or at guest when that's set (a
+// Windows host's), which the clone's alternates then name, for the VM's
+// git; Alternates still reads the host's path.
+func CloneWorker(ctx context.Context, dir, dst, branch, base, guest string) (objects string, err error) {
 	if _, err := os.Lstat(dst); err == nil {
 		return "", fmt.Errorf("worker workspace %s exists already", dst)
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", err
 	}
-	if _, err := git(ctx, dir, nil, "clone", "--shared", "--no-checkout", "-q", "--", dir, dst); err != nil {
+	// The clone keeps the repo's bytes as committed (no autocrlf): its
+	// VM's git, on Linux, would commit what a Windows checkout's CRLF made.
+	if _, err := git(ctx, dir, nil, "clone", "--shared", "--no-checkout", "-q", "-c", "core.autocrlf=false", "--", dir, dst); err != nil {
 		os.RemoveAll(dst)
 		return "", err
 	}
@@ -68,12 +72,32 @@ func CloneWorker(ctx context.Context, dir, dst, branch, base string) (objects st
 		os.RemoveAll(dst)
 		return "", err
 	}
+	if guest != "" {
+		info := filepath.Join(dst, ".git", "objects", "info")
+		err := os.WriteFile(filepath.Join(dst, ".git", hostObjectsFile), []byte(objects+"\n"), 0o600)
+		if err == nil {
+			err = os.WriteFile(filepath.Join(info, "alternates"), []byte(guest+"\n"), 0o644)
+		}
+		if err != nil {
+			os.RemoveAll(dst)
+			return "", err
+		}
+	}
 	return objects, nil
 }
+
+// hostObjectsFile, in a worker clone's .git, holds the host's path of the
+// object store its alternates name by the VM's path.
+const hostObjectsFile = "agentyard-host-objects"
 
 // Alternates is the object store a clone made by CloneWorker borrows from.
 // It reads the file agentyard's own clone wrote, before any VM runs.
 func Alternates(clone string) (string, error) {
+	if b, err := os.ReadFile(filepath.Join(clone, ".git", hostObjectsFile)); err == nil {
+		if p := strings.TrimSpace(string(b)); filepath.IsAbs(p) {
+			return filepath.Clean(p), nil
+		}
+	}
 	f, err := os.Open(filepath.Join(clone, ".git", "objects", "info", "alternates"))
 	if err != nil {
 		return "", fmt.Errorf("worker workspace %s: %w", clone, err)

@@ -67,7 +67,7 @@ func TestSeeds(t *testing.T) {
 		t.Error("artifact of a changed pack")
 	}
 	// As smolvm 1.41 names them (checked against a real cache dir).
-	if got := VMDir("/c", "backend-agent"); got != "/c/vms/b01602efec2322c2" {
+	if got := filepath.ToSlash(VMDir("/c", "backend-agent")); got != "/c/vms/b01602efec2322c2" {
 		t.Errorf("vm dir = %s", got)
 	}
 }

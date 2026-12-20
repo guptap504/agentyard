@@ -92,7 +92,9 @@ func Hook(ctx context.Context, o HookOptions) {
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 
-	input := readInput(o.Stdin, deadline.Add(-budget/4))
+	// Input that never ends gets half the budget; the other half is for
+	// the dial, the hello and the ack, so the event still counts.
+	input := readInput(o.Stdin, start.Add(budget/2))
 	event := o.Event
 	if o.Harness == HarnessAgy {
 		event, input = TranslateAgyHook(o.Event, input)

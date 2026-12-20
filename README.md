@@ -110,7 +110,7 @@ make gui                            # bin/agentyard.app on macOS (drag it to /Ap
 Every agent in a sidebar and its windows as tabs, each a live terminal in the agent's VM. Messages, Activity and Peers are buttons at the right of the top bar.
 
 - **Messages:** send a task to any agent on this machine from the box at the top; it arrives as a peer's task would (a stopped agent starts). Every task is a line, with who sent it to whom, its status and when. Click one to open the whole message and the reply: the summary, anything done differently, the commit, files and tests. Remove finished ones one at a time (✕) or all at once (**Clear finished**). Checkpoints stay, and a reply an agent hasn't had yet stays until it has.
-- **Peers:** sets each pair of agents to not linked, one way either way, or both ways.
+- **Peers:** one row per agent, with the agents it's linked to as chips (⇄ both ways, → it sends to, ← it takes tasks from). **+ Link** links it with another agent, both ways; click a chip to make it one way or unlink.
 - **Machines:** this computer and the others over ssh: add, update or remove one, or add a project on one (see Other machines above).
 - **Toolchains:** adding a project, you tick the ones its sandbox gets: Go, Node.js, Python, Rust, Ruby, Java, CMake. The ones the folder's files call for start ticked, marked with the file (`in go.mod`). Each gets the version the files name, else the pinned one. Python's environment (uv, pyenv or conda) is asked only when Python is ticked. An agent's settings have the same boxes; saving another choice re-plans its layers, and its template rebuilds at the next start.
 

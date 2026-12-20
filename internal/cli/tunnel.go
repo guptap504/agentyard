@@ -17,6 +17,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/link"
+	"github.com/guptap504/agentyard/internal/npipe"
 	"github.com/guptap504/agentyard/internal/sshexec"
 )
 
@@ -52,7 +53,9 @@ func (t *tunnels) rexTunnel(ctx context.Context, env Env, h config.Host, remote 
 	if err != nil {
 		return "", err
 	}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || npipe.Is(r) {
+		// ssh can't forward a socket from a Windows PC, nor to a
+		// Windows machine's named pipe.
 		return t.pipeTunnel(h, r)
 	}
 	t.mu.Lock()
@@ -168,6 +171,8 @@ func tunnelSocket(home, host string) string {
 // remoteEndpoint is what ssh -L forwards to: a socket path, or host:port.
 func remoteEndpoint(addr string) (string, error) {
 	switch {
+	case npipe.Is(addr):
+		return addr, nil // agentyard pipe there takes it as it is
 	case strings.HasPrefix(addr, "unix://"):
 		u, err := url.Parse(addr)
 		if err != nil || u.Path == "" {

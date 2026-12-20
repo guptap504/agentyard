@@ -26,6 +26,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/guptap504/agentyard/internal/npipe"
 )
 
 // apiRevision is the control API revision this client was written for
@@ -53,9 +55,10 @@ const blockClosedStatus = 4000
 // endpoint is a Rex server address made dialable: a unix socket path, or
 // a host:port.
 type endpoint struct {
-	unix string // socket path
-	host string // host:port
-	pipe string // a registered pipe:// address (RegisterDialer)
+	unix  string // socket path
+	npipe string // a Windows named pipe (\\.\pipe\rex-<SID>)
+	host  string // host:port
+	pipe  string // a registered pipe:// address (RegisterDialer)
 }
 
 // parseAddr reads a Rex server address as rex -S takes it: unix:///path
@@ -68,6 +71,9 @@ func parseAddr(addr string) (endpoint, error) {
 			return endpoint{}, fmt.Errorf("Rex server %q: its connection has closed", addr)
 		}
 		return endpoint{pipe: addr}, nil
+	case npipe.Is(addr):
+		p, _ := npipe.Path(addr)
+		return endpoint{npipe: p}, nil
 	case strings.HasPrefix(addr, "unix://"):
 		u, err := url.Parse(addr)
 		if err != nil || u.Path == "" {
@@ -87,8 +93,8 @@ func parseAddr(addr string) (endpoint, error) {
 }
 
 func (e endpoint) url(path string) string {
-	if e.unix != "" || e.pipe != "" {
-		return "ws://localhost" + path // any host name works over a unix socket
+	if e.unix != "" || e.pipe != "" || e.npipe != "" {
+		return "ws://localhost" + path // any host name works over a socket or pipe
 	}
 	return "ws://" + e.host + path
 }
@@ -104,6 +110,11 @@ func (e endpoint) client() *http.Client {
 				return d(ctx)
 			},
 			DisableKeepAlives: true, // each connection is a process of its own
+		}}
+	}
+	if e.npipe != "" {
+		return &http.Client{Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return npipe.Dial(ctx, e.npipe) },
 		}}
 	}
 	if e.unix == "" {

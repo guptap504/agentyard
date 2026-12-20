@@ -10,6 +10,11 @@ export function describeTerminals() {
   return host?.describe() ?? [];
 }
 
+// termHost is the terminal host itself (for the test hook).
+export function termHost() {
+  return host;
+}
+
 // focusTerminal puts the keyboard back in the terminal on screen.
 export function focusTerminal() {
   host?.focus();
@@ -39,16 +44,14 @@ export function TermArea({ visible }: { visible: boolean }) {
     };
   }, []);
 
-  // Agents whose sessions went away, and windows that closed: drop their
-  // panes. (A terminal whose attach merely dropped keeps its pane, and
-  // reattaches the next time it's shown.)
+  // Agents whose sessions went away (stopped, or removed from the mesh),
+  // and windows that closed: drop their panes. (A terminal whose attach
+  // merely dropped keeps its pane, and reattaches the next time it's
+  // shown.) Not while the mesh can't be read, when no agent is listed.
   useEffect(() => {
     const st = getState();
-    for (const a of st.snap?.agents ?? []) {
-      const wins = st.windows[a.address];
-      if (!wins) host?.forget(a.address);
-      else host?.keep(a.address, new Set(wins.map((w) => w.id)));
-    }
+    if (st.snap?.error) return;
+    host?.prune(st.windows);
   }, [known]);
 
   useEffect(() => {

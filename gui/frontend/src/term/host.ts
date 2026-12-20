@@ -26,6 +26,8 @@ interface Pane {
   id: string; // the service's terminal ID ("" until attached)
   stream?: any;
   ended: boolean;
+  attaching: boolean; // OpenTerm in flight
+  closed: boolean; // close() ran: an attach that comes back after it lets go at once
   shownAt: number;
 }
 
@@ -62,7 +64,7 @@ export class TermHost {
       this.fitShown(true);
       p!.widget.focus();
     });
-    if (!p.id || p.ended) this.attach(p);
+    if (!p.attaching && (!p.id || p.ended)) this.attach(p);
     this.evict();
   }
 
@@ -90,9 +92,14 @@ export class TermHost {
     }
   }
 
-  // keep closes an agent's panes whose windows aren't in ids (they closed).
-  keep(agent: string, ids: Set<string>) {
-    for (const p of [...this.panes.values()]) if (p.agent === agent && !ids.has(p.window)) this.close(p);
+  // prune closes the panes of windows that aren't open any more: of an
+  // agent that stopped or was removed, or a window that closed. windows is
+  // each open agent's windows (the store's).
+  prune(windows: Record<string, { id: string }[]>) {
+    for (const p of [...this.panes.values()]) {
+      const wins = windows[p.agent];
+      if (!wins || !wins.some((w) => w.id === p.window)) this.close(p);
+    }
   }
 
   // describe is each pane's state and on-screen text (for the test hook).
@@ -121,7 +128,7 @@ export class TermHost {
     this.root.appendChild(el);
     const widget = new TermWidget(this.isAppKey);
     widget.open(el);
-    const p: Pane = { key, agent, window, el, widget, id: "", ended: false, shownAt: 0 };
+    const p: Pane = { key, agent, window, el, widget, id: "", ended: false, attaching: false, closed: false, shownAt: 0 };
     widget.onData((d) => {
       if (p.stream?.readyState === 1) p.stream.send(enc.encode(d));
     });
@@ -132,18 +139,41 @@ export class TermHost {
     return p;
   }
 
+  // attach opens a terminal on the pane's window. The service keeps each
+  // terminal until CloseTerm, so a pane reattaching (its terminal ended)
+  // closes the old one first, and one closed while OpenTerm was in flight
+  // closes the new one when it comes back: else its attach to the window
+  // would run on, unseen, until the app quits.
   private async attach(p: Pane) {
     p.ended = false;
+    p.attaching = true;
+    try {
+      p.stream?.close();
+    } catch {
+      /* gone */
+    }
+    p.stream = undefined;
+    if (p.id) Svc.CloseTerm(p.id);
+    p.id = "";
     p.widget.fit();
     const { cols, rows } = p.widget.size();
+    let id: string;
     try {
-      p.id = await Svc.OpenTerm(p.agent, p.window, cols, rows);
-      if (p !== this.shown) Svc.Shown(p.id, false); // hidden while it attached
+      id = await Svc.OpenTerm(p.agent, p.window, cols, rows);
     } catch (e) {
+      p.attaching = false;
+      if (p.closed) return;
       p.ended = true;
       p.widget.write(enc.encode(`\r\n\x1b[31m${(e as any)?.message ?? e}\x1b[0m\r\n`));
       return;
     }
+    p.attaching = false;
+    if (p.closed) {
+      Svc.CloseTerm(id);
+      return;
+    }
+    p.id = id;
+    if (p !== this.shown) Svc.Shown(id, false); // hidden while it attached
     const s = Stream("term");
     s.binaryType = "arraybuffer";
     s.onopen = () => s.send(JSON.stringify({ id: p.id }));
@@ -175,6 +205,7 @@ export class TermHost {
   }
 
   private close(p: Pane) {
+    p.closed = true;
     try {
       p.stream?.close();
     } catch {

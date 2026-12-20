@@ -3,7 +3,7 @@
 // window and read the app's state. See gui/README.md.
 import { Events } from "@wailsio/runtime";
 import * as store from "./lib/store";
-import { describeTerminals } from "./components/TermArea";
+import { describeTerminals, termHost } from "./components/TermArea";
 import { Svc } from "./lib/api";
 import { act } from "./lib/act";
 import * as widget from "./term/widget";
@@ -15,6 +15,7 @@ const focusLog: string[] = [];
 w.__smReply = (id: string, value: string) => Events.Emit("debug-reply", { id, value });
 w.__sm = store;
 w.__smTerms = describeTerminals;
+w.__smHost = termHost;
 w.__smSvc = Svc;
 w.__smAct = act;
 w.__smEvents = Events;

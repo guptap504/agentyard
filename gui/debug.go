@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -26,7 +27,7 @@ var (
 // Unix socket where POST /eval runs a JS expression in the window and
 // answers with its JSON value, so a test can drive the app from a shell.
 func init() {
-	debugHook = func(app *application.App, win func() application.Window) {
+	debugHook = func(app *application.App, svc *Service, win func() application.Window) {
 		path := os.Getenv("AGENTYARD_GUI_DEBUG_SOCK")
 		if path == "" {
 			return
@@ -52,6 +53,17 @@ func init() {
 		}
 		os.Chmod(path, 0o600)
 		go http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/terms" { // the terminals the service holds: id agent window
+				svc.mu.Lock()
+				out := []string{}
+				for id, t := range svc.terms {
+					out = append(out, id+" "+t.agent+" "+t.window)
+				}
+				svc.mu.Unlock()
+				sort.Strings(out)
+				json.NewEncoder(w).Encode(out)
+				return
+			}
 			if r.URL.Path == "/lights" && debugLights != nil { // macOS's window buttons, where they are
 				io.WriteString(w, debugLights(win())+"\n")
 				return

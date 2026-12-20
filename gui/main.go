@@ -21,7 +21,7 @@ import (
 var assets embed.FS
 
 // debugHook is set by debug.go (-tags debug only): a socket for tests.
-var debugHook func(app *application.App, win func() application.Window)
+var debugHook func(app *application.App, svc *Service, win func() application.Window)
 
 func main() {
 	svc, err := newService()
@@ -56,7 +56,7 @@ func main() {
 		},
 	})
 	if debugHook != nil {
-		debugHook(app, func() application.Window { return win })
+		debugHook(app, svc, func() application.Window { return win })
 	}
 	if err := app.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)

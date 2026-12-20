@@ -105,5 +105,7 @@ func appMenu(app *application.App) *application.Menu {
 	win := m.AddSubmenu("Window")
 	win.AddRole(application.Minimise)
 	win.AddRole(application.Zoom)
+	help := m.AddSubmenu("Help")
+	help.Add("Keyboard Shortcuts").OnClick(func(*application.Context) { app.Event.Emit("nav", "shortcuts") })
 	return m
 }

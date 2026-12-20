@@ -1,4 +1,5 @@
 import {
+  Keyboard,
   Pause,
   Play,
   RotateCw,
@@ -71,6 +72,10 @@ export function Palette() {
             </CommandGroup>
           )}
           <CommandGroup heading="agentyard">
+            <CommandItem value="keyboard shortcuts keys help" onSelect={run(() => set({ shortcuts: true }))}>
+              <Keyboard /> Keyboard shortcuts
+              <CommandShortcut>{label("shortcuts")}</CommandShortcut>
+            </CommandItem>
             <CommandItem value="go to an agent switch agents list" onSelect={run(() => set({ switcher: true }))}>
               <AgentIcon /> Go to an agent…
               <CommandShortcut>{label("agents")}</CommandShortcut>

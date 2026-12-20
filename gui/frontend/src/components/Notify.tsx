@@ -92,6 +92,9 @@ export function runAction(a: Action) {
     case "agents":
       set((s) => ({ switcher: !s.switcher, palette: false }));
       break;
+    case "shortcuts":
+      set((s) => ({ shortcuts: !s.shortcuts, palette: false, switcher: false }));
+      break;
     case "attention":
       if (!attention(list)) toast("Nobody needs you right now");
       break;

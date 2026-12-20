@@ -7,6 +7,7 @@ import { AgentHeader, NotRunning, PendingChanges, useOpenWhenRunning } from "@/c
 import { TermArea } from "@/components/TermArea";
 import { Palette } from "@/components/Palette";
 import { AgentSwitcher } from "@/components/AgentSwitcher";
+import { Shortcuts } from "@/components/Shortcuts";
 import { AddProject } from "@/components/AddProject";
 import { HostSheet } from "./components/HostSheet";
 import { AgentSettings } from "@/components/AgentSettings";
@@ -65,6 +66,9 @@ export default function App() {
       </Boundary>
       <Boundary name="agent switcher">
         <AgentSwitcher />
+      </Boundary>
+      <Boundary name="shortcuts">
+        <Shortcuts />
       </Boundary>
       <Boundary name="add dialog">
         <AddProject />

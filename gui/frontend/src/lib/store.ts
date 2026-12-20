@@ -29,6 +29,7 @@ export interface State {
   last: Spot | null; // where you were before (tab: back)
   palette: boolean; // ⌘K: commands
   switcher: boolean; // ⌘L: agents and their windows
+  shortcuts: boolean; // ⌘/: the keyboard shortcuts sheet
   addOpen: boolean;
   addHost: string; // the machine the add dialog starts on ("" = this one)
   settingsFor: string; // agent whose settings sheet is open ("" = none)
@@ -52,6 +53,7 @@ let state: State = {
   last: null,
   palette: false,
   switcher: false,
+  shortcuts: false,
   addOpen: false,
   addHost: "",
   settingsFor: "",

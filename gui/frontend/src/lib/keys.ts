@@ -7,6 +7,7 @@ import { isMac } from "./api";
 export type Action =
   | "palette"
   | "agents"
+  | "shortcuts"
   | "attention"
   | "next-agent"
   | "prev-agent"
@@ -40,6 +41,8 @@ export function actionOf(e: KeyboardEvent): Action | null {
       return "palette";
     case k === "l" && (!isMac || !e.shiftKey):
       return "agents";
+    case e.code === "Slash" && (!isMac || !e.shiftKey):
+      return "shortcuts";
     case k === "j":
       return "attention";
     case k === "ArrowDown":
@@ -93,6 +96,8 @@ export function label(a: Action): string {
       return m + "K";
     case "agents":
       return m + "L";
+    case "shortcuts":
+      return m + "/";
     case "attention":
       return m + "J";
     case "next-agent":
@@ -126,4 +131,54 @@ export function label(a: Action): string {
       return n ? m + (Number(n[1]) + 1) : "";
     }
   }
+}
+
+// shortcuts is every key the app has, as the Keyboard shortcuts sheet
+// lists them: actions by their label() (so the sheet can't drift from
+// what the keys do), and the few keys handled elsewhere spelled out.
+export function shortcuts(): { title: string; items: { keys: string[]; text: string }[] }[] {
+  const m = isMac ? "⌘" : "Ctrl+Shift+";
+  const k = (...a: Action[]) => a.map(label);
+  return [
+    {
+      title: "Go to",
+      items: [
+        { keys: k("agents"), text: "An agent (type to find one of its windows too)" },
+        { keys: k("palette"), text: "Commands: this agent's actions, views, add a project or machine" },
+        { keys: k("attention"), text: "The next agent that needs you" },
+        { keys: k("next-agent", "prev-agent"), text: "Next, previous agent" },
+        { keys: k("back"), text: "Back to the window you were on before" },
+        { keys: [m + "B"], text: "Show or hide the sidebar" },
+      ],
+    },
+    {
+      title: "Views",
+      items: [
+        { keys: k("view-home"), text: "Agents" },
+        { keys: k("view-messages"), text: "Messages" },
+        { keys: k("view-activity"), text: "Activity" },
+        { keys: k("view-peers"), text: "Peers" },
+        { keys: k("view-machines"), text: "Machines" },
+        { keys: [], text: "A view's key again goes back to Agents" },
+      ],
+    },
+    {
+      title: "Windows",
+      items: [
+        { keys: [label("window-0") + "–9"], text: "A window of this agent, by its place" },
+        { keys: k("next-window", "prev-window"), text: "Next, previous window" },
+        { keys: k("new-shell"), text: "A new shell where the agent runs" },
+        { keys: k("close-window"), text: "Close the shell (the agent's own window stays)" },
+      ],
+    },
+    {
+      title: "Agents",
+      items: [
+        { keys: ["Enter"], text: "Start a stopped agent, on its page" },
+        { keys: k("add-project"), text: "Add a project" },
+        { keys: ["Shift+Enter"], text: "A new line in Claude Code's prompt" },
+        { keys: k("shortcuts"), text: "This list" },
+      ],
+    },
+  ];
 }

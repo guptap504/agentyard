@@ -284,7 +284,17 @@ func TestHostAddWindows(t *testing.T) {
 		t.Errorf("result %+v", res)
 	}
 	bin := `C:\Users\Ada Lovelace\.agentyard\bin\agentyard.exe`
-	if string(f.files[bin]) != "windows-amd64/agentyard.exe" || string(f.files[`C:\Users\Ada Lovelace\.agentyard\bin\linux-amd64\agentyard`]) != "linux-amd64/agentyard" {
+	// The VMs' Linux build: the bundled one, or this build itself when it
+	// is that build (a test run on Linux x86_64), as for a Windows one.
+	guest := "linux-amd64/agentyard"
+	if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
+		guest = "this build"
+	}
+	win := "windows-amd64/agentyard.exe"
+	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+		win = "this build"
+	}
+	if string(f.files[bin]) != win || string(f.files[`C:\Users\Ada Lovelace\.agentyard\bin\linux-amd64\agentyard`]) != guest {
 		t.Errorf("copied %q", f.files)
 	}
 	m, err := config.LoadMesh(config.MeshFile(home), env.UserHome)

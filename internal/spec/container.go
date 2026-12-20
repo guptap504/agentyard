@@ -120,7 +120,7 @@ func ContainerExec(engine, name, tz, workdir string, argv []string) []string {
 	if workdir != "" {
 		out = append(out, "-w", workdir)
 	}
-	out = append(out, "-e", "COLORTERM=truecolor", "-e", "TZ="+tz)
+	out = append(out, guestEnv("-e", tz)...)
 	if len(argv) == 0 {
 		out = append(out, "-e", "SHELL=/bin/bash", name)
 		return append(out, LoginShell...)

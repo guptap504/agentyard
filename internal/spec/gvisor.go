@@ -44,7 +44,7 @@ func GVisorExec(g *GVisorEnv, name, tz, workdir string, argv []string) []string 
 	if workdir == "" {
 		workdir = "/workspace"
 	}
-	out := append(RunscGlobal(g), "exec", "--cwd", workdir, "--env", "COLORTERM=truecolor", "--env", "TZ="+tz)
+	out := append(append(RunscGlobal(g), "exec", "--cwd", workdir), guestEnv("--env", tz)...)
 	if len(argv) == 0 {
 		out = append(out, "--env", "SHELL=/bin/bash", name)
 		return append(out, LoginShell...)

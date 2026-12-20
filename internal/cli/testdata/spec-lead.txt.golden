@@ -125,11 +125,11 @@ spawn plan (what starting this agent from stopped would run)
      $ rex new mesh \
          --window lead \
          --json \
-         -- smolvm machine exec -it -u agent -e COLORTERM=truecolor -e TZ=Asia/Kolkata --name lead-agent -- claude --permission-mode bypassPermissions '<envelope>'
+         -- smolvm machine exec -it -u agent -e TERM=xterm-256color -e COLORTERM=truecolor -e TERM_PROGRAM=rex -e LANG=C.UTF-8 -e TZ=Asia/Kolkata --name lead-agent -- claude --permission-mode bypassPermissions '<envelope>'
    otherwise:
      $ rex window new \
          -s mesh lead \
          --json \
-         -- smolvm machine exec -it -u agent -e COLORTERM=truecolor -e TZ=Asia/Kolkata --name lead-agent -- claude --permission-mode bypassPermissions '<envelope>'
+         -- smolvm machine exec -it -u agent -e TERM=xterm-256color -e COLORTERM=truecolor -e TERM_PROGRAM=rex -e LANG=C.UTF-8 -e TZ=Asia/Kolkata --name lead-agent -- claude --permission-mode bypassPermissions '<envelope>'
    (no --continue yet: the state dir holds no conversation; it's added once one exists)
 6. starting until SessionStart; then the input box must read empty within 5 s, or the agent is blocked

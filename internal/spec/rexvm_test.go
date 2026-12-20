@@ -136,10 +136,10 @@ func TestTemplateClosedByDefault(t *testing.T) {
 }
 
 func TestVMExec(t *testing.T) {
-	if got := ShellJoin(VMExec("a-agent", "UTC", "/workspace", nil)); got != "smolvm machine exec -it -u agent -w /workspace -e COLORTERM=truecolor -e TZ=UTC -e SHELL=/bin/bash --name a-agent -- /bin/bash -l" {
+	if got := ShellJoin(VMExec("a-agent", "UTC", "/workspace", nil)); got != "smolvm machine exec -it -u agent -w /workspace -e TERM=xterm-256color -e COLORTERM=truecolor -e TERM_PROGRAM=rex -e LANG=C.UTF-8 -e TZ=UTC -e SHELL=/bin/bash --name a-agent -- /bin/bash -l" {
 		t.Errorf("login shell = %s", got)
 	}
-	if got := ShellJoin(VMExec("a-agent", "UTC", "/workspace", []string{"nvim", "."})); got != "smolvm machine exec -it -u agent -w /workspace -e COLORTERM=truecolor -e TZ=UTC --name a-agent -- nvim ." {
+	if got := ShellJoin(VMExec("a-agent", "UTC", "/workspace", []string{"nvim", "."})); got != "smolvm machine exec -it -u agent -w /workspace -e TERM=xterm-256color -e COLORTERM=truecolor -e TERM_PROGRAM=rex -e LANG=C.UTF-8 -e TZ=UTC --name a-agent -- nvim ." {
 		t.Errorf("command = %s", got)
 	}
 }

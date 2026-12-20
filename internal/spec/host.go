@@ -143,9 +143,9 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 // for an unisolated agent's window and shells.
 func HostExec(dir string, argv []string) []string {
 	if len(argv) == 0 {
-		return []string{"sh", "-c", `cd "$1" && exec "${SHELL:-/bin/sh}" -l`, "agentyard-shell", dir}
+		return []string{"sh", "-c", hostPrelude + `cd "$1" && exec "${SHELL:-/bin/sh}" -l`, "agentyard-shell", dir}
 	}
-	return append([]string{"sh", "-c", `cd "$1" && shift && exec "$@"`, "agentyard-agent", dir}, argv...)
+	return append([]string{"sh", "-c", hostPrelude + `cd "$1" && shift && exec "$@"`, "agentyard-agent", dir}, argv...)
 }
 
 // ShellExec is how a window runs argv for this agent: in its VM, or on the
@@ -264,7 +264,7 @@ func hostExecEnv(envFile, dir string, argv []string) []string {
 	if envFile == "" {
 		return HostExec(dir, argv)
 	}
-	return append([]string{"sh", "-c", `set -a && . "$1" && set +a && cd "$2" && shift 2 && exec "$@"`, "agentyard-agent", envFile, dir}, argv...)
+	return append([]string{"sh", "-c", hostPrelude + `set -a && . "$1" && set +a && cd "$2" && shift 2 && exec "$@"`, "agentyard-agent", envFile, dir}, argv...)
 }
 
 // hostAuthNote says which login an unisolated agent's Claude uses.

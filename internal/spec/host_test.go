@@ -126,7 +126,7 @@ func TestHostPlanRefusesWhatNeedsAVM(t *testing.T) {
 
 func TestHostExecRunsInTheFolder(t *testing.T) {
 	got := HostExec("/p q", []string{"vim", "x"})
-	want := []string{"sh", "-c", `cd "$1" && shift && exec "$@"`, "agentyard-agent", "/p q", "vim", "x"}
+	want := []string{"sh", "-c", hostPrelude + `cd "$1" && shift && exec "$@"`, "agentyard-agent", "/p q", "vim", "x"}
 	if !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}

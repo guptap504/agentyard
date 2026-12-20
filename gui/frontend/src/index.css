@@ -166,3 +166,12 @@ p,
 .term-pane .xterm-viewport {
     background-color: transparent !important;
 }
+
+/* With the sidebar hidden, a view's header leaves room at its left for
+   the sidebar toggle, and on macOS for the window's buttons too. */
+[data-sidebar-hidden="mac"] [data-view-header] {
+  padding-left: 7.25rem;
+}
+[data-sidebar-hidden="other"] [data-view-header] {
+  padding-left: 2.75rem;
+}

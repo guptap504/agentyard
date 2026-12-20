@@ -24,7 +24,7 @@ export function AgentHeader({ name }: { name: string }) {
   if (!a) return null;
   const t = tone(a);
   return (
-    <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border/60 pr-2 pl-3 [--wails-draggable:drag]">
+    <div data-view-header className="flex h-11 shrink-0 items-center gap-1 border-b border-border/60 pr-2 pl-3 [--wails-draggable:drag]">
       <div className="mr-2 flex min-w-0 items-center gap-2">
         <span className={cn("size-2 shrink-0 rounded-full", dot[t])} />
         <span className="truncate text-sm font-medium">{a.name}</span>

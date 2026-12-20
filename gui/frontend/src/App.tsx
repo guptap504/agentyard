@@ -21,7 +21,9 @@ import { Activity } from "@/views/Activity";
 import { Peers } from "@/views/Peers";
 import { Machines } from "@/views/Machines";
 import { AddMachine } from "@/components/AddMachine";
-import { agent, start, useStore } from "@/lib/store";
+import { agent, setSidebar, start, useStore } from "@/lib/store";
+import { SidebarToggle } from "@/components/SidebarToggle";
+import { isMac } from "@/lib/api";
 
 export default function App() {
   useEffect(start, []);
@@ -29,6 +31,7 @@ export default function App() {
   useNotifications();
   useMenu();
   const view = useStore((s) => s.view);
+  const sidebar = useStore((s) => s.sidebar);
   const name = view.kind === "agent" ? view.agent : "";
   const a = useStore((s) => (name ? agent(name, s) : undefined));
   const hasWindow = useStore((s) => !!(name && s.active[name]));
@@ -37,11 +40,12 @@ export default function App() {
 
   return (
     <TooltipProvider delay={400}>
-      <SidebarProvider className="h-svh">
+      <SidebarProvider className="h-svh" open={sidebar} onOpenChange={setSidebar}>
+        <SidebarToggle />
         <Boundary name="sidebar">
           <AppSidebar />
         </Boundary>
-        <SidebarInset className="flex min-w-0 flex-col overflow-hidden">
+        <SidebarInset className="flex min-w-0 flex-col overflow-hidden" data-sidebar-hidden={sidebar ? undefined : isMac ? "mac" : "other"}>
           {view.kind === "agent" && a && (
             <Boundary name="header">
               <AgentHeader name={name} />

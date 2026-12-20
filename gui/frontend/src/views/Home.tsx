@@ -28,7 +28,7 @@ export function Home() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <header className="sticky top-0 z-10 flex h-11 items-center justify-end bg-background/80 px-3 backdrop-blur [--wails-draggable:drag]">
+      <header data-view-header className="sticky top-0 z-10 flex h-11 items-center justify-end bg-background/80 px-3 backdrop-blur [--wails-draggable:drag]">
         <TopNav />
       </header>
       <div className="mx-auto flex min-h-[calc(100%-2.75rem)] max-w-3xl flex-col space-y-8 px-6 pb-10">

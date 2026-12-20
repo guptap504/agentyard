@@ -16,7 +16,7 @@ export function Activity() {
   const names = useStore((s) => agents(s).map((a) => a.address));
   return (
     <div className="flex h-full flex-col">
-      <header className="flex h-11 shrink-0 items-center gap-3 border-b border-border/60 px-4 [--wails-draggable:drag]">
+      <header data-view-header className="flex h-11 shrink-0 items-center gap-3 border-b border-border/60 px-4 [--wails-draggable:drag]">
         <h1 className="text-sm font-medium">Activity</h1>
         <Tabs value={tab} onValueChange={(v) => setTab(v as any)} className="[--wails-draggable:no-drag]">
           <TabsList className="h-7">

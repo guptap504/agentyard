@@ -58,7 +58,7 @@ export function Machines() {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border/60 px-4 [--wails-draggable:drag]">
+      <header data-view-header className="flex h-11 shrink-0 items-center gap-2 border-b border-border/60 px-4 [--wails-draggable:drag]">
         <h1 className="text-sm font-medium">Machines</h1>
         <span className="text-xs text-muted-foreground">where agents run: this computer, and others over ssh</span>
         <div className="ml-auto flex gap-1 [--wails-draggable:no-drag]">

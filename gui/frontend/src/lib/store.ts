@@ -33,6 +33,7 @@ export interface State {
   addOpen: boolean;
   addHost: string; // the machine the add dialog starts on ("" = this one)
   orchOpen: boolean; // the Add an orchestrator dialog
+  sidebar: boolean; // the sidebar is shown (⌘B); remembered across launches
   settingsFor: string; // agent whose settings sheet is open ("" = none)
   hostFor: string; // linked machine whose sheet is open ("" = none)
   // The add-a-machine dialog: open with what to fill in (update: run it
@@ -58,6 +59,7 @@ let state: State = {
   addOpen: false,
   addHost: "",
   orchOpen: false,
+  sidebar: localStorage.getItem("agentyard.sidebar") !== "hidden",
   settingsFor: "",
   hostFor: "",
   machineAdd: null,
@@ -313,4 +315,10 @@ export function attention(list: Agent[]) {
   const at = state.view.kind === "agent" ? want.findIndex((a) => a.address === (state.view as any).agent) : -1;
   show({ kind: "agent", agent: want[(at + 1) % want.length].address });
   return true;
+}
+
+// setSidebar shows or hides the sidebar, and remembers it.
+export function setSidebar(on: boolean) {
+  localStorage.setItem("agentyard.sidebar", on ? "shown" : "hidden");
+  set({ sidebar: on });
 }

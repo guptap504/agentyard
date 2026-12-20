@@ -18,7 +18,8 @@ import {
 import { Svc } from "@/lib/api";
 import { act } from "@/lib/act";
 import { label } from "@/lib/keys";
-import { agents, set, show, useStore } from "@/lib/store";
+import { agents, getState, set, setSidebar, show, useStore } from "@/lib/store";
+import { PanelLeft } from "lucide-react";
 import { agentActions } from "./AgentMenu";
 import { checkUpdates } from "./Notify";
 import { focusTerminal } from "./TermArea";
@@ -27,6 +28,7 @@ import { focusTerminal } from "./TermArea";
 // Going to an agent or a window is ⌘L's (AgentSwitcher).
 export function Palette() {
   const open = useStore((s) => s.palette);
+  const sidebarShown = useStore((s) => s.sidebar);
   const list = useStore((s) => agents(s));
   const view = useStore((s) => s.view);
   const paused = useStore((s) => !!s.snap?.paused?.all);
@@ -117,6 +119,9 @@ export function Palette() {
             >
               <AddProjectIcon /> Add a project…{" "}
               <CommandShortcut>{label("add-project")}</CommandShortcut>
+            </CommandItem>
+            <CommandItem value="hide show toggle sidebar agents list panel" onSelect={run(() => setSidebar(!getState().sidebar))}>
+              <PanelLeft /> {sidebarShown ? "Hide the sidebar" : "Show the sidebar"} <CommandShortcut>{label("toggle-sidebar")}</CommandShortcut>
             </CommandItem>
             <CommandItem value="add an orchestrator lead coordinator manager master" onSelect={run(() => set({ orchOpen: true }))}>
               <LeadIcon /> Add an orchestrator…

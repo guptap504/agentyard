@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AgentWindowIcon, ShellIcon } from "@/components/icons";
+import { AgentWindowIcon, MachineIcon, ShellIcon } from "@/components/icons";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command";
 import { cn } from "@/lib/utils";
 import { dot, groups, status, tone } from "@/lib/agents";
@@ -42,6 +42,11 @@ export function AgentSwitcher() {
                   <span className={cn("size-2 shrink-0 rounded-full", dot[tone(a)])} />
                   <span className={cn(a.address === current && "font-medium")}>{a.name}</span>
                   {a.address === current && <span className="text-xs text-muted-foreground">here</span>}
+                  {a.host && (
+                    <span className="flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground" title={`It runs on ${a.host}, over ssh`}>
+                      <MachineIcon className="size-3" /> {a.host}
+                    </span>
+                  )}
                   {a.description && <span className="min-w-0 truncate text-xs text-muted-foreground">{a.description}</span>}
                   <CommandShortcut className="tracking-normal">{a.attention || status(a)}</CommandShortcut>
                 </CommandItem>

@@ -18,6 +18,7 @@ export type Action =
   | "close-window"
   | "back"
   | "view-home"
+  | "toggle-sidebar" // ⌘B: the sidebar's own handler (ui/sidebar.tsx)
   | "view-messages"
   | "view-activity"
   | "view-peers"
@@ -95,6 +96,8 @@ export function label(a: Action): string {
   switch (a) {
     case "palette":
       return m + "K";
+    case "toggle-sidebar":
+      return m + "B";
     case "agents":
       return m + "L";
     case "shortcuts":
@@ -161,6 +164,7 @@ export function shortcuts(): { title: string; items: { keys: string[]; text: str
         { keys: k("view-peers"), text: "Peers" },
         { keys: k("view-machines"), text: "Machines" },
         { keys: [], text: "A view's key again goes back to Agents" },
+        { keys: k("toggle-sidebar"), text: "Hide or show the sidebar" },
       ],
     },
     {

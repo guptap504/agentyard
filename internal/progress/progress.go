@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"sync"
 	"time"
 )
@@ -362,9 +363,7 @@ func (r *Reporter) Fail(step, msg string, err error, hint string, detail map[str
 		return
 	}
 	d := map[string]any{}
-	for k, v := range detail {
-		d[k] = v
-	}
+	maps.Copy(d, detail)
 	if err != nil {
 		d[DetailError] = err.Error()
 		if msg == "" {
@@ -386,9 +385,7 @@ func (r *Reporter) FinalFail(step, msg, hint string, detail map[string]any) {
 		return
 	}
 	d := map[string]any{}
-	for k, v := range detail {
-		d[k] = v
-	}
+	maps.Copy(d, detail)
 	if hint != "" {
 		d[DetailHint] = hint
 	}

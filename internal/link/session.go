@@ -142,8 +142,7 @@ func (s *session) run(h func(*session, *wire.Message)) error {
 	for {
 		m, err := s.r.Next()
 		if err != nil {
-			var le *wire.LineError
-			if errors.As(err, &le) {
+			if le, ok := errors.AsType[*wire.LineError](err); ok {
 				// Before hello this is usually login-shell noise on stdout
 				// ("Welcome to…"); `link --stdio`'s leading newline ends a
 				// banner's partial line, so the hello survives it.

@@ -261,7 +261,7 @@ func writeRollbackPreview(w io.Writer, addr, where, task string, pv checkpoint.P
 	}
 	if pv.DiffStat != "" {
 		fmt.Fprintln(w, "and these changes since the checkpoint (uncommitted ones included):")
-		for _, l := range strings.Split(pv.DiffStat, "\n") {
+		for l := range strings.SplitSeq(pv.DiffStat, "\n") {
 			fmt.Fprintf(w, "  %s\n", strings.TrimSpace(l))
 		}
 	}
@@ -422,8 +422,7 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 		if err := b.Build(progress.With(ctx, rep), p.Template); err != nil {
 			step := rep.Current()
 			hint := "agentyard build " + s.Address() + " -v shows each step's output"
-			var ns *disk.ErrNoSpace
-			if errors.As(err, &ns) {
+			if ns, ok := errors.AsType[*disk.ErrNoSpace](err); ok {
 				hint = ns.Hint()
 			}
 			rep.Fail(step, "build failed: "+err.Error(), err, hint, nil)

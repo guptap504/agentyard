@@ -6,6 +6,7 @@ package state
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -30,12 +31,7 @@ var All = []State{Stopped, Building, Starting, Idle, Waiting, Working, Blocked, 
 
 // Valid reports whether s is one of All.
 func (s State) Valid() bool {
-	for _, v := range All {
-		if s == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(All, s)
 }
 
 // Parse returns the State named by s.

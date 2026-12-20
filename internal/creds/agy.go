@@ -100,7 +100,7 @@ func ParseAgyLogin(b []byte) (Login, error) {
 	if v.Token == nil || v.Token.AccessToken == "" {
 		return Login{}, fmt.Errorf("%w: no access token in the host agy login", ErrNoLogin)
 	}
-	l := Login{AccessToken: v.Token.AccessToken, Meta: Meta{AuthMethod: v.AuthMethod, TokenType: v.Token.TokenType, Email: v.Email}}
+	l := Login{AccessToken: v.Token.AccessToken, AuthMethod: v.AuthMethod, TokenType: v.Token.TokenType, Email: v.Email}
 	if !v.Token.Expiry.IsZero() {
 		l.ExpiresAt = v.Token.Expiry.UnixMilli()
 	}

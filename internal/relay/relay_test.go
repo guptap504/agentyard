@@ -2,7 +2,6 @@ package relay
 
 import (
 	"bufio"
-	"context"
 	"fmt"
 	"io"
 	"net"
@@ -32,7 +31,7 @@ func ask(t *testing.T, network, addr, line string) string {
 	t.Helper()
 	var c net.Conn
 	var err error
-	for i := 0; i < 50; i++ { // the guest's listeners come up asynchronously
+	for range 50 { // the guest's listeners come up asynchronously
 		if c, err = net.Dial(network, addr); err == nil {
 			break
 		}
@@ -75,8 +74,7 @@ func TestRelayCarriesHooksEgressAndPorts(t *testing.T) {
 	go echo(devLn, "dev server: ")
 	devPort := devLn.Addr().(*net.TCPAddr).Port
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	a, b := net.Pipe()
 	guestSock := filepath.Join(dir, "g.sock")
 	proxy := fmt.Sprintf("127.0.0.1:%d", freePort(t))

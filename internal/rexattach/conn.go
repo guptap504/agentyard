@@ -362,8 +362,7 @@ func (s *stream) close() {
 // closeStatus is err's WebSocket close status, or -1 when the connection
 // dropped without one.
 func closeStatus(err error) (int, string) {
-	var ce websocket.CloseError
-	if errors.As(err, &ce) {
+	if ce, ok := errors.AsType[websocket.CloseError](err); ok {
 		return int(ce.Code), ce.Reason
 	}
 	return -1, ""

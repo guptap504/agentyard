@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -214,9 +215,7 @@ func mergeSettings(root *os.Root, f *spec.RenderedFile) error {
 		return fmt.Errorf("planned settings.json: %w", err)
 	}
 	cur := readObject(root, settingsName)
-	for k, v := range ours {
-		cur[k] = v
-	}
+	maps.Copy(cur, ours)
 	return writeJSON(root, settingsName, cur)
 }
 
@@ -244,9 +243,7 @@ func mergeClaudeJSON(root *os.Root, f *spec.RenderedFile, workdir, ph string, ap
 				if p == nil {
 					p = map[string]any{}
 				}
-				for pk, pvv := range pv.(map[string]any) {
-					p[pk] = pvv
-				}
+				maps.Copy(p, pv.(map[string]any))
 				projects[dir] = p
 			}
 			cur[k] = projects

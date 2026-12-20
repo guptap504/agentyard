@@ -340,8 +340,8 @@ func (b *Broker) addableFolder(host, path string) error {
 	default:
 		home := b.cfg.UserHome
 		p := path
-		if strings.HasPrefix(p, "~") {
-			p = filepath.Join(home, strings.TrimPrefix(p, "~"))
+		if after, ok := strings.CutPrefix(p, "~"); ok {
+			p = filepath.Join(home, after)
 		}
 		p = filepath.Clean(p)
 		if home == "" {
@@ -356,7 +356,7 @@ func (b *Broker) addableFolder(host, path string) error {
 		}
 		rel = r
 	}
-	first := strings.Split(rel, string(filepath.Separator))[0]
+	first, _, _ := strings.Cut(rel, string(filepath.Separator))
 	if strings.HasPrefix(first, ".") || first == "Library" || first == "AppData" {
 		return refuse("is in ~/" + first + ", which holds logins, keys and app data,")
 	}
@@ -417,9 +417,8 @@ func (b *Broker) approveAdmin(t *Task) {
 			return
 		}
 		if err != nil {
-			var we *wire.Error
 			why := err.Error()
-			if errors.As(err, &we) {
+			if we, ok := errors.AsType[*wire.Error](err); ok {
 				why = we.Message
 			}
 			b.failTask(t, why)

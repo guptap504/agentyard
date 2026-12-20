@@ -170,9 +170,9 @@ func TestRefresher(t *testing.T) {
 	now := time.UnixMilli(1797500000000)
 	at := func(d time.Duration) int64 { return now.Add(d).UnixMilli() }
 	src := &seqSource{logins: []Login{
-		{AccessToken: fakeAccess + "-1", Meta: Meta{ExpiresAt: at(8 * time.Hour), RefreshTokenExpiresAt: at(30 * 24 * time.Hour)}},
-		{AccessToken: fakeAccess + "-1", Meta: Meta{ExpiresAt: at(8 * time.Hour), RefreshTokenExpiresAt: at(30 * 24 * time.Hour)}},
-		{AccessToken: fakeAccess + "-2", Meta: Meta{ExpiresAt: at(16 * time.Hour), RefreshTokenExpiresAt: at(30 * 24 * time.Hour)}},
+		{AccessToken: fakeAccess + "-1", ExpiresAt: at(8 * time.Hour), RefreshTokenExpiresAt: at(30 * 24 * time.Hour)},
+		{AccessToken: fakeAccess + "-1", ExpiresAt: at(8 * time.Hour), RefreshTokenExpiresAt: at(30 * 24 * time.Hour)},
+		{AccessToken: fakeAccess + "-2", ExpiresAt: at(16 * time.Hour), RefreshTokenExpiresAt: at(30 * 24 * time.Hour)},
 	}}
 	var notes []Status
 	r := &Refresher{Source: src, Home: home, Now: func() time.Time { return now }, Notify: func(s Status) { notes = append(notes, s) }}
@@ -204,7 +204,7 @@ func TestRefresher(t *testing.T) {
 	}
 	// The login's hard end is near.
 	now = time.UnixMilli(at(30*24*time.Hour - time.Hour))
-	src.logins = append(src.logins, Login{AccessToken: fakeAccess + "-3", Meta: Meta{ExpiresAt: now.Add(8 * time.Hour).UnixMilli(), RefreshTokenExpiresAt: now.Add(time.Hour).UnixMilli()}})
+	src.logins = append(src.logins, Login{AccessToken: fakeAccess + "-3", ExpiresAt: now.Add(8 * time.Hour).UnixMilli(), RefreshTokenExpiresAt: now.Add(time.Hour).UnixMilli()})
 	if st, _ = r.Check(ctx); !st.LoginEnding {
 		t.Errorf("login end: %+v", st)
 	}

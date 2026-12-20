@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -258,9 +259,7 @@ func taskSample() []Event {
 	at := func(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Second))) }
 	td := func(extra map[string]any) map[string]any {
 		d := map[string]any{DetailTask: "t-1", "from": "frontend", "to": "backend", "trace": "tr-1"}
-		for k, v := range extra {
-			d[k] = v
-		}
+		maps.Copy(d, extra)
 		return d
 	}
 	return []Event{

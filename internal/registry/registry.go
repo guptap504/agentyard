@@ -10,6 +10,7 @@ package registry
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -322,12 +323,7 @@ func Visible(m *config.Mesh, caller string, cards []Card) []Card {
 }
 
 func containsState(list []state.State, s state.State) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }
 
 func ptr(s string) *string {

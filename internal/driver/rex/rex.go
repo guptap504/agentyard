@@ -407,8 +407,8 @@ func flagValue(argv []string, names ...string) string {
 			if a == n && i+1 < len(argv) {
 				return argv[i+1]
 			}
-			if strings.HasPrefix(a, n+"=") {
-				return strings.TrimPrefix(a, n+"=")
+			if after, ok := strings.CutPrefix(a, n+"="); ok {
+				return after
 			}
 		}
 	}

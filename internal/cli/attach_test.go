@@ -93,7 +93,7 @@ func TestAttachNavigates(t *testing.T) {
 			t.Errorf("pick request %+v", req)
 		}
 		if picks == 1 {
-			return attachui.PickResult{Spot: attachui.Spot{Agent: "frontend", Window: "f1"}}, nil
+			return attachui.PickResult{Agent: "frontend", Window: "f1"}, nil
 		}
 		return attachui.PickResult{Cancel: true}, nil
 	}

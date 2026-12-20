@@ -62,7 +62,7 @@ func TestITAttachNav(t *testing.T) {
 		t.Helper()
 		var out []byte
 		var err error
-		for i := 0; i < 50; i++ {
+		for range 50 {
 			out, err = exec.Command("rex", append([]string{"-S", addr, "--autostart=false"}, args...)...).CombinedOutput()
 			if err == nil {
 				return string(out)

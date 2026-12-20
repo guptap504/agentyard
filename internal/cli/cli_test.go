@@ -494,8 +494,7 @@ func TestStatusAndHandOver(t *testing.T) {
 		"backend":  {State: state.Working, Inbox: &registry.Inbox{Queued: 1}, Task: &task},
 		"frontend": {State: state.Blocked, StateReason: state.ReasonStartDialog, Inbox: &registry.Inbox{AwaitingAccept: 1}},
 	}}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	go control.Serve(ctx, ln, d)
 	f.env.Dial = func(ctx context.Context, _ string) (registry.Source, error) { return control.Dial(ctx, dir) }
 

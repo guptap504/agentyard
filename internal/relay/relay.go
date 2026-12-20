@@ -290,6 +290,6 @@ func (s Stdio) Close() error {
 
 type slogAdapter struct{ l *slog.Logger }
 
-func (a slogAdapter) Print(v ...interface{})                 { a.l.Debug(fmt.Sprint(v...)) }
-func (a slogAdapter) Printf(format string, v ...interface{}) { a.l.Debug(fmt.Sprintf(format, v...)) }
-func (a slogAdapter) Println(v ...interface{})               { a.l.Debug(fmt.Sprint(v...)) }
+func (a slogAdapter) Print(v ...any)                 { a.l.Debug(fmt.Sprint(v...)) }
+func (a slogAdapter) Printf(format string, v ...any) { a.l.Debug(fmt.Sprintf(format, v...)) }
+func (a slogAdapter) Println(v ...any)               { a.l.Debug(fmt.Sprint(v...)) }

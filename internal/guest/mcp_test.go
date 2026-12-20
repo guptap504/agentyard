@@ -379,11 +379,9 @@ func TestMCPConcurrentCalls(t *testing.T) {
 	var wg sync.WaitGroup
 	results := make([]string, 4)
 	for i, peer := range []string{"a", "b", "c", "d"} {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			results[i] = text(e.mustCall(wire.MethodSendTask, map[string]any{"peer": peer, "message": "x"}, nil, ""))
-		}()
+		})
 	}
 	wg.Wait()
 	if d := time.Since(start); d > 900*time.Millisecond {

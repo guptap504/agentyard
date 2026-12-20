@@ -22,7 +22,7 @@ func TestEnsureReportsKindsNotSecrets(t *testing.T) {
 	}
 	now := time.Now()
 	expires := now.Add(8*time.Hour + 5*time.Minute).Truncate(time.Millisecond)
-	pr := &Projector{Home: home, Claude: staticSource{Login{AccessToken: fakeAccess, Meta: Meta{ExpiresAt: expires.UnixMilli()}}},
+	pr := &Projector{Home: home, Claude: staticSource{Login{AccessToken: fakeAccess, ExpiresAt: expires.UnixMilli()}},
 		Getenv: func(k string) string { return map[string]string{"MY_KEY": "sk-ant-api03-FAKEKEY"}[k] }, Now: func() time.Time { return now }}
 	var evs []progress.Event
 	for _, name := range []string{"a", "b"} {

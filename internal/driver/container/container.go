@@ -153,7 +153,7 @@ func (c *CLI) List(ctx context.Context) ([]driver.Machine, error) {
 		return nil, err
 	}
 	var ms []driver.Machine
-	for _, n := range strings.Fields(string(out)) {
+	for n := range strings.FieldsSeq(string(out)) {
 		if m, err := c.Machine(ctx, n); err == nil && m.Exists {
 			ms = append(ms, m)
 		}
@@ -195,7 +195,7 @@ func (c *CLI) Create(ctx context.Context, argv []string) error {
 		Message     string `json:"message"`
 		Description string `json:"description"`
 	}
-	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for l := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		if strings.Contains(l, `"outcome"`) {
 			_ = json.Unmarshal([]byte(l), &res)
 		}
@@ -359,7 +359,7 @@ func (c *CLI) RestoreRelays(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	for _, n := range strings.Fields(string(out)) {
+	for n := range strings.FieldsSeq(string(out)) {
 		_, _ = c.Machine(ctx, n)
 	}
 }
@@ -442,7 +442,7 @@ func (c *CLI) Images(ctx context.Context) ([]clean.Image, error) {
 		return nil, err
 	}
 	var ims []clean.Image
-	for _, tag := range strings.Fields(string(out)) {
+	for tag := range strings.FieldsSeq(string(out)) {
 		hash, ok := strings.CutPrefix(tag, spec.ContainerImage(""))
 		if !ok {
 			// The devcontainer CLI's own image on Linux (vsc-<folder>-…-uid:
@@ -491,7 +491,7 @@ func (h homeContainers) List(ctx context.Context) ([]driver.Machine, error) {
 		return nil, err
 	}
 	var ms []driver.Machine
-	for _, n := range strings.Fields(string(out)) {
+	for n := range strings.FieldsSeq(string(out)) {
 		o, err := h.run(ctx, "inspect", "--type", "container", n)
 		if err != nil {
 			continue

@@ -402,8 +402,7 @@ func serveConn(ctx context.Context, c net.Conn, d Daemon) {
 	for {
 		m, err := r.Next()
 		if err != nil {
-			var le *wire.LineError
-			if errors.As(err, &le) {
+			if _, ok := errors.AsType[*wire.LineError](err); ok {
 				continue
 			}
 			return
@@ -986,8 +985,7 @@ func (c *Client) EventsReplay(ctx context.Context, agents []string, since time.D
 		for {
 			m, err := r.Next()
 			if err != nil {
-				var le *wire.LineError
-				if errors.As(err, &le) {
+				if _, ok := errors.AsType[*wire.LineError](err); ok {
 					continue
 				}
 				if !subscribed {

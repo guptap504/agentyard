@@ -108,7 +108,7 @@ func openSpool(path string, deadline time.Time) (*spool, error) {
 		return nil, err
 	}
 	s := &spool{f: f}
-	for _, l := range bytes.Split(b, []byte("\n")) {
+	for l := range bytes.SplitSeq(b, []byte("\n")) {
 		l = bytes.TrimSpace(l)
 		if len(l) == 0 {
 			continue

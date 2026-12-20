@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -109,12 +110,7 @@ func newServiceSpec(env Env) (serviceSpec, error) {
 }
 
 func slicesContains(xs []string, x string) bool {
-	for _, y := range xs {
-		if y == x {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(xs, x)
 }
 
 // unit is the service file's contents.
@@ -290,7 +286,7 @@ func serviceStatus(ctx context.Context, env Env, s serviceSpec) error {
 		state = "not loaded"
 		if err == nil {
 			state = "loaded"
-			for _, line := range strings.Split(string(out), "\n") {
+			for line := range strings.SplitSeq(string(out), "\n") {
 				if k, v, ok := strings.Cut(strings.TrimSpace(line), " = "); ok && (k == "state" || k == "pid") {
 					state += ", " + k + " " + v
 				}

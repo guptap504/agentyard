@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -506,11 +507,9 @@ func flag(argv []string, name string) string {
 
 func setFlag(argv []string, value string, names ...string) bool {
 	for i := 0; i+1 < len(argv); i++ {
-		for _, n := range names {
-			if argv[i] == n {
-				argv[i+1] = value
-				return true
-			}
+		if slices.Contains(names, argv[i]) {
+			argv[i+1] = value
+			return true
 		}
 	}
 	return false

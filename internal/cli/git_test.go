@@ -93,10 +93,9 @@ func TestGitReviewAccept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &gitDaemon{controlDaemon: controlDaemon{fakeDaemon: fakeDaemon{"backend": {State: state.Idle, Inbox: &registry.Inbox{}}}},
+	d := &gitDaemon{fakeDaemon: fakeDaemon{"backend": {State: state.Idle, Inbox: &registry.Inbox{}}},
 		dir: repo, base: base, since: time.Now().Add(-3 * time.Minute)}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	go control.Serve(ctx, ln, d)
 	f.env.Dial = func(ctx context.Context, _ string) (registry.Source, error) { return control.Dial(ctx, dir) }
 

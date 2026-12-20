@@ -208,8 +208,7 @@ func reply(w *wire.Writer, id json.RawMessage, v any) {
 }
 
 func asWireErr(err error) *wire.Error {
-	var we *wire.Error
-	if errors.As(err, &we) {
+	if we, ok := errors.AsType[*wire.Error](err); ok {
 		return we
 	}
 	if errors.Is(err, context.Canceled) {

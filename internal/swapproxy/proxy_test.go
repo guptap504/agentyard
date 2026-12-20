@@ -292,8 +292,7 @@ func TestServeConnAllowlist(t *testing.T) {
 	secret := filepath.Join(t.TempDir(), "token")
 	os.WriteFile(secret, []byte("real-relayed"), 0o600)
 	up, roots := upstream(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	p := start(t, ctx, t.TempDir(), up, roots)
 	ph, err := p.Bind("claude-login", "sk-ant-oat01-", secret, []string{anthropic})
 	if err != nil {

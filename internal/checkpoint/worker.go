@@ -109,7 +109,7 @@ func LandBundle(ctx context.Context, dir, bundle, branch string) (string, error)
 		return "", err
 	}
 	var refs []string
-	for _, line := range strings.Split(heads, "\n") {
+	for line := range strings.SplitSeq(heads, "\n") {
 		if f := strings.Fields(line); len(f) == 2 {
 			refs = append(refs, f[1])
 		}

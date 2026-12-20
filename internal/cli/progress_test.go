@@ -85,10 +85,10 @@ func serveEvents(t *testing.T, f *fixture) *eventDaemon {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	d := &eventDaemon{lifeDaemon: &lifeDaemon{controlDaemon: controlDaemon{fakeDaemon: fakeDaemon{
+	d := &eventDaemon{lifeDaemon: &lifeDaemon{fakeDaemon: fakeDaemon{
 		"backend":  {State: state.Stopped, Inbox: &registry.Inbox{}},
 		"frontend": {State: state.Stopped, Inbox: &registry.Inbox{}},
-	}}, quit: func() {}}, hub: &progress.Hub{}, fail: map[string]bool{}}
+	}, quit: func() {}}, hub: &progress.Hub{}, fail: map[string]bool{}}
 	ln, err := net.Listen("unix", control.SocketPath(dir))
 	if err != nil {
 		t.Fatal(err)
@@ -342,8 +342,7 @@ func TestUpEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	go control.Serve(ctx, ln, &brokerDaemon{Broker: b, hub: hub})
 	f.env.Dial = func(ctx context.Context, _ string) (registry.Source, error) { return control.Dial(ctx, dir) }
 

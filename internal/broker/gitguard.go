@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"sort"
 	"strings"
@@ -85,9 +86,7 @@ func (b *Broker) startGitGuard() {
 	b.mu.Lock()
 	b.gg = gg
 	agents := b.agentList()
-	for addr, l := range b.live {
-		gg.last[addr] = l
-	}
+	maps.Copy(gg.last, b.live)
 	b.mu.Unlock()
 	for _, a := range agents {
 		b.gitCheck(a.addr, "daemon start")

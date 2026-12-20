@@ -572,11 +572,9 @@ func (b *Broker) workerTick() {
 	}
 	b.mu.Unlock()
 	for _, addr := range land {
-		addr := addr
 		b.clk.AfterFunc(0, func() { b.landWorker(addr) })
 	}
 	for _, addr := range remove {
-		addr := addr
 		b.mu.Lock()
 		if w := b.agents[addr]; w != nil && w.worker != nil {
 			w.worker.removed = true
@@ -585,7 +583,6 @@ func (b *Broker) workerTick() {
 		b.clk.AfterFunc(0, func() { _ = b.removeWorker(addr, "done") })
 	}
 	for _, addr := range reland {
-		addr := addr
 		b.clk.AfterFunc(0, func() { b.relandAndRemove(addr) })
 	}
 }

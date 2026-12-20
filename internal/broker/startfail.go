@@ -66,8 +66,7 @@ func classify(step string, err error) (permanent bool, reason state.Reason) {
 	if errors.Is(err, spec.ErrNeedsSandbox) || errors.Is(err, spec.ErrTooManyFolders) {
 		return true, state.ReasonStartFailed // its spec or this machine must change first
 	}
-	var fe *foreignVMError
-	if errors.As(err, &fe) {
+	if _, ok := errors.AsType[*foreignVMError](err); ok {
 		return true, state.ReasonStartFailed // until that VM goes, or the project is renamed
 	}
 	msg := strings.ToLower(err.Error())

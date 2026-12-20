@@ -407,8 +407,7 @@ func (a *attacher) reconnect(ctx context.Context) error {
 			a.resumes++
 			return nil
 		}
-		var rej RejectError
-		if errors.As(err, &rej) {
+		if _, ok := errors.AsType[RejectError](err); ok {
 			return a.open(ctx, false)
 		}
 		if time.Now().After(deadline) {

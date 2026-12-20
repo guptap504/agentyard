@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -142,8 +143,8 @@ func extract(ctx context.Context, tr *tar.Reader, root *os.Root) (n, skipped int
 		}
 		n++
 	}
-	for i := len(dirs) - 1; i >= 0; i-- {
-		_ = root.Chmod(dirs[i].p, dirs[i].m)
+	for _, dir := range slices.Backward(dirs) {
+		_ = root.Chmod(dir.p, dir.m)
 	}
 	return n, skipped, nil
 }

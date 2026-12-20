@@ -39,7 +39,7 @@ func TestRexTunnel(t *testing.T) {
 			return cmd, cmd.Start()
 		}
 		// What ssh -L does: listen on the local socket.
-		local := strings.SplitN(args[slices.Index(args, "-L")+1], ":", 2)[0]
+		local, _, _ := strings.Cut(args[slices.Index(args, "-L")+1], ":")
 		ln, err := net.Listen("unix", local)
 		if err != nil {
 			return nil, err

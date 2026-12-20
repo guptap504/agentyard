@@ -463,8 +463,7 @@ func (s *Server) serveRPC(w http.ResponseWriter, r *http.Request, c *config.A2AC
 	limit := int64(l.MaxBodyKB) << 10
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			s.log.Warn("a2a: refused a request over the size limit", "client", c.Principal(), "limit_kb", l.MaxBodyKB)
 			writeRPCError(w, http.StatusRequestEntityTooLarge, nil, codeInvalidRequest, fmt.Sprintf("request too large: the limit is %d KiB (a2a.limits.max_body_kb)", l.MaxBodyKB))
 			return

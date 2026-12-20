@@ -213,7 +213,7 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 			writeCmd(w, argv)
 		}
 		fmt.Fprintln(w, "     the install:")
-		for _, line := range strings.Split(l.Fill, "\n") {
+		for line := range strings.SplitSeq(l.Fill, "\n") {
 			fmt.Fprintf(w, "       %s\n", line)
 		}
 	}

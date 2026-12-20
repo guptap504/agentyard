@@ -490,7 +490,7 @@ func exitReason(path string, from int64, n int) string {
 		from = 0
 	}
 	var out []string
-	for _, l := range strings.Split(strings.TrimSpace(string(b[from:])), "\n") {
+	for l := range strings.SplitSeq(strings.TrimSpace(string(b[from:])), "\n") {
 		if l = strings.TrimSpace(l); l == "" {
 			continue
 		}

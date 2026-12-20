@@ -48,7 +48,7 @@ func TestMessengerCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &messengerDaemon{fakeDaemon: fakeDaemon{live: map[string]registry.Live{}}}
+	d := &messengerDaemon{live: map[string]registry.Live{}}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go Serve(ctx, ln, d)

@@ -11,15 +11,16 @@ import (
 	"github.com/guptap504/agentyard/internal/ui"
 )
 
-func strp(s string) *string { return &s }
+//go:fix inline
+func strp(s string) *string { return new(s) }
 
 // cards: backend running (a task held for approval), frontend stopped,
 // docs working.
 func cards() []registry.Card {
 	return []registry.Card{
-		{Address: "backend", Name: "backend", Kind: "project", State: state.Idle, Harness: "claude", Lifecycle: "resident", Inbound: "auto", RexSession: "backend", Path: strp("~/code/backend"), Inbox: &registry.Inbox{AwaitingApproval: 1}},
+		{Address: "backend", Name: "backend", Kind: "project", State: state.Idle, Harness: "claude", Lifecycle: "resident", Inbound: "auto", RexSession: "backend", Path: new("~/code/backend"), Inbox: &registry.Inbox{AwaitingApproval: 1}},
 		{Address: "frontend", Name: "frontend", Kind: "project", State: state.Stopped, Harness: "claude", Lifecycle: "on-demand", Inbound: "auto", RexSession: "frontend"},
-		{Address: "docs", Name: "docs", Kind: "project", State: state.Working, Harness: "agy", Lifecycle: "resident", Inbound: "ask", Task: strp("t-3")},
+		{Address: "docs", Name: "docs", Kind: "project", State: state.Working, Harness: "agy", Lifecycle: "resident", Inbound: "ask", Task: new("t-3")},
 	}
 }
 

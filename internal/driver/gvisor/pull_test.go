@@ -14,7 +14,6 @@ func tarOf(t *testing.T, entries []tar.Header, bodies map[string]string) *tar.Re
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	for _, h := range entries {
-		h := h
 		body := bodies[h.Name]
 		h.Size = int64(len(body))
 		if err := tw.WriteHeader(&h); err != nil {

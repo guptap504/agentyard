@@ -45,7 +45,7 @@ func safeConfig(ctx context.Context, dir string) []string {
 	cmd.Stdout = &out
 	_ = cmd.Run() // exit 1: no such keys
 	seen := map[string]bool{}
-	for _, k := range strings.Fields(out.String()) {
+	for k := range strings.FieldsSeq(out.String()) {
 		if seen[k] {
 			continue
 		}

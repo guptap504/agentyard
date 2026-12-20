@@ -62,12 +62,7 @@ func (s *subscriber) wants(e Event) bool {
 	if s.agents == nil {
 		return true
 	}
-	for _, a := range s.agents {
-		if e.Involves(a) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(s.agents, e.Involves)
 }
 
 // remember adds e to the history ring. Callers hold mu.

@@ -164,7 +164,7 @@ func (d *replayDaemon) ReloadConfig() { *d.reloads++ }
 func TestEventsReplayResetReload(t *testing.T) {
 	hub := &progress.Hub{}
 	n := 0
-	d := &replayDaemon{progressDaemon: progressDaemon{fakeDaemon: &fakeDaemon{}, hub: hub}, reloads: &n}
+	d := &replayDaemon{fakeDaemon: &fakeDaemon{}, hub: hub, reloads: &n}
 	now := time.Now()
 	hub.Emit(progress.Event{Time: now.Add(-time.Hour), Agent: "backend", Op: progress.OpTasks, Step: progress.StepTaskCreated, Status: progress.Start, Msg: "old"})
 	hub.Emit(progress.Event{Time: now.Add(-time.Minute), Agent: "backend", Op: progress.OpTasks, Step: progress.StepTaskReplied, Status: progress.OK, Msg: "recent",

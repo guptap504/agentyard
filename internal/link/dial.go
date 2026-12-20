@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -261,8 +262,7 @@ func (c *execConn) Why() string {
 	time.Sleep(20 * time.Millisecond) // let the stderr copy finish
 	last := c.stderr.lastLine()
 	code := -1
-	var ee *exec.ExitError
-	if errors.As(c.exitErr, &ee) {
+	if ee, ok := errors.AsType[*exec.ExitError](c.exitErr); ok {
 		code = ee.ExitCode()
 	} else if c.exitErr == nil {
 		code = 0
@@ -309,8 +309,8 @@ func (t *tailBuf) lastLine() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	lines := bytes.Split(bytes.TrimSpace(t.b), []byte("\n"))
-	for i := len(lines) - 1; i >= 0; i-- {
-		l := strings.TrimSpace(string(lines[i]))
+	for _, line := range slices.Backward(lines) {
+		l := strings.TrimSpace(string(line))
 		if l != "" && !strings.Contains(l, "BSM audit") {
 			return l
 		}

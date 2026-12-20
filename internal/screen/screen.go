@@ -197,7 +197,7 @@ func sgrFaint(params string, faint bool) bool {
 		params = "0"
 	}
 	var ps []int
-	for _, p := range strings.Split(params, ";") {
+	for p := range strings.SplitSeq(params, ";") {
 		n, _ := strconv.Atoi(p)
 		ps = append(ps, n)
 	}

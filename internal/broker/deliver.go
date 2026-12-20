@@ -3,6 +3,7 @@ package broker
 import (
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -354,8 +355,8 @@ func (b *Broker) presenceOf(a *agent, v driver.View, res screen.Result, now time
 	if res.Box != state.BoxEmpty {
 		return humanActive // typed text, a paste chip, or an open / or @ menu
 	}
-	for i := len(a.samples) - 1; i >= 0; i-- {
-		s := a.samples[i]
+	for _, s := range slices.Backward(a.samples) {
+
 		if now.Sub(s.at) >= b.cfg.Options.QuietSample {
 			if s.text != "" {
 				return humanActive // the box changed between two samples

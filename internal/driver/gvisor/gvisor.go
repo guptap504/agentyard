@@ -21,6 +21,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -271,7 +272,7 @@ func (c *CLI) Stop(ctx context.Context, name string) error {
 	}
 	if st == "running" {
 		_, _ = c.runsc(ctx, "kill", "--all", name, "TERM")
-		for i := 0; i < 50; i++ {
+		for range 50 {
 			if st, _ := c.status(ctx, name); st != "running" {
 				break
 			}
@@ -412,9 +413,7 @@ func (c *CLI) runOnce(ctx context.Context, r spec.GVisorRun, line func(string)) 
 		}
 	}
 	env := map[string]string{"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root"}
-	for k, v := range r.Env {
-		env[k] = v
-	}
+	maps.Copy(env, r.Env)
 	cfg, err := spec.Bundle{Rootfs: r.Rootfs, Args: r.Argv, Env: env, Cwd: "/", Hostname: "agentyard-build", Binds: binds, HostNet: r.Net == "host"}.JSON()
 	if err != nil {
 		return nil, err
@@ -451,7 +450,7 @@ func resolvConf() string {
 		return ""
 	}
 	loopOnly, any := true, false
-	for _, l := range strings.Split(string(b), "\n") {
+	for l := range strings.SplitSeq(string(b), "\n") {
 		f := strings.Fields(l)
 		if len(f) >= 2 && f[0] == "nameserver" {
 			any = true

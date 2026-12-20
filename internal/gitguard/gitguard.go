@@ -295,7 +295,7 @@ func (r *reader) list(path string) ([]keyValue, error) {
 		return nil, errors.New(strings.TrimPrefix(msg, "fatal: "))
 	}
 	var kvs []keyValue
-	for _, rec := range strings.Split(out.String(), "\x00") {
+	for rec := range strings.SplitSeq(out.String(), "\x00") {
 		if rec == "" {
 			continue
 		}

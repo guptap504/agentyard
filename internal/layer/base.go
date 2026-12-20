@@ -1,5 +1,7 @@
 package layer
 
+import "slices"
+
 import "strings"
 
 // BasePackages are the Debian packages every template gets, before any
@@ -16,12 +18,7 @@ var BasePackages = []string{
 
 // InBase reports whether pkg comes with every template.
 func InBase(pkg string) bool {
-	for _, p := range BasePackages {
-		if p == pkg {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(BasePackages, pkg)
 }
 
 // OnlyBase reports whether an init step only apt-installs base packages,

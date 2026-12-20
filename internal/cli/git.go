@@ -114,7 +114,7 @@ func writeReview(w io.Writer, r gitguard.Review, home string) {
 			fmt.Fprintf(w, "          + %s\n", l)
 		}
 		if p := r.Previews[c.Name]; p != "" {
-			for _, l := range strings.Split(strings.TrimSuffix(p, "\n"), "\n") {
+			for l := range strings.SplitSeq(strings.TrimSuffix(p, "\n"), "\n") {
 				fmt.Fprintf(w, "          | %s\n", l)
 			}
 		}
@@ -145,7 +145,7 @@ func valueLines(v string) []string {
 		return nil
 	}
 	var out []string
-	for _, l := range strings.Split(v, "\n") {
+	for l := range strings.SplitSeq(v, "\n") {
 		out = append(out, gitguard.Printable(l))
 	}
 	return out

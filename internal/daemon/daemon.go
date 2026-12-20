@@ -947,8 +947,8 @@ func (d *Daemon) forwardedLogin(ctx context.Context) (creds.Login, error) {
 		return creds.Login{}, fmt.Errorf("%w: none forwarded either (%v)", creds.ErrNoLogin, err)
 	}
 	d.log.Info("using a short-lived Claude access token forwarded by "+from, "expires", time.UnixMilli(r.ExpiresAt).Format(time.RFC3339))
-	return creds.Login{AccessToken: r.AccessToken, Meta: creds.Meta{ExpiresAt: r.ExpiresAt, Scopes: r.Scopes,
-		SubscriptionType: r.SubscriptionType, RateLimitTier: r.RateLimitTier, Via: from}}, nil
+	return creds.Login{AccessToken: r.AccessToken, ExpiresAt: r.ExpiresAt, Scopes: r.Scopes,
+		SubscriptionType: r.SubscriptionType, RateLimitTier: r.RateLimitTier, Via: from}, nil
 }
 
 // swapProxy is the credential swap proxy for unisolated agents, started

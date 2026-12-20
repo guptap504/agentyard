@@ -23,6 +23,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -224,10 +225,8 @@ func UsePath(home string) {
 		return
 	}
 	path := os.Getenv("PATH")
-	for _, d := range filepath.SplitList(path) {
-		if d == bin {
-			return
-		}
+	if slices.Contains(filepath.SplitList(path), bin) {
+		return
 	}
 	os.Setenv("PATH", bin+string(filepath.ListSeparator)+path)
 }

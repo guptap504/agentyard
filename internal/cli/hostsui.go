@@ -94,7 +94,7 @@ func sshTargets(dir string) []ui.SSHTarget {
 			case "":
 			case "host":
 				cur = cur[:0]
-				for _, a := range strings.Fields(val) {
+				for a := range strings.FieldsSeq(val) {
 					if strings.ContainsAny(a, "*?!") {
 						continue
 					}
@@ -107,7 +107,7 @@ func sshTargets(dir string) []ui.SSHTarget {
 			case "match":
 				cur = cur[:0]
 			case "include":
-				for _, pat := range strings.Fields(val) {
+				for pat := range strings.FieldsSeq(val) {
 					if strings.HasPrefix(pat, "~/") {
 						pat = filepath.Join(filepath.Dir(dir), pat[2:])
 					} else if !filepath.IsAbs(pat) {

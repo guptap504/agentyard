@@ -47,8 +47,8 @@ func (f *msgFilter) feed(b []byte) (out []byte, msgs []json.RawMessage) {
 		}
 		out = append(out, buf[:i]...)
 		rest := buf[i+len(f.marker):]
-		j := bytes.Index(rest, stringTerminator)
-		if j < 0 {
+		before, after, ok := bytes.Cut(rest, stringTerminator)
+		if !ok {
 			if len(rest) > maxMsg {
 				out = append(out, buf[i:]...)
 				return out, msgs
@@ -56,8 +56,8 @@ func (f *msgFilter) feed(b []byte) (out []byte, msgs []json.RawMessage) {
 			f.pend = append([]byte(nil), buf[i:]...)
 			return out, msgs
 		}
-		msgs = append(msgs, append(json.RawMessage(nil), rest[:j]...))
-		buf = rest[j+len(stringTerminator):]
+		msgs = append(msgs, append(json.RawMessage(nil), before...))
+		buf = after
 	}
 }
 

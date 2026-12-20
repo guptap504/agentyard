@@ -382,20 +382,13 @@ func (s scanner) wants(key string, files ...string) bool {
 	if s.opts.Want != nil {
 		return slices.Contains(s.opts.Want, key)
 	}
-	for _, f := range files {
-		if s.has(f) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(files, s.has)
 }
 
 // chosen: the user chose it and the folder has none of its files.
 func (s scanner) chosen(files ...string) bool {
-	for _, f := range files {
-		if s.has(f) {
-			return false
-		}
+	if slices.ContainsFunc(files, s.has) {
+		return false
 	}
 	return s.opts.Want != nil
 }
@@ -436,7 +429,7 @@ func toolVersions(dir string) map[string]string {
 	if err != nil {
 		return out
 	}
-	for _, l := range strings.Split(string(b), "\n") {
+	for l := range strings.SplitSeq(string(b), "\n") {
 		if f := strings.Fields(l); len(f) >= 2 && !strings.HasPrefix(f[0], "#") {
 			out[f[0]] = f[1]
 		}
@@ -894,12 +887,7 @@ func uniqSorted(list []string) []string {
 }
 
 func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }
 
 // layerRef is name@version when a layer can be cached by that version,

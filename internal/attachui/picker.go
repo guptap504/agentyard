@@ -268,7 +268,7 @@ func (p *picker) press(name string) {
 		}
 	case "c":
 		if ok {
-			p.finish(PickResult{Spot: Spot{Agent: s.Agent}, Shell: true})
+			p.finish(PickResult{Agent: s.Agent, Shell: true})
 		}
 	case "ctrl+\\", "d":
 		p.finish(PickResult{Detach: true})
@@ -332,15 +332,16 @@ func (p *picker) render() string {
 		b.WriteString(truncate(mark+line, p.w) + "\n")
 	}
 	if s, ok := p.spot(); ok && s.Window != "" && len(p.peek) > 0 {
-		title := s.Agent
+		var title strings.Builder
+		title.WriteString(s.Agent)
 		for _, a := range p.req.Agents {
 			for _, w := range a.Windows {
 				if a.Card.Address == s.Agent && w.ID == s.Window {
-					title += " · " + w.Label
+					title.WriteString(" · " + w.Label)
 				}
 			}
 		}
-		b.WriteString("\n" + sLabel.Render("── "+title+" "+strings.Repeat("─", max(0, p.w-lipgloss.Width(title)-5))) + "\n")
+		b.WriteString("\n" + sLabel.Render("── "+title.String()+" "+strings.Repeat("─", max(0, p.w-lipgloss.Width(title.String())-5))) + "\n")
 		for _, l := range p.peek {
 			b.WriteString(truncate(l, p.w) + "\n")
 		}

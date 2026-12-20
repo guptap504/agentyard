@@ -74,7 +74,7 @@ func TestAgySpecAndList(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, f.err)
 	}
 	var found bool
-	for _, l := range strings.Split(strings.TrimSpace(f.out.String()), "\n") {
+	for l := range strings.SplitSeq(strings.TrimSpace(f.out.String()), "\n") {
 		var c struct{ Address, Harness string }
 		json.Unmarshal([]byte(l), &c)
 		if c.Address == "gem" {

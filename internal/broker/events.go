@@ -2,6 +2,7 @@ package broker
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -19,9 +20,7 @@ import (
 // for task.returned). Callers hold mu.
 func (b *Broker) taskEvent(agent string, t *Task, step string, st progress.Status, msg string, detail map[string]any, elapsed time.Duration) {
 	d := map[string]any{progress.DetailTask: t.ID, "from": t.From, "to": t.To, "trace": t.Trace}
-	for k, v := range detail {
-		d[k] = v
-	}
+	maps.Copy(d, detail)
 	b.sink().Emit(progress.Event{Time: b.clk.Now(), Agent: agent, Op: progress.OpTasks, Step: step, Status: st, Msg: msg, Detail: d, Elapsed: elapsed})
 }
 

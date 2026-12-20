@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
@@ -446,10 +447,5 @@ func (b *Broker) OpenWindows(addr string) ([]string, error) {
 }
 
 func containsLabel(labels []string, l string) bool {
-	for _, x := range labels {
-		if x == l {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(labels, l)
 }

@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"net"
 	"os"
 	"path/filepath"
@@ -35,8 +34,7 @@ func TestSwapProxyUpAfterARestart(t *testing.T) {
 	os.WriteFile(filepath.Join(swap, "port"), []byte(strconv.Itoa(port)+"\n"), 0o600)
 	os.WriteFile(filepath.Join(swap, "bindings.json"), []byte(`[{"id":"claude-access-token","placeholder":"sk-ant-oat01-smphx","hosts":["api.anthropic.com"],"file":"`+filepath.Join(home, "secrets", "claude-access-token")+`"}]`), 0o600)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	td := startTestDaemon(t, ctx, tmp, home, LinkOptions{})
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	deadline := time.Now().Add(5 * time.Second)

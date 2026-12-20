@@ -347,7 +347,7 @@ func (h *harness) badged(addr, st, msgPrefix string) bool {
 func decodeBadge(seq string) string {
 	body := strings.TrimSuffix(strings.TrimPrefix(seq, "\x1b]7501;"), "\x1b\\")
 	fields := map[string]string{}
-	for _, kv := range strings.Split(body, ":") {
+	for kv := range strings.SplitSeq(body, ":") {
 		k, v, _ := strings.Cut(kv, "=")
 		fields[k] = v
 	}

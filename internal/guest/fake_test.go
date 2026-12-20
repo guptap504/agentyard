@@ -139,8 +139,7 @@ func (b *fakeBroker) serve(c net.Conn) {
 	first := true
 	for {
 		m, err := r.Next()
-		var le *wire.LineError
-		if errors.As(err, &le) {
+		if _, ok := errors.AsType[*wire.LineError](err); ok {
 			continue
 		}
 		if err != nil {

@@ -56,7 +56,7 @@ func runList(ctx context.Context, args []string, env Env) error {
 
 	var filter registry.Filter
 	if *states != "" {
-		for _, s := range strings.Split(*states, ",") {
+		for s := range strings.SplitSeq(*states, ",") {
 			st, err := state.Parse(s)
 			if err != nil {
 				return usagef("--state: %v", err)

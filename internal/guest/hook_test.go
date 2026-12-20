@@ -67,7 +67,7 @@ func (e *hookEnv) spool() []wire.HookParams {
 		return nil
 	}
 	var out []wire.HookParams
-	for _, l := range bytes.Split(bytes.TrimSpace(b), []byte("\n")) {
+	for l := range bytes.SplitSeq(bytes.TrimSpace(b), []byte("\n")) {
 		if len(l) == 0 {
 			continue
 		}
@@ -318,11 +318,9 @@ func TestHookConcurrentWhileDown(t *testing.T) {
 	b.stop()
 	var wg sync.WaitGroup
 	for i := range 20 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			e.run(fmt.Sprintf("E%d", i), `{"pad":"`+strings.Repeat("x", 2000)+`"}`)
-		}()
+		})
 	}
 	wg.Wait()
 	late, _ := filepath.Glob(filepath.Join(e.state, SpoolName+".late", "*.jsonl"))

@@ -305,7 +305,7 @@ func Run(ctx context.Context, args []string, env Env) int {
 		}
 		return exitUsage
 	default:
-		for _, line := range strings.Split(err.Error(), "\n") {
+		for line := range strings.SplitSeq(err.Error(), "\n") {
 			fmt.Fprintf(env.Stderr, "agentyard: %s\n", line)
 		}
 		return exitFail

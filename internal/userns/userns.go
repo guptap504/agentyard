@@ -180,7 +180,7 @@ func update(p, name string, old, acl []entry) error {
 // HostUID is the uid that the container uid id is on this machine, from
 // a uid_map ("inside outside count" lines), or -1.
 func HostUID(uidMap string, id int) int {
-	for _, l := range strings.Split(uidMap, "\n") {
+	for l := range strings.SplitSeq(uidMap, "\n") {
 		f := strings.Fields(l)
 		if len(f) != 3 {
 			continue

@@ -235,8 +235,7 @@ func mustLive(h *harness) map[string]any {
 // Close frees every socket path before it returns.
 func TestReloadOpensSocket(t *testing.T) {
 	h := newHarness(t, withShortDir(t))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	if err := h.b.ListenAgents(ctx); err != nil {
 		t.Fatal(err)
 	}

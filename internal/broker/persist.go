@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -303,9 +304,7 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	a.stoppedByUser = rec.StoppedByUser
 	a.spawnPrint, a.spawned, a.createdAs = rec.Print, rec.Spawned, rec.Create
 	a.forMessage, a.touched = rec.ForMessage, rec.Touched
-	for id, k := range rec.Tabs {
-		a.tabs[id] = k
-	}
+	maps.Copy(a.tabs, rec.Tabs)
 	if rec.CutOff != nil {
 		a.cutOff = *rec.CutOff
 	}

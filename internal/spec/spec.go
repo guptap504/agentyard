@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -258,8 +259,8 @@ func union[T any](s *Spec, layers []layer, key string, f func(*config.Layer) con
 	out := []T{}
 	var srcs []Source
 	at := map[string]int{}
-	for i := len(layers) - 1; i >= 0; i-- {
-		ly := layers[i]
+	for _, ly := range slices.Backward(layers) {
+
 		if ly.l == nil {
 			continue
 		}
@@ -528,12 +529,7 @@ func orEmpty(v []string) []string {
 }
 
 func containsStr(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }
 
 // HarnessLayered reports whether the harness is a tool layer instead of

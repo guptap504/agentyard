@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -183,12 +185,8 @@ func (f *fakeLocal) snapshot() (ran, replies map[string]int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	ran, replies = map[string]int{}, map[string]int{}
-	for k, v := range f.ran {
-		ran[k] = v
-	}
-	for k, v := range f.replies {
-		replies[k] = v
-	}
+	maps.Copy(ran, f.ran)
+	maps.Copy(replies, f.replies)
 	return
 }
 
@@ -274,8 +272,8 @@ func (c *chaos) dialer(to *Manager) DialFunc {
 func (c *chaos) drop(r *rand.Rand) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for i := len(c.conns) - 1; i >= 0; i-- {
-		p := c.conns[i]
+	for _, p := range slices.Backward(c.conns) {
+
 		if p.closed.Load() {
 			continue
 		}
@@ -420,9 +418,7 @@ func TestChaos(t *testing.T) {
 			drops := 0
 			stop := make(chan struct{})
 			var wg sync.WaitGroup
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				for {
 					rmu.Lock()
 					d := time.Duration(40+r.IntN(80)) * time.Millisecond
@@ -438,7 +434,7 @@ func TestChaos(t *testing.T) {
 					}
 					rmu.Unlock()
 				}
-			}()
+			})
 			for i := 1; i <= n; i++ {
 				id := fmt.Sprintf("t-%d", i)
 				if err := p.a.SendTask("b", TaskParams{TaskID: id, From: "x", To: "y", Text: strings.Repeat("w", i%200), Trace: Trace{Local: "tr-1"}, Hop: 1}); err != nil {
@@ -578,8 +574,7 @@ func TestRefusalsAndLimits(t *testing.T) {
 }
 
 func TestUnknownHostRefused(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	stA, _ := OpenStore(openDB(t))
 	stB, _ := OpenStore(openDB(t))
 	lb := newFakeLocal("b")

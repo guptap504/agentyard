@@ -86,8 +86,7 @@ func (c *client) call(method string, params, result any) *wire.Error {
 // calls get progress, and a cancel ends the wait but not the task.
 func TestAgentSocket(t *testing.T) {
 	h := newHarness(t, withShortDir(t))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	if err := h.b.ListenAgents(ctx); err != nil {
 		t.Fatal(err)
 	}

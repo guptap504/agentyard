@@ -44,8 +44,7 @@ func readAll(t *testing.T, r *Reader) (msgs []*Message, errs []error) {
 		if errors.Is(err, io.EOF) {
 			return
 		}
-		var le *LineError
-		if errors.As(err, &le) {
+		if _, ok := errors.AsType[*LineError](err); ok {
 			errs = append(errs, err)
 			continue
 		}
@@ -263,14 +262,12 @@ func TestWriterConcurrentIntactLines(t *testing.T) {
 	const n = 200
 	var wg sync.WaitGroup
 	for i := range n {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			m, _ := NewNotification(MethodProgress, ProgressParams{ID: json.RawMessage(fmt.Sprint(i)), Progress: float64(i), Message: strings.Repeat("p", i*10)})
 			if err := w.Send(m); err != nil {
 				t.Error(err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if len(cw.writes) != n {

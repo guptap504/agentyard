@@ -89,12 +89,12 @@ func servePhase3(t *testing.T, f *fixture) *phase3Daemon {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &phase3Daemon{controlDaemon: controlDaemon{fakeDaemon: fakeDaemon{
+	d := &phase3Daemon{fakeDaemon: fakeDaemon{
 		"backend":  {State: state.Idle, Inbox: &registry.Inbox{Queued: 1}},
 		"frontend": {State: state.Idle, Inbox: &registry.Inbox{AwaitingAccept: 1}},
 		"infra":    {State: state.Stopped, Inbox: &registry.Inbox{AwaitingApproval: 1}},
 		"lead":     {State: state.Working, Inbox: &registry.Inbox{}},
-	}}}
+	}}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go control.Serve(ctx, ln, d)

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -177,14 +178,14 @@ func (c *CLI) exec(ctx context.Context, args []string, stdin []byte) ([]byte, []
 // Text before it (e.g. a command's own stderr under exec) is ignored.
 func parseError(args []string, stderr []byte, code int) error {
 	lines := strings.Split(strings.TrimSpace(string(stderr)), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
+	for _, line := range slices.Backward(lines) {
 		var v struct {
 			Error *struct {
 				Code    string `json:"code"`
 				Message string `json:"message"`
 			} `json:"error"`
 		}
-		if json.Unmarshal([]byte(strings.TrimSpace(lines[i])), &v) == nil && v.Error != nil {
+		if json.Unmarshal([]byte(strings.TrimSpace(line)), &v) == nil && v.Error != nil {
 			return &Error{Args: args, Code: v.Error.Code, Message: v.Error.Message, ExitCode: code}
 		}
 	}

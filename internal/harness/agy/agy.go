@@ -197,7 +197,7 @@ func openHome(dir string) (*os.Root, error) {
 // (a guest-planted symlink or file).
 func mkdirs(root *os.Root, dir string) error {
 	cur := ""
-	for _, part := range strings.Split(dir, "/") {
+	for part := range strings.SplitSeq(dir, "/") {
 		cur = path.Join(cur, part)
 		if fi, err := root.Lstat(cur); err == nil && !fi.IsDir() {
 			if err := root.Remove(cur); err != nil {

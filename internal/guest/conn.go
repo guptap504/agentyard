@@ -95,8 +95,7 @@ func handshake(ctx context.Context, c net.Conn, role, hint string) (*conn, error
 	raw, err := bc.call(ctx, wire.MethodHello, wire.HelloParams{Proto: wire.Proto, Role: role, AgentHint: hint}, nil)
 	if err != nil {
 		bc.kill(err)
-		var we *wire.Error
-		if errors.As(err, &we) {
+		if we, ok := errors.AsType[*wire.Error](err); ok {
 			return nil, fmt.Errorf("the broker refused the hello: %s", we.Message)
 		}
 		if ctx.Err() != nil {

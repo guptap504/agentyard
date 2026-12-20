@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -135,12 +136,7 @@ func TestITClaudeWriteAndBadge(t *testing.T) {
 }
 
 func contains(xs []string, x string) bool {
-	for _, s := range xs {
-		if s == x {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(xs, x)
 }
 
 // userPrompts reads the typed prompts from Claude's newest transcripts.
@@ -282,11 +278,11 @@ func TestITClaudeCloseRelaunchCrash(t *testing.T) {
 	probe, _ := os.ReadFile(probes[len(probes)-1])
 	t.Logf("SessionStart probe (newest):\n%s", probe)
 	tty := ""
-	for _, l := range strings.Split(string(probe), "\n") {
+	for l := range strings.SplitSeq(string(probe), "\n") {
 		if strings.Contains(l, "comm=claude") {
-			for _, f := range strings.Fields(l) {
-				if strings.HasPrefix(f, "fd0=") {
-					tty = strings.TrimPrefix(f, "fd0=")
+			for f := range strings.FieldsSeq(l) {
+				if after, ok := strings.CutPrefix(f, "fd0="); ok {
+					tty = after
 				}
 			}
 		}

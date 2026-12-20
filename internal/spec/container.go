@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -460,25 +461,21 @@ func sandboxEnv(s *Spec, env Env, tools []toollayer.Layer, name string) map[stri
 	}
 	gitName := s.Address() + " (agentyard)"
 	gitEmail := name + "@agentyard.invalid"
-	for k, v := range map[string]string{
+	maps.Copy(cenv, map[string]string{
 		"CLAUDE_CONFIG_DIR": "/state/claude", "AGENTYARD_AGENT": s.Address(), "TZ": env.TZ,
 		"GIT_AUTHOR_NAME": gitName, "GIT_AUTHOR_EMAIL": gitEmail, "GIT_COMMITTER_NAME": gitName, "GIT_COMMITTER_EMAIL": gitEmail,
-	} {
-		cenv[k] = v
-	}
+	})
 	for _, e := range claudeEnv {
 		k, v, _ := strings.Cut(e, "=")
 		cenv[k] = v
 	}
 	proxy := fmt.Sprintf("http://127.0.0.1:%d", ContainerProxyPort)
 	bundle := ContainerTrust + "/bundle.pem"
-	for k, v := range map[string]string{
+	maps.Copy(cenv, map[string]string{
 		"HTTPS_PROXY": proxy, "https_proxy": proxy, "NO_PROXY": "localhost,127.0.0.1", "no_proxy": "localhost,127.0.0.1",
 		"NODE_USE_ENV_PROXY": "1", "NODE_EXTRA_CA_CERTS": ContainerTrust + "/ca.pem",
 		"SSL_CERT_FILE": bundle, "REQUESTS_CA_BUNDLE": bundle, "CURL_CA_BUNDLE": bundle, "GIT_SSL_CAINFO": bundle, "CARGO_HTTP_CAINFO": bundle,
-	} {
-		cenv[k] = v
-	}
+	})
 	return cenv
 }
 

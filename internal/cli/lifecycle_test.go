@@ -115,7 +115,7 @@ func (d *lifeDaemon) Shell(_ context.Context, p control.ShellParams) (control.Sh
 	if p.Host {
 		label = "mac"
 	}
-	res := control.ShellResult{OpenResult: control.OpenResult{Session: p.Agent, SessionID: "session:1"}, Window: label, WindowID: "window:7", Block: "block:7", Host: p.Host}
+	res := control.ShellResult{Session: p.Agent, SessionID: "session:1", Window: label, WindowID: "window:7", Block: "block:7", Host: p.Host}
 	if d.rexVM {
 		res.RexServer = "unix:///h/.agentyard/rex/" + p.Agent + ".sock"
 	}
@@ -132,10 +132,10 @@ func serveLife(t *testing.T, f *fixture) (*lifeDaemon, *int) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	d := &lifeDaemon{controlDaemon: controlDaemon{fakeDaemon: fakeDaemon{
+	d := &lifeDaemon{fakeDaemon: fakeDaemon{
 		"backend":  {State: state.Stopped, Inbox: &registry.Inbox{}},
 		"frontend": {State: state.Stopped, Inbox: &registry.Inbox{}},
-	}}}
+	}}
 	starts := 0
 	var cancel context.CancelFunc
 	f.env.StartDaemon = func(ctx context.Context, _, rex string) error {

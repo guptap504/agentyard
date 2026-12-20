@@ -3,6 +3,7 @@ package spec
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -171,9 +172,7 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 	// agentyard.create hashes everything the sandbox is made with.
 	labels[LabelCreate] = argvHash([]string{pre, relayJSON})
 	bundle.Annotations = map[string]string{LabelHome: HomeID(env.Dir)}
-	for k, v := range labels {
-		bundle.Annotations[k] = v
-	}
+	maps.Copy(bundle.Annotations, labels)
 	cfg, err := bundle.JSON()
 	if err != nil {
 		return nil, err

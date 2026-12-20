@@ -104,6 +104,9 @@ func (t *term) start(tg cli.Target) {
 	go func() {
 		res, err := rexattach.Attach(ctx, rexattach.Options{
 			Addr: tg.Addr, SessionID: tg.SessionID, Session: tg.Session, Window: t.window, NoDetach: true,
+			// A pane attached again shows the history Rex paints, not that
+			// and the copy it had; as many lines as xterm keeps.
+			Replace: true, History: rexattach.History,
 			Version: cli.Version, In: inR, Out: t, Size: t.size, Resized: t.resized, Own: t.own,
 		})
 		reason := res.Reason

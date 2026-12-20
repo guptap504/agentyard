@@ -36,6 +36,15 @@ type Options struct {
 	// Clear paints the block over what's on screen, for a switch from
 	// another attach, instead of scrolling the screen into the scrollback.
 	Clear bool
+	// Replace paints the block in place of everything Out holds, its
+	// scrollback too: for a view that only ever shows this block (a GUI
+	// pane, attached again after its last attach ended), where what it
+	// holds is an older copy of the same history. When the block is on
+	// the alternate screen, which Rex sends without the history, the
+	// history Out holds is kept.
+	Replace bool
+	// History is how many lines of scrollback are painted (0: History).
+	History int
 
 	// Own, when set, says whether the attach holds the block: true takes
 	// it (and sets its size again), false lets it go while output and
@@ -103,6 +112,16 @@ func Attach(ctx context.Context, o Options) (Result, error) {
 		testHookPainted(a)
 	}
 	return a.run(ctx)
+}
+
+// replaceLead clears Out for a repaint that replaces it: the normal
+// screen and its scrollback, which the repaint has again, or for a block
+// on the alternate screen (sent without its history) only that screen.
+func (a *attacher) replaceLead() string {
+	if a.modes.alt {
+		return "\x1b[?1049h\x1b[H\x1b[2J"
+	}
+	return "\x1b[?1049l\x1b[H\x1b[2J\x1b[3J"
 }
 
 // testHookPainted runs once the first screen is painted (tests only).
@@ -203,8 +222,9 @@ func (a *attacher) resize(ctx context.Context) {
 }
 
 // open starts a fresh stream: a ticket and a HELLO, the Ghostty snapshot
-// skipped (it's for Ghostty-based clients), then the screen painted from
-// terminal.format, which kitty and any VT terminal can play.
+// skipped (it's for Ghostty-based clients), then the screen and the end of
+// its scrollback painted from terminal.format (screenVT), which kitty and
+// any VT terminal can play.
 func (a *attacher) open(ctx context.Context, first bool) error {
 	if a.s != nil {
 		a.s.close()
@@ -229,26 +249,33 @@ func (a *attacher) open(ctx context.Context, first bool) error {
 			break
 		}
 	}
-	var fm struct {
-		Content string `json:"content"`
+	hist := a.o.History
+	if hist <= 0 {
+		hist = History
 	}
-	if err := a.ct.blockCall(ctx, "com.superlogical.terminal.format", a.sid, a.bid, map[string]any{
-		"format": "vt", "extra_charsets": true, "extra_cursor": true, "extra_hyperlink": true,
-		"extra_keyboard": true, "extra_kitty_keyboard": true, "extra_modes": true, "extra_palette": true,
-		"extra_protection": true, "extra_scrolling_region": true, "extra_style": true, "extra_tabstops": true,
-	}, &fm); err != nil {
+	rows := 0
+	if a.o.Size != nil {
+		if _, h, err := a.o.Size(); err == nil {
+			rows = h
+		}
+	}
+	screen, err := screenVT(ctx, blockVT(a.ct, a.sid, a.bid), hist+rows)
+	if err != nil {
 		return err
 	}
+	a.modes = screenModes{}
+	a.modes.see([]byte(screen))
 	var lead string
 	if first {
 		if a.o.Title != "" {
 			lead = "\x1b[22;0t\x1b]2;" + a.o.Title + "\x07" // push the title, set ours
 			a.titlePushed = true
 		}
-		// Scroll what's on screen into the scrollback instead of erasing it.
-		if a.o.Clear {
+		if a.o.Replace {
+			lead += a.replaceLead()
+		} else if a.o.Clear {
 			lead += "\x1b[2J"
-		} else if a.o.Size != nil {
+		} else if a.o.Size != nil { // scroll the screen into the scrollback, not erase it
 			if _, h, err := a.o.Size(); err == nil && h > 0 {
 				lead += fmt.Sprintf("\x1b[%d;1H", h) + string(repeat('\n', h))
 			}
@@ -256,11 +283,12 @@ func (a *attacher) open(ctx context.Context, first bool) error {
 		lead += "\x1b[H"
 	} else {
 		lead = "\x1b[H\x1b[2J" // a repaint after the stream restarted
+		if a.o.Replace {
+			lead = a.replaceLead()
+		}
 		a.reopens++
 	}
-	a.modes = screenModes{}
-	a.modes.see([]byte(fm.Content))
-	a.write([]byte(lead + fm.Content))
+	a.write([]byte(lead + screen))
 	a.emit(held)
 	a.painted = true
 	return nil

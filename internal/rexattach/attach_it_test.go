@@ -342,3 +342,90 @@ func TestITLookAndPrefix(t *testing.T) {
 		t.Errorf("no prefix title or no clear: %q", tail(s.scr.String()))
 	}
 }
+
+// blockOf is the ID of the session's first block.
+func (r *itRex) blockOf(session string) string {
+	var v struct {
+		Blocks []struct {
+			ID string `json:"block_id"`
+		} `json:"blocks"`
+	}
+	json.Unmarshal([]byte(r.run("block", "ls", "-s", session, "--json")), &v)
+	return v.Blocks[0].ID
+}
+
+// A history over Rex's 1 MiB reply still attaches, with its end; a small
+// one paints exactly what one format call gives.
+func TestITAttachLongHistory(t *testing.T) {
+	r := startRex(t)
+	r.run("new", "big", "--shell", "none", "--keep-open", "--", "/bin/sh", "-c", `seq 1 200000 | sed 's/^/line /'; echo end-of-it; sleep 600`)
+	r.run("new", "small", "--shell", "none", "--keep-open", "--", "/bin/sh", "-c", `printf '\033[1;31mred\033[0m é😀 small\n'; sleep 600`)
+	for deadline := time.Now().Add(20 * time.Second); !strings.Contains(r.run("capture", "-s", "big"), "end-of-it"); time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the output never finished")
+		}
+	}
+
+	s := attachTo(t, r, "big", func(o *Options) { o.ReadOnly, o.Replace = true, true })
+	s.scr.wait(t, "end-of-it")
+	got := s.scr.String()
+	if !strings.Contains(got, "line 200000\r\n") || strings.Contains(got, "line 1\r\n") || strings.Contains(got, "line 180000\r\n") {
+		t.Errorf("painted the wrong lines: %d bytes", len(got))
+	}
+	if n := strings.Count(got, "\r\nline "); n < History || n > History+30 {
+		t.Errorf("painted %d lines, want about %d", n, History+30)
+	}
+	if !strings.Contains(got, "\x1b[?1049l\x1b[H\x1b[2J\x1b[3J") {
+		t.Error("Replace didn't clear the scrollback first")
+	}
+
+	ctx := context.Background()
+	ct, err := dialControl(ctx, mustAddr(t, r.addr), ClientName, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ct.close()
+	ct.call(ctx, "session.attach", map[string]any{"session_id": r.sessionID("small")}, nil)
+	b := r.blockOf("small")
+	var whole struct {
+		Content string `json:"content"`
+	}
+	if err := ct.blockCall(ctx, "com.superlogical.terminal.format", r.sessionID("small"), b, map[string]any{
+		"format": "vt", "extra_charsets": true, "extra_cursor": true, "extra_hyperlink": true,
+		"extra_keyboard": true, "extra_kitty_keyboard": true, "extra_modes": true, "extra_palette": true,
+		"extra_protection": true, "extra_scrolling_region": true, "extra_style": true, "extra_tabstops": true,
+	}, &whole); err != nil {
+		t.Fatal(err)
+	}
+	vt, err := screenVT(ctx, blockVT(ct, r.sessionID("small"), b), History)
+	if err != nil || vt != whole.Content || !strings.Contains(vt, "small") {
+		t.Errorf("a small window's paint changed (err %v): %d bytes, was %d", err, len(vt), len(whole.Content))
+	}
+}
+
+func mustAddr(t *testing.T, addr string) endpoint {
+	t.Helper()
+	ep, err := parseAddr(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ep
+}
+
+// sessionID is the session's Rex ID.
+func (r *itRex) sessionID(label string) string {
+	var v struct {
+		Sessions []struct {
+			ID    string `json:"session_id"`
+			Label string `json:"label"`
+		} `json:"sessions"`
+	}
+	json.Unmarshal([]byte(r.run("ls", "--json")), &v)
+	for _, s := range v.Sessions {
+		if s.Label == label {
+			return s.ID
+		}
+	}
+	r.t.Fatalf("no session %q", label)
+	return ""
+}

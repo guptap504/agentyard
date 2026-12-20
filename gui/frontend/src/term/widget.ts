@@ -77,7 +77,7 @@ export class TermWidget {
       fontSize: 13,
       lineHeight: 1.15,
       theme,
-      scrollback: 10000,
+      scrollback: 10000, // rexattach.History: what an attach paints
       allowProposedApi: true,
       rescaleOverlappingGlyphs: true, // a two-cell-wide icon in a one-cell slot
       macOptionIsMeta: true,

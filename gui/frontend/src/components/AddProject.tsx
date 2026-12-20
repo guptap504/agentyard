@@ -142,7 +142,7 @@ export function AddProject() {
   const local = all.filter((a) => a.kind === "project" && (a.host ?? "") === host).map((a) => a.name);
   const meshFile = useStore((s) => s.snap?.mesh_file ?? "mesh.yaml");
   const others = useStore((s) => agents(s).filter((a) => a.kind !== "worker").map((a) => a.address));
-  const { machine, loaded, err: machineErr } = useMachine(host, open);
+  const { machine, loaded, err: machineErr, reload: reloadMachine } = useMachine(host, open);
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
   const hostNames = useStore((s) => (s.snap?.links ?? []).map((l) => l.host));
@@ -207,7 +207,11 @@ export function AddProject() {
         setFound(m);
         if (!touched) setTools(Object.keys(m));
       } catch {
-        /* not a folder yet */
+        // Not a folder (yet): nothing found there, so nothing from the
+        // last folder stays ticked.
+        if (!live) return;
+        setFound({});
+        if (!touched) setTools([]);
       }
     }, 250);
     return () => {
@@ -409,6 +413,7 @@ export function AddProject() {
                 machine={machine}
                 loaded={loaded}
                 machineErr={machineErr}
+                reloadMachine={reloadMachine}
                 others={local}
                 tab={tab}
                 setTab={setTab}

@@ -1,7 +1,7 @@
 // Test hooks, loaded only outside production builds (main.tsx): with
 // gui/debug.go (go build -tags debug) a shell can evaluate JS in the
 // window and read the app's state. See gui/README.md.
-import { Events } from "@wailsio/runtime";
+import { Events, Window } from "@wailsio/runtime";
 import * as store from "./lib/store";
 import { describeTerminals, termHost } from "./components/TermArea";
 import { Svc } from "./lib/api";
@@ -19,6 +19,7 @@ w.__smHost = termHost;
 w.__smSvc = Svc;
 w.__smAct = act;
 w.__smEvents = Events;
+w.__smWindow = Window;
 w.__smFocusLog = focusLog;
 w.__smLostContexts = () => widget.lostContexts;
 

@@ -108,6 +108,7 @@ export type SettingsTabsProps = {
   machine: Machine;
   loaded: boolean;
   machineErr?: string;
+  reloadMachine?: () => void; // read the machine again (after Check again)
   others: string[]; // other local projects, for reads
   tab: string;
   setTab: (t: string) => void;
@@ -119,7 +120,7 @@ export type SettingsTabsProps = {
   lead?: ReactNode; // first on the Agent tab (the add dialog's folder and name)
 };
 
-export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineErr, others, tab, setTab, vmLess, contained, gvisor, askAuth, attention, lead }: SettingsTabsProps) {
+export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineErr, reloadMachine, others, tab, setTab, vmLess, contained, gvisor, askAuth, attention, lead }: SettingsTabsProps) {
   const mcp = st.mcp ?? [];
   const where = vmLess ? "on this machine" : gvisor ? "in the sandbox" : contained ? "in the container" : "in the VM";
   const noWorkers = gvisor ? GVISOR_NO_WORKERS : CONTAINER_NO_WORKERS;
@@ -181,7 +182,7 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
 
       <TabsContent value="isolation" className="space-y-6">
         <Section icon={IsolationIcon} title="Isolation" hint="What contains the agent. It takes effect on its next start.">
-          <IsolationPicker machine={machine} value={st.isolation} onChange={up("isolation")} loaded={loaded} />
+          <IsolationPicker machine={machine} value={st.isolation} onChange={up("isolation")} loaded={loaded} onChecked={reloadMachine} />
         </Section>
         <Section icon={CredentialsIcon} title="Login" hint="How the agent signs in to its model, whatever its isolation." attention={askAuth}>
           <AuthPicker

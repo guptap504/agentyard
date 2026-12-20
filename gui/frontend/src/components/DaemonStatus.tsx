@@ -96,7 +96,7 @@ export function DaemonStatus() {
                 <>
                   <DropdownMenuItem
                     disabled={snap.update.state === "off" || snap.update.state === "checking" || snap.update.state === "downloading"}
-                    onClick={() => (snap.update!.state === "ready" ? act("Updating agentyard", () => Svc.RestartToUpdate()) : Svc.CheckForUpdates())}
+                    onClick={() => (snap.update!.state === "ready" ? act("Updating agentyard", () => Svc.RestartToUpdate()) : act("Checking for updates", () => Svc.CheckForUpdates()))}
                     title={updateLine(snap.update)}
                   >
                     <UpdateIcon /> {snap.update.state === "ready" ? `Restart to update to ${snap.update.latest}` : "Check for updates"}

@@ -68,6 +68,8 @@ export class TermWidget {
   t: Terminal;
   private fitter = new FitAddon();
   private sendFn?: (s: string) => void;
+  private retry = 0; // the WebGL retry after a lost context
+  private disposed = false;
 
   constructor(isAppKey: AppKeyFilter) {
     this.t = new Terminal({
@@ -116,7 +118,8 @@ export class TermWidget {
       gl.onContextLoss(() => {
         lostContexts++;
         gl.dispose(); // the DOM renderer takes over at once
-        setTimeout(() => {
+        if (this.disposed) return;
+        this.retry = window.setTimeout(() => {
           this.webgl(tries - 1);
           this.t.refresh(0, this.t.rows - 1);
         }, 1000);
@@ -165,6 +168,8 @@ export class TermWidget {
   }
 
   dispose() {
+    this.disposed = true;
+    clearTimeout(this.retry);
     live.delete(this.t);
     this.t.dispose();
   }

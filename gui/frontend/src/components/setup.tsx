@@ -46,9 +46,11 @@ const FALLBACK: Machine = {
 // login's state changes while the app runs). What it got, and its error,
 // count only for the host they came from: switching hosts shows nothing
 // (loading) until that host answers, never the last host's choices.
+// reload reads it again (after Check again), keeping what's shown till then.
 export function useMachine(host: string, active: boolean) {
   const [got, setGot] = useState<{ host: string; m: Machine } | null>(null);
   const [err, setErr] = useState<{ host: string; text: string } | null>(null);
+  const [nonce, setNonce] = useState(0);
   useEffect(() => {
     if (!active) return;
     let live = true;
@@ -59,9 +61,10 @@ export function useMachine(host: string, active: boolean) {
     return () => {
       live = false;
     };
-  }, [host, active]);
+  }, [host, active, nonce]);
   const m = got?.host === host ? got.m : null;
-  return { machine: m ?? FALLBACK, loaded: !!m, err: err?.host === host ? err.text : "" };
+  const reload = () => setNonce((n) => n + 1);
+  return { machine: m ?? FALLBACK, loaded: !!m, err: err?.host === host ? err.text : "", reload };
 }
 
 // The harness an unset one resolves to (agentyard's own default).
@@ -96,7 +99,22 @@ export const isoIcon: Record<string, LucideIcon> = { vm: MicroVMIcon, gvisor: GV
 // never runs.
 // folder, when given, names what the sandbox gets in place of "its project
 // folder" (an orchestrator has none: it asks its projects' agents).
-export function IsolationPicker({ machine, value, onChange, loaded, folder }: { machine: Machine; value: string; onChange: (v: string) => void; loaded: boolean; folder?: string }) {
+// onChecked, when given, reads the machine again after Check again.
+export function IsolationPicker({
+  machine,
+  value,
+  onChange,
+  loaded,
+  folder,
+  onChecked,
+}: {
+  machine: Machine;
+  value: string;
+  onChange: (v: string) => void;
+  loaded: boolean;
+  folder?: string;
+  onChecked?: () => void;
+}) {
   const boxes = machine.sandboxes ?? [];
   const eff = isolationOf(machine, value);
   if (!loaded) return <Loader2 className="size-4 animate-spin text-muted-foreground" />;
@@ -127,7 +145,7 @@ export function IsolationPicker({ machine, value, onChange, loaded, folder }: { 
             <p>{s.warning}</p>
           </Note>
         ))}
-      <AdminSteps machine={machine} />
+      <AdminSteps machine={machine} onChecked={onChecked} />
     </div>
   );
 }

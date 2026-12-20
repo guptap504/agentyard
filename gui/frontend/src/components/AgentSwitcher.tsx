@@ -15,6 +15,12 @@ export function AgentSwitcher() {
   const windows = useStore((s) => s.windows);
   const view = useStore((s) => s.view);
   const [q, setQ] = useState("");
+  // However it closed (⌘L again, ⌘K, a choice), it opens empty next time.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (!open) setQ("");
+  }
   const current = view.kind === "agent" ? view.agent : "";
   const by = groups(list);
 
@@ -57,7 +63,9 @@ export function AgentSwitcher() {
             <CommandGroup heading="Windows">
               {Object.entries(windows).flatMap(([name, ws]) =>
                 ws.map((w) => (
-                  <CommandItem key={name + w.id} value={`window ${name} ${w.label || "shell"}`} onSelect={go(() => selectWindow(name, w.id))}>
+                  // The id too: cmdk picks by value, and two shells can
+                  // share a label.
+                  <CommandItem key={`${name}/${w.id}`} value={`window ${name} ${w.label || "shell"} ${w.id}`} onSelect={go(() => selectWindow(name, w.id))}>
                     {w.agent ? <AgentWindowIcon /> : <ShellIcon />}
                     {name} <span className="text-muted-foreground">›</span> {w.label || (w.agent ? "agent" : "shell")}
                   </CommandItem>

@@ -51,7 +51,10 @@ function Live({ only }: { only: string }) {
   const all = useStore((s) => s.progress);
   const evs = useMemo(() => all.filter((e) => (!only || e.agent === only) && e.step !== "template.output").slice(-400), [all, only]);
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [evs.length]);
+  // Follow each new event: by the last one, since once the log is full
+  // its length stays the same.
+  const newest = evs.at(-1);
+  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [newest]);
   if (!evs.length)
     return (
       <Empty className="flex-1">
@@ -113,11 +116,17 @@ function Log({ only }: { only: string }) {
         setErr(e?.message ?? String(e));
       }
     };
-    pull();
-    const t = setInterval(pull, 3000);
+    // The next pull is timed from the end of the last, so a slow one
+    // can't overlap it and append the same lines twice.
+    let t = 0;
+    const loop = async () => {
+      await pull();
+      if (!stop) t = window.setTimeout(loop, 3000);
+    };
+    loop();
     return () => {
       stop = true;
-      clearInterval(t);
+      clearTimeout(t);
     };
   }, []);
   const shown = useMemo(() => [...lines].reverse().filter((l) => !only || l.agent === only || l.who.includes(only)), [lines, only]);

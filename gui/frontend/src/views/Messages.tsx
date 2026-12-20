@@ -265,7 +265,9 @@ function TaskRow({ t, paused }: { t: Task; paused: boolean }) {
         tabIndex={0}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setOpen(!open))}
+        // Only the row's own keys: Enter or Space on a button in it (an
+        // agent's name, Remove) is that button's, not a toggle.
+        onKeyDown={(e) => e.target === e.currentTarget && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setOpen(!open))}
         className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />

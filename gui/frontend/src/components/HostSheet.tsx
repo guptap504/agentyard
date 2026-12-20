@@ -15,16 +15,19 @@ import { AdminSteps, loginOf } from "./setup";
 
 export function HostSheet() {
   const host = useStore((s) => s.hostFor);
-  const [m, setM] = useState<Machine | null>(null);
+  // What the machine offers, for the host it came from: another host's
+  // shows nothing until it answers, and reading the same one again (after
+  // a login choice) keeps the sheet, and the choice made in it, on screen.
+  const [got, setGot] = useState<{ host: string; m: Machine } | null>(null);
+  const m = got?.host === host ? got.m : null;
   const [err, setErr] = useState("");
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
     if (!host) return;
     let live = true;
     setErr("");
-    setM(null);
     Svc.Machine(host)
-      .then((r) => live && setM(r))
+      .then((r) => live && setGot({ host, m: r }))
       .catch((e) => live && setErr(errText(e)));
     return () => {
       live = false;
@@ -45,7 +48,7 @@ export function HostSheet() {
         <div className="flex-1 space-y-6 overflow-y-auto px-4 pb-6">
           {err && <ErrorBox text={err} />}
           {!m && !err && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
-          {m && <MachineBody host={host} m={m} onForwarded={() => setNonce((n) => n + 1)} />}
+          {m && <MachineBody key={host} host={host} m={m} onForwarded={() => setNonce((n) => n + 1)} />}
         </div>
       </SheetContent>
     </Sheet>

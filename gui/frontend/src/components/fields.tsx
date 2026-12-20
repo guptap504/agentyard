@@ -333,7 +333,7 @@ export function Chips(p: {
     const items = raw
       .split(p.spaces ? /,/ : /[,\s]+/)
       .map((x) => x.trim())
-      .filter((x) => x && !p.values.includes(x));
+      .filter((x, i, all) => x && !p.values.includes(x) && all.indexOf(x) === i); // once each, "a,a" too
     const why = items.map((x) => p.check?.(x) ?? "").find(Boolean) ?? "";
     setBad(why);
     if (why) return;

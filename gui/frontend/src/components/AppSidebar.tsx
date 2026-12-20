@@ -24,11 +24,31 @@ import { AgentMenu } from "./AgentMenu";
 import { DaemonStatus } from "./DaemonStatus";
 
 // outdatedText says how a host's agentyard differs from this app's (mine:
-// its version stamp, a build date): older, newer, or another build.
+// its version stamp): older, newer, or another build. One with no stamp
+// predates them, so it's older.
 export function outdatedText(l: { host: string; version?: string }, mine = "") {
-  if (!l.version || (mine && l.version < mine)) return `${l.host} runs an older agentyard${l.version ? ` (${l.version})` : ""} than this app`;
-  if (mine && l.version > mine) return `${l.host} runs a newer agentyard (${l.version}) than this app`;
+  const c = l.version ? compareVersions(l.version, mine) : -1;
+  if (c < 0) return `${l.host} runs an older agentyard${l.version ? ` (${l.version})` : ""} than this app`;
+  if (c > 0) return `${l.host} runs a newer agentyard (${l.version}) than this app`;
   return `${l.host} runs another build of agentyard than this app`;
+}
+
+// compareVersions orders two version stamps: releases (v0.10.0) by their
+// numbers, development builds (20261220-dev) by their dates. 0: they
+// can't be ordered (a release and a development build, or the same).
+export function compareVersions(a: string, b: string): number {
+  const rel = (v: string) => /^v?(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number);
+  const ra = rel(a);
+  const rb = rel(b);
+  if (ra && rb) {
+    for (let i = 0; i < 3; i++) if (ra[i] !== rb[i]) return ra[i] < rb[i] ? -1 : 1;
+    return 0;
+  }
+  const dev = (v: string) => /^(\d{8})-dev$/.exec(v)?.[1];
+  const da = dev(a);
+  const db = dev(b);
+  if (da && db && da !== db) return da < db ? -1 : 1;
+  return 0;
 }
 
 export function AppSidebar() {

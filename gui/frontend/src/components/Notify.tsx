@@ -98,7 +98,7 @@ export function checkUpdates() {
   } else if (u.state === "checking" || u.state === "downloading") {
     toast(updateLine(u));
   } else {
-    Svc.CheckForUpdates();
+    act("Checking for updates", () => Svc.CheckForUpdates());
     toast(`Checking for updates (agentyard ${u.current})`, { description: "A newer release downloads in the background; Restart to update shows at the bottom of the sidebar." });
   }
 }

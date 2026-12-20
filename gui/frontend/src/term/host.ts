@@ -36,6 +36,7 @@ export class TermHost {
   private shown: Pane | null = null;
   private ro: ResizeObserver;
   private settle = 0;
+  private frame = 0; // show()'s fit and focus, on the next frame
 
   constructor(
     private root: HTMLElement,
@@ -60,7 +61,9 @@ export class TermHost {
     }
     this.shown = p;
     p.shownAt = performance.now();
-    requestAnimationFrame(() => {
+    cancelAnimationFrame(this.frame);
+    this.frame = requestAnimationFrame(() => {
+      if (this.shown !== p) return; // hidden, or another shown, since
       this.fitShown(true);
       p!.widget.focus();
     });
@@ -119,6 +122,7 @@ export class TermHost {
   dispose() {
     for (const p of [...this.panes.values()]) this.close(p);
     clearTimeout(this.settle);
+    cancelAnimationFrame(this.frame);
     this.ro.disconnect();
   }
 

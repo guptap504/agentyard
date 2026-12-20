@@ -32,7 +32,7 @@ export function AgentSettings() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState("agent");
-  const { machine, loaded, err: machineErr } = useMachine(host, !!name && !!st && !st.remote);
+  const { machine, loaded, err: machineErr, reload: reloadMachine } = useMachine(host, !!name && !!st && !st.remote);
 
   useEffect(() => {
     setSt(null);
@@ -131,6 +131,7 @@ export function AgentSettings() {
                 machine={machine}
                 loaded={loaded}
                 machineErr={machineErr}
+                reloadMachine={reloadMachine}
                 others={others}
                 tab={tab}
                 setTab={setTab}

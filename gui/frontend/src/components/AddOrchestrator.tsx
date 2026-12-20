@@ -23,7 +23,7 @@ export function AddOrchestrator() {
   const meshFile = useStore((s) => s.snap?.mesh_file ?? "mesh.yaml");
   const projects = all.filter((a) => a.kind === "project");
   const taken = new Set([...all.map((a) => a.name), ...hostNames]);
-  const { machine, loaded } = useMachine("", open);
+  const { machine, loaded, reload: reloadMachine } = useMachine("", open);
   const [name, setName] = useState("lead");
   const [description, setDescription] = useState("");
   const [coords, setCoords] = useState<string[]>([]);
@@ -149,7 +149,7 @@ export function AddOrchestrator() {
             </Section>
 
             <Section icon={IsolationIcon} title="Isolation" hint="It runs in a sandbox of its own, always: it can change agentyard for you, so never unisolated.">
-              <IsolationPicker machine={sandboxed} value={isolation} onChange={setIsolation} loaded={loaded} folder="no project folders (it asks their agents)" />
+              <IsolationPicker machine={sandboxed} value={isolation} onChange={setIsolation} loaded={loaded} folder="no project folders (it asks their agents)" onChecked={reloadMachine} />
               {noSandbox && (
                 <Note tone="warn" icon={AlertTriangle} title="No sandbox on this computer yet">
                   <p>An orchestrator needs a microVM, gVisor or a dev container. The steps above set one up.</p>

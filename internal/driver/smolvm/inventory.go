@@ -15,7 +15,7 @@ import (
 )
 
 // What agentyard knows about smolvm's own files, for disk accounting and
-// `agentyard clean` (smolvm 1.41, read from its source):
+// `agentyard clean` (smolvm 1.41, read from its source; the same in 1.42):
 //
 //   - A machine's data (its disks) is <cache>/vms/<first 8 bytes of
 //     SHA-256(name), hex>.

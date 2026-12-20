@@ -6,6 +6,7 @@ import (
 	"github.com/guptap504/agentyard/internal/testpath"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -152,8 +153,12 @@ func newDiskFixture(t *testing.T) *diskFixture {
 func (f *diskFixture) normalize(s string) string {
 	s = testpath.UnixUnder(strings.ReplaceAll(s, f.cache, "$CACHE"), "$CACHE")
 	s = strings.ReplaceAll(s, f.used, "<used-hash>.") // 12 characters, so columns stay aligned
-	return s
+	return stepTime.ReplaceAllString(s, "  0.0s\n")
 }
+
+// stepTime is a failed step's elapsed time, which a slow machine makes
+// 0.1s or more.
+var stepTime = regexp.MustCompile(`  [0-9]+\.[0-9]s\n`)
 
 // clean without --yes lists what it would remove, what it keeps and why,
 // what isn't this home's, and the seed cache; it removes nothing.

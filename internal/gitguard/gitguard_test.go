@@ -131,7 +131,7 @@ func TestPlantedFsmonitorAndHook(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
-	if got := shorts(Diff(base, snap(t, dir))); got != ".git/hooks/pre-push.sample added (not executable: git doesn't run it)" {
+	if got := shorts(Diff(base, snap(t, dir))); got != strings.TrimPrefix(want, ".git/hooks/pre-commit added; ") {
 		t.Fatalf("after undo: %q", got)
 	}
 }

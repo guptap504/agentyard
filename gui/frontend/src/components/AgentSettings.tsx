@@ -39,12 +39,19 @@ export function AgentSettings() {
     setErr("");
     setTab("agent");
     if (!name) return;
+    // live: an answer for an agent whose sheet is no longer open (a slow
+    // remote one) mustn't fill the next agent's sheet, to be saved there.
+    let live = true;
     Svc.GetSettings(name)
       .then((s) => {
+        if (!live) return;
         setSt({ ...s, egress: s.egress ?? [], reads: s.reads ?? [], ports: s.ports ?? [], allow: s.allow ?? [], mcp: s.mcp ?? [] });
         setInit((s.init ?? []).join("\n"));
       })
-      .catch((e) => setErr(errText(e)));
+      .catch((e) => live && setErr(errText(e)));
+    return () => {
+      live = false;
+    };
   }, [name]);
 
   const close = () => set({ settingsFor: "" });

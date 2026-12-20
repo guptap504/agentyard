@@ -43,22 +43,25 @@ const FALLBACK: Machine = {
 };
 
 // useMachine loads what a machine offers each time a form opens (a
-// login's state changes while the app runs).
+// login's state changes while the app runs). What it got, and its error,
+// count only for the host they came from: switching hosts shows nothing
+// (loading) until that host answers, never the last host's choices.
 export function useMachine(host: string, active: boolean) {
-  const [m, setM] = useState<Machine | null>(null);
-  const [err, setErr] = useState("");
+  const [got, setGot] = useState<{ host: string; m: Machine } | null>(null);
+  const [err, setErr] = useState<{ host: string; text: string } | null>(null);
   useEffect(() => {
     if (!active) return;
     let live = true;
-    setErr("");
+    setErr(null);
     Svc.Machine(host)
-      .then((r) => live && setM(r))
-      .catch((e) => live && setErr(errText(e)));
+      .then((r) => live && setGot({ host, m: r }))
+      .catch((e) => live && setErr({ host, text: errText(e) }));
     return () => {
       live = false;
     };
   }, [host, active]);
-  return { machine: m ?? FALLBACK, loaded: !!m, err };
+  const m = got?.host === host ? got.m : null;
+  return { machine: m ?? FALLBACK, loaded: !!m, err: err?.host === host ? err.text : "" };
 }
 
 // The harness an unset one resolves to (agentyard's own default).

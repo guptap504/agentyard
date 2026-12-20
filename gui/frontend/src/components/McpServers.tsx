@@ -1,6 +1,6 @@
 // McpServers edits an agent's own MCP servers: each a name, then a
 // command it runs or a URL it reaches, and the server's environment.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Globe, Plug, Plus, SquareTerminal, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,24 @@ import type { MCPServer } from "@/lib/api";
 
 const tog = "text-muted-foreground data-pressed:bg-accent data-pressed:text-foreground";
 
+// Each card keeps what's being typed in it, so it's keyed by an id of its
+// own, not its place: removing a server mustn't hand its card (and its
+// half-typed command) to the server after it. The ids live here, beside
+// the list, and never reach the settings saved.
+let nextId = 0;
+
 export function McpServers({ value, onChange, where }: { value: MCPServer[]; onChange: (v: MCPServer[]) => void; where: string }) {
+  const ids = useRef<number[]>([]);
+  // A list from elsewhere (the sheet opened for another agent): new cards.
+  if (ids.current.length !== value.length) ids.current = value.map(() => nextId++);
+  const remove = (i: number) => {
+    ids.current = ids.current.filter((_, j) => j !== i);
+    onChange(value.filter((_, j) => j !== i));
+  };
+  const add = () => {
+    ids.current = [...ids.current, nextId++];
+    onChange([...value, { name: "", command: [], url: "", env: {} }]);
+  };
   return (
     <div className="space-y-2">
       {value.length === 0 && (
@@ -20,14 +37,14 @@ export function McpServers({ value, onChange, where }: { value: MCPServer[]; onC
       )}
       {value.map((m, i) => (
         <McpCard
-          key={i}
+          key={ids.current[i]}
           m={m}
           where={where}
           onChange={(v) => onChange(value.map((x, j) => (j === i ? v : x)))}
-          onRemove={() => onChange(value.filter((_, j) => j !== i))}
+          onRemove={() => remove(i)}
         />
       ))}
-      <Button type="button" variant="outline" size="sm" onClick={() => onChange([...value, { name: "", command: [], url: "", env: {} }])}>
+      <Button type="button" variant="outline" size="sm" onClick={add}>
         <Plus /> Add a server
       </Button>
     </div>

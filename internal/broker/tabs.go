@@ -350,6 +350,8 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 	switch {
 	case w.Host && s.Path != "":
 		flags = append(flags, "--cwd", s.Path)
+	case w.Host && b.cfg.UserHome != "":
+		flags = append(flags, "--cwd", b.cfg.UserHome) // an orchestrator has no folder: your home
 	case !w.Host:
 		flags = append(flags, "--cwd", s.Workdir())
 	}

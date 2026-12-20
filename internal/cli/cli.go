@@ -109,6 +109,8 @@ Start here
   shell <project> [--host] [-- cmd]  a new window in the session: a shell (or cmd) in its VM; --host: a Mac shell
   list [flags]                       one line per agent, for pipes (agentyard list -h)
   status [--json]                    the daemon, each agent's state and inbox, tasks and traces
+  send <agent> <message> [--wait S]  give an agent a task, as Messages does; --wait waits for its reply
+  task <task-id> [--wait S]          a task's status and its reply
 
 Agents
   up [projects…]                     start the resident agents, or the named ones, showing each step
@@ -129,6 +131,8 @@ Tasks
   git review|accept <project>        what the agent changed in .git that could run a command on your Mac; accept it
   events [--json] [agents…]          stream the daemon's live progress (starts, builds, recovery)
   a2a status / a2a token             the A2A HTTP endpoint for outside agents and tools (a2a: in mesh.yaml)
+  mcp                                an MCP server on stdio, for outside programs to manage agentyard as you
+  skills [install|remove|show]       the agentyard skill, for your coding agents (Claude Code, Codex…) to manage it
 
 Emergency stops (agents keep running)
   pause [trace] / resume [trace]     hold all delivery (or one trace's): nothing is typed or started; tasks queue
@@ -257,6 +261,14 @@ func Run(ctx context.Context, args []string, env Env) int {
 		err = runDetect(rest, env)
 	case "a2a":
 		err = runA2A(ctx, rest, env)
+	case "mcp":
+		return runMCP(ctx, rest, env)
+	case "send":
+		return runSend(ctx, rest, env)
+	case "task":
+		return runTask(ctx, rest, env)
+	case "skills", "skill":
+		err = runSkills(rest, env)
 	case "git":
 		err = runGit(ctx, rest, env)
 	case "link": // multi-host (link.go)

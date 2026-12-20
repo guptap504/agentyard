@@ -202,6 +202,15 @@ It writes the `init` lines and the egress hosts into the project's entry in `mes
 
 With no daemon running, `list` and `status` still work (§8.1: the registry is config, and live state is layered on top). One `smolvm machine ls` tells them which agents have a running VM: an agent with no VM or a stopped one is `stopped`, one whose VM runs is `unknown` (`state_reason: daemon_down`) until the daemon is back. `list` appends a `PEERS` column (and `peers` in `--json`); an empty `list` on a terminal says how to add an agent.
 
+## Your own agents and programs
+
+Your coding agents outside agentyard (Claude Code, Codex, Copilot, OpenCode, pi, Gemini CLI on your computer) can manage it too, two ways:
+
+- **The skill.** `agentyard skills install` writes the agentyard skill (`SKILL.md`) where each agent you have looks for skills: `~/.claude/skills` for Claude Code, `~/.agents/skills` for Codex, Copilot, OpenCode and pi, `~/.gemini/skills` for Gemini CLI. It teaches them the commands. `--project DIR` writes it into one project instead; `agentyard skills` shows where it is, and `remove` takes it out.
+- **MCP.** `agentyard mcp` is an MCP server on stdio, for any MCP client: `claude mcp add agentyard -- agentyard mcp`, or the command `agentyard` with the argument `mcp` in Claude Desktop or an editor. It has 16 tools: status, start, stop, restart, send a task and read its reply, look at an agent's screen, add and remove projects and orchestrators, settings, links, and pause and resume. It acts as you, as the app does, over every agent. Stop, restart and remove are marked destructive, so a client asks before it calls them. Approving an orchestrator's held request stays yours.
+
+Either way, a task from outside is a task from you: `agentyard send backend "add a /health endpoint" --wait 600` prints the reply, and `agentyard task t-12` reads one later.
+
 ## A2A endpoint
 
 Outside A2A clients (another A2A agent, a web tool, a script) can discover the mesh's agents and send them tasks over HTTP on localhost. It's off unless `mesh.yaml` has an `a2a:` section; the daemon picks a change up within seconds:

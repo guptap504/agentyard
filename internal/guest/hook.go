@@ -122,8 +122,8 @@ func Hook(ctx context.Context, o HookOptions) {
 	// Hold the spool for the whole run, so hooks stay in order. Give up on
 	// it halfway through the budget rather than lose the hook.
 	path := filepath.Join(envOr(o.Getenv, "AGENTYARD_STATE", DefaultState), SpoolName)
-	sp, err := openSpool(path, start.Add(budget/2))
-	if err != nil {
+	sp, spErr := openSpool(path, start.Add(budget/2))
+	if err := spErr; err != nil {
 		debug("spool unavailable, sending unordered: %v", err)
 	}
 	defer func() {
@@ -135,13 +135,22 @@ func Hook(ctx context.Context, o HookOptions) {
 	}()
 	spoolIt := func(why error) {
 		debug("%s not acked (%v)", event, why)
-		if sp == nil {
-			return
-		}
 		p := params
 		p.Replayed = true
 		line, err := json.Marshal(p)
 		if err != nil {
+			return
+		}
+		if sp == nil {
+			if !errors.Is(spErr, errSpoolBusy) {
+				return // no spool here at all
+			}
+			// No lock in time: kept apart, taken in by the next hook that has it.
+			if err := spoolLate(path, line); err != nil {
+				debug("spool: dropped %s: %v", event, err)
+			} else {
+				debug("spooled %s late", event)
+			}
 			return
 		}
 		if !sp.push(line) {

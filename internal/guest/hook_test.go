@@ -325,7 +325,8 @@ func TestHookConcurrentWhileDown(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if n := len(e.spool()); n != 20 {
+	late, _ := filepath.Glob(filepath.Join(e.state, SpoolName+".late", "*.jsonl"))
+	if n := len(e.spool()) + len(late); n != 20 {
 		t.Fatalf("spool has %d of 20 hooks (lines lost or torn under concurrency)", n)
 	}
 	b.restart()
@@ -367,5 +368,33 @@ func TestTTYFromProc(t *testing.T) {
 	os.Remove(filepath.Join(root, "20", "fd", "0"))
 	if got := controllingTTY(); got != "" {
 		t.Errorf("no tty anywhere: got %q", got)
+	}
+}
+
+// A hook that can't get the spool's lock in time isn't lost: it waits in
+// the late folder, and the next hook that holds the lock replays it.
+func TestHookSpoolBusyGoesLate(t *testing.T) {
+	e := newHookEnv(t)
+	b := newFakeBroker(t, e.dir)
+	b.stop()
+	held, err := openSpool(filepath.Join(e.state, SpoolName), time.Now().Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.run("Busy", "{}")
+	late, _ := filepath.Glob(filepath.Join(e.state, SpoolName+".late", "*.jsonl"))
+	if len(late) != 1 || len(e.spool()) != 0 {
+		t.Fatalf("late %v, spool %v", late, e.spool())
+	}
+	if err := held.close(); err != nil {
+		t.Fatal(err)
+	}
+	b.restart()
+	e.run("Next", "{}")
+	if got := b.hookEvents(); !slices.Equal(got, []string{"Busy(r)", "Next"}) {
+		t.Errorf("broker got %v", got)
+	}
+	if late, _ := filepath.Glob(filepath.Join(e.state, SpoolName+".late", "*")); len(late) != 0 {
+		t.Errorf("late files left: %v", late)
 	}
 }

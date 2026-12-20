@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -25,6 +28,56 @@ type spool struct {
 	f     *os.File
 	lines [][]byte // what's queued, oldest first
 	dirty bool
+	late  []string // late files taken in, removed once the spool is written
+}
+
+// errSpoolBusy: another hook held the spool's lock past the deadline.
+var errSpoolBusy = errors.New("spool: another hook holds the lock")
+
+// lateDir holds the hooks that couldn't wait for the spool's lock (a burst
+// of them while the broker is away, on a slow machine): each one a file of
+// its own, so none is lost or torn. The next hook that holds the lock moves
+// them to the back of the spool, oldest first.
+func lateDir(path string) string { return path + ".late" }
+
+// spoolLate keeps one hook in lateDir: written under a temporary name and
+// renamed, so a reader never sees half of it.
+func spoolLate(path string, line []byte) error {
+	dir := lateDir(path)
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err // the state dir itself is there: the spool file is
+	}
+	f, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(line, '\n'))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return err
+	}
+	name := fmt.Sprintf("%020d-%s.jsonl", time.Now().UnixNano(), strings.TrimPrefix(filepath.Base(f.Name()), ".tmp-"))
+	return os.Rename(f.Name(), filepath.Join(dir, name))
+}
+
+// takeLate moves the late hooks to the back of the spool (the lock held).
+func (s *spool) takeLate(path string) {
+	ents, _ := os.ReadDir(lateDir(path)) // by name: oldest first
+	for _, e := range ents {
+		if !strings.HasSuffix(e.Name(), ".jsonl") {
+			continue
+		}
+		p := filepath.Join(lateDir(path), e.Name())
+		s.late = append(s.late, p)
+		s.dirty = true
+		b, err := os.ReadFile(p)
+		if l := bytes.TrimSpace(b); err == nil && json.Valid(l) {
+			s.push(l) // full: dropped, as a new hook would be
+		}
+	}
 }
 
 // openSpool opens and locks the spool at path, waiting until deadline for
@@ -45,7 +98,7 @@ func openSpool(path string, deadline time.Time) (*spool, error) {
 		}
 		if time.Now().After(deadline) {
 			f.Close()
-			return nil, errors.New("spool: another hook holds the lock")
+			return nil, errSpoolBusy
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
@@ -66,6 +119,7 @@ func openSpool(path string, deadline time.Time) (*spool, error) {
 		}
 		s.lines = append(s.lines, l)
 	}
+	s.takeLate(path)
 	return s, nil
 }
 
@@ -109,6 +163,11 @@ func (s *spool) close() error {
 	if err := s.f.Truncate(0); err != nil {
 		return err
 	}
-	_, err := s.f.WriteAt(buf.Bytes(), 0)
-	return err
+	if _, err := s.f.WriteAt(buf.Bytes(), 0); err != nil {
+		return err // the late files stay: replayed twice rather than lost
+	}
+	for _, p := range s.late {
+		os.Remove(p)
+	}
+	return nil
 }

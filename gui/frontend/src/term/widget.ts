@@ -10,8 +10,28 @@ export let lostContexts = 0;
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import "@xterm/xterm/css/xterm.css";
 
+// FONT is the text font, then Nerd Font symbols for the icons programs
+// draw from the private use area (nvim's file icons, prompts, powerline
+// separators), which the text fonts don't have. The web view sees only
+// system fonts, so the app serves an installed Nerd Font itself
+// (gui/fonts.go) as agentyard-symbols, for those code points alone; the
+// names after it are for web views that do see installed fonts.
 export const FONT =
-  '"SF Mono", Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", "Geist Mono Variable", monospace, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"';
+  '"SF Mono", Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", "Geist Mono Variable", "agentyard-symbols", "Symbols Nerd Font Mono", "Symbols Nerd Font", monospace, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"';
+
+// live terminals, to redraw once the icon font is in.
+const live = new Set<Terminal>();
+
+// The icon font: the private use areas, plus the few Nerd Font icons
+// outside them (power symbols, heart, bolt, the octicon/material ones).
+const symbols = new FontFace("agentyard-symbols", "url(/fonts/symbols)", {
+  unicodeRange: "U+E000-F8FF, U+F0000-FFFFD, U+100000-10FFFD, U+23FB-23FE, U+2B58, U+2665, U+26A1",
+});
+document.fonts.add(symbols);
+symbols.load().then(
+  () => live.forEach((t) => t.clearTextureAtlas()),
+  () => {}, // no Nerd Font installed: icons stay as boxes, as in any terminal without one
+);
 
 // The terminal stays dark in both app themes: Claude Code draws dark
 // highlight bars whatever the terminal says, so a light terminal looks
@@ -57,9 +77,11 @@ export class TermWidget {
       theme,
       scrollback: 10000,
       allowProposedApi: true,
+      rescaleOverlappingGlyphs: true, // a two-cell-wide icon in a one-cell slot
       macOptionIsMeta: true,
       cursorBlink: true,
     });
+    live.add(this.t);
     this.t.loadAddon(this.fitter);
     this.t.loadAddon(new Unicode11Addon());
     this.t.unicode.activeVersion = "11";
@@ -143,6 +165,7 @@ export class TermWidget {
   }
 
   dispose() {
+    live.delete(this.t);
     this.t.dispose();
   }
 }

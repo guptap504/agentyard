@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/setup"
+	"github.com/guptap504/agentyard/internal/sshexec"
 )
 
 // Steps of agentyard host add, after setup's own (which the remote runs).
@@ -36,10 +36,10 @@ const remoteBin = "~/.agentyard/bin/agentyard"
 
 // sshRun runs ssh with args, stdin and stdout (tests replace it).
 var sshRun = func(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
-	cmd := exec.CommandContext(ctx, "ssh", args...)
+	cmd := sshexec.Command(ctx, args...)
 	var stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	if err := sshexec.Run(cmd); err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return fmt.Errorf("%w: %s", err, lastLine(msg))
 		}

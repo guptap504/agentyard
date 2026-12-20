@@ -16,6 +16,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/link"
+	"github.com/guptap504/agentyard/internal/sshexec"
 )
 
 // Another machine's terminals in the app: its agents' Rex sessions are on
@@ -37,9 +38,10 @@ type tunnel struct {
 
 // tunnelRun starts ssh (tests replace it).
 var tunnelRun = func(ctx context.Context, args []string, stderr *strings.Builder) (*exec.Cmd, error) {
-	cmd := exec.Command("ssh", args...)
+	cmd := sshexec.Command(context.Background(), args...)
 	cmd.Stderr = stderr
-	return cmd, cmd.Start()
+	_, err := sshexec.Start(cmd)
+	return cmd, err
 }
 
 // rexTunnel is a Rex server address here for host's server at remote

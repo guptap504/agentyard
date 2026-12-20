@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/sshexec"
 )
 
 // Conn is one dialled link: a byte stream to the other daemon, plus what
@@ -172,7 +173,7 @@ func SSH(ctx context.Context, h config.Host) (Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command("ssh", args...)
+	cmd := sshexec.Command(context.Background(), args...)
 	return dialExec(cmd, h)
 }
 
@@ -193,17 +194,17 @@ type execConn struct {
 // too: with an io.Writer, exec.Cmd.Wait waits for EOF on it, which a mux
 // client's master can hold open forever (P7).
 func dialExec(cmd *exec.Cmd, h config.Host) (*execConn, error) {
-	inR, inW, err := os.Pipe()
+	inW, inR, err := sshexec.Pipe(true)
 	if err != nil {
 		return nil, err
 	}
-	outR, outW, err := os.Pipe()
+	outR, outW, err := sshexec.Pipe(false)
 	if err != nil {
 		inR.Close()
 		inW.Close()
 		return nil, err
 	}
-	errR, errW, err := os.Pipe()
+	errR, errW, err := sshexec.Pipe(false)
 	if err != nil {
 		inR.Close()
 		inW.Close()

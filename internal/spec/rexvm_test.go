@@ -13,14 +13,14 @@ import (
 
 // defaultMemory and agentOwns: this OS's values, before TestMain sets
 // the macOS and Linux ones.
-var defaultMemory, agentOwns, workerObjectsAt = DefaultMemory, AgentOwns, WorkerObjectsAt
+var defaultMemory, agentOwns, workerObjectsAt, workerStaged = DefaultMemory, AgentOwns, WorkerObjectsAt, WorkerStaged
 
 func TestMain(m *testing.M) {
 	HostRexVersion = func() string { return "1.0.1" } // never run the host's rex in unit tests
 	// The tests check the Unix forms of host agents' commands, on every
 	// OS; TestHostPlanOnWindows sets windows for the Windows ones.
 	hostOS = "linux"
-	DefaultMemory, AgentOwns, WorkerObjectsAt = 0, "", "" // as on macOS and Linux; TestWindowsVMPlanValues has Windows'
+	DefaultMemory, AgentOwns, WorkerObjectsAt, WorkerStaged = 0, "", "", false // as on macOS and Linux; TestWindowsVMPlanValues has Windows'
 	os.Exit(m.Run())
 }
 
@@ -170,7 +170,7 @@ func TestWindowsVMPlanValues(t *testing.T) {
 	mem := map[string]int{"windows": 2048}[runtime.GOOS]
 	owns := map[string]string{"windows": ":uid=1000,gid=1000"}[runtime.GOOS]
 	objects := map[string]string{"windows": "/opt/agentyard-objects"}[runtime.GOOS]
-	if defaultMemory != mem || agentOwns != owns || workerObjectsAt != objects {
+	if defaultMemory != mem || agentOwns != owns || workerObjectsAt != objects || workerStaged != (runtime.GOOS == "windows") {
 		t.Errorf("DefaultMemory %d, AgentOwns %q, WorkerObjectsAt %q on %s", defaultMemory, agentOwns, workerObjectsAt, runtime.GOOS)
 	}
 }

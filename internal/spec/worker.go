@@ -156,6 +156,10 @@ type WorkerPlan struct {
 	Objects string `json:"objects"` // the project's object store, mounted read-only at the same path (the clone's alternates)
 	Out     string `json:"out"`     // the result dir, mounted at /out
 	Socket  string `json:"socket"`
+	// Staged: the VM works on a copy of the clone on its own disk
+	// (WorkerStaged), which the broker hands to the agent user after
+	// each start; a graceful stop copies it back.
+	Staged bool `json:"staged,omitempty"`
 }
 
 // checkSocket refuses a socket path macOS can't bind.

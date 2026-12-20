@@ -470,6 +470,13 @@ func (c *CLI) Exec(ctx context.Context, name string, argv []string) error {
 	return err
 }
 
+// ExecRoot runs a non-interactive command in a running VM as root: only
+// the broker's own commands (spec.WorkerChown), never an agent's.
+func (c *CLI) ExecRoot(ctx context.Context, name string, argv []string) error {
+	_, err := c.Output(ctx, name, ExecOpts{User: "root"}, argv)
+	return err
+}
+
 // Output runs a non-interactive command in a running VM and returns its
 // stdout. A command that ran and failed is an *ExitError; a stopped
 // machine is ErrNotRunning.

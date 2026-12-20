@@ -60,7 +60,13 @@ func CloneWorker(ctx context.Context, dir, dst, branch, base, guest string) (obj
 	}
 	// The clone keeps the repo's bytes as committed (no autocrlf): its
 	// VM's git, on Linux, would commit what a Windows checkout's CRLF made.
-	if _, err := git(ctx, dir, nil, "clone", "--shared", "--no-checkout", "-q", "-c", "core.autocrlf=false", "--", dir, dst); err != nil {
+	args := []string{"clone", "--shared", "--no-checkout", "-q", "-c", "core.autocrlf=false"}
+	if guest != "" {
+		// A Windows host's: the VM sees every file as 0755 (NTFS keeps no
+		// mode), so its git must not commit modes.
+		args = append(args, "-c", "core.filemode=false")
+	}
+	if _, err := git(ctx, dir, nil, append(args, "--", dir, dst)...); err != nil {
 		os.RemoveAll(dst)
 		return "", err
 	}

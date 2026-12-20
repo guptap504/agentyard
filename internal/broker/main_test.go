@@ -13,6 +13,6 @@ func TestMain(m *testing.M) {
 	// default memory, its folders' owner and where a worker sees the
 	// project's objects differ (spec's
 	// TestWindowsVMPlanValues).
-	spec.DefaultMemory, spec.AgentOwns, spec.WorkerObjectsAt = 0, "", ""
+	spec.DefaultMemory, spec.AgentOwns, spec.WorkerObjectsAt, spec.WorkerStaged = 0, "", "", false
 	os.Exit(m.Run())
 }

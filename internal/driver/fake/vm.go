@@ -161,6 +161,11 @@ func (v *VM) Delete(_ context.Context, name string) error {
 	return nil
 }
 
+// ExecRoot records argv like Exec, prefixed with "root:".
+func (v *VM) ExecRoot(ctx context.Context, name string, argv []string) error {
+	return v.Exec(ctx, name, append([]string{"root:"}, argv...))
+}
+
 func (v *VM) Exec(_ context.Context, name string, argv []string) error {
 	v.mu.Lock()
 	m := v.machines[name]

@@ -100,6 +100,9 @@ func TestWorkerClone(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(vmClone, ".git", "objects", "info", "alternates")); string(b) != "/opt/agentyard-objects\n" {
 		t.Errorf("alternates = %q", b)
 	}
+	if b, _ := os.ReadFile(filepath.Join(vmClone, ".git", "config")); !strings.Contains(string(b), "filemode = false") {
+		t.Errorf("the clone's config keeps file modes:\n%s", b)
+	}
 	if o, err := Alternates(vmClone); err != nil || o != objects {
 		t.Errorf("Alternates = %s %v", o, err)
 	}

@@ -130,6 +130,37 @@ func exists(path string) bool { _, err := os.Lstat(path); return err == nil }
 
 // A task to an ephemeral project gets a worker of its own: its VM, clone,
 // socket and window, and the task is retargeted to it.
+// On a Windows host the worker's VM works on a staged copy of its clone,
+// sees the project's objects at a Linux path (which the clone's
+// alternates name), and the broker chowns the copy as root after start.
+func TestWorkerSpawnWindowsLayout(t *testing.T) {
+	defer func(st bool, at string) { spec.WorkerStaged, spec.WorkerObjectsAt = st, at }(spec.WorkerStaged, spec.WorkerObjectsAt)
+	spec.WorkerStaged, spec.WorkerObjectsAt = true, "/opt/agentyard-objects"
+	h := newWorkerHarness(t)
+	h.up("frontend")
+	id := sendNoWait(h, "frontend", "backend", "add pagination")
+	h.advance(2 * time.Second)
+	w := "backend#" + id
+	if st := h.state(w); st != state.Working {
+		t.Fatalf("%s = %s", w, st)
+	}
+	argv := strings.Join(h.vm.Creates()[len(h.vm.Creates())-1], " ")
+	clone := spec.WorkerClone(h.dir, "backend", id)
+	objects := filepath.Join(h.root, "backend", ".git", "objects")
+	for _, want := range []string{"-v " + clone + ":/workspace:staged ", "-v " + objects + ":/opt/agentyard-objects:ro"} {
+		if !strings.Contains(argv, want) {
+			t.Errorf("create argv lacks %q:\n%s", want, argv)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(clone, ".git", "objects", "info", "alternates")); string(b) != "/opt/agentyard-objects\n" {
+		t.Errorf("alternates = %q", b)
+	}
+	execs := h.vm.Execs("backend-" + id)
+	if len(execs) == 0 || strings.Join(execs[0], " ") != "root: chown -R agent:agent /workspace" {
+		t.Errorf("first exec = %q, want the chown", execs)
+	}
+}
+
 func TestWorkerSpawn(t *testing.T) {
 	h := newWorkerHarness(t)
 	h.up("frontend")

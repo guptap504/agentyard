@@ -74,6 +74,19 @@ var DefaultMemory = map[string]int{"windows": 2048}[runtime.GOOS]
 // so it would change nothing but the create args (and recreate VMs).
 var AgentOwns = map[string]string{"windows": ":uid=1000,gid=1000"}[runtime.GOOS]
 
+// WorkerStaged: a worker's VM works on a copy of its clone on the VM's
+// own disk (smolvm's :staged mount), not on the host's folder. On a
+// Windows host, git in the VM sometimes can't read back an object it has
+// just written to the shared folder ("loose object … is corrupt",
+// "invalid object … Error building trees": 6 commits of 25 on a test
+// laptop with smolvm 1.42, fsync or not); on the VM's disk none failed
+// of 80. Only the result (a bundle in /out) has to reach the host.
+var WorkerStaged = runtime.GOOS == "windows"
+
+// WorkerChown hands a staged workspace, which smolvm copies in as root,
+// to the agent user.
+var WorkerChown = []string{"chown", "-R", "agent:agent", "/workspace"}
+
 // WorkerObjectsAt is where a worker's VM sees the project's object store
 // (which its clone borrows from), when not at the host's own path: on
 // Windows the host's C:\… means nothing to Linux git.
@@ -438,8 +451,13 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		create = append(create, "-v", s.Path+":/workspace"+AgentOwns)
 	case p.Worker != nil:
 		// The clone borrows the project's objects (alternates) at their
-		// host path, read-only: the worker can't touch the project's .git.
-		create = append(create, "-v", p.Worker.Clone+":/workspace"+AgentOwns,
+		// host path (or WorkerObjectsAt), read-only: the worker can't touch
+		// the project's .git.
+		ws := ":/workspace" + AgentOwns
+		if WorkerStaged {
+			ws, p.Worker.Staged = ":/workspace:staged", true // its owner is set by chown
+		}
+		create = append(create, "-v", p.Worker.Clone+ws,
 			"-v", p.Worker.Objects+":"+cmp.Or(WorkerObjectsAt, p.Worker.Objects)+":ro", "-v", p.Worker.Out+":/out"+AgentOwns)
 	}
 	create = append(create, "-v", state+":/state"+AgentOwns, "-v", guestDir+":"+GuestMount+":ro")

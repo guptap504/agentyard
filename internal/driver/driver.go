@@ -55,6 +55,12 @@ type VM interface {
 	Exec(ctx context.Context, name string, argv []string) error
 }
 
+// RootExec is a VM that runs the broker's own commands as root
+// (smolvm's): a staged worker workspace's chown.
+type RootExec interface {
+	ExecRoot(ctx context.Context, name string, argv []string) error
+}
+
 // Templates builds and caches packed templates (§2.1).
 type Templates interface {
 	Have(ctx context.Context, t spec.TemplatePlan) (bool, error)

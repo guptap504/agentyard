@@ -308,6 +308,17 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 		if err != nil {
 			return
 		}
+		if p.Worker != nil && p.Worker.Staged {
+			r, ok := vmd.(driver.RootExec)
+			if !ok {
+				err = fmt.Errorf("%s: a staged worker workspace needs smolvm", name)
+				return
+			}
+			if err = r.ExecRoot(ctx, name, spec.WorkerChown); err != nil {
+				err = fmt.Errorf("handing the worker's workspace in %s to the agent user: %w", name, err)
+				return
+			}
+		}
 		rep.OK(progress.StepVM, vmMsg, vdetail)
 		if c := p.Container; c != nil {
 			rep.Info(progress.StepVM, "mounts: "+strings.Join(c.Mounts, ", "), map[string]any{"mounts": c.Mounts})

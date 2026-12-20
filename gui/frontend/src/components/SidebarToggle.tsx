@@ -21,8 +21,9 @@ export function SidebarToggle() {
             aria-label={open ? "Hide the sidebar" : "Show the sidebar"}
             aria-expanded={open}
             className={cn(
-              "fixed top-2 z-30 flex size-7 items-center justify-center rounded-md text-muted-foreground transition-[left] duration-200 ease-linear hover:bg-accent/60 hover:text-foreground [--wails-draggable:no-drag]",
-              open ? "left-[calc(var(--sidebar-width)-2.25rem)]" : isMac ? "left-[78px]" : "left-2",
+              "fixed z-30 flex size-7 items-center justify-center rounded-md text-muted-foreground transition-[left] duration-200 ease-linear hover:bg-accent/60 hover:text-foreground [--wails-draggable:no-drag]",
+              isMac ? "top-3" : "top-2", // centred on macOS's window buttons, 26pt down
+              open ? "left-[calc(var(--sidebar-width)-2.25rem)]" : isMac ? "left-[92px]" : "left-2",
             )}
           />
         }

@@ -15,6 +15,9 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
+// debugLights reports where macOS draws the window's buttons (debug_darwin.go).
+var debugLights func(application.Window) string
+
 // A test hook, built only with -tags debug: $AGENTYARD_GUI_DEBUG_SOCK is a
 // Unix socket where POST /eval runs a JS expression in the window and
 // answers with its JSON value, so a test can drive the app from a shell.
@@ -45,6 +48,10 @@ func init() {
 		}
 		os.Chmod(path, 0o600)
 		go http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/lights" && debugLights != nil { // macOS's window buttons, where they are
+				io.WriteString(w, debugLights(win())+"\n")
+				return
+			}
 			js, _ := io.ReadAll(r.Body)
 			mu.Lock()
 			next++

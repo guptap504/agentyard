@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { dot, groups, inboxCount, status, tone, toneText } from "@/lib/agents";
 import { attention, agents, set, show, useStore } from "@/lib/store";
 import { label } from "@/lib/keys";
-import type { Agent } from "@/lib/api";
+import { isMac, type Agent } from "@/lib/api";
 import { AgentMenu } from "./AgentMenu";
 import { DaemonStatus } from "./DaemonStatus";
 
@@ -43,31 +43,36 @@ export function AppSidebar() {
   if (!gs.some((g) => g.host === "")) gs.unshift({ host: "", agents: [] });
   for (const l of links) if (l.host && !gs.some((g) => g.host === l.host)) gs.push({ host: l.host, agents: [] });
 
+  const needs = (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            onClick={() => attention(list)}
+            className="rounded-full bg-amber-400/90 px-2 py-0.5 text-xs font-medium text-black hover:bg-amber-300"
+          />
+        }
+      >
+        {need} need{need === 1 ? "s" : ""} you
+      </TooltipTrigger>
+      <TooltipContent>
+        Go to the next agent that needs you <Kbd>{label("attention")}</Kbd>
+      </TooltipContent>
+    </Tooltip>
+  );
   return (
     <Sidebar variant="sidebar" collapsible="offcanvas">
-      <SidebarHeader className="pt-10">
-        <div className="flex items-center justify-between px-2">
-          <button onClick={() => show({ kind: "home" })} className="text-sm font-semibold tracking-tight [--wails-draggable:no-drag]" title="Agents">
+      {/* The title sits on the top row, centred on the toggle (SidebarToggle);
+          on macOS after the window's buttons, so "needs you" gets a row
+          of its own under it there. */}
+      <SidebarHeader className={cn("pr-10 [--wails-draggable:drag]", isMac ? "pt-4" : "pt-3")}>
+        <div className={cn("flex items-center justify-between px-2", isMac && "pl-[84px]")}>
+          <button onClick={() => show({ kind: "home" })} className="h-5 text-sm font-semibold tracking-tight [--wails-draggable:no-drag]" title="Agents">
             agentyard
           </button>
-          {need > 0 && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <button
-                    onClick={() => attention(list)}
-                    className="rounded-full bg-amber-400/90 px-2 py-0.5 text-xs font-medium text-black hover:bg-amber-300"
-                  />
-                }
-              >
-                {need} need{need === 1 ? "s" : ""} you
-              </TooltipTrigger>
-              <TooltipContent>
-                Go to the next agent that needs you <Kbd>{label("attention")}</Kbd>
-              </TooltipContent>
-            </Tooltip>
-          )}
+          {need > 0 && !isMac && needs}
         </div>
+        {need > 0 && isMac && <div className="px-2">{needs}</div>}
       </SidebarHeader>
 
       <SidebarContent>

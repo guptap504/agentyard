@@ -167,10 +167,17 @@ p,
     background-color: transparent !important;
 }
 
+/* On macOS the top bar is the system toolbar's height (52pt), so what's
+   in it is centred on the window's buttons (their centre is 26pt down). */
+[data-platform="mac"] [data-view-header] {
+  height: 3.25rem;
+}
+
 /* With the sidebar hidden, a view's header leaves room at its left for
-   the sidebar toggle, and on macOS for the window's buttons too. */
+   the sidebar toggle, and on macOS for the window's buttons too (they end
+   at 79pt; the toggle sits 13pt after them). */
 [data-sidebar-hidden="mac"] [data-view-header] {
-  padding-left: 7.25rem;
+  padding-left: 8.5rem;
 }
 [data-sidebar-hidden="other"] [data-view-header] {
   padding-left: 2.75rem;

@@ -91,8 +91,11 @@ func appMenu(app *application.App) *application.Menu {
 		{"Previous Window", "prev-window"},
 		{"New Shell", "new-shell"},
 		{"Close Tab", "close-window"},
+		{"Agents", "view-home"},
 		{"Messages", "view-messages"},
 		{"Activity", "view-activity"},
+		{"Peers", "view-peers"},
+		{"Machines", "view-machines"},
 	} {
 		a := it.action
 		g.Add(it.label).OnClick(func(*application.Context) { app.Event.Emit("nav", a) })

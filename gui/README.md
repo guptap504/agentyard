@@ -37,7 +37,7 @@ The app starts the daemon with the agentyard CLI. It looks for it in this order:
 | ⌘T | Ctrl+Shift+T | a new shell in the agent's VM |
 | ⌘W | Ctrl+Shift+W | close the shell tab on screen (not the agent's own window) |
 | ⌘⌫ | Ctrl+Shift+` | back to where you were |
-| ⌘⇧M, ⌘⇧E | Ctrl+Shift+M, E | Messages, Activity |
+| ⌘⇧A, ⌘⇧M, ⌘⇧E, ⌘⇧P, ⌘⇧H | Ctrl+Shift+A, M, E, P, H | the top bar's views: Agents, Messages, Activity, Peers, Machines (again: back to Agents) |
 | ⌘N | Ctrl+Shift+N | add a project |
 | ⌘B | Ctrl+Shift+B | the sidebar |
 

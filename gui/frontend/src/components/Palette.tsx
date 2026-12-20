@@ -93,10 +93,10 @@ export function Palette() {
               value="peers who may message whom"
               onSelect={run(() => show({ kind: "peers" }))}
             >
-              <PeersIcon /> Peers
+              <PeersIcon /> Peers <CommandShortcut>{label("view-peers")}</CommandShortcut>
             </CommandItem>
             <CommandItem value="machines hosts remotes ssh" onSelect={run(() => show({ kind: "machines" }))}>
-              <MachineIcon /> Machines
+              <MachineIcon /> Machines <CommandShortcut>{label("view-machines")}</CommandShortcut>
             </CommandItem>
             <CommandItem value="add a machine host remote ssh devbox" onSelect={run(() => set({ machineAdd: {} }))}>
               <AddMachineIcon /> Add a machine…

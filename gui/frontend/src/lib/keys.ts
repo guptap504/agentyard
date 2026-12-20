@@ -15,8 +15,11 @@ export type Action =
   | "new-shell"
   | "close-window"
   | "back"
+  | "view-home"
   | "view-messages"
   | "view-activity"
+  | "view-peers"
+  | "view-machines"
   | "add-project"
   | `window-${number}`;
 
@@ -53,10 +56,17 @@ export function actionOf(e: KeyboardEvent): Action | null {
       return "close-window";
     case k === "Backspace" || (e.code === "Backquote" && !isMac):
       return "back";
+    // The top bar's views, ⌘⇧ and a letter (Ctrl+Shift elsewhere).
+    case k === "a" && (!isMac || e.shiftKey):
+      return "view-home";
     case k === "m" && (!isMac || e.shiftKey):
       return "view-messages";
     case k === "e" && (!isMac || e.shiftKey):
       return "view-activity";
+    case k === "p" && (!isMac || e.shiftKey):
+      return "view-peers";
+    case k === "h" && (!isMac || e.shiftKey):
+      return "view-machines";
     case k === "n" && (!isMac || !e.shiftKey):
       return "add-project";
   }
@@ -99,10 +109,16 @@ export function label(a: Action): string {
       return m + "W";
     case "back":
       return isMac ? "⌘⌫" : "Ctrl+Shift+`";
+    case "view-home":
+      return sm + "A";
     case "view-messages":
       return sm + "M";
     case "view-activity":
       return sm + "E";
+    case "view-peers":
+      return sm + "P";
+    case "view-machines":
+      return sm + "H";
     case "add-project":
       return m + "N";
     default: {

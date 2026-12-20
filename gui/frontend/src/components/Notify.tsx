@@ -126,12 +126,18 @@ export function runAction(a: Action) {
       else if (w) act("Closing " + (w.label || "the shell"), () => closeWindow(v.agent, w.id));
       break;
     }
+    // Like the top bar's buttons: a view's key again goes back to Agents.
+    case "view-home":
+      show({ kind: "home" });
+      break;
     case "view-messages":
-      show({ kind: "messages" });
-      break;
     case "view-activity":
-      show({ kind: "activity" });
+    case "view-peers":
+    case "view-machines": {
+      const kind = a.slice("view-".length) as "messages" | "activity" | "peers" | "machines";
+      show(getState().view.kind === kind ? { kind: "home" } : { kind });
       break;
+    }
     case "add-project":
       set({ addOpen: true, addHost: "" });
       break;

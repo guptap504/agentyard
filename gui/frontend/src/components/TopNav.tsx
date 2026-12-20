@@ -4,7 +4,9 @@
 import type { LucideIcon } from "lucide-react";
 import { ActivityIcon, MachineIcon, MessagesIcon, PeersIcon, YardIcon } from "@/components/icons";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
+import { label as keyLabel, type Action } from "@/lib/keys";
 import { show, useStore } from "@/lib/store";
 
 type Kind = "home" | "messages" | "activity" | "peers" | "machines";
@@ -70,6 +72,7 @@ export function TopNav({ className }: { className?: string }) {
             </TooltipTrigger>
             <TooltipContent>
               <span className="font-medium">{label}</span> · {tip}
+              <Kbd className="ml-1.5">{keyLabel(`view-${kind}` as Action)}</Kbd>
             </TooltipContent>
           </Tooltip>
         );

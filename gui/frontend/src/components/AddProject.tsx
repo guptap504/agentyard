@@ -14,6 +14,27 @@ import { ErrorBox, Note, OptionSelect, PickChips, Row, Section } from "./fields"
 import { NoIsolation, isolationOf, keyRefProblem, needsAuth, sandboxLabel, useMachine } from "./setup";
 import { PYTHON, PYTHON_AUTO, SettingsTabs } from "./SettingsTabs";
 
+const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+// sanitizeName is config.SanitizeName: a folder's name as an agent's
+// (lowercase; anything else becomes one dash; at most 40 characters).
+export function sanitizeName(s: string): string {
+  let out = "";
+  let dash = false;
+  for (const r of s.toLowerCase()) {
+    if ((r >= "a" && r <= "z") || (r >= "0" && r <= "9")) {
+      out += r;
+      dash = false;
+    } else if (!dash && out.length > 0) {
+      out += "-";
+      dash = true;
+    }
+  }
+  out = out.replace(/-$/, "");
+  if (out.length > 40) out = out.slice(0, 40).replace(/-$/, "");
+  return out;
+}
+
 const AUTH_LABEL: Record<string, string> = {
   "": "reuse this machine's login",
   reuse: "reuse this machine's login",
@@ -125,10 +146,21 @@ export function AddProject() {
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
   const hostNames = useStore((s) => (s.snap?.links ?? []).map((l) => l.host));
-  // The name it gets: the one typed, else the folder's (as the backend
-  // makes it); a machine's name is never an agent's.
-  const wanted = (name.trim() || path.trim().replace(/\/+$/, "").split("/").pop() || "").toLowerCase();
-  const nameClash = wanted && hostNames.includes(wanted) ? `${wanted} is a machine's name: give the agent another, such as ${wanted}-app.` : "";
+  // The name it gets: the one typed, else the folder's, made into a name
+  // as the backend makes it (config.SanitizeName); a machine's name and
+  // another agent's on the same machine are taken.
+  const fromFolder = sanitizeName(path.trim().replace(/\/+$/, "").split("/").pop() || "");
+  const wanted = name.trim() || fromFolder;
+  const takenHere = all.some((a) => a.name === wanted && (a.host ?? "") === host);
+  const nameClash = !wanted
+    ? ""
+    : !NAME.test(wanted)
+      ? "Lowercase letters, digits and dashes, up to 40, starting with a letter or digit."
+      : hostNames.includes(wanted)
+        ? `${wanted} is a machine's name: give the agent another, such as ${wanted}-app.`
+        : takenHere
+          ? `${wanted} is already an agent${host ? ` on ${host}` : ""}: give this one another name, such as ${wanted}-2.`
+          : "";
   const [peers, setPeers] = useState<string[]>([]);
   // The toolchains it gets: the folder's to start with, until you change them.
   const [tools, setTools] = useState<string[]>([]);
@@ -313,8 +345,22 @@ export function AddProject() {
             )}
           </div>
         </Row>
-        <Row label="Name" icon={Tag} hint={nameClash ? <span className="text-red-700 dark:text-red-300">{nameClash}</span> : "How other agents and the CLI address it."}>
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="the folder's name" aria-invalid={!!nameClash} />
+        <Row
+          label="Name"
+          icon={Tag}
+          hint={
+            nameClash ? (
+              <span className="text-red-700 dark:text-red-300">{nameClash}</span>
+            ) : !name.trim() && fromFolder ? (
+              <>
+                Left empty, it's <span className="font-mono">{fromFolder}</span>, from the folder. How other agents and the CLI address it.
+              </>
+            ) : (
+              "How other agents and the CLI address it. Left empty: the folder's name."
+            )
+          }
+        >
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={fromFolder || "the folder's name"} aria-invalid={!!nameClash} />
         </Row>
         {others.length > 0 && !host && (
           <Row group label="Peers" icon={PeersIcon} hint="It and these may message each other, both ways. Change it later in Peers.">

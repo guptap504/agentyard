@@ -1070,7 +1070,7 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
 - [x] **Tool layers** (`internal/layer`, P13, P14). Claude at its pinned version and the toolchains `detect` proposes (Go, Node, pnpm, yarn, Rust, Python, uv) are read-only shared folders under `~/.agentyard/layers`, not template content (§2.1). `agentyard detect <project> --apply` moves an older entry's own `curl` lines to layers. `spec` shows each layer and its fill, `build` and `up` say what's filled and what's missing, and `clean` removes unused ones.
   - **Live run (e2e, Haiku):** the cold build (template, then Claude, then Go) took 93 s. The second project needed nothing (0.02 s). `up` reached idle in 1 s, VM creation included. Inside the VM, Claude ran `go version` from the layers, and a login shell had both on its `PATH`. 17,390 Go paths came through the Mac's virtiofs unchanged.
   - **Not yet tried:** `rex: vm` (its login drop keeps the environment, so `AGENTYARD_PATH` should survive), pnpm and yarn fills, an x86_64 host, and Windows.
-- [ ] Codex harness, `agentyard move` (needs a Linux host), Windows.
+- [ ] Codex harness, `agentyard move` (needs a Linux host), Windows on arm64.
 - **Checked with real Claude (haiku) on 2026-12-18**, through the A2A endpoint with curl as the outside client:
   - **ephemeral backend:** a worker committed and landed `agentyard/t-2` in 29 s, with its tests passing. Your checkout stayed on main, and the VM and clone were removed.
   - **pause / kill / resume:** the task was held as `paused`, kill cancelled it, and no worker started after resume.

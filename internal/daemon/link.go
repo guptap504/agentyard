@@ -200,6 +200,49 @@ func (d *Daemon) control(ctx context.Context, host, method string, params, resul
 	return json.Unmarshal(res, result)
 }
 
+// SendFromUser is a task from you: to one of this host's agents, or to
+// one on a host this daemon dials, whose daemon takes it as from its
+// user (the link takes control calls only from the host that dials in).
+// The task lives on that host: its id here is that host's with @host
+// (t-4@devbox), which TaskDetail reads there.
+func (d *Daemon) SendFromUser(to, message string) (wire.Task, error) {
+	host, name, ok := d.remoteAgent(to)
+	if !ok {
+		return d.Broker.SendFromUser(to, message)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var t wire.Task
+	if err := d.control(ctx, host, "send", control.SendParams{To: name, Message: message}, &t); err != nil {
+		if strings.Contains(err.Error(), "unknown control method") {
+			return wire.Task{}, fmt.Errorf("%s's agentyard is older than this one and takes no tasks from here: update it in Machines (or agentyard host add %s again)", host, host)
+		}
+		return wire.Task{}, err
+	}
+	t.TaskID, t.To = t.TaskID+"@"+host, to
+	return t, nil
+}
+
+// TaskDetail is a task in full: one of this host's, or (t-4@devbox) one
+// you sent to an agent on a host this daemon dials.
+func (d *Daemon) TaskDetail(id string) (wire.Task, error) {
+	tid, host, remote := strings.Cut(id, "@")
+	if !remote || d.Broker.Mesh().Host(host) == nil {
+		return d.Broker.TaskDetail(id)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var t wire.Task
+	if err := d.control(ctx, host, "task", control.TaskParams{TaskID: tid}, &t); err != nil {
+		return wire.Task{}, err
+	}
+	t.TaskID = id
+	if t.To != "" && !strings.Contains(t.To, "@") {
+		t.To += "@" + host
+	}
+	return t, nil
+}
+
 // openRemote is agentyard open for an agent on another host: its daemon
 // opens the session there, on that host's Rex server.
 func (d *Daemon) openRemote(ctx context.Context, host, name string) (control.OpenResult, error) {
@@ -349,6 +392,25 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		l.d.log.Info("links: "+host+" starts "+strings.Join(ap.Agents, ", "), "host", host)
 		res, err := l.d.Up(ctx, ap.Agents)
 		return control.AgentsResult{Agents: res}, err
+	case "send":
+		var sp control.SendParams
+		if err := json.Unmarshal(p.Params, &sp); err != nil {
+			return nil, err
+		}
+		if strings.Contains(sp.To, "@") {
+			return nil, errors.New("send from another host names an agent of this one")
+		}
+		l.d.log.Info("links: "+host+"'s user sends a task to "+sp.To, "host", host)
+		return l.d.Broker.SendFromUser(sp.To, sp.Message)
+	case "task":
+		var tp control.TaskParams
+		if err := json.Unmarshal(p.Params, &tp); err != nil {
+			return nil, err
+		}
+		if strings.Contains(tp.TaskID, "@") {
+			return nil, errors.New("task from another host names a task of this one")
+		}
+		return l.d.Broker.TaskDetail(tp.TaskID)
 	case "stop", "restart":
 		var ap control.AgentParams
 		if err := json.Unmarshal(p.Params, &ap); err != nil {

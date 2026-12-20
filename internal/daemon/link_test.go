@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/broker"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/driver"
@@ -159,6 +160,22 @@ peers:
 		lb, _ := b.d.Broker.Live(ctx)
 		return lb["y"].State == "idle"
 	})
+	// A task from you to y@b: B takes it as from its user, and the task
+	// is B's.
+	st, err := a.d.SendFromUser("y@b", "Check the loss curve.")
+	id, sentTo, _ := strings.Cut(st.TaskID, "@")
+	if err != nil || st.To != "y@b" || sentTo != "b" {
+		t.Errorf("send to y@b = %+v, %v", st, err)
+	} else if bt, err := b.d.Broker.TaskDetail(id); err != nil || bt.To != "y" || bt.From != broker.UserSender || bt.Message != "Check the loss curve." {
+		t.Errorf("on B, %s = %+v, %v", id, bt, err)
+	}
+	// Read back from A by its id here.
+	if at, err := a.d.TaskDetail(st.TaskID); err != nil || at.TaskID != st.TaskID || at.To != "y@b" || at.Message != "Check the loss curve." {
+		t.Errorf("task %s on A = %+v, %v", st.TaskID, at, err)
+	}
+	if _, err := b.d.SendFromUser("x@a", "From B's user."); err == nil {
+		t.Error("B sent a task as A's user, over a link A dialed")
+	}
 	if raw, err := a.d.Manage(ctx, "b", "echo", json.RawMessage(`{"x":1}`)); err != nil || !strings.Contains(string(raw), `"x":1`) {
 		t.Errorf("manage: %s, %v", raw, err)
 	}

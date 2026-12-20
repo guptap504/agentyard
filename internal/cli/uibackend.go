@@ -133,6 +133,7 @@ func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 		return s
 	}
 	s.Warnings = append(s.Warnings, m.Warnings...)
+	s.Warnings = append(s.Warnings, env.sharedNames(m)...)
 	specs, err := spec.ResolveAll(m)
 	if err != nil {
 		s.Err = err
@@ -487,10 +488,7 @@ func (b *uiBackend) PlanAdd(ctx context.Context, req ui.AddRequest) (ui.AddPlan,
 	if err != nil {
 		return ui.AddPlan{}, err
 	}
-	out := ui.AddPlan{Request: req, Dir: p.Dir, Name: p.Name, Already: p.Already, Init: p.Entry.Init, Egress: p.Entry.Egress, Opaque: p}
-	if p.Already != "" {
-		return out, nil
-	}
+	out := ui.AddPlan{Request: req, Dir: p.Dir, Name: p.Name, Init: p.Entry.Init, Egress: p.Entry.Egress, Opaque: p}
 	switch tp := p.Tool; {
 	case !req.Detect:
 		out.Skipped = "not detected (you chose skip)"
@@ -768,6 +766,9 @@ func (b *uiBackend) AddOrchestrator(ctx context.Context, req ui.OrchestratorRequ
 	}
 	if m, err := config.LoadMesh(b.meshFile(), b.env.UserHome); err == nil && m.Orchestrator(req.Name) != nil {
 		return fmt.Errorf("there's an orchestrator %s already", req.Name)
+	}
+	if err := b.env.nameElsewhere(req.Name); err != nil {
+		return err
 	}
 	err := config.SetOrchestrator(b.meshFile(), b.env.UserHome, req.Name, config.OrchestratorEntry{
 		Coordinates: req.Coordinates, Harness: req.Harness, Model: req.Model, Isolation: req.Isolation, Description: req.Description,

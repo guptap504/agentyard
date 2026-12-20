@@ -50,10 +50,6 @@ func runAdd(args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	if plan.Already != "" {
-		fmt.Fprintf(env.Stdout, "%s is already in the mesh as %s (agentyard spec %s shows it)\n", config.AbbrevPath(plan.Dir, env.UserHome), plan.Already, plan.Already)
-		return nil
-	}
 	peered, err := env.applyAdd(plan)
 	if err != nil {
 		return err
@@ -78,7 +74,6 @@ type addRequest struct {
 // detection found and the mesh.yaml entry that results.
 type addPlan struct {
 	Dir, Name string
-	Already   string    // the folder is already registered under this name: nothing to do
 	Tool      *toolPlan // nil: detection didn't run
 	Entry     config.Entry
 	Peers     []string
@@ -148,10 +143,7 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 	name := req.Name
 	for _, p := range m.Projects {
 		if p.Host == "" && p.Path == dir {
-			if name != "" && name != p.Name {
-				return addPlan{}, fmt.Errorf("%s is already registered as %s (one folder, one agent: agentyard remove %s first to rename it)", config.AbbrevPath(dir, env.UserHome), p.Name, p.Name)
-			}
-			return addPlan{Dir: dir, Name: p.Name, Already: p.Name}, nil
+			return addPlan{}, fmt.Errorf("%s is already project %s's folder, and a folder has one agent: open %s, or agentyard remove %s first to add it again", config.AbbrevPath(dir, env.UserHome), p.Name, p.Name, p.Name)
 		}
 	}
 	if name == "" {
@@ -168,6 +160,9 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 	}
 	if why := m.HostNameTaken(name); why != "" {
 		return addPlan{}, errors.New(why)
+	}
+	if err := env.nameElsewhere(name); err != nil {
+		return addPlan{}, err
 	}
 	for _, p := range req.Peers {
 		if p == name {

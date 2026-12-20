@@ -67,6 +67,11 @@ func runStatus(ctx context.Context, args []string, env Env) error {
 		return json.NewEncoder(env.Stdout).Encode(statusOutput{DaemonRunning: true, Status: st, Disk: du})
 	}
 	writeStatus(env.Stdout, st, du, env.UserHome)
+	if m, err := env.loadMesh(); err == nil {
+		for _, w := range env.sharedNames(m) {
+			fmt.Fprintln(env.Stdout, "warning: "+w)
+		}
+	}
 	return nil
 }
 
@@ -164,6 +169,9 @@ func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
 	}
 	fmt.Fprintln(env.Stdout, "daemon: not running (it starts on demand: agentyard up, open or restart)")
 	writeDisk(env.Stdout, du)
+	for _, w := range env.sharedNames(m) {
+		fmt.Fprintln(env.Stdout, "warning: "+w)
+	}
 	if len(specs) == 0 {
 		fmt.Fprintln(env.Stdout, "\nno agents yet: agentyard add <path>")
 		return nil

@@ -271,7 +271,7 @@ type AddPlan struct {
 	Request AddRequest
 	Dir     string   // absolute
 	Name    string   // the name it gets
-	Already string   // the folder is already in the mesh under this name
+	Already string   // only from an older agentyard on another machine: the folder is this project's (now an error)
 	Found   []string // what detection found, such as "Go 1.27"
 	Skipped string   // why detection didn't run
 	Init    []string // the entry's init commands

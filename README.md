@@ -4,6 +4,8 @@
 
 [![CI](https://github.com/guptap504/agentyard/actions/workflows/ci.yml/badge.svg)](https://github.com/guptap504/agentyard/actions/workflows/ci.yml)
 
+**Docs: [the agentyard wiki](https://github.com/guptap504/agentyard/wiki)**: [install](https://github.com/guptap504/agentyard/wiki/Install), [quick start](https://github.com/guptap504/agentyard/wiki/Quick-start), [the app](https://github.com/guptap504/agentyard/wiki/The-app), and every command and setting. This README is the developer's view.
+
 agentyard runs a coding agent for each of your projects (Claude Code first), each in its own isolation: a **smolvm** microVM, a rootless **gVisor** sandbox, a **dev container**, or none, whichever the machine can run, chosen per agent. Agents run on your computer and on other machines over ssh, set up as your user with no root. Each is bound to one project folder in that project's **Rex** session, and they hand work to each other safely, on one machine or across machines. agentyard is the identity, delivery and policy layer between them; Rex is the terminal multiplexer, and the sandboxes are smolvm, gVisor and Docker or Podman.
 
 **Sessions are persistent.** Every agent's windows are terminals in a Rex session, held by the Rex server, not by the app. Quit the app, restart the daemon or close Rex.app, and the agent, its shells and whatever runs in them carry on; reopen the app (or `agentyard attach`, or Rex.app) and they're where you left them. Only a stop (below) ends one.
@@ -166,6 +168,8 @@ bin/agentyard rollback backend t-1   # put backend's folder back to before task 
 bin/agentyard stop backend           # its in-flight tasks fail back to their senders as "stopped by user"
 bin/agentyard down                   # stop every agent, then the daemon
 ```
+
+**One folder, one agent; names unique on a machine.** A folder that's already a project can't be added again: `add`, the app and an orchestrator all refuse it and say which project it is. An agent's sandbox is named after it (`<name>-agent`) in smolvm's, gVisor's and Docker's namespaces, which are per user, not per agentyard home. So a new agent can't take a name another home of yours on the same machine has; the refusal names that home. Homes list themselves in `~/.agentyard/homes` when their daemon starts or they add an agent. A name already shared by two homes isn't broken: `status` and the app warn, and whichever starts second is refused ("belongs to another agentyard home"). The same name on two machines is fine (`api`, `api@devbox`).
 
 **Orchestrators.** An orchestrator is an agent with no project of its own: it gets no copy of the projects it coordinates, so it can coordinate any number of them. It asks their agents about their code, plans across them, and sends each agent its part. Add one in the app (the lead icon by the sidebar's **+**, or ⌘K › Add an orchestrator…: its projects, agent, model and sandbox; never unisolated), or in `mesh.yaml` as `orchestrator: { lead: { coordinates: [backend, frontend] } }`. A link from it in Peers (or `agentyard peer lead docs`) makes a project one of its own; a link to it goes one way only, since it takes tasks from you alone.
 

@@ -360,11 +360,11 @@ func TestAddRemove(t *testing.T) {
 		"next: agentyard open api\n"; f.out.String() != want {
 		t.Errorf("add with requests:\n%s\nwant\n%s", f.out, want)
 	}
-	if code := f.run("add", "~/code/backend", "--name", "be2"); code != 1 || !strings.Contains(f.err.String(), "already registered as backend") {
-		t.Errorf("duplicate path: exit %d %q", code, f.err)
-	}
-	if code := f.run("add", "~/code/backend"); code != 0 || f.out.String() != "~/code/backend is already in the mesh as backend (agentyard spec backend shows it)\n" {
-		t.Errorf("re-adding a registered path: exit %d %q %q", code, f.out, f.err)
+	// A folder has one agent: adding it again is refused, whatever the name.
+	for _, args := range [][]string{{"add", "~/code/backend", "--name", "be2"}, {"add", "~/code/backend"}} {
+		if code := f.run(args...); code != 1 || f.err.String() != "agentyard: ~/code/backend is already project backend's folder, and a folder has one agent: open backend, or agentyard remove backend first to add it again\n" {
+			t.Errorf("%v: exit %d %q", args, code, f.err)
+		}
 	}
 	if code := f.run("add", "~/nope"); code != 1 || f.err.String() != "agentyard: no folder at ~/nope\n" {
 		t.Errorf("missing folder: exit %d %q", code, f.err)

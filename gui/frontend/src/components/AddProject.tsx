@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Svc, errText, type AddPlan, type Settings } from "@/lib/api";
 import { agents, openAgent, set, show, useStore } from "@/lib/store";
-import { ErrorBox, Note, OptionSelect, PickChips, Row, Section } from "./fields";
+import { ErrorBox, OptionSelect, PickChips, Row, Section } from "./fields";
 import { NoIsolation, isolationOf, keyRefProblem, needsAuth, sandboxLabel, useMachine } from "./setup";
 import { PYTHON, PYTHON_AUTO, SettingsTabs } from "./SettingsTabs";
 
@@ -272,7 +272,7 @@ export function AddProject() {
     }
   };
   const add = async () => {
-    if (!plan || plan.already || busy) return;
+    if (!plan || busy) return;
     setBusy(true);
     const n = host ? `${plan.name}@${host}` : plan.name;
     try {
@@ -421,11 +421,6 @@ export function AddProject() {
               />
             ) : (
               <div className="space-y-4 text-sm">
-                {plan.already && (
-                  <Note tone="warn" icon={AlertTriangle} title="Already in the mesh">
-                    This folder is already in the mesh as {plan.already}.
-                  </Note>
-                )}
                 <dl className="grid grid-cols-[8.5rem_1fr] gap-x-4 gap-y-2">
                   <Fact label="Folder">
                     <span className="font-mono text-xs select-text">{plan.dir}</span>
@@ -480,7 +475,7 @@ export function AddProject() {
                 <Button type="button" variant="ghost" onClick={() => setPlan(null)} disabled={busy} className="mr-auto">
                   <ArrowLeft /> Back
                 </Button>
-                <Button type="submit" disabled={busy || !!plan.already}>
+                <Button type="submit" disabled={busy}>
                   {busy && <Loader2 className="animate-spin" />} Add and start {plan.name}
                 </Button>
               </>

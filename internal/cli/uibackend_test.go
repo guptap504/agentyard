@@ -54,10 +54,8 @@ func TestUIBackendNoDaemon(t *testing.T) {
 	if err := b.Add(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.PlanAdd(ctx, ui.AddRequest{Path: "~/code/ops"}); err != nil {
-		t.Fatal(err)
-	} else if again, _ := b.PlanAdd(ctx, ui.AddRequest{Path: "~/code/ops"}); again.Already != "ops" {
-		t.Errorf("re-adding: %+v", again)
+	if _, err := b.PlanAdd(ctx, ui.AddRequest{Path: "~/code/ops"}); err == nil || !strings.Contains(err.Error(), "already project ops's folder") {
+		t.Errorf("re-adding: %v", err)
 	}
 	s = b.Snapshot(ctx)
 	if !slices.Contains(s.Peers["ops"], "backend") || !slices.Contains(s.Peers["backend"], "ops") {

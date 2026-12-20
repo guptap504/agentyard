@@ -50,9 +50,6 @@ func (o orchAdmin) AddProject(ctx context.Context, p wire.AddProjectParams) (str
 	if err != nil {
 		return "", err
 	}
-	if plan.Already != "" {
-		return "", fmt.Errorf("that folder is already project %s", plan.Already)
-	}
 	if err := o.b.Add(ctx, plan); err != nil {
 		return "", err
 	}

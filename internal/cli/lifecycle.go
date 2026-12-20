@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/guptap504/agentyard/internal/buildid"
+	"github.com/guptap504/agentyard/internal/config"
 	"maps"
 	"os"
 	"os/exec"
@@ -87,6 +88,9 @@ func runDaemon(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return usagef("%v", err)
 	}
+	// List this home, so agents added in another home can't take its
+	// agents' names (their sandboxes would share a name).
+	_ = config.RegisterHome(env.UserHome, env.dir())
 	return daemon.Run(ctx, daemon.Options{
 		Dir: env.dir(), UserHome: env.UserHome, RexServer: *server, TZ: env.TZ, Getenv: env.Getenv, Log: env.Stderr,
 		LogTTY: env.ErrTTY, LogColor: color, Version: Version,

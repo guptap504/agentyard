@@ -468,7 +468,7 @@ func (s *Service) PlanAdd(req AddRequest) (AddPlan, error) {
 	s.mu.Lock()
 	s.plans[tok] = p
 	s.mu.Unlock()
-	return AddPlan{Token: tok, Dir: p.Dir, Name: p.Name, Already: p.Already, Found: p.Found, Skipped: p.Skipped,
+	return AddPlan{Token: tok, Dir: p.Dir, Name: p.Name, Found: p.Found, Skipped: p.Skipped,
 		Init: p.Init, Egress: p.Egress, YAML: p.YAML, Note: p.Note}, nil
 }
 

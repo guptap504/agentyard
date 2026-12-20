@@ -149,7 +149,6 @@ type AddPlan struct {
 	Token   string   `json:"token"`
 	Dir     string   `json:"dir"`
 	Name    string   `json:"name"`
-	Already string   `json:"already"` // the folder is already in the mesh under this name
 	Found   []string `json:"found"`   // what detection found, such as "Go 1.27"
 	Skipped string   `json:"skipped"` // why detection didn't run
 	Init    []string `json:"init"`

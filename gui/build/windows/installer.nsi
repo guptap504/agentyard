@@ -1,0 +1,103 @@
+; agentyard's Windows installer, made by scripts/release-installer.sh:
+;   makensis -DVERSION=0.3.2 -DNUMVERSION=0.3.2 -DSRC=<install root>
+;            -DICON=<icon.ico> -DPATHPS=<path.ps1> -DOUT=<setup.exe>
+; Per user, with no admin: %LOCALAPPDATA%\Programs\agentyard holds the
+; uninstaller and app\, the release's install root (the zip's agentyard\),
+; which the self-updater replaces as a whole. A Start menu entry, an entry
+; in Settings > Apps (HKCU), and, if ticked, app\ on the user's PATH for
+; the agentyard command.
+Unicode true
+ManifestDPIAware true
+RequestExecutionLevel user
+SetCompressor /SOLID lzma
+
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+!include "FileFunc.nsh"
+!include "WinMessages.nsh"
+
+!define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\agentyard"
+
+Name "agentyard"
+OutFile "${OUT}"
+; Always here: the uninstaller removes this folder whole, so it's never
+; one the user picked that holds anything else.
+InstallDir "$LOCALAPPDATA\Programs\agentyard"
+BrandingText "agentyard ${VERSION}"
+
+VIProductVersion "${NUMVERSION}.0"
+VIAddVersionKey "ProductName" "agentyard"
+VIAddVersionKey "CompanyName" "agentyard"
+VIAddVersionKey "FileDescription" "agentyard installer"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "FileVersion" "${NUMVERSION}"
+VIAddVersionKey "LegalCopyright" "Copyright (c) Prashant Gupta. MIT licence."
+
+!define MUI_ICON "${ICON}"
+!define MUI_UNICON "${ICON}"
+!define MUI_ABORTWARNING
+!define MUI_COMPONENTSPAGE_NODESC
+!define MUI_FINISHPAGE_RUN "$INSTDIR\app\agentyard-gui.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Open agentyard"
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_COMPONENTS
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+; path runs path.ps1 (add or del) on the user's own PATH for app\, then
+; tells running programs the environment changed.
+!macro path mode
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\path.ps1" "${PATHPS}"
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\path.ps1" ${mode} "$INSTDIR\app"'
+  Pop $0
+  SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
+!macroend
+
+Section "agentyard" SecApp
+  SectionIn RO
+  ; A new version replaces app\ whole, as the self-updater does; files of a
+  ; running agentyard can't be replaced.
+  RMDir /r "$INSTDIR\app"
+  ${If} ${FileExists} "$INSTDIR\app\*.*"
+    MessageBox MB_ICONSTOP|MB_OK "agentyard is running. Quit it (and its daemon) and run the installer again." /SD IDOK
+    Abort
+  ${EndIf}
+  SetOutPath "$INSTDIR\app"
+  File /r "${SRC}\*"
+  SetOutPath "$INSTDIR"
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  CreateShortcut "$SMPROGRAMS\agentyard.lnk" "$INSTDIR\app\agentyard-gui.exe" "" "$INSTDIR\app\agentyard-gui.exe" 0
+  WriteRegStr HKCU "${UNINST}" "DisplayName" "agentyard"
+  WriteRegStr HKCU "${UNINST}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNINST}" "Publisher" "Prashant Gupta"
+  WriteRegStr HKCU "${UNINST}" "URLInfoAbout" "https://prashgu.pt/agentyard/"
+  WriteRegStr HKCU "${UNINST}" "DisplayIcon" "$INSTDIR\app\agentyard-gui.exe"
+  WriteRegStr HKCU "${UNINST}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNINST}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKCU "${UNINST}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  WriteRegDWORD HKCU "${UNINST}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINST}" "NoRepair" 1
+  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  WriteRegDWORD HKCU "${UNINST}" "EstimatedSize" $0
+SectionEnd
+
+Section "Add the agentyard command to PATH" SecPath
+  !insertmacro path add
+SectionEnd
+
+Section "Uninstall"
+  !insertmacro path del
+  Delete "$SMPROGRAMS\agentyard.lnk"
+  DeleteRegKey HKCU "${UNINST}"
+  ; The app, the uninstaller, and what updates left beside the app
+  ; (.app.old-*, .app.new-*): all agentyard's own folder. Your agents'
+  ; homes (%USERPROFILE%\.agentyard) stay.
+  ${GetFileName} "$INSTDIR" $0
+  ${If} $0 == "agentyard"
+    RMDir /r "$INSTDIR"
+  ${EndIf}
+SectionEnd

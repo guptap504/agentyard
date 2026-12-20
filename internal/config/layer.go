@@ -163,7 +163,7 @@ const AuthForward = "forward"
 // Isolation levels (isolation:). Unset is the best the machine has.
 const (
 	IsolationVM     = "vm"     // a smolvm microVM
-	IsolationGVisor = "gvisor" // a rootless gVisor sandbox (P16; not built yet)
+	IsolationGVisor = "gvisor" // a rootless gVisor sandbox (P16)
 	// IsolationContainer is a dev container: Docker or Podman, through a
 	// devcontainer.json agentyard writes from the spec (P17).
 	IsolationContainer = "devcontainer"

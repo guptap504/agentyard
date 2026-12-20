@@ -509,7 +509,7 @@ func (b *Broker) reply(caller string, p wire.ReplyParams) (any, error) {
 	if res, held := b.holdWorkerReply(caller, t, p); held {
 		return res, nil // sent once its commits have landed (worker.go)
 	}
-	t.Status, t.Summary, t.Artifact, t.Updated = wire.TaskCompleted, p.Summary, p.Artifacts, b.clk.Now()
+	t.Status, t.Summary, t.Artifact, t.Updated = wire.TaskCompleted, p.Summary, tidyArtifacts(p.Artifacts), b.clk.Now()
 	if a := b.agents[caller]; a.current == t.ID {
 		a.current = ""
 	}

@@ -133,9 +133,13 @@ const RUNNING = new Set(["idle", "waiting", "working", "starting", "building"]);
 
 // Compose sends a task of your own to any of this machine's agents: it's
 // delivered as a peer's would be, and its reply shows below.
+// lastTo keeps the recipient while you look at other pages.
+let lastTo = "";
+
 function Compose() {
   const all = useStore((s) => agents(s).filter((a) => a.kind !== "worker" && !a.host));
-  const [to, setTo] = useState("");
+  const [to, setToState] = useState(() => (all.some((a) => a.address === lastTo) ? lastTo : ""));
+  const setTo = (v: string) => setToState((lastTo = v));
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const running = all.filter((a) => RUNNING.has(a.state));
@@ -302,9 +306,9 @@ function TaskRow({ t, paused }: { t: Task; paused: boolean }) {
           </Block>
           {reply && (
             <Block label="Reply" when={t.updated} tone="ok">
-              {d.artifacts?.breaking && <p className="mb-1 text-sm text-red-300 select-text">Breaking: {d.artifacts.breaking}</p>}
-              {d.artifacts?.deviations && <p className="mb-1 text-sm text-amber-300 select-text">Done differently: {d.artifacts.deviations}</p>}
               <p className="text-sm whitespace-pre-wrap select-text">{d.summary}</p>
+              {d.artifacts?.breaking && <p className="mt-1.5 text-sm text-red-300 select-text">Breaking: {d.artifacts.breaking}</p>}
+              {d.artifacts?.deviations && <p className="mt-1.5 text-sm text-amber-300 select-text">Done differently: {d.artifacts.deviations}</p>}
               <Artifacts t={d} />
             </Block>
           )}

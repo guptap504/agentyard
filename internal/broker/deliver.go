@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/screen"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -79,11 +80,16 @@ func (b *Broker) taskDelivery(t *Task, land string) *delivery {
 	if w := b.agents[t.To]; w != nil && w.worker != nil {
 		return b.workerDelivery(w, t)
 	}
-	where := "Commit on your current branch, and put the commit SHA in the reply."
+	// A commit only when files change: a question needs none, and an
+	// orchestrator has no project to commit to.
+	where := "Do the work in your project. If you change files, commit on your current branch and put the commit SHA in the reply."
 	if land == "branch" {
-		where = fmt.Sprintf("Commit on a new branch agentyard/%s from the current HEAD (git switch -c agentyard/%s), leave it checked out, and name the branch and SHA in the reply.", t.ID, t.ID)
+		where = fmt.Sprintf("Do the work in your project. If you change files, commit on a new branch agentyard/%s from the current HEAD (git switch -c agentyard/%s), leave it checked out, and name the branch and SHA in the reply.", t.ID, t.ID)
 	}
-	body := fmt.Sprintf("%s\n\n(agentyard: task %s from %s. Do the work in your project. %s When done, call a2a_reply once with task_id %q, a summary %s can act on, and artifacts {files, commit, branch, tests, deviations, breaking}: deviations is anything you did differently from what was asked, breaking is any contract change.)",
+	if a := b.agents[t.To]; a != nil && a.spec != nil && a.spec.Kind == spec.KindOrchestrator {
+		where = "Do it through the agents you coordinate."
+	}
+	body := fmt.Sprintf("%s\n\n(agentyard: task %s from %s. %s When done, call a2a_reply once with task_id %q, a summary %s can act on, and artifacts {files, commit, branch, tests, deviations, breaking}: deviations is anything you did differently from what was asked, breaking is any contract change.)",
 		t.Message, t.ID, t.From, where, t.ID, t.From)
 	return b.newDelivery(kindTask, t.From, t, body)
 }
@@ -111,6 +117,29 @@ func (b *Broker) replyDelivery(t *Task) *delivery {
 		fmt.Fprintf(&body, "(agentyard: your task %s for %s %s: %s)", t.ID, t.To, t.Status, t.Error)
 	}
 	return b.newDelivery(kindReply, t.To, t, body.String())
+}
+
+// tidyArtifacts drops what an agent writes for nothing ("none", "n/a"),
+// so a reply doesn't carry "BREAKING: none".
+func tidyArtifacts(a *wire.Artifacts) *wire.Artifacts {
+	if a == nil {
+		return nil
+	}
+	c := *a
+	for _, f := range []*string{&c.Commit, &c.Branch, &c.Tests, &c.Deviations, &c.Breaking} {
+		if nothing(*f) {
+			*f = ""
+		}
+	}
+	return &c
+}
+
+func nothing(s string) bool {
+	switch strings.ToLower(strings.TrimRight(strings.TrimSpace(s), ".")) {
+	case "", "none", "n/a", "na", "no", "nothing", "-", "null", "nil":
+		return true
+	}
+	return false
 }
 
 func artifactLine(a *wire.Artifacts) string {

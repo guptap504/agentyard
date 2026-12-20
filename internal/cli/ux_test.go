@@ -193,7 +193,7 @@ func TestPeerCommands(t *testing.T) {
 	}{
 		{[]string{"peer", "frontend"}, 2, "usage: agentyard peer <a> <b>"},
 		{[]string{"peer", "frontend", "nope"}, 1, `no agent "nope" (agents: backend, frontend, infra, lead, trainer@devbox; see agentyard list)`},
-		{[]string{"peer", "lead", "frontend"}, 1, "lead is an orchestrator"},
+		{[]string{"peer", "--one-way", "frontend", "lead"}, 1, "lead is an orchestrator: it takes tasks only from you"},
 		{[]string{"peer", "frontnd", "backend"}, 1, "did you mean frontend?"},
 	} {
 		if code := f.run(tc.args...); code != tc.code || !strings.Contains(f.err.String(), tc.err) {
@@ -537,6 +537,11 @@ func TestLogSentencesPhase3(t *testing.T) {
 		{audit.Entry{Kind: "touched", Detail: map[string]any{"how": "focused"}}, "a person focused it: idle_timeout no longer applies"},
 		{audit.Entry{Kind: "idle_stopped", Detail: map[string]any{"idle_s": 1800, "idle_timeout_s": 1800}}, "idle_timeout: stopping it after 30 min idle"},
 		{audit.Entry{Kind: "guardrail", Detail: map[string]any{"limit": "killed", "to": "frontend"}}, "send refused: you killed this trace (agentyard kill) (sending to frontend)"},
+		{audit.Entry{Kind: "orchestrator_action", Detail: map[string]any{"did": "stopped backend", "reason": "free memory"}}, "stopped backend (free memory)"},
+		{audit.Entry{Kind: "orchestrator_action", Detail: map[string]any{"did": "added docs", "approved_task": "t-4"}}, "added docs, approved by you as t-4"},
+		{audit.Entry{Kind: "orchestrator_refused", Detail: map[string]any{"action": "remove_project", "target": "infra", "error": "no such project"}}, "couldn't remove project infra: no such project"},
+		{audit.Entry{Kind: "peer_added", Detail: map[string]any{"peer": "infra"}}, "may now send tasks to infra"},
+		{audit.Entry{Kind: "settings_changed", Detail: map[string]any{"changes": []any{"model haiku → opus", "inbound auto → queue"}}}, "settings changed: model haiku → opus; inbound auto → queue"},
 	} {
 		if got, _ := p.sentence(c.e); got != c.want {
 			t.Errorf("%s: %q, want %q", c.e.Kind, got, c.want)

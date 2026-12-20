@@ -61,6 +61,7 @@ type taskRecord struct {
 	RemoteHost   string          `json:"remote_host,omitempty"`
 	RemoteID     string          `json:"remote_id,omitempty"`
 	RemoteDone   bool            `json:"remote_done,omitempty"`
+	Admin        *AdminRequest   `json:"admin,omitempty"`
 }
 
 // agentRecord is what an agent needs after a restart: its Rex block (with
@@ -98,7 +99,7 @@ func (t *Task) record() taskRecord {
 		Summary: t.Summary, Artifacts: t.Artifact, Error: t.Error, Created: t.Created, Updated: t.Updated,
 		ToolUseID: t.ToolUseID, Checkpoint: t.Checkpoint, Checkpointed: t.checkpointed, Turns: t.Turns,
 		Approved: t.approved, ReplyVia: t.ReplyVia, Seen: t.seen, Read: t.read,
-		RemoteHost: t.RemoteHost, RemoteID: t.RemoteID, RemoteDone: t.remoteDone,
+		RemoteHost: t.RemoteHost, RemoteID: t.RemoteID, RemoteDone: t.remoteDone, Admin: t.Admin,
 	}
 }
 
@@ -109,6 +110,7 @@ func (r taskRecord) task() *Task {
 		ToolUseID: r.ToolUseID, Checkpoint: r.Checkpoint, checkpointed: r.Checkpointed, Turns: r.Turns,
 		approved: r.Approved, ReplyVia: r.ReplyVia, seen: r.Seen, read: r.Read, done: make(chan struct{}),
 		RemoteHost: r.RemoteHost, RemoteID: r.RemoteID, remoteDone: r.RemoteDone, nudge: make(chan struct{}, 1),
+		Admin: r.Admin,
 	}
 }
 
@@ -186,6 +188,11 @@ func (b *Broker) load() (map[string]agentRecord, error) {
 				return nil, fmt.Errorf("%s: %w", k, err)
 			}
 			t := r.task()
+			if t.Admin != nil && t.Status == wire.TaskWorking {
+				// Approved, and cut off by the restart: it may or may not
+				// have happened, so its orchestrator checks.
+				t.Status, t.Error = wire.TaskFailed, "agentyard restarted while doing it: check with agentyard_status whether it happened"
+			}
 			b.tasks[t.ID] = t
 			b.traces[t.Trace]++
 			b.nTask = max(b.nTask, taskNum(t.ID))

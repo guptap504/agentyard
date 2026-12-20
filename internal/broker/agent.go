@@ -283,6 +283,9 @@ type Task struct {
 	checkpointed     bool   // a checkpoint was attempted
 	Turns            int    // the target's turns while on this task
 	approved         bool
+	// Admin is an orchestrator's agentyard_* call waiting for the user
+	// (To is UserSender): approving the task runs it (admin.go).
+	Admin *AdminRequest
 
 	// The reply: ReplyVia is tool_result, typed or read. seen means the
 	// sender has it, so a queued typed copy is dropped (§3 guard 8); read

@@ -4,7 +4,7 @@ import {
   Play,
   RotateCw,
 } from "lucide-react";
-import { ActivityIcon, AddMachineIcon, AddProjectIcon, AgentIcon, MachineIcon, MessagesIcon, PeersIcon, UpdateIcon } from "@/components/icons";
+import { ActivityIcon, AddMachineIcon, AddProjectIcon, AgentIcon, LeadIcon, MachineIcon, MessagesIcon, PeersIcon, UpdateIcon } from "@/components/icons";
 import {
   Command,
   CommandDialog,
@@ -117,6 +117,9 @@ export function Palette() {
             >
               <AddProjectIcon /> Add a project…{" "}
               <CommandShortcut>{label("add-project")}</CommandShortcut>
+            </CommandItem>
+            <CommandItem value="add an orchestrator lead coordinator manager master" onSelect={run(() => set({ orchOpen: true }))}>
+              <LeadIcon /> Add an orchestrator…
             </CommandItem>
             <CommandItem
               value="start resident agents up"

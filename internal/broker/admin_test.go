@@ -1,0 +1,163 @@
+package broker
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/wire"
+)
+
+// fakeAdmin records what it's asked to do.
+type fakeAdmin struct {
+	mu   sync.Mutex
+	did  []string
+	fail error
+}
+
+func (f *fakeAdmin) log(format string, args ...any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.did = append(f.did, fmt.Sprintf(format, args...))
+	return f.fail
+}
+
+func (f *fakeAdmin) calls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.did...)
+}
+
+func (f *fakeAdmin) Start(_ context.Context, a string) (string, error) {
+	return "starting", f.log("start %s", a)
+}
+func (f *fakeAdmin) Stop(_ context.Context, a string) error    { return f.log("stop %s", a) }
+func (f *fakeAdmin) Restart(_ context.Context, a string) error { return f.log("restart %s", a) }
+func (f *fakeAdmin) AddProject(_ context.Context, p wire.AddProjectParams) (string, error) {
+	return "docs", f.log("add %s %s", p.Path, p.Isolation)
+}
+func (f *fakeAdmin) RemoveProject(_ context.Context, a string, purge bool) error {
+	return f.log("remove %s purge=%v", a, purge)
+}
+func (f *fakeAdmin) Settings(_ context.Context, a string) (json.RawMessage, error) {
+	return json.RawMessage(`{"model":null}`), f.log("settings %s", a)
+}
+func (f *fakeAdmin) SetSettings(_ context.Context, a string, ch map[string]json.RawMessage) error {
+	return f.log("set %s %d", a, len(ch))
+}
+func (f *fakeAdmin) Link(a, b string, one bool) error   { return f.log("link %s %s %v", a, b, one) }
+func (f *fakeAdmin) Unlink(a, b string, one bool) error { return f.log("unlink %s %s %v", a, b, one) }
+
+func withAdmin(f *fakeAdmin) option { return func(_ *harness, c *Config) { c.Admin = f } }
+
+// An orchestrator manages the projects it coordinates and agentyard
+// itself; a project agent can't, and nobody manages itself.
+func TestAdminWho(t *testing.T) {
+	f := &fakeAdmin{}
+	h := newHarness(t, withAdmin(f))
+	for _, tc := range []struct{ caller, method, agent, want string }{
+		{"frontend", wire.MethodStop, "backend", "only for orchestrators"},
+		{"lead", wire.MethodStop, "infra", `"infra" isn't one of your projects`},
+		{"lead", wire.MethodRestart, "lead", "can't start, stop or restart yourself"},
+		{"lead", wire.MethodSetSettings, "lead", "can't change the settings of yourself"},
+	} {
+		_, err := h.call(tc.caller, tc.method, map[string]any{"agent": tc.agent, "reason": "r", "settings": map[string]any{"model": "x"}})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s %s %s: %v, want %q", tc.caller, tc.method, tc.agent, err, tc.want)
+		}
+	}
+	if got := f.calls(); len(got) != 0 {
+		t.Fatalf("refused calls reached Admin: %v", got)
+	}
+	r := h.mustCall("lead", wire.MethodStop, map[string]any{"agent": "backend", "reason": "free memory for the build"})
+	if r["ok"] != true || !strings.Contains(fmt.Sprint(r["did"]), "stopped backend") {
+		t.Errorf("stop = %v", r)
+	}
+	h.mustCall("lead", wire.MethodAddProject, map[string]any{"path": h.root + "/docs", "reason": "docs site"})
+	h.mustCall("lead", wire.MethodLink, map[string]any{"from": "frontend", "to": "infra", "reason": "deploys"})
+	want := []string{"stop backend", "add " + h.root + "/docs ", "link lead docs true", "link frontend infra false"}
+	if got := f.calls(); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("Admin got %q, want %q", got, want)
+	}
+	es, _ := h.aud.Query(context.Background(), audit.Filter{Kind: "orchestrator_action"})
+	if len(es) != 3 || es[0].Agent != "lead" || es[0].Detail["reason"] != "free memory for the build" || es[0].Detail["target"] != "backend" {
+		t.Errorf("audit = %+v", es)
+	}
+	st := h.mustCall("lead", wire.MethodStatus, nil)
+	if fmt.Sprint(st["yours"]) != "[frontend backend]" {
+		t.Errorf("status yours = %v", st["yours"])
+	}
+}
+
+// What can't be undone waits for the user: approving runs it and types
+// the result into the orchestrator; denying tells it so.
+func TestAdminApproval(t *testing.T) {
+	f := &fakeAdmin{}
+	h := newHarness(t, withAdmin(f), withStore())
+	h.up("lead")
+	h.stop("lead", 0)
+	r := h.mustCall("lead", wire.MethodRemoveProject, map[string]any{"agent": "infra", "purge": true, "reason": "replaced by terraform cloud"})
+	id, _ := r["task_id"].(string)
+	if r["status"] != wire.TaskAwaitingApproval || id == "" || len(f.calls()) != 0 {
+		t.Fatalf("purge = %v, Admin %v", r, f.calls())
+	}
+	td, err := h.b.TaskDetail(id)
+	if err != nil || td.To != UserSender || td.Held != "approval" || !strings.Contains(td.Message, "delete its VM, logins and history") || !strings.Contains(td.Message, "replaced by terraform cloud") {
+		t.Fatalf("held task = %+v, %v", td, err)
+	}
+	if err := h.b.Approve(id); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		td, _ = h.b.TaskDetail(id)
+		if td.Status == wire.TaskCompleted || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := f.calls(); len(got) != 1 || got[0] != "remove infra purge=true" || td.Status != wire.TaskCompleted {
+		t.Fatalf("after approve: %v, task %s", got, td.Status)
+	}
+	h.advance(3 * time.Second)
+	if p := h.pastes("lead"); len(p) != 1 || !strings.Contains(p[0], "[a2a reply · from the user · task "+id+"]") || !strings.Contains(p[0], "deleted its VM") {
+		t.Fatalf("lead got %q", p)
+	}
+
+	// Denied: nothing runs, and lead is told not to try another way.
+	h.stop("lead", 0)
+	r = h.mustCall("lead", wire.MethodAddProject, map[string]any{"path": h.root + "/scratch", "isolation": "none", "reason": "quick script"})
+	id2, _ := r["task_id"].(string)
+	if err := h.b.Deny(id2); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(3 * time.Second)
+	if p := h.pastes("lead"); len(p) != 2 || !strings.Contains(p[1], "the user denied it") || len(f.calls()) != 1 {
+		t.Fatalf("after deny: %q, Admin %v", p, f.calls())
+	}
+}
+
+// The home folder, folders above it, and the hidden and Library folders
+// in it are the user's to add.
+func TestAdminAddableFolder(t *testing.T) {
+	h := newHarness(t, withAdmin(&fakeAdmin{}))
+	h.b.cfg.UserHome = "/Users/you"
+	for path, ok := range map[string]bool{
+		"/Users/you": false, "~": false, "/Users": false, "/": false, "~/.ssh": false, "/Users/you/.config/gh": false,
+		"~/Library/Mobile Documents": false, "~/code/app": true, "/Users/you/code": true, "/srv/repo": true,
+	} {
+		if err := h.b.addableFolder("", path); (err == nil) != ok {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+	for path, ok := range map[string]bool{"~": false, "/home/you": false, "~/.aws": false, "~/src/api": true, "/home/you/src": true, "src": false} {
+		if err := h.b.addableFolder("orb", path); (err == nil) != ok {
+			t.Errorf("on orb %s: %v", path, err)
+		}
+	}
+}

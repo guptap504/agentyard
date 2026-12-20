@@ -1,0 +1,51 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/guptap504/agentyard/internal/config"
+)
+
+// An orchestrator reads and changes a project's settings by snake_case
+// keys, the way the settings sheet saves them; logins stay the user's.
+func TestOrchAdminSettings(t *testing.T) {
+	f := newFixture(t)
+	o := newOrchAdmin(f.env).(orchAdmin)
+	ctx := context.Background()
+	raw, err := o.Settings(ctx, "frontend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	json.Unmarshal(raw, &got)
+	for _, k := range []string{"model", "lifecycle", "egress", "isolation", "approval_required", "read_only"} {
+		if _, ok := got[k]; !ok {
+			t.Errorf("settings lack %s: %s", k, raw)
+		}
+	}
+	for ch, want := range map[string]string{
+		`{"modle":"opus"}`:           "modle isn't a setting",
+		`{"auth":"login"}`:           "auth is the user's to change",
+		`{"approval_required":"no"}`: "approval_required is true, false or null",
+		`{"egress":"github.com"}`:    "wrong type",
+	} {
+		var m map[string]json.RawMessage
+		json.Unmarshal([]byte(ch), &m)
+		if err := o.SetSettings(ctx, "frontend", m); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", ch, err, want)
+		}
+	}
+	if err := o.SetSettings(ctx, "frontend", map[string]json.RawMessage{"model": json.RawMessage(`"opus"`), "approval_required": json.RawMessage(`true`), "description": json.RawMessage(`"The CLI."`)}); err != nil {
+		t.Fatal(err)
+	}
+	e, err := config.ProjectEntry(config.MeshFile(f.env.dir()), f.home, "frontend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Model != "opus" || e.ApprovalRequired == nil || !*e.ApprovalRequired || e.Description != "The CLI." {
+		t.Errorf("saved entry = %+v", e)
+	}
+}

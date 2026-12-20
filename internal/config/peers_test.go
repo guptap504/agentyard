@@ -77,10 +77,10 @@ func TestPeerCreatesSectionAndRefuses(t *testing.T) {
 	for _, tc := range []struct{ a, b, want string }{
 		{"a", "nope", `no agent "nope" (agents: a, b, lead; see agentyard list)`},
 		{"aa", "b", "did you mean a?"},
-		{"lead", "a", "lead is an orchestrator"},
+		{"a", "lead", "lead is an orchestrator: it takes tasks only from you"}, // one way only
 		{"a", "a", "can't be its own peer"},
 	} {
-		if _, err := Peer(path, home, tc.a, tc.b, false); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := Peer(path, home, tc.a, tc.b, tc.b == "lead"); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("Peer(%s, %s) = %v, want %q", tc.a, tc.b, err, tc.want)
 		}
 	}

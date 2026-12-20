@@ -96,6 +96,8 @@ type Options struct {
 	// here: add a project, list folders, remove one. It's the CLI's code,
 	// which the daemon can't import.
 	Manage func(ctx context.Context, method string, params json.RawMessage) (any, error)
+	// Admin makes the changes orchestrators ask for (broker.Admin).
+	Admin broker.Admin
 }
 
 // PIDFile holds the running daemon's pid, under an flock.
@@ -243,7 +245,7 @@ func Run(ctx context.Context, o Options) error {
 			Claude: claudeR,
 			Agy:    &agy.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Agy: agySrc}},
 		},
-		Audit: q, Store: q, Progress: hub,
+		Audit: q, Store: q, Progress: hub, Admin: o.Admin,
 		// Every spawn resolves from mesh.yaml as it is now.
 		Resolve: func(addr string) (*spec.Spec, error) {
 			d.ReloadConfig()

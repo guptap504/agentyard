@@ -32,6 +32,7 @@ export interface State {
   shortcuts: boolean; // ⌘/: the keyboard shortcuts sheet
   addOpen: boolean;
   addHost: string; // the machine the add dialog starts on ("" = this one)
+  orchOpen: boolean; // the Add an orchestrator dialog
   settingsFor: string; // agent whose settings sheet is open ("" = none)
   hostFor: string; // linked machine whose sheet is open ("" = none)
   // The add-a-machine dialog: open with what to fill in (update: run it
@@ -56,6 +57,7 @@ let state: State = {
   shortcuts: false,
   addOpen: false,
   addHost: "",
+  orchOpen: false,
   settingsFor: "",
   hostFor: "",
   machineAdd: null,

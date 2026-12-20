@@ -103,6 +103,18 @@ type LogLine struct {
 }
 
 // AddRequest is the add-project form.
+// OrchestratorRequest is a new orchestrator: its name, the projects it
+// coordinates and manages, and its harness, model and isolation ("" for
+// the mesh's defaults).
+type OrchestratorRequest struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Coordinates []string `json:"coordinates"`
+	Harness     string   `json:"harness"`
+	Model       string   `json:"model"`
+	Isolation   string   `json:"isolation"`
+}
+
 type AddRequest struct {
 	Host    string   `json:"host"` // the machine it's on ("" = this one)
 	Path    string   `json:"path"`

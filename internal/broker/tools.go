@@ -70,6 +70,9 @@ func (b *Broker) Call(ctx context.Context, caller, method string, params json.Ra
 		}
 		return b.cancelTask(caller, p.TaskID)
 	}
+	if isAdmin(method) {
+		return b.adminCall(ctx, caller, method, params)
+	}
 	return nil, &wire.Error{Code: wire.CodeMethodNotFound, Message: "unknown method " + method}
 }
 
@@ -649,6 +652,10 @@ func (b *Broker) Approve(taskID string) error {
 	if t == nil || t.Status != wire.TaskAwaitingApproval {
 		return fmt.Errorf("task %s isn't awaiting approval", taskID)
 	}
+	if t.Admin != nil {
+		b.approveAdmin(t) // an orchestrator's request: run it
+		return nil
+	}
 	t.Status, t.approved, t.Updated = wire.TaskSubmitted, true, b.clk.Now()
 	b.audit(audit.Entry{Kind: "approved", Agent: t.To, Task: t.ID, Trace: t.Trace})
 	b.taskEvent(t.To, t, progress.StepTaskApproval, progress.OK, fmt.Sprintf("%s from %s: approved by you; it goes to %s now", t.ID, t.From, t.To), map[string]any{"approved": true}, 0)
@@ -663,6 +670,13 @@ func (b *Broker) Deny(taskID string) error {
 	t := b.tasks[taskID]
 	if t == nil || t.Status != wire.TaskAwaitingApproval {
 		return fmt.Errorf("task %s isn't awaiting approval", taskID)
+	}
+	if t.Admin != nil {
+		b.audit(audit.Entry{Kind: "denied", Agent: t.From, Task: t.ID, Trace: t.Trace})
+		b.taskEvent(t.From, t, progress.StepTaskApproval, progress.Fail, fmt.Sprintf("%s from %s: denied by you; %s is told", t.ID, t.From, t.From), map[string]any{"approved": false}, 0)
+		b.failTask(t, "the user denied it: don't do it another way, and don't ask again unless they tell you to")
+		b.persistLocked()
+		return nil
 	}
 	b.audit(audit.Entry{Kind: "denied", Agent: t.To, Task: t.ID, Trace: t.Trace})
 	b.taskEvent(t.To, t, progress.StepTaskApproval, progress.Fail, fmt.Sprintf("%s from %s: denied by you; %s is told", t.ID, t.From, t.From), map[string]any{"approved": false}, 0)

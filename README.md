@@ -165,6 +165,18 @@ bin/agentyard stop backend           # its in-flight tasks fail back to their se
 bin/agentyard down                   # stop every agent, then the daemon
 ```
 
+**Orchestrators.** An orchestrator is an agent with no project of its own: the projects it coordinates are mounted read-only at `/projects/<name>`, it plans across them, and it sends each agent its part. Add one in the app (the lead icon by the sidebar's **+**, or ⌘K › Add an orchestrator…: its projects, agent, model and sandbox; never unisolated), or in `mesh.yaml` as `orchestrator: { lead: { coordinates: [backend, frontend] } }`. A link from it in Peers (or `agentyard peer lead docs`) makes a project one of its own; a link to it goes one way only, since it takes tasks from you alone.
+
+It also manages agentyard for you, with `agentyard_*` tools only orchestrators get:
+- **Its own projects:** `agentyard_start`, `agentyard_stop` and `agentyard_restart`, even for an agent you stopped.
+- **agentyard itself:** `agentyard_add_project`, `agentyard_remove_project`, `agentyard_get_settings`, `agentyard_set_settings`, `agentyard_link`, `agentyard_unlink`, `agentyard_pause`, `agentyard_resume` and `agentyard_status`.
+
+Each runs the same code as the app's buttons and takes a reason. Activity and `agentyard log` show it under the orchestrator's name.
+
+Some requests wait in Messages as a task from the orchestrator to *the user*, with **Approve** and **Deny**: deleting an agent's VM and history (remove with purge), a restart that replaces a VM, and anything with no isolation. Approving runs the request and types the result into the orchestrator; denying tells it not to try another way.
+
+Some things are left to you: managing itself, your machines (ssh), the daemon, and logins (`auth`, API keys). Your home folder, folders above it, and the hidden and Library folders in it can't become projects, because a project's folder is shared with its agent.
+
 **Toolchain detection.** `add` looks at the folder's top level and proposes what its template needs, for the default `debian:trixie-slim` image:
 
 | Files | Template gets | Agent egress (run time) |

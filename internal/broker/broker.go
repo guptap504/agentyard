@@ -128,8 +128,12 @@ type Config struct {
 	Harness     driver.Harness
 	Checkpoints Checkpointer // default checkpoint.Git{}
 	Audit       Recorder     // nil: no audit trail
-	Store       Store        // nil: nothing survives a restart
-	Clock       clock.Clock  // default clock.Real{}
+	// Admin makes the changes an orchestrator asks for with the
+	// agentyard_* tools (admin.go). nil: only agentyard_status, _pause
+	// and _resume work.
+	Admin Admin
+	Store Store       // nil: nothing survives a restart
+	Clock clock.Clock // default clock.Real{}
 	// Resolve re-reads an agent's spec at each spawn ("spawning always
 	// rebuilds it from the spec"). Default: spec.Resolve on the current
 	// mesh (Mesh, or the last SetMesh).

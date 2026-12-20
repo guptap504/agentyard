@@ -9,6 +9,7 @@ import { Palette } from "@/components/Palette";
 import { AgentSwitcher } from "@/components/AgentSwitcher";
 import { Shortcuts } from "@/components/Shortcuts";
 import { AddProject } from "@/components/AddProject";
+import { AddOrchestrator } from "@/components/AddOrchestrator";
 import { HostSheet } from "./components/HostSheet";
 import { AgentSettings } from "@/components/AgentSettings";
 import { ConfirmHost } from "@/components/Confirm";
@@ -72,6 +73,7 @@ export default function App() {
       </Boundary>
       <Boundary name="add dialog">
         <AddProject />
+        <AddOrchestrator />
       </Boundary>
       <Boundary name="add a machine">
         <AddMachine />

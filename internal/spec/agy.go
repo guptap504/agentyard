@@ -285,7 +285,7 @@ func agyMCPJSON(s *Spec) (string, error) {
 	}
 	servers := map[string]any{
 		"agentyard": map[string]any{
-			"command": guestBinary, "args": []string{"guest", "mcp"},
+			"command": guestBinary, "args": guestMCPArgs(s),
 			"env":            map[string]string{"AGENTYARD_HARNESS": "agy"},
 			"disabled":       false,
 			"timeoutSeconds": agyMCPTimeout,

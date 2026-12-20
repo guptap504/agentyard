@@ -308,6 +308,17 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 		return "back in the mesh (mesh.yaml reloaded)", "34"
 	case "agent_removed":
 		return "removed from the mesh (mesh.yaml reloaded)", "33"
+	case "orchestrator_action":
+		s := detailStr(d, "did")
+		if r := detailStr(d, "reason"); r != "" {
+			s += " (" + r + ")"
+		}
+		if t := detailStr(d, "approved_task"); t != "" {
+			s += ", approved by you as " + t
+		}
+		return s, "34"
+	case "orchestrator_refused":
+		return "couldn't " + strings.ReplaceAll(detailStr(d, "action"), "_", " ") + " " + detailStr(d, "target") + reason(d, "error"), "33"
 	case "peer_added":
 		return "may now send tasks to " + detailStr(d, "peer"), "34"
 	case "peer_removed":

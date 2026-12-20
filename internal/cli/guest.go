@@ -48,8 +48,12 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		if !ok {
 			in = io.NopCloser(env.Stdin)
 		}
+		role := ""
+		if len(args) == 3 && args[1] == "--role" {
+			role = args[2]
+		}
 		err := guest.ServeMCP(ctx, guest.MCPOptions{
-			In: in, Out: nopWriteCloser{env.Stdout}, Log: env.Stderr, Getenv: env.Getenv, Version: Version,
+			In: in, Out: nopWriteCloser{env.Stdout}, Log: env.Stderr, Getenv: env.Getenv, Version: Version, Role: role,
 		})
 		if err != nil {
 			fmt.Fprintf(env.Stderr, "agentyard guest mcp: %v\n", err)

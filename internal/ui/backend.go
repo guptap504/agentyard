@@ -71,6 +71,9 @@ type Backend interface {
 	Peer(a, b string, oneWay bool) error
 	Unpeer(a, b string, oneWay bool) error
 	Remove(ctx context.Context, agent string) error
+	// AddOrchestrator writes a new orchestrator into mesh.yaml and starts
+	// it.
+	AddOrchestrator(ctx context.Context, req OrchestratorRequest) error
 	// Machine is what a machine offers an agent ("" = this one): its
 	// sandboxes, logins, harnesses and models, for the setup forms'
 	// choices.
@@ -239,6 +242,14 @@ type AddRequest struct {
 	// python, rust, ruby, java, cmake), each at the version the folder's
 	// files name, else agentyard's pinned one. nil: what the folder has.
 	Toolchains []string
+}
+
+// OrchestratorRequest is a new orchestrator: an agent with no project of
+// its own that coordinates (and manages) the projects named.
+type OrchestratorRequest struct {
+	Name, Description         string
+	Coordinates               []string // project addresses
+	Harness, Model, Isolation string   // "" = the mesh's defaults
 }
 
 // AddPlan is a worked-out add: what will be written.

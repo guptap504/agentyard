@@ -680,11 +680,20 @@ func claudeSeed(s *Spec, workdir string) (string, error) {
 	return marshal(seed)
 }
 
+// guestMCPArgs runs agentyard's MCP server: with --role orchestrator
+// for an orchestrator, which also gets the agentyard_* tools.
+func guestMCPArgs(s *Spec) []string {
+	if s.Kind == KindOrchestrator {
+		return []string{"guest", "mcp", "--role", "orchestrator"}
+	}
+	return []string{"guest", "mcp"}
+}
+
 // claudeServers is the agent's MCP servers: agentyard's own (exe's guest
 // mcp) and the spec's.
 func claudeServers(s *Spec, exe string) map[string]any {
 	servers := map[string]any{
-		"agentyard": map[string]any{"type": "stdio", "command": exe, "args": []string{"guest", "mcp"}},
+		"agentyard": map[string]any{"type": "stdio", "command": exe, "args": guestMCPArgs(s)},
 	}
 	for _, m := range s.MCP {
 		switch {

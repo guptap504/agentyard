@@ -32,6 +32,8 @@ type MCPOptions struct {
 	Log     io.Writer      // diagnostics (stderr; Claude Code keeps it in its debug log). nil = discard
 	Getenv  func(string) string
 	Version string
+	// Role is --role: RoleOrchestrator adds the agentyard_* tools.
+	Role string
 	// HelloTimeout bounds connecting to the broker (default 3 s).
 	HelloTimeout time.Duration
 }
@@ -56,6 +58,7 @@ func ServeMCP(ctx context.Context, o MCPOptions) error {
 		sock:    envOr(o.Getenv, "AGENTYARD_SOCK", DefaultSock),
 		hint:    o.Getenv("AGENTYARD_AGENT"),
 		harness: o.Getenv("AGENTYARD_HARNESS"),
+		role:    o.Role,
 		hello:   o.HelloTimeout,
 		log:     log.New(o.Log, "agentyard guest mcp: ", log.LstdFlags|log.Lmicroseconds),
 	}
@@ -69,11 +72,16 @@ func ServeMCP(ctx context.Context, o MCPOptions) error {
 	return err
 }
 
-// NewMCPServer is the MCP server with the six a2a tools, forwarding to b.
+// NewMCPServer is the MCP server with the six a2a tools (and for an
+// orchestrator the agentyard_* ones), forwarding to b.
 func NewMCPServer(b *bridge, version string) *mcp.Server {
 	instr, defs := instructions, tools()
 	if b.harness == HarnessAgy {
 		instr, defs = agyInstructions, agyTools(defs)
+	}
+	if b.role == RoleOrchestrator {
+		defs = append(defs, adminTools()...)
+		instr += ` As an orchestrator you also manage agentyard with the agentyard_* tools: starting, stopping and restarting the projects you coordinate, adding and removing projects, their settings and links, and pausing delivery. Give each a reason.`
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "agentyard", Title: "agentyard", Version: version}, &mcp.ServerOptions{
 		Instructions: instr,
@@ -90,6 +98,7 @@ func NewMCPServer(b *bridge, version string) *mcp.Server {
 type bridge struct {
 	sock, hint string
 	harness    string // AGENTYARD_HARNESS: "" (Claude Code) or agy
+	role       string // --role: "" or RoleOrchestrator
 	hello      time.Duration
 	log        *log.Logger
 

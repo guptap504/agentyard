@@ -542,6 +542,9 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 	}
 	f, err := config.ProjectEntry(b.meshFile(), b.env.UserHome, agent)
 	if err != nil {
+		if m, merr := config.LoadMesh(b.meshFile(), b.env.UserHome); merr == nil && m.Orchestrator(agent) != nil {
+			return ui.Settings{}, fmt.Errorf("%s is an orchestrator: change its projects in Peers (a link from it makes a project its own); its agent, model and isolation are under orchestrator.%s in %s", agent, agent, config.AbbrevPath(b.meshFile(), b.env.UserHome))
+		}
 		return ui.Settings{}, err
 	}
 	s := ui.Settings{
@@ -734,6 +737,12 @@ func (b *uiBackend) Remove(ctx context.Context, agent string) error {
 	if err != nil {
 		return err
 	}
+	if m.Orchestrator(agent) != nil {
+		if err := b.env.stopForRemove(ctx, agent, true); err != nil {
+			return err
+		}
+		return config.RemoveOrchestrator(b.meshFile(), b.env.UserHome, agent)
+	}
 	if a, err := config.ParseAddress(agent); err == nil && a.Host != "" {
 		agent = a.Name
 	}
@@ -751,6 +760,26 @@ func (b *uiBackend) Remove(ctx context.Context, agent string) error {
 	}
 	_, err = config.RemoveProject(b.meshFile(), b.env.UserHome, agent)
 	return err
+}
+
+func (b *uiBackend) AddOrchestrator(ctx context.Context, req ui.OrchestratorRequest) error {
+	if req.Isolation == "none" {
+		return errors.New("an orchestrator needs a sandbox: it manages agentyard for you, so it never runs unisolated")
+	}
+	if m, err := config.LoadMesh(b.meshFile(), b.env.UserHome); err == nil && m.Orchestrator(req.Name) != nil {
+		return fmt.Errorf("there's an orchestrator %s already", req.Name)
+	}
+	err := config.SetOrchestrator(b.meshFile(), b.env.UserHome, req.Name, config.OrchestratorEntry{
+		Coordinates: req.Coordinates, Harness: req.Harness, Model: req.Model, Isolation: req.Isolation, Description: req.Description,
+	})
+	if err != nil {
+		return err
+	}
+	// Adding it here means using it, as with a project.
+	if lc, _, err := b.lc(ctx); err == nil {
+		lc.Up(ctx, []string{req.Name})
+	}
+	return nil
 }
 
 // RestartDaemon restarts the daemon (agentyard daemon restart): agents keep

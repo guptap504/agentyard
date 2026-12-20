@@ -1,5 +1,5 @@
 import { Plus, Settings2, TriangleAlert } from "lucide-react";
-import { AddMachineIcon, AddProjectIcon, MachineIcon, ThisComputerIcon } from "@/components/icons";
+import { AddMachineIcon, AddProjectIcon, LeadIcon, MachineIcon, ThisComputerIcon } from "@/components/icons";
 import {
   Sidebar,
   SidebarContent,
@@ -95,9 +95,14 @@ export function AppSidebar() {
               )}
             </SidebarGroupLabel>
             {g.host === "" ? (
-              <SidebarGroupAction title={`Add a project (${label("add-project")})`} onClick={() => set({ addOpen: true, addHost: "" })}>
-                <Plus />
-              </SidebarGroupAction>
+              <>
+                <SidebarGroupAction title="Add an orchestrator: an agent that coordinates and manages your projects" className="right-9" onClick={() => set({ orchOpen: true })}>
+                  <LeadIcon />
+                </SidebarGroupAction>
+                <SidebarGroupAction title={`Add a project (${label("add-project")})`} onClick={() => set({ addOpen: true, addHost: "" })}>
+                  <Plus />
+                </SidebarGroupAction>
+              </>
             ) : (
               <>
                 <SidebarGroupAction title={`${g.host}: isolation and login`} className="right-9" onClick={() => set({ hostFor: g.host })}>

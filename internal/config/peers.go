@@ -27,13 +27,53 @@ func (c PeerChange) String() string { return c.From + " → " + c.To }
 // last one, so the rest of the file stays byte for byte as it was.
 // Otherwise the edit goes through the node tree, which keeps comments.
 func Peer(path, home, a, b string, oneWay bool) ([]PeerChange, error) {
+	if ch, ok, err := orchestratorLink(path, home, a, b, oneWay, true); ok {
+		return ch, err
+	}
 	return editPeers(path, home, a, b, oneWay, true)
 }
 
 // Unpeer takes b out of a's peers (and a out of b's, unless oneWay). A
 // list left empty is removed.
 func Unpeer(path, home, a, b string, oneWay bool) ([]PeerChange, error) {
+	if ch, ok, err := orchestratorLink(path, home, a, b, oneWay, false); ok {
+		return ch, err
+	}
 	return editPeers(path, home, a, b, oneWay, false)
+}
+
+// orchestratorLink is Peer and Unpeer with an orchestrator at either end:
+// a link from one is its coordinates list. One goes only one way (an
+// orchestrator takes tasks from you alone), so a both-ways link is the
+// orchestrator's way, and a link to one from a project is refused. ok is
+// false when neither end is an orchestrator.
+func orchestratorLink(path, home, a, b string, oneWay, add bool) (ch []PeerChange, ok bool, err error) {
+	m, lerr := LoadMesh(path, home)
+	if lerr != nil {
+		return nil, false, nil // editPeers says what's wrong
+	}
+	orch, project := a, b
+	switch {
+	case m.Orchestrator(a) != nil && m.Orchestrator(b) != nil:
+		return nil, true, fmt.Errorf("%s and %s are both orchestrators: an orchestrator coordinates projects", a, b)
+	case m.Orchestrator(a) != nil:
+	case m.Orchestrator(b) != nil:
+		if oneWay && add {
+			return nil, true, fmt.Errorf("%s is an orchestrator: it takes tasks only from you, so %s can't send it any (link %s to %s instead)", b, a, b, a)
+		}
+		orch, project = b, a
+	default:
+		return nil, false, nil
+	}
+	changed, err := Coordinate(path, home, orch, project, add)
+	if err != nil {
+		return nil, true, err
+	}
+	to := project
+	if addrs, err := m.coordinateAddresses([]string{project}); err == nil {
+		to = addrs[0]
+	}
+	return []PeerChange{{From: orch, To: to, Changed: changed}}, true, nil
 }
 
 func editPeers(path, home, a, b string, oneWay, add bool) ([]PeerChange, error) {

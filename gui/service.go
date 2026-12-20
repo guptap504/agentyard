@@ -520,6 +520,15 @@ func (s *Service) Unpeer(a, b string, oneWay bool) error {
 }
 
 // Remove takes the project out of the mesh (its agent stopped first).
+// AddOrchestrator adds an orchestrator and starts it.
+func (s *Service) AddOrchestrator(req OrchestratorRequest) error {
+	defer s.forceRefresh()
+	return s.b.AddOrchestrator(s.ctx, ui.OrchestratorRequest{
+		Name: req.Name, Description: req.Description, Coordinates: req.Coordinates,
+		Harness: req.Harness, Model: req.Model, Isolation: req.Isolation,
+	})
+}
+
 func (s *Service) Remove(agent string) error {
 	defer s.forceRefresh()
 	s.forget(agent)

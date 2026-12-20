@@ -14,6 +14,7 @@ import (
 	"github.com/guptap504/agentyard/internal/detect"
 	"github.com/guptap504/agentyard/internal/layer"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/spec"
 )
 
@@ -120,6 +121,9 @@ func (env Env) addIsolated(req addRequest, m *config.Mesh) bool {
 
 // planAdd checks an add and runs toolchain detection, writing nothing.
 func (env Env) planAdd(req addRequest) (addPlan, error) {
+	if man, ok := setup.Load(env.dir()); ok && man.ClientOnly {
+		return addPlan{}, fmt.Errorf("this machine runs no agents of its own (%s)", man.SandboxWhy)
+	}
 	dir, err := config.ExpandPath(req.Path, env.UserHome)
 	if err != nil { // relative: resolve against the working directory
 		dir = filepath.Clean(filepath.Join(env.Cwd, req.Path))

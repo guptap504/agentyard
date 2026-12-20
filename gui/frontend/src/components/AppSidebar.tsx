@@ -56,6 +56,8 @@ export function AppSidebar() {
   const view = useStore((s) => s.view);
   const need = list.filter((a) => a.attention !== "").length;
   const links = useStore((s) => s.snap?.links ?? []);
+  // Why this computer runs no agents (a Windows PC), if it doesn't.
+  const noAgentsHere = useStore((s) => s.snap?.no_agents_here ?? "");
   const mine = useStore((s) => s.info?.version ?? "");
   const gs = groups(list);
   // This computer always comes first, and linked machines with no agents
@@ -119,7 +121,7 @@ export function AppSidebar() {
                 </Tooltip>
               )}
             </SidebarGroupLabel>
-            {g.host === "" ? (
+            {g.host === "" && noAgentsHere ? null : g.host === "" ? (
               <>
                 <SidebarGroupAction title="Add an orchestrator: an agent that coordinates and manages your projects" className="right-9" onClick={() => set({ orchOpen: true })}>
                   <LeadIcon />
@@ -143,7 +145,12 @@ export function AppSidebar() {
                 {g.agents.map((a) => (
                   <AgentItem key={a.address} a={a} active={view.kind === "agent" && view.agent === a.address} />
                 ))}
-                {g.agents.length === 0 && (
+                {g.agents.length === 0 && g.host === "" && noAgentsHere && (
+                  <p className="px-2 py-1 text-xs text-muted-foreground" title={noAgentsHere}>
+                    Agents don't run on this computer yet. Add a machine below: its agents show here, and you work with them from this app.
+                  </p>
+                )}
+                {g.agents.length === 0 && !(g.host === "" && noAgentsHere) && (
                   <SidebarMenuItem>
                     <SidebarMenuButton
                       onClick={() => set({ addOpen: true, addHost: g.host })}

@@ -140,6 +140,10 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	if s, err = b.resolveFor(a); err != nil {
 		return
 	}
+	if b.cfg.NoAgents != "" {
+		err = fmt.Errorf("%s can't start on this machine: %s", a.addr, b.cfg.NoAgents)
+		return
+	}
 	if b.cfg.HostTool != nil && b.unisolated(s) {
 		// Before the plan, which runs the harness it finds installed.
 		if err = b.cfg.HostTool(ctx, s.Harness, rep); err != nil {

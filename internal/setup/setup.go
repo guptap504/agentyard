@@ -92,6 +92,10 @@ type Manifest struct {
 	Platform   string `json:"platform"`
 	Sandbox    string `json:"sandbox"`               // SandboxSmolvm, SandboxGVisor or SandboxNone
 	SandboxWhy string `json:"sandbox_why,omitempty"` // why none
+	// ClientOnly: agents don't run on this machine at all (Windows, for
+	// now): it manages agents on the user's other machines. SandboxWhy
+	// says why.
+	ClientOnly bool `json:"client_only,omitempty"`
 	// Upgrade is the one step, as root, that would give this machine a
 	// sandbox. agentyard never runs it: it shows it, so the user knows.
 	Upgrade *Upgrade `json:"upgrade,omitempty"`
@@ -245,6 +249,9 @@ func Load(home string) (m Manifest, ok bool) {
 			}
 		}
 	}
+	if m.ClientOnly {
+		return m, true // nothing installed to check
+	}
 	if m.Rex == nil || m.Container == nil || m.GVisor == nil {
 		return m, false
 	}
@@ -326,6 +333,20 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 	switch m.Platform {
 	case "darwin/arm64", "linux/arm64", "linux/amd64":
 		rep.OK(StepPlatform, platformName(o.GOOS, o.GOARCH), map[string]any{"platform": m.Platform})
+	case "windows/amd64", "windows/arm64":
+		// Agents don't run here yet: nothing to install. The daemon links
+		// to the user's other machines and runs their agents there.
+		m.Sandbox, m.SandboxWhy, m.ClientOnly = SandboxNone, ClientOnlyWhy, true
+		rep.OK(StepPlatform, platformName(o.GOOS, o.GOARCH)+": this PC manages agents on your other machines", map[string]any{"platform": m.Platform, "client_only": true})
+		for _, s := range []string{StepSandbox, StepSmolvm, StepRex} {
+			rep.Skip(s, "not needed on a machine that runs no agents", nil)
+		}
+		if !install {
+			return m, nil
+		}
+		m.Checked = time.Now().UTC()
+		b, _ := json.MarshalIndent(m, "", "  ")
+		return m, writeFile(manifestFile(o.Home), append(b, '\n'), 0o644)
 	default:
 		err := fmt.Errorf("agentyard doesn't run on %s yet: macOS on Apple silicon and Linux (arm64, x86_64) do", m.Platform)
 		rep.Fail(StepPlatform, err.Error(), err, "", nil)
@@ -412,8 +433,11 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 	return m, nil
 }
 
+// ClientOnlyWhy is why a Windows PC runs no agents of its own.
+const ClientOnlyWhy = "agents don't run on Windows yet: add a Linux or macOS machine (Machines, or agentyard host add) and its agents show here"
+
 func platformName(goos, goarch string) string {
-	os := map[string]string{"darwin": "macOS", "linux": "Linux"}[goos]
+	os := map[string]string{"darwin": "macOS", "linux": "Linux", "windows": "Windows"}[goos]
 	arch := map[string]string{"arm64": "arm64", "amd64": "x86_64"}[goarch]
 	if goos == "darwin" && goarch == "arm64" {
 		arch = "Apple silicon"

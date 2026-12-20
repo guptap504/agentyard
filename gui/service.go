@@ -196,6 +196,7 @@ func (s *Service) refresh() Snapshot {
 	snap := Snapshot{
 		At: raw.At, MeshFile: raw.MeshFile, Home: raw.Home, Warnings: raw.Warnings, Daemon: raw.Daemon,
 		DaemonOlder: raw.DaemonOlder, Peers: raw.Peers, Tasks: raw.Tasks, Paused: raw.Paused, Links: raw.Links, Git: raw.Git,
+		NoAgentsHere: raw.NoAgentsHere,
 	}
 	if raw.Err != nil {
 		snap.Error = raw.Err.Error()

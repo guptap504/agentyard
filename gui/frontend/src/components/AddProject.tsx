@@ -136,6 +136,8 @@ export function AddProject() {
   const open = useStore((s) => s.addOpen);
   const startOn = useStore((s) => s.addHost);
   const links = useStore((s) => (s.snap?.links ?? []).filter((l) => l.dials));
+  // A computer that runs no agents (a Windows PC) adds on its machines only.
+  const noAgentsHere = useStore((s) => s.snap?.no_agents_here ?? "");
   const all = useStore((s) => agents(s));
   const [host, setHost] = useState("");
   // Its neighbours on the same machine, for reads.
@@ -176,7 +178,7 @@ export function AddProject() {
 
   useEffect(() => {
     if (open) {
-      setHost(startOn);
+      setHost(startOn || (noAgentsHere ? (links.find((l) => l.up)?.host ?? links[0]?.host ?? "") : ""));
       setPath("");
       setName("");
       setPeers([]);
@@ -311,7 +313,7 @@ export function AddProject() {
         {links.length > 0 && (
           <Row group label="Machine" icon={MachineIcon} hint={host ? `The folder is on ${host}, and so is the agent: it goes in ${host}'s mesh.yaml, and shows here as name@${host}.` : "Where the folder is, and where its agent runs."}>
             <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Machine">
-              {[{ host: "", up: true, last_error: "" }, ...links].map((l) => {
+              {[...(noAgentsHere ? [] : [{ host: "", up: true, last_error: "" }]), ...links].map((l) => {
                 const on = host === l.host;
                 const Icon = l.host ? MachineIcon : ThisComputerIcon;
                 return (

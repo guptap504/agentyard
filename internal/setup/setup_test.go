@@ -310,11 +310,25 @@ func TestEnsureUsesWhatsThere(t *testing.T) {
 	}
 }
 
-func TestSandboxOnUnsupportedPlatform(t *testing.T) {
+// Windows runs no agents of its own yet: setup succeeds as a client of
+// the user's other machines, with no sandbox, smolvm or Rex.
+func TestWindowsIsClientOnly(t *testing.T) {
 	m := newMachine(t, true, nil)
 	m.o.GOOS, m.o.GOARCH = "windows", "amd64"
-	if _, err := Ensure(context.Background(), m.o, m.rep()); err == nil || !strings.Contains(err.Error(), "doesn't run on windows/amd64 yet") {
-		t.Errorf("windows: %v", err)
+	man, err := Ensure(context.Background(), m.o, m.rep())
+	if err != nil || !man.ClientOnly || man.Sandbox != SandboxNone || man.SandboxWhy != ClientOnlyWhy || man.Rex != nil || man.Smolvm != nil {
+		t.Errorf("windows: %+v, %v", man, err)
+	}
+	if !m.said(progress.OK, StepPlatform, "manages agents on your other machines") {
+		t.Errorf("events: %+v", m.events)
+	}
+}
+
+func TestSandboxOnUnsupportedPlatform(t *testing.T) {
+	m := newMachine(t, true, nil)
+	m.o.GOOS, m.o.GOARCH = "freebsd", "amd64"
+	if _, err := Ensure(context.Background(), m.o, m.rep()); err == nil || !strings.Contains(err.Error(), "doesn't run on freebsd/amd64 yet") {
+		t.Errorf("freebsd: %v", err)
 	}
 }
 

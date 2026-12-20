@@ -193,8 +193,11 @@ func Run(ctx context.Context, o Options) error {
 		}
 	}
 	setup.UsePath(o.Dir)
-	if err := installGuest(o); err != nil {
-		return fmt.Errorf("guest binary: %w", err)
+	// No VMs on a client-only machine: no guest binary for them.
+	if man, ok := setup.Load(o.Dir); !ok || !man.ClientOnly {
+		if err := installGuest(o); err != nil {
+			return fmt.Errorf("guest binary: %w", err)
+		}
 	}
 
 	db, err := audit.Open(AuditFile(o.Dir))
@@ -274,7 +277,13 @@ func Run(ctx context.Context, o Options) error {
 		Swap:      d.swapProxy,
 		LoginUsed: func() { d.ensureRefreshFor(true) },
 	}
-	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox == setup.SandboxNone {
+	clientOnly := false
+	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.ClientOnly {
+		bcfg.NoAgents, clientOnly = man.SandboxWhy, true
+		bcfg.Rex = driver.NoRex{Why: man.SandboxWhy} // the agents' machines run theirs
+		lg.Info("no agents run on this machine (" + man.SandboxWhy + "): the daemon links to the others")
+	}
+	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox == setup.SandboxNone && !clientOnly {
 		bcfg.Isolation = spec.IsolationNone
 		bcfg.HostWhy = man.SandboxWhy
 		if man.AdminStep() != nil {
@@ -283,7 +292,7 @@ func Run(ctx context.Context, o Options) error {
 		d.unisolated = true
 		lg.Warn("no sandbox on this machine: agents run as " + bcfg.HostUser + ", without isolation (" + man.SandboxWhy + ")")
 	}
-	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox != setup.SandboxNone {
+	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox != setup.SandboxNone && !clientOnly {
 		// Sandboxed agents bring their own harness; one set to isolation:
 		// none gets this account's, installed on its first start.
 		bcfg.HostTool = func(ctx context.Context, harness string, rep *progress.Reporter) error {

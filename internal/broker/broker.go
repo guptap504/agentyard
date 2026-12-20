@@ -102,7 +102,10 @@ type Config struct {
 	HostExe        string
 	HostUser       string
 	HostWhy        string // why there's no sandbox, for the start's warning
-	UserHome       string
+	// NoAgents, when set, is why no agent runs on this machine (a Windows
+	// PC manages its other machines' agents): a start here fails with it.
+	NoAgents string
+	UserHome string
 
 	VM  driver.VM
 	Rex driver.Rex

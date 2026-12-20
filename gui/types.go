@@ -45,6 +45,9 @@ type Snapshot struct {
 	Links       []control.LinkInfo  `json:"links"`
 	Git         []gitguard.Warning  `json:"git"`
 	Update      UpdateInfo          `json:"update"` // the app's self-updater
+	// NoAgentsHere, when set, is why no agent runs on this computer (a
+	// Windows PC): it shows its other machines' agents, and adds go there.
+	NoAgentsHere string `json:"no_agents_here,omitempty"`
 }
 
 // Agent is one agent: its card, plus what the app adds.

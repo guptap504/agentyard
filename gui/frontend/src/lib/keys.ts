@@ -141,7 +141,6 @@ export function label(a: Action): string {
 // lists them: actions by their label() (so the sheet can't drift from
 // what the keys do), and the few keys handled elsewhere spelled out.
 export function shortcuts(): { title: string; items: { keys: string[]; text: string }[] }[] {
-  const m = isMac ? "⌘" : "Ctrl+Shift+";
   const k = (...a: Action[]) => a.map(label);
   return [
     {
@@ -151,8 +150,8 @@ export function shortcuts(): { title: string; items: { keys: string[]; text: str
         { keys: k("palette"), text: "Commands: this agent's actions, views, add a project or machine" },
         { keys: k("attention"), text: "The next agent that needs you" },
         { keys: k("next-agent", "prev-agent"), text: "Next, previous agent" },
-        { keys: k("back"), text: "Back to the window you were on before" },
-        { keys: [m + "B"], text: "Show or hide the sidebar" },
+        { keys: k("back"), text: "Back to where you were before: its window, or the page" },
+        { keys: k("toggle-sidebar"), text: "Show or hide the sidebar" },
       ],
     },
     {
@@ -164,7 +163,6 @@ export function shortcuts(): { title: string; items: { keys: string[]; text: str
         { keys: k("view-peers"), text: "Peers" },
         { keys: k("view-machines"), text: "Machines" },
         { keys: [], text: "A view's key again goes back to Agents" },
-        { keys: k("toggle-sidebar"), text: "Hide or show the sidebar" },
       ],
     },
     {

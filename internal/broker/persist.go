@@ -351,7 +351,9 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 		}
 		b.note(a.addr, progress.OpRecover, progress.StepRecover, "its VM "+m.Name+" is running with no agent in it: stopping it", map[string]any{"vm": m.Name})
 	}
-	b.audit(audit.Entry{Kind: "reconciled", Agent: a.addr, Detail: map[string]any{"block": blk.ID, "as": how, "vm_running": m.Running, "sweep": sweep}})
+	if how != "stopped" || sweep { // stopped and still stopped: nothing to say
+		b.audit(audit.Entry{Kind: "reconciled", Agent: a.addr, Detail: map[string]any{"block": blk.ID, "as": how, "vm_running": m.Running, "sweep": sweep}})
+	}
 	b.mu.Unlock()
 	if how == "adopted" {
 		if rex != b.cfg.Rex {

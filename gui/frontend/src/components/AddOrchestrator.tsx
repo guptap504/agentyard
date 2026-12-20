@@ -93,7 +93,7 @@ export function AddOrchestrator() {
           </DialogHeader>
 
           <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 pb-4">
-            <Section icon={LeadIcon} title="Its projects" hint="It reads them (mounted read-only), sends their agents tasks, and may start, stop and restart them. Change them later in Peers.">
+            <Section icon={LeadIcon} title="Its projects" hint="It reads them (mounted read-only), sends their agents tasks, and may start, stop and restart them. One on another machine it can't read, only task and manage. Change them later in Peers.">
               {projects.length === 0 ? (
                 <p className="text-sm text-muted-foreground">Add a project first: an orchestrator coordinates projects.</p>
               ) : (
@@ -149,7 +149,7 @@ export function AddOrchestrator() {
             </Section>
 
             <Section icon={IsolationIcon} title="Isolation" hint="It runs in a sandbox of its own, always: it can change agentyard for you, so never unisolated.">
-              <IsolationPicker machine={sandboxed} value={isolation} onChange={setIsolation} loaded={loaded} />
+              <IsolationPicker machine={sandboxed} value={isolation} onChange={setIsolation} loaded={loaded} folder="its projects, read-only" />
               {noSandbox && (
                 <Note tone="warn" icon={AlertTriangle} title="No sandbox on this computer yet">
                   <p>An orchestrator needs a microVM, gVisor or a dev container. The steps above set one up.</p>

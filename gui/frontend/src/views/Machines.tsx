@@ -103,6 +103,7 @@ function ThisComputer() {
   const [m, setM] = useState<Machine | null>(null);
   const self = useStore((s) => s.snap?.links?.find((l) => l.self)?.self);
   const n = useStore((s) => (s.snap?.agents ?? []).filter((a) => !a.host && a.kind === "project").length);
+  const o = useStore((s) => (s.snap?.agents ?? []).filter((a) => !a.host && a.kind === "orchestrator").length);
   useEffect(() => {
     Svc.Machine("")
       .then(setM)
@@ -113,7 +114,9 @@ function ThisComputer() {
       <Facts>
         {m && <Fact k="Platform">{m.platform}</Fact>}
         {m && <Fact k="Isolation">{sandboxLabel(m, m.default)}</Fact>}
-        <Fact k="Agents">{n === 0 ? "none yet" : `${n} project${n === 1 ? "" : "s"}`}</Fact>
+        <Fact k="Agents">
+          {n + o === 0 ? "none yet" : [n && `${n} project${n === 1 ? "" : "s"}`, o && `${o} orchestrator${o === 1 ? "" : "s"}`].filter(Boolean).join(", ")}
+        </Fact>
       </Facts>
     </Card>
   );

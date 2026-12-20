@@ -208,11 +208,17 @@ function LinkChip({ me, peer, link, onSet }: { me: Agent; peer: Agent; link: Lin
   const [open, setOpen] = useState(false);
   if (link === "none") return null;
   const Icon = glyph[link];
-  const opts: { v: Link; icon: typeof ArrowRight; label: string }[] = [
+  let opts: { v: Link; icon: typeof ArrowRight; label: string }[] = [
     { v: "both", icon: ArrowLeftRight, label: "Both ways" },
     { v: "out", icon: ArrowRight, label: `Only ${me.name} sends ${peer.name} tasks` },
     { v: "in", icon: ArrowLeft, label: `Only ${peer.name} sends ${me.name} tasks` },
   ];
+  // An orchestrator takes tasks only from you: its links go one way, from it.
+  const orch = me.kind === "orchestrator" ? me : peer.kind === "orchestrator" ? peer : null;
+  if (orch) {
+    const proj = orch === me ? peer : me;
+    opts = [{ v: orch === me ? "out" : "in", icon: orch === me ? ArrowRight : ArrowLeft, label: `${orch.name} coordinates ${proj.name}: sends it tasks, may start and stop it` }];
+  }
   const tip = link === "both" ? `${me.name} and ${peer.name} may send each other tasks` : link === "out" ? `${me.name} may send ${peer.name} tasks` : `${peer.name} may send ${me.name} tasks`;
   return (
     <Popover open={open} onOpenChange={setOpen}>

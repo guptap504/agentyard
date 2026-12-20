@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { toast } from "sonner";
 import { Svc, on, type Task } from "@/lib/api";
 import { act } from "@/lib/act";
-import { actionOf, type Action } from "@/lib/keys";
+import { actionOf, label, type Action } from "@/lib/keys";
 import { updateLine } from "./UpdateStatus";
 import {
   agents,
@@ -142,6 +142,7 @@ export function runAction(a: Action) {
       const ag = v.kind === "agent" ? agents().find((x) => x.address === v.agent) : undefined;
       // On another machine too: the shell opens there, over the tunnel.
       if (ag && ag.running && ag.kind !== "worker" && getState().windows[ag.address]) act("Opening a shell in " + ag.address, () => newShell(ag.address));
+      else if (ag && !ag.running && ag.kind !== "worker") toast(`${ag.address} isn't running`, { description: `Start it first (Enter, or Start on its page), then ${label("new-shell")} opens a shell.` });
       break;
     }
     case "close-window": {

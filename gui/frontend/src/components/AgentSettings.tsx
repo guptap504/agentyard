@@ -21,6 +21,8 @@ export function AgentSettings() {
   // An agent on another machine is set there: its machine's options, and
   // its neighbours there for reads.
   const host = st?.host ?? "";
+  const orchestrator = useStore((s) => agents(s).find((a) => a.address === s.settingsFor)?.kind === "orchestrator");
+  const editable = !!st && !st.remote; // else there's nothing to save: say why, and only Close
   const others = useStore((s) =>
     agents(s)
       .filter((a) => a.kind === "project" && (a.host ?? "") === host && a.address !== s.settingsFor && a.name !== s.settingsFor)
@@ -102,7 +104,7 @@ export function AgentSettings() {
                 </span>
               )}
             </SheetTitle>
-            <SheetDescription>
+            <SheetDescription className={editable ? "" : "hidden"}>
               Its own keys in {host ? `${host}'s mesh.yaml` : meshFile}. "Default" leaves a key unset, so the project's .agentyard.yaml or your mesh defaults apply.
             </SheetDescription>
           </SheetHeader>
@@ -133,7 +135,14 @@ export function AgentSettings() {
               />
             )}
           </div>
-          {err && (
+          {err && orchestrator && !st && (
+            <div className="px-4">
+              <Note tone="info" icon={SlidersHorizontal} title={`${name} is an orchestrator`}>
+                {err.replace(/^.*? is an orchestrator: /, "").replace(/^./, (c) => c.toUpperCase())}.
+              </Note>
+            </div>
+          )}
+          {err && !(orchestrator && !st) && (
             <div className="max-h-40 shrink-0 overflow-y-auto border-t px-4 py-3">
               <ErrorBox text={err} />
             </div>
@@ -144,12 +153,14 @@ export function AgentSettings() {
                 <AlertTriangle className="size-3.5" /> {blocked}
               </button>
             )}
-            <Button type="button" variant="ghost" onClick={close}>
-              Cancel
+            <Button type="button" variant={editable || (!st && !err) ? "ghost" : "default"} onClick={close}>
+              {editable ? "Cancel" : "Close"}
             </Button>
-            <Button type="submit" disabled={busy || !st || st.remote || !!blocked}>
-              {busy && <Loader2 className="animate-spin" />} Save
-            </Button>
+            {(editable || (!st && !err)) && (
+              <Button type="submit" disabled={busy || !editable || !!blocked}>
+                {busy && <Loader2 className="animate-spin" />} Save
+              </Button>
+            )}
           </SheetFooter>
         </form>
       </SheetContent>

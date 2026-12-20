@@ -91,7 +91,9 @@ export const isoIcon: Record<string, LucideIcon> = { vm: MicroVMIcon, gvisor: GV
 // machine's best), or one of its sandboxes. Unavailable ones say why and
 // show the admin step that would make them available, which agentyard
 // never runs.
-export function IsolationPicker({ machine, value, onChange, loaded }: { machine: Machine; value: string; onChange: (v: string) => void; loaded: boolean }) {
+// folder, when given, names what the sandbox gets in place of "its project
+// folder" (an orchestrator has none: it reads its projects).
+export function IsolationPicker({ machine, value, onChange, loaded, folder }: { machine: Machine; value: string; onChange: (v: string) => void; loaded: boolean; folder?: string }) {
   const boxes = machine.sandboxes ?? [];
   const eff = isolationOf(machine, value);
   if (!loaded) return <Loader2 className="size-4 animate-spin text-muted-foreground" />;
@@ -111,7 +113,7 @@ export function IsolationPicker({ machine, value, onChange, loaded }: { machine:
           detail={`The best ${machine.host || here} has, unless your mesh defaults choose (a repo's .agentyard.yaml can't set isolation).`}
         />
         {boxes.map((s) => (
-          <SandboxCard key={s.id} s={s} />
+          <SandboxCard key={s.id} s={folder ? { ...s, detail: s.detail.replace("its project folder", folder) } : s} />
         ))}
       </RadioGroup>
       {eff === "none" && <NoIsolation automatic={value === ""} fixable={adminSteps(machine).length > 0} />}

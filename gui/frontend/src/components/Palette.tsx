@@ -29,6 +29,7 @@ import { focusTerminal } from "./TermArea";
 export function Palette() {
   const open = useStore((s) => s.palette);
   const sidebarShown = useStore((s) => s.sidebar);
+  const residentDown = useStore((s) => agents(s).some((a) => a.lifecycle === "resident" && !a.running && !a.host));
   const list = useStore((s) => agents(s));
   const view = useStore((s) => s.view);
   const paused = useStore((s) => !!s.snap?.paused?.all);
@@ -61,7 +62,7 @@ export function Palette() {
           {here && (
             <CommandGroup heading={here.name}>
               {agentActions(here)
-                .filter((it) => it !== "-")
+                .filter((it) => it !== "-" && it.text !== "Show") // it's on screen already
                 .map((it: any) => (
                   <CommandItem
                     key={it.text}
@@ -110,6 +111,9 @@ export function Palette() {
             <CommandItem value="machines hosts remotes ssh" onSelect={run(() => show({ kind: "machines" }))}>
               <MachineIcon /> Machines <CommandShortcut>{label("view-machines")}</CommandShortcut>
             </CommandItem>
+            <CommandItem value="hide show toggle sidebar agents list panel" onSelect={run(() => setSidebar(!getState().sidebar))}>
+              <PanelLeft /> {sidebarShown ? "Hide the sidebar" : "Show the sidebar"} <CommandShortcut>{label("toggle-sidebar")}</CommandShortcut>
+            </CommandItem>
             <CommandItem value="add a machine host remote ssh devbox" onSelect={run(() => set({ machineAdd: {} }))}>
               <AddMachineIcon /> Add a machine…
             </CommandItem>
@@ -120,13 +124,10 @@ export function Palette() {
               <AddProjectIcon /> Add a project…{" "}
               <CommandShortcut>{label("add-project")}</CommandShortcut>
             </CommandItem>
-            <CommandItem value="hide show toggle sidebar agents list panel" onSelect={run(() => setSidebar(!getState().sidebar))}>
-              <PanelLeft /> {sidebarShown ? "Hide the sidebar" : "Show the sidebar"} <CommandShortcut>{label("toggle-sidebar")}</CommandShortcut>
-            </CommandItem>
             <CommandItem value="add an orchestrator lead coordinator manager master" onSelect={run(() => set({ orchOpen: true }))}>
               <LeadIcon /> Add an orchestrator…
             </CommandItem>
-            <CommandItem
+            {residentDown && <CommandItem
               value="start resident agents up"
               onSelect={run(() =>
                 act(
@@ -137,7 +138,7 @@ export function Palette() {
               )}
             >
               <Play /> Start the resident agents
-            </CommandItem>
+            </CommandItem>}
             {paused ? (
               <CommandItem
                 value="resume delivery"

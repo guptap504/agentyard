@@ -7,7 +7,7 @@ import { dot, groups, status, tone, toneText } from "@/lib/agents";
 import { Svc } from "@/lib/api";
 import { act } from "@/lib/act";
 import { label } from "@/lib/keys";
-import { agents, set, show, useStore } from "@/lib/store";
+import { agents, set, show, subtitle, useStore } from "@/lib/store";
 import { TopNav } from "@/components/TopNav";
 import { Note } from "@/components/fields";
 import { AdminSteps, adminSteps, sandboxLabel, useMachine } from "@/components/setup";
@@ -96,7 +96,7 @@ export function Home() {
                     <span className={cn("ml-auto text-xs", toneText[tone(a)])}>{status(a)}</span>
                   </div>
                   <p className="mt-1 truncate text-xs text-muted-foreground">
-                    {a.description || [a.harness, a.model, a.lifecycle].filter(Boolean).join(" · ")}
+                    {subtitle(a)}
                   </p>
                 </button>
               ))}

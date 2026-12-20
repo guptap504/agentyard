@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { dot, status, tone, toneText } from "@/lib/agents";
 import { act } from "@/lib/act";
 import { label, type Action } from "@/lib/keys";
-import { agent, closeWindow, newShell, openAgent, selectWindow, useStore } from "@/lib/store";
+import { agent, closeWindow, newShell, openAgent, selectWindow, subtitle, useStore } from "@/lib/store";
 import type { Agent, ProgressEvent } from "@/lib/api";
 import { agentActions, restartWithCare } from "./AgentMenu";
 import { TopNav } from "@/components/TopNav";
@@ -173,7 +173,7 @@ export function NotRunning({ name }: { name: string }) {
           <h2 className="text-lg font-semibold">{a.name}</h2>
         </div>
         <p className="mb-6 text-sm text-muted-foreground">
-          {a.description || [a.harness, a.model ?? "the harness's default model", a.lifecycle].filter(Boolean).join(" · ")}
+          {subtitle(a, undefined, "the harness's default model")}
           {a.path && <span className="block font-mono text-xs">{a.path}</span>}
         </p>
 
@@ -195,6 +195,7 @@ export function NotRunning({ name }: { name: string }) {
         {(a.host ?? "") !== "" && !starting && (
           <p className="mt-3 text-xs text-muted-foreground">
             {a.name} runs on {a.host}: it starts there, and its terminal comes here over ssh.
+            {a.state === "unknown" && a.state_reason === "link_down" && <> {a.host} isn't connected right now, so its state isn't known; starting it connects.</>}
           </p>
         )}
 

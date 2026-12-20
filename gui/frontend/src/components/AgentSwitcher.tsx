@@ -4,7 +4,7 @@ import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, Comma
 import { cn } from "@/lib/utils";
 import { dot, groups, status, tone } from "@/lib/agents";
 import { label } from "@/lib/keys";
-import { agents, selectWindow, set, show, useStore } from "@/lib/store";
+import { agents, selectWindow, set, show, subtitle, useStore } from "@/lib/store";
 import { focusTerminal } from "./TermArea";
 
 // AgentSwitcher is ⌘L: go to an agent, by machine, or (once you type) to
@@ -38,7 +38,7 @@ export function AgentSwitcher() {
           {by.map((g) => (
             <CommandGroup key={g.host} heading={by.length > 1 ? g.host || "This computer" : "Agents"}>
               {g.agents.map((a) => (
-                <CommandItem key={a.address} value={`${a.name} ${g.host} ${a.state} ${a.description ?? ""}`} onSelect={go(() => show({ kind: "agent", agent: a.address }))}>
+                <CommandItem key={a.address} value={`${a.name} ${g.host} ${a.state} ${a.kind} ${a.description ?? ""}`} onSelect={go(() => show({ kind: "agent", agent: a.address }))}>
                   <span className={cn("size-2 shrink-0 rounded-full", dot[tone(a)])} />
                   <span className={cn(a.address === current && "font-medium")}>{a.name}</span>
                   {a.address === current && <span className="text-xs text-muted-foreground">here</span>}
@@ -47,7 +47,7 @@ export function AgentSwitcher() {
                       <MachineIcon className="size-3" /> {a.host}
                     </span>
                   )}
-                  {a.description && <span className="min-w-0 truncate text-xs text-muted-foreground">{a.description}</span>}
+                  {(a.description || a.kind === "orchestrator") && <span className="min-w-0 truncate text-xs text-muted-foreground">{subtitle(a)}</span>}
                   <CommandShortcut className="tracking-normal">{a.attention || status(a)}</CommandShortcut>
                 </CommandItem>
               ))}

@@ -26,7 +26,8 @@ export interface State {
   active: Record<string, string>; // each open agent's window on screen
   opening: Record<string, boolean>; // Open in flight (may be starting it)
   openError: Record<string, string>;
-  last: Spot | null; // where you were before (tab: back)
+  last: Spot | null; // the window you were on before (⌘⌫: back)
+  lastView: View | null; // the page you were on before, window or not
   palette: boolean; // ⌘K: commands
   switcher: boolean; // ⌘L: agents and their windows
   shortcuts: boolean; // ⌘/: the keyboard shortcuts sheet
@@ -53,6 +54,7 @@ let state: State = {
   opening: {},
   openError: {},
   last: null,
+  lastView: null,
   palette: false,
   switcher: false,
   shortcuts: false,
@@ -196,6 +198,7 @@ function forgetWindows(gone: string[]) {
 function remember() {
   const c = current();
   if (c) set({ last: c });
+  set({ lastView: state.view });
 }
 
 export function show(view: View) {
@@ -276,10 +279,22 @@ async function windowEnded(name: string, window: string) {
 }
 
 // back goes to where you were before.
+// back goes to where you were before: its window if it had one open,
+// else the page (a stopped agent's, or a view).
 export function back() {
-  const l = state.last;
-  if (!l) return;
-  selectWindow(l.agent, l.window);
+  const v = state.lastView;
+  if (!v || sameView(v, state.view)) {
+    const l = state.last; // only windows changed (⌘1, ⌘⇧])
+    if (l) selectWindow(l.agent, l.window);
+    return;
+  }
+  const w = v.kind === "agent" && state.last?.agent === v.agent ? state.last : null;
+  if (w && (state.windows[w.agent] ?? []).some((x) => x.id === w.window)) selectWindow(w.agent, w.window);
+  else show(v);
+}
+
+function sameView(a: View, b: View): boolean {
+  return a.kind === b.kind && (a.kind !== "agent" || a.agent === (b as { agent: string }).agent);
 }
 
 // cycleWindow moves to the next (+1) or previous (-1) window of the agent
@@ -321,4 +336,15 @@ export function attention(list: Agent[]) {
 export function setSidebar(on: boolean) {
   localStorage.setItem("agentyard.sidebar", on ? "shown" : "hidden");
   set({ sidebar: on });
+}
+
+// subtitle is the line under an agent's name: its description, else for
+// an orchestrator what it coordinates, else how it runs.
+export function subtitle(a: Agent, s: State = state, model = ""): string {
+  if (a.description) return a.description;
+  if (a.kind === "orchestrator") {
+    const of = s.snap?.peers?.[a.address] ?? [];
+    return "orchestrator · " + (of.length ? "coordinates " + of.join(", ") : "coordinates no projects yet");
+  }
+  return [a.harness, a.model || model, a.lifecycle].filter(Boolean).join(" · ");
 }

@@ -66,7 +66,9 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 		if strings.Contains(err.Error(), "unknown method") || strings.Contains(err.Error(), "unknown control method") {
 			return ui.Machine{}, fmt.Errorf("%s's agentyard is older than this one: update it in Machines (or agentyard host add %s again)", host, host)
 		}
-		return ui.Machine{}, fmt.Errorf("asking %s: %w", host, err)
+		// The link's errors name the host already ("devbox: the link to
+		// devbox is down"): say it once.
+		return ui.Machine{}, fmt.Errorf("asking %s: %s", host, strings.TrimPrefix(err.Error(), host+": "))
 	}
 	var man setup.Manifest
 	if len(mi.Manifest) > 0 {

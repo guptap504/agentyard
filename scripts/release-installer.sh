@@ -5,6 +5,8 @@
 #            Applications shortcut to drag it to
 #   Windows: dist/agentyard-windows-<arch>-setup.exe, an NSIS installer
 #            (gui/build/windows/installer.nsi): per user, no admin
+#   Linux:   dist/agentyard-linux-<arch>.AppImage, whose AppRun
+#            (gui/build/linux/appimage/AppRun) copies the app out to run
 # The zips stay what the self-updater installs; an installer only puts
 # the same install root in its place the first time.
 # Run it from the repo root, on that OS, after release-build.sh.
@@ -45,8 +47,53 @@ nsis() {
   echo "built $exe"
 }
 
+# The AppImage tools, pinned: appimagetool 1.9.1 and the static type 2
+# runtime 20251108 (no libfuse2 needed where the AppImage runs).
+appimagetool_sha_x86_64=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+appimagetool_sha_aarch64=f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+runtime_sha_x86_64=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+runtime_sha_aarch64=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+
+fetch() { # url sha file
+  curl -fsSL --retry 3 -o "$3" "$1"
+  echo "$2  $3" | sha256sum -c --quiet -
+}
+
+appimage() {
+  local a img=dist/agentyard-linux-$arch.AppImage tools work
+  case $arch in amd64) a=x86_64 ;; arm64) a=aarch64 ;; esac
+  tools=$(mktemp -d) work=$(mktemp -d)
+  local tsha=appimagetool_sha_$a rsha=runtime_sha_$a
+  fetch "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$a.AppImage" "${!tsha}" "$tools/appimagetool"
+  fetch "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$a" "${!rsha}" "$tools/runtime"
+  chmod +x "$tools/appimagetool"
+  local dir=$work/agentyard.AppDir
+  mkdir -p "$dir/usr/lib"
+  cp -a "$out/agentyard" "$dir/usr/lib/agentyard"
+  install -m 755 gui/build/linux/appimage/AppRun "$dir/AppRun"
+  cp gui/build/appicon.png "$dir/agentyard.png"
+  ln -s agentyard.png "$dir/.DirIcon"
+  cat > "$dir/agentyard.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=agentyard
+Comment=Coding agents in their own sandboxes, linked across machines
+Exec=agentyard-gui %u
+Icon=agentyard
+Categories=Development;
+Terminal=false
+StartupWMClass=agentyard-gui
+DESKTOP
+  rm -f "$img"
+  # The runner has no FUSE: the tool runs extracted.
+  APPIMAGE_EXTRACT_AND_RUN=1 ARCH=$a "$tools/appimagetool" --no-appstream --runtime-file "$tools/runtime" "$dir" "$img"
+  rm -rf "$tools" "$work"
+  echo "built $img"
+}
+
 case $goos in
 darwin) dmg ;;
 windows) nsis ;;
-*) echo "no installer for $goos yet" ;;
+linux) appimage ;;
+*) echo "no installer for $goos" ;;
 esac

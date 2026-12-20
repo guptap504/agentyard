@@ -1,0 +1,55 @@
+#!/bin/sh
+# AppRun: what agentyard's AppImage runs (scripts/release-installer.sh
+# builds it). The AppImage holds the release's install root (the zip's
+# agentyard/) in usr/lib/agentyard, but agentyard doesn't run it from
+# there: the daemon and the agents outlive the app, and the AppImage's
+# files are gone once it exits, and read-only while it runs, so the
+# self-updater couldn't replace them. The first run, and a newer
+# AppImage's, copies the root to ~/.local/share/agentyard/app and runs the
+# app from there; the self-updater keeps that copy up to date. WebKitGTK
+# isn't in the AppImage: it comes from the system, checked first.
+set -eu
+here=$(dirname "$(readlink -f "$0")")
+src=$here/usr/lib/agentyard
+data=${XDG_DATA_HOME:-$HOME/.local/share}/agentyard
+dest=$data/app
+
+say() {
+  echo "agentyard: $1" >&2
+  if command -v notify-send >/dev/null 2>&1; then notify-send agentyard "$1" || true; fi
+}
+
+# GTK 4 and WebKitGTK 6.0, from the system.
+missing=$(ldd "$src/agentyard-gui" 2>/dev/null | awk '/not found/ {print $1}' | tr '\n' ' ')
+if [ -n "$missing" ]; then
+  ID= ID_LIKE=
+  [ -r /etc/os-release ] && . /etc/os-release
+  case " $ID $ID_LIKE " in
+  *" debian "* | *" ubuntu "*) cmd="sudo apt install libgtk-4-1 libwebkitgtk-6.0-4" ;;
+  *" fedora "* | *" rhel "*) cmd="sudo dnf install gtk4 webkitgtk6.0" ;;
+  *" arch "*) cmd="sudo pacman -S gtk4 webkitgtk-6.0" ;;
+  *) cmd= ;;
+  esac
+  msg="the app needs GTK 4 and WebKitGTK 6.0 from your system, and these libraries are missing: ${missing% }."
+  if [ -n "$cmd" ]; then
+    say "$msg Install them with: $cmd"
+  else
+    say "$msg Install your distribution's GTK 4 and WebKitGTK 6.0 packages."
+  fi
+  exit 1
+fi
+
+version() { sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$1/release.json" 2>/dev/null; }
+mine=$(version "$src")
+have=$(version "$dest")
+# Copy when there's none yet, or this AppImage's is newer: an older
+# AppImage never undoes what the self-updater installed.
+if [ -z "$have" ] || { [ "$mine" != "$have" ] && [ "$(printf '%s\n%s\n' "$mine" "$have" | sort -V | tail -n 1)" = "$mine" ]; }; then
+  mkdir -p "$data"
+  tmp=$(mktemp -d "$data/.app.appimage-XXXXXX")
+  cp -a "$src/." "$tmp/"
+  if [ -e "$dest" ]; then mv "$dest" "$tmp.old"; fi
+  mv "$tmp" "$dest"
+  rm -rf "$tmp.old"
+fi
+exec "$dest/agentyard-gui" "$@"

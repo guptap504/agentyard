@@ -1,6 +1,7 @@
 package config
 
 import (
+	"github.com/guptap504/agentyard/internal/testpath"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,7 +12,7 @@ import (
 func TestAddProjectCreatesFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sm", "mesh.yaml")
-	if err := AddProject(path, home, "backend", "/home/me/code/backend"); err != nil {
+	if err := AddProject(path, home, "backend", testpath.Abs("/home/me/code/backend")); err != nil {
 		t.Fatal(err)
 	}
 	got := string(mustRead(t, path))
@@ -19,17 +20,17 @@ func TestAddProjectCreatesFile(t *testing.T) {
 	if got != want {
 		t.Errorf("new mesh.yaml =\n%s\nwant\n%s", got, want)
 	}
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(path); testpath.UnixModes && fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode = %v, want 0600", fi.Mode().Perm())
 	}
-	if err := AddProject(path, home, "frontend", "/srv/frontend"); err != nil {
+	if err := AddProject(path, home, "frontend", testpath.Abs("/srv/frontend")); err != nil {
 		t.Fatal(err)
 	}
 	m, err := LoadMesh(path, home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Project("frontend").Path != "/srv/frontend" || len(m.Projects) != 2 {
+	if m.Project("frontend").Path != testpath.Abs("/srv/frontend") || len(m.Projects) != 2 {
 		t.Errorf("projects = %+v", m.Projects)
 	}
 }
@@ -39,7 +40,7 @@ func TestAddProjectKeepsComments(t *testing.T) {
 	if err := os.WriteFile(path, mustRead(t, "testdata/mesh.yaml"), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	if err := AddProject(path, home, "docs", "/home/me/code/docs"); err != nil {
+	if err := AddProject(path, home, "docs", testpath.Abs("/home/me/code/docs")); err != nil {
 		t.Fatal(err)
 	}
 	orig := string(mustRead(t, "testdata/mesh.yaml"))
@@ -48,7 +49,7 @@ func TestAddProjectKeepsComments(t *testing.T) {
 	if got := string(mustRead(t, path)); got != want {
 		t.Errorf("add should insert exactly one line; got:\n%s", got)
 	}
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o640 {
+	if fi, _ := os.Stat(path); testpath.UnixModes && fi.Mode().Perm() != 0o640 {
 		t.Errorf("mode changed to %v", fi.Mode().Perm())
 	}
 	m, err := LoadMesh(path, home)
@@ -65,10 +66,10 @@ func TestAddProjectRefusals(t *testing.T) {
 	os.WriteFile(path, mustRead(t, "testdata/mesh.yaml"), 0o600)
 	before := mustRead(t, path)
 	for _, tc := range []struct{ name, dir, want string }{
-		{"backend", "/x", "backend is already in the mesh"},
-		{"lead", "/x", "lead is already in the mesh"},
-		{"other", "/home/me/code/frontend", "~/code/frontend is already registered as frontend"},
-		{"Bad Name", "/x", "not a valid name"},
+		{"backend", testpath.Abs("/x"), "backend is already in the mesh"},
+		{"lead", testpath.Abs("/x"), "lead is already in the mesh"},
+		{"other", testpath.Abs("/home/me/code/frontend"), "~/code/frontend is already registered as frontend"},
+		{"Bad Name", testpath.Abs("/x"), "not a valid name"},
 	} {
 		err := AddProject(path, home, tc.name, tc.dir)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -81,7 +82,7 @@ func TestAddProjectRefusals(t *testing.T) {
 
 	bad := filepath.Join(t.TempDir(), "mesh.yaml")
 	os.WriteFile(bad, []byte("projects:\n  a: { path: rel }\n"), 0o600)
-	err := AddProject(bad, home, "b", "/b")
+	err := AddProject(bad, home, "b", testpath.Abs("/b"))
 	if err == nil || !strings.Contains(err.Error(), "must be absolute") || !strings.Contains(err.Error(), "before editing it") {
 		t.Errorf("editing an invalid file: %v", err)
 	}

@@ -30,15 +30,51 @@ func ExpandPath(p, home string) (string, error) {
 		return "", fmt.Errorf("empty path")
 	case p == "~":
 		p = home
-	case strings.HasPrefix(p, "~/"):
+	case strings.HasPrefix(p, "~/"), filepath.Separator == '\\' && strings.HasPrefix(p, `~\`):
 		p = filepath.Join(home, p[2:])
 	case strings.HasPrefix(p, "~"):
 		return "", fmt.Errorf("%q: only ~ and ~/… are expanded, not ~user", p)
 	}
+	p = onSystemDrive(p)
 	if !filepath.IsAbs(p) {
 		return "", fmt.Errorf("%q: must be absolute or start with ~/", p)
 	}
 	return filepath.Clean(p), nil
+}
+
+// onSystemDrive puts a Windows path that's rooted but has no drive
+// (\code\x, or /code/x as in a Unix-minded mesh.yaml) on the system
+// drive, where Windows would look for it. Elsewhere, and for other
+// paths, p is unchanged.
+func onSystemDrive(p string) string {
+	if filepath.Separator != '\\' || filepath.VolumeName(p) != "" || p == "" || (p[0] != '/' && p[0] != '\\') {
+		return p
+	}
+	if len(p) > 1 && (p[1] == '/' || p[1] == '\\') {
+		return p // \\server\share without its share: not ours to fix
+	}
+	d := os.Getenv("SystemDrive")
+	if len(d) != 2 || d[1] != ':' {
+		d = "C:"
+	}
+	return d + p
+}
+
+// CheckRemotePath checks a path on another machine, whatever this one
+// is: ~ or ~/… (the remote user's home), a Unix absolute path, or a
+// Windows one (C:\…, ~\…).
+func CheckRemotePath(p string) error {
+	switch {
+	case p == "":
+		return fmt.Errorf("empty path")
+	case p == "~", strings.HasPrefix(p, "~/"), strings.HasPrefix(p, `~\`):
+		return nil
+	case strings.HasPrefix(p, "~"):
+		return fmt.Errorf("%q: only ~ and ~/… are expanded, not ~user", p)
+	case strings.HasPrefix(p, "/"), IsWindowsPath(p):
+		return nil
+	}
+	return fmt.Errorf("%q: must be absolute or start with ~/", p)
 }
 
 // AbbrevPath is the inverse of ExpandPath for display: a path under home
@@ -50,8 +86,9 @@ func AbbrevPath(p, home string) string {
 	if p == home {
 		return "~"
 	}
-	if rel, ok := strings.CutPrefix(p, strings.TrimSuffix(home, "/")+"/"); ok {
-		return "~/" + rel
+	sep := string(filepath.Separator)
+	if rel, ok := strings.CutPrefix(p, strings.TrimSuffix(home, sep)+sep); ok {
+		return "~/" + filepath.ToSlash(rel) // ~/ on Windows too: mesh.yaml's form
 	}
 	return p
 }

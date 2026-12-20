@@ -1,6 +1,7 @@
 package atomicfile
 
 import (
+	"github.com/guptap504/agentyard/internal/testpath"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,10 +19,10 @@ func TestWrite(t *testing.T) {
 	}
 	fi, _ := os.Stat(p)
 	b, _ := os.ReadFile(p)
-	if string(b) != "two" || fi.Mode().Perm() != 0o600 {
+	if string(b) != "two" || (testpath.UnixModes && fi.Mode().Perm() != 0o600) {
 		t.Errorf("%q %v", b, fi.Mode())
 	}
-	if d, _ := os.Stat(dir); d.Mode().Perm() != 0o700 {
+	if d, _ := os.Stat(dir); testpath.UnixModes && d.Mode().Perm() != 0o700 {
 		t.Errorf("dir mode %v", d.Mode())
 	}
 	entries, _ := os.ReadDir(dir)

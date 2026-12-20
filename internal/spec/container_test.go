@@ -3,6 +3,8 @@ package spec
 import (
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +22,9 @@ func containerPlan(t *testing.T, mesh string, c *ContainerEnv) (*Spec, *Plan, er
 var docker = &ContainerEnv{Engine: "/usr/bin/docker", Linux: true, UID: 1000, GID: 1000}
 
 func TestContainerPlanWritesADevcontainerFromTheSpec(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("dev containers aren't offered on Windows yet")
+	}
 	mesh := "projects:\n  a: { path: $ROOT/a, isolation: devcontainer, egress: [registry.npmjs.org], ports: [5173], cpus: 2, memory: 2048, reads: [b] }\n  b: { path: $ROOT/b }\n"
 	s, p, err := containerPlan(t, mesh, docker)
 	if err != nil {
@@ -58,7 +63,7 @@ func TestContainerPlanWritesADevcontainerFromTheSpec(t *testing.T) {
 		t.Errorf("containerEnv: %v", env)
 	}
 	r := p.Container.Relay
-	if !slices.Equal(r.Allow, []string{"api.anthropic.com", "registry.npmjs.org"}) || len(r.Ports) != 1 || r.Ports[0].Guest != 5173 || r.Socket != s.SocketPath(p.Container.Dir[:strings.Index(p.Container.Dir, "/containers/")]) {
+	if !slices.Equal(r.Allow, []string{"api.anthropic.com", "registry.npmjs.org"}) || len(r.Ports) != 1 || r.Ports[0].Guest != 5173 || r.Socket != s.SocketPath(p.Container.Dir[:strings.Index(filepath.ToSlash(p.Container.Dir), "/containers/")]) {
 		t.Errorf("relay: %+v", r)
 	}
 	// The harness runs in the container, after the placeholders file.
@@ -79,6 +84,9 @@ func TestContainerPlanWritesADevcontainerFromTheSpec(t *testing.T) {
 }
 
 func TestContainerPlanChangesRecreate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("dev containers aren't offered on Windows yet")
+	}
 	base := "projects:\n  a: { path: $ROOT/a, isolation: devcontainer%s }\n  b: { path: $ROOT/b }\n"
 	_, p1, err := containerPlan(t, strings.Replace(base, "%s", "", 1), docker)
 	if err != nil {
@@ -94,6 +102,9 @@ func TestContainerPlanChangesRecreate(t *testing.T) {
 }
 
 func TestContainerPlanRefusesWhatDoesntMap(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("dev containers aren't offered on Windows yet")
+	}
 	for _, tc := range []struct{ entry, want string }{
 		{"harness: agy", "runs only in a microVM"},
 		{"rex: vm", "rex: vm"},
@@ -111,6 +122,9 @@ func TestContainerPlanRefusesWhatDoesntMap(t *testing.T) {
 }
 
 func TestContainerPlanRootlessPodmanKeepsTheUser(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("dev containers aren't offered on Windows yet")
+	}
 	_, p, err := containerPlan(t, "projects:\n  a: { path: $ROOT/a, isolation: devcontainer, layers: [go@1.25.5] }\n  b: { path: $ROOT/b }\n",
 		&ContainerEnv{Engine: "podman", Podman: true, Rootless: true, Linux: true})
 	if err != nil {
@@ -147,6 +161,9 @@ func toStrings(v any) []string {
 // Rootless Docker: the agent stays uid 1000 inside (a subordinate uid
 // here), and the plan says which folders to share with it.
 func TestContainerPlanRootlessDockerSharesTheFolders(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("dev containers aren't offered on Windows yet")
+	}
 	_, p, err := containerPlan(t, "projects:\n  a: { path: $ROOT/a, isolation: devcontainer, layers: [go@1.25.5] }\n  b: { path: $ROOT/b }\n",
 		&ContainerEnv{Engine: "docker", Rootless: true, Linux: true, Shared: true, AgentUID: 100999})
 	if err != nil {
@@ -161,7 +178,7 @@ func TestContainerPlanRootlessDockerSharesTheFolders(t *testing.T) {
 		t.Errorf("git: %v", env)
 	}
 	sh := p.Container.Shared
-	if sh == nil || sh.UID != 100999 || len(sh.Dirs) < 3 || !sh.Dirs[0].Write || !sh.Dirs[1].Write || !strings.HasSuffix(sh.Dirs[1].Path, "/state/a") {
+	if sh == nil || sh.UID != 100999 || len(sh.Dirs) < 3 || !sh.Dirs[0].Write || !sh.Dirs[1].Write || !strings.HasSuffix(filepath.ToSlash(sh.Dirs[1].Path), "/state/a") {
 		t.Fatalf("shared: %+v", sh)
 	}
 	for _, d := range sh.Dirs[2:] {
@@ -172,7 +189,7 @@ func TestContainerPlanRootlessDockerSharesTheFolders(t *testing.T) {
 	if !strings.Contains(p.Container.Note, "uid 100999") {
 		t.Errorf("note: %q", p.Container.Note)
 	}
-	if !slices.ContainsFunc(p.Container.Files, func(f RenderedFile) bool { return strings.HasSuffix(f.Path, "/share.json") }) {
+	if !slices.ContainsFunc(p.Container.Files, func(f RenderedFile) bool { return strings.HasSuffix(filepath.ToSlash(f.Path), "/share.json") }) {
 		t.Error("no share.json")
 	}
 }

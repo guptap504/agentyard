@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/guptap504/agentyard/internal/testpath"
 	"net"
 	"os"
 	"path/filepath"
@@ -86,7 +87,10 @@ func (f *fixture) run(args ...string) int {
 // testdata/<name>.golden; go test -update rewrites it.
 func (f *fixture) golden(t *testing.T, name string, got string) {
 	t.Helper()
-	got = strings.ReplaceAll(got, f.home, "$HOME")
+	for _, esc := range []string{`\`, `\\`, `\\\\`} { // as is, in JSON, in a file in JSON
+		got = strings.ReplaceAll(got, strings.ReplaceAll(f.home, `\`, esc), "$HOME")
+	}
+	got = testpath.UnixUnder(got, "$HOME")
 	// The create label hashes the create argv, which holds the temp home.
 	got = createHash.ReplaceAllString(got, "${1}<create-hash>")
 	got = homeLabel.ReplaceAllString(got, "${1}<home-id>")

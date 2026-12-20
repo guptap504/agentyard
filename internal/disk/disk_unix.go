@@ -25,7 +25,7 @@ func volumeID(p string) (string, bool) {
 }
 
 // allocated is the blocks a file takes (a sparse file counts what it uses).
-func allocated(fi fs.FileInfo) int64 {
+func allocated(_ string, fi fs.FileInfo) int64 {
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
 		return st.Blocks * 512
 	}
@@ -34,7 +34,7 @@ func allocated(fi fs.FileInfo) int64 {
 
 // hardLink is a file's identity when other names link to it, so it counts
 // once.
-func hardLink(fi fs.FileInfo) ([2]uint64, bool) {
+func hardLink(_ string, fi fs.FileInfo) ([2]uint64, bool) {
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 && !fi.IsDir() {
 		return [2]uint64{uint64(st.Dev), st.Ino}, true
 	}

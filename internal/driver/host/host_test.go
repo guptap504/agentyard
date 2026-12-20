@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"fmt"
+	"github.com/guptap504/agentyard/internal/testpath"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,7 +48,7 @@ func TestEnvFileHoldsPlaceholdersOnly(t *testing.T) {
 			t.Errorf("env file lacks %q:\n%s", want, got)
 		}
 	}
-	if fi, _ := os.Stat(filepath.Join(dir, "env")); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(filepath.Join(dir, "env")); testpath.UnixModes && fi.Mode().Perm() != 0o600 {
 		t.Errorf("env file mode %v", fi.Mode())
 	}
 	if !used || len(sw.bound) != 1 || sw.bound[0] != "claude-access-token /h/secrets/claude-access-token api.anthropic.com" {

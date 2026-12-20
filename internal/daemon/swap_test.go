@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
@@ -32,7 +33,7 @@ func TestSwapProxyUpAfterARestart(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 	os.WriteFile(filepath.Join(swap, "port"), []byte(strconv.Itoa(port)+"\n"), 0o600)
-	os.WriteFile(filepath.Join(swap, "bindings.json"), []byte(`[{"id":"claude-access-token","placeholder":"sk-ant-oat01-smphx","hosts":["api.anthropic.com"],"file":"`+filepath.Join(home, "secrets", "claude-access-token")+`"}]`), 0o600)
+	os.WriteFile(filepath.Join(swap, "bindings.json"), []byte(`[{"id":"claude-access-token","placeholder":"sk-ant-oat01-smphx","hosts":["api.anthropic.com"],"file":`+jsonString(filepath.Join(home, "secrets", "claude-access-token"))+`}]`), 0o600)
 
 	ctx := t.Context()
 	td := startTestDaemon(t, ctx, tmp, home, LinkOptions{})
@@ -49,4 +50,10 @@ func TestSwapProxyUpAfterARestart(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// jsonString is s as a JSON string (a Windows path's backslashes escaped).
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

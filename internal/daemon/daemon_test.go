@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/guptap504/agentyard/internal/testpath"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -49,7 +50,7 @@ func TestInstallGuest(t *testing.T) {
 	}
 	dst := filepath.Join(dir, "guest", "agentyard")
 	fi, err := os.Stat(dst)
-	if err != nil || fi.Mode().Perm() != 0o755 {
+	if err != nil || (testpath.UnixModes && fi.Mode().Perm() != 0o755) {
 		t.Fatalf("guest binary: %v %v", fi, err)
 	}
 	os.WriteFile(src, []byte("v2"), 0o755)

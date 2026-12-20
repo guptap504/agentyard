@@ -86,6 +86,9 @@ func TestSizes(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "a"), make([]byte, 10_000), 0o644)
 	f, _ := os.Create(filepath.Join(dir, "sparse"))
+	if err := makeSparse(f); err != nil {
+		t.Fatal(err)
+	}
 	f.Truncate(GB)
 	f.Close()
 	os.Link(filepath.Join(dir, "a"), filepath.Join(dir, "a-link"))

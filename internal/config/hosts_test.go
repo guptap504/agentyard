@@ -1,6 +1,7 @@
 package config
 
 import (
+	"github.com/guptap504/agentyard/internal/testpath"
 	"slices"
 	"strings"
 	"testing"
@@ -24,7 +25,7 @@ projects:
   infer: { host: gpu, path: /srv/infer }
 peers:
   trainer@devbox: [infer@gpu]
-`), "/home/me")
+`), testpath.Abs("/home/me"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +58,7 @@ peers:
 		{"hosts: { devbox: { port: 22 } }\n", "port"},
 		{"hosts: { local: {} }\n", "reserved"},
 	} {
-		if _, err := ParseMesh("mesh.yaml", []byte(bad.yaml), "/home/me"); err == nil || !strings.Contains(err.Error(), bad.want) {
+		if _, err := ParseMesh("mesh.yaml", []byte(bad.yaml), testpath.Abs("/home/me")); err == nil || !strings.Contains(err.Error(), bad.want) {
 			t.Errorf("%q: %v, want %q", bad.yaml, err, bad.want)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/guptap504/agentyard/internal/testpath"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -61,11 +62,11 @@ func TestKeychainProjectsAccessTokenOnly(t *testing.T) {
 	}
 	for _, p := range []string{TokenFile(home), MetaFile(home)} {
 		fi, _ := os.Stat(p)
-		if fi.Mode().Perm() != 0o600 {
+		if testpath.UnixModes && fi.Mode().Perm() != 0o600 {
 			t.Errorf("%s mode %v", p, fi.Mode())
 		}
 	}
-	if fi, _ := os.Stat(filepath.Join(home, "secrets")); fi.Mode().Perm() != 0o700 {
+	if fi, _ := os.Stat(filepath.Join(home, "secrets")); testpath.UnixModes && fi.Mode().Perm() != 0o700 {
 		t.Errorf("secrets dir mode %v", fi.Mode())
 	}
 	// The refresh token is nowhere on disk, and the meta holds no token.

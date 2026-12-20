@@ -474,8 +474,16 @@ func lockPID(dir string) (func(), error) {
 	_ = f.Truncate(0)
 	_, _ = f.WriteAt([]byte(fmt.Sprint(os.Getpid())), 0)
 	return func() {
-		os.Remove(PIDFile(dir))
-		f.Close() // releases the lock
+		if os.Remove(PIDFile(dir)) == nil {
+			f.Close() // releases the lock
+			return
+		}
+		// Windows deletes no open file: close it (releasing the lock),
+		// then delete it unless another daemon has written its pid.
+		f.Close()
+		if b, err := os.ReadFile(PIDFile(dir)); err == nil && string(b) == fmt.Sprint(os.Getpid()) {
+			os.Remove(PIDFile(dir))
+		}
 	}, nil
 }
 

@@ -369,17 +369,17 @@ func (m *Mesh) parseProjects(d *decoder, n *yaml.Node) {
 				d.errorf(k, "%s: missing path", what)
 			} // a remote project's folder is its own host's business
 		} else if s, ok := d.str(pathNode, what+".path"); ok {
-			home := m.Home
 			if p.Host != "" {
-				home = "/remote-home" // syntax check only: ~ is the remote user's home
-			}
-			abs, err := ExpandPath(s, home)
-			switch {
-			case err != nil:
+				// The other machine's path, by its rules (Unix or Windows),
+				// kept as written: ~ is the remote user's home.
+				if err := CheckRemotePath(s); err != nil {
+					d.errorf(pathNode, "%s.path: %v", what, err)
+				} else {
+					p.Path = s
+				}
+			} else if abs, err := ExpandPath(s, m.Home); err != nil {
 				d.errorf(pathNode, "%s.path: %v", what, err)
-			case p.Host != "":
-				p.Path = s
-			default:
+			} else {
 				p.Path = abs
 			}
 		}

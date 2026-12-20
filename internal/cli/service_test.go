@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -35,6 +36,9 @@ func serviceEnv(t *testing.T, goos string) (Env, *[]string, *bytes.Buffer) {
 }
 
 func TestServiceLaunchd(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("agentyard service runs the daemon under launchd or systemd, macOS and Linux only")
+	}
 	env, ran, out := serviceEnv(t, "darwin")
 	ctx := context.Background()
 	if code := Run(ctx, []string{"service", "status"}, env); code != 0 || !strings.Contains(out.String(), "not installed") {
@@ -85,6 +89,9 @@ func TestServiceLaunchd(t *testing.T) {
 }
 
 func TestServiceSystemd(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("agentyard service runs the daemon under launchd or systemd, macOS and Linux only")
+	}
 	env, ran, out := serviceEnv(t, "linux")
 	ctx := context.Background()
 	if code := Run(ctx, []string{"service", "install", "--print"}, env); code != 0 || !strings.Contains(out.String(), "# then: systemctl --user enable --now agentyard.service") || len(*ran) != 0 {
@@ -130,6 +137,9 @@ func TestServiceSystemd(t *testing.T) {
 
 // The unit's PATH is the tools' folders, not the installing shell's PATH.
 func TestServicePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("agentyard service runs the daemon under launchd or systemd, macOS and Linux only")
+	}
 	tmp := t.TempDir()
 	tools, session := filepath.Join(tmp, "tools"), filepath.Join(tmp, "session-only")
 	os.MkdirAll(tools, 0o755)

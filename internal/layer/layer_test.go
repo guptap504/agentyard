@@ -2,6 +2,7 @@ package layer
 
 import (
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -86,12 +87,18 @@ func TestFillScript(t *testing.T) {
 			t.Errorf("fill script missing %q:\n%s", want, s)
 		}
 	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		return // no sh to check the syntax with (Windows without Git)
+	}
 	if err := exec.Command("sh", "-n", "-c", s).Run(); err != nil {
 		t.Errorf("fill script doesn't parse: %v\n%s", err, s)
 	}
 }
 
 func TestProfileHook(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the hook runs in the Linux guest's login shell; Windows' sh (MSYS) rewrites PATH as it logs in")
+	}
 	run := func(path, layers string) string {
 		c := exec.Command("sh", "-c", ProfileHook+`printf %s "$PATH"`)
 		c.Env = []string{"PATH=" + path, "AGENTYARD_PATH=" + layers}

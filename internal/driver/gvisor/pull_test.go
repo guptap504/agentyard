@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"github.com/guptap504/agentyard/internal/testpath"
 	"os"
 	"path/filepath"
 	"testing"
@@ -49,7 +50,7 @@ func TestExtractStaysInTheRootfs(t *testing.T) {
 	if err != nil || n != 4 || skipped != 1 {
 		t.Fatalf("n=%d skipped=%d err=%v", n, skipped, err)
 	}
-	if fi, err := os.Stat(filepath.Join(dir, "bin", "tool")); err != nil || fi.Mode()&os.ModeSetuid == 0 {
+	if fi, err := os.Stat(filepath.Join(dir, "bin", "tool")); err != nil || (testpath.UnixModes && fi.Mode()&os.ModeSetuid == 0) {
 		t.Errorf("bin/tool through the symlink: %v %v", fi, err)
 	}
 	for _, evil := range [][]tar.Header{

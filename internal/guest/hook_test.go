@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -336,6 +337,9 @@ func TestHookConcurrentWhileDown(t *testing.T) {
 }
 
 func TestTTYFromProc(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Linux guest's /proc, faked with links that Windows writes with backslashes")
+	}
 	root := t.TempDir()
 	old := procRoot
 	procRoot = root

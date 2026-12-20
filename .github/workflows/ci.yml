@@ -48,12 +48,9 @@ jobs:
         if: runner.os != 'Windows'
         run: go test -race -count=1 ./...
 
-      # Windows hosts are coming (agents over ssh to a Windows machine):
-      # everything builds and vets there; the tests, written for Unix, run
-      # for information until they're ported.
-      - name: Test (informational)
+      # The race detector needs cgo on Windows; the tests are the same.
+      - name: Test (Windows)
         if: runner.os == 'Windows'
-        continue-on-error: true
         run: go test -count=1 ./...
 
       - name: Linux builds (what Add a machine copies)

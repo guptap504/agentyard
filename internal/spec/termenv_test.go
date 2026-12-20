@@ -23,6 +23,9 @@ func TestTermEnvEverywhere(t *testing.T) {
 		}
 	}
 
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh here to run the host prelude with")
+	}
 	sh := func(env []string) string {
 		argv := HostExec("/", []string{"sh", "-c", `echo "$TERM|$COLORTERM|$TERM_PROGRAM|$LANG"`})
 		c := exec.Command(argv[0], argv[1:]...)

@@ -49,7 +49,7 @@ func flagValues(argv []string, flag string) []string {
 func renderedFile(t *testing.T, p *Plan, name string) RenderedFile {
 	t.Helper()
 	for _, f := range p.Render {
-		if strings.HasSuffix(f.Path, "/gemini/"+name) {
+		if strings.HasSuffix(filepath.ToSlash(f.Path), "/gemini/"+name) {
 			return f
 		}
 	}
@@ -157,7 +157,7 @@ func TestAgyPlanAPIKey(t *testing.T) {
 		}
 	}
 	for _, f := range p.Render {
-		if strings.HasSuffix(f.Path, AgyToken) || !strings.HasPrefix(f.Path, filepath.Join(s.StateDir(dir), "gemini")+"/") {
+		if strings.HasSuffix(f.Path, AgyToken) || !strings.HasPrefix(f.Path, filepath.Join(s.StateDir(dir), "gemini")+string(filepath.Separator)) {
 			t.Errorf("rendered %s", f.Path)
 		}
 	}

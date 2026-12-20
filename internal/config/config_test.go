@@ -1,6 +1,7 @@
 package config
 
 import (
+	"github.com/guptap504/agentyard/internal/testpath"
 	"os"
 	"reflect"
 	"sort"
@@ -9,7 +10,7 @@ import (
 	"time"
 )
 
-const home = "/home/me"
+var home = testpath.Abs("/home/me")
 
 func mustRead(t *testing.T, path string) []byte {
 	t.Helper()
@@ -29,7 +30,7 @@ func TestParseMeshPlanExample(t *testing.T) {
 		t.Errorf("names = %v", got)
 	}
 	fe := m.Project("frontend")
-	if fe.Path != "/home/me/code/frontend" || fe.Host != "" {
+	if fe.Path != testpath.Abs("/home/me/code/frontend") || fe.Host != "" {
 		t.Errorf("frontend = %+v", fe)
 	}
 	if !reflect.DeepEqual(fe.Overrides.Reads, some([]string{"backend"})) {
@@ -260,9 +261,9 @@ func TestAuthRefs(t *testing.T) {
 
 func TestPathsAndAddresses(t *testing.T) {
 	for _, tc := range []struct{ in, want, err string }{
-		{"~", "/home/me", ""},
-		{"~/code/x/", "/home/me/code/x", ""},
-		{"/abs/../x", "/x", ""},
+		{"~", testpath.Abs("/home/me"), ""},
+		{"~/code/x/", testpath.Abs("/home/me/code/x"), ""},
+		{testpath.Abs("/abs/../x"), testpath.Abs("/x"), ""},
 		{"rel", "", "must be absolute"},
 		{"~bob", "", "not ~user"},
 	} {
@@ -271,7 +272,7 @@ func TestPathsAndAddresses(t *testing.T) {
 			t.Errorf("ExpandPath(%q) = %q, %v", tc.in, got, err)
 		}
 	}
-	if AbbrevPath("/home/me/code/x", home) != "~/code/x" || AbbrevPath("/home/meow", home) != "/home/meow" || AbbrevPath(home, home) != "~" {
+	if AbbrevPath(testpath.Abs("/home/me/code/x"), home) != "~/code/x" || AbbrevPath(testpath.Abs("/home/meow"), home) != testpath.Abs("/home/meow") || AbbrevPath(home, home) != "~" {
 		t.Error("AbbrevPath")
 	}
 	for _, tc := range []struct{ in, name, host, err string }{
@@ -291,7 +292,7 @@ func TestPathsAndAddresses(t *testing.T) {
 			t.Errorf("SanitizeName(%q) = %q, want %q", in, got, want)
 		}
 	}
-	if Dir(func(string) string { return "" }, home) != "/home/me/.agentyard" || Dir(func(string) string { return "/t" }, home) != "/t" {
+	if Dir(func(string) string { return "" }, home) != testpath.Abs("/home/me/.agentyard") || Dir(func(string) string { return testpath.Abs("/t") }, home) != testpath.Abs("/t") {
 		t.Error("Dir / AGENTYARD_HOME")
 	}
 }

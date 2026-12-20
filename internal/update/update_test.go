@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/guptap504/agentyard/internal/testpath"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -193,7 +194,7 @@ func TestStageAndSwap(t *testing.T) {
 	if b, _ := os.ReadFile(exe); string(b) != "new app" {
 		t.Fatalf("after the swap the app is %q", b)
 	}
-	if fi, err := os.Stat(exe); err != nil || fi.Mode().Perm()&0o100 == 0 {
+	if fi, err := os.Stat(exe); err != nil || (testpath.UnixModes && fi.Mode().Perm()&0o100 == 0) {
 		t.Fatalf("the new app isn't executable: %v %v", fi, err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(root, "linux-arm64", "agentyard")); string(b) != "guest" {

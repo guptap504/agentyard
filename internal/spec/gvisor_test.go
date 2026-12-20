@@ -3,6 +3,8 @@ package spec
 import (
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -19,12 +21,15 @@ func gvisorPlan(t *testing.T, mesh string, g *GVisorEnv, machine string) (*Spec,
 }
 
 func TestGVisorPlanWritesABundleFromTheSpec(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("gVisor runs only on Linux")
+	}
 	mesh := "projects:\n  a: { path: $ROOT/a, isolation: gvisor, egress: [registry.npmjs.org], ports: [5173], reads: [b] }\n  b: { path: $ROOT/b }\n"
 	s, p, err := gvisorPlan(t, mesh, gvEnv, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Isolation != IsolationGVisor || p.Container == nil || p.Template.Image != GVisorRootfs(p.Template.BuildDir[:strings.Index(p.Template.BuildDir, "/templates/")], p.Template.Hash) {
+	if p.Isolation != IsolationGVisor || p.Container == nil || p.Template.Image != GVisorRootfs(p.Template.BuildDir[:strings.Index(filepath.ToSlash(p.Template.BuildDir), "/templates/")], p.Template.Hash) {
 		t.Fatalf("not a gVisor plan: %+v", p.Template)
 	}
 	// The template: pull, init in a writable sandbox on the host network,

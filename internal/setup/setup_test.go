@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -135,7 +136,7 @@ func TestUntarStaysInside(t *testing.T) {
 	if err := write([]entry{{name: "r/etc/", dir: true}, {name: "r/etc/cert.pem", link: "/etc/ssl/cert.pem"}, {name: "r/bin/tool", body: "x"}}); err != nil {
 		t.Fatal(err)
 	}
-	if l, _ := os.Readlink(filepath.Join(dir, "out", "etc", "cert.pem")); l != "/etc/ssl/cert.pem" {
+	if l, _ := os.Readlink(filepath.Join(dir, "out", "etc", "cert.pem")); filepath.ToSlash(l) != "/etc/ssl/cert.pem" { // Windows writes it with \
 		t.Errorf("link %q", l)
 	}
 	for name, entries := range map[string][]entry{
@@ -443,6 +444,9 @@ func TestSandboxOnUnsupportedPlatform(t *testing.T) {
 }
 
 func TestUsePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("on Windows, PATH gets the folders runtime/bin's links point to (TestWindowsSetup)")
+	}
 	home := t.TempDir()
 	t.Setenv("PATH", "/usr/bin")
 	UsePath(home) // no runtime/bin yet: unchanged

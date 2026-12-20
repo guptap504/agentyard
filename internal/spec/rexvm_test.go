@@ -2,14 +2,25 @@ package spec
 
 import (
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/testpath"
 )
+
+// defaultMemory and agentOwns: this OS's values, before TestMain sets
+// the macOS and Linux ones.
+var defaultMemory, agentOwns = DefaultMemory, AgentOwns
 
 func TestMain(m *testing.M) {
 	HostRexVersion = func() string { return "1.0.1" } // never run the host's rex in unit tests
+	// The tests check the Unix forms of host agents' commands, on every
+	// OS; TestHostPlanOnWindows sets windows for the Windows ones.
+	hostOS = "linux"
+	DefaultMemory, AgentOwns = 0, "" // as on macOS and Linux; TestWindowsVMPlanValues has Windows'
 	os.Exit(m.Run())
 }
 
@@ -44,7 +55,7 @@ func TestRexAndTabsKeys(t *testing.T) {
 	if a9.TemplateHash() == a.TemplateHash() {
 		t.Error("the Rex version isn't in the template hash")
 	}
-	if _, err := PlanSpawn(a9, Env{Dir: "/sm", TZ: "UTC"}); err == nil || !strings.Contains(err.Error(), "no pinned Linux package for Rex 9.9.9") {
+	if _, err := PlanSpawn(a9, Env{Dir: testpath.Abs("/sm"), TZ: "UTC"}); err == nil || !strings.Contains(err.Error(), "no pinned Linux package for Rex 9.9.9") {
 		t.Errorf("plan with an unknown Rex: %v", err)
 	}
 }
@@ -52,26 +63,26 @@ func TestRexAndTabsKeys(t *testing.T) {
 func TestPlanRexVM(t *testing.T) {
 	m, root := setup(t, "projects:\n  web: { path: $ROOT/web, rex: vm }\n", map[string]string{"web": ""})
 	s := mustResolve(t, m, "web")
-	p, err := PlanSpawn(s, Env{Dir: "/sm", TZ: "Asia/Kolkata"})
+	p, err := PlanSpawn(s, Env{Dir: testpath.Abs("/sm"), TZ: "Asia/Kolkata"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	create := p.Instance.Recreate[1].Argv
-	cs := ShellJoin(create)
+	cs := testpath.Unix(ShellJoin(create))
 	for _, want := range []string{
 		"-u root -w /workspace",
 		"-v " + root + "/web:/workspace",
 		"-e TZ=Asia/Kolkata -e REX_BROWSER=off --expose-socket /root/.local/state/rex/run/server.sock:/sm/rex/web.sock",
 		"--allow-host api.anthropic.com",
 	} {
-		if !strings.Contains(cs, want) {
+		if !strings.Contains(cs, testpath.Unix(want)) {
 			t.Errorf("create is missing %q:\n%s", want, cs)
 		}
 	}
 	if !strings.HasSuffix(cs, " -- rex server run --log-format text") {
 		t.Errorf("the workload isn't last:\n%s", cs)
 	}
-	if p.Rex.Server != "unix:///sm/rex/web.sock" {
+	if p.Rex.Server != "unix://"+filepath.Join(testpath.Abs("/sm"), "rex", "web.sock") {
 		t.Errorf("rex server = %q", p.Rex.Server)
 	}
 	if got := p.Rex.NewSession.String(); got != "rex new web --window agent --json -- claude --permission-mode bypassPermissions '<envelope>'" {
@@ -103,7 +114,7 @@ func TestPlanRexVM(t *testing.T) {
 
 	// rex: host: the same create runs as agent, with no socket or workload.
 	m2, _ := setup(t, "projects:\n  web: { path: $ROOT/web }\n", map[string]string{"web": ""})
-	p2, err := PlanSpawn(mustResolve(t, m2, "web"), Env{Dir: "/sm", TZ: "UTC"})
+	p2, err := PlanSpawn(mustResolve(t, m2, "web"), Env{Dir: testpath.Abs("/sm"), TZ: "UTC"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +129,7 @@ func TestPlanRexVM(t *testing.T) {
 
 func TestTemplateClosedByDefault(t *testing.T) {
 	m, _ := setup(t, "projects:\n  web: { path: $ROOT/web }\n", map[string]string{"web": ""})
-	p, err := PlanSpawn(mustResolve(t, m, "web"), Env{Dir: "/sm", TZ: "UTC"})
+	p, err := PlanSpawn(mustResolve(t, m, "web"), Env{Dir: testpath.Abs("/sm"), TZ: "UTC"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,5 +161,15 @@ func TestParseRexVersion(t *testing.T) {
 	}
 	if v := ParseRexVersion("garbage"); v != "" {
 		t.Errorf("got %q", v)
+	}
+}
+
+// On Windows a VM gets 2 GiB unless its spec says, and owns the folders
+// it writes (TestMain sets the macOS and Linux values for the others).
+func TestWindowsVMPlanValues(t *testing.T) {
+	mem := map[string]int{"windows": 2048}[runtime.GOOS]
+	owns := map[string]string{"windows": ":uid=1000,gid=1000"}[runtime.GOOS]
+	if defaultMemory != mem || agentOwns != owns {
+		t.Errorf("DefaultMemory %d, AgentOwns %q on %s", defaultMemory, agentOwns, runtime.GOOS)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -64,6 +65,14 @@ func TestRexTunnel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if runtime.GOOS == "windows" {
+		// ssh can't forward a socket from a Windows PC: every connection
+		// is an ssh of its own (pipeTunnel).
+		if addr != "pipe://devbox" || len(runs) != 0 {
+			t.Errorf("addr %q, runs %q", addr, runs)
+		}
+		return
+	}
 	if !strings.HasPrefix(addr, "unix://") || !strings.HasSuffix(addr, "rex-devbox.sock") {
 		t.Errorf("addr %q", addr)
 	}
@@ -101,6 +110,9 @@ func shortTemp(t *testing.T) (string, error) {
 // killed is stopped before a new one starts, and a process that merely
 // reuses its pid is not.
 func TestLeftoverTunnelStopped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows forwards no sockets: there's no ssh -L to leave over")
+	}
 	home, err := shortTemp(t)
 	if err != nil {
 		t.Fatal(err)

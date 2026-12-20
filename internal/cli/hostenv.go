@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"golang.org/x/term"
@@ -65,10 +64,8 @@ func HostTZ() string {
 	if tz := os.Getenv("TZ"); tz != "" {
 		return strings.TrimPrefix(tz, ":")
 	}
-	if target, err := os.Readlink("/etc/localtime"); err == nil {
-		if _, zone, ok := strings.Cut(filepath.ToSlash(target), "zoneinfo/"); ok {
-			return zone
-		}
+	if zone := systemTZ(); zone != "" {
+		return zone
 	}
 	return "UTC"
 }

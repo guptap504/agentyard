@@ -68,7 +68,7 @@ func TestHostPlanRunsTheUsersClaudeInTheFolder(t *testing.T) {
 		Env         map[string]string
 	}
 	for _, f := range p.Render {
-		if strings.HasSuffix(f.Path, "/settings.json") {
+		if strings.HasSuffix(filepath.ToSlash(f.Path), "/settings.json") {
 			if err := json.Unmarshal([]byte(f.Content), &settings); err != nil {
 				t.Fatal(err)
 			}

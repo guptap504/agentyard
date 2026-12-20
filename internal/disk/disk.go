@@ -62,7 +62,7 @@ func Allocated(path string) int64 {
 // Apparent is the logical size of path and everything under it (tests use
 // sparse files with it).
 func Apparent(path string) int64 {
-	return walk(path, func(fi fs.FileInfo) int64 {
+	return walk(path, func(_ string, fi fs.FileInfo) int64 {
 		if fi.Mode().IsRegular() {
 			return fi.Size()
 		}
@@ -70,7 +70,7 @@ func Apparent(path string) int64 {
 	})
 }
 
-func walk(path string, size func(fs.FileInfo) int64) int64 {
+func walk(path string, size func(string, fs.FileInfo) int64) int64 {
 	var n int64
 	seen := map[[2]uint64]bool{} // hard links count once
 	filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
@@ -81,13 +81,13 @@ func walk(path string, size func(fs.FileInfo) int64) int64 {
 		if err != nil {
 			return nil
 		}
-		if k, ok := hardLink(fi); ok {
+		if k, ok := hardLink(p, fi); ok {
 			if seen[k] {
 				return nil
 			}
 			seen[k] = true
 		}
-		n += size(fi)
+		n += size(p, fi)
 		return nil
 	})
 	return n

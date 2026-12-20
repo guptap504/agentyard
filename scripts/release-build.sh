@@ -32,7 +32,11 @@ fi
 
 # The CLI, and the static Linux builds (agents' VMs run them; Add a machine
 # copies them to Linux machines).
-GOOS=$goos GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "$ld" -o "$bin/agentyard$exe" ./cmd/agentyard
+# On macOS with cgo: agentyard macos-permissions asks macOS for Screen
+# Recording and Accessibility (internal/macperm). Elsewhere, static.
+cgo=0
+[ "$goos" = darwin ] && cgo=1
+GOOS=$goos GOARCH=$arch CGO_ENABLED=$cgo go build -trimpath -ldflags "$ld" -o "$bin/agentyard$exe" ./cmd/agentyard
 for a in amd64 arm64; do
   mkdir -p "$res/linux-$a"
   GOOS=linux GOARCH=$a CGO_ENABLED=0 go build -trimpath -ldflags "$ld" -o "$res/linux-$a/agentyard" ./cmd/agentyard

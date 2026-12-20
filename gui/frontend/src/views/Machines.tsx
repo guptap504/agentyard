@@ -15,6 +15,7 @@ import { confirmAction } from "@/components/Confirm";
 import { ErrorBox } from "@/components/fields";
 import { sandboxLabel } from "@/components/setup";
 import { TopNav } from "@/components/TopNav";
+import { MacPermissions } from "@/components/MacPermissions";
 import { outdatedText } from "@/components/AppSidebar";
 import machinesArt from "@/assets/illustrations/machines.webp";
 
@@ -118,6 +119,7 @@ function ThisComputer() {
           {n + o === 0 ? "none yet" : [n && `${n} project${n === 1 ? "" : "s"}`, o && `${o} orchestrator${o === 1 ? "" : "s"}`].filter(Boolean).join(", ")}
         </Fact>
       </Facts>
+      <MacPermissions />
     </Card>
   );
 }

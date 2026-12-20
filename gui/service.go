@@ -520,6 +520,23 @@ func (s *Service) Unpeer(a, b string, oneWay bool) error {
 }
 
 // Remove takes the project out of the mesh (its agent stopped first).
+// MacPermissions is what Mac shells and agents without isolation may do
+// here; ask ("screen-recording" or "accessibility") has macOS show its
+// prompt for it first.
+func (s *Service) MacPermissions(ask string) (MacPermissions, error) {
+	p, err := s.b.MacPermissions(s.ctx, ask)
+	return MacPermissions{Supported: p.Supported, App: p.App, ScreenRecording: p.ScreenRecording, Accessibility: p.Accessibility, Why: p.Why}, err
+}
+
+// OpenPrivacySettings opens System Settings at the permission's list.
+func (s *Service) OpenPrivacySettings(perm string) error {
+	pane := map[string]string{"screen-recording": "Privacy_ScreenCapture", "accessibility": "Privacy_Accessibility"}[perm]
+	if pane == "" {
+		return fmt.Errorf("no permission %q", perm)
+	}
+	return application.Get().Browser.OpenURL("x-apple.systempreferences:com.apple.preference.security?" + pane)
+}
+
 // AddOrchestrator adds an orchestrator and starts it.
 func (s *Service) AddOrchestrator(req OrchestratorRequest) error {
 	defer s.forceRefresh()

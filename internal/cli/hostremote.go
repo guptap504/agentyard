@@ -1,0 +1,135 @@
+package cli
+
+import (
+	"encoding/base64"
+	"strings"
+	"unicode/utf16"
+
+	"github.com/guptap504/agentyard/internal/link"
+)
+
+// remoteOS is how host add does each step on the other machine, through
+// whatever shell sshd starts there: sh and its kin on Linux and macOS;
+// cmd.exe (or PowerShell, if that's its default shell) on Windows, where
+// every step is a PowerShell script, encoded, so no shell quotes it.
+type remoteOS interface {
+	// bin is where agentyard goes there, and guest where its Linux build
+	// for agents' VMs goes ("" when bin is that build already).
+	bin() string
+	guest() string
+	// sum prints path's SHA-256 (hex first), or fails when it's not there.
+	sum(path string) string
+	// write puts stdin at path (making its folder; a running program
+	// there is moved aside) and prints its SHA-256. With scp (Windows),
+	// stdin is nothing: the file is already at upload(path), and write
+	// moves it into place.
+	write(path string) string
+	// upload is where scp puts a file for path, relative to the home
+	// folder there; "" means write takes it on stdin.
+	upload(path string) string
+	// mkdir makes the folder path will be in.
+	mkdir(path string) string
+	// cat prints a file in agentyard's home there (a path under it).
+	cat(rel string) string
+	// exists fails unless the file at ~/rel is there.
+	exists(rel string) string
+	// agentyard runs agentyard there with args (plain words).
+	agentyard(args ...string) string
+}
+
+// unixRemote is a Linux or macOS machine: ~/.agentyard/bin/agentyard,
+// which is its agents' guest build too.
+type unixRemote struct{}
+
+func (unixRemote) bin() string   { return remoteBin }
+func (unixRemote) guest() string { return "" }
+func (unixRemote) sum(p string) string {
+	return "sha256sum " + p + " 2>/dev/null || shasum -a 256 " + p + " 2>/dev/null"
+}
+func (unixRemote) write(p string) string {
+	return "mkdir -p ~/.agentyard/bin && cat > " + p + ".new && chmod 755 " + p + ".new && mv -f " + p + ".new " + p +
+		" && { sha256sum " + p + " 2>/dev/null || shasum -a 256 " + p + "; }"
+}
+func (unixRemote) upload(string) string     { return "" }
+func (unixRemote) mkdir(string) string      { return "true" }
+func (unixRemote) cat(rel string) string    { return "cat ~/.agentyard/" + rel }
+func (unixRemote) exists(rel string) string { return "test -f ~/" + rel }
+func (unixRemote) agentyard(args ...string) string {
+	return remoteBin + " " + strings.Join(args, " ")
+}
+
+// winRemote is a Windows machine whose home folder is home (C:\Users\me):
+// %USERPROFILE%\.agentyard\bin\agentyard.exe, with the Linux build its
+// agents' VMs run beside it (linux-<arch>\agentyard, where the daemon
+// looks).
+type winRemote struct{ home, arch string }
+
+func (w winRemote) bin() string { return w.home + `\.agentyard\bin\agentyard.exe` }
+func (w winRemote) guest() string {
+	return w.home + `\.agentyard\bin\linux-` + w.arch + `\agentyard`
+}
+func (winRemote) sum(p string) string {
+	return powershell(`$ErrorActionPreference='Stop'; (Get-FileHash -Algorithm SHA256 -LiteralPath ` + psString(p) + `).Hash.ToLower()`)
+}
+func (w winRemote) upload(p string) string {
+	rel := strings.TrimPrefix(p, w.home+`\`)
+	return strings.ReplaceAll(rel, `\`, "/") + ".new"
+}
+func (winRemote) mkdir(p string) string {
+	return powershell(`$ErrorActionPreference='Stop'; New-Item -ItemType Directory -Force -Path (Split-Path ` + psString(p) + `) | Out-Null`)
+}
+func (winRemote) write(p string) string {
+	// scp put it at <p>.new. A running agentyard.exe can't be replaced,
+	// but it can be renamed: the old one moves aside (and goes once
+	// nothing runs it).
+	return powershell(`$ErrorActionPreference='Stop'
+$p = ` + psString(p) + `
+Get-ChildItem -LiteralPath (Split-Path $p) -Filter ((Split-Path $p -Leaf) + '.old-*') -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
+if (Test-Path -LiteralPath $p) { Rename-Item -LiteralPath $p -NewName ((Split-Path $p -Leaf) + '.old-' + [DateTime]::UtcNow.Ticks) }
+Rename-Item -LiteralPath "$p.new" -NewName (Split-Path $p -Leaf)
+(Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash.ToLower()`)
+}
+func (w winRemote) cat(rel string) string {
+	return powershell(`$ErrorActionPreference='Stop'; Get-Content -Raw -LiteralPath ` + psString(w.home+`\.agentyard\`+strings.ReplaceAll(rel, "/", `\`)))
+}
+func (w winRemote) exists(rel string) string {
+	return powershell(`if (-not (Test-Path -LiteralPath ` + psString(w.home+`\`+strings.ReplaceAll(rel, "/", `\`)) + `)) { exit 1 }`)
+}
+func (w winRemote) agentyard(args ...string) string {
+	return link.WindowsWord(w.bin()) + " " + strings.Join(args, " ")
+}
+
+// probeWindows asks a machine where uname failed whether it's Windows:
+// it prints its OS, CPU and home folder, one a line.
+var probeWindows = powershell(`[Environment]::OSVersion.Platform; $env:PROCESSOR_ARCHITECTURE; $HOME`)
+
+// windowsOf reads probeWindows' answer.
+func windowsOf(out string) (arch, home string, ok bool) {
+	f := strings.Fields(strings.ReplaceAll(out, "\r", ""))
+	if len(f) < 3 || f[0] != "Win32NT" {
+		return "", "", false
+	}
+	// The home folder may hold spaces: it's the rest of the answer.
+	home = strings.TrimSpace(out[strings.Index(out, f[2]):])
+	switch f[1] {
+	case "AMD64":
+		return "amd64", home, true
+	case "ARM64":
+		return "arm64", home, true
+	}
+	return "", "", false
+}
+
+// powershell is a command line that runs script in Windows PowerShell,
+// from cmd.exe or PowerShell alike: encoded, so neither quotes it.
+func powershell(script string) string {
+	u := utf16.Encode([]rune(script))
+	b := make([]byte, 2*len(u))
+	for i, c := range u {
+		b[2*i], b[2*i+1] = byte(c), byte(c>>8)
+	}
+	return "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + base64.StdEncoding.EncodeToString(b)
+}
+
+// psString is s as a PowerShell string literal.
+func psString(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }

@@ -1,17 +1,19 @@
 # bin/agentyard is the host binary; bin/linux-arm64/agentyard is the static guest
 # build the daemon mounts read-only at /opt/agentyard in every agent VM.
 # bin/linux-{arm64,amd64}/agentyard are also what agentyard host add copies to
-# a Linux machine (a Linux agentyard is its own guest).
+# a Linux machine (a Linux agentyard is its own guest), and
+# bin/windows-amd64/agentyard.exe what it copies to a Windows one.
 VERSION ?= $(shell date -u +%Y%m%d)-dev
 LDFLAGS := -X github.com/guptap504/agentyard/internal/cli.Version=$(VERSION)
 
-.PHONY: all host guest linux gui test vet it e2e e2e-down clean FORCE
+.PHONY: all host guest linux windows gui test vet it e2e e2e-down clean FORCE
 
 all: host guest
 
 host: bin/agentyard
 guest: bin/linux-arm64/agentyard
 linux: bin/linux-arm64/agentyard bin/linux-amd64/agentyard
+windows: bin/windows-amd64/agentyard.exe
 
 # Build beside the target, then rename: a running daemon keeps its old binary.
 bin/agentyard: FORCE
@@ -20,14 +22,18 @@ bin/agentyard: FORCE
 bin/linux-%/agentyard: FORCE
 	CGO_ENABLED=0 GOOS=linux GOARCH=$* go build -trimpath -ldflags '-s -w $(LDFLAGS)' -o $@.new ./cmd/agentyard && mv -f $@.new $@
 
+bin/windows-%/agentyard.exe: FORCE
+	CGO_ENABLED=0 GOOS=windows GOARCH=$* go build -trimpath -ldflags '-s -w $(LDFLAGS)' -o $@.new ./cmd/agentyard && mv -f $@.new $@
+
 # The desktop app. gui/ is its own Go module, so cgo and Wails stay out of
 # the CLI; it needs Node (npm) for its frontend. On macOS it's
 # bin/agentyard.app, with the CLI inside (the app starts the daemon with it)
-# and the guest binary in Resources (the daemon mounts it into every VM);
+# and the guest binary in Resources (the daemon mounts it into every VM),
+# with the Windows build Add a machine copies to a Windows PC;
 # elsewhere bin/agentyard-gui, which finds bin/agentyard beside it.
 WAILS := gui/.bin/wails3
 GUI_APP := bin/agentyard.app
-gui: host linux $(WAILS)
+gui: host linux windows $(WAILS)
 	cd gui && .bin/wails3 generate bindings -clean=true -ts -i >/dev/null
 	cd gui/frontend && { test -d node_modules || npm ci --no-audit --no-fund; } && npm run build
 	cd gui && go build -tags production -trimpath -ldflags '-w -s $(LDFLAGS)' -o ../bin/agentyard-gui.new . && mv -f ../bin/agentyard-gui.new ../bin/agentyard-gui
@@ -37,6 +43,7 @@ ifeq ($(shell uname -s),Darwin)
 	cp gui/build/darwin/icons.icns $(GUI_APP)/Contents/Resources/
 	cp bin/agentyard-gui bin/agentyard $(GUI_APP)/Contents/MacOS/
 	for a in arm64 amd64; do mkdir -p $(GUI_APP)/Contents/Resources/linux-$$a && cp bin/linux-$$a/agentyard $(GUI_APP)/Contents/Resources/linux-$$a/; done
+	mkdir -p $(GUI_APP)/Contents/Resources/windows-amd64 && cp bin/windows-amd64/agentyard.exe $(GUI_APP)/Contents/Resources/windows-amd64/
 	codesign --force --deep --sign - $(GUI_APP)
 	@echo "built $(GUI_APP) (open it, or drag it to /Applications)"
 endif

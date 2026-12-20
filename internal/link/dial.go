@@ -85,20 +85,21 @@ func AttachSSHArgs(h config.Host, agent, window string, readOnly bool, detachKey
 	if bin == "" {
 		bin = "agentyard"
 	}
-	cmd := []string{shellWord(bin), "attach"}
+	w := wordFor(h)
+	cmd := []string{w(bin), "attach"}
 	if h.Home != "" {
-		cmd = append(cmd, "--home", shellWord(h.Home))
+		cmd = append(cmd, "--home", w(h.Home))
 	}
 	if window != "" {
-		cmd = append(cmd, "--window", shellWord(window))
+		cmd = append(cmd, "--window", w(window))
 	}
 	if readOnly {
 		cmd = append(cmd, "--read-only")
 	}
 	if detachKey != "" && detachKey != `ctrl-\` {
-		cmd = append(cmd, "--detach-key", shellWord(detachKey))
+		cmd = append(cmd, "--detach-key", w(detachKey))
 	}
-	cmd = append(cmd, shellWord(agent))
+	cmd = append(cmd, w(agent))
 	return append(args, "--", target, strings.Join(cmd, " ")), nil
 }
 
@@ -149,7 +150,8 @@ func PipeSSHArgs(h config.Host, sock string) ([]string, error) {
 	if bin == "" {
 		bin = "agentyard"
 	}
-	return append(args, "--", target, shellWord(bin)+" pipe "+shellWord(sock)), nil
+	w := wordFor(h)
+	return append(args, "--", target, w(bin)+" pipe "+w(sock)), nil
 }
 
 // RemoteCommand is what sshd runs on the host, through the user's login
@@ -159,14 +161,35 @@ func RemoteCommand(h config.Host) string {
 	if bin == "" {
 		bin = "agentyard"
 	}
-	parts := []string{shellWord(bin), "link", "--stdio"}
+	w := wordFor(h)
+	parts := []string{w(bin), "link", "--stdio"}
 	if !h.NoAutostart {
 		parts = append(parts, "--autostart")
 	}
 	if h.Home != "" {
-		parts = append(parts, "--home", shellWord(h.Home))
+		parts = append(parts, "--home", w(h.Home))
 	}
 	return strings.Join(parts, " ")
+}
+
+// wordFor is how to quote a word for the shell sshd starts on h: cmd.exe
+// on a Windows host (one whose agentyard is a Windows path, as host add
+// writes it), else a POSIX shell or fish.
+func wordFor(h config.Host) func(string) string {
+	if config.IsWindowsPath(h.Agentyard) {
+		return WindowsWord
+	}
+	return shellWord
+}
+
+// WindowsWord quotes s for cmd.exe: as it is when nothing in it is
+// special there (also what PowerShell runs as a command), else in double
+// quotes.
+func WindowsWord(s string) string {
+	if s != "" && !strings.ContainsAny(s, " \t\"&|<>^%!()") {
+		return s
+	}
+	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 }
 
 // shellWord quotes s for a POSIX shell and fish alike: single quotes, which

@@ -4,16 +4,22 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/setup"
 )
@@ -159,5 +165,144 @@ func TestHostAdd(t *testing.T) {
 	}
 	if !bytes.Contains([]byte(strings.Join(f.cmds, "\n")), []byte("setup --json")) {
 		t.Error("setup didn't run again")
+	}
+}
+
+// fakeWindows plays a Windows PC over ssh: uname fails there (cmd.exe),
+// and every step is an encoded PowerShell script.
+type fakeWindows struct {
+	files map[string][]byte // path → what was written there
+	cmds  []string
+	scps  int
+}
+
+// script decodes a powershell -EncodedCommand line ("" for another).
+func script(cmd string) string {
+	_, enc, ok := strings.Cut(cmd, "-EncodedCommand ")
+	if !ok {
+		return ""
+	}
+	b, _ := base64.StdEncoding.DecodeString(enc)
+	u := make([]uint16, len(b)/2)
+	for i := range u {
+		u[i] = uint16(b[2*i]) | uint16(b[2*i+1])<<8
+	}
+	return string(utf16.Decode(u))
+}
+
+func (f *fakeWindows) run(_ context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
+	cmd := args[len(args)-1]
+	f.cmds = append(f.cmds, cmd)
+	ps := script(cmd)
+	quoted := func() string { // the path the script works on
+		if m := regexp.MustCompile(`(?:-LiteralPath|\$p =) '([^']*)'`).FindStringSubmatch(ps); m != nil {
+			return m[1]
+		}
+		return ""
+	}
+	sum := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) + "\n" }
+	bin := `C:\Users\Ada Lovelace\.agentyard\bin\agentyard.exe`
+	switch {
+	case cmd == "uname -sm":
+		return &exitErr{} // 'uname' is not recognized as an internal or external command
+	case strings.Contains(ps, "OSVersion.Platform"):
+		io.WriteString(stdout, "Win32NT\r\nAMD64\r\nC:\\Users\\Ada Lovelace\r\n")
+	case strings.Contains(ps, "New-Item -ItemType Directory"):
+	case strings.Contains(ps, "Rename-Item"): // into place, from scp's .new
+		b, ok := f.files[quoted()+".new"]
+		if !ok {
+			return &exitErr{}
+		}
+		delete(f.files, quoted()+".new")
+		f.files[quoted()] = b
+		io.WriteString(stdout, sum(b))
+	case strings.Contains(ps, "Get-FileHash"):
+		b, ok := f.files[quoted()]
+		if !ok {
+			return &exitErr{}
+		}
+		io.WriteString(stdout, sum(b))
+	case strings.Contains(ps, "Get-Content"):
+		if quoted() != `C:\Users\Ada Lovelace\.agentyard\runtime\manifest.json` {
+			return &exitErr{}
+		}
+		json.NewEncoder(stdout).Encode(setup.Manifest{Sandbox: setup.SandboxSmolvm})
+	case strings.Contains(ps, "Test-Path"):
+		return &exitErr{} // no Claude login there
+	case cmd == `"`+bin+`" setup --json`:
+		b, _ := json.Marshal(progress.Event{Step: "platform", Status: progress.OK, Msg: "Windows on x86_64"})
+		stdout.Write(append(b, '\n'))
+	case cmd == `"`+bin+`" daemon restart --if-older`:
+		io.WriteString(stdout, "started the daemon\n")
+	case strings.HasPrefix(cmd, `"`+bin+`" host allow `):
+	default:
+		return fmt.Errorf("unexpected command %q (%q)", cmd, ps)
+	}
+	return nil
+}
+
+// host add sets up a Windows PC: agentyard.exe and the Linux build its
+// VMs mount, in the user's home there, and mesh.yaml names that
+// agentyard.exe, so links and terminals reach it through cmd.exe.
+func TestHostAddWindows(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "agentyard")
+	os.WriteFile(exe, []byte("this build"), 0o755)
+	for _, b := range []string{"windows-amd64/agentyard.exe", "linux-amd64/agentyard"} {
+		p := filepath.Join(filepath.Dir(exe), filepath.FromSlash(b))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(b), 0o755)
+	}
+	f := &fakeWindows{files: map[string][]byte{}}
+	old, oldSCP := sshRun, scpRun
+	sshRun = f.run
+	scpRun = func(_ context.Context, args []string, src, dst string) error {
+		if slices.Contains(args, "-T") {
+			t.Errorf("scp args %q", args)
+		}
+		target, path, _ := strings.Cut(dst, ":")
+		if target != "ada@pc" {
+			t.Errorf("scp to %q", dst)
+		}
+		b, err := os.ReadFile(src)
+		f.files[`C:\Users\Ada Lovelace\`+strings.ReplaceAll(path, "/", `\`)] = b
+		f.scps++
+		return err
+	}
+	t.Cleanup(func() { sshRun, scpRun = old, oldSCP })
+	home := t.TempDir()
+	env := Env{Exe: exe, Getenv: func(k string) string {
+		if k == "AGENTYARD_HOME" {
+			return home
+		}
+		return ""
+	}, UserHome: t.TempDir(), Stdout: io.Discard, Stderr: io.Discard}
+	res, err := addHost(context.Background(), env, hostAddRequest{Name: "pc", Target: "ada@pc"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.OS != "windows" || res.Arch != "amd64" || res.Manifest.Sandbox != setup.SandboxSmolvm || res.ClaudeLogin {
+		t.Errorf("result %+v", res)
+	}
+	bin := `C:\Users\Ada Lovelace\.agentyard\bin\agentyard.exe`
+	if string(f.files[bin]) != "windows-amd64/agentyard.exe" || string(f.files[`C:\Users\Ada Lovelace\.agentyard\bin\linux-amd64\agentyard`]) != "linux-amd64/agentyard" {
+		t.Errorf("copied %q", f.files)
+	}
+	m, err := config.LoadMesh(config.MeshFile(home), env.UserHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := m.Host("pc")
+	if h == nil || h.Agentyard != bin {
+		t.Fatalf("host %+v", h)
+	}
+	if got := link.RemoteCommand(*h); got != `"`+bin+`" link --stdio --autostart` {
+		t.Errorf("link command %q", got)
+	}
+	// Again: nothing copied twice.
+	if _, err := addHost(context.Background(), env, hostAddRequest{Name: "pc", Target: "ada@pc"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if f.scps != 2 {
+		t.Errorf("%d copies, want 2 (none the second time)", f.scps)
 	}
 }

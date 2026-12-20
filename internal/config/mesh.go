@@ -219,6 +219,13 @@ func (m *Mesh) parseHosts(d *decoder, n *yaml.Node) {
 			checkURL(v, s)
 		}
 		for _, s := range []string{h.Agentyard, h.Home} {
+			if IsWindowsPath(s) {
+				// A Windows machine's: cmd.exe quotes it with double quotes.
+				if strings.ContainsAny(s, "\"%\n") {
+					d.errorf(v, "%s: %q can't hold double quotes, %% or newlines (it's part of the remote command line)", what, s)
+				}
+				continue
+			}
 			if strings.ContainsAny(s, "'\\\n") {
 				d.errorf(v, "%s: %q can't hold quotes, backslashes or newlines (it's part of the remote command line)", what, s)
 			}
@@ -583,4 +590,10 @@ func mapValue(n *yaml.Node, key string) *yaml.Node {
 		}
 	}
 	return nil
+}
+
+// IsWindowsPath reports whether p is a Windows path (C:\…): another
+// machine's, in hosts: (agentyard, home).
+func IsWindowsPath(p string) bool {
+	return len(p) > 2 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') && ('a' <= p[0]|0x20 && p[0]|0x20 <= 'z')
 }

@@ -35,6 +35,14 @@ func Command(ctx context.Context, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// SCP is Command for scp: Windows' sshd is reliable for files only
+// through its sftp server (PowerShell there loses a stream on stdin).
+func SCP(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "scp", args...)
+	hide(cmd)
+	return cmd
+}
+
 // Run is cmd.Run with cmd's readers and writers carried over Pipes.
 func Run(cmd *exec.Cmd) error {
 	wait, err := Start(cmd)

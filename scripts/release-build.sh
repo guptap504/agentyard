@@ -2,8 +2,8 @@
 # release-build.sh <version> <os> <arch>: builds agentyard for one platform
 # as the release ships it, in dist/agentyard-<os>-<arch>.zip:
 #   macOS:          agentyard.app (CLI in Contents/MacOS, guests in Resources)
-#   Linux, Windows: agentyard/ (the app, the CLI and the Linux guests;
-#                   linux-builds.txt says what those are for)
+#   Linux, Windows: agentyard/ (the app, the CLI, the Linux guests and the
+#                   Windows build; linux-builds.txt says what those are for)
 # Every install root carries release.json, which the self-updater needs.
 # Run it from the repo root, on that OS (the app needs cgo there); the
 # frontend must be built first (gui/frontend/dist).
@@ -41,17 +41,27 @@ for a in amd64 arm64; do
   mkdir -p "$res/linux-$a"
   GOOS=linux GOARCH=$a CGO_ENABLED=0 go build -trimpath -ldflags "$ld" -o "$res/linux-$a/agentyard" ./cmd/agentyard
 done
+# And Windows on x86_64, which Add a machine copies to a Windows PC (a
+# Windows x86_64 download's CLI is that build already).
+if [ "$goos-$arch" != windows-amd64 ]; then
+  mkdir -p "$res/windows-amd64"
+  GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "$ld" -o "$res/windows-amd64/agentyard.exe" ./cmd/agentyard
+fi
 cat > "$res/linux-builds.txt" <<'TXT'
 The linux-amd64 and linux-arm64 folders hold agentyard's command for Linux,
-built for that architecture, whatever this download is for:
+built for that architecture, whatever this download is for, and
+windows-amd64 holds its command for Windows on x86_64:
 
 - Agents' VMs run Linux on this computer's own architecture, and mount
   its build at /opt/agentyard.
 - "Add a machine" (agentyard host add) copies a Linux machine's own
-  architecture's build to it, an x86_64 server or an arm64 one alike.
+  architecture's build to it, an x86_64 server or an arm64 one alike,
+  and the Windows build (with the x86_64 Linux one for its VMs) to a
+  Windows PC.
 
-A Linux download leaves out its own architecture's folder: its agentyard
-command is that build already.
+A Linux download leaves out its own architecture's folder, and a Windows
+x86_64 one the windows-amd64 folder: its agentyard command is that build
+already.
 TXT
 
 # The app. On Windows: a GUI program (no console window), with its icon

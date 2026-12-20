@@ -34,6 +34,36 @@ const (
 // path.
 const remoteBin = "~/.agentyard/bin/agentyard"
 
+// scpRun copies a file here to dst (host:path) with scp's args (tests
+// replace it).
+var scpRun = func(ctx context.Context, args []string, src, dst string) error {
+	cmd := sshexec.SCP(ctx, append(append([]string{}, args...), "--", src, dst)...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := sshexec.Run(cmd); err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return fmt.Errorf("%w: %s", err, lastLine(msg))
+		}
+		return err
+	}
+	return nil
+}
+
+// scpArgs are ssh's arguments as scp takes them: no -T, and a port is -P.
+func scpArgs(ssh []string) []string {
+	var out []string
+	for i := 0; i < len(ssh); i++ {
+		switch ssh[i] {
+		case "-T":
+		case "-p":
+			out = append(out, "-P")
+		default:
+			out = append(out, ssh[i])
+		}
+	}
+	return append(out, "-q")
+}
+
 // sshRun runs ssh with args, stdin and stdout (tests replace it).
 var sshRun = func(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
 	cmd := sshexec.Command(ctx, args...)
@@ -176,42 +206,72 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 		return strings.TrimSpace(b.String()), err
 	}
 
-	// 1. Reach it, and learn its OS and CPU.
+	// 1. Reach it, and learn its OS and CPU (uname, else Windows').
 	rep.Start(stepSSH, "connecting to "+req.Target+" over ssh", nil)
+	var rem remoteOS = unixRemote{}
 	uname, err := out("uname -sm")
-	if err != nil {
+	goos, arch, ok := platformOf(uname)
+	if !ok {
+		if w, werr := out(probeWindows); werr == nil {
+			if a, home, isWin := windowsOf(w); isWin {
+				goos, arch, ok, err = "windows", a, true, nil
+				rem = winRemote{home: home, arch: a}
+			}
+		}
+	}
+	if err != nil && !ok {
 		rep.Fail(stepSSH, "", err, "ssh "+req.Target+" must work without a password prompt (a key or your ssh agent); ~/.ssh/config applies", nil)
 		return res, fmt.Errorf("ssh %s: %w", req.Target, err)
 	}
-	goos, arch, ok := platformOf(uname)
 	if !ok {
 		rep.Fail(stepSSH, "", fmt.Errorf("%s runs %s, which agentyard doesn't support yet", req.Target, uname), "", nil)
-		return res, fmt.Errorf("%s runs %s, which agentyard doesn't support yet (Linux and macOS on arm64 or x86_64)", req.Target, uname)
+		return res, fmt.Errorf("%s runs %s, which agentyard doesn't support yet (Linux, macOS and Windows on arm64 or x86_64)", req.Target, uname)
 	}
 	res.OS, res.Arch = goos, arch
 	rep.OK(stepSSH, "reached "+req.Target+": "+platformName(goos, arch), map[string]any{"os": goos, "arch": arch})
 
-	// 2. This agentyard, built for it, into ~/.agentyard/bin there.
-	rep.Start(stepCopy, "copying agentyard to "+remoteBin+" on "+req.Name, nil)
+	// 2. This agentyard, built for it, into ~/.agentyard/bin there (and on
+	// Windows, the Linux build its agents' VMs run, beside it).
+	rep.Start(stepCopy, "copying agentyard to "+rem.bin()+" on "+req.Name, nil)
 	bin, err := binaryFor(env.Exe, goos, arch)
 	if err != nil {
 		rep.Fail(stepCopy, "", err, "", nil)
 		return res, err
 	}
-	data, err := os.ReadFile(bin)
-	if err != nil {
-		return res, err
+	copies := [][2]string{{bin, rem.bin()}}
+	if g := rem.guest(); g != "" {
+		gb, err := binaryFor(env.Exe, "linux", arch)
+		if err != nil {
+			rep.Fail(stepCopy, "", err, "", nil)
+			return res, err
+		}
+		copies = append(copies, [2]string{gb, g})
 	}
-	sum := sha256.Sum256(data)
-	want := hex.EncodeToString(sum[:])
-	have, _ := out("sha256sum " + remoteBin + " 2>/dev/null || shasum -a 256 " + remoteBin + " 2>/dev/null")
-	if strings.HasPrefix(have, want) {
-		rep.OK(stepCopy, "agentyard on "+req.Name+" is already this build", map[string]any{"sha256": want[:12]})
-	} else {
-		cmd := "mkdir -p ~/.agentyard/bin && cat > " + remoteBin + ".new && chmod 755 " + remoteBin + ".new && mv -f " + remoteBin + ".new " + remoteBin +
-			" && { sha256sum " + remoteBin + " 2>/dev/null || shasum -a 256 " + remoteBin + "; }"
+	var copied []string
+	for _, c := range copies {
+		data, err := os.ReadFile(c[0])
+		if err != nil {
+			return res, err
+		}
+		sum := sha256.Sum256(data)
+		want := hex.EncodeToString(sum[:])
+		if have, _ := out(rem.sum(c[1])); strings.HasPrefix(have, want) {
+			continue
+		}
 		var got bytes.Buffer
-		if err := run(cmd, bytes.NewReader(data), &got); err != nil {
+		var stdin io.Reader = bytes.NewReader(data)
+		if up := rem.upload(c[1]); up != "" {
+			stdin = nil
+			err := run(rem.mkdir(c[1]), nil, io.Discard)
+			if err == nil {
+				err = scpRun(ctx, scpArgs(base), c[0], req.Target+":"+up)
+			}
+			if err != nil {
+				rep.Fail(stepCopy, "", err, "", nil)
+				return res, fmt.Errorf("copying agentyard to %s: %w", req.Name, err)
+			}
+		}
+		if err := run(rem.write(c[1]), stdin, &got); err != nil {
 			rep.Fail(stepCopy, "", err, "", nil)
 			return res, fmt.Errorf("copying agentyard to %s: %w", req.Name, err)
 		}
@@ -220,13 +280,18 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 			rep.Fail(stepCopy, "", err, "", nil)
 			return res, err
 		}
-		rep.OK(stepCopy, fmt.Sprintf("copied agentyard (%d MB) to %s on %s; checksum matches", len(data)>>20, remoteBin, req.Name), map[string]any{"sha256": want[:12]})
+		copied = append(copied, fmt.Sprintf("%s (%d MB)", c[1], len(data)>>20))
+	}
+	if len(copied) == 0 {
+		rep.OK(stepCopy, "agentyard on "+req.Name+" is already this build", nil)
+	} else {
+		rep.OK(stepCopy, "copied agentyard to "+strings.Join(copied, " and ")+" on "+req.Name+"; checksums match", nil)
 	}
 
 	// 3. agentyard setup there, as its user: its steps show here.
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
-	go func() { done <- run(remoteBin+" setup --json", nil, pw); pw.Close() }()
+	go func() { done <- run(rem.agentyard("setup", "--json"), nil, pw); pw.Close() }()
 	sc := bufio.NewScanner(pr)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
@@ -241,18 +306,18 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	if err := <-done; err != nil {
 		return res, fmt.Errorf("agentyard setup on %s: %w", req.Name, err)
 	}
-	manifest, err := out("cat ~/.agentyard/runtime/manifest.json")
+	manifest, err := out(rem.cat("runtime/manifest.json"))
 	if err != nil || json.Unmarshal([]byte(manifest), &res.Manifest) != nil {
 		return res, fmt.Errorf("agentyard setup on %s left no manifest (%v)", req.Name, err)
 	}
-	_, err = out("test -f ~/.claude/.credentials.json")
+	_, err = out(rem.exists(".claude/.credentials.json"))
 	res.ClaudeLogin = err == nil
 
 	// An update: a daemon there still runs the build before it, which knows
 	// nothing of what this one asks of it. Its agents keep running.
 	rep.Start(stepDaemon, "checking the daemon on "+req.Name, nil)
-	if said, err := out(remoteBin + " daemon restart --if-older"); err != nil {
-		rep.Warn(stepDaemon, "couldn't restart the daemon on "+req.Name+": "+err.Error()+" (ssh "+req.Target+" '"+remoteBin+" daemon restart' does it)", nil)
+	if said, err := out(rem.agentyard("daemon", "restart", "--if-older")); err != nil {
+		rep.Warn(stepDaemon, "couldn't restart the daemon on "+req.Name+": "+err.Error()+" (ssh "+req.Target+" '"+rem.agentyard("daemon", "restart")+"' does it)", nil)
 	} else {
 		rep.OK(stepDaemon, req.Name+": "+strings.TrimSpace(said), nil)
 	}
@@ -266,14 +331,14 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	if err := config.ValidName(self); err != nil {
 		return res, fmt.Errorf("this machine's name %q can't be a host name there: set self: in mesh.yaml", self)
 	}
-	if err := run(remoteBin+" host allow "+self, nil, io.Discard); err != nil {
+	if err := run(rem.agentyard("host", "allow", self), nil, io.Discard); err != nil {
 		rep.Fail(stepMesh, "", err, "", nil)
 		return res, fmt.Errorf("letting %s accept links from %s: %w", req.Name, self, err)
 	}
 	if req.Forward != nil {
 		res.Forward = req.Forward(res)
 	}
-	h := config.Host{Name: req.Name, URL: "ssh://" + req.Target, Agentyard: remoteBin, SSHArgs: req.SSHArgs, ForwardLogin: res.Forward}
+	h := config.Host{Name: req.Name, URL: "ssh://" + req.Target, Agentyard: rem.bin(), SSHArgs: req.SSHArgs, ForwardLogin: res.Forward}
 	if err := config.SetHost(config.MeshFile(env.dir()), env.UserHome, h); err != nil {
 		rep.Fail(stepMesh, "", err, "", nil)
 		return res, err
@@ -320,19 +385,21 @@ func binaryFor(exe, goos, arch string) (string, error) {
 	if goos == runtime.GOOS && arch == runtime.GOARCH {
 		return exe, nil
 	}
-	if goos != "linux" {
+	name := map[string]string{"linux": "agentyard", "windows": "agentyard.exe"}[goos]
+	if name == "" {
 		return "", fmt.Errorf("this agentyard can't set up a %s machine: copy a %s build there yourself", platformName(goos, arch), platformName(goos, arch))
 	}
 	dir := filepath.Dir(exe)
+	sub := goos + "-" + arch
 	for _, p := range []string{
-		filepath.Join(dir, "linux-"+arch, "agentyard"),
-		filepath.Join(dir, "..", "Resources", "linux-"+arch, "agentyard"),
+		filepath.Join(dir, sub, name),
+		filepath.Join(dir, "..", "Resources", sub, name),
 	} {
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
 			return p, nil
 		}
 	}
-	return "", errors.New("no linux-" + arch + " build of agentyard beside " + exe + " (make linux builds it)")
+	return "", errors.New("no " + sub + " build of agentyard beside " + exe + " (make " + goos + " builds it)")
 }
 
 // runHostForward turns forward_login on or off for a host in mesh.yaml.

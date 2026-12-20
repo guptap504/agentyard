@@ -521,11 +521,11 @@ func SpawnDaemon(exe string, dial func(context.Context, string) (registry.Source
 			defer f.Close()
 			cmd := exec.Command(exe, args...)
 			cmd.Stdout, cmd.Stderr = f, f
-			detach(cmd)
-			if err := cmd.Start(); err != nil {
+			started, err := startDetached(cmd)
+			if err != nil {
 				return nil, err
 			}
-			return cmd.Wait, nil
+			return started.Wait, nil
 		}
 		return startDaemon(ctx, dir, rexServer, spawn, dial)
 	}

@@ -126,6 +126,32 @@ func TunnelSSHArgs(h config.Host, local, remote string) ([]string, error) {
 	return append(args, "-L", local+":"+remote, "--", target), nil
 }
 
+// PipeSSHArgs are ssh's arguments for `agentyard pipe sock` on h: one
+// connection to sock there, over ssh's stdin and stdout. Windows' ssh
+// can't forward a unix socket (TunnelSSHArgs), so the app reaches another
+// machine's Rex server this way there.
+func PipeSSHArgs(h config.Host, sock string) ([]string, error) {
+	u, err := url.Parse(h.URL)
+	if err != nil || u.Scheme != "ssh" || u.Hostname() == "" {
+		return nil, fmt.Errorf("hosts.%s: %q is not an ssh:// URL", h.Name, h.URL)
+	}
+	args := []string{"-T", "-e", "none", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}
+	if p := u.Port(); p != "" {
+		args = append(args, "-p", p)
+	}
+	args = append(args, h.SSHArgs...)
+	target := u.Hostname()
+	if u.User != nil && u.User.Username() != "" {
+		target = u.User.Username() + "@" + target
+	}
+	bin := h.Agentyard
+	if bin == "" {
+		bin = "agentyard"
+	}
+	return append(args, "--", target, shellWord(bin)+" pipe "+shellWord(sock)), nil
+}
+
 // RemoteCommand is what sshd runs on the host, through the user's login
 // shell (bash, zsh or fish): `agentyard link --stdio --autostart`.
 func RemoteCommand(h config.Host) string {

@@ -271,6 +271,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		err = runSkills(rest, env)
 	case "git":
 		err = runGit(ctx, rest, env)
+	case "pipe": // another machine's app reaching Rex here (pipe.go)
+		err = runPipe(ctx, rest)
 	case "link": // multi-host (link.go)
 		var code int
 		if code, err = runLink(ctx, rest, env); err == nil {

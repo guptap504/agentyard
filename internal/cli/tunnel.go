@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,6 +51,9 @@ func (t *tunnels) rexTunnel(ctx context.Context, env Env, h config.Host, remote 
 	r, err := remoteEndpoint(remote)
 	if err != nil {
 		return "", err
+	}
+	if runtime.GOOS == "windows" {
+		return t.pipeTunnel(h, r)
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()

@@ -55,6 +55,7 @@ const blockClosedStatus = 4000
 type endpoint struct {
 	unix string // socket path
 	host string // host:port
+	pipe string // a registered pipe:// address (RegisterDialer)
 }
 
 // parseAddr reads a Rex server address as rex -S takes it: unix:///path
@@ -62,6 +63,11 @@ type endpoint struct {
 // path, or host:port.
 func parseAddr(addr string) (endpoint, error) {
 	switch {
+	case strings.HasPrefix(addr, pipeScheme):
+		if _, ok := dialerOf(addr); !ok {
+			return endpoint{}, fmt.Errorf("Rex server %q: its connection has closed", addr)
+		}
+		return endpoint{pipe: addr}, nil
 	case strings.HasPrefix(addr, "unix://"):
 		u, err := url.Parse(addr)
 		if err != nil || u.Path == "" {
@@ -81,13 +87,25 @@ func parseAddr(addr string) (endpoint, error) {
 }
 
 func (e endpoint) url(path string) string {
-	if e.unix != "" {
+	if e.unix != "" || e.pipe != "" {
 		return "ws://localhost" + path // any host name works over a unix socket
 	}
 	return "ws://" + e.host + path
 }
 
 func (e endpoint) client() *http.Client {
+	if e.pipe != "" {
+		return &http.Client{Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				d, ok := dialerOf(e.pipe)
+				if !ok {
+					return nil, fmt.Errorf("Rex server %q: its connection has closed", e.pipe)
+				}
+				return d(ctx)
+			},
+			DisableKeepAlives: true, // each connection is a process of its own
+		}}
+	}
 	if e.unix == "" {
 		return nil
 	}

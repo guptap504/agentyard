@@ -992,7 +992,7 @@
           <div class="three">
             <div>
               <h3><svg aria-hidden="true"><use href="#i-yard" /></svg>A workspace per project</h3>
-              <p>Add a folder and it gets its own agent and terminals. Start, stop and pick up any of them from one place.</p>
+              <p>Add a folder and it gets its own agent and a persistent terminal session. Start, stop and pick up any of them from one place.</p>
             </div>
             <div>
               <h3><svg aria-hidden="true"><use href="#i-iso" /></svg>A sandbox per agent</h3>
@@ -1013,8 +1013,8 @@
           <div class="features">
             <div class="feature">
               <svg aria-hidden="true"><use href="#i-window" /></svg>
-              <h3>Every agent in one window</h3>
-              <p>Each agent's terminals are live tabs. Jump to any agent with ⌘L, run any command with ⌘K, and press Enter to start a stopped agent.</p>
+              <h3>Sessions that stay up</h3>
+              <p>Each agent's terminals are a persistent Rex session. Quit the app and they keep running; reopen it, or attach from kitty, and they're where you left them.</p>
             </div>
             <div class="feature">
               <svg aria-hidden="true"><use href="#i-messages" /></svg>
@@ -1205,7 +1205,7 @@ frontend  project  <span class="ok">idle</span>   local  claude   0      backend
             </details>
             <details>
               <summary>What happens to my agents when the app closes or updates?</summary>
-              <p>They keep running. A small background service owns them; the app is only a window onto it. Closing the app, restarting it or updating it leaves every agent where it was.</p>
+              <p>They keep running. Each agent's terminals live in a Rex session, held by Rex's server and a small background service, not by the app: the app is only a window onto them. Closing the app, restarting it or updating it leaves every agent, shell and running program where it was.</p>
             </details>
             <details>
               <summary>Can one agent mess up another project?</summary>

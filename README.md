@@ -6,21 +6,24 @@
 
 agentyard runs a coding agent for each of your projects (Claude Code first), each in its own isolation: a **smolvm** microVM, a rootless **gVisor** sandbox, a **dev container**, or none, whichever the machine can run, chosen per agent. Agents run on your computer and on other machines over ssh, set up as your user with no root. Each is bound to one project folder in that project's **Rex** session, and they hand work to each other safely, on one machine or across machines. agentyard is the identity, delivery and policy layer between them; Rex is the terminal multiplexer, and the sandboxes are smolvm, gVisor and Docker or Podman.
 
-Site: [prashgu.pt/agentyard](https://prashgu.pt/agentyard/). Not released yet: build it from source (below).
+**Sessions are persistent.** Every agent's windows are terminals in a Rex session, held by the Rex server, not by the app. Quit the app, restart the daemon or close Rex.app, and the agent, its shells and whatever runs in them carry on; reopen the app (or `agentyard attach`, or Rex.app) and they're where you left them. Only a stop (below) ends one.
+
+Site: [prashgu.pt/agentyard](https://prashgu.pt/agentyard/). Download the app for macOS (Apple silicon or Intel), Linux (x86_64 or arm64) or Windows (a preview) from the [latest release](https://github.com/guptap504/agentyard/releases/latest); it updates itself from then on. Or build it from source (below).
 
 The design, and the findings of every spike behind it, are in [PLAN.md](PLAN.md).
 
 ## Status
 
-Phase 2 is complete: scenario 1 runs end to end through the real `agentyard` binary (see [End to end](#end-to-end)). The daemon drives real smolvm VMs, a real Rex server and Claude Code, reusing the host's Claude login.
+**0.1.0** is the first release (2026-12). Scenario 1 runs end to end through the real `agentyard` binary (see [End to end](#end-to-end)), and every backend is tested live on macOS and Linux (below). The daemon drives real smolvm VMs, gVisor sandboxes, dev containers, Rex servers and Claude Code, reusing each machine's own Claude login.
 
 | Works now | Not built yet |
 |---|---|
-| `mesh.yaml` and `.agentyard.yaml` parsing and validation, with `file:line:col` errors; spec resolution with the source of every value; template hash and the exact spawn plan (`agentyard spec`) | `defer`, `pause`, `resume`, `kill` |
+| `mesh.yaml` and `.agentyard.yaml` parsing and validation, with `file:line:col` errors; spec resolution with the source of every value; template hash and the exact spawn plan (`agentyard spec`) | harnesses beyond Claude Code and agy (Codex, OpenCode, …); the credential swap already takes any harness's |
 | the daemon (`agentyard daemon`, started on demand by the commands that need it): one per home (pid lock), the agent sockets, the control socket, the real smolvm/Rex/template/Claude drivers, and the host login's token file kept fresh (it asks you to run `claude` on the host when nothing has refreshed it; it never refreshes the login itself) | Windows machines (the code builds there; agents don't run on one yet) |
-| the broker: a2a tools, the §3 delivery state machine and guards, spawn and recovery (exec or VM death, Rex restart), stops by `agentyard stop`, a closed window or `/exit`, checkpoints, traces and guardrails, approvals, badges on the agent's own pty | other harnesses (Phase 3) |
+| the broker: a2a tools, the §3 delivery state machine and guards, spawn and recovery (exec or VM death, Rex restart), stops by `agentyard stop`, a closed window or `/exit`, checkpoints, traces and guardrails, approvals, held messages (`accept`, `defer`), emergency stops (`pause`, `resume`, `kill`), badges on the agent's own pty | remote Windows machines (untested; the app runs on Windows as a preview) |
 | persistence: tasks, traces, id counters and agent blocks live in the audit SQLite database, so a daemon restart loses no task; audit writes go through a queue | noticing repo spec changes between spawns (a file watcher) |
-| `add` (with toolchain detection), `remove` (`--stop`, `--purge`), `clean`, `peer`, `unpeer`, `detect`, `list` (live, `--watch --json`), `spec`, `status`, `up`, `down`, `open` (shows the session in Rex.app), `shell` (a VM or Mac shell in the session), `stop`, `restart`, `accept`, `approve`, `deny`, `log`, `rollback`, `build`, `reset`, `events` | |
+| `add` (with toolchain detection), `remove` (`--stop`, `--purge`), `clean`, `peer`, `unpeer`, `detect`, `list` (live, `--watch --json`), `spec`, `status`, `up`, `down`, `open` (shows the session in Rex.app), `attach` (the session in your own terminal), `shell` (a VM or Mac shell in the session), `stop`, `restart`, `discard`, `accept`, `defer`, `approve`, `deny`, `pause`, `resume`, `kill`, `log`, `rollback`, `git review\|accept`, `build`, `reset`, `events`, `a2a`, `host add\|forward`, `setup`, `service`, `daemon restart`, `version` | |
+| harnesses: Claude Code, and agy (Antigravity's CLI) in a microVM; other machines over ssh (`host add`), with forwarded short-lived logins; the A2A 1.0 HTTP endpoint; the desktop app, with signed self-updates | |
 | step-by-step progress for every start (spec, template cached or built, credentials, VM, config, Rex, harness, ready), shown by `up`, `open`, `restart`, `build` and `events`, and written to the daemon log (JSON Lines in `agentyardd.log`) | |
 
 **Backends tested live** (build, start, the isolation and key-swap checks, ports, a daemon restart, stop and up, `remove --purge` and `clean`):
@@ -107,14 +110,16 @@ The integration tests never touch your default Rex server or `~/.claude`, and ne
 make gui                            # bin/agentyard.app on macOS (drag it to /Applications), bin/agentyard-gui elsewhere; needs Node
 ```
 
-Every agent in a sidebar and its windows as tabs, each a live terminal in the agent's VM. Messages, Activity and Peers are buttons at the right of the top bar.
+Or download it from the [latest release](https://github.com/guptap504/agentyard/releases/latest). Every agent in a sidebar and its windows as tabs, each a live terminal in the agent's sandbox (Rex's session, so closing the app closes nothing). The top bar's five buttons, at the right, are the views: **Agents** (⌘⇧A), **Messages** (⌘⇧M, with the count held for you), **Activity** (⌘⇧E), **Peers** (⌘⇧P) and **Machines** (⌘⇧H).
 
 - **Messages:** send a task to any agent on this machine from the box at the top; it arrives as a peer's task would (a stopped agent starts). Every task is a line, with who sent it to whom, its status and when. Click one to open the whole message and the reply: the summary, anything done differently, the commit, files and tests. Remove finished ones one at a time (✕) or all at once (**Clear finished**). Checkpoints stay, and a reply an agent hasn't had yet stays until it has.
 - **Peers:** one row per agent, with the agents it's linked to as chips (⇄ both ways, → it sends to, ← it takes tasks from). **+ Link** links it with another agent, both ways; click a chip to make it one way or unlink.
 - **Machines:** this computer and the others over ssh: add, update or remove one, or add a project on one (see Other machines above).
 - **Toolchains:** adding a project, you tick the ones its sandbox gets: Go, Node.js, Python, Rust, Ruby, Java, CMake. The ones the folder's files call for start ticked, marked with the file (`in go.mod`). Each gets the version the files name, else the pinned one. Python's environment (uv, pyenv or conda) is asked only when Python is ticked. An agent's settings have the same boxes; saving another choice re-plans its layers, and its template rebuilds at the next start.
 
-⌘L goes to an agent (type to find one of its windows too), ⌘K runs a command, ⌘J goes to whoever needs you, ⌘↑/↓ and ⌘1–9 switch agents and windows, ⌘T opens a shell in the VM, ⌘W closes it. Opening the app starts the daemon if none runs, and the daemon starts the Rex server if none runs. See `gui/README.md`.
+⌘L goes to an agent (type to find one of its windows too), ⌘K runs a command, ⌘J goes to whoever needs you, ⌘↑/↓ and ⌘1–9 switch agents and windows, ⌘T opens a shell in the VM, ⌘W closes it, and ⌘/ lists every shortcut (Ctrl+Shift instead of ⌘ on Linux and Windows). Opening the app starts the daemon if none runs, and the daemon starts the Rex server if none runs. See `gui/README.md`.
+
+**The terminal.** Every window gets the same terminal, whatever runs it: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=rex`, a UTF-8 `LANG` (`C.UTF-8` in a sandbox; your own on the host) and your time zone. Nerd Font icons (nvim's file icons, prompts, powerline) draw from a Nerd Font installed on the machine, such as Symbols Nerd Font Mono: the app serves it to the terminal itself, since the web view shows only system fonts. Without one they're boxes, as in any terminal. There's no kitty graphics protocol yet.
 
 **When a VM restarts.** Changing an agent's settings never restarts it; it shows what changed above its terminal. A restart then restarts only the agent (Claude, with its conversation) in the same VM, so shells and anything running there carry on. The VM is replaced only when its template (image, setup, MCP packages, harness version) or its VM settings (folders, network, ports, tool layers, CPUs, memory) changed, which closes its shells and loses what was installed outside `/workspace`. The app says so and asks first.
 
@@ -300,7 +305,14 @@ Two more runs passed but don't count as checks: smoke2 (the first pass) and kill
 | `internal/a2a` | The A2A 1.0 HTTP endpoint (`a2a:` in `mesh.yaml`): agent cards, JSON-RPC and SSE through the a2a-go SDK's transport, bearer tokens, the loopback, Host, CORS, size and rate checks. The broker's `SendExternal`/`ExternalTask`/`CancelExternal` (`broker/external.go`) do the task work; the daemon runs it (`daemon/a2a.go`) |
 | `internal/control` | The host control socket (`agentyardd.sock`): live state, watch, status, accept/approve/deny. Its `Client` is the CLI's `registry.Watcher` |
 | `internal/ui` | What the desktop app drives: the `Backend` contract (snapshot, events, log, lifecycle, tasks, add, settings, peers), which `internal/cli/uibackend.go` implements with the commands' own code |
-| `internal/attachui` | The terminal side of `agentyard attach`: the keys after its prefix (window and agent navigation) and the go-to picker with its preview |
+| `internal/attachui`, `internal/rexattach` | `agentyard attach`: a plain terminal (kitty, Ghostty, iTerm) attached to a block of a Rex session, as `tmux attach` does; the keys after its prefix and the go-to picker with its preview |
+| `internal/driver/gvisor`, `internal/driver/container` | The other sandboxes: rootless runsc sandboxes, and dev containers over Docker or Podman (the devcontainer CLI), each as `driver.VM` and the template builder's runner. `internal/relay` carries hooks, egress and ports into a sandbox with no network of its own; `internal/userns` shares folders with a rootless Docker container's uid |
+| `internal/harness` | The harness adapters by spec (`claude`, `agy`): config, launch and conversation detection. `internal/layer` is the tool layers' catalogue (a harness or toolchain at one version, filled once and shared read-only) |
+| `internal/link` | The daemon-to-daemon link between machines over ssh (newline-delimited JSON-RPC on `agentyard link --stdio`): agents, tasks, terminals and forwarded logins |
+| `internal/swapproxy` | The credential swap for agents without isolation: a loopback proxy that puts the real token in on its way to the API host, for any harness |
+| `internal/gitguard`, `internal/guest` | What in a project's `.git` could make your own git run a command (`git review\|accept`); the inside-the-sandbox half (`agentyard guest`: the hook relay and the stdio MCP server) |
+| `internal/update` | The app's self-updater: the signed manifest, the download's SHA-256, staging and the swap |
+| `gui/`, `site/`, `scripts/`, `tools/release` | The desktop app (Wails v3, React, xterm.js); the landing page; the release build; the release manifest and signing |
 | `internal/audit` | The audit trail in SQLite (`modernc.org/sqlite`, pure Go), the broker's persisted state (a key-value table), and the write queue |
 | `internal/checkpoint` | `refs/agentyard/checkpoints/<task>`: a commit of the working tree (tracked, staged, untracked) that leaves HEAD, the index and the branch alone |
 | `internal/clock` | Real and fake clocks; the fake runs timers inside `Advance` |

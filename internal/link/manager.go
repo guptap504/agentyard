@@ -120,6 +120,12 @@ type Manager struct {
 	mu    sync.Mutex
 	peers map[string]*peer
 	ids   map[string]string // host name → host id, as last seen
+
+	// busy holds the durable keys being answered now, so a resend on a
+	// new session waits for the old session's answer instead of running
+	// it a second time (seen, then remember, isn't atomic on its own).
+	busyMu sync.Mutex
+	busy   map[string]chan struct{}
 }
 
 // peer is one host. Guarded by Manager.mu.
@@ -163,7 +169,7 @@ func New(o Options) (*Manager, error) {
 		return nil, fmt.Errorf("link: hosts: %w", err)
 	}
 	return &Manager{o: o, hostID: id, incarnation: "i-" + randHex(6), peers: map[string]*peer{}, ids: ids,
-		cardsKick: make(chan struct{}, 1), ctx: context.Background()}, nil
+		cardsKick: make(chan struct{}, 1), ctx: context.Background(), busy: map[string]chan struct{}{}}, nil
 }
 
 // HostID is this home's host id.
@@ -740,6 +746,7 @@ func (m *Manager) durable(s *session, host string, msg *wire.Message) {
 		return
 	}
 	peerID := s.hostID()
+	defer m.claim(peerID + "\x00" + k.Key)()
 	res, e, ok, err := m.o.Store.seen(peerID, k.Key)
 	if err != nil {
 		s.respondErr(msg.ID, &wire.Error{Code: CodeBusy, Message: "journal: " + err.Error()})
@@ -809,6 +816,28 @@ func (m *Manager) durable(s *session, host string, msg *wire.Message) {
 		return
 	}
 	s.respond(msg.ID, json.RawMessage(raw))
+}
+
+// claim waits until no other session is answering key, takes it, and
+// returns the release.
+func (m *Manager) claim(key string) func() {
+	for {
+		m.busyMu.Lock()
+		wait, held := m.busy[key]
+		if !held {
+			done := make(chan struct{})
+			m.busy[key] = done
+			m.busyMu.Unlock()
+			return func() {
+				m.busyMu.Lock()
+				delete(m.busy, key)
+				m.busyMu.Unlock()
+				close(done)
+			}
+		}
+		m.busyMu.Unlock()
+		<-wait
+	}
 }
 
 // --- sending ---

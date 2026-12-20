@@ -30,6 +30,8 @@ type fakeLocal struct {
 	name string
 	m    *Manager
 	work func(id string) time.Duration // how long a task runs (default 0)
+	// replyHold, when set, runs at the start of each Reply call.
+	replyHold func()
 
 	mu        sync.Mutex
 	ran       map[string]int // task key → Task calls
@@ -92,6 +94,9 @@ func (f *fakeLocal) Cancel(host string, p CancelParams) error {
 }
 
 func (f *fakeLocal) Reply(host string, p ReplyParams) error {
+	if f.replyHold != nil {
+		f.replyHold()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.replies[p.TaskID]++
@@ -364,6 +369,36 @@ func (p *pair) up(t *testing.T) {
 		b, _ := p.b.Up("a")
 		return a && b
 	})
+}
+
+// TestResendWhileAnswering: the link drops while a is still answering
+// b's reply, so b resends it on the next session. a must wait for its
+// first answer rather than run the reply a second time.
+func TestResendWhileAnswering(t *testing.T) {
+	p := newPair(t, nil, nil)
+	gate := make(chan struct{})
+	entered := make(chan struct{}, 4)
+	p.la.replyHold = func() { entered <- struct{}{}; <-gate }
+	p.up(t)
+	if err := p.b.SendReply("a", ReplyParams{TaskID: "t-1", RemoteID: "t-9", Status: "completed", Summary: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reply never reached a")
+	}
+	p.ch.cutAll()
+	waitUntil(t, 10*time.Second, "b's resend", func() bool { return p.b.Status()[0].Resends > 0 })
+	time.Sleep(200 * time.Millisecond) // the resend reaches a and waits, or (the bug) runs
+	close(gate)
+	waitUntil(t, 10*time.Second, "b's outbox to empty", func() bool { return p.b.Status()[0].Outbox == 0 })
+	p.la.mu.Lock()
+	n := p.la.replies["t-1"]
+	p.la.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("the reply reached a %d times, want 1", n)
+	}
 }
 
 // TestChaos sends tasks from a to b while the link is cut or black-holed

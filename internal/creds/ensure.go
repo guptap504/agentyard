@@ -176,8 +176,18 @@ func (pr *Projector) resolve(ctx context.Context, ref config.SecretRef) ([]byte,
 		}
 		b = []byte(getenv(ref.Name))
 	case "file":
+		path := ref.Name
+		if strings.HasPrefix(path, "~") { // as mesh.yaml's paths: ~/… is under your home
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return nil, err
+			}
+			if path, err = config.ExpandPath(path, home); err != nil {
+				return nil, err
+			}
+		}
 		var err error
-		if b, err = os.ReadFile(ref.Name); err != nil {
+		if b, err = os.ReadFile(path); err != nil {
 			return nil, err
 		}
 	case "keychain":

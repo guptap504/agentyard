@@ -52,7 +52,7 @@ func (b *uiBackend) AddHost(ctx context.Context, req ui.HostRequest, step func(p
 	if err != nil {
 		return ui.Machine{}, err
 	}
-	return remoteMachineOf(req.Name, b.selfName(), res.OS, res.Arch, res.Manifest, res.ClaudeLogin, res.Forward), nil
+	return remoteMachineOf(req.Name, b.selfName(), res.OS, res.Arch, res.Manifest, res.ClaudeLogin, res.Forward, b.selfCanForward(ctx)), nil
 }
 
 func (b *uiBackend) RemoveHost(name string) ([]string, error) {

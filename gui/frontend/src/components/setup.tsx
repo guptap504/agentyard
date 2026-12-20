@@ -360,6 +360,8 @@ function Dot() {
   );
 }
 
+const NO_SANDBOX_LOGIN = "Not yet in a sandbox: Claude's own login is kept only without isolation. Reuse a login, forward one, or use an API key.";
+
 // AuthPicker chooses how the agent logs in, apart from its isolation:
 // reuse this machine's login, a short-lived token forwarded from the
 // machine you work on, its own login made once in its window, or (in
@@ -372,10 +374,12 @@ export function AuthPicker({
   apiKey,
   onApiKey,
   loaded,
+  sandboxed,
 }: {
   machine: Machine;
   harness: string;
   value: string;
+  sandboxed?: boolean; // it runs isolated: Claude's own login isn't built there yet
   onChange: (v: string) => void;
   apiKey?: string;
   onApiKey?: (v: string) => void; // set: offer an API key
@@ -383,6 +387,9 @@ export function AuthPicker({
 }) {
   const login = loginOf(machine, harness);
   const ask = needsAuth(machine, harness, value, loaded);
+  // Claude's own login is kept for agents without isolation only, so far
+  // (agy keeps its login in a sandbox too).
+  const noOwnLogin = !!sandboxed && harness !== "agy";
   const from = login?.forward_from || here;
   const remote = !!machine.host;
   const fwdTip = login?.can_forward
@@ -433,7 +440,20 @@ export function AuthPicker({
             </>
           }
         />
-        <Card row value="login" icon={LoginIcon} label="Log in once in its window" detail="It shows the harness's own login the first time; that login stays with the agent for later starts." />
+        <Card
+          row
+          value="login"
+          icon={LoginIcon}
+          label="Log in once in its window"
+          disabled={noOwnLogin && value !== "login"}
+          tip={noOwnLogin ? NO_SANDBOX_LOGIN : undefined}
+          detail={
+            <>
+              It shows the harness's own login the first time; that login stays with the agent for later starts.
+              {noOwnLogin && <span className="mt-0.5 block text-amber-700 dark:text-amber-200/80">{NO_SANDBOX_LOGIN}</span>}
+            </>
+          }
+        />
         {onApiKey && <Card row value="api_key" icon={CredentialsIcon} label="API key" detail="Billed to an Anthropic API key, read from where you keep it each start." />}
       </RadioGroup>
       {value === "api_key" && onApiKey && (

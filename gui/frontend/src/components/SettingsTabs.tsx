@@ -193,6 +193,7 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
             apiKey={st.api_key}
             onApiKey={up("api_key")}
             loaded={loaded}
+            sandboxed={!vmLess}
           />
         </Section>
         {machineErr && <ErrorBox text={`What this machine offers couldn't be read: ${machineErr}`} />}

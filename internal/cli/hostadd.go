@@ -128,8 +128,10 @@ func runHost(ctx context.Context, args []string, env Env) error {
 		case res.ClaudeLogin:
 		case res.Forward:
 			fmt.Fprintf(env.Stdout, "Agents there sign in with short-lived access tokens of this machine's Claude login while it's linked, never its refresh token (turn it off with agentyard host forward %s off).\n", res.Name)
+		case res.Manifest.Sandbox == setup.SandboxNone:
+			fmt.Fprintf(env.Stdout, "There's no Claude login on %s yet: an agent there asks you to log in once in its window (or, with a Claude login on this machine, forward it: agentyard host forward %s on).\n", res.Name, res.Name)
 		default:
-			fmt.Fprintf(env.Stdout, "There's no Claude login on %s yet: an agent there asks you to log in once in its window (or forward this machine's: agentyard host forward %s on).\n", res.Name, res.Name)
+			fmt.Fprintf(env.Stdout, "There's no Claude login on %s yet, and its sandboxed agents need one: log in with claude once there, give the agent an api_key, or, with a Claude login on this machine, forward it: agentyard host forward %s on.\n", res.Name, res.Name)
 		}
 	}
 	return nil

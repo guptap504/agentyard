@@ -245,3 +245,18 @@ func TestEnsure(t *testing.T) {
 		}
 	}
 }
+
+// A file: key reference may start with ~/, as mesh.yaml's paths do.
+func TestResolveFileUnderHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := os.WriteFile(filepath.Join(home, "key"), []byte("sk-ant-api03-FAKE\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pr := &Projector{Home: t.TempDir()}
+	b, err := pr.resolve(context.Background(), config.SecretRef{Scheme: "file", Name: "~/key"})
+	if err != nil || string(b) != "sk-ant-api03-FAKE" {
+		t.Errorf("file:~/key = %q, %v", b, err)
+	}
+}

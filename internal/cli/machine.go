@@ -74,18 +74,29 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 	if len(mi.Manifest) > 0 {
 		_ = json.Unmarshal(mi.Manifest, &man)
 	}
-	return remoteMachineOf(host, b.selfName(), mi.OS, mi.Arch, man, mi.ClaudeLogin, mi.ForwardLogin), nil
+	return remoteMachineOf(host, b.selfName(), mi.OS, mi.Arch, man, mi.ClaudeLogin, mi.ForwardLogin, b.selfCanForward(ctx)), nil
+}
+
+// selfCanForward: this machine has a Claude login to forward short-lived
+// tokens from (or it can't tell yet, so it doesn't rule it out).
+func (b *uiBackend) selfCanForward(ctx context.Context) bool {
+	man, _ := setup.Load(b.env.dir())
+	l := b.claudeLogin(ctx, man)
+	return l.Here || !l.Known
 }
 
 // remoteMachineOf is what another machine offers, from its setup manifest
-// and whether it has a Claude login (or gets self's forwarded).
-func remoteMachineOf(host, self, goos, arch string, man setup.Manifest, hasLogin, forwarding bool) ui.Machine {
+// and whether it has a Claude login (or gets self's forwarded, which
+// needs a login on self: selfLogin).
+func remoteMachineOf(host, self, goos, arch string, man setup.Manifest, hasLogin, forwarding, selfLogin bool) ui.Machine {
 	l := ui.Login{Harness: "claude", Known: true, Here: hasLogin, ForwardFrom: self, Forwarding: forwarding}
 	switch {
 	case hasLogin:
 		l.Detail = "its own Claude login, reused"
 	case forwarding:
 		l.CanForward, l.Detail = true, "no Claude login of its own: agents there get short-lived tokens from "+l.ForwardFrom+" while it's linked"
+	case !selfLogin:
+		l.Detail = "no Claude login of its own yet, and " + self + " has none to forward"
 	default:
 		l.CanForward, l.Detail = true, "no Claude login of its own yet"
 	}

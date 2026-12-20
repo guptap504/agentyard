@@ -150,15 +150,20 @@ p,
     -webkit-user-select: text;
     user-select: text;
 }
+/* While its box is resizing (the sidebar sliding), a terminal keeps its
+   size until the box settles (term/host.ts): clipped if the box shrank, on
+   its own background if it grew. */
 .term-root {
     position: absolute;
     inset: 0;
     background: #0b0b0e;
     padding: 6px 4px 4px 10px;
+    overflow: hidden;
 }
 .term-pane {
     position: absolute;
     inset: 6px 4px 4px 10px;
+    overflow: hidden;
 }
 .term-pane .xterm {
     height: 100%;

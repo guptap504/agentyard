@@ -9,6 +9,12 @@ import { Svc } from "../lib/api";
 import { TermWidget, type AppKeyFilter } from "./widget";
 
 const MAX_PANES = 8;
+// SETTLE is how long the terminal area must keep a size before the
+// terminal on screen is fitted to it. Collapsing the sidebar animates the
+// area's width for 200 ms: fitting every frame resized the terminal a dozen
+// times, and each resize made the program in it (Claude Code) redraw its
+// whole screen, which flickered. Fitting once it settles resizes it once.
+const SETTLE = 90;
 const enc = new TextEncoder();
 
 interface Pane {
@@ -27,12 +33,16 @@ export class TermHost {
   private panes = new Map<string, Pane>();
   private shown: Pane | null = null;
   private ro: ResizeObserver;
+  private settle = 0;
 
   constructor(
     private root: HTMLElement,
     private isAppKey: AppKeyFilter,
   ) {
-    this.ro = new ResizeObserver(() => this.fitShown());
+    this.ro = new ResizeObserver(() => {
+      clearTimeout(this.settle);
+      this.settle = window.setTimeout(() => this.fitShown(false), SETTLE);
+    });
     this.ro.observe(root);
   }
 
@@ -49,7 +59,7 @@ export class TermHost {
     this.shown = p;
     p.shownAt = performance.now();
     requestAnimationFrame(() => {
-      this.fitShown();
+      this.fitShown(true);
       p!.widget.focus();
     });
     if (!p.id || p.ended) this.attach(p);
@@ -101,6 +111,7 @@ export class TermHost {
 
   dispose() {
     for (const p of [...this.panes.values()]) this.close(p);
+    clearTimeout(this.settle);
     this.ro.disconnect();
   }
 
@@ -143,11 +154,15 @@ export class TermHost {
     p.stream = s;
   }
 
-  private fitShown() {
+  // fitShown fits the terminal on screen to its box. A size that changed
+  // reaches the window through onResize; claim (a pane just shown) sends
+  // it anyway, since Rex keeps one size per window and another client may
+  // have set its own.
+  private fitShown(claim: boolean) {
     const p = this.shown;
     if (!p) return;
     p.widget.fit();
-    if (p.id) {
+    if (claim && p.id) {
       const { cols, rows } = p.widget.size();
       Svc.Resize(p.id, cols, rows);
     }

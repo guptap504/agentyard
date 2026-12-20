@@ -95,6 +95,14 @@ jobs:
           {
             echo "## agentyard ${GITHUB_REF_NAME#v}"
             echo
+            # Hand-written notes for this version (breaking changes, behaviour
+            # changes) come first, then every commit since the last tag.
+            if [ -f ".github/release-notes/$GITHUB_REF_NAME.md" ]; then
+              cat ".github/release-notes/$GITHUB_REF_NAME.md"
+              echo
+              echo "### Commits"
+              echo
+            fi
             if [ -n "$prev" ]; then git log --format='- %s' "$prev..$GITHUB_REF_NAME"; else git log --format='- %s' -30 "$GITHUB_REF_NAME"; fi
           } > dist/notes.md
 

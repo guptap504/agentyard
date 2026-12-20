@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowRight, Check, ChevronRight, Clock, Loader2, Pause, Play, Send, Trash2, X, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -28,6 +28,17 @@ export function Messages() {
   const held = tasks.filter((t) => t.held);
   const open = tasks.filter((t) => !t.held && (t.status === "submitted" || t.status === "working" || t.status === "awaiting_approval"));
   const done = tasks.filter((t) => !t.held && !open.includes(t)).slice(-50).reverse();
+  // Which rows are open, kept here: a task moves between the sections
+  // (approved, it goes from Waiting to Open), and a row of its own in each
+  // would close as it moved. One that waited for you opens to start with,
+  // and stays so until you close it.
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const waited = useRef(new Set<string>());
+  for (const t of held) waited.current.add(t.task_id);
+  const row = (t: Task, paused: boolean) => {
+    const on = expanded[t.task_id] ?? waited.current.has(t.task_id);
+    return <TaskRow key={t.task_id} t={t} paused={paused} open={on} onToggle={() => setExpanded((m) => ({ ...m, [t.task_id]: !on }))} />;
+  };
   const pausedTraces = new Set(paused?.traces ?? []);
 
   return (
@@ -93,23 +104,17 @@ export function Messages() {
           )}
           {held.length > 0 && (
             <Section title="Waiting for you" count={held.length} tone="amber">
-              {held.map((t) => (
-                <TaskRow key={t.task_id} t={t} paused={!!t.trace && pausedTraces.has(t.trace)} />
-              ))}
+              {held.map((t) => row(t, !!t.trace && pausedTraces.has(t.trace)))}
             </Section>
           )}
           {open.length > 0 && (
             <Section title="Open" count={open.length}>
-              {open.map((t) => (
-                <TaskRow key={t.task_id} t={t} paused={!!t.trace && pausedTraces.has(t.trace)} />
-              ))}
+              {open.map((t) => row(t, !!t.trace && pausedTraces.has(t.trace)))}
             </Section>
           )}
           {done.length > 0 && (
             <Section title="Finished" count={done.length}>
-              {done.map((t) => (
-                <TaskRow key={t.task_id} t={t} paused={false} />
-              ))}
+              {done.map((t) => row(t, false))}
             </Section>
           )}
         </div>
@@ -237,8 +242,8 @@ function Who({ name }: { name: string }) {
 }
 
 // TaskRow is one task: a line, which opens to its whole message and reply.
-function TaskRow({ t, paused }: { t: Task; paused: boolean }) {
-  const [open, setOpen] = useState(!!t.held);
+// Whether it's open is Messages', which outlives the row.
+function TaskRow({ t, paused, open, onToggle }: { t: Task; paused: boolean; open: boolean; onToggle: () => void }) {
   const [full, setFull] = useState<Task | null>(null);
   const [loadErr, setLoadErr] = useState("");
   const finished = t.status === "completed" || t.status === "failed" || t.status === "canceled";
@@ -264,10 +269,10 @@ function TaskRow({ t, paused }: { t: Task; paused: boolean }) {
         role="button"
         tabIndex={0}
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        onClick={onToggle}
         // Only the row's own keys: Enter or Space on a button in it (an
         // agent's name, Remove) is that button's, not a toggle.
-        onKeyDown={(e) => e.target === e.currentTarget && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setOpen(!open))}
+        onKeyDown={(e) => e.target === e.currentTarget && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onToggle())}
         className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />

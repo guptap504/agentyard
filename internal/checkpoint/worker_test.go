@@ -44,7 +44,7 @@ func wcommit(t *testing.T, dir, file string) string {
 // clone and out.
 func runBundle(t *testing.T, clone, out, branch, base string) error {
 	t.Helper()
-	script := strings.NewReplacer("/workspace", clone, "/out", out).Replace(BundleScript[2])
+	script := strings.NewReplacer("/workspace", filepath.ToSlash(clone), "/out", filepath.ToSlash(out)).Replace(BundleScript[2]) // sh reads \ as an escape
 	return exec.Command("sh", "-c", script, BundleScript[3], branch, base).Run()
 }
 

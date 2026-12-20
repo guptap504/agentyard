@@ -34,7 +34,7 @@ func Abs(p string) string {
 const UnixModes = !Windows
 
 var (
-	drive  = regexp.MustCompile(`(^|[\s'"=])[A-Za-z]:\\`) // a drive starts a word
+	drive  = regexp.MustCompile(`(^|[\s'"=:])[A-Za-z]:\\`) // a drive starts a word, or a mount's host side
 	quoted = regexp.MustCompile(`'[^']*'`)
 	plain  = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./$~-]+$`) // and $HOME, which goldens write, and RUNNER~1
 )

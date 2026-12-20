@@ -10,8 +10,8 @@ func TestWindowsForms(t *testing.T) {
 		return
 	}
 	for _, c := range [][2]string{
-		{Unix(`--cd 'C:\Users\RUNNER~1\T' --from 'C:\sm\t\x.smolmachine' -v 'C:\sm\s\web:/state' -e 'GIT_AUTHOR_NAME=a (b)' --expose-socket '/root/s.sock:\sm\rex\web.sock'`),
-			`--cd /Users/RUNNER~1/T --from /sm/t/x.smolmachine -v /sm/s/web:/state -e 'GIT_AUTHOR_NAME=a (b)' --expose-socket /root/s.sock:/sm/rex/web.sock`},
+		{Unix(`--expose-socket /r/s.sock:C:\sm\w.sock --cd 'C:\Users\RUNNER~1\T' --from 'C:\sm\t\x.smolmachine' -v 'C:\sm\s\web:/state' -e 'GIT_AUTHOR_NAME=a (b)' --expose-socket '/root/s.sock:\sm\rex\web.sock'`),
+			`--expose-socket /r/s.sock:/sm/w.sock --cd /Users/RUNNER~1/T --from /sm/t/x.smolmachine -v /sm/s/web:/state -e 'GIT_AUTHOR_NAME=a (b)' --expose-socket /root/s.sock:/sm/rex/web.sock`},
 		{UnixUnder(`--secret-file 'K=$HOME\s\t' --smolfile '$HOME\.ay\Smolfile' "desc":"a\tb\nc","p":"$HOME\\code\\x","sh":"mkdir \"$HOME\""`, "$HOME"),
 			`--secret-file K=$HOME/s/t --smolfile $HOME/.ay/Smolfile "desc":"a\tb\nc","p":"$HOME/code/x","sh":"mkdir \"$HOME\""`},
 		{Abs("/home/me"), `C:\home\me`},

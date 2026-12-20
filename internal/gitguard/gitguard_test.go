@@ -101,6 +101,9 @@ func TestPlantedFsmonitorAndHook(t *testing.T) {
 	now := snap(t, dir)
 	d := Diff(base, now)
 	want := ".git/hooks/pre-commit added; .git/hooks/pre-push.sample added (not executable: git doesn't run it)"
+	if runtime.GOOS == "windows" { // every file is executable there: a sample is out by its name
+		want = ".git/hooks/pre-commit added; .git/hooks/pre-push.sample added (not a hook name: git doesn't run it)"
+	}
 	if got := shorts(d); got != "core.fsmonitor set; "+want {
 		t.Fatalf("diff = %q", got)
 	}

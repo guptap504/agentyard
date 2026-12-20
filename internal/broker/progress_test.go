@@ -361,7 +361,12 @@ func TestProgressColdSpawnRendered(t *testing.T) {
 		for _, e := range evs {
 			r.Event(e)
 		}
-		got := testpath.UnixUnder(testpath.UnixUnder(strings.NewReplacer(h.root, "$ROOT", h.dir, "$HOME").Replace(buf.String()), "$ROOT"), "$HOME")
+		got := strings.NewReplacer(h.root, "$ROOT", h.dir, "$HOME").Replace(buf.String())
+		if testpath.Windows { // and as JSON writes them
+			esc := func(s string) string { return strings.ReplaceAll(s, `\`, `\\`) }
+			got = strings.NewReplacer(esc(h.root), "$ROOT", esc(h.dir), "$HOME").Replace(got)
+			got = testpath.UnixUnder(testpath.UnixUnder(got, "$ROOT"), "$HOME")
+		}
 		path := filepath.Join("testdata", tc.name+".golden")
 		if *update {
 			os.MkdirAll("testdata", 0o755)

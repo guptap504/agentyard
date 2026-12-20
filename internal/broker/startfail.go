@@ -63,6 +63,9 @@ func classify(step string, err error) (permanent bool, reason state.Reason) {
 	if disk.IsNoSpace(err) {
 		return true, state.ReasonNoDiskSpace
 	}
+	if errors.Is(err, spec.ErrNeedsSandbox) {
+		return true, state.ReasonStartFailed // its spec or this machine must change first
+	}
 	var fe *foreignVMError
 	if errors.As(err, &fe) {
 		return true, state.ReasonStartFailed // until that VM goes, or the project is renamed

@@ -23,7 +23,7 @@ const (
 const HostMachine = "host"
 
 // ErrNeedsSandbox: what the spec asks for only works in a VM.
-var ErrNeedsSandbox = errors.New("needs a sandbox, and this machine has none")
+var ErrNeedsSandbox = errors.New("needs a sandbox")
 
 // HostSocketEnv and HostStateEnv point an unisolated agent's hooks and
 // MCP server (agentyard guest, on the host) at its socket and state dir:
@@ -52,15 +52,20 @@ func HostPermissions(s *Spec) string {
 // the user's). Nothing is built or created, and nothing is contained: the
 // agent can read and change everything the account can.
 func PlanHost(s *Spec, env Env) (*Plan, error) {
+	// Why it would run unisolated: its own setting, or a machine with none.
+	why := "and this machine has none"
+	if s.Isolation == IsolationNone {
+		why = "but it's set to isolation: none (remove that, or pick vm, gvisor or devcontainer)"
+	}
 	switch {
 	case s.Harness != "claude":
-		return nil, fmt.Errorf("%w: %s runs only in a VM so far", ErrNeedsSandbox, s.Harness)
+		return nil, fmt.Errorf("%w, %s: %s runs only in a VM so far", ErrNeedsSandbox, why, s.Harness)
 	case s.Worker():
-		return nil, fmt.Errorf("%w: an ephemeral project's worker gets its own clone in a VM", ErrNeedsSandbox)
+		return nil, fmt.Errorf("%w, %s: an ephemeral project's worker gets its own clone in a VM", ErrNeedsSandbox, why)
 	case s.Kind == KindOrchestrator:
-		return nil, fmt.Errorf("%w: an orchestrator's projects are mounted into its VM", ErrNeedsSandbox)
+		return nil, fmt.Errorf("%w, %s: an orchestrator's projects are mounted into its sandbox, and it manages agentyard for you, so it never runs unisolated", ErrNeedsSandbox, why)
 	case s.RexInVM():
-		return nil, fmt.Errorf("%w: rex: vm puts the session on a Rex server in the VM; use rex: host", ErrNeedsSandbox)
+		return nil, fmt.Errorf("%w, %s: rex: vm puts the session on a Rex server in the VM; use rex: host", ErrNeedsSandbox, why)
 	case env.HostExe == "":
 		return nil, errors.New("PlanHost: no HostExe")
 	}

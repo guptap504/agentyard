@@ -154,6 +154,9 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 	kv.line("image", s.Toolchain.Image)
 	kv.entries("init", s.Toolchain.Init, "; ")
 	kv.line("mcp_packages", strings.Join(s.Toolchain.MCPPackages, ", "))
+	if s.Toolchain.Node != "" {
+		kv.line("node", "the "+s.Toolchain.NodeLayer+" layer joins the agent: "+s.Toolchain.Node)
+	}
 	kv.line("harness_version", s.Toolchain.HarnessVersion)
 	if tools, err := s.ToolLayers(); err == nil && len(tools) > 0 {
 		var ts []string

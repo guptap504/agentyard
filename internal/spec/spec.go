@@ -129,6 +129,14 @@ type Toolchain struct {
 	// the host's own version (`rex version`), so the app and both servers
 	// match. "" under rex: host.
 	RexVersion string `json:"rex_version,omitempty"`
+	// NodeLayer is the node layer agentyard adds by itself (node@<the
+	// pinned default>), and Node says why: an MCP server, the spec's or
+	// the project's own, starts with npx (or npm, node) and neither a node
+	// layer nor mcp_packages brings Node ("": none added). The repo's MCP
+	// file is read at every resolve, so the agent follows it. Neither is a
+	// template input: a layer is mounted at create.
+	NodeLayer string `json:"node_layer,omitempty"`
+	Node      string `json:"node,omitempty"`
 }
 
 // Resources are create-time settings of the instance (§2.1): changing them
@@ -493,6 +501,7 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held) (*Spec, error) {
 			s.Auth = Auth{Mode: ha.Mode}
 		}
 	}
+	s.resolveNode()
 	if _, err := s.ToolLayers(); err != nil {
 		s.Warnings = append(s.Warnings, err.Error()+", so the agent can't start")
 	}
@@ -615,8 +624,8 @@ func (s *Spec) HarnessLayered() bool {
 }
 
 // ToolLayers are the agent's layers, in PATH order: the harness's (when
-// layered), then the spec's. A spec that lists the harness itself keeps
-// harness_version's.
+// layered), the spec's, then the node layer added for npx (After). A
+// spec that lists the harness itself keeps harness_version's.
 func (s *Spec) ToolLayers() ([]toollayer.Layer, error) {
 	var refs []string
 	if s.HarnessLayered() {
@@ -628,5 +637,12 @@ func (s *Spec) ToolLayers() ([]toollayer.Layer, error) {
 		}
 		refs = append(refs, r)
 	}
-	return toollayer.Resolve(refs, toollayer.GuestArch())
+	if s.Toolchain.NodeLayer != "" {
+		refs = append(refs, s.Toolchain.NodeLayer)
+	}
+	ls, err := toollayer.Resolve(refs, toollayer.GuestArch())
+	if err == nil && s.Toolchain.NodeLayer != "" {
+		ls[len(ls)-1].After = true // added for npx, not listed: the image's own node wins
+	}
+	return ls, err
 }

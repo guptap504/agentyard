@@ -192,3 +192,27 @@ func TestContainerPlanRootlessDockerSharesTheFolders(t *testing.T) {
 		t.Error("no share.json")
 	}
 }
+
+// In a dev container the node layer added for an npx server comes after
+// the image's own folders, so the image's node (/usr/local/bin) wins.
+func TestContainerNodeLayerAfterTheImage(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("dev containers aren't offered on Windows yet")
+	}
+	mesh := "projects:\n  a: { path: $ROOT/a, isolation: devcontainer, mcp: { pw: { command: [npx, \"@playwright/mcp\"] } } }\n  b: { path: $ROOT/b }\n"
+	_, p, err := containerPlan(t, mesh, docker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dc, err := p.ContainerConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := dc["containerEnv"].(map[string]any)
+	path, _ := env["PATH"].(string)
+	after, _ := env["AGENTYARD_PATH_AFTER"].(string)
+	front, _ := env["AGENTYARD_PATH"].(string)
+	if after == "" || !strings.HasSuffix(path, ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:"+after) || strings.Contains(front, "/node-") {
+		t.Errorf("containerEnv PATH %q, AGENTYARD_PATH %v, AGENTYARD_PATH_AFTER %q", path, env["AGENTYARD_PATH"], after)
+	}
+}

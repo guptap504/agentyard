@@ -17,6 +17,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/detect"
 	"github.com/guptap504/agentyard/internal/layer"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -577,3 +578,22 @@ func (f *fixture) seedCached(t *testing.T, s *spec.Spec) {
 // Layer keys name the guest's architecture: pin it, so expected output is
 // the same on every host.
 func init() { layer.GuestArch = func() string { return "arm64" } }
+
+// A project whose own .mcp.json starts a server with npx gets the node
+// layer, and spec says why.
+func TestSpecNodeForNpx(t *testing.T) {
+	f := newFixture(t)
+	if code := f.run("spec", "frontend"); code != 0 {
+		t.Fatal(f.err)
+	}
+	before := f.out.String()
+	os.WriteFile(filepath.Join(f.home, "code/frontend/.mcp.json"), []byte(`{"mcpServers": {"playwright": {"command": "npx", "args": ["@playwright/mcp@latest"]}}}`), 0o600)
+	f.out.Reset()
+	if code := f.run("spec", "frontend"); code != 0 {
+		t.Fatal(f.err)
+	}
+	want := "  node               the node@" + detect.NodeLatest[detect.NodeDefault] + " layer joins the agent: the MCP server playwright (.mcp.json) starts with npx  [repo]\n"
+	if !strings.Contains(f.out.String(), want) || strings.Contains(before, "  node ") {
+		t.Errorf("spec frontend lacks %q:\n%s", want, f.out.String())
+	}
+}

@@ -5,6 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppSidebar } from "@/components/AppSidebar";
 import { AgentHeader, NotRunning, PendingChanges, useOpenWhenRunning } from "@/components/AgentView";
 import { TermArea } from "@/components/TermArea";
+import { CanvasPane } from "@/components/CanvasTab";
 import { Palette } from "@/components/Palette";
 import { AgentSwitcher } from "@/components/AgentSwitcher";
 import { Shortcuts } from "@/components/Shortcuts";
@@ -36,7 +37,8 @@ export default function App() {
   const a = useStore((s) => (name ? agent(name, s) : undefined));
   const hasWindow = useStore((s) => !!(name && s.active[name]));
   useOpenWhenRunning(a);
-  const showTerm = view.kind === "agent" && !!a?.running && hasWindow;
+  const showCanvas = useStore((s) => !!(name && s.canvas[name])) && !!a;
+  const showTerm = view.kind === "agent" && !!a?.running && hasWindow && !showCanvas;
 
   return (
     <TooltipProvider delay={400}>
@@ -55,7 +57,8 @@ export default function App() {
           <div className="relative min-h-0 flex-1">
             <TermArea visible={showTerm} />
             <Boundary name={view.kind === "agent" ? "agent view" : view.kind + " view"} key={view.kind}>
-              {view.kind === "agent" && a && !showTerm && <NotRunning name={name} />}
+              {view.kind === "agent" && a && showCanvas && <CanvasPane name={name} />}
+              {view.kind === "agent" && a && !showTerm && !showCanvas && <NotRunning name={name} />}
               {view.kind === "agent" && !a && <Home />}
               {view.kind === "home" && <Home />}
               {view.kind === "messages" && <Messages />}

@@ -1,0 +1,656 @@
+package canvas
+
+import (
+	"fmt"
+	"math"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Shape is the compact form of an element that agents read and write:
+// raw Excalidraw JSON is about 30 fields an element, most of them
+// defaults, and a label is a second element bound both ways. A Shape is
+// the dozen that matter; Apply fills in the rest, and the app lays the
+// text out properly (restoreElements) when it next shows the canvas.
+//
+// Pointers are "not given": in an update only the given fields change.
+type Shape struct {
+	ID string `json:"id"`
+	// Type: rectangle, ellipse, diamond, text, arrow, line or frame.
+	Type string   `json:"type,omitempty"`
+	X    *float64 `json:"x,omitempty"`
+	Y    *float64 `json:"y,omitempty"`
+	W    *float64 `json:"w,omitempty"`
+	H    *float64 `json:"h,omitempty"`
+	// Text is a shape's or arrow's label, a text element's text, or a
+	// frame's name.
+	Text *string `json:"text,omitempty"`
+	// From and To bind an arrow to the shapes it connects (by id); it is
+	// drawn between their edges and follows them when they move.
+	From *string `json:"from,omitempty"`
+	To   *string `json:"to,omitempty"`
+	// Points are an unbound arrow's or line's points, relative to x, y.
+	Points [][2]float64 `json:"points,omitempty"`
+	Fill   *string      `json:"fill,omitempty"`   // background colour, e.g. #a5d8ff
+	Stroke *string      `json:"stroke,omitempty"` // line and text colour
+	Style  *string      `json:"style,omitempty"`  // solid, dashed or dotted
+	Size   *float64     `json:"font_size,omitempty"`
+	Frame  *string      `json:"frame,omitempty"` // the frame it's in
+	Link   *string      `json:"link,omitempty"`  // an http(s) link
+}
+
+// Ops is one canvas_write: shapes to add, shapes to change, ids to
+// delete; clear deletes everything first.
+type Ops struct {
+	Clear  bool     `json:"clear,omitempty"`
+	Delete []string `json:"delete,omitempty"`
+	Add    []Shape  `json:"add,omitempty"`
+	Update []Shape  `json:"update,omitempty"`
+}
+
+// Result is what a write did.
+type Result struct {
+	Version int64    `json:"version"`
+	Added   []string `json:"added,omitempty"`
+	Updated []string `json:"updated,omitempty"`
+	Deleted []string `json:"deleted,omitempty"`
+}
+
+var shapeTypes = []string{"rectangle", "ellipse", "diamond", "text", "arrow", "line", "frame"}
+
+// Apply makes the changes in ops, bumping every changed element's version
+// so that they win over the copy the app holds.
+func (s *Scene) Apply(ops Ops, now time.Time) (Result, error) {
+	ed := &editor{s: s, now: now.UnixMilli()}
+	var r Result
+	if ops.Clear {
+		for _, e := range s.Live() {
+			ed.del(e)
+		}
+	}
+	for _, id := range ops.Delete {
+		e, ok := s.Get(id)
+		if !ok {
+			return r, fmt.Errorf("delete: there's no element %q", id)
+		}
+		ed.deleteWithLinks(e)
+		r.Deleted = append(r.Deleted, id)
+	}
+	for i, sh := range ops.Add {
+		if err := ed.add(sh, i); err != nil {
+			return r, fmt.Errorf("add %s: %v", or(sh.ID, "#"+strconv.Itoa(i)), err)
+		}
+		r.Added = append(r.Added, ed.lastID)
+	}
+	for _, sh := range ops.Update {
+		if err := ed.update(sh); err != nil {
+			return r, fmt.Errorf("update %s: %v", sh.ID, err)
+		}
+		r.Updated = append(r.Updated, sh.ID)
+	}
+	s.index()
+	r.Version = s.SceneVersion()
+	return r, nil
+}
+
+type editor struct {
+	s      *Scene
+	now    int64
+	lastID string
+}
+
+// touch marks e changed.
+func (ed *editor) touch(e Element) {
+	e["version"] = float64(e.Version() + 1)
+	e["versionNonce"] = float64(nonce())
+	e["updated"] = float64(ed.now)
+}
+
+func (ed *editor) del(e Element) {
+	e["isDeleted"] = true
+	ed.touch(e)
+}
+
+// deleteWithLinks deletes e, its label, and its bindings to arrows.
+func (ed *editor) deleteWithLinks(e Element) {
+	id := e.ID()
+	ed.del(e)
+	for _, o := range ed.s.Live() {
+		changed := false
+		if o.str("containerId") == id {
+			ed.del(o)
+			continue
+		}
+		for _, k := range []string{"startBinding", "endBinding"} {
+			if b, _ := o[k].(map[string]any); b != nil && b["elementId"] == id {
+				o[k] = nil
+				changed = true
+			}
+		}
+		if unbind(o, id) {
+			changed = true
+		}
+		if o.str("frameId") == id {
+			o["frameId"] = nil
+			changed = true
+		}
+		if changed {
+			ed.touch(o)
+		}
+	}
+}
+
+// unbind removes id from o's boundElements.
+func unbind(o Element, id string) bool {
+	bs, _ := o["boundElements"].([]any)
+	n := slices.DeleteFunc(slices.Clone(bs), func(b any) bool { m, _ := b.(map[string]any); return m != nil && m["id"] == id })
+	if len(n) == len(bs) {
+		return false
+	}
+	o["boundElements"] = n
+	return true
+}
+
+func bind(o Element, id, kind string) {
+	bs, _ := o["boundElements"].([]any)
+	for _, b := range bs {
+		if m, _ := b.(map[string]any); m != nil && m["id"] == id {
+			return
+		}
+	}
+	o["boundElements"] = append(bs, map[string]any{"id": id, "type": kind})
+}
+
+// base is a new element with Excalidraw's defaults.
+func (ed *editor) base(id, typ string, x, y, w, h float64) Element {
+	return Element{
+		"id": id, "type": typ, "x": x, "y": y, "width": w, "height": h, "angle": 0.0,
+		"strokeColor": "#1e1e1e", "backgroundColor": "transparent", "fillStyle": "solid",
+		"strokeWidth": 2.0, "strokeStyle": "solid", "roughness": 1.0, "opacity": 100.0,
+		"groupIds": []any{}, "frameId": nil, "index": nil, "roundness": nil,
+		"seed": float64(nonce()), "version": 1.0, "versionNonce": float64(nonce()), "isDeleted": false,
+		"boundElements": []any{}, "updated": float64(ed.now), "link": nil, "locked": false,
+	}
+}
+
+const (
+	defaultFont = 20.0
+	lineHeight  = 1.25
+	padding     = 20.0
+)
+
+// textSize estimates text's size (the app measures it properly when it
+// shows the canvas).
+func textSize(text string, size float64) (w, h float64) {
+	lines := strings.Split(text, "\n")
+	longest := 0
+	for _, l := range lines {
+		longest = max(longest, utf8.RuneCountInString(l))
+	}
+	return math.Ceil(float64(longest) * size * 0.65), math.Ceil(float64(len(lines)) * size * lineHeight)
+}
+
+func (ed *editor) newText(id, text string, size float64, x, y float64, container string) Element {
+	w, h := textSize(text, size)
+	t := ed.base(id, "text", x, y, w, h)
+	t["text"], t["originalText"], t["fontSize"], t["fontFamily"] = text, text, size, 5.0 // 5: Excalifont
+	t["textAlign"], t["verticalAlign"], t["lineHeight"], t["autoResize"] = "left", "top", lineHeight, true
+	t["containerId"] = nil
+	if container != "" {
+		t["containerId"], t["textAlign"], t["verticalAlign"] = container, "center", "middle"
+	}
+	return t
+}
+
+// label sets the label of container c (a shape or an arrow): its bound
+// text element, made if it has none.
+func (ed *editor) label(c Element, text string, size float64) {
+	for _, o := range ed.s.Live() {
+		if o.str("containerId") == c.ID() {
+			if text == "" {
+				ed.deleteWithLinks(o)
+				unbind(c, o.ID())
+				return
+			}
+			o["text"], o["originalText"] = text, text
+			if size > 0 {
+				o["fontSize"] = size
+			}
+			o["width"], o["height"] = textSize(text, o.num("fontSize"))
+			ed.center(c, o)
+			ed.touch(o)
+			return
+		}
+	}
+	if text == "" {
+		return
+	}
+	if size <= 0 {
+		size = defaultFont
+	}
+	t := ed.newText(ed.freeID(c.ID()+"-label"), text, size, 0, 0, c.ID())
+	ed.center(c, t)
+	bind(c, t.ID(), "text")
+	ed.insertAfter(c, t)
+}
+
+// center puts label t in the middle of c.
+func (ed *editor) center(c, t Element) {
+	cx, cy := c.num("x")+c.num("width")/2, c.num("y")+c.num("height")/2
+	if c.Type() == "arrow" {
+		pts := points(c)
+		if len(pts) >= 2 {
+			a, b := pts[0], pts[len(pts)-1]
+			cx, cy = c.num("x")+(a[0]+b[0])/2, c.num("y")+(a[1]+b[1])/2
+		}
+	}
+	t["x"], t["y"] = cx-t.num("width")/2, cy-t.num("height")/2
+}
+
+func (ed *editor) insertAfter(after, e Element) {
+	i := slices.IndexFunc(ed.s.Elements, func(x Element) bool { return x.ID() == after.ID() })
+	if i < 0 {
+		ed.s.Elements = append(ed.s.Elements, e)
+		return
+	}
+	ed.s.Elements = slices.Insert(ed.s.Elements, i+1, e)
+}
+
+// freeID is want, or want-2, want-3… if it's taken (by any element,
+// deleted ones included: Excalidraw never reuses an id).
+func (ed *editor) freeID(want string) string {
+	ids := ed.s.byID()
+	if _, taken := ids[want]; !taken {
+		return want
+	}
+	for n := 2; ; n++ {
+		id := want + "-" + strconv.Itoa(n)
+		if _, taken := ids[id]; !taken {
+			return id
+		}
+	}
+}
+
+func (ed *editor) add(sh Shape, i int) error {
+	if !slices.Contains(shapeTypes, sh.Type) {
+		return fmt.Errorf("type must be one of %s", strings.Join(shapeTypes, ", "))
+	}
+	if sh.ID == "" {
+		sh.ID = ed.freeID(sh.Type[:1] + strconv.Itoa(len(ed.s.Elements)+i+1))
+	}
+	if _, live := ed.s.Get(sh.ID); live {
+		return fmt.Errorf("there's already an element %q: update it, or delete it first", sh.ID)
+	}
+	if old, ok := ed.s.byID()[sh.ID]; ok && old.Deleted() {
+		return fmt.Errorf("%q was deleted, and ids aren't reused: pick another", sh.ID)
+	}
+	if err := checkLink(sh.Link); err != nil {
+		return err
+	}
+	size := val(sh.Size, defaultFont)
+	text := val(sh.Text, "")
+	var e Element
+	switch sh.Type {
+	case "text":
+		if text == "" {
+			return fmt.Errorf("a text element needs text")
+		}
+		x, y := ed.place(sh, 0, 0)
+		e = ed.newText(sh.ID, text, size, x, y, "")
+	case "arrow", "line":
+		e = ed.base(sh.ID, sh.Type, 0, 0, 0, 0)
+		e["points"], e["lastCommittedPoint"], e["startBinding"], e["endBinding"] = []any{}, nil, nil, nil
+		e["startArrowhead"], e["endArrowhead"] = nil, nil
+		if sh.Type == "arrow" {
+			e["endArrowhead"], e["elbowed"] = "arrow", false
+		} else {
+			e["polygon"] = false
+		}
+		e["roundness"] = map[string]any{"type": 2.0}
+		ed.s.Elements = append(ed.s.Elements, e)
+		if err := ed.route(e, sh); err != nil {
+			ed.s.Elements = ed.s.Elements[:len(ed.s.Elements)-1]
+			return err
+		}
+		ed.style(e, sh)
+		if text != "" {
+			ed.label(e, text, size)
+		}
+		ed.lastID = sh.ID
+		return nil
+	default: // rectangle, ellipse, diamond, frame
+		w, h := 160.0, 80.0
+		if text != "" && sh.Type != "frame" {
+			tw, th := textSize(text, size)
+			// The text area Excalidraw leaves inside an ellipse or a
+			// diamond is smaller than the shape's box.
+			k := map[string]float64{"ellipse": math.Sqrt2, "diamond": 2}[sh.Type]
+			k = max(k, 1)
+			w, h = max(w, tw*k+2*padding), max(h, th*k+2*padding)
+		}
+		if sh.Type == "frame" {
+			w, h = 400, 300
+		}
+		w, h = val(sh.W, w), val(sh.H, h)
+		x, y := ed.place(sh, w, h)
+		e = ed.base(sh.ID, sh.Type, x, y, w, h)
+		if sh.Type == "rectangle" {
+			e["roundness"] = map[string]any{"type": 3.0}
+		}
+		if sh.Type == "frame" {
+			e["name"] = nil
+			if text != "" {
+				e["name"] = text
+			}
+			e["roughness"], e["strokeWidth"] = 0.0, 1.0
+		}
+	}
+	ed.style(e, sh)
+	if sh.Frame != nil {
+		if _, ok := ed.s.Get(*sh.Frame); !ok {
+			return fmt.Errorf("there's no frame %q", *sh.Frame)
+		}
+		e["frameId"] = *sh.Frame
+	}
+	ed.s.Elements = append(ed.s.Elements, e)
+	if text != "" && sh.Type != "text" && sh.Type != "frame" {
+		ed.label(e, text, size)
+	}
+	ed.lastID = sh.ID
+	return nil
+}
+
+// place is where a new element goes: x, y if given, else below what's
+// on the canvas.
+func (ed *editor) place(sh Shape, w, h float64) (float64, float64) {
+	if sh.X != nil && sh.Y != nil {
+		return *sh.X, *sh.Y
+	}
+	minX, _, _, maxY, ok := bounds(ed.s.Live())
+	x, y := 0.0, 0.0
+	if ok {
+		x, y = minX, maxY+40
+	}
+	return val(sh.X, x), val(sh.Y, y)
+}
+
+func (ed *editor) style(e Element, sh Shape) {
+	if sh.Fill != nil {
+		e["backgroundColor"] = *sh.Fill
+	}
+	if sh.Stroke != nil {
+		e["strokeColor"] = *sh.Stroke
+	}
+	if sh.Style != nil {
+		e["strokeStyle"] = *sh.Style
+	}
+	if sh.Link != nil {
+		e["link"] = *sh.Link
+		if *sh.Link == "" {
+			e["link"] = nil
+		}
+	}
+}
+
+// route sets an arrow's or line's geometry: between the edges of From and
+// To, bound to them, or along Points from x, y.
+func (ed *editor) route(e Element, sh Shape) error {
+	from, to := val(sh.From, ""), val(sh.To, "")
+	if e.Type() == "line" && (from != "" || to != "") {
+		return fmt.Errorf("lines don't connect shapes: use an arrow")
+	}
+	if from == "" && to == "" {
+		if len(sh.Points) < 2 {
+			return fmt.Errorf("give from and to (the ids it connects), or two or more points")
+		}
+		pts := make([]any, len(sh.Points))
+		for i, p := range sh.Points {
+			pts[i] = []any{p[0], p[1]}
+		}
+		e["x"], e["y"] = val(sh.X, 0), val(sh.Y, 0)
+		e["points"] = pts
+		setSize(e)
+		return nil
+	}
+	if from == "" || to == "" {
+		return fmt.Errorf("give both from and to")
+	}
+	a, ok := ed.s.Get(from)
+	if !ok {
+		return fmt.Errorf("there's no element %q to connect from", from)
+	}
+	b, ok := ed.s.Get(to)
+	if !ok {
+		return fmt.Errorf("there's no element %q to connect to", to)
+	}
+	if old, _ := e["startBinding"].(map[string]any); old != nil {
+		if o, ok := ed.s.Get(fmt.Sprint(old["elementId"])); ok && unbind(o, e.ID()) {
+			ed.touch(o)
+		}
+	}
+	if old, _ := e["endBinding"].(map[string]any); old != nil {
+		if o, ok := ed.s.Get(fmt.Sprint(old["elementId"])); ok && unbind(o, e.ID()) {
+			ed.touch(o)
+		}
+	}
+	ed.connect(e, a, b)
+	bind(a, e.ID(), "arrow")
+	bind(b, e.ID(), "arrow")
+	ed.touch(a)
+	if b.ID() != a.ID() {
+		ed.touch(b)
+	}
+	return nil
+}
+
+// connect draws e between a's and b's edges, bound to both.
+func (ed *editor) connect(e, a, b Element) {
+	ax, ay := a.num("x")+a.num("width")/2, a.num("y")+a.num("height")/2
+	bx, by := b.num("x")+b.num("width")/2, b.num("y")+b.num("height")/2
+	const gap = 8.0
+	sx, sy := edge(a, bx, by, gap)
+	ex, ey := edge(b, ax, ay, gap)
+	e["x"], e["y"] = sx, sy
+	e["points"] = []any{[]any{0.0, 0.0}, []any{ex - sx, ey - sy}}
+	e["startBinding"] = map[string]any{"elementId": a.ID(), "focus": 0.0, "gap": gap}
+	e["endBinding"] = map[string]any{"elementId": b.ID(), "focus": 0.0, "gap": gap}
+	setSize(e)
+}
+
+// edge is where the line from c's centre towards (tx, ty) leaves c's box,
+// gap further out.
+func edge(c Element, tx, ty, gap float64) (float64, float64) {
+	cx, cy := c.num("x")+c.num("width")/2, c.num("y")+c.num("height")/2
+	dx, dy := tx-cx, ty-cy
+	if dx == 0 && dy == 0 {
+		return cx, cy
+	}
+	hw, hh := c.num("width")/2+gap, c.num("height")/2+gap
+	t := math.Inf(1)
+	if dx != 0 {
+		t = min(t, hw/math.Abs(dx))
+	}
+	if dy != 0 {
+		t = min(t, hh/math.Abs(dy))
+	}
+	return cx + dx*t, cy + dy*t
+}
+
+func setSize(e Element) {
+	pts := points(e)
+	if len(pts) == 0 {
+		return
+	}
+	minX, maxX, minY, maxY := pts[0][0], pts[0][0], pts[0][1], pts[0][1]
+	for _, p := range pts {
+		minX, maxX, minY, maxY = min(minX, p[0]), max(maxX, p[0]), min(minY, p[1]), max(maxY, p[1])
+	}
+	e["width"], e["height"] = maxX-minX, maxY-minY
+}
+
+func points(e Element) [][2]float64 {
+	raw, _ := e["points"].([]any)
+	out := make([][2]float64, 0, len(raw))
+	for _, p := range raw {
+		xy, _ := p.([]any)
+		if len(xy) == 2 {
+			x, _ := xy[0].(float64)
+			y, _ := xy[1].(float64)
+			out = append(out, [2]float64{x, y})
+		}
+	}
+	return out
+}
+
+func (ed *editor) update(sh Shape) error {
+	e, ok := ed.s.Get(sh.ID)
+	if !ok {
+		return fmt.Errorf("there's no element %q", sh.ID)
+	}
+	if sh.Type != "" && sh.Type != e.Type() {
+		return fmt.Errorf("it's a %s, and a type can't change: delete it and add a new one", e.Type())
+	}
+	if err := checkLink(sh.Link); err != nil {
+		return err
+	}
+	dx, dy := 0.0, 0.0
+	if sh.X != nil {
+		dx = *sh.X - e.num("x")
+		e["x"] = *sh.X
+	}
+	if sh.Y != nil {
+		dy = *sh.Y - e.num("y")
+		e["y"] = *sh.Y
+	}
+	if sh.W != nil && e.Type() != "arrow" && e.Type() != "line" {
+		e["width"] = *sh.W
+	}
+	if sh.H != nil && e.Type() != "arrow" && e.Type() != "line" {
+		e["height"] = *sh.H
+	}
+	ed.style(e, sh)
+	if sh.Frame != nil {
+		e["frameId"] = nil
+		if *sh.Frame != "" {
+			if _, ok := ed.s.Get(*sh.Frame); !ok {
+				return fmt.Errorf("there's no frame %q", *sh.Frame)
+			}
+			e["frameId"] = *sh.Frame
+		}
+	}
+	switch e.Type() {
+	case "arrow", "line":
+		if sh.From != nil || sh.To != nil || sh.Points != nil {
+			cur := shapeOf(ed.s, e)
+			if sh.From == nil {
+				sh.From = cur.From
+			}
+			if sh.To == nil {
+				sh.To = cur.To
+			}
+			if sh.Points != nil {
+				sh.From, sh.To = nil, nil
+				if sh.X == nil {
+					sh.X = ptr(e.num("x"))
+				}
+				if sh.Y == nil {
+					sh.Y = ptr(e.num("y"))
+				}
+			}
+			if err := ed.route(e, sh); err != nil {
+				return err
+			}
+		}
+	case "text":
+		if sh.Text != nil {
+			e["text"], e["originalText"] = *sh.Text, *sh.Text
+		}
+		if sh.Size != nil {
+			e["fontSize"] = *sh.Size
+		}
+		if sh.Text != nil || sh.Size != nil {
+			e["width"], e["height"] = textSize(e.str("text"), e.num("fontSize"))
+		}
+	case "frame":
+		if sh.Text != nil {
+			e["name"] = *sh.Text
+		}
+	}
+	ed.touch(e)
+	if e.Type() != "text" && e.Type() != "frame" && (sh.Text != nil || sh.Size != nil) {
+		ed.label(e, val(sh.Text, labelOf(ed.s, e)), val(sh.Size, 0))
+	}
+	// What hangs on it follows: its label, and the arrows bound to it.
+	if dx != 0 || dy != 0 || sh.W != nil || sh.H != nil {
+		for _, o := range ed.s.Live() {
+			if o.str("containerId") == e.ID() {
+				ed.center(e, o)
+				ed.touch(o)
+			}
+		}
+		ed.reroute(e)
+	}
+	return nil
+}
+
+// reroute redraws the arrows bound to e.
+func (ed *editor) reroute(e Element) {
+	for _, o := range ed.s.Live() {
+		if o.Type() != "arrow" {
+			continue
+		}
+		sb, _ := o["startBinding"].(map[string]any)
+		eb, _ := o["endBinding"].(map[string]any)
+		if sb == nil || eb == nil || (sb["elementId"] != e.ID() && eb["elementId"] != e.ID()) {
+			continue
+		}
+		a, ok1 := ed.s.Get(fmt.Sprint(sb["elementId"]))
+		b, ok2 := ed.s.Get(fmt.Sprint(eb["elementId"]))
+		if !ok1 || !ok2 {
+			continue
+		}
+		ed.connect(o, a, b)
+		ed.touch(o)
+		for _, t := range ed.s.Live() {
+			if t.str("containerId") == o.ID() {
+				ed.center(o, t)
+				ed.touch(t)
+			}
+		}
+	}
+}
+
+func checkLink(l *string) error {
+	if l == nil || *l == "" {
+		return nil
+	}
+	if !safeLink(*l) {
+		return fmt.Errorf("a link must be an http or https URL")
+	}
+	return nil
+}
+
+func safeLink(l string) bool {
+	u, err := url.Parse(l)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+func val[T any](p *T, def T) T {
+	if p == nil {
+		return def
+	}
+	return *p
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func or(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}

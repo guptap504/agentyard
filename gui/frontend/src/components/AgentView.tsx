@@ -14,13 +14,14 @@ import type { Agent, ProgressEvent } from "@/lib/api";
 import { agentActions, restartWithCare } from "./AgentMenu";
 import { TopNav } from "@/components/TopNav";
 import resting from "@/assets/illustrations/resting.webp";
+import { CanvasTab } from "./CanvasTab";
 
 // AgentHeader is the bar above the terminal: the agent, its windows as
 // tabs, a new shell, and its actions.
 export function AgentHeader({ name }: { name: string }) {
   const a = useStore((s) => agent(name, s));
   const wins = useStore((s) => s.windows[name]);
-  const active = useStore((s) => s.active[name]);
+  const active = useStore((s) => (s.canvas[name] ? "" : s.active[name]));
   if (!a) return null;
   const t = tone(a);
   return (
@@ -70,6 +71,7 @@ export function AgentHeader({ name }: { name: string }) {
             )}
           </div>
         ))}
+        <CanvasTab name={name} />
         {a.running && wins && (
           <Tooltip>
             <TooltipTrigger

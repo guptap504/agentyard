@@ -24,6 +24,7 @@ export interface State {
   view: View;
   windows: Record<string, Win[]>; // open agents' windows
   active: Record<string, string>; // each open agent's window on screen
+  canvas: Record<string, boolean>; // agents whose canvas tab is on screen (in place of the window)
   opening: Record<string, boolean>; // Open in flight (may be starting it)
   openError: Record<string, string>;
   last: Spot | null; // the window you were on before (⌘⌫: back)
@@ -51,6 +52,7 @@ let state: State = {
   view: { kind: "home" },
   windows: {},
   active: {},
+  canvas: {},
   opening: {},
   openError: {},
   last: null,
@@ -231,7 +233,7 @@ export async function openAgent(name: string, window?: string) {
 
 export function selectWindow(name: string, window: string) {
   remember();
-  set((s) => ({ view: { kind: "agent", agent: name }, active: { ...s.active, [name]: window } }));
+  set((s) => ({ view: { kind: "agent", agent: name }, active: { ...s.active, [name]: window }, canvas: { ...s.canvas, [name]: false } }));
   Svc.Viewing(name);
 }
 

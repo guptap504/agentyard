@@ -73,6 +73,9 @@ func (b *Broker) Call(ctx context.Context, caller, method string, params json.Ra
 	if isAdmin(method) {
 		return b.adminCall(ctx, caller, method, params)
 	}
+	if wire.IsCanvas(method) {
+		return b.canvasCall(caller, method, params)
+	}
 	return nil, &wire.Error{Code: wire.CodeMethodNotFound, Message: "unknown method " + method}
 }
 

@@ -84,6 +84,7 @@ func NewMCPServer(b *bridge, version string) *mcp.Server {
 		defs = append(defs, selfTools()...)
 		instr += ` The agentyard_* tools manage your own agent: restart or stop yourself, and open, read and close the tabs of your session (a dev server, a watcher, a long build). Give each a reason.`
 	}
+	defs, instr = append(defs, canvasTools()...), instr+canvasInstructions
 	s := mcp.NewServer(&mcp.Implementation{Name: "agentyard", Title: "agentyard", Version: version}, &mcp.ServerOptions{
 		Instructions: instr,
 		Capabilities: &mcp.ServerCapabilities{}, // tools only (inferred); no logging

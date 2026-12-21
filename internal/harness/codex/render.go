@@ -114,6 +114,13 @@ func config(in harness.Input, home string) map[string]any {
 			"plugins": false, "remote_plugin": false, "apps": false, "memories": false,
 		},
 		"notice": map[string]any{"hide_full_access_warning": true},
+		// show_tooltips only hides the startup tip: Codex 0.179 still
+		// fetches its announcement tip from raw.githubusercontent.com at
+		// every TUI start (tooltips::announcement::prewarm in
+		// tui/src/lib.rs, unconditional), and no config key or variable
+		// turns that off. A sandbox's egress denies it (harmless: a 2 s
+		// GET with no credentials); an unisolated agent makes it, as the
+		// user's own Codex does.
 		"tui": map[string]any{
 			"show_tooltips": false, "notifications": false, "disable_paste_burst": true,
 			// agentyard reads its status from the title (Status.Title).

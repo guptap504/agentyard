@@ -154,6 +154,11 @@ func (Adapter) Info() harness.Info {
 		Models:     []harness.Model{{ID: "", Label: "Default", Detail: "the Codex CLI's own default for your plan"}},
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
+		Permissions: harness.PermissionText{
+			Default: "approval on-request in Codex's own workspace-write sandbox: commands and edits inside the workspace run without asking, and it asks before going outside it (another folder, the network)",
+			Allow:   "as default: Codex has no allow list agentyard can render, so the list isn't applied (the plan warns)",
+			Skip:    "--dangerously-bypass-approvals-and-sandbox: it asks for nothing, and no sandbox of its own",
+		},
 		Tokens: []string{Name, HomeEnv, ".codex", ChatGPTHost, APIHost, AuthHost, tokenEnv, keyEnv, EnvLoginFile, TokenFile, KeyFile,
 			"codex-package"},
 	}
@@ -285,6 +290,10 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 	}
 	if c.Credentials == nil {
 		c.Credentials = []harness.Credential{}
+	}
+	if in.Permissions.Mode == harness.PermAllow && len(in.Permissions.Allow) > 0 {
+		c.Warnings = append(c.Warnings, "permissions: allow: Codex has no allow list agentyard can render, so "+strings.Join(in.Permissions.Allow, ", ")+
+			" isn't applied and it asks as under default (on-request, in its own workspace-write sandbox)")
 	}
 	files, err := render(in, cfg, home, c.AuthMode)
 	if err != nil {

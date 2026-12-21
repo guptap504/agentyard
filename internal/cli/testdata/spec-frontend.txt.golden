@@ -6,7 +6,7 @@ agent
   harness            claude  [defaults]
   model              sonnet  [repo]
   description        React web app. Consumes the backend HTTP API.  [repo]
-  permissions        skip  [built-in]
+  permissions        skip (bypassPermissions: it asks for nothing)  [built-in]
   session            resume  [built-in]
   land               current  [built-in]
   instructions       -

@@ -43,7 +43,33 @@ egress: []
       }
     }
   },
-  "permissions": [],
+  "permissions": [
+    {
+      "action": "shell",
+      "effect": "ask",
+      "resource": "*"
+    },
+    {
+      "action": "edit",
+      "effect": "ask",
+      "resource": "*"
+    },
+    {
+      "action": "write",
+      "effect": "ask",
+      "resource": "*"
+    },
+    {
+      "action": "execute",
+      "effect": "ask",
+      "resource": "*"
+    },
+    {
+      "action": "webfetch",
+      "effect": "ask",
+      "resource": "*"
+    }
+  ],
   "plugins": [
     "-opencode.provider.claude-agent"
   ],

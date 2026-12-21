@@ -429,6 +429,10 @@ func (Adapter) Context() harness.Context {
 		Tools:           Tool,
 		MCPInstructions: Instructions,
 		ProjectMCP:      ProjectMCP,
+		// Ctrl-C twice on an empty prompt quits Copilot, and Ctrl-D does;
+		// Esc Esc within half a second interrupts its turn.
+		NeverKeys: []string{"\x03", "\x04"},
+		Interrupt: "\x1b\x1b",
 	}
 }
 

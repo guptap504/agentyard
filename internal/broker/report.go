@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
@@ -187,7 +188,7 @@ func failHint(s *spec.Spec, step, addr string, err error) string {
 
 // readyMsg describes a start's outcome from the agent's state: ok, or a
 // failure with a hint, or still pending.
-func readyOutcome(addr string, st state.State, why state.Reason, task, first string) (done, ok bool, msg, hint string) {
+func readyOutcome(addr string, st state.State, why state.Reason, task, first string, limit time.Duration) (done, ok bool, msg, hint string) {
 	switch st {
 	case state.Idle:
 		if first != "" {
@@ -209,7 +210,7 @@ func readyOutcome(addr string, st state.State, why state.Reason, task, first str
 		return true, false, "blocked: it's waiting for you (a permission prompt or a question)", "agentyard open " + addr
 	case state.Error:
 		if why == state.ReasonStartTimeout {
-			return true, false, "error (start_timeout): no SessionStart within " + fmt.Sprint(state.StartTimeout) + " of the launch", "agentyard open " + addr + " to see its window; agentyard log --agent " + addr
+			return true, false, "error (start_timeout): no SessionStart within " + fmt.Sprint(limit) + " of the launch", "agentyard open " + addr + " to see its window; agentyard log --agent " + addr
 		}
 		m := "error"
 		if why != "" {
@@ -229,9 +230,17 @@ func (b *Broker) checkReady(a *agent, l stateView) {
 	if rep == nil || !a.launched || a.spawning || (l.st == state.Idle && a.m.StartCheckPending()) {
 		return
 	}
-	done, ok, msg, hint := readyOutcome(a.addr, l.st, l.why, l.task, a.readyFirst)
+	if l.st == state.Starting && !a.lateWarned && a.m.StartLate(b.clk.Now()) && a.block.ID != "" {
+		a.lateWarned = true
+		b.launchLate(a, rep) // a warning: it may still come up
+		return
+	}
+	done, ok, msg, hint := readyOutcome(a.addr, l.st, l.why, l.task, a.readyFirst, a.m.StartLimit())
 	if !done {
 		return
+	}
+	if ok && a.lateWarned {
+		msg += " (its start was late)"
 	}
 	if t := statusOf(a.spec).Text; !ok && l.st == state.Blocked && t.AuthBlocked != "" && a.m.OSCKind() == "auth" {
 		// Its own status says it's at its sign-in screen (agy's, P9).
@@ -267,4 +276,13 @@ func permissionsOf(s *spec.Spec, p *spec.Plan) string {
 		return spec.HostPermissions(s)
 	}
 	return s.Permissions.Mode
+}
+
+// startWithin is how long s's harness may take from launch to SessionStart
+// before its start is late (Status.StartTimeout, else state.StartTimeout).
+func startWithin(s *spec.Spec) time.Duration {
+	if d := statusOf(s).StartTimeout; d > 0 {
+		return d
+	}
+	return state.StartTimeout
 }

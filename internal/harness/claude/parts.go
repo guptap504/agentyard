@@ -218,7 +218,9 @@ func (Adapter) Status() harness.Status {
 const ToolUseMeta = "claudecode/toolUseId"
 
 func (Adapter) Context() harness.Context {
-	c := harness.Context{ToolUseMeta: ToolUseMeta, BackgroundNotice: true, ProjectMCP: ProjectMCP}
+	c := harness.Context{ToolUseMeta: ToolUseMeta, BackgroundNotice: true, ProjectMCP: ProjectMCP,
+		// Ctrl-C twice quits Claude; Esc interrupts (Esc-Esc opens Rewind).
+		NeverKeys: []string{"\x03"}, Interrupt: "\x1b"}
 	c.Memory.Home, c.Memory.Rel = "claude", "projects/-workspace/memory"
 	return c
 }

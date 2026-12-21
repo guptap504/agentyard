@@ -151,6 +151,19 @@ Every harness (Claude Code, agy, Codex, opencode, GitHub Copilot CLI, pi) is an 
 | Own login on the host | Keychain / file | OS keyring, file fallback; token file needs `"auth_method":"consumer"`; reuse needs `www.googleapis.com` | `~/.codex/auth.json` (plaintext); a placeholder access token with an empty refresh token works; refresh only on 401 | `opencode.db` (SQLite) per provider | Keychain service `copilot-cli`, `config.json` `authTokens`, or `gh auth token`; `gho_` token, no refresh | `auth.json` per provider, re-read on every request |
 | Swap needs | header token | header token | **WebSocket** upgrade to `chatgpt.com` / `api.openai.com` (falls back to HTTPS after 5 failures) | per provider | prefix-shaped placeholder (`gho_…`); the token is a full GitHub token, so the daemon answers `copilot_internal` itself and swaps only on the Copilot API host | per provider; prefix-shaped placeholders |
 
+**Permission modes.** `permissions: default` means what it means for Claude Code wherever the harness can express it: it asks before a shell command or a file edit, and reads without asking. Each adapter says what each mode makes its harness do (`Info.Permissions`, shown by `agentyard spec`):
+
+| | default | allow (default plus the list) | skip |
+|---|---|---|---|
+| Claude Code | its default mode: asks before shell commands and edits | the list as `permissions.allow` | `bypassPermissions` |
+| agy | Request Review: commands run in agy's own terminal sandbox (workspace, no network) without asking, ask to leave it (every command asks with no sandbox); web and MCP ask, agentyard's excepted | the list as `permissions.allow` (agy's ask and deny rules still come first) | `--dangerously-skip-permissions` |
+| Codex | `on-request` in its own `workspace-write` sandbox: commands and edits inside the workspace run, it asks to go outside (another folder, the network) | as default: no allow list agentyard can render, so the plan warns and the list isn't applied | `--dangerously-bypass-approvals-and-sandbox` |
+| opencode | rules in `opencode.json` (its build agent allows everything): ask for `shell`, `edit`, `write`, `execute`, `webfetch`; reads, searches and MCP tools don't ask. Never a rule for `*`: that would ask for `provider.use` too | then the list as allow rules (`action` or `action(resource)`), which win | `--auto` |
+| Copilot CLI | its own: asks before shell commands and writes; `--allow-tool agentyard` | each entry as `--allow-tool` | `--yolo` |
+| pi | no prompts of its own, so agentyard's extension asks before each tool that writes or runs | the listed tools run without asking | no questions |
+
+Codex can't ask before every command the way Claude does: its `untrusted` policy is internal in 0.179 (config rejects it), so its default stays its own sandbox.
+
 **Small plugins.** opencode and pi report events only from code running inside them, so their adapters render a short plugin (opencode) or extension (pi) that runs `agentyard guest hook --harness <name> <event>`, the same command the other harnesses' hooks run. It is embedded in agentyard, written by the adapter, and does nothing else.
 
 **Testing without accounts.** Every harness can point at another model endpoint (`ANTHROPIC_BASE_URL`, a Codex `model_providers` entry, opencode/pi providers, `COPILOT_PROVIDER_BASE_URL`, `GOOGLE_GEMINI_BASE_URL`). `internal/harness/mockmodel` answers each API with scripted replies and tool calls, so each adapter's integration test runs the real pinned binary in each isolation, with no login, and checks events, states, delivery and MCP.
@@ -194,7 +207,7 @@ Guards on every send (P2: 100 scripted sends gave 0 corrupted prompts, 0 duplica
 4. **Envelope:** every message starts with a fixed header, `[a2a · from frontend · task t-81] …`, so it can never begin with `/`, `!` or `#`. Control characters are stripped.
 5. **One step:** a single write of `ESC[200~ … ESC[201~` followed by `\r` (bracketed paste plus Enter). Claude submits it as exactly one message at every size tested, up to 100 KB. Use `rex send --submit` once Rex ships it; Rex 1.0.1 doesn't have it. About 30–50 ms between the last check and the write stays unavoidable.
 6. **Confirm via the `UserPromptSubmit` hook carrying the task header, never the screen.** Pastes of more than 3 lines (or about 1000 characters) collapse into a `[Pasted text #N]` chip, which hides the header. Retry once only if no such hook arrives.
-7. **No hazardous keys:** never send Ctrl-C (a second one exits Claude) or Esc (Esc-Esc opens Rewind).
+7. **No hazardous keys:** never send Ctrl-C (a second one exits Claude; the first quits an idle Codex or opencode) or Esc (Esc-Esc opens Rewind). Each adapter declares the keys never to send its harness (`Context.NeverKeys`) and its real interrupt (`Context.Interrupt`: Esc, or Esc twice for opencode and Copilot). Every write into an agent's tab goes through one function that refuses a never-key, and a test fails if anything in the broker writes around it. A cancelled task is typed in once the agent is idle; while it's working, the cancel's progress line tells the person which key stops the turn now.
 8. **Seen replies aren't typed:** a reply the sender already read through `a2a_get_task` or `a2a_check_inbox` is marked seen, and its queued typed delivery is dropped. In the skeleton, a duplicate cost a wasted turn.
 9. **Badge:** every typed task also gets a agentyard badge on the target with a one-line summary. Typed tasks always collapse into a `[Pasted text]` chip, so the pane alone doesn't say what arrived.
 10. **Size:** large bodies submit intact. Past a configurable size, paste a notice ("…run `a2a_check_inbox` for the full task") and serve the body over MCP.
@@ -703,7 +716,7 @@ windows:                           # Rex windows besides `agent`; all run in the
 - **Default `permissions: skip`.** An unattended worker must not block at its first prompt. Skipping is rendered together with `disableAutoMode: "disable"` (§2.1).
 - **`session: resume`** passes `--continue` only when the agent's state dir already has a conversation.
 - **Orchestrators** take the same override keys as projects, minus `reads` and `land`. They use Rex session `mesh` with one window per orchestrator. They mount none of their projects: a microVM boots with at most 11 shared folders, and an orchestrator of many projects would pass that, so it asks their agents instead. It works in `/home/agent`.
-- **Start timers are the broker's.** No SessionStart within 10 s means `error`. A SessionStart with no empty input box within 5 s means `blocked`.
+- **Start timers are the broker's.** Each harness says how long it may take to SessionStart (`Status.StartTimeout`; 15 s by default, 30 s for opencode). Past that the start is **late**: a warning in its progress (with what its window shows), and it stays `starting`; if it comes up, the start ends ready ("its start was late"). Only at four times that (60 s by default) is it `error` (`start_timeout`). A SessionStart with no empty input box within 5 s means `blocked`.
 - **`unknown` carries a reason** (`broker_restart`, `signals_disagree` or `daemon_down`), shown by `list --json`.
 - **Toolchain detection** (`add`, `detect`):
   - **What it proposes:** pinned `init` lines for `debian:trixie` (Go, Node and its package manager, Python/uv, Rust, plus Debian packages for Ruby, the JDK, cmake and make), and the run-time egress the toolchain's package fetches need. It reads only the top level of the folder.

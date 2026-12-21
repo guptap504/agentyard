@@ -353,6 +353,9 @@ func (Adapter) Context() harness.Context {
 		Tools:           Tool,
 		MCPInstructions: MCPInstructions,
 		ProjectMCP:      ProjectMCP,
+		// Ctrl-C twice quits pi; Esc interrupts its turn.
+		NeverKeys: []string{"\x03"},
+		Interrupt: "\x1b",
 	}
 }
 

@@ -347,6 +347,9 @@ type Settings struct {
 	// Toolchains are the ones its layers and setup give (detect's keys).
 	// Saving another list re-plans them: layers, setup lines and hosts.
 	Toolchains []string
+	// Warnings are what `agentyard spec` warns of for it (read-only): its
+	// spec's and its start plan's, such as a login it can't use.
+	Warnings []string
 }
 
 // Mount is a folder of the agent's machine shared into its sandbox: Path

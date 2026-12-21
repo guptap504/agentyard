@@ -136,6 +136,15 @@ export function AgentSettings() {
                 </Note>
               </div>
             )}
+            {st && !st.remote && (st.warnings ?? []).length > 0 && (
+              // What `agentyard spec` warns of: a login it can't use, a
+              // setting its harness ignores. Saved settings refresh it.
+              <Note icon={AlertTriangle} title="Before it starts" className="mb-3">
+                {(st.warnings ?? []).map((w, i) => (
+                  <p key={i}>{w}</p>
+                ))}
+              </Note>
+            )}
             {st && !st.remote && (
               <SettingsTabs
                 st={st}

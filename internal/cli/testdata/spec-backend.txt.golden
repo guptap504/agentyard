@@ -6,7 +6,7 @@ agent
   harness            claude  [repo]
   model              opus  [repo]
   description        Go/Postgres API service; owns the OpenAPI schema.  [repo]
-  permissions        skip  [repo]
+  permissions        skip (bypassPermissions: it asks for nothing)  [repo]
   session            resume  [repo]
   land               current  [repo]
   instructions       When another project asks for an API change, update openapi.yaml and reply with the diff.  [repo]

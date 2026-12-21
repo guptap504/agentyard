@@ -584,6 +584,11 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 		m := f.MCP[name]
 		s.MCP = append(s.MCP, ui.MCPServer{Name: name, Command: m.Command, URL: m.URL, Env: m.Env})
 	}
+	if m, err := config.LoadMesh(b.meshFile(), b.env.UserHome); err == nil {
+		if sp, err := spec.Resolve(m, agent); err == nil {
+			s.Warnings = specWarnings(b.env, sp)
+		}
+	}
 	return s, nil
 }
 

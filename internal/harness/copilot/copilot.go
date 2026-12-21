@@ -223,6 +223,11 @@ func (Adapter) Info() harness.Info {
 		Models:     []harness.Model{{ID: "", Label: "Default", Detail: "Copilot's own default for your plan"}},
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
+		Permissions: harness.PermissionText{
+			Default: "Copilot CLI's own: it asks before a shell command or a file write, and agentyard's MCP tools are allowed (--allow-tool)",
+			Allow:   "the default, with each allow-list entry as --allow-tool (Copilot's rule syntax, such as shell(git:*))",
+			Skip:    "--yolo: it asks for nothing",
+		},
 		Tokens: []string{Name, ".copilot", "copilot-cli", ConfigEnv, CacheEnv, TokenEnv, vmTokenEnv, "COPILOT_AUTO_UPDATE", "COPILOT_TELEMETRY_DISABLED",
 			"COPILOT_SYSTEM_PROXY", "COPILOT_MULTIPLEXER", "COPILOT_API_URL", "COPILOT_PROVIDER_BASE_URL", EnvLoginFile, APIIndividual, apiBusiness, apiEnterprise, apiGeneric,
 			"githubcopilot.com", "copilot_internal", TokenFile, KeyFile, VMToken, GuestCache, "copilotUrl"},

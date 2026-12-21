@@ -34,6 +34,10 @@ type Env struct {
 	// HostLogin says whether the host has a fresh login of a harness
 	// (agy's default auth); nil means the check SetHostLogin set.
 	HostLogin func(harness string) bool
+	// HostMeta is the non-secret part of the host login agentyard last
+	// projected for a harness (ok false: none), for the plan's warnings;
+	// nil: not known here.
+	HostMeta func(harness string) (m harness.LoginMeta, ok bool)
 	// Isolation is the machine's sandbox: "" (smolvm), IsolationGVisor
 	// (Linux without a usable hypervisor), or IsolationNone, when it has
 	// none and agents run on the host, as the user (setup's SandboxNone;
@@ -129,6 +133,9 @@ type Plan struct {
 	// is relative to; Launch is its command line (the argv is in Rex).
 	HarnessHome string         `json:"-"`
 	Launch      harness.Launch `json:"-"`
+	// Warnings are the harness's about this start: what to do before it
+	// fails for want of it (`agentyard spec`, the app's agent settings).
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Cmd is one command line. Dir, if set, is its working directory.

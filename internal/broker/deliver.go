@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"slices"
@@ -27,6 +28,18 @@ const (
 )
 
 func paste(text string) string { return pasteStart + text + pasteEnd + "\r" }
+
+// typeInto writes data into an agent's own tab: the one way the broker
+// types into a harness. It refuses a key the harness's adapter says never
+// to send it (Context.NeverKeys: Ctrl-C quits an idle Codex or OpenCode),
+// whatever its state; clean already strips them from an envelope, so this
+// holds for any write added later too (§3 guard 7).
+func typeInto(ctx context.Context, rex driver.Rex, block string, s *spec.Spec, data string) error {
+	if k := contextOf(s).CheckKeys(data); k != "" {
+		return fmt.Errorf("not typed: it holds %q, a key its harness must never get", k)
+	}
+	return rex.Write(ctx, block, data)
+}
 
 // header is the envelope's fixed first part. It can never begin with /, !
 // or #, and the UserPromptSubmit hook that carries it confirms the send.
@@ -329,8 +342,9 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		a.inflight = d
 		d.attempts++
 		d.sentAt, d.launch = now, false
+		sp := a.spec
 		b.mu.Unlock()
-		err := rex.Write(b.ctx, block.ID, paste(d.text))
+		err := typeInto(b.ctx, rex, block.ID, sp, paste(d.text))
 		b.mu.Lock()
 		if err != nil {
 			if a.inflight == d {

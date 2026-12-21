@@ -301,8 +301,108 @@ func TestRender(t *testing.T) {
 	// The reused key must be the planned provider's.
 	in.Model = "openai/gpt-5.5"
 	c, _ = Adapter{}.Configure(in)
-	if err := (Adapter{}).Render(d, c.Files, ri); err == nil || !strings.Contains(err.Error(), "anthropic's") {
+	if err := (Adapter{}).Render(d, c.Files, ri); err == nil || !strings.Contains(err.Error(), "is Anthropic's") ||
+		!strings.Contains(err.Error(), "own OpenAI API key with auth: { opencode: { api_key:") || !strings.Contains(err.Error(), "mode: login") {
 		t.Errorf("provider mismatch: %v", err)
+	}
+}
+
+// Permissions: default and allow ask before shell commands, edits and
+// writes, code and web fetches (OpenCode's own build agent allows all),
+// never for every action (provider.use would block the first model call),
+// and allow's list comes after, so it wins; skip renders none (--auto).
+func TestPermissions(t *testing.T) {
+	rules := func(mode string, allow ...string) []map[string]any {
+		in := input(t, harness.IsolationNone)
+		in.Permissions = harness.Permissions{Mode: mode, Allow: allow}
+		c, err := Adapter{}.Configure(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg struct {
+			Permissions []map[string]any `json:"permissions"`
+		}
+		for _, f := range c.Files {
+			if f.Rel == ConfigFile {
+				if err := json.Unmarshal([]byte(f.Content), &cfg); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if got := slices.Contains(c.Launch.Argv, "--auto"); got != (mode == harness.PermSkip) {
+			t.Errorf("%s: --auto %v", mode, got)
+		}
+		return cfg.Permissions
+	}
+	effect := func(rs []map[string]any, action, resource string) string {
+		out := "allow" // OpenCode's build agent
+		for _, r := range rs {
+			if (r["action"] == action || r["action"] == "*") && (r["resource"] == "*" || r["resource"] == resource) {
+				out = r["effect"].(string)
+			}
+		}
+		return out
+	}
+	for _, mode := range []string{harness.PermDefault, harness.PermAllow} {
+		rs := rules(mode, "shell(git status)", "webfetch")
+		for _, a := range []string{"shell", "edit", "write", "execute"} {
+			if got := effect(rs, a, "x"); got != "ask" {
+				t.Errorf("%s: %s is %s", mode, a, got)
+			}
+		}
+		for _, a := range []string{"read", "glob", "grep", "provider.use", "agentyard_a2a_reply"} {
+			if got := effect(rs, a, "x"); got != "allow" {
+				t.Errorf("%s: %s is %s", mode, a, got)
+			}
+		}
+		for _, r := range rs {
+			if r["action"] == "*" {
+				t.Errorf("%s: a rule for every action: %v", mode, r)
+			}
+		}
+		want := map[string]string{harness.PermDefault: "ask", harness.PermAllow: "allow"}[mode]
+		if got := effect(rs, "shell", "git status"); got != want {
+			t.Errorf("%s: shell(git status) is %s", mode, got)
+		}
+		if got := effect(rs, "webfetch", "https://x"); got != want {
+			t.Errorf("%s: webfetch is %s", mode, got)
+		}
+	}
+	if rs := rules(harness.PermSkip, "shell"); len(rs) != 0 {
+		t.Errorf("skip: %v", rs)
+	}
+}
+
+// A reused key of another provider than the model's is a plan warning
+// that says what to do; none when they match or nothing's projected.
+func TestOtherProviderWarning(t *testing.T) {
+	in := input(t, harness.IsolationVM)
+	in.Model = "openai/gpt-5.5"
+	for _, c := range []struct {
+		meta harness.LoginMeta
+		ok   bool
+		warn bool
+	}{
+		{harness.LoginMeta{AuthMethod: "anthropic"}, true, true},
+		{harness.LoginMeta{AuthMethod: "openai"}, true, false},
+		{harness.LoginMeta{}, false, false},
+	} {
+		in.Auth.HostMeta = func() (harness.LoginMeta, bool) { return c.meta, c.ok }
+		cfg, err := Adapter{}.Configure(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(cfg.Warnings) > 0; got != c.warn {
+			t.Errorf("%+v: warnings %q", c.meta, cfg.Warnings)
+		}
+		if c.warn && !strings.Contains(cfg.Warnings[0], "api_key: keychain:<service>") {
+			t.Errorf("warning doesn't say what to do: %q", cfg.Warnings[0])
+		}
+	}
+	in.Auth.Mode, in.Auth.APIKey = harness.AuthAPIKey, "keychain:openai"
+	in.Auth.HostMeta = func() (harness.LoginMeta, bool) { return harness.LoginMeta{AuthMethod: "anthropic"}, true }
+	if cfg, _ := (Adapter{}).Configure(in); len(cfg.Warnings) != 0 {
+		t.Errorf("api_key: %q", cfg.Warnings)
 	}
 }
 

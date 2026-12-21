@@ -229,7 +229,12 @@ func (Adapter) Info() harness.Info {
 		Models:     Models,
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
-		Tokens:     toks,
+		Permissions: harness.PermissionText{
+			Default: "pi has no permission prompts, so agentyard's extension asks before each tool that writes or runs; reads and agentyard's tools don't ask",
+			Allow:   "the default, except the tools the allow list names, which run without asking",
+			Skip:    "no questions: pi runs every tool",
+		},
+		Tokens: toks,
 	}
 }
 

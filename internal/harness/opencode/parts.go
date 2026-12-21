@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/creds/sqlitedb"
 	"github.com/guptap504/agentyard/internal/harness"
@@ -224,6 +225,10 @@ func (Adapter) Status() harness.Status {
 		Prompt:  harness.Prompt{Mark: boxMark, CursorCol: 6},
 		Screen:  ReadBox,
 		Process: "opencode",
+		// Its plugin's start event comes once the in-process server and
+		// its database are up: about 5 s, but 18 s was seen on a loaded
+		// host (unisolated), so 30 s before a start is called late.
+		StartTimeout: 30 * time.Second,
 		Text: harness.StatusText{
 			WaitingFor:      "its plugin's start event",
 			FirstRun:        "OpenCode is up but waiting for you: usually a sign-in (/connect) or a dialog, answered once in its window",
@@ -380,6 +385,10 @@ func (Adapter) Context() harness.Context {
 		MCPInstructions: Instructions,
 		Meta:            MetaSession, IDPrefix: Name + ":",
 		ProjectMCP: ProjectMCP,
+		// Ctrl-C on an empty prompt quits OpenCode at the first press;
+		// Esc, then a second Esc, interrupts its turn.
+		NeverKeys: []string{"\x03"},
+		Interrupt: "\x1b\x1b",
 	}
 }
 

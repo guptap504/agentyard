@@ -14,6 +14,7 @@ import (
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver/container"
 	"github.com/guptap504/agentyard/internal/driver/gvisor"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/layer"
 	"github.com/guptap504/agentyard/internal/spec"
 )
@@ -56,10 +57,7 @@ func runSpec(args []string, env Env) error {
 		Spec:     s,
 		Template: templateInfo{Hash: s.TemplateHash(), Path: s.TemplatePath(env.dir()), Inputs: s.TemplateInputs()},
 	}
-	penv := spec.Env{Dir: env.dir(), TZ: env.TZ, HasConversation: spec.HasConversation(s.StateDir(env.dir()), s.Workdir()),
-		HostLogin: creds.ProjectedFresh(env.dir(), time.Now())}
-	hostIsolation(env, &penv)
-	if p, err := spec.PlanSpawn(s, penv); err != nil {
+	if p, err := spec.PlanSpawn(s, specPlanEnv(env, s)); err != nil {
 		note := err.Error()
 		out.PlanNote = &note
 	} else {
@@ -73,6 +71,26 @@ func runSpec(args []string, env Env) error {
 	}
 	writeSpecText(env.Stdout, out, env.UserHome)
 	return nil
+}
+
+// specPlanEnv is what `agentyard spec` (and the app's agent settings)
+// plan s's start with: the daemon's last projected logins, read from the
+// agentyard home, and this machine's isolation.
+func specPlanEnv(env Env, s *spec.Spec) spec.Env {
+	penv := spec.Env{Dir: env.dir(), TZ: env.TZ, HasConversation: spec.HasConversation(s.StateDir(env.dir()), s.Workdir()),
+		HostLogin: creds.ProjectedFresh(env.dir(), time.Now()), HostMeta: creds.ProjectedMeta(env.dir())}
+	hostIsolation(env, &penv)
+	return penv
+}
+
+// specWarnings are s's warnings and its plan's (what its harness says
+// about this start), as `agentyard spec` lists them.
+func specWarnings(env Env, s *spec.Spec) []string {
+	out := slices.Clone(s.Warnings)
+	if p, err := spec.PlanSpawn(s, specPlanEnv(env, s)); err == nil {
+		out = append(out, p.Warnings...)
+	}
+	return out
 }
 
 func writeSpecText(w io.Writer, o specOutput, home string) {
@@ -100,6 +118,11 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 	perm := s.Permissions.Mode
 	if perm == config.PermAllow {
 		perm = "allow " + strings.Join(s.Permissions.Allow, ", ")
+	}
+	if h, ok := harness.Get(s.Harness); ok {
+		if what := h.Info().Permissions.Of(s.Permissions.Mode); what != "" {
+			perm += " (" + what + ")"
+		}
 	}
 	kv.line("permissions", perm)
 	kv.line("session", s.Session)
@@ -198,9 +221,13 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 	kv.line("rex", s.Rex)
 	kv.line("tabs", s.Tabs)
 
-	if len(s.Warnings) > 0 {
+	warns := s.Warnings
+	if o.Plan != nil {
+		warns = append(slices.Clip(warns), o.Plan.Warnings...)
+	}
+	if len(warns) > 0 {
 		fmt.Fprintln(w, "\nwarnings")
-		for _, wn := range s.Warnings {
+		for _, wn := range warns {
 			fmt.Fprintf(w, "  %s\n", wn)
 		}
 	}

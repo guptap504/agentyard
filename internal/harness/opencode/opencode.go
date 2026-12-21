@@ -237,7 +237,12 @@ func (Adapter) Info() harness.Info {
 		Models:     Models,
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
-		Tokens:     toks,
+		Permissions: harness.PermissionText{
+			Default: "it asks before a shell command, a file edit or write, code it runs (execute) and a web fetch; reads, searches and MCP tools don't ask (rules in opencode.json: OpenCode's own build agent allows everything)",
+			Allow:   "default's rules, then the allow list as allow rules (action or action(resource)), which win",
+			Skip:    "--auto: it asks for nothing that isn't explicitly denied",
+		},
+		Tokens: toks,
 	}
 }
 
@@ -326,6 +331,11 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 	}
 	prov, known := ProviderOf(in.Model)
 	c.AuthMode, c.AuthNote = AuthMode(in, prov, known)
+	if c.AuthMode == harness.AuthReuse && in.Auth.HostMeta != nil {
+		if m, ok := in.Auth.HostMeta(); ok && m.AuthMethod != "" && m.AuthMethod != prov.ID {
+			c.Warnings = append(c.Warnings, OtherProvider(m.AuthMethod, prov.ID, in.Model)+", so it can't start")
+		}
+	}
 	c.Credentials = credential(in, prov, c.AuthMode)
 	if in.Isolation != harness.IsolationNone {
 		c.Egress = egress(prov, known)
@@ -527,12 +537,24 @@ func config(in harness.Input) map[string]any {
 	return c
 }
 
-// permissions are OpenCode's ordered rules (the last match wins): the
-// spec's allow list, each "action" or "action(resource)" in OpenCode's
-// terms (shell, edit, read, webfetch, …). agentyard's MCP tools run
-// without asking under OpenCode's own rules.
+// permissions are OpenCode's ordered rules (the last match wins). Its own
+// build agent allows everything, so under default and allow agentyard
+// asks first, as Claude Code does: before a shell command, a file edit or
+// write, code run by its execute tool, and a web fetch (AskActions);
+// reads, searches and MCP tools (agentyard's among them) don't ask. Under
+// allow the spec's allow list comes after, each "action" or
+// "action(resource)" in OpenCode's terms (shell, edit, read, webfetch,
+// …), so it wins. Under skip there are no rules: --auto approves all.
+// Never a rule for every action: OpenCode asks for provider.use too, and
+// an agent would block before its first model call.
 func permissions(in harness.Input) []any {
 	out := []any{}
+	if in.Permissions.Mode == harness.PermSkip {
+		return out
+	}
+	for _, a := range AskActions {
+		out = append(out, map[string]any{"action": a, "resource": "*", "effect": "ask"})
+	}
 	if in.Permissions.Mode == harness.PermAllow {
 		for _, a := range in.Permissions.Allow {
 			action, resource := a, "*"
@@ -544,6 +566,10 @@ func permissions(in harness.Input) []any {
 	}
 	return out
 }
+
+// AskActions are the OpenCode 2.6 permission actions that ask under
+// default and allow: running commands and code, changing files, the web.
+var AskActions = []string{"shell", "edit", "write", "execute", "webfetch"}
 
 // servers are mcp.servers: agentyard's (code mode off, so each tool is the
 // model's own; no execution limit beyond OpenCode's 12 hours, and the

@@ -73,6 +73,9 @@ type agent struct {
 	rep        *progress.Reporter
 	ready      *progress.Reporter
 	readyFirst string // what the launch's first prompt is ("task t-1"), for ready
+	// lateWarned: the pending start was reported late (its harness took
+	// longer than its start timeout); it may still come up.
+	lateWarned bool
 	launched   bool
 	sessionAt  time.Time
 

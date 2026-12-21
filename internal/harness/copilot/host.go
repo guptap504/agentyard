@@ -19,7 +19,7 @@ var (
 // hostInstall is setup's install of Copilot for agents with no isolation:
 // the pinned build for this OS and architecture, sha-checked, into HostDir
 // as the user, its package unpacked once. A copilot the user has already
-// (on the PATH) is used instead when it's at least MinVersion.
+// (on the PATH) is used instead only when it's exactly Version (Exact).
 func hostInstall() *harness.HostInstall {
 	return &harness.HostInstall{
 		Version:   Version,
@@ -29,6 +29,8 @@ func hostInstall() *harness.HostInstall {
 		WinVia:    "the pinned build from GitHub's releases (sha256-checked)",
 		Local:     HostDir,
 		Link:      "copilot",
+		Exact:     true,
+		SignIn:    "agents reuse this machine's Copilot login (copilot's /login, or gh auth login, once), or set auth: { copilot: { api_key: keychain:<service> } }",
 	}
 }
 

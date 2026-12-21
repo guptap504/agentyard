@@ -387,8 +387,10 @@ func (Adapter) Context() harness.Context {
 		Tools:           Tool,
 		MCPInstructions: Instructions,
 		ToolUseMeta:     ToolUseMeta,
-		// Ctrl-C on an idle Codex quits it at the first press.
+		// Ctrl-C on an idle Codex quits it at the first press; Esc
+		// interrupts its turn.
 		NeverKeys:  []string{"\x03"},
+		Interrupt:  "\x1b",
 		ProjectMCP: ProjectMCP,
 	}
 }

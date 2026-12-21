@@ -15,8 +15,8 @@ var HostDir = filepath.Join(".local", "share", "agentyard", "pi-"+Version, "pi")
 
 // hostInstall is setup's install of pi for agents with no isolation: the
 // pinned build for this OS and architecture, sha-checked, into HostDir as
-// the user. A pi the user has already (on the PATH) is used instead when
-// it's at least MinVersion.
+// the user. A pi the user has already (on the PATH) is used instead only
+// when it's exactly Version (Exact).
 func hostInstall() *harness.HostInstall {
 	return &harness.HostInstall{
 		Version:   Version,
@@ -26,6 +26,8 @@ func hostInstall() *harness.HostInstall {
 		WinVia:    "the pinned build from pi's GitHub release (sha256-checked)",
 		Local:     HostDir,
 		Link:      "pi",
+		Exact:     true,
+		SignIn:    "agents reuse this account's pi login (pi auth login <provider>, once), or set auth: { pi: { api_key: keychain:<service> } }",
 	}
 }
 

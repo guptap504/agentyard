@@ -113,6 +113,11 @@ func (Adapter) Info() harness.Info {
 		Rank: 0, Version: Version, Models: Models, ModelHint: ModelHint,
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
+		Permissions: harness.PermissionText{
+			Default: "Claude Code's default mode: it asks before a shell command or a file edit; reads don't ask",
+			Allow:   "the default mode, with the allow list as permissions.allow: those run without asking",
+			Skip:    "bypassPermissions: it asks for nothing",
+		},
 		Tokens: []string{Name, "claude-code", "claudecode/toolUseId", ConfigEnv, apiKeyEnv, tokenEnv, oauthEnv, authTok, "ANTHROPIC_BASE_URL",
 			APIHost, "claude.ai", "downloads.claude.ai", "Claude Code-credentials", "AGENTYARD_CLAUDE_TOKEN_FILE",
 			".claude", ".claude.json", "sk-ant-api03-", "sk-ant-oat01-", KeyFile, TokenFile},
@@ -156,6 +161,7 @@ cp -L "$HOME/.local/bin/claude" "$L/bin/claude"
 			WinVia:    "Anthropic's installer (claude.ai/install.ps1)",
 			Local:     filepath.Join(".local", "bin"),
 			Link:      "claude",
+			SignIn:    "agents use this account's own Claude login: log in once in an agent's window (claude asks), or forward one from the machine you work on",
 		},
 	}, nil
 }

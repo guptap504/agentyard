@@ -71,6 +71,31 @@ type Info struct {
 	// config variables, API hosts, …): the no-names test looks for them
 	// everywhere else.
 	Tokens []string
+	// Permissions says what each of mesh.yaml's permission modes makes
+	// the harness do (`agentyard spec` shows it; PLAN.md §2.2's table).
+	Permissions PermissionText
+}
+
+// PermissionText is what each permission mode means for one harness, a
+// sentence each. Default is Claude Code's default everywhere it can be:
+// it asks before running a shell command or editing a file, and reads
+// without asking; Allow is Default with the spec's allow list taking
+// those rules' place; Skip asks for nothing.
+type PermissionText struct {
+	Default, Allow, Skip string
+}
+
+// Of is the sentence for mode ("" for a mode it doesn't know).
+func (p PermissionText) Of(mode string) string {
+	switch mode {
+	case PermDefault:
+		return p.Default
+	case PermAllow:
+		return p.Allow
+	case PermSkip:
+		return p.Skip
+	}
+	return ""
 }
 
 // Artifact is one pinned download.
@@ -142,6 +167,15 @@ type HostInstall struct {
 	// one the user has already that fails them is replaced by the pinned
 	// install (nil: any that runs --version).
 	Probe []string
+	// Exact: agentyard depends on this exact version (a hook trust hash,
+	// config keys or a plugin API checked only on it), so a binary the
+	// user has of any other version, newer included, isn't used: setup
+	// installs the pinned one beside it, and unisolated agents run that.
+	// Otherwise one at least Info.MinVersion is used.
+	Exact bool
+	// SignIn is what setup says about signing in once it has installed
+	// it ("": log in once in an agent's window).
+	SignIn string
 }
 
 // --- Configure ---
@@ -208,6 +242,10 @@ type AuthInput struct {
 	// HostLogin says whether the host has a fresh login of this harness
 	// (asked only when a default needs it).
 	HostLogin func() bool
+	// HostMeta is the non-secret part of the host login agentyard last
+	// projected for this harness (ok false: none known; nil: not asked),
+	// for a plan's warnings.
+	HostMeta func() (m LoginMeta, ok bool)
 }
 
 // Config is the plan for one start.
@@ -228,6 +266,9 @@ type Config struct {
 	HostUnset []string
 	// Continues: the launch continues the last conversation.
 	Continues bool
+	// Warnings are what the plan should tell the user before a start
+	// fails for it (`agentyard spec`, the app's agent settings).
+	Warnings []string
 }
 
 // Home is where the harness keeps its config: Host on the host, Guest in
@@ -667,6 +708,11 @@ type Status struct {
 	// other status follows within this long (agy 1.6 shows blocked/auth
 	// for a few milliseconds before idle at every start).
 	StartFlash time.Duration
+	// StartTimeout is how long it may take from launch to SessionStart
+	// before its start is reported late (0: state.StartTimeout). A late
+	// start is a warning, not an error: it's an error only past
+	// state.StartGiveUp times this.
+	StartTimeout time.Duration
 	// Process is its process name in the sandbox.
 	Process string
 	Text    StatusText
@@ -735,8 +781,16 @@ type Context struct {
 	ToolUseMeta      string
 	Meta, IDPrefix   string
 	BackgroundNotice bool // long MCP calls become background tasks
-	// NeverKeys are keys never to send it.
+	// NeverKeys are bytes agentyard never sends to its own tab, whatever
+	// state it's in (Ctrl-C on an empty prompt quits an idle Codex or
+	// OpenCode). Every key agentyard writes into an agent's tab is
+	// checked against them (CheckKeys).
 	NeverKeys []string
+	// Interrupt is the key that cuts a working turn short, as the
+	// harness takes it (Esc for most; "" when it has none). agentyard
+	// itself never sends it (PLAN.md §3 guard 7): it's what the app and
+	// the docs tell a person to press.
+	Interrupt string
 	// Memory is what a new worker gets a snapshot of from its project
 	// agent's state: the folder Rel inside the config home Home (both
 	// relative, slash-separated; Home under the state dir).
@@ -745,6 +799,31 @@ type Context struct {
 	// the spec's servers (none: it reads none). agentyard reads their
 	// commands, so a server that starts with npx gets Node.
 	ProjectMCP []MCPFile
+}
+
+// CheckKeys reports the first of c.NeverKeys that data holds ("" when
+// none): data must not be written to the harness's own tab then.
+func (c Context) CheckKeys(data string) string {
+	for _, k := range c.NeverKeys {
+		if k != "" && strings.Contains(data, k) {
+			return k
+		}
+	}
+	return ""
+}
+
+// InterruptName is Interrupt as a person presses it ("Esc", "Esc twice";
+// "" for none).
+func (c Context) InterruptName() string {
+	switch n := strings.Count(c.Interrupt, "\x1b"); {
+	case c.Interrupt == "":
+		return ""
+	case n == len(c.Interrupt) && n == 1:
+		return "Esc"
+	case n == len(c.Interrupt) && n == 2:
+		return "Esc twice"
+	}
+	return fmt.Sprintf("%q", c.Interrupt)
 }
 
 // MCPFile is a project file of MCP servers a harness reads: Rel is its

@@ -117,7 +117,8 @@ func TestStateRules(t *testing.T) {
 
 		// start timers (PLAN §8: the broker's): 10 s to SessionStart, then 5 s to an input box
 		{"still starting at 9.9 s", []step{{0, spawned}}, 9900, Starting},
-		{"no SessionStart in 15 s → error", []step{{0, spawned}}, 15000, Error},
+		{"no SessionStart in 15 s → still starting (late)", []step{{0, spawned}}, 15000, Starting},
+		{"no SessionStart in 60 s → error", []step{{0, spawned}}, 60000, Error},
 		{"14 s without one is still starting (the login shell may take 5)", []step{{0, spawned}}, 14000, Starting},
 		{"late SessionStart clears the start error", []step{{0, spawned}, {12000, hk("SessionStart", `{"source":"startup"}`)}, {12100, screen(BoxEmpty)}}, 20000, Idle},
 		{"building has no start timeout", []step{{0, build}}, 90000, Building},
@@ -188,7 +189,8 @@ func TestReason(t *testing.T) {
 		{"fresh", nil, 0, ReasonBrokerRestart},
 		{"after a broker restart", []step{start, {10, restart}}, 1000, ReasonBrokerRestart},
 		{"disagreeing signals", []step{start, {10, osc("idle")}, prompt(20)}, 400, ReasonSignalsDisagree},
-		{"start timeout", []step{{0, spawned}}, 15000, ReasonStartTimeout},
+		{"a late start is still starting", []step{{0, spawned}}, 15000, ReasonNone},
+		{"start timeout", []step{{0, spawned}}, 60000, ReasonStartTimeout},
 		{"start dialog", []step{{0, spawned}, {2000, hk("SessionStart", `{}`)}}, 7000, ReasonStartDialog},
 		{"no input box", []step{start, {9000, screen(BoxNone)}}, 9010, ReasonNoInputBox},
 		{"plain idle", []step{start}, 1000, ReasonNone},
@@ -296,5 +298,39 @@ func TestParse(t *testing.T) {
 	}
 	if _, err := Parse("idle-bg"); err == nil {
 		t.Error("Parse(idle-bg) should fail")
+	}
+}
+
+// A start past its timeout is late, still starting; past StartGiveUp
+// times it, an error. A harness's own timeout moves both.
+func TestStartLate(t *testing.T) {
+	for _, c := range []struct {
+		within time.Duration
+		ms     int
+		late   bool
+		want   State
+	}{
+		{0, 14000, false, Starting},
+		{0, 15000, true, Starting},
+		{0, 59000, true, Starting},
+		{0, 60000, false, Error},
+		{30 * time.Second, 20000, false, Starting},
+		{30 * time.Second, 30000, true, Starting},
+		{30 * time.Second, 119000, true, Starting},
+		{30 * time.Second, 120000, false, Error},
+	} {
+		m := New()
+		m.Apply(Spawned{At: t0, Within: c.within})
+		now := at(c.ms)
+		if got, late := m.State(now), m.StartLate(now); got != c.want || late != c.late {
+			t.Errorf("within %s at %d ms: %s, late %v; want %s, late %v", c.within, c.ms, got, late, c.want, c.late)
+		}
+	}
+	// A late start that reaches SessionStart is no longer late.
+	m := New()
+	m.Apply(Spawned{At: t0})
+	m.Apply(hk("SessionStart", `{"source":"startup"}`)(at(18000)))
+	if m.StartLate(at(18001)) || m.State(at(18001)) == Error {
+		t.Errorf("after a late SessionStart: %s, late %v", m.State(at(18001)), m.StartLate(at(18001)))
 	}
 }

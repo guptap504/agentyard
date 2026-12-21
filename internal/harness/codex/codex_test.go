@@ -342,3 +342,15 @@ func TestInstallScripts(t *testing.T) {
 		t.Errorf("artifacts %v", in.Artifacts)
 	}
 }
+
+// Codex has no allow list agentyard renders: a spec's is a plan warning
+// (it asks as under default), never silently dropped.
+func TestAllowListWarns(t *testing.T) {
+	_, p, _ := plan(t, ", permissions: { allow: [\"Bash(git status)\"] }")
+	if len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "Bash(git status) isn't applied") {
+		t.Errorf("warnings %q", p.Warnings)
+	}
+	if _, p, _ = plan(t, ", permissions: default"); len(p.Warnings) != 0 {
+		t.Errorf("default: warnings %q", p.Warnings)
+	}
+}

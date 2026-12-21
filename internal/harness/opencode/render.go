@@ -4,6 +4,7 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -88,10 +89,33 @@ func sameProvider(cfg map[string]any, in harness.RenderInput) error {
 	model, _ := cfg["model"].(string)
 	p, _ := ProviderOf(model)
 	if m.AuthMethod != p.ID {
-		return fmt.Errorf("the host OpenCode's reused key is %s's, but this agent's model is %s's: set model to a %s one, or an api_key for %s",
-			m.AuthMethod, p.ID, m.AuthMethod, p.ID)
+		return errors.New(OtherProvider(m.AuthMethod, p.ID, model))
 	}
 	return nil
+}
+
+// OtherProvider says what to do when the one OpenCode key agentyard
+// reuses on this machine (have's provider) isn't for the agent's model
+// (want's): its own api_key for that provider, a sign-in inside the
+// agent, or a model of have's.
+func OtherProvider(have, want, model string) string {
+	if model == "" {
+		model = "OpenCode's default"
+	}
+	return fmt.Sprintf("this agent's model (%s) is %s's, but the OpenCode key agentyard reuses on this machine is %s's (it reuses one provider's key per machine): "+
+		"give the agent its own %s API key with auth: { %s: { api_key: keychain:<service> } } in mesh.yaml (API key, in the app's agent settings), "+
+		"or set auth: { %s: { mode: login } } and sign in inside the agent (/connect in its window), or pick one of %s's models",
+		model, labelOf(want), labelOf(have), labelOf(want), Name, Name, labelOf(have))
+}
+
+// labelOf is a provider's name in a sentence.
+func labelOf(id string) string {
+	for _, p := range Providers {
+		if p.ID == id {
+			return p.Label
+		}
+	}
+	return id
 }
 
 func parseObject(content, name string) (map[string]any, error) {

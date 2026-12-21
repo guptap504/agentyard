@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -358,11 +359,13 @@ func TestSpawnRecreatesOnLabelMismatch(t *testing.T) {
 	}
 }
 
-// Start timers: no SessionStart within 15 s is an error; a SessionStart
-// without an empty input box within 5 s is blocked.
+// Start timers: no SessionStart within 15 s is a late start (a warning;
+// still starting), and within 60 s an error; a SessionStart without an
+// empty input box within 5 s is blocked.
 func TestStartTimers(t *testing.T) {
 	t.Run("no SessionStart", func(t *testing.T) {
-		h := newHarness(t)
+		var log eventLog
+		h := newHarness(t, withEvents(&log))
 		h.claude("backend").noStart = true
 		h.b.Up("backend")
 		h.advance(14 * time.Second)
@@ -370,9 +373,48 @@ func TestStartTimers(t *testing.T) {
 			t.Fatalf("at 14 s: %s", st)
 		}
 		h.advance(1500 * time.Millisecond)
+		if st := h.state("backend"); st != state.Starting {
+			t.Fatalf("at 15.5 s: %s, not still starting", st)
+		}
+		eventually(t, "the late warning", func() bool {
+			for _, e := range log.take("backend") {
+				if e.Step == progress.StepReady && e.Status == progress.Warn && strings.Contains(e.Msg, "not up after 15s") {
+					return true
+				}
+			}
+			return false
+		})
+		h.advance(45 * time.Second)
 		live, _ := h.b.Live(context.Background())
 		if l := live["backend"]; l.State != state.Error || l.StateReason != state.ReasonStartTimeout {
-			t.Fatalf("at 15.5 s: %s (%s)", l.State, l.StateReason)
+			t.Fatalf("at 60.5 s: %s (%s)", l.State, l.StateReason)
+		}
+	})
+	t.Run("a late SessionStart", func(t *testing.T) {
+		var log eventLog
+		h := newHarness(t, withEvents(&log))
+		h.claude("backend").late = 18 * time.Second
+		h.b.Up("backend")
+		var warned bool
+		var ready *progress.Event
+		eventually(t, "ready", func() bool {
+			h.advance(500 * time.Millisecond)
+			for _, e := range log.take("backend") {
+				if e.Step == progress.StepReady && e.Status == progress.Warn {
+					warned = true
+				}
+				if e.Final() {
+					e := e
+					ready = &e
+				}
+			}
+			return ready != nil
+		})
+		if !warned || ready.Status == progress.Fail || !strings.Contains(ready.Msg, "late") {
+			t.Fatalf("warned %v, then %s: %q", warned, ready.Status, ready.Msg)
+		}
+		if st := h.state("backend"); st != state.Idle {
+			t.Errorf("after a late start: %s", st)
 		}
 	})
 	t.Run("a dialog at start", func(t *testing.T) {

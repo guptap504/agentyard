@@ -254,6 +254,9 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 		return versionWord(firstLine(string(out)))
 	}
 	usable := func(path, v string) bool {
+		if h.Exact && v != h.Version {
+			return false // another version, newer too: what agentyard relies on was checked on this one only
+		}
 		if in.MinVersion != "" && olderThan(v, in.MinVersion) {
 			return false
 		}
@@ -281,7 +284,11 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 			continue
 		}
 		if !usable(target, v) {
-			rep.Info(step, fmt.Sprintf("%s %s at %s is too old or lacks what agentyard needs (at least %s): agentyard installs its own", in.Label, v, p, cmpOr(in.MinVersion, h.Version)), nil)
+			why := fmt.Sprintf("is too old or lacks what agentyard needs (at least %s)", cmpOr(in.MinVersion, h.Version))
+			if h.Exact {
+				why = "isn't the " + h.Version + " agentyard pins (its hooks, config and plugins were checked on that one only)"
+			}
+			rep.Info(step, fmt.Sprintf("%s %s at %s %s: agentyard installs its own, for agents only", in.Label, v, p, why), nil)
 			continue
 		}
 		if !install {
@@ -318,7 +325,11 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 	if err := link(o.GOOS, o.Home, h.Link, local); err != nil {
 		return nil, err
 	}
-	rep.OK(step, in.Label+" "+v+" installed in "+into+"; log in once in an agent's window ("+in.Binary+" asks)", map[string]any{"path": local})
+	signIn := h.SignIn
+	if signIn == "" {
+		signIn = "log in once in an agent's window (" + in.Binary + " asks)"
+	}
+	rep.OK(step, in.Label+" "+v+" installed in "+into+"; "+signIn, map[string]any{"path": local})
 	return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: "installed by agentyard"}, nil
 }
 

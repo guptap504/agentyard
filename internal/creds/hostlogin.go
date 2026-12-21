@@ -98,3 +98,18 @@ func ProjectedFresh(home string, now time.Time) func(harness string) bool {
 		return err == nil && ok && m.Expires().Sub(now) > a.Auth().Host.Fresh
 	}
 }
+
+// ProjectedMeta reads, for spec.Env.HostMeta, the non-secret part of the
+// host login the daemon last projected for a harness (its meta, beside the
+// token file): whose it is and when it ends. ok is false when none has
+// been projected.
+func ProjectedMeta(home string) func(harness string) (Meta, bool) {
+	return func(name string) (Meta, bool) {
+		a, ok := harness.Get(name)
+		if !ok || a.Auth().Host == nil {
+			return Meta{}, false
+		}
+		m, ok, err := ReadMetaAt(StoreOf(home, a))
+		return m, ok && err == nil
+	}
+}

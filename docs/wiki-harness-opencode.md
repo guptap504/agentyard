@@ -21,7 +21,7 @@ Each agent has its own OpenCode config, data and state, in `<state>/opencode` (i
 
 agentyard writes three files into the agent's config dir:
 
-- **`opencode.json`**: agentyard sets only its own keys and keeps everything else. It turns off updates, sharing and web search, adds the MCP servers (agentyard's, and the spec's, with code mode off), adds the spec's allowed permissions, and turns off the claude-agent provider.
+- **`opencode.json`**: agentyard sets only its own keys and keeps everything else. It turns off updates, sharing and web search, adds the MCP servers (agentyard's, and the spec's, with code mode off), adds the permission rules (see below), and turns off the claude-agent provider.
 - **`plugins/agentyard.js`**: reports OpenCode's events to agentyard (that's how agentyard knows whether the agent is working, blocked or idle), and puts the agent's brief (who it is, its peers) into the session's instructions.
 - **`AGENTS.md`**: the spec's `instructions`. The repo's own `AGENTS.md` is still read.
 
@@ -33,10 +33,11 @@ Tasks are typed into the agent's window, like a person would type them. A `wait=
 
 - **microVM**: the template installs the pinned Linux build (checked against its sha256) into `/opt/opencode`. Its egress is the provider's API host alone. `opencode.ai` and `models.opencode.ai` are never allowed.
 - **gVisor and dev container**: the same template. The key placeholder comes from the agent's env file, and OpenCode reaches the provider through agentyard's swap proxy, whose CA it trusts (`NODE_EXTRA_CA_CERTS`).
-- **None**: `agentyard setup` installs the pinned build for your OS into `~/.local/share/agentyard/opencode-2.6.6`, unless your own OpenCode is 2.6.6 or newer. The agent runs as you, with its own config, data and state dirs (`OPENCODE_CONFIG_DIR`, `XDG_DATA_HOME`, `XDG_STATE_HOME`), so it doesn't see your sessions or logins. On Windows the install is a PowerShell download, checked against its sha256.
+- **None**: `agentyard setup` installs the pinned build for your OS into `~/.local/share/agentyard/opencode-2.6.6`, unless your own OpenCode is exactly 2.6.6 (agentyard's plugin uses OpenCode's experimental plugin API, so a newer one isn't used for agents; yours stays as it is). The agent runs as you, with its own config, data and state dirs (`OPENCODE_CONFIG_DIR`, `XDG_DATA_HOME`, `XDG_STATE_HOME`), so it doesn't see your sessions or logins. On Windows the install is a PowerShell download, checked against its sha256.
 
 ## Good to know
 
-- **Ctrl+C** on an empty prompt quits OpenCode. agentyard sees the exit, and the agent restarts on its next task.
-- OpenCode's own permission defaults apply unless the spec sets `permissions`. A permission prompt shows the agent as **blocked** until you answer it in its window.
-- Only one key is reused per machine. If a sandboxed agent's model is from a different provider than that key, its start fails and says why. Give that agent an `api_key`.
+- **Permissions.** `permissions: default` asks before a shell command, a file edit or write, code it runs and a web fetch, as Claude Code's default does; reads, searches and MCP tools don't ask. (OpenCode's own defaults allow everything, so agentyard writes these rules into `opencode.json`.) `allow` adds your list after them, as allow rules (`shell(git status)`, `webfetch`), and `skip` runs with `--auto`. A permission prompt shows the agent as **blocked** until you answer it in its window.
+- **Ctrl+C** on an empty prompt quits OpenCode. agentyard never sends it; to stop a working turn, press **Esc twice** in its window. If you quit it yourself, agentyard sees the exit, and the agent restarts on its next task.
+- **Starting** can take a while on a busy machine. Past 30 s without OpenCode's start event, `agentyard up` warns that the start is late and keeps waiting; it's an error only after 2 minutes.
+- Only one key is reused per machine. If an agent's model is from a different provider than that key, `agentyard spec` and the agent's settings in the app warn before it starts, and say what to do: give that agent its own `api_key` for its provider, set `auth: { opencode: { mode: login } }` and sign in inside the agent (`/connect`), or pick a model of the reused key's provider.

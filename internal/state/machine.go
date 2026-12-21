@@ -18,11 +18,15 @@ const SettleWindow = 250 * time.Millisecond
 const StableIdleFor = 2 * time.Second
 
 // Start timers (PLAN.md §8 "Start timers are the broker's"): from Spawned,
-// a SessionStart must arrive within StartTimeout or the agent is in error;
-// after that SessionStart, a screen sample must show the input box within
+// a SessionStart should arrive within the harness's start timeout
+// (Spawned.Within; StartTimeout by default) or the start is late (a
+// warning: it may still come up, on a loaded machine), and must arrive
+// within StartGiveUp times it or the agent is in error; after that
+// SessionStart, a screen sample must show the input box within
 // StartCheckFor, or a first-run dialog is up and the agent is blocked.
 const (
 	StartTimeout  = 15 * time.Second // 10 s, and up to 5 for the login shell's environment (guest.LoginEnvTimeout)
+	StartGiveUp   = 4                // a start this many times its timeout without SessionStart is an error
 	StartCheckFor = 5 * time.Second
 )
 
@@ -38,7 +42,7 @@ const (
 	ReasonNone            Reason = ""
 	ReasonBrokerRestart   Reason = "broker_restart"   // unknown: no hook since the broker (re)started
 	ReasonSignalsDisagree Reason = "signals_disagree" // unknown: hooks and Claude's status disagree past the settle window
-	ReasonStartTimeout    Reason = "start_timeout"    // error: no SessionStart within StartTimeout of the spawn
+	ReasonStartTimeout    Reason = "start_timeout"    // error: no SessionStart within StartGiveUp times the start timeout of the spawn
 	ReasonStartDialog     Reason = "start_dialog"     // blocked: no input box within StartCheckFor of SessionStart
 	ReasonNoInputBox      Reason = "no_input_box"     // blocked: the screen shows a dialog or menu, whatever the hooks say
 	// error, with nothing running: the last start failed in a way that
@@ -115,8 +119,12 @@ type Screen struct {
 // template; the agent is building until Spawned.
 type BuildStarted struct{ At time.Time }
 
-// Spawned is set by the broker when it launches the harness.
-type Spawned struct{ At time.Time }
+// Spawned is set by the broker when it launches the harness. Within is
+// the harness's start timeout (Status.StartTimeout; 0: StartTimeout).
+type Spawned struct {
+	At     time.Time
+	Within time.Duration
+}
 
 // BrokerRestart resets the machine: after a broker restart every agent is
 // unknown until its next hook (PLAN §3).
@@ -155,9 +163,10 @@ type Machine struct {
 	box   Box
 	boxAt time.Time
 
-	spawnedAt  time.Time // the last Spawned, while starting
-	checkArmed bool      // the next SessionStart starts the start check
-	checkSince time.Time // that SessionStart; zero when no check is pending
+	spawnedAt  time.Time     // the last Spawned, while starting
+	within     time.Duration // its start timeout (0: StartTimeout)
+	checkArmed bool          // the next SessionStart starts the start check
+	checkSince time.Time     // that SessionStart; zero when no check is pending
 }
 
 // New returns a machine in the Unknown state.
@@ -191,7 +200,7 @@ func (m *Machine) Apply(sig Signal) {
 		m.phase, m.exited = Building, false
 	case Spawned:
 		m.phase, m.exited = Starting, false
-		m.spawnedAt, m.checkArmed, m.checkSince = s.At, true, time.Time{}
+		m.spawnedAt, m.within, m.checkArmed, m.checkSince = s.At, s.Within, true, time.Time{}
 		m.clearOSC()
 		m.box = BoxUnknown
 	case BrokerRestart:
@@ -312,11 +321,34 @@ func (m *Machine) applyOSC(o OSC) {
 // come from it since (agy fires none until a prompt arrives).
 func (m *Machine) Starting() bool { return m.phase == Starting && !m.exited }
 
+// StartWithin is the last spawn's start timeout: past it the start is
+// late (StartLate).
+func (m *Machine) StartWithin() time.Duration {
+	if m.within > 0 {
+		return m.within
+	}
+	return StartTimeout
+}
+
+// StartLimit is how long after the spawn a start with no SessionStart
+// turns to error (start_timeout).
+func (m *Machine) StartLimit() time.Duration { return StartGiveUp * m.StartWithin() }
+
+// StartLate reports whether the harness is still starting past its start
+// timeout: still starting, not an error yet (that's StartLimit).
+func (m *Machine) StartLate(now time.Time) bool {
+	if !m.Starting() || m.spawnedAt.IsZero() {
+		return false
+	}
+	d := now.Sub(m.spawnedAt)
+	return d >= m.StartWithin() && d < m.StartLimit()
+}
+
 // State returns the combined state at now (PLAN §3):
 //
 //  1. A child_exited since the last hook or spawn → stopped.
 //  2. The broker's own phases, building and starting, until the first hook;
-//     starting for StartTimeout with no SessionStart → error.
+//     starting for StartLimit with no SessionStart → error.
 //  3. No hook yet (fresh machine or broker restart): the harness's own OSC
 //     status, read when the broker adopted it, says (a dialog on screen is
 //     blocked as in 11); with no status either → unknown (broker_restart).
@@ -353,7 +385,7 @@ func (m *Machine) eval(now time.Time) (State, Reason) {
 	if m.exited {
 		return Stopped, ReasonNone
 	}
-	if m.phase == Starting && !m.spawnedAt.IsZero() && now.Sub(m.spawnedAt) >= StartTimeout {
+	if m.phase == Starting && !m.spawnedAt.IsZero() && now.Sub(m.spawnedAt) >= m.StartLimit() {
 		return Error, ReasonStartTimeout
 	}
 	if m.phase != "" {

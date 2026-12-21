@@ -570,7 +570,7 @@ func (b *Broker) cancelLocked(t *Task, why string) {
 	}
 	b.remoteNudgeLocked()
 	b.audit(audit.Entry{Kind: "task_canceled", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"delivered": delivered, "why": why}})
-	b.taskEvent(t.To, t, progress.StepTaskCancelled, progress.Info, fmt.Sprintf("%s from %s: %s", t.ID, t.From, why), map[string]any{"delivered": delivered}, 0)
+	b.taskEvent(t.To, t, progress.StepTaskCancelled, progress.Info, fmt.Sprintf("%s from %s: %s", t.ID, t.From, why)+stopTurnHint(target, b.clk.Now()), map[string]any{"delivered": delivered}, 0)
 	if target != nil {
 		b.kick(target)
 	}
@@ -719,4 +719,18 @@ func listOr(list []string, none string) string {
 		return none
 	}
 	return strings.Join(list, ", ")
+}
+
+// stopTurnHint tells the person how to cut a's working turn short now, in
+// its harness's own key (Context.Interrupt): a cancel is typed in only
+// once it's idle, and agentyard never presses that key itself (§3 guard
+// 7). "" when a isn't working. Callers hold mu.
+func stopTurnHint(a *agent, now time.Time) string {
+	if a == nil || a.m.State(now) != state.Working {
+		return ""
+	}
+	if k := contextOf(a.spec).InterruptName(); k != "" {
+		return "; to stop its turn now, press " + k + " in its window (agentyard open " + a.addr + ")"
+	}
+	return ""
 }

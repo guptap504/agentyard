@@ -208,6 +208,8 @@ type Settings struct {
 	Python string   `json:"python"`
 	// Toolchains are the ones it gets; saving another list re-plans them.
 	Toolchains []string `json:"toolchains"`
+	// Warnings are what `agentyard spec` warns of for it (read-only).
+	Warnings []string `json:"warnings"`
 }
 
 // Machine is what one machine offers an agent: the setup forms' choices.
@@ -324,7 +326,7 @@ func settingsOf(s ui.Settings) Settings {
 		Egress: s.Egress, Init: s.Init, Remote: s.Remote, Host: s.Host,
 		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow,
 		MCP: []MCPServer{}, Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Layers: s.Layers, Python: s.Python, Toolchains: s.Toolchains,
-		Mounts: []Mount{}, SSHKeys: orEmpty(s.SSHKeys), SSHHosts: orEmpty(s.SSHHosts)}
+		Mounts: []Mount{}, SSHKeys: orEmpty(s.SSHKeys), SSHHosts: orEmpty(s.SSHHosts), Warnings: orEmpty(s.Warnings)}
 	for _, m := range s.MCP {
 		out.MCP = append(out.MCP, MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
 	}

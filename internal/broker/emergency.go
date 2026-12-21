@@ -183,7 +183,7 @@ func (b *Broker) killFrom(trace, from string) ([]string, error) {
 		killed = append(killed, t.ID)
 		crossed = append(crossed, t)
 		b.audit(audit.Entry{Kind: "task_canceled", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"delivered": delivered, "why": why, "killed": true}})
-		b.taskEvent(t.To, t, progress.StepTaskCancelled, progress.Info, fmt.Sprintf("%s from %s: %s; %s keeps running, and nothing more is typed for this task", t.ID, t.From, why, t.To),
+		b.taskEvent(t.To, t, progress.StepTaskCancelled, progress.Info, fmt.Sprintf("%s from %s: %s; %s keeps running, and nothing more is typed for this task", t.ID, t.From, why, t.To)+stopTurnHint(b.agents[t.To], now),
 			map[string]any{"delivered": delivered, "killed": true}, 0)
 	}
 	// What was waiting to be typed for those traces goes.

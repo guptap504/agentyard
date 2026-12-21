@@ -1,0 +1,96 @@
+package setup
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/progress"
+)
+
+// pinMachine is a sandboxed machine whose sh runs a's pinned host
+// install: the installed binary reports its pinned version.
+func pinMachine(t *testing.T, a harness.Adapter) *machine {
+	m := newMachine(t, false, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))
+	m.o.GVisorAssets, m.o.Run = gvisorAssetsFor(t, m.o.Run)
+	in := a.Info()
+	ins, _ := a.Install(harness.InstallInput{})
+	fake := m.o.Run
+	m.o.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "sh" && len(args) > 3 && args[2] == "install-"+in.Binary {
+			m.installed = append(m.installed, args[3])
+			bin := filepath.Join(m.o.User, ins.Host.Local, in.Binary)
+			os.MkdirAll(filepath.Dir(bin), 0o755)
+			m.version[bin] = ins.Host.Version + "\n"
+			return nil, os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755)
+		}
+		return fake(ctx, name, args...)
+	}
+	return m
+}
+
+// An adapter pinned exactly (Install.Host.Exact) never runs the user's own
+// binary of another version, a newer one included: setup installs the pin
+// beside it, says why, and says how agents sign in (Install.Host.SignIn).
+// The same binary at the pinned version is used as it is.
+func TestEnsureHostExactPin(t *testing.T) {
+	n := 0
+	for _, a := range harness.All() {
+		ins, _ := a.Install(harness.InstallInput{})
+		if ins.Host == nil || !ins.Host.Exact {
+			continue
+		}
+		n++
+		in := a.Info()
+		t.Run(in.Name, func(t *testing.T) {
+			m := pinMachine(t, a)
+			if _, err := Ensure(context.Background(), m.o, m.rep()); err != nil {
+				t.Fatal(err)
+			}
+			own := filepath.Join(t.TempDir(), in.Binary)
+			os.WriteFile(own, []byte("#!/bin/sh\n"), 0o755)
+			m.onPath[in.Binary] = own
+			m.version[own] = "99.0.0\n" // newer than any pin
+			p, err := EnsureHostHarness(context.Background(), m.o, m.rep(), in.Name)
+			if err != nil || len(m.installed) != 1 || m.installed[0] != ins.Host.Version {
+				t.Fatalf("%q %v, installs %v", p, err, m.installed)
+			}
+			if r, _ := filepath.EvalSymlinks(p); r == own {
+				t.Errorf("links the user's own %s", own)
+			}
+			if !m.said(progress.Info, in.Name, "isn't the "+ins.Host.Version+" agentyard pins") {
+				t.Errorf("no reason given: %+v", m.events)
+			}
+			if ins.Host.SignIn == "" || !m.said(progress.OK, in.Name, ins.Host.SignIn) {
+				t.Errorf("no sign-in text %q: %+v", ins.Host.SignIn, m.events)
+			}
+
+			m2 := pinMachine(t, a)
+			if _, err := Ensure(context.Background(), m2.o, m2.rep()); err != nil {
+				t.Fatal(err)
+			}
+			m2.onPath[in.Binary] = own
+			m2.version[own] = ins.Host.Version + "\n"
+			if _, err := EnsureHostHarness(context.Background(), m2.o, m2.rep(), in.Name); err != nil || len(m2.installed) != 0 {
+				t.Errorf("the pinned version of the user's own: %v, installs %v", err, m2.installed)
+			}
+		})
+	}
+	if n == 0 {
+		t.Fatal("no adapter pins exactly")
+	}
+}
+
+// Every host install says how its agents sign in, in its own terms: no
+// adapter falls back to "log in once in an agent's window".
+func TestHostInstallsSaySignIn(t *testing.T) {
+	for _, a := range harness.All() {
+		ins, _ := a.Install(harness.InstallInput{})
+		if ins.Host != nil && strings.TrimSpace(ins.Host.SignIn) == "" {
+			t.Errorf("%s: no Install.Host.SignIn", a.Info().Name)
+		}
+	}
+}

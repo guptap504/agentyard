@@ -127,7 +127,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 		d.attempts++
 		d.sentAt = now
 		// The prompt is submitted once the harness is up.
-		b.armConfirm(a, d, state.StartTimeout+b.cfg.Options.ConfirmTimeout)
+		b.armConfirm(a, d, a.m.StartLimit()+b.cfg.Options.ConfirmTimeout)
 		detail["task"] = d.taskID()
 	}
 	b.audit(audit.Entry{Kind: "spawned", Agent: a.addr, Detail: detail})
@@ -399,8 +399,8 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	// its tty) can arrive before the launch command returns.
 	b.mu.Lock()
 	a.tty, a.exiting, a.heldOSC, a.titleState = "", false, nil, ""
-	a.m.Apply(state.Spawned{At: b.clk.Now()})
-	a.ready = rep
+	a.m.Apply(state.Spawned{At: b.clk.Now(), Within: startWithin(s)})
+	a.ready, a.lateWarned = rep, false
 	b.mu.Unlock()
 	// Recovery continues the conversation that was cut off, if there is
 	// one: a harness continuing with none to continue may exit at once.

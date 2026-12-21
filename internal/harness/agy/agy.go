@@ -212,6 +212,11 @@ func (Adapter) Info() harness.Info {
 		Models:     []harness.Model{{ID: "", Label: "Default", Detail: "the agy CLI's own default"}},
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
+		Permissions: harness.PermissionText{
+			Default: "agy's Request Review: commands run in its own terminal sandbox (the workspace, no network) without asking, and it asks to run one outside it (every command asks where there's no sandbox); file access is the workspace; web and MCP tools ask, agentyard's excepted",
+			Allow:   "Request Review, with the allow list as permissions.allow (agy's ask and deny rules still come first)",
+			Skip:    "--dangerously-skip-permissions: it asks for nothing",
+		},
 		Tokens: []string{Name, "antigravity", "antigravity-cli", ".gemini", "gemini", "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL", "AGENTYARD_AGY_TOKEN",
 			"AGY_CLI_DISABLE_AUTO_UPDATE", "AGY_CLI_OSC7501", "AGENTYARD_AGY_LOGIN_FILE", APIKeyHost, oauthAPI, oauthCfg, tokenHost, TarMount, "agy-access-token", KeyFile,
 			"antigravity.google/conversation_id", "mcp_agentyard_"},

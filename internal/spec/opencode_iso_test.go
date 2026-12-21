@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/harness/opencode"
 )
 
@@ -141,5 +142,27 @@ func TestOpencodeUnisolated(t *testing.T) {
 		if !strings.HasPrefix(f.Path, home+string(filepath.Separator)) {
 			t.Errorf("rendered %s outside %s", f.Path, home)
 		}
+	}
+}
+
+// The harness's plan warnings reach the plan: an OpenCode agent whose
+// model is another provider's than the key agentyard last projected (the
+// daemon's meta, Env.HostMeta) is told what to do before its start fails.
+func TestPlanWarningsFromTheHarness(t *testing.T) {
+	meta := func(provider string) func(string) (harness.LoginMeta, bool) {
+		return func(h string) (harness.LoginMeta, bool) {
+			return harness.LoginMeta{AuthMethod: provider}, h == "opencode"
+		}
+	}
+	mesh := "projects:\n  a: { path: $ROOT/a, harness: opencode, model: openai/gpt-5.5 }\n"
+	_, p := agyPlan(t, mesh, "", Env{HostMeta: meta("anthropic")})
+	if len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "is Anthropic's") || !strings.Contains(p.Warnings[0], "api_key") {
+		t.Errorf("warnings %q", p.Warnings)
+	}
+	if _, p = agyPlan(t, mesh, "", Env{HostMeta: meta("openai")}); len(p.Warnings) != 0 {
+		t.Errorf("same provider: warnings %q", p.Warnings)
+	}
+	if _, p = agyPlan(t, mesh, "", Env{}); len(p.Warnings) != 0 {
+		t.Errorf("nothing projected: warnings %q", p.Warnings)
 	}
 }

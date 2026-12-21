@@ -87,6 +87,9 @@ func (s *Spec) harnessInput(env Env, iso, sandbox string) harness.Input {
 	if env.OwnLoginOf != nil {
 		in.Auth.OwnLogin = env.OwnLoginOf(s.Harness)
 	}
+	if env.HostMeta != nil {
+		in.Auth.HostMeta = func() (harness.LoginMeta, bool) { return env.HostMeta(s.Harness) }
+	}
 	if s.Auth.APIKey != nil {
 		in.Auth.APIKey = s.Auth.APIKey.String()
 	}
@@ -130,6 +133,7 @@ func (p *Plan) applyConfig(c harness.Config) {
 	p.HarnessHome = c.Home.Host
 	p.Launch = c.Launch
 	p.HostUnset = c.HostUnset
+	p.Warnings = c.Warnings
 }
 
 // noContinueYet is the Rex note of a resume with nothing to continue.

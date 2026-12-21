@@ -69,11 +69,12 @@ type fakeClaude struct {
 	block    string
 	session  string
 	launches int
-	deaf     bool     // ignores pastes: no UserPromptSubmit
-	prompts  []string // every prompt submitted
-	noStart  bool     // never sends SessionStart
-	early    string   // sends SessionStart with this tty before the launch command returns (a warm VM)
-	dialog   []string // shows this dialog after SessionStart instead of the box
+	deaf     bool          // ignores pastes: no UserPromptSubmit
+	prompts  []string      // every prompt submitted
+	noStart  bool          // never sends SessionStart
+	late     time.Duration // sends SessionStart this long after the launch (0: 300 ms)
+	early    string        // sends SessionStart with this tty before the launch command returns (a warm VM)
+	dialog   []string      // shows this dialog after SessionStart instead of the box
 	// crashes launches die at once with crash on their window (no
 	// SessionStart): smolvm's error, a missing binary. hang shows it and
 	// keeps running, with no SessionStart.
@@ -242,7 +243,7 @@ func (h *harness) onLaunch(l fake.Launch) {
 	h.mu.Lock()
 	c.block, c.session = l.Block.ID, l.Block.SessionID
 	c.launches++
-	noStart, dialog, early := c.noStart, c.dialog, c.early
+	noStart, dialog, early, late := c.noStart, c.dialog, c.early, c.late
 	crash, hang := []string(nil), c.hang
 	if c.crashes > 0 {
 		c.crashes--
@@ -285,7 +286,10 @@ func (h *harness) onLaunch(l fake.Launch) {
 	if noStart {
 		return
 	}
-	h.clk.AfterFunc(300*time.Millisecond, func() {
+	if late == 0 {
+		late = 300 * time.Millisecond
+	}
+	h.clk.AfterFunc(late, func() {
 		h.hookAt(name, "SessionStart", map[string]any{"source": source, "session_id": "s-" + name})
 		if dialog != nil {
 			h.rexFor(c.block).SetDialog(c.block, dialog...)

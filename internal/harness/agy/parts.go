@@ -326,6 +326,8 @@ func (Adapter) Context() harness.Context {
 		BackgroundNotice:   true, // Background: a long a2a_send_task is one of agy's background tasks
 		Meta:               MetaConversation, IDPrefix: "antigravity:",
 		ProjectMCP: ProjectMCP,
+		// Ctrl-C twice quits agy; Esc interrupts its turn.
+		NeverKeys: []string{"\x03"}, Interrupt: "\x1b",
 	}
 }
 

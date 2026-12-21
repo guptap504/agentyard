@@ -16,7 +16,8 @@ var HostDir = filepath.Join(".local", "share", "agentyard", "codex-"+Version)
 // hostInstall is setup's install of Codex for agents with no isolation:
 // the pinned package for this OS and architecture, sha-checked, unpacked
 // into HostDir as the user. A codex the user has already (on the PATH) is
-// used instead when it's at least MinVersion.
+// used instead only when it's exactly Version (Exact): the hooks' trust
+// hashes and config keys were checked on it, and a newer one may differ.
 func hostInstall() *harness.HostInstall {
 	return &harness.HostInstall{
 		Version:   Version,
@@ -26,6 +27,8 @@ func hostInstall() *harness.HostInstall {
 		WinVia:    "the pinned package from OpenAI's GitHub releases (sha256-checked)",
 		Local:     filepath.Join(HostDir, "bin"),
 		Link:      "codex",
+		Exact:     true,
+		SignIn:    "agents reuse this account's Codex login (sign in with codex once, if you haven't), or set auth: { codex: { api_key: keychain:<service> } }",
 	}
 }
 

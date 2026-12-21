@@ -22,6 +22,18 @@ func TestAdaptersSayEverything(t *testing.T) {
 		need("Info.Short", in.Short)
 		need("Info.Binary", in.Binary)
 		need("Info.Version", in.Version)
+		for _, mode := range []string{harness.PermDefault, harness.PermAllow, harness.PermSkip} {
+			need("Info.Permissions for "+mode, in.Permissions.Of(mode))
+		}
+		need("Context.Interrupt", a.Context().Interrupt)
+		if ins, _ := a.Install(harness.InstallInput{}); ins.Host != nil {
+			need("Install.Host.SignIn", ins.Host.SignIn)
+			// One rule for every adapter: a minimum that is the pin itself
+			// means agentyard depends on that exact version.
+			if exact := in.MinVersion != "" && in.MinVersion == ins.Host.Version; ins.Host.Exact != exact {
+				t.Errorf("%s: Install.Host.Exact is %v, but MinVersion %q and the host pin %q say %v", in.Name, ins.Host.Exact, in.MinVersion, ins.Host.Version, exact)
+			}
+		}
 		st := a.Status()
 		need("Status.Process (the badge's pgrep)", st.Process)
 		need("Status.Prompt.Mark or Status.Screen", st.Prompt.Mark+map[bool]string{true: "screen"}[st.Screen != nil])

@@ -5,7 +5,7 @@ agent
   harness            claude  [defaults]
   model              (the harness's default)
   description        -
-  permissions        skip  [built-in]
+  permissions        skip (bypassPermissions: it asks for nothing)  [built-in]
   session            resume  [built-in]
   land               current  [built-in]
   instructions       -

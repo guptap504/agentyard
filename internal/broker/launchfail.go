@@ -140,6 +140,49 @@ func (b *Broker) launchTimedOut(a *agent, rep *progress.Reporter, msg, hint stri
 	}()
 }
 
+// launchLate is checkReady's late start: the harness has taken longer
+// than its start timeout to reach SessionStart. The window is read; a
+// launch that died (or shows smolvm's broken exec) is handled as an exit,
+// as at the timeout. One that's still running is a warning, not a
+// failure: it often comes up on a loaded machine, and the start's ready
+// (or its failure at the start limit) follows. Callers hold mu.
+func (b *Broker) launchLate(a *agent, rep *progress.Reporter) {
+	blk, rex := a.block, b.rexOf(a)
+	within, limit := a.m.StartWithin(), a.m.StartLimit()
+	label := a.addr + "'s harness"
+	if ad := adapterOf(a.spec); ad != nil {
+		label = ad.Info().Label
+	}
+	host := b.unisolated(a.spec)
+	go func() {
+		reason, exited, ok := b.readLaunch(rex, blk)
+		b.mu.Lock()
+		if a.block.ID != blk.ID || a.ready != rep {
+			b.mu.Unlock()
+			return
+		}
+		if ok && (exited || strings.Contains(reason, staleExecMark)) {
+			closeIt := b.launchDied(a, reason, !exited)
+			b.mu.Unlock()
+			b.closeLaunch(rex, closeIt)
+			b.kick(a)
+			return
+		}
+		b.mu.Unlock()
+		msg := fmt.Sprintf("not up after %s, later than %s usually takes; still waiting, up to %s after the launch", within, label, limit)
+		detail := map[string]any{"late": within.String(), "limit": limit.String()}
+		if host {
+			msg += "; on this account it may be its first-run setup or login, answered once in its window"
+			detail[progress.DetailHint] = fmt.Sprintf(statusText(a.spec, func(t hn.StatusText) string { return t.FirstRunHint }, "agentyard attach %s and finish it there"), a.addr)
+		}
+		if reason != "" {
+			msg += "; its window shows: " + reason
+			detail["window"] = reason
+		}
+		rep.Warn(progress.StepReady, msg, detail)
+	}()
+}
+
 // launchDied ends a launch that died before SessionStart, keeping what its
 // window showed. smolvm's broken exec restarts the VM and starts the
 // agent again, once per start. stuck is a launch whose process is still

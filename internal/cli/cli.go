@@ -119,6 +119,7 @@ Agents
   restart <project>                  restart one agent to pick up spec changes (its conversation continues)
   down                               stop every agent, then the daemon (the only bulk stop)
   spec <project> [--json]            resolved spec, template hash and the spawn plan
+  ports [agents…] [--json]           the ports agents' programs listen on, and this machine's forwards to them
   detect <project> [--apply]         re-run toolchain detection and show (or write) what changed
   unpeer <a> <b> [--one-way]         take back what peer allowed
   remove <project> [--purge]         stop its agent and unregister the project (--purge also deletes its VM and state)
@@ -207,6 +208,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		err = runList(ctx, rest, env)
 	case "spec":
 		err = runSpec(rest, env)
+	case "ports":
+		err = runPorts(ctx, rest, env)
 	case "status":
 		err = runStatus(ctx, rest, env)
 	case "accept", "approve", "deny", "defer":

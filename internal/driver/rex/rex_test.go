@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -154,6 +155,7 @@ func TestTranslateCloseVersusExit(t *testing.T) {
 	want := []driver.Event{
 		{Kind: driver.EventWindowClosed, SessionID: sid, Window: winA},
 		{Kind: driver.EventBlockClosed, SessionID: sid, Block: blkA, ByUser: true},
+		{Kind: driver.EventProcess, SessionID: sid, Block: blkB}, // nothing in front
 		{Kind: driver.EventChildExited, SessionID: sid, Block: blkB, ExitCode: 3},
 		{Kind: driver.EventWindowClosed, SessionID: sid, Window: "window:b"},
 		{Kind: driver.EventBlockClosed, SessionID: sid, Block: blkB, ByUser: false},
@@ -589,5 +591,79 @@ func TestWindowsDestroySession(t *testing.T) {
 	}
 	if err := d.DestroySession(ctx, sid); err != nil {
 		t.Errorf("destroying a gone session: %v", err)
+	}
+}
+
+// The tab-state events, as Rex 1.0.1 printed them (testdata/tab-events.jsonl,
+// recorded from `rex events --all --json` on a private server): OSC 9;4
+// progress in each state, the bell, vi and a Python server in front, and
+// the server's port opening and closing.
+func TestTranslateTabState(t *testing.T) {
+	raw, err := os.ReadFile("testdata/tab-events.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := New(WithRunner(newScript()))
+	tr := &sessionTrack{exited: map[string]bool{}}
+	var got []driver.Event
+	for _, l := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		evs, _ := d.translate([]byte(l), tr)
+		got = append(got, evs...)
+	}
+	const s, b = "session:01a29947-86ee-7f2a-8052-20c8eaa6b656", "block:01a29947-86ef-70ab-90a5-0260165bc2a9"
+	prog := func(st string, pc int) driver.Event {
+		return driver.Event{Kind: driver.EventProgress, SessionID: s, Block: b, Progress: driver.Progress{State: st, Percent: pc}}
+	}
+	fg := func(name string, self bool) driver.Event {
+		return driver.Event{Kind: driver.EventProcess, SessionID: s, Block: b, Foreground: name, ForegroundSelf: self}
+	}
+	bell := driver.Event{Kind: driver.EventBell, SessionID: s, Block: b}
+	want := []driver.Event{
+		prog("set", 40), prog("error", 70), prog("indeterminate", -1), prog("pause", 10), prog("remove", -1),
+		bell,
+		fg("vi", false), bell, fg("zsh", true), fg("python3.15", false),
+		{Kind: driver.EventPorts, SessionID: s, Block: b},
+		fg("zsh", true),
+		{Kind: driver.EventPorts, SessionID: s, Block: b},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d events, want %d: %+v", len(got), len(want), got)
+	}
+	ports := [][]driver.ListenPort{{{Port: 18765, Address: "127.0.0.1", PID: 98251, Process: "python3.15"}}, {}}
+	for i := range want {
+		g := got[i]
+		if g.Kind == driver.EventPorts {
+			if g.Ports == nil || g.Ports.Status != "ok" || !slices.Equal(g.Ports.Ports, ports[0]) {
+				t.Errorf("event %d: ports %+v, want %+v", i, g.Ports, ports[0])
+			}
+			ports = ports[1:]
+			g.Ports = nil
+		}
+		if g != want[i] {
+			t.Errorf("event %d: got %+v, want %+v", i, g, want[i])
+		}
+	}
+}
+
+// A ports reply cut short is read whole from its blob.
+func TestPortsTruncated(t *testing.T) {
+	s := newScript()
+	s.api["block.method"] = func(in []byte) (string, error) {
+		switch {
+		case bytes.Contains(in, []byte(`"ports"`)):
+			return `{"status":"partial","truncated":true,"id":7,"ports":[{"port":80,"address":"::","protocol":"tcp","first_seen_at":"x"}],"processes":[]}`, nil
+		case bytes.Contains(in, []byte(`"blob_read"`)):
+			return `{"data":"{\"status\":\"partial\",\"ports\":[{\"port\":80,\"address\":\"::\",\"protocol\":\"tcp\",\"first_seen_at\":\"x\",\"pid\":4},{\"port\":81,\"address\":\"::\",\"protocol\":\"udp\",\"first_seen_at\":\"x\"},{\"port\":82,\"address\":\"0.0.0.0\",\"protocol\":\"tcp\",\"first_seen_at\":\"x\",\"pid\":4}],\"processes\":[{\"pid\":4,\"user_id\":0,\"name\":\"node\",\"script\":\"/w/node_modules/vite/bin/vite.js\"}]}","eof":true}`, nil
+		}
+		return "", fmt.Errorf("unexpected %s", in)
+	}
+	d := New(WithRunner(s))
+	got, err := d.Ports(context.Background(), sid, blkA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []driver.ListenPort{{Port: 80, Address: "::", PID: 4, Process: "vite"}, {Port: 82, Address: "0.0.0.0", PID: 4, Process: "vite"}}
+	if got.Status != "partial" || !slices.Equal(got.Ports, want) {
+		t.Fatalf("ports = %+v", got)
 	}
 }

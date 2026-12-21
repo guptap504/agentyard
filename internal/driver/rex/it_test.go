@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"github.com/guptap504/agentyard/internal/rexattach"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -799,5 +800,64 @@ func TestITCloseWindow(t *testing.T) {
 	}
 	if _, err := s.drv.Capture(ctx, sh.ID); err == nil {
 		t.Error("the shell's block is still there")
+	}
+}
+
+// A tab's state as a real Rex reports it: OSC 9;4 progress, the bell, the
+// program in front, and the ports it listens on, as events and as the
+// process and ports methods read them.
+func TestITTabState(t *testing.T) {
+	s := startServer(t)
+	ctx := context.Background()
+	d := s.drv
+	b := s.newSession(ctx, s.label, "dev", "/bin/sh")
+	var evs events
+	stop, err := d.Watch(ctx, b.SessionID, evs.add)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	waitScreen(t, d, b.ID, "$", 10*time.Second)
+	send := func(text string) {
+		t.Helper()
+		if err := d.Write(ctx, b.ID, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(`printf '\033]9;4;1;40\033\\'` + "\r")
+	ev := evs.wait(t, 10*time.Second, "progress", blockIs(driver.EventProgress, b.ID))
+	if ev.Progress != (driver.Progress{State: "set", Percent: 40}) {
+		t.Fatalf("progress = %+v", ev.Progress)
+	}
+	send(`printf '\a'` + "\r")
+	evs.wait(t, 10*time.Second, "bell", blockIs(driver.EventBell, b.ID))
+
+	// A server in front, listening on a free port on loopback.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3 for a server")
+	}
+	send(fmt.Sprintf("python3 -m http.server %d --bind 127.0.0.1\r", port))
+	evs.wait(t, 20*time.Second, "the server in front", func(ev driver.Event) bool {
+		return ev.Kind == driver.EventProcess && ev.Block == b.ID && !ev.ForegroundSelf && strings.HasPrefix(strings.ToLower(ev.Foreground), "python")
+	})
+	ev = evs.wait(t, 20*time.Second, "its port", func(ev driver.Event) bool {
+		return ev.Kind == driver.EventPorts && ev.Block == b.ID && ev.Ports != nil && len(ev.Ports.Ports) > 0
+	})
+	if p := ev.Ports.Ports[0]; p.Port != port || p.Address != "127.0.0.1" || !strings.HasPrefix(strings.ToLower(p.Process), "python") {
+		t.Fatalf("ports = %+v", ev.Ports)
+	}
+	tp, err := d.Ports(ctx, b.SessionID, b.ID)
+	if err != nil || len(tp.Ports) != 1 || tp.Ports[0].Port != port {
+		t.Fatalf("Ports = %+v, %v", tp, err)
+	}
+	pr, err := d.Process(ctx, b.SessionID, b.ID)
+	if err != nil || !strings.HasPrefix(strings.ToLower(pr.Foreground), "python") {
+		t.Fatalf("Process = %+v, %v", pr, err)
 	}
 }

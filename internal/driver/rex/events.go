@@ -43,6 +43,63 @@ type statusRecord struct {
 	Msg   string `json:"msg"` // Rex decodes the base64 itself
 }
 
+// procDesc is a process as the terminal's process, ports and
+// process_changed describe it.
+type procDesc struct {
+	PID    int    `json:"pid"`
+	Name   string `json:"name"`
+	Argv0  string `json:"argv0"`
+	Script string `json:"script"`
+}
+
+func (p procDesc) label() string { return driver.ProcessLabel(p.Script, p.Argv0, p.Name) }
+
+// own says the foreground process p is the block's own program, nothing
+// started from it: the block's child (child, when known), a login shell
+// (argv0 "-zsh"), or a process with nothing above it in the terminal but
+// login(1) (a plain macOS tab).
+func (p procDesc) own(ancestors []procDesc, child int) bool {
+	if (child != 0 && p.PID == child) || strings.HasPrefix(p.Argv0, "-") {
+		return true
+	}
+	for _, a := range ancestors {
+		if a.Name != "login" {
+			return false
+		}
+	}
+	return child == 0 || len(ancestors) > 0
+}
+
+// portsReply is the terminal's ports method and its ports_changed event.
+type portsReply struct {
+	Status string `json:"status"`
+	Ports  []struct {
+		Port     int    `json:"port"`
+		Address  string `json:"address"`
+		Protocol string `json:"protocol"`
+		PID      int    `json:"pid"`
+	} `json:"ports"`
+	Processes []procDesc `json:"processes"`
+	Truncated bool       `json:"truncated"`
+	ID        *int64     `json:"id"`
+}
+
+// ports are the reply's TCP ports, with their processes' labels.
+func (r portsReply) ports() []driver.ListenPort {
+	names := map[int]string{}
+	for _, p := range r.Processes {
+		names[p.PID] = p.label()
+	}
+	out := []driver.ListenPort{}
+	for _, p := range r.Ports {
+		if p.Protocol != "tcp" || p.Port <= 0 {
+			continue // a protocol we don't know
+		}
+		out = append(out, driver.ListenPort{Port: p.Port, Address: p.Address, PID: p.PID, Process: names[p.PID]})
+	}
+	return out
+}
+
 // session tracks what one session stream has seen, to tell a person's
 // close from a crash.
 type sessionTrack struct {
@@ -105,6 +162,45 @@ func (d *Driver) translate(line []byte, tr *sessionTrack) (evs []driver.Event, d
 				return nil, false
 			}
 			base.Kind, base.Title = driver.EventTitle, p.Title
+			return []driver.Event{base}, false
+		case "ports_changed":
+			var p portsReply
+			if json.Unmarshal(be.Payload, &p) != nil {
+				return nil, false
+			}
+			base.Kind = driver.EventPorts
+			base.Ports = &driver.TabPorts{Status: p.Status, Ports: p.ports()}
+			return []driver.Event{base}, false
+		case "process_changed":
+			var p struct {
+				Foreground *procDesc  `json:"foreground"`
+				Ancestors  []procDesc `json:"ancestors"`
+			}
+			if json.Unmarshal(be.Payload, &p) != nil {
+				return nil, false
+			}
+			base.Kind = driver.EventProcess
+			if f := p.Foreground; f != nil {
+				base.Foreground = f.label()
+				base.ForegroundSelf = f.own(p.Ancestors, 0)
+			}
+			return []driver.Event{base}, false
+		case "progress_report":
+			var p struct {
+				State    string `json:"state"`
+				Progress *int   `json:"progress"`
+			}
+			if json.Unmarshal(be.Payload, &p) != nil || p.State == "" {
+				return nil, false
+			}
+			base.Kind = driver.EventProgress
+			base.Progress = driver.Progress{State: p.State, Percent: -1}
+			if p.Progress != nil {
+				base.Progress.Percent = min(*p.Progress, 100)
+			}
+			return []driver.Event{base}, false
+		case "bell":
+			base.Kind = driver.EventBell
 			return []driver.Event{base}, false
 		case "program_status_removed":
 			// state=clear removes a record; it never arrives as a change.

@@ -77,6 +77,8 @@ type fakeBlock struct {
 	writes      []string
 	output      []string                        // what Text reads (SetOutput); nil: the screen Capture draws
 	status      map[string]driver.ProgramStatus // OSC 7501 records by app
+	ports       []driver.ListenPort             // what its programs listen on (Listen)
+	foreground  string                          // the program in front (Foreground); "" its own
 }
 
 // NewRex returns an empty Rex server.
@@ -766,8 +768,63 @@ func (r *Rex) Process(_ context.Context, _, block string) (driver.Proc, error) {
 	} else if len(b.argv) > 0 && !b.shell {
 		p.Program = b.argv[0]
 	}
+	p.Foreground, p.ForegroundSelf = b.foreground, b.foreground == ""
+	if p.ForegroundSelf {
+		p.Foreground = p.Program
+	}
 	return p, nil
 }
+
+// Ports is what Listen last set for the block.
+func (r *Rex) Ports(_ context.Context, _, block string) (driver.TabPorts, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b := r.blocks[block]
+	if b == nil || b.closed {
+		return driver.TabPorts{}, fmt.Errorf("fake rex: block %s: %w", block, driver.ErrNoBlock)
+	}
+	return driver.TabPorts{Status: "ok", Ports: slices.Clone(b.ports)}, nil
+}
+
+// Listen is the block's programs now listening on ports (none: nothing):
+// ports_changed, as Rex sends it.
+func (r *Rex) Listen(block string, ports ...driver.ListenPort) {
+	r.mu.Lock()
+	if b := r.blocks[block]; b != nil {
+		b.ports = slices.Clone(ports)
+	}
+	r.mu.Unlock()
+	r.emit(block, driver.Event{Kind: driver.EventPorts, Ports: &driver.TabPorts{Status: "ok", Ports: slices.Clone(ports)}})
+}
+
+// Foreground is program coming to the front of the block ("": its own
+// program, the shell, is back): process_changed.
+func (r *Rex) Foreground(block, program string) {
+	r.mu.Lock()
+	own := ""
+	if b := r.blocks[block]; b != nil {
+		b.foreground = program
+		own = "login"
+		if c := cmdOf(b.argv); c != nil {
+			own = c[0]
+		}
+	}
+	r.mu.Unlock()
+	ev := driver.Event{Kind: driver.EventProcess, Foreground: program}
+	if program == "" {
+		ev.Foreground, ev.ForegroundSelf = own, true
+	}
+	r.emit(block, ev)
+}
+
+// ProgressReport is a program's OSC 9;4 in the block (percent -1: none
+// given): progress_report.
+func (r *Rex) ProgressReport(block, state string, percent int) {
+	r.emit(block, driver.Event{Kind: driver.EventProgress, Progress: driver.Progress{State: state, Percent: percent}})
+}
+
+// Bell is a program ringing the bell in the block.
+func (r *Rex) Bell(block string) { r.emit(block, driver.Event{Kind: driver.EventBell}) }
 
 // Layout lists the session's open blocks, one window each.
 func (r *Rex) Layout(_ context.Context, sessionID string) ([]driver.Window, error) {

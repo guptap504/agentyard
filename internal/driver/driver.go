@@ -11,7 +11,9 @@ package driver
 import (
 	"context"
 	"errors"
+	"net"
 	"slices"
+	"strings"
 
 	"github.com/guptap504/agentyard/internal/spec"
 )
@@ -55,6 +57,19 @@ type VM interface {
 	Exec(ctx context.Context, name string, argv []string) error
 }
 
+// SandboxPorts is a VM driver that sees and reaches a running sandbox's
+// TCP ports without changing the sandbox: its relay (package relay)
+// watches what listens inside, and dials a port there for a forward the
+// user opens. Nothing listens on the host for it.
+type SandboxPorts interface {
+	// OnPorts sets fn, called with a sandbox's listening ports whenever
+	// they change, and with none once its relay ends (the sandbox
+	// stopped).
+	OnPorts(fn func(vm string, ports []ListenPort))
+	// DialPort connects to 127.0.0.1:port inside the running sandbox.
+	DialPort(ctx context.Context, vm string, port int) (net.Conn, error)
+}
+
 // RootExec is a VM that runs the broker's own commands as root
 // (smolvm's): a staged worker workspace's chown.
 type RootExec interface {
@@ -93,6 +108,11 @@ type Block struct {
 type Proc struct {
 	Started bool   // its program is known; false while it is still starting
 	Program string // the block's own program: login (a plain tab on macOS), smolvm, nvim, …
+	// Foreground is the program in front, labelled as ListenPort.Process
+	// is ("" if none or unknown); ForegroundSelf says it's the block's
+	// own program (Program), so nothing else runs in front.
+	Foreground     string
+	ForegroundSelf bool
 	// Shell says the block runs the account's login shell with no command
 	// of its own: a plain new tab or split, as Rex's "new tab" opens.
 	Shell  bool
@@ -160,7 +180,49 @@ const (
 	// its VM stopped (rex: vm). Sent once per outage; a server that comes
 	// back with a new instance then sends EventServerRestarted.
 	EventServerGone EventKind = "server_gone"
+
+	// A tab's state, which the app shows on its tab (never a
+	// notification):
+	//   - EventPorts (ports_changed): the TCP ports its programs listen
+	//     on changed (Ports). Rex sees only the processes
+	//     under the block's own pty, so a sandbox's are the sandbox
+	//     relay's (SandboxPorts), never these.
+	//   - EventProcess (process_changed): the program in front changed
+	//     (Foreground), say from the shell to nvim.
+	//   - EventProgress (progress_report): a program's OSC 9;4 progress
+	//     (Progress).
+	//   - EventBell (bell): a program rang the bell (a burst is one).
+	EventPorts    EventKind = "ports_changed"
+	EventProcess  EventKind = "process_changed"
+	EventProgress EventKind = "progress_report"
+	EventBell     EventKind = "bell"
 )
+
+// ListenPort is one TCP port a program listens on: in a tab (Rex's
+// ports_changed), or in a sandbox (its relay's watch).
+type ListenPort struct {
+	Port    int    `json:"port"`
+	Address string `json:"address"` // the bound address: 127.0.0.1, 0.0.0.0, ::, ::1, …
+	PID     int    `json:"pid,omitempty"`
+	// Process labels the program that holds it (Rex's rule: the first of
+	// its script, argv0 and name, as a base name), "" if unknown.
+	Process string `json:"process,omitempty"`
+}
+
+// TabPorts is what a tab's programs listen on (none: nothing), and Rex's
+// status of the scan: ok, partial (some processes couldn't be looked at,
+// so a port may be missing) or unsupported.
+type TabPorts struct {
+	Status string
+	Ports  []ListenPort
+}
+
+// Progress is a program's OSC 9;4 report: State set (Percent known),
+// indeterminate, pause, error or remove (stop showing it).
+type Progress struct {
+	State   string `json:"state"`
+	Percent int    `json:"percent"` // -1: not given
+}
 
 // Event is one Rex event.
 type Event struct {
@@ -173,6 +235,13 @@ type Event struct {
 	Title     string        // for EventTitle
 	ExitCode  int           // for EventChildExited (-1 for a signal)
 	ByUser    bool          // for EventBlockClosed: closed by a person, not by its program exiting
+	Ports     *TabPorts     // for EventPorts (a pointer, so Event stays comparable)
+	// For EventProcess: the program in front, labelled as Process is,
+	// and whether it's the block's own program (its shell, or a sandbox's
+	// exec client), so nothing of its own runs in front.
+	Foreground     string
+	ForegroundSelf bool
+	Progress       Progress // for EventProgress
 }
 
 // ProgramStatus is one OSC 7501 record. ID "" is the root record, which
@@ -251,8 +320,34 @@ type Rex interface {
 	Process(ctx context.Context, sessionID, block string) (Proc, error)
 	// Layout lists the session's windows and their blocks.
 	Layout(ctx context.Context, sessionID string) ([]Window, error)
+	// Ports is what the block's programs listen on now (the events say
+	// only what changed), with the scan's status as for EventPorts.
+	Ports(ctx context.Context, sessionID, block string) (TabPorts, error)
 	// ReplaceBlock runs argv in a new block in block's place (a split
 	// beside it, then block closed for good, so it takes the whole spot),
 	// labelled label, and returns it. focus moves focus to it.
 	ReplaceBlock(ctx context.Context, sessionID, block string, argv []string, label string, focus bool) (Block, error)
+}
+
+// ProcessLabel names a process as Rex says to: the first of its script
+// (an interpreter's: vite, not node), argv0 and name, as a base name,
+// without a login shell's leading "-", an .exe or a script's extension.
+func ProcessLabel(script, argv0, name string) string {
+	for _, s := range []string{script, argv0, name} {
+		s = strings.TrimSpace(s)
+		if i := strings.LastIndexAny(s, `/\`); i >= 0 {
+			s = s[i+1:]
+		}
+		s = strings.TrimPrefix(s, "-")
+		for _, ext := range []string{".exe", ".js", ".mjs", ".cjs", ".ts", ".py"} {
+			if len(s) > len(ext) && strings.EqualFold(s[len(s)-len(ext):], ext) {
+				s = s[:len(s)-len(ext)]
+				break
+			}
+		}
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }

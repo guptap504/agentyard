@@ -836,10 +836,13 @@ type procInfo struct {
 		Code int `json:"exit_code"`
 	} `json:"last_exit"`
 	Child *struct {
+		PID   int    `json:"pid"`
 		Name  string `json:"name"`
 		Path  string `json:"path"`
 		Argv0 string `json:"argv0"`
 	} `json:"child"`
+	Foreground *procDesc  `json:"foreground"`
+	Ancestors  []procDesc `json:"ancestors"`
 }
 
 // Process reads the terminal's process method. A plain tab is the login
@@ -856,7 +859,52 @@ func (d *Driver) Process(ctx context.Context, sessionID, block string) (driver.P
 		out.Started, out.Program = true, c.Name
 		out.Shell = c.Name == "login" || strings.HasPrefix(c.Argv0, "-")
 	}
+	if f := p.Foreground; f != nil {
+		out.Foreground = f.label()
+		child := -1 // unknown: only a login shell or login(1) above it is its own
+		if p.Child != nil {
+			child = p.Child.PID
+		}
+		out.ForegroundSelf = f.own(p.Ancestors, child)
+	}
 	return out, nil
+}
+
+// Ports reads what the block's programs listen on (the terminal's ports
+// method), reading the whole list when the reply was cut short.
+func (d *Driver) Ports(ctx context.Context, sessionID, block string) (driver.TabPorts, error) {
+	var r portsReply
+	if err := d.blockCall(ctx, sessionID, block, "ports", nil, &r); err != nil {
+		return driver.TabPorts{}, err
+	}
+	if r.Truncated && r.ID != nil {
+		if whole, err := d.blobRead(ctx, sessionID, block, *r.ID); err == nil {
+			var full portsReply
+			if json.Unmarshal(whole, &full) == nil {
+				r = full
+			}
+		}
+	}
+	return driver.TabPorts{Status: r.Status, Ports: r.ports()}, nil
+}
+
+// blobRead reads a whole stored result (blob_read from offset 0 to eof).
+func (d *Driver) blobRead(ctx context.Context, session, block string, id int64) ([]byte, error) {
+	var out []byte
+	for off := 0; ; {
+		var r struct {
+			Data string `json:"data"`
+			EOF  bool   `json:"eof"`
+		}
+		if err := d.blockCall(ctx, session, block, "blob_read", map[string]any{"id": id, "offset": off, "max_bytes": formatChunk}, &r); err != nil {
+			return nil, err
+		}
+		out = append(out, r.Data...)
+		off += len(r.Data)
+		if r.EOF || r.Data == "" || len(out) > 16<<20 {
+			return out, nil
+		}
+	}
 }
 
 // Layout lists the session's windows and the blocks in each (every layer).

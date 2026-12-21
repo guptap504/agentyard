@@ -40,6 +40,7 @@ const (
 	OpGit     Op = "git"            // the project's .git changed in a way that can run a command on the host (git.guard)
 	OpSSH     Op = "ssh"            // a sandboxed agent used (or was refused) one of the user's SSH keys
 	OpCanvas  Op = "canvas"         // the agent drew on its canvas (canvas_write)
+	OpPorts   Op = "ports"          // a port the agent's programs listen on opened or closed, or a forward to it
 )
 
 // Status is what an event says about its step.
@@ -76,6 +77,20 @@ const (
 	// lists the session's tabs again. It's verbose: it tells a person
 	// nothing StepTabs doesn't, and isn't kept.
 	StepTabsChanged = "tabs.changed"
+	// StepTabState (op tabs) is a cue: what shows on the agent's tabs
+	// changed (the program in front of one, its progress, a bell, the
+	// ports its programs listen on, or the sandbox's). The app reads the
+	// agent's tab state again. Verbose, like StepTabsChanged.
+	StepTabState = "tabs.state"
+	// StepPortsChanged (op ports) is a cue from the daemon the app talks
+	// to: the agent's ports or this machine's forwards to them changed.
+	// Verbose, and never sent over a link.
+	StepPortsChanged = "ports.changed"
+	// Op ports: a port opened (Info) or closed (Info), or a forward to it
+	// opened (OK), ended or failed (Warn). Detail has "port", "process",
+	// "tab" and, for a forward, "local".
+	StepPort    = "port"
+	StepForward = "forward"
 
 	// Op task: one task's life, reported under its target agent (task.returned
 	// under its sender). Detail always has DetailTask, "from", "to", "trace".
@@ -194,9 +209,9 @@ func (e Event) Final() bool {
 
 // Spawn reports whether the event is part of bringing an agent up (or
 // building its template), rather than news about tasks, state, a stop,
-// its tabs, its use of SSH keys or its canvas.
+// its tabs, its use of SSH keys, its canvas or its ports.
 func (e Event) Spawn() bool {
-	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs && e.Op != OpSSH && e.Op != OpCanvas
+	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs && e.Op != OpSSH && e.Op != OpCanvas && e.Op != OpPorts
 }
 
 // Involves reports whether the event concerns agent: it's the event's
@@ -212,8 +227,10 @@ func (e Event) Involves(agent string) bool {
 }
 
 // Verbose reports whether the event is only shown with -v: build output,
-// and the cue that an agent's tabs changed.
-func (e Event) Verbose() bool { return e.Step == StepTemplateOutput || e.Step == StepTabsChanged }
+// and the cues that an agent's tabs, their state or its ports changed.
+func (e Event) Verbose() bool {
+	return e.Step == StepTemplateOutput || e.Step == StepTabsChanged || e.Step == StepTabState || e.Step == StepPortsChanged
+}
 
 // Str returns a string Detail value ("" if missing).
 func (e Event) Str(key string) string {

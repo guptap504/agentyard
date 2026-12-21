@@ -200,6 +200,10 @@ type Broker struct {
 	// orchestrator's agentyard_add_project, for the agent it makes.
 	asks  map[string]int
 	preOK map[string]*repoOK
+	// tabInfo is what Rex said about each block's state, by session and
+	// block (tabstate.go); tabSeeded, the sessions read once.
+	tabInfo   map[string]map[string]*tabInfo
+	tabSeeded map[string]bool
 }
 
 // New makes a broker for the mesh's local agents. Every agent starts

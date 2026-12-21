@@ -115,8 +115,12 @@ type agent struct {
 	opened   map[string]string // block ID → the agent that opened it (agentyard_open_tab)
 	opening  int
 	checking map[string]bool
-	// tabsCue is the "tabs changed" cue on its way (tabsChanged).
-	tabsCue clock.Timer
+	// tabsCue is the "tabs changed" cue on its way (tabsChanged), and
+	// stateCue the tab state's (tabstate.go). sandboxPorts are what
+	// listens in its sandbox, as its relay last said.
+	tabsCue      clock.Timer
+	stateCue     clock.Timer
+	sandboxPorts []driver.ListenPort
 
 	// rex: vm (P8): the driver for the VM's own Rex server, its server-level
 	// subscription, and the agent block a VM stop cut off (it comes back as

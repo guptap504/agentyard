@@ -533,6 +533,8 @@ func (b *Broker) watch(a *agent, sessionID string) {
 		return
 	}
 	a.stopWatch = stop
+	// What its tabs show already: the events say only what changes.
+	b.clk.AfterFunc(0, func() { b.seedTabs(a, sessionID) })
 }
 
 // onRexEvent handles a session event: Claude's own status record and the
@@ -541,6 +543,14 @@ func (b *Broker) onRexEvent(ev driver.Event) {
 	b.mu.Lock()
 	if ev.Kind == driver.EventWindowCreated || ev.Kind == driver.EventWindowClosed {
 		b.tabsChanged(ev.SessionID)
+	}
+	if isTabState(ev.Kind) {
+		b.onTabState(ev) // the agent's own tab's too (tabstate.go)
+		b.mu.Unlock()
+		return
+	}
+	if ev.Kind == driver.EventBlockClosed {
+		b.dropTab(ev.SessionID, ev.Block)
 	}
 	a := b.byBlock[ev.Block]
 	if a == nil || a.block.ID != ev.Block {
@@ -612,6 +622,7 @@ func (b *Broker) onServerEvent(ev driver.Event) {
 				resub = append(resub, a)
 			}
 		case driver.EventSessionRemoved:
+			b.dropSession(ev.SessionID)
 			// The session went with the agent's block in it, and no
 			// child_exited came first (that would have taken the block
 			// away): a person closed the session or its last tab. That's
@@ -624,6 +635,9 @@ func (b *Broker) onServerEvent(ev driver.Event) {
 				a.watching = ""
 			}
 		case driver.EventServerRestarted:
+			if a.watching != "" {
+				b.dropSession(a.watching) // every block came back as a plain shell
+			}
 			a.watching = "" // the old subscriptions are gone with the server
 			if a.block.ID != "" {
 				retab = append(retab, a)

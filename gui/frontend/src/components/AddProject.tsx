@@ -73,6 +73,7 @@ const blank = (): Settings =>
     layers: [],
     python: "",
     toolchains: null, // the dialog's own picker, above the tabs
+    warnings: null, // a new project has no plan to warn of yet
   }) as Settings;
 
 // extras are the settings the add plan doesn't carry, as labels: they're

@@ -13,6 +13,7 @@ import { GhosttyCore } from "@wterm/ghostty";
 import "@wterm/dom/css";
 import { Browser, Clipboard } from "@wailsio/runtime";
 import themeJSON from "./theme.json";
+import { Placeholders, type Line } from "./placeholders";
 import { WheelReporter } from "./wheel";
 
 const MAC = navigator.platform.startsWith("Mac");
@@ -149,6 +150,10 @@ export class TermWidget {
   private wheel = new WheelReporter();
   private fixed = new Set<string>(); // keys sent here: their key-up isn't wterm's either
   private paceTimer = 0;
+  private remainder = -1; // px under the last row, kept empty (leaveRemainder)
+  private pinned = true; // the view is at the bottom (notePinned)
+  private fitHeight = 0; // the box's height at the last fit
+  private placeholders = new Placeholders(); // kitty's Unicode image placeholders
   private disposed = false;
 
   constructor(private isAppKey: AppKeyFilter) {}
@@ -176,6 +181,7 @@ export class TermWidget {
     el.addEventListener("paste", (e) => this.onPaste(e), true);
     el.addEventListener("wheel", (e) => this.onWheel(e), { capture: true, passive: false });
     el.addEventListener("click", (e) => this.onClick(e), true);
+    el.addEventListener("scroll", () => this.notePinned(), { passive: true });
     el.addEventListener("auxclick", (e) => (e.target as Element).closest?.(".term-link") && e.preventDefault(), true);
     this.ready = this.start(el).catch((e) => console.error("terminal failed to start", e));
   }
@@ -246,6 +252,8 @@ export class TermWidget {
     };
     t._finishRender = () => {
       finish();
+      this.drawPlaceholders();
+      this.notePinned();
       if (start) {
         end = performance.now();
         cost = end - start;
@@ -424,12 +432,52 @@ export class TermWidget {
   }
 
   write(b: Uint8Array, done?: () => void) {
+    this.placeholders.feed(b);
     if (!this.term) {
       this.pending.push({ b, done });
       return;
     }
     this.term.write(b);
     done?.();
+  }
+
+  // drawPlaceholders draws the images that Unicode placeholders on screen
+  // stand for. It never breaks a paint.
+  private drawPlaceholders() {
+    const t = this.term as unknown as
+      | {
+          _charWidth?: number;
+          _rowHeight?: number;
+          renderer?: { _scrollbackRowEls?: HTMLElement[]; _scrollbackKeys?: number[]; _renderedScrollbackCount?: number; _renderedDiscardedCount?: number };
+        }
+      | undefined;
+    const core = this.core;
+    const grid = this.el?.querySelector(".term-grid");
+    if (!t || !core || !grid) return;
+    try {
+      const lines: Line[] = [];
+      // History's rows on screen (wterm makes only those), oldest first:
+      // key k is history's line k - discarded, counted from the oldest.
+      const r = t.renderer;
+      const els = r?._scrollbackRowEls ?? [];
+      const keys = r?._scrollbackKeys ?? [];
+      const count = r?._renderedScrollbackCount ?? 0;
+      const discarded = r?._renderedDiscardedCount ?? 0;
+      els.forEach((el, i) => {
+        const offset = count - 1 - (keys[i] - discarded); // from the newest
+        if (keys[i] === undefined || offset < 0) return;
+        lines.push({ el, key: "h" + keys[i], cols: core.getScrollbackLineLen(offset), cell: (c) => core.getScrollbackCell(offset, c) });
+      });
+      let row = 0;
+      for (const e of grid.children) {
+        if (e.className !== "term-row") continue;
+        const rr = row++;
+        lines.push({ el: e as HTMLElement, key: "s" + rr, cols: core.getCols(), cell: (c) => core.getCell(rr, c) });
+      }
+      this.placeholders.update(core, grid, lines, t._charWidth ?? 0, t._rowHeight ?? 0, this.cellSize(), theme.background);
+    } catch (e) {
+      console.error("image placeholders", e);
+    }
   }
 
   onData(cb: (s: string) => void) {
@@ -469,11 +517,50 @@ export class TermWidget {
 
   fit() {
     if (!this.term || !this.el?.clientWidth || !this.el.clientHeight) return; // hidden: no size
+    // At the bottom before the box changed size stays at the bottom: by now
+    // the box has its new height, so wterm, measuring, would think a
+    // shorter box was scrolled up into history and stop following output.
+    const pinned = this.pinned;
     try {
       this.term.fit();
     } catch {
       /* hidden: no size */
     }
+    this.leaveRemainder();
+    this.fitHeight = this.el.clientHeight;
+    if (pinned) {
+      const t = this.term as unknown as { _shouldScrollToBottom?: boolean; _scrollToBottom?(): void; _scheduleRender?(): void };
+      t._shouldScrollToBottom = true;
+      t._scrollToBottom?.();
+      t._scheduleRender?.();
+    }
+  }
+
+  // notePinned records whether the view is at the bottom (following
+  // output), after a paint or a scroll, while the box has a settled size.
+  private notePinned() {
+    const el = this.el;
+    if (!el?.clientHeight || el.clientHeight !== this.fitHeight) return; // resizing: wait for the fit
+    this.pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 5;
+  }
+
+  // leaveRemainder keeps the height under the last row empty, as native
+  // terminals do. wterm scrolls the screen to the bottom of its box, so the
+  // part of a row left over would show the last line of history above the
+  // screen: on the alternate screen, text from before the program started.
+  // wterm's keyboard inset (for phones' on-screen keyboards) is a spacer
+  // under the rows that its scrolling counts.
+  private leaveRemainder() {
+    const t = this.term as unknown as
+      | { rows: number; _rowHeight?: number; _setKeyboardInset?(px: number): void; _isScrolledToBottom?(): boolean; _scrollToBottom?(): void }
+      | undefined;
+    if (!t?._setKeyboardInset || !t._rowHeight || !this.el?.clientHeight) return;
+    const px = Math.max(0, Math.floor(this.el.clientHeight - t.rows * t._rowHeight));
+    if (px === this.remainder) return;
+    const bottom = t._isScrolledToBottom?.() ?? true;
+    t._setKeyboardInset(px);
+    this.remainder = px;
+    if (bottom) t._scrollToBottom?.();
   }
 
   size() {
@@ -494,6 +581,7 @@ export class TermWidget {
   dispose() {
     this.disposed = true;
     clearTimeout(this.paceTimer);
+    this.placeholders.dispose();
     this.term?.destroy();
     this.core?.dispose(); // wterm leaves a core it was given to its owner
     this.term = this.core = undefined;

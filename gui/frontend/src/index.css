@@ -165,6 +165,17 @@ p,
     inset: 6px 4px 4px 10px;
     overflow: hidden;
 }
+/* Kitty's Unicode image placeholders (term/placeholders.ts), over the rows. */
+.term-placeholders {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 1;
+    pointer-events: none;
+}
+.term-placeholders canvas {
+    position: absolute;
+}
 /* The terminal fills its pane (wterm's own .wterm style is a card:
    relative, padded, rounded, with a shadow). */
 .term-pane.wterm {

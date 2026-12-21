@@ -34,7 +34,6 @@ You drive it from a desktop app for macOS, Linux and Windows, or from a command 
 - **Download** the app for macOS, Linux or Windows from the [latest release](https://github.com/guptap504/agentyard/releases/latest). It sets the machine up on first run and updates itself from then on.
 - **Read the [wiki](https://github.com/guptap504/agentyard/wiki)**: [install](https://github.com/guptap504/agentyard/wiki/Install), [quick start](https://github.com/guptap504/agentyard/wiki/Quick-start), [the app](https://github.com/guptap504/agentyard/wiki/The-app), [isolation](https://github.com/guptap504/agentyard/wiki/Isolation), every [command](https://github.com/guptap504/agentyard/wiki/Command-line) and [setting](https://github.com/guptap504/agentyard/wiki/Configuration), what [works today](https://github.com/guptap504/agentyard/wiki/Status), and [building from source](https://github.com/guptap504/agentyard/wiki/Development).
 - **The site:** [prashgu.pt/agentyard](https://prashgu.pt/agentyard/).
-- **The design** and the proofs of concept behind it are in [PLAN.md](PLAN.md).
 
 ## Thanks
 
@@ -42,10 +41,7 @@ agentyard is built on the work of these projects and the people behind them:
 
 - **Sandboxes:** [smolvm](https://github.com/smol-machines/smolvm), [gVisor](https://gvisor.dev), the [Dev Container CLI](https://github.com/devcontainers/cli), [Docker](https://www.docker.com) and [Podman](https://podman.io).
 - **Terminals:** [Rex](https://superlogical.com) by Superlogical, [Ghostty](https://ghostty.org) and libghostty, and [wterm](https://github.com/vercel-labs/wterm).
-- **Agents:** [Claude Code](https://www.anthropic.com/claude-code) and Google's [Antigravity](https://antigravity.google) CLI.
-- **The app:** [Wails](https://wails.io), [React](https://react.dev), [Vite](https://vite.dev), [Tailwind CSS](https://tailwindcss.com), [shadcn/ui](https://ui.shadcn.com), [Base UI](https://base-ui.com), [cmdk](https://cmdk.paco.me), [Sonner](https://sonner.emilkowal.ski), [react-resizable-panels](https://github.com/bvaughn/react-resizable-panels), [Lucide](https://lucide.dev), and the [Geist](https://vercel.com/font) fonts.
 - **Go libraries:** [a2a-go](https://github.com/a2aproject/a2a-go), the [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk), [modernc.org/sqlite](https://gitlab.com/cznic/sqlite), [go-containerregistry](https://github.com/google/go-containerregistry), [yamux](https://github.com/hashicorp/yamux), [coder/websocket](https://github.com/coder/websocket), [Lip Gloss](https://github.com/charmbracelet/lipgloss), [yaml](https://github.com/yaml/go-yaml), [compress](https://github.com/klauspost/compress) and [xz](https://github.com/ulikunitz/xz).
-- **Releases:** [NSIS](https://nsis.sourceforge.io) and [AppImage](https://appimage.org).
 
 ## License
 

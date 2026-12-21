@@ -7,6 +7,11 @@
 import { Stream } from "@wailsio/runtime";
 import { Svc } from "../lib/api";
 import { TermWidget, type AppKeyFilter } from "./widget";
+import { WtermWidget } from "./widget-wterm";
+
+// Spike P17: localStorage "ay.term" picks the widget (xterm, wterm, wterm-webgl).
+const kind = localStorage.getItem("ay.term") ?? "xterm";
+const makeWidget = (k: AppKeyFilter) => (kind.startsWith("wterm") ? new WtermWidget(k, kind === "wterm-webgl") : new TermWidget(k));
 
 const MAX_PANES = 8;
 // SETTLE is how long the terminal area must keep a size before the
@@ -22,7 +27,7 @@ interface Pane {
   agent: string;
   window: string;
   el: HTMLDivElement;
-  widget: TermWidget;
+  widget: TermWidget | WtermWidget;
   id: string; // the service's terminal ID ("" until attached)
   stream?: any;
   ended: boolean;
@@ -130,7 +135,7 @@ export class TermHost {
     const el = document.createElement("div");
     el.className = "term-pane";
     this.root.appendChild(el);
-    const widget = new TermWidget(this.isAppKey);
+    const widget = makeWidget(this.isAppKey);
     widget.open(el);
     const p: Pane = { key, agent, window, el, widget, id: "", ended: false, attaching: false, closed: false, shownAt: 0 };
     widget.onData((d) => {

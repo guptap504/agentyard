@@ -171,6 +171,14 @@ p,
 .term-pane .xterm-viewport {
     background-color: transparent !important;
 }
+/* Spike P17: a wterm pane fills the pane as xterm.js does (wterm's own
+   .wterm style is a card: relative, padded, rounded, with a shadow). */
+.term-pane.wterm {
+    position: absolute;
+    padding: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
 
 /* On macOS the top bar is the system toolbar's height (52pt), so what's
    in it is centred on the window's buttons (their centre is 26pt down). */

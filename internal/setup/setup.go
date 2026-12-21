@@ -178,6 +178,8 @@ type Options struct {
 	// Userns reports Ubuntu's AppArmor userns restriction (nil: read it
 	// from /proc).
 	Userns func() bool
+	// AppArmorDir holds the host's AppArmor profiles ("": /etc/apparmor.d).
+	AppArmorDir string
 	// AgentUID finds the uid rootless Docker's container agent is here
 	// (filled with userns.AgentHostUID).
 	AgentUID func() (int, error)

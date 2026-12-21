@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -79,13 +81,33 @@ func (o Options) usernsRestricted() bool {
 	return err == nil && strings.TrimSpace(string(b)) == "1"
 }
 
-func appArmorUpgrade(home string) *Upgrade {
+// appArmorUpgrade is the admin step that lets runsc through: install
+// agentyard's profile into dir, after removing the profiles in others,
+// which attach to the same runsc (AppArmor would apply neither).
+func appArmorUpgrade(home, dir string, others []string) *Upgrade {
 	file := filepath.Join(Dir(home), "gvisor", "agentyard-runsc.apparmor")
+	ours := ourProfile(dir)
+	var cmd []string
+	for _, o := range others {
+		cmd = append(cmd, "sudo apparmor_parser -R "+o+" && sudo rm "+o)
+	}
+	cmd = append(cmd, "sudo install -m 644 "+file+" "+ours+" && sudo apparmor_parser -r "+ours)
 	return &Upgrade{
-		Command: "sudo install -m 644 " + file + " " + AppArmorProfilePath + " && sudo apparmor_parser -r " + AppArmorProfilePath,
+		Command: strings.Join(cmd, " && "),
 		Then:    "run agentyard daemon restart",
 		Gives:   "isolation in gVisor sandboxes (this lets only agentyard's runsc make user namespaces; AppArmor stays on for everything else)",
 	}
+}
+
+// otherProfilesWhy says why others keep runsc restricted ("": none).
+func otherProfilesWhy(others []string) string {
+	switch len(others) {
+	case 0:
+		return ""
+	case 1:
+		return "; " + others[0] + " is another AppArmor profile for the same runsc, and AppArmor applies neither of two profiles for one program"
+	}
+	return "; " + strings.Join(others, " and ") + " are other AppArmor profiles for the same runsc, and AppArmor applies none of several profiles for one program"
 }
 
 // ensureGVisor installs the pinned gVisor (Linux only) and checks that a
@@ -110,14 +132,19 @@ func ensureGVisor(ctx context.Context, o Options, rep *progress.Reporter, instal
 		rep.Skip(StepGVisor, "gVisor sandboxes: "+g.Why, nil)
 		return g
 	}
-	if o.usernsRestricted() && !fileExists(AppArmorProfilePath) {
-		u := appArmorUpgrade(o.Home)
+	runsc := filepath.Join(gvisorDir(o.Home), "runsc")
+	restricted := o.usernsRestricted()
+	var others []string
+	if restricted {
+		others = otherRunscProfiles(o.appArmorDir(), runsc)
+	}
+	if restricted && !fileExists(ourProfile(o.appArmorDir())) {
+		u := appArmorUpgrade(o.Home, o.appArmorDir(), others)
 		_ = writeFile(filepath.Join(Dir(o.Home), "gvisor", "agentyard-runsc.apparmor"), []byte(AppArmorProfile), 0o644)
 		g.Why, g.Upgrade = "this machine's AppArmor doesn't let unprivileged programs make user namespaces, which rootless gVisor needs", u
 		rep.Skip(StepGVisor, "gVisor sandboxes: "+g.Why+"; an admin can allow it for agentyard's runsc only: "+u.Command, map[string]any{"upgrade": u.Command})
 		return g
 	}
-	runsc := filepath.Join(gvisorDir(o.Home), "runsc")
 	if !fileExists(runsc) {
 		if !install {
 			rep.Info(StepGVisor, "gVisor "+GVisorVersion+" will be installed into "+gvisorDir(o.Home), nil)
@@ -133,10 +160,15 @@ func ensureGVisor(ctx context.Context, o Options, rep *progress.Reporter, instal
 	g.Runsc = runsc
 	if err := probeGVisor(ctx, o, g); err != nil {
 		g.Why = "a rootless gVisor sandbox didn't start here: " + err.Error()
-		if o.usernsRestricted() {
-			g.Upgrade = appArmorUpgrade(o.Home)
+		if !restricted {
+			rep.Warn(StepGVisor, "gVisor sandboxes: "+g.Why, nil)
+			return g
 		}
-		rep.Warn(StepGVisor, "gVisor sandboxes: "+g.Why, nil)
+		g.Why += otherProfilesWhy(others)
+		u := appArmorUpgrade(o.Home, o.appArmorDir(), others)
+		_ = writeFile(filepath.Join(Dir(o.Home), "gvisor", "agentyard-runsc.apparmor"), []byte(AppArmorProfile), 0o644)
+		g.Upgrade = u
+		rep.Warn(StepGVisor, "gVisor sandboxes: "+g.Why+"; an admin can fix it: "+u.Command, map[string]any{"upgrade": u.Command})
 		return g
 	}
 	rep.OK(StepGVisor, "gVisor "+GVisorVersion+": rootless sandboxes run here (systrap)", map[string]any{"runsc": runsc})
@@ -154,16 +186,36 @@ func probeGVisor(ctx context.Context, o Options, g *GVisor) error {
 	}
 	out, err := o.Run(ctx, g.Runsc, "--root", root, "--rootless", "--network=none", "do", "true")
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg == "" {
-			msg = err.Error()
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			out = append(append(out, '\n'), ee.Stderr...) // runsc says why on stderr
 		}
-		if i := strings.LastIndex(msg, "\n"); i >= 0 {
-			msg = msg[i+1:]
+		if msg := runscError(string(out)); msg != "" {
+			return errors.New(msg)
 		}
-		return errors.New(msg)
+		return err
 	}
 	return nil
+}
+
+// glogPrefix starts a runsc log line: "W1221 15:04:05.000000  1234 file.go:12] ".
+var glogPrefix = regexp.MustCompile(`^[IWEF]\d{4} [\d:.]+\s+\d+ \S+:\d+\] `)
+
+// runscError is the line of runsc's output that says what went wrong:
+// the last that says anything, without its log prefix, kept short.
+func runscError(out string) string {
+	lines := strings.Split(out, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(glogPrefix.ReplaceAllString(strings.TrimSpace(lines[i]), ""))
+		if l == "" || strings.HasPrefix(l, "exit status ") {
+			continue
+		}
+		if r := []rune(l); len(r) > 200 {
+			l = string(r[:199]) + "…"
+		}
+		return l
+	}
+	return ""
 }
 
 // installGVisor fetches the pinned release and unpacks the files

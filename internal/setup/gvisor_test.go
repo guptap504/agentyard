@@ -8,7 +8,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -42,6 +44,7 @@ func gvisorOptions(t *testing.T, release []byte, restricted bool, probe error) (
 		Home: t.TempDir(), GOOS: "linux", GOARCH: "amd64", HTTP: srv.Client(),
 		GVisorAssets: map[string]asset{"linux/amd64": {srv.URL + "/gvisor.tar.zstd", hex.EncodeToString(sum[:]), int64(len(release))}},
 		Userns:       func() bool { return restricted },
+		AppArmorDir:  t.TempDir(),
 		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
 			ran = append(ran, name+" "+strings.Join(args, " "))
 			return []byte("Error: re-executing self: permission denied\n"), probe
@@ -73,12 +76,9 @@ func TestEnsureGVisorInstallsAndProbes(t *testing.T) {
 // Under Ubuntu's AppArmor restriction with no profile for runsc, setup
 // downloads nothing and shows the admin step; a probe that fails says why.
 func TestEnsureGVisorShowsTheAppArmorStep(t *testing.T) {
-	if fileExists(AppArmorProfilePath) {
-		t.Skip("this machine has the profile")
-	}
 	o, ran := gvisorOptions(t, gvisorRelease(t), true, nil)
 	g := ensureGVisor(context.Background(), o, progress.NewReporter(progress.SinkFunc(func(progress.Event) {}), "setup", progress.OpSetup, nil), true)
-	if g.Ready() || g.Upgrade == nil || !strings.Contains(g.Upgrade.Command, "apparmor_parser -r "+AppArmorProfilePath) {
+	if g.Ready() || g.Upgrade == nil || !strings.Contains(g.Upgrade.Command, "apparmor_parser -r "+ourProfile(o.AppArmorDir)) || strings.Contains(g.Upgrade.Command, " -R ") {
 		t.Fatalf("%+v", g)
 	}
 	if b, err := os.ReadFile(filepath.Join(Dir(o.Home), "gvisor", "agentyard-runsc.apparmor")); err != nil || !strings.Contains(string(b), "userns,") {
@@ -108,4 +108,144 @@ func gvisorAssetsFor(t *testing.T, run func(context.Context, string, ...string) 
 			}
 			return run(ctx, name, args...)
 		}
+}
+
+// appArmorFixture is an /etc/apparmor.d: Ubuntu's home tunables,
+// agentyard's profile, and others.
+func appArmorFixture(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	base := map[string]string{
+		"tunables/home":          "@{HOMEDIRS}=/home/\n@{HOME}=@{HOMEDIRS}/*/ /root/\n",
+		"tunables/home.d/ubuntu": "# extra homes\n@{HOMEDIRS}+=/srv/homes/\n",
+		"agentyard-runsc":        AppArmorProfile,
+		"usr.bin.man":            "profile man /usr/bin/man flags=(attach_disconnected) {\n  /usr/bin/man mr,\n}\n",
+		"usr.local.bin.runsc":    "profile runsc /usr/local/bin/runsc {\n  userns,\n}\n",
+		"unprivileged_userns":    "profile unprivileged_userns {\n  audit deny capability,\n}\n",
+	}
+	for k, v := range files {
+		base[k] = v
+	}
+	for name, body := range base {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// A profile that attaches to agentyard's runsc beside agentyard's own
+// (AppArmor then applies neither) is found by its attachment, with the
+// tunables' variables, or by an old agentyard name; unrelated, disabled
+// and attachment-less profiles aren't.
+func TestOtherRunscProfiles(t *testing.T) {
+	const runsc = "/home/me/.agentyard/runtime/gvisor/20261214/runsc"
+	dir := appArmorFixture(t, map[string]string{
+		"smolmesh-runsc":     "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile smolmesh-runsc @{HOME}/**/runtime/gvisor/*/runsc flags=(unconfined) {\n  userns,\n}\n",
+		"hand-runsc":         "# by hand\n/home/*/.agentyard/runtime/gvisor/{20261214,20250101}/runsc flags=(unconfined) {\n  userns,\n}\n",
+		"old-copy":           "profile agentyard-runsc-old /opt/elsewhere/runsc {\n}\n",
+		"srv-only":           "profile srv @{HOMEDIRS}/*/x/runsc {\n}\n",
+		"gone-runsc":         "profile gone /home/*/**/runsc {\n}\n",
+		"disable/gone-runsc": "",
+		"unknown-var":        "profile odd @{nosuchvar}/runsc {\n}\n",
+	})
+	got := otherRunscProfiles(dir, runsc)
+	want := []string{filepath.Join(dir, "hand-runsc"), filepath.Join(dir, "old-copy"), filepath.Join(dir, "smolmesh-runsc")}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	// HOMEDIRS gains /srv/homes/ from home.d.
+	if got := otherRunscProfiles(dir, "/srv/homes/me/x/runsc"); !slices.Contains(got, filepath.Join(dir, "srv-only")) || slices.Contains(got, filepath.Join(dir, "hand-runsc")) {
+		t.Errorf("home.d: %v", got)
+	}
+	if got := otherRunscProfiles(appArmorFixture(t, nil), runsc); len(got) != 0 {
+		t.Errorf("only agentyard's: %v", got)
+	}
+	if got := otherRunscProfiles(filepath.Join(dir, "missing"), runsc); got != nil {
+		t.Errorf("no dir: %v", got)
+	}
+}
+
+func TestAttachMatches(t *testing.T) {
+	vars := map[string][]string{"HOMEDIRS": {"/home/"}, "HOME": {"@{HOMEDIRS}/*/", "/root/"}}
+	for _, c := range []struct {
+		glob, path string
+		want       bool
+	}{
+		{"@{HOME}/**/runtime/gvisor/*/runsc", "/home/me/.agentyard/runtime/gvisor/1/runsc", true},
+		{"@{HOME}/**/runtime/gvisor/*/runsc", "/root/.agentyard/runtime/gvisor/1/runsc", true},
+		{"@{HOME}/**/runtime/gvisor/*/runsc", "/tmp/x/runtime/gvisor/1/runsc", false},
+		{"@{HOME}/**/runtime/gvisor/*/runsc", "/home/me/.agentyard/runtime/gvisor/1/2/runsc", false},
+		{"/home/*/runsc", "/home/me/a/runsc", false},
+		{"/home/?e/runsc", "/home/me/runsc", true},
+		{"/home/[a-m]e/runsc", "/home/me/runsc", true},
+		{"/opt/{a,b{c,d}}/runsc", "/opt/bd/runsc", true},
+		{"/opt/a,b/runsc", "/opt/a,b/runsc", true},
+		{"/opt/x.y/runsc", "/opt/xzy/runsc", false},
+		{"@{missing}/runsc", "/x/runsc", false},
+	} {
+		if got := attachMatches(c.glob, vars, c.path); got != c.want {
+			t.Errorf("%s ~ %s: %v, want %v", c.glob, c.path, got, c.want)
+		}
+	}
+}
+
+// runsc's reason is on its stderr, often after log lines or before an
+// empty one: setup shows that line, not the exit status.
+func TestRunscError(t *testing.T) {
+	for out, want := range map[string]string{
+		"Error executing inside namespace: re-executing self: fork/exec /proc/self/exe: permission denied\n\n": "Error executing inside namespace: re-executing self: fork/exec /proc/self/exe: permission denied",
+		"W1221 15:04:05.123456  4242 main.go:12] creating container: no such file\n":                           "creating container: no such file",
+		"\n  \nexit status 128\n": "",
+		"":                        "",
+		strings.Repeat("x", 300):  strings.Repeat("x", 199) + "…",
+	} {
+		if got := runscError(out); got != want {
+			t.Errorf("runscError(%.40q) = %q, want %q", out, got, want)
+		}
+	}
+}
+
+// A probe that fails says runsc's own error (from its stderr), and under
+// the userns restriction with an older profile for the same runsc, the
+// admin step removes that profile before installing agentyard's.
+func TestEnsureGVisorNamesTheOtherProfile(t *testing.T) {
+	dir := appArmorFixture(t, map[string]string{
+		"smolmesh-runsc": "profile smolmesh-runsc @{HOME}/**/runtime/gvisor/*/runsc flags=(unconfined) {\n  userns,\n}\n",
+	})
+	o, _ := gvisorOptions(t, gvisorRelease(t), true, nil)
+	o.AppArmorDir = dir
+	o.Run = func(context.Context, string, ...string) ([]byte, error) {
+		return nil, &exec.ExitError{Stderr: []byte("Error executing inside namespace: re-executing self: fork/exec /proc/self/exe: permission denied\n")}
+	}
+	var warned []progress.Event
+	g := ensureGVisor(context.Background(), o, progress.NewReporter(progress.SinkFunc(func(e progress.Event) {
+		if e.Status == progress.Warn {
+			warned = append(warned, e)
+		}
+	}), "setup", progress.OpSetup, nil), true)
+	old := filepath.Join(dir, "smolmesh-runsc")
+	if g.Ready() || !strings.Contains(g.Why, "fork/exec /proc/self/exe: permission denied") || !strings.Contains(g.Why, old+" is another AppArmor profile") {
+		t.Fatalf("why: %q", g.Why)
+	}
+	want := "sudo apparmor_parser -R " + old + " && sudo rm " + old + " && sudo install -m 644 "
+	if g.Upgrade == nil || !strings.HasPrefix(g.Upgrade.Command, want) || !strings.HasSuffix(g.Upgrade.Command, "sudo apparmor_parser -r "+ourProfile(dir)) {
+		t.Fatalf("upgrade: %+v", g.Upgrade)
+	}
+	if len(warned) != 1 || !strings.Contains(warned[0].Msg, g.Upgrade.Command) {
+		t.Errorf("warning: %+v", warned)
+	}
+
+	// With no profile of agentyard's yet, installing it alone would make
+	// two: the step removes the old one first.
+	os.Remove(ourProfile(dir))
+	o.Home = t.TempDir()
+	g = ensureGVisor(context.Background(), o, progress.NewReporter(progress.SinkFunc(func(progress.Event) {}), "setup", progress.OpSetup, nil), true)
+	if g.Upgrade == nil || !strings.HasPrefix(g.Upgrade.Command, want) {
+		t.Fatalf("no profile yet: %+v", g.Upgrade)
+	}
 }

@@ -50,7 +50,7 @@ func TestApplyBuildsBoundElements(t *testing.T) {
 		t.Fatalf("arrow starts at x=%v", x)
 	}
 	if got := sc.Describe(); !strings.Contains(got, `rectangle api "API server" at (100,80) 170x80 fill #a5d8ff`) ||
-		!strings.Contains(got, `arrow a1 "SQL" api -> db`) || strings.Contains(got, "api-label") {
+		!strings.Contains(got, `arrow a1 api -> db "SQL"`) || strings.Contains(got, "api-label") {
 		t.Fatalf("describe:\n%s", got)
 	}
 }
@@ -88,12 +88,26 @@ func TestDeleteTakesLabelAndBindings(t *testing.T) {
 	if a1["endBinding"] != nil {
 		t.Fatal("the arrow is still bound to db")
 	}
-	if _, err := sc.Apply(Ops{Add: []Shape{{ID: "db", Type: "rectangle"}}}, now); err == nil {
-		t.Fatal("a deleted id was reused")
-	}
 	// The tombstone stays, so the deletion wins a merge.
-	if e := sc.byID()["db"]; e == nil || !e.Deleted() {
+	tomb := sc.byID()["db"]
+	if tomb == nil || !tomb.Deleted() {
 		t.Fatal("no tombstone")
+	}
+	// The id may be used again: the new element wins over the tombstone
+	// in a merge, whichever side holds which.
+	old := Element{}
+	for k, v := range tomb {
+		old[k] = v
+	}
+	if _, err := sc.Apply(Ops{Add: []Shape{{ID: "db", Type: "rectangle", Text: s("DB again")}}}, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range [][]Element{Merge(sc.Elements, []Element{old}), Merge([]Element{old}, sc.Elements)} {
+		for _, e := range m {
+			if e.ID() == "db" && e.Deleted() {
+				t.Fatal("the tombstone won over the new db")
+			}
+		}
 	}
 }
 
@@ -234,5 +248,52 @@ func TestIndicesAreExcalidraws(t *testing.T) {
 			t.Fatalf("index %q after %q", k, prev)
 		}
 		prev = k
+	}
+}
+
+// The agent changes one shape while the user, in the app, moves another:
+// each keeps the other's change.
+func TestAgentUpdateKeepsUsersEdit(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := Update(dir, func(sc *Scene) error {
+		_, err := sc.Apply(Ops{Add: []Shape{
+			{ID: "api", Type: "rectangle", X: f(0), Y: f(0), Text: s("API")},
+			{ID: "note", Type: "rectangle", X: f(0), Y: f(300), Text: s("a note")},
+		}}, now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The app's copy, before the agent's change.
+	app, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The agent renames api.
+	if _, err := Update(dir, func(sc *Scene) error {
+		_, err := sc.Apply(Ops{Update: []Shape{{ID: "api", Text: s("API v2")}}}, now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The user moves the note in the app (Excalidraw bumps its version),
+	// and the app saves its whole copy: api in it is the old one.
+	for _, e := range app.Elements {
+		if e.ID() == "note" {
+			e["x"], e["version"], e["versionNonce"] = 500.0, float64(e.Version()+3), float64(nonce())
+		}
+	}
+	merged, err := Update(dir, func(sc *Scene) error {
+		sc.Elements = Merge(sc.Elements, app.Elements)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := merged.Get("note"); n.num("x") != 500 {
+		t.Error("the user's move was lost")
+	}
+	if l, _ := merged.Get("api-label"); l.str("text") != "API v2" {
+		t.Errorf("the agent's rename was lost: %q", l.str("text"))
 	}
 }

@@ -1,8 +1,10 @@
 package canvas
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -66,6 +68,17 @@ func shapeOf(s *Scene, e Element) Shape {
 	if l := e.str("link"); l != "" {
 		sh.Link = ptr(l)
 	}
+	if e.Type() == "arrow" {
+		st, en := e.str("startArrowhead") != "", e.str("endArrowhead") != ""
+		switch {
+		case st && en:
+			sh.Head = ptr("both")
+		case st:
+			sh.Head = ptr("start")
+		case !en:
+			sh.Head = ptr("none")
+		}
+	}
 	return sh
 }
 
@@ -98,12 +111,15 @@ func bounds(els []Element) (minX, minY, maxX, maxY float64, ok bool) {
 	return minX, minY, maxX, maxY, true
 }
 
-// Describe is the scene as lines of text, for a model to read: one line a
-// shape, with its id, label, place and links.
+// Describe is the scene as lines of text, for a model to read: one line
+// a shape, with its id, label, place and size; a frame's shapes indented
+// under it; then the arrows, as from -> to.
 //
-//	canvas version 41: 4 shapes in (0,0)-(620,300)
-//	rectangle api "API server" at (100,80) 180x70 fill #a5d8ff
-//	arrow a1 api -> db "SQL"
+//	canvas version 41: 3 shapes, 1 arrow, in (0,0)-(620,300)
+//	frame be "Backend" at (300,0) 320x300
+//	  rectangle api "API server" at (340,40) 180x80 fill #a5d8ff
+//	rectangle web "Web app" at (0,40) 160x80
+//	arrow web->api web -> api "HTTPS"
 func (s *Scene) Describe() string {
 	shapes := s.Shapes()
 	var b strings.Builder
@@ -111,57 +127,124 @@ func (s *Scene) Describe() string {
 		fmt.Fprintf(&b, "canvas version %d: empty\n", s.SceneVersion())
 		return b.String()
 	}
-	minX, minY, maxX, maxY, _ := bounds(s.Live())
-	fmt.Fprintf(&b, "canvas version %d: %d shapes in (%s,%s)-(%s,%s)\n", s.SceneVersion(), len(shapes),
-		num(minX), num(minY), num(maxX), num(maxY))
+	var frames, loose, lines []Shape
+	in := map[string][]Shape{}
+	isFrame := map[string]bool{}
 	for _, sh := range shapes {
-		b.WriteString(sh.Type + " " + sh.ID)
+		if sh.Type == "frame" || sh.Type == "magicframe" {
+			isFrame[sh.ID] = true
+		}
+	}
+	for _, sh := range shapes {
+		switch {
+		case sh.Type == "arrow" || sh.Type == "line":
+			lines = append(lines, sh)
+		case isFrame[sh.ID]:
+			frames = append(frames, sh)
+		case sh.Frame != nil && isFrame[*sh.Frame]:
+			in[*sh.Frame] = append(in[*sh.Frame], sh)
+		default:
+			loose = append(loose, sh)
+		}
+	}
+	minX, minY, maxX, maxY, _ := bounds(s.Live())
+	fmt.Fprintf(&b, "canvas version %d: %s, %s, in (%s,%s)-(%s,%s)\n", s.SceneVersion(),
+		count(len(shapes)-len(lines), "shape"), count(len(lines), "arrow"), num(minX), num(minY), num(maxX), num(maxY))
+	for _, f := range frames {
+		describeLine(&b, f, "", true)
+		for _, sh := range in[f.ID] {
+			describeLine(&b, sh, "  ", false)
+		}
+	}
+	for _, sh := range loose {
+		describeLine(&b, sh, "", true)
+	}
+	for _, sh := range lines {
+		describeLine(&b, sh, "", true)
+	}
+	return b.String()
+}
+
+func count(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return strconv.Itoa(n) + " " + what + "s"
+}
+
+// describeLine is one shape's line; frame says whether to name its frame
+// (not when it's indented under it).
+func describeLine(b *strings.Builder, sh Shape, indent string, frame bool) {
+	b.WriteString(indent + sh.Type + " " + sh.ID)
+	if sh.From != nil && sh.To != nil {
+		fmt.Fprintf(b, " %s -> %s", *sh.From, *sh.To)
 		if sh.Text != nil {
 			b.WriteString(" " + strconv.Quote(*sh.Text))
 		}
-		if sh.From != nil && sh.To != nil {
-			fmt.Fprintf(&b, " %s -> %s", *sh.From, *sh.To)
-		} else {
-			fmt.Fprintf(&b, " at (%s,%s)", num(*sh.X), num(*sh.Y))
-			if sh.W != nil {
-				fmt.Fprintf(&b, " %sx%s", num(*sh.W), num(*sh.H))
-			}
-			if len(sh.Points) > 0 {
-				ps := make([]string, len(sh.Points))
-				for i, p := range sh.Points {
-					ps[i] = "(" + num(p[0]) + "," + num(p[1]) + ")"
-				}
-				b.WriteString(" points " + strings.Join(ps, " "))
-			}
+	} else {
+		if sh.Text != nil {
+			b.WriteString(" " + strconv.Quote(*sh.Text))
 		}
-		for _, kv := range [][2]*string{{ptr("fill"), sh.Fill}, {ptr("stroke"), sh.Stroke}, {ptr("style"), sh.Style}, {ptr("in frame"), sh.Frame}, {ptr("link"), sh.Link}} {
-			if kv[1] != nil {
-				b.WriteString(" " + *kv[0] + " " + *kv[1])
+		fmt.Fprintf(b, " at (%s,%s)", num(*sh.X), num(*sh.Y))
+		if sh.W != nil {
+			fmt.Fprintf(b, " %sx%s", num(*sh.W), num(*sh.H))
+		}
+		if len(sh.Points) > 0 {
+			ps := make([]string, len(sh.Points))
+			for i, p := range sh.Points {
+				ps[i] = "(" + num(p[0]) + "," + num(p[1]) + ")"
 			}
+			b.WriteString(" points " + strings.Join(ps, " "))
 		}
-		switch sh.Type {
-		case "freedraw":
-			b.WriteString(" (a freehand stroke)")
-		case "image":
-			b.WriteString(" (an image)")
-		case "embeddable", "iframe":
-			b.WriteString(" (an embedded page: the app doesn't load it)")
-		}
-		b.WriteString("\n")
 	}
-	return b.String()
+	if !frame {
+		sh.Frame = nil
+	}
+	for _, kv := range []struct {
+		k string
+		v *string
+	}{{"fill", sh.Fill}, {"stroke", sh.Stroke}, {"style", sh.Style}, {"head", sh.Head}, {"in frame", sh.Frame}, {"link", sh.Link}} {
+		if kv.v != nil {
+			b.WriteString(" " + kv.k + " " + *kv.v)
+		}
+	}
+	switch sh.Type {
+	case "freedraw":
+		b.WriteString(" (a freehand stroke)")
+	case "image":
+		b.WriteString(" (an image)")
+	case "embeddable", "iframe":
+		b.WriteString(" (an embedded page: the app doesn't load it)")
+	}
+	b.WriteString("\n")
 }
 
 func round(f float64) float64 { return math.Round(f) }
 
 func num(f float64) string { return strconv.FormatFloat(math.Round(f), 'f', -1, 64) }
 
+// Limits on one element and one file of a scene that's shown: past
+// them, the app isn't given it.
+const (
+	maxElementBytes = 256 << 10 // an element as JSON: its text, its points
+	maxFileBytes    = 4 << 20   // an image, as its data URL
+)
+
 // Sanitize makes a scene the guest wrote safe to show: it drops links
-// that aren't http(s), embedded pages (they'd load whatever the agent
-// names), and image files that aren't plain raster data URLs. It returns
-// what it dropped, for a note.
+// that aren't http(s) or mailto, embedded pages (they'd load whatever the
+// agent names), image files that aren't plain raster data URLs, and
+// elements and files past the size limits. It returns what it dropped,
+// for a note. What it drops is only left out of what the app is shown:
+// the file keeps it, and a merge of the app's copy doesn't delete it.
 func (s *Scene) Sanitize() []string {
 	var notes []string
+	s.Elements = slices.DeleteFunc(s.Elements, func(e Element) bool {
+		if data, err := json.Marshal(e); err != nil || len(data) > maxElementBytes {
+			notes = append(notes, "the element "+e.ID()+" (too big)")
+			return true
+		}
+		return false
+	})
 	for _, e := range s.Elements {
 		if l := e.str("link"); l != "" && !safeLink(l) {
 			e["link"] = nil
@@ -177,10 +260,13 @@ func (s *Scene) Sanitize() []string {
 		m, _ := f.(map[string]any)
 		mime, _ := m["mimeType"].(string)
 		data, _ := m["dataURL"].(string)
-		ok := false
-		for _, t := range []string{"image/png", "image/jpeg", "image/webp", "image/gif"} {
-			if mime == t && strings.HasPrefix(data, "data:"+t+";base64,") {
-				ok = true
+		ok := len(data) <= maxFileBytes
+		if ok {
+			ok = false
+			for _, t := range []string{"image/png", "image/jpeg", "image/webp", "image/gif"} {
+				if mime == t && strings.HasPrefix(data, "data:"+t+";base64,") {
+					ok = true
+				}
 			}
 		}
 		if !ok {

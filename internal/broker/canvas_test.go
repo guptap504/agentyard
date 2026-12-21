@@ -42,6 +42,25 @@ func TestCanvasTools(t *testing.T) {
 		!strings.Contains(err.Error(), "already an element") {
 		t.Fatalf("duplicate id: %v", err)
 	}
+	// A Mermaid flowchart is drawn and laid out; read shows it in text.
+	r = h.mustCall("backend", wire.MethodCanvasWrite, map[string]any{"mermaid": "flowchart LR\n web[Web] -->|HTTPS| gw[Gateway]\n subgraph be [Backend]\n gw --> svc[Orders]\n end"})
+	if len(r["added"].([]any)) != 6 {
+		t.Fatalf("mermaid write = %v", r)
+	}
+	got = h.mustCall("backend", wire.MethodCanvasRead, nil)
+	for _, want := range []string{`frame be "Backend"`, `  rectangle gw "Gateway"`, `arrow web->gw web -> gw "HTTPS"`} {
+		if !strings.Contains(got["text"].(string), want) {
+			t.Errorf("read lacks %q:\n%s", want, got["text"])
+		}
+	}
+	// Bad Mermaid says why, and changes nothing.
+	before := got["version"]
+	if _, err := h.call("backend", wire.MethodCanvasWrite, map[string]any{"mermaid": "sequenceDiagram\n a->>b: x"}); err == nil || !strings.Contains(err.Error(), "only flowcharts") {
+		t.Fatalf("sequence diagram: %v", err)
+	}
+	if v := h.mustCall("backend", wire.MethodCanvasRead, nil)["version"]; v != before {
+		t.Fatalf("a failed write changed the version: %v -> %v", before, v)
+	}
 	// Another agent's canvas is its own.
 	other := h.mustCall("frontend", wire.MethodCanvasRead, map[string]any{"format": "json"})
 	if other["shapes"] != nil {

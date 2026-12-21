@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -41,15 +42,26 @@ type Shape struct {
 	Size   *float64     `json:"font_size,omitempty"`
 	Frame  *string      `json:"frame,omitempty"` // the frame it's in
 	Link   *string      `json:"link,omitempty"`  // an http(s) link
+	// Head is an arrow's heads: end (the default), start, both or none.
+	Head *string `json:"head,omitempty"`
+
+	// dir is the layout direction of a frame's contents (Mermaid's
+	// direction inside a subgraph): "" is the diagram's.
+	dir string
 }
 
 // Ops is one canvas_write: shapes to add, shapes to change, ids to
-// delete; clear deletes everything first.
+// delete; clear deletes everything first. Mermaid is a flowchart whose
+// nodes, edges and subgraphs are added as shapes, arrows and frames.
+// Shapes added without x and y are laid out (layout.go), in Direction
+// (down, the default, right, up or left).
 type Ops struct {
-	Clear  bool     `json:"clear,omitempty"`
-	Delete []string `json:"delete,omitempty"`
-	Add    []Shape  `json:"add,omitempty"`
-	Update []Shape  `json:"update,omitempty"`
+	Clear     bool     `json:"clear,omitempty"`
+	Delete    []string `json:"delete,omitempty"`
+	Add       []Shape  `json:"add,omitempty"`
+	Update    []Shape  `json:"update,omitempty"`
+	Mermaid   string   `json:"mermaid,omitempty"`
+	Direction string   `json:"direction,omitempty"`
 }
 
 // Result is what a write did.
@@ -58,15 +70,49 @@ type Result struct {
 	Added   []string `json:"added,omitempty"`
 	Updated []string `json:"updated,omitempty"`
 	Deleted []string `json:"deleted,omitempty"`
+	// Notes are what was done differently from what was asked (a nested
+	// subgraph flattened, Mermaid syntax skipped).
+	Notes []string `json:"notes,omitempty"`
 }
 
+// Directions a layout may go in.
+var directions = []string{"", "down", "right", "up", "left"}
+
+// MaxIDLen and MaxText bound what a write may give.
+const (
+	MaxIDLen = 80
+	MaxText  = 4000
+)
+
 var shapeTypes = []string{"rectangle", "ellipse", "diamond", "text", "arrow", "line", "frame"}
+
+var heads = []string{"end", "start", "both", "none"}
 
 // Apply makes the changes in ops, bumping every changed element's version
 // so that they win over the copy the app holds.
 func (s *Scene) Apply(ops Ops, now time.Time) (Result, error) {
 	ed := &editor{s: s, now: now.UnixMilli()}
 	var r Result
+	if !slices.Contains(directions, ops.Direction) {
+		return r, fmt.Errorf("direction must be down, right, up or left")
+	}
+	add := ops.Add
+	if strings.TrimSpace(ops.Mermaid) != "" {
+		m, err := ParseMermaid(ops.Mermaid)
+		if err != nil {
+			return r, err
+		}
+		add = append(m.Shapes, add...)
+		if ops.Direction == "" {
+			ops.Direction = m.Direction
+		}
+		r.Notes = append(r.Notes, m.Notes...)
+	}
+	for _, sh := range append(slices.Clone(add), ops.Update...) {
+		if err := checkShape(sh); err != nil {
+			return r, err
+		}
+	}
 	if ops.Clear {
 		for _, e := range s.Live() {
 			ed.del(e)
@@ -80,7 +126,13 @@ func (s *Scene) Apply(ops Ops, now time.Time) (Result, error) {
 		ed.deleteWithLinks(e)
 		r.Deleted = append(r.Deleted, id)
 	}
-	for i, sh := range ops.Add {
+	// Frames before what's in them, and shapes before the arrows that
+	// join them, whatever order they came in.
+	add = addOrder(add)
+	if err := ed.layout(add, ops.Direction); err != nil {
+		return r, err
+	}
+	for i, sh := range add {
 		if err := ed.add(sh, i); err != nil {
 			return r, fmt.Errorf("add %s: %v", or(sh.ID, "#"+strconv.Itoa(i)), err)
 		}
@@ -101,6 +153,7 @@ type editor struct {
 	s      *Scene
 	now    int64
 	lastID string
+	fixed  map[int]bool // while laying out: the shapes in add that have their places
 }
 
 // touch marks e changed.
@@ -285,9 +338,18 @@ func (ed *editor) add(sh Shape, i int) error {
 	if _, live := ed.s.Get(sh.ID); live {
 		return fmt.Errorf("there's already an element %q: update it, or delete it first", sh.ID)
 	}
-	if old, ok := ed.s.byID()[sh.ID]; ok && old.Deleted() {
-		return fmt.Errorf("%q was deleted, and ids aren't reused: pick another", sh.ID)
+	// A deleted id may be used again: the new element starts past the
+	// tombstone's version, so it wins over it in every merge.
+	var past int64
+	if old, ok := ed.s.byID()[sh.ID]; ok {
+		past = old.Version()
+		ed.s.Elements = slices.DeleteFunc(ed.s.Elements, func(e Element) bool { return e.ID() == sh.ID })
 	}
+	defer func() {
+		if e, ok := ed.s.Get(sh.ID); ok && past > 0 {
+			e["version"] = float64(past + 1)
+		}
+	}()
 	if err := checkLink(sh.Link); err != nil {
 		return err
 	}
@@ -307,6 +369,7 @@ func (ed *editor) add(sh Shape, i int) error {
 		e["startArrowhead"], e["endArrowhead"] = nil, nil
 		if sh.Type == "arrow" {
 			e["endArrowhead"], e["elbowed"] = "arrow", false
+			setHead(e, sh.Head)
 		} else {
 			e["polygon"] = false
 		}
@@ -323,19 +386,7 @@ func (ed *editor) add(sh Shape, i int) error {
 		ed.lastID = sh.ID
 		return nil
 	default: // rectangle, ellipse, diamond, frame
-		w, h := 160.0, 80.0
-		if text != "" && sh.Type != "frame" {
-			tw, th := textSize(text, size)
-			// The text area Excalidraw leaves inside an ellipse or a
-			// diamond is smaller than the shape's box.
-			k := map[string]float64{"ellipse": math.Sqrt2, "diamond": 2}[sh.Type]
-			k = max(k, 1)
-			w, h = max(w, tw*k+2*padding), max(h, th*k+2*padding)
-		}
-		if sh.Type == "frame" {
-			w, h = 400, 300
-		}
-		w, h = val(sh.W, w), val(sh.H, h)
+		w, h := shapeSize(sh)
 		x, y := ed.place(sh, w, h)
 		e = ed.base(sh.ID, sh.Type, x, y, w, h)
 		if sh.Type == "rectangle" {
@@ -350,9 +401,9 @@ func (ed *editor) add(sh Shape, i int) error {
 		}
 	}
 	ed.style(e, sh)
-	if sh.Frame != nil {
-		if _, ok := ed.s.Get(*sh.Frame); !ok {
-			return fmt.Errorf("there's no frame %q", *sh.Frame)
+	if sh.Frame != nil && *sh.Frame != "" {
+		if err := ed.checkFrame(e, *sh.Frame); err != nil {
+			return err
 		}
 		e["frameId"] = *sh.Frame
 	}
@@ -536,11 +587,14 @@ func (ed *editor) update(sh Shape) error {
 	if sh.Frame != nil {
 		e["frameId"] = nil
 		if *sh.Frame != "" {
-			if _, ok := ed.s.Get(*sh.Frame); !ok {
-				return fmt.Errorf("there's no frame %q", *sh.Frame)
+			if err := ed.checkFrame(e, *sh.Frame); err != nil {
+				return err
 			}
 			e["frameId"] = *sh.Frame
 		}
+	}
+	if e.Type() == "arrow" && sh.Head != nil {
+		setHead(e, sh.Head)
 	}
 	switch e.Type() {
 	case "arrow", "line":
@@ -624,19 +678,163 @@ func (ed *editor) reroute(e Element) {
 	}
 }
 
+// shapeSize is the size a new rectangle, ellipse, diamond or frame gets:
+// what it's given, else big enough for its label.
+func shapeSize(sh Shape) (w, h float64) {
+	w, h = 160.0, 80.0
+	if text := val(sh.Text, ""); text != "" && sh.Type != "frame" {
+		tw, th := textSize(text, val(sh.Size, defaultFont))
+		// The text area Excalidraw leaves inside an ellipse or a
+		// diamond is smaller than the shape's box.
+		k := map[string]float64{"ellipse": math.Sqrt2, "diamond": 2}[sh.Type]
+		k = max(k, 1)
+		w, h = max(w, tw*k+2*padding), max(h, th*k+2*padding)
+	}
+	if sh.Type == "frame" {
+		w, h = 400, 300
+	}
+	return val(sh.W, w), val(sh.H, h)
+}
+
+// checkFrame checks that e may go in frame id: frames don't nest.
+func (ed *editor) checkFrame(e Element, id string) error {
+	f, ok := ed.s.Get(id)
+	if !ok || f.Type() != "frame" {
+		return fmt.Errorf("there's no frame %q", id)
+	}
+	if e.Type() == "frame" {
+		return fmt.Errorf("frames don't go in frames")
+	}
+	return nil
+}
+
+// setHead sets an arrow's heads (nil: leave them).
+func setHead(e Element, head *string) {
+	if head == nil {
+		return
+	}
+	start, end := any(nil), any("arrow")
+	switch *head {
+	case "start":
+		start, end = "arrow", nil
+	case "both":
+		start = "arrow"
+	case "none":
+		end = nil
+	}
+	e["startArrowhead"], e["endArrowhead"] = start, end
+}
+
+// checkShape checks what a write gives for one shape, before anything
+// changes.
+func checkShape(sh Shape) error {
+	name := or(sh.ID, "a shape")
+	if len(sh.ID) > MaxIDLen || strings.ContainsFunc(sh.ID, unicode.IsControl) {
+		return fmt.Errorf("%.40q: an id is at most %d characters, with no control characters", sh.ID, MaxIDLen)
+	}
+	if sh.Text != nil && utf8.RuneCountInString(*sh.Text) > MaxText {
+		return fmt.Errorf("%s: its text is longer than %d characters", name, MaxText)
+	}
+	if len(sh.Points) > maxPoints {
+		return fmt.Errorf("%s: more than %d points", name, maxPoints)
+	}
+	if sh.Head != nil && !slices.Contains(heads, *sh.Head) {
+		return fmt.Errorf("%s: head must be end, start, both or none", name)
+	}
+	if sh.Style != nil && !slices.Contains([]string{"solid", "dashed", "dotted"}, *sh.Style) {
+		return fmt.Errorf("%s: style must be solid, dashed or dotted", name)
+	}
+	for _, c := range []*string{sh.Fill, sh.Stroke} {
+		if c != nil && !safeColour(*c) {
+			return fmt.Errorf("%s: %.40q isn't a colour (#rgb, #rrggbb or a name such as transparent)", name, *c)
+		}
+	}
+	for _, v := range []*float64{sh.X, sh.Y, sh.W, sh.H, sh.Size} {
+		if v != nil && (math.IsNaN(*v) || math.Abs(*v) > maxCoord) {
+			return fmt.Errorf("%s: a number is out of range", name)
+		}
+	}
+	if (sh.W != nil && *sh.W <= 0) || (sh.H != nil && *sh.H <= 0) || (sh.Size != nil && (*sh.Size < 4 || *sh.Size > 400)) {
+		return fmt.Errorf("%s: sizes must be positive (font_size 4 to 400)", name)
+	}
+	return nil
+}
+
+// Limits on a shape's numbers and points.
+const (
+	maxCoord  = 1e6
+	maxPoints = 2000
+)
+
+// safeColour is a CSS hex colour or a plain colour name.
+func safeColour(c string) bool {
+	if len(c) == 0 || len(c) > 30 {
+		return false
+	}
+	if c[0] == '#' {
+		n := len(c) - 1
+		if n != 3 && n != 4 && n != 6 && n != 8 {
+			return false
+		}
+		for _, r := range c[1:] {
+			if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, r := range c {
+		if r < 'a' || r > 'z' {
+			return false
+		}
+	}
+	return true
+}
+
+// addOrder puts frames first and arrows and lines last, keeping the
+// order within each, so that what an element names exists when it's
+// added.
+func addOrder(add []Shape) []Shape {
+	rank := func(sh Shape) int {
+		switch sh.Type {
+		case "frame":
+			return 0
+		case "arrow", "line":
+			return 2
+		}
+		return 1
+	}
+	out := slices.Clone(add)
+	slices.SortStableFunc(out, func(a, b Shape) int { return rank(a) - rank(b) })
+	return out
+}
+
 func checkLink(l *string) error {
 	if l == nil || *l == "" {
 		return nil
 	}
 	if !safeLink(*l) {
-		return fmt.Errorf("a link must be an http or https URL")
+		return fmt.Errorf("a link must be an http, https or mailto URL")
 	}
 	return nil
 }
 
+// safeLink is an http(s) URL with a host, or a mailto one.
 func safeLink(l string) bool {
+	if len(l) > 2048 || strings.ContainsFunc(l, unicode.IsControl) {
+		return false
+	}
 	u, err := url.Parse(l)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		return u.Host != ""
+	case "mailto":
+		return u.Opaque != ""
+	}
+	return false
 }
 
 func val[T any](p *T, def T) T {

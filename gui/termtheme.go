@@ -19,7 +19,7 @@ var termThemeJSON []byte
 // colors the app draws, at once and on the program's machine.
 var termTheme = mustTermTheme(termThemeJSON)
 
-// ansi is the xterm.js theme's names for palette colors 0 to 15.
+// ansi is theme.json's names for palette colors 0 to 15.
 var ansi = []string{"black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
 	"brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"}
 

@@ -1,8 +1,8 @@
 // Wheel scrolling for a program that reads the mouse (Claude Code's
-// fullscreen renderer, less, vim with mouse=a): xterm.js sends one wheel
-// report per wheel event, whatever its size, and damps small trackpad
-// deltas to 30%, so a swipe that would scroll a shell's scrollback a page
-// moves such a program a few lines. Native terminals (kitty, Ghostty) send
+// fullscreen renderer, less, vim with mouse=a): web terminals (xterm.js,
+// wterm) send one wheel report per wheel event, whatever its size, so a
+// swipe that would scroll a shell's scrollback a page moves such a program
+// a few lines. Native terminals (kitty, Ghostty) send
 // a report per line scrolled; this does the same.
 
 // SGR mouse buttons: 64 is wheel up, 65 wheel down; modifiers add 4

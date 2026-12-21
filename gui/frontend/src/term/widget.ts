@@ -1,16 +1,20 @@
-// The terminal widget: xterm.js with WebGL (spike P15 compared it with
-// ghostty-web; xterm.js won on keys, scrolling and idle CPU). Everything
+// The terminal widget: wterm's DOM renderer on the Ghostty core
+// (libghostty-vt in WebAssembly). Spike P18 compared it with xterm.js:
+// it adds the kitty keyboard protocol, kitty graphics, OSC 8 links, OSC 52
+// and correct graphemes (emoji, flags, Indic scripts). Everything
 // widget-specific is here, so swapping it is one file.
-import { Terminal, type ITheme } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import { WebglAddon } from "@xterm/addon-webgl";
-
-// lostContexts counts WebGL context losses, for the test hook.
-export let lostContexts = 0;
-import { Unicode11Addon } from "@xterm/addon-unicode11";
-import "@xterm/xterm/css/xterm.css";
+//
+// A few things reach into wterm's internals (input, _charWidth,
+// _rowHeight, _collectWindowSizeQueries): the version is pinned in
+// package.json, and each use says why.
+import { WTerm } from "@wterm/dom";
+import { GhosttyCore } from "@wterm/ghostty";
+import "@wterm/dom/css";
+import { Browser, Clipboard } from "@wailsio/runtime";
 import themeJSON from "./theme.json";
-import { WheelReporter, namesSGR } from "./wheel";
+import { WheelReporter } from "./wheel";
+
+const MAC = navigator.platform.startsWith("Mac");
 
 // FONT is the text font, then Nerd Font symbols for the icons programs
 // draw from the private use area (nvim's file icons, prompts, powerline
@@ -21,208 +25,406 @@ import { WheelReporter, namesSGR } from "./wheel";
 export const FONT =
   '"SF Mono", Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", "Geist Mono Variable", "agentyard-symbols", "Symbols Nerd Font Mono", "Symbols Nerd Font", monospace, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"';
 
-// live terminals, to redraw once the icon font is in.
-const live = new Set<Terminal>();
-
 // The icon font: the private use areas, plus the few Nerd Font icons
 // outside them (power symbols, heart, bolt, the octicon/material ones).
+// The DOM renderer picks it up by itself once it loads.
 const symbols = new FontFace("agentyard-symbols", "url(/fonts/symbols)", {
   unicodeRange: "U+E000-F8FF, U+F0000-FFFFD, U+100000-10FFFD, U+23FB-23FE, U+2B58, U+2665, U+26A1",
 });
 document.fonts.add(symbols);
-symbols.load().then(
-  () => live.forEach((t) => t.clearTextureAtlas()),
-  () => {}, // no Nerd Font installed: icons stay as boxes, as in any terminal without one
-);
+symbols.load().catch(() => {}); // no Nerd Font installed: icons stay as boxes, as in any terminal without one
 
 // The terminal stays dark in both app themes: Claude Code draws dark
 // highlight bars whatever the terminal says, so a light terminal looks
 // patchy. theme.json is also what the app gives Rex (gui/term.go), which
 // answers programs' color queries from it.
-export const theme: ITheme = themeJSON;
+export const theme: Record<string, string> = themeJSON;
+const ANSI = [
+  "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+  "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
+];
+const hex = (s: string) => parseInt(s.replace("#", ""), 16);
 
-// quietReports keeps the terminal from answering programs' queries. Every
+// quiet keeps the terminal from answering programs' queries. Every
 // terminal here shows a Rex block, and Rex, the program's terminal on its
 // own machine, answers them itself at once: the device attributes, cursor
-// and status reports, its version, modes and settings, and the colors,
-// from the theme the app gives it (gui/term.go). Rex passes the queries
-// on to the app as well, and an answer from here would come after Rex's,
-// over ssh, and reach the program as typed input. A program's own color
-// changes (OSC 4, 10, 11 and 12 with a color) still apply here.
-function quietReports(t: Terminal) {
-  const p = t.parser;
-  const quiet = () => true; // handled: xterm.js's own handler doesn't answer
-  for (const id of [
-    { final: "c" }, // DA1
-    { prefix: ">", final: "c" }, // DA2
-    { prefix: "=", final: "c" }, // DA3
-    { final: "n" }, // DSR: status, cursor position
-    { prefix: "?", final: "n" }, // DEC DSR
-    { prefix: ">", final: "q" }, // XTVERSION
-    { intermediates: "$", final: "p" }, // DECRQM, ANSI modes
-    { prefix: "?", intermediates: "$", final: "p" }, // DECRQM, DEC modes
-  ])
-    p.registerCsiHandler(id, quiet);
-  p.registerDcsHandler({ intermediates: "$", final: "q" }, quiet); // DECRQSS
-  // OSC 10, 11, 12: "?" asks, and one OSC can ask for the next ones too
-  // (10;?;? asks for 10 and 11). OSC 4: index;? pairs.
-  for (const id of [10, 11, 12]) p.registerOscHandler(id, (d) => d.split(";").every((x) => x === "?"));
-  p.registerOscHandler(4, (d) => {
-    const v = d.split(";");
-    return v.length % 2 === 0 && v.every((x, i) => i % 2 === 0 || x === "?");
-  });
+// and status reports, its version, modes and settings, the kitty keyboard
+// flags, the colors (from the theme the app gives it, gui/term.go) and
+// the window's size in pixels (from the cell size Resize gives it). Rex
+// passes the queries on to the app as well, and an answer from here would
+// come after Rex's, over ssh, and reach the program as typed input. A
+// program's own color changes still apply here.
+function quiet(core: GhosttyCore, term: WTerm) {
+  const read = core.getResponse.bind(core);
+  core.getResponse = () => {
+    while (read() !== null) {
+      /* Rex answered */
+    }
+    return null;
+  };
+  // wterm answers CSI 14 t and 16 t (pixel sizes) itself, outside the core.
+  (term as unknown as { _collectWindowSizeQueries: () => number[] })._collectWindowSizeQueries = () => [];
 }
 
 // isAppKey says whether a key is one of the app's shortcuts, which must
 // never reach the program.
 export type AppKeyFilter = (e: KeyboardEvent) => boolean;
 
+// The keys Option+key means on a US layout (Option as Meta: the key's own
+// character, not the one macOS composes, as kitty and Ghostty send with
+// option-as-alt), unshifted and shifted.
+const KEYS: Record<string, [string, string]> = {
+  Minus: ["-", "_"], Equal: ["=", "+"], BracketLeft: ["[", "{"], BracketRight: ["]", "}"], Backslash: ["\\", "|"],
+  Semicolon: [";", ":"], Quote: ["'", '"'], Comma: [",", "<"], Period: [".", ">"], Slash: ["/", "?"],
+  Backquote: ["`", "~"], Space: [" ", " "],
+};
+"1234567890".split("").forEach((d, i) => (KEYS["Digit" + d] = [d, "!@#$%^&*()"[i]]));
+"abcdefghijklmnopqrstuvwxyz".split("").forEach((c) => (KEYS["Key" + c.toUpperCase()] = [c, c.toUpperCase()]));
+
+// URL is a plain URL in the text, for ⌘-click (OSC 8 links are wterm's
+// own <a> elements).
+const URL_RE = /\b(?:https?:\/\/|mailto:)[^\s<>"'`]+/g;
+
+// openable is a URL the app hands the system browser: web and mail only,
+// never file: or a custom scheme a program printed.
+export function openable(u: string): string | null {
+  try {
+    const p = new URL(u);
+    return p.protocol === "http:" || p.protocol === "https:" || p.protocol === "mailto:" ? p.href : null;
+  } catch {
+    return null;
+  }
+}
+
+// trimURL drops the punctuation a sentence puts after a URL, and a closing
+// bracket with no opening one in it.
+export function trimURL(u: string): string {
+  for (;;) {
+    const last = u[u.length - 1];
+    if (".,;:!?'\"".includes(last)) u = u.slice(0, -1);
+    else if (last === ")" && (u.match(/\(/g)?.length ?? 0) < (u.match(/\)/g)?.length ?? 0)) u = u.slice(0, -1);
+    else if (last === "]" && !u.includes("[")) u = u.slice(0, -1);
+    else return u;
+  }
+}
+
+// urlAtOffset is the plain URL in text that covers offset, or null.
+export function urlAtOffset(text: string, offset: number): string | null {
+  for (const m of text.matchAll(URL_RE)) {
+    const u = trimURL(m[0]);
+    if (offset >= m.index! && offset < m.index! + u.length) return u;
+  }
+  return null;
+}
+
+interface Input {
+  positionTextarea(): void;
+  syncInputPosition(): void;
+  encodeKey(k: { key: string; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }): string | null;
+  sendPaste(text: string): void;
+}
+
 export class TermWidget {
-  t: Terminal;
-  private fitter = new FitAddon();
-  private sendFn?: (s: string) => void;
-  private retry = 0; // the WebGL retry after a lost context
+  private el?: HTMLElement;
+  private term?: WTerm;
+  private core?: GhosttyCore;
+  private ready?: Promise<void>;
+  private pending: { b: Uint8Array; done?: () => void }[] = [];
+  private dataCb?: (s: string) => void;
+  private resizeCb?: (cols: number, rows: number) => void;
+  private clipCb?: (text: string) => void;
   private wheel = new WheelReporter();
-  private sgrMouse = false; // the program asked for SGR mouse reports (1006)
+  private fixed = new Set<string>(); // keys sent here: their key-up isn't wterm's either
   private disposed = false;
 
-  constructor(isAppKey: AppKeyFilter) {
-    this.t = new Terminal({
-      fontFamily: FONT,
-      fontSize: 13,
-      lineHeight: 1.15,
-      theme,
-      scrollback: 10000, // rexattach.History: what an attach paints
-      allowProposedApi: true,
-      rescaleOverlappingGlyphs: true, // a two-cell-wide icon in a one-cell slot
-      macOptionIsMeta: true,
-      cursorBlink: true,
-    });
-    live.add(this.t);
-    quietReports(this.t);
-    this.t.loadAddon(this.fitter);
-    this.t.loadAddon(new Unicode11Addon());
-    this.t.unicode.activeVersion = "11";
-    // Which mouse encoding the program asked for: DECSET/DECRST 1006.
-    // false lets xterm.js apply the mode as well.
-    this.t.parser.registerCsiHandler({ prefix: "?", final: "h" }, (ps) => ((this.sgrMouse ||= namesSGR(ps)), false));
-    this.t.parser.registerCsiHandler({ prefix: "?", final: "l" }, (ps) => ((this.sgrMouse &&= !namesSGR(ps)), false));
-    this.t.attachCustomWheelEventHandler((e) => this.onWheel(e));
-    this.t.attachCustomKeyEventHandler((e) => {
-      if (isAppKey(e)) return false; // the app's, not the program's
-      // Shift+Enter: neither widget speaks the kitty keyboard protocol, so
-      // send what Claude Code reads as a newline without it (ESC CR).
-      if (e.key === "Enter" && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (e.type === "keydown") this.sendFn?.("\x1b\r");
-        return false;
-      }
-      return true;
-    });
-  }
-
-  // onWheel scrolls a program that has the screen to itself by the lines
-  // the wheel moved, not one step per event (wheel.ts). The main screen's
-  // scrollback is xterm.js's own. false: handled here.
-  private onWheel(e: WheelEvent): boolean {
-    const mouse = this.t.modes.mouseTrackingMode !== "none";
-    const alt = this.t.buffer.active.type === "alternate";
-    if (e.shiftKey || !this.sendFn || (mouse ? !this.sgr() : !alt)) return true;
-    const screen = this.t.element?.querySelector(".xterm-screen")?.getBoundingClientRect();
-    if (!screen || screen.height <= 0) return true;
-    e.preventDefault();
-    const n = this.wheel.lines(e, screen.height / this.t.rows, this.t.rows);
-    if (n === 0) return false;
-    if (mouse) {
-      const col = Math.min(this.t.cols, Math.max(1, Math.floor(((e.clientX - screen.left) / screen.width) * this.t.cols) + 1));
-      const row = Math.min(this.t.rows, Math.max(1, Math.floor(((e.clientY - screen.top) / screen.height) * this.t.rows) + 1));
-      this.sendFn(this.wheel.reports(n, col, row, e));
-    } else {
-      // No mouse: arrow keys, as xterm.js sends, one per line.
-      const arrow = "\x1b" + (this.t.modes.applicationCursorKeysMode ? "O" : "[") + (n < 0 ? "A" : "B");
-      this.sendFn(arrow.repeat(Math.abs(n)));
-    }
-    return false;
-  }
-
-  // sgr: the program reads SGR mouse reports. xterm.js knows its active
-  // encoding (internal, so read with care); the modes seen are the fallback.
-  private sgr(): boolean {
-    const enc = (this.t as unknown as { _core?: { coreMouseService?: { activeEncoding?: string } } })._core?.coreMouseService?.activeEncoding;
-    return typeof enc === "string" ? enc === "SGR" : this.sgrMouse;
-  }
+  constructor(private isAppKey: AppKeyFilter) {}
 
   open(el: HTMLElement) {
-    this.t.open(el);
-    this.webgl(3);
+    this.el = el;
+    const s = el.style;
+    s.setProperty("--term-font-family", FONT);
+    s.setProperty("--term-font-size", "13px");
+    s.setProperty("--term-line-height", "1.15");
+    s.setProperty("--term-bg", theme.background);
+    s.setProperty("--term-fg", theme.foreground);
+    s.setProperty("--term-cursor", theme.cursor);
+    s.setProperty("--term-selection-bg", theme.selectionBackground);
+    ANSI.forEach((k, i) => s.setProperty(`--term-color-${i}`, theme[k]));
+    // Caught on the way down, before wterm's own handlers.
+    el.addEventListener("keydown", (e) => this.onKey(e), true);
+    el.addEventListener(
+      "keyup",
+      (e) => {
+        if (this.fixed.delete(e.code)) e.stopPropagation();
+      },
+      true,
+    );
+    el.addEventListener("wheel", (e) => this.onWheel(e), { capture: true, passive: false });
+    el.addEventListener("click", (e) => this.onClick(e), true);
+    el.addEventListener("auxclick", (e) => (e.target as Element).closest?.(".term-link") && e.preventDefault(), true);
+    this.ready = this.start(el).catch((e) => console.error("terminal failed to start", e));
   }
 
-  // webgl draws with WebGL. WebKit can drop a page's WebGL contexts (the
-  // window hidden behind others for a while, sleep, GPU memory); a lost
-  // one draws nothing, so it's replaced, and after a few losses the DOM
-  // renderer draws instead.
-  private webgl(tries: number) {
-    if (tries <= 0) {
-      console.warn("WebGL keeps losing its context: the DOM renderer draws instead");
+  private async start(el: HTMLElement) {
+    const core = await GhosttyCore.load({ scrollbackLines: 10000 }); // rexattach.History: what an attach paints
+    if (this.disposed) return core.dispose();
+    const term = new WTerm(el, {
+      core,
+      autoResize: false, // the host fits the pane on screen, once its box settles (host.ts)
+      cursorBlink: true,
+      onData: (d) => this.dataCb?.(d),
+      onBinary: (b) => this.dataCb?.(Array.from(b, (c) => String.fromCharCode(c)).join("")),
+      onResize: (c, r) => this.resizeCb?.(c, r),
+      onClipboardWrite: (t) => this.clipCb?.(t),
+    });
+    quiet(core, term);
+    await term.init();
+    // wterm moves its input textarea to the cursor only on keys and while
+    // composing, and the textarea counts in the scroll height: after a
+    // clear that drops the history, it's left far below the screen, and
+    // with an image on screen (wterm then scrolls to the scroll height) the
+    // terminal shows only empty space. Moved after every paint, it's never
+    // stale (and IME text starts at the cursor).
+    const input = this.inputOf(term);
+    if (input?.positionTextarea) input.syncInputPosition = () => input.positionTextarea();
+    if (this.disposed) {
+      term.destroy();
+      return core.dispose();
+    }
+    term.setThemeColors({
+      foreground: hex(theme.foreground),
+      background: hex(theme.background),
+      cursor: hex(theme.cursor),
+      palette: ANSI.map((k) => hex(theme[k])),
+    });
+    this.core = core;
+    this.term = term;
+    this.fit();
+    for (const { b, done } of this.pending.splice(0)) {
+      term.write(b);
+      done?.();
+    }
+  }
+
+  private input(): Input | undefined {
+    return this.term && this.inputOf(this.term);
+  }
+
+  private inputOf(t: WTerm): Input | undefined {
+    return (t as unknown as { input?: Input }).input;
+  }
+
+  private onKey(e: KeyboardEvent) {
+    if (!this.term || e.isComposing) return;
+    // ⌘A selects the terminal's text, history too (not the page's).
+    if (MAC && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key === "a") {
+      e.preventDefault();
+      e.stopPropagation();
+      void this.term.selectAll();
       return;
     }
-    try {
-      const gl = new WebglAddon();
-      gl.onContextLoss(() => {
-        lostContexts++;
-        gl.dispose(); // the DOM renderer takes over at once
-        if (this.disposed) return;
-        this.retry = window.setTimeout(() => {
-          this.webgl(tries - 1);
-          this.t.refresh(0, this.t.rows - 1);
-        }, 1000);
-      });
-      this.t.loadAddon(gl);
-    } catch (e) {
-      console.warn("WebGL unavailable: the DOM renderer draws instead", e);
+    if (this.isAppKey(e)) {
+      e.stopPropagation(); // the app's, or macOS's (⌘C and ⌘V go to the Edit menu)
+      return;
+    }
+    if (!MAC && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (e.code === "KeyC" || e.code === "KeyV")) {
+      // Copy and paste on Linux and Windows, as their terminals do: through
+      // the system clipboard, which works in every web view. Ctrl+Shift+C
+      // with nothing selected is the program's.
+      const sel = e.code === "KeyC" ? this.term.getSelectionText() : null;
+      if (e.code === "KeyC" && !sel) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (sel) void Clipboard.SetText(sel);
+      else void Clipboard.Text().then((t) => t && this.input()?.sendPaste(t));
+      return;
+    }
+    const seq = this.keyFix(e);
+    if (seq === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    this.fixed.add(e.code);
+    this.term.clearSelection();
+    this.dataCb?.(seq);
+  }
+
+  // keyFix is what to send in place of wterm's encoding, or null:
+  // - Option as Meta on a Mac: wterm sends ESC + the character macOS
+  //   composes (ESC å for Option+A; in kitty mode its code point, CSI
+  //   229;3u). This sends the key's own, encoded as wterm would.
+  // - Shift+Enter without the kitty protocol: ESC CR, what Claude Code
+  //   reads as a newline (wterm sends CSI 13;2u, which a plain shell prints).
+  private keyFix(e: KeyboardEvent): string | null {
+    if (e.metaKey) return null;
+    const kitty = this.core?.kittyKeyboardFlags() ?? 0;
+    if (e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.altKey) return kitty ? null : "\x1b\r";
+    const k = KEYS[e.code];
+    if (!MAC || !e.altKey || e.ctrlKey || !k) return null;
+    return this.input()?.encodeKey({ key: k[e.shiftKey ? 1 : 0], ctrlKey: false, altKey: true, shiftKey: e.shiftKey, metaKey: false }) ?? null;
+  }
+
+  // onWheel: in a program that has the screen (the alternate screen, or
+  // mouse tracking on), a report per line the wheel moved (wheel.ts):
+  // wterm sends one per event, and nothing on the alternate screen without
+  // mouse tracking, where native terminals send arrow keys. The main
+  // screen's history is wterm's own to scroll.
+  private onWheel(e: WheelEvent) {
+    const c = this.core;
+    if (!c || !this.term || !this.dataCb || e.shiftKey) return;
+    const tracking = c.mouseTracking() !== 0;
+    if (!tracking && !c.usingAltScreen()) return;
+    if (tracking && c.mouseEncoding() !== "sgr") return; // the others: wterm's own
+    const { cols, rows } = this.term;
+    const { w, h } = this.cell();
+    if (!(h > 0)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const n = this.wheel.lines(e, h, rows);
+    if (n === 0) return;
+    if (tracking) {
+      const r = this.grid().getBoundingClientRect();
+      const col = Math.min(cols, Math.max(1, Math.floor((e.clientX - r.left) / w) + 1));
+      const row = Math.min(rows, Math.max(1, Math.floor((e.clientY - r.top) / h) + 1));
+      this.dataCb(this.wheel.reports(n, col, row, e));
+    } else {
+      this.dataCb(("\x1b" + (c.cursorKeysApp() ? "O" : "[") + (n < 0 ? "A" : "B")).repeat(Math.abs(n)));
     }
   }
 
-  // text is what the screen shows, a line per row (for the test hook).
+  // grid is the element the rows are in: the live screen's top left is its
+  // top left when scrolled to the bottom (where a program on the alternate
+  // screen always is).
+  private grid(): HTMLElement {
+    const rows = this.el!.querySelectorAll<HTMLElement>(".term-row");
+    return rows.length >= (this.term?.rows ?? 0) && rows.length > 0 ? rows[rows.length - (this.term?.rows ?? 1)] : this.el!;
+  }
+
+  // onClick opens a link with ⌘-click (Ctrl-click elsewhere) in the system
+  // browser: an OSC 8 link, or a plain URL under the pointer.
+  private onClick(e: MouseEvent) {
+    if (!(MAC ? e.metaKey : e.ctrlKey) || e.button !== 0) return;
+    const a = (e.target as Element).closest?.("a.term-link") as HTMLAnchorElement | null;
+    const url = openable(a ? a.href : (this.urlAt(e.clientX, e.clientY) ?? ""));
+    if (!a && !url) return;
+    e.preventDefault(); // a link is never followed in the app's own page
+    e.stopPropagation();
+    if (url) void Browser.OpenURL(url);
+  }
+
+  // urlAt is the plain URL at a point on screen, or null.
+  private urlAt(x: number, y: number): string | null {
+    const r = document.caretRangeFromPoint?.(x, y);
+    const row = r?.startContainer.parentElement?.closest(".term-row");
+    if (!r || !row) return null;
+    let off = 0;
+    const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n && n !== r.startContainer; n = w.nextNode()) off += n.textContent?.length ?? 0;
+    return urlAtOffset(row.textContent ?? "", off + r.startOffset);
+  }
+
+  // cell is a character cell's size in CSS pixels (wterm measures it).
+  private cell(): { w: number; h: number } {
+    const t = this.term as unknown as { _charWidth?: number; _rowHeight?: number } | undefined;
+    return { w: t?._charWidth ?? 0, h: t?._rowHeight ?? 0 };
+  }
+
+  // cellSize is a cell's size in whole pixels, for Rex to answer programs
+  // that ask for it (0, 0 before the terminal has measured).
+  cellSize() {
+    const { w, h } = this.cell();
+    return { w: w > 0 ? Math.max(1, Math.round(w)) : 0, h: h > 0 ? Math.max(1, Math.round(h)) : 0 };
+  }
+
+  // text is what the screen shows, a line per row (for the test hook): the
+  // live screen, as the program drew it.
   text(): string {
-    const b = this.t.buffer.active;
+    const c = this.core;
+    if (!c || !this.term) return "";
     const out: string[] = [];
-    for (let y = 0; y < this.t.rows; y++) out.push(b.getLine(b.viewportY + y)?.translateToString(true) ?? "");
+    for (let y = 0; y < c.getRows(); y++) {
+      let line = "";
+      for (let x = 0; x < c.getCols(); x++) {
+        const cell = c.getCell(y, x);
+        if (cell.width === 0) continue; // the second half of a wide character
+        line += cell.chars ?? (cell.char ? String.fromCodePoint(cell.char) : " ");
+      }
+      out.push(line.trimEnd());
+    }
     return out.join("\n").replace(/\n+$/, "");
   }
 
   write(b: Uint8Array, done?: () => void) {
-    this.t.write(b, done);
+    if (!this.term) {
+      this.pending.push({ b, done });
+      return;
+    }
+    this.term.write(b);
+    done?.();
   }
 
   onData(cb: (s: string) => void) {
-    this.t.onData(cb);
-    this.sendFn = cb;
+    this.dataCb = cb;
   }
 
   onResize(cb: (cols: number, rows: number) => void) {
-    this.t.onResize(({ cols, rows }) => cb(cols, rows));
+    this.resizeCb = cb;
+  }
+
+  // onClipboard is a program's OSC 52 copy; the host decides whether it
+  // reaches the clipboard.
+  onClipboard(cb: (text: string) => void) {
+    this.clipCb = cb;
+  }
+
+  // find highlights query's matches, history too; "" clears them. next and
+  // prev move to the next and previous match.
+  find(query: string, caseSensitive = false) {
+    if (query) this.term?.search(query, { caseSensitive });
+    else this.term?.clearSearch();
+  }
+
+  findNext() {
+    return this.term?.findNext() ?? false;
+  }
+
+  findPrevious() {
+    return this.term?.findPrevious() ?? false;
+  }
+
+  onFind(cb: (count: number, active: number, searching: boolean) => void) {
+    void this.ready?.then(() => {
+      if (this.term) this.term.onSearchChange = (s) => cb(s.count, s.activeIndex, s.searching);
+    });
   }
 
   fit() {
+    if (!this.term || !this.el?.clientWidth || !this.el.clientHeight) return; // hidden: no size
     try {
-      this.fitter.fit();
+      this.term.fit();
     } catch {
       /* hidden: no size */
     }
   }
 
   size() {
-    return { cols: this.t.cols, rows: this.t.rows };
+    return { cols: this.term?.cols ?? 80, rows: this.term?.rows ?? 24 };
+  }
+
+  // whenReady resolves once the terminal is up (its core loaded, its font
+  // measured), or failed to start.
+  whenReady(): Promise<void> {
+    return this.ready ?? Promise.resolve();
   }
 
   focus() {
-    this.t.focus();
+    if (this.term) this.term.focus();
+    else void this.ready?.then(() => this.term?.focus());
   }
 
   dispose() {
     this.disposed = true;
-    clearTimeout(this.retry);
-    live.delete(this.t);
-    this.t.dispose();
+    this.term?.destroy();
+    this.core?.dispose(); // wterm leaves a core it was given to its owner
+    this.term = this.core = undefined;
   }
 }

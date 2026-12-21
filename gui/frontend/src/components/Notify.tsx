@@ -4,6 +4,7 @@ import { Svc, on, type Task } from "@/lib/api";
 import { act } from "@/lib/act";
 import { actionOf, isTextEditKey, label, type Action } from "@/lib/keys";
 import { updateLine } from "./UpdateStatus";
+import { findInTerminal } from "./TermArea";
 import {
   agents,
   attention,
@@ -137,6 +138,9 @@ export function runAction(a: Action) {
     case "back":
       back();
       break;
+    case "find":
+      findInTerminal();
+      break;
     case "new-shell": {
       const v = getState().view;
       const ag = v.kind === "agent" ? agents().find((x) => x.address === v.agent) : undefined;
@@ -186,7 +190,7 @@ export function useShortcuts() {
       e.stopPropagation();
       runAction(a);
     };
-    window.addEventListener("keydown", onKey, true); // capture: before xterm
+    window.addEventListener("keydown", onKey, true); // capture: before the terminal
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 }

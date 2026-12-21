@@ -45,6 +45,7 @@ export class TermHost {
     private isAppKey: AppKeyFilter,
   ) {
     this.ro = new ResizeObserver(() => {
+      this.shown?.widget.holdBottom();
       clearTimeout(this.settle);
       this.settle = window.setTimeout(() => this.fitShown(false), SETTLE);
     });

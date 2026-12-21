@@ -536,6 +536,23 @@ export class TermWidget {
     }
   }
 
+  // holdBottom keeps a terminal that follows output at the bottom of its
+  // box while the box changes size, until the fit (TermHost waits for the
+  // size to settle). The rows stay as they were, so the box would show
+  // them from the top: shrinking it hid the bottom rows, the prompt
+  // among them, and the fit then moved everything up at once, which
+  // flickered. The space under the last row takes the size the fit will
+  // give it, so the fit moves nothing. Called from a ResizeObserver: before
+  // the frame is painted.
+  holdBottom() {
+    const el = this.el;
+    if (!el || !this.pinned || el.clientHeight === this.fitHeight) return;
+    const t = this.term as unknown as { _measureGridSize?(): { rows: number } | null } | undefined;
+    const rows = t?._measureGridSize?.()?.rows;
+    if (rows) this.leaveRemainder(rows);
+    el.scrollTop = el.scrollHeight;
+  }
+
   // notePinned records whether the view is at the bottom (following
   // output), after a paint or a scroll, while the box has a settled size.
   private notePinned() {
@@ -550,12 +567,13 @@ export class TermWidget {
   // screen: on the alternate screen, text from before the program started.
   // wterm's keyboard inset (for phones' on-screen keyboards) is a spacer
   // under the rows that its scrolling counts.
-  private leaveRemainder() {
+  // rows: the rows the box will have (holdBottom), else the ones it has.
+  private leaveRemainder(rows?: number) {
     const t = this.term as unknown as
       | { rows: number; _rowHeight?: number; _setKeyboardInset?(px: number): void; _isScrolledToBottom?(): boolean; _scrollToBottom?(): void }
       | undefined;
     if (!t?._setKeyboardInset || !t._rowHeight || !this.el?.clientHeight) return;
-    const px = Math.max(0, Math.floor(this.el.clientHeight - t.rows * t._rowHeight));
+    const px = Math.max(0, Math.floor(this.el.clientHeight - (rows ?? t.rows) * t._rowHeight));
     if (px === this.remainder) return;
     const bottom = t._isScrolledToBottom?.() ?? true;
     t._setKeyboardInset(px);

@@ -228,6 +228,10 @@ func sgrFaint(params string, faint bool) bool {
 		case p == 38 && i+2 < len(ps) && ps[i+1] == 5:
 			faint = (ps[i+2] >= 240 && ps[i+2] <= 250) || ps[i+2] == 8
 			i += 2
+		case (p == 48 || p == 58) && i+1 < len(ps) && ps[i+1] == 2:
+			i += 4 // a background or underline colour: its 2 is no dim (as in vt)
+		case (p == 48 || p == 58) && i+1 < len(ps) && ps[i+1] == 5:
+			i += 2
 		}
 	}
 	return faint

@@ -181,3 +181,16 @@ func TestClassifyAgy(t *testing.T) {
 		t.Errorf("cursor elsewhere: %+v", got)
 	}
 }
+
+// A truecolour or 256-colour background has a 2 or 5 among its
+// parameters: neither is dim.
+func TestBackgroundIsNoDim(t *testing.T) {
+	for params, want := range map[string]bool{
+		"48;2;20;27;34": false, "58;2;1;2;3": false, "48;5;2": false,
+		"2": true, "38;5;244": true, "48;2;20;27;34;2": true,
+	} {
+		if got := sgrFaint(params, false); got != want {
+			t.Errorf("sgrFaint(%q) = %v, want %v", params, got, want)
+		}
+	}
+}

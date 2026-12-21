@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/guptap504/agentyard/internal/harness"
 )
@@ -77,8 +78,10 @@ func mergeSettings(d harness.Dir, f *harness.File, in harness.RenderInput) error
 	if _, ok := ours["model"]; !ok {
 		delete(cur, "model") // the spec names none: Copilot's own default
 	}
-	if _, ok := ours["copilotUrl"]; ok {
-		if in.AuthMode == harness.AuthReuse && in.Login != nil {
+	if u, ok := ours["copilotUrl"]; ok {
+		// The plan's default is the host login's lookup's to replace; a
+		// configured one (auth.copilot.endpoint) stays.
+		if in.AuthMode == harness.AuthReuse && in.Login != nil && u == DefaultEndpoint {
 			if m, err := in.Login(); err == nil && APIEndpoint(m.API) {
 				cur["copilotUrl"] = m.API
 			}
@@ -93,7 +96,25 @@ func mergeSettings(d harness.Dir, f *harness.File, in harness.RenderInput) error
 // Copilot use: https on one of APIHosts (the swap is bound to those).
 func APIEndpoint(u string) bool {
 	p, err := url.Parse(u)
-	return err == nil && p.Scheme == "https" && slices.Contains(APIHosts, p.Host) && (p.Path == "" || p.Path == "/")
+	return err == nil && p.Scheme == "https" && slices.Contains(APIHosts, p.Host) && (p.Path == "" || p.Path == "/") &&
+		p.User == nil && p.RawQuery == "" && p.Fragment == "" && p.Port() == ""
+}
+
+// DefaultEndpoint is an individual plan's Copilot API, a VM's copilotUrl
+// when nothing names another.
+const DefaultEndpoint = "https://" + APIIndividual
+
+// checkEndpoint checks auth.copilot.endpoint: a GitHub.com plan's Copilot
+// API (the hosts the token may go to).
+func checkEndpoint(u string) error {
+	if !APIEndpoint(u) {
+		var hs []string
+		for _, h := range APIHosts {
+			hs = append(hs, "https://"+h)
+		}
+		return fmt.Errorf("%q isn't a Copilot API endpoint agentyard knows; use one of %s", u, strings.Join(hs, ", "))
+	}
+	return nil
 }
 
 // mergeConfig trusts the workdir in config.json (a union) and keeps the

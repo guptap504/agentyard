@@ -30,10 +30,13 @@
 // the sandbox only ever holds a fake: the token is swapped in on the
 // Copilot API hosts alone, and api.github.com never gets it from the
 // agent. Where the daemon's swap proxy carries the agent's traffic (a dev
-// container, gVisor, none) the proxy answers copilot_internal itself
-// (answers.go), calling GitHub from the host; in a VM api.github.com is
-// closed, and Copilot is told its API endpoint instead (looked up on the
-// host).
+// container, gVisor, none) Copilot is pointed at a GitHub host of its own
+// (COPILOT_GH_HOST, which only Copilot reads), whose copilot_internal the
+// proxy answers itself (answers.go), calling GitHub from the host; so the
+// proxy never intercepts api.github.com, and the agent's own tools (gh,
+// Go programs that ignore SSL_CERT_FILE) reach it untouched. In a VM
+// api.github.com is closed, and Copilot is told its API endpoint instead
+// (looked up on the host, or auth.copilot.endpoint).
 package copilot
 
 import (
@@ -134,6 +137,18 @@ const (
 	// GitHubAPI has the copilot_internal endpoints (the account, its
 	// plan's endpoints, managed settings), which get the GitHub token.
 	GitHubAPI = "api.github.com"
+	// GHHost is the GitHub host Copilot is told it signs in to
+	// (GHHostEnv) where the daemon's swap proxy carries its traffic: a
+	// name nothing else uses (.invalid never resolves), so the proxy
+	// terminates TLS only for Copilot. Copilot then calls api.<GHHost>
+	// where it would call api.github.com (AnswerHost).
+	GHHost = "copilot.agentyard.invalid"
+	// AnswerHost is where that Copilot asks for copilot_internal, and the
+	// proxy answers.
+	AnswerHost = "api." + GHHost
+	// GHHostEnv names Copilot's GitHub host (GitHub Enterprise's
+	// setting; Copilot reads it ahead of GH_HOST, and gh never does).
+	GHHostEnv = "COPILOT_GH_HOST"
 	// loginHost runs the sign-in (the OAuth device flow).
 	loginHost = "github.com"
 )
@@ -203,7 +218,7 @@ var quiet = []string{"--no-auto-update", "--disable-client-telemetry", "--disabl
 
 // AuthVars are what a login shell may not change for an unisolated
 // Copilot: its token stays the one agentyard chose, its home and its pin.
-var AuthVars = []string{TokenEnv, "GH_TOKEN", "GITHUB_TOKEN", ConfigEnv, "COPILOT_AUTO_UPDATE"}
+var AuthVars = []string{TokenEnv, "GH_TOKEN", "GITHUB_TOKEN", ConfigEnv, "COPILOT_AUTO_UPDATE", GHHostEnv}
 
 // ModelHint is a model id the CLI gives as an example.
 const ModelHint = "claude-sonnet-4.6"
@@ -230,7 +245,7 @@ func (Adapter) Info() harness.Info {
 		},
 		Tokens: []string{Name, ".copilot", "copilot-cli", ConfigEnv, CacheEnv, TokenEnv, vmTokenEnv, "COPILOT_AUTO_UPDATE", "COPILOT_TELEMETRY_DISABLED",
 			"COPILOT_SYSTEM_PROXY", "COPILOT_MULTIPLEXER", "COPILOT_API_URL", "COPILOT_PROVIDER_BASE_URL", EnvLoginFile, APIIndividual, apiBusiness, apiEnterprise, apiGeneric,
-			"githubcopilot.com", "copilot_internal", TokenFile, KeyFile, VMToken, GuestCache, "copilotUrl"},
+			"githubcopilot.com", "copilot_internal", TokenFile, KeyFile, VMToken, GuestCache, "copilotUrl", GHHostEnv, GHHost},
 	}
 }
 
@@ -308,18 +323,20 @@ func vmAuth(in harness.Input, c *harness.Config) {
 }
 
 // proxyAuth: in a dev container or gVisor the daemon's swap proxy swaps
-// the token in on the Copilot API hosts, and answers api.github.com's
-// copilot_internal itself (answers.go); Copilot holds a placeholder.
+// the token in on the Copilot API hosts, and answers copilot_internal
+// itself on Copilot's own GitHub host (answers.go); Copilot holds a
+// placeholder. Its own sign-in (login) is GitHub's, as it is.
 func proxyAuth(in harness.Input, c *harness.Config) {
-	c.Egress = append(append([]string{}, APIHosts...), GitHubAPI)
 	cr, ok := proxyCredential(in, c.AuthMode)
 	if !ok {
-		c.Egress = append(c.Egress, loginHost)
+		c.Egress = append(append([]string{}, APIHosts...), GitHubAPI, loginHost)
 		return
 	}
+	c.Egress = append(append([]string{}, APIHosts...), AnswerHost)
+	c.Env = append(c.Env, GHHostEnv+"="+GHHost)
 	cr.InEnvFile = true
 	cr.InVM = "a placeholder (" + TokenEnv + "); the daemon's swap proxy swaps in the token on requests to " + strings.Join(APIHosts, ", ") +
-		", and answers api.github.com/copilot_internal itself"
+		", and answers copilot_internal itself (Copilot asks " + AnswerHost + " for it, not api.github.com)"
 	c.Credentials = []harness.Credential{cr}
 }
 
@@ -334,8 +351,9 @@ func hostAuth(in harness.Input, c *harness.Config) {
 		return
 	}
 	cr.InVM = "nothing secret: " + TokenEnv + " is a placeholder the daemon's swap proxy replaces on requests to " + strings.Join(APIHosts, ", ") +
-		"; the proxy answers api.github.com/copilot_internal itself"
+		"; the proxy answers copilot_internal itself (Copilot asks " + AnswerHost + " for it, so api.github.com is never intercepted)"
 	c.Credentials = []harness.Credential{cr}
+	c.Env = append(c.Env, GHHostEnv+"="+GHHost)
 	c.HostUnset = []string{"GH_TOKEN", "GITHUB_TOKEN"}
 	if c.AuthMode == harness.AuthAPIKey {
 		c.AuthNote = "the API key mesh.yaml names, swapped in by the daemon's proxy; Copilot holds a placeholder"
@@ -417,9 +435,20 @@ func render(in harness.Input, cfg, mode string) ([]harness.File, error) {
 	}
 	if in.Isolation == harness.IsolationVM && mode != harness.AuthLogin {
 		// api.github.com is closed in a VM: Copilot can't ask it for its
-		// endpoint. The host's lookup replaces the default at spawn.
-		st["copilotUrl"] = "https://" + APIIndividual
-		purpose += ", copilotUrl (the account's API endpoint, looked up on the host)"
+		// endpoint. mesh.yaml's auth.copilot.endpoint names it, or the
+		// host's lookup of its login replaces the default at spawn (an
+		// API key has none: the individual plan's, unless it's named).
+		switch {
+		case in.Auth.Endpoint != "":
+			st["copilotUrl"] = strings.TrimSuffix(in.Auth.Endpoint, "/")
+			purpose += ", copilotUrl " + st["copilotUrl"].(string) + " (from mesh.yaml auth)"
+		case mode == harness.AuthReuse:
+			st["copilotUrl"] = DefaultEndpoint
+			purpose += ", copilotUrl (the account's API endpoint, looked up on the host)"
+		default:
+			st["copilotUrl"] = DefaultEndpoint
+			purpose += ", copilotUrl " + DefaultEndpoint + " (an individual plan's; name a business or enterprise one with auth: { copilot: { endpoint: … } })"
+		}
 	}
 	settings, err := marshal(st)
 	if err != nil {

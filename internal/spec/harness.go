@@ -73,7 +73,7 @@ func (s *Spec) harnessInput(env Env, iso, sandbox string) harness.Input {
 		// The state dir holds a conversation: session: resume continues it.
 		HasConversation: env.HasConversation,
 		Auth: harness.AuthInput{
-			Mode: s.Auth.Mode, Default: s.Auth.Default, Forward: s.Auth.Forward,
+			Mode: s.Auth.Mode, Default: s.Auth.Default, Forward: s.Auth.Forward, Endpoint: s.Auth.Endpoint,
 			OwnLogin: env.OwnLogin,
 			HostLogin: func() bool {
 				fresh := env.HostLogin

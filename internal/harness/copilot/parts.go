@@ -95,9 +95,10 @@ func (Adapter) Auth() harness.Auth {
 	return harness.Auth{
 		KeyFile: KeyFile, KeyHint: "keychain:copilot-token",
 		Modes:     []string{harness.AuthReuse, harness.AuthAPIKey, harness.AuthLogin},
-		SwapHosts: append(append([]string{}, APIHosts...), GitHubAPI),
+		SwapHosts: append(append([]string{}, APIHosts...), AnswerHost),
 		Pick:      AuthMode,
-		Answers:   []harness.Answer{{Host: GitHubAPI, Path: "/copilot_internal", Serve: ServeInternal}},
+		Answers:   []harness.Answer{{Host: AnswerHost, Path: "/copilot_internal", Serve: ServeInternal}},
+		Endpoint:  checkEndpoint,
 		Host: &harness.HostLogin{
 			Token:    TokenFile,
 			Keychain: harness.Keychain{Service: KeychainService},

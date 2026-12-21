@@ -328,6 +328,50 @@ func TestRenderVMEndpoint(t *testing.T) {
 	})
 }
 
+// With an API key in a VM there's no login to look the endpoint up
+// from: an individual plan's, unless mesh.yaml names a business or
+// enterprise one (which a reused login's lookup doesn't replace either).
+// Only a Copilot API endpoint may be named, and only for Copilot.
+func TestConfiguredEndpoint(t *testing.T) {
+	s, p, home := setup(t, ", auth: { copilot: { api_key: keychain:pat } }")
+	r := &render.Renderer{Creds: &fakeCreds{}, Home: home}
+	if err := r.Render(context.Background(), s, p, true); err != nil {
+		t.Fatal(err)
+	}
+	dir := copilot.ConfigDir(s.StateDir(home))
+	if u := readJSON(t, filepath.Join(dir, copilot.Settings))["copilotUrl"]; u != copilot.DefaultEndpoint {
+		t.Errorf("api key, no endpoint: copilotUrl %v", u)
+	}
+	for _, entry := range []string{
+		", auth: { copilot: { api_key: keychain:pat, endpoint: https://api.business.githubcopilot.com } }",
+		", auth: { copilot: { mode: reuse, endpoint: 'https://api.business.githubcopilot.com/' } }",
+	} {
+		s, p, home := setup(t, entry)
+		if s.Auth.Endpoint == "" {
+			t.Fatalf("%s: no endpoint in the spec", entry)
+		}
+		st := creds.StoreOf(home, copilot.Adapter{})
+		os.MkdirAll(filepath.Dir(st.Token), 0o700)
+		os.WriteFile(st.Meta, []byte(`{"agentyard_api":"https://api.enterprise.githubcopilot.com"}`), 0o600)
+		r := &render.Renderer{Creds: &fakeCreds{}, Home: home}
+		if err := r.Render(context.Background(), s, p, true); err != nil {
+			t.Fatal(err)
+		}
+		if u := readJSON(t, filepath.Join(copilot.ConfigDir(s.StateDir(home)), copilot.Settings))["copilotUrl"]; u != "https://api.business.githubcopilot.com" {
+			t.Errorf("%s: copilotUrl %v", entry, u)
+		}
+	}
+	for _, entry := range []string{
+		"projects:\n  a: { path: /p, harness: copilot, auth: { copilot: { api_key: keychain:pat, endpoint: https://evil.example } } }\n",
+		"projects:\n  a: { path: /p, harness: copilot, auth: { copilot: { api_key: keychain:pat, endpoint: 'http://api.business.githubcopilot.com' } } }\n",
+		"projects:\n  a: { path: /p, auth: { claude: { mode: reuse, endpoint: https://api.business.githubcopilot.com } } }\n",
+	} {
+		if _, err := config.ParseMesh("mesh.yaml", []byte(entry), "/home/me"); err == nil || !strings.Contains(err.Error(), "endpoint") {
+			t.Errorf("%q: %v", entry, err)
+		}
+	}
+}
+
 // ServeInternal makes the agent's copilot_internal request on the host
 // with the real token, and only reads.
 func TestServeInternal(t *testing.T) {

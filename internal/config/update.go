@@ -700,6 +700,9 @@ func setAuth(entry *yaml.Node, want map[string]HarnessAuth) bool {
 					ha.APIKey = ref
 				}
 			}
+			if e := resolve(mapValue(v, "endpoint")); e != nil {
+				ha.Endpoint = e.Value
+			}
 			cur[h] = ha
 		}
 	}
@@ -707,6 +710,9 @@ func setAuth(entry *yaml.Node, want map[string]HarnessAuth) bool {
 		if ha.Mode == "" && ha.APIKey.Scheme == "" {
 			delete(cur, h)
 		} else {
+			if ha.Endpoint == "" {
+				ha.Endpoint = cur[h].Endpoint // the app doesn't set it: keep the file's
+			}
 			cur[h] = ha
 		}
 	}
@@ -719,8 +725,11 @@ func setAuth(entry *yaml.Node, want map[string]HarnessAuth) bool {
 		v := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle}
 		if ha.APIKey.Scheme != "" {
 			v.Content = append(v.Content, scalar("api_key"), &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: ha.APIKey.String()})
-		} else {
+		} else if ha.Mode != "" {
 			v.Content = append(v.Content, scalar("mode"), &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: ha.Mode})
+		}
+		if ha.Endpoint != "" {
+			v.Content = append(v.Content, scalar("endpoint"), &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: ha.Endpoint})
 		}
 		m.Content = append(m.Content, scalar(h), v)
 	}

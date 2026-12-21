@@ -440,6 +440,25 @@ func TestUpdateProjectIsolationAndAuth(t *testing.T) {
 	}
 }
 
+// The app sets a harness's mode or key, never its endpoint: an endpoint
+// the file names stays.
+func TestUpdateProjectAuthKeepsEndpoint(t *testing.T) {
+	path := writeMesh(t, strings.Replace(updateMesh, "docs: { path: ~/code/docs }",
+		"docs: { path: ~/code/docs, harness: copilot, auth: { copilot: { mode: reuse, endpoint: https://api.business.githubcopilot.com } } }", 1))
+	u := ProjectUpdate{Auth: map[string]HarnessAuth{"copilot": {Mode: "login"}}}
+	if err := UpdateProject(path, testpath.Abs("/home/me"), "docs", u); err != nil {
+		t.Fatal(err)
+	}
+	f, err := ProjectEntry(path, testpath.Abs("/home/me"), "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ha := f.Auth["copilot"]; ha.Mode != "login" || ha.Endpoint != "https://api.business.githubcopilot.com" {
+		b, _ := os.ReadFile(path)
+		t.Errorf("read back %+v:\n%s", ha, b)
+	}
+}
+
 func TestSetHost(t *testing.T) {
 	path := writeMesh(t, updateMesh)
 	if err := SetHost(path, testpath.Abs("/home/me"), Host{Name: "orb", URL: "ssh://orb", Agentyard: "~/.agentyard/bin/agentyard"}); err != nil {

@@ -381,6 +381,13 @@ peers:
 		t.Errorf("the agent's %s is %q, not the swap proxy's placeholder", copilot.TokenEnv, ph)
 	}
 	fr.check(t, ph)
+	// Copilot asked its own GitHub host (COPILOT_GH_HOST), which the
+	// proxy answered from GitHub on the host: api.github.com itself is
+	// never intercepted (Copilot doesn't trust the front's certificate,
+	// so a request it made there wouldn't have got through).
+	if !fr.saw(copilot.GitHubAPI, "/copilot_internal/user") {
+		t.Errorf("GitHub was never asked for the account on the host:\n%s", fr.log())
+	}
 	var sawTools bool
 	for _, r := range mm.Requests() {
 		if slices.ContainsFunc(r.Tools, func(s string) bool { return strings.Contains(s, "a2a_send_task") }) {

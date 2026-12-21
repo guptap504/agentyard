@@ -159,6 +159,9 @@ type Auth struct {
 	// you work on. It's reuse, through the same token file: the machine's
 	// own login when it has one, else the forwarded short-lived token.
 	Forward bool `json:"forward,omitempty"`
+	// Endpoint is the harness's API endpoint mesh.yaml names, for a
+	// harness that takes one ("": its own default or lookup).
+	Endpoint string `json:"endpoint,omitempty"`
 }
 
 const (
@@ -500,6 +503,7 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held) (*Spec, error) {
 		case ha.Mode != "":
 			s.Auth = Auth{Mode: ha.Mode}
 		}
+		s.Auth.Endpoint = ha.Endpoint
 	}
 	s.resolveNode()
 	if _, err := s.ToolLayers(); err != nil {

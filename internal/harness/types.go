@@ -246,6 +246,9 @@ type AuthInput struct {
 	// projected for this harness (ok false: none known; nil: not asked),
 	// for a plan's warnings.
 	HostMeta func() (m LoginMeta, ok bool)
+	// Endpoint is the API endpoint auth.<harness>.endpoint names ("":
+	// the harness's own default or lookup), checked by Auth.Endpoint.
+	Endpoint string
 }
 
 // Config is the plan for one start.
@@ -496,6 +499,10 @@ type Auth struct {
 	// agents it serves (a dev container, gVisor, none), so the harness's
 	// credential never goes there as it is.
 	Answers []Answer
+	// Endpoint checks an API endpoint auth.<harness>.endpoint names (a
+	// plan's own, where the harness can't look it up itself); nil: the
+	// harness takes none.
+	Endpoint func(url string) error
 }
 
 // Answer is one host and path (and everything under it) the swap proxy

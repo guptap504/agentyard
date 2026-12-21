@@ -223,6 +223,9 @@ type Auth map[string]HarnessAuth
 type HarnessAuth struct {
 	APIKey SecretRef `json:"api_key"`
 	Mode   string    `json:"mode,omitempty"` // AuthModes; api_key when APIKey is set
+	// Endpoint is the harness's API endpoint, for a harness that takes
+	// one (harness.Auth.Endpoint): e.g. a business plan's Copilot API.
+	Endpoint string `json:"endpoint,omitempty"`
 }
 
 // AuthModes are the auth modes a harness entry may name (§6).
@@ -766,6 +769,7 @@ func parseIdleTimeout(d *decoder, n *yaml.Node, w string, l *Layer) {
 }
 
 // auth: {} (each harness's default) | { <harness>: { api_key: <scheme>:<name> } | { mode: reuse|login } }
+// (either may have an endpoint: beside it, for a harness that takes one)
 func parseAuth(d *decoder, n *yaml.Node, w string, l *Layer) {
 	auth := Auth{}
 	d.mapping(n, w, func(h string, k, v *yaml.Node) {
@@ -800,8 +804,22 @@ func parseAuth(d *decoder, n *yaml.Node, w string, l *Layer) {
 					return
 				}
 				ha.Mode, modeNode, set = s, vv, true
+			case "endpoint":
+				s, ok := d.str(vv, what+".endpoint")
+				if !ok {
+					return
+				}
+				a, _ := harness.Get(h)
+				switch check := a.Auth().Endpoint; {
+				case check == nil:
+					d.errorf(vv, "%s.endpoint: %s takes no endpoint", what, h)
+				case check(s) != nil:
+					d.errorf(vv, "%s.endpoint: %v", what, check(s))
+				default:
+					ha.Endpoint, set = s, true
+				}
 			default:
-				d.unknownKey(kk, what, []string{"api_key", "mode"}, "")
+				d.unknownKey(kk, what, []string{"api_key", "mode", "endpoint"}, "")
 			}
 		})
 		switch {

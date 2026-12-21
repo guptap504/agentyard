@@ -106,7 +106,8 @@ func TestCopilotInAVM(t *testing.T) {
 
 // In a dev container or gVisor, Copilot holds the swap proxy's
 // placeholder, shaped like a GitHub token; the proxy swaps it in on the
-// Copilot API hosts and answers api.github.com's copilot_internal itself.
+// Copilot API hosts and answers copilot_internal itself, on a GitHub host
+// of Copilot's own: api.github.com isn't Copilot's to reach.
 func TestCopilotInADevContainer(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("dev containers aren't offered on Windows yet")
@@ -125,10 +126,16 @@ func TestCopilotInADevContainer(t *testing.T) {
 	if slices.Contains(p.Credentials[0].Hosts, copilot.GitHubAPI) {
 		t.Errorf("swapped on %v", p.Credentials[0].Hosts)
 	}
-	for _, h := range append([]string{copilot.GitHubAPI}, copilot.APIHosts...) {
+	for _, h := range append([]string{copilot.AnswerHost}, copilot.APIHosts...) {
 		if !slices.Contains(p.Container.Relay.Allow, h) {
 			t.Errorf("egress %v lacks %s", p.Container.Relay.Allow, h)
 		}
+	}
+	if slices.Contains(p.Container.Relay.Allow, copilot.GitHubAPI) {
+		t.Errorf("egress %v has %s", p.Container.Relay.Allow, copilot.GitHubAPI)
+	}
+	if b, _ := json.Marshal(p); !strings.Contains(string(b), copilot.GHHostEnv) || !strings.Contains(string(b), copilot.GHHost) {
+		t.Errorf("no %s in the container's environment", copilot.GHHostEnv)
 	}
 	if strings.Contains(copilotFile(t, p, copilot.Settings).Content, "copilotUrl") {
 		t.Error("a copilotUrl outside a VM")
@@ -172,7 +179,7 @@ func TestCopilotUnisolated(t *testing.T) {
 		t.Errorf("auth %s %+v", p.AuthMode, p.Credentials)
 	}
 	joined := strings.Join(p.Rex.NewSession.Argv, " ")
-	for _, want := range []string{"COPILOT_HOME=" + home, "COPILOT_AUTO_UPDATE=false", "AGENTYARD_HARNESS=copilot"} {
+	for _, want := range []string{"COPILOT_HOME=" + home, "COPILOT_AUTO_UPDATE=false", "AGENTYARD_HARNESS=copilot", copilot.GHHostEnv + "=" + copilot.GHHost} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("env lacks %s: %s", want, joined)
 		}

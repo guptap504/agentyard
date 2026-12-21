@@ -28,11 +28,11 @@ var answerHeaders = []string{"Content-Type", "Etag", "Cache-Control", "X-Github-
 // maxAnswer bounds an answer's body (they're small JSON documents).
 const maxAnswer = 4 << 20
 
-// ServeInternal answers a request for api.github.com/copilot_internal/…
-// (the account, its plan's endpoints, its managed settings) that the
-// agent's Copilot made with its placeholder: the daemon makes the same
-// request to GitHub with the real token, on the host, and answers with
-// GitHub's answer. The token never leaves the host but to GitHub, and the
+// ServeInternal answers a request for copilot_internal/… (the account,
+// its plan's endpoints, its managed settings) that the agent's Copilot
+// made with its placeholder, to AnswerHost: the daemon makes the same
+// request to api.github.com with the real token, on the host, and
+// answers with GitHub's answer. The token never leaves the host but to GitHub, and the
 // agent can ask GitHub nothing else with it: only reads under
 // copilot_internal.
 func ServeInternal(w http.ResponseWriter, r *http.Request, secret []byte, client *http.Client) {

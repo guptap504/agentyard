@@ -251,8 +251,7 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 		if err != nil {
 			return ""
 		}
-		v, _, _ := strings.Cut(strings.TrimSpace(firstLine(string(out))), " ")
-		return v
+		return versionWord(firstLine(string(out)))
 	}
 	usable := func(path, v string) bool {
 		if in.MinVersion != "" && olderThan(v, in.MinVersion) {
@@ -321,6 +320,22 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 	}
 	rep.OK(step, in.Label+" "+v+" installed in "+into+"; log in once in an agent's window ("+in.Binary+" asks)", map[string]any{"path": local})
 	return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: "installed by agentyard"}, nil
+}
+
+// versionWord is the version a --version line names: its first word that
+// starts with a digit ("2.1.351 (Claude Code)"), a leading v dropped
+// ("opencode v2.6.6"); else its first word.
+func versionWord(line string) string {
+	f := strings.Fields(line)
+	for _, w := range f {
+		if w = strings.TrimPrefix(w, "v"); w != "" && w[0] >= '0' && w[0] <= '9' {
+			return w
+		}
+	}
+	if len(f) > 0 {
+		return f[0]
+	}
+	return ""
 }
 
 // olderThan reports whether dotted version v is older than min (the parts

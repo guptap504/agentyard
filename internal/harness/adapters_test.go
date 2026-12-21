@@ -25,7 +25,7 @@ func TestAdaptersSayEverything(t *testing.T) {
 		st := a.Status()
 		need("Status.Process (the badge's pgrep)", st.Process)
 		need("Status.Prompt.Mark", st.Prompt.Mark)
-		need("Status.OSCApp or Status.Title", st.OSCApp+map[bool]string{true: "title"}[st.Title != nil])
+		need("Status.OSCApp, Status.Title or Status.Screen", st.OSCApp+map[bool]string{true: "title"}[st.Title != nil]+map[bool]string{true: "screen"}[st.Screen != nil])
 		need("Status.Text.WaitingFor", st.Text.WaitingFor)
 		need("Status.Text.ResumeHint", st.Text.ResumeHint)
 		need("Status.Text.NoLoginHint", st.Text.NoLoginHint)

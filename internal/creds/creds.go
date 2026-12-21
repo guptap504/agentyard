@@ -210,6 +210,13 @@ type HostFile struct {
 }
 
 func (f HostFile) Login(context.Context) (Login, error) {
+	if f.Host.ReadPath != nil { // a file it opens itself (a database)
+		if _, err := os.Stat(f.Path); errors.Is(err, fs.ErrNotExist) {
+			return Login{}, fmt.Errorf("%w: no %s%s", ErrNoLogin, f.Path, f.Host.Text.FileHint)
+		}
+		l, err := f.Host.ReadPath(f.Path)
+		return Login{AccessToken: l.AccessToken, Meta: l.LoginMeta}, err
+	}
 	b, err := os.ReadFile(f.Path)
 	defer clear(b)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -222,10 +229,10 @@ func (f HostFile) Login(context.Context) (Login, error) {
 }
 
 // Own is this account's own login of a harness: its EnvFile's file if
-// set; else, off macOS, its login file in userHome if it has one; else
-// its Keychain item.
+// set; else, off macOS (or on it, for a harness with no Keychain item),
+// its login file in userHome if it has one; else its Keychain item.
 func Own(h *harness.HostLogin, getenv func(string) string, run Runner, goos, userHome string) Source {
-	if goos != "darwin" && h.File != "" && getenv(h.EnvFile) == "" {
+	if (goos != "darwin" || h.Keychain.Service == "") && h.File != "" && getenv(h.EnvFile) == "" {
 		return HostFile{Path: filepath.Join(userHome, filepath.FromSlash(h.File)), Host: h}
 	}
 	return FromEnv(h, getenv, run)

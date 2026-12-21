@@ -448,6 +448,11 @@ type HostLogin struct {
 	Parse func(b []byte) (Login, error)
 	// ParseDev reads EnvFile's file at path ("" for Parse on its bytes).
 	ParseDev func(path string) (Login, error)
+	// ReadPath reads File itself, at path, when it isn't a file Parse can
+	// take as bytes (a database the harness keeps its logins in): nil for
+	// Parse on its bytes. A harness with no Keychain item reads File on
+	// macOS too.
+	ReadPath func(path string) (Login, error)
 	// Margin is how long before expiry a refresher looks for a newer
 	// token (0: the default); Fresh how much life a token needs to count
 	// as a fresh login for a default (0: no default depends on it).
@@ -595,6 +600,11 @@ type Status struct {
 	Title func(title string) (state string, ok bool)
 	// Prompt is its input box's first line.
 	Prompt Prompt
+	// Screen reads its input box from a capture when it isn't drawn like
+	// Prompt's, between two rules (nil: Prompt's). capture is VT (escape
+	// sequences kept); its last rows lines are the screen (all of them if
+	// rows is 0); cursorRow and cursorCol are 1-based, 0 when unknown.
+	Screen func(capture string, rows, cursorRow, cursorCol int) Box
 	// ReadyByStatus: no hook fires at launch, so its first status stands
 	// for SessionStart.
 	ReadyByStatus bool
@@ -616,6 +626,21 @@ type Prompt struct {
 	Mark      string
 	CursorCol int
 }
+
+// Box is what a screen read says of a harness's input box.
+type Box struct {
+	State  string // BoxEmpty, BoxText or BoxNone
+	Text   string // what's typed in it (BoxText)
+	Reason string // why there's none (BoxNone)
+	Hint   string // a placeholder in an empty box
+}
+
+// Input box states (Box.State).
+const (
+	BoxEmpty = "empty" // ready for a prompt
+	BoxText  = "text"  // something is typed in it
+	BoxNone  = "none"  // no box: a dialog or menu is up
+)
 
 // StatusText is what users read about its start.
 type StatusText struct {

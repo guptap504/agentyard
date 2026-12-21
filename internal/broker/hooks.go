@@ -185,7 +185,16 @@ func (b *Broker) applyStatus(a *agent, hs hn.Status, st driver.ProgramStatus, no
 
 // classifyBox reads the harness's input box from a capture (§3 guard 3).
 func classifyBox(s *spec.Spec, c driver.Capture) screen.Result {
-	pr := statusOf(s).Prompt
+	st := statusOf(s)
+	if st.Screen != nil { // a box not framed by rules: the adapter reads it
+		b := st.Screen(c.VT, c.Rows, c.CursorRow, c.CursorCol)
+		box := map[string]state.Box{hn.BoxEmpty: state.BoxEmpty, hn.BoxText: state.BoxText}[b.State]
+		if box == state.BoxUnknown {
+			box = state.BoxNone
+		}
+		return screen.Result{Box: box, Text: b.Text, Reason: b.Reason, Hint: b.Hint}
+	}
+	pr := st.Prompt
 	if pr.Mark == "" { // no adapter: no box to read
 		return screen.Result{Box: state.BoxNone, Reason: "no harness adapter"}
 	}

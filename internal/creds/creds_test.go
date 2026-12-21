@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/spec"
 )
@@ -260,5 +261,25 @@ func TestResolveFileUnderHome(t *testing.T) {
 	b, err := pr.resolve(context.Background(), config.SecretRef{Scheme: "file", Name: "~/key"})
 	if err != nil || string(b) != "sk-ant-api03-FAKE" {
 		t.Errorf("file:~/key = %q, %v", b, err)
+	}
+}
+
+// A harness with no Keychain item keeps its login in a file on macOS too;
+// one in a file it opens itself (a database) is read by its ReadPath.
+func TestOwnWithoutKeychain(t *testing.T) {
+	home := t.TempDir()
+	h := &harness.HostLogin{File: ".local/share/x/logins.db", ReadPath: func(path string) (harness.Login, error) {
+		return harness.Login{AccessToken: "tok-" + filepath.Base(path)}, nil
+	}}
+	src := Own(h, func(string) string { return "" }, nil, "darwin", home)
+	if _, err := src.Login(context.Background()); !errors.Is(err, ErrNoLogin) {
+		t.Fatalf("no file: %v", err)
+	}
+	p := filepath.Join(home, ".local", "share", "x", "logins.db")
+	os.MkdirAll(filepath.Dir(p), 0o700)
+	os.WriteFile(p, []byte("not read as bytes"), 0o600)
+	l, err := src.Login(context.Background())
+	if err != nil || l.AccessToken != "tok-logins.db" {
+		t.Fatalf("login %v %v", l, err)
 	}
 }

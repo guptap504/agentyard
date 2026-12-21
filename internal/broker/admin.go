@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/config"
@@ -34,7 +35,16 @@ type Admin interface {
 	SetSettings(ctx context.Context, agent string, changes map[string]json.RawMessage) error
 	Link(from, to string, oneWay bool) error
 	Unlink(from, to string, oneWay bool) error
+	// The tab tools, for an agent on another machine (the broker does a
+	// local agent's itself): through the daemon, which asks its host's.
+	ReadTab(ctx context.Context, p wire.TabParams) (wire.TabsResult, error)
+	OpenTab(ctx context.Context, p wire.TabParams) (wire.Tab, error)
+	CloseTab(ctx context.Context, p wire.TabParams) (wire.Tab, error)
 }
+
+// selfDelay is how long a stop or restart of the caller itself waits, so
+// that its harness gets the tool's result before it goes.
+var selfDelay = 2 * time.Second
 
 // AdminRequest is an agentyard_* call held for the user's approval: it
 // runs, as its orchestrator asked, once they approve its task.
@@ -52,11 +62,25 @@ func (b *Broker) adminCall(ctx context.Context, caller, method string, params js
 	a := b.agents[caller]
 	orch := a != nil && a.spec != nil && a.spec.Kind == spec.KindOrchestrator
 	b.mu.Unlock()
+	var target struct{ Agent string }
+	_ = json.Unmarshal(params, &target)
+	self := slices.Contains(wire.SelfMethods, method)
 	if !orch {
-		return nil, toolErr("%s is only for orchestrators: you can send tasks to your peers with a2a_send_task", method)
+		if !self {
+			return nil, toolErr("%s is only for orchestrators: you can send tasks to your peers with a2a_send_task", method)
+		}
+		if target.Agent != "" && target.Agent != caller {
+			return nil, toolErr("you may %s only yourself (%s): your peers are theirs to manage, or an orchestrator's", strings.ReplaceAll(strings.TrimPrefix(method, "agentyard_"), "_", " "), caller)
+		}
 	}
-	if b.cfg.Admin == nil && method != wire.MethodStatus && method != wire.MethodPause && method != wire.MethodResume {
-		return nil, toolErr("this agentyard can't make changes for an orchestrator (run by a test, or an older build)")
+	local := method == wire.MethodStatus || method == wire.MethodPause || method == wire.MethodResume
+	if tab := method == wire.MethodReadTab || method == wire.MethodOpenTab || method == wire.MethodCloseTab; tab {
+		b.mu.Lock()
+		local = b.agents[or(target.Agent, caller)] != nil
+		b.mu.Unlock()
+	}
+	if b.cfg.Admin == nil && !local {
+		return nil, toolErr("this agentyard can't make that change (run by a test, or an older build)")
 	}
 	return b.execAdmin(ctx, caller, method, params, nil)
 }
@@ -89,16 +113,25 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
+		if p.Agent == "" && !b.isOrchestrator(caller) {
+			p.Agent = caller // an agent's own tools name no agent
+		}
 		if err := b.mayManage(caller, p.Agent); err != nil {
 			return nil, err
 		}
 		verb := strings.TrimPrefix(method, "agentyard_")
+		if p.Agent == caller && method == wire.MethodStart {
+			return nil, toolErr("you're running already")
+		}
 		if method == wire.MethodRestart {
 			if newVM := b.restartReplacesVM(p.Agent); newVM != "" {
 				if r, err := ask("restart "+p.Agent+", which replaces its VM ("+newVM+")", "a restart that replaces a VM", p.Reason); r != nil || err != nil {
 					return r, err
 				}
 			}
+		}
+		if p.Agent == caller {
+			return b.selfLifecycle(caller, method, p.Reason, held)
 		}
 		var did string
 		var err error
@@ -215,6 +248,54 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		}
 		return b.adminDone(caller, strings.TrimPrefix(method, "agentyard_"), p.From+" → "+p.To, p.Reason, did, err, held)
 
+	case wire.MethodReadTab, wire.MethodOpenTab, wire.MethodCloseTab:
+		var p wire.TabParams
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		p.Agent = or(p.Agent, caller)
+		p.By = caller
+		if p.Agent != caller {
+			if err := b.mayManage(caller, p.Agent); err != nil {
+				return nil, err
+			}
+		}
+		b.mu.Lock()
+		local := b.agents[p.Agent] != nil
+		b.mu.Unlock()
+		switch method {
+		case wire.MethodReadTab:
+			if local {
+				return b.ReadTab(ctx, p)
+			}
+			return b.cfg.Admin.ReadTab(ctx, p)
+		case wire.MethodOpenTab:
+			var t wire.Tab
+			var err error
+			if local {
+				t, err = b.OpenTab(ctx, p)
+			} else {
+				t, err = b.cfg.Admin.OpenTab(ctx, p)
+			}
+			if err != nil {
+				return nil, tabErr(err)
+			}
+			b.adminDone(caller, "open_tab", p.Agent, p.Reason, "opened tab "+t.Label+" in "+p.Agent, nil, held)
+			return map[string]any{"ok": true, "tab": t, "note": "It runs where " + p.Agent + "'s other tabs do: in its sandbox, if it has one, and its folder. agentyard_read_tab with tab " + t.ID + " reads its output; agentyard_close_tab closes it."}, nil
+		default:
+			var t wire.Tab
+			var err error
+			if local {
+				t, err = b.CloseTab(ctx, p)
+			} else {
+				t, err = b.cfg.Admin.CloseTab(ctx, p)
+			}
+			if err != nil {
+				return nil, tabErr(err)
+			}
+			return b.adminDone(caller, "close_tab", p.Agent, p.Reason, "closed tab "+t.Label+" in "+p.Agent+", and ended what ran in it", nil, held)
+		}
+
 	case wire.MethodPause, wire.MethodResume:
 		var p wire.PauseParams
 		if err := decode(&p); err != nil {
@@ -283,19 +364,57 @@ func (b *Broker) adminDone(caller, action, target, reason, did string, err error
 	return wire.AdminResult{OK: true, Did: did}, nil
 }
 
-// mayManage checks that caller coordinates target and isn't target.
+// mayManage checks that target is caller, or a project caller coordinates.
 func (b *Broker) mayManage(caller, target string) error {
 	if target == "" {
 		return toolErr("name the agent")
 	}
-	if err := b.notSelf(caller, target, "start, stop or restart"); err != nil {
-		return err
+	if target == caller {
+		return nil
 	}
 	mine := b.mesh().PeersOf(caller)
-	if !slices.Contains(mine, target) {
-		return toolErr("%q isn't one of your projects%s, so you can't start, stop or restart it. Yours: %s. To make it one, agentyard_link from %s to it.", target, bareHint(target, mine), listOr(mine, "none"), caller)
+	if !b.isOrchestrator(caller) || !slices.Contains(mine, target) {
+		return toolErr("%q isn't one of your projects%s, so you can't manage it or its tabs. Yours: %s. To make it one, agentyard_link from %s to it.", target, bareHint(target, mine), listOr(mine, "none"), caller)
 	}
 	return nil
+}
+
+func (b *Broker) isOrchestrator(addr string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a := b.agents[addr]
+	return a != nil && a.spec != nil && a.spec.Kind == spec.KindOrchestrator
+}
+
+// selfLifecycle is an agent stopping or restarting itself: it answers
+// first, then after selfDelay does it, so the harness has the result
+// before it goes. A restart that replaces the VM waits for the user's
+// approval, as anyone's does (execAdmin asked already).
+func (b *Broker) selfLifecycle(caller, method, reason string, held *Task) (any, error) {
+	verb, did := "stop", "stopping you in a few seconds: your harness and sandbox stop, and a new task (or the user) starts you again"
+	if method == wire.MethodRestart {
+		verb, did = "restart", "restarting you in a few seconds: your harness starts again with --continue, so this conversation carries on, from your current settings"
+	}
+	b.clk.AfterFunc(selfDelay, func() {
+		var err error
+		if method == wire.MethodRestart {
+			err = b.cfg.Admin.Restart(b.ctx, caller)
+		} else {
+			err = b.cfg.Admin.Stop(b.ctx, caller)
+		}
+		if err != nil {
+			b.note(caller, progress.OpState, progress.StepState, caller+" asked to "+verb+" itself, which failed: "+err.Error(), map[string]any{"change": "orchestrator_action", "action": verb, "error": err.Error()})
+		}
+	})
+	return b.adminDone(caller, verb, caller, reason, did, nil, held)
+}
+
+// tabErr is a tab tool's error, as the model reads it.
+func tabErr(err error) error {
+	if _, ok := errors.AsType[*wire.Error](err); ok {
+		return err
+	}
+	return toolErr("%v", err)
 }
 
 func (b *Broker) notSelf(caller, target, verb string) error {

@@ -35,14 +35,14 @@ func TestHostMCP(t *testing.T) {
 	for _, tl := range tools.Tools {
 		byName[tl.Name] = tl
 	}
-	for _, n := range []string{"agentyard_status", "agentyard_start", "agentyard_stop", "agentyard_send_task", "agentyard_get_task", "agentyard_add_project", "agentyard_add_orchestrator", "agentyard_remove_project", "agentyard_set_settings", "agentyard_link"} {
+	for _, n := range []string{"agentyard_status", "agentyard_start", "agentyard_stop", "agentyard_send_task", "agentyard_get_task", "agentyard_add_project", "agentyard_add_orchestrator", "agentyard_remove_project", "agentyard_set_settings", "agentyard_link", "agentyard_read_tab", "agentyard_open_tab", "agentyard_close_tab"} {
 		if byName[n] == nil {
 			t.Errorf("no %s", n)
 		}
 	}
 	for n, tl := range byName {
 		destructive := tl.Annotations.DestructiveHint != nil && *tl.Annotations.DestructiveHint
-		if want := slices.Contains([]string{"agentyard_stop", "agentyard_restart", "agentyard_remove_project"}, n); destructive != want {
+		if want := slices.Contains([]string{"agentyard_stop", "agentyard_restart", "agentyard_remove_project", "agentyard_close_tab"}, n); destructive != want {
 			t.Errorf("%s destructive = %v", n, destructive)
 		}
 	}

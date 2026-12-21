@@ -53,6 +53,7 @@ const (
 	MethodReset    = "reset"    // AgentParams → ResetResult (a Resetter daemon only)
 	MethodShell    = "shell"    // ShellParams → ShellResult (a Sheller daemon only)
 	MethodMachine  = "machine"  // MachineParams → MachineInfo (a Describer daemon only)
+	MethodTabs     = "tabs"     // TabsParams → wire.TabsResult (read) or wire.Tab (open, close) (a Tabber daemon only)
 )
 
 // SocketPath is the daemon's control socket.
@@ -327,6 +328,26 @@ type Replayer interface {
 // shell).
 type Sheller interface {
 	Shell(ctx context.Context, p ShellParams) (ShellResult, error)
+}
+
+// TabsParams is one of the tab tools (agentyard_read_tab, _open_tab,
+// _close_tab) on an agent's tabs: Action is read, open or close.
+type TabsParams struct {
+	Action string `json:"action"`
+	wire.TabParams
+}
+
+// Tab actions.
+const (
+	TabRead  = "read"
+	TabOpen  = "open"
+	TabClose = "close"
+)
+
+// Tabber is a daemon that reads, opens and closes agents' tabs: its own
+// agents', and a linked host's (asked over the link).
+type Tabber interface {
+	Tabs(ctx context.Context, p TabsParams) (any, error)
 }
 
 // Describer is a daemon that says what a machine offers agents: this one,
@@ -605,6 +626,16 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 			return nil, err
 		}
 		return sh.Shell(ctx, p)
+	case MethodTabs:
+		tb, ok := d.(Tabber)
+		if !ok {
+			return nil, fmt.Errorf("unknown method %s", m.Method)
+		}
+		var p TabsParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		return tb.Tabs(ctx, p)
 	case MethodMachine:
 		de, ok := d.(Describer)
 		if !ok {
@@ -850,6 +881,12 @@ func (c *Client) Machine(ctx context.Context, host string) (MachineInfo, error) 
 	var r MachineInfo
 	err := c.call(ctx, MethodMachine, MachineParams{Host: host}, &r)
 	return r, err
+}
+
+// Tabs runs a tab action; out is a *wire.TabsResult (read) or *wire.Tab.
+// An older daemon says "unknown method tabs".
+func (c *Client) Tabs(ctx context.Context, p TabsParams, out any) error {
+	return c.call(ctx, MethodTabs, p, out)
 }
 
 func (c *Client) Shell(ctx context.Context, p ShellParams) (ShellResult, error) {

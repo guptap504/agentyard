@@ -257,6 +257,14 @@ func (d *Daemon) openRemote(ctx context.Context, host, name string) (control.Ope
 	return res, nil
 }
 
+func (d *Daemon) tabsRemote(ctx context.Context, host string, p control.TabsParams, out any) error {
+	err := d.control(ctx, host, "tabs", p, out)
+	if err != nil && strings.Contains(err.Error(), "unknown control method") {
+		return fmt.Errorf("%s's agentyard is older than this one, so its tabs can't be reached from here: update it in Machines (or agentyard host add %s again)", host, host)
+	}
+	return err
+}
+
 func (d *Daemon) shellRemote(ctx context.Context, host, name string, p control.ShellParams) (control.ShellResult, error) {
 	var res control.ShellResult
 	p.Agent = name
@@ -379,6 +387,16 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 			res.RexServer = l.d.rexEndpoint(ctx)
 		}
 		return res, err
+	case "tabs":
+		var tp control.TabsParams
+		if err := json.Unmarshal(p.Params, &tp); err != nil {
+			return nil, err
+		}
+		if strings.Contains(tp.Agent, "@") {
+			return nil, errors.New("tabs from another host name an agent of this one")
+		}
+		l.d.log.Info("links: "+host+" asks to "+tp.Action+" a tab of "+tp.Agent, "host", host, "by", tp.By)
+		return l.d.Tabs(ctx, tp)
 	case "machine":
 		return l.d.Machine(ctx, control.MachineParams{})
 	case "up":

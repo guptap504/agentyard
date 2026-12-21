@@ -55,6 +55,7 @@ import (
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/swapproxy"
 	"github.com/guptap504/agentyard/internal/template"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // EnvRexServer names the Rex server (rex -S) when no flag does.
@@ -879,6 +880,40 @@ func (d *Daemon) Shell(ctx context.Context, p control.ShellParams) (control.Shel
 	res.SessionID, res.RexServer = o.Block.SessionID, o.RexServer
 	res.Window, res.WindowID, res.Block, res.Host = o.Label, o.Block.Window, o.Block.ID, o.Host
 	return res, nil
+}
+
+// Tabs reads, opens or closes one of an agent's tabs: here, or for an
+// agent on a linked host, by asking that host's daemon. Opening one in a
+// stopped agent starts it, as agentyard shell does.
+func (d *Daemon) Tabs(ctx context.Context, p control.TabsParams) (any, error) {
+	if host, name, ok := d.remoteAgent(p.Agent); ok {
+		addr := p.Agent
+		p.Agent = name
+		if p.Action == control.TabRead {
+			var r wire.TabsResult
+			err := d.tabsRemote(ctx, host, p, &r)
+			r.Agent = addr
+			return r, err
+		}
+		var t wire.Tab
+		err := d.tabsRemote(ctx, host, p, &t)
+		return t, err
+	}
+	if _, err := d.specOf(p.Agent); err != nil {
+		return nil, err
+	}
+	switch p.Action {
+	case control.TabRead:
+		return d.Broker.ReadTab(ctx, p.TabParams)
+	case control.TabOpen:
+		if _, err := d.Open(ctx, p.Agent); err != nil {
+			return nil, err
+		}
+		return d.Broker.OpenTab(ctx, p.TabParams)
+	case control.TabClose:
+		return d.Broker.CloseTab(ctx, p.TabParams)
+	}
+	return nil, fmt.Errorf("unknown tab action %q", p.Action)
 }
 
 // Open starts the agent if it's stopped, waits for its Rex block, and adds

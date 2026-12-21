@@ -119,7 +119,9 @@ func TestMCPListTools(t *testing.T) {
 		names = append(names, tl.Name)
 		byName[tl.Name] = tl
 	}
-	want := []string{wire.MethodCancelTask, wire.MethodCheckInbox, wire.MethodGetTask, wire.MethodListPeers, wire.MethodReply, wire.MethodSendTask}
+	// The a2a tools, and the agentyard_* ones every agent has for itself.
+	want := []string{wire.MethodCancelTask, wire.MethodCheckInbox, wire.MethodGetTask, wire.MethodListPeers, wire.MethodReply, wire.MethodSendTask,
+		wire.MethodCloseTab, wire.MethodOpenTab, wire.MethodReadTab, wire.MethodRestart, wire.MethodStop}
 	slices.Sort(names)
 	if !slices.Equal(names, want) {
 		t.Fatalf("tools = %v", names)
@@ -390,6 +392,37 @@ func TestMCPConcurrentCalls(t *testing.T) {
 	for i, peer := range []string{"a", "b", "c", "d"} {
 		if !strings.Contains(results[i], `"t-`+peer+`"`) {
 			t.Errorf("call %s got %s", peer, results[i])
+		}
+	}
+}
+
+// An orchestrator's tab tools name the agent; anyone else's are its own.
+func TestTabToolsAgentArg(t *testing.T) {
+	has := func(defs []toolDef, name string) (found, agentArg bool) {
+		for _, d := range defs {
+			if d.tool.Name == name {
+				b, _ := json.Marshal(d.tool.InputSchema)
+				var s struct {
+					Props map[string]json.RawMessage `json:"properties"`
+				}
+				json.Unmarshal(b, &s)
+				_, agentArg = s.Props["agent"]
+				return true, agentArg
+			}
+		}
+		return false, false
+	}
+	for _, n := range []string{wire.MethodReadTab, wire.MethodOpenTab, wire.MethodCloseTab} {
+		if f, a := has(adminTools(), n); !f || !a {
+			t.Errorf("orchestrator %s: listed %v, agent arg %v", n, f, a)
+		}
+		if f, a := has(selfTools(), n); !f || a {
+			t.Errorf("self %s: listed %v, agent arg %v", n, f, a)
+		}
+	}
+	for _, n := range []string{wire.MethodRestart, wire.MethodStop} {
+		if _, a := has(selfTools(), n); a {
+			t.Errorf("self %s takes an agent", n)
 		}
 	}
 }

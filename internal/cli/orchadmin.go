@@ -11,6 +11,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/broker"
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -209,3 +210,41 @@ func (o orchAdmin) SetSettings(ctx context.Context, agent string, changes map[st
 
 func (o orchAdmin) Link(from, to string, oneWay bool) error   { return o.b.Peer(from, to, oneWay) }
 func (o orchAdmin) Unlink(from, to string, oneWay bool) error { return o.b.Unpeer(from, to, oneWay) }
+
+// tabber is a daemon that serves the tab tools (control.Tabber).
+type tabber interface {
+	Tabs(ctx context.Context, p control.TabsParams, out any) error
+}
+
+// tabs runs a tab action through the daemon, which asks the agent's host
+// for one on another machine.
+func (o orchAdmin) tabs(ctx context.Context, action string, p wire.TabParams, out any) error {
+	src, err := o.b.src(ctx)
+	if err != nil {
+		return err
+	}
+	t, ok := src.(tabber)
+	if !ok {
+		return errors.New("this daemon can't reach tabs: restart it (agentyard down, then agentyard up)")
+	}
+	err = t.Tabs(ctx, control.TabsParams{Action: action, TabParams: p}, out)
+	if err != nil && strings.Contains(err.Error(), "unknown method tabs") {
+		return errors.New("the daemon is older than this agentyard: restart it (agentyard down, then agentyard up)")
+	}
+	return err
+}
+
+func (o orchAdmin) ReadTab(ctx context.Context, p wire.TabParams) (wire.TabsResult, error) {
+	var r wire.TabsResult
+	return r, o.tabs(ctx, control.TabRead, p, &r)
+}
+
+func (o orchAdmin) OpenTab(ctx context.Context, p wire.TabParams) (wire.Tab, error) {
+	var t wire.Tab
+	return t, o.tabs(ctx, control.TabOpen, p, &t)
+}
+
+func (o orchAdmin) CloseTab(ctx context.Context, p wire.TabParams) (wire.Tab, error) {
+	var t wire.Tab
+	return t, o.tabs(ctx, control.TabClose, p, &t)
+}

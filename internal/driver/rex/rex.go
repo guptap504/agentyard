@@ -668,6 +668,68 @@ func (d *Driver) formatTail(ctx context.Context, session, block string, tail int
 	return s, nil
 }
 
+// Text reads the end of the block's output as text: the format's first
+// part, then, when there's more, back from its end in growing reads until
+// they hold n lines. A read from inside a line drops that line.
+func (d *Driver) Text(ctx context.Context, session, block string, n int) ([]string, bool, error) {
+	var f struct {
+		Content string `json:"content"`
+		ID      int    `json:"id"`
+		Total   int    `json:"total"`
+	}
+	if err := d.blockCall(ctx, session, block, "format", map[string]any{"format": "text", "trim": true, "max_bytes": formatChunk}, &f); err != nil {
+		return nil, false, err
+	}
+	text := f.Content
+	if f.ID != 0 {
+		var tail []byte
+		from, step := f.Total, 256<<10
+		for from > len(f.Content) && bytes.Count(tail, []byte("\n")) <= n+1 {
+			off := max(len(f.Content), from-step)
+			part := make([]byte, 0, from-off)
+			for at := off; at < from; {
+				var r struct {
+					Data string `json:"data"`
+				}
+				if err := d.blockCall(ctx, session, block, "blob_read", map[string]any{"id": f.ID, "offset": at, "max_bytes": min(formatChunk, from-at)}, &r); err != nil {
+					return nil, false, err
+				}
+				if r.Data == "" {
+					break
+				}
+				got := []byte(r.Data)[:min(len(r.Data), from-at)]
+				part = append(part, got...)
+				at += len(got)
+			}
+			tail = append(part, tail...)
+			from, step = off, step*2
+		}
+		if from <= len(f.Content) {
+			text = f.Content + string(tail)
+		} else if i := bytes.IndexByte(tail, '\n'); i >= 0 {
+			text = string(tail[i+1:]) // the read began inside a line, maybe inside a character
+		}
+		earlier := from > len(f.Content)
+		lines, more := lastLines(text, n)
+		return lines, earlier || more, nil
+	}
+	lines, more := lastLines(text, n)
+	return lines, more, nil
+}
+
+// lastLines is text's last n lines, trailing blank lines dropped, and
+// whether there were more before them.
+func lastLines(text string, n int) ([]string, bool) {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) > n {
+		return lines[len(lines)-n:], true
+	}
+	return lines, false
+}
+
 type viewResult struct {
 	ActiveWindow string `json:"active_window_id"`
 	Windows      []struct {

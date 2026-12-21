@@ -208,6 +208,10 @@ type Rex interface {
 	// Write sends bytes to a block's pty in one write.
 	Write(ctx context.Context, block, data string) error
 	Capture(ctx context.Context, block string) (Capture, error)
+	// Text is the end of a block's output as plain text: at most its last n
+	// lines of scrollback and screen, trailing blank lines dropped, and
+	// whether lines before those were left out.
+	Text(ctx context.Context, sessionID, block string, n int) (lines []string, earlier bool, err error)
 	// ProgramStatus is the block's OSC 7501 records as they stand (the
 	// events say only what changed): how an agent adopted after a broker
 	// restart is known before its next hook.

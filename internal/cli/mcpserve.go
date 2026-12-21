@@ -28,7 +28,8 @@ const mcpUsage = `usage: agentyard mcp
 An MCP server on stdin and stdout, for programs outside agentyard to
 manage it: list, start, stop and restart agents, add and remove
 projects and orchestrators, change settings and links, send any agent a
-task and read its reply. It acts as you, like the app.
+task and read its reply, and open, read and close the tabs of an agent's
+session. It acts as you, like the app.
 
 Add it to an MCP client as the command "agentyard" with the argument
 "mcp". For Claude Code: claude mcp add agentyard -- agentyard mcp
@@ -238,25 +239,59 @@ func hostTools(b *uiBackend) []hostTool {
 				}
 				return waitTask(ctx, b, task, min(max(p.Wait, 0), 600))
 			}),
-		def("agentyard_look", "Look at an agent's screen",
-			"The last lines on an agent's terminal, as text: to see what it's doing, or what it's waiting for.",
-			obj(map[string]any{"agent": str("The agent's address."), "lines": map[string]any{"type": "integer", "description": "How many lines (default 60, at most 400)."}}, "agent"),
+		def(wire.MethodReadTab, "Read an agent's tab",
+			"List an agent's tabs (its own, where its harness runs, and the shells and programs beside it) and read one's output as text: "+
+				"its last lines, or with scroll further back. earlier says there's more above: scroll by lines to read it. Default tab: the agent's own.",
+			obj(map[string]any{
+				"agent":  str("The agent's address."),
+				"tab":    str("The tab to read, by its id or label. Default: the agent's own."),
+				"lines":  map[string]any{"type": "integer", "description": "How many lines to read (default 60, at most 400)."},
+				"scroll": map[string]any{"type": "integer", "description": "How many lines up from the end to start: 0 (the default) reads the latest output; scroll back by adding lines."},
+			}, "agent"),
 			"read", func(ctx context.Context, args json.RawMessage) (any, error) {
-				var p struct {
-					Agent string
-					Lines int
-				}
+				var p wire.TabParams
 				if err := json.Unmarshal(args, &p); err != nil {
 					return nil, err
 				}
-				if p.Lines <= 0 {
-					p.Lines = 60
+				if p.Agent == "" {
+					return nil, errors.New("name the agent")
 				}
-				l, err := b.Look(ctx, p.Agent, "", min(p.Lines, 400))
-				if err != nil {
+				p.By = ""
+				return admin.ReadTab(ctx, p)
+			}),
+		def(wire.MethodOpenTab, "Open a tab in an agent's session",
+			"Open a tab in an agent's session, in its sandbox and folder, as the app's + does: a login shell, or command (a dev server, a watcher, "+
+				"a long build). It starts the agent if it's stopped. Read it with agentyard_read_tab.",
+			obj(map[string]any{
+				"agent":   str("The agent's address."),
+				"command": strs(`What to run, as argv: ["npm", "run", "dev"]. A shell line: ["sh", "-c", "make 2>&1 | tee build.log"]. Default: a login shell.`),
+				"label":   str("The tab's name. Default: the command's name, or shell."),
+			}, "agent"),
+			"change", func(ctx context.Context, args json.RawMessage) (any, error) {
+				var p wire.TabParams
+				if err := json.Unmarshal(args, &p); err != nil {
 					return nil, err
 				}
-				return strings.Join(l.Lines, "\n"), nil
+				if p.Agent == "" {
+					return nil, errors.New("name the agent")
+				}
+				p.By = ""
+				return admin.OpenTab(ctx, p)
+			}),
+		def(wire.MethodCloseTab, "Close a tab in an agent's session",
+			"Close one of an agent's tabs, ending what runs in it, as the tab's × in the app does. Not the agent's own tab: agentyard_stop stops the agent.",
+			obj(map[string]any{"agent": str("The agent's address."), "tab": str("The tab, by its id or label, as agentyard_read_tab lists them.")}, "agent", "tab"),
+			"destructive", func(ctx context.Context, args json.RawMessage) (any, error) {
+				var p wire.TabParams
+				if err := json.Unmarshal(args, &p); err != nil {
+					return nil, err
+				}
+				if p.Agent == "" {
+					return nil, errors.New("name the agent")
+				}
+				p.By = ""
+				t, err := admin.CloseTab(ctx, p)
+				return "closed tab " + t.Label + " in " + p.Agent, err
 			}),
 		def("agentyard_add_project", "Add a project",
 			"Add a folder as a project with its own agent, as the app's Add a project does: on this computer, or on host (a machine "+

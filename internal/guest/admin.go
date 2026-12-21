@@ -9,8 +9,9 @@ import (
 )
 
 // RoleOrchestrator is `agentyard guest mcp --role orchestrator`: the a2a
-// tools and the agentyard_* ones. The broker checks every call, so the
-// role only decides what's listed.
+// tools and all the agentyard_* ones; any other agent gets those for its
+// own agent (selfTools). The broker checks every call, so the role only
+// decides what's listed.
 const RoleOrchestrator = "orchestrator"
 
 const reasonDesc = "Why, in a sentence: the user sees it in agentyard's Activity, under your name."
@@ -23,8 +24,9 @@ func boolean(desc string) map[string]any {
 	return map[string]any{"type": "boolean", "description": desc}
 }
 
-// adminTools are the orchestrator's agentyard_* tools.
-func adminTools() []toolDef {
+// adminDef makes an agentyard_* tool: the broker gets the arguments as
+// they are.
+func adminDef() func(name, title, desc string, schema map[string]any, readOnly, destructive bool) toolDef {
 	pass := func(args json.RawMessage, _ string) (any, error) {
 		if len(args) == 0 || string(args) == "null" {
 			return struct{}{}, nil
@@ -37,12 +39,9 @@ func adminTools() []toolDef {
 	}
 	reads := func(string) string { return "It only reads, so it's safe to call again." }
 	changes := func(string) string {
-		return "It may or may not have happened. Once the broker is back (in a few seconds), call agentyard_status to see, before trying again."
+		return "It may or may not have happened. Once the broker is back (in a few seconds), agentyard_read_tab or the result of your task shows whether it did, before trying again."
 	}
-	agent := func(what string) map[string]any {
-		return obj(map[string]any{"agent": str(what), "reason": str(reasonDesc)}, "agent", "reason")
-	}
-	def := func(name, title, desc string, schema map[string]any, readOnly, destructive bool) toolDef {
+	return func(name, title, desc string, schema map[string]any, readOnly, destructive bool) toolDef {
 		ann := &mcp.ToolAnnotations{Title: title, OpenWorldHint: &no}
 		if readOnly {
 			ann.ReadOnlyHint, ann.IdempotentHint = true, true
@@ -57,7 +56,15 @@ func adminTools() []toolDef {
 		}
 		return toolDef{tool: &mcp.Tool{Name: name, Description: desc, InputSchema: schema, Annotations: ann}, params: pass, lost: lost}
 	}
-	return []toolDef{
+}
+
+// adminTools are the orchestrator's agentyard_* tools.
+func adminTools() []toolDef {
+	agent := func(what string) map[string]any {
+		return obj(map[string]any{"agent": str(what), "reason": str(reasonDesc)}, "agent", "reason")
+	}
+	def := adminDef()
+	return append([]toolDef{
 		def(wire.MethodStatus, "agentyard status",
 			"Every agent agentyard runs, on this machine and the ones it's linked to: address, state, harness, model, lifecycle, isolation, "+
 				"whether it's yours (one of the projects you coordinate, which you may start, stop and restart), who it may send tasks to, "+
@@ -68,13 +75,15 @@ func adminTools() []toolDef {
 				"You don't need it to send a task: a2a_send_task starts a stopped peer itself.",
 			agent("The agent's address, as agentyard_status gives it."), false, false),
 		def(wire.MethodStop, "Stop a agentyard agent",
-			"Stop one of your projects' agents: its harness, and its VM if it has one. The task it's working on is cut off and goes back to its sender; "+
-				"a new task starts it again. Use it to free a machine's memory, or before changing what it runs.",
-			agent("The agent's address, as agentyard_status gives it."), false, true),
+			"Stop one of your projects' agents, or yourself: its harness, and its VM if it has one. The task it's working on is cut off and goes back to its sender; "+
+				"a new task starts it again. Use it to free a machine's memory, or before changing what it runs. Stopping yourself happens a few seconds "+
+				"after the result, so reply to your task first.",
+			agent("The agent's address, as agentyard_status gives it (yours to stop yourself)."), false, true),
 		def(wire.MethodRestart, "Restart a agentyard agent",
-			"Restart one of your projects' agents: its harness starts again with --continue, from its current settings (so a stale agent picks up "+
-				"changed settings). When that would replace its VM (agentyard_status: new_vm), it waits for the user's approval.",
-			agent("The agent's address, as agentyard_status gives it."), false, true),
+			"Restart one of your projects' agents, or yourself: its harness starts again with --continue, from its current settings (so a stale agent picks up "+
+				"changed settings). When that would replace its VM (agentyard_status: new_vm), it waits for the user's approval. Restarting yourself happens a "+
+				"few seconds after the result, and this conversation carries on.",
+			agent("The agent's address, as agentyard_status gives it (yours to restart yourself)."), false, true),
 		def(wire.MethodAddProject, "Add a agentyard project",
 			"Add a folder as a project with its own agent, as the user would in agentyard's Add a project: on this machine, or on host "+
 				"(a machine agentyard_status lists). It becomes one of yours unless coordinate is false. Its agent starts with its first task. "+
@@ -125,5 +134,62 @@ func adminTools() []toolDef {
 		def(wire.MethodResume, "Resume agentyard delivery",
 			"Deliver again what agentyard_pause held: one trace, or with none all of them.",
 			obj(map[string]any{"trace": str("The trace to resume. Default: all delivery."), "reason": str(reasonDesc)}, "reason"), false, false),
+	}, tabTools(def, "yours or one of your projects' (agentyard_status: yours), by address. Default: yours.")...)
+}
+
+// selfTools are every agent's agentyard_* tools, for its own agent.
+func selfTools() []toolDef {
+	def := adminDef()
+	reason := obj(map[string]any{"reason": str(reasonDesc)}, "reason")
+	return append([]toolDef{
+		def(wire.MethodRestart, "Restart yourself",
+			"Restart your own agent: your harness starts again with --continue, so this conversation carries on, from your current settings "+
+				"(a changed setting or MCP server applies). It happens a few seconds after this returns. When it would replace your VM, it waits for "+
+				"the user's approval.",
+			reason, false, true),
+		def(wire.MethodStop, "Stop yourself",
+			"Stop your own agent: your harness, and your sandbox if you have one, a few seconds after this returns. Reply to your task first: the "+
+				"task you're on goes back to its sender. A new task, or the user, starts you again.",
+			reason, false, true),
+	}, tabTools(def, "")...)
+}
+
+// tabTools are agentyard_read_tab, _open_tab and _close_tab. agentDesc is
+// what the agent argument is ("": no argument, the caller's own tabs).
+func tabTools(def func(name, title, desc string, schema map[string]any, readOnly, destructive bool) toolDef, agentDesc string) []toolDef {
+	whose := "your"
+	with := func(props map[string]any, required ...string) map[string]any {
+		if agentDesc != "" {
+			props["agent"] = str("Whose tabs: " + agentDesc)
+		}
+		return obj(props, required...)
+	}
+	if agentDesc != "" {
+		whose = "an agent's"
+	}
+	tab := str("The tab, by its id or label, as agentyard_read_tab lists them.")
+	return []toolDef{
+		def(wire.MethodReadTab, "Read a tab",
+			"List the tabs of "+whose+" session (the agent's own, where its harness runs, and the shells and programs beside it) and read one's "+
+				"output as text: its last lines, or with scroll further back. earlier says there's more above: scroll by lines to read it. "+
+				"Default tab: the agent's own.",
+			with(map[string]any{
+				"tab":    str("The tab to read, by its id or label. Default: the agent's own."),
+				"lines":  map[string]any{"type": "integer", "description": "How many lines to read (default 60, at most 400)."},
+				"scroll": map[string]any{"type": "integer", "description": "How many lines up from the end to start: 0 (the default) reads the latest output; scroll back by adding lines."},
+			}), true, false),
+		def(wire.MethodOpenTab, "Open a tab",
+			"Open a tab in "+whose+" session, in the same sandbox and folder as the agent: a login shell, or command (a dev server, a watcher, a long "+
+				"build), so it runs beside the agent and keeps running. The user sees it as a tab in agentyard. Read its output with agentyard_read_tab; "+
+				"what ran stays readable after it exits, until agentyard_close_tab.",
+			with(map[string]any{
+				"command": arr(`What to run, as argv: ["npm", "run", "dev"]. A shell line: ["sh", "-c", "make 2>&1 | tee build.log"]. Default: a login shell.`),
+				"label":   str("The tab's name. Default: the command's name, or shell."),
+				"reason":  str(reasonDesc),
+			}, "reason"), false, false),
+		def(wire.MethodCloseTab, "Close a tab",
+			"Close a tab that agentyard_open_tab opened, ending what runs in it. The agent's own tab isn't one (agentyard_stop stops the agent), "+
+				"nor a tab the user opened: those are theirs to close.",
+			with(map[string]any{"tab": tab, "reason": str(reasonDesc)}, "tab", "reason"), false, true),
 	}
 }

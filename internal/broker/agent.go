@@ -112,6 +112,7 @@ type agent struct {
 	// (their block_created can come first); checking, the blocks being
 	// looked at.
 	tabs     map[string]string
+	opened   map[string]string // block ID → the agent that opened it (agentyard_open_tab)
 	opening  int
 	checking map[string]bool
 

@@ -80,5 +80,7 @@ Orchestrators and most settings are easiest in the app (⌘K). In `mesh.yaml`
 
 `agentyard mcp` is an MCP server on stdio with the same operations as tools
 (`agentyard_status`, `agentyard_send_task`, `agentyard_get_task`,
-`agentyard_start` and the rest). For Claude Code:
+`agentyard_start` and the rest), plus `agentyard_read_tab`,
+`agentyard_open_tab` and `agentyard_close_tab` for an agent's tabs. For
+Claude Code:
 `claude mcp add agentyard -- agentyard mcp`.

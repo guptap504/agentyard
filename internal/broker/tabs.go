@@ -15,8 +15,10 @@ package broker
 // session left with only these is not empty (B4).
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"time"
@@ -26,6 +28,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Tab kinds (agent.tabs).
@@ -92,8 +95,9 @@ func (b *Broker) onTabEvent(a *agent, ev driver.Event) {
 		session, window := ev.SessionID, ev.Window
 		b.clk.AfterFunc(0, func() { b.checkWindow(a, session, window) })
 	case driver.EventBlockClosed:
-		if a.tabs[ev.Block] != "" {
+		if a.tabs[ev.Block] != "" || a.opened[ev.Block] != "" {
 			delete(a.tabs, ev.Block)
+			delete(a.opened, ev.Block)
 			b.persistLocked()
 		}
 	}
@@ -281,6 +285,7 @@ type WindowSpec struct {
 	Command []string // empty: a login shell
 	Host    bool     // on the Mac, in the project folder
 	Focus   bool     // make it the active window
+	By      string   // the agent that asked for it (agentyard_open_tab), "" for a person
 }
 
 // Opened is a window agentyard opened.
@@ -384,12 +389,18 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 		a.tabs = map[string]string{}
 	}
 	a.tabs[nb.ID] = kind
+	if w.By != "" {
+		if a.opened == nil {
+			a.opened = map[string]string{}
+		}
+		a.opened[nb.ID] = w.By
+	}
 	where := "in " + vm + " as agent, in " + s.Workdir()
 	if w.Host {
 		where = "on the Mac, in " + config.AbbrevPath(s.Path, b.mesh().Home)
 	}
 	b.note(addr, progress.OpTabs, progress.StepTabs, fmt.Sprintf("opened window %s %s (block %s)", label, where, shortID(nb.ID)), map[string]any{"window": label, "block": nb.ID, "host": w.Host, "action": "opened"})
-	b.audit(audit.Entry{Kind: "window_opened", Agent: addr, Detail: map[string]any{"window": label, "block": nb.ID, "host": w.Host, "argv": argv}})
+	b.audit(audit.Entry{Kind: "window_opened", Agent: addr, Detail: map[string]any{"window": label, "block": nb.ID, "host": w.Host, "argv": argv, "by": w.By}})
 	b.persistLocked()
 	return Opened{Label: label, Block: nb, Host: w.Host, RexServer: server}, nil
 }
@@ -448,4 +459,201 @@ func (b *Broker) OpenWindows(addr string) ([]string, error) {
 
 func containsLabel(labels []string, l string) bool {
 	return slices.Contains(labels, l)
+}
+
+// ---- agentyard_read_tab, _open_tab and _close_tab, for a local agent
+
+// tabSession is the agent's Rex session and the driver for it: its block's,
+// or with none (it's stopped) its session's by label, if there is one.
+func (b *Broker) tabSession(ctx context.Context, addr string) (*agent, driver.Rex, string, error) {
+	b.mu.Lock()
+	a := b.agents[addr]
+	if a == nil {
+		b.mu.Unlock()
+		return nil, nil, "", fmt.Errorf("no local agent %s", addr)
+	}
+	rex, sid, label := b.rexOf(a), a.block.SessionID, a.spec.RexSession()
+	b.mu.Unlock()
+	if sid == "" {
+		id, ok, err := rex.FindSession(ctx, label)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		if !ok {
+			return nil, nil, "", toolErr("%s isn't running, so it has no tabs", addr)
+		}
+		sid = id
+	}
+	return a, rex, sid, nil
+}
+
+// tabs lists the agent's tabs, and the session's windows they are.
+func (b *Broker) tabs(ctx context.Context, a *agent, rex driver.Rex, sid string) ([]wire.Tab, []driver.Window, error) {
+	wins, err := rex.Layout(ctx, sid)
+	if err != nil {
+		return nil, nil, err
+	}
+	b.mu.Lock()
+	own, opened := a.block.ID, maps.Clone(a.opened)
+	b.mu.Unlock()
+	out := make([]wire.Tab, 0, len(wins))
+	for _, w := range wins {
+		t := wire.Tab{ID: w.ID, Label: w.Label, Agent: own != "" && slices.Contains(w.Blocks, own)}
+		for _, blk := range w.Blocks {
+			if by := opened[blk]; by != "" {
+				t.OpenedBy = by
+			}
+		}
+		if len(w.Blocks) == 1 && !t.Agent {
+			if p, err := rex.Process(ctx, sid, w.Blocks[0]); err == nil && p.Exited {
+				t.Exited = true
+			}
+		}
+		out = append(out, t)
+	}
+	return out, wins, nil
+}
+
+// pickTab is the tab named by id or label, or with none the agent's own.
+func pickTab(tabs []wire.Tab, name string) (int, error) {
+	for i, t := range tabs {
+		if (name == "" && t.Agent) || (name != "" && t.ID == name) {
+			return i, nil
+		}
+	}
+	for i, t := range tabs {
+		if name != "" && t.Label == name {
+			return i, nil
+		}
+	}
+	if name == "" && len(tabs) > 0 {
+		return 0, nil
+	}
+	var names []string
+	for _, t := range tabs {
+		names = append(names, t.Label+" ("+t.ID+")")
+	}
+	return 0, toolErr("no tab %q; the tabs: %s", name, listOr(names, "none"))
+}
+
+// ReadTab lists an agent's tabs and reads lines of one's output, Scroll
+// lines up from its end.
+func (b *Broker) ReadTab(ctx context.Context, p wire.TabParams) (wire.TabsResult, error) {
+	a, rex, sid, err := b.tabSession(ctx, p.Agent)
+	if err != nil {
+		return wire.TabsResult{}, err
+	}
+	tabs, wins, err := b.tabs(ctx, a, rex, sid)
+	if err != nil {
+		return wire.TabsResult{}, err
+	}
+	res := wire.TabsResult{Agent: p.Agent, Tabs: tabs, Lines: []string{}}
+	if len(tabs) == 0 {
+		return res, nil
+	}
+	i, err := pickTab(tabs, p.Tab)
+	if err != nil {
+		return wire.TabsResult{}, err
+	}
+	res.Tab = tabs[i].ID
+	blocks := wins[i].Blocks
+	if len(blocks) == 0 {
+		return res, nil
+	}
+	blk := blocks[0]
+	b.mu.Lock()
+	if slices.Contains(blocks, a.block.ID) {
+		blk = a.block.ID
+	}
+	b.mu.Unlock()
+	n := p.Lines
+	if n <= 0 {
+		n = 60
+	}
+	n = min(n, 400)
+	res.Scroll = min(max(p.Scroll, 0), 100000)
+	got, earlier, err := rex.Text(ctx, sid, blk, n+res.Scroll)
+	if err != nil {
+		return wire.TabsResult{}, err
+	}
+	end := max(0, len(got)-res.Scroll)
+	start := max(0, end-n)
+	res.Lines = append(res.Lines, got[start:end]...)
+	res.Earlier = start > 0 || earlier
+	if !earlier {
+		res.Total = len(got) // all of it was read
+	}
+	return res, nil
+}
+
+// OpenTab opens a tab in the agent's session: a login shell, or
+// p.Command, in its sandbox (as agentyard shell does), not focused.
+func (b *Broker) OpenTab(ctx context.Context, p wire.TabParams) (wire.Tab, error) {
+	o, err := b.OpenWindow(p.Agent, WindowSpec{Label: p.Label, Command: p.Command, By: p.By})
+	if err != nil {
+		return wire.Tab{}, err
+	}
+	t := wire.Tab{ID: o.Block.Window, Label: o.Label, OpenedBy: p.By}
+	if t.ID == "" {
+		if a, rex, sid, err := b.tabSession(ctx, p.Agent); err == nil {
+			if tabs, wins, err := b.tabs(ctx, a, rex, sid); err == nil {
+				for i, w := range wins {
+					if slices.Contains(w.Blocks, o.Block.ID) {
+						t.ID = tabs[i].ID
+					}
+				}
+			}
+		}
+	}
+	return t, nil
+}
+
+// CloseTab closes one of the agent's tabs, ending what runs in it: never
+// its own (agentyard_stop does that), and for an agent (p.By) only a tab
+// an agent opened, so a person's shell or editor is theirs to close.
+func (b *Broker) CloseTab(ctx context.Context, p wire.TabParams) (wire.Tab, error) {
+	if p.Tab == "" {
+		return wire.Tab{}, toolErr("name the tab to close, by its id or label (agentyard_read_tab lists them)")
+	}
+	a, rex, sid, err := b.tabSession(ctx, p.Agent)
+	if err != nil {
+		return wire.Tab{}, err
+	}
+	tabs, wins, err := b.tabs(ctx, a, rex, sid)
+	if err != nil {
+		return wire.Tab{}, err
+	}
+	i, err := pickTab(tabs, p.Tab)
+	if err != nil {
+		return wire.Tab{}, err
+	}
+	t := tabs[i]
+	if t.Agent {
+		return wire.Tab{}, toolErr("%s is %s's own tab, where its harness runs: agentyard_stop stops it", t.Label, p.Agent)
+	}
+	if p.By != "" && t.OpenedBy == "" {
+		return wire.Tab{}, toolErr("%s is a tab the user opened (or agentyard did): only they close it. You may close the tabs agentyard_open_tab opened.", t.Label)
+	}
+	for _, blk := range wins[i].Blocks {
+		if err := rex.CloseBlock(ctx, sid, blk); err != nil {
+			return wire.Tab{}, err
+		}
+	}
+	b.mu.Lock()
+	for _, blk := range wins[i].Blocks {
+		delete(a.tabs, blk)
+		delete(a.opened, blk)
+	}
+	b.note(p.Agent, progress.OpTabs, progress.StepTabs, "closed window "+t.Label+by(p.By), map[string]any{"window": t.Label, "action": "closed", "by": p.By})
+	b.audit(audit.Entry{Kind: "window_closed", Agent: p.Agent, Detail: map[string]any{"window": t.Label, "id": t.ID, "by": p.By}})
+	b.persistLocked()
+	b.mu.Unlock()
+	return t, nil
+}
+
+func by(agent string) string {
+	if agent == "" {
+		return ""
+	}
+	return " (asked by " + agent + ")"
 }

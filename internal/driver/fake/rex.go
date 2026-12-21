@@ -73,6 +73,7 @@ type fakeBlock struct {
 	box         string
 	dialog      []string
 	writes      []string
+	output      []string                        // what Text reads (SetOutput); nil: the screen Capture draws
 	status      map[string]driver.ProgramStatus // OSC 7501 records by app
 }
 
@@ -256,6 +257,40 @@ func (r *Rex) Capture(_ context.Context, block string) (driver.Capture, error) {
 		row, col = 4, 3+utf8.RuneCountInString(b.box)
 	}
 	return driver.Capture{VT: "scrollback\n" + strings.Join(lines, "\n"), Rows: len(lines), CursorRow: row, CursorCol: col, Exited: b.exited}, nil
+}
+
+// Text is the block's output (SetOutput), or the screen Capture draws.
+func (r *Rex) Text(ctx context.Context, _, block string, n int) ([]string, bool, error) {
+	r.mu.Lock()
+	b := r.blocks[block]
+	var out []string
+	if b != nil {
+		out = slices.Clone(b.output)
+	}
+	r.mu.Unlock()
+	if out == nil {
+		c, err := r.Capture(ctx, block)
+		if err != nil {
+			return nil, false, err
+		}
+		out = strings.Split(c.VT, "\n")
+	}
+	for len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
+		out = out[:len(out)-1]
+	}
+	if len(out) > n {
+		return out[len(out)-n:], true, nil
+	}
+	return out, false, nil
+}
+
+// SetOutput sets what Text reads of a block: its lines of output.
+func (r *Rex) SetOutput(block string, lines []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if b := r.blocks[block]; b != nil {
+		b.output = slices.Clone(lines)
+	}
 }
 
 func (r *Rex) View(_ context.Context, sessionID string) (driver.View, error) {

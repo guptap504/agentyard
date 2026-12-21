@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -54,18 +55,31 @@ func (f *fakeAdmin) SetSettings(_ context.Context, a string, ch map[string]json.
 }
 func (f *fakeAdmin) Link(a, b string, one bool) error   { return f.log("link %s %s %v", a, b, one) }
 func (f *fakeAdmin) Unlink(a, b string, one bool) error { return f.log("unlink %s %s %v", a, b, one) }
+func (f *fakeAdmin) ReadTab(_ context.Context, p wire.TabParams) (wire.TabsResult, error) {
+	return wire.TabsResult{Agent: p.Agent}, f.log("read_tab %s %s by %s", p.Agent, p.Tab, p.By)
+}
+func (f *fakeAdmin) OpenTab(_ context.Context, p wire.TabParams) (wire.Tab, error) {
+	return wire.Tab{ID: "w9", Label: "shell", OpenedBy: p.By}, f.log("open_tab %s by %s", p.Agent, p.By)
+}
+func (f *fakeAdmin) CloseTab(_ context.Context, p wire.TabParams) (wire.Tab, error) {
+	return wire.Tab{ID: p.Tab, Label: p.Tab}, f.log("close_tab %s %s by %s", p.Agent, p.Tab, p.By)
+}
 
 func withAdmin(f *fakeAdmin) option { return func(_ *harness, c *Config) { c.Admin = f } }
 
 // An orchestrator manages the projects it coordinates and agentyard
-// itself; a project agent can't, and nobody manages itself.
+// itself; a project agent manages only itself (TestAdminSelf), and
+// nobody changes its own settings.
 func TestAdminWho(t *testing.T) {
 	f := &fakeAdmin{}
 	h := newHarness(t, withAdmin(f))
 	for _, tc := range []struct{ caller, method, agent, want string }{
-		{"frontend", wire.MethodStop, "backend", "only for orchestrators"},
+		{"frontend", wire.MethodStop, "backend", "you may stop only yourself"},
+		{"frontend", wire.MethodStatus, "", "only for orchestrators"},
+		{"frontend", wire.MethodReadTab, "backend", "you may read tab only yourself"},
 		{"lead", wire.MethodStop, "infra", `"infra" isn't one of your projects`},
-		{"lead", wire.MethodRestart, "lead", "can't start, stop or restart yourself"},
+		{"lead", wire.MethodReadTab, "infra", `"infra" isn't one of your projects`},
+		{"lead", wire.MethodStart, "lead", "you're running already"},
 		{"lead", wire.MethodSetSettings, "lead", "can't change the settings of yourself"},
 	} {
 		_, err := h.call(tc.caller, tc.method, map[string]any{"agent": tc.agent, "reason": "r", "settings": map[string]any{"model": "x"}})
@@ -93,6 +107,78 @@ func TestAdminWho(t *testing.T) {
 	st := h.mustCall("lead", wire.MethodStatus, nil)
 	if fmt.Sprint(st["yours"]) != "[frontend backend]" {
 		t.Errorf("status yours = %v", st["yours"])
+	}
+}
+
+// Every agent may stop and restart itself, after answering, and use its
+// own tabs: read any, open them, and close the ones agents opened.
+func TestAdminSelf(t *testing.T) {
+	f := &fakeAdmin{}
+	h := newHarness(t, withAdmin(f))
+	h.up("frontend")
+	r := h.mustCall("frontend", wire.MethodRestart, map[string]any{"reason": "pick up the new MCP server"})
+	if r["ok"] != true || !strings.Contains(fmt.Sprint(r["did"]), "restarting you in a few seconds") {
+		t.Fatalf("restart = %v", r)
+	}
+	if got := f.calls(); len(got) != 0 {
+		t.Fatalf("restarted before answering: %v", got)
+	}
+	h.advance(selfDelay)
+	if got := f.calls(); fmt.Sprint(got) != "[restart frontend]" {
+		t.Fatalf("Admin got %v", got)
+	}
+
+	// Tabs: the agent's own, and one it opens.
+	read := func() map[string]any { return h.mustCall("frontend", wire.MethodReadTab, map[string]any{}) }
+	tabs := func(r map[string]any) []any { v, _ := r["tabs"].([]any); return v }
+	if r := read(); len(tabs(r)) != 1 || tabs(r)[0].(map[string]any)["agent"] != true {
+		t.Fatalf("tabs = %v", r)
+	}
+	o := h.mustCall("frontend", wire.MethodOpenTab, map[string]any{"command": []string{"npm", "run", "dev"}, "label": "dev", "reason": "dev server"})
+	tab, _ := o["tab"].(map[string]any)
+	if tab["label"] != "dev" || tab["opened_by"] != "frontend" || tab["id"] == "" {
+		t.Fatalf("open = %v", o)
+	}
+	var block string
+	for _, w := range h.layout("frontend") {
+		if w.ID == tab["id"] {
+			block = w.Blocks[0]
+		}
+	}
+	out := make([]string, 100)
+	for i := range out {
+		out[i] = fmt.Sprintf("line %d", i+1)
+	}
+	h.rex.SetOutput(block, append(out, "", ""))
+	r = h.mustCall("frontend", wire.MethodReadTab, map[string]any{"tab": "dev", "lines": 3, "scroll": 10})
+	if fmt.Sprint(r["lines"]) != "[line 88 line 89 line 90]" || r["earlier"] != true {
+		t.Fatalf("read = %v", r)
+	}
+	r = h.mustCall("frontend", wire.MethodReadTab, map[string]any{"tab": tab["id"], "lines": 400, "scroll": 98})
+	if fmt.Sprint(r["lines"]) != "[line 1 line 2]" || r["earlier"] != false {
+		t.Fatalf("read from the top = %v", r)
+	}
+	// Its own tab isn't for closing, nor a tab the user opened.
+	own := tabs(read())[0].(map[string]any)["id"]
+	if _, err := h.call("frontend", wire.MethodCloseTab, map[string]any{"tab": own, "reason": "r"}); err == nil || !strings.Contains(err.Error(), "own tab") {
+		t.Errorf("closing its own tab: %v", err)
+	}
+	mine, err := h.b.OpenWindow("frontend", WindowSpec{Label: "nvim"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = mine
+	if _, err := h.call("frontend", wire.MethodCloseTab, map[string]any{"tab": "nvim", "reason": "r"}); err == nil || !strings.Contains(err.Error(), "the user opened") {
+		t.Errorf("closing the user's tab: %v", err)
+	}
+	h.mustCall("frontend", wire.MethodCloseTab, map[string]any{"tab": "dev", "reason": "done with it"})
+	if n := len(tabs(read())); n != 2 {
+		t.Errorf("after closing dev: %d tabs", n)
+	}
+	// An orchestrator reads its projects' tabs.
+	h.up("backend")
+	if r := h.mustCall("lead", wire.MethodReadTab, map[string]any{"agent": "backend"}); len(tabs(r)) != 1 {
+		t.Errorf("lead reading backend = %v", r)
 	}
 }
 
@@ -170,4 +256,14 @@ func TestAdminAddableFolder(t *testing.T) {
 			t.Errorf("on orb %s: %v", path, err)
 		}
 	}
+}
+
+// layout is the windows of addr's session.
+func (h *harness) layout(addr string) []driver.Window {
+	h.t.Helper()
+	ws, err := h.rex.Layout(context.Background(), h.claude(addr).session)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return ws
 }

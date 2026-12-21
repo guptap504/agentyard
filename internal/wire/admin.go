@@ -2,10 +2,11 @@ package wire
 
 import "encoding/json"
 
-// The agentyard_* tools: what an orchestrator may do to agentyard itself
-// besides sending tasks. Only orchestrators get them, and the broker
-// checks each call: lifecycle only for the projects it coordinates, never
-// itself; anything that can't be undone waits for the user's approval.
+// The agentyard_* tools: what an agent may do to agentyard itself besides
+// sending tasks. Every agent may stop and restart itself and use its own
+// tabs (SelfMethods); an orchestrator gets the rest, for the projects it
+// coordinates. The broker checks each call, and anything that can't be
+// undone waits for the user's approval.
 const (
 	MethodStatus        = "agentyard_status"
 	MethodStart         = "agentyard_start"
@@ -19,13 +20,20 @@ const (
 	MethodUnlink        = "agentyard_unlink"
 	MethodPause         = "agentyard_pause"
 	MethodResume        = "agentyard_resume"
+	MethodReadTab       = "agentyard_read_tab"
+	MethodOpenTab       = "agentyard_open_tab"
+	MethodCloseTab      = "agentyard_close_tab"
 )
 
 // AdminMethods are the agentyard_* tools, in the order they're listed.
 var AdminMethods = []string{
 	MethodStatus, MethodStart, MethodStop, MethodRestart, MethodAddProject, MethodRemoveProject,
 	MethodGetSettings, MethodSetSettings, MethodLink, MethodUnlink, MethodPause, MethodResume,
+	MethodReadTab, MethodOpenTab, MethodCloseTab,
 }
+
+// SelfMethods are the agentyard_* tools every agent gets, for itself.
+var SelfMethods = []string{MethodStop, MethodRestart, MethodReadTab, MethodOpenTab, MethodCloseTab}
 
 // AgentParams names an agent, with why (agentyard_start, _stop, _restart,
 // _get_settings).
@@ -90,4 +98,50 @@ type AdminResult struct {
 	TaskID string `json:"task_id,omitempty"`
 	Status string `json:"status,omitempty"`
 	Note   string `json:"note,omitempty"`
+}
+
+// TabParams is agentyard_read_tab, _open_tab and _close_tab: one of an
+// agent's tabs (the windows of its session).
+type TabParams struct {
+	Agent string `json:"agent,omitempty"` // default: the caller
+	// Tab is a tab's id or label. read_tab's default: the agent's own.
+	Tab string `json:"tab,omitempty"`
+	// Lines is how many lines read_tab reads (default 60, at most 400).
+	Lines int `json:"lines,omitempty"`
+	// Scroll is how many lines up from the end read_tab starts: 0, the
+	// latest output; more, further back.
+	Scroll int `json:"scroll,omitempty"`
+	// Command is what open_tab runs (argv): empty, a login shell.
+	Command []string `json:"command,omitempty"`
+	Label   string   `json:"label,omitempty"` // open_tab's name for it
+	// By is the agent that asks, "" for the user: an agent closes only tabs
+	// agents opened. The broker sets it; a caller's own is ignored.
+	By     string `json:"by,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// Tab is one tab of an agent's session.
+type Tab struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// Agent: the agent's own tab, where its harness runs.
+	Agent bool `json:"agent,omitempty"`
+	// OpenedBy is the agent that opened it with agentyard_open_tab.
+	OpenedBy string `json:"opened_by,omitempty"`
+	Exited   bool   `json:"exited,omitempty"` // what it ran has ended; its output stays until it's closed
+}
+
+// TabsResult is agentyard_read_tab: the agent's tabs, and the lines read
+// from one of them.
+type TabsResult struct {
+	Agent string   `json:"agent"`
+	Tabs  []Tab    `json:"tabs"`
+	Tab   string   `json:"tab"` // the tab read, by id
+	Lines []string `json:"lines"`
+	// Earlier: there's output above these lines (scroll further to read it).
+	Earlier bool `json:"earlier"`
+	Scroll  int  `json:"scroll"`
+	// Total is how many lines the tab holds, when this read reached its
+	// start (0: it didn't).
+	Total int `json:"total,omitempty"`
 }

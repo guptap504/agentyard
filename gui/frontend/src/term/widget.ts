@@ -173,6 +173,7 @@ export class TermWidget {
       },
       true,
     );
+    el.addEventListener("paste", (e) => this.onPaste(e), true);
     el.addEventListener("wheel", (e) => this.onWheel(e), { capture: true, passive: false });
     el.addEventListener("click", (e) => this.onClick(e), true);
     el.addEventListener("auxclick", (e) => (e.target as Element).closest?.(".term-link") && e.preventDefault(), true);
@@ -268,6 +269,19 @@ export class TermWidget {
 
   private inputOf(t: WTerm): Input | undefined {
     return (t as unknown as { input?: Input }).input;
+  }
+
+  // onPaste: a paste with no text (an image or a file on the clipboard)
+  // reaches the program as an empty bracketed paste, as in xterm.js, kitty
+  // and Ghostty. Claude Code takes that as the cue to read the image from
+  // the clipboard itself; wterm would drop it.
+  private onPaste(e: ClipboardEvent) {
+    if (!(e.target instanceof HTMLTextAreaElement) || !this.el?.contains(e.target)) return;
+    if (e.clipboardData?.getData("text")) return; // wterm's
+    if (!e.clipboardData?.types.length) return; // nothing at all on it
+    e.preventDefault();
+    e.stopPropagation();
+    if (this.core?.bracketedPaste()) this.dataCb?.("\x1b[200~\x1b[201~");
   }
 
   private onKey(e: KeyboardEvent) {

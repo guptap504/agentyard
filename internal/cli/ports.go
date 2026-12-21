@@ -114,7 +114,7 @@ func runPorts(ctx context.Context, args []string, env Env) error {
 			return err
 		}
 		for a, l := range live {
-			if l.State != state.Stopped && l.State != state.Unknown {
+			if l.State != state.Stopped {
 				agents = append(agents, a)
 			}
 		}
@@ -175,6 +175,8 @@ func writePorts(w io.Writer, rows []portRow, header bool) error {
 		switch f := r.Forward; {
 		case f != nil && f.Error != "":
 			fwd = "failed: " + f.Error
+		case f != nil && f.Local == 0:
+			fwd = "starting (" + f.Via + ")"
 		case f != nil:
 			fwd = "localhost:" + strconv.Itoa(f.Local) + " (" + f.Via
 			if f.Auto {

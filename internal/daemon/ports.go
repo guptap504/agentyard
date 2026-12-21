@@ -309,10 +309,13 @@ func (m *portsMgr) refreshOnce(agent string) {
 			opened = m.open(agent, st, p, local, !want)
 			changed = true
 		}
-		if !isNew {
-			continue
+		if !isNew && opened == nil {
+			continue // open when first seen: news only of a forward it gets
 		}
 		msg := fmt.Sprintf("port %d opened", p.Port)
+		if !isNew {
+			msg = fmt.Sprintf("port %d is open", p.Port)
+		}
 		proc := printable(p.Process)
 		if proc != "" {
 			msg += " by " + proc

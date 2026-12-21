@@ -123,6 +123,7 @@ function PortRow({
   const f = p.forward;
   let status: string;
   if (f?.error) status = "forward failed: " + f.error;
+  else if (f && !f.local) status = "forwarding…";
   else if (f) status = `forwarded to localhost:${f.local}${f.auto ? ", by itself" : ""}`;
   else if (p.reach === "local") status = p.url ? "on " + p.url.replace(/^https?:\/\//, "") : "on localhost";
   else if (p.reach === "forward") status = p.sandbox && !p.published ? "only inside: forward it, or add it to its ports" : "not forwarded here";

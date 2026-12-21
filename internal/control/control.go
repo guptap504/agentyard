@@ -199,13 +199,14 @@ type Lifecycler interface {
 
 // DaemonInfo describes the running daemon.
 type DaemonInfo struct {
-	PID       int       `json:"pid"`
-	Started   time.Time `json:"started"`
-	Rex       string    `json:"rex"`                        // the Rex server ("" = the default one)
-	Login     time.Time `json:"login_expires"`              // the projected host login's expiry (zero if unknown)
-	AgyLogin  time.Time `json:"agy_login_expires,omitzero"` // the projected host agy login's expiry (zero if none)
-	Notice    string    `json:"notice,omitempty"`           // e.g. "run claude on the host once" (§11 decision 6)
-	LastError string    `json:"last_error,omitempty"`       // the last credentials check error
+	PID     int       `json:"pid"`
+	Started time.Time `json:"started"`
+	Rex     string    `json:"rex"`           // the Rex server ("" = the default one)
+	Login   time.Time `json:"login_expires"` // the default harness's projected host login's expiry (zero if unknown)
+	// Logins are the other harnesses' projected host logins' expiries.
+	Logins    map[string]time.Time `json:"logins,omitempty"`
+	Notice    string               `json:"notice,omitempty"`     // e.g. "run claude on the host once" (§11 decision 6)
+	LastError string               `json:"last_error,omitempty"` // the last credentials check error
 	// MeshError is why the last edit of mesh.yaml (or a repo's
 	// .agentyard.yaml) didn't load: the daemon runs on the last good one.
 	MeshError string `json:"mesh_error,omitempty"`

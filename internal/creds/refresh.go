@@ -4,6 +4,8 @@ import (
 	"context"
 	"os/exec"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // HostRunner runs a host command with exec.CommandContext. Its error says
@@ -19,7 +21,7 @@ type Status struct {
 	Refreshed bool      // the token file was rewritten from a newer host login
 	Via       string    // the machine that forwarded it ("": this one's own)
 	// Stale: the projected token is close to expiring and the host login
-	// holds nothing newer, because nobody has used the host Claude since
+	// holds nothing newer, because nobody has used the host harness since
 	// its last refresh. agentyard asks the user to run it once (§11
 	// decision 6); it never refreshes the host login itself.
 	Stale bool
@@ -29,12 +31,12 @@ type Status struct {
 
 // Refresher keeps the token file ahead of the token's expiry (§6 "8-hour
 // expiry"): near the end it re-reads the host login and, if the host
-// Claude has refreshed it, rewrites the file. Running agents pick that up
+// harness has refreshed it, rewrites the file. Running agents pick that up
 // on their next request.
 type Refresher struct {
 	Source Source
 	Home   string
-	// Store is the login's files; nil is Claude's (ClaudeStore(Home)).
+	// Store is the login's files; nil is the default harness's.
 	Store *Store
 	// Margin is how long before expiry to look for a newer token; default
 	// 30 min.
@@ -59,7 +61,7 @@ func (r *Refresher) store() Store {
 	if r.Store != nil {
 		return *r.Store
 	}
-	return ClaudeStore(r.Home)
+	return StoreOf(r.Home, harness.Default())
 }
 
 func (r *Refresher) margin() time.Duration {

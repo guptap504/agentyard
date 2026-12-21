@@ -21,6 +21,7 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -557,26 +558,28 @@ func (l *linkLocal) Failed(host, method string, params json.RawMessage, e *wire.
 }
 
 // Login answers a host this daemon dialled: a short-lived access token of
-// this machine's Claude login, if mesh.yaml says to forward it there
+// this machine's login of a harness that forwards, if mesh.yaml says to
+// forward it there
 // (hosts.<host>.forward_login: true). Never the refresh token: the source
 // doesn't even decode it. Every answer is audited, without the token.
 func (l *linkLocal) Login(ctx context.Context, host string, p link.LoginParams) (link.LoginResult, error) {
 	l.d.ReloadConfig()
 	h := l.d.Broker.Mesh().Host(host)
+	fwd := harness.NamesOf(harness.Where(func(a harness.Adapter) bool { return a.Auth().Forward }))
 	switch {
-	case p.Harness != "claude":
-		return link.LoginResult{}, fmt.Errorf("forwarding a %s login isn't supported; only claude", p.Harness)
+	case !slices.Contains(fwd, p.Harness):
+		return link.LoginResult{}, fmt.Errorf("forwarding a %s login isn't supported; only %s", p.Harness, strings.Join(fwd, ", "))
 	case h == nil || !h.ForwardLogin:
-		return link.LoginResult{}, fmt.Errorf("%s doesn't forward its Claude login to %s: turn it on for %s in the app, or set forward_login: true under hosts.%s in its mesh.yaml", l.d.Broker.Mesh().SelfName(), host, host, host)
-	case l.d.claudeSrc == nil:
-		return link.LoginResult{}, errors.New("this daemon has no Claude login source")
+		return link.LoginResult{}, fmt.Errorf("%s doesn't forward its %s login to %s: turn it on for %s in the app, or set forward_login: true under hosts.%s in its mesh.yaml", l.d.Broker.Mesh().SelfName(), short(p.Harness), host, host, host)
+	case l.d.own[p.Harness] == nil:
+		return link.LoginResult{}, fmt.Errorf("this daemon has no %s login source", short(p.Harness))
 	}
-	lg, err := l.d.claudeSrc.Login(ctx)
+	lg, err := l.d.own[p.Harness].Login(ctx)
 	if err != nil {
-		return link.LoginResult{}, fmt.Errorf("no Claude login here to forward: %w", err)
+		return link.LoginResult{}, fmt.Errorf("no %s login here to forward: %w", short(p.Harness), err)
 	}
 	l.d.Broker.AuditEntry(audit.Entry{Kind: "login_forwarded", Detail: map[string]any{"host": host, "harness": p.Harness, "expires": lg.Expires().UTC().Format(time.RFC3339)}})
-	l.d.log.Info("forwarded a short-lived Claude access token", "host", host, "expires", lg.Expires().Format(time.RFC3339))
+	l.d.log.Info("forwarded a short-lived "+short(p.Harness)+" access token", "host", host, "expires", lg.Expires().Format(time.RFC3339))
 	return link.LoginResult{AccessToken: lg.AccessToken, ExpiresAt: lg.ExpiresAt, Scopes: lg.Scopes,
 		SubscriptionType: lg.SubscriptionType, RateLimitTier: lg.RateLimitTier}, nil
 }
@@ -607,8 +610,9 @@ func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.
 	if b, err := os.ReadFile(filepath.Join(d.o.Dir, "runtime", "manifest.json")); err == nil && json.Valid(b) {
 		mi.Manifest = b
 	}
-	if d.claudeSrc != nil {
-		if lg, err := d.claudeSrc.Login(ctx); err == nil {
+	// The login a linked machine could forward (the default harness's).
+	if src := d.own[harness.DefaultName()]; src != nil {
+		if lg, err := src.Login(ctx); err == nil {
 			mi.ClaudeLogin, mi.LoginDetail = true, "token "+creds.ExpiryText(lg.Expires(), time.Now())
 		} else {
 			mi.LoginDetail = err.Error()

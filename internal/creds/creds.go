@@ -1,14 +1,14 @@
-// Package creds reuses the host's harness logins for agents (§6): Claude
-// Code's (P6) and agy's (P9, creds/agy.go).
+// Package creds reuses the host's harness logins for agents (§6), each as
+// its adapter describes it (harness.Auth.Host): where the login is kept
+// (a macOS Keychain item, a file) and how to read it.
 //
-// agentyard reads the host login (the macOS Keychain item Claude Code keeps)
-// and writes ONLY its access token to a host-only file,
-// <home>/secrets/claude-access-token (0600). Each VM binds that file with
-// `--secret-file … --credential claude=…@api.anthropic.com`, so the guest
-// sees a placeholder and smolvm swaps the real token in on egress,
-// re-reading the file on every request. The refresh token is never decoded,
-// stored, logged or written anywhere; a VM without one can never rotate the
-// host's login.
+// agentyard reads the host login and writes ONLY its access token to a
+// host-only file, <home>/secrets/<harness token file> (0600). Each VM
+// binds that file with `--secret-file … --credential …@<api hosts>`, so
+// the guest sees a placeholder and smolvm swaps the real token in on
+// egress, re-reading the file on every request. The refresh token is
+// never decoded, stored, logged or written anywhere; a VM without one can
+// never rotate the host's login.
 package creds
 
 import (
@@ -19,7 +19,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -44,40 +43,21 @@ func (l Login) String() string {
 // GoString keeps %#v from printing the token too.
 func (l Login) GoString() string { return l.String() }
 
-// Source reads the host's current Claude login.
+// Source reads the host's current login of a harness.
 type Source interface {
 	Login(ctx context.Context) (Login, error)
 }
 
-// ErrNoLogin means the host has no Claude login to reuse (§6 mode 3, login,
-// is the fallback).
+// ErrNoLogin means the host has no login to reuse (§6 mode 3, login, is
+// the fallback).
 var ErrNoLogin = harness.ErrNoLogin
-
-// File names under <home>/secrets.
-const (
-	tokenName = "claude-access-token"
-	metaName  = "claude-access-token.meta.json"
-)
-
-// TokenFile is the host-only file holding the access token, the file
-// spec.PlanSpawn binds with --secret-file.
-func TokenFile(home string) string { return filepath.Join(home, "secrets", tokenName) }
-
-// MetaFile holds the projected login's Meta (no secrets), for the harness
-// renderer and the refresh loop.
-func MetaFile(home string) string { return filepath.Join(home, "secrets", metaName) }
 
 // Store is where one harness's projected login lives on the host: the
 // token file VMs bind with --secret-file, and its Meta beside it.
 type Store struct {
-	Harness string // "claude" or "agy", for messages
+	Harness string // the harness's name, for messages
 	Token   string
 	Meta    string
-}
-
-// ClaudeStore is the Claude login's store.
-func ClaudeStore(home string) Store {
-	return Store{Harness: "claude", Token: TokenFile(home), Meta: MetaFile(home)}
 }
 
 // StoreOf is the store of the harness's own host login (nil Host: none).
@@ -90,13 +70,8 @@ func StoreOf(home string, a harness.Adapter) Store {
 	return Store{Harness: a.Info().Name, Token: tok, Meta: tok + ".meta.json"}
 }
 
-// Project reads src and writes the access token to TokenFile and its Meta
-// to MetaFile, each atomically and 0600 in a 0700 dir.
-func Project(ctx context.Context, src Source, home string) (Meta, error) {
-	return ProjectTo(ctx, src, ClaudeStore(home))
-}
-
-// ProjectTo is Project into any store.
+// ProjectTo reads src and writes the access token to the store's token
+// file and its Meta beside it, each atomically and 0600 in a 0700 dir.
 func ProjectTo(ctx context.Context, src Source, st Store) (Meta, error) {
 	l, err := src.Login(ctx)
 	if err != nil {
@@ -127,11 +102,8 @@ func ProjectTo(ctx context.Context, src Source, st Store) (Meta, error) {
 	return l.Meta, nil
 }
 
-// ReadMeta reads the projected login's Meta. ok is false if nothing has
+// ReadMetaAt reads the projected login's Meta. ok is false if nothing has
 // been projected yet.
-func ReadMeta(home string) (m Meta, ok bool, err error) { return ReadMetaAt(ClaudeStore(home)) }
-
-// ReadMetaAt is ReadMeta for any store.
 func ReadMetaAt(st Store) (m Meta, ok bool, err error) {
 	if _, err := os.Stat(st.Token); errors.Is(err, os.ErrNotExist) {
 		return Meta{}, false, nil
@@ -164,106 +136,99 @@ func checkToken(tok string) error {
 
 // --- Sources ---
 
-// KeychainService is the macOS Keychain item Claude Code keeps its login in.
-const KeychainService = "Claude Code-credentials"
-
 // Runner runs a host command and returns its stdout. Tests pass a fake;
 // the real one is exec.CommandContext.
 type Runner func(ctx context.Context, name string, args ...string) ([]byte, error)
 
-// Keychain reads the host login from the macOS Keychain with
-// `security find-generic-password -s "Claude Code-credentials" -w`.
-// The first read may make macOS ask the user to allow it.
+// Keychain reads a harness's host login from the macOS Keychain with
+// `security find-generic-password -s <service> [-a <account>] -w`. The
+// first read may make macOS ask the user to allow it.
 type Keychain struct {
-	Run Runner
+	Run  Runner
+	Host *harness.HostLogin
 }
 
 func (k Keychain) Login(ctx context.Context) (Login, error) {
-	out, err := k.Run(ctx, "security", "find-generic-password", "-s", KeychainService, "-w")
+	kc := k.Host.Keychain
+	args := []string{"find-generic-password", "-s", kc.Service}
+	item := fmt.Sprintf("%q", kc.Service)
+	if kc.Account != "" {
+		args = append(args, "-a", kc.Account)
+		item += fmt.Sprintf("/%q", kc.Account)
+	}
+	out, err := k.Run(ctx, "security", append(args, "-w")...)
 	defer clear(out)
 	if err != nil {
 		// security's own message names the item, never its value.
-		return Login{}, fmt.Errorf("%w: Keychain item %q: %v", ErrNoLogin, KeychainService, err)
+		return Login{}, fmt.Errorf("%w: Keychain item %s%s: %v", ErrNoLogin, item, k.Host.Text.KeychainHint, err)
 	}
-	return parseClaudeCredentials(out)
+	return parse(k.Host, out)
 }
 
-// parseClaudeCredentials reads Claude's {"claudeAiOauth":{…}} record. The
-// struct has no refreshToken field, so the refresh token is never decoded.
-func parseClaudeCredentials(b []byte) (Login, error) {
-	var v struct {
-		OAuth *struct {
-			AccessToken string `json:"accessToken"`
-			Meta
-		} `json:"claudeAiOauth"`
-	}
-	if err := json.Unmarshal(b, &v); err != nil {
-		// json's syntax errors quote at most a character, never the input.
-		return Login{}, fmt.Errorf("the host Claude login isn't JSON: %v", err)
-	}
-	if v.OAuth == nil || v.OAuth.AccessToken == "" {
-		return Login{}, fmt.Errorf("%w: no claudeAiOauth access token in the Keychain item", ErrNoLogin)
-	}
-	return Login{AccessToken: v.OAuth.AccessToken, Meta: v.OAuth.Meta}, nil
+func parse(h *harness.HostLogin, b []byte) (Login, error) {
+	l, err := h.Parse(b)
+	return Login{AccessToken: l.AccessToken, Meta: l.LoginMeta}, err
 }
 
-// File reads a token from a file someone else keeps fresh: a dev and test
-// source (AGENTYARD_CLAUDE_TOKEN_FILE). Optional files beside it give the
-// metadata: <Path>.expiresAt (epoch ms) and claude-oauth-meta.json (Meta).
+// File reads a login from a file someone else keeps fresh: a dev and test
+// source (the harness's EnvFile variable names it), in the form its
+// adapter reads (ParseDev, else the Keychain value's).
 type File struct {
 	Path string
+	Host *harness.HostLogin
 }
 
 func (f File) Login(context.Context) (Login, error) {
-	tok, err := os.ReadFile(f.Path)
+	if f.Host.ParseDev != nil {
+		l, err := f.Host.ParseDev(f.Path)
+		return Login{AccessToken: l.AccessToken, Meta: l.LoginMeta}, err
+	}
+	b, err := os.ReadFile(f.Path)
 	if err != nil {
 		return Login{}, fmt.Errorf("%w: %v", ErrNoLogin, err)
 	}
-	defer clear(tok)
-	l := Login{AccessToken: strings.TrimSpace(string(tok))}
-	if b, err := os.ReadFile(filepath.Join(filepath.Dir(f.Path), "claude-oauth-meta.json")); err == nil {
-		if err := json.Unmarshal(b, &l.Meta); err != nil {
-			return Login{}, fmt.Errorf("claude-oauth-meta.json: %w", err)
-		}
-	}
-	if b, err := os.ReadFile(f.Path + ".expiresAt"); err == nil {
-		ms, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-		if err != nil {
-			return Login{}, fmt.Errorf("%s.expiresAt: %w", f.Path, err)
-		}
-		l.ExpiresAt = ms
-	}
-	return l, nil
+	defer clear(b)
+	return parse(f.Host, b)
 }
 
-// EnvTokenFile names a token file to use instead of the Keychain.
-const EnvTokenFile = "AGENTYARD_CLAUDE_TOKEN_FILE"
-
-// FromEnv picks the source: a File if AGENTYARD_CLAUDE_TOKEN_FILE is set,
-// else the Keychain via run.
-func FromEnv(getenv func(string) string, run Runner) Source {
-	if p := getenv(EnvTokenFile); p != "" {
-		return File{Path: p}
+// FromEnv picks a harness's source: a File if its EnvFile variable is
+// set, else the Keychain via run.
+func FromEnv(h *harness.HostLogin, getenv func(string) string, run Runner) Source {
+	if p := getenv(h.EnvFile); h.EnvFile != "" && p != "" {
+		return File{Path: p, Host: h}
 	}
-	return Keychain{Run: run}
+	return Keychain{Run: run, Host: h}
 }
 
-// ClaudeFile is Claude Code's own credentials file on Linux
-// (~/.claude/.credentials.json, the Keychain item's JSON): this account's
-// login, reused like the Keychain one on macOS. The refresh token in it is
-// never decoded.
-type ClaudeFile struct{ Path string }
+// HostFile is the harness's own login file in the user's home (Claude
+// Code's ~/.claude/.credentials.json on Linux, the Keychain item's JSON):
+// this account's login, reused like the Keychain one on macOS. The
+// refresh token in it is never decoded.
+type HostFile struct {
+	Path string
+	Host *harness.HostLogin
+}
 
-func (f ClaudeFile) Login(context.Context) (Login, error) {
+func (f HostFile) Login(context.Context) (Login, error) {
 	b, err := os.ReadFile(f.Path)
 	defer clear(b)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Login{}, fmt.Errorf("%w: no %s (log in with claude once on this machine)", ErrNoLogin, f.Path)
+		return Login{}, fmt.Errorf("%w: no %s%s", ErrNoLogin, f.Path, f.Host.Text.FileHint)
 	}
 	if err != nil {
 		return Login{}, err
 	}
-	return parseClaudeCredentials(b)
+	return parse(f.Host, b)
+}
+
+// Own is this account's own login of a harness: its EnvFile's file if
+// set; else, off macOS, its login file in userHome if it has one; else
+// its Keychain item.
+func Own(h *harness.HostLogin, getenv func(string) string, run Runner, goos, userHome string) Source {
+	if goos != "darwin" && h.File != "" && getenv(h.EnvFile) == "" {
+		return HostFile{Path: filepath.Join(userHome, filepath.FromSlash(h.File)), Host: h}
+	}
+	return FromEnv(h, getenv, run)
 }
 
 // SourceFunc is a Source from a function (a login forwarded over a link).

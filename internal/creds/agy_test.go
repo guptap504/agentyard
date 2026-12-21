@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/harness/agy"
+	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 )
@@ -34,7 +36,7 @@ func TestAgyKeychainProjectsAccessTokenOnly(t *testing.T) {
 	home := t.TempDir()
 	exp := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	sec := &fakeSecurity{item: agyItem(exp)}
-	m, err := ProjectTo(context.Background(), AgyKeychain{Run: sec.run}, AgyStore(home))
+	m, err := ProjectTo(context.Background(), Keychain{Run: sec.run, Host: agyHost}, StoreOf(home, agy.Adapter{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,11 +46,11 @@ func TestAgyKeychainProjectsAccessTokenOnly(t *testing.T) {
 	if !m.Expires().Equal(exp) || m.AuthMethod != "consumer" || m.TokenType != "Bearer" || m.Email != "me@example.com" {
 		t.Errorf("meta = %+v", m)
 	}
-	tok, err := os.ReadFile(AgyTokenFile(home))
+	tok, err := os.ReadFile(StoreOf(home, agy.Adapter{}).Token)
 	if err != nil || string(tok) != fakeAgyAccess {
 		t.Errorf("token file = %q, %v", tok, err)
 	}
-	if fi, _ := os.Stat(AgyTokenFile(home)); testpath.UnixModes && fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(StoreOf(home, agy.Adapter{}).Token); testpath.UnixModes && fi.Mode().Perm() != 0o600 {
 		t.Errorf("token file mode %v", fi.Mode())
 	}
 	// The refresh token is nowhere on disk, nor is the Claude store touched.
@@ -60,14 +62,14 @@ func TestAgyKeychainProjectsAccessTokenOnly(t *testing.T) {
 		}
 		return nil
 	})
-	if _, err := os.Stat(TokenFile(home)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(StoreOf(home, claude.Adapter{}).Token); !errors.Is(err, os.ErrNotExist) {
 		t.Error("agy wrote Claude's token file")
 	}
 }
 
 func TestParseAgyLogin(t *testing.T) {
 	exp := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-	l, err := ParseAgyLogin([]byte(agyItem(exp) + "\n"))
+	l, err := agy.ParseLogin([]byte(agyItem(exp) + "\n"))
 	if err != nil || l.AccessToken != fakeAgyAccess || !l.Expires().Equal(exp) {
 		t.Fatalf("%v %v", l, err)
 	}
@@ -75,7 +77,7 @@ func TestParseAgyLogin(t *testing.T) {
 		t.Errorf("login prints its token: %s", s)
 	}
 	// Bare JSON (the VM's file format) works too.
-	if l, err := ParseAgyLogin([]byte(`{"token":{"access_token":"x","expiry":"2026-12-18T12:00:00Z"},"auth_method":"m"}`)); err != nil || l.AuthMethod != "m" {
+	if l, err := agy.ParseLogin([]byte(`{"token":{"access_token":"x","expiry":"2026-12-18T12:00:00Z"},"auth_method":"m"}`)); err != nil || l.AuthMethod != "m" {
 		t.Errorf("bare: %+v %v", l, err)
 	}
 	for in, want := range map[string]string{
@@ -84,16 +86,16 @@ func TestParseAgyLogin(t *testing.T) {
 		`not json`:              "isn't the expected JSON",
 		"go-keyring-base64:" + b64(`{"auth_method":1`): "isn't the expected JSON",
 	} {
-		_, err := ParseAgyLogin([]byte(in))
+		_, err := agy.ParseLogin([]byte(in))
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v", in, err)
 		}
 	}
-	_, err = ParseAgyLogin([]byte(`{"token":{}}`))
+	_, err = agy.ParseLogin([]byte(`{"token":{}}`))
 	if !errors.Is(err, ErrNoLogin) {
 		t.Errorf("no token: %v isn't ErrNoLogin", err)
 	}
-	if _, err := (AgyKeychain{Run: (&fakeSecurity{err: errors.New("exit 44")}).run}).Login(context.Background()); !errors.Is(err, ErrNoLogin) || !strings.Contains(err.Error(), "agy on the host") {
+	if _, err := (Keychain{Run: (&fakeSecurity{err: errors.New("exit 44")}).run, Host: agyHost}).Login(context.Background()); !errors.Is(err, ErrNoLogin) || !strings.Contains(err.Error(), "agy on the host") {
 		t.Errorf("missing item: %v", err)
 	}
 }
@@ -101,13 +103,13 @@ func TestParseAgyLogin(t *testing.T) {
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
 func TestAgyFromEnv(t *testing.T) {
-	if _, ok := AgyFromEnv(func(string) string { return "" }, nil).(AgyKeychain); !ok {
+	if _, ok := FromEnv(agyHost, func(string) string { return "" }, nil).(Keychain); !ok {
 		t.Error("default isn't the Keychain")
 	}
 	f := filepath.Join(t.TempDir(), "login")
 	os.WriteFile(f, []byte(agyItem(time.Now().Add(time.Hour))), 0o600)
-	src := AgyFromEnv(func(k string) string {
-		if k == EnvAgyLoginFile {
+	src := FromEnv(agyHost, func(k string) string {
+		if k == agy.EnvLoginFile {
 			return f
 		}
 		return ""
@@ -124,7 +126,7 @@ func TestAgyRefresher(t *testing.T) {
 	home := t.TempDir()
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
 	sec := &fakeSecurity{item: agyItem(now.Add(50 * time.Minute))}
-	r := AgyRefresher(AgyKeychain{Run: sec.run}, home)
+	r := RefresherFor(agy.Adapter{}, Keychain{Run: sec.run, Host: agyHost}, home)
 	r.Now = func() time.Time { return now }
 	st, err := r.Check(context.Background())
 	if err != nil || !st.Refreshed || st.Stale {
@@ -139,7 +141,7 @@ func TestAgyRefresher(t *testing.T) {
 	if !st.Stale || st.Refreshed || len(sec.calls) != 2 {
 		t.Errorf("near expiry: %+v, %d reads", st, len(sec.calls))
 	}
-	if n := AgyNotice(st.Expires); !strings.Contains(n, "run agy on the host once, or set an api_key") {
+	if n := Notice(agyHost, Status{Stale: true, Expires: st.Expires}); !strings.Contains(n, "run agy on the host once, or set an api_key") {
 		t.Errorf("notice %q", n)
 	}
 	sec.item = agyItem(now.Add(time.Hour)) // the host agy refreshed
@@ -152,11 +154,11 @@ func TestHostLoginCheck(t *testing.T) {
 	home := t.TempDir()
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
 	sec := &fakeSecurity{item: agyItem(now.Add(40 * time.Minute))}
-	c := &HostLoginCheck{Agy: AgyKeychain{Run: sec.run}, Home: home, Now: func() time.Time { return now }}
+	c := &HostLoginCheck{Sources: map[string]Source{agy.Name: Keychain{Run: sec.run, Host: agyHost}}, Home: home, Now: func() time.Time { return now }}
 	if !c.Fresh("agy") || c.Fresh("claude") {
 		t.Error("fresh login not fresh")
 	}
-	if _, err := os.Stat(AgyTokenFile(home)); err != nil {
+	if _, err := os.Stat(StoreOf(home, agy.Adapter{}).Token); err != nil {
 		t.Errorf("the check didn't project: %v", err)
 	}
 	now = now.Add(30 * time.Second)
@@ -168,7 +170,7 @@ func TestHostLoginCheck(t *testing.T) {
 	if c.Fresh("agy") {
 		t.Error("a token about to expire counts as fresh")
 	}
-	none := &HostLoginCheck{Agy: AgyKeychain{Run: (&fakeSecurity{err: errors.New("exit 44")}).run}, Home: t.TempDir()}
+	none := &HostLoginCheck{Sources: map[string]Source{agy.Name: Keychain{Run: (&fakeSecurity{err: errors.New("exit 44")}).run, Host: agyHost}}, Home: t.TempDir()}
 	if none.Fresh("agy") {
 		t.Error("no login counts as fresh")
 	}
@@ -182,7 +184,7 @@ func TestEnsureAgy(t *testing.T) {
 		t.Fatal(err)
 	}
 	sec := &fakeSecurity{item: agyItem(now.Add(50 * time.Minute))}
-	pr := &Projector{Home: home, Agy: AgyKeychain{Run: sec.run}, Now: func() time.Time { return now }, Getenv: func(k string) string {
+	pr := &Projector{Home: home, Sources: map[string]Source{agy.Name: Keychain{Run: sec.run, Host: agyHost}}, Now: func() time.Time { return now }, Getenv: func(k string) string {
 		if k == "GEMKEY" {
 			return "AIzaFAKEKEY"
 		}
@@ -200,7 +202,7 @@ func TestEnsureAgy(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	if b, _ := os.ReadFile(AgyTokenFile(home)); string(b) != fakeAgyAccess {
+	if b, _ := os.ReadFile(StoreOf(home, agy.Adapter{}).Token); string(b) != fakeAgyAccess {
 		t.Errorf("reuse token file %q", b)
 	}
 	if b, _ := os.ReadFile(filepath.Join(home, "secrets", "k.gemini-api-key")); string(b) != "AIzaFAKEKEY" {
@@ -222,7 +224,7 @@ func TestEnsureAgy(t *testing.T) {
 		}
 	}
 	// No host login: the error says what to do.
-	pr.Agy = AgyKeychain{Run: (&fakeSecurity{err: errors.New("exit 44")}).run}
+	pr.Sources[agy.Name] = Keychain{Run: (&fakeSecurity{err: errors.New("exit 44")}).run, Host: agyHost}
 	os.RemoveAll(filepath.Join(home, "secrets"))
 	s, _ := spec.Resolve(m, "a")
 	p, _ := spec.PlanSpawn(s, spec.Env{Dir: home})

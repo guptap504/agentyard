@@ -57,7 +57,7 @@ func runSpec(args []string, env Env) error {
 		Template: templateInfo{Hash: s.TemplateHash(), Path: s.TemplatePath(env.dir()), Inputs: s.TemplateInputs()},
 	}
 	penv := spec.Env{Dir: env.dir(), TZ: env.TZ, HasConversation: spec.HasConversation(s.StateDir(env.dir()), s.Workdir()),
-		HostLogin: creds.AgyProjectedFresh(env.dir(), time.Now())}
+		HostLogin: creds.ProjectedFresh(env.dir(), time.Now())}
 	hostIsolation(env, &penv)
 	if p, err := spec.PlanSpawn(s, penv); err != nil {
 		note := err.Error()

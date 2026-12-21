@@ -2,6 +2,7 @@ package harness
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -387,6 +388,9 @@ type HostLogin struct {
 	Text LoginText
 	// Detail is added to the progress detail of a reused login.
 	Detail map[string]any
+	// RefreshFor are the auth modes whose agents keep the daemon's
+	// refresh loop of this login running.
+	RefreshFor []string
 }
 
 // Keychain is a macOS Keychain item.
@@ -397,6 +401,13 @@ type Login struct {
 	AccessToken string
 	LoginMeta
 }
+
+func (l Login) String() string {
+	return fmt.Sprintf("host login (token redacted, %d chars; expires %s)", len(l.AccessToken), l.Expires().Format(time.RFC3339))
+}
+
+// GoString keeps %#v from printing the token too.
+func (l Login) GoString() string { return l.String() }
 
 // LoginText is what users read about a harness's host login. Each is
 // printed as is, %s filled where it says.

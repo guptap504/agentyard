@@ -36,7 +36,7 @@ func TestEnvFileHoldsPlaceholdersOnly(t *testing.T) {
 	dir := t.TempDir()
 	sw := &fakeSwap{}
 	used := false
-	h := Harness{Creds: fakeCreds{}, Swap: func(context.Context) (Swapper, error) { return sw, nil }, LoginUsed: func() { used = true }}
+	h := Harness{Creds: fakeCreds{}, Swap: func(context.Context) (Swapper, error) { return sw, nil }, LoginUsed: func(string) { used = true }}
 	s := &spec.Spec{Auth: spec.Auth{Mode: spec.AuthReuse}}
 	if err := h.Render(context.Background(), s, plan(dir), true); err != nil {
 		t.Fatal(err)

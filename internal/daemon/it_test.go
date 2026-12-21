@@ -21,16 +21,16 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/control"
-	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/ittest"
 	"github.com/guptap504/agentyard/internal/state"
 )
 
 func TestITLifecycle(t *testing.T) {
 	ittest.Require(t)
-	if os.Getenv(creds.EnvTokenFile) == "" {
-		t.Skip("set " + creds.EnvTokenFile)
+	if os.Getenv(claude.EnvTokenFile) == "" {
+		t.Skip("set " + claude.EnvTokenFile)
 	}
 	_, file, _, _ := runtime.Caller(0)
 	repo := filepath.Join(filepath.Dir(file), "../..")

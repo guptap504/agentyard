@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 )
@@ -22,7 +23,7 @@ func TestEnsureReportsKindsNotSecrets(t *testing.T) {
 	}
 	now := time.Now()
 	expires := now.Add(8*time.Hour + 5*time.Minute).Truncate(time.Millisecond)
-	pr := &Projector{Home: home, Claude: staticSource{Login{AccessToken: fakeAccess, ExpiresAt: expires.UnixMilli()}},
+	pr := &Projector{Home: home, Sources: map[string]Source{claude.Name: staticSource{Login{AccessToken: fakeAccess, ExpiresAt: expires.UnixMilli()}}},
 		Getenv: func(k string) string { return map[string]string{"MY_KEY": "sk-ant-api03-FAKEKEY"}[k] }, Now: func() time.Time { return now }}
 	var evs []progress.Event
 	for _, name := range []string{"a", "b"} {

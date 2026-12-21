@@ -70,7 +70,7 @@ type Harness struct {
 	Swap  func(ctx context.Context) (Swapper, error)
 	// LoginUsed: an agent now relies on the daemon's host login, so keep
 	// it fresh (the refresh loop).
-	LoginUsed func()
+	LoginUsed func(harness string)
 }
 
 // Credentials fills a plan's credential files (*creds.Projector).
@@ -127,7 +127,7 @@ func (h Harness) swapEnv(ctx context.Context, s *spec.Spec, p *spec.Plan) ([]str
 		return nil, err
 	}
 	if s.Auth.Mode == spec.AuthReuse && h.LoginUsed != nil {
-		h.LoginUsed()
+		h.LoginUsed(s.Harness)
 	}
 	px, err := h.Swap(ctx)
 	if err != nil {

@@ -74,7 +74,7 @@ func TestRenderReuse(t *testing.T) {
 	s, p, home := setup(t, ", auth: { agy: { mode: reuse } }")
 	// What creds would have projected: non-secret meta only matters here.
 	os.MkdirAll(filepath.Join(home, "secrets"), 0o700)
-	os.WriteFile(creds.AgyTokenFile(home), []byte("ya29.real-token-never-in-the-vm"), 0o600)
+	os.WriteFile(creds.StoreOf(home, agy.Adapter{}).Token, []byte("ya29.real-token-never-in-the-vm"), 0o600)
 	os.WriteFile(filepath.Join(home, "secrets", "agy-access-token.meta.json"), []byte(`{"expiresAt":1797595200000,"auth_method":"consumer","token_type":"Bearer","id_token_email":"me@example.com"}`), 0o600)
 	vm := &fakeVM{out: ph + "\n"}
 	fc := &fakeCreds{}

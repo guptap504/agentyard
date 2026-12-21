@@ -122,20 +122,16 @@ type Daemon struct {
 	ctx     context.Context // the daemon's; ends at shutdown
 
 	mu           sync.Mutex
-	login        time.Time
-	notice       string            // every harness's notice, joined
-	notices      map[string]string // per harness: the login notice (§11 decision 6)
+	logins       map[string]time.Time // per harness: the projected host login's expiry
+	notice       string               // every harness's notice, joined
+	notices      map[string]string    // per harness: the login notice (§11 decision 6)
 	lastErr      string
 	swap         *swapproxy.Proxy
-	macApp       string       // the app macOS judges agents by (macperm.App at start)
-	claudeSrc    creds.Source // this machine's own Claude login, which Login forwards (never a forwarded one)
-	unisolated   bool         // no sandbox: agents run on the host as the user (setup.SandboxNone)
-	refreshing   bool         // the login refresh loop runs
-	startRefresh func()
-	// agy's login refresh loop (auth reuse), separate from Claude's.
-	agyLogin        time.Time
-	agyRefreshing   bool
-	startAgyRefresh func()
+	macApp       string                  // the app macOS judges agents by (macperm.App at start)
+	own          map[string]creds.Source // per harness: this machine's own login, which Login forwards (never a forwarded one)
+	unisolated   bool                    // no sandbox: agents run on the host as the user (setup.SandboxNone)
+	refreshing   map[string]bool         // per harness: its login refresh loop runs
+	startRefresh func(harness string)
 
 	// mesh.yaml as last loaded (reload.go).
 	meshMu     sync.Mutex
@@ -220,19 +216,26 @@ func Run(ctx context.Context, o Options) error {
 	if o.RexServer != "" {
 		rexOpts = append(rexOpts, rex.WithServer(o.RexServer))
 	}
-	// This machine's own Claude login (the Keychain on macOS, Claude's
-	// credentials file on Linux), then, when it has none, a short-lived
-	// token forwarded by a machine you work on that dials this one and
-	// allows it (hosts.<this>.forward_login there).
-	own := creds.FromEnv(o.Getenv, creds.HostRunner)
-	if runtime.GOOS != "darwin" && o.Getenv(creds.EnvTokenFile) == "" {
-		own = creds.ClaudeFile{Path: filepath.Join(o.UserHome, ".claude", ".credentials.json")}
+	// Each harness's own login on this machine (its Keychain item on
+	// macOS, its login file elsewhere), then, for one that forwards, when
+	// it has none, a short-lived token forwarded by a machine you work on
+	// that dials this one and allows it (hosts.<this>.forward_login there).
+	own, srcs := map[string]creds.Source{}, map[string]creds.Source{}
+	for _, a := range harness.All() {
+		h, name := a.Auth().Host, a.Info().Name
+		if h == nil {
+			continue
+		}
+		own[name] = creds.Own(h, o.Getenv, creds.HostRunner, runtime.GOOS, o.UserHome)
+		srcs[name] = own[name]
+		if a.Auth().Forward {
+			srcs[name] = creds.Fallback{own[name], creds.SourceFunc(func(ctx context.Context) (creds.Login, error) { return d.forwardedLogin(ctx, name) })}
+		}
 	}
-	src := creds.Fallback{own, creds.SourceFunc(func(ctx context.Context) (creds.Login, error) { return d.forwardedLogin(ctx) })}
-	agySrc := creds.AgyFromEnv(o.Getenv, creds.HostRunner)
-	// agy's default auth: reuse when the host login is fresh, else login.
+	// A harness's default auth may depend on a fresh host login (agy's:
+	// reuse when it is, else login).
 	if o.Drivers == nil {
-		spec.SetHostLogin((&creds.HostLoginCheck{Agy: agySrc, Home: o.Dir}).Fresh)
+		spec.SetHostLogin((&creds.HostLoginCheck{Sources: srcs, Home: o.Dir}).Fresh)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -242,9 +245,9 @@ func Run(ctx context.Context, o Options) error {
 		// one) answers to the same app, and may not find it by its parents.
 		os.Setenv(macperm.EnvApp, macApp)
 	}
-	d = &Daemon{macApp: macApp, claudeSrc: own, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
+	d = &Daemon{macApp: macApp, own: own, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
 	// The one writer of every harness's config (its adapter merges).
-	writer := &render.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Claude: src, Agy: agySrc}}
+	writer := &render.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Sources: srcs}}
 	bcfg := broker.Config{
 		Dir: o.Dir, Mesh: mesh, TZ: o.TZ, Options: o.Broker,
 		VM: vm, Rex: rex.New(rexOpts...), Templates: &template.Builder{VM: vm, Disk: check},
@@ -281,9 +284,9 @@ func Run(ctx context.Context, o Options) error {
 		return err == nil
 	}
 	bcfg.HostHarness = hostdrv.Harness{
-		Creds:     &creds.Projector{Home: o.Dir, Claude: src},
+		Creds:     &creds.Projector{Home: o.Dir, Sources: srcs},
 		Swap:      d.swapProxy,
-		LoginUsed: func() { d.ensureRefreshFor(true) },
+		LoginUsed: func(h string) { d.ensureRefreshFor(h, true) },
 	}
 	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox == setup.SandboxNone {
 		bcfg.Isolation = spec.IsolationNone
@@ -297,8 +300,9 @@ func Run(ctx context.Context, o Options) error {
 	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox != setup.SandboxNone {
 		// Sandboxed agents bring their own harness; one set to isolation:
 		// none gets this account's, installed on its first start.
-		bcfg.HostTool = func(ctx context.Context, harness string, rep *progress.Reporter) error {
-			if harness != "claude" {
+		bcfg.HostTool = func(ctx context.Context, name string, rep *progress.Reporter) error {
+			a, ok := harness.Get(name)
+			if !ok || !harness.Runs(a, spec.IsolationNone) {
 				return nil
 			}
 			_, err := setup.EnsureHostClaude(ctx, setup.Options{Home: o.Dir, User: o.UserHome}, rep)
@@ -319,7 +323,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	sandboxHarness := container.Harness{Home: o.Dir, Config: writer,
 		Swap:      func(ctx context.Context) (container.Swapper, error) { return d.swapProxy(ctx) },
-		LoginUsed: func() { d.ensureRefreshFor(true) }}
+		LoginUsed: func(h string) { d.ensureRefreshFor(h, true) }}
 	// isolation: devcontainer, when setup found an engine (P17).
 	var ctr *container.CLI
 	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Container != nil && man.Container.Engine != "" {
@@ -388,11 +392,14 @@ func Run(ctx context.Context, o Options) error {
 	defer d.startA2A(ctx)() // a2a: in mesh.yaml (a2a.go)
 
 	d.mu.Lock()
-	d.startRefresh = func() { go d.refresh(ctx, &creds.Refresher{Source: src, Home: o.Dir}, "claude") }
-	d.startAgyRefresh = func() { go d.refresh(ctx, creds.AgyRefresher(agySrc, o.Dir), "agy") }
+	d.startRefresh = func(name string) {
+		if a, ok := harness.Get(name); ok && srcs[name] != nil {
+			go d.refresh(ctx, creds.RefresherFor(a, srcs[name], o.Dir), a)
+		}
+	}
 	d.mu.Unlock()
-	if o.Drivers == nil && needsLogin(specs) {
-		d.ensureRefresh()
+	if o.Drivers == nil {
+		d.ensureLogins(specs)
 	}
 	// Agents that kept running through a restart (the daemon adopts them)
 	// may hold placeholders: the proxy that swaps them in must be up now,
@@ -402,12 +409,11 @@ func Run(ctx context.Context, o Options) error {
 		if _, err := d.swapProxy(ctx); err != nil {
 			lg.Warn("the credential swap proxy didn't start: agents still running from before can't reach their APIs until one starts", "error", err.Error())
 		}
-		if slices.Contains(ids, filepath.Base(creds.TokenFile(o.Dir))) {
-			d.ensureRefreshFor(true) // a forwarded or reused login, kept fresh for them
+		for _, a := range harness.All() {
+			if a.Auth().Host != nil && slices.Contains(ids, filepath.Base(creds.StoreOf(o.Dir, a).Token)) {
+				d.ensureRefreshFor(a.Info().Name, true) // a forwarded or reused login, kept fresh for them
+			}
 		}
-	}
-	if o.Drivers == nil && needsAgyLogin(specs, o.Dir) {
-		d.ensureAgyRefresh()
 	}
 	go d.watchMesh(ctx)
 	lg.Info("running", "pid", os.Getpid(), "home", o.Dir, "rex", orDefault(o.RexServer), "agents", len(d.local()))
@@ -437,31 +443,30 @@ func (d *Daemon) shutdownMsg() string {
 	return fmt.Sprintf("shutting down; %d agent(s) keep running (%s): the next daemon adopts them", len(running), strings.Join(running, ", "))
 }
 
-// ensureRefresh starts the login refresh loop once.
-func (d *Daemon) ensureRefresh() { d.ensureRefreshFor(false) }
-
-// ensureRefreshFor starts the refresh loop once. On a machine with no
-// sandbox it starts only when an agent uses the daemon's login (host:
-// true): an account's own Claude keeps its login itself.
-func (d *Daemon) ensureRefreshFor(host bool) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.refreshing || d.startRefresh == nil || (d.unisolated && !host) {
-		return
+// ensureLogins starts the refresh loop of each host login that local
+// agents use.
+func (d *Daemon) ensureLogins(specs []*spec.Spec) {
+	for _, name := range needsLogin(specs, d.o.Dir) {
+		d.ensureRefreshFor(name, false)
 	}
-	d.refreshing = true
-	d.startRefresh()
 }
 
-// ensureAgyRefresh starts agy's login refresh loop once.
-func (d *Daemon) ensureAgyRefresh() {
+// ensureRefreshFor starts a harness's refresh loop once. On a machine
+// with no sandbox, for a harness that runs there, it starts only when an
+// agent uses the daemon's login (host: true): an account's own harness
+// keeps its login itself.
+func (d *Daemon) ensureRefreshFor(name string, host bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.agyRefreshing || d.startAgyRefresh == nil {
+	a, ok := harness.Get(name)
+	if !ok || d.refreshing[name] || d.startRefresh == nil || (d.unisolated && !host && harness.Runs(a, spec.IsolationNone)) {
 		return
 	}
-	d.agyRefreshing = true
-	d.startAgyRefresh()
+	if d.refreshing == nil {
+		d.refreshing = map[string]bool{}
+	}
+	d.refreshing[name] = true
+	d.startRefresh(name)
 }
 
 func orDefault(s string) string {
@@ -547,32 +552,27 @@ func installGuest(o Options) error {
 	return os.Rename(tmp, dst)
 }
 
-func needsLogin(specs []*spec.Spec) bool {
+// needsLogin is every harness whose host login a local agent uses (its
+// auth mode, explicit or its default, is one of Host.RefreshFor).
+func needsLogin(specs []*spec.Spec, home string) []string {
+	var out []string
 	for _, s := range specs {
-		if s.Local() && s.Harness == "claude" && (s.Auth.Mode == spec.AuthReuse || s.Auth.Mode == spec.AuthLogin) {
-			return true
+		a, ok := harness.Get(s.Harness)
+		if !s.Local() || !ok || a.Auth().Host == nil || slices.Contains(out, s.Harness) {
+			continue
+		}
+		if slices.Contains(a.Auth().Host.RefreshFor, s.EffectiveAuth(home, nil)) {
+			out = append(out, s.Harness)
 		}
 	}
-	return false
-}
-
-// needsAgyLogin reports whether a local agy agent reuses the host agy
-// login (explicitly, or as its default).
-func needsAgyLogin(specs []*spec.Spec, home string) bool {
-	for _, s := range specs {
-		if s.Local() && s.Harness == "agy" {
-			if s.EffectiveAuth(home, nil) == spec.AuthReuse {
-				return true
-			}
-		}
-	}
-	return false
+	return out
 }
 
 // refresh keeps harness's projected token fresh (§6) and, when nothing
 // has refreshed the host login, asks the user to run the host harness
 // once (§11 decision 6). It never refreshes the host login itself.
-func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, harness string) {
+func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, a harness.Adapter) {
+	name := a.Info().Name
 	margin := r.Margin
 	if margin == 0 {
 		margin = 30 * time.Minute
@@ -582,33 +582,28 @@ func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, harness string
 		notice := ""
 		switch {
 		case err != nil:
-			d.log.Warn("credentials check failed", "harness", harness, "error", err.Error())
-		case harness == "agy" && st.Stale:
-			notice = creds.AgyNotice(st.Expires)
-		case st.LoginEnding:
-			notice = fmt.Sprintf("the host Claude login ends at %s: log in to claude on the host again", st.LoginEnds.Format("Jan 2 15:04"))
-		case st.Stale:
-			notice = fmt.Sprintf("the host Claude login expires at %s and nothing has refreshed it: run claude on the host once", st.Expires.Format("15:04"))
+			d.log.Warn("credentials check failed", "harness", name, "error", err.Error())
+		default:
+			notice = creds.Notice(a.Auth().Host, st)
 		}
 		d.mu.Lock()
 		if d.notices == nil {
 			d.notices = map[string]string{}
 		}
-		changed := notice != d.notices[harness]
-		d.notices[harness] = notice
+		changed := notice != d.notices[name]
+		d.notices[name] = notice
 		var all []string
-		for _, h := range []string{"claude", "agy"} {
+		for _, h := range harness.Names() {
 			if n := d.notices[h]; n != "" {
 				all = append(all, n)
 			}
 		}
 		d.notice = strings.Join(all, "; ")
 		combined := d.notice
-		if harness == "agy" {
-			d.agyLogin = st.Expires
-		} else {
-			d.login = st.Expires
+		if d.logins == nil {
+			d.logins = map[string]time.Time{}
 		}
+		d.logins[name] = st.Expires
 		if err != nil {
 			d.lastErr = err.Error()
 		} else {
@@ -728,7 +723,7 @@ func (d *Daemon) Info() control.DaemonInfo {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.o.RexServer, Login: d.login, AgyLogin: d.agyLogin, Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
+	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.o.RexServer, Login: d.logins[harness.DefaultName()], Logins: d.otherLogins(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
 }
 
 // ResetAgent forgets the agent's tasks before `agentyard reset` wipes its
@@ -988,18 +983,33 @@ func setupUser() string {
 	return "this user"
 }
 
+// otherLogins are the projected logins' expiries but the default
+// harness's (nil if none). Callers hold mu.
+func (d *Daemon) otherLogins() map[string]time.Time {
+	var out map[string]time.Time
+	for name, t := range d.logins {
+		if name != harness.DefaultName() && !t.IsZero() {
+			if out == nil {
+				out = map[string]time.Time{}
+			}
+			out[name] = t
+		}
+	}
+	return out
+}
+
 // forwardedLogin asks the machines that dial this one for a short-lived
-// access token of their Claude login (link.Manager.Login).
-func (d *Daemon) forwardedLogin(ctx context.Context) (creds.Login, error) {
+// access token of their login of a harness (link.Manager.Login).
+func (d *Daemon) forwardedLogin(ctx context.Context, name string) (creds.Login, error) {
 	mgr := d.links.Load()
 	if mgr == nil {
 		return creds.Login{}, fmt.Errorf("%w: and no linked machine to forward one", creds.ErrNoLogin)
 	}
-	r, from, err := mgr.Login(ctx, "claude")
+	r, from, err := mgr.Login(ctx, name)
 	if err != nil {
 		return creds.Login{}, fmt.Errorf("%w: none forwarded either (%v)", creds.ErrNoLogin, err)
 	}
-	d.log.Info("using a short-lived Claude access token forwarded by "+from, "expires", time.UnixMilli(r.ExpiresAt).Format(time.RFC3339))
+	d.log.Info("using a short-lived "+short(name)+" access token forwarded by "+from, "expires", time.UnixMilli(r.ExpiresAt).Format(time.RFC3339))
 	return creds.Login{AccessToken: r.AccessToken, ExpiresAt: r.ExpiresAt, Scopes: r.Scopes,
 		SubscriptionType: r.SubscriptionType, RateLimitTier: r.RateLimitTier, Via: from}, nil
 }
@@ -1023,4 +1033,12 @@ func (d *Daemon) swapProxy(context.Context) (hostdrv.Swapper, error) {
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+// short is a harness's short label ("Claude"), or its name.
+func short(name string) string {
+	if a, ok := harness.Get(name); ok {
+		return a.Info().Short
+	}
+	return name
 }

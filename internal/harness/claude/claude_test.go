@@ -72,8 +72,8 @@ func TestRenderFresh(t *testing.T) {
 	s, p, home := setup(t, "", "agent: { instructions: \"Reply with diffs.\" }\n")
 	// What creds would have projected: non-secret meta only matters here.
 	os.MkdirAll(filepath.Join(home, "secrets"), 0o700)
-	os.WriteFile(creds.TokenFile(home), []byte("sk-ant-oat01-FAKE"), 0o600)
-	os.WriteFile(creds.MetaFile(home), []byte(`{"expiresAt":1,"scopes":["user:inference","user:profile","user:sessions:claude_code"],"subscriptionType":"max","rateLimitTier":"tier"}`), 0o600)
+	os.WriteFile(creds.StoreOf(home, claude.Adapter{}).Token, []byte("sk-ant-oat01-FAKE"), 0o600)
+	os.WriteFile(creds.StoreOf(home, claude.Adapter{}).Meta, []byte(`{"expiresAt":1,"scopes":["user:inference","user:profile","user:sessions:claude_code"],"subscriptionType":"max","rateLimitTier":"tier"}`), 0o600)
 	vm, cr := &fakeVM{out: ph}, &fakeCreds{}
 	now := time.UnixMilli(1797500000000)
 	r := &render.Renderer{VM: vm, Creds: cr, Home: home, Now: func() time.Time { return now }}

@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/ittest"
 	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -27,9 +28,9 @@ import (
 // Keychain).
 func TestITSmoke(t *testing.T) {
 	ittest.Require(t)
-	tokFile := os.Getenv(creds.EnvTokenFile)
+	tokFile := os.Getenv(claude.EnvTokenFile)
 	if tokFile == "" {
-		t.Skip("set " + creds.EnvTokenFile + " to a host access-token file (the Keychain is never read in tests)")
+		t.Skip("set " + claude.EnvTokenFile + " to a host access-token file (the Keychain is never read in tests)")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -96,7 +97,7 @@ func TestITSmoke(t *testing.T) {
 	if err := vm.Start(ctx, vmName); err != nil {
 		t.Fatal(err)
 	}
-	r := &render.Renderer{VM: vm, Home: home, Creds: &creds.Projector{Home: home, Claude: creds.File{Path: tokFile}}}
+	r := &render.Renderer{VM: vm, Home: home, Creds: &creds.Projector{Home: home, Sources: map[string]creds.Source{claude.Name: creds.File{Path: tokFile, Host: claude.Adapter{}.Auth().Host}}}}
 	if err := r.Render(ctx, s, p, true); err != nil {
 		t.Fatal(err)
 	}

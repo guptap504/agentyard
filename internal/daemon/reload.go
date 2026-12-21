@@ -116,12 +116,7 @@ func (d *Daemon) ReloadConfig() {
 	ch := d.Broker.SetMesh(m)
 	d.log.Info("mesh.yaml reloaded", "added", ch.Added, "removed", ch.Removed, "stale", ch.Stale, "errors", ch.Errors)
 	if specs, err := spec.ResolveAll(m); err == nil {
-		if needsLogin(specs) {
-			d.ensureRefresh()
-		}
-		if needsAgyLogin(specs, d.o.Dir) {
-			d.ensureAgyRefresh()
-		}
+		d.ensureLogins(specs)
 	}
 }
 

@@ -3,12 +3,14 @@ package creds
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 )
@@ -16,12 +18,12 @@ import (
 // Projector writes the host-only files a spawn plan binds with
 // --secret-file, before the harness makes its first request.
 type Projector struct {
-	Home   string
-	Claude Source // the host Claude login, for auth reuse
-	Agy    Source // the host agy login, for agy's auth reuse
-	Run    Runner // for keychain: API key refs
-	Getenv func(string) string
-	Now    func() time.Time // default time.Now
+	Home string
+	// Sources are the host logins, by harness, for auth reuse.
+	Sources map[string]Source
+	Run     Runner // for keychain: API key refs
+	Getenv  func(string) string
+	Now     func() time.Time // default time.Now
 }
 
 func (pr *Projector) now() time.Time {
@@ -76,8 +78,8 @@ func (pr *Projector) Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) err
 	rep := progress.From(ctx)
 	rep.Begin(progress.StepCreds)
 	if len(p.Credentials) == 0 {
-		if s.Harness == "agy" && p.AuthMode == spec.AuthLogin {
-			msg := "login mode: nothing projected; log in once in the agent's pane (agy shows its sign-in screen), and the login is kept in its state dir"
+		if t := loginText(s.Harness); t != "" && p.AuthMode == spec.AuthLogin {
+			msg := t
 			if p.AuthNote != "" {
 				msg += " (" + p.AuthNote + ")"
 			}
@@ -101,66 +103,78 @@ func (pr *Projector) Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) err
 			}
 			rep.OK(progress.StepCreds, fmt.Sprintf("API key from config (%s), swapped in on egress to %s", s.Auth.APIKey, hosts),
 				map[string]any{"kind": "api_key", "ref": s.Auth.APIKey.String(), "hosts": c.Hosts})
-		case c.File == TokenFile(pr.Home):
-			if pr.Claude == nil {
-				return fmt.Errorf("%w: no source configured", ErrNoLogin)
-			}
-			st, err := (&Refresher{Source: pr.Claude, Home: pr.Home}).Check(ctx)
-			if err != nil {
+		case pr.hostLogin(c.File) != nil:
+			if err := pr.reuse(ctx, pr.hostLogin(c.File), c, hosts); err != nil {
 				return err
-			}
-			msg := "reusing the host Claude login"
-			detail := map[string]any{"kind": "host_login", "hosts": c.Hosts, "refreshed": st.Refreshed}
-			renew := "renewed whenever you use claude on the host"
-			switch {
-			case st.Via != "":
-				msg = "a short-lived Claude token forwarded by " + st.Via + " (never its refresh token)"
-				renew = "renewed from " + st.Via + " while it's linked"
-				detail["kind"], detail["via"] = "forwarded_login", st.Via
-			case st.Refreshed:
-				msg += ", just re-read from the host"
-			}
-			msg += "; swapped in on egress to " + hosts
-			if !st.Expires.IsZero() {
-				msg += "; " + ExpiryText(st.Expires, pr.now()) + "; " + renew
-				detail["expires"] = st.Expires.UTC().Format(time.RFC3339)
-			}
-			rep.OK(progress.StepCreds, msg, detail)
-			switch {
-			case st.LoginEnding:
-				rep.Info(progress.StepCreds, "the host login itself ends at "+st.LoginEnds.Local().Format("Jan 2 15:04")+": log in to claude on the host again before then", nil)
-			case st.Stale && st.Via != "":
-				rep.Info(progress.StepCreds, "it expires soon and "+st.Via+" has nothing newer: run claude there once", nil)
-			case st.Stale:
-				rep.Info(progress.StepCreds, "it expires soon and nothing has refreshed it: run claude on the host once", nil)
-			}
-		case c.File == AgyTokenFile(pr.Home):
-			if pr.Agy == nil {
-				return fmt.Errorf("%w: no agy source configured", ErrNoLogin)
-			}
-			r := AgyRefresher(pr.Agy, pr.Home)
-			r.Now = pr.Now
-			st, err := r.Check(ctx)
-			if err != nil {
-				return fmt.Errorf("%w; or set auth: { agy: { mode: login } } to log in inside the agent, or an api_key", err)
-			}
-			msg := "reusing the host agy login"
-			detail := map[string]any{"kind": "host_login", "harness": "agy", "hosts": c.Hosts, "refreshed": st.Refreshed}
-			if st.Refreshed {
-				msg += ", just re-read from the host"
-			}
-			msg += "; swapped in on egress to " + hosts
-			if !st.Expires.IsZero() {
-				msg += "; " + ExpiryText(st.Expires, pr.now()) + "; renewed only while agy runs on the host"
-				detail["expires"] = st.Expires.UTC().Format(time.RFC3339)
-			}
-			rep.OK(progress.StepCreds, msg, detail)
-			if st.Stale || (!st.Expires.IsZero() && !st.Expires.After(pr.now())) {
-				rep.Info(progress.StepCreds, "it expires soon and nothing has refreshed it: run agy on the host once, or set an api_key for always-on agy agents", nil)
 			}
 		default:
 			return fmt.Errorf("don't know how to fill credential %s (%s)", c.Env, c.File)
 		}
+	}
+	return nil
+}
+
+// loginText is what a harness's login mode says ("" for the generic
+// message).
+func loginText(name string) string {
+	if a, ok := harness.Get(name); ok && a.Auth().Host != nil {
+		return a.Auth().Host.Text.Login
+	}
+	return ""
+}
+
+// hostLogin is the harness whose projected login file is file (nil: none).
+func (pr *Projector) hostLogin(file string) harness.Adapter {
+	for _, a := range harness.All() {
+		if a.Auth().Host != nil && file == StoreOf(pr.Home, a).Token {
+			return a
+		}
+	}
+	return nil
+}
+
+// reuse projects a harness's host login for credential c, and says which
+// login the agent gets and how long it lasts.
+func (pr *Projector) reuse(ctx context.Context, a harness.Adapter, c spec.Credential, hosts string) error {
+	rep := progress.From(ctx)
+	h := a.Auth().Host
+	t := h.Text
+	src := pr.Sources[a.Info().Name]
+	if src == nil {
+		return fmt.Errorf(t.NoSource, ErrNoLogin)
+	}
+	r := RefresherFor(a, src, pr.Home)
+	r.Now = pr.Now
+	st, err := r.Check(ctx)
+	if err != nil {
+		return fmt.Errorf(t.NoReuse, err)
+	}
+	msg := t.Reusing
+	detail := map[string]any{"kind": "host_login", "hosts": c.Hosts, "refreshed": st.Refreshed}
+	maps.Copy(detail, h.Detail)
+	renew := t.Renew
+	switch {
+	case st.Via != "" && t.Forwarded != "":
+		msg = fmt.Sprintf(t.Forwarded, st.Via)
+		renew = fmt.Sprintf(t.RenewVia, st.Via)
+		detail["kind"], detail["via"] = "forwarded_login", st.Via
+	case st.Refreshed:
+		msg += ", just re-read from the host"
+	}
+	msg += "; swapped in on egress to " + hosts
+	if !st.Expires.IsZero() {
+		msg += "; " + ExpiryText(st.Expires, pr.now()) + "; " + renew
+		detail["expires"] = st.Expires.UTC().Format(time.RFC3339)
+	}
+	rep.OK(progress.StepCreds, msg, detail)
+	expired := t.StaleIfExpired && !st.Expires.IsZero() && !st.Expires.After(pr.now())
+	switch {
+	case st.LoginEnding && t.Ending != "":
+		rep.Info(progress.StepCreds, fmt.Sprintf(t.Ending, st.LoginEnds.Local().Format("Jan 2 15:04")), nil)
+	case st.Stale && st.Via != "" && t.StaleVia != "":
+		rep.Info(progress.StepCreds, fmt.Sprintf(t.StaleVia, st.Via), nil)
+	case st.Stale || expired:
+		rep.Info(progress.StepCreds, t.Stale, nil)
 	}
 	return nil
 }

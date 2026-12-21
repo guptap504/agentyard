@@ -36,7 +36,7 @@ type Harness struct {
 	Home      string
 	Config    Renderer
 	Swap      func(ctx context.Context) (Swapper, error)
-	LoginUsed func() // the agent relies on the daemon's login: keep it fresh
+	LoginUsed func(harness string) // the agent relies on the daemon's login: keep it fresh
 }
 
 var _ driver.Harness = Harness{}
@@ -70,7 +70,7 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 		return err
 	}
 	if s.Auth.Mode != spec.AuthAPIKey && h.LoginUsed != nil {
-		h.LoginUsed()
+		h.LoginUsed(s.Harness)
 	}
 	// The state dir is the agent's to write too: never follow a link it left.
 	root, err := os.OpenRoot(filepath.Dir(p.Container.EnvFile))

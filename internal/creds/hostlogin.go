@@ -1,0 +1,100 @@
+package creds
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/harness"
+)
+
+// RefresherFor is the refresher of a harness's host login: its store, and
+// its margin (Host.Margin; 0 is the default).
+func RefresherFor(a harness.Adapter, src Source, home string) *Refresher {
+	st := StoreOf(home, a)
+	r := &Refresher{Source: src, Home: home, Store: &st}
+	if h := a.Auth().Host; h != nil {
+		r.Margin = h.Margin
+	}
+	return r
+}
+
+// Notice is the user-facing notice for a host login that needs the user
+// ("" if it doesn't): its hard end nearing, or nothing refreshing it.
+func Notice(h *harness.HostLogin, st Status) string {
+	switch {
+	case h == nil:
+		return ""
+	case st.LoginEnding && h.Text.NoticeEnds != "":
+		return fmt.Sprintf(h.Text.NoticeEnds, st.LoginEnds.Format("Jan 2 15:04"))
+	case st.Stale && h.Text.Notice != "":
+		return fmt.Sprintf(h.Text.Notice, st.Expires.Local().Format("15:04"))
+	}
+	return ""
+}
+
+// HostLoginCheck reports whether a harness's host login is fresh
+// (spec.HostLogin): for a harness whose default auth depends on it
+// (Host.Fresh), whether its token has more than Host.Fresh left. It
+// projects the login as it checks, so the token file exists before the
+// VM is created, and reads the source at most once a minute (and only
+// when the projected token is near its end).
+type HostLoginCheck struct {
+	Sources map[string]Source // by harness
+	Home    string
+	Now     func() time.Time
+
+	mu   sync.Mutex
+	seen map[string]checked
+}
+
+type checked struct {
+	at    time.Time
+	fresh bool
+}
+
+func (c *HostLoginCheck) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+// Fresh is the spec.HostLogin func.
+func (c *HostLoginCheck) Fresh(name string) bool {
+	a, ok := harness.Get(name)
+	if !ok || a.Auth().Host == nil || a.Auth().Host.Fresh == 0 || c.Sources[name] == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	if last, ok := c.seen[name]; ok && now.Sub(last.at) < time.Minute {
+		return last.fresh
+	}
+	r := RefresherFor(a, c.Sources[name], c.Home)
+	r.Now = c.Now
+	st, err := r.Check(context.Background())
+	fresh := err == nil && (st.Expires.IsZero() || st.Expires.Sub(now) > a.Auth().Host.Fresh)
+	if c.seen == nil {
+		c.seen = map[string]checked{}
+	}
+	c.seen[name] = checked{now, fresh}
+	return fresh
+}
+
+// ProjectedFresh is HostLogin without the Keychain, for the CLI: whether
+// the host login the daemon last projected (its meta, beside the token
+// file) has more than Host.Fresh left. `agentyard spec` shows the default
+// the daemon would pick from that.
+func ProjectedFresh(home string, now time.Time) func(harness string) bool {
+	return func(name string) bool {
+		a, ok := harness.Get(name)
+		if !ok || a.Auth().Host == nil || a.Auth().Host.Fresh == 0 {
+			return false
+		}
+		m, ok, err := ReadMetaAt(StoreOf(home, a))
+		return err == nil && ok && m.Expires().Sub(now) > a.Auth().Host.Fresh
+	}
+}

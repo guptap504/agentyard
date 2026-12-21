@@ -29,6 +29,7 @@ type term struct {
 
 	mu         sync.Mutex
 	cols, rows int
+	cw, ch     int // a cell's size in pixels, 0 if unknown
 }
 
 const maxFrame = 256 << 10 // coalesce output up to this many bytes per frame
@@ -61,10 +62,16 @@ func (t *term) size() (int, int, error) {
 	return t.cols, t.rows, nil
 }
 
-func (t *term) resize(cols, rows int) {
+func (t *term) cellSize() (int, int) {
 	t.mu.Lock()
-	changed := cols != t.cols || rows != t.rows
-	t.cols, t.rows = cols, rows
+	defer t.mu.Unlock()
+	return t.cw, t.ch
+}
+
+func (t *term) resize(cols, rows, cw, ch int) {
+	t.mu.Lock()
+	changed := cols != t.cols || rows != t.rows || cw != t.cw || ch != t.ch
+	t.cols, t.rows, t.cw, t.ch = cols, rows, cw, ch
 	t.mu.Unlock()
 	if changed {
 		select {
@@ -105,9 +112,9 @@ func (t *term) start(tg cli.Target) {
 		res, err := rexattach.Attach(ctx, rexattach.Options{
 			Addr: tg.Addr, SessionID: tg.SessionID, Session: tg.Session, Window: t.window, NoDetach: true,
 			// A pane attached again shows the history Rex paints, not that
-			// and the copy it had; as many lines as xterm keeps.
+			// and the copy it had; as many lines as the widget keeps.
 			Replace: true, History: rexattach.History,
-			Version: cli.Version, In: inR, Out: t, Size: t.size, Resized: t.resized, Own: t.own,
+			Version: cli.Version, In: inR, Out: t, Size: t.size, CellSize: t.cellSize, Resized: t.resized, Own: t.own,
 			Theme: termTheme, // Rex answers color queries from it (termtheme.go)
 		})
 		reason := res.Reason

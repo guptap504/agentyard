@@ -1,20 +1,29 @@
-// P17 test kit, loaded into the debug window by ev.sh.
+// P18 test kit, loaded into the debug window by ev.sh.
 (() => {
   const enc = new TextEncoder();
   const pane = () => __smHost().shown;
-  const raf = () => new Promise((r) => requestAnimationFrame(() => r()));
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const p17 = {
+  // a frame, or 50 ms where the window is covered (WebKit stops frames there)
+  const raf = () => sleep(16);
+  // sleep waits on message-channel ticks: a hidden page's timers are slowed to one a second or less
+  const tick = () => new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = () => (c.port1.close(), r()); c.port2.postMessage(0); });
+  const sleep = async (ms) => { const end = performance.now() + ms; while (performance.now() < end) await tick(); };
+  const p18 = {
     kind: () => localStorage.getItem("ay.term") ?? "xterm",
     pane,
     send: (s) => pane().stream.send(enc.encode(s)),
-    run: (cmd) => p17.send(cmd + "\r"),
+    run: (cmd) => p18.send(cmd + "\r"),
     text: () => pane().widget.text(),
+    // paint draws the terminal now: a covered window gets no frames, so wterm hasn't painted (its DOM is stale)
+    // (and a hidden one doesn't paint at all: the page says it's visible, for the tests)
+    paint: () => {
+      if (document.visibilityState !== "visible") Object.defineProperty(document, "visibilityState", { get: () => "visible", configurable: true });
+      pane().widget.term?._doRender?.();
+    },
     // waitText: ms until the screen shows s, or -1.
     async waitText(s, ms = 10000) {
       const t0 = performance.now();
       while (performance.now() - t0 < ms) {
-        if (p17.text().includes(s)) return Math.round(performance.now() - t0);
+        if (p18.text().includes(s)) return Math.round(performance.now() - t0);
         await raf();
       }
       return -1;
@@ -35,6 +44,6 @@
     raf,
     sleep,
   };
-  window.p17 = p17;
-  return "p17 loaded: " + p17.kind();
+  window.p18 = p18;
+  return "p18 loaded: " + p18.kind();
 })()

@@ -65,6 +65,10 @@ type Options struct {
 	Out     io.Writer                          // the user's terminal
 	Size    func() (cols, rows int, err error) // the user's terminal size
 	Resized <-chan struct{}                    // a value whenever Size changes (SIGWINCH)
+	// CellSize is a character cell's size in pixels, or 0, 0 when it's
+	// unknown. Sent with each resize, so Rex can answer programs that ask
+	// for the window's pixel size (CSI 14 t, 16 t: image programs).
+	CellSize func() (w, h int)
 }
 
 // Theme is a terminal's default colors, as hex #RRGGBB.
@@ -232,7 +236,13 @@ func (a *attacher) resize(ctx context.Context) {
 		return
 	}
 	if w, h, err := a.o.Size(); err == nil && w > 0 && h > 0 {
-		a.ct.blockCall(ctx, "com.superlogical.terminal.resize", a.sid, a.bid, map[string]int{"columns": w, "rows": h}, nil)
+		args := map[string]int{"columns": w, "rows": h}
+		if a.o.CellSize != nil {
+			if cw, ch := a.o.CellSize(); cw > 0 && ch > 0 {
+				args["cell_width_px"], args["cell_height_px"] = cw, ch
+			}
+		}
+		a.ct.blockCall(ctx, "com.superlogical.terminal.resize", a.sid, a.bid, args, nil)
 	}
 }
 

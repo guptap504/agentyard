@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""P17 program side: what a modern-terminal program sends, run in the
-app's terminal. Results go to $P17_OUT (default ./out)."""
+"""P18 program side: what a modern-terminal program sends, run in the
+app's terminal. Results go to $P18_OUT (default ./out)."""
 import base64, os, struct, sys, termios, time, tty, zlib, select
 
-OUT = os.environ.get("P17_OUT", os.path.expanduser("~/.agentyard-spike/p17/out"))
+OUT = os.environ.get("P18_OUT", os.path.expanduser("~/.agentyard-spike/p18/out"))
 w = sys.stdout.write
 
 def png(wd, ht, rgb):
@@ -39,10 +39,10 @@ def img():
     w("\r\nIMG-DONE\r\n")
 
 def link():
-    w("\x1b]8;;https://example.com/p17\x1b\\P17LINK\x1b]8;;\x1b\\ and https://example.org/plain\r\nLINK-DONE\r\n")
+    w("\x1b]8;;https://example.com/p18\x1b\\P18LINK\x1b]8;;\x1b\\ and https://example.org/plain\r\nLINK-DONE\r\n")
 
 def osc52():
-    w("\x1b]52;c;" + base64.b64encode(b"p17 clipboard").decode() + "\x07OSC52-DONE\r\n")
+    w("\x1b]52;c;" + base64.b64encode(b"p18 clipboard").decode() + "\x07OSC52-DONE\r\n")
 
 def styles():
     w("\x1b[4:3mcurly\x1b[0m \x1b[4:3;58:2::255:0:0mred-curly\x1b[0m \x1b[21mdouble\x1b[0m \x1b[9mstrike\x1b[0m "
@@ -85,6 +85,19 @@ def altnomouse(secs=3.0):
         w("\x1b[?1049l"); sys.stdout.flush()
     open(f"{OUT}/altnomouse.txt", "w").write(repr(got) + "\n")
     w("ALT-DONE\r\n")
+
+def winsize():
+    """Ask for the window's size in pixels (CSI 14 t) and a cell's (CSI 16 t): Rex answers, the app must not."""
+    fd = sys.stdin.fileno(); old = termios.tcgetattr(fd); tty.setraw(fd)
+    try:
+        os.write(1, b"\x1b[14t\x1b[16t"); got = b""; end = time.time() + 1.5
+        while time.time() < end:
+            r, _, _ = select.select([fd], [], [], 0.05)
+            if r: got += os.read(fd, 1024)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+    open(f"{OUT}/winsize.txt", "w").write(repr(got) + "\n")
+    w("WINSIZE-DONE\r\n")
 
 cmd = sys.argv[1]
 if cmd == "keys": keys(int(sys.argv[2]), float(sys.argv[3]))

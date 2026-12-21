@@ -4,14 +4,10 @@
 // least recently shown beyond MAX_PANES are closed and repaint from Rex
 // when shown again. Only the pane on screen sets the window's size: Rex
 // keeps one size per window, and the last to set it wins.
-import { Stream } from "@wailsio/runtime";
+import { Clipboard, Stream } from "@wailsio/runtime";
 import { Svc } from "../lib/api";
 import { TermWidget, type AppKeyFilter } from "./widget";
-import { WtermWidget } from "./widget-wterm";
-
-// Spike P17: localStorage "ay.term" picks the widget (xterm, wterm, wterm-webgl).
-const kind = localStorage.getItem("ay.term") ?? "xterm";
-const makeWidget = (k: AppKeyFilter) => (kind.startsWith("wterm") ? new WtermWidget(k, kind === "wterm-webgl") : new TermWidget(k));
+import { FindBar } from "./find";
 
 const MAX_PANES = 8;
 // SETTLE is how long the terminal area must keep a size before the
@@ -27,7 +23,7 @@ interface Pane {
   agent: string;
   window: string;
   el: HTMLDivElement;
-  widget: TermWidget | WtermWidget;
+  widget: TermWidget;
   id: string; // the service's terminal ID ("" until attached)
   stream?: any;
   ended: boolean;
@@ -42,6 +38,7 @@ export class TermHost {
   private ro: ResizeObserver;
   private settle = 0;
   private frame = 0; // show()'s fit and focus, on the next frame
+  private findBar: FindBar;
 
   constructor(
     private root: HTMLElement,
@@ -52,6 +49,12 @@ export class TermHost {
       this.settle = window.setTimeout(() => this.fitShown(false), SETTLE);
     });
     this.ro.observe(root);
+    this.findBar = new FindBar(root, () => this.shown?.widget ?? null);
+  }
+
+  // find opens the find bar on the terminal on screen.
+  find() {
+    if (this.shown) this.findBar.open();
   }
 
   // show puts a window on screen, attaching to it if it isn't yet.
@@ -63,6 +66,7 @@ export class TermHost {
     if (this.shown !== p) {
       this.own(this.shown, false);
       this.own(p, true);
+      this.findBar.close(false); // its matches were the other window's
     }
     this.shown = p;
     p.shownAt = performance.now();
@@ -77,6 +81,7 @@ export class TermHost {
   }
 
   hide() {
+    this.findBar.close(false);
     for (const q of this.panes.values()) q.el.style.display = "none";
     this.own(this.shown, false);
     this.shown = null;
@@ -125,6 +130,7 @@ export class TermHost {
   }
 
   dispose() {
+    this.findBar.dispose();
     for (const p of [...this.panes.values()]) this.close(p);
     clearTimeout(this.settle);
     cancelAnimationFrame(this.frame);
@@ -135,14 +141,20 @@ export class TermHost {
     const el = document.createElement("div");
     el.className = "term-pane";
     this.root.appendChild(el);
-    const widget = makeWidget(this.isAppKey);
+    const widget = new TermWidget(this.isAppKey);
     widget.open(el);
     const p: Pane = { key, agent, window, el, widget, id: "", ended: false, attaching: false, closed: false, shownAt: 0 };
     widget.onData((d) => {
       if (p.stream?.readyState === 1) p.stream.send(enc.encode(d));
     });
-    widget.onResize((c, r) => {
-      if (p === this.shown && p.id) Svc.Resize(p.id, c, r);
+    widget.onResize(() => {
+      if (p === this.shown && p.id) this.resize(p);
+    });
+    // A program's copy (OSC 52) reaches the clipboard from the window on
+    // screen only: one kept alive off screen doesn't overwrite what you
+    // copied. Reading the clipboard (OSC 52 ?) is never answered.
+    widget.onClipboard((text) => {
+      if (p === this.shown) void Clipboard.SetText(text);
     });
     this.panes.set(key, p);
     return p;
@@ -164,6 +176,11 @@ export class TermHost {
     p.stream = undefined;
     if (p.id) Svc.CloseTerm(p.id);
     p.id = "";
+    await p.widget.whenReady(); // its size is known once it has measured its font
+    if (p.closed) {
+      p.attaching = false;
+      return;
+    }
     p.widget.fit();
     const { cols, rows } = p.widget.size();
     let id: string;
@@ -183,6 +200,7 @@ export class TermHost {
     }
     p.id = id;
     if (p !== this.shown) Svc.Shown(id, false); // hidden while it attached
+    else this.resize(p); // the cell size, and a fit since
     const s = Stream("term");
     s.binaryType = "arraybuffer";
     s.onopen = () => s.send(JSON.stringify({ id: p.id }));
@@ -201,10 +219,14 @@ export class TermHost {
     const p = this.shown;
     if (!p) return;
     p.widget.fit();
-    if (claim && p.id) {
-      const { cols, rows } = p.widget.size();
-      Svc.Resize(p.id, cols, rows);
-    }
+    if (claim && p.id) this.resize(p);
+  }
+
+  // resize gives the pane's window its size, and a cell's size in pixels.
+  private resize(p: Pane) {
+    const { cols, rows } = p.widget.size();
+    const { w, h } = p.widget.cellSize();
+    Svc.Resize(p.id, cols, rows, w, h);
   }
 
   private evict() {

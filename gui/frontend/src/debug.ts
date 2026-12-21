@@ -6,7 +6,6 @@ import * as store from "./lib/store";
 import { describeTerminals, termHost } from "./components/TermArea";
 import { Svc } from "./lib/api";
 import { act } from "./lib/act";
-import * as widget from "./term/widget";
 
 const w = window as any;
 const errors: string[] = (w.__smErrors ??= []);
@@ -21,7 +20,6 @@ w.__smAct = act;
 w.__smEvents = Events;
 w.__smWindow = Window;
 w.__smFocusLog = focusLog;
-w.__smLostContexts = () => widget.lostContexts;
 
 window.addEventListener("error", (e) => errors.push(e.message + "\n" + String(e.error?.stack ?? "")));
 window.addEventListener("unhandledrejection", (e) => errors.push("rejection: " + String(e.reason?.stack ?? e.reason)));

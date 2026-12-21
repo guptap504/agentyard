@@ -1,4 +1,4 @@
-# P17: wterm with the Ghostty core as the app's terminal
+# P18: wterm with the Ghostty core as the app's terminal
 
 ## Question
 
@@ -23,18 +23,18 @@ The spike is in the app itself, on branch `spike-wterm`. `gui/frontend/src/term/
 
 macOS 27.2 (Apple silicon), WKWebView, Rex 1.0.1, `@wterm/dom`, `@wterm/core` and `@wterm/ghostty` 0.6.1, `@xterm/xterm` 6.0.0.
 
-A throwaway home under `$P17` (default `~/.agentyard-spike/p17`) has one unisolated project, `demo`, and its own Rex server. A stub stands in for `claude` at `$P17/home/runtime/bin/claude`: it sends the SessionStart hook and runs `zsh -f`. Never let the home's setup link the real `claude` there; check `agentyard spec demo` before `up`.
+A throwaway home under `$P18` (default `~/.agentyard-spike/p18`) has one unisolated project, `demo`, and its own Rex server. A stub stands in for `claude` at `$P18/home/runtime/bin/claude`: it sends the SessionStart hook and runs `zsh -f`. Never let the home's setup link the real `claude` there; check `agentyard spec demo` before `up`.
 
 ```sh
-# $P17/env.sh exports AGENTYARD_HOME, AGENTYARD_CLAUDE_TOKEN_FILE (a fake token),
+# $P18/env.sh exports AGENTYARD_HOME, AGENTYARD_CLAUDE_TOKEN_FILE (a fake token),
 # AGENTYARD_REX_SERVER (the private Rex server), AGENTYARD_GUI_DEBUG_SOCK and PATH (with tools/ for kt.py)
-tools/relaunch.sh                 # builds the frontend and the debug app (-tags debug), starts it on $P17
+tools/relaunch.sh                 # builds the frontend and the debug app (-tags debug), starts it on $P18
 tools/use.sh wterm                # switches the widget, reloads, opens demo's window
 tools/keytest2.sh 0; tools/keytest2.sh 1   # Mac-shaped keys, legacy and kitty mode
 tools/mousetest.sh; tools/bench.sh; tools/idle.sh
 ```
 
-`tools/kt.py` is the program side, run in the terminal (keys, img, link, osc52, styles, sync, mouse, altnomouse). `tools/p17.js` is the app side, loaded through the debug socket by `ev2.sh`.
+`tools/kt.py` is the program side, run in the terminal (keys, img, link, osc52, styles, sync, mouse, altnomouse). `tools/p18.js` is the app side, loaded through the debug socket by `ev2.sh`.
 
 ## Results
 
@@ -46,7 +46,7 @@ tools/mousetest.sh; tools/bench.sh; tools/idle.sh
 | Kitty graphics (direct PNG) | drawn (a canvas over the grid) | nothing |
 | OSC 8 | a real `<a href>` | a link (dashed underline) |
 | Plain URLs | not linked | not linked (no web-links addon) |
-| OSC 52 | `onClipboardWrite("p17 clipboard")`; the app decides | needs an addon |
+| OSC 52 | `onClipboardWrite("p18 clipboard")`; the app decides | needs an addon |
 | Unicode | 👩‍👩‍👧 as one glyph, 🇮🇳 as a flag, नमस्ते shaped, combining é | family split in three, flag as boxed letters, Devanagari broken |
 | Underlines | curly, coloured curly, double, strike | the same |
 | Scrolled back while output arrives | stays at its line (2711 of 3000) through 40 new lines | stays |
@@ -117,3 +117,32 @@ After a reload, the panes repaint from Rex's `terminal.format` (`vt` with every 
 - Real keys on all three web views: WebView2 on Windows and WebKitGTK on Linux haven't run wterm yet.
 - A faster widget path: wterm's `WorkerCore` (parsing off the main thread) wasn't tried.
 - wterm is labelled a Vercel Labs experiment. Pin it, and keep the widget seam.
+
+## Merged
+
+wterm replaced xterm.js in `gui/frontend/src/term/widget.ts` (xterm.js and its addons are gone). What the merge found and did beyond the spike:
+
+- **Window size in pixels.** wterm answers `CSI 14 t` and `CSI 16 t` itself, outside the core, so a program got two answers. The widget drops wterm's, and the app sends Rex a cell's size with every resize (`terminal.resize` with `cell_width_px` and `cell_height_px`; `rexattach.Options.CellSize`), so Rex's answer is right: `kt.py winsize` gets one reply, `4;765;1072` and `6;17;8` for 134×45 cells of 8×17 px.
+- **Height.** Without `autoResize`, wterm sets the element's height to its rows at start. The pane's inset sets it instead (`height: auto !important`); the host fits it when its box settles, as before.
+- **A blank terminal after `clear`.** wterm moves its input textarea to the cursor only on keys and while composing, and the textarea counts in the scroll height. After a `clear` that drops the history it's left far below. With an image on screen, wterm then scrolls to the scroll height, so the terminal showed only empty space. The widget moves it after every paint. (To report upstream.)
+- **Freeing a terminal.** `WTerm.destroy()` leaves a core it was given alone, so a closed pane's WASM core is freed by the widget.
+- **Keys.** Option as Meta covers letters, digits and the US punctuation keys, and is encoded by wterm's own encoder (legacy or kitty). ⌘A selects the terminal's text, history included. On Linux and Windows, Ctrl+Shift+C and Ctrl+Shift+V copy and paste through the system clipboard.
+- **New in the app:** ⌘F (Ctrl+Shift+F) finds text in a window and its history, with a count, Enter and Shift+Enter, and Esc. ⌘-click (Ctrl-click) opens an OSC 8 link, or a plain URL under the pointer, in the browser (http, https and mailto only). A program's OSC 52 copy reaches the clipboard only from the window on screen.
+- **Testing a covered window.** WebKit gives a covered window no animation frames, and a hidden one slow timers and `visibilityState: hidden`, where wterm doesn't paint. The test kit waits on message-channel ticks and paints by hand (`p18.paint()`).
+
+Checked in the app (debug build, the stub agent, through Rex), all passing:
+- keys, legacy and kitty (`keytest2.sh`);
+- the wheel, with mouse tracking and on the alternate screen (`mousetest.sh`);
+- the pixel-size query;
+- OSC 8 and plain-URL hit testing, including `(…/a_(b)c),` and a trailing period;
+- an OSC 52 copy reaching the host;
+- find over 3,000 lines of history;
+- a kitty image;
+- styles and Unicode;
+- select-all;
+- the view kept in history while output arrives, and typing returning to the bottom;
+- `clear` after an image;
+- a repaint from Rex after a reload (text, styles, the OSC 8 link);
+- ten windows: capped at 8 panes, each repainting, all closed.
+
+The throughput and latency figures above are the spike's; the widget's hot path is unchanged.

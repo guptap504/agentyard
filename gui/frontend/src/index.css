@@ -146,7 +146,7 @@ pre,
 code,
 p,
 [data-sonner-toast] [data-content],
-.xterm {
+.wterm {
     -webkit-user-select: text;
     user-select: text;
 }
@@ -165,19 +165,67 @@ p,
     inset: 6px 4px 4px 10px;
     overflow: hidden;
 }
-.term-pane .xterm {
-    height: 100%;
-}
-.term-pane .xterm-viewport {
-    background-color: transparent !important;
-}
-/* Spike P17: a wterm pane fills the pane as xterm.js does (wterm's own
-   .wterm style is a card: relative, padded, rounded, with a shadow). */
+/* The terminal fills its pane (wterm's own .wterm style is a card:
+   relative, padded, rounded, with a shadow). */
 .term-pane.wterm {
     position: absolute;
+    height: auto !important; /* the pane's inset sets it: wterm locks it to its rows when the host fits it */
     padding: 0;
     border-radius: 0;
     box-shadow: none;
+}
+/* A link opens with ⌘-click (Ctrl-click elsewhere): the pointer says so
+   while the key is down. */
+.wterm.link-modifier-active .term-link:hover {
+    cursor: pointer;
+}
+.term-find {
+    position: absolute;
+    top: 10px;
+    right: 18px;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border-radius: 8px;
+    background: #1c1c22;
+    border: 1px solid #2e2e38;
+    box-shadow: 0 4px 16px rgb(0 0 0 / 0.4);
+    font: 12px var(--font-sans, system-ui);
+    color: #d4d4d8;
+}
+.term-find[hidden] {
+    display: none;
+}
+.term-find input {
+    width: 200px;
+    padding: 3px 6px;
+    border-radius: 5px;
+    background: #0b0b0e;
+    border: 1px solid #2e2e38;
+    color: inherit;
+    outline: none;
+}
+.term-find input:focus {
+    border-color: #5b5bd6;
+}
+.term-find-count {
+    min-width: 64px;
+    padding: 0 6px;
+    color: #8b8b94;
+    text-align: right;
+    white-space: nowrap;
+}
+.term-find button {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    color: #a1a1aa;
+}
+.term-find button:hover {
+    background: #2a2a33;
+    color: #fafafa;
 }
 
 /* On macOS the top bar is the system toolbar's height (52pt), so what's

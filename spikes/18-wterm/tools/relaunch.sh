@@ -1,6 +1,6 @@
 #!/bin/bash
-# relaunch.sh: rebuild the frontend and the debug app, start it on the P17 home
-P=${P17:-$HOME/.agentyard-spike/p17}; . $P/env.sh
+# relaunch.sh: rebuild the frontend and the debug app, start it on the P18 home
+P=${P18:-$HOME/.agentyard-spike/p18}; . $P/env.sh
 cd /Users/prashantgupta/Documents/Coding/probe/smolmesh/gui
 [ -f $P/gui.pid ] && kill $(cat $P/gui.pid) 2>/dev/null; sleep 1
 if [ "${1:-}" != "--no-build" ]; then

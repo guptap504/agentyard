@@ -687,10 +687,11 @@ func (s *Service) term(id string) *term {
 }
 
 // Resize sets a terminal's size (only the one on screen should: the window
-// in Rex has one size, and the last to set it wins).
-func (s *Service) Resize(id string, cols, rows int) {
+// in Rex has one size, and the last to set it wins), with a cell's size in
+// pixels (0 if unknown), which Rex gives programs that ask for it.
+func (s *Service) Resize(id string, cols, rows, cellW, cellH int) {
 	if t := s.term(id); t != nil && cols > 0 && rows > 0 {
-		t.resize(cols, rows)
+		t.resize(cols, rows, max(cellW, 0), max(cellH, 0))
 	}
 }
 

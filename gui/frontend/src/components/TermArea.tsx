@@ -15,6 +15,11 @@ export function termHost() {
   return host;
 }
 
+// findInTerminal opens the find bar on the terminal on screen.
+export function findInTerminal() {
+  host?.find();
+}
+
 // focusTerminal puts the keyboard back in the terminal on screen.
 export function focusTerminal() {
   host?.focus();

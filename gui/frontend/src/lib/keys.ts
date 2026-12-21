@@ -16,6 +16,7 @@ export type Action =
   | "prev-window"
   | "new-shell"
   | "close-window"
+  | "find"
   | "back"
   | "view-home"
   | "toggle-sidebar" // ⌘B: the sidebar's own handler (ui/sidebar.tsx)
@@ -59,6 +60,8 @@ export function actionOf(e: KeyboardEvent): Action | null {
       return "new-shell";
     case k === "w" && (!isMac || !e.shiftKey):
       return "close-window";
+    case k === "f" && (!isMac || !e.shiftKey):
+      return "find";
     case k === "Backspace" || (e.code === "Backquote" && !isMac):
       return "back";
     // The top bar's views, ⌘⇧ and a letter (Ctrl+Shift elsewhere).
@@ -93,7 +96,7 @@ const TEXT_INPUTS = new Set(["", "text", "search", "url", "email", "password", "
 export function isTextEditKey(e: KeyboardEvent): boolean {
   if (!e.key.startsWith("Arrow") && e.key !== "Backspace") return false;
   const t = e.target;
-  if (!(t instanceof HTMLElement) || t.classList.contains("xterm-helper-textarea")) return false;
+  if (!(t instanceof HTMLElement) || t.closest(".term-pane")) return false;
   if (t instanceof HTMLInputElement) return TEXT_INPUTS.has(t.type);
   return t instanceof HTMLTextAreaElement || t.isContentEditable;
 }
@@ -134,6 +137,8 @@ export function label(a: Action): string {
       return m + "T";
     case "close-window":
       return m + "W";
+    case "find":
+      return m + "F";
     case "back":
       return isMac ? "⌘⌫" : "Ctrl+Shift+`";
     case "view-home":
@@ -190,6 +195,8 @@ export function shortcuts(): { title: string; items: { keys: string[]; text: str
         { keys: k("next-window", "prev-window"), text: "Next, previous window (" + (isMac ? "⌘⇧] and ⌘⇧[" : "Ctrl+Shift+] and [") + " too)" },
         { keys: k("new-shell"), text: "A new shell where the agent runs" },
         { keys: k("close-window"), text: "Close the shell (the agent's own window stays)" },
+        { keys: k("find"), text: "Find in the window, its history too (Enter, Shift+Enter: next, previous)" },
+        { keys: [isMac ? "⌘-click" : "Ctrl-click"], text: "Open a link in the browser" },
       ],
     },
     {

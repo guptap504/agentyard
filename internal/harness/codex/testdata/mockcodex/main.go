@@ -6,7 +6,8 @@
 // "peers-please" with an a2a_list_peers call, and "long-please" with a
 // wait=true a2a_send_task to -peer. Every request is logged to -log as
 // JSON lines: the auth header's first characters only, and whether the
-// request carried agentyard's brief and -mark. It's in testdata so ./...
+// request carried agentyard's brief and -mark, and whether its
+// credential was -key (never) or -placeholder. It's in testdata so ./...
 // doesn't build it: go build ./internal/harness/codex/testdata/mockcodex.
 package main
 
@@ -29,6 +30,8 @@ func main() {
 	peer := flag.String("peer", "", "the peer long-please sends a task to")
 	mark := flag.String("mark", "AGENTYARD-IT-INSTRUCTIONS", "text the spec's instructions carry")
 	logf := flag.String("log", "", "request log (JSON lines)")
+	key := flag.String("key", "", "a key the agent must never send: each request logs whether its credential was it")
+	ph := flag.String("placeholder", "", "the placeholder the agent should send: each request logs whether its credential was it")
 	flag.Parse()
 	turns := []mockmodel.Turn{
 		mockmodel.Say("pong one").On("ping-one"),
@@ -69,7 +72,7 @@ func main() {
 					body := string(r.Body)
 					b, _ := json.Marshal(map[string]any{
 						"time": r.Time, "api": r.API, "path": r.Path, "ws": r.WebSocket, "turn": r.Turn, "tool": r.ToolCalled,
-						"user": r.UserText, "results": r.ToolResults, "tools": len(r.Tools), "auth": r.Auth.Prefix,
+						"user": r.UserText, "results": r.ToolResults, "tools": len(r.Tools), "key": *key != "" && r.Auth.Is(*key), "placeholder": *ph != "" && r.Auth.Is(*ph), "auth": r.Auth.Prefix,
 						"brief": strings.Contains(body, "agentyard brief"), "mark": strings.Contains(body, *mark),
 					})
 					f.Write(append(b, '\n'))

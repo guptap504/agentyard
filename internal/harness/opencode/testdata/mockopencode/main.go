@@ -6,7 +6,8 @@
 // "shell-please" with a shell call (a permission prompt under ask),
 // "slow-please" with a wait=true a2a_send_task to -peer, and "brief-please"
 // with the system prompt's agentyard brief, if any. Every request is
-// logged to -log as JSON lines. It's in testdata so ./... doesn't build it:
+// logged to -log as JSON lines, with whether its credential was -key
+// (never) or -placeholder. It's in testdata so ./... doesn't build it:
 // go build ./internal/harness/opencode/testdata/mockopencode.
 package main
 
@@ -28,6 +29,8 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:8089", "listen address")
 	peer := flag.String("peer", "", "the peer slow-please sends a task to")
 	logf := flag.String("log", "", "request log (JSON lines)")
+	key := flag.String("key", "", "a key the agent must never send: each request logs whether its credential was it")
+	ph := flag.String("placeholder", "", "the placeholder the agent should send: each request logs whether its credential was it")
 	flag.Parse()
 	turns := []mockmodel.Turn{
 		mockmodel.Say("pong one").On("ping-one"),
@@ -66,7 +69,7 @@ func main() {
 			if err == nil {
 				for _, r := range rs[seen:] {
 					b, _ := json.Marshal(map[string]any{"time": r.Time, "api": r.API, "path": r.Path, "turn": r.Turn, "tool": r.ToolCalled,
-						"user": r.UserText, "results": r.ToolResults, "tools": r.Tools, "auth": r.Auth.Prefix, "auth_header": r.Auth.Header,
+						"user": r.UserText, "results": r.ToolResults, "tools": r.Tools, "key": *key != "" && r.Auth.Is(*key), "placeholder": *ph != "" && r.Auth.Is(*ph), "auth": r.Auth.Prefix, "auth_header": r.Auth.Header,
 						"brief": strings.Contains(string(r.Body), "agentyard brief"), "body_len": len(r.Body)})
 					f.Write(append(b, '\n'))
 				}

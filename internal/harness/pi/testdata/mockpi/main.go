@@ -6,7 +6,8 @@
 // call (which pi's agentyard extension asks about first), and
 // "long-please" with a wait=true a2a_send_task to -peer. Every request is
 // logged to -log as JSON lines, with whether it carried the brief and the
-// instructions. It's in testdata so ./... doesn't build it:
+// instructions, and whether its credential was -key (never) or
+// -placeholder. It's in testdata so ./... doesn't build it:
 // go build ./internal/harness/pi/testdata/mockpi.
 package main
 
@@ -28,6 +29,8 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:8089", "listen address")
 	peer := flag.String("peer", "", "the peer long-please sends a task to")
 	logf := flag.String("log", "", "request log (JSON lines)")
+	key := flag.String("key", "", "a key the agent must never send: each request logs whether its credential was it")
+	ph := flag.String("placeholder", "", "the placeholder the agent should send: each request logs whether its credential was it")
 	flag.Parse()
 	turns := []mockmodel.Turn{
 		mockmodel.Say("pong one").On("ping-one"),
@@ -67,7 +70,7 @@ func main() {
 					body := string(r.Body)
 					b, _ := json.Marshal(map[string]any{
 						"time": r.Time, "api": r.API, "path": r.Path, "turn": r.Turn, "tool": r.ToolCalled, "user": r.UserText,
-						"results": r.ToolResults, "tools": len(r.Tools), "auth": r.Auth.Header + " " + r.Auth.Scheme + " " + r.Auth.Prefix,
+						"results": r.ToolResults, "tools": len(r.Tools), "key": *key != "" && r.Auth.Is(*key), "placeholder": *ph != "" && r.Auth.Is(*ph), "auth": r.Auth.Header + " " + r.Auth.Scheme + " " + r.Auth.Prefix,
 						"brief": strings.Contains(body, "agentyard brief"), "instructions": strings.Contains(body, "PI-LIVE-INSTRUCTIONS"),
 					})
 					f.Write(append(b, '\n'))

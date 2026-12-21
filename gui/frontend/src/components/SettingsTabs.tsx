@@ -237,7 +237,7 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
             </>
           }
         >
-          <Mounts value={st.mounts ?? []} onChange={up("mounts")} where={st.host ?? ""} />
+          <Mounts value={st.mounts ?? []} onChange={up("mounts")} where={st.host ?? ""} harnessMounts={machine.harness_mounts ?? []} />
         </Row>
         <Row
           group
@@ -263,7 +263,7 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
       </TabsContent>
 
       <TabsContent value="tools" className="space-y-6">
-        <Section icon={Wrench} title="Permissions" hint="Whether it asks before using a tool. The repo's own .claude/settings.json applies as well.">
+        <Section icon={Wrench} title="Permissions" hint={"Whether it asks before using a tool." + (machine.project_settings ? ` The repo's own ${machine.project_settings} applies as well.` : "")}>
           <Row group label="Tool use" icon={Hand}>
             <OptionSelect value={st.permissions} onChange={up("permissions")} options={permsOf(vmLess)} label="Permissions" />
           </Row>

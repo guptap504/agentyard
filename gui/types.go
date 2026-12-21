@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/control"
@@ -219,6 +220,14 @@ type Machine struct {
 	Logins    []Login             `json:"logins"`
 	Harnesses []Choice            `json:"harnesses"`
 	Models    map[string][]Choice `json:"models"` // by harness ID
+	// The harnesses: the one an agent with none set gets, the isolations
+	// each runs in, those whose login made in a sandbox is kept, the
+	// sandbox paths they reserve, and the default's project settings file.
+	DefaultHarness  string              `json:"default_harness"`
+	Runs            map[string][]string `json:"runs"`
+	SandboxLogin    map[string]bool     `json:"sandbox_login"`
+	HarnessMounts   []string            `json:"harness_mounts"`
+	ProjectSettings string              `json:"project_settings"`
 }
 
 // Sandbox is one isolation level.
@@ -263,7 +272,12 @@ type Choice struct {
 }
 
 func machineOf(m ui.Machine) Machine {
-	out := Machine{Host: m.Host, Platform: m.Platform, OS: m.OS, Default: m.Default, Sandboxes: []Sandbox{}, Logins: []Login{}, Harnesses: choicesOf(m.Harnesses), Models: map[string][]Choice{}}
+	out := Machine{Host: m.Host, Platform: m.Platform, OS: m.OS, Default: m.Default, Sandboxes: []Sandbox{}, Logins: []Login{}, Harnesses: choicesOf(m.Harnesses), Models: map[string][]Choice{},
+		DefaultHarness: m.DefaultHarness, Runs: map[string][]string{}, SandboxLogin: map[string]bool{}, HarnessMounts: append([]string{}, m.HarnessMounts...), ProjectSettings: m.ProjectSettings}
+	for h, r := range m.Runs {
+		out.Runs[h] = append([]string{}, r...)
+	}
+	maps.Copy(out.SandboxLogin, m.SandboxLogin)
 	for _, s := range m.Sandboxes {
 		sb := Sandbox{ID: s.ID, Label: s.Label, Detail: s.Detail, Available: s.Available, Why: s.Why, Isolated: s.Isolated, Warning: s.Warning}
 		if s.Upgrade != nil {

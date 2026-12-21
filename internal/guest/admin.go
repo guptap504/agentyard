@@ -2,9 +2,11 @@ package guest
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -93,7 +95,7 @@ func adminTools() []toolDef {
 				"name":        str("Its agent's name ([a-z0-9-], unique). Default: from the folder's name."),
 				"host":        str("Another machine to add it on, by the name agentyard_status gives it. Default: this machine."),
 				"description": str("What the project is, in a line, for its peers."),
-				"harness":     str("claude (the default) or agy."),
+				"harness":     str(harnessChoices()),
 				"model":       str("The model. Default: the harness's."),
 				"isolation":   str("vm, gvisor, container or none. Default: the machine's best. none waits for the user's approval."),
 				"toolchains":  arr("Toolchains its sandbox gets: go, node, python, rust, ruby, java, cmake. Default: what the folder's files call for."),
@@ -192,4 +194,18 @@ func tabTools(def func(name, title, desc string, schema map[string]any, readOnly
 				"nor a tab the user opened: those are theirs to close.",
 			with(map[string]any{"tab": tab, "reason": str(reasonDesc)}, "tab", "reason"), false, true),
 	}
+}
+
+// harnessChoices is the harness argument's description: "claude (the
+// default) or agy.".
+func harnessChoices() string {
+	names := harness.Names()
+	if len(names) == 0 {
+		return ""
+	}
+	names[0] += " (the default)"
+	if len(names) == 1 {
+		return names[0] + "."
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1] + "."
 }

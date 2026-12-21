@@ -242,7 +242,7 @@ export function AddMachine() {
                   host={finalName}
                   m={machine}
                   onForwarded={(on) =>
-                    setMachine((m) => (m ? { ...m, logins: (m.logins ?? []).map((l) => (l.harness === "claude" ? { ...l, forwarding: on } : l)) } : m))
+                    setMachine((m) => (m ? { ...m, logins: (m.logins ?? []).map((l) => (l.harness === m.default_harness ? { ...l, forwarding: on } : l)) } : m))
                   }
                 />
                 {!update && (

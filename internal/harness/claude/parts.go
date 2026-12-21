@@ -219,5 +219,5 @@ func (Adapter) Context() harness.Context {
 // --- UI ---
 
 func (Adapter) UI() harness.UI {
-	return harness.UI{LoginFile: filepath.ToSlash(LoginFile)}
+	return harness.UI{LoginFile: filepath.ToSlash(LoginFile), ProjectSettings: ".claude/settings.json"}
 }

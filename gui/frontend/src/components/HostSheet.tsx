@@ -60,7 +60,7 @@ export function HostSheet() {
 export function MachineBody({ host, m, onForwarded }: { host: string; m: Machine; onForwarded: (on: boolean) => void }) {
   const [busy, setBusy] = useState(false);
   const [declined, setDeclined] = useState(false); // chose to log in there
-  const login = loginOf(m, "claude");
+  const login = loginOf(m, ""); // the default harness's
   const self = login?.forward_from || "this machine";
   const ask = !!login && !login.here && !login.forwarding && !declined;
 

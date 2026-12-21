@@ -27,21 +27,25 @@ import { CodeBox, Combo, Note, OptionSelect, dec, enc, type Opt } from "./fields
 
 const here = isMac ? "this Mac" : "this computer";
 
-// FALLBACK is what the forms offer while (or if) the machine can't say.
-const FALLBACK: Machine = {
+// FALLBACK is what the forms offer while (or if) the machine can't say:
+// every harness agentyard has, from this app (Svc.Fallback), once it has
+// answered.
+let FALLBACK: Machine = {
   host: "",
   platform: "",
   os: "",
   sandboxes: [],
   default: "",
   logins: [],
-  harnesses: [
-    { id: "claude", label: "Claude Code", detail: "Anthropic's coding agent", available: true, why: "" },
-    { id: "agy", label: "Antigravity CLI", detail: "Google's coding agent", available: true, why: "" },
-    { id: "codex", label: "Codex", detail: "OpenAI's coding agent", available: true, why: "" },
-  ],
+  harnesses: [],
   models: {},
+  default_harness: "",
+  runs: {},
+  sandbox_login: {},
+  harness_mounts: [],
+  project_settings: "",
 };
+let fallback: Promise<Machine> | null = null;
 
 // useMachine loads what a machine offers each time a form opens (a
 // login's state changes while the app runs). What it got, and its error,
@@ -52,6 +56,11 @@ export function useMachine(host: string, active: boolean) {
   const [got, setGot] = useState<{ host: string; m: Machine } | null>(null);
   const [err, setErr] = useState<{ host: string; text: string } | null>(null);
   const [nonce, setNonce] = useState(0);
+  const [, setFell] = useState(0);
+  useEffect(() => {
+    fallback ??= Svc.Fallback().then((f) => (FALLBACK = f));
+    fallback.then(() => setFell((n) => n + 1)).catch(() => {});
+  }, []);
   useEffect(() => {
     if (!active) return;
     let live = true;
@@ -68,11 +77,12 @@ export function useMachine(host: string, active: boolean) {
   return { machine: m ?? FALLBACK, loaded: !!m, err: err?.host === host ? err.text : "", reload };
 }
 
-// The harness an unset one resolves to (agentyard's own default).
-export const harnessOf = (h: string) => h || "claude";
+// The harness an unset one resolves to (agentyard's own default, as the
+// machine says).
+export const harnessOf = (h: string, m: Machine) => h || m.default_harness;
 
 export function loginOf(m: Machine, harness: string): Login | undefined {
-  return (m.logins ?? []).find((l) => l.harness === harnessOf(harness));
+  return (m.logins ?? []).find((l) => l.harness === harnessOf(harness, m));
 }
 
 // isolationOf is the isolation an agent gets: its own, else the machine's
@@ -389,7 +399,7 @@ export function AuthPicker({
   machine: Machine;
   harness: string;
   value: string;
-  sandboxed?: boolean; // it runs isolated: Claude's own login isn't built there yet
+  sandboxed?: boolean; // it runs isolated: a login made there isn't kept for every harness yet
   onChange: (v: string) => void;
   apiKey?: string;
   onApiKey?: (v: string) => void; // set: offer an API key
@@ -398,8 +408,8 @@ export function AuthPicker({
   const login = loginOf(machine, harness);
   const ask = needsAuth(machine, harness, value, loaded);
   // Claude's own login is kept for agents without isolation only, so far
-  // (agy keeps its login in a sandbox too).
-  const noOwnLogin = !!sandboxed && harness !== "agy";
+  // (agy keeps its login in a sandbox too: the machine's sandbox_login).
+  const noOwnLogin = !!sandboxed && !machine.sandbox_login?.[harnessOf(harness, machine)];
   const from = login?.forward_from || here;
   const remote = !!machine.host;
   const fwdTip = login?.can_forward
@@ -497,7 +507,7 @@ export function keyRefProblem(s: string): string {
 }
 
 function LoginStatus({ login, harness, machine }: { login?: Login; harness: string; machine: Machine }) {
-  const name = (machine.harnesses ?? []).find((h) => h.id === harnessOf(harness))?.label ?? harnessOf(harness);
+  const name = (machine.harnesses ?? []).find((h) => h.id === harnessOf(harness, machine))?.label ?? harnessOf(harness, machine);
   if (!login)
     return (
       <p className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -529,7 +539,7 @@ function LoginStatus({ login, harness, machine }: { login?: Login; harness: stri
 // it can't run disabled with why.
 export function HarnessSelect({ machine, value, onChange }: { machine: Machine; value: string; onChange: (v: string) => void }) {
   const hs = machine.harnesses ?? [];
-  const def = hs.find((h) => h.id === "claude")?.label ?? "Claude Code";
+  const def = hs.find((h) => h.id === machine.default_harness)?.label ?? "Claude Code";
   const opts: Opt[] = [
     { value: "", label: "Default", detail: `the project's or mesh's choice, else ${def}`, icon: Sparkles },
     ...hs.map((h) => ({ value: h.id, label: h.label, detail: h.detail, icon: HarnessIcon, disabled: !h.available && h.id !== value, why: h.why })),
@@ -539,7 +549,7 @@ export function HarnessSelect({ machine, value, onChange }: { machine: Machine; 
 
 // ModelPicker chooses the model: the harness's choices, or any other ID.
 export function ModelPicker({ machine, harness, value, onChange }: { machine: Machine; harness: string; value: string; onChange: (v: string) => void }) {
-  const ms = machine.models?.[harnessOf(harness)] ?? [];
+  const ms = machine.models?.[harnessOf(harness, machine)] ?? [];
   const opts: Opt[] = ms.length
     ? ms.map((c) => ({ value: c.id, label: c.label, detail: c.detail, disabled: !c.available, why: c.why }))
     : [{ value: "", label: "Default", detail: "the agent's own default" }];
@@ -550,8 +560,8 @@ export function ModelPicker({ machine, harness, value, onChange }: { machine: Ma
 // HarnessNeedsVM warns when the harness can't run without isolation.
 export function harnessNeedsVM(m: Machine, harness: string, iso: string): string {
   const eff = isolationOf(m, iso);
-  if ((eff !== "none" && eff !== "devcontainer" && eff !== "gvisor") || harnessOf(harness) === "claude") return "";
-  const h = (m.harnesses ?? []).find((x) => x.id === harnessOf(harness));
+  if ((eff !== "none" && eff !== "devcontainer" && eff !== "gvisor") || (m.runs?.[harnessOf(harness, m)] ?? []).includes(eff)) return "";
+  const h = (m.harnesses ?? []).find((x) => x.id === harnessOf(harness, m));
   const how = eff === "none" ? "with no isolation" : eff === "gvisor" ? "in a gVisor sandbox" : "in a dev container";
   return `${h?.label ?? harness} runs only in a microVM so far: ${how} it won't start.`;
 }

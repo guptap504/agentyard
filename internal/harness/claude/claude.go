@@ -110,7 +110,7 @@ func (Adapter) Info() harness.Info {
 	return harness.Info{
 		Name: Name, Label: "Claude Code", Short: "Claude", Binary: "claude",
 		Detail: "Anthropic's coding agent", Vendor: "Anthropic",
-		Rank: 0, Version: Version, Models: Models,
+		Rank: 0, Version: Version, Models: Models, ModelHint: ModelHint,
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
 		Tokens: []string{Name, "claude-code", "claudecode/toolUseId", ConfigEnv, apiKeyEnv, tokenEnv, oauthEnv, authTok, "ANTHROPIC_BASE_URL",

@@ -28,8 +28,8 @@ func runAdd(args []string, env Env) error {
 	name := fs.String("name", "", "project name (default: the folder's name)")
 	var peers stringList
 	fs.Var(&peers, "peer", "let the new agent and this one message each other (repeatable)")
-	harness := fs.String("harness", "", "the coding agent to run: claude (default) or agy")
-	model := fs.String("model", "", "the model id, e.g. sonnet or gemini-3.6-flash-low (default: the harness's)")
+	harness := fs.String("harness", "", "the coding agent to run: "+harnessList("(default)"))
+	model := fs.String("model", "", "the model id, e.g. "+modelHints()+" (default: the harness's)")
 	noDetect := fs.Bool("no-detect", false, "don't detect the project's toolchain (Go, Node, Python, Rust, …) for its template")
 	isolation := fs.String("isolation", "", "how it's isolated: vm, devcontainer or none (default: the best this machine has)")
 	python := fs.String("python", "", "a Python project's environment: uv, pyenv or conda (default: conda for an environment.yml, else uv)")

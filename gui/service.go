@@ -493,6 +493,11 @@ func (s *Service) Machine(host string) (Machine, error) {
 	return machineOf(m), err
 }
 
+// Fallback is what the forms offer while (or if) a machine can't say.
+func (s *Service) Fallback() Machine {
+	return machineOf(cli.FallbackMachine())
+}
+
 // ForwardLogin lets a host with no Claude login borrow short-lived access
 // tokens of this machine's login, or stops it.
 func (s *Service) ForwardLogin(host string, on bool) error {

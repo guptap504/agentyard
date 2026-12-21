@@ -188,7 +188,7 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage, home string) {
 		}
 		fmt.Fprintf(w, "daemon: running (pid %d, up %s, rex %s)\n", d.PID, time.Since(d.Started).Round(time.Second), rex)
 		if !d.Login.IsZero() {
-			fmt.Fprintf(w, "login:  host Claude token %s; renewed whenever you use claude on the host\n", creds.ExpiryText(d.Login, time.Now()))
+			fmt.Fprintf(w, "login:  host %s token %s; %s\n", loginHarness().Info().Short, creds.ExpiryText(d.Login, time.Now()), loginHarness().Auth().Host.Text.Renew)
 		}
 		if d.Notice != "" {
 			fmt.Fprintf(w, "notice: %s\n", d.Notice)

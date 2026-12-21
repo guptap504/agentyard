@@ -8,28 +8,79 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/ui"
 )
 
-// ClaudeModels are the model choices the setup forms offer for Claude
-// Code: its aliases, then pinned model IDs. Any other ID can be typed.
-var ClaudeModels = []ui.Choice{
-	{ID: "", Label: "Default", Detail: "Claude Code's own default for your plan", Available: true},
-	{ID: "opus", Label: "Opus", Detail: "the most capable Opus model", Available: true},
-	{ID: "sonnet", Label: "Sonnet", Detail: "fast and capable, for everyday work", Available: true},
-	{ID: "haiku", Label: "Haiku", Detail: "the fastest, for small tasks", Available: true},
-	{ID: "claude-fable-5-2", Label: "Fable 5.2", Detail: "pinned model ID", Available: true},
-	{ID: "claude-opus-5-5", Label: "Opus 5.5", Detail: "pinned model ID", Available: true},
-	{ID: "claude-sonnet-5-5", Label: "Sonnet 5.5", Detail: "pinned model ID", Available: true},
-	{ID: "claude-haiku-5-5", Label: "Haiku 5.5", Detail: "pinned model ID", Available: true},
+// modelsOf are the model choices the setup forms offer for a harness
+// (its Info.Models): for Claude Code its aliases, then pinned model IDs.
+// Any other ID can be typed.
+func modelsOf(a harness.Adapter) []ui.Choice {
+	var out []ui.Choice
+	for _, m := range a.Info().Models {
+		out = append(out, ui.Choice{ID: m.ID, Label: m.Label, Detail: m.Detail, Available: true})
+	}
+	return out
 }
+
+// harnessesOf fills in what m offers of the harnesses: each one, which
+// runs here if one of its isolations is available (with nil sandboxes,
+// as a form's fallback before a machine answers: each, as itself), its
+// models (none in a fallback), and what the forms look up about it.
+func harnessesOf(m *ui.Machine, sandboxes []ui.Sandbox) {
+	fallback := sandboxes == nil
+	m.Models = map[string][]ui.Choice{}
+	m.DefaultHarness, m.Runs, m.SandboxLogin = harness.DefaultName(), map[string][]string{}, map[string]bool{}
+	m.ProjectSettings = harness.Default().UI().ProjectSettings
+	for _, a := range harness.All() {
+		in := a.Info()
+		m.Runs[in.Name], m.SandboxLogin[in.Name] = in.Isolations, a.UI().SandboxLogin
+		ins, _ := a.Install(harness.InstallInput{})
+		m.HarnessMounts = append(m.HarnessMounts, ins.Reserved...)
+		c := ui.Choice{ID: in.Name, Label: in.Label, Detail: in.Detail, Available: fallback}
+		if fallback {
+			m.Harnesses = append(m.Harnesses, c)
+			continue
+		}
+		if w := a.UI().Sandboxed; w != "" {
+			c.Detail += "; " + w
+		}
+		for _, sb := range sandboxes {
+			c.Available = c.Available || sb.Available && slices.Contains(in.Isolations, sb.ID)
+		}
+		if !c.Available && slices.Equal(in.Isolations, []string{harness.IsolationVM}) {
+			c.Why = "runs only in a microVM so far"
+		}
+		m.Harnesses = append(m.Harnesses, c)
+		m.Models[in.Name] = modelsOf(a)
+	}
+	codex := ui.Choice{ID: "codex", Label: "Codex", Detail: "OpenAI's coding agent", Why: "no adapter yet"}
+	if fallback {
+		codex.Available, codex.Why = true, ""
+	}
+	m.Harnesses = append(m.Harnesses, codex)
+}
+
+// FallbackMachine is what the forms offer while (or if) a machine can't
+// say: no sandboxes or logins, and every harness.
+func FallbackMachine() ui.Machine {
+	var m ui.Machine
+	harnessesOf(&m, nil)
+	m.Models = map[string][]ui.Choice{}
+	return m
+}
+
+// loginHarness is the harness whose host login the forms show and a
+// machine forwards: the default one.
+func loginHarness() harness.Adapter { return harness.Default() }
 
 // Machine is what a machine offers an agent: host "" is this one; a
 // host's answer comes from its daemon over the link.
@@ -44,7 +95,7 @@ func (b *uiBackend) Machine(ctx context.Context, host string) (ui.Machine, error
 			man = m
 		}
 	}
-	return machineOf(runtime.GOOS, runtime.GOARCH, man, b.claudeLogin(ctx, man), "this machine hasn't been set up yet (agentyard setup)"), nil
+	return machineOf(runtime.GOOS, runtime.GOARCH, man, b.hostLogin(ctx, man), "this machine hasn't been set up yet (agentyard setup)"), nil
 }
 
 // machiner is a daemon connection that describes machines.
@@ -81,7 +132,7 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 // tokens from (or it can't tell yet, so it doesn't rule it out).
 func (b *uiBackend) selfCanForward(ctx context.Context) bool {
 	man, _ := setup.Load(b.env.dir())
-	l := b.claudeLogin(ctx, man)
+	l := b.hostLogin(ctx, man)
 	return l.Here || !l.Known
 }
 
@@ -89,7 +140,7 @@ func (b *uiBackend) selfCanForward(ctx context.Context) bool {
 // and whether it has a Claude login (or gets self's forwarded, which
 // needs a login on self: selfLogin).
 func remoteMachineOf(host, self, goos, arch string, man setup.Manifest, hasLogin, forwarding, selfLogin bool) ui.Machine {
-	l := ui.Login{Harness: "claude", Known: true, Here: hasLogin, ForwardFrom: self, Forwarding: forwarding}
+	l := ui.Login{Harness: loginHarness().Info().Name, Known: true, Here: hasLogin, ForwardFrom: self, Forwarding: forwarding}
 	switch {
 	case hasLogin:
 		l.Detail = "its own Claude login, reused"
@@ -105,7 +156,7 @@ func remoteMachineOf(host, self, goos, arch string, man setup.Manifest, hasLogin
 	if man.Sandbox == setup.SandboxNone {
 		for i := range m.Sandboxes {
 			if m.Sandboxes[i].ID == config.IsolationNone {
-				m.Sandboxes[i].Detail = "Claude Code on " + host + " as your account there: it can read and change everything that account can, so it asks before each tool use"
+				m.Sandboxes[i].Detail = loginHarness().Info().Label + " on " + host + " as your account there: it can read and change everything that account can, so it asks before each tool use"
 			}
 		}
 	}
@@ -138,7 +189,7 @@ func machineOf(goos, arch string, man setup.Manifest, login ui.Login, unset stri
 	}
 	gv := gvisorSandbox(goos, man.GVisor, unset)
 	none := ui.Sandbox{ID: config.IsolationNone, Label: "No isolation", Available: true,
-		Detail: "your own Claude Code on this machine, as you: it can read and change everything your account can, so it asks before each tool use"}
+		Detail: "your own " + loginHarness().Info().Label + " on this machine, as you: it can read and change everything your account can, so it asks before each tool use"}
 	m.Sandboxes = []ui.Sandbox{vm, gv, devcontainerSandbox(goos, man.Container, unset), none}
 	m.Default = config.IsolationNone
 	switch {
@@ -148,24 +199,21 @@ func machineOf(goos, arch string, man setup.Manifest, login ui.Login, unset stri
 		m.Default = config.IsolationGVisor
 	}
 	m.Logins = []ui.Login{login}
-	m.Harnesses = []ui.Choice{
-		{ID: "claude", Label: "Claude Code", Detail: "Anthropic's coding agent", Available: true},
-		{ID: "agy", Label: "Antigravity CLI", Detail: "Google's coding agent; in a microVM only", Available: vm.Available,
-			Why: map[bool]string{true: "", false: "runs only in a microVM so far"}[vm.Available]},
-		{ID: "codex", Label: "Codex", Detail: "OpenAI's coding agent", Why: "no adapter yet"},
-	}
-	m.Models = map[string][]ui.Choice{"claude": ClaudeModels, "agy": {{ID: "", Label: "Default", Detail: "the agy CLI's own default", Available: true}}}
+	harnessesOf(&m, m.Sandboxes)
 	return m
 }
 
-// claudeLogin says whether agents here can reuse a Claude login: the
-// daemon's view of the Keychain login, or the account's own ~/.claude on
-// a machine with no sandbox.
-func (b *uiBackend) claudeLogin(ctx context.Context, man setup.Manifest) ui.Login {
-	l := ui.Login{Harness: "claude", Known: true}
+// hostLogin says whether agents here can reuse a Claude login (the
+// default harness's): the daemon's view of the Keychain login, or the
+// account's own login file (~/.claude) on a machine with no sandbox.
+func (b *uiBackend) hostLogin(ctx context.Context, man setup.Manifest) ui.Login {
+	a := loginHarness()
+	l := ui.Login{Harness: a.Info().Name, Known: true}
 	if man.Sandbox == setup.SandboxNone {
-		if _, err := os.Stat(filepath.Join(b.env.UserHome, ".claude", ".credentials.json")); err == nil {
-			l.Here, l.Detail = true, "this account's own Claude login (~/.claude)"
+		file := a.UI().LoginFile
+		if _, err := os.Stat(filepath.Join(b.env.UserHome, filepath.FromSlash(file))); err == nil && file != "" {
+			dir, _, _ := strings.Cut(file, "/")
+			l.Here, l.Detail = true, "this account's own "+a.Info().Short+" login (~/"+dir+")"
 		} else {
 			l.Detail = "no Claude login on this account yet: the agent asks you to log in once, in its window"
 		}
@@ -178,7 +226,7 @@ func (b *uiBackend) claudeLogin(ctx context.Context, man setup.Manifest) ui.Logi
 	case !snap.Daemon.Login.IsZero():
 		l.Here, l.Detail = true, "your Claude login on this Mac, reused; token "+creds.ExpiryText(snap.Daemon.Login, time.Now())
 	case snap.Daemon.LastError != "":
-		l.Detail = "no Claude login to reuse: " + snap.Daemon.LastError + " (run claude once and log in)"
+		l.Detail = "no Claude login to reuse: " + snap.Daemon.LastError + " (run " + a.Info().Binary + " once and log in)"
 	default:
 		l.Here, l.Detail = true, "your Claude login on this machine, reused"
 	}

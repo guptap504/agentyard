@@ -9,14 +9,21 @@ import { Switch } from "@/components/ui/switch";
 import { Svc, errText, type Mount } from "@/lib/api";
 import { Note } from "./fields";
 
-// The sandbox's own paths (config.ReservedMountPaths): the first nine are
-// agentyard's mounts, which a folder can't go inside either.
-const RESERVED = ["/workspace", "/state", "/peers", "/out", "/opt/agentyard", "/opt/agentyard-trust", "/opt/layers", "/agentyard-agy", "/agentyard-rex",
-  "/", "/bin", "/boot", "/dev", "/etc", "/home", "/home/agent", "/lib", "/lib64", "/opt", "/proc", "/root", "/run", "/sbin", "/sys", "/tmp", "/usr", "/var"];
-const OWN = 9;
+// The sandbox's own paths (config.ReservedMountPaths, with the paths the
+// harnesses reserve from the machine): the first ones, up to
+// /agentyard-rex, are agentyard's mounts, which a folder can't go inside
+// either.
+const reserved = (harness: string[]) => [
+  ...["/workspace", "/state", "/peers", "/out", "/opt/agentyard", "/opt/agentyard-trust", "/opt/layers"],
+  ...harness,
+  "/agentyard-rex",
+  ...["/", "/bin", "/boot", "/dev", "/etc", "/home", "/home/agent", "/lib", "/lib64", "/opt", "/proc", "/root", "/run", "/sbin", "/sys", "/tmp", "/usr", "/var"],
+];
 
 // atProblem is config.MountAtProblem, said shorter.
-export function atProblem(at: string): string {
+export function atProblem(at: string, harness: string[] = []): string {
+  const RESERVED = reserved(harness);
+  const OWN = 8 + harness.length;
   if (!at) return "";
   if (!at.startsWith("/")) return "an absolute path, such as /data";
   if (/[\\:\0]/.test(at) || at.split("/").includes("..")) return "no \\, : or ..";
@@ -37,7 +44,7 @@ const base = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop()?.repla
 // Each row is keyed by an id of its own, as McpServers' cards are.
 let nextId = 0;
 
-export function Mounts({ value, onChange, where }: { value: Mount[]; onChange: (v: Mount[]) => void; where: string }) {
+export function Mounts({ value, onChange, where, harnessMounts = [] }: { value: Mount[]; onChange: (v: Mount[]) => void; where: string; harnessMounts?: string[] }) {
   const ids = useRef<number[]>([]);
   if (ids.current.length !== value.length) ids.current = value.map(() => nextId++);
   const put = (i: number, m: Mount) => onChange(value.map((x, j) => (j === i ? m : x)));
@@ -72,7 +79,7 @@ export function Mounts({ value, onChange, where }: { value: Mount[]; onChange: (
         </div>
       )}
       {value.map((m, i) => {
-        const bad = atProblem(m.at) || (dup(m.at, i) ? "another folder is mounted here" : "");
+        const bad = atProblem(m.at, harnessMounts) || (dup(m.at, i) ? "another folder is mounted here" : "");
         return (
           <div key={ids.current[i]} className="space-y-1 rounded-lg border border-border p-2">
             <div className="flex items-center gap-1.5">

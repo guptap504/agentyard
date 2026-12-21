@@ -160,6 +160,17 @@ type Machine struct {
 	Logins    []Login
 	Harnesses []Choice
 	Models    map[string][]Choice // by harness ID
+	// DefaultHarness is the harness an agent with none set gets; Runs
+	// are the isolations each harness runs in, and SandboxLogin those
+	// whose login made in a sandbox is kept.
+	DefaultHarness string
+	Runs           map[string][]string
+	SandboxLogin   map[string]bool
+	// HarnessMounts are the sandbox paths the harnesses reserve
+	// (config.ReservedMountPaths has them after agentyard's first seven).
+	HarnessMounts []string
+	// ProjectSettings is the default harness's project settings file.
+	ProjectSettings string
 }
 
 // Sandbox is one isolation level (spec isolation: vm, gvisor or none).

@@ -161,7 +161,7 @@ func runHost(ctx context.Context, args []string, env Env) error {
 		case res.Manifest.Sandbox == setup.SandboxNone:
 			fmt.Fprintf(env.Stdout, "There's no Claude login on %s yet: an agent there asks you to log in once in its window (or, with a Claude login on this machine, forward it: agentyard host forward %s on).\n", res.Name, res.Name)
 		default:
-			fmt.Fprintf(env.Stdout, "There's no Claude login on %s yet, and its sandboxed agents need one: log in with claude once there, give the agent an api_key, or, with a Claude login on this machine, forward it: agentyard host forward %s on.\n", res.Name, res.Name)
+			fmt.Fprintf(env.Stdout, "There's no Claude login on %s yet, and its sandboxed agents need one: log in with %s once there, give the agent an api_key, or, with a Claude login on this machine, forward it: agentyard host forward %s on.\n", res.Name, loginHarness().Info().Binary, res.Name)
 		}
 	}
 	return nil
@@ -310,7 +310,7 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	if err != nil || json.Unmarshal([]byte(manifest), &res.Manifest) != nil {
 		return res, fmt.Errorf("agentyard setup on %s left no manifest (%v)", req.Name, err)
 	}
-	_, err = out(rem.exists(".claude/.credentials.json"))
+	_, err = out(rem.exists(loginHarness().UI().LoginFile))
 	res.ClaudeLogin = err == nil
 
 	// An update: a daemon there still runs the build before it, which knows

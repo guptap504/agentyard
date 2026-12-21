@@ -223,10 +223,13 @@ func mb(n int64) string {
 	return fmt.Sprintf("%d MB", (n+(1<<20)/2)>>20)
 }
 
-// ensureClaude finds this account's Claude Code (the PATH, then
-// ~/.local/bin, where Anthropic's installer puts it), else runs that
-// installer as the user for ClaudeVersion. runtime/bin/claude links it.
+// ensureClaude finds this account's Claude Code (the harness unisolated
+// agents run: the PATH, then ~/.local/bin, where its installer puts it),
+// else runs that installer as the user for ClaudeVersion.
+// runtime/bin/<its link> links it.
 func ensureClaude(ctx context.Context, o Options, rep *progress.Reporter, install bool) (*Tool, error) {
+	a, h := hostHarness(), hostTool()
+	in := a.Info()
 	rep.Begin(StepClaude)
 	version := func(path string) string {
 		out, err := o.Run(ctx, path, "--version")
@@ -237,10 +240,11 @@ func ensureClaude(ctx context.Context, o Options, rep *progress.Reporter, instal
 		return v
 	}
 	var candidates []string
-	if p, err := o.LookPath("claude"); err == nil {
+	if p, err := o.LookPath(in.Binary); err == nil {
 		candidates = append(candidates, p)
 	}
-	local := filepath.Join(o.User, ".local", "bin", exe(o.GOOS, "claude"))
+	local := filepath.Join(o.User, h.Local, exe(o.GOOS, in.Binary))
+	into := "~/" + filepath.ToSlash(h.Local)
 	candidates = append(candidates, local)
 	for _, p := range candidates {
 		target, err := filepath.EvalSymlinks(p)
@@ -252,38 +256,39 @@ func ensureClaude(ctx context.Context, o Options, rep *progress.Reporter, instal
 			continue
 		}
 		if !install {
-			rep.Info(StepClaude, "Claude Code "+v+" at "+p+": agents will use it", nil)
+			rep.Info(StepClaude, in.Label+" "+v+" at "+p+": agents will use it", nil)
 			return nil, ErrMissing
 		}
-		if err := link(o.GOOS, o.Home, "claude", target); err != nil {
+		if err := link(o.GOOS, o.Home, h.Link, target); err != nil {
 			return nil, err
 		}
-		rep.OK(StepClaude, "Claude Code "+v+", already installed at "+p+" (agents use your own Claude: its login and settings)", map[string]any{"path": target})
-		return &Tool{Path: toolPath(o.GOOS, o.Home, "claude"), Version: v, Source: p}, nil
+		rep.OK(StepClaude, in.Label+" "+v+", already installed at "+p+" (agents use your own "+in.Short+": its login and settings)", map[string]any{"path": target})
+		return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: p}, nil
 	}
 	if !install {
-		rep.Info(StepClaude, "Claude Code "+ClaudeVersion+" will be installed with Anthropic's installer, into ~/.local/bin", nil)
+		rep.Info(StepClaude, in.Label+" "+ClaudeVersion+" will be installed with "+in.Vendor+"'s installer, into "+into, nil)
 		return nil, ErrMissing
 	}
+	failed := in.Vendor + "'s installer failed: %w"
 	if o.GOOS == "windows" {
-		rep.Start(StepClaude, "installing Claude Code "+ClaudeVersion+" with Anthropic's installer (claude.ai/install.ps1), as you, into ~/.local/bin", nil)
-		ps := `& ([scriptblock]::Create((irm https://claude.ai/install.ps1))) ` + ClaudeVersion
+		rep.Start(StepClaude, "installing "+in.Label+" "+ClaudeVersion+" with "+h.WinVia+", as you, into "+into, nil)
+		ps := h.WinScript + ClaudeVersion
 		if _, err := o.Run(ctx, "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps); err != nil {
-			return nil, fmt.Errorf("Anthropic's installer failed: %w", err)
+			return nil, fmt.Errorf(failed, err)
 		}
 	} else {
-		rep.Start(StepClaude, "installing Claude Code "+ClaudeVersion+" with Anthropic's installer (claude.ai/install.sh), as you, into ~/.local/bin", nil)
-		if _, err := o.Run(ctx, "sh", "-c", `curl -fsSL https://claude.ai/install.sh | bash -s -- "$1"`, "install-claude", ClaudeVersion); err != nil {
-			return nil, fmt.Errorf("Anthropic's installer failed: %w", err)
+		rep.Start(StepClaude, "installing "+in.Label+" "+ClaudeVersion+" with "+h.Via+", as you, into "+into, nil)
+		if _, err := o.Run(ctx, "sh", "-c", h.Script, "install-"+in.Binary, ClaudeVersion); err != nil {
+			return nil, fmt.Errorf(failed, err)
 		}
 	}
 	v := version(local)
 	if v == "" {
 		return nil, fmt.Errorf("the installer ran, but %s doesn't run", local)
 	}
-	if err := link(o.GOOS, o.Home, "claude", local); err != nil {
+	if err := link(o.GOOS, o.Home, h.Link, local); err != nil {
 		return nil, err
 	}
-	rep.OK(StepClaude, "Claude Code "+v+" installed in ~/.local/bin; log in once in an agent's window (claude asks)", map[string]any{"path": local})
-	return &Tool{Path: toolPath(o.GOOS, o.Home, "claude"), Version: v, Source: "installed by agentyard"}, nil
+	rep.OK(StepClaude, in.Label+" "+v+" installed in "+into+"; log in once in an agent's window ("+in.Binary+" asks)", map[string]any{"path": local})
+	return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: "installed by agentyard"}, nil
 }

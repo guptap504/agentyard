@@ -57,6 +57,8 @@ type Info struct {
 	// systems it runs on unisolated.
 	Isolations []string
 	HostOS     []string
+	// ModelHint is a model id the CLI gives as an example.
+	ModelHint string
 	// PromptFlag, if any, goes right before the first prompt on its
 	// command line (agy's -i).
 	PromptFlag string
@@ -607,4 +609,10 @@ type UI struct {
 	Sandboxed string
 	// Where is the note on an unisolated agent of it (%s the host).
 	Where string
+	// ProjectSettings is the project's own settings file it reads too,
+	// relative to the project ("" for none).
+	ProjectSettings string
+	// SandboxLogin: a login made inside a sandboxed agent is kept (in its
+	// state dir), so the forms offer it.
+	SandboxLogin bool
 }

@@ -15,10 +15,10 @@ import (
 	"github.com/guptap504/agentyard/internal/userns"
 )
 
-const guestUsage = `Usage (inside an agent VM; the harness runs these, not you):
-  agentyard guest hook [--harness agy] <Event>
+var guestUsage = withHarnesses(`Usage (inside an agent VM; the harness runs these, not you):
+  agentyard guest hook [--harness {other}] <Event>
                                 relay one harness hook (JSON on stdin) to the broker; always exits 0
-                                (agy's hooks are translated, and print JSON)
+                                ({other}'s hooks are translated, and print JSON)
   agentyard guest mcp            the a2a MCP server on stdio
   agentyard guest relay [--proxy-port N]
                                 a dev container's end of its relay to the daemon, on stdio:
@@ -37,7 +37,7 @@ const guestUsage = `Usage (inside an agent VM; the harness runs these, not you):
 
 Env: AGENTYARD_SOCK (default /run/agentyard.sock), AGENTYARD_STATE (default /state),
 AGENTYARD_AGENT (a hint only), AGENTYARD_DEBUG=1 (say why on stderr).
-`
+`)
 
 // runGuest runs the guest subcommands. A hook always exits 0 and prints
 // nothing but the broker's answer, so it never fails or confuses Claude.

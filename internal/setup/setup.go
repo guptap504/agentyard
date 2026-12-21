@@ -27,6 +27,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/harness"
+	_ "github.com/guptap504/agentyard/internal/harness/all" // the host harness's adapter
 	"github.com/guptap504/agentyard/internal/progress"
 )
 
@@ -264,7 +266,7 @@ func usePath(goos, home string) {
 	dirs := []string{bin}
 	if goos == "windows" {
 		dirs = nil
-		for _, name := range []string{"smolvm", "rex", "claude"} {
+		for _, name := range []string{"smolvm", "rex", hostTool().Link} {
 			if t := linkedTarget(goos, home, name); t != "" && !slices.Contains(dirs, filepath.Dir(t)) {
 				dirs = append(dirs, filepath.Dir(t))
 			}
@@ -325,12 +327,35 @@ const (
 	StepSandbox  = "sandbox"
 	StepSmolvm   = "smolvm"
 	StepRex      = "rex"
-	StepClaude   = "claude"
 )
 
+// StepClaude is the step of the harness unisolated agents run (Claude
+// Code), named after it.
+var StepClaude = hostHarness().Info().Name
+
 // ClaudeVersion is the Claude Code an unisolated host gets when it has
-// none (the version VM templates pin).
-var ClaudeVersion = "2.1.351"
+// none (the version VM templates pin: its adapter's).
+var ClaudeVersion = hostTool().Version
+
+// hostHarness is the harness setup installs for unisolated agents: the
+// first whose adapter says how (Install.Host).
+func hostHarness() harness.Adapter {
+	for _, a := range harness.All() {
+		if ins, _ := a.Install(harness.InstallInput{}); ins.Host != nil {
+			return a
+		}
+	}
+	return harness.Default()
+}
+
+// hostTool is how setup installs it.
+func hostTool() *harness.HostInstall {
+	ins, _ := hostHarness().Install(harness.InstallInput{})
+	if ins.Host == nil {
+		return &harness.HostInstall{}
+	}
+	return ins.Host
+}
 
 // Ensure checks the machine and installs what's missing. rep gets a line
 // per step. A machine where no sandbox can run isn't an error: the
@@ -353,7 +378,7 @@ func EnsureHostClaude(ctx context.Context, o Options, rep *progress.Reporter) (s
 	if m, ok := Load(o.Home); ok && m.Claude != nil && fileExists(m.Claude.Path) {
 		return m.Claude.Path, nil
 	}
-	if p := toolPath(o.GOOS, o.Home, "claude"); p != "" && fileExists(p) {
+	if p := toolPath(o.GOOS, o.Home, hostTool().Link); p != "" && fileExists(p) {
 		return p, nil
 	}
 	c, err := ensureClaude(ctx, o, rep, true)
@@ -445,7 +470,7 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 		c, err := ensureClaude(ctx, o, rep, install)
 		if err != nil {
 			if !errors.Is(err, ErrMissing) {
-				rep.Fail(StepClaude, "Claude Code: "+err.Error(), err, "", nil)
+				rep.Fail(StepClaude, hostHarness().Info().Label+": "+err.Error(), err, "", nil)
 				return m, err
 			}
 			missing = true

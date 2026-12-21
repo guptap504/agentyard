@@ -148,7 +148,7 @@ func (Adapter) Info() harness.Info {
 	return harness.Info{
 		Name: Name, Label: "Antigravity CLI", Short: "agy", Binary: "agy",
 		Detail: "Google's coding agent", Vendor: "Google",
-		Rank: 10, Version: Version, Artifacts: arts, PromptFlag: PromptFlag,
+		Rank: 10, Version: Version, Artifacts: arts, PromptFlag: PromptFlag, ModelHint: "gemini-3.6-flash-low",
 		Models:     []harness.Model{{ID: "", Label: "Default", Detail: "the agy CLI's own default"}},
 		Isolations: []string{harness.IsolationVM},
 		Tokens: []string{Name, "antigravity", "antigravity-cli", ".gemini", "gemini", "GEMINI_API_KEY", "AGENTYARD_AGY_TOKEN", "AGY_CLI_DISABLE_AUTO_UPDATE",

@@ -93,7 +93,7 @@ func (e usageError) Error() string { return e.msg }
 
 func usagef(format string, args ...any) error { return usageError{msg: fmt.Sprintf(format, args...)} }
 
-const usage = `agentyard runs one coding agent per project, each in its own sandbox (a microVM,
+var usage = withHarnesses(`agentyard runs one coding agent per project, each in its own sandbox (a microVM,
 gVisor or a dev container) and its own Rex session, and lets the agents hand
 work to each other, on this machine and across machines over ssh.
 
@@ -101,7 +101,7 @@ Usage: agentyard [-S rex-server] <command> …
 
 Start here
   add <path> [--name N] [--peer P]…  register a project folder; detects its toolchain (--no-detect skips);
-                                     --harness agy and --model M pick the coding agent
+                                     --harness {other} and --model M pick the coding agent
   peer <a> <b> [--one-way]           let a and b message each other (--one-way: only a → b)
   open <project> [--no-focus]        the project's Rex session, its agent started if stopped; shown in Rex.app
   attach <project> [--window W]      the agent's window in this terminal (kitty, Ghostty…), like tmux attach; ctrl-\ detaches;
@@ -163,7 +163,7 @@ JSON Lines; -q prints only the final line, -v adds the template build output.
 
 Config: $AGENTYARD_HOME/mesh.yaml (default ~/.agentyard/mesh.yaml). Rex server:
 -S, else $AGENTYARD_REX_SERVER, else your default server.
-`
+`)
 
 // gettingStarted leads the help when there's no mesh.yaml yet.
 const gettingStarted = `Getting started:

@@ -301,7 +301,7 @@ func hostTools(b *uiBackend) []hostTool {
 				"name":        str("Its agent's name ([a-z0-9-], unique). Default: the folder's name."),
 				"host":        str("Another machine to add it on. Default: this computer."),
 				"description": str("What the project is, in a line, for the other agents."),
-				"harness":     str("claude (the default) or agy."),
+				"harness":     str(harnessList("(the default)") + "."),
 				"model":       str("The model. Default: the harness's."),
 				"isolation":   str("vm, gvisor, container or none (runs as the user, with their files). Default: the machine's best sandbox."),
 				"toolchains":  strs("Toolchains its sandbox gets: go, node, python, rust, ruby, java, cmake. Default: what the folder's files call for."),
@@ -320,7 +320,7 @@ func hostTools(b *uiBackend) []hostTool {
 				"name":        str("Its name ([a-z0-9-], unique). Default: lead."),
 				"coordinates": strs("The projects it coordinates, by address."),
 				"description": str("What it's for, in a line."),
-				"harness":     str("claude (the default) or agy."),
+				"harness":     str(harnessList("(the default)") + "."),
 				"model":       str("The model. Default: the harness's."),
 				"isolation":   str("vm, gvisor or container. Default: the machine's best sandbox."),
 			}, "coordinates"), "change", func(ctx context.Context, args json.RawMessage) (any, error) {

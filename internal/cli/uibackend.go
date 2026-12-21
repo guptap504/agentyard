@@ -569,7 +569,7 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 	s.Toolchains = detect.ToolchainsOf(f.Layers, f.Init)
 	harness := f.Harness
 	if harness == "" {
-		harness = "claude"
+		harness = loginHarness().Info().Name // the default
 	}
 	if ha, ok := f.Auth[harness]; ok {
 		s.Auth = ha.Mode
@@ -663,7 +663,7 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	u.Isolation = &iso
 	harness := s.Harness
 	if harness == "" {
-		harness = "claude"
+		harness = loginHarness().Info().Name // the default
 	}
 	ha, err := harnessAuth(s.Auth, s.APIKey)
 	if err != nil {

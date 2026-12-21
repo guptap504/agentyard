@@ -357,5 +357,5 @@ func (Adapter) Context() harness.Context {
 // --- UI ---
 
 func (Adapter) UI() harness.UI {
-	return harness.UI{Sandboxed: "in a microVM only"}
+	return harness.UI{Sandboxed: "in a microVM only", SandboxLogin: true}
 }

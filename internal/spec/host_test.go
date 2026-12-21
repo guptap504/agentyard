@@ -116,7 +116,6 @@ func TestHostPlanContinuesTheUsersConversation(t *testing.T) {
 
 func TestHostPlanRefusesWhatNeedsAVM(t *testing.T) {
 	for _, mesh := range []string{
-		"projects:\n  a: { path: $ROOT/a, harness: agy }\n",
 		"projects:\n  a: { path: $ROOT/a, rex: vm }\n",
 	} {
 		if _, _, err := hostPlan(t, mesh, Env{}); !errors.Is(err, ErrNeedsSandbox) {

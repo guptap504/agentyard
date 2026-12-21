@@ -115,8 +115,11 @@ type Manifest struct {
 	// sandbox. agentyard never runs it: it shows it, so the user knows.
 	Upgrade *Upgrade `json:"upgrade,omitempty"`
 	Smolvm  *Tool    `json:"smolvm,omitempty"`
-	Claude  *Tool    `json:"claude,omitempty"` // with no sandbox: the account's own Claude Code
-	Rex     *Tool    `json:"rex,omitempty"`
+	Claude  *Tool    `json:"claude,omitempty"` // with no sandbox: the account's own default harness
+	// HostHarnesses are the other harnesses installed for unisolated
+	// agents, by name, as their first start needed them.
+	HostHarnesses map[string]*Tool `json:"host_harnesses,omitempty"`
+	Rex           *Tool            `json:"rex,omitempty"`
 	// Container is the engine for isolation: devcontainer, and why it
 	// can't run here when it can't.
 	Container *Container `json:"container,omitempty"`
@@ -393,6 +396,45 @@ func EnsureHostClaude(ctx context.Context, o Options, rep *progress.Reporter) (s
 		}
 	}
 	return c.Path, nil
+}
+
+// EnsureHostHarness is EnsureHostClaude for the harness named name: the
+// default one's is EnsureHostClaude; another's is recorded in the
+// manifest's HostHarnesses.
+func EnsureHostHarness(ctx context.Context, o Options, rep *progress.Reporter, name string) (string, error) {
+	a, ok := harness.Get(name)
+	if !ok {
+		return "", fmt.Errorf("no harness %s", name)
+	}
+	if a.Info().Name == hostHarness().Info().Name {
+		return EnsureHostClaude(ctx, o, rep)
+	}
+	o.fill()
+	if m, ok := Load(o.Home); ok && m.HostHarnesses[name] != nil && fileExists(m.HostHarnesses[name].Path) {
+		return m.HostHarnesses[name].Path, nil
+	}
+	ins, _ := a.Install(harness.InstallInput{})
+	if ins.Host == nil {
+		return "", fmt.Errorf("%s has no host install", a.Info().Label)
+	}
+	if p := toolPath(o.GOOS, o.Home, ins.Host.Link); p != "" && fileExists(p) {
+		return p, nil
+	}
+	t, err := ensureHost(ctx, o, rep, true, a)
+	if err != nil {
+		return "", err
+	}
+	if m, ok := Load(o.Home); ok {
+		if m.HostHarnesses == nil {
+			m.HostHarnesses = map[string]*Tool{}
+		}
+		m.HostHarnesses[name] = t
+		b, _ := json.MarshalIndent(m, "", "  ")
+		if err := writeFile(manifestFile(o.Home), append(b, '\n'), 0o644); err != nil {
+			return "", err
+		}
+	}
+	return t.Path, nil
 }
 
 // ErrMissing is Check's error when something would be installed.

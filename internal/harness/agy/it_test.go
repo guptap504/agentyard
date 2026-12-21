@@ -348,10 +348,11 @@ func agyTarDir(t *testing.T) string {
 	if dir == "" {
 		dir = t.TempDir()
 	}
-	path := filepath.Join(dir, agy.TarballName)
+	arch := runtime.GOARCH // smolvm's guest is the host's architecture
+	path := filepath.Join(dir, agy.TarballName(arch))
 	if _, err := os.Stat(path); err != nil {
 		t.Logf("downloading agy %s (116 MB)", agy.Version)
-		resp, err := http.Get(agy.TarballURL(agy.Version))
+		resp, err := http.Get(agy.TarballURL(agy.Version, arch))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -366,7 +367,7 @@ func agyTarDir(t *testing.T) string {
 		f.Close()
 	}
 	sum, err := fileSHA256(path)
-	if err != nil || sum != agy.Tarballs[agy.Version] {
+	if err != nil || sum != agy.Tarball(agy.Version, arch) {
 		t.Fatalf("%s: sha256 %s (%v)", path, sum, err)
 	}
 	return dir

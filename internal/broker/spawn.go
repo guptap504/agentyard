@@ -398,7 +398,7 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	// Starting from here: on a warm VM the harness's SessionStart (with
 	// its tty) can arrive before the launch command returns.
 	b.mu.Lock()
-	a.tty, a.exiting = "", false
+	a.tty, a.exiting, a.heldOSC = "", false, nil
 	a.m.Apply(state.Spawned{At: b.clk.Now()})
 	a.ready = rep
 	b.mu.Unlock()

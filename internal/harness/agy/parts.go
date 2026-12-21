@@ -70,6 +70,7 @@ func (Adapter) Auth() harness.Auth {
 				NoSource:       "%w: no agy source configured",
 				KeychainHint:   " (log in with agy on the host)",
 				Login:          "login mode: nothing projected; log in once in the agent's pane (agy shows its sign-in screen), and the login is kept in its state dir",
+				NoHostLogin:    "no agy login to reuse here (%s): agy shows its sign-in screen in its window; sign in once there",
 				Notice:         "the host agy login expires at %s and nothing has refreshed it: run agy on the host once, or set an api_key for always-on agy agents",
 			},
 			Detail: map[string]any{"harness": Name},
@@ -241,7 +242,8 @@ func (Adapter) Status() harness.Status {
 		Prompt:        harness.Prompt{Mark: ">", CursorCol: 3}, // agy 1.5.32's (seen in the agy IT)
 		ReadyByStatus: true,
 		BlocksAlone:   true,
-		Process:       "antigravity", // the template's agy wrapper execs /opt/agy/antigravity
+		StartFlash:    1500 * time.Millisecond, // 1.6.x: blocked/auth about 7 ms before idle, at every start with an API key
+		Process:       "antigravity",           // the template's agy wrapper execs /opt/agy/antigravity
 		Text: harness.StatusText{
 			WaitingFor:      "its first status",
 			FirstRun:        "agy is up but waiting for you: on this account it's usually its sign-in or first-run screens, answered once in its window",
@@ -262,12 +264,12 @@ func (Adapter) Status() harness.Status {
 var toolRE = regexp.MustCompile(`\ba2a_(list_peers|send_task|get_task|check_inbox|reply|cancel_task)\b`)
 
 // Brief is the brief in agy's terms: agy names eager MCP tools
-// mcp_agentyard_<tool>, and a wait=true call returns at about 2 minutes,
-// after which the reply is typed in.
+// mcp_agentyard_<tool>, and runs a wait=true a2a_send_task as one of its
+// background tasks.
 func Brief(t string) string {
 	t = toolRE.ReplaceAllString(t, ToolName("a2a_$1"))
 	return strings.Replace(t, "It waits for the reply by default;",
-		"It waits up to about 2 minutes for the reply by default (a longer one is typed in later as an `[a2a reply · …]` message);", 1)
+		"It waits for the reply by default, as an agy background task: you can end your turn, and the reply comes back as its result in a new turn;", 1)
 }
 
 // MetaConversation is where agy puts its conversation id in a call's
@@ -276,22 +278,24 @@ func Brief(t string) string {
 const MetaConversation = "antigravity.google/conversation_id"
 
 // Instructions are the MCP server instructions for agy, which names the
-// tools mcp_agentyard_<tool> and has no background hand-off.
+// tools mcp_agentyard_<tool>.
 const Instructions = `agentyard links you to peer agents, each working in its own project in its own VM. ` +
 	`Delegate changes in a peer's project with mcp_agentyard_a2a_send_task instead of making them yourself. ` +
 	`agentyard task ids look like t-N. ` +
 	`Messages typed into your conversation that start with [a2a · from <agent> · task t-N] are tasks for you: do the work, then call mcp_agentyard_a2a_reply once.`
 
 // sendTaskWait replaces the wait paragraph of a2a_send_task's
-// description: agy cancels MCP calls at 3 minutes and can't move one to
-// the background, so agentyard returns a long wait at about 2 minutes.
-const sendTaskWait = "wait=true (the default): the call waits for the reply and returns it as its result, for up to about 2 minutes. " +
-	"If the peer takes longer, the call returns status working with the task id, and the reply is typed into your conversation later as a message " +
-	"starting [a2a reply · from <peer> · task t-N]: carry on with other work or end your turn; don't poll and don't send the task again."
+// description: agy runs the call as a background task (Background), with
+// no time limit.
+const sendTaskWait = "wait=true (the default): the call runs as an agy background task until the peer replies, however long that takes: " +
+	"carry on with other work or end your turn, and agy gives you the reply as the task's result in a new turn. " +
+	"Don't poll and don't send the task again."
 
-// Tool adapts one tool description to agy: no Claude Code background
-// tasks, and the wait cap above. The task_id descriptions in the schema
-// say the same.
+// bgID is how a description warns off agy's own background task ids.
+const bgID = " Never agy's own background task id (<conversation>/task-N)."
+
+// Tool adapts one tool description to agy: its background tasks instead
+// of Claude Code's. The task_id descriptions in the schema say the same.
 func Tool(name, d string, schema []byte) (string, []byte) {
 	if name == "a2a_send_task" {
 		if a := strings.Index(d, "wait=true (the default)"); a >= 0 {
@@ -299,10 +303,9 @@ func Tool(name, d string, schema []byte) (string, []byte) {
 				d = d[:a] + sendTaskWait + d[a+e:]
 			}
 		}
-		d = strings.ReplaceAll(d, "Ending a wait (Esc, stopping the background task, the timeout)", "Ending a wait (Esc, the timeout)")
 	}
-	d = strings.ReplaceAll(d, " Never Claude Code's background task id.", "")
-	d = strings.ReplaceAll(d, ", or stopping Claude Code's background task for it,", "")
+	d = strings.ReplaceAll(d, " Never Claude Code's background task id.", bgID)
+	d = strings.ReplaceAll(d, ", or stopping Claude Code's background task for it,", ", or stopping agy's background task for it,")
 	if name == "a2a_get_task" {
 		if a := strings.Index(d, "Claude Code's own background task ids"); a >= 0 {
 			if e := strings.Index(d[a:], "With no task_id"); e >= 0 {
@@ -310,7 +313,7 @@ func Tool(name, d string, schema []byte) (string, []byte) {
 			}
 		}
 	}
-	return d, bytes.ReplaceAll(schema, []byte(" Never Claude Code's background task id."), nil)
+	return d, bytes.ReplaceAll(schema, []byte(" Never Claude Code's background task id."), []byte(bgID))
 }
 
 func (Adapter) Context() harness.Context {
@@ -320,7 +323,7 @@ func (Adapter) Context() harness.Context {
 		ToolName:           ToolName,
 		Tools:              Tool,
 		MCPInstructions:    Instructions,
-		WaitCap:            WaitCapSeconds * time.Second,
+		BackgroundNotice:   true, // Background: a long a2a_send_task is one of agy's background tasks
 		Meta:               MetaConversation, IDPrefix: "antigravity:",
 	}
 }
@@ -328,5 +331,5 @@ func (Adapter) Context() harness.Context {
 // --- UI ---
 
 func (Adapter) UI() harness.UI {
-	return harness.UI{Sandboxed: "in a microVM only", SandboxLogin: true}
+	return harness.UI{SandboxLogin: true}
 }

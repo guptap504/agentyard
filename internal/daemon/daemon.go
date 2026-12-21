@@ -297,15 +297,16 @@ func Run(ctx context.Context, o Options) error {
 		d.unisolated = true
 		lg.Warn("no sandbox on this machine: agents run as " + bcfg.HostUser + ", without isolation (" + man.SandboxWhy + ")")
 	}
-	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox != setup.SandboxNone {
-		// Sandboxed agents bring their own harness; one set to isolation:
-		// none gets this account's, installed on its first start.
+	if _, ok := setup.Load(o.Dir); o.Drivers == nil && ok {
+		// Sandboxed agents bring their own harness; an unisolated one gets
+		// this account's, installed on its first start (setup installs
+		// only the default harness on a machine with no sandbox).
 		bcfg.HostTool = func(ctx context.Context, name string, rep *progress.Reporter) error {
 			a, ok := harness.Get(name)
 			if !ok || !harness.Runs(a, spec.IsolationNone) {
 				return nil
 			}
-			_, err := setup.EnsureHostClaude(ctx, setup.Options{Home: o.Dir, User: o.UserHome}, rep)
+			_, err := setup.EnsureHostHarness(ctx, setup.Options{Home: o.Dir, User: o.UserHome}, rep, name)
 			return err
 		}
 	}

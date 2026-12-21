@@ -73,7 +73,7 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 	}
 	switch {
 	case !harness.Runs(a, IsolationNone):
-		return nil, fmt.Errorf("%w, %s: %s runs only in a VM so far", ErrNeedsSandbox, why, s.Harness)
+		return nil, fmt.Errorf("%w, %s: %s runs only in a sandbox so far", ErrNeedsSandbox, why, s.Harness)
 	case s.Worker():
 		return nil, fmt.Errorf("%w, %s: an ephemeral project's worker gets its own clone in a VM", ErrNeedsSandbox, why)
 	case s.Kind == KindOrchestrator:
@@ -113,6 +113,7 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 		"COLORTERM=truecolor",
 		"TZ=" + env.TZ,
 	}
+	vars = append(vars, hc.Env...) // the harness's own: self-update off, …
 	// Elsewhere the harness gets what the account's login shell sets up in
 	// the folder (its startup files and prompt hooks), as a terminal there
 	// would; Windows gives every program the account's environment.

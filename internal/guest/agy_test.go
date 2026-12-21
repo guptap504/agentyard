@@ -220,7 +220,7 @@ func TestAgyToolDescriptions(t *testing.T) {
 		if strings.Contains(d, "Claude Code") {
 			t.Errorf("%s mentions Claude Code: %s", td.tool.Name, d)
 		}
-		if td.tool.Name == wire.MethodSendTask && !strings.Contains(d, "up to about 2 minutes") {
+		if td.tool.Name == wire.MethodSendTask && !strings.Contains(d, "as an agy background task until the peer replies") {
 			t.Errorf("send_task: %s", d)
 		}
 	}

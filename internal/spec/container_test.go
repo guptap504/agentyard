@@ -106,7 +106,6 @@ func TestContainerPlanRefusesWhatDoesntMap(t *testing.T) {
 		t.Skip("dev containers aren't offered on Windows yet")
 	}
 	for _, tc := range []struct{ entry, want string }{
-		{"harness: agy", "runs only in a microVM"},
 		{"rex: vm", "rex: vm"},
 		{"lifecycle: ephemeral", "ephemeral workers"},
 	} {

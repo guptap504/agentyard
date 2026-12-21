@@ -135,9 +135,10 @@ type agent struct {
 	// because continuing the last one died at launch; freshTried: this
 	// start already tried that. Both clear at SessionStart.
 	fresh, freshTried bool
-	screenAt          time.Time    // the last screen sample (deliver.go)
-	deadLaunch        driver.Block // the window a dead launch left (its error on it): closed at the next start
-	winMu             sync.Mutex   // one OpenWindows at a time (spawn and open both call it)
+	screenAt          time.Time             // the last screen sample (deliver.go)
+	deadLaunch        driver.Block          // the window a dead launch left (its error on it): closed at the next start
+	heldOSC           *driver.ProgramStatus // a start's blocked status, held until nothing follows it (Status.StartFlash)
+	winMu             sync.Mutex            // one OpenWindows at a time (spawn and open both call it)
 
 	// worker: an ephemeral project's worker for one task (worker.go); nil
 	// for every other agent.

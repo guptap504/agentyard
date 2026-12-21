@@ -58,7 +58,7 @@ func GVisorExec(g *GVisorEnv, name, tz, workdir string, argv []string) []string 
 func gvisorUnsupported(s *Spec) string {
 	switch {
 	case !runs(s, IsolationGVisor):
-		return s.Harness + " runs only in a microVM so far; a gVisor sandbox runs " + runsUnder(IsolationGVisor)
+		return s.Harness + " doesn't run in a gVisor sandbox yet; one runs " + runsUnder(IsolationGVisor)
 	case s.RexInVM():
 		return "rex: vm puts a Rex server in a VM; use rex: host"
 	case s.Worker() || s.Lifecycle == "ephemeral":

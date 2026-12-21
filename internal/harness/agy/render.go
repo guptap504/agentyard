@@ -2,6 +2,7 @@ package agy
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,7 +24,7 @@ const LoginBackup = Token + ".agentyard-login-backup"
 // oauth2.googleapis.com is denied) instead of sending it.
 const tokenLife = 365 * 24 * time.Hour
 
-// Render writes the agent's agy home. The VM must be running (the
+// Render writes the agent's agy home. In a VM it must be running (the
 // placeholder is read from it in reuse mode), and agy must not be.
 func (Adapter) Render(d harness.Dir, list []harness.File, in harness.RenderInput) error {
 	files := map[string]*harness.File{}
@@ -45,6 +46,11 @@ func (Adapter) Render(d harness.Dir, list []harness.File, in harness.RenderInput
 	}
 	if err := d.Write(Onboarding, []byte(files[Onboarding].Content)); err != nil {
 		return err
+	}
+	if f := files[SessionSettings]; f != nil {
+		if err := d.Write(SessionSettings, []byte(f.Content)); err != nil {
+			return err
+		}
 	}
 	if err := mergeHooks(d, files[HooksFile]); err != nil {
 		return err
@@ -141,9 +147,9 @@ func mergeMCP(d harness.Dir, f *harness.File) error {
 
 // ValidateMCP checks what agy needs of mcp_config.json, since it skips a
 // server it can't read with only a log line (P9): each server has a
-// command or a serverUrl, timeoutSeconds is a positive number, and tools
-// maps names to objects (a bare {"eager": true} at the tools level makes
-// agy skip the whole server).
+// command or a serverUrl, timeoutSeconds is a positive number or -1 (no
+// limit), and tools maps names to objects (a bare {"eager": true} at the
+// tools level makes agy skip the whole server).
 func ValidateMCP(cfg map[string]any) error {
 	servers, ok := cfg["mcpServers"].(map[string]any)
 	if !ok {
@@ -160,8 +166,8 @@ func ValidateMCP(cfg map[string]any) error {
 			return fmt.Errorf("mcp_config.json: server %s has neither command nor serverUrl", name)
 		}
 		if t, ok := srv["timeoutSeconds"]; ok {
-			if n, ok := t.(float64); !ok || n <= 0 {
-				return fmt.Errorf("mcp_config.json: server %s: timeoutSeconds must be a positive number", name)
+			if n, ok := t.(float64); !ok || (n <= 0 && n != -1) {
+				return fmt.Errorf("mcp_config.json: server %s: timeoutSeconds must be a positive number, or -1 for none", name)
 			}
 		}
 		if tools, ok := srv["tools"]; ok {
@@ -187,7 +193,7 @@ func writeToken(d harness.Dir, ph string, m harness.LoginMeta, now time.Time) er
 	if ph == "" {
 		return errors.New("no credential placeholder to render")
 	}
-	if b, ok, err := d.Read(Token); err == nil && ok && len(bytes.TrimSpace(b)) > 0 && !bytes.Contains(b, []byte(`"SMOL_PLACEHOLDER_`)) {
+	if b, ok, err := d.Read(Token); err == nil && ok && len(bytes.TrimSpace(b)) > 0 && !isOurs(b) {
 		clear(b)
 		if err := d.Rename(Token, LoginBackup); err != nil {
 			return fmt.Errorf("moving the VM's own agy login aside: %w", err)
@@ -203,10 +209,10 @@ func writeToken(d harness.Dir, ph string, m harness.LoginMeta, now time.Time) er
 		"expiry":       now.Add(tokenLife).UTC().Format(time.RFC3339),
 		"expires_in":   int(tokenLife.Seconds()),
 	}
-	rec := map[string]any{"token": tok}
-	if m.AuthMethod != "" {
-		rec["auth_method"] = m.AuthMethod
-	}
+	// agy reads a token file only with an auth_method it knows (an
+	// empty or missing one is "unrecognized saved credential format"):
+	// the login's own, else a consumer account's.
+	rec := map[string]any{"token": tok, "auth_method": cmp.Or(m.AuthMethod, "consumer")}
 	if m.Email != "" {
 		rec["id_token_email"] = m.Email
 	}
@@ -218,7 +224,7 @@ func writeToken(d harness.Dir, ph string, m harness.LoginMeta, now time.Time) er
 func tokenIsOurs(d harness.Dir) bool {
 	b, ok, err := d.Read(Token)
 	defer clear(b)
-	return err == nil && ok && bytes.Contains(b, []byte(`"SMOL_PLACEHOLDER_`))
+	return err == nil && ok && isOurs(b)
 }
 
 func parseObject(content, name string) (map[string]any, error) {

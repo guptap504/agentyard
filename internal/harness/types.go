@@ -49,8 +49,9 @@ type Info struct {
 	Vendor string // whose it is, for hints
 	// Rank orders the registry: the lowest is the default harness.
 	Rank int
-	// Version is the pinned version a spec gets when it names none.
-	Version string
+	// Version is the pinned version a spec gets when it names none;
+	// MinVersion the oldest agentyard runs ("": any).
+	Version, MinVersion string
 	// Artifacts are its pinned downloads by version, then "os/arch".
 	Artifacts map[string]map[string]Artifact
 	// Models are what the app offers; the first is its own default.
@@ -135,6 +136,10 @@ type HostInstall struct {
 	Local string
 	// Link is how setup names it in runtime/bin.
 	Link string
+	// Probe are arguments a binary of it must take (exit 0) to be used:
+	// one the user has already that fails them is replaced by the pinned
+	// install (nil: any that runs --version).
+	Probe []string
 }
 
 // --- Configure ---
@@ -596,6 +601,10 @@ type Status struct {
 	// BlocksAlone: it has no blocking hook, so its own status alone says
 	// blocked (and every dialog is reported as blocked).
 	BlocksAlone bool
+	// StartFlash: while it starts, its blocked status counts only if no
+	// other status follows within this long (agy 1.6 shows blocked/auth
+	// for a few milliseconds before idle at every start).
+	StartFlash time.Duration
 	// Process is its process name in the sandbox.
 	Process string
 	Text    StatusText

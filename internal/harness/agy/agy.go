@@ -1,23 +1,30 @@
 // Package agy is the Google Antigravity CLI (agy) harness adapter (spike
-// P9, PLAN.md §2.2). agy runs in a microVM only so far.
+// P9, PLAN.md §2.2), for every isolation: a microVM, gVisor, a dev
+// container, and none (on macOS, Linux and Windows).
 //
-// agy keeps everything in $HOME/.gemini, which the template makes a
-// symlink to /state/gemini: the agent's state, so it survives instance
-// recreation. Before agy starts, agentyard renders into it from the host
-// (render.go):
+// agy keeps everything in its gemini dir, which agentyard points at
+// <state>/gemini with agy's --gemini_dir flag: the agent's state, so it
+// survives instance recreation, and on the host never the user's own
+// ~/.gemini. (A sandbox's ~/.gemini is a symlink to it too, for a shell
+// that runs agy by hand.) Before agy starts, agentyard renders into it
+// from the host (render.go):
 //
-//   - antigravity-cli/settings.json: /workspace trusted, modelProvider
+//   - antigravity-cli/settings.json: the workdir trusted, modelProvider
 //     gemini with an API key (removed otherwise), permissions.allow from
 //     the spec. Every other key is kept: agy writes its own "always allow"
 //     rules here.
+//   - agentyard-settings.json: agentyard's keys again, passed with
+//     --settings, which agy applies for the session and never saves.
 //   - antigravity-cli/cache/onboarding.json: the first-run screens done.
 //   - config/hooks.json: the named hook "agentyard"; others are kept.
 //   - config/mcp_config.json: the spec owns mcpServers (agentyard with the
-//     a2a tools eager, plus the spec's servers). It's validated first: agy
-//     silently skips a server it can't read.
-//   - antigravity-cli/antigravity-oauth-token (auth reuse): the login agy
-//     sees, with the VM's credential placeholder as its access token and
-//     no refresh token.
+//     a2a tools eager and a2a_send_task in the background, plus the spec's
+//     servers). It's validated first: agy silently skips a server it
+//     can't read.
+//   - antigravity-cli/antigravity-oauth-token (auth reuse in a sandbox):
+//     the login agy sees, with the sandbox's credential placeholder as its
+//     access token and no refresh token. Unisolated, agy reads the user's
+//     own login from the OS keyring in place, and nothing is copied.
 //
 // The brief and the spec's instructions go in through the SessionStart
 // hook's injectSteps (the broker answers the hook), not a file.
@@ -28,7 +35,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/harness"
@@ -47,32 +56,77 @@ const Name = "agy"
 
 // Version is the pinned agy: the Homebrew cask's "<version>,<build>"
 // pair with the comma as a dash, as in its download URL.
-const Version = "1.5.32-6473668667244544"
+const Version = "1.6.1-5833254750781440"
 
-// Tarballs pins the linux-arm64 tarball of each agy version agentyard
-// knows, by the SHA-256 the cask lists for arm64_linux.
-var Tarballs = map[string]string{
-	Version: "81645d3773b58e47a172b714110cc86ac98ff3533d60bd6169b736234817fa32",
+// MinVersion is the oldest agy agentyard runs: before 1.5.30 a PreToolUse
+// hook printing {} (as agentyard's does) denied the tool.
+const MinVersion = "1.5.30"
+
+// bucket is where agy's builds are, by "<version>-<build>/".
+const bucket = "https://storage.googleapis.com/antigravity-public/antigravity-cli/"
+
+// builds are each platform's build under <version>-<build>/ in bucket
+// (the same for every version so far).
+var builds = map[string]string{
+	"linux/amd64":   "linux-x64/cli_linux_x64.tar.gz",
+	"linux/arm64":   "linux-arm/cli_linux_arm64.tar.gz",
+	"darwin/arm64":  "darwin-arm/cli_mac_arm64.tar.gz",
+	"darwin/amd64":  "darwin-x64/cli_mac_x64.tar.gz",
+	"windows/amd64": "windows-x64/cli_windows_x64.exe",
+	"windows/arm64": "windows-arm/cli_windows_arm64.exe",
 }
 
-// TarballURL is where the build VM downloads agy (build egress:
-// storage.googleapis.com only).
-func TarballURL(version string) string {
-	return "https://storage.googleapis.com/antigravity-public/antigravity-cli/" + version + "/linux-arm/" + TarballName
+// Pins are the SHA-256 of each agy build agentyard knows, by version, then
+// "os/arch": the Homebrew cask's per-arch list for Linux and macOS; the
+// cask has no Windows entry, so those were computed from the download and
+// checked against the auto-updater manifest's SHA-512 (Windows builds are
+// also Authenticode-signed by Google LLC, which the host install checks).
+var Pins = map[string]map[string]string{
+	"1.6.1-5833254750781440": {
+		"linux/amd64":   "773d7e6bdcd48d5d522e09ffa100b56d3247a95d570f41ad72fe4ce4dd2f963b",
+		"linux/arm64":   "ca5075ade756035c111c4e7a94387e28aa51d07e2eba7f3cdebd44a01ae895aa",
+		"darwin/arm64":  "9308bbf606a651a87bce3aa554c29aad4f4e3f7cec3af0c1b1099a7446dfccaf",
+		"darwin/amd64":  "09c458affd73bce52fb1336bd94795401dfafa2c8dbadb176ce48df89072b5a2",
+		"windows/amd64": "d198efc2f2b164e5f8662646967354df2ff73f7d36180ff4d5d9833a2190060b",
+		"windows/arm64": "06f312f650e2154b92ab075b318b427d5cbab3b48785658cc3680a3c9ab04c8a",
+	},
+	"1.5.32-6473668667244544": {
+		"linux/amd64":   "e27ebe5049e0dd31d5d7340ac02375e15cacc892e879050343ad2446ffb35a5b",
+		"linux/arm64":   "81645d3773b58e47a172b714110cc86ac98ff3533d60bd6169b736234817fa32",
+		"darwin/arm64":  "635d63a0ef40890a9f5ed2079278925e3de568ae543e777309ead23b33699c82",
+		"darwin/amd64":  "788ffe1d0044d2b927a3764d51abbc60d2a03cb45882489d4f149dfd473db992",
+		"windows/amd64": "bf14c83056131bbb96e0c33ce2596483664cfe94cd3702744f1644f41280902a",
+	},
 }
 
-// TarballName is the tarball's file name.
-const TarballName = "cli_linux_arm64.tar.gz"
+// Build is agy's pinned download of version for platform ("os/arch").
+func Build(version, platform string) (harness.Artifact, bool) {
+	sha, ok := Pins[version][platform]
+	if !ok || builds[platform] == "" {
+		return harness.Artifact{}, false
+	}
+	return harness.Artifact{URL: bucket + version + "/" + builds[platform], Name: path.Base(builds[platform]), SHA256: sha}, true
+}
+
+// TarballURL is where a Linux sandbox's build downloads agy for arch (its
+// GOARCH; build egress: storage.googleapis.com only).
+func TarballURL(version, arch string) string { return bucket + version + "/" + builds["linux/"+arch] }
+
+// TarballName is the Linux tarball's file name for arch.
+func TarballName(arch string) string { return path.Base(builds["linux/"+arch]) }
+
+// Tarball is the pinned SHA-256 of the Linux tarball of version for arch
+// ("" when there's none).
+func Tarball(version, arch string) string { return Pins[version]["linux/"+arch] }
 
 // TarMount is where a build may find the tarball already downloaded (a
 // read-only mount of a host dir holding TarballName); without it the
-// build VM downloads it from TarballURL.
+// build downloads it from TarballURL.
 const TarMount = "/agentyard-agy"
 
-// GuestHome is agy's config dir in the guest. agy has no variable for it
-// (always $HOME/.gemini), so the template makes it a symlink to
-// GuestStateDir, which is in the mounted agent state and survives
-// instance recreation, like CLAUDE_CONFIG_DIR.
+// GuestHome is agy's config dir in a sandbox: GuestStateDir, in the
+// mounted agent state, where --gemini_dir points it (and the template
+// links ~/.gemini to it, for a shell that runs agy by hand).
 const (
 	GuestHome     = "/home/agent/.gemini"
 	GuestStateDir = "/state/gemini"
@@ -83,76 +137,83 @@ func ConfigDir(stateDir string) string { return filepath.Join(stateDir, "gemini"
 
 // Rendered files, relative to the agy home.
 const (
-	Settings   = "antigravity-cli/settings.json"
-	Onboarding = "antigravity-cli/cache/onboarding.json"
-	HooksFile  = "config/hooks.json"
-	MCPFile    = "config/mcp_config.json"
-	Token      = "antigravity-cli/antigravity-oauth-token"
+	Settings        = "antigravity-cli/settings.json"
+	SessionSettings = "agentyard-settings.json"
+	Onboarding      = "antigravity-cli/cache/onboarding.json"
+	HooksFile       = "config/hooks.json"
+	MCPFile         = "config/mcp_config.json"
+	Token           = "antigravity-cli/antigravity-oauth-token"
 )
 
 // Hosts (P9 "Runtime egress").
 const (
-	APIKeyHost  = "generativelanguage.googleapis.com" // api_key inference
-	oauthAPI    = "daily-cloudcode-pa.googleapis.com" // OAuth inference and config
-	oauthCfg    = "aicode.googleapis.com"
-	tokenHost   = "oauth2.googleapis.com" // refresh: only ever allowed in login mode
-	loginPage   = "accounts.google.com"
-	downloadsAt = "storage.googleapis.com"
+	APIKeyHost = "generativelanguage.googleapis.com" // api_key inference
+	oauthAPI   = "daily-cloudcode-pa.googleapis.com" // OAuth inference and config
+	oauthCfg   = "aicode.googleapis.com"
+	userInfo   = "www.googleapis.com"    // the account's userinfo, at every start with a login
+	tokenHost  = "oauth2.googleapis.com" // refresh: only ever allowed in login mode
+	loginPage  = "accounts.google.com"
 )
 
 // ReuseHosts get the reused host login's token, swapped in on egress.
-// oauth2.googleapis.com is never among them, so a VM can't refresh.
-var ReuseHosts = []string{oauthAPI, oauthCfg}
+// oauth2.googleapis.com is never among them, so a sandbox can't refresh.
+var ReuseHosts = []string{oauthAPI, oauthCfg, userInfo}
 
-// loginHosts: login mode is the VM's own grant, which logs in and
+// loginHosts: login mode is the sandbox's own grant, which logs in and
 // refreshes itself.
-var loginHosts = []string{oauthAPI, oauthCfg, loginPage, tokenHost}
+var loginHosts = []string{oauthAPI, oauthCfg, userInfo, loginPage, tokenHost}
 
-// Env: the template's wrapper sets it too; set again so an agy started
-// some other way never updates itself away from its pin.
-var Env = []string{"AGY_CLI_DISABLE_AUTO_UPDATE=true"}
+// Env: the template's wrapper sets the first too; set again so an agy
+// started some other way never updates itself away from its pin. OSC 7501
+// is agy's own status record, which agentyard reads.
+var Env = []string{"AGY_CLI_DISABLE_AUTO_UPDATE=true", "AGY_CLI_OSC7501=on"}
 
 // HarnessEnv tells agentyard's guest commands (its MCP server) the
 // harness is agy.
 const HarnessEnv = "AGENTYARD_HARNESS=" + Name
 
-// HookEvents are agy 1.5.32's hook events (P9 Results 5). There are no
-// prompt-submit, permission or end hooks: blocked comes from OSC 7501.
+// HookEvents are agy's hook events (P9 Results 5; the same in 1.6.1).
+// There are no prompt-submit, permission or end hooks: blocked comes from
+// OSC 7501.
 var HookEvents = []string{"SessionStart", "PreInvocation", "PostInvocation", "PreToolUse", "PostToolUse", "Stop"}
 
 // matcherEvents take [{matcher, hooks}] lists; the rest flat lists.
 var matcherEvents = map[string]bool{"PreToolUse": true, "PostToolUse": true}
 
-// WaitCapSeconds is how long a2a_send_task(wait=true) holds an agy
-// caller's call: agy cancels every MCP call at 3 minutes, progress or
-// not, and has no background hand-off, so the call returns before that
-// and the reply is typed in (§4.2).
-const WaitCapSeconds = 120
-
-// mcpTimeout is the agentyard server's timeoutSeconds: the wait cap plus
-// a minute, so a capped wait always returns before agy gives up on it.
-const mcpTimeout = WaitCapSeconds + 60
-
 // Tools are the a2a tools, declared eager so the model sees each one
 // (mcp_agentyard_<tool>) instead of a generic call_mcp_tool.
 var Tools = []string{wire.MethodListPeers, wire.MethodSendTask, wire.MethodGetTask, wire.MethodCheckInbox, wire.MethodReply, wire.MethodCancelTask}
+
+// Background are the tools agy runs as background tasks (since 1.6): the
+// call returns at once, the turn ends with agy's prompt free, and when the
+// call finishes agy starts a turn with its result. With timeoutSeconds -1
+// (no limit) a wait=true a2a_send_task can wait as long as its peer takes.
+var Background = []string{wire.MethodSendTask}
+
+// mcpTimeout is the agentyard server's timeoutSeconds: none (agy's own
+// 3 minutes would end a background call that waits for a long reply).
+const mcpTimeout = -1
 
 // ToolName is the name agy gives an eager MCP tool.
 func ToolName(tool string) string { return "mcp_agentyard_" + tool }
 
 func (Adapter) Info() harness.Info {
 	arts := map[string]map[string]harness.Artifact{}
-	for v, sha := range Tarballs {
-		arts[v] = map[string]harness.Artifact{"linux/arm64": {URL: TarballURL(v), Name: TarballName, SHA256: sha}}
+	for v, byPlatform := range Pins {
+		arts[v] = map[string]harness.Artifact{}
+		for pl := range byPlatform {
+			arts[v][pl], _ = Build(v, pl)
+		}
 	}
 	return harness.Info{
 		Name: Name, Label: "Antigravity CLI", Short: "agy", Binary: "agy",
 		Detail: "Google's coding agent", Vendor: "Google",
-		Rank: 10, Version: Version, Artifacts: arts, PromptFlag: PromptFlag, ModelHint: "gemini-3.6-flash-low",
+		Rank: 10, Version: Version, MinVersion: MinVersion, Artifacts: arts, PromptFlag: PromptFlag, ModelHint: "gemini-3.6-flash-low",
 		Models:     []harness.Model{{ID: "", Label: "Default", Detail: "the agy CLI's own default"}},
-		Isolations: []string{harness.IsolationVM},
-		Tokens: []string{Name, "antigravity", "antigravity-cli", ".gemini", "gemini", "GEMINI_API_KEY", "AGENTYARD_AGY_TOKEN", "AGY_CLI_DISABLE_AUTO_UPDATE",
-			"AGENTYARD_AGY_LOGIN_FILE", APIKeyHost, oauthAPI, oauthCfg, tokenHost, TarMount, "agy-access-token", KeyFile,
+		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
+		HostOS:     []string{"darwin", "linux", "windows"},
+		Tokens: []string{Name, "antigravity", "antigravity-cli", ".gemini", "gemini", "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL", "AGENTYARD_AGY_TOKEN",
+			"AGY_CLI_DISABLE_AUTO_UPDATE", "AGY_CLI_OSC7501", "AGENTYARD_AGY_LOGIN_FILE", APIKeyHost, oauthAPI, oauthCfg, tokenHost, TarMount, "agy-access-token", KeyFile,
 			"antigravity.google/conversation_id", "mcp_agentyard_"},
 	}
 }
@@ -160,7 +221,7 @@ func (Adapter) Info() harness.Info {
 // --- Install ---
 
 func (Adapter) Install(in harness.InstallInput) (harness.Install, error) {
-	out := harness.Install{Env: Env, Reserved: []string{TarMount}}
+	out := harness.Install{Env: Env, Reserved: []string{TarMount}, Host: hostInstall()}
 	script, err := LayerScript(in.Version)
 	if err != nil {
 		return out, err
@@ -169,58 +230,91 @@ func (Adapter) Install(in harness.InstallInput) (harness.Install, error) {
 	return out, nil
 }
 
-// LayerScript is the init.sh part that installs agy: the pinned tarball,
-// sha-checked, unpacked to /opt/agy, a wrapper with auto-update off, and
+// LayerScript is the init.sh part that installs agy: the pinned Linux
+// tarball for the build's architecture, sha-checked, unpacked to /opt/agy,
+// a wrapper with auto-update off, a check that it takes --gemini_dir, and
 // ~/.gemini as a symlink into the agent state. It runs as root.
 func LayerScript(version string) (string, error) {
-	sha, ok := Tarballs[version]
-	if !ok {
-		return "", fmt.Errorf("agy: agentyard has no pinned linux-arm64 tarball for agy %s (it knows %s)", version, Version)
+	var arches []string
+	for _, arch := range []string{"amd64", "arm64"} {
+		if Tarball(version, arch) != "" {
+			arches = append(arches, arch)
+		}
+	}
+	if len(arches) == 0 {
+		return "", fmt.Errorf("agy: agentyard has no pinned Linux build of agy %s (it knows %s)", version, strings.Join(knownVersions(), ", "))
 	}
 	plain, _, _ := strings.Cut(version, "-")
 	var b strings.Builder
-	b.WriteString("# agy (Antigravity CLI) " + version + " for linux-arm64: the cask's tarball, sha-pinned.\n")
-	fmt.Fprintf(&b, "tar=%s/%s\n", TarMount, TarballName)
-	fmt.Fprintf(&b, "if [ ! -f \"$tar\" ]; then tar=/tmp/%s; curl -fsSL -o \"$tar\" %s; fi\n", TarballName, shellQuote(TarballURL(version)))
-	fmt.Fprintf(&b, "echo \"%s  $tar\" | sha256sum -c -\n", sha)
-	b.WriteString("mkdir -p /opt/agy\ntar -xzf \"$tar\" -C /opt/agy\nrm -f /tmp/" + TarballName + "\nchmod 755 /opt/agy/antigravity\n")
+	b.WriteString("# agy (Antigravity CLI) " + version + " for Linux: the pinned tarball for this machine's architecture, sha-checked.\n")
+	b.WriteString("case \"$(uname -m)\" in\n")
+	for _, arch := range arches {
+		m := map[string]string{"amd64": "x86_64|amd64", "arm64": "aarch64|arm64"}[arch]
+		fmt.Fprintf(&b, "%s) f=%s u=%s sha=%s ;;\n", m, TarballName(arch), shellQuote(TarballURL(version, arch)), Tarball(version, arch))
+	}
+	b.WriteString("*) echo \"agentyard has no pinned agy " + version + " for $(uname -m)\" >&2; exit 1 ;;\nesac\n")
+	fmt.Fprintf(&b, "tar=%s/$f\n", TarMount)
+	b.WriteString("if [ ! -f \"$tar\" ]; then tar=/tmp/$f; curl -fsSL -o \"$tar\" \"$u\"; fi\n")
+	b.WriteString("echo \"$sha  $tar\" | sha256sum -c -\n")
+	b.WriteString("mkdir -p /opt/agy\ntar -xzf \"$tar\" -C /opt/agy\nrm -f \"/tmp/$f\"\nchmod 755 /opt/agy/antigravity\n")
 	b.WriteString("cat > /usr/local/bin/agy <<'AGENTYARD_EOF'\n#!/bin/sh\n# agentyard: the version is pinned by the template hash, so never update.\nAGY_CLI_DISABLE_AUTO_UPDATE=true exec /opt/agy/antigravity \"$@\"\nAGENTYARD_EOF\n")
 	b.WriteString("chmod 755 /usr/local/bin/agy\n")
 	fmt.Fprintf(&b, "su - agent -c 'agy --version' | grep -F %s\n", shellQuote(plain))
-	// agy keeps everything in $HOME/.gemini: point it at the agent state.
-	fmt.Fprintf(&b, "rm -rf %s /root/.gemini\nln -s %s %s\n", GuestHome, GuestStateDir, GuestHome)
+	// agentyard points agy at its home with this hidden flag: a build
+	// whose agy lacks it fails here, saying so, not at the first start.
+	b.WriteString("su - agent -c 'agy --gemini_dir=/tmp/agentyard-agy-probe --version' >/dev/null 2>&1 || { echo \"agy " + version + " doesn't take --gemini_dir, which agentyard needs\" >&2; exit 1; }\n")
+	// A shell that runs agy by hand sees the agent's agy home too.
+	fmt.Fprintf(&b, "rm -rf %s /root/.gemini\nln -s %s %s\nln -s %s /root/.gemini\n", GuestHome, GuestStateDir, GuestHome, GuestStateDir)
 	return b.String(), nil
+}
+
+func knownVersions() []string {
+	var out []string
+	for v := range Pins {
+		out = append(out, v)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // --- Configure ---
 
 func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 	cfg := ConfigDir(in.StateDir)
+	home := in.GuestState + "/gemini" // where agy sees it: /state/gemini, or <state>/gemini unisolated
+	if in.Isolation == harness.IsolationNone {
+		home = cfg
+	}
 	c := harness.Config{
-		Home: harness.Home{Host: cfg, Guest: GuestStateDir},
+		Home: harness.Home{Host: cfg, Guest: home},
 		Env:  append([]string{HarnessEnv}, Env...),
 	}
-	c.AuthMode, c.AuthNote = AuthMode(in.Auth, in.StateDir)
-	c.Credentials = credential(in, c.AuthMode)
+	switch in.Isolation {
+	case harness.IsolationNone:
+		hostAuth(in, &c)
+	default:
+		c.AuthMode, c.AuthNote = AuthMode(in.Auth, in.StateDir)
+		c.Credentials = credential(in, c.AuthMode)
+		c.Egress = egress(c.AuthMode)
+	}
 	if c.Credentials == nil {
 		c.Credentials = []harness.Credential{}
 	}
-	c.Egress = egress(c.AuthMode)
-	files, err := render(in, cfg, c.AuthMode)
+	files, err := render(in, cfg, home, c.AuthMode)
 	if err != nil {
 		return c, err
 	}
 	c.Files = files
-	c.Continues = in.Session == "resume" && in.HasConversation && a.HasConversation(in.StateDir, in.Workdir)
-	c.Launch = launch(in, c.Continues)
+	c.Continues = in.Session == "resume" && a.HasConversation(in.StateDir, in.Workdir) && (in.HasConversation || in.Isolation == harness.IsolationNone)
+	c.Launch = launch(in, home, c.Continues)
 	return c, nil
 }
 
-// AuthMode is agy's effective auth mode, with a note when it was picked by
-// default. A default is sticky: a state dir holding a login made in the
-// pane keeps login, and one holding agentyard's placeholder keeps reuse,
-// so the choice (and the instance) doesn't flip as the host token comes
-// and goes. Only a first start asks the host (in.HostLogin).
+// AuthMode is agy's effective auth mode in a sandbox, with a note when it
+// was picked by default. A default is sticky: a state dir holding a login
+// made in the pane keeps login, and one holding agentyard's placeholder
+// keeps reuse, so the choice (and the instance) doesn't flip as the host
+// token comes and goes. Only a first start asks the host (in.HostLogin).
 func AuthMode(in harness.AuthInput, stateDir string) (mode, note string) {
 	if !in.Default {
 		return in.Mode, ""
@@ -242,11 +336,21 @@ type tokenKind int
 const (
 	tokenNone tokenKind = iota
 	tokenOurs           // agentyard's placeholder (reuse)
-	tokenVM             // a login made in the VM (login)
+	tokenVM             // a login made in the sandbox (login)
 )
 
-// tokenState looks at the agent's agy token file without decoding it:
-// agentyard's has a smolvm placeholder for its access token.
+// tokenPrefix starts the placeholder a dev container's or gVisor
+// sandbox's token gets from the swap proxy (which adds "smph"), so it
+// looks like a Google access token.
+const tokenPrefix = "ya29."
+
+// isOurs reports whether a token file holds agentyard's placeholder: a
+// smolvm one, or the swap proxy's.
+func isOurs(b []byte) bool {
+	return bytes.Contains(b, []byte(`"SMOL_PLACEHOLDER_`)) || bytes.Contains(b, []byte(`"`+tokenPrefix+"smph"))
+}
+
+// tokenState looks at the agent's agy token file without decoding it.
 func tokenState(stateDir string) tokenKind {
 	f := filepath.Join(ConfigDir(stateDir), Token)
 	fi, err := os.Lstat(f)
@@ -261,7 +365,7 @@ func tokenState(stateDir string) tokenKind {
 	if len(bytes.TrimSpace(b)) == 0 {
 		return tokenNone
 	}
-	if bytes.Contains(b, []byte(`"SMOL_PLACEHOLDER_`)) {
+	if isOurs(b) {
 		return tokenOurs
 	}
 	return tokenVM
@@ -275,25 +379,62 @@ func (Adapter) HasConversation(stateDir, _ string) bool {
 	return len(m) > 0
 }
 
-// credential is the secret binding for mode (none for login).
+// credential is the secret binding for mode in a sandbox (none for
+// login): smolvm's --credential in a VM, the daemon's swap proxy in a dev
+// container or gVisor (placeholders shaped like the real thing).
 func credential(in harness.Input, mode string) []harness.Credential {
+	vm := in.Isolation == harness.IsolationVM
+	var c harness.Credential
 	switch mode {
 	case harness.AuthAPIKey:
-		return []harness.Credential{{
+		c = harness.Credential{
 			Env: "GEMINI_API_KEY", Binding: "gemini", Hosts: []string{APIKeyHost},
 			Source: in.Auth.APIKey + " (from mesh.yaml auth)",
 			File:   filepath.Join(in.Home, "secrets", in.Name+KeyFile),
 			InVM:   "a placeholder; smolvm swaps in the key (x-goog-api-key) on requests to " + APIKeyHost,
-		}}
+		}
+		if !vm {
+			c.Prefix, c.InEnvFile = "AIza", true
+			c.InVM = "a placeholder; the daemon's swap proxy swaps in the key (x-goog-api-key) on requests to " + APIKeyHost
+		}
 	case harness.AuthReuse:
-		return []harness.Credential{{
+		c = harness.Credential{
 			Env: "AGENTYARD_AGY_TOKEN", Binding: "agy", Hosts: ReuseHosts, HostLogin: true,
 			Source: "the host's agy login (macOS Keychain): access token only, never the refresh token; rewritten when the host agy refreshes it",
 			File:   filepath.Join(in.Home, "secrets", TokenFile),
 			InVM:   "a placeholder (also the access_token in " + Token + "); smolvm swaps in the token on requests to " + strings.Join(ReuseHosts, ", "),
-		}}
+		}
+		if !vm {
+			c.Prefix = tokenPrefix
+			c.InVM = "a placeholder (the access_token in " + Token + "); the daemon's swap proxy swaps in the token on requests to " + strings.Join(ReuseHosts, ", ")
+		}
+	default:
+		return nil
 	}
-	return nil
+	return []harness.Credential{c}
+}
+
+// hostAuth is how an unisolated agy logs in. With an API key in mesh.yaml,
+// agy holds a placeholder the daemon's swap proxy replaces; otherwise it
+// is this account's own agy login, which agy keeps in the OS keyring
+// (macOS Keychain, Windows Credential Manager, Linux Secret Service) and
+// reads there in place whatever its --gemini_dir: nothing is copied. With
+// none, agy shows its sign-in screen in the pane, and that login is kept
+// in the agent's state dir (the file store, where there's no keyring).
+func hostAuth(in harness.Input, c *harness.Config) {
+	if in.Auth.Mode == harness.AuthAPIKey && in.Auth.APIKey != "" {
+		c.AuthMode, c.AuthNote = harness.AuthAPIKey, "the API key mesh.yaml names, swapped in by the daemon's proxy; agy holds a placeholder"
+		c.Credentials = []harness.Credential{{Env: "GEMINI_API_KEY", Binding: "gemini", Prefix: "AIza", Hosts: []string{APIKeyHost},
+			Source: in.Auth.APIKey + " (from mesh.yaml auth)",
+			File:   filepath.Join(in.Home, "secrets", in.Name+KeyFile),
+			InVM:   "nothing secret: GEMINI_API_KEY is a placeholder the daemon's swap proxy replaces on requests to " + APIKeyHost}}
+		return
+	}
+	c.AuthMode = harness.AuthHost
+	c.AuthNote = "this account's own agy login, read from the OS keyring in place (nothing copied); with none, agy asks you to sign in once in its window"
+	if in.Auth.Mode == harness.AuthLogin {
+		c.AuthMode, c.AuthNote = harness.AuthLogin, "agy's own login: sign in once in the agent's window"
+	}
 }
 
 // TokenFile is the projected host login's access token, under
@@ -311,8 +452,25 @@ func egress(mode string) []string {
 	return loginHosts
 }
 
-// render is the files the agy adapter renders into <state>/gemini.
-func render(in harness.Input, cfg, mode string) ([]harness.File, error) {
+// sessionSettings are agentyard's settings for the session (--settings):
+// the workdir trusted, the API key's model provider, and agentyard's own
+// MCP tools allowed, with the spec's allow list.
+func sessionSettings(in harness.Input, mode string) map[string]any {
+	st := map[string]any{"trustedWorkspaces": []string{in.Workdir}}
+	if mode == harness.AuthAPIKey {
+		st["modelProvider"] = "gemini"
+	}
+	allow := []string{"mcp(" + in.Agentyard.Name + "/*)"}
+	if in.Permissions.Mode == harness.PermAllow {
+		allow = append(allow, in.Permissions.Allow...)
+	}
+	st["permissions"] = map[string]any{"allow": allow}
+	return st
+}
+
+// render is the files the agy adapter renders into <state>/gemini (home
+// is where agy sees it).
+func render(in harness.Input, cfg, home, mode string) ([]harness.File, error) {
 	settings := map[string]any{"trustedWorkspaces": []string{in.Workdir}}
 	purpose := "merged: " + in.Workdir + " trusted"
 	if mode == harness.AuthAPIKey {
@@ -326,6 +484,10 @@ func render(in harness.Input, cfg, mode string) ([]harness.File, error) {
 		purpose += ", permissions.allow from the spec"
 	}
 	st, err := marshal(settings)
+	if err != nil {
+		return nil, err
+	}
+	sess, err := marshal(sessionSettings(in, mode))
 	if err != nil {
 		return nil, err
 	}
@@ -343,15 +505,16 @@ func render(in harness.Input, cfg, mode string) ([]harness.File, error) {
 	}
 	out := []harness.File{
 		{Rel: Settings, Purpose: purpose, Content: st, Merge: harness.MergeKeys},
+		{Rel: SessionSettings, Purpose: "agentyard's settings for the session (--settings, never saved): " + in.Workdir + " trusted, agentyard's MCP tools allowed", Content: sess, Merge: harness.MergeReplace},
 		{Rel: Onboarding, Purpose: "first-run screens done (colour scheme, terms)", Content: onb, Merge: harness.MergeReplace},
 		{Rel: HooksFile, Purpose: fmt.Sprintf("the named hook \"agentyard\" (%d events); other named hooks are kept", len(HookEvents)), Content: hooks, Merge: harness.MergeKeys},
-		{Rel: MCPFile, Purpose: fmt.Sprintf("MCP servers: agentyard (a2a tools eager, timeoutSeconds %d) and the spec's", mcpTimeout), Content: mcp, Merge: harness.MergeKeys},
+		{Rel: MCPFile, Purpose: "MCP servers: agentyard (a2a tools eager, " + strings.Join(Background, ", ") + " in the background, no timeout) and the spec's", Content: mcp, Merge: harness.MergeKeys},
 	}
 	if mode == harness.AuthReuse {
 		out = append(out, harness.File{Rel: Token, Purpose: "the login agy sees: the placeholder as access_token, no refresh_token (re-rendered at every start)", Merge: harness.MergeLogin})
 	}
 	for i := range out {
-		out[i].Path = filepath.Join(cfg, out[i].Rel)
+		out[i].Path = filepath.Join(cfg, filepath.FromSlash(out[i].Rel))
 	}
 	return out, nil
 }
@@ -377,6 +540,9 @@ func mcpJSON(in harness.Input) (string, error) {
 	tools := map[string]any{}
 	for _, t := range Tools {
 		tools[t] = map[string]any{"eager": true}
+		if slices.Contains(Background, t) {
+			tools[t] = map[string]any{"eager": true, "background": "always"}
+		}
 	}
 	ay := in.Agentyard
 	k, v, _ := strings.Cut(HarnessEnv, "=")
@@ -408,10 +574,28 @@ func mcpJSON(in harness.Input) (string, error) {
 // takes. It goes with the envelope: no envelope, no flag.
 const PromptFlag = "-i"
 
-// launch is agy's command line. The envelope goes in with -i, so it is
-// the first turn of an interactive session (never -p).
-func launch(in harness.Input, cont bool) harness.Launch {
-	argv := []string{"agy"}
+// Continue continues the most recent conversation.
+var Continue = []string{"--continue"}
+
+// AuthVars are what a login shell may not change for an unisolated agy:
+// its key stays the one agentyard chose, and it never updates itself.
+var AuthVars = []string{"GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL", "AGY_CLI_DISABLE_AUTO_UPDATE", "AGY_CLI_OSC7501"}
+
+// launch is agy's command line: its home by --gemini_dir (never HOME,
+// which every command the agent runs would inherit), agentyard's session
+// settings, its own embedded server (a user's shared agy server never
+// takes an agent in), and the envelope with -i, so it is the first turn
+// of an interactive session (never -p).
+func launch(in harness.Input, home string, cont bool) harness.Launch {
+	exe := "agy"
+	if in.Isolation == harness.IsolationNone && in.HostBinary != "" {
+		exe = in.HostBinary
+	}
+	settings := home + "/" + SessionSettings
+	if in.Isolation == harness.IsolationNone {
+		settings = filepath.Join(home, SessionSettings) // the host's own paths
+	}
+	argv := []string{exe, "--gemini_dir=" + home, "--no-server", "--settings=" + settings}
 	if in.Model != "" {
 		argv = append(argv, "--model", in.Model)
 	}
@@ -419,9 +603,13 @@ func launch(in harness.Input, cont bool) harness.Launch {
 		argv = append(argv, "--dangerously-skip-permissions")
 	}
 	if cont {
-		argv = append(argv, "--continue")
+		argv = append(argv, Continue...)
 	}
-	return harness.Launch{Argv: append(argv, PromptFlag, harness.Envelope), Continue: []string{"--continue"}, PromptFlag: PromptFlag}
+	l := harness.Launch{Argv: append(argv, PromptFlag, harness.Envelope), Continue: Continue, PromptFlag: PromptFlag}
+	if in.Isolation == harness.IsolationNone {
+		l.Keep = AuthVars
+	}
+	return l
 }
 
 func marshal(v any) (string, error) {

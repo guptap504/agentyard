@@ -122,6 +122,66 @@ func TestRenderReuse(t *testing.T) {
 	}
 }
 
+// A host login whose metadata names no auth_method gets "consumer": agy
+// reads no token file without one. A dev container's placeholder (the
+// swap proxy's, shaped like a Google token) counts as agentyard's own.
+func TestRenderReuseDefaultsAuthMethod(t *testing.T) {
+	s, p, home := setup(t, ", auth: { agy: { mode: reuse } }")
+	os.MkdirAll(filepath.Join(home, "secrets"), 0o700)
+	os.WriteFile(filepath.Join(home, "secrets", "agy-access-token.meta.json"), []byte(`{"expiresAt":1797595200000,"token_type":"Bearer"}`), 0o600)
+	const proxyPH = "ya29.smph0123456789abcdef"
+	if err := (&render.Renderer{VM: &fakeVM{}, Creds: &fakeCreds{}, Home: home}).RenderWith(context.Background(), s, p, proxyPH); err != nil {
+		t.Fatal(err)
+	}
+	tok := readJSON(t, gemini(s, home, agy.Token))
+	if tok["auth_method"] != "consumer" || tok["token"].(map[string]any)["access_token"] != proxyPH {
+		t.Errorf("token file %v", tok)
+	}
+	// Login mode afterwards: agentyard's placeholder goes, as a smolvm one would.
+	s.Auth.Mode = spec.AuthLogin
+	p2, err := spec.PlanSpawn(s, spec.Env{Dir: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&render.Renderer{VM: &fakeVM{}, Home: home}).Render(context.Background(), s, p2, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(gemini(s, home, agy.Token)); !os.IsNotExist(err) {
+		t.Errorf("the proxy placeholder survived a switch to login: %v", err)
+	}
+}
+
+// The session settings (--settings) are written whole each start.
+func TestRenderSessionSettings(t *testing.T) {
+	s, p, home := setup(t, ", auth: { agy: { mode: login } }")
+	if err := (&render.Renderer{VM: &fakeVM{}, Home: home}).Render(context.Background(), s, p, false); err != nil {
+		t.Fatal(err)
+	}
+	st := readJSON(t, gemini(s, home, agy.SessionSettings))
+	if allow := st["permissions"].(map[string]any)["allow"].([]any); len(allow) != 1 || allow[0] != "mcp(agentyard/*)" {
+		t.Errorf("session settings %v", st)
+	}
+	if _, ok := st["modelProvider"]; ok {
+		t.Errorf("login mode sets modelProvider: %v", st)
+	}
+}
+
+func TestPins(t *testing.T) {
+	for _, pl := range []string{"linux/amd64", "linux/arm64", "darwin/arm64", "darwin/amd64", "windows/amd64", "windows/arm64"} {
+		a, ok := agy.Build(agy.Version, pl)
+		if !ok || len(a.SHA256) != 64 || !strings.HasPrefix(a.URL, "https://storage.googleapis.com/antigravity-public/antigravity-cli/"+agy.Version+"/") {
+			t.Errorf("%s: %+v %v", pl, a, ok)
+		}
+	}
+	if _, ok := agy.Build(agy.Version, "freebsd/amd64"); ok {
+		t.Error("a build for a platform agy has none for")
+	}
+	in := agy.Adapter{}.Info()
+	if in.MinVersion != "1.5.30" || !strings.HasPrefix(in.Version, "1.6.1-") || len(in.Artifacts[agy.Version]) != 6 {
+		t.Errorf("info %s %s %v", in.Version, in.MinVersion, in.Artifacts[agy.Version])
+	}
+}
+
 func TestRenderMerges(t *testing.T) {
 	s, p, home := setup(t, ", auth: { agy: { api_key: env:K } }, mcp: { linear: { url: \"https://mcp.linear.app/mcp\" }, fs: { command: [mcp-fs, /workspace], env: { A: b } } }")
 	dir := agy.ConfigDir(s.StateDir(home))
@@ -239,7 +299,8 @@ func TestValidateMCP(t *testing.T) {
 		`{"mcpServers":{"a":{"command":"x","tools":{"eager":true}}}}`: "tools.eager must be an object",
 		`{"mcpServers":{"a":{}}}`:                                     "neither command nor serverUrl",
 		`{"mcpServers":{"a":{"command":"x","timeoutSeconds":0}}}`:     "timeoutSeconds",
-		`{"mcpServers":[]}`:                                           "isn't an object",
+		`{"mcpServers":{"a":{"command":"x","timeoutSeconds":-2}}}`:    "timeoutSeconds",
+		`{"mcpServers":[]}`: "isn't an object",
 	} {
 		var v map[string]any
 		json.Unmarshal([]byte(in), &v)

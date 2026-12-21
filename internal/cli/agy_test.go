@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness/agy"
+	"github.com/guptap504/agentyard/internal/ui"
 )
 
 func TestHookArgs(t *testing.T) {
@@ -49,7 +51,7 @@ func TestAgySpecAndList(t *testing.T) {
 	for _, want := range []string{
 		"harness            agy", "harness_version    " + agy.Version,
 		"auth               login (default: no fresh host agy login",
-		"agy --model gemini-3.6-flash-low --dangerously-skip-permissions -i '<envelope>'",
+		"agy --gemini_dir=/state/gemini --no-server --settings=/state/gemini/agentyard-settings.json --model gemini-3.6-flash-low --dangerously-skip-permissions -i '<envelope>'",
 		"--allow-host daily-cloudcode-pa.googleapis.com",
 	} {
 		if !strings.Contains(out, want) {
@@ -87,5 +89,22 @@ func TestAgySpecAndList(t *testing.T) {
 	f.run("list")
 	if !strings.Contains(f.out.String(), "gem\tproject\t") || !strings.Contains(f.out.String(), "\tagy\t") {
 		t.Errorf("list:\n%s", f.out)
+	}
+}
+
+// agy is offered for every isolation it runs in: on a machine with no
+// sandbox, or only a dev container or gVisor, as in a microVM.
+func TestAgyOfferedEverywhere(t *testing.T) {
+	for _, iso := range []string{"none", "devcontainer", "gvisor", "vm"} {
+		var m ui.Machine
+		harnessesOf(&m, []ui.Sandbox{{ID: iso, Available: true}})
+		for _, c := range m.Harnesses {
+			if c.ID == agy.Name && (!c.Available || c.Why != "" || strings.Contains(c.Detail, "microVM")) {
+				t.Errorf("%s: %+v", iso, c)
+			}
+		}
+		if !slices.Contains(m.Runs[agy.Name], iso) {
+			t.Errorf("%s: runs %v", iso, m.Runs[agy.Name])
+		}
 	}
 }

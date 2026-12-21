@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 )
 
@@ -224,13 +226,26 @@ func mb(n int64) string {
 }
 
 // ensureClaude finds this account's Claude Code (the harness unisolated
-// agents run: the PATH, then ~/.local/bin, where its installer puts it),
-// else runs that installer as the user for ClaudeVersion.
+// agents run by default: the PATH, then ~/.local/bin, where its installer
+// puts it), else runs that installer as the user for ClaudeVersion.
 // runtime/bin/<its link> links it.
 func ensureClaude(ctx context.Context, o Options, rep *progress.Reporter, install bool) (*Tool, error) {
-	a, h := hostHarness(), hostTool()
+	return ensureHost(ctx, o, rep, install, hostHarness())
+}
+
+// ensureHost finds this account's own binary of harness a (the PATH, then
+// where its host install puts it), one that's at least its MinVersion and
+// takes its Probe, else installs it as the user (Install.Host: its
+// installer, or a pinned build). runtime/bin/<its link> links it.
+func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install bool, a harness.Adapter) (*Tool, error) {
+	ins, _ := a.Install(harness.InstallInput{})
+	h := ins.Host
 	in := a.Info()
-	rep.Begin(StepClaude)
+	step := in.Name
+	if h == nil {
+		return nil, fmt.Errorf("%s has no host install", in.Label)
+	}
+	rep.Begin(step)
 	version := func(path string) string {
 		out, err := o.Run(ctx, path, "--version")
 		if err != nil {
@@ -238,6 +253,17 @@ func ensureClaude(ctx context.Context, o Options, rep *progress.Reporter, instal
 		}
 		v, _, _ := strings.Cut(strings.TrimSpace(firstLine(string(out))), " ")
 		return v
+	}
+	usable := func(path, v string) bool {
+		if in.MinVersion != "" && olderThan(v, in.MinVersion) {
+			return false
+		}
+		if len(h.Probe) > 0 {
+			if _, err := o.Run(ctx, path, h.Probe...); err != nil {
+				return false
+			}
+		}
+		return true
 	}
 	var candidates []string
 	if p, err := o.LookPath(in.Binary); err == nil {
@@ -255,30 +281,34 @@ func ensureClaude(ctx context.Context, o Options, rep *progress.Reporter, instal
 		if v == "" {
 			continue
 		}
+		if !usable(target, v) {
+			rep.Info(step, fmt.Sprintf("%s %s at %s is too old or lacks what agentyard needs (at least %s): agentyard installs its own", in.Label, v, p, cmpOr(in.MinVersion, h.Version)), nil)
+			continue
+		}
 		if !install {
-			rep.Info(StepClaude, in.Label+" "+v+" at "+p+": agents will use it", nil)
+			rep.Info(step, in.Label+" "+v+" at "+p+": agents will use it", nil)
 			return nil, ErrMissing
 		}
 		if err := link(o.GOOS, o.Home, h.Link, target); err != nil {
 			return nil, err
 		}
-		rep.OK(StepClaude, in.Label+" "+v+", already installed at "+p+" (agents use your own "+in.Short+": its login and settings)", map[string]any{"path": target})
+		rep.OK(step, in.Label+" "+v+", already installed at "+p+" (agents use your own "+in.Short+": its login and settings)", map[string]any{"path": target})
 		return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: p}, nil
 	}
 	if !install {
-		rep.Info(StepClaude, in.Label+" "+ClaudeVersion+" will be installed with "+in.Vendor+"'s installer, into "+into, nil)
+		rep.Info(step, in.Label+" "+h.Version+" will be installed with "+h.Via+", into "+into, nil)
 		return nil, ErrMissing
 	}
-	failed := in.Vendor + "'s installer failed: %w"
+	failed := "installing " + in.Label + " failed: %w"
 	if o.GOOS == "windows" {
-		rep.Start(StepClaude, "installing "+in.Label+" "+ClaudeVersion+" with "+h.WinVia+", as you, into "+into, nil)
-		ps := h.WinScript + ClaudeVersion
+		rep.Start(step, "installing "+in.Label+" "+h.Version+" with "+h.WinVia+", as you, into "+into, nil)
+		ps := h.WinScript + h.Version
 		if _, err := o.Run(ctx, "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps); err != nil {
 			return nil, fmt.Errorf(failed, err)
 		}
 	} else {
-		rep.Start(StepClaude, "installing "+in.Label+" "+ClaudeVersion+" with "+h.Via+", as you, into "+into, nil)
-		if _, err := o.Run(ctx, "sh", "-c", h.Script, "install-"+in.Binary, ClaudeVersion); err != nil {
+		rep.Start(step, "installing "+in.Label+" "+h.Version+" with "+h.Via+", as you, into "+into, nil)
+		if _, err := o.Run(ctx, "sh", "-c", h.Script, "install-"+in.Binary, h.Version); err != nil {
 			return nil, fmt.Errorf(failed, err)
 		}
 	}
@@ -289,6 +319,47 @@ func ensureClaude(ctx context.Context, o Options, rep *progress.Reporter, instal
 	if err := link(o.GOOS, o.Home, h.Link, local); err != nil {
 		return nil, err
 	}
-	rep.OK(StepClaude, in.Label+" "+v+" installed in "+into+"; log in once in an agent's window ("+in.Binary+" asks)", map[string]any{"path": local})
+	rep.OK(step, in.Label+" "+v+" installed in "+into+"; log in once in an agent's window ("+in.Binary+" asks)", map[string]any{"path": local})
 	return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: "installed by agentyard"}, nil
+}
+
+// olderThan reports whether dotted version v is older than min (the parts
+// before any "-" compared as numbers; one that doesn't parse is older).
+func olderThan(v, min string) bool {
+	num := func(s string) []int {
+		s, _, _ = strings.Cut(s, "-")
+		var out []int
+		for _, p := range strings.Split(s, ".") {
+			n, err := strconv.Atoi(p)
+			if err != nil {
+				return nil
+			}
+			out = append(out, n)
+		}
+		return out
+	}
+	a, b := num(v), num(min)
+	if a == nil {
+		return true
+	}
+	for i := range max(len(a), len(b)) {
+		x, y := 0, 0
+		if i < len(a) {
+			x = a[i]
+		}
+		if i < len(b) {
+			y = b[i]
+		}
+		if x != y {
+			return x < y
+		}
+	}
+	return false
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -48,6 +49,11 @@ func newAgyHarness(t *testing.T, blockedAt string, opts ...option) *harness {
 			h.mu.Unlock()
 			last := l.Argv[len(l.Argv)-1]
 			h.clk.AfterFunc(800*time.Millisecond, func() {
+				if blockedAt == "flash" { // 1.6.x: blocked/auth, then idle 7 ms later
+					h.rex.StatusOf(c.block, "antigravity", "blocked", "auth", "")
+					h.clk.AfterFunc(7*time.Millisecond, func() { h.rex.StatusOf(c.block, "antigravity", "idle", "", "") })
+					return
+				}
 				if blockedAt != "" {
 					h.rex.StatusOf(c.block, "antigravity", "blocked", blockedAt, "")
 					return
@@ -150,6 +156,26 @@ func TestAgySignInScreen(t *testing.T) {
 	}
 }
 
+// agy 1.6 shows blocked/auth for a few milliseconds at every start before
+// idle: that's no sign-in screen, and the agent is never reported blocked.
+func TestAgyStartFlashIsNotBlocked(t *testing.T) {
+	var log eventLog
+	h := newAgyHarness(t, "flash", withEvents(&log))
+	h.up("frontend")
+	for _, e := range log.take("frontend") {
+		if e.Status == progress.Fail || strings.Contains(e.Msg, "sign-in") || strings.Contains(e.Msg, "blocked") {
+			t.Errorf("start flash reported: %s %s %q", e.Step, e.Status, e.Msg)
+		}
+	}
+	// Once it's up, blocked counts at once.
+	fe := h.claude("frontend")
+	h.rex.StatusOf(fe.block, "antigravity", "blocked", "permission", "")
+	h.advance(10 * time.Millisecond)
+	if st := h.state("frontend"); st != state.Blocked {
+		t.Errorf("blocked after start → %s", st)
+	}
+}
+
 // A task for a stopped agy agent is its first prompt, through -i; the
 // SessionStart that comes with it gets the brief in agy's terms and the
 // instructions apart.
@@ -169,7 +195,7 @@ func TestAgySpawnWithTask(t *testing.T) {
 		t.Errorf("frontend %s", st)
 	}
 	res := h.agyHook("frontend", "SessionStart", map[string]any{"source": "startup"})
-	for _, want := range []string{"mcp_agentyard_a2a_send_task", "mcp_agentyard_a2a_reply", "waits up to about 2 minutes"} {
+	for _, want := range []string{"mcp_agentyard_a2a_send_task", "mcp_agentyard_a2a_reply", "as an agy background task"} {
 		if !strings.Contains(res.Stdout, want) {
 			t.Errorf("agy brief lacks %q:\n%s", want, res.Stdout)
 		}
@@ -185,44 +211,29 @@ func TestAgySpawnWithTask(t *testing.T) {
 	}
 }
 
-// An agy caller's wait=true returns at about 2 minutes, before agy's own
-// 3 min cancel, with the task id; the reply is typed in later. A Claude
-// caller still waits.
-func TestAgyWaitCap(t *testing.T) {
+// agy runs a wait=true a2a_send_task as one of its background tasks, with
+// no time limit: the call waits for the reply like a Claude caller's, and
+// the agent is waiting (Stop with fullyIdle false), not idle, meanwhile.
+func TestAgyWaitIsNotCapped(t *testing.T) {
 	h := newAgyHarness(t, "")
 	h.up("frontend")
 	h.up("backend")
 	h.human("frontend", "ask backend")
 	call := h.callAsync("frontend", wire.MethodSendTask, map[string]any{"peer": "backend", "message": "add a field", "timeout": 600})
 	call.waitStarted(t)
-	h.advance(119 * time.Second)
+	h.advance(5 * time.Minute)
 	if call.returned() {
-		t.Fatal("returned before the cap")
+		t.Fatal("an agy caller's wait was capped")
 	}
-	h.advance(2 * time.Second)
-	m := call.result(t)
-	if m["status"] != string(wire.TaskWorking) || m["task_id"] != "t-1" {
-		t.Errorf("capped wait = %v", m)
-	}
-	h.agyStop("frontend", h.claude("frontend"))
-	h.advance(3 * time.Second)
 	h.mustCall("backend", wire.MethodReply, map[string]any{"task_id": "t-1", "summary": "field added"})
-	h.advance(3 * time.Second)
-	if p := h.pastes("frontend"); len(p) != 1 || !strings.HasPrefix(p[0], "[a2a reply · from backend · task t-1] field added") {
-		t.Errorf("typed = %q", p)
+	m := call.result(t)
+	if m["status"] != wire.TaskCompleted || !strings.Contains(fmt.Sprint(m), "field added") {
+		t.Errorf("wait = %v", m)
 	}
-
-	// Claude's wait isn't capped.
-	h.stop("backend", 0)
 	h.advance(3 * time.Second)
-	call = h.callAsync("backend", wire.MethodSendTask, map[string]any{"peer": "frontend", "message": "check", "timeout": 600})
-	call.waitStarted(t)
-	h.advance(3 * time.Minute)
-	if call.returned() {
-		t.Error("a Claude caller's wait was capped")
+	if p := h.pastes("frontend"); len(p) != 0 {
+		t.Errorf("a reply the call returned was typed in too: %q", p)
 	}
-	call.cancel()
-	<-call.done
 }
 
 var (

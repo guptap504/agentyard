@@ -104,7 +104,7 @@ func TestAgyPlanAPIKey(t *testing.T) {
 	// Launch: interactive, the envelope through -i, never -p.
 	argv := p.Rex.NewSession.Argv
 	i := slices.Index(argv, "agy")
-	if i < 0 || !slices.Equal(argv[i:], []string{"agy", "--model", "gemini-3.6-flash-low", "--dangerously-skip-permissions", "-i", EnvelopeArg}) {
+	if i < 0 || !slices.Equal(argv[i:], []string{"agy", "--gemini_dir=/state/gemini", "--no-server", "--settings=/state/gemini/agentyard-settings.json", "--model", "gemini-3.6-flash-low", "--dangerously-skip-permissions", "-i", EnvelopeArg}) {
 		t.Errorf("launch %v", argv)
 	}
 	if !slices.Contains(argv, "smolvm") || slices.Contains(argv, "-p") {
@@ -136,13 +136,19 @@ func TestAgyPlanAPIKey(t *testing.T) {
 	if m := ours["PreToolUse"][0]; m["matcher"] != "*" {
 		t.Errorf("PreToolUse %v", m)
 	}
+	var sess map[string]any
+	json.Unmarshal([]byte(renderedFile(t, p, agy.SessionSettings).Content), &sess)
+	if sess["modelProvider"] != "gemini" || !slices.Equal(anyStrings(sess["trustedWorkspaces"]), []string{"/workspace"}) ||
+		!slices.Equal(anyStrings(sess["permissions"].(map[string]any)["allow"]), []string{"mcp(agentyard/*)"}) {
+		t.Errorf("session settings %v", sess)
+	}
 	var mcp struct {
 		Servers map[string]struct {
-			Command string                     `json:"command"`
-			Args    []string                   `json:"args"`
-			Env     map[string]string          `json:"env"`
-			Timeout int                        `json:"timeoutSeconds"`
-			Tools   map[string]map[string]bool `json:"tools"`
+			Command string                    `json:"command"`
+			Args    []string                  `json:"args"`
+			Env     map[string]string         `json:"env"`
+			Timeout int                       `json:"timeoutSeconds"`
+			Tools   map[string]map[string]any `json:"tools"`
 		} `json:"mcpServers"`
 	}
 	json.Unmarshal([]byte(renderedFile(t, p, agy.MCPFile).Content), &mcp)
@@ -150,12 +156,15 @@ func TestAgyPlanAPIKey(t *testing.T) {
 	if sm.Command != "/opt/agentyard/agentyard" || !slices.Equal(sm.Args, []string{"guest", "mcp"}) || sm.Env["AGENTYARD_HARNESS"] != "agy" {
 		t.Errorf("agentyard server %+v", sm)
 	}
-	if sm.Timeout <= agy.WaitCapSeconds || sm.Timeout > 180 {
-		t.Errorf("timeoutSeconds %d: must be above the wait cap %d and within agy's own 3 min", sm.Timeout, agy.WaitCapSeconds)
+	if sm.Timeout != -1 {
+		t.Errorf("timeoutSeconds %d: a background a2a_send_task must have no limit", sm.Timeout)
 	}
 	for _, tool := range agy.Tools {
-		if !sm.Tools[tool]["eager"] {
+		if sm.Tools[tool]["eager"] != true {
 			t.Errorf("%s not eager", tool)
+		}
+		if bg := sm.Tools[tool]["background"]; (bg == "always") != (tool == "a2a_send_task") {
+			t.Errorf("%s background %v", tool, bg)
 		}
 	}
 	for _, f := range p.Render {
@@ -178,11 +187,11 @@ func TestAgyPlanReuse(t *testing.T) {
 	_, p := agyPlan(t, "projects:\n  a: { path: $ROOT/a, harness: agy, permissions: default, auth: { agy: { mode: reuse } } }\n", "", Env{Dir: dir})
 	create := createOf(p)
 	joined := strings.Join(create, " ")
-	if hosts := flagValues(create, "--allow-host"); !slices.Equal(hosts, []string{"daily-cloudcode-pa.googleapis.com", "aicode.googleapis.com"}) {
+	if hosts := flagValues(create, "--allow-host"); !slices.Equal(hosts, []string{"daily-cloudcode-pa.googleapis.com", "aicode.googleapis.com", "www.googleapis.com"}) {
 		t.Errorf("egress %v", hosts)
 	}
 	if !strings.Contains(joined, "--secret-file AGENTYARD_AGY_TOKEN="+filepath.Join(dir, "secrets", "agy-access-token")) ||
-		!strings.Contains(joined, "--credential agy=AGENTYARD_AGY_TOKEN@daily-cloudcode-pa.googleapis.com,aicode.googleapis.com") {
+		!strings.Contains(joined, "--credential agy=AGENTYARD_AGY_TOKEN@daily-cloudcode-pa.googleapis.com,aicode.googleapis.com,www.googleapis.com") {
 		t.Errorf("create %s", joined)
 	}
 	if strings.Contains(joined, "oauth2.googleapis.com") || strings.Contains(joined, "GEMINI_API_KEY") {
@@ -291,11 +300,13 @@ func TestAgyTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		agy.Tarballs[agy.Version] + "  $tar\" | sha256sum -c -",
-		"tar=/agentyard-agy/cli_linux_arm64.tar.gz",
-		"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/linux-arm/cli_linux_arm64.tar.gz",
+		"x86_64|amd64) f=cli_linux_x64.tar.gz u=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-x64/cli_linux_x64.tar.gz sha=" + agy.Tarball(agy.Version, "amd64") + " ;;",
+		"aarch64|arm64) f=cli_linux_arm64.tar.gz u=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-arm/cli_linux_arm64.tar.gz sha=" + agy.Tarball(agy.Version, "arm64") + " ;;",
+		"tar=/agentyard-agy/$f",
+		"echo \"$sha  $tar\" | sha256sum -c -",
 		"AGY_CLI_DISABLE_AUTO_UPDATE=true exec /opt/agy/antigravity \"$@\"",
-		"su - agent -c 'agy --version' | grep -F 1.5.32",
+		"su - agent -c 'agy --version' | grep -F 1.6.1",
+		"su - agent -c 'agy --gemini_dir=/tmp/agentyard-agy-probe --version'",
 		"ln -s /state/gemini /home/agent/.gemini",
 		"harness=$(su - agent -c 'agy --version')",
 	} {
@@ -310,7 +321,7 @@ func TestAgyTemplate(t *testing.T) {
 		t.Errorf("Smolfile:\n%s", sf)
 	}
 	b.Toolchain.HarnessVersion = "9.9.9"
-	if _, err := b.InitScript(); err == nil || !strings.Contains(err.Error(), "no pinned linux-arm64 tarball") {
+	if _, err := b.InitScript(); err == nil || !strings.Contains(err.Error(), "no pinned Linux build of agy 9.9.9") {
 		t.Errorf("unknown version: %v", err)
 	}
 }

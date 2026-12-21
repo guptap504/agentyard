@@ -149,6 +149,30 @@ func ownStatus(s *spec.Spec, st driver.ProgramStatus) bool {
 // either, so its blocked always counts (P9). Callers hold mu.
 func (b *Broker) applyOSC(a *agent, st driver.ProgramStatus, now time.Time) {
 	hs := statusOf(a.spec)
+	a.heldOSC = nil
+	if d := hs.StartFlash; d > 0 && st.State == "blocked" && a.m.Starting() {
+		// Held: it counts only if nothing follows it soon (a start's
+		// flash of blocked is no sign-in screen).
+		held := &st
+		a.heldOSC = held
+		b.clk.AfterFunc(d, func() {
+			b.mu.Lock()
+			if a.heldOSC != held {
+				b.mu.Unlock()
+				return
+			}
+			b.applyStatus(a, hs, st, b.clk.Now())
+			b.mu.Unlock()
+			b.kick(a)
+		})
+		return
+	}
+	b.applyStatus(a, hs, st, now)
+}
+
+// applyStatus is applyOSC once a status counts. Callers hold mu.
+func (b *Broker) applyStatus(a *agent, hs hn.Status, st driver.ProgramStatus, now time.Time) {
+	a.heldOSC = nil
 	if hs.ReadyByStatus && a.m.Starting() && st.State != "clear" {
 		// Just before the status, so the status is the newer word (a
 		// sign-in screen is blocked, not idle).

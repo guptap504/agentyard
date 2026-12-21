@@ -119,7 +119,6 @@ func TestGVisorIsTheMachineDefault(t *testing.T) {
 
 func TestGVisorRefusesWhatDoesntMap(t *testing.T) {
 	for mesh, want := range map[string]string{
-		"projects:\n  a: { path: $ROOT/a, isolation: gvisor, harness: agy }\n  b: { path: $ROOT/b }\n":         "runs only in a microVM",
 		"projects:\n  a: { path: $ROOT/a, isolation: gvisor, rex: vm }\n  b: { path: $ROOT/b }\n":              "rex: vm",
 		"projects:\n  a: { path: $ROOT/a, isolation: gvisor, lifecycle: ephemeral }\n  b: { path: $ROOT/b }\n": "ephemeral",
 	} {

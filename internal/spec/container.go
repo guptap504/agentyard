@@ -136,7 +136,7 @@ func ContainerExec(engine, name, tz, workdir string, argv []string) []string {
 func containerUnsupported(s *Spec) string {
 	switch {
 	case !runs(s, IsolationContainer):
-		return s.Harness + " runs only in a microVM so far; a dev container runs " + runsUnder(IsolationContainer)
+		return s.Harness + " doesn't run in a dev container yet; one runs " + runsUnder(IsolationContainer)
 	case s.RexInVM():
 		return "rex: vm puts a Rex server in a VM; use rex: host"
 	case s.Worker() || s.Lifecycle == "ephemeral":

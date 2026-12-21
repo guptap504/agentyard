@@ -157,7 +157,7 @@ func TestHostPlanSwapsInTheDaemonsCredential(t *testing.T) {
 			}
 			joined := strings.Join(p.Rex.NewSession.Argv, " ")
 			if c.env == "" {
-				if len(p.Credentials) != 0 || p.HostEnv != "" || strings.Contains(joined, "set -a") {
+				if len(p.Credentials) != 0 || p.HostEnv != "" || strings.Contains(joined, "--env-file") {
 					t.Errorf("swapped with its own login: %+v %s", p.Credentials, joined)
 				}
 				return
@@ -166,7 +166,7 @@ func TestHostPlanSwapsInTheDaemonsCredential(t *testing.T) {
 			if len(p.Credentials) != 1 || p.Credentials[0].Env != c.env || p.Credentials[0].File != filepath.Join(dir, "secrets", c.file) || p.HostEnv != envFile {
 				t.Fatalf("credentials %+v, env file %q", p.Credentials, p.HostEnv)
 			}
-			if !strings.Contains(joined, `set -a && . "$1"`) || !strings.Contains(joined, envFile+" "+s.Path+" claude") || strings.Contains(joined, c.env) {
+			if !strings.Contains(joined, "guest launch --cd "+s.Path+" --login-env") || !strings.Contains(joined, "--env-file "+envFile+" ") || strings.Contains(joined, c.env+"=") {
 				t.Errorf("launch: %s", joined)
 			}
 		})

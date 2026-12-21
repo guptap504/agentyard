@@ -117,7 +117,8 @@ func TestStateRules(t *testing.T) {
 
 		// start timers (PLAN §8: the broker's): 10 s to SessionStart, then 5 s to an input box
 		{"still starting at 9.9 s", []step{{0, spawned}}, 9900, Starting},
-		{"no SessionStart in 10 s → error", []step{{0, spawned}}, 10000, Error},
+		{"no SessionStart in 15 s → error", []step{{0, spawned}}, 15000, Error},
+		{"14 s without one is still starting (the login shell may take 5)", []step{{0, spawned}}, 14000, Starting},
 		{"late SessionStart clears the start error", []step{{0, spawned}, {12000, hk("SessionStart", `{"source":"startup"}`)}, {12100, screen(BoxEmpty)}}, 20000, Idle},
 		{"building has no start timeout", []step{{0, build}}, 90000, Building},
 		{"no input box 5 s after SessionStart → blocked", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}}, 7000, Blocked},
@@ -187,7 +188,7 @@ func TestReason(t *testing.T) {
 		{"fresh", nil, 0, ReasonBrokerRestart},
 		{"after a broker restart", []step{start, {10, restart}}, 1000, ReasonBrokerRestart},
 		{"disagreeing signals", []step{start, {10, osc("idle")}, prompt(20)}, 400, ReasonSignalsDisagree},
-		{"start timeout", []step{{0, spawned}}, 10000, ReasonStartTimeout},
+		{"start timeout", []step{{0, spawned}}, 15000, ReasonStartTimeout},
 		{"start dialog", []step{{0, spawned}, {2000, hk("SessionStart", `{}`)}}, 7000, ReasonStartDialog},
 		{"no input box", []step{start, {9000, screen(BoxNone)}}, 9010, ReasonNoInputBox},
 		{"plain idle", []step{start}, 1000, ReasonNone},

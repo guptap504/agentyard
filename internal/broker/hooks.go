@@ -105,6 +105,7 @@ func (b *Broker) sessionStarted(a *agent, source, tty string, at time.Time) {
 	}
 	a.exiting, a.launchErr, a.vmReset, a.launchFails = false, "", false, 0
 	a.fresh, a.freshTried = false, false
+	b.loginEnvNote(a)
 	if a.ready != nil {
 		if a.launched {
 			detail := map[string]any{"source": source}

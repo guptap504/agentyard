@@ -2,25 +2,42 @@ package cli
 
 import (
 	"bufio"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
+
+	"github.com/guptap504/agentyard/internal/guest"
 )
 
-// runLaunch is `agentyard guest launch [--cd DIR] [--env-file F] [--env K=V]…
-// -- [argv…]`: how an unisolated agent's windows start on Windows, which
-// has no env or sh. It sets the terminal's variables (as hostPrelude does
-// elsewhere), applies the env file (the daemon's K='v' and unset lines),
-// then runs argv in DIR, or a shell when there's none, and exits with its
-// status. Not for people: the daemon writes these command lines.
+// runLaunch is `agentyard guest launch [--cd DIR] [--env-file F] [--env
+// K=V]… [--login-env --report F [--keep NAME]…] -- [argv…]`: how a
+// harness starts (and, on Windows, which has no env or sh, an unisolated
+// agent's every window). It sets the terminal's variables and vars; with
+// --login-env, takes the environment the account's login shell ends up
+// with in DIR (its startup files and prompt hooks: direnv, mise, nvm…),
+// keeping vars, the --keep names and agentyard's own as they were, and
+// writes how that went to the report; then applies the env file (the
+// daemon's K='v' and unset lines, which win), and runs argv in DIR, or a
+// shell when there's none. Not for people: the daemon writes these
+// command lines.
 func runLaunch(args []string, env Env) int {
-	dir, file, vars, argv, err := launchFlags(args)
+	f, err := launchFlags(args)
+	dir, file, vars, argv := f.dir, f.file, f.vars, f.argv
 	if err == nil {
-		err = launchEnv(file, vars)
+		err = launchEnv("", vars)
+	}
+	if err == nil && f.login {
+		loginEnv(f)
+	}
+	if err == nil && file != "" {
+		err = applyEnvFileAt(file)
 	}
 	if err == nil && len(argv) == 0 {
 		argv = launchShell()
@@ -28,6 +45,10 @@ func runLaunch(args []string, env Env) int {
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "agentyard guest launch:", err)
 		return 2
+	}
+	if err := execLaunch(dir, argv); err != errNoExec {
+		fmt.Fprintf(env.Stderr, "agentyard guest launch: %v\n", err)
+		return 127
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, os.Stdin, os.Stdout, os.Stderr
@@ -44,31 +65,100 @@ func runLaunch(args []string, env Env) int {
 	return 0
 }
 
-func launchFlags(args []string) (dir, file string, vars, argv []string, err error) {
+type launchOpts struct {
+	dir, file, report string
+	vars, keep, argv  []string
+	login             bool
+}
+
+func launchFlags(args []string) (launchOpts, error) {
+	var o launchOpts
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
-			return dir, file, vars, args[i+1:], nil
+			o.argv = args[i+1:]
+			return o, nil
+		}
+		if a == "--login-env" {
+			o.login = true
+			continue
 		}
 		if i+1 >= len(args) {
-			return "", "", nil, nil, fmt.Errorf("%s needs a value", a)
+			return launchOpts{}, fmt.Errorf("%s needs a value", a)
 		}
 		switch v := args[i+1]; a {
 		case "--cd":
-			dir = v
+			o.dir = v
 		case "--env-file":
-			file = v
+			o.file = v
+		case "--report":
+			o.report = v
+		case "--keep":
+			o.keep = append(o.keep, strings.Split(v, ",")...)
 		case "--env":
 			if !strings.Contains(v, "=") {
-				return "", "", nil, nil, fmt.Errorf("--env %q is not K=V", v)
+				return launchOpts{}, fmt.Errorf("--env %q is not K=V", v)
 			}
-			vars = append(vars, v)
+			o.vars = append(o.vars, v)
 		default:
-			return "", "", nil, nil, fmt.Errorf("unknown flag %s", a)
+			return launchOpts{}, fmt.Errorf("unknown flag %s", a)
 		}
 		i++
 	}
-	return dir, file, vars, nil, nil
+	return o, nil
+}
+
+// loginEnv replaces the environment with the login shell's (keeping
+// agentyard's), or leaves it as it is if that fails; the report says
+// which, for the agent's Activity.
+func loginEnv(o launchOpts) {
+	rep := guest.LoginEnvReport{}
+	defer func() {
+		if o.report != "" {
+			if b, err := json.Marshal(rep); err == nil {
+				_ = os.WriteFile(o.report, b, 0o600)
+			}
+		}
+	}()
+	dir := o.dir
+	if dir == "" {
+		dir, _ = os.Getwd()
+	}
+	self, err := os.Executable()
+	if err != nil {
+		rep.Error = err.Error()
+		return
+	}
+	shell := guest.LoginShell()
+	rep.Shell = filepath.Base(shell)
+	base := os.Environ()
+	le, err := guest.ReadLoginEnv(context.Background(), shell, dir, self, base, guest.LoginEnvTimeout)
+	if err != nil {
+		rep.Error = err.Error()
+		return
+	}
+	keep := append([]string{"TERM", "COLORTERM", "TERM_PROGRAM"}, o.keep...)
+	for _, kv := range o.vars {
+		k, _, _ := strings.Cut(kv, "=")
+		keep = append(keep, k)
+	}
+	env, changed := guest.Merge(base, le, keep)
+	os.Clearenv()
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		os.Setenv(k, v)
+	}
+	rep.Hooks, rep.Changed, rep.TookMS = le.Hooks, changed, le.Took.Milliseconds()
+}
+
+// applyEnvFileAt applies the env file at path (applyEnvFile).
+func applyEnvFileAt(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return applyEnvFile(f)
 }
 
 // launchEnv sets the terminal defaults, vars, and the env file's lines.
@@ -89,12 +179,7 @@ func launchEnv(file string, vars []string) error {
 	if file == "" {
 		return nil
 	}
-	f, err := os.Open(file)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return applyEnvFile(f)
+	return applyEnvFileAt(file)
 }
 
 // applyEnvFile applies lines of K=v, K='v' (shell single quotes, with

@@ -85,7 +85,8 @@ func TestPlanRexVM(t *testing.T) {
 	if p.Rex.Server != "unix://"+filepath.Join(testpath.Abs("/sm"), "rex", "web.sock") {
 		t.Errorf("rex server = %q", p.Rex.Server)
 	}
-	if got := p.Rex.NewSession.String(); got != "rex new web --window agent --json -- claude --permission-mode bypassPermissions '<envelope>'" {
+	if got := p.Rex.NewSession.String(); !strings.HasPrefix(got, "rex new web --window agent --json -- /opt/agentyard/agentyard guest launch --login-env --report /state/login-env.json --keep ") ||
+		!strings.HasSuffix(got, " -- claude --permission-mode bypassPermissions '<envelope>'") || !strings.Contains(got, ",TZ,") {
 		t.Errorf("rex: vm launches claude as a plain child of the in-VM Rex: %s", got)
 	}
 	if strings.Contains(p.Rex.NewWindow.String(), "smolvm") {

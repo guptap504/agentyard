@@ -580,6 +580,13 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	if agy {
 		harness = agyLaunch(s, cont)
 	}
+	var vmVars []string // the VM's own variables, which its login shell keeps
+	for i := 0; i+1 < len(create); i++ {
+		if create[i] == "-e" {
+			vmVars = append(vmVars, create[i+1])
+		}
+	}
+	harness = sandboxLaunch(vmVars, "", harness) // TERM and the like are kept anyway
 	// rex: host runs it through smolvm exec; rex: vm as a plain child of the
 	// in-VM Rex server, which runs it as agent (root's login shell).
 	exec := VMExec(vm, env.TZ, "", harness)

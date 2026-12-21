@@ -204,7 +204,7 @@ func readyOutcome(addr string, st state.State, why state.Reason, task, first str
 		return true, false, "blocked: it's waiting for you (a permission prompt or a question)", "agentyard open " + addr
 	case state.Error:
 		if why == state.ReasonStartTimeout {
-			return true, false, "error (start_timeout): no SessionStart within 10 s of the launch", "agentyard open " + addr + " to see its window; agentyard log --agent " + addr
+			return true, false, "error (start_timeout): no SessionStart within " + fmt.Sprint(state.StartTimeout) + " of the launch", "agentyard open " + addr + " to see its window; agentyard log --agent " + addr
 		}
 		m := "error"
 		if why != "" {

@@ -200,7 +200,7 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 	}
 
 	// 5. Rex: the agent window runs Claude in the sandbox.
-	sandboxRex(s, env, p, func(argv []string) []string { return GVisorExec(g, name, env.TZ, workdir, argv) })
+	sandboxRex(s, env, p, cenv, func(argv []string) []string { return GVisorExec(g, name, env.TZ, workdir, argv) })
 	return p, nil
 }
 

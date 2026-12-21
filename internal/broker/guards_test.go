@@ -358,21 +358,21 @@ func TestSpawnRecreatesOnLabelMismatch(t *testing.T) {
 	}
 }
 
-// Start timers: no SessionStart within 10 s is an error; a SessionStart
+// Start timers: no SessionStart within 15 s is an error; a SessionStart
 // without an empty input box within 5 s is blocked.
 func TestStartTimers(t *testing.T) {
 	t.Run("no SessionStart", func(t *testing.T) {
 		h := newHarness(t)
 		h.claude("backend").noStart = true
 		h.b.Up("backend")
-		h.advance(9 * time.Second)
+		h.advance(14 * time.Second)
 		if st := h.state("backend"); st != state.Starting {
-			t.Fatalf("at 9 s: %s", st)
+			t.Fatalf("at 14 s: %s", st)
 		}
 		h.advance(1500 * time.Millisecond)
 		live, _ := h.b.Live(context.Background())
 		if l := live["backend"]; l.State != state.Error || l.StateReason != state.ReasonStartTimeout {
-			t.Fatalf("at 10.5 s: %s (%s)", l.State, l.StateReason)
+			t.Fatalf("at 15.5 s: %s (%s)", l.State, l.StateReason)
 		}
 	})
 	t.Run("a dialog at start", func(t *testing.T) {

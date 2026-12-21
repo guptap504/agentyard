@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/config"
@@ -142,18 +143,27 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 		"COLORTERM=truecolor",
 		"TZ=" + env.TZ,
 	}
-	var launch []string
-	if hostOS == "windows" {
-		launch = launchArgs(vars, p.HostEnv, s.Path, claude)
-	} else {
-		launch = append(append([]string{"env"}, vars...), hostExecEnv(p.HostEnv, s.Path, claude)...)
+	// Elsewhere Claude gets what the account's login shell sets up in the
+	// folder (its startup files and prompt hooks), as a terminal there
+	// would; Windows gives every program the account's environment.
+	login := ""
+	if hostOS != "windows" {
+		login = filepath.Join(state, LoginEnvReport)
 	}
+	launch := launchArgs(vars, p.HostEnv, s.Path, login, claudeAuthVars, claude)
 	session, window := s.RexSession(), "agent"
+	newArgs, winArgs := []string{"rex", "new", session, "--window", window, "--json"}, []string{"rex", "window", "new", "-s", session, window, "--json"}
+	if login != "" {
+		// Rex would run it through the login shell's environment first
+		// (the non-interactive part): the launch reads it instead, once,
+		// so a key a startup file exports can't get past the auth kept.
+		newArgs, winArgs = append(newArgs, "--shell=none"), append(winArgs, "--shell=none")
+	}
 	p.Rex = RexPlan{
 		Session:    session,
 		Window:     window,
-		NewSession: Cmd{Argv: append([]string{"rex", "new", session, "--window", window, "--json", "--"}, launch...)},
-		NewWindow:  Cmd{Argv: append([]string{"rex", "window", "new", "-s", session, window, "--json", "--"}, launch...)},
+		NewSession: Cmd{Argv: append(append(newArgs, "--"), launch...)},
+		NewWindow:  Cmd{Argv: append(append(winArgs, "--"), launch...)},
 	}
 	if s.Session == "resume" && !cont {
 		p.Rex.Note = "no --continue yet: you have no conversation in " + s.Path + "; it's added once one exists"
@@ -165,7 +175,7 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 // for an unisolated agent's window and shells.
 func HostExec(dir string, argv []string) []string {
 	if hostOS == "windows" {
-		return launchArgs(nil, "", dir, argv) // no argv: PowerShell there
+		return launchArgs(nil, "", dir, "", nil, argv) // no argv: PowerShell there
 	}
 	if len(argv) == 0 {
 		return []string{"sh", "-c", hostPrelude + `cd "$1" && exec "${SHELL:-/bin/sh}" -l`, "agentyard-shell", dir}
@@ -282,20 +292,35 @@ func hostCredentials(s *Spec, env Env, p *Plan, state string) {
 	p.HostEnv = filepath.Join(state, "host", "env")
 }
 
-// hostExecEnv is HostExec, sourcing envFile first when there is one: the
-// placeholders go in a 0600 file rather than on the command line, where
-// another account could read them in ps.
-func hostExecEnv(envFile, dir string, argv []string) []string {
-	if envFile == "" {
-		return HostExec(dir, argv)
-	}
-	return append([]string{"sh", "-c", hostPrelude + `set -a && . "$1" && set +a && cd "$2" && shift 2 && exec "$@"`, "agentyard-agent", envFile, dir}, argv...)
+// launchArgs is `agentyard guest launch`: argv run in dir, with vars set
+// and envFile's lines applied first (no argv: a shell). With report, the
+// login shell's environment comes first, keeping vars and keep.
+func launchArgs(vars []string, envFile, dir, report string, keep, argv []string) []string {
+	return guestLaunch(HostLauncher, vars, envFile, dir, report, keep, argv)
 }
 
-// launchArgs is `agentyard guest launch`: argv run in dir, with vars set and
-// envFile's lines applied first (no argv: a shell).
-func launchArgs(vars []string, envFile, dir string, argv []string) []string {
-	out := []string{HostLauncher, "guest", "launch", "--cd", dir}
+// claudeAuthVars are what a login shell may not change for Claude: its
+// login stays the one agentyard chose (auth in mesh.yaml), not a key some
+// startup file exports.
+var claudeAuthVars = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"}
+
+// LoginEnvReport is the file in an agent's state dir where its harness's
+// launch says how reading the login shell's environment went (the broker
+// reads it at SessionStart).
+const LoginEnvReport = "login-env.json"
+
+// guestLaunch is exe's `guest launch` command line.
+func guestLaunch(exe string, vars []string, envFile, dir, report string, keep, argv []string) []string {
+	out := []string{exe, "guest", "launch"}
+	if dir != "" {
+		out = append(out, "--cd", dir)
+	}
+	if report != "" {
+		out = append(out, "--login-env", "--report", report)
+		if len(keep) > 0 {
+			out = append(out, "--keep", strings.Join(keep, ","))
+		}
+	}
 	if envFile != "" {
 		out = append(out, "--env-file", envFile)
 	}
@@ -303,6 +328,26 @@ func launchArgs(vars []string, envFile, dir string, argv []string) []string {
 		out = append(out, "--env", v)
 	}
 	return append(append(out, "--"), argv...)
+}
+
+// sandboxLaunch starts a sandbox's harness with what its login shell
+// sets up in /workspace, keeping the sandbox's own variables (vars, as
+// K=V; PATH aside: its login shells put agentyard's layers back on it).
+func sandboxLaunch(vars []string, envFile string, argv []string) []string {
+	seen := map[string]bool{"PATH": true}
+	var keep []string
+	for _, kv := range vars {
+		k, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(k, "AGENTYARD_") || strings.HasPrefix(k, "REX_") {
+			continue // always kept
+		}
+		if !seen[k] {
+			seen[k] = true
+			keep = append(keep, k)
+		}
+	}
+	slices.Sort(keep)
+	return guestLaunch(guestBinary, nil, envFile, "", "/state/"+LoginEnvReport, keep, argv)
 }
 
 // hookExe is how a hook command names agentyard. On Windows, Claude Code

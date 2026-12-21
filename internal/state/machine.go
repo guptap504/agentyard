@@ -20,7 +20,7 @@ const StableIdleFor = 2 * time.Second
 // after that SessionStart, a screen sample must show the input box within
 // StartCheckFor, or a first-run dialog is up and the agent is blocked.
 const (
-	StartTimeout  = 10 * time.Second
+	StartTimeout  = 15 * time.Second // 10 s, and up to 5 for the login shell's environment (guest.LoginEnvTimeout)
 	StartCheckFor = 5 * time.Second
 )
 

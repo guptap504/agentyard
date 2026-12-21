@@ -108,6 +108,10 @@ const (
 	// StepSSH: one signature with the user's key (or a refusal), and at a
 	// start which keys and hosts the agent gets.
 	StepSSH = "ssh"
+	// StepEnv: at SessionStart, the login shell's environment the harness
+	// started with (Info), or why it started without it (Warn). Detail
+	// has "shell", "hooks", "changed", "took_ms" or "error".
+	StepEnv = "env"
 )
 
 // Well-known Detail keys.

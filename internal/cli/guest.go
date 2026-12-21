@@ -28,9 +28,12 @@ const guestUsage = `Usage (inside an agent VM; the harness runs these, not you):
                                 a TCP connection on stdio, through the HTTPS proxy ($HTTPS_PROXY)
   agentyard guest reclaim DIR...  (on the host, in rootless Docker's user namespace) give a
                                 stopped agent's files back to this user
-  agentyard guest launch [--cd DIR] [--env-file F] [--env K=V]... -- [CMD...]
-                                (on a Windows host, which has no env or sh) start an unisolated
-                                agent's window: its variables and folder, then CMD or a shell
+  agentyard guest launch [--cd DIR] [--env-file F] [--env K=V]... [--login-env --report F
+                         [--keep NAME,...]] -- [CMD...]
+                                start a harness (on Windows, any unisolated agent's window): its
+                                variables and folder, with --login-env the environment the
+                                login shell sets up there, then CMD or a shell
+  agentyard guest login-env-dump  (run by launch's login shell) hand its environment back
 
 Env: AGENTYARD_SOCK (default /run/agentyard.sock), AGENTYARD_STATE (default /state),
 AGENTYARD_AGENT (a hint only), AGENTYARD_DEBUG=1 (say why on stderr).
@@ -79,6 +82,12 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		return exitOK
 	case "launch":
 		return runLaunch(args[1:], env)
+	case "login-env-dump":
+		if err := guest.DumpLoginEnv(); err != nil {
+			fmt.Fprintf(env.Stderr, "agentyard guest login-env-dump: %v\n", err)
+			return exitFail
+		}
+		return exitOK
 	case "reclaim":
 		if len(args) < 2 {
 			fmt.Fprint(env.Stderr, guestUsage)

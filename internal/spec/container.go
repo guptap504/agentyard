@@ -317,7 +317,7 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 
 	// 5. Rex: the agent window runs Claude in the container, after the
 	// placeholders file.
-	sandboxRex(s, env, p, func(argv []string) []string { return ContainerExec(c.Engine, name, env.TZ, "", argv) })
+	sandboxRex(s, env, p, cenv, func(argv []string) []string { return ContainerExec(c.Engine, name, env.TZ, "", argv) })
 	return p, nil
 }
 
@@ -507,9 +507,13 @@ func sandboxRelay(s *Spec, env Env, name string) Relay {
 
 // sandboxRex runs Claude in the sandbox (through exec), after the
 // placeholders file.
-func sandboxRex(s *Spec, env Env, p *Plan, exec func([]string) []string) {
+func sandboxRex(s *Spec, env Env, p *Plan, cenv map[string]string, exec func([]string) []string) {
 	cont := s.Session == "resume" && env.HasConversation
-	launch := append([]string{"sh", "-c", `if [ -f "$1" ]; then set -a && . "$1" && set +a; fi; shift; exec "$@"`, "agentyard-agent", ContainerEnvFile}, claudeLaunch(s, cont)...)
+	var vars []string
+	for k, v := range cenv {
+		vars = append(vars, k+"="+v)
+	}
+	launch := sandboxLaunch(vars, ContainerEnvFile, claudeLaunch(s, cont))
 	argv := exec(launch)
 	session, window := s.RexSession(), "agent"
 	if s.Kind == KindOrchestrator {

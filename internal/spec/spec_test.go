@@ -283,7 +283,9 @@ projects:
 	if strings.Count(create, "api.anthropic.com --allow-host") != 1 {
 		t.Errorf("egress not deduplicated: %s", create)
 	}
-	if got := be.Rex.NewSession.String(); got != "rex new backend --window agent --json -- smolvm machine exec -it -u agent -e TERM=xterm-256color -e COLORTERM=truecolor -e TERM_PROGRAM=rex -e LANG=C.UTF-8 -e TZ=Asia/Kolkata --name backend-agent -- claude --model opus --permission-mode bypassPermissions --continue '<envelope>'" {
+	if got := be.Rex.NewSession.String(); got != "rex new backend --window agent --json -- smolvm machine exec -it -u agent -e TERM=xterm-256color -e COLORTERM=truecolor -e TERM_PROGRAM=rex -e LANG=C.UTF-8 -e TZ=Asia/Kolkata --name backend-agent -- "+
+		"/opt/agentyard/agentyard guest launch --login-env --report /state/login-env.json --keep CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC,CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL,CLAUDE_CONFIG_DIR,DISABLE_AUTOUPDATER,ENABLE_CLAUDEAI_MCP_SERVERS,GIT_AUTHOR_EMAIL,GIT_AUTHOR_NAME,GIT_COMMITTER_EMAIL,GIT_COMMITTER_NAME,USER "+
+		"-- claude --model opus --permission-mode bypassPermissions --continue '<envelope>'" {
 		t.Errorf("rex = %s", got)
 	}
 	if !strings.HasPrefix(be.Rex.NewWindow.String(), "rex window new -s backend agent --json -- smolvm machine exec") {

@@ -664,6 +664,17 @@ type Context struct {
 	// agent's state: the folder Rel inside the config home Home (both
 	// relative, slash-separated; Home under the state dir).
 	Memory struct{ Home, Rel string }
+	// ProjectMCP are the project's own MCP config files it reads, besides
+	// the spec's servers (none: it reads none). agentyard reads their
+	// commands, so a server that starts with npx gets Node.
+	ProjectMCP []MCPFile
+}
+
+// MCPFile is a project file of MCP servers a harness reads: Rel is its
+// path in the project (slash-separated), Parse reads its servers.
+type MCPFile struct {
+	Rel   string
+	Parse func(b []byte) ([]MCPServer, error)
 }
 
 // --- UI ---

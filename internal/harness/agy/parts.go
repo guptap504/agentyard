@@ -325,8 +325,17 @@ func (Adapter) Context() harness.Context {
 		MCPInstructions:    Instructions,
 		BackgroundNotice:   true, // Background: a long a2a_send_task is one of agy's background tasks
 		Meta:               MetaConversation, IDPrefix: "antigravity:",
+		ProjectMCP: ProjectMCP,
 	}
 }
+
+// ProjectMCP is the workspace's own .agents/mcp_config.json, which agy
+// reads once the workspace is trusted (agentyard trusts /workspace). Its
+// shape is the config home's mcp_config.json (mcpServers; serverUrl for a
+// remote server).
+var ProjectMCP = []harness.MCPFile{{Rel: ".agents/mcp_config.json", Parse: func(b []byte) ([]harness.MCPServer, error) {
+	return harness.ParseMCPServers(b, "serverUrl", "url")
+}}}
 
 // --- UI ---
 

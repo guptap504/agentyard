@@ -218,10 +218,16 @@ func (Adapter) Status() harness.Status {
 const ToolUseMeta = "claudecode/toolUseId"
 
 func (Adapter) Context() harness.Context {
-	c := harness.Context{ToolUseMeta: ToolUseMeta, BackgroundNotice: true}
+	c := harness.Context{ToolUseMeta: ToolUseMeta, BackgroundNotice: true, ProjectMCP: ProjectMCP}
 	c.Memory.Home, c.Memory.Rel = "claude", "projects/-workspace/memory"
 	return c
 }
+
+// ProjectMCP is the project's own .mcp.json (its project-scoped servers),
+// which Claude Code reads in the project folder.
+var ProjectMCP = []harness.MCPFile{{Rel: ".mcp.json", Parse: func(b []byte) ([]harness.MCPServer, error) {
+	return harness.ParseMCPServers(b, "url")
+}}}
 
 // --- UI ---
 

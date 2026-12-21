@@ -1,0 +1,126 @@
+package mockmodel
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+)
+
+// parseAnthropic reads a Messages request.
+func parseAnthropic(body []byte) (*conv, error) {
+	m, err := decode(body)
+	if err != nil {
+		return nil, err
+	}
+	c := &conv{model: str(m, "model")}
+	c.stream, _ = m["stream"].(bool)
+	for _, t := range list(m, "tools") {
+		if n := str(obj(t), "name"); n != "" {
+			c.tools = append(c.tools, tool{name: n, kind: "function"})
+		}
+	}
+	if of := obj(m["output_format"]); str(of, "type") == "json_schema" {
+		c.schema = obj(of["schema"])
+	}
+	names := map[string]string{}
+	for _, raw := range list(m, "messages") {
+		mm := obj(raw)
+		role := str(mm, "role")
+		blocks, isList := mm["content"].([]any)
+		if !isList {
+			c.add(msg{role: role, text: textOf(mm["content"])})
+			continue
+		}
+		out := msg{role: role}
+		var texts []string
+		for _, b := range blocks {
+			bb := obj(b)
+			switch str(bb, "type") {
+			case "text":
+				texts = append(texts, str(bb, "text"))
+			case "tool_use", "server_tool_use":
+				out.calls++
+				names[str(bb, "id")] = str(bb, "name")
+			case "tool_result":
+				id := str(bb, "tool_use_id")
+				isErr, _ := bb["is_error"].(bool)
+				out.results = append(out.results, ToolResult{CallID: id, Name: names[id], Content: textOf(bb["content"]), IsError: isErr})
+			}
+		}
+		if len(out.results) > 0 {
+			out.role = "tool"
+		} else {
+			out.text = strings.Join(texts, "\n")
+		}
+		c.add(out)
+	}
+	return c, nil
+}
+
+func (s *Server) writeAnthropic(w http.ResponseWriter, r *http.Request, c *conv, p plan) bool {
+	ctx := r.Context()
+	id := s.id("msg")
+	model := c.model
+	if model == "" {
+		model = s.script.Models[0]
+	}
+	var content []any
+	if p.text != "" {
+		content = append(content, map[string]any{"type": "text", "text": p.text})
+	}
+	stop := "end_turn"
+	if p.call != nil {
+		p.call.id = s.id("toolu")
+		var input any = map[string]any{}
+		json.Unmarshal([]byte(p.call.args), &input)
+		content = append(content, map[string]any{"type": "tool_use", "id": p.call.id, "name": p.call.tool.full(), "input": input})
+		stop = "tool_use"
+	}
+	usage := map[string]any{"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
+	if !c.stream {
+		if !s.sleep(ctx, p.delay) {
+			return false
+		}
+		if content == nil {
+			content = []any{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id": id, "type": "message", "role": "assistant", "model": model, "content": content,
+			"stop_reason": stop, "stop_sequence": nil, "usage": usage,
+		})
+		return true
+	}
+	e := startSSE(w)
+	e.event("message_start", map[string]any{"type": "message_start", "message": map[string]any{
+		"id": id, "type": "message", "role": "assistant", "model": model, "content": []any{},
+		"stop_reason": nil, "stop_sequence": nil,
+		"usage": map[string]any{"input_tokens": 10, "output_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
+	}})
+	e.event("ping", map[string]any{"type": "ping"})
+	if !s.sleep(ctx, p.delay) {
+		return false
+	}
+	idx := 0
+	if p.text != "" {
+		e.event("content_block_start", map[string]any{"type": "content_block_start", "index": idx,
+			"content_block": map[string]any{"type": "text", "text": ""}})
+		for _, wd := range words(p.text) {
+			e.event("content_block_delta", map[string]any{"type": "content_block_delta", "index": idx,
+				"delta": map[string]any{"type": "text_delta", "text": wd}})
+		}
+		e.event("content_block_stop", map[string]any{"type": "content_block_stop", "index": idx})
+		idx++
+	}
+	if p.call != nil {
+		e.event("content_block_start", map[string]any{"type": "content_block_start", "index": idx,
+			"content_block": map[string]any{"type": "tool_use", "id": p.call.id, "name": p.call.tool.full(), "input": map[string]any{}}})
+		e.event("content_block_delta", map[string]any{"type": "content_block_delta", "index": idx,
+			"delta": map[string]any{"type": "input_json_delta", "partial_json": p.call.args}})
+		e.event("content_block_stop", map[string]any{"type": "content_block_stop", "index": idx})
+	}
+	e.event("message_delta", map[string]any{"type": "message_delta",
+		"delta": map[string]any{"stop_reason": stop, "stop_sequence": nil},
+		"usage": map[string]any{"output_tokens": 5}})
+	e.event("message_stop", map[string]any{"type": "message_stop"})
+	return ctx.Err() == nil
+}

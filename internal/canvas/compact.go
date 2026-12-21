@@ -108,6 +108,15 @@ func (s *Scene) Apply(ops Ops, now time.Time) (Result, error) {
 		}
 		r.Notes = append(r.Notes, m.Notes...)
 	}
+	// A shape added without a type is an arrow if it joins two, else a box.
+	add = slices.Clone(add)
+	for i := range add {
+		if add[i].Type == "" && (add[i].From != nil || add[i].To != nil) {
+			add[i].Type = "arrow"
+		} else if add[i].Type == "" {
+			add[i].Type = "rectangle"
+		}
+	}
 	for _, sh := range append(slices.Clone(add), ops.Update...) {
 		if err := checkShape(sh); err != nil {
 			return r, err

@@ -8,6 +8,7 @@ package broker
 // as a progress event (op canvas), which is also its Activity entry.
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -81,12 +82,16 @@ func (b *Broker) canvasCall(caller, method string, params json.RawMessage) (any,
 	if err != nil {
 		return nil, toolErr("%v", err)
 	}
+	// A field the tool doesn't have is refused, not dropped: a write
+	// with "label" for "text" would otherwise draw empty boxes.
 	decode := func(v any) error {
 		if len(params) == 0 || string(params) == "null" {
 			return nil
 		}
-		if err := json.Unmarshal(params, v); err != nil {
-			return toolErr("invalid arguments: %v", err)
+		d := json.NewDecoder(bytes.NewReader(params))
+		d.DisallowUnknownFields()
+		if err := d.Decode(v); err != nil {
+			return toolErr("invalid arguments: %v (canvas_write's schema has the fields)", strings.TrimPrefix(err.Error(), "json: "))
 		}
 		return nil
 	}
@@ -180,7 +185,11 @@ func canvasDid(cleared bool, res canvas.Result, sc *canvas.Scene) string {
 	}
 	s := strings.Join(parts, ", ")
 	if i := strings.LastIndex(s, ", "); i >= 0 {
-		s = s[:i] + " and " + s[i+2:]
+		and := " and " // "drew 2 shapes, and changed 1" when a part has its own and
+		if strings.Contains(s[:i], " and ") {
+			and = ", and "
+		}
+		s = s[:i] + and + s[i+2:]
 	}
 	if cleared && len(parts) == 1 {
 		return "cleared its canvas"

@@ -285,3 +285,17 @@ func TestHeads(t *testing.T) {
 		t.Errorf("describe:\n%s", d)
 	}
 }
+
+// A shape added without a type is a box, or an arrow if it joins two.
+func TestDefaultTypes(t *testing.T) {
+	sc := New()
+	if _, err := sc.Apply(Ops{Add: []Shape{{ID: "a", Text: s("A")}, {ID: "b", Text: s("B")}, {ID: "ab", From: s("a"), To: s("b")}}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if get(t, sc, "a")["type"] != "rectangle" || get(t, sc, "ab")["type"] != "arrow" {
+		t.Errorf("types %v %v", get(t, sc, "a")["type"], get(t, sc, "ab")["type"])
+	}
+	if _, err := sc.Apply(Ops{Add: []Shape{{ID: "q", Type: "star"}}}, now); err == nil {
+		t.Error("a star went in")
+	}
+}

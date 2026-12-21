@@ -5,7 +5,7 @@
 // than this frame has.
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { CaptureUpdateAction, Excalidraw, MainMenu, getSceneVersion, reconcileElements, restoreElements } from "@excalidraw/excalidraw";
+import { CaptureUpdateAction, Excalidraw, FONT_FAMILY, MainMenu, getSceneVersion, reconcileElements, restoreElements } from "@excalidraw/excalidraw";
 import type { BinaryFileData, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { RemoteExcalidrawElement } from "@excalidraw/excalidraw/data/reconcile";
 import "@excalidraw/excalidraw/index.css";
@@ -23,6 +23,34 @@ function post(m: FromFrame) {
   // The app's origin isn't this frame's to know (it's opaque): "*", and
   // the app checks that the message is from this frame.
   window.parent.postMessage(m, "*");
+}
+
+// The names of Excalidraw's font families, by the number elements use.
+const FONT_NAMES = new Map<number, string>(Object.entries(FONT_FAMILY).map(([name, n]) => [n as number, name]));
+
+// loadFonts loads the fonts the elements' text uses, for its characters.
+async function loadFonts(els: readonly any[]) {
+  const chars = new Map<string, Set<string>>();
+  for (const e of els) {
+    const name = e.type === "text" ? FONT_NAMES.get(e.fontFamily) : undefined;
+    if (!name) continue;
+    const font = `${e.fontSize}px "${name}"`;
+    const set = chars.get(font) ?? new Set<string>();
+    for (const c of e.originalText ?? e.text ?? "") set.add(c);
+    chars.set(font, set);
+  }
+  await Promise.all([...chars].map(([font, set]) => document.fonts.load(font, [...set].join("")).catch(() => [])));
+}
+
+// fitView shows the whole scene: smaller if it doesn't fit, never bigger
+// than life.
+function fitView(a: ExcalidrawImperativeAPI) {
+  if (!a.getSceneElements().length) return;
+  a.scrollToContent(undefined, { fitToContent: true });
+  if (a.getAppState().zoom.value > 1) {
+    a.updateScene({ appState: { zoom: { value: 1 as any } }, captureUpdate: CaptureUpdateAction.NEVER });
+    a.scrollToContent();
+  }
 }
 
 interface SceneFile {
@@ -68,11 +96,13 @@ function Canvas() {
     }
     const remote = restoreElements(file.elements as any, null, { refreshDimensions: true, repairBindings: true });
     const local = a.getSceneElementsIncludingDeleted();
+    const empty = !a.getSceneElements().length; // a first diagram: show all of it
     const merged = reconcileElements(local, remote as RemoteExcalidrawElement[], a.getAppState());
     const files = Object.values(file.files ?? {}) as BinaryFileData[];
     if (files.length) a.addFiles(files);
     for (const f of files) sentFiles.current.add(f.id);
     a.updateScene({ elements: merged, captureUpdate: CaptureUpdateAction.NEVER });
+    void settle(empty);
     if (getSceneVersion(merged) === version) synced.current = version;
     else schedule(); // what's on screen has changes the file doesn't
   }
@@ -158,25 +188,29 @@ function Canvas() {
     };
   }, []);
 
-  // Text is measured when it's restored, which may be before Excalidraw's
-  // fonts have loaded: measure it again once they have (that changes no
-  // version, so it isn't a change to save).
+  // Text is measured when it's restored, before its font may have
+  // loaded (Excalidraw loads fonts for the scene it starts with, not for
+  // what a merge brings, and then redraws text without measuring it
+  // again): load the fonts the scene's text uses, then measure it again.
+  // That changes no version, so it isn't a change to save.
+  const settling = useRef<Promise<void>>(Promise.resolve());
+  function settle(fit: boolean) {
+    // One at a time, in order: a merge's text is measured after the last.
+    settling.current = settling.current.then(async () => {
+      const a = api.current;
+      if (!a) return;
+      await loadFonts(a.getSceneElements());
+      const els = restoreElements(a.getSceneElementsIncludingDeleted() as any, null, { refreshDimensions: true, repairBindings: true });
+      a.updateScene({ elements: els, captureUpdate: CaptureUpdateAction.NEVER });
+      if (fit) fitView(a);
+    });
+    return settling.current;
+  }
+
   useEffect(() => {
-    let t: number | undefined;
-    const remeasure = () => {
-      window.clearTimeout(t);
-      t = window.setTimeout(() => {
-        const a = api.current;
-        if (!a) return;
-        const els = restoreElements(a.getSceneElementsIncludingDeleted() as any, null, { refreshDimensions: true, repairBindings: true });
-        a.updateScene({ elements: els, captureUpdate: CaptureUpdateAction.NEVER });
-      }, 100);
-    };
-    document.fonts.addEventListener("loadingdone", remeasure);
-    return () => {
-      document.fonts.removeEventListener("loadingdone", remeasure);
-      window.clearTimeout(t);
-    };
+    const again = () => void settle(false);
+    document.fonts.addEventListener("loadingdone", again);
+    return () => document.fonts.removeEventListener("loadingdone", again);
   }, []);
 
   if (!initial) return null;
@@ -189,6 +223,7 @@ function Canvas() {
         const p = pending.current;
         pending.current = null;
         if (p) merge(p.file, p.version);
+        requestAnimationFrame(() => void settle(true));
       }}
       onChange={() => schedule()}
       // Never load a page into the canvas, and open links through the app,

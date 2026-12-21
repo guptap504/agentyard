@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/canvas"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -58,6 +59,10 @@ func TestCanvasTools(t *testing.T) {
 	if _, err := h.call("backend", wire.MethodCanvasWrite, map[string]any{"mermaid": "sequenceDiagram\n a->>b: x"}); err == nil || !strings.Contains(err.Error(), "only flowcharts") {
 		t.Fatalf("sequence diagram: %v", err)
 	}
+	// So does a field the tool doesn't have.
+	if _, err := h.call("backend", wire.MethodCanvasWrite, map[string]any{"add": []any{map[string]any{"id": "x", "label": "X"}}}); err == nil || !strings.Contains(err.Error(), `unknown field "label"`) {
+		t.Fatalf("label for text: %v", err)
+	}
 	if v := h.mustCall("backend", wire.MethodCanvasRead, nil)["version"]; v != before {
 		t.Fatalf("a failed write changed the version: %v -> %v", before, v)
 	}
@@ -69,3 +74,30 @@ func TestCanvasTools(t *testing.T) {
 }
 
 func ptrTo[T any](v T) *T { return &v }
+
+// Activity says what an agent's write did, in a sentence.
+func TestCanvasDid(t *testing.T) {
+	sc := canvas.New()
+	res, err := sc.Apply(canvas.Ops{Mermaid: "flowchart LR\n a --> b"}, time.Unix(1, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := canvasDid(false, res, sc); got != "drew 2 shapes and 1 arrow on its canvas" {
+		t.Errorf("drew: %q", got)
+	}
+	res, err = sc.Apply(canvas.Ops{Add: []canvas.Shape{{ID: "c"}}, Update: []canvas.Shape{{ID: "a", Fill: ptrTo("#a5d8ff")}}}, time.Unix(2, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := canvasDid(false, res, sc); got != "drew 1 shape and changed 1 shape on its canvas" {
+		t.Errorf("drew and changed: %q", got)
+	}
+	res, _ = sc.Apply(canvas.Ops{Add: []canvas.Shape{{ID: "d"}, {ID: "cd", From: ptrTo("c"), To: ptrTo("d")}}, Delete: []string{"b"}}, time.Unix(3, 0))
+	if got := canvasDid(false, res, sc); got != "drew 1 shape and 1 arrow, and erased 1 shape on its canvas" {
+		t.Errorf("three parts: %q", got)
+	}
+	res, _ = sc.Apply(canvas.Ops{Clear: true}, time.Unix(4, 0))
+	if got := canvasDid(true, res, sc); got != "cleared its canvas" {
+		t.Errorf("cleared: %q", got)
+	}
+}

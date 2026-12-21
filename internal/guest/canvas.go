@@ -16,7 +16,7 @@ func canvasTools() []toolDef {
 	}
 	shape := obj(map[string]any{
 		"id":        str("The element's id: short and meaningful (api, db). Arrows name shapes by it."),
-		"type":      enum("What it is. Needed to add; an update can't change it.", "rectangle", "ellipse", "diamond", "text", "arrow", "line", "frame"),
+		"type":      enum("What it is (default: arrow with from/to, else rectangle); an update can't change it.", "rectangle", "ellipse", "diamond", "text", "arrow", "line", "frame"),
 		"x":         num("Left edge, in canvas pixels (x grows right). Leave x and y out to have it laid out with the others."),
 		"y":         num("Top edge (y grows down)."),
 		"w":         num("Width. Default: fits the text (a frame: fits its shapes)."),
@@ -77,7 +77,7 @@ func canvasTools() []toolDef {
 				"direction": enum("Which way what's laid out flows (default down; mermaid's own otherwise).", "down", "right", "up", "left"),
 				"clear":     boolean("Delete everything on the canvas first (the user's drawing too: only when asked, or to redraw your diagram)."),
 				"delete":    arr("Ids of elements to delete (an id may be used again)."),
-				"add":       map[string]any{"type": "array", "items": shape, "description": "Shapes to add (type is needed)."},
+				"add":       map[string]any{"type": "array", "items": shape, "description": "Shapes to add."},
 				"update":    map[string]any{"type": "array", "items": bare(shape), "description": "Shapes to change, by id, with add's fields: only the fields given change."},
 			}), false, false)),
 	}

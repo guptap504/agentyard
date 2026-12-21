@@ -170,6 +170,26 @@ func (b *Broker) applyOSC(a *agent, st driver.ProgramStatus, now time.Time) {
 	b.applyStatus(a, hs, st, now)
 }
 
+// applyTitle applies the status the harness's window title shows
+// (Status.Title: "state" or "state/kind"), for a harness with no status
+// record of its own, when it differs from the title's last one (a
+// spinner's frames are one status). It reports whether it applied one.
+// Callers hold mu.
+func (b *Broker) applyTitle(a *agent, title string, now time.Time) bool {
+	f := statusOf(a.spec).Title
+	if f == nil {
+		return false
+	}
+	st, ok := f(title)
+	if !ok || st == a.titleState {
+		return false
+	}
+	a.titleState = st
+	state, kind, _ := strings.Cut(st, "/")
+	b.applyOSC(a, driver.ProgramStatus{State: state, Kind: kind}, now)
+	return true
+}
+
 // applyStatus is applyOSC once a status counts. Callers hold mu.
 func (b *Broker) applyStatus(a *agent, hs hn.Status, st driver.ProgramStatus, now time.Time) {
 	a.heldOSC = nil

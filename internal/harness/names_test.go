@@ -136,7 +136,7 @@ func TestHarnessNamesStayInAdapters(t *testing.T) {
 
 // genericFlags are flags of harness command lines that agentyard's own
 // commands (or other tools') have too, so they name no harness.
-var genericFlags = map[string]bool{"-i": true, "--model": true, "--settings": true, "--": true, "--session": true}
+var genericFlags = map[string]bool{"-i": true, "--model": true, "--settings": true, "--": true, "--session": true, "--last": true}
 
 // launchFlags are the flags of a's command lines, in each isolation it
 // runs in (how it continues a conversation among them): only its adapter

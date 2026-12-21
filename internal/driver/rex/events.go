@@ -97,6 +97,15 @@ func (d *Driver) translate(line []byte, tr *sessionTrack) (evs []driver.Event, d
 			base.Kind = driver.EventProgramStatus
 			base.Status = driver.ProgramStatus{ID: p.ID, App: p.Record.App, State: p.Record.State, Kind: p.Record.Kind, Msg: p.Record.Msg}
 			return []driver.Event{base}, false
+		case "title_changed":
+			var p struct {
+				Title string `json:"title"`
+			}
+			if json.Unmarshal(be.Payload, &p) != nil {
+				return nil, false
+			}
+			base.Kind, base.Title = driver.EventTitle, p.Title
+			return []driver.Event{base}, false
 		case "program_status_removed":
 			// state=clear removes a record; it never arrives as a change.
 			var p struct {

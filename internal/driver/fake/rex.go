@@ -381,6 +381,12 @@ func (r *Rex) StatusOf(block, app, state, kind, msg string) {
 	r.emit(block, driver.Event{Kind: driver.EventProgramStatus, Status: st})
 }
 
+// Title changes the block's window title (OSC 0/2), as a harness that
+// shows its status there does.
+func (r *Rex) Title(block, title string) {
+	r.emit(block, driver.Event{Kind: driver.EventTitle, Title: title})
+}
+
 // SetStatus sets the block's root record without an event, as a status
 // written while nobody watched (before a broker restart).
 func (r *Rex) SetStatus(block, state string) {

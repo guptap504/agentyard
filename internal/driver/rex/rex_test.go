@@ -187,6 +187,7 @@ func TestTranslateProgramStatus(t *testing.T) {
 		{Kind: driver.EventProgramStatus, SessionID: sid, Block: blkA, Status: driver.ProgramStatus{App: "claude-code", State: "working", Msg: "hello badge"}},
 		{Kind: driver.EventProgramStatus, SessionID: sid, Block: blkA, Status: driver.ProgramStatus{ID: "agentyard", App: "agentyard", State: "blocked", Kind: "question", Msg: "hello badge"}},
 		{Kind: driver.EventProgramStatus, SessionID: sid, Block: blkA, Status: driver.ProgramStatus{ID: "agentyard", State: "clear"}},
+		{Kind: driver.EventTitle, SessionID: sid, Block: blkA, Title: "Claude Code"},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)

@@ -331,8 +331,8 @@ func TestMux(t *testing.T) {
 	} else if _, err := os.Stat(gemini(s, home, agy.Settings)); err != nil {
 		t.Errorf("agy → %v", err)
 	}
-	s.Harness = "codex"
+	s.Harness = "no-such-harness"
 	if err := m.Render(context.Background(), s, p, false); err == nil || !strings.Contains(err.Error(), "no harness adapter") {
-		t.Errorf("codex: %v", err)
+		t.Errorf("no-such-harness: %v", err)
 	}
 }

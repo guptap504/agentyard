@@ -285,6 +285,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	bcfg.HostHarness = hostdrv.Harness{
 		Creds:     &creds.Projector{Home: o.Dir, Sources: srcs},
+		Config:    &render.Renderer{Home: o.Dir}, // its credentials are filled first, by Creds
 		Swap:      d.swapProxy,
 		LoginUsed: func(h string) { d.ensureRefreshFor(h, true) },
 	}

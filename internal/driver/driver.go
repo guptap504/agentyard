@@ -136,6 +136,7 @@ type EventKind string
 
 const (
 	EventProgramStatus   EventKind = "program_status_changed" // a block's OSC 7501 record changed
+	EventTitle           EventKind = "title_changed"          // a block's window title changed (OSC 0/2)
 	EventChildExited     EventKind = "child_exited"           // a block's process exited
 	EventSessionCreated  EventKind = "session_created"        // server-level
 	EventSessionRemoved  EventKind = "session_removed"        // server-level
@@ -166,6 +167,7 @@ type Event struct {
 	Block     string
 	Window    string        // for EventWindowCreated
 	Status    ProgramStatus // for EventProgramStatus
+	Title     string        // for EventTitle
 	ExitCode  int           // for EventChildExited (-1 for a signal)
 	ByUser    bool          // for EventBlockClosed: closed by a person, not by its program exiting
 }

@@ -398,7 +398,7 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	// Starting from here: on a warm VM the harness's SessionStart (with
 	// its tty) can arrive before the launch command returns.
 	b.mu.Lock()
-	a.tty, a.exiting, a.heldOSC = "", false, nil
+	a.tty, a.exiting, a.heldOSC, a.titleState = "", false, nil, ""
 	a.m.Apply(state.Spawned{At: b.clk.Now()})
 	a.ready = rep
 	b.mu.Unlock()
@@ -559,6 +559,11 @@ func (b *Broker) onRexEvent(ev driver.Event) {
 			return // our own badge, or another program
 		}
 		b.applyOSC(a, ev.Status, now)
+	case driver.EventTitle:
+		if !b.applyTitle(a, ev.Title, now) {
+			b.mu.Unlock()
+			return // no status in it, or the same as before
+		}
 	case driver.EventChildExited:
 		blk, rex := a.block, b.rexOf(a)
 		switch {

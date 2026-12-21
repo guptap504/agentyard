@@ -138,6 +138,7 @@ type agent struct {
 	screenAt          time.Time             // the last screen sample (deliver.go)
 	deadLaunch        driver.Block          // the window a dead launch left (its error on it): closed at the next start
 	heldOSC           *driver.ProgramStatus // a start's blocked status, held until nothing follows it (Status.StartFlash)
+	titleState        string                // the status the harness's window title last said (Status.Title)
 	winMu             sync.Mutex            // one OpenWindows at a time (spawn and open both call it)
 
 	// worker: an ephemeral project's worker for one task (worker.go); nil

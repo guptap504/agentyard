@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/spec"
 )
 
@@ -69,5 +70,40 @@ func TestNoLoginAnywhereFallsBackToClaudesOwn(t *testing.T) {
 	}
 	if err := h.Render(context.Background(), &spec.Spec{Auth: spec.Auth{Mode: spec.AuthReuse, Forward: true}}, plan(dir), true); err == nil {
 		t.Error("forward with nothing forwarded started anyway")
+	}
+}
+
+type fakeRenderer struct{ ph []string }
+
+func (f *fakeRenderer) RenderWith(_ context.Context, _ *spec.Spec, _ *spec.Plan, ph string) error {
+	f.ph = append(f.ph, ph)
+	return nil
+}
+
+// A harness that reads its login from a file in its home gets its files
+// rendered by its adapter, with the swap proxy's placeholder; none are
+// written raw.
+func TestLoginFileRenderedByTheAdapter(t *testing.T) {
+	dir := t.TempDir()
+	p := plan(dir)
+	p.Render = []spec.RenderedFile{{Path: filepath.Join(dir, "home", "auth.json"), Merge: harness.MergeLogin}, {Path: filepath.Join(dir, "home", "config"), Content: "x"}}
+	r := &fakeRenderer{}
+	h := Harness{Creds: fakeCreds{}, Config: r, Swap: func(context.Context) (Swapper, error) { return &fakeSwap{}, nil }}
+	if err := h.Render(context.Background(), &spec.Spec{Auth: spec.Auth{Mode: spec.AuthReuse}}, p, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.ph) != 1 || r.ph[0] != "sk-ant-oat01-smph-claude-access-token" {
+		t.Errorf("rendered with %q", r.ph)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "home", "config")); err == nil {
+		t.Error("a file was written raw")
+	}
+	// No login bound: rendered with no placeholder.
+	p.HostEnv = ""
+	if err := h.Render(context.Background(), &spec.Spec{}, p, true); err != nil || len(r.ph) != 2 || r.ph[1] != "" {
+		t.Errorf("no login: %v %q", err, r.ph)
+	}
+	if err := (Harness{}).Render(context.Background(), &spec.Spec{}, p, true); err == nil {
+		t.Error("rendered a login file with no renderer")
 	}
 }

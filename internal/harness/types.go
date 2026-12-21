@@ -387,6 +387,10 @@ type LoginMeta struct {
 	AuthMethod string `json:"auth_method,omitempty"`
 	TokenType  string `json:"token_type,omitempty"`
 	Email      string `json:"id_token_email,omitempty"`
+	// The account and user a login is for, where the harness sends them
+	// along (non-secret ids, not credentials).
+	AccountID string `json:"account_id,omitempty"`
+	UserID    string `json:"user_id,omitempty"`
 	// Via says where a login came from when it isn't this machine's own:
 	// "prashants-mac" for one forwarded over the link (agentyard's own).
 	Via string `json:"agentyard_via,omitempty"`
@@ -603,7 +607,11 @@ type Events struct {
 type Status struct {
 	// OSCApp is the app of its own OSC 7501 status record ("" for none).
 	OSCApp string
-	// Title reads a status from its window title (nil: none).
+	// Title reads a status from its window title (nil: none): "working",
+	// "idle", or "blocked/<kind>" (permission, question, auth), as an OSC
+	// 7501 record says them; ok is false for a title that says nothing.
+	// A title's status is applied like its own OSC record, when it
+	// changes.
 	Title func(title string) (state string, ok bool)
 	// Prompt is its input box's first line.
 	Prompt Prompt

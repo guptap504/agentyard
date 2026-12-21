@@ -319,6 +319,10 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 		return s, "34"
 	case "canvas_write":
 		return detailStr(d, "did"), "2"
+	case "port_opened", "port_closed", "forward_opened", "forward_closed":
+		// A program in the agent's tab or sandbox listened on a port, or
+		// this machine's forward to one (the daemon's ports.go words it).
+		return gitguard.Printable(detailStr(d, "msg")), "2"
 	case "orchestrator_refused":
 		return "couldn't " + strings.ReplaceAll(detailStr(d, "action"), "_", " ") + " " + detailStr(d, "target") + reason(d, "error"), "33"
 	case "peer_added":

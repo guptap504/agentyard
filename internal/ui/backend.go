@@ -50,6 +50,15 @@ type Backend interface {
 	// canvas.
 	CanvasLoad(ctx context.Context, agent string) (control.CanvasScene, error)
 	CanvasSave(ctx context.Context, agent, elements, files string) (control.CanvasScene, error)
+	// TabState is what shows on an agent's tabs (the program in front,
+	// progress, bells) and the ports its programs listen on, with this
+	// machine's forwards to them; a progress event, step ports.changed,
+	// says it changed. Forward opens (open) or closes this machine's
+	// forward to one of them: the user's click, never an agent's.
+	// SetForwardPorts writes defaults.forward_ports (auto or ask).
+	TabState(ctx context.Context, agent string) (wire.TabState, error)
+	Forward(ctx context.Context, agent string, port int, open bool) (wire.TabState, error)
+	SetForwardPorts(ctx context.Context, mode string) error
 
 	// Tasks and emergencies. An empty trace means every trace.
 	Accept(ctx context.Context, task string) error

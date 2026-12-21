@@ -146,6 +146,8 @@ type Daemon struct {
 	a2a atomic.Pointer[a2aState] // the A2A HTTP endpoint (a2a.go)
 
 	links atomic.Pointer[link.Manager] // the links to other hosts (link.go)
+
+	pm *portsMgr // agents' ports and this machine's forwards (ports.go); under mu
 }
 
 // Run runs the daemon until ctx ends or a client asks it to stop.
@@ -394,7 +396,8 @@ func Run(ctx context.Context, o Options) error {
 	if o.Started != nil {
 		o.Started(d)
 	}
-	defer d.startA2A(ctx)() // a2a: in mesh.yaml (a2a.go)
+	defer d.startA2A(ctx)()   // a2a: in mesh.yaml (a2a.go)
+	defer d.startPorts(ctx)() // agents' ports and the forwards to them (ports.go)
 
 	d.mu.Lock()
 	d.startRefresh = func(name string) {

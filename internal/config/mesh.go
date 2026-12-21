@@ -33,7 +33,12 @@ type Mesh struct {
 	Guardrails Guardrails
 	// MaxWorkers caps the ephemeral workers running on this host at once,
 	// across projects (defaults.max_workers; DefaultMaxWorkers).
-	MaxWorkers    int
+	MaxWorkers int
+	// ForwardPorts is whether this machine's daemon forwards an agent's
+	// listening ports here by itself (defaults.forward_ports):
+	// ForwardAuto ("" too) for ports already reachable on the agent's
+	// machine, ForwardAsk for none until you forward one in the app.
+	ForwardPorts  string
 	Projects      []*Project      // in file order
 	Orchestrators []*Orchestrator // in file order
 	Peers         map[string][]string
@@ -286,7 +291,7 @@ func (m *Mesh) parseDefaults(d *decoder, n *yaml.Node) {
 			allowed = append(allowed, f.key)
 		}
 	}
-	allowed = append(allowed, "guardrails", "max_workers")
+	allowed = append(allowed, "guardrails", "max_workers", "forward_ports")
 	d.mapping(n, "defaults", func(key string, k, v *yaml.Node) {
 		what := "defaults." + key
 		switch {
@@ -295,6 +300,10 @@ func (m *Mesh) parseDefaults(d *decoder, n *yaml.Node) {
 		case key == "max_workers":
 			if i, ok := d.int(v, what, 1); ok {
 				m.MaxWorkers = i
+			}
+		case key == "forward_ports":
+			if s, ok := d.enum(v, what, ForwardAuto, ForwardAsk); ok {
+				m.ForwardPorts = s
 			}
 		case contains(allowed, key):
 			fieldByKey(key).parse(d, v, what, &m.Defaults)
@@ -596,4 +605,42 @@ func mapValue(n *yaml.Node, key string) *yaml.Node {
 // machine's, in hosts: (agentyard, home).
 func IsWindowsPath(p string) bool {
 	return len(p) > 2 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') && ('a' <= p[0]|0x20 && p[0]|0x20 <= 'z')
+}
+
+// defaults.forward_ports values.
+const (
+	// ForwardAuto: a port an agent's programs listen on that its own
+	// machine can already reach (an unisolated agent's, or a sandbox's
+	// that its ports setting publishes) is forwarded here when the agent
+	// runs on another machine, as VS Code does. A port only inside a
+	// sandbox is never forwarded by itself: that opens a way in that
+	// isn't in the agent's settings, so it's your click.
+	ForwardAuto = "auto"
+	// ForwardAsk: nothing is forwarded until you forward it.
+	ForwardAsk = "ask"
+)
+
+// AutoForward says whether forward_ports is auto (the default).
+func (m *Mesh) AutoForward() bool { return m == nil || m.ForwardPorts != ForwardAsk }
+
+// SetForwardPorts writes defaults.forward_ports (ForwardAuto or
+// ForwardAsk) into the mesh file.
+func SetForwardPorts(path, home, mode string) error {
+	if mode != ForwardAuto && mode != ForwardAsk {
+		return fmt.Errorf("forward_ports: %q is not one of %s, %s", mode, ForwardAuto, ForwardAsk)
+	}
+	return editMesh(path, home, func(_ *Mesh, root *yaml.Node) error {
+		var defs *yaml.Node
+		for i := 0; i+1 < len(root.Content); i += 2 {
+			if root.Content[i].Value == "defaults" {
+				defs = resolve(root.Content[i+1])
+			}
+		}
+		if defs == nil || defs.Kind != yaml.MappingNode {
+			defs = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			setMapValue(root, "defaults", defs)
+		}
+		setMapValue(defs, "forward_ports", scalar(mode))
+		return nil
+	})
 }

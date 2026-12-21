@@ -664,6 +664,8 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		return tb.Tabs(ctx, p)
 	case MethodCanvas:
 		return handleCanvas(ctx, d, m.DecodeParams)
+	case MethodTabState, MethodForward:
+		return handlePorts(ctx, d, m.Method, m.DecodeParams)
 	case MethodMachine:
 		de, ok := d.(Describer)
 		if !ok {

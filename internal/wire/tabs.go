@@ -19,6 +19,11 @@ type TabState struct {
 	Host  string    `json:"host,omitempty"`
 	Tabs  []TabInfo `json:"tabs"`
 	Ports []Port    `json:"ports"`
+	// AutoForward is this machine's defaults.forward_ports: auto (true)
+	// forwards the ports an agent of another machine's own machine can
+	// reach by itself; ask (false) waits for you. Set by the daemon the
+	// app talks to.
+	AutoForward bool `json:"auto_forward"`
 }
 
 // TabInfo is one tab (a Rex window) of the agent's session.

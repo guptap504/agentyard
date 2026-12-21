@@ -4,6 +4,7 @@ import (
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/testpath"
 	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -395,5 +396,29 @@ func TestSSH(t *testing.T) {
 	}
 	if rs, err := ParseRepoSpec("s.yaml", []byte("access:\n  ssh: { keys: [SHA256:abcdefghijklmnopqrstu], hosts: [github.com] }\n")); err == nil && rs.Layer.SSH.Set {
 		t.Error("a repo must not be able to use the user's SSH keys")
+	}
+}
+
+// defaults.forward_ports is auto unless it says ask, and the app writes it.
+func TestForwardPorts(t *testing.T) {
+	m, err := ParseMesh("mesh.yaml", []byte("version: 1\n"), "/home/me")
+	if err != nil || !m.AutoForward() {
+		t.Fatalf("default: %v %v", m.AutoForward(), err)
+	}
+	if _, err := ParseMesh("mesh.yaml", []byte("version: 1\ndefaults: { forward_ports: always }\n"), "/home/me"); err == nil {
+		t.Fatal("forward_ports: always was taken")
+	}
+	path := filepath.Join(t.TempDir(), "mesh.yaml")
+	os.WriteFile(path, []byte("version: 1\n# mine\ndefaults:\n  max_workers: 2\n"), 0o600)
+	if err := SetForwardPorts(path, "/home/me", ForwardAsk); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	m, err = ParseMesh("mesh.yaml", b, "/home/me")
+	if err != nil || m.AutoForward() || m.MaxWorkers != 2 || !strings.Contains(string(b), "# mine") {
+		t.Fatalf("after ask:\n%s\n%v", b, err)
+	}
+	if err := SetForwardPorts(path, "/home/me", "sometimes"); err == nil {
+		t.Fatal("a bad mode was written")
 	}
 }

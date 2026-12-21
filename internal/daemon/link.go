@@ -211,7 +211,11 @@ func (d *Daemon) control(ctx context.Context, host, method string, params, resul
 	if err != nil {
 		return err
 	}
-	d.log.Info("links: asking "+host+" to "+method, "host", host)
+	if method == control.MethodTabState {
+		d.log.Debug("links: asking "+host+" to "+method, "host", host) // on every tab's change
+	} else {
+		d.log.Info("links: asking "+host+" to "+method, "host", host)
+	}
 	res, err := mgr.Control(ctx, host, link.ControlParams{Method: method, Params: raw})
 	if err != nil {
 		return fmt.Errorf("%s: %w", host, err)
@@ -418,6 +422,17 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		return l.d.Tabs(ctx, tp)
 	case "canvas":
 		return l.d.canvasFromLink(ctx, host, p.Params)
+	case control.MethodTabState:
+		var ap control.AgentParams
+		if err := json.Unmarshal(p.Params, &ap); err != nil {
+			return nil, err
+		}
+		if strings.Contains(ap.Agent, "@") {
+			return nil, errors.New("tab state from another host names an agent of this one")
+		}
+		return l.d.Broker.TabState(ctx, ap.Agent)
+	case "port_endpoint":
+		return l.d.portEndpoint(ctx, host, p.Params)
 	case "machine":
 		return l.d.Machine(ctx, control.MachineParams{})
 	case "up":

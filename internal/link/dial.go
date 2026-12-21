@@ -127,6 +127,32 @@ func TunnelSSHArgs(h config.Host, local, remote string) ([]string, error) {
 	return append(args, "-L", local+":"+remote, "--", target), nil
 }
 
+// ForwardSSHArgs is the ssh command line for one forwarded port: this
+// machine's 127.0.0.1:local (never every interface) to target on h, a
+// host:port there ([::1]:3000 for IPv6) or the path of a socket its
+// daemon serves into a sandbox. No command runs there (-N); a forward
+// that can't be set up (the port was taken meanwhile) fails ssh at once.
+// Windows' OpenSSH does this as well: the local end is TCP.
+func ForwardSSHArgs(h config.Host, local int, target string) ([]string, error) {
+	u, err := url.Parse(h.URL)
+	if err != nil || u.Scheme != "ssh" || u.Hostname() == "" {
+		return nil, fmt.Errorf("hosts.%s: %q is not an ssh:// URL", h.Name, h.URL)
+	}
+	args := []string{"-N", "-T", "-e", "none",
+		"-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none",
+		"-o", "ExitOnForwardFailure=yes", "-o", "ClearAllForwardings=no",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=10"}
+	if p := u.Port(); p != "" {
+		args = append(args, "-p", p)
+	}
+	args = append(args, h.SSHArgs...)
+	dest := u.Hostname()
+	if u.User != nil && u.User.Username() != "" {
+		dest = u.User.Username() + "@" + dest
+	}
+	return append(args, "-L", fmt.Sprintf("127.0.0.1:%d:%s", local, target), "--", dest), nil
+}
+
 // PipeSSHArgs are ssh's arguments for `agentyard pipe sock` on h: one
 // connection to sock there, over ssh's stdin and stdout. Windows' ssh
 // can't forward a unix socket (TunnelSSHArgs), so the app reaches another

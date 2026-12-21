@@ -38,7 +38,10 @@ type CLI struct {
 	Engine string // the docker or podman binary
 	// Node and Script run the devcontainer CLI (setup installs it).
 	Node, Script string
-	// Egress is the swap proxy the relays serve egress with.
+	// Egress is the swap proxy the relays serve egress with. Only the
+	// daemon's driver has one, and only it brings a running sandbox's
+	// relay up: a command's own (status, build, clean) leaves it to the
+	// daemon, since a second relay can't share the first one's socket.
 	Egress func(ctx context.Context) (relay.Egress, error)
 	Log    *slog.Logger
 	// Ctx bounds the relays (the daemon's lifetime).
@@ -126,7 +129,8 @@ func noSuch(err error) bool {
 }
 
 // Machine looks a container up. A running one of this home's gets its
-// relay (after a daemon restart, the first look brings it back).
+// relay from the daemon's driver (after a daemon restart, the first look
+// brings it back).
 func (c *CLI) Machine(ctx context.Context, name string) (driver.Machine, error) {
 	out, err := c.run(ctx, "inspect", "--type", "container", name)
 	if err != nil {
@@ -140,7 +144,7 @@ func (c *CLI) Machine(ctx context.Context, name string) (driver.Machine, error) 
 		return driver.Machine{}, fmt.Errorf("%s inspect %s: %v", filepath.Base(c.Engine), name, err)
 	}
 	m := is[0].machine()
-	if m.Running && m.Labels[spec.LabelHome] == spec.HomeID(c.Home) {
+	if m.Running && c.Egress != nil && m.Labels[spec.LabelHome] == spec.HomeID(c.Home) {
 		c.ensureRelay(name, m.Labels[spec.LabelAgent])
 	}
 	return m, nil

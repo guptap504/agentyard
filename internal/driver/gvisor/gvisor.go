@@ -40,7 +40,10 @@ import (
 type CLI struct {
 	Home string
 	Env  *spec.GVisorEnv
-	// Egress is the swap proxy the relays serve egress with.
+	// Egress is the swap proxy the relays serve egress with. Only the
+	// daemon's driver has one, and only it brings a running sandbox's
+	// relay up: a command's own (status, build, clean) leaves it to the
+	// daemon, since a second relay can't share the first one's socket.
 	Egress func(ctx context.Context) (relay.Egress, error)
 	Log    *slog.Logger
 	// Ctx bounds the relays (the daemon's lifetime).
@@ -149,7 +152,8 @@ func readBundle(dir string) (bundle, error) {
 }
 
 // Machine looks a sandbox up. A running one of this home's gets its
-// relay (after a daemon restart, the first look brings it back).
+// relay from the daemon's driver (after a daemon restart, the first look
+// brings it back).
 func (c *CLI) Machine(ctx context.Context, name string) (driver.Machine, error) {
 	dir := spec.GVisorDir(c.Home, name)
 	m := driver.Machine{Name: name}
@@ -174,7 +178,7 @@ func (c *CLI) Machine(ctx context.Context, name string) (driver.Machine, error) 
 		return driver.Machine{}, err
 	}
 	m.Running = st == "running"
-	if m.Running {
+	if m.Running && c.Egress != nil {
 		c.sup().Ensure(name, name)
 	}
 	return m, nil

@@ -129,3 +129,40 @@ func TestRelayCarriesHooksEgressAndPorts(t *testing.T) {
 		t.Error("the port's listener outlived the relay")
 	}
 }
+
+// A second relay into a sandbox whose relay runs (a command that isn't
+// the daemon's started one) finds the proxy port taken and ends, leaving
+// the running relay's agent socket where it is: removing it would cut
+// the agent's hooks and MCP off from the daemon.
+func TestASecondGuestLeavesTheSocket(t *testing.T) {
+	dir, err := os.MkdirTemp("", "relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	old := GuestSSH
+	GuestSSH = filepath.Join(dir, "gs.sock")
+	defer func() { GuestSSH = old }()
+	sock := filepath.Join(dir, "g.sock")
+	live, err := net.Listen("unix", sock) // the running relay's
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	go echo(live, "first: ")
+	taken, err := net.Listen("tcp", "127.0.0.1:0") // its proxy port
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+
+	a, b := net.Pipe()
+	defer b.Close()
+	go (&Host{}).Serve(t.Context(), b)
+	if err := Guest(t.Context(), a, sock, taken.Addr().String(), nil); err == nil {
+		t.Fatal("a second relay started on a taken proxy port")
+	}
+	if got := ask(t, "unix", sock, "SessionStart"); got != "first: SessionStart\n" {
+		t.Errorf("the running relay's socket: %q", got)
+	}
+}

@@ -69,6 +69,14 @@ func Guest(ctx context.Context, rw io.ReadWriteCloser, sock, proxy string, log *
 		return err
 	}
 	defer sess.Close()
+	// The proxy port first: while another relay holds it, this one must
+	// leave that relay's agent socket alone (closing a listener removes
+	// its path, which would be the other relay's socket by then).
+	egress, err := net.Listen("tcp", proxy)
+	if err != nil {
+		return fmt.Errorf("relay: %s: %w", proxy, err)
+	}
+	defer egress.Close()
 	_ = os.Remove(sock)
 	hook, err := net.Listen("unix", sock)
 	if err != nil {
@@ -77,11 +85,6 @@ func Guest(ctx context.Context, rw io.ReadWriteCloser, sock, proxy string, log *
 	defer hook.Close()
 	// Every process in the container is the agent, whatever its uid.
 	_ = os.Chmod(sock, 0o666)
-	egress, err := net.Listen("tcp", proxy)
-	if err != nil {
-		return fmt.Errorf("relay: %s: %w", proxy, err)
-	}
-	defer egress.Close()
 	go forward(hook, sess, KindHook)
 	go forward(egress, sess, KindEgress)
 	_ = os.Remove(GuestSSH)

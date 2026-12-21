@@ -19,7 +19,7 @@ Coding agents work best when each one stays in one project. But real work crosse
 5. **Go across machines.** Add a dev box or a cloud VM over ssh. It's set up as your user, with no root, like VS Code Remote-SSH, and its agents show up in the same app and can work with the ones on your computer.
 6. **Coordinate from the top.** An orchestrator agent plans across projects, asks their agents about their code, sends each its part, and can start, stop and configure agentyard itself, with your approval for anything that widens what an agent can reach.
 
-You drive it from a desktop app for macOS, Linux and Windows, or from a command line that does everything the app does and pipes into other tools. Other programs can use it too, through an MCP server, a skill for your own coding agents, and an A2A endpoint.
+You drive it from a desktop app for macOS, Linux and Windows, or from a command line that does everything the app does and pipes into other tools. In the app each agent also has a canvas, an Excalidraw whiteboard beside its terminal that you both draw on: ask it to explain the architecture, and it draws the diagram there. Other programs can use it too, through an MCP server, a skill for your own coding agents, and an A2A endpoint.
 
 ## Technologies
 

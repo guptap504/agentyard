@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // Edits to mesh.yaml go through yaml.v3 nodes, so comments and the order of
@@ -71,7 +73,7 @@ func (e Entry) node(shown string) *yaml.Node {
 	if e.Auth != "" {
 		h := e.Harness
 		if h == "" {
-			h = "claude"
+			h = harness.DefaultName()
 		}
 		mode := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle, Content: []*yaml.Node{scalar("mode"), scalar(e.Auth)}}
 		auth := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle, Content: []*yaml.Node{scalar(h), mode}}

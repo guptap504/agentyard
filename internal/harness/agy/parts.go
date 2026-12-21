@@ -49,6 +49,7 @@ const Fresh = 5 * time.Minute
 
 func (Adapter) Auth() harness.Auth {
 	return harness.Auth{
+		KeyFile:   KeyFile,
 		Modes:     []string{harness.AuthReuse, harness.AuthAPIKey, harness.AuthLogin},
 		SwapHosts: append([]string{APIKeyHost}, ReuseHosts...),
 		Pick:      AuthMode,

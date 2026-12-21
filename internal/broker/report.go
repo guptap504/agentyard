@@ -8,6 +8,7 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver"
+	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -163,7 +164,7 @@ func egressMsg(hosts []string) string {
 func failHint(step, addr string, err error) string {
 	switch {
 	case errors.Is(err, creds.ErrNoLogin):
-		return "log in to claude on the host once (agentyard reuses that login; it never logs in itself), then agentyard up " + addr
+		return statusText(nil, func(t hn.StatusText) string { return t.NoLoginHint }) + ", then agentyard up " + addr
 	}
 	switch step {
 	case progress.StepSpec:
@@ -228,10 +229,9 @@ func (b *Broker) checkReady(a *agent, l stateView) {
 	if !done {
 		return
 	}
-	if !ok && l.st == state.Blocked && a.spec != nil && a.spec.Harness == "agy" && a.m.OSCKind() == "auth" {
-		// agy's own status says it's at its sign-in screen (P9).
-		msg = "blocked: agy is at its sign-in screen (no login in its state dir yet)"
-		hint = "agentyard open " + a.addr + " and sign in once (the login is kept in its state dir); for always-on agents set auth: { agy: { api_key: keychain:<service> } }"
+	if t := statusOf(a.spec).Text; !ok && l.st == state.Blocked && t.AuthBlocked != "" && a.m.OSCKind() == "auth" {
+		// Its own status says it's at its sign-in screen (agy's, P9).
+		msg, hint = t.AuthBlocked, fmt.Sprintf(t.AuthBlockedHint, a.addr)
 	}
 	a.ready = nil
 	detail := map[string]any{progress.DetailState: string(l.st)}

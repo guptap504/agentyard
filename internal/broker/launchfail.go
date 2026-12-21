@@ -2,10 +2,12 @@ package broker
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/driver"
+	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/screen"
 	"github.com/guptap504/agentyard/internal/state"
@@ -124,10 +126,10 @@ func (b *Broker) launchTimedOut(a *agent, rep *progress.Reporter, msg, hint stri
 		b.mu.Unlock()
 		b.publish()
 		if host {
-			// This account's own Claude: on a new machine it first asks
+			// This account's own harness: on a new machine it may first ask
 			// for a theme and a login, once, in its window.
-			msg = "claude is up but waiting for you: on this account it's usually Claude's first-run setup or login, answered once in its window"
-			hint = "agentyard attach " + a.addr + " and finish it there; the agent is ready as soon as Claude starts its session"
+			msg = statusText(a.spec, func(t hn.StatusText) string { return t.FirstRun })
+			hint = fmt.Sprintf(statusText(a.spec, func(t hn.StatusText) string { return t.FirstRunHint }), a.addr)
 			detail["waiting"] = "user"
 		}
 		if reason != "" {
@@ -185,7 +187,7 @@ func (b *Broker) launchDied(a *agent, reason string, stuck bool) (closeIt driver
 		if reason != "" {
 			why += " (" + reason + ")"
 		}
-		b.note(a.addr, op, progress.StepRecover, why+": starting it again with a new conversation; the old one stays in its history (claude --resume)", map[string]any{"window": reason, "action": "fresh_conversation"})
+		b.note(a.addr, op, progress.StepRecover, why+": starting it again with a new conversation; the old one stays in its history ("+statusText(a.spec, func(t hn.StatusText) string { return t.ResumeHint })+")", map[string]any{"window": reason, "action": "fresh_conversation"})
 		b.exited(a)
 		return closeIt
 	}

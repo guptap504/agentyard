@@ -12,6 +12,7 @@ import (
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
+	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/screen"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -520,14 +521,15 @@ const clearBadge = "\x1b]7501;state=clear:id=agentyard\x1b\\"
 // badgeArgv writes an OSC sequence to the harness's pty from a separate
 // exec (P2: it never disturbs Claude's TUI): the pty the agent's own
 // SessionStart hook reported, if it's still a character device. With no
-// tty known yet it falls back to the oldest claude's stdin, which picks the
-// wrong one when two Claudes share the VM (slice 3). The tty and the
-// sequence are arguments, never interpolated into the script.
-func badgeArgv(tty, seq string) []string {
+// tty known yet it falls back to the oldest harness process's stdin
+// (Status.Process), which picks the wrong one when two share the VM
+// (slice 3). The tty and the sequence are arguments, never interpolated
+// into the script; the process name is the adapter's own constant.
+func badgeArgv(tty, process, seq string) []string {
 	if tty != "" {
 		return []string{"sh", "-c", `[ -c "$1" ] && printf %s "$2" > "$1"`, "agentyard-badge", tty, seq}
 	}
-	return []string{"sh", "-c", `p=$(readlink /proc/$(pgrep -xo claude)/fd/0) && printf '%s' "$1" > "$p"`, "agentyard-badge", seq}
+	return []string{"sh", "-c", `p=$(readlink /proc/$(pgrep -xo ` + process + `)/fd/0) && printf '%s' "$1" > "$p"`, "agentyard-badge", seq}
 }
 
 // syncBadge writes the agent's badge if it changed and the harness is up.
@@ -545,13 +547,13 @@ func (b *Broker) syncBadge(a *agent) {
 	b.mu.Unlock()
 	host := b.unisolated(a.spec)
 	if tty == "" && host {
-		return // pgrep claude on the host could find the user's own Claude: no badge without the agent's tty
+		return // pgrep on the host could find the user's own harness: no badge without the agent's tty
 	}
 	seq := want
 	if seq == "" {
 		seq = clearBadge
 	}
-	err := b.vmOf(a.spec).Exec(b.ctx, vm, badgeArgv(tty, seq))
+	err := b.vmOf(a.spec).Exec(b.ctx, vm, badgeArgv(tty, processOf(a.spec), seq))
 	b.mu.Lock()
 	if err == nil {
 		a.badge = want
@@ -622,4 +624,13 @@ func later(a, b time.Time) time.Time {
 		return a
 	}
 	return b
+}
+
+// processOf is the process name of s's harness, or the default
+// harness's when it has none.
+func processOf(s *spec.Spec) string {
+	if p := statusOf(s).Process; p != "" {
+		return p
+	}
+	return hn.Default().Status().Process
 }

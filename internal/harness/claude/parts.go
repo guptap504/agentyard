@@ -26,6 +26,7 @@ const EnvTokenFile = "AGENTYARD_CLAUDE_TOKEN_FILE"
 
 func (Adapter) Auth() harness.Auth {
 	return harness.Auth{
+		KeyFile:   KeyFile,
 		Modes:     []string{harness.AuthReuse, harness.AuthAPIKey, harness.AuthLogin},
 		Default:   harness.AuthReuse,
 		Forward:   true,
@@ -199,6 +200,7 @@ func (Adapter) Status() harness.Status {
 			FirstRunHint: "agentyard attach %s and finish it there; the agent is ready as soon as Claude starts its session",
 			ResumeHint:   "claude --resume",
 			Asks:         "Claude asks before each tool use",
+			NoLoginHint:  "log in to claude on the host once (agentyard reuses that login; it never logs in itself)",
 		},
 	}
 }
@@ -209,7 +211,9 @@ func (Adapter) Status() harness.Status {
 const ToolUseMeta = "claudecode/toolUseId"
 
 func (Adapter) Context() harness.Context {
-	return harness.Context{ToolUseMeta: ToolUseMeta, BackgroundNotice: true}
+	c := harness.Context{ToolUseMeta: ToolUseMeta, BackgroundNotice: true}
+	c.Memory.Home, c.Memory.Rel = "claude", "projects/-workspace/memory"
+	return c
 }
 
 // --- UI ---

@@ -115,7 +115,7 @@ func (Adapter) Info() harness.Info {
 		HostOS:     []string{"darwin", "linux", "windows"},
 		Tokens: []string{Name, "claude-code", "claudecode/toolUseId", ConfigEnv, apiKeyEnv, tokenEnv, oauthEnv, authTok, "ANTHROPIC_BASE_URL",
 			APIHost, "claude.ai", "downloads.claude.ai", "Claude Code-credentials", "AGENTYARD_CLAUDE_TOKEN_FILE",
-			".claude", ".claude.json", "sk-ant-api03-", "sk-ant-oat01-", ".anthropic-api-key", TokenFile},
+			".claude", ".claude.json", "sk-ant-api03-", "sk-ant-oat01-", KeyFile, TokenFile},
 	}
 }
 
@@ -212,7 +212,7 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 // (placeholders shaped like the real thing).
 func sandboxAuth(in harness.Input, c *harness.Config) {
 	vm := in.Isolation == harness.IsolationVM
-	keyFile := filepath.Join(in.Home, "secrets", in.Name+".anthropic-api-key")
+	keyFile := filepath.Join(in.Home, "secrets", in.Name+KeyFile)
 	tokFile := filepath.Join(in.Home, "secrets", TokenFile)
 	c.AuthMode = in.Auth.Mode
 	var cred harness.Credential
@@ -321,7 +321,7 @@ func hostAuth(in harness.Input, c *harness.Config) {
 	case in.Auth.Mode == harness.AuthAPIKey && in.Auth.APIKey != "":
 		cred = harness.Credential{Env: apiKeyEnv, Binding: "anthropic", Prefix: "sk-ant-api03-", Hosts: []string{APIHost},
 			Source: in.Auth.APIKey + " (from mesh.yaml auth)",
-			File:   filepath.Join(in.Home, "secrets", in.Name+".anthropic-api-key")}
+			File:   filepath.Join(in.Home, "secrets", in.Name+KeyFile)}
 		c.AuthMode, c.AuthNote = harness.AuthAPIKey, "the API key mesh.yaml names, swapped in by the daemon's proxy; Claude holds a placeholder"
 		c.HostUnset = []string{authTok, oauthEnv}
 	case in.Auth.Mode == harness.AuthReuse && (in.Auth.Forward || !in.Auth.OwnLogin):
@@ -469,3 +469,6 @@ func shellQuote(s string) string {
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
+
+// KeyFile is the suffix of an agent's API key file in the secrets folder.
+const KeyFile = ".anthropic-api-key"

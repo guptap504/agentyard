@@ -309,3 +309,12 @@ func cmpOr(a, b string) string {
 	}
 	return b
 }
+
+// statusText is a text of s's harness's status, or the default
+// harness's when it has none.
+func statusText(s *spec.Spec, f func(hn.StatusText) string) string {
+	if t := f(statusOf(s).Text); t != "" {
+		return t
+	}
+	return f(hn.Default().Status().Text)
+}

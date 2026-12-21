@@ -26,6 +26,7 @@ import (
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/layer"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/template"
@@ -698,8 +699,17 @@ func mounter(machines []smolvm.MachineInfo, path string) string {
 func ledgerFile(templates, hash string) string { return filepath.Join(templates, "."+hash+".digest") }
 
 // AgentSecretSuffixes are the per-agent secret files (secrets/<agent>
-// plus one of these); the others there are shared.
-var AgentSecretSuffixes = []string{".anthropic-api-key", ".gemini-api-key"}
+// plus one of these: each harness's API key file); the others there are
+// shared.
+var AgentSecretSuffixes = func() []string {
+	var out []string
+	for _, a := range harness.All() {
+		if f := a.Auth().KeyFile; f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}()
 
 // planSecrets removes the API key files of agents no longer in mesh.yaml.
 func (p *Plan) planSecrets(ag agents) {

@@ -152,7 +152,7 @@ func (Adapter) Info() harness.Info {
 		Models:     []harness.Model{{ID: "", Label: "Default", Detail: "the agy CLI's own default"}},
 		Isolations: []string{harness.IsolationVM},
 		Tokens: []string{Name, "antigravity", "antigravity-cli", ".gemini", "gemini", "GEMINI_API_KEY", "AGENTYARD_AGY_TOKEN", "AGY_CLI_DISABLE_AUTO_UPDATE",
-			"AGENTYARD_AGY_LOGIN_FILE", APIKeyHost, oauthAPI, oauthCfg, tokenHost, TarMount, "agy-access-token", ".gemini-api-key",
+			"AGENTYARD_AGY_LOGIN_FILE", APIKeyHost, oauthAPI, oauthCfg, tokenHost, TarMount, "agy-access-token", KeyFile,
 			"antigravity.google/conversation_id", "mcp_agentyard_"},
 	}
 }
@@ -282,7 +282,7 @@ func credential(in harness.Input, mode string) []harness.Credential {
 		return []harness.Credential{{
 			Env: "GEMINI_API_KEY", Binding: "gemini", Hosts: []string{APIKeyHost},
 			Source: in.Auth.APIKey + " (from mesh.yaml auth)",
-			File:   filepath.Join(in.Home, "secrets", in.Name+".gemini-api-key"),
+			File:   filepath.Join(in.Home, "secrets", in.Name+KeyFile),
 			InVM:   "a placeholder; smolvm swaps in the key (x-goog-api-key) on requests to " + APIKeyHost,
 		}}
 	case harness.AuthReuse:
@@ -435,3 +435,6 @@ func shellQuote(s string) string {
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
+
+// KeyFile is the suffix of an agent's API key file in the secrets folder.
+const KeyFile = ".gemini-api-key"

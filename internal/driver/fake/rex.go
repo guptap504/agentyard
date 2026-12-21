@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/harness"
+	_ "github.com/guptap504/agentyard/internal/harness/all" // the harnesses it draws
 )
 
 // Rex is a fake Rex server. Each block shows a Claude-like screen: an input
@@ -250,9 +252,11 @@ func (r *Rex) Capture(_ context.Context, block string) (driver.Capture, error) {
 		lines = append([]string{"⏺ Working on it", rule}, b.dialog...)
 		row, col = 3, 2
 	} else {
-		lines = []string{"⏺ Done.", "", rule, "❯ " + b.box, rule, "  ⏵⏵ bypass permissions on (shift+tab to cycle)"}
-		if slices.Contains(b.argv, "agy") { // agy 1.5.32's box (screen.AgyPrompt)
-			lines = []string{"  DONE.", "", rule, "> " + b.box, rule, "? for shortcuts      Gemini 3.1 Pro · low"}
+		lines = []string{"⏺ Done.", "", rule, harness.Default().Status().Prompt.Mark + " " + b.box, rule, "  ⏵⏵ bypass permissions on (shift+tab to cycle)"}
+		for _, a := range harness.All()[1:] {
+			if slices.Contains(b.argv, a.Info().Binary) { // another harness's box, as agy 1.5.32 draws it
+				lines = []string{"  DONE.", "", rule, a.Status().Prompt.Mark + " " + b.box, rule, "? for shortcuts      Gemini 3.1 Pro · low"}
+			}
 		}
 		row, col = 4, 3+utf8.RuneCountInString(b.box)
 	}
@@ -363,9 +367,10 @@ func (r *Rex) emit(block string, ev driver.Event) {
 
 // --- test controls ---
 
-// Status writes Claude's root OSC 7501 record for the block.
+// Status writes the default harness's (Claude's) root OSC 7501 record
+// for the block.
 func (r *Rex) Status(block, state, msg string) {
-	r.StatusOf(block, "claude-code", state, "", msg)
+	r.StatusOf(block, harness.Default().Status().OSCApp, state, "", msg)
 }
 
 // StatusOf writes another harness's root OSC 7501 record (agy's app is
@@ -379,7 +384,7 @@ func (r *Rex) StatusOf(block, app, state, kind, msg string) {
 // SetStatus sets the block's root record without an event, as a status
 // written while nobody watched (before a broker restart).
 func (r *Rex) SetStatus(block, state string) {
-	r.keepStatus(block, driver.ProgramStatus{App: "claude-code", State: state})
+	r.keepStatus(block, driver.ProgramStatus{App: harness.Default().Status().OSCApp, State: state})
 }
 
 // ClearStatus forgets the block's records, as for a harness that never

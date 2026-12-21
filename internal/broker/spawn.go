@@ -441,10 +441,7 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	if len(how) > 0 {
 		launched += " (" + strings.Join(how, ", ") + ")"
 	}
-	waitFor := "; waiting for its SessionStart hook"
-	if s.Harness == "agy" {
-		waitFor = "; waiting for its first status" // agy fires no hook at launch
-	}
+	waitFor := "; waiting for " + statusText(s, func(t hn.StatusText) string { return t.WaitingFor }) // agy fires no hook at launch: its first status
 	rep.Start(progress.StepHarness, launched+waitFor, map[string]any{"continue": cont, "task": task})
 	b.watch(a, blk.SessionID)
 	if len(s.Windows) > 0 {

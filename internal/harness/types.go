@@ -357,6 +357,9 @@ type Auth struct {
 	Host *HostLogin
 	// KeyHint is the API-key hint in the app ("keychain:anthropic-key").
 	KeyHint string
+	// KeyFile is the suffix of an agent's API key file in the secrets
+	// folder (secrets/<agent><KeyFile>).
+	KeyFile string
 	// Pick is the auth mode an agent gets (and why, when it was a
 	// default), from its spec's and its state dir; nil: the spec's.
 	Pick func(in AuthInput, stateDir string) (mode, note string)
@@ -557,6 +560,8 @@ type StatusText struct {
 	ResumeHint string
 	// Asks is an unisolated agent that asks before each tool use.
 	Asks string
+	// NoLoginHint is what to do when there's no host login to reuse.
+	NoLoginHint string
 }
 
 // --- Context ---
@@ -584,6 +589,10 @@ type Context struct {
 	BackgroundNotice bool // long MCP calls become background tasks
 	// NeverKeys are keys never to send it.
 	NeverKeys []string
+	// Memory is what a new worker gets a snapshot of from its project
+	// agent's state: the folder Rel inside the config home Home (both
+	// relative, slash-separated; Home under the state dir).
+	Memory struct{ Home, Rel string }
 }
 
 // --- UI ---

@@ -17,6 +17,7 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/driver"
+	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -380,7 +381,13 @@ func (b *Broker) workerWorkspace(ctx context.Context, a *agent, s *spec.Spec, p 
 		if err := os.MkdirAll(state, 0o700); err != nil {
 			return p, err
 		}
-		if n := copyMemory(filepath.Join(b.cfg.Dir, "state", s.Name, "claude"), filepath.Join(state, "claude")); n > 0 {
+		n := 0
+		for _, h := range hn.All() {
+			if m := h.Context().Memory; m.Home != "" {
+				n += copyMemory(filepath.Join(b.cfg.Dir, "state", s.Name, filepath.FromSlash(m.Home)), filepath.Join(state, filepath.FromSlash(m.Home)), m.Rel)
+			}
+		}
+		if n > 0 {
 			detail["memory_files"] = n
 		}
 	}
@@ -403,13 +410,12 @@ func (b *Broker) workerWorkspace(ctx context.Context, a *agent, s *spec.Spec, p 
 	return p, nil
 }
 
-// copyMemory copies the project agent's Claude memory (its
-// projects/-workspace/memory/, regular files only, never following a
-// link: the agent's state dir is guest-writable) into a new worker's
-// config dir, as a snapshot discarded with the worker. It returns the
-// number of files copied.
-func copyMemory(fromCfg, toCfg string) int {
-	const rel = "projects/-workspace/memory"
+// copyMemory copies the project agent's harness memory (rel in its
+// config home, Context.Memory: Claude's projects/-workspace/memory/,
+// regular files only, never following a link: the agent's state dir is
+// guest-writable) into a new worker's config dir, as a snapshot
+// discarded with the worker. It returns the number of files copied.
+func copyMemory(fromCfg, toCfg, rel string) int {
 	root, err := os.OpenRoot(fromCfg)
 	if err != nil {
 		return 0

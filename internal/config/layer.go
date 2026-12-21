@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/guptap504/agentyard/internal/harness"
+	_ "github.com/guptap504/agentyard/internal/harness/all" // every adapter
 )
 
 // Opt is a value that a config layer may or may not set, so that resolution
@@ -147,11 +150,23 @@ func (s SSH) On() bool { return len(s.Keys) > 0 }
 // that a folder may not hide: At may not be one of them, or inside the
 // agentyard ones (the first nine), or above any. spec checks they match
 // its own mounts.
-var ReservedMountPaths = []string{"/workspace", "/state", "/peers", "/out", "/opt/agentyard", "/opt/agentyard-trust", "/opt/layers", "/agentyard-agy", "/agentyard-rex",
-	"/", "/bin", "/boot", "/dev", "/etc", "/home", "/home/agent", "/lib", "/lib64", "/opt", "/proc", "/root", "/run", "/sbin", "/sys", "/tmp", "/usr", "/var"}
+var ReservedMountPaths = slices.Concat(
+	[]string{"/workspace", "/state", "/peers", "/out", "/opt/agentyard", "/opt/agentyard-trust", "/opt/layers"},
+	harnessMounts, []string{"/agentyard-rex"},
+	[]string{"/", "/bin", "/boot", "/dev", "/etc", "/home", "/home/agent", "/lib", "/lib64", "/opt", "/proc", "/root", "/run", "/sbin", "/sys", "/tmp", "/usr", "/var"})
+
+// harnessMounts are the paths the harnesses' installs reserve.
+var harnessMounts = func() []string {
+	var out []string
+	for _, a := range harness.All() {
+		ins, _ := a.Install(harness.InstallInput{})
+		out = append(out, ins.Reserved...)
+	}
+	return out
+}()
 
 // agentyardMounts is how many of ReservedMountPaths are agentyard's own.
-const agentyardMounts = 9
+var agentyardMounts = 8 + len(harnessMounts)
 
 // MountAtProblem says what's wrong with at as a mount's place in the
 // sandbox ("" if nothing): it must be an absolute Linux path, and not
@@ -240,8 +255,9 @@ type SecretRef struct {
 
 func (r SecretRef) String() string { return r.Scheme + ":" + r.Name }
 
-// Harnesses agentyard knows. claude and agy have adapters; codex not yet.
-var Harnesses = []string{"claude", "agy", "codex"}
+// Harnesses agentyard knows: those with an adapter, and codex, which has
+// none yet.
+var Harnesses = append(harness.Names(), "codex")
 
 var (
 	lifecycles = []string{"resident", "on-demand", "ephemeral"}

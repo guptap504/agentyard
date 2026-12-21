@@ -48,7 +48,11 @@ func specMsg(s *spec.Spec, p *spec.Plan) string {
 	if p.Isolation == spec.IsolationNone {
 		perm := permissionsOf(s, p)
 		if perm == config.PermDefault {
-			perm += ": Claude asks before each tool use (with no sandbox, skip needs permissions: skip in the spec)"
+			who := s.Harness
+			if a, ok := hn.Get(s.Harness); ok {
+				who = a.Info().Label
+			}
+			perm += ": " + who + " asks before each tool use (with no sandbox, skip needs permissions: skip in the spec)"
 		}
 		return fmt.Sprintf("%s, %s, on this machine without a sandbox, permissions %s", s.Harness, model, perm)
 	}

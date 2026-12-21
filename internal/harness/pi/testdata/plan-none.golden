@@ -1,0 +1,268 @@
+{
+  "api_key": {
+    "auth_mode": "api_key",
+    "credentials": [
+      {
+        "env": "ANTHROPIC_API_KEY",
+        "hosts": [
+          "api.anthropic.com"
+        ],
+        "source": "env:PI_IT_KEY (from mesh.yaml auth)",
+        "file": "$HOME/secrets/a.pi-api-key",
+        "in_vm": "a placeholder; the daemon's swap proxy swaps in the Anthropic key on requests to api.anthropic.com",
+        "prefix": "sk-ant-api03-"
+      }
+    ],
+    "files": [
+      {
+        "Rel": "settings.json",
+        "Merge": "replace",
+        "Purpose": "merged: quiet start, pi update made inert",
+        "Content": "{\n  \"collapseChangelog\": true,\n  \"quietStartup\": true,\n  \"selfUpdateCommand\": [\n    \"true\"\n  ]\n}\n"
+      },
+      {
+        "Rel": "mcp.json",
+        "Merge": "replace",
+        "Purpose": "MCP servers: agentyard (its tools declared to the model, progress resets the hour's timeout) and the spec's",
+        "Content": "{\n  \"mcpServers\": {\n    \"agentyard\": {\n      \"args\": [\n        \"guest\",\n        \"mcp\"\n      ],\n      \"command\": \"/opt/agentyard/bin/agentyard\",\n      \"description\": \"agentyard: your peer agents and a2a tasks\",\n      \"env\": {\n        \"AGENTYARD_HARNESS\": \"pi\"\n      },\n      \"exposure\": \"direct\",\n      \"timeout\": 3600\n    }\n  }\n}\n"
+      },
+      {
+        "Rel": "extensions/agentyard.ts",
+        "Merge": "replace",
+        "Purpose": "agentyard's extension: pi's events to agentyard, the brief into the conversation, and a question before each tool that writes or runs (pi has no permission prompts)"
+      },
+      {
+        "Rel": "auth.json",
+        "Merge": "replace",
+        "Purpose": "anthropic: ${ANTHROPIC_API_KEY}, the placeholder from the environment (a stored login would beat the variable)",
+        "Content": "{\n  \"anthropic\": {\n    \"key\": \"${ANTHROPIC_API_KEY}\",\n    \"type\": \"api_key\"\n  }\n}\n"
+      }
+    ],
+    "launch": [
+      "pi",
+      "--model",
+      "anthropic/claude-sonnet-5-5",
+      "--",
+      "\u003cenvelope\u003e"
+    ],
+    "continue": [
+      "--continue"
+    ],
+    "keep": [
+      "PI_CODING_AGENT_DIR",
+      "AGENTYARD_PI_TOKEN",
+      "PI_OFFLINE",
+      "PI_SKIP_VERSION_CHECK",
+      "PI_PROGRAM_STATUS",
+      "ANTHROPIC_API_KEY",
+      "OPENAI_API_KEY",
+      "GEMINI_API_KEY"
+    ]
+  },
+  "api_key-openai": {
+    "auth_mode": "api_key",
+    "credentials": [
+      {
+        "env": "OPENAI_API_KEY",
+        "hosts": [
+          "api.openai.com"
+        ],
+        "source": "env:PI_IT_KEY (from mesh.yaml auth)",
+        "file": "$HOME/secrets/a.pi-api-key",
+        "in_vm": "a placeholder; the daemon's swap proxy swaps in the OpenAI key on requests to api.openai.com",
+        "prefix": "sk-"
+      }
+    ],
+    "files": [
+      {
+        "Rel": "settings.json",
+        "Merge": "replace",
+        "Purpose": "merged: quiet start, pi update made inert",
+        "Content": "{\n  \"collapseChangelog\": true,\n  \"quietStartup\": true,\n  \"selfUpdateCommand\": [\n    \"true\"\n  ]\n}\n"
+      },
+      {
+        "Rel": "mcp.json",
+        "Merge": "replace",
+        "Purpose": "MCP servers: agentyard (its tools declared to the model, progress resets the hour's timeout) and the spec's",
+        "Content": "{\n  \"mcpServers\": {\n    \"agentyard\": {\n      \"args\": [\n        \"guest\",\n        \"mcp\"\n      ],\n      \"command\": \"/opt/agentyard/bin/agentyard\",\n      \"description\": \"agentyard: your peer agents and a2a tasks\",\n      \"env\": {\n        \"AGENTYARD_HARNESS\": \"pi\"\n      },\n      \"exposure\": \"direct\",\n      \"timeout\": 3600\n    }\n  }\n}\n"
+      },
+      {
+        "Rel": "extensions/agentyard.ts",
+        "Merge": "replace",
+        "Purpose": "agentyard's extension: pi's events to agentyard, the brief into the conversation, and a question before each tool that writes or runs (pi has no permission prompts)"
+      },
+      {
+        "Rel": "auth.json",
+        "Merge": "replace",
+        "Purpose": "openai: ${OPENAI_API_KEY}, the placeholder from the environment (a stored login would beat the variable)",
+        "Content": "{\n  \"openai\": {\n    \"key\": \"${OPENAI_API_KEY}\",\n    \"type\": \"api_key\"\n  }\n}\n"
+      }
+    ],
+    "launch": [
+      "pi",
+      "--model",
+      "openai/gpt-5.5",
+      "--",
+      "\u003cenvelope\u003e"
+    ],
+    "continue": [
+      "--continue"
+    ],
+    "keep": [
+      "PI_CODING_AGENT_DIR",
+      "AGENTYARD_PI_TOKEN",
+      "PI_OFFLINE",
+      "PI_SKIP_VERSION_CHECK",
+      "PI_PROGRAM_STATUS",
+      "ANTHROPIC_API_KEY",
+      "OPENAI_API_KEY",
+      "GEMINI_API_KEY"
+    ]
+  },
+  "default": {
+    "auth_mode": "login",
+    "auth_note": "default: no fresh pi login on the host, so log in once in the agent's pane (/login); or set auth: { pi: { api_key: keychain:\u003cservice\u003e } }",
+    "credentials": [],
+    "files": [
+      {
+        "Rel": "settings.json",
+        "Merge": "replace",
+        "Purpose": "merged: quiet start, pi update made inert",
+        "Content": "{\n  \"collapseChangelog\": true,\n  \"quietStartup\": true,\n  \"selfUpdateCommand\": [\n    \"true\"\n  ]\n}\n"
+      },
+      {
+        "Rel": "mcp.json",
+        "Merge": "replace",
+        "Purpose": "MCP servers: agentyard (its tools declared to the model, progress resets the hour's timeout) and the spec's",
+        "Content": "{\n  \"mcpServers\": {\n    \"agentyard\": {\n      \"args\": [\n        \"guest\",\n        \"mcp\"\n      ],\n      \"command\": \"/opt/agentyard/bin/agentyard\",\n      \"description\": \"agentyard: your peer agents and a2a tasks\",\n      \"env\": {\n        \"AGENTYARD_HARNESS\": \"pi\"\n      },\n      \"exposure\": \"direct\",\n      \"timeout\": 3600\n    }\n  }\n}\n"
+      },
+      {
+        "Rel": "extensions/agentyard.ts",
+        "Merge": "replace",
+        "Purpose": "agentyard's extension: pi's events to agentyard, the brief into the conversation, and a question before each tool that writes or runs (pi has no permission prompts)"
+      },
+      {
+        "Rel": "AGENTS.md",
+        "Merge": "replace",
+        "Purpose": "the spec's instructions (pi reads its agent dir's AGENTS.md in every folder; the repo's own is still read)",
+        "Content": "\u003c!-- agentyard: rendered from the agent spec's instructions at every start; edits here are overwritten --\u003e\nAnswer tersely."
+      }
+    ],
+    "launch": [
+      "pi",
+      "--",
+      "\u003cenvelope\u003e"
+    ],
+    "continue": [
+      "--continue"
+    ],
+    "keep": [
+      "PI_CODING_AGENT_DIR",
+      "AGENTYARD_PI_TOKEN",
+      "PI_OFFLINE",
+      "PI_SKIP_VERSION_CHECK",
+      "PI_PROGRAM_STATUS",
+      "ANTHROPIC_API_KEY",
+      "OPENAI_API_KEY",
+      "GEMINI_API_KEY"
+    ]
+  },
+  "login": {
+    "auth_mode": "login",
+    "credentials": [],
+    "files": [
+      {
+        "Rel": "settings.json",
+        "Merge": "replace",
+        "Purpose": "merged: quiet start, pi update made inert",
+        "Content": "{\n  \"collapseChangelog\": true,\n  \"quietStartup\": true,\n  \"selfUpdateCommand\": [\n    \"true\"\n  ]\n}\n"
+      },
+      {
+        "Rel": "mcp.json",
+        "Merge": "replace",
+        "Purpose": "MCP servers: agentyard (its tools declared to the model, progress resets the hour's timeout) and the spec's",
+        "Content": "{\n  \"mcpServers\": {\n    \"agentyard\": {\n      \"args\": [\n        \"guest\",\n        \"mcp\"\n      ],\n      \"command\": \"/opt/agentyard/bin/agentyard\",\n      \"description\": \"agentyard: your peer agents and a2a tasks\",\n      \"env\": {\n        \"AGENTYARD_HARNESS\": \"pi\"\n      },\n      \"exposure\": \"direct\",\n      \"timeout\": 3600\n    }\n  }\n}\n"
+      },
+      {
+        "Rel": "extensions/agentyard.ts",
+        "Merge": "replace",
+        "Purpose": "agentyard's extension: pi's events to agentyard, the brief into the conversation, and a question before each tool that writes or runs (pi has no permission prompts)"
+      }
+    ],
+    "launch": [
+      "pi",
+      "--",
+      "\u003cenvelope\u003e"
+    ],
+    "continue": [
+      "--continue"
+    ],
+    "keep": [
+      "PI_CODING_AGENT_DIR",
+      "AGENTYARD_PI_TOKEN",
+      "PI_OFFLINE",
+      "PI_SKIP_VERSION_CHECK",
+      "PI_PROGRAM_STATUS",
+      "ANTHROPIC_API_KEY",
+      "OPENAI_API_KEY",
+      "GEMINI_API_KEY"
+    ]
+  },
+  "reuse": {
+    "auth_mode": "reuse",
+    "credentials": [
+      {
+        "env": "AGENTYARD_PI_TOKEN",
+        "hosts": [
+          "api.anthropic.com"
+        ],
+        "source": "the host's pi Anthropic login (.pi/agent/auth.json): access token only, never the refresh token; renewed on the host",
+        "file": "$HOME/secrets/pi-access-token",
+        "in_vm": "a placeholder (auth.json's anthropic key is sk-ant-oat01-${AGENTYARD_PI_TOKEN}); the daemon's swap proxy swaps in the token on requests to api.anthropic.com"
+      }
+    ],
+    "files": [
+      {
+        "Rel": "settings.json",
+        "Merge": "replace",
+        "Purpose": "merged: quiet start, pi update made inert",
+        "Content": "{\n  \"collapseChangelog\": true,\n  \"quietStartup\": true,\n  \"selfUpdateCommand\": [\n    \"true\"\n  ]\n}\n"
+      },
+      {
+        "Rel": "mcp.json",
+        "Merge": "replace",
+        "Purpose": "MCP servers: agentyard (its tools declared to the model, progress resets the hour's timeout) and the spec's",
+        "Content": "{\n  \"mcpServers\": {\n    \"agentyard\": {\n      \"args\": [\n        \"guest\",\n        \"mcp\"\n      ],\n      \"command\": \"/opt/agentyard/bin/agentyard\",\n      \"description\": \"agentyard: your peer agents and a2a tasks\",\n      \"env\": {\n        \"AGENTYARD_HARNESS\": \"pi\"\n      },\n      \"exposure\": \"direct\",\n      \"timeout\": 3600\n    }\n  }\n}\n"
+      },
+      {
+        "Rel": "extensions/agentyard.ts",
+        "Merge": "replace",
+        "Purpose": "agentyard's extension: pi's events to agentyard, the brief into the conversation, and a question before each tool that writes or runs (pi has no permission prompts)"
+      },
+      {
+        "Rel": "auth.json",
+        "Merge": "replace",
+        "Purpose": "anthropic: sk-ant-oat01-${AGENTYARD_PI_TOKEN}, the placeholder from the environment (no token, no refresh token)",
+        "Content": "{\n  \"anthropic\": {\n    \"key\": \"sk-ant-oat01-${AGENTYARD_PI_TOKEN}\",\n    \"type\": \"api_key\"\n  }\n}\n"
+      }
+    ],
+    "launch": [
+      "pi",
+      "--",
+      "\u003cenvelope\u003e"
+    ],
+    "continue": [
+      "--continue"
+    ],
+    "keep": [
+      "PI_CODING_AGENT_DIR",
+      "AGENTYARD_PI_TOKEN",
+      "PI_OFFLINE",
+      "PI_SKIP_VERSION_CHECK",
+      "PI_PROGRAM_STATUS",
+      "ANTHROPIC_API_KEY",
+      "OPENAI_API_KEY",
+      "GEMINI_API_KEY"
+    ]
+  }
+}

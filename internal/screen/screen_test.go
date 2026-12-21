@@ -107,6 +107,32 @@ func TestVTCaptures(t *testing.T) {
 	}
 }
 
+// Claude Code writes the conversation's title into the box's top border;
+// the box is still there (it read as a dialog, so the agent showed as
+// blocked and messages weren't typed in).
+func TestTitledBox(t *testing.T) {
+	top := strings.Repeat("─", 100) + " Fix the login bug ─"
+	screen := []string{"⏺ Done.", "", "  ⎿  the tests pass", "", top, "❯ ", rule, "  ⏸ manual mode on · ? for shortcuts"}
+	if got := classifyVT(vt(3, screen, 6, 3), len(screen)); got.Box != state.BoxEmpty {
+		t.Fatalf("empty box with a title: %+v", got)
+	}
+	screen[5] = "❯ hello there"
+	if got := classifyVT(vt(0, screen, 6, 16), len(screen)); got.Box != state.BoxText || got.Text != "hello there" {
+		t.Fatalf("typed text with a title: %+v", got)
+	}
+	// Lines that only look a bit like a border aren't one.
+	for _, l := range []string{
+		"──" + strings.Repeat("x", 30) + "─",                           // no spaces round the label
+		"──── a │ b ────────────────────────",                          // a table
+		"text ───────────────────────────────",                         // doesn't start with the line
+		strings.Repeat("─", 20) + " a ─── b " + strings.Repeat("─", 5), // two labels
+	} {
+		if isRule(l) {
+			t.Errorf("isRule(%q) = true", l)
+		}
+	}
+}
+
 func TestSplitCursor(t *testing.T) {
 	rest, row, col := SplitCursor("a\nb\x1b[38;3H\n")
 	if rest != "a\nb" || row != 38 || col != 3 {

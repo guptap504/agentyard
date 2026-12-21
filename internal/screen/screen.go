@@ -135,11 +135,18 @@ func ClassifyWith(p Prompt, capture string, rows, cursorRow, cursorCol int) Resu
 	return Result{Box: state.BoxEmpty, Hint: strings.TrimSpace(hint.String())}
 }
 
+// isRule reports whether a line is one of the input box's borders: a
+// line of ─, which may have a label in it (Claude Code writes the
+// conversation's title into the top one: "──── Fix the login bug ─").
 func isRule(t string) bool {
-	if len([]rune(t)) < 20 {
+	if len([]rune(t)) < 20 || !strings.HasPrefix(t, "──") || !strings.HasSuffix(t, "─") {
 		return false
 	}
-	return strings.Trim(t, "─") == ""
+	if strings.Trim(t, "─") == "" {
+		return true
+	}
+	label := strings.Trim(t, "─")
+	return strings.HasPrefix(label, " ") && strings.HasSuffix(label, " ") && !strings.ContainsAny(label, "─│┼╭╮╰╯")
 }
 
 type cell struct {

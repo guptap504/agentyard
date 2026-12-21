@@ -1,0 +1,585 @@
+package harness
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// Isolations, as mesh.yaml spells them (config.Isolation*).
+const (
+	IsolationVM        = "vm"
+	IsolationGVisor    = "gvisor"
+	IsolationContainer = "devcontainer"
+	IsolationNone      = "none"
+)
+
+// Permission modes, as mesh.yaml spells them (config.Perm*).
+const (
+	PermSkip    = "skip"
+	PermDefault = "default"
+	PermAllow   = "allow"
+)
+
+// Auth modes (spec.Auth*).
+const (
+	AuthReuse  = "reuse"
+	AuthAPIKey = "api_key"
+	AuthLogin  = "login"
+	// AuthHost is an unisolated agent's: the account's own harness.
+	AuthHost = "host"
+)
+
+// Envelope is the placeholder for the first prompt, the last argument of
+// a launch. The broker replaces it with the message's envelope, or drops
+// it (and the prompt flag before it) when there's no message.
+const Envelope = "<envelope>"
+
+// --- Info ---
+
+// Info is what a harness is.
+type Info struct {
+	Name   string // the spec's harness: lower case, one word
+	Label  string // its product name, in lists and titles
+	Short  string // its name in a sentence ("the host … login")
+	Binary string // the command it runs as
+	Detail string // one line for the harness picker
+	Vendor string // whose it is, for hints
+	// Rank orders the registry: the lowest is the default harness.
+	Rank int
+	// Version is the pinned version a spec gets when it names none.
+	Version string
+	// Artifacts are its pinned downloads by version, then "os/arch".
+	Artifacts map[string]map[string]Artifact
+	// Models are what the app offers; the first is its own default.
+	Models []Model
+	// Isolations it runs in (IsolationVM, …); HostOS are the operating
+	// systems it runs on unisolated.
+	Isolations []string
+	HostOS     []string
+	// PromptFlag, if any, goes right before the first prompt on its
+	// command line (agy's -i).
+	PromptFlag string
+	// Tokens are the strings only its adapter may name (its name, binary,
+	// config variables, API hosts, …): the no-names test looks for them
+	// everywhere else.
+	Tokens []string
+}
+
+// Artifact is one pinned download.
+type Artifact struct {
+	URL    string
+	Name   string // its file name
+	SHA256 string
+}
+
+// Model is one choice of model.
+type Model struct {
+	ID     string // "" is the harness's own default
+	Label  string
+	Detail string
+}
+
+// --- Install ---
+
+// InstallInput is what an install depends on.
+type InstallInput struct {
+	Version string
+	Arch    string // the guest's GOARCH
+}
+
+// Install says how the harness gets into a sandbox or onto a host.
+type Install struct {
+	// Template is the init.sh part (sh, as root, once) that installs it
+	// into a template ("" when it can't be).
+	Template string
+	// Env is baked into the template and set at create: self-update and
+	// telemetry off, so it never moves from its pin.
+	Env []string
+	// Cleanup are paths a template build removes when it's done (what an
+	// install leaves in a home).
+	Cleanup []string
+	// Reserved are sandbox paths the install mounts or uses: no spec
+	// mount may take them.
+	Reserved []string
+	// Layer is its tool layer, when an exact version can be one.
+	Layer *Layer
+	// Host installs it on a host for unisolated agents (setup).
+	Host *HostInstall
+}
+
+// Layer is a tool layer's recipe (internal/layer): sh run as root with $L
+// the empty folder to fill and $ARCH the guest's GOARCH.
+type Layer struct {
+	Title   string
+	Version string // a regexp an exact version matches
+	Fill    func(version, arch string) string
+	Bin     []string
+	Env     []string
+	Hosts   []string
+}
+
+// HostInstall is setup's install of the harness for agents that run on
+// the host (isolation: none).
+type HostInstall struct {
+	Version string // the version setup installs when it isn't there
+	// Script and WinScript install it as the user (sh with $1 the
+	// version; PowerShell); Via names the installer in messages.
+	Script, WinScript string
+	Via, WinVia       string
+	// Local is where its installer puts it, under the user's home.
+	Local string
+	// Link is how setup names it in runtime/bin.
+	Link string
+}
+
+// --- Configure ---
+
+// Input is everything a plan knows that a harness's config depends on.
+type Input struct {
+	Name    string // the agent's name: per-agent files are named after it
+	Address string
+	Home    string // the agentyard home
+	// StateDir is the agent's state dir on the host; GuestState where the
+	// harness sees it (/state in a sandbox, StateDir unisolated).
+	StateDir, GuestState string
+	// Workdir is where the harness works: /workspace (or an
+	// orchestrator's home) in a sandbox, the project folder unisolated.
+	Workdir  string
+	Project  string // the project's folder on the host
+	UserHome string
+	// Isolation is one of the Isolation* constants; Sandbox names it in
+	// sentences ("a dev container").
+	Isolation, Sandbox string
+	OS                 string // the host's GOOS
+	Version            string // the harness version
+	Model              string
+	Permissions        Permissions
+	Session            string // resume or fresh
+	Instructions       string
+	// Agentyard is agentyard's own MCP server; MCP the spec's.
+	Agentyard MCPServer
+	MCP       []MCPServer
+	// HookExe names agentyard in a hook command line (shell-quoted).
+	HookExe string
+	// HostBinary is the harness binary setup linked for unisolated agents
+	// ("" when there's none: the bare binary name).
+	HostBinary string
+	// HasConversation: the state dir holds a conversation (spec's
+	// HasConversation), so session: resume continues it.
+	HasConversation bool
+	Auth            AuthInput
+}
+
+// Permissions is the spec's permission policy.
+type Permissions struct {
+	Mode  string // PermSkip, PermDefault or PermAllow
+	Allow []string
+}
+
+// MCPServer is one MCP server: a command, or a URL.
+type MCPServer struct {
+	Name    string
+	Command []string
+	URL     string
+	Env     map[string]string
+}
+
+// AuthInput is the spec's auth for the harness.
+type AuthInput struct {
+	Mode    string // AuthReuse, AuthAPIKey or AuthLogin
+	Default bool   // mesh.yaml names no mode, so the harness's default applies
+	Forward bool   // a login forwarded from the machine you work on
+	APIKey  string // the key's reference ("keychain:…"), for messages
+	// OwnLogin: this account has a login of the harness's own
+	// (unisolated agents use it).
+	OwnLogin bool
+	// HostLogin says whether the host has a fresh login of this harness
+	// (asked only when a default needs it).
+	HostLogin func() bool
+}
+
+// Config is the plan for one start.
+type Config struct {
+	Home  Home
+	Files []File
+	// Env is the sandbox environment the harness needs, set at create
+	// after agentyard's own.
+	Env    []string
+	Launch Launch
+	// Credentials are its secret bindings: placeholders in the sandbox.
+	Credentials []Credential
+	Egress      []string // hosts it needs, ahead of the spec's
+	// AuthMode and AuthNote are the auth it gets and why, when that isn't
+	// the spec's own.
+	AuthMode, AuthNote string
+	// HostUnset are variables an unisolated agent's launch unsets.
+	HostUnset []string
+	// Continues: the launch continues the last conversation.
+	Continues bool
+}
+
+// Home is where the harness keeps its config: Host on the host, Guest in
+// the sandbox, and Env the variable that points it there ("" when the
+// install links it instead).
+type Home struct {
+	Host, Guest string
+	Env         string
+}
+
+// File is one file rendered before a start. Rel is its path under the
+// config home; Merge says how it joins what's there.
+type File struct {
+	Path    string
+	Rel     string
+	Purpose string
+	Content string
+	Merge   string
+}
+
+// Merge rules.
+const (
+	MergeReplace = "replace" // written as rendered
+	MergeKeys    = "keys"    // agentyard's keys replace those in the file; the rest stays
+	MergeLogin   = "login"   // the placeholder login, written at spawn
+	MergeOwned   = "owned"   // agentyard's own file: removed when no longer rendered
+)
+
+// Launch is the harness command line.
+type Launch struct {
+	// Argv ends with Envelope (after PromptFlag, when it takes one).
+	Argv []string
+	// Continue is what continues the last conversation, appended to
+	// Argv (before the envelope).
+	Continue []string
+	// PromptFlag goes right before the envelope: no envelope, no flag.
+	PromptFlag string
+	// Keep are the variables a login shell may not change for it.
+	Keep []string
+}
+
+// Credential is one secret binding (§6).
+type Credential struct {
+	Env     string
+	Binding string // the --credential binding's name
+	Hosts   []string
+	Source  string
+	File    string
+	InVM    string
+	// Prefix starts the placeholder, so it looks like the real thing to a
+	// harness that checks.
+	Prefix string
+	// InEnvFile: a container's env file carries its placeholder (it isn't
+	// rendered into a config file instead).
+	InEnvFile bool
+	// HostLogin: it holds the reused host login of the harness (creds
+	// projects it); otherwise it's an API key.
+	HostLogin bool
+}
+
+// --- Render ---
+
+// Dir is the harness's config home as Render writes it: every path is
+// relative and stays inside (a guest-planted symlink is never followed),
+// and every write is atomic and private.
+type Dir interface {
+	// Read reads a regular file; ok is false when there's none.
+	Read(rel string) (b []byte, ok bool, err error)
+	// Write writes a file, making its folders (replacing a non-folder in
+	// the way).
+	Write(rel string, b []byte) error
+	// Remove removes a file; a missing one is no error.
+	Remove(rel string) error
+	Rename(from, to string) error
+	// MkdirAll makes a folder path, replacing a non-folder in the way (a
+	// guest-planted symlink or file).
+	MkdirAll(rel string) error
+}
+
+// RenderInput is what Render needs at spawn.
+type RenderInput struct {
+	AuthMode    string
+	Credentials int
+	Workdir     string
+	// Placeholder reads the credential placeholder (from the VM, or the
+	// swap proxy's).
+	Placeholder func() (string, error)
+	// Login reads the projected host login's non-secret fields.
+	Login func() (LoginMeta, error)
+	Now   time.Time
+}
+
+// LoginMeta is the non-secret part of a host login, in the field names of
+// the harnesses' own records. Times are epoch milliseconds.
+type LoginMeta struct {
+	ExpiresAt              int64    `json:"expiresAt,omitempty"`
+	RefreshTokenExpiresAt  int64    `json:"refreshTokenExpiresAt,omitempty"`
+	Scopes                 []string `json:"scopes,omitempty"`
+	SubscriptionType       string   `json:"subscriptionType,omitempty"`
+	SubscriptionTypeSource string   `json:"subscriptionTypeSource,omitempty"`
+	RateLimitTier          string   `json:"rateLimitTier,omitempty"`
+	// How the login was made and whose it is (agy's token record).
+	AuthMethod string `json:"auth_method,omitempty"`
+	TokenType  string `json:"token_type,omitempty"`
+	Email      string `json:"id_token_email,omitempty"`
+	// Via says where a login came from when it isn't this machine's own:
+	// "prashants-mac" for one forwarded over the link (agentyard's own).
+	Via string `json:"agentyard_via,omitempty"`
+}
+
+// Expires is when the access token expires (zero if unknown).
+func (m LoginMeta) Expires() time.Time { return msTime(m.ExpiresAt) }
+
+// LoginEnds is the login's hard end, when the host must log in again
+// (zero if unknown).
+func (m LoginMeta) LoginEnds() time.Time { return msTime(m.RefreshTokenExpiresAt) }
+
+func msTime(ms int64) time.Time {
+	if ms == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms)
+}
+
+// --- Auth ---
+
+// Auth is how the harness authenticates.
+type Auth struct {
+	Modes   []string
+	Default string
+	// Forward: its login can be forwarded between linked machines.
+	Forward bool
+	// SwapHosts are every host one of its credentials may be swapped in
+	// for (the swap proxy's CA is constrained to them).
+	SwapHosts []string
+	// Host is where the host keeps the harness's own login; nil when it
+	// can't be reused.
+	Host *HostLogin
+	// KeyHint is the API-key hint in the app ("keychain:anthropic-key").
+	KeyHint string
+	// Pick is the auth mode an agent gets (and why, when it was a
+	// default), from its spec's and its state dir; nil: the spec's.
+	Pick func(in AuthInput, stateDir string) (mode, note string)
+}
+
+// HostLogin is the host's own login of a harness, which agents reuse.
+type HostLogin struct {
+	// Token is the projected access token's file name under
+	// <home>/secrets (its non-secret fields go beside it, .meta.json).
+	Token string
+	// Keychain is the macOS Keychain item holding it.
+	Keychain Keychain
+	// File is the login's file under the user's home where there's no
+	// Keychain (Linux, Windows): "" when it has none.
+	File string
+	// EnvFile names a variable that points at a login file someone else
+	// keeps fresh (dev and tests).
+	EnvFile string
+	// Parse reads a login (the Keychain value or File's contents), never
+	// decoding a refresh token.
+	Parse func(b []byte) (Login, error)
+	// ParseDev reads EnvFile's file at path ("" for Parse on its bytes).
+	ParseDev func(path string) (Login, error)
+	// Margin is how long before expiry a refresher looks for a newer
+	// token (0: the default); Fresh how much life a token needs to count
+	// as a fresh login for a default (0: no default depends on it).
+	Margin, Fresh time.Duration
+	// Text is what users read about it.
+	Text LoginText
+	// Detail is added to the progress detail of a reused login.
+	Detail map[string]any
+}
+
+// Keychain is a macOS Keychain item.
+type Keychain struct{ Service, Account string }
+
+// Login is a host login reduced to what an agent may use.
+type Login struct {
+	AccessToken string
+	LoginMeta
+}
+
+// LoginText is what users read about a harness's host login. Each is
+// printed as is, %s filled where it says.
+type LoginText struct {
+	Reusing string // "reusing the host … login"
+	Renew   string // how the token is renewed
+	// Forwarded is a forwarded token's (%s the machine), RenewVia its
+	// renewal (%s the machine).
+	Forwarded, RenewVia string
+	Ending              string // the login itself ends (%s the time)
+	Stale, StaleVia     string // nothing refreshed it (StaleVia: %s the machine)
+	// StaleIfExpired: an expired token is told as Stale too.
+	StaleIfExpired bool
+	// NoSource is the error with no source configured (%w ErrNoLogin).
+	NoSource string
+	// KeychainHint and FileHint follow a missing Keychain item or file.
+	KeychainHint, FileHint string
+	// NoReuse wraps a failed reuse's error (%w).
+	NoReuse string
+	// Login is an agent that logs in itself (login mode).
+	Login string
+	// NoHostLogin is an unisolated agent's with no login to reuse or
+	// forward (%s the error): it asks for its own.
+	NoHostLogin string
+	// Notice is the daemon's notice for a stale login (%s the time), and
+	// NoticeEnds for a login ending (%s the time).
+	Notice, NoticeEnds string
+}
+
+// --- Events ---
+
+// EventKind is a neutral event.
+type EventKind string
+
+const (
+	Ready              EventKind = "ready"         // it's up and taking prompts
+	SessionStart       EventKind = "session_start" // a session started (Source says how)
+	PromptSubmitted    EventKind = "prompt"        // it took a prompt (Prompt)
+	ToolStart          EventKind = "tool_start"
+	ToolEnd            EventKind = "tool_end"
+	PermissionAsked    EventKind = "permission" // a permission prompt is up
+	PermissionAnswered EventKind = "permission_answered"
+	Question           EventKind = "question" // a question or form is up
+	// Busy is any other sign it's working (a model call).
+	Busy     EventKind = "busy"
+	TurnEnd  EventKind = "turn_end" // Background: work still running
+	IdleNote EventKind = "idle"     // it says it's been idle a while
+	Compact  EventKind = "compact"
+	// Interrupted: the turn was cut short (Esc, Ctrl-C, a denial).
+	Interrupted EventKind = "interrupted"
+	SessionEnd  EventKind = "session_end"
+	Error       EventKind = "error" // the turn failed
+	// Other changes no state, but proves the harness is running.
+	Other EventKind = "other"
+)
+
+// Event is one neutral event, from a harness's hook or plugin.
+type Event struct {
+	Kind EventKind `json:"kind"`
+	// Name is the harness's own name for it, for the audit log.
+	Name string `json:"name"`
+	// Subagent: it's a subagent's, which never changes the main state.
+	Subagent  bool   `json:"subagent,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	// Source is how a session started: startup, resume, clear, compact,
+	// osc (by its status).
+	Source string `json:"source,omitempty"`
+	Prompt string `json:"prompt,omitempty"` // PromptSubmitted
+	// Background is how much work keeps it busy after TurnEnd.
+	Background int `json:"background,omitempty"`
+	// Late: a late notice of a prompt (PermissionAsked, Question): only
+	// if nothing has answered it since.
+	Late bool `json:"late,omitempty"`
+	// Compact: Manual (asked for), Done (finished).
+	Manual bool `json:"manual,omitempty"`
+	Done   bool `json:"done,omitempty"`
+	// SessionEnd: Reason as the harness says it; Continues (a new session
+	// follows at once), UserExit (the user quit).
+	Reason    string `json:"reason,omitempty"`
+	Continues bool   `json:"continues,omitempty"`
+	UserExit  bool   `json:"user_exit,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Tool      string `json:"tool,omitempty"`
+}
+
+// Events is how the harness reports what it does.
+type Events struct {
+	// Hooks are the events agentyard registers a hook for.
+	Hooks []string
+	// Translate turns one raw event (its name, "" for the input's own, and
+	// its JSON input) into neutral events. It never fails: an input it
+	// can't read gives the events its name alone says.
+	Translate func(event string, raw json.RawMessage) (name string, evs []Event)
+	// Reply is what a hook prints, given the broker's brief and
+	// instructions ("" when none); Always: it prints even when the broker
+	// can't be reached (a hook that must answer).
+	Reply  func(event, brief, instructions string) string
+	Always bool
+	// Command is the hook command line for event (exe names agentyard).
+	Command func(exe, event string) string
+}
+
+// --- Status ---
+
+// Status is how the harness shows its state on its terminal.
+type Status struct {
+	// OSCApp is the app of its own OSC 7501 status record ("" for none).
+	OSCApp string
+	// Title reads a status from its window title (nil: none).
+	Title func(title string) (state string, ok bool)
+	// Prompt is its input box's first line.
+	Prompt Prompt
+	// ReadyByStatus: no hook fires at launch, so its first status stands
+	// for SessionStart.
+	ReadyByStatus bool
+	// BlocksAlone: it has no blocking hook, so its own status alone says
+	// blocked (and every dialog is reported as blocked).
+	BlocksAlone bool
+	// Process is its process name in the sandbox.
+	Process string
+	Text    StatusText
+}
+
+// Prompt is how a harness draws its input box's first line: Mark, a
+// space, the input; the cursor at CursorCol (1-based) when it's empty.
+type Prompt struct {
+	Mark      string
+	CursorCol int
+}
+
+// StatusText is what users read about its start.
+type StatusText struct {
+	WaitingFor string // "its SessionStart hook"
+	UpByStatus string // the harness step when its status says it's up
+	// FirstRun says an unisolated harness is waiting on its first-run
+	// screens (Hint: what to do).
+	FirstRun, FirstRunHint string
+	// AuthBlocked is it at its sign-in screen (Hint: what to do, %s the
+	// agent's address).
+	AuthBlocked, AuthBlockedHint string
+	// ResumeHint is how to open an older conversation.
+	ResumeHint string
+	// Asks is an unisolated agent that asks before each tool use.
+	Asks string
+}
+
+// --- Context ---
+
+// Context is how agentyard's brief, instructions and tools reach it.
+type Context struct {
+	// InstructionsByHook: the spec's instructions go in through the
+	// SessionStart hook's reply (Events.Reply), not a file.
+	InstructionsByHook bool
+	// Brief rewrites the brief in its terms (nil: as is).
+	Brief func(brief string) string
+	// ToolName is the name the model sees for an agentyard tool.
+	ToolName func(tool string) string
+	// Tools patches the agentyard tool descriptions (nil: as written).
+	Tools func(name, desc string, schema []byte) (string, []byte)
+	// MCPInstructions replaces the MCP server's instructions ("": keep).
+	MCPInstructions string
+	// WaitCap caps a2a_send_task(wait=true) (0: no cap of its own).
+	WaitCap time.Duration
+	// ToolUseMeta is the MCP _meta key carrying its tool-use id; Meta the
+	// harness's other _meta key that identifies a call (and IDPrefix what
+	// its value is given).
+	ToolUseMeta      string
+	Meta, IDPrefix   string
+	BackgroundNotice bool // long MCP calls become background tasks
+	// NeverKeys are keys never to send it.
+	NeverKeys []string
+}
+
+// --- UI ---
+
+// UI is what the app and CLI show for it.
+type UI struct {
+	// LoginFile is its login's file under the user's home, which a probe
+	// of another machine looks for ("" for none).
+	LoginFile string
+	// Sandboxed is its line under the harness picker when it runs only in
+	// a sandbox ("": none).
+	Sandboxed string
+	// Where is the note on an unisolated agent of it (%s the host).
+	Where string
+}

@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // IsolationNone is an agent with no sandbox: it runs on the host itself,
@@ -55,20 +55,24 @@ func HostPermissions(s *Spec) string {
 }
 
 // PlanHost is PlanSpawn for a machine with no sandbox. The agent is this
-// account's own Claude, in the project folder, in the project's Rex
+// account's own harness, in the project folder, in the project's Rex
 // session on this host: it uses the account's own login and settings, and
-// agentyard adds only its hooks, its MCP server and the spec's instructions
-// (--settings, --mcp-config and --append-system-prompt-file, which add to
-// the user's). Nothing is built or created, and nothing is contained: the
-// agent can read and change everything the account can.
+// agentyard adds only its hooks, its MCP server and the spec's
+// instructions (the adapter says how). Nothing is built or created, and
+// nothing is contained: the agent can read and change everything the
+// account can.
 func PlanHost(s *Spec, env Env) (*Plan, error) {
+	a, err := s.Adapter()
+	if err != nil {
+		return nil, err
+	}
 	// Why it would run unisolated: its own setting, or a machine with none.
 	why := "and this machine has none"
 	if s.Isolation == IsolationNone {
 		why = "but it's set to isolation: none (remove that, or pick vm, gvisor or devcontainer)"
 	}
 	switch {
-	case s.Harness != "claude":
+	case !harness.Runs(a, IsolationNone):
 		return nil, fmt.Errorf("%w, %s: %s runs only in a VM so far", ErrNeedsSandbox, why, s.Harness)
 	case s.Worker():
 		return nil, fmt.Errorf("%w, %s: an ephemeral project's worker gets its own clone in a VM", ErrNeedsSandbox, why)
@@ -85,56 +89,22 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 		s = &hs
 	}
 	state := s.StateDir(env.Dir)
-	dir := filepath.Join(state, "host")
-	settingsFile := filepath.Join(dir, "settings.json")
-	mcpFile := filepath.Join(dir, "mcp.json")
-
-	settings, err := claudeSettingsWith(s, hookExe(env.HostExe), nil)
-	if err != nil {
-		return nil, err
-	}
-	mcp, err := marshal(map[string]any{"mcpServers": claudeServers(s, env.HostExe)})
+	in := s.harnessInput(env, IsolationNone, "")
+	in.HostBinary = hostBinary(env.Dir, a.Info().Binary)
+	hc, err := a.Configure(in)
 	if err != nil {
 		return nil, err
 	}
 	p := &Plan{
-		Address:     s.Address(),
-		Isolation:   IsolationNone,
-		AuthMode:    "host",
-		AuthNote:    hostAuthNote(s),
-		Credentials: []Credential{},
-		Instance:    InstancePlan{Name: HostMachine},
-		Render: []RenderedFile{
-			{Path: settingsFile, Purpose: "agentyard hooks (" + fmt.Sprint(len(claudeHooks)) + " events) and permission mode " + permissionMode(s) + ", added to your own settings with --settings", Content: settings},
-			{Path: mcpFile, Purpose: "agentyard's MCP server and the spec's, added to your own with --mcp-config", Content: mcp},
-		},
+		Address:   s.Address(),
+		Isolation: IsolationNone,
+		Instance:  InstancePlan{Name: HostMachine},
 	}
-	// setup links the account's Claude into runtime/bin, so a Rex server
-	// started without ~/.local/bin on its PATH still finds it.
-	exe := "claude"
-	if linked := filepath.Join(env.Dir, "runtime", "bin", "claude"); fileExists(linked) {
-		exe = linked
-	} else if b, err := os.ReadFile(linked + ".path"); err == nil && fileExists(strings.TrimSpace(string(b))) {
-		exe = strings.TrimSpace(string(b)) // Windows: setup records where it is
+	p.applyConfig(hc)
+	if len(p.Credentials) > 0 {
+		p.HostEnv = filepath.Join(state, "host", "env")
 	}
-	claude := []string{exe, "--settings", settingsFile, "--mcp-config", mcpFile}
-	if s.Instructions != "" {
-		f := filepath.Join(dir, "instructions.md")
-		p.Render = append(p.Render, RenderedFile{Path: f, Purpose: "the spec's instructions, appended to the system prompt (the repo's own CLAUDE.md is still read)", Content: s.Instructions})
-		claude = append(claude, "--append-system-prompt-file", f)
-	}
-	if s.Model != "" {
-		claude = append(claude, "--model", s.Model)
-	}
-	claude = append(claude, "--permission-mode", permissionMode(s))
-	// Claude keeps this account's conversations in ~/.claude, by folder.
-	cont := s.Session == "resume" && env.UserHome != "" && hasClaudeConversation(filepath.Join(env.UserHome, ".claude"), s.Path)
-	if cont {
-		claude = append(claude, "--continue")
-	}
-	claude = append(claude, EnvelopeArg)
-
-	hostCredentials(s, env, p, state)
+	cont := hc.Continues
 
 	vars := []string{
 		HostSocketEnv + "=" + filepath.Join(env.Dir, "agents", s.Name+".sock"),
@@ -143,14 +113,14 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 		"COLORTERM=truecolor",
 		"TZ=" + env.TZ,
 	}
-	// Elsewhere Claude gets what the account's login shell sets up in the
-	// folder (its startup files and prompt hooks), as a terminal there
+	// Elsewhere the harness gets what the account's login shell sets up in
+	// the folder (its startup files and prompt hooks), as a terminal there
 	// would; Windows gives every program the account's environment.
 	login := ""
 	if hostOS != "windows" {
 		login = filepath.Join(state, LoginEnvReport)
 	}
-	launch := launchArgs(vars, p.HostEnv, s.Path, login, claudeAuthVars, claude)
+	launch := launchArgs(vars, p.HostEnv, s.Path, login, hc.Launch.Keep, hc.Launch.Argv)
 	session, window := s.RexSession(), "agent"
 	newArgs, winArgs := []string{"rex", "new", session, "--window", window, "--json"}, []string{"rex", "window", "new", "-s", session, window, "--json"}
 	if login != "" {
@@ -166,7 +136,7 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 		NewWindow:  Cmd{Argv: append(append(winArgs, "--"), launch...)},
 	}
 	if s.Session == "resume" && !cont {
-		p.Rex.Note = "no --continue yet: you have no conversation in " + s.Path + "; it's added once one exists"
+		p.Rex.Note = noContinueYet(hc.Launch, "you have no conversation in "+s.Path)
 	}
 	return p, nil
 }
@@ -196,21 +166,6 @@ func ShellExec(s *Spec, isolation, vm, tz, workdir string, argv []string) []stri
 func HostNote(user string) string {
 	return "no sandbox on this machine: the agent runs as " + user + ", and can read and change everything this account can"
 }
-
-// hasClaudeConversation reports whether Claude (config dir cfg) has a
-// conversation for workdir. Claude names a folder's directory after its
-// path with every character but letters and digits as "-"; the older
-// spelling, only "/" replaced, is checked too.
-func hasClaudeConversation(cfg, workdir string) bool {
-	for _, name := range []string{nonAlnum.ReplaceAllString(workdir, "-"), strings.ReplaceAll(workdir, "/", "-")} {
-		if m, _ := filepath.Glob(filepath.Join(cfg, "projects", name, "*.jsonl")); len(m) > 0 {
-			return true
-		}
-	}
-	return false
-}
-
-var nonAlnum = regexp.MustCompile(`[^A-Za-z0-9]`)
 
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
@@ -256,53 +211,12 @@ func (s *Spec) IsolationOn(env Env) (string, error) {
 	return "", fmt.Errorf("isolation: %q is none of vm, gvisor, devcontainer and none", s.Isolation)
 }
 
-// hostCredentials decides how an unisolated Claude logs in. With a login
-// of its own the account's Claude uses it. Otherwise (or when the spec says
-// forward, or names an API key) Claude holds a placeholder, and the swap
-// proxy puts the daemon's credential in on its way to Anthropic: the same
-// files and refresh as a VM agent's, so the token can rotate under a
-// running Claude. auth: login leaves Claude to log in in its window.
-func hostCredentials(s *Spec, env Env, p *Plan, state string) {
-	var c Credential
-	switch {
-	case s.Auth.Mode == AuthAPIKey && s.Auth.APIKey != nil:
-		c = Credential{Env: "ANTHROPIC_API_KEY", Prefix: "sk-ant-api03-", Hosts: []string{claudeAPIHost},
-			Source: s.Auth.APIKey.String() + " (from mesh.yaml auth)",
-			File:   filepath.Join(env.Dir, "secrets", s.Name+".anthropic-api-key")}
-		p.AuthMode, p.AuthNote = AuthAPIKey, "the API key mesh.yaml names, swapped in by the daemon's proxy; Claude holds a placeholder"
-		p.HostUnset = []string{"ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
-	case s.Auth.Mode == AuthReuse && (s.Auth.Forward || !env.OwnClaudeLogin):
-		c = Credential{Env: "CLAUDE_CODE_OAUTH_TOKEN", Prefix: "sk-ant-oat01-", Hosts: []string{claudeAPIHost},
-			Source: "this machine's reused Claude login, or one forwarded by the machine you work on: access token only, never the refresh token; rewritten before it expires",
-			File:   filepath.Join(env.Dir, "secrets", "claude-access-token")}
-		p.AuthMode = AuthReuse
-		p.AuthNote = "no Claude login of this account's own: the daemon's (forwarded, when the machine you work on allows it), swapped in by its proxy; Claude holds a placeholder"
-		if s.Auth.Forward {
-			p.AuthNote = "a login forwarded by the machine you work on (or this machine's own), swapped in by the daemon's proxy; Claude holds a placeholder"
-		}
-		p.HostUnset = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}
-	case s.Auth.Mode == AuthLogin:
-		p.AuthMode, p.AuthNote = AuthLogin, "Claude's own login: log in once in the agent's window"
-		return
-	default:
-		return
-	}
-	c.InVM = "nothing secret: " + c.Env + " is a placeholder the daemon's swap proxy replaces on requests to " + strings.Join(c.Hosts, ", ")
-	p.Credentials = []Credential{c}
-	p.HostEnv = filepath.Join(state, "host", "env")
-}
-
 // launchArgs is `agentyard guest launch`: argv run in dir, with vars set
 // and envFile's lines applied first (no argv: a shell). With report, the
 // login shell's environment comes first, keeping vars and keep.
 func launchArgs(vars []string, envFile, dir, report string, keep, argv []string) []string {
 	return guestLaunch(HostLauncher, vars, envFile, dir, report, keep, argv)
 }
-
-// claudeAuthVars are what a login shell may not change for Claude: its
-// login stays the one agentyard chose (auth in mesh.yaml), not a key some
-// startup file exports.
-var claudeAuthVars = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"}
 
 // LoginEnvReport is the file in an agent's state dir where its harness's
 // launch says how reading the login shell's environment went (the broker
@@ -350,10 +264,10 @@ func sandboxLaunch(vars []string, envFile string, argv []string) []string {
 	return guestLaunch(guestBinary, nil, envFile, "", "/state/"+LoginEnvReport, keep, argv)
 }
 
-// hookExe is how a hook command names agentyard. On Windows, Claude Code
-// runs hooks in Git Bash if it's installed and in PowerShell if not; a
-// bare path with forward slashes and no spaces works in both (the short
-// 8.3 name drops the spaces).
+// hookExe is how a hook command names agentyard. On Windows a harness may
+// run hooks in Git Bash or in PowerShell (Claude Code does, as it finds
+// them); a bare path with forward slashes and no spaces works in both
+// (the short 8.3 name drops the spaces).
 func hookExe(exe string) string {
 	if hostOS != "windows" {
 		return shellQuote(exe)
@@ -363,9 +277,4 @@ func hookExe(exe string) string {
 		return shellQuote(p) // Git Bash's way; PowerShell would need & first
 	}
 	return p
-}
-
-// hostAuthNote says which login an unisolated agent's Claude uses.
-func hostAuthNote(s *Spec) string {
-	return "this account's own Claude login (claude logs in or refreshes it itself)"
 }

@@ -3,6 +3,7 @@ package spec
 import (
 	"encoding/json"
 	"errors"
+	"github.com/guptap504/agentyard/internal/harness/claude"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +14,7 @@ import (
 // hostPlan plans an unisolated agent for an account with a Claude login
 // of its own (hostPlanNoLogin: without one).
 func hostPlan(t *testing.T, mesh string, env Env) (*Spec, *Plan, error) {
-	env.OwnClaudeLogin = true
+	env.OwnLogin = true
 	return hostPlanWith(t, mesh, env)
 }
 
@@ -101,14 +102,14 @@ func TestHostPlanContinuesTheUsersConversation(t *testing.T) {
 	if slices.Contains(p.Rex.NewSession.Argv, "--continue") {
 		t.Error("--continue with no conversation")
 	}
-	conv := filepath.Join(home, ".claude", "projects", nonAlnum.ReplaceAllString(s.Path, "-"))
+	conv := filepath.Join(home, ".claude", "projects", claude.NonAlnum.ReplaceAllString(s.Path, "-"))
 	if err := os.MkdirAll(conv, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(conv, "x.jsonl"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if p, _ = PlanSpawn(s, Env{Dir: t.TempDir(), TZ: "UTC", Isolation: IsolationNone, HostExe: "/x", UserHome: home, OwnClaudeLogin: true}); !slices.Contains(p.Rex.NewSession.Argv, "--continue") {
+	if p, _ = PlanSpawn(s, Env{Dir: t.TempDir(), TZ: "UTC", Isolation: IsolationNone, HostExe: "/x", UserHome: home, OwnLogin: true}); !slices.Contains(p.Rex.NewSession.Argv, "--continue") {
 		t.Errorf("no --continue: %v", p.Rex.NewSession.Argv)
 	}
 }
@@ -151,7 +152,7 @@ func TestHostPlanSwapsInTheDaemonsCredential(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			s, p, err := hostPlanWith(t, c.mesh, Env{Dir: dir, OwnClaudeLogin: c.own})
+			s, p, err := hostPlanWith(t, c.mesh, Env{Dir: dir, OwnLogin: c.own})
 			if err != nil {
 				t.Fatal(err)
 			}

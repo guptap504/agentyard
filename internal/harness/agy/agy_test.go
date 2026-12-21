@@ -1,4 +1,4 @@
-package agy
+package agy_test
 
 import (
 	"context"
@@ -14,7 +14,8 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
-	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/harness/agy"
+	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/spec"
 )
 
@@ -66,7 +67,7 @@ func readJSON(t *testing.T, path string) map[string]any {
 }
 
 func gemini(s *spec.Spec, home, name string) string {
-	return filepath.Join(spec.AgyConfigDir(s.StateDir(home)), name)
+	return filepath.Join(agy.ConfigDir(s.StateDir(home)), name)
 }
 
 func TestRenderReuse(t *testing.T) {
@@ -78,17 +79,17 @@ func TestRenderReuse(t *testing.T) {
 	vm := &fakeVM{out: ph + "\n"}
 	fc := &fakeCreds{}
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
-	r := &Renderer{VM: vm, Creds: fc, Home: home, Now: func() time.Time { return now }}
+	r := &render.Renderer{VM: vm, Creds: fc, Home: home, Now: func() time.Time { return now }}
 	if err := r.Render(context.Background(), s, p, true); err != nil {
 		t.Fatal(err)
 	}
 	if fc.n != 1 || len(vm.calls) != 1 || !strings.Contains(strings.Join(vm.calls[0], " "), "$AGENTYARD_AGY_TOKEN") {
 		t.Errorf("creds %d, vm calls %v", fc.n, vm.calls)
 	}
-	if fi, err := os.Stat(spec.AgyConfigDir(s.StateDir(home))); err != nil || (testpath.UnixModes && fi.Mode().Perm() != 0o700) {
+	if fi, err := os.Stat(agy.ConfigDir(s.StateDir(home))); err != nil || (testpath.UnixModes && fi.Mode().Perm() != 0o700) {
 		t.Errorf("agy home: %v %v", fi, err)
 	}
-	tok := readJSON(t, gemini(s, home, spec.AgyToken))
+	tok := readJSON(t, gemini(s, home, agy.Token))
 	inner := tok["token"].(map[string]any)
 	if inner["access_token"] != ph || inner["token_type"] != "Bearer" || tok["auth_method"] != "consumer" || tok["id_token_email"] != "me@example.com" {
 		t.Errorf("token file %v", tok)
@@ -111,11 +112,11 @@ func TestRenderReuse(t *testing.T) {
 		}
 		return nil
 	})
-	settings := readJSON(t, gemini(s, home, spec.AgySettings))
+	settings := readJSON(t, gemini(s, home, agy.Settings))
 	if _, ok := settings["modelProvider"]; ok {
 		t.Errorf("reuse sets modelProvider: %v", settings)
 	}
-	onb := readJSON(t, gemini(s, home, spec.AgyOnboarding))
+	onb := readJSON(t, gemini(s, home, agy.Onboarding))
 	if onb["onboardingComplete"] != true {
 		t.Errorf("onboarding %v", onb)
 	}
@@ -123,19 +124,19 @@ func TestRenderReuse(t *testing.T) {
 
 func TestRenderMerges(t *testing.T) {
 	s, p, home := setup(t, ", auth: { agy: { api_key: env:K } }, mcp: { linear: { url: \"https://mcp.linear.app/mcp\" }, fs: { command: [mcp-fs, /workspace], env: { A: b } } }")
-	dir := spec.AgyConfigDir(s.StateDir(home))
+	dir := agy.ConfigDir(s.StateDir(home))
 	os.MkdirAll(filepath.Join(dir, "antigravity-cli"), 0o700)
 	os.MkdirAll(filepath.Join(dir, "config"), 0o700)
 	// What agy and the user left there.
-	os.WriteFile(filepath.Join(dir, spec.AgySettings), []byte(`{"trustedWorkspaces":["/peers/x"],"permissions":{"allow":["mcp(agentyard/*)"],"deny":["x"]},"colorScheme":"dark","modelProvider":"vertex"}`), 0o600)
-	os.WriteFile(filepath.Join(dir, spec.AgyHooks), []byte(`{"mine":{"Stop":[{"type":"command","command":"say done"}]},"agentyard":{"Stop":[]}}`), 0o600)
-	os.WriteFile(filepath.Join(dir, spec.AgyMCP), []byte(`{"mcpServers":{"added-in-vm":{"command":"x"}},"other":1}`), 0o600)
-	os.WriteFile(filepath.Join(dir, spec.AgyToken), []byte(`{"token":{"access_token":"SMOL_PLACEHOLDER_OLD"}}`), 0o600)
-	r := &Renderer{VM: &fakeVM{}, Home: home}
+	os.WriteFile(filepath.Join(dir, agy.Settings), []byte(`{"trustedWorkspaces":["/peers/x"],"permissions":{"allow":["mcp(agentyard/*)"],"deny":["x"]},"colorScheme":"dark","modelProvider":"vertex"}`), 0o600)
+	os.WriteFile(filepath.Join(dir, agy.HooksFile), []byte(`{"mine":{"Stop":[{"type":"command","command":"say done"}]},"agentyard":{"Stop":[]}}`), 0o600)
+	os.WriteFile(filepath.Join(dir, agy.MCPFile), []byte(`{"mcpServers":{"added-in-vm":{"command":"x"}},"other":1}`), 0o600)
+	os.WriteFile(filepath.Join(dir, agy.Token), []byte(`{"token":{"access_token":"SMOL_PLACEHOLDER_OLD"}}`), 0o600)
+	r := &render.Renderer{VM: &fakeVM{}, Home: home}
 	if err := r.Render(context.Background(), s, p, false); err != nil {
 		t.Fatal(err)
 	}
-	st := readJSON(t, filepath.Join(dir, spec.AgySettings))
+	st := readJSON(t, filepath.Join(dir, agy.Settings))
 	if st["modelProvider"] != "gemini" || st["colorScheme"] != "dark" {
 		t.Errorf("settings %v", st)
 	}
@@ -145,11 +146,11 @@ func TestRenderMerges(t *testing.T) {
 	if perms := st["permissions"].(map[string]any); perms["deny"] == nil || len(perms["allow"].([]any)) != 1 {
 		t.Errorf("permissions %v (skip mode leaves agy's own rules)", perms)
 	}
-	hooks := readJSON(t, filepath.Join(dir, spec.AgyHooks))
-	if hooks["mine"] == nil || len(hooks["agentyard"].(map[string]any)) != len(spec.AgyHookEvents) {
+	hooks := readJSON(t, filepath.Join(dir, agy.HooksFile))
+	if hooks["mine"] == nil || len(hooks["agentyard"].(map[string]any)) != len(agy.HookEvents) {
 		t.Errorf("hooks %v", hooks)
 	}
-	mcp := readJSON(t, filepath.Join(dir, spec.AgyMCP))
+	mcp := readJSON(t, filepath.Join(dir, agy.MCPFile))
 	servers := mcp["mcpServers"].(map[string]any)
 	if servers["added-in-vm"] != nil || servers["agentyard"] == nil || mcp["other"] == nil {
 		t.Errorf("mcp %v", mcp)
@@ -160,7 +161,7 @@ func TestRenderMerges(t *testing.T) {
 	if fs := servers["fs"].(map[string]any); fs["command"] != "mcp-fs" || fs["env"].(map[string]any)["A"] != "b" {
 		t.Errorf("fs %v", fs)
 	}
-	if _, err := os.Stat(filepath.Join(dir, spec.AgyToken)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, agy.Token)); !os.IsNotExist(err) {
 		t.Error("api_key mode left the placeholder login")
 	}
 }
@@ -168,25 +169,25 @@ func TestRenderMerges(t *testing.T) {
 func TestRenderKeepsVMLogin(t *testing.T) {
 	// login mode: the login made in the pane is never touched.
 	s, p, home := setup(t, ", auth: { agy: { mode: login } }")
-	dir := spec.AgyConfigDir(s.StateDir(home))
+	dir := agy.ConfigDir(s.StateDir(home))
 	os.MkdirAll(filepath.Join(dir, "antigravity-cli"), 0o700)
 	login := `{"token":{"access_token":"ya29.vm","refresh_token":"1//vm"},"auth_method":"consumer"}`
-	os.WriteFile(filepath.Join(dir, spec.AgyToken), []byte(login), 0o600)
-	if err := (&Renderer{VM: &fakeVM{}, Home: home}).Render(context.Background(), s, p, false); err != nil {
+	os.WriteFile(filepath.Join(dir, agy.Token), []byte(login), 0o600)
+	if err := (&render.Renderer{VM: &fakeVM{}, Home: home}).Render(context.Background(), s, p, false); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, spec.AgyToken)); string(b) != login {
+	if b, _ := os.ReadFile(filepath.Join(dir, agy.Token)); string(b) != login {
 		t.Errorf("login mode changed the VM's login: %s", b)
 	}
 	// Explicit reuse moves it aside instead of overwriting it.
 	s, p, _ = setupAt(t, home, s.Path, ", auth: { agy: { mode: reuse } }")
-	if err := (&Renderer{VM: &fakeVM{out: ph}, Home: home}).Render(context.Background(), s, p, false); err != nil {
+	if err := (&render.Renderer{VM: &fakeVM{out: ph}, Home: home}).Render(context.Background(), s, p, false); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, LoginBackup)); string(b) != login {
+	if b, _ := os.ReadFile(filepath.Join(dir, agy.LoginBackup)); string(b) != login {
 		t.Errorf("backup %q", b)
 	}
-	if tok := readJSON(t, filepath.Join(dir, spec.AgyToken)); tok["token"].(map[string]any)["access_token"] != ph {
+	if tok := readJSON(t, filepath.Join(dir, agy.Token)); tok["token"].(map[string]any)["access_token"] != ph {
 		t.Errorf("token %v", tok)
 	}
 }
@@ -207,7 +208,7 @@ func setupAt(t *testing.T, home, proj, entry string) (*spec.Spec, *spec.Plan, st
 
 func TestRenderRefusesNonPlaceholder(t *testing.T) {
 	s, p, home := setup(t, ", auth: { agy: { mode: reuse } }")
-	err := (&Renderer{VM: &fakeVM{out: "ya29.a-real-token-if-unbound"}, Home: home}).Render(context.Background(), s, p, true)
+	err := (&render.Renderer{VM: &fakeVM{out: "ya29.a-real-token-if-unbound"}, Home: home}).Render(context.Background(), s, p, true)
 	if err == nil || strings.Contains(err.Error(), "ya29") || !strings.Contains(err.Error(), "isn't a smolvm placeholder") {
 		t.Errorf("err = %v", err)
 	}
@@ -217,12 +218,12 @@ func TestRenderSymlinks(t *testing.T) {
 	// The guest can plant symlinks in its state dir; host writes never follow them.
 	s, p, home := setup(t, ", auth: { agy: { mode: login } }")
 	outside := t.TempDir()
-	dir := spec.AgyConfigDir(s.StateDir(home))
+	dir := agy.ConfigDir(s.StateDir(home))
 	os.MkdirAll(dir, 0o700)
 	os.Symlink(outside, filepath.Join(dir, "config"))
 	os.MkdirAll(filepath.Join(dir, "antigravity-cli", "cache"), 0o700)
-	os.Symlink(filepath.Join(outside, "victim.json"), filepath.Join(dir, spec.AgySettings))
-	if err := (&Renderer{VM: &fakeVM{}, Home: home}).Render(context.Background(), s, p, false); err != nil {
+	os.Symlink(filepath.Join(outside, "victim.json"), filepath.Join(dir, agy.Settings))
+	if err := (&render.Renderer{VM: &fakeVM{}, Home: home}).Render(context.Background(), s, p, false); err != nil {
 		t.Fatal(err)
 	}
 	if ents, _ := os.ReadDir(outside); len(ents) != 0 {
@@ -242,41 +243,35 @@ func TestValidateMCP(t *testing.T) {
 	} {
 		var v map[string]any
 		json.Unmarshal([]byte(in), &v)
-		if err := ValidateMCP(v); err == nil || !strings.Contains(err.Error(), want) {
+		if err := agy.ValidateMCP(v); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", in, err)
 		}
 	}
 	_, p, _ := setup(t, "")
 	for _, f := range p.Render {
-		if strings.HasSuffix(f.Path, spec.AgyMCP) {
+		if strings.HasSuffix(f.Path, agy.MCPFile) {
 			var v map[string]any
 			json.Unmarshal([]byte(f.Content), &v)
-			if err := ValidateMCP(v); err != nil {
+			if err := agy.ValidateMCP(v); err != nil {
 				t.Errorf("the planned config fails: %v", err)
 			}
 		}
 	}
 }
 
+// TestMux: the one writer dispatches by the spec's harness (it replaced
+// harness.Mux): an agy spec renders agy's files, and a harness with no
+// adapter is an error.
 func TestMux(t *testing.T) {
-	s, p, _ := setup(t, "")
-	var got string
-	m := harness.Mux{Claude: recorder{"claude", &got}, Agy: recorder{"agy", &got}}
-	if err := m.Render(context.Background(), s, p, false); err != nil || got != "agy" {
-		t.Errorf("agy → %q %v", got, err)
+	s, p, home := setup(t, "")
+	m := &render.Renderer{VM: &fakeVM{out: ph}, Home: home}
+	if err := m.Render(context.Background(), s, p, false); err != nil {
+		t.Errorf("agy: %v", err)
+	} else if _, err := os.Stat(gemini(s, home, agy.Settings)); err != nil {
+		t.Errorf("agy → %v", err)
 	}
 	s.Harness = "codex"
 	if err := m.Render(context.Background(), s, p, false); err == nil || !strings.Contains(err.Error(), "no harness adapter") {
 		t.Errorf("codex: %v", err)
 	}
-}
-
-type recorder struct {
-	name string
-	got  *string
-}
-
-func (r recorder) Render(context.Context, *spec.Spec, *spec.Plan, bool) error {
-	*r.got = r.name
-	return nil
 }

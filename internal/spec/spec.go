@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/harness"
 	toollayer "github.com/guptap504/agentyard/internal/layer"
 )
 
@@ -137,8 +138,8 @@ type Auth struct {
 	Mode   string            `json:"mode"`              // AuthReuse, AuthAPIKey or AuthLogin
 	APIKey *config.SecretRef `json:"api_key,omitempty"` // for AuthAPIKey
 	// Default: mesh.yaml names no mode for the harness, so its default
-	// applies. For claude that's reuse; for agy the plan picks reuse when
-	// the host has a fresh login and login otherwise (Plan.AuthMode).
+	// applies: reuse, unless the harness picks one (harness.Auth.Pick: agy
+	// takes reuse when the host has a fresh login and login otherwise).
 	Default bool `json:"default,omitempty"`
 	// Forward: auth: forward asked for a login forwarded from the machine
 	// you work on. It's reuse, through the same token file: the machine's
@@ -212,19 +213,23 @@ func (s *Spec) RexSession() string {
 // version can't be read.
 const DefaultRexVersion = "1.0.1"
 
-// HarnessVersions pins the harness each template installs, so the template
-// hash changes when agentyard moves to a new tested version. A spec can pin
-// its own with toolchain.harness_version.
-var HarnessVersions = map[string]string{
-	"claude": "2.1.351",  // tested in Phase 0/1
-	"agy":    AgyVersion, // P9
+// HarnessVersion is the version each template installs of a harness (its
+// adapter's pin), so the template hash changes when agentyard moves to a
+// new tested version. A spec can pin its own with
+// toolchain.harness_version.
+func HarnessVersion(name string) (string, bool) {
+	a, ok := harness.Get(name)
+	if !ok || a.Info().Version == "" {
+		return "", false
+	}
+	return a.Info().Version, true
 }
 
 // Builtin is the bottom layer: agentyard's own defaults.
 func Builtin() config.Layer {
 	set := func(s string) config.Opt[string] { return config.Opt[string]{V: s, Set: true} }
 	return config.Layer{
-		Harness:          set("claude"),
+		Harness:          set(harness.DefaultName()),
 		Permissions:      config.Opt[config.Permissions]{V: config.Permissions{Mode: config.PermSkip}, Set: true},
 		Session:          set("resume"),
 		Land:             set("current"),
@@ -374,7 +379,7 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 		Memory: get(s, layers, "memory", func(l *config.Layer) config.Opt[int] { return l.Memory }),
 	}
 	if s.Toolchain.HarnessVersion == "" {
-		if v, ok := HarnessVersions[s.Harness]; ok {
+		if v, ok := HarnessVersion(s.Harness); ok {
 			s.Toolchain.HarnessVersion = v
 			s.Sources["harness_version"] = FromBuiltin
 		} else {
@@ -446,10 +451,10 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 		case ha.APIKey.Scheme != "":
 			ref := ha.APIKey
 			s.Auth = Auth{Mode: AuthAPIKey, APIKey: &ref}
-		case ha.Mode == AuthForward && s.Harness == "claude":
+		case ha.Mode == AuthForward && forwards(s.Harness):
 			s.Auth = Auth{Mode: AuthReuse, Forward: true}
 		case ha.Mode == AuthForward:
-			s.Warnings = append(s.Warnings, "auth: "+s.Harness+": mode forward is only for claude so far, so "+s.Harness+"'s default applies")
+			s.Warnings = append(s.Warnings, "auth: "+s.Harness+": mode forward is only for "+strings.Join(forwarders(), ", ")+" so far, so "+s.Harness+"'s default applies")
 		case ha.Mode != "":
 			s.Auth = Auth{Mode: ha.Mode}
 		}
@@ -568,8 +573,9 @@ func containsStr(list []string, s string) bool {
 }
 
 // HarnessLayered reports whether the harness is a tool layer instead of
-// part of the template: Claude at an exact version. agy, and Claude at
-// latest or stable, are still installed into the template.
+// part of the template: one whose adapter has a layer, at an exact
+// version. Others, and those at latest or stable, are installed into the
+// template.
 func (s *Spec) HarnessLayered() bool {
 	return toollayer.Has(s.Harness) && toollayer.Exact(s.Harness, s.Toolchain.HarnessVersion)
 }

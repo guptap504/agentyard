@@ -1,4 +1,4 @@
-package agy
+package agy_test
 
 import (
 	"bufio"
@@ -28,7 +28,9 @@ import (
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/driver/rex"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/harness/agy"
 	"github.com/guptap504/agentyard/internal/ittest"
+	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/screen"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -41,7 +43,7 @@ import (
 // (GOOGLE_GEMINI_BASE_URL), and its API key a fake one bound with
 // --secret-file/--credential as in api_key mode.
 //
-//   - template: the plan's agy layer (spec.AgyLayerScript: the pinned
+//   - template: the plan's agy layer (agy.LayerScript: the pinned
 //     tarball, sha-checked) on the shared IT template, closed and packed
 //     as the plan's template;
 //   - the broker on the real smolvm and a throwaway Rex server, with the
@@ -107,7 +109,7 @@ peers:
 	}
 	t.Cleanup(func() { aud.Close() })
 	rd := rex.New(rex.WithServer(rx.addr))
-	r := &Renderer{VM: vm, Home: home, Creds: &creds.Projector{Home: home, Getenv: os.Getenv}}
+	r := &render.Renderer{VM: vm, Home: home, Creds: &creds.Projector{Home: home, Getenv: os.Getenv}}
 	b, err := broker.New(broker.Config{
 		Dir: home, Mesh: mesh, TZ: "UTC", VM: vm, Rex: rd, Templates: &template.Builder{VM: vm}, Harness: r,
 		Audit: aud, LaunchArgv: withFakeGemini, Checkpoints: noCheckpoints{},
@@ -346,10 +348,10 @@ func agyTarDir(t *testing.T) string {
 	if dir == "" {
 		dir = t.TempDir()
 	}
-	path := filepath.Join(dir, spec.AgyTarballName)
+	path := filepath.Join(dir, agy.TarballName)
 	if _, err := os.Stat(path); err != nil {
-		t.Logf("downloading agy %s (116 MB)", spec.AgyVersion)
-		resp, err := http.Get(spec.AgyTarballURL(spec.AgyVersion))
+		t.Logf("downloading agy %s (116 MB)", agy.Version)
+		resp, err := http.Get(agy.TarballURL(agy.Version))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -364,13 +366,13 @@ func agyTarDir(t *testing.T) string {
 		f.Close()
 	}
 	sum, err := fileSHA256(path)
-	if err != nil || sum != spec.AgyTarballs[spec.AgyVersion] {
+	if err != nil || sum != agy.Tarballs[agy.Version] {
 		t.Fatalf("%s: sha256 %s (%v)", path, sum, err)
 	}
 	return dir
 }
 
-// itAgyTemplate layers agy (spec.AgyLayerScript, the tarball from tarDir)
+// itAgyTemplate layers agy (agy.LayerScript, the tarball from tarDir)
 // onto the shared IT template, closes it to the network and packs it as
 // the plan's template: the template build's agy step, minus the base.
 func itAgyTemplate(t *testing.T, p spec.TemplatePlan, tarDir string) {
@@ -379,7 +381,7 @@ func itAgyTemplate(t *testing.T, p spec.TemplatePlan, tarDir string) {
 	if len(have) == 0 {
 		t.Skip("no template in the IT home: run another IT test first (go test -run IT ./internal/template)")
 	}
-	script, err := spec.AgyLayerScript(spec.AgyVersion)
+	script, err := agy.LayerScript(agy.Version)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +410,7 @@ func itAgyTemplate(t *testing.T, p spec.TemplatePlan, tarDir string) {
 			}
 		}
 	})
-	sm("machine", "create", "--name", build, "--from", have[0], "-u", "root", "-v", tarDir+":"+spec.AgyTarMount+":ro")
+	sm("machine", "create", "--name", build, "--from", have[0], "-u", "root", "-v", tarDir+":"+agy.TarMount+":ro")
 	sm("machine", "start", "--name", build)
 	sm("machine", "exec", "--name", build, "-u", "root", "--", "sh", "-euc", script)
 	sm("machine", "stop", "--name", build)

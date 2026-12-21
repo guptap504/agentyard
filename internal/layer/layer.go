@@ -17,10 +17,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"regexp"
 	"runtime"
 	"sort"
 	"strings"
+
+	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // Format versions the layer layout and the fill script around the
@@ -36,7 +39,7 @@ const Dir = "layers"
 
 // Layer is one tool at one version for one guest architecture.
 type Layer struct {
-	Name    string `json:"name"`    // "go", "node", "claude", …
+	Name    string `json:"name"`    // "go", "node", a harness, …
 	Version string `json:"version"` // exact: layers are cached by it
 	Arch    string `json:"arch"`    // the guest's GOARCH: arm64 or amd64
 	Title   string `json:"title"`   // "Go 1.27.5"
@@ -131,19 +134,6 @@ var PyenvBuildDeps = []string{"libssl-dev", "zlib1g-dev", "libbz2-dev", "libread
 const uvFill = "0.13.17"
 
 var recipes = map[string]recipe{
-	"claude": {"Claude Code", semver, func(v, arch string) Layer {
-		return Layer{
-			Bin: []string{"bin"},
-			// The official installer, as the agent user would run it, into a
-			// throwaway home; the layer keeps the one binary it installs.
-			Fill: fmt.Sprintf(`export HOME=/tmp/claude-home DISABLE_AUTOUPDATER=1
-mkdir -p "$HOME" "$L/bin"
-curl -fsSL https://claude.ai/install.sh | bash -s -- %s
-cp -L "$HOME/.local/bin/claude" "$L/bin/claude"
-"$L/bin/claude" --version | grep -F %s`, v, v),
-			Hosts: []string{"claude.ai", "downloads.claude.ai"},
-		}
-	}},
 	"go": {"Go", semver, func(v, arch string) Layer {
 		return Layer{
 			Bin: []string{"bin"},
@@ -276,8 +266,31 @@ func npmTool(pkg, v string) Layer {
 	}
 }
 
+// catalogue is every recipe: agentyard's own, and each harness's whose
+// exact versions are tool layers (harness.Install.Layer).
+func catalogue() map[string]recipe {
+	out := make(map[string]recipe, len(recipes)+2)
+	for _, a := range harness.All() {
+		ins, _ := a.Install(harness.InstallInput{})
+		hl := ins.Layer
+		if hl == nil {
+			continue
+		}
+		ver := semver
+		if hl.Version != semver.String() {
+			ver = regexp.MustCompile(hl.Version)
+		}
+		out[a.Info().Name] = recipe{hl.Title, ver, func(v, arch string) Layer {
+			return Layer{Bin: hl.Bin, Env: hl.Env, Hosts: hl.Hosts, Fill: hl.Fill(v, arch)}
+		}}
+	}
+	maps.Copy(out, recipes)
+	return out
+}
+
 // Known lists the tools the catalogue has, sorted.
 func Known() []string {
+	recipes := catalogue()
 	out := make([]string, 0, len(recipes))
 	for n := range recipes {
 		out = append(out, n)
@@ -287,11 +300,11 @@ func Known() []string {
 }
 
 // Has reports whether the catalogue has a tool.
-func Has(name string) bool { _, ok := recipes[name]; return ok }
+func Has(name string) bool { _, ok := catalogue()[name]; return ok }
 
 // Exact reports whether version is one a layer of name can be cached by.
 func Exact(name, version string) bool {
-	r, ok := recipes[name]
+	r, ok := catalogue()[name]
 	return ok && r.version.MatchString(version)
 }
 
@@ -301,7 +314,7 @@ func Parse(ref string) (name, version string, err error) {
 	if !ok || name == "" || version == "" {
 		return "", "", fmt.Errorf("layer %q: want name@version, e.g. go@1.27.5 (known: %s)", ref, strings.Join(Known(), ", "))
 	}
-	r, ok := recipes[name]
+	r, ok := catalogue()[name]
 	if !ok {
 		return "", "", fmt.Errorf("layer %q: agentyard has no %s layer (known: %s); install it with toolchain.init instead", ref, name, strings.Join(Known(), ", "))
 	}
@@ -333,7 +346,7 @@ func Resolve(refs []string, arch string) ([]Layer, error) {
 			continue
 		}
 		seen[n] = true
-		rc := recipes[n]
+		rc := catalogue()[n]
 		l := rc.make(v, arch)
 		l.Name, l.Version, l.Arch, l.Title = n, v, arch, rc.title+" "+v
 		if n == "pnpm" || n == "yarn" {

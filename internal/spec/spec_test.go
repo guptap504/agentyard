@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/harness/agy"
 	toollayer "github.com/guptap504/agentyard/internal/layer"
 )
 
@@ -186,7 +187,7 @@ func TestWarnings(t *testing.T) {
 	if x.Toolchain.HarnessVersion != "latest" || len(x.Warnings) != 1 || !strings.Contains(x.Warnings[0], "isn't pinned") {
 		t.Errorf("x = %+v", x.Warnings)
 	}
-	if y := mustResolve(t, m, "y"); y.Toolchain.HarnessVersion != AgyVersion || len(y.Warnings) != 0 || !y.Auth.Default {
+	if y := mustResolve(t, m, "y"); y.Toolchain.HarnessVersion != agy.Version || len(y.Warnings) != 0 || !y.Auth.Default {
 		t.Errorf("y (agy) = %s %v %+v", y.Toolchain.HarnessVersion, y.Warnings, y.Auth)
 	}
 }
@@ -710,7 +711,7 @@ projects:
 // config.ReservedMountPaths names every path agentyard mounts in a sandbox.
 func TestReservedMountPaths(t *testing.T) {
 	own := config.ReservedMountPaths[:9]
-	for _, p := range []string{"/workspace", "/state", "/peers", "/out", GuestMount, ContainerTrust, toollayer.Mount, AgyTarMount, RexDebMount, OrchestratorWorkdir} {
+	for _, p := range []string{"/workspace", "/state", "/peers", "/out", GuestMount, ContainerTrust, toollayer.Mount, agy.TarMount, RexDebMount, OrchestratorWorkdir} {
 		if !slices.Contains(own, p) && !slices.Contains(config.ReservedMountPaths, p) {
 			t.Errorf("%s isn't reserved", p)
 		}

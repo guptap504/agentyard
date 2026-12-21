@@ -96,13 +96,13 @@ type Config struct {
 	// before its start (nil: it's there): a sandboxed machine has none
 	// until an agent sets isolation: none.
 	HostTool func(ctx context.Context, harness string, rep *progress.Reporter) error
-	// OwnClaudeLogin says whether this account has a Claude login of its
-	// own, which an unisolated Claude uses itself (nil: it has).
-	OwnClaudeLogin func() bool
-	HostExe        string
-	HostUser       string
-	HostWhy        string // why there's no sandbox, for the start's warning
-	UserHome       string
+	// OwnLogin says whether this account has a login of the harness of
+	// its own, which an unisolated agent uses itself (nil: it has).
+	OwnLogin func(harness string) bool
+	HostExe  string
+	HostUser string
+	HostWhy  string // why there's no sandbox, for the start's warning
+	UserHome string
 	// SSHAgent is the user's SSH agent, behind sandboxed agents' ssh
 	// sockets (nil: sshagent.Source); SSHKnownHosts are where host keys
 	// are read (nil: sshagent.KnownHostsFiles of UserHome).
@@ -520,8 +520,8 @@ func vmName(s *spec.Spec) string { return s.VMName() }
 
 // planEnv is the spec.Env every plan of this broker's starts from.
 func (b *Broker) planEnv() spec.Env {
-	own := b.cfg.OwnClaudeLogin == nil || b.cfg.OwnClaudeLogin()
-	return spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome, OwnClaudeLogin: own, Container: b.cfg.ContainerEnv, GVisor: b.cfg.GVisorEnv}
+	own := func(h string) bool { return b.cfg.OwnLogin == nil || b.cfg.OwnLogin(h) }
+	return spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome, OwnLoginOf: own, Container: b.cfg.ContainerEnv, GVisor: b.cfg.GVisorEnv}
 }
 
 // unisolated reports whether s runs on the host, as the user: its own

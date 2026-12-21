@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/harness/agy"
 )
 
 func TestHookArgs(t *testing.T) {
@@ -47,7 +47,7 @@ func TestAgySpecAndList(t *testing.T) {
 	}
 	out := f.out.String()
 	for _, want := range []string{
-		"harness            agy", "harness_version    " + spec.AgyVersion,
+		"harness            agy", "harness_version    " + agy.Version,
 		"auth               login (default: no fresh host agy login",
 		"agy --model gemini-3.6-flash-low --dangerously-skip-permissions -i '<envelope>'",
 		"--allow-host daily-cloudcode-pa.googleapis.com",

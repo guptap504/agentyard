@@ -110,12 +110,9 @@ func (s *Spec) Smolfile(buildDir string) string {
 	fmt.Fprintf(&b, "# agentyard template %s: toolchain only, no secrets, no logins.\n", s.TemplateHash())
 	fmt.Fprintf(&b, "image = %s\n", tomlString(s.Toolchain.Image))
 	b.WriteString("net = true  # for init only; every instance gets an explicit egress allowlist\n")
-	baked := claudeEnv
-	switch {
-	case s.HarnessLayered():
+	baked := s.bakedEnv()
+	if s.HarnessLayered() {
 		baked = nil // a layer can't update itself (read-only); its env is set at create
-	case s.Harness == "agy":
-		baked = agyEnv
 	}
 	env := make([]string, len(baked))
 	for i, e := range baked {
@@ -131,14 +128,15 @@ func (s *Spec) Smolfile(buildDir string) string {
 }
 
 // InitScript renders init.sh, which runs once as root on the build
-// machine's first start: base tools, the spec's init, the harness (claude
-// or agy) at its pinned version, MCP packages and, for rex: vm, Rex.
+// machine's first start: base tools, the spec's init, the harness at its
+// pinned version (its adapter's install), MCP packages and, for rex: vm,
+// Rex.
 func (s *Spec) InitScript() (string, error) {
-	if s.Harness != "claude" && s.Harness != "agy" {
-		return "", fmt.Errorf("%w: %s", ErrNoAdapter, s.Harness)
+	a, err := s.Adapter()
+	if err != nil {
+		return "", err
 	}
 	var b strings.Builder
-	v := s.Toolchain.HarnessVersion
 	b.WriteString("#!/bin/sh\n# agentyard template init: toolchain only. Never writes credentials.\nset -eux\n")
 	// The base tools on Debian (the default image, P5). Other images bring
 	// their own (an image without apt-get must have curl and git already).
@@ -154,23 +152,12 @@ func (s *Spec) InitScript() (string, error) {
 	for _, step := range s.initSteps() {
 		b.WriteString(step + "\n")
 	}
-	switch {
-	case s.HarnessLayered():
-		// Mounted from <home>/layers at every start (ToolLayers).
-	case s.Harness == "agy":
-		layer, err := AgyLayerScript(v)
+	if !s.HarnessLayered() { // a layer is mounted from <home>/layers at every start (ToolLayers)
+		ins, err := s.install()
 		if err != nil {
 			return "", err
 		}
-		b.WriteString(layer)
-	default:
-		fmt.Fprintf(&b, "su - agent -c 'curl -fsSL https://claude.ai/install.sh | bash -s -- %s'\n", shellQuote(v))
-		b.WriteString("ln -sf /home/agent/.local/bin/claude /usr/local/bin/claude\n")
-		if v != "" && v != "latest" && v != "stable" {
-			// A pinned version that didn't install fails the build here, not
-			// at the first spawn.
-			fmt.Fprintf(&b, "su - agent -c 'claude --version' | grep -F %s\n", shellQuote(v))
-		}
+		b.WriteString(ins.Template)
 	}
 	if len(s.Toolchain.MCPPackages) > 0 {
 		args := make([]string, len(s.Toolchain.MCPPackages))
@@ -188,7 +175,7 @@ func (s *Spec) InitScript() (string, error) {
 	}
 	b.WriteString("git config --system --add safe.directory '*'\n")
 	b.WriteString("cat > /etc/profile.d/agentyard-layers.sh <<'AGENTYARD_EOF'\n" + toollayer.ProfileHook + "AGENTYARD_EOF\n")
-	marker := `echo "harness=$(su - agent -c '` + s.Harness + ` --version')"; echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"`
+	marker := `echo "harness=$(su - agent -c '` + a.Info().Binary + ` --version')"; echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"`
 	if s.HarnessLayered() {
 		marker = `echo "harness=layer"; echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"`
 	}
@@ -197,7 +184,7 @@ func (s *Spec) InitScript() (string, error) {
 	}
 	b.WriteString("{ " + marker + "; } > /etc/agentyard-template\n")
 	b.WriteString("if command -v apt-get >/dev/null 2>&1; then apt-get clean; rm -rf /var/lib/apt/lists/*; fi\n")
-	b.WriteString("rm -rf /home/agent/.claude /home/agent/.claude.json /root/.claude /root/.claude.json /tmp/* /root/.cache /home/agent/.cache /root/.config/go\n")
+	b.WriteString("rm -rf " + strings.Join(append(cleanup(), "/tmp/*", "/root/.cache", "/home/agent/.cache", "/root/.config/go"), " ") + "\n")
 	return b.String(), nil
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
+	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -502,10 +503,10 @@ func createArgv(p *spec.Plan) []string {
 // always continues the conversation that was cut off.
 func launchArgv(argv []string, envelope string, cont bool) []string {
 	out := slices.Clone(argv)
-	flag := "" // agy's -i: the envelope's flag goes with it
+	flag := "" // a harness's prompt flag (agy's -i) goes with the envelope
 	if n := len(out); n > 0 && out[n-1] == spec.EnvelopeArg {
 		out = out[:n-1]
-		if n > 1 && out[n-2] == spec.PromptFlag {
+		if n > 1 && hn.IsPromptFlag(out[n-2]) {
 			flag, out = out[n-2], out[:n-2]
 		}
 	}

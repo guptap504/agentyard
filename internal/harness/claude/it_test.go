@@ -1,4 +1,4 @@
-package claude
+package claude_test
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/ittest"
+	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/template"
 )
@@ -95,7 +96,7 @@ func TestITSmoke(t *testing.T) {
 	if err := vm.Start(ctx, vmName); err != nil {
 		t.Fatal(err)
 	}
-	r := &Renderer{VM: vm, Home: home, Creds: &creds.Projector{Home: home, Claude: creds.File{Path: tokFile}}}
+	r := &render.Renderer{VM: vm, Home: home, Creds: &creds.Projector{Home: home, Claude: creds.File{Path: tokFile}}}
 	if err := r.Render(ctx, s, p, true); err != nil {
 		t.Fatal(err)
 	}

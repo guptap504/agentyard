@@ -1,0 +1,207 @@
+// Package render is the spawn-time writer of every harness's config (§2.1
+// step 4): from the host, before the harness starts, it projects the
+// credentials the plan binds, opens the harness's config home in the
+// agent's state dir, reads the credential placeholder (from the VM, or
+// the swap proxy's for a dev container), and has the agent's harness
+// adapter merge its planned files into what's there.
+//
+// Every write is atomic, confined to the config home (os.Root: the guest
+// can write there too, so a planted symlink must not redirect a host
+// write), and 0600. Host-written files show up as the agent user in the
+// guest (virtio-fs id-mapping, P5), so no chown is needed.
+package render
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
+)
+
+// VM reads values from a running VM; *smolvm.CLI implements it.
+type VM interface {
+	Output(ctx context.Context, name string, o smolvm.ExecOpts, argv []string) ([]byte, error)
+}
+
+// Credentials fills the host-only files a plan binds; *creds.Projector
+// implements it.
+type Credentials interface {
+	Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) error
+}
+
+// Renderer renders one agent's harness config at a time, whichever its
+// harness.
+type Renderer struct {
+	VM    VM
+	Creds Credentials
+	// Home is the agentyard home, where creds keeps the logins' metadata.
+	Home string
+	Now  func() time.Time
+}
+
+var _ driver.Harness = (*Renderer)(nil)
+
+// placeholderRE is the shape of a smolvm credential placeholder (P6).
+var placeholderRE = regexp.MustCompile(`^SMOL_PLACEHOLDER_[A-Z0-9_]+$`)
+
+// Render writes the agent's config. The VM must be running (the
+// placeholder is read from it), and the harness must not be.
+func (r *Renderer) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, created bool) error {
+	_ = created // every render rewrites the placeholder, created or not
+	return r.render(ctx, s, p, func() (string, error) { return r.placeholder(ctx, p) })
+}
+
+// RenderWith renders with a placeholder the caller has (a dev container's,
+// from the daemon's swap proxy) instead of one read from a VM.
+func (r *Renderer) RenderWith(ctx context.Context, s *spec.Spec, p *spec.Plan, ph string) error {
+	return r.render(ctx, s, p, func() (string, error) { return ph, nil })
+}
+
+func (r *Renderer) render(ctx context.Context, s *spec.Spec, p *spec.Plan, placeholder func() (string, error)) error {
+	a, ok := harness.Get(s.Harness)
+	if !ok {
+		return fmt.Errorf("%w: %s", spec.ErrNoAdapter, s.Harness)
+	}
+	if p.HarnessHome == "" {
+		return fmt.Errorf("the plan renders no %s config", a.Info().Short)
+	}
+	files := make([]harness.File, 0, len(p.Render))
+	for _, f := range p.Render {
+		rel, err := filepath.Rel(p.HarnessHome, f.Path)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("rendered file %s is outside %s", f.Path, p.HarnessHome)
+		}
+		files = append(files, harness.File{Path: f.Path, Rel: filepath.ToSlash(rel), Purpose: f.Purpose, Content: f.Content, Merge: f.Merge})
+	}
+	if r.Creds != nil {
+		if err := r.Creds.Ensure(ctx, s, p); err != nil {
+			return fmt.Errorf("credentials: %w", err)
+		}
+		progress.From(ctx).Begin(progress.StepRender) // the rest is the render step
+	}
+	root, err := OpenHome(p.HarnessHome)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	now := time.Now
+	if r.Now != nil {
+		now = r.Now
+	}
+	return a.Render(Dir{root}, files, harness.RenderInput{
+		AuthMode:    p.AuthMode,
+		Credentials: len(p.Credentials),
+		Workdir:     s.Workdir(),
+		Placeholder: placeholder,
+		Login: func() (harness.LoginMeta, error) {
+			m, _, err := creds.ReadMetaAt(creds.StoreOf(r.Home, a))
+			return m, err
+		},
+		Now: now(),
+	})
+}
+
+// OpenHome makes a config home (0700, in a 0700 state dir) and opens it
+// as a root. If the guest replaced it with a symlink, the link is
+// removed: the host follows it into its own filesystem, never the
+// guest's.
+func OpenHome(dir string) (*os.Root, error) {
+	state := filepath.Dir(dir)
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(state, 0o700); err != nil {
+		return nil, err
+	}
+	sr, err := os.OpenRoot(state)
+	if err != nil {
+		return nil, err
+	}
+	defer sr.Close()
+	name := filepath.Base(dir)
+	if fi, err := sr.Lstat(name); err == nil && !fi.IsDir() {
+		if err := sr.Remove(name); err != nil {
+			return nil, err
+		}
+	}
+	if err := sr.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	return sr.OpenRoot(name)
+}
+
+func (r *Renderer) placeholder(ctx context.Context, p *spec.Plan) (string, error) {
+	if len(p.Credentials) == 0 {
+		return "", errors.New("no credential binding in the plan")
+	}
+	env := p.Credentials[0].Env
+	out, err := r.VM.Output(ctx, p.Instance.Name, smolvm.ExecOpts{}, []string{"sh", "-c", `printf %s "$` + env + `"`})
+	if err != nil {
+		return "", fmt.Errorf("reading the %s placeholder: %w", env, err)
+	}
+	ph := strings.TrimSpace(string(out))
+	clear(out)
+	if !placeholderRE.MatchString(ph) {
+		// Never write (or print) whatever it is instead: if the binding
+		// were missing, it could be a real secret.
+		return "", fmt.Errorf("%s in %s isn't a smolvm placeholder (%d chars); is --credential bound?", env, p.Instance.Name, len(ph))
+	}
+	return ph, nil
+}
+
+// Dir is a config home opened as a root (harness.Dir).
+type Dir struct{ Root *os.Root }
+
+var _ harness.Dir = Dir{}
+
+func (d Dir) Read(rel string) ([]byte, bool, error) { return atomicfile.ReadRegular(d.Root, rel) }
+
+func (d Dir) Write(rel string, b []byte) error {
+	if dir := path.Dir(rel); dir != "." {
+		if err := d.MkdirAll(dir); err != nil {
+			return err
+		}
+	}
+	return atomicfile.WriteIn(d.Root, rel, b, 0o600)
+}
+
+func (d Dir) Remove(rel string) error {
+	if err := d.Root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func (d Dir) Rename(from, to string) error { return d.Root.Rename(from, to) }
+
+// MkdirAll makes a dir path inside the root, replacing any non-dir in the
+// way (a guest-planted symlink or file).
+func (d Dir) MkdirAll(dir string) error {
+	cur := ""
+	for part := range strings.SplitSeq(dir, "/") {
+		cur = path.Join(cur, part)
+		if fi, err := d.Root.Lstat(cur); err == nil && !fi.IsDir() {
+			if err := d.Root.Remove(cur); err != nil {
+				return err
+			}
+		}
+		if err := d.Root.Mkdir(cur, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+	}
+	return nil
+}

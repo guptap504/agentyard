@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/guptap504/agentyard/internal/config"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/driver"
+	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/screen"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -158,20 +158,15 @@ func classifyBox(s *spec.Spec, c driver.Capture) screen.Result {
 	return screen.ClassifyWith(p, c.VT, c.Rows, c.CursorRow, c.CursorCol)
 }
 
-// agyToolRE finds the a2a tool names in a brief.
-var agyToolRE = regexp.MustCompile(`\ba2a_(list_peers|send_task|get_task|check_inbox|reply|cancel_task)\b`)
-
-// harnessBrief is brief in the harness's terms: agy names eager MCP tools
-// mcp_agentyard_<tool>, and returns a wait=true call at about 2 minutes
-// (tools.go), after which the reply is typed in. Callers hold mu.
+// harnessBrief is brief in the harness's terms (its adapter's Brief: agy
+// names eager MCP tools mcp_agentyard_<tool>, and returns a wait=true call
+// at about 2 minutes, after which the reply is typed in). Callers hold mu.
 func (b *Broker) harnessBrief(a *agent) string {
 	t := b.brief(a)
-	if a.spec == nil || a.spec.Harness != "agy" {
-		return t
+	if f := contextOf(a.spec).Brief; f != nil {
+		return f(t)
 	}
-	t = agyToolRE.ReplaceAllString(t, spec.AgyToolName("a2a_$1"))
-	return strings.Replace(t, "It waits for the reply by default;",
-		"It waits up to about 2 minutes for the reply by default (a longer one is typed in later as an `[a2a reply · …]` message);", 1)
+	return t
 }
 
 // brief is the SessionStart context (§4.1): who the agent is, its peers,
@@ -271,4 +266,29 @@ func mountsBrief(mounts []config.Mount, host bool) string {
 		parts = append(parts, "writable at "+strings.Join(rw, ", ")+" (changes there are the user's own files, outside your project)")
 	}
 	return " Folders of the user's are shared with you: " + strings.Join(parts, "; ") + "."
+}
+
+// adapterOf is s's harness adapter (nil: none, or no spec).
+func adapterOf(s *spec.Spec) hn.Adapter {
+	if s == nil {
+		return nil
+	}
+	a, _ := hn.Get(s.Harness)
+	return a
+}
+
+// contextOf is how s's harness takes agentyard's context (zero: none).
+func contextOf(s *spec.Spec) hn.Context {
+	if a := adapterOf(s); a != nil {
+		return a.Context()
+	}
+	return hn.Context{}
+}
+
+// statusOf is how s's harness shows its status (zero: none).
+func statusOf(s *spec.Spec) hn.Status {
+	if a := adapterOf(s); a != nil {
+		return a.Status()
+	}
+	return hn.Status{}
 }

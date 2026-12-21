@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/guptap504/agentyard/internal/harness/agy"
 )
 
 func agyPlan(t *testing.T, mesh, repo string, env Env) (*Spec, *Plan) {
@@ -61,7 +63,7 @@ func TestAgyHarnessFromRepoSpec(t *testing.T) {
 	m, _ := setup(t, "projects:\n  a: { path: $ROOT/a }\n  b: { path: $ROOT/b, harness: agy }\n", map[string]string{"a": "agent: { harness: agy }\n", "b": ""})
 	for _, n := range []string{"a", "b"} {
 		s := mustResolve(t, m, n)
-		if s.Harness != "agy" || s.Toolchain.HarnessVersion != AgyVersion {
+		if s.Harness != "agy" || s.Toolchain.HarnessVersion != agy.Version {
 			t.Errorf("%s: harness %s %s", n, s.Harness, s.Toolchain.HarnessVersion)
 		}
 	}
@@ -111,21 +113,21 @@ func TestAgyPlanAPIKey(t *testing.T) {
 
 	// Rendered files, in <state>/gemini.
 	var settings map[string]any
-	json.Unmarshal([]byte(renderedFile(t, p, AgySettings).Content), &settings)
+	json.Unmarshal([]byte(renderedFile(t, p, agy.Settings).Content), &settings)
 	if settings["modelProvider"] != "gemini" || !slices.Equal(anyStrings(settings["trustedWorkspaces"]), []string{"/workspace"}) {
 		t.Errorf("settings %v", settings)
 	}
 	var onb map[string]any
-	json.Unmarshal([]byte(renderedFile(t, p, AgyOnboarding).Content), &onb)
+	json.Unmarshal([]byte(renderedFile(t, p, agy.Onboarding).Content), &onb)
 	if onb["onboardingComplete"] != true || onb["consumerOnboardingComplete"] != true || onb["enterpriseOnboardingComplete"] != false {
 		t.Errorf("onboarding %v", onb)
 	}
 	var hooks map[string]map[string][]map[string]any
-	if err := json.Unmarshal([]byte(renderedFile(t, p, AgyHooks).Content), &hooks); err != nil {
+	if err := json.Unmarshal([]byte(renderedFile(t, p, agy.HooksFile).Content), &hooks); err != nil {
 		t.Fatal(err)
 	}
 	ours := hooks["agentyard"]
-	if len(ours) != len(AgyHookEvents) {
+	if len(ours) != len(agy.HookEvents) {
 		t.Errorf("hooks %v", ours)
 	}
 	if c := ours["Stop"][0]["command"]; c != "/opt/agentyard/agentyard guest hook --harness agy Stop" {
@@ -143,21 +145,21 @@ func TestAgyPlanAPIKey(t *testing.T) {
 			Tools   map[string]map[string]bool `json:"tools"`
 		} `json:"mcpServers"`
 	}
-	json.Unmarshal([]byte(renderedFile(t, p, AgyMCP).Content), &mcp)
+	json.Unmarshal([]byte(renderedFile(t, p, agy.MCPFile).Content), &mcp)
 	sm := mcp.Servers["agentyard"]
 	if sm.Command != "/opt/agentyard/agentyard" || !slices.Equal(sm.Args, []string{"guest", "mcp"}) || sm.Env["AGENTYARD_HARNESS"] != "agy" {
 		t.Errorf("agentyard server %+v", sm)
 	}
-	if sm.Timeout <= AgyWaitCapSeconds || sm.Timeout > 180 {
-		t.Errorf("timeoutSeconds %d: must be above the wait cap %d and within agy's own 3 min", sm.Timeout, AgyWaitCapSeconds)
+	if sm.Timeout <= agy.WaitCapSeconds || sm.Timeout > 180 {
+		t.Errorf("timeoutSeconds %d: must be above the wait cap %d and within agy's own 3 min", sm.Timeout, agy.WaitCapSeconds)
 	}
-	for _, tool := range AgyTools {
+	for _, tool := range agy.Tools {
 		if !sm.Tools[tool]["eager"] {
 			t.Errorf("%s not eager", tool)
 		}
 	}
 	for _, f := range p.Render {
-		if strings.HasSuffix(f.Path, AgyToken) || !strings.HasPrefix(f.Path, filepath.Join(s.StateDir(dir), "gemini")+string(filepath.Separator)) {
+		if strings.HasSuffix(f.Path, agy.Token) || !strings.HasPrefix(f.Path, filepath.Join(s.StateDir(dir), "gemini")+string(filepath.Separator)) {
 			t.Errorf("rendered %s", f.Path)
 		}
 	}
@@ -187,11 +189,11 @@ func TestAgyPlanReuse(t *testing.T) {
 		t.Errorf("create %s", joined)
 	}
 	var settings map[string]any
-	json.Unmarshal([]byte(renderedFile(t, p, AgySettings).Content), &settings)
+	json.Unmarshal([]byte(renderedFile(t, p, agy.Settings).Content), &settings)
 	if _, ok := settings["modelProvider"]; ok {
 		t.Errorf("reuse settings set modelProvider: %v", settings)
 	}
-	if f := renderedFile(t, p, AgyToken); f.Content != "" {
+	if f := renderedFile(t, p, agy.Token); f.Content != "" {
 		t.Errorf("the token file's content is filled at render, never planned: %q", f.Content)
 	}
 	if argv := p.Rex.NewSession.Argv; slices.Contains(argv, "--dangerously-skip-permissions") {
@@ -230,7 +232,7 @@ func TestAgyDefaultAuth(t *testing.T) {
 	}
 
 	// Sticky: agentyard's placeholder keeps reuse though the host goes stale.
-	tok := filepath.Join(s.StateDir(dir), "gemini", AgyToken)
+	tok := filepath.Join(s.StateDir(dir), "gemini", agy.Token)
 	os.MkdirAll(filepath.Dir(tok), 0o700)
 	os.WriteFile(tok, []byte(`{"token":{"access_token":"SMOL_PLACEHOLDER_AGY_X"}}`), 0o600)
 	fresh = false
@@ -276,7 +278,7 @@ func TestAgyTemplate(t *testing.T) {
 		t.Error("agy and claude share a template")
 	}
 	in := a.TemplateInputs()
-	if in.Harness != "agy" || in.HarnessVersion != AgyVersion {
+	if in.Harness != "agy" || in.HarnessVersion != agy.Version {
 		t.Errorf("inputs %+v", in)
 	}
 	b := *a
@@ -289,7 +291,7 @@ func TestAgyTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		AgyTarballs[AgyVersion] + "  $tar\" | sha256sum -c -",
+		agy.Tarballs[agy.Version] + "  $tar\" | sha256sum -c -",
 		"tar=/agentyard-agy/cli_linux_arm64.tar.gz",
 		"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/linux-arm/cli_linux_arm64.tar.gz",
 		"AGY_CLI_DISABLE_AUTO_UPDATE=true exec /opt/agy/antigravity \"$@\"",

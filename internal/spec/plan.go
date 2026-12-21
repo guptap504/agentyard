@@ -12,7 +12,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/harness"
 	toollayer "github.com/guptap504/agentyard/internal/layer"
 )
 
@@ -29,8 +29,7 @@ type Env struct {
 	TZ       string // host time zone, passed to the harness
 	GuestDir string // host dir holding the linux/arm64 agentyard binary; default <Dir>/guest
 	// HasConversation says the agent's state dir already holds a
-	// conversation (see HasConversation), so session: resume passes
-	// --continue.
+	// conversation (see HasConversation), so session: resume continues it.
 	HasConversation bool
 	// HostLogin says whether the host has a fresh login of a harness
 	// (agy's default auth); nil means the check SetHostLogin set.
@@ -43,14 +42,15 @@ type Env struct {
 	// HostExe is this agentyard binary, which an unisolated agent's hooks
 	// and MCP server run (its guest commands, on the host).
 	HostExe string
-	// UserHome is the user's home directory, where an unisolated Claude
-	// keeps its own conversations (~/.claude).
+	// UserHome is the user's home directory, where an unisolated harness
+	// keeps its own conversations.
 	UserHome string
-	// OwnClaudeLogin: this account has a Claude login of its own, which an
-	// unisolated Claude uses itself (the Keychain on macOS, ~/.claude on
-	// Linux). Without one it gets the daemon's reused or forwarded login
-	// through the swap proxy.
-	OwnClaudeLogin bool
+	// OwnLogin: this account has a login of the agent's harness of its
+	// own, which an unisolated agent uses itself. Without one it gets the
+	// daemon's reused or forwarded login through the swap proxy.
+	OwnLogin bool
+	// OwnLoginOf, if set, answers OwnLogin per harness instead.
+	OwnLoginOf func(harness string) bool
 	// Container is this machine's container engine for isolation:
 	// devcontainer; nil when it has none.
 	Container *ContainerEnv
@@ -95,17 +95,7 @@ var WorkerObjectsAt = map[string]string{"windows": "/opt/agentyard-objects"}[run
 // EnvelopeArg is the placeholder for the first prompt, the last argument of
 // the harness command line. The broker replaces it with the message's
 // envelope, or drops it when there's no message.
-const EnvelopeArg = "<envelope>"
-
-// HasConversation reports whether the state dir holds a conversation to
-// continue: a Claude transcript for workdir
-// (CLAUDE_CONFIG_DIR/projects/<workdir with / as ->/*.jsonl), or an agy
-// conversation (HasAgyConversation).
-func HasConversation(stateDir, workdir string) bool {
-	dir := filepath.Join(stateDir, "claude", "projects", strings.ReplaceAll(workdir, "/", "-"))
-	matches, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
-	return len(matches) > 0 || HasAgyConversation(stateDir)
-}
+const EnvelopeArg = harness.Envelope
 
 // Plan is what spawning a stopped agent would run (§2.1 spawn sequence).
 // Nothing in it is a secret: credentials appear only as references.
@@ -135,6 +125,10 @@ type Plan struct {
 	// Container is a dev container agent's devcontainer.json, relay and
 	// env file (isolation: devcontainer); nil for any other agent.
 	Container *ContainerPlan `json:"container,omitempty"`
+	// HarnessHome is the harness's config home on the host, which Render
+	// is relative to; Launch is its command line (the argv is in Rex).
+	HarnessHome string         `json:"-"`
+	Launch      harness.Launch `json:"-"`
 }
 
 // Cmd is one command line. Dir, if set, is its working directory.
@@ -256,6 +250,7 @@ type RenderedFile struct {
 	Path    string `json:"path"`
 	Purpose string `json:"purpose"`
 	Content string `json:"content,omitempty"`
+	Merge   string `json:"-"` // how it joins what's there (harness.Merge*)
 }
 
 // Credential is one secret binding (§6). The value is read on the host at
@@ -269,12 +264,12 @@ type Credential struct {
 	// Prefix starts the placeholder, so it looks like the real thing to a
 	// harness that checks (the swap proxy, for an unisolated agent).
 	Prefix string `json:"prefix,omitempty"`
-}
-
-// SwapHosts are every host a credential may be swapped in for: the swap
-// proxy's CA is constrained to them.
-func SwapHosts() []string {
-	return append([]string{claudeAPIHost, AgyAPIKeyHost}, AgyReuseHosts...)
+	// Binding is the --credential binding's name; InEnvFile: a sandbox's
+	// env file carries the placeholder; HostLogin: it's the reused host
+	// login of the harness (else an API key).
+	Binding   string `json:"-"`
+	InEnvFile bool   `json:"-"`
+	HostLogin bool   `json:"-"`
 }
 
 // RexPlan: NewSession if the session doesn't exist, else NewWindow. The
@@ -291,34 +286,15 @@ type RexPlan struct {
 	Note       string `json:"note,omitempty"`
 }
 
-// claudeHooks is every Claude Code 2.1.351 hook event that says something
-// about state (P3 part 2). All of them call the guest relay.
-var claudeHooks = []string{
-	"SessionStart", "UserPromptSubmit", "UserPromptExpansion", "PreToolUse", "PermissionRequest",
-	"PermissionDenied", "PostToolUse", "PostToolUseFailure", "PostToolBatch", "Notification",
-	"SubagentStart", "SubagentStop", "Stop", "StopFailure", "Interrupt", "PreCompact", "PostCompact",
-	"Elicitation", "ElicitationResult", "TeammateIdle", "SessionEnd",
-}
-
-// claudeEnv keeps Claude to api.anthropic.com and off the host's personal
-// connectors (P6).
-var claudeEnv = []string{
-	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
-	"DISABLE_AUTOUPDATER=1",
-	"CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1",
-	"ENABLE_CLAUDEAI_MCP_SERVERS=false",
-}
-
-const claudeAPIHost = "api.anthropic.com"
-
 // PlanSpawn lays out the spawn sequence for a local agent with a harness
-// adapter (only claude so far).
+// adapter.
 func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	if !s.Local() {
 		return nil, fmt.Errorf("%w: %s's daemon on %s plans its spawn", ErrRemote, s.Name, s.Host)
 	}
-	if s.Harness != "claude" && s.Harness != "agy" {
-		return nil, fmt.Errorf("%w: %s", ErrNoAdapter, s.Harness)
+	a, err := s.Adapter()
+	if err != nil {
+		return nil, err
 	}
 	switch iso, err := s.IsolationOn(env); {
 	case err != nil:
@@ -330,11 +306,9 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	case iso == IsolationGVisor:
 		return PlanGVisor(s, env)
 	}
-	agy := s.Harness == "agy"
 	hash := s.TemplateHash()
 	vm := s.VMName()
 	state := s.StateDir(env.Dir)
-	cfg := filepath.Join(state, "claude")
 	workdir := s.Workdir()
 	guestDir := env.GuestDir
 	if guestDir == "" {
@@ -393,44 +367,13 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	}
 	p.Template.Layers = layerPlans(env.Dir, tplPath, tools)
 
-	// 2. Credentials (§6): reuse the host login unless mesh.yaml names a key.
-	p.AuthMode = s.Auth.Mode
-	if !agy && s.Auth.Mode == AuthLogin {
-		// Claude's own login in a VM isn't built: the host login is reused.
-		p.AuthMode = AuthReuse
-		p.AuthNote = "auth: login is only for agents without isolation so far, so in a VM the host login is reused (or set an api_key)"
+	// 2. The harness's config (§6 credentials: reuse the host login
+	// unless mesh.yaml names a key).
+	hc, err := a.Configure(s.harnessInput(env, IsolationVM, "a VM"))
+	if err != nil {
+		return nil, err
 	}
-	if s.Auth.Forward {
-		p.AuthNote = "this machine's own Claude login, or when it has none, a short-lived access token forwarded by the machine you work on (forward_login there); never a refresh token"
-	}
-	if agy {
-		p.AuthMode, p.AuthNote = AgyAuth(s, state, env.HostLogin)
-		p.Credentials = agyCredential(s, env, p.AuthMode)
-		if p.Credentials == nil {
-			p.Credentials = []Credential{}
-		}
-	}
-	var cred Credential
-	if agy {
-		// no claude credential
-	} else if s.Auth.Mode == AuthAPIKey {
-		cred = Credential{
-			Env: "ANTHROPIC_API_KEY", Hosts: []string{claudeAPIHost},
-			Source: s.Auth.APIKey.String() + " (from mesh.yaml auth)",
-			File:   filepath.Join(env.Dir, "secrets", s.Name+".anthropic-api-key"),
-			InVM:   "a placeholder; smolvm swaps in the key on requests to " + claudeAPIHost,
-		}
-	} else {
-		cred = Credential{
-			Env: "AGENTYARD_CLAUDE_TOKEN", Hosts: []string{claudeAPIHost},
-			Source: "the host's Claude Code login (macOS Keychain): access token only, never the refresh token; rewritten before it expires",
-			File:   filepath.Join(env.Dir, "secrets", "claude-access-token"),
-			InVM:   "a placeholder (also the accessToken in .credentials.json); smolvm swaps in the token on requests to " + claudeAPIHost,
-		}
-	}
-	if !agy {
-		p.Credentials = []Credential{cred}
-	}
+	p.applyConfig(hc)
 
 	// 3. Instance: create argv. Runtime flags override what the pack carries.
 	// Under rex: vm the workload (the in-VM Rex server) runs as root, and
@@ -493,17 +436,14 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	}
 	gitName := s.Address() + " (agentyard)"
 	gitEmail := vm + "@agentyard.invalid"
-	harnessEnv := claudeEnv
-	if agy {
-		harnessEnv = append([]string{"AGENTYARD_HARNESS=agy"}, agyEnv...)
-	} else {
-		create = append(create, "-e", "CLAUDE_CONFIG_DIR=/state/claude")
+	if hc.Home.Env != "" {
+		create = append(create, "-e", hc.Home.Env)
 	}
 	create = append(create,
 		"-e", "USER=agent", "-e", "AGENTYARD_AGENT="+s.Address(),
 		"-e", "GIT_AUTHOR_NAME="+gitName, "-e", "GIT_AUTHOR_EMAIL="+gitEmail,
 		"-e", "GIT_COMMITTER_NAME="+gitName, "-e", "GIT_COMMITTER_EMAIL="+gitEmail)
-	for _, e := range harnessEnv {
+	for _, e := range hc.Env {
 		create = append(create, "-e", e)
 	}
 	if s.RexInVM() {
@@ -512,11 +452,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		create = append(create, "-e", "TZ="+env.TZ, "-e", "REX_BROWSER=off",
 			"--expose-socket", RexSocket+":"+RexSocketPath(env.Dir, s.Name))
 	}
-	harnessHosts := []string{claudeAPIHost}
-	if agy {
-		harnessHosts = agyEgress(p.AuthMode)
-	}
-	for _, h := range dedupe(append(append([]string{}, harnessHosts...), s.Egress...)) {
+	for _, h := range dedupe(append(append([]string{}, hc.Egress...), s.Egress...)) {
 		create = append(create, "--allow-host", h)
 	}
 	for _, port := range s.Ports {
@@ -532,11 +468,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		}
 	}
 	for _, c := range p.Credentials {
-		name := credName(c.Env)
-		if agy {
-			name = agyCredName(c.Env)
-		}
-		create = append(create, "--secret-file", c.Env+"="+c.File, "--credential", name+"="+c.Env+"@"+strings.Join(c.Hosts, ","))
+		create = append(create, "--secret-file", c.Env+"="+c.File, "--credential", c.Binding+"="+c.Env+"@"+strings.Join(c.Hosts, ","))
 	}
 	labels := map[string]string{LabelAgent: s.Name, LabelTemplate: hash, LabelCreate: argvHash(create)}
 	keys := []string{LabelAgent, LabelTemplate, LabelCreate}
@@ -562,36 +494,23 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		},
 	}
 
-	// 4. Render the harness config into the state dir, from the host.
-	if agy {
-		if p.Render, err = agyRender(s, AgyConfigDir(state), p.AuthMode); err != nil {
-			return nil, err
-		}
-	} else if err := claudeRender(s, p, cfg, workdir); err != nil {
-		return nil, err
-	}
-
-	// 5. Rex: the agent window runs the harness in the VM.
-	cont := s.Session == "resume" && env.HasConversation
-	if agy {
-		cont = cont && HasAgyConversation(state)
-	}
-	harness := claudeLaunch(s, cont)
-	if agy {
-		harness = agyLaunch(s, cont)
-	}
+	// 4. The harness config is rendered into the state dir from the host
+	// (p.Render, written at spawn). 5. Rex: the agent window runs the
+	// harness in the VM.
+	cont := hc.Continues
+	hargv := hc.Launch.Argv
 	var vmVars []string // the VM's own variables, which its login shell keeps
 	for i := 0; i+1 < len(create); i++ {
 		if create[i] == "-e" {
 			vmVars = append(vmVars, create[i+1])
 		}
 	}
-	harness = sandboxLaunch(vmVars, "", harness) // TERM and the like are kept anyway
+	hargv = sandboxLaunch(vmVars, "", hargv) // TERM and the like are kept anyway
 	// rex: host runs it through smolvm exec; rex: vm as a plain child of the
 	// in-VM Rex server, which runs it as agent (root's login shell).
-	exec := VMExec(vm, env.TZ, "", harness)
+	exec := VMExec(vm, env.TZ, "", hargv)
 	if s.RexInVM() {
-		exec = harness
+		exec = hargv
 	}
 	window := "agent"
 	switch {
@@ -609,45 +528,9 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		NewWindow:  Cmd{Argv: append([]string{"rex", "window", "new", "-s", session, window, "--json", "--"}, exec...)},
 	}
 	if s.Session == "resume" && !cont {
-		p.Rex.Note = "no --continue yet: the state dir holds no conversation; it's added once one exists"
+		p.Rex.Note = noContinueYet(hc.Launch, "the state dir holds no conversation")
 	}
 	return p, nil
-}
-
-// claudeRender lays out the Claude files in $CLAUDE_CONFIG_DIR.
-func claudeRender(s *Spec, p *Plan, cfg, workdir string) error {
-	settings, err := claudeSettings(s)
-	if err != nil {
-		return err
-	}
-	seed, err := claudeSeed(s, workdir)
-	if err != nil {
-		return err
-	}
-	p.Render = []RenderedFile{
-		{Path: filepath.Join(cfg, "settings.json"), Purpose: "agentyard hooks (" + fmt.Sprint(len(claudeHooks)) + " events), permission mode " + permissionMode(s), Content: settings},
-		{Path: filepath.Join(cfg, ".claude.json"), Purpose: "merged into the existing file: onboarding done, " + workdir + " trusted, MCP servers", Content: seed},
-	}
-	if s.Auth.Mode == AuthReuse || s.Auth.Mode == AuthLogin {
-		p.Render = append(p.Render, RenderedFile{Path: filepath.Join(cfg, ".credentials.json"), Purpose: "subscription login with the placeholder as accessToken and no refresh token (re-rendered at every create)"})
-	}
-	if s.Instructions != "" {
-		p.Render = append(p.Render, RenderedFile{Path: filepath.Join(cfg, "CLAUDE.md"), Purpose: "the spec's instructions (the repo's own CLAUDE.md is still read)", Content: s.Instructions})
-	}
-	return nil
-}
-
-// claudeLaunch is Claude's command line; the envelope is its last argument.
-func claudeLaunch(s *Spec, cont bool) []string {
-	claude := []string{"claude"}
-	if s.Model != "" {
-		claude = append(claude, "--model", s.Model)
-	}
-	claude = append(claude, "--permission-mode", permissionMode(s))
-	if cont {
-		claude = append(claude, "--continue")
-	}
-	return append(claude, EnvelopeArg)
 }
 
 // argvHash is the first 12 hex digits of the SHA-256 of an argv, one
@@ -661,82 +544,6 @@ func argvHash(argv []string) string {
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
-// credName is the --credential binding's name: claude for the OAuth token,
-// anthropic for an API key (P6).
-func credName(env string) string {
-	if env == "ANTHROPIC_API_KEY" {
-		return "anthropic"
-	}
-	return "claude"
-}
-
-func permissionMode(s *Spec) string {
-	if s.Permissions.Mode == config.PermSkip {
-		return "bypassPermissions"
-	}
-	return "default"
-}
-
-// claudeSettings renders $CLAUDE_CONFIG_DIR/settings.json.
-func claudeSettings(s *Spec) (string, error) {
-	env := map[string]string{}
-	for _, e := range claudeEnv {
-		k, v, _ := strings.Cut(e, "=")
-		env[k] = v
-	}
-	// env repeats the create flags, so a harness started some other way
-	// (a shell in the VM) still stays on api.anthropic.com.
-	return claudeSettingsWith(s, shellQuote(guestBinary), env)
-}
-
-// claudeSettingsWith renders the settings with hooks that run exe's guest
-// hook, and env (nil: none).
-func claudeSettingsWith(s *Spec, exe string, env map[string]string) (string, error) {
-	hooks := map[string]any{}
-	for _, ev := range claudeHooks {
-		hooks[ev] = []any{map[string]any{"hooks": []any{map[string]any{
-			"type": "command", "command": exe + " guest hook " + ev, "timeout": 5,
-		}}}}
-	}
-	perms := map[string]any{"defaultMode": permissionMode(s)}
-	settings := map[string]any{"hooks": hooks, "permissions": perms}
-	if env != nil {
-		settings["env"] = env
-	}
-	switch s.Permissions.Mode {
-	case config.PermSkip:
-		// Otherwise a "Make auto mode your default?" dialog follows
-		// SessionStart, and its default answer switches to auto (skeleton).
-		perms["disableAutoMode"] = "disable"
-		settings["disableAutoMode"] = "disable"
-		// And without this the "Bypass Permissions mode" warning, whose
-		// default answer is "No, exit", comes up before SessionStart.
-		settings["skipDangerousModePermissionPrompt"] = true
-	case config.PermAllow:
-		perms["allow"] = s.Permissions.Allow
-	}
-	return marshal(settings)
-}
-
-// claudeSeed renders the keys agentyard owns in $CLAUDE_CONFIG_DIR/.claude.json.
-func claudeSeed(s *Spec, workdir string) (string, error) {
-	servers := claudeServers(s, guestBinary)
-	seed := map[string]any{
-		"hasCompletedOnboarding": true,
-		"lastOnboardingVersion":  s.Toolchain.HarnessVersion,
-		"theme":                  "dark",
-		"projects":               map[string]any{workdir: map[string]any{"hasTrustDialogAccepted": true}},
-		"mcpServers":             servers,
-	}
-	if s.Permissions.Mode == config.PermSkip {
-		seed["bypassPermissionsModeAccepted"] = true
-	}
-	if s.Auth.Mode == AuthAPIKey {
-		seed["customApiKeyResponses"] = map[string]any{"approved": []string{"<last 20 characters of the placeholder, filled in at create>"}}
-	}
-	return marshal(seed)
-}
-
 // guestMCPArgs runs agentyard's MCP server: with --role orchestrator
 // for an orchestrator, which also gets the agentyard_* tools.
 func guestMCPArgs(s *Spec) []string {
@@ -744,27 +551,6 @@ func guestMCPArgs(s *Spec) []string {
 		return []string{"guest", "mcp", "--role", "orchestrator"}
 	}
 	return []string{"guest", "mcp"}
-}
-
-// claudeServers is the agent's MCP servers: agentyard's own (exe's guest
-// mcp) and the spec's.
-func claudeServers(s *Spec, exe string) map[string]any {
-	servers := map[string]any{
-		"agentyard": map[string]any{"type": "stdio", "command": exe, "args": guestMCPArgs(s)},
-	}
-	for _, m := range s.MCP {
-		switch {
-		case m.URL != "":
-			servers[m.Name] = map[string]any{"type": "http", "url": m.URL}
-		default:
-			srv := map[string]any{"type": "stdio", "command": m.Command[0], "args": m.Command[1:]}
-			if len(m.Env) > 0 {
-				srv["env"] = m.Env
-			}
-			servers[m.Name] = srv
-		}
-	}
-	return servers
 }
 
 func marshal(v any) (string, error) {

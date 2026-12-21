@@ -1,4 +1,4 @@
-package claude
+package claude_test
 
 import (
 	"context"
@@ -13,6 +13,8 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/harness/claude"
+	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/spec"
 )
 
@@ -74,7 +76,7 @@ func TestRenderFresh(t *testing.T) {
 	os.WriteFile(creds.MetaFile(home), []byte(`{"expiresAt":1,"scopes":["user:inference","user:profile","user:sessions:claude_code"],"subscriptionType":"max","rateLimitTier":"tier"}`), 0o600)
 	vm, cr := &fakeVM{out: ph}, &fakeCreds{}
 	now := time.UnixMilli(1797500000000)
-	r := &Renderer{VM: vm, Creds: cr, Home: home, Now: func() time.Time { return now }}
+	r := &render.Renderer{VM: vm, Creds: cr, Home: home, Now: func() time.Time { return now }}
 	if err := r.Render(context.Background(), s, p, true); err != nil {
 		t.Fatal(err)
 	}
@@ -88,14 +90,14 @@ func TestRenderFresh(t *testing.T) {
 	if fi, _ := os.Stat(cfg); testpath.UnixModes && fi.Mode().Perm() != 0o700 {
 		t.Errorf("config dir mode %v", fi.Mode())
 	}
-	for _, name := range []string{settingsName, claudeJSONName, instructionName, credentialsName} {
+	for _, name := range []string{claude.SettingsFile, claude.ClaudeJSON, claude.InstructionsFile, claude.CredentialsFile} {
 		fi, err := os.Stat(filepath.Join(cfg, name))
 		if err != nil || (testpath.UnixModes && fi.Mode().Perm() != 0o600) {
 			t.Errorf("%s: %v %v", name, fi, err)
 		}
 	}
 
-	st := readJSON(t, filepath.Join(cfg, settingsName))
+	st := readJSON(t, filepath.Join(cfg, claude.SettingsFile))
 	hooks := st["hooks"].(map[string]any)
 	cmd := hooks["Stop"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"]
 	if cmd != "/opt/agentyard/agentyard guest hook Stop" {
@@ -108,7 +110,7 @@ func TestRenderFresh(t *testing.T) {
 		t.Errorf("env = %v", env)
 	}
 
-	cj := readJSON(t, filepath.Join(cfg, claudeJSONName))
+	cj := readJSON(t, filepath.Join(cfg, claude.ClaudeJSON))
 	if cj["hasCompletedOnboarding"] != true || cj["projects"].(map[string]any)["/workspace"].(map[string]any)["hasTrustDialogAccepted"] != true {
 		t.Errorf(".claude.json = %v", cj)
 	}
@@ -117,12 +119,12 @@ func TestRenderFresh(t *testing.T) {
 		t.Errorf("mcp = %v", mcp)
 	}
 
-	md, _ := os.ReadFile(filepath.Join(cfg, instructionName))
-	if !strings.HasPrefix(string(md), instructionsHeader) || !strings.Contains(string(md), "Reply with diffs.") {
+	md, _ := os.ReadFile(filepath.Join(cfg, claude.InstructionsFile))
+	if !strings.HasPrefix(string(md), claude.InstructionsHeader) || !strings.Contains(string(md), "Reply with diffs.") {
 		t.Errorf("CLAUDE.md = %q", md)
 	}
 
-	oauth := readJSON(t, filepath.Join(cfg, credentialsName))["claudeAiOauth"].(map[string]any)
+	oauth := readJSON(t, filepath.Join(cfg, claude.CredentialsFile))["claudeAiOauth"].(map[string]any)
 	if oauth["accessToken"] != ph || oauth["subscriptionType"] != "max" || len(oauth["scopes"].([]any)) != 3 {
 		t.Errorf("credentials = %v", oauth)
 	}
@@ -147,27 +149,27 @@ func TestRenderMergesExisting(t *testing.T) {
 	s, p, home := setup(t, "", "")
 	cfg := filepath.Join(s.StateDir(home), "claude")
 	os.MkdirAll(cfg, 0o700)
-	os.WriteFile(filepath.Join(cfg, settingsName), []byte(`{"model":"sonnet","hooks":{"Old":[]},"statusLine":{"type":"command"}}`), 0o600)
-	os.WriteFile(filepath.Join(cfg, claudeJSONName), []byte(`{"theme":"light","numStartups":12,"firstStartTime":"2026-12-17T10:00:00Z","lastPlanModeUse":1797500000123,
+	os.WriteFile(filepath.Join(cfg, claude.SettingsFile), []byte(`{"model":"sonnet","hooks":{"Old":[]},"statusLine":{"type":"command"}}`), 0o600)
+	os.WriteFile(filepath.Join(cfg, claude.ClaudeJSON), []byte(`{"theme":"light","numStartups":12,"firstStartTime":"2026-12-17T10:00:00Z","lastPlanModeUse":1797500000123,
 "projects":{"/workspace":{"history":[{"display":"hi"}],"lastSessionId":"abc","hasTrustDialogAccepted":false},"/other":{"x":1}},
 "mcpServers":{"stale":{"command":"x"}}}`), 0o600)
-	os.WriteFile(filepath.Join(cfg, instructionName), []byte(instructionsHeader+"old instructions"), 0o600)
-	r := &Renderer{VM: &fakeVM{out: ph}, Home: home}
+	os.WriteFile(filepath.Join(cfg, claude.InstructionsFile), []byte(claude.InstructionsHeader+"old instructions"), 0o600)
+	r := &render.Renderer{VM: &fakeVM{out: ph}, Home: home}
 	if err := r.Render(context.Background(), s, p, false); err != nil {
 		t.Fatal(err)
 	}
-	st := readJSON(t, filepath.Join(cfg, settingsName))
+	st := readJSON(t, filepath.Join(cfg, claude.SettingsFile))
 	if st["model"] != "sonnet" || st["statusLine"] == nil {
 		t.Errorf("lost user settings: %v", st)
 	}
 	if _, ok := st["hooks"].(map[string]any)["Old"]; ok {
 		t.Error("hooks not replaced wholesale")
 	}
-	raw, _ := os.ReadFile(filepath.Join(cfg, claudeJSONName))
+	raw, _ := os.ReadFile(filepath.Join(cfg, claude.ClaudeJSON))
 	if !strings.Contains(string(raw), "1797500000123") {
 		t.Errorf("a millisecond timestamp lost precision:\n%s", raw)
 	}
-	cj := readJSON(t, filepath.Join(cfg, claudeJSONName))
+	cj := readJSON(t, filepath.Join(cfg, claude.ClaudeJSON))
 	ws := cj["projects"].(map[string]any)["/workspace"].(map[string]any)
 	if cj["theme"] != "light" || cj["numStartups"] != 12.0 || ws["lastSessionId"] != "abc" || ws["history"] == nil || ws["hasTrustDialogAccepted"] != true {
 		t.Errorf("merge lost Claude's state or didn't trust: %v", cj)
@@ -178,15 +180,15 @@ func TestRenderMergesExisting(t *testing.T) {
 	if _, ok := cj["mcpServers"].(map[string]any)["stale"]; ok {
 		t.Error("MCP servers not owned by the spec")
 	}
-	if _, err := os.Stat(filepath.Join(cfg, instructionName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(cfg, claude.InstructionsFile)); !os.IsNotExist(err) {
 		t.Error("our CLAUDE.md kept after the spec dropped its instructions")
 	}
 	// A CLAUDE.md that isn't ours stays.
-	os.WriteFile(filepath.Join(cfg, instructionName), []byte("mine"), 0o600)
+	os.WriteFile(filepath.Join(cfg, claude.InstructionsFile), []byte("mine"), 0o600)
 	if err := r.Render(context.Background(), s, p, false); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(cfg, instructionName)); string(b) != "mine" {
+	if b, _ := os.ReadFile(filepath.Join(cfg, claude.InstructionsFile)); string(b) != "mine" {
 		t.Error("removed a CLAUDE.md agentyard didn't write")
 	}
 }
@@ -199,20 +201,20 @@ func TestRenderNeverFollowsGuestSymlinks(t *testing.T) {
 	cfg := filepath.Join(s.StateDir(home), "claude")
 	os.MkdirAll(cfg, 0o700)
 	// The guest plants links to host paths (they resolve on the host).
-	os.Symlink(victim, filepath.Join(cfg, claudeJSONName))
-	os.Symlink(victim, filepath.Join(cfg, settingsName))
-	r := &Renderer{VM: &fakeVM{out: ph}, Home: home}
+	os.Symlink(victim, filepath.Join(cfg, claude.ClaudeJSON))
+	os.Symlink(victim, filepath.Join(cfg, claude.SettingsFile))
+	r := &render.Renderer{VM: &fakeVM{out: ph}, Home: home}
 	if err := r.Render(context.Background(), s, p, true); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(victim); string(b) != `{"secret":"host-only"}` {
 		t.Errorf("wrote through a symlink: %s", b)
 	}
-	cj, _ := os.ReadFile(filepath.Join(cfg, claudeJSONName))
+	cj, _ := os.ReadFile(filepath.Join(cfg, claude.ClaudeJSON))
 	if strings.Contains(string(cj), "host-only") {
 		t.Error("read a host file through a symlink into the guest's config")
 	}
-	if fi, _ := os.Lstat(filepath.Join(cfg, settingsName)); fi.Mode()&os.ModeSymlink != 0 {
+	if fi, _ := os.Lstat(filepath.Join(cfg, claude.SettingsFile)); fi.Mode()&os.ModeSymlink != 0 {
 		t.Error("settings.json is still a symlink")
 	}
 
@@ -222,7 +224,7 @@ func TestRenderNeverFollowsGuestSymlinks(t *testing.T) {
 	if err := r.Render(context.Background(), s, p, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(outside, settingsName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(outside, claude.SettingsFile)); !os.IsNotExist(err) {
 		t.Error("rendered into the symlinked host dir")
 	}
 	if fi, _ := os.Lstat(cfg); !fi.IsDir() {
@@ -233,13 +235,13 @@ func TestRenderNeverFollowsGuestSymlinks(t *testing.T) {
 func TestRenderRefusesNonPlaceholder(t *testing.T) {
 	s, p, home := setup(t, "", "")
 	for _, out := range []string{"", "sk-ant-oat01-REALLOOKINGTOKEN"} {
-		r := &Renderer{VM: &fakeVM{out: out}, Home: home}
+		r := &render.Renderer{VM: &fakeVM{out: out}, Home: home}
 		err := r.Render(context.Background(), s, p, true)
 		if err == nil || strings.Contains(err.Error(), "sk-ant") {
 			t.Errorf("%q: err = %v", out, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(s.StateDir(home), "claude", credentialsName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(s.StateDir(home), "claude", claude.CredentialsFile)); !os.IsNotExist(err) {
 		t.Error("wrote credentials without a placeholder")
 	}
 }
@@ -248,15 +250,15 @@ func TestRenderAPIKey(t *testing.T) {
 	s, p, home := setup(t, ", auth: { claude: { api_key: env:K } }", "")
 	cfg := filepath.Join(s.StateDir(home), "claude")
 	os.MkdirAll(cfg, 0o700)
-	os.WriteFile(filepath.Join(cfg, credentialsName), []byte(`{}`), 0o600)
-	r := &Renderer{VM: &fakeVM{out: "SMOL_PLACEHOLDER_ANTHROPIC_ABCDEF0123456789ABCDEF0123456789"}, Home: home}
+	os.WriteFile(filepath.Join(cfg, claude.CredentialsFile), []byte(`{}`), 0o600)
+	r := &render.Renderer{VM: &fakeVM{out: "SMOL_PLACEHOLDER_ANTHROPIC_ABCDEF0123456789ABCDEF0123456789"}, Home: home}
 	if err := r.Render(context.Background(), s, p, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(cfg, credentialsName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(cfg, claude.CredentialsFile)); !os.IsNotExist(err) {
 		t.Error("kept a credentials file next to an API key")
 	}
-	cj := readJSON(t, filepath.Join(cfg, claudeJSONName))
+	cj := readJSON(t, filepath.Join(cfg, claude.ClaudeJSON))
 	approved := cj["customApiKeyResponses"].(map[string]any)["approved"].([]any)
 	if len(approved) != 1 || approved[0] != "ABCDEF0123456789ABCDEF0123456789"[12:] {
 		t.Errorf("approved = %v", approved)

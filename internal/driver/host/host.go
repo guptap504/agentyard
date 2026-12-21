@@ -17,6 +17,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 )
@@ -60,14 +61,14 @@ func (Templates) Have(context.Context, spec.TemplatePlan) (bool, error) { return
 func (Templates) Build(context.Context, spec.TemplatePlan) error        { return nil }
 
 // Harness writes the plan's rendered files as they are (private to the
-// user). When the plan binds credentials (the account has no Claude login
-// of its own, or the spec forwards one or names a key), it fills them as
+// user). When the plan binds credentials (the account has no login of the
+// harness of its own, or the spec forwards one or names a key), it fills them as
 // a VM agent's are (Creds) and binds each at the swap proxy: the harness
 // gets a placeholder, from the env file the launch sources.
 type Harness struct {
 	Creds Credentials
 	Swap  func(ctx context.Context) (Swapper, error)
-	// LoginUsed: an agent now relies on the daemon's Claude login, so keep
+	// LoginUsed: an agent now relies on the daemon's host login, so keep
 	// it fresh (the refresh loop).
 	LoginUsed func()
 }
@@ -105,7 +106,8 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 
 // swapEnv is the env file's lines: the proxy, then each credential's
 // placeholder. With no login to reuse or forward (and none asked for by
-// name), it's empty, and Claude asks for its own login in its window.
+// name), it's empty, and the harness asks for its own login in its
+// window.
 func (h Harness) swapEnv(ctx context.Context, s *spec.Spec, p *spec.Plan) ([]string, error) {
 	lines := []string{"# written by agentyard at each start: placeholders, never a credential"}
 	if h.Creds == nil || h.Swap == nil {
@@ -113,8 +115,14 @@ func (h Harness) swapEnv(ctx context.Context, s *spec.Spec, p *spec.Plan) ([]str
 	}
 	if err := h.Creds.Ensure(ctx, s, p); err != nil {
 		if errors.Is(err, creds.ErrNoLogin) && s.Auth.Mode == spec.AuthReuse && !s.Auth.Forward {
-			progress.From(ctx).Warn(progress.StepCreds, "no Claude login to reuse here, and none forwarded ("+err.Error()+"): Claude asks you to log in once in its window", map[string]any{"kind": "login"})
-			return lines, nil
+			a, ok := harness.Get(s.Harness)
+			if !ok {
+				a = harness.Default() // a spec resolves to it with none named
+			}
+			if a != nil && a.Auth().Host != nil {
+				progress.From(ctx).Warn(progress.StepCreds, fmt.Sprintf(a.Auth().Host.Text.NoHostLogin, err.Error()), map[string]any{"kind": "login"})
+				return lines, nil
+			}
 		}
 		return nil, err
 	}

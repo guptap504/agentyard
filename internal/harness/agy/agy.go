@@ -1,7 +1,10 @@
-// Package agy is the Google Antigravity CLI (agy) harness adapter's render
-// step (§2.1 step 4, P9). From the host, before agy starts, it writes the
-// agent's agy home, <state>/gemini, which the template links from
-// /home/agent/.gemini (agy has no config-dir variable):
+// Package agy is the Google Antigravity CLI (agy) harness adapter (spike
+// P9, PLAN.md §2.2). agy runs in a microVM only so far.
+//
+// agy keeps everything in $HOME/.gemini, which the template makes a
+// symlink to /state/gemini: the agent's state, so it survives instance
+// recreation. Before agy starts, agentyard renders into it from the host
+// (render.go):
 //
 //   - antigravity-cli/settings.json: /workspace trusted, modelProvider
 //     gemini with an API key (removed otherwise), permissions.allow from
@@ -18,394 +21,417 @@
 //
 // The brief and the spec's instructions go in through the SessionStart
 // hook's injectSteps (the broker answers the hook), not a file.
-//
-// Every write is atomic, confined to the agy home (os.Root: the guest can
-// write there too), and 0600.
 package agy
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"strings"
-	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
-	"github.com/guptap504/agentyard/internal/creds"
-	"github.com/guptap504/agentyard/internal/driver"
-	"github.com/guptap504/agentyard/internal/driver/smolvm"
-	"github.com/guptap504/agentyard/internal/progress"
-	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
-// VM reads values from a running VM; *smolvm.CLI implements it.
-type VM interface {
-	Output(ctx context.Context, name string, o smolvm.ExecOpts, argv []string) ([]byte, error)
+func init() { harness.Register(Adapter{}) }
+
+// Adapter is agy's.
+type Adapter struct{}
+
+var _ harness.Adapter = Adapter{}
+
+// Name is the spec's harness: agy.
+const Name = "agy"
+
+// Version is the pinned agy: the Homebrew cask's "<version>,<build>"
+// pair with the comma as a dash, as in its download URL.
+const Version = "1.5.32-6473668667244544"
+
+// Tarballs pins the linux-arm64 tarball of each agy version agentyard
+// knows, by the SHA-256 the cask lists for arm64_linux.
+var Tarballs = map[string]string{
+	Version: "81645d3773b58e47a172b714110cc86ac98ff3533d60bd6169b736234817fa32",
 }
 
-// Credentials fills the host-only files a plan binds; *creds.Projector
-// implements it.
-type Credentials interface {
-	Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) error
+// TarballURL is where the build VM downloads agy (build egress:
+// storage.googleapis.com only).
+func TarballURL(version string) string {
+	return "https://storage.googleapis.com/antigravity-public/antigravity-cli/" + version + "/linux-arm/" + TarballName
 }
 
-// Renderer renders agy's config for one agent at a time.
-type Renderer struct {
-	VM    VM
-	Creds Credentials
-	// Home is the agentyard home, where creds keeps the login's metadata.
-	Home string
-	Now  func() time.Time
+// TarballName is the tarball's file name.
+const TarballName = "cli_linux_arm64.tar.gz"
+
+// TarMount is where a build may find the tarball already downloaded (a
+// read-only mount of a host dir holding TarballName); without it the
+// build VM downloads it from TarballURL.
+const TarMount = "/agentyard-agy"
+
+// GuestHome is agy's config dir in the guest. agy has no variable for it
+// (always $HOME/.gemini), so the template makes it a symlink to
+// GuestStateDir, which is in the mounted agent state and survives
+// instance recreation, like CLAUDE_CONFIG_DIR.
+const (
+	GuestHome     = "/home/agent/.gemini"
+	GuestStateDir = "/state/gemini"
+)
+
+// ConfigDir is the agent's agy home on the host: <state>/gemini.
+func ConfigDir(stateDir string) string { return filepath.Join(stateDir, "gemini") }
+
+// Rendered files, relative to the agy home.
+const (
+	Settings   = "antigravity-cli/settings.json"
+	Onboarding = "antigravity-cli/cache/onboarding.json"
+	HooksFile  = "config/hooks.json"
+	MCPFile    = "config/mcp_config.json"
+	Token      = "antigravity-cli/antigravity-oauth-token"
+)
+
+// Hosts (P9 "Runtime egress").
+const (
+	APIKeyHost  = "generativelanguage.googleapis.com" // api_key inference
+	oauthAPI    = "daily-cloudcode-pa.googleapis.com" // OAuth inference and config
+	oauthCfg    = "aicode.googleapis.com"
+	tokenHost   = "oauth2.googleapis.com" // refresh: only ever allowed in login mode
+	loginPage   = "accounts.google.com"
+	downloadsAt = "storage.googleapis.com"
+)
+
+// ReuseHosts get the reused host login's token, swapped in on egress.
+// oauth2.googleapis.com is never among them, so a VM can't refresh.
+var ReuseHosts = []string{oauthAPI, oauthCfg}
+
+// loginHosts: login mode is the VM's own grant, which logs in and
+// refreshes itself.
+var loginHosts = []string{oauthAPI, oauthCfg, loginPage, tokenHost}
+
+// Env: the template's wrapper sets it too; set again so an agy started
+// some other way never updates itself away from its pin.
+var Env = []string{"AGY_CLI_DISABLE_AUTO_UPDATE=true"}
+
+// HarnessEnv tells agentyard's guest commands (its MCP server) the
+// harness is agy.
+const HarnessEnv = "AGENTYARD_HARNESS=" + Name
+
+// HookEvents are agy 1.5.32's hook events (P9 Results 5). There are no
+// prompt-submit, permission or end hooks: blocked comes from OSC 7501.
+var HookEvents = []string{"SessionStart", "PreInvocation", "PostInvocation", "PreToolUse", "PostToolUse", "Stop"}
+
+// matcherEvents take [{matcher, hooks}] lists; the rest flat lists.
+var matcherEvents = map[string]bool{"PreToolUse": true, "PostToolUse": true}
+
+// WaitCapSeconds is how long a2a_send_task(wait=true) holds an agy
+// caller's call: agy cancels every MCP call at 3 minutes, progress or
+// not, and has no background hand-off, so the call returns before that
+// and the reply is typed in (§4.2).
+const WaitCapSeconds = 120
+
+// mcpTimeout is the agentyard server's timeoutSeconds: the wait cap plus
+// a minute, so a capped wait always returns before agy gives up on it.
+const mcpTimeout = WaitCapSeconds + 60
+
+// Tools are the a2a tools, declared eager so the model sees each one
+// (mcp_agentyard_<tool>) instead of a generic call_mcp_tool.
+var Tools = []string{wire.MethodListPeers, wire.MethodSendTask, wire.MethodGetTask, wire.MethodCheckInbox, wire.MethodReply, wire.MethodCancelTask}
+
+// ToolName is the name agy gives an eager MCP tool.
+func ToolName(tool string) string { return "mcp_agentyard_" + tool }
+
+func (Adapter) Info() harness.Info {
+	arts := map[string]map[string]harness.Artifact{}
+	for v, sha := range Tarballs {
+		arts[v] = map[string]harness.Artifact{"linux/arm64": {URL: TarballURL(v), Name: TarballName, SHA256: sha}}
+	}
+	return harness.Info{
+		Name: Name, Label: "Antigravity CLI", Short: "agy", Binary: "agy",
+		Detail: "Google's coding agent", Vendor: "Google",
+		Rank: 10, Version: Version, Artifacts: arts, PromptFlag: PromptFlag,
+		Models:     []harness.Model{{ID: "", Label: "Default", Detail: "the agy CLI's own default"}},
+		Isolations: []string{harness.IsolationVM},
+		Tokens: []string{Name, "antigravity", "antigravity-cli", ".gemini", "gemini", "GEMINI_API_KEY", "AGENTYARD_AGY_TOKEN", "AGY_CLI_DISABLE_AUTO_UPDATE",
+			"AGENTYARD_AGY_LOGIN_FILE", APIKeyHost, oauthAPI, oauthCfg, tokenHost, TarMount, "agy-access-token", ".gemini-api-key",
+			"antigravity.google/conversation_id", "mcp_agentyard_"},
+	}
 }
 
-var _ driver.Harness = (*Renderer)(nil)
+// --- Install ---
 
-// LoginBackup is where a login made in the VM is moved when an explicit
-// auth reuse replaces it, so switching modes never silently loses it.
-const LoginBackup = spec.AgyToken + ".agentyard-login-backup"
-
-// placeholderRE is the shape of a smolvm credential placeholder (P6).
-var placeholderRE = regexp.MustCompile(`^SMOL_PLACEHOLDER_[A-Z0-9_]+$`)
-
-// tokenLife is the expiry written into the VM's placeholder login. It is
-// far out on purpose: the real token's lifetime is the host's business.
-// smolvm swaps in whatever the host file holds at each request, so the VM
-// never needs to know when it changes, and an agy that believed its token
-// had expired would try to refresh (it can't: no refresh token, and
-// oauth2.googleapis.com is denied) instead of sending it.
-const tokenLife = 365 * 24 * time.Hour
-
-// Render writes the agent's agy home. The VM must be running (the
-// placeholder is read from it in reuse mode), and agy must not be.
-func (r *Renderer) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, created bool) error {
-	files, err := planned(s, p)
+func (Adapter) Install(in harness.InstallInput) (harness.Install, error) {
+	out := harness.Install{Env: Env, Reserved: []string{TarMount}}
+	script, err := LayerScript(in.Version)
 	if err != nil {
-		return err
+		return out, err
 	}
-	if r.Creds != nil {
-		if err := r.Creds.Ensure(ctx, s, p); err != nil {
-			return fmt.Errorf("credentials: %w", err)
-		}
-		progress.From(ctx).Begin(progress.StepRender) // the rest is the render step
-	}
-	root, err := openHome(spec.AgyConfigDir(s.StateDir(r.Home)))
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	for _, d := range []string{"antigravity-cli/cache", "config"} {
-		if err := mkdirs(root, d); err != nil {
-			return err
-		}
-	}
-
-	if err := mergeSettings(root, files[spec.AgySettings]); err != nil {
-		return err
-	}
-	if err := writeFile(root, spec.AgyOnboarding, []byte(files[spec.AgyOnboarding].Content)); err != nil {
-		return err
-	}
-	if err := mergeHooks(root, files[spec.AgyHooks]); err != nil {
-		return err
-	}
-	if err := mergeMCP(root, files[spec.AgyMCP]); err != nil {
-		return err
-	}
-	switch p.AuthMode {
-	case spec.AuthReuse:
-		ph, err := r.placeholder(ctx, p)
-		if err != nil {
-			return err
-		}
-		meta, _, err := creds.ReadMetaAt(creds.AgyStore(r.Home))
-		if err != nil {
-			return err
-		}
-		if err := r.writeToken(root, ph, meta); err != nil {
-			return err
-		}
-	default:
-		// api_key or login: a placeholder login would only fail (and in
-		// api_key mode confuse which credential agy uses). A login made in
-		// the VM stays.
-		if tokenIsOurs(root) {
-			if err := root.Remove(spec.AgyToken); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-		}
-	}
-	_ = created // every render rewrites the placeholder, created or not
-	return nil
+	out.Template = script
+	return out, nil
 }
 
-// planned finds the plan's rendered agy files by their path in the agy home.
-func planned(s *spec.Spec, p *spec.Plan) (map[string]*spec.RenderedFile, error) {
-	files := map[string]*spec.RenderedFile{}
-	for i := range p.Render {
-		f := &p.Render[i]
-		for _, name := range []string{spec.AgySettings, spec.AgyOnboarding, spec.AgyHooks, spec.AgyMCP, spec.AgyToken} {
-			if strings.HasSuffix(filepath.ToSlash(f.Path), "/gemini/"+name) {
-				files[name] = f
-			}
-		}
-	}
-	for _, name := range []string{spec.AgySettings, spec.AgyOnboarding, spec.AgyHooks, spec.AgyMCP} {
-		if files[name] == nil {
-			return nil, fmt.Errorf("the plan renders no agy %s (harness %s)", name, s.Harness)
-		}
-	}
-	return files, nil
-}
-
-// openHome makes <state>/gemini (0700) and opens it as a root. If the
-// guest replaced it with a symlink, the link is removed: the host follows
-// it into its own filesystem, never the guest's.
-func openHome(dir string) (*os.Root, error) {
-	state := filepath.Dir(dir)
-	if err := os.MkdirAll(state, 0o700); err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(state, 0o700); err != nil {
-		return nil, err
-	}
-	sr, err := os.OpenRoot(state)
-	if err != nil {
-		return nil, err
-	}
-	defer sr.Close()
-	name := filepath.Base(dir)
-	if fi, err := sr.Lstat(name); err == nil && !fi.IsDir() {
-		if err := sr.Remove(name); err != nil {
-			return nil, err
-		}
-	}
-	if err := sr.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return nil, err
-	}
-	return sr.OpenRoot(name)
-}
-
-// mkdirs makes a dir path inside root, replacing any non-dir in the way
-// (a guest-planted symlink or file).
-func mkdirs(root *os.Root, dir string) error {
-	cur := ""
-	for part := range strings.SplitSeq(dir, "/") {
-		cur = path.Join(cur, part)
-		if fi, err := root.Lstat(cur); err == nil && !fi.IsDir() {
-			if err := root.Remove(cur); err != nil {
-				return err
-			}
-		}
-		if err := root.Mkdir(cur, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-			return err
-		}
-	}
-	return nil
-}
-
-func (r *Renderer) placeholder(ctx context.Context, p *spec.Plan) (string, error) {
-	if len(p.Credentials) == 0 {
-		return "", errors.New("auth reuse with no credential binding in the plan")
-	}
-	env := p.Credentials[0].Env
-	out, err := r.VM.Output(ctx, p.Instance.Name, smolvm.ExecOpts{}, []string{"sh", "-c", `printf %s "$` + env + `"`})
-	if err != nil {
-		return "", fmt.Errorf("reading the %s placeholder: %w", env, err)
-	}
-	ph := strings.TrimSpace(string(out))
-	clear(out)
-	if !placeholderRE.MatchString(ph) {
-		// Never write (or print) whatever it is instead: if the binding
-		// were missing, it could be a real secret.
-		return "", fmt.Errorf("%s in %s isn't a smolvm placeholder (%d chars); is --credential bound?", env, p.Instance.Name, len(ph))
-	}
-	return ph, nil
-}
-
-// mergeSettings sets agentyard's keys in settings.json and keeps the rest.
-// trustedWorkspaces is a union; modelProvider is ours to set or remove;
-// permissions.allow is replaced only when the spec has an allow list.
-func mergeSettings(root *os.Root, f *spec.RenderedFile) error {
-	ours, err := parseObject(f.Content, spec.AgySettings)
-	if err != nil {
-		return err
-	}
-	cur := readObject(root, spec.AgySettings)
-	trusted, _ := cur["trustedWorkspaces"].([]any)
-	for _, w := range ours["trustedWorkspaces"].([]any) {
-		if !slices.Contains(trusted, w) {
-			trusted = append(trusted, w)
-		}
-	}
-	cur["trustedWorkspaces"] = trusted
-	if mp, ok := ours["modelProvider"]; ok {
-		cur["modelProvider"] = mp
-	} else {
-		delete(cur, "modelProvider")
-	}
-	if pv, ok := ours["permissions"].(map[string]any); ok {
-		perms, _ := cur["permissions"].(map[string]any)
-		if perms == nil {
-			perms = map[string]any{}
-		}
-		perms["allow"] = pv["allow"]
-		cur["permissions"] = perms
-	}
-	return writeJSON(root, spec.AgySettings, cur)
-}
-
-// mergeHooks replaces the named hook "agentyard" and keeps the others (the
-// user's own, added in the VM).
-func mergeHooks(root *os.Root, f *spec.RenderedFile) error {
-	ours, err := parseObject(f.Content, spec.AgyHooks)
-	if err != nil {
-		return err
-	}
-	cur := readObject(root, spec.AgyHooks)
-	cur["agentyard"] = ours["agentyard"]
-	return writeJSON(root, spec.AgyHooks, cur)
-}
-
-// mergeMCP writes the spec's mcpServers, keeping any other top-level keys.
-func mergeMCP(root *os.Root, f *spec.RenderedFile) error {
-	ours, err := parseObject(f.Content, spec.AgyMCP)
-	if err != nil {
-		return err
-	}
-	if err := ValidateMCP(ours); err != nil {
-		return err
-	}
-	cur := readObject(root, spec.AgyMCP)
-	cur["mcpServers"] = ours["mcpServers"]
-	return writeJSON(root, spec.AgyMCP, cur)
-}
-
-// ValidateMCP checks what agy needs of mcp_config.json, since it skips a
-// server it can't read with only a log line (P9): each server has a
-// command or a serverUrl, timeoutSeconds is a positive number, and tools
-// maps names to objects (a bare {"eager": true} at the tools level makes
-// agy skip the whole server).
-func ValidateMCP(cfg map[string]any) error {
-	servers, ok := cfg["mcpServers"].(map[string]any)
+// LayerScript is the init.sh part that installs agy: the pinned tarball,
+// sha-checked, unpacked to /opt/agy, a wrapper with auto-update off, and
+// ~/.gemini as a symlink into the agent state. It runs as root.
+func LayerScript(version string) (string, error) {
+	sha, ok := Tarballs[version]
 	if !ok {
-		return errors.New("mcp_config.json: mcpServers isn't an object")
+		return "", fmt.Errorf("agy: agentyard has no pinned linux-arm64 tarball for agy %s (it knows %s)", version, Version)
 	}
-	for name, v := range servers {
-		srv, ok := v.(map[string]any)
-		if !ok {
-			return fmt.Errorf("mcp_config.json: server %s isn't an object", name)
-		}
-		cmd, _ := srv["command"].(string)
-		url, _ := srv["serverUrl"].(string)
-		if cmd == "" && url == "" {
-			return fmt.Errorf("mcp_config.json: server %s has neither command nor serverUrl", name)
-		}
-		if t, ok := srv["timeoutSeconds"]; ok {
-			if n, ok := t.(float64); !ok || n <= 0 {
-				return fmt.Errorf("mcp_config.json: server %s: timeoutSeconds must be a positive number", name)
-			}
-		}
-		if tools, ok := srv["tools"]; ok {
-			tm, ok := tools.(map[string]any)
-			if !ok {
-				return fmt.Errorf("mcp_config.json: server %s: tools must map tool names to settings", name)
-			}
-			for tn, tv := range tm {
-				if _, ok := tv.(map[string]any); !ok {
-					return fmt.Errorf("mcp_config.json: server %s: tools.%s must be an object like {\"eager\": true}", name, tn)
-				}
-			}
-		}
+	plain, _, _ := strings.Cut(version, "-")
+	var b strings.Builder
+	b.WriteString("# agy (Antigravity CLI) " + version + " for linux-arm64: the cask's tarball, sha-pinned.\n")
+	fmt.Fprintf(&b, "tar=%s/%s\n", TarMount, TarballName)
+	fmt.Fprintf(&b, "if [ ! -f \"$tar\" ]; then tar=/tmp/%s; curl -fsSL -o \"$tar\" %s; fi\n", TarballName, shellQuote(TarballURL(version)))
+	fmt.Fprintf(&b, "echo \"%s  $tar\" | sha256sum -c -\n", sha)
+	b.WriteString("mkdir -p /opt/agy\ntar -xzf \"$tar\" -C /opt/agy\nrm -f /tmp/" + TarballName + "\nchmod 755 /opt/agy/antigravity\n")
+	b.WriteString("cat > /usr/local/bin/agy <<'AGENTYARD_EOF'\n#!/bin/sh\n# agentyard: the version is pinned by the template hash, so never update.\nAGY_CLI_DISABLE_AUTO_UPDATE=true exec /opt/agy/antigravity \"$@\"\nAGENTYARD_EOF\n")
+	b.WriteString("chmod 755 /usr/local/bin/agy\n")
+	fmt.Fprintf(&b, "su - agent -c 'agy --version' | grep -F %s\n", shellQuote(plain))
+	// agy keeps everything in $HOME/.gemini: point it at the agent state.
+	fmt.Fprintf(&b, "rm -rf %s /root/.gemini\nln -s %s %s\n", GuestHome, GuestStateDir, GuestHome)
+	return b.String(), nil
+}
+
+// --- Configure ---
+
+func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
+	cfg := ConfigDir(in.StateDir)
+	c := harness.Config{
+		Home: harness.Home{Host: cfg, Guest: GuestStateDir},
+		Env:  append([]string{HarnessEnv}, Env...),
+	}
+	c.AuthMode, c.AuthNote = AuthMode(in.Auth, in.StateDir)
+	c.Credentials = credential(in, c.AuthMode)
+	if c.Credentials == nil {
+		c.Credentials = []harness.Credential{}
+	}
+	c.Egress = egress(c.AuthMode)
+	files, err := render(in, cfg, c.AuthMode)
+	if err != nil {
+		return c, err
+	}
+	c.Files = files
+	c.Continues = in.Session == "resume" && in.HasConversation && a.HasConversation(in.StateDir, in.Workdir)
+	c.Launch = launch(in, c.Continues)
+	return c, nil
+}
+
+// AuthMode is agy's effective auth mode, with a note when it was picked by
+// default. A default is sticky: a state dir holding a login made in the
+// pane keeps login, and one holding agentyard's placeholder keeps reuse,
+// so the choice (and the instance) doesn't flip as the host token comes
+// and goes. Only a first start asks the host (in.HostLogin).
+func AuthMode(in harness.AuthInput, stateDir string) (mode, note string) {
+	if !in.Default {
+		return in.Mode, ""
+	}
+	switch tokenState(stateDir) {
+	case tokenVM:
+		return harness.AuthLogin, "default: the agent's own login (made in its pane) is kept"
+	case tokenOurs:
+		return harness.AuthReuse, "default: reusing the host's agy login, as at the first start (run agy on the host to keep it fresh)"
+	}
+	if in.HostLogin != nil && in.HostLogin() {
+		return harness.AuthReuse, "default: the host's agy login is fresh, so it's reused (it lasts an hour; run agy on the host to renew it)"
+	}
+	return harness.AuthLogin, "default: no fresh host agy login, so log in once in the agent's pane; for always-on agents set auth: { agy: { api_key: keychain:<service> } }"
+}
+
+type tokenKind int
+
+const (
+	tokenNone tokenKind = iota
+	tokenOurs           // agentyard's placeholder (reuse)
+	tokenVM             // a login made in the VM (login)
+)
+
+// tokenState looks at the agent's agy token file without decoding it:
+// agentyard's has a smolvm placeholder for its access token.
+func tokenState(stateDir string) tokenKind {
+	f := filepath.Join(ConfigDir(stateDir), Token)
+	fi, err := os.Lstat(f)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 1<<20 {
+		return tokenNone
+	}
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return tokenNone
+	}
+	defer clear(b)
+	if len(bytes.TrimSpace(b)) == 0 {
+		return tokenNone
+	}
+	if bytes.Contains(b, []byte(`"SMOL_PLACEHOLDER_`)) {
+		return tokenOurs
+	}
+	return tokenVM
+}
+
+// HasConversation reports whether the agy home holds a conversation
+// (each one keeps a dir under antigravity-cli/brain), so --continue has
+// something to continue.
+func (Adapter) HasConversation(stateDir, _ string) bool {
+	m, _ := filepath.Glob(filepath.Join(ConfigDir(stateDir), "antigravity-cli", "brain", "*"))
+	return len(m) > 0
+}
+
+// credential is the secret binding for mode (none for login).
+func credential(in harness.Input, mode string) []harness.Credential {
+	switch mode {
+	case harness.AuthAPIKey:
+		return []harness.Credential{{
+			Env: "GEMINI_API_KEY", Binding: "gemini", Hosts: []string{APIKeyHost},
+			Source: in.Auth.APIKey + " (from mesh.yaml auth)",
+			File:   filepath.Join(in.Home, "secrets", in.Name+".gemini-api-key"),
+			InVM:   "a placeholder; smolvm swaps in the key (x-goog-api-key) on requests to " + APIKeyHost,
+		}}
+	case harness.AuthReuse:
+		return []harness.Credential{{
+			Env: "AGENTYARD_AGY_TOKEN", Binding: "agy", Hosts: ReuseHosts, HostLogin: true,
+			Source: "the host's agy login (macOS Keychain): access token only, never the refresh token; rewritten when the host agy refreshes it",
+			File:   filepath.Join(in.Home, "secrets", TokenFile),
+			InVM:   "a placeholder (also the access_token in " + Token + "); smolvm swaps in the token on requests to " + strings.Join(ReuseHosts, ", "),
+		}}
 	}
 	return nil
 }
 
-// writeToken writes the login agy sees in reuse mode: agy's own record
-// (the Keychain item's JSON) with the placeholder as the access token, no
-// refresh token, and the login's auth_method and account copied. A login
-// made in the VM is moved aside first, not overwritten.
-func (r *Renderer) writeToken(root *os.Root, ph string, m creds.Meta) error {
-	if ph == "" {
-		return errors.New("no credential placeholder to render")
+// TokenFile is the projected host login's access token, under
+// <home>/secrets.
+const TokenFile = "agy-access-token"
+
+// egress is the harness's own hosts for mode.
+func egress(mode string) []string {
+	switch mode {
+	case harness.AuthAPIKey:
+		return []string{APIKeyHost}
+	case harness.AuthReuse:
+		return ReuseHosts
 	}
-	if b, ok, err := atomicfile.ReadRegular(root, spec.AgyToken); err == nil && ok && len(bytes.TrimSpace(b)) > 0 && !bytes.Contains(b, []byte(`"SMOL_PLACEHOLDER_`)) {
-		clear(b)
-		if err := root.Rename(spec.AgyToken, LoginBackup); err != nil {
-			return fmt.Errorf("moving the VM's own agy login aside: %w", err)
+	return loginHosts
+}
+
+// render is the files the agy adapter renders into <state>/gemini.
+func render(in harness.Input, cfg, mode string) ([]harness.File, error) {
+	settings := map[string]any{"trustedWorkspaces": []string{in.Workdir}}
+	purpose := "merged: " + in.Workdir + " trusted"
+	if mode == harness.AuthAPIKey {
+		settings["modelProvider"] = "gemini"
+		purpose += ", modelProvider gemini (the API key)"
+	} else {
+		purpose += ", no modelProvider (the Google login)"
+	}
+	if in.Permissions.Mode == harness.PermAllow {
+		settings["permissions"] = map[string]any{"allow": in.Permissions.Allow}
+		purpose += ", permissions.allow from the spec"
+	}
+	st, err := marshal(settings)
+	if err != nil {
+		return nil, err
+	}
+	onb, err := marshal(map[string]any{"consumerOnboardingComplete": true, "enterpriseOnboardingComplete": false, "onboardingComplete": true})
+	if err != nil {
+		return nil, err
+	}
+	hooks, err := hooksJSON(in.HookExe)
+	if err != nil {
+		return nil, err
+	}
+	mcp, err := mcpJSON(in)
+	if err != nil {
+		return nil, err
+	}
+	out := []harness.File{
+		{Rel: Settings, Purpose: purpose, Content: st, Merge: harness.MergeKeys},
+		{Rel: Onboarding, Purpose: "first-run screens done (colour scheme, terms)", Content: onb, Merge: harness.MergeReplace},
+		{Rel: HooksFile, Purpose: fmt.Sprintf("the named hook \"agentyard\" (%d events); other named hooks are kept", len(HookEvents)), Content: hooks, Merge: harness.MergeKeys},
+		{Rel: MCPFile, Purpose: fmt.Sprintf("MCP servers: agentyard (a2a tools eager, timeoutSeconds %d) and the spec's", mcpTimeout), Content: mcp, Merge: harness.MergeKeys},
+	}
+	if mode == harness.AuthReuse {
+		out = append(out, harness.File{Rel: Token, Purpose: "the login agy sees: the placeholder as access_token, no refresh_token (re-rendered at every start)", Merge: harness.MergeLogin})
+	}
+	for i := range out {
+		out[i].Path = filepath.Join(cfg, out[i].Rel)
+	}
+	return out, nil
+}
+
+// HookCommand is the guest relay for one agy hook event (exe names
+// agentyard, as a shell word).
+func HookCommand(exe, event string) string { return exe + " guest hook --harness agy " + event }
+
+func hooksJSON(exe string) (string, error) {
+	ours := map[string]any{}
+	for _, ev := range HookEvents {
+		h := map[string]any{"type": "command", "command": HookCommand(exe, ev), "timeout": 10}
+		if matcherEvents[ev] {
+			ours[ev] = []any{map[string]any{"matcher": "*", "hooks": []any{h}}}
+		} else {
+			ours[ev] = []any{h}
 		}
 	}
-	now := time.Now
-	if r.Now != nil {
-		now = r.Now
-	}
-	tt := m.TokenType
-	if tt == "" {
-		tt = "Bearer"
-	}
-	tok := map[string]any{
-		"access_token": ph,
-		"token_type":   tt,
-		"expiry":       now().Add(tokenLife).UTC().Format(time.RFC3339),
-		"expires_in":   int(tokenLife.Seconds()),
-	}
-	rec := map[string]any{"token": tok}
-	if m.AuthMethod != "" {
-		rec["auth_method"] = m.AuthMethod
-	}
-	if m.Email != "" {
-		rec["id_token_email"] = m.Email
-	}
-	return writeJSON(root, spec.AgyToken, rec)
+	return marshal(map[string]any{"agentyard": ours})
 }
 
-// tokenIsOurs reports whether the agy home's token file is agentyard's
-// placeholder login.
-func tokenIsOurs(root *os.Root) bool {
-	b, ok, err := atomicfile.ReadRegular(root, spec.AgyToken)
-	defer clear(b)
-	return err == nil && ok && bytes.Contains(b, []byte(`"SMOL_PLACEHOLDER_`))
+func mcpJSON(in harness.Input) (string, error) {
+	tools := map[string]any{}
+	for _, t := range Tools {
+		tools[t] = map[string]any{"eager": true}
+	}
+	ay := in.Agentyard
+	k, v, _ := strings.Cut(HarnessEnv, "=")
+	servers := map[string]any{
+		ay.Name: map[string]any{
+			"command": ay.Command[0], "args": ay.Command[1:],
+			"env":            map[string]string{k: v},
+			"disabled":       false,
+			"timeoutSeconds": mcpTimeout,
+			"tools":          tools,
+		},
+	}
+	for _, m := range in.MCP {
+		switch {
+		case m.URL != "":
+			servers[m.Name] = map[string]any{"serverUrl": m.URL, "disabled": false}
+		default:
+			srv := map[string]any{"command": m.Command[0], "args": m.Command[1:], "disabled": false}
+			if len(m.Env) > 0 {
+				srv["env"] = m.Env
+			}
+			servers[m.Name] = srv
+		}
+	}
+	return marshal(map[string]any{"mcpServers": servers})
 }
 
-func parseObject(content, name string) (map[string]any, error) {
-	var v map[string]any
-	if err := json.Unmarshal([]byte(content), &v); err != nil || v == nil {
-		return nil, fmt.Errorf("planned %s isn't a JSON object: %v", name, err)
+// PromptFlag, right before the envelope, is the flag the first prompt
+// takes. It goes with the envelope: no envelope, no flag.
+const PromptFlag = "-i"
+
+// launch is agy's command line. The envelope goes in with -i, so it is
+// the first turn of an interactive session (never -p).
+func launch(in harness.Input, cont bool) harness.Launch {
+	argv := []string{"agy"}
+	if in.Model != "" {
+		argv = append(argv, "--model", in.Model)
 	}
-	return v, nil
+	if in.Permissions.Mode == harness.PermSkip {
+		argv = append(argv, "--dangerously-skip-permissions")
+	}
+	if cont {
+		argv = append(argv, "--continue")
+	}
+	return harness.Launch{Argv: append(argv, PromptFlag, harness.Envelope), Continue: []string{"--continue"}, PromptFlag: PromptFlag}
 }
 
-// readObject reads a JSON object, or {} if it's missing, not a regular
-// file, or not an object. Numbers stay json.Number.
-func readObject(root *os.Root, name string) map[string]any {
-	b, ok, err := atomicfile.ReadRegular(root, name)
-	if err != nil || !ok {
-		return map[string]any{}
-	}
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.UseNumber()
-	var v map[string]any
-	if d.Decode(&v) != nil || v == nil {
-		return map[string]any{}
-	}
-	return v
-}
-
-func writeJSON(root *os.Root, name string, v any) error {
+func marshal(v any) (string, error) {
 	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeFile(root, name, append(b, '\n'))
+	return string(b) + "\n", err
 }
 
-func writeFile(root *os.Root, name string, b []byte) error {
-	return atomicfile.WriteIn(root, name, b, 0o600)
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

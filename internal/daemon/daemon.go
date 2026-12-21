@@ -43,14 +43,13 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/flock"
 	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/harness/agy"
-	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/logx"
 	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/relay"
+	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -244,17 +243,15 @@ func Run(ctx context.Context, o Options) error {
 		os.Setenv(macperm.EnvApp, macApp)
 	}
 	d = &Daemon{macApp: macApp, claudeSrc: own, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
-	claudeR := &claude.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Claude: src}}
+	// The one writer of every harness's config (its adapter merges).
+	writer := &render.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Claude: src, Agy: agySrc}}
 	bcfg := broker.Config{
 		Dir: o.Dir, Mesh: mesh, TZ: o.TZ, Options: o.Broker,
 		VM: vm, Rex: rex.New(rexOpts...), Templates: &template.Builder{VM: vm, Disk: check},
 		// rex: vm: each such agent's own Rex server, in its VM.
-		VMRex: func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
-		Harness: harness.Mux{
-			Claude: claudeR,
-			Agy:    &agy.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Agy: agySrc}},
-		},
-		Audit: q, Store: q, Progress: hub, Admin: o.Admin,
+		VMRex:   func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
+		Harness: writer,
+		Audit:   q, Store: q, Progress: hub, Admin: o.Admin,
 		// Every spawn resolves from mesh.yaml as it is now.
 		Resolve: func(addr string) (*spec.Spec, error) {
 			d.ReloadConfig()
@@ -271,11 +268,16 @@ func Run(ctx context.Context, o Options) error {
 	// An unisolated Claude uses the account's own login when it has one
 	// (on macOS, Claude's Keychain item, assumed); otherwise the daemon's
 	// reused or forwarded one goes in through the swap proxy.
-	bcfg.OwnClaudeLogin = func() bool {
-		if runtime.GOOS == "darwin" {
+	bcfg.OwnLogin = func(name string) bool {
+		a, ok := harness.Get(name)
+		if !ok || a.Auth().Host == nil {
+			return false
+		}
+		h := a.Auth().Host
+		if runtime.GOOS == "darwin" && h.Keychain.Service != "" {
 			return true
 		}
-		_, err := os.Stat(filepath.Join(o.UserHome, ".claude", ".credentials.json"))
+		_, err := os.Stat(filepath.Join(o.UserHome, filepath.FromSlash(h.File)))
 		return err == nil
 	}
 	bcfg.HostHarness = hostdrv.Harness{
@@ -315,7 +317,7 @@ func Run(ctx context.Context, o Options) error {
 		defer d.mu.Unlock()
 		return d.swap, nil
 	}
-	sandboxHarness := container.Harness{Home: o.Dir, Claude: claudeR,
+	sandboxHarness := container.Harness{Home: o.Dir, Config: writer,
 		Swap:      func(ctx context.Context) (container.Swapper, error) { return d.swapProxy(ctx) },
 		LoginUsed: func() { d.ensureRefreshFor(true) }}
 	// isolation: devcontainer, when setup found an engine (P17).
@@ -559,7 +561,7 @@ func needsLogin(specs []*spec.Spec) bool {
 func needsAgyLogin(specs []*spec.Spec, home string) bool {
 	for _, s := range specs {
 		if s.Local() && s.Harness == "agy" {
-			if mode, _ := spec.AgyAuth(s, s.StateDir(home), nil); mode == spec.AuthReuse {
+			if s.EffectiveAuth(home, nil) == spec.AuthReuse {
 				return true
 			}
 		}

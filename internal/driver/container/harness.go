@@ -22,19 +22,19 @@ type Swapper interface {
 	BundleFile() (string, error)
 }
 
-// Renderer renders Claude's config with a placeholder from the swap
-// proxy (*claude.Renderer's RenderWith).
+// Renderer renders the harness's config with a placeholder from the swap
+// proxy (*render.Renderer's RenderWith).
 type Renderer interface {
 	RenderWith(ctx context.Context, s *spec.Spec, p *spec.Plan, ph string) error
 }
 
 // Harness renders a dev container agent's harness: the swap proxy's CA
 // and bundle into the trust folder the container mounts, the credential
-// bound at the proxy, Claude's config with its placeholder, and the env
-// file the launch sources.
+// bound at the proxy, the harness's config with its placeholder, and the
+// env file the launch sources.
 type Harness struct {
 	Home      string
-	Claude    Renderer
+	Config    Renderer
 	Swap      func(ctx context.Context) (Swapper, error)
 	LoginUsed func() // the agent relies on the daemon's login: keep it fresh
 }
@@ -45,7 +45,7 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 	if p.Container == nil {
 		return errors.New("not a dev container plan")
 	}
-	if h.Swap == nil || h.Claude == nil {
+	if h.Swap == nil || h.Config == nil {
 		return errors.New("this daemon has no swap proxy for dev containers")
 	}
 	px, err := h.Swap(ctx)
@@ -62,11 +62,11 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 		if ph, err = px.Bind(filepath.Base(c.File), c.Prefix, c.File, c.Hosts); err != nil {
 			return err
 		}
-		if c.Env == "ANTHROPIC_API_KEY" {
+		if c.InEnvFile {
 			lines = append(lines, c.Env+"='"+ph+"'")
 		}
 	}
-	if err := h.Claude.RenderWith(ctx, s, p, ph); err != nil {
+	if err := h.Config.RenderWith(ctx, s, p, ph); err != nil {
 		return err
 	}
 	if s.Auth.Mode != spec.AuthAPIKey && h.LoginUsed != nil {

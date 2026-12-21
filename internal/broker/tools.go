@@ -90,11 +90,6 @@ func (b *Broker) listPeers(caller string) []registry.AgentCard {
 	return out
 }
 
-// agyWaitCap caps an agy caller's wait=true: agy cancels any MCP call at
-// 3 minutes, progress or not, and has no background hand-off (P9), so the
-// call returns first, with the task id, and the reply is typed in (§4.2).
-var agyWaitCap = spec.AgyWaitCapSeconds * time.Second
-
 // sendTask is a2a_send_task.
 func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskParams, report ProgressFunc) (any, error) {
 	wait := p.Wait == nil || *p.Wait
@@ -105,8 +100,12 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 
 	b.mu.Lock()
 	from := b.agents[caller]
-	if wait && from.spec != nil && from.spec.Harness == "agy" && timeout > agyWaitCap {
-		timeout = agyWaitCap
+	// A harness may cap a caller's wait=true (agy cancels any MCP call at
+	// 3 minutes, progress or not, and has no background hand-off, P9): the
+	// call returns first, with the task id, and the reply is typed in
+	// (§4.2).
+	if c := contextOf(from.spec).WaitCap; wait && c > 0 && timeout > c {
+		timeout = c
 	}
 	peers := b.mesh().PeersOf(caller)
 	if !slices.Contains(peers, p.Peer) {

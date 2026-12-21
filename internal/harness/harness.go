@@ -1,33 +1,158 @@
-// Package harness picks the harness adapter for each agent by its spec's
-// harness: claude or agy.
+// Package harness is the one interface every coding-agent harness
+// (Claude Code, agy, and later Codex, opencode, Copilot CLI, pi) sits
+// behind (PLAN.md §2.2), the neutral types it speaks, and the registry.
+//
+// Nothing outside an adapter package (internal/harness/<name>) names a
+// harness: spec, creds, the broker, the state machine, the screen reader,
+// the CLI and the app ask the registry. An adapter gets neutral inputs and
+// returns plain data, so it never sees agentyard's spec, plan or drivers;
+// this package imports only the standard library, so every package that
+// uses it can.
+//
+// Adapters register themselves in init(); internal/harness/all imports
+// them all, and whoever needs the registry populated imports that.
 package harness
 
 import (
-	"context"
-	"fmt"
-
-	"github.com/guptap504/agentyard/internal/driver"
-	"github.com/guptap504/agentyard/internal/spec"
+	"cmp"
+	"errors"
+	"slices"
+	"sync"
 )
 
-// Mux renders with the adapter the spec names.
-type Mux struct {
-	Claude driver.Harness
-	Agy    driver.Harness
+// Adapter is one harness. Every harness implements all of it; a part a
+// harness lacks is the zero value of its type.
+type Adapter interface {
+	// Info is what it is: names, pinned version, models, where it runs.
+	Info() Info
+	// Install is how a template, a tool layer or setup installs it.
+	Install(in InstallInput) (Install, error)
+	// Configure is the plan for one start (plan-time; it reads nothing but
+	// the agent's own state dir): its config home, the files to render,
+	// the launch, credentials, egress and auth.
+	Configure(in Input) (Config, error)
+	// Render writes the files Configure planned into its config home at
+	// spawn, merging into what the harness keeps there (the caller opens
+	// the home safely and reads the placeholder and login).
+	Render(d Dir, files []File, in RenderInput) error
+	// HasConversation says whether the agent's state dir holds a
+	// conversation of this harness to continue.
+	HasConversation(stateDir, workdir string) bool
+	Auth() Auth
+	Events() Events
+	Status() Status
+	Context() Context
+	UI() UI
 }
 
-var _ driver.Harness = Mux{}
+var (
+	mu       sync.RWMutex
+	adapters = map[string]Adapter{}
+)
 
-func (m Mux) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, created bool) error {
-	var h driver.Harness
-	switch s.Harness {
-	case "claude":
-		h = m.Claude
-	case "agy":
-		h = m.Agy
+// Register adds an adapter (from its package's init). A second adapter
+// with the same name panics.
+func Register(a Adapter) {
+	mu.Lock()
+	defer mu.Unlock()
+	n := a.Info().Name
+	if _, dup := adapters[n]; dup {
+		panic("harness: two adapters named " + n)
 	}
-	if h == nil {
-		return fmt.Errorf("%w: %s", spec.ErrNoAdapter, s.Harness)
+	adapters[n] = a
+}
+
+// Get is the adapter of the harness named name.
+func Get(name string) (Adapter, bool) {
+	mu.RLock()
+	defer mu.RUnlock()
+	a, ok := adapters[name]
+	return a, ok
+}
+
+// All is every adapter, in Rank order (the default first).
+func All() []Adapter {
+	mu.RLock()
+	out := make([]Adapter, 0, len(adapters))
+	for _, a := range adapters {
+		out = append(out, a)
 	}
-	return h.Render(ctx, s, p, created)
+	mu.RUnlock()
+	slices.SortFunc(out, func(a, b Adapter) int {
+		return cmp.Or(cmp.Compare(a.Info().Rank, b.Info().Rank), cmp.Compare(a.Info().Name, b.Info().Name))
+	})
+	return out
+}
+
+// Names are the registered harnesses' names, in Rank order.
+func Names() []string {
+	var out []string
+	for _, a := range All() {
+		out = append(out, a.Info().Name)
+	}
+	return out
+}
+
+// Default is the harness an agent gets when its spec names none: the
+// lowest Rank. nil with no adapters registered.
+func Default() Adapter {
+	if all := All(); len(all) > 0 {
+		return all[0]
+	}
+	return nil
+}
+
+// DefaultName is Default's name ("" with none).
+func DefaultName() string {
+	if a := Default(); a != nil {
+		return a.Info().Name
+	}
+	return ""
+}
+
+// Where is every adapter for which keep is true, in Rank order.
+func Where(keep func(Adapter) bool) []Adapter {
+	var out []Adapter
+	for _, a := range All() {
+		if keep(a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// Labels are the labels of as.
+func Labels(as []Adapter) []string {
+	out := make([]string, len(as))
+	for i, a := range as {
+		out[i] = a.Info().Label
+	}
+	return out
+}
+
+// NamesOf are the names of as.
+func NamesOf(as []Adapter) []string {
+	out := make([]string, len(as))
+	for i, a := range as {
+		out[i] = a.Info().Name
+	}
+	return out
+}
+
+// Runs reports whether a runs under isolation.
+func Runs(a Adapter, isolation string) bool { return slices.Contains(a.Info().Isolations, isolation) }
+
+// ErrNoLogin means the host has no login of the harness to reuse (§6
+// mode 3, login, is the fallback). Its text predates other harnesses.
+var ErrNoLogin = errors.New("no host Claude login")
+
+// IsPromptFlag reports whether arg is a harness's prompt flag
+// (Info.PromptFlag).
+func IsPromptFlag(arg string) bool {
+	for _, a := range All() {
+		if f := a.Info().PromptFlag; f != "" && f == arg {
+			return true
+		}
+	}
+	return false
 }

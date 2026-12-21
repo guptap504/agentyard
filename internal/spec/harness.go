@@ -1,0 +1,201 @@
+package spec
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+
+	"github.com/guptap504/agentyard/internal/harness"
+	_ "github.com/guptap504/agentyard/internal/harness/all" // every adapter
+)
+
+// Adapter is the harness adapter of s's harness (ErrNoAdapter if
+// agentyard has none).
+func (s *Spec) Adapter() (harness.Adapter, error) {
+	a, ok := harness.Get(s.Harness)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrNoAdapter, s.Harness)
+	}
+	return a, nil
+}
+
+// HasConversation reports whether the state dir holds a conversation to
+// continue, of any harness (each adapter's HasConversation).
+func HasConversation(stateDir, workdir string) bool {
+	for _, a := range harness.All() {
+		if a.HasConversation(stateDir, workdir) {
+			return true
+		}
+	}
+	return false
+}
+
+// SetHostLogin sets the check of whether the host has a fresh login of a
+// harness that reuse can project: a harness's default auth may depend on
+// it (agy's is reuse when it does, else login). The daemon sets it (creds
+// reads the Keychain at most once a minute); unset, there's no host login.
+func SetHostLogin(f func(harness string) bool) { hostLogin.Store(&f) }
+
+var hostLogin atomic.Pointer[func(string) bool]
+
+// HostLogin runs the check SetHostLogin set (false if none).
+func HostLogin(harness string) bool {
+	f := hostLogin.Load()
+	return f != nil && *f != nil && (*f)(harness)
+}
+
+// SwapHosts are every host a credential may be swapped in for: the swap
+// proxy's CA is constrained to them.
+func SwapHosts() []string {
+	var out []string
+	for _, a := range harness.All() {
+		out = append(out, a.Auth().SwapHosts...)
+	}
+	return out
+}
+
+// harnessInput is what s's adapter is configured from, for an agent under
+// isolation iso (sandbox names it in sentences).
+func (s *Spec) harnessInput(env Env, iso, sandbox string) harness.Input {
+	in := harness.Input{
+		Name: s.Name, Address: s.Address(), Home: env.Dir,
+		StateDir: s.StateDir(env.Dir), GuestState: "/state",
+		Workdir: s.Workdir(), Project: s.Path, UserHome: env.UserHome,
+		Isolation: iso, Sandbox: sandbox, OS: hostOS,
+		Version: s.Toolchain.HarnessVersion, Model: s.Model,
+		Permissions:  harness.Permissions{Mode: s.Permissions.Mode, Allow: s.Permissions.Allow},
+		Session:      s.Session,
+		Instructions: s.Instructions,
+		Agentyard:    harness.MCPServer{Name: "agentyard", Command: append([]string{guestBinary}, guestMCPArgs(s)...)},
+		HookExe:      shellQuote(guestBinary),
+		// The state dir holds a conversation: session: resume continues it.
+		HasConversation: env.HasConversation,
+		Auth: harness.AuthInput{
+			Mode: s.Auth.Mode, Default: s.Auth.Default, Forward: s.Auth.Forward,
+			OwnLogin: env.OwnLogin,
+			HostLogin: func() bool {
+				fresh := env.HostLogin
+				if fresh == nil {
+					fresh = HostLogin
+				}
+				return fresh(s.Harness)
+			},
+		},
+	}
+	if env.OwnLoginOf != nil {
+		in.Auth.OwnLogin = env.OwnLoginOf(s.Harness)
+	}
+	if s.Auth.APIKey != nil {
+		in.Auth.APIKey = s.Auth.APIKey.String()
+	}
+	for _, m := range s.MCP {
+		in.MCP = append(in.MCP, harness.MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
+	}
+	if iso == IsolationNone {
+		in.StateDir, in.GuestState = s.StateDir(env.Dir), s.StateDir(env.Dir)
+		in.Workdir = s.Path
+		in.Agentyard.Command = append([]string{env.HostExe}, guestMCPArgs(s)...)
+		in.HookExe = hookExe(env.HostExe)
+	}
+	return in
+}
+
+// hostBinary is where setup linked a harness binary for agents with no
+// isolation (runtime/bin, so a Rex server started without ~/.local/bin on
+// its PATH still finds it), or "" for the bare name.
+func hostBinary(home, name string) string {
+	if linked := filepath.Join(home, "runtime", "bin", name); fileExists(linked) {
+		return linked
+	} else if b, err := os.ReadFile(linked + ".path"); err == nil && fileExists(strings.TrimSpace(string(b))) {
+		return strings.TrimSpace(string(b)) // Windows: setup records where it is
+	}
+	return ""
+}
+
+// applyConfig puts an adapter's config into the plan: auth, credentials,
+// the rendered files and the launch.
+func (p *Plan) applyConfig(c harness.Config) {
+	p.AuthMode, p.AuthNote = c.AuthMode, c.AuthNote
+	p.Credentials = make([]Credential, 0, len(c.Credentials))
+	for _, cr := range c.Credentials {
+		p.Credentials = append(p.Credentials, Credential{Env: cr.Env, Hosts: cr.Hosts, Source: cr.Source, File: cr.File, InVM: cr.InVM, Prefix: cr.Prefix,
+			Binding: cr.Binding, InEnvFile: cr.InEnvFile, HostLogin: cr.HostLogin})
+	}
+	p.Render = make([]RenderedFile, 0, len(c.Files))
+	for _, f := range c.Files {
+		p.Render = append(p.Render, RenderedFile{Path: f.Path, Purpose: f.Purpose, Content: f.Content, Merge: f.Merge})
+	}
+	p.HarnessHome = c.Home.Host
+	p.Launch = c.Launch
+	p.HostUnset = c.HostUnset
+}
+
+// noContinueYet is the Rex note of a resume with nothing to continue.
+func noContinueYet(l harness.Launch, why string) string {
+	return "no " + strings.Join(l.Continue, " ") + " yet: " + why + "; it's added once one exists"
+}
+
+// unsupported says which harnesses run under an isolation, for an error
+// about one that doesn't.
+func runsUnder(iso string) string {
+	return strings.Join(harness.Labels(harness.Where(func(a harness.Adapter) bool { return harness.Runs(a, iso) })), ", ")
+}
+
+// EffectiveAuth is the auth mode s's agent gets (its harness may pick a
+// default from its state dir and fresh, the host-login check; nil: the
+// one SetHostLogin set).
+func (s *Spec) EffectiveAuth(home string, fresh func(string) bool) string {
+	a, err := s.Adapter()
+	if err != nil || a.Auth().Pick == nil {
+		return s.Auth.Mode
+	}
+	in := s.harnessInput(Env{Dir: home, HostLogin: fresh}, IsolationVM, "")
+	mode, _ := a.Auth().Pick(in.Auth, s.StateDir(home))
+	return mode
+}
+
+// runs reports whether s's harness runs under isolation iso.
+func runs(s *Spec, iso string) bool {
+	a, err := s.Adapter()
+	return err == nil && harness.Runs(a, iso)
+}
+
+// install is how s's harness installs at its version.
+func (s *Spec) install() (harness.Install, error) {
+	a, err := s.Adapter()
+	if err != nil {
+		return harness.Install{}, err
+	}
+	return a.Install(harness.InstallInput{Version: s.Toolchain.HarnessVersion})
+}
+
+// bakedEnv is the env a template bakes in for s's harness, so it never
+// updates itself away from its pin.
+func (s *Spec) bakedEnv() []string {
+	ins, _ := s.install()
+	return ins.Env
+}
+
+// cleanup is what every template build removes when it's done: what each
+// harness's install leaves in a home.
+func cleanup() []string {
+	var out []string
+	for _, a := range harness.All() {
+		ins, _ := a.Install(harness.InstallInput{})
+		out = append(out, ins.Cleanup...)
+	}
+	return out
+}
+
+// forwards reports whether a harness's login can be forwarded between
+// linked machines; forwarders are those that can.
+func forwards(name string) bool {
+	a, ok := harness.Get(name)
+	return ok && a.Auth().Forward
+}
+
+func forwarders() []string {
+	return harness.NamesOf(harness.Where(func(a harness.Adapter) bool { return a.Auth().Forward }))
+}

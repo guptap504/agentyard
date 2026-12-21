@@ -24,40 +24,11 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/harness"
 )
 
-// Meta is the non-secret part of a Claude login, in the field names of
-// Claude's own claudeAiOauth record. Times are epoch milliseconds.
-type Meta struct {
-	ExpiresAt              int64    `json:"expiresAt,omitempty"`
-	RefreshTokenExpiresAt  int64    `json:"refreshTokenExpiresAt,omitempty"`
-	Scopes                 []string `json:"scopes,omitempty"`
-	SubscriptionType       string   `json:"subscriptionType,omitempty"`
-	SubscriptionTypeSource string   `json:"subscriptionTypeSource,omitempty"`
-	RateLimitTier          string   `json:"rateLimitTier,omitempty"`
-	// agy's login (in the field names of its token record): how it was
-	// made and whose it is, copied into the VM's placeholder login.
-	AuthMethod string `json:"auth_method,omitempty"`
-	TokenType  string `json:"token_type,omitempty"`
-	Email      string `json:"id_token_email,omitempty"`
-	// Via says where a login came from when it isn't this machine's own:
-	// "prashants-mac" for one forwarded over the link (agentyard's own).
-	Via string `json:"agentyard_via,omitempty"`
-}
-
-// Expires is when the access token expires (zero if unknown).
-func (m Meta) Expires() time.Time { return msTime(m.ExpiresAt) }
-
-// LoginEnds is the login's hard end, when the host must log in again
-// (zero if unknown).
-func (m Meta) LoginEnds() time.Time { return msTime(m.RefreshTokenExpiresAt) }
-
-func msTime(ms int64) time.Time {
-	if ms == 0 {
-		return time.Time{}
-	}
-	return time.UnixMilli(ms)
-}
+// Meta is the non-secret part of a host login (harness.LoginMeta).
+type Meta = harness.LoginMeta
 
 // Login is a host login reduced to what an agent may use: the access
 // token and the non-secret fields. It prints without the token.
@@ -80,7 +51,7 @@ type Source interface {
 
 // ErrNoLogin means the host has no Claude login to reuse (§6 mode 3, login,
 // is the fallback).
-var ErrNoLogin = errors.New("no host Claude login")
+var ErrNoLogin = harness.ErrNoLogin
 
 // File names under <home>/secrets.
 const (
@@ -107,6 +78,16 @@ type Store struct {
 // ClaudeStore is the Claude login's store.
 func ClaudeStore(home string) Store {
 	return Store{Harness: "claude", Token: TokenFile(home), Meta: MetaFile(home)}
+}
+
+// StoreOf is the store of the harness's own host login (nil Host: none).
+func StoreOf(home string, a harness.Adapter) Store {
+	h := a.Auth().Host
+	if h == nil {
+		return Store{Harness: a.Info().Name}
+	}
+	tok := filepath.Join(home, "secrets", h.Token)
+	return Store{Harness: a.Info().Name, Token: tok, Meta: tok + ".meta.json"}
 }
 
 // Project reads src and writes the access token to TokenFile and its Meta

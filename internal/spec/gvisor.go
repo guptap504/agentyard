@@ -57,8 +57,8 @@ func GVisorExec(g *GVisorEnv, name, tz, workdir string, argv []string) []string 
 // run s.
 func gvisorUnsupported(s *Spec) string {
 	switch {
-	case s.Harness != "claude":
-		return s.Harness + " runs only in a microVM so far; a gVisor sandbox runs Claude Code"
+	case !runs(s, IsolationGVisor):
+		return s.Harness + " runs only in a microVM so far; a gVisor sandbox runs " + runsUnder(IsolationGVisor)
 	case s.RexInVM():
 		return "rex: vm puts a Rex server in a VM; use rex: host"
 	case s.Worker() || s.Lifecycle == "ephemeral":
@@ -78,6 +78,10 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 	g := env.GVisor
 	if g == nil || g.Runsc == "" {
 		return nil, fmt.Errorf("%w: gVisor isn't installed (agentyard setup installs it on Linux)", ErrNoGVisor)
+	}
+	a, err := s.Adapter()
+	if err != nil {
+		return nil, err
 	}
 	if why := gvisorUnsupported(s); why != "" {
 		return nil, fmt.Errorf("isolation: gvisor: %s", why)
@@ -105,7 +109,7 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 	}
 	build := []string{"gvisor", "run", "--net", "host", "-v", buildDir + ":/agentyard-build:ro", "-v", rootfs + ".new:/out"}
 	if !s.HarnessLayered() {
-		env := append([]string(nil), claudeEnv...)
+		env := append([]string(nil), s.bakedEnv()...)
 		sort.Strings(env)
 		for _, e := range env {
 			build = append(build, "-e", e)
@@ -133,8 +137,13 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 	}
 	p.Template.Layers = gvisorLayerPlans(env.Dir, rootfs, tools)
 
-	// 2. Credentials: placeholders, swapped in by the daemon's proxy.
-	sandboxCredentials(s, env, p, "a gVisor sandbox")
+	// 2. The harness's config. Credentials: placeholders, swapped in by
+	// the daemon's proxy.
+	hc, err := a.Configure(s.harnessInput(env, IsolationGVisor, "a gVisor sandbox"))
+	if err != nil {
+		return nil, err
+	}
+	p.applyConfig(hc)
 
 	// 3. The sandbox: config.json (the OCI bundle) and relay.json.
 	ws := s.Path
@@ -150,15 +159,15 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 		}
 		shown = append(shown, m)
 	}
-	cenv := sandboxEnv(s, env, tools, name)
+	cenv := sandboxEnv(s, env, tools, name, hc)
 	// Only this user's uid is mapped, so the agent is the sandbox's root
-	// (a non-root uid couldn't write /workspace); Claude's skip mode
-	// allows root when it knows it's sandboxed.
+	// (a non-root uid couldn't write /workspace); a harness's skip mode
+	// may allow root when it knows it's sandboxed (Claude's does).
 	cenv["USER"], cenv["HOME"], cenv["IS_SANDBOX"] = "root", "/root", "1"
 	if cenv["PATH"] == "" {
 		cenv["PATH"] = toollayer.BasePath
 	}
-	relay := sandboxRelay(s, env, name)
+	relay := sandboxRelay(s, env, name, hc)
 	labels := map[string]string{LabelAgent: s.Name, LabelTemplate: hash}
 	bundle := Bundle{Rootfs: rootfs, Args: []string{"sleep", "infinity"}, Env: cenv, Cwd: workdir, Hostname: name, Binds: binds, Annotations: labels}
 	pre, err := bundle.JSON()
@@ -194,13 +203,9 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 		},
 	}
 
-	// 4. Claude's config, as in a VM: the state dir is /state.
-	if err := claudeRender(s, p, filepath.Join(state, "claude"), workdir); err != nil {
-		return nil, err
-	}
-
-	// 5. Rex: the agent window runs Claude in the sandbox.
-	sandboxRex(s, env, p, cenv, func(argv []string) []string { return GVisorExec(g, name, env.TZ, workdir, argv) })
+	// 4. The harness's config, as in a VM (p.Render): the state dir is
+	// /state. 5. Rex: the agent window runs the harness in the sandbox.
+	sandboxRex(s, p, hc, cenv, func(argv []string) []string { return GVisorExec(g, name, env.TZ, workdir, argv) })
 	return p, nil
 }
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/harness"
 	toollayer "github.com/guptap504/agentyard/internal/layer"
 )
 
@@ -134,8 +135,8 @@ func ContainerExec(engine, name, tz, workdir string, argv []string) []string {
 // can run s.
 func containerUnsupported(s *Spec) string {
 	switch {
-	case s.Harness != "claude":
-		return s.Harness + " runs only in a microVM so far; a dev container runs Claude Code"
+	case !runs(s, IsolationContainer):
+		return s.Harness + " runs only in a microVM so far; a dev container runs " + runsUnder(IsolationContainer)
 	case s.RexInVM():
 		return "rex: vm puts a Rex server in a VM; use rex: host"
 	case s.Worker() || s.Lifecycle == "ephemeral":
@@ -149,6 +150,10 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 	c := env.Container
 	if c == nil || c.Engine == "" {
 		return nil, fmt.Errorf("%w: no container engine", ErrNoContainers)
+	}
+	a, err := s.Adapter()
+	if err != nil {
+		return nil, err
 	}
 	if why := containerUnsupported(s); why != "" {
 		return nil, fmt.Errorf("isolation: devcontainer: %s", why)
@@ -189,9 +194,14 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 	}
 	p.Template.Layers = containerLayerPlans(env.Dir, image, c, tools)
 
-	// 2. Credentials: the daemon's swap proxy swaps them in, as for an
-	// agent without isolation; the container holds placeholders.
-	sandboxCredentials(s, env, p, "a dev container")
+	// 2. The harness's config. Credentials: the daemon's swap proxy swaps
+	// them in, as for an agent without isolation; the container holds
+	// placeholders.
+	hc, err := a.Configure(s.harnessInput(env, IsolationContainer, "a dev container"))
+	if err != nil {
+		return nil, err
+	}
+	p.applyConfig(hc)
 
 	// 3. The container: devcontainer.json and relay.json.
 	var mounts, shown []string
@@ -222,7 +232,7 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 		}
 	}
 
-	cenv := sandboxEnv(s, env, tools, name)
+	cenv := sandboxEnv(s, env, tools, name, hc)
 	cenv["USER"] = "agent"
 	if c.Shared {
 		// The folders are this user's, which is root inside: git would
@@ -230,7 +240,7 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 		cenv["GIT_CONFIG_COUNT"], cenv["GIT_CONFIG_KEY_0"], cenv["GIT_CONFIG_VALUE_0"] = "1", "safe.directory", "*"
 	}
 
-	relay := sandboxRelay(s, env, name)
+	relay := sandboxRelay(s, env, name, hc)
 	labels := map[string]string{LabelAgent: s.Name, LabelTemplate: hash}
 	run := []string{"--name", name, "--hostname", name, "--network=none", "--cap-drop=ALL", "--security-opt", "no-new-privileges"}
 	if s.Resources.CPUs > 0 {
@@ -310,14 +320,10 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 		},
 	}
 
-	// 4. Claude's config, as in a VM: the state dir is /state.
-	if err := claudeRender(s, p, filepath.Join(state, "claude"), workdir); err != nil {
-		return nil, err
-	}
-
-	// 5. Rex: the agent window runs Claude in the container, after the
-	// placeholders file.
-	sandboxRex(s, env, p, cenv, func(argv []string) []string { return ContainerExec(c.Engine, name, env.TZ, "", argv) })
+	// 4. The harness's config, as in a VM (p.Render): the state dir is
+	// /state. 5. Rex: the agent window runs the harness in the container,
+	// after the placeholders file.
+	sandboxRex(s, p, hc, cenv, func(argv []string) []string { return ContainerExec(c.Engine, name, env.TZ, "", argv) })
 	return p, nil
 }
 
@@ -344,7 +350,7 @@ func (s *Spec) dockerfile(hash string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# agentyard template %s: toolchain only, no secrets, no logins.\n", hash)
 	fmt.Fprintf(&b, "FROM %s\n", s.Toolchain.Image)
-	baked := claudeEnv
+	baked := s.bakedEnv()
 	if s.HarnessLayered() {
 		baked = nil
 	}
@@ -401,33 +407,6 @@ func (p *Plan) ContainerConfig() (map[string]any, error) {
 	return m, json.Unmarshal([]byte(p.Container.Files[0].Content), &m)
 }
 
-// sandboxCredentials sets a sandbox agent's credentials (a dev container
-// or gVisor): the daemon's swap proxy swaps them in, as for an agent
-// without isolation, and the sandbox holds placeholders.
-func sandboxCredentials(s *Spec, env Env, p *Plan, what string) {
-	p.AuthMode = s.Auth.Mode
-	var cred Credential
-	switch s.Auth.Mode {
-	case AuthAPIKey:
-		cred = Credential{Env: "ANTHROPIC_API_KEY", Prefix: "sk-ant-api03-", Hosts: []string{claudeAPIHost},
-			Source: s.Auth.APIKey.String() + " (from mesh.yaml auth)",
-			File:   filepath.Join(env.Dir, "secrets", s.Name+".anthropic-api-key")}
-	default:
-		if s.Auth.Mode == AuthLogin {
-			p.AuthNote = "auth: login is only for agents without isolation so far, so in " + what + " the host login is reused (or set an api_key)"
-		}
-		p.AuthMode = AuthReuse
-		cred = Credential{Env: "AGENTYARD_CLAUDE_TOKEN", Prefix: "sk-ant-oat01-", Hosts: []string{claudeAPIHost},
-			Source: "the host's Claude Code login: access token only, never the refresh token; rewritten before it expires",
-			File:   filepath.Join(env.Dir, "secrets", "claude-access-token")}
-	}
-	if s.Auth.Forward {
-		p.AuthNote = "this machine's own Claude login, or when it has none, a short-lived access token forwarded by the machine you work on (forward_login there); never a refresh token"
-	}
-	cred.InVM = "a placeholder (the accessToken in .credentials.json, or ANTHROPIC_API_KEY); the daemon's swap proxy swaps in the secret on requests to " + claudeAPIHost
-	p.Credentials = []Credential{cred}
-}
-
 // sandboxBinds are a sandbox agent's mounts after /workspace: host,
 // guest, "ro" or "".
 func sandboxBinds(s *Spec, env Env, state, guestDir string, tools []toollayer.Layer) [][3]string {
@@ -451,9 +430,9 @@ func sandboxBinds(s *Spec, env Env, state, guestDir string, tools []toollayer.La
 }
 
 // sandboxEnv is a sandbox agent's environment: the layers' PATH and env,
-// Claude's, git's identity, and the proxy and trust settings that send
-// everything through the relay's egress.
-func sandboxEnv(s *Spec, env Env, tools []toollayer.Layer, name string) map[string]string {
+// the harness's, git's identity, and the proxy and trust settings that
+// send everything through the relay's egress.
+func sandboxEnv(s *Spec, env Env, tools []toollayer.Layer, name string, hc harness.Config) map[string]string {
 	cenv := map[string]string{}
 	if len(tools) > 0 {
 		var dirs []string
@@ -470,10 +449,13 @@ func sandboxEnv(s *Spec, env Env, tools []toollayer.Layer, name string) map[stri
 	gitName := s.Address() + " (agentyard)"
 	gitEmail := name + "@agentyard.invalid"
 	maps.Copy(cenv, map[string]string{
-		"CLAUDE_CONFIG_DIR": "/state/claude", "AGENTYARD_AGENT": s.Address(), "TZ": env.TZ,
+		"AGENTYARD_AGENT": s.Address(), "TZ": env.TZ,
 		"GIT_AUTHOR_NAME": gitName, "GIT_AUTHOR_EMAIL": gitEmail, "GIT_COMMITTER_NAME": gitName, "GIT_COMMITTER_EMAIL": gitEmail,
 	})
-	for _, e := range claudeEnv {
+	if k, v, ok := strings.Cut(hc.Home.Env, "="); ok {
+		cenv[k] = v
+	}
+	for _, e := range hc.Env {
 		k, v, _ := strings.Cut(e, "=")
 		cenv[k] = v
 	}
@@ -494,8 +476,8 @@ func sandboxEnv(s *Spec, env Env, tools []toollayer.Layer, name string) map[stri
 }
 
 // sandboxRelay is what the daemon's end of a sandbox's relay connects.
-func sandboxRelay(s *Spec, env Env, name string) Relay {
-	r := Relay{Container: name, Socket: s.SocketPath(env.Dir), Allow: dedupe(append([]string{claudeAPIHost}, s.Egress...)), Ports: s.Ports, ProxyPort: ContainerProxyPort}
+func sandboxRelay(s *Spec, env Env, name string, hc harness.Config) Relay {
+	r := Relay{Container: name, Socket: s.SocketPath(env.Dir), Allow: dedupe(append(append([]string{}, hc.Egress...), s.Egress...)), Ports: s.Ports, ProxyPort: ContainerProxyPort}
 	if s.UsesSSH(IsolationContainer) { // gVisor's too: neither is none
 		r.SSHSocket = s.SSHSocketPath(env.Dir)
 	}
@@ -505,15 +487,15 @@ func sandboxRelay(s *Spec, env Env, name string) Relay {
 	return r
 }
 
-// sandboxRex runs Claude in the sandbox (through exec), after the
+// sandboxRex runs the harness in the sandbox (through exec), after the
 // placeholders file.
-func sandboxRex(s *Spec, env Env, p *Plan, cenv map[string]string, exec func([]string) []string) {
-	cont := s.Session == "resume" && env.HasConversation
+func sandboxRex(s *Spec, p *Plan, hc harness.Config, cenv map[string]string, exec func([]string) []string) {
+	cont := hc.Continues
 	var vars []string
 	for k, v := range cenv {
 		vars = append(vars, k+"="+v)
 	}
-	launch := sandboxLaunch(vars, ContainerEnvFile, claudeLaunch(s, cont))
+	launch := sandboxLaunch(vars, ContainerEnvFile, hc.Launch.Argv)
 	argv := exec(launch)
 	session, window := s.RexSession(), "agent"
 	if s.Kind == KindOrchestrator {
@@ -526,6 +508,6 @@ func sandboxRex(s *Spec, env Env, p *Plan, cenv map[string]string, exec func([]s
 		NewWindow:  Cmd{Argv: append([]string{"rex", "window", "new", "-s", session, window, "--json", "--"}, argv...)},
 	}
 	if s.Session == "resume" && !cont {
-		p.Rex.Note = "no --continue yet: the state dir holds no conversation; it's added once one exists"
+		p.Rex.Note = noContinueYet(hc.Launch, "the state dir holds no conversation")
 	}
 }

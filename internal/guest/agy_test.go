@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/harness/agy"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -41,37 +42,36 @@ func p9Turn(t *testing.T) []struct {
 func agyEvent(label string) string { e, _, _ := strings.Cut(label, "-"); return e }
 
 func TestTranslateAgyP9Turn(t *testing.T) {
-	var events []string
-	var ins []map[string]any
+	var names []string
+	var evs []harness.Event
 	for _, h := range p9Turn(t) {
-		ev, in := agy.TranslateHook(agyEvent(h.Label), h.Stdin)
-		events = append(events, ev)
-		var m map[string]any
-		if err := json.Unmarshal(in, &m); err != nil {
-			t.Fatalf("%s: %v", h.Label, err)
+		name, in, ev := agy.Translate(agyEvent(h.Label), h.Stdin)
+		if len(ev) != 1 || string(in) != string(h.Stdin) {
+			t.Fatalf("%s: %v %s", h.Label, ev, in)
 		}
-		ins = append(ins, m)
+		names, evs = append(names, name), append(evs, ev[0])
 	}
-	want := []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostInvocation", "PreInvocation", "PostInvocation", "Stop"}
-	if !slices.Equal(events, want) {
-		t.Fatalf("events %v, want %v", events, want)
+	want := []string{"SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "PostInvocation", "PreInvocation", "PostInvocation", "Stop"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("events %v, want %v", names, want)
 	}
-	if ins[1]["prompt"] != `CALL:a2a_ping:{"toolSummary":"ping the broker"}` {
-		t.Errorf("prompt %v: delivery confirmation needs lastUserInput", ins[1]["prompt"])
-	}
-	if ins[2]["tool_name"] != "mcp_agentyard_a2a_ping" || ins[2]["tool_use_id"] != "ba77bbae-0cfd-4084-894d-0b587ca423a7" {
-		t.Errorf("PreToolUse %v", ins[2])
-	}
-	for i, m := range ins {
-		if m["harness"] != "agy" || m["session_id"] != "18ab9600-af07-4d0a-a7fb-0be4ef870931" || m["agent_id"] != nil {
-			t.Errorf("%s: %v", events[i], m)
+	kinds := []harness.EventKind{harness.SessionStart, harness.PromptSubmitted, harness.ToolStart, harness.ToolEnd, harness.Busy, harness.Busy, harness.Busy, harness.TurnEnd}
+	for i, e := range evs {
+		if e.Kind != kinds[i] {
+			t.Errorf("%s: %s, want %s", names[i], e.Kind, kinds[i])
 		}
-		if i != 1 && m["prompt"] != nil {
-			t.Errorf("%s carries the prompt", events[i])
+		if e.SessionID != "18ab9600-af07-4d0a-a7fb-0be4ef870931" || e.Subagent {
+			t.Errorf("%s: %+v", names[i], e)
+		}
+		if i != 1 && e.Prompt != "" {
+			t.Errorf("%s carries the prompt", names[i])
 		}
 	}
-	if bg, ok := ins[7]["background_tasks"].([]any); !ok || len(bg) != 0 {
-		t.Errorf("Stop %v", ins[7])
+	if evs[1].Prompt != `CALL:a2a_ping:{"toolSummary":"ping the broker"}` {
+		t.Errorf("prompt %q: delivery confirmation needs lastUserInput", evs[1].Prompt)
+	}
+	if evs[2].Tool != "mcp_agentyard_a2a_ping" || evs[0].Source != "startup" || evs[7].Background != 0 {
+		t.Errorf("events %+v", evs)
 	}
 }
 
@@ -84,8 +84,10 @@ func TestAgyStateMap(t *testing.T) {
 	var got []state.State
 	apply := func(ev string, in json.RawMessage) {
 		at = at.Add(time.Second)
-		e, tin := agy.TranslateHook(ev, in)
-		m.Apply(state.Hook{Event: e, Input: tin, At: at})
+		_, _, evs := agy.Translate(ev, in)
+		for _, e := range evs {
+			m.Apply(state.Event{Event: e, At: at})
+		}
 		m.Apply(state.Screen{Box: state.BoxEmpty, At: at}) // past the start check
 		got = append(got, m.State(at))
 	}
@@ -126,17 +128,20 @@ func TestAgyStateMap(t *testing.T) {
 }
 
 func TestTranslateAgyEdges(t *testing.T) {
-	ev, in := agy.TranslateHook("PostToolUse", json.RawMessage(`{"hookEventName":"PostToolUse","error":"MCP tool call to server \"agentyard\" timed out after 3m0s","toolCall":{"id":"x","name":"mcp_agentyard_a2a_send_task"}}`))
-	if ev != "PostToolUseFailure" || !strings.Contains(string(in), "timed out") {
-		t.Errorf("%s %s", ev, in)
+	_, _, evs := agy.Translate("PostToolUse", json.RawMessage(`{"hookEventName":"PostToolUse","error":"MCP tool call to server \"agentyard\" timed out after 3m0s","toolCall":{"id":"x","name":"mcp_agentyard_a2a_send_task"}}`))
+	if evs[0].Kind != harness.ToolEnd || !strings.Contains(evs[0].Error, "timed out") || evs[0].Tool != "mcp_agentyard_a2a_send_task" {
+		t.Errorf("%+v", evs)
 	}
-	ev, _ = agy.TranslateHook("", json.RawMessage(`{"hookEventName":"PreInvocation","invocationNum":3}`))
-	if ev != "PreInvocation" {
-		t.Errorf("event from the payload: %s", ev)
+	name, _, evs := agy.Translate("", json.RawMessage(`{"hookEventName":"PreInvocation","invocationNum":3}`))
+	if name != "PreInvocation" || evs[0].Kind != harness.Busy {
+		t.Errorf("event from the payload: %s %+v", name, evs)
 	}
-	ev, in = agy.TranslateHook("Stop", json.RawMessage(`"not json"`))
-	if ev != "Stop" || !json.Valid(in) {
-		t.Errorf("non-object: %s %s", ev, in)
+	name, _, evs = agy.Translate("Stop", json.RawMessage(`"not json"`))
+	if name != "Stop" || evs[0].Kind != harness.TurnEnd {
+		t.Errorf("non-object: %s %+v", name, evs)
+	}
+	if name, _, evs := agy.Translate("", json.RawMessage(`{}`)); name != "" || evs != nil {
+		t.Errorf("no name: %s %+v", name, evs)
 	}
 }
 
@@ -173,7 +178,7 @@ func TestHookAgy(t *testing.T) {
 		if p.Event == "SessionStart" && p.Harness == "agy" {
 			return wire.HookResult{Stdout: "agentyard brief: you are `frontend`", Instructions: "Reply with diffs."}, nil
 		}
-		if p.Event == "UserPromptSubmit" { // the mesh changed: a new brief with the prompt
+		if p.Event == "PreInvocation" { // the mesh changed: a new brief with the prompt
 			return wire.HookResult{Stdout: "agentyard: your peers changed"}, nil
 		}
 		return wire.HookResult{}, nil
@@ -190,13 +195,13 @@ func TestHookAgy(t *testing.T) {
 	if out := run("PreInvocation", `{"hookEventName":"PreInvocation","invocationNum":0,"lastUserInput":"[a2a · from b · task t-1] go"}`); !strings.Contains(out, `"injectSteps"`) || !strings.Contains(out, "peers changed") {
 		t.Errorf("PreInvocation with a changed brief printed %q", out)
 	}
-	if got := b.hookEvents(); !slices.Equal(got, []string{"SessionStart", "UserPromptSubmit"}) {
+	if got := b.hookEvents(); !slices.Equal(got, []string{"SessionStart", "PreInvocation"}) {
 		t.Fatalf("broker got %v", got)
 	}
 	b.mu.Lock()
 	h := b.hooks[1]
 	b.mu.Unlock()
-	if h.Harness != "agy" || !strings.Contains(string(h.Input), `"prompt":"[a2a · from b · task t-1] go"`) {
+	if h.Harness != "agy" || len(h.Events) != 1 || h.Events[0].Kind != harness.PromptSubmitted || h.Events[0].Prompt != "[a2a · from b · task t-1] go" {
 		t.Errorf("hook params %+v %s", h, h.Input)
 	}
 	b.stop()

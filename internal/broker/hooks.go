@@ -44,7 +44,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 	}
 	evs := p.Events
 	if len(evs) == 0 { // an older guest: the old dialect
-		evs = hn.Legacy(p.Event, p.Input)
+		evs = hn.OldDialect(p.Event, p.Input)
 	}
 	var res wire.HookResult
 	var source, reason string

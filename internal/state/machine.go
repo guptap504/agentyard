@@ -68,7 +68,7 @@ type Event struct {
 }
 
 // Hook is one hook in the wire's old dialect (Claude Code's event names
-// and hook stdin JSON, harness.Legacy), as an older guest sends it.
+// and hook stdin JSON, harness.OldDialect), as an older guest sends it.
 type Hook struct {
 	Event string
 	Input json.RawMessage
@@ -168,7 +168,7 @@ func New() *Machine { return &Machine{} }
 func (m *Machine) Apply(sig Signal) {
 	switch s := sig.(type) {
 	case Hook:
-		for _, e := range harness.Legacy(s.Event, s.Input) {
+		for _, e := range harness.OldDialect(s.Event, s.Input) {
 			m.applyEvent(e, s.At)
 		}
 	case Event:

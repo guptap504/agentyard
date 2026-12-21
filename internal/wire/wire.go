@@ -199,7 +199,7 @@ type HookParams struct {
 	// Events are what the hook means, translated in the guest by the
 	// harness's adapter. With none (a guest from before them), Event and
 	// Input are the old dialect: Claude Code's event names and hook stdin
-	// (harness.Legacy).
+	// (harness.OldDialect).
 	Events []harness.Event `json:"events,omitempty"`
 	// Input is the hook's own JSON input, for the old dialect.
 	Input    json.RawMessage `json:"input,omitempty"`

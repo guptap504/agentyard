@@ -121,24 +121,22 @@ func ParseLogin(b []byte) (harness.Login, error) {
 // --- Events ---
 
 // agy (Google Antigravity CLI) hooks (P9 Results 5). agy's handlers get
-// camelCase JSON and must print JSON; its events aren't Claude's. The
-// relay translates each one into the wire's old dialect, Claude Code's
-// event names and snake_case inputs (harness.Legacy), which has always
-// carried agy's hooks and which its neutral events are read from:
+// camelCase JSON and must print JSON. Each one becomes a neutral event:
 //
 //	SessionStart                      → SessionStart (source startup)
-//	PreInvocation, invocationNum 0    → UserPromptSubmit, prompt = lastUserInput (delivery confirmation)
-//	PreInvocation n>0, PostInvocation → PreInvocation, PostInvocation (working)
-//	PreToolUse                        → PreToolUse
-//	PostToolUse                       → PostToolUse, or PostToolUseFailure with its error
-//	Stop ERROR                        → StopFailure (error)
-//	Stop USER_CANCELED                → Interrupt (idle)
-//	Stop, fullyIdle false             → Stop with one background task (waiting)
-//	Stop, otherwise                   → Stop (idle)
+//	PreInvocation, invocationNum 0    → PromptSubmitted, its lastUserInput (delivery confirmation)
+//	PreInvocation n>0, PostInvocation → Busy (working)
+//	PreToolUse                        → ToolStart
+//	PostToolUse                       → ToolEnd, with its error if any
+//	Stop ERROR                        → Error
+//	Stop USER_CANCELED                → Interrupted (idle)
+//	Stop, fullyIdle false             → TurnEnd with background work (waiting)
+//	Stop, otherwise                   → TurnEnd (idle)
 //
-// A hook from a conversation other than the root one (a subagent's) gets
-// agent_id, so it's a subagent's event, as for Claude's subagents. Every
-// translated input keeps harness "agy" and the original event name.
+// A hook from a conversation other than the root one (a subagent's) is a
+// subagent's event. A turn a finished background task starts begins with
+// PreInvocation 0 whose lastUserInput is the previous prompt: delivery
+// confirmation matches it on the task header, so it confirms nothing new.
 
 func (Adapter) Events() harness.Events {
 	return harness.Events{
@@ -146,15 +144,6 @@ func (Adapter) Events() harness.Events {
 		Hooks: HookEvents, Translate: Translate, Reply: Reply, Always: true,
 		Command: HookCommand,
 	}
-}
-
-// Translate is TranslateHook, then the old dialect's neutral events.
-func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []harness.Event) {
-	ev, in := TranslateHook(event, raw)
-	if ev == "" {
-		return "", in, nil
-	}
-	return ev, in, harness.Legacy(ev, in)
 }
 
 type hookInput struct {
@@ -170,77 +159,53 @@ type hookInput struct {
 	Error             string `json:"error"`
 	TerminationReason string `json:"terminationReason"`
 	FullyIdle         *bool  `json:"fullyIdle"`
-	ModelName         string `json:"modelName"`
-	Cwd               string `json:"cwd"`
 }
 
-// TranslateHook turns one agy hook (event from the command line, ""
-// for the payload's hookEventName) into the wire's old dialect: its event
-// and input.
-func TranslateHook(event string, raw json.RawMessage) (string, json.RawMessage) {
+// Translate turns one agy hook (event from the command line, "" for the
+// payload's hookEventName) into neutral events. Its name and input stay
+// agy's own.
+func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []harness.Event) {
 	var in hookInput
 	_ = json.Unmarshal(raw, &in) // a non-object input has no fields
 	if event == "" {
 		event = in.Event
 	}
-	out := map[string]any{"harness": Name, "agy_event": event}
-	if in.ConversationID != "" {
-		out["session_id"] = in.ConversationID
+	if event == "" {
+		return "", raw, nil
 	}
-	if in.RootConversationID != "" && in.ConversationID != "" && in.RootConversationID != in.ConversationID {
-		out["agent_id"] = in.ConversationID
+	ev := harness.Event{Kind: harness.Other, Name: event, SessionID: in.ConversationID,
+		Subagent: in.RootConversationID != "" && in.ConversationID != "" && in.RootConversationID != in.ConversationID}
+	if in.ToolCall != nil {
+		ev.Tool = in.ToolCall.Name
 	}
-	if in.ModelName != "" {
-		out["model"] = in.ModelName
-	}
-	if in.Cwd != "" {
-		out["cwd"] = in.Cwd
-	}
-	ev := event
 	switch event {
 	case "SessionStart":
-		out["source"] = "startup"
+		ev.Kind, ev.Source = harness.SessionStart, "startup"
 	case "PreInvocation":
-		if in.InvocationNum != nil {
-			out["invocation"] = *in.InvocationNum
-		}
+		ev.Kind = harness.Busy
 		if in.InvocationNum != nil && *in.InvocationNum == 0 {
-			ev = "UserPromptSubmit"
-			out["prompt"] = in.LastUserInput
+			ev.Kind, ev.Prompt = harness.PromptSubmitted, in.LastUserInput
 		}
 	case "PostInvocation":
-		if in.InvocationNum != nil {
-			out["invocation"] = *in.InvocationNum
-		}
-	case "PreToolUse", "PostToolUse":
-		if in.ToolCall != nil {
-			out["tool_name"], out["tool_use_id"] = in.ToolCall.Name, in.ToolCall.ID
-		}
-		if event == "PostToolUse" && in.Error != "" {
-			ev = "PostToolUseFailure"
-			out["error"] = in.Error
-		}
+		ev.Kind = harness.Busy
+	case "PreToolUse":
+		ev.Kind = harness.ToolStart
+	case "PostToolUse":
+		ev.Kind, ev.Error = harness.ToolEnd, in.Error
 	case "Stop":
-		out["termination_reason"] = in.TerminationReason
-		switch {
-		case in.TerminationReason == "ERROR":
-			ev = "StopFailure"
-			out["error"] = in.Error
-		case in.TerminationReason == "USER_CANCELED":
-			ev = "Interrupt"
+		switch in.TerminationReason {
+		case "ERROR":
+			ev.Kind, ev.Error = harness.Error, in.Error
+		case "USER_CANCELED":
+			ev.Kind = harness.Interrupted
 		default:
-			bg := []any{}
+			ev.Kind = harness.TurnEnd
 			if in.FullyIdle != nil && !*in.FullyIdle {
-				bg = append(bg, map[string]any{"source": "agy", "why": "not fully idle"})
+				ev.Background = 1 // a background task (a long MCP call) still runs
 			}
-			out["background_tasks"] = bg
 		}
 	}
-	b, err := json.Marshal(out)
-	if err != nil {
-		return ev, raw
-	}
-	return ev, b
+	return event, raw, []harness.Event{ev}
 }
 
 // Reply is what an agy hook prints (agy needs JSON): for SessionStart the

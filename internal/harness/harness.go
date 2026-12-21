@@ -15,6 +15,7 @@ package harness
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"slices"
 	"sync"
@@ -145,3 +146,17 @@ func Runs(a Adapter, isolation string) bool { return slices.Contains(a.Info().Is
 // ErrNoLogin means the host has no login of the harness to reuse (§6
 // mode 3, login, is the fallback). Adapters wrap it with which login.
 var ErrNoLogin = errors.New("no host login to reuse")
+
+// OldDialect reads one hook in the wire's old dialect, as a guest from
+// before neutral events sent it (no events, just the event's name and
+// input), through the adapter that speaks it (Events.OldDialect). nil
+// when none does.
+func OldDialect(event string, raw json.RawMessage) []Event {
+	for _, a := range All() {
+		if ev := a.Events(); ev.OldDialect {
+			_, _, evs := ev.Translate(event, raw)
+			return evs
+		}
+	}
+	return nil
+}

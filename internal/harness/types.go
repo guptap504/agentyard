@@ -561,11 +561,13 @@ type Events struct {
 	// Hooks are the events agentyard registers a hook for.
 	Hooks []string
 	// Translate turns one raw event (its name, "" for the input's own, and
-	// its JSON input) into neutral events, and into the wire's old
-	// dialect (name and input, Legacy's), which the audit log names it by
-	// and an older broker reads. It never fails: an input it can't read
-	// gives the events its name alone says; no name, no events.
+	// its JSON input) into neutral events, and the name the audit log
+	// names it by and the input sent with it. It never fails: an input it
+	// can't read gives the events its name alone says; no name, no events.
 	Translate func(event string, raw json.RawMessage) (name string, input json.RawMessage, evs []Event)
+	// OldDialect: Translate reads the wire's old dialect, in which an
+	// older guest sent every harness's hooks (OldDialect finds it).
+	OldDialect bool
 	// Reply is what a hook prints, given the broker's brief and
 	// instructions ("" when none); Always: it prints even when the broker
 	// can't be reached (a hook that must answer).

@@ -112,6 +112,9 @@ func (Adapter) Events() harness.Events {
 		Translate: Translate,
 		Reply:     func(_, brief, _ string) string { return brief },
 		Command:   hookCommand,
+		// Claude's hooks are the wire's old dialect as they are: an older
+		// guest sent every harness's hooks in it.
+		OldDialect: true,
 	}
 }
 
@@ -133,7 +136,9 @@ type hookInput struct {
 
 // Translate is the P3 event map for Claude Code 2.1.351 (spike P3, "Event
 // → state"). Hooks carrying agent_id come from subagents. Claude's hooks
-// are the wire's old dialect as they are.
+// are the wire's old dialect as they are, so it also reads what an older
+// guest sent in that dialect for another harness: model calls as
+// PreInvocation and PostInvocation (busy). Kept for one release.
 func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []harness.Event) {
 	var in hookInput
 	_ = json.Unmarshal(raw, &in) // a non-object input just has no fields
@@ -157,6 +162,8 @@ func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []ha
 		ev.Kind, ev.Error = harness.ToolEnd, in.Error
 	case "PermissionDenied", "ElicitationResult":
 		ev.Kind = harness.PermissionAnswered
+	case "PreInvocation", "PostInvocation": // an older guest's, for another harness
+		ev.Kind = harness.Busy
 	case "PermissionRequest":
 		ev.Kind = harness.PermissionAsked // same frame as the dialog; also covers AskUserQuestion
 	case "Elicitation":

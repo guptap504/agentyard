@@ -1,0 +1,61 @@
+home: {Host:/ay/state/web/opencode Guest:/state/opencode Env:OPENCODE_CONFIG_DIR=/state/opencode/config}
+auth: reuse ()
+continues: false
+argv: ["opencode" "--standalone" "--auto" "--session" "ses_agentyard" "--prompt" "<envelope>"]
+continue: ["--session" "ses_agentyard"]
+keep: []
+env: ["AGENTYARD_HARNESS=opencode" "OPENCODE_DISABLE_AUTOUPDATE=1" "OPENCODE_DISABLE_MODELS_FETCH=1" "OPENCODE_DISABLE_CLAUDE_CODE=1" "OPENCODE_DISABLE_FREE_MODELS=1"]
+egress: ["api.anthropic.com"]
+credential: {Env:ANTHROPIC_API_KEY Binding:opencode Hosts:[api.anthropic.com] Source:the Anthropic API key the host's own OpenCode keeps (its opencode.db); rewritten when it changes there File:/ay/secrets/opencode-access-token InVM:a placeholder in ANTHROPIC_API_KEY; the daemon's swap proxy swaps in the key on requests to api.anthropic.com Prefix:sk-ant-api03- InEnvFile:true HostLogin:true}
+--- /ay/state/web/opencode/config/opencode.json (keys; merged: update and sharing off, web search off, permissions, MCP servers (agentyard and the spec's), the claude-agent provider off)
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "agentyard": {
+        "codemode": false,
+        "command": [
+          "agentyard",
+          "guest",
+          "mcp"
+        ],
+        "environment": {
+          "AGENTYARD_HARNESS": "opencode"
+        },
+        "protocol": "legacy",
+        "type": "local"
+      },
+      "linear": {
+        "codemode": false,
+        "type": "remote",
+        "url": "https://mcp.linear.app/mcp"
+      },
+      "pg": {
+        "codemode": false,
+        "command": [
+          "npx",
+          "-y",
+          "pg-mcp"
+        ],
+        "environment": {
+          "A": "1"
+        },
+        "type": "local"
+      }
+    }
+  },
+  "permissions": [],
+  "plugins": [
+    "-opencode.provider.claude-agent"
+  ],
+  "share": "disabled",
+  "update": "disable",
+  "websearch": false
+}
+
+--- /ay/state/web/opencode/config/plugins/agentyard.js (replace; agentyard's plugin: reports OpenCode's events (13) to agentyard and puts the brief in the session's instructions)
+const HOOK = ["agentyard","guest","hook","--harness","opencode"]
+const SESSION = "ses_agentyard"
+
+--- /ay/state/web/opencode/config/AGENTS.md (owned; the spec's instructions (the repo's own AGENTS.md is still read))
+Be brief.

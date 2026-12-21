@@ -551,7 +551,7 @@ func TestAddHarnessAndModel(t *testing.T) {
 	if code := f.run("add", "~/code/other", "--harness", "nope"); code == 0 {
 		t.Errorf("an unknown harness was accepted")
 	}
-	if !strings.Contains(f.err.String(), `"nope" is not a harness agentyard has an adapter for (claude, agy)`) {
+	if !strings.Contains(f.err.String(), `"nope" is not a harness agentyard has an adapter for (claude, agy`) {
 		t.Errorf("unhelpful error: %s", f.err)
 	}
 }

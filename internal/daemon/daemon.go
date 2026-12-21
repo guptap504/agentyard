@@ -771,7 +771,13 @@ func (d *Daemon) Up(ctx context.Context, agents []string) (map[string]string, er
 	}
 	for host, names := range byHost {
 		var res control.AgentsResult
-		if err := d.control(ctx, host, "up", control.AgentsParams{Agents: names}, &res); err != nil {
+		by := ""
+		for _, n := range names {
+			if d.Broker.TakeAgentAsk(n + "@" + host) {
+				by = control.ByAgent // an agent's: its repo spec stays as approved there
+			}
+		}
+		if err := d.control(ctx, host, "up", control.AgentsParams{Agents: names, By: by}, &res); err != nil {
 			return out, err
 		}
 		for n, v := range res.Agents {
@@ -842,7 +848,11 @@ func (d *Daemon) Stop(ctx context.Context, agent string) error {
 
 func (d *Daemon) Restart(ctx context.Context, agent string) error {
 	if host, name, ok := d.remoteAgent(agent); ok {
-		return d.control(ctx, host, "restart", control.AgentParams{Agent: name}, &struct{}{})
+		p := control.AgentParams{Agent: name}
+		if d.Broker.TakeAgentAsk(agent) {
+			p.By = control.ByAgent // an agent's: its repo spec stays as approved there
+		}
+		return d.control(ctx, host, "restart", p, &struct{}{})
 	}
 	if _, err := d.specOf(agent); err != nil {
 		return err
@@ -911,7 +921,13 @@ func (d *Daemon) Tabs(ctx context.Context, p control.TabsParams) (any, error) {
 	case control.TabRead:
 		return d.Broker.ReadTab(ctx, p.TabParams)
 	case control.TabOpen:
-		if _, err := d.Open(ctx, p.Agent); err != nil {
+		open := func() error { _, err := d.Open(ctx, p.Agent); return err }
+		if p.By != "" { // an agent's tab: a start it makes is the agent's
+			open = func() error {
+				return d.Broker.AsAgent(p.Agent, func() error { _, err := d.Open(ctx, p.Agent); return err })
+			}
+		}
+		if err := open(); err != nil {
 			return nil, err
 		}
 		return d.Broker.OpenTab(ctx, p.TabParams)

@@ -157,14 +157,14 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		var err error
 		switch method {
 		case wire.MethodStart:
-			err = b.asAgent(p.Agent, func() (err error) { did, err = b.cfg.Admin.Start(ctx, p.Agent); return err })
+			err = b.AsAgent(p.Agent, func() (err error) { did, err = b.cfg.Admin.Start(ctx, p.Agent); return err })
 			if err == nil {
 				did = p.Agent + ": " + or(did, "starting")
 			}
 		case wire.MethodStop:
 			err, did = b.cfg.Admin.Stop(ctx, p.Agent), "stopped "+p.Agent
 		default:
-			err = b.asAgent(p.Agent, func() error { return b.cfg.Admin.Restart(ctx, p.Agent) })
+			err = b.AsAgent(p.Agent, func() error { return b.cfg.Admin.Restart(ctx, p.Agent) })
 			did = "restarting " + p.Agent + " (its harness starts again with --continue)"
 		}
 		return b.adminDone(caller, verb, p.Agent, p.Reason, did, err, held)
@@ -466,7 +466,7 @@ func (b *Broker) selfLifecycle(caller, method, reason string, held *Task) (any, 
 	b.clk.AfterFunc(selfDelay, func() {
 		var err error
 		if method == wire.MethodRestart {
-			err = b.asAgent(caller, func() error { return b.cfg.Admin.Restart(b.ctx, caller) })
+			err = b.AsAgent(caller, func() error { return b.cfg.Admin.Restart(b.ctx, caller) })
 		} else {
 			err = b.cfg.Admin.Stop(b.ctx, caller)
 		}

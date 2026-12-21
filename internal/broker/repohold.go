@@ -70,9 +70,9 @@ func (b *Broker) takeAskLocked(addr string) bool {
 	return true
 }
 
-// asAgent runs fn, a call that starts or restarts addr through the
+// AsAgent runs fn, a call that starts or restarts addr through the
 // daemon, as an agent's: a mark fn didn't use is dropped after it.
-func (b *Broker) asAgent(addr string, fn func() error) error {
+func (b *Broker) AsAgent(addr string, fn func() error) error {
 	b.MarkAgentAsk(addr)
 	defer b.TakeAgentAsk(addr)
 	return fn()

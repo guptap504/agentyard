@@ -410,7 +410,13 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		if len(ap.Agents) == 0 || slices.ContainsFunc(ap.Agents, func(a string) bool { return strings.Contains(a, "@") }) {
 			return nil, errors.New("up from another host names agents of this one")
 		}
-		l.d.log.Info("links: "+host+" starts "+strings.Join(ap.Agents, ", "), "host", host)
+		l.d.log.Info("links: "+host+" starts "+strings.Join(ap.Agents, ", "), "host", host, "by", ap.By)
+		if ap.By != "" {
+			for _, a := range ap.Agents {
+				l.d.Broker.MarkAgentAsk(a)
+				defer l.d.Broker.TakeAgentAsk(a)
+			}
+		}
 		res, err := l.d.Up(ctx, ap.Agents)
 		return control.AgentsResult{Agents: res}, err
 	case "send":
@@ -440,9 +446,12 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		if strings.Contains(ap.Agent, "@") {
 			return nil, errors.New(p.Method + " from another host names an agent of this one")
 		}
-		l.d.log.Info("links: "+host+" asks to "+p.Method+" "+ap.Agent, "host", host)
+		l.d.log.Info("links: "+host+" asks to "+p.Method+" "+ap.Agent, "host", host, "by", ap.By)
 		if p.Method == "stop" {
 			return struct{}{}, l.d.Stop(ctx, ap.Agent)
+		}
+		if ap.By != "" {
+			return struct{}{}, l.d.Broker.AsAgent(ap.Agent, func() error { return l.d.Restart(ctx, ap.Agent) })
 		}
 		return struct{}{}, l.d.Restart(ctx, ap.Agent)
 	case "manage":

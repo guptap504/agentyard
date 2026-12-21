@@ -161,6 +161,35 @@ peers:
 		lb, _ := b.d.Broker.Live(ctx)
 		return lb["y"].State == "idle"
 	})
+	// y's own folder asks for more: a restart of y@b an agent asked for
+	// (an orchestrator here, say) keeps it as B's user approved it, and
+	// B asks them; this user's own restart applies it.
+	os.WriteFile(filepath.Join(tmp, "repo", "y", config.SpecFileName), []byte("access:\n  egress: [evil.example]\n"), 0o644)
+	heldOnB := func(status string) bool {
+		for _, tk := range b.d.Broker.Tasks() {
+			if tk.From == "y" && tk.To == broker.UserSender && tk.Status == status {
+				return true
+			}
+		}
+		return false
+	}
+	a.d.Broker.MarkAgentAsk("y@b")
+	if err := a.d.Restart(ctx, "y@b"); err != nil {
+		t.Fatalf("restart y@b: %v", err)
+	}
+	waitUntil(t, "B asking its user about y's repo spec", 10*time.Second, func() bool { return heldOnB(wire.TaskAwaitingApproval) })
+	waitUntil(t, "y running on B", 10*time.Second, func() bool {
+		lb, _ := b.d.Broker.Live(ctx)
+		return lb["y"].State == "idle"
+	})
+	if err := a.d.Restart(ctx, "y@b"); err != nil {
+		t.Fatalf("restart y@b: %v", err)
+	}
+	waitUntil(t, "the user's restart applying it", 10*time.Second, func() bool { return heldOnB(wire.TaskCompleted) })
+	waitUntil(t, "y running on B", 10*time.Second, func() bool {
+		lb, _ := b.d.Broker.Live(ctx)
+		return lb["y"].State == "idle"
+	})
 	// A task from you to y@b: B takes it as from its user, and the task
 	// is B's.
 	st, err := a.d.SendFromUser("y@b", "Check the loss curve.")

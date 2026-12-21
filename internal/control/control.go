@@ -239,12 +239,21 @@ type A2AInfo struct {
 // AgentParams names one agent.
 type AgentParams struct {
 	Agent string `json:"agent"`
+	// By is "agent" when an agent asked for this start or restart (another
+	// machine's orchestrator, say), not the user: then the agent's repo
+	// spec stays as the user approved it. Between daemons only.
+	By string `json:"by,omitempty"`
 }
 
-// AgentsParams names agents; none means the default set.
+// AgentsParams names agents; none means the default set. By: see
+// AgentParams.
 type AgentsParams struct {
 	Agents []string `json:"agents"`
+	By     string   `json:"by,omitempty"`
 }
+
+// ByAgent is AgentParams.By for a start or restart an agent asked for.
+const ByAgent = "agent"
 
 // EventsParams subscribes to progress events (MethodEvents): the agents'
 // (none: every agent's), first replaying the remembered ones from the last

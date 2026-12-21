@@ -129,6 +129,11 @@ export function urlAtOffset(text: string, offset: number): string | null {
 // MAX_GAP caps the wait (ms). A paint after a quiet spell (an echo, a
 // prompt) never waits.
 const PAINT_SHARE = 4;
+// REDRAW_WAIT, REDRAW_QUIET: after a resize, paints wait for the program's
+// redraw (see awaitRedraw), at most REDRAW_WAIT ms, and until its output
+// has paused for REDRAW_QUIET ms, so a redraw written in pieces shows whole.
+const REDRAW_WAIT = 200;
+const REDRAW_QUIET = 16;
 const MAX_GAP = 100;
 
 interface Input {
@@ -150,6 +155,11 @@ export class TermWidget {
   private wheel = new WheelReporter();
   private fixed = new Set<string>(); // keys sent here: their key-up isn't wterm's either
   private paceTimer = 0;
+  private awaiting = false; // a resize's redraw is due: paints wait (awaitRedraw)
+  private held = false; // a paint was asked for while awaiting
+  private redrawCap = 0;
+  private redrawQuiet = 0;
+  private kick?: () => void; // asks for a paint (pace's)
   private remainder = -1; // px under the last row, kept empty (leaveRemainder)
   private pinned = true; // the view is at the bottom (notePinned)
   private fitHeight = 0; // the box's height at the last fit
@@ -260,7 +270,12 @@ export class TermWidget {
         start = 0;
       }
     };
+    this.kick = () => t._scheduleRender();
     t._scheduleRender = () => {
+      if (this.awaiting) {
+        this.held = true;
+        return;
+      }
       if (this.paceTimer) return; // a paint is already due
       const wait = Math.min(MAX_GAP, (PAINT_SHARE - 1) * cost) - (performance.now() - end);
       if (wait <= 0) return schedule();
@@ -438,7 +453,43 @@ export class TermWidget {
       return;
     }
     this.term.write(b);
+    if (this.awaiting && printable(b)) {
+      clearTimeout(this.redrawQuiet);
+      this.redrawQuiet = window.setTimeout(() => this.endRedraw(), REDRAW_QUIET);
+    }
     done?.();
+  }
+
+  // awaitRedraw holds paints after a resize until the program has redrawn,
+  // as kitty does. A shell that marks its prompt (OSC 133, as fish does)
+  // has its prompt cleared by the terminal on a resize, and redraws it
+  // when it gets the new size, 50 ms later for fish with a git prompt: in
+  // between the prompt line was blank, a flicker on every resize. Claude
+  // Code redraws its whole screen the same way. The redraw is the first
+  // output with text in it (a shell's first reply can be modes only);
+  // one that never comes ends the wait at REDRAW_WAIT.
+  private awaitRedraw() {
+    this.awaiting = true;
+    // The resize asked for a paint already: it waits too.
+    (this.term as unknown as { _cancelScheduledRender?(): void } | undefined)?._cancelScheduledRender?.();
+    if (this.paceTimer) {
+      clearTimeout(this.paceTimer);
+      this.paceTimer = 0;
+    }
+    this.held = true;
+    clearTimeout(this.redrawCap);
+    clearTimeout(this.redrawQuiet);
+    this.redrawCap = window.setTimeout(() => this.endRedraw(), REDRAW_WAIT);
+  }
+
+  private endRedraw() {
+    clearTimeout(this.redrawCap);
+    clearTimeout(this.redrawQuiet);
+    this.awaiting = false;
+    if (this.held && !this.disposed) {
+      this.held = false;
+      this.kick?.();
+    }
   }
 
   // drawPlaceholders draws the images that Unicode placeholders on screen
@@ -521,11 +572,13 @@ export class TermWidget {
     // the box has its new height, so wterm, measuring, would think a
     // shorter box was scrolled up into history and stop following output.
     const pinned = this.pinned;
+    const { cols, rows } = this.term;
     try {
       this.term.fit();
     } catch {
       /* hidden: no size */
     }
+    if (this.term.cols !== cols || this.term.rows !== rows) this.awaitRedraw();
     this.leaveRemainder();
     this.fitHeight = this.el.clientHeight;
     if (pinned) {
@@ -599,9 +652,26 @@ export class TermWidget {
   dispose() {
     this.disposed = true;
     clearTimeout(this.paceTimer);
+    clearTimeout(this.redrawCap);
+    clearTimeout(this.redrawQuiet);
     this.placeholders.dispose();
     this.term?.destroy();
     this.core?.dispose(); // wterm leaves a core it was given to its owner
     this.term = this.core = undefined;
   }
+}
+
+const utf8 = new TextDecoder();
+
+// printable: the bytes hold text, not only control sequences (modes, a
+// title, the cursor moving). A sequence split across writes may count as
+// text; that ends a wait early, never late.
+function printable(b: Uint8Array): boolean {
+  const s = utf8
+    .decode(b)
+    .replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)?/g, "") // OSC
+    .replace(/\x1b[P^_][\s\S]*?(\x1b\\|$)/g, "") // DCS, PM, APC
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "") // CSI
+    .replace(/\x1b[\s\S]?/g, ""); // the rest
+  return /[^\x00-\x1f\x7f]/.test(s);
 }

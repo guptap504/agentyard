@@ -27,7 +27,8 @@ import (
 // cancels. It needs smolvm and the P5 template, so it runs only with
 // AGENTYARD_IT=1 (make it).
 //
-// The VM is smtest-c-1, created with spikes/05-templates-state/mkagent.sh,
+// The VM is smtest-c-1, created with testdata/vm/mkagent.sh (P5's; build
+// its template first with testdata/vm/build-template.sh),
 // and deleted at the end.
 func TestIT(t *testing.T) {
 	if os.Getenv("AGENTYARD_IT") == "" {
@@ -36,7 +37,7 @@ func TestIT(t *testing.T) {
 	const vm = "smtest-c-1"
 	_, here, _, _ := runtime.Caller(0)
 	repo := filepath.Join(filepath.Dir(here), "..", "..")
-	mkagent := filepath.Join(repo, "spikes", "05-templates-state", "mkagent.sh")
+	mkagent := filepath.Join(repo, "internal", "guest", "testdata", "vm", "mkagent.sh")
 
 	dir := shortDir(t)
 	guestDir := filepath.Join(dir, "guest")

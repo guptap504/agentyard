@@ -1,6 +1,7 @@
 # Phase 1: walking skeleton (scenario 1, end to end)
 
-Throwaway, like the spikes. It joins P2 (guarded typing), P3 (hooks → state), P4 (MCP shim + long waits),
+Throwaway, like the spikes. Its scripts use files from the spikes, which are no longer in the tree: run
+`git checkout 7742a4c -- spikes` first to use them. It joins P2 (guarded typing), P3 (hooks → state), P4 (MCP shim + long waits),
 P5 (template), and P6 (hybrid credential) into one working mesh of two agents. The goal is to find what breaks only
 when the pieces meet. Tested 2026-12-17, 18:25–18:57 IST: smolvm 1.41.4, Rex 1.0.1, Claude Code 2.1.351
 (`--model haiku`), Go 1.27.5.

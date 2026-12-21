@@ -1,5 +1,5 @@
 // Package screen reads Claude Code's input box from a Rex capture (PLAN.md
-// §3 guard 3). It is the Go port of spikes/02-typing-into-agent/claude-box.py.
+// §3 guard 3). It is the Go port of spike P2's claude-box.py.
 //
 // What Claude Code 2.1.351 draws at the bottom of its screen:
 //

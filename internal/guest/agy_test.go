@@ -22,7 +22,7 @@ func p9Turn(t *testing.T) []struct {
 	Stdin json.RawMessage `json:"stdin"`
 } {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", "spikes", "09-agy", "results", "hooks-tool-turn.json"))
+	b, err := os.ReadFile(filepath.Join("testdata", "agy-hooks-tool-turn.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "agentyard": {
-      "command": "/opt/agentyard/shim",
-      "env": { "AGENTYARD_SHIM_LOG": "/tmp/shim.log" }
-    }
-  }
-}

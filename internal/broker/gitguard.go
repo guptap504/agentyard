@@ -19,7 +19,7 @@ import (
 	"github.com/guptap504/agentyard/internal/state"
 )
 
-// The .git watch (PLAN.md §11 decision 8, spikes/11-git-ro). An agent
+// The .git watch (PLAN.md §11 decision 8, spike P11). An agent
 // writes its project's .git, so it can plant a config key or hook that
 // runs a command the next time the user runs git in that folder on the
 // Mac. agentyard's own git turns those off (checkpoint/safe.go); for the

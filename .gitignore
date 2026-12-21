@@ -3,9 +3,9 @@
 **/bin/
 **/guestbin/
 skeleton/guest/shim
-# packed VM templates and spike output (hundreds of MB)
+# packed VM templates (hundreds of MB)
 *.smolmachine
-spikes/*/out/
+internal/guest/testdata/vm/out/
 # nested demo repos used by the skeleton
 skeleton/projects/*/.git
 # local scratch
@@ -17,15 +17,10 @@ logs/
 **/logs/
 *.log
 *.jsonl
-spikes/*/results/*.txt
-# workspaces the agents wrote into during runs
-spikes/*/ws-*/
 skeleton/projects/
 !internal/state/testdata/*.jsonl
 
 # remote-desktop files (hosts, usernames)
 *.rdp
-# spike results kept local
-spikes/16-gvisor/results/
 *.syso
 dist/

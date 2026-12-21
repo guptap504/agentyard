@@ -1,5 +1,5 @@
 // Package wire is the shim <-> broker framing: newline-delimited JSON-RPC 2.0
-// over a Unix stream socket (see spikes/README.md).
+// over a Unix stream socket (PLAN.md §4.1).
 //
 //	shim  -> broker  request       {"jsonrpc":"2.0","id":7,"method":"a2a_wait","params":{"seconds":600,"progress":true}}
 //	broker -> shim   notification  {"jsonrpc":"2.0","method":"progress","params":{"id":7,"progress":10,"total":600,"message":"..."}}

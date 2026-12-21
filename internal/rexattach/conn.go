@@ -1,6 +1,6 @@
 // Package rexattach attaches a plain terminal (kitty, Ghostty, iTerm…) to
 // a terminal block of a Rex session, as `tmux attach` does, without
-// Rex.app (P12, spikes/12-rex-attach).
+// Rex.app (spike P12).
 //
 // It speaks Rex's documented API (GET /llms.txt on any Rex server):
 //   - a control connection (rex.control.v1, JSON over a WebSocket at

@@ -41,7 +41,7 @@ func TestITLifecycle(t *testing.T) {
 	home := ittest.Home(t) // shares the default template with the other IT tests
 	const name = "smtest-d-life"
 	ws := filepath.Join(t.TempDir(), name)
-	if err := os.CopyFS(ws, os.DirFS(filepath.Join(repo, "spikes/_fixtures/backend"))); err != nil {
+	if err := os.CopyFS(ws, os.DirFS(filepath.Join(repo, "internal/ittest/testdata/fixtures/backend"))); err != nil {
 		t.Fatal(err)
 	}
 	// The IT home is shared: this test's mesh.yaml goes in a home of its

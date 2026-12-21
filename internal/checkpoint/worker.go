@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// An ephemeral project's workers (PLAN.md §2, spikes/10-ephemeral) each
+// An ephemeral project's workers (PLAN.md §2, spike P10) each
 // work in a `git clone --shared` of the project. Every host git call here
 // goes through git(), so the repo's command-running config keys are off
 // (safe.go). The host never runs git in a clone once its worker's VM has

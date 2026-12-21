@@ -84,7 +84,7 @@ func TestITClaude(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(stateDir, "claude", "settings.json"), settings, 0o600)
 
-	create := exec.Command("sh", filepath.Join(repo, "spikes", "05-templates-state", "mkagent.sh"), vm, ws,
+	create := exec.Command("sh", filepath.Join(repo, "internal", "guest", "testdata", "vm", "mkagent.sh"), vm, ws,
 		"-v", guestDir+":/opt/agentyard:ro", "--mount-socket", sock+":/run/agentyard.sock", "-e", "AGENTYARD_AGENT=frontend",
 		"--allow-host", "api.anthropic.com",
 		"-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "DISABLE_AUTOUPDATER=1",

@@ -839,6 +839,8 @@ agentyard is mostly glue between Rex, smolvm and the harness, so most of the ris
 
 ### How a PoC is run
 
+> The spike folders were removed from the tree once their findings were here. `git show 7742a4c:spikes/README.md` lists them, and `git checkout 7742a4c -- spikes/NN-name` brings one back; the `spikes/…` paths below are as they were then.
+
 - **One folder each:** `spikes/NN-name/`, with a `README.md` covering the question, the steps to reproduce, what happened and the decision.
 - **The smallest tool that answers the question.** Use shell scripts and hand-typed commands first. Write Go only for code that is protocol, used again by later PoCs and the skeleton: the socket framing and the MCP shim.
 - **Timeboxed to about 1–2 days.** If time runs out, write down what's known and take the fallback.

@@ -3,7 +3,7 @@
 // its project's .git (it commits there), so it can set core.fsmonitor, a
 // filter driver or core.hooksPath, or add a hook, and the next git command
 // the user runs in that folder on the Mac runs it. Read-only mounts can't
-// stop that (spikes/11-git-ro): smolvm mounts only folders, and the agent
+// stop that (spike P11): smolvm mounts only folders, and the agent
 // can rename .git or write .git/commondir around any folder mount.
 //
 // Snapshot records the command-running config keys (from the repo's own

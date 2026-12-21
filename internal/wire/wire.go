@@ -1,5 +1,5 @@
 // Package wire is the guest ↔ host protocol: newline-delimited JSON-RPC 2.0
-// over a Unix stream socket (spikes/README.md "Wire format", PLAN.md §4.1).
+// over a Unix stream socket (PLAN.md §4.1).
 //
 // The host socket is ~/.agentyard/agents/<name>.sock, bridged into the VM at
 // /run/agentyard.sock with smolvm --mount-socket. Rules every side follows:

@@ -12,7 +12,7 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
-// The agy (Google Antigravity CLI) adapter's plan (P9, spikes/09-agy).
+// The agy (Google Antigravity CLI) adapter's plan (spike P9).
 
 // AgyVersion is the pinned agy: the Homebrew cask's "<version>,<build>"
 // pair with the comma as a dash, as in its download URL.

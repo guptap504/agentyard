@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "agentyard": {
-      "command": "/Users/prashantgupta/Documents/Coding/probe/agentyard/spikes/04-mcp-bridge/vm-shim.sh",
-      "args": ["sm-p4-a"]
-    }
-  }
-}

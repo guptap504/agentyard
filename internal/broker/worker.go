@@ -24,7 +24,7 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
-// lifecycle: ephemeral (PLAN.md §2, spikes/10-ephemeral). An ephemeral
+// lifecycle: ephemeral (PLAN.md §2, spike P10). An ephemeral
 // project has no long-lived agent. Its agent in the broker is a
 // dispatcher: tasks queue there, and each one admitted gets a worker,
 // project#task, made for it. A worker is an agent like any other (same

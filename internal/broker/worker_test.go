@@ -21,7 +21,7 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
-// lifecycle: ephemeral (worker.go, spikes/10-ephemeral): every task sent to
+// lifecycle: ephemeral (worker.go, spike P10): every task sent to
 // backend gets its own worker, backend#t-N, on the fake drivers. The fake
 // VM plays the worker's in-VM git bundle on the host clone, and the host
 // side (clone, verify, fetch) is real git.

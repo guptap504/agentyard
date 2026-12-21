@@ -196,7 +196,7 @@ type hookInput struct {
 }
 
 // applyHook is the P3 event → state map for Claude Code 2.1.351
-// (spikes/03-hooks-over-socket, "Event → state").
+// (spike P3, "Event → state").
 func (m *Machine) applyHook(h Hook) {
 	var in hookInput
 	_ = json.Unmarshal(h.Input, &in) // a non-object input just has no fields

@@ -299,7 +299,7 @@ func buildGuest(t *testing.T, dir string) {
 	t.Helper()
 	_, here, _, _ := runtime.Caller(0)
 	repo := filepath.Join(filepath.Dir(here), "..", "..", "..")
-	fg := fakeGeminiSrc(t, filepath.Join(repo, "spikes", "09-agy", "cmd", "fakegemini", "main.go"))
+	fg := fakeGeminiSrc(t, filepath.Join(repo, "internal", "harness", "agy", "testdata", "fakegemini", "main.go"))
 	for _, b := range []struct{ dir, pkg, out string }{
 		{repo, "./cmd/agentyard", "agentyard"},
 		{fg, ".", "fakegemini"},
@@ -313,7 +313,7 @@ func buildGuest(t *testing.T, dir string) {
 	}
 }
 
-// fakeGeminiSrc copies P9's fakegemini (spikes/ stays untouched) into a
+// fakeGeminiSrc copies P9's fakegemini (testdata keeps it as P9 wrote it) into a
 // module of its own, with one change: a CALL's JSON args end where the
 // first JSON value does, since agentyard's envelope follows the message
 // (P9's took everything up to the last "}" of the turn).

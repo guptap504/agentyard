@@ -38,7 +38,7 @@ func TestITSmoke(t *testing.T) {
 	// The workspace: a temp copy of the backend fixture.
 	_, file, _, _ := runtime.Caller(0)
 	ws := filepath.Join(t.TempDir(), "backend")
-	if err := os.CopyFS(ws, os.DirFS(filepath.Join(filepath.Dir(file), "../../../spikes/_fixtures/backend"))); err != nil {
+	if err := os.CopyFS(ws, os.DirFS(filepath.Join(filepath.Dir(file), "../../ittest/testdata/fixtures/backend"))); err != nil {
 		t.Fatal(err)
 	}
 	m, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  "+name+": { path: "+ws+", model: haiku }\n"), "/home/me")

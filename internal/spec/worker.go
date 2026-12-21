@@ -9,7 +9,7 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 )
 
-// lifecycle: ephemeral (PLAN.md §2, spikes/10-ephemeral): the project has
+// lifecycle: ephemeral (PLAN.md §2, spike P10): the project has
 // no long-lived agent. Each task sent to it gets its own worker: a VM
 // created cold from the project's template, with a `git clone --shared`
 // of the project as /workspace, a fresh state dir and its own socket. Its

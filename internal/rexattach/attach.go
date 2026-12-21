@@ -21,7 +21,7 @@ type Options struct {
 	Detach    DetachKey
 	// NoDetach turns the detach key off: every key is typed, and the
 	// attach ends only when ctx ends or the block's program does. For a
-	// GUI, which detaches by closing the view (spikes/15-wails-gui).
+	// GUI, which detaches by closing the view (spike P15).
 	NoDetach bool
 	Version  string // agentyard's version, shown to Rex
 	Title    string // the terminal's title while attached ("" leaves it)

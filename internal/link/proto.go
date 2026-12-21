@@ -1,5 +1,5 @@
 // Package link is the daemon-to-daemon link between agentyard hosts (PLAN.md
-// §7 "the link protocol", spikes/07-ssh-link): newline-delimited JSON-RPC
+// §7 "the link protocol", spike P7): newline-delimited JSON-RPC
 // 2.0 (internal/wire framing) over `ssh <host> agentyard link --stdio`,
 // which is a stateless byte pump into that host's daemon.
 //

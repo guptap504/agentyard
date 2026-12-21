@@ -139,6 +139,14 @@ func (d *Driver) translate(line []byte, tr *sessionTrack) (evs []driver.Event, d
 			return nil, false
 		}
 		return []driver.Event{{Kind: driver.EventWindowCreated, SessionID: se.SessionID, Window: p.WindowID, Label: p.Label}}, false
+	case "window_closed":
+		var p struct {
+			WindowID string `json:"window_id"`
+		}
+		if json.Unmarshal(se.Event.Payload, &p) != nil || p.WindowID == "" {
+			return nil, false
+		}
+		return []driver.Event{{Kind: driver.EventWindowClosed, SessionID: se.SessionID, Window: p.WindowID}}, false
 	case "block_closed":
 		var p struct {
 			BlockID string `json:"block_id"`

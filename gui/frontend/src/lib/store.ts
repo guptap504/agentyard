@@ -156,6 +156,7 @@ export function start() {
     set((s) => ({ progress: [...s.progress.slice(-(MAX_PROGRESS - 1)), e] })),
   );
   on<TermEnd>("term-end", (e) => windowEnded(e.agent, e.window));
+  on<string>("windows-changed", (name) => windowsChanged(name));
 }
 
 // pruneStopped forgets the windows of agents that stopped.
@@ -237,10 +238,21 @@ export function selectWindow(name: string, window: string) {
   Svc.Viewing(name);
 }
 
+// listSeq numbers each agent's window lists: only the latest one asked
+// for is kept, so a slow one can't undo a newer one (a shell just opened).
+const listSeq = new Map<string, number>();
+
+function nextList(name: string) {
+  const seq = (listSeq.get(name) ?? 0) + 1;
+  listSeq.set(name, seq);
+  return seq;
+}
+
 export async function refreshWindows(name: string) {
+  const seq = nextList(name);
   try {
     const wins = (await Svc.Windows(name)) ?? [];
-    set((s) => ({ windows: { ...s.windows, [name]: wins } }));
+    if (listSeq.get(name) === seq) set((s) => ({ windows: { ...s.windows, [name]: wins } }));
     return wins;
   } catch {
     return state.windows[name] ?? [];
@@ -274,10 +286,50 @@ async function windowEnded(name: string, window: string) {
   const wins = await refreshWindows(name);
   const still = wins.some((w) => w.id === window);
   if (still) return; // the terminal ended, the window didn't (it reattaches on show)
-  if (state.active[name] === window) {
-    const own = wins.find((w) => w.agent) ?? wins[0];
-    set((s) => ({ active: { ...s.active, [name]: own?.id ?? "" } }));
+  keepActive(name, wins);
+}
+
+// keepActive leaves the agent's window on screen as it is, unless it's
+// gone: then its own window.
+function keepActive(name: string, wins: Win[]) {
+  const at = state.active[name];
+  if (!at || !state.windows[name] || wins.some((w) => w.id === at)) return;
+  const own = wins.find((w) => w.agent) ?? wins[0];
+  set((s) => ({ active: { ...s.active, [name]: own?.id ?? "" } }));
+}
+
+// RELIST_AFTER_MS is how long windowsChanged waits for more of a burst.
+const RELIST_AFTER_MS = 80;
+const relistTimers = new Map<string, number>();
+
+// windowsChanged lists an open agent's windows again: its session gained
+// or lost one outside the app (the agent's agentyard_open_tab, a person
+// in Rex, rex in a terminal, another machine). A burst makes one call. A
+// new tab isn't shown, so what you're at stays on screen; a closed one on
+// screen gives way to the agent's own, as in windowEnded.
+function windowsChanged(name: string) {
+  if (!state.windows[name]) return; // not open here
+  window.clearTimeout(relistTimers.get(name));
+  const t = window.setTimeout(() => {
+    relistTimers.delete(name);
+    void relist(name);
+  }, RELIST_AFTER_MS);
+  relistTimers.set(name, t);
+}
+
+async function relist(name: string) {
+  const seq = nextList(name);
+  let wins: Win[];
+  try {
+    wins = (await Svc.Windows(name)) ?? [];
+  } catch {
+    return; // closed meanwhile; the next change or open lists them
   }
+  // A later list is on its way, or the session closed here (stopped,
+  // restarting) while this one was read.
+  if (listSeq.get(name) !== seq || !state.windows[name]) return;
+  set((s) => ({ windows: { ...s.windows, [name]: wins } }));
+  keepActive(name, wins);
 }
 
 // back goes to where you were before.

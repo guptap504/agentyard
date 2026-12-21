@@ -70,6 +70,12 @@ const (
 	StepRecover        = "recover"         // what recovery decided (relaunch, re-deliver, adopt)
 	StepOpen           = "open"            // agentyard open: the session and its windows
 	StepTabs           = "tabs"            // a window opened in the VM or on the Mac, or a plain tab replaced (Detail "action")
+	// StepTabsChanged (op tabs) is a cue: the agent's session gained or
+	// lost a window, whoever did it (agentyard, an agent's
+	// agentyard_open_tab, a person in Rex.app, rex window new). The app
+	// lists the session's tabs again. It's verbose: it tells a person
+	// nothing StepTabs doesn't, and isn't kept.
+	StepTabsChanged = "tabs.changed"
 
 	// Op task: one task's life, reported under its target agent (task.returned
 	// under its sender). Detail always has DetailTask, "from", "to", "trace".
@@ -205,8 +211,9 @@ func (e Event) Involves(agent string) bool {
 	return false
 }
 
-// Verbose reports whether the event is only shown with -v.
-func (e Event) Verbose() bool { return e.Step == StepTemplateOutput }
+// Verbose reports whether the event is only shown with -v: build output,
+// and the cue that an agent's tabs changed.
+func (e Event) Verbose() bool { return e.Step == StepTemplateOutput || e.Step == StepTabsChanged }
 
 // Str returns a string Detail value ("" if missing).
 func (e Event) Str(key string) string {

@@ -105,7 +105,8 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 	})
 	// Our agents' start steps go to the host that owns them (it dials us),
 	// so its app shows a start here as it shows its own; so do their
-	// canvas writes, so that its app shows the change.
+	// canvas writes and the cue that their tabs changed, so that its app
+	// shows the change.
 	steps, stopSteps := d.SubscribeEvents(nil)
 	go func() {
 		for {
@@ -113,7 +114,7 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 			case <-lctx.Done():
 				return
 			case e := <-steps:
-				if e.Agent == "" || strings.Contains(e.Agent, "@") || !(e.Spawn() || e.Op == progress.OpCanvas) || e.Verbose() {
+				if !forOwner(e) {
 					continue
 				}
 				mgr.SendSteps(link.StepParams{
@@ -149,6 +150,19 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 		ln.Close()
 		os.Remove(sock)
 	}
+}
+
+// forOwner says whether one of our agents' events goes to the host that
+// owns it: a start step (not build output), a canvas write, or the cue
+// that its tabs changed.
+func forOwner(e progress.Event) bool {
+	switch {
+	case e.Agent == "" || strings.Contains(e.Agent, "@"):
+		return false
+	case e.Op == progress.OpCanvas || e.Step == progress.StepTabsChanged:
+		return true
+	}
+	return e.Spawn() && !e.Verbose()
 }
 
 // Links is every link, for agentyard status (control.Linker).

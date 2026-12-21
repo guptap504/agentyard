@@ -150,9 +150,12 @@ const (
 	// EventBlockCreated: a block appeared in the session (anyone's: a new
 	// tab, a split, agentyard's own windows). EventWindowCreated: a window
 	// appeared, new or brought back by an undo, which sends no
-	// block_created for its blocks.
+	// block_created for its blocks. EventWindowClosed: a window went from
+	// the session's tabs, for good or held by an undoable close (so it's
+	// never a stop: only block_closed is final).
 	EventBlockCreated  EventKind = "block_created"
 	EventWindowCreated EventKind = "window_created"
+	EventWindowClosed  EventKind = "window_closed"
 	// EventServerGone (server-level): the server stopped answering, e.g.
 	// its VM stopped (rex: vm). Sent once per outage; a server that comes
 	// back with a new instance then sends EventServerRestarted.
@@ -165,7 +168,7 @@ type Event struct {
 	SessionID string
 	Label     string // session label, for session events
 	Block     string
-	Window    string        // for EventWindowCreated
+	Window    string        // for EventWindowCreated and EventWindowClosed
 	Status    ProgramStatus // for EventProgramStatus
 	Title     string        // for EventTitle
 	ExitCode  int           // for EventChildExited (-1 for a signal)

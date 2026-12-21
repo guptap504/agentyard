@@ -163,7 +163,7 @@ func (e *events) none(t *testing.T, what string, bad func(driver.Event) bool) {
 func fmtEvents(evs []driver.Event) string {
 	var b strings.Builder
 	for _, ev := range evs {
-		fmt.Fprintf(&b, "\n  %s block=%s exit=%d byUser=%v status=%+v label=%s", ev.Kind, short(ev.Block), ev.ExitCode, ev.ByUser, ev.Status, ev.Label)
+		fmt.Fprintf(&b, "\n  %s block=%s window=%s exit=%d byUser=%v status=%+v label=%s", ev.Kind, short(ev.Block), short(ev.Window), ev.ExitCode, ev.ByUser, ev.Status, ev.Label)
 	}
 	return b.String()
 }
@@ -177,6 +177,10 @@ func short(id string) string {
 
 func blockIs(kind driver.EventKind, block string) func(driver.Event) bool {
 	return func(ev driver.Event) bool { return ev.Kind == kind && ev.Block == block }
+}
+
+func windowIs(kind driver.EventKind, window string) func(driver.Event) bool {
+	return func(ev driver.Event) bool { return ev.Kind == kind && ev.Window == window }
 }
 
 // newSession starts a session the way spec.Plan does.
@@ -366,13 +370,18 @@ func TestITCloseVersusExit(t *testing.T) {
 
 	// 1. A person closes the window while the program runs: block_closed,
 	//    no child_exited.
+	//    The window's coming and going are window_created and
+	//    window_closed (the app's tab bar follows them).
 	closed := s.newWindow(ctx, shell.SessionID, "agent", []string{"--focus=false"}, "/bin/sh", "-c", "sleep 600")
 	waitScreen(t, d, closed.ID, "", time.Second)
-	s.rex("window", "close", "-s", shell.SessionID, s.windowOf(ctx, closed))
+	closedWin := s.windowOf(ctx, closed)
+	sess.wait(t, 5*time.Second, "window_created", windowIs(driver.EventWindowCreated, closedWin))
+	s.rex("window", "close", "-s", shell.SessionID, closedWin)
 	ev := sess.wait(t, 5*time.Second, "block_closed (person)", blockIs(driver.EventBlockClosed, closed.ID))
 	if !ev.ByUser {
 		t.Fatalf("closed by a person: ByUser=false")
 	}
+	sess.wait(t, 5*time.Second, "window_closed (person)", windowIs(driver.EventWindowClosed, closedWin))
 
 	// 2. The program exits (a crash, or the VM stopping): child_exited with
 	//    the code, then block_closed, not by a person.
@@ -432,6 +441,19 @@ return rex.call("client.undo_close", {})
 	}
 	time.Sleep(300 * time.Millisecond)
 	sess.none(t, "block_closed after undo", blockIs(driver.EventBlockClosed, held.ID))
+	// The tab went at the close and came back at the undo.
+	gone, back := -1, -1
+	for i, ev := range sess.all() {
+		switch {
+		case ev.Kind == driver.EventWindowClosed && ev.Window == wid:
+			gone = i
+		case ev.Kind == driver.EventWindowCreated && ev.Window == wid:
+			back = i
+		}
+	}
+	if gone < 0 || back < gone {
+		t.Fatalf("undoable close then undo: window_closed at %d, window_created at %d; all: %s", gone, back, fmtEvents(sess.all()))
+	}
 	if c, err := d.Capture(ctx, held.ID); err != nil || c.Exited {
 		t.Fatalf("held block after undo: exited=%v err=%v", c.Exited, err)
 	}

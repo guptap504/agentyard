@@ -715,7 +715,7 @@ windows:                           # Rex windows besides `agent`; all run in the
 - **Closing the agent's window is `agentyard stop`.** In-flight tasks then return to the sender as `failed: stopped by user`, and nothing respawns. Slice 3 found how to tell a close from a crash on Rex 1.0.1:
   - **A person closed it:** a `block_closed` with no `child_exited` before it.
   - **A crash:** `child_exited` first (exit code 1 when the VM stops).
-  - **Ignore `window_closed`.** Rex.app's close can be undone for 60 s, during which the block keeps running, and `block_closed` arrives when that window expires.
+  - **Ignore `window_closed`.** Rex.app's close can be undone for 60 s, during which the block keeps running, and `block_closed` arrives when that window expires. It's never a stop, but the app's tab bar follows it: `window_created` and `window_closed` in an agent's session, whoever opened or closed the window, become one `tabs.changed` cue (a verbose progress event, sent over the link for an agent on another machine), and the app lists that agent's tabs again.
   - **`/exit` in the agent pane is also a stop.** It's a `SessionEnd` (`prompt_input_exit`) followed by `child_exited` with code 0.
 - **After a Rex restart,** IDs and labels survive, but every block comes back as a plain shell, and no event marks it. The driver detects the restart from the server's `instance_id`. The broker persists that id with each block id, closes the stale shell block and relaunches with `--continue`.
 - **Badges** are written to the pty that the agent's own `SessionStart` hook reports (`tty`), which is cleared on every spawn. `pgrep` is the fallback only when no tty is known: with two Claudes in one VM it picked the wrong one.

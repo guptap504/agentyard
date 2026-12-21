@@ -173,6 +173,21 @@ peers:
 	if r, err := b.d.Broker.Call(ctx, "y", "canvas_read", nil, nil); err != nil || !strings.Contains(r.(broker.CanvasReadResult).Text, "ellipse mine") {
 		t.Errorf("y reads %v, %v", r, err)
 	}
+	// y opens a tab on B: A's progress gets the cue that y@b's tabs
+	// changed (the app lists them again).
+	evs, stopEvs = a.d.SubscribeEvents([]string{"y@b"})
+	if _, err := b.d.Broker.OpenTab(ctx, wire.TabParams{Agent: "y", Label: "dev", By: "y"}); err != nil {
+		t.Fatalf("y opens a tab: %v", err)
+	}
+	waitUntil(t, "y@b's tabs changed, on A", 10*time.Second, func() bool {
+		select {
+		case e := <-evs:
+			return e.Op == progress.OpTabs && e.Step == progress.StepTabsChanged
+		default:
+			return false
+		}
+	})
+	stopEvs()
 	// Stop, start and manage y@b from A: B does them.
 	if err := a.d.Stop(ctx, "y@b"); err != nil {
 		t.Fatalf("stop y@b: %v", err)

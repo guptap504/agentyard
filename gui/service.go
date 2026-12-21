@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"github.com/guptap504/agentyard/internal/detect"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,8 +33,9 @@ import (
 //
 // It also pushes events: "snapshot" (the mesh changed), "progress" (a
 // daemon step), "agent-error", "agent-blocked" and "task-held" (for
-// toasts), and "term-end" (a terminal's window closed or its program
-// exited).
+// toasts), "term-end" (a terminal's window closed or its program
+// exited), and "windows-changed" (an open agent's session gained or lost
+// a window, whoever opened or closed it: list its tabs again).
 type Service struct {
 	app      *application.App
 	gui      *cli.GUI
@@ -60,8 +63,9 @@ type Service struct {
 	daemonSetup    string // setup's current step, while it runs first
 
 	upd      *updater
-	onUpdate func(UpdateInfo) // the menus follow the updater (set before run)
-	started  chan struct{}    // closed when the launch's daemon start is done
+	onUpdate func(UpdateInfo)            // the menus follow the updater (set before run)
+	tap      func(name string, data any) // sees every event pushed (tests)
+	started  chan struct{}               // closed when the launch's daemon start is done
 }
 
 func newService() (*Service, error) {
@@ -160,6 +164,9 @@ func (s *Service) autostart() {
 func (s *Service) emit(name string, data any) {
 	if s.app != nil {
 		s.app.Event.Emit(name, data)
+	}
+	if s.tap != nil {
+		s.tap(name, data)
 	}
 }
 
@@ -307,21 +314,53 @@ func (s *Service) forceRefresh() {
 	s.refresh()
 }
 
+// eventsRetry is how long followProgress waits to subscribe again.
+var eventsRetry = 2 * time.Second
+
 // followProgress pushes the daemon's progress events, reconnecting when
-// the daemon restarts.
+// the daemon restarts. The cue that an agent's tabs changed
+// (progress.StepTabsChanged, from Rex's window events, or over the link
+// for an agent on another machine) goes as "windows-changed" instead, for
+// an agent open here; each subscription starts with one for every open
+// agent, for what changed while there was none.
 func (s *Service) followProgress() {
 	for s.ctx.Err() == nil {
 		ch, err := s.b.Events(s.ctx)
 		if err == nil {
+			s.windowsChanged(s.openAgents()...)
 			for e := range ch {
+				if e.Step == progress.StepTabsChanged {
+					s.windowsChanged(e.Agent)
+					continue
+				}
 				s.emit("progress", eventOf(e))
 			}
 		}
 		select {
-		case <-time.After(2 * time.Second):
+		case <-time.After(eventsRetry):
 		case <-s.ctx.Done():
 		}
 	}
+}
+
+// windowsChanged pushes "windows-changed" for each agent whose session
+// is open here.
+func (s *Service) windowsChanged(agents ...string) {
+	for _, a := range agents {
+		s.mu.Lock()
+		_, open := s.targets[a]
+		s.mu.Unlock()
+		if open {
+			s.emit("windows-changed", a)
+		}
+	}
+}
+
+// openAgents are the agents whose sessions are open here.
+func (s *Service) openAgents() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Sorted(maps.Keys(s.targets))
 }
 
 // Log is audit entries after id (0: the latest limit), oldest first.

@@ -150,6 +150,7 @@ func (r *Rex) NewWindow(_ context.Context, argv []string) (driver.Block, error) 
 	}
 	b := r.addBlock(s, argv)
 	r.mu.Unlock()
+	r.emitWindow(b.ID, driver.EventWindowCreated)
 	r.emit(b.ID, driver.Event{Kind: driver.EventBlockCreated})
 	r.launched(b, argv)
 	return b, nil
@@ -365,6 +366,43 @@ func (r *Rex) emit(block string, ev driver.Event) {
 	}
 }
 
+// emitWindow sends window_created or window_closed for the block's
+// window, as Rex does: with the window's ID and no block.
+func (r *Rex) emitWindow(block string, kind driver.EventKind) {
+	r.mu.Lock()
+	b := r.blocks[block]
+	var watchers []func(driver.Event)
+	var ev driver.Event
+	if b != nil {
+		s := r.sessions[b.session]
+		ev = driver.Event{Kind: kind, SessionID: s.id, Window: b.window}
+		if !s.removed {
+			for _, fn := range s.watchers {
+				watchers = append(watchers, fn)
+			}
+		}
+	}
+	r.mu.Unlock()
+	for _, fn := range watchers {
+		fn(ev)
+	}
+}
+
+// lastInWindow says whether block is its window's only open block (its
+// close closes the window). Callers hold mu.
+func (r *Rex) lastInWindow(block string) bool {
+	b := r.blocks[block]
+	if b == nil || b.window == "" {
+		return false
+	}
+	for _, o := range r.blocks {
+		if o.id != block && o.window == b.window && !o.closed {
+			return false
+		}
+	}
+	return true
+}
+
 // --- test controls ---
 
 // Status writes the default harness's (Claude's) root OSC 7501 record
@@ -465,7 +503,8 @@ func (r *Rex) ExitWith(block string, code int) {
 }
 
 // CloseByUser is a person closing the block's window: block_closed with no
-// child_exited before it.
+// child_exited before it, after window_closed if it was the window's last
+// block.
 func (r *Rex) CloseByUser(block string) {
 	r.mu.Lock()
 	b := r.blocks[block]
@@ -473,8 +512,12 @@ func (r *Rex) CloseByUser(block string) {
 		r.mu.Unlock()
 		return
 	}
+	last := r.lastInWindow(block)
 	b.exited, b.closed = true, true
 	r.mu.Unlock()
+	if last {
+		r.emitWindow(block, driver.EventWindowClosed)
+	}
 	r.emit(block, driver.Event{Kind: driver.EventBlockClosed, ByUser: true})
 }
 
@@ -671,6 +714,7 @@ func (r *Rex) UserTab(label string, plain bool) (driver.Block, error) {
 	r.blocks[fb.id] = fb
 	b := driver.Block{SessionID: s.id, ID: fb.id, Instance: r.instanceID(), Window: fb.window}
 	r.mu.Unlock()
+	r.emitWindow(b.ID, driver.EventWindowCreated)
 	r.emit(b.ID, driver.Event{Kind: driver.EventBlockCreated})
 	return b, nil
 }
@@ -685,20 +729,23 @@ func (r *Rex) UndoClose(block string) {
 		return
 	}
 	b.closed, b.exited = false, false
-	win := b.window
 	r.mu.Unlock()
-	r.emit(block, driver.Event{Kind: driver.EventWindowCreated, Window: win})
+	r.emitWindow(block, driver.EventWindowCreated)
 }
 
-// HideForUndo is Rex.app's undoable close: the window goes (window_closed
-// isn't modelled) while the block is held, out of every window, so a
-// split anchored on it fails. UndoClose brings it back.
+// HideForUndo is Rex.app's undoable close: the window goes (window_closed)
+// while the block is held, out of every window, so a split anchored on it
+// fails. UndoClose brings it back.
 func (r *Rex) HideForUndo(block string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if b := r.blocks[block]; b != nil {
-		b.closed = true
+	b := r.blocks[block]
+	if b == nil || b.closed {
+		r.mu.Unlock()
+		return
 	}
+	b.closed = true
+	r.mu.Unlock()
+	r.emitWindow(block, driver.EventWindowClosed)
 }
 
 // Process says what runs in the block: a plain shell, or its command.

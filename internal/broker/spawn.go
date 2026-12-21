@@ -539,6 +539,9 @@ func (b *Broker) watch(a *agent, sessionID string) {
 // agent block's child_exited.
 func (b *Broker) onRexEvent(ev driver.Event) {
 	b.mu.Lock()
+	if ev.Kind == driver.EventWindowCreated || ev.Kind == driver.EventWindowClosed {
+		b.tabsChanged(ev.SessionID)
+	}
 	a := b.byBlock[ev.Block]
 	if a == nil || a.block.ID != ev.Block {
 		// Not the agent's block: another tab in its session (tabs.go).
@@ -550,7 +553,7 @@ func (b *Broker) onRexEvent(ev driver.Event) {
 	}
 	now := b.clk.Now()
 	switch ev.Kind {
-	case driver.EventBlockCreated, driver.EventWindowCreated:
+	case driver.EventBlockCreated, driver.EventWindowCreated, driver.EventWindowClosed:
 		b.mu.Unlock()
 		return
 	case driver.EventProgramStatus:

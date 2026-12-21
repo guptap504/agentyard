@@ -152,8 +152,10 @@ func TestTranslateCloseVersusExit(t *testing.T) {
 		got = append(got, evs...)
 	}
 	want := []driver.Event{
+		{Kind: driver.EventWindowClosed, SessionID: sid, Window: winA},
 		{Kind: driver.EventBlockClosed, SessionID: sid, Block: blkA, ByUser: true},
 		{Kind: driver.EventChildExited, SessionID: sid, Block: blkB, ExitCode: 3},
+		{Kind: driver.EventWindowClosed, SessionID: sid, Window: "window:b"},
 		{Kind: driver.EventBlockClosed, SessionID: sid, Block: blkB, ByUser: false},
 	}
 	if !slices.Equal(got, want) {

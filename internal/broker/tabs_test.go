@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 func init() {
@@ -464,5 +465,75 @@ func TestRexVMAdopted(t *testing.T) {
 	h.advance(5 * time.Second)
 	if st := h.state("backend"); st != state.Stopped {
 		t.Fatalf("after its VM stopped: %s", st)
+	}
+}
+
+// A window that comes or goes in an agent's session, whoever opens or
+// closes it, cues the app to list its tabs again (StepTabsChanged, a
+// verbose progress event): an agent's agentyard_open_tab and close_tab, a
+// person's tabs in Rex.app, an undoable close and its undo. A burst makes
+// one cue, and another agent's session sends none.
+func TestTabsChangedCue(t *testing.T) {
+	var log eventLog
+	h := newHarness(t, withEvents(&log))
+	h.up("frontend")
+	h.up("backend")
+	h.advance(time.Second)
+	cues := func(agent string) int {
+		n := 0
+		for _, e := range log.takeAll(agent) {
+			if e.Step != progress.StepTabsChanged {
+				continue
+			}
+			if e.Op != progress.OpTabs || !e.Verbose() || e.Spawn() || e.Final() {
+				t.Errorf("cue = %+v", e)
+			}
+			n++
+		}
+		return n
+	}
+	cues("frontend")
+	cues("backend")
+	ctx := context.Background()
+
+	tab, err := h.b.OpenTab(ctx, wire.TabParams{Agent: "backend", Label: "dev", Command: []string{"npm", "run", "dev"}, By: "backend"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.advance(time.Second)
+	if n := cues("backend"); n != 1 {
+		t.Errorf("open_tab: %d cues", n)
+	}
+	if n := cues("frontend"); n != 0 {
+		t.Errorf("frontend's session didn't change: %d cues", n)
+	}
+
+	h.rex.UserTab("backend", false) // two tabs at once: one cue
+	own, _ := h.rex.UserTab("backend", false)
+	h.advance(time.Second)
+	if n := cues("backend"); n != 1 {
+		t.Errorf("a person's two tabs: %d cues", n)
+	}
+
+	if _, err := h.b.CloseTab(ctx, wire.TabParams{Agent: "backend", Tab: tab.ID, By: "backend"}); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(time.Second)
+	if n := cues("backend"); n != 1 {
+		t.Errorf("close_tab: %d cues", n)
+	}
+
+	h.rex.HideForUndo(own.ID)
+	h.advance(time.Second)
+	if n := cues("backend"); n != 1 {
+		t.Errorf("undoable close: %d cues", n)
+	}
+	h.rex.UndoClose(own.ID)
+	h.advance(time.Second)
+	if n := cues("backend"); n != 1 {
+		t.Errorf("undo: %d cues", n)
+	}
+	if n := cues("frontend"); n != 0 {
+		t.Errorf("frontend: %d cues", n)
 	}
 }

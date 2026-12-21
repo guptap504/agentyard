@@ -75,6 +75,35 @@ func replacesTabs(s *spec.Spec) bool {
 	return s != nil && !s.RexInVM() && s.Tabs != config.TabsHost && s.Kind != spec.KindOrchestrator
 }
 
+// tabsSettle is how long a "tabs changed" cue waits for more changes: a
+// burst (a start's windows, a person's tabs, the orchestrators that share a
+// session, each with its own subscription) makes one cue.
+var tabsSettle = 50 * time.Millisecond
+
+// tabsChanged cues the app to list the tabs again of every agent whose
+// session this is: a window came or went (Rex's window_created and
+// window_closed, whoever opened or closed it). It's a progress event
+// (StepTabsChanged), so it reaches the app as the agent's other news does,
+// over the link for an agent on another machine. Callers hold mu.
+func (b *Broker) tabsChanged(session string) {
+	if session == "" {
+		return
+	}
+	for _, a := range b.agentList() {
+		if (a.watching != session && a.block.SessionID != session) || a.tabsCue != nil {
+			continue
+		}
+		a.tabsCue = b.clk.AfterFunc(tabsSettle, func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			a.tabsCue = nil
+			if !b.closed {
+				b.note(a.addr, progress.OpTabs, progress.StepTabsChanged, "the tabs in its session changed", nil)
+			}
+		})
+	}
+}
+
 // onTabEvent handles a session event about a block that isn't the agent's.
 // Callers hold mu; the checks run on their own.
 func (b *Broker) onTabEvent(a *agent, ev driver.Event) {

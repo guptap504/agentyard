@@ -82,6 +82,7 @@ type specSummary struct {
 	Session     string   `json:"session,omitempty"`
 	Instr       string   `json:"instructions,omitempty"` // a hash
 	Reads       []string `json:"reads,omitempty"`
+	Mounts      []string `json:"mounts,omitempty"` // "at ← path", with " (writable)"
 }
 
 func summarize(s *spec.Spec) *specSummary {
@@ -92,6 +93,13 @@ func summarize(s *spec.Spec) *specSummary {
 		Model: s.Model, Permissions: string(s.Permissions.Mode), Template: s.TemplateHash(),
 		Egress: slices.Clone(s.Egress), CPUs: s.Resources.CPUs, Memory: s.Resources.Memory,
 		Session: s.Session, Reads: slices.Clone(s.Reads),
+	}
+	for _, m := range s.Mounts {
+		d := m.At + " ← " + m.Path
+		if m.Writable {
+			d += " (writable)"
+		}
+		sum.Mounts = append(sum.Mounts, d)
 	}
 	for _, m := range s.MCP {
 		sum.MCP = append(sum.MCP, m.Name)
@@ -142,6 +150,7 @@ func changes(old, new *specSummary) []string {
 	list("egress", old.Egress, new.Egress)
 	list("mcp", old.MCP, new.MCP)
 	list("reads", old.Reads, new.Reads)
+	list("folders", old.Mounts, new.Mounts)
 	num("cpus", old.CPUs, new.CPUs)
 	num("memory", old.Memory, new.Memory)
 	val("session", old.Session, new.Session)

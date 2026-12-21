@@ -44,6 +44,7 @@ type ProjectUpdate struct {
 	Layers *[]string // layers: tool layers (name@version), written as [a, b]
 
 	Reads        *[]string // reads: projects mounted read-only at /peers/<name>
+	Mounts       *[]Mount  // mounts: this machine's folders in the sandbox
 	Ports        *[]string // ports: "host:guest" or "port", written as [a, b]
 	Instructions *string   // instructions: added to the agent's brief
 	// Permissions: skip | default, or allow with rules; Mode "" removes it.
@@ -69,6 +70,7 @@ type ProjectFields struct {
 	Egress, Init, Layers                            []string // empty but not nil: set to []
 
 	Reads, Ports []string
+	Mounts       []Mount
 	Instructions string
 	Permissions  *Permissions // nil: not set (skip applies)
 	MCP          map[string]MCPServer
@@ -83,7 +85,7 @@ type ProjectFields struct {
 const entryWidth = 80
 
 // updateKeys are the entry keys ProjectUpdate edits.
-var updateKeys = []string{"harness", "model", "description", "lifecycle", "inbound", "idle_timeout", "approval_required", "cpus", "memory", "egress", "init", "layers", "reads", "ports", "instructions", "permissions", "mcp"}
+var updateKeys = []string{"harness", "model", "description", "lifecycle", "inbound", "idle_timeout", "approval_required", "cpus", "memory", "egress", "init", "layers", "reads", "mounts", "ports", "instructions", "permissions", "mcp"}
 
 // UpdateProject applies u to the mesh.yaml entry of the local project name
 // (name or name@local). It refuses an unknown name, an orchestrator, and a
@@ -195,6 +197,9 @@ func ProjectEntry(path, home, name string) (ProjectFields, error) {
 	}
 	if o.Reads.Set {
 		f.Reads = append([]string{}, o.Reads.V...)
+	}
+	if o.Mounts.Set {
+		f.Mounts = append([]Mount{}, o.Mounts.V...)
 	}
 	if o.Ports.Set {
 		for _, pt := range o.Ports.V {
@@ -309,6 +314,13 @@ func (u ProjectUpdate) apply(entry *yaml.Node) bool {
 	list("init", u.Init, 0)
 	list("layers", u.Layers, yaml.FlowStyle)
 	list("reads", u.Reads, yaml.FlowStyle)
+	if u.Mounts != nil {
+		if len(*u.Mounts) == 0 {
+			changed = deleteMapKey(entry, "mounts") || changed
+		} else {
+			changed = setNode(entry, "mounts", mountsNode(*u.Mounts)) || changed
+		}
+	}
 	if u.Ports != nil {
 		if len(*u.Ports) == 0 {
 			changed = deleteMapKey(entry, "ports") || changed
@@ -349,6 +361,21 @@ func portsNode(ports []string) *yaml.Node {
 		} else {
 			n.Content = append(n.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: p, Style: yaml.DoubleQuotedStyle})
 		}
+	}
+	return n
+}
+
+// mountsNode writes mounts: one { path, at[, writable] } per line.
+func mountsNode(mounts []Mount) *yaml.Node {
+	n := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+	for _, m := range mounts {
+		e := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle}
+		e.Content = append(e.Content, scalar("path"), &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: m.Path, Style: yaml.DoubleQuotedStyle},
+			scalar("at"), scalar(m.At))
+		if m.Writable {
+			e.Content = append(e.Content, scalar("writable"), &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
+		}
+		n.Content = append(n.Content, e)
 	}
 	return n
 }

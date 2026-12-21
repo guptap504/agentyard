@@ -134,6 +134,17 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 	kv.plain("peers", strings.Join(s.Peers, ", "))
 	if s.Kind == spec.KindProject {
 		kv.line("reads", strings.Join(s.Reads, ", "))
+		if len(s.Mounts) > 0 {
+			var ms []string
+			for _, m := range s.Mounts {
+				d := m.At + " ← " + config.AbbrevPath(m.Path, home)
+				if m.Writable {
+					d += " (writable)"
+				}
+				ms = append(ms, d)
+			}
+			kv.line("folders", strings.Join(ms, ", "))
+		}
 	}
 
 	fmt.Fprintf(w, "\ntoolchain  template %s\n", o.Template.Hash)

@@ -10,6 +10,7 @@ import {
   Cpu,
   FileText,
   FolderSymlink,
+  FolderTree,
   Gauge,
   Globe,
   Hand,
@@ -39,6 +40,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Machine, Settings } from "@/lib/api";
 import { Chips, Combo, ErrorBox, Note, OptionSelect, PickChips, Row, Section, type Opt } from "./fields";
 import { McpServers } from "./McpServers";
+import { Mounts } from "./Mounts";
 import { AuthPicker, HarnessSelect, IsolationPicker, ModelPicker, harnessNeedsVM } from "./setup";
 
 const LIFECYCLE: Opt[] = [
@@ -220,6 +222,20 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
           }
         >
           <PickChips options={others} values={st.reads ?? []} onChange={up("reads")} empty="No other projects on this computer yet." />
+        </Row>
+        <Row
+          group
+          label="Folders"
+          icon={FolderTree}
+          disabled={vmLess && "With no isolation it already reaches your folders at their own paths."}
+          hint={
+            <>
+              Folders of {st.host ? st.host : "this computer"} it can use, at the path you choose inside the sandbox. Read-only unless you make one writable. A change applies at its next start, which
+              recreates its {gvisor ? "sandbox" : contained ? "container" : "VM"}.
+            </>
+          }
+        >
+          <Mounts value={st.mounts ?? []} onChange={up("mounts")} where={st.host ?? ""} />
         </Row>
         <Row group label="Ports" icon={SquareTerminal} disabled={vmLess && VM_ONLY} hint="Forwarded from this computer into the VM: 8080, or host:guest such as 5433:5432.">
           <Chips values={st.ports ?? []} onChange={up("ports")} placeholder="8080 or 5433:5432" check={portProblem} label="Ports" />

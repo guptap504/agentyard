@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -559,6 +560,9 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 		s.Memory = strconv.Itoa(f.Memory)
 	}
 	s.Reads, s.Ports, s.Instructions = f.Reads, f.Ports, f.Instructions
+	for _, m := range f.Mounts {
+		s.Mounts = append(s.Mounts, ui.Mount{Path: m.Path, At: m.At, Writable: m.Writable})
+	}
 	s.Isolation = f.Isolation
 	s.Layers, s.Python = f.Layers, detect.PyFlavorOf(f.Layers)
 	s.Toolchains = detect.ToolchainsOf(f.Layers, f.Init)
@@ -612,6 +616,11 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	}
 	reads, ports, instr := s.Reads, s.Ports, s.Instructions
 	u.Reads, u.Ports, u.Instructions = &reads, &ports, &instr
+	mounts, err := mountsOf(s.Mounts)
+	if err != nil {
+		return err
+	}
+	u.Mounts = &mounts
 	switch s.Permissions {
 	case "", config.PermSkip, config.PermDefault:
 		u.Permissions = &config.Permissions{Mode: s.Permissions}
@@ -861,4 +870,33 @@ func harnessAuth(mode, key string) (config.HarnessAuth, error) {
 		return config.HarnessAuth{}, fmt.Errorf("auth: %q is none of %s", mode, strings.Join(config.AuthModes, ", "))
 	}
 	return config.HarnessAuth{Mode: mode}, nil
+}
+
+// mountsOf checks the settings' folders: each needs a folder and a place
+// in the sandbox, and no two share a place.
+func mountsOf(in []ui.Mount) ([]config.Mount, error) {
+	out := []config.Mount{}
+	seen := map[string]bool{}
+	for _, m := range in {
+		p, at := strings.TrimSpace(m.Path), strings.TrimSpace(m.At)
+		if p == "" && at == "" {
+			continue // an empty row
+		}
+		if p == "" {
+			return nil, fmt.Errorf("folders: choose the folder to mount at %s", at)
+		}
+		if why := config.MountAtProblem(at); why != "" {
+			if at == "" {
+				return nil, fmt.Errorf("folders: say where %s appears in the sandbox, such as /data", p)
+			}
+			return nil, fmt.Errorf("folders: %s can't be mounted at %s: %s", p, at, why)
+		}
+		at = path.Clean(at)
+		if seen[at] {
+			return nil, fmt.Errorf("folders: two folders are mounted at %s", at)
+		}
+		seen[at] = true
+		out = append(out, config.Mount{Path: p, At: at, Writable: m.Writable})
+	}
+	return out, nil
 }

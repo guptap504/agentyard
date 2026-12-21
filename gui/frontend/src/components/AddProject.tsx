@@ -59,6 +59,7 @@ const blank = (): Settings =>
     remote: false,
     host: "",
     reads: [],
+    mounts: [],
     ports: [],
     instructions: "",
     permissions: "",

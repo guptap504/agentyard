@@ -289,6 +289,7 @@ type Settings struct {
 
 	// Access, tools and MCP.
 	Reads        []string // projects mounted read-only at /peers/<name>
+	Mounts       []Mount  // folders of its machine, shared into its sandbox
 	Ports        []string // "host:guest" or "port"
 	Instructions string
 	Permissions  string   // "" (unset: skip) | skip | default | allow
@@ -312,6 +313,14 @@ type Settings struct {
 	// Toolchains are the ones its layers and setup give (detect's keys).
 	// Saving another list re-plans them: layers, setup lines and hosts.
 	Toolchains []string
+}
+
+// Mount is a folder of the agent's machine shared into its sandbox: Path
+// there (~ allowed), At inside, read-only unless Writable.
+type Mount struct {
+	Path     string `json:"path"`
+	At       string `json:"at"`
+	Writable bool   `json:"writable,omitempty"`
 }
 
 // MCPServer is an agent-level MCP server: Command or URL.

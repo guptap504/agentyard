@@ -590,3 +590,25 @@ func TestAddHostToAnEmptyHosts(t *testing.T) {
 		t.Errorf("after:\n%s%v", b, err)
 	}
 }
+
+func TestUpdateProjectMounts(t *testing.T) {
+	path := writeMesh(t, updateMesh)
+	ms := []Mount{{Path: `~/my data`, At: "/data"}, {Path: "/srv/x", At: "/x", Writable: true}}
+	if err := UpdateProject(path, home, "docs", ProjectUpdate{Mounts: &ms}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ProjectEntry(path, home, "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Mounts, ms) || slices.Contains(got.Other, "mounts") {
+		t.Errorf("mounts = %+v (other %v)", got.Mounts, got.Other)
+	}
+	if err := UpdateProject(path, home, "docs", ProjectUpdate{Mounts: &[]Mount{}}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if string(data) != updateMesh {
+		t.Errorf("clearing mounts didn't give back the file:\n%s", data)
+	}
+}

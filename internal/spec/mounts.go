@@ -20,7 +20,7 @@ const OrchestratorWorkdir = "/home/agent"
 var ErrTooManyFolders = errors.New("too many shared folders for a microVM")
 
 // checkMounts refuses a create argv with more than MaxVMMounts -v flags,
-// saying where they come from and what to drop. Only reads: adds folders
+// saying where they come from and what to drop. Only reads: and mounts: add folders
 // beyond the agent's own.
 func checkMounts(s *Spec, argv []string) error {
 	n := 0
@@ -32,15 +32,25 @@ func checkMounts(s *Spec, argv []string) error {
 	if n <= MaxVMMounts {
 		return nil
 	}
-	var reads []string
+	var reads, mounts []string
 	for _, r := range s.Reads {
 		if _, ok := s.ReadPaths[r]; ok {
 			reads = append(reads, r)
 		}
 	}
-	own := n - len(reads)
-	return fmt.Errorf("%w: %s needs %d shared folders and a microVM starts with at most %d: it reads %d other projects (%s), each shared read-only, plus %d it always has. To start it, read at most %d other projects (reads: in mesh.yaml); it can still ask a peer about its project",
-		ErrTooManyFolders, s.Address(), n, MaxVMMounts, len(reads), strings.Join(reads, ", "), own, MaxVMMounts-own)
+	for _, mt := range s.Mounts {
+		mounts = append(mounts, mt.At)
+	}
+	own := n - len(reads) - len(mounts)
+	var extra []string
+	if len(reads) > 0 {
+		extra = append(extra, fmt.Sprintf("it reads %d other projects (%s)", len(reads), strings.Join(reads, ", ")))
+	}
+	if len(mounts) > 0 {
+		extra = append(extra, fmt.Sprintf("it has %d folders of yours (%s)", len(mounts), strings.Join(mounts, ", ")))
+	}
+	return fmt.Errorf("%w: %s needs %d shared folders and a microVM starts with at most %d: %s, plus %d it always has. To start it, share at most %d in all (reads: and mounts: in mesh.yaml, or Access in its settings); it can still ask a peer about its project",
+		ErrTooManyFolders, s.Address(), n, MaxVMMounts, strings.Join(extra, " and "), own, MaxVMMounts-own)
 }
 
 // SplitVolume reads a -v HOST:GUEST[:ro][:uid=N,gid=N] value. A Windows

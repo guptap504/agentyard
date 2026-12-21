@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -53,6 +55,7 @@ type Layer struct {
 	EgressRemove Opt[[]string] // a mesh.yaml project or orchestrator entry only
 	Ports        Opt[[]Port]
 	Reads        Opt[[]string] // mesh.yaml only; see the field table
+	Mounts       Opt[[]Mount]  // a mesh.yaml entry only: folders from this machine
 
 	// repo spec `windows:`
 	Windows Opt[[]Window]
@@ -118,6 +121,49 @@ type Port struct {
 }
 
 func (p Port) String() string { return fmt.Sprintf("%d:%d", p.Host, p.Guest) }
+
+// Mount shares a folder of the agent's machine into its sandbox (a
+// mesh.yaml entry's mounts:): Path on the machine (as written, ~ allowed),
+// At inside the sandbox, read-only unless Writable.
+type Mount struct {
+	Path     string `json:"path"`
+	At       string `json:"at"`
+	Writable bool   `json:"writable,omitempty"`
+}
+
+// ReservedMountPaths are the sandbox paths agentyard mounts itself, or
+// that a folder may not hide: At may not be one of them, or inside the
+// agentyard ones (the first nine), or above any. spec checks they match
+// its own mounts.
+var ReservedMountPaths = []string{"/workspace", "/state", "/peers", "/out", "/opt/agentyard", "/opt/agentyard-trust", "/opt/layers", "/agentyard-agy", "/agentyard-rex",
+	"/", "/bin", "/boot", "/dev", "/etc", "/home", "/home/agent", "/lib", "/lib64", "/opt", "/proc", "/root", "/run", "/sbin", "/sys", "/tmp", "/usr", "/var"}
+
+// agentyardMounts is how many of ReservedMountPaths are agentyard's own.
+const agentyardMounts = 9
+
+// MountAtProblem says what's wrong with at as a mount's place in the
+// sandbox ("" if nothing): it must be an absolute Linux path, and not
+// one of ReservedMountPaths (nor inside agentyard's own, nor above one).
+func MountAtProblem(at string) string {
+	if !strings.HasPrefix(at, "/") {
+		return "it must be an absolute path inside the sandbox, such as /data"
+	}
+	if strings.ContainsAny(at, "\\:\x00") || slices.Contains(strings.Split(at, "/"), "..") {
+		return "it can't contain \\, : or .."
+	}
+	at = path.Clean(at)
+	for i, r := range ReservedMountPaths {
+		switch {
+		case at == r:
+			return r + " is the sandbox's own: choose a folder of its own, such as /data or " + path.Join("/home/agent", "data")
+		case i < agentyardMounts && strings.HasPrefix(at, r+"/"):
+			return "it's inside " + r + ", which agentyard mounts itself"
+		case r != "/" && strings.HasPrefix(r, at+"/"):
+			return "it would hide " + r
+		}
+	}
+	return ""
+}
 
 // Window is a Rex window besides `agent`. An empty Command runs a shell.
 type Window struct {
@@ -241,6 +287,7 @@ var fields = []field{
 	{"egress_remove", entryOnly, hostsField(func(l *Layer) *Opt[[]string] { return &l.EgressRemove })},
 	{"ports", secAccess, parsePorts},
 	{"reads", secAccess, parseReads},
+	{"mounts", entryOnly, parseMounts},
 
 	{"windows", secTop, parseWindows},
 
@@ -459,6 +506,71 @@ func parsePorts(d *decoder, n *yaml.Node, w string, l *Layer) {
 func parseReads(d *decoder, n *yaml.Node, w string, l *Layer) {
 	if v, ok := d.strList(n, w); ok {
 		l.Reads = some(v)
+	}
+}
+
+// mounts: [{ path: ~/data, at: /data, writable: true }, …]: folders of
+// this machine, shared into the sandbox, read-only unless writable.
+func parseMounts(d *decoder, n *yaml.Node, w string, l *Layer) {
+	n = resolve(n)
+	if isNull(n) {
+		l.Mounts = some([]Mount{})
+		return
+	}
+	if n.Kind != yaml.SequenceNode {
+		d.errorf(n, "%s: expected a list of { path, at, writable }, got %s", w, kindName(n))
+		return
+	}
+	mounts, ok := []Mount{}, true
+	seen := map[string]bool{}
+	for i, item := range n.Content {
+		what := fmt.Sprintf("%s[%d]", w, i)
+		m := Mount{}
+		d.mapping(item, what, func(key string, k, v *yaml.Node) {
+			switch key {
+			case "path":
+				if s, good := d.str(v, what+".path"); good && s != "" {
+					m.Path = s
+				} else {
+					d.errorf(v, "%s.path: a folder on this machine, such as ~/data", what)
+					ok = false
+				}
+			case "at":
+				s, good := d.str(v, what+".at")
+				if why := MountAtProblem(s); good && why != "" {
+					d.errorf(v, "%s.at: %q: %s", what, s, why)
+					ok = false
+				} else if good {
+					m.At = path.Clean(s)
+				} else {
+					ok = false
+				}
+			case "writable":
+				if b, good := d.bool(v, what+".writable"); good {
+					m.Writable = b
+				} else {
+					ok = false
+				}
+			default:
+				d.unknownKey(k, what, []string{"path", "at", "writable"}, "")
+				ok = false
+			}
+		})
+		switch {
+		case !ok:
+		case m.Path == "" || m.At == "":
+			d.errorf(item, "%s: needs both path (the folder on this machine) and at (where it appears in the sandbox)", what)
+			ok = false
+		case seen[m.At]:
+			d.errorf(item, "%s: two folders are mounted at %s", what, m.At)
+			ok = false
+		default:
+			seen[m.At] = true
+			mounts = append(mounts, m)
+		}
+	}
+	if ok {
+		l.Mounts = some(mounts)
 	}
 }
 

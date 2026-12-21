@@ -466,6 +466,13 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 			create = append(create, "-v", path+":/peers/"+r+":ro")
 		}
 	}
+	for _, mt := range s.Mounts {
+		if mt.Writable {
+			create = append(create, "-v", mt.Path+":"+mt.At+AgentOwns)
+		} else {
+			create = append(create, "-v", mt.Path+":"+mt.At+":ro")
+		}
+	}
 	if len(tools) > 0 {
 		// Every layer folder is mounted, read-only; the agent's PATH picks
 		// its own. Login shells reset PATH, so AGENTYARD_PATH puts them back

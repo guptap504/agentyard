@@ -660,9 +660,60 @@ func TestTooManyFoldersForAVM(t *testing.T) {
 	if !errors.Is(err, ErrTooManyFolders) {
 		t.Fatalf("reading 8: err = %v, want ErrTooManyFolders", err)
 	}
-	for _, want := range []string{"web needs 12", "at most 11", "reads 8 other projects", "read at most 7 other projects"} {
+	for _, want := range []string{"web needs 12", "at most 11", "reads 8 other projects", "share at most 7 in all"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+}
+
+func TestMountsArePlanned(t *testing.T) {
+	mesh := `
+projects:
+  a:
+    path: $ROOT/a
+    mounts:
+      - { path: $ROOT/data, at: /data }
+      - { path: $ROOT/out, at: /home/agent/out, writable: true }
+      - { path: $ROOT/gone, at: /gone }
+`
+	m, root := setup(t, mesh, map[string]string{"a": "", "data": "", "out": ""})
+	a := mustResolve(t, m, "a")
+	if len(a.Mounts) != 2 || a.Mounts[0].Path != filepath.Join(root, "data") {
+		t.Errorf("mounts = %+v", a.Mounts)
+	}
+	if !slices.ContainsFunc(a.Warnings, func(w string) bool { return strings.Contains(w, "isn't mounted at /gone") }) {
+		t.Errorf("warnings = %v", a.Warnings)
+	}
+	p, err := PlanSpawn(a, Env{Dir: testpath.Abs("/sm"), TZ: "UTC"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := testpath.Unix(p.Instance.Recreate[1].String())
+	if !strings.Contains(c, testpath.Unix(root+"/data:/data:ro")) || !strings.Contains(c, testpath.Unix(root+"/out:/home/agent/out"+AgentOwns)) || strings.Contains(c, "/gone") {
+		t.Errorf("create = %s", c)
+	}
+	// Another folder is another VM: the create label changes, so the next
+	// start recreates it.
+	m2, _ := setup(t, strings.Replace(mesh, "at: /data }", "at: /mnt/data }", 1), map[string]string{"a": "", "data": "", "out": ""})
+	p2, err := PlanSpawn(mustResolve(t, m2, "a"), Env{Dir: testpath.Abs("/sm"), TZ: "UTC"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p2.Instance.Labels[LabelCreate] == p.Instance.Labels[LabelCreate] {
+		t.Error("moving a folder kept the VM")
+	}
+}
+
+// config.ReservedMountPaths names every path agentyard mounts in a sandbox.
+func TestReservedMountPaths(t *testing.T) {
+	own := config.ReservedMountPaths[:9]
+	for _, p := range []string{"/workspace", "/state", "/peers", "/out", GuestMount, ContainerTrust, toollayer.Mount, AgyTarMount, RexDebMount, OrchestratorWorkdir} {
+		if !slices.Contains(own, p) && !slices.Contains(config.ReservedMountPaths, p) {
+			t.Errorf("%s isn't reserved", p)
+		}
+		if why := config.MountAtProblem(p + "/x"); p != OrchestratorWorkdir && why == "" {
+			t.Errorf("%s/x is allowed", p)
 		}
 	}
 }

@@ -331,3 +331,38 @@ func TestWindowsHostAndRexKeys(t *testing.T) {
 		t.Errorf("b sets rex/tabs: %+v", b.Overrides)
 	}
 }
+
+func TestMounts(t *testing.T) {
+	m, err := ParseMesh("mesh.yaml", []byte("projects:\n  a:\n    path: /a\n    mounts:\n      - { path: ~/data, at: /data/ }\n      - { path: /srv/x, at: /home/agent/x, writable: true }\n"), "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Mount{{Path: "~/data", At: "/data"}, {Path: "/srv/x", At: "/home/agent/x", Writable: true}}
+	if got := m.Project("a").Overrides.Mounts; !got.Set || !reflect.DeepEqual(got.V, want) {
+		t.Errorf("mounts = %+v", got)
+	}
+	for _, tc := range []struct{ yaml, want string }{
+		{"[{ path: ~/d, at: data }]", "must be an absolute path"},
+		{"[{ path: ~/d, at: /workspace }]", "/workspace is the sandbox's own"},
+		{"[{ path: ~/d, at: /workspace/x }]", "inside /workspace"},
+		{"[{ path: ~/d, at: /usr }]", "/usr is the sandbox's own"},
+		{"[{ path: ~/d, at: /opt/agentyard/x }]", "inside /opt/agentyard"},
+		{"[{ path: ~/d, at: /home/agent/../x }]", "can't contain"},
+		{"[{ path: ~/d, at: /pe }, { path: ~/e, at: /pe }]", "two folders are mounted at /pe"},
+		{"[{ path: ~/d }]", "needs both path"},
+		{"[{ path: ~/d, at: /d, mode: rw }]", `unknown key "mode"`},
+		{"~/d:/d", "expected a list"},
+	} {
+		_, err := ParseMesh("mesh.yaml", []byte("projects:\n  a: { path: /a, mounts: "+tc.yaml+" }\n"), "/home/me")
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", tc.yaml, err, tc.want)
+		}
+	}
+	// Only a mesh.yaml entry: not defaults, never a repo.
+	if _, err := ParseMesh("mesh.yaml", []byte("defaults:\n  mounts: [{ path: ~/d, at: /d }]\n"), "/home/me"); err == nil {
+		t.Error("defaults may not mount folders into every agent")
+	}
+	if rs, err := ParseRepoSpec("s.yaml", []byte("access:\n  mounts: [{ path: ~/.ssh, at: /keys }]\n")); err == nil && rs.Layer.Mounts.Set {
+		t.Error("a repo must not be able to mount host folders")
+	}
+}

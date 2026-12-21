@@ -179,8 +179,9 @@ type Settings struct {
 	Remote      bool     `json:"remote"` // on another host that can't be reached to set it
 	Host        string   `json:"host"`   // the machine it's on and configured on ("" = this one)
 
-	Reads        []string    `json:"reads"` // projects mounted read-only at /peers/<name>
-	Ports        []string    `json:"ports"` // "host:guest" or "port"
+	Reads        []string    `json:"reads"`  // projects mounted read-only at /peers/<name>
+	Mounts       []Mount     `json:"mounts"` // folders of its machine, shared into its sandbox
+	Ports        []string    `json:"ports"`  // "host:guest" or "port"
 	Instructions string      `json:"instructions"`
 	Permissions  string      `json:"permissions"` // "" (skip) | skip | default | allow
 	Allow        []string    `json:"allow"`       // tool rules, for allow
@@ -283,6 +284,14 @@ func choicesOf(cs []ui.Choice) []Choice {
 	return out
 }
 
+// Mount is a folder of the agent's machine shared into its sandbox: path
+// there, at inside, read-only unless writable.
+type Mount struct {
+	Path     string `json:"path"`
+	At       string `json:"at"`
+	Writable bool   `json:"writable"`
+}
+
 // MCPServer is an agent-level MCP server: a command or a URL.
 type MCPServer struct {
 	Name    string            `json:"name"`
@@ -296,9 +305,13 @@ func settingsOf(s ui.Settings) Settings {
 		Inbound: s.Inbound, IdleTimeout: s.IdleTimeout, Approval: s.Approval, CPUs: s.CPUs, Memory: s.Memory,
 		Egress: s.Egress, Init: s.Init, Remote: s.Remote, Host: s.Host,
 		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow,
-		MCP: []MCPServer{}, Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Layers: s.Layers, Python: s.Python, Toolchains: s.Toolchains}
+		MCP: []MCPServer{}, Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Layers: s.Layers, Python: s.Python, Toolchains: s.Toolchains,
+		Mounts: []Mount{}}
 	for _, m := range s.MCP {
 		out.MCP = append(out.MCP, MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
+	}
+	for _, m := range s.Mounts {
+		out.Mounts = append(out.Mounts, Mount{Path: m.Path, At: m.At, Writable: m.Writable})
 	}
 	return out
 }
@@ -311,6 +324,9 @@ func (s Settings) tui() ui.Settings {
 		Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Python: s.Python, Toolchains: s.Toolchains}
 	for _, m := range s.MCP {
 		out.MCP = append(out.MCP, ui.MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
+	}
+	for _, m := range s.Mounts {
+		out.Mounts = append(out.Mounts, ui.Mount{Path: m.Path, At: m.At, Writable: m.Writable})
 	}
 	return out
 }

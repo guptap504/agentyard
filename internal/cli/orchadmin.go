@@ -98,7 +98,8 @@ func (o orchAdmin) RemoveProject(ctx context.Context, agent string, purge bool) 
 }
 
 // settingKey is a Settings field as an orchestrator names it, and
-// whether it may change it. Logins (auth, api_key) are the user's.
+// whether it may change it. Logins (auth, api_key) are the user's, and
+// so are the folders of theirs an agent gets (mounts).
 type settingKey struct {
 	field    string
 	writable bool
@@ -111,7 +112,7 @@ var settingKeys = map[string]settingKey{
 	"egress": {"Egress", true}, "init": {"Init", true}, "reads": {"Reads", true}, "ports": {"Ports", true},
 	"instructions": {"Instructions", true}, "permissions": {"Permissions", true}, "allow": {"Allow", true},
 	"mcp": {"MCP", true}, "isolation": {"Isolation", true}, "python": {"Python", true}, "toolchains": {"Toolchains", true},
-	"auth": {"Auth", false}, "layers": {"Layers", false}, "host": {"Host", false},
+	"auth": {"Auth", false}, "layers": {"Layers", false}, "host": {"Host", false}, "mounts": {"Mounts", false},
 }
 
 func settingNames(writable bool) []string {

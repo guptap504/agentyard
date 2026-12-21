@@ -53,6 +53,7 @@
     "egress_remove": [],
     "ports": [],
     "reads": [],
+    "mounts": [],
     "windows": [
       {
         "name": "nvim",

@@ -66,10 +66,15 @@ type Spec struct {
 	EgressRemove []string           `json:"egress_remove"` // from the mesh entry, already applied to Egress
 	Ports        []config.Port      `json:"ports"`
 	Reads        []string           `json:"reads"`
-	Windows      []config.Window    `json:"windows"`
-	Rex          string             `json:"rex"`  // config.RexHost or config.RexVM: where the session lives
-	Tabs         string             `json:"tabs"` // config.TabsVM or config.TabsHost: what a plain new tab runs (rex: host)
-	Lifecycle    string             `json:"lifecycle"`
+	// Mounts are the entry's folders of this machine, shared into the
+	// sandbox (Path expanded; one that's missing is left out, with a
+	// warning). An agent with no isolation has no sandbox: it reaches them
+	// at their own paths.
+	Mounts    []config.Mount  `json:"mounts"`
+	Windows   []config.Window `json:"windows"`
+	Rex       string          `json:"rex"`  // config.RexHost or config.RexVM: where the session lives
+	Tabs      string          `json:"tabs"` // config.TabsVM or config.TabsHost: what a plain new tab runs (rex: host)
+	Lifecycle string          `json:"lifecycle"`
 	// Isolation is mesh.yaml's isolation: vm, gvisor or none; "" is the
 	// best this machine has (Env.Isolation). A repo can't set it.
 	Isolation string `json:"isolation,omitempty"`
@@ -379,6 +384,22 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 	s.Ports = union(s, layers, "ports", func(l *config.Layer) config.Opt[[]config.Port] { return l.Ports },
 		func(p config.Port) string { return fmt.Sprint(p.Host) }, true)
 	s.Reads = orEmpty(get(s, layers, "reads", func(l *config.Layer) config.Opt[[]string] { return l.Reads }))
+	s.Mounts = []config.Mount{}
+	for _, mt := range get(s, layers, "mounts", func(l *config.Layer) config.Opt[[]config.Mount] { return l.Mounts }) {
+		p, err := config.ExpandPath(mt.Path, m.Home)
+		if err != nil {
+			s.Warnings = append(s.Warnings, fmt.Sprintf("the folder for %s isn't mounted: %v", mt.At, err))
+			continue
+		}
+		if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
+			// smolvm refuses a missing mount source: leave it out, so the
+			// agent still starts (and is recreated once the folder exists).
+			s.Warnings = append(s.Warnings, fmt.Sprintf("%s isn't a folder on this machine, so it isn't mounted at %s", config.AbbrevPath(p, m.Home), mt.At))
+			continue
+		}
+		mt.Path = p
+		s.Mounts = append(s.Mounts, mt)
+	}
 	s.Windows = get(s, layers, "windows", func(l *config.Layer) config.Opt[[]config.Window] { return l.Windows })
 	if s.Windows == nil {
 		s.Windows = []config.Window{}

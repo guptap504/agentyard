@@ -3,6 +3,7 @@ package broker
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/guptap504/agentyard/internal/config"
 	"regexp"
 	"slices"
 	"strings"
@@ -220,6 +221,9 @@ func (b *Broker) brief(a *agent) string {
 	if len(ro) > 0 {
 		fmt.Fprintf(&w, " Read-only copies of other projects are mounted for you: %s. Read, build and run them there; you can't edit them.", strings.Join(ro, ", "))
 	}
+	if f := mountsBrief(s.Mounts, host); f != "" {
+		w.WriteString(f)
+	}
 	if len(peers) == 0 {
 		w.WriteString(" You have no peers, so there's no one to delegate to.")
 		return w.String()
@@ -238,4 +242,29 @@ func (b *Broker) brief(a *agent) string {
 	w.WriteString(" Messages that start with `[a2a · from <agent> · task <id>]` are tasks for you: do the work, then call a2a_reply(task_id, summary, artifacts) once. `[a2a reply · …]` messages are replies to tasks you sent, and `[a2a cancel · …]` cancels a task you have." +
 		" agentyard task ids look like t-N. a2a_get_task with no id lists your open tasks, a2a_check_inbox shows full message bodies, a2a_list_peers shows peers' live state, and a2a_cancel_task stops a task you sent.")
 	return w.String()
+}
+
+// mountsBrief tells the agent about the user's folders shared with it
+// (none with no isolation: it reaches them at their own paths, like the
+// rest of the machine).
+func mountsBrief(mounts []config.Mount, host bool) string {
+	if host || len(mounts) == 0 {
+		return ""
+	}
+	var ro, rw []string
+	for _, m := range mounts {
+		if m.Writable {
+			rw = append(rw, m.At)
+		} else {
+			ro = append(ro, m.At)
+		}
+	}
+	var parts []string
+	if len(ro) > 0 {
+		parts = append(parts, "read-only at "+strings.Join(ro, ", "))
+	}
+	if len(rw) > 0 {
+		parts = append(parts, "writable at "+strings.Join(rw, ", ")+" (changes there are the user's own files, outside your project)")
+	}
+	return " Folders of the user's are shared with you: " + strings.Join(parts, "; ") + "."
 }

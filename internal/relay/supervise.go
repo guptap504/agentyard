@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/spec"
 )
 
@@ -35,7 +36,10 @@ type Supervisor struct {
 	Config func(agent string) (spec.Relay, error)
 	// Egress is the swap proxy the relays serve egress with.
 	Egress func(ctx context.Context) (Egress, error)
-	Log    *slog.Logger
+	// OnPorts takes a sandbox's news of what listens inside it, and none
+	// once its relay ends for good (it stopped). nil: not wanted.
+	OnPorts func(name string, ports []driver.ListenPort)
+	Log     *slog.Logger
 	// Ctx bounds the relays (the daemon's lifetime).
 	Ctx context.Context
 
@@ -48,6 +52,34 @@ type Proc struct {
 	cancel context.CancelFunc
 	up     chan struct{} // closed once the guest end listens
 	done   chan struct{}
+
+	mu   sync.Mutex
+	dial func(port int) (net.Conn, error) // while a session is up
+}
+
+// Dial connects to 127.0.0.1:port inside the sandbox, through its relay.
+func (s *Supervisor) Dial(ctx context.Context, name string, port int) (net.Conn, error) {
+	s.mu.Lock()
+	r := s.relays[name]
+	s.mu.Unlock()
+	if r == nil {
+		return nil, fmt.Errorf("%s has no relay running (is it stopped?)", name)
+	}
+	for {
+		r.mu.Lock()
+		dial := r.dial
+		r.mu.Unlock()
+		if dial != nil {
+			return dial(port)
+		}
+		select {
+		case <-r.done:
+			return nil, fmt.Errorf("the relay into %s ended", name)
+		case <-ctx.Done():
+			return nil, fmt.Errorf("the relay into %s isn't up: %w", name, ctx.Err())
+		case <-time.After(50 * time.Millisecond): // between two of its sessions
+		}
+	}
 }
 
 // Wait returns once the relay is up, or with why it isn't.
@@ -110,6 +142,9 @@ func (s *Supervisor) Stop(name string) {
 
 func (s *Supervisor) supervise(ctx context.Context, r *Proc, name, agent string) {
 	defer close(r.done)
+	if s.OnPorts != nil {
+		defer s.OnPorts(name, nil)
+	}
 	var once sync.Once
 	up := func() { once.Do(func() { close(r.up) }) }
 	backoff := 500 * time.Millisecond
@@ -120,7 +155,7 @@ func (s *Supervisor) supervise(ctx context.Context, r *Proc, name, agent string)
 			return
 		}
 		started := time.Now()
-		err = s.once(ctx, cfg, up)
+		err = s.once(ctx, r, name, cfg, up)
 		if ctx.Err() != nil {
 			return
 		}
@@ -144,7 +179,7 @@ func (s *Supervisor) supervise(ctx context.Context, r *Proc, name, agent string)
 }
 
 // once runs one guest end until it ends.
-func (s *Supervisor) once(ctx context.Context, cfg spec.Relay, up func()) error {
+func (s *Supervisor) once(ctx context.Context, r *Proc, name string, cfg spec.Relay, up func()) error {
 	cmd := s.Cmd(ctx, cfg)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -175,6 +210,14 @@ func (s *Supervisor) once(ctx context.Context, cfg spec.Relay, up func()) error 
 			px.ServeConn(conn, cfg.Allow)
 		},
 		Ports: ports, Log: s.log(),
+		Session: func(dial func(int) (net.Conn, error)) {
+			r.mu.Lock()
+			r.dial = dial
+			r.mu.Unlock()
+		},
+	}
+	if s.OnPorts != nil {
+		h.OnPorts = func(ps []driver.ListenPort) { s.OnPorts(name, ps) }
 	}
 	if cfg.SSHSocket != "" {
 		h.SSH = func() (net.Conn, error) { return net.Dial("unix", cfg.SSHSocket) }
@@ -204,4 +247,28 @@ func (s *Supervisor) once(ctx context.Context, cfg spec.Relay, up func()) error 
 		err = fmt.Errorf("%w: %s", werr, strings.Join(lines, " / "))
 	}
 	return err
+}
+
+// PortsNews holds where a driver sends its sandboxes' news of what
+// listens in them (driver.SandboxPorts.OnPorts), set at any time.
+type PortsNews struct {
+	mu sync.Mutex
+	fn func(name string, ports []driver.ListenPort)
+}
+
+// Set sets where the news goes.
+func (n *PortsNews) Set(fn func(name string, ports []driver.ListenPort)) {
+	n.mu.Lock()
+	n.fn = fn
+	n.mu.Unlock()
+}
+
+// Send passes one sandbox's news on, if anything takes it.
+func (n *PortsNews) Send(name string, ports []driver.ListenPort) {
+	n.mu.Lock()
+	fn := n.fn
+	n.mu.Unlock()
+	if fn != nil {
+		fn(name, ports)
+	}
 }

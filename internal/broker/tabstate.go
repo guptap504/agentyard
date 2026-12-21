@@ -16,6 +16,7 @@ package broker
 import (
 	"context"
 	"fmt"
+	"net"
 	"slices"
 	"time"
 
@@ -320,4 +321,26 @@ func (b *Broker) isolationName(s *spec.Spec) string {
 		return iso
 	}
 	return config.IsolationVM
+}
+
+// DialPort connects to 127.0.0.1:port in a running agent's sandbox,
+// through its relay, for a forward the user opened: nothing in the
+// sandbox or the agent's settings changes.
+func (b *Broker) DialPort(ctx context.Context, addr string, port int) (net.Conn, error) {
+	b.mu.Lock()
+	a := b.agents[addr]
+	if a == nil || a.spec == nil {
+		b.mu.Unlock()
+		return nil, fmt.Errorf("no local agent %s", addr)
+	}
+	s := a.spec
+	b.mu.Unlock()
+	if b.unisolated(s) {
+		return nil, fmt.Errorf("%s runs on this machine without a sandbox: its port %d is on localhost already", addr, port)
+	}
+	sp, ok := b.vmOf(s).(driver.SandboxPorts)
+	if !ok {
+		return nil, fmt.Errorf("%s's sandbox can't be reached here (no relay into it)", addr)
+	}
+	return sp.DialPort(ctx, vmName(s), port)
 }

@@ -15,12 +15,21 @@
 //   - ssh: the agent's SSH agent socket (GuestSSH in the container), the
 //     daemon's filter in front of the user's keys; refused when the
 //     agent has no SSH keys.
+//   - ports: the guest's news of what listens on TCP inside, one JSON
+//     line (a []driver.ListenPort) at each change, on one stream the
+//     guest keeps open. The host can then dial any of them (port <n>)
+//     for a forward the user opens, without a published port.
+//
+// A smolvm VM has its socket, egress and published ports from smolvm
+// itself, so its relay carries only ports and port <n> (GuestPorts, over
+// `smolvm machine exec -i`).
 //
 // Each stream starts with one line naming what it is for.
 package relay
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -32,6 +41,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/ports"
 	"github.com/hashicorp/yamux"
 )
 
@@ -41,7 +52,15 @@ const (
 	KindEgress = "egress"
 	KindPort   = "port"
 	KindSSH    = "ssh"
+	KindPorts  = "ports"
 )
+
+// portsEvery is how often the guest looks at what listens (a scan of
+// /proc/net is a few reads).
+var portsEvery = time.Second
+
+// watchPorts is ports.Watch (tests replace it: off Linux it can't run).
+var watchPorts = ports.Watch
 
 // GuestSSH is where the container reaches its SSH agent
 // (sshagent.GuestSocket).
@@ -95,10 +114,31 @@ func Guest(ctx context.Context, rw io.ReadWriteCloser, sock, proxy string, log *
 	} else if log != nil {
 		log.Warn("relay: no SSH agent socket", "path", GuestSSH, "error", err)
 	}
+	return serveGuest(ctx, sess, log)
+}
+
+// GuestPorts is a VM's end of its relay: only what listens inside, and
+// the host's connections to it.
+func GuestPorts(ctx context.Context, rw io.ReadWriteCloser, log *slog.Logger) error {
+	sess, err := yamux.Client(rw, config(log))
+	if err != nil {
+		return err
+	}
+	defer sess.Close()
+	return serveGuest(ctx, sess, log)
+}
+
+// serveGuest sends the host what listens inside as it changes, and dials
+// each port the host opens a stream to, on loopback, until the session
+// ends.
+func serveGuest(ctx context.Context, sess *yamux.Session, log *slog.Logger) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	go func() {
 		<-ctx.Done()
 		sess.Close()
 	}()
+	go sendPorts(ctx, sess, log)
 	for {
 		st, err := sess.Accept()
 		if err != nil {
@@ -122,6 +162,28 @@ func Guest(ctx context.Context, rw io.ReadWriteCloser, sock, proxy string, log *
 			}
 			splice(st, c)
 		}()
+	}
+}
+
+// sendPorts watches what listens inside and writes each change to one
+// ports stream. Its own sockets (the egress proxy) aren't the sandbox's.
+func sendPorts(ctx context.Context, sess *yamux.Session, log *slog.Logger) {
+	st, err := sess.Open()
+	if err != nil {
+		return
+	}
+	defer st.Close()
+	if _, err := io.WriteString(st, KindPorts+"\n"); err != nil {
+		return
+	}
+	enc := json.NewEncoder(st)
+	err = watchPorts(ctx, portsEvery, os.Getpid(), func(ps []driver.ListenPort) {
+		if err := enc.Encode(ps); err != nil {
+			st.Close()
+		}
+	})
+	if err != nil && !errors.Is(err, context.Canceled) && log != nil {
+		log.Warn("relay: can't watch the ports listening here", "error", err)
 	}
 }
 
@@ -158,7 +220,13 @@ type Host struct {
 	SSH func() (net.Conn, error)
 	// Ports are host:guest pairs; the host side listens on loopback.
 	Ports [][2]int
-	Log   *slog.Logger
+	// OnPorts takes the guest's news of what listens inside (nil: none
+	// wanted).
+	OnPorts func([]driver.ListenPort)
+	// Session is told how to dial a port inside once the session is up,
+	// and nil once it ends.
+	Session func(dial func(port int) (net.Conn, error))
+	Log     *slog.Logger
 }
 
 // Serve runs the host end over rw until the session ends or ctx does.
@@ -174,6 +242,10 @@ func (h Host) Serve(ctx context.Context, rw io.ReadWriteCloser) error {
 		return err
 	}
 	defer sess.Close()
+	if h.Session != nil {
+		h.Session(func(port int) (net.Conn, error) { return dialGuest(sess, port) })
+		defer h.Session(nil)
+	}
 	var lns []net.Listener
 	var mu sync.Mutex
 	defer func() {
@@ -246,6 +318,18 @@ func (h Host) Serve(ctx context.Context, rw io.ReadWriteCloser) error {
 				splice(st, c)
 			case KindEgress:
 				h.Egress(st)
+			case KindPorts:
+				defer st.Close()
+				dec := json.NewDecoder(st)
+				for {
+					var ps []driver.ListenPort
+					if dec.Decode(&ps) != nil {
+						return
+					}
+					if h.OnPorts != nil {
+						h.OnPorts(ps)
+					}
+				}
 			case KindSSH:
 				if h.SSH == nil {
 					st.Close()
@@ -262,6 +346,19 @@ func (h Host) Serve(ctx context.Context, rw io.ReadWriteCloser) error {
 			}
 		}()
 	}
+}
+
+// dialGuest opens a stream to 127.0.0.1:port in the guest.
+func dialGuest(sess *yamux.Session, port int) (net.Conn, error) {
+	st, err := sess.Open()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := fmt.Fprintf(st, "%s %d\n", KindPort, port); err != nil {
+		st.Close()
+		return nil, err
+	}
+	return st, nil
 }
 
 // readHeader reads a stream's first line, byte by byte so nothing after

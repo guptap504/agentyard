@@ -251,7 +251,9 @@ func Run(ctx context.Context, o Options) error {
 	writer := &render.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Sources: srcs}}
 	bcfg := broker.Config{
 		Dir: o.Dir, Mesh: mesh, TZ: o.TZ, Options: o.Broker,
-		VM: vm, Rex: rex.New(rexOpts...), Templates: &template.Builder{VM: vm, Disk: check},
+		// Each running VM gets a ports relay (what listens in it, and
+		// forwards into it).
+		VM: &smolvm.Ports{CLI: vm, Log: lg, Ctx: ctx}, Rex: rex.New(rexOpts...), Templates: &template.Builder{VM: vm, Disk: check},
 		// rex: vm: each such agent's own Rex server, in its VM.
 		VMRex:   func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
 		Harness: writer,

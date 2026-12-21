@@ -20,9 +20,10 @@ var guestUsage = withHarnesses(`Usage (inside an agent VM; the harness runs thes
                                 relay one harness hook (JSON on stdin) to the broker; always exits 0
                                 ({other}'s hooks are translated, and print JSON)
   agentyard guest mcp            the a2a MCP server on stdio
-  agentyard guest relay [--proxy-port N]
-                                a dev container's end of its relay to the daemon, on stdio:
-                                the agent socket and the HTTPS proxy in, forwarded ports out
+  agentyard guest relay [--proxy-port N | --ports]
+                                a sandbox's end of its relay to the daemon, on stdio: the agent
+                                socket and the HTTPS proxy in, what listens here and forwarded
+                                ports out (--ports: a VM's, only those)
   agentyard guest connect HOST PORT
                                 ssh's ProxyCommand in a sandbox with no network of its own:
                                 a TCP connection on stdio, through the HTTPS proxy ($HTTPS_PROXY)
@@ -100,6 +101,7 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		return exitOK
 	case "relay":
 		port := spec.ContainerProxyPort
+		portsOnly := len(args) == 2 && args[1] == "--ports"
 		if len(args) == 3 && args[1] == "--proxy-port" {
 			if n, err := strconv.Atoi(args[2]); err == nil {
 				port = n
@@ -114,7 +116,11 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 			sock = guest.DefaultSock
 		}
 		rw := relay.Stdio{Reader: in, WriteCloser: nopWriteCloser{env.Stdout}, OnClose: in.Close}
-		if err := relay.Guest(ctx, rw, sock, fmt.Sprintf("127.0.0.1:%d", port), nil); err != nil {
+		run := func() error { return relay.Guest(ctx, rw, sock, fmt.Sprintf("127.0.0.1:%d", port), nil) }
+		if portsOnly {
+			run = func() error { return relay.GuestPorts(ctx, rw, nil) }
+		}
+		if err := run(); err != nil {
 			fmt.Fprintf(env.Stderr, "agentyard guest relay: %v\n", err)
 			return exitFail
 		}

@@ -245,6 +245,12 @@ func New(cfg Config) (*Broker, error) {
 		a.okRepo = &repoOK{Layer: s.Repo} // until Start loads the approved one
 		b.agents[s.Address()] = a
 	}
+	// What listens in a sandbox, from its relay (tabstate.go).
+	for _, d := range []driver.VM{cfg.VM, cfg.Container, cfg.GVisor} {
+		if sp, ok := d.(driver.SandboxPorts); ok {
+			sp.OnPorts(b.OnSandboxPorts)
+		}
+	}
 	return b, nil
 }
 

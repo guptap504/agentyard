@@ -22,6 +22,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"maps"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,9 +52,23 @@ type CLI struct {
 
 	once   sync.Once
 	relays *relay.Supervisor
+	news   relay.PortsNews
 }
 
-var _ driver.VM = (*CLI)(nil)
+var (
+	_ driver.VM           = (*CLI)(nil)
+	_ driver.SandboxPorts = (*CLI)(nil)
+)
+
+// OnPorts sets what takes the sandboxes' news of what listens in them,
+// from their relays.
+func (c *CLI) OnPorts(fn func(name string, ports []driver.ListenPort)) { c.news.Set(fn) }
+
+// DialPort connects to 127.0.0.1:port in the running sandbox, through its
+// relay: no published port needed.
+func (c *CLI) DialPort(ctx context.Context, name string, port int) (net.Conn, error) {
+	return c.sup().Dial(ctx, name, port)
+}
 
 const madeFile = "made"
 
@@ -336,7 +351,7 @@ func (c *CLI) sup() *relay.Supervisor {
 				}
 				return r, json.Unmarshal(b, &r)
 			},
-			Egress: c.Egress, Log: c.log(), Ctx: c.Ctx,
+			Egress: c.Egress, Log: c.log(), Ctx: c.Ctx, OnPorts: c.news.Send,
 		}
 	})
 	return c.relays

@@ -2,6 +2,7 @@ package relay
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/driver"
 )
 
 // echo serves ln, answering each line with prefix + the line.
@@ -164,5 +167,75 @@ func TestASecondGuestLeavesTheSocket(t *testing.T) {
 	}
 	if got := ask(t, "unix", sock, "SessionStart"); got != "first: SessionStart\n" {
 		t.Errorf("the running relay's socket: %q", got)
+	}
+}
+
+// A VM's relay (GuestPorts) carries only the guest's news of what listens
+// inside, as it changes, and the host's own connections to any of those
+// ports: a real TCP server "in the sandbox", dialled with no published
+// port.
+func TestRelayPorts(t *testing.T) {
+	devLn, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer devLn.Close()
+	go echo(devLn, "dev server: ")
+	devPort := devLn.Addr().(*net.TCPAddr).Port
+
+	news := make(chan []driver.ListenPort, 1)
+	old := watchPorts
+	watchPorts = func(ctx context.Context, _ time.Duration, skip int, fn func([]driver.ListenPort)) error {
+		if skip != os.Getpid() {
+			t.Errorf("the relay's own sockets aren't skipped: %d", skip)
+		}
+		for {
+			select {
+			case ps := <-news:
+				fn(ps)
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
+	defer func() { watchPorts = old }()
+
+	ctx := t.Context()
+	a, b := net.Pipe()
+	go GuestPorts(ctx, a, nil)
+	got := make(chan []driver.ListenPort, 4)
+	dials := make(chan func(int) (net.Conn, error), 4)
+	h := Host{OnPorts: func(ps []driver.ListenPort) { got <- ps }, Session: func(d func(int) (net.Conn, error)) { dials <- d }}
+	done := make(chan error, 1)
+	go func() { done <- h.Serve(ctx, b) }()
+
+	dial := <-dials
+	news <- []driver.ListenPort{{Port: devPort, Address: "127.0.0.1", PID: 7, Process: "vite"}}
+	select {
+	case ps := <-got:
+		if len(ps) != 1 || ps[0].Port != devPort || ps[0].Process != "vite" {
+			t.Fatalf("ports = %+v", ps)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no ports news")
+	}
+	c, err := dial(devPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintln(c, "GET /")
+	reply, _ := io.ReadAll(c)
+	if string(reply) != "dev server: GET /\n" {
+		t.Errorf("through the relay: %q", reply)
+	}
+	news <- []driver.ListenPort{}
+	if ps := <-got; len(ps) != 0 {
+		t.Errorf("after it closed: %+v", ps)
+	}
+	a.Close()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve didn't return")
+	}
+	if d := <-dials; d != nil {
+		t.Error("the session's dial outlived it")
 	}
 }

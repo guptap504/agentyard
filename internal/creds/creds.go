@@ -207,9 +207,18 @@ func FromEnv(h *harness.HostLogin, getenv func(string) string, run Runner) Sourc
 type HostFile struct {
 	Path string
 	Host *harness.HostLogin
+	// Run runs the harness's Renew command first, when it has one (nil:
+	// never).
+	Run Runner
 }
 
-func (f HostFile) Login(context.Context) (Login, error) {
+func (f HostFile) Login(ctx context.Context) (Login, error) {
+	if r := f.Host.Renew; len(r) > 0 && f.Run != nil {
+		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		out, _ := f.Run(rctx, r[0], r[1:]...) // failed: the login is read as it is
+		cancel()
+		clear(out)
+	}
 	if f.Host.ReadPath != nil { // a file it opens itself (a database)
 		if _, err := os.Stat(f.Path); errors.Is(err, fs.ErrNotExist) {
 			return Login{}, fmt.Errorf("%w: no %s%s", ErrNoLogin, f.Path, f.Host.Text.FileHint)
@@ -233,7 +242,7 @@ func (f HostFile) Login(context.Context) (Login, error) {
 // its login file in userHome if it has one; else its Keychain item.
 func Own(h *harness.HostLogin, getenv func(string) string, run Runner, goos, userHome string) Source {
 	if (goos != "darwin" || h.Keychain.Service == "") && h.File != "" && getenv(h.EnvFile) == "" {
-		return HostFile{Path: filepath.Join(userHome, filepath.FromSlash(h.File)), Host: h}
+		return HostFile{Path: filepath.Join(userHome, filepath.FromSlash(h.File)), Host: h, Run: run}
 	}
 	return FromEnv(h, getenv, run)
 }

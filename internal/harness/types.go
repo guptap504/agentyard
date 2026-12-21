@@ -464,6 +464,13 @@ type HostLogin struct {
 	// RefreshFor are the auth modes whose agents keep the daemon's
 	// refresh loop of this login running.
 	RefreshFor []string
+	// Renew is a host command (argv; [0] the harness's binary, found on
+	// the PATH) that refreshes File's login in place under the harness's
+	// own lock, run before File is read near the token's expiry; nil:
+	// none (only the user's own use of the harness refreshes it). Its
+	// output is discarded, and a failure only means the login is read as
+	// it is.
+	Renew []string
 }
 
 // Keychain is a macOS Keychain item.

@@ -283,3 +283,43 @@ func TestOwnWithoutKeychain(t *testing.T) {
 		t.Fatalf("login %v %v", l, err)
 	}
 }
+
+// A harness that keeps its login in a file on every OS (no Keychain item)
+// is read from that file on macOS too, after its Renew command runs.
+func TestOwnFileWithRenew(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".h"), 0o700)
+	os.WriteFile(filepath.Join(home, ".h", "login.json"), []byte(fakeAccess), 0o600)
+	var ran [][]string
+	run := func(_ context.Context, name string, args ...string) ([]byte, error) {
+		ran = append(ran, append([]string{name}, args...))
+		return []byte("a token the renewer printed\n"), nil
+	}
+	h := &harness.HostLogin{File: filepath.Join(".h", "login.json"), EnvFile: "X_LOGIN_FILE", Renew: []string{"h", "renew"},
+		Parse: func(b []byte) (harness.Login, error) { return harness.Login{AccessToken: string(b)}, nil }}
+	for _, goos := range []string{"darwin", "linux", "windows"} {
+		ran = nil
+		src := Own(h, func(string) string { return "" }, run, goos, home)
+		if _, ok := src.(HostFile); !ok {
+			t.Fatalf("%s: source %T, want the login file", goos, src)
+		}
+		l, err := src.Login(context.Background())
+		if err != nil || l.AccessToken != fakeAccess {
+			t.Errorf("%s: %v %v", goos, l, err)
+		}
+		if len(ran) != 1 || strings.Join(ran[0], " ") != "h renew" {
+			t.Errorf("%s: ran %v", goos, ran)
+		}
+	}
+	// One with a Keychain item is still read there on macOS.
+	h.Keychain.Service = "svc"
+	if _, ok := Own(h, func(string) string { return "" }, run, "darwin", home).(Keychain); !ok {
+		t.Error("a Keychain harness on macOS: want the Keychain")
+	}
+	// A failed renew reads the login as it is.
+	h.Keychain.Service = ""
+	fail := func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("no such binary") }
+	if l, err := Own(h, func(string) string { return "" }, fail, "linux", home).Login(context.Background()); err != nil || l.AccessToken != fakeAccess {
+		t.Errorf("after a failed renew: %v %v", l, err)
+	}
+}

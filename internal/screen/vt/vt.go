@@ -74,7 +74,8 @@ func parse(raw string, emit func(r rune, faint bool)) {
 
 // sgrFaint applies one SGR sequence to the faint flag: dim (2), bright
 // black (90), and grey 256-colour or truecolour foregrounds are faint;
-// reset, normal intensity and default foreground clear it.
+// reset, normal intensity and default foreground clear it. Background
+// colours change nothing.
 func sgrFaint(params string, faint bool) bool {
 	if params == "" {
 		params = "0"
@@ -98,6 +99,14 @@ func sgrFaint(params string, faint bool) bool {
 		case p == 38 && i+2 < len(ps) && ps[i+1] == 5:
 			faint = (ps[i+2] >= 240 && ps[i+2] <= 250) || ps[i+2] == 8
 			i += 2
+		case (p == 48 || p == 58) && i+1 < len(ps):
+			// A background or underline colour: its own parameters (a 2
+			// in them is no dim).
+			if ps[i+1] == 2 {
+				i += 4
+			} else if ps[i+1] == 5 {
+				i += 2
+			}
 		}
 	}
 	return faint

@@ -3,7 +3,7 @@ package vt
 import "testing"
 
 func TestLinesTellFaintFromTyped(t *testing.T) {
-	capt := "  \x1b[38;2;118;153;254m┃\x1b[38;2;128;128;128m  Ask anything\x1b[0m\n  ┃  \x1b[38;2;255;255;255mhello\x1b[2C!\n\n"
+	capt := "  \x1b[38;2;118;153;254m┃\x1b[38;2;128;128;128m  Ask anything\x1b[0m\n  ┃  \x1b[38;2;255;255;255m\x1b[48;2;32;32;32mhello\x1b[2C!\n\n"
 	ls := Lines(capt, 0)
 	if len(ls) != 4 {
 		t.Fatalf("%d lines", len(ls))

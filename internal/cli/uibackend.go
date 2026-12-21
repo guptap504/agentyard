@@ -563,6 +563,7 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 	for _, m := range f.Mounts {
 		s.Mounts = append(s.Mounts, ui.Mount{Path: m.Path, At: m.At, Writable: m.Writable})
 	}
+	s.SSHKeys, s.SSHHosts = f.SSH.Keys, f.SSH.Hosts
 	s.Isolation = f.Isolation
 	s.Layers, s.Python = f.Layers, detect.PyFlavorOf(f.Layers)
 	s.Toolchains = detect.ToolchainsOf(f.Layers, f.Init)
@@ -621,6 +622,11 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 		return err
 	}
 	u.Mounts = &mounts
+	sshCfg := config.SSH{Keys: s.SSHKeys, Hosts: s.SSHHosts}
+	if sshCfg.On() && len(sshCfg.Hosts) == 0 {
+		return errors.New("SSH: say which servers it may log in to with your keys, such as github.com")
+	}
+	u.SSH = &sshCfg
 	switch s.Permissions {
 	case "", config.PermSkip, config.PermDefault:
 		u.Permissions = &config.Permissions{Mode: s.Permissions}

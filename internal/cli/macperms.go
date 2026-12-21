@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"runtime"
 
 	"github.com/guptap504/agentyard/internal/macperm"
+	"github.com/guptap504/agentyard/internal/sshagent"
 )
 
 // macPermser is a daemon connection that asks macOS about permissions.
@@ -32,5 +35,33 @@ func (b *uiBackend) MacPermissions(ctx context.Context) (*macperm.Status, error)
 		}
 	}
 	st := macperm.About(ctx, macperm.App())
+	return &st, nil
+}
+
+// sshStatuser is a daemon connection that reports a machine's SSH agent.
+type sshStatuser interface {
+	SSH(ctx context.Context, host string, hosts []string) (*sshagent.Status, error)
+}
+
+// SSHStatus asks host's daemon (through this one): the SSH agent that
+// counts is the daemon's, the one that serves agents. With no daemon,
+// it's this process's, for this machine.
+func (b *uiBackend) SSHStatus(ctx context.Context, host string, hosts []string) (*sshagent.Status, error) {
+	if src, err := b.src(ctx); err == nil {
+		if sp, ok := src.(sshStatuser); ok {
+			st, err := sp.SSH(ctx, host, hosts)
+			if err != nil {
+				return nil, err
+			}
+			if st == nil {
+				return nil, errors.New("agentyard on " + cmp.Or(host, "this machine") + " is too old to share SSH keys: update it")
+			}
+			return st, nil
+		}
+	}
+	if host != "" {
+		return nil, errors.New("agentyard isn't running, so " + host + " can't be asked")
+	}
+	st := sshagent.Check(ctx, sshagent.Source(), hosts, sshagent.KnownHostsFiles(b.env.UserHome))
 	return &st, nil
 }

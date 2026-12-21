@@ -366,3 +366,33 @@ func TestMounts(t *testing.T) {
 		t.Error("a repo must not be able to mount host folders")
 	}
 }
+
+func TestSSH(t *testing.T) {
+	m, err := ParseMesh("mesh.yaml", []byte("projects:\n  a:\n    path: /a\n    ssh:\n      keys: [SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU]\n      hosts: [github.com]\n  b: { path: /b, ssh: null }\n"), "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Project("a").Overrides.SSH; !got.Set || !got.V.On() || got.V.Hosts[0] != "github.com" {
+		t.Errorf("ssh = %+v", got)
+	}
+	if got := m.Project("b").Overrides.SSH; !got.Set || got.V.On() {
+		t.Errorf("ssh: null = %+v", got)
+	}
+	for _, tc := range []struct{ yaml, want string }{
+		{"{ keys: [id_ed25519], hosts: [github.com] }", "is not a key fingerprint"},
+		{"{ keys: [SHA256:abcdefghijklmnopqrstu] }", "which servers it may log in to"},
+		{"{ keys: [SHA256:abcdefghijklmnopqrstu], hosts: [git@github.com] }", "is not a host name"},
+		{"{ key: [SHA256:abcdefghijklmnopqrstu] }", `unknown key "key"`},
+	} {
+		_, err := ParseMesh("mesh.yaml", []byte("projects:\n  a: { path: /a, ssh: "+tc.yaml+" }\n"), "/home/me")
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", tc.yaml, err, tc.want)
+		}
+	}
+	if _, err := ParseMesh("mesh.yaml", []byte("defaults:\n  ssh: { keys: [SHA256:abcdefghijklmnopqrstu], hosts: [github.com] }\n"), "/home/me"); err == nil {
+		t.Error("defaults may not give every agent SSH keys")
+	}
+	if rs, err := ParseRepoSpec("s.yaml", []byte("access:\n  ssh: { keys: [SHA256:abcdefghijklmnopqrstu], hosts: [github.com] }\n")); err == nil && rs.Layer.SSH.Set {
+		t.Error("a repo must not be able to use the user's SSH keys")
+	}
+}

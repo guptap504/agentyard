@@ -11,6 +11,7 @@ import {
   FileText,
   FolderSymlink,
   FolderTree,
+  KeyRound,
   Gauge,
   Globe,
   Hand,
@@ -41,6 +42,7 @@ import type { Machine, Settings } from "@/lib/api";
 import { Chips, Combo, ErrorBox, Note, OptionSelect, PickChips, Row, Section, type Opt } from "./fields";
 import { McpServers } from "./McpServers";
 import { Mounts } from "./Mounts";
+import { SSHAccess } from "./SSHAccess";
 import { AuthPicker, HarnessSelect, IsolationPicker, ModelPicker, harnessNeedsVM } from "./setup";
 
 const LIFECYCLE: Opt[] = [
@@ -236,6 +238,24 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
           }
         >
           <Mounts value={st.mounts ?? []} onChange={up("mounts")} where={st.host ?? ""} />
+        </Row>
+        <Row
+          group
+          label="SSH"
+          icon={KeyRound}
+          disabled={vmLess && "With no isolation it uses your SSH keys and settings directly."}
+          hint="Lets it push and pull with git over SSH, using keys from your SSH agent without copying them in."
+        >
+          <SSHAccess
+            keys={st.ssh_keys ?? []}
+            hosts={st.ssh_hosts ?? []}
+            onChange={(k, h) => {
+              up("ssh_keys")(k);
+              up("ssh_hosts")(h);
+            }}
+            host={st.host ?? ""}
+            os={machine.os}
+          />
         </Row>
         <Row group label="Ports" icon={SquareTerminal} disabled={vmLess && VM_ONLY} hint="Forwarded from this computer into the VM: 8080, or host:guest such as 5433:5432.">
           <Chips values={st.ports ?? []} onChange={up("ports")} placeholder="8080 or 5433:5432" check={portProblem} label="Ports" />

@@ -179,9 +179,13 @@ type Settings struct {
 	Remote      bool     `json:"remote"` // on another host that can't be reached to set it
 	Host        string   `json:"host"`   // the machine it's on and configured on ("" = this one)
 
-	Reads        []string    `json:"reads"`  // projects mounted read-only at /peers/<name>
-	Mounts       []Mount     `json:"mounts"` // folders of its machine, shared into its sandbox
-	Ports        []string    `json:"ports"`  // "host:guest" or "port"
+	Reads  []string `json:"reads"`  // projects mounted read-only at /peers/<name>
+	Mounts []Mount  `json:"mounts"` // folders of its machine, shared into its sandbox
+	// SSHKeys are the fingerprints of the user's SSH keys it may use, for
+	// logins to SSHHosts, through agentyard (none: SSH is off).
+	SSHKeys      []string    `json:"ssh_keys"`
+	SSHHosts     []string    `json:"ssh_hosts"`
+	Ports        []string    `json:"ports"` // "host:guest" or "port"
 	Instructions string      `json:"instructions"`
 	Permissions  string      `json:"permissions"` // "" (skip) | skip | default | allow
 	Allow        []string    `json:"allow"`       // tool rules, for allow
@@ -306,7 +310,7 @@ func settingsOf(s ui.Settings) Settings {
 		Egress: s.Egress, Init: s.Init, Remote: s.Remote, Host: s.Host,
 		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow,
 		MCP: []MCPServer{}, Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Layers: s.Layers, Python: s.Python, Toolchains: s.Toolchains,
-		Mounts: []Mount{}}
+		Mounts: []Mount{}, SSHKeys: orEmpty(s.SSHKeys), SSHHosts: orEmpty(s.SSHHosts)}
 	for _, m := range s.MCP {
 		out.MCP = append(out.MCP, MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
 	}
@@ -321,7 +325,8 @@ func (s Settings) tui() ui.Settings {
 		Inbound: s.Inbound, IdleTimeout: s.IdleTimeout, Approval: s.Approval, CPUs: s.CPUs, Memory: s.Memory,
 		Egress: s.Egress, Init: s.Init, Remote: s.Remote, Host: s.Host,
 		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow,
-		Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Python: s.Python, Toolchains: s.Toolchains}
+		Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Python: s.Python, Toolchains: s.Toolchains,
+		SSHKeys: s.SSHKeys, SSHHosts: s.SSHHosts}
 	for _, m := range s.MCP {
 		out.MCP = append(out.MCP, ui.MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
 	}
@@ -361,4 +366,27 @@ type Dirs struct {
 type Dir struct {
 	Name string `json:"name"`
 	Git  bool   `json:"git"`
+}
+
+// SSHStatus is a machine's SSH agent and the keys in it (public parts),
+// and whether each host asked about has a known host key.
+type SSHStatus struct {
+	Agent string          `json:"agent"` // "" for none
+	Error string          `json:"error"`
+	Keys  []SSHKey        `json:"keys"`
+	Known map[string]bool `json:"known"`
+}
+
+// SSHKey is one key in the SSH agent.
+type SSHKey struct {
+	Fingerprint string `json:"fingerprint"`
+	Type        string `json:"type"`
+	Comment     string `json:"comment"`
+}
+
+func orEmpty(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }

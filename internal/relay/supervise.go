@@ -176,6 +176,9 @@ func (s *Supervisor) once(ctx context.Context, cfg spec.Relay, up func()) error 
 		},
 		Ports: ports, Log: s.log(),
 	}
+	if cfg.SSHSocket != "" {
+		h.SSH = func() (net.Conn, error) { return net.Dial("unix", cfg.SSHSocket) }
+	}
 	served := make(chan error, 1)
 	go func() { served <- h.Serve(ctx, Stdio{Reader: stdout, WriteCloser: stdin}) }()
 	go func() {

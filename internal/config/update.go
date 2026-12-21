@@ -45,6 +45,7 @@ type ProjectUpdate struct {
 
 	Reads        *[]string // reads: projects mounted read-only at /peers/<name>
 	Mounts       *[]Mount  // mounts: this machine's folders in the sandbox
+	SSH          *SSH      // ssh: keys and hosts; no keys removes it
 	Ports        *[]string // ports: "host:guest" or "port", written as [a, b]
 	Instructions *string   // instructions: added to the agent's brief
 	// Permissions: skip | default, or allow with rules; Mode "" removes it.
@@ -71,6 +72,7 @@ type ProjectFields struct {
 
 	Reads, Ports []string
 	Mounts       []Mount
+	SSH          SSH
 	Instructions string
 	Permissions  *Permissions // nil: not set (skip applies)
 	MCP          map[string]MCPServer
@@ -85,7 +87,7 @@ type ProjectFields struct {
 const entryWidth = 80
 
 // updateKeys are the entry keys ProjectUpdate edits.
-var updateKeys = []string{"harness", "model", "description", "lifecycle", "inbound", "idle_timeout", "approval_required", "cpus", "memory", "egress", "init", "layers", "reads", "mounts", "ports", "instructions", "permissions", "mcp"}
+var updateKeys = []string{"harness", "model", "description", "lifecycle", "inbound", "idle_timeout", "approval_required", "cpus", "memory", "egress", "init", "layers", "reads", "mounts", "ssh", "ports", "instructions", "permissions", "mcp"}
 
 // UpdateProject applies u to the mesh.yaml entry of the local project name
 // (name or name@local). It refuses an unknown name, an orchestrator, and a
@@ -200,6 +202,9 @@ func ProjectEntry(path, home, name string) (ProjectFields, error) {
 	}
 	if o.Mounts.Set {
 		f.Mounts = append([]Mount{}, o.Mounts.V...)
+	}
+	if o.SSH.Set {
+		f.SSH = o.SSH.V
 	}
 	if o.Ports.Set {
 		for _, pt := range o.Ports.V {
@@ -319,6 +324,15 @@ func (u ProjectUpdate) apply(entry *yaml.Node) bool {
 			changed = deleteMapKey(entry, "mounts") || changed
 		} else {
 			changed = setNode(entry, "mounts", mountsNode(*u.Mounts)) || changed
+		}
+	}
+	if u.SSH != nil {
+		if !u.SSH.On() {
+			changed = deleteMapKey(entry, "ssh") || changed
+		} else {
+			m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			m.Content = append(m.Content, scalar("keys"), seqNode(u.SSH.Keys, 0), scalar("hosts"), seqNode(u.SSH.Hosts, yaml.FlowStyle))
+			changed = setNode(entry, "ssh", m) || changed
 		}
 	}
 	if u.Ports != nil {

@@ -306,7 +306,7 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 	}
 	b.mu.Unlock()
 	for _, s := range socks {
-		if err := b.listenAgent(s[0], s[1]); err != nil {
+		if err := b.listenAgent(s[0], s[1], true); err != nil {
 			b.mu.Lock()
 			b.audit(audit.Entry{Kind: "listen_failed", Agent: s[0], Detail: map[string]any{"error": err.Error()}})
 			b.mu.Unlock()
@@ -336,9 +336,11 @@ func (b *Broker) pruneLocked() {
 		}
 		delete(b.agents, addr)
 		delete(b.live, addr)
-		if l := b.listeners[addr]; l != nil {
-			l.Close() // nothing runs it any more; a re-add opens a new one
-			delete(b.listeners, addr)
+		for _, k := range []string{addr, addr + sshListener} {
+			if l := b.listeners[k]; l != nil {
+				l.Close() // nothing runs it any more; a re-add opens a new one
+				delete(b.listeners, k)
+			}
 		}
 		b.audit(audit.Entry{Kind: "agent_forgotten", Agent: addr})
 	}

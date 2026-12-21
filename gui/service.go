@@ -531,6 +531,20 @@ func (s *Service) MacPermissions() (*MacPermissions, error) {
 		Accessibility: st.Accessibility, ScreenRecording: st.ScreenRecording, Error: st.Error}, nil
 }
 
+// SSHStatus is host's ("" this machine's) SSH agent and its keys, and
+// whether hosts have known host keys: for an agent's SSH setting.
+func (s *Service) SSHStatus(host string, hosts []string) (*SSHStatus, error) {
+	st, err := s.b.SSHStatus(s.ctx, host, hosts)
+	if st == nil || err != nil {
+		return nil, err
+	}
+	out := &SSHStatus{Agent: st.Agent, Error: st.Error, Keys: []SSHKey{}, Known: st.Known}
+	for _, k := range st.Keys {
+		out.Keys = append(out.Keys, SSHKey{Fingerprint: k.Fingerprint, Type: k.Type, Comment: k.Comment})
+	}
+	return out, nil
+}
+
 // RevealInFinder selects path in a Finder window (macOS), so it can be
 // dragged into a System Settings list.
 func (s *Service) RevealInFinder(path string) error {

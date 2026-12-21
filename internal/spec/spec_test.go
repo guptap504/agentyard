@@ -717,3 +717,41 @@ func TestReservedMountPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestSSHIsPlanned(t *testing.T) {
+	mesh := `
+projects:
+  a: { path: $ROOT/a, ssh: { keys: [SHA256:abcdefghijklmnopqrstu], hosts: [github.com] } }
+  b: { path: $ROOT/b, isolation: none, ssh: { keys: [SHA256:abcdefghijklmnopqrstu], hosts: [github.com] } }
+  c: { path: $ROOT/c }
+`
+	m, _ := setup(t, mesh, map[string]string{"a": "", "b": "", "c": ""})
+	a := mustResolve(t, m, "a")
+	if !slices.Contains(a.Egress, "github.com") {
+		t.Errorf("egress = %v: an SSH host must be reachable", a.Egress)
+	}
+	env := Env{Dir: testpath.Abs("/sm"), TZ: "UTC"}
+	p, err := PlanSpawn(a, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := testpath.Unix(p.Instance.Recreate[1].String())
+	for _, want := range []string{testpath.Unix(a.SSHSocketPath(env.Dir)) + ":" + SSHGuestSocket, "SSH_AUTH_SOCK=" + SSHGuestSocket, "GIT_SSH_COMMAND=", "--allow-host github.com"} {
+		if !strings.Contains(c, want) {
+			t.Errorf("create lacks %q: %s", want, c)
+		}
+	}
+	if !a.UsesSSH(IsolationVM) || mustResolve(t, m, "b").UsesSSH(IsolationNone) || mustResolve(t, m, "c").UsesSSH(IsolationVM) {
+		t.Error("UsesSSH")
+	}
+	pc, err := PlanSpawn(mustResolve(t, m, "c"), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := pc.Instance.Recreate[1].String(); strings.Contains(c, "ssh") {
+		t.Errorf("c has SSH: %s", c)
+	}
+	if cfg := SSHConfig(true); !strings.Contains(cfg, "ProxyCommand "+guestBinary+" guest connect %h %p") || !strings.Contains(cfg, "StrictHostKeyChecking yes") || strings.Contains(SSHConfig(false), "ProxyCommand") {
+		t.Errorf("config:\n%s", cfg)
+	}
+}

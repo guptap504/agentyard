@@ -345,6 +345,9 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 		return
 	}
 	rep.OK(progress.StepRender, "rendered "+s.Harness+"'s config into "+config.AbbrevPath(s.StateDir(b.cfg.Dir), b.mesh().Home), map[string]any{"files": len(p.Render), "created": created})
+	if err = b.renderSSH(s, p, rep); err != nil {
+		return
+	}
 	// 5. Rex: the agent window in the project's session.
 	rep.Begin(progress.StepRex)
 	envelope := ""

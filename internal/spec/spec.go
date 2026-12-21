@@ -70,7 +70,11 @@ type Spec struct {
 	// sandbox (Path expanded; one that's missing is left out, with a
 	// warning). An agent with no isolation has no sandbox: it reaches them
 	// at their own paths.
-	Mounts    []config.Mount  `json:"mounts"`
+	Mounts []config.Mount `json:"mounts"`
+	// SSH is which of the user's SSH keys it may use, for which hosts,
+	// through the daemon (off for workers and agents with no isolation,
+	// which use the user's SSH directly). Its hosts join Egress.
+	SSH       config.SSH      `json:"ssh"`
 	Windows   []config.Window `json:"windows"`
 	Rex       string          `json:"rex"`  // config.RexHost or config.RexVM: where the session lives
 	Tabs      string          `json:"tabs"` // config.TabsVM or config.TabsHost: what a plain new tab runs (rex: host)
@@ -384,6 +388,16 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 	s.Ports = union(s, layers, "ports", func(l *config.Layer) config.Opt[[]config.Port] { return l.Ports },
 		func(p config.Port) string { return fmt.Sprint(p.Host) }, true)
 	s.Reads = orEmpty(get(s, layers, "reads", func(l *config.Layer) config.Opt[[]string] { return l.Reads }))
+	s.SSH = get(s, layers, "ssh", func(l *config.Layer) config.Opt[config.SSH] { return l.SSH })
+	if s.SSH.Keys == nil {
+		s.SSH.Keys = []string{}
+	}
+	if s.SSH.Hosts == nil {
+		s.SSH.Hosts = []string{}
+	}
+	if s.SSH.On() {
+		s.Egress = dedupe(append(s.Egress, s.SSH.Hosts...))
+	}
 	s.Mounts = []config.Mount{}
 	for _, mt := range get(s, layers, "mounts", func(l *config.Layer) config.Opt[[]config.Mount] { return l.Mounts }) {
 		p, err := config.ExpandPath(mt.Path, m.Home)

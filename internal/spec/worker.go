@@ -87,6 +87,45 @@ func (s *Spec) VMName() string {
 	return s.Name + "-agent"
 }
 
+// SSHSocketPath is the agent's SSH agent socket: the daemon's filter in
+// front of the user's keys, bridged in at SSHGuestSocket.
+func (s *Spec) SSHSocketPath(dir string) string {
+	return filepath.Join(dir, "agents", s.Name+".ssh.sock")
+}
+
+// UsesSSH reports whether the agent gets the user's SSH keys: it has
+// some, and a sandbox (with none it uses the user's SSH itself), and it
+// isn't a worker.
+func (s *Spec) UsesSSH(isolation string) bool {
+	return s.SSH.On() && s.Task == "" && isolation != IsolationNone
+}
+
+// SSHGuestSocket is where a sandbox reaches its SSH agent
+// (sshagent.GuestSocket, relay.GuestSSH).
+const SSHGuestSocket = "/run/agentyard-ssh.sock"
+
+// SSHEnv is the sandbox environment that points ssh and git at the
+// agent's SSH agent and its config (/state/ssh, written at each start).
+func SSHEnv() []string {
+	return []string{"SSH_AUTH_SOCK=" + SSHGuestSocket, "GIT_SSH_COMMAND=ssh -F /state/ssh/config"}
+}
+
+// SSHConfig is the agent's /state/ssh/config: the agent socket, the
+// known hosts agentyard wrote, no agent forwarding; proxied (gVisor, dev
+// containers) goes out through its HTTPS proxy.
+func SSHConfig(proxied bool) string {
+	c := "# agentyard: your SSH keys, used through agentyard (they aren't in this sandbox)\n" +
+		"Host *\n" +
+		"  IdentityAgent " + SSHGuestSocket + "\n" +
+		"  UserKnownHostsFile /state/ssh/known_hosts\n" +
+		"  StrictHostKeyChecking yes\n" +
+		"  ForwardAgent no\n"
+	if proxied {
+		c += "  ProxyCommand " + guestBinary + " guest connect %h %p\n"
+	}
+	return c
+}
+
 // SocketPath is the agent's socket on the host.
 func (s *Spec) SocketPath(dir string) string {
 	if s.Task != "" {

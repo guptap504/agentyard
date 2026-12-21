@@ -145,6 +145,9 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 			}
 			kv.line("folders", strings.Join(ms, ", "))
 		}
+		if s.SSH.On() {
+			kv.line("ssh", fmt.Sprintf("%d of your SSH keys, for %s (through agentyard; the keys stay on this machine)", len(s.SSH.Keys), strings.Join(s.SSH.Hosts, ", ")))
+		}
 	}
 
 	fmt.Fprintf(w, "\ntoolchain  template %s\n", o.Template.Hash)

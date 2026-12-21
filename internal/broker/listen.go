@@ -31,7 +31,7 @@ func (b *Broker) ListenAgents(ctx context.Context) error {
 	agents := b.agentList()
 	b.mu.Unlock()
 	for _, a := range agents {
-		if err := b.listenAgent(a.addr, a.spec.Name); err != nil {
+		if err := b.listenAgent(a.addr, a.spec.Name, true); err != nil {
 			b.closeListeners()
 			return err
 		}
@@ -46,9 +46,10 @@ func (b *Broker) ListenAgents(ctx context.Context) error {
 	return nil
 }
 
-// listenAgent opens one agent's socket, if the broker listens and it has
-// none yet. Called without the lock.
-func (b *Broker) listenAgent(addr, name string) error {
+// listenAgent opens one agent's socket, and (withSSH: not a worker) its
+// SSH agent socket, if the broker listens and it has none yet. Called
+// without the lock.
+func (b *Broker) listenAgent(addr, name string, withSSH bool) error {
 	b.mu.Lock()
 	ctx := b.listenCtx
 	_, open := b.listeners[addr]
@@ -63,15 +64,39 @@ func (b *Broker) listenAgent(addr, name string) error {
 		return fmt.Errorf("agent socket for %s: %w", addr, err)
 	}
 	_ = os.Chmod(path, 0o600)
+	// Its SSH agent socket: the user's keys it may use, if any (the
+	// policy is read for each connection, so it's always there).
+	var sshLn net.Listener
+	if withSSH {
+		sshPath := SSHSocketPath(b.cfg.Dir, name)
+		_ = os.Remove(sshPath)
+		if sshLn, err = net.Listen("unix", sshPath); err != nil {
+			ln.Close()
+			return fmt.Errorf("SSH agent socket for %s: %w", addr, err)
+		}
+		_ = os.Chmod(sshPath, 0o600)
+	}
 	b.mu.Lock()
 	if b.listeners == nil {
 		b.listeners = map[string]net.Listener{}
 	}
 	b.listeners[addr] = ln
+	if sshLn != nil {
+		b.listeners[addr+sshListener] = sshLn
+	}
 	b.mu.Unlock()
 	go b.serveAgent(ctx, addr, ln)
+	if sshLn != nil {
+		go b.serveSSH(addr, sshLn)
+	}
 	return nil
 }
+
+// sshListener keys an agent's SSH socket in listeners.
+const sshListener = "\x00ssh"
+
+// SSHSocketPath is an agent's SSH agent socket (spec.Spec.SSHSocketPath).
+func SSHSocketPath(dir, name string) string { return filepath.Join(dir, "agents", name+".ssh.sock") }
 
 // closeListeners closes every agent socket, and returns once they're
 // closed (and their files unlinked), so a new daemon can bind the same

@@ -60,6 +60,8 @@ const blank = (): Settings =>
     host: "",
     reads: [],
     mounts: [],
+    ssh_keys: [],
+    ssh_hosts: [],
     ports: [],
     instructions: "",
     permissions: "",

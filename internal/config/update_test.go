@@ -612,3 +612,24 @@ func TestUpdateProjectMounts(t *testing.T) {
 		t.Errorf("clearing mounts didn't give back the file:\n%s", data)
 	}
 }
+
+func TestUpdateProjectSSH(t *testing.T) {
+	path := writeMesh(t, updateMesh)
+	s := SSH{Keys: []string{"SHA256:abcdefghijklmnopqrstu"}, Hosts: []string{"github.com", "gitlab.com"}}
+	if err := UpdateProject(path, home, "docs", ProjectUpdate{SSH: &s}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ProjectEntry(path, home, "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.SSH, s) {
+		t.Errorf("ssh = %+v", got.SSH)
+	}
+	if err := UpdateProject(path, home, "docs", ProjectUpdate{SSH: &SSH{}}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != updateMesh {
+		t.Errorf("turning SSH off didn't give back the file:\n%s", data)
+	}
+}

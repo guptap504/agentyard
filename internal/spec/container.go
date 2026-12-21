@@ -108,9 +108,10 @@ type ContainerPlan struct {
 // connects (the driver reads it at each start).
 type Relay struct {
 	Container string        `json:"container"`
-	Socket    string        `json:"socket"` // the agent's socket on the host
-	Allow     []string      `json:"allow"`  // the egress allowlist
-	Ports     []config.Port `json:"ports"`  // host:guest, on loopback
+	Socket    string        `json:"socket"`               // the agent's socket on the host
+	SSHSocket string        `json:"ssh_socket,omitempty"` // its SSH agent socket on the host, when it uses SSH keys
+	Allow     []string      `json:"allow"`                // the egress allowlist
+	Ports     []config.Port `json:"ports"`                // host:guest, on loopback
 	ProxyPort int           `json:"proxy_port"`
 }
 
@@ -483,12 +484,21 @@ func sandboxEnv(s *Spec, env Env, tools []toollayer.Layer, name string) map[stri
 		"NODE_USE_ENV_PROXY": "1", "NODE_EXTRA_CA_CERTS": ContainerTrust + "/ca.pem",
 		"SSL_CERT_FILE": bundle, "REQUESTS_CA_BUNDLE": bundle, "CURL_CA_BUNDLE": bundle, "GIT_SSL_CAINFO": bundle, "CARGO_HTTP_CAINFO": bundle,
 	})
+	if s.UsesSSH(IsolationContainer) {
+		for _, e := range SSHEnv() {
+			k, v, _ := strings.Cut(e, "=")
+			cenv[k] = v
+		}
+	}
 	return cenv
 }
 
 // sandboxRelay is what the daemon's end of a sandbox's relay connects.
 func sandboxRelay(s *Spec, env Env, name string) Relay {
 	r := Relay{Container: name, Socket: s.SocketPath(env.Dir), Allow: dedupe(append([]string{claudeAPIHost}, s.Egress...)), Ports: s.Ports, ProxyPort: ContainerProxyPort}
+	if s.UsesSSH(IsolationContainer) { // gVisor's too: neither is none
+		r.SSHSocket = s.SSHSocketPath(env.Dir)
+	}
 	if r.Ports == nil {
 		r.Ports = []config.Port{}
 	}

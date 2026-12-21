@@ -523,6 +523,14 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		create = append(create, "-p", port.String())
 	}
 	create = append(create, "--mount-socket", s.SocketPath(env.Dir)+":/run/agentyard.sock")
+	if s.UsesSSH(IsolationVM) {
+		// The user's SSH keys, through the daemon's filter; the VM
+		// reaches the SSH hosts directly (they're in --allow-host).
+		create = append(create, "--mount-socket", s.SSHSocketPath(env.Dir)+":"+SSHGuestSocket)
+		for _, e := range SSHEnv() {
+			create = append(create, "-e", e)
+		}
+	}
 	for _, c := range p.Credentials {
 		name := credName(c.Env)
 		if agy {

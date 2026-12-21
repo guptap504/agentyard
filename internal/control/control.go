@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/guptap504/agentyard/internal/sshagent"
 	"io"
 	"net"
 	"path/filepath"
@@ -363,6 +364,11 @@ type MachineParams struct {
 	// MacPerms: also ask macOS what agents without isolation may do (this
 	// machine only; a daemon without it leaves MachineInfo.MacPerms nil).
 	MacPerms bool `json:"mac_perms,omitempty"`
+	// SSH: also list the keys in this account's SSH agent, and say
+	// whether SSHHosts have known host keys (MachineInfo.SSH; nil from a
+	// daemon without it).
+	SSH      bool     `json:"ssh,omitempty"`
+	SSHHosts []string `json:"ssh_hosts,omitempty"`
 }
 
 // MachineInfo is what the setup forms show about a machine.
@@ -380,6 +386,9 @@ type MachineInfo struct {
 	// MacPerms is macOS's Screen Recording and Accessibility for agents
 	// without isolation, asked for with MachineParams.MacPerms.
 	MacPerms *macperm.Status `json:"mac_perms,omitempty"`
+	// SSH is the machine's SSH agent and keys, asked for with
+	// MachineParams.SSH.
+	SSH *sshagent.Status `json:"ssh,omitempty"`
 }
 
 // Resetter is a daemon that can forget an agent's tasks before `agentyard
@@ -897,6 +906,14 @@ func (c *Client) MacPerms(ctx context.Context) (*macperm.Status, error) {
 	var r MachineInfo
 	err := c.call(ctx, MethodMachine, MachineParams{MacPerms: true}, &r)
 	return r.MacPerms, err
+}
+
+// SSH asks host's daemon ("" this one's) for its SSH agent's keys, and
+// whether hosts have known host keys. nil: that daemon predates it.
+func (c *Client) SSH(ctx context.Context, host string, hosts []string) (*sshagent.Status, error) {
+	var r MachineInfo
+	err := c.call(ctx, MethodMachine, MachineParams{Host: host, SSH: true, SSHHosts: hosts}, &r)
+	return r.SSH, err
 }
 
 // Tabs runs a tab action; out is a *wire.TabsResult (read) or *wire.Tab.

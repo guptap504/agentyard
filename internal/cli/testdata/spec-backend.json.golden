@@ -54,6 +54,10 @@
     "ports": [],
     "reads": [],
     "mounts": [],
+    "ssh": {
+      "keys": [],
+      "hosts": []
+    },
     "windows": [
       {
         "name": "nvim",

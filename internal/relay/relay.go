@@ -12,6 +12,9 @@
 //     by the daemon's swap proxy with the agent's allowlist.
 //   - port <n>: a forwarded port, opened by the host's listener, dialled
 //     to 127.0.0.1:<n> in the container.
+//   - ssh: the agent's SSH agent socket (GuestSSH in the container), the
+//     daemon's filter in front of the user's keys; refused when the
+//     agent has no SSH keys.
 //
 // Each stream starts with one line naming what it is for.
 package relay
@@ -37,7 +40,12 @@ const (
 	KindHook   = "hook"
 	KindEgress = "egress"
 	KindPort   = "port"
+	KindSSH    = "ssh"
 )
+
+// GuestSSH is where the container reaches its SSH agent
+// (sshagent.GuestSocket).
+var GuestSSH = "/run/agentyard-ssh.sock"
 
 func config(log *slog.Logger) *yamux.Config {
 	c := yamux.DefaultConfig()
@@ -76,6 +84,14 @@ func Guest(ctx context.Context, rw io.ReadWriteCloser, sock, proxy string, log *
 	defer egress.Close()
 	go forward(hook, sess, KindHook)
 	go forward(egress, sess, KindEgress)
+	_ = os.Remove(GuestSSH)
+	if sshLn, err := net.Listen("unix", GuestSSH); err == nil {
+		_ = os.Chmod(GuestSSH, 0o666)
+		defer sshLn.Close()
+		go forward(sshLn, sess, KindSSH)
+	} else if log != nil {
+		log.Warn("relay: no SSH agent socket", "path", GuestSSH, "error", err)
+	}
 	go func() {
 		<-ctx.Done()
 		sess.Close()
@@ -135,6 +151,8 @@ type Host struct {
 	Hook func() (net.Conn, error)
 	// Egress serves one connection to the agent's HTTPS proxy.
 	Egress func(net.Conn)
+	// SSH dials the agent's SSH agent socket (nil: it has none).
+	SSH func() (net.Conn, error)
 	// Ports are host:guest pairs; the host side listens on loopback.
 	Ports [][2]int
 	Log   *slog.Logger
@@ -225,6 +243,17 @@ func (h Host) Serve(ctx context.Context, rw io.ReadWriteCloser) error {
 				splice(st, c)
 			case KindEgress:
 				h.Egress(st)
+			case KindSSH:
+				if h.SSH == nil {
+					st.Close()
+					return
+				}
+				c, err := h.SSH()
+				if err != nil {
+					st.Close()
+					return
+				}
+				splice(st, c)
 			default:
 				st.Close()
 			}

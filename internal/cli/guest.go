@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -22,6 +23,9 @@ const guestUsage = `Usage (inside an agent VM; the harness runs these, not you):
   agentyard guest relay [--proxy-port N]
                                 a dev container's end of its relay to the daemon, on stdio:
                                 the agent socket and the HTTPS proxy in, forwarded ports out
+  agentyard guest connect HOST PORT
+                                ssh's ProxyCommand in a sandbox with no network of its own:
+                                a TCP connection on stdio, through the HTTPS proxy ($HTTPS_PROXY)
   agentyard guest reclaim DIR...  (on the host, in rootless Docker's user namespace) give a
                                 stopped agent's files back to this user
   agentyard guest launch [--cd DIR] [--env-file F] [--env K=V]... -- [CMD...]
@@ -45,6 +49,16 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		harness, ev := hookArgs(args[1:])
 		// An unknown harness is relayed as Claude's: a hook never fails.
 		guest.Hook(ctx, guest.HookOptions{Event: ev, Harness: harness, Stdin: env.Stdin, Stdout: env.Stdout, Stderr: env.Stderr, Getenv: env.Getenv, Start: start})
+		return exitOK
+	case "connect":
+		if len(args) != 3 {
+			fmt.Fprint(env.Stderr, guestUsage)
+			return exitUsage
+		}
+		if err := guest.Connect(ctx, cmp.Or(env.Getenv("HTTPS_PROXY"), env.Getenv("https_proxy")), args[1], args[2], env.Stdin, env.Stdout); err != nil {
+			fmt.Fprintln(env.Stderr, "agentyard guest connect:", err)
+			return exitFail
+		}
 		return exitOK
 	case "mcp":
 		in, ok := env.Stdin.(io.ReadCloser)

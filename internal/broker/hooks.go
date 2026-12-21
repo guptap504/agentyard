@@ -224,6 +224,9 @@ func (b *Broker) brief(a *agent) string {
 	if f := mountsBrief(s.Mounts, host); f != "" {
 		w.WriteString(f)
 	}
+	if !host && s.UsesSSH(spec.IsolationVM) {
+		fmt.Fprintf(&w, " Git over SSH to %s works with the user's SSH keys, through agentyard: the keys aren't in this sandbox, and each use is shown to the user. For ssh itself, use ssh -F /state/ssh/config.", strings.Join(s.SSH.Hosts, ", "))
+	}
 	if len(peers) == 0 {
 		w.WriteString(" You have no peers, so there's no one to delegate to.")
 		return w.String()

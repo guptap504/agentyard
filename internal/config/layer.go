@@ -56,6 +56,7 @@ type Layer struct {
 	Ports        Opt[[]Port]
 	Reads        Opt[[]string] // mesh.yaml only; see the field table
 	Mounts       Opt[[]Mount]  // a mesh.yaml entry only: folders from this machine
+	SSH          Opt[SSH]      // a mesh.yaml entry only: the user's SSH keys it may use
 
 	// repo spec `windows:`
 	Windows Opt[[]Window]
@@ -130,6 +131,17 @@ type Mount struct {
 	At       string `json:"at"`
 	Writable bool   `json:"writable,omitempty"`
 }
+
+// SSH lets a sandboxed agent use some of the user's SSH keys, through
+// agentyard (the keys never enter the sandbox): Keys by fingerprint
+// (SHA256:…), for logins to Hosts only.
+type SSH struct {
+	Keys  []string `json:"keys"`
+	Hosts []string `json:"hosts"`
+}
+
+// On reports whether it lets the agent use any key.
+func (s SSH) On() bool { return len(s.Keys) > 0 }
 
 // ReservedMountPaths are the sandbox paths agentyard mounts itself, or
 // that a folder may not hide: At may not be one of them, or inside the
@@ -288,6 +300,7 @@ var fields = []field{
 	{"ports", secAccess, parsePorts},
 	{"reads", secAccess, parseReads},
 	{"mounts", entryOnly, parseMounts},
+	{"ssh", entryOnly, parseSSH},
 
 	{"windows", secTop, parseWindows},
 
@@ -571,6 +584,48 @@ func parseMounts(d *decoder, n *yaml.Node, w string, l *Layer) {
 	}
 	if ok {
 		l.Mounts = some(mounts)
+	}
+}
+
+// ssh: { keys: [SHA256:…], hosts: [github.com] }; null or {} is off.
+func parseSSH(d *decoder, n *yaml.Node, w string, l *Layer) {
+	if isNull(resolve(n)) {
+		l.SSH = some(SSH{})
+		return
+	}
+	s, ok := SSH{}, true
+	d.mapping(n, w, func(key string, k, v *yaml.Node) {
+		what := w + "." + key
+		switch key {
+		case "keys":
+			keys, good := d.strList(v, what)
+			for i, fp := range keys {
+				if !strings.HasPrefix(fp, "SHA256:") || len(fp) < 20 || strings.ContainsAny(fp, " \t") {
+					d.errorf(resolve(v).Content[i], "%s[%d]: %q is not a key fingerprint (SHA256:…, as ssh-add -l shows)", what, i, fp)
+					good = false
+				}
+			}
+			s.Keys, ok = keys, ok && good
+		case "hosts":
+			hosts, good := d.strList(v, what)
+			for i, h := range hosts {
+				if !validHost(h) {
+					d.errorf(resolve(v).Content[i], "%s[%d]: %q is not a host name (write github.com, not a URL)", what, i, h)
+					good = false
+				}
+			}
+			s.Hosts, ok = hosts, ok && good
+		default:
+			d.unknownKey(k, w, []string{"keys", "hosts"}, "")
+			ok = false
+		}
+	})
+	if ok && len(s.Keys) > 0 && len(s.Hosts) == 0 {
+		d.errorf(n, "%s: hosts: which servers it may log in to with them, such as [github.com]", w)
+		ok = false
+	}
+	if ok {
+		l.SSH = some(s)
 	}
 }
 

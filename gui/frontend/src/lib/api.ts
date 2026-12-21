@@ -16,6 +16,7 @@ export type AddPlan = M.AddPlan;
 export type Settings = M.Settings;
 export type MCPServer = M.MCPServer;
 export type Mount = M.Mount;
+export type SSHStatus = M.SSHStatus;
 export type Info = M.Info;
 export type Machine = M.Machine;
 export type Sandbox = M.Sandbox;

@@ -38,6 +38,7 @@ const (
 	OpWorker  Op = "worker"         // an ephemeral project's worker: its commits landed as agentyard/<task>, kept, or removed
 	OpSetup   Op = "setup"          // agentyard setup: smolvm and Rex, installed as the user
 	OpGit     Op = "git"            // the project's .git changed in a way that can run a command on the host (git.guard)
+	OpSSH     Op = "ssh"            // a sandboxed agent used (or was refused) one of the user's SSH keys
 )
 
 // Status is what an event says about its step.
@@ -104,6 +105,9 @@ const (
 	// accepted with agentyard git accept (OK). Detail has "changes" (names
 	// only), "summary" and "path".
 	StepGitGuard = "git.guard"
+	// StepSSH: one signature with the user's key (or a refusal), and at a
+	// start which keys and hosts the agent gets.
+	StepSSH = "ssh"
 )
 
 // Well-known Detail keys.
@@ -166,7 +170,7 @@ func (e *Event) UnmarshalJSON(b []byte) error {
 }
 
 // Final reports whether the event ends a start: ready (ok or fail), or
-// any failed step. Task, state, stop and tabs events never end a start.
+// any failed step. Task, state, stop, tabs and ssh events never end a start.
 func (e Event) Final() bool {
 	if !e.Spawn() {
 		return false
@@ -175,9 +179,10 @@ func (e Event) Final() bool {
 }
 
 // Spawn reports whether the event is part of bringing an agent up (or
-// building its template), rather than news about tasks, state or a stop.
+// building its template), rather than news about tasks, state, a stop,
+// its tabs or its use of SSH keys.
 func (e Event) Spawn() bool {
-	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs
+	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs && e.Op != OpSSH
 }
 
 // Involves reports whether the event concerns agent: it's the event's

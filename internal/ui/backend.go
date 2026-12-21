@@ -6,6 +6,7 @@ package ui
 
 import (
 	"context"
+	"github.com/guptap504/agentyard/internal/sshagent"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/control"
@@ -79,6 +80,9 @@ type Backend interface {
 	// Mac do (Screen Recording, Accessibility), and the app it judges
 	// them by. nil off macOS.
 	MacPermissions(ctx context.Context) (*macperm.Status, error)
+	// SSHStatus is host's ("" this machine's) SSH agent and its keys, and
+	// whether hosts have known host keys: for an agent's SSH setting.
+	SSHStatus(ctx context.Context, host string, hosts []string) (*sshagent.Status, error)
 	// Machine is what a machine offers an agent ("" = this one): its
 	// sandboxes, logins, harnesses and models, for the setup forms'
 	// choices.
@@ -288,13 +292,16 @@ type Settings struct {
 	Host                        string // the machine it's on and configured on ("" = this one)
 
 	// Access, tools and MCP.
-	Reads        []string // projects mounted read-only at /peers/<name>
-	Mounts       []Mount  // folders of its machine, shared into its sandbox
-	Ports        []string // "host:guest" or "port"
-	Instructions string
-	Permissions  string   // "" (unset: skip) | skip | default | allow
-	Allow        []string // tool rules, for allow
-	MCP          []MCPServer
+	Reads  []string // projects mounted read-only at /peers/<name>
+	Mounts []Mount  // folders of its machine, shared into its sandbox
+	// SSHKeys are the fingerprints of the user's SSH keys it may use, for
+	// logins to SSHHosts, through agentyard (none: SSH is off).
+	SSHKeys, SSHHosts []string
+	Ports             []string // "host:guest" or "port"
+	Instructions      string
+	Permissions       string   // "" (unset: skip) | skip | default | allow
+	Allow             []string // tool rules, for allow
+	MCP               []MCPServer
 
 	// Isolation: "" (the best this machine has) | vm | gvisor | devcontainer | none.
 	Isolation string

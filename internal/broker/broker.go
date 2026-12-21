@@ -103,6 +103,11 @@ type Config struct {
 	HostUser       string
 	HostWhy        string // why there's no sandbox, for the start's warning
 	UserHome       string
+	// SSHAgent is the user's SSH agent, behind sandboxed agents' ssh
+	// sockets (nil: sshagent.Source); SSHKnownHosts are where host keys
+	// are read (nil: sshagent.KnownHostsFiles of UserHome).
+	SSHAgent      func() string
+	SSHKnownHosts []string
 
 	VM  driver.VM
 	Rex driver.Rex

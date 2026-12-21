@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/guptap504/agentyard/internal/sshagent"
 	"net"
 	"os"
 	"path/filepath"
@@ -588,7 +589,7 @@ func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.
 			return control.MachineInfo{}, fmt.Errorf("mesh.yaml has no host named %s", p.Host)
 		}
 		var mi control.MachineInfo
-		if err := d.control(ctx, p.Host, "machine", nil, &mi); err != nil {
+		if err := d.control(ctx, p.Host, "machine", control.MachineParams{SSH: p.SSH, SSHHosts: p.SSHHosts}, &mi); err != nil {
 			return mi, err
 		}
 		mi.ForwardLogin = h.ForwardLogin
@@ -598,6 +599,10 @@ func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.
 	if p.MacPerms && runtime.GOOS == "darwin" {
 		st := macperm.Check(ctx, d.macApp)
 		mi.MacPerms = &st
+	}
+	if p.SSH {
+		st := sshagent.Check(ctx, sshagent.Source(), p.SSHHosts, sshagent.KnownHostsFiles(d.Broker.Mesh().Home))
+		mi.SSH = &st
 	}
 	if b, err := os.ReadFile(filepath.Join(d.o.Dir, "runtime", "manifest.json")); err == nil && json.Valid(b) {
 		mi.Manifest = b

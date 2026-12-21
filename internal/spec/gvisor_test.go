@@ -150,3 +150,21 @@ func TestParseGVisorRun(t *testing.T) {
 		}
 	}
 }
+
+func TestGVisorSSH(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("gVisor runs only on Linux")
+	}
+	mesh := "projects:\n  a: { path: $ROOT/a, isolation: gvisor, ssh: { keys: [SHA256:abcdefghijklmnopqrstu], hosts: [github.com] } }\n  b: { path: $ROOT/b }\n"
+	s, p, err := gvisorPlan(t, mesh, gvEnv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Container.Relay.SSHSocket == "" || !strings.HasSuffix(p.Container.Relay.SSHSocket, "a.ssh.sock") || !slices.Contains(p.Container.Relay.Allow, "github.com") {
+		t.Errorf("relay: %+v", p.Container.Relay)
+	}
+	if !strings.Contains(p.Container.Files[0].Content, `"SSH_AUTH_SOCK=`+SSHGuestSocket+`"`) {
+		t.Errorf("no SSH_AUTH_SOCK in the bundle")
+	}
+	_ = s
+}

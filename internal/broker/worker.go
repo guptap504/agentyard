@@ -396,7 +396,7 @@ func (b *Broker) workerWorkspace(ctx context.Context, a *agent, s *spec.Spec, p 
 		}
 	}
 	// Its socket, before the VM is created with it (--mount-socket).
-	if err := b.listenAgent(a.addr, strings.TrimSuffix(filepath.Base(w.Socket), ".sock")); err != nil {
+	if err := b.listenAgent(a.addr, strings.TrimSuffix(filepath.Base(w.Socket), ".sock"), false); err != nil {
 		return p, err
 	}
 	rep.OK(progress.StepWorkspace, msg, detail)

@@ -68,6 +68,16 @@ func TestRelayCarriesHooksEgressAndPorts(t *testing.T) {
 	}
 	defer hookLn.Close()
 	go echo(hookLn, "daemon: ")
+	sshSock := filepath.Join(dir, "ssh.sock")
+	sshLn, err := net.Listen("unix", sshSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sshLn.Close()
+	go echo(sshLn, "ssh agent: ")
+	old := GuestSSH
+	GuestSSH = filepath.Join(dir, "gs.sock")
+	defer func() { GuestSSH = old }()
 	// The agent's dev server, "in the container".
 	devLn, _ := net.Listen("tcp", "127.0.0.1:0")
 	defer devLn.Close()
@@ -88,6 +98,7 @@ func TestRelayCarriesHooksEgressAndPorts(t *testing.T) {
 			io.WriteString(c, "proxy: "+l)
 		},
 		Ports: [][2]int{{hostPort, devPort}},
+		SSH:   func() (net.Conn, error) { return net.Dial("unix", sshSock) },
 	}
 	done := make(chan error, 1)
 	go func() { done <- h.Serve(ctx, b) }()
@@ -97,6 +108,9 @@ func TestRelayCarriesHooksEgressAndPorts(t *testing.T) {
 	}
 	if fi, err := os.Stat(guestSock); err != nil || fi.Mode().Perm() != 0o666 {
 		t.Errorf("the agent socket should be any uid's in the container: %v %v", fi.Mode(), err)
+	}
+	if got := ask(t, "unix", GuestSSH, "list"); got != "ssh agent: list\n" {
+		t.Errorf("ssh: %q", got)
 	}
 	if got := ask(t, "tcp", proxy, "CONNECT api.anthropic.com:443"); !strings.HasPrefix(got, "proxy: CONNECT") {
 		t.Errorf("egress: %q", got)

@@ -113,6 +113,7 @@ var settingKeys = map[string]settingKey{
 	"instructions": {"Instructions", true}, "permissions": {"Permissions", true}, "allow": {"Allow", true},
 	"mcp": {"MCP", true}, "isolation": {"Isolation", true}, "python": {"Python", true}, "toolchains": {"Toolchains", true},
 	"auth": {"Auth", false}, "layers": {"Layers", false}, "host": {"Host", false}, "mounts": {"Mounts", false},
+	"ssh_keys": {"SSHKeys", false}, "ssh_hosts": {"SSHHosts", false},
 }
 
 func settingNames(writable bool) []string {

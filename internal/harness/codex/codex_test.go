@@ -1,0 +1,341 @@
+package codex_test
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BurntSushi/toml"
+
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/creds"
+	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/harness/codex"
+	"github.com/guptap504/agentyard/internal/render"
+	"github.com/guptap504/agentyard/internal/spec"
+)
+
+const ph = "SMOL_PLACEHOLDER_CODEX_0123456789ABCDEF0123456789ABCDEF"
+
+type fakeVM struct{ out string }
+
+func (f *fakeVM) Output(context.Context, string, smolvm.ExecOpts, []string) ([]byte, error) {
+	return []byte(f.out), nil
+}
+
+func plan(t *testing.T, entry string) (*spec.Spec, *spec.Plan, string) {
+	t.Helper()
+	home, proj := t.TempDir(), t.TempDir()
+	m, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  a: { path: "+proj+", harness: codex"+entry+" }\n"), "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := spec.Resolve(m, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := spec.PlanSpawn(s, spec.Env{Dir: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, p, home
+}
+
+func codexHome(s *spec.Spec, home string) string { return codex.ConfigDir(s.StateDir(home)) }
+
+func readTOML(t *testing.T, path string) map[string]any {
+	t.Helper()
+	var v map[string]any
+	if _, err := toml.DecodeFile(path, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func readJSON(t *testing.T, path string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v map[string]any
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func jwt(claims map[string]any) string {
+	b, _ := json.Marshal(claims)
+	return "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(b) + ".c2ln"
+}
+
+// The trust hash is Codex's own: it matches the one Codex 0.179 wrote
+// for a hook the spike trusted in its pane.
+func TestTrustHash(t *testing.T) {
+	h := map[string]any{"type": "command", "command": "python3 /tmp/ay-hs-codex/hook.py SessionStart", "timeout": 30}
+	if got := codex.TrustHash("SessionStart", h); got != "sha256:5f8c26247f93a6aee71197b7f5a4a83a5eaed12a47f398045cee2594e984230a" {
+		t.Errorf("SessionStart %s", got)
+	}
+	h = map[string]any{"type": "command", "command": "python3 /tmp/ay-hs-codex/hook.py Interrupt", "timeout": 2}
+	if got := codex.TrustHash("Interrupt", h); got != "sha256:405f5ae23c7543cd739dcf90e7feea03ee02f183df2eea2fb518d5392de6f687" {
+		t.Errorf("Interrupt %s", got)
+	}
+}
+
+// Reuse: Codex sees a ChatGPT login whose access token is the
+// placeholder, with no refresh token and the login's non-secret claims;
+// config.toml keeps what Codex wrote and gets agentyard's keys.
+func TestRenderReuse(t *testing.T) {
+	s, p, home := plan(t, ", auth: { codex: { mode: reuse } }")
+	os.MkdirAll(filepath.Join(home, "secrets"), 0o700)
+	os.WriteFile(creds.StoreOf(home, codex.Adapter{}).Token, []byte("real-token-never-in-the-sandbox"), 0o600)
+	os.WriteFile(creds.StoreOf(home, codex.Adapter{}).Meta, []byte(`{"expiresAt":1797595200000,"subscriptionType":"plus","id_token_email":"me@example.com","account_id":"acct-1","user_id":"user-1"}`), 0o600)
+	dir := codexHome(s, home)
+	os.MkdirAll(dir, 0o700)
+	// What Codex wrote back last time, and a server added in the sandbox.
+	os.WriteFile(filepath.Join(dir, codex.ConfigFile), []byte(`openai_base_url = "http://127.0.0.1:1/v1"
+approval_policy = "on-request"
+
+[tui]
+screen_reader_detection_done = true
+
+[projects."/elsewhere"]
+trust_level = "untrusted"
+
+[mcp_servers.mine]
+command = "x"
+`), 0o600)
+	r := &render.Renderer{VM: &fakeVM{out: ph + "\n"}, Home: home, Now: func() time.Time { return time.Unix(1_800_000_000, 0) }}
+	if err := r.Render(context.Background(), s, p, true); err != nil {
+		t.Fatal(err)
+	}
+	c := readTOML(t, filepath.Join(dir, codex.ConfigFile))
+	if c["openai_base_url"] != "http://127.0.0.1:1/v1" || c["approval_policy"] != "never" {
+		t.Errorf("root keys %v", c)
+	}
+	tui := c["tui"].(map[string]any)
+	if tui["screen_reader_detection_done"] != true || tui["disable_paste_burst"] != true {
+		t.Errorf("tui %v", tui)
+	}
+	pr := c["projects"].(map[string]any)
+	if pr["/elsewhere"] == nil || pr["/workspace"].(map[string]any)["trust_level"] != "trusted" {
+		t.Errorf("projects %v", pr)
+	}
+	srv := c["mcp_servers"].(map[string]any)
+	if srv["mine"] != nil || srv["agentyard"] == nil {
+		t.Errorf("the spec owns mcp_servers: %v", srv)
+	}
+
+	a := readJSON(t, filepath.Join(dir, codex.AuthFile))
+	tok := a["tokens"].(map[string]any)
+	if a["auth_mode"] != "chatgpt" || tok["access_token"] != ph || tok["refresh_token"] != "" || tok["account_id"] != "acct-1" {
+		t.Errorf("auth.json %v", a)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, codex.AuthFile))
+	if strings.Contains(string(b), "real-token") {
+		t.Fatal("the real token is in the sandbox's auth.json")
+	}
+	parts := strings.Split(tok["id_token"].(string), ".")
+	claims, _ := base64.RawURLEncoding.DecodeString(parts[1])
+	var id map[string]any
+	json.Unmarshal(claims, &id)
+	auth := id["https://api.openai.com/auth"].(map[string]any)
+	if id["email"] != "me@example.com" || auth["chatgpt_plan_type"] != "plus" || auth["chatgpt_account_id"] != "acct-1" || auth["chatgpt_user_id"] != "user-1" {
+		t.Errorf("id_token claims %v", id)
+	}
+	if lr, _ := time.Parse(time.RFC3339, a["last_refresh"].(string)); !lr.After(time.Unix(1_800_000_000, 0).Add(365 * 24 * time.Hour)) {
+		t.Errorf("last_refresh %v: Codex would refresh", a["last_refresh"])
+	}
+	if mode, _ := codex.AuthMode(harness.AuthInput{Default: true, Mode: "reuse"}, s.StateDir(home)); mode != harness.AuthReuse {
+		t.Errorf("a placeholder login keeps reuse: %s", mode)
+	}
+	hk := readJSON(t, filepath.Join(dir, codex.HooksFile))["hooks"].(map[string]any)
+	if len(hk) != len(codex.HookEvents) {
+		t.Errorf("hooks %v", hk)
+	}
+}
+
+// A login made in the sandbox is moved aside for reuse, never
+// overwritten, and kept as it is in login mode (agentyard's placeholder
+// login is removed there).
+func TestRenderKeepsTheSandboxLogin(t *testing.T) {
+	s, p, home := plan(t, ", auth: { codex: { mode: login } }")
+	dir := codexHome(s, home)
+	os.MkdirAll(dir, 0o700)
+	own := `{"auth_mode":"chatgpt","tokens":{"id_token":"x.y.z","access_token":"eyJ.real.sig","refresh_token":"rt-real","account_id":"a"}}`
+	os.WriteFile(filepath.Join(dir, codex.AuthFile), []byte(own), 0o600)
+	r := &render.Renderer{VM: &fakeVM{out: ph}, Home: home}
+	if err := r.Render(context.Background(), s, p, true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, codex.AuthFile)); string(b) != own {
+		t.Errorf("login mode changed the sandbox's login: %s", b)
+	}
+	if mode, _ := codex.AuthMode(harness.AuthInput{Default: true, Mode: "reuse"}, s.StateDir(home)); mode != harness.AuthLogin {
+		t.Errorf("a sandbox login keeps login: %s", mode)
+	}
+
+	s2, p2, _ := plan(t, ", auth: { codex: { api_key: env:OPENAI_KEY } }")
+	p2.HarnessHome = p.HarnessHome // the same home
+	for i := range p2.Render {
+		p2.Render[i].Path = filepath.Join(dir, filepath.Base(p2.Render[i].Path))
+	}
+	_ = s2
+	os.MkdirAll(filepath.Join(home, "secrets"), 0o700)
+	if err := (&render.Renderer{VM: &fakeVM{out: ph}, Home: home}).Render(context.Background(), s, p2, true); err != nil {
+		t.Fatal(err)
+	}
+	a := readJSON(t, filepath.Join(dir, codex.AuthFile))
+	if a["auth_mode"] != "apikey" || a["OPENAI_API_KEY"] != ph {
+		t.Errorf("api key auth.json %v", a)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, codex.LoginBackup)); string(b) != own {
+		t.Errorf("the sandbox's own login wasn't kept aside: %q", b)
+	}
+
+	// Back to login mode: agentyard's placeholder login goes.
+	if err := r.Render(context.Background(), s, p, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, codex.AuthFile)); !os.IsNotExist(err) {
+		t.Errorf("the placeholder login stayed in login mode: %v", err)
+	}
+}
+
+func TestParseLogin(t *testing.T) {
+	exp := time.Now().Add(9 * 24 * time.Hour).Unix()
+	at := jwt(map[string]any{"exp": exp, "sub": "x"})
+	id := jwt(map[string]any{"email": "me@example.com", "https://api.openai.com/auth": map[string]any{"chatgpt_plan_type": "pro", "chatgpt_account_id": "acct-9", "chatgpt_user_id": "user-9"}})
+	raw := fmt.Sprintf(`{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"id_token":%q,"access_token":%q,"refresh_token":"rt-SECRET-REFRESH","account_id":"acct-9"},"last_refresh":"2026-12-01T00:00:00Z"}`, id, at)
+	l, err := codex.ParseLogin([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.AccessToken != at || l.ExpiresAt != exp*1000 || l.Email != "me@example.com" || l.SubscriptionType != "pro" || l.AccountID != "acct-9" || l.UserID != "user-9" {
+		t.Errorf("login %+v %+v", l.LoginMeta, l.ExpiresAt)
+	}
+	if strings.Contains(fmt.Sprintf("%#v %v %+v", l, l, l.LoginMeta), "rt-SECRET") {
+		t.Error("the refresh token was kept")
+	}
+	if _, err := codex.ParseLogin([]byte(`{"auth_mode":"apikey","OPENAI_API_KEY":"sk-x"}`)); err == nil || !strings.Contains(err.Error(), "API key") {
+		t.Errorf("api key login: %v", err)
+	}
+	if _, err := codex.ParseLogin([]byte(`{}`)); err == nil {
+		t.Error("an empty login parsed")
+	}
+}
+
+func TestTranslateAndReply(t *testing.T) {
+	for _, c := range []struct {
+		event, input string
+		kind         harness.EventKind
+		check        func(harness.Event) bool
+	}{
+		{"SessionStart", `{"hook_event_name":"SessionStart","session_id":"s1","source":"resume"}`, harness.SessionStart, func(e harness.Event) bool { return e.Source == "resume" && e.SessionID == "s1" }},
+		{"UserPromptSubmit", `{"prompt":"[a2a · from x · task t-1] hi"}`, harness.PromptSubmitted, func(e harness.Event) bool { return strings.HasPrefix(e.Prompt, "[a2a") }},
+		{"PreToolUse", `{"tool_name":"mcp__agentyard__a2a_list_peers"}`, harness.ToolStart, func(e harness.Event) bool { return e.Tool == "mcp__agentyard__a2a_list_peers" }},
+		{"PostToolUse", `{}`, harness.ToolEnd, nil},
+		{"PermissionRequest", `{"tool_name":"Bash"}`, harness.PermissionAsked, nil},
+		{"Stop", `{}`, harness.TurnEnd, nil},
+		{"Interrupt", `{}`, harness.Interrupted, nil},
+		{"SessionEnd", `{"reason":"exit"}`, harness.SessionEnd, func(e harness.Event) bool { return e.UserExit }},
+		{"", `{"hook_event_name":"Stop"}`, harness.TurnEnd, nil},
+	} {
+		name, _, evs := codex.Translate(c.event, json.RawMessage(c.input))
+		if len(evs) != 1 || evs[0].Kind != c.kind || (c.check != nil && !c.check(evs[0])) {
+			t.Errorf("%s %s: %s %+v", c.event, c.input, name, evs)
+		}
+	}
+	if _, _, evs := codex.Translate("", json.RawMessage(`not json`)); evs != nil {
+		t.Errorf("no name: %v", evs)
+	}
+	out := codex.Reply("SessionStart", "the brief", "ignored")
+	var v struct {
+		H struct {
+			Event   string `json:"hookEventName"`
+			Context string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if json.Unmarshal([]byte(out), &v) != nil || v.H.Event != "SessionStart" || v.H.Context != "the brief" {
+		t.Errorf("SessionStart reply %s", out)
+	}
+	if out := codex.Reply("UserPromptSubmit", "changed", ""); !strings.Contains(out, `"UserPromptSubmit"`) {
+		t.Errorf("prompt reply %s", out)
+	}
+	if out := codex.Reply("Stop", "x", ""); out != "" {
+		t.Errorf("Stop reply %q", out)
+	}
+	if out := codex.Reply("SessionStart", "  ", ""); out != "" {
+		t.Errorf("empty brief reply %q", out)
+	}
+}
+
+// The title says Codex's state (as seen on Codex 0.179 in tmux).
+func TestTitle(t *testing.T) {
+	for title, want := range map[string]string{
+		"work":                  "idle",
+		"first prompt | work":   "idle",
+		"⠙ first prompt | work": "working",
+		"⣾ work":                "working",
+		"[ ! ] Action Required | first prompt | work": "blocked/permission",
+		"": "",
+	} {
+		st, ok := codex.Title(title)
+		if st != want || ok != (want != "") {
+			t.Errorf("%q: %q %v, want %q", title, st, ok, want)
+		}
+	}
+}
+
+func TestToolDescriptions(t *testing.T) {
+	d, schema := codex.Tool("a2a_send_task", "Intro.\n\nwait=true (the default): Claude Code moves the call to the background.\n\nwait=false: later.", []byte(`{"x":"id. Never Claude Code's background task id."}`))
+	if strings.Contains(d, "Claude") || !strings.Contains(d, "up to its timeout") || !strings.Contains(d, "wait=false") || strings.Contains(string(schema), "Claude") {
+		t.Errorf("send_task: %s %s", d, schema)
+	}
+}
+
+func TestProjectMCP(t *testing.T) {
+	srv, err := codex.ProjectMCP[0].Parse([]byte(`model = "x"
+[mcp_servers.db]
+command = "npx"
+args = ["-y", "@x/db"]
+[mcp_servers.web]
+url = "https://example.com/mcp"
+`))
+	if err != nil || len(srv) != 2 || srv[0].Name != "db" || strings.Join(srv[0].Command, " ") != "npx -y @x/db" || srv[1].URL != "https://example.com/mcp" {
+		t.Errorf("%+v %v", srv, err)
+	}
+}
+
+func TestInstallScripts(t *testing.T) {
+	ins, err := codex.Adapter{}.Install(harness.InstallInput{Version: codex.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{ins.Template, ins.Layer.Fill(codex.Version, "amd64"), ins.Host.Script, ins.Host.WinScript} {
+		for _, pl := range []string{"linux/amd64", "linux/arm64"} {
+			art, _ := codex.Package(codex.Version, pl)
+			if s != ins.Host.WinScript && !strings.Contains(s, art.SHA256) {
+				t.Errorf("no pin for %s in\n%s", pl, s)
+			}
+		}
+	}
+	art, _ := codex.Package(codex.Version, "windows/amd64")
+	if !strings.Contains(ins.Host.WinScript, art.SHA256) || !strings.Contains(ins.Host.WinScript, art.URL) {
+		t.Errorf("windows script %s", ins.Host.WinScript)
+	}
+	if _, err := (codex.Adapter{}).Install(harness.InstallInput{Version: "0.1.0"}); err == nil {
+		t.Error("an unpinned version installed")
+	}
+	if in := (codex.Adapter{}).Info(); len(in.Artifacts[codex.Version]) != 6 {
+		t.Errorf("artifacts %v", in.Artifacts)
+	}
+}

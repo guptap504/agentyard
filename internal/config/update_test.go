@@ -239,13 +239,13 @@ func TestUpdateProjectRefusals(t *testing.T) {
 		// values the parser refuses
 		{"lifecycle", "docs", ProjectUpdate{Lifecycle: ptr("sometimes")}, `projects.docs.lifecycle: "sometimes" is not one of resident, on-demand, ephemeral`},
 		{"inbound", "docs", ProjectUpdate{Inbound: ptr("never")}, `projects.docs.inbound: "never" is not one of auto, ask, queue`},
-		{"harness", "docs", ProjectUpdate{Harness: ptr("gpt")}, `projects.docs.harness: "gpt" is not one of claude, agy, codex`},
+		{"harness", "docs", ProjectUpdate{Harness: ptr("gpt")}, `projects.docs.harness: "gpt" is not a harness agentyard has an adapter for (claude, agy)`},
 		{"duration without unit", "docs", ProjectUpdate{IdleTimeout: ptr("30")}, `projects.docs.idle_timeout: "30" is not off or a positive duration like 30m`},
 		{"zero duration", "docs", ProjectUpdate{IdleTimeout: ptr("0s")}, `"0s" is not off or a positive duration`},
 		{"cpus", "docs", ProjectUpdate{CPUs: ptr(-1)}, "projects.docs.cpus: must be at least 1, got -1"},
 		{"memory", "docs", ProjectUpdate{Memory: ptr(100)}, "projects.docs.memory: must be at least 256, got 100"},
 		{"egress url", "infra", ProjectUpdate{Egress: &[]string{"https://github.com"}}, `projects.infra.egress[0]: "https://github.com" is not a host name`},
-		{"invalid in a block entry", "web", ProjectUpdate{Harness: ptr("vim")}, `projects.web.harness: "vim" is not one of`},
+		{"invalid in a block entry", "web", ProjectUpdate{Harness: ptr("vim")}, `projects.web.harness: "vim" is not a harness agentyard has an adapter for`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeMesh(t, updateMesh)

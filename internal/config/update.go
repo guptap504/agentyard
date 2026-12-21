@@ -20,7 +20,7 @@ import (
 // default applies again. Values are validated by the mesh parser, so a bad
 // one (lifecycle: sometimes, idle_timeout: 30) is refused with its error.
 type ProjectUpdate struct {
-	Harness     *string // harness: claude | agy | codex
+	Harness     *string // harness: one of Harnesses()
 	Model       *string // model:
 	Description *string // description: (the agent card's)
 	Lifecycle   *string // lifecycle: resident | on-demand | ephemeral

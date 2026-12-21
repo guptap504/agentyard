@@ -196,7 +196,7 @@ func TestRepoSpecErrors(t *testing.T) {
 		{"windows in a section", "access:\n  windows: {}\n", `access: unknown key "windows": windows is a top-level key`},
 		{"typo", "agent:\n  modle: opus\n", `agent: unknown key "modle" (did you mean "model"?)`},
 		{"unknown section", "agnet: {}\n", `spec: unknown key "agnet" (did you mean "agent"?)`},
-		{"bad harness", "agent: { harness: gpt }\n", `agent.harness: "gpt" is not one of claude, agy, codex`},
+		{"bad harness", "agent: { harness: gpt }\n", `agent.harness: "gpt" is not a harness agentyard has an adapter for (claude, agy)`},
 		{"session enum", "agent: { session: forever }\n", `agent.session: "forever" is not one of resume, fresh`},
 		{"init not a list", "toolchain: { init: apk add go }\n", `toolchain.init: expected a list, got a scalar`},
 		{"cpus moved to resources", "toolchain: { cpus: 2 }\n", `toolchain: unknown key "cpus": cpus belongs under resources:, not toolchain:`},
@@ -246,7 +246,7 @@ func TestAnchorsAndAliases(t *testing.T) {
 }
 
 func TestAuthRefs(t *testing.T) {
-	y := "defaults:\n  auth: {}\nprojects:\n  a: { path: /a, auth: { claude: { api_key: keychain:anthropic } } }\n  b: { path: /b, auth: { codex: { api_key: \"env:OPENAI_KEY\" } } }\n"
+	y := "defaults:\n  auth: {}\nprojects:\n  a: { path: /a, auth: { claude: { api_key: keychain:anthropic } } }\n  b: { path: /b, auth: { agy: { api_key: \"env:GEMINI_KEY\" } } }\n"
 	m, err := ParseMesh("mesh.yaml", []byte(y), home)
 	if err != nil {
 		t.Fatal(err)
@@ -254,7 +254,7 @@ func TestAuthRefs(t *testing.T) {
 	if got := m.Project("a").Overrides.Auth.V["claude"].APIKey; got != (SecretRef{Scheme: "keychain", Name: "anthropic"}) {
 		t.Errorf("a auth = %+v", got)
 	}
-	if got := m.Project("b").Overrides.Auth.V["codex"].APIKey.String(); got != "env:OPENAI_KEY" {
+	if got := m.Project("b").Overrides.Auth.V["agy"].APIKey.String(); got != "env:GEMINI_KEY" {
 		t.Errorf("b auth = %v", got)
 	}
 }

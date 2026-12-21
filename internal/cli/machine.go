@@ -62,11 +62,6 @@ func harnessesOf(m *ui.Machine, sandboxes []ui.Sandbox) {
 		m.Harnesses = append(m.Harnesses, c)
 		m.Models[in.Name] = modelsOf(a)
 	}
-	codex := ui.Choice{ID: "codex", Label: "Codex", Detail: "OpenAI's coding agent", Why: "no adapter yet"}
-	if fallback {
-		codex.Available, codex.Why = true, ""
-	}
-	m.Harnesses = append(m.Harnesses, codex)
 }
 
 // FallbackMachine is what the forms offer while (or if) a machine can't

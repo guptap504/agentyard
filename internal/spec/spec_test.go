@@ -172,7 +172,7 @@ orchestrator:
 }
 
 func TestWarnings(t *testing.T) {
-	mesh := "projects:\n  a: { path: $ROOT/a }\n  gone: { path: $ROOT/gone }\n  x: { path: $ROOT/x, harness: codex }\n  y: { path: $ROOT/y, harness: agy }\n"
+	mesh := "projects:\n  a: { path: $ROOT/a }\n  gone: { path: $ROOT/gone }\n  x: { path: $ROOT/x, harness_version: latest }\n  y: { path: $ROOT/y, harness: agy }\n"
 	m, _ := setup(t, mesh, map[string]string{
 		"a": "agent:\n  mcp:\n    linear: { url: \"https://mcp.linear.app/mcp\" }\n",
 		"x": "", "y": "",
@@ -183,9 +183,8 @@ func TestWarnings(t *testing.T) {
 	if w := mustResolve(t, m, "gone").Warnings; len(w) != 1 || !strings.Contains(w[0], "is missing") {
 		t.Errorf("gone warnings = %v", w)
 	}
-	x := mustResolve(t, m, "x")
-	if x.Toolchain.HarnessVersion != "latest" || len(x.Warnings) != 1 || !strings.Contains(x.Warnings[0], "isn't pinned") {
-		t.Errorf("x = %+v", x.Warnings)
+	if x := mustResolve(t, m, "x"); x.Toolchain.HarnessVersion != "latest" || len(x.Warnings) != 0 {
+		t.Errorf("x = %s %v", x.Toolchain.HarnessVersion, x.Warnings)
 	}
 	if y := mustResolve(t, m, "y"); y.Toolchain.HarnessVersion != agy.Version || len(y.Warnings) != 0 || !y.Auth.Default {
 		t.Errorf("y (agy) = %s %v %+v", y.Toolchain.HarnessVersion, y.Warnings, y.Auth)
@@ -365,11 +364,10 @@ hosts: { devbox: "ssh://me@devbox" }
 projects:
   a: { path: $ROOT/a }
   t: { path: ~/ml, host: devbox }
-  x: { path: $ROOT/x, harness: codex }
 orchestrator:
   lead: { coordinates: [a, t@devbox] }
 `
-	m, root := setup(t, mesh, map[string]string{"a": "", "x": ""})
+	m, root := setup(t, mesh, map[string]string{"a": ""})
 	p, err := PlanSpawn(mustResolve(t, m, "lead"), Env{Dir: testpath.Abs("/sm"), TZ: "UTC"})
 	if err != nil {
 		t.Fatal(err)
@@ -387,8 +385,8 @@ orchestrator:
 	if _, err := PlanSpawn(mustResolve(t, m, "t@devbox"), Env{}); !errors.Is(err, ErrRemote) {
 		t.Errorf("remote: %v", err)
 	}
-	if _, err := PlanSpawn(mustResolve(t, m, "x"), Env{}); !errors.Is(err, ErrNoAdapter) {
-		t.Errorf("codex: %v", err)
+	if _, err := PlanSpawn(&Spec{Name: "x", Harness: "nope"}, Env{}); !errors.Is(err, ErrNoAdapter) {
+		t.Errorf("no adapter: %v", err)
 	}
 }
 

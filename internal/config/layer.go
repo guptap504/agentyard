@@ -255,9 +255,9 @@ type SecretRef struct {
 
 func (r SecretRef) String() string { return r.Scheme + ":" + r.Name }
 
-// Harnesses agentyard knows: those with an adapter, and codex, which has
-// none yet.
-var Harnesses = append(harness.Names(), "codex")
+// Harnesses are the harnesses agentyard has an adapter for: the
+// registry's, in its order.
+func Harnesses() []string { return harness.Names() }
 
 var (
 	lifecycles = []string{"resident", "on-demand", "ephemeral"}
@@ -290,8 +290,12 @@ const (
 
 var fields = []field{
 	{"harness", secAgent, func(d *decoder, n *yaml.Node, w string, l *Layer) {
-		if v, ok := d.enum(n, w, Harnesses...); ok {
-			l.Harness = some(v)
+		if v, ok := d.str(n, w); ok {
+			if !contains(Harnesses(), v) {
+				d.errorf(n, "%s: %q is not a harness agentyard has an adapter for (%s)", w, v, strings.Join(Harnesses(), ", "))
+			} else {
+				l.Harness = some(v)
+			}
 		}
 	}},
 	{"model", secAgent, strField(func(l *Layer) *Opt[string] { return &l.Model })},
@@ -766,8 +770,8 @@ func parseAuth(d *decoder, n *yaml.Node, w string, l *Layer) {
 	auth := Auth{}
 	d.mapping(n, w, func(h string, k, v *yaml.Node) {
 		what := w + "." + h
-		if !contains(Harnesses, h) {
-			d.unknownKey(k, w, Harnesses, "")
+		if !contains(Harnesses(), h) {
+			d.unknownKey(k, w, Harnesses(), "")
 			return
 		}
 		var ha HarnessAuth

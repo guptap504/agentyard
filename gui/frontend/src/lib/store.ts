@@ -2,7 +2,7 @@
 // what's on screen, and each open agent's windows. One store, read with
 // useStore(selector); actions are plain functions.
 import { useRef, useSyncExternalStore } from "react";
-import { Svc, on, errText, type Agent, type Info, type ProgressEvent, type Snapshot, type TermEnd, type Win } from "./api";
+import { Svc, on, errText, type Agent, type Info, type ProgressEvent, type Snapshot, type TabState, type TermEnd, type Win } from "./api";
 
 export type View =
   | { kind: "agent"; agent: string }
@@ -37,6 +37,9 @@ export interface State {
   orchOpen: boolean; // the Add an orchestrator dialog
   sidebar: boolean; // the sidebar is shown (⌘B); remembered across launches
   settingsFor: string; // agent whose settings sheet is open ("" = none)
+  settingsPort: string; // a port the settings sheet opens with, added to its ports (unsaved)
+  tabState: Record<string, TabState>; // open agents' tabs' state and ports
+  bellsSeen: Record<string, Record<string, number>>; // per agent, per window: the bells you've seen
   hostFor: string; // linked machine whose sheet is open ("" = none)
   // The add-a-machine dialog: open with what to fill in (update: run it
   // again for a machine that's there); null = closed.
@@ -65,6 +68,9 @@ let state: State = {
   orchOpen: false,
   sidebar: localStorage.getItem("agentyard.sidebar") !== "hidden",
   settingsFor: "",
+  settingsPort: "",
+  tabState: {},
+  bellsSeen: {},
   hostFor: "",
   machineAdd: null,
 };
@@ -157,6 +163,7 @@ export function start() {
   );
   on<TermEnd>("term-end", (e) => windowEnded(e.agent, e.window));
   on<string>("windows-changed", (name) => windowsChanged(name));
+  on<string>("tabstate-changed", (name) => tabStateChanged(name));
 }
 
 // pruneStopped forgets the windows of agents that stopped.
@@ -188,11 +195,13 @@ function forgetWindows(gone: string[]) {
   set((s) => {
     const windows = { ...s.windows };
     const active = { ...s.active };
+    const tabState = { ...s.tabState };
     for (const a of gone) {
       delete windows[a];
       delete active[a];
+      delete tabState[a];
     }
-    return { windows, active };
+    return { windows, active, tabState };
   });
 }
 
@@ -225,6 +234,7 @@ export async function openAgent(name: string, window?: string) {
       windows: { ...s.windows, [name]: wins },
       active: { ...s.active, [name]: window ?? s.active[name] ?? t.agent ?? wins[0]?.id ?? "" },
     }));
+    void refreshTabState(name);
   } catch (e) {
     set((s) => ({ openError: { ...s.openError, [name]: errText(e) } }));
   } finally {
@@ -236,6 +246,7 @@ export function selectWindow(name: string, window: string) {
   remember();
   set((s) => ({ view: { kind: "agent", agent: name }, active: { ...s.active, [name]: window }, canvas: { ...s.canvas, [name]: false } }));
   Svc.Viewing(name);
+  seeBells(name);
 }
 
 // listSeq numbers each agent's window lists: only the latest one asked
@@ -330,6 +341,7 @@ async function relist(name: string) {
   if (listSeq.get(name) !== seq || !state.windows[name]) return;
   set((s) => ({ windows: { ...s.windows, [name]: wins } }));
   keepActive(name, wins);
+  void refreshTabState(name);
 }
 
 // back goes to where you were before.
@@ -418,4 +430,69 @@ export function subtitle(a: Agent, s: State = state, model = ""): string {
     return "orchestrator · " + (of.length ? "coordinates " + of.join(", ") : "coordinates no projects yet");
   }
   return [a.harness, a.model || model, a.lifecycle].filter(Boolean).join(" · ");
+}
+
+// ---- tabs' state and ports
+
+// TABSTATE_AFTER_MS is how long tabStateChanged waits for more of a burst
+// (a progress bar moving).
+const TABSTATE_AFTER_MS = 80;
+const tabStateTimers = new Map<string, number>();
+const tabStateSeq = new Map<string, number>();
+
+// tabStateChanged reads an open agent's tabs' state again: what runs in
+// front, progress, bells, ports and their forwards. A burst makes one call.
+function tabStateChanged(name: string) {
+  if (!state.windows[name]) return; // not open here
+  window.clearTimeout(tabStateTimers.get(name));
+  const t = window.setTimeout(() => {
+    tabStateTimers.delete(name);
+    void refreshTabState(name);
+  }, TABSTATE_AFTER_MS);
+  tabStateTimers.set(name, t);
+}
+
+export async function refreshTabState(name: string) {
+  const seq = (tabStateSeq.get(name) ?? 0) + 1;
+  tabStateSeq.set(name, seq);
+  let ts: TabState;
+  try {
+    ts = await Svc.TabState(name);
+  } catch {
+    return; // an older daemon, or it went away: the tabs show as they are
+  }
+  if (tabStateSeq.get(name) !== seq || !state.windows[name]) return;
+  setTabState(name, ts);
+}
+
+// setTabState keeps an agent's tab state; bells rung before the app first
+// saw a tab count as seen, and so do the ones in the tab you're looking at.
+export function setTabState(name: string, ts: TabState) {
+  set((s) => {
+    const seen = { ...(s.bellsSeen[name] ?? {}) };
+    for (const t of ts.tabs ?? []) if (!(t.window in seen)) seen[t.window] = t.bells;
+    return { tabState: { ...s.tabState, [name]: ts }, bellsSeen: { ...s.bellsSeen, [name]: seen } };
+  });
+  const v = state.view;
+  if (v.kind === "agent" && v.agent === name && !state.canvas[name]) seeBells(name);
+}
+
+// seeBells marks the bells of the agent's tab on screen as seen.
+function seeBells(name: string) {
+  const w = state.active[name];
+  const t = (state.tabState[name]?.tabs ?? []).find((x) => x.window === w);
+  if (!t || (state.bellsSeen[name]?.[w] ?? 0) >= t.bells) return;
+  set((s) => ({ bellsSeen: { ...s.bellsSeen, [name]: { ...(s.bellsSeen[name] ?? {}), [w]: t.bells } } }));
+}
+
+// unnamed says a tab's label is no name anyone gave it: Rex's default, or
+// what agentyard calls a plain shell.
+export function unnamed(label: string): boolean {
+  return label === "" || label === "shell" || label === "mac" || /^Window [0-9a-f]{8}$/.test(label);
+}
+
+// addPortToSettings opens the agent's settings on Access with the port
+// added to its ports, for you to save (or not): nothing changes until you do.
+export function addPortToSettings(name: string, port: number) {
+  set({ settingsFor: name, settingsPort: String(port) });
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, Globe, Loader2, SlidersHorizontal } from "lucide-react";
+import { AlertTriangle, Globe, Loader2, Network, SlidersHorizontal } from "lucide-react";
 import { IsolationIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -16,6 +16,8 @@ import { SettingsTabs } from "./SettingsTabs";
 // apply too; these come on top of them.
 export function AgentSettings() {
   const name = useStore((s) => s.settingsFor);
+  // A port to add, from the agent's ports list: on Access, unsaved.
+  const addPort = useStore((s) => s.settingsPort);
   const meshFile = useStore((s) => s.snap?.mesh_file ?? "mesh.yaml");
   const [st, setSt] = useState<Settings | null>(null);
   // An agent on another machine is set there: its machine's options, and
@@ -45,8 +47,11 @@ export function AgentSettings() {
     Svc.GetSettings(name)
       .then((s) => {
         if (!live) return;
-        setSt({ ...s, egress: s.egress ?? [], reads: s.reads ?? [], ports: s.ports ?? [], allow: s.allow ?? [], mcp: s.mcp ?? [] });
+        const ports = s.ports ?? [];
+        const add = addPort && !ports.some((p) => p === addPort || p.endsWith(":" + addPort)) ? [addPort] : [];
+        setSt({ ...s, egress: s.egress ?? [], reads: s.reads ?? [], ports: [...ports, ...add], allow: s.allow ?? [], mcp: s.mcp ?? [] });
         setInit((s.init ?? []).join("\n"));
+        if (addPort) setTab("access");
       })
       .catch((e) => live && setErr(errText(e)));
     return () => {
@@ -54,7 +59,7 @@ export function AgentSettings() {
     };
   }, [name]);
 
-  const close = () => set({ settingsFor: "" });
+  const close = () => set({ settingsFor: "", settingsPort: "" });
   const up =
     <K extends keyof Settings>(k: K) =>
     (v: Settings[K]) =>
@@ -121,6 +126,15 @@ export function AgentSettings() {
               <Note tone="info" icon={Globe} title={`${name} runs on ${st.host || "another machine"}, which isn't linked now`}>
                 Its settings are in that machine's mesh.yaml: they show here while it's linked (Machines says why it isn't).
               </Note>
+            )}
+            {st && !st.remote && addPort && (
+              <div className="mb-4">
+                <Note tone="info" icon={Network} title={`Port ${addPort} is added to Ports, under Access`}>
+                  Nothing changes until you save, and saving changes nothing until a restart: {name} then starts in a new{" "}
+                  {iso === "devcontainer" ? "container" : iso === "gvisor" ? "sandbox" : "VM"} with it published on {host || "this computer"}'s localhost, so its
+                  shells close. Until then, Forward in its ports list reaches it without a restart.
+                </Note>
+              </div>
             )}
             {st && !st.remote && (
               <SettingsTabs

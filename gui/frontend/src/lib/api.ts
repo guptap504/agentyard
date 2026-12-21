@@ -23,6 +23,9 @@ export type Sandbox = M.Sandbox;
 export type Login = M.Login;
 export type Choice = M.Choice;
 export type Task = W.Task;
+export type TabState = W.TabState;
+export type TabInfo = W.TabInfo;
+export type Port = W.Port;
 export type Host = M.Host;
 export type SSHTarget = M.SSHTarget;
 

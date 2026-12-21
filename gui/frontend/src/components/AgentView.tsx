@@ -9,12 +9,13 @@ import { cn } from "@/lib/utils";
 import { dot, status, tone, toneText } from "@/lib/agents";
 import { act } from "@/lib/act";
 import { label, type Action } from "@/lib/keys";
-import { agent, closeWindow, newShell, openAgent, selectWindow, subtitle, useStore } from "@/lib/store";
+import { agent, closeWindow, newShell, openAgent, selectWindow, subtitle, unnamed, useStore } from "@/lib/store";
 import type { Agent, ProgressEvent } from "@/lib/api";
 import { agentActions, restartWithCare } from "./AgentMenu";
 import { TopNav } from "@/components/TopNav";
 import resting from "@/assets/illustrations/resting.webp";
 import { CanvasTab } from "./CanvasTab";
+import { PortsButton, TabProgress, progressText } from "./Ports";
 
 // AgentHeader is the bar above the terminal: the agent, its windows as
 // tabs, a new shell, and its actions.
@@ -22,8 +23,15 @@ export function AgentHeader({ name }: { name: string }) {
   const a = useStore((s) => agent(name, s));
   const wins = useStore((s) => s.windows[name]);
   const active = useStore((s) => (s.canvas[name] ? "" : s.active[name]));
+  const tabs = useStore((s) => s.tabState[name]?.tabs);
+  const seen = useStore((s) => s.bellsSeen[name]);
   if (!a) return null;
   const t = tone(a);
+  // A shell's tab is named after what runs in front of it (vim, vite),
+  // unless you or an agent named it; the agent's own keeps its name.
+  const info = (id: string) => (tabs ?? []).find((x) => x.window === id);
+  const title = (w: { id: string; label: string; agent: boolean }) =>
+    w.agent ? w.label || a.harness : (unnamed(w.label) && info(w.id)?.program) || w.label || "shell";
   return (
     <div data-view-header className="flex h-11 shrink-0 items-center gap-1 border-b border-border/60 pr-2 pl-3 [--wails-draggable:drag]">
       <div className="mr-2 flex min-w-0 items-center gap-2">
@@ -32,45 +40,60 @@ export function AgentHeader({ name }: { name: string }) {
         <span className={cn("text-xs", toneText[t])}>{status(a)}</span>
       </div>
       <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto [--wails-draggable:no-drag]">
-        {(wins ?? []).map((w, i) => (
-          <div
-            key={w.id}
-            className={cn(
-              "group/tab flex h-7 shrink-0 items-center rounded-md text-xs transition-colors",
-              w.id === active ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-            )}
-          >
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <button
-                    onClick={() => selectWindow(name, w.id)}
-                    onAuxClick={(e) => e.button === 1 && !w.agent && act("Closing " + (w.label || "the shell"), () => closeWindow(name, w.id))}
-                    className={cn("flex h-full items-center gap-1.5 pl-2.5", w.agent ? "pr-2.5" : "pr-1")}
-                  />
-                }
-              >
-                {w.agent ? <AgentWindowIcon className="size-3.5" /> : <ShellIcon className="size-3.5" />}
-                {w.label || (w.agent ? a.harness : "shell")}
-                {i < 9 && <span className="text-[10px] text-muted-foreground/70">{label(`window-${i}` as Action)}</span>}
-              </TooltipTrigger>
-              <TooltipContent>{w.agent ? `${a.harness}, the agent itself` : `a shell where ${a.name} runs`}</TooltipContent>
-            </Tooltip>
-            {!w.agent && (
-              <button
-                aria-label={"Close " + (w.label || "shell")}
-                title={`Close (${label("close-window")}): ends what runs in it`}
-                onClick={() => act("Closing " + (w.label || "the shell"), () => closeWindow(name, w.id))}
-                className={cn(
-                  "mr-1 flex size-4 items-center justify-center rounded-sm text-muted-foreground hover:bg-foreground/15 hover:text-foreground",
-                  w.id === active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
-                )}
-              >
-                <X className="size-3" />
-              </button>
-            )}
-          </div>
-        ))}
+        {(wins ?? []).map((w, i) => {
+          const ti = info(w.id);
+          const bell = !!ti && ti.bells > (seen?.[w.id] ?? ti.bells) && w.id !== active;
+          const prog = progressText(ti);
+          const tabPorts = ti?.ports ?? [];
+          return (
+            <div
+              key={w.id}
+              className={cn(
+                "group/tab relative flex h-7 shrink-0 items-center rounded-md text-xs transition-colors",
+                w.id === active ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+              )}
+            >
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      onClick={() => selectWindow(name, w.id)}
+                      onAuxClick={(e) => e.button === 1 && !w.agent && act("Closing " + title(w), () => closeWindow(name, w.id))}
+                      className={cn("flex h-full items-center gap-1.5 pl-2.5", w.agent ? "pr-2.5" : "pr-1")}
+                    />
+                  }
+                >
+                  {w.agent ? <AgentWindowIcon className="size-3.5" /> : <ShellIcon className="size-3.5" />}
+                  {title(w)}
+                  {bell && <span aria-label="rang its bell" className="size-1.5 rounded-full bg-sky-400" />}
+                  {tabPorts.length > 0 && <span className="font-mono text-[10px] text-muted-foreground/80">:{tabPorts[0]}{tabPorts.length > 1 ? "+" : ""}</span>}
+                  {i < 9 && <span className="text-[10px] text-muted-foreground/70">{label(`window-${i}` as Action)}</span>}
+                </TooltipTrigger>
+                <TooltipContent>
+                  {w.agent ? `${a.harness}, the agent itself` : `a shell where ${a.name} runs`}
+                  {ti?.program && !w.agent ? `, running ${ti.program}` : ""}
+                  {prog ? ` · ${prog}` : ""}
+                  {tabPorts.length ? ` · listening on ${tabPorts.join(", ")}` : ""}
+                  {bell ? " · rang its bell" : ""}
+                </TooltipContent>
+              </Tooltip>
+              {!w.agent && (
+                <button
+                  aria-label={"Close " + (w.label || "shell")}
+                  title={`Close (${label("close-window")}): ends what runs in it`}
+                  onClick={() => act("Closing " + (w.label || "the shell"), () => closeWindow(name, w.id))}
+                  className={cn(
+                    "mr-1 flex size-4 items-center justify-center rounded-sm text-muted-foreground hover:bg-foreground/15 hover:text-foreground",
+                    w.id === active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
+                  )}
+                >
+                  <X className="size-3" />
+                </button>
+              )}
+              <TabProgress t={ti} />
+            </div>
+          );
+        })}
         <CanvasTab name={name} />
         {a.running && wins && (
           <Tooltip>
@@ -94,6 +117,7 @@ export function AgentHeader({ name }: { name: string }) {
         )}
       </div>
       <div className="ml-auto flex items-center gap-1 [--wails-draggable:no-drag]">
+        <PortsButton name={name} />
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" title="Agent actions" />}>
             <MoreHorizontal />

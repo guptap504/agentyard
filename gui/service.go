@@ -328,10 +328,17 @@ func (s *Service) followProgress() {
 		ch, err := s.b.Events(s.ctx)
 		if err == nil {
 			s.windowsChanged(s.openAgents()...)
+			s.tabStateChanged(s.openAgents()...)
 			for e := range ch {
-				if e.Step == progress.StepTabsChanged {
+				switch e.Step {
+				case progress.StepTabsChanged:
 					s.windowsChanged(e.Agent)
 					continue
+				case progress.StepPortsChanged:
+					s.tabStateChanged(e.Agent)
+					continue
+				case progress.StepTabState:
+					continue // the daemon reads it and says ports.changed
 				}
 				s.emit("progress", eventOf(e))
 			}
@@ -352,6 +359,19 @@ func (s *Service) windowsChanged(agents ...string) {
 		s.mu.Unlock()
 		if open {
 			s.emit("windows-changed", a)
+		}
+	}
+}
+
+// tabStateChanged pushes "tabstate-changed" for each agent whose session
+// is open here: its tabs' programs, progress, bells or ports changed.
+func (s *Service) tabStateChanged(agents ...string) {
+	for _, a := range agents {
+		s.mu.Lock()
+		_, open := s.targets[a]
+		s.mu.Unlock()
+		if open {
+			s.emit("tabstate-changed", a)
 		}
 	}
 }

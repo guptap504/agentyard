@@ -287,14 +287,19 @@ func Reply(event, brief, _ string) string {
 
 // --- Status ---
 
+// titleSep separates the title's items (config: tui.terminal_title is
+// activity, thread name, project).
+const titleSep = " | "
+
 // actionRequired starts Codex's window title while an approval dialog is
 // up.
 const actionRequired = "[ ! ]"
 
 // Title reads Codex's state from its window title (OSC 0): its terminal
 // title items are activity, thread name and project. A braille spinner
-// first is working; "[ ! ] Action Required" is blocked on an approval;
-// any other title is idle.
+// first is working (once there's a thread: at the start Codex spins while
+// its MCP servers come up); "[ ! ] Action Required" is blocked on an
+// approval; any other title is idle.
 func Title(t string) (string, bool) {
 	t = strings.TrimSpace(t)
 	if t == "" {
@@ -304,6 +309,12 @@ func Title(t string) (string, bool) {
 		return "blocked/permission", true
 	}
 	if r, _ := utf8.DecodeRuneInString(t); r >= 0x2800 && r <= 0x28ff {
+		if !strings.Contains(t, titleSep) {
+			// A spinner and the project alone: Codex starting its MCP
+			// servers (no thread yet), or the first instant of a first
+			// prompt, whose hooks say working anyway.
+			return "", false
+		}
 		return "working", true
 	}
 	return "idle", true

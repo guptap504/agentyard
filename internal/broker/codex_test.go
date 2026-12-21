@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/driver/fake"
+	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/state"
 )
 
@@ -35,7 +36,12 @@ func newCodexHarness(t *testing.T, opts ...option) *harness {
 		c.block, c.session = l.Block.ID, l.Block.SessionID
 		c.launches++
 		h.mu.Unlock()
-		h.clk.AfterFunc(800*time.Millisecond, func() { h.rex.Title(c.block, "frontend") })
+		h.clk.AfterFunc(800*time.Millisecond, func() {
+			h.rex.Title(c.block, "frontend")
+			// Its MCP servers starting: a spinner with no thread, no status.
+			h.clk.AfterFunc(100*time.Millisecond, func() { h.rex.Title(c.block, "⠙ frontend") })
+			h.clk.AfterFunc(200*time.Millisecond, func() { h.rex.Title(c.block, "frontend") })
+		})
 	}
 	return h
 }
@@ -44,8 +50,12 @@ func newCodexHarness(t *testing.T, opts ...option) *harness {
 // action-required mark blocked, anything else idle; a spinner's frames
 // are one status, and Claude's own OSC records don't move it.
 func TestCodexStatusFromTitle(t *testing.T) {
-	h := newCodexHarness(t)
+	var log eventLog
+	h := newCodexHarness(t, withEvents(&log))
 	fe := h.up("frontend") // ready by its title alone
+	if e := find(t, log.take("frontend"), progress.StepReady, progress.OK); e.Str(progress.DetailState) != "idle" {
+		t.Errorf("ready %q %v: the start's spinner counted", e.Msg, e.Detail)
+	}
 	argv := h.rex.Launches()[0].Argv
 	if slices.Contains(argv, "resume") {
 		t.Errorf("a first launch resumes: %v", argv)
@@ -55,19 +65,19 @@ func TestCodexStatusFromTitle(t *testing.T) {
 	if st := h.state("frontend"); st != state.Idle {
 		t.Errorf("claude-code OSC moved Codex to %s", st)
 	}
-	h.rex.Title(fe.block, "⠋ frontend")
+	h.rex.Title(fe.block, "⠋ task | frontend")
 	h.advance(10 * time.Millisecond)
 	if st := h.state("frontend"); st != state.Working {
 		t.Errorf("spinner → %s", st)
 	}
-	h.rex.Title(fe.block, "⠙ frontend")
+	h.rex.Title(fe.block, "⠙ task | frontend")
 	h.advance(10 * time.Millisecond)
-	h.rex.Title(fe.block, "[ ! ] Action Required | frontend")
+	h.rex.Title(fe.block, "[ ! ] Action Required | task | frontend")
 	h.advance(10 * time.Millisecond)
 	if st := h.state("frontend"); st != state.Blocked {
 		t.Errorf("action required → %s", st)
 	}
-	h.rex.Title(fe.block, "⠹ frontend")
+	h.rex.Title(fe.block, "⠹ task | frontend")
 	h.advance(10 * time.Millisecond)
 	if st := h.state("frontend"); st != state.Working {
 		t.Errorf("answered → %s", st)

@@ -287,7 +287,7 @@ func TestTitle(t *testing.T) {
 		"work":                  "idle",
 		"first prompt | work":   "idle",
 		"⠙ first prompt | work": "working",
-		"⣾ work":                "working",
+		"⣾ thread | work":       "working", "⠙ work": "",
 		"[ ! ] Action Required | first prompt | work": "blocked/permission",
 		"": "",
 	} {

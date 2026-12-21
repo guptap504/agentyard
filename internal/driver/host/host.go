@@ -115,11 +115,7 @@ func (h Harness) swapEnv(ctx context.Context, s *spec.Spec, p *spec.Plan) ([]str
 	}
 	if err := h.Creds.Ensure(ctx, s, p); err != nil {
 		if errors.Is(err, creds.ErrNoLogin) && s.Auth.Mode == spec.AuthReuse && !s.Auth.Forward {
-			a, ok := harness.Get(s.Harness)
-			if !ok {
-				a = harness.Default() // a spec resolves to it with none named
-			}
-			if a != nil && a.Auth().Host != nil {
+			if a, ok := harness.Get(s.Harness); ok && a.Auth().Host != nil && a.Auth().Host.Text.NoHostLogin != "" {
 				progress.From(ctx).Warn(progress.StepCreds, fmt.Sprintf(a.Auth().Host.Text.NoHostLogin, err.Error()), map[string]any{"kind": "login"})
 				return lines, nil
 			}

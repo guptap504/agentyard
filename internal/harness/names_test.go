@@ -44,6 +44,7 @@ func TestHarnessNamesStayInAdapters(t *testing.T) {
 	for _, a := range harness.All() {
 		toks = append(toks, a.Info().Name, a.Info().Binary)
 		toks = append(toks, a.Info().Tokens...)
+		toks = append(toks, launchFlags(t, a)...)
 	}
 	re := tokenRE(toks)
 	root, err := filepath.Abs(filepath.Join("..", ".."))
@@ -131,6 +132,35 @@ func TestHarnessNamesStayInAdapters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// genericFlags are flags of harness command lines that agentyard's own
+// commands (or other tools') have too, so they name no harness.
+var genericFlags = map[string]bool{"-i": true, "--model": true, "--settings": true, "--": true}
+
+// launchFlags are the flags of a's command lines, in each isolation it
+// runs in (how it continues a conversation among them): only its adapter
+// may write them, so a broker can't hardcode one harness's --continue.
+func launchFlags(t *testing.T, a harness.Adapter) []string {
+	var out []string
+	for _, iso := range a.Info().Isolations {
+		c, err := a.Configure(harness.Input{
+			Name: "x", Home: t.TempDir(), StateDir: t.TempDir(), GuestState: "/state", Workdir: "/workspace", Project: t.TempDir(),
+			Isolation: iso, Sandbox: "a sandbox", OS: "linux", Version: a.Info().Version, Session: "resume", Model: "m",
+			Permissions: harness.Permissions{Mode: harness.PermSkip},
+			Agentyard:   harness.MCPServer{Name: "agentyard", Command: []string{"agentyard", "guest", "mcp"}}, HookExe: "agentyard",
+			Auth: harness.AuthInput{Mode: a.Auth().Default, Default: a.Auth().Default == ""},
+		})
+		if err != nil {
+			t.Fatalf("%s in %s: %v", a.Info().Name, iso, err)
+		}
+		for _, arg := range append(c.Launch.Argv, c.Launch.Continue...) {
+			if f, _, _ := strings.Cut(arg, "="); strings.HasPrefix(f, "-") && !genericFlags[f] {
+				out = append(out, f)
+			}
+		}
+	}
+	return out
 }
 
 // tsString is a one-line TypeScript string literal.

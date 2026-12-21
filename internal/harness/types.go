@@ -3,6 +3,8 @@ package harness
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -258,6 +260,62 @@ type Launch struct {
 	PromptFlag string
 	// Keep are the variables a login shell may not change for it.
 	Keep []string
+}
+
+// Fill is a launch's command line argv (the plan's, whatever wraps the
+// harness: a sandbox exec, agentyard's guest launch) for one start: the
+// envelope replaces Envelope, or goes with the prompt flag before it when
+// there's no message, and cont continues the last conversation (Continue
+// before the prompt, where argv doesn't already hold it).
+func (l Launch) Fill(argv []string, envelope string, cont bool) []string {
+	out := slices.Clone(argv)
+	flag := ""
+	if n := len(out); n > 0 && out[n-1] == Envelope {
+		out = out[:n-1]
+		if n > 1 && l.PromptFlag != "" && out[n-2] == l.PromptFlag {
+			flag, out = out[n-2], out[:n-2]
+		}
+	}
+	if cont && !l.Continues(out) {
+		out = append(out, l.Continue...)
+	}
+	if envelope != "" {
+		if flag != "" {
+			out = append(out, flag)
+		}
+		out = append(out, envelope)
+	}
+	return out
+}
+
+// Fresh is argv starting a new conversation: Continue taken out.
+func (l Launch) Fresh(argv []string) []string {
+	if i := l.at(argv); i >= 0 {
+		return slices.Delete(slices.Clone(argv), i, i+len(l.Continue))
+	}
+	return argv
+}
+
+// Continues reports whether argv continues the last conversation (holds
+// Continue).
+func (l Launch) Continues(argv []string) bool { return l.at(argv) >= 0 }
+
+// ContinueText is how the continuing launch is named in sentences ("with
+// --continue").
+func (l Launch) ContinueText() string { return strings.Join(l.Continue, " ") }
+
+// at is where Continue starts in argv (-1: not there, or no Continue).
+func (l Launch) at(argv []string) int {
+	n := len(l.Continue)
+	if n == 0 {
+		return -1
+	}
+	for i := 0; i+n <= len(argv); i++ {
+		if slices.Equal(argv[i:i+n], l.Continue) {
+			return i
+		}
+	}
+	return -1
 }
 
 // Credential is one secret binding (§6).

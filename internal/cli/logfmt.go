@@ -243,7 +243,7 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 			parts = append(parts, "new VM")
 		}
 		if b, _ := d["continue"].(bool); b {
-			parts = append(parts, "--continue")
+			parts = append(parts, "continuing its conversation")
 		}
 		if t := detailStr(d, "task"); t != "" {
 			parts = append(parts, "for "+t)

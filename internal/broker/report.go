@@ -161,10 +161,10 @@ func egressMsg(hosts []string) string {
 }
 
 // failHint is the next command to run after a start failed at step.
-func failHint(step, addr string, err error) string {
+func failHint(s *spec.Spec, step, addr string, err error) string {
 	switch {
 	case errors.Is(err, creds.ErrNoLogin):
-		return statusText(nil, func(t hn.StatusText) string { return t.NoLoginHint }) + ", then agentyard up " + addr
+		return statusText(s, func(t hn.StatusText) string { return t.NoLoginHint }, "log in to its harness on the host once (agentyard reuses that login)") + ", then agentyard up " + addr
 	}
 	switch step {
 	case progress.StepSpec:

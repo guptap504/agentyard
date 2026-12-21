@@ -136,7 +136,7 @@ func (b *Broker) onVMServerEvent(a *agent, rex driver.Rex, ev driver.Event) {
 		if stale.ID != "" {
 			a.relaunch, a.op = true, progress.OpRecover
 			b.exited(a)
-			b.note(a.addr, progress.OpRecover, progress.StepRecover, "the Rex server in its VM restarted, which ended the harness: relaunching it with --continue", nil)
+			b.note(a.addr, progress.OpRecover, progress.StepRecover, "the Rex server in its VM restarted, which ended the harness: relaunching it to continue its conversation", nil)
 		}
 		b.mu.Unlock()
 		if stale.ID != "" {

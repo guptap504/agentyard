@@ -276,8 +276,14 @@ func (Adapter) Status() harness.Status {
 		Prompt:        harness.Prompt{Mark: ">", CursorCol: 3}, // agy 1.5.32's (seen in the agy IT)
 		ReadyByStatus: true,
 		BlocksAlone:   true,
+		Process:       "antigravity", // the template's agy wrapper execs /opt/agy/antigravity
 		Text: harness.StatusText{
 			WaitingFor:      "its first status",
+			FirstRun:        "agy is up but waiting for you: on this account it's usually its sign-in or first-run screens, answered once in its window",
+			FirstRunHint:    "agentyard attach %s and finish it there; the agent is ready as soon as agy shows its prompt",
+			ResumeHint:      "agy --conversation=<id>, the id agy printed when it exited",
+			Asks:            "agy asks before each tool use",
+			NoLoginHint:     "log in with agy on the host once (agentyard reuses that login), or set auth: { agy: { api_key: keychain:<service> } }",
 			UpByStatus:      "the harness is up (by its own status: agy fires SessionStart only with the first prompt of a new conversation)",
 			AuthBlocked:     "blocked: agy is at its sign-in screen (no login in its state dir yet)",
 			AuthBlockedHint: "agentyard open %s and sign in once (the login is kept in its state dir); for always-on agents set auth: { agy: { api_key: keychain:<service> } }",

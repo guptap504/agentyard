@@ -107,7 +107,11 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 			f.template = &t
 		}
 	}
-	f.hint = failHint(step, a.addr, err)
+	s := a.spec
+	if s == nil {
+		s = b.specOf(a.addr)
+	}
+	f.hint = failHint(s, step, a.addr, err)
 	var ns *disk.ErrNoSpace
 	var fe *foreignVMError
 	detail := map[string]any{}

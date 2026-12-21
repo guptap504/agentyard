@@ -82,7 +82,7 @@ func adminTools() []toolDef {
 				"after the result, so reply to your task first.",
 			agent("The agent's address, as agentyard_status gives it (yours to stop yourself)."), false, true),
 		def(wire.MethodRestart, "Restart a agentyard agent",
-			"Restart one of your projects' agents, or yourself: its harness starts again with --continue, from its current settings (so a stale agent picks up "+
+			"Restart one of your projects' agents, or yourself: its harness starts again, continuing its conversation, from its current settings (so a stale agent picks up "+
 				"changed settings). When that would replace its VM (agentyard_status: new_vm), it waits for the user's approval. Restarting yourself happens a "+
 				"few seconds after the result, and this conversation carries on.",
 			agent("The agent's address, as agentyard_status gives it (yours to restart yourself)."), false, true),
@@ -149,7 +149,7 @@ func selfTools() []toolDef {
 	reason := obj(map[string]any{"reason": str(reasonDesc)}, "reason")
 	return append([]toolDef{
 		def(wire.MethodRestart, "Restart yourself",
-			"Restart your own agent: your harness starts again with --continue, so this conversation carries on, from your current settings "+
+			"Restart your own agent: your harness starts again, continuing this conversation, from your current settings "+
 				"(a changed setting or MCP server applies). It happens a few seconds after this returns. When it would replace your VM, it waits for "+
 				"the user's approval. What your project's .agentyard.yaml asks for that the user hasn't approved (more hosts, ports, MCP servers, "+
 				"setup commands, host windows, looser permissions) is left out, and the user is asked; you're told once they decide.",

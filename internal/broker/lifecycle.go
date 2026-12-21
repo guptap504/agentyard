@@ -263,9 +263,9 @@ func (b *Broker) Restart(addr string) error {
 	b.mu.Unlock()
 	keep, why := b.keepVM(a, vm, restartVM)
 	if b.unisolated(a.spec) {
-		rep.Start(progress.StepStop, "stopping its harness, to start it again from the spec with --continue (no VM on this machine)", map[string]any{"vm_action": "none"})
+		rep.Start(progress.StepStop, "stopping its harness, to start it again from the spec, continuing its conversation (no VM on this machine)", map[string]any{"vm_action": "none"})
 	} else if keep {
-		rep.Start(progress.StepStop, "stopping its harness, to start it again from the spec with --continue; its VM "+vm+" keeps running ("+why+")", map[string]any{"vm": vm, "vm_action": "kept"})
+		rep.Start(progress.StepStop, "stopping its harness, to start it again from the spec, continuing its conversation; its VM "+vm+" keeps running ("+why+")", map[string]any{"vm": vm, "vm_action": "kept"})
 	} else {
 		rep.Start(progress.StepStop, "stopping its harness and its VM "+vm+": "+why, map[string]any{"vm": vm, "vm_action": "stopped", "why": why})
 	}

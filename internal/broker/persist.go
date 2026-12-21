@@ -333,7 +333,7 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	case "stale":
 		a.m.Apply(state.ChildExited{At: now})
 		a.relaunch, a.op = true, progress.OpRecover
-		b.note(a.addr, progress.OpRecover, progress.StepRecover, "its window is from before a Rex restart (a plain shell now): closed it; relaunching with --continue", map[string]any{"block": blk.ID})
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, "its window is from before a Rex restart (a plain shell now): closed it; relaunching it to continue its conversation", map[string]any{"block": blk.ID})
 	case "unknown":
 		b.note(a.addr, progress.OpRecover, progress.StepRecover, "its VM is running: unknown until its next hook", nil)
 	case "vanished":
@@ -394,7 +394,7 @@ func (b *Broker) adoptStatus(a *agent, rex driver.Rex, blk driver.Block) {
 	b.mu.Lock()
 	found := false
 	for _, st := range recs {
-		if st.ID == "" && st.App == oscApp(a.spec) {
+		if ownStatus(a.spec, st) {
 			b.applyOSC(a, st, b.clk.Now())
 			b.note(a.addr, progress.OpRecover, progress.StepRecover, "its status says "+st.State+" (the harness's own, until its next hook)", map[string]any{"osc": st.State})
 			found = true

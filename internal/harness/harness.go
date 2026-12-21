@@ -143,16 +143,5 @@ func NamesOf(as []Adapter) []string {
 func Runs(a Adapter, isolation string) bool { return slices.Contains(a.Info().Isolations, isolation) }
 
 // ErrNoLogin means the host has no login of the harness to reuse (§6
-// mode 3, login, is the fallback). Its text predates other harnesses.
-var ErrNoLogin = errors.New("no host Claude login")
-
-// IsPromptFlag reports whether arg is a harness's prompt flag
-// (Info.PromptFlag).
-func IsPromptFlag(arg string) bool {
-	for _, a := range All() {
-		if f := a.Info().PromptFlag; f != "" && f == arg {
-			return true
-		}
-	}
-	return false
-}
+// mode 3, login, is the fallback). Adapters wrap it with which login.
+var ErrNoLogin = errors.New("no host login to reuse")

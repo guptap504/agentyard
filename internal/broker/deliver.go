@@ -12,7 +12,6 @@ import (
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
-	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/screen"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -546,7 +545,7 @@ func (b *Broker) syncBadge(a *agent) {
 	vm, tty := vmName(a.spec), a.tty
 	b.mu.Unlock()
 	host := b.unisolated(a.spec)
-	if tty == "" && host {
+	if tty == "" && (host || processOf(a.spec) == "") {
 		return // pgrep on the host could find the user's own harness: no badge without the agent's tty
 	}
 	seq := want
@@ -626,11 +625,6 @@ func later(a, b time.Time) time.Time {
 	return b
 }
 
-// processOf is the process name of s's harness, or the default
-// harness's when it has none.
-func processOf(s *spec.Spec) string {
-	if p := statusOf(s).Process; p != "" {
-		return p
-	}
-	return hn.Default().Status().Process
-}
+// processOf is the process name of s's harness ("" with no adapter: no
+// badge without a tty).
+func processOf(s *spec.Spec) string { return statusOf(s).Process }

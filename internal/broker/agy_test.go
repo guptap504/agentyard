@@ -10,6 +10,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/driver/fake"
+	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -224,6 +225,11 @@ func TestAgyWaitCap(t *testing.T) {
 	<-call.done
 }
 
+var (
+	agyLaunch    = hn.Launch{Continue: []string{"--continue"}, PromptFlag: "-i"}
+	claudeLaunch = hn.Launch{Continue: []string{"--continue"}}
+)
+
 func TestLaunchArgvPromptFlag(t *testing.T) {
 	base := []string{"smolvm", "machine", "exec", "--", "agy", "--model", "m", "-i", spec.EnvelopeArg}
 	for _, c := range []struct {
@@ -236,13 +242,13 @@ func TestLaunchArgvPromptFlag(t *testing.T) {
 		{"hi", true, []string{"agy", "--model", "m", "--continue", "-i", "hi"}},
 		{"", true, []string{"agy", "--model", "m", "--continue"}},
 	} {
-		got := launchArgv(base, c.env, c.cont)
+		got := agyLaunch.Fill(base, c.env, c.cont)
 		if !slices.Equal(got[4:], c.want) {
 			t.Errorf("%q %v: %v", c.env, c.cont, got)
 		}
 	}
 	// Claude's (no flag) is unchanged.
-	if got := launchArgv([]string{"claude", spec.EnvelopeArg}, "hi", true); !slices.Equal(got, []string{"claude", "--continue", "hi"}) {
+	if got := claudeLaunch.Fill([]string{"claude", spec.EnvelopeArg}, "hi", true); !slices.Equal(got, []string{"claude", "--continue", "hi"}) {
 		t.Errorf("claude %v", got)
 	}
 }

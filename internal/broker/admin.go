@@ -165,7 +165,7 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 			err, did = b.cfg.Admin.Stop(ctx, p.Agent), "stopped "+p.Agent
 		default:
 			err = b.AsAgent(p.Agent, func() error { return b.cfg.Admin.Restart(ctx, p.Agent) })
-			did = "restarting " + p.Agent + " (its harness starts again with --continue)"
+			did = "restarting " + p.Agent + " (its harness starts again, continuing its conversation)"
 		}
 		return b.adminDone(caller, verb, p.Agent, p.Reason, did, err, held)
 
@@ -461,7 +461,7 @@ func (b *Broker) isOrchestrator(addr string) bool {
 func (b *Broker) selfLifecycle(caller, method, reason string, held *Task) (any, error) {
 	verb, did := "stop", "stopping you in a few seconds: your harness and sandbox stop, and a new task (or the user) starts you again"
 	if method == wire.MethodRestart {
-		verb, did = "restart", "restarting you in a few seconds: your harness starts again with --continue, so this conversation carries on, from your current settings"
+		verb, did = "restart", "restarting you in a few seconds: your harness starts again, continuing this conversation, from your current settings"
 	}
 	b.clk.AfterFunc(selfDelay, func() {
 		var err error

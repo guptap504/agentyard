@@ -130,13 +130,15 @@ func (b *Broker) sessionStarted(a *agent, source, tty string, at time.Time) {
 	}
 }
 
-// oscApp is the app name of the harness's own OSC 7501 status record
-// (the default harness's for an agent with no adapter).
-func oscApp(s *spec.Spec) string {
-	if a := adapterOf(s); a != nil {
-		return a.Status().OSCApp
-	}
-	return hn.Default().Status().OSCApp
+// oscApp is the app name of the harness's own OSC 7501 status record (""
+// for none: a harness without one, or an agent with no adapter).
+func oscApp(s *spec.Spec) string { return statusOf(s).OSCApp }
+
+// ownStatus reports whether st is the harness's own status record (not
+// agentyard's badge, nor another program's).
+func ownStatus(s *spec.Spec, st driver.ProgramStatus) bool {
+	app := oscApp(s)
+	return app != "" && st.ID == "" && st.App == app
 }
 
 // applyOSC applies the harness's own status record. agy fires no hook at
@@ -159,11 +161,10 @@ func (b *Broker) applyOSC(a *agent, st driver.ProgramStatus, now time.Time) {
 
 // classifyBox reads the harness's input box from a capture (§3 guard 3).
 func classifyBox(s *spec.Spec, c driver.Capture) screen.Result {
-	a := adapterOf(s)
-	if a == nil {
-		a = hn.Default()
+	pr := statusOf(s).Prompt
+	if pr.Mark == "" { // no adapter: no box to read
+		return screen.Result{Box: state.BoxNone, Reason: "no harness adapter"}
 	}
-	pr := a.Status().Prompt
 	return screen.ClassifyWith(screen.NewPrompt(pr.Mark, pr.CursorCol), c.VT, c.Rows, c.CursorRow, c.CursorCol)
 }
 
@@ -310,11 +311,12 @@ func cmpOr(a, b string) string {
 	return b
 }
 
-// statusText is a text of s's harness's status, or the default
-// harness's when it has none.
-func statusText(s *spec.Spec, f func(hn.StatusText) string) string {
+// statusText is a text of s's harness's status, or neutral, a harness's
+// none, when s has no adapter (every adapter has each one: a test says
+// so).
+func statusText(s *spec.Spec, f func(hn.StatusText) string, neutral string) string {
 	if t := f(statusOf(s).Text); t != "" {
 		return t
 	}
-	return f(hn.Default().Status().Text)
+	return neutral
 }

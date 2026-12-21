@@ -189,7 +189,7 @@ func hostTools(b *uiBackend) []hostTool {
 				return "stopped " + a, admin.Stop(ctx, a)
 			}),
 		def("agentyard_restart", "Restart an agent",
-			"Restart an agent: its harness starts again with --continue, from its current settings, so a stale agent picks up changed "+
+			"Restart an agent: its harness starts again, continuing its conversation, from its current settings, so a stale agent picks up changed "+
 				"settings. When the settings changed what its sandbox is made of, the restart replaces its VM.",
 			agentArg, "destructive", func(ctx context.Context, args json.RawMessage) (any, error) {
 				a, err := agentOf(args)

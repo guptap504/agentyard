@@ -61,7 +61,7 @@ func TestEnvFileHoldsPlaceholdersOnly(t *testing.T) {
 func TestNoLoginAnywhereFallsBackToClaudesOwn(t *testing.T) {
 	dir := t.TempDir()
 	h := Harness{Creds: fakeCreds{err: fmt.Errorf("%w: none forwarded", creds.ErrNoLogin)}, Swap: func(context.Context) (Swapper, error) { return &fakeSwap{}, nil }}
-	if err := h.Render(context.Background(), &spec.Spec{Auth: spec.Auth{Mode: spec.AuthReuse}}, plan(dir), true); err != nil {
+	if err := h.Render(context.Background(), &spec.Spec{Harness: "claude", Auth: spec.Auth{Mode: spec.AuthReuse}}, plan(dir), true); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "env")); strings.Contains(string(b), "OAUTH") || strings.Contains(string(b), "PROXY=") {

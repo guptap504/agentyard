@@ -116,7 +116,7 @@ Agents
   up [projects…]                     start the resident agents, or the named ones, showing each step
   stop <project>                     stop one agent; its in-flight tasks fail back as stopped by user
   discard <project>#<task>           remove an ephemeral worker now: its window, VM and workspace (its task fails if open)
-  restart <project>                  restart one agent to pick up spec changes (--continue)
+  restart <project>                  restart one agent to pick up spec changes (its conversation continues)
   down                               stop every agent, then the daemon (the only bulk stop)
   spec <project> [--json]            resolved spec, template hash and the spawn plan
   detect <project> [--apply]         re-run toolchain detection and show (or write) what changed

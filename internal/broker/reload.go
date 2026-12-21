@@ -24,8 +24,9 @@ import (
 
 // planPrint fingerprints what a spawn would run: the template, the
 // instance labels (template and create args), the rendered harness
-// config and the harness command line. --continue is left out: it
-// depends on whether a conversation exists, not on the spec.
+// config and the harness command line. What continues the last
+// conversation (the adapter's Launch.Continue) is left out: it depends on
+// whether a conversation exists, not on the spec.
 func planPrint(p *spec.Plan) string {
 	h := sha256.New()
 	put := func(s string) { h.Write([]byte(s)); h.Write([]byte{0}) }
@@ -37,10 +38,8 @@ func planPrint(p *spec.Plan) string {
 		put(f.Path)
 		put(f.Content)
 	}
-	for _, a := range p.Rex.NewWindow.Argv {
-		if a != "--continue" {
-			put(a)
-		}
+	for _, a := range p.Launch.Fresh(p.Rex.NewWindow.Argv) {
+		put(a)
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }

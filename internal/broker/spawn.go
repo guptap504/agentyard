@@ -403,20 +403,20 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	a.ready = rep
 	b.mu.Unlock()
 	// Recovery continues the conversation that was cut off, if there is
-	// one: `claude --continue` with none to continue exits at once.
+	// one: a harness continuing with none to continue may exit at once.
 	cont := recover && has
 	launch := p.Rex.NewSession.Argv
 	if exists {
 		launch = p.Rex.NewWindow.Argv
 	}
-	launch = keepOpen(launchArgv(launch, envelope, cont))
+	launch = keepOpen(p.Launch.Fill(launch, envelope, cont))
 	b.mu.Lock()
 	if a.fresh { // continuing died at launch: a new conversation
-		launch = slices.DeleteFunc(launch, func(s string) bool { return s == "--continue" })
+		launch = p.Launch.Fresh(launch)
 	}
 	// The plan itself continues an unisolated agent's conversation when
 	// this account has one, so this says what the launch does.
-	cont = slices.Contains(launch, "--continue")
+	cont = p.Launch.Continues(launch)
 	a.continued = cont
 	b.mu.Unlock()
 	if b.cfg.LaunchArgv != nil {
@@ -442,7 +442,7 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 		how = append(how, "model "+s.Model)
 	}
 	if cont {
-		how = append(how, "--continue")
+		how = append(how, p.Launch.ContinueText())
 	}
 	if d != nil && d.task != nil {
 		task = d.task.ID
@@ -452,7 +452,7 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	if len(how) > 0 {
 		launched += " (" + strings.Join(how, ", ") + ")"
 	}
-	waitFor := "; waiting for " + statusText(s, func(t hn.StatusText) string { return t.WaitingFor }) // agy fires no hook at launch: its first status
+	waitFor := "; waiting for " + statusText(s, func(t hn.StatusText) string { return t.WaitingFor }, "its first sign of life") // a harness with no hook at launch: its first status
 	rep.Start(progress.StepHarness, launched+waitFor, map[string]any{"continue": cont, "task": task})
 	b.watch(a, blk.SessionID)
 	if len(s.Windows) > 0 {
@@ -507,30 +507,6 @@ func createArgv(p *spec.Plan) []string {
 	return nil
 }
 
-// launchArgv fills the plan's harness command line: the envelope replaces
-// spec.EnvelopeArg (or the placeholder goes, for no prompt), and recovery
-// always continues the conversation that was cut off.
-func launchArgv(argv []string, envelope string, cont bool) []string {
-	out := slices.Clone(argv)
-	flag := "" // a harness's prompt flag (agy's -i) goes with the envelope
-	if n := len(out); n > 0 && out[n-1] == spec.EnvelopeArg {
-		out = out[:n-1]
-		if n > 1 && hn.IsPromptFlag(out[n-2]) {
-			flag, out = out[n-2], out[:n-2]
-		}
-	}
-	if cont && !slices.Contains(out, "--continue") {
-		out = append(out, "--continue")
-	}
-	if envelope != "" {
-		if flag != "" {
-			out = append(out, flag)
-		}
-		out = append(out, envelope)
-	}
-	return out
-}
-
 // --- Rex events and recovery (§2.1 "Recovery", §5) ---
 
 // watch follows the agent's Rex session by ID, replacing any earlier
@@ -578,7 +554,7 @@ func (b *Broker) onRexEvent(ev driver.Event) {
 		b.mu.Unlock()
 		return
 	case driver.EventProgramStatus:
-		if ev.Status.ID != "" || ev.Status.App != oscApp(a.spec) {
+		if !ownStatus(a.spec, ev.Status) {
 			b.mu.Unlock()
 			return // our own badge, or another program
 		}
@@ -647,7 +623,7 @@ func (b *Broker) onServerEvent(ev driver.Event) {
 				a.relaunch = true // relaunch claude --continue (P1)
 				a.op = progress.OpRecover
 				b.exited(a)
-				b.note(a.addr, progress.OpRecover, progress.StepRecover, "Rex restarted, which ended the harness (the VM kept running): relaunching it with --continue", nil)
+				b.note(a.addr, progress.OpRecover, progress.StepRecover, "Rex restarted, which ended the harness (the VM kept running): relaunching it to continue its conversation", nil)
 				kicks = append(kicks, a)
 			}
 		}
@@ -720,7 +696,7 @@ func (b *Broker) exited(a *agent) {
 		// Restart or a Rex restart: the caller relaunches it and says so.
 	case redone != "":
 		a.op = progress.OpRecover
-		b.note(a.addr, progress.OpRecover, progress.StepRecover, "the harness exited with no hook (its VM, exec or Rex died): starting it again with --continue to re-deliver "+redone, map[string]any{"redeliver": redone})
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, "the harness exited with no hook (its VM, exec or Rex died): starting it again, continuing its conversation, to re-deliver "+redone, map[string]any{"redeliver": redone})
 	default:
 		// Nothing to redo, so nothing starts it again: it's stopped, and a
 		// stopped agent's VM doesn't stay up (8 GB) on its own.

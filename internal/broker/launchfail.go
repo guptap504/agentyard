@@ -128,8 +128,8 @@ func (b *Broker) launchTimedOut(a *agent, rep *progress.Reporter, msg, hint stri
 		if host {
 			// This account's own harness: on a new machine it may first ask
 			// for a theme and a login, once, in its window.
-			msg = statusText(a.spec, func(t hn.StatusText) string { return t.FirstRun })
-			hint = fmt.Sprintf(statusText(a.spec, func(t hn.StatusText) string { return t.FirstRunHint }), a.addr)
+			msg = statusText(a.spec, func(t hn.StatusText) string { return t.FirstRun }, "the harness is up but waiting for you: on this account it's usually its first-run setup or login, answered once in its window")
+			hint = fmt.Sprintf(statusText(a.spec, func(t hn.StatusText) string { return t.FirstRunHint }, "agentyard attach %s and finish it there"), a.addr)
 			detail["waiting"] = "user"
 		}
 		if reason != "" {
@@ -170,7 +170,7 @@ func (b *Broker) launchDied(a *agent, reason string, stuck bool) (closeIt driver
 	}
 	if a.continued && !a.freshTried && a.spec != nil {
 		// Continuing its last conversation died at launch: that
-		// conversation can't be resumed (Claude exits at once, saying
+		// conversation can't be resumed (the harness exits at once, saying
 		// little or nothing). Start a new one instead, once per start.
 		a.freshTried, a.fresh = true, true
 		a.relaunch = true
@@ -187,7 +187,11 @@ func (b *Broker) launchDied(a *agent, reason string, stuck bool) (closeIt driver
 		if reason != "" {
 			why += " (" + reason + ")"
 		}
-		b.note(a.addr, op, progress.StepRecover, why+": starting it again with a new conversation; the old one stays in its history ("+statusText(a.spec, func(t hn.StatusText) string { return t.ResumeHint })+")", map[string]any{"window": reason, "action": "fresh_conversation"})
+		old := "the old one stays in its history"
+		if h := statusText(a.spec, func(t hn.StatusText) string { return t.ResumeHint }, ""); h != "" {
+			old += " (" + h + ")"
+		}
+		b.note(a.addr, op, progress.StepRecover, why+": starting it again with a new conversation; "+old, map[string]any{"window": reason, "action": "fresh_conversation"})
 		b.exited(a)
 		return closeIt
 	}

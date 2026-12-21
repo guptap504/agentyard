@@ -49,7 +49,7 @@ func (Adapter) Auth() harness.Auth {
 				StaleVia:    "it expires soon and %s has nothing newer: run claude there once",
 				Stale:       "it expires soon and nothing has refreshed it: run claude on the host once",
 				NoReuse:     "%w",
-				NoSource:    "%w: no source configured",
+				NoSource:    "%w: no Claude login source configured",
 				FileHint:    " (log in with claude once on this machine)",
 				NoHostLogin: "no Claude login to reuse here, and none forwarded (%s): Claude asks you to log in once in its window",
 				Notice:      "the host Claude login expires at %s and nothing has refreshed it: run claude on the host once",

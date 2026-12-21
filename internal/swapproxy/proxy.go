@@ -396,6 +396,42 @@ func (p *Proxy) Serve(host, at string, h http.Handler) error {
 	return nil
 }
 
+// ServeAnswer has the proxy answer requests for host at path, or under
+// it, that carry a placeholder of a binding takes accepts: serve gets the
+// request (placeholders and all) and that binding's secret, read from its
+// file as a swap would, to answer with (it may call upstream itself with
+// the secret; its answer isn't scrubbed, so it must not write the
+// secret). A request carrying no placeholder there goes upstream as it
+// is, and one carrying only other bindings' is refused, as a swap would.
+func (p *Proxy) ServeAnswer(host, at string, takes func(id string) bool, serve func(w http.ResponseWriter, r *http.Request, secret []byte)) error {
+	return p.Serve(host, at, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ids := BindingsOf(r)
+		if len(ids) == 0 {
+			p.rp.ServeHTTP(w, r)
+			return
+		}
+		for _, b := range p.snapshot() {
+			if !slices.Contains(ids, b.ID) || !takes(b.ID) {
+				continue
+			}
+			secret, err := os.ReadFile(b.File)
+			if err != nil || len(strings.TrimSpace(string(secret))) == 0 {
+				clear(secret)
+				p.o.Log.Warn("credential swap: no secret to answer with", "binding", b.ID, "host", host)
+				http.Error(w, "agentyard: the credential for "+b.ID+" isn't available on this machine now", http.StatusBadGateway)
+				return
+			}
+			s := []byte(strings.TrimSpace(string(secret)))
+			clear(secret)
+			defer clear(s)
+			serve(w, r, s)
+			return
+		}
+		p.o.Log.Warn("credential swap: refused a placeholder sent where it isn't for", "bindings", ids, "host", host, "path", r.URL.Path)
+		http.Error(w, "agentyard: that credential isn't for "+host, http.StatusForbidden)
+	}))
+}
+
 // BindingsOf is, for a handler given to Serve, the ids of the bindings
 // whose placeholders the request carries in its headers.
 func BindingsOf(r *http.Request) []string {

@@ -270,6 +270,20 @@ type Credential struct {
 	Binding   string `json:"-"`
 	InEnvFile bool   `json:"-"`
 	HostLogin bool   `json:"-"`
+	// Header: in a VM, smolvm sets this request header to the whole of
+	// HeaderFile (the secret as HeaderFormat says, written beside File)
+	// on every request to Hosts (harness.Credential.Header).
+	Header       string `json:"header,omitempty"`
+	HeaderFormat string `json:"-"`
+}
+
+// HeaderFile is where a Header credential's header value is kept, beside
+// its secret ("" for one without a Header).
+func (c Credential) HeaderFile() string {
+	if c.Header == "" {
+		return ""
+	}
+	return c.File + ".header"
 }
 
 // RexPlan: NewSession if the session doesn't exist, else NewWindow. The
@@ -469,7 +483,11 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		}
 	}
 	for _, c := range p.Credentials {
-		create = append(create, "--secret-file", c.Env+"="+c.File, "--credential", c.Binding+"="+c.Env+"@"+strings.Join(c.Hosts, ","))
+		file, bind := c.File, c.Binding+"="+c.Env+"@"+strings.Join(c.Hosts, ",")
+		if c.Header != "" {
+			file, bind = c.HeaderFile(), bind+":set-header="+c.Header
+		}
+		create = append(create, "--secret-file", c.Env+"="+file, "--credential", bind)
 	}
 	labels := map[string]string{LabelAgent: s.Name, LabelTemplate: hash, LabelCreate: argvHash(create)}
 	keys := []string{LabelAgent, LabelTemplate, LabelCreate}

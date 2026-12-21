@@ -107,3 +107,27 @@ func TestLoginFileRenderedByTheAdapter(t *testing.T) {
 		t.Error("rendered a login file with no renderer")
 	}
 }
+
+// A MergeTop file joins what the harness keeps there by its top-level
+// keys: agentyard's replace the file's, the rest (the harness's own
+// state, a comment header and all) stays.
+func TestMergeTopKeepsTheHarnessState(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "cfg", "config.json")
+	os.MkdirAll(filepath.Dir(f), 0o700)
+	os.WriteFile(f, []byte("// User settings belong in settings.json.\n{\"trustedFolders\":[\"/old\"],\"firstLaunchAt\":\"2026-12-01\"}\n"), 0o600)
+	p := &spec.Plan{Render: []spec.RenderedFile{
+		{Path: f, Content: `{"trustedFolders":["/p"]}`, Merge: "top"},
+		{Path: filepath.Join(dir, "cfg", "plain.json"), Content: `{"a":1}`},
+	}}
+	if err := (Harness{}).Render(context.Background(), &spec.Spec{}, p, false); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(f)
+	if s := string(b); !strings.Contains(s, `"firstLaunchAt": "2026-12-01"`) || !strings.Contains(s, `"/p"`) || strings.Contains(s, `"/old"`) {
+		t.Errorf("merged: %s", s)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "cfg", "plain.json")); string(b) != `{"a":1}` {
+		t.Errorf("a plain file: %s", b)
+	}
+}

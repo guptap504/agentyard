@@ -55,7 +55,8 @@ func TestConfigureGolden(t *testing.T) {
 				var b strings.Builder
 				fmt.Fprintf(&b, "home: %+v\nauth: %s (%s)\ncontinues: %v\nargv: %q\ncontinue: %q\nkeep: %q\nenv: %q\negress: %q\n", c.Home, c.AuthMode, c.AuthNote, c.Continues, c.Launch.Argv, c.Launch.Continue, c.Launch.Keep, c.Env, c.Egress)
 				for _, cr := range c.Credentials {
-					fmt.Fprintf(&b, "credential: %+v\n", cr)
+					// (Without the header fields OpenCode leaves empty.)
+					fmt.Fprintf(&b, "credential: %s\n", strings.Replace(fmt.Sprintf("%+v", cr), " Header: HeaderFormat:}", "}", 1))
 				}
 				for _, f := range c.Files {
 					if f.Rel == PluginFile {

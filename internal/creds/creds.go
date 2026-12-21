@@ -240,11 +240,67 @@ func (f HostFile) Login(ctx context.Context) (Login, error) {
 // Own is this account's own login of a harness: its EnvFile's file if
 // set; else, off macOS (or on it, for a harness with no Keychain item),
 // its login file in userHome if it has one; else its Keychain item.
+//
+// A harness with a Command (one more place its own CLI looks, such as
+// another tool's login it borrows) has it tried last; one with a Lookup
+// has each login looked up on the host as it's read.
 func Own(h *harness.HostLogin, getenv func(string) string, run Runner, goos, userHome string) Source {
+	var src Source
 	if (goos != "darwin" || h.Keychain.Service == "") && h.File != "" && getenv(h.EnvFile) == "" {
-		return HostFile{Path: filepath.Join(userHome, filepath.FromSlash(h.File)), Host: h, Run: run}
+		src = HostFile{Path: filepath.Join(userHome, filepath.FromSlash(h.File)), Host: h, Run: run}
+	} else {
+		src = FromEnv(h, getenv, run)
 	}
-	return FromEnv(h, getenv, run)
+	if len(h.Command) > 0 && (h.EnvFile == "" || getenv(h.EnvFile) == "") {
+		src = Fallback{src, Command{Run: run, Host: h}}
+	}
+	if h.Lookup != nil {
+		src = lookedUp{src: src, h: h}
+	}
+	return src
+}
+
+// Command reads a login from a host command's output (HostLogin.Command),
+// in the form its adapter's Parse reads.
+type Command struct {
+	Run  Runner
+	Host *harness.HostLogin
+}
+
+func (c Command) Login(ctx context.Context) (Login, error) {
+	cmd := c.Host.Command
+	out, err := c.Run(ctx, cmd[0], cmd[1:]...)
+	defer clear(out)
+	if err != nil {
+		// Its error says how it exited, never what it printed.
+		return Login{}, fmt.Errorf("%w: %s: %v", ErrNoLogin, strings.Join(cmd, " "), err)
+	}
+	return parse(c.Host, out)
+}
+
+// lookedUp is a source whose logins its harness's service is asked about
+// (HostLogin.Lookup): what it says joins the login's non-secret fields.
+type lookedUp struct {
+	src Source
+	h   *harness.HostLogin
+}
+
+func (s lookedUp) Login(ctx context.Context) (Login, error) {
+	l, err := s.src.Login(ctx)
+	if err != nil || l.AccessToken == "" {
+		return l, err
+	}
+	m, err := s.h.Lookup(ctx, l.AccessToken)
+	if err != nil {
+		return l, nil // the login stands without it
+	}
+	if m.API != "" {
+		l.API = m.API
+	}
+	if m.SubscriptionType != "" {
+		l.SubscriptionType = m.SubscriptionType
+	}
+	return l, nil
 }
 
 // SourceFunc is a Source from a function (a login forwarded over a link).

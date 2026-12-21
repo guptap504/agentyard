@@ -1,8 +1,10 @@
 package harness
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -252,6 +254,9 @@ const (
 	MergeKeys    = "keys"    // agentyard's keys replace those in the file; the rest stays
 	MergeLogin   = "login"   // the placeholder login, written at spawn
 	MergeOwned   = "owned"   // agentyard's own file: removed when no longer rendered
+	// MergeTop: agentyard's top-level keys replace the file's, the rest
+	// stays, also where no adapter merges (an unisolated agent's files).
+	MergeTop = "top"
 )
 
 // Launch is the harness command line.
@@ -340,6 +345,12 @@ type Credential struct {
 	// HostLogin: it holds the reused host login of the harness (creds
 	// projects it); otherwise it's an API key.
 	HostLogin bool
+	// Header, in a VM, has smolvm set this request header to the whole
+	// of a file creds writes beside File (HeaderFormat, %s the secret) on
+	// every request to Hosts, whatever the harness sends: for a harness
+	// that wants a placeholder shaped like its token (smolvm's have no
+	// prefix), which then holds a fake of its own.
+	Header, HeaderFormat string
 }
 
 // --- Render ---
@@ -394,6 +405,9 @@ type LoginMeta struct {
 	// Via says where a login came from when it isn't this machine's own:
 	// "prashants-mac" for one forwarded over the link (agentyard's own).
 	Via string `json:"agentyard_via,omitempty"`
+	// API is the account's own API endpoint, for a harness whose service
+	// has one per account (HostLogin.Lookup finds it on the host).
+	API string `json:"agentyard_api,omitempty"`
 }
 
 // Expires is when the access token expires (zero if unknown).
@@ -432,6 +446,21 @@ type Auth struct {
 	// Pick is the auth mode an agent gets (and why, when it was a
 	// default), from its spec's and its state dir; nil: the spec's.
 	Pick func(in AuthInput, stateDir string) (mode, note string)
+	// Answers are requests the daemon's swap proxy answers itself for
+	// agents it serves (a dev container, gVisor, none), so the harness's
+	// credential never goes there as it is.
+	Answers []Answer
+}
+
+// Answer is one host and path (and everything under it) the swap proxy
+// answers itself, for requests carrying a placeholder of this harness's
+// credentials; any other request there goes on untouched.
+type Answer struct {
+	Host, Path string
+	// Serve answers r, which still holds the placeholder; secret is the
+	// credential the placeholder stands for, read on the host, and client
+	// reaches the internet directly (not through any proxy).
+	Serve func(w http.ResponseWriter, r *http.Request, secret []byte, client *http.Client)
 }
 
 // HostLogin is the host's own login of a harness, which agents reuse.
@@ -475,6 +504,14 @@ type HostLogin struct {
 	// output is discarded, and a failure only means the login is read as
 	// it is.
 	Renew []string
+	// Command is a host command whose output is the login (Parse reads
+	// it), tried when the Keychain item or File has none.
+	Command []string
+	// Lookup asks the harness's service about a login, on the host with
+	// the real token, when it's projected; the non-secret fields it
+	// returns are kept with the login's (nil: none). A failed lookup
+	// leaves the login as it is.
+	Lookup func(ctx context.Context, token string) (LoginMeta, error)
 }
 
 // Keychain is a macOS Keychain item.

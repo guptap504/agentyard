@@ -3,11 +3,15 @@
 // SandboxNone). It fills the broker's VM, Templates and Harness slots so
 // the spawn path stays one path: there's no VM to make (it always
 // "exists" and runs), no template to build (the machine's own toolchain),
-// and the harness config is written as the plan rendered it.
+// and the harness config is written as the plan rendered it (a file whose
+// merge rule is harness.MergeTop joins what's there by its top-level
+// keys).
 package host
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -109,7 +113,14 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 	}
 	if !login {
 		for _, f := range p.Render {
-			if err := writePrivate(f.Path, f.Content); err != nil {
+			content := f.Content
+			if f.Merge == harness.MergeTop {
+				var err error
+				if content, err = mergeTop(f.Path, content); err != nil {
+					return err
+				}
+			}
+			if err := writePrivate(f.Path, content); err != nil {
 				return err
 			}
 		}
@@ -185,6 +196,41 @@ func (h Harness) swapEnv(ctx context.Context, s *spec.Spec, p *spec.Plan) (lines
 		lines = append(lines, c.Env+"="+shq(bound))
 	}
 	return lines, ph, nil
+}
+
+// mergeTop is content's top-level keys over those of the JSON object at
+// path (the harness's own state, which it writes back), the rest kept. A
+// file that's missing or isn't a JSON object is replaced.
+func mergeTop(path, content string) (string, error) {
+	var ours map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(content), &ours); err != nil {
+		return "", fmt.Errorf("planned %s isn't a JSON object: %v", filepath.Base(path), err)
+	}
+	cur := map[string]json.RawMessage{}
+	if b, err := os.ReadFile(path); err == nil {
+		// A harness may write JSON with comments: what doesn't parse is
+		// replaced (as the harness would).
+		if json.Unmarshal(bytes.TrimSpace(stripLineComments(b)), &cur) != nil || cur == nil {
+			cur = map[string]json.RawMessage{}
+		}
+	}
+	for k, v := range ours {
+		cur[k] = v
+	}
+	out, err := json.MarshalIndent(cur, "", "  ")
+	return string(out) + "\n", err
+}
+
+// stripLineComments drops whole lines that are // comments (the header a
+// harness may write in its JSON).
+func stripLineComments(b []byte) []byte {
+	var out [][]byte
+	for _, l := range bytes.Split(b, []byte("\n")) {
+		if !bytes.HasPrefix(bytes.TrimSpace(l), []byte("//")) {
+			out = append(out, l)
+		}
+	}
+	return bytes.Join(out, []byte("\n"))
 }
 
 func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

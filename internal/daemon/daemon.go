@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/http"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -1044,8 +1045,42 @@ func (d *Daemon) swapProxy(context.Context) (hostdrv.Swapper, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := ServeAnswers(p, d.o.Dir, nil); err != nil {
+		return nil, err
+	}
 	d.swap = p
 	return p, nil
+}
+
+// ServeAnswers has the swap proxy answer what each harness asks it to
+// (harness.Auth.Answers), for requests carrying a placeholder of that
+// harness's own credentials (its host login or an agent's API key, by
+// their files' names). client (nil: a direct one) is how the answers
+// reach the harness's service.
+func ServeAnswers(p *swapproxy.Proxy, home string, client *http.Client) error {
+	if client == nil {
+		client = &http.Client{Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true}, Timeout: time.Minute}
+	}
+	for _, a := range harness.All() {
+		auth := a.Auth()
+		if len(auth.Answers) == 0 {
+			continue
+		}
+		login := ""
+		if auth.Host != nil {
+			login = filepath.Base(creds.StoreOf(home, a).Token)
+		}
+		takes := func(id string) bool {
+			return (login != "" && id == login) || (auth.KeyFile != "" && strings.HasSuffix(id, auth.KeyFile))
+		}
+		for _, ans := range auth.Answers {
+			serve := ans.Serve
+			if err := p.ServeAnswer(ans.Host, ans.Path, takes, func(w http.ResponseWriter, r *http.Request, secret []byte) { serve(w, r, secret, client) }); err != nil {
+				return fmt.Errorf("%s: %w", a.Info().Label, err)
+			}
+		}
+	}
+	return nil
 }
 
 func fileExists(p string) bool {

@@ -121,7 +121,7 @@ func (p *Plan) applyConfig(c harness.Config) {
 	p.Credentials = make([]Credential, 0, len(c.Credentials))
 	for _, cr := range c.Credentials {
 		p.Credentials = append(p.Credentials, Credential{Env: cr.Env, Hosts: cr.Hosts, Source: cr.Source, File: cr.File, InVM: cr.InVM, Prefix: cr.Prefix,
-			Binding: cr.Binding, InEnvFile: cr.InEnvFile, HostLogin: cr.HostLogin})
+			Binding: cr.Binding, InEnvFile: cr.InEnvFile, HostLogin: cr.HostLogin, Header: cr.Header, HeaderFormat: cr.HeaderFormat})
 	}
 	p.Render = make([]RenderedFile, 0, len(c.Files))
 	for _, f := range c.Files {

@@ -324,12 +324,13 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 
 // versionWord is the version a --version line names: its first word that
 // starts with a digit ("2.1.351 (Claude Code)"), a leading v dropped
-// ("opencode v2.6.6"); else its first word.
+// ("opencode v2.6.6") and trailing punctuation too ("GitHub Copilot CLI
+// 1.0.129."); else its first word.
 func versionWord(line string) string {
 	f := strings.Fields(line)
 	for _, w := range f {
 		if w = strings.TrimPrefix(w, "v"); w != "" && w[0] >= '0' && w[0] <= '9' {
-			return w
+			return strings.TrimRight(w, ".,;")
 		}
 	}
 	if len(f) > 0 {

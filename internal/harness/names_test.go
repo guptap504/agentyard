@@ -28,6 +28,10 @@ var allow = map[string][]string{
 	// How to add agentyard's MCP server to the user's own Claude Code (an
 	// MCP client, not an agent agentyard runs).
 	"internal/cli/mcpserve.go": {"claude mcp add agentyard -- agentyard mcp"},
+	// The test stand-in for the model APIs harnesses call: it speaks
+	// providers' wire formats (Google's Gemini API among them), not a
+	// choice of harness.
+	"internal/harness/mockmodel/mockmodel.go": {"*"},
 }
 
 // TestHarnessNamesStayInAdapters fails if any non-test Go file outside

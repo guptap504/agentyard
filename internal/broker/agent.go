@@ -129,10 +129,14 @@ type agent struct {
 	// restarted the VM once to get past a broken exec.
 	launchErr   string
 	vmReset     bool
-	launchFails int          // launches in a row that died before SessionStart
-	continued   bool         // the last launch passed --continue
-	deadLaunch  driver.Block // the window a dead launch left (its error on it): closed at the next start
-	winMu       sync.Mutex   // one OpenWindows at a time (spawn and open both call it)
+	launchFails int  // launches in a row that died before SessionStart
+	continued   bool // the last launch passed --continue
+	// fresh: the next launch starts a new conversation (no --continue),
+	// because continuing the last one died at launch; freshTried: this
+	// start already tried that. Both clear at SessionStart.
+	fresh, freshTried bool
+	deadLaunch        driver.Block // the window a dead launch left (its error on it): closed at the next start
+	winMu             sync.Mutex   // one OpenWindows at a time (spawn and open both call it)
 
 	// worker: an ephemeral project's worker for one task (worker.go); nil
 	// for every other agent.

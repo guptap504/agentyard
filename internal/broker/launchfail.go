@@ -166,6 +166,29 @@ func (b *Broker) launchDied(a *agent, reason string, stuck bool) (closeIt driver
 		b.exited(a)
 		return closeIt
 	}
+	if a.continued && !a.freshTried && a.spec != nil {
+		// Continuing its last conversation died at launch: that
+		// conversation can't be resumed (Claude exits at once, saying
+		// little or nothing). Start a new one instead, once per start.
+		a.freshTried, a.fresh = true, true
+		a.relaunch = true
+		op := a.op
+		if op == "" {
+			op = progress.OpRecover
+		}
+		if rep := a.ready; rep != nil {
+			op = rep.Op()
+			a.rep = rep
+		}
+		a.op, a.ready = op, nil
+		why := "its harness exited at once while continuing its last conversation"
+		if reason != "" {
+			why += " (" + reason + ")"
+		}
+		b.note(a.addr, op, progress.StepRecover, why+": starting it again with a new conversation; the old one stays in its history (claude --resume)", map[string]any{"window": reason, "action": "fresh_conversation"})
+		b.exited(a)
+		return closeIt
+	}
 	b.exited(a)
 	// A message the exit re-queued would start it again at once, and a
 	// launch that dies every time would loop: back off as for any failed

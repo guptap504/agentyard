@@ -41,7 +41,7 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 	if a.m.State(b.clk.Now()) == state.Stopped && !a.spawning {
 		a.relaunch = true
 		a.forgetFailure() // a person asked: try now, whatever failed before
-		a.vmReset = false
+		a.vmReset, a.freshTried = false, false
 		a.op, a.rep = op, progress.NewReporter(b.sink(), addr, op, b.clk.Now)
 		b.kick(a)
 	}
@@ -390,14 +390,20 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	// Recovery continues the conversation that was cut off, if there is
 	// one: `claude --continue` with none to continue exits at once.
 	cont := recover && has
-	b.mu.Lock()
-	a.continued = cont
-	b.mu.Unlock()
 	launch := p.Rex.NewSession.Argv
 	if exists {
 		launch = p.Rex.NewWindow.Argv
 	}
-	launch = launchArgv(launch, envelope, cont)
+	launch = keepOpen(launchArgv(launch, envelope, cont))
+	b.mu.Lock()
+	if a.fresh { // continuing died at launch: a new conversation
+		launch = slices.DeleteFunc(launch, func(s string) bool { return s == "--continue" })
+	}
+	// The plan itself continues an unisolated agent's conversation when
+	// this account has one, so this says what the launch does.
+	cont = slices.Contains(launch, "--continue")
+	a.continued = cont
+	b.mu.Unlock()
 	if b.cfg.LaunchArgv != nil {
 		launch = b.cfg.LaunchArgv(launch)
 	}
@@ -458,6 +464,18 @@ func labelsMatch(have, want map[string]string) bool {
 		}
 	}
 	return true
+}
+
+// keepOpen keeps the agent's window when its harness exits, so a launch
+// that dies at once (even with status 0, which Rex closes at once) leaves
+// its reason to read: Rex's --keep-open, before the command. The broker
+// closes the window itself once it's read (launchExited, closeExited).
+func keepOpen(argv []string) []string {
+	i := slices.Index(argv, "--")
+	if i < 0 || slices.Contains(argv[:i], "--keep-open") || len(argv) < 2 || argv[0] != "rex" {
+		return argv
+	}
+	return slices.Concat(argv[:i:i], []string{"--keep-open"}, argv[i:])
 }
 
 // createArgv is the plan's `smolvm machine create` command.
@@ -553,6 +571,7 @@ func (b *Broker) onRexEvent(ev driver.Event) {
 		}
 		b.applyOSC(a, ev.Status, now)
 	case driver.EventChildExited:
+		blk, rex := a.block, b.rexOf(a)
 		switch {
 		case a.exiting && ev.ExitCode == 0:
 			b.userStopped(a, "exit") // /exit in the pane: SessionEnd, then exit 0
@@ -562,6 +581,9 @@ func (b *Broker) onRexEvent(ev driver.Event) {
 		default:
 			b.exited(a)
 		}
+		// The window is kept on exit (keepOpen): it was the agent's, and
+		// nothing more is read from it.
+		go b.closeLaunch(rex, blk)
 	case driver.EventBlockClosed:
 		// A block_closed with no child_exited before it: a person closed the
 		// window (Rex.app's undo window has passed). After a child_exited the

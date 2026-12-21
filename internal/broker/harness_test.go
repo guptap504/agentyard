@@ -80,6 +80,9 @@ type fakeClaude struct {
 	crashes int
 	crash   []string
 	hang    []string
+	// stale: a launch with --continue exits at once, status 0, showing
+	// this (a conversation Claude can't resume).
+	stale []string
 }
 
 type option func(*harness, *Config)
@@ -245,12 +248,20 @@ func (h *harness) onLaunch(l fake.Launch) {
 		c.crashes--
 		crash = c.crash
 	}
+	stale := c.stale != nil && slices.Contains(l.Argv, "--continue")
+	if stale {
+		crash = c.stale
+	}
 	h.mu.Unlock()
 	if crash != nil {
 		blk := l.Block.ID
 		h.clk.AfterFunc(100*time.Millisecond, func() {
 			h.rexFor(blk).SetDialog(blk, crash...)
-			h.rexFor(blk).Exit(blk)
+			if stale {
+				h.rexFor(blk).ExitWith(blk, 0)
+			} else {
+				h.rexFor(blk).Exit(blk)
+			}
 		})
 		return
 	}

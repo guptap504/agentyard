@@ -160,3 +160,79 @@ func TestLaunchTimeoutShowsWindow(t *testing.T) {
 }
 
 func asString(v any) string { s, _ := v.(string); return s }
+
+// A conversation Claude can't continue: the launch with --continue exits
+// at once (status 0), so the agent starts again with a new one, once, and
+// says so. Every agent window is kept on exit (--keep-open) to be read.
+func TestLaunchContinueDiesStartsFresh(t *testing.T) {
+	var log eventLog
+	h := newHarness(t, withEvents(&log))
+	if err := h.b.Up("backend"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "idle", func() bool { h.advance(200 * time.Millisecond); return h.state("backend") == state.Idle })
+	c := h.claude("backend")
+	h.mu.Lock()
+	c.stale = []string{"No conversation found to continue"}
+	h.mu.Unlock()
+	n := len(h.rex.Launches())
+	if err := h.b.Restart("backend"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "idle again", func() bool {
+		h.advance(200 * time.Millisecond)
+		return h.state("backend") == state.Idle && len(h.rex.Launches()) >= n+2
+	})
+	ls := h.rex.Launches()[n:]
+	if !slices.Contains(ls[0].Argv, "--continue") {
+		t.Fatalf("the restart didn't continue: %q", ls[0].Argv)
+	}
+	if slices.Contains(ls[1].Argv, "--continue") {
+		t.Errorf("the retry continued again: %q", ls[1].Argv)
+	}
+	for _, l := range ls {
+		if !slices.Contains(l.Argv, "--keep-open") {
+			t.Errorf("agent window not kept on exit: %q", l.Argv)
+		}
+	}
+	var noted string
+	for _, e := range log.take("backend") {
+		if strings.Contains(e.Msg, "new conversation") {
+			noted = e.Msg
+		}
+	}
+	if !strings.Contains(noted, "No conversation found to continue") {
+		t.Errorf("no note with the reason: %q", noted)
+	}
+	if !slices.Contains(h.rex.Closes(), ls[0].Block.ID) {
+		t.Errorf("dead window %s not closed: %v", ls[0].Block.ID, h.rex.Closes())
+	}
+	// Once up again, a later restart continues the new conversation.
+	h.mu.Lock()
+	c.stale = nil
+	h.mu.Unlock()
+	if err := h.b.Restart("backend"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "idle after the next restart", func() bool {
+		h.advance(200 * time.Millisecond)
+		return h.state("backend") == state.Idle && len(h.rex.Launches()) >= n+3
+	})
+	if l := h.rex.Launches()[n+2]; !slices.Contains(l.Argv, "--continue") {
+		t.Errorf("the next restart didn't continue: %q", l.Argv)
+	}
+}
+
+func TestKeepOpen(t *testing.T) {
+	got := keepOpen([]string{"rex", "window", "new", "-s", "x", "agent", "--json", "--", "claude", "--continue"})
+	want := []string{"rex", "window", "new", "-s", "x", "agent", "--json", "--keep-open", "--", "claude", "--continue"}
+	if !slices.Equal(got, want) {
+		t.Errorf("keepOpen = %q", got)
+	}
+	if again := keepOpen(got); !slices.Equal(again, want) {
+		t.Errorf("twice: %q", again)
+	}
+	if other := keepOpen([]string{"smolvm", "--", "x"}); slices.Contains(other, "--keep-open") {
+		t.Errorf("not rex: %q", other)
+	}
+}

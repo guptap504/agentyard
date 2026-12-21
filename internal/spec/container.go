@@ -435,16 +435,18 @@ func sandboxBinds(s *Spec, env Env, state, guestDir string, tools []toollayer.La
 func sandboxEnv(s *Spec, env Env, tools []toollayer.Layer, name string, hc harness.Config) map[string]string {
 	cenv := map[string]string{}
 	if len(tools) > 0 {
-		var dirs []string
-		for _, l := range tools {
-			dirs = append(dirs, l.PathDirs()...)
-			for _, e := range l.GuestEnv() {
-				k, v, _ := strings.Cut(e, "=")
-				cenv[k] = v
-			}
+		for _, e := range toollayer.AgentEnv(tools) {
+			k, v, _ := strings.Cut(e, "=")
+			cenv[k] = v
 		}
-		cenv["PATH"] = strings.Join(dirs, ":") + ":" + toollayer.BasePath
-		cenv["AGENTYARD_PATH"] = strings.Join(dirs, ":")
+		path, front, after := toollayer.PathEnv(tools)
+		cenv["PATH"] = path
+		if front != "" {
+			cenv["AGENTYARD_PATH"] = front
+		}
+		if after != "" {
+			cenv["AGENTYARD_PATH_AFTER"] = after
+		}
 	}
 	gitName := s.Address() + " (agentyard)"
 	gitEmail := name + "@agentyard.invalid"

@@ -420,14 +420,15 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		// Every layer folder is mounted, read-only; the agent's PATH picks
 		// its own. Login shells reset PATH, so AGENTYARD_PATH puts them back
 		// (the template's profile hook).
-		var dirs, lenv []string
-		for _, l := range tools {
-			dirs = append(dirs, l.PathDirs()...)
-			lenv = append(lenv, l.GuestEnv()...)
+		path, front, after := toollayer.PathEnv(tools)
+		create = append(create, "-v", filepath.Join(env.Dir, toollayer.Dir)+":"+toollayer.Mount+":ro", "-e", "PATH="+path)
+		if front != "" {
+			create = append(create, "-e", "AGENTYARD_PATH="+front)
 		}
-		create = append(create, "-v", filepath.Join(env.Dir, toollayer.Dir)+":"+toollayer.Mount+":ro",
-			"-e", "PATH="+strings.Join(dirs, ":")+":"+toollayer.BasePath, "-e", "AGENTYARD_PATH="+strings.Join(dirs, ":"))
-		for _, e := range lenv {
+		if after != "" {
+			create = append(create, "-e", "AGENTYARD_PATH_AFTER="+after)
+		}
+		for _, e := range toollayer.AgentEnv(tools) {
 			create = append(create, "-e", e)
 		}
 	}

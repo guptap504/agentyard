@@ -24,7 +24,8 @@ import (
 // build-essential and vim in the base packages, so projects that differ
 // only by them share a template. 8: libreadline8t64, which a pyenv
 // layer's Python links. 9: python3, python3-venv and python-is-python3,
-// so every agent finds a Python.
+// so every agent finds a Python, and the profile hook keeps the layers
+// agentyard adds by itself (AGENTYARD_PATH_AFTER) on login shells' PATH.
 const TemplateFormat = 9
 
 // TemplateInputs is everything that goes into a template, and so into its

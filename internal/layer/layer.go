@@ -63,6 +63,12 @@ type Layer struct {
 	// layer's guest path itself ($L is Guest()), on the fill VM's disk.
 	// Such a layer can't have Needs: /opt/layers isn't mounted for it.
 	Fixed bool `json:"fixed,omitempty"`
+	// After: a layer agentyard adds by itself (node for an MCP server that
+	// starts with npx), not one the spec lists. It goes on the PATH after
+	// the image's own folders, so a tool the image brings (a dev
+	// container's node) wins, and its Env isn't set. It's the same folder
+	// as the listed layer of that ref.
+	After bool `json:"after,omitempty"`
 }
 
 // Key names the layer's folder: name-version-arch-<recipe hash>, so a
@@ -92,6 +98,42 @@ func (l Layer) GuestEnv() []string {
 	out := make([]string, len(l.Env))
 	for i, e := range l.Env {
 		out[i] = strings.ReplaceAll(e, "$LAYER", l.Guest())
+	}
+	return out
+}
+
+// PathEnv is an agent's PATH for its layers: the listed layers' folders,
+// BasePath, then the After layers'. front and after are what the profile
+// hook puts back on a login shell's PATH (AGENTYARD_PATH and
+// AGENTYARD_PATH_AFTER): "" when there are none.
+func PathEnv(ls []Layer) (path, front, after string) {
+	var f, a []string
+	for _, l := range ls {
+		if l.After {
+			a = append(a, l.PathDirs()...)
+		} else {
+			f = append(f, l.PathDirs()...)
+		}
+	}
+	front, after = strings.Join(f, ":"), strings.Join(a, ":")
+	path = BasePath
+	if front != "" {
+		path = front + ":" + path
+	}
+	if after != "" {
+		path += ":" + after
+	}
+	return path, front, after
+}
+
+// AgentEnv is the env an agent gets from its layers (an After layer's is
+// left out).
+func AgentEnv(ls []Layer) []string {
+	var out []string
+	for _, l := range ls {
+		if !l.After {
+			out = append(out, l.GuestEnv()...)
+		}
 	}
 	return out
 }
@@ -404,10 +446,14 @@ func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) 
 
 // ProfileHook is the template's /etc/profile.d script: login shells reset
 // PATH, so they put the agent's layers (AGENTYARD_PATH, set at create)
-// back in front.
+// back in front, and the layers agentyard added by itself
+// (AGENTYARD_PATH_AFTER) back at the end.
 const ProfileHook = `# agentyard: the agent's tool layers (/opt/layers) stay on the PATH of login shells.
 if [ -n "${AGENTYARD_PATH:-}" ]; then
   case ":$PATH:" in *":${AGENTYARD_PATH%%:*}:"*) ;; *) PATH="$AGENTYARD_PATH:$PATH"; export PATH ;; esac
+fi
+if [ -n "${AGENTYARD_PATH_AFTER:-}" ]; then
+  case ":$PATH:" in *":${AGENTYARD_PATH_AFTER%%:*}:"*) ;; *) PATH="$PATH:$AGENTYARD_PATH_AFTER"; export PATH ;; esac
 fi
 `
 

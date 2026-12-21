@@ -10,6 +10,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/testpath"
 )
 
 // A harness's Command is tried after its login file, and a Lookup adds
@@ -72,7 +73,7 @@ func TestHeaderFile(t *testing.T) {
 	}
 	b, err := os.ReadFile(c.HeaderFile())
 	fi, _ := os.Stat(c.HeaderFile())
-	if err != nil || string(b) != "Bearer gho_secret" || fi.Mode().Perm() != 0o600 {
+	if err != nil || string(b) != "Bearer gho_secret" || (testpath.UnixModes && fi.Mode().Perm() != 0o600) {
 		t.Fatalf("%q %v %v", b, err, fi.Mode())
 	}
 	if err := writeHeader(spec.Credential{File: f}); err != nil {

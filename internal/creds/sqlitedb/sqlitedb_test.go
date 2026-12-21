@@ -4,11 +4,16 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func TestQueryReadsWithoutChanging(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "a?b#c.db") // URI characters in the name
+	name := "a?b#c%d.db" // URI characters in the name
+	if runtime.GOOS == "windows" {
+		name = "a#b%c d.db" // ? can't be in a Windows file name
+	}
+	path := filepath.Join(t.TempDir(), name)
 	db, err := sql.Open("sqlite", "file:"+escape(path))
 	if err != nil {
 		t.Fatal(err)
@@ -41,5 +46,18 @@ func TestQueryReadsWithoutChanging(t *testing.T) {
 	db.Close() // checkpointed into the file
 	if rows, err := Query(path, Options{Immutable: true}, "SELECT k FROM t"); err != nil || len(rows) != 2 {
 		t.Errorf("immutable: %q %v", rows, err)
+	}
+}
+
+// A Windows path keeps its drive in the URI's path: file:/C:/dir/x.db.
+func TestEscapeDrive(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		if got := escape("/a/b?c.db"); got != "/a/b%3fc.db" {
+			t.Errorf("escape = %q", got)
+		}
+		return
+	}
+	if got := escape(`C:\Users\me\x#1.db`); got != "/C:/Users/me/x%231.db" {
+		t.Errorf("escape = %q", got)
 	}
 }

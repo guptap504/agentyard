@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/url"
+	"path/filepath"
 	"strings"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
@@ -72,7 +73,11 @@ func Query(path string, o Options, query string, args ...any) ([][]string, error
 }
 
 // escape makes a path safe in a file: URI (the characters SQLite reads
-// as the URI's own).
+// as the URI's own). A Windows path becomes /C:/dir/file.db, the form
+// SQLite's URIs give a drive letter.
 func escape(p string) string {
+	if filepath.VolumeName(p) != "" {
+		p = "/" + filepath.ToSlash(p)
+	}
 	return strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(p)
 }

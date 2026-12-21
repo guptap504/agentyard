@@ -47,8 +47,23 @@ func shellHome(t *testing.T, shell string, extra string) (home, dir string, base
 	dir = filepath.Join(home, "project")
 	os.Mkdir(dir, 0o700)
 	dir, _ = filepath.EvalSymlinks(dir)
+	// A fresh fish home makes fish write completions into its cache in the
+	// background, past the shell's exit: kept out of t.TempDir, whose
+	// cleanup fails on a folder still being written.
+	cache, err := os.MkdirTemp("", "ay-shell-cache")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for range 20 {
+			if os.RemoveAll(cache) == nil {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
 	base = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "ZDOTDIR=" + filepath.Join(home, "zdot"),
-		"XDG_CONFIG_HOME=" + filepath.Join(home, "xdg"), "AGENTYARD_AGENT=a", "KEEPME=agentyard's", "TERM=xterm-256color"}
+		"XDG_CONFIG_HOME=" + filepath.Join(home, "xdg"), "XDG_CACHE_HOME=" + cache, "AGENTYARD_AGENT=a", "KEEPME=agentyard's", "TERM=xterm-256color"}
 	return home, dir, base
 }
 

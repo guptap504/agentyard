@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,6 +34,9 @@ func input(t *testing.T, iso string) harness.Input {
 // The plan in every isolation, as a golden file each: the launch, env,
 // credentials, egress and rendered files.
 func TestConfigureGolden(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the golden plans have Unix paths")
+	}
 	for _, iso := range []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone} {
 		for _, mode := range []string{harness.AuthReuse, harness.AuthAPIKey, harness.AuthLogin} {
 			t.Run(iso+"-"+mode, func(t *testing.T) {

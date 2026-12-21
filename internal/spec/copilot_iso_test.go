@@ -189,7 +189,8 @@ func TestCopilotUnisolated(t *testing.T) {
 			t.Errorf("rendered %s", f.Path)
 		}
 	}
-	if f := copilotFile(t, p, copilot.ConfigJSON); f.Merge != "top" || !strings.Contains(f.Content, s.Path) {
+	quoted, _ := json.Marshal(s.Path) // as config.json holds it (Windows' backslashes escaped)
+	if f := copilotFile(t, p, copilot.ConfigJSON); f.Merge != "top" || !strings.Contains(f.Content, string(quoted)) {
 		t.Errorf("config %+v", f)
 	}
 	if c := copilotFile(t, p, copilot.HooksFile).Content; !strings.Contains(c, "guest hook --harness copilot agentStop") {

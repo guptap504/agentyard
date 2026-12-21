@@ -81,11 +81,20 @@ func TestWatch(t *testing.T) {
 	root := fakeProc(t, nil, nil)
 	old := procRoot
 	procRoot = root
-	defer func() { procRoot = old }()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	done := make(chan struct{})
+	// Watch reads procRoot until it returns: put it back only after.
+	defer func() { cancel(); <-done; procRoot = old }()
 	got := make(chan []driver.ListenPort, 10)
-	go Watch(ctx, 10*time.Millisecond, 0, func(p []driver.ListenPort) { got <- p })
+	go func() {
+		defer close(done)
+		Watch(ctx, 10*time.Millisecond, 0, func(p []driver.ListenPort) {
+			select {
+			case got <- p:
+			case <-ctx.Done():
+			}
+		})
+	}()
 	first := <-got
 	if len(first) != 5 {
 		t.Fatalf("first = %+v", first)

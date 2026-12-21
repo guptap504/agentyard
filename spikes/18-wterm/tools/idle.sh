@@ -15,8 +15,9 @@ for (let r = 0; r < 3; r++) for (const w of wins) {
 sw.sort((a,b)=>a-b);
 __sm.selectWindow("demo", wins[0].id);
 return { kind: p18.kind(), panes: __smTerms().length, switch_p50: sw[Math.floor(sw.length/2)], switch_max: sw[sw.length-1] }'
-gp=$(cat $P/gui.pid); start=$(ps -o lstart= -p $gp)
-pids="$gp $(ps -ax -o pid=,lstart=,command= | grep -E 'WebKit\.(WebContent|GPU)' | grep -F "$start" | awk '{print $1}')"
-cpu() { for p in $pids; do ps -o time= -p $p; done | awk -F'[:.]' '{ if (NF==3) s+=$1*60+$2+$3/100; else s+=$1*3600+$2*60+$3+$4/100 } END { printf "%.2f", s }'; }
+# the app's WebKit helpers start a second or so after it: the same minute
+gp=$(cat $P/gui.pid); start=$(ps -o lstart= -p $gp | cut -c1-16)
+pids="$gp,$(ps -ax -o pid=,lstart=,command= | grep -E 'WebKit\.(WebContent|GPU|Networking)' | grep -v grep | grep -F "$start" | awk '{print $1}' | paste -sd, -)"
+cpu() { ps -o time= -p $pids | awk -F'[:.]' '{ if (NF==3) s+=$1*60+$2+$3/100; else s+=$1*3600+$2*60+$3+$4/100 } END { printf "%.2f", s }'; }
 sleep 3; a=$(cpu); sleep 20; b=$(cpu)
 echo "idle CPU over 20 s (app + its WebKit processes: $pids): $(echo "$a $b" | awk '{printf "%.1f%%", ($2-$1)/20*100}')"

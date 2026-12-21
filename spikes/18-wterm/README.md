@@ -96,7 +96,7 @@ After a reload, the panes repaint from Rex's `terminal.format` (`vt` with every 
 - **The features:** wterm with the Ghostty core gives kitty keyboard, kitty graphics, OSC 8, OSC 52 and correct Unicode through Rex, with no code of ours beyond wiring.
 - **Our fixes:** we must keep three, all small, in our wrapper: Option as Meta, Shift+Enter without the kitty protocol, and the wheel. They use the core's own modes (`kittyKeyboardFlags`, `mouseTracking`, `mouseEncoding`, `usingAltScreen`, `cursorKeysApp`). They're the same fixes P15 and 8d6ad70 made for xterm.js.
 - **Query replies:** Rex answers the program's queries, so the core's replies are dropped (`quiet` in `widget-wterm.ts`), as `quietReports` does for xterm.js.
-- **The cost:** about 30 % less throughput than xterm.js (still about 38 MB/s), about a frame more key latency, and about 140 MB more memory with 8 full terminals. Switching and idle CPU are the same. The WebGL renderer is slower here; use the DOM one.
+- **The cost, as the spike measured it:** about 30 % less throughput than xterm.js, about a frame more key latency, and about 140 MB more memory with 8 full terminals. Switching and idle CPU are the same. The WebGL renderer is slower here; use the DOM one. **Both speed costs went away once the widget was tuned (Speed, below); the key-latency figure was the measurement's, not the terminal's.**
 - **Images after a repaint** need Rex. It would have to send kitty graphics state on attach, or we'd have to read its Ghostty snapshot (`GHOSTSNP`), which a libghostty core might be able to load.
 
 ## Proposed plan changes
@@ -145,4 +145,39 @@ Checked in the app (debug build, the stub agent, through Rex), all passing:
 - a repaint from Rex after a reload (text, styles, the OSC 8 link);
 - ten windows: capped at 8 panes, each repainting, all closed.
 
-The throughput and latency figures above are the spike's; the widget's hot path is unchanged.
+## Speed
+
+Measured in the app's web view (macOS, WKWebView), on 5 MB of the spike's mixed output (colours, truecolour, box drawing, CJK, emoji): `tools/catprof.sh` for a real `cat` through Rex, `tools/latency.sh` for key to screen, and the in-page micro-benchmarks below.
+
+| Path | Speed |
+|---|---|
+| Ghostty's core alone (`writeRaw`, 64 KB chunks) | 127 MB/s |
+| wterm's `write` (the core, plus wterm's bookkeeping) | 99 MB/s |
+| `write` plus a paint per 256 KB | 27 MB/s |
+
+**Ghostty isn't the slow part.** wterm's DOM renderer is. A paint costs about the same however much was written:
+
+| A screen of | Paint cost |
+|---|---|
+| ASCII | 2.4 ms |
+| CJK or emoji | 7.6 ms |
+
+That's 2.5 ms building rows and 4–5 ms of browser layout, forced when wterm sets the scroll position. The font fallback is what costs, not the font list: Menlo alone costs the same. wterm's WebGL renderer costs more still (8.6 ms ASCII, 10.8 ms mixed). In a real `cat`, wterm painted on every frame (7 paints, 57 ms of a 139 ms run) and wrote for 53 ms.
+
+Two changes to the widget:
+
+1. **Pacing.** While output floods in, a paint waits until 3 × its last paint's cost has passed since it, at most 100 ms, so painting takes at most a quarter of the main thread. A paint after a quiet spell (an echo, a prompt) never waits. This is what native terminals do: Ghostty parses on its own thread, and kitty has a repaint delay. wterm's `WorkerCore` would move parsing off the main thread, but it runs only wterm's own core, not Ghostty's.
+2. **No colour-query scan.** wterm scans every byte, in JavaScript, for colour queries it would answer from the page. That was 14 of 55 ms of writing. Rex answers those queries, so the widget skips the scan.
+
+| A real 5 MB `cat` through Rex | Before | After |
+|---|---|---|
+| Throughput | 27–36 MB/s | 51–68 MB/s (xterm.js: 39–55) |
+| Writing | 53 ms | 37–40 ms (the core's own speed) |
+| Painting | 57 ms (7 paints) | 14–18 ms (2–3 paints) |
+
+The rest of a run, about 25 ms, is the output arriving from Rex through Go, the same for any widget.
+
+- **Key to screen** (`latency.sh`, to the paint that shows the key, not the parse): p50 2 ms, p90 10 ms, max 17 ms, so under a frame. The spike's 35 ms came from polling the DOM text once a frame.
+- **After a flood,** its last line is on screen within 12–40 ms.
+- **Switching** between 8 windows: p50 32 ms.
+- **Idle CPU** (app and WebKit): 2.1 % with one window open.

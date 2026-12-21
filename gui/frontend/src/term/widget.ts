@@ -5,8 +5,9 @@
 // widget-specific is here, so swapping it is one file.
 //
 // A few things reach into wterm's internals (input, _charWidth,
-// _rowHeight, _collectWindowSizeQueries): the version is pinned in
-// package.json, and each use says why.
+// _rowHeight, _collectWindowSizeQueries, _themeQueries, and the paint
+// steps pace wraps):
+// the version is pinned in package.json, and each use says why.
 import { WTerm } from "@wterm/dom";
 import { GhosttyCore } from "@wterm/ghostty";
 import "@wterm/dom/css";
@@ -62,8 +63,12 @@ function quiet(core: GhosttyCore, term: WTerm) {
     }
     return null;
   };
-  // wterm answers CSI 14 t and 16 t (pixel sizes) itself, outside the core.
-  (term as unknown as { _collectWindowSizeQueries: () => number[] })._collectWindowSizeQueries = () => [];
+  // wterm answers CSI 14 t and 16 t (pixel sizes) itself, outside the core,
+  // and scans every byte written, in JavaScript, for the color queries it
+  // would answer from the page's colors (a quarter of its write time).
+  const t = term as unknown as { _collectWindowSizeQueries: () => number[]; _themeQueries?: { scan: () => number } };
+  t._collectWindowSizeQueries = () => [];
+  if (t._themeQueries) t._themeQueries.scan = () => 0;
 }
 
 // isAppKey says whether a key is one of the app's shortcuts, which must
@@ -117,6 +122,14 @@ export function urlAtOffset(text: string, offset: number): string | null {
   return null;
 }
 
+// PAINT_SHARE: while output floods in, a paint waits until the time since
+// the last one is (PAINT_SHARE - 1) times what that one took, so painting
+// takes at most 1/PAINT_SHARE of the main thread and parsing the rest.
+// MAX_GAP caps the wait (ms). A paint after a quiet spell (an echo, a
+// prompt) never waits.
+const PAINT_SHARE = 4;
+const MAX_GAP = 100;
+
 interface Input {
   positionTextarea(): void;
   syncInputPosition(): void;
@@ -135,6 +148,7 @@ export class TermWidget {
   private clipCb?: (text: string) => void;
   private wheel = new WheelReporter();
   private fixed = new Set<string>(); // keys sent here: their key-up isn't wterm's either
+  private paceTimer = 0;
   private disposed = false;
 
   constructor(private isAppKey: AppKeyFilter) {}
@@ -187,6 +201,7 @@ export class TermWidget {
     // stale (and IME text starts at the cursor).
     const input = this.inputOf(term);
     if (input?.positionTextarea) input.syncInputPosition = () => input.positionTextarea();
+    this.pace(term);
     if (this.disposed) {
       term.destroy();
       return core.dispose();
@@ -204,6 +219,47 @@ export class TermWidget {
       term.write(b);
       done?.();
     }
+  }
+
+  // pace spaces out paints while output floods in (PAINT_SHARE). wterm
+  // paints on every animation frame that follows a write, and its DOM
+  // renderer's paint costs the same however much was written: about 2 ms
+  // of row building and layout for a screen of ASCII, 8 ms with CJK or
+  // emoji (the browser's font fallback). Parsing is cheap (Ghostty's core
+  // takes 5 MB in 40 ms), so during a `cat` of 5 MB painting every frame
+  // took 41 % of the main thread, and throughput was a third lower than
+  // xterm.js's. Native terminals do the same: Ghostty parses on its own
+  // thread, kitty has a repaint delay.
+  private pace(term: WTerm) {
+    const t = term as unknown as { _scheduleRender(): void; _renderFrame(f: unknown): void; _finishRender(): void };
+    if (typeof t._scheduleRender !== "function" || typeof t._renderFrame !== "function" || typeof t._finishRender !== "function") return;
+    const schedule = t._scheduleRender.bind(t);
+    const render = t._renderFrame.bind(t);
+    const finish = t._finishRender.bind(t);
+    let start = 0;
+    let cost = 0; // the last paint, ms (row building, layout and the rest of its frame)
+    let end = 0;
+    t._renderFrame = (f) => {
+      start = performance.now();
+      render(f);
+    };
+    t._finishRender = () => {
+      finish();
+      if (start) {
+        end = performance.now();
+        cost = end - start;
+        start = 0;
+      }
+    };
+    t._scheduleRender = () => {
+      if (this.paceTimer) return; // a paint is already due
+      const wait = Math.min(MAX_GAP, (PAINT_SHARE - 1) * cost) - (performance.now() - end);
+      if (wait <= 0) return schedule();
+      this.paceTimer = window.setTimeout(() => {
+        this.paceTimer = 0;
+        if (!this.disposed) schedule();
+      }, wait);
+    };
   }
 
   private input(): Input | undefined {
@@ -423,6 +479,7 @@ export class TermWidget {
 
   dispose() {
     this.disposed = true;
+    clearTimeout(this.paceTimer);
     this.term?.destroy();
     this.core?.dispose(); // wterm leaves a core it was given to its owner
     this.term = this.core = undefined;

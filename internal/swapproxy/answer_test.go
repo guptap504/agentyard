@@ -32,6 +32,15 @@ func TestServeAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	var gotSecret, gotAuth string
+	// No binding it takes yet: its host isn't intercepted for it.
+	p2 := start(t, t.Context(), t.TempDir(), up, roots)
+	p2.ServeAnswer(acctHost, "/internal", func(id string) bool { return id == "acct-token" }, func(http.ResponseWriter, *http.Request, []byte) {})
+	if p2.swaps(acctHost) {
+		t.Error("intercepted with no binding the answer takes")
+	}
+	if _, err := p2.Bind("acct-token", "gho_", secret, []string{modelHost}); err != nil || !p2.swaps(acctHost) {
+		t.Errorf("not intercepted with its binding: %v", err)
+	}
 	err = p.ServeAnswer(acctHost, "/internal", func(id string) bool { return id == "acct-token" }, func(w http.ResponseWriter, r *http.Request, s []byte) {
 		gotSecret, gotAuth = string(s), r.Header.Get("Authorization")
 		w.Header().Set("Content-Type", "application/json")

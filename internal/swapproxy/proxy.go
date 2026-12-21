@@ -129,6 +129,9 @@ type Proxy struct {
 type local struct {
 	host, path string
 	h          http.Handler
+	// takes, for an answer (ServeAnswer), says which bindings it answers
+	// for: the proxy terminates TLS for its host only while one is bound.
+	takes func(id string) bool
 }
 
 type ctxKey struct{}
@@ -380,7 +383,9 @@ func (p *Proxy) BindRoutes(id, prefix, file string, routes []Route) (string, err
 // nothing is swapped in, and its answer isn't scrubbed, so h must not
 // write a secret. h nil removes the handler. Handlers aren't saved: a
 // restarted daemon registers them again. The longest matching path wins.
-func (p *Proxy) Serve(host, at string, h http.Handler) error {
+func (p *Proxy) Serve(host, at string, h http.Handler) error { return p.serve(host, at, nil, h) }
+
+func (p *Proxy) serve(host, at string, takes func(string) bool, h http.Handler) error {
 	if !slices.Contains(p.ca.hosts, host) {
 		return fmt.Errorf("swap proxy: %s isn't a host the proxy may answer for", host)
 	}
@@ -391,7 +396,7 @@ func (p *Proxy) Serve(host, at string, h http.Handler) error {
 	defer p.mu.Unlock()
 	p.local = slices.DeleteFunc(p.local, func(l local) bool { return l.host == host && l.path == at })
 	if h != nil {
-		p.local = append(p.local, local{host: host, path: at, h: h})
+		p.local = append(p.local, local{host: host, path: at, h: h, takes: takes})
 	}
 	return nil
 }
@@ -403,8 +408,15 @@ func (p *Proxy) Serve(host, at string, h http.Handler) error {
 // the secret; its answer isn't scrubbed, so it must not write the
 // secret). A request carrying no placeholder there goes upstream as it
 // is, and one carrying only other bindings' is refused, as a swap would.
+//
+// Only while a binding it takes is registered does the proxy terminate
+// TLS for host on its account (other clients there, which may not trust
+// the proxy's CA, are spliced through otherwise).
 func (p *Proxy) ServeAnswer(host, at string, takes func(id string) bool, serve func(w http.ResponseWriter, r *http.Request, secret []byte)) error {
-	return p.Serve(host, at, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	if takes == nil {
+		return errors.New("swap proxy: an answer takes no bindings")
+	}
+	return p.serve(host, at, takes, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ids := BindingsOf(r)
 		if len(ids) == 0 {
 			p.rp.ServeHTTP(w, r)
@@ -485,14 +497,17 @@ func (p *Proxy) snapshot() []Binding {
 // swaps says whether the proxy terminates TLS for host: some binding
 // names it, or the proxy answers something there itself.
 func (p *Proxy) swaps(host string) bool {
-	for _, b := range p.snapshot() {
+	bs := p.snapshot()
+	for _, b := range bs {
 		if slices.Contains(b.Hosts, host) {
 			return true
 		}
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return slices.ContainsFunc(p.local, func(l local) bool { return l.host == host })
+	return slices.ContainsFunc(p.local, func(l local) bool {
+		return l.host == host && (l.takes == nil || slices.ContainsFunc(bs, func(b Binding) bool { return l.takes(b.ID) }))
+	})
 }
 
 // ServeConn serves one proxy connection that came some other way than

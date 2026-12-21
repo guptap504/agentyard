@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>canvas</title>
+    <!-- The canvas's frame (src/canvas/main.tsx): the app loads it in a
+         sandboxed iframe, with an opaque origin and no Wails runtime. -->
+    <style>
+      html, body, #root { margin: 0; height: 100%; overflow: hidden; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/canvas/main.tsx"></script>
+  </body>
+</html>

@@ -1,26 +1,16 @@
-import { lazy, Suspense } from "react";
-import { Loader2, PenTool } from "lucide-react";
+import { PenTool } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { agent, set, useStore } from "@/lib/store";
-import { Svc } from "@/lib/api";
-
-// The canvas is its own chunk: Excalidraw is about as big as the rest of
-// the app, and only someone who opens a canvas needs it.
-const CanvasView = lazy(() => import("./CanvasView"));
-
-// showCanvas puts the agent's canvas on screen, in place of its window.
-export function showCanvas(name: string) {
-  set((s) => ({ view: { kind: "agent", agent: name }, canvas: { ...s.canvas, [name]: true } }));
-  Svc.Viewing(name);
-}
+import { agent, showCanvas, useStore } from "@/lib/store";
+import CanvasView from "./CanvasView";
 
 // CanvasTab is the canvas's tab in the agent's header, after its windows.
-// It's there whether or not the agent runs: the canvas is a file.
+// It's there whether or not the agent runs, and for an agent on another
+// machine too: the canvas is a file the daemon reads, there or here.
 export function CanvasTab({ name }: { name: string }) {
   const a = useStore((s) => agent(name, s));
   const on = useStore((s) => !!s.canvas[name]);
-  if (!a || (a.host ?? "") !== "") return null; // spike: this machine's agents only
+  if (!a || a.kind === "worker") return null;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -37,22 +27,14 @@ export function CanvasTab({ name }: { name: string }) {
         <PenTool className="size-3.5" />
         canvas
       </TooltipTrigger>
-      <TooltipContent>A whiteboard you and {a.name} both draw on</TooltipContent>
+      <TooltipContent>A whiteboard you and {a.name} both draw on: ask it to explain the architecture there</TooltipContent>
     </Tooltip>
   );
 }
 
-// CanvasPane is where the canvas shows, loading Excalidraw first.
+// CanvasPane is where the canvas shows. Excalidraw itself is in the
+// canvas's frame (canvas.html), its own bundle: none of it is in the
+// app's.
 export function CanvasPane({ name }: { name: string }) {
-  return (
-    <Suspense
-      fallback={
-        <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-          <Loader2 className="mr-2 size-4 animate-spin" /> Opening the canvas…
-        </div>
-      }
-    >
-      <CanvasView key={name} name={name} />
-    </Suspense>
-  );
+  return <CanvasView key={name} name={name} />;
 }

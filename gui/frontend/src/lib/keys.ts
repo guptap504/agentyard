@@ -2,7 +2,7 @@
 // terminal never get anyway; on Linux and Windows, Ctrl+Shift chords (plain
 // Ctrl+letters belong to the program, and Ctrl+[ is Esc). One table says
 // both what the app does and what the terminal must not see.
-import { isMac } from "./api";
+import { isMac } from "./platform";
 
 export type Action =
   | "palette"
@@ -99,6 +99,12 @@ export function isTextEditKey(e: KeyboardEvent): boolean {
   if (!(t instanceof HTMLElement) || t.closest(".term-pane")) return false;
   if (t instanceof HTMLInputElement) return TEXT_INPUTS.has(t.type);
   return t instanceof HTMLTextAreaElement || t.isContentEditable;
+}
+
+// isSidebarKey is ⌘B (Ctrl+Shift+B elsewhere): the sidebar's own handler
+// (ui/sidebar.tsx) takes it.
+export function isSidebarKey(e: KeyboardEvent): boolean {
+  return e.key.toLowerCase() === "b" && (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey);
 }
 
 // isAppKey: the terminal ignores keys that are the app's, and the ⌘ ones

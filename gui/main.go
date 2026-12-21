@@ -35,8 +35,10 @@ func main() {
 		Name:        "agentyard",
 		Description: aboutText(svc.upd.snapshot().Current),
 		Services:    []application.Service{application.NewService(svc)},
-		Assets:      application.AssetOptions{Handler: withFonts(application.AssetFileServerFS(assets))},
-		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		// frameGuard: the canvas's sandboxed frame reaches the app's files,
+		// never the runtime (frameguard.go).
+		Assets: application.AssetOptions{Handler: withFonts(application.AssetFileServerFS(assets)), Middleware: frameGuard},
+		Mac:    application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 	})
 	svc.app = app
 	app.HandleStream("term", svc.streamHandler)

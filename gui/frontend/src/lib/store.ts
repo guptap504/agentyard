@@ -301,13 +301,30 @@ function sameView(a: View, b: View): boolean {
 
 // cycleWindow moves to the next (+1) or previous (-1) window of the agent
 // on screen.
+// cycleWindow moves to the next (+1) or previous (-1) tab: the agent's
+// windows, then its canvas.
 export function cycleWindow(dir: 1 | -1) {
-  const c = current();
-  if (!c) return;
-  const wins = state.windows[c.agent] ?? [];
-  const i = wins.findIndex((w) => w.id === c.window);
-  if (wins.length < 2 || i < 0) return;
-  selectWindow(c.agent, wins[(i + dir + wins.length) % wins.length].id);
+  const v = state.view;
+  if (v.kind !== "agent") return;
+  const wins = state.windows[v.agent] ?? [];
+  const tabs = [...wins.map((w) => w.id), ""]; // "": the canvas
+  const at = state.canvas[v.agent] ? wins.length : wins.findIndex((w) => w.id === state.active[v.agent]);
+  if (at < 0 || tabs.length < 2) return;
+  const next = tabs[(at + dir + tabs.length) % tabs.length];
+  if (next === "") showCanvas(v.agent);
+  else selectWindow(v.agent, next);
+}
+
+// showCanvas puts the agent's canvas on screen, in place of its window.
+export function showCanvas(name: string) {
+  remember();
+  set((s) => ({ view: { kind: "agent", agent: name }, canvas: { ...s.canvas, [name]: true } }));
+  Svc.Viewing(name);
+}
+
+// hideCanvas goes back from the agent's canvas to its window.
+export function hideCanvas(name: string) {
+  set((s) => ({ canvas: { ...s.canvas, [name]: false } }));
 }
 
 export function windowAt(n: number) {

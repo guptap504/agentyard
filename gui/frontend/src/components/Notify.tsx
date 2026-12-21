@@ -13,6 +13,7 @@ import {
   cycleAgent,
   cycleWindow,
   getState,
+  hideCanvas,
   newShell,
   set,
   show,
@@ -152,6 +153,10 @@ export function runAction(a: Action) {
     case "close-window": {
       const v = getState().view;
       if (v.kind !== "agent") break;
+      if (getState().canvas[v.agent]) {
+        hideCanvas(v.agent); // closing the canvas tab goes back to the window
+        break;
+      }
       const id = getState().active[v.agent];
       const w = (getState().windows[v.agent] ?? []).find((x) => x.id === id);
       if (w?.agent) toast("That's the agent's own window", { description: "Closing it would stop the agent: use Stop in its menu." });

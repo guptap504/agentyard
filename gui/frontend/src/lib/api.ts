@@ -60,4 +60,4 @@ export function errText(e: unknown): string {
   return String(e);
 }
 
-export const isMac = navigator.userAgent.includes("Mac");
+export { isMac } from "./platform";

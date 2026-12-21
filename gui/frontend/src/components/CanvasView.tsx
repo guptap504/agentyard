@@ -1,182 +1,172 @@
 import { useEffect, useRef, useState } from "react";
 import { Browser } from "@wailsio/runtime";
-import { CaptureUpdateAction, Excalidraw, MainMenu, getSceneVersion, reconcileElements, restoreElements } from "@excalidraw/excalidraw";
-import type { BinaryFileData, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
-import type { RemoteExcalidrawElement } from "@excalidraw/excalidraw/data/reconcile";
-import "@excalidraw/excalidraw/index.css";
 import { Svc, errText, on, type ProgressEvent } from "@/lib/api";
-
-// Excalidraw's fonts come from the app, never a CDN: the build copies them
-// to /excalidraw/fonts (vite.config.ts); the dev server serves them from
-// node_modules. (A font missing there still falls back to esm.sh.)
-(window as any).EXCALIDRAW_ASSET_PATH = import.meta.env.DEV ? "/node_modules/@excalidraw/excalidraw/dist/prod/" : "/excalidraw/";
-
-interface SceneFile {
-  elements: unknown[];
-  appState?: { viewBackgroundColor?: string };
-  files?: BinaryFiles;
-}
-
-
-const SAVE_AFTER_MS = 400;
+import { isFromFrame, type Theme, type ToFrame } from "@/canvas/protocol";
+import { confirmAction } from "./Confirm";
 
 // CanvasView is an agent's canvas: its scene file, which the agent changes
-// with its canvas tools while you draw. Both sides merge element by element
-// (Excalidraw's reconcileElements; the Go side does the same), so neither
-// undoes the other: the later change to an element wins.
+// with its canvas tools while you draw. Excalidraw runs in a sandboxed
+// frame (canvas.html: an opaque origin, no Wails runtime), because the
+// agent writes what it shows; this side loads and saves the scene through
+// the daemon and passes it on. The frame merges element by element
+// (Excalidraw's reconcileElements; the daemon does the same), so neither
+// side undoes the other: the later change to an element wins.
+
+interface View {
+  frame: () => Window | null;
+  ready: () => void;
+  saved: (version: number, notes: string[]) => void;
+  failed: (why: string) => void;
+}
+
+// The views on screen, by agent; and each frame's agent, kept after its
+// view goes: a frame saves what's left as it's taken off screen, and that
+// save is done even though no view is there to show it.
+const views = new Map<string, View>();
+const frameAgent = new WeakMap<object, string>();
+
+function reply(to: MessageEventSource | null, m: ToFrame) {
+  (to as Window | null)?.postMessage(m, "*");
+}
+
+// webURL is a link the system browser may open: http(s) or mailto.
+function webURL(u: string): string | null {
+  try {
+    const p = new URL(u);
+    return p.protocol === "http:" || p.protocol === "https:" || p.protocol === "mailto:" ? p.href : null;
+  } catch {
+    return null;
+  }
+}
+
+// One listener for every frame. A message counts only if it comes from a
+// canvas frame (opaque origin, a window we made) and has the protocol's
+// shape.
+window.addEventListener("message", (e: MessageEvent) => {
+  if (e.origin !== "null" || !e.source) return;
+  const name = frameAgent.get(e.source);
+  if (!name || !isFromFrame(e.data)) return;
+  const m = e.data;
+  const view = views.get(name);
+  const ours = view?.frame() === e.source;
+  switch (m.type) {
+    case "ready":
+      if (ours) view!.ready();
+      break;
+    case "save":
+      Svc.CanvasSave(name, m.elements, m.files).then(
+        (sc) => {
+          reply(e.source, { type: "saved", id: m.id, scene: sc.scene, version: sc.version });
+          if (ours) view!.saved(sc.version, sc.notes ?? []);
+        },
+        (err) => {
+          reply(e.source, { type: "saved", id: m.id, error: errText(err) });
+          if (ours) view!.failed(errText(err));
+        },
+      );
+      break;
+    case "link": {
+      // A shape's link: an agent may have written it, so it's shown in
+      // full and opened only if you say so, in the browser.
+      const url = webURL(m.url);
+      if (url && ours) confirmAction({ title: "Open this link?", body: url, action: "Open in browser", run: () => void Browser.OpenURL(url) });
+      break;
+    }
+    case "key":
+      // An app shortcut pressed in the frame: the app's handlers listen
+      // on window, as for keys pressed anywhere else.
+      if (ours) {
+        const { key, code, metaKey, ctrlKey, shiftKey, altKey } = m;
+        window.dispatchEvent(new KeyboardEvent("keydown", { key, code, metaKey, ctrlKey, shiftKey, altKey, bubbles: true, cancelable: true }));
+      }
+      break;
+  }
+});
+
+const PULL_AFTER_MS = 150; // an agent's writes come in bursts
+
+function theme(): Theme {
+  return document.documentElement.classList.contains("dark") ? "dark" : "light";
+}
+
 export default function CanvasView({ name }: { name: string }) {
-  const api = useRef<ExcalidrawImperativeAPI | null>(null);
-  const [initial, setInitial] = useState<{ elements: ReturnType<typeof restoreElements>; files?: BinaryFiles; bg?: string } | null>(null);
+  const ref = useRef<HTMLIFrameElement>(null);
   const [err, setErr] = useState("");
   const [notes, setNotes] = useState<string[]>([]);
-  // The local scene's version when it last matched the file: a change
-  // past it is saved.
-  const synced = useRef(-1);
-  const sentFiles = useRef(new Set<string>());
-  const timer = useRef<number | undefined>(undefined);
-  const saving = useRef<Promise<void> | null>(null);
-  const again = useRef(false);
-
-  // merge folds the file's scene into what's on screen.
-  function merge(file: SceneFile, version: number) {
-    const a = api.current;
-    if (!a) return;
-    const remote = restoreElements(file.elements as any, null, { refreshDimensions: true, repairBindings: true });
-    const local = a.getSceneElementsIncludingDeleted();
-    const merged = reconcileElements(local, remote as RemoteExcalidrawElement[], a.getAppState());
-    const files = Object.values(file.files ?? {}) as BinaryFileData[];
-    if (files.length) a.addFiles(files);
-    for (const f of files) sentFiles.current.add(f.id);
-    a.updateScene({ elements: merged, captureUpdate: CaptureUpdateAction.NEVER });
-    if (getSceneVersion(merged) === version) synced.current = version;
-    else schedule(); // what's on screen has changes the file doesn't
-  }
-
-  async function pull() {
-    try {
-      const sc = await Svc.CanvasLoad(name);
-      merge(JSON.parse(sc.scene), sc.version);
-      setNotes(sc.notes ?? []);
-    } catch (e) {
-      setErr(errText(e));
-    }
-  }
-
-  async function save() {
-    const a = api.current;
-    if (!a) return;
-    if (saving.current) {
-      again.current = true;
-      return;
-    }
-    const els = a.getSceneElementsIncludingDeleted();
-    if (getSceneVersion(els) === synced.current) return;
-    const all = a.getFiles();
-    const fresh: BinaryFiles = {};
-    for (const [id, f] of Object.entries(all)) if (!sentFiles.current.has(id)) fresh[id] = f;
-    saving.current = (async () => {
-      try {
-        const sc = await Svc.CanvasSave(name, JSON.stringify(els), Object.keys(fresh).length ? JSON.stringify(fresh) : "");
-        for (const id of Object.keys(fresh)) sentFiles.current.add(id);
-        merge(JSON.parse(sc.scene), sc.version);
-        setErr("");
-      } catch (e) {
-        setErr(errText(e));
-      }
-    })();
-    await saving.current;
-    saving.current = null;
-    if (again.current) {
-      again.current = false;
-      save();
-    }
-  }
-
-  function schedule() {
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(save, SAVE_AFTER_MS);
-  }
-
-  // Text is measured when it's restored, which may be before Excalidraw's
-  // fonts have loaded: measure it again once they have (that changes no
-  // version, so it isn't a change to save).
-  useEffect(() => {
-    let t: number | undefined;
-    const remeasure = () => {
-      window.clearTimeout(t);
-      t = window.setTimeout(() => {
-        const a = api.current;
-        if (!a) return;
-        const els = restoreElements(a.getSceneElementsIncludingDeleted() as any, null, { refreshDimensions: true, repairBindings: true });
-        a.updateScene({ elements: els, captureUpdate: CaptureUpdateAction.NEVER });
-      }, 100);
-    };
-    document.fonts.addEventListener("loadingdone", remeasure);
-    return () => {
-      document.fonts.removeEventListener("loadingdone", remeasure);
-      window.clearTimeout(t);
-    };
-  }, []);
 
   useEffect(() => {
+    const frame = ref.current;
+    if (!frame?.contentWindow) return;
+    const win = frame.contentWindow;
+    frameAgent.set(win, name);
     let live = true;
-    Svc.CanvasLoad(name)
-      .then((sc) => {
+    let version = -1; // the file's version the frame was last given
+    const send = (m: ToFrame) => win.postMessage(m, "*");
+    let started = false;
+    const pull = async () => {
+      try {
+        const sc = await Svc.CanvasLoad(name);
         if (!live) return;
-        const file: SceneFile = JSON.parse(sc.scene);
-        const elements = restoreElements(file.elements as any, null, { refreshDimensions: true, repairBindings: true });
-        synced.current = getSceneVersion(elements) === sc.version ? sc.version : -1;
-        for (const id of Object.keys(file.files ?? {})) sentFiles.current.add(id);
+        version = sc.version;
         setNotes(sc.notes ?? []);
-        setInitial({ elements, files: file.files, bg: file.appState?.viewBackgroundColor });
-      })
-      .catch((e) => live && setErr(errText(e)));
-    // The agent's writes come as progress events (op canvas).
+        setErr("");
+        send(started ? { type: "scene", scene: sc.scene, version: sc.version } : { type: "init", scene: sc.scene, version: sc.version, theme: theme() });
+        started = true;
+      } catch (e) {
+        if (live) setErr(errText(e));
+      }
+    };
+    const view: View = {
+      frame: () => win,
+      ready: () => void pull(),
+      saved: (v, n) => {
+        version = v;
+        setNotes(n);
+        setErr("");
+      },
+      failed: (why) => setErr(why),
+    };
+    views.set(name, view);
+    // The agent's writes come as progress events (op canvas); from an
+    // agent on another machine without the version.
+    let t: number | undefined;
     const off = on<ProgressEvent>("progress", (e) => {
-      if (e.agent === name && e.op === "canvas" && e.detail?.version !== synced.current) pull();
+      if (e.agent !== name || e.op !== "canvas" || (typeof e.detail?.version === "number" && e.detail.version === version)) return;
+      window.clearTimeout(t);
+      t = window.setTimeout(() => started && void pull(), PULL_AFTER_MS);
     });
+    // The canvas follows the app's theme.
+    const mo = new MutationObserver(() => started && send({ type: "theme", theme: theme() }));
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     return () => {
       live = false;
       off();
-      window.clearTimeout(timer.current);
-      save(); // what's left unsaved
+      mo.disconnect();
+      window.clearTimeout(t);
+      if (views.get(name) === view) views.delete(name);
     };
   }, [name]);
 
-  if (err && !initial) return <div className="p-6 text-sm text-red-300">Can't open the canvas: {err}</div>;
-  if (!initial) return null;
   return (
     <div className="absolute inset-0 flex flex-col">
       {(err || notes.length > 0) && (
         <div className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs text-amber-100">
-          {err ? `Not saved: ${err}` : `Left out to keep the app safe: ${notes.join(", ")}.`}
+          {err ? `The canvas: ${err}` : `Left out to keep the app safe: ${notes.join(", ")}.`}
         </div>
       )}
-      <div className="relative min-h-0 flex-1">
-        <Excalidraw
-          theme="dark"
-          initialData={{ elements: initial.elements, files: initial.files, appState: { viewBackgroundColor: initial.bg ?? "#ffffff" }, scrollToContent: true }}
-          excalidrawAPI={(a) => (api.current = a)}
-          onChange={() => schedule()}
-          // Agents write this scene: never load a page into it, and open
-          // links in the browser, not in the app.
-          validateEmbeddable={() => false}
-          onLinkOpen={(el, ev) => {
-            ev.preventDefault();
-            if (el.link && /^https?:\/\//i.test(el.link)) Browser.OpenURL(el.link);
-          }}
-          UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, toggleTheme: false } }}
-        >
-          <MainMenu>
-            <MainMenu.DefaultItems.SaveAsImage />
-            <MainMenu.DefaultItems.Export />
-            <MainMenu.DefaultItems.SearchMenu />
-            <MainMenu.DefaultItems.ChangeCanvasBackground />
-            <MainMenu.DefaultItems.ClearCanvas />
-            <MainMenu.DefaultItems.Help />
-          </MainMenu>
-        </Excalidraw>
-      </div>
+      <iframe
+        ref={ref}
+        src="/canvas.html"
+        title={`${name}'s canvas`}
+        // Scripts, and nothing else: an opaque origin, so no way to the
+        // app's page, its storage or the Wails runtime; no popups, forms,
+        // top navigation or downloads. Copying a selection as an image
+        // needs clipboard-write.
+        sandbox="allow-scripts"
+        allow="clipboard-write"
+        referrerPolicy="no-referrer"
+        className="min-h-0 w-full flex-1 border-0 bg-background"
+      />
     </div>
   );
 }

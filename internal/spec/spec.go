@@ -320,6 +320,25 @@ func layerName(ref string) string { n, _, _ := strings.Cut(ref, "@"); return str
 // folder is a warning, not an error, so `list` keeps working.
 func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) { return resolve(m, nameOrAddr, nil) }
 
+// dropHostWindows takes out a repo spec's windows with host: true, which
+// would run on this machine as the user, outside any sandbox: a repo
+// (anyone's, or one its own agent wrote) can't ask for that, approved or
+// not. Such a window goes in the project's mesh.yaml entry. It returns
+// the warnings that say so.
+func dropHostWindows(l *config.Layer) []string {
+	if !l.Windows.Set {
+		return nil
+	}
+	var warn []string
+	l.Windows.V = slices.DeleteFunc(slices.Clone(l.Windows.V), func(w config.Window) bool {
+		if w.Host {
+			warn = append(warn, fmt.Sprintf("windows: %s has host: true, which only mesh.yaml may set (it would run on this machine, outside the sandbox): it's left out", w.Name))
+		}
+		return w.Host
+	})
+	return warn
+}
+
 // resolve is Resolve, with the repo spec held to what the user approved
 // when hold is set (ResolveHeld).
 func resolve(m *config.Mesh, nameOrAddr string, hold *held) (*Spec, error) {
@@ -342,6 +361,7 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held) (*Spec, error) {
 			} else if rs != nil {
 				repo, s.SpecFile = &rs.Layer, rs.File
 				s.Warnings = append(s.Warnings, rs.Warnings...)
+				s.Warnings = append(s.Warnings, dropHostWindows(repo)...)
 			}
 		}
 		s.Repo = repo

@@ -33,13 +33,12 @@ A project's `.agentyard.yaml` is in its folder, which its agent can write (and s
 - `toolchain.image`
 - `agent.harness`: another harness gets that harness's login
 - `agent.permissions`: a looser mode, or more allowed tools
-- `windows` with `host: true`: commands that run on this machine, outside every sandbox
 
 agentyard keeps, per project, the repo spec as you last approved it, in its own store (not in the agent's folder or its state folder, which the sandbox can reach).
 
 **Your own start or restart applies the repo spec as it is**: `agentyard up`, `open`, `restart`, `shell`, and the app's Start, Restart and Open. It's approved from then on, and Activity says what that start applied ("you started it, so what its .agentyard.yaml asks for applies, and is approved from now on: egress +api.example.com …").
 
-**Any other start keeps what you approved**: the agent restarting itself, an orchestrator starting or restarting it, a task starting it, a recovery after a crash, an ephemeral project's workers. What's new in those keys is left out, the start says so in Activity, and an approval task asks you ("Approve: what backend's .agentyard.yaml asks for: egress +evil.example (a host it may reach); window pwn with host: true (runs `sh -c '…'` on this machine, outside its sandbox)"). Approve it and the agent's next restart has it; the agent is told. Deny it and it isn't asked about again until the file changes; your own start still applies it. Starting the agent yourself also settles the task.
+**Any other start keeps what you approved**: the agent restarting itself, an orchestrator starting or restarting it, a task starting it, a recovery after a crash, an ephemeral project's workers. What's new in those keys is left out, the start says so in Activity, and an approval task asks you ("Approve: what backend's .agentyard.yaml asks for: egress +evil.example (a host it may reach)"). Approve it and the agent's next restart has it; the agent is told. Deny it and it isn't asked about again until the file changes; your own start still applies it. Starting the agent yourself also settles the task.
 
 Taking things away (fewer hosts, ports or servers, a stricter permission mode) applies on any start.
 
@@ -55,4 +54,5 @@ An orchestrator on one machine starting or restarting an agent on another says t
 
 - **Agents with no isolation** (`isolation: none`, or a machine with no sandbox) run as you, with your files. Such an agent can edit `~/.agentyard/mesh.yaml` or run `agentyard` commands itself, so nothing here holds it, and agentyard doesn't pretend to: their repo specs apply as they are. Every start of one says it runs as you, and every `mesh.yaml` change is in the audit log and Activity, whoever made it.
 - **The harness's own settings inside the sandbox.** An agent can change its harness's config files inside its sandbox (`~/.claude/settings.json` there, a project's `.claude/settings.json`). agentyard writes its own keys back at every start (permissions, hooks), and nothing in those files runs outside the sandbox, but between starts they are the harness's to enforce.
+- **A window with `host: true` never comes from a repo.** It would run on this machine as you, outside any sandbox, so only the project's entry in `mesh.yaml` may set one. One in `.agentyard.yaml` is left out, with a warning in `agentyard spec` and the app, and no approval brings it in.
 - **What's inside the sandbox** (a window without `host: true`, a model, instructions, CPUs and memory) applies from the repo spec as before: it doesn't reach past the sandbox.

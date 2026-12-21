@@ -171,10 +171,14 @@ func TestSelfRestartLeavesOutWhatItsRepoSpecWidens(t *testing.T) {
 				t.Fatalf("the agent widened itself: egress %v, ports %v, mcp %v, host window ran %v", s.Egress, s.Ports, s.MCP, h.hostRan("pwned-marker"))
 			}
 			td := h.heldFor("backend")
-			for _, want := range []string{"egress +evil.example", "ports +9000:9000", "MCP server exfil", "window pwn with host: true (runs `sh -c 'echo pwned-marker'` on this machine", "backend can write that file itself"} {
+			for _, want := range []string{"egress +evil.example", "ports +9000:9000", "MCP server exfil", "backend can write that file itself"} {
 				if !strings.Contains(td.Message, want) {
 					t.Errorf("approval lacks %q:\n%s", want, td.Message)
 				}
+			}
+			// A repo's host window isn't even offered: only mesh.yaml sets one.
+			if strings.Contains(td.Message, "pwn") {
+				t.Errorf("approval offers the repo's host window:\n%s", td.Message)
 			}
 			// A second restart doesn't ask again for the same file.
 			h.selfRestart("backend")
@@ -184,8 +188,8 @@ func TestSelfRestartLeavesOutWhatItsRepoSpecWidens(t *testing.T) {
 
 			h.approveAndWait(td.TaskID)
 			h.selfRestart("backend")
-			if s := h.runSpec("backend"); !slices.Contains(s.Egress, "evil.example") || len(s.MCP) != 1 {
-				t.Errorf("after approval: egress %v, mcp %v", s.Egress, s.MCP)
+			if s := h.runSpec("backend"); !slices.Contains(s.Egress, "evil.example") || len(s.MCP) != 1 || h.hostRan("pwned-marker") {
+				t.Errorf("after approval: egress %v, mcp %v, host window ran %v", s.Egress, s.MCP, h.hostRan("pwned-marker"))
 			}
 			if iso == spec.IsolationVM && !slices.Contains(h.createOf("backend-agent"), "evil.example") {
 				t.Errorf("the new VM lacks the approved host: %v", h.createOf("backend-agent"))
@@ -220,8 +224,11 @@ func TestUserRestartAppliesTheRepoSpecAndSaysSo(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.advance(5 * time.Second)
-	if s := h.runSpec("backend"); !slices.Contains(s.Egress, "evil.example") || !h.hostRan("pwned-marker") {
+	if s := h.runSpec("backend"); !slices.Contains(s.Egress, "evil.example") {
 		t.Fatalf("the user's restart didn't apply the repo spec: egress %v", s.Egress)
+	}
+	if h.hostRan("pwned-marker") {
+		t.Fatal("a repo's host: true window ran on the host: only mesh.yaml may set one")
 	}
 	said := false
 	for _, e := range log.take("backend") {

@@ -2,7 +2,7 @@
 
 ## 1. Vision
 
-Every project you work on has an **agent**: a coding harness (Claude Code, `agy`, later Codex) running in its own **smolvm** microVM, bound to that project's folder. It lives in that project's **Rex** session next to your editor and shells. agentyard links these agents into a **mesh**, so they can hand work to each other safely, on one machine or across machines over SSH.
+Every project you work on has an **agent**: a coding harness (Claude Code, agy, Codex, opencode, GitHub Copilot CLI or pi) running in its own **smolvm** microVM, bound to that project's folder. It lives in that project's **Rex** session next to your editor and shells. agentyard links these agents into a **mesh**, so they can hand work to each other safely, on one machine or across machines over SSH.
 
 Three ways it gets used:
 
@@ -81,7 +81,7 @@ Rules:
 - **`cpus` and `memory` are create-time settings** (`resources:`), not part of the template hash. Changing them recreates the instance (about 0.5 s) instead of rebuilding the template (about a minute).
 - **The instance is disposable.** `<project>-agent` is created from the template plus runtime flags. It is started on demand and, if the template hash has changed, recreated at its next start, never while running. Nothing on its own disk matters except caches.
 - **The repo's own harness config still applies.** `/workspace/.mcp.json`, `/workspace/.claude/settings.json` and `CLAUDE.md` are in the mounted folder, and the harness reads them as usual. The spec only adds agent-level settings on top. Don't duplicate them.
-- **Harness adapters** (one each for claude, agy, codex) know four things: how to install the harness into the template, how to render the spec into its native config (`settings.json` + MCP config / `~/.gemini/antigravity-cli/settings.json` / `~/.codex/config.toml`), the launch command line (model, initial prompt, resume), and how its hooks map to agent states.
+- **Harness adapters** install, configure, launch and read each harness: see §2.2.
 
 #### Spawn sequence (message arrives for a stopped `backend`)
 
@@ -115,6 +115,51 @@ Rules:
 **Session continuity** is set by `session:` in the spec. `resume` continues the agent's last conversation, keeping its context. `fresh` starts a new conversation per task, which keeps context small and is better for on-demand workers. Either way the conversation history stays in the agent's state dir.
 
 **Later:** start the template machine `--branchable` and `machine branch` copy-on-write children from it, giving instant warm `ephemeral` workers for parallel tasks.
+
+### 2.2 Harness adapters
+
+Every harness (Claude Code, agy, Codex, opencode, GitHub Copilot CLI, pi) is an **adapter** behind one interface, `internal/harness`. Nothing outside an adapter names a harness: the broker, spec, credentials, state machine, screen reader, CLI and app ask the registry. A test fails the build if a harness's name, binary, env var or API host appears outside its adapter package. Adding a harness is a new package and one registry line.
+
+**Shape.** `internal/harness` holds the interface, the registry and neutral types, and imports none of agentyard's packages that use it (so `spec` and `broker` can import it). Adapters live in `internal/harness/<name>` and register themselves; `cmd/agentyard` imports them all. An adapter gets a neutral `Input` (model, permission policy, MCP servers, instructions, workdir, isolation, state paths, the hook command, the OS) and returns plain data, so it never sees `spec.Spec`.
+
+| Part | What the adapter says | Replaces |
+|---|---|---|
+| **Info** | name, label, pinned version and how to verify it per OS/arch, models and default, supported isolations and host OSes, minimum version | `config.Harnesses`, `HarnessVersions`, the `claude \|\| agy` gates, the GUI's harness list |
+| **Install** | a template step, a tool layer, or a host install (setup); baked env that turns off self-update and telemetry; first-run warm-up; files a build must clean up | `InitScript`, `AgyLayerScript`, `ensureClaude`, `HostTool` |
+| **Layout** | where its config home goes (an env var such as `CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `COPILOT_HOME` / `PI_CODING_AGENT_DIR`, a flag such as agy's `--gemini_dir`, or a symlink) in a sandbox and on the host; how to tell there's a conversation to resume | `cfg := state/claude`, `HasConversation`, `hasClaudeConversation` |
+| **Render** | the files to write before each start (settings, MCP config, hooks, plugin/extension, trust and onboarding seeds, instructions), each with a merge rule, since several harnesses write back into their own config | `claudeRender`, `claudeSeed`, agy's render, `RenderWith` |
+| **Launch** | the argv for a start, a resume and a fresh start after a failed resume (model, permission mode, initial prompt), extra env, and the vars a login shell may not change | `claudeLaunch`, `permissionMode`, `--continue` in the broker, `PromptFlag`, `claudeAuthVars` |
+| **Auth** | its modes and default; for each mode the credentials (env var or file, placeholder prefix, the hosts and paths it may reach); where the host keeps its **own** login (Keychain item, file, SQLite) and how it stays fresh; which egress hosts each mode needs | inline Claude credentials, `credName`, `SwapHosts`, `hostCredentials`, `Projector{Claude,Agy}`, `OwnClaudeLogin` |
+| **Events** | which hooks or plugin events to register and how a raw event becomes a neutral one, and how its hook replies (plain stdout, JSON, `additionalContext`) | `claudeHooks`, `guest/agy.go`'s translation into Claude's names, `applyHook`'s Claude cases |
+| **Status** | its terminal status source (OSC 7501 app name, a title pattern, or none), its screen classifier (idle box, typing, dialog, permission prompt), what marks it ready, and its first-run and sign-in messages | `oscApp`, `screen.ClaudePrompt`/`AgyPrompt`, `BlocksAlone`, "waiting for SessionStart", the badge's `pgrep claude` |
+| **Context** | how the peer brief and instructions reach it (hook output, plugin, instructions file, flag), MCP tool names as the model sees them, a cap on `wait=true` if its MCP calls time out, and which keys never to send it (Ctrl+C quits an idle Codex) | `harnessBrief`, `AgyWaitCapSeconds`, the MCP `_meta` key, the tool description patches |
+
+**Neutral events.** The state machine stops reading Claude's hook names. Adapters emit: `Ready`, `SessionStart`, `PromptSubmitted` (with the prompt text, for delivery confirmation), `ToolStart`, `ToolEnd`, `PermissionAsked`, `PermissionAnswered`, `Question` (a form or dialog), `TurnEnd` (with whether background work keeps it busy), `Compact`, `Interrupted`, `SessionEnd` (with a reason), `Error`. A harness without an event leaves it to the status signal and the screen, as agy does today for blocked.
+
+**Credentials are per harness.** Each harness reuses only **its own** host login, never another harness's. A multi-provider harness (opencode, pi) reuses the providers the user signed into **that** harness with, and its adapter turns off routes that would borrow another harness's login (opencode's `claude-agent` provider, `OPENCODE_DISABLE_CLAUDE_CODE`).
+
+**Facts from the spikes (December 2026; pin hard: most of these ship daily):**
+
+| | Claude Code | agy 1.6.1 | Codex 0.179 | opencode 2.6.6 | Copilot CLI 1.0.129 | pi 1.10.0 |
+|---|---|---|---|---|---|---|
+| Binary | layer | Go binary, per-arch tarball, sha256 from the Homebrew cask; Windows .exe signed by Google | static musl, `SHA256SUMS` | Bun binary | 258 MB with Node inside; first run unpacks 381 MB (warm it in the build) | Bun binary, `SHA256SUMS` |
+| Config home | `CLAUDE_CONFIG_DIR` | `--gemini_dir` (hidden flag; probe for it) or `~/.gemini` symlink in a sandbox; `--settings` for per-session settings | `CODEX_HOME`; Codex writes back into `config.toml`, so merge | `OPENCODE_CONFIG_DIR` + XDG data; must run `--standalone` or it joins the user's shared server | `COPILOT_HOME` | `PI_CODING_AGENT_DIR` |
+| Launch | `--continue`, `--permission-mode` | `-i`, `--continue`, `--dangerously-skip-permissions` | `codex resume --last -m M --dangerously-bypass-approvals-and-sandbox "<prompt>"` (starts new if none); `daemon_auto_start = false` | `--standalone --auto --session <id> --prompt`; model only from config | `--yolo`, `--model`, `--continue`, seed `trustedFolders` | `--session-id <agent>`; `PI_OFFLINE=1` |
+| Events | 21 hooks | 6 hooks; SessionStart only at the first prompt | full hooks incl. PermissionRequest and Interrupt; SessionStart at the first prompt; hooks must be pre-trusted by hash in `config.toml` | plugin file: full event stream incl. `permission.asked`; `instructions.entry` for the brief | `hooks/*.json`; `notification` `permission_prompt` is the real blocked signal; SessionStart at the first prompt | TypeScript extension: every event incl. `agent_settled`; can inject context |
+| Status | OSC 7501 | OSC 7501 (`antigravity`); 1.6 shows `blocked/auth` for 7 ms at start: debounce | title: spinner while working, `[ ! ] Action Required` when blocked | none: screen only (`esc interrupt`, `△ Permission required`) | OSC 7501 | OSC 7501 and 7577 |
+| MCP | | `background: "always"` + `timeoutSeconds: -1` makes long calls asynchronous (drops the 120 s cap) | 300 s default, configurable, progress doesn't extend it; `default_tools_approval_mode = "approve"` | 12 h; `codemode: false` | per-server `timeout`, progress resets it (up to 10×); sends `server/discover` first | progress resets the 60 s timer; `"exposure": "direct"` |
+| Own login on the host | Keychain / file | OS keyring, file fallback; token file needs `"auth_method":"consumer"`; reuse needs `www.googleapis.com` | `~/.codex/auth.json` (plaintext); a placeholder access token with an empty refresh token works; refresh only on 401 | `opencode.db` (SQLite) per provider | Keychain service `copilot-cli`, `config.json` `authTokens`, or `gh auth token`; `gho_` token, no refresh | `auth.json` per provider, re-read on every request |
+| Swap needs | header token | header token | **WebSocket** upgrade to `chatgpt.com` / `api.openai.com` (falls back to HTTPS after 5 failures) | per provider | prefix-shaped placeholder (`gho_…`); the token is a full GitHub token, so the daemon answers `copilot_internal` itself and swaps only on the Copilot API host | per provider; prefix-shaped placeholders |
+
+**Small plugins.** opencode and pi report events only from code running inside them, so their adapters render a short plugin (opencode) or extension (pi) that runs `agentyard guest hook --harness <name> <event>`, the same command the other harnesses' hooks run. It is embedded in agentyard, written by the adapter, and does nothing else.
+
+**Testing without accounts.** Every harness can point at another model endpoint (`ANTHROPIC_BASE_URL`, a Codex `model_providers` entry, opencode/pi providers, `COPILOT_PROVIDER_BASE_URL`, `GOOGLE_GEMINI_BASE_URL`). `internal/harness/mockmodel` answers each API with scripted replies and tool calls, so each adapter's integration test runs the real pinned binary in each isolation, with no login, and checks events, states, delivery and MCP.
+
+**Order.**
+1. The interface and registry, with Claude and agy moved behind it and the neutral events. No behaviour changes: Claude's and agy's tests and golden files pass unchanged, and the no-names test passes.
+2. agy first class: amd64 and Windows pins, every isolation and unisolated hosts, the token and debounce fixes, background MCP calls, 1.6.
+3. Codex, Copilot, opencode and pi, one adapter each, in parallel. Shared pieces first: the mock model server, WebSocket and prefixed placeholders in the swap proxy, the Copilot API answers, a SQLite reader.
+4. The app and CLI from the registry (harness picker, models, per-harness login status and auth), docs, and a live matrix: each harness × each isolation on Linux amd64, macOS arm64 and Windows.
 
 ---
 
@@ -614,7 +659,7 @@ peers:                         # who may message whom (the orchestrator gets its
 
 ```yaml
 agent:
-  harness: claude                  # claude | agy | codex
+  harness: claude                  # claude | agy | codex | opencode | copilot | pi
   model: opus
   description: "Go/Postgres API service; owns the OpenAPI schema."   # → agent card
   permissions: skip                # skip (default: the VM, egress allowlist and checkpoints are the boundary) | default | allow: [Bash(go test:*), …]

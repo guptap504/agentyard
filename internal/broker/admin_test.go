@@ -114,12 +114,13 @@ func TestAdminWho(t *testing.T) {
 		}
 	}
 	h.mustCall("lead", wire.MethodLink, map[string]any{"from": "frontend", "to": "backend", "reason": "API changes"})
-	want := []string{"stop backend", "link frontend backend false"}
+	h.mustCall("lead", wire.MethodLink, map[string]any{"from": "lead", "to": "frontend", "one_way": true, "reason": "already mine"})
+	want := []string{"stop backend", "link frontend backend false", "link lead frontend true"}
 	if got := f.calls(); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("Admin got %q, want %q", got, want)
 	}
 	es, _ := h.aud.Query(context.Background(), audit.Filter{Kind: "orchestrator_action"})
-	if len(es) != 2 || es[0].Agent != "lead" || es[0].Detail["reason"] != "free memory for the build" || es[0].Detail["target"] != "backend" {
+	if len(es) != 3 || es[0].Agent != "lead" || es[0].Detail["reason"] != "free memory for the build" || es[0].Detail["target"] != "backend" {
 		t.Errorf("audit = %+v", es)
 	}
 	st := h.mustCall("lead", wire.MethodStatus, nil)

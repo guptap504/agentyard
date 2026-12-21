@@ -294,7 +294,7 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 			// Between two of the caller's projects it's the caller's to wire;
 			// anything else widens who reaches whom beyond what the user gave
 			// it (a link from the caller makes the agent one of its own).
-			mine := b.mesh().PeersOf(caller)
+			mine := append(b.mesh().PeersOf(caller), caller) // a link from it to one of its own is one already
 			if !slices.Contains(mine, p.From) || !slices.Contains(mine, p.To) {
 				what := "link: " + linkWords(p, "may send tasks to")
 				for _, x := range []string{p.To, p.From} {

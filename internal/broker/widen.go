@@ -80,8 +80,11 @@ func widens(cur, changes map[string]json.RawMessage) []string {
 				out = append(out, "MCP server "+n.Name+" ("+what+")")
 			}
 		case "permissions":
-			if a, b := or(str(cur[key]), config.PermSkip), or(str(v), config.PermSkip); permRank[b] > permRank[a] {
-				out = append(out, "permissions "+a+" → "+b+" (tools run with fewer questions)")
+			// Unset is whatever mesh.yaml's defaults say: any mode but
+			// default may be looser than that.
+			a, b := str(cur[key]), or(str(v), config.PermSkip)
+			if a == "" && b != config.PermDefault || a != "" && permRank[b] > permRank[a] {
+				out = append(out, "permissions "+or(a, "(the default)")+" → "+b+" (tools run with fewer questions)")
 			}
 		case "isolation":
 			if a, b := str(cur[key]), str(v); isoRank(b) < isoRank(a) || (cur == nil && b != "") {

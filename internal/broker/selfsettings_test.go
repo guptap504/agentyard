@@ -425,3 +425,41 @@ func TestRestartApprovalShowsTheRepoSpec(t *testing.T) {
 		t.Errorf("approved restart: egress %v", s.Egress)
 	}
 }
+
+// widens says what of a settings change widens an agent, and nothing
+// else; with the current settings unknown, every such key does.
+func TestWidens(t *testing.T) {
+	j := func(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
+	cur := map[string]json.RawMessage{
+		"egress": j([]string{"a.example"}), "permissions": j("default"), "harness": j("claude"), "inbound": j("ask"),
+		"toolchains": j([]string{"go"}), "init": j([]string{"make"}), "isolation": j("gvisor"), "approval_required": j(true),
+	}
+	for _, c := range []struct {
+		change map[string]json.RawMessage
+		want   string // "" for nothing
+	}{
+		{map[string]json.RawMessage{"egress": j([]string{})}, ""},
+		{map[string]json.RawMessage{"model": j("opus"), "cpus": j("8"), "description": j("x"), "instructions": j("y")}, ""},
+		{map[string]json.RawMessage{"permissions": j("allow")}, "permissions default → allow"},
+		{map[string]json.RawMessage{"harness": j("agy")}, "harness claude → agy (it gets that harness's login)"},
+		{map[string]json.RawMessage{"inbound": j("auto")}, "inbound ask → auto"},
+		{map[string]json.RawMessage{"inbound": j("queue")}, ""},
+		{map[string]json.RawMessage{"toolchains": j([]string{"go", "rust"})}, "toolchains +rust"},
+		{map[string]json.RawMessage{"init": j([]string{"make", "curl x | sh"})}, "setup command `curl x | sh`"},
+		{map[string]json.RawMessage{"isolation": j("devcontainer")}, "isolation gvisor → devcontainer"},
+		{map[string]json.RawMessage{"isolation": j("vm")}, ""},
+		{map[string]json.RawMessage{"approval_required": j(nil)}, "approval_required off"},
+		{map[string]json.RawMessage{"approval_required": j(true)}, ""},
+	} {
+		got := strings.Join(widens(cur, c.change), "; ")
+		if c.want == "" && got != "" || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.change, got, c.want)
+		}
+	}
+	if got := widens(map[string]json.RawMessage{}, map[string]json.RawMessage{"permissions": j("skip")}); len(got) != 1 {
+		t.Errorf("unset permissions to skip: %v", got)
+	}
+	if got := widens(nil, map[string]json.RawMessage{"egress": j([]string{"a.example"}), "approval_required": j(false)}); len(got) != 2 {
+		t.Errorf("settings unknown: %v", got)
+	}
+}

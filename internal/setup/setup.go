@@ -314,10 +314,22 @@ func Load(home string) (m Manifest, ok bool) {
 	if m.Sandbox != SandboxSmolvm && m.Platform == "windows/amd64" && whpPresent() && canSymlink(Dir(home)) {
 		return m, false
 	}
-	if !m.GVisor.Ready() && m.GVisor.Upgrade != nil && fileExists(AppArmorProfilePath) {
+	// The admin step was taken for this home's runsc: set up again, to use
+	// it. Not when agentyard's profile is there for another home's runsc
+	// only: then nothing changed here, and setting up again on every start
+	// would leave this home with no manifest (no dev containers either).
+	if !m.GVisor.Ready() && m.GVisor.Upgrade != nil && ourProfileAttaches(AppArmorDir, runscOf(home, m.GVisor)) {
 		return m, false
 	}
 	return m, true
+}
+
+// runscOf is the home's runsc: the manifest's, else where setup puts it.
+func runscOf(home string, g *GVisor) string {
+	if g.Runsc != "" {
+		return g.Runsc
+	}
+	return filepath.Join(gvisorDir(home), "runsc")
 }
 
 // Needed reports whether setup has to run before the daemon can.

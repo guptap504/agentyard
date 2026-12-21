@@ -23,6 +23,27 @@ func (o Options) appArmorDir() string {
 // ourProfile is agentyard's runsc profile in dir.
 func ourProfile(dir string) string { return filepath.Join(dir, filepath.Base(AppArmorProfilePath)) }
 
+// ourProfileAttaches reports whether agentyard's profile is in dir and
+// attaches to runsc (by its real path): only then has the admin step
+// covered this home's runsc. It attaches to runsc under the user's home
+// (@{HOME}/**/runtime/gvisor/*/runsc), so a home elsewhere (/tmp/x, an
+// AGENTYARD_HOME on another disk) isn't covered by it.
+func ourProfileAttaches(dir, runsc string) bool {
+	if runsc == "" {
+		return false
+	}
+	if real, err := filepath.EvalSymlinks(runsc); err == nil {
+		runsc = real
+	}
+	vars := appArmorVars(filepath.Join(dir, "tunables"))
+	for _, p := range profileHeads(ourProfile(dir)) {
+		if p.attach != "" && attachMatches(p.attach, vars, runsc) {
+			return true
+		}
+	}
+	return false
+}
+
 // otherRunscProfiles lists the profile files in dir, agentyard's own left
 // out, that attach to runsc: their attachment matches its path, or they
 // are an older agentyard's (smolmesh's) profile for a runsc. AppArmor

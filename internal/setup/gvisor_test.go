@@ -249,3 +249,21 @@ func TestEnsureGVisorNamesTheOtherProfile(t *testing.T) {
 		t.Fatalf("no profile yet: %+v", g.Upgrade)
 	}
 }
+
+// agentyard's profile covers a runsc under a home in HOMEDIRS only: a
+// home elsewhere (/tmp) isn't covered, so its manifest stands.
+func TestOurProfileAttaches(t *testing.T) {
+	dir := appArmorFixture(t, nil)
+	if !ourProfileAttaches(dir, "/home/me/.agentyard/runtime/gvisor/20261214/runsc") {
+		t.Error("the user's own home isn't covered")
+	}
+	if !ourProfileAttaches(dir, "/home/me/ay-tmp/home/runtime/gvisor/20261214/runsc") {
+		t.Error("a home under the user's isn't covered")
+	}
+	if ourProfileAttaches(dir, "/tmp/ay/home/runtime/gvisor/20261214/runsc") {
+		t.Error("a home in /tmp is covered")
+	}
+	if ourProfileAttaches(filepath.Join(dir, "missing"), "/home/me/.agentyard/runtime/gvisor/20261214/runsc") {
+		t.Error("no profile, yet covered")
+	}
+}

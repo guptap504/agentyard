@@ -242,6 +242,13 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		if a == nil {
 			a = &agent{addr: r.addr, spec: r.s, m: state.New(), tabs: map[string]string{}}
 			a.m.Apply(state.ChildExited{At: now}) // new: nothing runs it yet
+			// Its repo spec as it is when it joins the mesh (as the user saw it
+			// adding it), or as they approved an orchestrator's adding it.
+			a.okRepo = &repoOK{Layer: r.s.Repo}
+			if ok := b.preOK[r.addr]; ok != nil {
+				a.okRepo = ok
+				delete(b.preOK, r.addr)
+			}
 			b.agents[r.addr] = a
 			ch.Added = append(ch.Added, r.addr)
 			b.audit(audit.Entry{Kind: "agent_added", Agent: r.addr})

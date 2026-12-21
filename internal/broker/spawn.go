@@ -40,6 +40,7 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 	}
 	a.stoppedByUser = false
 	if a.m.State(b.clk.Now()) == state.Stopped && !a.spawning {
+		b.startedBy(a)
 		a.relaunch = true
 		a.forgetFailure() // a person asked: try now, whatever failed before
 		a.vmReset, a.freshTried = false, false
@@ -91,7 +92,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	}
 	b.mu.Unlock()
 
-	blk, built, created, s, p, err := b.start(a, d, recover, rep)
+	blk, built, created, s, p, applied, err := b.start(a, d, recover, rep)
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -109,6 +110,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 		a.forMessage, a.touched, a.idleSince = op == progress.OpTask, false, time.Time{}
 	}
 	a.spec, a.relaunch, a.failure = s, false, ""
+	b.repoStarted(a, s, applied, rep)
 	a.setWant(s, wantedOf(p))
 	a.specErr = ""
 	a.spawnPrint, a.spawned, a.createdAs = a.wantPrint, summarize(s), p.Instance.Labels[spec.LabelCreate]
@@ -134,12 +136,21 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 
 // start runs the spawn's driver calls, reporting each step to rep. It
 // returns the new agent block.
-func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Reporter) (blk driver.Block, built, created bool, s *spec.Spec, p *spec.Plan, err error) {
+func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Reporter) (blk driver.Block, built, created bool, s *spec.Spec, p *spec.Plan, applied []string, err error) {
 	ctx := progress.With(b.ctx, rep) // the drivers report their own sub-steps
-	// 1. Resolve the spec afresh: a spawn always rebuilds from it.
+	// 1. Resolve the spec afresh: a spawn always rebuilds from it, held to
+	// the repo spec the user approved unless they asked for this start.
 	rep.Begin(progress.StepSpec)
-	if s, err = b.resolveFor(a); err != nil {
+	if s, applied, err = b.resolveStart(a); err != nil {
 		return
+	}
+	if len(s.Held) > 0 {
+		b.mu.Lock()
+		owner := b.ownerOf(a)
+		b.mu.Unlock()
+		if owner != nil {
+			b.repoHeld(owner, s, rep)
+		}
 	}
 	if b.cfg.HostTool != nil && b.unisolated(s) {
 		// Before the plan, which runs the harness it finds installed.
@@ -445,10 +456,11 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	rep.Start(progress.StepHarness, launched+waitFor, map[string]any{"continue": cont, "task": task})
 	b.watch(a, blk.SessionID)
 	if len(s.Windows) > 0 {
-		// The spec's other windows, where the session lacks them.
-		addr := a.addr
+		// The spec's other windows, where the session lacks them: this
+		// start's, which may hold some back (repohold.go).
+		addr, wins := a.addr, s.Windows
 		b.clk.AfterFunc(0, func() {
-			if _, err := b.OpenWindows(addr); err != nil {
+			if _, err := b.openWindows(addr, wins); err != nil {
 				b.mu.Lock()
 				b.note(addr, progress.OpTabs, progress.StepTabs, "couldn't open every window of the spec: "+err.Error(), map[string]any{"action": "failed"})
 				b.mu.Unlock()

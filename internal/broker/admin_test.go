@@ -94,14 +94,32 @@ func TestAdminWho(t *testing.T) {
 	if r["ok"] != true || !strings.Contains(fmt.Sprint(r["did"]), "stopped backend") {
 		t.Errorf("stop = %v", r)
 	}
-	h.mustCall("lead", wire.MethodAddProject, map[string]any{"path": h.root + "/docs", "reason": "docs site"})
-	h.mustCall("lead", wire.MethodLink, map[string]any{"from": "frontend", "to": "infra", "reason": "deploys"})
-	want := []string{"stop backend", "add " + h.root + "/docs ", "link lead docs true", "link frontend infra false"}
+	// A new folder, and a link beyond its own projects, widen what it
+	// reaches: they wait for the user. A link between two of its own is
+	// its to make.
+	for _, c := range []struct {
+		method string
+		args   map[string]any
+		want   string
+	}{
+		{wire.MethodAddProject, map[string]any{"path": h.root + "/docs", "reason": "docs site"}, "its agent gets that folder, read-write, and becomes one of lead's projects"},
+		{wire.MethodLink, map[string]any{"from": "frontend", "to": "infra", "reason": "deploys"}, "link: frontend may send tasks to infra"},
+		{wire.MethodLink, map[string]any{"from": "lead", "to": "infra", "one_way": true, "reason": "deploys"}, "infra becomes one of lead's projects"},
+	} {
+		r := h.mustCall("lead", c.method, c.args)
+		id, _ := r["task_id"].(string)
+		td, err := h.b.TaskDetail(id)
+		if r["status"] != wire.TaskAwaitingApproval || err != nil || !strings.Contains(td.Message, c.want) {
+			t.Errorf("%s %v = %v, task %q", c.method, c.args, r, td.Message)
+		}
+	}
+	h.mustCall("lead", wire.MethodLink, map[string]any{"from": "frontend", "to": "backend", "reason": "API changes"})
+	want := []string{"stop backend", "link frontend backend false"}
 	if got := f.calls(); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("Admin got %q, want %q", got, want)
 	}
 	es, _ := h.aud.Query(context.Background(), audit.Filter{Kind: "orchestrator_action"})
-	if len(es) != 3 || es[0].Agent != "lead" || es[0].Detail["reason"] != "free memory for the build" || es[0].Detail["target"] != "backend" {
+	if len(es) != 2 || es[0].Agent != "lead" || es[0].Detail["reason"] != "free memory for the build" || es[0].Detail["target"] != "backend" {
 		t.Errorf("audit = %+v", es)
 	}
 	st := h.mustCall("lead", wire.MethodStatus, nil)

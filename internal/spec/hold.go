@@ -276,3 +276,12 @@ func or(a, b string) string {
 	}
 	return b
 }
+
+// RepoAsks is what repo, a folder's repo spec, asks for of the settings
+// ResolveHeld holds, beyond what the mesh's defaults give: what approving
+// it, with nothing of it approved before, lets in.
+func RepoAsks(m *config.Mesh, repo *config.Layer) []string {
+	builtin := Builtin()
+	_, out := (&held{}).apply(repo, &config.Layer{}, []*config.Layer{&m.Defaults, &builtin})
+	return out
+}

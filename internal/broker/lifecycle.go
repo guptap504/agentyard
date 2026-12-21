@@ -251,6 +251,7 @@ func (b *Broker) Restart(addr string) error {
 	}
 	blk := a.block
 	rep := progress.NewReporter(b.sink(), addr, progress.OpRestart, b.clk.Now)
+	b.startedBy(a)
 	a.relaunch, a.op = true, progress.OpRestart // set first: exited leaves the relaunch to us
 	if blk.ID != "" {
 		b.exited(a) // re-delivers the cut-off turn; the close is no longer the agent's

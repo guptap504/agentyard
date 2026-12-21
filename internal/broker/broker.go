@@ -195,6 +195,11 @@ type Broker struct {
 	rs *remoteState
 	// gg is the .git watch (gitguard.go); nil until Start, and when off.
 	gg *gitGuard
+	// asks: starts and restarts an agent asked for, by address, not yet
+	// begun (MarkAgentAsk). preOK: the repo spec the user approved with an
+	// orchestrator's agentyard_add_project, for the agent it makes.
+	asks  map[string]int
+	preOK map[string]*repoOK
 }
 
 // New makes a broker for the mesh's local agents. Every agent starts
@@ -216,6 +221,7 @@ func New(cfg Config) (*Broker, error) {
 		agents: map[string]*agent{}, byBlock: map[string]*agent{}, tasks: map[string]*Task{},
 		traces: map[string]int{}, live: map[string]registry.Live{}, subs: map[int]func(string, registry.Live){},
 		saved: map[string]string{}, specErrs: map[string]string{}, pausedTraces: map[string]bool{},
+		asks: map[string]int{}, preOK: map[string]*repoOK{},
 	}
 	if b.cfg.Resolve == nil {
 		b.cfg.Resolve = func(addr string) (*spec.Spec, error) { return spec.Resolve(b.mesh(), addr) }
@@ -232,6 +238,7 @@ func New(cfg Config) (*Broker, error) {
 		}
 		a := &agent{addr: s.Address(), spec: s, m: state.New(), tabs: map[string]string{}}
 		a.setWant(s, b.wantOf(s))
+		a.okRepo = &repoOK{Layer: s.Repo} // until Start loads the approved one
 		b.agents[s.Address()] = a
 	}
 	return b, nil
@@ -270,6 +277,12 @@ func (b *Broker) Start() error {
 	b.mu.Lock()
 	b.stopRex = stop
 	agents := b.agentList()
+	for _, a := range agents {
+		if ok := recs[a.addr].ApprovedRepo; ok != nil {
+			a.okRepo = ok
+		}
+		a.deniedRepo = recs[a.addr].DeniedRepo
+	}
 	b.mu.Unlock()
 	for _, a := range agents {
 		if err := b.reconcile(a, recs[a.addr], instance); err != nil {

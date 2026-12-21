@@ -51,6 +51,9 @@ var selfDelay = 2 * time.Second
 type AdminRequest struct {
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
+	// Repo is the repo spec the approval showed the user (repohold.go),
+	// approved with it. The broker sets it, never the call.
+	Repo *config.Layer `json:"repo,omitempty"`
 }
 
 // isAdmin reports whether method is one of the agentyard_* tools.
@@ -102,9 +105,16 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		if held != nil {
 			return nil, nil // approved: go on
 		}
-		return b.holdAdmin(caller, method, raw, what, why, reason), nil
+		return b.holdAdmin(caller, method, raw, what, why, reason, nil), nil
 	}
 	switch method {
+	case methodApproveRepo:
+		var p wire.AgentParams
+		if err := decode(&p); err != nil || held == nil {
+			return nil, &wire.Error{Code: wire.CodeMethodNotFound, Message: "unknown method " + method}
+		}
+		return b.approveRepo(p.Agent, held)
+
 	case wire.MethodStatus:
 		return b.adminStatus(caller), nil
 
@@ -124,10 +134,20 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 			return nil, toolErr("you're running already")
 		}
 		if method == wire.MethodRestart {
-			if newVM := b.restartReplacesVM(p.Agent); newVM != "" {
-				if r, err := ask("restart "+p.Agent+", which replaces its VM ("+newVM+")", "a restart that replaces a VM", p.Reason); r != nil || err != nil {
-					return r, err
+			if newVM := b.restartReplacesVM(p.Agent); newVM != "" && held == nil {
+				what := "restart " + p.Agent + ", which replaces its VM (" + newVM + ")"
+				// An agent's restart leaves out what its repo spec asks for
+				// that isn't approved: this approval approves that too.
+				asks, cur := b.repoAsks(p.Agent)
+				if len(asks) > 0 {
+					what += ", and lets in what its repo spec now asks for: " + strings.Join(asks, "; ")
+				} else {
+					cur = nil
 				}
+				return b.holdAdmin(caller, method, raw, what, "a restart that replaces a VM", p.Reason, cur), nil
+			}
+			if held != nil && held.Admin.Repo != nil {
+				b.approveRepo(p.Agent, held)
 			}
 		}
 		if p.Agent == caller {
@@ -137,14 +157,15 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		var err error
 		switch method {
 		case wire.MethodStart:
-			did, err = b.cfg.Admin.Start(ctx, p.Agent)
+			err = b.asAgent(p.Agent, func() (err error) { did, err = b.cfg.Admin.Start(ctx, p.Agent); return err })
 			if err == nil {
 				did = p.Agent + ": " + or(did, "starting")
 			}
 		case wire.MethodStop:
 			err, did = b.cfg.Admin.Stop(ctx, p.Agent), "stopped "+p.Agent
 		default:
-			err, did = b.cfg.Admin.Restart(ctx, p.Agent), "restarting "+p.Agent+" (its harness starts again with --continue)"
+			err = b.asAgent(p.Agent, func() error { return b.cfg.Admin.Restart(ctx, p.Agent) })
+			did = "restarting " + p.Agent + " (its harness starts again with --continue)"
 		}
 		return b.adminDone(caller, verb, p.Agent, p.Reason, did, err, held)
 
@@ -156,13 +177,32 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		if err := b.addableFolder(p.Host, p.Path); err != nil {
 			return nil, err
 		}
-		if p.Isolation == spec.IsolationNone {
+		if held == nil {
+			// A new project's folder goes into its agent's sandbox, read-write,
+			// and the agent is the caller's to manage: that widens what the
+			// caller reaches, so the user says yes to it.
 			target := or(p.Name, filepath.Base(p.Path))
-			if r, err := ask("add project "+target+" at "+p.Path+on(p.Host)+" with no isolation: its agent runs as you, with your files", "an agent with no isolation", p.Reason); r != nil || err != nil {
-				return r, err
+			what := "add project " + target + " at " + p.Path + on(p.Host) + ": its agent gets that folder, read-write"
+			why := "a new folder for an agent"
+			if p.Coordinate == nil || *p.Coordinate {
+				what += ", and becomes one of " + caller + "'s projects (it may start, stop and restart it, and run commands in its tabs)"
 			}
+			if p.Isolation == spec.IsolationNone {
+				what += "; with no isolation: its agent runs as you, with your files"
+				why = "an agent with no isolation"
+			}
+			repo := b.addRepoSpec(p)
+			if repo != nil {
+				if asks := spec.RepoAsks(b.mesh(), repo); len(asks) > 0 {
+					what += "; its " + config.SpecFileName + " asks for: " + strings.Join(asks, "; ")
+				}
+			}
+			return b.holdAdmin(caller, method, raw, what, why, p.Reason, repo), nil
 		}
 		addr, err := b.cfg.Admin.AddProject(ctx, p)
+		if err == nil {
+			b.preApprove(addr, held.Admin.Repo)
+		}
 		did := "added " + addr + on(p.Host) + ": it starts with its first task, or agentyard_start"
 		if err == nil && (p.Coordinate == nil || *p.Coordinate) {
 			if lerr := b.cfg.Admin.Link(caller, addr, true); lerr != nil {
@@ -195,6 +235,9 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
+		if err := b.mayManage(caller, p.Agent); err != nil {
+			return nil, err
+		}
 		s, err := b.cfg.Admin.Settings(ctx, p.Agent)
 		if err != nil {
 			return nil, toolErr("%v", err)
@@ -209,6 +252,9 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		if err := b.notSelf(caller, p.Agent, "change the settings of"); err != nil {
 			return nil, err
 		}
+		if err := b.mayManage(caller, p.Agent); err != nil {
+			return nil, err
+		}
 		if len(p.Settings) == 0 {
 			return nil, toolErr("settings is empty: name the keys of agentyard_get_settings's result to change, with their new values")
 		}
@@ -217,12 +263,19 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 			keys = append(keys, k)
 		}
 		slices.Sort(keys)
-		if iso, ok := p.Settings["isolation"]; ok {
-			var v string
-			if json.Unmarshal(iso, &v) == nil && v == spec.IsolationNone {
-				if r, err := ask("change "+p.Agent+"'s isolation to none: its agent runs as you, with your files", "an agent with no isolation", p.Reason); r != nil || err != nil {
-					return r, err
+		if held == nil {
+			// What widens what the agent may reach or do waits for the user:
+			// an agent could otherwise ask its orchestrator to widen it.
+			var cur map[string]json.RawMessage
+			if raw, err := b.cfg.Admin.Settings(ctx, p.Agent); err == nil {
+				_ = json.Unmarshal(raw, &cur)
+			}
+			if wid := widens(cur, p.Settings); len(wid) > 0 {
+				why := "a change that widens what an agent may reach or do"
+				if slices.ContainsFunc(wid, func(w string) bool { return strings.HasSuffix(w, "→ none (it runs as you, with your files)") }) {
+					why = "an agent with no isolation"
 				}
+				return b.holdAdmin(caller, method, raw, "change "+p.Agent+"'s settings: "+strings.Join(wid, "; "), why, p.Reason, nil), nil
 			}
 		}
 		err := b.cfg.Admin.SetSettings(ctx, p.Agent, p.Settings)
@@ -236,6 +289,21 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		}
 		if p.From == "" || p.To == "" {
 			return nil, toolErr("name both agents: from and to")
+		}
+		if method == wire.MethodLink && held == nil {
+			// Between two of the caller's projects it's the caller's to wire;
+			// anything else widens who reaches whom beyond what the user gave
+			// it (a link from the caller makes the agent one of its own).
+			mine := b.mesh().PeersOf(caller)
+			if !slices.Contains(mine, p.From) || !slices.Contains(mine, p.To) {
+				what := "link: " + linkWords(p, "may send tasks to")
+				for _, x := range []string{p.To, p.From} {
+					if (x == p.To && p.From == caller) || (x == p.From && p.To == caller && !p.OneWay) {
+						what += "; " + x + " becomes one of " + caller + "'s projects: it may start, stop and restart it, ask to change its settings, and run commands in its tabs"
+					}
+				}
+				return b.holdAdmin(caller, method, raw, what, "a link beyond the projects "+caller+" coordinates", p.Reason, nil), nil
+			}
 		}
 		var err error
 		did := ""
@@ -398,7 +466,7 @@ func (b *Broker) selfLifecycle(caller, method, reason string, held *Task) (any, 
 	b.clk.AfterFunc(selfDelay, func() {
 		var err error
 		if method == wire.MethodRestart {
-			err = b.cfg.Admin.Restart(b.ctx, caller)
+			err = b.asAgent(caller, func() error { return b.cfg.Admin.Restart(b.ctx, caller) })
 		} else {
 			err = b.cfg.Admin.Stop(b.ctx, caller)
 		}
@@ -424,10 +492,36 @@ func (b *Broker) notSelf(caller, target, verb string) error {
 	return nil
 }
 
-// restartReplacesVM is why restarting agent replaces its VM, or "".
+// restartReplacesVM is why an agent's restart of agent replaces its VM,
+// or "": from the spec that restart runs, which leaves out what its repo
+// spec asks for that isn't approved (repohold.go).
 func (b *Broker) restartReplacesVM(agent string) string {
 	live, _ := b.Live(context.Background())
-	return live[agent].NewVM
+	why := live[agent].NewVM
+	if why == "" {
+		return ""
+	}
+	b.mu.Lock()
+	a := b.agents[agent]
+	b.mu.Unlock()
+	if a == nil || a.worker != nil {
+		return why
+	}
+	s, err := b.cfg.Resolve(agent)
+	if err != nil {
+		return why
+	}
+	hs, _, err := b.holdRepo(a, s, false)
+	if err != nil || hs == s {
+		return why
+	}
+	w := b.wantOf(hs)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if a.spawned != nil && w.template != "" && a.spawned.Template == w.template && a.createdAs == w.create {
+		return "" // what it's let have keeps its VM
+	}
+	return why
 }
 
 // addableFolder refuses folders an orchestrator mustn't make a project
@@ -491,35 +585,16 @@ func (b *Broker) addableFolder(host, path string) error {
 }
 
 // holdAdmin makes a task for the user to approve: the call as asked, run
-// when they approve it. Its result goes to caller as a reply.
-func (b *Broker) holdAdmin(caller, method string, raw json.RawMessage, what, why, reason string) any {
+// when they approve it. Its result goes to caller as a reply. repo is the
+// repo spec the approval shows, approved with it (nil: none).
+func (b *Broker) holdAdmin(caller, method string, raw json.RawMessage, what, why, reason string, repo *config.Layer) any {
 	b.mu.Lock()
-	b.nTrace++
-	trace := fmt.Sprintf("tr-%d", b.nTrace)
-	if from := b.agents[caller]; from != nil {
-		if parent := b.tasks[from.current]; parent != nil && parent.open() {
-			trace = parent.Trace
-		}
-	}
-	b.nTask++
-	now := b.clk.Now()
 	msg := "Approve: " + what + "."
 	if reason != "" {
 		msg += "\n\nWhy, says " + caller + ": " + reason
 	}
 	msg += "\n\nIt waits for you because it's " + why + "."
-	t := &Task{
-		ID: fmt.Sprintf("t-%d", b.nTask), From: caller, To: UserSender, Message: msg,
-		Trace: trace, Hop: 1, Status: wire.TaskAwaitingApproval, Created: now, Updated: now,
-		done: make(chan struct{}), nudge: make(chan struct{}, 1),
-		Admin: &AdminRequest{Method: method, Params: raw},
-	}
-	b.tasks[t.ID] = t
-	b.traces[trace]++
-	b.audit(audit.Entry{Kind: "task_created", Agent: caller, Task: t.ID, Trace: trace, Detail: map[string]any{
-		"to": UserSender, "via": "agentyard", "method": method, "bytes": len(msg),
-	}})
-	b.taskEvent(caller, t, progress.StepTaskApproval, progress.Info, fmt.Sprintf("%s: %s asks you to approve: %s (agentyard approve %s, or agentyard deny %s)", t.ID, caller, what, t.ID, t.ID), map[string]any{"reason": "orchestrator"}, 0)
+	t := b.newHeldLocked(caller, method, raw, repo, msg, what)
 	b.persistLocked()
 	b.mu.Unlock()
 	b.publish()

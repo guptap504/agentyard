@@ -412,6 +412,18 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 func (b *Broker) OpenWindows(addr string) ([]string, error) {
 	b.mu.Lock()
 	a := b.agents[addr]
+	var wins []config.Window
+	if a != nil {
+		wins = a.spec.Windows // what it was started with
+	}
+	b.mu.Unlock()
+	return b.openWindows(addr, wins)
+}
+
+// openWindows is OpenWindows with the spec windows to open.
+func (b *Broker) openWindows(addr string, specWins []config.Window) ([]string, error) {
+	b.mu.Lock()
+	a := b.agents[addr]
 	if a == nil {
 		b.mu.Unlock()
 		return nil, fmt.Errorf("no local agent %s", addr)
@@ -432,7 +444,7 @@ func (b *Broker) OpenWindows(addr string) ([]string, error) {
 		labels = append(labels, w.Label)
 	}
 	var errs []error
-	for _, w := range s.Windows {
+	for _, w := range specWins {
 		if containsLabel(labels, w.Name) {
 			continue
 		}

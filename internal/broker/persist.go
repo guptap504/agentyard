@@ -87,6 +87,10 @@ type agentRecord struct {
 	Touched    bool `json:"touched,omitempty"`
 	// Worker: an ephemeral project's worker (worker.go).
 	Worker *workerRecord `json:"worker,omitempty"`
+	// ApprovedRepo is its repo spec as the user approved it (repohold.go);
+	// DeniedRepo one they denied.
+	ApprovedRepo *repoOK `json:"approved_repo,omitempty"`
+	DeniedRepo   *repoOK `json:"denied_repo,omitempty"`
 }
 
 // pausedRecord is what agentyard pause holds.
@@ -142,7 +146,7 @@ func (b *Broker) persistLocked() {
 	}
 	for _, a := range b.agents {
 		rec := agentRecord{Block: a.block, Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Tabs: a.tabs, Opened: a.opened,
-			ForMessage: a.forMessage, Touched: a.touched}
+			ForMessage: a.forMessage, Touched: a.touched, ApprovedRepo: a.okRepo, DeniedRepo: a.deniedRepo}
 		if a.cutOff.ID != "" {
 			cut := a.cutOff
 			rec.CutOff = &cut

@@ -142,6 +142,14 @@ type agent struct {
 	// worker: an ephemeral project's worker for one task (worker.go); nil
 	// for every other agent.
 	worker *workerState
+
+	// The repo spec (repohold.go): okRepo is the version the user approved
+	// (nil: none recorded yet), deniedRepo one they denied. userStart:
+	// the start Up or Restart began is the user's, so it applies the repo
+	// spec as it is.
+	okRepo     *repoOK
+	deniedRepo *repoOK
+	userStart  bool
 }
 
 // policy is the spec whose personal policy applies now: inbound,

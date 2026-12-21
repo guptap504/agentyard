@@ -197,6 +197,9 @@ func TestRenderKeepsTheSandboxLogin(t *testing.T) {
 	if a["auth_mode"] != "apikey" || a["OPENAI_API_KEY"] != ph {
 		t.Errorf("api key auth.json %v", a)
 	}
+	if mode, _ := codex.AuthMode(harness.AuthInput{Default: true, Mode: "reuse", HostLogin: func() bool { return false }}, s.StateDir(home)); mode != harness.AuthLogin {
+		t.Errorf("an API key's placeholder made the default sticky: %s", mode)
+	}
 	if b, _ := os.ReadFile(filepath.Join(dir, codex.LoginBackup)); string(b) != own {
 		t.Errorf("the sandbox's own login wasn't kept aside: %q", b)
 	}

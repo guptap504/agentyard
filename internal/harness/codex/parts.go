@@ -166,7 +166,7 @@ type loginKind int
 
 const (
 	loginNone    loginKind = iota
-	loginOurs              // agentyard's placeholder (reuse or api_key)
+	loginOurs              // agentyard's placeholder for reuse
 	loginSandbox           // a login made in the sandbox (login)
 )
 
@@ -186,6 +186,12 @@ func loginState(stateDir string) loginKind {
 	case len(bytes.TrimSpace(b)) == 0:
 		return loginNone
 	case isOurs(b):
+		// An API key's placeholder says nothing about the default (the
+		// key is no longer named).
+		var v authJSON
+		if json.Unmarshal(b, &v) == nil && v.AuthMode == "apikey" {
+			return loginNone
+		}
 		return loginOurs
 	}
 	return loginSandbox

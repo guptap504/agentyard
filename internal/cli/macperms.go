@@ -2,33 +2,35 @@ package cli
 
 import (
 	"context"
-	"path/filepath"
 	"runtime"
 
-	"github.com/guptap504/agentyard/internal/setup"
-	"github.com/guptap504/agentyard/internal/ui"
+	"github.com/guptap504/agentyard/internal/macperm"
 )
 
-// MacPrograms: the harness agents without isolation run here, for adding
-// to macOS's Screen Recording and Device Control lists by hand. In Rex
-// each program is its own responsible process (unlike under a terminal
-// app, which vouches for what it runs), so the grant goes to the file
-// itself: the one runtime/bin/claude links to.
-func (b *uiBackend) MacPrograms(ctx context.Context) ([]ui.MacProgram, error) {
+// macPermser is a daemon connection that asks macOS about permissions.
+type macPermser interface {
+	MacPerms(ctx context.Context) (*macperm.Status, error)
+}
+
+// MacPermissions asks the daemon: macOS judges agents by the app that
+// started it (agents, the Rex server and the daemon all inherit that
+// app), so its answer is theirs. With no daemon, or an older one, it's
+// this process's app, unchecked: the app that will start the daemon.
+func (b *uiBackend) MacPermissions(ctx context.Context) (*macperm.Status, error) {
 	if runtime.GOOS != "darwin" {
 		return nil, nil
 	}
-	p := filepath.Join(b.env.dir(), "runtime", "bin", "claude")
-	v := ""
-	if man, ok := setup.Load(b.env.dir()); ok && man.Claude != nil {
-		if man.Claude.Path != "" {
-			p = man.Claude.Path
+	if src, err := b.src(ctx); err == nil {
+		if mp, ok := src.(macPermser); ok {
+			if st, err := mp.MacPerms(ctx); err == nil && st != nil {
+				if st.App == "" { // it didn't find its app: most likely this one, which starts it
+					a := macperm.About(ctx, macperm.App())
+					st.App, st.Name, st.AdHoc = a.App, a.Name, a.AdHoc
+				}
+				return st, nil
+			}
 		}
-		v = man.Claude.Version
 	}
-	r, err := filepath.EvalSymlinks(p)
-	if err != nil {
-		return nil, nil // not set up yet: nothing to grant
-	}
-	return []ui.MacProgram{{Harness: "claude", Label: "Claude Code", Version: v, Path: r}}, nil
+	st := macperm.About(ctx, macperm.App())
+	return &st, nil
 }

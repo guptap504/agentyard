@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/gitguard"
+	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -359,6 +360,9 @@ type Describer interface {
 // MachineParams names the machine: empty for this one.
 type MachineParams struct {
 	Host string `json:"host,omitempty"`
+	// MacPerms: also ask macOS what agents without isolation may do (this
+	// machine only; a daemon without it leaves MachineInfo.MacPerms nil).
+	MacPerms bool `json:"mac_perms,omitempty"`
 }
 
 // MachineInfo is what the setup forms show about a machine.
@@ -373,6 +377,9 @@ type MachineInfo struct {
 	// ForwardLogin: this machine forwards its Claude login to that host
 	// (hosts.<host>.forward_login here); for a host only.
 	ForwardLogin bool `json:"forward_login,omitempty"`
+	// MacPerms is macOS's Screen Recording and Accessibility for agents
+	// without isolation, asked for with MachineParams.MacPerms.
+	MacPerms *macperm.Status `json:"mac_perms,omitempty"`
 }
 
 // Resetter is a daemon that can forget an agent's tasks before `agentyard
@@ -881,6 +888,15 @@ func (c *Client) Machine(ctx context.Context, host string) (MachineInfo, error) 
 	var r MachineInfo
 	err := c.call(ctx, MethodMachine, MachineParams{Host: host}, &r)
 	return r, err
+}
+
+// MacPerms is what macOS lets agents without isolation on the daemon's
+// machine do, judged by the app that started the daemon. nil: an older
+// daemon.
+func (c *Client) MacPerms(ctx context.Context) (*macperm.Status, error) {
+	var r MachineInfo
+	err := c.call(ctx, MethodMachine, MachineParams{MacPerms: true}, &r)
+	return r.MacPerms, err
 }
 
 // Tabs runs a tab action; out is a *wire.TabsResult (read) or *wire.Tab.

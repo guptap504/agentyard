@@ -11,6 +11,7 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/detect"
 	"github.com/guptap504/agentyard/internal/gitguard"
+	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -74,9 +75,10 @@ type Backend interface {
 	// AddOrchestrator writes a new orchestrator into mesh.yaml and starts
 	// it.
 	AddOrchestrator(ctx context.Context, req OrchestratorRequest) error
-	// MacPrograms are the programs agents without isolation run on this
-	// Mac, for granting them macOS permissions by hand (nil off macOS).
-	MacPrograms(ctx context.Context) ([]MacProgram, error)
+	// MacPermissions is what macOS lets agents without isolation on this
+	// Mac do (Screen Recording, Accessibility), and the app it judges
+	// them by. nil off macOS.
+	MacPermissions(ctx context.Context) (*macperm.Status, error)
 	// Machine is what a machine offers an agent ("" = this one): its
 	// sandboxes, logins, harnesses and models, for the setup forms'
 	// choices.
@@ -247,17 +249,6 @@ type AddRequest struct {
 	// python, rust, ruby, java, cmake), each at the version the folder's
 	// files name, else agentyard's pinned one. nil: what the folder has.
 	Toolchains []string
-}
-
-// MacProgram is a program agents without isolation run on a Mac. In Rex
-// no app vouches for what runs in its sessions, so macOS judges each
-// program by itself: Screen Recording and Accessibility (Device Control)
-// go to the program, here the harness, and only by hand.
-type MacProgram struct {
-	Harness string // "claude"
-	Label   string // "Claude Code"
-	Version string
-	Path    string // the file itself, links resolved: what macOS knows it by
 }
 
 // OrchestratorRequest is a new orchestrator: an agent with no project of

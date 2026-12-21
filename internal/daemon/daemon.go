@@ -47,6 +47,7 @@ import (
 	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/logx"
+	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/relay"
@@ -127,6 +128,7 @@ type Daemon struct {
 	notices      map[string]string // per harness: the login notice (§11 decision 6)
 	lastErr      string
 	swap         *swapproxy.Proxy
+	macApp       string       // the app macOS judges agents by (macperm.App at start)
 	claudeSrc    creds.Source // this machine's own Claude login, which Login forwards (never a forwarded one)
 	unisolated   bool         // no sandbox: agents run on the host as the user (setup.SandboxNone)
 	refreshing   bool         // the login refresh loop runs
@@ -235,7 +237,13 @@ func Run(ctx context.Context, o Options) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	d = &Daemon{claudeSrc: own, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
+	macApp := macperm.App()
+	if macApp != "" && runtime.GOOS == "darwin" {
+		// What it starts (the Rex server, agents, an `agentyard up` in
+		// one) answers to the same app, and may not find it by its parents.
+		os.Setenv(macperm.EnvApp, macApp)
+	}
+	d = &Daemon{macApp: macApp, claudeSrc: own, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
 	claudeR := &claude.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Claude: src}}
 	bcfg := broker.Config{
 		Dir: o.Dir, Mesh: mesh, TZ: o.TZ, Options: o.Broker,

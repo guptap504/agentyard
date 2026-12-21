@@ -520,15 +520,15 @@ func (s *Service) Unpeer(a, b string, oneWay bool) error {
 }
 
 // Remove takes the project out of the mesh (its agent stopped first).
-// MacPrograms are the programs agents without isolation run here, to add
-// to macOS's privacy lists by hand.
-func (s *Service) MacPrograms() ([]MacProgram, error) {
-	ps, err := s.b.MacPrograms(s.ctx)
-	out := []MacProgram{}
-	for _, p := range ps {
-		out = append(out, MacProgram{Harness: p.Harness, Label: p.Label, Version: p.Version, Path: p.Path})
+// MacPermissions is what macOS lets agents without isolation here do,
+// and the app it judges them by (nil off macOS).
+func (s *Service) MacPermissions() (*MacPermissions, error) {
+	st, err := s.b.MacPermissions(s.ctx)
+	if st == nil || err != nil {
+		return nil, err
 	}
-	return out, err
+	return &MacPermissions{App: st.App, Name: st.Name, AdHoc: st.AdHoc, Checked: st.Checked,
+		Accessibility: st.Accessibility, ScreenRecording: st.ScreenRecording, Error: st.Error}, nil
 }
 
 // RevealInFinder selects path in a Finder window (macOS), so it can be
@@ -550,6 +550,37 @@ func (s *Service) OpenPrivacySettings(perm string) error {
 		return fmt.Errorf("no permission %q", perm)
 	}
 	return application.Get().Browser.OpenURL("x-apple.systempreferences:com.apple.preference.security?" + pane)
+}
+
+// TitleBarDoubleClick does what macOS's "Double-click a window's title
+// bar to" setting says, for a double-click on the page's top bar (the
+// window's own title bar is hidden). Wails acts on Maximize and Minimize
+// only, so Fill, the default on newer macOS, did nothing: Fill and Zoom
+// both zoom the window here.
+func (s *Service) TitleBarDoubleClick(ctx context.Context) {
+	w, _ := ctx.Value(application.WindowKey).(application.Window) // the window clicked, focused or not
+	if w == nil || w.IsFullscreen() {
+		return
+	}
+	switch titleBarAction() {
+	case "Minimize":
+		w.Minimise()
+	case "None":
+	default: // Fill, Maximize (Zoom), or never set
+		w.ToggleMaximise()
+	}
+}
+
+// titleBarAction is the setting: Fill, Maximize, Minimize, None or "".
+func titleBarAction() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	out, err := exec.Command("defaults", "read", "-g", "AppleActionOnDoubleClick").Output()
+	if err != nil {
+		return "" // never set: macOS's default
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // AddOrchestrator adds an orchestrator and starts it.

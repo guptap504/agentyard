@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/macperm"
 	"maps"
 	"os"
 	"os/exec"
@@ -526,6 +527,9 @@ func SpawnDaemon(exe string, dial func(context.Context, string) (registry.Source
 			defer f.Close()
 			cmd := exec.Command(exe, args...)
 			cmd.Stdout, cmd.Stderr = f, f
+			if app := macperm.App(); app != "" { // macOS judges its agents by this app
+				cmd.Env = append(os.Environ(), macperm.EnvApp+"="+app)
+			}
 			started, err := startDetached(cmd)
 			if err != nil {
 				return nil, err

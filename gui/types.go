@@ -103,13 +103,18 @@ type LogLine struct {
 }
 
 // AddRequest is the add-project form.
-// MacProgram is a program agents without isolation run on this Mac, for
-// granting it macOS permissions by hand.
-type MacProgram struct {
-	Harness string `json:"harness"`
-	Label   string `json:"label"`
-	Version string `json:"version,omitempty"`
-	Path    string `json:"path"`
+// MacPermissions is what macOS lets agents without isolation on this Mac
+// do. macOS judges them by the app that started agentyard's daemon (App,
+// "" if none): the grants go to it, by hand.
+type MacPermissions struct {
+	App   string `json:"app"`
+	Name  string `json:"name"`
+	AdHoc bool   `json:"adHoc"` // not signed with a Developer ID: an update takes the grants away
+	// Checked: macOS answered (the daemon asked); else the two are unknown.
+	Checked         bool   `json:"checked"`
+	Accessibility   bool   `json:"accessibility"`
+	ScreenRecording bool   `json:"screenRecording"`
+	Error           string `json:"error"`
 }
 
 // OrchestratorRequest is a new orchestrator: its name, the projects it

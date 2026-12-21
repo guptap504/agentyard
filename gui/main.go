@@ -115,11 +115,19 @@ func appMenu(app *application.App) *application.Menu {
 		a := it.action
 		g.Add(it.label).OnClick(func(*application.Context) { app.Event.Emit("nav", a) })
 	}
-	// The stock Window menu binds Ctrl+W to Close on Linux and Windows,
-	// which would take delete-word from every shell: this one has none.
-	win := m.AddSubmenu("Window")
-	win.AddRole(application.Minimise)
-	win.AddRole(application.Zoom)
+	if runtime.GOOS == "darwin" {
+		// The stock one, which macOS takes as the app's Window menu: it
+		// adds Fill, Center, Move & Resize, the tiling items and the
+		// window list.
+		m.AddRole(application.WindowMenu)
+	} else {
+		// The stock Window menu binds Ctrl+W to Close on Linux and
+		// Windows, which would take delete-word from every shell: this
+		// one has none.
+		win := m.AddSubmenu("Window")
+		win.AddRole(application.Minimise)
+		win.AddRole(application.Zoom)
+	}
 	help := m.AddSubmenu("Help")
 	help.Add("Keyboard Shortcuts").OnClick(func(*application.Context) { app.Event.Emit("nav", "shortcuts") })
 	if runtime.GOOS != "darwin" { // macOS has these in the app menu

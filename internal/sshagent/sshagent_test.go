@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -260,6 +261,11 @@ func TestFilter(t *testing.T) {
 // The real OpenSSH client logs in through the filter, which signs once
 // ssh has bound the connection to the allowed server.
 func TestOpenSSHLogsInThroughTheFilter(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// The client this stands for is the sandbox's (Linux) OpenSSH;
+		// Windows' ssh.exe takes neither a unix socket agent nor -F /dev/null.
+		t.Skip("the sandbox's ssh is Linux's")
+	}
 	sshBin, err := exec.LookPath("ssh")
 	if err != nil {
 		t.Skip("no ssh client")

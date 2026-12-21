@@ -11,13 +11,14 @@ import (
 	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/swapproxy"
 	"github.com/guptap504/agentyard/internal/userns"
 )
 
 // Swapper is the swap proxy, as a dev container's render needs it
 // (*swapproxy.Proxy).
 type Swapper interface {
-	Bind(id, prefix, file string, hosts []string) (string, error)
+	BindRoutes(id, prefix, file string, routes []swapproxy.Route) (string, error)
 	CAFile() string
 	BundleFile() (string, error)
 }
@@ -59,7 +60,7 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 	lines := []string{"# written by agentyard at each start: placeholders, never a credential"}
 	if len(p.Credentials) > 0 {
 		c := p.Credentials[0]
-		if ph, err = px.Bind(filepath.Base(c.File), c.Prefix, c.File, c.Hosts); err != nil {
+		if ph, err = px.BindRoutes(filepath.Base(c.File), c.Prefix, c.File, swapproxy.RoutesOf(c.Hosts, c.Paths)); err != nil {
 			return err
 		}
 		if c.InEnvFile {

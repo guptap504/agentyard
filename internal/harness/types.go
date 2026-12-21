@@ -392,6 +392,11 @@ type Credential struct {
 	// that wants a placeholder shaped like its token (smolvm's have no
 	// prefix), which then holds a fake of its own.
 	Header, HeaderFormat string
+	// Paths limits the secret, on a host named here, to these paths and
+	// what's under them (the daemon's swap proxy refuses a placeholder
+	// sent elsewhere on that host). A host not named here: any path.
+	// smolvm's swap can't limit paths: in a VM the plan warns instead.
+	Paths map[string][]string
 }
 
 // --- Render ---

@@ -282,6 +282,14 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 		fmt.Fprintf(w, "       from   %s\n", c.Source)
 		fmt.Fprintf(w, "       file   %s (0600, host only)\n", short(c.File))
 		fmt.Fprintf(w, "       in VM  %s\n", c.InVM)
+		for _, h := range c.Hosts {
+			if ps := c.Paths[h]; len(ps) > 0 {
+				fmt.Fprintf(w, "       paths  %s: %s only\n", h, strings.Join(ps, ", "))
+			}
+		}
+		if c.Warn != "" {
+			fmt.Fprintf(w, "       WARN   %s\n", c.Warn)
+		}
 	}
 	fmt.Fprintf(w, "5. rex: window %s in session %s\n", p.Rex.Window, p.Rex.Session)
 	fmt.Fprintf(w, "   if session %s doesn't exist:\n", p.Rex.Session)

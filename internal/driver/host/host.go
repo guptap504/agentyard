@@ -25,6 +25,7 @@ import (
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/swapproxy"
 )
 
 // Name is the one "machine" every unisolated agent runs on.
@@ -98,7 +99,7 @@ type Renderer interface {
 
 // Swapper is the swap proxy (*swapproxy.Proxy).
 type Swapper interface {
-	Bind(id, prefix, file string, hosts []string) (string, error)
+	BindRoutes(id, prefix, file string, routes []swapproxy.Route) (string, error)
 	URL() string
 	CAFile() string
 	BundleFile() (string, error)
@@ -186,7 +187,7 @@ func (h Harness) swapEnv(ctx context.Context, s *spec.Spec, p *spec.Plan) (lines
 		lines = append(lines, "unset "+strings.Join(p.HostUnset, " "))
 	}
 	for i, c := range p.Credentials {
-		bound, err := px.Bind(filepath.Base(c.File), c.Prefix, c.File, c.Hosts)
+		bound, err := px.BindRoutes(filepath.Base(c.File), c.Prefix, c.File, swapproxy.RoutesOf(c.Hosts, c.Paths))
 		if err != nil {
 			return nil, "", err
 		}

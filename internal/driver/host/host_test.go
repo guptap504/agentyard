@@ -12,6 +12,7 @@ import (
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/swapproxy"
 )
 
 type fakeCreds struct{ err error }
@@ -20,7 +21,15 @@ func (f fakeCreds) Ensure(context.Context, *spec.Spec, *spec.Plan) error { retur
 
 type fakeSwap struct{ bound []string }
 
-func (f *fakeSwap) Bind(id, prefix, file string, hosts []string) (string, error) {
+func (f *fakeSwap) BindRoutes(id, prefix, file string, routes []swapproxy.Route) (string, error) {
+	var hosts []string
+	for _, r := range routes {
+		h := r.Host
+		if len(r.Paths) > 0 {
+			h += strings.Join(r.Paths, "+")
+		}
+		hosts = append(hosts, h)
+	}
 	f.bound = append(f.bound, id+" "+file+" "+strings.Join(hosts, ","))
 	return prefix + "smph-" + id, nil
 }
@@ -54,6 +63,22 @@ func TestEnvFileHoldsPlaceholdersOnly(t *testing.T) {
 	}
 	if !used || len(sw.bound) != 1 || sw.bound[0] != "claude-access-token /h/secrets/claude-access-token api.anthropic.com" {
 		t.Errorf("used %v, bound %v", used, sw.bound)
+	}
+}
+
+// A credential limited to some paths on a host is bound with them.
+func TestBindsCredentialPaths(t *testing.T) {
+	dir := t.TempDir()
+	sw := &fakeSwap{}
+	p := plan(dir)
+	p.Credentials[0].Hosts = []string{"a.example", "b.example"}
+	p.Credentials[0].Paths = map[string][]string{"a.example": {"/v1", "/v2"}}
+	h := Harness{Creds: fakeCreds{}, Swap: func(context.Context) (Swapper, error) { return sw, nil }}
+	if err := h.Render(context.Background(), &spec.Spec{Auth: spec.Auth{Mode: spec.AuthAPIKey}}, p, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(sw.bound) != 1 || sw.bound[0] != "claude-access-token /h/secrets/claude-access-token a.example/v1+/v2,b.example" {
+		t.Errorf("bound %v", sw.bound)
 	}
 }
 

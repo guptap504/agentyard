@@ -69,6 +69,16 @@ type Route struct {
 	Paths []string
 }
 
+// RoutesOf is the routes for hosts, each limited to its paths in paths
+// (a host it doesn't name: any path).
+func RoutesOf(hosts []string, paths map[string][]string) []Route {
+	out := make([]Route, len(hosts))
+	for i, h := range hosts {
+		out[i] = Route{Host: h, Paths: paths[h]}
+	}
+	return out
+}
+
 // allows says whether the binding's secret may go to path on host. A
 // path limited host takes only a clean path (no "..", "//" or "."
 // segments, which the upstream might resolve outside the paths).
@@ -309,11 +319,7 @@ var systemBundles = []string{
 // (a token prefix): the whole placeholder, prefix and all, is what's
 // replaced, so the secret goes out exactly as it is in its file.
 func (p *Proxy) Bind(id, prefix, file string, hosts []string) (string, error) {
-	routes := make([]Route, len(hosts))
-	for i, h := range hosts {
-		routes[i] = Route{Host: h}
-	}
-	return p.BindRoutes(id, prefix, file, routes)
+	return p.BindRoutes(id, prefix, file, RoutesOf(hosts, nil))
 }
 
 // BindRoutes is Bind with the secret limited to some paths on a host.

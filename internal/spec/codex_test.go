@@ -60,6 +60,12 @@ func TestCodexPlanVM(t *testing.T) {
 			t.Errorf("create lacks %q: %s", want, joined)
 		}
 	}
+	// smolvm can't keep the login to Codex's paths on chatgpt.com: the
+	// start says so.
+	if len(p.Credentials) != 1 || !slices.Equal(p.Credentials[0].Paths[codex.ChatGPTHost], codex.ChatGPTPaths) ||
+		!strings.Contains(p.Credentials[0].Warn, "every path of chatgpt.com") {
+		t.Errorf("VM reuse credential %+v", p.Credentials)
+	}
 	for _, bad := range []string{codex.AuthHost, "raw.githubusercontent.com", "CLAUDE_CONFIG_DIR", "api.anthropic.com"} {
 		if strings.Contains(joined, bad) {
 			t.Errorf("create has %q", bad)
@@ -158,7 +164,8 @@ func TestCodexInADevContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Credentials) != 1 || p.Credentials[0].Env != "AGENTYARD_CODEX_TOKEN" || !p.Credentials[0].HostLogin || p.Credentials[0].InEnvFile {
+	if len(p.Credentials) != 1 || p.Credentials[0].Env != "AGENTYARD_CODEX_TOKEN" || !p.Credentials[0].HostLogin || p.Credentials[0].InEnvFile ||
+		!slices.Equal(p.Credentials[0].Paths[codex.ChatGPTHost], codex.ChatGPTPaths) || p.Credentials[0].Warn != "" {
 		t.Errorf("reuse credentials %+v", p.Credentials)
 	}
 	if !slices.Contains(p.Container.Relay.Allow, codex.ChatGPTHost) || slices.Contains(p.Container.Relay.Allow, codex.AuthHost) {
@@ -204,7 +211,8 @@ func TestCodexUnisolated(t *testing.T) {
 	if !strings.Contains(joined, "CODEX_HOME="+home) || !strings.Contains(joined, "AGENTYARD_HARNESS=codex") {
 		t.Errorf("env: %s", joined)
 	}
-	if p.AuthMode != AuthReuse || len(p.Credentials) != 1 || !p.Credentials[0].HostLogin || p.HostEnv == "" {
+	if p.AuthMode != AuthReuse || len(p.Credentials) != 1 || !p.Credentials[0].HostLogin || p.HostEnv == "" ||
+		!slices.Equal(p.Credentials[0].Paths[codex.ChatGPTHost], codex.ChatGPTPaths) || p.Credentials[0].Warn != "" {
 		t.Errorf("auth %s %+v %q", p.AuthMode, p.Credentials, p.HostEnv)
 	}
 	for _, f := range p.Render {

@@ -24,6 +24,7 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/swapproxy"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -32,7 +33,7 @@ import (
 // plain http, so the proxy variables don't apply).
 type stubSwap struct{ dir string }
 
-func (s stubSwap) Bind(id, prefix, file string, hosts []string) (string, error) {
+func (s stubSwap) BindRoutes(id, prefix, file string, _ []swapproxy.Route) (string, error) {
 	return prefix + "smph0123456789abcdef0123456789abcdef", nil
 }
 func (s stubSwap) URL() string                 { return "http://127.0.0.1:9" }

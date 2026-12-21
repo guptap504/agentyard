@@ -282,6 +282,12 @@ type Credential struct {
 	// on every request to Hosts (harness.Credential.Header).
 	Header       string `json:"header,omitempty"`
 	HeaderFormat string `json:"-"`
+	// Paths limits the secret, on a host named here, to these paths and
+	// what's under them (harness.Credential.Paths).
+	Paths map[string][]string `json:"paths,omitempty"`
+	// Warn is what the start warns about this binding: in a VM, that
+	// smolvm can't keep it to Paths.
+	Warn string `json:"warn,omitempty"`
 }
 
 // HeaderFile is where a Header credential's header value is kept, beside
@@ -489,7 +495,10 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 			create = append(create, "-e", e)
 		}
 	}
-	for _, c := range p.Credentials {
+	for i, c := range p.Credentials {
+		if w := vmPathsWarning(c); w != "" {
+			p.Credentials[i].Warn = w
+		}
 		file, bind := c.File, c.Binding+"="+c.Env+"@"+strings.Join(c.Hosts, ",")
 		if c.Header != "" {
 			file, bind = c.HeaderFile(), bind+":set-header="+c.Header
@@ -557,6 +566,25 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		p.Rex.Note = noContinueYet(hc.Launch, "the state dir holds no conversation")
 	}
 	return p, nil
+}
+
+// vmPathsWarning is what a VM's start warns about a credential limited
+// to some paths on a host: smolvm's --credential swaps it in on every
+// path of its hosts, so the VM could use it on other paths there too
+// (the daemon's swap proxy, for the other isolations, refuses them).
+func vmPathsWarning(c Credential) string {
+	var hosts []string
+	for _, h := range c.Hosts {
+		if len(c.Paths[h]) > 0 {
+			hosts = append(hosts, h+" (meant for "+strings.Join(c.Paths[h], ", ")+")")
+		}
+	}
+	if len(hosts) == 0 {
+		return ""
+	}
+	return "in a microVM, smolvm swaps " + c.Env + "'s secret in on every path of " + strings.Join(hosts, "; ") +
+		": it can't limit it to those paths, so software in the VM could use it for other requests there; " +
+		"for an agent you don't trust that far, use an api_key or login mode, or another isolation (whose swap proxy refuses the other paths)"
 }
 
 // argvHash is the first 12 hex digits of the SHA-256 of an argv, one

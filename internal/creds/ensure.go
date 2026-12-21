@@ -113,6 +113,9 @@ func (pr *Projector) Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) err
 		if err := writeHeader(c); err != nil {
 			return err
 		}
+		if c.Warn != "" {
+			rep.Warn(progress.StepCreds, c.Warn, map[string]any{"kind": "paths", "hosts": c.Hosts})
+		}
 	}
 	return nil
 }

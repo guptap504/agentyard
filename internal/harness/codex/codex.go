@@ -122,6 +122,17 @@ const (
 	AuthHost    = "auth.openai.com" // login and refresh: only ever allowed in login mode
 )
 
+// ChatGPTPaths are where on ChatGPTHost a reused ChatGPT login goes
+// (Codex 0.179's chatgpt_base_url is chatgpt.com/backend-api): its
+// inference (codex/responses, codex/models) and its account calls
+// (wham/accounts/check, usage, settings…). Nothing else there gets the
+// token, so an agent can't use it for the rest of ChatGPT (conversations,
+// files, connectors); plugins and apps, under ps/, are off.
+var ChatGPTPaths = []string{"/backend-api/codex", "/backend-api/wham"}
+
+// loginPaths limits a reused login to ChatGPTPaths.
+func loginPaths() map[string][]string { return map[string][]string{ChatGPTHost: ChatGPTPaths} }
+
 // HarnessEnv tells agentyard's guest commands (its MCP server) the
 // harness is Codex.
 const HarnessEnv = "AGENTYARD_HARNESS=" + Name
@@ -352,11 +363,15 @@ func credential(in harness.Input, mode string) []harness.Credential {
 		}
 		return []harness.Credential{c}
 	case harness.AuthReuse:
+		where := ChatGPTHost + strings.Join(ChatGPTPaths, ", ") + " (other paths there are refused)"
+		if vm {
+			where = ChatGPTHost + " (smolvm can't keep it to " + strings.Join(ChatGPTPaths, ", ") + ")"
+		}
 		return []harness.Credential{{
-			Env: tokenEnv, Binding: "codex", Hosts: []string{ChatGPTHost}, HostLogin: true,
+			Env: tokenEnv, Binding: "codex", Hosts: []string{ChatGPTHost}, HostLogin: true, Paths: loginPaths(),
 			Source: "the host's Codex login (~/.codex/auth.json): access token only, never the refresh token; rewritten when the host Codex refreshes it",
 			File:   filepath.Join(in.Home, "secrets", TokenFile),
-			InVM:   "a placeholder (the access_token in " + AuthFile + ", with no refresh token); " + swap + " in the token on requests to " + ChatGPTHost,
+			InVM:   "a placeholder (the access_token in " + AuthFile + ", with no refresh token); " + swap + " in the token on requests to " + where,
 		}}
 	}
 	return nil
@@ -383,10 +398,11 @@ func hostAuth(in harness.Input, c *harness.Config) {
 	default:
 		c.AuthMode = harness.AuthReuse
 		c.AuthNote = "this account's own Codex login (~/.codex/auth.json), its access token swapped in by the daemon's proxy; Codex holds a placeholder and never refreshes it"
-		c.Credentials = []harness.Credential{{Env: tokenEnv, Binding: "codex", Hosts: []string{ChatGPTHost}, HostLogin: true,
+		c.Credentials = []harness.Credential{{Env: tokenEnv, Binding: "codex", Hosts: []string{ChatGPTHost}, HostLogin: true, Paths: loginPaths(),
 			Source: "this account's Codex login: access token only, never the refresh token; rewritten when your own Codex refreshes it",
 			File:   file(TokenFile),
-			InVM:   "nothing secret: the access_token in " + AuthFile + " is a placeholder the daemon's swap proxy replaces on requests to " + ChatGPTHost}}
+			InVM: "nothing secret: the access_token in " + AuthFile + " is a placeholder the daemon's swap proxy replaces on requests to " +
+				ChatGPTHost + strings.Join(ChatGPTPaths, ", ") + " (other paths there are refused)"}}
 	}
 }
 

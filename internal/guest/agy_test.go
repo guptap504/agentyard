@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/harness/agy"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -43,7 +44,7 @@ func TestTranslateAgyP9Turn(t *testing.T) {
 	var events []string
 	var ins []map[string]any
 	for _, h := range p9Turn(t) {
-		ev, in := TranslateAgyHook(agyEvent(h.Label), h.Stdin)
+		ev, in := agy.TranslateHook(agyEvent(h.Label), h.Stdin)
 		events = append(events, ev)
 		var m map[string]any
 		if err := json.Unmarshal(in, &m); err != nil {
@@ -83,7 +84,7 @@ func TestAgyStateMap(t *testing.T) {
 	var got []state.State
 	apply := func(ev string, in json.RawMessage) {
 		at = at.Add(time.Second)
-		e, tin := TranslateAgyHook(ev, in)
+		e, tin := agy.TranslateHook(ev, in)
 		m.Apply(state.Hook{Event: e, Input: tin, At: at})
 		m.Apply(state.Screen{Box: state.BoxEmpty, At: at}) // past the start check
 		got = append(got, m.State(at))
@@ -125,25 +126,25 @@ func TestAgyStateMap(t *testing.T) {
 }
 
 func TestTranslateAgyEdges(t *testing.T) {
-	ev, in := TranslateAgyHook("PostToolUse", json.RawMessage(`{"hookEventName":"PostToolUse","error":"MCP tool call to server \"agentyard\" timed out after 3m0s","toolCall":{"id":"x","name":"mcp_agentyard_a2a_send_task"}}`))
+	ev, in := agy.TranslateHook("PostToolUse", json.RawMessage(`{"hookEventName":"PostToolUse","error":"MCP tool call to server \"agentyard\" timed out after 3m0s","toolCall":{"id":"x","name":"mcp_agentyard_a2a_send_task"}}`))
 	if ev != "PostToolUseFailure" || !strings.Contains(string(in), "timed out") {
 		t.Errorf("%s %s", ev, in)
 	}
-	ev, _ = TranslateAgyHook("", json.RawMessage(`{"hookEventName":"PreInvocation","invocationNum":3}`))
+	ev, _ = agy.TranslateHook("", json.RawMessage(`{"hookEventName":"PreInvocation","invocationNum":3}`))
 	if ev != "PreInvocation" {
 		t.Errorf("event from the payload: %s", ev)
 	}
-	ev, in = TranslateAgyHook("Stop", json.RawMessage(`"not json"`))
+	ev, in = agy.TranslateHook("Stop", json.RawMessage(`"not json"`))
 	if ev != "Stop" || !json.Valid(in) {
 		t.Errorf("non-object: %s %s", ev, in)
 	}
 }
 
 func TestAgyOutput(t *testing.T) {
-	if o := agyOutput("Stop", "brief", ""); o != "{}" {
+	if o := agy.Reply("Stop", "brief", ""); o != "{}" {
 		t.Errorf("Stop printed %s", o)
 	}
-	if o := agyOutput("SessionStart", "", ""); o != "{}" {
+	if o := agy.Reply("SessionStart", "", ""); o != "{}" {
 		t.Errorf("no brief: %s", o)
 	}
 	var v struct {
@@ -153,7 +154,7 @@ func TestAgyOutput(t *testing.T) {
 			} `json:"systemMessage"`
 		} `json:"injectSteps"`
 	}
-	if err := json.Unmarshal([]byte(agyOutput("SessionStart", "agentyard brief: you are `a`", "Be terse.")), &v); err != nil || len(v.Steps) != 2 ||
+	if err := json.Unmarshal([]byte(agy.Reply("SessionStart", "agentyard brief: you are `a`", "Be terse.")), &v); err != nil || len(v.Steps) != 2 ||
 		v.Steps[0].SystemMessage.SystemMessage != "agentyard brief: you are `a`" || v.Steps[1].SystemMessage.SystemMessage != "Be terse." {
 		t.Errorf("injectSteps %+v %v", v, err)
 	}
@@ -179,7 +180,7 @@ func TestHookAgy(t *testing.T) {
 	})
 	run := func(event, input string) string {
 		var out bytes.Buffer
-		Hook(context.Background(), HookOptions{Event: event, Harness: HarnessAgy, Stdin: strings.NewReader(input), Stdout: &out, Getenv: e.getenv, TTY: func() string { return e.tty }})
+		Hook(context.Background(), HookOptions{Event: event, Harness: agy.Name, Stdin: strings.NewReader(input), Stdout: &out, Getenv: e.getenv, TTY: func() string { return e.tty }})
 		return out.String()
 	}
 	out := run("SessionStart", `{"hookEventName":"SessionStart","conversationId":"c1","rootConversationId":"c1","lastUserInput":"hi"}`)
@@ -208,7 +209,7 @@ func TestHookAgy(t *testing.T) {
 }
 
 func TestAgyToolDescriptions(t *testing.T) {
-	for _, td := range agyTools(tools()) {
+	for _, td := range adaptTools(agy.Tool, tools()) {
 		schema, _ := json.Marshal(td.tool.InputSchema)
 		d := td.tool.Description + string(schema)
 		if strings.Contains(d, "Claude Code") {

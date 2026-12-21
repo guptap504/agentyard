@@ -106,6 +106,7 @@ func readTokenFile(path string) (harness.Login, error) {
 
 func (Adapter) Events() harness.Events {
 	return harness.Events{
+		Waits:     []string{"SessionStart"},
 		Hooks:     Hooks,
 		Translate: Translate,
 		Reply:     func(_, brief, _ string) string { return brief },
@@ -130,15 +131,16 @@ type hookInput struct {
 }
 
 // Translate is the P3 event map for Claude Code 2.1.351 (spike P3, "Event
-// → state"). Hooks carrying agent_id come from subagents.
-func Translate(event string, raw json.RawMessage) (string, []harness.Event) {
+// → state"). Hooks carrying agent_id come from subagents. Claude's hooks
+// are the wire's old dialect as they are.
+func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []harness.Event) {
 	var in hookInput
 	_ = json.Unmarshal(raw, &in) // a non-object input just has no fields
 	if event == "" {
 		event = in.Event
 	}
 	if event == "" {
-		return "", nil
+		return "", raw, nil
 	}
 	ev := harness.Event{Kind: harness.Other, Name: event, Subagent: in.AgentID != "", SessionID: in.SessionID, Source: in.Source, Reason: in.Reason, Tool: in.ToolName}
 	switch event {
@@ -181,7 +183,7 @@ func Translate(event string, raw json.RawMessage) (string, []harness.Event) {
 		ev.Continues = in.Reason == "clear" || in.Reason == "resume"
 		ev.UserExit = in.Reason == "prompt_input_exit"
 	}
-	return event, []harness.Event{ev}
+	return event, raw, []harness.Event{ev}
 }
 
 // --- Status ---

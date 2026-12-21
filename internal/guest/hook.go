@@ -10,9 +10,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/harness"
+	_ "github.com/guptap504/agentyard/internal/harness/all" // every adapter
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -38,27 +41,34 @@ type HookOptions struct {
 	Start  time.Time     // when the process started; zero = now
 	Limits HookLimits    // zero fields take DefaultHookLimits
 	TTY    func() string // the controlling terminal; nil = controllingTTY
-	// Harness is whose hook it is: "" for Claude Code, HarnessAgy for agy
-	// (its input is translated, and it always prints JSON).
+	// Harness is whose hook it is ("" for the default harness): its
+	// adapter translates the input and says what the hook prints.
 	Harness string
 }
 
-// Hook relays one Claude Code hook to the broker as an acked request (hello
-// first), and prints what the broker answers (for SessionStart, the brief,
-// which Claude Code adds to the session's context). It never fails and never
-// blocks for longer than the limits: when the broker doesn't ack in time, the
+// Hook relays one harness hook to the broker as an acked request (hello
+// first), as neutral events its adapter translates it into, and prints
+// what the broker answers as the harness takes it (for SessionStart, the
+// brief, which the harness adds to the session's context). It never fails
+// and never blocks for longer than the limits: when the broker doesn't ack in time, the
 // hook goes to the spool ($AGENTYARD_STATE/agentyard-spool.jsonl) and is replayed,
 // in order and flagged replayed, by the next hook run that reaches the broker.
 // The caller exits 0 whatever happens.
 func Hook(ctx context.Context, o HookOptions) {
-	defer func() { _ = recover() }() // never take Claude's hook down with us
+	defer func() { _ = recover() }() // never take the harness's hook down with us
+	a, ok := harness.Get(o.Harness)
+	if !ok {
+		a = harness.Default() // "": the default harness's hook
+	}
+	hev := a.Events()
 	var brief, instructions string
-	if o.Harness == HarnessAgy {
-		// agy needs JSON on stdout whatever happens (and fails open).
+	if hev.Always {
+		// A harness that needs an answer on stdout whatever happens (agy
+		// needs JSON, and fails open).
 		ev := o.Event
 		defer func() {
 			if o.Stdout != nil {
-				io.WriteString(o.Stdout, agyOutput(ev, brief, instructions)+"\n")
+				io.WriteString(o.Stdout, hev.Reply(ev, brief, instructions)+"\n")
 			}
 		}()
 	}
@@ -85,7 +95,7 @@ func Hook(ctx context.Context, o HookOptions) {
 		start = time.Now()
 	}
 	budget := lim.Total
-	if o.Event == "SessionStart" {
+	if slices.Contains(hev.Waits, o.Event) {
 		budget = lim.SessionStart
 	}
 	deadline := start.Add(budget)
@@ -95,17 +105,7 @@ func Hook(ctx context.Context, o HookOptions) {
 	// Input that never ends gets half the budget; the other half is for
 	// the dial, the hello and the ack, so the event still counts.
 	input := readInput(o.Stdin, start.Add(budget/2))
-	event := o.Event
-	if o.Harness == HarnessAgy {
-		event, input = TranslateAgyHook(o.Event, input)
-	}
-	if event == "" {
-		var in struct {
-			Event string `json:"hook_event_name"`
-		}
-		_ = json.Unmarshal(input, &in)
-		event = in.Event
-	}
+	event, input, evs := hev.Translate(o.Event, input)
 	if event == "" {
 		debug("no event name")
 		return
@@ -119,7 +119,7 @@ func Hook(ctx context.Context, o HookOptions) {
 	if o.TTY != nil {
 		tty = o.TTY
 	}
-	params := wire.HookParams{AgentHint: o.Getenv("AGENTYARD_AGENT"), Event: event, SentNs: start.UnixNano(), Input: input, TTY: tty(), Harness: o.Harness}
+	params := wire.HookParams{AgentHint: o.Getenv("AGENTYARD_AGENT"), Event: event, SentNs: start.UnixNano(), Events: evs, Input: input, TTY: tty(), Harness: o.Harness}
 
 	// Hold the spool for the whole run, so hooks stay in order. Give up on
 	// it halfway through the budget rather than lose the hook.
@@ -207,18 +207,19 @@ func Hook(ctx context.Context, o HookOptions) {
 		return
 	}
 	var res wire.HookResult
-	if o.Harness == HarnessAgy {
+	if hev.Always {
 		if json.Unmarshal(raw, &res) == nil {
 			brief, instructions = res.Stdout, res.Instructions
 		}
 		return
 	}
-	if json.Unmarshal(raw, &res) == nil && res.Stdout != "" && o.Stdout != nil {
-		out := res.Stdout
-		if !strings.HasSuffix(out, "\n") {
-			out += "\n"
+	if json.Unmarshal(raw, &res) == nil && o.Stdout != nil {
+		if out := hev.Reply(event, res.Stdout, res.Instructions); out != "" {
+			if !strings.HasSuffix(out, "\n") {
+				out += "\n"
+			}
+			io.WriteString(o.Stdout, out)
 		}
-		io.WriteString(o.Stdout, out)
 	}
 }
 

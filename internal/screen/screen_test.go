@@ -167,7 +167,7 @@ func TestClassifyAgy(t *testing.T) {
 			t.Fatal(err)
 		}
 		vt, row, col := SplitCursor(string(b))
-		if got := ClassifyWith(AgyPrompt, vt, 24, row, col); got.Box != tc.box || got.Text != tc.text {
+		if got := ClassifyWith(NewPrompt(">", 3), vt, 24, row, col); got.Box != tc.box || got.Text != tc.text {
 			t.Errorf("%s: %+v", tc.file, got)
 		}
 		if got := Classify(vt, 24, row, col); got.Box != state.BoxNone {
@@ -177,7 +177,7 @@ func TestClassifyAgy(t *testing.T) {
 	// The cursor off the prompt (agy redrawing) isn't an empty box.
 	b, _ := os.ReadFile(filepath.Join("testdata", "agy-1.5.32-empty.vt"))
 	vt, row, _ := SplitCursor(string(b))
-	if got := ClassifyWith(AgyPrompt, vt, 24, row, 9); got.Box != state.BoxNone {
+	if got := ClassifyWith(NewPrompt(">", 3), vt, 24, row, 9); got.Box != state.BoxNone {
 		t.Errorf("cursor elsewhere: %+v", got)
 	}
 }

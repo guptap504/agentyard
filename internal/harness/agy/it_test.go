@@ -208,7 +208,7 @@ peers:
 	}
 	t.Logf("idle: rows %d cursor %d,%d; screen:\n%s", c.Rows, c.CursorRow, c.CursorCol, plain(c.VT))
 	saveVT(t, "agy-idle", c)
-	if res := screen.ClassifyWith(screen.AgyPrompt, c.VT, c.Rows, c.CursorRow, c.CursorCol); res.Box != state.BoxEmpty {
+	if res := screen.ClassifyWith(screen.NewPrompt(agy.Adapter{}.Status().Prompt.Mark, agy.Adapter{}.Status().Prompt.CursorCol), c.VT, c.Rows, c.CursorRow, c.CursorCol); res.Box != state.BoxEmpty {
 		t.Errorf("idle box = %+v", res)
 	}
 	if err := rd.Write(ctx, blk, "hello agy"); err != nil {
@@ -218,13 +218,13 @@ peers:
 	c, _, _ = capture()
 	t.Logf("typed: rows %d cursor %d,%d", c.Rows, c.CursorRow, c.CursorCol)
 	saveVT(t, "agy-typed", c)
-	if res := screen.ClassifyWith(screen.AgyPrompt, c.VT, c.Rows, c.CursorRow, c.CursorCol); res.Box != state.BoxText || res.Text != "hello agy" {
+	if res := screen.ClassifyWith(screen.NewPrompt(agy.Adapter{}.Status().Prompt.Mark, agy.Adapter{}.Status().Prompt.CursorCol), c.VT, c.Rows, c.CursorRow, c.CursorCol); res.Box != state.BoxText || res.Text != "hello agy" {
 		t.Errorf("typed box = %+v", res)
 	}
 	rd.Write(ctx, blk, strings.Repeat("\x7f", len("hello agy")))
 	time.Sleep(time.Second)
 	c, _, _ = capture()
-	if res := screen.ClassifyWith(screen.AgyPrompt, c.VT, c.Rows, c.CursorRow, c.CursorCol); res.Box != state.BoxEmpty {
+	if res := screen.ClassifyWith(screen.NewPrompt(agy.Adapter{}.Status().Prompt.Mark, agy.Adapter{}.Status().Prompt.CursorCol), c.VT, c.Rows, c.CursorRow, c.CursorCol); res.Box != state.BoxEmpty {
 		t.Errorf("cleared box = %+v (cursor %d,%d)", res, c.CursorRow, c.CursorCol)
 	}
 

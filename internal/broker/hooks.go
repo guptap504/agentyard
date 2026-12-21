@@ -1,7 +1,6 @@
 package broker
 
 import (
-	"encoding/json"
 	"fmt"
 	"github.com/guptap504/agentyard/internal/config"
 	"slices"
@@ -37,26 +36,33 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 		// brief: whoever started it should know the mesh.
 		b.audit(audit.Entry{At: at, Kind: "hook_ignored", Agent: addr, Detail: map[string]any{"event": p.Event, "replayed": p.Replayed, "why": "stopped"}})
 		var res wire.HookResult
-		if p.Event == "SessionStart" {
+		if p.Event == "SessionStart" || slices.ContainsFunc(p.Events, func(e hn.Event) bool { return e.Kind == hn.SessionStart }) {
 			res.Stdout = b.harnessBrief(a)
 		}
 		b.mu.Unlock()
 		return res, nil
 	}
-	a.m.Apply(state.Hook{Event: p.Event, Input: p.Input, At: at})
-	var in struct {
-		AgentID string `json:"agent_id"`
-		Prompt  string `json:"prompt"`
-		Source  string `json:"source"`
-		Reason  string `json:"reason"` // SessionEnd: prompt_input_exit is /exit
+	evs := p.Events
+	if len(evs) == 0 { // an older guest: the old dialect
+		evs = hn.Legacy(p.Event, p.Input)
 	}
-	_ = json.Unmarshal(p.Input, &in) // a non-object input has no fields
 	var res wire.HookResult
-	if in.AgentID == "" { // subagent hooks never change the main session
-		switch p.Event {
-		case "UserPromptSubmit":
-			b.confirmed(a, in.Prompt)
-			if t := b.brief(a); t != a.briefed && !strings.Contains(in.Prompt, "["+kindBrief+"]") {
+	var source, reason string
+	audited := p.Replayed
+	for _, e := range evs {
+		a.m.Apply(state.Event{Event: e, At: at})
+		source, reason = cmpOr(source, e.Source), cmpOr(reason, e.Reason)
+		switch e.Kind {
+		case hn.SessionStart, hn.SessionEnd, hn.Error:
+			audited = true
+		}
+		if e.Subagent { // subagent events never change the main session
+			continue
+		}
+		switch e.Kind {
+		case hn.PromptSubmitted:
+			b.confirmed(a, e.Prompt)
+			if t := b.brief(a); t != a.briefed && !strings.Contains(e.Prompt, "["+kindBrief+"]") {
 				// The mesh changed since the session's brief (or the daemon
 				// restarted, so what it got isn't known): the new one comes
 				// with this prompt, as context, typed into nothing.
@@ -68,29 +74,30 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 				res.Stdout = lead + b.harnessBrief(a)
 				b.audit(audit.Entry{At: at, Kind: "rebriefed", Agent: addr, Detail: map[string]any{"peers": b.mesh().PeersOf(a.addr)}})
 			}
-		case "Stop", "Interrupt", "StopFailure":
+		case hn.TurnEnd, hn.Interrupted, hn.Error:
 			a.turn = nil // the turn ended: nothing to re-deliver if it dies now
-		case "SessionEnd":
+		case hn.SessionEnd:
 			a.turn = nil
 			// /exit: a child_exited 0 follows, and it's a stop, not a crash.
-			a.exiting = in.Reason == "prompt_input_exit"
-		case "SessionStart":
-			b.sessionStarted(a, in.Source, p.TTY, at)
+			a.exiting = e.UserExit
+		case hn.SessionStart:
+			b.sessionStarted(a, e.Source, p.TTY, at)
 			res.Stdout = b.harnessBrief(a)
 			a.briefed = b.brief(a)
-			if a.spec != nil && a.spec.Harness == "agy" {
+			if contextOf(a.spec).InstructionsByHook {
 				// agy takes them as injectSteps, not from a file (P9).
 				res.Instructions = a.spec.Instructions
 			}
 			if p.Replayed && !a.briefQueued() {
-				// Spooled while the broker was down: Claude never got this
-				// brief into context, so type it at the next stable idle.
+				// Spooled while the broker was down: the harness never got
+				// this brief into context, so type it at the next stable
+				// idle.
 				b.enqueue(a, b.briefDelivery(a), false)
 			}
 		}
 	}
-	if p.Replayed || p.Event == "SessionStart" || p.Event == "SessionEnd" || p.Event == "StopFailure" {
-		b.audit(audit.Entry{At: at, Kind: "hook", Agent: addr, Detail: map[string]any{"event": p.Event, "replayed": p.Replayed, "source": in.Source, "reason": in.Reason, "tty": p.TTY}})
+	if audited {
+		b.audit(audit.Entry{At: at, Kind: "hook", Agent: addr, Detail: map[string]any{"event": p.Event, "replayed": p.Replayed, "source": source, "reason": reason, "tty": p.TTY}})
 	}
 	b.mu.Unlock()
 	b.kick(a)
@@ -113,8 +120,8 @@ func (b *Broker) sessionStarted(a *agent, source, tty string, at time.Time) {
 				detail["tty"] = tty
 			}
 			msg := "SessionStart: the harness is up; checking its input box"
-			if source == "osc" {
-				msg = "the harness is up (by its own status: agy fires SessionStart only with the first prompt of a new conversation)"
+			if t := statusOf(a.spec).Text.UpByStatus; source == "osc" && t != "" {
+				msg = t
 			}
 			a.ready.OK(progress.StepHarness, msg, detail)
 		} else if a.sessionAt.IsZero() {
@@ -123,12 +130,13 @@ func (b *Broker) sessionStarted(a *agent, source, tty string, at time.Time) {
 	}
 }
 
-// oscApp is the app name of the harness's own OSC 7501 status record.
+// oscApp is the app name of the harness's own OSC 7501 status record
+// (the default harness's for an agent with no adapter).
 func oscApp(s *spec.Spec) string {
-	if s != nil && s.Harness == "agy" {
-		return "antigravity"
+	if a := adapterOf(s); a != nil {
+		return a.Status().OSCApp
 	}
-	return "claude-code"
+	return hn.Default().Status().OSCApp
 }
 
 // applyOSC applies the harness's own status record. agy fires no hook at
@@ -138,24 +146,25 @@ func oscApp(s *spec.Spec) string {
 // that point is a sign-in or first-run screen. agy has no blocking hook
 // either, so its blocked always counts (P9). Callers hold mu.
 func (b *Broker) applyOSC(a *agent, st driver.ProgramStatus, now time.Time) {
-	agy := a.spec != nil && a.spec.Harness == "agy"
-	if agy && a.m.Starting() && st.State != "clear" {
+	hs := statusOf(a.spec)
+	if hs.ReadyByStatus && a.m.Starting() && st.State != "clear" {
 		// Just before the status, so the status is the newer word (a
 		// sign-in screen is blocked, not idle).
-		a.m.Apply(state.Hook{Event: "SessionStart", Input: json.RawMessage(`{"source":"osc","harness":"agy"}`), At: now.Add(-time.Nanosecond)})
+		a.m.Apply(state.Event{Event: hn.Event{Kind: hn.SessionStart, Name: "SessionStart", Source: "osc"}, At: now.Add(-time.Nanosecond)})
 		b.sessionStarted(a, "osc", "", now)
 		b.audit(audit.Entry{At: now, Kind: "hook", Agent: a.addr, Detail: map[string]any{"event": "SessionStart", "source": "osc", "osc": st.State, "kind": st.Kind}})
 	}
-	a.m.Apply(state.OSC{State: st.State, Kind: st.Kind, Msg: st.Msg, At: now, BlocksAlone: agy})
+	a.m.Apply(state.OSC{State: st.State, Kind: st.Kind, Msg: st.Msg, At: now, BlocksAlone: hs.BlocksAlone})
 }
 
 // classifyBox reads the harness's input box from a capture (§3 guard 3).
 func classifyBox(s *spec.Spec, c driver.Capture) screen.Result {
-	p := screen.ClaudePrompt
-	if s != nil && s.Harness == "agy" {
-		p = screen.AgyPrompt
+	a := adapterOf(s)
+	if a == nil {
+		a = hn.Default()
 	}
-	return screen.ClassifyWith(p, c.VT, c.Rows, c.CursorRow, c.CursorCol)
+	pr := a.Status().Prompt
+	return screen.ClassifyWith(screen.NewPrompt(pr.Mark, pr.CursorCol), c.VT, c.Rows, c.CursorRow, c.CursorCol)
 }
 
 // harnessBrief is brief in the harness's terms (its adapter's Brief: agy
@@ -291,4 +300,12 @@ func statusOf(s *spec.Spec) hn.Status {
 		return a.Status()
 	}
 	return hn.Status{}
+}
+
+// cmpOr is the first of a and b that isn't empty.
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

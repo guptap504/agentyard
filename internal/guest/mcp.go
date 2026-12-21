@@ -13,17 +13,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/wire"
 )
-
-// MetaToolUseID is where Claude Code puts its tool_use id in a call's _meta.
-// The broker logs it in the audit trail, tying a task to the transcript.
-const MetaToolUseID = "claudecode/toolUseId"
-
-// MetaAgyConversation is where agy puts its conversation id in a call's
-// _meta. agy sends no tool-call id, so the audit trail gets this instead,
-// as "antigravity:<conversation id>".
-const MetaAgyConversation = "antigravity.google/conversation_id"
 
 // MCPOptions is one `agentyard guest mcp` run.
 type MCPOptions struct {
@@ -76,8 +68,14 @@ func ServeMCP(ctx context.Context, o MCPOptions) error {
 // orchestrator the agentyard_* ones), forwarding to b.
 func NewMCPServer(b *bridge, version string) *mcp.Server {
 	instr, defs := instructions, tools()
-	if b.harness == HarnessAgy {
-		instr, defs = agyInstructions, agyTools(defs)
+	if a, ok := harness.Get(b.harness); ok {
+		hc := a.Context()
+		if hc.MCPInstructions != "" {
+			instr = hc.MCPInstructions
+		}
+		if hc.Tools != nil {
+			defs = adaptTools(hc.Tools, defs)
+		}
 	}
 	if b.role == RoleOrchestrator {
 		defs = append(defs, adminTools()...)
@@ -100,7 +98,7 @@ func NewMCPServer(b *bridge, version string) *mcp.Server {
 // state: losing it loses nothing but the calls in flight.
 type bridge struct {
 	sock, hint string
-	harness    string // AGENTYARD_HARNESS: "" (Claude Code) or agy
+	harness    string // AGENTYARD_HARNESS: "" (the default harness) or another
 	role       string // --role: "" or RoleOrchestrator
 	hello      time.Duration
 	log        *log.Logger
@@ -167,10 +165,7 @@ func (b *bridge) handler(td toolDef) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		b.inflight.Add(1)
 		defer b.inflight.Done()
-		toolUseID, _ := req.Params.GetMeta()[MetaToolUseID].(string)
-		if conv, _ := req.Params.GetMeta()[MetaAgyConversation].(string); toolUseID == "" && conv != "" {
-			toolUseID = "antigravity:" + conv
-		}
+		toolUseID := callID(req.Params.GetMeta())
 		params, err := td.params(req.Params.Arguments, toolUseID)
 		if err != nil {
 			return toolError("%s: %v", name, err), nil
@@ -250,4 +245,45 @@ func roughly(d time.Duration) time.Duration {
 		return d.Round(100 * time.Millisecond)
 	}
 	return d.Round(time.Second)
+}
+
+// callID is the harness's id for a tool call, from its _meta, which the
+// broker logs in the audit trail, tying a task to the transcript: a
+// harness's tool-use id (Context.ToolUseMeta), or else the conversation
+// of one that sends none (Context.Meta, as IDPrefix + the id).
+func callID(meta map[string]any) string {
+	for _, a := range harness.All() {
+		if k := a.Context().ToolUseMeta; k != "" {
+			if id, _ := meta[k].(string); id != "" {
+				return id
+			}
+		}
+	}
+	for _, a := range harness.All() {
+		if c := a.Context(); c.Meta != "" {
+			if conv, _ := meta[c.Meta].(string); conv != "" {
+				return c.IDPrefix + conv
+			}
+		}
+	}
+	return ""
+}
+
+// adaptTools gives each tool's description and schema in a harness's
+// terms (Context.Tools).
+func adaptTools(f func(name, desc string, schema []byte) (string, []byte), defs []toolDef) []toolDef {
+	for i := range defs {
+		t := *defs[i].tool
+		b, err := json.Marshal(t.InputSchema)
+		d, nb := f(t.Name, t.Description, b)
+		t.Description = d
+		if err == nil {
+			var schema map[string]any
+			if json.Unmarshal(nb, &schema) == nil {
+				t.InputSchema = schema
+			}
+		}
+		defs[i].tool = &t
+	}
+	return defs
 }

@@ -3,6 +3,8 @@ package state
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // SettleWindow is how long a disagreement between the hook state and
@@ -58,8 +60,15 @@ func (r Reason) StartFailed() bool { return r == ReasonStartFailed || r == Reaso
 // was received (guest clocks drift, so the host timestamps).
 type Signal interface{ at() time.Time }
 
-// Hook is one agentyard hook from the agent's VM. Input is Claude Code's hook
-// stdin JSON.
+// Event is one neutral event from the agent's harness (its adapter
+// translated the harness's own hook).
+type Event struct {
+	harness.Event
+	At time.Time
+}
+
+// Hook is one hook in the wire's old dialect (Claude Code's event names
+// and hook stdin JSON, harness.Legacy), as an older guest sends it.
 type Hook struct {
 	Event string
 	Input json.RawMessage
@@ -114,6 +123,7 @@ type Spawned struct{ At time.Time }
 type BrokerRestart struct{ At time.Time }
 
 func (s Hook) at() time.Time          { return s.At }
+func (s Event) at() time.Time         { return s.At }
 func (s OSC) at() time.Time           { return s.At }
 func (s ChildExited) at() time.Time   { return s.At }
 func (s Screen) at() time.Time        { return s.At }
@@ -158,7 +168,11 @@ func New() *Machine { return &Machine{} }
 func (m *Machine) Apply(sig Signal) {
 	switch s := sig.(type) {
 	case Hook:
-		m.applyHook(s)
+		for _, e := range harness.Legacy(s.Event, s.Input) {
+			m.applyEvent(e, s.At)
+		}
+	case Event:
+		m.applyEvent(s.Event, s.At)
 	case OSC:
 		m.applyOSC(s)
 	case ChildExited:
@@ -187,100 +201,77 @@ func (m *Machine) Apply(sig Signal) {
 
 func (m *Machine) clearOSC() { m.osc, m.oscSince, m.oscMsg, m.oscKind = "", time.Time{}, "", "" }
 
-// hookInput is the part of Claude's hook stdin the state rules read.
-type hookInput struct {
-	AgentID          string            `json:"agent_id"`
-	SessionID        string            `json:"session_id"`
-	Source           string            `json:"source"`
-	Reason           string            `json:"reason"`
-	Trigger          string            `json:"trigger"`
-	NotificationType string            `json:"notification_type"`
-	BackgroundTasks  []json.RawMessage `json:"background_tasks"`
-	SessionCrons     []json.RawMessage `json:"session_crons"`
-}
-
-// applyHook is the P3 event → state map for Claude Code 2.1.351
-// (spike P3, "Event → state").
-func (m *Machine) applyHook(h Hook) {
-	var in hookInput
-	_ = json.Unmarshal(h.Input, &in) // a non-object input just has no fields
-
-	// Rule 0: hooks carrying agent_id come from subagents and don't change
-	// the main state (SubagentStart/Stop are informational).
-	if in.AgentID != "" {
+// applyEvent is the P3 event → state map (for Claude Code 2.1.351, spike
+// P3 "Event → state"), in neutral events.
+func (m *Machine) applyEvent(e harness.Event, at time.Time) {
+	// Rule 0: a subagent's events don't change the main state.
+	if e.Subagent {
 		return
 	}
 
-	// Any main-session hook proves the harness is running: it ends the
+	// Any main-session event proves the harness is running: it ends the
 	// broker's starting phase and any earlier child_exited.
 	restarted := !m.seenHook || m.exited || m.phase != ""
 	m.seenHook, m.phase, m.exited = true, "", false
-	m.lastEvent = h.Event
+	m.lastEvent = e.Name
 
 	next := State("")
-	switch h.Event {
-	case "SessionStart":
+	switch e.Kind {
+	case harness.SessionStart:
 		if m.checkArmed {
-			m.checkArmed, m.checkSince = false, h.At
+			m.checkArmed, m.checkSince = false, at
 		}
-		if in.SessionID != "" {
-			m.sessionID = in.SessionID // changes on /clear
+		if e.SessionID != "" {
+			m.sessionID = e.SessionID // changes on /clear
 		}
-		if in.Source != "compact" { // compact can come mid-turn
+		if e.Source != "compact" { // compact can come mid-turn
 			next = Idle
 			m.bg = 0
 		}
-	case "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
-		"PostToolBatch", "PermissionDenied", "ElicitationResult",
-		"PreInvocation", "PostInvocation": // the last two: agy's model calls (guest/agy.go)
+	case harness.PromptSubmitted, harness.ToolStart, harness.ToolEnd, harness.PermissionAnswered, harness.Busy:
 		next = Working
 		m.checkSince = time.Time{} // it took a prompt: past the start check
-	case "PermissionRequest", "Elicitation":
-		next = Blocked // same frame as the dialog; also covers AskUserQuestion
-	case "Notification":
-		switch in.NotificationType {
-		case "permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input":
-			// A backup that arrives 6 s after PermissionRequest. Only use it
-			// if the PermissionRequest was missed, so it can't re-block an
+	case harness.PermissionAsked, harness.Question:
+		if !e.Late {
+			next = Blocked // same frame as the dialog
+		} else if m.hook == Working {
+			// A backup that arrives 6 s after the prompt. Only use it if
+			// the prompt's own event was missed, so it can't re-block an
 			// agent that has since been interrupted or denied.
-			if m.hook == Working {
-				next = Blocked
-			}
-		case "idle_prompt":
-			// 60 s after Stop. Background tasks may still be running.
-			if m.hook != Waiting {
-				next = Idle
-			}
+			next = Blocked
 		}
-	case "Stop":
-		m.bg = len(in.BackgroundTasks) + len(in.SessionCrons)
+	case harness.IdleNote:
+		// 60 s after the turn ended. Background tasks may still be running.
+		if m.hook != Waiting {
+			next = Idle
+		}
+	case harness.TurnEnd:
+		m.bg = e.Background
 		if m.bg > 0 {
-			next = Waiting // Claude will start its own turn when they finish
+			next = Waiting // the harness starts its own turn when they finish
 		} else {
 			next = Idle
 		}
-	case "Interrupt":
-		next = Idle // Esc, Ctrl-C, deny and Esc at a dialog fire this, never Stop
-	case "StopFailure":
-		next = Error // the next UserPromptSubmit clears it
-	case "PreCompact":
-		if in.Trigger == "manual" {
+	case harness.Interrupted:
+		next = Idle // Esc, Ctrl-C, deny and Esc at a dialog: no turn end
+	case harness.Error:
+		next = Error // the next prompt clears it
+	case harness.Compact:
+		if e.Manual && e.Done {
+			next = Idle
+		} else if e.Manual {
 			next = Working
 		}
-	case "PostCompact":
-		if in.Trigger == "manual" {
-			next = Idle
-		}
-	case "SessionEnd":
+	case harness.SessionEnd:
 		// clear and resume are followed by a SessionStart at once.
-		if in.Reason != "clear" && in.Reason != "resume" {
+		if !e.Continues {
 			next = Stopped
 		}
 	}
 	// A (re)started session re-enters its state even when it equals the old
 	// one, so a relaunch is never "already idle for minutes".
-	if next != "" && (next != m.hook || restarted || h.Event == "SessionStart") {
-		m.hook, m.hookSince = next, h.At
+	if next != "" && (next != m.hook || restarted || e.Kind == harness.SessionStart) {
+		m.hook, m.hookSince = next, at
 	}
 	if next != "" && next != Waiting && next != Idle {
 		m.bg = 0

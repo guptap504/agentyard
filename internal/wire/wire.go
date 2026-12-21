@@ -29,6 +29,8 @@ package wire
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // Proto is the protocol version exchanged in hello.
@@ -190,28 +192,35 @@ type HelloResult struct {
 // HookParams carries one Claude Code hook. Input is the hook's stdin JSON
 // (or a JSON string when stdin wasn't JSON).
 type HookParams struct {
-	AgentHint string          `json:"agent_hint,omitempty"` // diagnostic only, never trusted
-	Event     string          `json:"event"`
-	SentNs    int64           `json:"sent_ns,omitempty"` // guest clock, display only
-	Input     json.RawMessage `json:"input,omitempty"`
-	Replayed  bool            `json:"replayed,omitempty"` // sent from the guest spool after a failed ack
+	AgentHint string `json:"agent_hint,omitempty"` // diagnostic only, never trusted
+	// Event is the hook's name as the audit log shows it.
+	Event  string `json:"event"`
+	SentNs int64  `json:"sent_ns,omitempty"` // guest clock, display only
+	// Events are what the hook means, translated in the guest by the
+	// harness's adapter. With none (a guest from before them), Event and
+	// Input are the old dialect: Claude Code's event names and hook stdin
+	// (harness.Legacy).
+	Events []harness.Event `json:"events,omitempty"`
+	// Input is the hook's own JSON input, for the old dialect.
+	Input    json.RawMessage `json:"input,omitempty"`
+	Replayed bool            `json:"replayed,omitempty"` // sent from the guest spool after a failed ack
 	// TTY is the hook's controlling terminal inside the guest (e.g.
 	// /dev/pts/0): the harness's pty, where agentyard's badge records are
 	// written (§3 "Badges"). Empty when there is none. Like everything the
 	// guest says about itself, it's a hint, not identity.
 	TTY string `json:"tty,omitempty"`
-	// Harness is whose hook it is: "" for Claude Code, "agy" for agy, whose
-	// events the relay has translated into Claude's names (guest/agy.go).
+	// Harness is whose hook it is (the guest's --harness; "" for the
+	// default harness).
 	Harness string `json:"harness,omitempty"`
 }
 
 // HookResult acks a hook. For SessionStart, Stdout is the peer brief, which
-// the relay prints so Claude Code adds it to the session context.
+// the relay prints (as its harness takes it) into the session context.
 type HookResult struct {
 	Stdout string `json:"stdout,omitempty"`
 	// Instructions are the spec's instructions, for harnesses that take
 	// them through the SessionStart hook rather than a file (agy's
-	// injectSteps). Empty for Claude, which reads CLAUDE.md.
+	// injectSteps; Context.InstructionsByHook). Empty for the others.
 	Instructions string `json:"instructions,omitempty"`
 }
 

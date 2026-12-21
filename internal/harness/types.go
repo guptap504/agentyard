@@ -498,14 +498,19 @@ type Events struct {
 	// Hooks are the events agentyard registers a hook for.
 	Hooks []string
 	// Translate turns one raw event (its name, "" for the input's own, and
-	// its JSON input) into neutral events. It never fails: an input it
-	// can't read gives the events its name alone says.
-	Translate func(event string, raw json.RawMessage) (name string, evs []Event)
+	// its JSON input) into neutral events, and into the wire's old
+	// dialect (name and input, Legacy's), which the audit log names it by
+	// and an older broker reads. It never fails: an input it can't read
+	// gives the events its name alone says; no name, no events.
+	Translate func(event string, raw json.RawMessage) (name string, input json.RawMessage, evs []Event)
 	// Reply is what a hook prints, given the broker's brief and
 	// instructions ("" when none); Always: it prints even when the broker
 	// can't be reached (a hook that must answer).
 	Reply  func(event, brief, instructions string) string
 	Always bool
+	// Waits are the hooks that wait for the broker's brief, so they get
+	// the longer budget.
+	Waits []string
 	// Command is the hook command line for event (exe names agentyard).
 	Command func(exe, event string) string
 }

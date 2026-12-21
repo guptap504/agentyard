@@ -14,9 +14,11 @@
 package screen
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -44,18 +46,22 @@ type Prompt struct {
 	re        *regexp.Regexp
 }
 
-func newPrompt(mark string, col int) Prompt {
-	return Prompt{Mark: mark, CursorCol: col, re: regexp.MustCompile("^" + regexp.QuoteMeta(mark) + "([ \u00a0]|$)")}
+// NewPrompt is the prompt with mark whose empty box has the cursor at
+// col (a harness's Status.Prompt).
+func NewPrompt(mark string, col int) Prompt {
+	key := fmt.Sprint(col, mark)
+	if p, ok := prompts.Load(key); ok {
+		return p.(Prompt)
+	}
+	p := Prompt{Mark: mark, CursorCol: col, re: regexp.MustCompile("^" + regexp.QuoteMeta(mark) + "([ \u00a0]|$)")}
+	prompts.Store(key, p)
+	return p
 }
 
-var (
-	// ClaudePrompt is Claude Code's: "❯ ", above.
-	ClaudePrompt = newPrompt("❯", 3)
-	// AgyPrompt is agy 1.5.32's (seen in the agy IT): the same box of two
-	// full-width rules, with "> " as the mark and "? for shortcuts" and the
-	// model under it.
-	AgyPrompt = newPrompt(">", 3)
-)
+var prompts sync.Map // NewPrompt's, by col and mark
+
+// defaultPrompt is Classify's: "❯ ", above (Claude Code's).
+var defaultPrompt = NewPrompt("❯", 3)
 
 // SplitCursor takes the cursor position off the end of a VT capture made
 // with extra_cursor (a final CSI row;col H, 1-based, relative to the
@@ -75,7 +81,7 @@ func SplitCursor(vt string) (rest string, row, col int) {
 // last rows lines count (all of them if rows is 0). cursorRow and
 // cursorCol are 1-based screen coordinates, or 0 when unknown.
 func Classify(capture string, rows, cursorRow, cursorCol int) Result {
-	return ClassifyWith(ClaudePrompt, capture, rows, cursorRow, cursorCol)
+	return ClassifyWith(defaultPrompt, capture, rows, cursorRow, cursorCol)
 }
 
 // ClassifyWith is Classify for a harness's prompt.

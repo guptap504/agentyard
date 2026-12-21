@@ -19,7 +19,8 @@ import { cn } from "@/lib/utils";
 import { dot, groups, inboxCount, status, tone, toneText } from "@/lib/agents";
 import { attention, agents, set, show, useStore } from "@/lib/store";
 import { label } from "@/lib/keys";
-import { isMac, type Agent } from "@/lib/api";
+import { type Agent } from "@/lib/api";
+import { useTitleBar } from "@/lib/titlebar";
 import { AgentMenu } from "./AgentMenu";
 import { DaemonStatus } from "./DaemonStatus";
 
@@ -57,6 +58,9 @@ export function AppSidebar() {
   const need = list.filter((a) => a.attention !== "").length;
   const links = useStore((s) => s.snap?.links ?? []);
   const mine = useStore((s) => s.info?.version ?? "");
+  // The window's buttons take the top row's room (macOS, not in full
+  // screen): "needs you" gets a row of its own under the title then.
+  const crowded = useTitleBar().left > 0;
   const gs = groups(list);
   // This computer always comes first, and linked machines with no agents
   // yet get a group too: each is where a project can be added.
@@ -82,17 +86,17 @@ export function AppSidebar() {
   );
   return (
     <Sidebar variant="sidebar" collapsible="offcanvas">
-      {/* The title sits on the top row, centred on the toggle (SidebarToggle);
-          on macOS after the window's buttons, so "needs you" gets a row
-          of its own under it there. */}
-      <SidebarHeader className={cn("pr-10 [--wails-draggable:drag]", isMac ? "pt-4" : "pt-3")}>
-        <div className={cn("flex items-center justify-between px-2", isMac && "pl-[84px]")}>
+      {/* The title sits on the top row, centred on the toggle (SidebarToggle),
+          at the top bar's start: after the window's buttons where they are
+          (index.css: --topbar-*). */}
+      <SidebarHeader className="pt-[calc((var(--topbar-height)-1.25rem)/2)] pr-10 [--wails-draggable:drag]">
+        <div className="flex items-center justify-between pr-2 pl-[max(0.5rem,calc(var(--topbar-start)-0.5rem))]">
           <button onClick={() => show({ kind: "home" })} className="h-5 text-sm font-semibold tracking-tight [--wails-draggable:no-drag]" title="Agents">
             agentyard
           </button>
-          {need > 0 && !isMac && needs}
+          {need > 0 && !crowded && needs}
         </div>
-        {need > 0 && isMac && <div className="px-2">{needs}</div>}
+        {need > 0 && crowded && <div className="px-2">{needs}</div>}
       </SidebarHeader>
 
       <SidebarContent>

@@ -31,7 +31,7 @@ export function Home() {
       <header data-view-header className="sticky top-0 z-10 flex h-11 items-center justify-end bg-background/80 px-3 backdrop-blur [--wails-draggable:drag]">
         <TopNav />
       </header>
-      <div className="mx-auto flex min-h-[calc(100%-2.75rem)] max-w-3xl flex-col space-y-8 px-6 pb-10">
+      <div className="mx-auto flex min-h-[calc(100%-var(--topbar-height))] max-w-3xl flex-col space-y-8 px-6 pb-10">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Agents</h1>
           <p className="text-sm text-muted-foreground">

@@ -239,18 +239,26 @@ p,
     color: #fafafa;
 }
 
-/* On macOS the top bar is the system toolbar's height (52pt), so what's
-   in it is centred on the window's buttons (their centre is 26pt down). */
-[data-platform="mac"] [data-view-header] {
-  height: 3.25rem;
+/* The top bar leaves room for the window's own buttons where they are
+   over the page (macOS's, unless in full screen: gui/titlebar.go), from
+   --titlebar-left (or -right) and --titlebar-height, which
+   lib/titlebar.ts keeps up to date. It's tall enough to be centred on
+   them, and its own things start 0.75rem after them, or after the
+   window's edge with none there. */
+:root {
+  --titlebar-left: 0px;
+  --titlebar-right: 0px;
+  --titlebar-height: 0px;
+  --topbar-height: max(2.75rem, var(--titlebar-height));
+  --topbar-start: calc(var(--titlebar-left) + 0.75rem);
+}
+[data-view-header] {
+  height: var(--topbar-height);
+  margin-right: var(--titlebar-right);
 }
 
 /* With the sidebar hidden, a view's header leaves room at its left for
-   the sidebar toggle, and on macOS for the window's buttons too (they end
-   at 79pt; the toggle sits 13pt after them). */
-[data-sidebar-hidden="mac"] [data-view-header] {
-  padding-left: 8.5rem;
-}
-[data-sidebar-hidden="other"] [data-view-header] {
-  padding-left: 2.75rem;
+   the sidebar toggle (SidebarToggle), which starts the top bar there. */
+[data-sidebar-hidden] [data-view-header] {
+  padding-left: calc(var(--topbar-start) + 2.25rem);
 }

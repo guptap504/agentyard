@@ -1,12 +1,12 @@
-// SidebarToggle hides and shows the sidebar (⌘B). It sits at the top
-// left, by macOS's window buttons, wherever the sidebar is: at its right
-// edge when shown, by the window's edge when hidden, where the views'
-// headers leave it room (index.css: data-sidebar-hidden).
+// SidebarToggle hides and shows the sidebar (⌘B). It sits on the top bar,
+// centred on its height, wherever the sidebar is: at its right edge when
+// shown; when hidden, at the bar's start, after the window's own buttons
+// if they're there, where the views' headers leave it room (index.css:
+// --topbar-*, data-sidebar-hidden).
 import { PanelLeft } from "lucide-react";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useSidebar } from "@/components/ui/sidebar";
-import { isMac } from "@/lib/api";
 import { label } from "@/lib/keys";
 import { cn } from "@/lib/utils";
 
@@ -22,8 +22,8 @@ export function SidebarToggle() {
             aria-expanded={open}
             className={cn(
               "fixed z-30 flex size-7 items-center justify-center rounded-md text-muted-foreground transition-[left] duration-200 ease-linear hover:bg-accent/60 hover:text-foreground [--wails-draggable:no-drag]",
-              isMac ? "top-3" : "top-2", // centred on macOS's window buttons, 26pt down
-              open ? "left-[calc(var(--sidebar-width)-2.25rem)]" : isMac ? "left-[92px]" : "left-2",
+              "top-[calc((var(--topbar-height)-1.75rem)/2)]",
+              open ? "left-[calc(var(--sidebar-width)-2.25rem)]" : "left-(--topbar-start)",
             )}
           />
         }

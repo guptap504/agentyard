@@ -591,6 +591,15 @@ func (s *Service) TitleBarDoubleClick(ctx context.Context) {
 	}
 }
 
+// TitleBar is the room the window's own buttons take at the top of the
+// page now (titlebar.go). The page asks when it loads and when its size
+// changes (its zoom does that); "titlebar" brings it when the window
+// goes into or out of full screen and the like.
+func (s *Service) TitleBar(ctx context.Context) TitleBar {
+	w, _ := ctx.Value(application.WindowKey).(application.Window)
+	return titleBarOf(w)
+}
+
 // titleBarAction is the setting: Fill, Maximize, Minimize, None or "".
 func titleBarAction() string {
 	if runtime.GOOS != "darwin" {

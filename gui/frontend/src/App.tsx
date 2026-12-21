@@ -24,7 +24,6 @@ import { Machines } from "@/views/Machines";
 import { AddMachine } from "@/components/AddMachine";
 import { agent, setSidebar, start, useStore } from "@/lib/store";
 import { SidebarToggle } from "@/components/SidebarToggle";
-import { isMac } from "@/lib/api";
 
 export default function App() {
   useEffect(start, []);
@@ -47,7 +46,7 @@ export default function App() {
         <Boundary name="sidebar">
           <AppSidebar />
         </Boundary>
-        <SidebarInset className="flex min-w-0 flex-col overflow-hidden" data-sidebar-hidden={sidebar ? undefined : isMac ? "mac" : "other"}>
+        <SidebarInset className="flex min-w-0 flex-col overflow-hidden" data-sidebar-hidden={sidebar ? undefined : ""}>
           {view.kind === "agent" && a && (
             <Boundary name="header">
               <AgentHeader name={name} />

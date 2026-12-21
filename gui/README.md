@@ -18,6 +18,7 @@ The app starts the daemon with the agentyard CLI. It looks for it in this order:
 
 - `main.go`: the app, the window, the menu (whose shortcuts send `nav` events to the page), and the `term` stream handler.
 - `service.go`: the bound service. It polls a snapshot once a second and pushes it as `snapshot` when it changed, along with `agent-done`, `agent-blocked` and `task-held`, and forwards the daemon's progress as `progress`. It also exposes every action (start, stop, accept, peer, add, settings…) and the terminals.
+- `titlebar.go`: the room the window's own buttons take at the top of the page (macOS's, read from the window: none in full screen, nor under Windows' and Linux's system title bars). The page asks for it on load and resize and gets `titlebar` on full screen and the like, and lays its top bar out with it (`lib/titlebar.ts`, `index.css`: `--titlebar-*`, `--topbar-*`).
 - `term.go`: one Rex window shown in the app. It's a `rexattach.Attach` with `NoDetach` (every key goes to the program) whose output reaches the page over a Wails stream, coalesced up to 256 KB a frame. The page types into the same stream. It holds the block (`Options.Own`) only while its pane is on screen: holding is what tells the daemon you're at that pane (inbound `auto` / `ask`), and a terminal kept alive off screen shouldn't hold back an agent's tasks.
 - `frontend/src`:
   - `lib/store.ts`: the state and navigation.

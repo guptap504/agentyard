@@ -60,6 +60,7 @@ func main() {
 			TitleBar:                application.MacTitleBarHiddenInset,
 		},
 	})
+	watchTitleBar(win)
 	if debugHook != nil {
 		debugHook(app, svc, func() application.Window { return win })
 	}

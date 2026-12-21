@@ -98,6 +98,44 @@ func TestGuardSignalsDisagree(t *testing.T) {
 	}
 }
 
+// A permission prompt is blocked from its PermissionRequest on, though
+// Claude's own status still says working for about 6 s: no "unknown" in
+// between (which showed as blocked, unknown, blocked again, and notified
+// twice). The screen settles a prompt answered in that time.
+func TestPromptBeforeClaudeStatusSaysSo(t *testing.T) {
+	var log eventLog
+	h := newHarness(t, withEvents(&log))
+	h.up("backend")
+	h.human("backend", "deploy it")
+	h.work("backend", "Running")
+	blk := h.claude("backend").block
+	h.hookAt("backend", "PermissionRequest", map[string]any{"tool_name": "Bash"})
+	h.rex.SetDialog(blk, "Bash command", "  make deploy", "Do you want to proceed?", "❯ 1. Yes", "  2. No")
+	for range 10 {
+		h.advance(500 * time.Millisecond)
+		if st := h.state("backend"); st != state.Blocked {
+			t.Fatalf("%s while the prompt is up", st)
+		}
+	}
+	h.rex.SetBox(blk, "") // approved: the box is back, still no hook
+	h.advance(1500 * time.Millisecond)
+	if st := h.state("backend"); st != state.Working {
+		t.Fatalf("%s after the prompt was answered", st)
+	}
+	var blocks int
+	for _, e := range log.takeAll("backend") {
+		if strings.HasPrefix(e.Msg, "blocked") {
+			blocks++
+		}
+		if strings.HasPrefix(e.Msg, "unknown") {
+			t.Errorf("Activity: %s", e.Msg)
+		}
+	}
+	if blocks != 1 {
+		t.Errorf("blocked %d times in Activity, want 1", blocks)
+	}
+}
+
 // Guard 3: unsent input in the box holds, even with nobody focused; a
 // dialog (no box) is blocked and holds too.
 func TestGuardInputBox(t *testing.T) {

@@ -24,6 +24,10 @@ const (
 	StartCheckFor = 5 * time.Second
 )
 
+// PromptShowsIn is how long after a PermissionRequest hook a screen sample
+// shows the prompt, if it's still up.
+const PromptShowsIn = time.Second
+
 // Reason says why an agent is in its state, where that isn't obvious from
 // the state alone. `list --json` shows it as state_reason.
 type Reason string
@@ -385,7 +389,7 @@ func (m *Machine) eval(now time.Time) (State, Reason) {
 		return Starting, ReasonNone
 	}
 	s := m.combine(now)
-	if m.box == BoxNone && m.boxAt.After(m.lastChange()) {
+	if m.box == BoxNone && m.boxAt.After(m.lastChange()) && !(s == Blocked && m.BlockUnconfirmed()) { // that one's the prompt itself
 		return Blocked, ReasonNoInputBox
 	}
 	if s == Unknown {
@@ -425,7 +429,25 @@ func (m *Machine) combine(now time.Time) State {
 	if m.oscBlocks && o == Blocked && (h == Working || h == Waiting || h == Idle) && !m.hookSince.After(m.oscSince) {
 		return Blocked // agy: a dialog fires no hook, so its status is the only word
 	}
+	if m.BlockUnconfirmed() {
+		// Claude's own status says blocked only about 6 s after the
+		// PermissionRequest hook. Meanwhile the screen says whether the
+		// prompt is still up (the broker reads it): the input box back
+		// means it was answered.
+		if (m.box == BoxEmpty || m.box == BoxText) && m.boxAt.Sub(m.hookSince) >= PromptShowsIn {
+			return Working
+		}
+		return Blocked
+	}
 	return Unknown
+}
+
+// BlockUnconfirmed reports whether the hooks say blocked (a permission
+// prompt or a question) while Claude's own status still says working, as
+// it does for about 6 s after the prompt opens. The broker reads the
+// screen meanwhile.
+func (m *Machine) BlockUnconfirmed() bool {
+	return m.seenHook && m.phase == "" && !m.exited && m.hook == Blocked && m.osc == Working && !m.oscSince.After(m.hookSince)
 }
 
 func agree(h, o State) (State, bool) {

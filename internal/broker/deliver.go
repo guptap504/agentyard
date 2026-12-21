@@ -237,7 +237,10 @@ func (b *Broker) pumpOnce(a *agent) bool {
 	// into an idle agent, to see whether a dialog has gone, and during the
 	// start check.
 	screenBlocked := st == state.Blocked && (why == state.ReasonNoInputBox || why == state.ReasonStartDialog)
-	needScreen := a.block.ID != "" && (a.m.StartCheckPending() || (d != nil && (st == state.Idle || screenBlocked)))
+	// And, once a second, while a prompt is up that Claude's own status
+	// doesn't show yet (state.BlockUnconfirmed).
+	unconfirmed := a.m.BlockUnconfirmed() && now.Sub(a.screenAt) >= time.Second
+	needScreen := a.block.ID != "" && (a.m.StartCheckPending() || unconfirmed || (d != nil && (st == state.Idle || screenBlocked)))
 	if d == nil && !needScreen {
 		b.mu.Unlock()
 		return false
@@ -264,6 +267,7 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		} else {
 			res = classifyBox(a.spec, capt) // the harness's own box (hooks.go)
 			a.m.Apply(state.Screen{Box: res.Box, At: now})
+			a.screenAt = now
 		}
 	}
 	if d == nil || len(a.queue) == 0 || a.queue[0] != d || a.inflight != nil {

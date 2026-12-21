@@ -135,6 +135,7 @@ type agent struct {
 	// because continuing the last one died at launch; freshTried: this
 	// start already tried that. Both clear at SessionStart.
 	fresh, freshTried bool
+	screenAt          time.Time    // the last screen sample (deliver.go)
 	deadLaunch        driver.Block // the window a dead launch left (its error on it): closed at the next start
 	winMu             sync.Mutex   // one OpenWindows at a time (spawn and open both call it)
 

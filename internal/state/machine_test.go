@@ -141,6 +141,15 @@ func TestStateRules(t *testing.T) {
 		{"Stop then OSC done", []step{start, {10, osc("working")}, prompt(15), stopped(1000), {1010, osc("done")}}, 5000, Idle},
 		{"Esc on a dialog: no hook, OSC idle", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}, {25, osc("blocked")}, {3000, osc("idle")}}, 3300, Idle},
 		{"Esc mid-turn with no hook", []step{start, {5, osc("working")}, prompt(10), {3000, osc("idle")}}, 3300, Idle},
+		// Claude's status says blocked only ~6 s after PermissionRequest
+		// (seen live: "blocked", then "unknown" 0.3 s in, then "blocked"
+		// again, each prompt): blocked meanwhile, unless the screen has
+		// shown the input box since, a second or more after the hook.
+		{"OSC lags a prompt: still blocked", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}}, 3000, Blocked},
+		{"OSC lags a prompt: the screen shows it", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}, {1100, screen(BoxNone)}}, 1200, Blocked},
+		{"OSC lags a prompt: answered, the box is back", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}, {2100, screen(BoxEmpty)}}, 2200, Working},
+		{"OSC lags a prompt: a box sampled too soon", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}, {300, screen(BoxEmpty)}}, 400, Blocked},
+		{"OSC lags a prompt: then OSC blocked", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}, {6000, osc("blocked")}}, 6300, Blocked},
 		{"approval: OSC working while hook blocked", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}, {25, osc("blocked")}, {3000, osc("working")}}, 3300, Working},
 		{"hook newer than OSC disagreeing → hold", []step{start, {10, osc("idle")}, prompt(20)}, 400, Unknown},
 		{"OSC blocked, hook working → hold", []step{start, {5, osc("working")}, prompt(10), {3000, osc("blocked")}}, 3300, Unknown},
@@ -182,6 +191,7 @@ func TestReason(t *testing.T) {
 		{"start dialog", []step{{0, spawned}, {2000, hk("SessionStart", `{}`)}}, 7000, ReasonStartDialog},
 		{"no input box", []step{start, {9000, screen(BoxNone)}}, 9010, ReasonNoInputBox},
 		{"plain idle", []step{start}, 1000, ReasonNone},
+		{"a prompt Claude's status doesn't show yet has no reason", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}, {1100, screen(BoxNone)}}, 1200, ReasonNone},
 		{"blocked by a hook has no reason", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}}, 30, ReasonNone},
 	}
 	for _, c := range cases {

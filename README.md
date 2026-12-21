@@ -13,11 +13,11 @@ Coding agents work best when each one stays in one project. But real work crosse
 ## How it works
 
 1. **Add a project.** agentyard looks at the folder, picks the toolchains it needs (Go, Node, Python, Rust…), and gives it an agent.
-2. **The agent runs in a sandbox** that sees only its project and the folders you share, and can reach only the hosts you allow. It uses your existing Claude login without ever holding it: the sandbox gets a placeholder, and the real token is swapped in on its way to Anthropic.
+2. **The agent runs in a sandbox** that sees only its project and the folders you share, and can reach only the hosts you allow. It can't widen that itself: what it writes into its own folder's `.agentyard.yaml`, or asks an orchestrator for, waits for your approval. It uses your existing Claude login without ever holding it: the sandbox gets a placeholder, and the real token is swapped in on its way to Anthropic.
 3. **Its session is persistent.** Each agent and its shells live in a terminal session that keeps running when you close the app or restart the daemon. Reopen the app and everything is where you left it.
 4. **Link agents, and they delegate.** A linked agent can send another a task ("add a `/health` endpoint"), keep working while it runs, and get the reply: the summary, the commit, the files and the tests. A task can wait for your approval, every change is checkpointed and can be rolled back, and an emergency stop pauses everything.
 5. **Go across machines.** Add a dev box or a cloud VM over ssh. It's set up as your user, with no root, like VS Code Remote-SSH, and its agents show up in the same app and can work with the ones on your computer.
-6. **Coordinate from the top.** An orchestrator agent plans across projects, asks their agents about their code, sends each its part, and can start, stop and configure agentyard itself.
+6. **Coordinate from the top.** An orchestrator agent plans across projects, asks their agents about their code, sends each its part, and can start, stop and configure agentyard itself, with your approval for anything that widens what an agent can reach.
 
 You drive it from a desktop app for macOS, Linux and Windows, or from a command line that does everything the app does and pipes into other tools. Other programs can use it too, through an MCP server, a skill for your own coding agents, and an A2A endpoint.
 

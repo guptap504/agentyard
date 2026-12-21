@@ -281,7 +281,11 @@ func writeAgents(w io.Writer, st control.Status) {
 			s += " (" + string(l.StateReason) + ")"
 		}
 		if l.Stale != nil && *l.Stale {
-			s += " stale (spec changed)"
+			if len(l.Changes) > 0 {
+				s += " stale (spec changed: " + strings.Join(l.Changes, ", ") + ")"
+			} else {
+				s += " stale (spec changed)"
+			}
 		}
 		if st.Lifecycles[n] == "ephemeral" && l.State == state.Stopped {
 			s = "ephemeral: a worker per task"

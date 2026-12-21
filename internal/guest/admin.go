@@ -89,7 +89,8 @@ func adminTools() []toolDef {
 		def(wire.MethodAddProject, "Add a agentyard project",
 			"Add a folder as a project with its own agent, as the user would in agentyard's Add a project: on this machine, or on host "+
 				"(a machine agentyard_status lists). It becomes one of yours unless coordinate is false. Its agent starts with its first task. "+
-				"The home folder, folders above it, and hidden or Library folders in it are the user's to add. No isolation waits for the user's approval.",
+				"It waits for the user's approval: a new folder for an agent is theirs to give. The home folder, folders above it, and hidden or "+
+				"Library folders in it are the user's to add.",
 			obj(map[string]any{
 				"path":        str("The folder: absolute, or starting with ~/."),
 				"name":        str("Its agent's name ([a-z0-9-], unique). Default: from the folder's name."),
@@ -97,7 +98,7 @@ func adminTools() []toolDef {
 				"description": str("What the project is, in a line, for its peers."),
 				"harness":     str(harnessChoices()),
 				"model":       str("The model. Default: the harness's."),
-				"isolation":   str("vm, gvisor, container or none. Default: the machine's best. none waits for the user's approval."),
+				"isolation":   str("vm, gvisor, container or none. Default: the machine's best."),
 				"toolchains":  arr("Toolchains its sandbox gets: go, node, python, rust, ruby, java, cmake. Default: what the folder's files call for."),
 				"coordinate":  boolean("Make it one of your projects (default true)."),
 				"reason":      str(reasonDesc),
@@ -116,7 +117,9 @@ func adminTools() []toolDef {
 			obj(map[string]any{"agent": str("The project's agent, as agentyard_status gives it.")}, "agent"), true, false),
 		def(wire.MethodSetSettings, "Change a agentyard project's settings",
 			"Change some of a project's settings: the keys of agentyard_get_settings's result, with their new values; the rest stay. "+
-				"A running agent uses them from its next restart (agentyard_restart). Isolation none waits for the user's approval. You can't change your own.",
+				"A running agent uses them from its next restart (agentyard_restart). Only your projects', never your own. A change that widens what "+
+				"the agent may reach or do (more egress hosts, reads, ports, MCP servers, setup commands or allowed tools; looser permissions or isolation; "+
+				"another harness; approval_required off; inbound auto) waits for the user's approval, even when the agent asked you for it.",
 			obj(map[string]any{
 				"agent":    str("The project's agent, as agentyard_status gives it."),
 				"settings": map[string]any{"type": "object", "description": "The keys to change, as agentyard_get_settings names them, with their new values."},
@@ -124,7 +127,8 @@ func adminTools() []toolDef {
 			}, "agent", "settings", "reason"), false, false),
 		def(wire.MethodLink, "Link agentyard agents",
 			"Let from send tasks to to (and to to from, unless one_way). A link from you to a project makes it one of yours; "+
-				"a link to you is one way only: you take tasks from the user alone.",
+				"a link to you is one way only: you take tasks from the user alone. Between two of your projects it's done at once; "+
+				"any other link waits for the user's approval.",
 			obj(map[string]any{"from": str("An agent's address."), "to": str("Another agent's address."), "one_way": boolean("Only from sends to to."), "reason": str(reasonDesc)}, "from", "to", "reason"), false, false),
 		def(wire.MethodUnlink, "Unlink agentyard agents",
 			"Take back a link: from may no longer send tasks to to (nor to to from, unless one_way). Tasks already sent carry on. "+
@@ -147,7 +151,8 @@ func selfTools() []toolDef {
 		def(wire.MethodRestart, "Restart yourself",
 			"Restart your own agent: your harness starts again with --continue, so this conversation carries on, from your current settings "+
 				"(a changed setting or MCP server applies). It happens a few seconds after this returns. When it would replace your VM, it waits for "+
-				"the user's approval.",
+				"the user's approval. What your project's .agentyard.yaml asks for that the user hasn't approved (more hosts, ports, MCP servers, "+
+				"setup commands, host windows, looser permissions) is left out, and the user is asked; you're told once they decide.",
 			reason, false, true),
 		def(wire.MethodStop, "Stop yourself",
 			"Stop your own agent: your harness, and your sandbox if you have one, a few seconds after this returns. Reply to your task first: the "+

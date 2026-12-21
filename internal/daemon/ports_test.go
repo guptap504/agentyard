@@ -21,6 +21,7 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/driver/fake"
+	"github.com/guptap504/agentyard/internal/gitenv"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/ports"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -31,6 +32,7 @@ import (
 // The test binary is the fake ssh too (AGENTYARD_FAKE_SSH): it does what
 // ssh -N -L 127.0.0.1:<here>:<there> does, over real TCP.
 func TestMain(m *testing.M) {
+	gitenv.Unset() // throwaway repos stay throwaway under a git hook or `git rebase -x`
 	if os.Getenv("AGENTYARD_FAKE_SSH") == "1" {
 		fakeSSH(os.Args[1:])
 		return

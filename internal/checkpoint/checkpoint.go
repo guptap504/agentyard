@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/guptap504/agentyard/internal/gitenv"
 )
 
 // RefPrefix is where checkpoints live.
@@ -90,7 +92,7 @@ func snapshot(ctx context.Context, dir string) (tree, head string, err error) {
 func git(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	full := append(append([]string{"-C", dir}, safeConfig(ctx, dir)...), args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
-	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
+	cmd.Env = append(append(gitenv.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {

@@ -10,8 +10,14 @@
 // other connection is spliced through untouched. The secret never enters
 // the agent's environment, so it can rotate under a running harness.
 //
-// Nothing here is harness-specific: a binding is an id, the hosts, the
-// secret file and the placeholder's look.
+// A WebSocket is a request like any other until its 101: the upgrade's
+// headers are swapped, then the socket is relayed both ways, its messages
+// untouched. A binding may limit its secret to some paths on a host
+// (BindRoutes), and the proxy may answer some host and path itself
+// (Serve), so a request there never leaves the machine.
+//
+// Nothing here is harness-specific: a binding is an id, the hosts (and
+// paths), the secret file and the placeholder's look.
 package swapproxy
 
 import (
@@ -28,10 +34,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -48,6 +56,50 @@ type Binding struct {
 	Placeholder string   `json:"placeholder"` // what the harness holds
 	Hosts       []string `json:"hosts"`       // where the secret may go
 	File        string   `json:"file"`        // the secret, host-only (0600)
+	// Paths limits the secret, on a host named here, to these paths and
+	// what's under them. A host not named here: any path.
+	Paths map[string][]string `json:"paths,omitempty"`
+}
+
+// Route is a host a binding's secret may go to, and on it the paths: each
+// one and everything under it ("/v1/" or "/v1" both cover /v1/x but not
+// /v1x). No paths: any.
+type Route struct {
+	Host  string
+	Paths []string
+}
+
+// allows says whether the binding's secret may go to path on host. A
+// path limited host takes only a clean path (no "..", "//" or "."
+// segments, which the upstream might resolve outside the paths).
+func (b Binding) allows(host, p string) bool {
+	if !slices.Contains(b.Hosts, host) {
+		return false
+	}
+	ps, limited := b.Paths[host]
+	if !limited {
+		return true
+	}
+	return slices.ContainsFunc(ps, func(pat string) bool { return under(p, pat) })
+}
+
+// under says whether p is pat or below it, p being a clean path.
+func under(p, pat string) bool {
+	if !clean(p) {
+		return false
+	}
+	pat = strings.TrimSuffix(pat, "/")
+	return pat == "" || p == pat || strings.HasPrefix(p, pat+"/")
+}
+
+// clean says whether p is already in canonical form (a trailing slash
+// allowed).
+func clean(p string) bool {
+	if !strings.HasPrefix(p, "/") {
+		return false
+	}
+	c := path.Clean(p)
+	return c == p || c+"/" == p
 }
 
 // Options configure the proxy.
@@ -70,9 +122,18 @@ type Proxy struct {
 	bindings []Binding
 	mitm     *chanListener
 	rp       *httputil.ReverseProxy
+	local    []local // Serve's handlers
+}
+
+// local is a host and path the proxy answers itself.
+type local struct {
+	host, path string
+	h          http.Handler
 }
 
 type ctxKey struct{}
+
+type boundKey struct{}
 
 // Start listens on loopback (the port of the last run, when it's free,
 // so agents started then still reach it) until ctx ends.
@@ -242,12 +303,50 @@ var systemBundles = []string{
 // before for the same id, file and hosts, so a harness restarted with it
 // (or one still running across a daemon restart) keeps working. prefix
 // makes the placeholder look like the real thing to a harness that checks
-// (sk-ant-oat01-).
+// (a token prefix): the whole placeholder, prefix and all, is what's
+// replaced, so the secret goes out exactly as it is in its file.
 func (p *Proxy) Bind(id, prefix, file string, hosts []string) (string, error) {
-	for _, h := range hosts {
-		if !slices.Contains(p.ca.hosts, h) {
-			return "", fmt.Errorf("swap proxy: %s isn't a host credentials may be swapped for", h)
+	routes := make([]Route, len(hosts))
+	for i, h := range hosts {
+		routes[i] = Route{Host: h}
+	}
+	return p.BindRoutes(id, prefix, file, routes)
+}
+
+// BindRoutes is Bind with the secret limited to some paths on a host.
+// A placeholder sent to a path its binding doesn't cover is refused, as
+// one sent to another host is.
+func (p *Proxy) BindRoutes(id, prefix, file string, routes []Route) (string, error) {
+	var hosts []string
+	paths := map[string][]string{}
+	anyPath := map[string]bool{}
+	for _, r := range routes {
+		if !slices.Contains(p.ca.hosts, r.Host) {
+			return "", fmt.Errorf("swap proxy: %s isn't a host credentials may be swapped for", r.Host)
 		}
+		if !slices.Contains(hosts, r.Host) {
+			hosts = append(hosts, r.Host)
+		}
+		if len(r.Paths) == 0 {
+			anyPath[r.Host] = true
+		}
+		for _, pat := range r.Paths {
+			if !clean(pat) {
+				return "", fmt.Errorf("swap proxy: %q isn't a clean absolute path", pat)
+			}
+			if !slices.Contains(paths[r.Host], pat) {
+				paths[r.Host] = append(paths[r.Host], pat)
+			}
+		}
+	}
+	for h := range anyPath {
+		delete(paths, h)
+	}
+	for _, ps := range paths {
+		slices.Sort(ps)
+	}
+	if len(paths) == 0 {
+		paths = nil
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -255,7 +354,7 @@ func (p *Proxy) Bind(id, prefix, file string, hosts []string) (string, error) {
 		if b.ID != id {
 			continue
 		}
-		if b.File == file && slices.Equal(b.Hosts, hosts) && strings.HasPrefix(b.Placeholder, prefix+"smph") {
+		if b.File == file && slices.Equal(b.Hosts, hosts) && maps.EqualFunc(b.Paths, paths, slices.Equal) && strings.HasPrefix(b.Placeholder, prefix+"smph") {
 			return b.Placeholder, nil
 		}
 		p.bindings = slices.Delete(p.bindings, i, i+1)
@@ -265,13 +364,59 @@ func (p *Proxy) Bind(id, prefix, file string, hosts []string) (string, error) {
 	if _, err := rand.Read(r); err != nil {
 		return "", err
 	}
-	b := Binding{ID: id, Placeholder: prefix + "smph" + hex.EncodeToString(r), Hosts: hosts, File: file}
+	b := Binding{ID: id, Placeholder: prefix + "smph" + hex.EncodeToString(r), Hosts: hosts, File: file, Paths: paths}
 	p.bindings = append(p.bindings, b)
 	data, err := json.MarshalIndent(p.bindings, "", "  ")
 	if err != nil {
 		return "", err
 	}
 	return b.Placeholder, atomicfile.Write(p.bindingsFile(), data, 0o600)
+}
+
+// Serve has the proxy answer requests for host at path, or under it, with
+// h instead of sending them on: what the daemon can answer for a harness
+// without the secret leaving (an account lookup, say). h sees the request
+// as the agent sent it, placeholders and all (BindingsOf says whose);
+// nothing is swapped in, and its answer isn't scrubbed, so h must not
+// write a secret. h nil removes the handler. Handlers aren't saved: a
+// restarted daemon registers them again. The longest matching path wins.
+func (p *Proxy) Serve(host, at string, h http.Handler) error {
+	if !slices.Contains(p.ca.hosts, host) {
+		return fmt.Errorf("swap proxy: %s isn't a host the proxy may answer for", host)
+	}
+	if !clean(at) {
+		return fmt.Errorf("swap proxy: %q isn't a clean absolute path", at)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.local = slices.DeleteFunc(p.local, func(l local) bool { return l.host == host && l.path == at })
+	if h != nil {
+		p.local = append(p.local, local{host: host, path: at, h: h})
+	}
+	return nil
+}
+
+// BindingsOf is, for a handler given to Serve, the ids of the bindings
+// whose placeholders the request carries in its headers.
+func BindingsOf(r *http.Request) []string {
+	ids, _ := r.Context().Value(boundKey{}).([]string)
+	return ids
+}
+
+// handler is Serve's handler for a request to host at p, or nil.
+func (p *Proxy) handler(host, at string) http.Handler {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var best *local
+	for i, l := range p.local {
+		if l.host == host && under(at, l.path) && (best == nil || len(l.path) > len(best.path)) {
+			best = &p.local[i]
+		}
+	}
+	if best == nil {
+		return nil
+	}
+	return best.h
 }
 
 func (p *Proxy) bindingsFile() string { return filepath.Join(p.o.Dir, "bindings.json") }
@@ -302,14 +447,16 @@ func (p *Proxy) snapshot() []Binding {
 }
 
 // swaps says whether the proxy terminates TLS for host: some binding
-// names it.
+// names it, or the proxy answers something there itself.
 func (p *Proxy) swaps(host string) bool {
 	for _, b := range p.snapshot() {
 		if slices.Contains(b.Hosts, host) {
 			return true
 		}
 	}
-	return false
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.ContainsFunc(p.local, func(l local) bool { return l.host == host })
 }
 
 // ServeConn serves one proxy connection that came some other way than
@@ -409,8 +556,10 @@ func (p *Proxy) handle(c net.Conn, allow []string) {
 }
 
 // serveSwap replaces each binding's placeholder in the headers of a
-// request to one of its hosts, then sends it on. A placeholder of a binding
-// for other hosts is refused, not sent: it's a mistake, or a probe.
+// request to one of its hosts (and paths), then sends it on; a WebSocket
+// upgrade the same, then the socket both ways. A placeholder of a binding
+// for other hosts or paths is refused, not sent: it's a mistake, or a
+// probe. A request Serve answers never leaves.
 func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
 	host := r.Context().Value(ctxKey{}).(string)
 	reqHost := strings.ToLower(r.Host)
@@ -421,24 +570,39 @@ func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "agentyard: Host "+reqHost+" isn't the tunnel's "+host, http.StatusForbidden)
 		return
 	}
-	var swapped []string
-	var pairs [][2]string // secret → placeholder, for the response's scrub
+	type hit struct {
+		b     Binding
+		names []string
+	}
+	var hits []hit
+	var ids []string
 	for _, b := range p.snapshot() {
-		var hit []string
+		var names []string
 		for name, vs := range r.Header {
-			for _, v := range vs {
-				if strings.Contains(v, b.Placeholder) {
-					hit = append(hit, name)
-					break
-				}
+			if slices.ContainsFunc(vs, func(v string) bool { return strings.Contains(v, b.Placeholder) }) {
+				names = append(names, name)
 			}
 		}
-		if len(hit) == 0 {
-			continue
+		if len(names) > 0 {
+			hits = append(hits, hit{b, names})
+			ids = append(ids, b.ID)
 		}
-		if !slices.Contains(b.Hosts, host) {
-			p.o.Log.Warn("credential swap: refused a placeholder sent to a host it isn't for", "binding", b.ID, "host", host)
-			http.Error(w, "agentyard: that credential isn't for "+host, http.StatusForbidden)
+	}
+	if h := p.handler(host, r.URL.Path); h != nil {
+		p.o.Log.Debug("credential swap: answered here", "host", host, "path", r.URL.Path, "bindings", ids)
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), boundKey{}, ids)))
+		return
+	}
+	var pairs [][2]string // secret → placeholder, for the response's scrub
+	for _, x := range hits {
+		b := x.b
+		if !b.allows(host, r.URL.Path) {
+			where := host
+			if slices.Contains(b.Hosts, host) {
+				where += " at that path"
+			}
+			p.o.Log.Warn("credential swap: refused a placeholder sent where it isn't for", "binding", b.ID, "host", host, "path", r.URL.Path)
+			http.Error(w, "agentyard: that credential isn't for "+where, http.StatusForbidden)
 			return
 		}
 		secret, err := os.ReadFile(b.File)
@@ -451,16 +615,15 @@ func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
 		s := strings.TrimSpace(string(secret))
 		clear(secret)
 		pairs = append(pairs, [2]string{s, b.Placeholder})
-		for _, name := range hit {
+		for _, name := range x.names {
 			vs := r.Header[name]
 			for i, v := range vs {
 				vs[i] = strings.ReplaceAll(v, b.Placeholder, s)
 			}
 		}
-		swapped = append(swapped, b.ID)
 	}
-	if len(swapped) > 0 {
-		p.o.Log.Debug("credential swap", "host", host, "path", r.URL.Path, "bindings", swapped)
+	if len(pairs) > 0 {
+		p.o.Log.Debug("credential swap", "host", host, "path", r.URL.Path, "bindings", ids)
 		// A body the scrub can read: with no Accept-Encoding the transport
 		// asks for gzip itself and hands back the decompressed body.
 		r.Header.Del("Accept-Encoding")

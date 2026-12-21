@@ -23,6 +23,9 @@ func scrubResponse(res *http.Response) error {
 			vs[i] = scrubString(v, pairs)
 		}
 	}
+	if res.StatusCode == http.StatusSwitchingProtocols {
+		return nil // the body is the socket itself
+	}
 	if res.Header.Get("Content-Encoding") != "" {
 		// Still encoded (an encoding the transport doesn't undo): what can't
 		// be read can't be scrubbed, so it isn't passed on.

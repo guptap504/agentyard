@@ -8,8 +8,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"github.com/guptap504/agentyard/internal/testpath"
 	"io"
+	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
@@ -18,15 +18,29 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
+	"github.com/guptap504/agentyard/internal/testpath"
 )
 
 const (
 	anthropic = "api.anthropic.com"
 	google    = "generativelanguage.googleapis.com"
 	other     = "github.com"
+	// Neutral names for the newer tests: a model API over WebSocket, an
+	// account API with path-limited swaps, a model API that takes any
+	// path, and a host only the proxy itself answers (no upstream has it).
+	wsHost    = "ws.example.com"
+	acctHost  = "api.example.com"
+	modelHost = "model.example.net"
+	localHost = "local.example.org"
 )
+
+// swapHosts is the test CA's constraint.
+var swapHosts = []string{anthropic, google, wsHost, acctHost, modelHost, localHost}
 
 // upstream is a TLS server for every host above that echoes the request's
 // credential headers.
@@ -34,7 +48,7 @@ func upstream(t *testing.T) (*httptest.Server, *x509.CertPool) {
 	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "upstream"},
-		DNSNames: []string{anthropic, google, other}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		DNSNames: []string{anthropic, google, other, wsHost, acctHost, modelHost}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
@@ -46,12 +60,21 @@ func upstream(t *testing.T) (*httptest.Server, *x509.CertPool) {
 	pool.AddCert(cert)
 	// It answers reversed, which the scrub can't recognise, so a test can
 	// still see what was swapped in; /echo answers verbatim, in a header and
-	// the body, for the scrub to catch.
+	// the body, for the scrub to catch; /body answers with the request's
+	// body, reversed; /ws is a WebSocket echo (wsEcho).
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := r.Host + " auth=" + r.Header.Get("Authorization") + " key=" + r.Header.Get("X-Api-Key")
-		if r.URL.Path == "/echo" {
+		switch r.URL.Path {
+		case "/echo":
 			w.Header().Set("X-Echo", got)
 			io.WriteString(w, got)
+			return
+		case "/body":
+			b, _ := io.ReadAll(r.Body)
+			io.WriteString(w, reverse(got+" body="+string(b)))
+			return
+		case "/ws":
+			wsEcho(w, r, got)
 			return
 		}
 		io.WriteString(w, reverse(got))
@@ -62,9 +85,45 @@ func upstream(t *testing.T) (*httptest.Server, *x509.CertPool) {
 	return srv, pool
 }
 
+// wsEcho upgrades, echoes what the request carried in the 101's X-Echo
+// (for the scrub) and reversed in the first message (so a test sees the
+// swap), then sends every message back as it came, prefixed "echo:".
+func wsEcho(w http.ResponseWriter, r *http.Request, got string) {
+	w.Header().Set("X-Echo", got)
+	c, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer c.CloseNow()
+	c.SetReadLimit(4 << 20)
+	ctx := r.Context()
+	if c.Write(ctx, websocket.MessageText, []byte("auth:"+reverse(got))) != nil {
+		return
+	}
+	for {
+		typ, b, err := c.Read(ctx)
+		if err != nil {
+			return
+		}
+		if c.Write(ctx, typ, append([]byte("echo:"), b...)) != nil {
+			return
+		}
+	}
+}
+
 func start(t *testing.T, ctx context.Context, dir string, up *httptest.Server, roots *x509.CertPool) *Proxy {
 	t.Helper()
-	p, err := Start(ctx, Options{Dir: dir, Hosts: []string{anthropic, google}, RootCAs: roots,
+	return startLog(t, ctx, dir, up, roots, nil)
+}
+
+// startLog is start with the proxy's log (at debug) kept in buf.
+func startLog(t *testing.T, ctx context.Context, dir string, up *httptest.Server, roots *x509.CertPool, buf *logBuf) *Proxy {
+	t.Helper()
+	var log *slog.Logger
+	if buf != nil {
+		log = slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	}
+	p, err := Start(ctx, Options{Dir: dir, Hosts: swapHosts, RootCAs: roots, Log: log,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, up.Listener.Addr().String())
 		}})
@@ -86,6 +145,24 @@ func client(t *testing.T, p *Proxy, upRoots *x509.CertPool) *http.Client {
 	pool.AppendCertsFromPEM(b)
 	u, _ := url.Parse(p.URL())
 	return &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u), TLSClientConfig: &tls.Config{RootCAs: pool}}}
+}
+
+// logBuf is a log sink a test can read while the proxy writes it.
+type logBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuf) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 func reverse(s string) string {

@@ -17,6 +17,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/link"
+	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -145,6 +146,32 @@ peers:
 	or, err := a.d.Open(ctx, "y@b")
 	if err != nil || or.RemoteHost != "b" || or.RemoteURL != "ssh://me@b" || or.Session != "y" {
 		t.Errorf("open y@b = %+v, %v", or, err)
+	}
+	// y@b's canvas, shown on A: B reads and merges its file, and y's
+	// writes reach A's progress (the app's cue to show them).
+	evs, stopEvs := a.d.SubscribeEvents([]string{"y@b"})
+	if _, err := b.d.Broker.Call(ctx, "y", "canvas_write", json.RawMessage(`{"add":[{"id":"gpu","type":"rectangle","text":"GPU box"}]}`), nil); err != nil {
+		t.Fatalf("y draws: %v", err)
+	}
+	waitUntil(t, "y's canvas write on A", 10*time.Second, func() bool {
+		select {
+		case e := <-evs:
+			return e.Op == progress.OpCanvas
+		default:
+			return false
+		}
+	})
+	stopEvs()
+	cs, err := a.d.Canvas(ctx, control.CanvasParams{Action: control.CanvasLoad, Agent: "y@b"})
+	if err != nil || cs.Agent != "y@b" || !strings.Contains(string(cs.Scene), "GPU box") {
+		t.Errorf("y@b's canvas on A = %+v, %v", cs, err)
+	}
+	if _, err := a.d.Canvas(ctx, control.CanvasParams{Action: control.CanvasSave, Agent: "y@b",
+		Elements: json.RawMessage(`[{"id":"mine","type":"ellipse","x":0,"y":300,"width":40,"height":40,"version":1,"versionNonce":3}]`)}); err != nil {
+		t.Errorf("save y@b's canvas from A: %v", err)
+	}
+	if r, err := b.d.Broker.Call(ctx, "y", "canvas_read", nil, nil); err != nil || !strings.Contains(r.(broker.CanvasReadResult).Text, "ellipse mine") {
+		t.Errorf("y reads %v, %v", r, err)
 	}
 	// Stop, start and manage y@b from A: B does them.
 	if err := a.d.Stop(ctx, "y@b"); err != nil {

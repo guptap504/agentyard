@@ -39,6 +39,7 @@ const (
 	OpSetup   Op = "setup"          // agentyard setup: smolvm and Rex, installed as the user
 	OpGit     Op = "git"            // the project's .git changed in a way that can run a command on the host (git.guard)
 	OpSSH     Op = "ssh"            // a sandboxed agent used (or was refused) one of the user's SSH keys
+	OpCanvas  Op = "canvas"         // the agent drew on its canvas (canvas_write)
 )
 
 // Status is what an event says about its step.
@@ -112,6 +113,9 @@ const (
 	// started with (Info), or why it started without it (Warn). Detail
 	// has "shell", "hooks", "changed", "took_ms" or "error".
 	StepEnv = "env"
+	// Op canvas: the agent changed its canvas. Detail has "version",
+	// "added", "updated" and "deleted" (counts).
+	StepCanvas = "canvas"
 )
 
 // Well-known Detail keys.
@@ -184,9 +188,9 @@ func (e Event) Final() bool {
 
 // Spawn reports whether the event is part of bringing an agent up (or
 // building its template), rather than news about tasks, state, a stop,
-// its tabs or its use of SSH keys.
+// its tabs, its use of SSH keys or its canvas.
 func (e Event) Spawn() bool {
-	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs && e.Op != OpSSH
+	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs && e.Op != OpSSH && e.Op != OpCanvas
 }
 
 // Involves reports whether the event concerns agent: it's the event's

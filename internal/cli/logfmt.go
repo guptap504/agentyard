@@ -317,6 +317,8 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 			s += ", approved by you as " + t
 		}
 		return s, "34"
+	case "canvas_write":
+		return detailStr(d, "did"), "2"
 	case "orchestrator_refused":
 		return "couldn't " + strings.ReplaceAll(detailStr(d, "action"), "_", " ") + " " + detailStr(d, "target") + reason(d, "error"), "33"
 	case "peer_added":

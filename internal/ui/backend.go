@@ -43,6 +43,13 @@ type Backend interface {
 	// = its own), for the preview. It starts nothing: a stopped agent has
 	// no windows.
 	Look(ctx context.Context, agent, window string, lines int) (Look, error)
+	// CanvasLoad reads an agent's canvas through the daemon, made safe to
+	// show; CanvasSave merges the app's elements (JSON, deleted ones
+	// included) and new image files (JSON by id) into it and returns it
+	// merged. An agent's change to it comes as a progress event, op
+	// canvas.
+	CanvasLoad(ctx context.Context, agent string) (control.CanvasScene, error)
+	CanvasSave(ctx context.Context, agent, elements, files string) (control.CanvasScene, error)
 
 	// Tasks and emergencies. An empty trace means every trace.
 	Accept(ctx context.Context, task string) error

@@ -4,7 +4,7 @@ import { CaptureUpdateAction, Excalidraw, MainMenu, getSceneVersion, reconcileEl
 import type { BinaryFileData, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { RemoteExcalidrawElement } from "@excalidraw/excalidraw/data/reconcile";
 import "@excalidraw/excalidraw/index.css";
-import { Svc, errText, on } from "@/lib/api";
+import { Svc, errText, on, type ProgressEvent } from "@/lib/api";
 
 // Excalidraw's fonts come from the app, never a CDN: the build copies them
 // to /excalidraw/fonts (vite.config.ts); the dev server serves them from
@@ -17,10 +17,6 @@ interface SceneFile {
   files?: BinaryFiles;
 }
 
-interface CanvasEvent {
-  agent: string;
-  version: number;
-}
 
 const SAVE_AFTER_MS = 400;
 
@@ -135,14 +131,13 @@ export default function CanvasView({ name }: { name: string }) {
         setInitial({ elements, files: file.files, bg: file.appState?.viewBackgroundColor });
       })
       .catch((e) => live && setErr(errText(e)));
-    Svc.CanvasWatch(name, true).catch(() => {});
-    const off = on<CanvasEvent>("canvas", (e) => {
-      if (e.agent === name && e.version !== synced.current) pull();
+    // The agent's writes come as progress events (op canvas).
+    const off = on<ProgressEvent>("progress", (e) => {
+      if (e.agent === name && e.op === "canvas" && e.detail?.version !== synced.current) pull();
     });
     return () => {
       live = false;
       off();
-      Svc.CanvasWatch(name, false).catch(() => {});
       window.clearTimeout(timer.current);
       save(); // what's left unsaved
     };

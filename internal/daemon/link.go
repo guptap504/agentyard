@@ -104,7 +104,8 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 		}
 	})
 	// Our agents' start steps go to the host that owns them (it dials us),
-	// so its app shows a start here as it shows its own.
+	// so its app shows a start here as it shows its own; so do their
+	// canvas writes, so that its app shows the change.
 	steps, stopSteps := d.SubscribeEvents(nil)
 	go func() {
 		for {
@@ -112,7 +113,7 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 			case <-lctx.Done():
 				return
 			case e := <-steps:
-				if e.Agent == "" || strings.Contains(e.Agent, "@") || !e.Spawn() || e.Verbose() {
+				if e.Agent == "" || strings.Contains(e.Agent, "@") || !(e.Spawn() || e.Op == progress.OpCanvas) || e.Verbose() {
 					continue
 				}
 				mgr.SendSteps(link.StepParams{
@@ -400,6 +401,8 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		}
 		l.d.log.Info("links: "+host+" asks to "+tp.Action+" a tab of "+tp.Agent, "host", host, "by", tp.By)
 		return l.d.Tabs(ctx, tp)
+	case "canvas":
+		return l.d.canvasFromLink(ctx, host, p.Params)
 	case "machine":
 		return l.d.Machine(ctx, control.MachineParams{})
 	case "up":

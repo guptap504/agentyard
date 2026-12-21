@@ -8,12 +8,12 @@
 
 ## Why
 
-Coding agents work best when each one stays in one project. But real work crosses projects: the frontend needs an API change, a library fix has to reach three services, a plan spans every repo. agentyard gives every project its own agent (Claude Code first), keeps each one isolated from your machine and from the others, and lets them hand work to each other safely, with you able to see and stop all of it.
+Coding agents work best when each one stays in one project. But real work crosses projects: the frontend needs an API change, a library fix has to reach three services, a plan spans every repo. agentyard gives every project its own coding agent (Claude Code, agy, Codex, Copilot CLI, OpenCode or pi), keeps each one isolated from your machine and from the others, and lets them hand work to each other safely, with you able to see and stop all of it.
 
 ## How it works
 
 1. **Add a project.** agentyard looks at the folder, picks the toolchains it needs (Go, Node, Python, Rust…), and gives it an agent.
-2. **The agent runs in a sandbox** that sees only its project and the folders you share, and can reach only the hosts you allow. It can't widen that itself: what it writes into its own folder's `.agentyard.yaml`, or asks an orchestrator for, waits for your approval. It uses your existing Claude login without ever holding it: the sandbox gets a placeholder, and the real token is swapped in on its way to Anthropic.
+2. **The agent runs in a sandbox** that sees only its project and the folders you share, and can reach only the hosts you allow. It can't widen that itself: what it writes into its own folder's `.agentyard.yaml`, or asks an orchestrator for, waits for your approval. It uses its own harness's existing login on your machine without ever holding it: the sandbox gets a placeholder, and the real token is swapped in on its way to the model's provider. One harness never gets another's login.
 3. **Its session is persistent.** Each agent and its shells live in a terminal session that keeps running when you close the app or restart the daemon. Reopen the app and everything is where you left it.
 4. **Link agents, and they delegate.** A linked agent can send another a task ("add a `/health` endpoint"), keep working while it runs, and get the reply: the summary, the commit, the files and the tests. A task can wait for your approval, every change is checkpointed and can be rolled back, and an emergency stop pauses everything.
 5. **Go across machines.** Add a dev box or a cloud VM over ssh. It's set up as your user, with no root, like VS Code Remote-SSH, and its agents show up in the same app and can work with the ones on your computer.
@@ -32,7 +32,7 @@ You drive it from a desktop app for macOS, Linux and Windows, or from a command 
 ## Docs and downloads
 
 - **Download** the app for macOS, Linux or Windows from the [latest release](https://github.com/guptap504/agentyard/releases/latest). It sets the machine up on first run and updates itself from then on.
-- **Read the [wiki](https://github.com/guptap504/agentyard/wiki)**: [install](https://github.com/guptap504/agentyard/wiki/Install), [quick start](https://github.com/guptap504/agentyard/wiki/Quick-start), [the app](https://github.com/guptap504/agentyard/wiki/The-app), [isolation](https://github.com/guptap504/agentyard/wiki/Isolation), every [command](https://github.com/guptap504/agentyard/wiki/Command-line) and [setting](https://github.com/guptap504/agentyard/wiki/Configuration), what [works today](https://github.com/guptap504/agentyard/wiki/Status), and [building from source](https://github.com/guptap504/agentyard/wiki/Development).
+- **Read the [wiki](https://github.com/guptap504/agentyard/wiki)**: [install](https://github.com/guptap504/agentyard/wiki/Install), [quick start](https://github.com/guptap504/agentyard/wiki/Quick-start), [the app](https://github.com/guptap504/agentyard/wiki/The-app), [isolation](https://github.com/guptap504/agentyard/wiki/Isolation), the [harnesses](https://github.com/guptap504/agentyard/wiki/Harnesses), every [command](https://github.com/guptap504/agentyard/wiki/Command-line) and [setting](https://github.com/guptap504/agentyard/wiki/Configuration), what [works today](https://github.com/guptap504/agentyard/wiki/Status), and [building from source](https://github.com/guptap504/agentyard/wiki/Development).
 - **The site:** [prashgu.pt/agentyard](https://prashgu.pt/agentyard/).
 
 ## Thanks
@@ -40,8 +40,10 @@ You drive it from a desktop app for macOS, Linux and Windows, or from a command 
 agentyard is built on the work of these projects and the people behind them:
 
 - **Sandboxes:** [smolvm](https://github.com/smol-machines/smolvm), [gVisor](https://gvisor.dev), the [Dev Container CLI](https://github.com/devcontainers/cli), [Docker](https://www.docker.com) and [Podman](https://podman.io).
+- **Coding agents:** [Claude Code](https://www.anthropic.com/claude-code), [Antigravity's agy](https://antigravity.google), [Codex CLI](https://github.com/openai/codex), [GitHub Copilot CLI](https://github.com/github/copilot-cli), [OpenCode](https://opencode.ai) and [pi](https://github.com/earendil-works/pi).
 - **Terminals:** [Rex](https://superlogical.com) by Superlogical, [Ghostty](https://ghostty.org) and libghostty, and [wterm](https://github.com/vercel-labs/wterm).
-- **Go libraries:** [a2a-go](https://github.com/a2aproject/a2a-go), the [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk), [modernc.org/sqlite](https://gitlab.com/cznic/sqlite), [go-containerregistry](https://github.com/google/go-containerregistry), [yamux](https://github.com/hashicorp/yamux), [coder/websocket](https://github.com/coder/websocket), [Lip Gloss](https://github.com/charmbracelet/lipgloss), [yaml](https://github.com/yaml/go-yaml), [compress](https://github.com/klauspost/compress) and [xz](https://github.com/ulikunitz/xz).
+- **The canvas:** [Excalidraw](https://excalidraw.com).
+- **Go libraries:** [a2a-go](https://github.com/a2aproject/a2a-go), the [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk), [modernc.org/sqlite](https://gitlab.com/cznic/sqlite), [go-containerregistry](https://github.com/google/go-containerregistry), [yamux](https://github.com/hashicorp/yamux), [coder/websocket](https://github.com/coder/websocket), [Lip Gloss](https://github.com/charmbracelet/lipgloss), [yaml](https://github.com/yaml/go-yaml), [TOML](https://github.com/BurntSushi/toml), [compress](https://github.com/klauspost/compress) and [xz](https://github.com/ulikunitz/xz).
 
 ## License
 

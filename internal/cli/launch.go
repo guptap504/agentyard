@@ -17,7 +17,8 @@ import (
 )
 
 // runLaunch is `agentyard guest launch [--cd DIR] [--env-file F] [--env
-// K=V]… [--login-env --report F [--keep NAME]…] -- [argv…]`: how a
+// K=V]… [--login-env --report F [--keep NAME]…] [--replace PIDFILE] --
+// [argv…]`: how a
 // harness starts (and, on Windows, which has no env or sh, an unisolated
 // agent's every window). It sets the terminal's variables and vars; with
 // --login-env, takes the environment the account's login shell ends up
@@ -25,8 +26,11 @@ import (
 // keeping vars, the --keep names and agentyard's own as they were, and
 // writes how that went to the report; then applies the env file (the
 // daemon's K='v' and unset lines, which win), and runs argv in DIR, or a
-// shell when there's none. Not for people: the daemon writes these
-// command lines.
+// shell when there's none. With --replace (a sandbox's harness), the
+// harness the last launch with that pidfile started is ended first, with
+// everything it started, if it still runs (the daemon's guest end has
+// usually done it already). Not for people: the daemon
+// writes these command lines.
 func runLaunch(args []string, env Env) int {
 	f, err := launchFlags(args)
 	dir, file, vars, argv := f.dir, f.file, f.vars, f.argv
@@ -41,6 +45,11 @@ func runLaunch(args []string, env Env) int {
 	}
 	if err == nil && len(argv) == 0 {
 		argv = launchShell()
+	}
+	if err == nil && f.replace != "" {
+		if rerr := replacePrevious(f.replace); rerr != nil {
+			fmt.Fprintln(env.Stderr, "agentyard guest launch: the previous harness:", rerr)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "agentyard guest launch:", err)
@@ -66,9 +75,9 @@ func runLaunch(args []string, env Env) int {
 }
 
 type launchOpts struct {
-	dir, file, report string
-	vars, keep, argv  []string
-	login             bool
+	dir, file, report, replace string
+	vars, keep, argv           []string
+	login                      bool
 }
 
 func launchFlags(args []string) (launchOpts, error) {
@@ -93,6 +102,8 @@ func launchFlags(args []string) (launchOpts, error) {
 			o.file = v
 		case "--report":
 			o.report = v
+		case "--replace":
+			o.replace = v
 		case "--keep":
 			o.keep = append(o.keep, strings.Split(v, ",")...)
 		case "--env":

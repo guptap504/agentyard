@@ -69,7 +69,8 @@ func TestContainerPlanWritesADevcontainerFromTheSpec(t *testing.T) {
 	// The harness runs in the container, after the placeholders file.
 	argv := p.Rex.NewSession.Argv
 	joined := strings.Join(argv, " ")
-	if !strings.Contains(joined, "/usr/bin/docker exec -it -u agent") || !strings.Contains(joined, ContainerEnvFile) || argv[len(argv)-1] != EnvelopeArg {
+	if !strings.Contains(joined, "/usr/bin/docker exec -it -u agent") || !strings.Contains(joined, ContainerEnvFile) || argv[len(argv)-1] != EnvelopeArg ||
+		!strings.Contains(joined, "--replace /state/"+HarnessPIDFile) { // a restart ends the harness the last exec left
 		t.Errorf("launch: %s", joined)
 	}
 	// The credential is the daemon's to swap: the container holds a placeholder.

@@ -8,8 +8,8 @@ import (
 )
 
 func TestLaunchFlags(t *testing.T) {
-	o, err := launchFlags([]string{"--cd", "/p", "--login-env", "--report", "/r", "--keep", "A,B", "--keep", "C", "--env-file", "/e", "--env", "A=1", "--env", "B=x=y", "--", "claude", "--model", "x"})
-	if err != nil || o.dir != "/p" || o.file != "/e" || !o.login || o.report != "/r" || !slices.Equal(o.keep, []string{"A", "B", "C"}) ||
+	o, err := launchFlags([]string{"--cd", "/p", "--login-env", "--report", "/r", "--keep", "A,B", "--keep", "C", "--env-file", "/e", "--replace", "/state/harness.pid", "--env", "A=1", "--env", "B=x=y", "--", "claude", "--model", "x"})
+	if err != nil || o.dir != "/p" || o.file != "/e" || !o.login || o.report != "/r" || o.replace != "/state/harness.pid" || !slices.Equal(o.keep, []string{"A", "B", "C"}) ||
 		!slices.Equal(o.vars, []string{"A=1", "B=x=y"}) || !slices.Equal(o.argv, []string{"claude", "--model", "x"}) {
 		t.Errorf("%+v %v", o, err)
 	}

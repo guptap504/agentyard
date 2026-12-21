@@ -281,6 +281,13 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 			case m.Running:
 				vmMsg = name + " is already running (same template and create args as the plan)"
 				vdetail["action"] = "reused"
+				// Its exec left the last harness running when its window
+				// went (a restart keeps the sandbox): end it now, so its last
+				// hooks come before this start, not in it. The launch
+				// checks again.
+				if eerr := vmd.Exec(ctx, name, spec.EndHarness()); eerr != nil {
+					rep.Info(progress.StepVM, "couldn't end the harness the last start left in "+name+" ("+eerr.Error()+"); the launch will", nil)
+				}
 			default:
 				err = vmd.Start(ctx, name)
 				vmMsg = "started " + name + " (it was stopped; same template and create args as the plan)"

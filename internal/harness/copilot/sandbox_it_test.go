@@ -301,6 +301,52 @@ peers:
 			t.Errorf("sandbox scan = %q (%v)", out, err)
 		}
 	}
+	if sandboxSh != nil {
+		// A restart (the sandbox kept) ends the old Copilot: one harness
+		// runs in the sandbox after it, not the old beside the new (a
+		// dev container's docker exec left it running).
+		harnesses := func() string {
+			out, _ := sandboxSh(`for f in /proc/[0-9]*/cmdline; do tr '\0' ' ' < "$f"; echo; done 2>/dev/null | grep -c '^[^ ]*copilot --no-auto-update'`)
+			return strings.TrimSpace(string(out))
+		}
+		procs := func() string {
+			out, _ := sandboxSh(`for d in /proc/[0-9]*; do s=$(sed 's/.*) //' $d/stat 2>/dev/null) || continue; set -- $s; printf '%s ppid=%s sid=%s %s: ' "${d#/proc/}" "$2" "$4" "$1"; tr '\0' ' ' < $d/cmdline | cut -c1-150; echo; done`)
+			return string(out)
+		}
+		before := harnesses()
+		restarted := time.Now()
+		if err := b.Restart(name); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(3 * time.Minute)
+		for {
+			l, _ := b.Live(ctx)
+			if l[name].State == state.Idle {
+				break
+			}
+			if time.Now().After(deadline) || l[name].State == state.Stopped && time.Since(restarted) > 10*time.Second {
+				shot := "(no screen)"
+				if id, ok, _ := rd.FindSession(ctx, name); ok {
+					wins, _ := rd.Layout(ctx, id)
+					for _, w := range wins {
+						for _, blk := range w.Blocks {
+							if c, err := rd.Capture(ctx, blk); err == nil {
+								shot = plain(c.VT)
+							}
+						}
+					}
+				}
+				t.Fatalf("not idle after the restart: %s; screen:\n%s\nprocesses:\n%s", l[name].State, shot, procs())
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		time.Sleep(3 * time.Second)
+		after := harnesses()
+		t.Logf("Copilot processes in the sandbox: %s before the restart, %s after", before, after)
+		if before != "1" || after != "1" {
+			t.Errorf("after a restart %s Copilot processes run in the sandbox (%s before):\n%s", after, before, procs())
+		}
+	}
 	if iso == spec.IsolationVM {
 		vm := cfg.VM.(*smolvm.CLI)
 		out, err := vm.Output(ctx, s.VMName(), smolvm.ExecOpts{User: "root"}, []string{"sh", "-c",

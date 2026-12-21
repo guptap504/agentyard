@@ -34,6 +34,8 @@ var guestUsage = withHarnesses(`Usage (inside an agent VM; the harness runs thes
                                 start a harness (on Windows, any unisolated agent's window): its
                                 variables and folder, with --login-env the environment the
                                 login shell sets up there, then CMD or a shell
+  agentyard guest end PIDFILE    end the harness a launch --replace PIDFILE started (and what it
+                                started), if it still runs
   agentyard guest login-env-dump  (run by launch's login shell) hand its environment back
 
 Env: AGENTYARD_SOCK (default /run/agentyard.sock), AGENTYARD_STATE (default /state),
@@ -83,6 +85,13 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		return exitOK
 	case "launch":
 		return runLaunch(args[1:], env)
+	case "end":
+		if len(args) != 2 {
+			fmt.Fprint(env.Stderr, guestUsage)
+			return exitUsage
+		}
+		endPrevious(args[1])
+		return exitOK
 	case "login-env-dump":
 		if err := guest.DumpLoginEnv(); err != nil {
 			fmt.Fprintf(env.Stderr, "agentyard guest login-env-dump: %v\n", err)

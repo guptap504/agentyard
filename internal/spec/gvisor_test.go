@@ -91,7 +91,8 @@ func TestGVisorPlanWritesABundleFromTheSpec(t *testing.T) {
 		t.Errorf("relay: %+v", p.Container)
 	}
 	launch := strings.Join(p.Rex.NewSession.Argv, " ")
-	if !strings.Contains(launch, gvEnv.Runsc+" --root "+gvEnv.Root+" --rootless exec --cwd /workspace") || !strings.Contains(launch, ContainerEnvFile) {
+	if !strings.Contains(launch, gvEnv.Runsc+" --root "+gvEnv.Root+" --rootless exec --cwd /workspace") || !strings.Contains(launch, ContainerEnvFile) ||
+		!strings.Contains(launch, "guest launch") || !strings.Contains(launch, "--replace /state/"+HarnessPIDFile) {
 		t.Errorf("launch: %s", launch)
 	}
 	if dir, ok := GVisorCreate(p.Instance.Recreate[1].Argv); !ok || dir != p.Container.Dir {

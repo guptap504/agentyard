@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -131,10 +132,24 @@ func TestStop(t *testing.T) {
 func TestRestart(t *testing.T) {
 	h := newHarness(t)
 	old := working(h).block
+	end := strings.Join(spec.EndHarness(), " ")
+	launchesAtEnd := -1
+	h.vm.OnExec = func(name string, argv []string) error {
+		if name == "backend-agent" && strings.Join(argv, " ") == end {
+			launchesAtEnd = len(h.rex.Launches())
+		}
+		return nil
+	}
+	before := len(h.rex.Launches())
 	if err := h.b.Restart("backend"); err != nil {
 		t.Fatal(err)
 	}
 	h.advance(3 * time.Second)
+	// The VM's exec left the old harness running: it's ended before the
+	// new one launches.
+	if launchesAtEnd != before {
+		t.Errorf("the old harness was ended at launch %d (want %d, before the relaunch)", launchesAtEnd, before)
+	}
 	// Nothing changed: only the harness restarts, in the VM that keeps
 	// running (its shells and servers with it).
 	if !slices.Contains(h.rex.Closes(), old) || slices.Contains(h.vm.Calls(), "stop backend-agent") {

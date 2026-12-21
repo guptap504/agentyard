@@ -226,6 +226,12 @@ const LoginEnvReport = "login-env.json"
 
 // guestLaunch is exe's `guest launch` command line.
 func guestLaunch(exe string, vars []string, envFile, dir, report string, keep, argv []string) []string {
+	return guestLaunchAs(exe, vars, envFile, dir, report, "", keep, argv)
+}
+
+// guestLaunchAs is guestLaunch, ending the harness the last launch with
+// pidfile replace started first ("" for none).
+func guestLaunchAs(exe string, vars []string, envFile, dir, report, replace string, keep, argv []string) []string {
 	out := []string{exe, "guest", "launch"}
 	if dir != "" {
 		out = append(out, "--cd", dir)
@@ -239,6 +245,9 @@ func guestLaunch(exe string, vars []string, envFile, dir, report string, keep, a
 	if envFile != "" {
 		out = append(out, "--env-file", envFile)
 	}
+	if replace != "" {
+		out = append(out, "--replace", replace)
+	}
 	for _, v := range vars {
 		out = append(out, "--env", v)
 	}
@@ -248,6 +257,8 @@ func guestLaunch(exe string, vars []string, envFile, dir, report string, keep, a
 // sandboxLaunch starts a sandbox's harness with what its login shell
 // sets up in /workspace, keeping the sandbox's own variables (vars, as
 // K=V; PATH aside: its login shells put agentyard's layers back on it).
+// It ends the harness the last start left first: a sandbox's exec leaves
+// it running when its window goes, and a restart keeps the sandbox.
 func sandboxLaunch(vars []string, envFile string, argv []string) []string {
 	seen := map[string]bool{"PATH": true}
 	var keep []string
@@ -262,7 +273,18 @@ func sandboxLaunch(vars []string, envFile string, argv []string) []string {
 		}
 	}
 	slices.Sort(keep)
-	return guestLaunch(guestBinary, nil, envFile, "", "/state/"+LoginEnvReport, keep, argv)
+	return guestLaunchAs(guestBinary, nil, envFile, "", "/state/"+LoginEnvReport, "/state/"+HarnessPIDFile, keep, argv)
+}
+
+// HarnessPIDFile is where, in a sandbox's /state, the running harness's
+// launch keeps its pid (guest launch --replace).
+const HarnessPIDFile = "harness.pid"
+
+// EndHarness is the command, run in a running sandbox before its harness
+// starts again, that ends the one the last start left with everything it
+// started: a sandbox's exec doesn't end its process when its window goes.
+func EndHarness() []string {
+	return []string{guestBinary, "guest", "end", "/state/" + HarnessPIDFile}
 }
 
 // hookExe is how a hook command names agentyard. On Windows a harness may

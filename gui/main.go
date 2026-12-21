@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -39,7 +40,9 @@ func main() {
 	})
 	svc.app = app
 	app.HandleStream("term", svc.streamHandler)
-	app.Menu.SetApplicationMenu(appMenu(app))
+	menu, updateMenu := appMenu(app)
+	app.Menu.SetApplicationMenu(menu)
+	svc.onUpdate = updateMenu
 	svc.run()
 
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
@@ -67,15 +70,18 @@ func main() {
 // appMenu is the standard menu without Reload (⌘R would reload the page
 // and drop every open terminal), plus a Go menu that lists the shortcuts.
 // The shortcuts themselves are caught by the frontend: they must win over
-// the terminal, on every platform.
-func appMenu(app *application.App) *application.Menu {
+// the terminal, on every platform. The func it returns keeps the Check for
+// Updates item in step with the updater (Restart to Update, once one is
+// downloaded).
+func appMenu(app *application.App) (*application.Menu, func(UpdateInfo)) {
 	m := application.NewMenu()
 	checkUpdates := func(*application.Context) { app.Event.Emit("nav", "check-updates") }
+	var upd *application.MenuItem
 	if runtime.GOOS == "darwin" {
 		// The standard app menu, with Check for Updates under About.
 		am := m.AddSubmenu("agentyard")
 		am.AddRole(application.About)
-		am.Add("Check for Updates…").OnClick(checkUpdates)
+		upd = am.Add(updateMenuLabel(UpdateInfo{})).OnClick(checkUpdates)
 		am.AddSeparator()
 		am.AddRole(application.ServicesMenu)
 		am.AddSeparator()
@@ -131,11 +137,36 @@ func appMenu(app *application.App) *application.Menu {
 	help := m.AddSubmenu("Help")
 	help.Add("Keyboard Shortcuts").OnClick(func(*application.Context) { app.Event.Emit("nav", "shortcuts") })
 	if runtime.GOOS != "darwin" { // macOS has these in the app menu
-		help.Add("Check for Updates…").OnClick(checkUpdates)
+		upd = help.Add(updateMenuLabel(UpdateInfo{})).OnClick(checkUpdates)
 		help.AddSeparator()
 		help.AddRole(application.About)
 	}
-	return m
+	var mu sync.Mutex
+	shown := updateMenuLabel(UpdateInfo{})
+	return m, func(u UpdateInfo) {
+		l := updateMenuLabel(u)
+		mu.Lock()
+		defer mu.Unlock()
+		if l != shown {
+			upd.SetLabel(l)
+			upd.SetEnabled(u.State != "installing")
+			shown = l
+		}
+	}
+}
+
+// updateMenuLabel is the menus' update item: Restart to Update once an
+// update is downloaded, as in ⌘K (its click does what Check for Updates
+// does then: restart into it), Installing while it's swapped in, else
+// Check for Updates.
+func updateMenuLabel(u UpdateInfo) string {
+	switch u.State {
+	case "ready":
+		return "Restart to Update to " + u.Latest
+	case "installing":
+		return "Installing " + u.Latest + "…"
+	}
+	return "Check for Updates…"
 }
 
 // aboutText is what About agentyard says, under the name and icon.

@@ -18,7 +18,8 @@ import (
 type UpdateInfo struct {
 	Current string `json:"current"`
 	// State: off (this app doesn't update itself: Why says why) | idle |
-	// checking | downloading | ready (staged: restart to update) | error.
+	// checking | downloading | ready (staged: restart to update) |
+	// installing (swapping it in; the app then quits) | error.
 	State   string    `json:"state"`
 	Why     string    `json:"why,omitempty"`
 	Latest  string    `json:"latest,omitempty"` // the newest release, once known
@@ -123,7 +124,8 @@ func (u *updater) run(ctx context.Context, ready <-chan struct{}, changed func()
 // stages it.
 func (u *updater) check(ctx context.Context, changed func()) {
 	u.mu.Lock()
-	if u.info.State == "ready" || u.info.State == "checking" || u.info.State == "downloading" {
+	switch u.info.State {
+	case "ready", "checking", "downloading", "installing":
 		u.mu.Unlock()
 		return
 	}
@@ -173,26 +175,39 @@ func (u *updater) check(ctx context.Context, changed func()) {
 }
 
 // apply swaps the staged update in, notes the version it replaces, and
-// starts the new app; the caller then quits this one.
-func (u *updater) apply() error {
+// starts the new app; the caller then quits this one. It's "installing"
+// meanwhile (changed is called once it is), so nothing offers to install
+// it twice; on failure it's "error", saying why.
+func (u *updater) apply(changed func()) error {
 	u.mu.Lock()
-	defer u.mu.Unlock()
 	if u.info.State != "ready" || u.staged == "" {
+		u.mu.Unlock()
 		return errors.New("no update is ready to install")
 	}
-	if err := update.Swap(u.root, u.staged); err != nil {
-		u.info.State, u.info.Error, u.staged = "error", err.Error(), ""
+	u.info.State, u.info.Error = "installing", ""
+	root, staged, from, to := u.root, u.staged, u.info.Current, u.info.Latest
+	u.staged = ""
+	u.mu.Unlock()
+	changed()
+	fail := func(err error) error {
+		u.set(func(i *UpdateInfo) { i.State, i.Error = "error", err.Error() })
 		return err
 	}
+	if err := swap(root, staged); err != nil {
+		return fail(err)
+	}
 	os.MkdirAll(updateCache(), 0o700)
-	_ = os.WriteFile(justUpdatedFile(), []byte(u.info.Current+"\n"), 0o600)
-	cmd := update.RelaunchCommand(u.root)
+	_ = os.WriteFile(justUpdatedFile(), []byte(from+"\n"), 0o600)
+	cmd := update.RelaunchCommand(root)
 	if err := cmd.Start(); err != nil {
-		return errors.New("agentyard " + u.info.Latest + " is installed, but didn't start (" + err.Error() + "): open it again")
+		return fail(errors.New("agentyard " + to + " is installed, but didn't start (" + err.Error() + "): open it again"))
 	}
 	go cmd.Wait()
 	return nil
 }
+
+// swap is update.Swap (a test stands in for it).
+var swap = update.Swap
 
 // ---- the service's side
 
@@ -211,8 +226,8 @@ func (s *Service) CheckForUpdates() {
 // Agents keep running: only the app restarts, and then the daemon, as
 // Update does on another machine.
 func (s *Service) RestartToUpdate() error {
-	if err := s.upd.apply(); err != nil {
-		s.forceRefresh()
+	if err := s.upd.apply(func() { go s.updateChanged() }); err != nil {
+		s.updateChanged()
 		return err
 	}
 	if s.app != nil {
@@ -222,6 +237,15 @@ func (s *Service) RestartToUpdate() error {
 		}()
 	}
 	return nil
+}
+
+// updateChanged pushes the self-updater's new state: in the snapshot, and
+// to the menus' Check for Updates item (onUpdate).
+func (s *Service) updateChanged() {
+	s.forceRefresh()
+	if s.onUpdate != nil {
+		s.onUpdate(s.upd.snapshot())
+	}
 }
 
 // afterUpdate runs once the daemon is up: when this app was just updated,

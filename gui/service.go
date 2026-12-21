@@ -59,8 +59,9 @@ type Service struct {
 	daemonStartErr string
 	daemonSetup    string // setup's current step, while it runs first
 
-	upd     *updater
-	started chan struct{} // closed when the launch's daemon start is done
+	upd      *updater
+	onUpdate func(UpdateInfo) // the menus follow the updater (set before run)
+	started  chan struct{}    // closed when the launch's daemon start is done
 }
 
 func newService() (*Service, error) {
@@ -118,7 +119,7 @@ func (s *Service) close() {
 // run starts the loops that push snapshots and progress.
 func (s *Service) run() {
 	go s.autostart()
-	go s.upd.run(s.ctx, s.started, s.forceRefresh)
+	go s.upd.run(s.ctx, s.started, s.updateChanged)
 	go s.pollSnapshots()
 	go s.followProgress()
 }

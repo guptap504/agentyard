@@ -6,7 +6,7 @@ import { act } from "@/lib/act";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { confirmAction } from "./Confirm";
-import { UpdateStatus, updateLine } from "./UpdateStatus";
+import { UpdateStatus, restartToUpdate, updateLine } from "./UpdateStatus";
 import { UpdateIcon } from "@/components/icons";
 
 // DaemonStatus is the sidebar's footer: whether the daemon runs, what's
@@ -95,8 +95,8 @@ export function DaemonStatus() {
               {snap?.update && (
                 <>
                   <DropdownMenuItem
-                    disabled={snap.update.state === "off" || snap.update.state === "checking" || snap.update.state === "downloading"}
-                    onClick={() => (snap.update!.state === "ready" ? act("Updating agentyard", () => Svc.RestartToUpdate()) : act("Checking for updates", () => Svc.CheckForUpdates()))}
+                    disabled={snap.update.state === "off" || snap.update.state === "checking" || snap.update.state === "downloading" || snap.update.state === "installing"}
+                    onClick={() => (snap.update!.state === "ready" ? restartToUpdate() : act("Checking for updates", () => Svc.CheckForUpdates()))}
                     title={updateLine(snap.update)}
                   >
                     <UpdateIcon /> {snap.update.state === "ready" ? `Restart to update to ${snap.update.latest}` : "Check for updates"}

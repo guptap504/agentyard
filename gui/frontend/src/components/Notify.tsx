@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { Svc, on, type Task } from "@/lib/api";
 import { act } from "@/lib/act";
 import { actionOf, isTextEditKey, label, type Action } from "@/lib/keys";
-import { updateLine } from "./UpdateStatus";
+import { restartToUpdate, updateLine } from "./UpdateStatus";
 import { findInTerminal } from "./TermArea";
 import {
   agents,
@@ -89,14 +89,14 @@ function heldToast(t: Task) {
 
 // checkUpdates is Check for Updates: restart into a downloaded update, or
 // look for one now (it downloads in the background; Restart to update
-// shows at the bottom of the sidebar).
+// shows at the bottom of the sidebar, in ⌘K and in the menu bar).
 export function checkUpdates() {
   const u = getState().snap?.update;
   if (u?.state === "ready") {
-    act("Updating agentyard", () => Svc.RestartToUpdate());
+    restartToUpdate();
   } else if (!u || u.state === "off") {
     toast(updateLine(u) || "This agentyard doesn't update itself");
-  } else if (u.state === "checking" || u.state === "downloading") {
+  } else if (u.state === "checking" || u.state === "downloading" || u.state === "installing") {
     toast(updateLine(u));
   } else {
     act("Checking for updates", () => Svc.CheckForUpdates());

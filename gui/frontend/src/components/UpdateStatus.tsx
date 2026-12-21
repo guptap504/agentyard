@@ -7,6 +7,14 @@ import { act } from "@/lib/act";
 import { useStore } from "@/lib/store";
 
 
+// restartToUpdate installs the downloaded update and restarts the app:
+// the card's button, the footer menu's, ⌘K's and the menu bar's. Only a
+// failure is a toast (act); while it installs, the update shows as
+// "installing" and nothing offers it again.
+export function restartToUpdate() {
+  act("Updating agentyard", () => Svc.RestartToUpdate());
+}
+
 export function UpdateStatus() {
   const u = useStore((s) => s.snap?.update);
   if (u?.state !== "ready") return null;
@@ -18,7 +26,7 @@ export function UpdateStatus() {
       <p className="mb-2 text-amber-100/75">
         {u.notes ? firstLine(u.notes) : "Downloaded and checked."} The app restarts; agents keep running.
       </p>
-      <Button size="xs" onClick={() => act("Updating agentyard", () => Svc.RestartToUpdate())}>
+      <Button size="xs" onClick={restartToUpdate}>
         Restart to update
       </Button>
     </div>
@@ -37,6 +45,8 @@ export function updateLine(u: { state: string; current: string; latest?: string;
       return `agentyard ${u.current}: downloading ${u.latest}…`;
     case "ready":
       return `agentyard ${u.latest} is ready: restart to update`;
+    case "installing":
+      return `agentyard ${u.latest}: installing, then the app restarts…`;
     case "error":
       return `agentyard ${u.current}: the update check failed (${u.error})`;
   }

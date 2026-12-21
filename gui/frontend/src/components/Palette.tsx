@@ -22,6 +22,7 @@ import { agents, getState, set, setSidebar, show, useStore } from "@/lib/store";
 import { PanelLeft } from "lucide-react";
 import { agentActions } from "./AgentMenu";
 import { checkUpdates } from "./Notify";
+import { restartToUpdate } from "./UpdateStatus";
 import { focusTerminal } from "./TermArea";
 
 // Palette is ⌘K: do something, to the agent in view or to agentyard.
@@ -77,9 +78,15 @@ export function Palette() {
             </CommandGroup>
           )}
           <CommandGroup heading="agentyard">
-            <CommandItem value="check for updates update upgrade version new release" onSelect={run(checkUpdates)}>
-              <UpdateIcon /> {updateReady ? `Restart to update to ${updateReady}` : "Check for updates"}
-            </CommandItem>
+            {updateReady ? (
+              <CommandItem value={`restart to update to ${updateReady} install upgrade version new release`} onSelect={run(restartToUpdate)}>
+                <UpdateIcon /> Restart to update to {updateReady}
+              </CommandItem>
+            ) : (
+              <CommandItem value="check for updates update upgrade version new release" onSelect={run(checkUpdates)}>
+                <UpdateIcon /> Check for updates
+              </CommandItem>
+            )}
             <CommandItem value="keyboard shortcuts keys help" onSelect={run(() => set({ shortcuts: true }))}>
               <Keyboard /> Keyboard shortcuts
               <CommandShortcut>{label("shortcuts")}</CommandShortcut>

@@ -102,6 +102,12 @@ type Spec struct {
 	EntrySources map[string][]Source `json:"entry_sources"`
 	Warnings     []string            `json:"warnings"`
 	ReadPaths    map[string]string   `json:"-"` // read or coordinated project → its local folder
+	// Repo is the repo's .agentyard.yaml as read (nil: there is none). It
+	// is what the user approves when they approve its settings (hold.go).
+	Repo *config.Layer `json:"-"`
+	// Held is what the repo spec asks for that this spec leaves out until
+	// the user approves it (ResolveHeld), in words: "egress +evil.example".
+	Held []string `json:"held,omitempty"`
 }
 
 // NamedMCP is one agent-level MCP server.
@@ -312,7 +318,11 @@ func layerName(ref string) string { n, _, _ := strings.Cut(ref, "@"); return str
 // Resolve resolves the spec of the agent with this name or address. For a
 // local project it reads the repo's .agentyard.yaml; a missing project
 // folder is a warning, not an error, so `list` keeps working.
-func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
+func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) { return resolve(m, nameOrAddr, nil) }
+
+// resolve is Resolve, with the repo spec held to what the user approved
+// when hold is set (ResolveHeld).
+func resolve(m *config.Mesh, nameOrAddr string, hold *held) (*Spec, error) {
 	a, err := config.ParseAddress(nameOrAddr)
 	if err != nil {
 		return nil, err
@@ -333,6 +343,10 @@ func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 				repo, s.SpecFile = &rs.Layer, rs.File
 				s.Warnings = append(s.Warnings, rs.Warnings...)
 			}
+		}
+		s.Repo = repo
+		if hold != nil {
+			repo, s.Held = hold.apply(repo, &p.Overrides, []*config.Layer{&m.Defaults, &builtin})
 		}
 		layers = []layer{{FromMesh, &p.Overrides}, {FromRepo, repo}, {FromDefaults, &m.Defaults}, {FromBuiltin, &builtin}}
 		s.Peers = m.PeersOf(s.Address())

@@ -14,6 +14,11 @@ var BasePackages = []string{
 	"ca-certificates", "curl", "git", "ripgrep", "openssh-client", "procps", "less", "jq", "util-linux", "libatomic1",
 	"make", "build-essential", "vim",
 	"libreadline8t64", // a pyenv layer's Python links it (the rest it links is here already)
+	// Python for the harnesses and the scripts models write (Codex's
+	// bundled skills and agy's subagents run python3; every model reaches
+	// for python3 -c), with venv and the python name. A project's own
+	// python, pyenv or conda layer comes first on the PATH.
+	"python3", "python3-venv", "python-is-python3",
 }
 
 // InBase reports whether pkg comes with every template.

@@ -137,10 +137,10 @@
     "warnings": []
   },
   "template": {
-    "hash": "d3ad78bca155",
-    "path": "$HOME/.agentyard/templates/d3ad78bca155.smolmachine",
+    "hash": "d96ec92137f0",
+    "path": "$HOME/.agentyard/templates/d96ec92137f0.smolmachine",
     "inputs": {
-      "format": 8,
+      "format": 9,
       "harness": "",
       "harness_version": "",
       "image": "ghcr.io/agentyard/agent-base:latest",
@@ -155,10 +155,10 @@
   "plan": {
     "address": "backend",
     "template": {
-      "hash": "d3ad78bca155",
-      "path": "$HOME/.agentyard/templates/d3ad78bca155.smolmachine",
+      "hash": "d96ec92137f0",
+      "path": "$HOME/.agentyard/templates/d96ec92137f0.smolmachine",
       "inputs": {
-        "format": 8,
+        "format": 9,
         "harness": "",
         "harness_version": "",
         "image": "ghcr.io/agentyard/agent-base:latest",
@@ -169,17 +169,17 @@
           "@modelcontextprotocol/server-postgres"
         ]
       },
-      "build_dir": "$HOME/.agentyard/templates/build/d3ad78bca155",
+      "build_dir": "$HOME/.agentyard/templates/build/d96ec92137f0",
       "files": [
         {
-          "path": "$HOME/.agentyard/templates/build/d3ad78bca155/Smolfile",
+          "path": "$HOME/.agentyard/templates/build/d96ec92137f0/Smolfile",
           "purpose": "build machine: image, init",
-          "content": "# agentyard template d3ad78bca155: toolchain only, no secrets, no logins.\nimage = \"ghcr.io/agentyard/agent-base:latest\"\nnet = true  # for init only; every instance gets an explicit egress allowlist\nworkdir = \"/workspace\"\n\n[dev]\nvolumes = [\"$HOME/.agentyard/templates/build/d3ad78bca155:/agentyard-build:ro\"]\ninit = [\"sh /agentyard-build/init.sh\"]\n"
+          "content": "# agentyard template d96ec92137f0: toolchain only, no secrets, no logins.\nimage = \"ghcr.io/agentyard/agent-base:latest\"\nnet = true  # for init only; every instance gets an explicit egress allowlist\nworkdir = \"/workspace\"\n\n[dev]\nvolumes = [\"$HOME/.agentyard/templates/build/d96ec92137f0:/agentyard-build:ro\"]\ninit = [\"sh /agentyard-build/init.sh\"]\n"
         },
         {
-          "path": "$HOME/.agentyard/templates/build/d3ad78bca155/init.sh",
+          "path": "$HOME/.agentyard/templates/build/d96ec92137f0/init.sh",
           "purpose": "toolchain install: base packages, spec init, MCP packages (claude 2.1.351 is a layer)",
-          "content": "#!/bin/sh\n# agentyard template init: toolchain only. Never writes credentials.\nset -eux\nif command -v apt-get >/dev/null 2>&1; then\n  export DEBIAN_FRONTEND=noninteractive\n  apt-get update -qq\n  apt-get install -yqq --no-install-recommends ca-certificates curl git ripgrep openssh-client procps less jq util-linux libatomic1 make build-essential vim libreadline8t64 nodejs npm >/dev/null\nfi\nid agent >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash agent\nmkdir -p /state /workspace && chown agent:agent /state\napk add go postgresql-client\nnpm install -g @modelcontextprotocol/server-postgres\ngit config --system --add safe.directory '*'\ncat > /etc/profile.d/agentyard-layers.sh <<'AGENTYARD_EOF'\n# agentyard: the agent's tool layers (/opt/layers) stay on the PATH of login shells.\nif [ -n \"${AGENTYARD_PATH:-}\" ]; then\n  case \":$PATH:\" in *\":${AGENTYARD_PATH%%:*}:\"*) ;; *) PATH=\"$AGENTYARD_PATH:$PATH\"; export PATH ;; esac\nfi\nAGENTYARD_EOF\n{ echo \"harness=layer\"; echo \"built=$(date -u +%Y-%m-%dT%H:%M:%SZ)\"; } > /etc/agentyard-template\nif command -v apt-get >/dev/null 2>&1; then apt-get clean; rm -rf /var/lib/apt/lists/*; fi\nrm -rf /home/agent/.claude /home/agent/.claude.json /root/.claude /root/.claude.json /tmp/* /root/.cache /home/agent/.cache /root/.config/go\n"
+          "content": "#!/bin/sh\n# agentyard template init: toolchain only. Never writes credentials.\nset -eux\nif command -v apt-get >/dev/null 2>&1; then\n  export DEBIAN_FRONTEND=noninteractive\n  apt-get update -qq\n  apt-get install -yqq --no-install-recommends ca-certificates curl git ripgrep openssh-client procps less jq util-linux libatomic1 make build-essential vim libreadline8t64 python3 python3-venv python-is-python3 nodejs npm >/dev/null\nfi\nid agent >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash agent\nmkdir -p /state /workspace && chown agent:agent /state\napk add go postgresql-client\nnpm install -g @modelcontextprotocol/server-postgres\ngit config --system --add safe.directory '*'\ncat > /etc/profile.d/agentyard-layers.sh <<'AGENTYARD_EOF'\n# agentyard: the agent's tool layers (/opt/layers) stay on the PATH of login shells.\nif [ -n \"${AGENTYARD_PATH:-}\" ]; then\n  case \":$PATH:\" in *\":${AGENTYARD_PATH%%:*}:\"*) ;; *) PATH=\"$AGENTYARD_PATH:$PATH\"; export PATH ;; esac\nfi\nAGENTYARD_EOF\n{ echo \"harness=layer\"; echo \"built=$(date -u +%Y-%m-%dT%H:%M:%SZ)\"; } > /etc/agentyard-template\nif command -v apt-get >/dev/null 2>&1; then apt-get clean; rm -rf /var/lib/apt/lists/*; fi\nrm -rf /home/agent/.claude /home/agent/.claude.json /root/.claude /root/.claude.json /tmp/* /root/.cache /home/agent/.cache /root/.config/go\n"
         }
       ],
       "build": [
@@ -189,9 +189,9 @@
             "machine",
             "create",
             "--name",
-            "agentyard-build-d3ad78bca155",
+            "agentyard-build-d96ec92137f0",
             "--smolfile",
-            "$HOME/.agentyard/templates/build/d3ad78bca155/Smolfile"
+            "$HOME/.agentyard/templates/build/d96ec92137f0/Smolfile"
           ]
         },
         {
@@ -200,7 +200,7 @@
             "machine",
             "start",
             "--name",
-            "agentyard-build-d3ad78bca155"
+            "agentyard-build-d96ec92137f0"
           ]
         },
         {
@@ -209,7 +209,7 @@
             "machine",
             "stop",
             "--name",
-            "agentyard-build-d3ad78bca155"
+            "agentyard-build-d96ec92137f0"
           ]
         },
         {
@@ -218,7 +218,7 @@
             "machine",
             "update",
             "--name",
-            "agentyard-build-d3ad78bca155",
+            "agentyard-build-d96ec92137f0",
             "--outbound-localhost-only"
           ]
         },
@@ -228,9 +228,9 @@
             "pack",
             "create",
             "--from-vm",
-            "agentyard-build-d3ad78bca155",
+            "agentyard-build-d96ec92137f0",
             "-o",
-            "$HOME/.agentyard/templates/d3ad78bca155"
+            "$HOME/.agentyard/templates/d96ec92137f0"
           ]
         },
         {
@@ -239,7 +239,7 @@
             "machine",
             "delete",
             "--name",
-            "agentyard-build-d3ad78bca155",
+            "agentyard-build-d96ec92137f0",
             "-f"
           ]
         }
@@ -270,7 +270,7 @@
                 "--name",
                 "agentyard-layer-claude-2-1-351-arm64-b122f105",
                 "--from",
-                "$HOME/.agentyard/templates/d3ad78bca155.smolmachine",
+                "$HOME/.agentyard/templates/d96ec92137f0.smolmachine",
                 "-u",
                 "root",
                 "-v",
@@ -326,7 +326,7 @@
       "labels": {
         "agentyard.agent": "backend",
         "agentyard.create": "<create-hash>",
-        "agentyard.template": "d3ad78bca155"
+        "agentyard.template": "d96ec92137f0"
       },
       "start": {
         "argv": [
@@ -356,7 +356,7 @@
             "--name",
             "backend-agent",
             "--from",
-            "$HOME/.agentyard/templates/d3ad78bca155.smolmachine",
+            "$HOME/.agentyard/templates/d96ec92137f0.smolmachine",
             "-u",
             "agent",
             "-w",
@@ -420,7 +420,7 @@
             "--label",
             "agentyard.agent=backend",
             "--label",
-            "agentyard.template=d3ad78bca155",
+            "agentyard.template=d96ec92137f0",
             "--label",
             "agentyard.create=<create-hash>",
             "--label",

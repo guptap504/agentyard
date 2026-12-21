@@ -120,7 +120,7 @@ func TestScanOthers(t *testing.T) {
 		t.Errorf("pip: init %q, layers %v", p.Init, p.Layers)
 	}
 	// Not a CPython version: Debian's python3 and a note, as before.
-	if p := Propose(Scan(project(t, map[string]string{"requirements.txt": "", ".python-version": "pypy3.10\n"}))); len(p.Layers) != 0 || p.Init[0] != AptPrefix+"python3 python3-pip python3-venv >/dev/null" {
+	if p := Propose(Scan(project(t, map[string]string{"requirements.txt": "", ".python-version": "pypy3.10\n"}))); len(p.Layers) != 0 || p.Init[0] != AptPrefix+"python3-pip >/dev/null" {
 		t.Errorf("pypy: init %q, layers %v", p.Init, p.Layers)
 	}
 	if !reflect.DeepEqual(p.EgressNames(), []string{"pypi.org", "files.pythonhosted.org"}) {

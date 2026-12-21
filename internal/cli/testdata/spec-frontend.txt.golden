@@ -19,7 +19,7 @@ agent
   peers              backend  [mesh]
   reads              backend  [mesh]
 
-toolchain  template d0c4282bbb9d
+toolchain  template f353c3eb5ebf
   image              ghcr.io/agentyard/agent-base:latest  [defaults]
   init               -
   mcp_packages       -
@@ -38,25 +38,25 @@ access
   tabs               vm  [built-in]
 
 spawn plan (what starting this agent from stopped would run)
-1. template ~/.agentyard/templates/d0c4282bbb9d.smolmachine
+1. template ~/.agentyard/templates/f353c3eb5ebf.smolmachine
    if it doesn't exist, build it (about a minute; the message waits, the sender sees building):
-     write ~/.agentyard/templates/build/d0c4282bbb9d/Smolfile  (build machine: image, init)
-     write ~/.agentyard/templates/build/d0c4282bbb9d/init.sh  (toolchain install: base packages, spec init, MCP packages (claude 2.1.351 is a layer))
+     write ~/.agentyard/templates/build/f353c3eb5ebf/Smolfile  (build machine: image, init)
+     write ~/.agentyard/templates/build/f353c3eb5ebf/init.sh  (toolchain install: base packages, spec init, MCP packages (claude 2.1.351 is a layer))
      $ smolvm machine create \
-         --name agentyard-build-d0c4282bbb9d \
-         --smolfile $HOME/.agentyard/templates/build/d0c4282bbb9d/Smolfile
-     $ smolvm machine start --name agentyard-build-d0c4282bbb9d
-     $ smolvm machine stop --name agentyard-build-d0c4282bbb9d
-     $ smolvm machine update --name agentyard-build-d0c4282bbb9d --outbound-localhost-only
+         --name agentyard-build-f353c3eb5ebf \
+         --smolfile $HOME/.agentyard/templates/build/f353c3eb5ebf/Smolfile
+     $ smolvm machine start --name agentyard-build-f353c3eb5ebf
+     $ smolvm machine stop --name agentyard-build-f353c3eb5ebf
+     $ smolvm machine update --name agentyard-build-f353c3eb5ebf --outbound-localhost-only
      $ smolvm pack create \
-         --from-vm agentyard-build-d0c4282bbb9d \
-         -o $HOME/.agentyard/templates/d0c4282bbb9d
-     $ smolvm machine delete --name agentyard-build-d0c4282bbb9d -f
+         --from-vm agentyard-build-f353c3eb5ebf \
+         -o $HOME/.agentyard/templates/f353c3eb5ebf
+     $ smolvm machine delete --name agentyard-build-f353c3eb5ebf -f
    layer Claude Code 2.1.351  ~/.agentyard/layers/claude-2.1.351-arm64-b122f105
    if it doesn't exist, fill it once (seconds plus the download from claude.ai, downloads.claude.ai; shared, read-only at /opt/layers/claude-2.1.351-arm64-b122f105):
      $ smolvm machine create \
          --name agentyard-layer-claude-2-1-351-arm64-b122f105 \
-         --from $HOME/.agentyard/templates/d0c4282bbb9d.smolmachine \
+         --from $HOME/.agentyard/templates/f353c3eb5ebf.smolmachine \
          -u root \
          -v $HOME/.agentyard/layers/.fill-claude-2.1.351-arm64-b122f105:/out \
          -v $HOME/.agentyard/layers:/opt/layers:ro \
@@ -75,13 +75,13 @@ spawn plan (what starting this agent from stopped would run)
        cp -L "$HOME/.local/bin/claude" "$L/bin/claude"
        "$L/bin/claude" --version | grep -F 2.1.351
 2. instance frontend-agent
-   if it exists with labels agentyard.agent=frontend, agentyard.template=d0c4282bbb9d, agentyard.create=<create-hash>:
+   if it exists with labels agentyard.agent=frontend, agentyard.template=f353c3eb5ebf, agentyard.create=<create-hash>:
      $ smolvm machine start --name frontend-agent
    otherwise (recreate from the template; delete only if it exists):
      $ smolvm machine delete --name frontend-agent -f
      $ smolvm machine create \
          --name frontend-agent \
-         --from $HOME/.agentyard/templates/d0c4282bbb9d.smolmachine \
+         --from $HOME/.agentyard/templates/f353c3eb5ebf.smolmachine \
          -u agent \
          -w /workspace \
          -v $HOME/code/frontend:/workspace \
@@ -110,7 +110,7 @@ spawn plan (what starting this agent from stopped would run)
          --secret-file AGENTYARD_CLAUDE_TOKEN=$HOME/.agentyard/secrets/claude-access-token \
          --credential claude=AGENTYARD_CLAUDE_TOKEN@api.anthropic.com \
          --label agentyard.agent=frontend \
-         --label agentyard.template=d0c4282bbb9d \
+         --label agentyard.template=f353c3eb5ebf \
          --label agentyard.create=<create-hash> \
          --label agentyard.home=<home-id>
      $ smolvm machine start --name frontend-agent

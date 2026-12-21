@@ -23,8 +23,9 @@ import (
 // base packages (the node layer's binary needs it). 7: make,
 // build-essential and vim in the base packages, so projects that differ
 // only by them share a template. 8: libreadline8t64, which a pyenv
-// layer's Python links.
-const TemplateFormat = 8
+// layer's Python links. 9: python3, python3-venv and python-is-python3,
+// so every agent finds a Python.
+const TemplateFormat = 9
 
 // TemplateInputs is everything that goes into a template, and so into its
 // hash: the toolchain section plus the harness and its pinned version.

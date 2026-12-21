@@ -18,7 +18,7 @@ agent
   peers              backend  [mesh]
   reads              -
 
-toolchain  template d0c4282bbb9d
+toolchain  template f353c3eb5ebf
   image              ghcr.io/agentyard/agent-base:latest  [defaults]
   init               -
   mcp_packages       -

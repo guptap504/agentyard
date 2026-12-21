@@ -494,7 +494,7 @@ func (b *uiBackend) PlanAdd(ctx context.Context, req ui.AddRequest) (ui.AddPlan,
 	case !req.Detect:
 		out.Skipped = "not detected (you chose skip)"
 	case req.Toolchains != nil && len(req.Toolchains) == 0:
-		out.Skipped = "none chosen: the template's base only (git, curl, make, a C compiler)"
+		out.Skipped = "none chosen: the template's base only (git, curl, make, a C compiler, python3)"
 	case tp == nil:
 		out.Skipped = "not detected: the folder's .agentyard.yaml couldn't be read"
 	case tp.Skipped != "":

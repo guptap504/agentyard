@@ -68,9 +68,14 @@ type taskRecord struct {
 // agentRecord is what an agent needs after a restart: its Rex block (with
 // the server instance it was launched under) and its current task.
 type agentRecord struct {
-	Block         driver.Block `json:"block"`
-	Current       string       `json:"current,omitempty"`
-	StoppedByUser bool         `json:"stopped_by_user,omitempty"`
+	Block driver.Block `json:"block"`
+	// Server is the Rex server (rex -S address) the block is on, but under
+	// rex: vm: Servers.Own, or another server's for a block an older daemon
+	// started there. A record from before agentyard had its own server has
+	// none (Servers.Unrecorded: your default server).
+	Server        string `json:"server,omitempty"`
+	Current       string `json:"current,omitempty"`
+	StoppedByUser bool   `json:"stopped_by_user,omitempty"`
 	// What the running instance was started from: its plan's fingerprint
 	// (stale detection), its spec (to say what changed), and its
 	// agentyard.create label (the startup sweep: only VMs this home made).
@@ -145,7 +150,7 @@ func (b *Broker) persistLocked() {
 		put(keyTask+t.ID, t.record())
 	}
 	for _, a := range b.agents {
-		rec := agentRecord{Block: a.block, Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Tabs: a.tabs, Opened: a.opened,
+		rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Tabs: a.tabs, Opened: a.opened,
 			ForMessage: a.forMessage, Touched: a.touched, ApprovedRepo: a.okRepo, DeniedRepo: a.deniedRepo}
 		if a.cutOff.ID != "" {
 			cut := a.cutOff
@@ -254,6 +259,20 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	how := "stopped"
 	rex := b.cfg.Rex
 	vmDown := false // rex: vm: the VM runs, but its Rex server doesn't answer
+	// Its block may be on another server than the daemon's (an older
+	// agentyard's: elsewhere.go); otherDown: that server doesn't answer.
+	var other driver.Rex
+	otherAddr, otherDown := "", false
+	if blk.ID != "" && !a.spec.RexInVM() {
+		if addr, ok := b.otherServer(rec); ok {
+			other, otherAddr = b.cfg.Servers.Dial(addr), addr
+			if inst, ierr := other.Instance(ctx); ierr == nil {
+				rex, instance = other, inst
+			} else {
+				otherDown = true
+			}
+		}
+	}
 	if a.spec.RexInVM() && m.Running && b.cfg.VMRex != nil {
 		// Its session lives on the VM's own server.
 		r := b.cfg.VMRex(spec.RexServerAddr(b.cfg.Dir, a.spec.Name))
@@ -273,6 +292,8 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	case vmDown && blk.ID != "":
 		how = "vanished"
 	case vmDown:
+	case otherDown:
+		how = "vanished" // its server is gone, and the harness with it
 	case blk.ID == "" && b.cfg.Store == nil:
 		how = "unknown" // no record to go by: wait for a hook, as before persistence
 	case blk.ID == "":
@@ -324,7 +345,12 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	}
 	switch how {
 	case "adopted":
-		b.note(a.addr, progress.OpRecover, progress.StepRecover, "adopted the running agent (block "+shortID(blk.ID)+")", map[string]any{"block": blk.ID})
+		if other != nil {
+			a.otherRex, a.otherAddr = other, otherAddr
+			b.note(a.addr, progress.OpRecover, progress.StepRecover, "adopted the running agent (block "+shortID(blk.ID)+") on "+serverName(otherAddr)+", where an older agentyard started it: it's followed there until it stops, and its next start is on agentyard's own Rex server", map[string]any{"block": blk.ID, "server": otherAddr})
+		} else {
+			b.note(a.addr, progress.OpRecover, progress.StepRecover, "adopted the running agent (block "+shortID(blk.ID)+")", map[string]any{"block": blk.ID})
+		}
 		a.block = blk
 		b.byBlock[blk.ID] = a
 		if t := b.tasks[a.current]; t != nil {
@@ -366,7 +392,9 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	}
 	b.mu.Unlock()
 	if how == "adopted" {
-		if rex != b.cfg.Rex {
+		if other != nil {
+			b.followOther(a, other)
+		} else if rex != b.cfg.Rex {
 			if stop, err := rex.WatchServer(b.ctx, func(ev driver.Event) { b.onVMServerEvent(a, rex, ev) }); err == nil {
 				b.mu.Lock()
 				a.stopVMWatch = stop

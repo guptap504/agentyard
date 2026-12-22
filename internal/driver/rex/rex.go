@@ -109,6 +109,7 @@ type Driver struct {
 	blocks    map[string]blockInfo // by block ID: where it is, and under which server instance it started
 	labels    map[string]string    // session ID → label, for session_removed
 	instance  string               // the server's instance_id, once seen
+	pid       int                  // the server's pid, as last seen
 	exited    map[string]bool      // blocks whose child_exited was seen
 	instances map[string]bool      // every instance seen, so a restart is reported once
 }
@@ -488,8 +489,20 @@ func (d *Driver) serverInstance(ctx context.Context) (string, error) {
 		d.instance = st.InstanceID
 		d.instances[st.InstanceID] = true
 	}
+	if st.PID > 0 {
+		d.pid = st.PID
+	}
 	d.mu.Unlock()
 	return st.InstanceID, nil
+}
+
+// ServerDead says the server's process, as last seen, no longer runs
+// (driver.ServerProcess). Unknown is not dead.
+func (d *Driver) ServerDead() bool {
+	d.mu.Lock()
+	pid := d.pid
+	d.mu.Unlock()
+	return pid > 0 && !processAlive(pid)
 }
 
 // sessionOf finds a block's session: from the launch, else by looking.

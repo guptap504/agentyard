@@ -46,10 +46,14 @@ var (
 )
 
 // rexOf is the Rex driver for the agent's session: the VM's own server
-// under rex: vm, else the daemon's. Callers hold mu.
+// under rex: vm, the other server an older agentyard started it on
+// (elsewhere.go), else the daemon's. Callers hold mu.
 func (b *Broker) rexOf(a *agent) driver.Rex {
 	if a.vmRex != nil {
 		return a.vmRex
+	}
+	if a.otherRex != nil {
+		return a.otherRex
 	}
 	return b.cfg.Rex
 }

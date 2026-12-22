@@ -126,6 +126,10 @@ type Config struct {
 	// VMRex makes the driver for a rex: vm agent's own Rex server, from its
 	// address (spec.RexServerAddr). nil: rex: vm agents can't start.
 	VMRex func(server string) driver.Rex
+	// Servers says which Rex server each recorded block is on, so a block
+	// an earlier daemon started on another server is followed there
+	// (elsewhere.go). nil: every block is on Rex.
+	Servers *Servers
 	// LaunchArgv, if set, rewrites the agent window's rex argv before it
 	// runs (integration tests run a shell in place of the harness).
 	LaunchArgv  func(argv []string) []string

@@ -374,21 +374,30 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 		envelope = d.text
 	}
 	b.mu.Lock()
-	var unwatch func()
+	last := b.rexOf(a) // where its last window is
+	var unwatch []func()
 	if !s.RexInVM() && a.vmRex != nil { // moved from rex: vm to rex: host
-		unwatch, a.vmRex, a.stopVMWatch = a.stopVMWatch, nil, nil
+		unwatch = append(unwatch, a.stopVMWatch)
+		a.vmRex, a.stopVMWatch = nil, nil
 	}
+	// It last ran on another server (elsewhere.go): this start is on the
+	// daemon's.
+	moved, from, uw := b.leaveOther(a)
+	unwatch = append(unwatch, uw...)
 	rex := b.rexOf(a)
-	b.mu.Unlock()
-	if unwatch != nil {
-		unwatch()
-	}
-	b.mu.Lock()
 	dead := a.deadLaunch
 	a.deadLaunch = driver.Block{}
 	b.mu.Unlock()
+	for _, f := range unwatch {
+		if f != nil {
+			f()
+		}
+	}
 	if dead.ID != "" {
-		_ = rex.CloseBlock(ctx, dead.SessionID, dead.ID) // the last launch's dead window
+		_ = last.CloseBlock(ctx, dead.SessionID, dead.ID) // the last launch's dead window
+	}
+	if moved {
+		rep.Info(progress.StepRex, "it last ran on "+serverName(from)+", where an older agentyard started it: from now on it runs on agentyard's own", map[string]any{"from": from})
 	}
 	if !s.RexInVM() { // Rex may have quit since the daemon started
 		var started bool
@@ -620,8 +629,8 @@ func (b *Broker) onServerEvent(ev driver.Event) {
 	var resub, kicks, retab []*agent
 	var stale []driver.Block
 	for _, a := range b.agentList() {
-		if a.vmRex != nil {
-			continue // rex: vm: its session is on its VM's own server (rexvm.go)
+		if a.vmRex != nil || a.otherRex != nil {
+			continue // its session is on its VM's own server (rexvm.go), or another (elsewhere.go)
 		}
 		switch ev.Kind {
 		case driver.EventSessionCreated:

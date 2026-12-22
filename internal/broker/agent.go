@@ -131,7 +131,15 @@ type agent struct {
 	vmRex       driver.Rex
 	stopVMWatch func()
 	cutOff      driver.Block
-	restartVM   bool // its server died with the VM up: the next start restarts the VM
+	// otherRex is the driver for another Rex server than the daemon's that
+	// its running block is on (an older agentyard started it on your
+	// default server: elsewhere.go), otherAddr that server ("" your
+	// default one), stopOtherWatch its server-level subscription. Its next
+	// start is on the daemon's server.
+	otherRex       driver.Rex
+	otherAddr      string
+	stopOtherWatch func()
+	restartVM      bool // its server died with the VM up: the next start restarts the VM
 	// launchErr is what the agent's window said when its harness died
 	// before SessionStart (the last lines, such as smolvm's error), until
 	// the next start or SessionStart. vmReset says this start already

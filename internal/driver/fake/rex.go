@@ -28,6 +28,7 @@ type Rex struct {
 	destroys []string
 	replaced []Replacement
 	gone     bool // the server doesn't answer (Gone)
+	hung     bool // ... but its process runs (Hang)
 
 	// ProcDelay is how many Process calls on a new block answer "not
 	// started yet" before its program is known.
@@ -622,11 +623,31 @@ func (r *Rex) Gone() {
 	}
 }
 
+// Hang is the server not answering while its process still runs: its
+// blocks' programs too (ServerDead says no). Back ends it.
+func (r *Rex) Hang() {
+	r.mu.Lock()
+	r.gone, r.hung = true, true
+	watchers := r.serverWatchers()
+	r.mu.Unlock()
+	for _, fn := range watchers {
+		fn(driver.Event{Kind: driver.EventServerGone})
+	}
+}
+
+// ServerDead says the server's process is gone (Gone, not Hang:
+// driver.ServerProcess).
+func (r *Rex) ServerDead() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.gone && !r.hung
+}
+
 // Back is the server answering again after Gone; restarted says it's a
 // new instance (its blocks came back as plain shells).
 func (r *Rex) Back(restarted bool) {
 	r.mu.Lock()
-	r.gone = false
+	r.gone, r.hung = false, false
 	if restarted {
 		r.instance++
 		for _, b := range r.blocks {

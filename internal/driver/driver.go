@@ -263,6 +263,14 @@ type ServerStarter interface {
 	StartServer(ctx context.Context) (started bool, err error)
 }
 
+// ServerProcess is a Rex that can tell whether the server it last talked
+// to still runs, once it stops answering (the real driver).
+type ServerProcess interface {
+	// ServerDead says the server's process, as last seen, is gone: every
+	// program in its terminals went with it.
+	ServerDead() bool
+}
+
 // StartRex starts r's server if r can and none answers.
 func StartRex(ctx context.Context, r Rex) (bool, error) {
 	if s, ok := r.(ServerStarter); ok {

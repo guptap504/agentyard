@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/update"
 )
 
@@ -29,6 +30,8 @@ type UpdateInfo struct {
 	// Updated: the version this app was updated from at its last start
 	// ("" if it wasn't), for a one-time "updated" note.
 	Updated string `json:"updated,omitempty"`
+	// Bytes is how far the download is, while it's downloading.
+	Bytes *progress.Bytes `json:"bytes,omitempty"`
 }
 
 // checkEvery is how often a running app looks for a release.
@@ -155,9 +158,18 @@ func (u *updater) check(ctx context.Context, changed func()) {
 		fail(errors.New("release " + m.Version + " has no build for " + update.Platform()))
 		return
 	}
-	u.set(func(i *UpdateInfo) { i.State = "downloading" })
+	u.set(func(i *UpdateInfo) { i.State, i.Bytes = "downloading", &progress.Bytes{Total: a.Size} })
 	changed()
-	archive, err := update.Download(ctx, u.client, a, updateCache())
+	// The snapshot each second shows how far it is.
+	count := progress.NewReporter(progress.SinkFunc(func(e progress.Event) {
+		if e.Bytes != nil {
+			b := *e.Bytes
+			u.set(func(i *UpdateInfo) { i.Bytes = &b })
+		}
+	}), "update", progress.OpSetup, nil).Bytes("update", "downloading "+m.Version, a.Size, nil)
+	archive, err := update.Download(ctx, u.client, a, updateCache(), count)
+	count.Done()
+	u.set(func(i *UpdateInfo) { i.Bytes = nil })
 	if err != nil {
 		fail(err)
 		return

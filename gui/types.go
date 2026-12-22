@@ -84,11 +84,13 @@ type Event struct {
 	Msg       string         `json:"msg"`
 	Detail    map[string]any `json:"detail"`
 	ElapsedMs int64          `json:"elapsed_ms"`
+	// Bytes is a download's progress, on its ticks (status info).
+	Bytes *progress.Bytes `json:"bytes,omitempty"`
 }
 
 func eventOf(e progress.Event) Event {
 	return Event{Time: e.Time, Agent: e.Agent, Op: string(e.Op), Step: e.Step, Status: string(e.Status),
-		Msg: e.Msg, Detail: e.Detail, ElapsedMs: e.Elapsed.Milliseconds()}
+		Msg: e.Msg, Detail: e.Detail, ElapsedMs: e.Elapsed.Milliseconds(), Bytes: e.Bytes}
 }
 
 // LogLine is one audit entry, worded as `agentyard log` words it.

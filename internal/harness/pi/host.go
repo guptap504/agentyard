@@ -28,6 +28,8 @@ func hostInstall() *harness.HostInstall {
 		Link:      "pi",
 		Exact:     true,
 		SignIn:    "agents reuse this account's pi login (pi auth login <provider>, once), or set auth: { pi: { api_key: keychain:<service> } }",
+		Download:  filepath.Join(filepath.Dir(HostDir), "*download*"), // the scripts download to download*, or <name>.download
+		Package:   harness.PackageURL(Build, Version),
 	}
 }
 

@@ -19,11 +19,18 @@ import (
 	"strings"
 
 	"github.com/ulikunitz/xz"
+
+	"github.com/guptap504/agentyard/internal/progress"
 )
 
 // fetch downloads a into a temporary file in dir and checks its SHA-256
-// against the pin. The caller removes the file.
-func fetch(ctx context.Context, c *http.Client, a asset, dir string) (string, error) {
+// against the pin, counting its bytes on cnt (nil: not counted), which it
+// ends. The caller removes the file.
+func fetch(ctx context.Context, c *http.Client, a asset, dir string, cnt *progress.Counter) (string, error) {
+	if cnt == nil {
+		cnt = (*progress.Reporter)(nil).Bytes("", "", 0, nil)
+	}
+	defer cnt.Done()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
@@ -39,12 +46,15 @@ func fetch(ctx context.Context, c *http.Client, a asset, dir string) (string, er
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("downloading %s: %s", a.URL, resp.Status)
 	}
+	if resp.ContentLength > 0 {
+		cnt.SetTotal(resp.ContentLength) // the server's word over the pin's rounded size
+	}
 	f, err := os.CreateTemp(dir, "download-*")
 	if err != nil {
 		return "", err
 	}
 	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(f, h), resp.Body)
+	_, err = io.Copy(io.MultiWriter(f, h, cnt), resp.Body)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -52,6 +62,7 @@ func fetch(ctx context.Context, c *http.Client, a asset, dir string) (string, er
 		os.Remove(f.Name())
 		return "", fmt.Errorf("downloading %s: %w", a.URL, err)
 	}
+	cnt.SetTotal(cnt.Progress().Done) // all of it: whatever size was expected
 	if got := hex.EncodeToString(h.Sum(nil)); got != a.SHA {
 		os.Remove(f.Name())
 		return "", fmt.Errorf("%s isn't the file agentyard pins: its SHA-256 is %s, not %s", a.URL, got, a.SHA)

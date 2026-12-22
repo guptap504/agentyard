@@ -144,6 +144,12 @@ func (s *Service) autostart() {
 	ctx, cancel := context.WithTimeout(s.ctx, limit)
 	defer cancel()
 	ctx = progress.With(ctx, progress.NewReporter(progress.SinkFunc(func(e progress.Event) {
+		// The steps (and a download's bytes, as they arrive) go out as
+		// "progress", for the setup bar; a new step also in the snapshot.
+		s.emit("progress", eventOf(e))
+		if e.Tick() {
+			return
+		}
 		s.mu.Lock()
 		s.daemonSetup = e.Msg
 		s.mu.Unlock()

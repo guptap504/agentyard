@@ -7,15 +7,19 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+
+	"github.com/guptap504/agentyard/internal/progress"
 )
 
 // Pull writes image's flattened filesystem (for linux/arch, whiteouts
@@ -31,20 +35,26 @@ func Pull(ctx context.Context, image, arch, dir string, log func(string)) error 
 	if err != nil {
 		return err
 	}
-	img, err := remote.Image(ref, remote.WithContext(ctx), remote.WithPlatform(v1.Platform{OS: "linux", Architecture: arch}))
+	// The layers' bytes are counted as they arrive, against their sizes in
+	// the manifest (the progress reporter in ctx shows them).
+	ct := &countingTransport{base: remote.DefaultTransport}
+	img, err := remote.Image(ref, remote.WithContext(ctx), remote.WithPlatform(v1.Platform{OS: "linux", Architecture: arch}), remote.WithTransport(ct))
 	if err != nil {
 		return fmt.Errorf("pulling %s: %w", image, err)
 	}
+	dg, _ := img.Digest()
+	ls, _ := img.Layers()
+	var size int64
+	for _, l := range ls {
+		n, _ := l.Size()
+		size += n
+	}
 	if log != nil {
-		dg, _ := img.Digest()
-		ls, _ := img.Layers()
-		var size int64
-		for _, l := range ls {
-			n, _ := l.Size()
-			size += n
-		}
 		log(fmt.Sprintf("pulling %s (%s, %d layers, %d MB)", image, dg, len(ls), size>>20))
 	}
+	cnt := progress.From(ctx).Bytes(progress.StepTemplateStep, "pulling "+image, size, nil)
+	ct.count.Store(cnt)
+	defer cnt.Done()
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
@@ -66,6 +76,35 @@ func Pull(ctx context.Context, image, arch, dir string, log func(string)) error 
 		log(fmt.Sprintf("unpacked %d entries (%d device nodes and fifos skipped)", n, skipped))
 	}
 	return nil
+}
+
+// countingTransport counts the response bytes of the requests it makes,
+// once count is set (the layers: the manifests come before).
+type countingTransport struct {
+	base  http.RoundTripper
+	count atomic.Pointer[progress.Counter]
+}
+
+func (t *countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(r)
+	if err != nil || resp.Body == nil {
+		return resp, err
+	}
+	if c := t.count.Load(); c != nil {
+		resp.Body = countingBody{resp.Body, c}
+	}
+	return resp, nil
+}
+
+type countingBody struct {
+	io.ReadCloser
+	c *progress.Counter
+}
+
+func (b countingBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.c.Add(int64(n))
+	return n, err
 }
 
 func extract(ctx context.Context, tr *tar.Reader, root *os.Root) (n, skipped int, err error) {

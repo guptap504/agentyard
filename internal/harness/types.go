@@ -176,6 +176,23 @@ type HostInstall struct {
 	// SignIn is what setup says about signing in once it has installed
 	// it ("": log in once in an agent's window).
 	SignIn string
+	// Download is where the install downloads its package to, a glob
+	// under the user's home ("": not known, as with an installer that
+	// picks its own place): setup counts the bytes landing there, so the
+	// install shows how far its download is.
+	Download string
+	// Package is the URL of the package it downloads on a platform
+	// (GOOS/GOARCH; "" for none): setup asks the server for its size, so
+	// the count has a total.
+	Package func(platform string) string
+}
+
+// PackageURL is Package for an adapter's pinned artifacts.
+func PackageURL(artifact func(version, platform string) (Artifact, bool), version string) func(string) string {
+	return func(platform string) string {
+		a, _ := artifact(version, platform)
+		return a.URL
+	}
 }
 
 // --- Configure ---

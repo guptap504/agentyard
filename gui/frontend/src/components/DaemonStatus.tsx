@@ -1,7 +1,10 @@
 import { AlertTriangle, Loader2, Pause, Play, Power, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Svc } from "@/lib/api";
+import { Progress } from "@/components/ui/progress";
+import { Svc, type ProgressEvent } from "@/lib/api";
+import { isTick } from "@/lib/download";
+import { Download } from "./Download";
 import { act } from "@/lib/act";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -13,6 +16,7 @@ import { UpdateIcon } from "@/components/icons";
 // wrong with it, and what you can do about it.
 export function DaemonStatus() {
   const snap = useStore((s) => s.snap);
+  const setupStep = useStore((s) => (s.snap?.daemon_starting ? lastSetup(s.progress) : null));
   const d = snap?.daemon;
   const paused = snap?.paused;
   const pausedAll = !!paused?.all;
@@ -48,6 +52,17 @@ export function DaemonStatus() {
         </div>
       )}
       {snap?.error && !snap.daemon_start_error && !snap.daemon_starting && <p className="break-words text-red-300">{snap.error}</p>}
+      {snap?.daemon_starting && setupStep && (
+        <div className="rounded-md border border-border/60 bg-sidebar-accent/40 p-2">
+          {isTick(setupStep) ? (
+            <Download e={setupStep} />
+          ) : (
+            <Progress value={null} aria-label={setupStep.msg} className="gap-1">
+              <span className="min-w-0 truncate text-xs">Setting up: {setupStep.msg}</span>
+            </Progress>
+          )}
+        </div>
+      )}
       {pausedAll && (
         <div className="flex items-center gap-1.5 rounded-md bg-sky-500/15 px-2 py-1 text-sky-200">
           <Pause className="size-3.5" /> Delivery paused
@@ -125,6 +140,16 @@ export function DaemonStatus() {
       </DropdownMenu>
     </div>
   );
+}
+
+// lastSetup is the step setup is on while the daemon's first start sets
+// this machine up (its download's latest tick, if it counts bytes).
+function lastSetup(all: ProgressEvent[]): ProgressEvent | null {
+  for (let i = all.length - 1; i >= 0; i--) {
+    const e = all[i];
+    if (e.agent === "setup" && e.op === "setup") return e.status === "start" || isTick(e) ? e : null;
+  }
+  return null;
 }
 
 function since(t: string | undefined): string {

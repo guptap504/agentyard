@@ -5,6 +5,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { cn } from "@/lib/utils";
 import { Svc, type LogLine, type ProgressEvent } from "@/lib/api";
 import { agents, useStore } from "@/lib/store";
+import { isTick } from "@/lib/download";
 import { TopNav } from "@/components/TopNav";
 import activityArt from "@/assets/illustrations/activity.webp";
 
@@ -49,7 +50,7 @@ export function Activity() {
 
 function Live({ only }: { only: string }) {
   const all = useStore((s) => s.progress);
-  const evs = useMemo(() => all.filter((e) => (!only || e.agent === only) && e.step !== "template.output").slice(-400), [all, only]);
+  const evs = useMemo(() => all.filter((e) => (!only || e.agent === only) && e.step !== "template.output" && !isTick(e)).slice(-400), [all, only]);
   const end = useRef<HTMLDivElement>(null);
   // Follow each new event: by the last one, since once the log is full
   // its length stays the same.

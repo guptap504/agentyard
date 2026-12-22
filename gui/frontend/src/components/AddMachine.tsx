@@ -12,6 +12,8 @@ import { cn } from "@/lib/utils";
 import { Svc, errText, on, type Machine, type ProgressEvent, type SSHTarget } from "@/lib/api";
 import { set, useStore } from "@/lib/store";
 import { CodeBox, ErrorBox, Note, Row } from "./fields";
+import { isTick, withRate } from "@/lib/download";
+import { Download } from "./Download";
 import { MachineBody } from "./HostSheet";
 
 type Phase = "form" | "running" | "failed" | "done";
@@ -21,6 +23,7 @@ interface Step {
   status: string;
   msg: string;
   elapsed: number;
+  dl?: ProgressEvent; // its download's latest tick, while it downloads
 }
 
 // nameOf turns an ssh host into a machine name: lower case letters,
@@ -97,10 +100,13 @@ export function AddMachine() {
     setNow(Date.now());
     const off = on<ProgressEvent>("host-progress", (e) => {
       if (e.agent !== n) return;
+      const ev = withRate(e);
       setSteps((prev) => {
         const next = [...prev];
         const i = next.findIndex((s) => s.step === e.step);
-        const s = { step: e.step, status: e.status, msg: e.msg, elapsed: e.elapsed_ms };
+        const s: Step = isTick(ev)
+          ? { ...(i < 0 ? { step: e.step, status: "start", msg: e.msg, elapsed: 0 } : next[i]), dl: ev }
+          : { step: e.step, status: e.status, msg: e.msg, elapsed: e.elapsed_ms };
         if (i < 0) next.push(s);
         else next[i] = s;
         return next;
@@ -211,10 +217,13 @@ export function AddMachine() {
                   </li>
                 )}
                 {steps.map((s) => (
-                  <li key={s.step} className="flex items-start gap-2 text-sm">
-                    <StepIcon status={s.status} live={phase === "running"} />
-                    <span className={cn("min-w-0 flex-1 select-text", s.status === "fail" && "text-red-700 dark:text-red-300")}>{s.msg}</span>
-                    {s.elapsed > 900 && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{fmtMs(s.elapsed)}</span>}
+                  <li key={s.step} className="text-sm">
+                    <div className="flex items-start gap-2">
+                      <StepIcon status={s.status} live={phase === "running"} />
+                      <span className={cn("min-w-0 flex-1 select-text", s.status === "fail" && "text-red-700 dark:text-red-300")}>{s.msg}</span>
+                      {s.elapsed > 900 && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{fmtMs(s.elapsed)}</span>}
+                    </div>
+                    {s.dl && phase === "running" && <Download e={s.dl} className="mt-1 pl-6" />}
                   </li>
                 ))}
                 {phase === "running" && began > 0 && <li className="pt-1 text-xs text-muted-foreground tabular-nums">{fmtMs(now - began)} so far</li>}

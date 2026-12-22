@@ -296,9 +296,9 @@ func TestHookTimeLimits(t *testing.T) {
 		if took > 550*time.Millisecond {
 			t.Errorf("took %s", took)
 		}
-		if got := b.hookEvents(); !slices.Equal(got, []string{"Stop"}) {
-			t.Errorf("broker got %v: the event still counts without its input", got)
-		}
+		// The hook doesn't wait for the broker to record the event: wait
+		// for it here (a loaded machine can take a moment).
+		waitFor(t, "the event, without its input", func() bool { return slices.Equal(b.hookEvents(), []string{"Stop"}) })
 	})
 }
 

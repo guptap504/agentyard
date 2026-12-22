@@ -128,6 +128,12 @@ func (d *lifeDaemon) Shutdown() { d.record("shutdown") }
 // once StartDaemon has been called (the autostart path).
 func serveLife(t *testing.T, f *fixture) (*lifeDaemon, *int) {
 	t.Helper()
+	// The fake daemon says its pid is 42, which is no process of its: down
+	// mustn't wait for whatever really has that pid here (on Linux, often a
+	// kernel thread that never exits).
+	was := processAlive
+	processAlive = func(pid int) bool { return pid != 42 && was(pid) }
+	t.Cleanup(func() { processAlive = was })
 	dir, err := os.MkdirTemp("", "smlc")
 	if err != nil {
 		t.Fatal(err)

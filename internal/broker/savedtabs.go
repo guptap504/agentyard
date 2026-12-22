@@ -16,6 +16,8 @@ package broker
 // Windows are named by Rex's IDs, never by label: two tabs may share one.
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -25,6 +27,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
@@ -336,6 +339,8 @@ func (b *Broker) reopenSpec(s *spec.Spec, host bool, t savedTab, specWins []conf
 			strings.TrimPrefix(spec.ReportDir, "PROMPT_COMMAND=")}
 	case runtime.GOOS != "windows":
 		w.Command = []string{"/bin/sh", "-c", `printf '%s\n' "$1"; exec "${SHELL:-/bin/sh}" -l`, "agentyard-tab", note}
+	default: // a host shell on Windows is PowerShell
+		w.Command = psNoteShell(note)
 	}
 	return w, " (it ran " + t.Command + ")"
 }
@@ -405,4 +410,17 @@ func isShell(prog string) bool {
 		return true
 	}
 	return false
+}
+
+// psNoteShell is a PowerShell that first prints note. The script is
+// passed encoded (-EncodedCommand: base64 of UTF-16LE), so nothing in the
+// note needs quoting for a command line.
+func psNoteShell(note string) []string {
+	script := "Write-Host '" + strings.ReplaceAll(note, "'", "''") + "'"
+	u := utf16.Encode([]rune(script))
+	b := make([]byte, 2*len(u))
+	for i, c := range u {
+		binary.LittleEndian.PutUint16(b[2*i:], c)
+	}
+	return []string{"powershell.exe", "-NoLogo", "-NoExit", "-EncodedCommand", base64.StdEncoding.EncodeToString(b)}
 }

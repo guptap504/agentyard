@@ -2,12 +2,15 @@ package broker
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -186,7 +189,7 @@ func TestTabsReopenedUnisolated(t *testing.T) {
 		t.Errorf("web reopened as %q", argv)
 	}
 	argv, _ = h.rex.BlockArgv(ws[2].Blocks[0])
-	if j := strings.Join(argv, " "); !strings.Contains(j, "this tab ran htop") || slices.Contains(argv, "htop") {
+	if j := strings.Join(argv, " ") + " " + decodedPS(argv); !strings.Contains(j, "this tab ran htop") || slices.Contains(argv, "htop") {
 		t.Errorf("top reopened as %q", j)
 	}
 }
@@ -213,5 +216,35 @@ func TestTabsForgottenWhenSessionClosed(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if got := labelsOf(windowsOf(t, h, be.session)); !slices.Equal(got, []string{"agent"}) {
 		t.Errorf("after the session was closed: %q", got)
+	}
+}
+
+// decodedPS is the script of a PowerShell -EncodedCommand in argv, or "".
+func decodedPS(argv []string) string {
+	i := slices.Index(argv, "-EncodedCommand")
+	if i < 0 || i+1 >= len(argv) {
+		return ""
+	}
+	b, err := base64.StdEncoding.DecodeString(argv[i+1])
+	if err != nil || len(b)%2 != 0 {
+		return ""
+	}
+	u := make([]uint16, len(b)/2)
+	for j := range u {
+		u[j] = binary.LittleEndian.Uint16(b[2*j:])
+	}
+	return string(utf16.Decode(u))
+}
+
+// psNoteShell's note survives quotes and every character a command line
+// would read.
+func TestPSNoteShell(t *testing.T) {
+	note := `agentyard: this tab ran npm run "dev" & echo it's $HOME | x`
+	argv := psNoteShell(note)
+	if argv[0] != "powershell.exe" || !slices.Contains(argv, "-NoExit") {
+		t.Fatalf("%q", argv)
+	}
+	if got, want := decodedPS(argv), "Write-Host '"+strings.ReplaceAll(note, "'", "''")+"'"; got != want {
+		t.Errorf("script %q, want %q", got, want)
 	}
 }

@@ -26,6 +26,7 @@ type serverRunner struct {
 	starts, stops   [][]string
 	pid, sessions   int
 	stopConflict    bool
+	failStop        bool
 	stoppedByServer bool
 }
 
@@ -52,6 +53,12 @@ func (r *serverRunner) Run(_ context.Context, args []string, _ []byte) ([]byte, 
 	}
 	if slices.Contains(args, "server.stop") {
 		r.stops = append(r.stops, args)
+		if !r.up {
+			return nil, &Error{Args: args, Err: errors.New("exit status 4"), Stderr: "Error: no Rex server is running at x, and autostart is disabled"}
+		}
+		if r.failStop {
+			return nil, &Error{Args: args, Err: errors.New("exit status 1"), Stderr: "Error: stop failed"}
+		}
 		if r.stopConflict {
 			return nil, &Error{Args: args, Code: "conflict", Err: errors.New("exit status 1"), Stderr: "Error: server in use (status=409 code=conflict)"}
 		}
@@ -407,5 +414,22 @@ func TestOwnStopAll(t *testing.T) {
 	o2 := New(WithRunner(r2), WithServer("unix:///tmp/x/rx.sock")).Own(home)
 	if ran, err := o2.StopAll(ctx); ran || err != nil || len(r2.stops) != 0 {
 		t.Errorf("another server: %v, %v, stops %d", ran, err, len(r2.stops))
+	}
+}
+
+// agentyard down's client and its daemon both stop the home's server: the
+// second one finds it gone, and that's a stop, not an error. A server that
+// still answers after a failed stop is an error.
+func TestOwnStopOfAStoppedServer(t *testing.T) {
+	ctx := context.Background()
+	home := ownHome(t)
+	r := &serverRunner{}
+	o := New(WithRunner(r), WithServer(rexhome.Addr(home))).Own(home)
+	if err := o.Stop(ctx, true); err != nil {
+		t.Errorf("stopping a server that's gone: %v", err)
+	}
+	r.set(func(r *serverRunner) { r.up, r.failStop = true, true })
+	if err := o.Stop(ctx, true); err == nil {
+		t.Error("a failed stop of a server that still runs said nothing")
 	}
 }

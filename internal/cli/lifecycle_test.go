@@ -374,3 +374,48 @@ func TestResetAndRollback(t *testing.T) {
 		t.Errorf("rollback of an unknown task: %d %q", code, f.err)
 	}
 }
+
+// A daemon that holds the home's lock but doesn't answer yet (starting)
+// or any more (exiting, after agentyard down) is waited for: no second one
+// is spawned to find the lock taken ("already running" in the log).
+func TestStartDaemonWaitsForAHeldDaemon(t *testing.T) {
+	dir := t.TempDir()
+	was := heldDaemon
+	t.Cleanup(func() { heldDaemon = was })
+	var spawned int
+	spawn := func(string, []string) (func() error, error) { spawned++; return func() error { select {} }, nil }
+
+	// Exiting: once its lock is free, this start spawns the next one.
+	gone := time.Now().Add(300 * time.Millisecond)
+	heldDaemon = func(string) bool { return time.Now().Before(gone) }
+	var answers bool
+	dial := func(context.Context, string) (registry.Source, error) {
+		if answers {
+			return nil, nil
+		}
+		if spawned > 0 {
+			answers = true
+		}
+		return nil, registry.ErrNoDaemon
+	}
+	if err := startDaemon(context.Background(), dir, "", spawn, dial); err != nil {
+		t.Fatal(err)
+	}
+	if spawned != 1 || time.Now().Before(gone) {
+		t.Errorf("spawned %d before the held daemon was gone", spawned)
+	}
+
+	// Starting: it answers meanwhile, and nothing is spawned.
+	spawned, answers = 0, false
+	start := time.Now()
+	heldDaemon = func(string) bool { return true }
+	dial = func(context.Context, string) (registry.Source, error) {
+		if time.Since(start) > 200*time.Millisecond {
+			return nil, nil
+		}
+		return nil, registry.ErrNoDaemon
+	}
+	if err := startDaemon(context.Background(), dir, "", spawn, dial); err != nil || spawned != 0 {
+		t.Errorf("err %v, spawned %d alongside a starting daemon", err, spawned)
+	}
+}

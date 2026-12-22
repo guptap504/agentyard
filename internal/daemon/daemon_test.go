@@ -22,14 +22,23 @@ import (
 
 func TestLockPID(t *testing.T) {
 	dir := t.TempDir()
+	if Held(dir) {
+		t.Error("held with no pid file")
+	}
 	unlock, err := lockPID(dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !Held(dir) || !Held(dir) {
+		t.Error("a taken lock isn't held (or Held took it)")
 	}
 	if _, err := lockPID(dir); err == nil || !strings.Contains(err.Error(), "already running") {
 		t.Errorf("second lock: %v", err)
 	}
 	unlock()
+	if Held(dir) {
+		t.Error("held after unlock")
+	}
 	if _, err := os.Stat(PIDFile(dir)); !os.IsNotExist(err) {
 		t.Errorf("pid file left: %v", err)
 	}

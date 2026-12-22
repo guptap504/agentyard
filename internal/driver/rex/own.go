@@ -419,10 +419,19 @@ func (o *Own) Check(ctx context.Context) {
 // Stop stops the server: with ifIdle, only if it holds no session and no
 // other client is connected (Rex's server.stop if_idle).
 func (o *Own) Stop(ctx context.Context, ifIdle bool) error {
+	pid := o.lastPID()
 	err := o.d.call(ctx, "server.stop", map[string]any{"if_idle": ifIdle}, nil)
 	var e *Error
 	if errors.As(err, &e) && e.Code == "conflict" {
 		return ErrInUse
+	}
+	// Another stop got there first (agentyard down's client and its daemon
+	// both stop it): one that no longer answers, and isn't running, is
+	// stopped.
+	if err != nil && ctx.Err() == nil {
+		if _, serr := o.status(ctx); serr != nil && (pid <= 0 || !o.alive(pid)) {
+			err = nil
+		}
 	}
 	if err == nil && o.own {
 		os.Remove(rexhome.InfoFile(o.home)) // nothing of it runs now

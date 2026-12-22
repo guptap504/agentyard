@@ -62,6 +62,9 @@ type Service struct {
 	daemonStarting bool
 	daemonStartErr string
 	daemonSetup    string // setup's current step, while it runs first
+	// stopping is set while Stop agentyard… runs: nothing the page asks
+	// for then may start a daemon (an agent it still shows running, say).
+	stopping atomic.Bool
 
 	upd      *updater
 	onUpdate func(UpdateInfo)            // the menus follow the updater (set before run)
@@ -404,18 +407,31 @@ func (s *Service) Log(after int64, limit int) ([]LogLine, error) {
 
 // Start starts agents (none: every resident one), the daemon first if
 // need be. It returns each agent's outcome.
+// errStopping is what an agent's start, stop, restart or opening answers
+// while Stop agentyard… runs (each would start a daemon again).
+var errStopping = errors.New("agentyard is stopping")
+
 func (s *Service) Start(agents []string) (map[string]string, error) {
+	if s.stopping.Load() {
+		return nil, errStopping
+	}
 	defer s.forceRefresh()
 	return s.b.Start(s.ctx, agents)
 }
 
 func (s *Service) Stop(agent string) error {
+	if s.stopping.Load() {
+		return errStopping
+	}
 	defer s.forceRefresh()
 	s.forget(agent)
 	return s.b.Stop(s.ctx, agent)
 }
 
 func (s *Service) Restart(agent string) error {
+	if s.stopping.Load() {
+		return errStopping
+	}
 	defer s.forceRefresh()
 	s.forget(agent)
 	return s.b.Restart(s.ctx, agent)
@@ -426,11 +442,15 @@ func (s *Service) Restart(agent string) error {
 // down), each step a "stopping" event, then the app quits. Agents on other
 // machines keep running.
 func (s *Service) StopAgentyard() error {
+	if !s.stopping.CompareAndSwap(false, true) {
+		return errStopping
+	}
 	s.mu.Lock()
 	s.targets = map[string]cli.Target{}
 	s.mu.Unlock()
 	err := s.b.Down(s.ctx, func(l string) { s.emit("stopping", l) })
 	if err != nil {
+		s.stopping.Store(false)
 		s.forceRefresh()
 		return err
 	}
@@ -706,6 +726,9 @@ func (s *Service) Remove(agent string) error {
 // Open opens an agent's session, starting the agent if it's stopped (its
 // "progress" events say how that goes), and lists its windows.
 func (s *Service) Open(agent string) (Target, error) {
+	if s.stopping.Load() {
+		return Target{}, errStopping
+	}
 	ctx, cancel := context.WithTimeout(s.ctx, 15*time.Minute)
 	defer cancel()
 	t, err := s.gui.Open(ctx, agent)
@@ -762,6 +785,9 @@ func windowsOf(ws []ui.Window, agentWin string) []Window {
 
 // NewShell opens a shell in the agent's VM and returns its window.
 func (s *Service) NewShell(agent string) (Window, error) {
+	if s.stopping.Load() {
+		return Window{}, errStopping
+	}
 	ctx, cancel := context.WithTimeout(s.ctx, time.Minute)
 	defer cancel()
 	id, err := s.gui.Shell(ctx, agent)

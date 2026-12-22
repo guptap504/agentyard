@@ -641,6 +641,21 @@ func (d *Daemon) defaultServer(ctx context.Context) string {
 	return ep
 }
 
+// Held reports whether a daemon holds dir's pid lock: one runs there,
+// answering, or not yet (it's starting) or no more (it's exiting).
+func Held(dir string) bool {
+	f, err := os.OpenFile(PIDFile(dir), os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if flock.TryLock(f) != nil {
+		return true
+	}
+	_ = flock.Unlock(f)
+	return false
+}
+
 // lockPID takes the pid file's flock, so one daemon runs per home.
 func lockPID(dir string) (func(), error) {
 	f, err := os.OpenFile(PIDFile(dir), os.O_RDWR|os.O_CREATE, 0o600)
@@ -650,7 +665,7 @@ func lockPID(dir string) (func(), error) {
 	if err := flock.TryLock(f); err != nil {
 		b, _ := os.ReadFile(PIDFile(dir))
 		f.Close()
-		return nil, fmt.Errorf("a agentyard daemon is already running for %s (pid %s)", dir, string(b))
+		return nil, fmt.Errorf("an agentyard daemon is already running for %s (pid %s)", dir, string(b))
 	}
 	_ = f.Truncate(0)
 	_, _ = f.WriteAt([]byte(fmt.Sprint(os.Getpid())), 0)

@@ -443,6 +443,12 @@ func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	// A daemon that holds the home's lock but doesn't answer is starting,
+	// or exiting (agentyard down, a restart): wait for it to answer or be
+	// gone, rather than start one that can only find it there.
+	if answered, err := waitHeldDaemon(ctx, dir, dial); answered || err != nil {
+		return err
+	}
 	args := []string{"daemon"}
 	if rexServer != "" {
 		args = append(args, "-S", rexServer)
@@ -472,6 +478,29 @@ func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile 
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// heldDaemon is daemon.Held: the tests replace it.
+var heldDaemon = daemon.Held
+
+// waitHeldDaemon waits, up to 20 s, while a daemon holds dir's lock
+// without answering; answered says it answered meanwhile.
+func waitHeldDaemon(ctx context.Context, dir string, dial func(context.Context, string) (registry.Source, error)) (answered bool, err error) {
+	deadline := time.Now().Add(20 * time.Second)
+	for heldDaemon(dir) {
+		if _, err := dial(ctx, dir); err == nil {
+			return true, nil
+		}
+		if time.Now().After(deadline) {
+			return false, fmt.Errorf("a daemon holds %s but hasn't answered for 20 s: see %s", daemon.PIDFile(dir), daemon.LogFile(dir))
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return false, nil
 }
 
 // exitReason is why a daemon that exited at start did: the last n lines it

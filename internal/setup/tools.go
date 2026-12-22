@@ -259,8 +259,8 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 		return versionWord(firstLine(string(out)))
 	}
 	usable := func(path, v string) bool {
-		if h.Exact && v != h.Version {
-			return false // another version, newer too: what agentyard relies on was checked on this one only
+		if h.SameLine && !onLine(v, h.Version) {
+			return false // another line, a newer one too: what agentyard relies on was checked on this one only
 		}
 		if in.MinVersion != "" && olderThan(v, in.MinVersion) {
 			return false
@@ -290,8 +290,8 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 		}
 		if !usable(target, v) {
 			why := fmt.Sprintf("is too old or lacks what agentyard needs (at least %s)", cmpOr(in.MinVersion, h.Version))
-			if h.Exact {
-				why = "isn't the " + h.Version + " agentyard pins (its hooks, config and plugins were checked on that one only)"
+			if h.SameLine {
+				why = "isn't " + releaseLine(h.Version) + ".x at or above the " + h.Version + " agentyard pins (its hooks, config and plugins were checked on that release line only)"
 			}
 			rep.Info(step, fmt.Sprintf("%s %s at %s %s: agentyard installs its own, for agents only", in.Label, v, p, why), nil)
 			continue
@@ -364,6 +364,27 @@ func versionWord(line string) string {
 
 // olderThan reports whether dotted version v is older than min (the parts
 // before any "-" compared as numbers; one that doesn't parse is older).
+// onLine reports whether v is on pin's release line: the same major.minor,
+// and not older than pin (2.6.7 and 2.6.6 for 2.6.6; not 2.7.0 or 2.6.5).
+func onLine(v, pin string) bool {
+	return releaseLine(v) != "" && releaseLine(v) == releaseLine(pin) && !olderThan(strings.TrimPrefix(v, "v"), pin)
+}
+
+// releaseLine is v's major.minor ("2.6" of "2.6.7-beta"; "" if it has none).
+func releaseLine(v string) string {
+	v, _, _ = strings.Cut(strings.TrimPrefix(v, "v"), "-")
+	parts := strings.Split(v, ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	for _, p := range parts[:2] {
+		if _, err := strconv.Atoi(p); err != nil {
+			return ""
+		}
+	}
+	return parts[0] + "." + parts[1]
+}
+
 func olderThan(v, min string) bool {
 	num := func(s string) []int {
 		s, _, _ = strings.Cut(s, "-")

@@ -167,12 +167,14 @@ type HostInstall struct {
 	// one the user has already that fails them is replaced by the pinned
 	// install (nil: any that runs --version).
 	Probe []string
-	// Exact: agentyard depends on this exact version (a hook trust hash,
-	// config keys or a plugin API checked only on it), so a binary the
-	// user has of any other version, newer included, isn't used: setup
-	// installs the pinned one beside it, and unisolated agents run that.
-	// Otherwise one at least Info.MinVersion is used.
-	Exact bool
+	// SameLine: agentyard depends on this version's release line (a hook
+	// trust hash, config keys or a plugin API checked only on it), so a
+	// binary the user has is used only on the pin's major.minor, at or
+	// above the pin (a patch release: OpenCode 2.6.7 for 2.6.6); another,
+	// a newer minor included, isn't: the pinned one is installed beside
+	// it, and unisolated agents run that. Otherwise one at least
+	// Info.MinVersion is used.
+	SameLine bool
 	// SignIn is what setup says about signing in once it has installed
 	// it ("": log in once in an agent's window).
 	SignIn string

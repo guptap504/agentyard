@@ -31,6 +31,10 @@ type Provider struct {
 	NoSignIn string
 	// NoKey says why its API key isn't reused ("" with Hosts: it is).
 	NoKey string
+	// Also are other providers (models.dev ids) whose models log in with
+	// this integration's login: OpenCode Go's opencode-go uses OpenCode
+	// Zen's opencode credential.
+	Also []string
 }
 
 // SignIn is one OpenCode sign-in method whose access token agentyard swaps
@@ -83,7 +87,7 @@ var Providers = []Provider{
 			// Copilot's own account lookup gets it.
 			Paths: map[string][]string{"api.github.com": {"/copilot_internal"}}, Prefix: "gho_",
 			Keep: []string{"apiEndpoint"}, TokenIsRefresh: true, Check: copilotCheck}}},
-	{ID: "opencode", Label: "OpenCode Zen", Env: "OPENCODE_API_KEY", Hosts: []string{"opencode.ai"},
+	{ID: "opencode", Label: "OpenCode Zen (and Go)", Env: "OPENCODE_API_KEY", Hosts: []string{"opencode.ai"}, Also: []string{"opencode-go"},
 		SignIns: []SignIn{{Method: "device", Label: "OpenCode sign-in", Hosts: []string{"opencode.ai"},
 			// The Console's token endpoint is on the same host: the token
 			// goes only to inference and the Console's API.
@@ -152,10 +156,11 @@ func consoleCheck(meta map[string]any) error {
 	return fmt.Errorf("it's a sign-in to another OpenCode Console (%s), whose host agentyard doesn't swap tokens for", s)
 }
 
-// providerByID is the provider with id, and whether agentyard knows it.
+// providerByID is the provider with id (or whose login id's models use,
+// Also), and whether agentyard knows it.
 func providerByID(id string) (Provider, bool) {
 	for _, p := range Providers {
-		if p.ID == id {
+		if p.ID == id || slices.Contains(p.Also, id) {
 			return p, true
 		}
 	}

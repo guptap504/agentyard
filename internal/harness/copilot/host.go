@@ -29,7 +29,7 @@ func hostInstall() *harness.HostInstall {
 		WinVia:    "the pinned build from GitHub's releases (sha256-checked)",
 		Local:     HostDir,
 		Link:      "copilot",
-		Exact:     true,
+		SameLine:  true,
 		SignIn:    "agents reuse this machine's Copilot login (copilot's /login, or gh auth login, once), or set auth: { copilot: { api_key: keychain:<service> } }",
 		Download:  filepath.Join(HostDir, "*download*"), // the scripts download to download*, or <name>.download
 		Package:   harness.PackageURL(Build, Version),

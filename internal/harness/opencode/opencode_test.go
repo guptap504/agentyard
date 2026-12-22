@@ -141,6 +141,18 @@ func TestProviders(t *testing.T) {
 	if c.Credentials[0].Account != "github-copilot" {
 		t.Errorf("default: %+v", c.Credentials)
 	}
+	// OpenCode Go's models use OpenCode Zen's login (OpenCode's opencode
+	// integration), sent only to opencode.ai.
+	logins := in.Auth.HostLogins
+	in.Auth.HostLogins = func() ([]harness.LoginMeta, error) {
+		return []harness.LoginMeta{{AuthMethod: "opencode", TokenType: "key"}}, nil
+	}
+	in.Model = "opencode-go/deepseek-v4-pro"
+	c, _ = Adapter{}.Configure(in)
+	if c.AuthMode != harness.AuthReuse || len(c.Credentials) != 1 || c.Credentials[0].Account != "opencode" || !slices.Equal(c.Egress, []string{"opencode.ai"}) || len(c.Warnings) != 0 {
+		t.Errorf("opencode-go: %s %q %q %+v %v", c.AuthMode, c.AuthNote, c.Warnings, c.Credentials, c.Egress)
+	}
+	in.Auth.HostLogins = logins
 	in.Model = "someone/x"
 	c, _ = Adapter{}.Configure(in)
 	if c.AuthMode != harness.AuthLogin || len(c.Credentials) != 0 || !strings.Contains(c.AuthNote, "logs in inside the agent") {

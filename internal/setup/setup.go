@@ -427,14 +427,14 @@ func EnsureHostHarness(ctx context.Context, o Options, rep *progress.Reporter, n
 	if ins.Host == nil {
 		return "", fmt.Errorf("%s has no host install", a.Info().Label)
 	}
-	// An exact pin is used only at that version: a link to another one
-	// (the user's own, or an older agentyard's pin) is looked at again.
-	exact := ins.Host.Exact
+	// A pinned line is used only on it: a link to another version (the
+	// user's own, or an older agentyard's pin) is looked at again.
+	line := ins.Host.SameLine
 	if m, ok := Load(o.Home); ok && m.HostHarnesses[name] != nil && fileExists(m.HostHarnesses[name].Path) &&
-		(!exact || m.HostHarnesses[name].Version == ins.Host.Version) {
+		(!line || onLine(m.HostHarnesses[name].Version, ins.Host.Version)) {
 		return m.HostHarnesses[name].Path, nil
 	}
-	if p := toolPath(o.GOOS, o.Home, ins.Host.Link); !exact && p != "" && fileExists(p) {
+	if p := toolPath(o.GOOS, o.Home, ins.Host.Link); !line && p != "" && fileExists(p) {
 		return p, nil
 	}
 	t, err := ensureHost(ctx, o, rep, true, a)

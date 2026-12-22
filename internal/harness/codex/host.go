@@ -27,7 +27,7 @@ func hostInstall() *harness.HostInstall {
 		WinVia:    "the pinned package from OpenAI's GitHub releases (sha256-checked)",
 		Local:     filepath.Join(HostDir, "bin"),
 		Link:      "codex",
-		Exact:     true,
+		SameLine:  true,
 		SignIn:    "agents reuse this account's Codex login (sign in with codex once, if you haven't), or set auth: { codex: { api_key: keychain:<service> } }",
 		Download:  filepath.Join(HostDir, "*download*"), // the scripts download to download*, or <name>.download
 		Package:   harness.PackageURL(Package, Version),

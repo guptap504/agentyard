@@ -30,8 +30,8 @@ func TestAdaptersSayEverything(t *testing.T) {
 			need("Install.Host.SignIn", ins.Host.SignIn)
 			// One rule for every adapter: a minimum that is the pin itself
 			// means agentyard depends on that exact version.
-			if exact := in.MinVersion != "" && in.MinVersion == ins.Host.Version; ins.Host.Exact != exact {
-				t.Errorf("%s: Install.Host.Exact is %v, but MinVersion %q and the host pin %q say %v", in.Name, ins.Host.Exact, in.MinVersion, ins.Host.Version, exact)
+			if line := in.MinVersion != "" && in.MinVersion == ins.Host.Version; ins.Host.SameLine != line {
+				t.Errorf("%s: Install.Host.SameLine is %v, but MinVersion %q and the host pin %q say %v", in.Name, ins.Host.SameLine, in.MinVersion, ins.Host.Version, line)
 			}
 		}
 		st := a.Status()

@@ -15,8 +15,9 @@ var HostDir = filepath.Join(".local", "share", "agentyard", "opencode-"+Version)
 // hostInstall is setup's install of OpenCode for agents with no isolation:
 // the pinned build for this OS and architecture, sha-checked, into HostDir
 // as the user. An OpenCode the user has already (on the PATH) is used
-// instead only when it's exactly Version (Exact: its plugin API is still
-// experimental); it runs with the agent's own
+// instead only when it's on Version's release line, a patch release at or
+// above it (SameLine: its plugin API is still experimental); it runs with
+// the agent's own
 // config and data dirs either way, never the user's.
 func hostInstall() *harness.HostInstall {
 	return &harness.HostInstall{
@@ -27,7 +28,7 @@ func hostInstall() *harness.HostInstall {
 		WinVia:    "the pinned build from OpenCode's GitHub release (sha256-checked)",
 		Local:     HostDir,
 		Link:      "opencode",
-		Exact:     true,
+		SameLine:  true,
 		SignIn:    "agents reuse the login your own OpenCode has for their model's provider, an API key or a sign-in (add one once with opencode auth login), or set auth: { opencode: { api_key: keychain:<service> } }; providers agentyard doesn't know sign in inside the agent (/connect)",
 		Download:  filepath.Join(HostDir, "*download*"), // the scripts download to download*, or <name>.download
 		Package:   harness.PackageURL(Build, Version),

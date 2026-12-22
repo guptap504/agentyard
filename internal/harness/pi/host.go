@@ -26,7 +26,7 @@ func hostInstall() *harness.HostInstall {
 		WinVia:    "the pinned build from pi's GitHub release (sha256-checked)",
 		Local:     HostDir,
 		Link:      "pi",
-		Exact:     true,
+		SameLine:  true,
 		SignIn:    "agents reuse this account's pi login (pi auth login <provider>, once), or set auth: { pi: { api_key: keychain:<service> } }",
 		Download:  filepath.Join(filepath.Dir(HostDir), "*download*"), // the scripts download to download*, or <name>.download
 		Package:   harness.PackageURL(Build, Version),

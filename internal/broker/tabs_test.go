@@ -5,9 +5,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/clock"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/driver/fake"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -535,5 +537,89 @@ func TestTabsChangedCue(t *testing.T) {
 	}
 	if n := cues("frontend"); n != 0 {
 		t.Errorf("frontend: %d cues", n)
+	}
+}
+
+// eagerClock runs the next n functions scheduled for now as soon as
+// they're scheduled, each in its own goroutine, and gives each a moment
+// before AfterFunc returns: the way a busy machine's scheduler may run one
+// before its caller's next line. Others wait for Advance.
+type eagerClock struct {
+	*clock.Fake
+	mu sync.Mutex
+	n  int
+}
+
+func (c *eagerClock) arm(n int) { c.mu.Lock(); c.n = n; c.mu.Unlock() }
+
+func (c *eagerClock) AfterFunc(d time.Duration, f func()) clock.Timer {
+	c.mu.Lock()
+	eager := d <= 0 && c.n > 0
+	if eager {
+		c.n--
+	}
+	c.mu.Unlock()
+	if !eager {
+		return c.Fake.AfterFunc(d, f)
+	}
+	done := make(chan struct{})
+	go func() { f(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(200 * time.Millisecond):
+	}
+	return c.Fake.AfterFunc(1000*time.Hour, func() {})
+}
+
+// The spec's windows open even when the start's tab opening runs at once:
+// it used to run before the start had recorded the agent's block, found
+// no session ("has no Rex session yet"), and opened none (seen on wtt).
+func TestSpecWindowsOpenWhenTabsRunFirst(t *testing.T) {
+	var mu sync.Mutex
+	var notes []string
+	ec := &eagerClock{}
+	h := newHarness(t, backendWith("windows: { mock: [sleep, infinity] }"), func(h *harness, c *Config) {
+		ec.Fake = h.clk
+		c.Clock = ec
+		c.Progress = progress.SinkFunc(func(e progress.Event) {
+			if e.Step == progress.StepTabs {
+				mu.Lock()
+				notes = append(notes, e.Msg)
+				mu.Unlock()
+			}
+		})
+	})
+	onLaunch := h.rex.OnLaunch
+	h.rex.OnLaunch = func(l fake.Launch) {
+		onLaunch(l)
+		if slices.Contains(l.Argv, "claude") {
+			ec.arm(2) // the session's tab seeding, then the start's tabs
+		}
+	}
+	h.up("backend")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var opened bool
+		for _, l := range h.rex.Launches() {
+			if l.Argv[1] == "window" && slices.Contains(l.Argv, "mock") {
+				opened = true
+			}
+		}
+		if opened {
+			break
+		}
+		if time.Now().After(deadline) {
+			mu.Lock()
+			defer mu.Unlock()
+			t.Fatalf("the spec's window never opened; tabs: %q", notes)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, n := range notes {
+		if strings.Contains(n, "no Rex session yet") {
+			t.Errorf("tabs: %q", n)
+		}
 	}
 }

@@ -116,6 +116,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	a.spawnPrint, a.spawned, a.createdAs = a.wantPrint, summarize(s), p.Instance.Labels[spec.LabelCreate]
 	a.block, a.badge, a.samples, a.stoppedByUser = blk, "", nil, false
 	b.byBlock[blk.ID] = a
+	b.openTabsLocked(a, s)
 	if a.ready == rep {
 		a.launched = true
 		if !a.sessionAt.IsZero() { // SessionStart beat the launch command
@@ -471,27 +472,31 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	waitFor := "; waiting for " + statusText(s, func(t hn.StatusText) string { return t.WaitingFor }, "its first sign of life") // a harness with no hook at launch: its first status
 	rep.Start(progress.StepHarness, launched+waitFor, map[string]any{"continue": cont, "task": task})
 	b.watch(a, blk.SessionID)
-	b.mu.Lock()
-	reopen := a.saved != nil && len(a.saved.Tabs) > 0
-	b.mu.Unlock()
-	if len(s.Windows) > 0 || reopen {
-		// The tabs its last run had (savedtabs.go), then the spec's other
-		// windows where the session lacks them: this start's, which may
-		// hold some back (repohold.go).
-		addr, wins := a.addr, s.Windows
-		b.clk.AfterFunc(0, func() {
-			b.reopenTabs(addr, wins)
-			if len(wins) == 0 {
-				return
-			}
-			if _, err := b.openWindows(addr, wins); err != nil {
-				b.mu.Lock()
-				b.note(addr, progress.OpTabs, progress.StepTabs, "couldn't open every window of the spec: "+err.Error(), map[string]any{"action": "failed"})
-				b.mu.Unlock()
-			}
-		})
-	}
 	return
+}
+
+// openTabsLocked opens, once the start has recorded the agent's block,
+// the tabs its last run had (savedtabs.go), then the spec's other windows
+// where the session lacks them: this start's, which may hold some back
+// (repohold.go). Opening them before the block was recorded found no
+// session ("has no Rex session yet"), and the spec's windows never
+// opened: seen on a busy 2-CPU host. b.mu is held.
+func (b *Broker) openTabsLocked(a *agent, s *spec.Spec) {
+	if len(s.Windows) == 0 && (a.saved == nil || len(a.saved.Tabs) == 0) {
+		return
+	}
+	addr, wins := a.addr, s.Windows
+	b.clk.AfterFunc(0, func() {
+		b.reopenTabs(addr, wins)
+		if len(wins) == 0 {
+			return
+		}
+		if _, err := b.openWindows(addr, wins); err != nil {
+			b.mu.Lock()
+			b.note(addr, progress.OpTabs, progress.StepTabs, "couldn't open every window of the spec: "+err.Error(), map[string]any{"action": "failed"})
+			b.mu.Unlock()
+		}
+	})
 }
 
 func labelsMatch(have, want map[string]string) bool {

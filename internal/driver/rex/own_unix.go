@@ -12,6 +12,9 @@ import (
 	"github.com/guptap504/agentyard/internal/rexhome"
 )
 
+// startRun is nil: rex server start detaches the server itself (setsid),
+// checked live on macOS and Linux.
+var startRun func(o *Own) (pid int, log string, err error)
 
 // processAlive reports whether pid runs.
 func processAlive(pid int) bool { return rexhome.Alive(pid) }

@@ -366,3 +366,46 @@ func TestOwnApp(t *testing.T) {
 		t.Errorf("unknown starter: %v, app %q", err, other.Info().App)
 	}
 }
+
+// StopAll (agentyard down, the uninstaller) stops the home's own server
+// whatever is in it, ends one that runs without answering, and touches
+// nothing when none runs, or when the server isn't the home's own.
+func TestOwnStopAll(t *testing.T) {
+	ctx := context.Background()
+	home := ownHome(t)
+	r := &serverRunner{sessions: 3}
+	o := New(WithRunner(r), WithServer(rexhome.Addr(home))).Own(home)
+	o.alive = func(int) bool { return false }
+	if _, err := o.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ran, err := o.StopAll(ctx); !ran || err != nil || r.up {
+		t.Fatalf("StopAll = %v, %v (up %v)", ran, err, r.up)
+	}
+	if len(r.stops) != 1 {
+		t.Errorf("stops %q", r.stops)
+	}
+	if ran, err := o.StopAll(ctx); ran || err != nil || len(r.stops) != 1 {
+		t.Errorf("none running: %v, %v, stops %d", ran, err, len(r.stops))
+	}
+
+	// Runs, doesn't answer: ended, if server.json's pid is still rex.
+	if _, err := o.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.set(func(r *serverRunner) { r.up = false })
+	var killed []int
+	o.alive = func(int) bool { return len(killed) == 0 }
+	o.ours = func(int, string) bool { return true }
+	o.kill = func(pid int) error { killed = append(killed, pid); return nil }
+	if ran, err := o.StopAll(ctx); !ran || err != nil || len(killed) != 1 {
+		t.Errorf("hung: %v, %v, killed %v", ran, err, killed)
+	}
+
+	// A server named with -S isn't the home's: left alone.
+	r2 := &serverRunner{up: true}
+	o2 := New(WithRunner(r2), WithServer("unix:///tmp/x/rx.sock")).Own(home)
+	if ran, err := o2.StopAll(ctx); ran || err != nil || len(r2.stops) != 0 {
+		t.Errorf("another server: %v, %v, stops %d", ran, err, len(r2.stops))
+	}
+}

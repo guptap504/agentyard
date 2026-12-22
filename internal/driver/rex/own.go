@@ -110,24 +110,36 @@ func (o *Own) Ensure(ctx context.Context) (bool, error) {
 			return false, err
 		}
 	}
-	args := append(o.d.global(), "server", "start", "--json")
-	if o.stateDir != "" {
-		args = append(args, "--state-dir", o.stateDir, "--config", o.config)
-	}
-	out, err := o.d.run.Run(ctx, args, nil)
-	if err != nil {
-		err = fmt.Errorf("starting the Rex server at %s (rex server start): %w", o.d.server, err)
-		o.down(err)
-		return false, err
-	}
 	var started struct {
 		PID     int    `json:"pid"`
 		Log     string `json:"log_path"`
 		Version string `json:"rex_version"`
 		Started bool   `json:"started"`
 	}
-	_ = json.Unmarshal(out, &started)
-	st, err := o.status(ctx)
+	if _, real := o.d.run.(execRunner); real && startRun != nil && o.own {
+		// Windows: agentyard starts rex server run itself, with a hidden
+		// console (own_windows.go).
+		pid, log, err := startRun(o)
+		if err != nil {
+			err = fmt.Errorf("starting the Rex server at %s (rex server run): %w", o.d.server, err)
+			o.down(err)
+			return false, err
+		}
+		started.PID, started.Log = pid, log
+	} else {
+		args := append(o.d.global(), "server", "start", "--json")
+		if o.stateDir != "" {
+			args = append(args, "--state-dir", o.stateDir, "--config", o.config)
+		}
+		out, err := o.d.run.Run(ctx, args, nil)
+		if err != nil {
+			err = fmt.Errorf("starting the Rex server at %s (rex server start): %w", o.d.server, err)
+			o.down(err)
+			return false, err
+		}
+		_ = json.Unmarshal(out, &started)
+	}
+	st, err := o.waitUp(ctx)
 	if err != nil {
 		err = fmt.Errorf("rex server start ran, but no server answers at %s: %w", o.d.server, err)
 		o.down(err)
@@ -162,6 +174,69 @@ func (o *Own) Ensure(ctx context.Context) (bool, error) {
 		o.Log.Info(what, "rex", o.d.server, "pid", st.PID, "state", o.stateDir)
 	}
 	return true, nil
+}
+
+// waitUp is the started server's status, once it answers (it may take a
+// moment to listen when agentyard started it itself).
+func (o *Own) waitUp(ctx context.Context) (ownStatus, error) {
+	var st ownStatus
+	var err error
+	for i := range 50 {
+		if st, err = o.status(ctx); err == nil || ctx.Err() != nil {
+			return st, err
+		}
+		if _, real := o.d.run.(execRunner); !real || startRun == nil {
+			return st, err // rex server start returns once it listens
+		}
+		time.Sleep(time.Duration(min(i+1, 5)) * 40 * time.Millisecond)
+	}
+	return st, err
+}
+
+// StopAll stops agentyard's own server whatever is in it (its sessions
+// are saved, as at any stop), and says whether one ran: one that answers
+// is asked to stop, one that runs without answering is ended. Never a
+// server agentyard doesn't run for this home.
+func (o *Own) StopAll(ctx context.Context) (bool, error) {
+	if !o.own {
+		return false, nil
+	}
+	pid := o.lastPID()
+	if st, err := o.status(ctx); err == nil {
+		if st.PID > 0 {
+			pid = st.PID
+		}
+		if err := o.Stop(ctx, false); err != nil {
+			return true, err
+		}
+		for range 50 { // so its files can go right after (Windows keeps a running program's)
+			if pid <= 0 || !o.alive(pid) || ctx.Err() != nil {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		return true, nil
+	}
+	defer os.Remove(rexhome.InfoFile(o.home))
+	if pid <= 0 || !o.alive(pid) || !o.ours(pid, o.stateDir) {
+		return false, nil // none runs
+	}
+	if err := o.kill(pid); err != nil {
+		return true, fmt.Errorf("agentyard's Rex server (pid %d) doesn't answer and couldn't be ended: %w", pid, err)
+	}
+	return true, nil
+}
+
+// lastPID is the pid server.json names (0: none).
+func (o *Own) lastPID() int {
+	var last struct {
+		PID int `json:"pid"`
+	}
+	b, err := os.ReadFile(rexhome.InfoFile(o.home))
+	if err != nil || json.Unmarshal(b, &last) != nil {
+		return 0
+	}
+	return last.PID
 }
 
 // clearHung stops a server process of this state dir that runs but hasn't

@@ -178,6 +178,10 @@ type HostInstall struct {
 	// SignIn is what setup says about signing in once it has installed
 	// it ("": log in once in an agent's window).
 	SignIn string
+	// Shares is what an agent running the user's own binary shares with
+	// them ("its login and settings"; "": only its login, each agent
+	// keeping its own settings and history).
+	Shares string
 	// Download is where the install downloads its package to, a glob
 	// under the user's home ("": not known, as with an installer that
 	// picks its own place): setup counts the bytes landing there, so the

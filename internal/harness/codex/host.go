@@ -16,8 +16,9 @@ var HostDir = filepath.Join(".local", "share", "agentyard", "codex-"+Version)
 // hostInstall is setup's install of Codex for agents with no isolation:
 // the pinned package for this OS and architecture, sha-checked, unpacked
 // into HostDir as the user. A codex the user has already (on the PATH) is
-// used instead only when it's exactly Version (Exact): the hooks' trust
-// hashes and config keys were checked on it, and a newer one may differ.
+// used instead only when it's on Version's release line (SameLine): the
+// hooks' trust hashes and config keys were checked on it, and a newer
+// minor version may differ.
 func hostInstall() *harness.HostInstall {
 	return &harness.HostInstall{
 		Version:   Version,

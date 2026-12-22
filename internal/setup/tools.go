@@ -303,7 +303,7 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 		if err := link(o.GOOS, o.Home, h.Link, target); err != nil {
 			return nil, err
 		}
-		rep.OK(step, in.Label+" "+v+", already installed at "+p+" (agents use your own "+in.Short+": its login and settings)", map[string]any{"path": target})
+		rep.OK(step, in.Label+" "+v+", already installed at "+p+" (agents use your own "+in.Short+": "+cmpOr(h.Shares, "its login, each agent with its own settings and history")+")", map[string]any{"path": target})
 		return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: p}, nil
 	}
 	if !install {

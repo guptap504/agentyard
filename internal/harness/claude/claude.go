@@ -161,6 +161,7 @@ cp -L "$HOME/.local/bin/claude" "$L/bin/claude"
 			WinVia:    "Anthropic's installer (claude.ai/install.ps1)",
 			Local:     filepath.Join(".local", "bin"),
 			Link:      "claude",
+			Shares:    "its login and settings",
 			SignIn:    "agents use this account's own Claude login: log in once in an agent's window (claude asks), or forward one from the machine you work on",
 		},
 	}, nil

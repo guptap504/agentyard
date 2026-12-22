@@ -53,7 +53,7 @@ func TestEnvFileHoldsPlaceholdersOnly(t *testing.T) {
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "env"))
 	got := string(b)
-	for _, want := range []string{"HTTPS_PROXY='http://127.0.0.1:4711'", "NODE_EXTRA_CA_CERTS='/s/ca.pem'", "unset ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN='sk-ant-oat01-smph-claude-access-token'", "unset NO_PROXY"} {
+	for _, want := range []string{"HTTPS_PROXY='http://127.0.0.1:4711'", "NODE_EXTRA_CA_CERTS='/s/ca.pem'", "unset ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN='sk-ant-oat01-smph-claude-access-token'", "NO_PROXY='localhost,127.0.0.1,::1'", "no_proxy='localhost,127.0.0.1,::1'", "unset HTTP_PROXY"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("env file lacks %q:\n%s", want, got)
 		}

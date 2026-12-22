@@ -36,6 +36,9 @@ type VM struct{}
 
 var _ driver.VM = VM{}
 
+// loopbackNoProxy is an unisolated agent's NO_PROXY: this machine only.
+const loopbackNoProxy = "localhost,127.0.0.1,::1"
+
 func (VM) Machine(_ context.Context, name string) (driver.Machine, error) {
 	return driver.Machine{Name: name, Exists: true, Running: true}, nil
 }
@@ -173,11 +176,17 @@ func (h Harness) swapEnv(ctx context.Context, s *spec.Spec, p *spec.Plan) (lines
 	// agent-sandbox.nix and nono settle on): Node's own fetch follows the
 	// proxy variables only with NODE_USE_ENV_PROXY (Node 24+); OpenSSL,
 	// curl, Python and Go read the bundle, which keeps the usual roots.
+	// NO_PROXY is this machine's loopback only, as in a container
+	// (spec/container.go): the user's own could let a harness API host
+	// skip the swap, and with none a Node harness sent plain HTTP to a
+	// local server (a dev server, a local model) through the proxy, which
+	// takes only CONNECT and answered 405.
 	lines = append(lines,
 		"HTTPS_PROXY="+shq(px.URL()), "https_proxy="+shq(px.URL()),
 		"NODE_USE_ENV_PROXY=1",
 		"NODE_EXTRA_CA_CERTS="+shq(px.CAFile()),
-		"unset NO_PROXY no_proxy HTTP_PROXY http_proxy ALL_PROXY all_proxy")
+		"NO_PROXY="+shq(loopbackNoProxy), "no_proxy="+shq(loopbackNoProxy),
+		"unset HTTP_PROXY http_proxy ALL_PROXY all_proxy")
 	if b, err := px.BundleFile(); err == nil {
 		for _, v := range []string{"SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"} {
 			lines = append(lines, v+"="+shq(b))

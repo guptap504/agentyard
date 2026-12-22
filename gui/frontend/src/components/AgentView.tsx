@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef } from "react";
-import { Loader2, MoreHorizontal, Play, Plus, RotateCw, X } from "lucide-react";
+import { FileCode, Loader2, MoreHorizontal, PenTool, Play, Plus, RotateCw, X } from "lucide-react";
 import { AgentWindowIcon, ShellIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -12,12 +12,13 @@ import { cn } from "@/lib/utils";
 import { dot, status, tone, toneText } from "@/lib/agents";
 import { act } from "@/lib/act";
 import { label, type Action } from "@/lib/keys";
-import { agent, closeWindow, newShell, openAgent, selectWindow, subtitle, unnamed, useStore } from "@/lib/store";
+import { agent, canEdit, closePane, closeWindow, newShell, openAgent, openPane, paneOpen, paneShown, selectWindow, subtitle, unnamed, useStore, type Pane } from "@/lib/store";
 import type { Agent, ProgressEvent } from "@/lib/api";
 import { agentActions, restartWithCare } from "./AgentMenu";
 import { TopNav } from "@/components/TopNav";
 import resting from "@/assets/illustrations/resting.webp";
-import { CanvasTab } from "./CanvasTab";
+import { PaneTabs } from "./CanvasTab";
+import { closeEditor } from "./EditorTab";
 import { PortsButton, TabProgress, progressText } from "./Ports";
 
 // AgentHeader is the bar above the terminal: the agent, its windows as
@@ -25,7 +26,9 @@ import { PortsButton, TabProgress, progressText } from "./Ports";
 export function AgentHeader({ name }: { name: string }) {
   const a = useStore((s) => agent(name, s));
   const wins = useStore((s) => s.windows[name]);
-  const active = useStore((s) => (s.canvas[name] ? "" : s.active[name]));
+  const active = useStore((s) => (paneShown(name, s) ? "" : s.active[name]));
+  const canvasOpen = useStore((s) => paneOpen(name, "canvas", s));
+  const editorOpen = useStore((s) => paneOpen(name, "editor", s));
   const tabs = useStore((s) => s.tabState[name]?.tabs);
   const seen = useStore((s) => s.bellsSeen[name]);
   if (!a) return null;
@@ -43,9 +46,10 @@ export function AgentHeader({ name }: { name: string }) {
         <span className={cn("text-xs", toneText[t])}>{status(a)}</span>
       </div>
       <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto [--wails-draggable:no-drag]">
-        {/* The canvas sits beside the agent's own tab, before the shells;
-            first when the agent has no window (it isn't running). */}
-        {!(wins ?? []).some((w) => w.agent) && <CanvasTab name={name} />}
+        {/* The canvas and editor, when open, sit beside the agent's own
+            tab, before the shells; first when the agent has no window (it
+            isn't running). */}
+        {!(wins ?? []).some((w) => w.agent) && <PaneTabs name={name} />}
         {(wins ?? []).map((w, i) => {
           const ti = info(w.id);
           const bell = !!ti && ti.bells > (seen?.[w.id] ?? ti.bells) && w.id !== active;
@@ -98,7 +102,7 @@ export function AgentHeader({ name }: { name: string }) {
                 )}
                 <TabProgress t={ti} />
               </div>
-              {w.agent && <CanvasTab name={name} />}
+              {w.agent && <PaneTabs name={name} />}
             </Fragment>
           );
         })}
@@ -130,6 +134,21 @@ export function AgentHeader({ name }: { name: string }) {
             <MoreHorizontal />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-56">
+            {a.kind !== "worker" && (
+              <>
+                <DropdownMenuItem onClick={() => togglePaneTab(name, "canvas")}>
+                  <PenTool />
+                  {canvasOpen ? "Close canvas" : "Open canvas"}
+                </DropdownMenuItem>
+                {canEdit(a) && (
+                  <DropdownMenuItem onClick={() => togglePaneTab(name, "editor")}>
+                    <FileCode />
+                    {editorOpen ? "Close editor" : "Open editor"}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+              </>
+            )}
             {agentActions(a, true).map((it, i) =>
               it === "-" ? (
                 <DropdownMenuSeparator key={i} />
@@ -146,6 +165,14 @@ export function AgentHeader({ name }: { name: string }) {
       </div>
     </div>
   );
+}
+
+// togglePaneTab is the ⋯ menu's and ⌘K's Open and Close for the canvas
+// and the editor: closing the editor asks first if a file isn't saved.
+export function togglePaneTab(name: string, p: Pane) {
+  if (!paneOpen(name, p)) openPane(name, p);
+  else if (p === "editor") closeEditor(name);
+  else closePane(name, p);
 }
 
 // PendingChanges is the bar under the header while the agent runs an

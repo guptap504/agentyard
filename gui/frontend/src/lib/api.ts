@@ -4,6 +4,8 @@ import { Events } from "@wailsio/runtime";
 import * as Svc from "../../bindings/github.com/guptap504/agentyard/gui/service";
 import type * as M from "../../bindings/github.com/guptap504/agentyard/gui/models";
 import type * as W from "../../bindings/github.com/guptap504/agentyard/internal/wire/models";
+import type * as C from "../../bindings/github.com/guptap504/agentyard/internal/control/models";
+import type * as F from "../../bindings/github.com/guptap504/agentyard/internal/projectfs/models";
 
 export { Svc };
 export type Agent = M.Agent;
@@ -28,6 +30,11 @@ export type TabInfo = W.TabInfo;
 export type Port = W.Port;
 export type Host = M.Host;
 export type SSHTarget = M.SSHTarget;
+export type FileEntry = F.Entry;
+export type FileList = F.List;
+export type FileStat = F.Stat;
+export type FileContent = F.File;
+export type FileWritten = C.FileWritten;
 
 // ProgressEvent is one daemon step (gui/types.go Event; pushed as
 // "progress", never returned by a call, so it isn't generated).

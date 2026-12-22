@@ -6,6 +6,7 @@ import { AppSidebar } from "@/components/AppSidebar";
 import { AgentHeader, NotRunning, PendingChanges, useOpenWhenRunning } from "@/components/AgentView";
 import { TermArea } from "@/components/TermArea";
 import { CanvasPane } from "@/components/CanvasTab";
+import { EditorPane } from "@/components/EditorTab";
 import { Palette } from "@/components/Palette";
 import { AgentSwitcher } from "@/components/AgentSwitcher";
 import { Shortcuts } from "@/components/Shortcuts";
@@ -23,7 +24,7 @@ import { Activity } from "@/views/Activity";
 import { Peers } from "@/views/Peers";
 import { Machines } from "@/views/Machines";
 import { AddMachine } from "@/components/AddMachine";
-import { agent, setSidebar, start, useStore } from "@/lib/store";
+import { agent, paneShown, setSidebar, start, useStore } from "@/lib/store";
 import { SidebarToggle } from "@/components/SidebarToggle";
 
 export default function App() {
@@ -37,8 +38,8 @@ export default function App() {
   const a = useStore((s) => (name ? agent(name, s) : undefined));
   const hasWindow = useStore((s) => !!(name && s.active[name]));
   useOpenWhenRunning(a);
-  const showCanvas = useStore((s) => !!(name && s.canvas[name])) && !!a;
-  const showTerm = view.kind === "agent" && !!a?.running && hasWindow && !showCanvas;
+  const pane = useStore((s) => (name && a ? paneShown(name, s) : ""));
+  const showTerm = view.kind === "agent" && !!a?.running && hasWindow && !pane;
 
   return (
     <TooltipProvider delay={400}>
@@ -57,8 +58,9 @@ export default function App() {
           <div className="relative min-h-0 flex-1">
             <TermArea visible={showTerm} />
             <Boundary name={view.kind === "agent" ? "agent view" : view.kind + " view"} key={view.kind}>
-              {view.kind === "agent" && a && showCanvas && <CanvasPane name={name} />}
-              {view.kind === "agent" && a && !showTerm && !showCanvas && <NotRunning name={name} />}
+              {view.kind === "agent" && a && pane === "canvas" && <CanvasPane name={name} />}
+              {view.kind === "agent" && a && pane === "editor" && <EditorPane name={name} />}
+              {view.kind === "agent" && a && !showTerm && !pane && <NotRunning name={name} />}
               {view.kind === "agent" && !a && <Home />}
               {view.kind === "home" && <Home />}
               {view.kind === "messages" && <Messages />}

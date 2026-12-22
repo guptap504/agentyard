@@ -198,11 +198,20 @@ export function shortcuts(): { title: string; items: { keys: string[]; text: str
       title: "Windows",
       items: [
         { keys: [label("window-0") + "–9"], text: "A window of this agent, by its place" },
-        { keys: k("next-window", "prev-window"), text: "Next, previous tab: the agent, its canvas, its shells" },
+        { keys: k("next-window", "prev-window"), text: "Next, previous tab: the agent, its canvas and editor (once opened), its shells" },
         { keys: k("new-shell"), text: "A new shell where the agent runs" },
-        { keys: k("close-window"), text: "Close the shell (the agent's own window stays)" },
-        { keys: k("find"), text: "Find in the window, its history too (Enter, Shift+Enter: next, previous)" },
+        { keys: k("close-window"), text: "Close the shell, the canvas (its drawing stays), or the editor's file (the agent's own window stays)" },
+        { keys: k("find"), text: "Find in the window, its history too (Enter, Shift+Enter: next, previous); in the editor, find and replace" },
         { keys: [isMac ? "⌘-click" : "Ctrl-click"], text: "Open a link in the browser" },
+      ],
+    },
+    {
+      title: "Canvas and editor",
+      items: [
+        { keys: [], text: "Open or close them from the agent's ⋯ menu, or " + label("palette") + " (Canvas: show/hide, Editor: show/hide)" },
+        { keys: [], text: "The canvas opens by itself when the agent draws on it" },
+        { keys: [isMac ? "⌘S" : "Ctrl+S"], text: "Save the file in the editor" },
+        { keys: [isMac ? "⌘/" : "Ctrl+/"], text: "Comment the line, in the editor" },
       ],
     },
     {

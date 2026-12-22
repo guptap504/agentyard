@@ -3,8 +3,10 @@ import { toast } from "sonner";
 import { Svc, on, type Task } from "@/lib/api";
 import { act } from "@/lib/act";
 import { actionOf, isTextEditKey, label, type Action } from "@/lib/keys";
+import { isMac } from "@/lib/platform";
 import { restartToUpdate, updateLine } from "./UpdateStatus";
 import { findInTerminal } from "./TermArea";
+import { editorCloseFile, editorFind } from "./EditorTab";
 import { stopAgentyard } from "./StopAgentyard";
 import {
   agents,
@@ -13,9 +15,10 @@ import {
   closeWindow,
   cycleAgent,
   cycleWindow,
+  closePane,
   getState,
-  hideCanvas,
   newShell,
+  paneShown,
   set,
   show,
   subscribe,
@@ -143,9 +146,12 @@ export function runAction(a: Action) {
     case "back":
       back();
       break;
-    case "find":
-      findInTerminal();
+    case "find": {
+      const v = getState().view;
+      if (v.kind === "agent" && paneShown(v.agent) === "editor") editorFind(v.agent);
+      else findInTerminal();
       break;
+    }
     case "new-shell": {
       const v = getState().view;
       const ag = v.kind === "agent" ? agents().find((x) => x.address === v.agent) : undefined;
@@ -157,8 +163,13 @@ export function runAction(a: Action) {
     case "close-window": {
       const v = getState().view;
       if (v.kind !== "agent") break;
-      if (getState().canvas[v.agent]) {
-        hideCanvas(v.agent); // closing the canvas tab goes back to the window
+      const pane = paneShown(v.agent);
+      if (pane === "canvas") {
+        closePane(v.agent, "canvas"); // the drawing stays; the window shows
+        break;
+      }
+      if (pane === "editor") {
+        editorCloseFile(v.agent); // its file on screen, else the editor
         break;
       }
       const id = getState().active[v.agent];
@@ -195,6 +206,9 @@ export function useShortcuts() {
     const onKey = (e: KeyboardEvent) => {
       const a = actionOf(e);
       if (!a || isTextEditKey(e)) return; // a text field's ⌘← is the field's
+      // In the editor, ⌘F is its own find and replace, and ⌘/ comments
+      // the line (Ctrl+Shift elsewhere: the app's).
+      if ((a === "find" || a === "shortcuts") && isMac && e.target instanceof Element && e.target.closest(".cm-editor")) return;
       e.preventDefault();
       e.stopPropagation();
       runAction(a);

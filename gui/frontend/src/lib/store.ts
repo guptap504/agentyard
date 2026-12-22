@@ -13,6 +13,12 @@ export type View =
   | { kind: "machines" }
   | { kind: "home" };
 
+// Pane is one of an agent's own tabs that isn't a window: its canvas or
+// its editor. Each is opened when you ask (or, the canvas, when the agent
+// draws on it), and closing it only hides it.
+export type Pane = "canvas" | "editor";
+export const PANES: Pane[] = ["canvas", "editor"];
+
 export interface Spot {
   agent: string;
   window: string; // window ID
@@ -25,7 +31,9 @@ export interface State {
   view: View;
   windows: Record<string, Win[]>; // open agents' windows
   active: Record<string, string>; // each open agent's window on screen
-  canvas: Record<string, boolean>; // agents whose canvas tab is on screen (in place of the window)
+  pane: Record<string, Pane | "">; // the pane on screen in place of the agent's window ("" = none)
+  panes: Record<string, Partial<Record<Pane, boolean>>>; // each agent's open panes; remembered across launches
+  editorDirty: Record<string, number>; // each agent's files open in its editor with unsaved changes
   opening: Record<string, boolean>; // Open in flight (may be starting it)
   openError: Record<string, string>;
   lastView: View | null; // the agent or page you were on before (⌘⌫: back)
@@ -49,6 +57,18 @@ export interface State {
 
 const MAX_PROGRESS = 600;
 
+// PANES_KEY keeps which panes each agent has open, by its address.
+const PANES_KEY = "agentyard.panes";
+
+function loadPanes(): State["panes"] {
+  try {
+    const v = JSON.parse(localStorage.getItem(PANES_KEY) ?? "{}");
+    return v && typeof v === "object" ? v : {};
+  } catch {
+    return {};
+  }
+}
+
 let state: State = {
   info: null,
   snap: null,
@@ -56,7 +76,9 @@ let state: State = {
   view: { kind: "home" },
   windows: {},
   active: {},
-  canvas: {},
+  pane: {},
+  panes: loadPanes(),
+  editorDirty: {},
   opening: {},
   openError: {},
   lastView: null,
@@ -159,7 +181,12 @@ export function start() {
     const v = state.view;
     if (v.kind === "agent" && !snap.error && !(snap.agents ?? []).some((a) => a.address === v.agent)) set({ view: { kind: "home" } });
   });
-  on<ProgressEvent>("progress", (raw) => set((s) => ({ progress: addProgress(s.progress, withRate(raw)) })));
+  on<ProgressEvent>("progress", (raw) => {
+    set((s) => ({ progress: addProgress(s.progress, withRate(raw)) }));
+    // The agent drew on its canvas: its tab opens, so you see it, but what
+    // you're looking at stays on screen.
+    if (raw.op === "canvas" && raw.agent && !paneOpen(raw.agent, "canvas")) openPane(raw.agent, "canvas", false);
+  });
   on<TermEnd>("term-end", (e) => windowEnded(e.agent, e.window));
   on<string>("windows-changed", (name) => windowsChanged(name));
   on<string>("tabstate-changed", (name) => tabStateChanged(name));
@@ -226,7 +253,7 @@ function forgetWindows(gone: string[]) {
 
 // remember keeps the view on screen as the one to go back to, when you
 // leave it for another agent or page: moving between one agent's tabs (its
-// windows, its canvas) isn't leaving it.
+// windows, its canvas, its editor) isn't leaving it.
 function remember(to: View) {
   if (!sameView(state.view, to)) set({ lastView: state.view });
 }
@@ -262,7 +289,7 @@ export async function openAgent(name: string, window?: string) {
 
 export function selectWindow(name: string, window: string) {
   remember({ kind: "agent", agent: name });
-  set((s) => ({ view: { kind: "agent", agent: name }, active: { ...s.active, [name]: window }, canvas: { ...s.canvas, [name]: false } }));
+  set((s) => ({ view: { kind: "agent", agent: name }, active: { ...s.active, [name]: window }, pane: { ...s.pane, [name]: "" } }));
   Svc.Viewing(name);
   seeBells(name);
 }
@@ -375,32 +402,93 @@ function sameView(a: View, b: View): boolean {
   return a.kind === b.kind && (a.kind !== "agent" || a.agent === (b as { agent: string }).agent);
 }
 
+// agentTabs is an agent's tabs in the header's order: its own window,
+// then its open panes ("pane:canvas", "pane:editor"), then its shells.
+// With no window of its own (it isn't running), the panes come first, and
+// with no windows at all, "" is its page (Start, or why it stopped).
+export function agentTabs(name: string, s: State = state): string[] {
+  const wins = s.windows[name] ?? [];
+  const panes = PANES.filter((p) => paneOpen(name, p, s)).map((p) => "pane:" + p);
+  const ids = wins.map((w) => w.id);
+  if (!wins.length) return ["", ...panes];
+  ids.splice(wins.findIndex((w) => w.agent) + 1, 0, ...panes);
+  return ids;
+}
+
 // cycleWindow moves to the next (+1) or previous (-1) tab of the agent on
-// screen, in the header's order: its canvas comes right after the agent's
-// own window (first, if it has none), then the shells.
+// screen, in the header's order (agentTabs).
 export function cycleWindow(dir: 1 | -1) {
   const v = state.view;
   if (v.kind !== "agent") return;
-  const wins = state.windows[v.agent] ?? [];
-  const tabs = wins.map((w) => w.id);
-  tabs.splice(wins.findIndex((w) => w.agent) + 1, 0, ""); // "": the canvas
-  const at = tabs.indexOf(state.canvas[v.agent] ? "" : state.active[v.agent]);
+  const tabs = agentTabs(v.agent);
+  const p = state.pane[v.agent];
+  const at = tabs.indexOf(p ? "pane:" + p : state.windows[v.agent]?.length ? state.active[v.agent] : "");
   if (at < 0 || tabs.length < 2) return;
   const next = tabs[(at + dir + tabs.length) % tabs.length];
-  if (next === "") showCanvas(v.agent);
+  if (next.startsWith("pane:")) showPane(v.agent, next.slice(5) as Pane);
+  else if (next === "") showPane(v.agent, "");
   else selectWindow(v.agent, next);
 }
 
-// showCanvas puts the agent's canvas on screen, in place of its window.
-export function showCanvas(name: string) {
-  remember({ kind: "agent", agent: name });
-  set((s) => ({ view: { kind: "agent", agent: name }, canvas: { ...s.canvas, [name]: true } }));
-  Svc.Viewing(name);
+// paneOpen says whether an agent has the pane open (a tab in its header).
+export function paneOpen(name: string, p: Pane, s: State = state): boolean {
+  return !!s.panes[name]?.[p];
 }
 
-// hideCanvas goes back from the agent's canvas to its window.
-export function hideCanvas(name: string) {
-  set((s) => ({ canvas: { ...s.canvas, [name]: false } }));
+// canEdit says whether an agent has a folder for the editor: a project's,
+// not an orchestrator's or a task's worker's.
+export function canEdit(a: Agent | undefined): boolean {
+  return !!a && a.kind === "project" && !!a.path;
+}
+
+function setPanes(name: string, p: Pane, on: boolean) {
+  set((s) => {
+    const mine = { ...(s.panes[name] ?? {}) };
+    if (on) mine[p] = true;
+    else delete mine[p];
+    const panes = { ...s.panes, [name]: mine };
+    if (!Object.keys(mine).length) delete panes[name];
+    return { panes };
+  });
+  localStorage.setItem(PANES_KEY, JSON.stringify(state.panes));
+}
+
+// openPane opens an agent's canvas or editor tab, and with show puts it
+// on screen.
+export function openPane(name: string, p: Pane, show = true) {
+  if (p === "editor" && agent(name) && !canEdit(agent(name))) return;
+  if (!paneOpen(name, p)) setPanes(name, p, true);
+  if (show) showPane(name, p);
+}
+
+// closePane closes the tab: the pane goes, its content stays (the canvas
+// is a file the daemon keeps; the editor's files are on disk). If it was
+// on screen, the agent's window shows.
+export function closePane(name: string, p: Pane) {
+  setPanes(name, p, false);
+  if (state.pane[name] === p) set((s) => ({ pane: { ...s.pane, [name]: "" } }));
+}
+
+// togglePane opens a closed pane (and shows it), or closes an open one:
+// the ⋯ menu's and ⌘K's Open/Close.
+export function togglePane(name: string, p: Pane) {
+  if (paneOpen(name, p)) closePane(name, p);
+  else openPane(name, p);
+}
+
+// showPane puts one of the agent's panes on screen in place of its window
+// ("" = its window, or its page if it has none).
+export function showPane(name: string, p: Pane | "") {
+  remember({ kind: "agent", agent: name });
+  set((s) => ({ view: { kind: "agent", agent: name }, pane: { ...s.pane, [name]: p } }));
+  Svc.Viewing(name);
+  if (p === "") seeBells(name);
+}
+
+// paneShown is the pane on screen for the agent, if it's open.
+export function paneShown(name: string, s: State = state): Pane | "" {
+  const p = s.pane[name];
+  return p && paneOpen(name, p, s) ? p : "";
 }
 
 export function windowAt(n: number) {
@@ -486,7 +574,7 @@ export function setTabState(name: string, ts: TabState) {
     return { tabState: { ...s.tabState, [name]: ts }, bellsSeen: { ...s.bellsSeen, [name]: seen } };
   });
   const v = state.view;
-  if (v.kind === "agent" && v.agent === name && !state.canvas[name]) seeBells(name);
+  if (v.kind === "agent" && v.agent === name && !paneShown(name)) seeBells(name);
 }
 
 // seeBells marks the bells of the agent's tab on screen as seen.

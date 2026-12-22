@@ -1,5 +1,7 @@
 import {
+  FileCode,
   Keyboard,
+  PenTool,
   Pause,
   Play,
   Power,
@@ -19,9 +21,10 @@ import {
 import { Svc } from "@/lib/api";
 import { act } from "@/lib/act";
 import { label } from "@/lib/keys";
-import { agents, getState, set, setSidebar, show, useStore } from "@/lib/store";
+import { agents, canEdit, getState, paneOpen, set, setSidebar, show, useStore } from "@/lib/store";
 import { PanelLeft } from "lucide-react";
 import { agentActions } from "./AgentMenu";
+import { togglePaneTab } from "./AgentView";
 import { checkUpdates } from "./Notify";
 import { restartToUpdate } from "./UpdateStatus";
 import { focusTerminal } from "./TermArea";
@@ -41,6 +44,8 @@ export function Palette() {
     view.kind === "agent"
       ? list.find((a) => a.address === view.agent)
       : undefined;
+  const canvasOpen = useStore((s) => !!here && paneOpen(here.address, "canvas", s));
+  const editorOpen = useStore((s) => !!here && paneOpen(here.address, "editor", s));
 
   const close = () => {
     set({ palette: false });
@@ -77,6 +82,16 @@ export function Palette() {
                     {it.keys && <CommandShortcut>{it.keys}</CommandShortcut>}
                   </CommandItem>
                 ))}
+              {here.kind !== "worker" && (
+                <CommandItem value={`${here.name} canvas show hide toggle open close whiteboard excalidraw draw`} onSelect={run(() => togglePaneTab(here.address, "canvas"))}>
+                  <PenTool /> Canvas: {canvasOpen ? "hide" : "show"}
+                </CommandItem>
+              )}
+              {canEdit(here) && (
+                <CommandItem value={`${here.name} editor show hide toggle open close code files edit`} onSelect={run(() => togglePaneTab(here.address, "editor"))}>
+                  <FileCode /> Editor: {editorOpen ? "hide" : "show"}
+                </CommandItem>
+              )}
             </CommandGroup>
           )}
           <CommandGroup heading="agentyard">

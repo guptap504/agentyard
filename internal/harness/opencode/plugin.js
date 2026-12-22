@@ -21,6 +21,14 @@ const KEY = "agentyard"
 
 const data = (r) => r?.data ?? r
 
+// errorText is a failed turn's error: its type and message.
+const errorText = (e) => {
+  if (!e || typeof e !== "object") return String(e ?? "")
+  const msg = e.message ?? e.data?.message ?? ""
+  const status = e.data?.statusCode ?? e.statusCode
+  return [e.type ?? e.name ?? e._tag, status ? "HTTP " + status : "", msg].filter(Boolean).join(": ")
+}
+
 // forget removes agentyard's logins from the agent's own database, all
 // but keep (OpenCode's API has no removal for plugins). Best effort.
 const forget = async (keep) => {
@@ -128,6 +136,7 @@ export default {
 
     // Signed in before anything else: the first prompt's turn needs it.
     const login = await signIn(ctx).catch((e) => "failed: " + String(e?.message ?? e))
+    const reused = login === "ok"
     report("start", { sessionID: SESSION, directory: ctx.location?.directory ?? "", login }).then((out) => answer(SESSION, out))
 
     ;(async () => {
@@ -151,7 +160,7 @@ export default {
             report(ev.type, { sessionID: sid, sub: sub(sid) })
             break
           case "session.execution.failed":
-            report(ev.type, { sessionID: sid, sub: sub(sid), error: String(d.error?.type ?? d.error?.message ?? d.error ?? "") })
+            report(ev.type, { sessionID: sid, sub: sub(sid), reused, error: errorText(d.error) })
             break
           case "permission.asked":
             report(ev.type, { sessionID: sid, sub: sub(sid), action: d.action ?? "", resources: d.resources ?? [] })

@@ -58,7 +58,7 @@ func (Adapter) Auth() harness.Auth {
 			Margin:      Margin,
 			Text: harness.LoginText{
 				Reusing:     "reusing the host OpenCode's login",
-				Renew:       "renewed whenever you use opencode on the host (an API key or a Copilot sign-in never expires)",
+				Renew:       "renewed whenever you use opencode on the host",
 				Stale:       "it expires soon and the host's OpenCode hasn't renewed it: use opencode on the host once (it renews its sign-ins as it runs), or set an api_key",
 				NoReuse:     "%w; or set auth: { opencode: { api_key: keychain:<service> } }, or { mode: login } to sign in inside the agent",
 				NoSource:    "%w: no OpenCode source configured",
@@ -123,6 +123,24 @@ type hookInput struct {
 	Tool      string `json:"tool"`
 	Status    string `json:"status"`
 	Error     string `json:"error"`
+	Reused    bool   `json:"reused"` // the turn used the host login agentyard's plugin gave OpenCode
+	Login     string `json:"login"`  // start: how the plugin's sign-in went ("ok", "failed: …", "")
+}
+
+// Refused is added to a failed turn's error when the provider refused the
+// reused host login: the agent can't renew it (it has no refresh token,
+// and any refresh OpenCode tries fails without touching the host's).
+const Refused = "the provider refused the host login this agent reuses; agentyard never refreshes it here: use opencode on the host (it renews its own sign-in), or sign in there again"
+
+// authError reports whether a failed turn's error is about the login.
+func authError(e string) bool {
+	e = strings.ToLower(e)
+	for _, w := range []string{"auth", "401", "403", "unauthori", "forbidden", "refresh", "token", "credential", "expired"} {
+		if strings.Contains(e, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // Translate turns one plugin event (event from the command line, "" for
@@ -140,6 +158,11 @@ func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []ha
 	switch event {
 	case "start":
 		ev.Kind, ev.Source = harness.SessionStart, "startup"
+		if strings.HasPrefix(in.Login, "failed") {
+			// (Reason too: the broker audits a start's and an error's.)
+			ev.Error = "agentyard's plugin couldn't sign OpenCode in with the reused host login (" + in.Login + ")"
+			ev.Reason = ev.Error
+		}
 	case "prompt":
 		ev.Kind, ev.Prompt = harness.PromptSubmitted, in.Text
 	case "session.execution.started":
@@ -163,6 +186,10 @@ func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []ha
 		ev.Kind = harness.Interrupted
 	case "session.execution.failed":
 		ev.Kind, ev.Error = harness.Error, in.Error
+		if in.Reused && authError(in.Error) {
+			ev.Error += ": " + Refused
+			ev.Reason = ev.Error
+		}
 	}
 	return event, raw, []harness.Event{ev}
 }

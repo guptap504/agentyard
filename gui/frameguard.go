@@ -8,9 +8,11 @@ package main
 //
 //   - /wails/ answers the app's own page only. The frame's requests carry
 //     Origin: null (an opaque origin can't make a same-origin request), and
-//     it can't add the x-wails-* headers the runtime always sends, not
-//     without a CORS preflight, which is refused here (no OPTIONS, and no
-//     Access-Control-Allow-* headers on these answers).
+//     it can't send the headers the runtime's own requests always have
+//     (pageHeaders), not without a CORS preflight, which is refused here
+//     (no OPTIONS, and no Access-Control-Allow-* headers on these answers).
+//     Wails itself adds x-wails-window-id and x-wails-window-name to every
+//     request a window makes, the frame's too, so those prove nothing.
 //   - The rest is the app's own files (scripts, styles, fonts): anyone in
 //     the webview may read them, so Access-Control-Allow-Origin: *, which
 //     an opaque origin needs to load module scripts and fonts at all.
@@ -19,6 +21,12 @@ import (
 	"net/http"
 	"strings"
 )
+
+// pageHeaders are what the Wails runtime sets on its own requests, and no
+// page can set without a preflight: x-wails-client-id on every call to
+// /wails/runtime (the chunks of a large one too), x-wails-stream-session
+// on every request to /wails/stream/.
+var pageHeaders = []string{"x-wails-client-id", "x-wails-stream-session"}
 
 // frameGuard is the asset server's middleware (see above).
 func frameGuard(next http.Handler) http.Handler {
@@ -49,8 +57,8 @@ func fromThePage(r *http.Request) bool {
 	case strings.HasPrefix(p, "/wails/eventpayload/"):
 		return true // an event's payload, fetched by a random id the page alone is told
 	}
-	for k := range r.Header {
-		if strings.HasPrefix(strings.ToLower(k), "x-wails-") {
+	for _, h := range pageHeaders {
+		if r.Header.Get(h) != "" {
 			return true
 		}
 	}

@@ -251,6 +251,7 @@ func (o *Own) status(ctx context.Context) (ownStatus, error) {
 }
 
 func (o *Own) up(st ownStatus) {
+	o.d.serverBack() // its subscriptions waiting for it look now
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.info.Up, o.info.Error, o.started = true, "", true

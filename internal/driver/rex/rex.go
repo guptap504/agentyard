@@ -114,6 +114,8 @@ type Driver struct {
 	sup       *Own                 // keeps the server running (the home's own server), or nil
 	exited    map[string]bool      // blocks whose child_exited was seen
 	instances map[string]bool      // every instance seen, so a restart is reported once
+	outage    *outage              // the server not answering, while subscriptions wait (outage.go)
+	wake      chan struct{}        // wakes outage's probe
 }
 
 type blockInfo struct {
@@ -149,6 +151,7 @@ func New(opts ...Option) *Driver {
 		labels:    map[string]string{},
 		exited:    map[string]bool{},
 		instances: map[string]bool{},
+		wake:      make(chan struct{}, 1),
 	}
 	for _, o := range opts {
 		o(d)

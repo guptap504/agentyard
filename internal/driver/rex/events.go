@@ -295,9 +295,10 @@ func (s *subscription) stop() {
 	s.cancel()
 }
 
-// reconnect waits for the server to answer again. Backoff starts short: a
-// restart takes well under a second.
-var reconnectBackoff = []time.Duration{50 * time.Millisecond, 100 * time.Millisecond, 250 * time.Millisecond, 500 * time.Millisecond, time.Second, 2 * time.Second}
+// reconnectBackoff is how long a subscription waits before reopening a
+// stream that failed while the server answers (the server's absence is
+// waited for in awaitServer, shared by all).
+var reconnectBackoff = probeBackoff[1:]
 
 func sleepCtx(ctx context.Context, d time.Duration) bool {
 	t := time.NewTimer(d)
@@ -352,16 +353,24 @@ func (d *Driver) Watch(ctx context.Context, sessionID string, fn func(driver.Eve
 					sub.stop()
 					return
 				}
-			} else if _, verr := d.view(sctx, sessionID); errors.Is(verr, ErrNoBlock) {
-				return // the server is back, without the session
 			}
 			if sctx.Err() != nil {
 				return
 			}
-			// The stream ended: the server went away. Reopen it on the same
-			// session ID once the server answers.
-			if !sleepCtx(sctx, reconnectBackoff[min(attempt, len(reconnectBackoff)-1)]) {
+			// The stream ended or failed: the server went away, most
+			// likely. Reopen it on the same session ID once the server
+			// answers (one wait for every subscription), unless it's back
+			// without the session.
+			if attempt > 0 && !sleepCtx(sctx, reconnectBackoff[min(attempt-1, len(reconnectBackoff)-1)]) {
+				return // failing while the server answers: back off
+			}
+			if !d.awaitServer(sctx, nil) {
 				return
+			}
+			if err != nil {
+				if _, verr := d.view(sctx, sessionID); errors.Is(verr, ErrNoBlock) {
+					return
+				}
 			}
 		}
 	}()
@@ -394,15 +403,6 @@ func (d *Driver) WatchServer(ctx context.Context, fn func(driver.Event)) (func()
 			if attempt == 0 {
 				started <- err
 				if err != nil {
-					return
-				}
-			}
-			if err != nil && !gone && sctx.Err() == nil {
-				gone = true
-				if sup := d.supervisor(); sup != nil {
-					sup.Poke() // look now: it may need starting again
-				}
-				if !sub.emit(fn, driver.Event{Kind: driver.EventServerGone}) {
 					return
 				}
 			}
@@ -440,7 +440,20 @@ func (d *Driver) WatchServer(ctx context.Context, fn func(driver.Event)) (func()
 			if sctx.Err() != nil {
 				return
 			}
-			if !sleepCtx(sctx, reconnectBackoff[min(attempt, len(reconnectBackoff)-1)]) {
+			if attempt > 0 && !sleepCtx(sctx, reconnectBackoff[min(attempt-1, len(reconnectBackoff)-1)]) {
+				return
+			}
+			serverGone := func() { // once per outage
+				if gone || sctx.Err() != nil {
+					return
+				}
+				gone = true
+				if sup := d.supervisor(); sup != nil {
+					sup.Poke() // look now: it may need starting again
+				}
+				sub.emit(fn, driver.Event{Kind: driver.EventServerGone})
+			}
+			if !d.awaitServer(sctx, serverGone) {
 				return
 			}
 		}

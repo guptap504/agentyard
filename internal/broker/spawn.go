@@ -658,6 +658,12 @@ func (b *Broker) onServerEvent(ev driver.Event) {
 			if a.watching == ev.SessionID {
 				a.watching = ""
 			}
+		case driver.EventServerGone:
+			// Once an outage: its events wait for the server, and a
+			// restart (the daemon starts it again) relaunches the harness.
+			if a.block.ID != "" {
+				b.note(a.addr, progress.OpRecover, progress.StepRecover, "its Rex server isn't answering: its tabs show nothing new until it's back (agentyard starts it again)", nil)
+			}
 		case driver.EventServerRestarted:
 			if a.watching != "" {
 				b.dropSession(a.watching) // every block came back as a plain shell

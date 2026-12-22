@@ -101,7 +101,7 @@ Start here
   add <path> [--name N] [--peer P]…  register a project folder; detects its toolchain (--no-detect skips);
                                      --harness {other} and --model M pick the coding agent
   peer <a> <b> [--one-way]           let a and b message each other (--one-way: only a → b)
-  open <project> [--no-focus]        the project's Rex session, its agent started if stopped; shown in Rex.app
+  open <project>                     its agent started if stopped, in its session (agentyard attach or the app shows it)
   attach <project> [--window W]      the agent's window in this terminal (kitty, Ghostty…), like tmux attach; ctrl-\ detaches;
                                      ctrl-] then n/p window, j/k agent, c new shell, g go to (--shell starts in a new shell)
   shell <project> [--host] [-- cmd]  a new window in the session: a shell (or cmd) in its VM; --host: a Mac shell

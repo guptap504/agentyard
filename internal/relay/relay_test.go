@@ -98,7 +98,8 @@ func TestRelayCarriesHooksEgressAndPorts(t *testing.T) {
 	guestSock := filepath.Join(dir, "g.sock")
 	proxy := fmt.Sprintf("127.0.0.1:%d", freePort(t))
 	hostPort := freePort(t)
-	go Guest(ctx, a, guestSock, proxy, nil)
+	guestDone := make(chan struct{})
+	go func() { Guest(ctx, a, guestSock, proxy, nil); close(guestDone) }()
 	h := Host{
 		Hook: func() (net.Conn, error) { return net.Dial("unix", agentSock) },
 		Egress: func(c net.Conn) {
@@ -133,6 +134,12 @@ func TestRelayCarriesHooksEgressAndPorts(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Serve didn't return when the guest went away")
+	}
+	// The guest's end returns too, before the next test swaps watchPorts.
+	select {
+	case <-guestDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Guest didn't return when its stream closed")
 	}
 	if _, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", hostPort)); err == nil {
 		t.Error("the port's listener outlived the relay")
@@ -205,7 +212,8 @@ func TestRelayPorts(t *testing.T) {
 
 	ctx := t.Context()
 	a, b := net.Pipe()
-	go GuestPorts(ctx, a, nil)
+	guestDone := make(chan struct{})
+	go func() { GuestPorts(ctx, a, nil); close(guestDone) }()
 	got := make(chan []driver.ListenPort, 4)
 	dials := make(chan func(int) (net.Conn, error), 4)
 	h := Host{OnPorts: func(ps []driver.ListenPort) { got <- ps }, Session: func(d func(int) (net.Conn, error)) { dials <- d }}
@@ -240,6 +248,11 @@ func TestRelayPorts(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Serve didn't return")
+	}
+	select {
+	case <-guestDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("GuestPorts didn't return when its stream closed")
 	}
 	if d := <-dials; d != nil {
 		t.Error("the session's dial outlived it")

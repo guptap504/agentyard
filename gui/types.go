@@ -219,13 +219,13 @@ type Settings struct {
 
 // Machine is what one machine offers an agent: the setup forms' choices.
 type Machine struct {
-	Host      string              `json:"host"` // "" = this machine
-	Platform  string              `json:"platform"`
-	OS        string              `json:"os"`        // darwin, linux or windows
-	Sandboxes []Sandbox           `json:"sandboxes"` // best first
-	Default   string              `json:"default"`   // the isolation an agent with none set gets
-	Logins    []Login             `json:"logins"`
-	Harnesses []Choice            `json:"harnesses"`
+	Host      string    `json:"host"` // "" = this machine
+	Platform  string    `json:"platform"`
+	OS        string    `json:"os"`        // darwin, linux or windows
+	Sandboxes []Sandbox `json:"sandboxes"` // best first
+	Default   string    `json:"default"`   // the isolation an agent with none set gets
+	Logins    []Login   `json:"logins"`
+	Harnesses []Choice  `json:"harnesses"`
 	// The harnesses: the one an agent with none set gets, the isolations
 	// each runs in, those whose login made in a sandbox is kept, the
 	// sandbox paths they reserve, and the default's project settings file.

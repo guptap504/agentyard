@@ -6,7 +6,7 @@ continue: ["--session" "ses_agentyard"]
 keep: []
 env: ["AGENTYARD_HARNESS=opencode" "OPENCODE_DISABLE_AUTOUPDATE=1" "OPENCODE_DISABLE_MODELS_FETCH=1" "OPENCODE_DISABLE_CLAUDE_CODE=1" "OPENCODE_DISABLE_FREE_MODELS=1"]
 egress: ["api.anthropic.com"]
-credential: {Env:ANTHROPIC_API_KEY Binding:opencode Hosts:[api.anthropic.com] Source:the Anthropic API key the host's own OpenCode keeps (its opencode.db); rewritten when it changes there File:/ay/secrets/opencode-access-token InVM:a placeholder in ANTHROPIC_API_KEY; the daemon's swap proxy swaps in the key on requests to api.anthropic.com Prefix:sk-ant-api03- InEnvFile:true HostLogin:true}
+credential: {Env:ANTHROPIC_API_KEY Binding:opencode Hosts:[api.anthropic.com] Source:the Anthropic API key the host's own OpenCode keeps (its opencode.db); rewritten when it changes there File:/ay/secrets/opencode-access-token InVM:a placeholder in ANTHROPIC_API_KEY; the daemon's swap proxy swaps in the key on requests to api.anthropic.com Prefix:sk-ant-api03- InEnvFile:true HostLogin:true Header: HeaderFormat: Paths:map[] Account:}
 --- /ay/state/web/opencode/config/opencode.json (keys; merged: update and sharing off, web search off, permissions, MCP servers (agentyard and the spec's), the claude-agent provider off)
 {
   "$schema": "https://opencode.ai/config.json",

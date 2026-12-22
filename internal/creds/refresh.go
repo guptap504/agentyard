@@ -2,6 +2,8 @@ package creds
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
@@ -27,6 +29,10 @@ type Status struct {
 	Stale bool
 	// LoginEnding: the host login itself ends within LoginWarn.
 	LoginEnding bool
+	// Account is the account this status is of, for a harness with one
+	// host login per account ("": its one login, or several accounts'
+	// combined: the earliest expiry, stale if any is).
+	Account string
 }
 
 // Refresher keeps the token file ahead of the token's expiry (§6 "8-hour
@@ -38,6 +44,11 @@ type Refresher struct {
 	Home   string
 	// Store is the login's files; nil is the default harness's.
 	Store *Store
+	// Accounts: with Store nil, check every account of the harness's
+	// host logins projected now (AccountsOf: StoreOf's, Store's base),
+	// each read with WithAccount, instead of one store.
+	Accounts   bool
+	AccountsOf *Store
 	// Margin is how long before expiry to look for a newer token; default
 	// 30 min.
 	Margin time.Duration
@@ -75,6 +86,9 @@ func (r *Refresher) margin() time.Duration {
 // expires within Margin. It reads the Source only then, since a Keychain
 // read can ask the user.
 func (r *Refresher) Check(ctx context.Context) (Status, error) {
+	if r.Accounts && r.Store == nil && r.AccountsOf != nil {
+		return r.checkAccounts(ctx)
+	}
 	now := r.now()
 	cur, ok, err := ReadMetaAt(r.store())
 	if err != nil {
@@ -129,6 +143,33 @@ func (r *Refresher) Run(ctx context.Context, onErr func(error)) {
 		case <-t.C:
 		}
 	}
+}
+
+// checkAccounts checks each projected account (accountStores), and says
+// of them all: the earliest expiry, refreshed, stale or ending if any is.
+// A failed account doesn't stop the others; the errors are joined.
+func (r *Refresher) checkAccounts(ctx context.Context) (Status, error) {
+	var all Status
+	var errs []error
+	for _, st := range accountStores(*r.AccountsOf) {
+		sub := *r
+		sub.Accounts, sub.Store = false, &st
+		s, err := sub.Check(WithAccount(ctx, st.Account))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", st.Account, err))
+			continue
+		}
+		if !s.Expires.IsZero() && (all.Expires.IsZero() || s.Expires.Before(all.Expires)) {
+			all.Expires, all.Account = s.Expires, st.Account
+		}
+		if !s.LoginEnds.IsZero() && (all.LoginEnds.IsZero() || s.LoginEnds.Before(all.LoginEnds)) {
+			all.LoginEnds = s.LoginEnds
+		}
+		all.Refreshed = all.Refreshed || s.Refreshed
+		all.Stale = all.Stale || s.Stale
+		all.LoginEnding = all.LoginEnding || s.LoginEnding
+	}
+	return all, errors.Join(errs...)
 }
 
 type staticSource struct{ l Login }

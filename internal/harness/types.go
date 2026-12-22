@@ -263,6 +263,13 @@ type AuthInput struct {
 	// projected for this harness (ok false: none known; nil: not asked),
 	// for a plan's warnings.
 	HostMeta func() (m LoginMeta, ok bool)
+	// HostLogins lists the non-secret part of every login the host's
+	// harness keeps, for a harness with one per account or provider
+	// (HostLogin.Accounts): what its Configure picks the agent's from
+	// (AuthMethod names the account). err says why the list couldn't be
+	// read (a locked database), distinct from an empty list; nil: not
+	// known here.
+	HostLogins func() ([]LoginMeta, error)
 	// Endpoint is the API endpoint auth.<harness>.endpoint names ("":
 	// the harness's own default or lookup), checked by Auth.Endpoint.
 	Endpoint string
@@ -417,6 +424,12 @@ type Credential struct {
 	// sent elsewhere on that host). A host not named here: any path.
 	// smolvm's swap can't limit paths: in a VM the plan warns instead.
 	Paths map[string][]string
+	// Account names which of the harness's host logins it holds, for a
+	// harness that keeps one per account or provider (HostLogin.Accounts):
+	// creds projects that account's login into a token file of its own
+	// (<Token>.<Account>), so agents on one machine may each reuse a
+	// different one. "": the harness's one host login.
+	Account string
 }
 
 // --- Render ---
@@ -474,6 +487,10 @@ type LoginMeta struct {
 	// API is the account's own API endpoint, for a harness whose service
 	// has one per account (HostLogin.Lookup finds it on the host).
 	API string `json:"agentyard_api,omitempty"`
+	// Fields are other non-secret fields of the login that the agent's
+	// own copy needs, as its adapter picks them (an OpenCode sign-in's
+	// method and metadata): never a token, a key or a refresh token.
+	Fields map[string]any `json:"agentyard_fields,omitempty"`
 }
 
 // Expires is when the access token expires (zero if unknown).
@@ -582,6 +599,20 @@ type HostLogin struct {
 	// returns are kept with the login's (nil: none). A failed lookup
 	// leaves the login as it is.
 	Lookup func(ctx context.Context, token string) (LoginMeta, error)
+	// Accounts lists the non-secret part of every login File holds, for a
+	// harness that keeps one per account or provider (OpenCode: one per
+	// provider), each named by its AuthMethod; nil: File holds one login.
+	// A store it can't read (locked, unreadable) is an error saying so,
+	// never an empty list.
+	Accounts func(path string) ([]LoginMeta, error)
+	// ReadAccount reads one account's login from File (or EnvFile's file)
+	// at path: the one a Credential.Account names. Required with
+	// Accounts. Like Parse, it never decodes a refresh token.
+	ReadAccount func(path, account string) (Login, error)
+	// Describe says which host login an agent reuses, from its non-secret
+	// fields ("reusing the host OpenCode's GitHub Copilot sign-in"), for
+	// the start's progress and status; nil: Text.Reusing. Never a secret.
+	Describe func(m LoginMeta) string
 }
 
 // Keychain is a macOS Keychain item.

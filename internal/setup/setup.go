@@ -293,6 +293,23 @@ func usePath(goos, home string) {
 // Load reads the manifest; ok is false when there is none, or it was made
 // for other pins, or one of its links is gone: setup needs to run.
 func Load(home string) (m Manifest, ok bool) {
+	return Options{Home: home}.load()
+}
+
+// load is Load with o's checks of this machine (KVM, the hypervisor,
+// symlinks), so a test's faked machine reads back as it was set up.
+func (o Options) load() (m Manifest, ok bool) {
+	o.GOOS = cmpOr(o.GOOS, runtime.GOOS)
+	if o.KVM == nil {
+		o.KVM = kvmAccess
+	}
+	if o.WHP == nil {
+		o.WHP = whpPresent
+	}
+	if o.Symlinks == nil {
+		o.Symlinks = canSymlink
+	}
+	home := o.Home
 	b, err := os.ReadFile(manifestFile(home))
 	if err != nil || json.Unmarshal(b, &m) != nil || m.Pins != pins() {
 		return m, false
@@ -309,10 +326,10 @@ func Load(home string) (m Manifest, ok bool) {
 	}
 	// A sandbox that has become usable (the admin step was taken) means
 	// setting up again, to install it and switch to it.
-	if m.Sandbox != SandboxSmolvm && runtime.GOOS == "linux" && kvmAccess() == KVMOK {
+	if m.Sandbox != SandboxSmolvm && o.GOOS == "linux" && o.KVM() == KVMOK {
 		return m, false
 	}
-	if m.Sandbox != SandboxSmolvm && m.Platform == "windows/amd64" && whpPresent() && canSymlink(Dir(home)) {
+	if m.Sandbox != SandboxSmolvm && m.Platform == "windows/amd64" && o.WHP() && o.Symlinks(Dir(home)) {
 		return m, false
 	}
 	// The admin step was taken for this home's runsc: set up again, to use
@@ -391,7 +408,7 @@ func Check(ctx context.Context, o Options, rep *progress.Reporter) (Manifest, er
 // none. It records it in the manifest and returns its path.
 func EnsureHostClaude(ctx context.Context, o Options, rep *progress.Reporter) (string, error) {
 	o.fill()
-	if m, ok := Load(o.Home); ok && m.Claude != nil && fileExists(m.Claude.Path) {
+	if m, ok := o.load(); ok && m.Claude != nil && fileExists(m.Claude.Path) {
 		return m.Claude.Path, nil
 	}
 	if p := toolPath(o.GOOS, o.Home, hostTool().Link); p != "" && fileExists(p) {
@@ -401,7 +418,7 @@ func EnsureHostClaude(ctx context.Context, o Options, rep *progress.Reporter) (s
 	if err != nil {
 		return "", err
 	}
-	if m, ok := Load(o.Home); ok {
+	if m, ok := o.load(); ok {
 		m.Claude = c
 		b, _ := json.MarshalIndent(m, "", "  ")
 		if err := writeFile(manifestFile(o.Home), append(b, '\n'), 0o644); err != nil {
@@ -432,7 +449,7 @@ func EnsureHostHarness(ctx context.Context, o Options, rep *progress.Reporter, n
 	// The pinned copy agentyard installed gives way to one of the user's
 	// own on the line once they have one (its version is looked at then).
 	line := ins.Host.SameLine
-	if m, ok := Load(o.Home); ok && m.HostHarnesses[name] != nil && fileExists(m.HostHarnesses[name].Path) &&
+	if m, ok := o.load(); ok && m.HostHarnesses[name] != nil && fileExists(m.HostHarnesses[name].Path) &&
 		(!line || onLine(m.HostHarnesses[name].Version, ins.Host.Version)) &&
 		!(line && m.HostHarnesses[name].Source == installedByAgentyard && hasOwn(o, a.Info().Binary, ins.Host.Local)) {
 		return m.HostHarnesses[name].Path, nil
@@ -444,7 +461,7 @@ func EnsureHostHarness(ctx context.Context, o Options, rep *progress.Reporter, n
 	if err != nil {
 		return "", err
 	}
-	if m, ok := Load(o.Home); ok {
+	if m, ok := o.load(); ok {
 		if m.HostHarnesses == nil {
 			m.HostHarnesses = map[string]*Tool{}
 		}
@@ -471,7 +488,7 @@ func HostBinary(o Options, name string) (string, error) {
 	if p, err := o.LookPath(in.Binary); err == nil {
 		return p, nil
 	}
-	if m, ok := Load(o.Home); ok {
+	if m, ok := o.load(); ok {
 		if t := m.HostHarnesses[in.Name]; t != nil && fileExists(t.Path) {
 			return t.Path, nil
 		}

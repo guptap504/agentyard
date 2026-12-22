@@ -524,7 +524,7 @@ func TestWindowsAdminSteps(t *testing.T) {
 		}
 		if p, err := EnsureHostHarness(context.Background(), m.o, m.rep(), "claude"); err != nil || len(m.installed) != 1 {
 			t.Errorf("an agent's Claude: %s %v %v", p, err, m.installed)
-		} else if man, _ := Load(m.o.Home); man.Claude == nil || !strings.HasSuffix(man.Claude.Path, filepath.Join(".local", "bin", "claude.exe")) {
+		} else if man, _ := m.o.load(); man.Claude == nil || !strings.HasSuffix(man.Claude.Path, filepath.Join(".local", "bin", "claude.exe")) {
 			t.Errorf("an agent's Claude: %+v", man.Claude)
 		}
 	}

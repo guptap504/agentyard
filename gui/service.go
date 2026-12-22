@@ -421,13 +421,24 @@ func (s *Service) Restart(agent string) error {
 	return s.b.Restart(s.ctx, agent)
 }
 
-// Down stops every agent, then the daemon.
-func (s *Service) Down() error {
-	defer s.forceRefresh()
+// StopAgentyard is the app's Stop agentyard…: every local agent with its
+// VM or sandbox, the daemon and agentyard's own Rex server (as agentyard
+// down), each step a "stopping" event, then the app quits. Agents on other
+// machines keep running.
+func (s *Service) StopAgentyard() error {
 	s.mu.Lock()
 	s.targets = map[string]cli.Target{}
 	s.mu.Unlock()
-	return s.b.Down(s.ctx)
+	err := s.b.Down(s.ctx, func(l string) { s.emit("stopping", l) })
+	if err != nil {
+		s.forceRefresh()
+		return err
+	}
+	s.emit("stopping", "agentyard stopped")
+	if s.app != nil {
+		go func() { time.Sleep(700 * time.Millisecond); s.app.Quit() }()
+	}
+	return nil
 }
 
 // RestartDaemon replaces the daemon with this agentyard's build; agents keep

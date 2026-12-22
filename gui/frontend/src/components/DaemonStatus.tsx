@@ -8,7 +8,7 @@ import { Download } from "./Download";
 import { act } from "@/lib/act";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import { confirmAction } from "./Confirm";
+import { stopAgentyard } from "./StopAgentyard";
 import { UpdateStatus, restartToUpdate, updateLine } from "./UpdateStatus";
 import { UpdateIcon } from "@/components/icons";
 
@@ -120,19 +120,8 @@ export function DaemonStatus() {
                   <DropdownMenuSeparator />
                 </>
               )}
-              <DropdownMenuItem
-                variant="destructive"
-                onClick={() =>
-                  confirmAction({
-                    title: "Stop everything?",
-                    body: "Every agent stops, then the daemon exits (agentyard down). Their state is kept; they resume when started again.",
-                    action: "Stop everything",
-                    danger: true,
-                    run: () => act("Stopping everything", () => Svc.Down(), () => "everything stopped"),
-                  })
-                }
-              >
-                <Power /> Stop everything
+              <DropdownMenuItem variant="destructive" onClick={stopAgentyard}>
+                <Power /> Stop agentyard…
               </DropdownMenuItem>
             </>
           )}

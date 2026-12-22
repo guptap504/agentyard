@@ -215,32 +215,18 @@ func waitUp(ctx context.Context, env Env, src registry.Source, agents []string) 
 	return nil
 }
 
-// runDown is `agentyard down`: stop every agent, then the daemon. It's the
-// only bulk stop.
+// runDown is `agentyard down`: stop every agent, then the daemon, then
+// agentyard's own Rex server (stopAgentyard, as the app's Stop agentyard…
+// and the uninstaller do). It's the only bulk stop.
 func runDown(ctx context.Context, args []string, env Env) error {
 	if len(args) > 0 {
 		return usagef("down takes no arguments: it stops every agent (agentyard stop <project> stops one)")
 	}
-	lc, _, err := env.daemon(ctx)
+	_, src, err := env.daemon(ctx)
 	if err != nil {
 		return err
 	}
-	res, err := lc.Down(ctx)
-	for _, a := range slices.Sorted(maps.Keys(res)) {
-		fmt.Fprintf(env.Stdout, "%s: %s\n", a, res[a])
-	}
-	if err != nil {
-		return err
-	}
-	// The daemon exits after answering.
-	for range 40 {
-		if _, err := env.Dial(ctx, env.dir()); errors.Is(err, registry.ErrNoDaemon) {
-			fmt.Fprintln(env.Stdout, "daemon: stopped")
-			return nil
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
-	return errors.New("the daemon is still running after down")
+	return stopAgentyard(ctx, env, src, stopOptions{Timeout: 10 * time.Second}, func(l string) { fmt.Fprintln(env.Stdout, l) })
 }
 
 // runOne is `agentyard stop <project>`.

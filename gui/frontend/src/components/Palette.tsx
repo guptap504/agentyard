@@ -2,6 +2,7 @@ import {
   Keyboard,
   Pause,
   Play,
+  Power,
   RotateCw,
 } from "lucide-react";
 import { ActivityIcon, AddMachineIcon, AddProjectIcon, AgentIcon, LeadIcon, MachineIcon, MessagesIcon, PeersIcon, UpdateIcon } from "@/components/icons";
@@ -24,6 +25,7 @@ import { agentActions } from "./AgentMenu";
 import { checkUpdates } from "./Notify";
 import { restartToUpdate } from "./UpdateStatus";
 import { focusTerminal } from "./TermArea";
+import { stopAgentyard } from "./StopAgentyard";
 
 // Palette is ⌘K: do something, to the agent in view or to agentyard.
 // Going to an agent or a window is ⌘L's (AgentSwitcher).
@@ -184,6 +186,9 @@ export function Palette() {
               )}
             >
               <RotateCw /> Restart the daemon
+            </CommandItem>
+            <CommandItem value="stop agentyard down daemon rex vms everything shut down quit" onSelect={run(stopAgentyard)}>
+              <Power /> Stop agentyard…
             </CommandItem>
           </CommandGroup>
         </CommandList>

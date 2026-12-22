@@ -33,6 +33,7 @@ export interface State {
   palette: boolean; // ⌘K: commands
   switcher: boolean; // ⌘L: agents and their windows
   shortcuts: boolean; // ⌘/: the keyboard shortcuts sheet
+  stopOpen: boolean; // the Stop agentyard… dialog
   addOpen: boolean;
   addHost: string; // the machine the add dialog starts on ("" = this one)
   orchOpen: boolean; // the Add an orchestrator dialog
@@ -64,6 +65,7 @@ let state: State = {
   palette: false,
   switcher: false,
   shortcuts: false,
+  stopOpen: false,
   addOpen: false,
   addHost: "",
   orchOpen: false,

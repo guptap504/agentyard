@@ -34,8 +34,11 @@ type Backend interface {
 	Stop(ctx context.Context, agent string) error
 	Restart(ctx context.Context, agent string) error
 	ShowInRex(ctx context.Context, agent string) (string, error) // a note to show, such as a hint
-	Down(ctx context.Context) error                              // every agent and the daemon
-	RestartDaemon(ctx context.Context) (string, error)           // agents keep running
+	// Down is agentyard's whole stop (agentyard down): every local agent
+	// with its VM or sandbox, the daemon, agentyard's own Rex server. say
+	// gets a line for each thing stopped.
+	Down(ctx context.Context, say func(string)) error
+	RestartDaemon(ctx context.Context) (string, error) // agents keep running
 	// Recheck sets this machine up again (after an admin step), restarts
 	// the daemon, and says what changed.
 	Recheck(ctx context.Context) (string, error)

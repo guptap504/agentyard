@@ -5,6 +5,7 @@ import { act } from "@/lib/act";
 import { actionOf, isTextEditKey, label, type Action } from "@/lib/keys";
 import { restartToUpdate, updateLine } from "./UpdateStatus";
 import { findInTerminal } from "./TermArea";
+import { stopAgentyard } from "./StopAgentyard";
 import {
   agents,
   attention,
@@ -117,6 +118,9 @@ export function runAction(a: Action) {
       break;
     case "check-updates":
       checkUpdates();
+      break;
+    case "stop-agentyard":
+      stopAgentyard();
       break;
     case "shortcuts":
       set((s) => ({ shortcuts: !s.shortcuts, palette: false, switcher: false }));

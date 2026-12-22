@@ -68,7 +68,7 @@ const ConfigEnv = "CLAUDE_CONFIG_DIR"
 // AuthVars are what a login shell may not change for Claude: its login
 // stays the one agentyard chose (auth in mesh.yaml), not a key some
 // startup file exports.
-var AuthVars = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", ConfigEnv}
+var AuthVars = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", ConfigEnv, helperEnv}
 
 // Credential variables.
 const (
@@ -312,7 +312,7 @@ func (Adapter) host(in harness.Input) (harness.Config, error) {
 	}
 	c.Launch = harness.Launch{Argv: append(argv, harness.Envelope), Continue: []string{"--continue"}, Keep: AuthVars}
 	hostAuth(in, &c)
-	return c, nil
+	return c, withKeyHelper(in, &c)
 }
 
 // hostAuth decides how an unisolated Claude logs in. With a login of its
@@ -325,11 +325,11 @@ func hostAuth(in harness.Input, c *harness.Config) {
 	var cred harness.Credential
 	switch {
 	case in.Auth.Mode == harness.AuthAPIKey && in.Auth.APIKey != "":
-		cred = harness.Credential{Env: apiKeyEnv, Binding: "anthropic", Prefix: "sk-ant-api03-", Hosts: []string{APIHost},
+		cred = harness.Credential{Env: helperEnv, Binding: "anthropic", Prefix: "sk-ant-api03-", Hosts: []string{APIHost},
 			Source: in.Auth.APIKey + " (from mesh.yaml auth)",
 			File:   filepath.Join(in.Home, "secrets", in.Name+KeyFile)}
-		c.AuthMode, c.AuthNote = harness.AuthAPIKey, "the API key mesh.yaml names, swapped in by the daemon's proxy; Claude holds a placeholder"
-		c.HostUnset = []string{authTok, oauthEnv}
+		c.AuthMode, c.AuthNote = harness.AuthAPIKey, "the API key mesh.yaml names, swapped in by the daemon's proxy; Claude holds a placeholder (from agentyard's apiKeyHelper, so it never asks to approve a key)"
+		c.HostUnset = []string{apiKeyEnv, authTok, oauthEnv}
 	case in.Auth.Mode == harness.AuthReuse && (in.Auth.Forward || !in.Auth.OwnLogin):
 		kind := hostKind(in.Auth)
 		cred = harness.Credential{Env: oauthEnv, Binding: "claude", Prefix: prefixOf(kind), Hosts: []string{APIHost}, HostLogin: true,
@@ -345,8 +345,8 @@ func hostAuth(in harness.Input, c *harness.Config) {
 		// from (an API key: Claude asks once in its window to use it).
 		switch kind {
 		case harness.KindAPIKey:
-			cred.Env, c.HostUnset = apiKeyEnv, []string{authTok, oauthEnv}
-			c.AuthNote = "the API key the host's Claude Code uses, swapped in by the daemon's proxy; Claude holds a placeholder (it asks once to use it)"
+			cred.Env, c.HostUnset = helperEnv, []string{apiKeyEnv, authTok, oauthEnv}
+			c.AuthNote = "the API key the host's Claude Code uses, swapped in by the daemon's proxy; Claude holds a placeholder (from agentyard's apiKeyHelper, so it never asks to approve a key)"
 		case harness.KindBearer:
 			cred.Env, c.HostUnset = authTok, []string{apiKeyEnv, oauthEnv}
 			c.AuthNote = "the bearer token the host's Claude Code uses, swapped in by the daemon's proxy; Claude holds a placeholder"
@@ -359,6 +359,47 @@ func hostAuth(in harness.Input, c *harness.Config) {
 	}
 	cred.InVM = "nothing secret: " + cred.Env + " is a placeholder the daemon's swap proxy replaces on requests to " + strings.Join(cred.Hosts, ", ")
 	c.Credentials = []harness.Credential{cred}
+}
+
+// helperEnv carries an unisolated Claude's API key placeholder, which the
+// apiKeyHelper in agentyard's --settings file prints. Claude asks in its
+// window before it uses a key in ANTHROPIC_API_KEY (and keeps the answer
+// in the account's own ~/.claude.json, which agentyard never writes); a
+// helper's key it uses as it is, so an agent starts unattended.
+const helperEnv = "AGENTYARD_CLAUDE_API_KEY"
+
+// keyHelper is the apiKeyHelper that prints helperEnv, in the shell
+// Claude runs it with on os.
+func keyHelper(os string) string {
+	if os == "windows" {
+		return "echo %" + helperEnv + "%"
+	}
+	return `printf '%s' "$` + helperEnv + `"`
+}
+
+// withKeyHelper adds the key helper to the settings file when the
+// credential is the helper's.
+func withKeyHelper(in harness.Input, c *harness.Config) error {
+	if len(c.Credentials) == 0 || c.Credentials[0].Env != helperEnv {
+		return nil
+	}
+	for i := range c.Files {
+		if c.Files[i].Rel != "settings.json" {
+			continue
+		}
+		var v map[string]any
+		if err := json.Unmarshal([]byte(c.Files[i].Content), &v); err != nil {
+			return err
+		}
+		v["apiKeyHelper"] = keyHelper(in.OS)
+		s, err := marshal(v)
+		if err != nil {
+			return err
+		}
+		c.Files[i].Content = s
+		c.Files[i].Purpose += ", and an apiKeyHelper printing the key's placeholder"
+	}
+	return nil
 }
 
 // hostKind is the kind of the login the host's Claude uses, as the daemon

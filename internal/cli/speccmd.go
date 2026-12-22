@@ -240,6 +240,18 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 		fmt.Fprintf(w, "  it can't start here: %s\n", *o.PlanNote)
 		return
 	}
+	if p.Template.Path == "" && p.Instance.Start.Argv == nil && len(p.Instance.Recreate) == 0 {
+		// No sandbox: nothing to build or create.
+		fmt.Fprintln(w, "1. template: none (no sandbox: the harness runs on this machine, as you)")
+		fmt.Fprintln(w, "2. instance: none")
+	} else {
+		writeSandboxPlan(w, p, short)
+	}
+	writeHostPlan(w, p, short)
+}
+
+// writeSandboxPlan is the plan's template and instance steps.
+func writeSandboxPlan(w io.Writer, p *spec.Plan, short func(string) string) {
 	fmt.Fprintf(w, "1. template %s\n", short(p.Template.Path))
 	fmt.Fprintln(w, "   if it doesn't exist, build it (about a minute; the message waits, the sender sees building):")
 	for _, f := range p.Template.Files {
@@ -274,6 +286,11 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 	for _, c := range p.Instance.Recreate {
 		writeCmd(w, c.Argv)
 	}
+}
+
+// writeHostPlan is the plan's steps on the host: render, credentials,
+// Rex and the start.
+func writeHostPlan(w io.Writer, p *spec.Plan, short func(string) string) {
 	fmt.Fprintln(w, "3. render on the host, before the harness starts:")
 	for _, f := range p.Render {
 		fmt.Fprintf(w, "     %s  (%s)\n", short(f.Path), f.Purpose)

@@ -598,3 +598,24 @@ func TestSpecNodeForNpx(t *testing.T) {
 		t.Errorf("spec frontend lacks %q:\n%s", want, f.out.String())
 	}
 }
+
+// An unisolated agent's spawn plan has no template or instance to build:
+// it says so instead of printing a VM's steps with empty names and labels.
+func TestSpecUnisolatedPlan(t *testing.T) {
+	f := newFixture(t)
+	os.MkdirAll(filepath.Join(f.home, "code", "solo"), 0o755)
+	mesh := filepath.Join(f.home, ".agentyard", "mesh.yaml")
+	b, _ := os.ReadFile(mesh)
+	b = []byte(strings.Replace(string(b), "projects:\n", "projects:\n  solo: { path: ~/code/solo, isolation: none }\n", 1))
+	os.WriteFile(mesh, b, 0o644)
+	if code := f.run("spec", "solo"); code != 0 {
+		t.Fatalf("exit %d: %s", code, f.err)
+	}
+	out := f.out.String()
+	if !strings.Contains(out, "1. template: none (no sandbox") || !strings.Contains(out, "2. instance: none\n3. render on the host") {
+		t.Errorf("no sandbox steps:\n%s", out)
+	}
+	if strings.Contains(out, "instance host") || strings.Contains(out, "labels agentyard.agent=,") || strings.Contains(out, "\n     $ \n") {
+		t.Errorf("a VM's steps with empty names:\n%s", out)
+	}
+}

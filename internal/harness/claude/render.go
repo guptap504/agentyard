@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
@@ -50,10 +51,20 @@ func (Adapter) Render(d harness.Dir, files []harness.File, in harness.RenderInpu
 		if err != nil {
 			return err
 		}
+		if err := writeKeyLogin(d, ph, meta.Kind); err != nil {
+			return err
+		}
+		if meta.Kind != harness.KindOAuth {
+			// The host's Claude uses a key or a token: no sign-in to show.
+			return d.Remove(CredentialsFile)
+		}
 		if err := writeCredentials(d, ph, meta, in.Now); err != nil {
 			return err
 		}
 	case harness.AuthAPIKey:
+		if err := writeKeyLogin(d, "", harness.KindOAuth); err != nil {
+			return err
+		}
 		// An API key and a credentials file together: the key wins, so a
 		// stale login file would only confuse (§6).
 		if err := d.Remove(CredentialsFile); err != nil {
@@ -135,6 +146,48 @@ func writeInstructions(d harness.Dir, f *harness.File) error {
 		return err // not ours: leave it
 	}
 	return d.Remove(InstructionsFile)
+}
+
+// helperMark ends the apiKeyHelper agentyard writes, so it's told apart
+// from one set in the sandbox.
+const helperMark = " # agentyard: the host's key, swapped in on egress"
+
+// writeKeyLogin puts a reused key or token where Claude reads it, as the
+// host's Claude does: an API key from settings.json's apiKeyHelper
+// (which prints the placeholder; Claude asks nothing, unlike for
+// ANTHROPIC_API_KEY), a bearer token as ANTHROPIC_AUTH_TOKEN in its env.
+// Another kind takes agentyard's helper out again (the env block is
+// agentyard's own, rendered afresh every start).
+func writeKeyLogin(d harness.Dir, ph, kind string) error {
+	cur := readObject(d, SettingsFile)
+	env, _ := cur["env"].(map[string]any)
+	changed := false
+	if h, _ := cur["apiKeyHelper"].(string); strings.HasSuffix(h, helperMark) && kind != harness.KindAPIKey {
+		delete(cur, "apiKeyHelper")
+		changed = true
+	}
+	switch kind {
+	case harness.KindAPIKey:
+		if ph == "" {
+			return errors.New("no credential placeholder to render")
+		}
+		cur["apiKeyHelper"] = "echo " + shellQuote(ph) + helperMark
+		changed = true
+	case harness.KindBearer:
+		if ph == "" {
+			return errors.New("no credential placeholder to render")
+		}
+		if env == nil {
+			env = map[string]any{}
+		}
+		env[authTok] = ph
+		cur["env"] = env
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return writeJSON(d, SettingsFile, cur)
 }
 
 // writeCredentials writes the login Claude sees: the placeholder as the

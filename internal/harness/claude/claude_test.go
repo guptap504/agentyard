@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -262,5 +263,73 @@ func TestRenderAPIKey(t *testing.T) {
 	approved := cj["customApiKeyResponses"].(map[string]any)["approved"].([]any)
 	if len(approved) != 1 || approved[0] != "ABCDEF0123456789ABCDEF0123456789"[12:] {
 		t.Errorf("approved = %v", approved)
+	}
+}
+
+// Reuse of the host Claude's key or token: the sandbox gets the
+// placeholder where Claude reads that kind (an apiKeyHelper that prints
+// it, or ANTHROPIC_AUTH_TOKEN in settings' env), and no sign-in file; a
+// sign-in again takes agentyard's helper out.
+func TestRenderReusedKeyKinds(t *testing.T) {
+	s, p, home := setup(t, "", "")
+	cfg := filepath.Join(s.StateDir(home), "claude")
+	os.MkdirAll(filepath.Join(home, "secrets"), 0o700)
+	st := creds.StoreOf(home, claude.Adapter{})
+	os.WriteFile(st.Token, []byte("sk-ant-api03-REAL-never-in-the-sandbox"), 0o600)
+	r := &render.Renderer{VM: &fakeVM{out: ph}, Home: home}
+	for _, tc := range []struct{ kind, helper, token string }{
+		{"api_key", "echo " + ph, ""},
+		{"bearer", "", ph},
+		{"", "", ""},
+	} {
+		os.WriteFile(st.Meta, []byte(`{"agentyard_kind":"`+tc.kind+`","agentyard_from":"somewhere"}`), 0o600)
+		if err := r.Render(context.Background(), s, p, true); err != nil {
+			t.Fatal(err)
+		}
+		set := readJSON(t, filepath.Join(cfg, claude.SettingsFile))
+		h, _ := set["apiKeyHelper"].(string)
+		if !strings.HasPrefix(h, tc.helper) || (tc.helper == "") != (h == "") {
+			t.Errorf("%q: apiKeyHelper %q", tc.kind, h)
+		}
+		env, _ := set["env"].(map[string]any)
+		if tok, _ := env["ANTHROPIC_AUTH_TOKEN"].(string); tok != tc.token {
+			t.Errorf("%q: ANTHROPIC_AUTH_TOKEN %q", tc.kind, tok)
+		}
+		_, err := os.Stat(filepath.Join(cfg, claude.CredentialsFile))
+		if (tc.kind == "") != (err == nil) {
+			t.Errorf("%q: credentials file: %v", tc.kind, err)
+		}
+		filepath.Walk(s.StateDir(home), func(p string, fi os.FileInfo, err error) error {
+			if err == nil && fi.Mode().IsRegular() {
+				if b, _ := os.ReadFile(p); strings.Contains(string(b), "REAL") {
+					t.Errorf("%s holds the host's key", p)
+				}
+			}
+			return nil
+		})
+	}
+}
+
+// Unisolated with no login of its own, Claude holds the placeholder in
+// the variable it reads the host's kind of login from.
+func TestHostAuthByKind(t *testing.T) {
+	for _, tc := range []struct {
+		kind, env, prefix string
+		unset             []string
+	}{
+		{"", "CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-", []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}},
+		{"api_key", "ANTHROPIC_API_KEY", "sk-ant-api03-", []string{"ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}},
+		{"bearer", "ANTHROPIC_AUTH_TOKEN", "", []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}},
+	} {
+		in := harness.Input{Name: "a", Home: t.TempDir(), StateDir: t.TempDir(), Isolation: harness.IsolationNone, Agentyard: harness.MCPServer{Name: "agentyard", Command: []string{"agentyard"}},
+			Auth: harness.AuthInput{Mode: harness.AuthReuse, HostMeta: func() (harness.LoginMeta, bool) { return harness.LoginMeta{Kind: tc.kind}, true }}}
+		c, err := claude.Adapter{}.Configure(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c.Credentials) != 1 || c.Credentials[0].Env != tc.env || c.Credentials[0].Prefix != tc.prefix || !c.Credentials[0].HostLogin ||
+			strings.Join(c.Credentials[0].Hosts, ",") != claude.APIHost || strings.Join(c.HostUnset, ",") != strings.Join(tc.unset, ",") {
+			t.Errorf("%q: %+v unset %v", tc.kind, c.Credentials, c.HostUnset)
+		}
 	}
 }

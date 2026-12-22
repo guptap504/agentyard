@@ -465,7 +465,7 @@
         "hosts": [
           "api.anthropic.com"
         ],
-        "source": "the host's Claude Code login (macOS Keychain): access token only, never the refresh token; rewritten before it expires",
+        "source": "the login the host's Claude Code uses (its sign-in's access token, never the refresh token, or its API key or token): re-read from the host before it expires",
         "file": "$HOME/.agentyard/secrets/claude-access-token",
         "in_vm": "a placeholder (also the accessToken in .credentials.json); smolvm swaps in the token on requests to api.anthropic.com"
       }

@@ -238,7 +238,7 @@ func sandboxAuth(in harness.Input, c *harness.Config) {
 		} else {
 			cred = harness.Credential{
 				Env: tokenEnv, Binding: "claude", Hosts: []string{APIHost}, HostLogin: true,
-				Source: "the host's Claude Code login (macOS Keychain): access token only, never the refresh token; rewritten before it expires",
+				Source: "the login the host's Claude Code uses (its sign-in's access token, never the refresh token, or its API key or token): re-read from the host before it expires",
 				File:   tokFile,
 				InVM:   "a placeholder (also the accessToken in .credentials.json); smolvm swaps in the token on requests to " + APIHost,
 			}
@@ -254,11 +254,11 @@ func sandboxAuth(in harness.Input, c *harness.Config) {
 				c.AuthNote = "auth: login is only for agents without isolation so far, so in " + in.Sandbox + " the host login is reused (or set an api_key)"
 			}
 			c.AuthMode = harness.AuthReuse
-			cred = harness.Credential{Env: tokenEnv, Binding: "claude", Prefix: "sk-ant-oat01-", Hosts: []string{APIHost}, HostLogin: true,
-				Source: "the host's Claude Code login: access token only, never the refresh token; rewritten before it expires",
+			cred = harness.Credential{Env: tokenEnv, Binding: "claude", Prefix: prefixOf(hostKind(in.Auth)), Hosts: []string{APIHost}, HostLogin: true,
+				Source: "the login the host's Claude Code uses (its sign-in's access token, never the refresh token, or its API key or token): re-read from the host before it expires",
 				File:   tokFile}
 		}
-		cred.InVM = "a placeholder (the accessToken in .credentials.json, or ANTHROPIC_API_KEY); the daemon's swap proxy swaps in the secret on requests to " + APIHost
+		cred.InVM = "a placeholder (the accessToken in .credentials.json, the apiKeyHelper's key or ANTHROPIC_AUTH_TOKEN in settings.json, or ANTHROPIC_API_KEY); the daemon's swap proxy swaps in the secret on requests to " + APIHost
 	}
 	if in.Auth.Forward {
 		c.AuthNote = "this machine's own Claude login, or when it has none, a short-lived access token forwarded by the machine you work on (forward_login there); never a refresh token"
@@ -331,8 +331,9 @@ func hostAuth(in harness.Input, c *harness.Config) {
 		c.AuthMode, c.AuthNote = harness.AuthAPIKey, "the API key mesh.yaml names, swapped in by the daemon's proxy; Claude holds a placeholder"
 		c.HostUnset = []string{authTok, oauthEnv}
 	case in.Auth.Mode == harness.AuthReuse && (in.Auth.Forward || !in.Auth.OwnLogin):
-		cred = harness.Credential{Env: oauthEnv, Binding: "claude", Prefix: "sk-ant-oat01-", Hosts: []string{APIHost}, HostLogin: true,
-			Source: "this machine's reused Claude login, or one forwarded by the machine you work on: access token only, never the refresh token; rewritten before it expires",
+		kind := hostKind(in.Auth)
+		cred = harness.Credential{Env: oauthEnv, Binding: "claude", Prefix: prefixOf(kind), Hosts: []string{APIHost}, HostLogin: true,
+			Source: "this machine's reused Claude login (its sign-in's access token, never the refresh token, or its API key or token), or one forwarded by the machine you work on; rewritten before it expires",
 			File:   filepath.Join(in.Home, "secrets", TokenFile)}
 		c.AuthMode = harness.AuthReuse
 		c.AuthNote = "no Claude login of this account's own: the daemon's (forwarded, when the machine you work on allows it), swapped in by its proxy; Claude holds a placeholder"
@@ -340,6 +341,16 @@ func hostAuth(in harness.Input, c *harness.Config) {
 			c.AuthNote = "a login forwarded by the machine you work on (or this machine's own), swapped in by the daemon's proxy; Claude holds a placeholder"
 		}
 		c.HostUnset = []string{apiKeyEnv, authTok}
+		// The host's key or token goes in the variable Claude reads it
+		// from (an API key: Claude asks once in its window to use it).
+		switch kind {
+		case harness.KindAPIKey:
+			cred.Env, c.HostUnset = apiKeyEnv, []string{authTok, oauthEnv}
+			c.AuthNote = "the API key the host's Claude Code uses, swapped in by the daemon's proxy; Claude holds a placeholder (it asks once to use it)"
+		case harness.KindBearer:
+			cred.Env, c.HostUnset = authTok, []string{apiKeyEnv, oauthEnv}
+			c.AuthNote = "the bearer token the host's Claude Code uses, swapped in by the daemon's proxy; Claude holds a placeholder"
+		}
 	case in.Auth.Mode == harness.AuthLogin:
 		c.AuthMode, c.AuthNote = harness.AuthLogin, "Claude's own login: log in once in the agent's window"
 		return
@@ -348,6 +359,29 @@ func hostAuth(in harness.Input, c *harness.Config) {
 	}
 	cred.InVM = "nothing secret: " + cred.Env + " is a placeholder the daemon's swap proxy replaces on requests to " + strings.Join(cred.Hosts, ", ")
 	c.Credentials = []harness.Credential{cred}
+}
+
+// hostKind is the kind of the login the host's Claude uses, as the daemon
+// last found it ("" when unknown: a sign-in).
+func hostKind(a harness.AuthInput) string {
+	if a.HostMeta == nil || a.Forward {
+		return harness.KindOAuth
+	}
+	if m, ok := a.HostMeta(); ok {
+		return m.Kind
+	}
+	return harness.KindOAuth
+}
+
+// prefixOf starts a placeholder for a login of kind, shaped like it.
+func prefixOf(kind string) string {
+	switch kind {
+	case harness.KindAPIKey:
+		return "sk-ant-api03-"
+	case harness.KindBearer:
+		return ""
+	}
+	return "sk-ant-oat01-"
 }
 
 // launch is Claude's command line; the envelope is its last argument.

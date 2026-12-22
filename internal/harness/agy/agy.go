@@ -210,6 +210,7 @@ func (Adapter) Info() harness.Info {
 		Detail: "Google's coding agent", Vendor: "Google",
 		Rank: 10, Version: Version, MinVersion: MinVersion, Artifacts: arts, PromptFlag: PromptFlag, ModelHint: "gemini-3.6-flash-low",
 		Models:     []harness.Model{{ID: "", Label: "Default", Detail: "the agy CLI's own default"}},
+		ListModels: listModels,
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
 		Permissions: harness.PermissionText{

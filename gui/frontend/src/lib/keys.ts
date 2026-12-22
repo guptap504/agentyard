@@ -179,7 +179,7 @@ export function shortcuts(): { title: string; items: { keys: string[]; text: str
         { keys: k("palette"), text: "Commands: this agent's actions, views, add a project or machine" },
         { keys: k("attention"), text: "The next agent that needs you" },
         { keys: k("next-agent", "prev-agent"), text: "Next, previous agent" },
-        { keys: k("back"), text: "Back to where you were before: its window, or the page" },
+        { keys: k("back"), text: "Back to the agent or page you were on before (not between an agent's tabs)" },
         { keys: k("toggle-sidebar"), text: "Show or hide the sidebar" },
       ],
     },

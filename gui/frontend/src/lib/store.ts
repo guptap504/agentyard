@@ -28,8 +28,7 @@ export interface State {
   canvas: Record<string, boolean>; // agents whose canvas tab is on screen (in place of the window)
   opening: Record<string, boolean>; // Open in flight (may be starting it)
   openError: Record<string, string>;
-  last: Spot | null; // the window you were on before (⌘⌫: back)
-  lastView: View | null; // the page you were on before, window or not
+  lastView: View | null; // the agent or page you were on before (⌘⌫: back)
   palette: boolean; // ⌘K: commands
   switcher: boolean; // ⌘L: agents and their windows
   shortcuts: boolean; // ⌘/: the keyboard shortcuts sheet
@@ -60,7 +59,6 @@ let state: State = {
   canvas: {},
   opening: {},
   openError: {},
-  last: null,
   lastView: null,
   palette: false,
   switcher: false,
@@ -226,14 +224,15 @@ function forgetWindows(gone: string[]) {
 
 // ---- navigation
 
-function remember() {
-  const c = current();
-  if (c) set({ last: c });
-  set({ lastView: state.view });
+// remember keeps the view on screen as the one to go back to, when you
+// leave it for another agent or page: moving between one agent's tabs (its
+// windows, its canvas) isn't leaving it.
+function remember(to: View) {
+  if (!sameView(state.view, to)) set({ lastView: state.view });
 }
 
 export function show(view: View) {
-  remember();
+  remember(view);
   set({ view });
   Svc.Viewing(view.kind === "agent" ? view.agent : "");
   if (view.kind === "agent") {
@@ -262,7 +261,7 @@ export async function openAgent(name: string, window?: string) {
 }
 
 export function selectWindow(name: string, window: string) {
-  remember();
+  remember({ kind: "agent", agent: name });
   set((s) => ({ view: { kind: "agent", agent: name }, active: { ...s.active, [name]: window }, canvas: { ...s.canvas, [name]: false } }));
   Svc.Viewing(name);
   seeBells(name);
@@ -363,19 +362,13 @@ async function relist(name: string) {
   void refreshTabState(name);
 }
 
-// back goes to where you were before.
-// back goes to where you were before: its window if it had one open,
-// else the page (a stopped agent's, or a view).
+// back goes to the agent or page you were on before: an agent as it is
+// now, on the tab it shows. It never moves between one agent's tabs.
 export function back() {
   const v = state.lastView;
-  if (!v || sameView(v, state.view)) {
-    const l = state.last; // only windows changed (⌘1, ⌘→)
-    if (l) selectWindow(l.agent, l.window);
-    return;
-  }
-  const w = v.kind === "agent" && state.last?.agent === v.agent ? state.last : null;
-  if (w && (state.windows[w.agent] ?? []).some((x) => x.id === w.window)) selectWindow(w.agent, w.window);
-  else show(v);
+  if (!v || sameView(v, state.view)) return;
+  if (v.kind === "agent" && !agent(v.agent)) return; // removed since
+  show(v);
 }
 
 function sameView(a: View, b: View): boolean {
@@ -400,7 +393,7 @@ export function cycleWindow(dir: 1 | -1) {
 
 // showCanvas puts the agent's canvas on screen, in place of its window.
 export function showCanvas(name: string) {
-  remember();
+  remember({ kind: "agent", agent: name });
   set((s) => ({ view: { kind: "agent", agent: name }, canvas: { ...s.canvas, [name]: true } }));
   Svc.Viewing(name);
 }

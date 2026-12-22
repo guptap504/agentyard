@@ -39,6 +39,16 @@ type savedTabs struct {
 	Tabs    []savedTab `json:"tabs"`
 }
 
+// tabOf is the saved tab of a window, if it's a VM one.
+func (s *savedTabs) tabOf(window string) (savedTab, bool) {
+	for _, t := range s.Tabs {
+		if window != "" && t.Window == window && !t.Agent && t.Kind == tabVM {
+			return t, true
+		}
+	}
+	return savedTab{}, false
+}
+
 // savedTab is one window of it.
 type savedTab struct {
 	Window string `json:"window"`          // its Rex window ID
@@ -321,8 +331,9 @@ func (b *Broker) reopenSpec(s *spec.Spec, host bool, t savedTab, specWins []conf
 	}
 	note := "agentyard: this tab ran " + t.Command + " before " + s.Name + " stopped; it isn't run again on its own"
 	switch {
-	case !w.Host && !host: // in the sandbox, whose shell is bash
-		w.Command = []string{"/bin/sh", "-c", `printf '%s\n' "$1"; exec /bin/bash -l`, "agentyard-tab", note}
+	case !w.Host && !host: // in the sandbox, whose shell is bash, set up as its plain shells are
+		w.Command = []string{"/bin/sh", "-c", `printf '%s\n' "$1"; export SHELL=/bin/bash PROMPT_COMMAND="$2"; exec /bin/bash -l`, "agentyard-tab", note,
+			strings.TrimPrefix(spec.ReportDir, "PROMPT_COMMAND=")}
 	case runtime.GOOS != "windows":
 		w.Command = []string{"/bin/sh", "-c", `printf '%s\n' "$1"; exec "${SHELL:-/bin/sh}" -l`, "agentyard-tab", note}
 	}

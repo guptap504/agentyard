@@ -258,6 +258,11 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 		return
 	}
 	vm, tz, workdir := vmName(a.spec), b.cfg.TZ, a.spec.Workdir()
+	var saved *savedTabs
+	if again && a.saved != nil {
+		cp := *a.saved
+		saved = &cp
+	}
 	a.opening++
 	b.mu.Unlock()
 
@@ -265,8 +270,16 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 	if v, err := rex.View(b.ctx, session); err == nil && v.FocusedBlock == block {
 		focus = true
 	}
+	argv := b.shellExec(a.spec, vm, tz, workdir, nil)
+	if saved != nil {
+		// After a Rex restart: the shell it was, where it was (savedtabs.go).
+		if t, ok := saved.tabOf(windowOf(rex, b, session, block)); ok {
+			w, _ := b.reopenSpec(a.spec, false, t, nil)
+			argv = b.shellExec(a.spec, vm, tz, firstOf(w.Dir, workdir), w.Command)
+		}
+	}
 	start := b.clk.Now()
-	nb, err := rex.ReplaceBlock(b.ctx, session, block, b.shellExec(a.spec, vm, tz, workdir, nil), "shell", focus)
+	nb, err := rex.ReplaceBlock(b.ctx, session, block, argv, "shell", focus)
 
 	b.mu.Lock()
 	defer b.mu.Unlock()

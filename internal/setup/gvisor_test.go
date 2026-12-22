@@ -68,7 +68,7 @@ func homeUnder(t *testing.T, aa string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.WriteString("@{HOMEDIRS}+=" + base + "/\n")
+	f.WriteString("@{HOMEDIRS}+=" + filepath.ToSlash(base) + "/\n") // AppArmor's form
 	f.Close()
 	home := filepath.Join(base, "me", "ay-home")
 	os.MkdirAll(home, 0o755)

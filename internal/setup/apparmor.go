@@ -35,6 +35,7 @@ func ourProfileAttaches(dir, runsc string) bool {
 	if real, err := filepath.EvalSymlinks(runsc); err == nil {
 		runsc = real
 	}
+	runsc = filepath.ToSlash(runsc) // AppArmor's form
 	vars := appArmorVars(filepath.Join(dir, "tunables"))
 	for _, p := range profileHeads(ourProfile(dir)) {
 		if p.attach != "" && attachMatches(p.attach, vars, runsc) {
@@ -56,7 +57,7 @@ func profileCovers(dir, runsc string) bool {
 	if runsc == "" {
 		return false
 	}
-	return attachMatches(profileAttach, appArmorVars(filepath.Join(dir, "tunables")), realPath(runsc))
+	return attachMatches(profileAttach, appArmorVars(filepath.Join(dir, "tunables")), filepath.ToSlash(realPath(runsc)))
 }
 
 // realPath is p with its links resolved, as far as it exists.

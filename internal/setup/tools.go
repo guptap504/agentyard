@@ -87,7 +87,7 @@ func ensureSmolvm(ctx context.Context, o Options, rep *progress.Reporter, instal
 		return nil, err
 	}
 	rep.OK(StepSmolvm, "smolvm "+SmolvmVersion+" installed in "+dir, map[string]any{"path": bin})
-	return &Tool{Path: toolPath(o.GOOS, o.Home, "smolvm"), Version: SmolvmVersion, Source: "installed by agentyard"}, nil
+	return &Tool{Path: toolPath(o.GOOS, o.Home, "smolvm"), Version: SmolvmVersion, Source: installedByAgentyard}, nil
 }
 
 // ensureRex finds Superlogical's rex (runtime/bin, the PATH, Rex.app),
@@ -177,7 +177,7 @@ func ensureRex(ctx context.Context, o Options, rep *progress.Reporter, install b
 		return nil, err
 	}
 	rep.OK(StepRex, "Rex "+v+" installed in "+where, map[string]any{"path": bin})
-	return &Tool{Path: toolPath(o.GOOS, o.Home, "rex"), Version: v, Source: "installed by agentyard"}, nil
+	return &Tool{Path: toolPath(o.GOOS, o.Home, "rex"), Version: v, Source: installedByAgentyard}, nil
 }
 
 // rexInApp is the rex command inside a Rex.app.
@@ -342,7 +342,7 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 		signIn = "log in once in an agent's window (" + in.Binary + " asks)"
 	}
 	rep.OK(step, in.Label+" "+v+" installed in "+into+"; "+signIn, map[string]any{"path": local})
-	return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: "installed by agentyard"}, nil
+	return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: installedByAgentyard}, nil
 }
 
 // versionWord is the version a --version line names: its first word that

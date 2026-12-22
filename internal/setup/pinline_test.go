@@ -70,6 +70,14 @@ func TestEnsureHostPinnedLine(t *testing.T) {
 			if ins.Host.SignIn == "" || !m.said(progress.OK, in.Name, ins.Host.SignIn) {
 				t.Errorf("no sign-in text %q: %+v", ins.Host.SignIn, m.events)
 			}
+			// The user updates theirs to a patch release on the line: the
+			// next start runs it, not the copy agentyard installed.
+			_, upd := bumpPatch(ins.Host.Version, +1)
+			m.version[own] = upd + "\n"
+			p, err = EnsureHostHarness(context.Background(), m.o, m.rep(), in.Name)
+			if r, _ := filepath.EvalSymlinks(p); err != nil || r != ownReal || len(m.installed) != 1 {
+				t.Errorf("after the user's update to %s: %s %v, installs %v", upd, p, err, m.installed)
+			}
 
 			m2 := pinMachine(t, a)
 			if _, err := Ensure(context.Background(), m2.o, m2.rep()); err != nil {

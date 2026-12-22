@@ -429,9 +429,12 @@ func EnsureHostHarness(ctx context.Context, o Options, rep *progress.Reporter, n
 	}
 	// A pinned line is used only on it: a link to another version (the
 	// user's own, or an older agentyard's pin) is looked at again.
+	// The pinned copy agentyard installed gives way to one of the user's
+	// own on the line once they have one (its version is looked at then).
 	line := ins.Host.SameLine
 	if m, ok := Load(o.Home); ok && m.HostHarnesses[name] != nil && fileExists(m.HostHarnesses[name].Path) &&
-		(!line || onLine(m.HostHarnesses[name].Version, ins.Host.Version)) {
+		(!line || onLine(m.HostHarnesses[name].Version, ins.Host.Version)) &&
+		!(line && m.HostHarnesses[name].Source == installedByAgentyard && hasOwn(o, a.Info().Binary, ins.Host.Local)) {
 		return m.HostHarnesses[name].Path, nil
 	}
 	if p := toolPath(o.GOOS, o.Home, ins.Host.Link); !line && p != "" && fileExists(p) {
@@ -452,6 +455,24 @@ func EnsureHostHarness(ctx context.Context, o Options, rep *progress.Reporter, n
 		}
 	}
 	return t.Path, nil
+}
+
+// installedByAgentyard is a Tool's Source when setup installed it.
+const installedByAgentyard = "installed by agentyard"
+
+// hasOwn reports whether the user has a binary of their own on the PATH:
+// not the copy agentyard installed under local.
+func hasOwn(o Options, binary, local string) bool {
+	p, err := o.LookPath(binary)
+	if err != nil {
+		return false
+	}
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return false
+	}
+	ours, _ := filepath.EvalSymlinks(filepath.Join(o.User, local))
+	return ours == "" || !strings.HasPrefix(r, ours+string(filepath.Separator))
 }
 
 // ErrMissing is Check's error when something would be installed.

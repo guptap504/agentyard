@@ -1,14 +1,16 @@
 import { useState } from "react";
+import { defaultFilter } from "cmdk";
 import { AgentWindowIcon, MachineIcon, ShellIcon } from "@/components/icons";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command";
 import { cn } from "@/lib/utils";
 import { dot, groups, status, tone } from "@/lib/agents";
 import { label } from "@/lib/keys";
+import type { Agent } from "@/lib/api";
 import { agents, selectWindow, set, show, subtitle, useStore } from "@/lib/store";
 import { focusTerminal } from "./TermArea";
 
-// AgentSwitcher is ⌘L: go to an agent, by machine, or (once you type) to
-// one of their windows. Commands are ⌘K's.
+// AgentSwitcher is ⌘L: go to an agent, the running ones first, or (once
+// you type) to one of their windows. Commands are ⌘K's.
 export function AgentSwitcher() {
   const open = useStore((s) => s.switcher);
   const list = useStore((s) => agents(s));
@@ -22,7 +24,18 @@ export function AgentSwitcher() {
     if (!open) setQ("");
   }
   const current = view.kind === "agent" ? view.agent : "";
-  const by = groups(list);
+  // Running, then not: each in the sidebar's order (this computer's, then
+  // each machine's). Typing ranks by the match, ties in that order, and the
+  // group with the best match comes first: Enter goes to it.
+  const search = q.trim();
+  const all = groups(list).flatMap((g) => g.agents);
+  const found = ranked([...all.filter((a) => a.running), ...all.filter((a) => !a.running)], search, agentValue);
+  const by = [
+    { heading: "Running", agents: found.filter((a) => a.running) },
+    { heading: "Not running", agents: found.filter((a) => !a.running) },
+  ].filter((g) => g.agents.length);
+  if (found[0] && !found[0].running) by.reverse();
+  const wins = search ? ranked(Object.entries(windows).flatMap(([name, ws]) => ws.map((w) => ({ name, w }))), search, ({ name, w }) => windowValue(name, w.label, w.id)) : [];
 
   const close = () => {
     set({ switcher: false });
@@ -37,14 +50,14 @@ export function AgentSwitcher() {
 
   return (
     <CommandDialog open={open} onOpenChange={(v) => (v ? set({ switcher: true }) : close())} title="Agents" description="Go to an agent or one of its windows">
-      <Command>
+      <Command shouldFilter={false}>
         <CommandInput placeholder="Go to an agent…" value={q} onValueChange={setQ} />
         <CommandList>
           <CommandEmpty>No agent matches.</CommandEmpty>
           {by.map((g) => (
-            <CommandGroup key={g.host} heading={by.length > 1 ? g.host || "This computer" : "Agents"}>
+            <CommandGroup key={g.heading} heading={by.length > 1 ? g.heading : "Agents"}>
               {g.agents.map((a) => (
-                <CommandItem key={a.address} value={`${a.name} ${g.host} ${a.state} ${a.kind} ${a.description ?? ""}`} onSelect={go(() => show({ kind: "agent", agent: a.address }))}>
+                <CommandItem key={a.address} value={agentValue(a)} onSelect={go(() => show({ kind: "agent", agent: a.address }))}>
                   <span className={cn("size-2 shrink-0 rounded-full", dot[tone(a)])} />
                   <span className={cn(a.address === current && "font-medium")}>{a.name}</span>
                   {a.address === current && <span className="text-xs text-muted-foreground">here</span>}
@@ -59,18 +72,16 @@ export function AgentSwitcher() {
               ))}
             </CommandGroup>
           ))}
-          {q.trim() !== "" && Object.keys(windows).length > 0 && (
+          {wins.length > 0 && (
             <CommandGroup heading="Windows">
-              {Object.entries(windows).flatMap(([name, ws]) =>
-                ws.map((w) => (
-                  // The id too: cmdk picks by value, and two shells can
-                  // share a label.
-                  <CommandItem key={`${name}/${w.id}`} value={`window ${name} ${w.label || "shell"} ${w.id}`} onSelect={go(() => selectWindow(name, w.id))}>
-                    {w.agent ? <AgentWindowIcon /> : <ShellIcon />}
-                    {name} <span className="text-muted-foreground">›</span> {w.label || (w.agent ? "agent" : "shell")}
-                  </CommandItem>
-                )),
-              )}
+              {wins.map(({ name, w }) => (
+                // The id too: cmdk picks by value, and two shells can
+                // share a label.
+                <CommandItem key={`${name}/${w.id}`} value={windowValue(name, w.label, w.id)} onSelect={go(() => selectWindow(name, w.id))}>
+                  {w.agent ? <AgentWindowIcon /> : <ShellIcon />}
+                  {name} <span className="text-muted-foreground">›</span> {w.label || (w.agent ? "agent" : "shell")}
+                </CommandItem>
+              ))}
             </CommandGroup>
           )}
         </CommandList>
@@ -82,4 +93,26 @@ export function AgentSwitcher() {
       </Command>
     </CommandDialog>
   );
+}
+
+// agentValue and windowValue are what a search matches: cmdk picks by them
+// too.
+function agentValue(a: Agent): string {
+  return `${a.name} ${a.host ?? ""} ${a.state} ${a.kind} ${a.description ?? ""}`;
+}
+
+function windowValue(agent: string, label: string, id: string): string {
+  return `window ${agent} ${label || "shell"} ${id}`;
+}
+
+// ranked keeps what matches the search, best first (cmdk's own scoring;
+// it only ranks within a group, and leaves its order behind when the
+// search is cleared); ties keep their order. All of it, unsearched.
+function ranked<T>(xs: T[], search: string, value: (x: T) => string): T[] {
+  if (!search) return xs;
+  return xs
+    .map((x) => ({ x, score: defaultFilter(value(x), search) }))
+    .filter((r) => r.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map((r) => r.x);
 }

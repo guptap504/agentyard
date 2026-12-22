@@ -15,6 +15,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/rexhome"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -37,9 +38,11 @@ import (
 var StopOwnRex func(ctx context.Context, home string) error
 
 // The seams the tests replace: this agentyard's processes (the app and
-// agentyard, started from dir, this one left out) and ending one.
+// agentyard, started from dir, this one left out), ending one, and
+// whether one still runs.
 var (
 	ownProcesses = ownProcs
+	processAlive = rexhome.Alive
 	killProcess  = func(pid int) error {
 		p, err := os.FindProcess(pid)
 		if err != nil {
@@ -176,7 +179,10 @@ func stopAgentyard(ctx context.Context, env Env, src registry.Source, o stopOpti
 				if !o.Force {
 					wctx, cancel = context.WithTimeout(ctx, o.Timeout)
 				}
-				stopped = waitNoDaemon(wctx, env)
+				// Gone from its socket isn't gone: it still writes its last
+				// log line and closes its files, which can't be removed
+				// on Windows while they're open.
+				stopped = waitNoDaemon(wctx, env) && waitExited(wctx, pid)
 				cancel()
 			} else {
 				errs = append(errs, fmt.Errorf("stopping the agents: %w", err))
@@ -198,6 +204,7 @@ func stopAgentyard(ctx context.Context, env Env, src registry.Source, o stopOpti
 				errs = append(errs, fmt.Errorf("ending the daemon (pid %d): %w", pid, err))
 			} else {
 				sayf("ended the daemon (pid %d): it didn't stop in %s", pid, o.Timeout)
+				waitAllExited(ctx, []int{pid})
 			}
 		}
 	}
@@ -219,13 +226,42 @@ func stopAgentyard(ctx context.Context, env Env, src registry.Source, o stopOpti
 	// agentyard guest launch, a hook), so its files can go.
 	if o.Force && dir != "" {
 		ps, _ := ownProcesses(dir)
+		var ended []int
 		for _, p := range ps {
 			if err := killProcess(p.PID); err == nil {
 				sayf("ended %s (pid %d)", p.Name, p.PID)
+				ended = append(ended, p.PID)
 			}
 		}
+		waitAllExited(ctx, ended)
 	}
 	return errors.Join(errs...)
+}
+
+// exitWait is how long a process that was ended gets to be gone (its
+// files closed) before the stop goes on without it.
+const exitWait = 10 * time.Second
+
+// waitExited waits for pid to exit; pid <= 0 (unknown) counts as gone.
+func waitExited(ctx context.Context, pid int) bool {
+	for pid > 0 && processAlive(pid) {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return true
+}
+
+// waitAllExited waits, up to exitWait, for the processes that were ended
+// to be gone: ending one only asks for it.
+func waitAllExited(ctx context.Context, pids []int) {
+	ctx, cancel := context.WithTimeout(ctx, exitWait)
+	defer cancel()
+	for _, pid := range pids {
+		waitExited(ctx, pid)
+	}
 }
 
 // ownProc is one of this install's running programs.
@@ -329,5 +365,19 @@ func purgeHome(env Env) error {
 		}
 		return fmt.Errorf("not removing %s: it has none of an agentyard home's files", dir)
 	}
+	// A program that has just exited may still hold a file for a moment
+	// on Windows (sharing violations), so a failure is tried again.
+	for range purgeTries - 1 {
+		if err := os.RemoveAll(dir); err == nil {
+			return nil
+		}
+		time.Sleep(purgeRetry)
+	}
 	return os.RemoveAll(dir)
 }
+
+// purgeTries and purgeRetry bound purgeHome's tries: about 5 s in all.
+var (
+	purgeTries = 20
+	purgeRetry = 250 * time.Millisecond
+)

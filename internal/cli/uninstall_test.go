@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ type fakeUninstallDaemon struct {
 	downErr error
 	down    bool
 	pid     int
+	onDown  func() // after down has answered
 }
 
 func (f *fakeUninstallDaemon) Live(context.Context) (map[string]registry.Live, error) {
@@ -43,6 +45,9 @@ func (f *fakeUninstallDaemon) Down(context.Context) (map[string]string, error) {
 		return nil, f.downErr
 	}
 	f.down = true
+	if f.onDown != nil {
+		defer func() { go f.onDown() }()
+	}
 	return map[string]string{"api": "stopped"}, nil
 }
 
@@ -76,12 +81,15 @@ func uninstallEnv(t *testing.T, d *fakeUninstallDaemon) (Env, *bytes.Buffer, *[]
 	})
 	env.Stdout = &out
 	var killed []int
-	was := [3]any{ownProcesses, killProcess, selfExe}
+	was := [4]any{ownProcesses, killProcess, selfExe, processAlive}
 	t.Cleanup(func() {
 		ownProcesses = was[0].(func(string) ([]ownProc, error))
 		killProcess = was[1].(func(int) error)
 		selfExe = was[2].(func() (string, error))
+		processAlive = was[3].(func(int) bool)
 	})
+	// The fake pids are no real process's: each is gone once asked.
+	processAlive = func(int) bool { return false }
 	selfExe = func() (string, error) { return filepath.Join(user, "app", "agentyard.exe"), nil }
 	ownProcesses = func(dir string) ([]ownProc, error) {
 		if dir != filepath.Join(user, "app") {
@@ -170,6 +178,46 @@ func TestUninstallForcesWhatDoesntStop(t *testing.T) {
 	}
 	if time.Since(start) > 10*time.Second {
 		t.Error("the timeout wasn't kept")
+	}
+}
+
+// A daemon that has stopped answering still runs a moment: it writes its
+// last log line and closes its files. --purge waits for it to be gone
+// (on Windows an open file can't be removed), so nothing it writes last
+// is left behind.
+func TestUninstallPurgeWaitsForTheDaemonToExit(t *testing.T) {
+	d := &fakeUninstallDaemon{live: map[string]registry.Live{"api": {State: state.Idle}}, pid: 99}
+	env, _, _ := uninstallEnv(t, d)
+	home := env.dir()
+	os.MkdirAll(filepath.Join(home, "runtime"), 0o755)
+	os.WriteFile(filepath.Join(home, "mesh.yaml"), []byte("projects: {}\n"), 0o644)
+	// Once down has answered, it exits 300 ms later, writing as it goes.
+	var exited atomic.Bool
+	var once sync.Once
+	processAlive = func(pid int) bool {
+		if pid != 99 {
+			return false
+		}
+		if d.gone() {
+			once.Do(func() {
+				time.AfterFunc(300*time.Millisecond, func() {
+					// What it holds open outlives a removal on Windows:
+					// here, its last write puts the folder back.
+					os.MkdirAll(home, 0o755)
+					os.WriteFile(filepath.Join(home, "agentyardd.log"), []byte("shutting down\n"), 0o644)
+					exited.Store(true)
+				})
+			})
+		}
+		return !exited.Load()
+	}
+	d.onDown = func() { processAlive(99) }
+	if code := runUninstall(context.Background(), []string{"--purge"}, env); code != exitOK {
+		t.Fatal(code)
+	}
+	time.Sleep(500 * time.Millisecond) // past its exit either way
+	if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the purge ran before the daemon was gone: %v", err)
 	}
 }
 

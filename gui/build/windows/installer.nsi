@@ -62,10 +62,10 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) Prashant Gupta. MIT licence."
 ; stop asks the installed agentyard to stop cleanly, without a window:
 ; the app, every agent with its VM or sandbox, the daemon, and agentyard's
 ; own Rex server (never one it didn't start), then what's left of this
-; install's own processes (agentyard guest uninstall). Their state is kept;
-; $R0 adds --purge. Interactively it first lists the agents that run and
-; asks; with /S it just stops them. A running program's files can't be
-; replaced or removed.
+; install's own processes (agentyard guest uninstall). Their state is
+; kept unless $R0 adds --purge. Interactively it first lists the agents
+; that run and asks; with /S it just stops them. A running program's
+; files can't be replaced or removed.
 !macro stop un
 Function ${un}stop
   ${IfNot} ${FileExists} "$INSTDIR\app\agentyard.exe"
@@ -77,7 +77,12 @@ Function ${un}stop
     Pop $1
     ${If} $0 == 0
     ${AndIf} $1 != ""
-      MessageBox MB_ICONQUESTION|MB_OKCANCEL "These agents are running:$\r$\n$\r$\n$1$\r$\nThey stop, with their VMs and agentyard's daemon, so its files can be changed. Their state is kept." IDOK +2
+      ${If} $R0 == "--purge"
+        StrCpy $2 "They stop, with their VMs and agentyard's daemon, and agentyard's data is removed: their state, the logins it stored, settings."
+      ${Else}
+        StrCpy $2 "They stop, with their VMs and agentyard's daemon, so its files can be changed. Their state is kept."
+      ${EndIf}
+      MessageBox MB_ICONQUESTION|MB_OKCANCEL "These agents are running:$\r$\n$\r$\n$1$\r$\n$2" IDOK +2
         Abort
     ${EndIf}
   ${EndIf}
@@ -147,18 +152,24 @@ Section "un.agentyard" SecUnApp
   RMDir /r "$APPDATA\agentyard-gui.exe"
 SectionEnd
 
-; Unticked: your agents' homes stay unless you ask.
-Section /o "un.Also remove agentyard's data (agents' state, logins it stored, settings)" SecData
+; Unticked: your agents' homes stay unless you ask. (The label is short
+; enough to fit the components list: its state, logins and settings.)
+Section /o "un.Also remove agentyard's data: agents, logins, settings" SecData
   ; agentyard guest uninstall --purge removed it; this is in case it
-  ; couldn't run. Only a folder that is an agentyard home.
+  ; couldn't run, or couldn't remove all of it. Only a folder that is an
+  ; agentyard home: one with what purgeHome looks for.
   ReadEnvStr $0 AGENTYARD_HOME
   ${If} $0 == ""
     StrCpy $0 "$PROFILE\.agentyard"
   ${EndIf}
   ${If} ${FileExists} "$0\mesh.yaml"
   ${OrIf} ${FileExists} "$0\runtime\*.*"
+  ${OrIf} ${FileExists} "$0\agentyardd.log"
     RMDir /r "$0"
   ${EndIf}
+  ; The harnesses agentyard installed for unisolated agents (pi, Codex,
+  ; and the rest): agentyard's own folder, under any home's agents.
+  RMDir /r "$PROFILE\.local\share\agentyard"
 SectionEnd
 
 ; stopFirst stops agentyard before its files go, with --purge when its

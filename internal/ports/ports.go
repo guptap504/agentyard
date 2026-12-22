@@ -84,14 +84,14 @@ func Serve(ln net.Listener, dial func(context.Context) (net.Conn, error)) {
 	}
 }
 
-// Splice copies both ways until either side ends, then closes both.
+// Splice copies both ways until both sides end, then closes both. One
+// side's end reaches the other as a half-close, or a full close where a
+// half-close isn't there or fails (as relay's splice does).
 func Splice(a, b net.Conn) {
 	done := make(chan struct{}, 2)
 	cp := func(dst, src net.Conn) {
 		_, _ = io.Copy(dst, src)
-		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
-			_ = cw.CloseWrite()
-		} else {
+		if cw, ok := dst.(interface{ CloseWrite() error }); !ok || cw.CloseWrite() != nil {
 			dst.Close()
 		}
 		done <- struct{}{}

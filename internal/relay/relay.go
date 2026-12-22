@@ -381,14 +381,16 @@ func readHeader(c net.Conn) (kind, arg string, err error) {
 	return "", "", errors.New("relay: header too long")
 }
 
-// splice copies both ways until either side ends, then closes both.
+// splice copies both ways until both sides end, then closes both. When
+// one side ends, the other is told with a half-close (its reader sees
+// EOF and can still answer), or a full close where a half-close isn't
+// there or fails: on Windows a Unix socket's shutdown can fail, and the
+// reader would wait for an EOF that never comes.
 func splice(a, b net.Conn) {
 	done := make(chan struct{}, 2)
 	cp := func(dst, src net.Conn) {
 		_, _ = io.Copy(dst, src)
-		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
-			_ = cw.CloseWrite()
-		} else {
+		if cw, ok := dst.(interface{ CloseWrite() error }); !ok || cw.CloseWrite() != nil {
 			dst.Close()
 		}
 		done <- struct{}{}

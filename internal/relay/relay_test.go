@@ -44,8 +44,14 @@ func ask(t *testing.T, network, addr, line string) string {
 		t.Fatalf("dial %s: %v", addr, err)
 	}
 	defer c.Close()
+	// A relay that never ends the answer fails here, not at go test's
+	// timeout.
+	c.SetDeadline(time.Now().Add(10 * time.Second))
 	fmt.Fprintln(c, line)
-	b, _ := io.ReadAll(c)
+	b, err := io.ReadAll(c)
+	if err != nil {
+		t.Errorf("reading the answer to %q: %v", line, err)
+	}
 	return string(b)
 }
 

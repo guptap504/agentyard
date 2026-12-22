@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -65,11 +66,25 @@ func (c *CLI) Machines(ctx context.Context) ([]MachineInfo, error) {
 // smolvm, or under $SMOLVM_DATA_DIR when that moves smolvm's state.
 func CacheDir() string {
 	if d := os.Getenv("SMOLVM_DATA_DIR"); d != "" {
-		return filepath.Join(d, "smolvm")
+		return dataDirCache(d, runtime.GOOS)
 	}
 	d, err := os.UserCacheDir()
 	if err != nil {
 		return ""
+	}
+	return filepath.Join(d, "smolvm")
+}
+
+// dataDirCache is smolvm's cache dir when $SMOLVM_DATA_DIR is d: smolvm
+// takes d as the home its user dirs are under (seen with 1.42), so its
+// cache is d/Library/Caches/smolvm on macOS and d/.cache/smolvm on Linux.
+// Windows' layout isn't checked yet: d/smolvm, as before.
+func dataDirCache(d, goos string) string {
+	switch goos {
+	case "darwin":
+		return filepath.Join(d, "Library", "Caches", "smolvm")
+	case "linux":
+		return filepath.Join(d, ".cache", "smolvm")
 	}
 	return filepath.Join(d, "smolvm")
 }

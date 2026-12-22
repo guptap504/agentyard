@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -69,5 +70,25 @@ func TestSeeds(t *testing.T) {
 	// As smolvm 1.41 names them (checked against a real cache dir).
 	if got := filepath.ToSlash(VMDir("/c", "backend-agent")); got != "/c/vms/b01602efec2322c2" {
 		t.Errorf("vm dir = %s", got)
+	}
+}
+
+// With SMOLVM_DATA_DIR set, smolvm keeps its cache where a home's would be
+// under it (smolvm 1.42 on macOS and Linux), not in <dir>/smolvm: disk
+// checks and clean looked in a folder that never existed.
+func TestCacheDirUnderDataDir(t *testing.T) {
+	d := filepath.Join("x", "data")
+	for goos, want := range map[string]string{
+		"darwin":  filepath.Join(d, "Library", "Caches", "smolvm"),
+		"linux":   filepath.Join(d, ".cache", "smolvm"),
+		"windows": filepath.Join(d, "smolvm"),
+	} {
+		if got := dataDirCache(d, goos); got != want {
+			t.Errorf("%s: %s, want %s", goos, got, want)
+		}
+	}
+	t.Setenv("SMOLVM_DATA_DIR", d)
+	if got := CacheDir(); got != dataDirCache(d, runtime.GOOS) {
+		t.Errorf("CacheDir: %s", got)
 	}
 }

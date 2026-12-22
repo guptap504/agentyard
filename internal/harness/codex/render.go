@@ -282,12 +282,16 @@ func (Adapter) Render(d harness.Dir, list []harness.File, in harness.RenderInput
 			return dropOurs(d)
 		}
 		var meta harness.LoginMeta
+		mode := in.AuthMode
 		if in.AuthMode == harness.AuthReuse {
 			if meta, err = in.Login(); err != nil {
 				return err
 			}
+			if meta.Kind == harness.KindAPIKey {
+				mode = harness.AuthAPIKey // the host Codex's own key
+			}
 		}
-		return writeLogin(d, in.AuthMode, ph, meta, in.Now)
+		return writeLogin(d, mode, ph, meta, in.Now)
 	default:
 		// login: a placeholder login would only fail. A login made in the
 		// sandbox stays.

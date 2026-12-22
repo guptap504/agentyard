@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -228,8 +229,13 @@ func TestParseLogin(t *testing.T) {
 	if strings.Contains(fmt.Sprintf("%#v %v %+v", l, l, l.LoginMeta), "rt-SECRET") {
 		t.Error("the refresh token was kept")
 	}
-	if _, err := codex.ParseLogin([]byte(`{"auth_mode":"apikey","OPENAI_API_KEY":"sk-x"}`)); err == nil || !strings.Contains(err.Error(), "API key") {
-		t.Errorf("api key login: %v", err)
+	if l, err := codex.ParseLogin([]byte(`{"auth_mode":"apikey","OPENAI_API_KEY":"sk-fake-key"}`)); err != nil || l.AccessToken != "sk-fake-key" || l.Kind != harness.KindAPIKey {
+		t.Errorf("api key login: %+v, %v", l.LoginMeta, err)
+	}
+	for _, mode := range []string{"personalAccessToken", "agentIdentity", "bedrockApiKey", "bedrockAccessKeys"} {
+		if _, err := codex.ParseLogin([]byte(`{"auth_mode":"` + mode + `"}`)); err == nil || !strings.Contains(err.Error(), mode) || !strings.Contains(err.Error(), "api_key") {
+			t.Errorf("%s: %v", mode, err)
+		}
 	}
 	if _, err := codex.ParseLogin([]byte(`{}`)); err == nil {
 		t.Error("an empty login parsed")
@@ -352,5 +358,61 @@ func TestAllowListWarns(t *testing.T) {
 	}
 	if _, p, _ = plan(t, ", permissions: default"); len(p.Warnings) != 0 {
 		t.Errorf("default: warnings %q", p.Warnings)
+	}
+}
+
+// Reuse of the host Codex's API key: the agent's auth.json is an API key
+// login with the placeholder, bound for the API host only (unisolated, in
+// a dev container and in a VM alike), and the key itself goes nowhere.
+func TestReuseHostAPIKey(t *testing.T) {
+	home, proj := t.TempDir(), t.TempDir()
+	m, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  a: { path: "+proj+", harness: codex, auth: { codex: { mode: reuse } } }\n"), "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := spec.Resolve(m, "a")
+	meta := func(string) (harness.LoginMeta, bool) {
+		return harness.LoginMeta{Kind: harness.KindAPIKey, From: "/home/me/.codex/auth.json"}, true
+	}
+	p, err := spec.PlanSpawn(s, spec.Env{Dir: home, HostMeta: meta})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Credentials) != 1 || p.Credentials[0].Hosts[0] != codex.APIHost || !p.Credentials[0].HostLogin || len(p.Credentials[0].Hosts) != 1 {
+		t.Fatalf("credentials %+v", p.Credentials)
+	}
+	vm, _ := codex.Adapter{}.Configure(harness.Input{Name: "a", Home: home, StateDir: s.StateDir(home), Isolation: harness.IsolationVM, GuestState: "/state", Agentyard: harness.MCPServer{Name: "agentyard", Command: []string{"agentyard"}},
+		Auth: harness.AuthInput{Mode: harness.AuthReuse, HostMeta: func() (harness.LoginMeta, bool) { return meta("") }}})
+	if !slices.Equal(vm.Egress, []string{codex.APIHost}) {
+		t.Errorf("egress %v", vm.Egress)
+	}
+	os.MkdirAll(filepath.Join(home, "secrets"), 0o700)
+	os.WriteFile(creds.StoreOf(home, codex.Adapter{}).Token, []byte("sk-proj-REAL-never-in-the-sandbox"), 0o600)
+	os.WriteFile(creds.StoreOf(home, codex.Adapter{}).Meta, []byte(`{"agentyard_kind":"api_key","agentyard_from":"/home/me/.codex/auth.json"}`), 0o600)
+	r := &render.Renderer{VM: &fakeVM{out: ph + "\n"}, Home: home}
+	if err := r.Render(context.Background(), s, p, true); err != nil {
+		t.Fatal(err)
+	}
+	a := readJSON(t, filepath.Join(codexHome(s, home), codex.AuthFile))
+	if a["auth_mode"] != "apikey" || a["OPENAI_API_KEY"] != ph || a["tokens"] != nil {
+		t.Errorf("auth.json %v", a)
+	}
+	filepath.Walk(s.StateDir(home), func(p string, fi os.FileInfo, err error) error {
+		if err == nil && fi.Mode().IsRegular() {
+			if b, _ := os.ReadFile(p); strings.Contains(string(b), "REAL") {
+				t.Errorf("%s holds the host's key", p)
+			}
+		}
+		return nil
+	})
+	// Unisolated, the same key through the swap proxy.
+	in := harness.Input{Name: "a", Home: home, StateDir: s.StateDir(home), Isolation: harness.IsolationNone, Agentyard: harness.MCPServer{Name: "agentyard", Command: []string{"agentyard"}},
+		Auth: harness.AuthInput{Mode: harness.AuthReuse, HostMeta: func() (harness.LoginMeta, bool) { return meta("") }}}
+	c, err := codex.Adapter{}.Configure(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Credentials) != 1 || c.Credentials[0].Hosts[0] != codex.APIHost || c.Credentials[0].Prefix != "sk-" || len(c.Credentials[0].Paths) != 0 {
+		t.Errorf("unisolated credentials %+v", c.Credentials)
 	}
 }

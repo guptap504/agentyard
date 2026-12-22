@@ -38,11 +38,14 @@ func modelsOf(a harness.Adapter) []ui.Choice {
 func harnessesOf(m *ui.Machine, sandboxes []ui.Sandbox) {
 	fallback := sandboxes == nil
 	m.Models = map[string][]ui.Choice{}
-	m.DefaultHarness, m.Runs, m.SandboxLogin = harness.DefaultName(), map[string][]string{}, map[string]bool{}
+	m.DefaultHarness, m.Runs, m.SandboxLogin, m.Asks = harness.DefaultName(), map[string][]string{}, map[string]bool{}, map[string]string{}
 	m.ProjectSettings = harness.Default().UI().ProjectSettings
 	for _, a := range harness.All() {
 		in := a.Info()
 		m.Runs[in.Name], m.SandboxLogin[in.Name] = in.Isolations, a.UI().SandboxLogin
+		if harness.Runs(a, harness.IsolationNone) {
+			m.Asks[in.Name] = a.Status().Text.Asks
+		}
 		ins, _ := a.Install(harness.InstallInput{})
 		m.HarnessMounts = append(m.HarnessMounts, ins.Reserved...)
 		c := ui.Choice{ID: in.Name, Label: in.Label, Detail: in.Detail, Available: fallback}
@@ -151,7 +154,7 @@ func remoteMachineOf(host, self, goos, arch string, man setup.Manifest, hasLogin
 	if man.Sandbox == setup.SandboxNone {
 		for i := range m.Sandboxes {
 			if m.Sandboxes[i].ID == config.IsolationNone {
-				m.Sandboxes[i].Detail = loginHarness().Info().Label + " on " + host + " as your account there: it can read and change everything that account can, so it asks before each tool use"
+				m.Sandboxes[i].Detail = "the agent's harness runs on " + host + " as your account there: it can read and change everything that account can, so it asks before it uses tools"
 			}
 		}
 	}
@@ -184,7 +187,7 @@ func machineOf(goos, arch string, man setup.Manifest, login ui.Login, unset stri
 	}
 	gv := gvisorSandbox(goos, man.GVisor, unset)
 	none := ui.Sandbox{ID: config.IsolationNone, Label: "No isolation", Available: true,
-		Detail: "your own " + loginHarness().Info().Label + " on this machine, as you: it can read and change everything your account can, so it asks before each tool use"}
+		Detail: "the agent's harness runs on this machine as you: it can read and change everything your account can, so it asks before it uses tools"}
 	m.Sandboxes = []ui.Sandbox{vm, gv, devcontainerSandbox(goos, man.Container, unset), none}
 	m.Default = config.IsolationNone
 	switch {
@@ -245,7 +248,7 @@ func (b *uiBackend) ForwardLogin(host string, on bool) error { return setForward
 // devcontainerSandbox describes isolation: devcontainer on a machine.
 func devcontainerSandbox(goos string, c *setup.Container, unset string) ui.Sandbox {
 	sb := ui.Sandbox{ID: config.IsolationContainer, Label: "Dev container", Isolated: true,
-		Detail: "a container from a devcontainer.json agentyard writes: its project folder, no network of its own, only the hosts you allow through agentyard's proxy. Claude Code only, no ephemeral workers"}
+		Detail: "a container from a devcontainer.json agentyard writes: its project folder, no network of its own, only the hosts you allow through agentyard's proxy; no ephemeral workers"}
 	switch {
 	case c == nil:
 		sb.Why = unset

@@ -186,7 +186,7 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
 
       <TabsContent value="isolation" className="space-y-6">
         <Section icon={IsolationIcon} title="Isolation" hint="What contains the agent. It takes effect on its next start.">
-          <IsolationPicker machine={machine} value={st.isolation} onChange={up("isolation")} loaded={loaded} onChecked={reloadMachine} />
+          <IsolationPicker machine={machine} value={st.isolation} onChange={up("isolation")} loaded={loaded} onChecked={reloadMachine} harness={st.harness} />
         </Section>
         <Section icon={CredentialsIcon} title="Login" hint="How the agent signs in to its model, whatever its isolation." attention={askAuth}>
           <AuthPicker

@@ -42,6 +42,7 @@ let FALLBACK: Machine = {
   default_harness: "",
   runs: {},
   sandbox_login: {},
+  asks: {},
   harness_mounts: [],
   project_settings: "",
 };
@@ -111,6 +112,7 @@ export const isoIcon: Record<string, LucideIcon> = { vm: MicroVMIcon, gvisor: GV
 // folder, when given, names what the sandbox gets in place of "its project
 // folder" (an orchestrator has none: it asks its projects' agents).
 // onChecked, when given, reads the machine again after Check again.
+// harness is the agent's ("" = the default), for how it asks unisolated.
 export function IsolationPicker({
   machine,
   value,
@@ -118,6 +120,7 @@ export function IsolationPicker({
   loaded,
   folder,
   onChecked,
+  harness = "",
 }: {
   machine: Machine;
   value: string;
@@ -125,6 +128,7 @@ export function IsolationPicker({
   loaded: boolean;
   folder?: string;
   onChecked?: () => void;
+  harness?: string;
 }) {
   const boxes = machine.sandboxes ?? [];
   const eff = isolationOf(machine, value);
@@ -148,7 +152,7 @@ export function IsolationPicker({
           <SandboxCard key={s.id} s={folder ? { ...s, detail: s.detail.replace("its project folder", folder) } : s} />
         ))}
       </RadioGroup>
-      {eff === "none" && <NoIsolation automatic={value === ""} fixable={adminSteps(machine).length > 0} />}
+      {eff === "none" && <NoIsolation automatic={value === ""} fixable={adminSteps(machine).length > 0} asks={asksOf(machine, harness)} />}
       {boxes
         .filter((s) => s.id === eff && s.available && s.warning)
         .map((s) => (
@@ -287,12 +291,17 @@ function SandboxCard({ s }: { s: Sandbox }) {
   );
 }
 
-// NoIsolation says what an unisolated agent can do.
-export function NoIsolation({ automatic, fixable }: { automatic?: boolean; fixable?: boolean }) {
+// asksOf is how the agent's harness asks before tools with no sandbox, as
+// the harness says ("" when the machine doesn't say).
+export const asksOf = (m: Machine, harness: string) => m.asks?.[harnessOf(harness, m)] ?? "";
+
+// NoIsolation says what an unisolated agent can do; asks is how its
+// harness asks before tools (asksOf).
+export function NoIsolation({ automatic, fixable, asks }: { automatic?: boolean; fixable?: boolean; asks?: string }) {
   return (
     <Note tone="warn" icon={AlertTriangle} title={automatic ? "Automatic means no isolation here" : "No isolation"}>
       <p>The agent runs as you: it can read and change everything your account can, on this machine and anywhere your account reaches.</p>
-      <p>Claude asks before each tool use, unless its permissions are set to skip.</p>
+      <p>{asks || "Its harness asks before it uses tools"}, unless its permissions are set to skip.</p>
       {fixable && automatic && <p className="font-medium">An admin command below would isolate it.</p>}
     </Note>
   );
@@ -380,7 +389,8 @@ function Dot() {
   );
 }
 
-const NO_SANDBOX_LOGIN = "Not yet in a sandbox: Claude's own login is kept only without isolation. Reuse a login, forward one, or use an API key.";
+// noSandboxLogin says a harness's own login, made in a sandbox, isn't kept.
+const noSandboxLogin = (name: string) => `Not yet in a sandbox: ${name}'s own login is kept only without isolation. Reuse a login, forward one, or use an API key.`;
 
 // AuthPicker chooses how the agent logs in, apart from its isolation:
 // reuse this machine's login, a short-lived token forwarded from the
@@ -407,9 +417,11 @@ export function AuthPicker({
 }) {
   const login = loginOf(machine, harness);
   const ask = needsAuth(machine, harness, value, loaded);
-  // Claude's own login is kept for agents without isolation only, so far
-  // (agy keeps its login in a sandbox too: the machine's sandbox_login).
-  const noOwnLogin = !!sandboxed && !machine.sandbox_login?.[harnessOf(harness, machine)];
+  // Some harnesses keep their own login only without isolation, so far
+  // (the machine's sandbox_login says which keep it in a sandbox too).
+  const h = harnessOf(harness, machine);
+  const noOwnLogin = !!sandboxed && !machine.sandbox_login?.[h];
+  const NO_SANDBOX_LOGIN = noSandboxLogin((machine.harnesses ?? []).find((c) => c.id === h)?.label ?? h);
   const from = login?.forward_from || here;
   const remote = !!machine.host;
   const fwdTip = login?.can_forward
@@ -474,7 +486,7 @@ export function AuthPicker({
             </>
           }
         />
-        {onApiKey && <Card row value="api_key" icon={CredentialsIcon} label="API key" detail="Billed to an Anthropic API key, read from where you keep it each start." />}
+        {onApiKey && <Card row value="api_key" icon={CredentialsIcon} label="API key" detail="Billed to an API key of its model's provider, read from where you keep it each start." />}
       </RadioGroup>
       {value === "api_key" && onApiKey && (
         <div className="space-y-1">

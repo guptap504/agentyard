@@ -237,7 +237,7 @@ export function NotRunning({ name }: { name: string }) {
             <Steps steps={steps} live={starting} />
             {starting && (
               <p className="mt-3 text-xs text-muted-foreground">
-                A first start builds the agent's template and fills its tool layers once (about a minute); later starts take about a second.
+                A first start sets the agent up once (in a sandbox, its template and tool layers: about a minute); later starts take about a second.
               </p>
             )}
           </div>

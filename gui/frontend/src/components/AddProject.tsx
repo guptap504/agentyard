@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Svc, errText, type AddPlan, type Settings } from "@/lib/api";
 import { agents, openAgent, set, show, useStore } from "@/lib/store";
 import { ErrorBox, OptionSelect, PickChips, Row, Section } from "./fields";
-import { NoIsolation, isolationOf, keyRefProblem, needsAuth, sandboxLabel, useMachine } from "./setup";
+import { NoIsolation, asksOf, isolationOf, keyRefProblem, needsAuth, sandboxLabel, useMachine } from "./setup";
 import { PYTHON, PYTHON_AUTO, SettingsTabs } from "./SettingsTabs";
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -456,7 +456,7 @@ export function AddProject() {
                   )}
                   {more.length > 0 && <Fact label="Also">{more.join(", ")}</Fact>}
                 </dl>
-                {vmLess && <NoIsolation automatic={st.isolation === ""} />}
+                {vmLess && <NoIsolation automatic={st.isolation === ""} asks={asksOf(machine, st.harness)} />}
                 {plan.note && <p className="text-muted-foreground select-text">{plan.note}</p>}
                 {plan.yaml && (
                   <div>

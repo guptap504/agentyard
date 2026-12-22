@@ -233,6 +233,7 @@ type Machine struct {
 	DefaultHarness  string              `json:"default_harness"`
 	Runs            map[string][]string `json:"runs"`
 	SandboxLogin    map[string]bool     `json:"sandbox_login"`
+	Asks            map[string]string   `json:"asks"` // how each unisolated harness asks before tools
 	HarnessMounts   []string            `json:"harness_mounts"`
 	ProjectSettings string              `json:"project_settings"`
 }
@@ -280,11 +281,12 @@ type Choice struct {
 
 func machineOf(m ui.Machine) Machine {
 	out := Machine{Host: m.Host, Platform: m.Platform, OS: m.OS, Default: m.Default, Sandboxes: []Sandbox{}, Logins: []Login{}, Harnesses: choicesOf(m.Harnesses), Models: map[string][]Choice{},
-		DefaultHarness: m.DefaultHarness, Runs: map[string][]string{}, SandboxLogin: map[string]bool{}, HarnessMounts: append([]string{}, m.HarnessMounts...), ProjectSettings: m.ProjectSettings}
+		DefaultHarness: m.DefaultHarness, Runs: map[string][]string{}, SandboxLogin: map[string]bool{}, Asks: map[string]string{}, HarnessMounts: append([]string{}, m.HarnessMounts...), ProjectSettings: m.ProjectSettings}
 	for h, r := range m.Runs {
 		out.Runs[h] = append([]string{}, r...)
 	}
 	maps.Copy(out.SandboxLogin, m.SandboxLogin)
+	maps.Copy(out.Asks, m.Asks)
 	for _, s := range m.Sandboxes {
 		sb := Sandbox{ID: s.ID, Label: s.Label, Detail: s.Detail, Available: s.Available, Why: s.Why, Isolated: s.Isolated, Warning: s.Warning}
 		if s.Upgrade != nil {

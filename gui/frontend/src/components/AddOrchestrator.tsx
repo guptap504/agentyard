@@ -149,7 +149,7 @@ export function AddOrchestrator() {
             </Section>
 
             <Section icon={IsolationIcon} title="Isolation" hint="It runs in a sandbox of its own, always: it can change agentyard for you, so never unisolated.">
-              <IsolationPicker machine={sandboxed} value={isolation} onChange={setIsolation} loaded={loaded} folder="no project folders (it asks their agents)" onChecked={reloadMachine} />
+              <IsolationPicker machine={sandboxed} value={isolation} onChange={setIsolation} loaded={loaded} folder="no project folders (it asks their agents)" onChecked={reloadMachine} harness={harness} />
               {noSandbox && (
                 <Note tone="warn" icon={AlertTriangle} title="No sandbox on this computer yet">
                   <p>An orchestrator needs a microVM, gVisor or a dev container. The steps above set one up.</p>

@@ -103,3 +103,33 @@ func TestRecheckSummary(t *testing.T) {
 		t.Errorf("podman: %q", s)
 	}
 }
+
+// With no sandbox, the forms say how the agent's own harness asks before
+// it uses tools, never another harness's words: each one that runs
+// unisolated gives its own, and the No isolation card names none.
+func TestMachineSaysHowEachHarnessAsks(t *testing.T) {
+	m := machineOf("windows", "amd64", setup.Manifest{Sandbox: setup.SandboxNone}, ui.Login{}, "")
+	if len(m.Asks) == 0 {
+		t.Fatal("no harness says how it asks")
+	}
+	for _, h := range m.Harnesses {
+		asks, ok := m.Asks[h.ID]
+		if !ok {
+			continue // it doesn't run unisolated
+		}
+		if asks == "" {
+			t.Errorf("%s says nothing about how it asks", h.ID)
+		}
+		for _, o := range m.Harnesses {
+			if o.ID != h.ID && strings.HasPrefix(asks, o.Label+" ") {
+				t.Errorf("%s's text names %s: %q", h.ID, o.Label, asks)
+			}
+		}
+	}
+	none := sandboxNamed(m, "none").Detail
+	for _, h := range m.Harnesses {
+		if strings.Contains(none, h.Label) {
+			t.Errorf("the No isolation card names %s: %q", h.Label, none)
+		}
+	}
+}

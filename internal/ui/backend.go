@@ -184,6 +184,9 @@ type Machine struct {
 	DefaultHarness string
 	Runs           map[string][]string
 	SandboxLogin   map[string]bool
+	// Asks is how each harness that runs with no sandbox asks before it
+	// uses a tool there ("pi asks … before each tool that writes or runs").
+	Asks map[string]string
 	// HarnessMounts are the sandbox paths the harnesses reserve
 	// (config.ReservedMountPaths has them after agentyard's first seven).
 	HarnessMounts []string

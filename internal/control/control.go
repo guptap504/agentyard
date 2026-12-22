@@ -22,6 +22,7 @@ import (
 	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/rexhome"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -201,12 +202,18 @@ type Lifecycler interface {
 type DaemonInfo struct {
 	PID     int       `json:"pid"`
 	Started time.Time `json:"started"`
-	Rex     string    `json:"rex"`           // the Rex server ("" = the default one)
-	Login   time.Time `json:"login_expires"` // the default harness's projected host login's expiry (zero if unknown)
+	Rex     string    `json:"rex"` // the Rex server agents run on (its address; "" from an older daemon: your default one)
+	// RexServer is that server as the daemon last saw it, with the agents
+	// still on another one (nil: an older daemon).
+	RexServer *rexhome.Info `json:"rex_server,omitempty"`
+	Login     time.Time     `json:"login_expires"` // the default harness's projected host login's expiry (zero if unknown)
 	// Logins are the other harnesses' projected host logins' expiries.
-	Logins    map[string]time.Time `json:"logins,omitempty"`
-	Notice    string               `json:"notice,omitempty"`     // e.g. "run claude on the host once" (§11 decision 6)
-	LastError string               `json:"last_error,omitempty"` // the last credentials check error
+	Logins map[string]time.Time `json:"logins,omitempty"`
+	// Reused says, per harness with several host logins, which of them
+	// agents reuse now (provider and kind, never a secret), one line each.
+	Reused    map[string][]string `json:"reused,omitempty"`
+	Notice    string              `json:"notice,omitempty"`     // e.g. "run claude on the host once" (§11 decision 6)
+	LastError string              `json:"last_error,omitempty"` // the last credentials check error
 	// MeshError is why the last edit of mesh.yaml (or a repo's
 	// .agentyard.yaml) didn't load: the daemon runs on the last good one.
 	MeshError string `json:"mesh_error,omitempty"`
@@ -284,8 +291,10 @@ type OpenResult struct {
 	SessionID string   `json:"session_id"` // Rex ID
 	Windows   []string `json:"windows"`    // window labels, agent first
 	Started   bool     `json:"started"`    // this open started the agent (it was stopped)
-	// RexServer is the server the session is on when it isn't the
-	// daemon's own: under rex: vm, the VM's (unix://…/rex/<project>.sock).
+	// RexServer is the server the session is on (rex -S address): the
+	// daemon's, under rex: vm the VM's (unix://…/rex/<project>.sock), or
+	// the one an older agentyard started it on. "" from an older daemon:
+	// the daemon's.
 	RexServer string `json:"rex_server,omitempty"`
 	// RemoteHost is the agent's host when it's on another one (§7): its
 	// daemon opened the session there, on that host's Rex server.

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -145,13 +144,9 @@ func (n *attachNav) session(ctx context.Context, agent string) (control.OpenResu
 	if err != nil {
 		return res, err
 	}
-	if res.RemoteHost == "" && res.RexServer == "" {
+	if res.RemoteHost == "" && res.RexServer == "" { // an older daemon: its own server
 		if n.rex == "" {
-			if n.rex = n.env.daemonRex(ctx, n.src); n.rex == "" {
-				if n.rex, err = defaultRexServer(ctx); err != nil {
-					return res, err
-				}
-			}
+			n.rex = n.env.daemonRex(ctx, n.src)
 		}
 		res.RexServer = n.rex
 	}
@@ -488,30 +483,15 @@ func (env Env) terminal() (in, out *os.File, ok bool) {
 	return in, out, true
 }
 
-// daemonRex is the Rex server the daemon uses ("" = the default one, or
-// the daemon doesn't say).
+// daemonRex is the Rex server the daemon uses, else the one this run
+// would (rexAddr).
 func (env Env) daemonRex(ctx context.Context, src any) string {
 	if s, ok := src.(statuser); ok {
 		if st, err := s.Status(ctx); err == nil && st.Daemon != nil && st.Daemon.Rex != "" {
 			return st.Daemon.Rex
 		}
 	}
-	return env.rexServer()
-}
-
-// defaultRexServer asks rex where the default server listens.
-func defaultRexServer(ctx context.Context) (string, error) {
-	out, err := proc.CommandContext(ctx, "rex", "--autostart=false", "server", "status", "--json").Output()
-	if err != nil {
-		return "", fmt.Errorf("finding the Rex server (rex server status): %w", err)
-	}
-	var st struct {
-		Endpoint string `json:"endpoint"`
-	}
-	if err := json.Unmarshal(out, &st); err != nil || st.Endpoint == "" {
-		return "", fmt.Errorf("rex server status --json printed no endpoint")
-	}
-	return st.Endpoint, nil
+	return env.rexAddr()
 }
 
 // attachRemote runs attach on the agent's host over ssh -t: that host's

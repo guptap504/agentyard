@@ -190,7 +190,7 @@ func TestOpenAndRestartShowProgress(t *testing.T) {
 	}
 	out := f.out.String()
 	if !strings.Contains(out, "frontend  ✓ ready     idle and ready  54.4s\n") ||
-		!strings.HasSuffix(out, "frontend: open in Rex (session frontend)\n") {
+		!strings.HasSuffix(out, "frontend: open in Rex (session frontend): agentyard attach frontend shows it here, or the app\n") {
 		t.Errorf("open:\n%s", out)
 	}
 	f.run("open", "--json", "frontend")

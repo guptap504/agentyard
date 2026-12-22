@@ -49,6 +49,7 @@ type harness struct {
 	vm    *fake.VM
 	rex   *fake.Rex
 	vmrex *fake.Rex // rex: vm agents' own servers (withVMRex)
+	own   *fake.Rex // agentyard's own server, once a test moves to it (elsewhere_test.go)
 	tpl   *fake.Templates
 	hn    *fake.Harness
 	aud   *audit.Log
@@ -313,6 +314,9 @@ func (h *harness) rexFor(block string) *fake.Rex {
 	if h.vmrex != nil && h.vmrex.Has(block) {
 		return h.vmrex
 	}
+	if h.own != nil && h.own.Has(block) {
+		return h.own
+	}
 	return h.rex
 }
 
@@ -423,7 +427,7 @@ func (h *harness) state(addr string) state.State {
 func (h *harness) pastes(addr string) []string {
 	c := h.claude(addr)
 	var out []string
-	for _, w := range h.rex.Writes(c.block) {
+	for _, w := range h.rexFor(c.block).Writes(c.block) {
 		text, _ := strings.CutPrefix(w, pasteStart)
 		text, _ = strings.CutSuffix(text, pasteEnd+"\r")
 		out = append(out, text)
@@ -436,6 +440,11 @@ func (h *harness) allWrites() []string {
 	var out []string
 	for _, l := range h.rex.Launches() {
 		out = append(out, h.rex.Writes(l.Block.ID)...)
+	}
+	if h.own != nil {
+		for _, l := range h.own.Launches() {
+			out = append(out, h.own.Writes(l.Block.ID)...)
+		}
 	}
 	return out
 }

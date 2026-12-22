@@ -16,6 +16,9 @@ func RefresherFor(a harness.Adapter, src Source, home string) *Refresher {
 	r := &Refresher{Source: src, Home: home, Store: &st}
 	if h := a.Auth().Host; h != nil {
 		r.Margin = h.Margin
+		if h.ReadAccount != nil { // one login per account: keep each projected one fresh
+			r.Store, r.Accounts, r.AccountsOf = nil, true, &st
+		}
 	}
 	return r
 }

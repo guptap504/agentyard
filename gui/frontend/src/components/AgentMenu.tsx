@@ -116,7 +116,6 @@ export function agentActions(a: Agent, menu = false): (ActionItem | "-")[] {
   out.push("-");
   out.push({ text: "Settings…", icon: <Settings2 />, run: () => set({ settingsFor: name }) });
   if (!menu && isMac && a.running && local)
-    out.push({ text: "Show in Rex", run: () => act("Showing " + name + " in Rex", () => Svc.ShowInRex(name), (note) => note || undefined) });
   out.push({
     text: "Remove from the mesh…",
     icon: <Trash2 />,

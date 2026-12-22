@@ -21,6 +21,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
@@ -46,10 +47,14 @@ var (
 )
 
 // rexOf is the Rex driver for the agent's session: the VM's own server
-// under rex: vm, else the daemon's. Callers hold mu.
+// under rex: vm, the other server an older agentyard started it on
+// (elsewhere.go), else the daemon's. Callers hold mu.
 func (b *Broker) rexOf(a *agent) driver.Rex {
 	if a.vmRex != nil {
 		return a.vmRex
+	}
+	if a.otherRex != nil {
+		return a.otherRex
 	}
 	return b.cfg.Rex
 }
@@ -99,6 +104,7 @@ func (b *Broker) tabsChanged(session string) {
 			a.tabsCue = nil
 			if !b.closed {
 				b.note(a.addr, progress.OpTabs, progress.StepTabsChanged, "the tabs in its session changed", nil)
+				go b.captureTabs(a) // what to reopen at its next start
 			}
 		})
 	}
@@ -124,9 +130,10 @@ func (b *Broker) onTabEvent(a *agent, ev driver.Event) {
 		session, window := ev.SessionID, ev.Window
 		b.clk.AfterFunc(0, func() { b.checkWindow(a, session, window) })
 	case driver.EventBlockClosed:
-		if a.tabs[ev.Block] != "" || a.opened[ev.Block] != "" {
+		if a.tabs[ev.Block] != "" || a.opened[ev.Block] != "" || a.tabCmd[ev.Block] != "" {
 			delete(a.tabs, ev.Block)
 			delete(a.opened, ev.Block)
+			delete(a.tabCmd, ev.Block)
 			b.persistLocked()
 		}
 	}
@@ -251,6 +258,11 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 		return
 	}
 	vm, tz, workdir := vmName(a.spec), b.cfg.TZ, a.spec.Workdir()
+	var saved *savedTabs
+	if again && a.saved != nil {
+		cp := *a.saved
+		saved = &cp
+	}
 	a.opening++
 	b.mu.Unlock()
 
@@ -258,8 +270,16 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 	if v, err := rex.View(b.ctx, session); err == nil && v.FocusedBlock == block {
 		focus = true
 	}
+	argv, ran := b.shellExec(a.spec, vm, tz, workdir, nil), ""
+	if saved != nil {
+		// After a Rex restart: the shell it was, where it was (savedtabs.go).
+		if t, ok := saved.tabOf(windowOf(rex, b, session, block)); ok {
+			w, _ := b.reopenSpec(a.spec, false, t, nil)
+			argv, ran = b.shellExec(a.spec, vm, tz, firstOf(w.Dir, workdir), w.Command), t.Command
+		}
+	}
 	start := b.clk.Now()
-	nb, err := rex.ReplaceBlock(b.ctx, session, block, b.shellExec(a.spec, vm, tz, workdir, nil), "shell", focus)
+	nb, err := rex.ReplaceBlock(b.ctx, session, block, argv, "shell", focus)
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -270,6 +290,12 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 	switch {
 	case err == nil || nb.ID != "":
 		a.tabs[nb.ID] = tabVM
+		if ran != "" {
+			if a.tabCmd == nil {
+				a.tabCmd = map[string]string{}
+			}
+			a.tabCmd[nb.ID] = ran // what it ran stays known, for the next stop
+		}
 		why := "a plain tab opened in the session runs a Mac shell"
 		if again {
 			why = "a Rex restart turned the VM tab back into a Mac shell"
@@ -315,6 +341,7 @@ type WindowSpec struct {
 	Host    bool     // on the Mac, in the project folder
 	Focus   bool     // make it the active window
 	By      string   // the agent that asked for it (agentyard_open_tab), "" for a person
+	Dir     string   // where it starts: "" the project folder (in a sandbox, its workspace)
 }
 
 // Opened is a window agentyard opened.
@@ -365,14 +392,17 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 			label = "shell"
 		}
 	}
+	host := b.unisolated(s)
 	var argv []string
 	switch {
 	case w.Host:
 		argv = w.Command
 	case s.RexInVM():
 		argv = w.Command // a plain tab of the in-VM server is a VM login shell already
+	case host && w.Dir != "":
+		argv = spec.HostExec(w.Dir, w.Command)
 	default:
-		argv = b.shellExec(s, vm, tz, s.Workdir(), w.Command)
+		argv = b.shellExec(s, vm, tz, firstOf(w.Dir, s.Workdir()), w.Command)
 	}
 	exists := blk.SessionID != ""
 	if !exists {
@@ -383,6 +413,10 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 	}
 	flags := []string{"--json", fmt.Sprintf("--focus=%v", w.Focus)}
 	switch {
+	case w.Host && w.Dir != "":
+		flags = append(flags, "--cwd", w.Dir)
+	case (s.RexInVM() || host) && w.Dir != "":
+		flags = append(flags, "--cwd", w.Dir) // a folder in the VM, where its server runs, or this machine's
 	case w.Host && s.Path != "":
 		flags = append(flags, "--cwd", s.Path)
 	case w.Host && b.cfg.UserHome != "":
@@ -424,9 +458,18 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 		}
 		a.opened[nb.ID] = w.By
 	}
-	where := "in " + vm + " as agent, in " + s.Workdir()
-	if w.Host {
-		where = "on the Mac, in " + config.AbbrevPath(s.Path, b.mesh().Home)
+	if len(w.Command) > 0 {
+		if a.tabCmd == nil {
+			a.tabCmd = map[string]string{}
+		}
+		a.tabCmd[nb.ID] = strings.Join(w.Command, " ")
+	}
+	where := "in " + vm + " as agent, in " + firstOf(w.Dir, s.Workdir())
+	switch {
+	case w.Host:
+		where = "on the Mac, in " + config.AbbrevPath(firstOf(w.Dir, s.Path), b.mesh().Home)
+	case host:
+		where = "on this machine, in " + config.AbbrevPath(firstOf(w.Dir, s.Path), b.mesh().Home)
 	}
 	b.note(addr, progress.OpTabs, progress.StepTabs, fmt.Sprintf("opened window %s %s (block %s)", label, where, shortID(nb.ID)), map[string]any{"window": label, "block": nb.ID, "host": w.Host, "action": "opened"})
 	b.audit(audit.Entry{Kind: "window_opened", Agent: addr, Detail: map[string]any{"window": label, "block": nb.ID, "host": w.Host, "argv": argv, "by": w.By}})

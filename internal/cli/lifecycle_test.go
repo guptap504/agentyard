@@ -101,6 +101,7 @@ func (d *lifeDaemon) Open(_ context.Context, a string) (control.OpenResult, erro
 	if id, ok := d.sessions[a]; ok {
 		res.SessionID = id
 	}
+	res.RexServer = "unix:///tmp/rx.sock" // the daemon's server
 	if d.rexVM {
 		res.RexServer = "unix:///h/.agentyard/rex/" + a + ".sock"
 	}
@@ -175,7 +176,7 @@ func TestLifecycleCommands(t *testing.T) {
 		t.Errorf("up output = %q", f.out)
 	}
 	f.env.Getenv = func(k string) string { return map[string]string{"AGENTYARD_REX_SERVER": "unix:///tmp/rx.sock"}[k] }
-	if code := f.run("open", "frontend"); code != 0 || !strings.Contains(f.out.String(), "frontend: open in Rex (session frontend)\n") {
+	if code := f.run("open", "frontend"); code != 0 || !strings.Contains(f.out.String(), "frontend: open in Rex (session frontend): agentyard attach frontend shows it here, or the app\n") {
 		t.Errorf("open: %d %q %q", code, f.out, f.err)
 	}
 	if code := f.run("stop", "frontend"); code != 0 || f.out.String() != "frontend: stopped\n" {

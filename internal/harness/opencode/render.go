@@ -4,9 +4,9 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
 )
@@ -15,16 +15,31 @@ import (
 var pluginJS string
 
 // Plugin is agentyard's OpenCode plugin with exe (agentyard, as a shell
-// word) as the command it runs for each event.
-func Plugin(exe string) (string, error) {
+// word) as the command it runs for each event, login the login file it
+// signs OpenCode in with (LoginRel) and db the agent's own database, both
+// as OpenCode sees them.
+func Plugin(exe, login, db string) (string, error) {
 	argv := append(shellWords(exe), "guest", "hook", "--harness", Name)
 	h, err := json.Marshal(argv)
 	if err != nil {
 		return "", err
 	}
 	sess, _ := json.Marshal(SessionID)
-	return strings.NewReplacer("__HOOK__", string(h), "__SESSION__", string(sess)).Replace(pluginJS), nil
+	lj, _ := json.Marshal(login)
+	dj, _ := json.Marshal(db)
+	return strings.NewReplacer("__HOOK__", string(h), "__SESSION__", string(sess), "__LOGIN__", string(lj), "__DB__", string(dj),
+		"__LABEL__", strconvQuote(LoginLabel), "__METHOD__", strconvQuote(loginMethod)).Replace(pluginJS), nil
 }
+
+func strconvQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
+
+// LoginLabel is the label of the login agentyard's plugin gives the
+// agent's OpenCode (its credential row), and loginMethod the sign-in
+// method it registers to store one exactly as the host's.
+const (
+	LoginLabel  = "agentyard"
+	loginMethod = "agentyard-host-login"
+)
 
 // Render writes the agent's OpenCode home: agentyard's keys merged into
 // opencode.json (the rest kept: OpenCode and the user may add their own),
@@ -50,11 +65,6 @@ func (Adapter) Render(d harness.Dir, list []harness.File, in harness.RenderInput
 	if err != nil {
 		return err
 	}
-	if in.AuthMode == harness.AuthReuse {
-		if err := sameProvider(ours, in); err != nil {
-			return err
-		}
-	}
 	cur := readObject(d, ConfigFile)
 	for _, k := range owned {
 		if v, ok := ours[k]; ok {
@@ -70,52 +80,92 @@ func (Adapter) Render(d harness.Dir, list []harness.File, in harness.RenderInput
 		return err
 	}
 	if f := files[InstructionsFile]; f != nil {
-		return d.Write(InstructionsFile, []byte(f.Content))
-	}
-	return d.Remove(InstructionsFile) // agentyard's own: gone with the spec's instructions
-}
-
-// sameProvider checks the reused host key is for the planned model's
-// provider: agentyard projects one OpenCode key per machine (the first of
-// Providers the host has).
-func sameProvider(cfg map[string]any, in harness.RenderInput) error {
-	if in.Login == nil {
-		return nil
-	}
-	m, err := in.Login()
-	if err != nil || m.AuthMethod == "" {
+		if err := d.Write(InstructionsFile, []byte(f.Content)); err != nil {
+			return err
+		}
+	} else if err := d.Remove(InstructionsFile); err != nil { // agentyard's own: gone with the spec's instructions
 		return err
 	}
-	model, _ := cfg["model"].(string)
-	p, _ := ProviderOf(model)
-	if m.AuthMethod != p.ID {
-		return errors.New(OtherProvider(m.AuthMethod, p.ID, model))
-	}
-	return nil
+	return writeLogin(d, in)
 }
 
-// OtherProvider says what to do when the one OpenCode key agentyard
-// reuses on this machine (have's provider) isn't for the agent's model
-// (want's): its own api_key for that provider, a sign-in inside the
-// agent, or a model of have's.
-func OtherProvider(have, want, model string) string {
-	if model == "" {
-		model = "OpenCode's default"
-	}
-	return fmt.Sprintf("this agent's model (%s) is %s's, but the OpenCode key agentyard reuses on this machine is %s's (it reuses one provider's key per machine): "+
-		"give the agent its own %s API key with auth: { %s: { api_key: keychain:<service> } } in mesh.yaml (API key, in the app's agent settings), "+
-		"or set auth: { %s: { mode: login } } and sign in inside the agent (/connect in its window), or pick one of %s's models",
-		model, labelOf(want), labelOf(have), labelOf(want), Name, Name, labelOf(have))
+// agentLogin is the login agentyard's plugin gives the agent's OpenCode
+// (LoginRel): OpenCode's own credential shape, with the placeholder for
+// the token and nothing secret.
+type agentLogin struct {
+	IntegrationID string         `json:"integrationID"`
+	Type          string         `json:"type"` // key or oauth
+	Key           string         `json:"key,omitempty"`
+	MethodID      string         `json:"methodID,omitempty"`
+	Access        string         `json:"access,omitempty"`
+	Refresh       *string        `json:"refresh,omitempty"`
+	Expires       *int64         `json:"expires,omitempty"`
+	Metadata      map[string]any `json:"metadata,omitempty"`
 }
 
-// labelOf is a provider's name in a sentence.
-func labelOf(id string) string {
-	for _, p := range Providers {
-		if p.ID == id {
-			return p.Label
+// writeLogin writes the agent's login (reuse, with a placeholder), or
+// removes agentyard's (any other mode: the plugin then removes its
+// credential too, and a login made in OpenCode's window stays).
+func writeLogin(d harness.Dir, in harness.RenderInput) error {
+	if in.AuthMode != harness.AuthReuse || in.Credentials == 0 || in.Placeholder == nil || in.Login == nil {
+		return d.Remove(LoginRel)
+	}
+	ph, err := in.Placeholder()
+	if err != nil {
+		return err
+	}
+	if ph == "" {
+		return d.Remove(LoginRel)
+	}
+	m, err := in.Login()
+	if err != nil {
+		return err
+	}
+	l, err := loginFor(m, ph, in.Now)
+	if err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(l, "", "  ")
+	if err != nil {
+		return err
+	}
+	return d.Write(LoginRel, append(b, '\n'))
+}
+
+// loginFor is the agent's copy of the host login m with placeholder ph:
+// a key, or the sign-in with the same method and kept metadata, an empty
+// refresh token (the placeholder for a sign-in whose token OpenCode keeps
+// there too) and an expiry far ahead (none, for a sign-in that has none).
+func loginFor(m harness.LoginMeta, ph string, now time.Time) (agentLogin, error) {
+	p, known := providerByID(m.AuthMethod)
+	if !known {
+		return agentLogin{}, fmt.Errorf("the projected OpenCode login is for %q, a provider agentyard doesn't know", m.AuthMethod)
+	}
+	if m.TokenType == "key" {
+		return agentLogin{IntegrationID: p.ID, Type: "key", Key: ph}, nil
+	}
+	method, _ := m.Fields["method"].(string)
+	s, ok := p.signIn(method)
+	if !ok {
+		return agentLogin{}, fmt.Errorf("the projected OpenCode login is a %s sign-in agentyard doesn't reuse (%s)", p.Label, method)
+	}
+	refresh, expires := "", int64(0)
+	if s.TokenIsRefresh {
+		refresh = ph
+	}
+	if m.ExpiresAt != 0 {
+		expires = farFuture(now)
+	}
+	l := agentLogin{IntegrationID: p.ID, Type: "oauth", MethodID: method, Access: ph, Refresh: &refresh, Expires: &expires}
+	if md, ok := m.Fields["metadata"].(map[string]any); ok && len(md) > 0 {
+		l.Metadata = map[string]any{}
+		for _, k := range s.Keep { // only what the sign-in keeps, whatever the meta file says
+			if v, ok := md[k]; ok {
+				l.Metadata[k] = v
+			}
 		}
 	}
-	return id
+	return l, nil
 }
 
 func parseObject(content, name string) (map[string]any, error) {

@@ -341,7 +341,7 @@ func (b *Broker) pruneLocked() {
 			}
 		}
 		delete(b.agents, addr)
-		delete(b.live, addr)
+		b.forgetLocked(addr) // nothing of it comes back with a re-add: not its tabs either
 		for _, k := range []string{addr, addr + sshListener} {
 			if l := b.listeners[k]; l != nil {
 				l.Close() // nothing runs it any more; a re-add opens a new one

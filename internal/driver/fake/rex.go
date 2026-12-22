@@ -28,6 +28,7 @@ type Rex struct {
 	destroys []string
 	replaced []Replacement
 	gone     bool // the server doesn't answer (Gone)
+	hung     bool // ... but its process runs (Hang)
 
 	// ProcDelay is how many Process calls on a new block answer "not
 	// started yet" before its program is known.
@@ -51,7 +52,9 @@ type session struct {
 	removed   bool
 	attached  bool
 	focused   string
-	terminals []string // blocks a agentyard attach terminal owns
+	active    string         // the active window (FocusWindow), "" the focused block's
+	moved     map[string]int // windows MoveWindow put at the end: their order key
+	terminals []string       // blocks a agentyard attach terminal owns
 	watchers  map[int]func(driver.Event)
 }
 
@@ -79,6 +82,7 @@ type fakeBlock struct {
 	status      map[string]driver.ProgramStatus // OSC 7501 records by app
 	ports       []driver.ListenPort             // what its programs listen on (Listen)
 	foreground  string                          // the program in front (Foreground); "" its own
+	dir, local  string                          // Dir's answers (SetDir)
 }
 
 // NewRex returns an empty Rex server.
@@ -307,7 +311,78 @@ func (r *Rex) View(_ context.Context, sessionID string) (driver.View, error) {
 	if s == nil || s.removed {
 		return driver.View{}, fmt.Errorf("fake rex: no session %s", sessionID)
 	}
-	return driver.View{AppAttached: s.attached, FocusedBlock: s.focused, Attached: slices.Clone(s.terminals)}, nil
+	active := s.active
+	if b := r.blocks[s.focused]; active == "" && b != nil {
+		active = b.window
+	}
+	return driver.View{AppAttached: s.attached, FocusedBlock: s.focused, ActiveWindow: active, Attached: slices.Clone(s.terminals)}, nil
+}
+
+// MoveWindow puts the window at the end of the session's order.
+func (r *Rex) MoveWindow(_ context.Context, sessionID, window string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.sessions[sessionID]
+	if s == nil || s.removed {
+		return fmt.Errorf("fake rex: session %s: %w", sessionID, driver.ErrNoBlock)
+	}
+	if s.moved == nil {
+		s.moved = map[string]int{}
+	}
+	r.n++
+	s.moved[window] = 1<<30 + r.n
+	return nil
+}
+
+// FocusWindow makes the window the session's active one.
+func (r *Rex) FocusWindow(_ context.Context, sessionID, window string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.sessions[sessionID]
+	if s == nil || s.removed {
+		return fmt.Errorf("fake rex: session %s: %w", sessionID, driver.ErrNoBlock)
+	}
+	s.active = window
+	for _, b := range r.blocks {
+		if b.window == window && !b.closed {
+			s.focused = b.id
+		}
+	}
+	return nil
+}
+
+// Dir is what SetDir set for the block.
+func (r *Rex) Dir(_ context.Context, _, block string) (string, string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b := r.blocks[block]
+	if b == nil || b.closed {
+		return "", "", fmt.Errorf("fake rex: block %s: %w", block, driver.ErrNoBlock)
+	}
+	return b.dir, b.local, nil
+}
+
+// SetDir sets where a block's program is: the directory it reported
+// (OSC 7) and its process's on this machine.
+func (r *Rex) SetDir(block, reported, local string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if b := r.blocks[block]; b != nil {
+		b.dir, b.local = reported, local
+	}
+}
+
+// Active is the session's active window (FocusWindow, else the focused
+// block's).
+func (r *Rex) Active(label string) string {
+	r.mu.Lock()
+	s := r.byLabel(label)
+	r.mu.Unlock()
+	if s == nil {
+		return ""
+	}
+	v, _ := r.View(context.Background(), s.id)
+	return v.ActiveWindow
 }
 
 func (r *Rex) Watch(_ context.Context, sessionID string, fn func(driver.Event)) (func(), error) {
@@ -622,11 +697,31 @@ func (r *Rex) Gone() {
 	}
 }
 
+// Hang is the server not answering while its process still runs: its
+// blocks' programs too (ServerDead says no). Back ends it.
+func (r *Rex) Hang() {
+	r.mu.Lock()
+	r.gone, r.hung = true, true
+	watchers := r.serverWatchers()
+	r.mu.Unlock()
+	for _, fn := range watchers {
+		fn(driver.Event{Kind: driver.EventServerGone})
+	}
+}
+
+// ServerDead says the server's process is gone (Gone, not Hang:
+// driver.ServerProcess).
+func (r *Rex) ServerDead() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.gone && !r.hung
+}
+
 // Back is the server answering again after Gone; restarted says it's a
 // new instance (its blocks came back as plain shells).
 func (r *Rex) Back(restarted bool) {
 	r.mu.Lock()
-	r.gone = false
+	r.gone, r.hung = false, false
 	if restarted {
 		r.instance++
 		for _, b := range r.blocks {
@@ -850,6 +945,16 @@ func (r *Rex) Layout(_ context.Context, sessionID string) ([]driver.Window, erro
 			}
 			w.Blocks = append(w.Blocks, b.id)
 		}
+	}
+	if len(s.moved) > 0 {
+		key := map[string]int{}
+		for i, id := range order {
+			key[id] = i
+			if k, ok := s.moved[id]; ok {
+				key[id] = k
+			}
+		}
+		slices.SortStableFunc(order, func(a, b string) int { return key[a] - key[b] })
 	}
 	out := []driver.Window{}
 	for _, id := range order {

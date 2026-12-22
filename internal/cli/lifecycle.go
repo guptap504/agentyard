@@ -21,6 +21,7 @@ import (
 	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/rexhome"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -35,13 +36,18 @@ type lifecycler interface {
 	Shutdown(ctx context.Context) error
 }
 
-// rexServer is the Rex server for this run: -S, else $AGENTYARD_REX_SERVER.
+// rexServer is the Rex server named for this run instead of the home's
+// own: -S, else $AGENTYARD_REX_SERVER ("" for none).
 func (env Env) rexServer() string {
 	if env.RexServer != "" {
 		return env.RexServer
 	}
 	return env.Getenv(daemon.EnvRexServer)
 }
+
+// rexAddr is the Rex server agentyard uses: the one named (rexServer),
+// else the home's own (rexhome).
+func (env Env) rexAddr() string { return rexhome.Server(env.dir(), env.rexServer()) }
 
 // daemon connects to the daemon, starting it first if none runs (like
 // Rex's --autostart).
@@ -80,7 +86,7 @@ func runDaemon(ctx context.Context, args []string, env Env) error {
 		return runDaemonRestart(ctx, args[1:], env)
 	}
 	fs := newFlagSet("daemon", "daemon [-S server] [--color auto|always|never]", env)
-	server := fs.String("S", env.rexServer(), "the Rex server (rex -S); default $AGENTYARD_REX_SERVER, else your default server")
+	server := fs.String("S", env.rexServer(), "a Rex server (rex -S) instead of agentyard's own; default $AGENTYARD_REX_SERVER")
 	colorMode := fs.String("color", "auto", "log colour on a terminal: auto, always or never")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
@@ -300,8 +306,8 @@ func runRestart(ctx context.Context, args []string, env Env) error {
 // and the spec's windows. It succeeds once the session is there, whatever
 // state the agent ends in (you're about to look at it).
 func runOpen(ctx context.Context, args []string, env Env) error {
-	fs := newFlagSet("open", "open [--no-focus] [--json] [-q] [-v] [--color auto|always|never] <project>", env)
-	noFocus := fs.Bool("no-focus", false, "don't ask Rex.app to show the session")
+	fs := newFlagSet("open", "open [--json] [-q] [-v] [--color auto|always|never] <project>", env)
+	_ = fs.Bool("no-focus", false, "no effect (kept for scripts: open never switches another app)")
 	var pf progressFlags
 	pf.register(fs)
 	pos, err := parseFlags(fs, args)
@@ -319,24 +325,19 @@ func runOpen(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	// finish shows the session in Rex.app and prints the final line: short
-	// on a terminal, with the ids in --json.
+	// finish prints the final line: short on a terminal, with the ids in
+	// --json.
 	finish := func(res control.OpenResult, r *progress.Renderer) {
-		focused, hint := false, ""
-		switch {
-		case res.RemoteHost != "": // on another host: its daemon opened it there
+		hint := ""
+		if res.RemoteHost != "" { // on another host: its daemon opened it there
 			hint = remoteRexHint(agent, res)
-		case res.RexServer != "": // rex: vm: the session is on the VM's own server
-			hint = rexVMAttach(env, agent, res.Session, res.RexServer)
-		case !*noFocus:
-			focused, hint = focusInRex(ctx, env, res.Session, res.SessionID, "")
 		}
-		msg := fmt.Sprintf("open in Rex (session %s)", res.Session)
+		msg := fmt.Sprintf("open in Rex (session %s): agentyard attach %s shows it here, or the app", res.Session, agent)
 		if r == nil && pf.json {
 			r, _ = pf.renderer(env, pos, false)
 		}
 		if r != nil && pf.json {
-			detail := map[string]any{"session": res.Session, "session_id": res.SessionID, "windows": res.Windows, "rex_server": firstNonEmpty(res.RexServer, env.rexServer()), "focused": focused}
+			detail := map[string]any{"session": res.Session, "session_id": res.SessionID, "windows": res.Windows, "rex_server": firstNonEmpty(res.RexServer, env.rexAddr())}
 			if hint != "" {
 				detail["hint"] = hint
 			}

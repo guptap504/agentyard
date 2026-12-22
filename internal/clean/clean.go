@@ -28,6 +28,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/layer"
+	"github.com/guptap504/agentyard/internal/rexhome"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/template"
 	"github.com/guptap504/agentyard/internal/userns"
@@ -46,7 +47,10 @@ const (
 	KindBuildVM  = "build_vm" // a build machine left behind
 	KindVM       = "vm"
 	KindState    = "state" // an agent's state dir: logins, history
-	KindSeed     = "seed"  // a smolvm storage seed (macOS)
+	// KindRexState is a Rex server's saved sessions under <home>/rex/state
+	// (one server per address: rexhome.StateKey).
+	KindRexState = "rex_state"
+	KindSeed     = "seed" // a smolvm storage seed (macOS)
 	// KindShared is a template's unpacked pack in smolvm's cache (Linux:
 	// vms/_shared/<id>, about 1 GB each).
 	KindShared = "shared"
@@ -119,6 +123,11 @@ type Inputs struct {
 	// NoSmolvm: setup installed no smolvm here (a machine without a
 	// hypervisor), so there are no VMs to list.
 	NoSmolvm bool
+	// RexAddr is the Rex server agentyard uses now (rexhome.Server): its
+	// saved sessions are always kept. Alive says whether a pid runs (nil:
+	// every pid is taken as running, so no Rex state is removed).
+	RexAddr string
+	Alive   func(pid int) bool
 }
 
 // Plan is what clean would do.
@@ -310,6 +319,7 @@ func Make(ctx context.Context, in Inputs) (*Plan, error) {
 	p.planLayers(append(slices.Clone(machines), p.ctrMounts...), ag, listed)
 	p.planBuildDirs()
 	p.planState(append(slices.Clone(machines), p.ctrMounts...), ag)
+	p.planRex()
 	p.planSeeds(used)
 	p.planShared(used)
 	p.planSecrets(ag)
@@ -679,6 +689,55 @@ func (p *Plan) planState(machines []smolvm.MachineInfo, ag agents) {
 	}
 }
 
+// planRex looks at the saved sessions of the Rex servers that ran with
+// the home's Rex state dir: the one agentyard uses now is kept, and so is
+// any that runs; the others' (a server -S named once, or an earlier
+// address of this home) are removed.
+func (p *Plan) planRex() {
+	dir := filepath.Join(rexhome.StateDir(p.in.Home), "servers")
+	ents, _ := os.ReadDir(dir)
+	cur := ""
+	if p.in.RexAddr != "" {
+		cur = rexhome.StateKey(p.in.RexAddr)
+	}
+	for _, e := range ents {
+		if !e.IsDir() {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		it := disk.Item{Kind: KindRexState, Name: p.in.abbrev(path), Path: path, Bytes: p.in.size(path) + p.in.size(path+".log")}
+		switch pid := rexPID(path); {
+		case e.Name() == cur:
+			it.Why = "agentyard's Rex server's saved sessions: it restores them when it starts"
+			p.Kept = append(p.Kept, it)
+		case p.rexAlive(pid):
+			it.Why = fmt.Sprintf("a Rex server that runs now (pid %d) saves its sessions here", pid)
+			p.Kept = append(p.Kept, it)
+		default:
+			it.Why = "the saved sessions of a Rex server agentyard doesn't use now (one -S named, or an earlier address of this home); it isn't running"
+			p.Remove = append(p.Remove, it)
+		}
+	}
+}
+
+func (p *Plan) rexAlive(pid int) bool { return p.in.Alive == nil || (pid > 0 && p.in.Alive(pid)) }
+
+// rexPID is the pid of the Rex server that last held a server state dir
+// (its snapshot.lock), 0 if none says.
+func rexPID(dir string) int {
+	b, err := os.ReadFile(filepath.Join(dir, "snapshot.lock"))
+	if err != nil {
+		return 0
+	}
+	var l struct {
+		PID int `json:"pid"`
+	}
+	if json.Unmarshal(b, &l) != nil {
+		return 0
+	}
+	return l.PID
+}
+
 // mounter is the running machine that has path mounted, if any.
 func mounter(machines []smolvm.MachineInfo, path string) string {
 	for _, m := range machines {
@@ -980,6 +1039,12 @@ func (p *Plan) Do(ctx context.Context) Result {
 			})
 		case KindSecret:
 			err = os.Remove(it.Path)
+		case KindRexState:
+			if pid := rexPID(it.Path); p.rexAlive(pid) {
+				err = fmt.Errorf("a Rex server (pid %d) runs with it now", pid)
+			} else if err = os.RemoveAll(it.Path); err == nil {
+				os.Remove(it.Path + ".log")
+			}
 		case KindShared:
 			if pr, ok := p.in.VMs.(Pruner); ok {
 				err = pr.PrunePack(ctx, it.Name)

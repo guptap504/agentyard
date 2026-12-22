@@ -37,6 +37,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -109,8 +110,12 @@ type Driver struct {
 	blocks    map[string]blockInfo // by block ID: where it is, and under which server instance it started
 	labels    map[string]string    // session ID → label, for session_removed
 	instance  string               // the server's instance_id, once seen
+	pid       int                  // the server's pid, as last seen
+	sup       *Own                 // keeps the server running (the home's own server), or nil
 	exited    map[string]bool      // blocks whose child_exited was seen
 	instances map[string]bool      // every instance seen, so a restart is reported once
+	outage    *outage              // the server not answering, while subscriptions wait (outage.go)
+	wake      chan struct{}        // wakes outage's probe
 }
 
 type blockInfo struct {
@@ -122,7 +127,9 @@ type blockInfo struct {
 type Option func(*Driver)
 
 // WithServer connects to a server address (rex -S), e.g.
-// unix:///path/rx.sock. The default is the user's default server.
+// unix:///path/rx.sock. Without it the driver talks to your default
+// server: agentyard does that only to follow agents an older agentyard
+// started there (rexhome names agentyard's own).
 func WithServer(addr string) Option { return func(d *Driver) { d.server = addr } }
 
 // WithBinary runs another rex binary.
@@ -144,6 +151,7 @@ func New(opts ...Option) *Driver {
 		labels:    map[string]string{},
 		exited:    map[string]bool{},
 		instances: map[string]bool{},
+		wake:      make(chan struct{}, 1),
 	}
 	for _, o := range opts {
 		o(d)
@@ -486,8 +494,20 @@ func (d *Driver) serverInstance(ctx context.Context) (string, error) {
 		d.instance = st.InstanceID
 		d.instances[st.InstanceID] = true
 	}
+	if st.PID > 0 {
+		d.pid = st.PID
+	}
 	d.mu.Unlock()
 	return st.InstanceID, nil
+}
+
+// ServerDead says the server's process, as last seen, no longer runs
+// (driver.ServerProcess). Unknown is not dead.
+func (d *Driver) ServerDead() bool {
+	d.mu.Lock()
+	pid := d.pid
+	d.mu.Unlock()
+	return pid > 0 && !processAlive(pid)
 }
 
 // sessionOf finds a block's session: from the launch, else by looking.
@@ -789,6 +809,7 @@ func (d *Driver) View(ctx context.Context, sessionID string) (driver.View, error
 	if err != nil {
 		return driver.View{}, err
 	}
+	v.ActiveWindow = sv.ActiveWindow
 	for _, w := range sv.Windows {
 		if w.ID == sv.ActiveWindow {
 			v.FocusedBlock = w.FocusedBlock
@@ -936,6 +957,71 @@ func (d *Driver) Layout(ctx context.Context, sessionID string) ([]driver.Window,
 	return out, nil
 }
 
+// MoveWindow moves the window to the end of the session's window order
+// (session.move_window with no before_window_id).
+func (d *Driver) MoveWindow(ctx context.Context, sessionID, window string) error {
+	return d.call(ctx, "session.move_window", map[string]any{"session_id": sessionID, "window_id": window}, nil)
+}
+
+// FocusWindow makes the window the session's active one.
+func (d *Driver) FocusWindow(ctx context.Context, sessionID, window string) error {
+	return d.call(ctx, "session.focus_window", map[string]any{"session_id": sessionID, "window_id": window}, nil)
+}
+
+// Dir reads the terminal's pwd (what its program reported with OSC 7, 9
+// or 1337) and its foreground process's cwd (process).
+func (d *Driver) Dir(ctx context.Context, sessionID, block string) (reported, local string, err error) {
+	var pw struct {
+		Pwd string `json:"pwd"`
+	}
+	if err := d.blockCall(ctx, sessionID, block, "pwd", nil, &pw); err == nil {
+		reported = pwdPath(pw.Pwd)
+	} else if errors.Is(err, driver.ErrNoBlock) {
+		return "", "", err
+	}
+	var p struct {
+		Foreground *struct {
+			Cwd string `json:"cwd"`
+		} `json:"foreground"`
+		Child *struct {
+			Cwd string `json:"cwd"`
+		} `json:"child"`
+	}
+	if err := d.blockCall(ctx, sessionID, block, "process", nil, &p); err != nil {
+		return reported, "", err
+	}
+	switch {
+	case p.Foreground != nil && p.Foreground.Cwd != "":
+		local = p.Foreground.Cwd
+	case p.Child != nil:
+		local = p.Child.Cwd
+	}
+	return reported, local, nil
+}
+
+// pwdPath is the path of a reported directory: a file:// URL (OSC 7, its
+// host dropped) or a plain path. "" if it's neither.
+func pwdPath(s string) string {
+	if rest, ok := strings.CutPrefix(s, "file://"); ok {
+		i := strings.IndexByte(rest, '/')
+		if i < 0 {
+			return ""
+		}
+		p := rest[i:]
+		if u, err := url.PathUnescape(p); err == nil {
+			p = u
+		}
+		if len(p) > 3 && p[2] == ':' && p[3] == '/' { // file:///C:/… on Windows
+			p = p[1:]
+		}
+		return p
+	}
+	if strings.HasPrefix(s, "/") {
+		return s
+	}
+	return ""
+}
+
 // ReplaceBlock starts argv in a new split beside block (session.new_split
 // anchored on it), then closes block with block.close, so the new block
 // takes its whole spot in the same window. Rex 1.0.1 has no way to change
@@ -971,29 +1057,34 @@ func (d *Driver) ReplaceBlock(ctx context.Context, sessionID, block string, argv
 }
 
 // StartServer starts this driver's Rex server if none answers, and says
-// whether it did. It runs `rex server start`: a persistent server, not the
-// one rex's autostart makes, which quits once it has no sessions (see
-// WithAutostart). Only a local server is started: the default one or a
-// unix:// address. A host label or a TCP address is another machine's.
+// whether it did: `rex -S <addr> server start`, a persistent server, not
+// the one rex's autostart makes, which quits once it has no sessions (see
+// WithAutostart). Only a local address is started (a socket, or a named
+// pipe on Windows): a host label or a TCP address is another machine's.
+// Your default server (no address) is never started: agentyard runs its
+// own (Own).
 func (d *Driver) StartServer(ctx context.Context) (bool, error) {
-	if _, err := d.serverInstance(ctx); err == nil {
-		return false, nil
+	if d.server == "" {
+		if _, err := d.serverInstance(ctx); err == nil {
+			return false, nil
+		}
+		return false, errors.New("your default Rex server isn't running, and agentyard never starts it")
 	}
-	if !d.localServer() {
-		return false, fmt.Errorf("no Rex server answers at %s; agentyard starts only a local one", d.server)
+	if sup := d.supervisor(); sup != nil {
+		return sup.Ensure(ctx)
 	}
-	if _, err := d.run.Run(ctx, append(d.global(), "server", "start"), nil); err != nil {
-		return false, fmt.Errorf("starting the Rex server (rex server start): %w", err)
-	}
-	if _, err := d.serverInstance(ctx); err != nil {
-		return true, fmt.Errorf("rex server start ran, but the server doesn't answer: %w", err)
-	}
-	return true, nil
+	return d.Own("").Ensure(ctx)
 }
 
-// localServer reports whether the server is on this machine: the default
-// one, a unix:// address or a socket path.
+func (d *Driver) supervisor() *Own {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.sup
+}
+
+// localServer reports whether the server is on this machine: a unix://
+// address, a socket path or a named pipe.
 func (d *Driver) localServer() bool {
 	s := d.server
-	return s == "" || strings.HasPrefix(s, "unix://") || strings.HasPrefix(s, "/")
+	return strings.HasPrefix(s, "unix://") || strings.HasPrefix(s, "/") || strings.HasPrefix(s, "npipe://")
 }

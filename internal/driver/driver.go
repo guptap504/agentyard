@@ -140,6 +140,7 @@ type Capture struct {
 type View struct {
 	AppAttached  bool   // a Rex app client is attached to the session
 	FocusedBlock string // the focused block of the session's active window
+	ActiveWindow string // the session's active window
 	// Attached are the blocks a terminal attached with `agentyard attach`
 	// owns: someone is at that pane, whatever Rex.app shows.
 	Attached []string
@@ -196,6 +197,8 @@ const (
 	EventProcess  EventKind = "process_changed"
 	EventProgress EventKind = "progress_report"
 	EventBell     EventKind = "bell"
+	// EventPwd: a block's program said where it is (OSC 7): Dir has it.
+	EventPwd EventKind = "pwd_changed"
 )
 
 // ListenPort is one TCP port a program listens on: in a tab (Rex's
@@ -263,6 +266,14 @@ type ServerStarter interface {
 	StartServer(ctx context.Context) (started bool, err error)
 }
 
+// ServerProcess is a Rex that can tell whether the server it last talked
+// to still runs, once it stops answering (the real driver).
+type ServerProcess interface {
+	// ServerDead says the server's process, as last seen, is gone: every
+	// program in its terminals went with it.
+	ServerDead() bool
+}
+
 // StartRex starts r's server if r can and none answers.
 func StartRex(ctx context.Context, r Rex) (bool, error) {
 	if s, ok := r.(ServerStarter); ok {
@@ -327,6 +338,14 @@ type Rex interface {
 	// beside it, then block closed for good, so it takes the whole spot),
 	// labelled label, and returns it. focus moves focus to it.
 	ReplaceBlock(ctx context.Context, sessionID, block string, argv []string, label string, focus bool) (Block, error)
+	// MoveWindow moves a window to the end of its session's window order,
+	// and FocusWindow makes it the session's active window.
+	MoveWindow(ctx context.Context, sessionID, window string) error
+	FocusWindow(ctx context.Context, sessionID, window string) error
+	// Dir is where a block's program is: the directory it last reported
+	// (OSC 7; inside a sandbox, the sandbox's path), and its foreground
+	// process's directory on this machine. "" for what isn't known.
+	Dir(ctx context.Context, sessionID, block string) (reported, local string, err error)
 }
 
 // ProcessLabel names a process as Rex says to: the first of its script

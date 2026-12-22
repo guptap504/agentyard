@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"github.com/guptap504/agentyard/internal/buildid"
 	"io"
+	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -17,8 +19,8 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/disk"
-	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/rexhome"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -68,7 +70,6 @@ func runStatus(ctx context.Context, args []string, env Env) error {
 		return json.NewEncoder(env.Stdout).Encode(statusOutput{DaemonRunning: true, Status: st, Disk: du})
 	}
 	writeStatus(env.Stdout, st, du, env.UserHome)
-	writeLogins(env.Stdout, env.dir(), time.Now())
 	if m, err := env.loadMesh(); err == nil {
 		for _, w := range env.sharedNames(m) {
 			fmt.Fprintln(env.Stdout, "warning: "+w)
@@ -184,13 +185,23 @@ func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
 
 func writeStatus(w io.Writer, st control.Status, du *diskUsage, home string) {
 	if d := st.Daemon; d != nil {
-		rex := d.Rex
-		if rex == "" {
-			rex = "default server"
+		if d.RexServer == nil { // an older daemon
+			rex := d.Rex
+			if rex == "" {
+				rex = "default server"
+			}
+			fmt.Fprintf(w, "daemon: running (pid %d, up %s, rex %s)\n", d.PID, time.Since(d.Started).Round(time.Second), rex)
+		} else {
+			fmt.Fprintf(w, "daemon: running (pid %d, up %s)\n", d.PID, time.Since(d.Started).Round(time.Second))
+			writeRexServer(w, d.RexServer, home)
 		}
-		fmt.Fprintf(w, "daemon: running (pid %d, up %s, rex %s)\n", d.PID, time.Since(d.Started).Round(time.Second), rex)
 		if !d.Login.IsZero() {
 			fmt.Fprintf(w, "login:  host %s token %s; %s\n", loginHarness().Info().Short, creds.ExpiryText(d.Login, time.Now()), loginHarness().Auth().Host.Text.Renew)
+		}
+		for _, name := range slices.Sorted(maps.Keys(d.Reused)) {
+			for _, l := range d.Reused[name] {
+				fmt.Fprintf(w, "login:  %s\n", l)
+			}
 		}
 		if d.Notice != "" {
 			fmt.Fprintf(w, "notice: %s\n", d.Notice)
@@ -417,26 +428,63 @@ func writeWorkers(w io.Writer, st control.Status) {
 	}
 }
 
-// writeLogins says which of each harness's host logins the daemon last
-// reused for agents (a sign-in, an API key or a token) and where on this
-// machine it found it: never any of its value.
-func writeLogins(w io.Writer, home string, now time.Time) {
-	meta := creds.ProjectedMeta(home)
-	for _, a := range harness.All() {
-		m, ok := meta(a.Info().Name)
-		if !ok {
-			continue
-		}
-		line := fmt.Sprintf("reused: %s %s", a.Info().Label, harness.KindText(m.Kind))
-		if m.From != "" {
-			line += " from " + m.From
-		}
-		if m.Via != "" {
-			line += " (forwarded by " + m.Via + ")"
-		}
-		if !m.Expires().IsZero() {
-			line += "; " + creds.ExpiryText(m.Expires(), now)
-		}
-		fmt.Fprintln(w, line)
+// writeRexServer is the Rex server agents run on, and the agents still on
+// another one.
+func writeRexServer(w io.Writer, r *rexhome.Info, home string) {
+	who := "agentyard's own Rex server"
+	if !r.Own {
+		who = "the Rex server named (-S or $" + rexhome.EnvServer + ")"
 	}
+	switch {
+	case r.Up:
+		var bits []string
+		if r.PID > 0 {
+			bits = append(bits, fmt.Sprintf("pid %d", r.PID))
+		}
+		if r.Version != "" {
+			bits = append(bits, "Rex "+r.Version)
+		}
+		bits = append(bits, plural(r.Sessions, "session"))
+		if r.Restarts > 0 {
+			bits = append(bits, "restarted "+plural(r.Restarts, "time"))
+		}
+		fmt.Fprintf(w, "rex:    %s, running (%s) at %s\n", who, strings.Join(bits, ", "), r.Addr)
+	default:
+		msg := r.Error
+		if msg == "" {
+			msg = "it doesn't answer"
+		}
+		again := ""
+		if r.Own {
+			again = "; the daemon starts it again"
+		}
+		fmt.Fprintf(w, "rex:    %s at %s is down: %s%s\n", who, r.Addr, msg, again)
+	}
+	if r.StateDir != "" {
+		fmt.Fprintf(w, "        state %s, config %s\n", abbrevHome(r.StateDir, home), abbrevHome(r.Config, home))
+	}
+	if len(r.Elsewhere) > 0 {
+		names := slices.Sorted(maps.Keys(r.Elsewhere))
+		where := "your default Rex server"
+		for _, a := range names {
+			if a := r.Elsewhere[a]; a != "" && a != r.DefaultServer {
+				where = "another Rex server"
+			}
+		}
+		if len(names) == 1 {
+			fmt.Fprintf(w, "rex:    %s still runs on %s, where an older agentyard started it: followed there until it stops; its next start is on %s\n", names[0], where, who)
+		} else {
+			fmt.Fprintf(w, "rex:    %s still run on %s, where an older agentyard started them: followed there until they stop; each one's next start is on %s\n", strings.Join(names, ", "), where, who)
+		}
+	}
+}
+
+// abbrevHome shows a path under the agentyard home as $AGENTYARD_HOME/….
+func abbrevHome(p, home string) string {
+	if home != "" {
+		if rel, err := filepath.Rel(home, p); err == nil && !strings.HasPrefix(rel, "..") {
+			return filepath.Join("$AGENTYARD_HOME", rel)
+		}
+	}
+	return p
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/rexhome"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -21,7 +22,8 @@ import (
 
 // cleanInputs is what a clean plan looks at, for this home and mesh.
 func (env Env) cleanInputs(m *config.Mesh, seeds bool) clean.Inputs {
-	in := clean.Inputs{Home: env.dir(), UserHome: env.UserHome, Mesh: m, VMs: env.Smolvm, Cache: env.SmolvmCache, Size: env.Size, Seeds: seeds}
+	in := clean.Inputs{Home: env.dir(), UserHome: env.UserHome, Mesh: m, VMs: env.Smolvm, Cache: env.SmolvmCache, Size: env.Size, Seeds: seeds,
+		RexAddr: env.rexAddr(), Alive: rexhome.Alive}
 	if m, ok := setup.Load(env.dir()); ok && m.Smolvm == nil {
 		in.VMs, in.NoSmolvm = nil, true
 	}
@@ -215,6 +217,8 @@ func kindWord(kind string) string {
 		return "build dir"
 	case clean.KindState:
 		return "state dir"
+	case clean.KindRexState:
+		return "Rex state"
 	case clean.KindFill:
 		return "layer fill dir"
 	case clean.KindContainer:

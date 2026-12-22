@@ -56,6 +56,9 @@ var ErrNoLogin = harness.ErrNoLogin
 // token file VMs bind with --secret-file, and its Meta beside it.
 type Store struct {
 	Harness string // the harness's name, for messages
+	// Account is which of the harness's host logins it holds (StoreFor;
+	// "" for its one login).
+	Account string
 	Token   string
 	Meta    string
 }
@@ -178,7 +181,10 @@ type File struct {
 	Host *harness.HostLogin
 }
 
-func (f File) Login(context.Context) (Login, error) {
+func (f File) Login(ctx context.Context) (Login, error) {
+	if l, ok, err := readAccount(ctx, f.Host, f.Path); ok {
+		return l, err
+	}
 	if f.Host.ParseDev != nil {
 		l, err := f.Host.ParseDev(f.Path)
 		return Login{AccessToken: l.AccessToken, Meta: l.LoginMeta}, err
@@ -218,6 +224,9 @@ func (f HostFile) Login(ctx context.Context) (Login, error) {
 		out, _ := f.Run(rctx, r[0], r[1:]...) // failed: the login is read as it is
 		cancel()
 		clear(out)
+	}
+	if l, ok, err := readAccount(ctx, f.Host, f.Path); ok { // one of its accounts
+		return l, err
 	}
 	if f.Host.ReadPath != nil { // a file it opens itself (a database)
 		if _, err := os.Stat(f.Path); errors.Is(err, fs.ErrNotExist) {

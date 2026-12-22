@@ -46,7 +46,6 @@ func HostEnv(exe string, stdin io.Reader, stdout, stderr *os.File) Env {
 		Smolvm:      smolvm.New(""),
 		SmolvmCache: smolvm.CacheDir(),
 		Free:        disk.Free,
-		RexApp:      RexCLI{},
 	}
 }
 

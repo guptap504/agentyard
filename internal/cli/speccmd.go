@@ -6,6 +6,7 @@ import (
 	"github.com/guptap504/agentyard/internal/setup"
 	"io"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -78,7 +79,8 @@ func runSpec(args []string, env Env) error {
 // agentyard home, and this machine's isolation.
 func specPlanEnv(env Env, s *spec.Spec) spec.Env {
 	penv := spec.Env{Dir: env.dir(), TZ: env.TZ, HasConversation: spec.HasConversation(s.StateDir(env.dir()), s.Workdir()),
-		HostLogin: creds.ProjectedFresh(env.dir(), time.Now()), HostMeta: creds.ProjectedMeta(env.dir())}
+		HostLogin: creds.ProjectedFresh(env.dir(), time.Now()), HostMeta: creds.ProjectedMeta(env.dir()),
+		HostLogins: creds.OwnLogins(env.Getenv, runtime.GOOS, env.UserHome)}
 	hostIsolation(env, &penv)
 	return penv
 }

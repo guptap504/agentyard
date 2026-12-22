@@ -374,21 +374,30 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 		envelope = d.text
 	}
 	b.mu.Lock()
-	var unwatch func()
+	last := b.rexOf(a) // where its last window is
+	var unwatch []func()
 	if !s.RexInVM() && a.vmRex != nil { // moved from rex: vm to rex: host
-		unwatch, a.vmRex, a.stopVMWatch = a.stopVMWatch, nil, nil
+		unwatch = append(unwatch, a.stopVMWatch)
+		a.vmRex, a.stopVMWatch = nil, nil
 	}
+	// It last ran on another server (elsewhere.go): this start is on the
+	// daemon's.
+	moved, from, uw := b.leaveOther(a)
+	unwatch = append(unwatch, uw...)
 	rex := b.rexOf(a)
-	b.mu.Unlock()
-	if unwatch != nil {
-		unwatch()
-	}
-	b.mu.Lock()
 	dead := a.deadLaunch
 	a.deadLaunch = driver.Block{}
 	b.mu.Unlock()
+	for _, f := range unwatch {
+		if f != nil {
+			f()
+		}
+	}
 	if dead.ID != "" {
-		_ = rex.CloseBlock(ctx, dead.SessionID, dead.ID) // the last launch's dead window
+		_ = last.CloseBlock(ctx, dead.SessionID, dead.ID) // the last launch's dead window
+	}
+	if moved {
+		rep.Info(progress.StepRex, "it last ran on "+serverName(from)+", where an older agentyard started it: from now on it runs on agentyard's own", map[string]any{"from": from})
 	}
 	if !s.RexInVM() { // Rex may have quit since the daemon started
 		var started bool
@@ -462,11 +471,19 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	waitFor := "; waiting for " + statusText(s, func(t hn.StatusText) string { return t.WaitingFor }, "its first sign of life") // a harness with no hook at launch: its first status
 	rep.Start(progress.StepHarness, launched+waitFor, map[string]any{"continue": cont, "task": task})
 	b.watch(a, blk.SessionID)
-	if len(s.Windows) > 0 {
-		// The spec's other windows, where the session lacks them: this
-		// start's, which may hold some back (repohold.go).
+	b.mu.Lock()
+	reopen := a.saved != nil && len(a.saved.Tabs) > 0
+	b.mu.Unlock()
+	if len(s.Windows) > 0 || reopen {
+		// The tabs its last run had (savedtabs.go), then the spec's other
+		// windows where the session lacks them: this start's, which may
+		// hold some back (repohold.go).
 		addr, wins := a.addr, s.Windows
 		b.clk.AfterFunc(0, func() {
+			b.reopenTabs(addr, wins)
+			if len(wins) == 0 {
+				return
+			}
 			if _, err := b.openWindows(addr, wins); err != nil {
 				b.mu.Lock()
 				b.note(addr, progress.OpTabs, progress.StepTabs, "couldn't open every window of the spec: "+err.Error(), map[string]any{"action": "failed"})
@@ -551,6 +568,13 @@ func (b *Broker) onRexEvent(ev driver.Event) {
 	if ev.Kind == driver.EventWindowCreated || ev.Kind == driver.EventWindowClosed {
 		b.tabsChanged(ev.SessionID)
 	}
+	if ev.Kind == driver.EventPwd || ev.Kind == driver.EventProcess {
+		b.saveTabsSoon(ev.SessionID, ev.Block) // a tab's folder or program changed
+	}
+	if ev.Kind == driver.EventPwd {
+		b.mu.Unlock()
+		return
+	}
 	if isTabState(ev.Kind) {
 		b.onTabState(ev) // the agent's own tab's too (tabstate.go)
 		b.mu.Unlock()
@@ -620,8 +644,8 @@ func (b *Broker) onServerEvent(ev driver.Event) {
 	var resub, kicks, retab []*agent
 	var stale []driver.Block
 	for _, a := range b.agentList() {
-		if a.vmRex != nil {
-			continue // rex: vm: its session is on its VM's own server (rexvm.go)
+		if a.vmRex != nil || a.otherRex != nil {
+			continue // its session is on its VM's own server (rexvm.go), or another (elsewhere.go)
 		}
 		switch ev.Kind {
 		case driver.EventSessionCreated:
@@ -635,11 +659,18 @@ func (b *Broker) onServerEvent(ev driver.Event) {
 			// away): a person closed the session or its last tab. That's
 			// a stop, like closing the window: its VM goes down too.
 			if a.block.ID != "" && a.block.SessionID == ev.SessionID {
+				a.saved = nil // they closed every tab: none comes back
 				b.userStopped(a, "session_closed")
 				kicks = append(kicks, a)
 			}
 			if a.watching == ev.SessionID {
 				a.watching = ""
+			}
+		case driver.EventServerGone:
+			// Once an outage: its events wait for the server, and a
+			// restart (the daemon starts it again) relaunches the harness.
+			if a.block.ID != "" {
+				b.note(a.addr, progress.OpRecover, progress.StepRecover, "its Rex server isn't answering: its tabs show nothing new until it's back (agentyard starts it again)", nil)
 			}
 		case driver.EventServerRestarted:
 			if a.watching != "" {

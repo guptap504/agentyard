@@ -29,6 +29,7 @@ import (
 	"github.com/guptap504/agentyard/internal/clock"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
+	harnesses "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -99,10 +100,13 @@ type Config struct {
 	// OwnLogin says whether this account has a login of the harness of
 	// its own, which an unisolated agent uses itself (nil: it has).
 	OwnLogin func(harness string) bool
-	HostExe  string
-	HostUser string
-	HostWhy  string // why there's no sandbox, for the start's warning
-	UserHome string
+	// HostLogins lists the non-secret part of every host login of a
+	// harness that keeps one per account (spec.Env.HostLogins); nil: none.
+	HostLogins func(harness string) ([]harnesses.LoginMeta, error)
+	HostExe    string
+	HostUser   string
+	HostWhy    string // why there's no sandbox, for the start's warning
+	UserHome   string
 	// SSHAgent is the user's SSH agent, behind sandboxed agents' ssh
 	// sockets (nil: sshagent.Source); SSHKnownHosts are where host keys
 	// are read (nil: sshagent.KnownHostsFiles of UserHome).
@@ -126,6 +130,10 @@ type Config struct {
 	// VMRex makes the driver for a rex: vm agent's own Rex server, from its
 	// address (spec.RexServerAddr). nil: rex: vm agents can't start.
 	VMRex func(server string) driver.Rex
+	// Servers says which Rex server each recorded block is on, so a block
+	// an earlier daemon started on another server is followed there
+	// (elsewhere.go). nil: every block is on Rex.
+	Servers *Servers
 	// LaunchArgv, if set, rewrites the agent window's rex argv before it
 	// runs (integration tests run a shell in place of the harness).
 	LaunchArgv  func(argv []string) []string
@@ -544,7 +552,7 @@ func vmName(s *spec.Spec) string { return s.VMName() }
 // planEnv is the spec.Env every plan of this broker's starts from.
 func (b *Broker) planEnv() spec.Env {
 	own := func(h string) bool { return b.cfg.OwnLogin == nil || b.cfg.OwnLogin(h) }
-	return spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome, OwnLoginOf: own, Container: b.cfg.ContainerEnv, GVisor: b.cfg.GVisorEnv}
+	return spec.Env{Dir: b.cfg.Dir, TZ: b.cfg.TZ, Isolation: b.cfg.Isolation, HostExe: b.cfg.HostExe, UserHome: b.cfg.UserHome, OwnLoginOf: own, HostLogins: b.cfg.HostLogins, Container: b.cfg.ContainerEnv, GVisor: b.cfg.GVisorEnv}
 }
 
 // unisolated reports whether s runs on the host, as the user: its own

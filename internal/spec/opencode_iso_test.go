@@ -95,7 +95,7 @@ func TestOpencodeInContainers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Credentials) != 1 || p.Credentials[0].Env != "ANTHROPIC_API_KEY" || p.Credentials[0].Prefix != "sk-ant-api03-" || !p.Credentials[0].InEnvFile || !p.Credentials[0].HostLogin {
+	if len(p.Credentials) != 1 || p.Credentials[0].Account != "anthropic" || p.Credentials[0].Prefix != "sk-ant-api03-" || !p.Credentials[0].InEnvFile || !p.Credentials[0].HostLogin {
 		t.Errorf("credentials %+v", p.Credentials)
 	}
 	if !slices.Contains(p.Container.Relay.Allow, "api.anthropic.com") {
@@ -106,7 +106,7 @@ func TestOpencodeInContainers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Credentials) != 1 || p.Credentials[0].Env != "OPENAI_API_KEY" || p.Credentials[0].Prefix != "sk-proj-" {
+	if len(p.Credentials) != 1 || p.Credentials[0].Account != "openai" || p.Credentials[0].Prefix != "sk-proj-" {
 		t.Errorf("gvisor credentials %+v", p.Credentials)
 	}
 }
@@ -130,7 +130,8 @@ func TestOpencodeUnisolated(t *testing.T) {
 		t.Errorf("launch %v", argv)
 	}
 	joined := strings.Join(argv, " ")
-	for _, want := range []string{"OPENCODE_CONFIG_DIR=" + filepath.Join(home, "config"), "XDG_DATA_HOME=" + filepath.Join(home, "data"), "XDG_STATE_HOME=" + filepath.Join(home, "state"), "AGENTYARD_HARNESS=opencode"} {
+	for _, want := range []string{"OPENCODE_CONFIG_DIR=" + filepath.Join(home, "config"), "XDG_DATA_HOME=" + filepath.Join(home, "data"), "XDG_STATE_HOME=" + filepath.Join(home, "state"),
+		"XDG_CACHE_HOME=" + filepath.Join(home, "cache"), "AGENTYARD_HARNESS=opencode"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("launch lacks %s: %s", want, joined)
 		}
@@ -146,23 +147,27 @@ func TestOpencodeUnisolated(t *testing.T) {
 }
 
 // The harness's plan warnings reach the plan: an OpenCode agent whose
-// model is another provider's than the key agentyard last projected (the
-// daemon's meta, Env.HostMeta) is told what to do before its start fails.
+// model's provider has no usable login in the host's OpenCode (the host's
+// list, Env.HostLogins) is told what the host has and what to do before
+// its start fails.
 func TestPlanWarningsFromTheHarness(t *testing.T) {
-	meta := func(provider string) func(string) (harness.LoginMeta, bool) {
-		return func(h string) (harness.LoginMeta, bool) {
-			return harness.LoginMeta{AuthMethod: provider}, h == "opencode"
+	logins := func(ms ...harness.LoginMeta) func(string) ([]harness.LoginMeta, error) {
+		return func(h string) ([]harness.LoginMeta, error) {
+			if h != "opencode" {
+				return nil, nil
+			}
+			return ms, nil
 		}
 	}
 	mesh := "projects:\n  a: { path: $ROOT/a, harness: opencode, model: openai/gpt-5.5 }\n"
-	_, p := agyPlan(t, mesh, "", Env{HostMeta: meta("anthropic")})
-	if len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "is Anthropic's") || !strings.Contains(p.Warnings[0], "api_key") {
+	_, p := agyPlan(t, mesh, "", Env{HostLogins: logins(harness.LoginMeta{AuthMethod: "anthropic", TokenType: "key"})})
+	if len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "no OpenAI login") || !strings.Contains(p.Warnings[0], "Anthropic API key") || !strings.Contains(p.Warnings[0], "api_key") {
 		t.Errorf("warnings %q", p.Warnings)
 	}
-	if _, p = agyPlan(t, mesh, "", Env{HostMeta: meta("openai")}); len(p.Warnings) != 0 {
-		t.Errorf("same provider: warnings %q", p.Warnings)
+	if _, p = agyPlan(t, mesh, "", Env{HostLogins: logins(harness.LoginMeta{AuthMethod: "openai", TokenType: "key"})}); len(p.Warnings) != 0 {
+		t.Errorf("the provider's login: warnings %q", p.Warnings)
 	}
 	if _, p = agyPlan(t, mesh, "", Env{}); len(p.Warnings) != 0 {
-		t.Errorf("nothing projected: warnings %q", p.Warnings)
+		t.Errorf("no list: warnings %q", p.Warnings)
 	}
 }

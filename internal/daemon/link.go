@@ -23,7 +23,6 @@ import (
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/link"
-	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
@@ -650,7 +649,7 @@ func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.
 	}
 	mi := control.MachineInfo{OS: runtime.GOOS, Arch: runtime.GOARCH}
 	if p.MacPerms && runtime.GOOS == "darwin" {
-		st := macperm.Check(ctx, d.macApp)
+		st := d.macPerms(ctx)
 		mi.MacPerms = &st
 	}
 	if p.SSH {

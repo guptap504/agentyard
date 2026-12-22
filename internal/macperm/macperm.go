@@ -2,10 +2,13 @@
 // to for agentyard's agents, and whether that app has them.
 //
 // macOS asks those of the app responsible for a process, and a process
-// inherits its starter's: whatever started agentyard's daemon (the app, or
-// the terminal `agentyard up` ran in) is responsible for the daemon, the
-// Rex server it starts and every agent in it. So the grants go to that
-// app, not to Claude Code or Rex.
+// answers to its starter's: every agent runs in a terminal of agentyard's
+// Rex server, which answers to the app that started the daemon that
+// started the server (this app, or the terminal agentyard up ran in), not
+// to Claude Code or Rex. The server outlives that daemon and keeps
+// answering to that app. The daemon runs the check as a program of the
+// server, so the answer is an agent's. (Rex's own server.apple.privacy_status
+// names the rex executable here, which isn't who macOS asks.)
 package macperm
 
 import (
@@ -24,6 +27,10 @@ type Status struct {
 	// Name its name.
 	App  string `json:"app,omitempty"`
 	Name string `json:"name,omitempty"`
+	// Rex: the answers are from inside agentyard's Rex server (an agent's
+	// own), and App is the one that server answers to; false: the
+	// daemon's own answers, with its app.
+	Rex bool `json:"rex,omitempty"`
 	// AdHoc: the app isn't signed with a Developer ID, so macOS takes
 	// each update for a new app and a grant stops working.
 	AdHoc bool `json:"ad_hoc,omitempty"`
@@ -43,8 +50,32 @@ func bundleOf(exe string) string {
 	return exe[:i+len(".app")]
 }
 
-// nameOf is a bundle's name: its file name without .app.
-func nameOf(app string) string { return strings.TrimSuffix(filepath.Base(app), ".app") }
+// nameOf is a bundle's name: its file name without its extension (.app,
+// or .rex for Rex's server).
+func nameOf(app string) string {
+	return strings.TrimSuffix(filepath.Base(app), filepath.Ext(app))
+}
+
+// CheckArgv asks macOS whether the program running it may record the
+// screen and use Accessibility (it only asks: macOS never prompts for it).
+// Its output is for ParseCheck.
+func CheckArgv() []string { return []string{"osascript", "-l", "JavaScript", "-e", check} }
+
+// check prints ax=<bool> sr=<bool>.
+const check = `ObjC.import("ApplicationServices");
+ObjC.bindFunction("CGPreflightScreenCaptureAccess", ["bool", []]);
+"ax=" + $.AXIsProcessTrusted() + " sr=" + $.CGPreflightScreenCaptureAccess()`
+
+// ParseCheck reads CheckArgv's output into st.
+func ParseCheck(st *Status, out string) {
+	r := strings.TrimSpace(out)
+	if i := strings.LastIndex(r, "ax="); i >= 0 {
+		r = r[i:]
+	}
+	st.Checked = strings.HasPrefix(r, "ax=")
+	st.Accessibility = strings.Contains(r, "ax=true")
+	st.ScreenRecording = strings.Contains(r, "sr=true")
+}
 
 // App is the app responsible for this process: EnvApp if a starter set
 // it, else the first of this process and its parents that runs from an

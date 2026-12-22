@@ -3,11 +3,13 @@
 // whether it may.
 //
 // macOS gives these to the app responsible for a process, and a process
-// inherits its starter's: the app that started agentyard's daemon (this
-// app, or the terminal `agentyard up` ran in) answers for the daemon, the
-// Rex server it starts and every agent in it. So the grant goes to that
-// app, never to Claude Code or Rex, and only by hand: macOS doesn't ask
-// for these two on its own. The daemon asks macOS for its answer.
+// answers to its starter's: every agent runs in a terminal of agentyard's
+// Rex server, which answers to the app that started the daemon that
+// started it (this app, or the terminal `agentyard up` ran in). The server
+// outlives that daemon, so it keeps that app until agentyard down stops
+// it. The grant goes to that app, never to Claude Code or Rex, and only by
+// hand: macOS doesn't ask for these two on its own. The daemon asks macOS
+// from inside the server, so the answer is an agent's.
 import { useCallback, useEffect, useState } from "react";
 import { Check, ChevronDown, Copy, ExternalLink, FolderSearch, RefreshCw, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,6 +21,7 @@ type Perms = {
   app: string;
   name: string;
   adHoc: boolean;
+  rex: boolean;
   checked: boolean;
   accessibility: boolean;
   screenRecording: boolean;
@@ -75,7 +78,21 @@ export function MacPermissions() {
             <ChevronDown className="size-3 shrink-0 opacity-60" />
           </PopoverTrigger>
           <PopoverContent align="start" className="w-[30rem] max-w-[90vw] gap-2 p-3 text-xs">
-            {p?.app ? (
+            {p?.app && p.rex ? (
+              <p className="text-muted-foreground">
+                For computer use or screenshots by an agent without isolation. Every agent runs in a terminal of agentyard's Rex server, and macOS judges
+                them all as the app that started it: here <span className="text-foreground">{name}</span>, which started the daemon that started the
+                server. The server keeps running across daemon restarts and keeps that app; to change it, run agentyard down and start agentyard from
+                the app you want. macOS never asks for these two on its own, so add {name} to each list yourself. Claude Code and Rex don't need
+                adding. Agents in a sandbox run Linux and can't use them.
+              </p>
+            ) : p?.rex ? (
+              <p className="text-muted-foreground">
+                agentyard's Rex server wasn't started from an app that agentyard knows of (launchd, ssh or another program started it), so macOS may have
+                no app to give these to. Run agentyard down, then start agentyard from this app or with <span className="font-mono">agentyard up</span> in
+                a terminal app; then add that app to each list.
+              </p>
+            ) : p?.app ? (
               <p className="text-muted-foreground">
                 For computer use or screenshots by an agent without isolation. macOS gives these to the app that started agentyard's daemon, here{" "}
                 <span className="text-foreground">{name}</span>: the daemon, Rex and every agent in it, with all they run, share its permissions. macOS
@@ -141,7 +158,9 @@ export function MacPermissions() {
               </div>
             )}
             <Note tone="warn" icon={ShieldAlert} className="mt-1">
-              <p>Once on, every agent without isolation, and anything else {name} runs, can see your screen or control your Mac.</p>
+              <p>
+                Once on, every agent without isolation, and anything else {name} runs, can see your screen or control your Mac.
+              </p>
             </Note>
           </PopoverContent>
         </Popover>

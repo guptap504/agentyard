@@ -14,7 +14,20 @@ func TestBundleOf(t *testing.T) {
 			t.Errorf("bundleOf(%q) = %q, want %q", exe, got, want)
 		}
 	}
-	if nameOf("/Applications/agentyard.app") != "agentyard" {
+	if nameOf("/Applications/agentyard.app") != "agentyard" || nameOf("/Applications/Rex.app/Contents/Helpers/Rex Server.rex") != "Rex Server" {
 		t.Error("nameOf")
+	}
+}
+
+func TestParseCheck(t *testing.T) {
+	var st Status
+	ParseCheck(&st, "some banner\nax=true sr=false\n")
+	if !st.Checked || !st.Accessibility || st.ScreenRecording {
+		t.Errorf("%+v", st)
+	}
+	st = Status{}
+	ParseCheck(&st, "error")
+	if st.Checked {
+		t.Errorf("%+v", st)
 	}
 }

@@ -33,7 +33,6 @@ type Backend interface {
 	Start(ctx context.Context, agents []string) (map[string]string, error) // none: every resident agent
 	Stop(ctx context.Context, agent string) error
 	Restart(ctx context.Context, agent string) error
-	ShowInRex(ctx context.Context, agent string) (string, error) // a note to show, such as a hint
 	// Down is agentyard's whole stop (agentyard down): every local agent
 	// with its VM or sandbox, the daemon, agentyard's own Rex server. say
 	// gets a line for each thing stopped.

@@ -3,6 +3,7 @@ package pi
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -57,7 +58,7 @@ func TestFindLoginEveryKind(t *testing.T) {
 		h = hostenvtest.New(goos, "/home/me")
 		h.Env["PI_CODING_AGENT_DIR"] = "/srv/pi"
 		h.Put("/srv/pi/auth.json", `{"openrouter":{"type":"oauth","access":"sk-or-FAKE","refresh":"x","expires":9007199254740991}}`)
-		check("openrouter", h, "sk-or-FAKE", harness.KindAPIKey, "openrouter", "/srv/pi")
+		check("openrouter", h, "sk-or-FAKE", harness.KindAPIKey, "openrouter", filepath.FromSlash("/srv/pi"))
 		if _, err := FindLogin(ctx, hostenvtest.New(goos, "/home/me")); !errors.Is(err, harness.ErrNoLogin) {
 			t.Errorf("%s nothing: %v", goos, err)
 		}

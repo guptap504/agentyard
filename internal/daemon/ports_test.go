@@ -273,9 +273,18 @@ func TestPortsSandbox(t *testing.T) {
 	stopVite()
 	vm.listen("web-agent", map[int]int{3000: node}, nil)
 	waitState(t, d, "web", func(st wire.TabState) bool { return portOf(st, 5173) == nil })
-	if c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", local), time.Second); err == nil {
+	// The state shows the port gone a moment before its forward stops.
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", local), time.Second)
+		if err != nil {
+			break
+		}
 		c.Close()
-		t.Error("the forward outlived its port")
+		if time.Now().After(deadline) {
+			t.Error("the forward outlived its port")
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	vite2, stopVite2 := echo(t)
 	defer stopVite2()

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,7 +18,7 @@ func TestStatusRexServer(t *testing.T) {
 		StateDir: "/h/ay/rex/state", Config: "/h/ay/rex/init.lua", Elsewhere: map[string]string{"web": "unix:///d.sock", "api": "unix:///d.sock"}, DefaultServer: "unix:///d.sock"}, home)
 	for _, want := range []string{
 		"rex:    agentyard's own Rex server, running (pid 7, Rex 1.0.1, 2 sessions) at unix:///h/ay/rex/_server.sock\n",
-		"        state $AGENTYARD_HOME/rex/state, config $AGENTYARD_HOME/rex/init.lua\n",
+		"        state " + filepath.Join("$AGENTYARD_HOME", "rex", "state") + ", config " + filepath.Join("$AGENTYARD_HOME", "rex", "init.lua") + "\n",
 		"rex:    api, web still run on your default Rex server, where an older agentyard started them",
 	} {
 		if !strings.Contains(b.String(), want) {

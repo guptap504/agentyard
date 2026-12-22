@@ -217,6 +217,8 @@ func kindWord(kind string) string {
 		return "build dir"
 	case clean.KindState:
 		return "state dir"
+	case clean.KindRexState:
+		return "Rex state"
 	case clean.KindFill:
 		return "layer fill dir"
 	case clean.KindContainer:

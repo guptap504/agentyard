@@ -35,6 +35,10 @@ type Own struct {
 	own      bool
 	// Log, if set, says each start.
 	Log *slog.Logger
+	// App is the app macOS judges what this daemon starts by
+	// (macperm.App): written down when it starts the server, which keeps
+	// answering to it after this daemon is gone.
+	App string
 	// Every is how often Run checks (default 5 s); Grace how long a server
 	// that runs but doesn't answer gets before it's stopped and started
 	// again (default 30 s: a large state dir takes a while to restore).
@@ -51,7 +55,7 @@ type Own struct {
 	downAt   time.Time // when it was first seen not answering
 	backoff  time.Duration
 	nextTry  time.Time
-	started  bool // this daemon started it once (a later start is a restart)
+	started  bool // this daemon started it, or saw it up (a later start is a restart)
 	poke     chan struct{}
 	notified func(rexhome.Info)
 }
@@ -84,6 +88,7 @@ func (o *Own) StartServer(ctx context.Context) (bool, error) { return o.Ensure(c
 func (o *Own) Ensure(ctx context.Context) (bool, error) {
 	if st, err := o.status(ctx); err == nil {
 		o.up(st)
+		o.foundApp(st.PID)
 		return false, nil
 	}
 	if !o.d.localServer() {
@@ -140,6 +145,7 @@ func (o *Own) Ensure(ctx context.Context) (bool, error) {
 	if started.Version != "" {
 		o.info.Version = started.Version
 	}
+	o.info.App = o.App
 	o.mu.Unlock()
 	o.up(st)
 	if o.own {
@@ -203,8 +209,32 @@ func (o *Own) every() time.Duration {
 }
 
 func (o *Own) writeInfo(pid int) {
-	b, _ := json.Marshal(map[string]any{"pid": pid, "addr": o.d.server, "started": o.now().UTC()})
+	m := map[string]any{"pid": pid, "addr": o.d.server, "started": o.now().UTC()}
+	if o.App != "" {
+		m["app"] = o.App
+	}
+	b, _ := json.Marshal(m)
 	_ = atomicfile.Write(rexhome.InfoFile(o.home), b, 0o600)
+}
+
+// foundApp: a server found running answers to the app its starter wrote
+// down, if that start was this pid's (server.json).
+func (o *Own) foundApp(pid int) {
+	if !o.own {
+		return
+	}
+	var last struct {
+		PID int    `json:"pid"`
+		App string `json:"app"`
+	}
+	b, err := os.ReadFile(rexhome.InfoFile(o.home))
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err == nil && json.Unmarshal(b, &last) == nil && last.PID == pid {
+		o.info.App = last.App
+	} else {
+		o.info.App = ""
+	}
 }
 
 type ownStatus struct {
@@ -223,7 +253,7 @@ func (o *Own) status(ctx context.Context) (ownStatus, error) {
 func (o *Own) up(st ownStatus) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.info.Up, o.info.Error = true, ""
+	o.info.Up, o.info.Error, o.started = true, "", true
 	o.info.PID, o.info.Instance, o.info.Started, o.info.Sessions = st.PID, st.Instance, st.Started, st.Sessions
 	o.downAt, o.backoff, o.nextTry = time.Time{}, 0, time.Time{}
 }
@@ -317,6 +347,9 @@ func (o *Own) Stop(ctx context.Context, ifIdle bool) error {
 	var e *Error
 	if errors.As(err, &e) && e.Code == "conflict" {
 		return ErrInUse
+	}
+	if err == nil && o.own {
+		os.Remove(rexhome.InfoFile(o.home)) // nothing of it runs now
 	}
 	return err
 }

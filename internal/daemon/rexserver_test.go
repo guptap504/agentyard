@@ -17,7 +17,7 @@ func TestElsewhereText(t *testing.T) {
 	if !strings.HasPrefix(got, "api, web still run on your default Rex server") || !strings.Contains(got, "next start is on agentyard's own Rex server") {
 		t.Errorf("%q", got)
 	}
-	if got := elsewhereText(map[string]string{"web": "unix:///x.sock"}); !strings.Contains(got, "another Rex server than agentyard's own") {
+	if got := elsewhereText(map[string]string{"web": "unix:///x.sock"}); !strings.HasPrefix(got, "web still runs on another Rex server than agentyard's own") {
 		t.Errorf("%q", got)
 	}
 }

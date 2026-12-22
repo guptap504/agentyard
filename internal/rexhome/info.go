@@ -18,6 +18,11 @@ type Info struct {
 	StateDir string    `json:"state_dir,omitempty"`
 	Config   string    `json:"config,omitempty"`
 	Log      string    `json:"log,omitempty"` // Rex's own log of it
+	// App is the app macOS judges the server and every agent in it by
+	// (macOS only): the one the daemon that started it answered to (this
+	// app, a terminal); "" if none, or it's unknown (another daemon or a
+	// person started it).
+	App string `json:"app,omitempty"`
 	// Restarts is how many times this daemon started it again after it
 	// stopped answering.
 	Restarts int    `json:"restarts,omitempty"`

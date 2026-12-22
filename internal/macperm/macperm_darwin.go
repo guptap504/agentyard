@@ -58,8 +58,8 @@ func About(ctx context.Context, app string) Status {
 
 // Check says what macOS grants this process, from a child of it, which
 // macOS judges as this one, with app as who it's judged by. It asks only:
-// it never makes macOS prompt. (Agents are judged as their Rex server,
-// which the daemon asks instead when it can.)
+// it never makes macOS prompt. (The daemon asks from inside its Rex server
+// instead when it can: that's where agents run.)
 func Check(ctx context.Context, app string) Status {
 	st := About(ctx, app)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)

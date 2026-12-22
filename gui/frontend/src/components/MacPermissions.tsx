@@ -2,14 +2,14 @@
 // or control other apps (computer use, screenshots) on this Mac, and
 // whether it may.
 //
-// macOS gives these to the program responsible for a process. Every agent
-// runs in a terminal of agentyard's Rex server, and Rex makes its server
-// responsible for itself and all it runs, whoever started it: so the grant
-// goes to Rex Server (the helper inside Rex.app the server runs from),
-// never to Claude Code, this app or a terminal, and only by hand: macOS
-// doesn't ask for these two on its own. The daemon asks the server which
-// program that is, and asks macOS from inside the server. (A daemon older
-// than its own Rex server answers with the app that started it.)
+// macOS gives these to the app responsible for a process, and a process
+// answers to its starter's: every agent runs in a terminal of agentyard's
+// Rex server, which answers to the app that started the daemon that
+// started it (this app, or the terminal `agentyard up` ran in). The server
+// outlives that daemon, so it keeps that app until agentyard down stops
+// it. The grant goes to that app, never to Claude Code or Rex, and only by
+// hand: macOS doesn't ask for these two on its own. The daemon asks macOS
+// from inside the server, so the answer is an agent's.
 import { useCallback, useEffect, useState } from "react";
 import { Check, ChevronDown, Copy, ExternalLink, FolderSearch, RefreshCw, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -81,9 +81,16 @@ export function MacPermissions() {
             {p?.app && p.rex ? (
               <p className="text-muted-foreground">
                 For computer use or screenshots by an agent without isolation. Every agent runs in a terminal of agentyard's Rex server, and macOS judges
-                them all as the program that server runs from: <span className="text-foreground">{name}</span>, inside Rex.app. Not Claude Code, this
-                app or your terminal. macOS never asks for these two on its own, so add {name} to each list yourself. Agents in a sandbox run Linux and
-                can't use them.
+                them all as the app that started it: here <span className="text-foreground">{name}</span>, which started the daemon that started the
+                server. The server keeps running across daemon restarts and keeps that app; to change it, run agentyard down and start agentyard from
+                the app you want. macOS never asks for these two on its own, so add {name} to each list yourself. Claude Code and Rex don't need
+                adding. Agents in a sandbox run Linux and can't use them.
+              </p>
+            ) : p?.rex ? (
+              <p className="text-muted-foreground">
+                agentyard's Rex server wasn't started from an app that agentyard knows of (launchd, ssh or another program started it), so macOS may have
+                no app to give these to. Run agentyard down, then start agentyard from this app or with <span className="font-mono">agentyard up</span> in
+                a terminal app; then add that app to each list.
               </p>
             ) : p?.app ? (
               <p className="text-muted-foreground">
@@ -120,7 +127,7 @@ export function MacPermissions() {
                       <button type="button" className="inline-flex items-center gap-1 text-foreground underline" onClick={() => Svc.OpenPrivacySettings(l.id).catch(fail)}>
                         <ExternalLink className="size-3" /> {l.label}
                       </button>
-                      , for {l.what}: {p.rex ? <>drag {name} in from Finder (Show in Finder), or click +, press ⇧⌘G and paste its path; then switch it on.</> : <>click +, choose {name} (or drag it in from Finder), and switch it on.</>}{" "}
+                      , for {l.what}: click +, choose {name} (or drag it in from Finder), and switch it on.{" "}
                       {p.checked &&
                         (p[l.key] ? (
                           <span className="inline-flex items-center gap-0.5 text-emerald-400">
@@ -152,8 +159,7 @@ export function MacPermissions() {
             )}
             <Note tone="warn" icon={ShieldAlert} className="mt-1">
               <p>
-                Once on, every agent without isolation, and anything else {name} runs, can see your screen or control your Mac
-                {p?.rex ? ": that's every session of every Rex server on this Mac, Rex.app's own too." : "."}
+                Once on, every agent without isolation, and anything else {name} runs, can see your screen or control your Mac.
               </p>
             </Note>
           </PopoverContent>

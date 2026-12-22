@@ -466,7 +466,11 @@ func writeRexServer(w io.Writer, r *rexhome.Info, home string) {
 				where = "another Rex server"
 			}
 		}
-		fmt.Fprintf(w, "rex:    %s still run on %s, where an older agentyard started them: followed there until they stop; each one's next start is on %s\n", strings.Join(names, ", "), where, who)
+		if len(names) == 1 {
+			fmt.Fprintf(w, "rex:    %s still runs on %s, where an older agentyard started it: followed there until it stops; its next start is on %s\n", names[0], where, who)
+		} else {
+			fmt.Fprintf(w, "rex:    %s still run on %s, where an older agentyard started them: followed there until they stop; each one's next start is on %s\n", strings.Join(names, ", "), where, who)
+		}
 	}
 }
 

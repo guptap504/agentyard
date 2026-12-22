@@ -8,35 +8,6 @@ import (
 	"time"
 )
 
-// Privacy is what the server says about macOS's privacy permissions
-// (server.apple.privacy_status): the executable macOS holds responsible
-// for it, whose app every program in its terminals answers to, and each
-// service's status (granted, denied, not_determined, unknown).
-type Privacy struct {
-	Responsible string
-	Services    map[string]string
-}
-
-// Privacy asks the server who macOS holds responsible for it (macOS only;
-// elsewhere Rex has no answer).
-func (d *Driver) Privacy(ctx context.Context) (Privacy, error) {
-	var out struct {
-		Responsible string `json:"responsible_path"`
-		Services    []struct {
-			Service string `json:"service"`
-			Status  string `json:"status"`
-		} `json:"services"`
-	}
-	if err := d.call(ctx, "server.apple.privacy_status", map[string]any{}, &out); err != nil {
-		return Privacy{}, err
-	}
-	p := Privacy{Responsible: out.Responsible, Services: map[string]string{}}
-	for _, s := range out.Services {
-		p.Services[s.Service] = s.Status
-	}
-	return p, nil
-}
-
 // RunCheck runs argv as a program of the server, in a session of its own
 // labelled label, and returns the end of what it printed once it exits.
 // The session is destroyed after. It's how the daemon asks macOS a

@@ -111,8 +111,8 @@ type MacPermissions struct {
 	App   string `json:"app"`
 	Name  string `json:"name"`
 	AdHoc bool   `json:"adHoc"` // not signed with a Developer ID: an update takes the grants away
-	// Rex: App is the Rex server's own (Rex Server, inside Rex.app), which
-	// answers for every agent; false: the app that started the daemon.
+	// Rex: the answers are from inside agentyard's Rex server (an agent's),
+	// and App is the app that server answers to; false: the daemon's own.
 	Rex bool `json:"rex"`
 	// Checked: macOS answered (the daemon asked); else the two are unknown.
 	Checked         bool   `json:"checked"`

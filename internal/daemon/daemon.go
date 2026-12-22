@@ -259,6 +259,9 @@ func Run(ctx context.Context, o Options) error {
 		// one) answers to the same app, and may not find it by its parents.
 		os.Setenv(macperm.EnvApp, macApp)
 	}
+	if sup != nil {
+		sup.App = macApp
+	}
 	d = &Daemon{macApp: macApp, own: own, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
 	// The one writer of every harness's config (its adapter merges).
 	writer := &render.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Sources: srcs}}
@@ -520,6 +523,9 @@ func elsewhereText(el map[string]string) string {
 		if el[a] != "" {
 			where = "another Rex server than agentyard's own"
 		}
+	}
+	if len(names) == 1 {
+		return fmt.Sprintf("%s still runs on %s, where an older agentyard started it: it's followed there until it stops, and its next start is on agentyard's own Rex server", names[0], where)
 	}
 	return fmt.Sprintf("%s still run on %s, where an older agentyard started them: they're followed there until they stop, and each one's next start is on agentyard's own Rex server", strings.Join(names, ", "), where)
 }

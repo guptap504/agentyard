@@ -190,6 +190,20 @@ func TestOwnRestartsAfterDeath(t *testing.T) {
 		t.Fatalf("after death: starts=%d info=%+v", r.nStarts(), o.Info())
 	}
 
+	// A daemon that found it running (an earlier daemon started it)
+	// counts its first start as a restart too.
+	r2 := &serverRunner{up: true, pid: 300}
+	o2 := New(WithRunner(r2), WithServer(rexhome.Addr(home))).Own(home)
+	o2.alive = func(int) bool { return false }
+	if _, err := o2.Ensure(ctx); err != nil || r2.nStarts() != 0 {
+		t.Fatalf("found running: %v, %d starts", err, r2.nStarts())
+	}
+	r2.set(func(r *serverRunner) { r.up = false })
+	o2.Check(ctx)
+	if r2.nStarts() != 1 || o2.Info().Restarts != 1 {
+		t.Errorf("restart of a found server: starts=%d info=%+v", r2.nStarts(), o2.Info())
+	}
+
 	// Dies again, and won't start: down, with the reason, and the next
 	// try waits.
 	r.set(func(r *serverRunner) { r.up, r.failStart = false, true })
@@ -281,6 +295,22 @@ func TestOwnStop(t *testing.T) {
 	if len(r.stops) != 2 {
 		t.Errorf("stops %q", r.stops)
 	}
+	// The home's own: its server.json goes with it.
+	home := ownHome(t)
+	r = &serverRunner{}
+	o = New(WithRunner(r), WithServer(rexhome.Addr(home))).Own(home)
+	if _, err := o.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(rexhome.InfoFile(home)); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Stop(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(rexhome.InfoFile(home)); !os.IsNotExist(err) {
+		t.Errorf("server.json after a stop: %v", err)
+	}
 }
 
 // Run checks on its own, and at once when poked.
@@ -305,4 +335,34 @@ func TestOwnRunPoke(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// The server answers to the app of the daemon that started it: written
+// down at the start, and read back by a later daemon that finds it
+// running (only for that server's pid).
+func TestOwnApp(t *testing.T) {
+	ctx := context.Background()
+	home := ownHome(t)
+	r := &serverRunner{}
+	o := New(WithRunner(r), WithServer(rexhome.Addr(home))).Own(home)
+	o.App = "/Applications/Ghostty.app"
+	if _, err := o.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if o.Info().App != o.App {
+		t.Errorf("started: app %q", o.Info().App)
+	}
+	later := New(WithRunner(r), WithServer(rexhome.Addr(home))).Own(home)
+	later.App = "/Applications/agentyard.app"
+	if _, err := later.Ensure(ctx); err != nil || r.nStarts() != 1 {
+		t.Fatalf("found: %v, %d starts", err, r.nStarts())
+	}
+	if later.Info().App != "/Applications/Ghostty.app" {
+		t.Errorf("found running: app %q, want the starter's", later.Info().App)
+	}
+	r.set(func(r *serverRunner) { r.pid = 999 }) // another server answers now
+	other := New(WithRunner(r), WithServer(rexhome.Addr(home))).Own(home)
+	if _, err := other.Ensure(ctx); err != nil || other.Info().App != "" {
+		t.Errorf("unknown starter: %v, app %q", err, other.Info().App)
+	}
 }

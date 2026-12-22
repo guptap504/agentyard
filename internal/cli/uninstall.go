@@ -15,6 +15,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -276,6 +277,9 @@ func waitNoDaemon(ctx context.Context, env Env) bool {
 func stopOwnVMs(ctx context.Context, env Env, say func(string, ...any)) []error {
 	if env.Smolvm == nil {
 		return nil
+	}
+	if m, ok := setup.Load(env.dir()); ok && m.Smolvm == nil {
+		return nil // this home doesn't use smolvm
 	}
 	stopper, ok := env.Smolvm.(interface {
 		Stop(ctx context.Context, name string) error

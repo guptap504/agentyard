@@ -224,8 +224,10 @@ func firstLine(s string) string {
 	return line
 }
 
+// mb is a download's size, in the units its progress counts in (decimal:
+// 48 MB, as the bar's "of 48.3 MB").
 func mb(n int64) string {
-	return fmt.Sprintf("%d MB", (n+(1<<20)/2)>>20)
+	return fmt.Sprintf("%d MB", (n+500_000)/1_000_000)
 }
 
 // ensureClaude finds this account's Claude Code (the harness unisolated

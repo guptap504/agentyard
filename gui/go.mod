@@ -62,3 +62,5 @@ require (
 )
 
 replace github.com/guptap504/agentyard => ../
+
+replace github.com/wailsapp/wails/v3 => github.com/guptap504/wails/v3 v3.1.1-0.20261222063911-a2d7a8b38d13

@@ -112,3 +112,14 @@ jobs:
       - name: Vet
         working-directory: gui
         run: go vet -tags production .
+
+      - name: Tests
+        working-directory: gui
+        run: go test -count=1 .
+
+      # The Wails fork's patch (gui/wails_test.go): the filter that lets the
+      # canvas's sandboxed frame load. Its tests are Windows-only.
+      - name: Wails patch
+        if: runner.os == 'Windows'
+        working-directory: gui
+        run: go test -count=1 -run "ICoreWebView2_22|CoversEveryFrame" github.com/wailsapp/wails/v3/internal/webview2/pkg/edge

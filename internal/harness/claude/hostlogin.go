@@ -196,7 +196,7 @@ func (c *claudeHost) consoleKey(ctx context.Context) (harness.Login, error) {
 		it := c.keychain("Claude Code")
 		if b, err := c.secret(ctx, it); err == nil && len(bytes.TrimSpace(b)) > 0 {
 			defer clear(b)
-			return harness.Login{AccessToken: string(bytes.TrimSpace(b)), LoginMeta: harness.LoginMeta{Kind: harness.KindAPIKey, From: "the Console login's key in the macOS Keychain (" + it.Service + ")"}}, nil
+			return harness.Login{AccessToken: string(bytes.TrimSpace(b)), LoginMeta: harness.LoginMeta{Kind: harness.KindAPIKey, From: "the Console login's key in the macOS Keychain, " + it.Service}}, nil
 		}
 	}
 	// .config.json beside it wins when it exists (older installs).
@@ -215,7 +215,7 @@ func (c *claudeHost) consoleKey(ctx context.Context) (harness.Login, error) {
 		err = json.Unmarshal(b, &v)
 		clear(b)
 		if err == nil && v.Key != "" {
-			return harness.Login{AccessToken: v.Key, LoginMeta: harness.LoginMeta{Kind: harness.KindAPIKey, From: "the Console login's key (primaryApiKey in " + f + ")"}}, nil
+			return harness.Login{AccessToken: v.Key, LoginMeta: harness.LoginMeta{Kind: harness.KindAPIKey, From: "the Console login's key, primaryApiKey in " + f}}, nil
 		}
 		break // the first that exists is Claude's
 	}

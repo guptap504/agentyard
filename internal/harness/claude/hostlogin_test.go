@@ -62,7 +62,7 @@ func TestFindLoginEveryKindPerOS(t *testing.T) {
 		h = fresh()
 		if goos == "darwin" {
 			h.Secrets["keychain:Claude Code/me"] = fakeConsole
-			check("console", h, fakeConsole, harness.KindAPIKey, "macOS Keychain (Claude Code)")
+			check("console", h, fakeConsole, harness.KindAPIKey, "macOS Keychain, Claude Code")
 		}
 		h = fresh()
 		h.Put(".claude.json", `{"primaryApiKey":"`+fakeConsole+`","projects":{}}`)

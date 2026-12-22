@@ -51,6 +51,7 @@ import (
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/relay"
 	"github.com/guptap504/agentyard/internal/render"
+	"github.com/guptap504/agentyard/internal/rexhome"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -59,14 +60,15 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
-// EnvRexServer names the Rex server (rex -S) when no flag does.
-const EnvRexServer = "AGENTYARD_REX_SERVER"
+// EnvRexServer names a Rex server (rex -S) to use instead of the home's
+// own (rexhome), when no flag does.
+const EnvRexServer = rexhome.EnvServer
 
 // Options configure a daemon.
 type Options struct {
 	Dir       string // the agentyard home
 	UserHome  string
-	RexServer string // rex -S address; "" is the user's default server
+	RexServer string // rex -S address instead of the home's own server (rexhome)
 	TZ        string
 	Getenv    func(string) string
 	Log       io.Writer
@@ -115,12 +117,17 @@ func AuditFile(dir string) string { return filepath.Join(dir, "audit.db") }
 type Daemon struct {
 	*broker.Broker
 	rex     driver.Rex // the Rex server agents run on (its own, or a test's)
-	o       Options
-	log     *slog.Logger
-	hub     *progress.Hub
-	started time.Time
-	quit    context.CancelFunc
-	ctx     context.Context // the daemon's; ends at shutdown
+	rexAddr string     // its address
+	rexSup  *rex.Own   // keeps it running (nil with test drivers)
+	// defaultRex is your default server's address, once asked (agents an
+	// older agentyard started there: broker.Elsewhere).
+	defaultRex atomic.Pointer[string]
+	o          Options
+	log        *slog.Logger
+	hub        *progress.Hub
+	started    time.Time
+	quit       context.CancelFunc
+	ctx        context.Context // the daemon's; ends at shutdown
 
 	mu           sync.Mutex
 	logins       map[string]time.Time // per harness: the projected host login's expiry
@@ -215,9 +222,13 @@ func Run(ctx context.Context, o Options) error {
 	// what agentyard clean would free on the current mesh.
 	check := clean.DiskCheck(o.Dir, o.UserHome, smolvm.CacheDir(), func() *config.Mesh { return d.Broker.Mesh() }, vm)
 	vm.Disk = check
-	var rexOpts []rex.Option
-	if o.RexServer != "" {
-		rexOpts = append(rexOpts, rex.WithServer(o.RexServer))
+	// The Rex server: the home's own, unless one is named (rexhome).
+	rexAddr := rexhome.Server(o.Dir, o.RexServer)
+	rexDrv := rex.New(rex.WithServer(rexAddr))
+	var sup *rex.Own
+	if o.Drivers == nil {
+		sup = rexDrv.Own(o.Dir)
+		sup.Log = lg
 	}
 	// Each harness's own login on this machine (its Keychain item on
 	// macOS, its login file elsewhere), then, for one that forwards, when
@@ -255,7 +266,7 @@ func Run(ctx context.Context, o Options) error {
 		Dir: o.Dir, Mesh: mesh, TZ: o.TZ, Options: o.Broker,
 		// Each running VM gets a ports relay (what listens in it, and
 		// forwards into it).
-		VM: &smolvm.Ports{CLI: vm, Log: lg, Ctx: ctx}, Rex: rex.New(rexOpts...), Templates: &template.Builder{VM: vm, Disk: check},
+		VM: &smolvm.Ports{CLI: vm, Log: lg, Ctx: ctx}, Rex: rexDrv, Templates: &template.Builder{VM: vm, Disk: check},
 		// rex: vm: each such agent's own Rex server, in its VM.
 		VMRex:   func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
 		Harness: writer,
@@ -351,8 +362,22 @@ func Run(ctx context.Context, o Options) error {
 		bcfg.ContainerHarness = sandboxHarness
 		bcfg.GVisorEnv = ge
 	}
+	// Agents an older agentyard started on another server (your default
+	// one, which it used) are followed there until they stop.
+	if o.Drivers == nil {
+		unrecorded := "" // records from before its own server: your default server
+		if o.RexServer != "" {
+			unrecorded = rexAddr // told which server to use, as older daemons likely were
+		}
+		bcfg.Servers = &broker.Servers{Own: rexAddr, Unrecorded: unrecorded, Dial: func(addr string) driver.Rex {
+			if addr == "" {
+				return rex.New() // your default server: never started, only followed
+			}
+			return rex.New(rex.WithServer(addr))
+		}}
+	}
 	o.Drivers.apply(&bcfg)
-	d.rex = bcfg.Rex // the one it runs agents on, for rexEndpoint
+	d.rex, d.rexAddr, d.rexSup = bcfg.Rex, rexAddr, sup // the one it runs agents on, for rexEndpoint
 	b, err := broker.New(bcfg)
 	if err != nil {
 		return err
@@ -363,15 +388,24 @@ func Run(ctx context.Context, o Options) error {
 	if err := b.ListenAgents(ctx); err != nil {
 		return err
 	}
-	// Rex first: the broker subscribes to it. None running (the app opened
-	// before Rex, a reboot) isn't an error: start one.
-	if started, err := driver.StartRex(ctx, bcfg.Rex); err != nil {
+	// Rex first: the broker subscribes to it. None running (a reboot, the
+	// first start) isn't an error: start it, and keep it running.
+	if sup != nil {
+		if _, err := sup.Ensure(ctx); err != nil {
+			return err
+		}
+		go sup.Run(ctx)
+		defer d.stopRexAfterDown() // after the broker closes (defers run last first)
+	} else if started, err := driver.StartRex(ctx, bcfg.Rex); err != nil {
 		return err
 	} else if started {
-		lg.Info("started the Rex server: none was running", "rex", orDefault(o.RexServer))
+		lg.Info("started the Rex server: none was running", "rex", rexAddr)
 	}
 	if err := b.Start(); err != nil {
 		return err
+	}
+	if el := b.Elsewhere(); len(el) > 0 {
+		lg.Warn(elsewhereText(el))
 	}
 	if ctr != nil {
 		go ctr.RestoreRelays(ctx) // the dev containers that kept running
@@ -424,7 +458,7 @@ func Run(ctx context.Context, o Options) error {
 		}
 	}
 	go d.watchMesh(ctx)
-	lg.Info("running", "pid", os.Getpid(), "home", o.Dir, "rex", orDefault(o.RexServer), "agents", len(d.local()))
+	lg.Info("running", "pid", os.Getpid(), "home", o.Dir, "rex", rexAddr, "agents", len(d.local()))
 	<-ctx.Done()
 	lg.Info(d.shutdownMsg())
 	return nil
@@ -477,11 +511,95 @@ func (d *Daemon) ensureRefreshFor(name string, host bool) {
 	d.startRefresh(name)
 }
 
-func orDefault(s string) string {
-	if s == "" {
-		return "(default server)"
+// elsewhereText says which agents still run on another Rex server than
+// agentyard's own, once at start (and in agentyard status).
+func elsewhereText(el map[string]string) string {
+	names := slices.Sorted(maps.Keys(el))
+	where := "your default Rex server"
+	for _, a := range names {
+		if el[a] != "" {
+			where = "another Rex server than agentyard's own"
+		}
 	}
-	return s
+	return fmt.Sprintf("%s still run on %s, where an older agentyard started them: they're followed there until they stop, and each one's next start is on agentyard's own Rex server", strings.Join(names, ", "), where)
+}
+
+// stopRexAfterDown stops agentyard's own Rex server after agentyard down,
+// if nothing is left in it (no session, no other client). A daemon that
+// stops for any other reason (daemon restart, an update, the app
+// quitting) leaves it running, with every agent in it.
+func (d *Daemon) stopRexAfterDown() {
+	if !d.downAll.Load() || d.rexSup == nil || !d.rexSup.Supervised() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var err error
+	for range 10 { // the broker's event streams take a moment to close
+		if err = d.rexSup.Stop(ctx, true); err == nil || !errors.Is(err, rex.ErrInUse) {
+			break
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	switch {
+	case err == nil:
+		d.log.Info("stopped agentyard's Rex server: agentyard down left nothing in it")
+	case errors.Is(err, rex.ErrInUse):
+		d.log.Info("kept agentyard's Rex server running: sessions or clients are still in it")
+	default:
+		d.log.Warn("couldn't stop agentyard's Rex server", "error", err.Error())
+	}
+}
+
+// RexInfo is the Rex server agents run on, as last seen, with the agents
+// still on another one.
+func (d *Daemon) RexInfo() *rexhome.Info {
+	var in rexhome.Info
+	if d.rexSup != nil {
+		in = d.rexSup.Info()
+	} else {
+		in = rexhome.Info{Addr: d.rexAddr, Up: true}
+	}
+	if d.Broker != nil {
+		in.Elsewhere = d.Broker.Elsewhere()
+		for a, addr := range in.Elsewhere {
+			if addr == "" { // your default server: say where it is
+				ctx, cancel := context.WithTimeout(d.ctx, 5*time.Second)
+				in.DefaultServer = d.defaultServer(ctx)
+				cancel()
+				in.Elsewhere[a] = in.DefaultServer
+			}
+		}
+	}
+	return &in
+}
+
+// sessionServer is the address of the Rex server the agent's session is
+// on: another server it's still followed on (your default one's address,
+// asked once), else the daemon's.
+func (d *Daemon) sessionServer(ctx context.Context, agent string) string {
+	addr, other := d.Broker.ServerOf(agent)
+	if !other {
+		return d.rexAddr
+	}
+	if addr != "" {
+		return addr
+	}
+	return d.defaultServer(ctx)
+}
+
+// defaultServer is your default Rex server's address (asked once; "" if
+// it can't say).
+func (d *Daemon) defaultServer(ctx context.Context) string {
+	if p := d.defaultRex.Load(); p != nil {
+		return *p
+	}
+	ep, err := rex.New().Endpoint(ctx)
+	if err != nil {
+		return ""
+	}
+	d.defaultRex.Store(&ep)
+	return ep
 }
 
 // lockPID takes the pid file's flock, so one daemon runs per home.
@@ -729,9 +847,10 @@ func (d *Daemon) Info() control.DaemonInfo {
 			meshErr += addr + ": " + errs[addr] + " (it runs on its last good spec)"
 		}
 	}
+	rexInfo := d.RexInfo()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.o.RexServer, Login: d.logins[harness.DefaultName()], Logins: d.otherLogins(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
+	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.rexAddr, RexServer: rexInfo, Login: d.logins[harness.DefaultName()], Logins: d.otherLogins(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
 }
 
 // ResetAgent forgets the agent's tasks before `agentyard reset` wipes its
@@ -901,6 +1020,9 @@ func (d *Daemon) Shell(ctx context.Context, p control.ShellParams) (control.Shel
 	}
 	d.log.Info("shell: opened", "agent", p.Agent, "window", o.Label, "block", o.Block.ID, "host", p.Host)
 	res.SessionID, res.RexServer = o.Block.SessionID, o.RexServer
+	if res.RexServer == "" {
+		res.RexServer = d.sessionServer(ctx, p.Agent)
+	}
 	res.Window, res.WindowID, res.Block, res.Host = o.Label, o.Block.Window, o.Block.ID, o.Host
 	return res, nil
 }
@@ -981,6 +1103,8 @@ func (d *Daemon) Open(ctx context.Context, agent string) (control.OpenResult, er
 			res := control.OpenResult{Session: s.RexSession(), SessionID: blk.SessionID, Windows: wins, Started: started}
 			if s.RexInVM() {
 				res.RexServer = spec.RexServerAddr(d.o.Dir, s.Name)
+			} else {
+				res.RexServer = d.sessionServer(ctx, agent)
 			}
 			return res, nil
 		}

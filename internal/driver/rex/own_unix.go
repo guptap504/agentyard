@@ -3,19 +3,17 @@
 package rex
 
 import (
-	"errors"
 	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/rexhome"
 )
 
-// processAlive reports whether pid runs (EPERM: it does, as someone else).
-func processAlive(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
-}
+// processAlive reports whether pid runs.
+func processAlive(pid int) bool { return rexhome.Alive(pid) }
 
 // processOurs reports whether pid is a rex server of stateDir: its command
 // line says so (ps), so a reused pid is never stopped.

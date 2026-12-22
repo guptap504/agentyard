@@ -392,91 +392,28 @@ func mustLoc(t *testing.T, tz string) *time.Location {
 	return l
 }
 
-// fakeRex is a RexApp: clients appear after Launch if launches is set.
-type fakeRex struct {
-	clients  []RexClient
-	appear   []RexClient // connected once Launch has been called
-	selErr   error
-	calls    []string
-	launched bool
-}
-
-func (r *fakeRex) AppClients(_ context.Context, server string) ([]RexClient, error) {
-	r.calls = append(r.calls, "ls "+server)
-	if r.launched {
-		return r.appear, nil
-	}
-	return r.clients, nil
-}
-func (r *fakeRex) Select(_ context.Context, server, client, id, window string) error {
-	c := "select " + server + " " + client + " " + id
-	if window != "" {
-		c += " " + window
-	}
-	r.calls = append(r.calls, c)
-	return r.selErr
-}
-func (r *fakeRex) Launch(context.Context) error {
-	r.calls = append(r.calls, "launch")
-	r.launched = true
-	return nil
-}
-
-func TestOpenFocusesRexApp(t *testing.T) {
-	app := RexClient{ID: "client:app", Name: "Rex", Local: true}
-	for _, tc := range []struct {
-		name   string
-		server string
-		rex    *fakeRex
-		args   []string
-		calls  string
-		hint   string
-	}{
-		{"focused", "", &fakeRex{clients: []RexClient{app}}, nil, "ls ,select  client:app session:1", ""},
-		{"remote control off", "", &fakeRex{clients: []RexClient{app}, selErr: errors.New(`client.perform: refused: Remote Control is off`)}, nil,
-			"ls ,select  client:app session:1", "Turn on Rex.app › Settings › General › Remote Control so agentyard open can switch to the session, or press ⌘K S and pick frontend\n"},
-		{"launched", "", &fakeRex{appear: []RexClient{app}}, nil, "ls ,launch,ls ,select  client:app session:1", ""},
-		{"never connects", "", &fakeRex{}, nil, "ls ,launch,", "Rex.app didn't connect within 300ms: once it's up, press ⌘K S in Rex.app and pick frontend\n"},
-		{"other server", "unix:///tmp/rx.sock", &fakeRex{}, nil, "ls unix:///tmp/rx.sock",
-			"Rex.app isn't connected to unix:///tmp/rx.sock, so it can't show frontend there; see it with rex -S unix:///tmp/rx.sock capture -s frontend, or connect Rex.app to that server\n"},
-		{"--no-focus", "", &fakeRex{clients: []RexClient{app}}, []string{"--no-focus"}, "", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			old := appConnectWait
-			appConnectWait = 300 * time.Millisecond
-			defer func() { appConnectWait = old }()
-			f := newFixture(t)
-			serveLife(t, f)
-			f.env.RexServer = "unix:///tmp/rx.sock" // the fake daemon's server
-			f.env.StartDaemon(context.Background(), "", "unix:///tmp/rx.sock")
-			f.env.RexServer = tc.server
-			f.env.RexApp = tc.rex
-			if code := f.run(append([]string{"open", "frontend"}, tc.args...)...); code != 0 {
-				t.Fatalf("open: %d %q", code, f.err)
-			}
-			if f.out.String() != "frontend: open in Rex (session frontend)\n" {
-				t.Errorf("stdout = %q", f.out)
-			}
-			got := strings.Join(tc.rex.calls, ",")
-			if tc.name == "never connects" {
-				got = got[:len("ls ,launch,")]
-			}
-			if got != tc.calls {
-				t.Errorf("calls = %q, want %q", got, tc.calls)
-			}
-			if f.err.String() != tc.hint {
-				t.Errorf("hint = %q, want %q", f.err, tc.hint)
-			}
-		})
-	}
-	// --json: the ids and the outcome in the final event.
+// open starts the agent and its windows and says how to see them: it
+// never drives another app. --json has the ids and the server.
+func TestOpenSaysHowToSeeIt(t *testing.T) {
 	f := newFixture(t)
 	serveLife(t, f)
 	f.env.StartDaemon(context.Background(), "", "unix:///tmp/rx.sock")
-	f.env.RexApp = &fakeRex{clients: []RexClient{app}}
-	f.env.Getenv = func(k string) string { return map[string]string{"AGENTYARD_REX_SERVER": "unix:///tmp/rx.sock"}[k] }
+	for _, args := range [][]string{{"open", "frontend"}, {"open", "--no-focus", "frontend"}} {
+		f.out.Reset()
+		f.err.Reset()
+		if code := f.run(args...); code != 0 {
+			t.Fatalf("%v: %d %q", args, code, f.err)
+		}
+		if want := "frontend: open in Rex (session frontend): agentyard attach frontend shows it here, or the app\n"; f.out.String() != want {
+			t.Errorf("%v: stdout = %q", args, f.out)
+		}
+		if f.err.Len() != 0 {
+			t.Errorf("%v: stderr = %q", args, f.err)
+		}
+	}
+	f.out.Reset()
 	f.run("open", "frontend", "--json")
-	if !strings.Contains(f.out.String(), `"session_id":"session:1"`) || !strings.Contains(f.out.String(), `"focused":true`) {
+	if !strings.Contains(f.out.String(), `"session_id":"session:1"`) || !strings.Contains(f.out.String(), `"rex_server":"unix:///tmp/rx.sock"`) {
 		t.Errorf("open --json: %s", f.out)
 	}
 }
@@ -493,32 +430,6 @@ func TestUnknownAgentBeforeDaemon(t *testing.T) {
 	}
 	if started {
 		t.Error("a typo started the daemon")
-	}
-}
-
-// RexCLI parses `rex client ls --json` and builds the right command lines.
-func TestRexCLI(t *testing.T) {
-	var ran []string
-	r := RexCLI{Run: func(_ context.Context, name string, args ...string) ([]byte, []byte, error) {
-		ran = append(ran, name+" "+strings.Join(args, " "))
-		if len(args) > 3 && args[len(args)-3] == "client" {
-			return []byte(`{"clients":[{"client_id":"client:cli","info":{"kind":"cli","name":"rex"},"principal":{"transport":"unix"},"connection_state":"connected"},
-{"client_id":"client:far","label":"studio","info":{"kind":"app","name":"Rex"},"principal":{"transport":"tls"},"connection_state":"connected"},
-{"client_id":"client:mac","info":{"kind":"app","name":"Rex"},"principal":{"transport":"unix"},"connection_state":"connected"}]}`), nil, nil
-		}
-		return nil, []byte("Error: client.perform: refused\n"), errors.New("exit status 3")
-	}}
-	cl, err := r.AppClients(context.Background(), "")
-	if err != nil || len(cl) != 2 || cl[0].ID != "client:mac" || cl[1].Label != "studio" {
-		t.Errorf("clients = %+v, %v", cl, err)
-	}
-	err = r.Select(context.Background(), "unix:///x.sock", "client:mac", "session:9", "")
-	if err == nil || err.Error() != "client.perform: refused" || !refusedByApp(err) {
-		t.Errorf("select err = %v", err)
-	}
-	want := []string{"rex --autostart=false --timeout 8s client ls --json", "rex -S unix:///x.sock --autostart=false --timeout 8s -C client:mac do session.select session_id=session:9"}
-	if strings.Join(ran, "\n") != strings.Join(want, "\n") {
-		t.Errorf("ran:\n%s", strings.Join(ran, "\n"))
 	}
 }
 

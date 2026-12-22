@@ -33,9 +33,8 @@ type Backend interface {
 	Start(ctx context.Context, agents []string) (map[string]string, error) // none: every resident agent
 	Stop(ctx context.Context, agent string) error
 	Restart(ctx context.Context, agent string) error
-	ShowInRex(ctx context.Context, agent string) (string, error) // a note to show, such as a hint
-	Down(ctx context.Context) error                              // every agent and the daemon
-	RestartDaemon(ctx context.Context) (string, error)           // agents keep running
+	Down(ctx context.Context) error                    // every agent and the daemon
+	RestartDaemon(ctx context.Context) (string, error) // agents keep running
 	// Recheck sets this machine up again (after an admin step), restarts
 	// the daemon, and says what changed.
 	Recheck(ctx context.Context) (string, error)

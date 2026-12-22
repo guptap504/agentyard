@@ -443,9 +443,6 @@ func (s *Service) Recheck() (string, error) {
 	return s.b.Recheck(s.ctx)
 }
 
-// ShowInRex shows the agent's session in Rex.app (macOS).
-func (s *Service) ShowInRex(agent string) (string, error) { return s.b.ShowInRex(s.ctx, agent) }
-
 // ---- tasks and emergencies (trace "" = every trace)
 
 func (s *Service) Accept(task string) error  { defer s.forceRefresh(); return s.b.Accept(s.ctx, task) }
@@ -592,7 +589,7 @@ func (s *Service) MacPermissions() (*MacPermissions, error) {
 	if st == nil || err != nil {
 		return nil, err
 	}
-	return &MacPermissions{App: st.App, Name: st.Name, AdHoc: st.AdHoc, Checked: st.Checked,
+	return &MacPermissions{App: st.App, Name: st.Name, AdHoc: st.AdHoc, Rex: st.Rex, Checked: st.Checked,
 		Accessibility: st.Accessibility, ScreenRecording: st.ScreenRecording, Error: st.Error}, nil
 }
 

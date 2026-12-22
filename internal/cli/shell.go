@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/progress"
 )
@@ -20,12 +19,12 @@ type sheller interface {
 // runShell is `agentyard shell <project> [--host] [-- cmd…]`: a new window
 // in the project's Rex session running a login shell (or cmd) in its VM,
 // as agent in /workspace, the agent started first if it's stopped; with
-// --host, a Mac shell in the project folder instead. The window is shown
-// in Rex.app.
+// --host, a Mac shell in the project folder instead. The window becomes
+// the session's active one (agentyard attach and the app show it).
 func runShell(ctx context.Context, args []string, env Env) error {
 	fs := newFlagSet("shell", "shell [--host] [--no-focus] [--json] [-q] [-v] [--color auto|always|never] <project> [-- cmd…]", env)
 	host := fs.Bool("host", false, "a Mac shell in the project folder, not one in its VM")
-	noFocus := fs.Bool("no-focus", false, "don't ask Rex.app to show the window")
+	noFocus := fs.Bool("no-focus", false, "keep the session's active window")
 	var pf progressFlags
 	pf.register(fs)
 	var cmd []string
@@ -88,20 +87,15 @@ func runShell(ctx context.Context, args []string, env Env) error {
 		where = "in the project folder (this machine has no sandbox: it runs as you)"
 	}
 	msg := fmt.Sprintf("opened window %s %s (session %s)", res.Window, where, res.Session)
-	focused, hint := false, ""
-	switch {
-	case res.RemoteHost != "": // on another host: its daemon opened it there
+	hint := ""
+	if res.RemoteHost != "" { // on another host: its daemon opened it there
 		hint = remoteRexHint(agent, res.OpenResult)
-	case res.RexServer != "":
-		hint = rexVMAttach(env, agent, res.Session, res.RexServer)
-	case !*noFocus:
-		focused, hint = focusInRex(ctx, env, res.Session, res.SessionID, res.WindowID)
 	}
 	if r == nil && pf.json {
 		r, _ = pf.renderer(env, pos, false)
 	}
 	if r != nil && pf.json {
-		detail := map[string]any{"session": res.Session, "session_id": res.SessionID, "window": res.Window, "window_id": res.WindowID, "block": res.Block, "host": res.Host, "started": res.Started, "rex_server": firstNonEmpty(res.RexServer, env.rexServer()), "focused": focused}
+		detail := map[string]any{"session": res.Session, "session_id": res.SessionID, "window": res.Window, "window_id": res.WindowID, "block": res.Block, "host": res.Host, "started": res.Started, "rex_server": firstNonEmpty(res.RexServer, env.rexAddr())}
 		if hint != "" {
 			detail["hint"] = hint
 		}
@@ -167,19 +161,6 @@ func awaitWithProgress[T any](ctx context.Context, st *control.EventStream, r *p
 
 // rexVMAttach says how to see a rex: vm session, which lives on the VM's
 // own Rex server, in Rex.app. agentyard never adds the host itself (it's
-// the user's Rex config).
-func rexVMAttach(env Env, agent, session, server string) string {
-	shown := server
-	if p, ok := strings.CutPrefix(server, "unix://"); ok {
-		shown = "unix://" + config.AbbrevPath(p, env.UserHome)
-	}
-	return fmt.Sprintf("%s's session lives on the Rex server in its VM (rex: vm), at %s. In this terminal: agentyard attach %s\n"+
-		"To see it in Rex.app instead, once:\n"+
-		"  rex hosts add %s-vm %s\n"+
-		"then pick host %s-vm in Rex.app and open session %s.",
-		agent, shown, agent, agent, server, agent, session)
-}
-
 func indexOf(args []string, s string) int {
 	for i, a := range args {
 		if a == s {

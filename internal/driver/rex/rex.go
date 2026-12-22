@@ -110,6 +110,7 @@ type Driver struct {
 	labels    map[string]string    // session ID → label, for session_removed
 	instance  string               // the server's instance_id, once seen
 	pid       int                  // the server's pid, as last seen
+	sup       *Own                 // keeps the server running (the home's own server), or nil
 	exited    map[string]bool      // blocks whose child_exited was seen
 	instances map[string]bool      // every instance seen, so a restart is reported once
 }
@@ -999,7 +1000,16 @@ func (d *Driver) StartServer(ctx context.Context) (bool, error) {
 		}
 		return false, errors.New("your default Rex server isn't running, and agentyard never starts it")
 	}
+	if sup := d.supervisor(); sup != nil {
+		return sup.Ensure(ctx)
+	}
 	return d.Own("").Ensure(ctx)
+}
+
+func (d *Driver) supervisor() *Own {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.sup
 }
 
 // localServer reports whether the server is on this machine: a unix://

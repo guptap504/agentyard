@@ -50,8 +50,6 @@ type Env struct {
 	// status can tell stopped agents from running ones with no daemon.
 	// nil: every agent is unknown without a daemon.
 	Machines func(ctx context.Context) ([]driver.Machine, error)
-	// RexApp asks Rex.app to show a session (open). nil: open doesn't try.
-	RexApp RexApp
 	// Smolvm is the smolvm that clean, remove and status's disk line use
 	// (machine list with mounts, delete). nil: they leave VMs alone.
 	Smolvm clean.VMs
@@ -117,7 +115,7 @@ Agents
   stop <project>                     stop one agent; its in-flight tasks fail back as stopped by user
   discard <project>#<task>           remove an ephemeral worker now: its window, VM and workspace (its task fails if open)
   restart <project>                  restart one agent to pick up spec changes (its conversation continues)
-  down                               stop every agent, then the daemon (the only bulk stop)
+  down                               stop every agent, then the daemon and its Rex server (the only bulk stop)
   spec <project> [--json]            resolved spec, template hash and the spawn plan
   ports [agents…] [--json]           the ports agents' programs listen on, and this machine's forwards to them
   detect <project> [--apply]         re-run toolchain detection and show (or write) what changed
@@ -163,7 +161,8 @@ terminal (--color auto|always|never, NO_COLOR), plain in a pipe, --json for
 JSON Lines; -q prints only the final line, -v adds the template build output.
 
 Config: $AGENTYARD_HOME/mesh.yaml (default ~/.agentyard/mesh.yaml). Rex server:
--S, else $AGENTYARD_REX_SERVER, else your default server.
+agentyard's own, under $AGENTYARD_HOME/rex (the daemon runs it); -S or
+$AGENTYARD_REX_SERVER names another.
 `)
 
 // gettingStarted leads the help when there's no mesh.yaml yet.

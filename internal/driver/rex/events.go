@@ -399,6 +399,9 @@ func (d *Driver) WatchServer(ctx context.Context, fn func(driver.Event)) (func()
 			}
 			if err != nil && !gone && sctx.Err() == nil {
 				gone = true
+				if sup := d.supervisor(); sup != nil {
+					sup.Poke() // look now: it may need starting again
+				}
 				if !sub.emit(fn, driver.Event{Kind: driver.EventServerGone}) {
 					return
 				}

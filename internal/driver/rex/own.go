@@ -63,6 +63,9 @@ func (d *Driver) Own(home string) *Own {
 	o := &Own{d: d, home: home, alive: processAlive, ours: processOurs, kill: processKill, now: time.Now, poke: make(chan struct{}, 1)}
 	if rexhome.Own(home, d.server) {
 		o.own, o.stateDir, o.config = true, rexhome.StateDir(home), rexhome.ConfigFile(home)
+		d.mu.Lock()
+		d.sup = o // its StartServer and event stream use this one
+		d.mu.Unlock()
 	}
 	o.info = rexhome.Info{Addr: d.server, Own: o.own, StateDir: o.stateDir, Config: o.config}
 	return o

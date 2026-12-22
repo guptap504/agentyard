@@ -56,25 +56,20 @@ func About(ctx context.Context, app string) Status {
 	return st
 }
 
-// check asks macOS from a child process, which macOS judges as this one.
-const check = `ObjC.import("ApplicationServices");
-ObjC.bindFunction("CGPreflightScreenCaptureAccess", ["bool", []]);
-"ax=" + $.AXIsProcessTrusted() + " sr=" + $.CGPreflightScreenCaptureAccess()`
-
-// Check says who agents are judged by (app, from App) and what macOS
-// grants them. It asks only: it never makes macOS prompt.
+// Check says what macOS grants this process, from a child of it, which
+// macOS judges as this one, with app as who it's judged by. It asks only:
+// it never makes macOS prompt. (Agents are judged as their Rex server,
+// which the daemon asks instead when it can.)
 func Check(ctx context.Context, app string) Status {
 	st := About(ctx, app)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "osascript", "-l", "JavaScript", "-e", check).Output()
+	argv := CheckArgv()
+	out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
 	if err != nil {
 		st.Error = "couldn't ask macOS: " + err.Error()
 		return st
 	}
-	r := strings.TrimSpace(string(out))
-	st.Checked = strings.HasPrefix(r, "ax=")
-	st.Accessibility = strings.Contains(r, "ax=true")
-	st.ScreenRecording = strings.Contains(r, "sr=true")
+	ParseCheck(&st, string(out))
 	return st
 }

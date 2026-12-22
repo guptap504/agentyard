@@ -42,9 +42,9 @@ type uiBackend struct {
 	offAt   time.Time
 	// For Look, from the last snapshot: each agent's spec, and the
 	// daemon's Rex server.
-	specs      map[string]*spec.Spec
-	daemonRex  string
-	defaultRex string // the default Rex server's address, once asked
+	specs     map[string]*spec.Spec
+	daemonRex string
+	elsewhere map[string]string // agents still on another Rex server: their server's address
 	// build is the agentyard build the daemon should be (buildid.ID; the
 	// GUI, which isn't agentyard itself, passes the one it ships with).
 	build string
@@ -189,9 +189,12 @@ func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 	s.Live = live
 	s.Cards = registry.Build(specs, live, env.UserHome)
 	b.mu.Lock()
-	b.daemonRex = ""
+	b.daemonRex, b.elsewhere = "", nil
 	if s.Daemon != nil {
 		b.daemonRex = s.Daemon.Rex
+		if rs := s.Daemon.RexServer; rs != nil {
+			b.elsewhere = rs.Elsewhere
+		}
 	}
 	b.mu.Unlock()
 	return s
@@ -268,27 +271,6 @@ func (b *uiBackend) Restart(ctx context.Context, agent string) error {
 	return lc.Restart(ctx, agent)
 }
 
-func (b *uiBackend) ShowInRex(ctx context.Context, agent string) (string, error) {
-	lc, _, err := b.lc(ctx)
-	if err != nil {
-		return "", err
-	}
-	res, err := lc.Open(ctx, agent)
-	if err != nil {
-		return "", err
-	}
-	switch {
-	case res.RemoteHost != "":
-		return remoteRexHint(agent, res), nil
-	case res.RexServer != "":
-		return rexVMAttach(b.env, agent, res.Session, res.RexServer), nil
-	}
-	if focused, hint := focusInRex(ctx, b.env, res.Session, res.SessionID, ""); !focused && hint != "" {
-		return hint, nil
-	}
-	return agent + " shown in Rex.app (session " + res.Session + ")", nil
-}
-
 func (b *uiBackend) Down(ctx context.Context) error {
 	src, err := b.env.Dial(ctx, b.env.dir())
 	if errors.Is(err, registry.ErrNoDaemon) {
@@ -310,6 +292,9 @@ func (b *uiBackend) Down(ctx context.Context) error {
 func (b *uiBackend) Look(ctx context.Context, agent, window string, lines int) (ui.Look, error) {
 	b.mu.Lock()
 	sp, daemonRex := b.specs[agent], b.daemonRex
+	if addr, ok := b.elsewhere[agent]; ok && addr != "" {
+		daemonRex = addr // an older agentyard started it there
+	}
 	b.mu.Unlock()
 	if sp == nil {
 		return ui.Look{}, fmt.Errorf("%s isn't in the mesh", agent)
@@ -337,27 +322,15 @@ func (b *uiBackend) Look(ctx context.Context, agent, window string, lines int) (
 }
 
 // sessionServer is the Rex server an agent's session is on: its VM's
-// under rex: vm, else the daemon's (or this run's, or the default one).
-func (b *uiBackend) sessionServer(ctx context.Context, sp *spec.Spec, daemonRex string) (string, error) {
+// under rex: vm, else the daemon's (or this run's).
+func (b *uiBackend) sessionServer(_ context.Context, sp *spec.Spec, daemonRex string) (string, error) {
 	if sp.RexInVM() {
 		return spec.RexServerAddr(b.env.dir(), sp.Name), nil
 	}
 	if daemonRex != "" {
 		return daemonRex, nil
 	}
-	if s := b.env.rexServer(); s != "" {
-		return s, nil
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.defaultRex == "" {
-		s, err := defaultRexServer(ctx)
-		if err != nil {
-			return "", err
-		}
-		b.defaultRex = s
-	}
-	return b.defaultRex, nil
+	return b.env.rexAddr(), nil
 }
 
 func (b *uiBackend) src(ctx context.Context) (registry.Source, error) {

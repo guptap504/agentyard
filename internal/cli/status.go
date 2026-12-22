@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"github.com/guptap504/agentyard/internal/buildid"
 	"io"
+	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -18,6 +20,7 @@ import (
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/rexhome"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -182,11 +185,16 @@ func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
 
 func writeStatus(w io.Writer, st control.Status, du *diskUsage, home string) {
 	if d := st.Daemon; d != nil {
-		rex := d.Rex
-		if rex == "" {
-			rex = "default server"
+		if d.RexServer == nil { // an older daemon
+			rex := d.Rex
+			if rex == "" {
+				rex = "default server"
+			}
+			fmt.Fprintf(w, "daemon: running (pid %d, up %s, rex %s)\n", d.PID, time.Since(d.Started).Round(time.Second), rex)
+		} else {
+			fmt.Fprintf(w, "daemon: running (pid %d, up %s)\n", d.PID, time.Since(d.Started).Round(time.Second))
+			writeRexServer(w, d.RexServer, home)
 		}
-		fmt.Fprintf(w, "daemon: running (pid %d, up %s, rex %s)\n", d.PID, time.Since(d.Started).Round(time.Second), rex)
 		if !d.Login.IsZero() {
 			fmt.Fprintf(w, "login:  host %s token %s; %s\n", loginHarness().Info().Short, creds.ExpiryText(d.Login, time.Now()), loginHarness().Auth().Host.Text.Renew)
 		}
@@ -413,4 +421,61 @@ func writeWorkers(w io.Writer, st control.Status) {
 	for _, n := range names {
 		fmt.Fprintf(w, "%s: %s\n", n, st.Live[n].Worker.Note)
 	}
+}
+
+// writeRexServer is the Rex server agents run on, and the agents still on
+// another one.
+func writeRexServer(w io.Writer, r *rexhome.Info, home string) {
+	who := "agentyard's own Rex server"
+	if !r.Own {
+		who = "the Rex server named (-S or $" + rexhome.EnvServer + ")"
+	}
+	switch {
+	case r.Up:
+		var bits []string
+		if r.PID > 0 {
+			bits = append(bits, fmt.Sprintf("pid %d", r.PID))
+		}
+		if r.Version != "" {
+			bits = append(bits, "Rex "+r.Version)
+		}
+		bits = append(bits, plural(r.Sessions, "session"))
+		if r.Restarts > 0 {
+			bits = append(bits, "restarted "+plural(r.Restarts, "time"))
+		}
+		fmt.Fprintf(w, "rex:    %s, running (%s) at %s\n", who, strings.Join(bits, ", "), r.Addr)
+	default:
+		msg := r.Error
+		if msg == "" {
+			msg = "it doesn't answer"
+		}
+		again := ""
+		if r.Own {
+			again = "; the daemon starts it again"
+		}
+		fmt.Fprintf(w, "rex:    %s at %s is down: %s%s\n", who, r.Addr, msg, again)
+	}
+	if r.StateDir != "" {
+		fmt.Fprintf(w, "        state %s, config %s\n", abbrevHome(r.StateDir, home), abbrevHome(r.Config, home))
+	}
+	if len(r.Elsewhere) > 0 {
+		names := slices.Sorted(maps.Keys(r.Elsewhere))
+		where := "your default Rex server"
+		for _, a := range names {
+			if a := r.Elsewhere[a]; a != "" && a != r.DefaultServer {
+				where = "another Rex server"
+			}
+		}
+		fmt.Fprintf(w, "rex:    %s still run on %s, where an older agentyard started them: followed there until they stop; each one's next start is on %s\n", strings.Join(names, ", "), where, who)
+	}
+}
+
+// abbrevHome shows a path under the agentyard home as $AGENTYARD_HOME/….
+func abbrevHome(p, home string) string {
+	if home != "" {
+		if rel, err := filepath.Rel(home, p); err == nil && !strings.HasPrefix(rel, "..") {
+			return filepath.Join("$AGENTYARD_HOME", rel)
+		}
+	}
+	return p
 }

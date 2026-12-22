@@ -98,12 +98,8 @@ func (g *GUI) Open(ctx context.Context, agent string) (Target, error) {
 		if addr, err = g.tunnels.rexTunnel(ctx, g.b.env, *h, res.RexServer); err != nil {
 			return Target{}, err
 		}
-	} else if addr == "" {
-		if addr = g.b.env.daemonRex(ctx, src); addr == "" {
-			if addr, err = defaultRexServer(ctx); err != nil {
-				return Target{}, err
-			}
-		}
+	} else if addr == "" { // an older daemon: its own server
+		addr = g.b.env.daemonRex(ctx, src)
 	}
 	t := Target{Addr: addr, SessionID: res.SessionID, Session: res.Session, Started: res.Started}
 	wins, err := g.windows(ctx, t)

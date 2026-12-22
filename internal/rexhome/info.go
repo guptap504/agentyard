@@ -23,7 +23,10 @@ type Info struct {
 	Restarts int    `json:"restarts,omitempty"`
 	Error    string `json:"error,omitempty"` // why it's down
 	// Elsewhere are the agents still running on another Rex server
-	// (started there by an older agentyard): agent → server, "" for your
-	// default one. Each one's next start is on this server.
-	Elsewhere map[string]string `json:"elsewhere,omitempty"`
+	// (started there by an older agentyard): agent → that server's
+	// address ("" if it couldn't be found). Each one's next start is on
+	// this server. DefaultServer is your default server's address, when
+	// any of them is on it.
+	Elsewhere     map[string]string `json:"elsewhere,omitempty"`
+	DefaultServer string            `json:"default_server,omitempty"`
 }

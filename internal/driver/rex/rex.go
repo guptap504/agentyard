@@ -122,7 +122,9 @@ type blockInfo struct {
 type Option func(*Driver)
 
 // WithServer connects to a server address (rex -S), e.g.
-// unix:///path/rx.sock. The default is the user's default server.
+// unix:///path/rx.sock. Without it the driver talks to your default
+// server: agentyard does that only to follow agents an older agentyard
+// started there (rexhome names agentyard's own).
 func WithServer(addr string) Option { return func(d *Driver) { d.server = addr } }
 
 // WithBinary runs another rex binary.
@@ -971,29 +973,25 @@ func (d *Driver) ReplaceBlock(ctx context.Context, sessionID, block string, argv
 }
 
 // StartServer starts this driver's Rex server if none answers, and says
-// whether it did. It runs `rex server start`: a persistent server, not the
-// one rex's autostart makes, which quits once it has no sessions (see
-// WithAutostart). Only a local server is started: the default one or a
-// unix:// address. A host label or a TCP address is another machine's.
+// whether it did: `rex -S <addr> server start`, a persistent server, not
+// the one rex's autostart makes, which quits once it has no sessions (see
+// WithAutostart). Only a local address is started (a socket, or a named
+// pipe on Windows): a host label or a TCP address is another machine's.
+// Your default server (no address) is never started: agentyard runs its
+// own (Own).
 func (d *Driver) StartServer(ctx context.Context) (bool, error) {
-	if _, err := d.serverInstance(ctx); err == nil {
-		return false, nil
+	if d.server == "" {
+		if _, err := d.serverInstance(ctx); err == nil {
+			return false, nil
+		}
+		return false, errors.New("your default Rex server isn't running, and agentyard never starts it")
 	}
-	if !d.localServer() {
-		return false, fmt.Errorf("no Rex server answers at %s; agentyard starts only a local one", d.server)
-	}
-	if _, err := d.run.Run(ctx, append(d.global(), "server", "start"), nil); err != nil {
-		return false, fmt.Errorf("starting the Rex server (rex server start): %w", err)
-	}
-	if _, err := d.serverInstance(ctx); err != nil {
-		return true, fmt.Errorf("rex server start ran, but the server doesn't answer: %w", err)
-	}
-	return true, nil
+	return d.Own("").Ensure(ctx)
 }
 
-// localServer reports whether the server is on this machine: the default
-// one, a unix:// address or a socket path.
+// localServer reports whether the server is on this machine: a unix://
+// address, a socket path or a named pipe.
 func (d *Driver) localServer() bool {
 	s := d.server
-	return s == "" || strings.HasPrefix(s, "unix://") || strings.HasPrefix(s, "/")
+	return strings.HasPrefix(s, "unix://") || strings.HasPrefix(s, "/") || strings.HasPrefix(s, "npipe://")
 }

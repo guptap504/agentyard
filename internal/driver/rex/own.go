@@ -1,0 +1,323 @@
+package rex
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/rexhome"
+)
+
+// Own keeps a Rex server running at its driver's address: the home's own
+// (rexhome), with its state and config under the home, or one named by -S
+// (Rex's own defaults then, and only started, never restarted).
+//
+// It starts the server with `rex -S <addr> server start --state-dir …
+// --config …`: Rex runs `rex server run --listen <addr> …` detached from
+// the daemon, so the server, and every agent in it, outlives daemon
+// restarts and app updates, and Rex gives it the login environment and the
+// size-limited log a persistent server has. Run checks it every Every and
+// starts it again when it stops answering, with a growing pause between
+// tries; Rex restores the saved sessions from the state dir, and the
+// broker relaunches each harness the restart ended (server_restarted).
+type Own struct {
+	d        *Driver
+	home     string
+	stateDir string
+	config   string
+	own      bool
+	// Log, if set, says each start.
+	Log *slog.Logger
+	// Every is how often Run checks (default 5 s); Grace how long a server
+	// that runs but doesn't answer gets before it's stopped and started
+	// again (default 30 s: a large state dir takes a while to restore).
+	Every, Grace time.Duration
+	// alive, ours and kill find and stop a server process (tests swap
+	// them): ours says its command line names this state dir.
+	alive func(pid int) bool
+	ours  func(pid int, stateDir string) bool
+	kill  func(pid int) error
+	now   func() time.Time
+
+	mu       sync.Mutex
+	info     rexhome.Info
+	downAt   time.Time // when it was first seen not answering
+	backoff  time.Duration
+	nextTry  time.Time
+	started  bool // this daemon started it once (a later start is a restart)
+	poke     chan struct{}
+	notified func(rexhome.Info)
+}
+
+// Own is the supervisor of this driver's server. home names agentyard's
+// home: its own server (rexhome.Own) gets the home's state dir and
+// config; another address gets Rex's defaults.
+func (d *Driver) Own(home string) *Own {
+	o := &Own{d: d, home: home, alive: processAlive, ours: processOurs, kill: processKill, now: time.Now, poke: make(chan struct{}, 1)}
+	if rexhome.Own(home, d.server) {
+		o.own, o.stateDir, o.config = true, rexhome.StateDir(home), rexhome.ConfigFile(home)
+	}
+	o.info = rexhome.Info{Addr: d.server, Own: o.own, StateDir: o.stateDir, Config: o.config}
+	return o
+}
+
+// Supervised reports whether Run keeps the server running (the home's
+// own server; one named by -S is only started).
+func (o *Own) Supervised() bool { return o.own }
+
+// StartServer is Ensure (driver.ServerStarter).
+func (o *Own) StartServer(ctx context.Context) (bool, error) { return o.Ensure(ctx) }
+
+// Ensure starts the server if none answers, and says whether it did. A
+// server process of this state dir that runs without answering is left
+// for Grace (it may be restoring), then stopped and replaced.
+func (o *Own) Ensure(ctx context.Context) (bool, error) {
+	if st, err := o.status(ctx); err == nil {
+		o.up(st)
+		return false, nil
+	}
+	if !o.d.localServer() {
+		err := fmt.Errorf("no Rex server answers at %s; agentyard starts only a local one", o.d.server)
+		o.down(err)
+		return false, err
+	}
+	if o.own {
+		if err := rexhome.Check(o.home); err != nil {
+			o.down(err)
+			return false, err
+		}
+		if err := rexhome.WriteConfig(o.home); err != nil {
+			o.down(err)
+			return false, fmt.Errorf("writing %s: %w", rexhome.ConfigFile(o.home), err)
+		}
+		if err := o.clearHung(); err != nil {
+			o.down(err)
+			return false, err
+		}
+	}
+	args := append(o.d.global(), "server", "start", "--json")
+	if o.stateDir != "" {
+		args = append(args, "--state-dir", o.stateDir, "--config", o.config)
+	}
+	out, err := o.d.run.Run(ctx, args, nil)
+	if err != nil {
+		err = fmt.Errorf("starting the Rex server at %s (rex server start): %w", o.d.server, err)
+		o.down(err)
+		return false, err
+	}
+	var started struct {
+		PID     int    `json:"pid"`
+		Log     string `json:"log_path"`
+		Version string `json:"rex_version"`
+		Started bool   `json:"started"`
+	}
+	_ = json.Unmarshal(out, &started)
+	st, err := o.status(ctx)
+	if err != nil {
+		err = fmt.Errorf("rex server start ran, but no server answers at %s: %w", o.d.server, err)
+		o.down(err)
+		return true, err
+	}
+	o.mu.Lock()
+	restart := o.started
+	o.started = true
+	if restart {
+		o.info.Restarts++
+	}
+	if started.Log != "" {
+		o.info.Log = started.Log
+	}
+	if started.Version != "" {
+		o.info.Version = started.Version
+	}
+	o.mu.Unlock()
+	o.up(st)
+	if o.own {
+		o.writeInfo(st.PID)
+	}
+	if o.Log != nil {
+		what := "started agentyard's Rex server"
+		if restart {
+			what = "started agentyard's Rex server again: it had stopped answering"
+		}
+		if !o.own {
+			what = "started the Rex server: none was running"
+		}
+		o.Log.Info(what, "rex", o.d.server, "pid", st.PID, "state", o.stateDir)
+	}
+	return true, nil
+}
+
+// clearHung stops a server process of this state dir that runs but hasn't
+// answered for Grace (pid from the last start's info file). A pid that's
+// gone, or another program's now, is nothing to stop: Rex replaces a stale
+// socket itself.
+func (o *Own) clearHung() error {
+	var last struct {
+		PID int `json:"pid"`
+	}
+	b, err := os.ReadFile(rexhome.InfoFile(o.home))
+	if err != nil || json.Unmarshal(b, &last) != nil || last.PID <= 0 {
+		return nil
+	}
+	if !o.alive(last.PID) || !o.ours(last.PID, o.stateDir) {
+		return nil
+	}
+	o.mu.Lock()
+	since := o.downAt
+	o.mu.Unlock()
+	if since.IsZero() || o.now().Sub(since) < o.grace() {
+		return fmt.Errorf("agentyard's Rex server (pid %d) runs but doesn't answer at %s yet", last.PID, o.d.server)
+	}
+	if err := o.kill(last.PID); err != nil {
+		return fmt.Errorf("agentyard's Rex server (pid %d) hasn't answered for %s and couldn't be stopped: %w", last.PID, o.grace(), err)
+	}
+	if o.Log != nil {
+		o.Log.Warn("stopped agentyard's Rex server: it ran but hadn't answered for "+o.grace().String(), "pid", last.PID)
+	}
+	return nil
+}
+
+func (o *Own) grace() time.Duration {
+	if o.Grace > 0 {
+		return o.Grace
+	}
+	return 30 * time.Second
+}
+
+func (o *Own) every() time.Duration {
+	if o.Every > 0 {
+		return o.Every
+	}
+	return 5 * time.Second
+}
+
+func (o *Own) writeInfo(pid int) {
+	b, _ := json.Marshal(map[string]any{"pid": pid, "addr": o.d.server, "started": o.now().UTC()})
+	_ = atomicfile.Write(rexhome.InfoFile(o.home), b, 0o600)
+}
+
+type ownStatus struct {
+	PID      int       `json:"pid"`
+	Instance string    `json:"instance_id"`
+	Started  time.Time `json:"started_at"`
+	Sessions int       `json:"session_count"`
+}
+
+func (o *Own) status(ctx context.Context) (ownStatus, error) {
+	var st ownStatus
+	err := o.d.call(ctx, "server.status", map[string]any{}, &st)
+	return st, err
+}
+
+func (o *Own) up(st ownStatus) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.info.Up, o.info.Error = true, ""
+	o.info.PID, o.info.Instance, o.info.Started, o.info.Sessions = st.PID, st.Instance, st.Started, st.Sessions
+	o.downAt, o.backoff, o.nextTry = time.Time{}, 0, time.Time{}
+}
+
+func (o *Own) down(err error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.info.Up, o.info.Error = false, err.Error()
+	if o.downAt.IsZero() {
+		o.downAt = o.now()
+	}
+}
+
+// Info is the server as last seen (Run refreshes it).
+func (o *Own) Info() rexhome.Info {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.info
+}
+
+// Poke has Run check now (the event stream saw the server go).
+func (o *Own) Poke() {
+	select {
+	case o.poke <- struct{}{}:
+	default:
+	}
+}
+
+// Run checks the server until ctx ends: its status for Info, and, for the
+// home's own server, a start when it stops answering. Starts that fail
+// wait 1 s, then twice as long each time, up to a minute.
+func (o *Own) Run(ctx context.Context) {
+	if o.Info().Version == "" {
+		var v struct {
+			Version string `json:"rex_version"`
+		}
+		if o.d.call(ctx, "server.version", map[string]any{}, &v) == nil {
+			o.mu.Lock()
+			o.info.Version = v.Version
+			o.mu.Unlock()
+		}
+	}
+	t := time.NewTicker(o.every())
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-o.poke:
+		}
+		o.Check(ctx)
+	}
+}
+
+// Check is one of Run's checks.
+func (o *Own) Check(ctx context.Context) {
+	st, err := o.status(ctx)
+	if err == nil {
+		o.up(st)
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	o.down(err)
+	if !o.own {
+		return
+	}
+	o.mu.Lock()
+	wait := o.now().Before(o.nextTry)
+	o.mu.Unlock()
+	if wait {
+		return
+	}
+	if _, err := o.Ensure(ctx); err != nil {
+		o.mu.Lock()
+		o.backoff = min(max(2*o.backoff, time.Second), time.Minute)
+		o.nextTry = o.now().Add(o.backoff)
+		o.mu.Unlock()
+		if o.Log != nil && !strings.Contains(err.Error(), "doesn't answer at") {
+			o.Log.Warn("agentyard's Rex server is down and didn't start", "error", err.Error(), "retry_in", o.backoff.String())
+		}
+	}
+}
+
+// Stop stops the server: with ifIdle, only if it holds no session and no
+// other client is connected (Rex's server.stop if_idle).
+func (o *Own) Stop(ctx context.Context, ifIdle bool) error {
+	err := o.d.call(ctx, "server.stop", map[string]any{"if_idle": ifIdle}, nil)
+	var e *Error
+	if errors.As(err, &e) && e.Code == "conflict" {
+		return ErrInUse
+	}
+	return err
+}
+
+// ErrInUse: the server holds sessions or clients, so an idle-only stop
+// left it running.
+var ErrInUse = errors.New("the Rex server is in use")

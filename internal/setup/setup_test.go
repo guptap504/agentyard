@@ -518,8 +518,14 @@ func TestWindowsAdminSteps(t *testing.T) {
 		if !m.said(progress.Info, StepSandbox, c.want.Command) {
 			t.Errorf("the admin step isn't shown: %+v", m.events)
 		}
-		if man.Claude == nil || !strings.HasSuffix(man.Claude.Path, filepath.Join(".local", "bin", "claude.exe")) || len(m.installed) != 1 {
-			t.Errorf("unisolated agents' Claude: %+v %v", man.Claude, m.installed)
+		// No harness until an agent needs one; then its own, as the user.
+		if man.Claude != nil || len(m.installed) != 0 {
+			t.Errorf("setup installed a harness: %+v %v", man.Claude, m.installed)
+		}
+		if p, err := EnsureHostHarness(context.Background(), m.o, m.rep(), "claude"); err != nil || len(m.installed) != 1 {
+			t.Errorf("an agent's Claude: %s %v %v", p, err, m.installed)
+		} else if man, _ := Load(m.o.Home); man.Claude == nil || !strings.HasSuffix(man.Claude.Path, filepath.Join(".local", "bin", "claude.exe")) {
+			t.Errorf("an agent's Claude: %+v", man.Claude)
 		}
 	}
 }
@@ -565,24 +571,39 @@ func TestKVMDeniedShowsTheAdminStep(t *testing.T) {
 	}
 }
 
-func TestNoSandboxInstallsClaudeAsTheUser(t *testing.T) {
+// Setup on a machine with no sandbox installs no harness: an unisolated
+// agent gets its own on its first start (the daemon's EnsureHostHarness),
+// so a machine whose agents run pi never gets Claude Code.
+func TestNoSandboxInstallsNoHarness(t *testing.T) {
 	m := newMachine(t, false, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))
 	man, err := Ensure(context.Background(), m.o, m.rep())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.installed) != 0 || man.Claude != nil {
+		t.Errorf("setup installed a harness: %v, %+v", m.installed, man.Claude)
+	}
+	if _, err := os.Lstat(filepath.Join(BinDir(m.o.Home), "claude")); err == nil {
+		t.Error("setup linked runtime/bin/claude")
+	}
+	if _, err := Check(context.Background(), m.o, m.rep()); err != nil {
+		t.Errorf("a machine with no harness yet needs setup again: %v", err)
+	}
+	// An agent's first start installs its harness, as the user.
+	p, err := EnsureHostHarness(context.Background(), m.o, m.rep(), "claude")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(m.installed) != 1 || m.installed[0] != ClaudeVersion {
 		t.Errorf("installer runs %v", m.installed)
 	}
-	if man.Claude == nil || man.Claude.Version != ClaudeVersion {
-		t.Errorf("claude %+v", man.Claude)
-	}
 	want, _ := filepath.EvalSymlinks(filepath.Join(m.o.User, ".local", "bin", "claude"))
-	if target, _ := filepath.EvalSymlinks(filepath.Join(BinDir(m.o.Home), "claude")); target != want {
-		t.Errorf("runtime/bin/claude -> %q", target)
+	if target, _ := filepath.EvalSymlinks(p); target != want {
+		t.Errorf("%s -> %q, want %q", p, target, want)
 	}
 }
 
+// The account's own Claude Code is the one an unisolated agent uses.
 func TestNoSandboxUsesTheUsersClaude(t *testing.T) {
 	m := newMachine(t, false, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))
 	own := filepath.Join(t.TempDir(), "claude")
@@ -591,12 +612,18 @@ func TestNoSandboxUsesTheUsersClaude(t *testing.T) {
 	}
 	m.onPath["claude"] = own
 	m.version[own] = "2.1.400 (Claude Code)\n"
-	man, err := Ensure(context.Background(), m.o, m.rep())
+	if _, err := Ensure(context.Background(), m.o, m.rep()); err != nil {
+		t.Fatal(err)
+	}
+	p, err := EnsureHostHarness(context.Background(), m.o, m.rep(), "claude")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.installed) != 0 || man.Claude == nil || man.Claude.Version != "2.1.400" || man.Claude.Source != own {
-		t.Errorf("installed %v, claude %+v", m.installed, man.Claude)
+	if len(m.installed) != 0 {
+		t.Errorf("installed %v over the user's own", m.installed)
+	}
+	if man, _ := Load(m.o.Home); man.Claude == nil || man.Claude.Version != "2.1.400" || man.Claude.Source != own {
+		t.Errorf("claude %+v (path %s)", man.Claude, p)
 	}
 }
 

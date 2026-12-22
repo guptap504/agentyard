@@ -347,16 +347,14 @@ const (
 	StepRex      = "rex"
 )
 
-// StepClaude is the step of the harness unisolated agents run (Claude
-// Code), named after it.
-var StepClaude = hostHarness().Info().Name
-
 // ClaudeVersion is the Claude Code an unisolated host gets when it has
 // none (the version VM templates pin: its adapter's).
 var ClaudeVersion = hostTool().Version
 
-// hostHarness is the harness setup installs for unisolated agents: the
-// first whose adapter says how (Install.Host).
+// hostHarness is the harness whose host install the manifest keeps in
+// Claude, as it has from before the others (theirs are HostHarnesses):
+// the first whose adapter says how (Install.Host). Setup installs none;
+// an unisolated agent gets its own harness on its first start.
 func hostHarness() harness.Adapter {
 	for _, a := range harness.All() {
 		if ins, _ := a.Install(harness.InstallInput{}); ins.Host != nil {
@@ -526,18 +524,9 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 	default:
 		unisolated()
 	}
-	if m.Sandbox == SandboxNone {
-		// Unisolated agents run this account's own Claude Code.
-		c, err := ensureClaude(ctx, o, rep, install)
-		if err != nil {
-			if !errors.Is(err, ErrMissing) {
-				rep.Fail(StepClaude, hostHarness().Info().Label+": "+err.Error(), err, "", nil)
-				return m, err
-			}
-			missing = true
-		}
-		m.Claude = c
-	}
+	// No harness here: an unisolated agent's own (this account's, else one
+	// installed as the user) comes on its first start, for that agent's
+	// harness only (EnsureHostHarness).
 	if missing {
 		return m, ErrMissing
 	}

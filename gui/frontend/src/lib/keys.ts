@@ -39,7 +39,6 @@ function mod(e: KeyboardEvent): boolean {
 export function actionOf(e: KeyboardEvent): Action | null {
   if (!mod(e) || e.altKey) return null;
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  const shifted = isMac ? e.shiftKey : true; // elsewhere Shift is part of mod
   switch (true) {
     case k === "k" && (!isMac || !e.shiftKey):
       return "palette";
@@ -53,9 +52,9 @@ export function actionOf(e: KeyboardEvent): Action | null {
       return "next-agent";
     case k === "ArrowUp":
       return "prev-agent";
-    case (e.code === "BracketRight" && shifted) || k === "ArrowRight":
+    case k === "ArrowRight":
       return "next-window";
-    case (e.code === "BracketLeft" && shifted) || k === "ArrowLeft":
+    case k === "ArrowLeft":
       return "prev-window";
     case k === "t":
       return "new-shell";
@@ -199,7 +198,7 @@ export function shortcuts(): { title: string; items: { keys: string[]; text: str
       title: "Windows",
       items: [
         { keys: [label("window-0") + "–9"], text: "A window of this agent, by its place" },
-        { keys: k("next-window", "prev-window"), text: "Next, previous window (" + (isMac ? "⌘⇧] and ⌘⇧[" : "Ctrl+Shift+] and [") + " too)" },
+        { keys: k("next-window", "prev-window"), text: "Next, previous tab: the agent, its canvas, its shells" },
         { keys: k("new-shell"), text: "A new shell where the agent runs" },
         { keys: k("close-window"), text: "Close the shell (the agent's own window stays)" },
         { keys: k("find"), text: "Find in the window, its history too (Enter, Shift+Enter: next, previous)" },

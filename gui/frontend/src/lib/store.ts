@@ -369,7 +369,7 @@ async function relist(name: string) {
 export function back() {
   const v = state.lastView;
   if (!v || sameView(v, state.view)) {
-    const l = state.last; // only windows changed (⌘1, ⌘⇧])
+    const l = state.last; // only windows changed (⌘1, ⌘→)
     if (l) selectWindow(l.agent, l.window);
     return;
   }

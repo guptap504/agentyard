@@ -197,13 +197,30 @@ func OwnLogins(getenv func(string) string, goos, userHome string) func(harness s
 }
 
 // Reused says which of a's host logins are projected now, one line each:
-// which login it is (HostLogin.Describe: provider and kind, never a
-// secret) and when its token expires. Nil for a harness without Describe
-// (its one login is the status's own line).
+// which login it is (HostLogin.Describe: provider and kind; else its kind
+// and where on the host it was found, never a secret) and when its token
+// expires. A harness without Describe whose login says nothing of its
+// kind or place has no line (its one login is the status's own line).
 func Reused(home string, a harness.Adapter, now time.Time) []string {
 	h := a.Auth().Host
-	if h == nil || h.Describe == nil {
+	if h == nil {
 		return nil
+	}
+	describe := h.Describe
+	if describe == nil {
+		describe = func(m Meta) string {
+			if m.Kind == harness.KindOAuth && m.From == "" {
+				return ""
+			}
+			line := "reusing the host " + a.Info().Label + "'s " + harness.KindText(m.Kind)
+			if m.From != "" {
+				line += " (" + m.From + ")"
+			}
+			if m.Via != "" {
+				line += ", forwarded by " + m.Via
+			}
+			return line
+		}
 	}
 	stores := []Store{StoreOf(home, a)}
 	if h.ReadAccount != nil {
@@ -215,7 +232,10 @@ func Reused(home string, a harness.Adapter, now time.Time) []string {
 		if err != nil || !ok {
 			continue
 		}
-		line := h.Describe(m)
+		line := describe(m)
+		if line == "" {
+			continue
+		}
 		if !m.Expires().IsZero() {
 			line += ", token " + ExpiryText(m.Expires(), now)
 		}

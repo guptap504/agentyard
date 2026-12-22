@@ -301,11 +301,19 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 		c.AuthMode, c.AuthNote = AuthMode(in.Auth, in.StateDir)
 		c.Credentials = credential(in, c.AuthMode)
 		c.Egress = egress(c.AuthMode)
+		if c.AuthMode == harness.AuthReuse && hostKey(in.Auth) {
+			c.Credentials = []harness.Credential{reusedKey(in, in.Isolation == harness.IsolationVM)}
+			c.Egress = egress(harness.AuthAPIKey)
+		}
 	}
 	if c.Credentials == nil {
 		c.Credentials = []harness.Credential{}
 	}
-	files, err := render(in, cfg, home, c.AuthMode)
+	shape := c.AuthMode
+	if len(c.Credentials) == 1 && c.Credentials[0].HostLogin && c.Credentials[0].Env == apiKeyVar {
+		shape = harness.AuthAPIKey // the host agy's own key: rendered as an API key login
+	}
+	files, err := render(in, cfg, home, shape)
 	if err != nil {
 		return c, err
 	}
@@ -435,11 +443,45 @@ func hostAuth(in harness.Input, c *harness.Config) {
 			InVM:   "nothing secret: GEMINI_API_KEY is a placeholder the daemon's swap proxy replaces on requests to " + APIKeyHost}}
 		return
 	}
+	if in.Auth.Mode == harness.AuthReuse && !in.Auth.OwnLogin && hostKey(in.Auth) {
+		// The host agy uses the Gemini API with a key the user's login
+		// shell exports, which never reaches the agent as it is.
+		c.AuthMode, c.AuthNote = harness.AuthReuse, "the Gemini API key the host agy uses, swapped in by the daemon's proxy; agy holds a placeholder"
+		cr := reusedKey(in, false)
+		cr.InVM = "nothing secret: GEMINI_API_KEY is a placeholder the daemon's swap proxy replaces on requests to " + APIKeyHost
+		c.Credentials = []harness.Credential{cr}
+		return
+	}
 	c.AuthMode = harness.AuthHost
 	c.AuthNote = "this account's own agy login, read from the OS keyring in place (nothing copied); with none, agy asks you to sign in once in its window"
 	if in.Auth.Mode == harness.AuthLogin {
 		c.AuthMode, c.AuthNote = harness.AuthLogin, "agy's own login: sign in once in the agent's window"
 	}
+}
+
+const apiKeyVar = "GEMINI_API_KEY"
+
+// hostKey reports whether the host agy uses an API key (what the daemon
+// last found).
+func hostKey(a harness.AuthInput) bool {
+	if a.HostMeta == nil {
+		return false
+	}
+	m, ok := a.HostMeta()
+	return ok && m.Kind == harness.KindAPIKey
+}
+
+// reusedKey is the binding of the host agy's own Gemini API key.
+func reusedKey(in harness.Input, vm bool) harness.Credential {
+	c := harness.Credential{Env: apiKeyVar, Binding: "agy", Hosts: []string{APIKeyHost}, HostLogin: true,
+		Source: "the Gemini API key the host agy uses (GEMINI_API_KEY with modelProvider gemini), re-read from the host at every start",
+		File:   filepath.Join(in.Home, "secrets", TokenFile),
+		InVM:   "a placeholder; smolvm swaps in the key (x-goog-api-key) on requests to " + APIKeyHost}
+	if !vm {
+		c.Prefix, c.InEnvFile = "AIza", true
+		c.InVM = "a placeholder; the daemon's swap proxy swaps in the key (x-goog-api-key) on requests to " + APIKeyHost
+	}
+	return c
 }
 
 // TokenFile is the projected host login's access token, under

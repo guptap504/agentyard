@@ -3,6 +3,7 @@ package copilot
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -106,6 +107,8 @@ func (Adapter) Auth() harness.Auth {
 			EnvFile:  EnvLoginFile,
 			Command:  GHCommand,
 			Parse:    ParseLogin,
+			Find:     FindLogin,
+			EnvKeys:  tokenEnvs,
 			Lookup:   Lookup,
 			// It never expires: any login there counts as fresh.
 			Fresh: time.Minute,
@@ -154,10 +157,11 @@ func ParseLogin(b []byte) (harness.Login, error) {
 		return tokenLogin(string(b))
 	}
 	var v struct {
-		AuthTokens map[string]struct {
-			Token string `json:"token"`
-		} `json:"authTokens"`
-		Last *struct {
+		// authTokens, or copilotTokens (1.0.63 and the legacy slot of
+		// later versions), by "<host>:<login>".
+		AuthTokens    tokens `json:"authTokens"`
+		CopilotTokens tokens `json:"copilotTokens"`
+		Last          *struct {
 			Host  string `json:"host"`
 			Login string `json:"login"`
 		} `json:"lastLoggedInUser"`
@@ -165,17 +169,43 @@ func ParseLogin(b []byte) (harness.Login, error) {
 	if err := json.Unmarshal(stripComments(b), &v); err != nil {
 		return harness.Login{}, fmt.Errorf("the host Copilot config isn't the expected JSON: %v", err)
 	}
-	if v.Last != nil && v.Last.Host == "https://github.com" {
-		if t := v.AuthTokens[v.Last.Host+":"+v.Last.Login]; t.Token != "" {
-			return tokenLogin(t.Token)
+	for _, ts := range []tokens{v.AuthTokens, v.CopilotTokens} {
+		if v.Last != nil && v.Last.Host == "https://github.com" {
+			if t := ts[v.Last.Host+":"+v.Last.Login]; t != "" {
+				return tokenLogin(string(t))
+			}
 		}
 	}
-	for k, t := range v.AuthTokens {
-		if strings.HasPrefix(k, "https://github.com:") && t.Token != "" {
-			return tokenLogin(t.Token)
+	for _, ts := range []tokens{v.AuthTokens, v.CopilotTokens} {
+		for k, t := range ts {
+			if strings.HasPrefix(k, "https://github.com:") && t != "" {
+				return tokenLogin(string(t))
+			}
 		}
 	}
 	return harness.Login{}, fmt.Errorf("%w: no github.com token in the host Copilot config (it keeps it in the OS store unless storeTokenPlaintext is on)", harness.ErrNoLogin)
+}
+
+// tokens are config.json's tokens by "<host>:<login>": a string
+// (copilotTokens, as Copilot writes it) or {"token": …}.
+type tokens map[string]token
+
+type token string
+
+func (t *token) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		*t = token(s)
+		return nil
+	}
+	var o struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(b, &o); err != nil {
+		return errors.New("a token that is neither a string nor {\"token\": …}")
+	}
+	*t = token(o.Token)
+	return nil
 }
 
 // tokenRE is a GitHub token Copilot takes: OAuth (gho_), a GitHub App

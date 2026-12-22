@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -59,6 +60,9 @@ func (Adapter) Auth() harness.Auth {
 			Keychain:   harness.Keychain{Service: KeychainService, Account: KeychainAccount},
 			EnvFile:    EnvLoginFile,
 			Parse:      ParseLogin,
+			Find:       FindLogin,
+			File:       filepath.ToSlash(HostTokenFile),
+			EnvKeys:    []string{"GEMINI_API_KEY"},
 			Margin:     Margin,
 			Fresh:      Fresh,
 			Text: harness.LoginText{

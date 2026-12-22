@@ -114,7 +114,7 @@ spawn plan (what starting this agent from stopped would run)
      ~/.agentyard/state/lead/claude/.credentials.json  (subscription login with the placeholder as accessToken and no refresh token (re-rendered at every create))
 4. credentials (references only; agentyard reads the value on the host at spawn):
      AGENTYARD_CLAUDE_TOKEN for api.anthropic.com
-       from   the host's Claude Code login (macOS Keychain): access token only, never the refresh token; rewritten before it expires
+       from   the login the host's Claude Code uses (its sign-in's access token, never the refresh token, or its API key or token): re-read from the host before it expires
        file   ~/.agentyard/secrets/claude-access-token (0600, host only)
        in VM  a placeholder (also the accessToken in .credentials.json); smolvm swaps in the token on requests to api.anthropic.com
 5. rex: window lead in session mesh

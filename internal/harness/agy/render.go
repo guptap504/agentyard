@@ -58,7 +58,11 @@ func (Adapter) Render(d harness.Dir, list []harness.File, in harness.RenderInput
 	if err := mergeMCP(d, files[MCPFile]); err != nil {
 		return err
 	}
-	switch in.AuthMode {
+	mode := in.AuthMode
+	if _, ok := files[Token]; mode == harness.AuthReuse && !ok {
+		mode = harness.AuthAPIKey // the host agy's own key: no token file planned
+	}
+	switch mode {
 	case harness.AuthReuse:
 		if in.Credentials == 0 {
 			return errors.New("auth reuse with no credential binding in the plan")

@@ -29,6 +29,9 @@ type Status struct {
 	Stale bool
 	// LoginEnding: the host login itself ends within LoginWarn.
 	LoginEnding bool
+	// Kind and From are what the projected login is and where on the
+	// host it was found (Meta.Kind, Meta.From).
+	Kind, From string
 	// Account is the account this status is of, for a harness with one
 	// host login per account ("": its one login, or several accounts'
 	// combined: the earliest expiry, stale if any is).
@@ -94,18 +97,21 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	st := Status{Expires: cur.Expires(), LoginEnds: cur.LoginEnds(), Via: cur.Via}
+	st := Status{Expires: cur.Expires(), LoginEnds: cur.LoginEnds(), Via: cur.Via, Kind: cur.Kind, From: cur.From}
 	if !ok || cur.ExpiresAt == 0 || cur.Expires().Sub(now) < r.margin() {
 		l, err := r.Source.Login(ctx)
 		if err != nil {
 			return st, err
 		}
-		if !ok || l.ExpiresAt == 0 || l.ExpiresAt > cur.ExpiresAt {
+		// A static key (no expiry) is re-read every time: the host's
+		// current one is what's swapped in, and the place it's found may
+		// change (a key exported now, a sign-in made since).
+		if !ok || l.ExpiresAt == 0 || l.ExpiresAt > cur.ExpiresAt || l.Kind != cur.Kind || l.From != cur.From {
 			m, err := ProjectTo(ctx, staticSource{l}, r.store())
 			if err != nil {
 				return st, err
 			}
-			st = Status{Expires: m.Expires(), LoginEnds: m.LoginEnds(), Refreshed: true, Via: m.Via}
+			st = Status{Expires: m.Expires(), LoginEnds: m.LoginEnds(), Refreshed: true, Via: m.Via, Kind: m.Kind, From: m.From}
 		}
 		st.Stale = !st.Expires.IsZero() && st.Expires.Sub(now) < r.margin()
 	}

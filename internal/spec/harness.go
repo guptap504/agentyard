@@ -32,6 +32,13 @@ func HasConversation(stateDir, workdir string) bool {
 	return false
 }
 
+// SetHostMeta sets the lookup of what the host's login of a harness is
+// (its kind, and where it was found), for plans made without an
+// Env.HostMeta: the daemon sets it; unset, nothing is known.
+func SetHostMeta(f func(harness string) (harness.LoginMeta, bool)) { hostMeta.Store(&f) }
+
+var hostMeta atomic.Pointer[func(string) (harness.LoginMeta, bool)]
+
 // SetHostLogin sets the check of whether the host has a fresh login of a
 // harness that reuse can project: a harness's default auth may depend on
 // it (agy's is reuse when it does, else login). The daemon sets it (creds
@@ -89,6 +96,8 @@ func (s *Spec) harnessInput(env Env, iso, sandbox string) harness.Input {
 	}
 	if env.HostMeta != nil {
 		in.Auth.HostMeta = func() (harness.LoginMeta, bool) { return env.HostMeta(s.Harness) }
+	} else if f := hostMeta.Load(); f != nil && *f != nil {
+		in.Auth.HostMeta = func() (harness.LoginMeta, bool) { return (*f)(s.Harness) }
 	}
 	if env.HostLogins != nil {
 		in.Auth.HostLogins = func() ([]harness.LoginMeta, error) { return env.HostLogins(s.Harness) }

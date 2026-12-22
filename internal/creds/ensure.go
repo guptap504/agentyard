@@ -187,6 +187,15 @@ func (pr *Projector) reuse(ctx context.Context, a harness.Adapter, c spec.Creden
 	msg := t.Reusing
 	detail := map[string]any{"kind": "host_login", "hosts": c.Hosts, "refreshed": st.Refreshed}
 	maps.Copy(detail, h.Detail)
+	if st.Kind != harness.KindOAuth || st.From != "" {
+		// Which of the host harness's logins it is, and where it was
+		// found: never any of its value.
+		msg += ": its " + harness.KindText(st.Kind)
+		if st.From != "" {
+			msg += " (" + st.From + ")"
+		}
+		detail["login"], detail["from"] = harness.KindText(st.Kind), st.From
+	}
 	if c.Account != "" {
 		detail["account"] = c.Account
 		if m, ok, err := ReadMetaAt(*r.Store); err == nil && ok && h.Describe != nil {

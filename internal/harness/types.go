@@ -487,10 +487,37 @@ type LoginMeta struct {
 	// API is the account's own API endpoint, for a harness whose service
 	// has one per account (HostLogin.Lookup finds it on the host).
 	API string `json:"agentyard_api,omitempty"`
+	// Kind is what the reused login is (KindOAuth, KindAPIKey,
+	// KindBearer): how the agent's harness must send its placeholder.
+	Kind string `json:"agentyard_kind,omitempty"`
+	// From says where on the host it was found, for Activity and status
+	// ("ANTHROPIC_API_KEY in your login shell"): never any of its value.
+	From string `json:"agentyard_from,omitempty"`
+	// Env is the variable it came from, when the user's environment holds
+	// it (the harness then doesn't read it from a store of its own).
+	Env string `json:"agentyard_env,omitempty"`
 	// Fields are other non-secret fields of the login that the agent's
 	// own copy needs, as its adapter picks them (an OpenCode sign-in's
 	// method and metadata): never a token, a key or a refresh token.
 	Fields map[string]any `json:"agentyard_fields,omitempty"`
+}
+
+// Login kinds (LoginMeta.Kind).
+const (
+	KindOAuth  = ""        // a sign-in's access token, as the harness keeps its login
+	KindAPIKey = "api_key" // a static API key, sent as the harness sends keys
+	KindBearer = "bearer"  // a static bearer token (a long-lived or a gateway's)
+)
+
+// KindText names a login kind in sentences.
+func KindText(kind string) string {
+	switch kind {
+	case KindAPIKey:
+		return "API key"
+	case KindBearer:
+		return "bearer token"
+	}
+	return "sign-in"
 }
 
 // Expires is when the access token expires (zero if unknown).
@@ -599,6 +626,22 @@ type HostLogin struct {
 	// returns are kept with the login's (nil: none). A failed lookup
 	// leaves the login as it is.
 	Lookup func(ctx context.Context, token string) (LoginMeta, error)
+	// Find, when set, is the login the host harness itself would use, in
+	// its own precedence: every kind it has (a sign-in, an API key it
+	// keeps, one the user's environment exports for it, a key helper
+	// it runs), wherever it keeps them on each OS. It replaces Keychain,
+	// File and Command (EnvFile still overrides it). A backend agentyard
+	// can't swap a credential for is an error saying so, and what to use
+	// instead; none at all wraps ErrNoLogin.
+	Find func(ctx context.Context, h HostEnv) (Login, error)
+	// EnvKeys are the variables the harness reads a credential from: an
+	// unisolated agent's login shell may not set them (Launch.Keep), so
+	// one the user exports is reused through the swap proxy instead.
+	EnvKeys []string
+	// BackendKeys are variables that put the harness on a backend it
+	// authenticates itself (a cloud provider's): an unisolated agent with
+	// one set in the user's environment uses its own login.
+	BackendKeys []string
 	// Accounts lists the non-secret part of every login File holds, for a
 	// harness that keeps one per account or provider (OpenCode: one per
 	// provider), each named by its AuthMethod; nil: File holds one login.
@@ -613,6 +656,39 @@ type HostLogin struct {
 	// fields ("reusing the host OpenCode's GitHub Copilot sign-in"), for
 	// the start's progress and status; nil: Text.Reusing. Never a secret.
 	Describe func(m LoginMeta) string
+}
+
+// HostEnv is the host as a HostLogin.Find reads it: the user's own
+// account, never an agent's sandbox. Nothing it returns is logged.
+type HostEnv interface {
+	// GOOS is the host's operating system.
+	GOOS() string
+	// Home is the user's home directory.
+	Home() string
+	// Getenv is a variable of the user's login shell environment (the
+	// daemon's own where there's no login shell to read: Windows).
+	Getenv(key string) string
+	// ReadFile reads a file: an absolute path, or one under Home
+	// (slash-separated). A missing file is an fs.ErrNotExist error.
+	ReadFile(path string) ([]byte, error)
+	// Secret reads an item of the OS credential store: the macOS
+	// Keychain, Windows Credential Manager or the Secret Service.
+	Secret(ctx context.Context, item SecretItem) ([]byte, error)
+	// Shell runs a command line the user set up for the harness (a key
+	// helper) as the harness would, in the user's shell, and returns what
+	// it printed.
+	Shell(ctx context.Context, line string) ([]byte, error)
+}
+
+// SecretItem is one item in each OS's credential store, as the harness's
+// keyring library names it there.
+type SecretItem struct {
+	// Service and Account name it in the macOS Keychain ("" Account: any).
+	Service, Account string
+	// Attrs are its Secret Service attributes (Linux), key then value.
+	Attrs []string
+	// Target is its Windows Credential Manager target name.
+	Target string
 }
 
 // Keychain is a macOS Keychain item.

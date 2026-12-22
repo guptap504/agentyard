@@ -145,7 +145,7 @@ func TestHostPlanSwapsInTheDaemonsCredential(t *testing.T) {
 		{"own login", "projects:\n  a: { path: $ROOT/a }\n", true, "", ""},
 		{"no login", "projects:\n  a: { path: $ROOT/a }\n", false, "CLAUDE_CODE_OAUTH_TOKEN", "claude-access-token"},
 		{"forward", "projects:\n  a: { path: $ROOT/a, auth: {claude: {mode: forward}} }\n", true, "CLAUDE_CODE_OAUTH_TOKEN", "claude-access-token"},
-		{"api key", "projects:\n  a: { path: $ROOT/a, auth: {claude: {mode: api_key, api_key: env:K}} }\n", true, "ANTHROPIC_API_KEY", "a.anthropic-api-key"},
+		{"api key", "projects:\n  a: { path: $ROOT/a, auth: {claude: {mode: api_key, api_key: env:K}} }\n", true, "AGENTYARD_CLAUDE_API_KEY", "a.anthropic-api-key"}, // printed by its apiKeyHelper: never asks to approve
 		{"login", "projects:\n  a: { path: $ROOT/a, auth: {claude: {mode: login}} }\n", false, "", ""},
 	}
 	for _, c := range cases {

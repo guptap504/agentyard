@@ -60,6 +60,7 @@ func (Adapter) Auth() harness.Auth {
 			File:       LoginFile,
 			EnvFile:    EnvLoginFile,
 			Parse:      ParseLogin,
+			Find:       FindLogin,
 			Margin:     Margin,
 			Fresh:      Fresh,
 			Text: harness.LoginText{
@@ -97,10 +98,12 @@ func jwtClaims(tok string, v any) error {
 // ParseLogin reads Codex's auth.json: only the access token, its expiry
 // and the id_token's non-secret claims (email, plan, account and user)
 // are kept; the struct has no refresh_token field. A login that is an
-// API key isn't one reuse can take.
+// API key (auth_mode apikey, OPENAI_API_KEY) is reused as a key; a
+// personal access token, an agent identity or Bedrock keys aren't.
 func ParseLogin(b []byte) (harness.Login, error) {
 	var v struct {
-		AuthMode string `json:"auth_mode"`
+		AuthMode string  `json:"auth_mode"`
+		APIKey   *string `json:"OPENAI_API_KEY"`
 		Tokens   *struct {
 			IDToken     string `json:"id_token"`
 			AccessToken string `json:"access_token"`
@@ -111,10 +114,23 @@ func ParseLogin(b []byte) (harness.Login, error) {
 		// json's errors quote at most a character, never the input.
 		return harness.Login{}, fmt.Errorf("the host Codex login isn't the expected JSON: %v", err)
 	}
-	if v.Tokens == nil || v.Tokens.AccessToken == "" {
-		if v.AuthMode == "apikey" {
-			return harness.Login{}, fmt.Errorf("%w: the host Codex is signed in with an API key, which agentyard doesn't copy: set auth: { codex: { api_key: <ref> } }", harness.ErrNoLogin)
+	defer func() {
+		if v.APIKey != nil {
+			*v.APIKey = ""
 		}
+	}()
+	switch v.AuthMode {
+	case "personalAccessToken", "agentIdentity", "bedrockApiKey", "bedrockAccessKeys", "headers":
+		return harness.Login{}, fmt.Errorf("%w: the host Codex is signed in with %s, which agentyard can't swap in for an agent: set auth: { codex: { api_key: <ref> } } with an OpenAI API key, or mode: login", errNotReusable, v.AuthMode)
+	}
+	key := v.APIKey != nil && *v.APIKey != ""
+	if v.AuthMode == "apikey" || (v.AuthMode == "" && key && (v.Tokens == nil || v.Tokens.AccessToken == "")) {
+		if !key {
+			return harness.Login{}, fmt.Errorf("%w: the host Codex's API key login has no key", harness.ErrNoLogin)
+		}
+		return harness.Login{AccessToken: strings.TrimSpace(*v.APIKey), LoginMeta: harness.LoginMeta{Kind: harness.KindAPIKey, TokenType: "Bearer"}}, nil
+	}
+	if v.Tokens == nil || v.Tokens.AccessToken == "" {
 		return harness.Login{}, fmt.Errorf("%w: no ChatGPT access token in the host Codex login", harness.ErrNoLogin)
 	}
 	l := harness.Login{AccessToken: v.Tokens.AccessToken, LoginMeta: harness.LoginMeta{AccountID: v.Tokens.AccountID, TokenType: "Bearer"}}

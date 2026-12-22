@@ -156,7 +156,7 @@ func (tp toolPlan) entry(name, by string) config.Entry {
 			by, tp.Proposal.Titles(), name, strings.Join(tp.Proposal.Build, ", "))
 	}
 	if len(tp.Proposal.Findings) > 0 && len(tp.AddLayers) > 0 {
-		e.LayersComment = fmt.Sprintf("# toolchain detected by %s: %s\n# (tool layers: filled once into ~/.agentyard/layers, shared read-only; agentyard detect %s re-checks them)",
+		e.LayersComment = fmt.Sprintf("# toolchain detected by %s: %s\n# (tool layers: filled once into layers/ beside this file, shared read-only; agentyard detect %s re-checks them)",
 			by, tp.Proposal.Titles(), name)
 	}
 	if len(tp.AddEgress) > 0 {
@@ -226,7 +226,7 @@ func (tp toolPlan) write(line func(key, value string), name string) {
 		line("build", "the template build fetches from "+strings.Join(tp.Proposal.Build, ", ")+" (its network is open; only agents get an allowlist)")
 	}
 	if len(tp.AddLayers) > 0 {
-		line("layers", "shared and read-only: each is filled once into ~/.agentyard/layers, and later agents with it start at once")
+		line("layers", "shared and read-only: each is filled once into the agentyard home's layers folder, and later agents with it start at once")
 	}
 	if len(tp.AddEgress) > 0 {
 		var parts []string

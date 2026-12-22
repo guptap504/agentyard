@@ -39,7 +39,7 @@ func TestAddDetectsGo(t *testing.T) {
 	for _, want := range []string{
 		"  toolchain Go 1.27.5 (go.mod go 1.27)\n",
 		"  layers    + go@1.27.5\n",
-		"  layers    shared and read-only: each is filled once into ~/.agentyard/layers",
+		"  layers    shared and read-only: each is filled once into the agentyard home's layers folder",
 		"  egress    + proxy.golang.org (Go module downloads), sum.golang.org (Go checksum database): at run time\n",
 		"  written   to ~/sm/mesh.yaml (projects.api); agentyard detect api re-checks it, add --no-detect skips it\n",
 		"isn't built yet: the first start builds it (about a minute)",

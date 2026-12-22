@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/sshagent"
 	"net"
 	"os"
@@ -442,6 +443,12 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		return l.d.portEndpoint(ctx, host, p.Params)
 	case "machine":
 		return l.d.Machine(ctx, control.MachineParams{})
+	case control.MethodModels:
+		var mp control.ModelsParams
+		if err := json.Unmarshal(p.Params, &mp); err != nil {
+			return nil, err
+		}
+		return l.d.Models(ctx, control.ModelsParams{Harness: mp.Harness})
 	case "up":
 		var ap control.AgentsParams
 		if err := json.Unmarshal(p.Params, &ap); err != nil {
@@ -668,6 +675,25 @@ func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.
 		}
 	}
 	return mi, nil
+}
+
+// Models asks the harness on this machine, or on a host it dials, which
+// models it can use (setup.ListModels: the user's own binary and login).
+func (d *Daemon) Models(ctx context.Context, p control.ModelsParams) (control.ModelsResult, error) {
+	if p.Host != "" && p.Host != d.Broker.Mesh().SelfName() {
+		if d.Broker.Mesh().Host(p.Host) == nil {
+			return control.ModelsResult{}, fmt.Errorf("mesh.yaml has no host named %s", p.Host)
+		}
+		var r control.ModelsResult
+		err := d.control(ctx, p.Host, control.MethodModels, control.ModelsParams{Harness: p.Harness}, &r)
+		return r, err
+	}
+	ms, err := setup.ListModels(ctx, setup.Options{Home: d.o.Dir, User: d.o.UserHome}, p.Harness)
+	r := control.ModelsResult{Models: []control.ModelInfo{}}
+	for _, m := range ms {
+		r.Models = append(r.Models, control.ModelInfo{ID: m.ID, Label: m.Label, Detail: m.Detail})
+	}
+	return r, err
 }
 
 var _ control.Messenger = (*Daemon)(nil) // the task list: detail, forget, send

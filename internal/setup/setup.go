@@ -457,6 +457,31 @@ func EnsureHostHarness(ctx context.Context, o Options, rep *progress.Reporter, n
 	return t.Path, nil
 }
 
+// HostBinary is the harness binary that runs as the user here, without
+// installing one: the user's own on the PATH, else the copy setup installed
+// for unisolated agents. Its version isn't checked: it's for asking the
+// harness something (its models), not running agents.
+func HostBinary(o Options, name string) (string, error) {
+	a, ok := harness.Get(name)
+	if !ok {
+		return "", fmt.Errorf("no harness %s", name)
+	}
+	o.fill()
+	in := a.Info()
+	if p, err := o.LookPath(in.Binary); err == nil {
+		return p, nil
+	}
+	if m, ok := Load(o.Home); ok {
+		if t := m.HostHarnesses[in.Name]; t != nil && fileExists(t.Path) {
+			return t.Path, nil
+		}
+		if in.Name == hostHarness().Info().Name && m.Claude != nil && fileExists(m.Claude.Path) {
+			return m.Claude.Path, nil
+		}
+	}
+	return "", fmt.Errorf("%s isn't installed on this machine (agentyard installs its own at an unisolated agent's first start)", in.Label)
+}
+
 // installedByAgentyard is a Tool's Source when setup installed it.
 const installedByAgentyard = "installed by agentyard"
 

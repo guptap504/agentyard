@@ -144,7 +144,7 @@ export function AddOrchestrator() {
                 <HarnessSelect machine={machine} value={harness} onChange={setHarness} />
               </Row>
               <Row group label="Model" icon={Brain} hint="Planning across projects goes well with a strong model.">
-                <ModelPicker machine={machine} harness={harness} value={model} onChange={setModel} />
+                <ModelPicker host="" machine={machine} harness={harness} value={model} onChange={setModel} />
               </Row>
             </Section>
 

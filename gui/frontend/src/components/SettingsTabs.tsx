@@ -156,8 +156,8 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
           <Row label="Agent" icon={HarnessIcon} hint={harnessNeedsVM(machine, st.harness, st.isolation) || undefined}>
             <HarnessSelect machine={machine} value={st.harness} onChange={up("harness")} />
           </Row>
-          <Row group label="Model" icon={Brain} hint="A choice here, or type any other model ID.">
-            <ModelPicker machine={machine} harness={st.harness} value={st.model} onChange={up("model")} />
+          <Row group label="Model" icon={Brain} hint="Its own default. Choose another model to ask it what it can use with its login, or type a model ID.">
+            <ModelPicker host={st.host ?? ""} machine={machine} harness={st.harness} value={st.model} onChange={up("model")} />
           </Row>
           <Row label="Description" icon={FileText} hint="Shown to other agents in their peer list, so they know what to ask it.">
             <Input value={st.description} onChange={(e) => up("description")(e.target.value)} placeholder="what this project is" />

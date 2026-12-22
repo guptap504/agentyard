@@ -225,6 +225,7 @@ func (Adapter) Info() harness.Info {
 		Detail: "the open-source coding agent, with the model provider you sign in to", Vendor: "Anomaly",
 		Rank: 20, Version: Version, MinVersion: MinVersion, Artifacts: arts, PromptFlag: PromptFlag, ModelHint: "anthropic/claude-sonnet-5-5",
 		Models:     Models,
+		ListModels: listModels,
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
 		Permissions: harness.PermissionText{

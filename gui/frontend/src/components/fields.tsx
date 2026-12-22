@@ -1,7 +1,7 @@
 // Small form pieces shared by the add and settings forms.
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { Select as SelectPrimitive } from "@base-ui/react/select";
-import { AlertCircle, Check, ChevronsUpDown, Copy, PencilLine, Plus, X, type LucideIcon } from "lucide-react";
+import { AlertCircle, Check, ChevronsUpDown, Copy, Loader2, PencilLine, Plus, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -208,6 +208,17 @@ function OptionItem({ o }: { o: Opt }) {
   );
 }
 
+// ComboAction is a Combo's last item: not a value but something to do
+// (ask for more choices), which keeps the dropdown open while it runs.
+export interface ComboAction {
+  label: string;
+  detail?: string;
+  busy?: boolean;
+  error?: string; // what went wrong the last time
+  icon?: LucideIcon;
+  onSelect: () => void;
+}
+
 // Combo is a dropdown of suggestions that also takes any other value:
 // type it in the search box and choose "Use …" (or press Enter).
 export function Combo({
@@ -218,6 +229,7 @@ export function Combo({
   mono,
   label,
   check,
+  action,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -226,6 +238,7 @@ export function Combo({
   mono?: boolean; // custom values are IDs: monospace
   label?: string;
   check?: (v: string) => string; // why a typed value won't do ("" = it will)
+  action?: ComboAction;
 }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
@@ -303,6 +316,21 @@ export function Combo({
                       Use <span className={cn(mono && "font-mono text-xs")}>{typed}</span>
                     </span>
                     {bad && <span className="text-xs text-red-600 dark:text-red-300">{bad}</span>}
+                  </span>
+                </CommandItem>
+              </CommandGroup>
+            )}
+            {action && (
+              <CommandGroup forceMount>
+                <CommandItem forceMount value={`\u0000action ${action.label}`} disabled={action.busy} onSelect={action.onSelect}>
+                  {action.busy ? <Loader2 className="animate-spin" /> : action.icon ? <action.icon /> : null}
+                  <span className="flex min-w-0 flex-col">
+                    <span>{action.label}</span>
+                    {action.error ? (
+                      <span className="text-xs text-red-600 dark:text-red-300">{action.error}</span>
+                    ) : (
+                      action.detail && <span className="text-xs text-muted-foreground">{action.detail}</span>
+                    )}
                   </span>
                 </CommandItem>
               </CommandGroup>

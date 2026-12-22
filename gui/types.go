@@ -226,7 +226,6 @@ type Machine struct {
 	Default   string              `json:"default"`   // the isolation an agent with none set gets
 	Logins    []Login             `json:"logins"`
 	Harnesses []Choice            `json:"harnesses"`
-	Models    map[string][]Choice `json:"models"` // by harness ID
 	// The harnesses: the one an agent with none set gets, the isolations
 	// each runs in, those whose login made in a sandbox is kept, the
 	// sandbox paths they reserve, and the default's project settings file.
@@ -280,7 +279,7 @@ type Choice struct {
 }
 
 func machineOf(m ui.Machine) Machine {
-	out := Machine{Host: m.Host, Platform: m.Platform, OS: m.OS, Default: m.Default, Sandboxes: []Sandbox{}, Logins: []Login{}, Harnesses: choicesOf(m.Harnesses), Models: map[string][]Choice{},
+	out := Machine{Host: m.Host, Platform: m.Platform, OS: m.OS, Default: m.Default, Sandboxes: []Sandbox{}, Logins: []Login{}, Harnesses: choicesOf(m.Harnesses),
 		DefaultHarness: m.DefaultHarness, Runs: map[string][]string{}, SandboxLogin: map[string]bool{}, Asks: map[string]string{}, HarnessMounts: append([]string{}, m.HarnessMounts...), ProjectSettings: m.ProjectSettings}
 	for h, r := range m.Runs {
 		out.Runs[h] = append([]string{}, r...)
@@ -296,9 +295,6 @@ func machineOf(m ui.Machine) Machine {
 	}
 	for _, l := range m.Logins {
 		out.Logins = append(out.Logins, Login{Harness: l.Harness, Here: l.Here, Known: l.Known, Detail: l.Detail, CanForward: l.CanForward, ForwardFrom: l.ForwardFrom, Forwarding: l.Forwarding})
-	}
-	for h, cs := range m.Models {
-		out.Models[h] = choicesOf(cs)
 	}
 	return out
 }

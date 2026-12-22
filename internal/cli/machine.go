@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,24 +21,12 @@ import (
 	"github.com/guptap504/agentyard/internal/ui"
 )
 
-// modelsOf are the model choices the setup forms offer for a harness
-// (its Info.Models): for Claude Code its aliases, then pinned model IDs.
-// Any other ID can be typed.
-func modelsOf(a harness.Adapter) []ui.Choice {
-	var out []ui.Choice
-	for _, m := range a.Info().Models {
-		out = append(out, ui.Choice{ID: m.ID, Label: m.Label, Detail: m.Detail, Available: true})
-	}
-	return out
-}
-
 // harnessesOf fills in what m offers of the harnesses: each one, which
 // runs here if one of its isolations is available (with nil sandboxes,
 // as a form's fallback before a machine answers: each, as itself), its
 // models (none in a fallback), and what the forms look up about it.
 func harnessesOf(m *ui.Machine, sandboxes []ui.Sandbox) {
 	fallback := sandboxes == nil
-	m.Models = map[string][]ui.Choice{}
 	m.DefaultHarness, m.Runs, m.SandboxLogin, m.Asks = harness.DefaultName(), map[string][]string{}, map[string]bool{}, map[string]string{}
 	m.ProjectSettings = harness.Default().UI().ProjectSettings
 	for _, a := range harness.All() {
@@ -63,7 +52,6 @@ func harnessesOf(m *ui.Machine, sandboxes []ui.Sandbox) {
 			c.Why = "runs only in a microVM so far"
 		}
 		m.Harnesses = append(m.Harnesses, c)
-		m.Models[in.Name] = modelsOf(a)
 	}
 }
 
@@ -72,7 +60,6 @@ func harnessesOf(m *ui.Machine, sandboxes []ui.Sandbox) {
 func FallbackMachine() ui.Machine {
 	var m ui.Machine
 	harnessesOf(&m, nil)
-	m.Models = map[string][]ui.Choice{}
 	return m
 }
 
@@ -94,6 +81,44 @@ func (b *uiBackend) Machine(ctx context.Context, host string) (ui.Machine, error
 		}
 	}
 	return machineOf(runtime.GOOS, runtime.GOARCH, man, b.hostLogin(ctx, man), "this machine hasn't been set up yet (agentyard setup)"), nil
+}
+
+// modelLister is a daemon connection that asks harnesses for models.
+type modelLister interface {
+	Models(ctx context.Context, host, harness string) (control.ModelsResult, error)
+}
+
+func (b *uiBackend) Models(ctx context.Context, host, harness string) ([]ui.Choice, error) {
+	var ms []control.ModelInfo
+	if src, err := b.src(ctx); err == nil {
+		ml, ok := src.(modelLister)
+		if !ok {
+			return nil, errors.New("the daemon can't ask harnesses for their models")
+		}
+		r, err := ml.Models(ctx, host, harness)
+		if err != nil {
+			if strings.Contains(err.Error(), "unknown method") || strings.Contains(err.Error(), "unknown control method") {
+				return nil, fmt.Errorf("agentyard on %s is older than this one: update it", cmp.Or(host, "this machine"))
+			}
+			return nil, err
+		}
+		ms = r.Models
+	} else if host != "" {
+		return nil, errors.New("agentyard isn't running, so " + host + " can't be asked")
+	} else {
+		got, err := setup.ListModels(ctx, setup.Options{Home: b.env.dir(), User: b.env.UserHome}, harness)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range got {
+			ms = append(ms, control.ModelInfo{ID: m.ID, Label: m.Label, Detail: m.Detail})
+		}
+	}
+	out := []ui.Choice{}
+	for _, m := range ms {
+		out = append(out, ui.Choice{ID: m.ID, Label: cmp.Or(m.Label, m.ID), Detail: m.Detail, Available: true})
+	}
+	return out, nil
 }
 
 // machiner is a daemon connection that describes machines.

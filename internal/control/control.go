@@ -56,6 +56,7 @@ const (
 	MethodReset    = "reset"    // AgentParams → ResetResult (a Resetter daemon only)
 	MethodShell    = "shell"    // ShellParams → ShellResult (a Sheller daemon only)
 	MethodMachine  = "machine"  // MachineParams → MachineInfo (a Describer daemon only)
+	MethodModels   = "models"   // ModelsParams → ModelsResult (a ModelLister daemon only)
 	MethodTabs     = "tabs"     // TabsParams → wire.TabsResult (read) or wire.Tab (open, close) (a Tabber daemon only)
 )
 
@@ -410,6 +411,30 @@ type MachineInfo struct {
 	SSH *sshagent.Status `json:"ssh,omitempty"`
 }
 
+// ModelLister is a daemon that asks a harness on a machine which models it
+// can use: this one, or a linked host it dials (asked over the link).
+type ModelLister interface {
+	Models(ctx context.Context, p ModelsParams) (ModelsResult, error)
+}
+
+// ModelsParams names the harness, and the machine (empty for this one).
+type ModelsParams struct {
+	Host    string `json:"host,omitempty"`
+	Harness string `json:"harness"`
+}
+
+// ModelsResult is what the harness listed, its own default left out.
+type ModelsResult struct {
+	Models []ModelInfo `json:"models"`
+}
+
+// ModelInfo is one model a harness can use.
+type ModelInfo struct {
+	ID     string `json:"id"`
+	Label  string `json:"label,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
 // Resetter is a daemon that can forget an agent's tasks before `agentyard
 // reset` wipes its state.
 type Resetter interface {
@@ -685,6 +710,16 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 			return nil, err
 		}
 		return de.Machine(ctx, p)
+	case MethodModels:
+		ml, ok := d.(ModelLister)
+		if !ok {
+			return nil, fmt.Errorf("unknown method %s", m.Method)
+		}
+		var p ModelsParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		return ml.Models(ctx, p)
 	}
 	lc, ok := d.(Lifecycle)
 	if !ok {
@@ -916,6 +951,14 @@ func (c *Client) Open(ctx context.Context, agent string) (OpenResult, error) {
 // Shell opens a shell (or p.Command) in the project's session.
 // Machine says what a machine offers agents. An older daemon says
 // "unknown method machine".
+// Models asks the harness on host (empty: this machine) which models it
+// can use.
+func (c *Client) Models(ctx context.Context, host, harness string) (ModelsResult, error) {
+	var r ModelsResult
+	err := c.call(ctx, MethodModels, ModelsParams{Host: host, Harness: harness}, &r)
+	return r, err
+}
+
 func (c *Client) Machine(ctx context.Context, host string) (MachineInfo, error) {
 	var r MachineInfo
 	err := c.call(ctx, MethodMachine, MachineParams{Host: host}, &r)

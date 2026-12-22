@@ -14,6 +14,7 @@ import (
 	"github.com/guptap504/agentyard/internal/broker"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/link"
@@ -106,6 +107,14 @@ peers:
 	}
 	if l := up(b.d, "a"); l.Direction != "accepted" || l.Dials {
 		t.Errorf("B's link: %+v", l)
+	}
+	// A asks B's harness for its models over the link (the default one
+	// can't list them, so B answers with the models agentyard knows).
+	if r, err := a.d.Models(ctx, control.ModelsParams{Host: "b", Harness: harness.DefaultName()}); err != nil || len(r.Models) == 0 || r.Models[0].ID == "" {
+		t.Errorf("models on b: %+v %v", r, err)
+	}
+	if _, err := a.d.Models(ctx, control.ModelsParams{Host: "nowhere", Harness: harness.DefaultName()}); err == nil {
+		t.Error("models on a host mesh.yaml doesn't have")
 	}
 	if err := a.d.Broker.Up("x"); err != nil {
 		t.Fatal(err)

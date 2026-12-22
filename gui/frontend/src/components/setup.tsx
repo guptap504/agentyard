@@ -8,9 +8,11 @@ import {
   AlertTriangle,
   CheckCircle2,
   CircleHelp,
+  ListPlus,
   Loader2,
   RefreshCw,
   Repeat,
+  RotateCw,
   Send,
   Sparkles,
   Wand2,
@@ -20,10 +22,10 @@ import { CredentialsIcon, DevContainerIcon, GVisorIcon, HarnessIcon, IsolationIc
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
-import { Svc, errText, isMac, type Login, type Machine, type Sandbox } from "@/lib/api";
+import { Svc, errText, isMac, type Choice, type Login, type Machine, type Sandbox } from "@/lib/api";
 import { act } from "@/lib/act";
 import { cn } from "@/lib/utils";
-import { CodeBox, Combo, Note, OptionSelect, dec, enc, type Opt } from "./fields";
+import { CodeBox, Combo, Note, OptionSelect, dec, enc, type ComboAction, type Opt } from "./fields";
 
 const here = isMac ? "this Mac" : "this computer";
 
@@ -38,7 +40,6 @@ let FALLBACK: Machine = {
   default: "",
   logins: [],
   harnesses: [],
-  models: {},
   default_harness: "",
   runs: {},
   sandbox_login: {},
@@ -559,14 +560,37 @@ export function HarnessSelect({ machine, value, onChange }: { machine: Machine; 
   return <OptionSelect value={value} onChange={onChange} options={opts} label="Agent" />;
 }
 
-// ModelPicker chooses the model: the harness's choices, or any other ID.
-export function ModelPicker({ machine, harness, value, onChange }: { machine: Machine; harness: string; value: string; onChange: (v: string) => void }) {
-  const ms = machine.models?.[harnessOf(harness, machine)] ?? [];
-  const opts: Opt[] = ms.length
-    ? ms.map((c) => ({ value: c.id, label: c.label, detail: c.detail, disabled: !c.available, why: c.why }))
-    : [{ value: "", label: "Default", detail: "the agent's own default" }];
-  if (!opts.some((o) => o.value === "")) opts.unshift({ value: "", label: "Default", detail: "the agent's own default" });
-  return <Combo value={value} onChange={onChange} options={opts} mono search="Search, or type a model ID…" label="Model" check={(v) => (/\s/.test(v) ? "A model ID has no spaces." : "")} />;
+// ModelPicker chooses the model: the harness's own default, or another.
+// Its last choice asks the harness on the agent's machine which models it
+// can use, now, with the login there (so one made since shows); any other
+// ID can be typed.
+export function ModelPicker({ host, machine, harness, value, onChange }: { host: string; machine: Machine; harness: string; value: string; onChange: (v: string) => void }) {
+  const h = harnessOf(harness, machine);
+  const name = machine.harnesses?.find((x) => x.id === h)?.label ?? "the agent";
+  const [asked, setAsked] = useState<{ key: string; models: Choice[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<{ key: string; text: string } | null>(null);
+  const key = host + "\u0000" + h;
+  const models = asked?.key === key ? asked.models : null;
+  const ask = () => {
+    setBusy(true);
+    setErr(null);
+    Svc.Models(host, h)
+      .then((ms) => setAsked({ key, models: ms ?? [] }))
+      .catch((e) => setErr({ key, text: errText(e) }))
+      .finally(() => setBusy(false));
+  };
+  const opts: Opt[] = [{ value: "", label: "Default", detail: `${name}'s own default` }, ...(models ?? []).map((c) => ({ value: c.id, label: c.label, detail: c.detail }))];
+  const where = host ? `on ${host}` : "on this machine";
+  const action: ComboAction = {
+    label: busy ? `Asking ${name}…` : models ? `Ask ${name} again` : "Choose another model…",
+    detail: models ? `${models.length} listed by ${name} ${where}, with its login there` : `lists the models ${name} ${where} can use with its login`,
+    busy,
+    error: err?.key === key ? err.text : undefined,
+    icon: models ? RotateCw : ListPlus,
+    onSelect: ask,
+  };
+  return <Combo value={value} onChange={onChange} options={opts} mono search="Search, or type a model ID…" label="Model" action={action} check={(v) => (/\s/.test(v) ? "A model ID has no spaces." : "")} />;
 }
 
 // HarnessNeedsVM warns when the harness can't run without isolation.

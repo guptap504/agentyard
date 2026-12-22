@@ -105,6 +105,10 @@ type Backend interface {
 	// sandboxes, logins, harnesses and models, for the setup forms'
 	// choices.
 	Machine(ctx context.Context, host string) (Machine, error)
+	// Models asks harness on host ("" = this machine) which models it can
+	// use, now: its own binary with the user's own login there. Its
+	// default isn't in them.
+	Models(ctx context.Context, host, harness string) ([]Choice, error)
 	// ForwardLogin turns forwarding this machine's Claude login to a host
 	// on or off (hosts.<host>.forward_login).
 	ForwardLogin(host string, on bool) error
@@ -177,7 +181,6 @@ type Machine struct {
 	// reuse, and whether a short-lived token can be forwarded instead.
 	Logins    []Login
 	Harnesses []Choice
-	Models    map[string][]Choice // by harness ID
 	// DefaultHarness is the harness an agent with none set gets; Runs
 	// are the isolations each harness runs in, and SandboxLogin those
 	// whose login made in a sandbox is kept.

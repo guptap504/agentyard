@@ -587,6 +587,13 @@ func (s *Service) Machine(host string) (Machine, error) {
 	return machineOf(m), err
 }
 
+// Models asks harness on host ("" = this machine) which models it can use
+// now, with the login there: the model picker's last choice.
+func (s *Service) Models(host, harness string) ([]Choice, error) {
+	ms, err := s.b.Models(s.ctx, host, harness)
+	return choicesOf(ms), err
+}
+
 // Fallback is what the forms offer while (or if) a machine can't say.
 func (s *Service) Fallback() Machine {
 	return machineOf(cli.FallbackMachine())

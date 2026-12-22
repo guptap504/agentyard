@@ -58,6 +58,9 @@ type Info struct {
 	Artifacts map[string]map[string]Artifact
 	// Models are what the app offers; the first is its own default.
 	Models []Model
+	// ListModels asks the harness itself which models it can use (nil:
+	// it can't say, and Models are the answer).
+	ListModels *ModelLister
 	// Isolations it runs in (IsolationVM, …); HostOS are the operating
 	// systems it runs on unisolated.
 	Isolations []string
@@ -110,6 +113,20 @@ type Model struct {
 	ID     string // "" is the harness's own default
 	Label  string
 	Detail string
+}
+
+// ModelLister is how a harness says which models it can use: its binary
+// run as the user, with their own config and login (so what it lists is
+// what a login reused from them gives), and how to read what it prints.
+// It's asked only when the user asks, and never caches: a login made
+// since shows at the next ask.
+type ModelLister struct {
+	// Args are the binary's arguments that print its models and exit,
+	// with nothing to answer and no service of the user's started.
+	Args []string
+	// Parse reads its output (stdout) into models, without the harness's
+	// own default (the app offers that first).
+	Parse func(out []byte) ([]Model, error)
 }
 
 // --- Install ---

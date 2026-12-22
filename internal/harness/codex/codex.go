@@ -163,6 +163,7 @@ func (Adapter) Info() harness.Info {
 		Detail: "OpenAI's coding agent", Vendor: "OpenAI",
 		Rank: 20, Version: Version, MinVersion: MinVersion, Artifacts: arts, ModelHint: ModelHint,
 		Models:     []harness.Model{{ID: "", Label: "Default", Detail: "the Codex CLI's own default for your plan"}},
+		ListModels: listModels,
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
 		Permissions: harness.PermissionText{

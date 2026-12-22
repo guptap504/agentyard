@@ -2,7 +2,6 @@ package broker
 
 import (
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -30,7 +29,7 @@ func newCodexHarness(t *testing.T, opts ...option) *harness {
 			h.onLaunch(l)
 			return
 		}
-		name := strings.TrimSuffix(flagValue(l.Argv, "--name"), "-agent")
+		name := agentOfVM(flagValue(l.Argv, "--name"))
 		c := h.claude(name)
 		h.mu.Lock()
 		c.block, c.session = l.Block.ID, l.Block.SessionID

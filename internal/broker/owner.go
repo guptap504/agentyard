@@ -50,7 +50,7 @@ func (b *Broker) foreignVM(m driver.Machine) *foreignVMError {
 				home = config.AbbrevPath(d, b.cfg.UserHome)
 			}
 		}
-		return &foreignVMError{vm: m.Name, why: "belongs to another agentyard home (" + home + "): an agent's name must be unique on its machine", fix: cleanThere}
+		return &foreignVMError{vm: m.Name, why: "belongs to another agentyard home (" + home + ")", fix: cleanThere}
 	}
 	for _, f := range m.Mounts {
 		if f.Guest == "/state" && !underDir(f.Host, b.cfg.Dir) {

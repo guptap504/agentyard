@@ -472,7 +472,7 @@ func runReset(ctx context.Context, args []string, env Env) error {
 		return fmt.Errorf("%s is %s: agentyard stop %s first", s.Address(), st, s.Address())
 	}
 	if st == "" { // no daemon: ask smolvm
-		if m, err := smolvm.New(env.dir()).Machine(ctx, s.Name+"-agent"); err == nil && m.Running {
+		if m, err := smolvm.New(env.dir()).Machine(ctx, s.VMName()); err == nil && m.Running {
 			return fmt.Errorf("%s's VM is running: agentyard stop %s first", s.Address(), s.Address())
 		}
 	}

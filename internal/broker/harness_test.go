@@ -225,7 +225,7 @@ func (h *harness) onLaunch(l fake.Launch) {
 	if !slices.Contains(l.Argv, "claude") {
 		return // a VM shell or a host window (tabs.go), not the harness
 	}
-	name := strings.TrimSuffix(flagValue(l.Argv, "--name"), "-agent")
+	name := agentOfVM(flagValue(l.Argv, "--name"))
 	if name == "" { // rex: vm: claude runs in the VM's own Rex server, no smolvm exec
 		if name = flagValue(l.Argv, "-s"); l.Argv[1] == "new" {
 			name = l.Argv[2]

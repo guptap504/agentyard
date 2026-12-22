@@ -485,7 +485,7 @@ func (g *autoAgents) onLaunch(l fake.Launch) {
 	name := ""
 	for i := 0; i+1 < len(l.Argv); i++ {
 		if l.Argv[i] == "--name" {
-			name = strings.TrimSuffix(l.Argv[i+1], "-agent")
+			name = agentOfVM(l.Argv[i+1])
 		}
 	}
 	g.mu.Lock()

@@ -47,7 +47,9 @@ const (
 
 // Spec is an agent's resolved spec.
 type Spec struct {
-	Name     string `json:"name"`
+	Name string `json:"name"`
+	// VMPrefix starts its VM's name: its home's (VMPrefix).
+	VMPrefix string `json:"vm_prefix,omitempty"`
 	Host     string `json:"host,omitempty"` // "" = local
 	Kind     Kind   `json:"kind"`
 	Path     string `json:"path,omitempty"`      // project folder; absolute when local
@@ -358,7 +360,7 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held) (*Spec, error) {
 		return nil, err
 	}
 	builtin := Builtin()
-	s := &Spec{Name: a.Name, Sources: map[string]Source{}, EntrySources: map[string][]Source{}, Warnings: []string{}, ReadPaths: map[string]string{}}
+	s := &Spec{Name: a.Name, VMPrefix: VMPrefix(m.Dir, m.Home), Sources: map[string]Source{}, EntrySources: map[string][]Source{}, Warnings: []string{}, ReadPaths: map[string]string{}}
 	var layers []layer
 	switch p, o := m.Project(a.Name), m.Orchestrator(a.Name); {
 	case p != nil && p.Host == a.Host:

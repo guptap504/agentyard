@@ -204,7 +204,7 @@ func (env Env) offlineLive(ctx context.Context, specs []*spec.Spec) map[string]r
 		}
 		m, ok := byAgent[s.Name]
 		if !ok {
-			m, ok = byName[s.Name+"-agent"]
+			m, ok = byName[s.VMName()]
 		}
 		if ok && m.Running {
 			out[s.Address()] = registry.Live{State: state.Unknown, StateReason: reasonDaemonDown}

@@ -192,7 +192,7 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.Template.Layers = containerLayerPlans(env.Dir, image, c, tools)
+	p.Template.Layers = containerLayerPlans(env.Dir, s.VMPrefix, image, c, tools)
 
 	// 2. The harness's config. Credentials: the daemon's swap proxy swaps
 	// them in, as for an agent without isolation; the container holds
@@ -368,7 +368,7 @@ func (s *Spec) dockerfile(hash string) string {
 // containerLayerPlans plans the fills of ls in containers of image: the
 // same recipes and folders as a VM's, so either kind of agent can use a
 // layer the other filled.
-func containerLayerPlans(home, image string, c *ContainerEnv, ls []toollayer.Layer) []LayerPlan {
+func containerLayerPlans(home, prefix, image string, c *ContainerEnv, ls []toollayer.Layer) []LayerPlan {
 	dir := filepath.Join(home, toollayer.Dir)
 	byRef := map[string]toollayer.Layer{}
 	for _, l := range ls {
@@ -387,7 +387,7 @@ func containerLayerPlans(home, image string, c *ContainerEnv, ls []toollayer.Lay
 			// layer to this user, so agentyard clean can remove it.
 			script += fmt.Sprintf("chown -R %d:%d /out\n", c.UID, c.GID)
 		}
-		run := []string{c.Engine, "run", "--rm", "--name", fillPrefix + strings.ReplaceAll(l.Key(), ".", "-"), "-u", "root", "-v", staging + ":/out"}
+		run := []string{c.Engine, "run", "--rm", "--name", prefix + fillPrefix + strings.ReplaceAll(l.Key(), ".", "-"), "-u", "root", "-v", staging + ":/out"}
 		if !l.Fixed {
 			run = append(run, "-v", dir+":"+toollayer.Mount+":ro")
 		}

@@ -134,7 +134,6 @@ func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 		return s
 	}
 	s.Warnings = append(s.Warnings, m.Warnings...)
-	s.Warnings = append(s.Warnings, env.sharedNames(m)...)
 	specs, err := spec.ResolveAll(m)
 	if err != nil {
 		s.Err = err
@@ -752,9 +751,7 @@ func (b *uiBackend) AddOrchestrator(ctx context.Context, req ui.OrchestratorRequ
 	if m, err := config.LoadMesh(b.meshFile(), b.env.UserHome); err == nil && m.Orchestrator(req.Name) != nil {
 		return fmt.Errorf("there's an orchestrator %s already", req.Name)
 	}
-	if err := b.env.nameElsewhere(req.Name); err != nil {
-		return err
-	}
+	_ = config.RegisterHome(b.env.UserHome, b.env.dir())
 	err := config.SetOrchestrator(b.meshFile(), b.env.UserHome, req.Name, config.OrchestratorEntry{
 		Coordinates: req.Coordinates, Harness: req.Harness, Model: req.Model, Isolation: req.Isolation, Description: req.Description,
 	})

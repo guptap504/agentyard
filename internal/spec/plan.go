@@ -187,7 +187,7 @@ const LayerVMPrefix = "agentyard-layer-"
 func LayerVMName(key string) string { return LayerVMPrefix + strings.ReplaceAll(key, ".", "-") }
 
 // layerPlans plans the fills of ls from the template at tpl.
-func layerPlans(home, tpl string, ls []toollayer.Layer) []LayerPlan {
+func layerPlans(home, prefix, tpl string, ls []toollayer.Layer) []LayerPlan {
 	dir := filepath.Join(home, toollayer.Dir)
 	byRef := map[string]toollayer.Layer{}
 	for _, l := range ls {
@@ -199,7 +199,7 @@ func layerPlans(home, tpl string, ls []toollayer.Layer) []LayerPlan {
 		for _, n := range l.Needs {
 			needs = append(needs, byRef[n].PathDirs()...)
 		}
-		vm := LayerVMName(l.Key())
+		vm := prefix + LayerVMName(l.Key())
 		staging := filepath.Join(dir, ".fill-"+l.Key())
 		create := []string{"smolvm", "machine", "create", "--name", vm, "--from", tpl, "-u", "root", "-v", staging + ":/out"}
 		if !l.Fixed {
@@ -247,6 +247,27 @@ const (
 
 // HomeID identifies an agentyard home dir: the first 12 hex digits of the
 // SHA-256 of its path, symlinks resolved.
+// VMPrefix starts the name of every VM (and container) an agentyard home
+// makes: "" for the default home, ~/.agentyard, so its VMs keep the names
+// they had; ay and six characters of its HomeID for another, so two homes'
+// agents may have one name and never share a VM ("ay3f9c2a-backend-agent").
+func VMPrefix(dir, userHome string) string {
+	if dir == "" || userHome == "" {
+		return ""
+	}
+	real := func(p string) string {
+		p = filepath.Clean(p)
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return p
+	}
+	if real(dir) == real(filepath.Join(userHome, ".agentyard")) {
+		return ""
+	}
+	return "ay" + HomeID(dir)[:6] + "-"
+}
+
 func HomeID(dir string) string {
 	p := filepath.Clean(dir)
 	if r, err := filepath.EvalSymlinks(p); err == nil {
@@ -367,7 +388,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 
 	// 1. Template.
 	buildDir := filepath.Join(env.Dir, "templates", "build", hash)
-	buildVM := "agentyard-build-" + hash
+	buildVM := s.VMPrefix + "agentyard-build-" + hash
 	initSh, err := s.InitScript()
 	if err != nil {
 		return nil, err
@@ -399,7 +420,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.Template.Layers = layerPlans(env.Dir, tplPath, tools)
+	p.Template.Layers = layerPlans(env.Dir, s.VMPrefix, tplPath, tools)
 
 	// 2. The harness's config (§6 credentials: reuse the host login
 	// unless mesh.yaml names a key).

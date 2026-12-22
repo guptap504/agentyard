@@ -663,7 +663,7 @@ func TestRecreateGuard(t *testing.T) {
 		want string
 	}{
 		{"another home's label", driver.Machine{Labels: map[string]string{spec.LabelAgent: "backend", spec.LabelTemplate: "0ld", spec.LabelHome: "0ther0home00"}},
-			"a VM named backend-agent belongs to another agentyard home (agentyard.home=0ther0home00): an agent's name must be unique on its machine: agentyard clean there, or rename this project in mesh.yaml"},
+			"a VM named backend-agent belongs to another agentyard home (agentyard.home=0ther0home00): agentyard clean there, or rename this project in mesh.yaml"},
 		{"another home's /state", driver.Machine{Labels: map[string]string{spec.LabelAgent: "backend", spec.LabelTemplate: "0ld"}, Mounts: []driver.Mount{{Host: "/Users/someone/.agentyard/state/backend", Guest: "/state"}}},
 			"a VM named backend-agent belongs to another agentyard home (its /state is /Users/someone/.agentyard/state/backend)"},
 		{"no agentyard labels", driver.Machine{},

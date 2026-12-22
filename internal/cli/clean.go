@@ -301,7 +301,7 @@ func (env Env) stopForRemove(ctx context.Context, name string) error {
 		if env.Smolvm != nil {
 			if ms, err := env.Smolvm.Machines(ctx); err == nil {
 				for _, mi := range ms {
-					if mi.Name == name+"-agent" && mi.Running() && mi.Labels[spec.LabelAgent] == name {
+					if mi.Name == env.agentVM(name) && mi.Running() && mi.Labels[spec.LabelAgent] == name {
 						running = "running (its VM is up)"
 					}
 				}
@@ -320,7 +320,7 @@ func (env Env) stopForRemove(ctx context.Context, name string) error {
 	} else if st, ok := env.Smolvm.(interface {
 		Stop(context.Context, string) error
 	}); ok {
-		if err := st.Stop(ctx, name+"-agent"); err != nil {
+		if err := st.Stop(ctx, env.agentVM(name)); err != nil {
 			return err
 		}
 	} else {
@@ -328,6 +328,11 @@ func (env Env) stopForRemove(ctx context.Context, name string) error {
 	}
 	fmt.Fprintf(env.Stdout, "%s: stopped\n", name)
 	return nil
+}
+
+// agentVM is the VM of this home's agent name (spec.AgentVM).
+func (env Env) agentVM(name string) string {
+	return spec.AgentVM(spec.VMPrefix(env.dir(), env.UserHome), name)
 }
 
 // removeLeftovers deletes (purge) or lists what a removed agent leaves:
@@ -342,7 +347,7 @@ func (env Env) removeLeftovers(ctx context.Context, name, hash string, purge boo
 		return err
 	}
 	stateDir := filepath.Join(env.dir(), "state", name)
-	vm := name + "-agent"
+	vm := env.agentVM(name)
 	mine := func(it disk.Item) bool {
 		switch it.Kind {
 		case clean.KindVM:

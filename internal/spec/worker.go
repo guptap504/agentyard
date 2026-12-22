@@ -79,13 +79,17 @@ func WorkerBranch(task string) string { return "agentyard/" + task }
 // Worker reports whether the spec is a worker's (ForTask).
 func (s *Spec) Worker() bool { return s.Task != "" }
 
-// VMName is the agent's VM: <name>-agent, or a worker's <project>-<task>.
+// VMName is the agent's VM: <name>-agent, or a worker's <project>-<task>,
+// after its home's VMPrefix.
 func (s *Spec) VMName() string {
 	if s.Task != "" {
-		return WorkerVM(s.Name, s.Task)
+		return s.VMPrefix + WorkerVM(s.Name, s.Task)
 	}
-	return s.Name + "-agent"
+	return AgentVM(s.VMPrefix, s.Name)
 }
+
+// AgentVM is the VM of the agent name in the home whose VMPrefix is prefix.
+func AgentVM(prefix, name string) string { return prefix + name + "-agent" }
 
 // SSHSocketPath is the agent's SSH agent socket: the daemon's filter in
 // front of the user's keys, bridged in at SSHGuestSocket.

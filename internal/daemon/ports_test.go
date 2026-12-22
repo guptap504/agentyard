@@ -172,6 +172,11 @@ func portsDaemon(t *testing.T, meshText string, vm driver.VM) *Daemon {
 	return d
 }
 
+// webVM is the test daemon's VM of agent web: its home's prefix first.
+func webVM(d *Daemon) string {
+	return spec.AgentVM(spec.VMPrefix(d.Broker.Mesh().Dir, d.Broker.Mesh().Home), "web")
+}
+
 func portOf(st wire.TabState, port int) *wire.Port {
 	for i := range st.Ports {
 		if st.Ports[i].Port == port {
@@ -222,7 +227,7 @@ func TestPortsSandbox(t *testing.T) {
 	defer stopNode()
 	// What a sandboxed program binds is a port number in the VM; the test's
 	// listeners stand in for them.
-	vm.listen("web-agent", map[int]int{5173: vite, 3000: node}, map[int]string{5173: "vite", 3000: "node"})
+	vm.listen(webVM(d), map[int]int{5173: vite, 3000: node}, map[int]string{5173: "vite", 3000: "node"})
 	st := waitState(t, d, "web", func(st wire.TabState) bool { return len(st.Ports) == 2 })
 	if p := portOf(st, 5173); p.Reach != "forward" || p.Forward != nil || !p.Sandbox || p.Process != "vite" {
 		t.Errorf("an unpublished VM port: %+v", p)
@@ -271,7 +276,7 @@ func TestPortsSandbox(t *testing.T) {
 	// The port closes: the forward goes with it, but stays yours, and
 	// comes back on the same port here when it listens again.
 	stopVite()
-	vm.listen("web-agent", map[int]int{3000: node}, nil)
+	vm.listen(webVM(d), map[int]int{3000: node}, nil)
 	waitState(t, d, "web", func(st wire.TabState) bool { return portOf(st, 5173) == nil })
 	// The state shows the port gone a moment before its forward stops.
 	for deadline := time.Now().Add(5 * time.Second); ; {
@@ -288,7 +293,7 @@ func TestPortsSandbox(t *testing.T) {
 	}
 	vite2, stopVite2 := echo(t)
 	defer stopVite2()
-	vm.listen("web-agent", map[int]int{5173: vite2, 3000: node}, nil)
+	vm.listen(webVM(d), map[int]int{5173: vite2, 3000: node}, nil)
 	st = waitState(t, d, "web", func(st wire.TabState) bool { p := portOf(st, 5173); return p != nil && p.Forward != nil })
 	if p := portOf(st, 5173); p.Forward.Local != local || p.Forward.Auto {
 		t.Errorf("came back as %+v (was on %d)", p.Forward, local)

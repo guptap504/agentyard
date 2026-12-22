@@ -161,9 +161,7 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 	if why := m.HostNameTaken(name); why != "" {
 		return addPlan{}, errors.New(why)
 	}
-	if err := env.nameElsewhere(name); err != nil {
-		return addPlan{}, err
-	}
+	_ = config.RegisterHome(env.UserHome, env.dir())
 	for _, p := range req.Peers {
 		if p == name {
 			return addPlan{}, usagef("--peer %s: that's the project being added", p)

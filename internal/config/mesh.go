@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -21,8 +22,11 @@ import (
 
 // Mesh is a parsed, validated mesh.yaml.
 type Mesh struct {
-	File    string // as shown in messages
-	Home    string // the user's home, which ~ expands to
+	File string // as shown in messages
+	Home string // the user's home, which ~ expands to
+	// Dir is the agentyard home the mesh.yaml is in ("" for one parsed
+	// from text): its VMs' names start with VMPrefix of it.
+	Dir     string
 	Version int
 	// Self is this host's name in the mesh: what the other hosts' mesh.yaml
 	// call it under hosts:, and what this daemon says it is when it links
@@ -106,13 +110,21 @@ type Orchestrator struct {
 // LoadMesh reads and validates a mesh.yaml. A missing file is an empty mesh.
 func LoadMesh(path, home string) (*Mesh, error) {
 	data, err := os.ReadFile(path)
+	dir := filepath.Dir(path)
+	if a, err := filepath.Abs(dir); err == nil {
+		dir = a
+	}
 	if errors.Is(err, fs.ErrNotExist) {
-		return &Mesh{File: AbbrevPath(path, home), Home: home, Version: 1, Guardrails: DefaultGuardrails, MaxWorkers: DefaultMaxWorkers, Peers: map[string][]string{}}, nil
+		return &Mesh{File: AbbrevPath(path, home), Home: home, Dir: dir, Version: 1, Guardrails: DefaultGuardrails, MaxWorkers: DefaultMaxWorkers, Peers: map[string][]string{}}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return ParseMesh(AbbrevPath(path, home), data, home)
+	m, err := ParseMesh(AbbrevPath(path, home), data, home)
+	if m != nil {
+		m.Dir = dir
+	}
+	return m, err
 }
 
 // ParseMesh parses and validates the text of a mesh.yaml.

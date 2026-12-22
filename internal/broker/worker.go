@@ -946,10 +946,10 @@ func (b *Broker) sweepWorkers() {
 		b.mu.Unlock()
 		return
 	}
-	home := spec.HomeID(b.cfg.Dir)
+	home, prefix := spec.HomeID(b.cfg.Dir), spec.VMPrefix(b.mesh().Dir, b.mesh().Home)
 	for _, m := range ms {
 		project, task := m.Labels[spec.LabelAgent], m.Labels[spec.LabelTask]
-		if m.Labels[spec.LabelRole] != spec.RoleWorker || m.Labels[spec.LabelHome] != home || m.Name != spec.WorkerVM(project, task) {
+		if m.Labels[spec.LabelRole] != spec.RoleWorker || m.Labels[spec.LabelHome] != home || m.Name != prefix+spec.WorkerVM(project, task) {
 			continue
 		}
 		addr := spec.WorkerAddress(project, task)

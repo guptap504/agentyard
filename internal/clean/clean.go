@@ -376,13 +376,23 @@ func (p *Plan) owner(m smolvm.MachineInfo) (ours bool, why string) {
 			state = f.Host
 		}
 	}
-	if m.Labels[spec.LabelAgent] == "" && !strings.HasPrefix(m.Name, template.BuildVMPrefix) {
+	if m.Labels[spec.LabelAgent] == "" && !strings.HasPrefix(p.base(m.Name), template.BuildVMPrefix) {
 		return false, "no agentyard labels"
 	}
 	if state != "" {
 		return false, "another agentyard home's (its /state is " + p.in.abbrev(state) + ")"
 	}
 	return false, "nothing ties it to this home (no agentyard.home label, no mount under it)"
+}
+
+// base is a VM's name without this home's VMPrefix: what its kind and
+// agent are read from. Another home's VMs keep theirs, so they never read
+// as this home's build, fill or agent VMs.
+func (p *Plan) base(name string) string {
+	if pre := spec.VMPrefix(p.in.Home, p.in.UserHome); pre != "" {
+		return strings.TrimPrefix(name, pre)
+	}
+	return name
 }
 
 func (p *Plan) vmSize(name string) int64 {
@@ -394,13 +404,13 @@ func (p *Plan) vmSize(name string) int64 {
 
 func (p *Plan) planVMs(ctx context.Context, machines []smolvm.MachineInfo, ag agents) {
 	for _, m := range machines {
-		agent := m.Labels[spec.LabelAgent]
-		if strings.HasPrefix(m.Name, spec.LayerVMPrefix) {
+		agent, name := m.Labels[spec.LabelAgent], p.base(m.Name)
+		if strings.HasPrefix(name, spec.LayerVMPrefix) {
 			p.planFillVM(m)
 			continue
 		}
-		build := strings.HasPrefix(m.Name, template.BuildVMPrefix)
-		looks := agent != "" || build || strings.HasSuffix(m.Name, "-agent")
+		build := strings.HasPrefix(name, template.BuildVMPrefix)
+		looks := agent != "" || build || strings.HasSuffix(name, "-agent")
 		if !looks {
 			continue // not agentyard's at all: not even listed
 		}
@@ -416,7 +426,7 @@ func (p *Plan) planVMs(ctx context.Context, machines []smolvm.MachineInfo, ag ag
 		}
 		switch {
 		case build:
-			hash := strings.TrimPrefix(m.Name, template.BuildVMPrefix)
+			hash := strings.TrimPrefix(name, template.BuildVMPrefix)
 			switch {
 			case template.Building(p.in.templates(), hash):
 				it.Why = "a build of template " + hash + " is running"
@@ -445,7 +455,7 @@ func (p *Plan) planVMs(ctx context.Context, machines []smolvm.MachineInfo, ag ag
 			p.Kept = append(p.Kept, it)
 		default:
 			if agent == "" {
-				agent = strings.TrimSuffix(m.Name, "-agent")
+				agent = strings.TrimSuffix(name, "-agent")
 			}
 			it.Why = agent + " isn't in mesh.yaml"
 			p.Remove = append(p.Remove, it)
@@ -556,7 +566,7 @@ func (p *Plan) filling(vm string) string {
 	ents, _ := os.ReadDir(p.in.layers())
 	for _, e := range ents {
 		key, ok := strings.CutSuffix(strings.TrimPrefix(e.Name(), "."), ".lock")
-		if ok && strings.HasPrefix(e.Name(), ".") && (vm == "" || spec.LayerVMName(key) == vm) && template.Building(p.in.layers(), key) {
+		if ok && strings.HasPrefix(e.Name(), ".") && (vm == "" || spec.LayerVMName(key) == p.base(vm)) && template.Building(p.in.layers(), key) {
 			return key
 		}
 	}

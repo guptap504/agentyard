@@ -4,7 +4,8 @@ import { cn } from "@/lib/utils";
 import { agent, showCanvas, useStore } from "@/lib/store";
 import CanvasView from "./CanvasView";
 
-// CanvasTab is the canvas's tab in the agent's header, after its windows.
+// CanvasTab is the canvas's tab in the agent's header, beside the agent's
+// own tab (before the shells).
 // It's there whether or not the agent runs, and for an agent on another
 // machine too: the canvas is a file the daemon reads, there or here.
 export function CanvasTab({ name }: { name: string }) {

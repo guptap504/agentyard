@@ -382,16 +382,16 @@ function sameView(a: View, b: View): boolean {
   return a.kind === b.kind && (a.kind !== "agent" || a.agent === (b as { agent: string }).agent);
 }
 
-// cycleWindow moves to the next (+1) or previous (-1) window of the agent
-// on screen.
-// cycleWindow moves to the next (+1) or previous (-1) tab: the agent's
-// windows, then its canvas.
+// cycleWindow moves to the next (+1) or previous (-1) tab of the agent on
+// screen, in the header's order: its canvas comes right after the agent's
+// own window (first, if it has none), then the shells.
 export function cycleWindow(dir: 1 | -1) {
   const v = state.view;
   if (v.kind !== "agent") return;
   const wins = state.windows[v.agent] ?? [];
-  const tabs = [...wins.map((w) => w.id), ""]; // "": the canvas
-  const at = state.canvas[v.agent] ? wins.length : wins.findIndex((w) => w.id === state.active[v.agent]);
+  const tabs = wins.map((w) => w.id);
+  tabs.splice(wins.findIndex((w) => w.agent) + 1, 0, ""); // "": the canvas
+  const at = tabs.indexOf(state.canvas[v.agent] ? "" : state.active[v.agent]);
   if (at < 0 || tabs.length < 2) return;
   const next = tabs[(at + dir + tabs.length) % tabs.length];
   if (next === "") showCanvas(v.agent);

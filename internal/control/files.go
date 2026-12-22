@@ -100,6 +100,11 @@ func (c *Client) FileRead(ctx context.Context, p FileParams) (FileContent, error
 
 func (c *Client) FileWrite(ctx context.Context, p FileWriteParams) (FileWritten, error) {
 	var r FileWritten
+	// Refused here, with a reason: sent, it would be over the wire's
+	// message limit, and the connection would just break.
+	if why := projectfs.TooLarge(p.Content); why != "" {
+		return r, fmt.Errorf("%s isn't saved: it's %s", p.Path, why)
+	}
 	err := c.call(ctx, MethodFileWrite, p, &r)
 	return r, err
 }

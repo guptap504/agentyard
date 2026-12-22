@@ -117,6 +117,9 @@ func (d *Daemon) FileWrite(ctx context.Context, p control.FileWriteParams) (cont
 	if err != nil {
 		return control.FileWritten{}, err
 	}
+	if why := projectfs.TooLarge(p.Content); why != "" {
+		return control.FileWritten{}, fmt.Errorf("%s isn't saved: it's %s", p.Path, why)
+	}
 	if host != "" {
 		var r control.FileWritten
 		q := p

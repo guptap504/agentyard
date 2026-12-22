@@ -15,6 +15,7 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/driver/fake"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/projectfs"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/testpath"
 )
@@ -152,6 +153,18 @@ func TestFilesThroughTheControlSocket(t *testing.T) {
 	}
 	if st, err := c.FileStat(ctx, p); err != nil || st.Size != w.Size || !st.Mtime.Equal(w.Mtime) {
 		t.Errorf("stat: %+v %v", st, err)
+	}
+	// Too large to send: refused with a reason, before it's sent (the
+	// connection stays fine), by the client and by the daemon.
+	huge := control.FileWriteParams{FileParams: p, Content: strings.Repeat("&", projectfs.MaxEncoded/6+1)}
+	if _, err := c.FileWrite(ctx, huge); err == nil || !strings.Contains(err.Error(), "isn't saved: it's too large for the editor") {
+		t.Errorf("a save too large to send: %v", err)
+	}
+	if _, err := d.FileWrite(ctx, huge); err == nil || !strings.Contains(err.Error(), "isn't saved") {
+		t.Errorf("the daemon took a save too large to send: %v", err)
+	}
+	if r, err := c.FileRead(ctx, p); err != nil || r.Content != "package main // saved\n" {
+		t.Errorf("after the refused save: %q %v", r.Content, err)
 	}
 	if l, err := c.FileList(ctx, control.FileParams{Agent: "backend"}); err != nil || !hasEntry(l, "main.go") {
 		t.Errorf("list: %+v %v", l, err)

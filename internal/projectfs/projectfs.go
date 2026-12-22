@@ -34,8 +34,55 @@ import (
 	"github.com/guptap504/agentyard/internal/atomicfile"
 )
 
-// MaxRead is the largest file the editor opens.
-const MaxRead = 2 << 20
+// MaxEncoded is the most a file's text may take once encoded as a JSON
+// string (EncodedSize), so the editor can open and save it: a file
+// travels whole in one message, to the app and back, and a message is at
+// most wire.DefaultMaxLine (16 MB). The rest leaves room for the message
+// around it.
+const MaxEncoded = 12 << 20
+
+// EncodedSize is the length of s as a JSON string, as encoding/json
+// writes it (which the wire uses): quotes, backslashes and \b \f \n \r \t
+// take two bytes, other control characters, <, >, &, U+2028 and U+2029
+// six, a byte that isn't UTF-8 three (it becomes U+FFFD), the rest as
+// they are, plus the two quotes.
+func EncodedSize(s string) int {
+	n := 2
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			switch {
+			case b == '"' || b == '\\' || b == '\b' || b == '\f' || b == '\n' || b == '\r' || b == '\t':
+				n += 2
+			case b < 0x20 || b == '<' || b == '>' || b == '&':
+				n += 6
+			default:
+				n++
+			}
+			i++
+			continue
+		}
+		r, w := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && w == 1:
+			n += 3
+		case r == '\u2028' || r == '\u2029':
+			n += 6
+		default:
+			n += w
+		}
+		i += w
+	}
+	return n
+}
+
+// TooLarge is why s can't travel to or from the editor, or "".
+func TooLarge(s string) string {
+	if n := EncodedSize(s); n > MaxEncoded {
+		return fmt.Sprintf("too large for the editor (%s as sent, over %s)", size(int64(n)), size(MaxEncoded))
+	}
+	return ""
+}
 
 // MaxEntries is the most entries a listing returns.
 const MaxEntries = 5000
@@ -274,7 +321,8 @@ func statOf(shown string, fi fs.FileInfo) Stat {
 	return Stat{Path: shown, Exists: true, Size: fi.Size(), Mtime: fi.ModTime().UTC()}
 }
 
-// Read reads a text file: not over MaxRead, with no NUL bytes, UTF-8.
+// Read reads a text file: one that fits in MaxEncoded once encoded, with
+// no NUL bytes, UTF-8.
 func (f *FS) Read(rel string) (File, error) {
 	real, shown, err := f.resolve(rel)
 	if err != nil {
@@ -300,21 +348,25 @@ func (f *FS) Read(rel string) (File, error) {
 	if !fi.Mode().IsRegular() {
 		return File{}, fmt.Errorf("%s isn't a regular file", shown)
 	}
-	if fi.Size() > MaxRead {
-		return File{}, fmt.Errorf("%s is too large to open here (%s; the editor opens files up to %s)", shown, size(fi.Size()), size(MaxRead))
+	// Encoding never shrinks a file, so one over MaxEncoded can't fit.
+	if fi.Size() > MaxEncoded {
+		return File{}, fmt.Errorf("%s is too large to open here (%s; the editor opens files up to %s)", shown, size(fi.Size()), size(MaxEncoded))
 	}
-	data, err := io.ReadAll(io.LimitReader(fh, MaxRead+1)) // it may grow as it's read
+	data, err := io.ReadAll(io.LimitReader(fh, MaxEncoded+1)) // it may grow as it's read
 	if err != nil {
 		return File{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
 	}
-	if len(data) > MaxRead {
-		return File{}, fmt.Errorf("%s is too large to open here (over %s)", shown, size(MaxRead))
+	if len(data) > MaxEncoded {
+		return File{}, fmt.Errorf("%s is too large to open here (over %s)", shown, size(MaxEncoded))
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
 		return File{}, fmt.Errorf("%s looks binary (it has NUL bytes), so it isn't opened as text", shown)
 	}
 	if !utf8.Valid(data) {
 		return File{}, fmt.Errorf("%s isn't UTF-8 text, so it isn't opened (saving it would change it)", shown)
+	}
+	if why := TooLarge(string(data)); why != "" {
+		return File{}, fmt.Errorf("%s is %s: it has many characters that are escaped when sent", shown, why)
 	}
 	st := statOf(shown, fi)
 	st.Size = int64(len(data))

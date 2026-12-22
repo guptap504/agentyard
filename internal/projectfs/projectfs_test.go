@@ -1,6 +1,7 @@
 package projectfs
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -111,11 +112,18 @@ func TestReadStatWrite(t *testing.T) {
 
 func TestReadRefusesLargeAndBinary(t *testing.T) {
 	dir, _ := project(t)
-	os.WriteFile(filepath.Join(dir, "big.txt"), []byte(strings.Repeat("a", MaxRead+1)), 0o644)
+	os.WriteFile(filepath.Join(dir, "big.txt"), []byte(strings.Repeat("a", MaxEncoded+1)), 0o644)
+	// Under MaxEncoded on disk, over it once escaped (each < is six bytes).
+	os.WriteFile(filepath.Join(dir, "escaped.html"), []byte(strings.Repeat("<", MaxEncoded/4)), 0o644)
 	os.WriteFile(filepath.Join(dir, "bin"), []byte("ELF\x00\x01"), 0o644)
 	os.WriteFile(filepath.Join(dir, "latin1"), []byte("caf\xe9\n"), 0o644)
+	// A few MB of ordinary text opens.
+	os.WriteFile(filepath.Join(dir, "log.txt"), []byte(strings.Repeat("a line of a log file\n", 5<<20/21)), 0o644)
 	f := open(t, dir)
-	for name, want := range map[string]string{"big.txt": "too large", "bin": "binary", "latin1": "UTF-8", "src": "folder"} {
+	if got, err := f.Read("log.txt"); err != nil || len(got.Content) < 4<<20 {
+		t.Errorf("a 5 MB text file: %v", err)
+	}
+	for name, want := range map[string]string{"big.txt": "too large", "escaped.html": "escaped when sent", "bin": "binary", "latin1": "UTF-8", "src": "folder"} {
 		if _, err := f.Read(name); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -222,5 +230,22 @@ func TestOpenNeedsAnAbsoluteFolder(t *testing.T) {
 	}
 	if _, err := Open(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Error("a missing folder")
+	}
+}
+
+// EncodedSize is what encoding/json writes, byte for byte.
+func TestEncodedSize(t *testing.T) {
+	for _, s := range []string{"", "plain", `"quoted" \back\`, "tabs\tand\nlines\r\b\f", "\x00\x01\x1f\x7f", "<a href=\"x\">&amp;</a>",
+		"caf\u00e9 \u65e5\u672c \U0001F600", "\u2028\u2029", "bad \xff\xfe utf-8 \xe2\x82", strings.Repeat("go ", 1000)} {
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := EncodedSize(s); got != len(b) {
+			t.Errorf("%q: EncodedSize %d, json.Marshal %d", s, got, len(b))
+		}
+	}
+	if TooLarge(strings.Repeat("a", MaxEncoded-2)) != "" || TooLarge(strings.Repeat("a", MaxEncoded-1)) == "" {
+		t.Error("TooLarge's edge")
 	}
 }

@@ -568,6 +568,13 @@ func (b *Broker) onRexEvent(ev driver.Event) {
 	if ev.Kind == driver.EventWindowCreated || ev.Kind == driver.EventWindowClosed {
 		b.tabsChanged(ev.SessionID)
 	}
+	if ev.Kind == driver.EventPwd || ev.Kind == driver.EventProcess {
+		b.saveTabsSoon(ev.SessionID, ev.Block) // a tab's folder or program changed
+	}
+	if ev.Kind == driver.EventPwd {
+		b.mu.Unlock()
+		return
+	}
 	if isTabState(ev.Kind) {
 		b.onTabState(ev) // the agent's own tab's too (tabstate.go)
 		b.mu.Unlock()
@@ -652,6 +659,7 @@ func (b *Broker) onServerEvent(ev driver.Event) {
 			// away): a person closed the session or its last tab. That's
 			// a stop, like closing the window: its VM goes down too.
 			if a.block.ID != "" && a.block.SessionID == ev.SessionID {
+				a.saved = nil // they closed every tab: none comes back
 				b.userStopped(a, "session_closed")
 				kicks = append(kicks, a)
 			}

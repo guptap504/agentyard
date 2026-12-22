@@ -24,6 +24,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
@@ -97,6 +98,29 @@ func (b *Broker) captureTabs(a *agent) {
 	}
 	a.saved = out
 	b.persistLocked()
+}
+
+// saveTabsSettle is how long a change in a tab waits for more before the
+// tabs are recorded again.
+var saveTabsSettle = time.Second
+
+// saveTabsSoon records the tabs of the agent whose session this is, a
+// moment after a tab's folder or program changed (block, not the agent's
+// own). Callers hold mu.
+func (b *Broker) saveTabsSoon(session, block string) {
+	a := b.agentOfSession(session)
+	if a == nil || block == "" || block == a.block.ID || a.saveCue != nil {
+		return
+	}
+	a.saveCue = b.clk.AfterFunc(saveTabsSettle, func() {
+		b.mu.Lock()
+		a.saveCue = nil
+		closed := b.closed
+		b.mu.Unlock()
+		if !closed {
+			b.captureTabs(a)
+		}
+	})
 }
 
 // keepTabs records the tabs of an agent being stopped now (sn taken
@@ -244,14 +268,26 @@ func (b *Broker) reopenTabs(addr string, specWins []config.Window) {
 			focus = id
 		}
 	}
-	if len(reopened) == 0 && len(failed) == 0 {
-		return
+	// Their order, if it isn't (the agent's new window opened last), and
+	// the focus they had.
+	var now []string
+	if ws, err := rex.Layout(b.ctx, sid); err == nil {
+		for _, w := range ws {
+			if slices.Contains(order, w.ID) {
+				now = append(now, w.ID)
+			}
+		}
 	}
-	for _, id := range order {
-		_ = rex.MoveWindow(b.ctx, sid, id)
+	if !slices.Equal(now, order) {
+		for _, id := range order {
+			_ = rex.MoveWindow(b.ctx, sid, id)
+		}
 	}
 	if focus != "" {
 		_ = rex.FocusWindow(b.ctx, sid, focus)
+	}
+	if len(reopened) == 0 && len(failed) == 0 {
+		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()

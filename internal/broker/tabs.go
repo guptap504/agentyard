@@ -445,9 +445,12 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 		}
 		a.tabCmd[nb.ID] = strings.Join(w.Command, " ")
 	}
-	where := "in " + vm + " as agent, in " + s.Workdir()
-	if w.Host {
-		where = "on the Mac, in " + config.AbbrevPath(s.Path, b.mesh().Home)
+	where := "in " + vm + " as agent, in " + firstOf(w.Dir, s.Workdir())
+	switch {
+	case w.Host:
+		where = "on the Mac, in " + config.AbbrevPath(firstOf(w.Dir, s.Path), b.mesh().Home)
+	case host:
+		where = "on this machine, in " + config.AbbrevPath(firstOf(w.Dir, s.Path), b.mesh().Home)
 	}
 	b.note(addr, progress.OpTabs, progress.StepTabs, fmt.Sprintf("opened window %s %s (block %s)", label, where, shortID(nb.ID)), map[string]any{"window": label, "block": nb.ID, "host": w.Host, "action": "opened"})
 	b.audit(audit.Entry{Kind: "window_opened", Agent: addr, Detail: map[string]any{"window": label, "block": nb.ID, "host": w.Host, "argv": argv, "by": w.By}})

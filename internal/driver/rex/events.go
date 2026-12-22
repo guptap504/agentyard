@@ -202,6 +202,9 @@ func (d *Driver) translate(line []byte, tr *sessionTrack) (evs []driver.Event, d
 		case "bell":
 			base.Kind = driver.EventBell
 			return []driver.Event{base}, false
+		case "pwd_changed":
+			base.Kind = driver.EventPwd
+			return []driver.Event{base}, false
 		case "program_status_removed":
 			// state=clear removes a record; it never arrives as a change.
 			var p struct {

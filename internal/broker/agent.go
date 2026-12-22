@@ -121,6 +121,7 @@ type agent struct {
 	// next start (savedtabs.go); restoring counts reopenings under way.
 	saved     *savedTabs
 	restoring int
+	saveCue   clock.Timer // saveTabsSoon's, on its way
 	opening   int
 	checking  map[string]bool
 	// tabsCue is the "tabs changed" cue on its way (tabsChanged), and

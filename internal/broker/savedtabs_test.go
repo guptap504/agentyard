@@ -190,3 +190,28 @@ func TestTabsReopenedUnisolated(t *testing.T) {
 		t.Errorf("top reopened as %q", j)
 	}
 }
+
+// Closing the whole session is closing every tab: none comes back.
+func TestTabsForgottenWhenSessionClosed(t *testing.T) {
+	h := newHarness(t, withStore())
+	h.up("backend")
+	if _, err := h.b.OpenWindow("backend", WindowSpec{Label: "logs"}); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(time.Second)
+	time.Sleep(50 * time.Millisecond)
+	h.b.mu.Lock()
+	saved := h.b.agents["backend"].saved != nil
+	h.b.mu.Unlock()
+	if !saved {
+		t.Fatal("the tabs weren't recorded while it ran")
+	}
+	h.rex.KillSession("backend")
+	h.advance(time.Second)
+	be := h.up("backend")
+	h.advance(time.Second)
+	time.Sleep(50 * time.Millisecond)
+	if got := labelsOf(windowsOf(t, h, be.session)); !slices.Equal(got, []string{"agent"}) {
+		t.Errorf("after the session was closed: %q", got)
+	}
+}

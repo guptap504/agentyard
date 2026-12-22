@@ -197,6 +197,8 @@ const (
 	EventProcess  EventKind = "process_changed"
 	EventProgress EventKind = "progress_report"
 	EventBell     EventKind = "bell"
+	// EventPwd: a block's program said where it is (OSC 7): Dir has it.
+	EventPwd EventKind = "pwd_changed"
 )
 
 // ListenPort is one TCP port a program listens on: in a tab (Rex's

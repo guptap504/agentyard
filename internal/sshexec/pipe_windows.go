@@ -3,18 +3,13 @@ package sshexec
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"sync/atomic"
-	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-var (
-	pipes            atomic.Int64
-	getConsoleWindow = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetConsoleWindow")
-)
+var pipes atomic.Int64
 
 // pipe is a named pipe (\\.\pipe\agentyard-ssh-<pid>-<n>), local clients
 // only, one instance: our end synchronous, so os.File reads and writes it
@@ -42,16 +37,4 @@ func pipe(childReads bool) (ours, child *os.File, err error) {
 		return nil, nil, fmt.Errorf("pipe for ssh: %w", err)
 	}
 	return os.NewFile(uintptr(srv), name), os.NewFile(uintptr(cli), name), nil
-}
-
-// hide gives ssh no console window when this process has no console of
-// its own (the GUI): Windows would open one for it on the desktop.
-func hide(cmd *exec.Cmd) {
-	if h, _, _ := getConsoleWindow.Call(); h != 0 {
-		return
-	}
-	if cmd.SysProcAttr == nil {
-		cmd.SysProcAttr = &syscall.SysProcAttr{}
-	}
-	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
 }

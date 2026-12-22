@@ -26,13 +26,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/guptap504/agentyard/internal/proc"
 )
 
 // State is one snapshot of a project folder's .git.
@@ -291,7 +292,7 @@ type keyValue struct{ Key, Value string }
 // list runs git config --list on one file, without includes, from outside
 // any repo and with no system or global config: it only reads that file.
 func (r *reader) list(path string) ([]keyValue, error) {
-	cmd := exec.CommandContext(r.ctx, r.o.Git, "config", "--file", path, "--no-includes", "--list", "-z")
+	cmd := proc.CommandContext(r.ctx, r.o.Git, "config", "--file", path, "--no-includes", "--list", "-z")
 	cmd.Dir = "/"
 	cmd.Env = cleanEnv()
 	var out, errb bytes.Buffer

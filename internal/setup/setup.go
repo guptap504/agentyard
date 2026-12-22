@@ -29,6 +29,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/harness"
 	_ "github.com/guptap504/agentyard/internal/harness/all" // the host harness's adapter
+	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/progress"
 )
 
@@ -206,7 +207,7 @@ func (o *Options) fill() {
 	}
 	if o.Run == nil {
 		o.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			return exec.CommandContext(ctx, name, args...).Output()
+			return proc.CommandContext(ctx, name, args...).Output()
 		}
 	}
 	if o.HTTP == nil {

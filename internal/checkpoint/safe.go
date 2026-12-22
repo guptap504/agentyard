@@ -3,10 +3,10 @@ package checkpoint
 import (
 	"bytes"
 	"context"
-	"os/exec"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/gitenv"
+	"github.com/guptap504/agentyard/internal/proc"
 )
 
 // An agent can write its project's .git (it commits there), so the repo's
@@ -42,7 +42,7 @@ func safeConfig(ctx context.Context, dir string) []string {
 		args = append(args, "-c", kv)
 	}
 	// git config only reads files (includes too): it runs nothing.
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "config", "--name-only", "--get-regexp", commandKeys)
+	cmd := proc.CommandContext(ctx, "git", "-C", dir, "config", "--name-only", "--get-regexp", commandKeys)
 	cmd.Env = gitenv.Environ()
 	var out bytes.Buffer
 	cmd.Stdout = &out

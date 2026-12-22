@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/proc"
 )
 
 // Release is the file a release archive carries in its install root
@@ -156,11 +158,11 @@ func RelaunchCommand(root string) *exec.Cmd {
 				args = append(args, "--env", kv)
 			}
 		}
-		return exec.Command("/usr/bin/open", append(args, root)...)
+		return proc.Command("/usr/bin/open", append(args, root)...)
 	case "windows":
-		return exec.Command(filepath.Join(root, "agentyard-gui.exe"))
+		return proc.Command(filepath.Join(root, "agentyard-gui.exe"))
 	}
-	return exec.Command(filepath.Join(root, "agentyard-gui"))
+	return proc.Command(filepath.Join(root, "agentyard-gui"))
 }
 
 // maxUnpacked caps what an archive may unpack to.

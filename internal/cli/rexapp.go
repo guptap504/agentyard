@@ -6,9 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/proc"
 )
 
 // RexApp is what `agentyard open` needs from Rex to show a session in
@@ -46,7 +47,7 @@ func (r RexCLI) run(ctx context.Context, name string, args ...string) ([]byte, [
 	if r.Run != nil {
 		return r.Run(ctx, name, args...)
 	}
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := proc.CommandContext(ctx, name, args...)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()

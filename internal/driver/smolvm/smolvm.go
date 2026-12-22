@@ -22,6 +22,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/progress"
 )
 
@@ -199,7 +200,7 @@ func (c *CLI) invoke(ctx context.Context, nargs int, args []string, stdin []byte
 
 func (c *CLI) exec(ctx context.Context, args []string, stdin []byte) ([]byte, []byte, int, error) {
 	args, dir := socketArgs(runtime.GOOS, args)
-	cmd := exec.CommandContext(ctx, c.bin(), args...)
+	cmd := proc.CommandContext(ctx, c.bin(), args...)
 	cmd.Dir = dir
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut

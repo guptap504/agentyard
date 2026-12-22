@@ -2,16 +2,16 @@ package creds
 
 import (
 	"context"
-	"os/exec"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/proc"
 )
 
-// HostRunner runs a host command with exec.CommandContext. Its error says
+// HostRunner runs a host command (proc.CommandContext: no window on Windows). Its error says
 // only how the command exited; stderr isn't included.
 func HostRunner(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, name, args...).Output()
+	return proc.CommandContext(ctx, name, args...).Output()
 }
 
 // Status is what one refresh check found.

@@ -308,7 +308,11 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 	failed := "installing " + in.Label + " failed: %w"
 	if o.GOOS == "windows" {
 		rep.Start(step, "installing "+in.Label+" "+h.Version+" with "+h.WinVia+", as you, into "+into, nil)
-		ps := h.WinScript + h.Version
+		// No progress drawing: in a hidden console nobody sees it, in a
+		// terminal it draws over agentyard's own lines, and Windows
+		// PowerShell downloads far slower while it draws. (Never
+		// -WindowStyle Hidden: see internal/proc.)
+		ps := "$ProgressPreference = 'SilentlyContinue'; " + h.WinScript + h.Version
 		if _, err := o.Run(ctx, "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps); err != nil {
 			return nil, fmt.Errorf(failed, err)
 		}

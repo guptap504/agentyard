@@ -5,13 +5,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 
 	toollayer "github.com/guptap504/agentyard/internal/layer"
+	"github.com/guptap504/agentyard/internal/proc"
 )
 
 // TemplateFormat versions the template layout itself (what init.sh does
@@ -284,7 +284,7 @@ fi
 // HostRexVersion is the host's Rex version, from `rex version` ("" when
 // rex isn't on the PATH). It is asked once per process; tests replace it.
 var HostRexVersion = sync.OnceValue(func() string {
-	out, err := exec.Command("rex", "version").Output()
+	out, err := proc.Command("rex", "version").Output()
 	if err != nil {
 		return ""
 	}

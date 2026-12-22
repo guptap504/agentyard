@@ -27,6 +27,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/clean"
 	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/relay"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -90,7 +91,7 @@ func (c *CLI) runArgv(ctx context.Context, argv []string, line func(string)) ([]
 		}
 		argv = append([]string{c.Node, c.Script}, argv[1:]...)
 	}
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := proc.CommandContext(ctx, argv[0], argv[1:]...)
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
@@ -340,7 +341,7 @@ func (c *CLI) sup() *relay.Supervisor {
 	c.once.Do(func() {
 		c.relays = &relay.Supervisor{
 			Cmd: func(ctx context.Context, cfg spec.Relay) *exec.Cmd {
-				return exec.CommandContext(ctx, c.Engine, "exec", "-i", "-u", "root", cfg.Container,
+				return proc.CommandContext(ctx, c.Engine, "exec", "-i", "-u", "root", cfg.Container,
 					spec.GuestMount+"/agentyard", "guest", "relay", "--proxy-port", fmt.Sprint(cfg.ProxyPort))
 			},
 			Probe: func(ctx context.Context, cfg spec.Relay) error {

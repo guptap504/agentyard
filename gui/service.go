@@ -20,6 +20,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
@@ -619,7 +620,7 @@ func (s *Service) RevealInFinder(path string) error {
 	if _, err := os.Stat(path); err != nil {
 		return err
 	}
-	return exec.Command("open", "-R", path).Run()
+	return proc.Command("open", "-R", path).Run()
 }
 
 // OpenPrivacySettings opens System Settings at the permission's list.
@@ -664,7 +665,7 @@ func titleBarAction() string {
 	if runtime.GOOS != "darwin" {
 		return ""
 	}
-	out, err := exec.Command("defaults", "read", "-g", "AppleActionOnDoubleClick").Output()
+	out, err := proc.Command("defaults", "read", "-g", "AppleActionOnDoubleClick").Output()
 	if err != nil {
 		return "" // never set: macOS's default
 	}

@@ -2,10 +2,7 @@
 
 package sshexec
 
-import (
-	"os"
-	"os/exec"
-)
+import "os"
 
 func pipe(childReads bool) (ours, child *os.File, err error) {
 	r, w, err := os.Pipe()
@@ -17,5 +14,3 @@ func pipe(childReads bool) (ours, child *os.File, err error) {
 	}
 	return r, w, nil
 }
-
-func hide(*exec.Cmd) {}

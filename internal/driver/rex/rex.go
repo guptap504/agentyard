@@ -37,12 +37,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"strings"
 	"sync"
 
 	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/rexattach"
 	"github.com/guptap504/agentyard/internal/screen"
 )
@@ -809,7 +809,7 @@ func (d *Driver) View(ctx context.Context, sessionID string) (driver.View, error
 type execRunner struct{ bin string }
 
 func (r execRunner) Run(ctx context.Context, args []string, stdin []byte) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, r.bin, args...)
+	cmd := proc.CommandContext(ctx, r.bin, args...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}

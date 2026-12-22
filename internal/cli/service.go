@@ -6,7 +6,6 @@ import (
 	"encoding/xml"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -14,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/daemon"
+	"github.com/guptap504/agentyard/internal/proc"
 )
 
 // `agentyard service install|uninstall|status`: run the daemon at login, so
@@ -26,7 +26,7 @@ import (
 var (
 	serviceOS  = runtime.GOOS
 	serviceRun = func(ctx context.Context, name string, args ...string) ([]byte, error) {
-		return exec.CommandContext(ctx, name, args...).CombinedOutput()
+		return proc.CommandContext(ctx, name, args...).CombinedOutput()
 	}
 	serviceExe = func() (string, error) {
 		exe, err := os.Executable()

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/guptap504/agentyard/internal/proc"
 )
 
 // detach runs cmd in a session of its own, with no controlling terminal,
@@ -36,7 +38,7 @@ func LoginShell() string {
 	}
 	if runtime.GOOS == "darwin" {
 		if u, err := user.Current(); err == nil {
-			out, _ := exec.Command("dscl", ".", "-read", "/Users/"+u.Username, "UserShell").Output()
+			out, _ := proc.Command("dscl", ".", "-read", "/Users/"+u.Username, "UserShell").Output()
 			if _, sh, ok := strings.Cut(strings.TrimSpace(string(out)), "UserShell: "); ok && sh != "" {
 				return sh
 			}

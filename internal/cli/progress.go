@@ -41,6 +41,7 @@ func (pf *progressFlags) renderer(env Env, agents []string, withTime bool) (*pro
 	}
 	return progress.NewRenderer(env.Stdout, progress.RenderOptions{
 		JSON: pf.json, Color: color, Quiet: pf.quiet, Verbose: pf.verbose, Time: withTime, Loc: loc, Agents: agents,
+		Live: env.IsTTY && !pf.json, Width: env.Width, // a download's bytes on one line that updates
 	}), nil
 }
 

@@ -162,6 +162,27 @@ type Event struct {
 	// Elapsed is how long the step took (ok and fail), or, for the ready
 	// step, the whole start. Zero when not measured.
 	Elapsed time.Duration
+	// Bytes is a download's progress, on the Info events a Counter emits
+	// as it goes (nil on every other event).
+	Bytes *Bytes
+}
+
+// Bytes is how far a download (or copy) is: Done of Total bytes. Total is
+// 0 when its size isn't known: an indeterminate bar, never a guessed
+// percentage. Consumers work out the rate and what's left from the
+// events' times.
+type Bytes struct {
+	Done  int64 `json:"done"`
+	Total int64 `json:"total"`
+}
+
+// Percent is Done as a whole percentage of Total (ok false when Total
+// isn't known).
+func (b Bytes) Percent() (int, bool) {
+	if b.Total <= 0 {
+		return 0, false
+	}
+	return int(min(b.Done, b.Total) * 100 / b.Total), true
 }
 
 // eventJSON is Event on the wire. Absent values are null, never omitted
@@ -175,10 +196,13 @@ type eventJSON struct {
 	Msg       string         `json:"msg"`
 	Detail    map[string]any `json:"detail"`
 	ElapsedMS *int64         `json:"elapsed_ms"`
+	// Bytes came later: it's left out where it's nil, so every other
+	// event's line is what it always was, and older readers ignore it.
+	Bytes *Bytes `json:"bytes,omitempty"`
 }
 
 func (e Event) MarshalJSON() ([]byte, error) {
-	j := eventJSON{Time: e.Time.UTC(), Agent: e.Agent, Op: e.Op, Step: e.Step, Status: e.Status, Msg: e.Msg, Detail: e.Detail}
+	j := eventJSON{Time: e.Time.UTC(), Agent: e.Agent, Op: e.Op, Step: e.Step, Status: e.Status, Msg: e.Msg, Detail: e.Detail, Bytes: e.Bytes}
 	if e.Elapsed > 0 {
 		ms := e.Elapsed.Milliseconds()
 		j.ElapsedMS = &ms
@@ -191,7 +215,7 @@ func (e *Event) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &j); err != nil {
 		return err
 	}
-	*e = Event{Time: j.Time, Agent: j.Agent, Op: j.Op, Step: j.Step, Status: j.Status, Msg: j.Msg, Detail: j.Detail}
+	*e = Event{Time: j.Time, Agent: j.Agent, Op: j.Op, Step: j.Step, Status: j.Status, Msg: j.Msg, Detail: j.Detail, Bytes: j.Bytes}
 	if j.ElapsedMS != nil {
 		e.Elapsed = time.Duration(*j.ElapsedMS) * time.Millisecond
 	}
@@ -231,6 +255,12 @@ func (e Event) Involves(agent string) bool {
 func (e Event) Verbose() bool {
 	return e.Step == StepTemplateOutput || e.Step == StepTabsChanged || e.Step == StepTabState || e.Step == StepPortsChanged
 }
+
+// Tick reports whether the event is a download's progress: an Info a
+// Counter emits, many a second at most. Text output draws it on one
+// line that updates (a terminal) or leaves it out (a pipe); the hub
+// doesn't keep it for replay.
+func (e Event) Tick() bool { return e.Bytes != nil && e.Status == Info }
 
 // Str returns a string Detail value ("" if missing).
 func (e Event) Str(key string) string {
@@ -323,10 +353,14 @@ func (r *Reporter) Failed() bool {
 }
 
 func (r *Reporter) emit(step string, st Status, msg string, detail map[string]any, elapsed time.Duration) {
+	r.emitBytes(step, st, msg, detail, elapsed, nil)
+}
+
+func (r *Reporter) emitBytes(step string, st Status, msg string, detail map[string]any, elapsed time.Duration, b *Bytes) {
 	if r == nil {
 		return
 	}
-	r.sink.Emit(Event{Time: r.now(), Agent: r.agent, Op: r.op, Step: step, Status: st, Msg: msg, Detail: detail, Elapsed: elapsed})
+	r.sink.Emit(Event{Time: r.now(), Agent: r.agent, Op: r.op, Step: step, Status: st, Msg: msg, Detail: detail, Elapsed: elapsed, Bytes: b})
 }
 
 // Begin marks step as started without emitting anything (for quick steps
@@ -390,7 +424,7 @@ func (r *Reporter) Relay(e Event) {
 		r.failed = true
 		r.mu.Unlock()
 	}
-	r.emit(e.Step, e.Status, e.Msg, e.Detail, e.Elapsed)
+	r.emitBytes(e.Step, e.Status, e.Msg, e.Detail, e.Elapsed, e.Bytes)
 }
 
 // Fail emits the step's failure. detail may be nil; the error and hint

@@ -21,6 +21,11 @@ type RenderOptions struct {
 	Loc  *time.Location
 	// Agents pads the agent column to the longest of these names.
 	Agents []string
+	// Live draws a download's ticks (Event.Tick) on one line that each
+	// tick redraws (a terminal); without it text output leaves them out.
+	// Width is the terminal's (0: 80), which that line stays within.
+	Live  bool
+	Width int
 }
 
 // Renderer prints events. Safe for concurrent use.
@@ -29,6 +34,10 @@ type Renderer struct {
 	o   RenderOptions
 	mu  sync.Mutex
 	pad int
+	// live: a tick's line is drawn, with no newline yet; rates are the
+	// downloads' speeds, by agent and step.
+	live  bool
+	rates map[string]*Rate
 }
 
 // NewRenderer prints events to w.
@@ -43,6 +52,9 @@ func NewRenderer(w io.Writer, o RenderOptions) *Renderer {
 // Shown reports whether e would print under these options.
 func (r *Renderer) Shown(e Event) bool {
 	if e.Verbose() && !r.o.Verbose {
+		return false
+	}
+	if e.Tick() && !r.o.JSON && (!r.o.Live || r.o.Quiet) {
 		return false
 	}
 	if r.o.Quiet {
@@ -67,7 +79,45 @@ func (r *Renderer) Event(e Event) {
 		return
 	}
 	r.pad = max(r.pad, len(e.Agent))
+	if r.live {
+		io.WriteString(r.w, "\r\x1b[K") // the tick's line gives way
+		r.live = false
+	}
+	if e.Tick() {
+		io.WriteString(r.w, r.tick(e))
+		r.live = true
+		return
+	}
+	delete(r.rates, e.Agent+"\x00"+e.Step)
 	io.WriteString(r.w, r.text(e))
+}
+
+// tick is a download's line, for a terminal: no newline, as wide as the
+// terminal at most.
+func (r *Renderer) tick(e Event) string {
+	if r.rates == nil {
+		r.rates = map[string]*Rate{}
+	}
+	k := e.Agent + "\x00" + e.Step
+	rt := r.rates[k]
+	if rt == nil {
+		rt = &Rate{}
+		r.rates[k] = rt
+	}
+	rate := rt.Add(e.Time, e.Bytes.Done)
+	bar := ""
+	if pct, ok := e.Bytes.Percent(); ok {
+		bar = fmt.Sprintf("%3d%% ", pct)
+	}
+	line := fmt.Sprintf("%-*s  %s %-8s  %s%s — %s", r.pad, e.Agent, Marker(Start), column(e.Step), bar, e.Msg, BytesLine(*e.Bytes, rate))
+	width := r.o.Width
+	if width <= 0 {
+		width = 80
+	}
+	if rs := []rune(line); len(rs) > width-1 {
+		line = string(rs[:width-2]) + "…"
+	}
+	return line
 }
 
 // ANSI styles.

@@ -246,6 +246,17 @@ type StepParams struct {
 	Status    string    `json:"status"`
 	Msg       string    `json:"msg"`
 	ElapsedMS int64     `json:"elapsed_ms,omitempty"`
+	// Bytes is a download's progress (progress.Event.Bytes), on its
+	// ticks only. Added later: an older host leaves it out, and an older
+	// dialer ignores it.
+	Bytes *StepBytes `json:"bytes,omitempty"`
+}
+
+// StepBytes is progress.Bytes on the wire: done of total bytes, total 0
+// when not known.
+type StepBytes struct {
+	Done  int64 `json:"done"`
+	Total int64 `json:"total"`
 }
 
 // ControlParams asks the dialee's daemon to act on one of its agents for

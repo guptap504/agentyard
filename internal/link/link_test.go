@@ -122,7 +122,11 @@ func (f *fakeLocal) Progress(host string, p ProgressParams) {
 func (f *fakeLocal) Step(host string, p StepParams) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.steps = append(f.steps, host+": "+p.Agent+" "+p.Step+" "+p.Status)
+	s := host + ": " + p.Agent + " " + p.Step + " " + p.Status
+	if p.Bytes != nil {
+		s += fmt.Sprintf(" %d/%d", p.Bytes.Done, p.Bytes.Total)
+	}
+	f.steps = append(f.steps, s)
 }
 
 func (f *fakeLocal) Control(ctx context.Context, host string, p ControlParams) (any, error) {
@@ -706,14 +710,18 @@ func TestStepsGoToTheOwner(t *testing.T) {
 	p := newPair(t, nil, nil)
 	p.up(t)
 	p.b.SendSteps(StepParams{Agent: "demo", Step: "template", Status: "start", Msg: "building"})
+	p.b.SendSteps(StepParams{Agent: "demo", Step: "smolvm", Status: "info", Msg: "downloading", Bytes: &StepBytes{Done: 5, Total: 10}})
 	p.a.SendSteps(StepParams{Agent: "mine", Step: "template", Status: "start"})
-	waitUntil(t, 5*time.Second, "b's step at a", func() bool {
+	waitUntil(t, 5*time.Second, "b's steps at a", func() bool {
 		p.la.mu.Lock()
 		defer p.la.mu.Unlock()
-		return len(p.la.steps) == 1
+		return len(p.la.steps) == 2
 	})
 	if got := p.la.steps[0]; got != "b: demo template start" {
 		t.Errorf("a got %q", got)
+	}
+	if got := p.la.steps[1]; got != "b: demo smolvm info 5/10" {
+		t.Errorf("a got %q: a download's bytes are lost on the link", got)
 	}
 	// a's step is sent after b's, on its own session: give it time to land.
 	time.Sleep(200 * time.Millisecond)

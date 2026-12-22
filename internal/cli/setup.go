@@ -58,13 +58,14 @@ func runSetup(ctx context.Context, args []string, env Env) error {
 
 // withSetup runs setup before start when this agentyard's pins aren't set
 // up yet: the first daemon start on a machine (or after an upgrade). Its
-// steps go to the Reporter in ctx (the app's), else as text to w.
-func withSetup(start func(ctx context.Context, dir, rexServer string) error, w io.Writer, user string) func(ctx context.Context, dir, rexServer string) error {
+// steps go to the Reporter in ctx (the app's), else as text to w, with
+// its downloads' bytes on a line that updates when w is a terminal (live).
+func withSetup(start func(ctx context.Context, dir, rexServer string) error, w io.Writer, user string, live bool) func(ctx context.Context, dir, rexServer string) error {
 	return func(ctx context.Context, dir, rexServer string) error {
 		if setup.Needed(dir) {
 			rep := progress.From(ctx)
 			if rep == nil {
-				r := progress.NewRenderer(w, progress.RenderOptions{Agents: []string{"setup"}})
+				r := progress.NewRenderer(w, progress.RenderOptions{Agents: []string{"setup"}, Live: live})
 				rep = progress.NewReporter(progress.SinkFunc(r.Event), "setup", progress.OpSetup, nil)
 			}
 			if _, err := setup.Ensure(ctx, setup.Options{Home: dir, User: user}, rep); err != nil {

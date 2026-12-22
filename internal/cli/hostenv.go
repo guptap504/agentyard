@@ -27,6 +27,7 @@ func HostEnv(exe string, stdin io.Reader, stdout, stderr *os.File) Env {
 	if tty {
 		width, _, _ = term.GetSize(fd)
 	}
+	errTTY := term.IsTerminal(int(stderr.Fd()))
 	return Env{
 		Stdin:       stdin,
 		Stdout:      stdout,
@@ -36,11 +37,11 @@ func HostEnv(exe string, stdin io.Reader, stdout, stderr *os.File) Env {
 		Cwd:         cwd,
 		Exe:         exe,
 		IsTTY:       tty,
-		ErrTTY:      term.IsTerminal(int(stderr.Fd())),
+		ErrTTY:      errTTY,
 		Width:       width,
 		TZ:          HostTZ(),
 		Dial:        DialDaemon,
-		StartDaemon: withSetup(SpawnDaemon(exe, DialDaemon), stderr, home),
+		StartDaemon: withSetup(SpawnDaemon(exe, DialDaemon), stderr, home, errTTY),
 		Machines:    smolvm.New("").List,
 		Smolvm:      smolvm.New(""),
 		SmolvmCache: smolvm.CacheDir(),

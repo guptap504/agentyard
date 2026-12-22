@@ -117,10 +117,14 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 				if !forOwner(e) {
 					continue
 				}
-				mgr.SendSteps(link.StepParams{
+				sp := link.StepParams{
 					Agent: e.Agent, Time: e.Time, Op: string(e.Op), Step: e.Step, Status: string(e.Status),
 					Msg: e.Msg, ElapsedMS: e.Elapsed.Milliseconds(),
-				})
+				}
+				if e.Bytes != nil {
+					sp.Bytes = &link.StepBytes{Done: e.Bytes.Done, Total: e.Bytes.Total}
+				}
+				mgr.SendSteps(sp)
 			}
 		}
 	}()
@@ -370,10 +374,14 @@ func (l *linkLocal) Step(host string, p link.StepParams) {
 	if pr := l.d.Broker.Mesh().Project(p.Agent); pr == nil || pr.Host != host {
 		return // not one of ours there
 	}
-	l.d.hub.Emit(progress.Event{
+	e := progress.Event{
 		Time: p.Time, Agent: p.Agent + "@" + host, Op: progress.Op(p.Op), Step: p.Step,
 		Status: progress.Status(p.Status), Msg: p.Msg, Elapsed: time.Duration(p.ElapsedMS) * time.Millisecond,
-	})
+	}
+	if p.Bytes != nil {
+		e.Bytes = &progress.Bytes{Done: p.Bytes.Done, Total: p.Bytes.Total}
+	}
+	l.d.hub.Emit(e)
 }
 
 // Control is the dialing host's user opening one of our agents' sessions,

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -44,11 +43,11 @@ func ListModels(ctx context.Context, o Options, name string) ([]harness.Model, e
 	o.fill()
 	ctx, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, in.ListModels.Args...)
+	cmd := proc.CommandContext(ctx, bin, in.ListModels.Args...)
 	cmd.Dir = o.User
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := proc.Hide(cmd).Run(); err != nil {
+	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("%s didn't list its models within %s", in.Label, listTimeout)
 		}

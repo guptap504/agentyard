@@ -174,6 +174,36 @@ func TestITPiHostReuse(t *testing.T) {
 	})
 }
 
+// TestITPiHostReuseKey: an OpenAI key the host pi keeps (a command in its
+// auth.json, run by the real shell) is found as the daemon finds it,
+// projected, and given to the real pi as its openai entry's placeholder,
+// which pi sends as its key.
+func TestITPiHostReuseKey(t *testing.T) {
+	it := startIT(t, "reuse-key", mockmodel.Script{Default: mockmodel.Say("mock reply")})
+	if err := it.b.Up(it.name); err != nil {
+		t.Fatal(err)
+	}
+	it.waitState(state.Idle, 90*time.Second)
+	it.typeIn("ping-key")
+	r := it.wait(func(r mockmodel.Request) bool { return strings.Contains(r.UserText, "ping-key") }, 60*time.Second)
+	if !r.Auth.Is("sk-"+smph) || r.Auth.Scheme != "Bearer" {
+		t.Errorf("auth %+v: want the placeholder as the OpenAI key", r.Auth)
+	}
+	it.waitState(state.Idle, 60*time.Second)
+	b, _ := os.ReadFile(filepath.Join(it.home, "secrets", pi.TokenFile))
+	if strings.TrimSpace(string(b)) != "sk-proj-FAKE-host-key-not-real" {
+		t.Errorf("projected %d bytes, not the host key", len(b))
+	}
+	filepath.Walk(it.state, func(path string, fi os.FileInfo, err error) error {
+		if err == nil && fi.Mode().IsRegular() {
+			if b, _ := os.ReadFile(path); strings.Contains(string(b), "FAKE-host-key") {
+				t.Errorf("%s holds the key", path)
+			}
+		}
+		return nil
+	})
+}
+
 type itRun struct {
 	t           *testing.T
 	b           *broker.Broker
@@ -228,6 +258,7 @@ func startIT(t *testing.T, mode string, script mockmodel.Script) *itRun {
 	it.mm = mockmodel.New(script)
 	t.Cleanup(it.mm.Close)
 	auth := `auth: { pi: { api_key: "env:AGENTYARD_IT_PI_KEY" } }`
+	model, provider := "anthropic/claude-sonnet-5-5", "anthropic"
 	sources := map[string]creds.Source{}
 	if mode == "reuse" {
 		auth = `auth: { pi: { mode: reuse } }`
@@ -235,16 +266,27 @@ func startIT(t *testing.T, mode string, script mockmodel.Script) *itRun {
 		exp := time.Now().Add(6 * time.Hour).UnixMilli()
 		os.WriteFile(login, []byte(fmt.Sprintf(`{"anthropic":{"type":"oauth","access":"sk-ant-oat01-FAKE-host-login-not-real","refresh":"sk-ant-ort01-FAKE-refresh","expires":%d}}`, exp)), 0o600)
 		sources[pi.Name] = creds.File{Path: login, Host: pi.Adapter{}.Auth().Host}
+	} else if mode == "reuse-key" {
+		auth, model, provider = `auth: { pi: { mode: reuse } }`, "openai/gpt-4.1", "openai"
+		// The host pi's own home: its auth.json keeps the key as a command.
+		hostHome := filepath.Join(home, "hosthome")
+		os.MkdirAll(filepath.Join(hostHome, ".pi", "agent"), 0o700)
+		os.WriteFile(filepath.Join(hostHome, ".pi", "agent", "auth.json"), []byte(`{"openai":{"type":"api_key","key":"!printf %s sk-proj-FAKE-host-key-not-real"}}`), 0o600)
+		h := &creds.Host{OS: runtime.GOOS, HomeDir: hostHome, Env: func(string) string { return "" }}
+		sources[pi.Name] = creds.OwnOn(pi.Adapter{}.Auth().Host, func(string) string { return "" }, creds.HostRunner, h)
+		check := &creds.HostLoginCheck{Sources: sources, Home: home}
+		spec.SetHostMeta(check.Meta)
+		t.Cleanup(func() { spec.SetHostMeta(nil) })
 	} else {
 		t.Setenv("AGENTYARD_IT_PI_KEY", "sk-ant-api03-fake-key-for-the-it")
 	}
 	mesh, err := config.ParseMesh("mesh.yaml", []byte(fmt.Sprintf(`projects:
-  %s: { path: %s, harness: pi, isolation: none, permissions: skip, model: anthropic/claude-sonnet-5-5, instructions: "AGENTYARD-IT-INSTRUCTIONS: answer tersely.", %s }
+  %s: { path: %s, harness: pi, isolation: none, permissions: skip, model: %s, instructions: "AGENTYARD-IT-INSTRUCTIONS: answer tersely.", %s }
   %s: { path: %s, isolation: none, approval_required: true }
 peers:
   %s: [%s]
   %s: [%s]
-`, it.name, ws, auth, it.lead, ws2, it.name, it.lead, it.lead, it.name)), os.Getenv("HOME"))
+`, it.name, ws, model, auth, it.lead, ws2, it.name, it.lead, it.lead, it.name)), os.Getenv("HOME"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +298,7 @@ peers:
 	// agentyard leaves it alone.
 	it.state = s.StateDir(home)
 	os.MkdirAll(pi.ConfigDir(it.state), 0o700)
-	os.WriteFile(filepath.Join(pi.ConfigDir(it.state), "models.json"), []byte(fmt.Sprintf(`{"providers":{"anthropic":{"baseUrl":%q}}}`, it.mm.URL())), 0o600)
+	os.WriteFile(filepath.Join(pi.ConfigDir(it.state), "models.json"), []byte(fmt.Sprintf(`{"providers":{%q:{"baseUrl":%q}}}`, provider, it.mm.URL()+map[string]string{"openai": "/v1"}[provider])), 0o600)
 
 	rx := startITRex(t)
 	aud, err := audit.Open(filepath.Join(home, "audit.db"))

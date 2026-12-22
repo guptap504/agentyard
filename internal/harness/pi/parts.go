@@ -80,7 +80,7 @@ func (Adapter) Auth() harness.Auth {
 				NoHostLogin: "no pi login to reuse here (%s): log in once in the agent's window (/login in pi)",
 				Notice:      "the host pi Anthropic login expires at %s and couldn't be renewed: run pi on the host once, or set an api_key",
 			},
-			Detail: map[string]any{"harness": Name, "provider": providers[0].ID},
+			Detail: map[string]any{"harness": Name},
 		},
 	}
 }

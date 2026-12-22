@@ -103,8 +103,8 @@ func (pr *Projector) Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) err
 			}
 			rep.OK(progress.StepCreds, fmt.Sprintf("API key from config (%s), swapped in on egress to %s", s.Auth.APIKey, hosts),
 				map[string]any{"kind": "api_key", "ref": s.Auth.APIKey.String(), "hosts": c.Hosts})
-		case pr.hostLogin(c.File) != nil:
-			if err := pr.reuse(ctx, pr.hostLogin(c.File), c, hosts); err != nil {
+		case pr.hostLogin(c) != nil:
+			if err := pr.reuse(ctx, pr.hostLogin(c), c, hosts); err != nil {
 				return err
 			}
 		default:
@@ -149,10 +149,14 @@ func loginText(name string) string {
 	return ""
 }
 
-// hostLogin is the harness whose projected login file is file (nil: none).
-func (pr *Projector) hostLogin(file string) harness.Adapter {
+// hostLogin is the harness whose projected login file c binds (its
+// account's, for a harness with one per account; nil: none).
+func (pr *Projector) hostLogin(c spec.Credential) harness.Adapter {
+	if c.Account != "" && !ValidAccount(c.Account) {
+		return nil
+	}
 	for _, a := range harness.All() {
-		if a.Auth().Host != nil && file == StoreOf(pr.Home, a).Token {
+		if a.Auth().Host != nil && c.File == StoreFor(pr.Home, a, c.Account).Token {
 			return a
 		}
 	}
@@ -171,6 +175,11 @@ func (pr *Projector) reuse(ctx context.Context, a harness.Adapter, c spec.Creden
 	}
 	r := RefresherFor(a, src, pr.Home)
 	r.Now = pr.Now
+	if c.Account != "" {
+		st := StoreFor(pr.Home, a, c.Account)
+		r.Store, r.Accounts = &st, false
+		ctx = WithAccount(ctx, c.Account)
+	}
 	st, err := r.Check(ctx)
 	if err != nil {
 		return fmt.Errorf(t.NoReuse, err)
@@ -178,6 +187,13 @@ func (pr *Projector) reuse(ctx context.Context, a harness.Adapter, c spec.Creden
 	msg := t.Reusing
 	detail := map[string]any{"kind": "host_login", "hosts": c.Hosts, "refreshed": st.Refreshed}
 	maps.Copy(detail, h.Detail)
+	if c.Account != "" {
+		detail["account"] = c.Account
+		if m, ok, err := ReadMetaAt(*r.Store); err == nil && ok && h.Describe != nil {
+			// Which of the host's logins it is: never a secret.
+			msg = h.Describe(m)
+		}
+	}
 	renew := t.Renew
 	switch {
 	case st.Via != "" && t.Forwarded != "":

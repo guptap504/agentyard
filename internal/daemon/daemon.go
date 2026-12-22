@@ -287,6 +287,9 @@ func Run(ctx context.Context, o Options) error {
 		bcfg.HostExe, spec.HostLauncher = exe, exe
 	}
 	bcfg.UserHome, bcfg.HostUser = o.UserHome, setupUser()
+	// A harness whose host keeps one login per account (provider): the
+	// plan picks the agent's from their non-secret fields.
+	bcfg.HostLogins = creds.HostLoginsOf(srcs)
 	// An unisolated Claude uses the account's own login when it has one
 	// (on macOS, Claude's Keychain item, assumed); otherwise the daemon's
 	// reused or forwarded one goes in through the swap proxy.
@@ -455,7 +458,7 @@ func Run(ctx context.Context, o Options) error {
 			lg.Warn("the credential swap proxy didn't start: agents still running from before can't reach their APIs until one starts", "error", err.Error())
 		}
 		for _, a := range harness.All() {
-			if a.Auth().Host != nil && slices.Contains(ids, filepath.Base(creds.StoreOf(o.Dir, a).Token)) {
+			if a.Auth().Host != nil && creds.HoldsLogin(ids, o.Dir, a) {
 				d.ensureRefreshFor(a.Info().Name, true) // a forwarded or reused login, kept fresh for them
 			}
 		}
@@ -856,7 +859,7 @@ func (d *Daemon) Info() control.DaemonInfo {
 	rexInfo := d.RexInfo()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.rexAddr, RexServer: rexInfo, Login: d.logins[harness.DefaultName()], Logins: d.otherLogins(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
+	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.rexAddr, RexServer: rexInfo, Login: d.logins[harness.DefaultName()], Logins: d.otherLogins(), Reused: d.reused(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
 }
 
 // ResetAgent forgets the agent's tasks before `agentyard reset` wipes its
@@ -1135,6 +1138,25 @@ func setupUser() string {
 		return u.Username
 	}
 	return "this user"
+}
+
+// reused says which host logins agents reuse, for each harness with a
+// refresh loop that keeps several (creds.Reused). Callers hold mu.
+func (d *Daemon) reused() map[string][]string {
+	var out map[string][]string
+	for name := range d.logins {
+		a, ok := harness.Get(name)
+		if !ok {
+			continue
+		}
+		if ls := creds.Reused(d.o.Dir, a, time.Now()); len(ls) > 0 {
+			if out == nil {
+				out = map[string][]string{}
+			}
+			out[name] = ls
+		}
+	}
+	return out
 }
 
 // otherLogins are the projected logins' expiries but the default

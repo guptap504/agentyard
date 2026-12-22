@@ -110,19 +110,51 @@ func TestLaunch(t *testing.T) {
 	}
 }
 
-// A provider agentyard can't hand a key to logs in inside the agent, with
-// its sign-in hosts; a model without a provider is the default one's.
+// The model's provider picks the host login reused: a sign-in's hosts and
+// paths, or the key's; a provider agentyard doesn't know logs in inside
+// the agent; a model naming none takes the host's first usable login.
 func TestProviders(t *testing.T) {
 	in := input(t, harness.IsolationVM)
+	in.Auth.HostLogins = func() ([]harness.LoginMeta, error) {
+		return []harness.LoginMeta{
+			{AuthMethod: "anthropic", TokenType: "oauth", Fields: map[string]any{"method": "oauth", "unusable": "no Pro/Max sign-in"}},
+			{AuthMethod: "github-copilot", TokenType: "oauth", Fields: map[string]any{"method": "device"}},
+			{AuthMethod: "groq", TokenType: "key"},
+		}, nil
+	}
 	in.Model = "github-copilot/gpt-5"
 	c, _ := Adapter{}.Configure(in)
-	if c.AuthMode != harness.AuthLogin || len(c.Credentials) != 0 || !slices.Contains(c.Egress, "api.githubcopilot.com") || !strings.Contains(c.AuthNote, "logs in inside the agent") {
-		t.Errorf("copilot: %s %q %+v %v", c.AuthMode, c.AuthNote, c.Credentials, c.Egress)
+	if c.AuthMode != harness.AuthReuse || len(c.Credentials) != 1 || !slices.Contains(c.Egress, "api.githubcopilot.com") || slices.Contains(c.Egress, "github.com") {
+		t.Fatalf("copilot: %s %q %+v %v", c.AuthMode, c.AuthNote, c.Credentials, c.Egress)
 	}
-	in.Model = "openai/gpt-5.5"
+	cr := c.Credentials[0]
+	if cr.Account != "github-copilot" || cr.Env != tokenEnv || !strings.HasSuffix(cr.File, TokenFile+".github-copilot") || !slices.Equal(cr.Paths["api.github.com"], []string{"/copilot_internal"}) || !cr.HostLogin {
+		t.Errorf("copilot credential %+v", cr)
+	}
+	in.Model = "openai/gpt-5.5" // no host login of OpenAI's: its key, and the start says what the host has
 	c, _ = Adapter{}.Configure(in)
-	if c.AuthMode != harness.AuthReuse || c.Credentials[0].Env != "OPENAI_API_KEY" || !slices.Equal(c.Egress, []string{"api.openai.com"}) {
+	if c.AuthMode != harness.AuthReuse || c.Credentials[0].Account != "openai" || !slices.Equal(c.Egress, []string{"api.openai.com"}) {
 		t.Errorf("openai: %s %+v %v", c.AuthMode, c.Credentials, c.Egress)
+	}
+	in.Model = "" // the first usable: Anthropic's sign-in can't be used, Copilot's comes next
+	c, _ = Adapter{}.Configure(in)
+	if c.Credentials[0].Account != "github-copilot" {
+		t.Errorf("default: %+v", c.Credentials)
+	}
+	in.Model = "someone/x"
+	c, _ = Adapter{}.Configure(in)
+	if c.AuthMode != harness.AuthLogin || len(c.Credentials) != 0 || !strings.Contains(c.AuthNote, "logs in inside the agent") {
+		t.Errorf("unknown: %s %q", c.AuthMode, c.AuthNote)
+	}
+	in.Model = "groq/llama"
+	c, _ = Adapter{}.Configure(in)
+	if !slices.Equal(c.Egress, []string{"api.groq.com"}) || c.Credentials[0].Prefix != "" {
+		t.Errorf("groq in a VM (smolvm's placeholders have no prefix): %v %+v", c.Egress, c.Credentials)
+	}
+	in.Isolation = harness.IsolationNone
+	c, _ = Adapter{}.Configure(in)
+	if c.Credentials[0].Prefix != "gsk_" || !c.Credentials[0].InEnvFile {
+		t.Errorf("groq unisolated: %+v", c.Credentials)
 	}
 	if ModelID("claude-opus-5-5") != "anthropic/claude-opus-5-5" || ModelID("") != "" || ModelID("openai/x") != "openai/x" {
 		t.Error("ModelID")
@@ -185,6 +217,9 @@ func TestTranslate(t *testing.T) {
 		{"session.execution.succeeded", `{}`, harness.TurnEnd, nil},
 		{"session.execution.interrupted", `{}`, harness.Interrupted, nil},
 		{"session.execution.failed", `{"error":"ProviderAuthError"}`, harness.Error, func(e harness.Event) bool { return e.Error == "ProviderAuthError" }},
+		{"session.execution.failed", `{"error":"ProviderAuthError","reused":true}`, harness.Error, func(e harness.Event) bool { return e.Error == "ProviderAuthError: "+Refused }},
+		{"session.execution.failed", `{"error":"APIError: rate limited","reused":true}`, harness.Error, func(e harness.Event) bool { return e.Error == "APIError: rate limited" }},
+		{"start", `{"login":"failed: OpenCode didn't take the login"}`, harness.SessionStart, func(e harness.Event) bool { return strings.Contains(e.Error, "couldn't sign OpenCode in") }},
 		{"session.execution.succeeded", `{"sub":true}`, harness.TurnEnd, func(e harness.Event) bool { return e.Subagent }},
 		{"", `{"event":"prompt","text":"x"}`, harness.PromptSubmitted, nil},
 		{"something.new", `not json`, harness.Other, nil},
@@ -211,12 +246,13 @@ func TestPlugin(t *testing.T) {
 		`'/o/it'\''s/agentyard'`:      `["/o/it's/agentyard","guest","hook","--harness","opencode"]`,
 		"C:/Users/me/agentyard.exe":   `["C:/Users/me/agentyard.exe","guest","hook","--harness","opencode"]`,
 	} {
-		js, err := Plugin(exe)
-		if err != nil || !strings.Contains(js, "const HOOK = "+want+"\n") || !strings.Contains(js, `const SESSION = "`+SessionID+`"`) {
+		js, err := Plugin(exe, "/state/opencode/"+LoginRel, "/state/opencode/data/opencode/opencode.db")
+		if err != nil || !strings.Contains(js, "const HOOK = "+want+"\n") || !strings.Contains(js, `const SESSION = "`+SessionID+`"`) ||
+			!strings.Contains(js, `const LOGIN = "/state/opencode/config/agentyard-login.json"`) || !strings.Contains(js, `const LABEL = "agentyard"`) || strings.Contains(js, "__") {
 			t.Errorf("%s: %v\n%.400s", exe, err, js)
 		}
 	}
-	js, _ := Plugin("agentyard")
+	js, _ := Plugin("agentyard", "l", "d")
 	for _, ev := range PluginEvents {
 		if !strings.Contains(js, `"`+ev+`"`) {
 			t.Errorf("the plugin never reports %s", ev)
@@ -301,14 +337,6 @@ func TestRender(t *testing.T) {
 	if _, ok, _ := d.Read(InstructionsFile); ok {
 		t.Error("instructions kept")
 	}
-
-	// The reused key must be the planned provider's.
-	in.Model = "openai/gpt-5.5"
-	c, _ = Adapter{}.Configure(in)
-	if err := (Adapter{}).Render(d, c.Files, ri); err == nil || !strings.Contains(err.Error(), "is Anthropic's") ||
-		!strings.Contains(err.Error(), "own OpenAI API key with auth: { opencode: { api_key:") || !strings.Contains(err.Error(), "mode: login") {
-		t.Errorf("provider mismatch: %v", err)
-	}
 }
 
 // Permissions: default and allow ask before shell commands, edits and
@@ -377,39 +405,6 @@ func TestPermissions(t *testing.T) {
 	}
 }
 
-// A reused key of another provider than the model's is a plan warning
-// that says what to do; none when they match or nothing's projected.
-func TestOtherProviderWarning(t *testing.T) {
-	in := input(t, harness.IsolationVM)
-	in.Model = "openai/gpt-5.5"
-	for _, c := range []struct {
-		meta harness.LoginMeta
-		ok   bool
-		warn bool
-	}{
-		{harness.LoginMeta{AuthMethod: "anthropic"}, true, true},
-		{harness.LoginMeta{AuthMethod: "openai"}, true, false},
-		{harness.LoginMeta{}, false, false},
-	} {
-		in.Auth.HostMeta = func() (harness.LoginMeta, bool) { return c.meta, c.ok }
-		cfg, err := Adapter{}.Configure(in)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := len(cfg.Warnings) > 0; got != c.warn {
-			t.Errorf("%+v: warnings %q", c.meta, cfg.Warnings)
-		}
-		if c.warn && !strings.Contains(cfg.Warnings[0], "api_key: keychain:<service>") {
-			t.Errorf("warning doesn't say what to do: %q", cfg.Warnings[0])
-		}
-	}
-	in.Auth.Mode, in.Auth.APIKey = harness.AuthAPIKey, "keychain:openai"
-	in.Auth.HostMeta = func() (harness.LoginMeta, bool) { return harness.LoginMeta{AuthMethod: "anthropic"}, true }
-	if cfg, _ := (Adapter{}).Configure(in); len(cfg.Warnings) != 0 {
-		t.Errorf("api_key: %q", cfg.Warnings)
-	}
-}
-
 func credDB(t *testing.T, rows ...[3]any) string {
 	p := filepath.Join(t.TempDir(), "opencode.db")
 	db, err := sql.Open("sqlite", "file:"+p)
@@ -426,27 +421,6 @@ func credDB(t *testing.T, rows ...[3]any) string {
 		}
 	}
 	return p
-}
-
-// Only API keys are reused, Providers' order first; a sign-in never is.
-func TestReadLogin(t *testing.T) {
-	p := credDB(t,
-		[3]any{"openai", `{"type":"key","key":"sk-openai-real"}`, 1},
-		[3]any{"github-copilot", `{"type":"oauth","refresh":"gho_secret","access":"gho_secret","expires":0}`, 1},
-		[3]any{"anthropic", `{"type":"key","key":"sk-ant-old"}`, 0},
-		[3]any{"anthropic", `{"type":"key","key":"sk-ant-active"}`, 1},
-	)
-	l, err := ReadLogin(p)
-	if err != nil || l.AccessToken != "sk-ant-active" || l.AuthMethod != "anthropic" || l.ExpiresAt != 0 {
-		t.Fatalf("%v %v %q", l, err, l.AuthMethod)
-	}
-	l, err = ReadLogin(credDB(t, [3]any{"github-copilot", `{"type":"oauth","refresh":"gho_secret","access":"gho_secret","expires":0}`, 1}))
-	if !errors.Is(err, harness.ErrNoLogin) || l.AccessToken != "" || strings.Contains(fmt.Sprint(err), "gho_") {
-		t.Errorf("sign-in only: %v %v", l, err)
-	}
-	if _, err := ReadLogin(filepath.Join(t.TempDir(), "none.db")); !errors.Is(err, harness.ErrNoLogin) {
-		t.Errorf("no db: %v", err)
-	}
 }
 
 func TestHasConversation(t *testing.T) {
@@ -516,5 +490,42 @@ func TestContext(t *testing.T) {
 	m, _ := parseProjectMCP([]byte(`{"mcp":{"servers":{"b":{"type":"remote","url":"https://x"},"a":{"type":"local","command":["npx","-y","x"]}}}}`))
 	if len(m) != 2 || m[0].Name != "a" || m[0].Command[0] != "npx" || m[1].URL != "https://x" {
 		t.Errorf("project mcp %+v", m)
+	}
+}
+
+// Unisolated, every dir OpenCode keeps things in is the agent's own,
+// under its state dir: data (its database: sessions and logins), state,
+// cache (OpenCode reads XDG_* on every OS, Windows too) and config
+// (OPENCODE_CONFIG_DIR; XDG_CONFIG_HOME stays the user's, for git's own
+// config). An agent whose dirs would be the user's doesn't start.
+func TestUnisolatedDirs(t *testing.T) {
+	in := input(t, harness.IsolationNone)
+	in.UserHome = t.TempDir()
+	in.HostBinary = filepath.Join(t.TempDir(), "opencode")
+	c, err := Adapter{}.Configure(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vars := map[string]string{}
+	for _, e := range c.Env {
+		k, v, _ := strings.Cut(e, "=")
+		vars[k] = v
+	}
+	for _, k := range []string{"XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", ConfigDirEnv} {
+		v := vars[k]
+		if v == "" || !strings.HasPrefix(v, in.StateDir+string(filepath.Separator)) {
+			t.Errorf("%s = %q, not under %s", k, v, in.StateDir)
+		}
+		if !slices.Contains(c.Launch.Keep, k) {
+			t.Errorf("%s isn't kept", k)
+		}
+	}
+	if _, ok := vars["XDG_CONFIG_HOME"]; ok {
+		t.Error("XDG_CONFIG_HOME set")
+	}
+	// An OpenCode home whose state dir is the user's ~/.local/state.
+	in.UserHome = t.TempDir()
+	if err := ownDirs(in, filepath.Join(in.UserHome, ".local")); err == nil || !strings.Contains(err.Error(), "user's own") {
+		t.Errorf("the user's dirs: %v", err)
 	}
 }

@@ -198,6 +198,11 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage, home string) {
 		if !d.Login.IsZero() {
 			fmt.Fprintf(w, "login:  host %s token %s; %s\n", loginHarness().Info().Short, creds.ExpiryText(d.Login, time.Now()), loginHarness().Auth().Host.Text.Renew)
 		}
+		for _, name := range slices.Sorted(maps.Keys(d.Reused)) {
+			for _, l := range d.Reused[name] {
+				fmt.Fprintf(w, "login:  %s\n", l)
+			}
+		}
 		if d.Notice != "" {
 			fmt.Fprintf(w, "notice: %s\n", d.Notice)
 		}

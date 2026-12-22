@@ -3,117 +3,79 @@ package opencode
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/creds/sqlitedb"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/screen/vt"
 )
 
 // --- Auth ---
 
-// OpenCode keeps its logins in its database, $XDG_DATA_HOME/opencode/
-// opencode.db (~/.local/share/opencode on every OS, Windows included), in
-// the credential table: one row per account, its value JSON in plain
-// text ({type: key, key} for an API key; {type: oauth, refresh, access,
-// expires} for a sign-in). There's no Keychain item.
-//
-// agentyard reuses only API keys (Providers): header tokens that never
-// refresh, so the agent holds a placeholder and the key is swapped in on
-// egress. An OAuth login is never decoded: its refresh token rotates, and
-// a copy would log the host out. Those providers log in inside the agent.
+// Logins are per provider (login.go has where each OpenCode version keeps
+// them). agentyard reuses any login the host's own OpenCode has, of every
+// provider it knows (providers.go): an API key, or a sign-in (OAuth:
+// ChatGPT, GitHub Copilot, OpenCode Zen, xAI, a Google AI plan). Each is
+// projected on its own (<home>/secrets/opencode-access-token.<provider>:
+// the access token or key only, never the refresh token), so agents of
+// different providers on one machine each reuse theirs. The agent's own
+// OpenCode signs in through agentyard's plugin with the same credential
+// shape and a placeholder: no refresh token, an expiry far ahead, so it
+// never refreshes; the daemon swaps the host's current token in on
+// requests to that provider's hosts (and paths) only. The host's OpenCode
+// refreshes its sign-ins when it's used, and the daemon re-reads them
+// before their expiry; agentyard never refreshes one itself.
 const (
-	LoginFile    = ".local/share/opencode/opencode.db"
+	// LoginFile is the host OpenCode's data dir (its logins are in
+	// opencode.db there, or auth.json for 1.x).
+	LoginFile    = dataRel
 	EnvLoginFile = "AGENTYARD_OPENCODE_LOGIN_FILE"
 )
 
+// Margin is how long before a sign-in's expiry the daemon reads the host's
+// store again.
+const Margin = 15 * time.Minute
+
 func (Adapter) Auth() harness.Auth {
-	var hosts []string
-	for _, p := range Providers {
-		hosts = append(hosts, p.Hosts...)
-	}
 	return harness.Auth{
 		KeyFile:   KeyFile,
 		KeyHint:   "keychain:anthropic-key",
 		Modes:     []string{harness.AuthReuse, harness.AuthAPIKey, harness.AuthLogin},
 		Default:   harness.AuthReuse,
-		SwapHosts: hosts,
+		SwapHosts: allHosts(),
 		Host: &harness.HostLogin{
-			RefreshFor: []string{harness.AuthReuse},
-			Token:      TokenFile,
-			File:       LoginFile,
-			EnvFile:    EnvLoginFile,
-			Parse:      ParseCredential,
-			ReadPath:   ReadLogin,
-			ParseDev:   ReadLogin,
+			RefreshFor:  []string{harness.AuthReuse},
+			Token:       TokenFile,
+			File:        LoginFile,
+			EnvFile:     EnvLoginFile,
+			Parse:       parseBytes,
+			Accounts:    Accounts,
+			ReadAccount: ReadAccount,
+			Describe:    Describe,
+			Margin:      Margin,
 			Text: harness.LoginText{
-				Reusing:     "reusing the host OpenCode's API key",
-				Renew:       "an API key: it doesn't expire, and a new one in the host's OpenCode is picked up within minutes",
+				Reusing:     "reusing the host OpenCode's login",
+				Renew:       "renewed whenever you use opencode on the host",
+				Stale:       "it expires soon and the host's OpenCode hasn't renewed it: use opencode on the host once (it renews its sign-ins as it runs), or set an api_key",
 				NoReuse:     "%w; or set auth: { opencode: { api_key: keychain:<service> } }, or { mode: login } to sign in inside the agent",
 				NoSource:    "%w: no OpenCode source configured",
-				FileHint:    " (add a provider's API key with opencode auth login on this machine)",
+				FileHint:    " (sign in with opencode auth login on this machine)",
 				Login:       "login mode: nothing projected; sign in once in the agent's window (/connect in OpenCode), and the login is kept in its state dir",
-				NoHostLogin: "no OpenCode API key to reuse here (%s): sign in once in the agent's window (/connect), or set an api_key",
-				Notice:      "the host OpenCode's API key is gone (%s): add it again with opencode auth login, or set an api_key",
+				NoHostLogin: "no OpenCode login to reuse here (%s): sign in once in the agent's window (/connect), or set an api_key",
+				Notice:      "a host OpenCode sign-in agents reuse expires at %s and the host's OpenCode hasn't renewed it: use opencode on the host once, or set an api_key",
 			},
 			Detail: map[string]any{"harness": Name},
 		},
 	}
 }
 
-// ParseCredential reads one credential value, as OpenCode stores it and
-// `opencode auth export` writes it: {"type": "key", "key": …}, with the
-// provider as "provider" (an export's entry) when it says. Only an API
-// key is taken.
-func ParseCredential(b []byte) (harness.Login, error) {
-	var v struct {
-		Type     string `json:"type"`
-		Key      string `json:"key"`
-		Provider string `json:"provider"`
-	}
-	if err := json.Unmarshal(bytes.TrimSpace(b), &v); err != nil {
-		// json's errors quote at most a character, never the input.
-		return harness.Login{}, fmt.Errorf("the OpenCode credential isn't the expected JSON: %v", err)
-	}
-	if v.Type != "key" || v.Key == "" {
-		return harness.Login{}, fmt.Errorf("%w: the OpenCode credential isn't an API key (agentyard never copies a sign-in, which refreshes)", harness.ErrNoLogin)
-	}
-	return harness.Login{AccessToken: v.Key, LoginMeta: harness.LoginMeta{AuthMethod: v.Provider, TokenType: "key"}}, nil
-}
-
-// ReadLogin reads the host's OpenCode database at path and returns the API
-// key of the first provider in Providers that has one (its active
-// account, else its newest), with the provider as AuthMethod. Sign-ins
-// are skipped unread past their type.
-func ReadLogin(path string) (harness.Login, error) {
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return harness.Login{}, fmt.Errorf("%w: no %s", harness.ErrNoLogin, path)
-	}
-	rows, err := sqlitedb.Query(path, sqlitedb.Options{},
-		"SELECT integration_id, value FROM credential ORDER BY COALESCE(active, 0) DESC, time_updated DESC")
-	if err != nil {
-		return harness.Login{}, fmt.Errorf("reading the host's OpenCode logins (%s): %v", path, err)
-	}
-	for _, p := range Providers {
-		for _, r := range rows {
-			if r[0] != p.ID {
-				continue
-			}
-			l, err := ParseCredential([]byte(r[1]))
-			if err != nil {
-				continue // a sign-in: never reused
-			}
-			l.AuthMethod = p.ID
-			return l, nil
-		}
-	}
-	return harness.Login{}, fmt.Errorf("%w: the host's OpenCode has no %s API key (only API keys are reused; a sign-in logs in inside the agent)", harness.ErrNoLogin, providerLabels())
+// parseBytes is HostLogin.Parse: OpenCode's logins are read from its data
+// dir by account (ReadAccount), never as one blob.
+func parseBytes([]byte) (harness.Login, error) {
+	return harness.Login{}, fmt.Errorf("%w: OpenCode keeps one login per provider: name it (an agent's model's provider)", harness.ErrNoLogin)
 }
 
 // --- Events ---
@@ -161,6 +123,24 @@ type hookInput struct {
 	Tool      string `json:"tool"`
 	Status    string `json:"status"`
 	Error     string `json:"error"`
+	Reused    bool   `json:"reused"` // the turn used the host login agentyard's plugin gave OpenCode
+	Login     string `json:"login"`  // start: how the plugin's sign-in went ("ok", "failed: …", "")
+}
+
+// Refused is added to a failed turn's error when the provider refused the
+// reused host login: the agent can't renew it (it has no refresh token,
+// and any refresh OpenCode tries fails without touching the host's).
+const Refused = "the provider refused the host login this agent reuses; agentyard never refreshes it here: use opencode on the host (it renews its own sign-in), or sign in there again"
+
+// authError reports whether a failed turn's error is about the login.
+func authError(e string) bool {
+	e = strings.ToLower(e)
+	for _, w := range []string{"auth", "401", "403", "unauthori", "forbidden", "refresh", "token", "credential", "expired"} {
+		if strings.Contains(e, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // Translate turns one plugin event (event from the command line, "" for
@@ -178,6 +158,11 @@ func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []ha
 	switch event {
 	case "start":
 		ev.Kind, ev.Source = harness.SessionStart, "startup"
+		if strings.HasPrefix(in.Login, "failed") {
+			// (Reason too: the broker audits a start's and an error's.)
+			ev.Error = "agentyard's plugin couldn't sign OpenCode in with the reused host login (" + in.Login + ")"
+			ev.Reason = ev.Error
+		}
 	case "prompt":
 		ev.Kind, ev.Prompt = harness.PromptSubmitted, in.Text
 	case "session.execution.started":
@@ -201,6 +186,10 @@ func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []ha
 		ev.Kind = harness.Interrupted
 	case "session.execution.failed":
 		ev.Kind, ev.Error = harness.Error, in.Error
+		if in.Reused && authError(in.Error) {
+			ev.Error += ": " + Refused
+			ev.Reason = ev.Error
+		}
 	}
 	return event, raw, []harness.Event{ev}
 }
@@ -235,7 +224,7 @@ func (Adapter) Status() harness.Status {
 			FirstRunHint:    "agentyard attach %s and finish it there; the agent is ready as soon as OpenCode shows its input box",
 			ResumeHint:      "opencode --session <id> (the agent's own is " + SessionID + "), or /sessions in its window",
 			Asks:            "OpenCode asks before shell commands and edits",
-			NoLoginHint:     "add a provider's API key to OpenCode on the host (opencode auth login; agentyard reuses it), set auth: { opencode: { api_key: keychain:<service> } }, or sign in inside the agent (/connect)",
+			NoLoginHint:     "sign in to the model's provider in OpenCode on the host, with a key or an account (opencode auth login; agentyard reuses it), set auth: { opencode: { api_key: keychain:<service> } }, or sign in inside the agent (/connect)",
 			AuthBlocked:     "blocked: OpenCode has no login for its provider yet",
 			AuthBlockedHint: "agentyard open %s and sign in once with /connect (the login is kept in its state dir), or set auth: { opencode: { api_key: keychain:<service> } }",
 		},

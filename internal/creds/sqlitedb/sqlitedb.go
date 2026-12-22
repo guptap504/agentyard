@@ -8,9 +8,11 @@ package sqlitedb
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/url"
 	"path/filepath"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 )
@@ -22,12 +24,37 @@ type Options struct {
 	// (a sandbox's, through a shared folder, whose locks the host doesn't
 	// see). What's only in the log isn't seen.
 	Immutable bool
+	// BusyTimeout is how long a read waits for another program's write
+	// lock (default 2 s); past it the error is ErrBusy.
+	BusyTimeout time.Duration
+}
+
+// ErrBusy means the database stayed locked by another program (its
+// writer) past the busy timeout: distinct from a missing table or row,
+// so a caller can say the store is busy rather than empty.
+var ErrBusy = errors.New("the database is locked by another program")
+
+// classify wraps SQLite's busy and locked errors in ErrBusy.
+func classify(err error) error {
+	if err == nil {
+		return nil
+	}
+	s := err.Error()
+	if strings.Contains(s, "SQLITE_BUSY") || strings.Contains(s, "SQLITE_LOCKED") || strings.Contains(s, "database is locked") || strings.Contains(s, "database table is locked") {
+		return fmt.Errorf("%w (%v)", ErrBusy, err)
+	}
+	return err
 }
 
 // Query runs one read-only query on the database at path and returns its
 // rows, each column as text (NULL as ""). A missing file is an error
 // (fs.ErrNotExist): it's never created.
 func Query(path string, o Options, query string, args ...any) ([][]string, error) {
+	rows, err := query1(path, o, query, args...)
+	return rows, classify(err)
+}
+
+func query1(path string, o Options, query string, args ...any) ([][]string, error) {
 	if path == "" {
 		return nil, errors.New("sqlitedb: no path")
 	}
@@ -36,7 +63,11 @@ func Query(path string, o Options, query string, args ...any) ([][]string, error
 	if o.Immutable {
 		q.Set("immutable", "1")
 	}
-	q.Add("_pragma", "busy_timeout(2000)")
+	wait := o.BusyTimeout
+	if wait <= 0 {
+		wait = 2 * time.Second
+	}
+	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", wait.Milliseconds()))
 	q.Add("_pragma", "query_only(1)")
 	db, err := sql.Open("sqlite", "file:"+escape(path)+"?"+q.Encode())
 	if err != nil {

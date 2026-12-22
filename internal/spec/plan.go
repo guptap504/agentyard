@@ -38,6 +38,10 @@ type Env struct {
 	// projected for a harness (ok false: none), for the plan's warnings;
 	// nil: not known here.
 	HostMeta func(harness string) (m harness.LoginMeta, ok bool)
+	// HostLogins lists the non-secret part of every host login of a
+	// harness that keeps one per account (harness.AuthInput.HostLogins);
+	// nil: not known here.
+	HostLogins func(harness string) ([]harness.LoginMeta, error)
 	// Isolation is the machine's sandbox: "" (smolvm), IsolationGVisor
 	// (Linux without a usable hypervisor), or IsolationNone, when it has
 	// none and agents run on the host, as the user (setup's SandboxNone;
@@ -285,6 +289,9 @@ type Credential struct {
 	// Paths limits the secret, on a host named here, to these paths and
 	// what's under them (harness.Credential.Paths).
 	Paths map[string][]string `json:"paths,omitempty"`
+	// Account is which of the harness's host logins it holds
+	// (harness.Credential.Account); "" for its one login.
+	Account string `json:"account,omitempty"`
 	// Warn is what the start warns about this binding: in a VM, that
 	// smolvm can't keep it to Paths.
 	Warn string `json:"warn,omitempty"`

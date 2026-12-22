@@ -204,9 +204,12 @@ type DaemonInfo struct {
 	Rex     string    `json:"rex"`           // the Rex server ("" = the default one)
 	Login   time.Time `json:"login_expires"` // the default harness's projected host login's expiry (zero if unknown)
 	// Logins are the other harnesses' projected host logins' expiries.
-	Logins    map[string]time.Time `json:"logins,omitempty"`
-	Notice    string               `json:"notice,omitempty"`     // e.g. "run claude on the host once" (§11 decision 6)
-	LastError string               `json:"last_error,omitempty"` // the last credentials check error
+	Logins map[string]time.Time `json:"logins,omitempty"`
+	// Reused says, per harness with several host logins, which of them
+	// agents reuse now (provider and kind, never a secret), one line each.
+	Reused    map[string][]string `json:"reused,omitempty"`
+	Notice    string              `json:"notice,omitempty"`     // e.g. "run claude on the host once" (§11 decision 6)
+	LastError string              `json:"last_error,omitempty"` // the last credentials check error
 	// MeshError is why the last edit of mesh.yaml (or a repo's
 	// .agentyard.yaml) didn't load: the daemon runs on the last good one.
 	MeshError string `json:"mesh_error,omitempty"`

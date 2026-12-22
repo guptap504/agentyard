@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
 )
@@ -193,4 +194,32 @@ func OwnLogins(getenv func(string) string, goos, userHome string) func(harness s
 		}
 		return AccountsOf(context.Background(), Own(a.Auth().Host, getenv, HostRunner, goos, userHome))
 	}
+}
+
+// Reused says which of a's host logins are projected now, one line each:
+// which login it is (HostLogin.Describe: provider and kind, never a
+// secret) and when its token expires. Nil for a harness without Describe
+// (its one login is the status's own line).
+func Reused(home string, a harness.Adapter, now time.Time) []string {
+	h := a.Auth().Host
+	if h == nil || h.Describe == nil {
+		return nil
+	}
+	stores := []Store{StoreOf(home, a)}
+	if h.ReadAccount != nil {
+		stores = accountStores(stores[0])
+	}
+	var out []string
+	for _, st := range stores {
+		m, ok, err := ReadMetaAt(st)
+		if err != nil || !ok {
+			continue
+		}
+		line := h.Describe(m)
+		if !m.Expires().IsZero() {
+			line += ", token " + ExpiryText(m.Expires(), now)
+		}
+		out = append(out, line)
+	}
+	return out
 }

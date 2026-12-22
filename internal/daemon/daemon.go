@@ -734,7 +734,7 @@ func (d *Daemon) Info() control.DaemonInfo {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.o.RexServer, Login: d.logins[harness.DefaultName()], Logins: d.otherLogins(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
+	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.o.RexServer, Login: d.logins[harness.DefaultName()], Logins: d.otherLogins(), Reused: d.reused(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
 }
 
 // ResetAgent forgets the agent's tasks before `agentyard reset` wipes its
@@ -1008,6 +1008,25 @@ func setupUser() string {
 		return u.Username
 	}
 	return "this user"
+}
+
+// reused says which host logins agents reuse, for each harness with a
+// refresh loop that keeps several (creds.Reused). Callers hold mu.
+func (d *Daemon) reused() map[string][]string {
+	var out map[string][]string
+	for name := range d.logins {
+		a, ok := harness.Get(name)
+		if !ok {
+			continue
+		}
+		if ls := creds.Reused(d.o.Dir, a, time.Now()); len(ls) > 0 {
+			if out == nil {
+				out = map[string][]string{}
+			}
+			out[name] = ls
+		}
+	}
+	return out
 }
 
 // otherLogins are the projected logins' expiries but the default

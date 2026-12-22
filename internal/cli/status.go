@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/guptap504/agentyard/internal/buildid"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -189,6 +190,11 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage, home string) {
 		fmt.Fprintf(w, "daemon: running (pid %d, up %s, rex %s)\n", d.PID, time.Since(d.Started).Round(time.Second), rex)
 		if !d.Login.IsZero() {
 			fmt.Fprintf(w, "login:  host %s token %s; %s\n", loginHarness().Info().Short, creds.ExpiryText(d.Login, time.Now()), loginHarness().Auth().Host.Text.Renew)
+		}
+		for _, name := range slices.Sorted(maps.Keys(d.Reused)) {
+			for _, l := range d.Reused[name] {
+				fmt.Fprintf(w, "login:  %s\n", l)
+			}
 		}
 		if d.Notice != "" {
 			fmt.Fprintf(w, "notice: %s\n", d.Notice)

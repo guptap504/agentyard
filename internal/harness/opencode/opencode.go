@@ -29,12 +29,12 @@
 // creates with that id), so a resume is never a guess.
 //
 // Logins are per provider. A sandbox (and an unisolated agent, through
-// the daemon's swap proxy) only ever holds a placeholder of the
-// provider's key in its env var: with an api_key, the key mesh.yaml
-// names; with reuse (the default), the key the host's own OpenCode keeps
-// in its opencode.db for that provider (Anthropic or OpenAI API keys:
-// header tokens that never refresh). A refreshing OAuth login is never
-// copied: those providers log in inside the agent (login mode).
+// the daemon's swap proxy) only ever holds placeholders: with an api_key,
+// in the provider's key variable, the key mesh.yaml names; with reuse
+// (the default), in the agent's own OpenCode login, whatever login the
+// host's own OpenCode has for that provider: an API key or a sign-in
+// (parts.go, login.go, providers.go). A sign-in's refresh token never
+// leaves the host.
 package opencode
 
 import (
@@ -133,6 +133,10 @@ func DB(stateDir string) string {
 
 // Rendered files, relative to the OpenCode home.
 const (
+	// LoginRel is the login agentyard's plugin signs OpenCode in with at
+	// its start (reuse): the reused login's placeholder, never a secret.
+	LoginRel = "config/agentyard-login.json"
+
 	ConfigFile       = "config/opencode.json"
 	PluginFile       = "config/plugins/agentyard.js"
 	InstructionsFile = "config/AGENTS.md"
@@ -158,35 +162,18 @@ var Env = []string{
 // harness is opencode.
 const HarnessEnv = "AGENTYARD_HARNESS=" + Name
 
-// Provider is one of OpenCode's model providers whose key agentyard can
-// hand over as a placeholder: a header token that never refreshes.
-type Provider struct {
-	ID     string   // OpenCode's provider id ("anthropic")
-	Env    string   // the variable OpenCode reads its key from
-	Hosts  []string // where its key may go
-	Prefix string   // the start of a real key, for a placeholder that looks like one
-	Label  string
-}
-
-// Providers are the providers agentyard hands keys to, the default first.
-var Providers = []Provider{
-	{ID: "anthropic", Env: "ANTHROPIC_API_KEY", Hosts: []string{"api.anthropic.com"}, Prefix: "sk-ant-api03-", Label: "Anthropic"},
-	{ID: "openai", Env: "OPENAI_API_KEY", Hosts: []string{"api.openai.com"}, Prefix: "sk-proj-", Label: "OpenAI"},
-}
-
-// ProviderOf is the provider of model ("provider/model"; no provider: the
-// default one), and whether agentyard knows it.
+// ProviderOf is the provider of model ("provider/model"; a bare model is
+// the default provider's), and whether agentyard knows it. An empty model
+// names none: ("", false).
 func ProviderOf(model string) (Provider, bool) {
+	if model == "" {
+		return Provider{}, false
+	}
 	id, _, ok := strings.Cut(model, "/")
 	if !ok || id == "" {
 		return Providers[0], true
 	}
-	for _, p := range Providers {
-		if p.ID == id {
-			return p, true
-		}
-	}
-	return Provider{ID: id}, false
+	return providerByID(id)
 }
 
 // ModelID is model as OpenCode's config takes it: "provider/model", the
@@ -227,8 +214,11 @@ func (Adapter) Info() harness.Info {
 		"OPENCODE_CONFIG_CONTENT", "OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_CLAUDE_CODE",
 		"OPENCODE_DISABLE_FREE_MODELS", "AGENTYARD_OPENCODE_LOGIN_FILE", "ai.opencode/sessionID", "opencode.ai", "models.opencode.ai",
 		"anomalyco", TarMount, TokenFile, KeyFile, SessionID}
+	toks = append(toks, tokenEnv)
 	for _, p := range Providers {
-		toks = append(toks, p.Env)
+		if p.Env != "" && !slices.Contains(toks, p.Env) {
+			toks = append(toks, p.Env)
+		}
 	}
 	return harness.Info{
 		Name: Name, Label: "OpenCode", Short: "OpenCode", Binary: "opencode",
@@ -327,23 +317,27 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 	if in.Isolation == harness.IsolationNone {
 		// The harness's own data and state, not the user's (its sessions
 		// and logins): for the OpenCode process alone.
-		c.Env = append(c.Env, ConfigDirEnv+"="+cfgDir, "XDG_DATA_HOME="+joinHome(in, home, "data"), "XDG_STATE_HOME="+joinHome(in, home, "state"))
+		c.Env = append(c.Env, ConfigDirEnv+"="+cfgDir, "XDG_DATA_HOME="+joinHome(in, home, "data"), "XDG_STATE_HOME="+joinHome(in, home, "state"),
+			"XDG_CACHE_HOME="+joinHome(in, home, "cache"))
 	}
-	prov, known := ProviderOf(in.Model)
-	c.AuthMode, c.AuthNote = AuthMode(in, prov, known)
-	if c.AuthMode == harness.AuthReuse && in.Auth.HostMeta != nil {
-		if m, ok := in.Auth.HostMeta(); ok && m.AuthMethod != "" && m.AuthMethod != prov.ID {
-			c.Warnings = append(c.Warnings, OtherProvider(m.AuthMethod, prov.ID, in.Model)+", so it can't start")
+	if in.Isolation == harness.IsolationNone {
+		if err := ownDirs(in, hostHome); err != nil {
+			return c, err
 		}
 	}
-	c.Credentials = credential(in, prov, c.AuthMode)
+	pl := planAuth(in)
+	c.AuthMode, c.AuthNote = pl.mode, pl.note
+	if pl.warn != "" {
+		c.Warnings = append(c.Warnings, pl.warn)
+	}
+	c.Credentials = credential(in, pl)
 	if in.Isolation != harness.IsolationNone {
-		c.Egress = egress(prov, known)
+		c.Egress = egress(pl)
 	}
 	if c.Credentials == nil {
 		c.Credentials = []harness.Credential{}
 	}
-	files, err := render(in, hostHome)
+	files, err := render(in, hostHome, pl)
 	if err != nil {
 		return c, err
 	}
@@ -362,86 +356,204 @@ func joinHome(in harness.Input, home, rel string) string {
 	return path.Join(home, rel)
 }
 
-// AuthMode is the auth an OpenCode agent gets, and why when it isn't the
-// spec's. A provider agentyard can't hand a key to (a login that
-// refreshes, or one it doesn't know) logs in inside the agent.
-func AuthMode(in harness.Input, p Provider, known bool) (mode, note string) {
-	mode = in.Auth.Mode
-	if mode == "" {
-		mode = harness.AuthReuse
-	}
-	if known || mode == harness.AuthLogin {
-		return mode, ""
-	}
-	return harness.AuthLogin, fmt.Sprintf("agentyard hands over keys only for %s: OpenCode's %s provider logs in inside the agent (/connect in its window), kept in its state dir",
-		providerLabels(), p.ID)
+// authPlan is the auth an OpenCode agent gets: its mode (and why, when it
+// isn't the spec's), its provider, and with reuse the host login of that
+// provider it reuses (kind and sign-in method, from the host's list).
+type authPlan struct {
+	mode, note string
+	warn       string // reuse: why the host's login can't be used, when the host's list says
+	prov       Provider
+	known      bool
+	login      harness.LoginMeta // reuse: the host's login (AuthMethod "" when not known here)
+	signIn     *SignIn           // reuse: the sign-in it is (nil: an API key)
 }
 
-func providerLabels() string {
-	var out []string
-	for _, p := range Providers {
-		out = append(out, p.Label)
+// planAuth picks the agent's auth. With reuse it reuses the host
+// OpenCode's login of the model's provider (an API key or a sign-in, by
+// what the host has); a model naming no provider takes the first usable
+// login the host has, in Providers' order. A provider agentyard doesn't
+// know logs in inside the agent.
+func planAuth(in harness.Input) authPlan {
+	pl := authPlan{mode: in.Auth.Mode}
+	if pl.mode == "" {
+		pl.mode = harness.AuthReuse
 	}
-	return strings.Join(out, " and ")
+	pl.prov, pl.known = ProviderOf(in.Model)
+	if in.Model == "" && pl.mode != harness.AuthReuse {
+		pl.prov, pl.known = Providers[0], true
+	}
+	switch pl.mode {
+	case harness.AuthLogin:
+		return pl
+	case harness.AuthAPIKey:
+		if !pl.known || pl.prov.Env == "" {
+			pl.mode = harness.AuthLogin
+			pl.note = fmt.Sprintf("agentyard hands an API key to OpenCode only for a provider it knows the variable of: OpenCode's %s provider logs in inside the agent (/connect in its window), kept in its state dir", pl.prov.ID)
+		}
+		return pl
+	}
+	logins, listed, lerr := hostLogins(in) // unknown or unreadable here: the start reads it and says
+	if in.Model == "" {
+		if m, ok := pickLogin(logins, ""); ok {
+			pl.prov, pl.known = providerByID(m.AuthMethod)
+		} else {
+			pl.prov, pl.known = Providers[0], true
+		}
+	}
+	if !pl.known {
+		pl.mode = harness.AuthLogin
+		pl.note = fmt.Sprintf("agentyard doesn't know where OpenCode's %s provider sends its key or token: it logs in inside the agent (/connect in its window), kept in its state dir", pl.prov.ID)
+		return pl
+	}
+	m, ok := pickLogin(logins, pl.prov.ID)
+	if listed && lerr == nil {
+		if !ok {
+			pl.warn = fmt.Sprintf("the host's OpenCode has no %s login to reuse (%s): sign in with opencode auth login on this machine, or set an api_key (or mode: login)", pl.prov.Label, haveMeta(logins))
+		} else if why, _ := m.Fields["unusable"].(string); why != "" {
+			pl.warn = fmt.Sprintf("the host's OpenCode %s login can't be reused: %s; set an api_key (or mode: login)", pl.prov.Label, why)
+		}
+	}
+	if ok {
+		pl.login = m
+		if m.TokenType == "oauth" {
+			method, _ := m.Fields["method"].(string)
+			if s, ok := pl.prov.signIn(method); ok {
+				pl.signIn = &s
+			}
+		}
+		return pl
+	}
+	// Not listed here (or none of that provider's): plan its API key, or
+	// its one sign-in; the start says what the host has.
+	if !pl.prov.keyReused() && len(pl.prov.SignIns) > 0 {
+		pl.signIn = &pl.prov.SignIns[0]
+	}
+	return pl
 }
 
-// TokenFile is the projected host login's key, under <home>/secrets.
+// TokenFile is the projected host login's token, under <home>/secrets:
+// one per provider (account), <TokenFile>.<provider>.
 const TokenFile = "opencode-access-token"
 
 // KeyFile is the suffix of an agent's API key file in the secrets folder.
 const KeyFile = ".opencode-api-key"
 
-// credential is the provider key's binding for mode (none for login):
-// smolvm's --credential in a VM, the daemon's swap proxy elsewhere
-// (placeholders shaped like the provider's keys). OpenCode reads it from
-// the provider's own variable.
-func credential(in harness.Input, p Provider, mode string) []harness.Credential {
+// tokenEnv carries a reused login's placeholder (smolvm's binding in a VM,
+// the swap proxy's env file elsewhere): OpenCode itself reads it from the
+// login agentyard's plugin gives it (LoginRel), never from a variable.
+const tokenEnv = "AGENTYARD_OPENCODE_TOKEN"
+
+// routes are where a reused login's token goes: its sign-in's hosts and
+// paths, or its provider's key hosts.
+func (pl authPlan) routes() (hosts []string, paths map[string][]string, prefix string) {
+	if pl.signIn != nil {
+		return pl.signIn.Hosts, pl.signIn.Paths, pl.signIn.Prefix
+	}
+	return pl.prov.Hosts, nil, pl.prov.Prefix
+}
+
+// kindText names the reused login in sentences.
+func (pl authPlan) kindText() string {
+	if pl.signIn != nil {
+		return pl.signIn.Label
+	}
+	return pl.prov.Label + " API key"
+}
+
+// credential is the agent's secret binding (none for login): smolvm's
+// --credential in a VM, the daemon's swap proxy elsewhere (placeholders
+// shaped like the provider's keys or tokens). With an api_key OpenCode
+// reads it from the provider's own variable; with reuse, from the login
+// agentyard's plugin gives it.
+func credential(in harness.Input, pl authPlan) []harness.Credential {
 	vm := in.Isolation == harness.IsolationVM
 	swapper := "the daemon's swap proxy"
 	if vm {
 		swapper = "smolvm"
 	}
 	var c harness.Credential
-	switch mode {
+	switch pl.mode {
 	case harness.AuthAPIKey:
+		p := pl.prov
 		c = harness.Credential{
-			Env: p.Env, Binding: "opencode-" + p.ID, Hosts: p.Hosts,
+			Env: p.Env, Binding: "opencode-" + p.ID, Hosts: p.Hosts, Prefix: p.Prefix,
 			Source: in.Auth.APIKey + " (from mesh.yaml auth)",
 			File:   filepath.Join(in.Home, "secrets", in.Name+KeyFile),
+			InVM:   "a placeholder in " + p.Env + "; " + swapper + " swaps in the key on requests to " + strings.Join(p.Hosts, ", "),
 		}
 	case harness.AuthReuse:
+		hosts, paths, prefix := pl.routes()
+		where := strings.Join(hosts, ", ")
+		for _, h := range hosts {
+			if ps := paths[h]; len(ps) > 0 {
+				where = strings.ReplaceAll(where, h, h+" ("+strings.Join(ps, ", ")+" only)")
+			}
+		}
+		what := "the access token only, never the refresh token"
+		if pl.signIn == nil {
+			what = "the key"
+		}
 		c = harness.Credential{
-			Env: p.Env, Binding: "opencode", Hosts: p.Hosts, HostLogin: true,
-			Source: "the " + p.Label + " API key the host's own OpenCode keeps (its opencode.db); rewritten when it changes there",
-			File:   filepath.Join(in.Home, "secrets", TokenFile),
+			Env: tokenEnv, Binding: "opencode", Hosts: hosts, Paths: paths, Prefix: prefix, HostLogin: true, Account: pl.prov.ID,
+			Source: "the host OpenCode's " + pl.kindText() + " (its own login store: " + what + "); rewritten when it changes there",
+			File:   filepath.Join(in.Home, "secrets", TokenFile+"."+pl.prov.ID),
+			InVM:   "a placeholder in the agent's own OpenCode login (no refresh token, never expiring); " + swapper + " swaps in the host's current one on requests to " + where,
 		}
 	default:
 		return nil
 	}
-	c.InVM = "a placeholder in " + p.Env + "; " + swapper + " swaps in the key on requests to " + strings.Join(p.Hosts, ", ")
-	if !vm {
-		c.Prefix, c.InEnvFile = p.Prefix, true
+	if vm {
+		c.Prefix = ""
+	} else {
+		c.InEnvFile = true
 	}
 	return []harness.Credential{c}
 }
 
-// egress is the harness's own hosts in a sandbox: a provider agentyard
-// knows needs only its API (an API key typed into /connect too); another
-// one's sign-in inside the agent needs its login hosts.
-func egress(p Provider, known bool) []string {
-	if known {
-		return p.Hosts
+// egress is the harness's own hosts in a sandbox: a reused login's or an
+// API key's hosts only (never a token endpoint); in login mode, what the
+// provider's sign-in inside the agent needs.
+func egress(pl authPlan) []string {
+	switch pl.mode {
+	case harness.AuthReuse:
+		hosts, _, _ := pl.routes()
+		return hosts
+	case harness.AuthAPIKey:
+		return pl.prov.Hosts
 	}
-	return LoginHosts[p.ID]
+	if hs := LoginHosts[pl.prov.ID]; len(hs) > 0 {
+		return hs
+	}
+	return pl.prov.Hosts
 }
 
-// LoginHosts are what a provider's sign-in inside the agent needs, for
-// the providers agentyard hands no key to.
+// LoginHosts are what a provider's sign-in inside the agent (login mode)
+// needs.
 var LoginHosts = map[string][]string{
-	"github-copilot": {"github.com", "api.github.com", "api.githubcopilot.com"},
+	"github-copilot": {"github.com", "api.github.com", "api.githubcopilot.com", "api.individual.githubcopilot.com", "api.business.githubcopilot.com"},
 	"google":         {"accounts.google.com", "oauth2.googleapis.com", "generativelanguage.googleapis.com"},
 	"opencode":       {"opencode.ai"},
 	"openrouter":     {"openrouter.ai"},
+	"openai":         {"auth.openai.com", "api.openai.com", "chatgpt.com"},
+	"xai":            {"auth.x.ai", "api.x.ai"},
+}
+
+// ownDirs refuses an unisolated agent whose OpenCode would use the user's
+// own data dir (their sessions and logins): its XDG dirs must be under
+// the agent's state dir.
+func ownDirs(in harness.Input, home string) error {
+	for _, rel := range []string{"data", "state", "cache", "config"} {
+		d := filepath.Clean(filepath.Join(home, rel))
+		if in.UserHome == "" {
+			continue
+		}
+		for _, user := range []string{".local/share", ".local/state", ".cache", ".config"} {
+			if d == filepath.Clean(filepath.Join(in.UserHome, filepath.FromSlash(user))) {
+				return fmt.Errorf("opencode: the agent's OpenCode %s dir would be the user's own (%s): its state dir must be its own", rel, d)
+			}
+		}
+	}
+	return nil
 }
 
 // PromptFlag, right before the envelope, is the flag the first prompt
@@ -454,10 +566,12 @@ var Continue = []string{"--session", SessionID}
 // KeepVars are what a login shell may not change for an unisolated
 // OpenCode: its homes, its pin, and the provider keys agentyard set.
 func KeepVars() []string {
-	out := []string{ConfigDirEnv, "XDG_DATA_HOME", "XDG_STATE_HOME", "OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_MODELS_FETCH",
-		"OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_FREE_MODELS"}
+	out := []string{ConfigDirEnv, "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_MODELS_FETCH",
+		"OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_FREE_MODELS", tokenEnv}
 	for _, p := range Providers {
-		out = append(out, p.Env)
+		if p.Env != "" && !slices.Contains(out, p.Env) {
+			out = append(out, p.Env)
+		}
 	}
 	return out
 }
@@ -487,12 +601,16 @@ func launch(in harness.Input) harness.Launch {
 
 // render is the files the adapter renders into the OpenCode home (host
 // is its path on the host).
-func render(in harness.Input, host string) ([]harness.File, error) {
+func render(in harness.Input, host string, pl authPlan) ([]harness.File, error) {
 	cfg, err := marshal(config(in))
 	if err != nil {
 		return nil, err
 	}
-	plugin, err := Plugin(in.HookExe)
+	home := GuestHome
+	if in.Isolation == harness.IsolationNone {
+		home = host
+	}
+	plugin, err := Plugin(in.HookExe, joinHome(in, home, LoginRel), joinHome(in, home, "data/opencode/opencode.db"))
 	if err != nil {
 		return nil, err
 	}
@@ -507,6 +625,11 @@ func render(in harness.Input, host string) ([]harness.File, error) {
 	if in.Instructions != "" {
 		out = append(out, harness.File{Rel: InstructionsFile, Purpose: "the spec's instructions (the repo's own AGENTS.md is still read)", Content: in.Instructions, Merge: harness.MergeOwned})
 	}
+	purpose = "nothing to sign in with: agentyard's plugin removes its placeholder login (a login made in OpenCode's window stays)"
+	if pl.mode == harness.AuthReuse {
+		purpose = "the " + pl.kindText() + " OpenCode signs in with, through agentyard's plugin: the placeholder, no refresh token, never expiring (re-rendered at every start)"
+	}
+	out = append(out, harness.File{Rel: LoginRel, Purpose: purpose, Merge: harness.MergeLogin})
 	for i := range out {
 		out[i].Path = filepath.Join(host, filepath.FromSlash(out[i].Rel))
 	}

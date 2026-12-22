@@ -144,6 +144,25 @@ var providers = []Provider{
 	{ID: "anthropic", Env: "ANTHROPIC_API_KEY", Host: anthropicAPI, Prefix: "sk-ant-api03-", Label: "Anthropic"},
 	{ID: "openai", Env: "OPENAI_API_KEY", Host: "api.openai.com", Prefix: "sk-", Label: "OpenAI"},
 	{ID: "google", Env: "GEMINI_API_KEY", Host: "generativelanguage.googleapis.com", Prefix: "AIza", Label: "Google Gemini"},
+	// Providers whose keys pi sends to one fixed API host (pi 1.10.0's
+	// providers/<id>.ts), so a reused or configured key can be swapped in.
+	{ID: "openrouter", Env: "OPENROUTER_API_KEY", Host: "openrouter.ai", Prefix: "sk-or-", Label: "OpenRouter"},
+	{ID: "xai", Env: "XAI_API_KEY", Host: "api.x.ai", Prefix: "xai-", Label: "xAI"},
+	{ID: "groq", Env: "GROQ_API_KEY", Host: "api.groq.com", Prefix: "gsk_", Label: "Groq"},
+	{ID: "cerebras", Env: "CEREBRAS_API_KEY", Host: "api.cerebras.ai", Label: "Cerebras"},
+	{ID: "mistral", Env: "MISTRAL_API_KEY", Host: "api.mistral.ai", Label: "Mistral"},
+	{ID: "deepseek", Env: "DEEPSEEK_API_KEY", Host: "api.deepseek.com", Prefix: "sk-", Label: "DeepSeek"},
+	{ID: "fireworks", Env: "FIREWORKS_API_KEY", Host: "api.fireworks.ai", Label: "Fireworks"},
+	{ID: "together", Env: "TOGETHER_API_KEY", Host: "api.together.ai", Label: "Together"},
+	{ID: "huggingface", Env: "HF_TOKEN", Host: "router.huggingface.co", Prefix: "hf_", Label: "Hugging Face"},
+	{ID: "zai", Env: "ZAI_API_KEY", Host: "api.z.ai", Label: "Z.ai"},
+	{ID: "moonshotai", Env: "MOONSHOT_API_KEY", Host: "api.moonshot.ai", Prefix: "sk-", Label: "Moonshot"},
+	{ID: "kimi-coding", Env: "KIMI_API_KEY", Host: "api.kimi.com", Label: "Kimi"},
+	{ID: "minimax", Env: "MINIMAX_API_KEY", Host: "api.minimax.io", Label: "MiniMax"},
+	{ID: "nvidia", Env: "NVIDIA_API_KEY", Host: "integrate.api.nvidia.com", Prefix: "nvapi-", Label: "NVIDIA"},
+	{ID: "vercel-ai-gateway", Env: "AI_GATEWAY_API_KEY", Host: "ai-gateway.vercel.sh", Label: "Vercel AI Gateway"},
+	{ID: "baseten", Env: "BASETEN_API_KEY", Host: "inference.baseten.co", Label: "Baseten"},
+	{ID: "meta", Env: "META_API_KEY", Host: "api.meta.ai", Label: "Meta"},
 }
 
 // Hosts.
@@ -323,6 +342,13 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 	if !none {
 		c.Egress = egress(in, c.AuthMode)
 	}
+	if c.AuthMode == harness.AuthReuse {
+		if id, _, ok := strings.Cut(in.Model, "/"); ok {
+			if p, _ := hostLogin(in.Auth); p.ID != id {
+				c.Warnings = append(c.Warnings, "the host pi's login is for "+p.ID+", and the model "+in.Model+" is "+id+"'s, so it can't start: set the model to one of "+p.ID+"'s, or auth: { pi: { api_key: <ref> } } with a "+id+" key")
+			}
+		}
+	}
 	if c.Credentials == nil {
 		c.Credentials = []harness.Credential{}
 	}
@@ -433,6 +459,26 @@ func credential(in harness.Input, mode string) []harness.Credential {
 			c.InVM = "a placeholder; the daemon's swap proxy swaps in the " + p.Label + " key on requests to " + p.Host
 		}
 	case harness.AuthReuse:
+		if p, kind := hostLogin(in.Auth); kind != harness.KindOAuth {
+			c = harness.Credential{
+				Env: TokenEnv, Binding: Name, Hosts: []string{p.Host}, HostLogin: true,
+				Source: "the host pi's " + p.Label + " " + harness.KindText(kind) + " (its auth.json, or your login shell's " + p.Env + "): re-read from the host at every start",
+				File:   filepath.Join(in.Home, "secrets", TokenFile),
+				InVM:   "a placeholder (auth.json's " + p.ID + " key is ${" + TokenEnv + "}); smolvm swaps in the key on requests to " + p.Host,
+			}
+			if kind == harness.KindBearer {
+				c.Env = "ANTHROPIC_AUTH_TOKEN"
+				c.InVM = "a placeholder (ANTHROPIC_AUTH_TOKEN); smolvm swaps in the token on requests to " + p.Host
+			}
+			if !vm {
+				c.InEnvFile, c.Prefix = true, p.Prefix
+				if kind == harness.KindBearer {
+					c.Prefix = ""
+				}
+				c.InVM = strings.Replace(c.InVM, "smolvm swaps", "the daemon's swap proxy swaps", 1)
+			}
+			return []harness.Credential{c}
+		}
 		c = harness.Credential{
 			Env: TokenEnv, Binding: Name, Hosts: []string{anthropicAPI}, HostLogin: true,
 			Source: "the host's pi Anthropic login (" + filepath.ToSlash(LoginFile) + "): access token only, never the refresh token; renewed on the host",
@@ -451,6 +497,19 @@ func credential(in harness.Input, mode string) []harness.Credential {
 	return []harness.Credential{c}
 }
 
+// hostLogin is the provider and kind of the login the host pi uses, as
+// the daemon last found it (Anthropic's sign-in when unknown).
+func hostLogin(a harness.AuthInput) (Provider, string) {
+	if a.HostMeta != nil {
+		if m, ok := a.HostMeta(); ok {
+			if p := provider(m.AuthMethod); p != nil {
+				return *p, m.Kind
+			}
+		}
+	}
+	return providers[0], harness.KindOAuth
+}
+
 // egress is pi's own hosts for mode. pi.dev (its version check, model
 // catalogs) and github.com (its fd and rg downloads) are never among them.
 func egress(in harness.Input, mode string) []string {
@@ -458,7 +517,8 @@ func egress(in harness.Input, mode string) []string {
 	case harness.AuthAPIKey:
 		return []string{ProviderOf(in.Model).Host}
 	case harness.AuthReuse:
-		return []string{anthropicAPI}
+		p, _ := hostLogin(in.Auth)
+		return []string{p.Host}
 	}
 	return loginHosts
 }
@@ -474,7 +534,7 @@ var Continue = []string{"--continue"}
 // AuthVars are what a login shell may not change for an unisolated pi: its
 // agent dir, its credentials' variables, and staying offline at startup.
 func AuthVars() []string {
-	out := []string{HomeEnv, TokenEnv, "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_PROGRAM_STATUS"}
+	out := []string{HomeEnv, TokenEnv, "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_PROGRAM_STATUS", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN"}
 	for _, p := range providers {
 		out = append(out, p.Env)
 	}
@@ -592,6 +652,9 @@ func render(in harness.Input, cfg, mode string) ([]harness.File, error) {
 		switch mode {
 		case harness.AuthReuse:
 			f.Purpose = "anthropic: " + TokenPrefix + "${" + TokenEnv + "}, the placeholder from the environment (no token, no refresh token); other providers' logins are kept"
+			if p, kind := hostLogin(in.Auth); kind == harness.KindAPIKey {
+				f.Purpose = p.ID + ": ${" + TokenEnv + "}, the placeholder of the host pi's key, from the environment; other providers' logins are kept"
+			}
 		default:
 			p := ProviderOf(in.Model)
 			f.Purpose = p.ID + ": ${" + p.Env + "}, the placeholder from the environment (a stored login would beat the variable); other providers' logins are kept"
@@ -614,6 +677,12 @@ func authJSON(in harness.Input, mode string) (string, bool) {
 	switch mode {
 	case harness.AuthReuse:
 		id, key = providers[0].ID, TokenPrefix+"${"+TokenEnv+"}"
+		switch p, kind := hostLogin(in.Auth); kind {
+		case harness.KindBearer:
+			return "", false // pi reads it from ANTHROPIC_AUTH_TOKEN alone
+		case harness.KindAPIKey:
+			id, key = p.ID, "${"+TokenEnv+"}"
+		}
 	case harness.AuthAPIKey:
 		if in.Auth.APIKey == "" {
 			return "", false

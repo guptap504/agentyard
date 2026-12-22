@@ -65,11 +65,12 @@ func (Adapter) Auth() harness.Auth {
 			File:       LoginFile,
 			EnvFile:    EnvLoginFile,
 			Parse:      ParseLogin,
+			Find:       FindLogin,
 			Renew:      Renew,
 			Margin:     Margin,
 			Fresh:      Fresh,
 			Text: harness.LoginText{
-				Reusing:     "reusing the host pi Anthropic login",
+				Reusing:     "reusing the host pi login",
 				Renew:       "renewed on the host with pi auth print-bearer-token (under pi's own lock), or whenever you use pi there",
 				Stale:       "it expires soon and couldn't be renewed: run pi on the host once (or pi auth login anthropic), or set an api_key",
 				NoReuse:     "%w; or set auth: { pi: { mode: login } } to log in inside the agent, or an api_key",

@@ -168,7 +168,7 @@ func AddProjectEntry(path, home, name, dir string, e Entry) error {
 	}
 	if err == nil {
 		file := AbbrevPath(path, home)
-		if m, err := ParseMesh(file, data, home); err == nil {
+		if m, err := ParseMeshAt(path, data, home); err == nil {
 			if err := check(m); err != nil {
 				return err
 			}
@@ -346,7 +346,7 @@ func editMesh(path, home string, fn func(m *Mesh, root *yaml.Node) error) error 
 		return err
 	}
 	file := AbbrevPath(path, home)
-	m, err := ParseMesh(file, data, home)
+	m, err := ParseMeshAt(path, data, home)
 	if err != nil {
 		return fmt.Errorf("%w\n(fix %s before editing it with agentyard)", err, file)
 	}

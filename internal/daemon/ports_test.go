@@ -221,6 +221,11 @@ func TestPortsSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { _, ok := d.AgentBlock("web"); return ok })
+	// The test's home isn't the default one, so its VM's name has the
+	// home's prefix: the daemon's mesh knows its home.
+	if !homePrefix.MatchString(webVM(d)) {
+		t.Fatalf("web's VM is %q, without its home's prefix", webVM(d))
+	}
 
 	vite, stopVite := echo(t)
 	node, stopNode := echo(t)

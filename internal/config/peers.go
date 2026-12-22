@@ -85,7 +85,7 @@ func editPeers(path, home, a, b string, oneWay, add bool) ([]PeerChange, error) 
 		return nil, err
 	}
 	file := AbbrevPath(path, home)
-	m, err := ParseMesh(file, data, home)
+	m, err := ParseMeshAt(path, data, home)
 	if err != nil {
 		return nil, fmt.Errorf("%w\n(fix %s before editing it with agentyard)", err, file)
 	}
@@ -129,7 +129,7 @@ func editPeers(path, home, a, b string, oneWay, add bool) ([]PeerChange, error) 
 		if data, err = editPeersNode(file, home, data, c.From, list); err != nil {
 			return nil, err
 		}
-		if m, err = ParseMesh(file, data, home); err != nil {
+		if m, err = ParseMeshAt(path, data, home); err != nil {
 			return nil, fmt.Errorf("the edited config would be invalid, so %s was not changed:\n%w", file, err)
 		}
 	}

@@ -99,7 +99,7 @@ func (d *Daemon) ReloadConfig() {
 	if stamp.missing {
 		m, err = config.LoadMesh(path, d.o.UserHome)
 	} else {
-		m, err = config.ParseMesh(config.AbbrevPath(path, d.o.UserHome), bytes.Clone(data), d.o.UserHome)
+		m, err = config.ParseMeshAt(path, bytes.Clone(data), d.o.UserHome)
 	}
 	if err != nil {
 		d.meshStamp = stamp // don't parse the same bad file again

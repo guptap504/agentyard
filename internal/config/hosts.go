@@ -28,7 +28,7 @@ func SetHost(path, home string, h Host) error {
 		return err
 	}
 	file := AbbrevPath(path, home)
-	m, err := ParseMesh(file, data, home)
+	m, err := ParseMeshAt(path, data, home)
 	if err != nil {
 		return fmt.Errorf("%w\n(fix %s before editing it with agentyard)", err, file)
 	}
@@ -271,7 +271,7 @@ func AddRemoteProject(path, home, name, host string) error {
 		return err
 	}
 	file := AbbrevPath(path, home)
-	m, err := ParseMesh(file, data, home)
+	m, err := ParseMeshAt(path, data, home)
 	if err != nil {
 		return fmt.Errorf("%w\n(fix %s before editing it with agentyard)", err, file)
 	}

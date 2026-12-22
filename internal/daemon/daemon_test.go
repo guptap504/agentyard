@@ -272,6 +272,13 @@ func TestReloadMesh(t *testing.T) {
 		t.Fatalf("up docs after the edit: %v %v", res, err)
 	}
 	waitFor(t, func() bool { _, ok := d.AgentBlock("docs"); return ok })
+	// The reloaded mesh still knows its home, so docs's VM has the
+	// home's prefix (the test's home isn't the default one).
+	if s, err := d.specOf("docs"); err != nil {
+		t.Error(err)
+	} else if !homePrefix.MatchString(s.VMName()) {
+		t.Errorf("docs's VM after a reload is %q", s.VMName())
+	}
 
 	rewrite(t, path, "projects:\n  backend: { path: "+root+"/backend, modle: x }\n")
 	d.ReloadConfig()

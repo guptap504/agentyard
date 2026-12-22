@@ -110,21 +110,31 @@ type Orchestrator struct {
 // LoadMesh reads and validates a mesh.yaml. A missing file is an empty mesh.
 func LoadMesh(path, home string) (*Mesh, error) {
 	data, err := os.ReadFile(path)
-	dir := filepath.Dir(path)
-	if a, err := filepath.Abs(dir); err == nil {
-		dir = a
-	}
 	if errors.Is(err, fs.ErrNotExist) {
-		return &Mesh{File: AbbrevPath(path, home), Home: home, Dir: dir, Version: 1, Guardrails: DefaultGuardrails, MaxWorkers: DefaultMaxWorkers, Peers: map[string][]string{}}, nil
+		return &Mesh{File: AbbrevPath(path, home), Home: home, Dir: meshDir(path), Version: 1, Guardrails: DefaultGuardrails, MaxWorkers: DefaultMaxWorkers, Peers: map[string][]string{}}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	return ParseMeshAt(path, data, home)
+}
+
+// ParseMeshAt parses data, the text of the mesh.yaml at path: the mesh
+// knows its agentyard home (Dir), which its VMs' names start with.
+func ParseMeshAt(path string, data []byte, home string) (*Mesh, error) {
 	m, err := ParseMesh(AbbrevPath(path, home), data, home)
 	if m != nil {
-		m.Dir = dir
+		m.Dir = meshDir(path)
 	}
 	return m, err
+}
+
+func meshDir(path string) string {
+	dir := filepath.Dir(path)
+	if a, err := filepath.Abs(dir); err == nil {
+		return a
+	}
+	return dir
 }
 
 // ParseMesh parses and validates the text of a mesh.yaml.

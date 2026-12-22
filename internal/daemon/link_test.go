@@ -116,6 +116,7 @@ peers:
 	if _, err := a.d.Models(ctx, control.ModelsParams{Host: "nowhere", Harness: harness.DefaultName()}); err == nil {
 		t.Error("models on a host mesh.yaml doesn't have")
 	}
+	testFilesOverTheLink(t, ctx, a.d, b.d, filepath.Join(tmp, "repo"))
 	if err := a.d.Broker.Up("x"); err != nil {
 		t.Fatal(err)
 	}

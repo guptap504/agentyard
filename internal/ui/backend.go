@@ -52,6 +52,16 @@ type Backend interface {
 	// canvas.
 	CanvasLoad(ctx context.Context, agent string) (control.CanvasScene, error)
 	CanvasSave(ctx context.Context, agent, elements, files string) (control.CanvasScene, error)
+	// FileList, FileRead, FileWrite and FileStat are the editor's: a
+	// project's files through the daemon (on its machine, over the link),
+	// by a path relative to its folder, with forward slashes. The daemon
+	// keeps every path inside the folder, and the agent needn't run. A
+	// write with base (the file's stat when it was read) is refused, with
+	// Conflict, if the file changed on disk since.
+	FileList(ctx context.Context, agent, path string) (control.FileList, error)
+	FileRead(ctx context.Context, agent, path string) (control.FileContent, error)
+	FileWrite(ctx context.Context, agent, path, content string, base *control.FileStat) (control.FileWritten, error)
+	FileStat(ctx context.Context, agent, path string) (control.FileStat, error)
 	// TabState is what shows on an agent's tabs (the program in front,
 	// progress, bells) and the ports its programs listen on, with this
 	// machine's forwards to them; a progress event, step ports.changed,

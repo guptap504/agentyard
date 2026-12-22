@@ -1,0 +1,380 @@
+// Package projectfs is the app's editor's way into a project's folder:
+// list a directory, read, write and stat a file, by a path relative to
+// the folder. It's the user's, through the daemon's control socket (and
+// over a link, for a project on another machine); no agent reaches it.
+//
+// Every path stays inside the folder. One that's absolute or has a ".."
+// is refused, and so is one that a symlink takes out of it: the deepest
+// part of the path that exists is resolved (filepath.EvalSymlinks), and
+// what it resolves to must be under the folder's own real path. The
+// calls then work on that real path through an os.Root of the folder, so
+// a symlink swapped in between the check and the call can't reach out
+// either. A write replaces the file in one step (a temp file beside it,
+// then a rename), keeps its mode, and creates nothing outside.
+//
+// Paths in the API use forward slashes on every OS; they're converted
+// here.
+package projectfs
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/guptap504/agentyard/internal/atomicfile"
+)
+
+// MaxRead is the largest file the editor opens.
+const MaxRead = 2 << 20
+
+// MaxEntries is the most entries a listing returns.
+const MaxEntries = 5000
+
+// Entry is one name in a directory.
+type Entry struct {
+	Name string `json:"name"`
+	Dir  bool   `json:"dir"` // a directory, or a symlink to one inside the folder
+	// Link: a symlink. One that leads out of the folder, or nowhere, has
+	// Outside set and can't be opened.
+	Link    bool  `json:"link,omitempty"`
+	Outside bool  `json:"outside,omitempty"`
+	Size    int64 `json:"size"`
+}
+
+// List is a directory's entries: directories first, then files, each by
+// name; .git left out.
+type List struct {
+	Path      string  `json:"path"`
+	Entries   []Entry `json:"entries"`
+	Truncated bool    `json:"truncated,omitempty"` // more than MaxEntries
+}
+
+// Stat is what the editor watches a file by.
+type Stat struct {
+	Path   string    `json:"path"`
+	Exists bool      `json:"exists"`
+	Size   int64     `json:"size"`
+	Mtime  time.Time `json:"mtime"`
+}
+
+// File is a file's text, with its stat when it was read.
+type File struct {
+	Stat
+	Content string `json:"content"`
+}
+
+// ErrConflict is a write whose file changed on disk since the editor
+// read it.
+var ErrConflict = errors.New("the file changed on disk since it was opened")
+
+// FS is one project folder.
+type FS struct {
+	root string // the folder's real path
+}
+
+// Open is folder (absolute) as an FS.
+func Open(folder string) (*FS, error) {
+	if !filepath.IsAbs(folder) {
+		return nil, fmt.Errorf("the project folder %s isn't an absolute path", folder)
+	}
+	real, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		return nil, fmt.Errorf("the project folder: %w", err)
+	}
+	fi, err := os.Stat(real)
+	if err != nil {
+		return nil, fmt.Errorf("the project folder: %w", err)
+	}
+	if !fi.IsDir() {
+		return nil, fmt.Errorf("the project folder %s isn't a folder", folder)
+	}
+	return &FS{root: real}, nil
+}
+
+// clean checks a path from the API and gives its parts ("" or "." is the
+// folder itself: no parts).
+func clean(rel string) ([]string, error) {
+	if strings.ContainsRune(rel, 0) {
+		return nil, errors.New("a path can't have a NUL in it")
+	}
+	if strings.HasPrefix(rel, "/") || filepath.IsAbs(rel) || filepath.VolumeName(rel) != "" {
+		return nil, fmt.Errorf("%s: paths are relative to the project's folder", rel)
+	}
+	if runtime.GOOS == "windows" && strings.ContainsAny(rel, `\:`) {
+		return nil, fmt.Errorf("%s: paths use forward slashes, and no colons", rel)
+	}
+	var parts []string
+	for _, p := range strings.Split(rel, "/") {
+		switch p {
+		case "", ".":
+		case "..":
+			return nil, fmt.Errorf("%s: a path can't go up out of the project's folder (..)", rel)
+		default:
+			parts = append(parts, p)
+		}
+	}
+	return parts, nil
+}
+
+// within says whether p is root or under it.
+func within(root, p string) bool {
+	r, err := filepath.Rel(root, p)
+	return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) && !filepath.IsAbs(r)
+}
+
+// resolve is rel's real path under the folder, relative to it (in the
+// OS's separators; "." for the folder itself), and rel cleaned (forward
+// slashes) for answers.
+func (f *FS) resolve(rel string) (real, shown string, err error) {
+	parts, err := clean(rel)
+	if err != nil {
+		return "", "", err
+	}
+	shown = path.Join(parts...)
+	full := filepath.Join(append([]string{f.root}, parts...)...)
+	// The deepest part that exists, resolved; the rest is appended as is
+	// (it doesn't exist, so it holds no symlink).
+	have, rest := full, ""
+	for {
+		if _, err := os.Lstat(have); err == nil {
+			break
+		}
+		parent := filepath.Dir(have)
+		if parent == have || !within(f.root, parent) {
+			return "", "", fmt.Errorf("%s: the project's folder is gone", shown)
+		}
+		rest = filepath.Join(filepath.Base(have), rest)
+		have = parent
+	}
+	r, err := filepath.EvalSymlinks(have)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: a symlink that leads nowhere: %v", shown, unwrapPath(err))
+	}
+	if rest != "" {
+		r = filepath.Join(r, rest)
+	}
+	if !within(f.root, r) {
+		return "", "", fmt.Errorf("%s: a symlink leads out of the project's folder", shown)
+	}
+	out, err := filepath.Rel(f.root, r)
+	if err != nil {
+		return "", "", err
+	}
+	return out, shown, nil
+}
+
+// unwrapPath is an fs error without the path (which may be outside).
+func unwrapPath(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	return err
+}
+
+func (f *FS) openRoot() (*os.Root, error) { return os.OpenRoot(f.root) }
+
+// List lists a directory.
+func (f *FS) List(rel string) (List, error) {
+	real, shown, err := f.resolve(rel)
+	if err != nil {
+		return List{}, err
+	}
+	root, err := f.openRoot()
+	if err != nil {
+		return List{}, err
+	}
+	defer root.Close()
+	d, err := root.Open(real)
+	if err != nil {
+		return List{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
+	}
+	defer d.Close()
+	des, err := d.ReadDir(-1)
+	if err != nil {
+		return List{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
+	}
+	out := List{Path: shown, Entries: []Entry{}}
+	for _, de := range des {
+		name := de.Name()
+		if name == ".git" {
+			continue
+		}
+		e := Entry{Name: name, Dir: de.IsDir()}
+		if fi, err := de.Info(); err == nil && fi.Mode().IsRegular() {
+			e.Size = fi.Size()
+		}
+		if de.Type()&fs.ModeSymlink != 0 {
+			e.Link = true
+			// Where it leads, if that's inside the folder.
+			// (Its target is resolved here: os.Root takes no absolute links.)
+			if to, _, err := f.resolve(path.Join(shown, name)); err != nil {
+				e.Outside = true
+			} else if fi, err := root.Stat(to); err == nil {
+				e.Dir = fi.IsDir()
+				if fi.Mode().IsRegular() {
+					e.Size = fi.Size()
+				}
+			} else {
+				e.Outside = true
+			}
+		}
+		out.Entries = append(out.Entries, e)
+	}
+	slices.SortFunc(out.Entries, func(a, b Entry) int {
+		if a.Dir != b.Dir {
+			if a.Dir {
+				return -1
+			}
+			return 1
+		}
+		if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	if len(out.Entries) > MaxEntries {
+		out.Entries, out.Truncated = out.Entries[:MaxEntries], true
+	}
+	return out, nil
+}
+
+// Stat is a file's size and mtime; one that isn't there has Exists false.
+func (f *FS) Stat(rel string) (Stat, error) {
+	real, shown, err := f.resolve(rel)
+	if err != nil {
+		return Stat{}, err
+	}
+	root, err := f.openRoot()
+	if err != nil {
+		return Stat{}, err
+	}
+	defer root.Close()
+	fi, err := root.Stat(real)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Stat{Path: shown}, nil
+	}
+	if err != nil {
+		return Stat{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
+	}
+	return statOf(shown, fi), nil
+}
+
+func statOf(shown string, fi fs.FileInfo) Stat {
+	return Stat{Path: shown, Exists: true, Size: fi.Size(), Mtime: fi.ModTime().UTC()}
+}
+
+// Read reads a text file: not over MaxRead, with no NUL bytes, UTF-8.
+func (f *FS) Read(rel string) (File, error) {
+	real, shown, err := f.resolve(rel)
+	if err != nil {
+		return File{}, err
+	}
+	root, err := f.openRoot()
+	if err != nil {
+		return File{}, err
+	}
+	defer root.Close()
+	fh, err := root.Open(real)
+	if err != nil {
+		return File{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
+	}
+	defer fh.Close()
+	fi, err := fh.Stat()
+	if err != nil {
+		return File{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
+	}
+	if fi.IsDir() {
+		return File{}, fmt.Errorf("%s is a folder", shown)
+	}
+	if !fi.Mode().IsRegular() {
+		return File{}, fmt.Errorf("%s isn't a regular file", shown)
+	}
+	if fi.Size() > MaxRead {
+		return File{}, fmt.Errorf("%s is too large to open here (%s; the editor opens files up to %s)", shown, size(fi.Size()), size(MaxRead))
+	}
+	data, err := io.ReadAll(io.LimitReader(fh, MaxRead+1)) // it may grow as it's read
+	if err != nil {
+		return File{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
+	}
+	if len(data) > MaxRead {
+		return File{}, fmt.Errorf("%s is too large to open here (over %s)", shown, size(MaxRead))
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return File{}, fmt.Errorf("%s looks binary (it has NUL bytes), so it isn't opened as text", shown)
+	}
+	if !utf8.Valid(data) {
+		return File{}, fmt.Errorf("%s isn't UTF-8 text, so it isn't opened (saving it would change it)", shown)
+	}
+	st := statOf(shown, fi)
+	st.Size = int64(len(data))
+	return File{Stat: st, Content: string(data)}, nil
+}
+
+// Write replaces a file's content, keeping its mode (a new file is
+// 0644, in a folder that must exist). With base set (Exists), the file
+// must still have base's size and mtime, else ErrConflict: it changed on
+// disk since the editor read it.
+func (f *FS) Write(rel string, content []byte, base *Stat) (Stat, error) {
+	real, shown, err := f.resolve(rel)
+	if err != nil {
+		return Stat{}, err
+	}
+	if real == "." {
+		return Stat{}, errors.New("that's the project's folder, not a file")
+	}
+	root, err := f.openRoot()
+	if err != nil {
+		return Stat{}, err
+	}
+	defer root.Close()
+	mode := fs.FileMode(0o644)
+	fi, err := root.Stat(real)
+	switch {
+	case err == nil:
+		if !fi.Mode().IsRegular() {
+			return Stat{}, fmt.Errorf("%s isn't a regular file", shown)
+		}
+		mode = fi.Mode().Perm()
+		if base != nil && base.Exists && (fi.Size() != base.Size || !fi.ModTime().Equal(base.Mtime)) {
+			return statOf(shown, fi), ErrConflict
+		}
+	case errors.Is(err, fs.ErrNotExist):
+		if base != nil && base.Exists {
+			return Stat{Path: shown}, ErrConflict // deleted since
+		}
+		if d, err := root.Stat(filepath.Dir(real)); err != nil || !d.IsDir() {
+			return Stat{}, fmt.Errorf("%s: its folder isn't there", shown)
+		}
+	default:
+		return Stat{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
+	}
+	if err := atomicfile.WriteIn(root, real, content, mode); err != nil {
+		return Stat{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
+	}
+	fi, err = root.Stat(real)
+	if err != nil {
+		return Stat{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
+	}
+	return statOf(shown, fi), nil
+}
+
+func size(n int64) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.0f KB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%d bytes", n)
+}

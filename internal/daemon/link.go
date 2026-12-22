@@ -215,9 +215,11 @@ func (d *Daemon) control(ctx context.Context, host, method string, params, resul
 	if err != nil {
 		return err
 	}
-	if method == control.MethodTabState {
-		d.log.Debug("links: asking "+host+" to "+method, "host", host) // on every tab's change
-	} else {
+	switch method {
+	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead:
+		// On every tab's change; and an open file's stat, every second or two.
+		d.log.Debug("links: asking "+host+" to "+method, "host", host)
+	default:
 		d.log.Info("links: asking "+host+" to "+method, "host", host)
 	}
 	res, err := mgr.Control(ctx, host, link.ControlParams{Method: method, Params: raw})
@@ -430,6 +432,8 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		return l.d.Tabs(ctx, tp)
 	case "canvas":
 		return l.d.canvasFromLink(ctx, host, p.Params)
+	case control.MethodFileList, control.MethodFileRead, control.MethodFileWrite, control.MethodFileStat:
+		return l.d.filesFromLink(ctx, host, p.Method, p.Params)
 	case control.MethodTabState:
 		var ap control.AgentParams
 		if err := json.Unmarshal(p.Params, &ap); err != nil {

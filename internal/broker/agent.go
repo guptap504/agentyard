@@ -114,10 +114,15 @@ type agent struct {
 	// tabVM, tabHost or tabOwn. opening counts windows agentyard is opening
 	// (their block_created can come first); checking, the blocks being
 	// looked at.
-	tabs     map[string]string
-	opened   map[string]string // block ID → the agent that opened it (agentyard_open_tab)
-	opening  int
-	checking map[string]bool
+	tabs   map[string]string
+	opened map[string]string // block ID → the agent that opened it (agentyard_open_tab)
+	tabCmd map[string]string // block ID → what it was opened to run, if anything
+	// saved is its tabs as they last were while it ran, to reopen at its
+	// next start (savedtabs.go); restoring counts reopenings under way.
+	saved     *savedTabs
+	restoring int
+	opening   int
+	checking  map[string]bool
 	// tabsCue is the "tabs changed" cue on its way (tabsChanged), and
 	// stateCue the tab state's (tabstate.go). sandboxPorts are what
 	// listens in its sandbox, as its relay last said.

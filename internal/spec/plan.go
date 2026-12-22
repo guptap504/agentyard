@@ -671,7 +671,7 @@ func VMExec(vm, tz, workdir string, argv []string) []string {
 	}
 	out = append(out, guestEnv("-e", tz)...)
 	if len(argv) == 0 {
-		out = append(out, "-e", "SHELL=/bin/bash")
+		out = append(out, "-e", "SHELL=/bin/bash", "-e", ReportDir)
 	}
 	out = append(out, "--name", vm, "--")
 	if len(argv) == 0 {
@@ -689,6 +689,11 @@ var SmolvmBin = "smolvm"
 // smolvm's default ($SMOLVM_DATA_DIR): its windows name it, because the
 // Rex server that runs them has its own environment.
 var SmolvmStateDir = os.Getenv("SMOLVM_DATA_DIR")
+
+// ReportDir makes a sandbox's bash say where it is at each prompt (OSC 7,
+// as a Mac or Linux terminal shell does), so the tab can be reopened there
+// after the sandbox stops (the broker's saved tabs).
+const ReportDir = `PROMPT_COMMAND=printf '\033]7;file://%s%s\033\\' "${HOSTNAME:-}" "$PWD"`
 
 // LoginShell is the agent user's login shell (the template makes agent
 // with /bin/bash).

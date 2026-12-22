@@ -21,6 +21,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
@@ -103,6 +104,7 @@ func (b *Broker) tabsChanged(session string) {
 			a.tabsCue = nil
 			if !b.closed {
 				b.note(a.addr, progress.OpTabs, progress.StepTabsChanged, "the tabs in its session changed", nil)
+				go b.captureTabs(a) // what to reopen at its next start
 			}
 		})
 	}
@@ -128,9 +130,10 @@ func (b *Broker) onTabEvent(a *agent, ev driver.Event) {
 		session, window := ev.SessionID, ev.Window
 		b.clk.AfterFunc(0, func() { b.checkWindow(a, session, window) })
 	case driver.EventBlockClosed:
-		if a.tabs[ev.Block] != "" || a.opened[ev.Block] != "" {
+		if a.tabs[ev.Block] != "" || a.opened[ev.Block] != "" || a.tabCmd[ev.Block] != "" {
 			delete(a.tabs, ev.Block)
 			delete(a.opened, ev.Block)
+			delete(a.tabCmd, ev.Block)
 			b.persistLocked()
 		}
 	}
@@ -319,6 +322,7 @@ type WindowSpec struct {
 	Host    bool     // on the Mac, in the project folder
 	Focus   bool     // make it the active window
 	By      string   // the agent that asked for it (agentyard_open_tab), "" for a person
+	Dir     string   // where it starts: "" the project folder (in a sandbox, its workspace)
 }
 
 // Opened is a window agentyard opened.
@@ -369,14 +373,17 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 			label = "shell"
 		}
 	}
+	host := b.unisolated(s)
 	var argv []string
 	switch {
 	case w.Host:
 		argv = w.Command
 	case s.RexInVM():
 		argv = w.Command // a plain tab of the in-VM server is a VM login shell already
+	case host && w.Dir != "":
+		argv = spec.HostExec(w.Dir, w.Command)
 	default:
-		argv = b.shellExec(s, vm, tz, s.Workdir(), w.Command)
+		argv = b.shellExec(s, vm, tz, firstOf(w.Dir, s.Workdir()), w.Command)
 	}
 	exists := blk.SessionID != ""
 	if !exists {
@@ -387,6 +394,10 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 	}
 	flags := []string{"--json", fmt.Sprintf("--focus=%v", w.Focus)}
 	switch {
+	case w.Host && w.Dir != "":
+		flags = append(flags, "--cwd", w.Dir)
+	case (s.RexInVM() || host) && w.Dir != "":
+		flags = append(flags, "--cwd", w.Dir) // a folder in the VM, where its server runs, or this machine's
 	case w.Host && s.Path != "":
 		flags = append(flags, "--cwd", s.Path)
 	case w.Host && b.cfg.UserHome != "":
@@ -427,6 +438,12 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 			a.opened = map[string]string{}
 		}
 		a.opened[nb.ID] = w.By
+	}
+	if len(w.Command) > 0 {
+		if a.tabCmd == nil {
+			a.tabCmd = map[string]string{}
+		}
+		a.tabCmd[nb.ID] = strings.Join(w.Command, " ")
 	}
 	where := "in " + vm + " as agent, in " + s.Workdir()
 	if w.Host {

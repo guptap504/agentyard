@@ -51,10 +51,14 @@ func (b *Broker) stopIf(addr, how string, ok func(*agent) bool) error {
 	if session == "" {
 		session = a.watching
 	}
-	b.userStopped(a, how) // first, so the close's block_closed is no longer the agent's
+	snap, keep := b.snapLocked(a) // its tabs as they are, to reopen at its next start
+	b.userStopped(a, how)         // first, so the close's block_closed is no longer the agent's
 	vm := vmName(a.spec)
 	rex := b.rexOf(a)
 	b.mu.Unlock()
+	if keep {
+		b.keepTabs(a, snap)
+	}
 	var errs []error
 	if blk.ID != "" {
 		if err := rex.CloseBlock(b.ctx, blk.SessionID, blk.ID); err != nil {

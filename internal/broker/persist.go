@@ -85,8 +85,12 @@ type agentRecord struct {
 	// The other tabs in its session (tabs.go), and under rex: vm the agent
 	// block a VM stop cut off, closed at the next start.
 	Tabs   map[string]string `json:"tabs,omitempty"`
-	Opened map[string]string `json:"opened,omitempty"` // which of them an agent opened, and who
-	CutOff *driver.Block     `json:"cut_off,omitempty"`
+	Opened map[string]string `json:"opened,omitempty"`  // which of them an agent opened, and who
+	TabCmd map[string]string `json:"tab_cmd,omitempty"` // what they were opened to run
+	// SavedTabs is its session's tabs as they last were while it ran,
+	// reopened at its next start (savedtabs.go).
+	SavedTabs *savedTabs    `json:"saved_tabs,omitempty"`
+	CutOff    *driver.Block `json:"cut_off,omitempty"`
 	// idle_timeout: started for a message, and touched by a person since.
 	ForMessage bool `json:"for_message,omitempty"`
 	Touched    bool `json:"touched,omitempty"`
@@ -150,7 +154,7 @@ func (b *Broker) persistLocked() {
 		put(keyTask+t.ID, t.record())
 	}
 	for _, a := range b.agents {
-		rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Tabs: a.tabs, Opened: a.opened,
+		rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
 			ForMessage: a.forMessage, Touched: a.touched, ApprovedRepo: a.okRepo, DeniedRepo: a.deniedRepo}
 		if a.cutOff.ID != "" {
 			cut := a.cutOff
@@ -337,6 +341,10 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 		}
 		maps.Copy(a.opened, rec.Opened)
 	}
+	if len(rec.TabCmd) > 0 {
+		a.tabCmd = maps.Clone(rec.TabCmd)
+	}
+	a.saved = rec.SavedTabs
 	if rec.CutOff != nil {
 		a.cutOff = *rec.CutOff
 	}

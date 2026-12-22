@@ -37,6 +37,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -805,6 +806,7 @@ func (d *Driver) View(ctx context.Context, sessionID string) (driver.View, error
 	if err != nil {
 		return driver.View{}, err
 	}
+	v.ActiveWindow = sv.ActiveWindow
 	for _, w := range sv.Windows {
 		if w.ID == sv.ActiveWindow {
 			v.FocusedBlock = w.FocusedBlock
@@ -950,6 +952,71 @@ func (d *Driver) Layout(ctx context.Context, sessionID string) ([]driver.Window,
 		out = append(out, win)
 	}
 	return out, nil
+}
+
+// MoveWindow moves the window to the end of the session's window order
+// (session.move_window with no before_window_id).
+func (d *Driver) MoveWindow(ctx context.Context, sessionID, window string) error {
+	return d.call(ctx, "session.move_window", map[string]any{"session_id": sessionID, "window_id": window}, nil)
+}
+
+// FocusWindow makes the window the session's active one.
+func (d *Driver) FocusWindow(ctx context.Context, sessionID, window string) error {
+	return d.call(ctx, "session.focus_window", map[string]any{"session_id": sessionID, "window_id": window}, nil)
+}
+
+// Dir reads the terminal's pwd (what its program reported with OSC 7, 9
+// or 1337) and its foreground process's cwd (process).
+func (d *Driver) Dir(ctx context.Context, sessionID, block string) (reported, local string, err error) {
+	var pw struct {
+		Pwd string `json:"pwd"`
+	}
+	if err := d.blockCall(ctx, sessionID, block, "pwd", nil, &pw); err == nil {
+		reported = pwdPath(pw.Pwd)
+	} else if errors.Is(err, driver.ErrNoBlock) {
+		return "", "", err
+	}
+	var p struct {
+		Foreground *struct {
+			Cwd string `json:"cwd"`
+		} `json:"foreground"`
+		Child *struct {
+			Cwd string `json:"cwd"`
+		} `json:"child"`
+	}
+	if err := d.blockCall(ctx, sessionID, block, "process", nil, &p); err != nil {
+		return reported, "", err
+	}
+	switch {
+	case p.Foreground != nil && p.Foreground.Cwd != "":
+		local = p.Foreground.Cwd
+	case p.Child != nil:
+		local = p.Child.Cwd
+	}
+	return reported, local, nil
+}
+
+// pwdPath is the path of a reported directory: a file:// URL (OSC 7, its
+// host dropped) or a plain path. "" if it's neither.
+func pwdPath(s string) string {
+	if rest, ok := strings.CutPrefix(s, "file://"); ok {
+		i := strings.IndexByte(rest, '/')
+		if i < 0 {
+			return ""
+		}
+		p := rest[i:]
+		if u, err := url.PathUnescape(p); err == nil {
+			p = u
+		}
+		if len(p) > 3 && p[2] == ':' && p[3] == '/' { // file:///C:/… on Windows
+			p = p[1:]
+		}
+		return p
+	}
+	if strings.HasPrefix(s, "/") {
+		return s
+	}
+	return ""
 }
 
 // ReplaceBlock starts argv in a new split beside block (session.new_split

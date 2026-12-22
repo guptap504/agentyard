@@ -471,11 +471,19 @@ func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Report
 	waitFor := "; waiting for " + statusText(s, func(t hn.StatusText) string { return t.WaitingFor }, "its first sign of life") // a harness with no hook at launch: its first status
 	rep.Start(progress.StepHarness, launched+waitFor, map[string]any{"continue": cont, "task": task})
 	b.watch(a, blk.SessionID)
-	if len(s.Windows) > 0 {
-		// The spec's other windows, where the session lacks them: this
-		// start's, which may hold some back (repohold.go).
+	b.mu.Lock()
+	reopen := a.saved != nil && len(a.saved.Tabs) > 0
+	b.mu.Unlock()
+	if len(s.Windows) > 0 || reopen {
+		// The tabs its last run had (savedtabs.go), then the spec's other
+		// windows where the session lacks them: this start's, which may
+		// hold some back (repohold.go).
 		addr, wins := a.addr, s.Windows
 		b.clk.AfterFunc(0, func() {
+			b.reopenTabs(addr, wins)
+			if len(wins) == 0 {
+				return
+			}
 			if _, err := b.openWindows(addr, wins); err != nil {
 				b.mu.Lock()
 				b.note(addr, progress.OpTabs, progress.StepTabs, "couldn't open every window of the spec: "+err.Error(), map[string]any{"action": "failed"})

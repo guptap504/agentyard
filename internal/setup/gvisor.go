@@ -61,7 +61,7 @@ func gvisorDir(home string) string { return filepath.Join(Dir(home), "gvisor", G
 const AppArmorProfile = `abi <abi/4.0>,
 include <tunables/global>
 
-profile agentyard-runsc @{HOME}/**/runtime/gvisor/*/runsc flags=(unconfined) {
+profile agentyard-runsc ` + profileAttach + ` flags=(unconfined) {
   userns,
   include if exists <local/agentyard-runsc>
 }
@@ -137,6 +137,12 @@ func ensureGVisor(ctx context.Context, o Options, rep *progress.Reporter, instal
 	var others []string
 	if restricted {
 		others = otherRunscProfiles(o.appArmorDir(), runsc)
+	}
+	if restricted && !profileCovers(o.appArmorDir(), runsc) {
+		// Installing the profile wouldn't change a thing for this home.
+		g.Why = "this machine's AppArmor doesn't let unprivileged programs make user namespaces, which rootless gVisor needs, and agentyard's AppArmor profile, which allows them for its runsc, covers only a runsc under your home folder (" + profileAttach + "); this agentyard home's, " + runsc + ", is outside it: use an AGENTYARD_HOME under your home folder"
+		rep.Skip(StepGVisor, "gVisor sandboxes: "+g.Why, nil)
+		return g
 	}
 	if restricted && !fileExists(ourProfile(o.appArmorDir())) {
 		u := appArmorUpgrade(o.Home, o.appArmorDir(), others)

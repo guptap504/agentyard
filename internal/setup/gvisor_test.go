@@ -40,16 +40,39 @@ func gvisorOptions(t *testing.T, release []byte, restricted bool, probe error) (
 	srv := serve(t, map[string][]byte{"/gvisor.tar.zstd": release})
 	sum := sha256.Sum256(release)
 	var ran []string
+	aa := t.TempDir()
 	return Options{
-		Home: t.TempDir(), GOOS: "linux", GOARCH: "amd64", HTTP: srv.Client(),
+		Home: homeUnder(t, aa), GOOS: "linux", GOARCH: "amd64", HTTP: srv.Client(),
 		GVisorAssets: map[string]asset{"linux/amd64": {srv.URL + "/gvisor.tar.zstd", hex.EncodeToString(sum[:]), int64(len(release))}},
 		Userns:       func() bool { return restricted },
-		AppArmorDir:  t.TempDir(),
+		AppArmorDir:  aa,
 		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
 			ran = append(ran, name+" "+strings.Join(args, " "))
 			return []byte("Error: re-executing self: permission denied\n"), probe
 		},
 	}, &ran
+}
+
+// homeUnder is an agentyard home in a home folder (@{HOME}) of the
+// AppArmor dir aa, which agentyard's profile covers: it adds a temporary
+// folder to aa's @{HOMEDIRS}.
+func homeUnder(t *testing.T, aa string) string {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := filepath.Join(aa, "tunables", "home.d")
+	os.MkdirAll(d, 0o755)
+	f, err := os.OpenFile(filepath.Join(d, "test-"+filepath.Base(base)), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString("@{HOMEDIRS}+=" + base + "/\n")
+	f.Close()
+	home := filepath.Join(base, "me", "ay-home")
+	os.MkdirAll(home, 0o755)
+	return home
 }
 
 // Setup unpacks only what agentyard uses of the pinned release, and checks
@@ -219,6 +242,7 @@ func TestEnsureGVisorNamesTheOtherProfile(t *testing.T) {
 	})
 	o, _ := gvisorOptions(t, gvisorRelease(t), true, nil)
 	o.AppArmorDir = dir
+	o.Home = homeUnder(t, dir)
 	o.Run = func(context.Context, string, ...string) ([]byte, error) {
 		return nil, &exec.ExitError{Stderr: []byte("Error executing inside namespace: re-executing self: fork/exec /proc/self/exe: permission denied\n")}
 	}
@@ -243,7 +267,7 @@ func TestEnsureGVisorNamesTheOtherProfile(t *testing.T) {
 	// With no profile of agentyard's yet, installing it alone would make
 	// two: the step removes the old one first.
 	os.Remove(ourProfile(dir))
-	o.Home = t.TempDir()
+	o.Home = homeUnder(t, dir)
 	g = ensureGVisor(context.Background(), o, progress.NewReporter(progress.SinkFunc(func(progress.Event) {}), "setup", progress.OpSetup, nil), true)
 	if g.Upgrade == nil || !strings.HasPrefix(g.Upgrade.Command, want) {
 		t.Fatalf("no profile yet: %+v", g.Upgrade)
@@ -265,5 +289,32 @@ func TestOurProfileAttaches(t *testing.T) {
 	}
 	if ourProfileAttaches(filepath.Join(dir, "missing"), "/home/me/.agentyard/runtime/gvisor/20261214/runsc") {
 		t.Error("no profile, yet covered")
+	}
+}
+
+// A home outside every home folder (/tmp/x) has no admin step: agentyard's
+// profile attaches to a runsc under @{HOME} only, so installing it again
+// (the step setup used to show) changed nothing. Setup says so, and
+// downloads and runs nothing.
+func TestEnsureGVisorHomeOutsideHomeFolders(t *testing.T) {
+	for _, installed := range []bool{true, false} {
+		dir := appArmorFixture(t, nil)
+		if !installed {
+			os.Remove(ourProfile(dir))
+		}
+		o, ran := gvisorOptions(t, gvisorRelease(t), true, nil)
+		o.AppArmorDir, o.Home = dir, t.TempDir()
+		g := ensureGVisor(context.Background(), o, progress.NewReporter(progress.SinkFunc(func(progress.Event) {}), "setup", progress.OpSetup, nil), true)
+		runsc := filepath.Join(gvisorDir(o.Home), "runsc")
+		if g.Ready() || g.Upgrade != nil || !strings.Contains(g.Why, runsc+", is outside it") || !strings.Contains(g.Why, "AGENTYARD_HOME under your home folder") {
+			t.Fatalf("installed %v: %+v", installed, g)
+		}
+		if _, err := os.Stat(gvisorDir(o.Home)); err == nil || len(*ran) != 0 {
+			t.Errorf("installed %v: downloaded or ran runsc anyway", installed)
+		}
+	}
+	// A home under one is covered.
+	if dir := appArmorFixture(t, nil); !profileCovers(dir, "/srv/homes/me/x/runtime/gvisor/1/runsc") || profileCovers(dir, "/tmp/ay/runtime/gvisor/1/runsc") {
+		t.Error("profileCovers")
 	}
 }

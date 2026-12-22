@@ -44,6 +44,35 @@ func ourProfileAttaches(dir, runsc string) bool {
 	return false
 }
 
+// profileAttach is the path agentyard's profile attaches to.
+const profileAttach = "@{HOME}/**/runtime/gvisor/*/runsc"
+
+// profileCovers reports whether agentyard's profile, once in dir, would
+// attach to runsc (by its real path; where it doesn't exist yet, by its
+// nearest folder that does). It covers a runsc under a home folder
+// (@{HOME}) only, so no admin step lets a home elsewhere (/tmp/x, an
+// AGENTYARD_HOME on another disk) run gVisor.
+func profileCovers(dir, runsc string) bool {
+	if runsc == "" {
+		return false
+	}
+	return attachMatches(profileAttach, appArmorVars(filepath.Join(dir, "tunables")), realPath(runsc))
+}
+
+// realPath is p with its links resolved, as far as it exists.
+func realPath(p string) string {
+	rest := ""
+	for d := filepath.Clean(p); ; d = filepath.Dir(d) {
+		if real, err := filepath.EvalSymlinks(d); err == nil {
+			return filepath.Join(real, rest)
+		}
+		if filepath.Dir(d) == d {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(d), rest)
+	}
+}
+
 // otherRunscProfiles lists the profile files in dir, agentyard's own left
 // out, that attach to runsc: their attachment matches its path, or they
 // are an older agentyard's (smolmesh's) profile for a runsc. AppArmor

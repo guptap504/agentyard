@@ -3,6 +3,7 @@ package copilot
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -155,9 +156,6 @@ func ParseLogin(b []byte) (harness.Login, error) {
 	if b[0] != '{' && b[0] != '/' {
 		return tokenLogin(string(b))
 	}
-	type tokens map[string]struct {
-		Token string `json:"token"`
-	}
 	var v struct {
 		// authTokens, or copilotTokens (1.0.63 and the legacy slot of
 		// later versions), by "<host>:<login>".
@@ -173,19 +171,41 @@ func ParseLogin(b []byte) (harness.Login, error) {
 	}
 	for _, ts := range []tokens{v.AuthTokens, v.CopilotTokens} {
 		if v.Last != nil && v.Last.Host == "https://github.com" {
-			if t := ts[v.Last.Host+":"+v.Last.Login]; t.Token != "" {
-				return tokenLogin(t.Token)
+			if t := ts[v.Last.Host+":"+v.Last.Login]; t != "" {
+				return tokenLogin(string(t))
 			}
 		}
 	}
 	for _, ts := range []tokens{v.AuthTokens, v.CopilotTokens} {
 		for k, t := range ts {
-			if strings.HasPrefix(k, "https://github.com:") && t.Token != "" {
-				return tokenLogin(t.Token)
+			if strings.HasPrefix(k, "https://github.com:") && t != "" {
+				return tokenLogin(string(t))
 			}
 		}
 	}
 	return harness.Login{}, fmt.Errorf("%w: no github.com token in the host Copilot config (it keeps it in the OS store unless storeTokenPlaintext is on)", harness.ErrNoLogin)
+}
+
+// tokens are config.json's tokens by "<host>:<login>": a string
+// (copilotTokens, as Copilot writes it) or {"token": …}.
+type tokens map[string]token
+
+type token string
+
+func (t *token) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		*t = token(s)
+		return nil
+	}
+	var o struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(b, &o); err != nil {
+		return errors.New("a token that is neither a string nor {\"token\": …}")
+	}
+	*t = token(o.Token)
+	return nil
 }
 
 // tokenRE is a GitHub token Copilot takes: OAuth (gho_), a GitHub App

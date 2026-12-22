@@ -51,6 +51,9 @@ func TestFindLoginEverySourcePerOS(t *testing.T) {
 			h.Env["COPILOT_HOME"] = home + "/alt"
 			h.Put(home+"/alt/config.json", `{"lastLoggedInUser":{"host":"https://github.com","login":"octo"},"`+key+`":{"https://github.com:octo":{"token":"`+fakePAT+`"}}}`)
 			check(key, h, fakePAT, "alt")
+			// As Copilot writes it: the token a plain string.
+			h.Put(home+"/alt/config.json", `{"lastLoggedInUser":{"host":"https://github.com","login":"octo"},"`+key+`":{"https://github.com:octo":"`+fakePAT+`"}}`)
+			check(key+" string", h, fakePAT, "alt")
 		}
 		// The variables, in Copilot's order, over the store.
 		h := hostenvtest.New(goos, home)

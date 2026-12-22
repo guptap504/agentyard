@@ -25,3 +25,6 @@ skeleton/projects/
 *.rdp
 *.syso
 dist/
+
+# the app binary a local `go build` in gui/ makes
+/gui/gui

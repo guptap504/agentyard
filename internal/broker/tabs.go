@@ -270,12 +270,12 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 	if v, err := rex.View(b.ctx, session); err == nil && v.FocusedBlock == block {
 		focus = true
 	}
-	argv := b.shellExec(a.spec, vm, tz, workdir, nil)
+	argv, ran := b.shellExec(a.spec, vm, tz, workdir, nil), ""
 	if saved != nil {
 		// After a Rex restart: the shell it was, where it was (savedtabs.go).
 		if t, ok := saved.tabOf(windowOf(rex, b, session, block)); ok {
 			w, _ := b.reopenSpec(a.spec, false, t, nil)
-			argv = b.shellExec(a.spec, vm, tz, firstOf(w.Dir, workdir), w.Command)
+			argv, ran = b.shellExec(a.spec, vm, tz, firstOf(w.Dir, workdir), w.Command), t.Command
 		}
 	}
 	start := b.clk.Now()
@@ -290,6 +290,12 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 	switch {
 	case err == nil || nb.ID != "":
 		a.tabs[nb.ID] = tabVM
+		if ran != "" {
+			if a.tabCmd == nil {
+				a.tabCmd = map[string]string{}
+			}
+			a.tabCmd[nb.ID] = ran // what it ran stays known, for the next stop
+		}
 		why := "a plain tab opened in the session runs a Mac shell"
 		if again {
 			why = "a Rex restart turned the VM tab back into a Mac shell"

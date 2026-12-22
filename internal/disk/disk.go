@@ -120,7 +120,7 @@ type Item struct {
 
 // Label is the item for people: "VM backend-agent", "template 37a0…".
 func (it Item) Label() string {
-	kind := map[string]string{"vm": "VM", "build_vm": "build VM", "build": "build dir", "state": "state dir"}[it.Kind]
+	kind := map[string]string{"vm": "VM", "build_vm": "build VM", "build": "build dir", "state": "state dir", "rex_state": "Rex server state"}[it.Kind]
 	if kind == "" {
 		kind = it.Kind
 	}

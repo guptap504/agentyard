@@ -19,7 +19,7 @@ Coding agents work best when each one stays in one project. But real work crosse
 5. **Go across machines.** Add a dev box or a cloud VM over ssh. It's set up as your user, with no root, like VS Code Remote-SSH, and its agents show up in the same app and can work with the ones on your computer.
 6. **Coordinate from the top.** An orchestrator agent plans across projects, asks their agents about their code, sends each its part, and can start, stop and configure agentyard itself, with your approval for anything that widens what an agent can reach.
 
-You drive it from a desktop app for macOS, Linux and Windows (on Windows it opens no console windows, and its uninstaller stops agentyard cleanly first), or from a command line that does everything the app does and pipes into other tools. In the app each agent also has a canvas, an Excalidraw whiteboard beside its terminal that you both draw on: ask it to explain the architecture, and it draws the diagram there. Other programs can use it too, through an MCP server, a skill for your own coding agents, and an A2A endpoint.
+You drive it from a desktop app for macOS, Linux and Windows (on Windows it opens no console windows, and its uninstaller stops agentyard cleanly first), or from a command line that does everything the app does and pipes into other tools. In the app each agent also has a canvas, an Excalidraw whiteboard beside its terminal that you both draw on: ask it to explain the architecture, and it draws the diagram there (its tab opens when it does, or from the agent's ⋯ menu or ⌘K). A project also has an editor tab: its folder as a tree, and CodeMirror to edit and save its files, here or on another machine, with the agent's own changes reloading as it makes them. Other programs can use it too, through an MCP server, a skill for your own coding agents, and an A2A endpoint.
 
 ## Technologies
 
@@ -43,6 +43,7 @@ agentyard is built on the work of these projects and the people behind them:
 - **Coding agents:** [Claude Code](https://www.anthropic.com/claude-code), [Antigravity's agy](https://antigravity.google), [Codex CLI](https://github.com/openai/codex), [GitHub Copilot CLI](https://github.com/github/copilot-cli), [OpenCode](https://opencode.ai) and [pi](https://github.com/earendil-works/pi).
 - **Terminals:** [Rex](https://superlogical.com) by Superlogical, [Ghostty](https://ghostty.org) and libghostty, and [wterm](https://github.com/vercel-labs/wterm).
 - **The canvas:** [Excalidraw](https://excalidraw.com).
+- **The editor:** [CodeMirror](https://codemirror.net).
 - **Go libraries:** [a2a-go](https://github.com/a2aproject/a2a-go), the [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk), [modernc.org/sqlite](https://gitlab.com/cznic/sqlite), [go-containerregistry](https://github.com/google/go-containerregistry), [yamux](https://github.com/hashicorp/yamux), [coder/websocket](https://github.com/coder/websocket), [Lip Gloss](https://github.com/charmbracelet/lipgloss), [yaml](https://github.com/yaml/go-yaml), [TOML](https://github.com/BurntSushi/toml), [compress](https://github.com/klauspost/compress) and [xz](https://github.com/ulikunitz/xz).
 
 ## License

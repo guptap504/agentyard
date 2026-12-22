@@ -17,6 +17,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"slices"
 	"sync"
 )
@@ -146,6 +147,13 @@ func Runs(a Adapter, isolation string) bool { return slices.Contains(a.Info().Is
 // ErrNoLogin means the host has no login of the harness to reuse (§6
 // mode 3, login, is the fallback). Adapters wrap it with which login.
 var ErrNoLogin = errors.New("no host login to reuse")
+
+// IsMissing reports whether err says only that a place holds no login (a
+// missing file, item or variable), so a HostLogin.Find goes on to the
+// next place its harness looks.
+func IsMissing(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrNoLogin)
+}
 
 // OldDialect reads one hook in the wire's old dialect, as a guest from
 // before neutral events sent it (no events, just the event's name and

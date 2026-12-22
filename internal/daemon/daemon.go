@@ -69,7 +69,12 @@ type Options struct {
 	RexServer string // rex -S address; "" is the user's default server
 	TZ        string
 	Getenv    func(string) string
-	Log       io.Writer
+	// UserEnv is the user's environment as harness logins are found in
+	// it (a key their login shell exports); nil: their login shell's, read
+	// at most once a minute, for the real daemon (o.Drivers nil), else
+	// Getenv.
+	UserEnv func(string) string
+	Log     io.Writer
 	// LogTTY says Log is a terminal (`agentyard daemon` in the
 	// foreground): readable text, coloured if LogColor. Otherwise the log
 	// is JSON Lines. $AGENTYARD_LOG_LEVEL=debug adds template build output.
@@ -224,12 +229,20 @@ func Run(ctx context.Context, o Options) error {
 	// it has none, a short-lived token forwarded by a machine you work on
 	// that dials this one and allows it (hosts.<this>.forward_login there).
 	own, srcs := map[string]creds.Source{}, map[string]creds.Source{}
+	userEnv := o.UserEnv
+	if userEnv == nil {
+		userEnv = o.Getenv
+		if o.Drivers == nil {
+			userEnv = creds.LoginShellEnv(func(ctx context.Context) (map[string]string, error) { return loginShellEnv(ctx, o.UserHome) }, time.Minute)
+		}
+	}
+	host := &creds.Host{OS: runtime.GOOS, HomeDir: o.UserHome, Env: userEnv}
 	for _, a := range harness.All() {
 		h, name := a.Auth().Host, a.Info().Name
 		if h == nil {
 			continue
 		}
-		own[name] = creds.Own(h, o.Getenv, creds.HostRunner, runtime.GOOS, o.UserHome)
+		own[name] = creds.OwnOn(h, o.Getenv, creds.HostRunner, host)
 		srcs[name] = own[name]
 		if a.Auth().Forward {
 			srcs[name] = creds.Fallback{own[name], creds.SourceFunc(func(ctx context.Context) (creds.Login, error) { return d.forwardedLogin(ctx, name) })}
@@ -238,7 +251,11 @@ func Run(ctx context.Context, o Options) error {
 	// A harness's default auth may depend on a fresh host login (agy's:
 	// reuse when it is, else login).
 	if o.Drivers == nil {
-		spec.SetHostLogin((&creds.HostLoginCheck{Sources: srcs, Home: o.Dir}).Fresh)
+		check := &creds.HostLoginCheck{Sources: srcs, Home: o.Dir}
+		spec.SetHostLogin(check.Fresh)
+		// What each host login is (a sign-in or a key, and where it was
+		// found), so a plan gives the agent the matching placeholder.
+		spec.SetHostMeta(check.Meta)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -282,6 +299,19 @@ func Run(ctx context.Context, o Options) error {
 			return false
 		}
 		h := a.Auth().Host
+		// A credential the user's login shell exports for the harness
+		// never reaches an unisolated agent as it is (its launch keeps
+		// those variables): the daemon reuses it through the swap proxy.
+		for _, k := range h.BackendKeys {
+			if v := userEnv(k); v != "" && v != "0" && v != "false" {
+				return true // a backend it signs in to itself (a cloud provider)
+			}
+		}
+		for _, k := range h.EnvKeys {
+			if userEnv(k) != "" {
+				return false
+			}
+		}
 		if runtime.GOOS == "darwin" && h.Keychain.Service != "" {
 			return true
 		}

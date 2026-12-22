@@ -245,10 +245,25 @@ func (f HostFile) Login(ctx context.Context) (Login, error) {
 // another tool's login it borrows) has it tried last; one with a Lookup
 // has each login looked up on the host as it's read.
 func Own(h *harness.HostLogin, getenv func(string) string, run Runner, goos, userHome string) Source {
+	return OwnOn(h, getenv, run, &Host{OS: goos, HomeDir: userHome, Env: getenv, Run: run})
+}
+
+// OwnOn is Own reading the host through host (its OS, home and the
+// user's environment): a harness with a Find has its login found there,
+// in the harness's own precedence, unless its EnvFile variable is set.
+func OwnOn(h *harness.HostLogin, getenv func(string) string, run Runner, host harness.HostEnv) Source {
+	goos, userHome := host.GOOS(), host.Home()
 	var src Source
-	if (goos != "darwin" || h.Keychain.Service == "") && h.File != "" && getenv(h.EnvFile) == "" {
+	switch {
+	case h.Find != nil && (h.EnvFile == "" || getenv(h.EnvFile) == ""):
+		src = Found{Host: host, Find: h.Find}
+		if h.Lookup != nil {
+			src = lookedUp{src: src, h: h}
+		}
+		return src
+	case (goos != "darwin" || h.Keychain.Service == "") && h.File != "" && getenv(h.EnvFile) == "":
 		src = HostFile{Path: filepath.Join(userHome, filepath.FromSlash(h.File)), Host: h, Run: run}
-	} else {
+	default:
 		src = FromEnv(h, getenv, run)
 	}
 	if len(h.Command) > 0 && (h.EnvFile == "" || getenv(h.EnvFile) == "") {

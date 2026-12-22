@@ -45,8 +45,9 @@ type HostLoginCheck struct {
 	Home    string
 	Now     func() time.Time
 
-	mu   sync.Mutex
-	seen map[string]checked
+	mu    sync.Mutex
+	seen  map[string]checked
+	metas map[string]metaAt
 }
 
 type checked struct {
@@ -82,6 +83,40 @@ func (c *HostLoginCheck) Fresh(name string) bool {
 	}
 	c.seen[name] = checked{now, fresh}
 	return fresh
+}
+
+// Meta is the spec.HostMeta func: the non-secret part of the login the
+// host harness would use now (what it is and where it was found), so a
+// plan gives the agent the matching kind of placeholder. It projects the
+// login as it reads it, at most once a minute per harness; ok is false
+// when the host has none.
+func (c *HostLoginCheck) Meta(name string) (Meta, bool) {
+	a, ok := harness.Get(name)
+	if !ok || a.Auth().Host == nil || c.Sources[name] == nil {
+		return Meta{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	if last, ok := c.metas[name]; ok && now.Sub(last.at) < time.Minute {
+		return last.m, last.ok
+	}
+	r := RefresherFor(a, c.Sources[name], c.Home)
+	r.Now = c.Now
+	_, err := r.Check(context.Background())
+	m, ok, rerr := ReadMetaAt(StoreOf(c.Home, a))
+	ok = ok && err == nil && rerr == nil
+	if c.metas == nil {
+		c.metas = map[string]metaAt{}
+	}
+	c.metas[name] = metaAt{now, m, ok}
+	return m, ok
+}
+
+type metaAt struct {
+	at time.Time
+	m  Meta
+	ok bool
 }
 
 // ProjectedFresh is HostLogin without the Keychain, for the CLI: whether

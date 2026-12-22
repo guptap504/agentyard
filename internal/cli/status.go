@@ -17,6 +17,7 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -67,6 +68,7 @@ func runStatus(ctx context.Context, args []string, env Env) error {
 		return json.NewEncoder(env.Stdout).Encode(statusOutput{DaemonRunning: true, Status: st, Disk: du})
 	}
 	writeStatus(env.Stdout, st, du, env.UserHome)
+	writeLogins(env.Stdout, env.dir(), time.Now())
 	if m, err := env.loadMesh(); err == nil {
 		for _, w := range env.sharedNames(m) {
 			fmt.Fprintln(env.Stdout, "warning: "+w)
@@ -412,5 +414,29 @@ func writeWorkers(w io.Writer, st control.Status) {
 	slices.Sort(names)
 	for _, n := range names {
 		fmt.Fprintf(w, "%s: %s\n", n, st.Live[n].Worker.Note)
+	}
+}
+
+// writeLogins says which of each harness's host logins the daemon last
+// reused for agents (a sign-in, an API key or a token) and where on this
+// machine it found it: never any of its value.
+func writeLogins(w io.Writer, home string, now time.Time) {
+	meta := creds.ProjectedMeta(home)
+	for _, a := range harness.All() {
+		m, ok := meta(a.Info().Name)
+		if !ok {
+			continue
+		}
+		line := fmt.Sprintf("reused: %s %s", a.Info().Label, harness.KindText(m.Kind))
+		if m.From != "" {
+			line += " from " + m.From
+		}
+		if m.Via != "" {
+			line += " (forwarded by " + m.Via + ")"
+		}
+		if !m.Expires().IsZero() {
+			line += "; " + creds.ExpiryText(m.Expires(), now)
+		}
+		fmt.Fprintln(w, line)
 	}
 }

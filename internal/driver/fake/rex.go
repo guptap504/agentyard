@@ -54,7 +54,7 @@ type session struct {
 	focused   string
 	active    string         // the active window (FocusWindow), "" the focused block's
 	moved     map[string]int // windows MoveWindow put at the end: their order key
-	terminals []string       // blocks a agentyard attach terminal owns
+	terminals []string       // blocks an agentyard attach terminal owns
 	watchers  map[int]func(driver.Event)
 }
 

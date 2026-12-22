@@ -245,7 +245,7 @@ const (
 	LabelHome = "agentyard.home"
 )
 
-// HomeID identifies a agentyard home dir: the first 12 hex digits of the
+// HomeID identifies an agentyard home dir: the first 12 hex digits of the
 // SHA-256 of its path, symlinks resolved.
 func HomeID(dir string) string {
 	p := filepath.Clean(dir)

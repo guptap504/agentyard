@@ -93,7 +93,7 @@ func tools() []toolDef {
 					"timeout": map[string]any{"type": "integer", "minimum": 1, "maximum": 3600,
 						"description": "With wait=true, the longest to wait, in seconds (default 1800, at most 3600). At the cap the result says status working, and the reply is typed in later."},
 				}, "peer", "message"),
-				Annotations: &mcp.ToolAnnotations{Title: "Delegate a task to a agentyard peer", DestructiveHint: &no, OpenWorldHint: &no},
+				Annotations: &mcp.ToolAnnotations{Title: "Delegate a task to an agentyard peer", DestructiveHint: &no, OpenWorldHint: &no},
 			},
 			params: func(args json.RawMessage, tu string) (any, error) {
 				var p wire.SendTaskParams
@@ -115,12 +115,12 @@ func tools() []toolDef {
 		{
 			tool: &mcp.Tool{
 				Name: wire.MethodGetTask,
-				Description: "Status and result of a agentyard task you sent or received, by its agentyard task id. agentyard task ids look like t-12: " +
+				Description: "Status and result of an agentyard task you sent or received, by its agentyard task id. agentyard task ids look like t-12: " +
 					"they're in a2a_send_task's result, its first progress message, and the header of every [a2a …] message. " +
 					"Claude Code's own background task ids (random letters, like kstrsmzou) are not agentyard ids: for a backgrounded a2a_send_task, " +
 					"just wait for its notification, or call this with no task_id. With no task_id, or an id agentyard doesn't know, it lists your open tasks.",
 				InputSchema: obj(map[string]any{"task_id": str(taskIDDesc + " Leave it out to list your open tasks.")}),
-				Annotations: &mcp.ToolAnnotations{Title: "Get a agentyard task", ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: &no},
+				Annotations: &mcp.ToolAnnotations{Title: "Get an agentyard task", ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: &no},
 			},
 			params: func(args json.RawMessage, tu string) (any, error) {
 				var p wire.TaskIDParams
@@ -165,7 +165,7 @@ func tools() []toolDef {
 						"breaking":   str("Contract changes the sender must adapt to (API shape, renamed fields). Leave it out if none."),
 					}),
 				}, "task_id", "summary"),
-				Annotations: &mcp.ToolAnnotations{Title: "Reply to a agentyard task", DestructiveHint: &no, OpenWorldHint: &no},
+				Annotations: &mcp.ToolAnnotations{Title: "Reply to an agentyard task", DestructiveHint: &no, OpenWorldHint: &no},
 			},
 			params: func(args json.RawMessage, tu string) (any, error) {
 				var p wire.ReplyParams
@@ -186,7 +186,7 @@ func tools() []toolDef {
 				Description: "Cancel a task you delegated, by its agentyard task id (t-N): it closes the task and tells the peer to stop working on it. " +
 					"It's the only thing that does: ending an a2a_send_task wait, or stopping Claude Code's background task for it, leaves the peer working.",
 				InputSchema: obj(map[string]any{"task_id": str(taskIDDesc)}, "task_id"),
-				Annotations: &mcp.ToolAnnotations{Title: "Cancel a agentyard task", DestructiveHint: &yes, OpenWorldHint: &no},
+				Annotations: &mcp.ToolAnnotations{Title: "Cancel an agentyard task", DestructiveHint: &yes, OpenWorldHint: &no},
 			},
 			params: func(args json.RawMessage, tu string) (any, error) {
 				var p wire.TaskIDParams

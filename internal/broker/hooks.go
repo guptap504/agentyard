@@ -262,13 +262,13 @@ func (b *Broker) brief(a *agent) string {
 	var w strings.Builder
 	fmt.Fprintf(&w, "agentyard brief (replaces any earlier agentyard brief): you are `%s`", s.Name)
 	if orch {
-		w.WriteString(", an orchestrator in a agentyard mesh of project agents. You have no project of your own, and no copy of the projects you coordinate: their agents know their code. To learn how a project works, ask its agent with a2a_send_task; to change one, delegate the change to its agent.")
+		w.WriteString(", an orchestrator in an agentyard mesh of project agents. You have no project of your own, and no copy of the projects you coordinate: their agents know their code. To learn how a project works, ask its agent with a2a_send_task; to change one, delegate the change to its agent.")
 	} else {
 		where := "/workspace"
 		if host {
 			where = s.Path // no VM: the folder itself
 		}
-		w.WriteString(", the agent for the project in " + where + ", in a agentyard mesh of project agents.")
+		w.WriteString(", the agent for the project in " + where + ", in an agentyard mesh of project agents.")
 	}
 	// reads: peeks at projects that aren't peers (peers' mounts are named above).
 	var ro []string

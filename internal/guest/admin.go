@@ -72,21 +72,21 @@ func adminTools() []toolDef {
 				"whether it's yours (one of the projects you coordinate, which you may start, stop and restart), who it may send tasks to, "+
 				"and whether a restart would apply changed settings (stale, changes) or replace its VM (new_vm). Also whether delivery is paused.",
 			obj(map[string]any{}), true, false),
-		def(wire.MethodStart, "Start a agentyard agent",
+		def(wire.MethodStart, "Start an agentyard agent",
 			"Start one of your projects' agents (agentyard_status: yours). It starts with its harness and session where it left off. "+
 				"You don't need it to send a task: a2a_send_task starts a stopped peer itself.",
 			agent("The agent's address, as agentyard_status gives it."), false, false),
-		def(wire.MethodStop, "Stop a agentyard agent",
+		def(wire.MethodStop, "Stop an agentyard agent",
 			"Stop one of your projects' agents, or yourself: its harness, and its VM if it has one. The task it's working on is cut off and goes back to its sender; "+
 				"a new task starts it again. Use it to free a machine's memory, or before changing what it runs. Stopping yourself happens a few seconds "+
 				"after the result, so reply to your task first.",
 			agent("The agent's address, as agentyard_status gives it (yours to stop yourself)."), false, true),
-		def(wire.MethodRestart, "Restart a agentyard agent",
+		def(wire.MethodRestart, "Restart an agentyard agent",
 			"Restart one of your projects' agents, or yourself: its harness starts again, continuing its conversation, from its current settings (so a stale agent picks up "+
 				"changed settings). When that would replace its VM (agentyard_status: new_vm), it waits for the user's approval. Restarting yourself happens a "+
 				"few seconds after the result, and this conversation carries on.",
 			agent("The agent's address, as agentyard_status gives it (yours to restart yourself)."), false, true),
-		def(wire.MethodAddProject, "Add a agentyard project",
+		def(wire.MethodAddProject, "Add an agentyard project",
 			"Add a folder as a project with its own agent, as the user would in agentyard's Add a project: on this machine, or on host "+
 				"(a machine agentyard_status lists). It becomes one of yours unless coordinate is false. Its agent starts with its first task. "+
 				"It waits for the user's approval: a new folder for an agent is theirs to give. The home folder, folders above it, and hidden or "+
@@ -103,7 +103,7 @@ func adminTools() []toolDef {
 				"coordinate":  boolean("Make it one of your projects (default true)."),
 				"reason":      str(reasonDesc),
 			}, "path", "reason"), false, false),
-		def(wire.MethodRemoveProject, "Remove a agentyard project",
+		def(wire.MethodRemoveProject, "Remove an agentyard project",
 			"Take a project out of agentyard: its agent stops and takes no more tasks. Its VM, logins and history are kept, so adding it again "+
 				"carries on; purge deletes them too, and waits for the user's approval. Its folder is never touched.",
 			obj(map[string]any{
@@ -111,11 +111,11 @@ func adminTools() []toolDef {
 				"purge":  boolean("Also delete its VM, logins and history (waits for the user's approval)."),
 				"reason": str(reasonDesc),
 			}, "agent", "reason"), false, true),
-		def(wire.MethodGetSettings, "Get a agentyard project's settings",
+		def(wire.MethodGetSettings, "Get an agentyard project's settings",
 			"A project's settings, as agentyard's settings sheet shows them: description, harness, model, isolation, lifecycle, inbound, "+
 				"approval_required, toolchains, egress, mounts and the rest. agentyard_set_settings takes the same keys.",
 			obj(map[string]any{"agent": str("The project's agent, as agentyard_status gives it.")}, "agent"), true, false),
-		def(wire.MethodSetSettings, "Change a agentyard project's settings",
+		def(wire.MethodSetSettings, "Change an agentyard project's settings",
 			"Change some of a project's settings: the keys of agentyard_get_settings's result, with their new values; the rest stay. "+
 				"A running agent uses them from its next restart (agentyard_restart). Only your projects', never your own. A change that widens what "+
 				"the agent may reach or do (more egress hosts, reads, ports, MCP servers, setup commands or allowed tools; looser permissions or isolation; "+

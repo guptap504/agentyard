@@ -65,7 +65,7 @@ func (h *rpc) create(req *a2a.SendMessageRequest) (wire.Task, error) {
 		return wire.Task{}, a2a.NewError(a2a.ErrInvalidParams, fmt.Sprintf("say which agent: set metadata.agent (one of %s), or POST to /agents/<name>", orNone(names)))
 	}
 	if m.TaskID != "" {
-		return wire.Task{}, a2a.NewError(a2a.ErrUnsupportedOperation, fmt.Sprintf("a agentyard task takes one message, so %s can't be continued: send a new message (referenceTaskIds and the same contextId are fine)", m.TaskID))
+		return wire.Task{}, a2a.NewError(a2a.ErrUnsupportedOperation, fmt.Sprintf("an agentyard task takes one message, so %s can't be continued: send a new message (referenceTaskIds and the same contextId are fine)", m.TaskID))
 	}
 	text, err := messageText(m)
 	if err != nil {
@@ -493,7 +493,7 @@ func historyLength(c *a2a.SendMessageConfig) *int {
 	return c.HistoryLength
 }
 
-// toTask is a agentyard task as an A2A task: id t-N, contextId its trace,
+// toTask is an agentyard task as an A2A task: id t-N, contextId its trace,
 // the request in its history, and once completed the reply as both the
 // final status message and the artifact "reply".
 func toTask(v wire.Task, hist *int) *a2a.Task {

@@ -28,7 +28,7 @@ const (
 // 104 bytes, NUL included).
 const MaxSocketPath = 103
 
-// taskIDRE is a agentyard task id: workers are named after one.
+// taskIDRE is an agentyard task id: workers are named after one.
 var taskIDRE = regexp.MustCompile(`^t-[0-9]+$`)
 
 // WorkerAddress is a worker's address: <project>#<task>.

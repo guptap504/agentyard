@@ -518,7 +518,7 @@ func (b *Broker) badgeFor(a *agent, now time.Time) string {
 	return ""
 }
 
-// osc7501 encodes a agentyard child status record. msg is base64, so it
+// osc7501 encodes an agentyard child status record. msg is base64, so it
 // can't break out of the sequence.
 func osc7501(st, kind, msg string) string {
 	s := "\x1b]7501;state=" + st

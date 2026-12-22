@@ -303,7 +303,7 @@ func TestHookTimeLimits(t *testing.T) {
 }
 
 func TestHookNoSocketDoesNothing(t *testing.T) {
-	e := newHookEnv(t) // no broker, no socket file: not in a agentyard VM
+	e := newHookEnv(t) // no broker, no socket file: not in an agentyard VM
 	out, took := e.run("Stop", "{}")
 	if out != "" || took > 50*time.Millisecond {
 		t.Errorf("stdout %q after %s", out, took)

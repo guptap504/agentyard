@@ -63,7 +63,7 @@ func (s *Server) agentCard(base string, c registry.Card) *a2a.AgentCard {
 		desc = *c.Description
 	}
 	if desc == "" {
-		desc = fmt.Sprintf("The %s agent of a agentyard mesh (%s).", c.Address, c.Harness)
+		desc = fmt.Sprintf("The %s agent of an agentyard mesh (%s).", c.Address, c.Harness)
 	}
 	return &a2a.AgentCard{
 		Name:        c.Address,
@@ -125,7 +125,7 @@ func (s *Server) meshCard(base string, c *config.A2AClient) *a2a.AgentCard {
 		SecurityRequirements: reqs,
 	}
 	if c == nil {
-		card.Description = "A agentyard mesh of coding agents. Send Authorization: Bearer <token> (agentyard a2a token) to see the agents you may message."
+		card.Description = "An agentyard mesh of coding agents. Send Authorization: Bearer <token> (agentyard a2a token) to see the agents you may message."
 		return card
 	}
 	cards := s.localCards(c)
@@ -143,7 +143,7 @@ func (s *Server) meshCard(base string, c *config.A2AClient) *a2a.AgentCard {
 		p["url"] = base + "/agents/" + ac.Address
 		agents = append(agents, p)
 	}
-	card.Description = fmt.Sprintf("A agentyard mesh of coding agents, as %s sees it: %s. Message one at POST /agents/<name> (its own card is /agents/<name>/.well-known/agent-card.json), or here with metadata.agent set to its name.", c.Principal(), orNone(names))
+	card.Description = fmt.Sprintf("An agentyard mesh of coding agents, as %s sees it: %s. Message one at POST /agents/<name> (its own card is /agents/<name>/.well-known/agent-card.json), or here with metadata.agent set to its name.", c.Principal(), orNone(names))
 	if agents == nil {
 		agents = []any{}
 	}

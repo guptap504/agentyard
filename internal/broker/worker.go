@@ -488,7 +488,7 @@ func (b *Broker) workerBrief(a *agent) string {
 		from = " from `" + t.From + "`"
 	}
 	var w strings.Builder
-	fmt.Fprintf(&w, "agentyard brief (replaces any earlier agentyard brief): you are `%s`, a worker for the project `%s`, made for one task (%s%s) in a agentyard mesh of project agents. /workspace is a fresh git clone of the project on branch %s; the user's own checkout isn't here, and nothing outside your commits survives the task.",
+	fmt.Fprintf(&w, "agentyard brief (replaces any earlier agentyard brief): you are `%s`, a worker for the project `%s`, made for one task (%s%s) in an agentyard mesh of project agents. /workspace is a fresh git clone of the project on branch %s; the user's own checkout isn't here, and nothing outside your commits survives the task.",
 		a.addr, ws.project, ws.task, from, spec.WorkerBranch(ws.task))
 	var ro []string
 	for _, r := range s.Reads {

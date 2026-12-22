@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strconv"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/link"
+	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/rexattach"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -518,7 +518,7 @@ func (env Env) attachRemote(ctx context.Context, agent, host, window string, rea
 	run := env.Exec
 	if run == nil {
 		run = func(ctx context.Context, name string, args ...string) error {
-			c := exec.CommandContext(ctx, name, args...)
+			c := proc.CommandContext(ctx, name, args...)
 			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 			return c.Run()
 		}

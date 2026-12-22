@@ -79,6 +79,9 @@ func main() {
 func appMenu(app *application.App) (*application.Menu, func(UpdateInfo)) {
 	m := application.NewMenu()
 	checkUpdates := func(*application.Context) { app.Event.Emit("nav", "check-updates") }
+	// Stop agentyard… (not Quit, which leaves agents and the daemon
+	// running) asks in the app, which lists what stops.
+	stopAll := func(*application.Context) { app.Event.Emit("nav", "stop-agentyard") }
 	var upd *application.MenuItem
 	if runtime.GOOS == "darwin" {
 		// The standard app menu, with Check for Updates under About.
@@ -92,7 +95,16 @@ func appMenu(app *application.App) (*application.Menu, func(UpdateInfo)) {
 		am.AddRole(application.HideOthers)
 		am.AddRole(application.UnHide)
 		am.AddSeparator()
+		am.Add("Stop agentyard…").OnClick(stopAll)
 		am.AddRole(application.Quit)
+	} else {
+		// Linux and Windows have no app menu: File has Stop agentyard…
+		// beside Quit. Not the Quit role, whose Ctrl+Q a shell would lose
+		// (as the Window menu leaves Ctrl+W).
+		file := m.AddSubmenu("File")
+		file.Add("Stop agentyard…").OnClick(stopAll)
+		file.AddSeparator()
+		file.Add("Quit (agents keep running)").OnClick(func(*application.Context) { app.Quit() })
 	}
 	m.AddRole(application.EditMenu)
 	view := m.AddSubmenu("View")

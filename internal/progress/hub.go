@@ -67,8 +67,8 @@ func (s *subscriber) wants(e Event) bool {
 
 // remember adds e to the history ring. Callers hold mu.
 func (h *Hub) remember(e Event) {
-	if e.Verbose() {
-		return // build output: too much to keep
+	if e.Verbose() || e.Tick() {
+		return // build output, a download's ticks: too much to keep
 	}
 	if h.hist == nil {
 		h.hist = make([]Event, HistorySize)
@@ -167,7 +167,7 @@ func LogEvent(l *slog.Logger, e Event) {
 	switch {
 	case e.Status == Fail:
 		level = slog.LevelWarn
-	case e.Verbose():
+	case e.Verbose(), e.Tick():
 		level = slog.LevelDebug
 	}
 	ctx := context.Background()
@@ -183,6 +183,9 @@ func LogEvent(l *slog.Logger, e Event) {
 	}
 	if len(e.Detail) > 0 {
 		attrs = append(attrs, slog.Any("detail", e.Detail))
+	}
+	if e.Bytes != nil {
+		attrs = append(attrs, slog.Int64("bytes_done", e.Bytes.Done), slog.Int64("bytes_total", e.Bytes.Total))
 	}
 	r := slog.NewRecord(timeOr(e.Time), level, e.Msg, 0)
 	r.AddAttrs(attrs...)

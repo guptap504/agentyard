@@ -3,10 +3,13 @@ package setup
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -59,7 +62,7 @@ func ensureSmolvm(ctx context.Context, o Options, rep *progress.Reporter, instal
 	}
 	dir := filepath.Join(Dir(o.Home), "smolvm-"+SmolvmVersion)
 	rep.Start(StepSmolvm, fmt.Sprintf("downloading smolvm %s (%s)", SmolvmVersion, mb(a.Size)), map[string]any{"url": a.URL})
-	file, err := fetch(ctx, o.HTTP, a, Dir(o.Home))
+	file, err := fetch(ctx, o.HTTP, a, Dir(o.Home), rep.Bytes(StepSmolvm, "downloading smolvm "+SmolvmVersion, a.Size, nil))
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +143,7 @@ func ensureRex(ctx context.Context, o Options, rep *progress.Reporter, install b
 		return nil, ErrMissing
 	}
 	rep.Start(StepRex, fmt.Sprintf("downloading Rex %s from Superlogical (%s)", RexVersion, mb(a.Size)), map[string]any{"url": a.URL})
-	file, err := fetch(ctx, o.HTTP, a, Dir(o.Home))
+	file, err := fetch(ctx, o.HTTP, a, Dir(o.Home), rep.Bytes(StepRex, "downloading Rex "+RexVersion, a.Size, nil))
 	if err != nil {
 		return nil, err
 	}
@@ -221,8 +224,10 @@ func firstLine(s string) string {
 	return line
 }
 
+// mb is a download's size, in the units its progress counts in (decimal:
+// 48 MB, as the bar's "of 48.3 MB").
 func mb(n int64) string {
-	return fmt.Sprintf("%d MB", (n+(1<<20)/2)>>20)
+	return fmt.Sprintf("%d MB", (n+500_000)/1_000_000)
 }
 
 // ensureClaude finds this account's Claude Code (the harness unisolated
@@ -306,9 +311,15 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 		return nil, ErrMissing
 	}
 	failed := "installing " + in.Label + " failed: %w"
+	stop := watchDownload(ctx, o, rep, step, "downloading "+in.Label+" "+h.Version, h)
+	defer stop()
 	if o.GOOS == "windows" {
 		rep.Start(step, "installing "+in.Label+" "+h.Version+" with "+h.WinVia+", as you, into "+into, nil)
-		ps := h.WinScript + h.Version
+		// No progress drawing: in a hidden console nobody sees it, in a
+		// terminal it draws over agentyard's own lines, and Windows
+		// PowerShell downloads far slower while it draws. (Never
+		// -WindowStyle Hidden: see internal/proc.)
+		ps := "$ProgressPreference = 'SilentlyContinue'; " + h.WinScript + h.Version
 		if _, err := o.Run(ctx, "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps); err != nil {
 			return nil, fmt.Errorf(failed, err)
 		}
@@ -318,6 +329,7 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 			return nil, fmt.Errorf(failed, err)
 		}
 	}
+	stop()
 	v := version(local)
 	if v == "" {
 		return nil, fmt.Errorf("the installer ran, but %s doesn't run", local)
@@ -389,4 +401,66 @@ func cmpOr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// watchDownload counts a host install's download as it lands where the
+// install says (HostInstall.Download), against its package's size, asked
+// of its server. stop ends the count. An install that doesn't say where
+// it downloads counts nothing: its step shows without bytes.
+func watchDownload(ctx context.Context, o Options, rep *progress.Reporter, step, msg string, h *harness.HostInstall) (stop func()) {
+	if h.Download == "" || rep == nil {
+		return func() {}
+	}
+	glob := filepath.Join(o.User, h.Download)
+	var total int64
+	if h.Package != nil {
+		if u := h.Package(o.platform()); u != "" {
+			total = remoteSize(ctx, o.HTTP, u)
+		}
+	}
+	c := rep.Bytes(step, msg, total, nil)
+	// The most seen: the scripts remove the download once it's unpacked.
+	var most int64
+	size := func() int64 {
+		var n int64
+		files, _ := filepath.Glob(glob)
+		for _, f := range files {
+			if fi, err := os.Stat(f); err == nil && fi.Mode().IsRegular() {
+				n += fi.Size()
+			}
+		}
+		if total > 0 {
+			n = min(n, total)
+		}
+		most = max(most, n)
+		return most
+	}
+	end := c.Watch(size, 250*time.Millisecond)
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			end()
+			c.Done()
+		})
+	}
+}
+
+// remoteSize is the size the server gives for url (a HEAD, redirects
+// followed), or 0.
+func remoteSize(ctx context.Context, c *http.Client, url string) int64 {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+	if err != nil {
+		return 0
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return 0
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.ContentLength < 0 {
+		return 0
+	}
+	return resp.ContentLength
 }

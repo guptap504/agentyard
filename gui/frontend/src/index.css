@@ -262,3 +262,13 @@ p,
 [data-sidebar-hidden] [data-view-header] {
   padding-left: calc(var(--topbar-start) + 2.25rem);
 }
+
+/* An indeterminate progress bar's stripe (components/ui/progress.tsx). */
+@keyframes progress-indeterminate {
+    from {
+        transform: translateX(-100%);
+    }
+    to {
+        transform: translateX(300%);
+    }
+}

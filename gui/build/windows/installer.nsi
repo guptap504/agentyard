@@ -15,6 +15,7 @@ SetCompressor /SOLID lzma
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
 !include "WinMessages.nsh"
+!include "Sections.nsh"
 
 !define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\agentyard"
 
@@ -44,6 +45,7 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) Prashant Gupta. MIT licence."
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_COMPONENTS
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
@@ -57,13 +59,51 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) Prashant Gupta. MIT licence."
   SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
 !macroend
 
+; stop asks the installed agentyard to stop cleanly, without a window:
+; the app, every agent with its VM or sandbox, the daemon, and agentyard's
+; own Rex server (never one it didn't start), then what's left of this
+; install's own processes (agentyard guest uninstall). Their state is kept;
+; $R0 adds --purge. Interactively it first lists the agents that run and
+; asks; with /S it just stops them. A running program's files can't be
+; replaced or removed.
+!macro stop un
+Function ${un}stop
+  ${IfNot} ${FileExists} "$INSTDIR\app\agentyard.exe"
+    Return
+  ${EndIf}
+  ${IfNot} ${Silent}
+    nsExec::ExecToStack '"$INSTDIR\app\agentyard.exe" guest uninstall --list'
+    Pop $0
+    Pop $1
+    ${If} $0 == 0
+    ${AndIf} $1 != ""
+      MessageBox MB_ICONQUESTION|MB_OKCANCEL "These agents are running:$\r$\n$\r$\n$1$\r$\nThey stop, with their VMs and agentyard's daemon, so its files can be changed. Their state is kept." IDOK +2
+        Abort
+    ${EndIf}
+  ${EndIf}
+  DetailPrint "Stopping agentyard (its app, agents and daemon)..."
+  nsExec::ExecToLog '"$INSTDIR\app\agentyard.exe" guest uninstall $R0'
+  Pop $0
+  ${If} $0 == 2
+    ; An agentyard from before guest uninstall: down stops its agents
+    ; and daemon.
+    nsExec::ExecToLog '"$INSTDIR\app\agentyard.exe" down'
+    Pop $0
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro stop ""
+!insertmacro stop "un."
+
 Section "agentyard" SecApp
   SectionIn RO
   ; A new version replaces app\ whole, as the self-updater does; files of a
-  ; running agentyard can't be replaced.
+  ; running agentyard can't be replaced, so it's stopped first.
+  StrCpy $R0 ""
+  Call stop
   RMDir /r "$INSTDIR\app"
   ${If} ${FileExists} "$INSTDIR\app\*.*"
-    MessageBox MB_ICONSTOP|MB_OK "agentyard is running. Quit it (and its daemon) and run the installer again." /SD IDOK
+    MessageBox MB_ICONSTOP|MB_OK "Some of agentyard's files are still in use. Quit agentyard (and anything it started), or restart Windows, and run the installer again." /SD IDOK
     Abort
   ${EndIf}
   SetOutPath "$INSTDIR\app"
@@ -89,7 +129,9 @@ Section "Add the agentyard command to PATH" SecPath
   !insertmacro path add
 SectionEnd
 
-Section "Uninstall"
+Section "un.agentyard" SecUnApp
+  SectionIn RO
+  Call un.stopFirst
   !insertmacro path del
   Delete "$SMPROGRAMS\agentyard.lnk"
   DeleteRegKey HKCU "${UNINST}"
@@ -104,3 +146,27 @@ Section "Uninstall"
   ; layout and such), which WebView2 names after the app's executable.
   RMDir /r "$APPDATA\agentyard-gui.exe"
 SectionEnd
+
+; Unticked: your agents' homes stay unless you ask.
+Section /o "un.Also remove agentyard's data (agents' state, logins it stored, settings)" SecData
+  ; agentyard guest uninstall --purge removed it; this is in case it
+  ; couldn't run. Only a folder that is an agentyard home.
+  ReadEnvStr $0 AGENTYARD_HOME
+  ${If} $0 == ""
+    StrCpy $0 "$PROFILE\.agentyard"
+  ${EndIf}
+  ${If} ${FileExists} "$0\mesh.yaml"
+  ${OrIf} ${FileExists} "$0\runtime\*.*"
+    RMDir /r "$0"
+  ${EndIf}
+SectionEnd
+
+; stopFirst stops agentyard before its files go, with --purge when its
+; data goes too (after SecData, which it reads).
+Function un.stopFirst
+  StrCpy $R0 ""
+  ${If} ${SectionIsSelected} ${SecData}
+    StrCpy $R0 "--purge"
+  ${EndIf}
+  Call un.stop
+FunctionEnd

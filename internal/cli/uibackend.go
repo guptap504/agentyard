@@ -271,20 +271,12 @@ func (b *uiBackend) Restart(ctx context.Context, agent string) error {
 	return lc.Restart(ctx, agent)
 }
 
-func (b *uiBackend) Down(ctx context.Context) error {
-	src, err := b.env.Dial(ctx, b.env.dir())
-	if errors.Is(err, registry.ErrNoDaemon) {
-		return nil // nothing runs
+// Down is stopAgentyard, as agentyard down does it; the app quits after.
+func (b *uiBackend) Down(ctx context.Context, say func(string)) error {
+	if say == nil {
+		say = func(string) {}
 	}
-	if err != nil {
-		return err
-	}
-	lc, ok := src.(lifecycler)
-	if !ok {
-		return errors.New("this daemon can't stop agents")
-	}
-	_, err = lc.Down(ctx)
-	return err
+	return stopAgentyard(ctx, b.env, nil, stopOptions{Timeout: 30 * time.Second}, say)
 }
 
 // Look reads the agent's windows from its Rex server, and the end of one,

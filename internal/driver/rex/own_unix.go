@@ -3,14 +3,15 @@
 package rex
 
 import (
-	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/rexhome"
 )
+
 
 // processAlive reports whether pid runs.
 func processAlive(pid int) bool { return rexhome.Alive(pid) }
@@ -18,7 +19,7 @@ func processAlive(pid int) bool { return rexhome.Alive(pid) }
 // processOurs reports whether pid is a rex server of stateDir: its command
 // line says so (ps), so a reused pid is never stopped.
 func processOurs(pid int, stateDir string) bool {
-	out, err := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
+	out, err := proc.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
 		return false
 	}

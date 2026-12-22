@@ -3,6 +3,7 @@
 // useStore(selector); actions are plain functions.
 import { useRef, useSyncExternalStore } from "react";
 import { Svc, on, errText, type Agent, type Info, type ProgressEvent, type Snapshot, type TabState, type TermEnd, type Win } from "./api";
+import { isTick, withRate } from "./download";
 
 export type View =
   | { kind: "agent"; agent: string }
@@ -32,6 +33,7 @@ export interface State {
   palette: boolean; // ⌘K: commands
   switcher: boolean; // ⌘L: agents and their windows
   shortcuts: boolean; // ⌘/: the keyboard shortcuts sheet
+  stopOpen: boolean; // the Stop agentyard… dialog
   addOpen: boolean;
   addHost: string; // the machine the add dialog starts on ("" = this one)
   orchOpen: boolean; // the Add an orchestrator dialog
@@ -63,6 +65,7 @@ let state: State = {
   palette: false,
   switcher: false,
   shortcuts: false,
+  stopOpen: false,
   addOpen: false,
   addHost: "",
   orchOpen: false,
@@ -158,12 +161,28 @@ export function start() {
     const v = state.view;
     if (v.kind === "agent" && !snap.error && !(snap.agents ?? []).some((a) => a.address === v.agent)) set({ view: { kind: "home" } });
   });
-  on<ProgressEvent>("progress", (e) =>
-    set((s) => ({ progress: [...s.progress.slice(-(MAX_PROGRESS - 1)), e] })),
-  );
+  on<ProgressEvent>("progress", (raw) => set((s) => ({ progress: addProgress(s.progress, withRate(raw)) })));
   on<TermEnd>("term-end", (e) => windowEnded(e.agent, e.window));
   on<string>("windows-changed", (name) => windowsChanged(name));
   on<string>("tabstate-changed", (name) => tabStateChanged(name));
+}
+
+// addProgress keeps e: a download's tick replaces the tick before it of the
+// same agent and step (several a second would push the steps out).
+export function addProgress(list: ProgressEvent[], e: ProgressEvent): ProgressEvent[] {
+  if (isTick(e)) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const p = list[i];
+      if (p.agent !== e.agent) continue;
+      if (p.step === e.step && isTick(p)) {
+        const next = list.slice();
+        next[i] = e;
+        return next;
+      }
+      break;
+    }
+  }
+  return [...list.slice(-(MAX_PROGRESS - 1)), e];
 }
 
 // pruneStopped forgets the windows of agents that stopped.

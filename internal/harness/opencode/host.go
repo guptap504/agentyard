@@ -29,6 +29,8 @@ func hostInstall() *harness.HostInstall {
 		Link:      "opencode",
 		Exact:     true,
 		SignIn:    "agents reuse the provider API key your own OpenCode keeps (add one once with opencode auth login), or set auth: { opencode: { api_key: keychain:<service> } }; other providers sign in inside the agent (/connect)",
+		Download:  filepath.Join(HostDir, "*download*"), // the scripts download to download*, or <name>.download
+		Package:   harness.PackageURL(Build, Version),
 	}
 }
 

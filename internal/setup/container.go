@@ -308,7 +308,7 @@ func ensureContainer(ctx context.Context, o Options, rep *progress.Reporter, ins
 // machine has no node new enough.
 func installCLI(ctx context.Context, o Options, rep *progress.Reporter) error {
 	rep.Start(StepContainer, "installing the devcontainer CLI "+DevcontainerCLIVersion+" (pinned, "+mb(cliAsset.Size)+"), as you, into "+cliDir(o.Home), nil)
-	file, err := fetch(ctx, o.HTTP, cliAsset, Dir(o.Home))
+	file, err := fetch(ctx, o.HTTP, cliAsset, Dir(o.Home), rep.Bytes(StepContainer, "downloading the devcontainer CLI "+DevcontainerCLIVersion, cliAsset.Size, nil))
 	if err != nil {
 		return err
 	}
@@ -327,7 +327,7 @@ func installCLI(ctx context.Context, o Options, rep *progress.Reporter) error {
 		return fmt.Errorf("no Node.js for %s", o.platform())
 	}
 	rep.Start(StepContainer, "this machine's Node.js is missing or older than 22.12: fetching Node "+NodeVersion+" for the CLI ("+mb(a.Size)+", only its node binary is kept)", nil)
-	nf, err := fetch(ctx, o.HTTP, a, Dir(o.Home))
+	nf, err := fetch(ctx, o.HTTP, a, Dir(o.Home), rep.Bytes(StepContainer, "downloading Node.js "+NodeVersion, a.Size, nil))
 	if err != nil {
 		return err
 	}

@@ -20,6 +20,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
@@ -143,6 +144,12 @@ func (s *Service) autostart() {
 	ctx, cancel := context.WithTimeout(s.ctx, limit)
 	defer cancel()
 	ctx = progress.With(ctx, progress.NewReporter(progress.SinkFunc(func(e progress.Event) {
+		// The steps (and a download's bytes, as they arrive) go out as
+		// "progress", for the setup bar; a new step also in the snapshot.
+		s.emit("progress", eventOf(e))
+		if e.Tick() {
+			return
+		}
 		s.mu.Lock()
 		s.daemonSetup = e.Msg
 		s.mu.Unlock()
@@ -414,13 +421,24 @@ func (s *Service) Restart(agent string) error {
 	return s.b.Restart(s.ctx, agent)
 }
 
-// Down stops every agent, then the daemon.
-func (s *Service) Down() error {
-	defer s.forceRefresh()
+// StopAgentyard is the app's Stop agentyard…: every local agent with its
+// VM or sandbox, the daemon and agentyard's own Rex server (as agentyard
+// down), each step a "stopping" event, then the app quits. Agents on other
+// machines keep running.
+func (s *Service) StopAgentyard() error {
 	s.mu.Lock()
 	s.targets = map[string]cli.Target{}
 	s.mu.Unlock()
-	return s.b.Down(s.ctx)
+	err := s.b.Down(s.ctx, func(l string) { s.emit("stopping", l) })
+	if err != nil {
+		s.forceRefresh()
+		return err
+	}
+	s.emit("stopping", "agentyard stopped")
+	if s.app != nil {
+		go func() { time.Sleep(700 * time.Millisecond); s.app.Quit() }()
+	}
+	return nil
 }
 
 // RestartDaemon replaces the daemon with this agentyard's build; agents keep
@@ -616,7 +634,7 @@ func (s *Service) RevealInFinder(path string) error {
 	if _, err := os.Stat(path); err != nil {
 		return err
 	}
-	return exec.Command("open", "-R", path).Run()
+	return proc.Command("open", "-R", path).Run()
 }
 
 // OpenPrivacySettings opens System Settings at the permission's list.
@@ -661,7 +679,7 @@ func titleBarAction() string {
 	if runtime.GOOS != "darwin" {
 		return ""
 	}
-	out, err := exec.Command("defaults", "read", "-g", "AppleActionOnDoubleClick").Output()
+	out, err := proc.Command("defaults", "read", "-g", "AppleActionOnDoubleClick").Output()
 	if err != nil {
 		return "" // never set: macOS's default
 	}

@@ -15,11 +15,15 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ulikunitz/xz"
 
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 )
 
@@ -91,6 +95,65 @@ func shaOf(b []byte) string {
 	return hex.EncodeToString(s[:])
 }
 
+// offline is srv's client, which reaches only this machine's test
+// servers (a host install asks its package's server for its size).
+func offline(srv *httptest.Server) *http.Client {
+	c := *srv.Client()
+	inner := c.Transport
+	c.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Hostname() != "127.0.0.1" {
+			return nil, errors.New("offline: " + r.URL.Host)
+		}
+		return inner.RoundTrip(r)
+	})
+	return &c
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A host install's download counts as it lands where the adapter says,
+// against the size its package's server gives, and stays at the most it
+// reached once the script removes it.
+func TestWatchDownload(t *testing.T) {
+	body := bytes.Repeat([]byte("x"), 4000)
+	srv := serve(t, map[string][]byte{"/pkg": body})
+	o := Options{User: t.TempDir(), GOOS: "linux", GOARCH: "amd64", HTTP: offline(srv)}
+	var mu sync.Mutex
+	var got []progress.Event
+	rep := progress.NewReporter(progress.SinkFunc(func(e progress.Event) { mu.Lock(); got = append(got, e); mu.Unlock() }), "a", progress.OpUp, nil)
+	h := &harness.HostInstall{Download: filepath.Join("pkgdir", "*download*"), Package: func(string) string { return srv.URL + "/pkg" }}
+	dir := filepath.Join(o.User, "pkgdir")
+	os.MkdirAll(dir, 0o755)
+	stop := watchDownload(context.Background(), o, rep, "thing", "downloading thing", h)
+	if err := os.WriteFile(filepath.Join(dir, "download.tar.gz"), body[:3000], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(600 * time.Millisecond)
+	os.Remove(filepath.Join(dir, "download.tar.gz"))
+	time.Sleep(300 * time.Millisecond)
+	stop()
+	stop()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) < 2 {
+		t.Fatalf("%d events", len(got))
+	}
+	if b := got[0].Bytes; b == nil || b.Total != 4000 || b.Done != 0 {
+		t.Errorf("first: %+v", b)
+	}
+	if b := got[len(got)-1].Bytes; b == nil || b.Done != 3000 {
+		t.Errorf("last: %+v", b)
+	}
+	// None said: nothing counted.
+	n := len(got)
+	watchDownload(context.Background(), o, rep, "other", "x", &harness.HostInstall{})()
+	if len(got) != n {
+		t.Error("an install with no Download counted bytes")
+	}
+}
+
 func serve(t *testing.T, files map[string][]byte) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, ok := files[r.URL.Path]
@@ -98,6 +161,7 @@ func serve(t *testing.T, files map[string][]byte) *httptest.Server {
 			http.NotFound(w, r)
 			return
 		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(b)))
 		w.Write(b)
 	}))
 	t.Cleanup(srv.Close)
@@ -108,20 +172,45 @@ func TestFetchChecksThePin(t *testing.T) {
 	body := []byte("the release")
 	srv := serve(t, map[string][]byte{"/a": body})
 	dir := t.TempDir()
-	if f, err := fetch(context.Background(), srv.Client(), asset{URL: srv.URL + "/a", SHA: shaOf(body)}, dir); err != nil {
+	if f, err := fetch(context.Background(), srv.Client(), asset{URL: srv.URL + "/a", SHA: shaOf(body)}, dir, nil); err != nil {
 		t.Fatal(err)
 	} else if b, _ := os.ReadFile(f); !bytes.Equal(b, body) {
 		t.Errorf("fetched %q", b)
 	}
-	_, err := fetch(context.Background(), srv.Client(), asset{URL: srv.URL + "/a", SHA: strings.Repeat("0", 64)}, dir)
+	_, err := fetch(context.Background(), srv.Client(), asset{URL: srv.URL + "/a", SHA: strings.Repeat("0", 64)}, dir, nil)
 	if err == nil || !strings.Contains(err.Error(), "isn't the file agentyard pins") {
 		t.Errorf("wrong pin: %v", err)
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "download-*")); len(left) != 1 {
 		t.Errorf("a rejected download stays behind: %v", left)
 	}
-	if _, err := fetch(context.Background(), srv.Client(), asset{URL: srv.URL + "/missing"}, dir); err == nil || !strings.Contains(err.Error(), "404") {
+	if _, err := fetch(context.Background(), srv.Client(), asset{URL: srv.URL + "/missing"}, dir, nil); err == nil || !strings.Contains(err.Error(), "404") {
 		t.Errorf("missing: %v", err)
+	}
+}
+
+// A download counts its bytes: from 0, against the server's size (not
+// the pin's rounded one), to the whole file.
+func TestFetchCountsBytes(t *testing.T) {
+	body := bytes.Repeat([]byte("x"), 300_000)
+	srv := serve(t, map[string][]byte{"/a": body})
+	var got []progress.Event
+	rep := progress.NewReporter(progress.SinkFunc(func(e progress.Event) { got = append(got, e) }), "setup", progress.OpSetup, nil)
+	f, err := fetch(context.Background(), srv.Client(), asset{URL: srv.URL + "/a", SHA: shaOf(body), Size: 1 << 20}, t.TempDir(),
+		rep.Bytes(StepSmolvm, "downloading smolvm", 1<<20, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(f)
+	if len(got) < 2 {
+		t.Fatalf("%d events", len(got))
+	}
+	first, last := got[0], got[len(got)-1]
+	if !first.Tick() || first.Bytes.Done != 0 || first.Bytes.Total != 1<<20 {
+		t.Errorf("first: %+v", first.Bytes)
+	}
+	if !last.Tick() || last.Bytes.Done != int64(len(body)) || last.Bytes.Total != int64(len(body)) || last.Step != StepSmolvm {
+		t.Errorf("last: %+v", last.Bytes)
 	}
 }
 
@@ -192,7 +281,7 @@ func newMachine(t *testing.T, kvm bool, rexDeb []byte) *machine {
 	srv := serve(t, map[string][]byte{"/rex.deb": rexDeb})
 	m := &machine{onPath: map[string]string{}, version: map[string]string{}}
 	m.o = Options{
-		Home: t.TempDir(), User: t.TempDir(), GOOS: "linux", GOARCH: "arm64", HTTP: srv.Client(),
+		Home: t.TempDir(), User: t.TempDir(), GOOS: "linux", GOARCH: "arm64", HTTP: offline(srv),
 		GVisorAssets: map[string]asset{}, Userns: func() bool { return false },
 		KVM: func() KVMAccess {
 			if kvm {

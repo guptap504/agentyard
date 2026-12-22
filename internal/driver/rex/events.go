@@ -7,12 +7,12 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/proc"
 )
 
 type ioReadCloser = io.ReadCloser
@@ -525,7 +525,7 @@ func (d *Driver) translateServer(line []byte) []driver.Event {
 }
 
 func (r execRunner) Stream(ctx context.Context, args []string) (io.ReadCloser, func() error, error) {
-	cmd := exec.CommandContext(ctx, r.bin, args...)
+	cmd := proc.CommandContext(ctx, r.bin, args...)
 	cmd.Env = cleanEnv()
 	var stderr strings.Builder
 	cmd.Stderr = &stderr

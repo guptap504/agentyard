@@ -9,6 +9,7 @@ export type Action =
   | "agents"
   | "shortcuts"
   | "check-updates" // the menus' Check for Updates (no key)
+  | "stop-agentyard" // the app menu's Stop agentyard… (no key)
   | "attention"
   | "next-agent"
   | "prev-agent"

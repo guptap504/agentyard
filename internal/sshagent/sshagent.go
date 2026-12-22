@@ -22,7 +22,6 @@ import (
 	"maps"
 	"net"
 	"os"
-	"os/exec"
 	"runtime"
 	"slices"
 	"strings"
@@ -33,6 +32,7 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 
 	"github.com/guptap504/agentyard/internal/npipe"
+	"github.com/guptap504/agentyard/internal/proc"
 )
 
 // GuestSocket is where a sandbox reaches its ssh socket.
@@ -54,7 +54,7 @@ func Source() string {
 	case "darwin":
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		if out, err := exec.CommandContext(ctx, "launchctl", "getenv", "SSH_AUTH_SOCK").Output(); err == nil {
+		if out, err := proc.CommandContext(ctx, "launchctl", "getenv", "SSH_AUTH_SOCK").Output(); err == nil {
 			return strings.TrimSpace(string(out))
 		}
 	case "windows":

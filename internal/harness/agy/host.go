@@ -32,6 +32,8 @@ func hostInstall() *harness.HostInstall {
 		Link:      "agy",
 		Probe:     probeArgs,
 		SignIn:    "agents use this account's agy login (read from the OS keyring) when there is one, else agy asks you to sign in once in an agent's window; or set auth: { agy: { api_key: keychain:<service> } }",
+		Download:  filepath.Join(HostDir, "*download*"), // the scripts download to download*, or <name>.download
+		Package:   harness.PackageURL(Build, Version),
 	}
 }
 

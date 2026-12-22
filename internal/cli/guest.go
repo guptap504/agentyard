@@ -34,6 +34,11 @@ var guestUsage = withHarnesses(`Usage (inside an agent VM; the harness runs thes
                                 start a harness (on Windows, any unisolated agent's window): its
                                 variables and folder, with --login-env the environment the
                                 login shell sets up there, then CMD or a shell
+  agentyard guest uninstall [--list] [--purge] [--timeout D]
+                                (on the host: Windows' uninstaller and upgrades) stop the app,
+                                every agent, the daemon and agentyard's own Rex server cleanly,
+                                then end what's left of this install's; --purge also removes this
+                                agentyard home; --list only prints the agents that run
   agentyard guest end PIDFILE    end the harness a launch --replace PIDFILE started (and what it
                                 started), if it still runs
   agentyard guest login-env-dump  (run by launch's login shell) hand its environment back
@@ -134,6 +139,8 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 			return exitFail
 		}
 		return exitOK
+	case "uninstall":
+		return runUninstall(ctx, args[1:], env)
 	case "help", "-h", "--help":
 		fmt.Fprint(env.Stdout, guestUsage)
 		return exitOK

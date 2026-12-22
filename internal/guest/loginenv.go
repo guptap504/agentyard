@@ -7,10 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/proc"
 )
 
 // LoginEnvTimeout is how long the login shell may take to read its
@@ -72,7 +73,7 @@ func ReadLoginEnv(ctx context.Context, shell, dir, self string, base []string, t
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	start := time.Now()
-	cmd := exec.CommandContext(ctx, shell, "-l", "-i", "-c", script)
+	cmd := proc.CommandContext(ctx, shell, "-l", "-i", "-c", script)
 	cmd.Dir = dir
 	cmd.Env = append(append([]string{}, base...), envOutVar+"="+out, "AGENTYARD_SELF="+self)
 	// Its output goes to a file, not a pipe: a program a startup file

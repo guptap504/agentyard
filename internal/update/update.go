@@ -213,8 +213,13 @@ func compare(a, b version) int {
 const maxAsset = 1 << 30
 
 // Download fetches a into dir (as a.Name) and checks its size and SHA-256.
-// One already there with the right hash is kept, not fetched again.
-func Download(ctx context.Context, c *http.Client, a Asset, dir string) (string, error) {
+// One already there with the right hash is kept, not fetched again. What
+// arrives is also written to count (nil: nowhere), to show how far it is
+// of a.Size.
+func Download(ctx context.Context, c *http.Client, a Asset, dir string, count io.Writer) (string, error) {
+	if count == nil {
+		count = io.Discard
+	}
 	if a.Size <= 0 || a.Size > maxAsset || len(a.SHA256) != 64 || a.Name == "" || filepath.Base(a.Name) != a.Name {
 		return "", fmt.Errorf("the release manifest's asset %q is malformed", a.Name)
 	}
@@ -243,7 +248,7 @@ func Download(ctx context.Context, c *http.Client, a Asset, dir string) (string,
 	}
 	defer os.Remove(tmp.Name())
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(res.Body, a.Size+1))
+	n, err := io.Copy(io.MultiWriter(tmp, h, count), io.LimitReader(res.Body, a.Size+1))
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}

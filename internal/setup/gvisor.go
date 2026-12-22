@@ -151,7 +151,7 @@ func ensureGVisor(ctx context.Context, o Options, rep *progress.Reporter, instal
 			return g
 		}
 		rep.Start(StepGVisor, "installing gVisor "+GVisorVersion+" (pinned, "+mb(a.Size)+" download, about 77 MB kept), as you, into "+gvisorDir(o.Home), nil)
-		if err := installGVisor(ctx, o, a); err != nil {
+		if err := installGVisor(ctx, o, a, rep); err != nil {
 			g.Why = "gVisor couldn't be installed: " + err.Error()
 			rep.Warn(StepGVisor, "gVisor sandboxes: "+g.Why, nil)
 			return g
@@ -220,8 +220,8 @@ func runscError(out string) string {
 
 // installGVisor fetches the pinned release and unpacks the files
 // agentyard uses (the tarball is zstd; no host tool is needed).
-func installGVisor(ctx context.Context, o Options, a asset) error {
-	file, err := fetch(ctx, o.HTTP, a, Dir(o.Home))
+func installGVisor(ctx context.Context, o Options, a asset, rep *progress.Reporter) error {
+	file, err := fetch(ctx, o.HTTP, a, Dir(o.Home), rep.Bytes(StepGVisor, "downloading gVisor "+GVisorVersion, a.Size, nil))
 	if err != nil {
 		return err
 	}

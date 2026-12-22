@@ -2,6 +2,7 @@ package update
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -112,9 +113,13 @@ func TestDownloadChecksHash(t *testing.T) {
 	s := server(t, map[string][]byte{"a.zip": data})
 	dir := t.TempDir()
 	a := Asset{Name: "a.zip", URL: s.URL + "/a.zip", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data))}
-	p, err := Download(context.Background(), s.Client(), a, dir)
+	var counted bytes.Buffer
+	p, err := Download(context.Background(), s.Client(), a, dir, &counted)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if counted.String() != string(data) {
+		t.Errorf("counted %q", counted.String())
 	}
 	if b, _ := os.ReadFile(p); string(b) != string(data) {
 		t.Fatalf("downloaded %q", b)
@@ -122,7 +127,7 @@ func TestDownloadChecksHash(t *testing.T) {
 	bad := a
 	bad.Name, bad.SHA256 = "b.zip", strings.Repeat("0", 64)
 	bad.URL = s.URL + "/a.zip"
-	if _, err := Download(context.Background(), s.Client(), bad, dir); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+	if _, err := Download(context.Background(), s.Client(), bad, dir, nil); err == nil || !strings.Contains(err.Error(), "SHA-256") {
 		t.Fatalf("wrong hash: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "b.zip")); !os.IsNotExist(err) {
@@ -130,12 +135,12 @@ func TestDownloadChecksHash(t *testing.T) {
 	}
 	short := a
 	short.Name, short.Size = "c.zip", a.Size+5
-	if _, err := Download(context.Background(), s.Client(), short, dir); err == nil {
+	if _, err := Download(context.Background(), s.Client(), short, dir, nil); err == nil {
 		t.Fatal("a short download passed")
 	}
 	traversal := a
 	traversal.Name = "../x.zip"
-	if _, err := Download(context.Background(), s.Client(), traversal, dir); err == nil {
+	if _, err := Download(context.Background(), s.Client(), traversal, dir, nil); err == nil {
 		t.Fatal("an asset name with a path passed")
 	}
 }

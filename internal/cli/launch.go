@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/guest"
+	"github.com/guptap504/agentyard/internal/proc"
 )
 
 // runLaunch is `agentyard guest launch [--cd DIR] [--env-file F] [--env
@@ -59,7 +60,7 @@ func runLaunch(args []string, env Env) int {
 		fmt.Fprintf(env.Stderr, "agentyard guest launch: %v\n", err)
 		return 127
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd := proc.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, os.Stdin, os.Stdout, os.Stderr
 	// Ctrl+C reaches the whole console: it's the program's to handle.
 	signal.Ignore(os.Interrupt)

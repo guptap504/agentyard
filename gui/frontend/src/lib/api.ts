@@ -40,6 +40,10 @@ export interface ProgressEvent {
   msg: string;
   detail: Record<string, unknown> | null;
   elapsed_ms: number;
+  // A download's progress, on its ticks (status info; lib/download.ts).
+  bytes?: { done: number; total: number } | null;
+  // The download's speed in bytes a second, worked out here (withRate).
+  rate?: number;
 }
 
 export interface TermEnd {

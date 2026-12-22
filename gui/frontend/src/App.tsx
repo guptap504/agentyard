@@ -14,6 +14,7 @@ import { AddOrchestrator } from "@/components/AddOrchestrator";
 import { HostSheet } from "./components/HostSheet";
 import { AgentSettings } from "@/components/AgentSettings";
 import { ConfirmHost } from "@/components/Confirm";
+import { StopAgentyard } from "@/components/StopAgentyard";
 import { Boundary } from "@/components/Boundary";
 import { useMenu, useNotifications, useShortcuts } from "@/components/Notify";
 import { Home } from "@/views/Home";
@@ -89,6 +90,9 @@ export default function App() {
         <HostSheet />
       </Boundary>
       <ConfirmHost />
+      <Boundary name="stop agentyard">
+        <StopAgentyard />
+      </Boundary>
       <Toaster position="bottom-right" theme="dark" richColors closeButton />
     </TooltipProvider>
   );

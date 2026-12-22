@@ -5,6 +5,9 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Kbd } from "@/components/ui/kbd";
+import { Progress } from "@/components/ui/progress";
+import { isTick } from "@/lib/download";
+import { Download } from "./Download";
 import { cn } from "@/lib/utils";
 import { dot, status, tone, toneText } from "@/lib/agents";
 import { act } from "@/lib/act";
@@ -231,7 +234,7 @@ export function NotRunning({ name }: { name: string }) {
               {starting && <Loader2 className="size-4 animate-spin" />}
               {starting ? "Starting…" : steps[0]?.step === "spec" ? "Since it last started" : "Recently"}
             </div>
-            <Steps steps={steps} />
+            <Steps steps={steps} live={starting} />
             {starting && (
               <p className="mt-3 text-xs text-muted-foreground">
                 A first start builds the agent's template and fills its tool layers once (about a minute); later starts take about a second.
@@ -257,23 +260,37 @@ function recentSteps(all: ProgressEvent[], name: string): ProgressEvent[] {
   return mine.slice(from).slice(-40);
 }
 
-export function Steps({ steps }: { steps: ProgressEvent[] }) {
+// Steps lists a start's steps. A download shows as a bar with its bytes
+// until its step ends; with live (it's under way), the step in progress
+// that counts no bytes gets an indeterminate bar.
+export function Steps({ steps, live = false }: { steps: ProgressEvent[]; live?: boolean }) {
+  const shown = steps.filter((e, i) => !isTick(e) || !steps.slice(i + 1).some((l) => l.step === e.step && !isTick(l)));
+  const last = shown.at(-1);
   return (
     <ol className="space-y-1 font-mono text-xs">
-      {steps.map((e, i) => (
-        <li key={i} className="flex gap-2">
-          <span
-            className={cn(
-              "w-3 shrink-0 text-center",
-              e.status === "ok" ? "text-emerald-400" : e.status === "fail" ? "text-red-400" : e.status === "start" ? "text-sky-400" : "text-muted-foreground",
-            )}
-          >
-            {e.status === "ok" ? "✓" : e.status === "fail" ? "✗" : e.status === "start" ? "›" : "·"}
-          </span>
-          <span className={cn("min-w-0 break-words", e.status === "fail" && "text-red-300")}>{e.msg}</span>
-          {e.elapsed_ms > 0 && <span className="ml-auto shrink-0 text-muted-foreground">{fmtMs(e.elapsed_ms)}</span>}
-        </li>
-      ))}
+      {shown.map((e, i) =>
+        isTick(e) ? (
+          <li key={i} className="py-0.5 pl-5 font-sans">
+            <Download e={e} />
+          </li>
+        ) : (
+          <li key={i}>
+            <div className="flex gap-2">
+              <span
+                className={cn(
+                  "w-3 shrink-0 text-center",
+                  e.status === "ok" ? "text-emerald-400" : e.status === "fail" ? "text-red-400" : e.status === "start" ? "text-sky-400" : "text-muted-foreground",
+                )}
+              >
+                {e.status === "ok" ? "✓" : e.status === "fail" ? "✗" : e.status === "start" ? "›" : "·"}
+              </span>
+              <span className={cn("min-w-0 break-words", e.status === "fail" && "text-red-300")}>{e.msg}</span>
+              {e.elapsed_ms > 0 && <span className="ml-auto shrink-0 text-muted-foreground">{fmtMs(e.elapsed_ms)}</span>}
+            </div>
+            {live && e === last && e.status === "start" && <Progress value={null} aria-label={e.msg} className="mt-1 pl-5" />}
+          </li>
+        ),
+      )}
     </ol>
   );
 }

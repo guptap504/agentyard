@@ -29,6 +29,8 @@ func hostInstall() *harness.HostInstall {
 		Link:      "codex",
 		Exact:     true,
 		SignIn:    "agents reuse this account's Codex login (sign in with codex once, if you haven't), or set auth: { codex: { api_key: keychain:<service> } }",
+		Download:  filepath.Join(HostDir, "*download*"), // the scripts download to download*, or <name>.download
+		Package:   harness.PackageURL(Package, Version),
 	}
 }
 

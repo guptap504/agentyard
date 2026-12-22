@@ -33,6 +33,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/clean"
 	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/relay"
 	"github.com/guptap504/agentyard/internal/spec"
 )
@@ -88,7 +89,7 @@ func (c *CLI) runsc(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 func run(ctx context.Context, argv []string, stdin io.Reader, line func(string)) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := proc.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Stdin = stdin
 	var out, errb bytes.Buffer
 	// Pipes, never files: the sentry writes at its own offset (P16).
@@ -273,7 +274,7 @@ func (c *CLI) runDetached(ctx context.Context, dir, name string) error {
 	}
 	defer f.Close()
 	argv := append(c.global(), "--network=none", "run", "--detach", "--bundle", dir, name)
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := proc.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Stdout, cmd.Stderr = f, f
 	if err := cmd.Run(); err != nil {
 		b, _ := os.ReadFile(logf)
@@ -333,7 +334,7 @@ func (c *CLI) sup() *relay.Supervisor {
 		c.relays = &relay.Supervisor{
 			Cmd: func(ctx context.Context, cfg spec.Relay) *exec.Cmd {
 				argv := append(c.global(), "exec", cfg.Container, spec.GuestMount+"/agentyard", "guest", "relay", "--proxy-port", fmt.Sprint(cfg.ProxyPort))
-				return exec.CommandContext(ctx, argv[0], argv[1:]...)
+				return proc.CommandContext(ctx, argv[0], argv[1:]...)
 			},
 			Probe: func(ctx context.Context, cfg spec.Relay) error {
 				_, err := c.runsc(ctx, "exec", cfg.Container, "test", "-S", "/run/agentyard.sock")

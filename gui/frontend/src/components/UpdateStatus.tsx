@@ -5,6 +5,8 @@ import { UpdateIcon } from "@/components/icons";
 import { Svc } from "@/lib/api";
 import { act } from "@/lib/act";
 import { useStore } from "@/lib/store";
+import { Progress } from "@/components/ui/progress";
+import { bytesLine, percent, type Bytes } from "@/lib/download";
 
 
 // restartToUpdate installs the downloaded update and restarts the app:
@@ -17,6 +19,15 @@ export function restartToUpdate() {
 
 export function UpdateStatus() {
   const u = useStore((s) => s.snap?.update);
+  if (u?.state === "downloading" && u.bytes)
+    return (
+      <Progress value={percent(u.bytes)} aria-label={`downloading agentyard ${u.latest}`} className="gap-1 px-2">
+        <div className="flex w-full min-w-0 items-baseline gap-2 text-muted-foreground">
+          <span className="truncate">Downloading agentyard {u.latest}</span>
+          <span className="ml-auto shrink-0 tabular-nums">{bytesLine(u.bytes)}</span>
+        </div>
+      </Progress>
+    );
   if (u?.state !== "ready") return null;
   return (
     <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-amber-100">
@@ -34,7 +45,9 @@ export function UpdateStatus() {
 }
 
 // updateLine is the footer menu's line about updates.
-export function updateLine(u: { state: string; current: string; latest?: string; why?: string; error?: string } | undefined): string {
+export function updateLine(
+  u: { state: string; current: string; latest?: string; why?: string; error?: string; bytes?: Bytes | null } | undefined,
+): string {
   if (!u) return "";
   switch (u.state) {
     case "off":
@@ -42,7 +55,7 @@ export function updateLine(u: { state: string; current: string; latest?: string;
     case "checking":
       return `agentyard ${u.current}: checking for updates…`;
     case "downloading":
-      return `agentyard ${u.current}: downloading ${u.latest}…`;
+      return `agentyard ${u.current}: downloading ${u.latest}${u.bytes ? ` (${bytesLine(u.bytes)})` : "…"}`;
     case "ready":
       return `agentyard ${u.latest} is ready: restart to update`;
     case "installing":

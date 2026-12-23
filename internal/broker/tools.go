@@ -181,6 +181,9 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 		b.enqueue(target, b.taskDelivery(t, target.policy().Land), false)
 	}
 	b.persistLocked()
+	// The task as sent, for a call that doesn't wait: once unlocked, the
+	// peer's progress (over the link) and its reply change it.
+	sent := t.view()
 	b.mu.Unlock()
 	if remote != nil {
 		if err := b.sendRemote(t, remote); err != nil {
@@ -193,13 +196,13 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 	b.publish()
 
 	if !wait {
-		v := t.view()
+		v := sent
 		v.Message = ""
 		v.Note = fmt.Sprintf("Sent. %s's reply will be typed into your pane as a message starting [a2a reply · from %s · task %s]; don't poll for it.", p.Peer, p.Peer, t.ID)
 		switch {
 		case remote != nil:
 			v.Note = fmt.Sprintf("Sent to host %s. %s", remote.Host, v.Note)
-		case t.Status == wire.TaskAwaitingApproval:
+		case sent.Status == wire.TaskAwaitingApproval:
 			v.Note = fmt.Sprintf("Sent, but %s is approval_required: it waits for the user's approval in agentyard (agentyard approve %s). ", p.Peer, t.ID) + v.Note
 		case paused:
 			v.Note = "Sent, but agentyard delivery is paused by the user: it's queued until they resume. " + v.Note

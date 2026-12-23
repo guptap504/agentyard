@@ -206,6 +206,10 @@ type Templates struct {
 	Steps []string
 	// Fail, if set, fails the next Build at its last step.
 	Fail error
+	// Hold, if set, runs at the start of Build, which returns its error:
+	// to keep a build going (as a VM's first boot does) until the test
+	// releases it or ctx ends.
+	Hold func(ctx context.Context) error
 }
 
 func NewTemplates(hashes ...string) *Templates {
@@ -225,6 +229,11 @@ func (t *Templates) Have(_ context.Context, p spec.TemplatePlan) (bool, error) {
 func (t *Templates) Build(ctx context.Context, p spec.TemplatePlan) error {
 	if t.OnBuild != nil {
 		t.OnBuild(p)
+	}
+	if t.Hold != nil {
+		if err := t.Hold(ctx); err != nil {
+			return err
+		}
 	}
 	rep := progress.From(ctx)
 	t.mu.Lock()

@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/driver"
@@ -202,6 +203,10 @@ func (c *CLI) exec(ctx context.Context, args []string, stdin []byte) ([]byte, []
 	args, dir := socketArgs(runtime.GOOS, args)
 	cmd := proc.CommandContext(ctx, c.bin(), args...)
 	cmd.Dir = dir
+	// A cancelled call (a stop during a start) kills smolvm; this bounds
+	// the wait for its output pipes after that, which a VM it started may
+	// still hold, so the cancel can't hang here.
+	cmd.WaitDelay = 10 * time.Second
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if fn := linesFrom(ctx); fn != nil {

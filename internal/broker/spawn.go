@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -39,6 +40,11 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 		return err
 	}
 	a.stoppedByUser = false
+	if a.spawnCancel != nil && a.cancelSpawn != "" && a.cancelSpawn != cancelRestart {
+		// A stop is cancelling its start: start it again once that's over.
+		a.cancelSpawn = cancelUp
+		return nil
+	}
 	if a.m.State(b.clk.Now()) == state.Stopped && !a.spawning {
 		b.startedBy(a)
 		a.relaunch = true
@@ -90,14 +96,35 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 			a.readyFirst = "task " + d.task.ID
 		}
 	}
+	// Its own context: a stop, restart or start asked for meanwhile
+	// cancels it (cancelStart), and the driver calls end with it.
+	ctx, cancel := context.WithCancel(b.ctx)
+	a.spawnCancel, a.cancelSpawn = cancel, ""
 	b.mu.Unlock()
 
-	blk, built, created, s, p, applied, err := b.start(a, d, recover, rep)
+	blk, built, created, s, p, applied, err := b.start(ctx, a, d, recover, rep)
+	cancel()
 
+	// What was asked meanwhile is done once this start is over, without
+	// the lock but before this pump looks again (so nothing starts it in
+	// between): a stop puts down what the start got to (its window, its
+	// VM), a restart or start begins again. Even when the start won the
+	// race and is up.
+	var then string
+	defer func() {
+		if then != "" {
+			b.afterCancel(a.addr, then)
+		}
+	}()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	a.spawning = false
+	a.spawning, a.spawnCancel = false, nil
+	then, a.cancelSpawn = a.cancelSpawn, ""
 	now := b.clk.Now()
+	if err != nil && then != "" {
+		b.cancelledStart(a, d, rep, then)
+		return
+	}
 	if err != nil {
 		b.failStart(a, d, rep, err, p) // retried with backoff, or not until something changes
 		return
@@ -137,8 +164,8 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 
 // start runs the spawn's driver calls, reporting each step to rep. It
 // returns the new agent block.
-func (b *Broker) start(a *agent, d *delivery, recover bool, rep *progress.Reporter) (blk driver.Block, built, created bool, s *spec.Spec, p *spec.Plan, applied []string, err error) {
-	ctx := progress.With(b.ctx, rep) // the drivers report their own sub-steps
+func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool, rep *progress.Reporter) (blk driver.Block, built, created bool, s *spec.Spec, p *spec.Plan, applied []string, err error) {
+	ctx = progress.With(ctx, rep) // the drivers report their own sub-steps
 	// 1. Resolve the spec afresh: a spawn always rebuilds from it, held to
 	// the repo spec the user approved unless they asked for this start.
 	rep.Begin(progress.StepSpec)

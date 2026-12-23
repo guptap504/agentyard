@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -47,6 +48,12 @@ type agent struct {
 	relaunch bool        // start it again with no message (after a Rex restart)
 	spawning bool
 	spawns   int // starts begun since the broker started
+	// spawnCancel cancels the start in progress (nil when none, and in
+	// Restart's own stop phase). cancelSpawn is what a person asked for
+	// meanwhile, done once the start has ended: a stop's how ("user",
+	// "down", …), cancelRestart or cancelUp.
+	spawnCancel context.CancelFunc
+	cancelSpawn string
 
 	current string    // the open inbound task it's working on: trace stamping, turns
 	turn    *delivery // the delivery that started the current turn: re-delivered if the agent dies

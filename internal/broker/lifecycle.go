@@ -46,6 +46,9 @@ func (b *Broker) stopIf(addr, how string, ok func(*agent) bool) error {
 		b.mu.Unlock()
 		return nil
 	}
+	if b.cancelStart(a, how) {
+		return nil // the start ends, then afterCancel stops it
+	}
 	blk := a.block
 	session := blk.SessionID
 	if session == "" {
@@ -245,13 +248,16 @@ func (b *Broker) Restart(addr string) error {
 		b.mu.Unlock()
 		return fmt.Errorf("no local agent %s", addr)
 	}
-	if a.spawning {
-		b.mu.Unlock()
-		return fmt.Errorf("%s is starting; try again once it's up", addr)
-	}
 	if err := b.workerRefusal(a); err != nil {
 		b.mu.Unlock()
 		return err
+	}
+	if b.cancelStart(a, cancelRestart) {
+		return nil // the start ends, then afterCancel restarts it
+	}
+	if a.spawning {
+		b.mu.Unlock()
+		return fmt.Errorf("%s is restarting already", addr)
 	}
 	blk := a.block
 	rep := progress.NewReporter(b.sink(), addr, progress.OpRestart, b.clk.Now)
@@ -480,4 +486,94 @@ func (b *Broker) SetNotice(msg string) {
 // sender. Callers hold mu.
 func replyPending(t *Task) bool {
 	return !t.open() && !t.seen && t.Status != wire.TaskCanceled
+}
+
+// What a person asked for while the agent was starting, besides a stop's
+// how: start it again from the spec, or start it (a start that a stop had
+// cancelled).
+const (
+	cancelRestart = "restart"
+	cancelUp      = "up"
+)
+
+// cancelStart cancels the agent's start in progress, if there's one, to do
+// then once it has ended (afterCancel): a stop's how, cancelRestart or
+// cancelUp. It reports whether it did; if so it has released mu, which the
+// caller holds.
+func (b *Broker) cancelStart(a *agent, then string) bool {
+	cancel := a.spawnCancel
+	if cancel == nil {
+		return false
+	}
+	was := a.cancelSpawn
+	a.cancelSpawn = then
+	addr := a.addr
+	b.mu.Unlock()
+	if was == "" {
+		cancel()
+	}
+	var msg string
+	op := progress.OpStop
+	switch then {
+	case cancelRestart:
+		op, msg = progress.OpRestart, "cancelling its start, to start it again from the spec"
+	case cancelUp:
+		op, msg = progress.OpUp, "starting it again once its cancelled start has ended"
+	default:
+		msg = "stopping: cancelling its start; whatever it started stops with it"
+	}
+	progress.NewReporter(b.sink(), addr, op, b.clk.Now).Info(progress.StepStop, msg, map[string]any{"then": then})
+	b.mu.Lock()
+	b.audit(audit.Entry{Kind: "spawn_cancel", Agent: addr, Detail: map[string]any{"then": then}})
+	b.mu.Unlock()
+	b.publish()
+	return true
+}
+
+// cancelledStart ends a start that cancelStart cancelled: the agent is
+// stopped, with no failure to retry, and the message it was starting for
+// waits in its queue again (a stop then fails its task back; a restart
+// delivers it). Callers hold mu.
+func (b *Broker) cancelledStart(a *agent, d *delivery, rep *progress.Reporter, then string) {
+	a.m.Apply(state.ChildExited{At: b.clk.Now()}) // back to stopped, out of building
+	a.ready, a.launched, a.op = nil, false, ""
+	if d != nil && a.inflight == d {
+		a.inflight = nil
+		b.enqueue(a, d, true)
+	}
+	step := rep.Current()
+	if step == "" {
+		step = progress.StepSpec
+	}
+	if then == cancelRestart || then == cancelUp {
+		// Not final: whoever follows this start (agentyard up, a restart,
+		// the app) follows the next one to ready.
+		rep.Info(step, "start cancelled, to start it again", map[string]any{"cancelled": true})
+	} else {
+		rep.FinalFail(step, "start cancelled (stopped)", "", map[string]any{"cancelled": true, progress.DetailState: string(state.Stopped)})
+	}
+	b.audit(audit.Entry{Kind: "spawn_cancelled", Agent: a.addr, Detail: map[string]any{"step": step, "then": then}})
+	b.persistLocked()
+}
+
+// afterCancel does what was asked while the agent was starting, once that
+// start has ended (cancelled, or up just before the cancel came): stop it
+// (its window, VM and session go, and its open tasks fail back as for any
+// stop), restart it, or start it. Called without the lock.
+func (b *Broker) afterCancel(addr, then string) {
+	var err error
+	switch then {
+	case cancelRestart:
+		err = b.Restart(addr)
+	case cancelUp:
+		err = b.Up(addr)
+	default:
+		err = b.stopAs(addr, then)
+	}
+	if err != nil {
+		b.mu.Lock()
+		b.audit(audit.Entry{Kind: "spawn_cancel_failed", Agent: addr, Detail: map[string]any{"then": then, "error": err.Error()}})
+		b.mu.Unlock()
+		progress.NewReporter(b.sink(), addr, progress.OpStop, b.clk.Now).Warn(progress.StepStop, "after its cancelled start: "+err.Error(), nil)
+	}
 }

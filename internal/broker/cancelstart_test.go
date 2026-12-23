@@ -1,0 +1,213 @@
+package broker
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
+)
+
+// building starts backend with its template missing and holds the build
+// open, as a VM's first boot does, until release or the start's context
+// ends (finish: the build ends well even then, a start that won the race
+// with a stop). It returns once the build is under way, and a channel
+// closed when the advance that runs the start is over.
+func building(h *harness, start func(), finish bool) (release func(), over <-chan struct{}) {
+	h.t.Helper()
+	s, _ := spec.Resolve(h.mesh, "backend")
+	h.tpl.Forget(s.TemplateHash())
+	in, rel := make(chan struct{}), make(chan struct{})
+	h.tpl.Hold = func(ctx context.Context) error {
+		h.tpl.Hold = nil // the next build (a restart's) runs straight through
+		close(in)
+		select {
+		case <-rel:
+			return nil
+		case <-ctx.Done():
+			if finish {
+				return nil
+			}
+			return ctx.Err()
+		}
+	}
+	start()
+	done := make(chan struct{})
+	go func() { h.advance(3 * time.Second); close(done) }()
+	select {
+	case <-in:
+	case <-time.After(5 * time.Second):
+		h.t.Fatal("the build never started")
+	}
+	var once bool
+	return func() {
+		if !once {
+			once = true
+			close(rel)
+		}
+	}, done
+}
+
+func wait(t *testing.T, over <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-over:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the start never ended")
+	}
+}
+
+// A stop while the agent's VM template builds cancels the start: nothing
+// of it is left running, it isn't retried, and it stays stopped (it used
+// to carry on and bring the agent up after the stop).
+func TestStopCancelsAStart(t *testing.T) {
+	h := newHarness(t)
+	release, over := building(h, func() {
+		if err := h.b.Up("backend"); err != nil {
+			t.Fatal(err)
+		}
+	}, false)
+	defer release()
+	if st := h.state("backend"); st != state.Building && st != state.Starting {
+		t.Fatalf("during the build: %s", st)
+	}
+	if err := h.b.Stop("backend"); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, over)
+	h.advance(5 * time.Minute) // no retry comes
+	if st := h.state("backend"); st != state.Stopped {
+		t.Errorf("after the stop: %s", st)
+	}
+	if n := h.launchesOf("backend-agent"); n != 0 {
+		t.Errorf("backend launched %d times", n)
+	}
+	s, _ := spec.Resolve(h.mesh, "backend")
+	if have, _ := h.tpl.Have(context.Background(), spec.TemplatePlan{Hash: s.TemplateHash()}); have {
+		t.Error("the cancelled build was kept as built")
+	}
+	if c, f := len(h.audited("spawn_cancelled")), len(h.audited("spawn_failed")); c != 1 || f != 0 {
+		t.Errorf("audit: %d cancelled, %d failed", c, f)
+	}
+	// A start afterwards starts it afresh.
+	h.up("backend")
+}
+
+// A stop while the agent starts for a task fails the task back to its
+// sender, as any stop does.
+func TestStopCancelsAStartForATask(t *testing.T) {
+	h := newHarness(t)
+	h.up("frontend")
+	release, over := building(h, func() { sendNoWait(h, "frontend", "backend", taskMsg) }, false)
+	defer release()
+	if err := h.b.Stop("backend"); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, over)
+	h.advance(5 * time.Second)
+	if st := h.state("backend"); st != state.Stopped {
+		t.Errorf("backend = %s", st)
+	}
+	if tk := h.task("t-1"); tk["status"] != wire.TaskFailed || tk["error"] != stoppedByUser {
+		t.Errorf("t-1 = %v", tk)
+	}
+	if p := h.pastes("frontend"); len(p) != 1 || !strings.Contains(p[0], "failed: stopped by user") {
+		t.Errorf("frontend got %q", p)
+	}
+	h.advance(5 * time.Minute)
+	if n := h.launchesOf("backend-agent"); n != 0 {
+		t.Errorf("backend launched %d times", n)
+	}
+}
+
+// A restart while the agent starts cancels that start and starts it again
+// (it used to be refused: "try again once it's up").
+func TestRestartWhileStarting(t *testing.T) {
+	evs := &eventLog{}
+	h := newHarness(t, withEvents(evs))
+	release, over := building(h, func() {
+		if err := h.b.Up("backend"); err != nil {
+			t.Fatal(err)
+		}
+	}, false)
+	defer release()
+	if err := h.b.Restart("backend"); err != nil {
+		t.Fatalf("restart while starting: %v", err)
+	}
+	wait(t, over)
+	h.advance(3 * time.Second)
+	if st := h.state("backend"); st != state.Idle {
+		t.Errorf("after the restart: %s", st)
+	}
+	if n := h.launchesOf("backend-agent"); n != 1 {
+		t.Errorf("backend launched %d times", n)
+	}
+	// Whoever follows the start (agentyard up or restart, the app) sees
+	// one final event, the restart's ready: the cancelled start isn't a
+	// failure.
+	var finals []string
+	for _, e := range evs.take("backend") {
+		if e.Final() {
+			finals = append(finals, string(e.Op)+" "+e.Step+" "+string(e.Status))
+		}
+	}
+	if len(finals) != 1 || finals[0] != "restart ready ok" {
+		t.Errorf("final events: %q", finals)
+	}
+}
+
+// Stop, then start, while the agent starts: it ends up running, once.
+func TestStopThenStartWhileStarting(t *testing.T) {
+	h := newHarness(t)
+	release, over := building(h, func() {
+		if err := h.b.Up("backend"); err != nil {
+			t.Fatal(err)
+		}
+	}, false)
+	defer release()
+	if err := h.b.Stop("backend"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.b.Up("backend"); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, over)
+	h.advance(3 * time.Second)
+	if st := h.state("backend"); st != state.Idle {
+		t.Errorf("after stop and start: %s", st)
+	}
+	if n := h.launchesOf("backend-agent"); n != 1 {
+		t.Errorf("backend launched %d times", n)
+	}
+}
+
+// A start that wins the race (its last step ends as the stop comes) is
+// stopped as soon as it's up: its window closes and its VM stops.
+func TestStopAfterAStartWonTheRace(t *testing.T) {
+	h := newHarness(t)
+	release, over := building(h, func() {
+		if err := h.b.Up("backend"); err != nil {
+			t.Fatal(err)
+		}
+	}, true)
+	defer release()
+	if err := h.b.Stop("backend"); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, over)
+	h.advance(5 * time.Second)
+	if st := h.state("backend"); st != state.Stopped {
+		t.Errorf("backend = %s", st)
+	}
+	if !slices.Contains(h.vm.Calls(), "stop backend-agent") {
+		t.Errorf("VM not stopped: %v", h.vm.Calls())
+	}
+	h.advance(5 * time.Minute)
+	if st := h.state("backend"); st != state.Stopped {
+		t.Errorf("later: %s", st)
+	}
+}

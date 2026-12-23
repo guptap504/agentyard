@@ -16,7 +16,8 @@ import (
 
 // testGitOverTheLink is TestLinkedDaemons' part for the git pane: A reads
 // and writes y's repo on B over the link, and B refuses a write while y
-// is in a turn. y is up and idle on B; repo holds its folder.
+// is in a turn. y is up on B (maybe still in the turn of an earlier part
+// of the test); repo holds its folder.
 func testGitOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon, repo string) {
 	t.Helper()
 	global := filepath.Join(t.TempDir(), "gitconfig")
@@ -34,6 +35,17 @@ func testGitOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon, repo st
 	os.WriteFile(filepath.Join(dir, "change.txt"), []byte("from you\n"), 0o644)
 
 	p := control.GitParams{Agent: "y@b"}
+	stop := func() {
+		t.Helper()
+		if _, err := b.Broker.Hook("y", wire.HookParams{Event: "Stop", Input: json.RawMessage(`{}`)}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, "y's repo writable once it's idle", 10*time.Second, func() bool {
+			st, _ := a.GitStatus(ctx, p)
+			return st.Writable
+		})
+	}
+	stop()
 	st, err := a.GitStatus(ctx, p)
 	if err != nil || !st.Repo || st.Branch != "main" || !st.Writable || len(st.Files) != 1 || st.Files[0].Path != "change.txt" {
 		t.Fatalf("y@b's repo from A: %+v %v", st, err)
@@ -55,13 +67,7 @@ func testGitOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon, repo st
 	if _, err := a.GitDo(ctx, control.GitDoParams{GitParams: p, Op: control.GitStage, Paths: []string{"change.txt"}}); err == nil || !strings.Contains(err.Error(), "wait until it's idle") {
 		t.Errorf("a stage while y works: %v", err)
 	}
-	if _, err := b.Broker.Hook("y", wire.HookParams{Event: "Stop", Input: json.RawMessage(`{}`)}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, "y's repo writable once it's idle", 10*time.Second, func() bool {
-		st, _ := a.GitStatus(ctx, p)
-		return st.Writable
-	})
+	stop()
 
 	st, err = a.GitDo(ctx, control.GitDoParams{GitParams: p, Op: control.GitStage, Paths: []string{"change.txt"}})
 	if err != nil || len(st.Files) != 1 || st.Files[0].Index != "A" {

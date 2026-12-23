@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { shortcuts } from "@/lib/keys";
@@ -7,6 +8,12 @@ import { focusTerminal } from "./TermArea";
 // Shortcuts is ⌘/: every key the app has, in one sheet.
 export function Shortcuts() {
   const open = useStore((s) => s.shortcuts);
+  // The editor's sections come with the editor's code (CodeMirror's
+  // keymaps), loaded the first time the sheet opens.
+  const [editor, setEditor] = useState<ReturnType<typeof shortcuts>>([]);
+  useEffect(() => {
+    if (open && !editor.length) void import("@/editor/commands").then((m) => setEditor(m.sheetGroups()));
+  }, [open]);
   return (
     <Dialog
       open={open}
@@ -21,7 +28,7 @@ export function Shortcuts() {
           <DialogDescription>They work in a terminal too: the app takes them before the program does.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
-          {shortcuts().map((g) => (
+          {[...shortcuts(), ...editor].map((g) => (
             <section key={g.title} className="space-y-1.5">
               <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{g.title}</h3>
               <dl className="divide-y divide-border/50">

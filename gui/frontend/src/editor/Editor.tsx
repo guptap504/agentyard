@@ -18,20 +18,24 @@ import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { EditorState, Transaction, type ChangeSpec, type Extension } from "@codemirror/state";
 import { basicSetup } from "codemirror";
 import { indentWithTab } from "@codemirror/commands";
-import { openSearchPanel } from "@codemirror/search";
-import { ChevronDown, ChevronRight, File, Files, Folder, FolderOpen, GitBranch, Link, Loader2, RefreshCw, TriangleExclamationPoint, X } from "lucide-react";
+import { gotoLine, openSearchPanel } from "@codemirror/search";
+import { ChevronDown, ChevronRight, File, Files, Folder, FolderOpen, GitBranch, Keyboard, Link, Loader2, MoreHorizontal, RefreshCw, Save, TriangleExclamationPoint, X } from "lucide-react";
 import { toast } from "sonner";
 import { Svc, errText, type FileEntry, type FileStat } from "@/lib/api";
 import { agent as agentOf, set as setStore, useStore } from "@/lib/store";
+import { label as appLabel } from "@/lib/keys";
 import { setEditorHooks } from "@/components/EditorTab";
 import { confirmAction } from "@/components/Confirm";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { isMac } from "@/lib/platform";
 import { editorTheme } from "./theme";
 import { languageOf } from "./languages";
 import { ChangesPanel, DiffView, changeCount, forgetGit, refreshGit, useGit, usePollGit, type DiffSel } from "./Changes";
+import { groups, keyOf, label as keyLabel } from "./commands";
+import { toggleComment } from "@codemirror/commands";
 
 const POLL_MS = 1500;
 
@@ -70,6 +74,34 @@ interface Session {
 }
 
 const sessions = new Map<string, Session>();
+
+// Where the cursor is in each agent's file on screen, for the status bar:
+// its own little store, so a cursor move redraws only the status bar.
+interface Cursor {
+  line: number;
+  col: number;
+  selected: number; // characters in the main selection
+  ranges: number; // selections (cursors)
+}
+const cursors = new Map<string, Cursor>();
+const cursorSubs = new Set<() => void>();
+
+function noteCursor(agent: string, st: EditorState) {
+  const r = st.selection.main;
+  const line = st.doc.lineAt(r.head);
+  const c: Cursor = { line: line.number, col: r.head - line.from + 1, selected: r.to - r.from, ranges: st.selection.ranges.length };
+  const was = cursors.get(agent);
+  if (was && was.line === c.line && was.col === c.col && was.selected === c.selected && was.ranges === c.ranges) return;
+  cursors.set(agent, c);
+  cursorSubs.forEach((f) => f());
+}
+
+function useCursor(agent: string): Cursor | undefined {
+  return useSyncExternalStore(
+    (f) => (cursorSubs.add(f), () => cursorSubs.delete(f)),
+    () => cursors.get(agent),
+  );
+}
 const views = new Map<string, EditorView>(); // the view on screen, by agent
 const subs = new Set<() => void>();
 
@@ -373,6 +405,7 @@ export default function Editor({ agent }: { agent: string }) {
       state: EditorState.create({ doc: "" }),
       dispatchTransactions: (trs, v) => {
         v.update(trs);
+        noteCursor(agent, v.state);
         const cur = doc(s, s.active);
         if (!cur || trs[0].startState !== cur.state) return;
         const was = cur.dirty;
@@ -393,6 +426,7 @@ export default function Editor({ agent }: { agent: string }) {
   useEffect(() => {
     const view = views.get(agent);
     if (view && d && view.state !== d.state) view.setState(d.state);
+    if (view && d) noteCursor(agent, view.state);
   }, [agent, s.v]);
   useEffect(() => {
     const view = views.get(agent);
@@ -451,7 +485,10 @@ export default function Editor({ agent }: { agent: string }) {
         )}
       </aside>
       <main className="flex min-w-0 flex-1 flex-col">
-        <FileTabs s={s} />
+        <div className="flex h-8 shrink-0 items-stretch border-b border-border/60">
+          <FileTabs s={s} />
+          <EditorMenu s={s} d={showDiff || d?.conflict ? undefined : d} />
+        </div>
         {d && !showDiff && <Banner s={s} d={d} />}
         <div className="relative min-h-0 flex-1">
           <div ref={host} className={cn("absolute inset-0", (!d || d.conflict || showDiff) && "invisible")} data-editor-view />
@@ -459,7 +496,7 @@ export default function Editor({ agent }: { agent: string }) {
           {s.diff && <DiffView agent={agent} sel={s.diff} onClose={() => ((s.diff = undefined), bump(s))} onOpen={(p) => void openFile(s, p)} />}
           {!d && !showDiff && <Empty s={s} />}
         </div>
-        <StatusBar d={showDiff ? undefined : d} />
+        <StatusBar agent={agent} d={showDiff ? undefined : d} />
       </main>
     </div>
   );
@@ -550,9 +587,8 @@ function Tree({ s, path, depth }: { s: Session; path: string; depth: number }) {
 }
 
 function FileTabs({ s }: { s: Session }) {
-  if (!s.docs.length) return null;
   return (
-    <div className="flex h-8 shrink-0 items-stretch overflow-x-auto border-b border-border/60 text-xs" data-editor-tabs>
+    <div className="flex min-w-0 flex-1 items-stretch overflow-x-auto text-xs" data-editor-tabs>
       {s.docs.map((d) => (
         <div
           key={d.path}
@@ -696,26 +732,141 @@ function Empty({ s }: { s: Session }) {
     <div className="flex h-full items-center justify-center p-10 text-center text-sm text-muted-foreground">
       <div>
         <p>Open a file from the folder on the left.</p>
-        <p className="mt-2 text-xs">
-          Save with <Kbd>{isMac ? "⌘S" : "Ctrl+S"}</Kbd>. A file the agent changes reloads if you haven't changed it too.
+        <p className="mt-2 text-xs">A file the agent changes reloads if you haven't changed it too.</p>
+        <dl className="mx-auto mt-5 grid w-max grid-cols-[auto_auto] gap-x-4 gap-y-1.5 text-left text-xs">
+          {[
+            [keyLabel("Mod-s"), "Save"],
+            [keyOf(openSearchPanel), "Find and replace"],
+            [keyOf(gotoLine), "Go to line"],
+            [keyOf(toggleComment), "Comment the line"],
+          ]
+            .filter(([k]) => k)
+            .map(([k, t]) => (
+              <Fragment key={t}>
+                <dt className="text-right">
+                  <Kbd>{k}</Kbd>
+                </dt>
+                <dd>{t}</dd>
+              </Fragment>
+            ))}
+        </dl>
+        <p className="mt-4 text-xs">
+          Every command and its key is in the <MoreHorizontal className="inline size-3.5 align-[-2px]" /> menu above.
         </p>
       </div>
     </div>
   );
 }
 
-function StatusBar({ d }: { d: Doc | undefined }) {
+function StatusBar({ agent, d }: { agent: string; d: Doc | undefined }) {
+  const c = useCursor(agent);
   return (
     <div className="flex h-6 shrink-0 items-center gap-3 border-t border-border/60 px-3 text-[11px] text-muted-foreground">
       {d ? (
         <>
           <span className="truncate font-mono">{d.path}</span>
           <span>{d.lang}</span>
-          <span className="ml-auto">{d.saving ? "saving…" : d.conflict ? "changed on disk too" : d.dirty ? "unsaved" : "saved"}</span>
+          {c && !d.conflict && (
+            <button
+              className="ml-auto tabular-nums hover:text-foreground"
+              title={`Go to line${keyOf(gotoLine) ? " (" + keyOf(gotoLine) + ")" : ""}`}
+              onClick={() => runCommand(agent, gotoLine)}
+              data-editor-cursor
+            >
+              Ln {c.line}, Col {c.col}
+              {c.ranges > 1 ? ` · ${c.ranges} cursors` : c.selected > 0 ? ` · ${c.selected} selected` : ""}
+            </button>
+          )}
+          <span className={c && !d.conflict ? "" : "ml-auto"}>{d.saving ? "saving…" : d.conflict ? "changed on disk too" : d.dirty ? "unsaved" : "saved"}</span>
         </>
       ) : (
         <span>No file open</span>
       )}
     </div>
+  );
+}
+
+// runCommand runs a CodeMirror command on the agent's file on screen, with
+// the keyboard back in it (a menu had it).
+function runCommand(agent: string, run: (v: EditorView) => boolean) {
+  const v = views.get(agent);
+  if (!v) return;
+  requestAnimationFrame(() => {
+    v.focus();
+    run(v);
+  });
+}
+
+// EditorMenu is the editor's ⋯ menu: every command, with its key on this
+// platform (read from CodeMirror's keymaps: commands.ts), and none where
+// the app takes that key first.
+function EditorMenu({ s, d }: { s: Session; d: Doc | undefined }) {
+  const off = !d;
+  // A chosen item puts the keyboard where it goes (the file, or a box the
+  // command opens), so the menu mustn't put it back on its button.
+  const chose = useRef(false);
+  const pick = (f: () => void) => () => {
+    chose.current = true;
+    f();
+  };
+  const close = appLabel("close-window");
+  const sheet = appLabel("shortcuts");
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={<button className="flex w-8 shrink-0 items-center justify-center border-l border-border/60 text-muted-foreground hover:bg-accent/40 hover:text-foreground" title="Editor commands and their keys" data-editor-menu />}
+      >
+        <MoreHorizontal className="size-4" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="max-h-[70vh] min-w-72 overflow-y-auto"
+        finalFocus={() => {
+          const c = chose.current;
+          chose.current = false;
+          return !c;
+        }}
+      >
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>File</DropdownMenuLabel>
+          <DropdownMenuItem disabled={off || !d?.dirty} onClick={pick(() => d && (void save(s.agent, d.path), runCommand(s.agent, () => true)))}>
+            <Save className="size-3.5" /> Save
+            <DropdownMenuShortcut>{keyLabel("Mod-s")}</DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={off}
+            onClick={pick(() => {
+              if (!d) return;
+              const asks = d.dirty; // then its dialog has the keyboard
+              closeDoc(s, d.path);
+              if (!asks) runCommand(s.agent, () => true);
+            })}
+          >
+            <X className="size-3.5" /> Close the file
+            <DropdownMenuShortcut>{close}</DropdownMenuShortcut>
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+        {groups.map((g) => (
+          <Fragment key={g.title}>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>{g.title}</DropdownMenuLabel>
+              {g.items.map((it) => (
+                <DropdownMenuItem key={it.text} disabled={off} onClick={pick(() => runCommand(s.agent, it.run))}>
+                  <span className="pl-5">{it.text}</span>
+                  <DropdownMenuShortcut>{keyOf(it.run)}</DropdownMenuShortcut>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
+          </Fragment>
+        ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={pick(() => setStore({ shortcuts: true }))}>
+          <Keyboard className="size-3.5" /> All keyboard shortcuts
+          {/* On macOS ⌘/ comments the line while you're in the text. */}
+          <DropdownMenuShortcut>{isMac ? "" : sheet}</DropdownMenuShortcut>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

@@ -101,6 +101,14 @@ export function isTextEditKey(e: KeyboardEvent): boolean {
   return t instanceof HTMLTextAreaElement || t.isContentEditable;
 }
 
+// editorKeeps says whether the editor keeps an app key while it has the
+// keyboard: on macOS ⌘F is its own find and replace, and ⌘/ comments the
+// line. Elsewhere those are Ctrl+Shift+F and Ctrl+Shift+/, the app's, and
+// the editor's own Ctrl+F and Ctrl+/ aren't the app's anyway.
+export function editorKeeps(a: Action): boolean {
+  return isMac && (a === "find" || a === "shortcuts");
+}
+
 // isSidebarKey is ⌘B (Ctrl+Shift+B elsewhere): the sidebar's own handler
 // (ui/sidebar.tsx) takes it.
 export function isSidebarKey(e: KeyboardEvent): boolean {
@@ -210,8 +218,7 @@ export function shortcuts(): { title: string; items: { keys: string[]; text: str
       items: [
         { keys: [], text: "Open or close them from the agent's ⋯ menu, or " + label("palette") + " (Canvas: show/hide, Editor: show/hide)" },
         { keys: [], text: "The canvas opens by itself when the agent draws on it" },
-        { keys: [isMac ? "⌘S" : "Ctrl+S"], text: "Save the file in the editor" },
-        { keys: [isMac ? "⌘/" : "Ctrl+/"], text: "Comment the line, in the editor" },
+        { keys: [], text: "The editor's own keys are below, and in its ⋯ menu" },
       ],
     },
     {

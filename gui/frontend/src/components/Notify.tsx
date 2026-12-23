@@ -2,8 +2,7 @@ import { useEffect } from "react";
 import { toast } from "sonner";
 import { Svc, on, type Task } from "@/lib/api";
 import { act } from "@/lib/act";
-import { actionOf, isTextEditKey, label, type Action } from "@/lib/keys";
-import { isMac } from "@/lib/platform";
+import { actionOf, editorKeeps, isTextEditKey, label, type Action } from "@/lib/keys";
 import { restartToUpdate, updateLine } from "./UpdateStatus";
 import { findInTerminal } from "./TermArea";
 import { editorCloseFile, editorFind } from "./EditorTab";
@@ -208,7 +207,7 @@ export function useShortcuts() {
       if (!a || isTextEditKey(e)) return; // a text field's ⌘← is the field's
       // In the editor, ⌘F is its own find and replace, and ⌘/ comments
       // the line (Ctrl+Shift elsewhere: the app's).
-      if ((a === "find" || a === "shortcuts") && isMac && e.target instanceof Element && e.target.closest(".cm-editor")) return;
+      if (editorKeeps(a) && e.target instanceof Element && e.target.closest(".cm-editor")) return;
       e.preventDefault();
       e.stopPropagation();
       runAction(a);

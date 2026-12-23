@@ -243,7 +243,6 @@ func Reply(event, brief, instructions string) string {
 func (Adapter) Status() harness.Status {
 	return harness.Status{
 		OSCApp:        "antigravity",
-		Prompt:        harness.Prompt{Mark: ">", CursorCol: 3}, // agy 1.5.32's (seen in the agy IT)
 		ReadyByStatus: true,
 		BlocksAlone:   true,
 		StartFlash:    1500 * time.Millisecond, // 1.6.x: blocked/auth about 7 ms before idle, at every start with an API key

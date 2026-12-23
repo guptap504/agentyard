@@ -53,7 +53,8 @@ type Options struct {
 	ProgressEvery  time.Duration // progress on a waiting a2a_send_task (30 s)
 	DefaultWait    time.Duration // a2a_send_task's default timeout (30 min)
 	MaxWait        time.Duration // and its cap (60 min)
-	QuietSample    time.Duration // human active: the box must be unchanged across this gap (1 s)
+	TypingQuiet    time.Duration // human active: you typed in the agent's window this recently (5 s)
+	UnsentFor      time.Duration // keys typed with no Enter after them count as unsent input this long (5 min)
 	MaxInline      int           // envelopes longer than this are pasted as a notice (16 KiB)
 	DeferQuiet     time.Duration // agentyard defer: how long nobody must be at the pane before it's typed (1 min)
 	GitPoll        time.Duration // how often a running project's .git is compared with the accepted one (60 s; < 0: never, no git watch)
@@ -70,7 +71,8 @@ func (o *Options) defaults() {
 	def(&o.ProgressEvery, 30*time.Second)
 	def(&o.DefaultWait, 30*time.Minute)
 	def(&o.MaxWait, 60*time.Minute)
-	def(&o.QuietSample, time.Second)
+	def(&o.TypingQuiet, 5*time.Second)
+	def(&o.UnsentFor, 5*time.Minute)
 	def(&o.DeferQuiet, time.Minute)
 	if o.GitPoll == 0 {
 		o.GitPoll = time.Minute

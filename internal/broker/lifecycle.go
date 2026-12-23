@@ -358,7 +358,7 @@ func (b *Broker) userStopped(a *agent, how string) {
 	if d := a.inflight; d != nil && d.confirm != nil {
 		d.confirm.Stop()
 	}
-	a.block, a.badge, a.samples, a.tty, a.exiting, a.workingOn = driver.Block{}, "", nil, "", false, ""
+	a.block, a.badge, a.unsent, a.tty, a.exiting, a.workingOn = driver.Block{}, "", false, "", false, ""
 	a.inflight, a.turn, a.relaunch, a.current = nil, nil, false, ""
 	a.op, a.rep = "", nil
 	a.startFail = nil // stopped: a failed start no longer shows; the next start tries afresh

@@ -1,4 +1,4 @@
-{"comment": "skeleton run 4, frontend: OSC idle at start, background wait, a human leaves unsent text in the box (synthetic screen samples from box-timeline.txt); the state follows the agent but it is never a stable idle while text is in the box"}
+{"comment": "skeleton run 4, frontend: OSC idle at start, background wait, a human leaves unsent text in the box; the state follows the agent alone, so it is a stable idle by the signals (the broker holds delivery for the unsent text, from your keys)"}
 {"t":"2026-12-17T18:47:30.61619+05:30","event":"SessionStart","input":{"hook_event_name":"SessionStart","session_id":"314f9d4e","source":"startup"}}
 {"t":"2026-12-17T18:47:30.667111+05:30","event":"osc7501","input":{"state":"idle"}}
 {"t":"2026-12-17T18:47:31.000+05:30","check":"idle"}
@@ -36,13 +36,11 @@
 {"t":"2026-12-17T18:49:55.743715+05:30","event":"Stop","input":{"hook_event_name":"Stop","session_id":"314f9d4e","background_tasks":[{"type":"MCP task","status":"running"}],"session_crons":[]}}
 {"t":"2026-12-17T18:49:55.753952+05:30","event":"osc7501","input":{"state":"working","msg":"1 MCP task still running"}}
 {"t":"2026-12-17T18:49:56.000+05:30","check":"waiting"}
-{"t":"2026-12-17T18:50:02.000+05:30","event":"screen","synthetic":true,"box":"text"}
 {"t":"2026-12-17T18:50:03.000+05:30","check":"waiting"}
 {"t":"2026-12-17T18:50:03.000+05:30","check_stable_idle":false}
 {"t":"2026-12-17T18:50:13.88663+05:30","event":"osc7501","input":{"state":"working"}}
 {"t":"2026-12-17T18:50:13.895439+05:30","event":"UserPromptSubmit","input":{"hook_event_name":"UserPromptSubmit","session_id":"314f9d4e"}}
 {"t":"2026-12-17T18:50:14.000+05:30","check":"working"}
-{"t":"2026-12-17T18:50:15.000+05:30","event":"screen","synthetic":true,"box":"text"}
 {"t":"2026-12-17T18:50:18.779076+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"314f9d4e","tool_name":"Bash"}}
 {"t":"2026-12-17T18:50:18.780205+05:30","event":"osc7501","input":{"state":"working","msg":"Inspecting backend commit, contract, and handler"}}
 {"t":"2026-12-17T18:50:18.815465+05:30","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","session_id":"314f9d4e","tool_name":"Bash"}}
@@ -66,11 +64,9 @@
 {"t":"2026-12-17T18:50:43.670576+05:30","event":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","session_id":"314f9d4e"}}
 {"t":"2026-12-17T18:50:46.983776+05:30","event":"Stop","input":{"hook_event_name":"Stop","session_id":"314f9d4e","background_tasks":[],"session_crons":[]}}
 {"t":"2026-12-17T18:50:46.995686+05:30","event":"osc7501","input":{"state":"done"}}
-{"t":"2026-12-17T18:50:47.500+05:30","event":"screen","synthetic":true,"box":"text"}
 {"t":"2026-12-17T18:50:48.000+05:30","check":"idle"}
-{"t":"2026-12-17T18:50:50.000+05:30","check_stable_idle":false}
+{"t":"2026-12-17T18:50:50.000+05:30","check_stable_idle":true}
 {"t":"2026-12-17T18:51:47.026496+05:30","event":"Notification","input":{"hook_event_name":"Notification","session_id":"314f9d4e","notification_type":"idle_prompt"}}
 {"t":"2026-12-17T18:51:48.000+05:30","check":"idle"}
-{"t":"2026-12-17T18:51:48.000+05:30","check_stable_idle":false}
-{"t":"2026-12-17T18:51:50.000+05:30","event":"screen","synthetic":true,"box":"empty"}
+{"t":"2026-12-17T18:51:48.000+05:30","check_stable_idle":true}
 {"t":"2026-12-17T18:51:50.500+05:30","check_stable_idle":true}

@@ -102,7 +102,8 @@ func TestGuardSignalsDisagree(t *testing.T) {
 // A permission prompt is blocked from its PermissionRequest on, though
 // Claude's own status still says working for about 6 s: no "unknown" in
 // between (which showed as blocked, unknown, blocked again, and notified
-// twice). The screen settles a prompt answered in that time.
+// twice). Your keys in its window settle a prompt answered in that time:
+// approving fires no hook until the tool ends.
 func TestPromptBeforeClaudeStatusSaysSo(t *testing.T) {
 	var log eventLog
 	h := newHarness(t, withEvents(&log))
@@ -118,8 +119,8 @@ func TestPromptBeforeClaudeStatusSaysSo(t *testing.T) {
 			t.Fatalf("%s while the prompt is up", st)
 		}
 	}
-	h.rex.SetBox(blk, "") // approved: the box is back, still no hook
-	h.advance(1500 * time.Millisecond)
+	h.keys("backend", "1") // approved, still no hook
+	h.advance(500 * time.Millisecond)
 	if st := h.state("backend"); st != state.Working {
 		t.Fatalf("%s after the prompt was answered", st)
 	}
@@ -137,31 +138,54 @@ func TestPromptBeforeClaudeStatusSaysSo(t *testing.T) {
 	}
 }
 
-// Guard 3: unsent input in the box holds, even with nobody focused; a
-// dialog (no box) is blocked and holds too.
-func TestGuardInputBox(t *testing.T) {
+// Guard 3: text you typed in its window and didn't send holds a delivery,
+// even with nobody focused, until you send or clear it, or for
+// Options.UnsentFor after your last key.
+func TestGuardUnsentInput(t *testing.T) {
 	h := newHarness(t)
 	h.up("frontend")
-	be := h.up("backend")
-	h.rex.SetBox(be.block, "half a thought")
+	h.up("backend")
+	h.keys("backend", "half a thought")
 	sendNoWait(h, "frontend", "backend", "do it")
 	h.advance(5 * time.Second)
 	if p := h.pastes("backend"); len(p) != 0 {
 		t.Fatalf("typed over unsent input: %q", p)
 	}
-	h.rex.SetDialog(be.block, "Do you want to proceed?", "❯ 1. Yes", "  2. No")
-	h.advance(5 * time.Second)
-	if p := h.pastes("backend"); len(p) != 0 {
-		t.Fatalf("typed into a dialog: %q", p)
-	}
-	live, _ := h.b.Live(context.Background())
-	if l := live["backend"]; l.State != state.Blocked || l.StateReason != state.ReasonNoInputBox {
-		t.Errorf("backend = %s (%s), want blocked by the screen", l.State, l.StateReason)
-	}
-	h.rex.SetBox(be.block, "")
+	h.keys("backend", "\x03") // cleared
 	h.advance(3 * time.Second)
 	if p := h.pastes("backend"); len(p) != 1 {
-		t.Fatalf("not typed once the box was empty: %q", p)
+		t.Fatalf("not typed once it was cleared: %q", p)
+	}
+
+	h2 := newHarness(t)
+	h2.up("frontend")
+	h2.up("backend")
+	h2.keys("backend", "left for lunch")
+	sendNoWait(h2, "frontend", "backend", "do it")
+	h2.advance(4 * time.Minute)
+	if p := h2.pastes("backend"); len(p) != 0 {
+		t.Fatalf("typed over unsent input after 4 min: %q", p)
+	}
+	h2.advance(70 * time.Second)
+	if p := h2.pastes("backend"); len(p) != 1 {
+		t.Fatalf("not typed 5 min after the last key: %q", p)
+	}
+}
+
+// The screen isn't read: a harness that says it's idle is idle, whatever
+// its window shows, and a delivery goes in.
+func TestScreenIsNotRead(t *testing.T) {
+	h := newHarness(t)
+	h.up("frontend")
+	be := h.up("backend")
+	h.rex.SetDialog(be.block, "Do you want to proceed?", "❯ 1. Yes", "  2. No")
+	sendNoWait(h, "frontend", "backend", "do it")
+	h.advance(3 * time.Second)
+	if st := h.state("backend"); st != state.Working && st != state.Idle {
+		t.Errorf("backend = %s with a dialog drawn and its signals idle", st)
+	}
+	if p := h.pastes("backend"); len(p) != 1 {
+		t.Fatalf("held by the screen: %q", p)
 	}
 }
 
@@ -417,18 +441,14 @@ func TestStartTimers(t *testing.T) {
 			t.Errorf("after a late start: %s", st)
 		}
 	})
-	t.Run("a dialog at start", func(t *testing.T) {
+	t.Run("a dialog drawn at start", func(t *testing.T) {
+		// Its SessionStart came: it's idle, whatever its window shows.
 		h := newHarness(t)
 		h.claude("backend").dialog = []string{"Do you trust the files in this folder?", "❯ 1. Yes, proceed", "  2. No, exit"}
 		h.b.Up("backend")
-		h.advance(4 * time.Second)
-		if st := h.state("backend"); st == state.Blocked {
-			t.Fatal("blocked before 5 s")
-		}
-		h.advance(2 * time.Second)
-		live, _ := h.b.Live(context.Background())
-		if l := live["backend"]; l.State != state.Blocked || l.StateReason != state.ReasonStartDialog {
-			t.Fatalf("after 5 s: %s (%s)", l.State, l.StateReason)
+		h.advance(30 * time.Second)
+		if st := h.state("backend"); st != state.Idle {
+			t.Fatalf("after 30 s: %s", st)
 		}
 	})
 }

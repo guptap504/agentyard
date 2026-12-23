@@ -106,7 +106,7 @@ Rules:
    - `rex run --label` labels a block, not a window.
    - Track the block by ID, since labels aren't unique.
    - Never pass `--bare`: it skips all hooks.
-6. The `SessionStart` hook reports to the broker, and the broker replies with the brief (§4.1). The agent is `starting` from spawn until SessionStart, and `working` once UserPromptSubmit arrives. **Start check:** the input box must read empty within about 5 s of SessionStart. Otherwise a first-run dialog is up while the hooks say idle, and the agent counts as `blocked`.
+6. The `SessionStart` hook reports to the broker, and the broker replies with the brief (§4.1). The agent is `starting` from spawn until SessionStart, `idle` from then, and `working` once UserPromptSubmit arrives. **No start check:** agentyard never reads the screen (§3), so a harness that says it's up and idle is idle, whatever its window shows.
 
 **Recovery** (P1):
 - **Rex restart:** this kills every exec client and the Claude inside it, though the VM keeps running. Rex restores the layout with plain shells, and agentyardd sees this from Rex events and relaunches `claude --continue`, which is back in about 0.3 s.
@@ -131,7 +131,7 @@ Every harness (Claude Code, agy, Codex, opencode, GitHub Copilot CLI, pi) is an 
 | **Launch** | the argv for a start, a resume and a fresh start after a failed resume (model, permission mode, initial prompt), extra env, and the vars a login shell may not change | `claudeLaunch`, `permissionMode`, `--continue` in the broker, `PromptFlag`, `claudeAuthVars` |
 | **Auth** | its modes and default; for each mode the credentials (env var or file, placeholder prefix, the hosts and paths it may reach); where the host keeps its **own** login (Keychain item, file, SQLite) and how it stays fresh; which egress hosts each mode needs | inline Claude credentials, `credName`, `SwapHosts`, `hostCredentials`, `Projector{Claude,Agy}`, `OwnClaudeLogin` |
 | **Events** | which hooks or plugin events to register and how a raw event becomes a neutral one, and how its hook replies (plain stdout, JSON, `additionalContext`) | `claudeHooks`, `guest/agy.go`'s translation into Claude's names, `applyHook`'s Claude cases |
-| **Status** | its terminal status source (OSC 7501 app name, a title pattern, or none), its screen classifier (idle box, typing, dialog, permission prompt), what marks it ready, and its first-run and sign-in messages | `oscApp`, `screen.ClaudePrompt`/`AgyPrompt`, `BlocksAlone`, "waiting for SessionStart", the badge's `pgrep claude` |
+| **Status** | its terminal status source (OSC 7501 app name, a title pattern, or none), what marks it ready, and its first-run and sign-in messages. No screen reading: a harness's TUI changes with every release | `oscApp`, `Title`, `BlocksAlone`, "waiting for SessionStart", the badge's `pgrep claude` |
 | **Context** | how the peer brief and instructions reach it (hook output, plugin, instructions file, flag), MCP tool names as the model sees them, a cap on `wait=true` if its MCP calls time out, and which keys never to send it (Ctrl+C quits an idle Codex) | `harnessBrief`, `AgyWaitCapSeconds`, the MCP `_meta` key, the tool description patches |
 
 **Neutral events.** The state machine stops reading Claude's hook names. Adapters emit: `Ready`, `SessionStart`, `PromptSubmitted` (with the prompt text, for delivery confirmation), `ToolStart`, `ToolEnd`, `PermissionAsked`, `PermissionAnswered`, `Question` (a form or dialog), `TurnEnd` (with whether background work keeps it busy), `Compact`, `Interrupted`, `SessionEnd` (with a reason), `Error`. A harness without an event leaves it to the status signal and the screen, as agy does today for blocked.
@@ -188,13 +188,13 @@ The broker owns every message. There are two ways to get one into an agent:
 | `idle`, no background tasks | no | Send, after the guards below |
 | `idle` | yes, or the pane is just focused | Follow the agent's `inbound` policy (below) |
 | `working`, or `waiting` (idle at the prompt with background tasks still running) | either | Queue it, and deliver at the next stable `idle` |
-| `blocked` (a permission prompt, a question, any dialog, or no input box on screen) | either | Queue it. **Never type into a dialog.** |
+| `blocked` (a permission prompt, a question, or a dialog, as its hooks or status say) | either | Queue it. **Never type into a dialog.** |
 | `error` | either | Queue it, and raise a badge |
 | `unknown` (the broker just restarted, or the signals disagree) | either | Queue until the next hook settles it |
 
 `inbound` policies. "Human active" is defined below. An `ask` shows a Rex badge, and you accept with `agentyard accept` or a key binding.
 
-| Policy | You're human-active in the pane | Pane focused, but the box is empty and still | Pane not focused |
+| Policy | You're human-active in the pane | Pane focused, but you haven't typed for 5 s | Pane not focused |
 |---|---|---|---|
 | **`auto`** (default) | Ask | Send | Send |
 | `ask` | Ask | Ask | Send |
@@ -203,7 +203,7 @@ The broker owns every message. There are two ways to get one into an agent:
 Guards on every send (P2: 100 scripted sends gave 0 corrupted prompts, 0 duplicates and 0 inputs into a dialog):
 1. **Alive:** the agent block hasn't exited. `rex send` to a dead pane still returns 0.
 2. **Stable idle:** for at least 2 s, the hook state is `idle` with `background_tasks == []` and Claude's own status is `idle`. Re-checked right before sending. This guard is required, not optional: the skeleton saw Claude start its own turn 26 ms after a `Stop` that listed no background tasks.
-3. **Empty input box:** parse `rex capture` (with the cursor). The last two full-width rules frame exactly one `❯` line with no non-faint text after it, there's no selection list, and the cursor is at column 3 (`spikes/02-typing-into-agent/claude-box.py`). **No box means blocked**, whatever the hooks say.
+3. **Nothing unsent:** keys you typed in the agent's window with no Enter or Ctrl-C after them are text left in its box, and hold the send (for up to 5 minutes after your last key). Keys typed while it's blocked answer its dialog, so they leave nothing. This replaced reading the input box from `rex capture` (December 2026): every harness draws its box its own way and redraws it between releases (Codex's is a shaded block with no rules), so a box parser misread an idle agent as blocked. The screen is never read now.
 4. **Envelope:** every message starts with a fixed header, `[a2a · from frontend · task t-81] …`, so it can never begin with `/`, `!` or `#`. Control characters are stripped.
 5. **One step:** a single write of `ESC[200~ … ESC[201~` followed by `\r` (bracketed paste plus Enter). Claude submits it as exactly one message at every size tested, up to 100 KB. Use `rex send --submit` once Rex ships it; Rex 1.0.1 doesn't have it. About 30–50 ms between the last check and the write stays unavoidable.
 6. **Confirm via the `UserPromptSubmit` hook carrying the task header, never the screen.** Pastes of more than 3 lines (or about 1000 characters) collapse into a `[Pasted text #N]` chip, which hides the header. Retry once only if no such hook arrives.
@@ -212,7 +212,7 @@ Guards on every send (P2: 100 scripted sends gave 0 corrupted prompts, 0 duplica
 9. **Badge:** every typed task also gets an agentyard badge on the target with a one-line summary. Typed tasks always collapse into a `[Pasted text]` chip, so the pane alone doesn't say what arrived.
 10. **Size:** large bodies submit intact. Past a configurable size, paste a notice ("…run `a2a_check_inbox` for the full task") and serve the body over MCP.
 
-**Where state comes from** (P3; the full map is in `spikes/03-hooks-over-socket`). Four signals are combined:
+**Where state comes from** (P3; the full map is in `spikes/03-hooks-over-socket`). Four signals are combined, all from the harness or from you, never from its screen:
 
 1. **agentyard's hooks in the VM.** They are acked requests, spooled in the guest while the broker is down and replayed in order. The host timestamps them on receipt.
 
@@ -229,18 +229,19 @@ Guards on every send (P2: 100 scripted sends gave 0 corrupted prompts, 0 duplica
    Hooks that carry `agent_id` come from subagents and don't change the main state.
 2. **Claude's own status sequence (OSC 7501).** Rex records it as the block's program status. It is right in cases the hooks miss, such as Esc on a dialog, and it makes Rex badges work for VM agents with no mirroring.
 3. **Rex events:** the agent block's `child_exited` means stopped (VM, exec or Rex died; no hook fires).
-4. **The screen parse,** for what neither sees: the Rewind dialog, the `/` menu, first-run screens, and the API retry loop.
+4. **Your keys in the agent's window,** as the app and `agentyard attach` report them (`control.MethodKeys`): keys while the hooks say a prompt is up that Claude's status doesn't show yet mean you answered it (Claude fires no hook on an approval, only when the tool ends; if the keys didn't answer it, Claude's own blocked follows within seconds). What neither shows (the Rewind dialog, the `/` menu, first-run screens) isn't seen: an agent there reads as its signals say.
 
 Rules for combining them:
 - Hooks and Claude's status disagree for 5–20 ms at every turn boundary, so wait out a settle window of about 250 ms before comparing.
 - If they agree, use that state.
 - If the hook says working or blocked but Claude reports idle after the hook's time, the agent is idle.
+- If the hook says blocked and Claude's status still says working from before it (the 6 s lag), the agent is blocked.
 - On any other disagreement, hold.
 - `starting` is set by the broker between spawn and SessionStart.
 - `waiting` is idle at the prompt with background tasks running (a `Stop` with non-empty `background_tasks`). It's shown separately because the agent will start a turn by itself.
-- After a broker restart, an adopted agent takes its state from the harness's own status (Rex `program_status`, the root OSC 7501 record) until its next hook: idle, working or blocked as Claude last reported it, `blocked` if a dialog has replaced the input box since. With no such record it's `unknown` until the next hook.
+- After a broker restart, an adopted agent takes its state from the harness's own status (Rex `program_status`, the root OSC 7501 record) until its next hook: idle, working or blocked as Claude last reported it. With no such record it's `unknown` until the next hook.
 
-**Human active** (P2): a person is at the agent's pane, and the input box is non-empty (typed text, a paste chip, or an open `/` or `@` menu) or has changed between two samples. It's sampled because Rex 1.0.1 has no keystroke or per-client focus events. A non-empty box with nobody at the pane is unsent input, so hold.
+**Human active:** a person is at the agent's pane, and typed in it within the last 5 s, or left text in it unsent. Rex has no keystroke events, but the app and `agentyard attach` carry your keys, so they report them to the daemon (`control.MethodKeys`, over the link for an agent on another machine): at most a few reports a second, each saying whether the last key was Enter or Ctrl-C. Only the agent's own window counts, and focus, mouse and the terminal's answers to queries aren't keys (`rexattach.Classify`). Unsent text with nobody at the pane still holds.
 
 A person is **at the pane** when either:
 - a Rex app client is attached to the session, and the agent's window and block are focused; or
@@ -457,7 +458,7 @@ Rules:
   - **MCP:** `~/.gemini/config/mcp_config.json`, protocol 2026-07-28, with progress tokens sent. Calls are cancelled at 3 minutes despite progress, and there's no background hand-off. So an agy `a2a_send_task(wait=true)` returns a task id at about 2 minutes, and the reply is typed in later. Declare the a2a tools `eager`.
   - **Delivery:** one bracketed-paste write is one prompt (tested to 50 KB).
   - **Adapter rules** (built):
-    - **Home and start:** agy's home is a symlink, `~/.gemini` → `/state/gemini`. agy fires no hook at launch, so its first OSC status stands in for SessionStart and ends the start check (`blocked`/`auth` means "sign in in the pane, or set an api_key"). Its own status alone can mark it blocked, and its input box is `> `.
+    - **Home and start:** agy's home is a symlink, `~/.gemini` → `/state/gemini`. agy fires no hook at launch, so its first OSC status stands in for SessionStart (`blocked`/`auth` means "sign in in the pane, or set an api_key"). Its own status alone can mark it blocked.
     - **Waits:** agy callers' `wait=true` is capped at 120 s, and the reply is typed in.
     - **Auth config:** `auth.agy` is `{api_key: <ref>}` or `{mode: reuse|login}`.
       - **Default:** reuse when the host login has more than 5 minutes left, else login (with an api_key hint). The choice sticks to the state dir.
@@ -735,7 +736,7 @@ windows:                           # Rex windows besides `agent`; all run in the
 - **Default `permissions: skip`.** An unattended worker must not block at its first prompt. Skipping is rendered together with `disableAutoMode: "disable"` (§2.1).
 - **`session: resume`** passes `--continue` only when the agent's state dir already has a conversation.
 - **Orchestrators** take the same override keys as projects, minus `reads` and `land`. They use Rex session `mesh` with one window per orchestrator. They mount none of their projects: a microVM boots with at most 11 shared folders, and an orchestrator of many projects would pass that, so it asks their agents instead. It works in `/home/agent`.
-- **Start timers are the broker's.** Each harness says how long it may take to SessionStart (`Status.StartTimeout`; 15 s by default, 30 s for opencode). Past that the start is **late**: a warning in its progress (with what its window shows), and it stays `starting`; if it comes up, the start ends ready ("its start was late"). Only at four times that (60 s by default) is it `error` (`start_timeout`). A SessionStart with no empty input box within 5 s means `blocked`.
+- **Start timers are the broker's.** Each harness says how long it may take to SessionStart (`Status.StartTimeout`; 15 s by default, 30 s for opencode). Past that the start is **late**: a warning in its progress (with what its window shows), and it stays `starting`; if it comes up, the start ends ready ("its start was late"). Only at four times that (60 s by default) is it `error` (`start_timeout`).
 - **`unknown` carries a reason** (`broker_restart`, `signals_disagree` or `daemon_down`), shown by `list --json`.
 - **Toolchain detection** (`add`, `detect`):
   - **What it proposes:** pinned `init` lines for `debian:trixie` (Go, Node and its package manager, Python/uv, Rust, plus Debian packages for Ruby, the JDK, cmake and make), and the run-time egress the toolchain's package fetches need. It reads only the top level of the folder.
@@ -748,7 +749,7 @@ windows:                           # Rex windows besides `agent`; all run in the
   - a hook's `blocked` followed by a newer OSC `working` means `working` (the gap after an approval).
 
 **Broker rules** (settled after slice 2):
-- **Start check:** the agent shows `starting` until an input box (empty or not) or a submitted prompt is seen. Past 5 s after SessionStart without one, it's `blocked` (`start_dialog`).
+- **No start check:** the agent is `idle` from its SessionStart (or its status's first word, for a harness with no start hook). The screen check that held it `starting` until an input box showed, then `blocked` (`start_dialog`), went in December 2026: it misread harnesses whose box it didn't know.
 - **Recovery re-delivers as the first prompt.** After a Rex restart or `child_exited`, the cut-off message is passed again as the relaunch's first prompt, with `--continue`. Agents with nothing in flight are relaunched with `--continue` and no prompt.
 - **Closing the agent's window is `agentyard stop`.** In-flight tasks then return to the sender as `failed: stopped by user`, and nothing respawns. Slice 3 found how to tell a close from a crash on Rex 1.0.1:
   - **A person closed it:** a `block_closed` with no `child_exited` before it.

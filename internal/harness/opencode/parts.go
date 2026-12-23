@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/screen/vt"
 )
 
 // --- Auth ---
@@ -208,11 +207,9 @@ func Reply(event, brief, _ string) string {
 
 // OpenCode sets no status of its own on its terminal (its title is "OC |
 // <session title>" busy or idle), so its state comes from the plugin's
-// events, and its input box from the screen (ReadBox).
+// events alone.
 func (Adapter) Status() harness.Status {
 	return harness.Status{
-		Prompt:  harness.Prompt{Mark: boxMark, CursorCol: 6},
-		Screen:  ReadBox,
 		Process: "opencode",
 		// Its plugin's start event comes once the in-process server and
 		// its database are up: about 5 s, but 18 s was seen on a loaded
@@ -229,92 +226,6 @@ func (Adapter) Status() harness.Status {
 			AuthBlockedHint: "agentyard open %s and sign in once with /connect (the login is kept in its state dir), or set auth: { opencode: { api_key: keychain:<service> } }",
 		},
 	}
-}
-
-// OpenCode's input box (2.6.6, seen on wtt): a left bar, the input rows,
-// a line naming the agent and model, and a bottom edge of half blocks;
-// the footer under it. An empty box of a new session shows a faint
-// placeholder ("Ask anything…"), and the cursor sits two columns after
-// the bar.
-//
-//	┃
-//	┃  <input>
-//	┃
-//	┃  Build · Claude Sonnet 5.5 Anthropic
-//	╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-//	/workspace        …  ctrl+p commands
-//
-// A permission prompt or a question draws in the same bar with no edge
-// under it.
-const (
-	boxMark = "┃"
-	boxEdge = "╹▀"
-)
-
-// ReadBox reads OpenCode's input box from a capture (harness.Status.Screen).
-func ReadBox(capture string, rows, cursorRow, cursorCol int) harness.Box {
-	lines := vt.Lines(capture, rows)
-	edge := -1
-	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.HasPrefix(strings.TrimSpace(lines[i].Text), boxEdge) {
-			edge = i
-			break
-		}
-	}
-	if edge < 2 {
-		return harness.Box{State: harness.BoxNone, Reason: "no input box (a dialog or menu is up)"}
-	}
-	col := strings.Index(lines[edge].Text, "╹")
-	col = len([]rune(lines[edge].Text[:col])) // the bar's column, 0-based
-	bar := func(l vt.Line) (string, bool) {
-		r := []rune(l.Typed)
-		t := []rune(l.Text)
-		if len(t) <= col || string(t[col]) != boxMark {
-			return "", false
-		}
-		if len(r) <= col+1 {
-			return "", true
-		}
-		return strings.TrimSpace(string(r[col+1:])), true
-	}
-	top := edge - 1
-	if _, ok := bar(lines[top]); !ok {
-		return harness.Box{State: harness.BoxNone, Reason: "the bottom edge doesn't close the input box"}
-	}
-	for top > 0 {
-		if _, ok := bar(lines[top-1]); !ok {
-			break
-		}
-		top--
-	}
-	for i := top; i < edge; i++ {
-		if strings.Contains(lines[i].Text, "Permission required") {
-			return harness.Box{State: harness.BoxNone, Reason: "a permission prompt is up"}
-		}
-	}
-	// The last bar line names the agent and model; the rest is the input.
-	var typed []string
-	for _, l := range lines[top : edge-1] {
-		if t, _ := bar(l); t != "" {
-			typed = append(typed, t)
-		}
-	}
-	if len(typed) > 0 {
-		return harness.Box{State: harness.BoxText, Text: strings.Join(typed, " / ")}
-	}
-	if cursorRow != 0 && (cursorRow-1 < top || cursorRow-1 >= edge-1 || cursorCol != col+4) {
-		return harness.Box{State: harness.BoxNone, Reason: "the cursor isn't in the input box (OpenCode is redrawing, or focus left it)"}
-	}
-	hint := ""
-	for _, l := range lines[top : edge-1] {
-		if r := []rune(l.Text); len(r) > col+1 {
-			if h := strings.TrimSpace(string(r[col+1:])); h != "" {
-				hint = h
-				break
-			}
-		}
-	}
-	return harness.Box{State: harness.BoxEmpty, Hint: hint}
 }
 
 // --- Context ---

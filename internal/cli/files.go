@@ -78,3 +78,22 @@ func (b *uiBackend) FileStat(ctx context.Context, agent, path string) (control.F
 	r, err := f.FileStat(ctx, p)
 	return r, older(err)
 }
+
+// Keys tells the daemon you typed in agent's own window (control.MethodKeys).
+func (b *uiBackend) Keys(ctx context.Context, agent string, ended bool) error {
+	src, err := b.src(ctx)
+	if err != nil {
+		return err
+	}
+	k, ok := src.(interface {
+		Keys(ctx context.Context, p control.KeysParams) error
+	})
+	if !ok {
+		return nil // a daemon from before key reports: nothing reads them
+	}
+	err = k.Keys(ctx, control.KeysParams{Agent: agent, Ended: ended})
+	if err != nil && strings.Contains(err.Error(), "unknown method "+control.MethodKeys) {
+		return nil
+	}
+	return err
+}

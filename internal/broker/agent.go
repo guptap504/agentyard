@@ -51,11 +51,16 @@ type agent struct {
 	current string    // the open inbound task it's working on: trace stamping, turns
 	turn    *delivery // the delivery that started the current turn: re-delivered if the agent dies
 
-	samples []boxSample // recent input-box reads, for "human active"
-	badge   string      // the badge last written (an OSC 7501 sequence); "" = none
-	failure string      // a delivery failure to badge until the next success
-	tty     string      // the harness's pty, from its SessionStart hook; "" until then (cleared at every spawn)
-	exiting bool        // SessionEnd prompt_input_exit (/exit): a child_exited 0 next is a stop, not a crash
+	// lastKey is when you last typed in the agent's own window, as the
+	// app or agentyard attach reports it (Keys); unsent says those keys
+	// ended with no Enter, typed while it wasn't blocked: text left in its
+	// input box, which a delivery mustn't type into.
+	lastKey time.Time
+	unsent  bool
+	badge   string // the badge last written (an OSC 7501 sequence); "" = none
+	failure string // a delivery failure to badge until the next success
+	tty     string // the harness's pty, from its SessionStart hook; "" until then (cleared at every spawn)
+	exiting bool   // SessionEnd prompt_input_exit (/exit): a child_exited 0 next is a stop, not a crash
 	// briefed is the brief the session last got: when the mesh changes
 	// under it (a peer linked or unlinked, a peer's description), the next
 	// prompt's hook adds the new one to its context.
@@ -158,7 +163,6 @@ type agent struct {
 	// because continuing the last one died at launch; freshTried: this
 	// start already tried that. Both clear at SessionStart.
 	fresh, freshTried bool
-	screenAt          time.Time             // the last screen sample (deliver.go)
 	deadLaunch        driver.Block          // the window a dead launch left (its error on it): closed at the next start
 	heldOSC           *driver.ProgramStatus // a start's blocked status, held until nothing follows it (Status.StartFlash)
 	titleState        string                // the status the harness's window title last said (Status.Title)
@@ -226,12 +230,6 @@ func (a *agent) stale() (stale, known bool) {
 		return false, false
 	}
 	return a.spawnPrint != a.wantPrint, true
-}
-
-// boxSample is one read of the input box.
-type boxSample struct {
-	text string // "" for an empty box
-	at   time.Time
 }
 
 // inbox counts what's waiting for the agent (§8.1 inbox column).

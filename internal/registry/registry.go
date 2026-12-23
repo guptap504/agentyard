@@ -42,8 +42,9 @@ type Card struct {
 	RexSession       string      `json:"rex_session"`
 	Description      *string     `json:"description"`
 	UpdatedAt        *time.Time  `json:"updated_at"`
-	// StateReason says why: broker_restart or signals_disagree for unknown,
-	// start_timeout for error, start_dialog or no_input_box for blocked.
+	// StateReason says why: broker_restart, signals_disagree, link_down or
+	// not_shared for unknown; start_timeout, start_failed or no_disk_space
+	// for error.
 	// Null otherwise, and when there's no daemon.
 	StateReason *string `json:"state_reason"`
 	// StartError is why its last start failed, in words, while it waits

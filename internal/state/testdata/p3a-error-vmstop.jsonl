@@ -28,8 +28,7 @@
 {"t":"2026-12-17T17:57:45.000+05:30","event":"spawned","synthetic":true}
 {"t":"2026-12-17T17:57:45.500+05:30","check":"starting"}
 {"t":"2026-12-17T17:57:46.685979+05:30","event":"SessionStart","input":{"hook_event_name":"SessionStart","session_id":"15a7b40d","source":"resume"}}
-{"t":"2026-12-17T17:57:47.000+05:30","check":"starting"}
-{"t":"2026-12-17T17:57:47.200+05:30","event":"screen","box":"empty","synthetic":true}
+{"t":"2026-12-17T17:57:47.000+05:30","check":"idle"}
 {"t":"2026-12-17T17:57:48.000+05:30","check_stable_idle":false}
 {"t":"2026-12-17T17:57:49.000+05:30","check_stable_idle":true}
 {"t":"2026-12-17T17:58:44.802781+05:30","event":"UserPromptSubmit","input":{"hook_event_name":"UserPromptSubmit","session_id":"15a7b40d"}}

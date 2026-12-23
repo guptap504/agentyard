@@ -100,7 +100,7 @@ func TestITEphemeral(t *testing.T) {
 		mu.Unlock()
 	})
 	// The harness: commit in /workspace, then draw Claude's empty input box
-	// (screen.Classify) and wait at it, input not echoed.
+	// and wait at it, input not echoed.
 	script := `cd /workspace && echo "made in the VM" > from-vm.txt && git add from-vm.txt && git commit -qm "worker: from the VM" >/dev/null && stty -echo; ` +
 		`r=$(printf '%.0s─' $(seq 60)); printf '\033[2J\033[H%s\n❯ \n%s\n  ⏵⏵ bypass permissions on\033[2;3H' "$r" "$r"; exec sleep 600`
 	launch := func(argv []string) []string {

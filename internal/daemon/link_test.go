@@ -152,6 +152,32 @@ peers:
 		t.Errorf("on B: %+v", onB)
 	}
 
+	// Keys typed in y@b's window on A reach B's broker: text left unsent
+	// holds a task for y until an Enter.
+	if _, err := a.d.Keys(ctx, control.KeysParams{Agent: "y@b"}); err != nil {
+		t.Fatalf("keys for y@b: %v", err)
+	}
+	raw, _ = json.Marshal(map[string]any{"peer": "y@b", "message": "Report the loss again.", "wait": false})
+	if _, err := a.d.Broker.Call(ctx, "x", wire.MethodSendTask, raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	second := func() string {
+		for _, tk := range b.d.Broker.Tasks() {
+			if tk.TaskID != onB.TaskID {
+				return tk.Status
+			}
+		}
+		return ""
+	}
+	time.Sleep(4 * time.Second)
+	if st := second(); st == "" || st == wire.TaskCompleted || st == wire.TaskWorking {
+		t.Errorf("the second task with your text unsent in y's box: %q", st)
+	}
+	if _, err := a.d.Keys(ctx, control.KeysParams{Agent: "y@b", Ended: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the second task once you pressed Enter", 15*time.Second, func() bool { return second() == wire.TaskCompleted })
+
 	// open y@b: B opens it on its own Rex server.
 	or, err := a.d.Open(ctx, "y@b")
 	if err != nil || or.RemoteHost != "b" || or.RemoteURL != "ssh://me@b" || or.Session != "y" {

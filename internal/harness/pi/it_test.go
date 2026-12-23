@@ -22,7 +22,6 @@ import (
 	"github.com/guptap504/agentyard/internal/creds"
 	hostdrv "github.com/guptap504/agentyard/internal/driver/host"
 	"github.com/guptap504/agentyard/internal/driver/rex"
-	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/harness/mockmodel"
 	"github.com/guptap504/agentyard/internal/harness/pi"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -93,7 +92,6 @@ func TestITPiHost(t *testing.T) {
 	if slices.Contains(it.seen, state.Blocked) {
 		t.Errorf("the start's blocked flash was reported: %v", it.seen)
 	}
-	it.checkBox()
 
 	// 2. A typed prompt → working → idle; the brief and instructions with it.
 	it.seen = nil
@@ -369,35 +367,6 @@ func (it *itRun) screen() string {
 		return err.Error()
 	}
 	return plain(c.VT)
-}
-
-// checkBox reads pi's input box as delivery does: empty, then with text.
-func (it *itRun) checkBox() {
-	t := it.t
-	read := func() harness.Box {
-		c, err := it.rd.Capture(it.ctx, it.block())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if d := os.Getenv("AGENTYARD_IT_PI_SCREENS"); d != "" {
-			os.WriteFile(filepath.Join(d, fmt.Sprintf("pi-%d.vt", time.Now().UnixNano())), []byte(c.VT+fmt.Sprintf("\x1b[%d;%dH", c.CursorRow, c.CursorCol)), 0o600)
-		}
-		return pi.Adapter{}.Status().Screen(c.VT, c.Rows, c.CursorRow, c.CursorCol)
-	}
-	if res := read(); res.State != harness.BoxEmpty {
-		t.Errorf("idle box = %+v; screen:\n%s", res, it.screen())
-	}
-	blk := it.block()
-	it.rd.Write(it.ctx, blk, "hello pi")
-	time.Sleep(time.Second)
-	if res := read(); res.State != harness.BoxText || res.Text != "hello pi" {
-		t.Errorf("typed box = %+v; screen:\n%s", res, it.screen())
-	}
-	it.rd.Write(it.ctx, blk, strings.Repeat("\x7f", len("hello pi")))
-	time.Sleep(time.Second)
-	if res := read(); res.State != harness.BoxEmpty {
-		t.Errorf("cleared box = %+v", res)
-	}
 }
 
 func (it *itRun) waitState(want state.State, d time.Duration) {

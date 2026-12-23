@@ -98,7 +98,7 @@ func TestRun1Delegation(t *testing.T) {
 // 4).
 func TestRun2BackgroundHandOff(t *testing.T) {
 	h := newHarness(t)
-	fe := h.up("frontend")
+	h.up("frontend")
 	h.up("backend")
 	h.human("frontend", humanPrompt+" Get that done in the backend first.")
 	h.advance(10 * time.Second)
@@ -123,7 +123,7 @@ func TestRun2BackgroundHandOff(t *testing.T) {
 	if st := h.state("frontend"); st != state.Waiting {
 		t.Errorf("frontend = %s, want waiting", st)
 	}
-	h.rex.SetBox(fe.block, "quick question: how is the backend part going?") // run 4: a human's unsent text
+	h.keys("frontend", "quick question: how is the backend part going?") // run 4: a human's unsent text
 	h.advance(37 * time.Second)
 
 	h.mustCall("backend", wire.MethodReply, map[string]any{"task_id": "t-1", "summary": "Paginated GET /users.",
@@ -171,7 +171,7 @@ func TestRun5HumanActiveHold(t *testing.T) {
 
 	// The human focuses frontend in Rex.app and types without Enter.
 	h.rex.Attach(fe.session, true, fe.block)
-	h.rex.SetBox(fe.block, "quick question: how is the backend part going?")
+	h.keys("frontend", "quick question: how is the backend part going?")
 	h.advance(60 * time.Second)
 
 	h.mustCall("backend", wire.MethodReply, map[string]any{"task_id": "t-1", "summary": "Done: commit 4647321."})
@@ -189,7 +189,7 @@ func TestRun5HumanActiveHold(t *testing.T) {
 	}
 
 	// The human presses Enter: their own turn runs; the reply waits for it.
-	h.rex.SetBox(fe.block, "")
+	h.keys("frontend", "\r")
 	h.human("frontend", "quick question: how is the backend part going?")
 	h.advance(13 * time.Second)
 	if p := h.pastes("frontend"); len(p) != 0 {
@@ -228,7 +228,7 @@ func TestHumanAtAttachedTerminalHold(t *testing.T) {
 	h.advance(20 * time.Second)
 
 	h.rex.AttachTerminal(fe.session, fe.block) // no Rex.app: h.rex.Attach is never called
-	h.rex.SetBox(fe.block, "half a thought")
+	h.keys("frontend", "half a thought")
 	h.advance(10 * time.Second)
 	h.mustCall("backend", wire.MethodReply, map[string]any{"task_id": "t-1", "summary": "Done."})
 	h.stop("backend", 0)
@@ -241,7 +241,7 @@ func TestHumanAtAttachedTerminalHold(t *testing.T) {
 	}
 
 	// They detach with the box cleared: the reply goes in.
-	h.rex.SetBox(fe.block, "")
+	h.keys("frontend", "\x03")
 	h.rex.AttachTerminal(fe.session)
 	h.advance(5 * time.Second)
 	if p := h.pastes("frontend"); len(p) != 1 {
@@ -261,11 +261,11 @@ func TestRun5SeenReplyDrop(t *testing.T) {
 	h.advance(76 * time.Second)
 	call.result(t)
 	h.rex.Attach(fe.session, true, fe.block)
-	h.rex.SetBox(fe.block, "quick question: how is the backend part going?")
+	h.keys("frontend", "quick question: how is the backend part going?")
 	h.mustCall("backend", wire.MethodReply, map[string]any{"task_id": "t-1", "summary": "Done."})
 	h.advance(10 * time.Second)
 
-	h.rex.SetBox(fe.block, "")
+	h.keys("frontend", "\r")
 	h.human("frontend", "quick question: how is the backend part going?")
 	got := h.mustCall("frontend", wire.MethodGetTask, map[string]any{"task_id": "t-1"})
 	if got["status"] != wire.TaskCompleted || got["summary"] != "Done." {

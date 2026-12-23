@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/term"
 
@@ -223,7 +224,8 @@ func (n *attachNav) run(ctx context.Context, at attachui.Spot, shell bool) (atta
 			title = "agentyard: " + note + " · " + strings.TrimPrefix(title, "agentyard: ")
 			note = ""
 		}
-		r, err := n.attachOnce(ctx, res, at.Window, title, !first)
+		own := at.Window == resolveWindow(wins, "", res.Windows) // the agent's own window
+		r, err := n.attachOnce(ctx, at.Agent, res, at.Window, own, title, !first)
 		if err != nil && !first && !retried {
 			// The agent may have restarted since its session was read:
 			// ask again, once.
@@ -261,8 +263,10 @@ func (n *attachNav) run(ctx context.Context, at attachui.Spot, shell bool) (atta
 	}
 }
 
-// attachOnce is one attach, the terminal raw meanwhile.
-func (n *attachNav) attachOnce(ctx context.Context, res control.OpenResult, window, title string, clear bool) (rexattach.Result, error) {
+// attachOnce is one attach, the terminal raw meanwhile. In the agent's own
+// window (own), your keys are reported to the daemon: how it knows you're
+// at the pane (it never reads the screen).
+func (n *attachNav) attachOnce(ctx context.Context, agent string, res control.OpenResult, window string, own bool, title string, clear bool) (rexattach.Result, error) {
 	restore, err := n.raw()
 	if err != nil {
 		return rexattach.Result{}, err
@@ -279,6 +283,17 @@ func (n *attachNav) attachOnce(ctx context.Context, res control.OpenResult, wind
 	}
 	if n.prefix.Name != "" {
 		o.Prefix, o.Bind, o.PrefixTitle = n.prefix, attachui.AttachBindings(), attachui.PrefixTitle(n.prefix.Name)
+	}
+	if k, ok := n.src.(interface {
+		Keys(ctx context.Context, p control.KeysParams) error
+	}); ok && own && !n.readOnly {
+		ty := rexattach.NewTyping(func(ended bool) {
+			c, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			k.Keys(c, control.KeysParams{Agent: agent, Ended: ended})
+		}, 0)
+		defer ty.Close()
+		o.Typed = ty.Keys
 	}
 	return attach(ctx, o)
 }

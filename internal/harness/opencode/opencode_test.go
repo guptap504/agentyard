@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -170,44 +169,6 @@ func TestProviders(t *testing.T) {
 	}
 	if ModelID("claude-opus-5-5") != "anthropic/claude-opus-5-5" || ModelID("") != "" || ModelID("openai/x") != "openai/x" {
 		t.Error("ModelID")
-	}
-}
-
-func TestReadBox(t *testing.T) {
-	for _, c := range []struct {
-		screen, state, text string
-	}{
-		{"fresh", harness.BoxEmpty, ""},
-		{"typed", harness.BoxText, "hello there"},
-		{"idle", harness.BoxEmpty, ""},
-		{"permission", harness.BoxNone, ""},
-	} {
-		vt, err := os.ReadFile("testdata/screens/" + c.screen + ".vt")
-		if err != nil {
-			t.Fatal(err)
-		}
-		cur, _ := os.ReadFile("testdata/screens/" + c.screen + ".cur")
-		f := strings.Fields(string(cur))
-		y, _ := strconv.Atoi(f[0])
-		x, _ := strconv.Atoi(f[1])
-		b := ReadBox(string(vt), 40, y+1, x+1)
-		if b.State != c.state || b.Text != c.text {
-			t.Errorf("%s: %+v", c.screen, b)
-		}
-		if c.screen == "fresh" && !strings.HasPrefix(b.Hint, "Ask anything") {
-			t.Errorf("fresh hint %q", b.Hint)
-		}
-		if c.state == harness.BoxEmpty {
-			if b := ReadBox(string(vt), 40, y+1, x+3); b.State != harness.BoxNone {
-				t.Errorf("%s with the cursor elsewhere: %+v", c.screen, b)
-			}
-			if b := ReadBox(string(vt), 40, 0, 0); b.State != harness.BoxEmpty {
-				t.Errorf("%s with no cursor: %+v", c.screen, b)
-			}
-		}
-	}
-	if b := ReadBox("nothing here\n", 0, 0, 0); b.State != harness.BoxNone {
-		t.Errorf("no box: %+v", b)
 	}
 }
 

@@ -387,8 +387,6 @@ func Reply(event, brief, instructions string) string {
 func (Adapter) Status() harness.Status {
 	return harness.Status{
 		OSCApp:        Name,
-		Prompt:        harness.Prompt{Mark: "❯", CursorCol: promptCol}, // its box outside Rex
-		Screen:        ReadBox,                                         // either of its boxes
 		ReadyByStatus: true,
 		Process:       "copilot",
 		Text: harness.StatusText{

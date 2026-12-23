@@ -39,7 +39,7 @@ import (
 	"github.com/guptap504/agentyard/internal/harness/opencode"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/render"
-	"github.com/guptap504/agentyard/internal/screen/vt"
+	"github.com/guptap504/agentyard/internal/screen"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/swapproxy"
@@ -219,9 +219,9 @@ func TestITOpencodeReuse(t *testing.T) {
 			return err.Error()
 		}
 		var lines []string
-		for _, l := range vt.Lines(c.VT, c.Rows) {
-			if strings.TrimSpace(l.Text) != "" {
-				lines = append(lines, l.Text)
+		for _, l := range screen.Text(c.VT, c.Rows) {
+			if strings.TrimSpace(l) != "" {
+				lines = append(lines, l)
 			}
 		}
 		return strings.Join(lines, "\n")

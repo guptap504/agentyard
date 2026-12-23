@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/screen/vt"
 )
 
 // --- Auth ---
@@ -242,61 +241,9 @@ func Reply(event, brief, _ string) string {
 
 // --- Status ---
 
-// ReadBox reads pi's input box from a capture (harness.Status.Screen):
-// the line between the last two full-width rules is the input itself,
-// with no mark, and the cursor is at column 1 when it's empty. pi draws
-// its dialogs between the same rules, so more than one line there (a
-// dialog, or a multi-line prompt) is never an empty box.
-func ReadBox(capture string, rows, cursorRow, cursorCol int) harness.Box {
-	lines := vt.Lines(capture, rows)
-	var rules []int
-	for i, l := range lines {
-		if isRule(l.Text) {
-			rules = append(rules, i)
-		}
-	}
-	if len(rules) < 2 {
-		return harness.Box{State: harness.BoxNone, Reason: "no input box (a dialog or menu is up)"}
-	}
-	top, bot := rules[len(rules)-2], rules[len(rules)-1]
-	if bot == top+1 {
-		return harness.Box{State: harness.BoxNone, Reason: "the last two rules don't frame an input line"}
-	}
-	if bot-top > 2 {
-		var parts []string
-		for _, l := range lines[top+1 : bot] {
-			parts = append(parts, strings.TrimSpace(l.Text))
-		}
-		return harness.Box{State: harness.BoxText, Text: strings.Join(parts, " / ")}
-	}
-	in := lines[top+1]
-	if strings.TrimSpace(in.Typed) != "" {
-		return harness.Box{State: harness.BoxText, Text: strings.TrimSpace(in.Text)}
-	}
-	// The capture starts at the top of the screen, so line i is row i+1.
-	if cursorRow != 0 && (cursorRow != top+2 || cursorCol != 1) {
-		return harness.Box{State: harness.BoxNone, Reason: "the cursor isn't at the start of the input line (pi is redrawing, or focus left it)"}
-	}
-	return harness.Box{State: harness.BoxEmpty, Hint: strings.TrimSpace(in.Text)}
-}
-
-// isRule says whether a line is one of the box's rules: ─ across, with
-// pi's working label ("── ⠋ Working ───") in the top one while it works.
-func isRule(t string) bool {
-	if len([]rune(t)) < 20 || !strings.HasPrefix(t, "──") || !strings.HasSuffix(t, "─") {
-		return false
-	}
-	label := strings.Trim(t, "─")
-	return label == "" || strings.HasPrefix(label, " ") && strings.HasSuffix(label, " ") && !strings.ContainsAny(label, "─│┼╭╮╰╯")
-}
-
 func (Adapter) Status() harness.Status {
 	return harness.Status{
-		OSCApp: "pi",
-		// pi's input box has no mark: the line between its two rules is the
-		// input, the cursor at its start when it's empty.
-		Prompt:      harness.Prompt{CursorCol: 1},
-		Screen:      ReadBox,
+		OSCApp:      "pi",
 		BlocksAlone: true, // its dialogs (the trust selector, /login, a picker) fire no event; its status says blocked
 		Process:     "pi",
 		Text: harness.StatusText{

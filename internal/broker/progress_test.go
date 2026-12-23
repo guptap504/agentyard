@@ -257,18 +257,6 @@ func TestProgressFailure(t *testing.T) {
 	if e := evs[len(evs)-1]; !strings.Contains(e.Str(progress.DetailHint), "agentyard build frontend -v") {
 		t.Errorf("build fail hint: %v", e.Detail)
 	}
-
-	// A start that ends at a dialog is a final fail at ready, with a hint.
-	h2 := newHarness(t, withEvents(&log))
-	log.take("backend")
-	h2.claude("backend").dialog = []string{"Do you trust the files in this folder?", "❯ 1. Yes, proceed", "  2. No, exit"}
-	h2.b.Up("backend")
-	h2.advance(7 * time.Second)
-	evs = log.take("backend")
-	e = evs[len(evs)-1]
-	if e.Step != progress.StepReady || e.Status != progress.Fail || !strings.HasPrefix(e.Msg, "blocked (start_dialog)") || e.Str(progress.DetailHint) != "agentyard open backend and answer it" {
-		t.Errorf("blocked start: %s %s %q %v", e.Step, e.Status, e.Msg, e.Detail)
-	}
 }
 
 // Recovery says what it decided, and the respawn reports as op recover;

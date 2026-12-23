@@ -47,19 +47,7 @@ export const toneText: Record<Tone, string> = {
 
 // status is the short word beside an agent's name.
 export function status(a: Agent): string {
-  if (a.state === "blocked" && a.state_reason) return reasonWord(a.state_reason);
   return a.state;
-}
-
-function reasonWord(r: string): string {
-  switch (r) {
-    case "start_dialog":
-      return "a dialog";
-    case "no_input_box":
-      return "no input box";
-    default:
-      return "blocked";
-  }
 }
 
 export function inboxCount(a: Agent): number {

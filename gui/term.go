@@ -17,6 +17,9 @@ import (
 type term struct {
 	id, agent, window string
 	emit              func(string, any)
+	// typing reports your keys to the daemon, for the agent's own window
+	// only (nil for a shell's): how it knows you're at the pane.
+	typing *rexattach.Typing
 
 	cancel  context.CancelFunc
 	inW     *io.PipeWriter
@@ -108,9 +111,13 @@ func (t *term) start(tg cli.Target) {
 	inR, inW := io.Pipe()
 	t.inW = inW
 	go t.pump()
+	var typed func([]byte)
+	if t.typing != nil {
+		typed = t.typing.Keys
+	}
 	go func() {
 		res, err := rexattach.Attach(ctx, rexattach.Options{
-			Addr: tg.Addr, SessionID: tg.SessionID, Session: tg.Session, Window: t.window, NoDetach: true,
+			Addr: tg.Addr, SessionID: tg.SessionID, Session: tg.Session, Window: t.window, NoDetach: true, Typed: typed,
 			// A pane attached again shows the history Rex paints, not that
 			// and the copy it had; as many lines as the widget keeps.
 			Replace: true, History: rexattach.History,
@@ -132,6 +139,9 @@ func (t *term) start(tg cli.Target) {
 func (t *term) stop() {
 	if t.cancel != nil {
 		t.cancel()
+	}
+	if t.typing != nil {
+		t.typing.Close()
 	}
 	if t.inW != nil {
 		t.inW.Close()

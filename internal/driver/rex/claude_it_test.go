@@ -27,7 +27,6 @@ import (
 
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/screen"
-	"github.com/guptap504/agentyard/internal/state"
 )
 
 func claudeEnv(t *testing.T) (server, block, vm, stateDir string) {
@@ -69,8 +68,8 @@ func TestITClaudeWriteAndBadge(t *testing.T) {
 	if err != nil || c.Exited {
 		t.Fatalf("capture: %v exited=%v", err, c.Exited)
 	}
-	if r := screen.Classify(c.VT, c.Rows, c.CursorRow, c.CursorCol); r.Box != state.BoxEmpty {
-		t.Fatalf("Claude's box isn't empty: %+v\n%s", r, c.VT)
+	if !promptShown(c) {
+		t.Fatalf("Claude's prompt isn't on screen:\n%s", c.VT)
 	}
 	session, err := d.sessionOf(ctx, block)
 	if err != nil {
@@ -103,7 +102,7 @@ func TestITClaudeWriteAndBadge(t *testing.T) {
 		return ev.Kind == driver.EventProgramStatus && ev.Status.ID == "agentyard" && ev.Status.State == "clear"
 	})
 	time.Sleep(300 * time.Millisecond)
-	if c, _ := d.Capture(ctx, block); screen.Classify(c.VT, c.Rows, c.CursorRow, c.CursorCol).Box != state.BoxEmpty {
+	if c, _ := d.Capture(ctx, block); !promptShown(c) {
 		t.Fatalf("the badge disturbed Claude's screen:\n%s", c.VT)
 	}
 
@@ -121,7 +120,7 @@ func TestITClaudeWriteAndBadge(t *testing.T) {
 	for {
 		c, err = d.Capture(ctx, block)
 		if err == nil && strings.Count(c.VT, "ACK-SMTEST-B1") >= 2 { // the prompt line and the reply
-			if r := screen.Classify(c.VT, c.Rows, c.CursorRow, c.CursorCol); r.Box == state.BoxEmpty {
+			if promptShown(c) {
 				break
 			}
 		}
@@ -216,7 +215,7 @@ func TestITClaudeCloseRelaunchCrash(t *testing.T) {
 		deadline := time.Now().Add(30 * time.Second)
 		for {
 			c, err := d.Capture(ctx, b)
-			if err == nil && screen.Classify(c.VT, c.Rows, c.CursorRow, c.CursorCol).Box == state.BoxEmpty {
+			if err == nil && promptShown(c) {
 				return
 			}
 			if time.Now().After(deadline) {
@@ -327,4 +326,15 @@ func TestITClaudeCloseRelaunchCrash(t *testing.T) {
 		t.Fatalf("machine start: %v %s", err, out)
 	}
 	t.Logf("events:%s", fmtEvents(evs.all()))
+}
+
+// promptShown says Claude's prompt line (❯) is on screen: this test's way
+// to wait for it to be ready. agentyard itself never reads the screen.
+func promptShown(c driver.Capture) bool {
+	for _, l := range screen.Text(c.VT, c.Rows) {
+		if strings.HasPrefix(strings.TrimSpace(l), "❯") {
+			return true
+		}
+	}
+	return false
 }

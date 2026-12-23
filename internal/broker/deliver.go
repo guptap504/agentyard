@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -14,7 +13,6 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/progress"
-	"github.com/guptap504/agentyard/internal/screen"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -246,15 +244,11 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		b.spawn(a, nil)
 		return false
 	}
-	// The screen is read when it can change what happens: before typing
-	// into an idle agent, to see whether a dialog has gone, and during the
-	// start check.
-	screenBlocked := st == state.Blocked && (why == state.ReasonNoInputBox || why == state.ReasonStartDialog)
-	// And, once a second, while a prompt is up that Claude's own status
-	// doesn't show yet (state.BlockUnconfirmed).
-	unconfirmed := a.m.BlockUnconfirmed() && now.Sub(a.screenAt) >= time.Second
-	needScreen := a.block.ID != "" && (a.m.StartCheckPending() || unconfirmed || (d != nil && (st == state.Idle || screenBlocked)))
-	if d == nil && !needScreen {
+	// Before typing into an idle agent, its pane is looked at: whether its
+	// program is still there, and whether you're at it. Its screen isn't
+	// read: the state is the harness's own signals.
+	look := a.block.ID != "" && d != nil && st == state.Idle
+	if d == nil {
 		b.mu.Unlock()
 		return false
 	}
@@ -264,38 +258,28 @@ func (b *Broker) pumpOnce(a *agent) bool {
 	var capt driver.Capture
 	var view driver.View
 	var capErr, viewErr error
-	if needScreen {
-		capt, capErr = rex.Capture(b.ctx, block.ID)
-		if d != nil && capErr == nil {
+	if look {
+		capt, capErr = rex.Capture(b.ctx, block.ID) // for Exited alone
+		if capErr == nil {
 			view, viewErr = rex.View(b.ctx, block.SessionID)
 		}
 	}
 
 	b.mu.Lock()
 	now = b.clk.Now()
-	res := screen.Result{Box: state.BoxUnknown}
-	if needScreen && capErr == nil && a.block.ID == block.ID {
-		if capt.Exited {
-			b.exited(a)
-		} else {
-			res = classifyBox(a.spec, capt) // the harness's own box (hooks.go)
-			a.m.Apply(state.Screen{Box: res.Box, At: now})
-			a.screenAt = now
-		}
+	if look && capErr == nil && a.block.ID == block.ID && capt.Exited {
+		b.exited(a)
 	}
-	if d == nil || len(a.queue) == 0 || a.queue[0] != d || a.inflight != nil {
+	if len(a.queue) == 0 || a.queue[0] != d || a.inflight != nil {
 		b.mu.Unlock()
 		return false
 	}
 	pres := notFocused
-	if viewErr == nil && capErr == nil {
-		pres = b.presenceOf(a, view, res, now)
+	if look && viewErr == nil && capErr == nil {
+		pres = b.presenceOf(a, view, now)
 	}
 	if pres != notFocused {
 		b.touch(a, "focused") // a person is at the pane: idle_timeout no longer applies
-	}
-	if needScreen && capErr == nil {
-		b.sample(a, res, now)
 	}
 	st, why = a.m.State(now), a.m.Reason(now)
 	act, reason := decide(decision{
@@ -310,9 +294,9 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		Accepted:         d.accepted,
 		Deferred:         d.deferred,
 		Away:             d.deferred && now.Sub(later(a.lastHuman, d.deferredAt)) >= b.cfg.Options.DeferQuiet,
-		Alive:            needScreen && capErr == nil && !capt.Exited,
+		Alive:            look && capErr == nil && !capt.Exited,
 		StableIdle:       a.m.StableIdle(now),
-		Box:              res.Box,
+		Unsent:           b.unsentIn(a, now),
 	})
 	d.asked = act == actAsk
 	if act == actHold || act == actAsk {
@@ -365,39 +349,23 @@ func (b *Broker) pumpOnce(a *agent) bool {
 	}
 }
 
-// presenceOf applies §3's "Human active" to a fresh read. Callers hold mu.
-func (b *Broker) presenceOf(a *agent, v driver.View, res screen.Result, now time.Time) presence {
+// presenceOf applies §3's "Human active": the pane is shown in the app or
+// an attached terminal, and you typed in it within Options.TypingQuiet, or
+// left text in it unsent. Callers hold mu.
+func (b *Broker) presenceOf(a *agent, v driver.View, now time.Time) presence {
 	if !v.Watched(a.block.ID) {
 		return notFocused
 	}
-	if res.Box != state.BoxEmpty {
-		return humanActive // typed text, a paste chip, or an open / or @ menu
+	if !a.lastKey.IsZero() && now.Sub(a.lastKey) < b.cfg.Options.TypingQuiet || b.unsentIn(a, now) {
+		return humanActive
 	}
-	for _, s := range slices.Backward(a.samples) {
-
-		if now.Sub(s.at) >= b.cfg.Options.QuietSample {
-			if s.text != "" {
-				return humanActive // the box changed between two samples
-			}
-			return focusedStill
-		}
-	}
-	return sampling
+	return focusedStill
 }
 
-// sample records a box read and forgets old ones. Callers hold mu.
-func (b *Broker) sample(a *agent, res screen.Result, now time.Time) {
-	text := res.Text
-	if res.Box == state.BoxNone {
-		text = "\x00no box"
-	}
-	keep := a.samples[:0]
-	for _, s := range a.samples {
-		if now.Sub(s.at) < 5*b.cfg.Options.QuietSample {
-			keep = append(keep, s)
-		}
-	}
-	a.samples = append(keep, boxSample{text: text, at: now})
+// unsentIn says you left text in a's input box: keys with no Enter after
+// them, within Options.UnsentFor. Callers hold mu.
+func (b *Broker) unsentIn(a *agent, now time.Time) bool {
+	return a.unsent && now.Sub(a.lastKey) < b.cfg.Options.UnsentFor
 }
 
 // armConfirm waits for the UserPromptSubmit carrying d's header. Callers
@@ -442,6 +410,7 @@ func (b *Broker) confirmed(a *agent, prompt string) {
 	if !agentyardPrompt(prompt) {
 		b.touch(a, "typed") // a person typed into the agent block
 		a.killed = ""       // a new turn of theirs: it may delegate again
+		a.unsent = false    // and sent what they'd typed
 	}
 	if d := a.inflight; d != nil && strings.Contains(prompt, d.header) {
 		if d.confirm != nil {

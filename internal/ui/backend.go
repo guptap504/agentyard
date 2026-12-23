@@ -62,6 +62,11 @@ type Backend interface {
 	FileRead(ctx context.Context, agent, path string) (control.FileContent, error)
 	FileWrite(ctx context.Context, agent, path, content string, base *control.FileStat) (control.FileWritten, error)
 	FileStat(ctx context.Context, agent, path string) (control.FileStat, error)
+	// Keys says you typed in an agent's own window; ended: the last key
+	// sent or cleared its input (Enter, Ctrl-C). It's how agentyard knows
+	// you're at the pane and what you left unsent, without reading the
+	// screen. Best effort: a failure changes nothing.
+	Keys(ctx context.Context, agent string, ended bool) error
 	// TabState is what shows on an agent's tabs (the program in front,
 	// progress, bells) and the ports its programs listen on, with this
 	// machine's forwards to them; a progress event, step ports.changed,

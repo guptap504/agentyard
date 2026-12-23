@@ -31,7 +31,6 @@ import (
 	"github.com/guptap504/agentyard/internal/harness/agy"
 	"github.com/guptap504/agentyard/internal/ittest"
 	"github.com/guptap504/agentyard/internal/render"
-	"github.com/guptap504/agentyard/internal/screen"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/template"
@@ -201,33 +200,6 @@ peers:
 		t.Fatalf("t-1 = %+v", got)
 	}
 	itWait(t, 30*time.Second, func() bool { return live().st == state.Idle })
-	// agy's input box, empty and with text in it: what delivery reads.
-	c, blk, err := capture()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("idle: rows %d cursor %d,%d; screen:\n%s", c.Rows, c.CursorRow, c.CursorCol, plain(c.VT))
-	saveVT(t, "agy-idle", c)
-	if res := screen.ClassifyWith(screen.NewPrompt(agy.Adapter{}.Status().Prompt.Mark, agy.Adapter{}.Status().Prompt.CursorCol), c.VT, c.Rows, c.CursorRow, c.CursorCol); res.Box != state.BoxEmpty {
-		t.Errorf("idle box = %+v", res)
-	}
-	if err := rd.Write(ctx, blk, "hello agy"); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(time.Second)
-	c, _, _ = capture()
-	t.Logf("typed: rows %d cursor %d,%d", c.Rows, c.CursorRow, c.CursorCol)
-	saveVT(t, "agy-typed", c)
-	if res := screen.ClassifyWith(screen.NewPrompt(agy.Adapter{}.Status().Prompt.Mark, agy.Adapter{}.Status().Prompt.CursorCol), c.VT, c.Rows, c.CursorRow, c.CursorCol); res.Box != state.BoxText || res.Text != "hello agy" {
-		t.Errorf("typed box = %+v", res)
-	}
-	rd.Write(ctx, blk, strings.Repeat("\x7f", len("hello agy")))
-	time.Sleep(time.Second)
-	c, _, _ = capture()
-	if res := screen.ClassifyWith(screen.NewPrompt(agy.Adapter{}.Status().Prompt.Mark, agy.Adapter{}.Status().Prompt.CursorCol), c.VT, c.Rows, c.CursorRow, c.CursorCol); res.Box != state.BoxEmpty {
-		t.Errorf("cleared box = %+v (cursor %d,%d)", res, c.CursorRow, c.CursorCol)
-	}
-
 	// 2. A second task is typed into the idle pane.
 	t2 := call(wire.MethodSendTask, wire.SendTaskParams{Peer: name, Message: reply("t-2", "typed and done"), Wait: &no})
 	got = waitTask(t2.TaskID, 2*time.Minute)

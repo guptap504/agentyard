@@ -18,17 +18,18 @@ func (a action) String() string {
 }
 
 // presence is whether a human is at the agent's pane (§3 "Human active").
+// It comes from your keys, as the app and agentyard attach report them,
+// never from the screen.
 type presence int
 
 const (
-	notFocused   presence = iota // no Rex app client, or the agent block isn't focused
-	focusedStill                 // focused, but the box is empty and unchanged across two samples
-	humanActive                  // focused, and the box holds input or just changed
-	sampling                     // focused, but there's no older sample to compare with yet
+	notFocused   presence = iota // no app or attached terminal shows the agent's pane
+	focusedStill                 // shown, but you haven't typed in it for Options.TypingQuiet
+	humanActive                  // shown, and you typed in it just now
 )
 
 // decision is everything delivery knows when it decides. It is filled in
-// steps: the screen fields only matter when the agent is idle.
+// steps: the pane's fields only matter when the agent is idle.
 type decision struct {
 	Seen             bool // a reply the sender already read (§3 guard 8)
 	AwaitingApproval bool // approval_required and not yet approved
@@ -46,9 +47,9 @@ type decision struct {
 	Deferred bool
 	Away     bool
 
-	Alive      bool      // the agent block hasn't exited (guard 1)
-	StableIdle bool      // guard 2
-	Box        state.Box // a fresh read of the input box (guard 3)
+	Alive      bool // the agent block hasn't exited (guard 1)
+	StableIdle bool // guard 2
+	Unsent     bool // you left text in its input box (guard 3: keys with no Enter after them)
 }
 
 // decide applies the §3 target-state table, the inbound policy table and
@@ -95,9 +96,6 @@ func decide(d decision) (action, string) {
 			return actHold, "deferred by you: typed in once nobody has been at the pane for a while (agentyard accept hands it over now)"
 		}
 	default:
-		if d.Presence == sampling {
-			return actHold, "sampling the input box for a human"
-		}
 		switch policyCell(d.Policy, d.Presence) {
 		case actAsk:
 			return actAsk, "you're at the pane: " + d.Policy + " asks first (agentyard accept)"
@@ -112,10 +110,8 @@ func decide(d decision) (action, string) {
 		return actHold, "the agent's pane has exited"
 	case !d.StableIdle:
 		return actHold, "not idle for 2 s yet (or background tasks are running)"
-	case d.Box == state.BoxText:
-		return actHold, "unsent input in the input box"
-	case d.Box != state.BoxEmpty:
-		return actHold, "no empty input box on screen"
+	case d.Unsent:
+		return actHold, "you've typed in its window without sending it: held until you press Enter or Ctrl-C there, or for 5 minutes after your last key"
 	}
 	return actSend, "idle, guards passed"
 }

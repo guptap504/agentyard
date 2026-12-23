@@ -202,7 +202,6 @@ func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []ha
 func (Adapter) Status() harness.Status {
 	return harness.Status{
 		OSCApp:  "claude-code",
-		Prompt:  harness.Prompt{Mark: "❯", CursorCol: 3},
 		Process: "claude",
 		Text: harness.StatusText{
 			WaitingFor:   "its SessionStart hook",

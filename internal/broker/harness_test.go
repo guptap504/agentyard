@@ -396,6 +396,12 @@ func (h *harness) human(addr, prompt string) {
 	h.submit(addr, prompt)
 }
 
+// keys is you typing keys in addr's window, as the app reports it: ended
+// when they finish with Enter or Ctrl-C.
+func (h *harness) keys(addr, keys string) {
+	h.b.Keys(addr, strings.HasSuffix(keys, "\r") || strings.HasSuffix(keys, "\x03"))
+}
+
 // work is a tool call in the current turn: PreToolUse, with Claude's
 // status message.
 func (h *harness) work(addr, msg string) {

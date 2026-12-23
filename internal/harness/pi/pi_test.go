@@ -442,34 +442,3 @@ func TestToolDescriptions(t *testing.T) {
 		t.Errorf("get_task: %s", got)
 	}
 }
-
-// pi 1.10's box as seen on wtt: no mark, the cursor at column 1, pi's own
-// reverse-video cursor in an empty line.
-func TestReadBox(t *testing.T) {
-	r := "\x1b[38;5;6m" + strings.Repeat("─", 60)
-	work := "\x1b[38;5;6m── ⠏ Working " + strings.Repeat("─", 50)
-	foot := []string{"\x1b[2m\x1b[39m/workspace\x1b[0m", "\x1b[2m0.0%/1.0M (auto)          claude-sonnet-5-5 • medium"}
-	for _, tc := range []struct {
-		name     string
-		lines    []string
-		row, col int
-		state    string
-		text     string
-	}{
-		{"empty", []string{"", r, "\x1b[7m\x1b[39m \x1b[0m", r}, 3, 1, harness.BoxEmpty, ""},
-		{"cursor unknown", []string{"", r, "\x1b[7m \x1b[0m", r}, 0, 0, harness.BoxEmpty, ""},
-		{"typed", []string{"", r, "\x1b[39mhello world\x1b[7m \x1b[0m", r}, 3, 12, harness.BoxText, "hello world"},
-		{"working", []string{"", work, "\x1b[7m\x1b[39m \x1b[0m", r}, 3, 1, harness.BoxEmpty, ""},
-		{"cursor elsewhere", []string{"", r, "\x1b[7m\x1b[39m \x1b[0m", r}, 3, 9, harness.BoxNone, ""},
-		{"a dialog", []string{"", r, " Allow bash?", " echo hi", " → Yes", "   No", r}, 0, 0, harness.BoxText, "Allow bash? / echo hi / → Yes / No"},
-		{"no rules", []string{"", " Select a model", " → claude-sonnet-5-5"}, 0, 0, harness.BoxNone, ""},
-	} {
-		got := pi.ReadBox(strings.Join(append(tc.lines, foot...), "\n"), 0, tc.row, tc.col)
-		if got.State != tc.state || got.Text != tc.text {
-			t.Errorf("%s: %+v", tc.name, got)
-		}
-	}
-	if st := (pi.Adapter{}).Status(); st.Screen == nil {
-		t.Error("no Status.Screen")
-	}
-}

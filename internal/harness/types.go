@@ -850,18 +850,11 @@ type Status struct {
 	// A title's status is applied like its own OSC record, when it
 	// changes.
 	Title func(title string) (state string, ok bool)
-	// Prompt is its input box's first line.
-	Prompt Prompt
-	// Screen reads its input box from a capture when it isn't drawn like
-	// Prompt's, between two rules (nil: Prompt's). capture is VT (escape
-	// sequences kept); its last rows lines are the screen (all of them if
-	// rows is 0); cursorRow and cursorCol are 1-based, 0 when unknown.
-	Screen func(capture string, rows, cursorRow, cursorCol int) Box
 	// ReadyByStatus: no hook fires at launch, so its first status stands
 	// for SessionStart.
 	ReadyByStatus bool
 	// BlocksAlone: it has no blocking hook, so its own status alone says
-	// blocked (and every dialog is reported as blocked).
+	// blocked.
 	BlocksAlone bool
 	// StartFlash: while it starts, its blocked status counts only if no
 	// other status follows within this long (agy 1.6 shows blocked/auth
@@ -876,28 +869,6 @@ type Status struct {
 	Process string
 	Text    StatusText
 }
-
-// Prompt is how a harness draws its input box's first line: Mark, a
-// space, the input; the cursor at CursorCol (1-based) when it's empty.
-type Prompt struct {
-	Mark      string
-	CursorCol int
-}
-
-// Box is what a screen read says of a harness's input box.
-type Box struct {
-	State  string // BoxEmpty, BoxText or BoxNone
-	Text   string // what's typed in it (BoxText)
-	Reason string // why there's none (BoxNone)
-	Hint   string // a placeholder in an empty box
-}
-
-// Input box states (Box.State).
-const (
-	BoxEmpty = "empty" // ready for a prompt
-	BoxText  = "text"  // something is typed in it
-	BoxNone  = "none"  // no box: a dialog or menu is up
-)
 
 // StatusText is what users read about its start.
 type StatusText struct {

@@ -122,7 +122,7 @@ func TestTaskEventsHeldQueuedFailed(t *testing.T) {
 	be := h.up("backend")
 	// You're typing in backend's pane: auto asks first.
 	h.rex.Attach(be.session, true, be.block)
-	h.rex.SetBox(be.block, "half a thought")
+	h.keys("backend", "half a thought")
 	log.news()
 	sendNoWait(h, "frontend", "backend", "one")
 	h.advance(5 * time.Second)
@@ -141,7 +141,7 @@ func TestTaskEventsHeldQueuedFailed(t *testing.T) {
 	}
 	h.b.Accept("t-1")
 	h.rex.Attach(be.session, false, "")
-	h.rex.SetBox(be.block, "")
+	h.keys("backend", "\x03")
 	h.advance(3 * time.Second)
 	h.work("backend", "Editing")
 	log.news()

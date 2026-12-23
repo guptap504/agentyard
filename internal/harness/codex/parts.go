@@ -339,7 +339,6 @@ func Title(t string) (string, bool) {
 func (Adapter) Status() harness.Status {
 	return harness.Status{
 		Title:         Title,
-		Prompt:        harness.Prompt{Mark: "›", CursorCol: 3}, // Codex 0.179's composer
 		ReadyByStatus: true,
 		Process:       "codex",
 		Text: harness.StatusText{

@@ -2,8 +2,7 @@
 {"t":"2026-12-17T17:58:23.000+05:30","event":"spawned","synthetic":true}
 {"t":"2026-12-17T17:58:25.000+05:30","check":"starting"}
 {"t":"2026-12-17T17:58:28.834143+05:30","event":"SessionStart","input":{"hook_event_name":"SessionStart","session_id":"c52e98fc","source":"startup"}}
-{"t":"2026-12-17T17:58:29.000+05:30","check":"starting"}
-{"t":"2026-12-17T17:58:30.000+05:30","event":"screen","synthetic":true,"box":"empty"}
+{"t":"2026-12-17T17:58:29.000+05:30","check":"idle"}
 {"t":"2026-12-17T17:58:31.000+05:30","check":"idle"}
 {"t":"2026-12-17T17:58:44.825451+05:30","event":"UserPromptSubmit","input":{"hook_event_name":"UserPromptSubmit","session_id":"c52e98fc"}}
 {"t":"2026-12-17T17:58:46.268337+05:30","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","session_id":"c52e98fc","tool_name":"AskUserQuestion"}}

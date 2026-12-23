@@ -28,7 +28,6 @@ type fixtureLine struct {
 	T           time.Time       `json:"t"`
 	Event       string          `json:"event"`
 	Input       json.RawMessage `json:"input"`
-	Box         string          `json:"box"`
 	Check       *State          `json:"check"`
 	CheckStable *bool           `json:"check_stable_idle"`
 	CheckSess   *string         `json:"check_session"`
@@ -41,7 +40,7 @@ var fixtures = []struct{ file, covers string }{
 	{"p3b-subagent.jsonl", "starting→SessionStart, AskUserQuestion, subagent hooks with agent_id ignored, Stop with background_tasks→waiting, self-started turn"},
 	{"run2-frontend-background.jsonl", "OSC interleaving at turn boundaries, background MCP task: waiting while OSC says working, stable idle only 2 s after OSC done"},
 	{"run3-frontend-selfturn.jsonl", "Stop with background_tasks==[] then a self-started turn 26 ms later: never stable idle"},
-	{"run4-frontend-human.jsonl", "OSC idle at start, waiting, unsent human text in the box blocks stable idle until the box is empty"},
+	{"run4-frontend-human.jsonl", "OSC idle at start, waiting, a human's turn: stable idle by the signals alone (unsent text is the broker's, from your keys)"},
 	{"run5-frontend-stable.jsonl", "stable-idle timing of the held typed reply (2 s after hook Stop + OSC done)"},
 }
 
@@ -115,13 +114,6 @@ func toSignal(t *testing.T, n int, l fixtureLine) Signal {
 		return BuildStarted{At: l.T}
 	case "broker_restart":
 		return BrokerRestart{At: l.T}
-	case "screen":
-		boxes := map[string]Box{"empty": BoxEmpty, "text": BoxText, "none": BoxNone}
-		b, ok := boxes[l.Box]
-		if !ok {
-			t.Fatalf("line %d: unknown box %q", n, l.Box)
-		}
-		return Screen{Box: b, At: l.T}
 	case "":
 		t.Fatalf("line %d: no event", n)
 	}

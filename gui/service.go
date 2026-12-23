@@ -23,6 +23,7 @@ import (
 	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/rexattach"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -840,6 +841,15 @@ func (s *Service) OpenTerm(agent, window string, cols, rows int) (string, error)
 	}
 	id := "t" + strconv.FormatInt(s.next.Add(1), 10)
 	t := newTerm(id, agent, window, cols, rows, s.emit)
+	if window == tg.Agent {
+		// The agent's own window: your keys there tell the daemon you're
+		// at it (no screen is read).
+		t.typing = rexattach.NewTyping(func(ended bool) {
+			ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+			defer cancel()
+			s.b.Keys(ctx, agent, ended)
+		}, 0)
+	}
 	s.mu.Lock()
 	s.terms[id] = t
 	s.mu.Unlock()

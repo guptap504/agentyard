@@ -22,13 +22,11 @@ func hk(event, input string) func(time.Time) Signal {
 func osc(s string) func(time.Time) Signal {
 	return func(t time.Time) Signal { return OSC{State: s, At: t} }
 }
-func screen(b Box) func(time.Time) Signal {
-	return func(t time.Time) Signal { return Screen{Box: b, At: t} }
-}
-func exited(t time.Time) Signal  { return ChildExited{At: t} }
-func spawned(t time.Time) Signal { return Spawned{At: t} }
-func build(t time.Time) Signal   { return BuildStarted{At: t} }
-func restart(t time.Time) Signal { return BrokerRestart{At: t} }
+func answered(t time.Time) Signal { return Answered{At: t} }
+func exited(t time.Time) Signal   { return ChildExited{At: t} }
+func spawned(t time.Time) Signal  { return Spawned{At: t} }
+func build(t time.Time) Signal    { return BuildStarted{At: t} }
+func restart(t time.Time) Signal  { return BrokerRestart{At: t} }
 
 func run(steps []step) *Machine {
 	m := New()
@@ -109,30 +107,26 @@ func TestStateRules(t *testing.T) {
 		{"relaunch after exit", []step{start, prompt(10), {3000, exited}, {9000, hk("SessionStart", `{"source":"resume"}`)}}, 9010, Idle},
 		{"building", []step{{0, build}}, 10, Building},
 		{"starting", []step{{0, build}, {60000, spawned}}, 60010, Starting},
-		{"starting ends at SessionStart and an input box", []step{{0, spawned}, {5000, hk("SessionStart", `{"source":"startup"}`)}, {5005, screen(BoxEmpty)}}, 5010, Idle},
-		{"starting until the input box shows", []step{{0, spawned}, {5000, hk("SessionStart", `{"source":"startup"}`)}}, 5010, Starting},
+		{"starting ends at SessionStart", []step{{0, spawned}, {5000, hk("SessionStart", `{"source":"startup"}`)}}, 5010, Idle},
 		{"exit while starting", []step{{0, spawned}, {2000, exited}}, 2010, Stopped},
-		{"starting even with a first-run screen", []step{{0, spawned}, {1000, screen(BoxNone)}}, 1010, Starting},
 		{"spawn after a stop", []step{start, {10, hk("SessionEnd", `{"reason":"other"}`)}, {20, spawned}}, 30, Starting},
 
-		// start timers (PLAN §8: the broker's): 10 s to SessionStart, then 5 s to an input box
+		// start timers (PLAN §8: the broker's): a start is late at 15 s
+		// without SessionStart, and an error at 60 s; then the harness's
+		// signals alone, whatever its screen shows
 		{"still starting at 9.9 s", []step{{0, spawned}}, 9900, Starting},
 		{"no SessionStart in 15 s → still starting (late)", []step{{0, spawned}}, 15000, Starting},
 		{"no SessionStart in 60 s → error", []step{{0, spawned}}, 60000, Error},
 		{"14 s without one is still starting (the login shell may take 5)", []step{{0, spawned}}, 14000, Starting},
-		{"late SessionStart clears the start error", []step{{0, spawned}, {12000, hk("SessionStart", `{"source":"startup"}`)}, {12100, screen(BoxEmpty)}}, 20000, Idle},
+		{"late SessionStart clears the start error", []step{{0, spawned}, {12000, hk("SessionStart", `{"source":"startup"}`)}}, 20000, Idle},
 		{"building has no start timeout", []step{{0, build}}, 90000, Building},
-		{"no input box 5 s after SessionStart → blocked", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}}, 7000, Blocked},
-		{"under 5 s after SessionStart", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}}, 6900, Starting},
-		{"empty box passes the start check", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}, {2500, screen(BoxEmpty)}}, 9000, Idle},
-		{"a box with text passes too", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}, {2500, screen(BoxText)}}, 9000, Idle},
-		{"a dialog keeps it blocked", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}, {2500, screen(BoxNone)}}, 9000, Blocked},
-		{"dialog dismissed later", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}, {2500, screen(BoxNone)}, {20000, screen(BoxEmpty)}}, 20010, Idle},
-		{"a prompt taken passes the start check", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}, prompt(2100)}, 8000, Working},
-		{"no start check without a spawn", []step{start}, 60000, Idle},
-		{"/clear doesn't re-arm the check", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}, {2500, screen(BoxEmpty)},
+		{"idle long after SessionStart: no screen check", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}}, 60000, Idle},
+		{"a prompt taken after SessionStart", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}, prompt(2100)}, 8000, Working},
+		{"/clear after a start stays idle", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)},
 			{9000, hk("SessionStart", `{"source":"clear"}`)}}, 20000, Idle},
-		{"exit ends the check", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}, {3000, exited}}, 9000, Stopped},
+		{"exit after a start", []step{{0, spawned}, {2000, hk("SessionStart", `{"source":"startup"}`)}, {3000, exited}}, 9000, Stopped},
+		// a harness whose status says it's up (Codex): idle at once
+		{"a status's SessionStart is idle", []step{{0, spawned}, {3000, hk("SessionStart", `{"source":"osc"}`)}, {3000, osc("idle")}}, 60000, Idle},
 
 		// combining with OSC (PLAN §3 rules, skeleton surprise 10)
 		{"no OSC: hook alone", []step{start, prompt(10)}, 5000, Working},
@@ -145,12 +139,12 @@ func TestStateRules(t *testing.T) {
 		{"Esc mid-turn with no hook", []step{start, {5, osc("working")}, prompt(10), {3000, osc("idle")}}, 3300, Idle},
 		// Claude's status says blocked only ~6 s after PermissionRequest
 		// (seen live: "blocked", then "unknown" 0.3 s in, then "blocked"
-		// again, each prompt): blocked meanwhile, unless the screen has
-		// shown the input box since, a second or more after the hook.
+		// again, each prompt): blocked meanwhile, until a hook, the status,
+		// or your keys in its window (Answered) say otherwise.
 		{"OSC lags a prompt: still blocked", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}}, 3000, Blocked},
-		{"OSC lags a prompt: the screen shows it", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}, {1100, screen(BoxNone)}}, 1200, Blocked},
-		{"OSC lags a prompt: answered, the box is back", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}, {2100, screen(BoxEmpty)}}, 2200, Working},
-		{"OSC lags a prompt: a box sampled too soon", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}, {300, screen(BoxEmpty)}}, 400, Blocked},
+		{"OSC lags a prompt: your keys answer it", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}, {1500, answered}}, 60000, Working},
+		{"OSC lags a prompt: keys that didn't, then OSC blocked", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}, {1500, answered}, {6000, osc("blocked")}}, 6300, Unknown},
+		{"OSC lags a prompt: answered, then the tool ends", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}, {1500, answered}, {9000, hk("PostToolUse", `{}`)}}, 9300, Working},
 		{"OSC lags a prompt: then OSC blocked", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}, {6000, osc("blocked")}}, 6300, Blocked},
 		{"approval: OSC working while hook blocked", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}, {25, osc("blocked")}, {3000, osc("working")}}, 3300, Working},
 		{"hook newer than OSC disagreeing → hold", []step{start, {10, osc("idle")}, prompt(20)}, 400, Unknown},
@@ -163,12 +157,10 @@ func TestStateRules(t *testing.T) {
 		{"OSC clear: hook alone again", []step{start, {5, osc("working")}, {10, osc("clear")}}, 5000, Idle},
 		{"OSC idle agrees at start", []step{start, {50, osc("idle")}}, 5000, Idle},
 
-		// screen parse: no box means blocked, whatever the hooks say
-		{"no box after SessionStart (start check)", []step{start, {5000, screen(BoxNone)}}, 5010, Blocked},
-		{"Rewind dialog at idle", []step{start, {5, osc("idle")}, {9000, screen(BoxNone)}}, 9010, Blocked},
-		{"screen sample older than the next hook", []step{start, {100, screen(BoxNone)}, prompt(200)}, 210, Working},
-		{"box back", []step{start, {100, screen(BoxNone)}, {200, screen(BoxEmpty)}}, 210, Idle},
-		{"text in box doesn't change state", []step{start, {100, screen(BoxText)}}, 210, Idle},
+		// your keys only ever answer a prompt the status doesn't show yet
+		{"keys at idle change nothing", []step{start, {100, answered}}, 5000, Idle},
+		{"keys on a prompt the status shows change nothing", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}, {25, osc("blocked")}, {1000, answered}}, 5000, Blocked},
+		{"keys on a prompt with no status change nothing", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}, {1000, answered}}, 5000, Blocked},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -191,10 +183,9 @@ func TestReason(t *testing.T) {
 		{"disagreeing signals", []step{start, {10, osc("idle")}, prompt(20)}, 400, ReasonSignalsDisagree},
 		{"a late start is still starting", []step{{0, spawned}}, 15000, ReasonNone},
 		{"start timeout", []step{{0, spawned}}, 60000, ReasonStartTimeout},
-		{"start dialog", []step{{0, spawned}, {2000, hk("SessionStart", `{}`)}}, 7000, ReasonStartDialog},
-		{"no input box", []step{start, {9000, screen(BoxNone)}}, 9010, ReasonNoInputBox},
+		{"idle after a start has no reason", []step{{0, spawned}, {2000, hk("SessionStart", `{}`)}}, 7000, ReasonNone},
 		{"plain idle", []step{start}, 1000, ReasonNone},
-		{"a prompt Claude's status doesn't show yet has no reason", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}, {1100, screen(BoxNone)}}, 1200, ReasonNone},
+		{"a prompt Claude's status doesn't show yet has no reason", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}}, 1200, ReasonNone},
 		{"blocked by a hook has no reason", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}}, 30, ReasonNone},
 	}
 	for _, c := range cases {
@@ -203,14 +194,6 @@ func TestReason(t *testing.T) {
 				t.Fatalf("Reason = %q, want %q", got, c.want)
 			}
 		})
-	}
-	m := run([]step{{0, spawned}, {2000, hk("SessionStart", `{}`)}})
-	if !m.StartCheckPending() {
-		t.Error("StartCheckPending after a spawn's SessionStart")
-	}
-	m.Apply(Screen{Box: BoxEmpty, At: at(2100)})
-	if m.StartCheckPending() {
-		t.Error("an empty box ends the start check")
 	}
 }
 
@@ -232,18 +215,12 @@ func TestStableIdle(t *testing.T) {
 		{"waiting is never stable", []step{start, prompt(10), {20, hk("Stop", `{"background_tasks":[{}]}`)}}, 10000, false},
 		{"self-started turn right after Stop", with(prompt(1026)), 3100, false},
 		{"Stop then OSC still working past the window", []step{start, {5, osc("working")}, prompt(10), stopped(1000)}, 5000, false},
-		{"unsent text in the box", with(step{2000, screen(BoxText)}), 5000, false},
-		{"no box", with(step{2000, screen(BoxNone)}), 5000, false},
-		{"empty box sample", with(step{2000, screen(BoxEmpty)}), 5000, true},
-		{"text sample older than the idle", []step{start, {500, screen(BoxText)}, prompt(600), stopped(1000)}, 3000, true},
 		{"error is not idle", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}}, 10000, false},
 		{"unknown after restart", with(step{4000, restart}), 10000, false},
 		// adopted after a restart, Claude's status read then: it stands for the hooks
 		{"adopted idle, 2 s later", with(step{4000, restart}, step{4010, osc("idle")}), 6010, true},
 		{"adopted idle, under 2 s", with(step{4000, restart}, step{4010, osc("idle")}), 5000, false},
 		{"adopted working", with(step{4000, restart}, step{4010, osc("working")}), 10000, false},
-		{"adopted idle, text in the box", with(step{4000, restart}, step{4010, osc("idle")}, step{4500, screen(BoxText)}), 10000, false},
-		{"adopted idle, a dialog", with(step{4000, restart}, step{4010, osc("idle")}, step{4500, screen(BoxNone)}), 10000, false},
 		{"relaunch: SessionStart restarts the clock", []step{start, {3000, exited}, {9000, hk("SessionStart", `{"source":"resume"}`)}}, 10000, false},
 		{"relaunch, 2 s later", []step{start, {3000, exited}, {9000, hk("SessionStart", `{"source":"resume"}`)}}, 11000, true},
 		{"Interrupt then 2 s", []step{start, prompt(10), {20, hk("Interrupt", `{}`)}}, 2020, true},
@@ -263,7 +240,6 @@ func TestAccessors(t *testing.T) {
 		{5, func(t time.Time) Signal { return OSC{State: "working", Msg: "Running tests", At: t} }},
 		prompt(10),
 		{20, hk("Stop", `{"background_tasks":[{"type":"subagent"},{"type":"mcp"}]}`)},
-		{30, screen(BoxText)},
 	})
 	if m.BackgroundTasks() != 2 {
 		t.Errorf("BackgroundTasks = %d", m.BackgroundTasks())
@@ -276,9 +252,6 @@ func TestAccessors(t *testing.T) {
 	}
 	if m.Msg() != "Running tests" {
 		t.Errorf("Msg = %q", m.Msg())
-	}
-	if b, at := m.Screen(); b != BoxText || at.IsZero() {
-		t.Errorf("Screen = %v %v", b, at)
 	}
 	m.Apply(Hook{Event: "UserPromptSubmit", At: at(40)})
 	if m.BackgroundTasks() != 0 {

@@ -69,6 +69,9 @@ type Options struct {
 	// unknown. Sent with each resize, so Rex can answer programs that ask
 	// for the window's pixel size (CSI 14 t, 16 t: image programs).
 	CellSize func() (w, h int)
+	// Typed, when set, sees what's typed into the block, the detach and
+	// prefix keys taken out (a Typing reports it to the daemon).
+	Typed func(b []byte)
 }
 
 // Theme is a terminal's default colors, as hex #RRGGBB.
@@ -579,6 +582,9 @@ func (a *attacher) setTitle(t string) {
 func (a *attacher) send(ctx context.Context, b []byte) error {
 	if len(b) == 0 || a.o.ReadOnly {
 		return nil
+	}
+	if a.o.Typed != nil {
+		a.o.Typed(b)
 	}
 	if a.sent != nil {
 		a.sent(b)

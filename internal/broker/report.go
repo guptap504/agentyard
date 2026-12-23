@@ -203,10 +203,6 @@ func readyOutcome(addr string, st state.State, why state.Reason, task, first str
 	case state.Waiting:
 		return true, true, "waiting on a background task", ""
 	case state.Blocked:
-		switch why {
-		case state.ReasonStartDialog, state.ReasonNoInputBox:
-			return true, false, "blocked (" + string(why) + "): a dialog is up in its window instead of the input box", "agentyard open " + addr + " and answer it"
-		}
 		return true, false, "blocked: it's waiting for you (a permission prompt or a question)", "agentyard open " + addr
 	case state.Error:
 		if why == state.ReasonStartTimeout {
@@ -227,7 +223,7 @@ func readyOutcome(addr string, st state.State, why state.Reason, task, first str
 // settles. Callers hold mu.
 func (b *Broker) checkReady(a *agent, l stateView) {
 	rep := a.ready
-	if rep == nil || !a.launched || a.spawning || (l.st == state.Idle && a.m.StartCheckPending()) {
+	if rep == nil || !a.launched || a.spawning {
 		return
 	}
 	if l.st == state.Starting && !a.lateWarned && a.m.StartLate(b.clk.Now()) && a.block.ID != "" {

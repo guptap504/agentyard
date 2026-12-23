@@ -114,7 +114,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	a.setWant(s, wantedOf(p))
 	a.specErr = ""
 	a.spawnPrint, a.spawned, a.createdAs = a.wantPrint, summarize(s), p.Instance.Labels[spec.LabelCreate]
-	a.block, a.badge, a.samples, a.stoppedByUser = blk, "", nil, false
+	a.block, a.badge, a.unsent, a.stoppedByUser = blk, "", false, false
 	b.byBlock[blk.ID] = a
 	b.openTabsLocked(a, s)
 	if a.ready == rep {
@@ -727,7 +727,7 @@ func (b *Broker) exited(a *agent) {
 	if a.block.ID != "" {
 		delete(b.byBlock, a.block.ID)
 	}
-	a.block, a.badge, a.samples, a.tty, a.exiting, a.workingOn = driver.Block{}, "", nil, "", false, ""
+	a.block, a.badge, a.unsent, a.tty, a.exiting, a.workingOn = driver.Block{}, "", false, "", false, ""
 	a.queue = slices.DeleteFunc(a.queue, func(d *delivery) bool { return d.kind == kindBrief }) // the next SessionStart briefs it
 	redo := a.inflight
 	if redo != nil && redo.confirm != nil {

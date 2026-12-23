@@ -33,17 +33,14 @@ func TestAgyRules(t *testing.T) {
 	}
 }
 
-// agy's idle status is its start check: the prompt is up, no dialog.
-func TestAgyStartCheckByOSC(t *testing.T) {
-	late := at(int(StartCheckFor.Milliseconds())*2 + 1000)
+// agy's status says when it's up: idle is ready, blocked/auth its sign-in.
+func TestAgyStartByOSC(t *testing.T) {
+	late := at(60000)
 	m := run([]step{{0, spawned}})
 	if !m.Starting() {
 		t.Fatal("not starting after the spawn")
 	}
 	m = run([]step{{0, spawned}, {50, hk("SessionStart", `{"source":"osc"}`)}})
-	if got := m.State(late); got != Blocked {
-		t.Fatalf("no box and no status: %s (the check should fail)", got)
-	}
 	m.Apply(agyOSC("idle", "")(at(100)))
 	if got := m.State(late); got != Idle {
 		t.Errorf("agy's idle status: %s", got)

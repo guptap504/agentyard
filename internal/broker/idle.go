@@ -41,6 +41,30 @@ func (b *Broker) touch(a *agent, how string) {
 
 var touchWords = map[string]string{"focused": "focused", "typed": "typed into", "open": "opened"}
 
+// Keys records that you typed in addr's own window, as the app or agentyard
+// attach reports it (control.MethodKeys): you're active at its pane for
+// Options.TypingQuiet, and keys with no Enter after them (ended false) are
+// text left in its input box, which delivery won't type into. Keys typed
+// while it's blocked answer its dialog, so they leave no text.
+func (b *Broker) Keys(addr string, ended bool) {
+	b.mu.Lock()
+	a := b.agents[addr]
+	if a == nil || a.block.ID == "" {
+		b.mu.Unlock()
+		return
+	}
+	now := b.clk.Now()
+	a.lastKey = now
+	blocked := a.m.State(now) == state.Blocked
+	a.unsent = !ended && !blocked
+	if blocked {
+		a.m.Apply(state.Answered{At: now})
+	}
+	b.touch(a, "typed")
+	b.mu.Unlock()
+	b.kick(a)
+}
+
 // Touch is touch for the daemon: agentyard open on a running agent.
 func (b *Broker) Touch(addr, how string) {
 	b.mu.Lock()

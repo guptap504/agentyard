@@ -88,7 +88,6 @@ func TestAgyStateMap(t *testing.T) {
 		for _, e := range evs {
 			m.Apply(state.Event{Event: e, At: at})
 		}
-		m.Apply(state.Screen{Box: state.BoxEmpty, At: at}) // past the start check
 		got = append(got, m.State(at))
 	}
 	for _, h := range p9Turn(t) {

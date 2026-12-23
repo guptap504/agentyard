@@ -11,7 +11,6 @@ import (
 	"github.com/guptap504/agentyard/internal/driver"
 	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
-	"github.com/guptap504/agentyard/internal/screen"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -201,24 +200,6 @@ func (b *Broker) applyStatus(a *agent, hs hn.Status, st driver.ProgramStatus, no
 		b.audit(audit.Entry{At: now, Kind: "hook", Agent: a.addr, Detail: map[string]any{"event": "SessionStart", "source": "osc", "osc": st.State, "kind": st.Kind}})
 	}
 	a.m.Apply(state.OSC{State: st.State, Kind: st.Kind, Msg: st.Msg, At: now, BlocksAlone: hs.BlocksAlone})
-}
-
-// classifyBox reads the harness's input box from a capture (§3 guard 3).
-func classifyBox(s *spec.Spec, c driver.Capture) screen.Result {
-	st := statusOf(s)
-	if st.Screen != nil { // a box not framed by rules: the adapter reads it
-		b := st.Screen(c.VT, c.Rows, c.CursorRow, c.CursorCol)
-		box := map[string]state.Box{hn.BoxEmpty: state.BoxEmpty, hn.BoxText: state.BoxText}[b.State]
-		if box == state.BoxUnknown {
-			box = state.BoxNone
-		}
-		return screen.Result{Box: box, Text: b.Text, Reason: b.Reason, Hint: b.Hint}
-	}
-	pr := st.Prompt
-	if pr.Mark == "" { // no adapter: no box to read
-		return screen.Result{Box: state.BoxNone, Reason: "no harness adapter"}
-	}
-	return screen.ClassifyWith(screen.NewPrompt(pr.Mark, pr.CursorCol), c.VT, c.Rows, c.CursorRow, c.CursorCol)
 }
 
 // harnessBrief is brief in the harness's terms (its adapter's Brief: agy

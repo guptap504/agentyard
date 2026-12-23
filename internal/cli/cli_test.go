@@ -498,7 +498,7 @@ func TestStatusAndHandOver(t *testing.T) {
 	task := "t-1"
 	d := &controlDaemon{fakeDaemon: fakeDaemon{
 		"backend":  {State: state.Working, Inbox: &registry.Inbox{Queued: 1}, Task: &task},
-		"frontend": {State: state.Blocked, StateReason: state.ReasonStartDialog, Inbox: &registry.Inbox{AwaitingAccept: 1}},
+		"frontend": {State: state.Unknown, StateReason: state.ReasonSignalsDisagree, Inbox: &registry.Inbox{AwaitingAccept: 1}},
 	}}
 	ctx := t.Context()
 	go control.Serve(ctx, ln, d)
@@ -507,7 +507,7 @@ func TestStatusAndHandOver(t *testing.T) {
 	if code := f.run("status"); code != 0 {
 		t.Fatalf("status: %d %s", code, f.err)
 	}
-	for _, want := range []string{"daemon: running", "backend   working", "1 queued", "frontend  blocked (start_dialog)  1 awaiting accept",
+	for _, want := range []string{"daemon: running", "backend   working", "1 queued", "frontend  unknown (signals_disagree)  1 awaiting accept",
 		"t-1   frontend → backend  working · working · Editing main.go  tr-1   Add pagination"} {
 		if !strings.Contains(f.out.String(), want) {
 			t.Errorf("status lacks %q:\n%s", want, f.out)

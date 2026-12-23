@@ -259,12 +259,7 @@ func (r *Rex) Capture(_ context.Context, block string) (driver.Capture, error) {
 		lines = append([]string{"⏺ Working on it", rule}, b.dialog...)
 		row, col = 3, 2
 	} else {
-		lines = []string{"⏺ Done.", "", rule, harness.Default().Status().Prompt.Mark + " " + b.box, rule, "  ⏵⏵ bypass permissions on (shift+tab to cycle)"}
-		for _, a := range harness.All()[1:] {
-			if slices.Contains(b.argv, a.Info().Binary) { // another harness's box, as agy 1.5.32 draws it
-				lines = []string{"  DONE.", "", rule, a.Status().Prompt.Mark + " " + b.box, rule, "? for shortcuts      Gemini 3.1 Pro · low"}
-			}
-		}
+		lines = []string{"⏺ Done.", "", rule, "❯ " + b.box, rule, "  ⏵⏵ bypass permissions on (shift+tab to cycle)"}
 		row, col = 4, 3+utf8.RuneCountInString(b.box)
 	}
 	return driver.Capture{VT: "scrollback\n" + strings.Join(lines, "\n"), Rows: len(lines), CursorRow: row, CursorCol: col, Exited: b.exited}, nil

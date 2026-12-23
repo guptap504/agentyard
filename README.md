@@ -26,7 +26,7 @@ You drive it from a desktop app for macOS, Linux and Windows (on Windows it open
 - **Go**, one language for everything: the command line, the daemon, the guest half inside sandboxes, and the app's backend.
 - **Sandboxes**, chosen per agent from what each machine can run: [smolvm](https://github.com/smol-machines/smolvm) microVMs (macOS, Linux with KVM, Windows), rootless [gVisor](https://gvisor.dev) (Linux without a hypervisor), [dev containers](https://containers.dev) on Docker or Podman, or none, said plainly. agentyard never needs root: when an admin step would unlock a sandbox, it shows you the command instead of running it.
 - **[Rex](https://superlogical.com)**, the terminal multiplexer that holds every agent's persistent session, on agentyard's own Rex server, apart from yours.
-- **The desktop app**: [Wails](https://wails.io) v3, React and shadcn/ui on Base UI, with [wterm](https://github.com/vercel-labs/wterm) on Ghostty's core as its terminal (kitty keyboard and graphics protocols, links, OSC 52).
+- **The desktop app**: [Wails](https://wails.io) v3, React and shadcn/ui on Base UI, with [wterm](https://github.com/vercel-labs/wterm) on Ghostty's core as its terminal (kitty keyboard and graphics protocols, links, OSC 52), [Excalidraw](https://excalidraw.com) for the canvas and [CodeMirror](https://codemirror.net) for the editor.
 - **Agents talk** over the [A2A protocol](https://a2a-protocol.org) and MCP, and every message, start and setting change goes into an audit log in SQLite.
 
 ## Docs and downloads

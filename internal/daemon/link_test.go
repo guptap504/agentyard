@@ -178,6 +178,8 @@ peers:
 	}
 	waitUntil(t, "the second task once you pressed Enter", 15*time.Second, func() bool { return second() == wire.TaskCompleted })
 
+	testGitOverTheLink(t, ctx, a.d, b.d, filepath.Join(tmp, "repo"))
+
 	// open y@b: B opens it on its own Rex server.
 	or, err := a.d.Open(ctx, "y@b")
 	if err != nil || or.RemoteHost != "b" || or.RemoteURL != "ssh://me@b" || or.Session != "y" {

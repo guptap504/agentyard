@@ -262,7 +262,8 @@ func guestLaunchAs(exe string, vars []string, envFile, dir, report, replace stri
 func sandboxLaunch(vars []string, envFile string, argv []string) []string {
 	seen := map[string]bool{"PATH": true}
 	var keep []string
-	for _, kv := range vars {
+	for _, kv := range append(vars, GitEnv()...) { // GitEnv: the exec's -e, kept over a login profile's
+
 		k, _, _ := strings.Cut(kv, "=")
 		if strings.HasPrefix(k, "AGENTYARD_") || strings.HasPrefix(k, "REX_") {
 			continue // always kept

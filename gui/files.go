@@ -30,3 +30,21 @@ func (s *Service) FileWrite(agent, path, content string, base *control.FileStat)
 func (s *Service) FileStat(agent, path string) (control.FileStat, error) {
 	return s.b.FileStat(s.ctx, agent, path)
 }
+
+// GitStatus is the agent's project's repo for the git pane: its branch,
+// changes, and whether it may be changed now (not while the agent works).
+func (s *Service) GitStatus(agent string) (control.GitStatus, error) {
+	return s.b.GitStatus(s.ctx, agent)
+}
+
+// GitDiff is one file's change: staged (HEAD to the index) or not (the
+// index to the file); orig is a staged rename's old path.
+func (s *Service) GitDiff(agent, path, orig string, staged bool) (control.GitDiff, error) {
+	return s.b.GitDiff(s.ctx, agent, path, orig, staged)
+}
+
+// GitDo is one of the git pane's writes (op: stage, unstage, discard,
+// commit, switch, fetch, pull, push, unlock); it returns the repo after.
+func (s *Service) GitDo(agent string, p control.GitDoParams) (control.GitStatus, error) {
+	return s.b.GitDo(s.ctx, agent, p)
+}

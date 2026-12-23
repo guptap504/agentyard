@@ -216,7 +216,7 @@ func (d *Daemon) control(ctx context.Context, host, method string, params, resul
 		return err
 	}
 	switch method {
-	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodKeys:
+	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodKeys, control.MethodGitStatus, control.MethodGitDiff:
 		// On every tab's change; an open file's stat, every second or two;
 		// and your keys, a few times a second while you type.
 		d.log.Debug("links: asking "+host+" to "+method, "host", host)
@@ -437,6 +437,8 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		return l.d.filesFromLink(ctx, host, p.Method, p.Params)
 	case control.MethodKeys:
 		return l.d.keysFromLink(p.Params)
+	case control.MethodGitStatus, control.MethodGitDiff, control.MethodGitDo:
+		return l.d.gitFromLink(ctx, host, p.Method, p.Params)
 	case control.MethodTabState:
 		var ap control.AgentParams
 		if err := json.Unmarshal(p.Params, &ap); err != nil {

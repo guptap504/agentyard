@@ -1,0 +1,81 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/wire"
+)
+
+// testGitOverTheLink is TestLinkedDaemons' part for the git pane: A reads
+// and writes y's repo on B over the link, and B refuses a write while y
+// is in a turn. y is up and idle on B; repo holds its folder.
+func testGitOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon, repo string) {
+	t.Helper()
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	os.WriteFile(global, []byte("[user]\n\tname = You\n\temail = you@example.invalid\n"), 0o600)
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	dir := filepath.Join(repo, "y")
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-qm", "base"}} {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "change.txt"), []byte("from you\n"), 0o644)
+
+	p := control.GitParams{Agent: "y@b"}
+	st, err := a.GitStatus(ctx, p)
+	if err != nil || !st.Repo || st.Branch != "main" || !st.Writable || len(st.Files) != 1 || st.Files[0].Path != "change.txt" {
+		t.Fatalf("y@b's repo from A: %+v %v", st, err)
+	}
+	d, err := a.GitDiff(ctx, control.GitDiffParams{GitParams: p, Path: "change.txt"})
+	if err != nil || d.Original != "" || d.Modified != "from you\n" {
+		t.Errorf("a diff over the link: %+v %v", d, err)
+	}
+
+	// y in a turn: B refuses the write, and says why.
+	raw, _ := json.Marshal(map[string]any{"prompt": "work"})
+	if _, err := b.Broker.Hook("y", wire.HookParams{Event: "UserPromptSubmit", Input: raw}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "y's repo read-only while it works", 10*time.Second, func() bool {
+		st, _ := a.GitStatus(ctx, p)
+		return !st.Writable && strings.Contains(st.Why, "may be using git")
+	})
+	if _, err := a.GitDo(ctx, control.GitDoParams{GitParams: p, Op: control.GitStage, Paths: []string{"change.txt"}}); err == nil || !strings.Contains(err.Error(), "wait until it's idle") {
+		t.Errorf("a stage while y works: %v", err)
+	}
+	if _, err := b.Broker.Hook("y", wire.HookParams{Event: "Stop", Input: json.RawMessage(`{}`)}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "y's repo writable once it's idle", 10*time.Second, func() bool {
+		st, _ := a.GitStatus(ctx, p)
+		return st.Writable
+	})
+
+	st, err = a.GitDo(ctx, control.GitDoParams{GitParams: p, Op: control.GitStage, Paths: []string{"change.txt"}})
+	if err != nil || len(st.Files) != 1 || st.Files[0].Index != "A" {
+		t.Fatalf("stage over the link: %+v %v", st, err)
+	}
+	if _, err := a.GitDo(ctx, control.GitDoParams{GitParams: p, Op: control.GitCommit, Message: "from A"}); err != nil {
+		t.Fatalf("commit over the link: %v", err)
+	}
+	out, _ := exec.Command("git", "-C", dir, "log", "-1", "--format=%an %s").Output()
+	if got := strings.TrimSpace(string(out)); got != "You from A" {
+		t.Errorf("the commit on B: %q", got)
+	}
+	// From the link, a project of B's only.
+	if _, err := b.gitFromLink(ctx, "a", control.MethodGitStatus, json.RawMessage(`{"agent":"x@a"}`)); err == nil {
+		t.Error("a git call from the link for another hop")
+	}
+}

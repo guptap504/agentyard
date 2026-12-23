@@ -97,3 +97,62 @@ func (b *uiBackend) Keys(ctx context.Context, agent string, ended bool) error {
 	}
 	return err
 }
+
+// gitter is a daemon connection with the git pane's calls.
+type gitter interface {
+	GitStatus(ctx context.Context, p control.GitParams) (control.GitStatus, error)
+	GitDiff(ctx context.Context, p control.GitDiffParams) (control.GitDiff, error)
+	GitDo(ctx context.Context, p control.GitDoParams) (control.GitStatus, error)
+}
+
+func (b *uiBackend) git(ctx context.Context, agent string) (gitter, control.GitParams, error) {
+	a, err := config.ParseAddress(agent)
+	if err != nil {
+		return nil, control.GitParams{}, err
+	}
+	src, err := b.src(ctx)
+	if err != nil {
+		return nil, control.GitParams{}, err
+	}
+	g, ok := src.(gitter)
+	if !ok {
+		return nil, control.GitParams{}, errors.New("this daemon has no git pane: agentyard daemon restart")
+	}
+	return g, control.GitParams{Host: a.Host, Agent: a.Name}, nil
+}
+
+// gitOlder says so for a daemon from before the git pane.
+func gitOlder(err error) error {
+	if err != nil && strings.Contains(err.Error(), "unknown method git_") {
+		return errors.New("the daemon is older than the app, so it has no git pane: agentyard daemon restart")
+	}
+	return err
+}
+
+func (b *uiBackend) GitStatus(ctx context.Context, agent string) (control.GitStatus, error) {
+	g, p, err := b.git(ctx, agent)
+	if err != nil {
+		return control.GitStatus{}, err
+	}
+	st, err := g.GitStatus(ctx, p)
+	return st, gitOlder(err)
+}
+
+func (b *uiBackend) GitDiff(ctx context.Context, agent, path, orig string, staged bool) (control.GitDiff, error) {
+	g, p, err := b.git(ctx, agent)
+	if err != nil {
+		return control.GitDiff{}, err
+	}
+	d, err := g.GitDiff(ctx, control.GitDiffParams{GitParams: p, Path: path, Orig: orig, Staged: staged})
+	return d, gitOlder(err)
+}
+
+func (b *uiBackend) GitDo(ctx context.Context, agent string, q control.GitDoParams) (control.GitStatus, error) {
+	g, p, err := b.git(ctx, agent)
+	if err != nil {
+		return control.GitStatus{}, err
+	}
+	q.GitParams = p
+	st, err := g.GitDo(ctx, q)
+	return st, gitOlder(err)
+}

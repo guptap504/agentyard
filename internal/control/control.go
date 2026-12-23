@@ -702,6 +702,8 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		return handleFiles(ctx, d, m.Method, m.DecodeParams)
 	case MethodKeys:
 		return handleKeys(ctx, d, m.DecodeParams)
+	case MethodGitStatus, MethodGitDiff, MethodGitDo:
+		return handleGitPane(ctx, d, m.Method, m.DecodeParams)
 	case MethodTabState, MethodForward:
 		return handlePorts(ctx, d, m.Method, m.DecodeParams)
 	case MethodMachine:

@@ -1,5 +1,7 @@
 package spec
 
+import "fmt"
+
 // TermEnv is the terminal every agent window and shell gets, whatever runs
 // it: unisolated, smolvm, gVisor or a dev container. Left to each tool,
 // they differ (docker exec -t says TERM=xterm, eight colours; smolvm and
@@ -16,10 +18,30 @@ func TermEnv(tz string) []string {
 	}
 }
 
-// guestEnv is TermEnv as flag pairs for an exec command line (-e K=V).
+// GitEnv is the git config every sandboxed agent's programs get, as
+// GIT_CONFIG_* (which wins over the repo's own config, as -c does):
+//   - safe.directory *: in a sandbox the folders can belong to another
+//     uid (root, in a shared container) than the agent's, and git would
+//     refuse them as dubiously owned;
+//   - core.checkStat minimal and core.trustctime false: the sandbox sees
+//     the folder's files with other owners than the host does (1000 or 0
+//     for your 501), so each side's git would rehash every file after the
+//     other's and rewrite the index. Only size and whole-second mtime are
+//     compared, as agentyard's own host git does (gitsafe).
+func GitEnv() []string {
+	kv := [][2]string{{"safe.directory", "*"}, {"core.checkStat", "minimal"}, {"core.trustctime", "false"}}
+	out := []string{fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(kv))}
+	for i, p := range kv {
+		out = append(out, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, p[0]), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, p[1]))
+	}
+	return out
+}
+
+// guestEnv is TermEnv and GitEnv as flag pairs for an exec command line
+// (-e K=V).
 func guestEnv(flag, tz string) []string {
 	var out []string
-	for _, kv := range TermEnv(tz) {
+	for _, kv := range append(TermEnv(tz), GitEnv()...) {
 		out = append(out, flag, kv)
 	}
 	return out

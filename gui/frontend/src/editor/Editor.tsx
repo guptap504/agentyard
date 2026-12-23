@@ -1,6 +1,7 @@
-// The editor tab's own chunk: a file tree of the project's folder, its
-// open files as tabs, CodeMirror on the one on screen, and a merge view
-// when a file you changed changed on disk too. Every read and write goes
+// The editor tab's own chunk: a file tree of the project's folder (or its
+// git changes, Changes.tsx), its open files as tabs, CodeMirror on the one
+// on screen, a merge view when a file you changed changed on disk too, and
+// a file's git diff. Every read and write goes
 // through the daemon (Svc.File*), which keeps paths inside the folder; the
 // agent needn't run.
 //
@@ -18,7 +19,7 @@ import { EditorState, Transaction, type ChangeSpec, type Extension } from "@code
 import { basicSetup } from "codemirror";
 import { indentWithTab } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
-import { ChevronDown, ChevronRight, File, Folder, FolderOpen, Link, Loader2, RefreshCw, TriangleExclamationPoint, X } from "lucide-react";
+import { ChevronDown, ChevronRight, File, Files, Folder, FolderOpen, GitBranch, Link, Loader2, RefreshCw, TriangleExclamationPoint, X } from "lucide-react";
 import { toast } from "sonner";
 import { Svc, errText, type FileEntry, type FileStat } from "@/lib/api";
 import { agent as agentOf, set as setStore, useStore } from "@/lib/store";
@@ -30,6 +31,7 @@ import { cn } from "@/lib/utils";
 import { isMac } from "@/lib/platform";
 import { editorTheme } from "./theme";
 import { languageOf } from "./languages";
+import { ChangesPanel, DiffView, changeCount, forgetGit, refreshGit, useGit, usePollGit, type DiffSel } from "./Changes";
 
 const POLL_MS = 1500;
 
@@ -62,6 +64,8 @@ interface Session {
   refused?: { path: string; why: string }; // a file that wasn't opened, and why
   dirs: Map<string, Dir>; // listed folders ("" = the project's)
   open: Set<string>; // expanded folders
+  side: "files" | "changes"; // what the left side shows
+  diff?: DiffSel; // a git diff on screen, in place of the open file
   v: number;
 }
 
@@ -72,7 +76,7 @@ const subs = new Set<() => void>();
 function session(agent: string): Session {
   let s = sessions.get(agent);
   if (!s) {
-    s = { agent, docs: [], active: "", dirs: new Map(), open: new Set(), v: 0 };
+    s = { agent, docs: [], active: "", dirs: new Map(), open: new Set(), side: "files", v: 0 };
     sessions.set(agent, s);
   }
   return s;
@@ -145,6 +149,7 @@ function extensions(agent: string, path: string, lang: Extension, crlf: boolean)
 }
 
 async function openFile(s: Session, path: string) {
+  s.diff = undefined;
   if (doc(s, path)) {
     s.active = path;
     s.refused = undefined;
@@ -335,6 +340,7 @@ setEditorHooks({
     const s = sessions.get(agent);
     if (!s) return;
     sessions.delete(agent);
+    forgetGit(agent);
     s.docs = [];
     bump(s);
   },
@@ -347,6 +353,9 @@ export default function Editor({ agent }: { agent: string }) {
   const a = useStore((st) => agentOf(agent, st));
   const host = useRef<HTMLDivElement>(null);
   const d = doc(s, s.active);
+  const g = useGit(agent);
+  usePollGit(agent);
+  const showDiff = !!s.diff;
 
   // The project's folder, listed when the editor first shows.
   useEffect(() => {
@@ -387,8 +396,8 @@ export default function Editor({ agent }: { agent: string }) {
   }, [agent, s.v]);
   useEffect(() => {
     const view = views.get(agent);
-    if (view && d && !d.conflict) requestAnimationFrame(() => view.focus());
-  }, [agent, s.active, !d?.conflict]);
+    if (view && d && !d.conflict && !s.diff) requestAnimationFrame(() => view.focus());
+  }, [agent, s.active, !d?.conflict, !s.diff]);
 
   // Watch the open files while the editor's on screen.
   useEffect(() => {
@@ -410,30 +419,63 @@ export default function Editor({ agent }: { agent: string }) {
   const folder = a?.path ?? "";
   return (
     <div className="absolute inset-0 flex min-h-0 bg-background">
-      <aside className="flex w-60 shrink-0 flex-col border-r border-border/60">
-        <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border/60 pr-1 pl-3">
-          <span className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground" title={folder}>
-            {folder ? folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : agent}
-          </span>
-          <Button variant="ghost" size="icon-xs" title="List the folders again" onClick={() => refresh(s)}>
-            <RefreshCw />
-          </Button>
+      <aside className="flex w-64 shrink-0 flex-col border-r border-border/60">
+        <div className="flex h-8 shrink-0 items-center gap-0.5 border-b border-border/60 px-1">
+          <SideTab on={s.side === "files"} title={folder || agent} onClick={() => ((s.side = "files"), bump(s))}>
+            <Files className="size-3.5 shrink-0" />
+            <span className="truncate">{folder ? folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : agent}</span>
+          </SideTab>
+          <SideTab on={s.side === "changes"} title="The folder's git changes" onClick={() => ((s.side = "changes"), bump(s), void refreshGit(agent))} data-side-changes>
+            <GitBranch className="size-3.5 shrink-0" />
+            Changes
+            {g.st?.repo && changeCount(g.st) > 0 && <span className="rounded bg-muted px-1 text-[10px] tabular-nums">{changeCount(g.st)}</span>}
+          </SideTab>
+          <span className="flex-1" />
+          {s.side === "files" && (
+            <Button variant="ghost" size="icon-xs" title="List the folders again" onClick={() => refresh(s)}>
+              <RefreshCw />
+            </Button>
+          )}
         </div>
-        <div className="min-h-0 flex-1 overflow-auto py-1 text-xs" data-editor-tree>
-          <Tree s={s} path="" depth={0} />
-        </div>
+        {s.side === "files" ? (
+          <div className="min-h-0 flex-1 overflow-auto py-1 text-xs" data-editor-tree>
+            <Tree s={s} path="" depth={0} />
+          </div>
+        ) : (
+          <ChangesPanel
+            agent={agent}
+            diff={s.diff}
+            onDiff={(x) => ((s.diff = x), bump(s))}
+            onOpen={(p) => void openFile(s, p)}
+          />
+        )}
       </aside>
       <main className="flex min-w-0 flex-1 flex-col">
         <FileTabs s={s} />
-        {d && <Banner s={s} d={d} />}
+        {d && !showDiff && <Banner s={s} d={d} />}
         <div className="relative min-h-0 flex-1">
-          <div ref={host} className={cn("absolute inset-0", (!d || d.conflict) && "invisible")} data-editor-view />
-          {d?.conflict && <Merge key={d.path + d.conflict.stat.mtime} s={s} d={d} />}
-          {!d && <Empty s={s} />}
+          <div ref={host} className={cn("absolute inset-0", (!d || d.conflict || showDiff) && "invisible")} data-editor-view />
+          {d?.conflict && !showDiff && <Merge key={d.path + d.conflict.stat.mtime} s={s} d={d} />}
+          {s.diff && <DiffView agent={agent} sel={s.diff} onClose={() => ((s.diff = undefined), bump(s))} onOpen={(p) => void openFile(s, p)} />}
+          {!d && !showDiff && <Empty s={s} />}
         </div>
-        <StatusBar d={d} />
+        <StatusBar d={showDiff ? undefined : d} />
       </main>
     </div>
+  );
+}
+
+function SideTab({ on, children, ...p }: { on: boolean; children: React.ReactNode } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      {...p}
+      className={cn(
+        "flex h-6 min-w-0 items-center gap-1.5 rounded px-1.5 text-xs",
+        on ? "bg-accent/70 font-medium text-foreground" : "text-muted-foreground hover:bg-accent/40 hover:text-foreground",
+      )}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -516,10 +558,10 @@ function FileTabs({ s }: { s: Session }) {
           key={d.path}
           className={cn(
             "group/ftab flex shrink-0 items-center gap-1 border-r border-border/60 pr-1 pl-3",
-            s.active === d.path ? "bg-accent/60 text-foreground" : "text-muted-foreground hover:bg-accent/30 hover:text-foreground",
+            s.active === d.path && !s.diff ? "bg-accent/60 text-foreground" : "text-muted-foreground hover:bg-accent/30 hover:text-foreground",
           )}
         >
-          <button className="flex h-full items-center gap-1.5" title={d.path} onClick={() => ((s.active = d.path), (s.refused = undefined), bump(s))} onAuxClick={(e) => e.button === 1 && closeDoc(s, d.path)}>
+          <button className="flex h-full items-center gap-1.5" title={d.path} onClick={() => ((s.active = d.path), (s.refused = undefined), (s.diff = undefined), bump(s))} onAuxClick={(e) => e.button === 1 && closeDoc(s, d.path)}>
             {tabName(s, d.path)}
             {d.conflict && <TriangleExclamationPoint className="size-3 text-amber-300" />}
           </button>

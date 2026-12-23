@@ -5,7 +5,6 @@
 package checkpoint
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,8 +13,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/guptap504/agentyard/internal/gitenv"
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/gitsafe"
 )
 
 // RefPrefix is where checkpoints live.
@@ -90,15 +88,7 @@ func snapshot(ctx context.Context, dir string) (tree, head string, err error) {
 }
 
 func git(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	full := append(append([]string{"-C", dir}, safeConfig(ctx, dir)...), args...)
-	cmd := proc.CommandContext(ctx, "git", full...)
-	cmd.Env = append(append(gitenv.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(errb.String()))
-	}
-	return strings.TrimSpace(out.String()), nil
+	return gitsafe.Run(ctx, dir, env, args...)
 }
 
 // HasBranch reports whether dir's repo has the branch (run with the

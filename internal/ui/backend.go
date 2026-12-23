@@ -62,6 +62,14 @@ type Backend interface {
 	FileRead(ctx context.Context, agent, path string) (control.FileContent, error)
 	FileWrite(ctx context.Context, agent, path, content string, base *control.FileStat) (control.FileWritten, error)
 	FileStat(ctx context.Context, agent, path string) (control.FileStat, error)
+	// GitStatus, GitDiff and GitDo are the git pane's: a project's repo,
+	// through the daemon (git on the machine its folder is on, over the
+	// link for another), never git in its sandbox. GitDo is one write
+	// (control.GitStage and the rest), refused while the agent isn't idle;
+	// it returns the repo after it.
+	GitStatus(ctx context.Context, agent string) (control.GitStatus, error)
+	GitDiff(ctx context.Context, agent, path, orig string, staged bool) (control.GitDiff, error)
+	GitDo(ctx context.Context, agent string, p control.GitDoParams) (control.GitStatus, error)
 	// Keys says you typed in an agent's own window; ended: the last key
 	// sent or cleared its input (Enter, Ctrl-C). It's how agentyard knows
 	// you're at the pane and what you left unsent, without reading the

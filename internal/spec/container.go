@@ -236,7 +236,9 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 	cenv["USER"] = "agent"
 	if c.Shared {
 		// The folders are this user's, which is root inside: git would
-		// call them dubiously owned.
+		// call them dubiously owned. (Every exec adds GitEnv, this
+		// included; it's kept out of the rest of the sandbox's env, whose
+		// change would recreate sandboxes.)
 		cenv["GIT_CONFIG_COUNT"], cenv["GIT_CONFIG_KEY_0"], cenv["GIT_CONFIG_VALUE_0"] = "1", "safe.directory", "*"
 	}
 

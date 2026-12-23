@@ -283,8 +283,8 @@ projects:
 	if strings.Count(create, "api.anthropic.com --allow-host") != 1 {
 		t.Errorf("egress not deduplicated: %s", create)
 	}
-	if got := be.Rex.NewSession.String(); got != "rex new backend --window agent --json -- smolvm machine exec -it -u agent -e TERM=xterm-256color -e COLORTERM=truecolor -e TERM_PROGRAM=rex -e LANG=C.UTF-8 -e TZ=Asia/Kolkata --name backend-agent -- "+
-		"/opt/agentyard/agentyard guest launch --login-env --report /state/login-env.json --keep CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC,CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL,CLAUDE_CONFIG_DIR,DISABLE_AUTOUPDATER,ENABLE_CLAUDEAI_MCP_SERVERS,GIT_AUTHOR_EMAIL,GIT_AUTHOR_NAME,GIT_COMMITTER_EMAIL,GIT_COMMITTER_NAME,USER --replace /state/harness.pid "+
+	if got := be.Rex.NewSession.String(); got != "rex new backend --window agent --json -- smolvm machine exec -it -u agent -e TERM=xterm-256color -e COLORTERM=truecolor -e TERM_PROGRAM=rex -e LANG=C.UTF-8 -e TZ=Asia/Kolkata -e GIT_CONFIG_COUNT=3 -e GIT_CONFIG_KEY_0=safe.directory -e 'GIT_CONFIG_VALUE_0=*' -e GIT_CONFIG_KEY_1=core.checkStat -e GIT_CONFIG_VALUE_1=minimal -e GIT_CONFIG_KEY_2=core.trustctime -e GIT_CONFIG_VALUE_2=false --name backend-agent -- "+
+		"/opt/agentyard/agentyard guest launch --login-env --report /state/login-env.json --keep CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC,CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL,CLAUDE_CONFIG_DIR,DISABLE_AUTOUPDATER,ENABLE_CLAUDEAI_MCP_SERVERS,GIT_AUTHOR_EMAIL,GIT_AUTHOR_NAME,GIT_COMMITTER_EMAIL,GIT_COMMITTER_NAME,GIT_CONFIG_COUNT,GIT_CONFIG_KEY_0,GIT_CONFIG_KEY_1,GIT_CONFIG_KEY_2,GIT_CONFIG_VALUE_0,GIT_CONFIG_VALUE_1,GIT_CONFIG_VALUE_2,USER --replace /state/harness.pid "+
 		"-- claude --model opus --permission-mode bypassPermissions --continue '<envelope>'" {
 		t.Errorf("rex = %s", got)
 	}

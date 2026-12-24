@@ -449,6 +449,8 @@ type HarnessLogin struct {
 	Detail  string `json:"detail,omitempty"`
 	// More, with no login, is where it was looked for: paths and errors.
 	More string `json:"more,omitempty"`
+	// Optional is harness.HostLogin.Optional: the models that may need none.
+	Optional []string `json:"optional,omitempty"`
 }
 
 // RepoAsker is a daemon that starts nothing a project's repo spec

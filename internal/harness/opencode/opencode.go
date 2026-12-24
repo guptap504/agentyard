@@ -399,6 +399,9 @@ func planAuth(in harness.Input) authPlan {
 			pl.prov, pl.known = providerByID(m.AuthMethod)
 		} else {
 			pl.prov, pl.known = Providers[0], true
+			if none(logins, listed, lerr) {
+				pl.prov, _ = providerByID(freeProvider)
+			}
 		}
 	}
 	if !pl.known {
@@ -407,6 +410,11 @@ func planAuth(in harness.Input) authPlan {
 		return pl
 	}
 	m, ok := pickLogin(logins, pl.prov.ID)
+	if (!ok || m.Fields["unusable"] != nil) && pl.prov.ID == freeProvider && harness.OptionalFor(optional, in.Model) && listed && (lerr == nil || harness.IsMissing(lerr)) {
+		pl.mode = harness.AuthLogin
+		pl.note = "this machine's OpenCode has no " + pl.prov.Label + " login an agent can reuse: OpenCode's free models work without one; for the others sign in with opencode auth login on this machine, or inside the agent (/connect in its window)"
+		return pl
+	}
 	if listed && lerr == nil {
 		if !ok {
 			pl.warn = fmt.Sprintf("the host's OpenCode has no %s login to reuse (%s): sign in with opencode auth login on this machine, or set an api_key (or mode: login)", pl.prov.Label, haveMeta(logins))
@@ -431,6 +439,28 @@ func planAuth(in harness.Input) authPlan {
 	}
 	return pl
 }
+
+// none reports whether the host's OpenCode has no login an agent can use.
+func none(logins []harness.LoginMeta, listed bool, err error) bool {
+	_, ok := pickLogin(logins, "")
+	return listed && !ok && (err == nil || harness.IsMissing(err))
+}
+
+// OpenCode's free models are its own provider's with no input price (its
+// own rule, so its list is never agentyard's business). They need no login,
+// and their service refuses them ("Free usage limit reached") to any client
+// whose TLS isn't OpenCode's: through a proxy that opens it, always. So
+// agentyard's plugin sends them itself, from the agent's OpenCode, through
+// a tunnel nobody opens, as a signed-out OpenCode would: no credential,
+// real or placeholder. The provider's paid models keep the swap.
+const (
+	freeProvider = "opencode"
+	freeHost     = "opencode.ai"
+)
+
+// optional: which of the provider's models are free is OpenCode's to say.
+// (Go's, opencode-go/, need its plan.)
+var optional = []string{freeProvider + "/"}
 
 // TokenFile is the projected host login's token, under <home>/secrets:
 // one per provider (account), <TokenFile>.<provider>.
@@ -623,7 +653,7 @@ func render(in harness.Input, host string, pl authPlan) ([]harness.File, error) 
 	if in.Isolation == harness.IsolationNone {
 		home = host
 	}
-	plugin, err := Plugin(in.HookExe, joinHome(in, home, LoginRel), joinHome(in, home, "data/opencode/opencode.db"), ModelID(in.Model))
+	plugin, err := Plugin(in.HookExe, joinHome(in, home, LoginRel), joinHome(in, home, "data/opencode/opencode.db"), ModelID(in.Model), in.UnopenedProxy)
 	if err != nil {
 		return nil, err
 	}

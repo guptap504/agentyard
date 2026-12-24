@@ -105,6 +105,12 @@ func (d *Daemon) agentNeed(ctx context.Context, s *spec.Spec, p *spec.Plan, remo
 	}
 	src, probe := d.srcs[s.Harness], false
 	switch {
+	case p.AuthMode == spec.AuthLogin && s.Auth.Mode == spec.AuthReuse && h.NoLogin(s.Model):
+		// It starts signed out, on a model that needs no login, or one that
+		// its harness says does.
+		if s.Model == "" || h.Own != nil && h.Own(state) || !d.needsLogin(ctx, a, s.Model) {
+			return nil, nil
+		}
 	case p.AuthMode == harness.AuthHost:
 		src, probe = d.here(a), true
 	case reuses:
@@ -130,6 +136,19 @@ func (d *Daemon) agentNeed(ctx context.Context, s *spec.Spec, p *spec.Plan, remo
 		n.AgentHow, n.AgentWhy = in.How, in.Why
 	}
 	return n, nil
+}
+
+// needsLogin reports whether a's harness, asked for the models it can use
+// as it's signed in here, leaves out model. One that isn't installed here,
+// or can't say, doesn't hold a start up.
+func (d *Daemon) needsLogin(ctx context.Context, a harness.Adapter, model string) bool {
+	if a.Info().ListModels == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	ms, err := setup.ListModels(ctx, setup.Options{Home: d.o.Dir, User: d.o.UserHome}, a.Info().Name)
+	return err == nil && !slices.ContainsFunc(ms, func(m harness.Model) bool { return m.ID == model })
 }
 
 func isolationOf(p *spec.Plan) string {
@@ -239,7 +258,7 @@ func CommandLine(argv []string) string {
 // sign-in screen, as it logs in itself and hasn't yet.
 func (d *Daemon) AtSignIn(ctx context.Context, s *spec.Spec, p *spec.Plan) bool {
 	a, ok := harness.Get(s.Harness)
-	if !ok || a.Auth().Host == nil || p.AuthMode != spec.AuthLogin {
+	if !ok || a.Auth().Host == nil || p.AuthMode != spec.AuthLogin || a.Auth().Host.NoLogin(s.Model) {
 		return false
 	}
 	if own := a.Auth().Host.Own; own != nil {

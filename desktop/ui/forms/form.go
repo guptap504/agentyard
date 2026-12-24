@@ -239,7 +239,7 @@ func (f *Form) spot(of any, el ui.Element) {
 // it's on, and what there it's about, as in spots. It's followed.
 func (f *Form) problem() (tab int, at any, why string) {
 	m := f.Machine.Get()
-	if NeedsLogin(m, f.Harness.Get(), f.Auth.Get(), f.Machine.Loaded()) {
+	if NeedsLogin(m, f.Harness.Get(), f.Model.Get(), f.Auth.Get(), f.Machine.Loaded()) {
 		return TabIsolation, f.Auth, "Choose how it logs in first."
 	}
 	if f.keyProblem() != "" {
@@ -330,7 +330,7 @@ type Options struct {
 func (f *Form) Tabs(o Options) {
 	f.Machine.Follow()
 	attention := func() bool {
-		return f.keyProblem() != "" || NeedsLogin(f.Machine.Get(), f.Harness.Get(), f.Auth.Get(), f.Machine.Loaded())
+		return f.keyProblem() != "" || NeedsLogin(f.Machine.Get(), f.Harness.Get(), f.Model.Get(), f.Auth.Get(), f.Machine.Loaded())
 	}
 	at := func(tab int, also func() bool) func() bool {
 		return func() bool { t, _, why := f.problem(); return why != "" && t == tab || also != nil && also() }
@@ -368,7 +368,7 @@ func (f *Form) Contained(why, folder string) { f.bounds(why, folder, true) }
 func (f *Form) bounds(hint, folder string, contained bool) {
 	section(icon.Isolation, "Isolation", hint, nil, func() { f.isolation(folder, contained) })
 	f.loginAt = section(icon.Credentials, "Login", "How the agent signs in to its model, whatever its isolation.", func() bool {
-		return NeedsLogin(f.Machine.Get(), f.Harness.Get(), f.Auth.Get(), f.Machine.Loaded())
+		return NeedsLogin(f.Machine.Get(), f.Harness.Get(), f.Model.Get(), f.Auth.Get(), f.Machine.Loaded())
 	}, func() { f.login(true) })
 }
 
@@ -395,8 +395,8 @@ func (f *Form) Summary() {
 			if f.Isolation.Get() == "" {
 				name += " (automatic)"
 			}
-			login, warn := "Login: "+LoginSource(m, f.Harness.Get(), f.Auth.Get()), s.Palette.TextMuted
-			if NeedsLogin(m, f.Harness.Get(), f.Auth.Get(), true) {
+			login, warn := "Login: "+LoginSource(m, f.Harness.Get(), f.Model.Get(), f.Auth.Get()), s.Palette.TextMuted
+			if NeedsLogin(m, f.Harness.Get(), f.Model.Get(), f.Auth.Get(), true) {
 				login, warn = "Login: none found, choose one", kit.Amber
 			}
 			ui.Column().Style(kit.Grow, s.Gap(4)).Children(func() {

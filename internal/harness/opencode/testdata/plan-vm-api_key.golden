@@ -60,6 +60,10 @@ const DB = "/state/opencode/data/opencode/opencode.db"
 const LABEL = "agentyard"
 const METHOD = "agentyard-host-login"
 const MODEL = ""
+const UNOPENED = "http://unopened.for.vm"
+const UNOPENED_USER = "agentyard-unopened"
+const FREE = "opencode"
+const FREE_HOST = "opencode.ai"
 
 --- /ay/state/web/opencode/config/AGENTS.md (owned; the spec's instructions (the repo's own AGENTS.md is still read))
 Be brief.

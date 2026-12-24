@@ -42,6 +42,9 @@ func TestConfigureGolden(t *testing.T) {
 				in := input(t, iso)
 				in.StateDir = "/ay/state/web"
 				in.Auth.Mode = mode
+				if iso != harness.IsolationNone {
+					in.UnopenedProxy = "http://unopened.for." + iso
+				}
 				if mode == harness.AuthAPIKey {
 					in.Auth.APIKey = "keychain:anthropic"
 				}
@@ -151,6 +154,25 @@ func TestProviders(t *testing.T) {
 	if c.AuthMode != harness.AuthReuse || len(c.Credentials) != 1 || c.Credentials[0].Account != "opencode" || !slices.Equal(c.Egress, []string{"opencode.ai", "models.dev"}) || len(c.Warnings) != 0 {
 		t.Errorf("opencode-go: %s %q %q %+v %v", c.AuthMode, c.AuthNote, c.Warnings, c.Credentials, c.Egress)
 	}
+	// No login at all: OpenCode's free models need none, so the agent
+	// starts signed out, at any isolation, rather than being refused.
+	in.Auth.HostLogins = func() ([]harness.LoginMeta, error) { return nil, harness.ErrNoLogin }
+	for _, model := range []string{"", "opencode/any-model"} {
+		in.Model = model
+		c, _ = Adapter{}.Configure(in)
+		if c.AuthMode != harness.AuthLogin || len(c.Credentials) != 0 || len(c.Warnings) != 0 || !strings.Contains(c.AuthNote, "free models work without one") || !slices.Contains(c.Egress, "opencode.ai") {
+			t.Errorf("no login, model %q: %s %q %q %+v %v", model, c.AuthMode, c.AuthNote, c.Warnings, c.Credentials, c.Egress)
+		}
+	}
+	in.Model = "groq/llama" // needs one
+	if c, _ = (Adapter{}).Configure(in); c.AuthMode != harness.AuthReuse || len(c.Credentials) != 1 {
+		t.Errorf("no login, groq: %s %+v", c.AuthMode, c.Credentials)
+	}
+	in.Auth.HostLogins = func() ([]harness.LoginMeta, error) { return nil, errors.New("locked") }
+	in.Model = "opencode/any-model"
+	if c, _ = (Adapter{}).Configure(in); c.AuthMode != harness.AuthReuse {
+		t.Errorf("a store that couldn't be read passed for one with no login: %s", c.AuthMode)
+	}
 	in.Auth.HostLogins = logins
 	in.Model = "someone/x"
 	c, _ = Adapter{}.Configure(in)
@@ -219,13 +241,13 @@ func TestPlugin(t *testing.T) {
 		`'/o/it'\''s/agentyard'`:      `["/o/it's/agentyard","guest","hook","--harness","opencode"]`,
 		"C:/Users/me/agentyard.exe":   `["C:/Users/me/agentyard.exe","guest","hook","--harness","opencode"]`,
 	} {
-		js, err := Plugin(exe, "/state/opencode/"+LoginRel, "/state/opencode/data/opencode/opencode.db", "a/b")
+		js, err := Plugin(exe, "/state/opencode/"+LoginRel, "/state/opencode/data/opencode/opencode.db", "a/b", "")
 		if err != nil || !strings.Contains(js, "const HOOK = "+want+"\n") ||
 			!strings.Contains(js, `const LOGIN = "/state/opencode/config/agentyard-login.json"`) || !strings.Contains(js, `const LABEL = "agentyard"`) || strings.Contains(js, "__") {
 			t.Errorf("%s: %v\n%.400s", exe, err, js)
 		}
 	}
-	js, _ := Plugin("agentyard", "l", "d", "a/b")
+	js, _ := Plugin("agentyard", "l", "d", "a/b", "")
 	for _, ev := range PluginEvents {
 		if !strings.Contains(js, `"`+ev+`"`) {
 			t.Errorf("the plugin never reports %s", ev)

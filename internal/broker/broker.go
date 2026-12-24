@@ -531,6 +531,9 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 			startErr = "no SessionStart; its window shows: " + a.launchErr
 		}
 	}
+	if st == state.Error && why == state.ReasonNone && startErr == "" {
+		startErr = a.harnessErr
+	}
 	l := registry.Live{State: st, StateReason: why, Inbox: a.inbox(), StartError: startErr}
 	if stale, known := a.stale(); st != state.Stopped && known {
 		l.Stale = &stale

@@ -331,7 +331,9 @@ func (m *Machine) StartLate(now time.Time) bool {
 //     dialog fires no hook); or the hook says blocked and OSC says working →
 //     working (after an approval no hook fires until the tool finishes);
 //     or the hooks say blocked while the status still says working, as
-//     Claude's does for about 6 s after a prompt opens → blocked.
+//     Claude's does for about 6 s after a prompt opens → blocked; or the
+//     status says error, the newest word there is → error (Copilot's turn
+//     that its service refused fires no hook that ends it).
 //  9. Any other disagreement → unknown (hold).
 func (m *Machine) State(now time.Time) State {
 	s, _ := m.eval(now)
@@ -392,6 +394,8 @@ func (m *Machine) combine(now time.Time) State {
 			return Idle
 		case h == Blocked && o == Working:
 			return Working
+		case o == Error:
+			return Error
 		}
 	}
 	if m.oscBlocks && o == Blocked && (h == Working || h == Waiting || h == Idle) && !m.hookSince.After(m.oscSince) {

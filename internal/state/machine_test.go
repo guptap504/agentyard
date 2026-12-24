@@ -136,6 +136,9 @@ func TestStateRules(t *testing.T) {
 		{"Stop before OSC done, within window", []step{start, {10, osc("working")}, prompt(15), stopped(1000)}, 1005, Idle},
 		{"Stop then OSC done", []step{start, {10, osc("working")}, prompt(15), stopped(1000), {1010, osc("done")}}, 5000, Idle},
 		{"Esc on a dialog: no hook, OSC idle", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}, {25, osc("blocked")}, {3000, osc("idle")}}, 3300, Idle},
+		{"status error mid-turn with no hook", []step{start, {5, osc("working")}, prompt(10), {3000, osc("error")}}, 9000, Error},
+		{"status error with no prompt hook at all", []step{start, {5, osc("idle")}, {3000, osc("error")}}, 9000, Error},
+		{"next prompt clears a status error", []step{start, prompt(10), {3000, osc("error")}, prompt(9000), {9010, osc("working")}}, 12000, Working},
 		{"Esc mid-turn with no hook", []step{start, {5, osc("working")}, prompt(10), {3000, osc("idle")}}, 3300, Idle},
 		// Claude's status says blocked only ~6 s after PermissionRequest
 		// (seen live: "blocked", then "unknown" 0.3 s in, then "blocked"

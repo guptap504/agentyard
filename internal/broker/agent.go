@@ -37,7 +37,10 @@ type agent struct {
 	// removed: its project left mesh.yaml while it ran. It runs on until
 	// stopped, gets no new tasks, and is forgotten once stopped.
 	removed bool
-	specErr string // the current spec doesn't resolve (a broken .agentyard.yaml); want is the last good one
+	// harnessErr is what its harness last said went wrong (its service
+	// refused it, a limit reached), until the next prompt.
+	harnessErr string
+	specErr    string // the current spec doesn't resolve (a broken .agentyard.yaml); want is the last good one
 
 	block     driver.Block // the agent's Rex block; ID "" when none
 	watching  string       // the Rex session ID we follow

@@ -86,7 +86,9 @@ type Live struct {
 	Trace       *string      `json:"trace,omitempty"`
 	UpdatedAt   *time.Time   `json:"updated_at,omitempty"`
 	// StartError is why the last start failed, while the agent waits for
-	// that to be fixed (state error, reason start_failed or no_disk_space).
+	// that to be fixed (state error, reason start_failed or no_disk_space);
+	// or, for one that's up (state error, no reason), what its harness said
+	// went wrong in its last turn, such as a limit reached.
 	StartError string `json:"start_error,omitempty"`
 	// Changes and NewVM: see Card.
 	Changes []string `json:"changes,omitempty"`

@@ -220,6 +220,8 @@ func (b *Broker) stateEvent(a *agent, old, l registry.Live, starting bool, now t
 	case state.Unknown, state.Error:
 		if l.StateReason != "" {
 			msg += " (" + string(l.StateReason) + ")"
+		} else if a.harnessErr != "" {
+			msg += ": " + a.harnessErr
 		}
 	}
 	detail := map[string]any{progress.DetailState: string(l.State)}

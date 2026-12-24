@@ -92,11 +92,16 @@ func labelOf(s *Scene, e Element) string {
 	return ""
 }
 
+// bounds is the box around els. One too far away to be shown doesn't count:
+// what's drawn next to it would be as far.
 func bounds(els []Element) (minX, minY, maxX, maxY float64, ok bool) {
 	minX, minY, maxX, maxY = math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
 	for _, e := range els {
 		x, y := e.num("x"), e.num("y")
 		w, h := e.num("width"), e.num("height")
+		if max(math.Abs(x), math.Abs(y), math.Abs(w), math.Abs(h)) > farthest {
+			continue
+		}
 		if e.Type() == "arrow" || e.Type() == "line" || e.Type() == "freedraw" {
 			for _, p := range points(e) {
 				minX, minY, maxX, maxY = min(minX, x+p[0]), min(minY, y+p[1]), max(maxX, x+p[0]), max(maxY, y+p[1])

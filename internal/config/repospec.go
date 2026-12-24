@@ -3,9 +3,9 @@ package config
 import (
 	"errors"
 	"io/fs"
-	"os"
 	"path/filepath"
 
+	"github.com/guptap504/agentyard/internal/projectfs"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -21,7 +21,7 @@ type RepoSpec struct {
 // messages.
 func LoadRepoSpec(dir, home string) (*RepoSpec, error) {
 	path := filepath.Join(dir, SpecFileName)
-	data, err := os.ReadFile(path)
+	data, err := projectfs.ReadSmall(dir, SpecFileName, 1<<20)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

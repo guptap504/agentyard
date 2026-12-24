@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/gitenv"
@@ -177,9 +178,18 @@ func Run(ctx context.Context, dir string, env []string, args ...string) (string,
 	return strings.TrimSpace(string(out)), err
 }
 
+// longest is how long a git may take whose caller set no end: one waits for
+// good on a .gitignore (or index, or HEAD) that is a named pipe.
+var longest = 10 * time.Minute
+
 // Output is Run with stdout untrimmed, and extra -c arguments after ours
 // (they win: the user's own config, see Trusted).
 func Output(ctx context.Context, dir string, env, extra []string, args ...string) ([]byte, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, longest)
+		defer cancel()
+	}
 	es, err := entries(ctx, dir)
 	if err != nil {
 		return nil, err

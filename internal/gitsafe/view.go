@@ -11,6 +11,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/gitenv"
 	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/projectfs"
 )
 
 // view is how one git run sees a repo. The agent can rewrite .git/config at
@@ -104,7 +105,7 @@ func belongs(top, gitDir, common string, es []entry) bool {
 		return same(common, gitDir)
 	}
 	if !same(common, gitDir) {
-		b, err := os.ReadFile(filepath.Join(gitDir, "gitdir"))
+		b, err := projectfs.ReadSmallAt(filepath.Join(gitDir, "gitdir"), 64<<10)
 		if err != nil || !same(filepath.Dir(filepath.Dir(gitDir)), common) {
 			return false
 		}

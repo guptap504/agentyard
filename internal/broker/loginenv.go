@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/projectfs"
 	"github.com/guptap504/agentyard/internal/spec"
 )
 
@@ -19,7 +20,7 @@ func (b *Broker) loginEnvNote(a *agent) {
 		return
 	}
 	path := filepath.Join(a.spec.StateDir(b.cfg.Dir), spec.LoginEnvReport)
-	raw, err := os.ReadFile(path)
+	raw, err := projectfs.ReadSmall(filepath.Dir(path), filepath.Base(path), 64<<10) // the agent can write there
 	if err != nil {
 		return // no report: Windows, or a launch from before it had one
 	}

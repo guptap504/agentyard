@@ -544,6 +544,19 @@ func TestTabsChangedCue(t *testing.T) {
 	if n := cues("frontend"); n != 0 {
 		t.Errorf("frontend: %d cues", n)
 	}
+
+	// Each new subscription cues once: after a Rex restart the agent's new
+	// window can come before it, with no event.
+	h.b.mu.Lock()
+	a := h.b.agents["backend"]
+	session := a.watching
+	a.watching = ""
+	h.b.mu.Unlock()
+	h.b.watch(a, session)
+	h.advance(time.Second)
+	if n := cues("backend"); n != 1 {
+		t.Errorf("a new subscription: %d cues", n)
+	}
 }
 
 // eagerClock runs the next n functions scheduled for now as soon as

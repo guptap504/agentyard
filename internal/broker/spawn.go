@@ -596,6 +596,9 @@ func (b *Broker) watch(a *agent, sessionID string) {
 		return
 	}
 	a.stopWatch = stop
+	// A window that came before the subscription (the agent's own, after a
+	// Rex restart) has no event.
+	b.tabsChanged(sessionID)
 	// What its tabs show already: the events say only what changes.
 	b.clk.AfterFunc(0, func() { b.seedTabs(a, sessionID) })
 }

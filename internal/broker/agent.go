@@ -40,7 +40,10 @@ type agent struct {
 	// harnessErr is what its harness last said went wrong (its service
 	// refused it, a limit reached), until the next prompt.
 	harnessErr string
-	specErr    string // the current spec doesn't resolve (a broken .agentyard.yaml); want is the last good one
+	// errSince is when it was first seen in a failed turn's error, for its
+	// task (turnFailed); zero otherwise.
+	errSince time.Time
+	specErr  string // the current spec doesn't resolve (a broken .agentyard.yaml); want is the last good one
 
 	block     driver.Block // the agent's Rex block; ID "" when none
 	watching  string       // the Rex session ID we follow

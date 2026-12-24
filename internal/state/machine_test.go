@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/harness"
 )
 
 var t0 = time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
@@ -308,5 +310,47 @@ func TestStartLate(t *testing.T) {
 	m.Apply(hk("SessionStart", `{"source":"startup"}`)(at(18000)))
 	if m.StartLate(at(18001)) || m.State(at(18001)) == Error {
 		t.Errorf("after a late SessionStart: %s, late %v", m.State(at(18001)), m.StartLate(at(18001)))
+	}
+}
+
+// A failed model request is an error only once the harness has stopped
+// asking: its status goes idle with no turn end. A request that fails
+// beside a turn, or before one that goes on, isn't.
+func TestRequestFailed(t *testing.T) {
+	at := func(s float64) time.Time { return time.Unix(1000, 0).Add(time.Duration(s * float64(time.Second))) }
+	ev := func(k harness.EventKind, s float64) Signal {
+		return Event{harness.Event{Kind: k, Name: string(k)}, at(s)}
+	}
+	osc := func(st string, s float64) Signal { return OSC{State: st, At: at(s)} }
+	start := []Signal{ev(harness.SessionStart, 0), osc("idle", 0), ev(harness.PromptSubmitted, 10), osc("working", 10.2)}
+	for name, c := range map[string]struct {
+		sigs []Signal
+		want State
+	}{
+		"gave up":                 {[]Signal{ev(harness.RequestFailed, 11), osc("idle", 11.1)}, Error},
+		"asks again":              {[]Signal{ev(harness.RequestFailed, 11), ev(harness.RequestFailed, 13)}, Working},
+		"went on":                 {[]Signal{ev(harness.RequestFailed, 11), ev(harness.ToolStart, 12), osc("idle", 13)}, Idle},
+		"answered":                {[]Signal{ev(harness.RequestFailed, 11), ev(harness.TurnEnd, 12), osc("idle", 12.1)}, Idle},
+		"interrupted":             {[]Signal{ev(harness.RequestFailed, 11), ev(harness.Interrupted, 12), osc("idle", 12.1)}, Idle},
+		"after the turn":          {[]Signal{ev(harness.TurnEnd, 11), osc("idle", 11.1), ev(harness.RequestFailed, 12)}, Idle},
+		"a subagent's":            {[]Signal{Event{harness.Event{Kind: harness.RequestFailed, Subagent: true}, at(11)}}, Working},
+		"the next prompt":         {[]Signal{ev(harness.RequestFailed, 11), osc("idle", 11.1), ev(harness.PromptSubmitted, 20), osc("working", 20.1)}, Working},
+		"other events in between": {[]Signal{ev(harness.RequestFailed, 11), ev(harness.Other, 11.05), osc("idle", 11.1)}, Error},
+	} {
+		m := New()
+		for _, s := range append(append([]Signal(nil), start...), c.sigs...) {
+			m.Apply(s)
+		}
+		if got := m.State(at(60)); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+	// Too quick for the status ever to say working.
+	m := New()
+	for _, s := range []Signal{start[0], start[1], start[2], ev(harness.RequestFailed, 10.1)} {
+		m.Apply(s)
+	}
+	if got := m.State(at(20)); got != Error {
+		t.Errorf("a quick one: %s", got)
 	}
 }

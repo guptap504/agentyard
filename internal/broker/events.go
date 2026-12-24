@@ -83,6 +83,11 @@ func (b *Broker) noteHold(a *agent, d *delivery, act action, why string, st stat
 			msg += " on background tasks; it's typed in once they're done"
 		case state.Blocked:
 			msg += " (a dialog or prompt is up); it's typed in once that's answered"
+		case state.Error:
+			if a.harnessErr != "" {
+				msg += " (" + a.harnessErr + ")"
+			}
+			msg += "; it's typed in once a prompt of yours goes through in its window (agentyard open " + a.addr + ")"
 		case state.Stopped:
 			if f := a.startBlocked(); f != nil {
 				msg += "; it can't start: " + f.short

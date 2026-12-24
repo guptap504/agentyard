@@ -480,6 +480,9 @@ func (b *Broker) publish() {
 	now := b.clk.Now()
 	for _, a := range b.agentList() {
 		l := b.liveOf(a, now)
+		if b.turnFailed(a, l, now) {
+			l = b.liveOf(a, now) // its task closed
+		}
 		starting := a.ready != nil || a.spawning // its start reports these changes
 		if a.ready != nil {
 			task := ""

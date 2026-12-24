@@ -798,6 +798,10 @@ const (
 	Interrupted EventKind = "interrupted"
 	SessionEnd  EventKind = "session_end"
 	Error       EventKind = "error" // the turn failed
+	// RequestFailed: a request to the model failed (Error says why), and
+	// the harness may ask again. For one that says nothing when it gives
+	// up: idle after it, with no other event, is a failed turn.
+	RequestFailed EventKind = "request_failed"
 	// Other changes no state, but proves the harness is running.
 	Other EventKind = "other"
 )

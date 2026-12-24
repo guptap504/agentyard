@@ -20,7 +20,7 @@ import (
 
 // HookEvents are the Codex hooks agentyard registers (Codex 0.179). There
 // is no hook at launch: SessionStart fires with the first prompt.
-var HookEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "Interrupt", "SessionEnd"}
+var HookEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PostModelRequest", "Stop", "Interrupt", "SessionEnd"}
 
 // hookTimeout is each hook's timeout in seconds, as hooks.json says it
 // (and its trust hash hashes it). SessionEnd and Interrupt allow at most

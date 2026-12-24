@@ -522,6 +522,10 @@ func TestWatchProject(t *testing.T) {
 		t.Error("a change in the folder wasn't said")
 	}
 	stop()
+	r.sys.FolderChanged() // before the watch has ended
+	if c.get() != 2 {
+		t.Error("a change was said after the stop")
+	}
 
 	// On another machine: never this machine's folder, even one that's here.
 	var far counter

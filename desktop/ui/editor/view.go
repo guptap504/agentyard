@@ -33,7 +33,13 @@ func (x *session) view() {
 	// folders and git.
 	ui.Watch(x.onScreen, func(on, _ bool) {
 		if on {
-			ui.OnCleanup(x.a.Core.WatchProject(x.agent, func() { x.a.Post(x.changed) }))
+			ui.OnCleanup(x.a.Core.WatchProject(x.agent, func() {
+				x.a.Post(func() {
+					if ui.Untrack(x.onScreen) { // it may have gone since
+						x.changed()
+					}
+				})
+			}))
 		}
 	})
 	// Nothing in the project changes as the daemon comes back, but what

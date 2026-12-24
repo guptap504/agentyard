@@ -220,8 +220,19 @@ func (h *Host) menu() *mygo.Menu {
 			item("New Shell", keys.NewShell), item("Close Tab", keys.CloseWindow), item("Find", keys.Find), item("Add a Project…", keys.AddProject), sep(),
 			item("Agents", keys.ViewHome), item("Messages", keys.ViewMessages), item("Activity", keys.ViewActivity), item("Peers", keys.ViewPeers), item("Machines", keys.ViewMachines)}},
 		window,
-		{Label: "Help", Role: mygo.RoleHelp, Submenu: help},
+		helpMenu(mac, help),
 	})
+}
+
+// helpMenu has the Help role, with macOS's search field, only there: MyGo
+// leaves an item of a macOS role out of the other menu bars, which took the
+// updates and About with it.
+func helpMenu(mac bool, items []*mygo.MenuItem) *mygo.MenuItem {
+	m := &mygo.MenuItem{Label: "Help", Submenu: items}
+	if mac {
+		m.Role = mygo.RoleHelp
+	}
+	return m
 }
 
 // About is the About box of Windows and Linux; macOS has its own panel.

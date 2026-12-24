@@ -96,7 +96,7 @@ func (x *session) view() {
 
 func (x *session) sideView() {
 	tab := func(i int, ic *ui.SVG, label, tip string, more func()) {
-		b := ui.ButtonBase().Style(kit.Row, s.Height(24), s.MinWidth(0), s.Gap(6), s.Padding(0, 6), s.Radius(4), s.Dynamic(func() s.Attr {
+		b := ui.ButtonBase().Style(kit.Row, s.Height(24), s.MinWidth(0), s.NoShrink(i == 1), s.Gap(6), s.Padding(0, 6), s.Radius(4), s.Dynamic(func() s.Attr {
 			if x.side.Get() == i {
 				return s.Of(s.Background(kit.Accent), s.FontWeight(s.Medium))
 			}

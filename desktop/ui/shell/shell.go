@@ -66,12 +66,7 @@ func (sh *Shell) View() {
 		kit.Toaster(func(id string) (string, func()) {
 			x := a.SecondOf(id)
 			return x.Label, x.Run
-		}, func() float32 {
-			if a.View.Get().Kind == app.Messages {
-				return 176 // its message box, with Send
-			}
-			return 0
-		})
+		}, func() bool { return a.View.Get().Kind == app.Messages }, func() { a.ToView() })
 	})
 	idle := func() { a.Post(a.DialogsClosed) }
 	kit.OnDialogs(func(open bool) {
@@ -110,6 +105,13 @@ func (sh *Shell) window() {
 		ui.Column().Style(kit.Grow, s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
 			a.Part("The window's header", app.RoomLine, func() { sh.header(bar) })
 			a.Part("The view", app.RoomFill, sh.main)
+			// A page ends above the toasts, which are over a terminal.
+			ui.Box().Style(kit.Wide, s.NoShrink(true), s.Dynamic(func() s.Attr {
+				if t := a.Term.Get(); t != nil && t.Status.Get().State != app.TermEnded {
+					return s.Height(0)
+				}
+				return s.Height(kit.ToastRoom())
+			}))
 		})
 	})
 	sh.sidebarToggle(bar)
@@ -155,19 +157,25 @@ func (sh *Shell) main() {
 			t.SetSize(n)
 		}
 	})
-	focus := func(t tab) {
-		a.TakeFocus(func() bool { return t == ui.Untrack(shown) }, func() bool {
-			if term := sh.terms[t]; term != nil {
-				term.Focus()
-				return true
-			}
-			p := a.PaneOf(t.pane)
-			if t.pane == "" || p == nil || p.Focus == nil {
-				return false
-			}
-			p.Focus(t.agent)
+	take := func(t tab) bool {
+		if term := sh.terms[t]; term != nil {
+			term.Focus()
 			return true
-		})
+		}
+		p := a.PaneOf(t.pane)
+		if t.pane == "" || p == nil || p.Focus == nil {
+			return false
+		}
+		p.Focus(t.agent)
+		return true
+	}
+	focus := func(t tab) {
+		a.TakeFocus(func() bool { return t == ui.Untrack(shown) }, func() bool { return take(t) })
+	}
+	a.ToView = func() {
+		if !kit.DialogOpen() && !a.Palette.Peek() && !a.Switcher.Peek() {
+			take(ui.Untrack(shown))
+		}
 	}
 	ui.Watch(shown, func(t, _ tab) { focus(t) })
 	focus(ui.Untrack(shown))

@@ -11,6 +11,17 @@ import (
 	"github.com/guptap504/agentyard/desktop/uitest"
 )
 
+// keyboard is what has it.
+func keyboard(r *uitest.Rig) string {
+	v := look(r.Tester)
+	for i, b := range v.boxes {
+		if b.Focused {
+			return v.where(i)
+		}
+	}
+	return "nothing"
+}
+
 // A toast's button opens nothing over an open dialog: it waits, says so, and
 // goes on once the dialog closes.
 func TestToastWaitsForTheDialog(t *testing.T) {
@@ -57,6 +68,84 @@ func TestToastWaitsForTheDialog(t *testing.T) {
 	if did != 2 {
 		t.Error("it waits for nothing")
 	}
+}
+
+// A page ends above the toasts at any size, and gets its room back.
+func TestToastsLeaveThePage(t *testing.T) {
+	for _, z := range sizes {
+		r := rig(t, z[0], z[1], nil)
+		r.Go("web")
+		r.App.ShowPane("web", app.Editor)
+		r.Settle()
+		box := func() ui.Rect { b, _ := r.Find("No file open"); return b }
+		was := box()
+		r.App.Toast(ui.Toast{ID: "x", Type: "error", Title: "It failed", Description: "The reason why", Timeout: -1, Action: "Settings"})
+		r.Settle()
+		r.Advance(time.Second)
+		at, ok := r.Find("It failed")
+		if b := box(); !ok || b.Y+b.H > at.Y {
+			t.Errorf("at %v the page is under the toast: %v, %v", z, b, at)
+		}
+		clean(t, r, "the page")
+		r.App.CloseToast("x")
+		r.Settle()
+		r.Advance(time.Second)
+		if b := box(); b != was {
+			t.Errorf("at %v the page stays short: %v, was %v", z, b, was)
+		}
+	}
+}
+
+// A toast gives way to neither the terminal's size nor its keyboard; a
+// shortcut goes to it, to the one before, and back.
+func TestKeyboardToToasts(t *testing.T) {
+	r := rig(t, 1280, 800, nil)
+	r.Go("web")
+	r.Settle()
+	here := keyboard(r)
+	did := ""
+	for _, x := range []string{"one", "two"} {
+		r.App.Toast(ui.Toast{ID: x, Title: x + " is done", Action: "Do " + x, Timeout: -1, OnAction: func() { did += x }})
+	}
+	r.Settle()
+	want := func(s string) {
+		t.Helper()
+		r.Settle()
+		if f := keyboard(r); !strings.Contains(f, s) {
+			t.Fatalf("the keyboard is at %s, not %s", f, s)
+		}
+	}
+	want(here)
+	r.Press(keys.Notices)
+	want("Do two")
+	r.Press(keys.Notices)
+	want("Do one")
+	r.Press(keys.Notices)
+	want(here)
+	r.Press(keys.Notices)
+	want("Do two")
+	r.Key(0, ui.KeyEnter)
+	r.Advance(time.Second)
+	want(here)
+	if did != "two" {
+		t.Errorf("did %q", did)
+	}
+	r.Press(keys.Notices)
+	r.Key(0, ui.KeyEscape)
+	r.Advance(time.Second)
+	want(here)
+	r.Hasnt("one is done")
+
+	// The mouse leaves the keyboard where it was.
+	r.App.Toast(ui.Toast{ID: "x", Title: "x is done", Timeout: -1})
+	r.Settle()
+	r.Click("Dismiss")
+	r.Advance(time.Second)
+	want(here)
+	r.Press(keys.Notices)
+	r.Settle()
+	r.Has("There are no messages in the corner")
+	want(here)
 }
 
 // A shortcut with nothing to act on says so.
@@ -111,4 +200,17 @@ func TestBrokenDialogWaits(t *testing.T) {
 	r.App.AddProject.Set(nil)
 	r.Settle()
 	r.Has("Another computer for agents")
+}
+
+// To look at.
+func TestShotsOfToasts(t *testing.T) {
+	r := rig(t, 1000, 700, nil)
+	r.App.Toast(ui.Toast{ID: "a", Type: "error", Title: "Couldn't save the settings", Description: "The disk is full.", Timeout: -1, Action: "Settings"})
+	r.App.Toast(ui.Toast{ID: "b", Type: "success", Title: "Added and started docs", Timeout: -1, Action: "Show"})
+	r.Click("Messages")
+	r.Advance(time.Second)
+	r.Shots("toasts-messages")
+	r.Resize(800, 480)
+	r.Advance(time.Second)
+	r.Shots("toasts-low")
 }

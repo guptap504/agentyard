@@ -182,6 +182,14 @@ func (a *App) Do(act keys.Action) {
 			a.Hint("Nobody needs you right now", "")
 		}
 		a.Attention()
+	case keys.Notices:
+		if at := kit.AtToast(); kit.FocusToast() {
+			return
+		} else if at {
+			a.ToView()
+		} else {
+			a.Hint("There are no messages in the corner", "")
+		}
 	case keys.NextAgent, keys.PrevAgent:
 		by := map[bool]int{true: 1, false: -1}[act == keys.NextAgent]
 		switch list := Listed(a.Snap.Peek()); {

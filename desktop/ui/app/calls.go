@@ -72,6 +72,13 @@ func (a *App) Toast(t ui.Toast) {
 		a.toasts = append(a.toasts, t) // until there is a window
 		return
 	}
+	id, closed := t.ID, t.OnClose
+	t.OnClose = func() {
+		kit.ToastCloses(id)
+		if closed != nil {
+			closed()
+		}
+	}
 	a.ctx.AddToast(t)
 }
 

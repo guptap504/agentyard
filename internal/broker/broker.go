@@ -191,6 +191,7 @@ type Broker struct {
 	notice     string            // a mesh-wide notice badge (SetNotice)
 	saved      map[string]string // what the Store holds, to write only changes
 	savedTasks map[string]taskRecord
+	hung       map[driver.VM]bool // what didn't answer while the daemon started: Start's alone
 	// specErrs: agents whose spec didn't resolve at the last SetMesh, so
 	// each error is reported once.
 	specErrs map[string]string

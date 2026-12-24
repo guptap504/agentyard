@@ -159,6 +159,9 @@ func pins() string {
 	return "smolvm " + SmolvmVersion + ", rex " + RexVersion + ", gvisor " + GVisorVersion
 }
 
+// versionTimeout is how long a tool may take to say its version.
+var versionTimeout = 30 * time.Second
+
 // Options is the machine setup works on. Zero values are the real one.
 type Options struct {
 	Home   string // the agentyard home ($AGENTYARD_HOME)
@@ -207,7 +210,14 @@ func (o *Options) fill() {
 	}
 	if o.Run == nil {
 		o.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			return proc.CommandContext(ctx, name, args...).Output()
+			if len(args) == 1 && args[0] == "--version" { // a tool that hangs isn't usable
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, versionTimeout)
+				defer cancel()
+			}
+			cmd := proc.CommandContext(ctx, name, args...)
+			cmd.WaitDelay = time.Second
+			return cmd.Output()
 		}
 	}
 	if o.HTTP == nil {

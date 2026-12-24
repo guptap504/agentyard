@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -232,6 +233,32 @@ func (b *Broker) load() (map[string]agentRecord, error) {
 	return recs, nil
 }
 
+// machineTimeout is how long a sandbox may take to be found while the daemon
+// starts, which answers nobody until every agent is matched.
+var machineTimeout = 5 * time.Second
+
+// machineAtStart is s's sandbox as its driver tells it. A driver that hung
+// for one agent isn't asked for the next. Called without the lock, by Start.
+func (b *Broker) machineAtStart(s *spec.Spec) (driver.Machine, error) {
+	vm := b.vmOf(s)
+	if b.hung[vm] {
+		return driver.Machine{}, errSandboxHangs
+	}
+	ctx, cancel := context.WithTimeout(b.ctx, machineTimeout)
+	defer cancel()
+	m, err := vm.Machine(ctx, vmName(s))
+	if err != nil && ctx.Err() != nil && b.ctx.Err() == nil {
+		if b.hung == nil {
+			b.hung = map[driver.VM]bool{}
+		}
+		b.hung[vm] = true
+		return m, errSandboxHangs
+	}
+	return m, err
+}
+
+var errSandboxHangs = errors.New("what runs its sandbox doesn't answer")
+
 // reconcile matches one agent's persisted record with what's running now.
 // Called without the lock.
 //   - its block is from an older Rex instance (Rex restarted): the block is
@@ -250,18 +277,22 @@ func (b *Broker) load() (map[string]agentRecord, error) {
 // paths, so another home's VM never matches).
 func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	ctx := b.ctx
-	m, err := b.vmOf(a.spec).Machine(ctx, vmName(a.spec))
-	if err != nil {
-		_, perr := spec.PlanSpawn(a.spec, b.planEnv())
-		if perr == nil {
-			return fmt.Errorf("broker: %s: %w", a.addr, err)
-		}
-		// It can't run here (no engine, a blocked sandbox), so it has no
-		// machine: it's stopped, and its start says why.
-		b.note(a.addr, progress.OpRecover, progress.StepRecover, "it can't run on this machine, so it's stopped: "+perr.Error(), nil)
-		m = driver.Machine{Name: vmName(a.spec)}
-	}
 	blk := rec.Block
+	m, err := b.machineAtStart(a.spec)
+	if err != nil {
+		if _, perr := spec.PlanSpawn(a.spec, b.planEnv()); perr != nil {
+			// It can't run here (no engine, a blocked sandbox), so it has no
+			// machine: it's stopped, and its start says why.
+			b.note(a.addr, progress.OpRecover, progress.StepRecover, "it can't run on this machine, so it's stopped: "+perr.Error(), nil)
+			m = driver.Machine{Name: vmName(a.spec)}
+		} else {
+			// What runs sandboxes is broken or hangs. That's no reason to
+			// keep every agent from running: Rex knows whether this one's
+			// window is there, and nothing is swept without its labels.
+			b.note(a.addr, progress.OpRecover, progress.StepRecover, "can't tell whether its sandbox runs, so only its window counts: "+err.Error(), nil)
+			m = driver.Machine{Name: vmName(a.spec), Exists: blk.ID != "", Running: blk.ID != ""}
+		}
+	}
 	if b.unisolated(a.spec) {
 		// No VM: the host always "runs", so only a recorded block says the
 		// agent might, and nothing is swept.

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeRunner answers by the first two args ("machine status", …) and
@@ -220,5 +221,27 @@ func TestNoSmolvmNoMachines(t *testing.T) {
 		if !errors.Is(err, ErrNoSmolvm) || !strings.Contains(err.Error(), "smolvm isn't installed") {
 			t.Errorf("%s: Create: %v", bin, err)
 		}
+	}
+}
+
+// A smolvm that hangs is an error, and one that was cancelled stays that.
+func TestSmolvmHangs(t *testing.T) {
+	was := askTimeout
+	askTimeout = 50 * time.Millisecond
+	defer func() { askTimeout = was }()
+	c := &CLI{Run: func(ctx context.Context, _ []string, _ []byte) ([]byte, []byte, int, error) {
+		<-ctx.Done()
+		return nil, nil, -1, ctx.Err()
+	}}
+	if _, err := c.Machine(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "didn't answer") {
+		t.Errorf("status: %v", err)
+	}
+	if _, err := c.List(context.Background()); err == nil || !strings.Contains(err.Error(), "didn't answer") {
+		t.Errorf("ls: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.Machine(ctx, "x"); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled: %v", err)
 	}
 }

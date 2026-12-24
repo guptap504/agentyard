@@ -285,7 +285,7 @@ func (x *session) tree() {
 			}, func() { kit.Dot(6, kit.Amber).Label("unsaved") })
 		})
 	}).Expanded(x.open).Select(x.chosen).RowHeight(24).RowLabel(func(e entry) string { return e.name + e.note }).
-		OnActivate(func(e entry) { do(e, func() { x.open.Toggle(e.path) }) }).Label("Files").Style(kit.Fill, s.Padding(4, 0))
+		OnActivate(func(e entry) { do(e, func() { x.open.Toggle(e.path) }) }).Label("Files").Style(kit.Fill, s.Overflow(s.Scroll), s.Padding(4, 0))
 	x.treeFocus = func() {
 		if t.Valid() {
 			t.Focus()

@@ -4,6 +4,7 @@ package monkey
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -404,4 +405,19 @@ func TestLongTooltip(t *testing.T) {
 		t.Fatal("no tooltip shows")
 	}
 	clean(t, r, "the tooltip")
+}
+
+// Files scrolled out of the editor's list don't show over its tabs.
+func TestManyFiles(t *testing.T) {
+	r := rig(t, 900, 460, func(m *coretest.Mesh) {
+		for i := range 300 {
+			m.Files["web"][fmt.Sprintf("f%03d.txt", i)] = "x\n"
+		}
+	})
+	r.Go("web")
+	r.App.ShowPane("web", app.Editor)
+	r.Settle()
+	at, _ := r.Find("f003.txt")
+	r.Scroll(ui.Point{X: at.X + 20, Y: at.Y}, 0, 110)
+	clean(t, r, "the files")
 }

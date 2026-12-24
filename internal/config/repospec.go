@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"strings"
 
 	"github.com/guptap504/agentyard/internal/projectfs"
 	"go.yaml.in/yaml/v3"
@@ -15,6 +16,10 @@ type RepoSpec struct {
 	Layer    Layer
 	Warnings []string
 }
+
+// maxRepoErr is the most that is said of what's wrong with a repo spec: the
+// agent words it, and it shows wherever the daemon's state does.
+const maxRepoErr = 1500
 
 // LoadRepoSpec reads dir/.agentyard.yaml. A missing file is not an error:
 // it returns (nil, nil). home is used only to shorten the file name in
@@ -28,7 +33,11 @@ func LoadRepoSpec(dir, home string) (*RepoSpec, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ParseRepoSpec(AbbrevPath(path, home), data)
+	rs, err := ParseRepoSpec(AbbrevPath(path, home), data)
+	if err != nil && len(err.Error()) > maxRepoErr { // a key may be as long as the file
+		err = errors.New(strings.ToValidUTF8(err.Error()[:maxRepoErr], "") + "…")
+	}
+	return rs, err
 }
 
 var repoSections = map[string]string{

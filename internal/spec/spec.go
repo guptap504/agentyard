@@ -104,6 +104,9 @@ type Spec struct {
 	EntrySources map[string][]Source `json:"entry_sources"`
 	Warnings     []string            `json:"warnings"`
 	ReadPaths    map[string]string   `json:"-"` // read or coordinated project → its local folder
+	// RepoErr is why the repo's .agentyard.yaml can't be used, in a spec made
+	// without it (ResolveAll).
+	RepoErr string `json:"-"`
 	// Repo is the repo's .agentyard.yaml as read (nil: there is none). It
 	// is what the user approves when they approve its settings (hold.go).
 	Repo *config.Layer `json:"-"`
@@ -331,7 +334,15 @@ func layerName(ref string) string { n, _, _ := strings.Cut(ref, "@"); return str
 // Resolve resolves the spec of the agent with this name or address. For a
 // local project it reads the repo's .agentyard.yaml; a missing project
 // folder is a warning, not an error, so `list` keeps working.
-func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) { return resolve(m, nameOrAddr, nil) }
+func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
+	return resolve(m, nameOrAddr, nil, true)
+}
+
+// resolveOnly is Resolve from mesh.yaml alone, the project's own
+// .agentyard.yaml left unread.
+func resolveOnly(m *config.Mesh, nameOrAddr string) (*Spec, error) {
+	return resolve(m, nameOrAddr, nil, false)
+}
 
 // dropHostWindows takes out a repo spec's windows with host: true, which
 // would run on this machine as the user, outside any sandbox: a repo
@@ -354,7 +365,7 @@ func dropHostWindows(l *config.Layer) []string {
 
 // resolve is Resolve, with the repo spec held to what the user approved
 // when hold is set (ResolveHeld).
-func resolve(m *config.Mesh, nameOrAddr string, hold *held) (*Spec, error) {
+func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec, error) {
 	a, err := config.ParseAddress(nameOrAddr)
 	if err != nil {
 		return nil, err
@@ -369,6 +380,8 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held) (*Spec, error) {
 		if p.Host == "" {
 			if fi, err := os.Stat(p.Path); err != nil || !fi.IsDir() {
 				s.Warnings = append(s.Warnings, fmt.Sprintf("project folder %s is missing", config.AbbrevPath(p.Path, m.Home)))
+			} else if !useRepo {
+				s.SpecFile = config.AbbrevPath(filepath.Join(p.Path, config.SpecFileName), m.Home)
 			} else if rs, err := config.LoadRepoSpec(p.Path, m.Home); err != nil {
 				return nil, err
 			} else if rs != nil {
@@ -541,11 +554,21 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held) (*Spec, error) {
 }
 
 // ResolveAll resolves every agent in the mesh, in mesh order (projects,
-// then orchestrators).
+// then orchestrators). A project whose .agentyard.yaml can't be used is
+// resolved without it, and says so (RepoErr): its agent can write that file,
+// and mustn't stop the daemon or every other agent with it. Its own start
+// (Resolve) fails until the file is right.
 func ResolveAll(m *config.Mesh) ([]*Spec, error) {
 	var out []*Spec
 	for _, p := range m.Projects {
 		s, err := Resolve(m, p.Address().String())
+		if err != nil && p.Host == "" {
+			if t, terr := resolveOnly(m, p.Address().String()); terr == nil {
+				t.RepoErr = err.Error()
+				t.Warnings = append(t.Warnings, fmt.Sprintf("%s: its %s can't be used: %v", p.Name, config.SpecFileName, err))
+				s, err = t, nil
+			}
+		}
 		if err != nil {
 			return nil, err
 		}

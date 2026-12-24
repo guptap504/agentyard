@@ -87,7 +87,7 @@ func sandbox(b core.Sandbox, best bool) {
 					kit.Badge(kit.Neutral, "its default")
 				}
 			})
-			text := b.Detail
+			text := forms.Upper(b.Detail)
 			if !b.Available {
 				text = "Unavailable: " + or(b.Why, "not on this machine") + "."
 				if b.Upgrade != nil {

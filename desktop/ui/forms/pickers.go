@@ -83,6 +83,7 @@ func (f *Form) waiting() {
 
 func sandboxCard(b core.Sandbox, folder string) card {
 	c := card{value: b.ID, icon: IsolationIcon(b.ID), label: b.Label, detail: b.Detail, off: !b.Available, warn: !b.Isolated}
+	c.detail = Upper(c.detail)
 	if folder != "" {
 		c.detail = strings.ReplaceAll(c.detail, "its project folder", folder)
 	}

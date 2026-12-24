@@ -130,3 +130,45 @@ func (f testFeed) Manifest(ctx context.Context, _ bool) (body io.ReadCloser, err
 func (f testFeed) Open(ctx context.Context, url string) (io.ReadCloser, error) {
 	return updatehttp.Get(ctx, url)
 }
+
+// A version that breaks at its start is undone also when nothing can be
+// written in the app's folder; what stands in the way of the mark isn't
+// touched.
+func TestRolledBackWithoutAFolder(t *testing.T) {
+	defer func(f func() (string, error), g func(string) bool) { rolledBackFile, startRestored = f, g }(rolledBackFile, startRestored)
+	startRestored = func(string) bool { return true }
+	dir := t.TempDir()
+	block := filepath.Join(dir, "file")
+	os.WriteFile(block, []byte("mine"), 0o600)
+	for name, mark := range map[string]string{"a file for the folder": filepath.Join(block, "mygo-rolled-back"), "a folder for the file": dir} {
+		rolledBackFile = func() (string, error) { return mark, nil }
+		target := filepath.Join(t.TempDir(), "agentyard.app")
+		prev := previousDir(target)
+		// What each version is told by; a folder of files off macOS.
+		put := func(at, text string) {
+			os.MkdirAll(at, 0o755)
+			os.WriteFile(filepath.Join(at, "version"), []byte(text), 0o644)
+		}
+		put(target, "new")
+		old := prev
+		if previousBeside(target) {
+			old = filepath.Join(prev, filepath.Base(target))
+		}
+		put(old, "old")
+		if err := writePreviousMark(prev, "2.0.0", "1.0.0", true); err != nil {
+			t.Fatal(err)
+		}
+		if !checkUpdatedStart(target, "2.0.0") {
+			t.Errorf("%s: not undone", name)
+		}
+		if b, _ := os.ReadFile(filepath.Join(target, "version")); string(b) != "old" {
+			t.Errorf("%s: %q is there", name, b)
+		}
+		if rolledBackOnce() != "" || skipsUpdate("2.0.0") {
+			t.Errorf("%s: remembered", name)
+		}
+	}
+	if b, _ := os.ReadFile(block); string(b) != "mine" {
+		t.Errorf("the file has %q", b)
+	}
+}

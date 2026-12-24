@@ -224,7 +224,7 @@ func (h *H) openRex() {
 			w.ResizePixels(c, rows, cw, ch)
 		}
 	}
-	h.view(func() { tm.View() })
+	h.view(func() { tm.View().Focus() })
 	h.settle()
 }
 

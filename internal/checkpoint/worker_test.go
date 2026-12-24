@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/guptap504/agentyard/internal/testpath"
 )
 
 func wgit(t *testing.T, dir string, args ...string) string {
@@ -47,14 +49,7 @@ func wcommit(t *testing.T, dir, file string) string {
 func runBundle(t *testing.T, clone, out, branch, base string) error {
 	t.Helper()
 	script := strings.NewReplacer("/workspace", filepath.ToSlash(clone), "/out", filepath.ToSlash(out)).Replace(BundleScript[2]) // sh reads \ as an escape
-	sh, err := exec.LookPath("sh")
-	if err != nil { // Windows: git's own, which isn't on the PATH
-		core, _ := exec.Command("git", "--exec-path").Output()
-		if sh, err = exec.LookPath(filepath.Join(strings.TrimSpace(string(core)), "..", "..", "..", "usr", "bin", "sh.exe")); err != nil {
-			t.Skip("no sh")
-		}
-	}
-	return exec.Command(sh, "-c", script, BundleScript[3], branch, base).Run()
+	return exec.Command(testpath.Sh(t), "-c", script, BundleScript[3], branch, base).Run()
 }
 
 func TestWorkerClone(t *testing.T) {

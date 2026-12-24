@@ -6,10 +6,12 @@ package testpath
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
+	"testing"
 )
 
 // Windows is whether these tests run on Windows.
@@ -75,4 +77,30 @@ func UnixUnder(s, root string) string {
 		}
 		return w
 	})
+}
+
+// NeedSymlinks skips a test that makes symbolic links where the account
+// may not: Windows with Developer Mode off.
+func NeedSymlinks(t testing.TB) {
+	t.Helper()
+	if !Windows {
+		return
+	}
+	if err := os.Symlink("x", filepath.Join(t.TempDir(), "l")); err != nil {
+		t.Skip("symbolic links need Developer Mode on Windows:", err)
+	}
+}
+
+// Sh is a Unix shell: on Windows git's own, which its installer keeps off
+// the PATH. A test is skipped where there's none.
+func Sh(t testing.TB) string {
+	t.Helper()
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		core, _ := exec.Command("git", "--exec-path").Output()
+		if sh, err = exec.LookPath(filepath.Join(strings.TrimSpace(string(core)), "..", "..", "..", "usr", "bin", "sh.exe")); err != nil {
+			t.Skip("no sh")
+		}
+	}
+	return sh
 }

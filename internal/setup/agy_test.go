@@ -10,6 +10,7 @@ import (
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/harness/agy"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/testpath"
 )
 
 // agyMachine is a sandboxed machine whose sh runs agy's pinned install:
@@ -35,6 +36,7 @@ func agyMachine(t *testing.T) *machine {
 // their home on its first start, and linked as runtime/bin/agy; one the
 // user has that's older than agy's minimum is passed over.
 func TestEnsureHostAgy(t *testing.T) {
+	testpath.NeedSymlinks(t)
 	m := agyMachine(t)
 	if _, err := Ensure(context.Background(), m.o, m.rep()); err != nil {
 		t.Fatal(err)
@@ -67,6 +69,7 @@ func TestEnsureHostAgy(t *testing.T) {
 
 // A recent enough agy of the user's own is used, not replaced.
 func TestEnsureHostAgyUsesTheUsersOwn(t *testing.T) {
+	testpath.NeedSymlinks(t)
 	m := agyMachine(t)
 	if _, err := Ensure(context.Background(), m.o, m.rep()); err != nil {
 		t.Fatal(err)

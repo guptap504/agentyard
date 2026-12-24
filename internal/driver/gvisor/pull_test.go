@@ -4,10 +4,11 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
-	"github.com/guptap504/agentyard/internal/testpath"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/guptap504/agentyard/internal/testpath"
 )
 
 func tarOf(t *testing.T, entries []tar.Header, bodies map[string]string) *tar.Reader {
@@ -29,6 +30,7 @@ func tarOf(t *testing.T, entries []tar.Header, bodies map[string]string) *tar.Re
 // An image's files land in the rootfs with their modes, links and
 // symlinks; a symlink can't send a later entry outside it.
 func TestExtractStaysInTheRootfs(t *testing.T) {
+	testpath.NeedSymlinks(t)
 	base := t.TempDir()
 	dir := filepath.Join(base, "rootfs")
 	outside := filepath.Join(base, "outside")

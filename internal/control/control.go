@@ -779,12 +779,14 @@ type Client struct {
 	dir string
 	mu  sync.Mutex
 	n   int
+
+	answerIn, probeEvery time.Duration
 }
 
 // Dial checks that a daemon answers on dir's control socket. It returns
 // registry.ErrNoDaemon when none does.
 func Dial(ctx context.Context, dir string) (*Client, error) {
-	c := &Client{dir: dir}
+	c := &Client{dir: dir, answerIn: answerIn, probeEvery: probeEvery}
 	conn, err := c.conn(ctx)
 	if err != nil {
 		return nil, err
@@ -802,8 +804,43 @@ func (c *Client) conn(ctx context.Context) (net.Conn, error) {
 	return conn, nil
 }
 
-// call runs one request on its own connection.
+// ErrStuck is a daemon that takes connections and answers none: frozen, or
+// hung.
+var ErrStuck = errors.New("the agentyard daemon runs but doesn't answer: agentyard daemon restart (agents keep running)")
+
+// A daemon answers status at once. One that doesn't in answerIn is stuck;
+// a longer request asks for it every probeEvery.
+const answerIn, probeEvery = 8 * time.Second, 10 * time.Second
+
+// call runs one request on its own connection. It ends with ErrStuck, however
+// long the request may take, when the daemon stops answering.
 func (c *Client) call(ctx context.Context, method string, params, result any) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	if method == MethodStatus {
+		defer time.AfterFunc(c.answerIn, func() { cancel(ErrStuck) }).Stop()
+	} else {
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(c.probeEvery):
+				}
+				if _, err := c.Status(ctx); errors.Is(err, ErrStuck) {
+					cancel(ErrStuck)
+				}
+			}
+		}()
+	}
+	err := c.request(ctx, method, params, result)
+	if err != nil && ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	return err
+}
+
+func (c *Client) request(ctx context.Context, method string, params, result any) error {
 	conn, err := c.conn(ctx)
 	if err != nil {
 		return err

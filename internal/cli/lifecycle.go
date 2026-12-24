@@ -636,10 +636,15 @@ func runDaemonRestart(ctx context.Context, args []string, env Env) error {
 func (env Env) restartDaemon(ctx context.Context) (int, error) {
 	pid := 0
 	if src, err := env.Dial(ctx, env.dir()); err == nil {
+		stuck := false
 		if st, ok := src.(statuser); ok {
-			if s, err := st.Status(ctx); err == nil && s.Daemon != nil {
+			s, err := st.Status(ctx)
+			if stuck = errors.Is(err, control.ErrStuck); err == nil && s.Daemon != nil {
 				pid = s.Daemon.PID
 			}
+		}
+		if stuck && !heldDaemon(env.dir()) { // its pid file may be of another process by now
+			return 0, fmt.Errorf("something that isn't an agentyard daemon has %s: end it, then try again", control.SocketPath(env.dir()))
 		}
 		if pid == 0 { // an older daemon without details: its pid file
 			b, _ := os.ReadFile(filepath.Join(env.dir(), "agentyardd.pid"))
@@ -652,9 +657,16 @@ func (env Env) restartDaemon(ctx context.Context) (int, error) {
 			return 0, fmt.Errorf("stopping the daemon (pid %d): %w", pid, err)
 		}
 		deadline := time.Now().Add(20 * time.Second)
+		giveUp := time.Now().Add(5 * time.Second) // on a stuck one's ending by itself
 		for {
 			if _, err := env.Dial(ctx, env.dir()); errors.Is(err, registry.ErrNoDaemon) {
 				break
+			}
+			if stuck && time.Now().After(giveUp) {
+				if p, err := os.FindProcess(pid); err == nil {
+					p.Kill()
+				}
+				stuck = false
 			}
 			if time.Now().After(deadline) {
 				return 0, fmt.Errorf("the daemon (pid %d) is still answering 20 s after SIGTERM: see %s", pid, daemon.LogFile(env.dir()))

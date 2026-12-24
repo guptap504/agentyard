@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -423,5 +424,24 @@ func TestStartDaemonWaitsForAHeldDaemon(t *testing.T) {
 	}
 	if err := startDaemon(context.Background(), dir, "", spawn, dial); err != nil || spawned != 0 {
 		t.Errorf("err %v, spawned %d alongside a starting daemon", err, spawned)
+	}
+}
+
+type stuckSource struct{ registry.Source }
+
+func (stuckSource) Status(context.Context) (control.Status, error) {
+	return control.Status{}, control.ErrStuck
+}
+
+// A restart ends no process by a pid file that no daemon holds: its number
+// may be another's by now.
+func TestRestartStuckNotADaemon(t *testing.T) {
+	was := heldDaemon
+	heldDaemon = func(string) bool { return false }
+	defer func() { heldDaemon = was }()
+	env := testEnv(t, t.TempDir(), t.TempDir(), func(context.Context, string) (registry.Source, error) { return stuckSource{}, nil })
+	os.WriteFile(filepath.Join(env.dir(), "agentyardd.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
+	if _, err := env.restartDaemon(context.Background()); err == nil || !strings.Contains(err.Error(), "isn't an agentyard daemon") {
+		t.Error(err)
 	}
 }

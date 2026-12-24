@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"crypto/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,9 +127,9 @@ func TestLimits(t *testing.T) {
 
 	// Old ones go, those cut off, and the oldest of too many.
 
-	os.WriteFile(s.file("cut"), []byte(`{"agent":"web","pa`), 0o600)
-	os.WriteFile(filepath.Join(dir, "recovery", "x.tmp"), []byte("half"), 0o600)
-	os.WriteFile(s.file("old"), []byte(`{"agent":"web","path":"b","at":"2020-01-01T00:00:00Z","text":""}`), 0o600)
+	os.WriteFile(s.file(rand.Text()), []byte(`{"agent":"web","pa`), 0o600)
+	os.WriteFile(filepath.Join(dir, "recovery", "."+rand.Text()+".json.tmp-0a1b"), []byte("half"), 0o600)
+	os.WriteFile(s.file(rand.Text()), []byte(`{"agent":"web","path":"b","at":"2020-01-01T00:00:00Z","text":""}`), 0o600)
 
 	n := Open(dir)
 	if x := n.Left(); len(x) != 2 || files(t, dir) != 2 {

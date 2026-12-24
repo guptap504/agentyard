@@ -858,7 +858,7 @@ type Status struct {
 	BlocksAlone bool
 	// StartFlash: while it starts, its blocked status counts only if no
 	// other status follows within this long (agy 1.6 shows blocked/auth
-	// for a few milliseconds before idle at every start).
+	// before idle at every start, for as long as its login takes).
 	StartFlash time.Duration
 	// StartTimeout is how long it may take from launch to SessionStart
 	// before its start is reported late (0: state.StartTimeout). A late

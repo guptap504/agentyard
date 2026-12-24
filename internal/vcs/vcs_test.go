@@ -137,7 +137,7 @@ func TestStatusUpstreamAndConflict(t *testing.T) {
 	if st.Remote != "origin" || st.PushURL != bare || st.Upstream != "" {
 		t.Errorf("before the first push: %+v", st)
 	}
-	if err := r.Push(ctx, "", ""); err != nil {
+	if err := r.Push(ctx); err != nil {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(dir, "a.txt"), "ahead\n")
@@ -149,7 +149,7 @@ func TestStatusUpstreamAndConflict(t *testing.T) {
 	if st.Upstream != "origin/main" || st.Ahead != 1 || st.Behind != 0 {
 		t.Errorf("after a commit: %+v", st)
 	}
-	if err := r.Push(ctx, "", ""); err != nil {
+	if err := r.Push(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ = r.Status(ctx); st.Ahead != 0 {
@@ -348,7 +348,7 @@ func TestNothingTheRepoNamesRuns(t *testing.T) {
 		{"stage", func() error { return r.Stage(ctx, []string{"a.txt"}) }},
 		{"commit", func() error { return r.Commit(ctx, "x", false) }},
 		{"switch", func() error { return r.Switch(ctx, "b", true) }},
-		{"push", func() error { return r.Push(ctx, "", "") }},
+		{"push", func() error { return r.Push(ctx) }},
 		{"fetch", func() error { return r.Fetch(ctx) }},
 		{"pull", func() error { return r.Pull(ctx) }},
 		{"discard", func() error { write(t, filepath.Join(dir, "a.txt"), "y\n"); return r.Discard(ctx, []string{"a.txt"}) }},
@@ -438,7 +438,7 @@ func TestSyncRefusesTheRepoConnecting(t *testing.T) {
 		run(t, dir, "remote", "add", "origin", filepath.Join(t.TempDir(), "r.git"))
 		run(t, dir, "config", kv[0], kv[1])
 		r := open(t, dir)
-		for name, f := range map[string]func(context.Context) error{"fetch": r.Fetch, "pull": r.Pull, "push": func(ctx context.Context) error { return r.Push(ctx, "", "") }} {
+		for name, f := range map[string]func(context.Context) error{"fetch": r.Fetch, "pull": r.Pull, "push": func(ctx context.Context) error { return r.Push(ctx) }} {
 			if err := f(ctx); err == nil || !strings.Contains(err.Error(), "the repo's own config sets") {
 				t.Errorf("%s with %s set: %v", name, kv[0], err)
 			}

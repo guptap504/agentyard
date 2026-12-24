@@ -235,7 +235,9 @@ func (r *repo) head() {
 				return "Pull: the branch has no upstream"
 			}
 			return "Pull from " + code.Name(st.Upstream)
-		}, func() { r.do(control.GitDoParams{Op: control.GitPull}, "Pulled") })
+		}, func() {
+			r.do(control.GitDoParams{Op: control.GitPull, Seen: &vcs.Seen{Branch: r.status.Value.Peek().Branch}}, "Pulled")
+		})
 		sync(control.GitPush, "Push", icon.ArrowUp, func(st control.GitStatus) bool { return st.Remote == "" || st.Branch == "" }, func(st control.GitStatus) string {
 			switch {
 			case st.Remote == "":
@@ -314,7 +316,7 @@ func (r *repo) notes() {
 func (r *repo) commitBox() {
 	ui.Column().Style(kit.Wide, s.NoShrink(true), s.Gap(6), s.Padding(8), s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline)).Children(func() {
 		ui.TextAreaBase(r.message).Lines(2, 8).OnSubmit(r.commit).Placeholder(func() string {
-			if _, st, _ := sections(r.now()); len(st) > 0 {
+			if committable(r.now()) {
 				return "Message (" + ui.ShortcutText(ui.Cmd, ui.KeyEnter) + " to commit)"
 			}
 			return "Stage changes to commit them"

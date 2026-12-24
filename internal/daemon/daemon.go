@@ -1172,7 +1172,7 @@ func (d *Daemon) Open(ctx context.Context, agent string) (control.OpenResult, er
 			if err != nil {
 				d.log.Warn("open: windows", "agent", agent, "err", err)
 			}
-			res := control.OpenResult{Session: s.RexSession(), SessionID: blk.SessionID, Windows: wins, Started: started}
+			res := control.OpenResult{Session: s.RexSession(), SessionID: blk.SessionID, Windows: wins, AgentWindow: blk.Window, Started: started}
 			if s.RexInVM() {
 				res.RexServer = spec.RexServerAddr(d.o.Dir, s.Name)
 			} else {

@@ -293,7 +293,10 @@ type OpenResult struct {
 	Session   string   `json:"session"`    // label
 	SessionID string   `json:"session_id"` // Rex ID
 	Windows   []string `json:"windows"`    // window labels, agent first
-	Started   bool     `json:"started"`    // this open started the agent (it was stopped)
+	// AgentWindow is the agent's own window (Rex ID): another may have its
+	// label. "" from an older daemon.
+	AgentWindow string `json:"agent_window,omitempty"`
+	Started     bool   `json:"started"` // this open started the agent (it was stopped)
 	// RexServer is the server the session is on (rex -S address): the
 	// daemon's, under rex: vm the VM's (unix://…/rex/<project>.sock), or
 	// the one an older agentyard started it on. "" from an older daemon:
@@ -831,7 +834,7 @@ func (c *Client) call(ctx context.Context, method string, params, result any) er
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return fmt.Errorf("control: %s: %w", method, err)
+			return fmt.Errorf("the daemon stopped, or restarted, before it answered: see whether that was done before you do it again (%s: %w)", method, err)
 		}
 		if !m.IsResponse() {
 			continue

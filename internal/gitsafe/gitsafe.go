@@ -7,10 +7,15 @@ package gitsafe
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -77,10 +82,13 @@ func (e entry) mine() bool { return e.scope == "system" || e.scope == "global" }
 // may be named with a no-break space, a = or bytes that aren't UTF-8.
 func entries(ctx context.Context, dir string) ([]entry, error) {
 	cmd := proc.CommandContext(ctx, "git", "-C", dir, "config", "--null", "--show-scope", "--list")
-	cmd.Env = gitenv.Environ()
+	cmd.Env = append(gitenv.Environ(), "LC_ALL=C")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil { // the .git/config is a named pipe, say
+			err = ctx.Err()
+		}
 		return nil, &Error{Args: []string{"config", "--list"}, Err: err, Stderr: strings.TrimSpace(errb.String())}
 	}
 	var es []entry
@@ -185,6 +193,14 @@ var longest = 10 * time.Minute
 // Output is Run with stdout untrimmed, and extra -c arguments after ours
 // (they win: the user's own config, see Trusted).
 func Output(ctx context.Context, dir string, env, extra []string, args ...string) ([]byte, error) {
+	return Feed(ctx, dir, nil, env, extra, args...)
+}
+
+// stopWait is how long a git that was told to stop has to do so.
+const stopWait = 3 * time.Second
+
+// Feed is Output with stdin.
+func Feed(ctx context.Context, dir string, stdin io.Reader, env, extra []string, args ...string) ([]byte, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, longest)
@@ -211,10 +227,23 @@ func Output(ctx context.Context, dir string, env, extra []string, args ...string
 	}
 	full := append(append(append([]string{"-C", dir}, cs...), extra...), args...)
 	cmd := proc.CommandContext(ctx, "git", full...)
-	cmd.Env = append(append(gitenv.Environ(), "GIT_TERMINAL_PROMPT=0", noTransport, "GIT_NO_LAZY_FETCH=1"), append(where, env...)...)
+	// C: callers read what git says.
+	cmd.Env = append(append(gitenv.Environ(), "GIT_TERMINAL_PROMPT=0", noTransport, "GIT_NO_LAZY_FETCH=1", "LC_ALL=C"), append(where, env...)...)
+	cmd.Stdin = stdin
+	// Killed outright, git leaves its lock files, and what it started (ssh)
+	// holds our pipes: asked to end it removes the first and stops the second.
+	if runtime.GOOS != "windows" {
+		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	}
+	cmd.WaitDelay = stopWait
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
+	// Git is done, and what it left behind (ssh's shared connection, a
+	// credential cache) still has our pipes: that's no failure.
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		msg := strings.TrimSpace(errb.String())
 		if msg == "" {
 			msg = strings.TrimSpace(out.String())
@@ -240,9 +269,9 @@ func (e *Error) Unwrap() error { return e.Err }
 // Trusted is -c arguments that put back the values of the keys matching
 // re (a git config regexp) from your own config: the system's and your
 // global one, which no agent writes (an unisolated agent is you). Given
-// after Args, they win over it and over the repo's own config: for a
-// multi-valued key (credential.helper), the empty value Args gives resets
-// the list first. A key you don't set stays as Args has it.
+// as extra, they win over our overrides and the repo's own config: for a
+// multi-valued key (credential.helper), the empty value of ours resets
+// the list first. A key you don't set stays as we have it.
 func Trusted(ctx context.Context, re string) []string {
 	var args []string
 	for _, scope := range []string{"--system", "--global"} {

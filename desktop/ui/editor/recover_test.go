@@ -240,3 +240,55 @@ func TestRestoreSwapped(t *testing.T) {
 		t.Error("the copy is gone, and nothing was saved")
 	}
 }
+
+// Killed again before the user chose between theirs and theirs on disk, the
+// next start still asks: the text never looks made to a file they haven't
+// agreed to.
+func TestRestoreTwice(t *testing.T) {
+	dir := left(t, mine("# mine\n"))
+	theirs := func(r *uitest.Rig) {
+		r.Daemon.Update(func(m *coretest.Mesh) { m.Files["web"][readme] = "# theirs\n" })
+	}
+	for range 2 {
+		r := uitest.New(t, uitest.Options{StateDir: dir, Before: theirs})
+		r.Until("the offer", func() bool { return r.HasText("changed on disk since") })
+		r.Click("Restore")
+		r.Advance(time.Second)
+		r.Has("README.md changed on disk")
+		r.App.Quitting(true) // writes what waits, as time would
+	}
+}
+
+// A file that can't be opened now isn't being compared for ever, and a
+// damaged copy is told of.
+func TestRestoreUnreadable(t *testing.T) {
+	dir := left(t, mine("# mine\n"))
+	if err := os.WriteFile(filepath.Join(dir, "recovery", "cut.json"), []byte(`{"agent":"web","path":"x","text":"QUJD`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := uitest.New(t, uitest.Options{StateDir: dir, Before: func(r *uitest.Rig) {
+		r.Daemon.Fail("FileRead", errors.New("README.md is a folder"))
+	}})
+	r.Until("the offer", func() bool { return r.HasText("The file can't be opened now.") })
+	r.Hasnt("Comparing with the file…")
+	r.Has("The safety copies of unsaved changes to 1 file are damaged")
+}
+
+// The warning that there's no safety copy goes once there is one.
+func TestNoCopyWarningGoes(t *testing.T) {
+	dir := t.TempDir()
+	// A file where the folder goes: nothing can be written.
+	at := filepath.Join(dir, "recovery")
+	if err := os.WriteFile(at, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := open(t, uitest.Options{StateDir: dir}, readme)
+	warned := func() bool { return r.HasText("have no safety copy") }
+	r.Type("a")
+	r.Until("the warning", warned)
+	if err := os.Remove(at); err != nil {
+		t.Fatal(err)
+	}
+	r.Type("b")
+	r.Until("it to go", func() bool { return !warned() })
+}

@@ -64,6 +64,7 @@ type doc struct {
 	dirty   *ui.Signal[bool]
 	edits   *ui.Signal[int] // counts them, for what follows the text
 	saving  *ui.Signal[bool]
+	again   bool               // a save was asked for while one was under way
 	gone    *ui.Signal[bool]   // deleted on disk: saving writes it again
 	problem *ui.Signal[string] // it can't be read any more (too large, binary)
 	stat    control.FileStat   // and its stat then
@@ -501,15 +502,21 @@ func (d *doc) put(text string) {
 
 // saved notes that the disk has a text, which the buffer had at a snapshot.
 func (d *doc) saved(at editor.Snapshot, text string, stat control.FileStat) {
-	if d.clash.Peek() != nil {
-		d.takeKeys()
-	}
 	d.st.Buffer.MarkSavedAt(at)
 	d.disk, d.base = text, stat
 	d.gone.Set(false)
 	d.problem.Set("")
-	d.clash.Set(nil)
+	d.agree()
 	d.follow()
+}
+
+// agree ends a clash. The file's own editor takes the merge's place, and the
+// keyboard it had.
+func (d *doc) agree() {
+	if d.clash.Peek() != nil {
+		d.takeKeys()
+		d.clash.Set(nil)
+	}
 }
 
 func (x *session) saveShown() {
@@ -521,7 +528,11 @@ func (x *session) saveShown() {
 // save writes the file, unless it changed on disk since it was read.
 func (d *doc) save() {
 	c := d.clash.Peek()
-	if d.saving.Peek() || c == nil && !d.dirty.Peek() && !d.gone.Peek() {
+	if d.saving.Peek() {
+		d.again = true
+		return
+	}
+	if c == nil && !d.dirty.Peek() && !d.gone.Peek() {
 		return
 	}
 	if why := d.problem.Peek(); why != "" {
@@ -545,6 +556,7 @@ func (d *doc) write(at editor.Snapshot, base control.FileStat, gone bool) {
 	x := d.x
 	merging := d.clash.Peek() != nil
 	d.saving.Set(true)
+	d.again = false
 	d.st.Buffer.EndGroup()
 	text := raw(at)
 	app.Go(x.a, func() (control.FileWritten, error) {
@@ -555,7 +567,7 @@ func (d *doc) write(at editor.Snapshot, base control.FileStat, gone bool) {
 		if now, err := x.a.Core.FileStat(x.agent, d.path); err != nil || now.Exists {
 			return control.FileWritten{FileStat: now, Conflict: err == nil}, err
 		}
-		return x.a.Core.FileWrite(x.agent, d.path, text, nil)
+		return x.a.Core.FileWrite(x.agent, d.path, text, &control.FileStat{}) // still not there
 	}, func(w control.FileWritten, err error) {
 		d.saving.Set(false)
 		switch {
@@ -570,6 +582,9 @@ func (d *doc) write(at editor.Snapshot, base control.FileStat, gone bool) {
 			x.a.CloseToast("save:" + x.agent + ":" + d.path)
 			d.saved(at, text, w.FileStat)
 			x.e.git.Refresh(x.agent)
+			if d.again {
+				d.save()
+			}
 		}
 	})
 }
@@ -585,8 +600,11 @@ func (d *doc) keepTheirs() {
 	if to := editor.NewBuffer(c.theirs).String(); to != b.String() {
 		b.Set(to)
 	}
+	if t := editor.NewBuffer(c.theirs); raw(b.Snapshot()) != c.theirs && !t.MixedLineEndings() {
+		b.SetLineEnding(t.LineEnding()) // which keeps yours to undo to
+	}
 	if raw(b.Snapshot()) != c.theirs {
-		b.Reset(c.theirs) // its line endings differ
+		b.Reset(c.theirs)
 	}
 	d.saved(b.Snapshot(), c.theirs, c.stat)
 }
@@ -685,17 +703,17 @@ func (d *doc) found(f found) {
 	d.gone.Set(!f.stat.Exists)
 	switch {
 	case !f.stat.Exists:
-		d.clash.Set(nil) // there's no other text any more
+		d.agree() // there's no other text any more
 		d.problem.Set("")
 	case f.problem != "":
 		d.stat = f.stat
 		d.problem.Set(f.problem)
-		d.clash.Set(nil)
+		d.agree()
 	case !f.read: // as last seen
 	case f.text == d.disk: // touched, or changed back
 		d.base = f.stat
 		d.problem.Set("")
-		d.clash.Set(nil)
+		d.agree()
 	case !b.Modified():
 		d.put(f.text)
 		d.saved(b.Snapshot(), f.text, f.stat)

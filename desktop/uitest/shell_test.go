@@ -621,3 +621,33 @@ func TestAbout(t *testing.T) {
 		t.Errorf("asked %v", q)
 	}
 }
+
+// With the page of an agent that isn't running on screen, its panes' tabs
+// each open their own pane, and none looks chosen.
+func TestPanesOfAStoppedAgent(t *testing.T) {
+	r := New(t)
+	var agent string
+	for _, x := range r.App.Snap.Peek().Agents {
+		if !x.Running && app.CanEdit(&x) {
+			agent = x.Address
+		}
+	}
+	r.Go(agent)
+	r.App.ShowPane(agent, app.Canvas)
+	r.App.ShowPane(agent, app.Editor)
+	shown := func() string { return r.App.PeekTabs(agent).Shown() }
+	for _, c := range []struct{ click, want string }{{"Canvas", "pane:canvas"}, {"Editor", "pane:editor"}} {
+		r.App.ShowTab(agent, app.Tab{}) // the page
+		r.Settle()
+		r.Click(c.click)
+		r.Settle()
+		if shown() != c.want {
+			t.Errorf("a click on %s showed %q", c.click, shown())
+		}
+	}
+	r.App.MoveTab(agent, 0, 1)
+	r.Settle()
+	if ts := r.App.PeekTabs(agent).Tabs(); ts[0].Pane != app.Editor || ts[1].Pane != app.Canvas {
+		t.Errorf("moved: %+v", ts)
+	}
+}

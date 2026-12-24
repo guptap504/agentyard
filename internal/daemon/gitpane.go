@@ -126,8 +126,15 @@ func (d *Daemon) GitDo(ctx context.Context, p control.GitDoParams) (control.GitS
 	if err != nil {
 		return control.GitStatus{}, err
 	}
-	if ok, why := d.gitWritable(ctx, name); !ok {
-		return control.GitStatus{}, errors.New(why)
+	r.Seen = p.Seen
+	r.May = func(ctx context.Context) error {
+		if ok, why := d.gitWritable(ctx, name); !ok {
+			return errors.New(why)
+		}
+		return nil
+	}
+	if err := r.May(ctx); err != nil {
+		return control.GitStatus{}, err
 	}
 	switch p.Op {
 	case control.GitStage:
@@ -145,7 +152,7 @@ func (d *Daemon) GitDo(ctx context.Context, p control.GitDoParams) (control.GitS
 	case control.GitPull:
 		err = r.Pull(ctx)
 	case control.GitPush:
-		err = r.Push(ctx, p.PushTo, p.PushURL)
+		err = r.Push(ctx)
 	case control.GitUnlock:
 		err = r.Unlock(ctx)
 	default:

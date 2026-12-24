@@ -257,6 +257,7 @@ func (s *Scene) Sanitize() []string {
 			notes = append(notes, "the embedded page "+e.ID())
 		}
 	}
+	dropped := map[string]bool{}
 	for id, f := range s.Files {
 		m, _ := f.(map[string]any)
 		mime, _ := m["mimeType"].(string)
@@ -272,8 +273,19 @@ func (s *Scene) Sanitize() []string {
 		}
 		if !ok {
 			delete(s.Files, id)
+			dropped[id] = true
 			notes = append(notes, "the file "+id)
 		}
+	}
+	// Pictures whose file was refused when it was saved.
+	n := 0
+	for _, e := range s.Elements {
+		if id := e.str("fileId"); e.Type() == "image" && !e.Deleted() && id != "" && s.Files[id] == nil && !dropped[id] {
+			n++
+		}
+	}
+	if n > 0 {
+		notes = append(notes, fmt.Sprintf("%d picture(s) that aren't kept (only PNG, JPEG, WebP and GIF are, up to 3 MB each)", n))
 	}
 	return notes
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver/fake"
+	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -514,6 +515,27 @@ func TestReloadAppliesNothingFromTheRepoSpec(t *testing.T) {
 		t.Fatalf("a task's start after a reload widened it: egress %v", s.Egress)
 	}
 	call.cancel()
+}
+
+// The agent's card shows what it runs as, not what its folder's file asks for.
+func TestCardShowsWhatRunsNotWhatsHeld(t *testing.T) {
+	h := newHarness(t, withLoopAdmin(newLoopAdmin()))
+	h.up("backend")
+	h.plantSpec("backend", "agent: { harness: codex, model: made-up }\n")
+	h.b.Refresh()
+	h.advance(5 * time.Second)
+	raw, err := spec.Resolve(h.b.Mesh(), "backend") // as the app and the CLI read it
+	if err != nil || raw.Harness != "codex" {
+		t.Fatalf("the file asks for %+v, %v", raw, err)
+	}
+	live, err := h.b.Live(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := registry.Build([]*spec.Spec{raw}, live, "")[0]
+	if runs := h.runSpec("backend"); len(c.Held) == 0 || c.Harness != runs.Harness || c.Model != nil && *c.Model != runs.Model {
+		t.Errorf("the card says %s (%v), held %v; it runs %s (%q)", c.Harness, c.Model, c.Held, runs.Harness, runs.Model)
+	}
 }
 
 func anyStrings(v any) []string {

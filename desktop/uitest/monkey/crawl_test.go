@@ -43,6 +43,7 @@ type crawl struct {
 	quiet   []string // calls that fail without a word
 	noTab   []string
 	covered map[string]bool // under a toast
+	asks    bool            // whether what was done last had the system ask
 }
 
 type todo struct {
@@ -264,6 +265,7 @@ func (c *crawl) tabs(w *world) []string {
 
 func (c *crawl) one(x todo) {
 	last := x.path[len(x.path)-1]
+	c.asks = false
 	err := guard(func() error {
 		w, err := c.at(x.path[:len(x.path)-1])
 		defer func() {
@@ -274,7 +276,7 @@ func (c *crawl) one(x todo) {
 		if err != nil {
 			return err
 		}
-		before, on := w.shows(), screen(w, look(w.Tester))
+		before, on, questions := w.shows(), screen(w, look(w.Tester)), len(w.Sys.Asked())
 		if !w.do(last) {
 			c.seen["lost "+x.key] = true
 			return nil
@@ -286,6 +288,7 @@ func (c *crawl) one(x todo) {
 		if err := w.steady(); err != nil {
 			return err
 		}
+		c.asks = len(w.Sys.Asked()) > questions
 		// A drag needn't do a thing, a press in a text puts the caret there.
 		if caret := last.Do == "press" && strings.Contains(x.key, ": 0 ") || strings.HasSuffix(x.key, "→ Select All"); !caret && last.Do != "drag" && w.shows() == before {
 			c.idle = append(c.idle, x.key)
@@ -333,6 +336,40 @@ func (c *crawl) one(x todo) {
 		return
 	}
 	c.failing(x)
+	if c.asks {
+		c.refusing(x)
+	}
+}
+
+// refusing does it again and says no to the system's question it asks: then
+// nothing is done.
+func (c *crawl) refusing(x todo) {
+	err := guard(func() error {
+		w, err := c.at(x.path[:len(x.path)-1])
+		defer func() { _ = guard(w.end) }()
+		if err != nil {
+			return err
+		}
+		w.answer.Store(9) // cancel
+		calls, quits, relaunched, opened := len(w.Daemon.Calls()), w.Quits, w.Sys.Relaunched(), len(w.Sys.Opened())
+		if !w.do(x.path[len(x.path)-1]) {
+			return nil
+		}
+		w.pump()
+		if err := w.settle(); err != nil {
+			return err
+		}
+		if err := w.steady(); err != nil {
+			return err
+		}
+		if got := w.Daemon.Calls()[calls:]; len(got) > 0 || w.Quits != quits || w.Sys.Relaunched() != relaunched || len(w.Sys.Opened()) != opened {
+			c.fail("", x.path, "told no, it did it: %q", got)
+		}
+		return w.calm()
+	})
+	if err != nil {
+		c.fail("", x.path, "told no: %v", err)
+	}
 }
 
 const broken = "the disk is on fire"
@@ -378,7 +415,7 @@ func (c *crawl) failing(x todo) {
 		slices.Sort(made)
 		v := look(w.Tester)
 		if !slices.ContainsFunc(v.boxes, func(b ui.TestBox) bool {
-			return strings.Contains(b.Name+b.Text+b.Value+b.Tip, broken) || strings.Contains(b.Text, "couldn't be read")
+			return strings.Contains(b.Name+b.Text+b.Value+b.Tip, broken[1:]) // it may begin a sentence
 		}) {
 			c.quiet = append(c.quiet, fmt.Sprintf("%s: %v", x.key, made))
 		}

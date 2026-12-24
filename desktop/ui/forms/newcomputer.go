@@ -68,6 +68,7 @@ func NewComputer(a *app.App, m *Machine) {
 				kit.BusyButton(kit.Outline, kit.SM, icon.RefreshCw, "Set up again", a.Setup.Busy, a.CheckAgain)
 			}
 		})
+		m.Stale()
 		ui.Show(m.Loaded, func() {
 			Containment(a, m)
 			ui.Dynamic(func() {

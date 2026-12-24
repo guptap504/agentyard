@@ -33,6 +33,7 @@ func IsolationIcon(id string) *ui.SVG {
 // leaves out running without a sandbox.
 func (f *Form) isolation(folder string, contained bool) {
 	m := f.Machine
+	m.Stale()
 	ui.Show(m.Loaded, func() {
 		ui.Dynamic(func() {
 			v := m.Get()
@@ -82,6 +83,7 @@ func (f *Form) waiting() {
 
 func sandboxCard(b core.Sandbox, folder string) card {
 	c := card{value: b.ID, icon: IsolationIcon(b.ID), label: b.Label, detail: b.Detail, off: !b.Available, warn: !b.Isolated}
+	c.detail = Upper(c.detail)
 	if folder != "" {
 		c.detail = strings.ReplaceAll(c.detail, "its project folder", folder)
 	}
@@ -268,11 +270,15 @@ func (f *Form) login(key bool) {
 		})
 		sandboxed := ui.NewMemo(func() bool { return IsolationOf(m.Get(), f.Isolation.Get()) != "none" })
 		ui.Dynamic(func() {
+			first := false
 			cards := loginCards(m.Get(), f.Harness.Get(), sandboxed.Get(), key)
 			ui.RadioGroup(func() {
 				for _, c := range cards {
 					c.off = c.off && ui.Untrack(f.Auth.Get) != c.value
-					c.show(choice)
+					if el := c.show(choice); !c.off && !first {
+						first = true
+						f.spot(f.Auth, el)
+					}
 				}
 			}).Label("Login").Style(kit.Wide, s.Gap(6))
 		})
@@ -329,6 +335,7 @@ func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
 func (f *Form) apiKey() {
 	ui.Column().Style(kit.Wide, s.Gap(4)).Children(func() {
 		in := kit.TextField(f.APIKey, "Where the API key is kept", "keychain:my-api-key")
+		f.spot(f.APIKey, in.Element)
 		in.Style(kit.Mono, s.FontSize(12)).Invalid(func() bool { return f.keyProblem() != "" })
 		ui.Watch(f.APIKey.Get, func(v, _ string) {
 			if RawKey(v) {
@@ -436,7 +443,7 @@ func (f *Form) model() {
 	}}.Show(func() {
 		ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
 			ui.Column().Style(kit.Grow).Children(func() {
-				kit.Combo(f.Model, "Model", "Its own default", func() []kit.Option {
+				f.spot(f.Model, kit.Combo(f.Model, "Model", "Its own default", func() []kit.Option {
 					out := []kit.Option{{Label: "Default", Detail: name() + "'s own default", Icon: icon.Sparkles}}
 					if f.asked() {
 						for _, c := range f.models.Value.Get() {
@@ -444,7 +451,7 @@ func (f *Form) model() {
 						}
 					}
 					return out
-				})
+				}).Element)
 			})
 			ui.DynamicOn(func() string {
 				switch {

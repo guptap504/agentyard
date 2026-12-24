@@ -286,6 +286,7 @@ func (f *Fake) Bind(keys string) { locked(f, &f.bound)(keys) }
 type Panel struct {
 	Options native.PanelOptions
 	Shows   int
+	Height  int // SetHeight's
 	visible bool
 }
 
@@ -300,8 +301,9 @@ func (f *Fake) NewPanel(o native.PanelOptions) native.Panel {
 	return p
 }
 
-func (p *Panel) Show()         { p.visible = true; p.Shows++ }
-func (p *Panel) Visible() bool { return p.visible }
+func (p *Panel) Show()           { p.visible = true; p.Shows++ }
+func (p *Panel) Visible() bool   { return p.visible }
+func (p *Panel) SetHeight(h int) { p.Height = h }
 
 // Hide is the app's, and what the user going elsewhere does.
 func (p *Panel) Hide() {

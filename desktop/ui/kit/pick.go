@@ -84,7 +84,7 @@ func (p Pick) Show(q *ui.Signal[string]) {
 			if r.head != "" {
 				ui.Text(r.head).Style(s.Padding(8, 8, 4, 8), s.FontSize(12), s.FontWeight(s.Medium), Muted)
 			}
-			cb.Item(r.ID).Label(r.Title).Style(Row, Wide, s.Height(32), s.NoShrink(true), s.Gap(8), s.Padding(0, 8), s.Radius(8), s.FontSize(14), s.Checked(s.Background(Accent))).
+			cb.Item(r.ID).Label(r.Title).Style(Row, Wide, s.Height(32), s.NoShrink(true), s.Gap(8), s.Padding(0, 14, 0, 8), s.Radius(8), s.FontSize(14), s.Checked(s.Background(Accent))).
 				OnClick(func() {
 					if p.Chosen != nil {
 						p.Chosen()

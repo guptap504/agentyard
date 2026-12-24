@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -74,7 +75,8 @@ type doc struct {
 	hidden  *ui.Signal[int] // characters that don't show by themselves
 	preview *ui.Signal[bool]
 
-	git   string // git's version, as DiffBase has it
+	git   string             // git's version, as DiffBase has it
+	noGit *ui.Signal[string] // why that couldn't be read
 	looks int
 	el    ui.Element      // the editor on screen
 	copy  *recovery.Draft // of what isn't saved
@@ -192,14 +194,24 @@ func (x *session) run(cmd editor.Command) {
 	d.preview.Set(false)
 	opens := cmd == editor.Find || cmd == editor.FindReplace || cmd == editor.GoToLine // a bar, which takes the keyboard
 	x.later(func() {
-		run := d.st.Run
-		if c := d.clash.Peek(); c != nil {
-			run = c.merge.Run
-		}
 		if !opens {
 			x.focus()
 		}
-		run(cmd)
+		if c := d.clash.Peek(); c != nil {
+			c.merge.Run(cmd)
+			return
+		}
+		type now struct {
+			text        uint64
+			sel, folded string
+		}
+		at := func() now {
+			return now{d.st.Buffer.Version(), fmt.Sprint(d.st.Selections()), fmt.Sprint(d.st.Folded())}
+		}
+		was := at()
+		if d.st.Run(cmd); !opens && at() == was {
+			x.a.Hint(titleOf(cmd)+": nothing to do here", "")
+		}
 	})
 }
 
@@ -385,7 +397,7 @@ func (x *session) newDoc(p string, f control.FileContent) *doc {
 	b := editor.NewBuffer(f.Content)
 	b.SetLanguage(l)
 	d := &doc{x: x, path: p, lang: lang, disk: f.Content, base: f.Stat, dirty: ui.NewSignal(false), edits: ui.NewSignal(0), saving: ui.NewSignal(false),
-		gone: ui.NewSignal(false), problem: ui.NewSignal(""), clash: ui.NewSignal[*clash](nil), hidden: ui.NewSignal(0), preview: ui.NewSignal(false),
+		gone: ui.NewSignal(false), problem: ui.NewSignal(""), clash: ui.NewSignal[*clash](nil), hidden: ui.NewSignal(0), noGit: ui.NewSignal(""), preview: ui.NewSignal(false),
 		copy: x.a.Recovery.Draft()}
 	d.st = &editor.State{Buffer: b, Font: code.Font, LineHeight: code.LineHeight, Theme: code.Theme(x.a.Dark.Peek()), SoftWrap: x.e.wrap.Peek(),
 		Bindings: x.e.bindings, ChangeColumn: true, Label: code.Name(p), OnInput: d.input}
@@ -436,14 +448,23 @@ func (d *doc) look() {
 	i := slices.IndexFunc(st.Files, func(f vcs.File) bool { return f.Path == d.path })
 	switch {
 	case !st.Repo, i < 0 && st.Truncated, i >= 0 && (st.Files[i].Work == "?" || st.Files[i].Index == "A" && st.Files[i].Work == " "):
+		d.noGit.Set("")
 		d.against("", false)
 	case i < 0: // as git has it
+		d.noGit.Set("")
 		d.against(d.disk, true)
 	default:
 		app.Go(d.x.a, func() (control.GitDiff, error) { return d.x.a.Core.GitDiff(d.x.agent, d.path, "", false) }, func(g control.GitDiff, err error) {
-			if err == nil && n == d.looks {
-				d.against(g.Original, !g.Binary && g.Note == "")
+			if n != d.looks {
+				return
 			}
+			if err != nil { // the marks there are may be of another version
+				d.against("", false)
+				d.noGit.Set(err.Error())
+				return
+			}
+			d.noGit.Set("")
+			d.against(g.Original, !g.Binary && g.Note == "")
 		})
 	}
 }
@@ -476,31 +497,91 @@ func raw(s editor.Snapshot) string {
 func (d *doc) put(text string) {
 	b := d.st.Buffer
 	to := editor.NewBuffer(text).String() // with \n alone, as the buffer's
-	cur := b.String()
-	from := 0
-	for from < len(cur) && from < len(to) && cur[from] == to[from] {
-		from++
+	b.EndGroup()
+	if es := changes(b.String(), to); len(es) > 0 {
+		b.EditRemote(es...)
+	}
+	if raw(b.Snapshot()) != text { // the line endings changed
+		b.Reset(text)
+	}
+}
+
+// changes are the edits that make a text another one, line by line: a caret
+// between two of them stays where it is.
+func changes(from, to string) []editor.Edit {
+	if from == to {
+		return nil
+	}
+	if len(from)+len(to) > 1<<20 { // comparing lines would take a while
+		return []editor.Edit{less(from, editor.Edit{Start: 0, End: len(from), Text: to})}
+	}
+	// Each line ends in a newline here, the last one's isn't in the text.
+	cur := from + "\n"
+	var out []editor.Edit
+	line, at := 1, 0
+	next := func(n int) int { // where line n starts
+		for ; line < n; line++ {
+			at += strings.IndexByte(cur[at:], '\n') + 1
+		}
+		return at
+	}
+	for _, h := range editor.DiffPatch("a", "b", cur, to+"\n").Hunks {
+		n := h.OldStart
+		if h.OldLines == 0 {
+			n++ // after that line
+		}
+		for i := 0; i < len(h.Lines); {
+			if h.Lines[i][0] == ' ' {
+				n++
+				i++
+				continue
+			}
+			e := editor.Edit{Start: next(n)}
+			var add strings.Builder
+			for ; i < len(h.Lines) && h.Lines[i][0] != ' '; i++ {
+				if h.Lines[i][0] == '-' {
+					n++
+				} else {
+					add.WriteString(h.Lines[i][1:] + "\n")
+				}
+			}
+			e.End, e.Text = next(n), add.String()
+			switch end := len(from); {
+			case e.End <= end:
+			case e.Text == "": // the last lines went, and the newline before
+				e.Start, e.End = max(0, e.Start-1), end
+			case e.Start > end: // lines after the last
+				e.Start, e.End, e.Text = end, end, "\n"+strings.TrimSuffix(e.Text, "\n")
+			default:
+				e.End, e.Text = end, strings.TrimSuffix(e.Text, "\n")
+			}
+			out = append(out, less(from, e))
+		}
+	}
+	return out
+}
+
+// less is an edit without what it leaves as it is at its ends.
+func less(from string, e editor.Edit) editor.Edit {
+	cur, to := from[e.Start:e.End], e.Text
+	i := 0
+	for i < len(cur) && i < len(to) && cur[i] == to[i] {
+		i++
 	}
 	a, z := len(cur), len(to)
-	for a > from && z > from && cur[a-1] == to[z-1] {
+	for a > i && z > i && cur[a-1] == to[z-1] {
 		a--
 		z--
 	}
 	inRune := func(s string, i int) bool { return i < len(s) && s[i]&0xc0 == 0x80 }
-	for inRune(cur, from) || inRune(to, from) {
-		from--
+	for inRune(cur, i) || inRune(to, i) {
+		i--
 	}
 	for inRune(cur, a) || inRune(to, z) {
 		a++
 		z++
 	}
-	b.EndGroup()
-	if from != a || from != z {
-		b.EditRemote(editor.Edit{Start: from, End: a, Text: to[from:z]})
-	}
-	if raw(b.Snapshot()) != text { // the line endings changed
-		b.Reset(text)
-	}
+	return editor.Edit{Start: e.Start + i, End: e.Start + a, Text: to[i:z]}
 }
 
 // saved notes that the disk has a text, which the buffer had at a snapshot.

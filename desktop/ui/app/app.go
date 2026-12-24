@@ -108,6 +108,9 @@ type App struct {
 	Recovery  *recovery.Store
 
 	Features []Feature
+	// ToView gives what the view on screen has for it (a terminal, a pane)
+	// the keyboard, unless a dialog is open. The shell sets it.
+	ToView func()
 
 	ctx     *ui.Context // the main window's; nil while it's closed
 	toasts  []ui.Toast  // waiting for one
@@ -121,6 +124,7 @@ type App struct {
 	bugs catching // bugs.go
 
 	askNext []*RepoAsk // questions behind RepoSpec's
+	waiting []*waiting // what toasts' buttons do once no dialog is open
 
 	asking, mayQuit bool // MayQuit's: its question is open; it was answered with yes
 	offs            []func()
@@ -200,7 +204,7 @@ func New(o Options) *App {
 		AddProject: ui.NewSignal[*AddProject](nil), AddOrchestrator: ui.NewSignal(false), AddMachine: ui.NewSignal[*AddMachine](nil),
 		HostSheet: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), RepoSpec: ui.NewSignal[*RepoAsk](nil), StopAgentyard: ui.NewSignal(false),
 		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false),
-		seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
+		ToView: func() {}, seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
 	}
 	a.Recovered, a.Recovery = ui.NewSignal(false), o.Recovery
 	if a.Recovery == nil {
@@ -325,6 +329,7 @@ func (a *App) Pending() int {
 // The shell calls it.
 func (a *App) Attach(c *ui.Context) {
 	a.ctx = c
+	a.waiting = nil // its toast went with the window
 	if ts := a.toasts; c != nil && len(ts) > 0 {
 		a.toasts = nil
 		a.Post(func() { // not as its view is made

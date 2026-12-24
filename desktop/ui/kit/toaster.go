@@ -8,21 +8,28 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 )
 
-// Toasts and dialogs share the window by one rule: a toast is never over a
-// dialog's or a sheet's buttons, which are along its bottom.
+// Toasts are over nothing that can be pressed, by one rule:
 //
-//   - With none open, toasts are at the bottom right.
+//   - With no dialog open they're at the bottom right, and a page ends above
+//     them (ToastRoom). A terminal, which has no controls of ours there,
+//     doesn't: its program would draw anew for each.
+//     In a low window they're one line each, of which the newest shows.
 //   - With one open, at the bottom left, no wider than the room beside it.
-//   - Without room beside it (a narrow window), at the top, over its title;
-//     and a question, which has buttons of its own and waits in Messages too,
-//     doesn't show until it closes.
-//   - Over a page with buttons at its foot, above those; its questions
-//     wait in it. (An error with a second button, as Try again, is none.)
+//   - Without room beside it (a narrow window), at the top, over its title:
+//     one line of the newest, all of it once the dialog closes; and a
+//     question, which has buttons of its own and waits in Messages too,
+//     doesn't show until then.
+//
+// The keyboard gets to them with FocusToast.
 
 const (
 	toastWidth = 356
 	toastEdge  = 16
 	toastLeast = 220 // narrower than this isn't a toast
+	toastLine  = 38  // one line of one
+	toastLow   = 560 // a window lower than this is a low one
+	toastLong  = 640 // the widest of one line
+	toastSide  = 290 // what one line leaves of the width: the sidebar's
 )
 
 // panel is an open Dialog or sheet.
@@ -37,6 +44,12 @@ var panels = ui.NewSignalFunc([]*panel(nil), nil)
 // DialogOpen says whether a Dialog or sheet is open. Don't call it in a
 // binding.
 func DialogOpen() bool { return len(panels.Peek()) > 0 }
+
+// OnDialogs runs fn as the first Dialog or sheet opens and as the last closes.
+// Call it in a view.
+func OnDialogs(fn func(open bool)) {
+	ui.Watch(func() bool { return len(panels.Get()) > 0 }, func(open, _ bool) { fn(open) })
+}
 
 // track keeps panels as open changes, in the view the dialog is made in.
 func track(open *ui.Signal[bool], width float32, sheet bool) {
@@ -71,59 +84,170 @@ func place(window float32, open []*panel) (width float32, beside bool) {
 	return room, true
 }
 
+// toastHeight is how high the toasts at the bottom right are now.
+var toastHeight = ui.NewSignal(float32(0))
+
+// ToastRoom is the height at the window's bottom that toasts take, for a page
+// to leave free: none under a dialog, where they're whole in a low window too
+// and nothing of the page can be pressed. It follows them.
+func ToastRoom() float32 {
+	if h := toastHeight.Get(); h > 0 && len(panels.Get()) == 0 {
+		return h + toastEdge
+	}
+	return 0
+}
+
+// noticed are the toasts that show, oldest first, with the button each gives
+// the keyboard to.
+var (
+	noticed []*notice
+	atToast *notice // the one that has the keyboard, by FocusToast
+)
+
+type notice struct {
+	id     string
+	button ui.Element
+	back   func()
+}
+
+// ToastCloses says that the toast with an ID closes, before it does: the
+// keyboard leaves it for the view.
+func ToastCloses(id string) {
+	if n := atToast; n != nil && n.id == id {
+		atToast = nil
+		n.back()
+	}
+}
+
+// FocusToast gives the newest toast the keyboard, or the one before that which
+// has it. False: there's none (before it).
+func FocusToast() bool {
+	at := slices.Index(noticed, atToast)
+	if at < 0 {
+		at = len(noticed)
+	}
+	if at--; at < 0 {
+		atToast = nil
+		return false
+	}
+	atToast = noticed[at]
+	atToast.button.Focus(ui.FocusOptions{FocusVisible: true})
+	return true
+}
+
+// AtToast says whether FocusToast's has the keyboard.
+func AtToast() bool { return atToast != nil }
+
 // Toaster shows the window's toasts (app.Toast adds them). second gives the
-// one with an ID a second button, "" for none: that one is a question. foot
-// is the height at the window's bottom to leave free now.
-func Toaster(second func(id string) (label string, run func()), foot func() float32) {
-	size := ui.Current().Size()
+// one with an ID a second button, "" for none: that one is a question. quiet
+// says that questions are on the page already. back takes the keyboard from a
+// toast that has it as it goes.
+func Toaster(second func(id string) (label string, run func()), quiet func() bool, back func()) {
+	c := ui.Current()
+	size := c.Size()
+	// beside: there's room for whole toasts.
+	beside := func() bool { _, ok := place(size.Get().Width, panels.Get()); return ok }
+	low := func() bool { return len(panels.Get()) == 0 && size.Get().Height < toastLow }
 	ui.ToastViewportBase(func(v ui.Element) {
+		at := v.Size()
+		ui.Watch(func() float32 { return at.Get().Height }, func(h, _ float32) { toastHeight.Set(h) })
+		ui.OnCleanup(func() { toastHeight.Set(0) })
 		// More than fit scroll, the newest in sight.
 		v.Style(s.Position(s.Absolute), s.Gap(8), s.Overflow(s.Scroll), s.Dynamic(func() s.Attr {
 			open := panels.Get()
 			w, beside := place(size.Get().Width, open)
-			all := s.Of(s.Width(w), s.MaxHeight(size.Get().Height-2*toastEdge))
 			switch {
+			case low():
+				return s.Of(s.Width(min(toastLong, size.Get().Width-toastSide)), s.MaxHeight(toastLine), s.Bottom(toastEdge/2), s.Right(toastEdge))
 			case len(open) == 0:
-				return s.Of(all, s.MaxHeight(size.Get().Height-2*toastEdge-foot()), s.Bottom(toastEdge+foot()), s.Right(toastEdge))
+				return s.Of(s.Width(w), s.MaxHeight(size.Get().Height*0.45), s.Bottom(toastEdge), s.Right(toastEdge))
 			case beside:
-				return s.Of(all, s.Bottom(toastEdge), s.Left(toastEdge))
+				return s.Of(s.Width(w), s.MaxHeight(size.Get().Height-2*toastEdge), s.Bottom(toastEdge), s.Left(toastEdge))
 			}
-			return s.Of(all, s.Top(toastEdge), s.Left(toastEdge))
+			return s.Of(s.Width(w), s.MaxHeight(toastLine), s.Top(4), s.Left(toastEdge))
 		})).FollowEnd()
 	}, func(t ui.ToastParts) {
 		label, run := second(t.ID)
-		t.Root.Hidden(func() bool {
-			_, beside := place(size.Get().Width, panels.Get())
-			return label != "" && (!beside || foot() > 0 && t.Type != "error")
+		t.Root.Hidden(func() bool { return label != "" && t.Type != "error" && (!beside() || quiet()) })
+		t.Root.Style(Row, s.Align(s.Start), popLook, Wide, s.NoShrink(true), s.Gap(8), s.FontSize(13),
+			ui.Animate(enter), s.Enter(s.Opacity(0), s.Y(12)), s.Exit(s.Opacity(0)), s.Dynamic(func() s.Attr {
+				switch {
+				case low():
+					return s.Of(s.Height(toastLine), s.Padding(6, 12), s.Align(s.Center))
+				case beside():
+					return s.Padding(12)
+				}
+				return s.Of(s.Height(toastLine), s.Padding(9, 12))
+			}))
+		at := s.Dynamic(func() s.Attr {
+			if low() {
+				return s.AlignSelf(s.Center)
+			}
+			return s.Of(s.AlignSelf(s.Start), s.Margin(1, 0, 0, 0))
 		})
-		t.Root.Style(Row, s.Align(s.Start), popLook, Wide, s.NoShrink(true), s.Gap(8), s.Padding(12), s.FontSize(13),
-			ui.Animate(enter), s.Enter(s.Opacity(0), s.Y(12)), s.Exit(s.Opacity(0)))
 		switch t.Type {
 		case "error":
-			ui.Icon(icon.OctagonX).Style(I16, s.TextColor(s.Palette.Danger), s.AlignSelf(s.Start), s.Margin(1, 0, 0, 0))
+			ui.Icon(icon.OctagonX).Style(I16, s.TextColor(s.Palette.Danger), at)
 		case "warning":
-			ui.Icon(icon.TriangleAlert).Style(I16, s.TextColor(Amber), s.AlignSelf(s.Start), s.Margin(1, 0, 0, 0))
+			ui.Icon(icon.TriangleAlert).Style(I16, s.TextColor(Amber), at)
 		case "success":
-			ui.Icon(icon.CircleCheck).Style(I16, s.TextColor(Green), s.AlignSelf(s.Start), s.Margin(1, 0, 0, 0))
+			ui.Icon(icon.CircleCheck).Style(I16, s.TextColor(Green), at)
 		}
-		ui.Column().Style(Grow, s.Gap(2)).Children(func() {
-			ui.Text(t.Title).Style(s.FontWeight(s.Medium), s.MaxLines(4)).TooltipTruncated()
+		n := &notice{id: t.ID, back: func() { c.Post(back) }} // once it's gone
+		ui.Column().Style(Grow, s.Dynamic(func() s.Attr {
+			if low() {
+				return s.Of(Row, s.Gap(8))
+			}
+			return s.Gap(2)
+		})).Children(func() {
+			ui.Text(t.Title).Style(s.FontWeight(s.Medium), s.Dynamic(func() s.Attr {
+				if beside() && !low() {
+					return s.MaxLines(4)
+				}
+				if low() && t.Description == "" {
+					return s.Of(One, Grow)
+				}
+				return s.SingleLine(true)
+			})).TooltipTruncated()
 			if t.Description != "" {
-				ui.Text(t.Description).Style(s.FontSize(13), Muted, s.MaxLines(8)).TooltipTruncated().Selectable()
+				ui.Text(t.Description).Style(s.FontSize(13), Muted, s.Dynamic(func() s.Attr {
+					if low() {
+						return s.Of(One, Grow)
+					}
+					return s.MaxLines(8)
+				})).TooltipTruncated().Selectable().Hidden(func() bool { return !beside() })
 			}
 			if t.Action != "" {
-				ui.Row().Style(Row, s.Gap(6), s.PaddingTop(6)).Children(func() {
-					t.ActionButton().Label(t.Action).Style(btnBase, btnSize[XS], btnLook[Default]).Children(func() { ui.Text(t.Action) })
+				ui.Row().Style(Row, s.NoShrink(true), s.Gap(6), s.Dynamic(func() s.Attr {
+					if low() {
+						return s.Attr{}
+					}
+					return s.PaddingTop(6)
+				})).Hidden(func() bool { return !beside() }).Children(func() {
+					n.button = t.ActionButton().KeepFocus().Label(t.Action).Style(btnBase, btnSize[XS], btnLook[Default]).Children(func() { ui.Text(t.Action) })
 					if label != "" {
 						Button(Outline, XS, nil, label, func() {
 							t.Dismiss()
 							run()
-						})
+						}).KeepFocus()
 					}
 				})
 			}
 		})
-		t.CloseButton().Label("Dismiss").Style(btnBase, s.Size(20, 20), s.Radius(6), Muted, s.Hover(s.Background(Accent))).
+		closing := t.CloseButton().KeepFocus().Label("Dismiss").Style(btnBase, s.Size(20, 20), s.Radius(6), Muted, s.Hover(s.Background(Accent))).
 			Children(func() { ui.Icon(icon.X).Style(I12) })
+		if t.Action == "" {
+			n.button = closing
+		}
+		noticed = append(noticed, n)
+		t.Root.OnFocusLeave(func() {
+			if atToast == n {
+				atToast = nil
+			}
+		})
+		ui.OnCleanup(func() {
+			noticed = slices.DeleteFunc(noticed, func(x *notice) bool { return x == n })
+			ToastCloses(n.id) // or another took its place
+		})
 	})
 }

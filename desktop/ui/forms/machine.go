@@ -21,6 +21,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
 )
 
 // Here is this computer in a sentence.
@@ -87,6 +88,17 @@ func (m *Machine) Get() core.Machine {
 // Loaded says whether it answered, and Err why it didn't.
 func (m *Machine) Loaded() bool { return m.load.Ready.Get() }
 func (m *Machine) Err() string  { return m.load.Err.Get() }
+
+// Stale says why it couldn't be read again, over what shows since before. Call
+// it in a view.
+func (m *Machine) Stale() {
+	kit.ErrorBox(func() string {
+		if !m.Loaded() || m.Err() == "" {
+			return ""
+		}
+		return "What " + Where(m.Host()) + " offers couldn't be read again, so this is how it was: " + m.Err()
+	})
+}
 
 // Ready is Loaded in a handler.
 func (m *Machine) Ready() bool { return m.load.Ready.Peek() }

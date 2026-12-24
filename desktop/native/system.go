@@ -192,7 +192,10 @@ func (system) GlobalShortcut(keys string, fn func(), bound func(keys string)) (o
 	return func() { mygo.GlobalShortcut.Unregister(keys) }, nil
 }
 
-type panel struct{ w *mygo.Window }
+type panel struct {
+	w    *mygo.Window
+	most int // its height at most
+}
 
 func (s system) NewPanel(o PanelOptions) Panel {
 	w := mygo.NewWindow(mygo.WindowOptions{Title: o.Title, Width: o.Width, Height: o.Height, Panel: true, Hidden: true, Frameless: true,
@@ -210,7 +213,7 @@ func (s system) NewPanel(o PanelOptions) Panel {
 	if main := s.parent(); main != nil && runtime.GOOS != "darwin" {
 		main.OnClosed(w.Destroy)
 	}
-	return panel{w}
+	return panel{w, o.Height}
 }
 
 func (p panel) Show() {
@@ -221,13 +224,19 @@ func (p panel) Show() {
 	// A third of the way down, as such panels are. (Under Wayland the desktop
 	// places it, on the display in use.)
 	d := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
-	w, h := p.w.Size()
-	p.w.SetPosition(d.WorkArea.X+(d.WorkArea.Width-w)/2, d.WorkArea.Y+(d.WorkArea.Height-h)/3)
+	w, _ := p.w.Size()
+	p.w.SetPosition(d.WorkArea.X+(d.WorkArea.Width-w)/2, d.WorkArea.Y+(d.WorkArea.Height-p.most)/3)
 	p.w.Show()
 }
 
 func (p panel) Hide()         { p.w.Hide() }
 func (p panel) Visible() bool { return p.w.IsVisible() }
+
+func (p panel) SetHeight(h int) {
+	if w, was := p.w.Size(); was != h {
+		p.w.SetSize(w, h)
+	}
+}
 
 // startFolder is where the folder picker starts: with none given, GTK's
 // shows recent files, which has no folder to pick.

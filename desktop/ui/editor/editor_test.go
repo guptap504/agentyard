@@ -600,3 +600,14 @@ func TestDeletedDuringAMerge(t *testing.T) {
 		t.Errorf("on disk: %q", got)
 	}
 }
+
+// Changes on disk above and below the caret leave it on its line.
+func TestCaretStaysAsTheFileChanges(t *testing.T) {
+	r := open(t, uitest.Options{}, "README.md")
+	write(r, "README.md", "1\n2\n3\n4\n5\n")
+	r.App.OpenFile.Set(&app.OpenFile{Agent: "web", Path: "README.md", Line: 3})
+	r.Settle()
+	r.Has("Ln 3, Col 1")
+	write(r, "README.md", "0\n1\n2\n3\n4\nfive\n")
+	r.Has("Ln 4, Col 1")
+}

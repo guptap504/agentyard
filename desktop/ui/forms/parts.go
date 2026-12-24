@@ -50,7 +50,7 @@ type card struct {
 	row                 bool   // the full width, its words beside the icon
 }
 
-func (c card) show(choice *ui.Signal[string]) {
+func (c card) show(choice *ui.Signal[string]) ui.Element {
 	look := chosen
 	if c.warn {
 		look = chosenWarn
@@ -82,7 +82,7 @@ func (c card) show(choice *ui.Signal[string]) {
 		}
 		ui.Icon(c.icon).Style(look)
 	}
-	ui.RadioBase(choice, c.value).Label(c.label).Description(c.detail+" "+c.warning).Disabled(c.off).
+	return ui.RadioBase(choice, c.value).Label(c.label).Description(c.detail+" "+c.warning).Disabled(c.off).
 		Style(box, pad, s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.Start), s.Gap(8), s.Height(s.Auto), s.Shrink(1), s.MinWidth(0), s.Hover(s.Background(kit.AccentHalf)), s.Checked(look)).
 		Children(func() {
 			mark()

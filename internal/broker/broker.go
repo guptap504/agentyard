@@ -568,7 +568,9 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 		}
 	}
 	if a.want != nil {
-		l.Held = a.want.Held
+		if l.Held = a.want.Held; len(l.Held) > 0 {
+			l.As = &registry.RunsAs{Harness: a.want.Harness, Model: a.want.Model}
+		}
 	}
 	if t := b.tasks[a.current]; t != nil && t.open() {
 		id, tr := t.ID, t.Trace
@@ -581,7 +583,7 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 func sameLive(a, b registry.Live) bool {
 	eq := func(x, y *string) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
 	eqb := func(x, y *bool) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
-	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && eqb(a.Stale, b.Stale) && slices.Equal(a.Held, b.Held) &&
+	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && eqb(a.Stale, b.Stale) && slices.Equal(a.Held, b.Held) && (a.As == nil) == (b.As == nil) && (a.As == nil || *a.As == *b.As) &&
 		*a.Inbox == *b.Inbox && eq(a.Task, b.Task) && eq(a.Trace, b.Trace) && workerSame(a.Worker, b.Worker)
 }
 

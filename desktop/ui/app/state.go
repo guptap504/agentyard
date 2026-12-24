@@ -238,12 +238,13 @@ func (a *App) leave(to View) {
 	}
 }
 
-// Back goes to the agent or view before.
-func (a *App) Back() {
+// Back goes to the agent or view before; false if there's none any more.
+func (a *App) Back() bool {
 	if a.last == (View{}) || a.last.Kind == Agent && a.PeekAgent(a.last.Agent) == nil {
-		return
+		return false
 	}
 	a.Show(a.last)
+	return true
 }
 
 // Target is a place in the app that something outside its window goes to: a
@@ -323,7 +324,16 @@ func (a *App) open(agent, window string) {
 	}
 	a.mayStart(agent, false, func() { a.openNow(agent, window) }, func(err error) {
 		a.set(agent, func(o *Open) { o.Error = err.Error() })
+		a.cantOpen(agent, err)
 	})
+}
+
+// cantOpen says why agent can't be opened where its page, which does, is under
+// its editor or canvas.
+func (a *App) cantOpen(agent string, err error) {
+	if a.PeekTabs(agent).Pane != "" && a.View.Peek() == (View{Agent, agent}) {
+		a.Fail("Opening "+agent, err)
+	}
 }
 
 // mayStart runs then once the user has answered what agent's repo spec asks
@@ -378,6 +388,8 @@ func (a *App) openWith(agent, window string, open func(string) (core.Opened, err
 		})
 		if err == nil {
 			a.readTabs(agent)
+		} else if !errors.Is(err, core.ErrNotRunning) {
+			a.cantOpen(agent, err)
 		}
 	})
 }
@@ -475,21 +487,23 @@ func (a *App) MoveTab(agent string, from, to int) {
 	})
 }
 
-// StepTab goes to the next (1) or previous (-1) tab of the agent on screen.
-func (a *App) StepTab(by int) {
+// StepTab goes to the next (1) or previous (-1) tab of the agent on screen;
+// false if it has no other.
+func (a *App) StepTab(by int) bool {
 	agent := a.View.Peek().Agent
 	o := a.PeekTabs(agent)
 	tabs := o.Tabs()
 	at := slices.IndexFunc(tabs, func(t Tab) bool { return t.ID == o.Shown() })
 	if agent == "" || at < 0 || len(tabs) < 2 {
-		return
+		return false
 	}
 	a.ShowTab(agent, tabs[(at+by+len(tabs))%len(tabs)])
+	return true
 }
 
 // WindowAt puts the window at a place on screen, from 0; canvas and editor
-// don't count.
-func (a *App) WindowAt(i int) {
+// don't count. False if there's none.
+func (a *App) WindowAt(i int) bool {
 	agent := a.View.Peek().Agent
 	for _, t := range a.PeekTabs(agent).Tabs() {
 		if t.Window == nil {
@@ -497,10 +511,11 @@ func (a *App) WindowAt(i int) {
 		}
 		if i == 0 {
 			a.ShowWindow(agent, t.ID)
-			return
+			return true
 		}
 		i--
 	}
+	return false
 }
 
 // NewShell opens a shell where an agent runs and shows it, opening the

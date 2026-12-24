@@ -1,6 +1,9 @@
 package app
 
 import (
+	"slices"
+	"strconv"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
@@ -176,38 +179,63 @@ func (a *App) Do(act keys.Action) {
 		a.Settings.Set(true)
 	case keys.Attention:
 		if len(NeedYou(a.Snap.Peek())) == 0 {
-			a.Toast(ui.Toast{ID: "hint", Title: "Nobody needs you right now"})
+			a.Hint("Nobody needs you right now", "")
 		}
 		a.Attention()
-	case keys.NextAgent:
-		a.Step(1)
-	case keys.PrevAgent:
-		a.Step(-1)
-	case keys.NextWindow:
-		a.StepTab(1)
-	case keys.PrevWindow:
-		a.StepTab(-1)
+	case keys.Notices:
+		if at := kit.AtToast(); kit.FocusToast() {
+			return
+		} else if at {
+			a.ToView()
+		} else {
+			a.Hint("There are no messages in the corner", "")
+		}
+	case keys.NextAgent, keys.PrevAgent:
+		by := map[bool]int{true: 1, false: -1}[act == keys.NextAgent]
+		switch list := Listed(a.Snap.Peek()); {
+		case len(list) == 0:
+			a.Hint("There are no agents yet", "")
+		case len(list) == 1 && list[0].Address == v.Agent:
+			a.Hint("There's no other agent", "")
+		default:
+			a.Step(by)
+		}
+	case keys.NextWindow, keys.PrevWindow:
+		by := map[bool]int{true: 1, false: -1}[act == keys.NextWindow]
+		if v.Kind != Agent {
+			a.Hint(noAgent, "The keys for tabs go through an agent's.")
+		} else if !a.StepTab(by) {
+			a.Hint(v.Agent+" has no other tab", "")
+		}
 	case keys.NewShell:
 		switch x := a.PeekAgent(v.Agent); {
-		case x == nil || x.Kind == "worker":
+		case x == nil:
+			a.Hint(noAgent, a.Keys.Label(act)+" opens a shell where the agent on screen runs.")
+		case x.Kind == "worker":
+			a.Hint("A worker has no shells of its own", "Open one in its project's agent.")
 		case x.Running:
 			a.NewShell(v.Agent)
 		default:
-			a.Toast(ui.Toast{ID: "hint", Title: v.Agent + " isn't running", Description: "Start it first (Enter, or Start on its page), then " + a.Keys.Label(act) + " opens a shell."})
+			a.Hint(v.Agent+" isn't running", "Start it first (Enter, or Start on its page), then "+a.Keys.Label(act)+" opens a shell.")
 		}
 	case keys.CloseWindow:
 		o := a.PeekTabs(v.Agent)
-		for _, t := range o.Tabs() {
-			if v.Kind != Agent || t.ID != o.Shown() {
-				continue
-			}
-			if t.Window != nil && t.Window.Agent {
-				a.Toast(ui.Toast{ID: "hint", Title: "That's the agent's own window", Description: "Closing it would stop the agent: use Stop in its menu."})
-			}
-			a.CloseTab(v.Agent, t)
+		tabs := o.Named()
+		i := slices.IndexFunc(tabs, func(t Tab) bool { return t.ID == o.Shown() })
+		switch {
+		case v.Kind != Agent || i < 0:
+			a.Hint("There's no tab to close here", "")
+		case tabs[i].Window != nil && tabs[i].Window.Agent:
+			a.Hint("That's the agent's own window", "Closing it would stop the agent: use Stop in its menu.")
+		default:
+			a.CloseTab(v.Agent, tabs[i])
 		}
+	case keys.Find:
+		a.Hint("There's nothing to search here", a.Keys.Label(act)+" searches a terminal or a file.")
 	case keys.Back:
-		a.Back()
+		if !a.Back() {
+			a.Hint("There's nowhere to go back to", "")
+		}
 	case keys.ToggleSidebar:
 		a.ToggleSidebar()
 	case keys.AddProject:
@@ -223,11 +251,18 @@ func (a *App) Do(act keys.Action) {
 	case keys.ViewMachines:
 		view(Machines)
 	default:
-		if i := act.Place(); i >= 0 {
-			a.WindowAt(i)
+		if i := act.Place(); i < 0 || a.WindowAt(i) {
+			return
+		}
+		if v.Kind != Agent {
+			a.Hint(noAgent, a.Keys.Label(act)+" goes to a window of the one on screen.")
+		} else {
+			a.Hint(v.Agent+" has no window "+strconv.Itoa(act.Place()+1), "")
 		}
 	}
 }
+
+const noAgent = "No agent is on screen"
 
 // ToggleSidebar shows or hides the sidebar, and remembers it.
 func (a *App) ToggleSidebar() {

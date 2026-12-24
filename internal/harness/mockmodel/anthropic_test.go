@@ -223,3 +223,22 @@ func TestRefusedOnlyWhenAskedLast(t *testing.T) {
 		t.Errorf("answered %v", out)
 	}
 }
+
+// pi goes on a thread: its next request has neither the tools nor what was
+// said, only the answer's id.
+func TestAnthropicThread(t *testing.T) {
+	s := New(Script{Turns: []Turn{Call("a2a_reply", nil).On("go"), Say("done").On("go")}})
+	defer s.Close()
+	url := s.URL() + "/v1/messages"
+	first := readJSON(t, post(t, url, claudeHeaders, claudeRequest(false, userBlocks("go"))), 200)
+	next := func(id any) map[string]any {
+		return map[string]any{"model": "m", "max_tokens": 9, "thread": map[string]any{"type": "continue", "previous_message_id": id},
+			"messages": []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": at(first, "content", 0, "id"), "content": "ok"}}}}}
+	}
+	out := readJSON(t, post(t, url, claudeHeaders, next(first["id"])), 200)
+	r := lastRequest(t, s)
+	if at(out, "content", 0, "text") != "done" || len(r.Tools) == 0 || len(r.ToolResults) != 1 || r.ToolResults[0].Name == "" {
+		t.Errorf("answered %v to %+v", out, r)
+	}
+	readJSON(t, post(t, url, claudeHeaders, next("msg_other")), 400)
+}

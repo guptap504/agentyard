@@ -2,17 +2,30 @@ package mockmodel
 
 import (
 	"encoding/json"
+	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 )
 
-// parseAnthropic reads a Messages request.
-func parseAnthropic(body []byte) (*conv, error) {
+// parseAnthropic reads a Messages request. One that goes on a thread (pi's
+// do: "thread": {"type": "continue", "previous_message_id": …}) has only
+// what's new: the tools and the messages up to that answer are thread's.
+func parseAnthropic(body []byte, thread func(id string) *conv) (*conv, error) {
 	m, err := decode(body)
 	if err != nil {
 		return nil, err
 	}
-	c := &conv{model: str(m, "model")}
+	c := &conv{model: str(m, "model"), calls: map[string]string{}}
+	if t := obj(m["thread"]); str(t, "type") == "continue" {
+		before := thread(str(t, "previous_message_id"))
+		if before == nil {
+			return nil, errors.New("previous_message_id: no such message")
+		}
+		c.tools, c.msgs = slices.Clone(before.tools), slices.Clone(before.msgs)
+		maps.Copy(c.calls, before.calls)
+	}
 	c.stream, _ = m["stream"].(bool)
 	for _, t := range list(m, "tools") {
 		if n := str(obj(t), "name"); n != "" {
@@ -22,7 +35,7 @@ func parseAnthropic(body []byte) (*conv, error) {
 	if of := obj(m["output_format"]); str(of, "type") == "json_schema" {
 		c.schema = obj(of["schema"])
 	}
-	names := map[string]string{}
+	names := c.calls
 	for _, raw := range list(m, "messages") {
 		mm := obj(raw)
 		role := str(mm, "role")
@@ -76,6 +89,14 @@ func (s *Server) writeAnthropic(w http.ResponseWriter, r *http.Request, c *conv,
 		content = append(content, map[string]any{"type": "tool_use", "id": p.call.id, "name": p.call.tool.full(), "input": input})
 		stop = "tool_use"
 	}
+	after := &conv{tools: c.tools, msgs: append(slices.Clone(c.msgs), msg{role: "assistant", text: p.text}), calls: maps.Clone(c.calls)}
+	if p.call != nil {
+		after.msgs[len(after.msgs)-1].calls = 1
+		after.calls[p.call.id] = p.call.tool.full()
+	}
+	s.mu.Lock()
+	s.threads[id] = after
+	s.mu.Unlock()
 	usage := map[string]any{"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
 	if !c.stream {
 		if !s.sleep(ctx, p.delay) {

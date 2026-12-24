@@ -158,7 +158,7 @@ func (v *view) connection(t *app.Term) {
 			ui.Column().Style(s.Shrink(1), s.MinWidth(0)).Children(func() {
 				ui.Text(say)
 				why := func() string { return t.Status.Get().Why }
-				ui.Show(func() bool { return why() != "" }, func() { ui.Text(why).Style(kit.Muted, s.MaxLines(2)).Selectable() })
+				ui.Show(func() bool { return why() != "" }, func() { ui.Text(why).Style(kit.Muted, kit.One, s.MaxWidth(420)).TooltipTruncated() })
 			})
 			kit.Button(kit.Outline, kit.XS, icon.RefreshCw, ask, func() {
 				t.Retry()

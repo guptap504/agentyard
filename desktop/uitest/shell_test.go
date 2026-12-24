@@ -389,3 +389,62 @@ func TestIdleDrawsNothing(t *testing.T) {
 		t.Error("the app draws while nothing happens")
 	}
 }
+
+// The shell gives a terminal the keyboard once: what the user focuses then
+// keeps it, frame after frame.
+func TestTerminalLeavesFocus(t *testing.T) {
+	r := New(t)
+	r.Go("api")
+	r.Press(keys.Find)
+	for range 5 {
+		r.Frame()
+	}
+	r.Type("abc")
+	r.Settle()
+	if f := r.Showing().Finds; len(f) == 0 || f[len(f)-1] != "abc" {
+		t.Errorf("searched %q", f)
+	}
+}
+
+// Only the terminal on screen holds its window, and at most eight are kept.
+func TestTerminalsKept(t *testing.T) {
+	r := New(t)
+	r.Go("api")
+	for range 11 {
+		r.Press(keys.NewShell)
+	}
+	open, shown := 0, 0
+	for _, x := range r.Terms {
+		if !x.Closed {
+			open++
+			if x.Shown {
+				shown++
+			}
+		}
+	}
+	if len(r.Terms) != 12 || open != 8 || shown != 1 || !r.Showing().Shown {
+		t.Errorf("%d made, %d open, %d shown", len(r.Terms), open, shown)
+	}
+}
+
+func TestTextZoom(t *testing.T) {
+	dir := t.TempDir()
+	r := New(t, Options{StateDir: dir})
+	r.Go("api")
+	r.App.ZoomTerm(2)
+	r.Settle()
+	if n := r.Showing().Size; n != app.TermSize+2 {
+		t.Errorf("size %v", n)
+	}
+	r.App.ZoomTerm(-100)
+	if n := r.App.TermSize.Peek(); n != 7 {
+		t.Errorf("the smallest is %v", n)
+	}
+	if again := New(t, Options{StateDir: dir}); again.App.TermSize.Peek() != 7 {
+		t.Error("the size is forgotten")
+	}
+	r.App.ZoomTerm(0)
+	if n := r.App.TermSize.Peek(); n != app.TermSize {
+		t.Errorf("the usual is %v", n)
+	}
+}

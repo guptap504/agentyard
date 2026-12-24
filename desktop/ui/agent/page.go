@@ -73,7 +73,10 @@ func (v *view) page(agent string) {
 							word = "Open "
 						}
 						kit.KeyButton(kit.Default, kit.MD, icon.Play, word+nameOf(a.PeekAgent(agent), agent), "↵", func() { a.Open(agent) }).AutoFocus()
-						ui.Text(app.OfAgent(a, agent, func(x *core.Agent) string { return elsewhere(x) })).Style(kit.Small, s.TextAlign(s.Center), s.Margin(12, 0, 0, 0))
+						where := app.OfAgent(a, agent, elsewhere)
+						ui.Show(func() bool { return where() != "" }, func() {
+							ui.Text(where).Style(kit.Small, s.TextAlign(s.Center), s.Margin(12, 0, 0, 0))
+						})
 					})
 					ui.Show(func() bool { return busy() || len(steps()) > 0 }, func() {
 						ui.Column().Style(kit.Wide, s.Margin(24, 0, 0, 0), s.Gap(8)).Children(func() {

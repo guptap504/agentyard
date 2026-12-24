@@ -111,8 +111,12 @@ type Spec struct {
 	// is what the user approves when they approve its settings (hold.go).
 	Repo *config.Layer `json:"-"`
 	// Held is what the repo spec asks for that this spec leaves out until
-	// the user approves it (ResolveHeld), in words: "egress +evil.example".
+	// the user approves it (Hold), in short words: "egress +evil.example".
 	Held []string `json:"held,omitempty"`
+	// Hold is all of how the repo spec was held (nil: it wasn't).
+	Hold *RepoHold `json:"-"`
+
+	repoWarnings []string // what Repo's reading warned of
 }
 
 // NamedMCP is one agent-level MCP server.
@@ -364,7 +368,7 @@ func dropHostWindows(l *config.Layer) []string {
 }
 
 // resolve is Resolve, with the repo spec held to what the user approved
-// when hold is set (ResolveHeld).
+// when hold is set (Hold).
 func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec, error) {
 	a, err := config.ParseAddress(nameOrAddr)
 	if err != nil {
@@ -378,21 +382,29 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 		s.Kind, s.Host, s.Path = KindProject, p.Host, p.Path
 		var repo *config.Layer
 		if p.Host == "" {
-			if fi, err := os.Stat(p.Path); err != nil || !fi.IsDir() {
-				s.Warnings = append(s.Warnings, fmt.Sprintf("project folder %s is missing", config.AbbrevPath(p.Path, m.Home)))
+			if hold != nil { // as it was read then
+				repo, s.SpecFile, s.repoWarnings = hold.from.Repo, hold.from.SpecFile, hold.from.repoWarnings
+				s.Warnings = append(s.Warnings, s.repoWarnings...)
+			} else if fi, err := os.Stat(p.Path); err != nil || !fi.IsDir() {
+				s.repoWarnings = []string{fmt.Sprintf("project folder %s is missing", config.AbbrevPath(p.Path, m.Home))}
+				s.Warnings = append(s.Warnings, s.repoWarnings...)
 			} else if !useRepo {
 				s.SpecFile = config.AbbrevPath(filepath.Join(p.Path, config.SpecFileName), m.Home)
 			} else if rs, err := config.LoadRepoSpec(p.Path, m.Home); err != nil {
 				return nil, err
 			} else if rs != nil {
 				repo, s.SpecFile = &rs.Layer, rs.File
-				s.Warnings = append(s.Warnings, rs.Warnings...)
-				s.Warnings = append(s.Warnings, dropHostWindows(repo)...)
+				s.repoWarnings = append(slices.Clone(rs.Warnings), dropHostWindows(repo)...)
+				s.Warnings = append(s.Warnings, s.repoWarnings...)
 			}
 		}
 		s.Repo = repo
 		if hold != nil {
-			repo, s.Held = hold.apply(repo, &p.Overrides, []*config.Layer{&m.Defaults, &builtin})
+			h := HoldRepo(repo, hold.ok, &p.Overrides, []*config.Layer{&m.Defaults, &builtin}, hold.host)
+			repo, s.Hold = h.Layer, &h
+			for _, c := range Asks(h.Changes) {
+				s.Held = append(s.Held, c.Short())
+			}
 		}
 		layers = []layer{{FromMesh, &p.Overrides}, {FromRepo, repo}, {FromDefaults, &m.Defaults}, {FromBuiltin, &builtin}}
 		s.Peers = m.PeersOf(s.Address())

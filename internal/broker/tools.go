@@ -686,11 +686,11 @@ func (b *Broker) Deny(taskID string) error {
 	}
 	if t.Admin != nil {
 		if a := b.agents[t.From]; a != nil && t.Admin.Method == methodApproveRepo {
-			a.deniedRepo = &repoOK{Layer: t.Admin.Repo} // not asked again for this version
+			a.deniedRepo = &repoNo{Asks: t.Admin.Asks} // not asked again for this
 		}
 		b.audit(audit.Entry{Kind: "denied", Agent: t.From, Task: t.ID, Trace: t.Trace})
 		b.taskEvent(t.From, t, progress.StepTaskApproval, progress.Fail, fmt.Sprintf("%s from %s: denied by you; %s is told", t.ID, t.From, t.From), map[string]any{"approved": false}, 0)
-		b.failTask(t, "the user denied it: don't do it another way, and don't ask again unless they tell you to")
+		b.failTask(t, deniedAdmin)
 		b.persistLocked()
 		return nil
 	}

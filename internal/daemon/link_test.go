@@ -19,6 +19,7 @@ import (
 	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -243,7 +244,7 @@ peers:
 	})
 	// y's own folder asks for more: a restart of y@b an agent asked for
 	// (an orchestrator here, say) keeps it as B's user approved it, and
-	// B asks them; this user's own restart applies it.
+	// B asks them; so does this user's own restart, until they say yes.
 	os.WriteFile(filepath.Join(tmp, "repo", "y", config.SpecFileName), []byte("access:\n  egress: [evil.example]\n"), 0o644)
 	heldOnB := func(status string) bool {
 		for _, tk := range b.d.Broker.Tasks() {
@@ -265,11 +266,27 @@ peers:
 	if err := a.d.Restart(ctx, "y@b"); err != nil {
 		t.Fatalf("restart y@b: %v", err)
 	}
-	waitUntil(t, "the user's restart applying it", 10*time.Second, func() bool { return heldOnB(wire.TaskCompleted) })
 	waitUntil(t, "y running on B", 10*time.Second, func() bool {
 		lb, _ := b.d.Broker.Live(ctx)
 		return lb["y"].State == "idle"
 	})
+	if heldOnB(wire.TaskCompleted) || !heldOnB(wire.TaskAwaitingApproval) {
+		t.Error("this user's restart approved y's repo spec on B unasked")
+	}
+	rr, err := a.d.RepoSpec(ctx, "y@b")
+	if err != nil || rr.Agent != "y@b" || rr.Older || len(rr.Asks()) != 1 || rr.Asks()[0].New != "evil.example" {
+		t.Fatalf("y@b's repo spec, on A: %+v, %v", rr, err)
+	}
+	waitUntil(t, "what y runs without, on A's card of it", 10*time.Second, func() bool {
+		la, _ := a.d.Broker.Live(ctx)
+		return la["y@b"].Remote != nil && len(la["y@b"].Held) == 1
+	})
+	if rr, err = a.d.RepoAnswer(ctx, control.RepoAnswerParams{Agent: "y@b", Allow: true, Shown: []string{"something else"}}); err != nil || !rr.Changed {
+		t.Errorf("a yes to something else: %+v, %v", rr, err)
+	}
+	if rr, err = a.d.RepoAnswer(ctx, control.RepoAnswerParams{Agent: "y@b", Allow: true, Shown: spec.AskIDs(rr.Changes)}); err != nil || rr.Changed || !heldOnB(wire.TaskCompleted) {
+		t.Errorf("a yes from A: %+v, %v", rr, err)
+	}
 	// A task from you to y@b: B takes it as from its user, and the task
 	// is B's.
 	st, err := a.d.SendFromUser("y@b", "Check the loss curve.")

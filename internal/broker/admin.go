@@ -51,9 +51,10 @@ var selfDelay = 2 * time.Second
 type AdminRequest struct {
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
-	// Repo is the repo spec the approval showed the user (repohold.go),
-	// approved with it. The broker sets it, never the call.
-	Repo *config.Layer `json:"repo,omitempty"`
+	// Asks is what the approval showed the user of a repo spec (repohold.go,
+	// spec.RepoChange.ID), approved with it. The broker sets it, never the
+	// call.
+	Asks []string `json:"asks,omitempty"`
 }
 
 // isAdmin reports whether method is one of the agentyard_* tools.
@@ -138,16 +139,17 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 				what := "restart " + p.Agent + ", which replaces its VM (" + newVM + ")"
 				// An agent's restart leaves out what its repo spec asks for
 				// that isn't approved: this approval approves that too.
-				asks, cur := b.repoAsks(p.Agent)
-				if len(asks) > 0 {
-					what += ", and lets in what its repo spec now asks for: " + strings.Join(asks, "; ")
-				} else {
-					cur = nil
+				var asks []spec.RepoChange
+				if r, err := b.RepoReview(p.Agent); err == nil && r.TooMuch == "" && !r.Refused {
+					asks = r.Asks()
 				}
-				return b.holdAdmin(caller, method, raw, what, "a restart that replaces a VM", p.Reason, cur), nil
+				if len(asks) > 0 {
+					what += ", and lets in what its repo spec now asks for"
+				}
+				return b.holdAdmin(caller, method, raw, what, "a restart that replaces a VM", p.Reason, asks), nil
 			}
-			if held != nil && held.Admin.Repo != nil {
-				b.approveRepo(p.Agent, held)
+			if held != nil && len(held.Admin.Asks) > 0 {
+				_, _ = b.AnswerRepo(p.Agent, true, held.Admin.Asks) // a file that changed since is asked about at the start
 			}
 		}
 		if p.Agent == caller {
@@ -191,17 +193,19 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 				what += "; with no isolation: its agent runs as you, with your files"
 				why = "an agent with no isolation"
 			}
-			repo := b.addRepoSpec(p)
-			if repo != nil {
-				if asks := spec.RepoAsks(b.mesh(), repo); len(asks) > 0 {
-					what += "; its " + config.SpecFileName + " asks for: " + strings.Join(asks, "; ")
-				}
+			asks := b.addAsks(p)
+			switch {
+			case spec.TooMuch(asks) != "":
+				what += "; it starts without what its " + config.SpecFileName + " asks for: " + spec.TooMuch(asks)
+				asks = nil
+			case len(spec.Asks(asks)) > 0:
+				what += "; and lets in what its " + config.SpecFileName + " asks for"
 			}
-			return b.holdAdmin(caller, method, raw, what, why, p.Reason, repo), nil
+			return b.holdAdmin(caller, method, raw, what, why, p.Reason, asks), nil
 		}
 		addr, err := b.cfg.Admin.AddProject(ctx, p)
 		if err == nil {
-			b.preApprove(addr, held.Admin.Repo)
+			b.preApprove(addr, held.Admin.Asks)
 		}
 		did := "added " + addr + on(p.Host) + ": it starts with its first task, or agentyard_start"
 		if err == nil && (p.Coordinate == nil || *p.Coordinate) {
@@ -497,31 +501,7 @@ func (b *Broker) notSelf(caller, target, verb string) error {
 // spec asks for that isn't approved (repohold.go).
 func (b *Broker) restartReplacesVM(agent string) string {
 	live, _ := b.Live(context.Background())
-	why := live[agent].NewVM
-	if why == "" {
-		return ""
-	}
-	b.mu.Lock()
-	a := b.agents[agent]
-	b.mu.Unlock()
-	if a == nil || a.worker != nil {
-		return why
-	}
-	s, err := b.cfg.Resolve(agent)
-	if err != nil {
-		return why
-	}
-	hs, _, err := b.holdRepo(a, s, false)
-	if err != nil || hs == s {
-		return why
-	}
-	w := b.wantOf(hs)
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if a.spawned != nil && w.template != "" && a.spawned.Template == w.template && a.createdAs == w.create {
-		return "" // what it's let have keeps its VM
-	}
-	return why
+	return live[agent].NewVM
 }
 
 // addableFolder refuses folders an orchestrator mustn't make a project
@@ -585,16 +565,19 @@ func (b *Broker) addableFolder(host, path string) error {
 }
 
 // holdAdmin makes a task for the user to approve: the call as asked, run
-// when they approve it. Its result goes to caller as a reply. repo is the
-// repo spec the approval shows, approved with it (nil: none).
-func (b *Broker) holdAdmin(caller, method string, raw json.RawMessage, what, why, reason string, repo *config.Layer) any {
+// when they approve it. Its result goes to caller as a reply. asks is what
+// it shows of a repo spec, approved with it (nil: none).
+func (b *Broker) holdAdmin(caller, method string, raw json.RawMessage, what, why, reason string, asks []spec.RepoChange) any {
 	b.mu.Lock()
 	msg := "Approve: " + what + "."
 	if reason != "" {
 		msg += "\n\nWhy, says " + caller + ": " + reason
 	}
 	msg += "\n\nIt waits for you because it's " + why + "."
-	t := b.newHeldLocked(caller, method, raw, repo, msg, what)
+	if text := spec.AskText(asks, nil); text != "" {
+		msg += "\n\nWhat the repo spec asks for, which its agent can write itself:\n\n" + text
+	}
+	t := b.newHeldLocked(caller, method, raw, spec.AskIDs(asks), msg, what)
 	b.persistLocked()
 	b.mu.Unlock()
 	b.publish()

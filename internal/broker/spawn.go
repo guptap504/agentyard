@@ -102,7 +102,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	a.spawnCancel, a.cancelSpawn = cancel, ""
 	b.mu.Unlock()
 
-	blk, built, created, s, p, applied, err := b.start(ctx, a, d, recover, rep)
+	blk, built, created, s, p, ok, err := b.start(ctx, a, d, recover, rep)
 	cancel()
 
 	// What was asked meanwhile is done once this start is over, without
@@ -137,7 +137,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 		a.forMessage, a.touched, a.idleSince = op == progress.OpTask, false, time.Time{}
 	}
 	a.spec, a.relaunch, a.failure = s, false, ""
-	b.repoStarted(a, s, applied, rep)
+	b.repoStarted(a, s, ok)
 	a.setWant(s, wantedOf(p))
 	a.specErr = ""
 	a.spawnPrint, a.spawned, a.createdAs = a.wantPrint, summarize(s), p.Instance.Labels[spec.LabelCreate]
@@ -164,19 +164,20 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 
 // start runs the spawn's driver calls, reporting each step to rep. It
 // returns the new agent block.
-func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool, rep *progress.Reporter) (blk driver.Block, built, created bool, s *spec.Spec, p *spec.Plan, applied []string, err error) {
+func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool, rep *progress.Reporter) (blk driver.Block, built, created bool, s *spec.Spec, p *spec.Plan, ok *repoOK, err error) {
 	ctx = progress.With(ctx, rep) // the drivers report their own sub-steps
 	// 1. Resolve the spec afresh: a spawn always rebuilds from it, held to
-	// the repo spec the user approved unless they asked for this start.
+	// the repo spec the user approved.
 	rep.Begin(progress.StepSpec)
-	if s, applied, err = b.resolveStart(a); err != nil {
+	if s, ok, err = b.resolveStart(a); err != nil {
 		return
 	}
-	if len(s.Held) > 0 {
-		b.mu.Lock()
-		owner := b.ownerOf(a)
-		b.mu.Unlock()
-		if owner != nil {
+	b.mu.Lock()
+	owner := b.ownerOf(a)
+	b.mu.Unlock()
+	if owner != nil {
+		b.repoTold(owner, s, rep)
+		if len(s.Held) > 0 {
 			b.repoHeld(owner, s, rep)
 		}
 	}
@@ -363,8 +364,8 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			return
 		}
 		if p.Worker != nil && p.Worker.Staged {
-			r, ok := vmd.(driver.RootExec)
-			if !ok {
+			r, can := vmd.(driver.RootExec)
+			if !can {
 				err = fmt.Errorf("%s: a staged worker workspace needs smolvm", name)
 				return
 			}

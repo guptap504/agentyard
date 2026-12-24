@@ -24,9 +24,10 @@
 //     read).
 //
 // It always runs --standalone: its own in-process server, never the
-// user's shared background one. Each agent's conversation is one session
-// with a fixed id (--session ses_agentyard, which OpenCode resumes, or
-// creates with that id), so a resume is never a guess.
+// user's shared background one. A resume is --continue: the newest
+// conversation in the agent's own database, or a new one. agentyard never
+// names a session: OpenCode sends the id to the model's provider with every
+// request (x-opencode-session), so one fixed id would be every agent's.
 //
 // Logins are per provider. A sandbox (and an unisolated agent, through
 // the daemon's swap proxy) only ever holds placeholders: with an api_key,
@@ -142,11 +143,6 @@ const (
 	InstructionsFile = "config/AGENTS.md"
 )
 
-// SessionID is every agent's one conversation: each agent has its own
-// database, so the same id is never shared. OpenCode resumes it, or makes
-// a session with this id.
-const SessionID = "ses_agentyard"
-
 // Env turns off what would move OpenCode from its pin, self-update, and
 // its reading of Claude Code's files (~/.claude/CLAUDE.md and skills: one
 // harness never picks up another's). Its model list is left as the user's
@@ -217,7 +213,7 @@ func (Adapter) Info() harness.Info {
 	toks := []string{Name, "OpenCode", ".opencode", "opencode.json", "opencode.db", ConfigDirEnv, "OPENCODE_DB", "OPENCODE_CONFIG",
 		"OPENCODE_CONFIG_CONTENT", "OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_CLAUDE_CODE",
 		"OPENCODE_DISABLE_FREE_MODELS", "AGENTYARD_OPENCODE_LOGIN_FILE", "ai.opencode/sessionID", "opencode.ai", "models.opencode.ai",
-		"anomalyco", TarMount, TokenFile, KeyFile, SessionID}
+		"anomalyco", TarMount, TokenFile, KeyFile}
 	toks = append(toks, tokenEnv)
 	for _, p := range Providers {
 		if p.Env != "" && !slices.Contains(toks, p.Env) {
@@ -576,8 +572,9 @@ func ownDirs(in harness.Input, home string) error {
 // takes: it opens the TUI and submits it.
 const PromptFlag = "--prompt"
 
-// Continue resumes the agent's one session (or makes it, with that id).
-var Continue = []string{"--session", SessionID}
+// Continue resumes the agent's newest conversation (or starts one, with
+// the id OpenCode gives it).
+var Continue = []string{"--continue"}
 
 // KeepVars are what a login shell may not change for an unisolated
 // OpenCode: its homes, its pin, and the provider keys agentyard set.
@@ -593,8 +590,8 @@ func KeepVars() []string {
 }
 
 // launch is OpenCode's command line: --standalone (its own server, never
-// the user's shared one), --auto with permissions skipped, its one
-// session (a resume), and the envelope with --prompt, so it's the first
+// the user's shared one), --auto with permissions skipped, its
+// last conversation (a resume), and the envelope with --prompt, so it's the first
 // turn of the interactive session (never `opencode run`).
 func launch(in harness.Input) harness.Launch {
 	exe := "opencode"
@@ -782,8 +779,8 @@ func shellWords(s string) []string {
 	return out
 }
 
-// HasConversation reports whether the agent's OpenCode database holds its
-// session (SessionID). The database may be a sandbox's, written through a
+// HasConversation reports whether the agent's OpenCode database holds a
+// session. The database may be a sandbox's, written through a
 // shared folder whose locks the host doesn't see, so it's read as it is on
 // disk; one that can't be read but is there counts.
 func (Adapter) HasConversation(stateDir, _ string) bool {
@@ -791,6 +788,6 @@ func (Adapter) HasConversation(stateDir, _ string) bool {
 	if fi, err := os.Stat(db); err != nil || fi.Size() == 0 {
 		return false
 	}
-	rows, err := sqlitedb.Query(db, sqlitedb.Options{Immutable: true}, "SELECT 1 FROM session_v2 WHERE id = ?", SessionID)
+	rows, err := sqlitedb.Query(db, sqlitedb.Options{Immutable: true}, "SELECT 1 FROM session_v2 LIMIT 1")
 	return err != nil || len(rows) > 0
 }

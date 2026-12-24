@@ -16,7 +16,6 @@
 //     session's instructions, from what that command prints at the start
 //     and when the peers change.
 const HOOK = __HOOK__
-const SESSION = __SESSION__
 const LOGIN = __LOGIN__
 const DB = __DB__
 const LABEL = __LABEL__
@@ -96,17 +95,24 @@ const signIn = async (ctx) => {
   return "ok"
 }
 
-// useModel gives the session MODEL if the setting isn't the one it was
+// latest is the conversation --continue opens: the folder's newest one
+// ("" with none yet).
+const latest = async (ctx) => {
+  const list = data(await ctx.session.list({ limit: 1, order: "desc", parentID: null, archived: false, directory: ctx.location?.directory }))
+  return list?.[0]?.id ?? ""
+}
+
+// useModel gives the session sid MODEL if the setting isn't the one it was
 // last started with (kept beside LOGIN). Best effort: with no session yet
 // its first prompt takes the config's.
-const useModel = async (ctx) => {
+const useModel = async (ctx, sid) => {
   const file = Bun.file(LOGIN + ".model")
   const last = (await file.exists()) ? await file.text() : null
   if (last === MODEL) return
   const slash = MODEL.indexOf("/")
-  if (last !== null && slash > 0) {
+  if (sid && last !== null && slash > 0) {
     const model = { providerID: MODEL.slice(0, slash), id: MODEL.slice(slash + 1) }
-    await ctx.session.switchModel({ sessionID: SESSION, model }).catch(() => {})
+    await ctx.session.switchModel({ sessionID: sid, model }).catch(() => {})
   }
   await Bun.write(file, MODEL)
 }
@@ -157,8 +163,9 @@ export default {
     // Signed in before anything else: the first prompt's turn needs it.
     const login = await signIn(ctx).catch((e) => "failed: " + String(e?.message ?? e))
     const reused = login === "ok"
-    await useModel(ctx).catch(() => {})
-    report("start", { sessionID: SESSION, directory: ctx.location?.directory ?? "", login }).then((out) => answer(SESSION, out))
+    const own = await latest(ctx).catch(() => "")
+    await useModel(ctx, own).catch(() => {})
+    report("start", { sessionID: own, directory: ctx.location?.directory ?? "", login }).then((out) => answer(own, out))
 
     ;(async () => {
       for await (const ev of ctx.event.subscribe({})) {

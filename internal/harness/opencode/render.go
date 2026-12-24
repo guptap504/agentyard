@@ -24,10 +24,9 @@ func Plugin(exe, login, db, model string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sess, _ := json.Marshal(SessionID)
 	lj, _ := json.Marshal(login)
 	dj, _ := json.Marshal(db)
-	return strings.NewReplacer("__HOOK__", string(h), "__SESSION__", string(sess), "__LOGIN__", string(lj), "__DB__", string(dj),
+	return strings.NewReplacer("__HOOK__", string(h), "__LOGIN__", string(lj), "__DB__", string(dj),
 		"__LABEL__", strconvQuote(LoginLabel), "__METHOD__", strconvQuote(loginMethod), "__MODEL__", strconvQuote(model)).Replace(pluginJS), nil
 }
 

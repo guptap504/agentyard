@@ -271,6 +271,12 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 		return res, fmt.Errorf("%s is already an agent's name; give the host another", req.Name)
 	case req.Name == config.LocalHost:
 		return res, fmt.Errorf("%q is reserved for this machine", req.Name)
+	case m.Host(req.Name) != nil && strings.TrimPrefix(m.Host(req.Name).URL, "ssh://") != req.Target:
+		at := "it links to this one by itself"
+		if u := m.Host(req.Name).URL; u != "" {
+			at = "at " + strings.TrimPrefix(u, "ssh://")
+		}
+		return res, fmt.Errorf("%s is another machine here already (%s): give this one another name, or, if %s has moved, set url: ssh://%s in hosts.%s in %s and run this again", req.Name, at, req.Name, req.Target, req.Name, config.AbbrevPath(config.MeshFile(env.dir()), env.UserHome))
 	}
 	base := append([]string{"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}, req.SSHArgs...)
 	started := ctx

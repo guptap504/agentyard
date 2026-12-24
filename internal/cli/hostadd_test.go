@@ -385,7 +385,7 @@ func (e endless) Read(p []byte) (int, error) { return len(p), e.ctx.Err() }
 // name that's taken, is refused before the other machine is touched.
 func TestHostTargets(t *testing.T) {
 	home := t.TempDir()
-	os.WriteFile(filepath.Join(home, "mesh.yaml"), []byte("version: 1\nprojects:\n  web: { path: ~/web }\n"), 0o600)
+	os.WriteFile(filepath.Join(home, "mesh.yaml"), []byte("version: 1\nprojects:\n  web: { path: ~/web }\nhosts:\n  box: { url: ssh://me@box }\n  in: {}\n"), 0o600)
 	env := Env{Getenv: func(k string) string {
 		if k == "AGENTYARD_HOME" {
 			return home
@@ -400,6 +400,15 @@ func TestHostTargets(t *testing.T) {
 		if _, err := addHost(context.Background(), env, hostAddRequest{Name: x[0], Target: x[1]}, nil); err == nil || errors.Is(err, reached) {
 			t.Errorf("%q: %v", x, err)
 		}
+	}
+	// One that's here already keeps its address; the same one is set up again.
+	for _, name := range []string{"box", "in"} {
+		if _, err := addHost(context.Background(), env, hostAddRequest{Name: name, Target: "me@elsewhere"}, nil); err == nil || !strings.Contains(err.Error(), "another machine here already") || !strings.Contains(err.Error(), "url: ssh://me@elsewhere in hosts."+name) {
+			t.Errorf("%s with another address: %v", name, err)
+		}
+	}
+	if _, err := addHost(context.Background(), env, hostAddRequest{Name: "box", Target: "me@box"}, nil); !errors.Is(err, reached) {
+		t.Errorf("the same address: %v", err)
 	}
 	for _, x := range []string{"devbox", "me@devbox", "me@10.0.0.2", "first.last+x@dev-box.example.com", "dev_box"} {
 		if _, err := addHost(context.Background(), env, hostAddRequest{Name: "dev", Target: x}, nil); !errors.Is(err, reached) {

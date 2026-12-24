@@ -60,10 +60,18 @@ func testGitOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon, repo st
 	if _, err := b.Broker.Hook("y", wire.HookParams{Event: "UserPromptSubmit", Input: raw}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, "y's repo read-only while it works", 10*time.Second, func() bool {
-		st, _ := a.GitStatus(ctx, p)
-		return !st.Writable && strings.Contains(st.Why, "may be using git")
-	})
+	var last control.GitStatus
+	var lastErr error
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		last, lastErr = a.GitStatus(ctx, p)
+		if !last.Writable && strings.Contains(last.Why, "may be using git") {
+			break
+		}
+		if time.Now().After(deadline) {
+			live, _ := b.Broker.Live(ctx)
+			t.Fatalf("timed out waiting for y's repo read-only while it works: writable %v, why %q, err %v; y on B: %+v", last.Writable, last.Why, lastErr, live["y"])
+		}
+	}
 	if _, err := a.GitDo(ctx, control.GitDoParams{GitParams: p, Op: control.GitStage, Paths: []string{"change.txt"}}); err == nil || !strings.Contains(err.Error(), "wait until it's idle") {
 		t.Errorf("a stage while y works: %v", err)
 	}

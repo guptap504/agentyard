@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -60,7 +61,14 @@ func TestOpenTabRunsInTheLoginShell(t *testing.T) {
 			} else if j := strings.Join(inner, " "); !strings.HasPrefix(j, c.head) || !slices.Equal(inner[len(inner)-len(want):], want) {
 				t.Errorf("tab = %q, want it to end in %q", inner, want)
 			}
-			if inner[len(inner)-2] != spec.CommandLine(cmd) || inner[len(inner)-1] != spec.ShownLine(cmd) {
+			// On Windows a host tab runs argv as it is, through agentyard
+			// guest launch, which prints the line first (spec.HostTab).
+			winHost := c.name == "host" && runtime.GOOS == "windows"
+			if winHost {
+				if i := slices.Index(inner, "--echo"); i < 0 || inner[i+1] != spec.ShownLine(cmd) || !slices.Equal(inner[len(inner)-len(cmd):], cmd) {
+					t.Errorf("the line printed and the argv run: %q", inner)
+				}
+			} else if inner[len(inner)-2] != spec.CommandLine(cmd) || inner[len(inner)-1] != spec.ShownLine(cmd) {
 				t.Errorf("the line run and printed: %q", inner[len(inner)-2:])
 			}
 
@@ -72,7 +80,11 @@ func TestOpenTabRunsInTheLoginShell(t *testing.T) {
 			if slices.Contains(full, "--keep-open") {
 				t.Errorf("a shell tab is kept after its shell exits: %q", full)
 			}
-			if !slices.Equal(inner[len(inner)-len(spec.LoginShell):], spec.LoginShell) {
+			if winHost {
+				if want := spec.HostTab(filepath.Join(h.root, "backend"), nil); !slices.Equal(inner, want) {
+					t.Errorf("shell tab = %q, want %q", inner, want)
+				}
+			} else if !slices.Equal(inner[len(inner)-len(spec.LoginShell):], spec.LoginShell) {
 				t.Errorf("shell tab = %q", inner)
 			}
 
@@ -83,7 +95,12 @@ func TestOpenTabRunsInTheLoginShell(t *testing.T) {
 				t.Fatal(err)
 			}
 			full, _ = h.rex.BlockArgv(o.Block.ID)
-			if slices.Contains(full, "--keep-open") || full[len(full)-1] != "npm run dev" {
+			shown := full[len(full)-1] == "npm run dev"
+			if winHost {
+				i := slices.Index(full, "--echo")
+				shown = i >= 0 && full[i+1] == "npm run dev" && slices.Equal(full[len(full)-3:], []string{"npm", "run", "dev"})
+			}
+			if slices.Contains(full, "--keep-open") || !shown {
 				t.Errorf("a person's command tab: %q", full)
 			}
 		})

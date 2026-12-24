@@ -3,6 +3,8 @@
 package main
 
 import (
+	"os"
+
 	"github.com/egoist/mygo"
 	_ "github.com/egoist/mygo/plugins/automation" // never in a release: it lets another process drive the app
 	"github.com/guptap504/agentyard/desktop/native"
@@ -10,7 +12,12 @@ import (
 
 // The end-to-end tests' build (go build -tags e2e) is driven over
 // $MYGO_AUTOMATION, and stays out of the user's way: no Dock icon, no focus.
+// On a virtual display AGENTYARD_E2E_FOCUS=1 has it behave as the app does,
+// with the launcher's shortcut.
 func init() {
+	if os.Getenv("AGENTYARD_E2E_FOCUS") != "" {
+		return
+	}
 	quiet, native.Quiet = true, true
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 }

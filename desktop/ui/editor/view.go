@@ -160,7 +160,12 @@ func (x *session) entries(p string) []entry {
 		return []entry{{path: p + "/\x00empty", note: "This folder is empty."}}
 	}
 	out := make([]entry, 0, len(d.list.Entries)+1)
+	seen := map[string]bool{}
 	for _, e := range d.list.Entries {
+		if seen[e.Name] { // two that aren't UTF-8 and look the same: opening the one says so
+			continue
+		}
+		seen[e.Name] = true
 		if e.Name == "" || e.Name == "." || e.Name == ".." || strings.Contains(e.Name, "/") {
 			continue // no file's name, and as a folder inside itself the tree wouldn't end
 		}

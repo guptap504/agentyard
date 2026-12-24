@@ -9,7 +9,8 @@
 // (render.go):
 //
 //   - settings.json: self-update, the banner, session export to GitHub,
-//     memory (kept on GitHub, per account) and IDE auto-connect off; the
+//     memory and Connectors (kept on GitHub, per account) and IDE
+//     auto-connect off; the
 //     token stored in plaintext (a VM has no keyring); the spec's model;
 //     in a VM, the account's API endpoint (copilotUrl). Every other key
 //     is kept: Copilot writes its own settings here.
@@ -425,11 +426,15 @@ func render(in harness.Input, cfg, mode string) ([]harness.File, error) {
 	if none {
 		keys = harness.MergeTop
 	}
+	// connectors are the account's own MCP servers, kept on GitHub: like
+	// the built-in ones (quiet), not an agent's. With its GitHub host
+	// agentyard's (GHHost) Copilot can't load them either, and says so in
+	// every new window.
 	st := map[string]any{
-		"autoUpdate": false, "banner": "never", "remoteExport": false, "memory": false,
+		"autoUpdate": false, "banner": "never", "remoteExport": false, "memory": false, "connectors": false,
 		"storeTokenPlaintext": true, "ide": map[string]any{"autoConnect": false},
 	}
-	purpose := "merged: self-update, banner, session export, memory and IDE auto-connect off, the token in plaintext"
+	purpose := "merged: self-update, banner, session export, memory, the account's Connectors and IDE auto-connect off, the token in plaintext"
 	if in.Model != "" {
 		st["model"] = in.Model
 		purpose += ", model " + in.Model

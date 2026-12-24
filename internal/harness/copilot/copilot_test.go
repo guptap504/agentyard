@@ -223,7 +223,7 @@ func TestRenderMerges(t *testing.T) {
 	}
 	st := readJSON(t, filepath.Join(dir, copilot.Settings))
 	ide := st["ide"].(map[string]any)
-	if st["theme"] != "dark" || st["autoUpdate"] != false || st["remoteExport"] != false || ide["autoConnect"] != false || ide["openDiffOnEdit"] != false {
+	if st["theme"] != "dark" || st["autoUpdate"] != false || st["remoteExport"] != false || st["connectors"] != false || ide["autoConnect"] != false || ide["openDiffOnEdit"] != false {
 		t.Errorf("settings %v", st)
 	}
 	if _, ok := st["model"]; ok {

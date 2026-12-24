@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
@@ -85,9 +88,42 @@ func (r *Refresher) margin() time.Duration {
 	return 30 * time.Minute
 }
 
-// Check projects the login if nothing is projected or the projected token
-// expires within Margin. It reads the Source only then, since a Keychain
-// read can ask the user.
+// signedInAgain reports whether the file the projected login m came from
+// was written since it was projected, or is gone: the host harness
+// refreshed it, or the user signed in again, maybe to another account, or
+// out (which ends the old token whatever its expiry says).
+func signedInAgain(st Store, m Meta) bool {
+	if m.Via != "" || !filepath.IsAbs(m.From) {
+		return false // another machine's, or not a file: looking may ask the user
+	}
+	from, err := os.Stat(m.From)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	ours, oerr := os.Stat(st.Token)
+	return err == nil && oerr == nil && !from.ModTime().Before(ours.ModTime())
+}
+
+// fileLoginEvery is how often a login that is a file is looked at.
+const fileLoginEvery = time.Minute
+
+// Next is when to check again after st: shortly before the token's
+// expiry, every 5 minutes while it's stale or err is a failed check's,
+// and every minute at most for a login that is a file, for a new sign-in.
+func (r *Refresher) Next(st Status, err error) time.Duration {
+	if err != nil || st.Stale || st.Expires.IsZero() {
+		return 5 * time.Minute
+	}
+	wait := max(st.Expires.Sub(r.now())-r.margin(), time.Minute)
+	if st.Via == "" && filepath.IsAbs(st.From) {
+		wait = min(wait, fileLoginEvery)
+	}
+	return wait
+}
+
+// Check projects the login if nothing is projected, the projected token
+// expires within Margin, or the file it came from has changed. It reads
+// the Source only then, since a Keychain read can ask the user.
 func (r *Refresher) Check(ctx context.Context) (Status, error) {
 	if r.Accounts && r.Store == nil && r.AccountsOf != nil {
 		return r.checkAccounts(ctx)
@@ -98,15 +134,19 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	st := Status{Expires: cur.Expires(), LoginEnds: cur.LoginEnds(), Via: cur.Via, Kind: cur.Kind, From: cur.From}
-	if !ok || cur.ExpiresAt == 0 || cur.Expires().Sub(now) < r.margin() {
+	again := ok && signedInAgain(r.store(), cur)
+	if !ok || again || cur.ExpiresAt == 0 || cur.Expires().Sub(now) < r.margin() {
 		l, err := r.Source.Login(ctx)
+		if err != nil && again && !errors.Is(err, ErrNoLogin) && cur.Expires().Sub(now) >= r.margin() {
+			return st, nil // half written: the next look reads it
+		}
 		if err != nil {
 			return st, err
 		}
 		// A static key (no expiry) is re-read every time: the host's
 		// current one is what's swapped in, and the place it's found may
 		// change (a key exported now, a sign-in made since).
-		if !ok || l.ExpiresAt == 0 || l.ExpiresAt > cur.ExpiresAt || l.Kind != cur.Kind || l.From != cur.From {
+		if !ok || again || l.ExpiresAt == 0 || l.ExpiresAt > cur.ExpiresAt || l.Kind != cur.Kind || l.From != cur.From {
 			m, err := ProjectTo(ctx, staticSource{l}, r.store())
 			if err != nil {
 				return st, err
@@ -126,22 +166,15 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 	return st, nil
 }
 
-// Run checks until ctx ends: at the start, then shortly before each
-// expiry, and every 5 minutes while the token is stale or on errors.
+// Run checks until ctx ends: at the start, then as Next says.
 // onErr, if set, gets each failed check.
 func (r *Refresher) Run(ctx context.Context, onErr func(error)) {
 	for {
 		st, err := r.Check(ctx)
-		wait := 5 * time.Minute
-		switch {
-		case err != nil:
-			if onErr != nil {
-				onErr(err)
-			}
-		case !st.Stale && !st.Expires.IsZero():
-			wait = max(st.Expires.Sub(r.now())-r.margin(), time.Minute)
+		if err != nil && onErr != nil {
+			onErr(err)
 		}
-		t := time.NewTimer(wait)
+		t := time.NewTimer(r.Next(st, err))
 		select {
 		case <-ctx.Done():
 			t.Stop()

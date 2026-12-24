@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -86,10 +87,16 @@ func (c *Core) StopAgentyard() error {
 	if !c.stopping.CompareAndSwap(false, true) {
 		return ErrStopping
 	}
+	ctx, cancel := context.WithCancel(c.ctx)
+	defer cancel()
 	c.mu.Lock()
 	c.targets = map[string]cli.Target{}
+	c.stopWait = cancel
 	c.mu.Unlock()
-	if err := c.b.Down(c.ctx, func(l string) { c.emit(Stopping{l}) }); err != nil {
+	if err := c.b.Down(ctx, func(l string) { c.emit(Stopping{l}) }); err != nil {
+		if ctx.Err() != nil && c.ctx.Err() == nil {
+			err = errors.New("you stopped waiting. What was being stopped may still stop")
+		}
 		c.stopping.Store(false)
 		c.forceRefresh()
 		return err
@@ -97,6 +104,33 @@ func (c *Core) StopAgentyard() error {
 	c.emit(Stopping{"agentyard stopped"})
 	crash.AfterFunc(700*time.Millisecond, c.opts.Quit)
 	return nil
+}
+
+// StopWaiting has a StopAgentyard under way return, with an error: for one
+// that hangs.
+func (c *Core) StopWaiting() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stopWait != nil {
+		c.stopWait()
+	}
+}
+
+// StartDaemon starts the daemon after it was stopped. It starts no agents.
+func (c *Core) StartDaemon() error {
+	if c.stopping.Load() {
+		return ErrStopping
+	}
+	defer c.forceRefresh()
+	ctx, cancel := c.call(15 * time.Minute) // it may set this machine up first
+	defer cancel()
+	_, err := c.gui.EnsureDaemon(progress.With(ctx, c.setupReporter(nil)))
+	c.mu.Lock()
+	if c.daemonStartErr = ""; err != nil && c.ctx.Err() == nil {
+		c.daemonStartErr = err.Error()
+	}
+	c.mu.Unlock()
+	return err
 }
 
 // RestartDaemon replaces the daemon with this agentyard's build; agents
@@ -153,13 +187,29 @@ type Opened struct {
 
 // Open opens an agent's session, starting the agent if it's stopped
 // (Progress says how that goes), and lists its windows.
-func (c *Core) Open(agent string) (Opened, error) {
+func (c *Core) Open(agent string) (Opened, error) { return c.open(agent, c.gui.Open) }
+
+// ErrNotRunning is OpenRunning's answer when the agent, or the daemon, was
+// stopped meanwhile.
+var ErrNotRunning = cli.ErrNotRunning
+
+// OpenRunning opens an agent that runs, with nobody asking: it starts neither
+// the agent nor a daemon. What was stopped on purpose stays stopped.
+func (c *Core) OpenRunning(agent string) (Opened, error) {
+	o, err := c.open(agent, c.gui.OpenRunning)
+	if errors.Is(err, ErrNotRunning) {
+		c.forceRefresh()
+	}
+	return o, err
+}
+
+func (c *Core) open(agent string, open func(context.Context, string) (cli.Target, error)) (Opened, error) {
 	if c.stopping.Load() {
 		return Opened{}, ErrStopping
 	}
 	ctx, cancel := c.call(15 * time.Minute)
 	defer cancel()
-	t, err := c.gui.Open(ctx, agent)
+	t, err := open(ctx, agent)
 	if err != nil {
 		return Opened{}, err
 	}

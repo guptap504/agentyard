@@ -262,6 +262,9 @@ type AgentParams struct {
 	// of the agent's repo spec. None does by now, but an agentyard from
 	// before repo_spec takes one without it as a yes. Between daemons only.
 	By string `json:"by,omitempty"`
+	// Running, for open: only if the agent runs. An older daemon takes no
+	// notice, and starts one that's stopped.
+	Running bool `json:"running,omitempty"`
 }
 
 // AgentsParams names agents; none means the default set. By: see
@@ -306,6 +309,8 @@ type OpenResult struct {
 	// label. "" from an older daemon.
 	AgentWindow string `json:"agent_window,omitempty"`
 	Started     bool   `json:"started"` // this open started the agent (it was stopped)
+	// NotRunning: it was to be opened only if it ran, and it doesn't.
+	NotRunning bool `json:"not_running,omitempty"`
 	// RexServer is the server the session is on (rex -S address): the
 	// daemon's, under rex: vm the VM's (unix://…/rex/<project>.sock), or
 	// the one an older agentyard started it on. "" from an older daemon:
@@ -345,6 +350,12 @@ type Lifecycle interface {
 	Restart(ctx context.Context, agent string) error
 	Open(ctx context.Context, agent string) (OpenResult, error)
 	Shutdown()
+}
+
+// RunningOpener is what a daemon that opens an agent without ever starting
+// it adds.
+type RunningOpener interface {
+	OpenRunning(ctx context.Context, agent string) (OpenResult, error)
 }
 
 // Progress is what a daemon that streams progress events adds.
@@ -810,6 +821,9 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		case MethodRestart:
 			return struct{}{}, lc.Restart(ctx, p.Agent)
 		}
+		if ro, ok := d.(RunningOpener); ok && p.Running {
+			return ro.OpenRunning(ctx, p.Agent)
+		}
 		return lc.Open(ctx, p.Agent)
 	case MethodShutdown:
 		lc.Shutdown()
@@ -1054,6 +1068,13 @@ func (c *Client) Restart(ctx context.Context, agent string) error {
 func (c *Client) Open(ctx context.Context, agent string) (OpenResult, error) {
 	var r OpenResult
 	err := c.call(ctx, MethodOpen, AgentParams{Agent: agent}, &r)
+	return r, err
+}
+
+// OpenRunning is Open that starts nothing (OpenResult.NotRunning).
+func (c *Client) OpenRunning(ctx context.Context, agent string) (OpenResult, error) {
+	var r OpenResult
+	err := c.call(ctx, MethodOpen, AgentParams{Agent: agent, Running: true}, &r)
 	return r, err
 }
 

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"maps"
 	"regexp"
 	"slices"
@@ -177,8 +178,8 @@ func (a *App) took(s core.Snapshot) {
 // openRunning opens the session of a local agent on screen that runs. (One
 // of another machine waits for the user: opening it connects.)
 func (a *App) openRunning(x *core.Agent) {
-	if o := a.PeekTabs(x.Address); x.Running && o.Windows == nil && !o.Opening && o.Error == "" && x.Host == nil {
-		a.Open(x.Address)
+	if o := a.PeekTabs(x.Address); x.Running && o.Windows == nil && !o.Opening && !o.asking && o.Error == "" && x.Host == nil && a.Snap.Peek().Daemon != nil {
+		a.openRun(x.Address, "")
 	}
 }
 
@@ -317,7 +318,7 @@ func (a *App) open(agent, window string) {
 		return
 	}
 	if x := a.PeekAgent(agent); x != nil && x.Running {
-		a.openNow(agent, window) // it starts nothing
+		a.openRun(agent, window)
 		return
 	}
 	a.mayStart(agent, false, func() { a.openNow(agent, window) }, func(err error) {
@@ -340,14 +341,23 @@ func (a *App) mayStart(agent string, restart bool, then func(), failed func(erro
 	})
 }
 
-func (a *App) openNow(agent, window string) {
+func (a *App) openNow(agent, window string) { a.openWith(agent, window, a.Core.Open) }
+
+// openRun opens an agent that runs, and starts nothing: it may have been
+// stopped, or all of agentyard, since the app last heard.
+func (a *App) openRun(agent, window string) { a.openWith(agent, window, a.Core.OpenRunning) }
+
+func (a *App) openWith(agent, window string, open func(string) (core.Opened, error)) {
 	if a.PeekTabs(agent).Opening {
 		return
 	}
 	a.set(agent, func(o *Open) { o.Opening, o.Error = true, "" })
-	Go(a, func() (core.Opened, error) { return a.Core.Open(agent) }, func(t core.Opened, err error) {
+	Go(a, func() (core.Opened, error) { return open(agent) }, func(t core.Opened, err error) {
 		a.set(agent, func(o *Open) {
 			o.Opening = false
+			if errors.Is(err, core.ErrNotRunning) {
+				return // its page says so, and offers to start it
+			}
 			if err != nil {
 				o.Error = err.Error()
 				return
@@ -400,7 +410,7 @@ func (a *App) restart(agent string) {
 		if err != nil {
 			a.Fail("Restarting "+agent, err)
 		} else if was && a.View.Peek() == (View{Agent, agent}) {
-			a.Open(agent)
+			a.openRun(agent, "") // it was just started, or was stopped since
 		}
 	})
 }
@@ -619,7 +629,7 @@ func (a *App) list(agent string, then func()) {
 		// The agent has another window now: it was started again, as when Rex
 		// restarted. Opening it finds which.
 		if x := a.PeekAgent(agent); x != nil && x.Running && !slices.ContainsFunc(ws, func(w core.Window) bool { return w.Agent }) {
-			a.Open(agent)
+			a.openRun(agent, "")
 			return
 		}
 		if then != nil {

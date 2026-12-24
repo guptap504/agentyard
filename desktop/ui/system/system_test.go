@@ -203,3 +203,92 @@ func TestCommands(t *testing.T) {
 		t.Errorf("paused: commands %v", got)
 	}
 }
+
+// agentyard down in a terminal: whatever is on screen, and whatever opens by
+// itself, the daemon stays stopped, the app says so, and the user starts it.
+func TestDownInATerminalSticks(t *testing.T) {
+	views := []app.View{{Kind: app.Home}, {Kind: app.Agent, Agent: "web"}, {Kind: app.Agent, Agent: "api"}, {Kind: app.Messages}, {Kind: app.Peers}, {Kind: app.Activity}, {Kind: app.Machines}}
+	for _, from := range views {
+		for _, pane := range []app.Pane{"", app.Editor, app.Canvas} {
+			if pane != "" && from.Agent == "" {
+				continue
+			}
+			r := uitest.New(t)
+			show := func(v app.View) {
+				if v.Agent == "" {
+					r.App.Show(v)
+				} else {
+					r.App.ShowAgent(v.Agent)
+					if pane != "" {
+						r.App.ShowPane(v.Agent, pane)
+					}
+				}
+				r.Settle()
+			}
+			show(from)
+			n := len(r.Daemon.Calls())
+			r.Daemon.DownOutside() // the app's snapshot still says they run
+			for _, v := range views {
+				show(v)
+			}
+			show(from)
+			r.App.Ended("web", "w-web") // a terminal of it went
+			r.Core.Wake()
+			r.Until("the news", func() bool { return r.App.Snap.Peek().Daemon == nil })
+			for _, v := range views {
+				show(v)
+			}
+			for _, c := range r.Daemon.Calls()[n:] {
+				t.Errorf("from %v %q: %s", from, pane, c)
+			}
+			if r.App.Snap.Peek().Daemon != nil {
+				t.Fatalf("from %v %q: a daemon runs again", from, pane)
+			}
+			r.Has("agentyard is stopped")
+			r.Click("Start agentyard")
+			r.Until("the daemon", func() bool { return r.App.Snap.Peek().Daemon != nil && !r.HasText("agentyard is stopped") })
+		}
+	}
+}
+
+// One that died is started again, without being asked.
+func TestDeadDaemonIsStartedAgain(t *testing.T) {
+	r := uitest.New(t)
+	r.App.ShowAgent("web")
+	r.Settle()
+	r.Daemon.Die()
+	r.Refresh()
+	r.Until("the daemon", func() bool { return r.App.Snap.Peek().Daemon != nil })
+	if x := r.App.PeekAgent("web"); x == nil || !x.Running {
+		t.Errorf("web: %+v", x)
+	}
+	if r.HasText("agentyard is stopped") {
+		t.Error("says it was stopped")
+	}
+}
+
+// A stop that hangs has a way out.
+func TestStopWaiting(t *testing.T) {
+	r := uitest.New(t)
+	r.App.StopAgentyard.Set(true)
+	r.Settle()
+	release := r.Daemon.Hold("Down")
+	defer release()
+	if err := r.Tester.Click("Stop agentyard"); err != nil {
+		t.Fatal(err)
+	}
+	r.Frame()
+	r.Frame()
+	if err := r.Tester.Click("Stop waiting"); err != nil {
+		t.Fatal(err)
+	}
+	r.Until("the end", func() bool { return r.HasText("Not everything stopped: you stopped waiting") })
+	r.App.StopAgentyard.Set(false)
+	r.Settle()
+	if r.App.StopAgentyard.Peek() || r.Quits != 0 {
+		t.Error("the dialog stays")
+	}
+	if err := r.App.Core.StartDaemon(); err != nil { // the app works on
+		t.Error(err)
+	}
+}

@@ -336,6 +336,9 @@ func (b *uiBackend) RepoAnswer(ctx context.Context, agent string, allow bool, sh
 }
 
 func (b *uiBackend) Stop(ctx context.Context, agent string) error {
+	if _, err := b.env.Dial(ctx, b.env.dir()); errors.Is(err, registry.ErrNoDaemon) && daemon.AllStopped(b.env.dir()) {
+		return nil // agentyard down stopped it: no daemon starts for this
+	}
 	lc, _, err := b.lc(ctx)
 	if err != nil {
 		return err

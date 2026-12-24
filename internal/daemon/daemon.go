@@ -112,6 +112,25 @@ type Options struct {
 // PIDFile holds the running daemon's pid, under an flock.
 func PIDFile(dir string) string { return filepath.Join(dir, "agentyardd.pid") }
 
+// stoppedFile is there after agentyard down: someone stopped agentyard, so
+// nothing but them starts it again. A daemon's start takes it away.
+func stoppedFile(dir string) string { return filepath.Join(dir, "agentyardd.stopped") }
+
+// WasStopped reports whether the last daemon was stopped on purpose
+// (agentyard down, or the app's Stop agentyard), and none started since.
+func WasStopped(dir string) bool {
+	_, err := os.Lstat(stoppedFile(dir))
+	return err == nil
+}
+
+// AllStopped is WasStopped, with every agent known to be stopped too.
+func AllStopped(dir string) bool {
+	b, err := os.ReadFile(stoppedFile(dir))
+	return err == nil && string(b) == allStopped
+}
+
+const allStopped = "agentyard down: every agent stopped\n"
+
 // LogFile is where an autostarted daemon logs.
 func LogFile(dir string) string { return filepath.Join(dir, "agentyardd.log") }
 
@@ -188,6 +207,7 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	defer unlock()
+	_ = os.Remove(stoppedFile(o.Dir))
 
 	meshFile := config.MeshFile(o.Dir)
 	stamp, _, _ := stampOf(meshFile)
@@ -1039,6 +1059,13 @@ func (d *Daemon) Up(ctx context.Context, agents []string) (map[string]string, er
 // daemon.
 func (d *Daemon) Down(ctx context.Context) (map[string]string, error) {
 	out := map[string]string{}
+	// First, as what follows may take long, and be cut short.
+	mark := func(s string) {
+		if err := os.WriteFile(stoppedFile(d.o.Dir), []byte(s), 0o600); err != nil {
+			d.log.Warn("can't note that agentyard was stopped", "error", err.Error())
+		}
+	}
+	mark("agentyard down\n")
 	live, _ := d.Live(ctx)
 	for _, addr := range d.Agents() {
 		if live[addr].State == state.Stopped {
@@ -1050,6 +1077,7 @@ func (d *Daemon) Down(ctx context.Context) (map[string]string, error) {
 	err := d.Broker.Down()
 	if err == nil {
 		d.downAll.Store(true)
+		mark(allStopped)
 	}
 	d.log.Info("down", "agents", out)
 	go func() { time.Sleep(200 * time.Millisecond); d.quit() }() // after the answer
@@ -1165,17 +1193,30 @@ func (d *Daemon) Tabs(ctx context.Context, p control.TabsParams) (any, error) {
 // the spec's other windows that the session lacks. A start that fails
 // fails the open (it is retried in the background).
 func (d *Daemon) Open(ctx context.Context, agent string) (control.OpenResult, error) {
+	return d.open(ctx, agent, true)
+}
+
+// OpenRunning is Open for whoever only follows an agent, as an app's page
+// does by itself: one that's stopped stays stopped (OpenResult.NotRunning).
+func (d *Daemon) OpenRunning(ctx context.Context, agent string) (control.OpenResult, error) {
+	return d.open(ctx, agent, false)
+}
+
+func (d *Daemon) open(ctx context.Context, agent string, start bool) (control.OpenResult, error) {
 	if host, name, ok := d.remoteAgent(agent); ok {
-		return d.openRemote(ctx, host, name) // its host's daemon opens it there (link.go)
+		return d.openRemote(ctx, host, name, start) // its host's daemon opens it there (link.go)
 	}
 	s, err := d.specOf(agent)
 	if err != nil {
 		return control.OpenResult{}, err
 	}
 	started := false
+	if !start && d.stateOf(ctx, agent) == state.Stopped {
+		return control.OpenResult{NotRunning: true}, nil
+	}
 	n0, _, _ := d.SpawnAttempt(agent)
 	d.Broker.Touch(agent, "open") // a person asked for it: idle_timeout no longer stops it
-	if d.stateOf(ctx, agent) == state.Stopped {
+	if start && d.stateOf(ctx, agent) == state.Stopped {
 		if err := d.Broker.UpFor(agent, progress.OpOpen); err != nil {
 			return control.OpenResult{}, err
 		}
@@ -1204,6 +1245,9 @@ func (d *Daemon) Open(ctx context.Context, agent string) (control.OpenResult, er
 		}
 		if n, spawning, failure := d.SpawnAttempt(agent); started && n > n0 && !spawning && failure != "" {
 			return control.OpenResult{}, fmt.Errorf("%s: %s (%s)", agent, failure, d.RetryText(agent))
+		}
+		if !start && d.stateOf(ctx, agent) == state.Stopped {
+			return control.OpenResult{NotRunning: true}, nil
 		}
 		if time.Now().After(deadline) {
 			return control.OpenResult{}, errors.New(agent + " didn't start within 5 minutes; see agentyard log --agent " + agent)

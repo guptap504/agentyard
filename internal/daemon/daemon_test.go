@@ -104,9 +104,13 @@ peers: { frontend: [backend], backend: [frontend] }
 	}
 	defer b.Close()
 	quit := make(chan struct{})
-	d := &Daemon{Broker: b, quit: func() { close(quit) }, started: time.Now(), log: slog.New(slog.DiscardHandler)}
+	d := &Daemon{Broker: b, quit: func() { close(quit) }, started: time.Now(), log: slog.New(slog.DiscardHandler), o: Options{Dir: t.TempDir()}}
 	ctx := context.Background()
 
+	// Following an agent starts none; asking for one does.
+	if r, err := d.OpenRunning(ctx, "frontend"); err != nil || !r.NotRunning || d.stateOf(ctx, "frontend") != state.Stopped {
+		t.Fatalf("OpenRunning of a stopped agent: %+v, %v", r, err)
+	}
 	res, err := d.Up(ctx, nil)
 	if err != nil || len(res) != 1 || res["backend"] != "starting" {
 		t.Fatalf("up = %v, %v", res, err)
@@ -117,6 +121,12 @@ peers: { frontend: [backend], backend: [frontend] }
 	}
 	if _, err := d.Up(ctx, []string{"nope"}); err == nil {
 		t.Error("up of an unknown agent: no error")
+	}
+	if r, err := d.OpenRunning(ctx, "backend"); err != nil || r.NotRunning || r.SessionID == "" {
+		t.Errorf("OpenRunning of a running agent: %+v, %v", r, err)
+	}
+	if WasStopped(d.o.Dir) {
+		t.Error("stopped before down")
 	}
 	res, err = d.Down(ctx)
 	if err != nil || res["backend"] != "stopped" || res["frontend"] != "stopped already" {
@@ -129,6 +139,9 @@ peers: { frontend: [backend], backend: [frontend] }
 	}
 	if st := d.stateOf(ctx, "backend"); st != state.Stopped {
 		t.Errorf("backend after down: %s", st)
+	}
+	if !WasStopped(d.o.Dir) || !AllStopped(d.o.Dir) {
+		t.Error("down isn't remembered: an app would take the daemon as crashed")
 	}
 }
 

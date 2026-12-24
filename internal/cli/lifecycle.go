@@ -245,8 +245,12 @@ func runDown(ctx context.Context, args []string, env Env) error {
 	if len(args) > 0 {
 		return usagef("down takes no arguments: it stops every agent (agentyard stop <project> stops one)")
 	}
-	_, src, err := env.daemon(ctx)
-	if err != nil {
+	// One that died may have left agents running, which only a daemon stops;
+	// one that was stopped left none.
+	var src registry.Source
+	if _, err := env.Dial(ctx, env.dir()); errors.Is(err, registry.ErrNoDaemon) && daemon.AllStopped(env.dir()) {
+		fmt.Fprintln(env.Stdout, "daemon: stopped already")
+	} else if _, src, err = env.daemon(ctx); err != nil {
 		return err
 	}
 	return stopAgentyard(ctx, env, src, stopOptions{Timeout: 10 * time.Second}, func(l string) { fmt.Fprintln(env.Stdout, l) })

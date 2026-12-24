@@ -209,10 +209,26 @@ func (f *Fake) do(ctx context.Context, method, what string, fn func(m *Mesh) err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	switch method {
+	case "Start", "Restart", "Open", "Shell": // as the real one: these start a daemon
+		f.gone, f.died = false, false
+	}
 	if fn == nil {
 		return nil
 	}
 	return fn(f.Mesh)
+}
+
+// DownOutside is agentyard down in a terminal: the app isn't told.
+func (f *Fake) DownOutside() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.Mesh.Snap.Cards {
+		if c.Host == nil {
+			_ = f.Mesh.set(c.Address, state.Stopped)
+		}
+	}
+	f.gone = true
 }
 
 func (f *Fake) Snapshot(ctx context.Context) ui.Snapshot {
@@ -1021,6 +1037,20 @@ func (f *Fake) Open(ctx context.Context, agent string) (cli.Target, error) {
 		return nil
 	})
 	return t, err
+}
+
+func (f *Fake) OpenRunning(ctx context.Context, agent string) (cli.Target, error) {
+	if err := f.begin(ctx, "OpenRunning"); err != nil {
+		return cli.Target{}, err
+	}
+	f.mu.Lock()
+	c := f.Mesh.card(agent)
+	stopped := f.gone || f.died || c != nil && c.State == state.Stopped
+	f.mu.Unlock()
+	if stopped {
+		return cli.Target{}, cli.ErrNotRunning
+	}
+	return f.Open(ctx, agent)
 }
 
 func (f *Fake) Windows(ctx context.Context, t cli.Target) ([]ui.Window, error) {

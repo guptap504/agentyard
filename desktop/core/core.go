@@ -42,6 +42,8 @@ type Sessions interface {
 	// asked to.
 	DaemonDied() bool
 	Open(ctx context.Context, agent string) (cli.Target, error)
+	// OpenRunning starts nothing: cli.ErrNotRunning.
+	OpenRunning(ctx context.Context, agent string) (cli.Target, error)
 	Windows(ctx context.Context, t cli.Target) ([]ui.Window, error)
 	CloseWindow(ctx context.Context, t cli.Target, window string) error
 	Shell(ctx context.Context, agent string) (string, error)
@@ -108,6 +110,7 @@ type Core struct {
 	// stopping is set while StopAgentyard runs: nothing asked for then may
 	// start a daemon (an agent still shown as running, say).
 	stopping atomic.Bool
+	stopWait context.CancelFunc // ends the wait for it (StopWaiting)
 
 	upd     updater
 	started chan struct{} // closed when the launch's daemon start is done

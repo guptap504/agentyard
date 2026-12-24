@@ -108,6 +108,15 @@ func (d *daemon) foot() {
 		text(meshError, 8)
 		ui.Text("Your mesh.yaml is fine: a project's own .agentyard.yaml may not be.").Style(s.Opacity(0.7))
 	})
+	box(func() bool {
+		m := snap()
+		return a.Loaded.Get() && m.Daemon == nil && !m.DaemonStarting && m.DaemonStartError == "" && m.Error == ""
+	}, kit.Neutral, "agentyard is stopped", func() {
+		ui.Text("It stays so until you start it. That starts no agents: their tasks wait for them.").Style(s.Opacity(0.9))
+		kit.BusyButton(kit.Outline, kit.XS, icon.Play, "Start agentyard", d.restart.Busy, func() {
+			d.restart.Run(a.Core.StartDaemon, nil)
+		}).Style(s.AlignSelf(s.Start), s.Margin(4, 0, 0, 0))
+	})
 	storeError := func() string {
 		if x := snap().Daemon; x != nil {
 			return x.StoreError

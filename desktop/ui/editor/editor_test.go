@@ -2,6 +2,7 @@ package editor_test
 
 import (
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -130,7 +131,11 @@ func TestFilesStay(t *testing.T) {
 
 func TestReload(t *testing.T) {
 	r := open(t, uitest.Options{}, "README.md")
-	r.Key(ui.Cmd, ui.KeyDown)
+	if runtime.GOOS == "darwin" {
+		r.Key(ui.Cmd, ui.KeyDown)
+	} else {
+		r.Key(ui.Ctrl, ui.KeyEnd)
+	}
 	r.Settle()
 	write(r, "README.md", "# a longer title\n\nThe front end.\n\n- `npm run dev` starts it\n")
 	r.Hasnt("unsaved", "changed on disk")

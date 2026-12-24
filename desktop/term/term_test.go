@@ -333,9 +333,17 @@ func TestClipboardKeys(t *testing.T) {
 		mods = ui.Cmd
 	} else {
 		r.tt.Key(mods, ui.KeyC)
-		if got := r.quiet(); got == "" {
-			t.Error("Ctrl+Shift+C with nothing selected didn't reach the program")
+		// A copy that missed its selection mustn't interrupt an agent; a
+		// program that asked to be told such keys is.
+		if got := r.quiet(); got != "" {
+			t.Errorf("Ctrl+Shift+C with nothing selected sent %q", got)
 		}
+		f.program("\x1b[>1u")
+		r.tt.Key(mods, ui.KeyC)
+		if got := r.quiet(); got != "\x1b[99;6u" {
+			t.Errorf("Ctrl+Shift+C with nothing selected sent %q in the kitty protocol", got)
+		}
+		f.program("\x1b[<u")
 	}
 	for range 2 { // the word
 		r.tt.Press(ui.Point{X: 20, Y: 12}, 0)
@@ -458,16 +466,26 @@ func TestSymbolsAreText(t *testing.T) {
 	f := newFake(t)
 	r := start(t, f, nil)
 	r.live()
+	// Each row's pixels summed: gray text's edges are in color with
+	// Windows' ClearType, and the colors of one edge make up for the other's.
 	colored := func(s string) (drawn, color int) {
 		f.program("\x1b[?25l\x1b[H\x1b[2J\x1b[38;2;200;200;200m" + s)
 		im := r.image()
-		for i := 0; i < len(im.Pix); i += 4 {
-			a, b, c := int(im.Pix[i]), int(im.Pix[i+1]), int(im.Pix[i+2])
-			if max(a, b, c) > 60 {
-				drawn++
-				if max(a, b, c)-min(a, b, c) > 40 {
-					color++
+		for y := range im.Rect.Dy() {
+			var sum [3]int
+			n := 0
+			for x := range im.Rect.Dx() {
+				p := im.Pix[im.PixOffset(x, y):]
+				if max(p[0], p[1], p[2]) > 30 {
+					n++
+					for i := range sum {
+						sum[i] += int(p[i])
+					}
 				}
+			}
+			drawn += n
+			if top := max(sum[0], sum[1], sum[2]); top-min(sum[0], sum[1], sum[2]) > top/4 {
+				color += n
 			}
 		}
 		return drawn, color

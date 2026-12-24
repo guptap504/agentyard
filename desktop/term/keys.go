@@ -12,7 +12,8 @@ import (
 // keybinds are the keys the terminal keeps from programs: the clipboard's
 // and Select All. On a Mac no ⌘ key reaches a program; elsewhere plain
 // Ctrl+C and Ctrl+V are the program's, and Ctrl+Shift+C too while nothing
-// is selected.
+// is selected: one that uses the kitty keyboard protocol is told of it, and
+// others get nothing, as a copy that missed its selection mustn't interrupt.
 func keybinds(goos string) []terminal.Keybind {
 	if goos == "darwin" {
 		return []terminal.Keybind{

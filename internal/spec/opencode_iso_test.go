@@ -25,7 +25,7 @@ func opencodeFile(t *testing.T, p *Plan, rel string) RenderedFile {
 
 // In a microVM OpenCode's config dir is in the agent state, the key is a
 // smolvm placeholder in the provider's variable, and egress is the
-// provider's API alone.
+// provider's API and OpenCode's model list (CatalogHosts).
 func TestOpencodeInAVM(t *testing.T) {
 	dir := t.TempDir()
 	_, p := agyPlan(t, "projects:\n  a: { path: $ROOT/a, harness: opencode, model: anthropic/claude-opus-5-5, auth: { opencode: { api_key: keychain:anthropic-key } } }\n", "", Env{Dir: dir})
@@ -33,7 +33,7 @@ func TestOpencodeInAVM(t *testing.T) {
 	joined := strings.Join(create, " ")
 	for _, want := range []string{
 		"-e OPENCODE_CONFIG_DIR=/state/opencode/config", "-e AGENTYARD_HARNESS=opencode", "-e OPENCODE_DISABLE_AUTOUPDATE=1",
-		"-e OPENCODE_DISABLE_CLAUDE_CODE=1", "-e OPENCODE_DISABLE_MODELS_FETCH=1",
+		"-e OPENCODE_DISABLE_CLAUDE_CODE=1",
 		"--secret-file ANTHROPIC_API_KEY=" + filepath.Join(dir, "secrets", "a.opencode-api-key"),
 		"--credential opencode-anthropic=ANTHROPIC_API_KEY@api.anthropic.com",
 	} {
@@ -41,10 +41,10 @@ func TestOpencodeInAVM(t *testing.T) {
 			t.Errorf("create lacks %q: %s", want, joined)
 		}
 	}
-	if hosts := flagValues(create, "--allow-host"); !slices.Equal(hosts, []string{"api.anthropic.com"}) {
+	if hosts := flagValues(create, "--allow-host"); !slices.Equal(hosts, []string{"api.anthropic.com", "models.dev", "opencode.ai"}) {
 		t.Errorf("egress %v", hosts)
 	}
-	for _, bad := range []string{"CLAUDE_CONFIG_DIR", "models.opencode.ai", "opencode.ai"} {
+	for _, bad := range []string{"CLAUDE_CONFIG_DIR", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_FREE_MODELS"} {
 		if slices.ContainsFunc(create, func(a string) bool { return strings.Contains(a, bad) }) {
 			t.Errorf("create has %q", bad)
 		}

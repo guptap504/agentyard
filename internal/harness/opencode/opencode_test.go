@@ -132,7 +132,7 @@ func TestProviders(t *testing.T) {
 	}
 	in.Model = "openai/gpt-5.5" // no host login of OpenAI's: its key, and the start says what the host has
 	c, _ = Adapter{}.Configure(in)
-	if c.AuthMode != harness.AuthReuse || c.Credentials[0].Account != "openai" || !slices.Equal(c.Egress, []string{"api.openai.com"}) {
+	if c.AuthMode != harness.AuthReuse || c.Credentials[0].Account != "openai" || !slices.Equal(c.Egress, []string{"api.openai.com", "models.dev", "opencode.ai"}) {
 		t.Errorf("openai: %s %+v %v", c.AuthMode, c.Credentials, c.Egress)
 	}
 	in.Model = "" // the first usable: Anthropic's sign-in can't be used, Copilot's comes next
@@ -148,7 +148,7 @@ func TestProviders(t *testing.T) {
 	}
 	in.Model = "opencode-go/deepseek-v4-pro"
 	c, _ = Adapter{}.Configure(in)
-	if c.AuthMode != harness.AuthReuse || len(c.Credentials) != 1 || c.Credentials[0].Account != "opencode" || !slices.Equal(c.Egress, []string{"opencode.ai"}) || len(c.Warnings) != 0 {
+	if c.AuthMode != harness.AuthReuse || len(c.Credentials) != 1 || c.Credentials[0].Account != "opencode" || !slices.Equal(c.Egress, []string{"opencode.ai", "models.dev"}) || len(c.Warnings) != 0 {
 		t.Errorf("opencode-go: %s %q %q %+v %v", c.AuthMode, c.AuthNote, c.Warnings, c.Credentials, c.Egress)
 	}
 	in.Auth.HostLogins = logins
@@ -159,7 +159,7 @@ func TestProviders(t *testing.T) {
 	}
 	in.Model = "groq/llama"
 	c, _ = Adapter{}.Configure(in)
-	if !slices.Equal(c.Egress, []string{"api.groq.com"}) || c.Credentials[0].Prefix != "" {
+	if !slices.Equal(c.Egress, []string{"api.groq.com", "models.dev", "opencode.ai"}) || c.Credentials[0].Prefix != "" {
 		t.Errorf("groq in a VM (smolvm's placeholders have no prefix): %v %+v", c.Egress, c.Credentials)
 	}
 	in.Isolation = harness.IsolationNone

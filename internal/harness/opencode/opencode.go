@@ -147,16 +147,20 @@ const (
 // a session with this id.
 const SessionID = "ses_agentyard"
 
-// Env turns off what would move OpenCode from its pin or reach out on its
-// own: self-update, the models.dev catalog fetch (the bundled one is
-// used), reading Claude Code's files (~/.claude/CLAUDE.md and skills: one
-// harness never picks up another's), and OpenCode's free models.
+// Env turns off what would move OpenCode from its pin, self-update, and
+// its reading of Claude Code's files (~/.claude/CLAUDE.md and skills: one
+// harness never picks up another's). Its model list is left as the user's
+// own OpenCode has it: the current catalog (CatalogHosts) and OpenCode's
+// free models, which a workspace that disables every paid model leaves as
+// the only ones.
 var Env = []string{
 	"OPENCODE_DISABLE_AUTOUPDATE=1",
-	"OPENCODE_DISABLE_MODELS_FETCH=1",
 	"OPENCODE_DISABLE_CLAUDE_CODE=1",
-	"OPENCODE_DISABLE_FREE_MODELS=1",
 }
+
+// CatalogHosts are what OpenCode's model list needs whatever the
+// provider: the models.dev catalog, and opencode.ai for its free models.
+var CatalogHosts = []string{"models.dev", "opencode.ai"}
 
 // HarnessEnv tells agentyard's guest commands (its MCP server) the
 // harness is opencode.
@@ -515,6 +519,17 @@ func credential(in harness.Input, pl authPlan) []harness.Credential {
 // API key's hosts only (never a token endpoint); in login mode, what the
 // provider's sign-in inside the agent needs.
 func egress(pl authPlan) []string {
+	var out []string
+	for _, h := range append(providerEgress(pl), CatalogHosts...) {
+		if !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// providerEgress is what the agent's provider needs.
+func providerEgress(pl authPlan) []string {
 	switch pl.mode {
 	case harness.AuthReuse:
 		hosts, _, _ := pl.routes()
@@ -567,8 +582,8 @@ var Continue = []string{"--session", SessionID}
 // KeepVars are what a login shell may not change for an unisolated
 // OpenCode: its homes, its pin, and the provider keys agentyard set.
 func KeepVars() []string {
-	out := []string{ConfigDirEnv, "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_MODELS_FETCH",
-		"OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_FREE_MODELS", tokenEnv}
+	out := []string{ConfigDirEnv, "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "OPENCODE_DISABLE_AUTOUPDATE",
+		"OPENCODE_DISABLE_CLAUDE_CODE", tokenEnv}
 	for _, p := range Providers {
 		if p.Env != "" && !slices.Contains(out, p.Env) {
 			out = append(out, p.Env)

@@ -1,8 +1,10 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -65,11 +67,11 @@ func hostLine(h Host) (string, error) {
 	}
 	var parts []string
 	add := func(k, v string) error {
-		b, err := yaml.Marshal(v)
+		l, err := flowList([]string{v})
 		if err != nil {
 			return err
 		}
-		parts = append(parts, k+": "+strings.TrimSpace(string(b)))
+		parts = append(parts, k+": "+l[1:len(l)-1])
 		return nil
 	}
 	if h.URL != "" {
@@ -88,15 +90,11 @@ func hostLine(h Host) (string, error) {
 		}
 	}
 	if len(h.SSHArgs) > 0 {
-		var q []string
-		for _, a := range h.SSHArgs {
-			b, err := yaml.Marshal(a)
-			if err != nil {
-				return "", err
-			}
-			q = append(q, strings.TrimSpace(string(b)))
+		l, err := flowList(h.SSHArgs)
+		if err != nil {
+			return "", err
 		}
-		parts = append(parts, "ssh_args: ["+strings.Join(q, ", ")+"]")
+		parts = append(parts, "ssh_args: "+l)
 	}
 	if h.NoAutostart {
 		parts = append(parts, "autostart: false")
@@ -105,6 +103,53 @@ func hostLine(h Host) (string, error) {
 		parts = append(parts, "forward_login: true")
 	}
 	return h.Name + ": { " + strings.Join(parts, ", ") + " }\n", nil
+}
+
+// flowList is "[a, b]" on one line: what YAML would read as something else
+// in there is quoted.
+func flowList(list []string) (string, error) {
+	q := make([]string, len(list))
+	for i, v := range list {
+		var back []any
+		if plain.MatchString(v) && yaml.Unmarshal([]byte("["+v+"]"), &back) == nil && len(back) == 1 && back[0] == any(v) {
+			q[i] = v
+			continue
+		}
+		b, err := json.Marshal(v) // which is YAML's double-quoted style too
+		if err != nil {
+			return "", err
+		}
+		q[i] = string(b)
+	}
+	return "[" + strings.Join(q, ", ") + "]", nil
+}
+
+var plain = regexp.MustCompile(`^[\w~/.@+=:%-]+$`)
+
+// entryEnd is where the { … } in line ends, -1 when that isn't on it.
+func entryEnd(line string) int {
+	depth, quote := 0, byte(0)
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case quote == '"' && c == '\\':
+			i++
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case (c == '"' || c == '\'') && i > 0 && strings.IndexByte(" [{,", line[i-1]) >= 0:
+			quote = c
+		case c == '#' && i > 0 && line[i-1] == ' ':
+			return -1
+		case c == '{':
+			depth++
+		case c == '}':
+			if depth--; depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return -1
 }
 
 // replaceLine swaps line n (1-based) for "<indent>" + text when it's a
@@ -116,10 +161,11 @@ func replaceLine(data []byte, n int, name, text string) ([]byte, bool) {
 	}
 	l := lines[n-1]
 	trim := strings.TrimLeft(l, " ")
-	if !strings.HasPrefix(trim, name+":") || !strings.Contains(trim, "{") || !strings.Contains(trim, "}") {
+	end := entryEnd(trim)
+	if !strings.HasPrefix(trim, name+":") || end < 0 {
 		return nil, false
 	}
-	lines[n-1] = l[:len(l)-len(trim)] + text
+	lines[n-1] = l[:len(l)-len(trim)] + strings.TrimSuffix(text, "\n") + trim[end:] // a comment behind it stays
 	return []byte(strings.Join(lines, "")), true
 }
 

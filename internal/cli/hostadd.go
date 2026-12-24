@@ -14,8 +14,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
+	"unicode"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/sshexec"
@@ -67,16 +70,70 @@ func scpArgs(ssh []string) []string {
 // sshRun runs ssh with args, stdin and stdout (tests replace it).
 var sshRun = func(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
 	cmd := sshexec.Command(ctx, args...)
-	var stderr bytes.Buffer
+	var stderr said
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, &stderr
 	if err := sshexec.Run(cmd); err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return fmt.Errorf("%w: %s", err, lastLine(msg))
+		if strings.Contains(string(stderr), "REMOTE HOST IDENTIFICATION HAS CHANGED") {
+			return errHostKeyChanged
+		}
+		if msg := oneLineOf(lastLine(string(stderr))); msg != "" {
+			return fmt.Errorf("%w: %s", err, msg)
 		}
 		return err
 	}
 	return nil
 }
+
+var errHostKeyChanged = errors.New("its host key isn't the one your known_hosts has: the machine was reinstalled, or something else answers in its place")
+
+// said is the end of what a command writes, however much that is.
+type said []byte
+
+func (b *said) Write(p []byte) (int, error) {
+	const most = 16 << 10
+	*b = append(*b, p[max(0, len(p)-most):]...)
+	*b = (*b)[max(0, len(*b)-most):]
+	return len(p), nil
+}
+
+// answer is what a command on the other machine answers: over is called
+// when that's more than any answer is.
+type answer struct {
+	b    []byte
+	over func()
+}
+
+func (a *answer) Write(p []byte) (int, error) {
+	if len(a.b)+len(p) > 1<<20 {
+		a.over()
+	} else {
+		a.b = append(a.b, p...)
+	}
+	return len(p), nil
+}
+
+// oneLineOf is what another machine said, to show: a line of it, without
+// what would drive a terminal.
+func oneLineOf(s string) string {
+	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) || r == unicode.ReplacementChar {
+			return ' '
+		}
+		return r
+	}, s)), " ")
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200]) + "…"
+	}
+	return s
+}
+
+// noAnswer is why a command was given up: asking another way is no use.
+type noAnswer string
+
+func (e noAnswer) Error() string { return string(e) }
+
+// answerTimeout is how long a short command on the other machine may take.
+var answerTimeout = 2 * time.Minute
 
 func lastLine(s string) string {
 	s = strings.TrimSpace(s)
@@ -193,17 +250,37 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	if err := config.ValidName(req.Name); err != nil {
 		return res, err
 	}
-	if req.Target == "" || strings.HasPrefix(req.Target, "-") || strings.ContainsAny(req.Target, " \t'\"") {
+	// What the daemon will dial (hosts.<name>.url) has to be what's set up.
+	dials, err := link.SSHArgs(config.Host{Name: req.Name, URL: "ssh://" + req.Target})
+	if user, host, ok := strings.Cut(req.Target, "@"); err != nil || len(dials) < 2 || dials[len(dials)-2] != req.Target ||
+		strings.HasPrefix(req.Target, "-") || ok && (user == "" || strings.HasPrefix(host, "-")) || strings.ContainsAny(req.Target, " \t'\"`$;&|<>(){}*?!\\#") {
 		return res, fmt.Errorf("%q isn't an ssh target: write user@host, or a Host alias from ~/.ssh/config", req.Target)
 	}
-	base := append([]string{"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}, req.SSHArgs...)
-	run := func(cmd string, stdin io.Reader, stdout io.Writer) error {
+	// Said before anything is changed over there, not after.
+	switch m, err := config.LoadMesh(config.MeshFile(env.dir()), env.UserHome); {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return res, err
+	case m.Project(req.Name) != nil || m.Orchestrator(req.Name) != nil:
+		return res, fmt.Errorf("%s is already an agent's name; give the host another", req.Name)
+	case req.Name == config.LocalHost:
+		return res, fmt.Errorf("%q is reserved for this machine", req.Name)
+	}
+	base := append([]string{"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}, req.SSHArgs...)
+	runIn := func(ctx context.Context, cmd string, stdin io.Reader, stdout io.Writer) error {
 		return sshRun(ctx, append(append([]string{}, base...), "--", req.Target, cmd), stdin, stdout)
 	}
+	run := func(cmd string, stdin io.Reader, stdout io.Writer) error { return runIn(ctx, cmd, stdin, stdout) }
 	out := func(cmd string) (string, error) {
-		var b bytes.Buffer
-		err := run(cmd, nil, &b)
-		return strings.TrimSpace(b.String()), err
+		ctx, stop := context.WithCancelCause(ctx)
+		defer stop(nil)
+		defer time.AfterFunc(answerTimeout, func() { stop(noAnswer("it didn't answer in " + progress.Short(answerTimeout))) }).Stop()
+		b := answer{over: func() { stop(noAnswer("it answered with far more than was asked")) }}
+		err := runIn(ctx, cmd, nil, &b)
+		if why := context.Cause(ctx); why != nil {
+			return "", why
+		}
+		return strings.TrimSpace(string(b.b)), err
 	}
 
 	// 1. Reach it, and learn its OS and CPU (uname, else Windows').
@@ -211,7 +288,8 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	var rem remoteOS = unixRemote{}
 	uname, err := out("uname -sm")
 	goos, arch, ok := platformOf(uname)
-	if !ok {
+	var none noAnswer
+	if !ok && !errors.Is(err, errHostKeyChanged) && !errors.As(err, &none) {
 		if w, werr := out(probeWindows); werr == nil {
 			if a, home, isWin := windowsOf(w); isWin {
 				goos, arch, ok, err = "windows", a, true, nil
@@ -220,10 +298,19 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 		}
 	}
 	if err != nil && !ok {
-		rep.Fail(stepSSH, "", err, "ssh "+req.Target+" must work without a password prompt (a key or your ssh agent); ~/.ssh/config applies", nil)
+		hint := "ssh " + req.Target + " must work without a password prompt (a key or your ssh agent); ~/.ssh/config applies"
+		if errors.As(err, &none) {
+			hint = "ssh " + req.Target + " uname -sm in a terminal shows what it answers"
+		} else if errors.Is(err, errHostKeyChanged) {
+			hint = "find out why before you go on; ssh " + req.Target + " in a terminal says which line of known_hosts is meant"
+		} else if strings.Contains(err.Error(), "Host key verification failed") {
+			hint = "ssh " + req.Target + " once in a terminal, and confirm its host key there"
+		}
+		rep.Fail(stepSSH, "", err, hint, nil)
 		return res, fmt.Errorf("ssh %s: %w", req.Target, err)
 	}
 	if !ok {
+		uname = or(oneLineOf(uname), "something unnamed")
 		rep.Fail(stepSSH, "", fmt.Errorf("%s runs %s, which agentyard doesn't support yet", req.Target, uname), "", nil)
 		return res, fmt.Errorf("%s runs %s, which agentyard doesn't support yet (Linux, macOS and Windows on arm64 or x86_64)", req.Target, uname)
 	}
@@ -255,10 +342,10 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 		}
 		sum := sha256.Sum256(data)
 		want := hex.EncodeToString(sum[:])
-		if have, _ := out(rem.sum(c[1])); strings.HasPrefix(have, want) {
+		if have, _ := out(rem.sum(c[1])); lineWith(have, want) {
 			continue
 		}
-		var got bytes.Buffer
+		var got said
 		var stdin io.Reader = bytes.NewReader(data)
 		if up := rem.upload(c[1]); up != "" {
 			stdin = nil
@@ -275,8 +362,8 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 			rep.Fail(stepCopy, "", err, "", nil)
 			return res, fmt.Errorf("copying agentyard to %s: %w", req.Name, err)
 		}
-		if !strings.HasPrefix(strings.TrimSpace(got.String()), want) {
-			err := fmt.Errorf("the copy on %s doesn't match (sha256 %q, want %s)", req.Name, strings.TrimSpace(got.String()), want[:12])
+		if !lineWith(string(got), want) {
+			err := fmt.Errorf("the copy on %s doesn't match (sha256 %q, want %s)", req.Name, oneLineOf(lastLine(string(got))), want[:12])
 			rep.Fail(stepCopy, "", err, "", nil)
 			return res, err
 		}
@@ -307,7 +394,7 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 		return res, fmt.Errorf("agentyard setup on %s: %w", req.Name, err)
 	}
 	manifest, err := out(rem.cat("runtime/manifest.json"))
-	if err != nil || json.Unmarshal([]byte(manifest), &res.Manifest) != nil {
+	if err != nil || json.Unmarshal([]byte(manifest[max(0, strings.IndexByte(manifest, '{')):]), &res.Manifest) != nil {
 		return res, fmt.Errorf("agentyard setup on %s left no manifest (%v)", req.Name, err)
 	}
 	_, err = out(rem.exists(loginHarness().UI().LoginFile))
@@ -316,10 +403,10 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	// An update: a daemon there still runs the build before it, which knows
 	// nothing of what this one asks of it. Its agents keep running.
 	rep.Start(stepDaemon, "checking the daemon on "+req.Name, nil)
-	if said, err := out(rem.agentyard("daemon", "restart", "--if-older")); err != nil {
+	if told, err := out(rem.agentyard("daemon", "restart", "--if-older")); err != nil {
 		rep.Warn(stepDaemon, "couldn't restart the daemon on "+req.Name+": "+err.Error()+" (ssh "+req.Target+" '"+rem.agentyard("daemon", "restart")+"' does it)", nil)
 	} else {
-		rep.OK(stepDaemon, req.Name+": "+strings.TrimSpace(said), nil)
+		rep.OK(stepDaemon, req.Name+": "+oneLineOf(lastLine(told)), nil)
 	}
 
 	// 4. Each side's mesh.yaml: there, this machine may link in (under the
@@ -339,6 +426,11 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 		res.Forward = req.Forward(res)
 	}
 	h := config.Host{Name: req.Name, URL: "ssh://" + req.Target, Agentyard: rem.bin(), SSHArgs: req.SSHArgs, ForwardLogin: res.Forward}
+	if m, err := config.LoadMesh(config.MeshFile(env.dir()), env.UserHome); err == nil {
+		if was := m.Host(req.Name); was != nil { // an update: what host add doesn't ask about stays
+			h.Home, h.NoAutostart = was.Home, was.NoAutostart
+		}
+	}
 	if err := config.SetHost(config.MeshFile(env.dir()), env.UserHome, h); err != nil {
 		rep.Fail(stepMesh, "", err, "", nil)
 		return res, err
@@ -347,9 +439,20 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	return res, nil
 }
 
-// platformOf reads `uname -sm`.
+// lineWith reports whether a line of s starts with want: the shell there
+// may greet before it answers (an echo in ~/.bashrc).
+func lineWith(s, want string) bool {
+	for l := range strings.Lines(s) {
+		if strings.HasPrefix(l, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// platformOf reads `uname -sm`, the last line of what it's given.
 func platformOf(uname string) (goos, arch string, ok bool) {
-	f := strings.Fields(uname)
+	f := strings.Fields(lastLine(uname))
 	if len(f) != 2 {
 		return "", "", false
 	}

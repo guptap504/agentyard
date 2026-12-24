@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/guptap504/agentyard/internal/config"
@@ -72,7 +74,8 @@ type exitErr struct{}
 
 func (*exitErr) Error() string { return "exit status 1" }
 
-func TestHostAdd(t *testing.T) {
+func linuxBuild(t *testing.T) {
+	t.Helper()
 	if runtime.GOOS != "linux" {
 		// binaryFor needs a linux-<arch> build beside the test binary.
 		exe, _ := os.Executable()
@@ -85,6 +88,10 @@ func TestHostAdd(t *testing.T) {
 		}
 		t.Cleanup(func() { os.RemoveAll(dir) })
 	}
+}
+
+func TestHostAdd(t *testing.T) {
+	linuxBuild(t)
 	f := &fakeRemote{man: setup.Manifest{Sandbox: setup.SandboxNone, SandboxWhy: "this machine has no /dev/kvm"}}
 	old := sshRun
 	sshRun = f.run
@@ -314,5 +321,89 @@ func TestHostAddWindows(t *testing.T) {
 	}
 	if f.scps != 2 {
 		t.Errorf("%d copies, want 2 (none the second time)", f.scps)
+	}
+}
+
+// A host that greets before each answer is set up as any other; one that
+// never answers, answers without end or with a terminal's codes is said so
+// in a line.
+func TestHostAnswers(t *testing.T) {
+	linuxBuild(t)
+	home := t.TempDir()
+	env := Env{Getenv: func(k string) string {
+		if k == "AGENTYARD_HOME" {
+			return home
+		}
+		return ""
+	}, UserHome: t.TempDir(), Stdout: io.Discard, Stderr: io.Discard}
+	old, wait := sshRun, answerTimeout
+	t.Cleanup(func() { sshRun, answerTimeout = old, wait })
+	answerTimeout = 200 * time.Millisecond
+
+	f := &fakeRemote{man: setup.Manifest{Sandbox: setup.SandboxNone, SandboxWhy: "no /dev/kvm"}}
+	sshRun = func(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+		io.WriteString(out, "Welcome to devbox\nLast login: today\n")
+		return f.run(ctx, args, in, out)
+	}
+	add := func() error {
+		_, err := addHost(context.Background(), env, hostAddRequest{Name: "devbox", Target: "me@devbox"}, nil)
+		return err
+	}
+	for range 2 {
+		if err := add(); err != nil {
+			t.Error("greeted: ", err)
+		}
+	}
+	for name, c := range map[string]struct {
+		run  func(context.Context, io.Writer) error
+		want string
+	}{
+		"silent": {func(ctx context.Context, _ io.Writer) error { <-ctx.Done(); return ctx.Err() }, "it didn't answer in"},
+		"endless": {func(ctx context.Context, out io.Writer) error {
+			_, err := io.Copy(out, endless{ctx}) // as sshexec copies it
+			return err
+		}, "far more than was asked"},
+		"codes": {func(_ context.Context, out io.Writer) error {
+			io.WriteString(out, "\x1b]0;title\x07\x1b[31mhi \xff"+strings.Repeat("z", 5000))
+			return nil
+		}, "]0;title [31mhi z"},
+	} {
+		n := 0
+		sshRun = func(ctx context.Context, _ []string, _ io.Reader, out io.Writer) error { n++; return c.run(ctx, out) }
+		err := add()
+		if err == nil || !strings.Contains(err.Error(), c.want) || len(err.Error()) > 500 || strings.ContainsAny(err.Error(), "\x1b\x07\n") {
+			t.Errorf("%s: %.300v", name, err)
+		}
+	}
+}
+
+type endless struct{ ctx context.Context }
+
+func (e endless) Read(p []byte) (int, error) { return len(p), e.ctx.Err() }
+
+// A target that the daemon would dial otherwise than it was set up, or a
+// name that's taken, is refused before the other machine is touched.
+func TestHostTargets(t *testing.T) {
+	home := t.TempDir()
+	os.WriteFile(filepath.Join(home, "mesh.yaml"), []byte("version: 1\nprojects:\n  web: { path: ~/web }\n"), 0o600)
+	env := Env{Getenv: func(k string) string {
+		if k == "AGENTYARD_HOME" {
+			return home
+		}
+		return ""
+	}, UserHome: t.TempDir(), Stdout: io.Discard, Stderr: io.Discard}
+	old := sshRun
+	t.Cleanup(func() { sshRun = old })
+	reached := errors.New("reached")
+	sshRun = func(context.Context, []string, io.Reader, io.Writer) error { return reached }
+	for _, x := range [][2]string{{"dev", ""}, {"dev", "-oProxyCommand=x"}, {"dev", "me@-x"}, {"dev", "@x"}, {"dev", "me@x:22"}, {"dev", "x/y"}, {"dev", "me@x;id"}, {"dev", "me@${x}"}, {"dev", "a%20b"}, {"dev", "ssh://x"}, {"dev", "x\n"}, {"web", "me@x"}, {"local", "me@x"}} {
+		if _, err := addHost(context.Background(), env, hostAddRequest{Name: x[0], Target: x[1]}, nil); err == nil || errors.Is(err, reached) {
+			t.Errorf("%q: %v", x, err)
+		}
+	}
+	for _, x := range []string{"devbox", "me@devbox", "me@10.0.0.2", "first.last+x@dev-box.example.com", "dev_box"} {
+		if _, err := addHost(context.Background(), env, hostAddRequest{Name: "dev", Target: x}, nil); !errors.Is(err, reached) {
+			t.Errorf("%q: %v", x, err)
+		}
 	}
 }

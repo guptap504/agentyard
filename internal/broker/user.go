@@ -102,6 +102,11 @@ func (b *Broker) Forget(ids []string) (removed, kept []string) {
 			continue
 		}
 		delete(b.tasks, id)
+		delete(b.savedTasks, id)
+		delete(b.saved, keyTask+id)
+		if b.cfg.Store != nil {
+			b.cfg.Store.Put(keyTask+id, nil) // or the next daemon has it again
+		}
 		out = append(out, id)
 	}
 	if len(out) > 0 {

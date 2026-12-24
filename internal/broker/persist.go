@@ -18,7 +18,8 @@ import (
 
 // Store keeps the broker's state across restarts (PLAN "Broker rules":
 // tasks, traces, id counters and block ids live in the audit database).
-// Put must not block on I/O: the broker calls it under its lock.
+// Put must not block on I/O: the broker calls it under its lock. A nil
+// value deletes the key.
 type Store interface {
 	Put(key string, value []byte)
 	Load(prefix string) (map[string][]byte, error)
@@ -151,7 +152,10 @@ func (b *Broker) persistLocked() {
 	put(keyCounters, countersRecord{Task: b.nTask, Trace: b.nTrace})
 	put(keyPaused, pausedRecord{All: b.pausedAll, Traces: b.pausedList()})
 	for _, t := range b.tasks {
-		put(keyTask+t.ID, t.record())
+		if r := t.record(); b.savedTasks[t.ID] != r { // most haven't changed, of what may be thousands
+			b.savedTasks[t.ID] = r
+			put(keyTask+t.ID, r)
+		}
 	}
 	for _, a := range b.agents {
 		rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
@@ -198,6 +202,9 @@ func (b *Broker) load() (map[string]agentRecord, error) {
 				b.pausedTraces[tr] = true
 			}
 		case strings.HasPrefix(k, keyTask):
+			if len(v) == 0 {
+				continue
+			}
 			var r taskRecord
 			if err := json.Unmarshal(v, &r); err != nil {
 				return nil, fmt.Errorf("%s: %w", k, err)

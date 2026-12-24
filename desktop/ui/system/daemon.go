@@ -83,7 +83,7 @@ func (d *daemon) foot() {
 		kit.BusyButton(kit.Outline, kit.XS, icon.RotateCw, label, d.restart.Busy, d.again).Style(s.AlignSelf(s.Start), s.Margin(4, 0, 0, 0))
 	}
 
-	box(func() bool { return snap().DaemonOlder }, kit.Warn, "The daemon is an older agentyard", func() {
+	box(func() bool { return snap().DaemonOlder }, kit.Warn, "The daemon is another version of agentyard", func() {
 		ui.Text("It may not understand what this app writes. Restarting it keeps agents running.").Style(s.Opacity(0.9))
 		ui.DynamicOn(d.restart.Err.Get, func(why string) {
 			if why != "" {

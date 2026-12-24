@@ -56,14 +56,14 @@ func TestDaemonsTroubles(t *testing.T) {
 		m.Snap.Daemon.MeshError = "line 12: unknown field \"harnes\""
 	})
 	r.Refresh()
-	r.Has("The daemon is an older agentyard", "mesh.yaml didn't load", "line 12: unknown field \"harnes\"", "The daemon keeps using the last good version.")
+	r.Has("The daemon is another version of agentyard", "mesh.yaml didn't load", "line 12: unknown field \"harnes\"", "The daemon keeps using the last good version.")
 	r.Shots("system-troubles")
 	r.Daemon.Fail("RestartDaemon", errors.New("the old one doesn't answer"))
 	r.Click("Restart the daemon")
 	r.Has("the old one doesn't answer")
 	r.Daemon.Fail("RestartDaemon", nil)
 	r.Click("Restart the daemon")
-	r.Until("the box to go", func() bool { return !r.HasText("The daemon is an older agentyard") })
+	r.Until("the box to go", func() bool { return !r.HasText("The daemon is another version of agentyard") })
 	r.Hasnt("the old one doesn't answer")
 }
 

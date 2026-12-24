@@ -347,6 +347,10 @@ func writeTasks(w io.Writer, st control.Status) {
 	if len(traces) > 0 {
 		var parts []string
 		for _, tr := range traces {
+			if len(parts) == 20 {
+				parts = append(parts, fmt.Sprintf("and %d more", len(traces)-len(parts)))
+				break
+			}
 			parts = append(parts, fmt.Sprintf("%s (%d open)", tr, open[tr]))
 		}
 		fmt.Fprintf(w, "\nactive traces: %s\n", strings.Join(parts, ", "))

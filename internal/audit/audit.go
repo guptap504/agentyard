@@ -196,8 +196,14 @@ func (l *Log) Query(ctx context.Context, f Filter) ([]Entry, error) {
 	return out, rows.Err()
 }
 
-// Put stores value under key, replacing any earlier value.
+// Put stores value under key, replacing any earlier value; nil deletes it.
 func (l *Log) Put(key string, value []byte) error {
+	if value == nil {
+		if _, err := l.db.Exec(`DELETE FROM kv WHERE key = ?`, key); err != nil {
+			return fmt.Errorf("audit: delete %s: %w", key, err)
+		}
+		return nil
+	}
 	_, err := l.db.Exec(`INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
 	if err != nil {
 		return fmt.Errorf("audit: put %s: %w", key, err)

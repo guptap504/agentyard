@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/progress"
 )
 
@@ -294,7 +295,7 @@ func durationProblem(t string) string {
 }
 
 func hostProblem(t string) string {
-	if strings.ContainsAny(t, "/") {
+	if !config.ValidHost(t) {
 		return t + ": a host name only, such as github.com (no scheme or path)."
 	}
 	return ""

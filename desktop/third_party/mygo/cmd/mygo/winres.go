@@ -253,7 +253,7 @@ func versionInfo(c *Config, langs []windowsLanguage) []byte {
 	le.PutUint32(fixed[32:], 0x00040004) // dwFileOS: VOS_NT_WINDOWS32
 	le.PutUint32(fixed[36:], 1)          // dwFileType: VFT_APP
 
-	exe := c.executableName() + ".exe"
+	exe := c.programName("windows") + ".exe"
 	var tables []verNode
 	var translation []byte
 	for _, l := range langs {

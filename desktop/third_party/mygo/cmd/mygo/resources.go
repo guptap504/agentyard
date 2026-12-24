@@ -674,9 +674,9 @@ func reservedNames(c *Config, goos string) []string {
 		}
 		return []string{bundleIcon}
 	case "windows":
-		return []string{c.executableName() + ".exe", installPS1Name}
+		return []string{c.programName(goos) + ".exe", installPS1Name}
 	}
-	name := c.slug()
+	name := c.programName(goos)
 	return []string{name, name + ".desktop", name + ".png", name + ".xml", installScriptName}
 }
 

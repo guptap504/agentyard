@@ -62,8 +62,9 @@ type Options struct {
 	// input go on. Holding the block is what tells agentyard a person is
 	// at the pane, so a GUI that keeps terminals alive while they're off
 	// screen lets go of those (inbound: auto unless active). It starts
-	// held.
-	Own <-chan bool
+	// held, unless Unheld.
+	Own    <-chan bool
+	Unheld bool
 
 	In      io.Reader                          // the user's keys (a terminal in raw mode)
 	Out     io.Writer                          // the user's terminal
@@ -108,6 +109,7 @@ type Result struct {
 	Detached bool   // the user pressed the detach key
 	Reason   string // for people: "detached", "the program exited (code 0)", …
 	Action   string // the bound action the user chose after the prefix
+	Closed   bool   // the program exited or its terminal closed: there's nothing to attach to again
 }
 
 // Attach shows the block's terminal in Out and types In into it until the
@@ -134,16 +136,20 @@ func Attach(ctx context.Context, o Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	a := &attacher{o: o, ep: ep, ct: ct, sid: sid, bid: bid, held: !o.ReadOnly}
-	if !o.ReadOnly {
+	a := &attacher{o: o, ep: ep, ct: ct, sid: sid, bid: bid, held: !o.ReadOnly && !o.Unheld}
+	if a.held {
 		if err := ct.call(ctx, "session.own_block", map[string]any{"session_id": sid, "block_ids": []string{bid}, "mode": "take"}, nil); err != nil {
 			return Result{}, err
 		}
+	}
+	if !o.ReadOnly {
 		defer func() {
 			c, stop := context.WithTimeout(context.Background(), 2*time.Second)
 			ct.call(c, "session.disown_block", map[string]any{"session_id": sid, "block_ids": []string{bid}}, nil)
 			stop()
 		}()
+	}
+	if a.held {
 		a.resize(ctx)
 		a.theme(ctx)
 	}
@@ -219,17 +225,22 @@ func pickBlock(view json.RawMessage, w string) (string, error) {
 	for _, x := range v.Windows {
 		if (w == "" && x.ID == v.Active) || (w != "" && (x.Label == w || x.ID == w)) {
 			if x.Focused == "" {
-				return "", fmt.Errorf("window %q has no focused block", x.Label)
+				return "", GoneError(fmt.Sprintf("window %q has no focused block", x.Label))
 			}
 			return x.Focused, nil
 		}
 		labels = append(labels, x.Label)
 	}
 	if w == "" {
-		return "", errors.New("the session has no active window")
+		return "", GoneError("the session has no active window")
 	}
-	return "", fmt.Errorf("the session has no window %q (it has %v)", w, labels)
+	return "", GoneError(fmt.Sprintf("the session has no window %q (it has %v)", w, labels))
 }
+
+// GoneError says that Rex has no such session or window (now).
+type GoneError string
+
+func (e GoneError) Error() string { return string(e) }
 
 type attacher struct {
 	o           Options
@@ -410,7 +421,7 @@ func (a *attacher) emit(b []byte) *end {
 			if mm.ExitCode != nil {
 				r = fmt.Sprintf("the program exited (code %d)", *mm.ExitCode)
 			}
-			return &end{res: Result{Reason: r}}
+			return &end{res: Result{Reason: r, Closed: true}}
 		}
 	}
 	return nil
@@ -437,7 +448,7 @@ func (a *attacher) run(ctx context.Context) (Result, error) {
 			select {
 			case ev := <-a.ct.events:
 				if ev.Name == "block_closed" && blockClosed(ev.Raw, a.bid) {
-					done <- end{res: Result{Reason: "the terminal closed"}}
+					done <- end{res: Result{Reason: "the terminal closed", Closed: true}}
 					return
 				}
 			case <-a.ct.done:
@@ -512,7 +523,7 @@ func (a *attacher) streamLoop(ctx context.Context) end {
 		case 1000:
 			return end{res: Result{Reason: "the terminal stream ended"}}
 		case blockClosedStatus:
-			return end{res: Result{Reason: "the terminal closed"}}
+			return end{res: Result{Reason: "the terminal closed", Closed: true}}
 		case 1013: // more output piled up than Rex could keep: start over
 			if err := a.open(ctx, false); err != nil {
 				return end{err: err}

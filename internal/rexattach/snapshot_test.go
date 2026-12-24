@@ -167,7 +167,7 @@ func TestSnapshotOption(t *testing.T) {
 	f.more <- []byte(msg(`{"type":"child_exited","exit_code":3}`))
 	select {
 	case res := <-done:
-		if !strings.Contains(res.Reason, "code 3") {
+		if !strings.Contains(res.Reason, "code 3") || !res.Closed {
 			t.Errorf("ended with %+v", res)
 		}
 	case <-time.After(10 * time.Second):
@@ -199,6 +199,28 @@ func TestKeep(t *testing.T) {
 	}
 	if got := scr.String(); !strings.HasSuffix(got, "held") {
 		t.Errorf("written at the end: %q", got)
+	}
+}
+
+// Unheld: the block is left to whoever holds it until Own says so.
+func TestUnheld(t *testing.T) {
+	f := startFakeRex(t, fakeSnap+sized(80, 24)+"held")
+	own := make(chan bool, 1)
+	scr, _ := attachFake(t, f, nil, func(o *Options) {
+		o.Unheld, o.Own = true, own
+		o.Size = func() (int, int, error) { return 100, 30, nil }
+	})
+	scr.wait(t, "held")
+	for _, m := range []string{"session.own_block", "com.superlogical.terminal.resize", "com.superlogical.terminal.set_theme"} {
+		if f.called(m) != 0 {
+			t.Errorf("%s was called", m)
+		}
+	}
+	own <- true
+	for deadline := time.Now().Add(5 * time.Second); f.called("com.superlogical.terminal.resize") == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("taken, the block didn't get the size")
+		}
 	}
 }
 

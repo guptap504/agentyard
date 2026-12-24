@@ -218,17 +218,10 @@ func (env Env) applyAdd(plan addPlan) ([]string, error) {
 	if fi, err := os.Stat(plan.Dir); err != nil || !fi.IsDir() { // gone since it was planned
 		return nil, fmt.Errorf("the folder %s isn't there any more: nothing was added", config.AbbrevPath(plan.Dir, env.UserHome))
 	}
-	if err := config.AddProjectEntry(config.MeshFile(env.dir()), env.UserHome, plan.Name, plan.Dir, plan.Entry); err != nil {
+	if err := config.AddPeeredProject(config.MeshFile(env.dir()), env.UserHome, plan.Name, plan.Dir, plan.Entry, plan.Peers); err != nil {
 		return nil, err
 	}
-	var peered []string
-	for _, p := range plan.Peers {
-		if _, err := config.Peer(config.MeshFile(env.dir()), env.UserHome, plan.Name, p, false); err != nil {
-			return peered, fmt.Errorf("added %s, but peering it with %s failed: %w", plan.Name, p, err)
-		}
-		peered = append(peered, p)
-	}
-	return peered, nil
+	return plan.Peers, nil
 }
 
 // addedSummary says what add did and what happens next: the repo spec (or

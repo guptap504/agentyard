@@ -142,6 +142,36 @@ func AddProjectEntry(path, home, name, dir string, e Entry) error {
 	return lockedEdit(path, func() error { return addProjectEntry(path, home, name, dir, e) })
 }
 
+// AddPeeredProject is AddProjectEntry, with links both ways to peers: all of
+// it, or nothing when some of it can't be.
+func AddPeeredProject(path, home, name, dir string, e Entry, peers []string) error {
+	return batch(path, func() error {
+		if err := addProjectEntry(path, home, name, dir, e); err != nil {
+			return err
+		}
+		for _, p := range peers {
+			data, err := readEdited(path)
+			if err != nil {
+				return err
+			}
+			m, err := ParseMeshAt(path, data, home)
+			if err != nil {
+				return err
+			}
+			_, linked, err := m.orchestratorLink(name, p, false, true, func(orch, project string) (changed bool, err error) {
+				return changed, editMeshLocked(path, home, coordinate(orch, project, true, &changed))
+			})
+			if !linked {
+				_, err = editPeersLocked(path, home, name, p, false, true)
+			}
+			if err != nil {
+				return fmt.Errorf("nothing was added, since %s can't be peered with %s: %w", name, p, err)
+			}
+		}
+		return nil
+	})
+}
+
 func addProjectEntry(path, home, name, dir string, e Entry) error {
 	if err := ValidName(name); err != nil {
 		return err
@@ -174,7 +204,7 @@ func addProjectEntry(path, home, name, dir string, e Entry) error {
 		}
 		return insertSectionText(data, "projects", fragment)
 	}
-	data, err := ReadMeshFile(path)
+	data, err := readEdited(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		data = []byte("version: 1\nprojects:\n")
 		out, ok := projectLine(data, len(data), "  ", name, shown)

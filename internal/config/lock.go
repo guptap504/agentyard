@@ -27,6 +27,53 @@ var meshEdits sync.Mutex // this process's edits: flock is per open file
 // errMeshChanged: the file isn't what the edit read any more.
 var errMeshChanged = errors.New("mesh.yaml changed as it was being edited: try again")
 
+// meshBatch is the text of several edits that are written as one (batch),
+// under meshEdits: what they read and write in place of the file.
+var meshBatch *struct {
+	data []byte
+	have bool
+}
+
+// batch runs fn, whose edits (the ones made to run in lockedEdit) write path
+// once, when all of them went well, or not at all.
+func batch(path string, fn func() error) error {
+	return lockedEdit(path, func() error {
+		was, err := ReadMeshFile(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err != nil {
+			was = nil
+		} else if was == nil {
+			was = []byte{}
+		}
+		meshBatch = &struct {
+			data []byte
+			have bool
+		}{was, was != nil}
+		b := meshBatch
+		err = func() error {
+			defer func() { meshBatch = nil }()
+			return fn()
+		}()
+		if err != nil || bytes.Equal(b.data, was) {
+			return err
+		}
+		return replaceMesh(path, was, b.data)
+	})
+}
+
+// readEdited is ReadMeshFile for an edit under the lock.
+func readEdited(path string) ([]byte, error) {
+	if meshBatch == nil {
+		return ReadMeshFile(path)
+	}
+	if !meshBatch.have {
+		return nil, fs.ErrNotExist
+	}
+	return meshBatch.data, nil
+}
+
 // lockedEdit runs fn, which reads path, edits it and writes it with
 // replaceMesh, under the lock, again while the file changes under it.
 func lockedEdit(path string, fn func() error) error {
@@ -68,12 +115,16 @@ func lockMeshFile(path string) (func(), error) {
 
 // replaceMesh writes out over path if it still holds was (nil: no file).
 func replaceMesh(path string, was, out []byte) error {
-	now, err := ReadMeshFile(path)
+	now, err := readEdited(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if (err == nil) != (was != nil) || !bytes.Equal(now, was) {
 		return errMeshChanged
+	}
+	if meshBatch != nil {
+		meshBatch.data, meshBatch.have = out, true
+		return nil
 	}
 	return WriteFileAtomic(path, out)
 }
@@ -81,7 +132,7 @@ func replaceMesh(path string, was, out []byte) error {
 // readMesh reads the mesh file: data to edit (a missing file is an empty
 // mesh), and was, for replaceMesh.
 func readMesh(path string) (data, was []byte, err error) {
-	was, err = ReadMeshFile(path)
+	was, err = readEdited(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return []byte("version: 1\n"), nil, nil
 	}

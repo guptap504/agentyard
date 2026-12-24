@@ -89,7 +89,12 @@ func RemoveOrchestrator(path, home, name string) error {
 // whether anything changed.
 func Coordinate(path, home, name, project string, add bool) (bool, error) {
 	changed := false
-	err := editMesh(path, home, func(m *Mesh, root *yaml.Node) error {
+	err := editMesh(path, home, coordinate(name, project, add, &changed))
+	return changed && err == nil, err
+}
+
+func coordinate(name, project string, add bool, changed *bool) func(m *Mesh, root *yaml.Node) error {
+	return func(m *Mesh, root *yaml.Node) error {
 		o := m.Orchestrator(name)
 		if o == nil {
 			return fmt.Errorf("no orchestrator %q in %s", name, m.File)
@@ -111,12 +116,11 @@ func Coordinate(path, home, name, project string, add bool) (bool, error) {
 			}
 			list = without(list, addr)
 		}
-		changed = true
+		*changed = true
 		entry := resolve(mapValue(orchestratorSection(root), name))
 		setMapValue(entry, "coordinates", seqNode(list, yaml.FlowStyle))
 		return nil
-	})
-	return changed && err == nil, err
+	}
 }
 
 // coordinateAddresses resolves names to project addresses for an

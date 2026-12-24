@@ -51,6 +51,12 @@ func orchestratorLink(path, home, a, b string, oneWay, add bool) (ch []PeerChang
 	if lerr != nil {
 		return nil, false, nil // editPeers says what's wrong
 	}
+	return m.orchestratorLink(a, b, oneWay, add, func(orch, project string) (bool, error) {
+		return Coordinate(path, home, orch, project, add)
+	})
+}
+
+func (m *Mesh) orchestratorLink(a, b string, oneWay, add bool, coordinate func(orch, project string) (bool, error)) (ch []PeerChange, ok bool, err error) {
 	orch, project := a, b
 	switch {
 	case m.Orchestrator(a) != nil && m.Orchestrator(b) != nil:
@@ -64,7 +70,7 @@ func orchestratorLink(path, home, a, b string, oneWay, add bool) (ch []PeerChang
 	default:
 		return nil, false, nil
 	}
-	changed, err := Coordinate(path, home, orch, project, add)
+	changed, err := coordinate(orch, project)
 	if err != nil {
 		return nil, true, err
 	}
@@ -84,7 +90,7 @@ func editPeers(path, home, a, b string, oneWay, add bool) (ch []PeerChange, err 
 }
 
 func editPeersLocked(path, home, a, b string, oneWay, add bool) ([]PeerChange, error) {
-	data, err := ReadMeshFile(path)
+	data, err := readEdited(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("no mesh yet (%s doesn't exist): agentyard add <path> first", AbbrevPath(path, home))
 	}

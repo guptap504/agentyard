@@ -92,11 +92,13 @@ func (g *GuestAnswers) serve(w http.ResponseWriter, r *http.Request) {
 	vm := r.Context().Value(vmKey{}).(string)
 	sw := swapproxy.NewStatusWriter(w)
 	defer func(method, path string) {
+		// given_up: the harness ended the request itself, so whatever
+		// status it got isn't the service's word.
 		level := slog.LevelDebug
 		if sw.Status() >= 400 {
 			level = slog.LevelInfo
 		}
-		g.log.Log(context.Background(), level, "guest answer: request", "vm", vm, "method", method, "path", path, "status", sw.Status())
+		g.log.Log(context.Background(), level, "guest answer: request", "vm", vm, "method", method, "path", path, "status", sw.Status(), "given_up", r.Context().Err() != nil)
 	}(r.Method, r.URL.Path)
 	// Asked again for each request: the agent's login may have changed.
 	name, file, ok := g.credential(vm)

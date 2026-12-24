@@ -276,6 +276,32 @@ func TestBrokenDialog(t *testing.T) {
 	}
 }
 
+// Dialogs that broke too often are off; what asks for one still gets an
+// answer, and one that's mended opens, alone.
+func TestDialogsOff(t *testing.T) {
+	r, b := newBuggy(t)
+	b.at.Set("dialog: making")
+	for range 4 { // off, now
+		r.App.StopAgentyard.Set(true)
+		r.Settle()
+	}
+	n := b.runs["dialog: making"]
+	r.dismiss()
+	r.App.StopAgentyard.Set(true)
+	r.Settle()
+	r.Has("A dialog hit a bug and closed")
+	if r.App.StopAgentyard.Peek() {
+		t.Error("it's still asked for, with nothing to show for it")
+	}
+	if got := b.runs["dialog: making"] - n; got != 1 {
+		t.Errorf("it was tried %d times", got)
+	}
+	b.at.Set("")
+	r.App.StopAgentyard.Set(true)
+	r.Settle()
+	r.Has("dialog is fine")
+}
+
 // What the app calls ends where it panics, with a toast.
 func TestBrokenCalls(t *testing.T) {
 	r, b := newBuggy(t)

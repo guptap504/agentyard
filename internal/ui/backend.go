@@ -15,6 +15,7 @@ import (
 	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -33,6 +34,13 @@ type Backend interface {
 	Start(ctx context.Context, agents []string) (map[string]string, error) // none: every resident agent
 	Stop(ctx context.Context, agent string) error
 	Restart(ctx context.Context, agent string) error
+	// RepoSpec is what a project's repo spec (.agentyard.yaml) asks for
+	// beyond what the user approved: no start or restart applies it until
+	// RepoAnswer says yes to what they were shown (spec.AskIDs). With a
+	// daemon too old to be asked, which approves at a start, it's an error
+	// if there's anything it could approve; restart: before a restart.
+	RepoSpec(ctx context.Context, agent string, restart bool) (spec.RepoReview, error)
+	RepoAnswer(ctx context.Context, agent string, allow bool, shown []string) (spec.RepoReview, error)
 	// Down is agentyard's whole stop (agentyard down): every local agent
 	// with its VM or sandbox, the daemon, agentyard's own Rex server. say
 	// gets a line for each thing stopped.
@@ -335,7 +343,11 @@ type AddPlan struct {
 	Egress  []string // the entry's egress hosts
 	YAML    string   // the mesh.yaml entry, as it will be written
 	Note    string   // anything else worth saying
-	Opaque  any      // the backend's own plan
+	// Repo is what the folder's own repo spec asks for, which applies once
+	// RepoAnswer says yes. nil: an agentyard on another machine too old to
+	// say.
+	Repo   *spec.RepoReview
+	Opaque any // the backend's own plan
 }
 
 // Settings are a project's own keys in mesh.yaml: an empty value means the

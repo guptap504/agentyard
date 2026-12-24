@@ -34,7 +34,7 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 		return fmt.Errorf("no local agent %s", addr)
 	}
 	if a.removed {
-		return fmt.Errorf("%s was removed from mesh.yaml: it runs until stopped, and isn't started again", addr)
+		return notStartedAgain(addr)
 	}
 	if err := b.workerRefusal(a); err != nil {
 		return err
@@ -55,6 +55,13 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 	}
 	return nil
 }
+
+func notStartedAgain(addr string) error {
+	return fmt.Errorf("%s was removed from mesh.yaml: it runs until stopped, and isn't started again", addr)
+}
+
+// launchWithin is how long Rex has to make an agent's window.
+const launchWithin = 30 * time.Second
 
 // startFailed prefixes a failed start's agent.failure.
 const startFailed = "start failed: "
@@ -102,7 +109,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	a.spawnCancel, a.cancelSpawn = cancel, ""
 	b.mu.Unlock()
 
-	blk, built, created, s, p, applied, err := b.start(ctx, a, d, recover, rep)
+	blk, built, created, s, p, ok, err := b.start(ctx, a, d, recover, rep)
 	cancel()
 
 	// What was asked meanwhile is done once this start is over, without
@@ -137,7 +144,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 		a.forMessage, a.touched, a.idleSince = op == progress.OpTask, false, time.Time{}
 	}
 	a.spec, a.relaunch, a.failure = s, false, ""
-	b.repoStarted(a, s, applied, rep)
+	b.repoStarted(a, s, ok)
 	a.setWant(s, wantedOf(p))
 	a.specErr = ""
 	a.spawnPrint, a.spawned, a.createdAs = a.wantPrint, summarize(s), p.Instance.Labels[spec.LabelCreate]
@@ -164,19 +171,20 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 
 // start runs the spawn's driver calls, reporting each step to rep. It
 // returns the new agent block.
-func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool, rep *progress.Reporter) (blk driver.Block, built, created bool, s *spec.Spec, p *spec.Plan, applied []string, err error) {
+func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool, rep *progress.Reporter) (blk driver.Block, built, created bool, s *spec.Spec, p *spec.Plan, ok *repoOK, err error) {
 	ctx = progress.With(ctx, rep) // the drivers report their own sub-steps
 	// 1. Resolve the spec afresh: a spawn always rebuilds from it, held to
-	// the repo spec the user approved unless they asked for this start.
+	// the repo spec the user approved.
 	rep.Begin(progress.StepSpec)
-	if s, applied, err = b.resolveStart(a); err != nil {
+	if s, ok, err = b.resolveStart(a); err != nil {
 		return
 	}
-	if len(s.Held) > 0 {
-		b.mu.Lock()
-		owner := b.ownerOf(a)
-		b.mu.Unlock()
-		if owner != nil {
+	b.mu.Lock()
+	owner := b.ownerOf(a)
+	b.mu.Unlock()
+	if owner != nil {
+		b.repoTold(owner, s, rep)
+		if len(s.Held) > 0 {
 			b.repoHeld(owner, s, rep)
 		}
 	}
@@ -219,6 +227,13 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 		return
 	}
 	if p.Isolation == spec.IsolationNone {
+		if s.Kind == spec.KindProject {
+			// Else the harness's own start fails on it, without saying so.
+			if fi, serr := os.Stat(s.Path); serr != nil || !fi.IsDir() {
+				err = fmt.Errorf("its project folder %s is missing", config.AbbrevPath(s.Path, b.cfg.UserHome))
+				return
+			}
+		}
 		// No sandbox here: nothing to build or start, and nothing contains
 		// the agent. Each start says so.
 		rep.Skip(progress.StepTemplate, "no template: without isolation the agent uses this machine's own tools", nil)
@@ -364,8 +379,8 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			return
 		}
 		if p.Worker != nil && p.Worker.Staged {
-			r, ok := vmd.(driver.RootExec)
-			if !ok {
+			r, can := vmd.(driver.RootExec)
+			if !can {
 				err = fmt.Errorf("%s: a staged worker workspace needs smolvm", name)
 				return
 			}
@@ -480,11 +495,19 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 	if b.cfg.LaunchArgv != nil {
 		launch = b.cfg.LaunchArgv(launch)
 	}
-	if exists {
-		blk, err = rex.NewWindow(ctx, launch)
-	} else {
-		blk, err = rex.NewSession(ctx, launch)
+	if err = ctx.Err(); err != nil {
+		return
 	}
+	// A stop doesn't cut this short: the window may be made by then, and
+	// only its answer says which to close again (afterCancel). Without it
+	// the harness ran on, stopped as far as anyone could see.
+	lctx, done := context.WithTimeout(context.WithoutCancel(ctx), launchWithin)
+	if exists {
+		blk, err = rex.NewWindow(lctx, launch)
+	} else {
+		blk, err = rex.NewSession(lctx, launch)
+	}
+	done()
 	if err != nil {
 		return
 	}
@@ -732,7 +755,7 @@ func (b *Broker) onServerEvent(ev driver.Event) {
 				a.relaunch = true // relaunch claude --continue (P1)
 				a.op = progress.OpRecover
 				b.exited(a)
-				b.note(a.addr, progress.OpRecover, progress.StepRecover, "Rex restarted, which ended the harness (the VM kept running): relaunching it to continue its conversation", nil)
+				b.note(a.addr, progress.OpRecover, progress.StepRecover, "Rex restarted, which ended the harness: relaunching it to continue its conversation", nil)
 				kicks = append(kicks, a)
 			}
 		}

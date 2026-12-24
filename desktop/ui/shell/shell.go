@@ -66,6 +66,11 @@ func (sh *Shell) View() {
 		kit.Toaster(func(id string) (string, func()) {
 			x := a.SecondOf(id)
 			return x.Label, x.Run
+		}, func() float32 {
+			if a.View.Get().Kind == app.Messages {
+				return 176 // its message box, with Send
+			}
+			return 0
 		})
 	})
 }
@@ -140,28 +145,17 @@ func (sh *Shell) main() {
 		}
 	})
 	focus := func(t tab) {
-		// After the frame that shows it, once: AfterFrame runs after every
-		// frame, and later ones would take the keyboard back from where the
-		// user put it. Under a dialog it waits until that has closed.
-		done := false
-		ui.AfterFrame(func() {
-			if done {
-				return
-			}
-			if t != ui.Untrack(shown) {
-				done = true
-				return
-			}
-			if c := a.Window(); c == nil || c.FocusInOverlay() {
-				return
-			}
+		a.TakeFocus(func() bool { return t == ui.Untrack(shown) }, func() bool {
 			if term := sh.terms[t]; term != nil {
-				done = true
 				term.Focus()
-			} else if p := a.PaneOf(t.pane); t.pane != "" && p != nil && p.Focus != nil {
-				done = true
-				p.Focus(t.agent)
+				return true
 			}
+			p := a.PaneOf(t.pane)
+			if t.pane == "" || p == nil || p.Focus == nil {
+				return false
+			}
+			p.Focus(t.agent)
+			return true
 		})
 	}
 	ui.Watch(shown, func(t, _ tab) { focus(t) })

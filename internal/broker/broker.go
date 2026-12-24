@@ -19,6 +19,7 @@ import (
 	hostdrv "github.com/guptap504/agentyard/internal/driver/host"
 	"maps"
 	"net"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -209,10 +210,11 @@ type Broker struct {
 	// gg is the .git watch (gitguard.go); nil until Start, and when off.
 	gg *gitGuard
 	// asks: starts and restarts an agent asked for, by address, not yet
-	// begun (MarkAgentAsk). preOK: the repo spec the user approved with an
-	// orchestrator's agentyard_add_project, for the agent it makes.
+	// begun (MarkAgentAsk). preOK: what the user approved of the repo
+	// spec with an orchestrator's agentyard_add_project, for the agent it
+	// makes.
 	asks  map[string]int
-	preOK map[string]*repoOK
+	preOK map[string][]string
 	// tabInfo is what Rex said about each block's state, by session and
 	// block (tabstate.go); tabSeeded, the sessions read once.
 	tabInfo   map[string]map[string]*tabInfo
@@ -238,7 +240,7 @@ func New(cfg Config) (*Broker, error) {
 		agents: map[string]*agent{}, byBlock: map[string]*agent{}, tasks: map[string]*Task{},
 		traces: map[string]int{}, live: map[string]registry.Live{}, subs: map[int]func(string, registry.Live){},
 		saved: map[string]string{}, specErrs: map[string]string{}, pausedTraces: map[string]bool{},
-		asks: map[string]int{}, preOK: map[string]*repoOK{},
+		asks: map[string]int{}, preOK: map[string][]string{},
 	}
 	if b.cfg.Resolve == nil {
 		b.cfg.Resolve = func(addr string) (*spec.Spec, error) { return spec.Resolve(b.mesh(), addr) }
@@ -248,6 +250,11 @@ func New(cfg Config) (*Broker, error) {
 	if err != nil {
 		return nil, err
 	}
+	for i, s := range specs {
+		if specs[i], err = b.holdTo(cfg.Mesh, s, nil); err != nil { // until Start loads what's approved
+			return nil, err
+		}
+	}
 	b.specs = specs
 	for _, s := range specs {
 		if !s.Local() {
@@ -256,7 +263,6 @@ func New(cfg Config) (*Broker, error) {
 		a := &agent{addr: s.Address(), spec: s, m: state.New(), tabs: map[string]string{}}
 		a.setWant(s, b.wantOf(s))
 		a.specErr = s.RepoErr
-		a.okRepo = &repoOK{Layer: s.Repo} // until Start loads the approved one
 		b.agents[s.Address()] = a
 	}
 	// What listens in a sandbox, from its relay (tabstate.go).
@@ -302,10 +308,21 @@ func (b *Broker) Start() error {
 	b.stopRex = stop
 	agents := b.agentList()
 	for _, a := range agents {
-		if ok := recs[a.addr].ApprovedRepo; ok != nil {
-			a.okRepo = ok
+		a.okRepo, a.deniedRepo = recs[a.addr].ApprovedRepo, recs[a.addr].DeniedRepo
+		if a.okRepo == nil || a.worker != nil {
+			continue
 		}
-		a.deniedRepo = recs[a.addr].DeniedRepo
+		hs, err := b.holdTo(b.mesh(), a.spec, a.okRepo)
+		if err != nil {
+			continue // held to nothing approved, as it is
+		}
+		for i, s := range b.specs {
+			if s == a.spec {
+				b.specs[i] = hs
+			}
+		}
+		a.spec = hs
+		a.setWant(hs, b.wantOf(hs))
 	}
 	b.mu.Unlock()
 	for _, a := range agents {
@@ -544,6 +561,9 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 			l.Changes, l.NewVM = changes(a.spawned, summarize(a.want)), a.newVM()
 		}
 	}
+	if a.want != nil {
+		l.Held = a.want.Held
+	}
 	if t := b.tasks[a.current]; t != nil && t.open() {
 		id, tr := t.ID, t.Trace
 		l.Task, l.Trace = &id, &tr
@@ -555,7 +575,7 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 func sameLive(a, b registry.Live) bool {
 	eq := func(x, y *string) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
 	eqb := func(x, y *bool) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
-	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && eqb(a.Stale, b.Stale) &&
+	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && eqb(a.Stale, b.Stale) && slices.Equal(a.Held, b.Held) &&
 		*a.Inbox == *b.Inbox && eq(a.Task, b.Task) && eq(a.Trace, b.Trace) && workerSame(a.Worker, b.Worker)
 }
 

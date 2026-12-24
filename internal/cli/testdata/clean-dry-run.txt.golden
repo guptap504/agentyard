@@ -9,7 +9,7 @@ Would remove (1.6 GB):
 Kept (in use):
   VM         backend-agent            0.9 GB  backend's VM (running)
   VM         gone-agent               0.7 GB  running, though gone isn't in mesh.yaml; stop it first (agentyard stop gone, or smolvm machine stop --name gone-agent)
-  template   <used-hash>.             0.3 GB  used by backend
+  template   <used-hash>.             0.3 GB  used by backend, frontend, infra, lead
   state dir  ~/.agentyard/state/gone  1 MB    gone's logins and history; the running VM gone-agent has it mounted
 
 Not ours, left alone:

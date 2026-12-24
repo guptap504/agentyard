@@ -193,6 +193,9 @@ func (a *App) openPath(agent, path, dir string) {
 
 var lineSuffix = regexp.MustCompile(`^(.*?):(\d+)(?::\d+)?:?$`)
 
+// homes are the usual places of a home folder.
+var homes = regexp.MustCompile(`^(?:/home/[^/]+|/Users/[^/]+|/root|[A-Za-z]:/Users/[^/]+)/`)
+
 // projectFile is a printed path, with a :line:column suffix or not, as one
 // relative to the project's folder, or "" when it's outside it. dir is the
 // program's folder ("" unknown: the project's), project the folder on its
@@ -223,10 +226,8 @@ func projectFile(p, dir, project, home string) (rel string, line int) {
 		if home != "" {
 			roots = append(roots, pathpkg.Join(home, rest))
 		} else { // another machine: the home folder is one of the usual ones
-			for _, h := range []string{`/home/[^/]+`, `/Users/[^/]+`, `/root`, `[A-Za-z]:/Users/[^/]+`} {
-				if m := regexp.MustCompile(`^` + h + `/` + regexp.QuoteMeta(rest) + `/`).FindString(p + "/"); m != "" {
-					roots = append(roots, strings.TrimSuffix(m, "/"))
-				}
+			if h := homes.FindString(p); h != "" && strings.HasPrefix(p[len(h):]+"/", rest+"/") {
+				roots = append(roots, h+rest)
 			}
 		}
 	}

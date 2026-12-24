@@ -63,7 +63,10 @@ func (v *view) page(agent string) {
 						kit.Art("resting", 96).Style(s.Margin(0, 0, 24, 0))
 					})
 					v.who(agent)
-					ui.Show(func() bool { return !busy() }, func() { v.whyNot(agent) })
+					ui.Show(func() bool { return !busy() }, func() {
+						v.whyNot(agent)
+						v.heldNote(agent)
+					})
 					ui.DynamicOn(now, func(p phase) {
 						if p == starting || p == opening {
 							return
@@ -72,7 +75,8 @@ func (v *view) page(agent string) {
 						if p == away {
 							word = "Open "
 						}
-						kit.KeyButton(kit.Default, kit.MD, icon.Play, word+nameOf(a.PeekAgent(agent), agent), "↵", func() { a.Open(agent) }).AutoFocus()
+						start := kit.KeyButton(kit.Default, kit.MD, icon.Play, word+nameOf(a.PeekAgent(agent), agent), "↵", func() { a.Open(agent) })
+						a.TakeFocus(start.Valid, func() bool { start.Focus(); return true })
 						where := app.OfAgent(a, agent, elsewhere)
 						ui.Show(func() bool { return where() != "" }, func() {
 							ui.Text(where).Style(kit.Small, s.TextAlign(s.Center), s.Margin(12, 0, 0, 0))
@@ -123,7 +127,7 @@ func (v *view) who(agent string) {
 	})
 	ui.Text(app.OfAgent(a, agent, func(x *core.Agent) string {
 		return app.Subtitle(a.Snap.Get(), *x, "the harness's default model")
-	})).Style(s.FontSize(14), kit.Muted, s.TextAlign(s.Center))
+	})).Style(kit.Wide, s.MaxLines(6), s.FontSize(14), kit.Muted, s.TextAlign(s.Center)).TooltipTruncated()
 	path := app.OfAgent(a, agent, func(x *core.Agent) string {
 		if x.Path == nil {
 			return ""
@@ -131,7 +135,7 @@ func (v *view) who(agent string) {
 		return *x.Path
 	})
 	ui.Show(func() bool { return path() != "" }, func() {
-		ui.Text(path).Style(kit.Mono, s.FontSize(12), kit.Muted, s.TextAlign(s.Center)).Selectable()
+		ui.Text(path).Style(kit.Wide, kit.Mono, s.FontSize(12), kit.Muted, s.TextAlign(s.Center)).Selectable()
 	})
 	ui.Box().Style(s.Height(24))
 }
@@ -216,6 +220,7 @@ func elsewhere(x *core.Agent) string {
 // the same VM; a new VM only when its template or VM settings changed, which
 // ends what runs in it, so that's spelt out.
 func (v *view) strip(agent string) {
+	v.heldStrip(agent)
 	type change struct{ what, vm, harness string }
 	ui.DynamicOn(app.OfAgent(v.a, agent, func(x *core.Agent) change {
 		if x.Stale == nil || !*x.Stale || !x.Running {
@@ -240,9 +245,9 @@ func (v *view) strip(agent string) {
 			ui.Column().Style(kit.Grow, s.Gap(2)).Children(func() {
 				ui.Row().Style(kit.Row, s.Gap(4), s.Align(s.Start), kit.Wide).Children(func() {
 					ui.Text("Changed since it started:").Style(s.FontWeight(s.Medium), s.NoShrink(true))
-					ui.Text(c.what).Style(kit.Mono, kit.Grow)
+					ui.Text(c.what).Style(kit.Mono, kit.Grow, s.MaxLines(3)).TooltipTruncated()
 				})
-				ui.Text(then).Style(s.Opacity(0.8))
+				ui.Text(then).Style(s.Opacity(0.8), s.MaxLines(4)).TooltipTruncated()
 			})
 			kit.Button(kit.Outline, kit.XS, icon.RotateCw, button, func() { v.restart(agent) })
 		})

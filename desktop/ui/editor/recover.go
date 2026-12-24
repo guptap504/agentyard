@@ -1,8 +1,10 @@
 package editor
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -24,13 +26,25 @@ import (
 func (d *doc) keep() {
 	if !d.dirty.Peek() {
 		d.copy.Drop()
+		d.x.a.CloseToast(noCopy(d.x.agent, d.path))
 		return
 	}
-	at, agent, path, disk := d.st.Buffer.Snapshot(), d.x.agent, d.path, d.disk
+	at, agent, path, disk, base := d.st.Buffer.Snapshot(), d.x.agent, d.path, d.disk, d.from
+	merging := d.clash.Peek() != nil
 	d.copy.Put(func() recovery.Copy {
-		return recovery.Copy{Agent: agent, Path: path, Base: recovery.Hash(disk), Text: []byte(raw(at))}
+		if base == "" && !merging { // still to be merged: no text on disk is the one it was made to
+			base = recovery.Hash(disk)
+		}
+		return recovery.Copy{Agent: agent, Path: path, Base: base, Text: []byte(raw(at))}
 	})
 }
+
+// unknown is the from of changes made to a text nobody knows any more: no
+// text on disk has it for its Hash, so they stay a conflict until settled.
+const unknown = "unknown"
+
+// noCopy is the ID of the warning that a file's text isn't kept.
+func noCopy(agent, path string) string { return "recovery:" + agent + ":" + path }
 
 // quit drops the copies, for the user agreed that they may go or there are
 // none; as the system shuts down (ending) nobody was asked, and they're
@@ -63,6 +77,7 @@ const (
 	differs  = "The file changed on disk since: you'll see both, and choose."
 	deleted  = "The file was deleted since: saving writes it again."
 	noAgent  = "This agent isn't in the mesh now. You can copy the text."
+	cantRead = "The file can't be opened now."
 	openElse = "The file is open with other changes of yours. Save or close it first."
 )
 
@@ -70,13 +85,21 @@ const (
 func (e *Editor) offer() {
 	e.a.Recovery.Failed = func(agent, path string, err error) {
 		e.a.Post(func() {
-			e.a.Toast(ui.Toast{ID: "recovery", Type: "warning", Title: "Unsaved changes to " + code.Short(path) + " (" + agent + ") have no safety copy",
+			if err == nil {
+				e.a.CloseToast(noCopy(agent, path))
+				return
+			}
+			e.a.Toast(ui.Toast{ID: noCopy(agent, path), Type: "warning", Title: "Unsaved changes to " + code.Short(path) + " (" + agent + ") have no safety copy",
 				Description: "Save them soon: they'd be lost if agentyard stopped. " + code.Error(err).Error(), Timeout: -1})
 		})
 	}
 	var out []*lost
 	for _, c := range e.a.Recovery.Left() {
 		out = append(out, &lost{Copy: c, state: ui.NewSignal(""), err: ui.NewSignal("")})
+	}
+	if n := len(e.a.Recovery.Damaged); n > 0 {
+		e.a.Toast(ui.Toast{ID: "damaged", Type: "warning", Title: "The safety copies of unsaved changes to " + files(n) + " are damaged",
+			Description: "They can't be brought back. What's left of them is kept for 30 days in " + filepath.Dir(e.a.Recovery.Damaged[0]) + ".", Timeout: -1})
 	}
 	if len(out) > 0 {
 		e.left.Set(out)
@@ -109,6 +132,7 @@ func (e *Editor) compare() {
 		}, func(state string, err error) {
 			if err != nil {
 				l.asked = false // away, or no text any more: Restore says
+				l.state.Set(cantRead)
 				return
 			}
 			l.state.Set(state)
@@ -185,10 +209,14 @@ func (x *session) recover(c recovery.Copy, exists bool, f control.FileContent) e
 	}
 	d.gone.Set(!exists)
 	d.marks()
+	if exists && recovery.Hash(f.Content) != c.Base {
+		d.from = cmp.Or(c.Base, unknown)
+	}
 	d.copy.Adopt(c.ID) // now: on the way there the text may have been the disk's
 	d.follow()
 	if d.dirty.Peek() && exists && recovery.Hash(f.Content) != c.Base {
 		d.clashes(found{d: d, text: f.Content, stat: f.Stat})
+		d.keep()
 	}
 	x.opening.Set("")
 	x.show(d)
@@ -267,7 +295,8 @@ func (e *Editor) row(l *lost) {
 	ui.Column().Role(ui.RoleGroup).Label(name).Style(kit.Wide, s.Gap(4), s.Padding(10, 12), s.Radius(10), s.BorderWidth(1), s.BorderColor(kit.Ring)).Children(func() {
 		ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
 			ui.Text(name).Style(kit.One, kit.Grow, s.FontWeight(500)).Tooltip(code.Text(l.Path))
-			ui.Text(l.Agent+" · "+kit.Stamp(l.At, time.Now())).Style(kit.Small, s.NoShrink(true))
+			ui.Text(l.Agent).Style(kit.Small, kit.One).TooltipTruncated()
+			ui.Text("· "+kit.Stamp(l.At, time.Now())).Style(kit.Small, s.NoShrink(true))
 		})
 		ui.Text(func() string {
 			if !app.CanEdit(e.a.Agent(l.Agent)) {

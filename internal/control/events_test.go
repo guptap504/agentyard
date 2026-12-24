@@ -135,6 +135,9 @@ func TestEventsDaemonGone(t *testing.T) {
 	if err := st.Err(); err == nil {
 		t.Error("no error when the daemon went away")
 	}
+	if _, err := st.conn.Write([]byte{'\n'}); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("its connection is still open: %v", err)
+	}
 }
 
 // replayDaemon also remembers events, resets agents and reloads config.

@@ -57,6 +57,15 @@ func Button(v Variant, sz Size, ic *ui.SVG, label string, fn func()) ui.Element 
 	})
 }
 
+// LongButton is a Button for a label of any length, with a name in it: it's
+// cut short, its whole text as the tooltip, where there's no room.
+func LongButton(v Variant, sz Size, ic *ui.SVG, label string, fn func()) ui.Element {
+	return ui.ButtonBase().Style(btnBase, btnSize[sz], btnLook[v], s.NoShrink(false), s.MinWidth(0)).Label(label).OnClick(fn).Children(func() {
+		ui.Icon(ic).Style(btnIcon[sz])
+		ui.Text(label).Style(One).TooltipTruncated()
+	})
+}
+
 // KeyButton is a Button that says the key which presses it.
 func KeyButton(v Variant, sz Size, ic *ui.SVG, label, key string, fn func()) ui.Element {
 	return ui.ButtonBase().Style(btnBase, btnSize[sz], btnLook[v]).Label(label).OnClick(fn).Children(func() {
@@ -228,9 +237,14 @@ func Card(fn func()) ui.Element {
 }
 
 // Empty is what a view shows with nothing in it: an illustration (Art's
-// names, "" for none), a title, a text, and what to do about it.
+// names, "" for none), a title, a text, and what to do about it. It scrolls
+// where there's too little room.
 func Empty(art, title, body string, actions ...func()) ui.Element {
-	return ui.Column().Style(s.Grow(1), Wide, s.Align(s.Center), s.Justify(s.Center), s.Gap(16), s.Padding(24)).Children(func() {
+	return Scroll(func() { empty(art, title, body, actions) })
+}
+
+func empty(art, title, body string, actions []func()) {
+	ui.Column().Style(s.MinHeight(s.Fill), Wide, s.Align(s.Center), s.Justify(s.Center), s.Gap(16), s.Padding(24)).Children(func() {
 		if art != "" {
 			w := float32(128)
 			if name := art; name == "activity" || name == "peers" || name == "machines" { // twice as wide as high

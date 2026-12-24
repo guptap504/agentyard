@@ -278,3 +278,58 @@ func TestLockOfItsOwnWrite(t *testing.T) {
 	release()
 	r.Until("the write's end", func() bool { return r.HasText("it has an index.lock") })
 }
+
+// A merge whose conflicts all went our way leaves nothing staged, and still
+// has to be committed.
+func TestCommitMergeWithNothingStaged(t *testing.T) {
+	r := open(t, git(func(g *control.GitStatus) { g.Files, g.Op = nil, "merge" }))
+	if err := r.Focus("Commit message"); err != nil {
+		t.Fatal(err)
+	}
+	r.Type("Merge")
+	r.Settle()
+	r.Click("Commit")
+	r.Called("GitDo web commit Merge")
+}
+
+// The daemon is told what the user saw as they asked.
+func TestWritesSayWhatWasSeen(t *testing.T) {
+	r := open(t, git(func(g *control.GitStatus) {
+		g.PushURL = "https://example.com/web.git"
+		g.Files = append(g.Files, vcs.File{Path: "new.txt", Index: " ", Work: "?"})
+	}))
+	answer(r, 0)
+	seen := func() *vcs.Seen {
+		var s *vcs.Seen
+		r.Daemon.Update(func(m *coretest.Mesh) { s = m.GitDid[len(m.GitDid)-1].Seen })
+		return s
+	}
+	r.Click("Push")
+	if s := seen(); s == nil || s.Branch != "login-form" || s.PushURL != "https://example.com/web.git" {
+		t.Errorf("a push: %+v", s)
+	}
+	r.Click("Discard them all…")
+	if s := seen(); s == nil || !s.Discard || !slices.Contains(s.Untracked, "new.txt") || slices.Contains(s.Untracked, "src/App.tsx") {
+		t.Errorf("a discard: %+v", s)
+	}
+	r.Click("Amend")
+	r.Click("Amend the commit")
+	if s := seen(); s == nil || s.Head == "" {
+		t.Errorf("an amend: %+v", s)
+	}
+}
+
+func TestClosingTheEditorKeepsTheMessage(t *testing.T) {
+	r := open(t)
+	if err := r.Focus("Commit message"); err != nil {
+		t.Fatal(err)
+	}
+	r.Type("Half a message")
+	r.Settle()
+	r.App.CloseTab("web", app.Tab{Pane: app.Editor})
+	r.Settle()
+	r.App.ShowPane("web", app.Editor)
+	r.Settle()
+	r.Click("Changes")
+	r.Has("Half a message")
+}

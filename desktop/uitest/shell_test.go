@@ -57,6 +57,27 @@ func TestSidebarHidesAndRemembers(t *testing.T) {
 	}
 }
 
+// The window may change its size while the sidebar slides.
+func TestSidebarSlidesThroughAResize(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		r := New(t)
+		if on {
+			r.Press(keys.ToggleSidebar)
+			r.Advance(time.Second)
+		}
+		r.Tester.Click(map[bool]string{false: "Hide the sidebar", true: "Show the sidebar"}[on])
+		r.Frame()
+		r.Frame()
+		r.Resize(900, 600)
+		r.Advance(time.Second)
+		at := rect(t, r, "5 of 8 running · 3 need you").X
+		r.Resize(900, 601) // laid out anew, at rest
+		if want := rect(t, r, "5 of 8 running · 3 need you").X; at != want {
+			t.Errorf("sidebar %v: what's beside it is at %v, not %v", on, at, want)
+		}
+	}
+}
+
 // The window's own buttons cover nothing, on either side.
 func TestTitleBarRoom(t *testing.T) {
 	for name, bar := range map[string]ui.TitleBar{"mac": MacBar, "windows": WindowsBar} {
@@ -684,4 +705,34 @@ func TestRestartTwice(t *testing.T) {
 		t.Errorf("restarted %d times", n)
 	}
 	r.Hasnt("failed")
+}
+
+// With the page of an agent that isn't running on screen, its panes' tabs
+// each open their own pane, and none looks chosen.
+func TestPanesOfAStoppedAgent(t *testing.T) {
+	r := New(t)
+	var agent string
+	for _, x := range r.App.Snap.Peek().Agents {
+		if !x.Running && app.CanEdit(&x) {
+			agent = x.Address
+		}
+	}
+	r.Go(agent)
+	r.App.ShowPane(agent, app.Canvas)
+	r.App.ShowPane(agent, app.Editor)
+	shown := func() string { return r.App.PeekTabs(agent).Shown() }
+	for _, c := range []struct{ click, want string }{{"Canvas", "pane:canvas"}, {"Editor", "pane:editor"}} {
+		r.App.ShowTab(agent, app.Tab{}) // the page
+		r.Settle()
+		r.Click(c.click)
+		r.Settle()
+		if shown() != c.want {
+			t.Errorf("a click on %s showed %q", c.click, shown())
+		}
+	}
+	r.App.MoveTab(agent, 0, 1)
+	r.Settle()
+	if ts := r.App.PeekTabs(agent).Tabs(); ts[0].Pane != app.Editor || ts[1].Pane != app.Canvas {
+		t.Errorf("moved: %+v", ts)
+	}
 }

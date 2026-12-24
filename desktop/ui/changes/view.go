@@ -235,7 +235,9 @@ func (r *repo) head() {
 				return "Pull: the branch has no upstream"
 			}
 			return "Pull from " + code.Name(st.Upstream)
-		}, func() { r.do(control.GitDoParams{Op: control.GitPull}, "Pulled") })
+		}, func() {
+			r.do(control.GitDoParams{Op: control.GitPull, Seen: &vcs.Seen{Branch: r.status.Value.Peek().Branch}}, "Pulled")
+		})
 		sync(control.GitPush, "Push", icon.ArrowUp, func(st control.GitStatus) bool { return st.Remote == "" || st.Branch == "" }, func(st control.GitStatus) string {
 			switch {
 			case st.Remote == "":
@@ -315,7 +317,7 @@ func (r *repo) notes() {
 func (r *repo) commitBox() {
 	ui.Column().Style(kit.Wide, s.NoShrink(true), s.Gap(6), s.Padding(8), s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline)).Children(func() {
 		ui.TextAreaBase(r.message).Lines(2, 8).OnSubmit(r.commit).Placeholder(func() string {
-			if _, st, _ := sections(r.now()); len(st) > 0 {
+			if committable(r.now()) {
 				return "Message (" + ui.ShortcutText(ui.Cmd, ui.KeyEnter) + " to commit)"
 			}
 			return "Stage changes to commit them"
@@ -508,7 +510,7 @@ func (r *repo) diffView(sel selection, open func(string)) {
 	ui.OnCleanup(func() { r.shown = nil })
 	line := s.Of(s.Padding(6, 12), small, kit.Muted)
 	ui.Column().Style(kit.Fill).Role(ui.RoleGroup).Label("Diff of " + code.Name(sel.Path)).Children(func() {
-		ui.Row().Style(kit.Row, kit.Wide, s.Height(32), s.NoShrink(true), s.Gap(8), s.Padding(0, 4, 0, 12), small, s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline)).Children(func() {
+		ui.Row().Style(kit.Row, kit.Wide, s.Height(32), s.NoShrink(true), s.Gap(4), s.Padding(0, 4, 0, 12), small, s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline)).Children(func() {
 			kit.Tip(ui.Text(code.Name(sel.Path)).Style(kit.One, kit.Mono), code.Short(sel.Path), "")
 			ui.Text(func() string {
 				switch f := file(); {
@@ -518,7 +520,7 @@ func (r *repo) diffView(sel selection, open func(string)) {
 					return "conflict"
 				}
 				return "unstaged change"
-			}).Style(kit.Muted, s.NoShrink(true))
+			}).Style(kit.One, kit.Muted, s.Shrink(8)).TooltipTruncated() // before the buttons do
 			ui.DynamicOn(state.Get, func(d *editor.DiffState) {
 				if d == nil {
 					return
@@ -529,7 +531,7 @@ func (r *repo) diffView(sel selection, open func(string)) {
 					}
 					added, deleted := d.Stats()
 					return fmt.Sprintf("+%d −%d", added, deleted)
-				}).Style(kit.Muted, s.NoShrink(true))
+				}).Style(kit.One, kit.Muted, s.Shrink(8)).TooltipTruncated()
 			})
 			ui.Spacer()
 			ui.DynamicOn(state.Get, func(d *editor.DiffState) {
@@ -582,7 +584,7 @@ func (r *repo) diffView(sel selection, open func(string)) {
 		})
 		ui.DynamicOn(r.shape, func(sh shape) {
 			if sh.reading || sh.message != "" {
-				ui.Watch(func() bool { return true }, func(_, _ bool) { state.Set(nil) })
+				r.a.Post(func() { state.Set(nil) })
 			}
 			if sh.reading {
 				ui.Show(func() bool { return r.diff.Err.Get() == "" }, func() {
@@ -611,7 +613,11 @@ func (r *repo) texts(sel selection, sh shape, state *ui.Signal[*editor.DiffState
 		d.Layout = editor.DiffUnified
 	}
 	r.shown = d
-	ui.Watch(func() bool { return true }, func(_, _ bool) { state.Set(d) })
+	r.a.Post(func() {
+		if r.shown == d { // not gone meanwhile
+			state.Set(d)
+		}
+	})
 	ui.OnCleanup(func() { r.shown = nil })
 	n := 0
 	ui.Watch(func() int { r.diff.Value.Get(); n++; return n }, func(_, _ int) {

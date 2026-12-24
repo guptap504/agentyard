@@ -50,6 +50,14 @@ func runShell(ctx context.Context, args []string, env Env) error {
 	if !ok {
 		return errors.New("this daemon can't open shells; restart it (agentyard down, then agentyard up)")
 	}
+	if !*host { // a Mac shell starts no agent
+		switch start, err := env.askRepo(ctx, src, agent, false); {
+		case err != nil:
+			return err
+		case !start:
+			return cancelled(agent, "started")
+		}
+	}
 	call := func() (control.ShellResult, error) {
 		res, err := sh.Shell(ctx, control.ShellParams{Agent: agent, Host: *host, Command: cmd, NoFocus: *noFocus})
 		if err != nil && strings.Contains(err.Error(), "unknown method "+control.MethodShell) {

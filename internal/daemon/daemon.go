@@ -194,8 +194,7 @@ func Run(ctx context.Context, o Options) error {
 	for _, w := range mesh.Warnings {
 		lg.Warn("mesh.yaml: " + w)
 	}
-	specs, err := spec.ResolveAll(mesh)
-	if err != nil {
+	if _, err := spec.ResolveAll(mesh); err != nil {
 		return err
 	}
 	// smolvm and Rex, as the user: usually done by whatever started us
@@ -502,7 +501,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	d.mu.Unlock()
 	if o.Drivers == nil {
-		d.ensureLogins(specs)
+		d.ensureLogins(d.local())
 	}
 	// Agents that kept running through a restart (the daemon adopts them)
 	// may hold placeholders: the proxy that swaps them in must be up now,
@@ -917,6 +916,7 @@ func (d *Daemon) Info() control.DaemonInfo {
 	d.meshMu.Lock()
 	meshErr, loaded := d.meshErr, d.meshLoaded
 	d.meshMu.Unlock()
+	ofMesh := meshErr != ""
 	if d.Broker != nil {
 		errs := d.SpecErrors()
 		for _, addr := range slices.Sorted(maps.Keys(errs)) {
@@ -929,7 +929,7 @@ func (d *Daemon) Info() control.DaemonInfo {
 	rexInfo := d.RexInfo()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.rexAddr, RexServer: rexInfo, Login: d.logins[harness.DefaultName()], Logins: d.otherLogins(), Reused: d.reused(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
+	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.rexAddr, RexServer: rexInfo, Login: d.logins[harness.DefaultName()], Logins: d.otherLogins(), Reused: d.reused(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, RepoError: meshErr != "" && !ofMesh, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
 }
 
 // ResetAgent forgets the agent's tasks before `agentyard reset` wipes its
@@ -977,13 +977,11 @@ func (d *Daemon) Up(ctx context.Context, agents []string) (map[string]string, er
 	}
 	for host, names := range byHost {
 		var res control.AgentsResult
-		by := ""
 		for _, n := range names {
-			if d.Broker.TakeAgentAsk(n + "@" + host) {
-				by = control.ByAgent // an agent's: its repo spec stays as approved there
-			}
+			d.Broker.TakeAgentAsk(n + "@" + host)
 		}
-		if err := d.control(ctx, host, "up", control.AgentsParams{Agents: names, By: by}, &res); err != nil {
+		// Whoever asks, no start approves its repo spec (upRemote).
+		if err := d.control(ctx, host, "up", control.AgentsParams{Agents: names, By: control.ByAgent}, &res); err != nil {
 			return out, err
 		}
 		for n, v := range res.Agents {
@@ -1054,10 +1052,8 @@ func (d *Daemon) Stop(ctx context.Context, agent string) error {
 
 func (d *Daemon) Restart(ctx context.Context, agent string) error {
 	if host, name, ok := d.remoteAgent(agent); ok {
-		p := control.AgentParams{Agent: name}
-		if d.Broker.TakeAgentAsk(agent) {
-			p.By = control.ByAgent // an agent's: its repo spec stays as approved there
-		}
+		d.Broker.TakeAgentAsk(agent)
+		p := control.AgentParams{Agent: name, By: control.ByAgent} // whoever asks, no restart approves its repo spec (upRemote)
 		return d.control(ctx, host, "restart", p, &struct{}{})
 	}
 	if _, err := d.specOf(agent); err != nil {
@@ -1179,7 +1175,7 @@ func (d *Daemon) Open(ctx context.Context, agent string) (control.OpenResult, er
 			if err != nil {
 				d.log.Warn("open: windows", "agent", agent, "err", err)
 			}
-			res := control.OpenResult{Session: s.RexSession(), SessionID: blk.SessionID, Windows: wins, Started: started}
+			res := control.OpenResult{Session: s.RexSession(), SessionID: blk.SessionID, Windows: wins, AgentWindow: blk.Window, Started: started}
 			if s.RexInVM() {
 				res.RexServer = spec.RexServerAddr(d.o.Dir, s.Name)
 			} else {

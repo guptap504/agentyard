@@ -540,3 +540,63 @@ func TestTreeByKeyboard(t *testing.T) {
 	r.Settle()
 	r.Has("package.json", "Ln 1, Col 1")
 }
+
+// A listing that names a folder's folder itself, or its parent, as a broken
+// or a hostile machine's may, isn't walked without end.
+func TestListingInItself(t *testing.T) {
+	m := coretest.Sample()
+	for _, p := range []string{"src//a", "src/../b", "src/./c"} {
+		m.Files["web"][p] = "x"
+	}
+	r := open(t, uitest.Options{Mesh: m})
+	r.Click("src")
+	r.Settle()
+	r.Has("App.tsx")
+}
+
+// ⌘S while a save is under way saves what was typed since, once that's done.
+func TestSaveDuringASave(t *testing.T) {
+	r := open(t, uitest.Options{}, "README.md")
+	r.Type("one ")
+	free := r.Daemon.Hold("FileWrite")
+	r.Key(ui.Cmd, ui.KeyS)
+	r.Frame()
+	r.Type("two ")
+	r.Key(ui.Cmd, ui.KeyS)
+	r.Frame()
+	free()
+	r.Settle()
+	r.Hasnt("unsaved")
+	if got := disk(r, "web", "README.md"); !strings.HasPrefix(got, "one two ") {
+		t.Errorf("on disk: %q", got)
+	}
+}
+
+// Taking a text whose lines end otherwise keeps yours to undo to.
+func TestKeepTheirsWithOtherLineEnds(t *testing.T) {
+	r := open(t, uitest.Options{}, "README.md")
+	r.Type("mine ")
+	write(r, "README.md", "# theirs\r\n\r\nmore\r\n")
+	r.Click("Keep theirs")
+	r.Hasnt("unsaved")
+	r.Key(ui.Cmd, ui.KeyZ)
+	r.Settle()
+	save(r)
+	if got := disk(r, "web", "README.md"); !strings.HasPrefix(got, "mine # web") {
+		t.Errorf("undone and saved: %q", got)
+	}
+}
+
+// The merge's place taken by the file's own editor, the keyboard is there.
+func TestDeletedDuringAMerge(t *testing.T) {
+	r := clash(t)
+	r.Daemon.Update(func(m *coretest.Mesh) { delete(m.Files["web"], "README.md") })
+	r.Sys.FolderChanged()
+	r.Settle()
+	r.Has("README.md was deleted on disk")
+	r.Type("more ")
+	save(r)
+	if got := disk(r, "web", "README.md"); !strings.Contains(got, "mine ") || !strings.Contains(got, "more ") {
+		t.Errorf("on disk: %q", got)
+	}
+}

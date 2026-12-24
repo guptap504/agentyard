@@ -11,7 +11,6 @@ import (
 
 	"github.com/guptap504/agentyard/internal/broker"
 	"github.com/guptap504/agentyard/internal/config"
-	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // Reloading mesh.yaml while the daemon runs (B1). The daemon checks the
@@ -115,9 +114,7 @@ func (d *Daemon) ReloadConfig() {
 	}
 	ch := d.Broker.SetMesh(m)
 	d.log.Info("mesh.yaml reloaded", "added", ch.Added, "removed", ch.Removed, "stale", ch.Stale, "errors", ch.Errors)
-	if specs, err := spec.ResolveAll(m); err == nil {
-		d.ensureLogins(specs)
-	}
+	d.ensureLogins(d.local())
 }
 
 // logSpecChange logs what a refresh found, if anything.

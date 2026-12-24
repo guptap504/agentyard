@@ -261,3 +261,16 @@ func TestPageStaysHome(t *testing.T) {
 		t.Errorf("%v, %d fonts", err, fonts)
 	}
 }
+
+// A closing canvas's last save has no place left to say that it failed but
+// the window's corner.
+func TestLastSaveFails(t *testing.T) {
+	r, w := open(t)
+	r.App.CloseTab("web", app.Tab{Pane: app.Canvas})
+	r.Settle()
+	r.Daemon.Fail("CanvasSave", errors.New("the disk is full"))
+	w.Post("/save", `{"elements":[{"id":"a"}]}`)
+	r.Settle()
+	r.Has("Saving web's canvas failed")
+	r.Has("the disk is full")
+}

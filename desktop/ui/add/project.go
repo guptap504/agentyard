@@ -30,8 +30,9 @@ type project struct {
 	found      *app.Load[map[string]string]
 	touched    bool // the toolchains are the user's own, no longer the folder's
 	plan       *ui.Signal[core.AddPlan]
-	req        core.AddRequest // plan's
-	set        core.Settings   // the form's, as of plan
+	fresh      *ui.Signal[bool] // plan came on screen this moment
+	req        core.AddRequest  // plan's
+	set        core.Settings    // the form's, as of plan
 	check      *app.Call
 	job        *job
 	run        int    // counts openings: an answer for an earlier one is late
@@ -42,7 +43,7 @@ type project struct {
 func newProject(a *app.App) *project {
 	home, _ := os.UserHomeDir()
 	return &project{a: a, open: ui.NewSignal(false), form: forms.New(a), path: ui.NewSignal(""), name: ui.NewSignal(""),
-		peers: ui.NewSignalFunc([]string(nil), nil), plan: ui.NewSignalFunc(core.AddPlan{}, nil),
+		peers: ui.NewSignalFunc([]string(nil), nil), plan: ui.NewSignalFunc(core.AddPlan{}, nil), fresh: ui.NewSignal(false),
 		found: app.NewLoad(a, func() (map[string]string, error) { return nil, nil }), check: a.NewCall(), job: newJob(), userHome: home}
 }
 
@@ -186,7 +187,7 @@ func (p *project) planned() bool { return p.plan.Get().Token != "" }
 
 func (p *project) submit() {
 	if p.plan.Peek().Token != "" {
-		p.write()
+		p.write(false)
 		return
 	}
 	if ui.Untrack(p.blocked) != "" {
@@ -214,13 +215,16 @@ func (p *project) submit() {
 		if run == p.run {
 			p.req, p.set = r, v
 			p.plan.Set(got)
+			p.a.Fresh(p.fresh)
 		}
 	})
 }
 
 // write adds it and saves its other settings. It goes on when the dialog
 // closes; then a message says how it ended, and the view stays as it is.
-func (p *project) write() {
+// allow: the user says yes to what the review showed that the folder's own
+// .agentyard.yaml asks for.
+func (p *project) write(allow bool) {
 	a, run, plan, set, j := p.a, p.run, p.plan.Peek(), p.set, p.job
 	if j.busy.Peek() {
 		return
@@ -241,6 +245,11 @@ func (p *project) write() {
 			if cur, saved = a.Core.Settings(name); saved == nil {
 				saved = a.Core.SaveSettings(name, merged(cur, set))
 			}
+		}
+		if saved == nil && asksNew(plan) {
+			// If this fails, or the file asks for something else by now, the
+			// start asks, or goes without.
+			_, _ = a.Core.RepoAnswer(name, allow, *plan.Repo)
 		}
 		return struct{}{}, nil
 	}, func(_ struct{}, err error) {
@@ -524,10 +533,10 @@ func (p *project) review(file func() string) {
 		m := p.form.Machine.Get()
 		iso := forms.IsolationOf(m, p.set.Isolation)
 		forms.Facts(136, func() {
-			forms.Fact("Folder", func() { ui.Text(plan.Dir).Style(kit.Mono, s.FontSize(12)).Selectable() })
-			forms.Fact("Name", func() { ui.Text(plan.Name).Selectable() })
+			forms.Fact("Folder", func() { ui.Text(plan.Dir).Style(kit.Wide, kit.Mono, s.FontSize(12)).Selectable() })
+			forms.Fact("Name", func() { ui.Text(plan.Name).Style(kit.Wide).Selectable() })
 			if p.req.Host != "" {
-				forms.Fact("Machine", func() { ui.Text(p.req.Host) })
+				forms.Fact("Machine", func() { ui.Text(p.req.Host).Style(kit.Wide) })
 			}
 			forms.Fact("Agent", func() { ui.Text(forms.HarnessName(m, p.set.Harness)) })
 			forms.Fact("Isolation", func() {
@@ -543,11 +552,11 @@ func (p *project) review(file func() string) {
 				case iso == "none":
 					ui.Text("Its machine's own (no isolation)")
 				case len(plan.Found) > 0:
-					ui.Text(strings.Join(plan.Found, ", "))
+					ui.Text(strings.Join(plan.Found, ", ")).Style(kit.Wide)
 				case plan.Skipped != "":
-					ui.Text(plan.Skipped)
+					ui.Text(plan.Skipped).Style(kit.Wide)
 				default:
-					ui.Text(forms.ToolchainNames(p.req.Toolchains))
+					ui.Text(forms.ToolchainNames(p.req.Toolchains)).Style(kit.Wide)
 				}
 			})
 			if len(plan.Egress) > 0 {
@@ -560,16 +569,24 @@ func (p *project) review(file func() string) {
 				})
 			}
 			if len(p.req.Peers) > 0 {
-				forms.Fact("Peers", func() { ui.Text(strings.Join(p.req.Peers, ", ")) })
+				forms.Fact("Peers", func() { ui.Text(strings.Join(p.req.Peers, ", ")).Style(kit.Wide) })
 			}
 			if len(more) > 0 {
-				forms.Fact("Also", func() { ui.Text(forms.Upper(strings.Join(more, ", "))) })
+				forms.Fact("Also", func() { ui.Text(forms.Upper(strings.Join(more, ", "))).Style(kit.Wide) })
 			}
 		})
 		if iso == "none" {
 			forms.NoIsolation(m, p.set.Harness, p.set.Isolation == "")
 		}
 	})
+	if plan.Repo != nil && len(plan.Repo.Changes) > 0 {
+		kit.Section(icon.ShieldAlert, "The folder's own .agentyard.yaml", "Whoever can write in the folder wrote it, and its agent can change it. What's marked applies only if you allow it.", func() {
+			if plan.Repo.TooMuch != "" {
+				kit.ErrorBox(func() string { return "It can't be allowed: " + plan.Repo.TooMuch })
+			}
+			forms.RepoChanges(*plan.Repo)
+		})
+	}
 	if plan.Note != "" {
 		ui.Text(plan.Note).Style(s.FontSize(14), kit.Muted).Selectable()
 	}
@@ -599,7 +616,12 @@ func (p *project) footer() {
 					}
 					return ""
 				}).Style(kit.Grow, kit.Small)
-				kit.BusyButton(kit.Default, kit.MD, nil, "Add and start "+p.plan.Peek().Name, j.busy, p.submit)
+				if plan := p.plan.Peek(); asksNew(plan) {
+					kit.Button(kit.Outline, kit.MD, nil, "Add without what it asks for", func() { p.write(false) }).Disabled(j.busy)
+					kit.BusyButton(kit.Default, kit.MD, nil, "Allow, add and start", j.busy, func() { p.write(true) }).Disabled(func() bool { return j.busy.Get() || p.fresh.Get() })
+				} else {
+					kit.BusyButton(kit.Default, kit.MD, nil, "Add and start "+plan.Name, j.busy, p.submit)
+				}
 			}, func() {
 				ui.Show(func() bool { return p.blocked() == "" }, p.form.BlockedNote, func() { ui.Box().Style(kit.Grow) })
 				kit.Button(kit.Ghost, kit.MD, nil, "Cancel", func() { p.open.Set(false) })
@@ -607,6 +629,12 @@ func (p *project) footer() {
 			})
 		})
 	})
+}
+
+// asksNew says that the folder's own repo spec asks for what the user may
+// allow.
+func asksNew(p core.AddPlan) bool {
+	return p.Repo != nil && len(p.Repo.Asks()) > 0 && p.Repo.TooMuch == ""
 }
 
 // machines are those that this computer keeps a link to.

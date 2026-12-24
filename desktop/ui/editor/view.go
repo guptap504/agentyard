@@ -161,6 +161,9 @@ func (x *session) entries(p string) []entry {
 	}
 	out := make([]entry, 0, len(d.list.Entries)+1)
 	for _, e := range d.list.Entries {
+		if e.Name == "" || e.Name == "." || e.Name == ".." || strings.Contains(e.Name, "/") {
+			continue // no file's name, and as a folder inside itself the tree wouldn't end
+		}
 		out = append(out, entry{path: path.Join(p, e.Name), name: code.Name(e.Name), dir: e.Dir, link: e.Link, outside: e.Outside})
 	}
 	slices.SortStableFunc(out, func(a, b entry) int { // the folders first
@@ -282,7 +285,7 @@ func (x *session) tree() {
 			}, func() { kit.Dot(6, kit.Amber).Label("unsaved") })
 		})
 	}).Expanded(x.open).Select(x.chosen).RowHeight(24).RowLabel(func(e entry) string { return e.name + e.note }).
-		OnActivate(func(e entry) { do(e, func() { x.open.Toggle(e.path) }) }).Label("Files").Style(kit.Fill, s.Padding(4, 0))
+		OnActivate(func(e entry) { do(e, func() { x.open.Toggle(e.path) }) }).Label("Files").Style(kit.Fill, s.Overflow(s.Scroll), s.Padding(4, 0))
 	x.treeFocus = func() {
 		if t.Valid() {
 			t.Focus()
@@ -427,7 +430,7 @@ func takeTheirs(bar ui.Element, h *editor.DiffHunkActions) {
 
 func (x *session) merge(d *doc, m *editor.DiffState) {
 	kit.Strip(kit.Warn, func() {
-		ui.Column().Style(kit.Grow).Children(func() {
+		ui.Column().Style(kit.Grow, s.Basis(320)).Children(func() {
 			ui.Text(code.Short(d.path) + " changed on disk while you were editing it.").Style(s.FontWeight(s.Medium))
 			ui.Text("Theirs (on disk) is on the left, yours on the right: take their changes, edit yours, then save.")
 			ui.Show(func() bool { return d.hidden.Get() > 0 }, func() {
@@ -437,10 +440,12 @@ func (x *session) merge(d *doc, m *editor.DiffState) {
 				ui.Text("Theirs has characters that don't show by themselves (control or text direction ones).").Style(s.FontWeight(s.Medium))
 			}
 		})
-		kit.Button(kit.Outline, kit.XS, nil, "Keep theirs", d.keepTheirs).Disabled(d.saving)
-		kit.Button(kit.Outline, kit.XS, nil, "Keep yours", d.keepMine).Disabled(d.saving)
-		kit.Button(kit.Default, kit.XS, nil, "Save the merge", d.save).Disabled(d.saving)
-	})
+		ui.Row().Style(kit.Row, s.Gap(12), s.NoShrink(true)).Children(func() {
+			kit.Button(kit.Outline, kit.XS, nil, "Keep theirs", d.keepTheirs).Disabled(d.saving)
+			kit.Button(kit.Outline, kit.XS, nil, "Keep yours", d.keepMine).Disabled(d.saving)
+			kit.Button(kit.Default, kit.XS, nil, "Save the merge", d.save).Disabled(d.saving)
+		})
+	}).Style(s.Wrap(true)) // the buttons below the text in a narrow window
 	ui.Row().Style(kit.Wide, s.NoShrink(true), s.FontSize(11), kit.Muted).Children(func() {
 		side := s.Of(kit.One, s.Grow(1), s.Basis(0), s.Padding(4, 12))
 		ui.Text("theirs: on disk now").Style(side, s.BorderWidth(0, 1, 0, 0), s.BorderColor(kit.Hairline))
@@ -459,7 +464,11 @@ func (x *session) merge(d *doc, m *editor.DiffState) {
 }
 
 func (x *session) empty(v area) {
-	ui.Column().Style(kit.Fill, s.Align(s.Center), s.Justify(s.Center), s.Padding(40), s.Gap(8), kit.Muted, s.FontSize(14), s.TextAlign(s.Center)).Children(func() {
+	kit.Scroll(func() { x.nothing(v) })
+}
+
+func (x *session) nothing(v area) {
+	ui.Column().Style(kit.Wide, s.MinHeight(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(40), s.Gap(8), kit.Muted, s.FontSize(14), s.TextAlign(s.Center)).Children(func() {
 		if v.refused.path != "" {
 			kit.Note(kit.Warn, icon.TriangleExclamationPoint, "Not opened", v.refused.why).Style(s.MaxWidth(448), s.TextAlign(s.Start))
 			return
@@ -609,7 +618,7 @@ func (x *session) status() {
 				})
 				return
 			}
-			ui.Text(code.Name(d.path)).Style(kit.One, kit.Mono)
+			ui.Text(code.Name(d.path)).Style(kit.One, kit.Mono, s.Shrink(8))
 			ui.Text(d.lang).Style(s.NoShrink(true))
 			ui.DynamicOn(d.hidden.Get, func(n int) {
 				if n > 0 {
@@ -619,7 +628,7 @@ func (x *session) status() {
 			})
 			ui.Spacer()
 			ui.Show(func() bool { return d.clash.Get() == nil && !d.preview.Get() }, func() {
-				line := ui.ButtonBase().Label("Go to line").Style(s.NoShrink(true), s.Hover(s.TextColor(s.Palette.Text))).OnClick(func() { x.run(editor.GoToLine) }).Children(func() {
+				line := ui.ButtonBase().Label("Go to line").Style(s.MinWidth(0), s.Shrink(1), s.Hover(s.TextColor(s.Palette.Text))).OnClick(func() { x.run(editor.GoToLine) }).Children(func() {
 					ui.Text(func() string {
 						p, sel := d.st.CursorPos(), d.st.Selections()
 						t := fmt.Sprintf("Ln %d, Col %d", p.Line+1, column(d.st, p))
@@ -630,7 +639,7 @@ func (x *session) status() {
 							t += fmt.Sprintf(" · %d selected", n)
 						}
 						return t
-					})
+					}).Style(kit.One)
 				})
 				kit.Tip(line, "Go to line", x.e.key(editor.GoToLine))
 			})

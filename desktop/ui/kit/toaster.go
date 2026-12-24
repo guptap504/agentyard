@@ -16,6 +16,8 @@ import (
 //   - Without room beside it (a narrow window), at the top, over its title;
 //     and a question, which has buttons of its own and waits in Messages too,
 //     doesn't show until it closes.
+//   - Over a page with buttons at its foot, above those; its questions
+//     wait in it. (An error with a second button, as Try again, is none.)
 
 const (
 	toastWidth = 356
@@ -31,6 +33,10 @@ type panel struct {
 
 // panels are those open, the last on top. The app has one window.
 var panels = ui.NewSignalFunc([]*panel(nil), nil)
+
+// DialogOpen says whether a Dialog or sheet is open. Don't call it in a
+// binding.
+func DialogOpen() bool { return len(panels.Peek()) > 0 }
 
 // track keeps panels as open changes, in the view the dialog is made in.
 func track(open *ui.Signal[bool], width float32, sheet bool) {
@@ -66,28 +72,31 @@ func place(window float32, open []*panel) (width float32, beside bool) {
 }
 
 // Toaster shows the window's toasts (app.Toast adds them). second gives the
-// one with an ID a second button, "" for none: that one is a question.
-func Toaster(second func(id string) (label string, run func())) {
+// one with an ID a second button, "" for none: that one is a question. foot
+// is the height at the window's bottom to leave free now.
+func Toaster(second func(id string) (label string, run func()), foot func() float32) {
 	size := ui.Current().Size()
 	ui.ToastViewportBase(func(v ui.Element) {
-		v.Style(s.Position(s.Absolute), s.Gap(8), s.Dynamic(func() s.Attr {
+		// More than fit scroll, the newest in sight.
+		v.Style(s.Position(s.Absolute), s.Gap(8), s.Overflow(s.Scroll), s.Dynamic(func() s.Attr {
 			open := panels.Get()
 			w, beside := place(size.Get().Width, open)
+			all := s.Of(s.Width(w), s.MaxHeight(size.Get().Height-2*toastEdge))
 			switch {
 			case len(open) == 0:
-				return s.Of(s.Width(w), s.Bottom(toastEdge), s.Right(toastEdge))
+				return s.Of(all, s.MaxHeight(size.Get().Height-2*toastEdge-foot()), s.Bottom(toastEdge+foot()), s.Right(toastEdge))
 			case beside:
-				return s.Of(s.Width(w), s.Bottom(toastEdge), s.Left(toastEdge))
+				return s.Of(all, s.Bottom(toastEdge), s.Left(toastEdge))
 			}
-			return s.Of(s.Width(w), s.Top(toastEdge), s.Left(toastEdge))
-		}))
+			return s.Of(all, s.Top(toastEdge), s.Left(toastEdge))
+		})).FollowEnd()
 	}, func(t ui.ToastParts) {
 		label, run := second(t.ID)
 		t.Root.Hidden(func() bool {
 			_, beside := place(size.Get().Width, panels.Get())
-			return label != "" && !beside
+			return label != "" && (!beside || foot() > 0 && t.Type != "error")
 		})
-		t.Root.Style(Row, s.Align(s.Start), popLook, Wide, s.Gap(8), s.Padding(12), s.FontSize(13),
+		t.Root.Style(Row, s.Align(s.Start), popLook, Wide, s.NoShrink(true), s.Gap(8), s.Padding(12), s.FontSize(13),
 			ui.Animate(enter), s.Enter(s.Opacity(0), s.Y(12)), s.Exit(s.Opacity(0)))
 		switch t.Type {
 		case "error":
@@ -98,9 +107,9 @@ func Toaster(second func(id string) (label string, run func())) {
 			ui.Icon(icon.CircleCheck).Style(I16, s.TextColor(Green), s.AlignSelf(s.Start), s.Margin(1, 0, 0, 0))
 		}
 		ui.Column().Style(Grow, s.Gap(2)).Children(func() {
-			ui.Text(t.Title).Style(s.FontWeight(s.Medium))
+			ui.Text(t.Title).Style(s.FontWeight(s.Medium), s.MaxLines(4)).TooltipTruncated()
 			if t.Description != "" {
-				ui.Text(t.Description).Style(s.FontSize(13), Muted, s.MaxLines(8)).Selectable()
+				ui.Text(t.Description).Style(s.FontSize(13), Muted, s.MaxLines(8)).TooltipTruncated().Selectable()
 			}
 			if t.Action != "" {
 				ui.Row().Style(Row, s.Gap(6), s.PaddingTop(6)).Children(func() {

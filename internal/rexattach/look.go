@@ -208,5 +208,9 @@ func CloseWindow(ctx context.Context, o LookOptions) error {
 	if err := ct.call(ctx, "session.attach", map[string]any{"session_id": sid}, &view); err != nil {
 		return err
 	}
-	return ct.call(ctx, "session.close_window", map[string]any{"session_id": sid, "window_id": o.Window}, nil)
+	err = ct.call(ctx, "session.close_window", map[string]any{"session_id": sid, "window_id": o.Window}, nil)
+	if e, ok := errors.AsType[*APIError](err); ok && e.Code == "not_found" {
+		return nil // closed already: its program ended, or they asked twice
+	}
+	return err
 }

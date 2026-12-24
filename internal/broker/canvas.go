@@ -57,9 +57,6 @@ func (b *Broker) CanvasSave(addr string, els []canvas.Element, files map[string]
 	if err != nil {
 		return nil, err
 	}
-	if len(els) > canvas.MaxElements {
-		return nil, fmt.Errorf("%d elements, more than the %d a canvas may have", len(els), canvas.MaxElements)
-	}
 	in := &canvas.Scene{Files: files}
 	in.Sanitize() // drops files that aren't raster data URLs; elements stay as they are
 	return canvas.Update(dir, func(sc *canvas.Scene) error {

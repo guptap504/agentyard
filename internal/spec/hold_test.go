@@ -151,7 +151,7 @@ windows:
 	if len(s.MCP) != 1 || strings.Join(s.MCP[0].Command, " ") != "db-mcp" {
 		t.Errorf("mcp = %+v", s.MCP)
 	}
-	if len(s.Held) != 1 || !strings.Contains(s.Held[0], "MCP server db changed to runs `sh -c") {
+	if len(s.Held) != 1 || !strings.Contains(s.Held[0], "MCP server db changed to runs sh -c") {
 		t.Errorf("held = %v", s.Held)
 	}
 	if s.Permissions.Mode != config.PermDefault || len(s.Windows) != 1 || s.Windows[0].Name != "log" {
@@ -159,28 +159,18 @@ windows:
 	}
 }
 
-// What the user stored survives being stored: an approved spec read back
-// from JSON holds back nothing, and is the same repo spec.
-func TestSameRepoAfterARoundTrip(t *testing.T) {
+// What the user approved survives being stored.
+func TestApprovedAfterARoundTrip(t *testing.T) {
 	m, _ := setup(t, holdMesh, map[string]string{"a": widened})
-	cur := mustResolve(t, m, "a").Repo
-	var back *config.Layer
-	if !roundTrip(t, cur, &back) || !SameRepo(cur, back) {
-		t.Fatal("the repo spec isn't the same after a JSON round trip")
-	}
-	if s := mustHeld(t, m, "a", back); len(s.Held) != 0 {
-		t.Errorf("held after a round trip: %v", s.Held)
-	}
-	if SameRepo(cur, nil) || !SameRepo(nil, nil) {
-		t.Error("SameRepo with nil")
-	}
-}
-
-func roundTrip(t *testing.T, v any, out any) bool {
-	t.Helper()
-	b, err := json.Marshal(v)
+	raw, err := json.Marshal(mustHeld(t, m, "a", nil).Hold.Yes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return json.Unmarshal(b, out) == nil
+	var back *config.Layer
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	if s := mustHeld(t, m, "a", back); len(s.Hold.Changes) != 0 {
+		t.Errorf("held after a round trip: %v", s.Hold.Changes)
+	}
 }

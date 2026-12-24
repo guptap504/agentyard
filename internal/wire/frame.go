@@ -37,6 +37,59 @@ type Reader struct {
 	br   *bufio.Reader
 	max  int
 	line int
+	of   *Budget // nil: no limit but max
+	held int     // of it, for the line being read or last returned
+}
+
+// Budget is the bytes that the lines of several Readers may take at once: a
+// peer with many connections could leave a long line unfinished on each. A
+// line that doesn't fit is an ErrLineTooLong.
+type Budget struct {
+	mu   sync.Mutex
+	left int
+}
+
+func NewBudget(bytes int) *Budget { return &Budget{left: bytes} }
+
+// Take takes n bytes, if there are as many.
+func (b *Budget) Take(n int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if n > b.left {
+		return false
+	}
+	b.left -= n
+	return true
+}
+
+// Give gives back n bytes that were taken.
+func (b *Budget) Give(n int) {
+	b.mu.Lock()
+	b.left += n
+	b.mu.Unlock()
+}
+
+// Share has r's lines count against b, each until the next call of Next or
+// Release, which a reader that shares one needs in the end.
+func (r *Reader) Share(b *Budget) { r.of = b }
+
+// Release gives back what r's last line took of its Budget.
+func (r *Reader) Release() {
+	if r.of != nil {
+		r.of.Give(r.held)
+		r.held = 0
+	}
+}
+
+func (r *Reader) take(n int) bool {
+	if r.of == nil {
+		return true
+	}
+	if !r.of.Take(n) {
+		return false
+	}
+	r.held += n
+	return true
 }
 
 // NewReader returns a Reader with DefaultMaxLine.
@@ -76,13 +129,15 @@ func (r *Reader) Next() (*Message, error) {
 // readLine returns the next line without its '\n', or a *LineError for an
 // oversized line after skipping to its end.
 func (r *Reader) readLine() ([]byte, error) {
+	r.Release()
 	var buf []byte
 	tooLong := false
 	for {
 		chunk, err := r.br.ReadSlice('\n')
 		if !tooLong {
-			if len(buf)+len(chunk) > r.max+1 { // +1 for the newline itself
+			if len(buf)+len(chunk) > r.max+1 || !r.take(len(chunk)) { // +1 for the newline itself
 				tooLong, buf = true, nil
+				r.Release()
 			} else {
 				buf = append(buf, chunk...)
 			}

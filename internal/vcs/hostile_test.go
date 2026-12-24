@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/checkpoint"
 )
@@ -156,7 +158,7 @@ func TestHostileRepos(t *testing.T) {
 				{"switch back", func() error { return r.Switch(ctx, "main", false) }},
 				{"fetch", func() error { return r.Fetch(ctx) }},
 				{"pull", func() error { return r.Pull(ctx) }},
-				{"push", func() error { return r.Push(ctx, "", "") }},
+				{"push", func() error { return r.Push(ctx) }},
 				{"rollback", func() error { _, err := checkpoint.Git{}.Restore(ctx, dir, "t-1"); return err }},
 			} {
 				err := op.do()
@@ -354,14 +356,19 @@ func TestPushOnlyWhatWasSaid(t *testing.T) {
 			run(t, dir, "remote", "add", "elsewhere", bare+"-no")
 			was, _ := r.Status(ctx)
 			run(t, dir, "config", cfg[0], cfg[1])
-			err := r.Push(ctx, was.PushTo, was.PushURL)
+			r.Seen = &Seen{Branch: was.Branch, PushTo: was.PushTo, PushURL: was.PushURL}
+			err := r.Push(ctx)
 			if name == "another place" {
 				if err == nil || !strings.Contains(err.Error(), "changed since") {
 					t.Errorf("pushed elsewhere: %v", err)
 				}
 				return
 			}
-			if got := refs(t, bare); err != nil || got != want {
+			got := refs(t, bare)
+			if name == "a mirror" && err != nil && got == "refs/heads/main base\nrefs/heads/release base" {
+				return // an older git (2.56) refuses to push one branch to a mirror
+			}
+			if err != nil || got != want {
 				t.Errorf("%v; the remote has:\n%s", err, got)
 			}
 		})
@@ -374,4 +381,194 @@ func TestPushOnlyWhatWasSaid(t *testing.T) {
 			t.Errorf("status names %q, %q", st.PushURL, st.PushTo)
 		}
 	})
+}
+
+// Submodules have a config of their own, which nobody read, and what a pull
+// brings can move them. Nothing of the pane's may run git in one.
+func TestSubmoduleConfigNeverRuns(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the payloads are sh")
+	}
+	for _, rebase := range []string{"false", "true"} {
+		t.Run("rebase "+rebase, func(t *testing.T) {
+			you(t, "[pull]\n\trebase = "+rebase+"\n[protocol \"file\"]\n\tallow = always")
+			ctx := context.Background()
+			script, ran := marker(t)
+			sub := repo(t)
+			up := filepath.Join(t.TempDir(), "up.git")
+			run(t, t.TempDir(), "init", "-q", "--bare", "-b", "main", up)
+			dir := repo(t)
+			run(t, dir, "submodule", "add", "-q", sub, "deep/mod")
+			run(t, dir, "commit", "-qm", "with a submodule")
+			run(t, dir, "remote", "add", "origin", up)
+			run(t, dir, "push", "-q", "-u", "origin", "main")
+			// Another clone moves the submodule and adds a file.
+			write(t, filepath.Join(sub, "a.txt"), "moved\n")
+			run(t, sub, "commit", "-qam", "moved")
+			other := filepath.Join(t.TempDir(), "other")
+			run(t, t.TempDir(), "clone", "-q", up, other)
+			run(t, other, "update-index", "--cacheinfo", "160000,"+run(t, sub, "rev-parse", "HEAD")+",deep/mod")
+			write(t, filepath.Join(other, "theirs.txt"), "t\n")
+			run(t, other, "add", "theirs.txt")
+			run(t, other, "commit", "-qm", "moves the submodule")
+			run(t, other, "push", "-q")
+
+			in := filepath.Join(dir, "deep", "mod")
+			at := run(t, in, "rev-parse", "--absolute-git-dir")
+			for _, h := range []string{"post-index-change", "reference-transaction", "post-checkout"} {
+				write(t, filepath.Join(at, "hooks", h), "#!/bin/sh\n"+script+"\n")
+				os.Chmod(filepath.Join(at, "hooks", h), 0o755)
+			}
+			b, _ := os.ReadFile(filepath.Join(at, "config"))
+			write(t, filepath.Join(at, "config"), string(b)+"[core]\n\tfsmonitor = "+script+"\n[filter \"e\"]\n\tclean = "+script+"; cat\n\tsmudge = "+script+"; cat\n[remote \"origin\"]\n\tuploadpack = "+script+"; git-upload-pack\n")
+			write(t, filepath.Join(in, ".gitattributes"), "* filter=e\n")
+			write(t, filepath.Join(in, "a.txt"), "A\n")
+			write(t, filepath.Join(dir, "deep", "new.txt"), "n\n")
+			write(t, filepath.Join(dir, "b.txt"), "B\n")
+
+			r := open(t, dir)
+			for _, op := range []struct {
+				name string
+				do   func() error
+				ok   bool
+			}{
+				{"status", func() error { _, err := r.Status(ctx); return err }, true},
+				{"diff of it", func() error { _, err := r.Diff(ctx, "deep/mod", "", false); return err }, true},
+				{"stage the folder around it", func() error { return r.Stage(ctx, []string{"deep"}) }, true},
+				{"stage it", func() error { return r.Stage(ctx, []string{"deep/mod"}) }, true},
+				{"staged diff of it", func() error { _, err := r.Diff(ctx, "deep/mod", "", true); return err }, true},
+				{"unstage it", func() error { return r.Unstage(ctx, []string{"deep"}) }, true},
+				{"new branch", func() error { return r.Switch(ctx, "fresh", true) }, true},
+				{"switch", func() error { return r.Switch(ctx, "main", false) }, true},
+				{"discard it", func() error { return r.Discard(ctx, []string{"deep/mod"}) }, false},
+				{"stage the rest", func() error { return r.Stage(ctx, []string{"deep/new.txt", "b.txt"}) }, true},
+				{"commit", func() error { return r.Commit(ctx, "x", false) }, true},
+				{"amend", func() error { return r.Commit(ctx, "", true) }, true},
+				{"fetch", func() error { return r.Fetch(ctx) }, true},
+				{"pull", func() error { return r.Pull(ctx) }, true},
+				{"push", func() error { return r.Push(ctx) }, true},
+				{"checkpoint", func() error { _, err := checkpoint.Git{}.Checkpoint(ctx, dir, "t-1"); return err }, true},
+				{"rollback", func() error { _, err := checkpoint.Git{}.Restore(ctx, dir, "t-1"); return err }, true},
+			} {
+				err := op.do()
+				if (err == nil) != op.ok {
+					t.Errorf("%s: %v", op.name, err)
+				}
+				if ran() {
+					t.Fatalf("%s ran what the submodule's config names", op.name)
+				}
+			}
+			if text(t, filepath.Join(dir, "theirs.txt")) != "t\n" {
+				t.Error("the pull brought nothing")
+			}
+		})
+	}
+}
+
+// The look at what a pull would write over holds for a remote without a
+// fetch line too.
+func TestPullLooksWithoutATrackingBranch(t *testing.T) {
+	you(t)
+	up := filepath.Join(t.TempDir(), "up.git")
+	run(t, t.TempDir(), "init", "-q", "--bare", "-b", "main", up)
+	dir := repo(t)
+	run(t, dir, "remote", "add", "origin", up)
+	run(t, dir, "push", "-q", "-u", "origin", "main")
+	other := filepath.Join(t.TempDir(), "other")
+	run(t, t.TempDir(), "clone", "-q", up, other)
+	write(t, filepath.Join(other, ".env"), "theirs\n")
+	run(t, other, "add", "-f", ".env")
+	run(t, other, "commit", "-qm", "env")
+	run(t, other, "push", "-q")
+	run(t, dir, "config", "--unset", "remote.origin.fetch")
+	write(t, filepath.Join(dir, ".git", "info", "exclude"), ".env\n")
+	write(t, filepath.Join(dir, ".env"), "yours\n")
+	err := open(t, dir).Pull(context.Background())
+	has(t, err, "aren't in git: .env")
+	if got := text(t, filepath.Join(dir, ".env")); got != "yours\n" {
+		t.Errorf(".env holds %q", got)
+	}
+}
+
+// Stage takes all there is in one go: many files, odd names, submodules,
+// folders, what's gone; and leaves what a sparse checkout left out.
+func TestStageEverything(t *testing.T) {
+	you(t)
+	ctx := context.Background()
+	dir := repo(t)
+	names := []string{"-dash", "odd/ lead", "--stdin", "*.txt", ":(top)x", "deep/er/f", "é"}
+	if runtime.GOOS != "windows" {
+		names = append(names, "new\nline", `back\slash`, "tab\t", `"quoted"`)
+	} else {
+		names = []string{"-dash", "odd/ lead", "--stdin", "deep/er/f", "é"}
+	}
+	for _, n := range names {
+		write(t, filepath.Join(dir, filepath.FromSlash(n)), n)
+	}
+	many := 300
+	if os.Getenv("AGENTYARD_GIT_STATES") != "" {
+		many = 50_000
+	}
+	for i := range many {
+		write(t, filepath.Join(dir, "many", strconv.Itoa(i%100), strconv.Itoa(i)), "x")
+	}
+	run(t, dir, "init", "-q", "own")
+	write(t, filepath.Join(dir, "own", "f"), "f")
+	run(t, filepath.Join(dir, "own"), "add", ".")
+	run(t, filepath.Join(dir, "own"), "commit", "-qm", "own")
+	os.Remove(filepath.Join(dir, "a.txt"))
+	run(t, dir, "update-index", "--skip-worktree", "b.txt") // as a sparse checkout does
+	os.Remove(filepath.Join(dir, "b.txt"))
+	r := open(t, dir)
+	ps := []string{"a.txt", "own/", "many", "deep", "b.txt"}
+	for _, n := range names {
+		if !strings.HasPrefix(n, "deep/") {
+			ps = append(ps, n)
+		}
+	}
+	start := time.Now()
+	if err := r.Stage(ctx, ps); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("staged %d files in %v", many, time.Since(start))
+	in := map[string]bool{}
+	for p := range strings.SplitSeq(run(t, dir, "-c", "core.quotePath=false", "ls-files", "-z"), "\x00") {
+		in[p] = true
+	}
+	if in["a.txt"] || !in["b.txt"] || !in["own"] {
+		t.Errorf("a.txt %v (gone), b.txt %v (left out, not gone), own %v", in["a.txt"], in["b.txt"], in["own"])
+	}
+	for _, n := range names {
+		if !in[n] {
+			t.Errorf("%q isn't staged", n)
+		}
+	}
+	for i := range many {
+		if p := "many/" + strconv.Itoa(i%100) + "/" + strconv.Itoa(i); !in[p] {
+			t.Fatalf("%s isn't staged", p)
+		}
+	}
+	if err := r.Unstage(ctx, []string{"many", "own", "deep"}); err != nil {
+		t.Error(err)
+	}
+}
+
+// What a helper of yours leaves running (ssh's shared connection, a credential
+// cache) keeps git's stderr open: git is done all the same, and did its work.
+func TestHelperLeftRunning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the filter is sh")
+	}
+	you(t, "[filter \"lfs\"]\n\tclean = \"(sleep 8 >/dev/null </dev/null &); cat\"\n\tsmudge = cat")
+	dir := repo(t)
+	write(t, filepath.Join(dir, ".gitattributes"), "a.txt filter=lfs\n")
+	write(t, filepath.Join(dir, "a.txt"), "A\n")
+	start := time.Now()
+	nothing(t, open(t, dir).Stage(context.Background(), []string{"a.txt"}))
+	if d := time.Since(start); d > 7*time.Second {
+		t.Errorf("it waited %v for it", d)
+	}
+	if got := run(t, dir, "show", ":a.txt"); got != "A" {
+		t.Errorf("staged %q", got)
+	}
 }

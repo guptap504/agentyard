@@ -18,6 +18,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/recovery"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -88,6 +89,7 @@ type App struct {
 	AddMachine      *ui.Signal[*AddMachine]    // machines
 	HostSheet       *ui.Signal[string]         // machines: a linked machine's settings, by its name
 	AgentSettings   *ui.Signal[*AgentSettings] // agent
+	RepoSpec        *ui.Signal[*RepoAsk]       // agent: what a project asks for before it starts; Ask and Look set it
 	OpenFile        *ui.Signal[*OpenFile]      // editor: a file to show in an agent's editor
 	StopAgentyard   *ui.Signal[bool]           // system
 	Shortcuts       *ui.Signal[bool]           // system
@@ -117,6 +119,8 @@ type App struct {
 	due     map[string]bool // its windows or tab states are to be read again soon
 
 	bugs catching // bugs.go
+
+	askNext []*RepoAsk // questions behind RepoSpec's
 
 	asking, mayQuit bool // MayQuit's: its question is open; it was answered with yes
 	offs            []func()
@@ -194,7 +198,7 @@ func New(o Options) *App {
 		Sidebar: ui.NewSignal(core.Pref(c, "sidebar", true)), Awake: ui.NewSignal(core.AwakeChanged{Mode: c.KeepAwakeMode(), Reason: c.Awake()}),
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(core.Pref(c, "launcher", LauncherPrefs{On: true, Keys: "Alt+Shift+Space"})),
 		AddProject: ui.NewSignal[*AddProject](nil), AddOrchestrator: ui.NewSignal(false), AddMachine: ui.NewSignal[*AddMachine](nil),
-		HostSheet: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), StopAgentyard: ui.NewSignal(false),
+		HostSheet: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), RepoSpec: ui.NewSignal[*RepoAsk](nil), StopAgentyard: ui.NewSignal(false),
 		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false),
 		seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
 	}
@@ -321,17 +325,37 @@ func (a *App) Pending() int {
 // The shell calls it.
 func (a *App) Attach(c *ui.Context) {
 	a.ctx = c
-	if c != nil {
-		for _, t := range a.toasts {
-			c.AddToast(t)
-		}
+	if ts := a.toasts; c != nil && len(ts) > 0 {
 		a.toasts = nil
+		a.Post(func() { // not as its view is made
+			for _, t := range ts {
+				a.Toast(t)
+			}
+		})
 	}
 }
 
 // Window is the main window's context (its clipboard, clock and
 // announcements), nil while it's closed.
 func (a *App) Window() *ui.Context { return a.ctx }
+
+// TakeFocus gives what a view just made the keyboard, once: after the frame
+// that shows it, and under a dialog once that has closed, which would lose
+// what's typed in it. (AutoFocus takes it from a dialog, and AfterFrame alone
+// takes it back from where the user put it.) take is false while there's
+// nothing to give it to, and still once there won't be. Call it in a view.
+func (a *App) TakeFocus(still, take func() bool) {
+	done := false
+	ui.AfterFrame(func() {
+		switch {
+		case done:
+		case !still():
+			done = true
+		case a.ctx != nil && !a.ctx.FocusInOverlay() && !kit.DialogOpen() && !a.Palette.Peek() && !a.Switcher.Peek():
+			done = take()
+		}
+	})
+}
 
 // Quit quits the app; agents keep running.
 func (a *App) Quit() { a.opts.Quit() }

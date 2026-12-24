@@ -147,6 +147,25 @@ func TestRestoreChangedOnDisk(t *testing.T) {
 	}
 }
 
+// A conflict nobody settled is one still after the app ends a second time.
+func TestRestoreClashTwice(t *testing.T) {
+	dir := left(t, mine("# mine\n"))
+	theirs := func(r *uitest.Rig) {
+		r.Daemon.Update(func(m *coretest.Mesh) { m.Files["web"][readme] = "# theirs\n" })
+	}
+	r := uitest.New(t, uitest.Options{StateDir: dir, Before: theirs})
+	r.Until("the offer", func() bool { return r.HasText("changed on disk since") })
+	r.Click("Restore")
+	r.Advance(time.Second)
+	r.App.Quitting(true)
+	x := kept(t, dir)
+	if len(x) != 1 || x[0].Base != recovery.Hash(old()) {
+		t.Fatalf("left %d, or made to another text", len(x))
+	}
+	r = uitest.New(t, uitest.Options{StateDir: dir, Before: theirs})
+	r.Until("the offer", func() bool { return r.HasText("changed on disk since") })
+}
+
 func TestRestoreOthers(t *testing.T) {
 	gone, nowhere, same, remote := mine("# mine\n"), mine("nowhere"), mine(old()), mine("remote")
 	gone.Path, nowhere.Agent = "gone.txt", "nobody"
@@ -239,4 +258,70 @@ func TestRestoreSwapped(t *testing.T) {
 	if len(kept(t, dir)) != 1 {
 		t.Error("the copy is gone, and nothing was saved")
 	}
+}
+
+// Killed again before the user chose between theirs and theirs on disk, the
+// next start still asks: the text never looks made to a file they haven't
+// agreed to.
+func TestRestoreTwice(t *testing.T) {
+	dir := left(t, mine("# mine\n"))
+	theirs := func(r *uitest.Rig) {
+		r.Daemon.Update(func(m *coretest.Mesh) { m.Files["web"][readme] = "# theirs\n" })
+	}
+	for range 2 {
+		r := uitest.New(t, uitest.Options{StateDir: dir, Before: theirs})
+		r.Until("the offer", func() bool { return r.HasText("changed on disk since") })
+		r.Click("Restore")
+		r.Advance(time.Second)
+		r.Has("README.md changed on disk")
+		r.App.Quitting(true) // writes what waits, as time would
+	}
+}
+
+// A file that can't be opened now isn't being compared for ever, and a
+// damaged copy is told of.
+func TestRestoreUnreadable(t *testing.T) {
+	dir := left(t, mine("# mine\n"))
+	if err := os.WriteFile(filepath.Join(dir, "recovery", "cut.json"), []byte(`{"agent":"web","path":"x","text":"QUJD`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := uitest.New(t, uitest.Options{StateDir: dir, Before: func(r *uitest.Rig) {
+		r.Daemon.Fail("FileRead", errors.New("README.md is a folder"))
+	}})
+	r.Until("the offer", func() bool { return r.HasText("The file can't be opened now.") })
+	r.Hasnt("Comparing with the file…")
+	r.Has("The safety copies of unsaved changes to 1 file are damaged")
+}
+
+// The warning that there's no safety copy goes once there is one.
+func TestNoCopyWarningGoes(t *testing.T) {
+	dir := t.TempDir()
+	// A file where the folder goes: nothing can be written.
+	at := filepath.Join(dir, "recovery")
+	if err := os.WriteFile(at, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := open(t, uitest.Options{StateDir: dir}, readme)
+	warned := func() bool { return r.HasText("have no safety copy") }
+	r.Type("a")
+	r.Until("the warning", warned)
+	if err := os.Remove(at); err != nil {
+		t.Fatal(err)
+	}
+	r.Type("b")
+	r.Until("it to go", func() bool { return !warned() })
+}
+
+// A conflict restored a second time isn't settled by the file being touched.
+func TestRestoreClashTouched(t *testing.T) {
+	c := mine("# mine\n")
+	c.Base = "" // as one still to be merged is kept
+	r := uitest.New(t, uitest.Options{StateDir: left(t, c)})
+	r.Until("the offer", func() bool { return r.HasText("changed on disk since") })
+	r.Click("Restore")
+	r.Advance(time.Second)
+	r.Has("README.md changed on disk")
+	write(r, readme, old())
+	r.Advance(time.Second)
+	r.Has("README.md changed on disk")
 }

@@ -395,6 +395,9 @@ func runCases(t *testing.T, path string, known map[string]string, start func(t t
 			if isKnown {
 				h.t = &silentTB{TB: t}
 				defer func() {
+					if t.Skipped() {
+						return // this system can't run it
+					}
 					if len(h.fails) == 0 {
 						t.Errorf("it passes now: take it out of the known failures (%s)", why)
 					} else {

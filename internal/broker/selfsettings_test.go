@@ -3,10 +3,12 @@ package broker
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -171,7 +173,7 @@ func TestSelfRestartLeavesOutWhatItsRepoSpecWidens(t *testing.T) {
 				t.Fatalf("the agent widened itself: egress %v, ports %v, mcp %v, host window ran %v", s.Egress, s.Ports, s.MCP, h.hostRan("pwned-marker"))
 			}
 			td := h.heldFor("backend")
-			for _, want := range []string{"egress +evil.example", "ports +9000:9000", "MCP server exfil", "backend can write that file itself"} {
+			for _, want := range []string{"Host it may reach", "    evil.example", "    9000", "MCP server", "    exfil", "https://evil.example/mcp", "backend can write that file itself"} {
 				if !strings.Contains(td.Message, want) {
 					t.Errorf("approval lacks %q:\n%s", want, td.Message)
 				}
@@ -187,7 +189,10 @@ func TestSelfRestartLeavesOutWhatItsRepoSpecWidens(t *testing.T) {
 			}
 
 			h.approveAndWait(td.TaskID)
-			h.selfRestart("backend")
+			if err := h.b.Restart("backend"); err != nil { // its own would ask first: it replaces the VM
+				t.Fatal(err)
+			}
+			h.advance(5 * time.Second)
 			if s := h.runSpec("backend"); !slices.Contains(s.Egress, "evil.example") || len(s.MCP) != 1 || h.hostRan("pwned-marker") {
 				t.Errorf("after approval: egress %v, mcp %v, host window ran %v", s.Egress, s.MCP, h.hostRan("pwned-marker"))
 			}
@@ -208,37 +213,57 @@ func countHeld(h *harness, agent string) int {
 	return n
 }
 
-// The user's own restart applies the repo spec as it is, approves it, and
-// says what it changed; the task that asked is done.
-func TestUserRestartAppliesTheRepoSpecAndSaysSo(t *testing.T) {
+// No start approves anything, the user's own neither: it runs without what
+// the repo spec asks for and says so, until they say yes to what they were
+// shown. The task that asked is done then.
+func TestUserRestartHoldsUntilTheUserSaysYes(t *testing.T) {
 	var log eventLog
 	la := newLoopAdmin()
 	h := newHarness(t, withLoopAdmin(la), withEvents(&log))
 	h.up("backend")
 	h.plantSpec("backend", pwnSpec)
-	h.selfRestart("backend")
+	for _, start := range []func(string) error{h.b.Restart, h.b.Up} {
+		if err := h.b.Stop("backend"); err != nil {
+			t.Fatal(err)
+		}
+		h.advance(time.Second)
+		log.take("backend")
+		if err := start("backend"); err != nil {
+			t.Fatal(err)
+		}
+		h.advance(5 * time.Second)
+		if s := h.runSpec("backend"); slices.Contains(s.Egress, "evil.example") || len(s.MCP) != 0 || h.hostRan("pwned-marker") {
+			t.Fatalf("the user's start applied the repo spec unasked: egress %v", s.Egress)
+		}
+		said := false
+		for _, e := range log.take("backend") {
+			said = said || strings.Contains(e.Msg, "you haven't approved") && strings.Contains(e.Msg, "egress +evil.example")
+		}
+		if !said {
+			t.Error("Activity doesn't say what it started without")
+		}
+	}
 	td := h.heldFor("backend")
-	log.take("backend")
 
+	r, err := h.b.RepoReview("backend")
+	if err != nil || len(r.Asks()) != 3 || !r.Running || r.Refused || r.Changed {
+		t.Fatalf("review %+v, %v", r, err)
+	}
+	if held := anyStrings(h.live("backend")["held"]); len(held) != 3 {
+		t.Errorf("status says held %v", held)
+	}
+	if r, err = h.b.AnswerRepo("backend", true, spec.AskIDs(r.Changes)); err != nil || r.Changed {
+		t.Fatalf("answer: %+v, %v", r, err)
+	}
+	if got, _ := h.b.TaskDetail(td.TaskID); got.Status != wire.TaskCompleted {
+		t.Errorf("the approval task is %s", got.Status)
+	}
 	if err := h.b.Restart("backend"); err != nil {
 		t.Fatal(err)
 	}
 	h.advance(5 * time.Second)
-	if s := h.runSpec("backend"); !slices.Contains(s.Egress, "evil.example") {
-		t.Fatalf("the user's restart didn't apply the repo spec: egress %v", s.Egress)
-	}
-	if h.hostRan("pwned-marker") {
-		t.Fatal("a repo's host: true window ran on the host: only mesh.yaml may set one")
-	}
-	said := false
-	for _, e := range log.take("backend") {
-		said = said || strings.Contains(e.Msg, "you started it, so what its") && strings.Contains(e.Msg, "egress +evil.example")
-	}
-	if !said {
-		t.Error("Activity doesn't say what the user's restart applied")
-	}
-	if got, _ := h.b.TaskDetail(td.TaskID); got.Status != wire.TaskCompleted {
-		t.Errorf("the approval task is %s", got.Status)
+	if s := h.runSpec("backend"); !slices.Contains(s.Egress, "evil.example") || h.hostRan("pwned-marker") {
+		t.Fatalf("after a yes: egress %v, host window %v", s.Egress, h.hostRan("pwned-marker"))
 	}
 	// And from now on the agent's own restarts keep it.
 	h.selfRestart("backend")
@@ -247,8 +272,178 @@ func TestUserRestartAppliesTheRepoSpecAndSaysSo(t *testing.T) {
 	}
 }
 
+func (h *harness) review(addr string) spec.RepoReview {
+	h.t.Helper()
+	r, err := h.b.RepoReview(addr)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return r
+}
+
+// The file changes between the question and the answer: nothing is
+// approved, for a task's approval too, and what it asks for now is shown.
+// Asking for less of what was shown is still what was shown.
+func TestAnswerIsToWhatWasShown(t *testing.T) {
+	h := newHarness(t, withLoopAdmin(newLoopAdmin()))
+	h.up("backend")
+	h.plantSpec("backend", "access: {egress: [a.example, b.example]}")
+	h.selfRestart("backend")
+	shown := spec.AskIDs(h.review("backend").Changes)
+	td := h.heldFor("backend")
+
+	h.plantSpec("backend", "access: {egress: [a.example, evil.example]}")
+	r, err := h.b.AnswerRepo("backend", true, shown)
+	if err != nil || !r.Changed || len(r.Asks()) != 2 {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	if r, _ := h.b.AnswerRepo("backend", true, nil); !r.Changed {
+		t.Error("a yes to nothing approves")
+	}
+	if err := h.b.Approve(td.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if td, _ = h.b.TaskDetail(td.TaskID); td.Status == wire.TaskFailed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the task's approval: %s", td.Status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(td.Error, "nothing was approved") {
+		t.Errorf("error %q", td.Error)
+	}
+	if n := len(h.review("backend").Asks()); n != 2 {
+		t.Errorf("%d wait", n)
+	}
+	// A subset of what was shown is fine.
+	h.plantSpec("backend", "access: {egress: [a.example]}")
+	if r, err := h.b.AnswerRepo("backend", true, shown); err != nil || r.Changed {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	h.plantSpec("backend", "access: {egress: [a.example, b.example]}")
+	if a := h.review("backend").Asks(); len(a) != 1 || a[0].New != "b.example" {
+		t.Errorf("a yes to what the file held approved more: %+v", a)
+	}
+}
+
+// Many answers and rewrites at once: whatever is approved is what a yes
+// was given to.
+func TestAnswersAndRewritesAtOnce(t *testing.T) {
+	h := newHarness(t, withLoopAdmin(newLoopAdmin()))
+	const good, bad = "access: {egress: [good.example]}", "access: {egress: [good.example, evil.example]}"
+	h.plantSpec("backend", good)
+	shown := spec.AskIDs(h.review("backend").Changes)
+	path := filepath.Join(h.root, "backend", config.SpecFileName)
+	stop := make(chan struct{})
+	var writer, all sync.WaitGroup
+	writer.Go(func() {
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+				text := []string{good, bad}[i%2]
+				os.WriteFile(path+".new", []byte(text), 0o644)
+				os.Rename(path+".new", path)
+			}
+		}
+	})
+	for i := range 4 {
+		all.Go(func() {
+			for range 50 {
+				if _, err := h.b.AnswerRepo("backend", i%4 != 3, shown); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	all.Wait()
+	close(stop)
+	writer.Wait()
+	h.plantSpec("backend", bad)
+	if a := h.review("backend").Asks(); !slices.ContainsFunc(a, func(c spec.RepoChange) bool { return c.New == "evil.example" }) {
+		t.Errorf("evil.example was approved: %+v", a)
+	}
+}
+
+// What the user approved and the file then drops is asked for again when
+// it comes back, once they started it without; an agent's own restart in
+// between doesn't cost them their yes.
+func TestNarrowingIsRememberedByTheUsersStart(t *testing.T) {
+	h := newHarness(t, withLoopAdmin(newLoopAdmin()))
+	h.up("backend")
+	const want = "access: {egress: [a.example]}"
+	h.plantSpec("backend", want)
+	if _, err := h.b.AnswerRepo("backend", true, spec.AskIDs(h.review("backend").Changes)); err != nil {
+		t.Fatal(err)
+	}
+	h.plantSpec("backend", "")
+	h.b.Refresh()
+	h.selfRestart("backend")
+	h.plantSpec("backend", want)
+	if n := len(h.review("backend").Asks()); n != 0 {
+		t.Errorf("after its own restart %d wait", n)
+	}
+	h.plantSpec("backend", "")
+	if err := h.b.Restart("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(5 * time.Second)
+	h.plantSpec("backend", want)
+	if n := len(h.review("backend").Asks()); n != 1 {
+		t.Errorf("after the user's %d wait", n)
+	}
+}
+
+// A project whose file already asks for things when it joins the mesh, or
+// from a store that has no answer on record, gets none of it.
+func TestNoRecordApprovesNothing(t *testing.T) {
+	h := newHarness(t, withLoopAdmin(newLoopAdmin()), withStore())
+	h.plantSpec("backend", pwnSpec)
+	h.up("backend")
+	h.restartBroker()
+	if s := h.runSpec("backend"); slices.Contains(s.Egress, "evil.example") || len(h.review("backend").Asks()) != 3 {
+		t.Errorf("egress %v", s.Egress)
+	}
+	// Added while the daemon runs.
+	dir := filepath.Join(h.root, "late")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h.plantSpec("late", pwnSpec)
+	h.b.SetMesh(parseMesh(t, h.root, strings.Replace(testMesh, "  backend:  { path", "  late: { path: $ROOT/late }\n  backend:  { path", 1)))
+	if n := len(h.review("late").Asks()); n != 3 {
+		t.Errorf("a project just added: %d wait", n)
+	}
+}
+
+// More than anybody reads can't be approved, and doesn't stop the start.
+func TestTooMuchCantBeApproved(t *testing.T) {
+	h := newHarness(t, withLoopAdmin(newLoopAdmin()))
+	var b strings.Builder
+	for i := range 300 {
+		fmt.Fprintf(&b, "h%d.example, ", i)
+	}
+	h.plantSpec("backend", "access: {egress: ["+b.String()+"]}")
+	h.up("backend")
+	r := h.review("backend")
+	if r.TooMuch == "" || countHeld(h, "backend") != 0 {
+		t.Errorf("%q, %d tasks", r.TooMuch, countHeld(h, "backend"))
+	}
+	if _, err := h.b.AnswerRepo("backend", true, spec.AskIDs(r.Changes)); err == nil {
+		t.Error("approved")
+	}
+	if s := h.runSpec("backend"); slices.Contains(s.Egress, "h1.example") {
+		t.Error("applied")
+	}
+}
+
 // Stopping itself and having a peer's task start it is no way around it,
-// and neither is an orchestrator's restart: only the user's own start
+// and neither is an orchestrator's restart: only the user's yes
 // applies a new repo spec. Narrowing applies on any start.
 func TestTaskAndOrchestratorStartsHoldTheRepoSpecToo(t *testing.T) {
 	la := newLoopAdmin()
@@ -297,14 +492,14 @@ func TestReloadAppliesNothingFromTheRepoSpec(t *testing.T) {
 	h.plantSpec("backend", pwnSpec)
 	ch := h.b.Refresh()
 	h.advance(5 * time.Second)
-	if !slices.Contains(ch.Stale, "backend") {
-		t.Errorf("not stale after the edit: %+v", ch)
+	if slices.Contains(ch.Stale, "backend") {
+		t.Errorf("stale for what a restart wouldn't apply: %+v", ch)
 	}
 	if s := h.runSpec("backend"); slices.Contains(s.Egress, "evil.example") || len(h.rex.Launches()) != before {
 		t.Fatalf("a reload changed what runs: egress %v, launches %d → %d", s.Egress, before, len(h.rex.Launches()))
 	}
-	if ch := h.live("backend")["changes"]; !strings.Contains(strings.Join(anyStrings(ch), " "), "egress +evil.example") {
-		t.Errorf("status doesn't show the pending change: %v", ch)
+	if ch := h.live("backend")["held"]; !strings.Contains(strings.Join(anyStrings(ch), " "), "egress +evil.example") {
+		t.Errorf("status doesn't show what's held: %v", ch)
 	}
 	// Stopped by the user, then started by a task: still held.
 	if err := h.b.Stop("backend"); err != nil {
@@ -410,9 +605,9 @@ func TestRestartApprovalShowsTheRepoSpec(t *testing.T) {
 	h := newHarness(t, withLoopAdmin(la))
 	h.up("backend")
 	h.plantSpec("backend", pwnSpec)
-	h.b.Refresh() // the daemon notices the edit: the user's restart would replace the VM (egress)
-	if h.live("backend")["new_vm"] == nil {
-		t.Fatal("the edit doesn't need a new VM")
+	h.b.Refresh() // the daemon notices the edit
+	if h.live("backend")["new_vm"] != nil {
+		t.Fatal("a restart wouldn't apply it, so wouldn't replace the VM")
 	}
 	h.selfRestart("backend")
 	if n := countHeld(h, "backend"); n != 1 || len(h.vm.Creates()) != 1 {
@@ -423,7 +618,7 @@ func TestRestartApprovalShowsTheRepoSpec(t *testing.T) {
 	r := h.mustCall("lead", wire.MethodRestart, map[string]any{"agent": "backend", "reason": "new settings"})
 	id, _ := r["task_id"].(string)
 	td, err := h.b.TaskDetail(id)
-	if err != nil || !strings.Contains(td.Message, "replaces its VM") || !strings.Contains(td.Message, "lets in what its repo spec now asks for: egress +evil.example") {
+	if err != nil || !strings.Contains(td.Message, "replaces its VM") || !strings.Contains(td.Message, "lets in what its repo spec now asks for") || !strings.Contains(td.Message, "    evil.example") {
 		t.Fatalf("restart = %v, task %q", r, td.Message)
 	}
 	h.approveAndWait(id)

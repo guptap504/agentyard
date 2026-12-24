@@ -183,7 +183,7 @@ func (f *feature) offers(m *forms.Machine, version func() string) {
 			case m.Loaded():
 				ui.Text(forms.IsolationName(v, v.Default))
 			case m.Err() != "":
-				ui.Text("couldn't be read: " + m.Err()).Style(s.TextColor(kit.Red)).Selectable()
+				ui.Text("couldn't be read: " + m.Err()).Style(kit.Wide, s.TextColor(kit.Red)).Selectable()
 			default:
 				ui.Text("…")
 			}

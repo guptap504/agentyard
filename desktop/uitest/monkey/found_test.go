@@ -3,12 +3,14 @@ package monkey
 // What the monkey found, kept.
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
+	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/uitest"
 )
 
@@ -55,6 +57,14 @@ func TestEmptyPagesInALowWindow(t *testing.T) {
 			clean(t, r, page)
 		}
 	}
+}
+
+// A machine's error has any length and no space to break at.
+func TestLongMachineError(t *testing.T) {
+	r := rig(t, 900, 840, nil)
+	r.Daemon.Fail("Machine", errors.New(long))
+	r.App.Show(app.View{Kind: app.Machines})
+	clean(t, r, "Machines")
 }
 
 // So has a host given to an agent, and its button to remove it stays.

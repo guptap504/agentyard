@@ -98,6 +98,7 @@ var stopWords = map[string]string{
 	"exit":           "/exit in its pane",
 	"session_closed": "its Rex session was closed",
 	"vanished":       "its window closed while the daemon was down",
+	"removed":        "it was removed from mesh.yaml",
 	"idle_exit":      "its harness exited with nothing in flight",
 	idleStopWhy:      "idle_timeout",
 	"sweep":          "found running with no agent in it when the daemon started",
@@ -252,6 +253,10 @@ func (b *Broker) Restart(addr string) error {
 		b.mu.Unlock()
 		return err
 	}
+	if a.removed {
+		b.mu.Unlock()
+		return notStartedAgain(addr)
+	}
 	if b.cancelStart(a, cancelRestart) {
 		return nil // the start ends, then afterCancel restarts it
 	}
@@ -266,7 +271,8 @@ func (b *Broker) Restart(addr string) error {
 	if blk.ID != "" {
 		b.exited(a) // re-delivers the cut-off turn; the close is no longer the agent's
 	}
-	a.spawning = true // no pump starts it until the harness (and maybe VM) is down
+	a.stoppedByUser = false // set again: a stop asked for while it's stopping here
+	a.spawning = true       // no pump starts it until the harness (and maybe VM) is down
 	vm := vmName(a.spec)
 	rex := b.rexOf(a)
 	restartVM := a.restartVM
@@ -295,8 +301,20 @@ func (b *Broker) Restart(addr string) error {
 	} else {
 		rep.OK(progress.StepStop, "stopped", nil)
 	}
+	if a.stoppedByUser || a.removed {
+		// Stopped, or taken out of mesh.yaml, meanwhile: it stays stopped.
+		a.spawning, a.relaunch, a.op, a.rep = false, false, "", nil
+		a.m.Apply(state.ChildExited{At: b.clk.Now()})
+		rep.FinalFail(progress.StepStop, "not started again: it was stopped meanwhile", "", map[string]any{progress.DetailState: string(state.Stopped)})
+		b.audit(audit.Entry{Kind: "restart_stopped", Agent: addr})
+		b.pruneLocked()
+		b.persistLocked()
+		b.mu.Unlock()
+		b.publish()
+		return errors.Join(errs...)
+	}
 	a.rep, a.op = rep, progress.OpRestart
-	a.spawning, a.relaunch, a.retryAfter, a.stoppedByUser = false, true, b.clk.Now(), false
+	a.spawning, a.relaunch, a.retryAfter = false, true, b.clk.Now()
 	a.startFail = nil // a person asked: try now, whatever failed before
 	a.m.Apply(state.ChildExited{At: b.clk.Now()})
 	b.audit(audit.Entry{Kind: "restarted", Agent: addr})
@@ -384,7 +402,7 @@ func (b *Broker) userStopped(a *agent, how string) {
 		}
 	}
 	b.audit(audit.Entry{Kind: "stopped", Agent: a.addr, Detail: map[string]any{"by": how, "failed": failed}})
-	if how != "user" && how != "down" && how != idleStopWhy {
+	if how != "user" && how != "down" && how != "removed" && how != idleStopWhy {
 		// The window or session is gone, or Claude exited, but the VM is
 		// still up (Stop and Down put it down themselves).
 		vm, addr := vmName(a.spec), a.addr

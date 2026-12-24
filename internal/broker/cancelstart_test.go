@@ -254,3 +254,53 @@ func TestStopAsTheWindowIsMade(t *testing.T) {
 		}
 	}
 }
+
+// A stop, or the project's removal, while a restart is stopping the
+// harness: it stays stopped. (The restart started it again, a removed
+// project's agent too.)
+func TestStopWhileARestartStops(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		do   func(h *harness)
+		up   bool
+	}{
+		{"stop", func(h *harness) { _ = h.b.Stop("backend") }, false},
+		{"removed", func(h *harness) {
+			h.b.SetMesh(parseMesh(t, h.root, "version: 1\nprojects:\n  frontend: { path: $ROOT/frontend }\n"))
+		}, false},
+		{"stop, then start", func(h *harness) { _ = h.b.Stop("backend"); _ = h.b.Up("backend") }, true},
+	} {
+		h := newHarness(t)
+		h.up("backend")
+		n := h.launchesOf("backend-agent")
+		h.rex.OnClose = func(string) {
+			h.rex.OnClose = nil
+			tc.do(h)
+		}
+		if err := h.b.Restart("backend"); err != nil {
+			t.Fatal(err)
+		}
+		h.advance(5 * time.Minute)
+		if again := h.launchesOf("backend-agent") > n; again != tc.up {
+			t.Errorf("%s: started again: %v, want %v", tc.name, again, tc.up)
+		}
+	}
+}
+
+// A project removed while its agent starts: the start is cancelled. (It
+// ran on, in no list, until its machine restarted.)
+func TestRemovedWhileStarting(t *testing.T) {
+	h := newHarness(t)
+	release, over := building(h, func() {
+		if err := h.b.Up("backend"); err != nil {
+			t.Fatal(err)
+		}
+	}, false)
+	defer release()
+	h.b.SetMesh(parseMesh(t, h.root, "version: 1\nprojects:\n  frontend: { path: $ROOT/frontend }\n"))
+	wait(t, over)
+	h.advance(5 * time.Minute)
+	if n := h.launchesOf("backend-agent"); n != 0 {
+		t.Errorf("backend launched %d times", n)
+	}
+}

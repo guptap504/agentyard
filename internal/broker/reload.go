@@ -304,6 +304,12 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 	}
 	b.pruneLocked()
 	b.persistLocked()
+	var cancel []string // removed while they start: they aren't started again
+	for _, addr := range ch.Removed {
+		if a := b.agents[addr]; a != nil && a.spawnCancel != nil {
+			cancel = append(cancel, addr)
+		}
+	}
 	var socks [][2]string
 	for _, addr := range ch.Added {
 		if a := b.agents[addr]; a != nil {
@@ -311,6 +317,9 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		}
 	}
 	b.mu.Unlock()
+	for _, addr := range cancel {
+		_ = b.stopIf(addr, "removed", func(a *agent) bool { return a.removed && a.spawnCancel != nil })
+	}
 	for _, s := range socks {
 		if err := b.listenAgent(s[0], s[1], true); err != nil {
 			b.mu.Lock()

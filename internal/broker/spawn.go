@@ -34,7 +34,7 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 		return fmt.Errorf("no local agent %s", addr)
 	}
 	if a.removed {
-		return fmt.Errorf("%s was removed from mesh.yaml: it runs until stopped, and isn't started again", addr)
+		return notStartedAgain(addr)
 	}
 	if err := b.workerRefusal(a); err != nil {
 		return err
@@ -54,6 +54,10 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 		b.kick(a)
 	}
 	return nil
+}
+
+func notStartedAgain(addr string) error {
+	return fmt.Errorf("%s was removed from mesh.yaml: it runs until stopped, and isn't started again", addr)
 }
 
 // launchWithin is how long Rex has to make an agent's window.

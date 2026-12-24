@@ -723,7 +723,11 @@ func (b *uiBackend) Remove(ctx context.Context, agent string) error {
 		if err := b.env.stopForRemove(ctx, agent); err != nil {
 			return err
 		}
-		return config.RemoveOrchestrator(b.meshFile(), b.env.UserHome, agent)
+		err := config.RemoveOrchestrator(b.meshFile(), b.env.UserHome, agent)
+		if err == nil {
+			b.env.stopRemoved(ctx, agent)
+		}
+		return err
 	}
 	if a, err := config.ParseAddress(agent); err == nil && a.Host != "" {
 		agent = a.Name
@@ -741,6 +745,9 @@ func (b *uiBackend) Remove(ctx context.Context, agent string) error {
 		}
 	}
 	_, err = config.RemoveProject(b.meshFile(), b.env.UserHome, agent)
+	if err == nil && p != nil && p.Host == "" {
+		b.env.stopRemoved(ctx, agent)
+	}
 	return err
 }
 

@@ -62,8 +62,12 @@ func count(loaded bool, m core.Snapshot) string {
 	switch {
 	case !loaded:
 		return "Reading the mesh…"
+	case len(m.Agents) == 0 && m.Error != "":
+		return "The mesh can't be read."
 	case len(m.Agents) == 0:
 		return "No projects yet."
+	case m.Error != "" && m.Daemon == nil: // nobody knows which run
+		return kit.Plural(len(m.Agents), "agent")
 	}
 	run, need := 0, len(needing(m))
 	for _, x := range m.Agents {

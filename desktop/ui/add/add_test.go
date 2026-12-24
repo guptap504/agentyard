@@ -224,7 +224,7 @@ func TestCloseWhileAdding(t *testing.T) {
 	release()
 	r.Until("it to start", func() bool { return r.Daemon.Called("Start new") })
 	r.Settle()
-	r.Has("Added and started new")
+	r.Has("Added new: it's starting")
 	if r.App.View.Peek().Agent != "" {
 		t.Error("it took the view")
 	}
@@ -314,4 +314,64 @@ func TestOrchestratorAlone(t *testing.T) {
 	r.App.AddOrchestrator.Set(true)
 	r.Settle()
 	r.Has("Add a project first", "Pick at least one project for it.")
+}
+
+// Adding that fails says why, and pressing it again tries again.
+func TestAddAgainAfterAFailure(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "/code/shop")
+	r.Click("Check")
+	r.Daemon.Fail("Add", errors.New("no space left on device"))
+	r.Click("Add and start shop")
+	r.Has("no space left on device")
+	r.Daemon.Fail("Add", nil)
+	r.Click("Add and start shop")
+	r.Called("Add shop")
+	r.Hasnt("plan is gone", "Add shop?")
+}
+
+// What a check said of one folder isn't left on screen for the next.
+func TestCheckErrorIsOfItsFolder(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "/code/nope")
+	r.Daemon.Fail("PlanAdd", errors.New("no folder at /code/nope"))
+	r.Click("Check")
+	r.Has("no folder at /code/nope")
+	r.Daemon.Fail("PlanAdd", nil)
+	r.Fill("Folder", "/code/shop")
+	r.Hasnt("no folder at /code/nope")
+	r.Click("Check")
+	r.Has("Add shop?")
+}
+
+// What the button asks for is under the isolations: it's brought into sight,
+// on that tab already too.
+func TestAskedForInSight(t *testing.T) {
+	m := coretest.Sample()
+	for i := range m.Machines[""].Logins {
+		m.Machines[""].Logins[i].Here = false
+	}
+	r := uitest.New(t, uitest.Options{Mesh: m, Width: 1000, Height: 560})
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	for range 2 {
+		r.Click("Choose how it logs in first.")
+		if login, check := find(t, r, "Reuse this machine's login"), find(t, r, "Check"); login.Y+login.H > check.Y {
+			t.Errorf("what it asks for, at %v, is under the foot at %v", login.Y, check.Y)
+		}
+	}
+}
+
+func find(t *testing.T, r *uitest.Rig, label string) ui.Rect {
+	t.Helper()
+	x, ok := r.Find(label)
+	if !ok {
+		t.Fatalf("no %q on screen", label)
+	}
+	return x
 }

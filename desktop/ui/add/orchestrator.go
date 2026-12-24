@@ -123,7 +123,7 @@ func (o *orchestrator) submit() {
 			a.ShowAgent(r.Name)
 			a.Open(r.Name)
 		default:
-			a.Toast(ui.Toast{ID: "add:" + r.Name, Type: "success", Title: "Added and started " + r.Name, Action: "Show", OnAction: func() { a.ShowAgent(r.Name) }})
+			a.Toast(ui.Toast{ID: "add:" + r.Name, Type: "success", Title: "Added " + r.Name + ": it's starting", Action: "Show", OnAction: func() { a.ShowAgent(r.Name) }})
 		}
 	})
 }

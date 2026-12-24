@@ -279,7 +279,7 @@ func (i info) machine() driver.Machine {
 
 // Machine looks a VM up by name. A missing VM is Exists=false, not an error.
 func (c *CLI) Machine(ctx context.Context, name string) (driver.Machine, error) {
-	out, err := c.run(ctx, 2, []string{"machine", "status", "--name", name, "--json"}, nil)
+	out, err := c.ask(ctx, []string{"machine", "status", "--name", name, "--json"})
 	if errors.Is(err, ErrNotFound) {
 		return driver.Machine{Name: name}, nil
 	}
@@ -293,9 +293,24 @@ func (c *CLI) Machine(ctx context.Context, name string) (driver.Machine, error) 
 	return i.machine(), nil
 }
 
+// askTimeout is how long smolvm may take to say what it has.
+var askTimeout = 45 * time.Second
+
+// ask runs a machine command that only reads, so a smolvm that hangs is an
+// error and not a start that never ends.
+func (c *CLI) ask(ctx context.Context, args []string) ([]byte, error) {
+	actx, cancel := context.WithTimeout(ctx, askTimeout)
+	defer cancel()
+	out, err := c.run(actx, 2, args, nil)
+	if err != nil && actx.Err() != nil && ctx.Err() == nil {
+		return nil, fmt.Errorf("smolvm %s: it didn't answer in %s", strings.Join(first(args, 2), " "), askTimeout)
+	}
+	return out, err
+}
+
 // List returns every machine smolvm knows, with its labels.
 func (c *CLI) List(ctx context.Context) ([]driver.Machine, error) {
-	out, err := c.run(ctx, 2, []string{"machine", "ls", "--json"}, nil)
+	out, err := c.ask(ctx, []string{"machine", "ls", "--json"})
 	if errors.Is(err, ErrNoSmolvm) {
 		return nil, nil
 	}

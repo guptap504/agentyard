@@ -8,6 +8,7 @@ import (
 	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/macperm"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -244,8 +245,12 @@ func runDown(ctx context.Context, args []string, env Env) error {
 	if len(args) > 0 {
 		return usagef("down takes no arguments: it stops every agent (agentyard stop <project> stops one)")
 	}
-	_, src, err := env.daemon(ctx)
-	if err != nil {
+	// One that died may have left agents running, which only a daemon stops;
+	// one that was stopped left none.
+	var src registry.Source
+	if _, err := env.Dial(ctx, env.dir()); errors.Is(err, registry.ErrNoDaemon) && daemon.AllStopped(env.dir()) {
+		fmt.Fprintln(env.Stdout, "daemon: stopped already")
+	} else if _, src, err = env.daemon(ctx); err != nil {
 		return err
 	}
 	return stopAgentyard(ctx, env, src, stopOptions{Timeout: 10 * time.Second}, func(l string) { fmt.Fprintln(env.Stdout, l) })
@@ -508,6 +513,9 @@ func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile 
 	}
 }
 
+// heldEnds is how long a daemon without a socket has to end by itself.
+var heldEnds = 5 * time.Second
+
 // heldDaemon is daemon.Held: the tests replace it.
 var heldDaemon = daemon.Held
 
@@ -664,10 +672,15 @@ func runDaemonRestart(ctx context.Context, args []string, env Env) error {
 func (env Env) restartDaemon(ctx context.Context) (int, error) {
 	pid := 0
 	if src, err := env.Dial(ctx, env.dir()); err == nil {
+		stuck := false
 		if st, ok := src.(statuser); ok {
-			if s, err := st.Status(ctx); err == nil && s.Daemon != nil {
+			s, err := st.Status(ctx)
+			if stuck = errors.Is(err, control.ErrStuck) || errors.Is(err, control.ErrStranger) || errors.Is(err, io.EOF); err == nil && s.Daemon != nil {
 				pid = s.Daemon.PID
 			}
+		}
+		if stuck && !heldDaemon(env.dir()) { // its pid file may be of another process by now
+			return 0, fmt.Errorf("something that isn't an agentyard daemon has %s: end it (lsof with that path names it) or remove that file, then try again", control.SocketPath(env.dir()))
 		}
 		if pid == 0 { // an older daemon without details: its pid file
 			b, _ := os.ReadFile(filepath.Join(env.dir(), "agentyardd.pid"))
@@ -680,9 +693,16 @@ func (env Env) restartDaemon(ctx context.Context) (int, error) {
 			return 0, fmt.Errorf("stopping the daemon (pid %d): %w", pid, err)
 		}
 		deadline := time.Now().Add(20 * time.Second)
+		giveUp := time.Now().Add(5 * time.Second) // on a stuck one's ending by itself
 		for {
 			if _, err := env.Dial(ctx, env.dir()); errors.Is(err, registry.ErrNoDaemon) {
 				break
+			}
+			if stuck && time.Now().After(giveUp) {
+				if p, err := os.FindProcess(pid); err == nil {
+					p.Kill()
+				}
+				stuck = false
 			}
 			if time.Now().After(deadline) {
 				return 0, fmt.Errorf("the daemon (pid %d) is still answering 20 s after SIGTERM: see %s", pid, daemon.LogFile(env.dir()))
@@ -691,6 +711,26 @@ func (env Env) restartDaemon(ctx context.Context) (int, error) {
 			case <-ctx.Done():
 				return 0, ctx.Err()
 			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}
+	if pid == 0 && heldDaemon(env.dir()) { // it runs, and its socket is gone
+		b, _ := os.ReadFile(daemon.PIDFile(env.dir()))
+		if pid, _ = strconv.Atoi(strings.TrimSpace(string(b))); pid > 0 {
+			if err := terminate(pid); err != nil {
+				return 0, fmt.Errorf("stopping the daemon (pid %d): %w", pid, err)
+			}
+			// One that hangs in its start doesn't end by itself.
+			for end := time.Now().Add(heldEnds); heldDaemon(env.dir()); time.Sleep(50 * time.Millisecond) {
+				if ctx.Err() != nil {
+					return 0, ctx.Err()
+				}
+				if time.Now().After(end) {
+					if p, err := os.FindProcess(pid); err == nil {
+						p.Kill()
+					}
+					break
+				}
 			}
 		}
 	}

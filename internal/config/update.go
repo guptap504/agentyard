@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -101,10 +99,14 @@ var updateKeys = []string{"harness", "model", "description", "lifecycle", "inbou
 // a block entry left with only path: becomes "<name>: { path: … }" again.
 // An update that changes nothing doesn't write the file.
 func UpdateProject(path, home, name string, u ProjectUpdate) error {
+	return lockedEdit(path, func() error { return updateProject(path, home, name, u) })
+}
+
+func updateProject(path, home, name string, u ProjectUpdate) error {
 	if u.ApprovalRequired != nil && u.ClearApprovalRequired {
 		return errors.New("approval_required: set it or clear it, not both")
 	}
-	data, m, err := readMeshForEdit(path, home)
+	data, was, m, err := readMeshForEdit(path, home)
 	if err != nil {
 		return err
 	}
@@ -145,14 +147,14 @@ func UpdateProject(path, home, name string, u ProjectUpdate) error {
 	if _, err := ParseMesh(m.File, out, home); err != nil {
 		return fmt.Errorf("the edited config would be invalid, so %s was not changed:\n%w", m.File, err)
 	}
-	return WriteFileAtomic(path, out)
+	return replaceMesh(path, was, out)
 }
 
 // ProjectEntry returns what project name's mesh.yaml entry sets, as
 // written, so a form can show it. A project on another host is returned
 // too (Host set), though UpdateProject won't edit it.
 func ProjectEntry(path, home, name string) (ProjectFields, error) {
-	data, m, err := readMeshForEdit(path, home)
+	data, _, m, err := readMeshForEdit(path, home)
 	if err != nil {
 		return ProjectFields{}, err
 	}
@@ -236,20 +238,17 @@ func ProjectEntry(path, home, name string) (ProjectFields, error) {
 
 // readMeshForEdit reads and parses the mesh file (a missing one is empty),
 // refusing an invalid one.
-func readMeshForEdit(path, home string) ([]byte, *Mesh, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		data, err = []byte("version: 1\n"), nil
-	}
+func readMeshForEdit(path, home string) (data, was []byte, m *Mesh, err error) {
+	data, was, err = readMesh(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	file := AbbrevPath(path, home)
-	m, err := ParseMeshAt(path, data, home)
+	m, err = ParseMeshAt(path, data, home)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w\n(fix %s before editing it with agentyard)", err, file)
+		return nil, nil, nil, fmt.Errorf("%w\n(fix %s before editing it with agentyard)", err, file)
 	}
-	return data, m, nil
+	return data, was, m, nil
 }
 
 // entryProject finds the project with a mesh.yaml entry called name (or

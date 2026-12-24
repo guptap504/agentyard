@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/accept"
+	"github.com/guptap504/agentyard/internal/lasting"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -60,23 +61,19 @@ func (b *Broker) listenAgent(addr, name string, withSSH bool) error {
 		return nil
 	}
 	path := SocketPath(b.cfg.Dir, name)
-	_ = os.Remove(path) // a stale socket from an earlier run
-	ln, err := net.Listen("unix", path)
+	ln, err := lasting.Unix(path) // in place of a stale one from an earlier run
 	if err != nil {
 		return fmt.Errorf("agent socket for %s: %w", addr, err)
 	}
-	_ = os.Chmod(path, 0o600)
 	// Its SSH agent socket: the user's keys it may use, if any (the
 	// policy is read for each connection, so it's always there).
 	var sshLn net.Listener
 	if withSSH {
 		sshPath := SSHSocketPath(b.cfg.Dir, name)
-		_ = os.Remove(sshPath)
-		if sshLn, err = net.Listen("unix", sshPath); err != nil {
+		if sshLn, err = lasting.Unix(sshPath); err != nil {
 			ln.Close()
 			return fmt.Errorf("SSH agent socket for %s: %w", addr, err)
 		}
-		_ = os.Chmod(sshPath, 0o600)
 	}
 	b.mu.Lock()
 	if b.listeners == nil {
@@ -214,6 +211,9 @@ func (b *Broker) serveConn(ctx context.Context, addr string, c net.Conn, lines *
 				continue
 			}
 			res, err := b.Hook(addr, p, at)
+			if errors.Is(err, errClosed) {
+				return // unanswered, so the guest keeps it for the next daemon
+			}
 			if err != nil {
 				w.Send(wire.NewError(m.ID, &wire.Error{Code: wire.CodeInternal, Message: err.Error()}))
 				continue

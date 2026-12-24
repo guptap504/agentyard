@@ -85,7 +85,7 @@ func (x *sheet) send() {
 	if f == nil || !f.Ready() {
 		return
 	}
-	st := f.Settings()
+	st := f.Save()
 	x.save.Run(func() error { return x.a.Core.SaveSettings(x.agent, st) }, func() {
 		if at := x.a.AgentSettings.Peek(); at != nil && at.Agent == x.agent {
 			x.close() // a running agent's page says what changed, and offers the restart

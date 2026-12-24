@@ -565,22 +565,30 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 	return s, nil
 }
 
+// ResolveAnyway is Resolve, but for a project whose .agentyard.yaml can't be
+// used: that's resolved without it, and says so (RepoErr). It's for showing
+// the agent; its own start (Resolve) fails until the file is right, and
+// nothing about what the file asks for, or what was approved of it, can be
+// read from this.
+func ResolveAnyway(m *config.Mesh, nameOrAddr string) (*Spec, error) {
+	s, err := Resolve(m, nameOrAddr)
+	if err != nil {
+		if t, terr := resolveOnly(m, nameOrAddr); terr == nil && t.Kind == KindProject && t.Local() {
+			t.RepoErr = err.Error()
+			t.Warnings = append(t.Warnings, fmt.Sprintf("%s: its %s can't be used: %v", t.Name, config.SpecFileName, err))
+			return t, nil
+		}
+	}
+	return s, err
+}
+
 // ResolveAll resolves every agent in the mesh, in mesh order (projects,
-// then orchestrators). A project whose .agentyard.yaml can't be used is
-// resolved without it, and says so (RepoErr): its agent can write that file,
-// and mustn't stop the daemon or every other agent with it. Its own start
-// (Resolve) fails until the file is right.
+// then orchestrators), a project as ResolveAnyway: its agent can write its
+// .agentyard.yaml, and mustn't stop the daemon or every other agent with it.
 func ResolveAll(m *config.Mesh) ([]*Spec, error) {
 	var out []*Spec
 	for _, p := range m.Projects {
-		s, err := Resolve(m, p.Address().String())
-		if err != nil && p.Host == "" {
-			if t, terr := resolveOnly(m, p.Address().String()); terr == nil {
-				t.RepoErr = err.Error()
-				t.Warnings = append(t.Warnings, fmt.Sprintf("%s: its %s can't be used: %v", p.Name, config.SpecFileName, err))
-				s, err = t, nil
-			}
-		}
+		s, err := ResolveAnyway(m, p.Address().String())
 		if err != nil {
 			return nil, err
 		}

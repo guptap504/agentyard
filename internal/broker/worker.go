@@ -935,7 +935,12 @@ func (b *Broker) sweepWorkers() {
 	if !ok {
 		return
 	}
-	ms, err := lister.List(b.ctx)
+	if b.hung[b.cfg.VM] {
+		return
+	}
+	lctx, cancel := context.WithTimeout(b.ctx, machineTimeout)
+	ms, err := lister.List(lctx)
+	cancel()
 	if err != nil {
 		b.mu.Lock()
 		b.audit(audit.Entry{Kind: "worker_sweep_failed", Detail: map[string]any{"error": err.Error()}})

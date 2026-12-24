@@ -395,6 +395,11 @@ type Settings struct {
 	// Warnings are what `agentyard spec` warns of for it (read-only): its
 	// spec's and its start plan's, such as a login it can't use.
 	Warnings []string
+
+	// Was, for a save, is what the form held as it opened. A key the user
+	// left alone isn't written then: an edit of mesh.yaml made meanwhile,
+	// by hand or by another agentyard, stays.
+	Was *Settings `json:",omitempty"`
 }
 
 // Mount is a folder of the agent's machine shared into its sandbox: Path

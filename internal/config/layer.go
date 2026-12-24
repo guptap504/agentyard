@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 
@@ -504,8 +505,13 @@ func hostsField(get func(*Layer) *Opt[[]string]) func(*decoder, *yaml.Node, stri
 	}
 }
 
+// ValidHost says whether h can be a host in egress and ssh.hosts.
+func ValidHost(h string) bool { return validHost(h) }
+
 func validHost(h string) bool {
-	if h == "" || len(h) > 253 || strings.ContainsAny(h, "/:@ ") {
+	if h == "" || len(h) > 253 || h[0] == '-' || strings.ContainsFunc(h, func(r rune) bool {
+		return r <= ' ' || r == 0x7f || strings.ContainsRune(`/:@"'`+"`"+`\\,;|&<>(){}[]$!?#%=+^~`, r) || r > 0x7f && !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r)
+	}) {
 		return false
 	}
 	for _, label := range strings.Split(h, ".") {

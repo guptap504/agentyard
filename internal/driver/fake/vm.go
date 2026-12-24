@@ -27,6 +27,8 @@ type VM struct {
 	Fail map[string]error
 	// MachineErr makes every Machine fail (smolvm isn't installed).
 	MachineErr error
+	hangs      bool
+	asked      int // while it hung
 	// OnExec, if set, runs each Exec (without the lock) and is its result:
 	// a test plays what the command does in the VM.
 	OnExec func(name string, argv []string) error
@@ -84,8 +86,29 @@ func (v *VM) record(op, name string) error {
 	return nil
 }
 
-func (v *VM) Machine(_ context.Context, name string) (driver.Machine, error) {
+// Break has every Machine fail with err, or with none hang until its context
+// ends. Mend undoes it, and says how many hung.
+func (v *VM) Break(err error) {
 	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.MachineErr, v.hangs, v.asked = err, err == nil, 0
+}
+
+func (v *VM) Mend() int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.MachineErr, v.hangs = nil, false
+	return v.asked
+}
+
+func (v *VM) Machine(ctx context.Context, name string) (driver.Machine, error) {
+	v.mu.Lock()
+	if v.hangs {
+		v.asked++
+		v.mu.Unlock()
+		<-ctx.Done()
+		return driver.Machine{}, ctx.Err()
+	}
 	defer v.mu.Unlock()
 	if v.MachineErr != nil {
 		return driver.Machine{}, v.MachineErr

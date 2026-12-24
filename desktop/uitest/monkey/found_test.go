@@ -81,10 +81,11 @@ func TestLongChip(t *testing.T) {
 	r := rig(t, 900, 840, nil)
 	r.Click("Add a project")
 	r.Click("Access")
-	r.Fill("Allowed hosts", long)
+	host := strings.Repeat(strings.Repeat("w", 61)+".", 4) + "com" // as long as one may be: a longer one is refused
+	r.Fill("Allowed hosts", host)
 	r.Key(0, ui.KeyEnter)
 	r.Settle()
-	x, ok := r.Find("Remove " + long)
+	x, ok := r.Find("Remove " + host)
 	if !ok || x.X+x.W > 900 {
 		t.Errorf("the button to remove it is at %v", x)
 	}

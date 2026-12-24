@@ -48,13 +48,35 @@ type mesh struct {
 	core.Snapshot
 	links map[string][]link
 	pairs int
+	// Agents by kind: with five hundred, each row looking through them all
+	// is slow.
+	agents, orchestrators int
+}
+
+// more reports whether me may be linked with yet another agent.
+func (x *mesh) more(me string) bool {
+	left := x.agents - 1 - len(x.links[me])
+	if !orchestrator(&x.Snapshot, me) {
+		return left > 0
+	}
+	left -= x.orchestrators - 1 // two of them can't be linked
+	for _, l := range x.links[me] {
+		if orchestrator(&x.Snapshot, l.peer) {
+			left++ // unless mesh.yaml says so
+		}
+	}
+	return left > 0
 }
 
 func read(m core.Snapshot) mesh {
-	x := mesh{m, map[string][]link{}, 0}
+	x := mesh{Snapshot: m, links: map[string][]link{}}
 	known := map[string]map[string]way{}
 	for _, a := range app.Listed(m) {
 		known[a.Address] = map[string]way{}
+		x.agents++
+		if a.Kind == "orchestrator" {
+			x.orchestrators++
+		}
 	}
 	for a, bs := range m.Peers {
 		for _, b := range bs {
@@ -284,7 +306,7 @@ func add(a *app.App, m *ui.Memo[mesh], me string) {
 				orchestrator(&x.Snapshot, me) && y.Kind == "orchestrator" // two of them can't be linked
 		})
 	}
-	ui.Show(func() bool { return len(others()) > 0 }, func() {
+	ui.Show(func() bool { x := m.Get(); return x.more(me) }, func() {
 		who := app.OfAgent(a, me, func(x *core.Agent) string { return x.Name })
 		open, q := ui.NewSignal(false), ui.NewSignal("")
 		ui.Watch(open.Get, func(bool, bool) { q.Set("") })

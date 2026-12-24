@@ -57,6 +57,9 @@ func (d *daemon) stop() {
 					kit.Button(kit.Outline, kit.MD, nil, "Cancel", func() { a.StopAgentyard.Set(false) }).AutoFocus()
 					kit.Button(kit.Danger, kit.MD, nil, "Stop agentyard", d.stopNow)
 				case stopping, stopped:
+					if p == stopping { // it may hang
+						kit.Button(kit.Outline, kit.MD, nil, "Stop waiting", d.a.Core.StopWaiting)
+					}
 					kit.BusyButton(kit.Danger, kit.MD, nil, "Stopping", ui.NewSignal(true), nil)
 				case failed:
 					kit.Button(kit.Outline, kit.MD, nil, "Close", func() { a.StopAgentyard.Set(false) }).AutoFocus()

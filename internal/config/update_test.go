@@ -258,7 +258,7 @@ func TestUpdateProjectRefusals(t *testing.T) {
 				t.Errorf("a refused edit changed the file:\n%s", got)
 			}
 			entries, _ := os.ReadDir(filepath.Dir(path))
-			if len(entries) != 1 {
+			if len(entries) != 2 { // the file and its lock
 				t.Errorf("temp file left behind: %v", entries)
 			}
 		})

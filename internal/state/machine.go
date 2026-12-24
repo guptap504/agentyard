@@ -153,6 +153,38 @@ type Machine struct {
 // New returns a machine in the Unknown state.
 func New() *Machine { return &Machine{} }
 
+// Last is what the harness's hooks said last: what a daemon that ends in
+// order leaves the next one.
+type Last struct {
+	State      State     `json:"state"`
+	Since      time.Time `json:"since"`
+	Event      string    `json:"event,omitempty"`
+	Background int       `json:"background,omitempty"`
+	Session    string    `json:"session,omitempty"`
+}
+
+// Last is the hooks' last word, nil if there's none or it needn't hold
+// later: blocked, as you may answer with no hook to say so.
+func (m *Machine) Last() *Last {
+	if !m.seenHook || m.exited || m.phase != "" {
+		return nil
+	}
+	switch m.hook {
+	case Idle, Waiting, Working, Error:
+		return &Last{m.hook, m.hookSince, m.lastEvent, m.bg, m.sessionID}
+	}
+	return nil
+}
+
+// Restore takes the hooks up where l left them. It's for the caller to know
+// that none was missed since.
+func (m *Machine) Restore(l Last) {
+	if m.seenHook || m.exited || m.phase != "" {
+		return // it has heard newer
+	}
+	m.seenHook, m.hook, m.hookSince, m.lastEvent, m.bg, m.sessionID = true, l.State, l.Since, l.Event, l.Background, l.Session
+}
+
 // Apply feeds one signal into the machine. Signals should arrive in receive
 // order.
 func (m *Machine) Apply(sig Signal) {

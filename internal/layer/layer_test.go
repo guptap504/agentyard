@@ -119,3 +119,11 @@ func TestProfileHook(t *testing.T) {
 		t.Errorf("no layers: %q", got)
 	}
 }
+
+// Asked for each agent at each look at the mesh, the catalogue is kept.
+func TestCatalogueKept(t *testing.T) {
+	Known()
+	if n := testing.AllocsPerRun(10, func() { Has("go") }); n > 0 {
+		t.Errorf("%v allocations a lookup", n)
+	}
+}

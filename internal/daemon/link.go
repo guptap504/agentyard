@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/sshagent"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,6 +22,7 @@ import (
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/lasting"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
@@ -87,13 +87,11 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 	d.links.Store(mgr)
 	d.Broker.SetRemote(linkRemote{mgr})
 	sock := link.SocketPath(d.o.Dir)
-	_ = os.Remove(sock) // ours: we hold the pid lock
-	ln, err := net.Listen("unix", sock)
+	ln, err := lasting.Unix(sock) // ours: we hold the pid lock
 	if err != nil {
 		d.log.Error("links: the link socket: " + err.Error())
 		return func() {}
 	}
-	_ = os.Chmod(sock, 0o600)
 	lctx, cancel := context.WithCancel(ctx)
 	go mgr.Serve(lctx, ln)
 	go mgr.Run(lctx)
@@ -276,12 +274,14 @@ func (d *Daemon) TaskDetail(id string) (wire.Task, error) {
 
 // openRemote is agentyard open for an agent on another host: its daemon
 // opens the session there, on that host's Rex server.
-func (d *Daemon) openRemote(ctx context.Context, host, name string) (control.OpenResult, error) {
+func (d *Daemon) openRemote(ctx context.Context, host, name string, start bool) (control.OpenResult, error) {
 	var res control.OpenResult
-	if err := d.upRemote(ctx, host, name); err != nil {
-		return res, err
+	if start {
+		if err := d.upRemote(ctx, host, name); err != nil {
+			return res, err
+		}
 	}
-	if err := d.control(ctx, host, "open", control.AgentParams{Agent: name}, &res); err != nil {
+	if err := d.control(ctx, host, "open", control.AgentParams{Agent: name, Running: !start}, &res); err != nil || res.NotRunning {
 		return res, err
 	}
 	res.RemoteHost, res.Started = host, false // its start's progress is on its host
@@ -463,7 +463,7 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 			return nil, err
 		}
 		l.d.log.Info("links: "+host+" opens "+ap.Agent, "host", host)
-		res, err := l.d.Open(ctx, ap.Agent)
+		res, err := l.d.open(ctx, ap.Agent, !ap.Running)
 		if err == nil && res.RexServer == "" {
 			res.RexServer = l.d.rexEndpoint(ctx) // for its app to reach, over ssh
 		}

@@ -31,6 +31,20 @@ func AddProject(path, home, name, dir string) error {
 	return AddProjectEntry(path, home, name, dir, Entry{})
 }
 
+// SameFolder says whether two paths of this machine are one folder: written
+// the same, or by another case or a symlink.
+func SameFolder(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	x, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	y, err := os.Stat(b)
+	return err == nil && os.SameFile(x, y)
+}
+
 // Entry is what AddProjectEntry writes into a new project's entry besides
 // its path: list keys that add to the repo spec's (PLAN.md §8 "Spec
 // rules"), each with an optional comment ("# …" lines above the key, a
@@ -125,6 +139,40 @@ func entryText(name string, entry *yaml.Node) (string, error) {
 // empty Entry it writes the one-line "<name>: { path: … }"; otherwise a
 // block entry, inserted as text the same way.
 func AddProjectEntry(path, home, name, dir string, e Entry) error {
+	return lockedEdit(path, func() error { return addProjectEntry(path, home, name, dir, e) })
+}
+
+// AddPeeredProject is AddProjectEntry, with links both ways to peers: all of
+// it, or nothing when some of it can't be.
+func AddPeeredProject(path, home, name, dir string, e Entry, peers []string) error {
+	return batch(path, func() error {
+		if err := addProjectEntry(path, home, name, dir, e); err != nil {
+			return err
+		}
+		for _, p := range peers {
+			data, err := readEdited(path)
+			if err != nil {
+				return err
+			}
+			m, err := ParseMeshAt(path, data, home)
+			if err != nil {
+				return err
+			}
+			_, linked, err := m.orchestratorLink(name, p, false, true, func(orch, project string) (changed bool, err error) {
+				return changed, editMeshLocked(path, home, coordinate(orch, project, true, &changed))
+			})
+			if !linked {
+				_, err = editPeersLocked(path, home, name, p, false, true)
+			}
+			if err != nil {
+				return fmt.Errorf("nothing was added, since %s can't be peered with %s: %w", name, p, err)
+			}
+		}
+		return nil
+	})
+}
+
+func addProjectEntry(path, home, name, dir string, e Entry) error {
 	if err := ValidName(name); err != nil {
 		return err
 	}
@@ -136,7 +184,7 @@ func AddProjectEntry(path, home, name, dir string, e Entry) error {
 			return errors.New(why)
 		}
 		for _, p := range m.Projects {
-			if p.Host == "" && p.Path == dir {
+			if p.Host == "" && SameFolder(p.Path, dir) {
 				return fmt.Errorf("%s is already registered as %s", AbbrevPath(dir, home), p.Name)
 			}
 		}
@@ -156,7 +204,7 @@ func AddProjectEntry(path, home, name, dir string, e Entry) error {
 		}
 		return insertSectionText(data, "projects", fragment)
 	}
-	data, err := os.ReadFile(path)
+	data, err := readEdited(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		data = []byte("version: 1\nprojects:\n")
 		out, ok := projectLine(data, len(data), "  ", name, shown)
@@ -164,7 +212,7 @@ func AddProjectEntry(path, home, name, dir string, e Entry) error {
 			out, ok = insertText(data, len(data), "  ", fragment)
 		}
 		if ok {
-			return WriteFileAtomic(path, out)
+			return replaceMesh(path, nil, out)
 		}
 	}
 	if err == nil {
@@ -175,12 +223,12 @@ func AddProjectEntry(path, home, name, dir string, e Entry) error {
 			}
 			if out, ok := insert(data); ok {
 				if _, err := ParseMesh(file, out, home); err == nil {
-					return WriteFileAtomic(path, out)
+					return replaceMesh(path, data, out)
 				}
 			}
 		}
 	}
-	return editMesh(path, home, func(m *Mesh, root *yaml.Node) error {
+	return editMeshLocked(path, home, func(m *Mesh, root *yaml.Node) error {
 		if err := check(m); err != nil {
 			return err
 		}
@@ -246,6 +294,12 @@ func insertSectionText(data []byte, section, fragment string) ([]byte, bool) {
 	end := len(lines)            // insert after this many lines
 	if next > 0 {
 		end = next - 1
+	}
+	for i := sec.Content[0].Line; i < end; i++ {
+		// "..." or "---" ends the document: what follows it isn't read.
+		if l := strings.TrimRight(lines[i], " \t\r\n"); l == "..." || l == "---" || strings.HasPrefix(l, "--- ") || strings.HasPrefix(l, "... ") {
+			end = i
+		}
 	}
 	// Blank lines and unindented comments just before the next key belong
 	// to that key, not to this section.
@@ -339,10 +393,12 @@ func RemoveProject(path, home, name string) ([]string, error) {
 // editMesh loads the mesh file, refuses to edit an invalid one, applies fn
 // to its node tree, validates the result and writes it atomically.
 func editMesh(path, home string, fn func(m *Mesh, root *yaml.Node) error) error {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		data, err = []byte("version: 1\n"), nil
-	}
+	return lockedEdit(path, func() error { return editMeshLocked(path, home, fn) })
+}
+
+// editMeshLocked is editMesh inside a lockedEdit.
+func editMeshLocked(path, home string, fn func(m *Mesh, root *yaml.Node) error) error {
+	data, was, err := readMesh(path)
 	if err != nil {
 		return err
 	}
@@ -369,7 +425,7 @@ func editMesh(path, home string, fn func(m *Mesh, root *yaml.Node) error) error 
 	if _, err := ParseMesh(file, out, home); err != nil {
 		return fmt.Errorf("the edited config would be invalid, so %s was not changed:\n%w", file, err)
 	}
-	return WriteFileAtomic(path, out)
+	return replaceMesh(path, was, out)
 }
 
 // encodeDoc writes a node tree back out with two-space indentation.

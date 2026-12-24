@@ -17,7 +17,6 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"net"
 	"net/http"
 	"os"
 	"os/user"
@@ -44,6 +43,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/flock"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/lasting"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/logx"
 	"github.com/guptap504/agentyard/internal/macperm"
@@ -112,6 +112,25 @@ type Options struct {
 // PIDFile holds the running daemon's pid, under an flock.
 func PIDFile(dir string) string { return filepath.Join(dir, "agentyardd.pid") }
 
+// stoppedFile is there after agentyard down: someone stopped agentyard, so
+// nothing but them starts it again. A daemon's start takes it away.
+func stoppedFile(dir string) string { return filepath.Join(dir, "agentyardd.stopped") }
+
+// WasStopped reports whether the last daemon was stopped on purpose
+// (agentyard down, or the app's Stop agentyard), and none started since.
+func WasStopped(dir string) bool {
+	_, err := os.Lstat(stoppedFile(dir))
+	return err == nil
+}
+
+// AllStopped is WasStopped, with every agent known to be stopped too.
+func AllStopped(dir string) bool {
+	b, err := os.ReadFile(stoppedFile(dir))
+	return err == nil && string(b) == allStopped
+}
+
+const allStopped = "agentyard down: every agent stopped\n"
+
 // LogFile is where an autostarted daemon logs.
 func LogFile(dir string) string { return filepath.Join(dir, "agentyardd.log") }
 
@@ -134,6 +153,8 @@ type Daemon struct {
 	quit       context.CancelFunc
 	ctx        context.Context // the daemon's; ends at shutdown
 
+	storeErr *atomic.Pointer[string] // why the log and the tasks can't be written now (nil: they can)
+
 	mu           sync.Mutex
 	logins       map[string]time.Time // per harness: the projected host login's expiry
 	notice       string               // every harness's notice, joined
@@ -150,7 +171,9 @@ type Daemon struct {
 	// mesh.yaml as last loaded (reload.go).
 	meshMu     sync.Mutex
 	meshStamp  fileStamp
+	meshBad    bool // the file meshStamp is of doesn't parse
 	meshErr    string
+	meshGone   time.Time // when it was first seen missing or empty
 	meshLoaded time.Time
 	refreshed  time.Time // the last Broker.Refresh (repo specs)
 
@@ -184,9 +207,10 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	defer unlock()
+	_ = os.Remove(stoppedFile(o.Dir))
 
 	meshFile := config.MeshFile(o.Dir)
-	stamp, _ := stampOf(meshFile)
+	stamp, _, _ := stampOf(meshFile)
 	mesh, err := config.LoadMesh(meshFile, o.UserHome)
 	if err != nil {
 		return err
@@ -210,12 +234,26 @@ func Run(ctx context.Context, o Options) error {
 		return fmt.Errorf("guest binary: %w", err)
 	}
 
-	db, err := audit.Open(AuditFile(o.Dir))
+	db, aside, err := audit.OpenOrSetAside(AuditFile(o.Dir))
 	if err != nil {
 		return err
 	}
 	defer db.Close()
+	if aside != "" {
+		lg.Error("the log and the tasks were in a damaged database: set it aside and began a new one", "damaged", aside)
+	}
 	q := audit.NewQueue(db)
+	var storeErr atomic.Pointer[string]
+	q.OnError(func(err error) {
+		if err != nil {
+			why := err.Error()
+			storeErr.Store(&why)
+			lg.Error("can't write the log and the tasks' state: trying again until it goes", "error", err.Error())
+		} else {
+			storeErr.Store(nil)
+			lg.Info("writing the log and the tasks' state again")
+		}
+	})
 	defer q.Close()
 
 	vm := smolvm.New(o.Dir)
@@ -279,7 +317,7 @@ func Run(ctx context.Context, o Options) error {
 	if sup != nil {
 		sup.App = macApp
 	}
-	d = &Daemon{macApp: macApp, own: own, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
+	d = &Daemon{storeErr: &storeErr, macApp: macApp, own: own, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
 	// The one writer of every harness's config (its adapter merges).
 	writer := &render.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Sources: srcs}}
 	// What a VM's harness asks of a host it can't reach (guestanswers.go).
@@ -478,12 +516,10 @@ func Run(ctx context.Context, o Options) error {
 	defer stopLog()
 
 	sock := control.SocketPath(o.Dir)
-	_ = os.Remove(sock) // ours: we hold the pid lock
-	ln, err := net.Listen("unix", sock)
+	ln, err := lasting.Unix(sock) // ours: we hold the pid lock
 	if err != nil {
 		return fmt.Errorf("control socket: %w", err)
 	}
-	_ = os.Chmod(sock, 0o600)
 	defer os.Remove(sock)
 	go control.Serve(ctx, ln, d)
 	defer d.startLinks(ctx, db)() // hosts: in mesh.yaml (link.go)
@@ -929,7 +965,17 @@ func (d *Daemon) Info() control.DaemonInfo {
 	rexInfo := d.RexInfo()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.rexAddr, RexServer: rexInfo, Login: d.logins[harness.DefaultName()], Logins: d.otherLogins(), Reused: d.reused(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, RepoError: meshErr != "" && !ofMesh, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
+	return control.DaemonInfo{PID: os.Getpid(), StoreError: d.storeError(), Started: d.started, Rex: d.rexAddr, RexServer: rexInfo, Login: d.logins[harness.DefaultName()], Logins: d.otherLogins(), Reused: d.reused(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, RepoError: meshErr != "" && !ofMesh, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
+}
+
+func (d *Daemon) storeError() string {
+	if d.storeErr == nil {
+		return ""
+	}
+	if why := d.storeErr.Load(); why != nil {
+		return *why
+	}
+	return ""
 }
 
 // ResetAgent forgets the agent's tasks before `agentyard reset` wipes its
@@ -1020,6 +1066,13 @@ func (d *Daemon) Up(ctx context.Context, agents []string) (map[string]string, er
 // daemon.
 func (d *Daemon) Down(ctx context.Context) (map[string]string, error) {
 	out := map[string]string{}
+	// First, as what follows may take long, and be cut short.
+	mark := func(s string) {
+		if err := os.WriteFile(stoppedFile(d.o.Dir), []byte(s), 0o600); err != nil {
+			d.log.Warn("can't note that agentyard was stopped", "error", err.Error())
+		}
+	}
+	mark("agentyard down\n")
 	live, _ := d.Live(ctx)
 	for _, addr := range d.Agents() {
 		if live[addr].State == state.Stopped {
@@ -1031,6 +1084,7 @@ func (d *Daemon) Down(ctx context.Context) (map[string]string, error) {
 	err := d.Broker.Down()
 	if err == nil {
 		d.downAll.Store(true)
+		mark(allStopped)
 	}
 	d.log.Info("down", "agents", out)
 	go func() { time.Sleep(200 * time.Millisecond); d.quit() }() // after the answer
@@ -1146,17 +1200,30 @@ func (d *Daemon) Tabs(ctx context.Context, p control.TabsParams) (any, error) {
 // the spec's other windows that the session lacks. A start that fails
 // fails the open (it is retried in the background).
 func (d *Daemon) Open(ctx context.Context, agent string) (control.OpenResult, error) {
+	return d.open(ctx, agent, true)
+}
+
+// OpenRunning is Open for whoever only follows an agent, as an app's page
+// does by itself: one that's stopped stays stopped (OpenResult.NotRunning).
+func (d *Daemon) OpenRunning(ctx context.Context, agent string) (control.OpenResult, error) {
+	return d.open(ctx, agent, false)
+}
+
+func (d *Daemon) open(ctx context.Context, agent string, start bool) (control.OpenResult, error) {
 	if host, name, ok := d.remoteAgent(agent); ok {
-		return d.openRemote(ctx, host, name) // its host's daemon opens it there (link.go)
+		return d.openRemote(ctx, host, name, start) // its host's daemon opens it there (link.go)
 	}
 	s, err := d.specOf(agent)
 	if err != nil {
 		return control.OpenResult{}, err
 	}
 	started := false
+	if !start && d.stateOf(ctx, agent) == state.Stopped {
+		return control.OpenResult{NotRunning: true}, nil
+	}
 	n0, _, _ := d.SpawnAttempt(agent)
 	d.Broker.Touch(agent, "open") // a person asked for it: idle_timeout no longer stops it
-	if d.stateOf(ctx, agent) == state.Stopped {
+	if start && d.stateOf(ctx, agent) == state.Stopped {
 		if err := d.Broker.UpFor(agent, progress.OpOpen); err != nil {
 			return control.OpenResult{}, err
 		}
@@ -1185,6 +1252,9 @@ func (d *Daemon) Open(ctx context.Context, agent string) (control.OpenResult, er
 		}
 		if n, spawning, failure := d.SpawnAttempt(agent); started && n > n0 && !spawning && failure != "" {
 			return control.OpenResult{}, fmt.Errorf("%s: %s (%s)", agent, failure, d.RetryText(agent))
+		}
+		if !start && d.stateOf(ctx, agent) == state.Stopped {
+			return control.OpenResult{NotRunning: true}, nil
 		}
 		if time.Now().After(deadline) {
 			return control.OpenResult{}, errors.New(agent + " didn't start within 5 minutes; see agentyard log --agent " + agent)

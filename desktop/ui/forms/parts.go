@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/progress"
 )
 
@@ -97,8 +98,8 @@ func (c card) show(choice *ui.Signal[string]) {
 }
 
 // section is kit.Section with an amber outline while it needs an answer.
-func section(ic *ui.SVG, title, hint string, asks func() bool, fn func()) {
-	ui.Column().Style(kit.Wide, s.Radius(12), s.Dynamic(func() s.Attr {
+func section(ic *ui.SVG, title, hint string, asks func() bool, fn func()) ui.Element {
+	return ui.Column().Style(kit.Wide, s.Radius(12), s.Dynamic(func() s.Attr {
 		if asks != nil && asks() {
 			return s.Of(s.Padding(8), s.Margin(0, -8), s.Width(s.Auto), s.BorderWidth(1), s.BorderColor(s.Hex("#f59e0b80")), s.Background(s.Hex("#f59e0b0d")))
 		}
@@ -294,7 +295,7 @@ func durationProblem(t string) string {
 }
 
 func hostProblem(t string) string {
-	if strings.ContainsAny(t, "/") {
+	if !config.ValidHost(t) {
 		return t + ": a host name only, such as github.com (no scheme or path)."
 	}
 	return ""

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/sshexec"
@@ -351,6 +352,9 @@ func (c *execConn) Why() string {
 	case -1:
 		return ""
 	}
+	if code == 0 && last == "" {
+		return "" // nothing to add
+	}
 	if last != "" {
 		return fmt.Sprintf("the link command on %s exited %d: %s", c.host, code, last)
 	}
@@ -387,9 +391,20 @@ func (t *tailBuf) lastLine() string {
 	lines := bytes.Split(bytes.TrimSpace(t.b), []byte("\n"))
 	for _, line := range slices.Backward(lines) {
 		l := strings.TrimSpace(string(line))
-		if l != "" && !strings.Contains(l, "BSM audit") {
-			return l
+		if l == "" || strings.Contains(l, "BSM audit") {
+			continue
 		}
+		// To show: without what drives a terminal, and not a page of it.
+		r := []rune(strings.Map(func(r rune) rune {
+			if !unicode.IsPrint(r) {
+				return -1
+			}
+			return r
+		}, l))
+		if len(r) > 300 {
+			return string(r[:300]) + "…"
+		}
+		return string(r)
 	}
 	return ""
 }

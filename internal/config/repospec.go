@@ -6,8 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/guptap504/agentyard/internal/projectfs"
 	"go.yaml.in/yaml/v3"
+
+	"github.com/guptap504/agentyard/internal/projectfs"
 )
 
 // RepoSpec is a project's checked-in agent spec, <project>/.agentyard.yaml.

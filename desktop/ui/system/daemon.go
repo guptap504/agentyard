@@ -83,7 +83,7 @@ func (d *daemon) foot() {
 		kit.BusyButton(kit.Outline, kit.XS, icon.RotateCw, label, d.restart.Busy, d.again).Style(s.AlignSelf(s.Start), s.Margin(4, 0, 0, 0))
 	}
 
-	box(func() bool { return snap().DaemonOlder }, kit.Warn, "The daemon is an older agentyard", func() {
+	box(func() bool { return snap().DaemonOlder }, kit.Warn, "The daemon is another version of agentyard", func() {
 		ui.Text("It may not understand what this app writes. Restarting it keeps agents running.").Style(s.Opacity(0.9))
 		ui.DynamicOn(d.restart.Err.Get, func(why string) {
 			if why != "" {
@@ -107,6 +107,25 @@ func (d *daemon) foot() {
 	box(func() bool { return meshError() != "" && repoError() }, kit.Warn, "An agent's settings didn't load", func() {
 		text(meshError, 8)
 		ui.Text("Your mesh.yaml is fine: a project's own .agentyard.yaml may not be.").Style(s.Opacity(0.7))
+	})
+	box(func() bool {
+		m := snap()
+		return a.Loaded.Get() && m.Daemon == nil && !m.DaemonStarting && m.DaemonStartError == "" && m.Error == ""
+	}, kit.Neutral, "agentyard is stopped", func() {
+		ui.Text("It stays so until you start it. That starts no agents: their tasks wait for them.").Style(s.Opacity(0.9))
+		kit.BusyButton(kit.Outline, kit.XS, icon.Play, "Start agentyard", d.restart.Busy, func() {
+			d.restart.Run(a.Core.StartDaemon, nil)
+		}).Style(s.AlignSelf(s.Start), s.Margin(4, 0, 0, 0))
+	})
+	storeError := func() string {
+		if x := snap().Daemon; x != nil {
+			return x.StoreError
+		}
+		return ""
+	}
+	box(func() bool { return storeError() != "" }, kit.Bad, "Tasks and the log can't be saved", func() {
+		text(storeError, 6)
+		ui.Text("The daemon keeps them in memory and tries again. Make room on the disk, and don't restart the daemon before this goes.").Style(s.Opacity(0.7))
 	})
 	box(func() bool { return snap().DaemonStartError != "" }, kit.Bad, "The daemon didn't start", func() {
 		text(func() string {

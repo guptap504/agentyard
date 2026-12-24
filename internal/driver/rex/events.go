@@ -545,7 +545,7 @@ func (r execRunner) Stream(ctx context.Context, args []string) (io.ReadCloser, f
 	// rex events prints nothing until an event arrives, so a refused
 	// connection shows only as an early exit. Give it a moment to fail.
 	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	go func() { exited <- proc.WaitTied(cmd) }()
 	select {
 	case err := <-exited:
 		pr.Close()

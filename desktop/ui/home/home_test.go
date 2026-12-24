@@ -1,6 +1,7 @@
 package home_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/guptap504/agentyard/desktop/core/coretest"
@@ -64,4 +65,13 @@ func TestWithoutIsolation(t *testing.T) {
 	r.Shots("home-unisolated")
 	r.Click("Check again")
 	r.Called("Recheck")
+}
+
+// With no answer from a daemon, nobody knows which agents run: none is said to.
+func TestCountsNothingUnknown(t *testing.T) {
+	m := coretest.Sample()
+	m.Snap.Daemon = nil
+	r := uitest.New(t, uitest.Options{Mesh: m, Before: func(r *uitest.Rig) { r.Daemon.Fail("Snapshot", errors.New("something else answers")) }})
+	r.Has("8 agents", "something else answers")
+	r.Hasnt("of 8 running")
 }

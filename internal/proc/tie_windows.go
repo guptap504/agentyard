@@ -8,10 +8,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// StartTied starts a child that ends with this process, however that ends:
-// for one that only serves it, as rex events does the daemon. Windows leaves
-// a child running, and one with nothing to write never finds out.
-func StartTied(cmd *exec.Cmd) error {
+// startTied: Windows leaves a child running, and one with nothing to write
+// never finds out, so it goes in a job that ends with this process.
+func startTied(cmd *exec.Cmd) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}

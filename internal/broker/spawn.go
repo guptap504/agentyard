@@ -179,6 +179,20 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 	if s, ok, err = b.resolveStart(a); err != nil {
 		return
 	}
+	if s.Kind == spec.KindProject {
+		if fi, serr := os.Stat(s.Path); serr != nil || !fi.IsDir() {
+			at := config.AbbrevPath(s.Path, b.cfg.UserHome)
+			switch {
+			case serr == nil:
+				err = fmt.Errorf("its project folder %s is a file now", at)
+			case errors.Is(serr, os.ErrNotExist):
+				err = fmt.Errorf("its project folder %s isn't there: bring it back, or change path: in mesh.yaml", at)
+			default:
+				err = fmt.Errorf("its project folder %s can't be read: %w", at, serr)
+			}
+			return
+		}
+	}
 	b.mu.Lock()
 	owner := b.ownerOf(a)
 	b.mu.Unlock()
@@ -227,13 +241,6 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 		return
 	}
 	if p.Isolation == spec.IsolationNone {
-		if s.Kind == spec.KindProject {
-			// Else the harness's own start fails on it, without saying so.
-			if fi, serr := os.Stat(s.Path); serr != nil || !fi.IsDir() {
-				err = fmt.Errorf("its project folder %s is missing", config.AbbrevPath(s.Path, b.cfg.UserHome))
-				return
-			}
-		}
 		// No sandbox here: nothing to build or start, and nothing contains
 		// the agent. Each start says so.
 		rep.Skip(progress.StepTemplate, "no template: without isolation the agent uses this machine's own tools", nil)

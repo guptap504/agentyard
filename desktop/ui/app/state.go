@@ -52,6 +52,7 @@ type Open struct {
 	Panes   []Pane        // the panes open, remembered across starts
 	Pane    Pane          // the pane on screen instead of the window, "" none
 	Opening bool          // its session is being opened, which may start it
+	asking  bool          // whether it may start is being asked (Ask)
 	Error   string        // why opening it failed
 	State   wire.TabState // its tabs' programs, progress, bells and ports
 	Unsaved int           // files open in its editor with unsaved changes
@@ -304,6 +305,34 @@ func (a *App) Attention() {
 func (a *App) Open(agent string) { a.open(agent, "") }
 
 func (a *App) open(agent, window string) {
+	if o := a.PeekTabs(agent); o.Opening || o.asking {
+		return
+	}
+	if x := a.PeekAgent(agent); x != nil && x.Running {
+		a.openNow(agent, window) // it starts nothing
+		return
+	}
+	a.mayStart(agent, false, func() { a.openNow(agent, window) }, func(err error) {
+		a.set(agent, func(o *Open) { o.Error = err.Error() })
+	})
+}
+
+// mayStart runs then once the user has answered what agent's repo spec asks
+// for, if it asks for anything new, unless they cancel.
+func (a *App) mayStart(agent string, restart bool, then func(), failed func(error)) {
+	a.set(agent, func(o *Open) { o.asking, o.Error = true, "" })
+	a.Ask(agent, restart, func(start bool, err error) {
+		a.set(agent, func(o *Open) { o.asking = false })
+		switch {
+		case err != nil:
+			failed(err)
+		case start:
+			then()
+		}
+	})
+}
+
+func (a *App) openNow(agent, window string) {
 	if a.PeekTabs(agent).Opening {
 		return
 	}
@@ -345,6 +374,13 @@ func (a *App) forget(agent string) {
 
 // Restart restarts an agent and opens its session again if it was open.
 func (a *App) Restart(agent string) {
+	if a.PeekTabs(agent).asking {
+		return
+	}
+	a.mayStart(agent, true, func() { a.restart(agent) }, func(err error) { a.Fail("Restarting "+agent, err) })
+}
+
+func (a *App) restart(agent string) {
 	was := a.PeekTabs(agent).Windows != nil
 	a.forget(agent)
 	a.set(agent, func(o *Open) { o.Opening, o.Error = true, "" })
@@ -450,6 +486,17 @@ func (a *App) WindowAt(i int) {
 // agent's session first.
 func (a *App) NewShell(agent string) {
 	a.ShowAgent(agent)
+	if x := a.PeekAgent(agent); x != nil && !x.Running {
+		if a.PeekTabs(agent).asking {
+			return
+		}
+		a.mayStart(agent, false, func() { a.newShell(agent) }, func(err error) { a.Fail("Opening a shell in "+agent, err) })
+		return
+	}
+	a.newShell(agent)
+}
+
+func (a *App) newShell(agent string) {
 	Go(a, func() (core.Window, error) {
 		if a.Core != nil && !slices.Contains(a.Core.OpenAgents(), agent) {
 			if _, err := a.Core.Open(agent); err != nil {

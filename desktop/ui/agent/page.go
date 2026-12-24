@@ -63,7 +63,10 @@ func (v *view) page(agent string) {
 						kit.Art("resting", 96).Style(s.Margin(0, 0, 24, 0))
 					})
 					v.who(agent)
-					ui.Show(func() bool { return !busy() }, func() { v.whyNot(agent) })
+					ui.Show(func() bool { return !busy() }, func() {
+						v.whyNot(agent)
+						v.heldNote(agent)
+					})
 					ui.DynamicOn(now, func(p phase) {
 						if p == starting || p == opening {
 							return
@@ -216,6 +219,7 @@ func elsewhere(x *core.Agent) string {
 // the same VM; a new VM only when its template or VM settings changed, which
 // ends what runs in it, so that's spelt out.
 func (v *view) strip(agent string) {
+	v.heldStrip(agent)
 	type change struct{ what, vm, harness string }
 	ui.DynamicOn(app.OfAgent(v.a, agent, func(x *core.Agent) change {
 		if x.Stale == nil || !*x.Stale || !x.Running {

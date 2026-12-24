@@ -48,9 +48,7 @@ func view(a *app.App) {
 				ui.Show(func() bool {
 					return slices.ContainsFunc(a.Snap.Get().Agents, func(x core.Agent) bool { return x.Lifecycle == "resident" && !x.Running })
 				}, func() {
-					kit.Button(kit.Outline, kit.MD, icon.Play, "Start the resident agents", func() {
-						a.Act("Starting the resident agents", func() error { _, err := a.Core.Start(); return err })
-					}).Style(s.AlignSelf(s.Start))
+					kit.Button(kit.Outline, kit.MD, icon.Play, "Start the resident agents", a.StartResidents).Style(s.AlignSelf(s.Start))
 				})
 				ui.Show(func() bool { return !empty() && machine.Loaded() && machine.Get().Default == "none" }, func() { forms.Containment(a, machine) })
 				worthKnowing(a)

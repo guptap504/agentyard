@@ -1,5 +1,5 @@
 #!/bin/bash
-# test-build.sh DIR: what test.sh needs, made in DIR, an empty folder: the
+# test-build.sh DIR: what a try of the updates needs, made in DIR, an empty folder: the
 # AppImage of a 9.0.0 that looks for updates on this computer
 # (http://127.0.0.1:8765), the updates 9.0.1 and 9.0.2, and 9.0.1's
 # AppImage. They are signed with a key made here and thrown away, and look

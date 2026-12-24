@@ -481,6 +481,9 @@ func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile 
 	}
 }
 
+// heldEnds is how long a daemon without a socket has to end by itself.
+var heldEnds = 5 * time.Second
+
 // heldDaemon is daemon.Held: the tests replace it.
 var heldDaemon = daemon.Held
 
@@ -684,6 +687,18 @@ func (env Env) restartDaemon(ctx context.Context) (int, error) {
 		if pid, _ = strconv.Atoi(strings.TrimSpace(string(b))); pid > 0 {
 			if err := terminate(pid); err != nil {
 				return 0, fmt.Errorf("stopping the daemon (pid %d): %w", pid, err)
+			}
+			// One that hangs in its start doesn't end by itself.
+			for end := time.Now().Add(heldEnds); heldDaemon(env.dir()); time.Sleep(50 * time.Millisecond) {
+				if ctx.Err() != nil {
+					return 0, ctx.Err()
+				}
+				if time.Now().After(end) {
+					if p, err := os.FindProcess(pid); err == nil {
+						p.Kill()
+					}
+					break
+				}
 			}
 		}
 	}

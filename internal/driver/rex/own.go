@@ -145,7 +145,12 @@ func (o *Own) Ensure(ctx context.Context) (bool, error) {
 		if o.stateDir != "" {
 			args = append(args, "--state-dir", o.stateDir, "--config", o.config)
 		}
-		out, err := o.d.run.Run(ctx, args, nil)
+		sctx, cancel := context.WithTimeoutCause(ctx, startTimeout, fmt.Errorf("it didn't finish in %s", startTimeout))
+		out, err := o.d.run.Run(sctx, args, nil)
+		if why := context.Cause(sctx); err != nil && why != nil {
+			err = why
+		}
+		cancel()
 		if err != nil {
 			err = fmt.Errorf("starting the Rex server at %s (rex server start): %w", o.d.server, err)
 			o.down(err)
@@ -334,8 +339,13 @@ type ownStatus struct {
 }
 
 func (o *Own) status(ctx context.Context) (ownStatus, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, statusTimeout, fmt.Errorf("rex didn't answer in %s", statusTimeout))
+	defer cancel()
 	var st ownStatus
 	err := o.d.call(ctx, "server.status", map[string]any{}, &st)
+	if why := context.Cause(ctx); err != nil && why != nil {
+		err = why
+	}
 	return st, err
 }
 
@@ -452,6 +462,14 @@ func (o *Own) Stop(ctx context.Context, ifIdle bool) error {
 	}
 	return err
 }
+
+// startTimeout is how long rex server start may take; a daemon that starts
+// is waited for a little longer.
+var startTimeout = 15 * time.Second
+
+// statusTimeout is how long rex may take to say how its server is, so that
+// a rex that hangs keeps no daemon from starting, or ending.
+var statusTimeout = 20 * time.Second
 
 // ErrInUse: the server holds sessions or clients, so an idle-only stop
 // left it running.

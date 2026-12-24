@@ -9,9 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -447,5 +449,40 @@ func TestRestartStuckNotADaemon(t *testing.T) {
 		if _, err := env.restartDaemon(context.Background()); err == nil || !strings.Contains(err.Error(), "isn't an agentyard daemon") {
 			t.Errorf("%v: %v", why, err)
 		}
+	}
+}
+
+// A daemon that hangs in its start (it holds the lock, has no socket and
+// doesn't mind a SIGTERM) is ended by a restart.
+func TestRestartHeldInItsStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no SIGTERM")
+	}
+	cmd := exec.Command("/bin/sh", "-c", "trap '' TERM; echo ready; while :; do sleep 0.05; done")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	out.Read(make([]byte, 6))
+	var gone atomic.Bool
+	go func() { cmd.Wait(); gone.Store(true) }()
+	was, ends := heldDaemon, heldEnds
+	heldDaemon, heldEnds = func(string) bool { return !gone.Load() }, 200*time.Millisecond
+	defer func() { heldDaemon, heldEnds = was, ends }()
+	env := testEnv(t, t.TempDir(), t.TempDir(), func(context.Context, string) (registry.Source, error) { return nil, registry.ErrNoDaemon })
+	env.StartDaemon = func(context.Context, string, string) error { return nil }
+	os.WriteFile(filepath.Join(env.dir(), "agentyardd.pid"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
+	if pid, err := env.restartDaemon(context.Background()); err != nil || pid != cmd.Process.Pid {
+		t.Errorf("pid %d, %v", pid, err)
+	}
+	for i := 0; !gone.Load() && i < 100; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !gone.Load() {
+		cmd.Process.Kill()
+		t.Error("it still runs")
 	}
 }

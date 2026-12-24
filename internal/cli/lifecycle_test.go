@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/guptap504/agentyard/internal/buildid"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -427,11 +428,12 @@ func TestStartDaemonWaitsForAHeldDaemon(t *testing.T) {
 	}
 }
 
-type stuckSource struct{ registry.Source }
-
-func (stuckSource) Status(context.Context) (control.Status, error) {
-	return control.Status{}, control.ErrStuck
+type stuckSource struct {
+	registry.Source
+	err error
 }
+
+func (s stuckSource) Status(context.Context) (control.Status, error) { return control.Status{}, s.err }
 
 // A restart ends no process by a pid file that no daemon holds: its number
 // may be another's by now.
@@ -439,9 +441,11 @@ func TestRestartStuckNotADaemon(t *testing.T) {
 	was := heldDaemon
 	heldDaemon = func(string) bool { return false }
 	defer func() { heldDaemon = was }()
-	env := testEnv(t, t.TempDir(), t.TempDir(), func(context.Context, string) (registry.Source, error) { return stuckSource{}, nil })
-	os.WriteFile(filepath.Join(env.dir(), "agentyardd.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
-	if _, err := env.restartDaemon(context.Background()); err == nil || !strings.Contains(err.Error(), "isn't an agentyard daemon") {
-		t.Error(err)
+	for _, why := range []error{control.ErrStuck, control.ErrStranger, io.EOF} {
+		env := testEnv(t, t.TempDir(), t.TempDir(), func(context.Context, string) (registry.Source, error) { return stuckSource{err: why}, nil })
+		os.WriteFile(filepath.Join(env.dir(), "agentyardd.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
+		if _, err := env.restartDaemon(context.Background()); err == nil || !strings.Contains(err.Error(), "isn't an agentyard daemon") {
+			t.Errorf("%v: %v", why, err)
+		}
 	}
 }

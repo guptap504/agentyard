@@ -8,6 +8,7 @@ import (
 	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/macperm"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -639,12 +640,12 @@ func (env Env) restartDaemon(ctx context.Context) (int, error) {
 		stuck := false
 		if st, ok := src.(statuser); ok {
 			s, err := st.Status(ctx)
-			if stuck = errors.Is(err, control.ErrStuck); err == nil && s.Daemon != nil {
+			if stuck = errors.Is(err, control.ErrStuck) || errors.Is(err, control.ErrStranger) || errors.Is(err, io.EOF); err == nil && s.Daemon != nil {
 				pid = s.Daemon.PID
 			}
 		}
 		if stuck && !heldDaemon(env.dir()) { // its pid file may be of another process by now
-			return 0, fmt.Errorf("something that isn't an agentyard daemon has %s: end it, then try again", control.SocketPath(env.dir()))
+			return 0, fmt.Errorf("something that isn't an agentyard daemon has %s: end it (lsof with that path names it) or remove that file, then try again", control.SocketPath(env.dir()))
 		}
 		if pid == 0 { // an older daemon without details: its pid file
 			b, _ := os.ReadFile(filepath.Join(env.dir(), "agentyardd.pid"))

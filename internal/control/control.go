@@ -809,6 +809,9 @@ func (c *Client) conn(ctx context.Context) (net.Conn, error) {
 // hung.
 var ErrStuck = errors.New("the agentyard daemon runs but doesn't answer: agentyard daemon restart (agents keep running)")
 
+// ErrStranger is a socket where something else than a daemon answers.
+var ErrStranger = errors.New("something that isn't an agentyard daemon answers at its socket")
+
 // A daemon answers status at once. One that doesn't in answerIn is stuck;
 // a longer request asks for it every probeEvery.
 const answerIn, probeEvery = 8 * time.Second, 10 * time.Second
@@ -867,6 +870,12 @@ func (c *Client) request(ctx context.Context, method string, params, result any)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if _, ok := errors.AsType[*wire.LineError](err); ok {
+				return fmt.Errorf("%w (%s)", ErrStranger, SocketPath(c.dir))
+			}
+			if errors.Is(err, io.EOF) {
+				return fmt.Errorf("the agentyard daemon ended before it answered: try again, or agentyard daemon restart (%s: %w)", method, err)
+			}
 			return fmt.Errorf("control: %s: %w", method, err)
 		}
 		if !m.IsResponse() {
@@ -878,7 +887,10 @@ func (c *Client) request(ctx context.Context, method string, params, result any)
 		if result == nil {
 			return nil
 		}
-		return m.DecodeResult(result)
+		if err := m.DecodeResult(result); err != nil {
+			return fmt.Errorf("the agentyard daemon's answer to %s isn't one this version knows: agentyard daemon restart (%w)", method, err)
+		}
+		return nil
 	}
 }
 

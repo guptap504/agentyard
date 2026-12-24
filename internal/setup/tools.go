@@ -2,9 +2,11 @@ package setup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -321,12 +323,12 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 		// -WindowStyle Hidden: see internal/proc.)
 		ps := "$ProgressPreference = 'SilentlyContinue'; " + h.WinScript + h.Version
 		if _, err := o.Run(ctx, "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps); err != nil {
-			return nil, fmt.Errorf(failed, err)
+			return nil, fmt.Errorf(failed, said(err))
 		}
 	} else {
 		rep.Start(step, "installing "+in.Label+" "+h.Version+" with "+h.Via+", as you, into "+into, nil)
 		if _, err := o.Run(ctx, "sh", "-c", h.Script, "install-"+in.Binary, h.Version); err != nil {
-			return nil, fmt.Errorf(failed, err)
+			return nil, fmt.Errorf(failed, said(err))
 		}
 	}
 	stop()
@@ -343,6 +345,24 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 	}
 	rep.OK(step, in.Label+" "+v+" installed in "+into+"; "+signIn, map[string]any{"path": local})
 	return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: installedByAgentyard}, nil
+}
+
+// said is a failed installer's error with its last words, which say why:
+// "exit status 1" alone helps nobody.
+func said(err error) error {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return err
+	}
+	lines := strings.Split(strings.TrimSpace(string(ee.Stderr)), "\n")
+	last := strings.TrimSpace(lines[len(lines)-1])
+	if last == "" {
+		return err
+	}
+	if r := []rune(last); len(r) > 300 {
+		last = string(r[:300]) + "…"
+	}
+	return fmt.Errorf("%w: %s", err, last)
 }
 
 // versionWord is the version a --version line names: its first word that

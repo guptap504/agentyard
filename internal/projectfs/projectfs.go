@@ -333,7 +333,11 @@ func (f *FS) Read(rel string) (File, error) {
 		return File{}, err
 	}
 	defer root.Close()
-	fh, err := root.Open(real)
+	// Opening a named pipe would wait for its writer, for ever.
+	if fi, err := root.Stat(real); err == nil && !fi.IsDir() && !fi.Mode().IsRegular() {
+		return File{}, fmt.Errorf("%s isn't a regular file", shown)
+	}
+	fh, err := root.OpenFile(real, os.O_RDONLY|nonblock, 0) // it may have become one since
 	if err != nil {
 		return File{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
 	}

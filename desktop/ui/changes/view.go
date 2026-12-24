@@ -583,7 +583,7 @@ func (r *repo) diffView(sel selection, open func(string)) {
 		})
 		ui.DynamicOn(r.shape, func(sh shape) {
 			if sh.reading || sh.message != "" {
-				ui.Watch(func() bool { return true }, func(_, _ bool) { state.Set(nil) })
+				r.a.Post(func() { state.Set(nil) })
 			}
 			if sh.reading {
 				ui.Show(func() bool { return r.diff.Err.Get() == "" }, func() {
@@ -612,7 +612,11 @@ func (r *repo) texts(sel selection, sh shape, state *ui.Signal[*editor.DiffState
 		d.Layout = editor.DiffUnified
 	}
 	r.shown = d
-	ui.Watch(func() bool { return true }, func(_, _ bool) { state.Set(d) })
+	r.a.Post(func() {
+		if r.shown == d { // not gone meanwhile
+			state.Set(d)
+		}
+	})
 	ui.OnCleanup(func() { r.shown = nil })
 	n := 0
 	ui.Watch(func() int { r.diff.Value.Get(); n++; return n }, func(_, _ int) {

@@ -350,8 +350,11 @@ func (v *view) compose() {
 		}
 		return first
 	}
-	ui.Watch(want, func(to, _ string) { a.Post(func() { v.to.Set(to) }) })
-	a.Post(func() { v.to.Set(ui.Untrack(want)) })
+	// As it is by then: two choices waiting, each set in turn, would each ask
+	// for the other again, without end.
+	set := func() { v.to.Set(ui.Untrack(want)) }
+	ui.Watch(want, func(string, string) { a.Post(set) })
+	a.Post(set)
 
 	can := func() bool { return v.to.Get() != "" && strings.TrimSpace(v.draft.Get()) != "" && !v.send.Busy.Get() }
 	send := func() {

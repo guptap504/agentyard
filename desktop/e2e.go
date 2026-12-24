@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/apptest"
 	_ "github.com/egoist/mygo/plugins/automation" // never in a release: it lets another process drive the app
 	"github.com/guptap504/agentyard/desktop/native"
 )
@@ -20,4 +21,10 @@ func init() {
 	}
 	quiet, native.Quiet = true, true
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
+	if os.Getenv("AGENTYARD_E2E_DESKTOP") == "fake" {
+		// Windows, menus, dialogs, links, the clipboard and notifications of
+		// MyGo's fake desktop: nothing of the app reaches the user's. For
+		// tests that click everything. A dialog is cancelled.
+		apptest.Install()
+	}
 }

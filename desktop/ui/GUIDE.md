@@ -55,6 +55,12 @@ r.Shots("restart")                 // AGENTYARD_SHOTS=<folder>: light and dark. 
 - `uitest.New` fails a test that reads a signal outside a binding or writes one while a view is made.
 - `make desktop-check` before you commit. `make desktop-run` for the real app on its own mesh. `go build -tags e2e` adds MyGo's automation plugin (`MYGO_AUTOMATION=<socket>`), and a window that never takes focus.
 
+## Bugs and unsaved text
+- A panic ends its part, not the app: it goes to `bugs.log` in the app's folder and the user is told. `App.Part` shows a fallback in a part's place, `App.Overlay` closes a dialog; the shell puts them around all of a feature's parts. `uitest` fails a test on any panic unless it asks for `CatchBugs`.
+- Start goroutines with `app.Go` or `app.Act`; in `core` and below with `crash.Go`, `crash.AfterFunc` or, for a loop that must go on, `crash.Keep`. A plain `go` that panics ends the app. Unlock with `defer` where a panic could come between.
+- A dialog's request signal belongs in `App.Requests`, or it can't be opened again after a bug.
+- Text the user could lose has a copy in `recovery` (the editor's does). Never log text.
+
 ## MyGo pitfalls
 - A view function runs once. What changes is a `func()` value, `ui.Show`, `ui.For`, `ui.DynamicOn` (made again when its key changes) or `s.Dynamic`. Elements can't be made in handlers.
 - Never write a signal in a view's body, `NewMemo` or `Effect`: use `ui.Watch`, a handler or `a.Post`.

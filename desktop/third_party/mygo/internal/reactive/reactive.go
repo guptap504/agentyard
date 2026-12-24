@@ -631,7 +631,7 @@ const maxReruns = 10_000
 // A panic in an effect leaves what still waits queued, for the next
 // flush.
 func flush() {
-	if rt.flushing || rt.count == 0 {
+	if rt.flushing || rt.count == 0 && len(rt.after) == 0 { // (agentyard: what a panic left in after)
 		return
 	}
 	rt.flushing = true

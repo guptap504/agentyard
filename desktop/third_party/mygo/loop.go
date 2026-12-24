@@ -2,6 +2,8 @@ package mygo
 
 import (
 	"sync"
+
+	"github.com/egoist/mygo/internal/caught"
 )
 
 // mainLoop is a FIFO of functions waiting to run on the main thread. The
@@ -50,7 +52,7 @@ func (l *mainLoop) drain() {
 		if more {
 			backend().Signal()
 		}
-		fn()
+		caught.Do(fn) // (agentyard)
 	}
 }
 

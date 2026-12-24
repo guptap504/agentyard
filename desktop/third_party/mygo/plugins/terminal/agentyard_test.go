@@ -3,6 +3,7 @@ package terminal
 import (
 	"fmt"
 	"image"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -307,5 +308,58 @@ func TestHold(t *testing.T) {
 	tt.Frame()
 	if !samePixels(after, tt.Image()) {
 		t.Error("Hold ended the program's synchronized update")
+	}
+}
+
+// talker is a Conn whose program writes what comes in say.
+type talker struct {
+	*pipe
+	say chan string
+}
+
+func (c *talker) Read(b []byte) (int, error) {
+	select {
+	case s := <-c.say:
+		return copy(b, s), nil
+	case <-c.closed:
+		return 0, io.EOF
+	}
+}
+
+// A panic as output comes in ends the terminal, as its program going does,
+// and one while its lock is held leaves it to the others.
+func TestPanicsCaught(t *testing.T) {
+	loadLib(t)
+	heard := make(chan *ui.PanicError, 10)
+	ui.OnPanic(func(p *ui.PanicError) { heard <- p })
+	defer ui.OnPanic(nil)
+	c := &talker{newPipe(), make(chan string, 1)}
+	term, err := New(Options{Conn: c, NoBlink: true, OnTitle: func(string) { panic("title") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Resize(20, 4)
+	if p := ui.Catch(func() { term.mu.Lock(); term.rmu.Lock(); panic("held") }); p == nil || p.Value != "held" {
+		t.Fatalf("Catch: %v", p)
+	}
+	<-heard
+	term.Feed([]byte("still there"))
+	if s := term.Text(); !strings.Contains(s, "still there") {
+		t.Fatalf("text %q", s)
+	}
+	c.say <- "\x1b]2;x\x07"
+	select {
+	case p := <-heard:
+		if p.Value != "title" {
+			t.Fatalf("heard %v", p.Value)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("nothing heard")
+	}
+	select {
+	case <-term.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("it goes on")
 	}
 }

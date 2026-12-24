@@ -174,6 +174,9 @@ func Note(t Tone, ic *ui.SVG, title, body string, more ...func()) ui.Element {
 	})
 }
 
+// BadLook is a Bad note's, for one that is a single line.
+var BadLook = s.Of(s.BorderWidth(1), noteTone[Bad])
+
 // Strip is a notice across a view, under its header.
 func Strip(t Tone, fn func()) ui.Element {
 	return ui.Row().Style(Row, Wide, s.NoShrink(true), s.Gap(12), s.Padding(6, 12), s.FontSize(12), s.BorderWidth(0, 0, 1, 0), noteTone[t]).Children(fn)
@@ -303,4 +306,13 @@ func Plural(n int, one string) string {
 		return "1 " + one
 	}
 	return strings.Join([]string{itoa(n), one + "s"}, " ")
+}
+
+// FootLine is a line at the sidebar's foot: something the app has to say, and
+// what a click does about it.
+func FootLine(ic *ui.SVG, text, tip string, fn func()) {
+	Tip(ui.ButtonBase().Label(text).Style(Row, Wide, s.Justify(s.Start), s.Gap(8), s.Padding(5, 8), s.Radius(8), Small, s.Hover(s.Background(SidebarAccent), s.TextColor(s.Palette.Text))).OnClick(fn).Children(func() {
+		ui.Icon(ic).Style(I14)
+		ui.Text(text).Style(One)
+	}), tip, "")
 }

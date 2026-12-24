@@ -11,8 +11,11 @@ import (
 	"runtime"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/bugs"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/native"
+	"github.com/guptap504/agentyard/desktop/recovery"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/features"
 	"github.com/guptap504/agentyard/desktop/ui/shell"
@@ -61,11 +64,13 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	a := app.New(app.Options{Core: c, Terminal: newTerminal, Web: pages, Wake: host.Wake, ToFront: host.ToFront, Quit: func() { mygo.App.Quit() }})
+	log := bugs.Open(dir, cli.Version)
+	a := app.New(app.Options{Core: c, Bugs: log, Recovery: recovery.Open(dir), Terminal: newTerminal, Web: pages, Wake: host.Wake, ToFront: host.ToFront, Quit: func() { mygo.App.Quit() }})
 	a.Features = features.All(a)
 	sh := shell.New(a)
 	defer sh.Close()
 	defer a.Close()
+	defer a.Quitting(true) // however it ends; a quit dropped what may go
 
 	mygo.Use(native.UpdaterPlugin())
 	mygo.App.OnSecondInstance(func([]string, string) {
@@ -78,7 +83,16 @@ func run() error {
 		if e.Relaunching { // into an update
 			again = func() { mygo.App.Relaunch() }
 		}
-		if !e.SessionEnding && !a.MayQuit(again) { // no time to ask as the system shuts down
+		if e.SessionEnding { // no time to ask as the system shuts down
+			a.Quitting(true)
+			return
+		}
+		may := false
+		if ui.Catch(func() { may = a.MayQuit(again) }) != nil {
+			a.Quitting(true) // it can't ask: the text is kept for the next start
+		} else if may {
+			a.Quitting(false)
+		} else {
 			e.PreventDefault()
 		}
 	})
@@ -94,7 +108,9 @@ func run() error {
 		})
 	}
 	mygo.App.WhenReady(func() {
+		last := log.Fatal()
 		host.Ready(a, sh)
+		a.LastCrash(last)
 		a.Start()
 		c.Run()
 	})

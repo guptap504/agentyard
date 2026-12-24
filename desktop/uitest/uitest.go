@@ -24,9 +24,11 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/bugs"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/native/nativetest"
+	"github.com/guptap504/agentyard/desktop/recovery"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/features"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
@@ -66,6 +68,11 @@ type Options struct {
 	// Terminal makes the terminals, unless nil, in place of the fake ones
 	// (which Terms and Showing are).
 	Terminal func(app.TerminalOptions) app.Terminal
+	// Features changes the app's.
+	Features func(a *app.App, all []app.Feature) []app.Feature
+	// CatchBugs has the app go on after a panic, as it does for its user
+	// (with bugs.log in StateDir); without it a panic fails the test.
+	CatchBugs bool
 	// Before changes the fakes before the app starts.
 	Before func(*Rig)
 }
@@ -105,7 +112,11 @@ func New(t testing.TB, opts ...Options) *Rig {
 	if r.Core = o.Core; r.Core == nil {
 		r.Core = core.New(core.Options{Backend: r.Daemon, Sessions: r.Daemon, System: r.Sys, CLIPath: "agentyard", CLIBuild: "app", Version: o.Version, StateDir: o.StateDir, Quit: quit})
 	}
-	r.App = app.New(app.Options{Core: r.Core, Keys: o.Keys, Quit: quit, ToFront: func() { r.Fronts++ },
+	broken := func(part string, p *ui.PanicError) { t.Errorf("%s broke: %v\n%s", part, p, p.Stack) }
+	if o.CatchBugs {
+		broken = nil
+	}
+	r.App = app.New(app.Options{Core: r.Core, Keys: o.Keys, Quit: quit, OnBroken: broken, Bugs: bugs.Open(o.StateDir, o.Version), Recovery: recovery.Open(o.StateDir), ToFront: func() { r.Fronts++ },
 		Terminal: func(to app.TerminalOptions) app.Terminal {
 			if o.Terminal != nil {
 				return o.Terminal(to)
@@ -123,6 +134,9 @@ func New(t testing.TB, opts ...Options) *Rig {
 			return x, nil
 		}})
 	r.App.Features = features.All(r.App)
+	if o.Features != nil {
+		r.App.Features = o.Features(r.App, r.App.Features)
+	}
 	r.Shell = shell.New(r.App)
 	r.Core.SetFront(true)
 	r.App.Start()
@@ -140,6 +154,9 @@ func New(t testing.TB, opts ...Options) *Rig {
 		r.Shell.Close()
 		r.Tester.Close()
 	})
+	if o.CatchBugs {
+		r.App.CatchBugs()
+	}
 	if !o.Empty {
 		r.Until("the first snapshot", r.App.Loaded.Peek)
 	}

@@ -57,6 +57,7 @@ type Own struct {
 	nextTry  time.Time
 	started  bool // this daemon started it, or saw it up (a later start is a restart)
 	poke     chan struct{}
+	starting chan struct{} // holds the one Ensure that starts it
 	notified func(rexhome.Info)
 }
 
@@ -64,7 +65,7 @@ type Own struct {
 // home: its own server (rexhome.Own) gets the home's state dir and
 // config; another address gets Rex's defaults.
 func (d *Driver) Own(home string) *Own {
-	o := &Own{d: d, home: home, alive: processAlive, ours: processOurs, kill: processKill, now: time.Now, poke: make(chan struct{}, 1)}
+	o := &Own{d: d, home: home, alive: processAlive, ours: processOurs, kill: processKill, now: time.Now, poke: make(chan struct{}, 1), starting: make(chan struct{}, 1)}
 	if rexhome.Own(home, d.server) {
 		o.own, o.stateDir, o.config = true, rexhome.StateDir(home), rexhome.ConfigFile(home)
 		d.mu.Lock()
@@ -95,6 +96,19 @@ func (o *Own) Ensure(ctx context.Context) (bool, error) {
 		err := fmt.Errorf("no Rex server answers at %s; agentyard starts only a local one", o.d.server)
 		o.down(err)
 		return false, err
+	}
+	// One start at a time: a second asked for meanwhile would end the server
+	// the first has just started, which doesn't answer yet.
+	select {
+	case o.starting <- struct{}{}:
+		defer func() { <-o.starting }()
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	if st, err := o.status(ctx); err == nil {
+		o.up(st)
+		o.foundApp(st.PID)
+		return false, nil
 	}
 	if o.own {
 		if err := rexhome.Check(o.home); err != nil {

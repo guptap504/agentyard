@@ -497,31 +497,91 @@ func raw(s editor.Snapshot) string {
 func (d *doc) put(text string) {
 	b := d.st.Buffer
 	to := editor.NewBuffer(text).String() // with \n alone, as the buffer's
-	cur := b.String()
-	from := 0
-	for from < len(cur) && from < len(to) && cur[from] == to[from] {
-		from++
+	b.EndGroup()
+	if es := changes(b.String(), to); len(es) > 0 {
+		b.EditRemote(es...)
+	}
+	if raw(b.Snapshot()) != text { // the line endings changed
+		b.Reset(text)
+	}
+}
+
+// changes are the edits that make a text another one, line by line: a caret
+// between two of them stays where it is.
+func changes(from, to string) []editor.Edit {
+	if from == to {
+		return nil
+	}
+	if len(from)+len(to) > 1<<20 { // comparing lines would take a while
+		return []editor.Edit{less(from, editor.Edit{Start: 0, End: len(from), Text: to})}
+	}
+	// Each line ends in a newline here, the last one's isn't in the text.
+	cur := from + "\n"
+	var out []editor.Edit
+	line, at := 1, 0
+	next := func(n int) int { // where line n starts
+		for ; line < n; line++ {
+			at += strings.IndexByte(cur[at:], '\n') + 1
+		}
+		return at
+	}
+	for _, h := range editor.DiffPatch("a", "b", cur, to+"\n").Hunks {
+		n := h.OldStart
+		if h.OldLines == 0 {
+			n++ // after that line
+		}
+		for i := 0; i < len(h.Lines); {
+			if h.Lines[i][0] == ' ' {
+				n++
+				i++
+				continue
+			}
+			e := editor.Edit{Start: next(n)}
+			var add strings.Builder
+			for ; i < len(h.Lines) && h.Lines[i][0] != ' '; i++ {
+				if h.Lines[i][0] == '-' {
+					n++
+				} else {
+					add.WriteString(h.Lines[i][1:] + "\n")
+				}
+			}
+			e.End, e.Text = next(n), add.String()
+			switch end := len(from); {
+			case e.End <= end:
+			case e.Text == "": // the last lines went, and the newline before
+				e.Start, e.End = max(0, e.Start-1), end
+			case e.Start > end: // lines after the last
+				e.Start, e.End, e.Text = end, end, "\n"+strings.TrimSuffix(e.Text, "\n")
+			default:
+				e.End, e.Text = end, strings.TrimSuffix(e.Text, "\n")
+			}
+			out = append(out, less(from, e))
+		}
+	}
+	return out
+}
+
+// less is an edit without what it leaves as it is at its ends.
+func less(from string, e editor.Edit) editor.Edit {
+	cur, to := from[e.Start:e.End], e.Text
+	i := 0
+	for i < len(cur) && i < len(to) && cur[i] == to[i] {
+		i++
 	}
 	a, z := len(cur), len(to)
-	for a > from && z > from && cur[a-1] == to[z-1] {
+	for a > i && z > i && cur[a-1] == to[z-1] {
 		a--
 		z--
 	}
 	inRune := func(s string, i int) bool { return i < len(s) && s[i]&0xc0 == 0x80 }
-	for inRune(cur, from) || inRune(to, from) {
-		from--
+	for inRune(cur, i) || inRune(to, i) {
+		i--
 	}
 	for inRune(cur, a) || inRune(to, z) {
 		a++
 		z++
 	}
-	b.EndGroup()
-	if from != a || from != z {
-		b.EditRemote(editor.Edit{Start: from, End: a, Text: to[from:z]})
-	}
-	if raw(b.Snapshot()) != text { // the line endings changed
-		b.Reset(text)
-	}
+	return editor.Edit{Start: e.Start + i, End: e.Start + a, Text: to[i:z]}
 }
 
 // saved notes that the disk has a text, which the buffer had at a snapshot.

@@ -34,6 +34,7 @@ type TestBox struct {
 	Pointer       bool // follows presses itself: a drag, a slider
 	Absolute      bool // out of its parent's flow
 	Stack         bool // lays its children over each other
+	Sticky        bool // stays in view while what's around it scrolls under it
 	Scrolls       bool
 	// ScrollX and ScrollY are where it is scrolled to, MaxX and MaxY how far
 	// it goes.
@@ -75,7 +76,7 @@ func (t *Tester) Boxes() ([]TestBox, []TestLayer) {
 		b := TestBox{ID: uint32(id)<<8 ^ n.gen, Parent: parent, Layer: layer, Rect: e.windowRect(r), Shown: e.windowRect(clip.Intersect(r)),
 			Clicks: n.flags&flagClickable != 0, Focusable: n.flags&flagFocusable != 0, Focused: id == e.focused,
 			Field: n.flags&flagTextInput != 0, Disabled: off, Absolute: st.Position == style.Absolute || st.Attach != 0,
-			Stack: st.Direction == style.Stacked, Scrolls: sx || sy}
+			Sticky: st.Position == style.Sticky, Stack: st.Direction == style.Stacked, Scrolls: sx || sy}
 		if in := hard.Intersect(r); r.W > 0 && r.H > 0 {
 			b.LostX, b.LostY = r.W-max(in.W, 0), r.H-max(in.H, 0)
 		}

@@ -2,6 +2,7 @@ package monkey
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -41,6 +42,9 @@ func clip(s string) string {
 }
 
 func (v view) name(i int) string { return clip(v.names[i]) }
+
+// pinned is a heading of the messages, which stay at the list's top.
+var pinned = regexp.MustCompile(` · [0-9]+$`)
 
 // where names an element and what it's in, for a failure's message.
 func (v view) where(i int) string {
@@ -107,7 +111,8 @@ func (v view) problems() []string {
 	var solid []int // what shows on its own: texts, and what takes a click or a key
 	for i, b := range v.boxes {
 		leaf := strings.TrimSpace(b.Text) != "" || takes(b) && !b.Scrolls && v.names[i] != ""
-		if !leaf || b.Rect.W <= 0 || b.Rect.H <= 0 {
+		// What shows nothing of itself is away: scrolled off, or the sidebar.
+		if !leaf || b.Shown.W < 1 || b.Shown.H < 1 {
 			continue
 		}
 		if b.Text != "" && b.Cut && !v.tip(i) {
@@ -115,14 +120,15 @@ func (v view) problems() []string {
 		} else if (b.LostX > 1.5 || b.LostY > 1.5) && !v.lostAround(i) {
 			say("cut off", i)
 		}
-		if b.Shown.W > 1 && b.Shown.H > 1 {
-			solid = append(solid, i)
-		}
+		solid = append(solid, i)
 	}
 	for n, i := range solid {
 		for _, j := range solid[n+1:] {
 			x, y := v.boxes[i], v.boxes[j]
 			if x.Layer != y.Layer || v.under(i, j) || v.under(j, i) {
+				continue
+			}
+			if v.name(i) == "The launcher's shortcut" || v.name(j) == "Clear" || pinned.MatchString(v.name(i)) || pinned.MatchString(v.name(j)) { // MyGo's ShortcutRecorder has its button over itself
 				continue
 			}
 			if both := x.Shown.Intersect(y.Shown); both.W > 2.5 && both.H > 2.5 && !v.stacked(i, j) {
@@ -145,13 +151,19 @@ func (v view) lostAround(i int) bool {
 }
 
 // stacked says that two elements are meant to be over each other: laid out
-// so (a ZStack's).
+// so (a ZStack's), or one stays while the other scrolls under it.
 func (v view) stacked(i, j int) bool {
 	in := map[int]bool{}
 	for p := i; p >= 0; p = v.boxes[p].Parent {
+		if v.boxes[p].Sticky {
+			return true
+		}
 		in[p] = true
 	}
 	for p := j; p >= 0; p = v.boxes[p].Parent {
+		if v.boxes[p].Sticky {
+			return true
+		}
 		if in[p] {
 			return v.boxes[p].Stack
 		}
@@ -175,6 +187,8 @@ func (v view) focus() string {
 		return "the keyboard is under a dialog, on " + v.where(at)
 	case v.boxes[at].Disabled:
 		return "the keyboard is on something disabled, " + v.where(at)
+	case v.boxes[at].Shown.Empty() && (v.boxes[at].LostX > 1 || v.boxes[at].LostY > 1): // and scrolling doesn't show it
+		return "the keyboard is on something out of sight, " + v.where(at)
 	}
 	return ""
 }

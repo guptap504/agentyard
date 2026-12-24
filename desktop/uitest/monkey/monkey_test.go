@@ -1,9 +1,11 @@
 package monkey
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"image/png"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -37,7 +39,7 @@ type Step struct {
 func (s Step) String() string {
 	out := s.Do
 	if s.What != "" {
-		out += fmt.Sprintf(" %q", s.What)
+		out += fmt.Sprintf(" %q", clip(s.What))
 	}
 	if s.N != 0 {
 		out += fmt.Sprintf(" #%d", s.N)
@@ -109,6 +111,9 @@ func open(s Start, dir string) *world {
 			if r.IntN(6) == 0 {
 				f.ShortcutErr = errors.New("another app has it")
 			}
+			f.Guide = func(context.Context, native.Permission, string, string) (bool, error) {
+				return w.answer.Load() == 0, nil
+			}
 			f.Answer = func(q native.Question) int {
 				if n := int(w.answer.Load()); n < len(q.Buttons) {
 					return n
@@ -158,9 +163,13 @@ func (w *world) settle() error {
 	return nil
 }
 
+// stacks are the app's goroutines.
 func stacks() string {
 	b := make([]byte, 1<<20)
-	return string(b[:runtime.Stack(b, true)])
+	all := strings.Split(string(b[:runtime.Stack(b, true)]), "\n\n")
+	return strings.Join(slices.DeleteFunc(all, func(g string) bool {
+		return !strings.Contains(g, "agentyard/desktop/") || strings.Contains(g, "monkey.play") || strings.Contains(g, "raster.help")
+	}), "\n\n")
 }
 
 // find is the nth element with a name that ok takes.
@@ -470,12 +479,17 @@ func (w *world) calm() error {
 	}
 	v := look(w.Tester)
 	if p := v.problems(); len(p) > 0 {
+		w.picture()
 		return fmt.Errorf("%s (of %d)", p[0], len(p))
 	}
 	if p := v.focus(); p != "" {
 		return errors.New(p)
 	}
-	if n := v.modals(); n > 1 {
+	if w.Daemon.Called("Down") {
+		return nil // agentyard stopped, or is about to: the app quits
+	}
+	// A toast says something over a sheet, and its button may open one more.
+	if n := v.modals(); n > 2 {
 		return fmt.Errorf("%d dialogs over each other", n)
 	}
 	// Nothing keeps the user: Escape closes what's open, and then the
@@ -520,6 +534,16 @@ func (w *world) calm() error {
 	}
 	w.answer.Store(9)
 	return w.steady()
+}
+
+// picture keeps what's on screen in $AGENTYARD_SHOTS, if that's set.
+func (w *world) picture() {
+	if dir := os.Getenv("AGENTYARD_SHOTS"); dir != "" {
+		if f, err := os.Create(filepath.Join(dir, fmt.Sprintf("monkey-%d.png", w.Seed))); err == nil {
+			_ = png.Encode(f, w.Image())
+			f.Close()
+		}
+	}
 }
 
 // end closes the app and says what it left.
@@ -647,11 +671,12 @@ func sub(dir string) string {
 
 var (
 	seedFlag  = flag.Uint64("seed", 0, "the monkey's run to do again")
+	baseFlag  = flag.Uint64("base", 0, "the first seed of a long run, instead of the time")
 	stepsFlag = flag.Int("steps", 250, "steps in each of the monkey's runs")
 )
 
 // monkeyRun is one seed's.
-func monkeyRun(t *testing.T, seed uint64, steps int, limit time.Duration) (done int, kind string) {
+func monkeyRun(t *testing.T, seed uint64, steps int, limit time.Duration, seen map[string]int) (done int) {
 	s, dir := startOf(seed), t.TempDir()
 	r := rand.New(rand.NewPCG(seed, 5))
 	did, err := play(s, sub(dir), nil, func(w *world, i int) (Step, bool) {
@@ -664,32 +689,44 @@ func monkeyRun(t *testing.T, seed uint64, steps int, limit time.Duration) (done 
 		return next(r, w, look(w.Tester)), true
 	})
 	if err == nil {
-		return len(did), ""
+		return len(did)
+	}
+	kind := kindOf(err)
+	if seen[kind]++; seen[kind] > 1 {
+		return len(did)
 	}
 	least := shrink(s, dir, did, err, limit)
 	var b strings.Builder
+	if len(least) > 40 {
+		fmt.Fprintf(&b, " the last of %d", len(least))
+		least = least[len(least)-40:]
+	}
 	for _, x := range least {
 		fmt.Fprintf(&b, "\n    %s", x)
 	}
 	t.Errorf("%v\n  after %d steps, of which these are needed:%s\n%v", s, len(did), b.String(), err)
-	return len(did), kindOf(err)
+	return len(did)
 }
 
 func TestMonkey(t *testing.T) {
 	if s := *seedFlag; s != 0 {
-		monkeyRun(t, s, *stepsFlag, time.Minute)
+		monkeyRun(t, s, *stepsFlag, time.Minute, map[string]int{})
 		return
 	}
 	long, _ := time.ParseDuration(os.Getenv("AGENTYARD_MONKEY"))
 	if long == 0 {
+		seen := map[string]int{}
 		for seed := range uint64(12) {
-			monkeyRun(t, seed+1, 150, 5*time.Second)
+			monkeyRun(t, seed+1, 150, 5*time.Second, seen)
 		}
 		return
 	}
 	// A run of its own seeds, which each says before it starts: a panic on
 	// another goroutine ends the process.
-	base := uint64(time.Now().UnixNano())
+	base := *baseFlag
+	if base == 0 {
+		base = uint64(time.Now().UnixNano())
+	}
 	now := filepath.Join(os.TempDir(), fmt.Sprintf("agentyard-monkey-%d", os.Getpid()))
 	t.Logf("the seed under way is in %s", now)
 	seen, total, runs := map[string]int{}, 0, 0
@@ -697,12 +734,8 @@ func TestMonkey(t *testing.T) {
 	for end := time.Now().Add(long); time.Now().Before(end); runs++ {
 		seed := base + uint64(runs)
 		_ = os.WriteFile(now, []byte(strconv.FormatUint(seed, 10)+"\n"), 0o600)
-		n, kind := monkeyRun(t, seed, *stepsFlag, 20*time.Second)
-		total += n
-		if kind != "" {
-			if seen[kind]++; len(seen) >= 12 {
-				break
-			}
+		if total += monkeyRun(t, seed, *stepsFlag, 20*time.Second, seen); len(seen) >= 15 {
+			break
 		}
 		if runs%200 == 199 {
 			runtime.GC()
@@ -718,5 +751,5 @@ func TestMonkey(t *testing.T) {
 	if heap > first*2+50<<20 {
 		t.Errorf("the heap grew from %d to %d MB", first>>20, heap>>20)
 	}
-	t.Logf("%d runs, %d steps", runs, total)
+	t.Logf("%d runs, %d steps, failures: %v", runs, total, seen)
 }

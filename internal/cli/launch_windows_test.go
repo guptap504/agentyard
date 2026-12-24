@@ -5,15 +5,17 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/guptap504/agentyard/internal/conpty"
 )
 
 const launchHelper = "AGENTYARD_TEST_LAUNCH_HELPER"
@@ -33,6 +35,18 @@ func TestLaunchHelper(t *testing.T) {
 			fmt.Println("ready")
 			time.Sleep(time.Minute)
 			os.Exit(1)
+		}
+		if flag.Arg(0) == "leaves" { // a program that runs on after it
+			exe, _ := os.Executable()
+			exec.Command(exe, "-test.run=^TestLaunchHelper$", "--", "plain").Start()
+			for n := range 60000 {
+				fmt.Println(n)
+			}
+			fmt.Println("last")
+			os.Exit(0)
+		}
+		if flag.Arg(0) == "raw" {
+			os.Exit(rawProgram(flag.Args()[1:]))
 		}
 		c := make(chan os.Signal, 4)
 		signal.Notify(c, os.Interrupt)
@@ -92,23 +106,20 @@ func TestLaunchCtrlCEndsProgram(t *testing.T) {
 func TestLaunchConsoleClosed(t *testing.T) {
 	c := startLaunch(t, "handles")
 	c.waitFor(t, "ready")
-	go c.close()
+	go c.Close()
 	c.exit(t)
-}
-
-// console is a process in a pseudo-console (no window), as Rex runs a tab.
-type console struct {
-	pc      windows.Handle
-	in      *os.File
-	process windows.Handle
-	close   func()
-
-	mu  sync.Mutex
-	out strings.Builder
 }
 
 // startLaunch runs `agentyard guest launch -- <the helper program> kind`.
 func startLaunch(t *testing.T, kind string) *console {
+	t.Helper()
+	exe, run := helperExe(t)
+	return startConsole(t, "", exe, run, "--", "guest", "launch", "--", exe, run, "--", kind)
+}
+
+// helperExe is this test binary, and its flag to run TestLaunchHelper: as
+// agentyard first, then as the program that starts.
+func helperExe(t *testing.T) (exe, run string) {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -119,71 +130,52 @@ func startLaunch(t *testing.T, kind string) *console {
 	if r, _, err := windows.NewLazySystemDLL("kernel32.dll").NewProc("SetConsoleCtrlHandler").Call(0, 0); r == 0 {
 		t.Fatal(err)
 	}
-	const run = "-test.run=^TestLaunchHelper$"
-	line := windows.ComposeCommandLine([]string{exe, run, "--", "guest", "launch", "--", exe, run, "--", kind})
+	return exe, "-test.run=^TestLaunchHelper$"
+}
 
-	inR, inW, err := os.Pipe()
+// console is a process in a pseudo-console (no window), as Rex runs a tab.
+type console struct {
+	*conpty.Console
+	done chan struct{} // closed once it exited, with code
+	code int
+
+	mu  sync.Mutex
+	out strings.Builder
+}
+
+// startConsole runs argv in a pseudo-console of 120 by 30 (host: as
+// conpty.Start's).
+func startConsole(t *testing.T, host string, argv ...string) *console {
+	t.Helper()
+	con, err := conpty.Start(host, argv, 120, 30)
 	if err != nil {
 		t.Fatal(err)
 	}
-	outR, outW, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := &console{in: inW}
-	err = windows.CreatePseudoConsole(windows.Coord{X: 120, Y: 30}, windows.Handle(inR.Fd()), windows.Handle(outW.Fd()), 0, &c.pc)
-	inR.Close()
-	outW.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.close = sync.OnceFunc(func() { windows.ClosePseudoConsole(c.pc) })
+	c := &console{Console: con, done: make(chan struct{})}
 	go func() { // drained to the end, or closing the console would wait
-		buf := make([]byte, 4096)
+		buf := make([]byte, 32<<10)
 		for {
-			n, err := outR.Read(buf)
+			n, err := con.Read(buf)
 			c.mu.Lock()
 			c.out.Write(buf[:n])
 			c.mu.Unlock()
 			if err != nil {
-				outR.Close()
 				return
+			}
+			// A terminal answers these; a console waits for it to.
+			for q, a := range map[string]string{"\x1b[c": "\x1b[?62;22c", "\x1b[6n": "\x1b[5;9R"} {
+				con.Write([]byte(strings.Repeat(a, strings.Count(string(buf[:n]), q))))
 			}
 		}
 	}()
+	go func() {
+		c.code, _ = con.Wait()
+		close(c.done)
+	}()
 	t.Cleanup(func() {
-		if c.process != 0 {
-			windows.TerminateProcess(c.process, 1) // if it still runs
-			windows.CloseHandle(c.process)
-		}
-		c.close() // ends whatever is left in it
-		inW.Close()
+		con.Kill()  // if it still runs
+		con.Close() // ends whatever is left in it
 	})
-
-	attrs, err := windows.NewProcThreadAttributeList(1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer attrs.Delete()
-	// The attribute's value is the handle itself, not a pointer to it.
-	if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, *(*unsafe.Pointer)(unsafe.Pointer(&c.pc)), unsafe.Sizeof(c.pc)); err != nil {
-		t.Fatal(err)
-	}
-	// Empty standard handles, or it would share this process's (go test's
-	// pipes) and not the pseudo-console's.
-	si := &windows.StartupInfoEx{ProcThreadAttributeList: attrs.List()}
-	si.Cb = uint32(unsafe.Sizeof(*si))
-	si.Flags = windows.STARTF_USESTDHANDLES
-	line16, err := windows.UTF16PtrFromString(line)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var pi windows.ProcessInformation
-	if err := windows.CreateProcess(nil, line16, nil, nil, false, windows.EXTENDED_STARTUPINFO_PRESENT, nil, nil, &si.StartupInfo, &pi); err != nil {
-		t.Fatal(err)
-	}
-	windows.CloseHandle(pi.Thread)
-	c.process = pi.Process
 	return c
 }
 
@@ -195,7 +187,7 @@ func (c *console) text() string {
 
 func (c *console) typeIn(t *testing.T, s string) {
 	t.Helper()
-	if _, err := c.in.WriteString(s); err != nil {
+	if _, err := c.Write([]byte(s)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -203,10 +195,13 @@ func (c *console) typeIn(t *testing.T, s string) {
 func (c *console) waitFor(t *testing.T, s string) {
 	t.Helper()
 	for end := time.Now().Add(30 * time.Second); !strings.Contains(c.text(), s); time.Sleep(20 * time.Millisecond) {
-		if ev, _ := windows.WaitForSingleObject(c.process, 0); ev == windows.WAIT_OBJECT_0 && !strings.Contains(c.text(), s) {
-			var code uint32
-			windows.GetExitCodeProcess(c.process, &code)
-			t.Fatalf("the launcher exited (%#x) before %q:\n%q", code, s, c.text())
+		select {
+		case <-c.done:
+			time.Sleep(100 * time.Millisecond) // the last of its output
+			if !strings.Contains(c.text(), s) {
+				t.Fatalf("it exited (%#x) before %q:\n%q", c.code, s, c.text())
+			}
+		default:
 		}
 		if time.Now().After(end) {
 			t.Fatalf("no %q:\n%q", s, c.text())
@@ -214,24 +209,22 @@ func (c *console) waitFor(t *testing.T, s string) {
 	}
 }
 
-// running fails if the launcher exits within a second.
+// running fails if the process exits within a second.
 func (c *console) running(t *testing.T) {
 	t.Helper()
-	if ev, _ := windows.WaitForSingleObject(c.process, 1000); ev == windows.WAIT_OBJECT_0 {
-		var code uint32
-		windows.GetExitCodeProcess(c.process, &code)
-		t.Fatalf("Ctrl+C ended the launcher (%#x), and the tab with it", code)
+	select {
+	case <-c.done:
+		t.Fatalf("Ctrl+C ended the launcher (%#x), and the tab with it", c.code)
+	case <-time.After(time.Second):
 	}
 }
 
 func (c *console) exit(t *testing.T) uint32 {
 	t.Helper()
-	if ev, err := windows.WaitForSingleObject(c.process, 30_000); ev != windows.WAIT_OBJECT_0 {
-		t.Fatalf("the launcher still runs (%v):\n%q", err, c.text())
+	select {
+	case <-c.done:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("it still runs:\n%q", c.text())
 	}
-	var code uint32
-	if err := windows.GetExitCodeProcess(c.process, &code); err != nil {
-		t.Fatal(err)
-	}
-	return code
+	return uint32(c.code)
 }

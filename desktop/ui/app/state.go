@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
@@ -241,6 +242,8 @@ type Target struct {
 	Agent  string
 	Window string // one of the agent's windows, "" the one it was on
 	Task   string // a held task, in Messages
+	// Messages is all of them.
+	Messages bool
 }
 
 // Go goes to a target, with the main window in front, made again if it was
@@ -249,6 +252,8 @@ func (a *App) Go(t Target) {
 	switch {
 	case t.Task != "":
 		a.Task.Set(t.Task)
+		a.Show(View{Kind: Messages})
+	case t.Messages:
 		a.Show(View{Kind: Messages})
 	case t.Window != "":
 		a.ShowWindow(t.Agent, t.Window)
@@ -695,7 +700,7 @@ func Groups(s core.Snapshot) []Group {
 // unset one.
 func Subtitle(s core.Snapshot, x core.Agent, model string) string {
 	if x.Description != nil && *x.Description != "" {
-		return *x.Description
+		return kit.Calm(cut(*x.Description, 500))
 	}
 	if x.Kind == "orchestrator" {
 		if of := s.Peers[x.Address]; len(of) > 0 {
@@ -715,6 +720,7 @@ var rexName = regexp.MustCompile(`^Window [0-9a-f]{8}$`)
 // WindowTitle is a tab's name: the agent's own keeps its name; a shell's is
 // what runs in front of it, unless someone named it.
 func WindowTitle(w core.Window, harness string, info wire.TabInfo) string {
+	w.Label, info.Program = kit.Visible(cut(w.Label, 100)), kit.Visible(cut(info.Program, 100)) // programs choose them
 	switch {
 	case w.Agent && w.Label != "":
 		return w.Label

@@ -2,6 +2,7 @@ package shell
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,10 +23,26 @@ type notifier struct {
 	a      *app.App
 	agents map[string]state.State // the state each agent's notice is about
 	tasks  map[string]bool
+	many   bool // the user was told that there are many
+	told   map[string][]time.Time
+}
+
+// often says that an agent was announced perMinute times in the last minute:
+// one can go in and out of a prompt as it likes. The sidebar has its state.
+func (n *notifier) often(agent string) bool {
+	now := time.Now()
+	last := slices.DeleteFunc(n.told[agent], func(t time.Time) bool { return now.Sub(t) > time.Minute })
+	if len(last) < perMinute {
+		last = append(last, now)
+		n.told[agent] = last
+		return false
+	}
+	n.told[agent] = last
+	return true
 }
 
 func (n *notifier) start(a *app.App) {
-	*n = notifier{a: a, agents: map[string]state.State{}, tasks: map[string]bool{}}
+	*n = notifier{a: a, agents: map[string]state.State{}, tasks: map[string]bool{}, told: map[string][]time.Time{}}
 	app.On(a, func(e core.AgentBlocked) {
 		n.agents[e.Agent] = state.Blocked
 		n.tell("agent:"+e.Agent, e.Agent, ui.Toast{Type: "warning", Title: e.Agent + " needs you", Description: "It's waiting at a prompt or dialog.", Timeout: 15 * time.Second})
@@ -59,6 +76,9 @@ func (n *notifier) start(a *app.App) {
 
 func (n *notifier) tell(id, agent string, t ui.Toast) {
 	a := n.a
+	if n.often(agent) {
+		return
+	}
 	toast := func() {
 		if a.View.Peek() == (app.View{Kind: app.Agent, Agent: agent}) && a.Window() != nil {
 			return // the user is looking at it
@@ -85,6 +105,22 @@ func (n *notifier) system(x native.Notification, toast func()) {
 func (n *notifier) held(t wire.Task) {
 	a, id := n.a, "task:"+t.TaskID
 	n.tasks[t.TaskID] = true
+	if len(n.tasks) > manyTasks { // an agent can send any number of them
+		if !n.many {
+			n.many = true
+			x := ui.Toast{Type: "warning", Title: "Many tasks wait for you", Description: "Messages has them all. The next ones aren't announced until some are settled.", Timeout: 30 * time.Second}
+			toast := func() {
+				x.ID, x.Action, x.OnAction = manyID, "Show", func() { a.Go(TargetOf(manyID)) }
+				a.Toast(x)
+			}
+			if a.Core.Front() {
+				toast()
+			} else {
+				n.system(native.Notification{ID: manyID, Title: x.Title, Body: x.Description}, toast)
+			}
+		}
+		return
+	}
 	approval := t.Held == "approval"
 	q := ": accept this task?"
 	if approval {
@@ -122,9 +158,17 @@ func (n *notifier) held(t wire.Task) {
 	n.system(native.Notification{ID: id, Group: t.To, Title: title, Body: cut(t.Message)}, ask)
 }
 
-const toastText = 160
+const (
+	toastText = 160
+	// manyTasks is how many waiting tasks are announced one by one.
+	manyTasks = 5
+	manyID    = "tasks:many"
+	// perMinute is how often an agent that needs the user is announced.
+	perMinute = 4
+)
 
 func cut(text string) string {
+	text = kit.Visible(text)
 	if r := []rune(text); len(r) > toastText {
 		return string(r[:toastText]) + "…"
 	}
@@ -161,11 +205,18 @@ func (n *notifier) settled(s core.Snapshot) {
 			gone("task:" + id)
 		}
 	}
+	if n.many && len(n.tasks) <= manyTasks {
+		n.many = false
+		gone(manyID)
+	}
 }
 
 // TargetOf is where a notification goes, from its ID, which also one from
 // before a restart has.
 func TargetOf(id string) app.Target {
+	if id == manyID {
+		return app.Target{Messages: true}
+	}
 	kind, what, _ := strings.Cut(id, ":")
 	switch kind {
 	case "task":

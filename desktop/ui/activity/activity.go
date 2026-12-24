@@ -106,7 +106,7 @@ func (v *view) live() {
 				ui.Text(kit.Clock(e.Time)).Style(dim)
 				ui.Text(e.Agent).Style(kit.One, s.Width(112), s.NoShrink(true), s.TextColor(kit.Sky)).Tooltip(e.Agent)
 				ui.Text(mark).Style(tone, s.Width(12), s.NoShrink(true), s.TextAlign(s.Center))
-				msg := ui.Text(e.Msg).Selectable().Style(kit.Grow)
+				msg := ui.Text(kit.Calm(e.Msg)).Selectable().Style(kit.Grow)
 				if e.Status == progress.Fail {
 					msg.Style(s.TextColor(kit.Red))
 				}
@@ -144,7 +144,7 @@ func (v *view) log() {
 				ui.Row().Style(line).Children(func() {
 					ui.Text(kit.Stamp(l.At, time.Now())).Style(dim, s.Width(84))
 					ui.Text(l.Who).Style(kit.One, s.Width(176), s.NoShrink(true), s.TextColor(kit.Sky)).Tooltip(l.Who)
-					ui.Text(l.What).Selectable().Style(kit.Grow)
+					ui.Text(kit.Calm(l.What)).Selectable().Style(kit.Grow)
 					if l.Task != "" {
 						ui.Text(l.Task).Selectable().Style(dim, kit.Mono, s.FontSize(11))
 					}

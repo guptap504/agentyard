@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/userns"
 	"net/http"
 	"os"
@@ -428,12 +429,8 @@ func EnsureHostClaude(ctx context.Context, o Options, rep *progress.Reporter) (s
 	if err != nil {
 		return "", err
 	}
-	if m, ok := o.load(); ok {
-		m.Claude = c
-		b, _ := json.MarshalIndent(m, "", "  ")
-		if err := writeFile(manifestFile(o.Home), append(b, '\n'), 0o644); err != nil {
-			return "", err
-		}
+	if err := o.record(func(m *Manifest) { m.Claude = c }); err != nil {
+		return "", err
 	}
 	return c.Path, nil
 }
@@ -453,12 +450,8 @@ func EnsureSmolvm(ctx context.Context, o Options, rep *progress.Reporter) (strin
 	if err != nil {
 		return "", err
 	}
-	if ok {
-		m.Smolvm = t
-		b, _ := json.MarshalIndent(m, "", "  ")
-		if err := writeFile(manifestFile(o.Home), append(b, '\n'), 0o644); err != nil {
-			return "", err
-		}
+	if err := o.record(func(m *Manifest) { m.Smolvm = t }); err != nil {
+		return "", err
 	}
 	return t.Path, nil
 }
@@ -498,6 +491,11 @@ func EnsureHostHarness(ctx context.Context, o Options, rep *progress.Reporter, n
 	if !ok {
 		return "", fmt.Errorf("no harness %s", name)
 	}
+	done, err := oneInstall(ctx, o.Home, a.Info().Name)
+	if err != nil {
+		return "", err
+	}
+	defer done()
 	if a.Info().Name == hostHarness().Info().Name {
 		return EnsureHostClaude(ctx, o, rep)
 	}
@@ -523,15 +521,13 @@ func EnsureHostHarness(ctx context.Context, o Options, rep *progress.Reporter, n
 	if err != nil {
 		return "", err
 	}
-	if m, ok := o.load(); ok {
+	if err := o.record(func(m *Manifest) {
 		if m.HostHarnesses == nil {
 			m.HostHarnesses = map[string]*Tool{}
 		}
 		m.HostHarnesses[name] = t
-		b, _ := json.MarshalIndent(m, "", "  ")
-		if err := writeFile(manifestFile(o.Home), append(b, '\n'), 0o644); err != nil {
-			return "", err
-		}
+	}); err != nil {
+		return "", err
 	}
 	return t.Path, nil
 }
@@ -767,8 +763,16 @@ func link(goos, home, name, target string) error {
 		return writeFile(linkRecord(home, name), []byte(target+"\n"), 0o644)
 	}
 	dst := filepath.Join(bin, name)
-	tmp := dst + ".new"
-	_ = os.Remove(tmp)
+	if was, err := os.Readlink(dst); err == nil && was == target {
+		return nil
+	}
+	// A folder of its own: agents starting at once link the same program.
+	dir, err := os.MkdirTemp(bin, "."+name+"-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	tmp := filepath.Join(dir, name)
 	if err := os.Symlink(target, tmp); err != nil {
 		return err
 	}
@@ -779,9 +783,5 @@ func writeFile(path string, b []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".new"
-	if err := os.WriteFile(tmp, b, mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.Write(path, b, mode)
 }

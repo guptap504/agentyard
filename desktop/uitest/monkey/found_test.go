@@ -288,3 +288,15 @@ func TestEditorFootInANarrowWindow(t *testing.T) {
 	r.Has("Ln 20001, Col 1 · 340000 selected")
 	clean(t, r, "the editor")
 }
+
+// A project's folder has any length and no space to break at.
+func TestLongFolderInReview(t *testing.T) {
+	r := rig(t, 760, 460, nil)
+	r.Click("Add a project")
+	r.Fill("Folder", "/tmp/"+strings.Repeat("W", 200))
+	r.Settle()
+	r.Click("Check")
+	r.Settle()
+	r.Has("Isolation")
+	clean(t, r, "what it writes")
+}

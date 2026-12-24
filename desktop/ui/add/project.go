@@ -524,10 +524,10 @@ func (p *project) review(file func() string) {
 		m := p.form.Machine.Get()
 		iso := forms.IsolationOf(m, p.set.Isolation)
 		forms.Facts(136, func() {
-			forms.Fact("Folder", func() { ui.Text(plan.Dir).Style(kit.Mono, s.FontSize(12)).Selectable() })
-			forms.Fact("Name", func() { ui.Text(plan.Name).Selectable() })
+			forms.Fact("Folder", func() { ui.Text(plan.Dir).Style(kit.Wide, kit.Mono, s.FontSize(12)).Selectable() })
+			forms.Fact("Name", func() { ui.Text(plan.Name).Style(kit.Wide).Selectable() })
 			if p.req.Host != "" {
-				forms.Fact("Machine", func() { ui.Text(p.req.Host) })
+				forms.Fact("Machine", func() { ui.Text(p.req.Host).Style(kit.Wide) })
 			}
 			forms.Fact("Agent", func() { ui.Text(forms.HarnessName(m, p.set.Harness)) })
 			forms.Fact("Isolation", func() {
@@ -543,11 +543,11 @@ func (p *project) review(file func() string) {
 				case iso == "none":
 					ui.Text("Its machine's own (no isolation)")
 				case len(plan.Found) > 0:
-					ui.Text(strings.Join(plan.Found, ", "))
+					ui.Text(strings.Join(plan.Found, ", ")).Style(kit.Wide)
 				case plan.Skipped != "":
-					ui.Text(plan.Skipped)
+					ui.Text(plan.Skipped).Style(kit.Wide)
 				default:
-					ui.Text(forms.ToolchainNames(p.req.Toolchains))
+					ui.Text(forms.ToolchainNames(p.req.Toolchains)).Style(kit.Wide)
 				}
 			})
 			if len(plan.Egress) > 0 {
@@ -560,10 +560,10 @@ func (p *project) review(file func() string) {
 				})
 			}
 			if len(p.req.Peers) > 0 {
-				forms.Fact("Peers", func() { ui.Text(strings.Join(p.req.Peers, ", ")) })
+				forms.Fact("Peers", func() { ui.Text(strings.Join(p.req.Peers, ", ")).Style(kit.Wide) })
 			}
 			if len(more) > 0 {
-				forms.Fact("Also", func() { ui.Text(forms.Upper(strings.Join(more, ", "))) })
+				forms.Fact("Also", func() { ui.Text(forms.Upper(strings.Join(more, ", "))).Style(kit.Wide) })
 			}
 		})
 		if iso == "none" {

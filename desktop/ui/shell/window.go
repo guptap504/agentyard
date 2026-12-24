@@ -103,13 +103,25 @@ func (h *Host) theme(t string) {
 	}
 }
 
-func (h *Host) open() {
-	min := 760
-	if runtime.GOOS != "darwin" {
-		min = 900 // the header has the window's buttons beside its own
+// firstSize is a new window's, within what the screen has left beside its
+// taskbar: a laptop at 125% or 150% has less than the size we'd like, and
+// Windows would put the title bar above its top.
+func firstSize(area mygo.Rectangle) (width, height int) {
+	width, height = 1320, 840
+	if area.Width > 0 && area.Height > 0 {
+		width, height = min(width, area.Width), min(height, area.Height)
 	}
+	return width, height
+}
+
+func (h *Host) open() {
+	least := 760
+	if runtime.GOOS != "darwin" {
+		least = 900 // the header has the window's buttons beside its own
+	}
+	width, height := firstSize(mygo.Screen.PrimaryDisplay().WorkArea)
 	w := mygo.NewWindow(mygo.WindowOptions{
-		Title: "agentyard", Width: 1320, Height: 840, MinWidth: min, MinHeight: 460, StateKey: "main", Hidden: h.Quiet, DisableFocus: h.Quiet,
+		Title: "agentyard", Width: width, Height: height, MinWidth: least, MinHeight: 460, StateKey: "main", Hidden: h.Quiet, DisableFocus: h.Quiet,
 		TitleBarStyle: mygo.TitleBarHiddenInset, TitleBarHeight: barHeight, Vibrancy: mygo.VibrancySidebar, BackgroundColor: "light-dark(#ffffff, #0b0b0e)", // until the first frame
 
 		Content: ui.View(func() {

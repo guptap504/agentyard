@@ -536,7 +536,7 @@ func (r execRunner) Stream(ctx context.Context, args []string) (io.ReadCloser, f
 		return nil, nil, err
 	}
 	cmd.Stdout = pw
-	if err := cmd.Start(); err != nil {
+	if err := proc.StartTied(cmd); err != nil {
 		pr.Close()
 		pw.Close()
 		return nil, nil, err

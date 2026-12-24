@@ -56,6 +56,11 @@ func (a *App) Fail(what string, err error) {
 		}})
 }
 
+// Hint says briefly why what was just asked for did nothing.
+func (a *App) Hint(title, text string) {
+	a.Toast(ui.Toast{ID: "hint", Title: title, Description: text})
+}
+
 // Toast shows a message at the window's corner; one with the ID of another
 // takes its place. Types: "error", "warning", "success". Use it for what
 // has no place on screen, not to say that a click worked.

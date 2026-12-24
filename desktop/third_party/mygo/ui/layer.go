@@ -467,6 +467,11 @@ func (e *engine) layoutLayer(l *layer) {
 		if side == SideTop {
 			y = a.Y - gap - h
 		}
+		if l.anchor != 0 {
+			// Its anchor may have been scrolled past the window's edge.
+			h = min(h, max(e.height-2*margin, 0))
+			y = max(min(y, e.height-margin-h), margin)
+		}
 		x = along(a.X, a.W, w, e.layerWidth(l), rtl)
 		if l.anchor == 0 && a.W == 0 {
 			// At a point, as a context menu: after it, or before it

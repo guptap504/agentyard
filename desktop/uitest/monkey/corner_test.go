@@ -167,13 +167,13 @@ func TestShortcutsSayWhyNot(t *testing.T) {
 	}
 }
 
-// A dialog that broke opens again on its toast's Try again, but not over one
-// that's open.
-func TestBrokenDialogWaits(t *testing.T) {
+// breaking is an app of which a feature's dialogs break while the signal is
+// true.
+func breaking(t *testing.T, feature string) (*uitest.Rig, *ui.Signal[bool]) {
 	bug := ui.NewSignal(false)
 	r := uitest.New(t, uitest.Options{Width: 1600, Height: 900, CatchBugs: true, StateDir: t.TempDir(), Features: func(_ *app.App, all []app.Feature) []app.Feature {
 		for i := range all {
-			if fn := all[i].Overlay; fn != nil && all[i].Name == "machines" {
+			if fn := all[i].Overlay; fn != nil && all[i].Name == feature {
 				all[i].Overlay = func() {
 					ui.Watch(func() bool {
 						if bug.Get() {
@@ -187,6 +187,13 @@ func TestBrokenDialogWaits(t *testing.T) {
 		}
 		return all
 	}})
+	return r, bug
+}
+
+// A dialog that broke opens again on its toast's Try again, but not over one
+// that's open.
+func TestBrokenDialogWaits(t *testing.T) {
+	r, bug := breaking(t, "machines")
 	r.App.AddMachine.Set(&app.AddMachine{})
 	r.Settle()
 	bug.Set(true)
@@ -203,6 +210,22 @@ func TestBrokenDialogWaits(t *testing.T) {
 	r.App.AddProject.Set(nil)
 	r.Settle()
 	r.Has("Another computer for agents")
+}
+
+// Two dialogs that broke one after the other: Try again opens the last.
+func TestTwoBrokenDialogs(t *testing.T) {
+	r, bug := breaking(t, "add")
+	bug.Set(true)
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.App.AddOrchestrator.Set(true)
+	r.Settle()
+	bug.Set(false)
+	r.Click("Try again")
+	r.Settle()
+	if n := look(r.Tester).modals(); n != 1 || !r.App.AddOrchestrator.Peek() {
+		t.Errorf("%d dialogs, the last %v", n, r.App.AddOrchestrator.Peek())
+	}
 }
 
 // To look at.

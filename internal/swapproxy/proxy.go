@@ -288,7 +288,8 @@ func (p *Proxy) CAFile() string { return filepath.Join(p.o.Dir, "ca.pem") }
 // BundleFile is a trust bundle for SSL_CERT_FILE and its kin, which
 // replace the roots rather than add to them: the roots the daemon itself
 // was given (its SSL_CERT_FILE, e.g. a company's), the system's, then the
-// CA (as nono builds its bundle).
+// CA (as nono builds its bundle). Where the system has no such file
+// (Windows), its roots are rootsPEM's.
 func (p *Proxy) BundleFile() (string, error) {
 	var out []byte
 	if f := os.Getenv("SSL_CERT_FILE"); f != "" {
@@ -304,7 +305,7 @@ func (p *Proxy) BundleFile() (string, error) {
 		}
 	}
 	if !found {
-		return "", errors.New("no system CA bundle found to add to")
+		out = append(out, rootsPEM()...)
 	}
 	path := filepath.Join(p.o.Dir, "bundle.pem")
 	return path, atomicfile.Write(path, append(out, p.ca.pem()...), 0o644)

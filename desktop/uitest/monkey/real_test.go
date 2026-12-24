@@ -201,6 +201,10 @@ func TestReal(t *testing.T) {
 		nodes, err = c.tree()
 		must(err)
 		for _, n := range nodes {
+			if strings.Contains(n.Label, "hit a bug") {
+				picture(c, fmt.Sprintf("real-%d", len(log)))
+				fail(errors.New(n.Label))
+			}
 			if (n.Role == "dialog" || n.Role == "alertDialog") && !n.is("offscreen") {
 				picture(c, fmt.Sprintf("real-%d", len(log)))
 				fail(fmt.Errorf("Escape doesn't close %q", n.Label))

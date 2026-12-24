@@ -413,7 +413,7 @@ func (c *crawl) run(until time.Time) (done int) {
 
 func TestCrawl(t *testing.T) {
 	long, _ := time.ParseDuration(os.Getenv("AGENTYARD_CRAWL"))
-	names := meshNames()
+	names := append(meshNames(), "sample+lost") // with unsaved text from the last time
 	switch {
 	case *crawlMesh != "":
 		names = strings.Split(*crawlMesh, ",")
@@ -426,23 +426,24 @@ func TestCrawl(t *testing.T) {
 	}
 	asked, end := map[string]int{}, time.Now().Add(limit)
 	for i, name := range names {
-		if meshes[name] == nil {
+		mesh, lost := strings.CutSuffix(name, "+lost")
+		if meshes[mesh] == nil {
 			t.Fatalf("no mesh %q; there are %v", name, meshNames())
 		}
-		c := &crawl{t: t, start: Start{Seed: 3, Mesh: name, Mac: i%2 == 0, Dark: i%4 > 1, Width: 1320, Height: 840}, dir: t.TempDir(), seen: map[string]bool{}, asked: asked, screens: map[string]bool{}, said: map[string]bool{}, covered: map[string]bool{}}
-		done := c.run(end)
+		c := &crawl{t: t, start: Start{Seed: 3, Mesh: mesh, Lost: map[bool]int{true: 3}[lost], Mac: i%2 == 0, Dark: i%4 > 1, Width: 1320, Height: 840}, dir: t.TempDir(), seen: map[string]bool{}, asked: asked, screens: map[string]bool{}, said: map[string]bool{}, covered: map[string]bool{}}
+		done := c.run(time.Now().Add(time.Until(end) / time.Duration(len(names)-i))) // each its share
 		left := time.Until(end).Round(time.Second)
 		if long == 0 {
 			t.Logf("%s: %d things done, %d not yet", name, done, len(c.queue))
 			continue
 		}
-		var lost []string
+		var gone []string
 		for k := range c.seen {
 			if strings.HasPrefix(k, "lost ") {
-				lost = append(lost, k[5:])
+				gone = append(gone, k[5:])
 			}
 		}
-		slices.Sort(lost)
+		slices.Sort(gone)
 		list := func(what string, x []string) {
 			slices.Sort(x)
 			t.Logf("%s: %d %s\n    %s", name, len(x), what, strings.Join(x, "\n    "))
@@ -452,7 +453,7 @@ func TestCrawl(t *testing.T) {
 		list("do nothing", c.idle)
 		list("fail without a word", c.quiet)
 		list("aren't reached by Tab", c.noTab)
-		list("weren't there again", lost)
+		list("weren't there again", gone)
 		list("were covered", slices.Collect(maps.Keys(c.covered)))
 		if *crawlLog {
 			list("reached", slices.Collect(maps.Keys(c.seen)))

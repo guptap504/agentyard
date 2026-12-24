@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/guptap504/agentyard/internal/update"
@@ -101,5 +102,43 @@ func TestNotInAppImage(t *testing.T) {
 	t.Setenv("APPDIR", t.TempDir())
 	if ran, err := runInstalled(); ran || err != nil {
 		t.Errorf("%v, %v", ran, err)
+	}
+}
+
+// Opened several times at once, it's installed once and each goes on.
+func TestInstallAtOnce(t *testing.T) {
+	gtk := checkGTK
+	defer func() { checkGTK = gtk }()
+	checkGTK = func() error { return nil }
+	dir := t.TempDir()
+	src, dest := filepath.Join(dir, "mount"), filepath.Join(dir, "data", "agentyard", "app")
+	writeApp(t, src, "0.9.0", "new")
+	writeApp(t, dest, "0.8.5", "old")
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if err := install(src, dest); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if v := read(t, filepath.Join(dest, program)); v != "0.9.0" {
+		t.Error("installed", v)
+	}
+}
+
+// Without a notification service it's said in a dialog.
+func TestSay(t *testing.T) {
+	dir := t.TempDir()
+	for name, script := range map[string]string{"notify-send": "exit 1", "kdialog": `echo "$2" > "$0.said"`} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	say("needs GTK")
+	if got := read(t, filepath.Join(dir, "kdialog.said")); got != "needs GTK\n" {
+		t.Errorf("said %q", got)
 	}
 }

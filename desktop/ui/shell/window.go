@@ -31,7 +31,7 @@ func (h *Host) Window() *mygo.Window { return h.win.Load() }
 
 // Reopen makes the window again if it was closed (a click on the Dock icon).
 func (h *Host) Reopen() {
-	if h.win.Load() == nil {
+	if h.a != nil && h.win.Load() == nil {
 		h.open()
 	}
 }
@@ -42,12 +42,21 @@ func (h *Host) Wake() {
 		w.Update(h.a.Drain)
 		return
 	}
-	go mygo.RunOnMain(func() { h.a.Drain() })
+	go mygo.RunOnMain(func() {
+		if h.a != nil { // else Ready's window runs it
+			h.a.Drain()
+		}
+	})
 }
 
 // ToFront shows the main window in front, making it again if it was closed.
+// Before Ready there is none to show, and Ready opens one: a second start
+// can come that early.
 func (h *Host) ToFront() {
 	w := h.win.Load()
+	if h.a == nil {
+		return
+	}
 	if w == nil {
 		h.open()
 		return

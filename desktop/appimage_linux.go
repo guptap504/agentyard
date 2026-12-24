@@ -60,7 +60,10 @@ func runInstalled() (bool, error) {
 		}
 	}
 	to := filepath.Join(dest, filepath.Base(exe))
-	return true, syscall.Exec(to, append([]string{to}, os.Args[1:]...), env)
+	err = syscall.Exec(to, append([]string{to}, os.Args[1:]...), env)
+	err = fmt.Errorf("%s can't be started: %w (is its disk mounted noexec?)", to, err)
+	say(err.Error())
+	return false, err
 }
 
 const program = "agentyard-gui"
@@ -97,6 +100,18 @@ func install(src, dest string) error {
 	dir := filepath.Dir(dest)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
+	}
+	// One at a time: a second double-click comes before the first is done.
+	lock, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close() // which unlocks it
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	if _, have, err := update.Root(filepath.Join(dest, program)); err == nil && mygo.CompareUpdateVersions(have.Version, mine.Version) >= 0 {
+		return nil
 	}
 	tmp, err := os.MkdirTemp(dir, ".app.appimage-")
 	if err != nil {
@@ -202,5 +217,13 @@ func writeChanged(path string, b []byte) (bool, error) {
 }
 
 // say tells a person who started the app from a file manager, before there
-// is a window.
-func say(msg string) { _ = proc.Command("notify-send", "agentyard", msg).Run() }
+// is a window: a notification, or a dialog where nothing shows those.
+func say(msg string) {
+	for _, c := range [][]string{
+		{"notify-send", "agentyard", msg}, {"zenity", "--error", "--no-markup", "--text", msg}, {"kdialog", "--error", msg}, {"xmessage", msg},
+	} {
+		if proc.Command(c[0], c[1:]...).Run() == nil {
+			return
+		}
+	}
+}

@@ -588,12 +588,14 @@ func (p *Proxy) handle(c net.Conn, allow []string) {
 		p.mitm.ch <- &mitmConn{Conn: tc, host: host}
 		return
 	}
+	p.o.Log.Debug("swap proxy: passed through", "host", host, "port", port)
 	dial := p.o.Dial
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
 	}
 	up, err := dial(context.Background(), "tcp", net.JoinHostPort(host, port))
 	if err != nil {
+		p.o.Log.Info("swap proxy: couldn't connect", "host", host, "port", port, "error", err.Error())
 		fmt.Fprintf(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
 		c.Close()
 		return
@@ -618,8 +620,21 @@ func (p *Proxy) handle(c net.Conn, allow []string) {
 // upgrade the same, then the socket both ways. A placeholder of a binding
 // for other hosts or paths is refused, not sent: it's a mistake, or a
 // probe. A request Serve answers never leaves.
+//
+// Each one's outcome is logged (method, host, path and status; never its
+// query, headers or body): an error status at info, so why a harness
+// complained can be read there, any other at debug.
 func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
 	host := r.Context().Value(ctxKey{}).(string)
+	sw := &statusWriter{ResponseWriter: w}
+	w = sw
+	defer func(method, path string) {
+		level := slog.LevelDebug
+		if sw.status >= 400 {
+			level = slog.LevelInfo
+		}
+		p.o.Log.Log(context.Background(), level, "swap proxy: request", "method", method, "host", host, "path", path, "status", sw.status)
+	}(r.Method, r.URL.Path)
 	reqHost := strings.ToLower(r.Host)
 	if h, _, err := net.SplitHostPort(reqHost); err == nil {
 		reqHost = h
@@ -689,6 +704,38 @@ func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
 	}
 	p.rp.ServeHTTP(w, r)
 }
+
+// statusWriter notes the status a request got.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if w.status < 200 { // an informational one isn't the answer
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.status < 200 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// Hijack is a WebSocket's: the reverse proxy writes its 101 on the socket.
+func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	c, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err == nil {
+		w.status = http.StatusSwitchingProtocols
+	}
+	return c, rw, err
+}
+
+// Unwrap gives http.ResponseController the rest (Flush).
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 type bufConn struct {
 	net.Conn

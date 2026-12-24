@@ -42,6 +42,7 @@ type Log struct {
 	mu    sync.Mutex
 	sites map[uint64]*site // by the stack: a panic at every frame is one line
 	seed  maphash.Seed
+	ended bool // Ended was called
 }
 
 type site struct {

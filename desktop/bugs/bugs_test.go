@@ -2,9 +2,11 @@ package bugs
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -98,5 +100,37 @@ func TestPartOf(t *testing.T) {
 		if got := PartOf(s); got != want {
 			t.Errorf("%s, want %s", got, want)
 		}
+	}
+}
+
+// runs.log tells an orderly end from a crash and from neither.
+func TestRuns(t *testing.T) {
+	dir := t.TempDir()
+	start := func(crashed bool) *Log { l := Open(dir, "1.2.3"); l.Began(crashed); return l }
+	l := start(false)
+	l.Ended("quit")
+	l.Ended("again")
+	start(false) // killed
+	start(false) // crashes
+	start(true).Ended("quit")
+	b, err := os.ReadFile(filepath.Join(dir, "runs.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, x := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		_, what, _ := strings.Cut(x, "  ")
+		got = append(got, strings.Fields(what)[0]+" "+what[strings.LastIndexByte(what, ' ')+1:])
+	}
+	pid := "started " + fmt.Sprint(os.Getpid())
+	want := []string{pid, "ended: quit", pid, "the off", pid, "the bugs.log", pid, "ended: quit"}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	for range 400 {
+		start(false).Ended("quit")
+	}
+	if fi, _ := os.Stat(filepath.Join(dir, "runs.log")); fi.Size() > maxRuns+200 {
+		t.Errorf("%d bytes", fi.Size())
 	}
 }

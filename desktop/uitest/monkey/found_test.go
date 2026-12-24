@@ -268,3 +268,20 @@ func TestBrokenToolsInANarrowHeader(t *testing.T) {
 	r.Has("Try again")
 	clean(t, r, "the header")
 }
+
+// An editor's foot in a narrow window, far into a file with
+// characters that hide.
+func TestEditorFootInANarrowWindow(t *testing.T) {
+	r := rig(t, 760, 460, func(m *coretest.Mesh) {
+		m.Files["web"]["src/"+strings.Repeat("name", 30)+".md"] = strings.Repeat("some\u202e text in it\n", 20000)
+	})
+	r.Go("web")
+	r.App.ShowPane("web", app.Editor)
+	r.App.OpenFile.Set(&app.OpenFile{Agent: "web", Path: "src/" + strings.Repeat("name", 30) + ".md", Line: 19999})
+	r.Settle()
+	m, k := selectAll()
+	r.Key(m, k)
+	r.Settle()
+	r.Has("Ln 20001, Col 1 · 340000 selected")
+	clean(t, r, "the editor")
+}

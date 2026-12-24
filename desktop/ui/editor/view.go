@@ -616,7 +616,7 @@ func (x *session) status() {
 				})
 				return
 			}
-			ui.Text(code.Name(d.path)).Style(kit.One, kit.Mono)
+			ui.Text(code.Name(d.path)).Style(kit.One, kit.Mono, s.Shrink(8))
 			ui.Text(d.lang).Style(s.NoShrink(true))
 			ui.DynamicOn(d.hidden.Get, func(n int) {
 				if n > 0 {
@@ -626,7 +626,7 @@ func (x *session) status() {
 			})
 			ui.Spacer()
 			ui.Show(func() bool { return d.clash.Get() == nil && !d.preview.Get() }, func() {
-				line := ui.ButtonBase().Label("Go to line").Style(s.NoShrink(true), s.Hover(s.TextColor(s.Palette.Text))).OnClick(func() { x.run(editor.GoToLine) }).Children(func() {
+				line := ui.ButtonBase().Label("Go to line").Style(s.MinWidth(0), s.Shrink(1), s.Hover(s.TextColor(s.Palette.Text))).OnClick(func() { x.run(editor.GoToLine) }).Children(func() {
 					ui.Text(func() string {
 						p, sel := d.st.CursorPos(), d.st.Selections()
 						t := fmt.Sprintf("Ln %d, Col %d", p.Line+1, column(d.st, p))
@@ -637,7 +637,7 @@ func (x *session) status() {
 							t += fmt.Sprintf(" · %d selected", n)
 						}
 						return t
-					})
+					}).Style(kit.One)
 				})
 				kit.Tip(line, "Go to line", x.e.key(editor.GoToLine))
 			})

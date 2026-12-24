@@ -28,6 +28,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/native/nativetest"
+	"github.com/guptap504/agentyard/desktop/recovery"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/features"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
@@ -114,7 +115,7 @@ func New(t testing.TB, opts ...Options) *Rig {
 	if o.CatchBugs {
 		broken = nil
 	}
-	r.App = app.New(app.Options{Core: r.Core, Keys: o.Keys, Quit: quit, OnBroken: broken, Bugs: bugs.Open(o.StateDir, o.Version), ToFront: func() { r.Fronts++ },
+	r.App = app.New(app.Options{Core: r.Core, Keys: o.Keys, Quit: quit, OnBroken: broken, Bugs: bugs.Open(o.StateDir, o.Version), Recovery: recovery.Open(o.StateDir), ToFront: func() { r.Fronts++ },
 		Terminal: func(to app.TerminalOptions) app.Terminal {
 			if o.Terminal != nil {
 				return o.Terminal(to)

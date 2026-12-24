@@ -16,6 +16,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/bugs"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/native"
+	"github.com/guptap504/agentyard/desktop/recovery"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -38,6 +39,8 @@ type Options struct {
 	Quit func()
 	// Bugs is where panics are written down; nil keeps none.
 	Bugs *bugs.Log
+	// Recovery keeps the editors' unsaved text; nil keeps none.
+	Recovery *recovery.Store
 	// OnBroken hears of each part that shows its fallback, for tests.
 	OnBroken func(part string, p *ui.PanicError)
 }
@@ -97,6 +100,10 @@ type App struct {
 	// the last one changed, after which what a machine offers is read again.
 	Setup *Call
 	SetUp *ui.Signal[SetUp]
+
+	// Recovered opens what the last run of the app left unsaved.
+	Recovered *ui.Signal[bool]
+	Recovery  *recovery.Store
 
 	Features []Feature
 
@@ -190,6 +197,10 @@ func New(o Options) *App {
 		HostSheet: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), StopAgentyard: ui.NewSignal(false),
 		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false),
 		seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
+	}
+	a.Recovered, a.Recovery = ui.NewSignal(false), o.Recovery
+	if a.Recovery == nil {
+		a.Recovery = recovery.Open("")
 	}
 	if a.bugs = (catching{log: o.Bugs, told: map[string]time.Time{}}); o.Bugs == nil {
 		a.bugs.log = bugs.Open("", c.Info().Version)

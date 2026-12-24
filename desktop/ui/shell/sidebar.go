@@ -209,25 +209,19 @@ func (sh *Shell) agent(addr string) {
 // newer version, and that it keeps the computer awake.
 func (sh *Shell) foot() {
 	a := sh.a
-	line := func(ic *ui.SVG, text, tip string, fn func()) {
-		kit.Tip(ui.ButtonBase().Label(text).Style(kit.Row, kit.Wide, s.Justify(s.Start), s.Gap(8), s.Padding(5, 8), s.Radius(8), kit.Small, s.Hover(s.Background(kit.SidebarAccent), s.TextColor(s.Palette.Text))).OnClick(fn).Children(func() {
-			ui.Icon(ic).Style(kit.I14)
-			ui.Text(text).Style(kit.One)
-		}), tip, "")
-	}
 	ui.DynamicOn(func() string { return a.Awake.Get().Reason }, func(why string) {
 		if why != "" {
-			line(icon.Coffee, "Keeping this computer awake", why+". The display may still turn off.", func() { a.Settings.Set(true) })
+			kit.FootLine(icon.Coffee, "Keeping this computer awake", why+". The display may still turn off.", func() { a.Settings.Set(true) })
 		}
 	})
 	ui.DynamicOn(func() string { return a.Update.Get().Available }, func(v string) {
 		if v != "" {
-			line(icon.Update, "agentyard "+v+" is available", "See what's new and install it", a.Core.CheckForUpdates)
+			kit.FootLine(icon.Update, "agentyard "+v+" is available", "See what's new and install it", a.Core.CheckForUpdates)
 		}
 	})
 	ui.DynamicOn(func() bool { return a.Snap.Get().Relaunch }, func(on bool) {
 		if on {
-			line(icon.RotateCw, "Restart the app to finish updating", "Agents keep running", func() {
+			kit.FootLine(icon.RotateCw, "Restart the app to finish updating", "Agents keep running", func() {
 				if a.MayQuit(a.Sys.Relaunch) {
 					a.Sys.Relaunch()
 				}

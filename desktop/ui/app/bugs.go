@@ -44,6 +44,9 @@ type panicked struct {
 
 // CatchBugs has the app go on after a panic, from now until it closes.
 func (a *App) CatchBugs() {
+	if a.bugs.on { // by the window before
+		return
+	}
 	a.bugs.on = true
 	crash.Handle(func(e *crash.Error, told bool) { a.caught(e.Value, e.Stack, told) })
 	ui.OnPanic(func(p *ui.PanicError) { a.caught(p.Value, p.Stack, false) })
@@ -305,6 +308,8 @@ func (a *App) Requests(feature string) []Request {
 		return []Request{Asked(a.StopAgentyard), Asked(a.Shortcuts)}
 	case "settings":
 		return []Request{Asked(a.Settings)}
+	case "editor":
+		return []Request{Asked(a.Recovered)}
 	}
 	return nil
 }

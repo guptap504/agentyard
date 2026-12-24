@@ -54,12 +54,15 @@ type Editor struct {
 	wrap     *ui.Signal[bool]
 	side     *ui.Signal[float32] // the width of the files' column
 	bindings []editor.Binding
+	left     *ui.Signal[[]*lost] // what the last run left (recover.go)
 }
 
 // New is the feature.
 func New(a *app.App, git Side) app.Feature {
 	e := &Editor{a: a, git: git, sessions: map[string]*session{}, wrap: ui.NewSignal(core.Pref(a.Core, "editor-wrap", false)),
-		side: ui.NewSignal(core.Pref(a.Core, "editor-side", float32(sideWidth))), bindings: code.Bindings(a.Keys)}
+		side: ui.NewSignal(core.Pref(a.Core, "editor-side", float32(sideWidth))), bindings: code.Bindings(a.Keys),
+		left: ui.NewSignalFunc[[]*lost](nil, nil)}
+	e.offer()
 	app.On(a, func(ev core.SnapshotChanged) { e.took(ev.Snapshot) })
 	return app.Feature{
 		Name: "editor",
@@ -74,6 +77,10 @@ func New(a *app.App, git Side) app.Feature {
 		Discard:  e.discard,
 		Commands: e.commands,
 		Sheet:    e.sheet,
+		Quit:     e.quit,
+
+		SidebarFoot: e.foot,
+		Overlay:     e.recovered,
 	}
 }
 
@@ -118,6 +125,11 @@ func (e *Editor) discard(agent string) {
 }
 
 func (e *Editor) forget(agent string) {
+	if x := e.sessions[agent]; x != nil {
+		for _, d := range x.docs.Peek() {
+			d.copy.Drop()
+		}
+	}
 	delete(e.sessions, agent)
 	e.git.Forget(agent)
 	e.a.SetUnsaved(agent, 0)
@@ -159,14 +171,18 @@ func (e *Editor) setWrap(on bool) {
 	}
 }
 
-// commands are the palette's, while an editor is on screen.
+// commands are the palette's: a file's while an editor is on screen.
 func (e *Editor) commands() []app.Command {
 	v := e.a.View.Peek()
+	var out []app.Command
+	if n := len(e.left.Peek()); n > 0 {
+		out = append(out, app.Command{ID: "editor:recover", Group: "agentyard", Title: "Restore unsaved changes to " + files(n), Words: "editor recover lost crash", Icon: icon.Undo2,
+			Run: func() { e.a.Recovered.Set(true) }})
+	}
 	if v.Kind != app.Agent || e.a.PeekTabs(v.Agent).Pane != app.Editor {
-		return nil
+		return out
 	}
 	x := e.session(v.Agent)
-	var out []app.Command
 	add := func(id, title, words string, ic *ui.SVG, run func()) {
 		out = append(out, app.Command{ID: "editor:" + id, Group: v.Agent, Title: title, Words: "editor " + words, Icon: ic, Run: run})
 	}

@@ -307,3 +307,12 @@ func Plural(n int, one string) string {
 	}
 	return strings.Join([]string{itoa(n), one + "s"}, " ")
 }
+
+// FootLine is a line at the sidebar's foot: something the app has to say, and
+// what a click does about it.
+func FootLine(ic *ui.SVG, text, tip string, fn func()) {
+	Tip(ui.ButtonBase().Label(text).Style(Row, Wide, s.Justify(s.Start), s.Gap(8), s.Padding(5, 8), s.Radius(8), Small, s.Hover(s.Background(SidebarAccent), s.TextColor(s.Palette.Text))).OnClick(fn).Children(func() {
+		ui.Icon(ic).Style(I14)
+		ui.Text(text).Style(One)
+	}), tip, "")
+}

@@ -51,6 +51,9 @@ type Feature struct {
 	Unsaved func() map[string][]string
 	// Discard forgets them for an agent, once the user said they may go.
 	Discard func(agent string)
+	// Quit runs as the app quits, after MayQuit. ending: nobody was asked, as
+	// the system shuts down.
+	Quit func(ending bool)
 
 	// Start runs once, as the app starts, window or not.
 	Start func()

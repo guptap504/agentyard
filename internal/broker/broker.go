@@ -256,6 +256,9 @@ func New(cfg Config) (*Broker, error) {
 		a := &agent{addr: s.Address(), spec: s, m: state.New(), tabs: map[string]string{}}
 		a.setWant(s, b.wantOf(s))
 		a.okRepo = &repoOK{Layer: s.Repo} // until Start loads the approved one
+		if s.Broken != "" {
+			a.specErr, b.specErrs[s.Address()] = s.Broken, s.Broken
+		}
 		b.agents[s.Address()] = a
 	}
 	// What listens in a sandbox, from its relay (tabstate.go).

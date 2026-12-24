@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/layer"
 )
 
@@ -405,8 +406,8 @@ func (s scanner) has(name string) bool {
 }
 
 func (s scanner) read(name string) string {
-	b, err := os.ReadFile(filepath.Join(s.dir, name))
-	if err != nil || len(b) > 4<<20 {
+	b, err := atomicfile.ReadSmall(filepath.Join(s.dir, name), 4<<20)
+	if err != nil {
 		return ""
 	}
 	return string(b)
@@ -425,7 +426,7 @@ func (s scanner) firstLine(name string) string {
 
 func toolVersions(dir string) map[string]string {
 	out := map[string]string{}
-	b, err := os.ReadFile(filepath.Join(dir, ".tool-versions"))
+	b, err := atomicfile.ReadSmall(filepath.Join(dir, ".tool-versions"), 4<<20)
 	if err != nil {
 		return out
 	}

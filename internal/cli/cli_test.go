@@ -220,7 +220,7 @@ func TestListEdgeCases(t *testing.T) {
 
 	f = newFixture(t)
 	os.WriteFile(filepath.Join(f.home, "code/backend/.agentyard.yaml"), []byte("peers: [x]\n"), 0o600)
-	if code := f.run("list"); code != 1 || !strings.Contains(f.err.String(), "~/code/backend/.agentyard.yaml:1:1: spec: unknown key \"peers\"") {
+	if code := f.run("list"); code != 0 || !strings.Contains(f.out.String(), "frontend") || !strings.Contains(f.err.String(), "~/code/backend/.agentyard.yaml:1:1: spec: unknown key \"peers\"") {
 		t.Errorf("bad repo spec: exit %d, stderr %q", code, f.err)
 	}
 

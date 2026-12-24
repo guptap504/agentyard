@@ -3,10 +3,11 @@ package config
 import (
 	"errors"
 	"io/fs"
-	"os"
 	"path/filepath"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/guptap504/agentyard/internal/atomicfile"
 )
 
 // RepoSpec is a project's checked-in agent spec, <project>/.agentyard.yaml.
@@ -16,12 +17,15 @@ type RepoSpec struct {
 	Warnings []string
 }
 
+// repoSpecMax is the largest .agentyard.yaml read.
+const repoSpecMax = 1 << 20
+
 // LoadRepoSpec reads dir/.agentyard.yaml. A missing file is not an error:
 // it returns (nil, nil). home is used only to shorten the file name in
 // messages.
 func LoadRepoSpec(dir, home string) (*RepoSpec, error) {
 	path := filepath.Join(dir, SpecFileName)
-	data, err := os.ReadFile(path)
+	data, err := atomicfile.ReadSmall(path, repoSpecMax)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

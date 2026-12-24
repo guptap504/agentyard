@@ -3,6 +3,7 @@ package broker
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -198,7 +199,10 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 	}
 	var all []resolved
 	for _, p := range m.Projects {
-		s, err := spec.Resolve(m, p.Address().String())
+		s, err := spec.ResolveBroken(m, p.Address().String())
+		if err == nil && s.Broken != "" {
+			err = errors.New(s.Broken)
+		}
 		all = append(all, resolved{p.Address().String(), s, err})
 	}
 	for _, o := range m.Orchestrators {
@@ -227,6 +231,14 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 				ch.Errors = append(ch.Errors, r.addr+": "+r.err.Error())
 			}
 			b.specErrs[r.addr] = r.err.Error()
+			if a == nil && r.s != nil && r.s.Local() {
+				// Known all the same, so that starting it says what's wrong.
+				a = &agent{addr: r.addr, spec: r.s, m: state.New(), tabs: map[string]string{}, okRepo: &repoOK{}}
+				a.m.Apply(state.ChildExited{At: now})
+				b.agents[r.addr] = a
+				ch.Added = append(ch.Added, r.addr)
+				b.audit(audit.Entry{Kind: "agent_added", Agent: r.addr})
+			}
 			if a != nil {
 				a.specErr = r.err.Error()
 				specs = append(specs, a.policy())

@@ -28,7 +28,7 @@ import (
 // and said in the spec's Held. Every other key of the repo spec applies
 // as it is.
 func ResolveHeld(m *config.Mesh, nameOrAddr string, ok *config.Layer) (*Spec, error) {
-	return resolve(m, nameOrAddr, &held{ok: ok})
+	return resolve(m, nameOrAddr, &held{ok: ok}, false)
 }
 
 // SameRepo reports whether two repo specs are the same, as stored.

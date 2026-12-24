@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/detect"
 	"github.com/guptap504/agentyard/internal/harness"
@@ -109,7 +110,7 @@ func (s *Spec) projectNodeServers() []nodeServer {
 	}
 	var out []nodeServer
 	for _, f := range a.Context().ProjectMCP {
-		b, err := os.ReadFile(filepath.Join(s.Path, filepath.FromSlash(f.Rel)))
+		b, err := atomicfile.ReadSmall(filepath.Join(s.Path, filepath.FromSlash(f.Rel)), 4<<20)
 		if err != nil {
 			if !os.IsNotExist(err) {
 				s.Warnings = append(s.Warnings, fmt.Sprintf("couldn't read the project's %s: %v", f.Rel, err))

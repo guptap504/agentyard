@@ -623,7 +623,7 @@ func Prepare(p platform.DMABUFPresenter, ready func()) bool {
 	devices.Unlock()
 	prepared.Lock()
 	defer prepared.Unlock()
-	if made || prepared.done {
+	if prepared.done || made && !prepared.busy {
 		return true
 	}
 	if ready != nil {
@@ -639,6 +639,13 @@ func Prepare(p platform.DMABUFPresenter, ready func()) bool {
 		}
 		go func() {
 			if d, err := acquireDevice(false); err == nil {
+				// With no cache, a driver may compile the pipeline every
+				// frame needs for many seconds (Intel's took 14): here,
+				// while windows draw on the CPU, and not in the first
+				// frame, on the main thread (agentyard). An error is that
+				// frame's to tell.
+				d.generalPipe(formatB8G8R8A8Unorm, blendOver)
+				d.saveCache()
 				d.keep()
 			}
 			prepared.Lock()

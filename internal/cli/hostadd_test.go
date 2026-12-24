@@ -407,3 +407,20 @@ func TestHostTargets(t *testing.T) {
 		}
 	}
 }
+
+// Stopping it says so, not what Go calls it.
+func TestHostAddStopped(t *testing.T) {
+	old := sshRun
+	t.Cleanup(func() { sshRun = old })
+	ctx, stop := context.WithCancel(context.Background())
+	sshRun = func(ctx context.Context, _ []string, _ io.Reader, _ io.Writer) error {
+		stop()
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	env := Env{Getenv: func(string) string { return t.TempDir() }, UserHome: t.TempDir(), Stdout: io.Discard, Stderr: io.Discard}
+	_, err := addHost(ctx, env, hostAddRequest{Name: "dev", Target: "me@dev"}, nil)
+	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "context") {
+		t.Error(err)
+	}
+}

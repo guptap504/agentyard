@@ -28,7 +28,9 @@ func TestNoiseInsteadOfALink(t *testing.T) {
 		}
 		m, err := New(Options{Self: func() string { return "a" }, Store: st, Local: newFakeLocal("a"), HelloTimeout: 5 * time.Second,
 			Hosts: func() []config.Host { return []config.Host{h} },
-			Dial:  func(_ context.Context, h config.Host) (Conn, error) { return dialExec(exec.Command("sh", "-c", script), h) }})
+			Dial: func(_ context.Context, h config.Host) (Conn, error) {
+				return dialExec(exec.Command("sh", "-c", script), h)
+			}})
 		if err != nil {
 			t.Fatal(err)
 		}

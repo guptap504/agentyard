@@ -127,6 +127,12 @@ func oneLineOf(s string) string {
 	return s
 }
 
+// hostStopped is a setup stopped midway, for people.
+type hostStopped struct{ err error }
+
+func (hostStopped) Error() string   { return "stopped" }
+func (e hostStopped) Unwrap() error { return e.err }
+
 // noAnswer is why a command was given up: asking another way is no use.
 type noAnswer string
 
@@ -267,8 +273,13 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 		return res, fmt.Errorf("%q is reserved for this machine", req.Name)
 	}
 	base := append([]string{"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}, req.SSHArgs...)
+	started := ctx
 	runIn := func(ctx context.Context, cmd string, stdin io.Reader, stdout io.Writer) error {
-		return sshRun(ctx, append(append([]string{}, base...), "--", req.Target, cmd), stdin, stdout)
+		err := sshRun(ctx, append(append([]string{}, base...), "--", req.Target, cmd), stdin, stdout)
+		if started.Err() != nil {
+			return hostStopped{started.Err()}
+		}
+		return err
 	}
 	run := func(cmd string, stdin io.Reader, stdout io.Writer) error { return runIn(ctx, cmd, stdin, stdout) }
 	out := func(cmd string) (string, error) {
@@ -277,7 +288,7 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 		defer time.AfterFunc(answerTimeout, func() { stop(noAnswer("it didn't answer in " + progress.Short(answerTimeout))) }).Stop()
 		b := answer{over: func() { stop(noAnswer("it answered with far more than was asked")) }}
 		err := runIn(ctx, cmd, nil, &b)
-		if why := context.Cause(ctx); why != nil {
+		if why := context.Cause(ctx); why != nil && started.Err() == nil {
 			return "", why
 		}
 		return strings.TrimSpace(string(b.b)), err

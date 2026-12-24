@@ -7,10 +7,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
+	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -414,6 +416,104 @@ func TestAdoptedWithoutStatus(t *testing.T) {
 	live, _ := h.b.Live(t.Context())
 	if l := live["backend"]; l.State != state.Unknown || l.StateReason != state.ReasonBrokerRestart {
 		t.Errorf("after restart = %s (%s)", l.State, l.StateReason)
+	}
+}
+
+// killStore is a Store whose daemon can be killed: what wasn't flushed by
+// then is lost.
+type killStore struct {
+	Store
+	mu   sync.Mutex
+	puts []func()
+}
+
+func (s *killStore) Put(key string, v []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.puts = append(s.puts, func() { s.Store.Put(key, v) })
+}
+
+func (s *killStore) Flush() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, f := range s.puts {
+		f()
+	}
+	s.puts = nil
+	s.Store.Flush()
+}
+
+func (s *killStore) Load(prefix string) (map[string][]byte, error) {
+	s.Flush()
+	return s.Store.Load(prefix)
+}
+
+// kill ends the daemon at once: nothing more is written.
+func (h *harness) kill() {
+	s := h.cfg.Store.(*killStore)
+	h.b.mu.Lock()
+	defer h.b.mu.Unlock()
+	h.b.closed = true // restartBroker's Close writes nothing
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.puts = nil
+}
+
+// A harness with no status or title to read at adoption is what its last
+// hook said even after the daemon was killed: that was written before the
+// hook was answered, and one not answered waits in the spool. One with a
+// status of its own is asked, and pays for no such write.
+func TestAdoptedAfterAKill(t *testing.T) {
+	for name, c := range map[string]struct {
+		harness string
+		events  []string
+		waits   bool // one more hook, that nobody answered
+		want    state.State
+	}{
+		"idle":         {"opencode", []string{"start"}, false, state.Idle},
+		"working":      {"opencode", []string{"start", "prompt", "tool.before"}, false, state.Working},
+		"a turn since": {"opencode", []string{"start", "prompt", "session.execution.succeeded"}, false, state.Idle},
+		// Nothing needs to say that you answered (state.Machine.Last).
+		"asking":             {"opencode", []string{"start", "prompt", "permission.asked"}, false, state.Unknown},
+		"answered":           {"opencode", []string{"start", "prompt", "permission.asked", "permission.replied"}, false, state.Working},
+		"a hook that waits":  {"opencode", []string{"start"}, true, state.Unknown},
+		"asked by its title": {"codex", []string{"SessionStart"}, false, state.Unknown}, // it shows none here
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, withStore(), func(_ *harness, c *Config) { c.Store = &killStore{Store: c.Store} },
+				withMesh("projects:\n  backend: { path: $ROOT/backend, harness: "+c.harness+" }\n"))
+			if err := h.b.Up("backend"); err != nil {
+				t.Fatal(err)
+			}
+			h.advance(time.Second)
+			spool := filepath.Join(h.b.agents["backend"].spec.StateDir(h.cfg.Dir), wire.SpoolName)
+			left := "" // as the first hook leaves it
+			if c.waits {
+				left = "{}\n"
+			}
+			if err := os.MkdirAll(filepath.Dir(spool), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(spool, []byte(left), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			h.cfg.Store.(*killStore).Flush() // its start was long ago
+			ad, _ := hn.Get(c.harness)
+			for _, e := range c.events {
+				ev, input, evs := ad.Events().Translate(e, json.RawMessage("{}"))
+				if _, err := h.b.Hook("backend", wire.HookParams{Event: ev, Input: input, Events: evs}, h.clk.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for n := range 2 { // killed again, with no hook between
+				h.kill()
+				h.restartBroker()
+				live, _ := h.b.Live(t.Context())
+				if l := live["backend"]; l.State != c.want {
+					t.Errorf("after kill %d: %s (%s), want %s", n+1, l.State, l.StateReason, c.want)
+				}
+			}
+		})
 	}
 }
 

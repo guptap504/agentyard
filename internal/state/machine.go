@@ -161,14 +161,23 @@ type Machine struct {
 // New returns a machine in the Unknown state.
 func New() *Machine { return &Machine{} }
 
-// Last is what the harness's hooks said last: what a daemon that ends in
-// order leaves the next one.
+// Last is what the harness's hooks said last: what a daemon leaves the next
+// one.
 type Last struct {
 	State      State     `json:"state"`
 	Since      time.Time `json:"since"`
 	Event      string    `json:"event,omitempty"`
 	Background int       `json:"background,omitempty"`
 	Session    string    `json:"session,omitempty"`
+}
+
+// Same reports whether l and o say the same (nil: nothing), whatever hook
+// said it.
+func (l *Last) Same(o *Last) bool {
+	if l == nil || o == nil {
+		return l == o
+	}
+	return l.State == o.State && l.Since.Equal(o.Since) && l.Background == o.Background && l.Session == o.Session
 }
 
 // Last is the hooks' last word, nil if there's none or it needn't hold

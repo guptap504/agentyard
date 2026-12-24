@@ -41,6 +41,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/accept"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/ports"
 	"github.com/hashicorp/yamux"
@@ -190,7 +191,7 @@ func sendPorts(ctx context.Context, sess *yamux.Session, log *slog.Logger) {
 // forward sends each connection ln accepts to the other end, as kind.
 func forward(ln net.Listener, sess *yamux.Session, kind string) {
 	for {
-		c, err := ln.Accept()
+		c, err := accept.Next(ln)
 		if err != nil {
 			return
 		}
@@ -267,7 +268,7 @@ func (h Host) Serve(ctx context.Context, rw io.ReadWriteCloser) error {
 		guest := p[1]
 		go func() {
 			for {
-				c, err := ln.Accept()
+				c, err := accept.Next(ln)
 				if err != nil {
 					return
 				}

@@ -326,6 +326,51 @@ func TestNotifications(t *testing.T) {
 	}
 }
 
+// An agent can't bury the user in notices.
+func TestNotificationFlood(t *testing.T) {
+	r := New(t)
+	r.Core.SetFront(false)
+	was := len(r.Sys.Notifications())
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		for i := range 300 {
+			x := m.Snap.Tasks[0]
+			x.TaskID, x.Status, x.Held, x.Message = fmt.Sprint("t-", 1000+i), "awaiting_approval", "approval", "again \u202e"+fmt.Sprint(i)
+			m.Snap.Tasks = append(m.Snap.Tasks, x)
+		}
+	})
+	r.Refresh()
+	got := r.Sys.Notifications()
+	if n := len(got) - was; n > 6 || !slices.Contains(ids(got), "tasks:many") {
+		t.Errorf("%d notifications for 300 tasks: %v", n, ids(got))
+	}
+	for _, n := range got {
+		if strings.Contains(n.Body, "\u202e") {
+			t.Errorf("a notification hides something: %q", n.Body)
+		}
+	}
+	if !shell.TargetOf("tasks:many").Messages {
+		t.Error("its click doesn't go to Messages")
+	}
+	shown := 0
+	for range 20 {
+		r.Daemon.SetState("web", state.Blocked, "")
+		r.Refresh()
+		if slices.Contains(ids(r.Sys.Notifications()), "agent:web") {
+			shown++
+		}
+		r.Daemon.SetState("web", state.Working, "")
+		r.Refresh()
+	}
+	if shown == 0 || shown > 4 {
+		t.Errorf("web was announced %d times in a moment", shown)
+	}
+	r.Daemon.Update(func(m *coretest.Mesh) { m.Snap.Tasks = m.Snap.Tasks[:1] })
+	r.Refresh()
+	if slices.Contains(ids(r.Sys.Notifications()), "tasks:many") {
+		t.Error("the note stays once they're settled")
+	}
+}
+
 // Where the system shows none (denied, or not packaged), the toast does.
 func TestNotificationDenied(t *testing.T) {
 	r := New(t, Options{Before: func(r *Rig) { r.Sys.NotifyErr = native.ErrDenied }})

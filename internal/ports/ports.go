@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/accept"
 	"github.com/guptap504/agentyard/internal/driver"
 )
 
@@ -67,7 +68,7 @@ func Listen(preferred int) (net.Listener, error) {
 // one dial makes. A failed dial closes the connection.
 func Serve(ln net.Listener, dial func(context.Context) (net.Conn, error)) {
 	for {
-		c, err := ln.Accept()
+		c, err := accept.Next(ln)
 		if err != nil {
 			return
 		}

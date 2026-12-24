@@ -57,6 +57,10 @@ type GitDoParams struct {
 	Amend   bool     `json:"amend,omitempty"`
 	Branch  string   `json:"branch,omitempty"`
 	Create  bool     `json:"create,omitempty"`
+	// A push's PushTo and PushURL as the user saw them: anything else isn't
+	// pushed to.
+	PushTo  string `json:"push_to,omitempty"`
+	PushURL string `json:"push_url,omitempty"`
 }
 
 // GitStatus is the repo, and whether the pane may write to it now (Why,

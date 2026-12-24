@@ -86,7 +86,7 @@ func (v *view) row(id string) {
 				if on() {
 					return ""
 				}
-				return v.tasks.Get().by[id].Message
+				return kit.Calm(v.tasks.Get().by[id].Message)
 			}).Style(kit.One, kit.Grow, kit.Muted)
 			ui.Row().Style(kit.Row, s.Gap(4), s.NoShrink(true), kit.Small).Tooltip(of(v, id, func(t core.Task) string {
 				tip := "Sent " + kit.FullTime(at(t.Created))
@@ -171,9 +171,9 @@ func (v *view) detail(id string) {
 		}, func(m message) {
 			block("Message", m.when, kit.Neutral, func() {
 				if m.plain {
-					ui.Text(kit.Visible(m.text)).Selectable().Style(kit.Wide, s.FontSize(14), s.FontFeatures("liga=0,calt=0"))
+					kit.Long(kit.Visible(m.text), kit.Wide, s.FontSize(14), s.FontFeatures("liga=0,calt=0"))
 				} else {
-					markdown.View(m.text, v.md)
+					v.markdown(m.text)
 				}
 				if !m.whole {
 					ui.Text(func() string {
@@ -216,13 +216,13 @@ func (v *view) detail(id string) {
 				if r.on {
 					block("Reply", r.when, kit.Good, func() {
 						if r.summary != "" {
-							markdown.View(r.summary, v.md)
+							v.markdown(r.summary)
 						}
 						if r.breaking != "" {
-							ui.Text("Breaking: "+r.breaking).Selectable().Style(s.FontSize(14), s.TextColor(kit.Red))
+							kit.Long("Breaking: "+kit.Calm(r.breaking), s.FontSize(14), s.TextColor(kit.Red))
 						}
 						if r.deviations != "" {
-							ui.Text("Done differently: "+r.deviations).Selectable().Style(s.FontSize(14), s.TextColor(kit.Amber))
+							kit.Long("Done differently: "+kit.Calm(r.deviations), s.FontSize(14), s.TextColor(kit.Amber))
 						}
 						for i, label := range []string{"Commit", "Files", "Tests"} {
 							text := r.facts[i]
@@ -234,7 +234,7 @@ func (v *view) detail(id string) {
 							}
 							ui.Row().Style(kit.Wide, s.Align(s.Start), s.Gap(12), s.FontSize(12)).Children(func() {
 								ui.Text(label).Style(kit.Muted, s.Width(72), s.NoShrink(true))
-								ui.Text(text).Selectable().Style(kit.Grow, kit.Mono)
+								ui.Column().Style(kit.Grow).Children(func() { kit.Long(kit.Visible(text), kit.Mono) })
 							})
 						}
 					})
@@ -245,7 +245,7 @@ func (v *view) detail(id string) {
 						label = "Cancelled"
 					}
 					block(label, r.when, kit.Bad, func() {
-						ui.Text(r.err).Selectable().Style(s.FontSize(14), s.TextColor(kit.Red))
+						kit.Long(kit.Calm(r.err), s.FontSize(14), s.TextColor(kit.Red))
 					})
 				}
 			})
@@ -255,6 +255,36 @@ func (v *view) detail(id string) {
 		})
 		v.actions(id, func() bool { return full.Ready.Get() && full.Err.Get() == "" })
 	})
+}
+
+// markdown is a text of an agent's, laid out; as it is, when that would hold
+// the window up.
+func (v *view) markdown(text string) {
+	text = kit.Calm(text)
+	if !heavy(text) {
+		markdown.View(text, v.md)
+		return
+	}
+	ui.Text("Shown as plain text: it's too large to lay out.").Style(kit.Small)
+	kit.Long(text, kit.Wide, s.FontSize(14))
+}
+
+// heavy says that laying a Markdown text out would take seconds: a long one,
+// a large table, or lists or quotes nested out of all reason.
+func heavy(text string) bool {
+	if len(text) > 256<<10 {
+		return true
+	}
+	wide, rows := 0, 0 // a table has its widest row's cells in each
+	for line := range strings.Lines(text) {
+		if n := strings.Count(line, "|"); n > 0 {
+			wide, rows = max(wide, n), rows+1
+		}
+		if rest := strings.TrimLeft(line, " \t>-+*"); len(line)-len(rest) > 200 && strings.TrimSpace(rest) != "" {
+			return true
+		}
+	}
+	return wide*rows > 5000
 }
 
 func block(label, when string, tone kit.Tone, fn func()) {

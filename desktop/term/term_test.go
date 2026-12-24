@@ -211,6 +211,15 @@ func TestHidden(t *testing.T) {
 	if copies != 2 {
 		t.Errorf("told of %d copies, want the two made on screen", copies)
 	}
+	// On screen, but with the app behind another.
+	r.SetFront(false)
+	f.program(copyIt("one") + "from behind")
+	r.wait("the output", func() bool { return strings.Contains(r.Text(), "from behind") })
+	r.SetFront(true)
+	r.frame()
+	if got := r.tt.Clipboard(); got != "three" || copies != 2 {
+		t.Errorf("a copy made behind another app reached the clipboard: %q", got)
+	}
 }
 
 // An app that keeps its view, hidden, says so with SetShown; the view made

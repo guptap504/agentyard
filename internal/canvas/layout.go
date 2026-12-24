@@ -10,6 +10,7 @@ package canvas
 // one box outside. Shapes no arrow joins go in a grid under the rest.
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"sort"
@@ -17,14 +18,17 @@ import (
 
 // Spacing, in canvas pixels.
 const (
-	layerGap  = 90.0  // between layers (more when arrows there have labels)
-	nodeGap   = 60.0  // between shapes in a layer
-	framePad  = 40.0  // inside a frame, around what's in it
-	blockGap  = 100.0 // between what was on the canvas and what's added
-	dummyW    = 20.0  // the room a long arrow takes in a layer it crosses
-	gridGap   = 40.0  // between shapes in the grid of unconnected ones
-	nearGap   = 80.0  // a shape placed beside the one it's joined to
-	labelRoom = 40.0  // around an arrow's label, between layers
+	layerGap = 90.0  // between layers (more when arrows there have labels)
+	nodeGap  = 60.0  // between shapes in a layer
+	framePad = 40.0  // inside a frame, around what's in it
+	blockGap = 100.0 // between what was on the canvas and what's added
+	dummyW   = 20.0  // the room a long arrow takes in a layer it crosses
+	gridGap  = 40.0  // between shapes in the grid of unconnected ones
+	nearGap  = 80.0  // a shape placed beside the one it's joined to
+	// maxDummies is the most places that the long arrows of a diagram take in
+	// the layers they cross. With more, they take none.
+	maxDummies = 20_000
+	labelRoom  = 40.0 // around an arrow's label, between layers
 )
 
 // lnode is a box to place: a shape, a frame of shapes, or the place a
@@ -441,10 +445,17 @@ func layered(nodes []*lnode, ids []int, edges []ledge) (float64, float64) {
 	type link struct{ a, b int }
 	var links []link
 	gapOf := make([]float64, nl)
+	long := 0
+	for _, e := range es {
+		long += max(0, layer[e.to]-layer[e.from]-1)
+	}
 	for _, e := range es {
 		a, b := e.from, e.to
 		for l := layer[a]; l < layer[b]; l++ {
 			gapOf[l] = max(gapOf[l], e.label)
+		}
+		if long > maxDummies && layer[b]-layer[a] > 1 {
+			continue // it crosses what it crosses
 		}
 		prev := a
 		for l := layer[a] + 1; l < layer[b]; l++ {
@@ -486,13 +497,7 @@ func layered(nodes []*lnode, ids []int, edges []ledge) (float64, float64) {
 					ps = append(ps, [2]int{pos[v], pos[w]})
 				}
 			}
-			for i := range ps {
-				for j := i + 1; j < len(ps); j++ {
-					if (ps[i][0]-ps[j][0])*(ps[i][1]-ps[j][1]) < 0 {
-						n++
-					}
-				}
-			}
+			n += crossed(ps, len(layers[li+1]))
 		}
 		return n
 	}
@@ -628,6 +633,24 @@ func layered(nodes []*lnode, ids []int, edges []ledge) (float64, float64) {
 		}
 	}
 	return maxX - minX, height
+}
+
+// crossed counts the pairs of arrows that cross, each from a place in one
+// layer to a place in the next, which has n.
+func crossed(ps [][2]int, n int) int {
+	slices.SortFunc(ps, func(a, b [2]int) int { return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1])) })
+	seen := make([]int, n+1) // a Fenwick tree of the ends so far
+	c := 0
+	for k, p := range ps {
+		c += k // those before it, but for the ones that end at its place or left of it
+		for i := p[1] + 1; i > 0; i -= i & -i {
+			c -= seen[i]
+		}
+		for i := p[1] + 1; i <= n; i += i & -i {
+			seen[i]++
+		}
+	}
+	return c
 }
 
 func cloneLayers(ls [][]int) [][]int {

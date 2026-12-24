@@ -553,6 +553,12 @@ func (a *App) list(agent string, then func()) {
 				o.Active = ws[min(max(0, i-1), len(ws)-1)].ID
 			}
 		})
+		// The agent has another window now: it was started again, as when Rex
+		// restarted. Opening it finds which.
+		if x := a.PeekAgent(agent); x != nil && x.Running && !slices.ContainsFunc(ws, func(w core.Window) bool { return w.Agent }) {
+			a.Open(agent)
+			return
+		}
 		if then != nil {
 			then()
 		}

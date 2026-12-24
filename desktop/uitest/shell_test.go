@@ -16,6 +16,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/shell"
 	"github.com/guptap504/agentyard/internal/state"
+	uib "github.com/guptap504/agentyard/internal/ui"
 )
 
 var mac, other = keys.Map{Mac: true}, keys.Map{}
@@ -575,4 +576,17 @@ func TestAbout(t *testing.T) {
 	if q := r.Sys.Asked(); len(q) != 1 || !strings.Contains(q[0].Detail, "MIT License") {
 		t.Errorf("asked %v", q)
 	}
+}
+
+// The agent was started again behind the app's back (Rex restarted): its new
+// window takes the old one's place, with no page asking to open it.
+func TestAgentHasANewWindow(t *testing.T) {
+	r := New(t)
+	r.Go("api")
+	r.Daemon.Update(func(m *coretest.Mesh) { m.Windows["api"] = []uib.Window{{ID: "w-new", Label: "api"}} })
+	r.Click("New shell, where api runs")
+	r.Until("the new window", func() bool {
+		ws := r.App.PeekTabs("api").Windows
+		return len(ws) == 2 && ws[0].ID == "w-new" && ws[0].Agent
+	})
 }

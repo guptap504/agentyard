@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -203,5 +204,56 @@ func TestLinkOutdated(t *testing.T) {
 	os.WriteFile(linux, []byte("linux build two, longer"), 0o755)
 	if !b.outdated(control.LinkInfo{Up: true, Build: cur, Platform: "linux/" + arch}) {
 		t.Error("the old build isn't outdated after a new one replaced it")
+	}
+}
+
+// Saving a form writes what the user changed in it: an edit of mesh.yaml
+// made while it was open stays.
+func TestSaveSettingsOverAHandEdit(t *testing.T) {
+	f := newFixture(t)
+	b := newUIBackend(f.env)
+	path := filepath.Join(f.home, ".agentyard/mesh.yaml")
+	before := "version: 1\nprojects:\n  backend:\n    path: ~/code/backend\n    init:\n      - |\n        cat <<X\n        two\n        X\n    egress: [a.com]\n"
+	os.WriteFile(path, []byte(before), 0o600)
+	was, err := b.Settings("backend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(path, []byte(before+"    model: opus # mine\n    approval_required: true\n"), 0o600)
+	next := was
+	next.Was, next.Description, next.Egress = &was, "the API", nil
+	if err := b.SaveSettings("backend", next); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := b.Settings("backend")
+	text, _ := os.ReadFile(path)
+	if got.Model != "opus" || got.Approval != "true" || got.Description != "the API" || len(got.Egress) != 0 || !slices.Equal(got.Init, was.Init) || !strings.Contains(string(text), "# mine") {
+		t.Errorf("%+v\n%s", got, text)
+	}
+}
+
+// Of two asks for one orchestrator the second is refused; it doesn't change
+// the first's.
+func TestAddOrchestratorTwice(t *testing.T) {
+	f := newFixture(t)
+	b := newUIBackend(f.env)
+	path := filepath.Join(f.home, ".agentyard/mesh.yaml")
+	os.WriteFile(path, []byte("version: 1\nprojects:\n  backend: { path: ~/code/backend }\n"), 0o600)
+	errs := make(chan error, 8)
+	for i := range cap(errs) {
+		go func() {
+			errs <- b.AddOrchestrator(context.Background(), ui.OrchestratorRequest{Name: "boss", Model: "m" + strconv.Itoa(i), Coordinates: []string{"backend"}})
+		}()
+	}
+	added := 0
+	for range cap(errs) {
+		if err := <-errs; err == nil {
+			added++
+		} else if !strings.Contains(err.Error(), "already") {
+			t.Error(err)
+		}
+	}
+	if added != 1 {
+		t.Errorf("added %d times", added)
 	}
 }

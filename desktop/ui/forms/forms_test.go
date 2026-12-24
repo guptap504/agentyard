@@ -2,6 +2,7 @@ package forms
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -41,5 +42,21 @@ func TestKeyType(t *testing.T) {
 		if got := keyType(in); got != want {
 			t.Errorf("%s: %s", in, got)
 		}
+	}
+}
+
+// A setup step of several lines, as mesh.yaml may have, stays one.
+func TestSteps(t *testing.T) {
+	long := "cat <<X\n  two\nX\n"
+	for _, had := range [][]string{{"a", long, "b"}, {long}, {"a", "x\ny"}, nil} {
+		if got := steps(strings.Join(had, "\n"), had); !slices.Equal(got, had) {
+			t.Errorf("%q became %q", had, got)
+		}
+	}
+	if got := steps("first\na\n"+long+"\n b ", []string{"a", long, "b"}); !slices.Equal(got, []string{"first", "a", long, "b"}) {
+		t.Errorf("with one more: %q", got)
+	}
+	if got := steps("x\nz", []string{"x\ny"}); !slices.Equal(got, []string{"x", "z"}) {
+		t.Errorf("edited: %q", got)
 	}
 }

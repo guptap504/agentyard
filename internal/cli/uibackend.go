@@ -639,6 +639,9 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 		return err
 	}
 	u.Auth = map[string]config.HarnessAuth{harness: ha}
+	if s.Was != nil {
+		leaveAlone(&u, s, *s.Was)
+	}
 	if msg := detect.PyFlavorProblem(s.Python); msg != "" {
 		return errors.New(msg)
 	}
@@ -653,8 +656,8 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 		return err
 	}
 	had := detect.ToolchainsOf(before.Layers, before.Init)
-	toolsChanged := s.Toolchains != nil && !sameSet(s.Toolchains, had)
-	pyChanged := s.Python != "" && s.Python != detect.PyFlavorOf(before.Layers)
+	toolsChanged := s.Toolchains != nil && !sameSet(s.Toolchains, had) && (s.Was == nil || !sameSet(s.Toolchains, s.Was.Toolchains))
+	pyChanged := s.Python != "" && s.Python != detect.PyFlavorOf(before.Layers) && (s.Was == nil || s.Python != s.Was.Python)
 	if !toolsChanged && !pyChanged {
 		return nil
 	}
@@ -663,6 +666,58 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 		want = s.Toolchains
 	}
 	return b.retool(agent, want, s.Python)
+}
+
+// leaveAlone takes out of u what the user didn't change from was to s.
+func leaveAlone(u *config.ProjectUpdate, s, was ui.Settings) {
+	str := func(p **string, now, then string) {
+		if now == then {
+			*p = nil
+		}
+	}
+	list := func(p **[]string, now, then []string) {
+		if slices.Equal(now, then) {
+			*p = nil
+		}
+	}
+	str(&u.Harness, s.Harness, was.Harness)
+	str(&u.Model, s.Model, was.Model)
+	str(&u.Description, s.Description, was.Description)
+	str(&u.Lifecycle, s.Lifecycle, was.Lifecycle)
+	str(&u.Inbound, s.Inbound, was.Inbound)
+	str(&u.IdleTimeout, s.IdleTimeout, was.IdleTimeout)
+	str(&u.Instructions, s.Instructions, was.Instructions)
+	str(&u.Isolation, s.Isolation, was.Isolation)
+	list(&u.Egress, s.Egress, was.Egress)
+	list(&u.Init, s.Init, was.Init)
+	list(&u.Reads, s.Reads, was.Reads)
+	list(&u.Ports, s.Ports, was.Ports)
+	if s.CPUs == was.CPUs {
+		u.CPUs = nil
+	}
+	if s.Memory == was.Memory {
+		u.Memory = nil
+	}
+	if s.Approval == was.Approval {
+		u.ApprovalRequired, u.ClearApprovalRequired = nil, false
+	}
+	if slices.Equal(s.Mounts, was.Mounts) {
+		u.Mounts = nil
+	}
+	if slices.Equal(s.SSHKeys, was.SSHKeys) && slices.Equal(s.SSHHosts, was.SSHHosts) {
+		u.SSH = nil
+	}
+	if s.Permissions == was.Permissions && slices.Equal(s.Allow, was.Allow) {
+		u.Permissions = nil
+	}
+	if slices.EqualFunc(s.MCP, was.MCP, func(a, b ui.MCPServer) bool {
+		return a.Name == b.Name && a.URL == b.URL && slices.Equal(a.Command, b.Command) && maps.Equal(a.Env, b.Env)
+	}) {
+		u.MCP = nil
+	}
+	if s.Harness == was.Harness && s.Auth == was.Auth && s.APIKey == was.APIKey {
+		u.Auth = nil
+	}
 }
 
 func sameSet(a, b []string) bool {
@@ -765,7 +820,7 @@ func (b *uiBackend) AddOrchestrator(ctx context.Context, req ui.OrchestratorRequ
 	}
 	_ = config.RegisterHome(b.env.UserHome, b.env.dir())
 	err = config.SetOrchestrator(b.meshFile(), b.env.UserHome, req.Name, config.OrchestratorEntry{
-		Coordinates: req.Coordinates, Harness: req.Harness, Model: req.Model, Isolation: req.Isolation, Description: req.Description, Auth: auth,
+		Coordinates: req.Coordinates, Harness: req.Harness, Model: req.Model, Isolation: req.Isolation, Description: req.Description, Auth: auth, New: true,
 	})
 	if err != nil {
 		return err

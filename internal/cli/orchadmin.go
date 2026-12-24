@@ -207,6 +207,7 @@ func (o orchAdmin) SetSettings(ctx context.Context, agent string, changes map[st
 	if err := json.Unmarshal(merged, &next); err != nil {
 		return fmt.Errorf("a value has the wrong type: %v", err)
 	}
+	next.Was = &s // only what it asked for
 	return o.b.SaveSettings(agent, next)
 }
 

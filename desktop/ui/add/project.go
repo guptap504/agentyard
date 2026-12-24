@@ -239,7 +239,9 @@ func (p *project) write() {
 		if len(extras(set)) > 0 {
 			var cur core.Settings
 			if cur, saved = a.Core.Settings(name); saved == nil {
-				saved = a.Core.SaveSettings(name, merged(cur, set))
+				was, next := cur, merged(cur, set)
+				next.Was = &was
+				saved = a.Core.SaveSettings(name, next)
 			}
 		}
 		return struct{}{}, nil

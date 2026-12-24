@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -18,6 +19,7 @@ type OrchestratorEntry struct {
 	Description  string
 	Instructions string
 	Auth         map[string]HarnessAuth // by harness, as Update.Auth
+	New          bool                   // refuse one that exists, rather than update it
 }
 
 // SetOrchestrator adds orchestrator name, or updates it: its coordinates
@@ -31,6 +33,12 @@ func SetOrchestrator(path, home, name string, e OrchestratorEntry) error {
 		o := m.Orchestrator(name)
 		if o == nil && m.agentNamed(name) {
 			return fmt.Errorf("%s is already a project's name: pick another for the orchestrator", name)
+		}
+		if o != nil && e.New {
+			return fmt.Errorf("there's an orchestrator %s already", name)
+		}
+		if why := m.HostNameTaken(name); o == nil && why != "" {
+			return errors.New(why)
 		}
 		if o == nil && len(e.Coordinates) == 0 {
 			return fmt.Errorf("orchestrator %s needs at least one project to coordinate", name)

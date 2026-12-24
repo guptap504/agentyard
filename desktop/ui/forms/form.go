@@ -154,12 +154,7 @@ func (f *Form) Settings() core.Settings {
 	if v.Auth == "api_key" {
 		v.APIKey = trim(f.APIKey)
 	}
-	v.Init = nil
-	for l := range strings.Lines(f.Init.Peek()) {
-		if l = strings.TrimSpace(l); l != "" {
-			v.Init = append(v.Init, l)
-		}
-	}
+	v.Init = steps(f.Init.Peek(), f.from.Init)
 	v.Egress, v.Reads, v.Ports = slices.Clone(f.Egress.Peek()), slices.Clone(f.Reads.Peek()), slices.Clone(f.Ports.Peek())
 	v.SSHKeys, v.SSHHosts = nil, slices.Clone(f.SSHHosts.Peek())
 	if f.useSSH.Peek() {
@@ -179,6 +174,38 @@ func (f *Form) Settings() core.Settings {
 	for _, x := range f.servers.Peek() {
 		v.MCP = append(v.MCP, x.value())
 	}
+	return v
+}
+
+// steps are the setup's, one per line of text. One of several lines, as
+// mesh.yaml may have, stays one while its lines are as they were.
+func steps(text string, had []string) []string {
+	var out []string
+	for text != "" {
+		long := ""
+		for _, h := range had {
+			if rest, ok := strings.CutPrefix(text, h); ok && strings.Contains(h, "\n") && len(h) > len(long) && (rest == "" || rest[0] == '\n') {
+				long = h
+			}
+		}
+		if long != "" {
+			out, text = append(out, long), strings.TrimPrefix(text[len(long):], "\n")
+			continue
+		}
+		l, rest, _ := strings.Cut(text, "\n")
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+		text = rest
+	}
+	return out
+}
+
+// Save is Settings for saving over what Open read: with what the form held
+// then, so that what's left alone isn't written.
+func (f *Form) Save() core.Settings {
+	v, was := f.Settings(), f.was
+	v.Was = &was
 	return v
 }
 
@@ -225,7 +252,7 @@ func (f *Form) problem() (int, string) {
 		}
 	}
 	if cpusProblem(trim(f.CPUs)) != "" || memoryProblem(trim(f.Memory)) != "" {
-		return TabAdvanced, "Its CPUs or memory aren't a number."
+		return TabAdvanced, "Its CPUs or memory need a look."
 	}
 	return 0, ""
 }
@@ -543,8 +570,14 @@ func (f *Form) toolsTab() {
 
 // ---- advanced
 
-func cpusProblem(t string) string   { return numberProblem("A whole number.")(t) }
-func memoryProblem(t string) string { return numberProblem("Memory in MiB, e.g. 6144.")(t) }
+func cpusProblem(t string) string { return numberProblem("A whole number.")(t) }
+func memoryProblem(t string) string {
+	const why = "Memory in MiB, at least 256, e.g. 6144."
+	if n, err := strconv.Atoi(t); err == nil && n < 256 {
+		return why
+	}
+	return numberProblem(why)(t)
+}
 
 func (f *Form) advancedTab() {
 	limits := func() string {
@@ -901,6 +934,24 @@ func hidden(name, value string) bool {
 	return secretVar(name, value) || !strings.HasPrefix(value, "$") && secretText(value)
 }
 
+// envProblem is what would lose a variable: no name, or another's.
+func (x *server) envProblem() string {
+	seen := map[string]bool{}
+	for _, e := range x.env.Get() {
+		k := strings.TrimSpace(e.name.Get())
+		switch {
+		case k == "" && e.value.Get() != "":
+			return "Give each variable a name."
+		case k != "" && seen[k]:
+			return "Two variables are called " + k + "."
+		case strings.ContainsAny(k, "= \t"):
+			return "A variable's name can't have a space or = in it."
+		}
+		seen[k] = true
+	}
+	return ""
+}
+
 func (f *Form) serverProblem(x *server) string {
 	name := strings.TrimSpace(x.name.Get())
 	switch {
@@ -912,6 +963,8 @@ func (f *Form) serverProblem(x *server) string {
 		return "Say which command runs it."
 	case slices.ContainsFunc(f.servers.Get(), func(y *server) bool { return y != x && strings.TrimSpace(y.name.Get()) == name }):
 		return "Another server has this name."
+	case x.envProblem() != "":
+		return x.envProblem()
 	case f.Machine.Host() != "" && x.secret():
 		return "That looks like a key itself, and those never go to another machine. Leave it out here, and set it on that machine yourself."
 	}

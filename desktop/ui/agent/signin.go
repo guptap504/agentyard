@@ -105,7 +105,7 @@ func signInChoice(q *app.SignIn) {
 			if n.Detail != "" {
 				ui.Text(forms.Upper(kit.Visible(n.Detail))).Style(kit.Wide, s.FontSize(14)).Selectable()
 			}
-			if g := signin.Group(n.Places, ""); len(g) > 0 {
+			if g := signin.Group(n.Places, "", n.OS); len(g) > 0 {
 				ui.Column().Style(kit.Wide, s.Gap(4)).Children(func() {
 					ui.Text("Looked in").Style(kit.Small)
 					ui.Column().Role(ui.RoleList).Label("Looked in").Style(kit.Wide, s.Gap(2)).Children(func() {

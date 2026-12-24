@@ -75,7 +75,7 @@ func (env Env) askLogin(ctx context.Context, src registry.Source, agent string, 
 		if n.Detail != "" {
 			fmt.Fprintf(w, "%s\n", plaintext.Visible(n.Detail))
 		}
-		if g := signin.Group(n.Places, env.UserHome); len(g) > 0 {
+		if g := signin.Group(n.Places, env.UserHome, n.OS); len(g) > 0 {
 			fmt.Fprintf(w, "Looked in:\n")
 			for _, p := range g {
 				fmt.Fprintf(w, "  %s\n", plaintext.Visible(p))

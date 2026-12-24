@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -95,7 +96,7 @@ func noLogin(a harness.Adapter, err error) (detail, more string) {
 		more = strings.TrimPrefix(err.Error(), creds.ErrNoLogin.Error()+": ")
 	}
 	if ps := harness.PlacesOf(err); len(ps) > 0 {
-		more = "looked in: " + strings.Join(signin.Group(ps, ""), "; ")
+		more = "looked in: " + strings.Join(signin.Group(ps, "", runtime.GOOS), "; ")
 	}
 	switch {
 	case errors.Is(err, harness.ErrNotReusable):

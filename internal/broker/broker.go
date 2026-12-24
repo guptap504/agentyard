@@ -172,8 +172,10 @@ type Config struct {
 type Broker struct {
 	cfg Config
 	clk clock.Clock
-	ctx context.Context             // ends at Close; driver calls use it
-	cur atomic.Pointer[config.Mesh] // the current mesh (SetMesh)
+	ctx context.Context // ends at Close; driver calls use it
+	// helloWait is the constant's, less in a test.
+	helloWait time.Duration
+	cur       atomic.Pointer[config.Mesh] // the current mesh (SetMesh)
 
 	mu         sync.Mutex
 	cancel     context.CancelFunc
@@ -238,7 +240,7 @@ func New(cfg Config) (*Broker, error) {
 	cfg.Options.defaults()
 	ctx, cancel := context.WithCancel(context.Background())
 	b := &Broker{
-		cfg: cfg, clk: cfg.Clock, ctx: ctx, cancel: cancel,
+		cfg: cfg, clk: cfg.Clock, ctx: ctx, cancel: cancel, helloWait: helloWait,
 		agents: map[string]*agent{}, byBlock: map[string]*agent{}, tasks: map[string]*Task{},
 		traces: map[string]int{}, live: map[string]registry.Live{}, subs: map[int]func(string, registry.Live){},
 		saved: map[string]string{}, savedTasks: map[string]taskRecord{}, specErrs: map[string]string{}, pausedTraces: map[string]bool{},

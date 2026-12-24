@@ -123,7 +123,8 @@ const (
 	maxLines = 4 * wire.DefaultMaxLine
 )
 
-var helloWait = 30 * time.Second
+// helloWait is how long a connection may take to say hello.
+const helloWait = 30 * time.Second
 
 func (b *Broker) serveAgent(ctx context.Context, addr string, ln net.Listener) {
 	limit, lines := accept.Limit{Max: maxConns}, wire.NewBudget(maxLines)
@@ -155,7 +156,7 @@ func (b *Broker) serveConn(ctx context.Context, addr string, c net.Conn, lines *
 	r.Share(lines)
 	defer r.Release()
 
-	hush := time.AfterFunc(helloWait, func() { c.Close() })
+	hush := time.AfterFunc(b.helloWait, func() { c.Close() })
 	first, err := r.Next()
 	hush.Stop()
 	if err != nil {

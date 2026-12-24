@@ -262,3 +262,19 @@ func TestAgentElsewhere(t *testing.T) {
 		t.Errorf("asked %+v", q)
 	}
 }
+
+// While the app's own write is under way, the repo's lock is that write's:
+// it isn't said to be another git's.
+func TestLockOfItsOwnWrite(t *testing.T) {
+	r := open(t, git(func(g *control.GitStatus) { g.Locked = true }))
+	r.Has("it has an index.lock")
+	release := r.Daemon.Hold("GitDo")
+	if err := r.Tester.Click("Stage them all"); err != nil {
+		t.Fatal(err)
+	}
+	r.Frame()
+	r.Frame()
+	r.Hasnt("it has an index.lock")
+	release()
+	r.Until("the write's end", func() bool { return r.HasText("it has an index.lock") })
+}

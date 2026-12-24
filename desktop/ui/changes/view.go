@@ -293,7 +293,8 @@ func (r *repo) notes() {
 			note(kit.Info, nil, code.Text(why)+".")
 		}
 	})
-	ui.Show(func() bool { return r.now().Locked }, func() {
+	// While the app itself writes, the lock is its own.
+	ui.Show(func() bool { return r.now().Locked && r.busy.Get() == "" }, func() {
 		note(kit.Warn, icon.Lock, "Another git is using the repo (it has an index.lock).", func() {
 			ui.Show(func() bool { return r.now().Writable }, func() {
 				kit.Button(kit.Outline, kit.XS, nil, "Remove it…", r.unlock).Disabled(func() bool { return !r.can() })

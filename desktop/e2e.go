@@ -13,7 +13,12 @@ import (
 
 // The end-to-end tests' build (go build -tags e2e) is driven over
 // $MYGO_AUTOMATION, and stays out of the user's way: no Dock icon, no focus.
+// On a virtual display AGENTYARD_E2E_FOCUS=1 has it behave as the app does,
+// with the launcher's shortcut.
 func init() {
+	if os.Getenv("AGENTYARD_E2E_FOCUS") != "" {
+		return
+	}
 	quiet, native.Quiet = true, true
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 	if os.Getenv("AGENTYARD_E2E_DESKTOP") == "fake" {

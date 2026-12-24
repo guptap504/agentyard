@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -847,5 +848,50 @@ func TestSpawnRefusesTheHomeFolder(t *testing.T) {
 	}
 	if !homeFolder(filepath.Dir(home), home) || !homeFolder("/", home) || homeFolder(filepath.Join(home, "code"), home) {
 		t.Error("homeFolder")
+	}
+}
+
+// Spawn: a start in a microVM gets smolvm first (VMTool), before its
+// template is built; when that fails, the start fails with its error and
+// nothing is built.
+func TestSpawnGetsSmolvmFirst(t *testing.T) {
+	var calls, builtBefore int
+	var h *harness
+	fail := false
+	h = newHarness(t, func(_ *harness, c *Config) {
+		c.VMTool = func(ctx context.Context, rep *progress.Reporter) error {
+			calls++
+			builtBefore = len(h.tpl.Builds())
+			if fail {
+				return errors.New("no network for the smolvm download")
+			}
+			return nil
+		}
+	})
+	h.up("frontend")
+	s, _ := spec.Resolve(h.mesh, "backend")
+	h.tpl.Forget(s.TemplateHash())
+	before := len(h.tpl.Builds())
+	sendNoWait(h, "frontend", "backend", "do it")
+	h.advance(2 * time.Second)
+	if calls < 2 || builtBefore != before || len(h.tpl.Builds()) != before+1 {
+		t.Errorf("VMTool calls %d, builds before it %d (want %d), after %d", calls, builtBefore, before, len(h.tpl.Builds()))
+	}
+
+	// It fails: so does the start, with its error, and nothing is built.
+	fail = true
+	s, _ = spec.Resolve(h.mesh, "infra")
+	h.tpl.Forget(s.TemplateHash())
+	before = len(h.tpl.Builds())
+	if err := h.b.Up("infra"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(3 * time.Second)
+	if len(h.tpl.Builds()) != before {
+		t.Errorf("built %v after VMTool failed", h.tpl.Builds()[before:])
+	}
+	live, _ := h.b.Live(context.Background())
+	if l := live["infra"]; l.State != state.Error || !strings.Contains(l.StartError, "no network for the smolvm download") {
+		t.Errorf("infra: %s %q", l.State, l.StartError)
 	}
 }

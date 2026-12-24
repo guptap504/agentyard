@@ -428,6 +428,58 @@ func EnsureHostClaude(ctx context.Context, o Options, rep *progress.Reporter) (s
 	return c.Path, nil
 }
 
+// EnsureSmolvm gets smolvm ready for an agent that runs in a microVM, and
+// returns the path to run it by: setup leaves it out until one does. It
+// links the pinned version if it's installed (Homebrew's), else downloads
+// it into runtime/smolvm-<version>, and records it in the manifest. The
+// caller serializes calls.
+func EnsureSmolvm(ctx context.Context, o Options, rep *progress.Reporter) (string, error) {
+	o.fill()
+	m, ok := o.load()
+	if ok && m.Smolvm != nil && fileExists(m.Smolvm.Path) {
+		return m.Smolvm.Path, nil
+	}
+	t, err := ensureSmolvm(ctx, o, rep, true)
+	if err != nil {
+		return "", err
+	}
+	if ok {
+		m.Smolvm = t
+		b, _ := json.MarshalIndent(m, "", "  ")
+		if err := writeFile(manifestFile(o.Home), append(b, '\n'), 0o644); err != nil {
+			return "", err
+		}
+	}
+	return t.Path, nil
+}
+
+// smolvmInUse reports whether this home has set smolvm up before: its
+// runtime/bin link (on Windows, its record) is there. Its agents may have
+// VMs, so a new pin is installed with setup, not at the next start.
+func smolvmInUse(goos, home string) bool {
+	p := filepath.Join(BinDir(home), "smolvm")
+	if goos == "windows" {
+		p = linkRecord(home, "smolvm")
+	}
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+// smolvmLater is what setup says of smolvm on a machine that hasn't used
+// it yet: what an agent's first start in a microVM will do.
+func smolvmLater(ctx context.Context, o Options) string {
+	when := "an agent's first start in a microVM sets it up"
+	if p, err := o.LookPath("smolvm"); err == nil {
+		if out, err := o.Run(ctx, p, "--version"); err == nil && strings.TrimPrefix(strings.TrimSpace(firstLine(string(out))), "smolvm ") == SmolvmVersion {
+			return fmt.Sprintf("smolvm %s: %s, with the one at %s", SmolvmVersion, when, p)
+		}
+	}
+	if a, ok := o.SmolvmAssets[o.platform()]; ok {
+		return fmt.Sprintf("smolvm %s: %s (a %s download)", SmolvmVersion, when, mb(a.Size))
+	}
+	return "smolvm " + SmolvmVersion + ": " + when
+}
+
 // EnsureHostHarness is EnsureHostClaude for the harness named name: the
 // default one's is EnsureHostClaude; another's is recorded in the
 // manifest's HostHarnesses.
@@ -551,7 +603,13 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 	}
 
 	missing := false
-	if m.Sandbox == SandboxSmolvm {
+	if m.Sandbox == SandboxSmolvm && !smolvmInUse(o.GOOS, o.Home) {
+		// Not until an agent runs in a microVM: its first start installs
+		// it (EnsureSmolvm), as an unisolated agent's harness comes on its
+		// first start. A machine whose agents never use one downloads
+		// nothing for them.
+		rep.Skip(StepSmolvm, smolvmLater(ctx, o), nil)
+	} else if m.Sandbox == SandboxSmolvm {
 		t, err := ensureSmolvm(ctx, o, rep, install)
 		if err != nil {
 			if !errors.Is(err, ErrMissing) {

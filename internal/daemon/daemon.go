@@ -220,7 +220,7 @@ func Run(ctx context.Context, o Options) error {
 
 	vm := smolvm.New(o.Dir)
 	if p := setup.ToolPath(o.Dir, "smolvm"); p != "" {
-		spec.SmolvmBin = p
+		spec.SetSmolvmBin(p)
 	}
 	var d *Daemon
 	// The free-space preflight before builds and creates; its message says
@@ -361,6 +361,23 @@ func Run(ctx context.Context, o Options) error {
 			}
 			_, err := setup.EnsureHostHarness(ctx, setup.Options{Home: o.Dir, User: o.UserHome}, rep, name)
 			return err
+		}
+	}
+	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox == setup.SandboxSmolvm {
+		// smolvm comes with an agent's first start in a microVM, not with
+		// setup: one install at a time, then this process and the Rex
+		// windows it opens use it.
+		var mu sync.Mutex
+		bcfg.VMTool = func(ctx context.Context, rep *progress.Reporter) error {
+			mu.Lock()
+			defer mu.Unlock()
+			p, err := setup.EnsureSmolvm(ctx, setup.Options{Home: o.Dir, User: o.UserHome}, rep)
+			if err != nil {
+				return fmt.Errorf("setting up smolvm: %w", err)
+			}
+			setup.UsePath(o.Dir)
+			spec.SetSmolvmBin(p)
+			return nil
 		}
 	}
 	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox == setup.SandboxGVisor {

@@ -193,3 +193,32 @@ func TestSocketArgsOnWindows(t *testing.T) {
 		t.Errorf("linux: %q %q", got, dir)
 	}
 }
+
+// Before an agent's first start in a microVM there's no smolvm: then no
+// machine exists either. A lookup finds none, a list is empty and a delete
+// has nothing to do; a create fails saying smolvm isn't installed.
+func TestNoSmolvmNoMachines(t *testing.T) {
+	ctx := context.Background()
+	for _, bin := range []string{filepath.Join(t.TempDir(), "smolvm"), "agentyard-no-such-smolvm"} {
+		c := &CLI{Bin: bin, Home: t.TempDir()}
+		if m, err := c.Machine(ctx, "ay-x-agent"); err != nil || m.Exists {
+			t.Errorf("%s: Machine: %+v %v", bin, m, err)
+		}
+		if ms, err := c.List(ctx); err != nil || len(ms) != 0 {
+			t.Errorf("%s: List: %v %v", bin, ms, err)
+		}
+		if ms, err := c.Machines(ctx); err != nil || len(ms) != 0 {
+			t.Errorf("%s: Machines: %v %v", bin, ms, err)
+		}
+		if err := c.Delete(ctx, "ay-x-agent"); err != nil {
+			t.Errorf("%s: Delete: %v", bin, err)
+		}
+		if err := c.PrunePack(ctx, "x"); err != nil {
+			t.Errorf("%s: PrunePack: %v", bin, err)
+		}
+		err := c.Create(ctx, []string{"smolvm", "machine", "create", "--name", "ay-x-agent", "--from", "t.smolmachine"})
+		if !errors.Is(err, ErrNoSmolvm) || !strings.Contains(err.Error(), "smolvm isn't installed") {
+			t.Errorf("%s: Create: %v", bin, err)
+		}
+	}
+}

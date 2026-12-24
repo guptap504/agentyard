@@ -238,6 +238,13 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			err = errors.New("isolation: gvisor: this daemon has no gVisor driver")
 			return
 		}
+		if p.Isolation != spec.IsolationContainer && p.Isolation != spec.IsolationGVisor && b.cfg.VMTool != nil {
+			// In a microVM (the plan's "", or vm): smolvm before the
+			// template, whose build runs it too.
+			if err = b.cfg.VMTool(ctx, rep); err != nil {
+				return
+			}
+		}
 		var have bool
 		have, err = tpls.Have(ctx, p.Template)
 		if err != nil {

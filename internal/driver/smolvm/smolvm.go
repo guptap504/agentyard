@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"github.com/guptap504/agentyard/internal/spec"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +34,11 @@ var (
 	ErrConflict   = errors.New("conflict")          // CONFLICT: e.g. the machine already exists
 	ErrNotRunning = errors.New("not running")       // exec on a stopped machine
 	ErrBadArgv    = errors.New("not a smolvm argv") // Create or Command got something else
+	// ErrNoSmolvm: the smolvm binary isn't there. Setup installs it when
+	// an agent first starts in a microVM, so until then no machine exists:
+	// it is also ErrNotFound, and a lookup, a list or a delete has nothing
+	// to find.
+	ErrNoSmolvm = fmt.Errorf("smolvm isn't installed (agentyard installs it when an agent first starts in a microVM): %w", ErrNotFound)
 )
 
 // Error is a failed smolvm command.
@@ -221,6 +227,8 @@ func (c *CLI) exec(ctx context.Context, args []string, stdin []byte) ([]byte, []
 	err := cmd.Run()
 	var ee *exec.ExitError
 	switch {
+	case err != nil && cmd.Process == nil && (errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist)):
+		return nil, nil, -1, ErrNoSmolvm // it never started: no binary
 	case errors.As(err, &ee) && ctx.Err() == nil:
 		return out.Bytes(), errOut.Bytes(), ee.ExitCode(), nil
 	case err != nil && ctx.Err() != nil:
@@ -288,6 +296,9 @@ func (c *CLI) Machine(ctx context.Context, name string) (driver.Machine, error) 
 // List returns every machine smolvm knows, with its labels.
 func (c *CLI) List(ctx context.Context) ([]driver.Machine, error) {
 	out, err := c.run(ctx, 2, []string{"machine", "ls", "--json"}, nil)
+	if errors.Is(err, ErrNoSmolvm) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

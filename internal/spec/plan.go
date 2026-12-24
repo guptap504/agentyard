@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 
 	"github.com/guptap504/agentyard/internal/harness"
 	toollayer "github.com/guptap504/agentyard/internal/layer"
@@ -691,7 +692,7 @@ func rexServer(s *Spec, env Env) string {
 // windows: entries). workdir "" keeps the instance's own (-w at create).
 // No argv: a login shell.
 func VMExec(vm, tz, workdir string, argv []string) []string {
-	out := []string{SmolvmBin, "machine", "exec", "-it", "-u", "agent"}
+	out := []string{SmolvmBin(), "machine", "exec", "-it", "-u", "agent"}
 	if SmolvmStateDir != "" {
 		out = append(out, "--state-dir", SmolvmStateDir)
 	}
@@ -709,10 +710,24 @@ func VMExec(vm, tz, workdir string, argv []string) []string {
 	return append(out, argv...)
 }
 
-// SmolvmBin is the smolvm an agent's Rex windows run. The daemon sets it
-// to the one setup installed: a Rex server it didn't start (a systemd
-// unit's, one from a plain shell) has no runtime/bin on its PATH.
-var SmolvmBin = "smolvm"
+// smolvmBin is the smolvm an agent's Rex windows run (SetSmolvmBin).
+var smolvmBin atomic.Pointer[string]
+
+// SetSmolvmBin sets the smolvm an agent's Rex windows run: the daemon sets
+// it to the one setup installed, at its start or when an agent's first
+// start in a microVM installs it. A Rex server started before that, or not
+// by the daemon (a systemd unit's, one from a plain shell), has no
+// runtime/bin on its PATH.
+func SetSmolvmBin(path string) { smolvmBin.Store(&path) }
+
+// SmolvmBin is the smolvm an agent's Rex windows run: "smolvm" until the
+// daemon sets one.
+func SmolvmBin() string {
+	if p := smolvmBin.Load(); p != nil {
+		return *p
+	}
+	return "smolvm"
+}
 
 // SmolvmStateDir is the daemon's smolvm state folder when it isn't
 // smolvm's default ($SMOLVM_DATA_DIR): its windows name it, because the

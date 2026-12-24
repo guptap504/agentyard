@@ -50,6 +50,9 @@ func (m MachineInfo) Running() bool { return m.State == "running" }
 // folders.
 func (c *CLI) Machines(ctx context.Context) ([]MachineInfo, error) {
 	out, err := c.run(ctx, 2, []string{"machine", "ls", "--json"}, nil)
+	if errors.Is(err, ErrNoSmolvm) {
+		return nil, nil // never installed: no machines
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -191,5 +194,8 @@ func DigestKey(path string) (string, error) {
 // vms/_shared/<id>; artifact is that id or the .smolmachine's path).
 func (c *CLI) PrunePack(ctx context.Context, artifact string) error {
 	_, err := c.run(ctx, 2, []string{"pack", "prune", "--artifact", artifact}, nil)
+	if errors.Is(err, ErrNoSmolvm) {
+		return nil // no smolvm, no cache of its packs
+	}
 	return err
 }

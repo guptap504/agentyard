@@ -388,15 +388,39 @@ func TestEnsureUsesWhatsThere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if man.Sandbox != SandboxSmolvm || man.Smolvm.Source != smolvm || man.Rex.Version != "1.2.0" {
+	// smolvm waits for an agent in a microVM; setup names the one it'll use.
+	if man.Sandbox != SandboxSmolvm || man.Smolvm != nil || man.Rex.Version != "1.2.0" {
 		t.Errorf("manifest %+v %+v %+v", man, man.Smolvm, man.Rex)
 	}
+	if !m.said(progress.Skip, StepSmolvm, "an agent's first start in a microVM sets it up, with the one at "+smolvm) {
+		t.Errorf("events %+v", m.events)
+	}
+	if _, err := os.Lstat(filepath.Join(BinDir(m.o.Home), "smolvm")); err == nil {
+		t.Error("setup linked smolvm")
+	}
+	// The first such start links it, and records it.
+	if p, err := EnsureSmolvm(context.Background(), m.o, m.rep()); err != nil || p != filepath.Join(BinDir(m.o.Home), "smolvm") {
+		t.Fatalf("EnsureSmolvm: %q %v", p, err)
+	}
+	if man, ok := m.o.load(); !ok || man.Smolvm == nil || man.Smolvm.Source != smolvm {
+		t.Errorf("after EnsureSmolvm: %v %+v", ok, man.Smolvm)
+	}
+	// From then on setup keeps it ready (a new pin is installed with
+	// setup: this home's VMs need it).
+	m.events = nil
+	if man, err := Ensure(context.Background(), m.o, m.rep()); err != nil || man.Smolvm == nil || !m.said(progress.OK, StepSmolvm, "smolvm "+SmolvmVersion) {
+		t.Errorf("setup again: %v %+v %+v", err, man.Smolvm, m.events)
+	}
+
 	// Another smolvm version is left alone and agentyard downloads its own
 	// (here: no release for the platform, so it says so).
 	m2 := newMachine(t, true, nil)
-	m2.onPath["smolvm"] = old
-	m2.version[old] = "smolvm 1.30.0\n"
-	if _, err := Ensure(context.Background(), m2.o, m2.rep()); err == nil || !m2.said(progress.Info, StepSmolvm, "isn't the version agentyard is tested with") {
+	m2.onPath["smolvm"], m2.onPath["rex"] = old, rex
+	m2.version[old], m2.version[rex] = "smolvm 1.30.0\n", "rex 1.2.0\ncommit: def\n"
+	if _, err := Ensure(context.Background(), m2.o, m2.rep()); err != nil || !m2.said(progress.Skip, StepSmolvm, "an agent's first start in a microVM sets it up") {
+		t.Errorf("setup with an old smolvm: %v %+v", err, m2.events)
+	}
+	if _, err := EnsureSmolvm(context.Background(), m2.o, m2.rep()); err == nil || !m2.said(progress.Info, StepSmolvm, "isn't the version agentyard is tested with") {
 		t.Errorf("old smolvm: %v %+v", err, m2.events)
 	}
 }
@@ -462,6 +486,14 @@ func TestWindowsSetup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if man.Smolvm != nil || !m.said(progress.Skip, StepSmolvm, "first start in a microVM sets it up (a ") {
+		t.Fatalf("setup installed smolvm before an agent needs it: %+v %+v", man.Smolvm, m.events)
+	}
+	// An agent's first start in a microVM installs it.
+	if _, err := EnsureSmolvm(context.Background(), m.o, m.rep()); err != nil {
+		t.Fatal(err)
+	}
+	man, _ = m.o.load()
 	smolvm := filepath.Join(Dir(m.o.Home), "smolvm-"+SmolvmVersion, "smolvm.exe")
 	rex := filepath.Join(Dir(m.o.Home), "rex-"+RexVersion, "rex.exe")
 	if man.Sandbox != SandboxSmolvm || man.Smolvm == nil || man.Smolvm.Path != smolvm || man.Rex == nil || man.Rex.Path != rex {

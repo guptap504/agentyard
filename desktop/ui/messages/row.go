@@ -44,7 +44,6 @@ func of[T any](v *view, id string, fn func(core.Task) T) func() T {
 
 // row is a task: a line, which opens to its whole message and reply.
 func (v *view) row(id string) {
-	a := v.a
 	on := func() bool { return v.isOpen(id) }
 	paused := func() bool {
 		x := v.tasks.Get()
@@ -103,7 +102,7 @@ func (v *view) row(id string) {
 					if section(t) == finished {
 						when = cmp.Or(t.Updated, t.Created)
 					}
-					text := kit.Ago(at(when), a.Snap.Get().At)
+					text := kit.Ago(at(when), v.now())
 					if t.ElapsedS > 0 {
 						text += " · " + kit.Span(time.Duration(t.ElapsedS)*time.Second)
 					}

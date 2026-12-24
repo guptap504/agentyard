@@ -27,7 +27,7 @@ var (
 
 // Now runs fn as a view is made, which may start a read; the view's own body
 // may write no signal.
-func Now(fn func()) { ui.Watch(func() bool { return true }, func(bool, bool) { fn() }) }
+func Now(fn func()) { ui.Watch(ui.NewSignal(true).Get, func(bool, bool) { fn() }) }
 
 // Upper is t with a capital first.
 func Upper(t string) string {

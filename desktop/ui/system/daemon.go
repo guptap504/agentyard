@@ -154,7 +154,8 @@ func (d *daemon) foot() {
 		})
 	})
 
-	now := func() string { return daemonLine(snap(), time.Now()) }
+	minutes := kit.Minutes()
+	now := func() string { minutes(); return daemonLine(snap(), time.Now()) }
 	ui.ButtonBase().Label(now).Style(kit.Row, kit.Wide, s.Justify(s.Start), s.Gap(8), s.Padding(5, 8), s.Radius(8), kit.Small, s.Hover(s.Background(kit.SidebarAccent), s.TextColor(s.Palette.Text))).
 		Menu(kit.Menu(d.menu)).Children(func() {
 		ui.Row().Style(kit.Square(14), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
@@ -177,13 +178,22 @@ func paused(m core.Snapshot) bool { return m.Paused != nil && m.Paused.All }
 func daemonLine(m core.Snapshot, now time.Time) string {
 	switch {
 	case m.Daemon != nil:
-		return "daemon running · up " + since(m.Daemon.Started, now)
+		return "daemon running · " + running(m.Daemon.Started, now)
 	case m.DaemonStarting && m.DaemonSetup != "":
 		return "setting up: " + m.DaemonSetup
 	case m.DaemonStarting:
 		return "starting the daemon…"
 	}
 	return "daemon not running"
+}
+
+// running is how long the daemon has run, to the minute: the line changes
+// once in one.
+func running(started, now time.Time) string {
+	if !started.IsZero() && now.Sub(started) < 90*time.Second {
+		return "just started"
+	}
+	return "up " + since(started, now)
 }
 
 func since(t, now time.Time) string {

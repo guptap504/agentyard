@@ -12,6 +12,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -45,6 +46,7 @@ type view struct {
 
 	search *ui.Signal[string]
 	tasks  *ui.Memo[tasks] // while the view shows
+	now    func() time.Time
 	list   *ui.ListElement[item, string]
 	goal   *ui.Signal[string] // the task to scroll to, once it's listed
 
@@ -199,6 +201,14 @@ func (v *view) mine() []core.Agent {
 
 func (v *view) body() {
 	a := v.a
+	minutes := kit.Minutes()
+	v.now = func() time.Time { // the mesh's last change, or since, a minute's
+		if at, m := a.Snap.Get().At, minutes(); at.After(m) {
+			return at
+		} else {
+			return m
+		}
+	}
 	v.tasks = ui.NewMemoFunc(func() tasks {
 		x := sort(a.Snap.Get(), v.search.Get())
 		for id, t := range x.by {

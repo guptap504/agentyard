@@ -67,6 +67,12 @@ func TestLiveFollowsItsEnd(t *testing.T) {
 
 func TestLog(t *testing.T) {
 	r := open(t)
+	r.App.Show(app.View{Kind: app.Home})
+	r.Settle()
+	r.Advance(time.Minute) // the toasts go
+	before := r.Timers()   // the sidebar's clock stays
+	r.App.Show(app.View{Kind: app.Activity})
+	r.Settle()
 	r.Click("Log")
 	r.Until("the log", func() bool { return !r.HasText("Reading the audit log…") })
 	r.Shots("activity-log")
@@ -89,8 +95,8 @@ func TestLog(t *testing.T) {
 	r.App.Show(app.View{Kind: app.Home})
 	r.Settle()
 	r.Advance(time.Minute) // the toasts go too
-	if n := r.Timers(); n > 0 {
-		t.Errorf("%d timers left", n)
+	if n := r.Timers(); n != before {
+		t.Errorf("%d timers left, %d before", n, before)
 	}
 }
 

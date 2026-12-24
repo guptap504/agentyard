@@ -244,6 +244,17 @@ func (o *Owner) Throw(err any) {
 	}
 }
 
+// Bounded reports whether Throw has a boundary to give an error to
+// (agentyard).
+func (o *Owner) Bounded() bool {
+	for ; o != nil; o = o.up {
+		if o.bound != nil && o.bound.Fail != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // handleError gives err to the innermost owner from o up that takes
 // errors, and reports whether one did. A failure under a boundary that is
 // going goes with what failed, untold.

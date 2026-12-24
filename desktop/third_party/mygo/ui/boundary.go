@@ -238,7 +238,9 @@ type failure struct {
 // code at times the app does not choose. It does not take panics of
 // event handlers (OnClick, OnKey…), of Draw and Measure functions, or of
 // what Context.After and Context.Post run, which the app calls when it
-// chose to and can recover itself: such a panic goes on.
+// chose to and can recover itself: such a panic goes on. (agentyard: with
+// OnPanic, the app hears of those, and an Errored takes the ones of Draw
+// and Measure functions.)
 func Errored(fallback func(err error, reset func()), content func()) {
 	c := here()
 	e := c.e
@@ -337,6 +339,7 @@ func Errored(fallback func(err error, reset func()), content func()) {
 		mount()
 	}
 	mount()
+	e.bound(cg, b) // (agentyard)
 	// A reset kept past the boundary does nothing once it went.
 	reactive.OnCleanup(func() { gone = true })
 	// Outside the boundary, as the fallback is: its failures go to the

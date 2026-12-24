@@ -110,8 +110,22 @@ func (c *Core) refresh(force bool) Snapshot {
 	if b := c.replacedBy(); b != "" && raw.Daemon != nil && raw.Daemon.Build == b {
 		snap.DaemonOlder, snap.Relaunch = false, true
 	}
-	var events []Event
+	snap, events, changed := c.took(snap, raw, force)
+	c.agentsWorking(snap)
+	if changed {
+		c.emit(SnapshotChanged{snap})
+	}
+	for _, e := range events {
+		c.emit(e)
+	}
+	return snap
+}
+
+// took notes what a snapshot just read says of each agent and task since the
+// last, and keeps it as the latest.
+func (c *Core) took(snap Snapshot, raw ui.Snapshot, force bool) (_ Snapshot, events []Event, changed bool) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if raw.Daemon == nil {
 		snap.DaemonStarting, snap.DaemonStartError = c.daemonStarting, c.daemonStartErr
 		if snap.DaemonStarting {
@@ -146,17 +160,9 @@ func (c *Core) refresh(force bool) Snapshot {
 		}
 	}
 	key := keyOf(snap)
-	changed := force || key != c.snapKey
+	changed = force || key != c.snapKey
 	c.snap, c.snapKey = snap, key
-	c.mu.Unlock()
-	c.agentsWorking(snap)
-	if changed {
-		c.emit(SnapshotChanged{snap})
-	}
-	for _, e := range events {
-		c.emit(e)
-	}
-	return snap
+	return snap, events, changed
 }
 
 // keyOf is all of a snapshot but the time it was read.

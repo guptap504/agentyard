@@ -1,0 +1,102 @@
+package bugs
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"strings"
+	"testing"
+	"time"
+)
+
+func stackOf(fn func()) (v any, stack []byte) {
+	defer func() { v, stack = recover(), debug.Stack() }()
+	fn()
+	return
+}
+
+func TestLog(t *testing.T) {
+	dir := t.TempDir()
+	l := Open(dir, "1.2.3")
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	l.now = func() time.Time { return now }
+	read := func() string { b, _ := os.ReadFile(l.File()); return string(b) }
+	bad := func(i int) func() { return func() { _ = []int{}[i] } }
+	for i := range 5 { // one place, another word each time
+		v, st := stackOf(bad(i))
+		if again := l.Note("The editor", v, st); again != (i > 0) {
+			t.Fatalf("%d: again is %v", i, again)
+		}
+	}
+	s := read()
+	if strings.Count(s, "The editor") != 1 || !strings.Contains(s, "agentyard 1.2.3, ") || !strings.Contains(s, "index out of range [0]") || !strings.Contains(s, "TestLog") || !strings.Contains(s, "2026-01-02 03:04:05") {
+		t.Fatalf("log:\n%s", s)
+	}
+	v, st := stackOf(func() { panic(errors.New("a secret\n" + strings.Repeat("long ", 1000))) })
+	l.Note("Another", v, st)
+	if s := read(); !strings.Contains(s, "Another") || strings.Contains(s, strings.Repeat("long ", 70)) {
+		t.Fatalf("log:\n%s", s)
+	}
+	now = now.Add(2 * time.Minute)
+	v, st = stackOf(bad(1))
+	l.Note("The editor", v, st)
+	if s := read(); !strings.Contains(s, "(4 more like") {
+		t.Fatalf("log:\n%s", s)
+	}
+	for range 40 {
+		now = now.Add(2 * time.Minute)
+		l.Note("big", v, append(st, make([]byte, maxStack)...))
+	}
+	var size int64
+	es, _ := os.ReadDir(dir)
+	for _, e := range es {
+		fi, _ := e.Info()
+		size += fi.Size()
+	}
+	if len(es) != 2 || size > 2*(maxFile+maxStack+4096) {
+		t.Fatalf("%d files, %d bytes", len(es), size)
+	}
+	Open("", "").Note("x", v, st) // no folder
+}
+
+func TestFatal(t *testing.T) {
+	defer debug.SetCrashOutput(nil, debug.CrashOptions{})
+	dir := filepath.Join(t.TempDir(), "app")
+	l := Open(dir, "1")
+	if s := l.Fatal(); s != "" {
+		t.Fatalf("first: %q", s)
+	}
+	os.WriteFile(filepath.Join(dir, "crash.log"), []byte("fatal error: concurrent map writes\n"), 0o600)
+	if s := l.Fatal(); !strings.Contains(s, "concurrent map") {
+		t.Fatalf("second: %q", s)
+	}
+	if s := l.Fatal(); s != "" {
+		t.Fatalf("third: %q", s)
+	}
+	b, _ := os.ReadFile(l.File())
+	if strings.Count(string(b), "concurrent map") != 1 {
+		t.Fatalf("log: %s", b)
+	}
+}
+
+func TestPartOf(t *testing.T) {
+	st := func(fns ...string) []byte {
+		s := "goroutine 1 [running]:\nruntime/debug.Stack()\n\tx.go:1\ngithub.com/guptap504/agentyard/desktop/ui/shell.catch(0x1)\n\tx.go:2\npanic({0x1, 0x2})\n\tpanic.go:1\n"
+		for _, f := range fns {
+			s += f + "(0x1, {0x2, 0x3})\n\tfile.go:3 +0x10\n"
+		}
+		return []byte(s)
+	}
+	const d = "github.com/guptap504/agentyard/desktop/"
+	for want, s := range map[string][]byte{
+		"The editor":   st("runtime.goPanicIndex", d+"ui/kit.Button.func1", d+"ui/editor.(*doc).save", d+"ui/shell.x"),
+		"The terminal": st("github.com/egoist/mygo/plugins/terminal.(*view).refresh"),
+		"The window":   st(d+"ui/app.(*App).Do", d+"ui/shell.(*Shell).View.func2"),
+		"The app":      st("strings.Repeat", "github.com/egoist/mygo/ui.(*engine).handle"),
+	} {
+		if got := PartOf(s); got != want {
+			t.Errorf("%s, want %s", got, want)
+		}
+	}
+}

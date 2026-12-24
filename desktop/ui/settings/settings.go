@@ -33,15 +33,20 @@ func bind[T comparable](get func() T, set func(T)) *ui.Signal[T] {
 	return v
 }
 
+// section is a kit.Section that breaks alone.
+func section(a *app.App, ic *ui.SVG, title, detail string, fn func()) {
+	a.Part("“"+title+"”", app.RoomSection, func() { kit.Section(ic, title, detail, fn) })
+}
+
 func body(a *app.App) {
-	kit.Section(icon.SunMoon, "Appearance", "", func() {
+	section(a, icon.SunMoon, "Appearance", "", func() {
 		kit.Field{Label: "Theme"}.Show(func() {
 			kit.Segments(bind(a.Theme.Get, a.SetTheme), "Theme", []kit.Option{
 				{Value: "system", Label: "System", Icon: icon.Monitor}, {Value: "light", Label: "Light", Icon: icon.Sun}, {Value: "dark", Label: "Dark", Icon: icon.Moon}})
 		})
 		kit.Switch(bind(a.TermDark.Get, a.SetTermDark), "Dark terminal in light mode", "")
 	})
-	kit.Section(icon.Coffee, "Keep this computer awake", "So that agents go on while you're away. The display may still turn off, and closing the lid can still put the computer to sleep.", func() {
+	section(a, icon.Coffee, "Keep this computer awake", "So that agents go on while you're away. The display may still turn off, and closing the lid can still put the computer to sleep.", func() {
 		mode := bind(func() string { return string(a.Awake.Get().Mode) }, func(m string) { a.Core.SetKeepAwake(core.KeepAwake(m)) })
 		kit.Select(mode, "Keep this computer awake", func() []kit.Option {
 			return []kit.Option{
@@ -56,7 +61,7 @@ func body(a *app.App) {
 			}
 		})
 	})
-	kit.Section(icon.Update, "Updates", "", func() {
+	section(a, icon.Update, "Updates", "", func() {
 		set := func(f func(check, download *bool)) {
 			u := a.Update.Peek()
 			f(&u.AutoCheck, &u.AutoDownload)
@@ -71,7 +76,7 @@ func body(a *app.App) {
 			kit.Button(kit.Outline, kit.SM, nil, "Check for updates…", a.Core.CheckForUpdates)
 		})
 	})
-	kit.Section(icon.Zap, "Launcher", "A key that finds an agent from any app, while agentyard runs.", func() {
+	section(a, icon.Zap, "Launcher", "A key that finds an agent from any app, while agentyard runs.", func() {
 		on := bind(func() bool { return a.Launcher.Get().On }, func(on bool) { p := a.Launcher.Peek(); p.On = on; a.SetLauncher(p) })
 		kit.Switch(on, "Use the launcher", "")
 		kit.Field{Label: "Shortcut", Why: func() string {
@@ -103,7 +108,7 @@ func body(a *app.App) {
 	})
 	for _, f := range a.Features {
 		if f.Settings != nil {
-			f.Settings()
+			a.Part("This section", app.RoomSection, f.Settings)
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -111,7 +112,7 @@ func (c *Core) emit(e Event) {
 	}
 	s.mu.Unlock()
 	for _, fn := range fns {
-		fn(e)
+		crash.Run(func() { fn(e) }) // one that panics keeps it from no other
 	}
 }
 

@@ -27,6 +27,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/npipe"
 )
 
@@ -190,7 +191,7 @@ func dialControl(ctx context.Context, ep endpoint, name, version string) (*contr
 		return nil, fmt.Errorf("unexpected Rex welcome: %.200s", b)
 	}
 	ct := &control{c: c, wait: map[string]chan envelope{}, events: make(chan Event, 64), done: make(chan struct{})}
-	go ct.readLoop()
+	crash.Go(ct.readLoop)
 	return ct, nil
 }
 

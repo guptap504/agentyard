@@ -109,6 +109,11 @@ func (f *Fake) Fail(method string, err error) {
 	f.fail[method] = err
 }
 
+// Panic is an error for Fail that has the method panic, once.
+type Panic string
+
+func (p Panic) Error() string { return string(p) }
+
 // Hold has a method wait, as a slow machine does, until release.
 func (f *Fake) Hold(method string) (release func()) {
 	ch := make(chan struct{})
@@ -156,6 +161,10 @@ func (f *Fake) Listeners() int {
 func (f *Fake) begin(ctx context.Context, method string) error {
 	f.mu.Lock()
 	ch, err := f.delay[method], f.fail[method]
+	if p, ok := err.(Panic); ok {
+		delete(f.fail, method)
+		defer panic(string(p))
+	}
 	f.mu.Unlock()
 	if ch != nil {
 		select {

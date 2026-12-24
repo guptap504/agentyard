@@ -8,6 +8,8 @@ import (
 	"io"
 	"sync"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/ttyfilter"
 )
 
 // Options says what to attach to and how.
@@ -214,13 +216,18 @@ func pickBlock(view json.RawMessage, w string) (string, error) {
 }
 
 type attacher struct {
-	o           Options
-	ep          endpoint
-	ct          *control
-	sid, bid    string
-	held        bool // the attach holds the block (Own)
-	s           *stream
-	f           *msgFilter
+	o        Options
+	ep       endpoint
+	ct       *control
+	sid, bid string
+	held     bool // the attach holds the block (Own)
+	s        *stream
+	f        *msgFilter
+	// media keeps image commands that name a file from Out: the user's
+	// terminal would open it on this machine, whoever's output it is (a
+	// remote host's, or that of a Rex server inside a VM). Rex sends a
+	// file's image on as data, so none is lost.
+	media       ttyfilter.Filter
 	modes       screenModes
 	mu          sync.Mutex // Out
 	painted     bool
@@ -334,7 +341,8 @@ func (a *attacher) open(ctx context.Context, first bool) error {
 		}
 		a.reopens++
 	}
-	a.write([]byte(lead + screen))
+	a.media = ttyfilter.Filter{}
+	a.write(a.media.Append([]byte(lead), []byte(screen)))
 	a.emit(held)
 	a.painted = true
 	return nil
@@ -359,7 +367,7 @@ type end struct {
 func (a *attacher) emit(b []byte) *end {
 	out, msgs := a.f.feed(b)
 	a.modes.see(out)
-	a.write(out)
+	a.write(a.media.Append(nil, out))
 	for _, m := range msgs {
 		var mm struct {
 			Type     string `json:"type"`

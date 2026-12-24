@@ -164,3 +164,16 @@ func TestPickBlock(t *testing.T) {
 		t.Errorf("top-level view: %q", got)
 	}
 }
+
+// A stream that names files, as only an untrusted server's does (Rex sends
+// a file's image as data), never has the user's terminal open them.
+func TestStreamNamesNoFile(t *testing.T) {
+	var out bytes.Buffer
+	a := &attacher{o: Options{Out: &out}, f: newMsgFilter(7)}
+	a.emit([]byte("a\x1b_Ga=T,i=1,"))
+	a.emit([]byte("t=f;L3g=\x1b"))
+	a.emit([]byte("\\b\x1b_Gi=2,s=1,v=1;AAAA\x1b\\c"))
+	if got, want := out.String(), "a\x1b\\b\x1b_Gi=2,s=1,v=1;AAAA\x1b\\c"; got != want {
+		t.Errorf("wrote %q, want %q", got, want)
+	}
+}

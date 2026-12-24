@@ -126,9 +126,9 @@ func ContainerExec(engine, name, tz, workdir string, argv []string) []string {
 	out = append(out, guestEnv("-e", tz)...)
 	if len(argv) == 0 {
 		out = append(out, "-e", ReportDir, name)
-		return append(out, LoginShell...)
+		return sandboxWindow(append(out, LoginShell...))
 	}
-	return append(append(out, name), argv...)
+	return sandboxWindow(append(append(out, name), argv...))
 }
 
 // containerUnsupported says what a dev container can't do yet, "" if it

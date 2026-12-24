@@ -12,6 +12,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/uitest"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 var long = strings.Repeat("W", 300)
@@ -105,6 +106,27 @@ func TestLongSelectScrolls(t *testing.T) {
 	for _, b := range look(r.Tester).boxes {
 		if b.Role == ui.RoleOption && b.Focused && b.Shown.H < b.Rect.H-1 {
 			t.Errorf("the last choice, %s, shows %v of %v", b.Name, b.Shown, b.Rect)
+		}
+	}
+}
+
+// What a mesh change puts on screen under a dialog leaves the keyboard in
+// the dialog, wherever that is in it.
+func TestKeyboardStaysInADialog(t *testing.T) {
+	for _, press := range []string{"", "Check"} {
+		r := rig(t, 1320, 840, nil)
+		r.Go("web")
+		r.Click("Add a project")
+		if press != "" {
+			r.Click(press)
+		}
+		for _, st := range []state.State{state.Stopped, state.Idle, state.Stopped} {
+			r.Daemon.SetState("web", st, "")
+			r.Refresh()
+			r.Settle()
+			if p := look(r.Tester).focus(); p != "" {
+				t.Errorf("web %s, after %q: %s", st, press, p)
+			}
 		}
 	}
 }

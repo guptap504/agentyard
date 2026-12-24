@@ -32,6 +32,10 @@ type panel struct {
 // panels are those open, the last on top. The app has one window.
 var panels = ui.NewSignalFunc([]*panel(nil), nil)
 
+// DialogOpen says whether a Dialog or sheet is open. Don't call it in a
+// binding.
+func DialogOpen() bool { return len(panels.Peek()) > 0 }
+
 // track keeps panels as open changes, in the view the dialog is made in.
 func track(open *ui.Signal[bool], width float32, sheet bool) {
 	p := &panel{width, sheet}

@@ -15,6 +15,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -310,6 +311,24 @@ func (a *App) Attach(c *ui.Context) {
 // Window is the main window's context (its clipboard, clock and
 // announcements), nil while it's closed.
 func (a *App) Window() *ui.Context { return a.ctx }
+
+// TakeFocus gives what a view just made the keyboard, once: after the frame
+// that shows it, and under a dialog once that has closed, which would lose
+// what's typed in it. (AutoFocus takes it from a dialog, and AfterFrame alone
+// takes it back from where the user put it.) take is false while there's
+// nothing to give it to, and still once there won't be. Call it in a view.
+func (a *App) TakeFocus(still, take func() bool) {
+	done := false
+	ui.AfterFrame(func() {
+		switch {
+		case done:
+		case !still():
+			done = true
+		case a.ctx != nil && !a.ctx.FocusInOverlay() && !kit.DialogOpen() && !a.Palette.Peek() && !a.Switcher.Peek():
+			done = take()
+		}
+	})
+}
 
 // Quit quits the app; agents keep running.
 func (a *App) Quit() { a.opts.Quit() }

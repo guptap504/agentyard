@@ -72,7 +72,8 @@ func (v *view) page(agent string) {
 						if p == away {
 							word = "Open "
 						}
-						kit.KeyButton(kit.Default, kit.MD, icon.Play, word+nameOf(a.PeekAgent(agent), agent), "↵", func() { a.Open(agent) }).AutoFocus()
+						start := kit.KeyButton(kit.Default, kit.MD, icon.Play, word+nameOf(a.PeekAgent(agent), agent), "↵", func() { a.Open(agent) })
+						a.TakeFocus(start.Valid, func() bool { start.Focus(); return true })
 						where := app.OfAgent(a, agent, elsewhere)
 						ui.Show(func() bool { return where() != "" }, func() {
 							ui.Text(where).Style(kit.Small, s.TextAlign(s.Center), s.Margin(12, 0, 0, 0))

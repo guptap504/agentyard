@@ -174,6 +174,9 @@ func (m *Machine) Last() *Last {
 	if !m.seenHook || m.exited || m.phase != "" {
 		return nil
 	}
+	if m.hook == Working && !m.failedAt.IsZero() && m.osc == Idle {
+		return &Last{Error, m.lastChange(), m.lastEvent, m.bg, m.sessionID} // its turn failed, with no hook to end it
+	}
 	switch m.hook {
 	case Idle, Waiting, Working, Error:
 		return &Last{m.hook, m.hookSince, m.lastEvent, m.bg, m.sessionID}

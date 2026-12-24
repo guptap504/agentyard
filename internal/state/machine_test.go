@@ -367,3 +367,23 @@ func TestRequestFailed(t *testing.T) {
 		t.Errorf("a quick one: %s", got)
 	}
 }
+
+// Codex fires no hook when it gives a turn up. A daemon that starts anew
+// then has nothing but Last: it isn't working for good.
+func TestLastOfAFailedRequest(t *testing.T) {
+	m := run([]step{start, prompt(10), {1000, func(t time.Time) Signal {
+		return Event{harness.Event{Kind: harness.RequestFailed, Name: "PostModelRequest"}, t}
+	}}, {1100, osc("idle")}})
+	l := m.Last()
+	if l == nil || l.State != Error {
+		t.Fatalf("last = %+v", l)
+	}
+	n := New()
+	n.Restore(*l)
+	if s := n.State(at(5000)); s != Error {
+		t.Errorf("restored: %s", s)
+	}
+	if s := n.State(at(62000)); s != Idle || !n.StableIdle(at(62000)) {
+		t.Errorf("a minute later: %s", s)
+	}
+}

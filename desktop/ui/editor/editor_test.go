@@ -535,3 +535,16 @@ func TestTreeByKeyboard(t *testing.T) {
 	r.Settle()
 	r.Has("package.json", "Ln 1, Col 1")
 }
+
+// A listing that names a folder's folder itself, or its parent, as a broken
+// or a hostile machine's may, isn't walked without end.
+func TestListingInItself(t *testing.T) {
+	m := coretest.Sample()
+	for _, p := range []string{"src//a", "src/../b", "src/./c"} {
+		m.Files["web"][p] = "x"
+	}
+	r := open(t, uitest.Options{Mesh: m})
+	r.Click("src")
+	r.Settle()
+	r.Has("App.tsx")
+}

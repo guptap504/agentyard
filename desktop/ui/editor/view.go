@@ -161,6 +161,9 @@ func (x *session) entries(p string) []entry {
 	}
 	out := make([]entry, 0, len(d.list.Entries)+1)
 	for _, e := range d.list.Entries {
+		if e.Name == "" || e.Name == "." || e.Name == ".." || strings.Contains(e.Name, "/") {
+			continue // no file's name, and as a folder inside itself the tree wouldn't end
+		}
 		out = append(out, entry{path: path.Join(p, e.Name), name: code.Name(e.Name), dir: e.Dir, link: e.Link, outside: e.Outside})
 	}
 	slices.SortStableFunc(out, func(a, b entry) int { // the folders first
@@ -459,7 +462,11 @@ func (x *session) merge(d *doc, m *editor.DiffState) {
 }
 
 func (x *session) empty(v area) {
-	ui.Column().Style(kit.Fill, s.Align(s.Center), s.Justify(s.Center), s.Padding(40), s.Gap(8), kit.Muted, s.FontSize(14), s.TextAlign(s.Center)).Children(func() {
+	kit.Scroll(func() { x.nothing(v) })
+}
+
+func (x *session) nothing(v area) {
+	ui.Column().Style(kit.Wide, s.MinHeight(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(40), s.Gap(8), kit.Muted, s.FontSize(14), s.TextAlign(s.Center)).Children(func() {
 		if v.refused.path != "" {
 			kit.Note(kit.Warn, icon.TriangleExclamationPoint, "Not opened", v.refused.why).Style(s.MaxWidth(448), s.TextAlign(s.Start))
 			return

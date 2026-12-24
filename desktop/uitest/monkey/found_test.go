@@ -186,3 +186,17 @@ func TestDiffButtonsInANarrowWindow(t *testing.T) {
 	clean(t, r, "the diff")
 	r.Click("Close the diff")
 }
+
+// The editor with no file open scrolls, too, under a strip of changes.
+func TestEditorWithoutAFileInALowWindow(t *testing.T) {
+	r := rig(t, 760, 460, func(m *coretest.Mesh) {
+		for i := range m.Snap.Cards {
+			if c := &m.Snap.Cards[i]; c.Address == "web" {
+				c.Stale, c.Changes, c.NewVM = new(true), []string{strings.Repeat(long+" ", 8)}, long
+			}
+		}
+	})
+	r.Go("web")
+	r.App.ShowPane("web", app.Editor)
+	clean(t, r, "the editor")
+}

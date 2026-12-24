@@ -222,9 +222,16 @@ func (f *FS) resolve(rel string) (real, shown string, err error) {
 
 // unwrapPath is an fs error without the path (which may be outside).
 func unwrapPath(err error) error {
+	if errors.Is(err, atomicfile.ErrInUse) {
+		return atomicfile.ErrInUse
+	}
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
 		return pe.Err
+	}
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		return le.Err
 	}
 	return err
 }

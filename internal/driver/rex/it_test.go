@@ -791,8 +791,10 @@ func TestITCloseWindow(t *testing.T) {
 			shellWin = w.ID
 		}
 	}
-	if err := rexattach.CloseWindow(ctx, rexattach.LookOptions{Addr: s.addr, SessionID: b.SessionID, Window: shellWin}); err != nil {
-		t.Fatal(err)
+	for range 2 { // asked twice, as by a double click, is as good as once
+		if err := rexattach.CloseWindow(ctx, rexattach.LookOptions{Addr: s.addr, SessionID: b.SessionID, Window: shellWin}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	p, err = rexattach.Look(ctx, rexattach.LookOptions{Addr: s.addr, SessionID: b.SessionID})
 	if err != nil || len(p.Windows) != 1 || p.Windows[0].Label != "agent" {

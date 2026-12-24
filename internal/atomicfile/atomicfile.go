@@ -12,6 +12,10 @@ import (
 	"path/filepath"
 )
 
+// ErrInUse: another program has the file open, so Windows won't have it
+// replaced.
+var ErrInUse = errors.New("another program has it open")
+
 // Write replaces path with data at mode perm (the mode is always set,
 // whatever the old file had). The parent dir is created 0700 if missing.
 func Write(path string, data []byte, perm fs.FileMode) error {
@@ -53,7 +57,7 @@ func WriteIn(root *os.Root, name string, data []byte, perm fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	return root.Rename(tmp, name)
+	return rename(root, tmp, name)
 }
 
 // ReadRegular reads name under root if it is a regular file. A missing

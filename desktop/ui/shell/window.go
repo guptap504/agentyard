@@ -18,9 +18,10 @@ import (
 // test can't draw. main makes one, before the app's state, which needs its
 // Wake and ToFront.
 type Host struct {
-	a   *app.App
-	sh  *Shell
-	win atomic.Pointer[mygo.Window]
+	a       *app.App
+	sh      *Shell
+	win     atomic.Pointer[mygo.Window]
+	opening bool // a window is being made; the main thread's
 	// Quiet never takes the keyboard from the app the user is in: for the
 	// end-to-end tests' build.
 	Quiet bool
@@ -50,13 +51,15 @@ func (h *Host) Wake() {
 }
 
 // ToFront shows the main window in front, making it again if it was closed.
-// Before Ready there is none to show, and Ready opens one: a second start
-// can come that early.
-func (h *Host) ToFront() {
-	w := h.win.Load()
+// The app started again calls it on a goroutine, maybe before Ready: there is
+// none to show then, and Ready opens one.
+func (h *Host) ToFront() { mygo.RunOnMain(h.toFront) }
+
+func (h *Host) toFront() {
 	if h.a == nil {
 		return
 	}
+	w := h.win.Load()
 	if w == nil {
 		h.open()
 		return
@@ -112,13 +115,30 @@ func (h *Host) theme(t string) {
 	}
 }
 
-func (h *Host) open() {
-	min := 760
-	if runtime.GOOS != "darwin" {
-		min = 900 // the header has the window's buttons beside its own
+// firstSize is a new window's, within what the screen has left beside its
+// taskbar: a laptop at 125% or 150% has less than the size we'd like, and
+// Windows would put the title bar above its top.
+func firstSize(area mygo.Rectangle) (width, height int) {
+	width, height = 1320, 840
+	if area.Width > 0 && area.Height > 0 {
+		width, height = min(width, area.Width), min(height, area.Height)
 	}
+	return width, height
+}
+
+func (h *Host) open() {
+	if h.opening || h.win.Load() != nil {
+		return
+	}
+	h.opening = true // making a window may run what waits for the main thread
+	defer func() { h.opening = false }()
+	least := 760
+	if runtime.GOOS != "darwin" {
+		least = 900 // the header has the window's buttons beside its own
+	}
+	width, height := firstSize(mygo.Screen.PrimaryDisplay().WorkArea)
 	w := mygo.NewWindow(mygo.WindowOptions{
-		Title: "agentyard", Width: 1320, Height: 840, MinWidth: min, MinHeight: 460, StateKey: "main", Hidden: h.Quiet, DisableFocus: h.Quiet,
+		Title: "agentyard", Width: width, Height: height, MinWidth: least, MinHeight: 460, StateKey: "main", Hidden: h.Quiet, DisableFocus: h.Quiet,
 		TitleBarStyle: mygo.TitleBarHiddenInset, TitleBarHeight: barHeight, Vibrancy: mygo.VibrancySidebar, BackgroundColor: "light-dark(#ffffff, #0b0b0e)", // until the first frame
 
 		Content: ui.View(func() {

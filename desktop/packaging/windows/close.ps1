@@ -3,7 +3,7 @@
 # go on: Windows won't replace a program that runs, but lets it be moved, so
 # their file goes aside under the name that the app deletes when it can
 # (MyGo's cleanUpdateLeftovers), and the new app replaces the daemon.
-# Then the old version's files go, so that none is left of the Wails app.
+# The rest goes, so that nothing is left of the Wails app.
 # Exit code 1: something is still in use.
 param([string]$dir)
 $ErrorActionPreference = 'SilentlyContinue'
@@ -21,15 +21,24 @@ if ((App).Count) { exit 1 }
 $n = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 # Not a folder that isn't the app's.
 if (-not (Test-Path -LiteralPath $gui) -and -not (Test-Path -LiteralPath "$dir\agentyard.exe")) { exit 0 }
-foreach ($e in Get-ChildItem -LiteralPath $dir -Force) {
-  # The command first aside, at once: an agent may be starting it.
-  if ($e.Name -eq 'agentyard.exe') { Rename-Item -LiteralPath $e.FullName ".agentyard.exe.old-$n" }
-  else { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
-  if (Test-Path -LiteralPath $e.FullName) {
-    if ($e.Name -like '.*') { continue } # an earlier version's, still in use
-    Rename-Item -LiteralPath $e.FullName ".$($e.Name).old-$n"
-    if (Test-Path -LiteralPath $e.FullName) { exit 1 }
+# All of it aside first, the command at once, for an agent may be starting it;
+# what can't be moved puts the rest back, so that a setup that can't go on
+# leaves the app as it was.
+$all = @(Get-ChildItem -LiteralPath $dir -Force | Sort-Object { $_.Name -ne 'agentyard.exe' })
+$moved = @()
+foreach ($e in $all) {
+  if ($e.Name -like '.*') { continue } # an earlier version's, maybe still in use
+  $aside = ".$($e.Name).old-$n"
+  for ($i = 0; $i -lt 10; $i++) { # a virus scanner lets go of it soon
+    Rename-Item -LiteralPath $e.FullName $aside
+    if (-not (Test-Path -LiteralPath $e.FullName)) { break }
+    Start-Sleep -Milliseconds 300
   }
+  if (Test-Path -LiteralPath $e.FullName) {
+    foreach ($m in $moved) { Rename-Item -LiteralPath "$dir\.$m.old-$n" $m }
+    exit 1
+  }
+  $moved += $e.Name
 }
-Remove-Item -LiteralPath "$dir\.agentyard.exe.old-$n" -Force
+Get-ChildItem -LiteralPath $dir -Force -Filter '.*' | Remove-Item -Recurse -Force
 exit 0

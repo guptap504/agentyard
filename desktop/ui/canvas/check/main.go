@@ -225,7 +225,8 @@ func (c *check) run(a *app.App, win *mygo.Window, fake merging, sys *nativetest.
 	refuse("no local files", `fetch("file:///etc/hosts").then(() => "loaded", () => "refused")`)
 	refuse("no pictures from elsewhere", `new Promise((ok) => { const i = new Image(); i.onload = () => ok("loaded"); i.onerror = () => ok("refused"); i.src = "https://example.com/x.png"; })`)
 	refuse("no scripts in the page", `new Promise((ok) => { window.inline = 0; const s = document.createElement("script"); s.textContent = "window.inline = 1"; document.head.append(s); setTimeout(() => ok(window.inline ? "ran" : "refused"), 50); })`)
-	refuse("no eval", `(() => { try { return (0, eval)("'ran'"); } catch { return "refused"; } })()`)
+	// From the page's own turn: a script that the app runs may always eval in WebView2.
+	refuse("no eval", `new Promise((ok) => setTimeout(() => { try { ok((0, eval)("'ran'")); } catch { ok("refused"); } }))`)
 	refuse("no frames", `new Promise((ok) => { const f = document.createElement("iframe"); let bad = 0; addEventListener("securitypolicyviolation", () => bad++, { once: true }); f.src = "https://example.com/"; document.body.append(f); setTimeout(() => { f.remove(); ok(bad ? "refused" : "loaded"); }, 300); })`)
 	refuse("no websockets", `new Promise((ok) => { try { const w = new WebSocket("wss://example.com"); w.onopen = () => ok("open"); w.onerror = () => ok("refused"); } catch { ok("refused"); } })`)
 	refuse("no camera", `navigator.mediaDevices?.getUserMedia ? navigator.mediaDevices.getUserMedia({ video: true }).then(() => "got", () => "refused") : "refused"`)
@@ -295,7 +296,7 @@ func (c *check) run(a *app.App, win *mygo.Window, fake merging, sys *nativetest.
 	menu("Copy to clipboard as PNG")
 	ok = until(func() bool { return strings.HasPrefix(fmt.Sprint(c.eval(`window.copied`)), "image/png") })
 	c.report("copied as a PNG", ok, c.eval(`window.copied`))
-	c.want("the policy refused only the fonts' cutting down", `window.refused.filter((r) => !/^script-src(-elem)? eval agentyard-page:\/\/localhost\/js\//.test(r))`, "[]")
+	c.want("the policy refused only the fonts' cutting down", `window.refused.filter((r) => !/^script-src(-elem)? eval (agentyard-page:\/\/localhost|http:\/\/agentyard-page\.localhost)\/js\//.test(r))`, "[]")
 	c.want("no errors since", `window.errors.filter((e) => !e.includes("example.com"))`, "[]")
 
 	// Themes, with pictures.

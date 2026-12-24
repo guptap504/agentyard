@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -28,16 +29,19 @@ func (d *doc) keep() {
 		d.x.a.CloseToast(noCopy(d.x.agent, d.path))
 		return
 	}
-	at, agent, path, disk := d.st.Buffer.Snapshot(), d.x.agent, d.path, d.disk
+	at, agent, path, disk, base := d.st.Buffer.Snapshot(), d.x.agent, d.path, d.disk, d.from
 	merging := d.clash.Peek() != nil
 	d.copy.Put(func() recovery.Copy {
-		base := "" // still to be merged: no text on disk is the one it was made to
-		if !merging {
+		if base == "" && !merging { // still to be merged: no text on disk is the one it was made to
 			base = recovery.Hash(disk)
 		}
 		return recovery.Copy{Agent: agent, Path: path, Base: base, Text: []byte(raw(at))}
 	})
 }
+
+// unknown is the from of changes made to a text nobody knows any more: no
+// text on disk has it for its Hash, so they stay a conflict until settled.
+const unknown = "unknown"
 
 // noCopy is the ID of the warning that a file's text isn't kept.
 func noCopy(agent, path string) string { return "recovery:" + agent + ":" + path }
@@ -205,6 +209,9 @@ func (x *session) recover(c recovery.Copy, exists bool, f control.FileContent) e
 	}
 	d.gone.Set(!exists)
 	d.marks()
+	if exists && recovery.Hash(f.Content) != c.Base {
+		d.from = cmp.Or(c.Base, unknown)
+	}
 	d.copy.Adopt(c.ID) // now: on the way there the text may have been the disk's
 	d.follow()
 	if d.dirty.Peek() && exists && recovery.Hash(f.Content) != c.Base {

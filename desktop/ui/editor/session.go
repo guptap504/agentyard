@@ -74,7 +74,8 @@ type doc struct {
 	hidden  *ui.Signal[int] // characters that don't show by themselves
 	preview *ui.Signal[bool]
 
-	git   string // git's version, as DiffBase has it
+	git   string             // git's version, as DiffBase has it
+	noGit *ui.Signal[string] // why that couldn't be read
 	looks int
 	el    ui.Element      // the editor on screen
 	copy  *recovery.Draft // of what isn't saved
@@ -385,7 +386,7 @@ func (x *session) newDoc(p string, f control.FileContent) *doc {
 	b := editor.NewBuffer(f.Content)
 	b.SetLanguage(l)
 	d := &doc{x: x, path: p, lang: lang, disk: f.Content, base: f.Stat, dirty: ui.NewSignal(false), edits: ui.NewSignal(0), saving: ui.NewSignal(false),
-		gone: ui.NewSignal(false), problem: ui.NewSignal(""), clash: ui.NewSignal[*clash](nil), hidden: ui.NewSignal(0), preview: ui.NewSignal(false),
+		gone: ui.NewSignal(false), problem: ui.NewSignal(""), clash: ui.NewSignal[*clash](nil), hidden: ui.NewSignal(0), noGit: ui.NewSignal(""), preview: ui.NewSignal(false),
 		copy: x.a.Recovery.Draft()}
 	d.st = &editor.State{Buffer: b, Font: code.Font, LineHeight: code.LineHeight, Theme: code.Theme(x.a.Dark.Peek()), SoftWrap: x.e.wrap.Peek(),
 		Bindings: x.e.bindings, ChangeColumn: true, Label: code.Name(p), OnInput: d.input}
@@ -436,14 +437,23 @@ func (d *doc) look() {
 	i := slices.IndexFunc(st.Files, func(f vcs.File) bool { return f.Path == d.path })
 	switch {
 	case !st.Repo, i < 0 && st.Truncated, i >= 0 && (st.Files[i].Work == "?" || st.Files[i].Index == "A" && st.Files[i].Work == " "):
+		d.noGit.Set("")
 		d.against("", false)
 	case i < 0: // as git has it
+		d.noGit.Set("")
 		d.against(d.disk, true)
 	default:
 		app.Go(d.x.a, func() (control.GitDiff, error) { return d.x.a.Core.GitDiff(d.x.agent, d.path, "", false) }, func(g control.GitDiff, err error) {
-			if err == nil && n == d.looks {
-				d.against(g.Original, !g.Binary && g.Note == "")
+			if n != d.looks {
+				return
 			}
+			if err != nil { // the marks there are may be of another version
+				d.against("", false)
+				d.noGit.Set(err.Error())
+				return
+			}
+			d.noGit.Set("")
+			d.against(g.Original, !g.Binary && g.Note == "")
 		})
 	}
 }

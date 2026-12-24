@@ -626,6 +626,11 @@ func (x *session) status() {
 						"Characters that don't show by themselves, or change the direction of the text around them, are marked in red", "")
 				}
 			})
+			ui.DynamicOn(d.noGit.Get, func(why string) {
+				if why != "" {
+					kit.Tip(ui.Text("no marks of what changed").Style(kit.One, s.TextColor(kit.Amber)), "What git has of this file couldn't be read: "+why, "")
+				}
+			})
 			ui.Spacer()
 			ui.Show(func() bool { return d.clash.Get() == nil && !d.preview.Get() }, func() {
 				line := ui.ButtonBase().Label("Go to line").Style(s.MinWidth(0), s.Shrink(1), s.Hover(s.TextColor(s.Palette.Text))).OnClick(func() { x.run(editor.GoToLine) }).Children(func() {

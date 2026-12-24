@@ -33,6 +33,7 @@ func IsolationIcon(id string) *ui.SVG {
 // leaves out running without a sandbox.
 func (f *Form) isolation(folder string, contained bool) {
 	m := f.Machine
+	m.Stale()
 	ui.Show(m.Loaded, func() {
 		ui.Dynamic(func() {
 			v := m.Get()

@@ -322,7 +322,7 @@ func (f *Form) Summary() {
 		ui.Dynamic(func() {
 			if !f.Machine.Loaded() {
 				if f.Machine.Err() != "" {
-					ui.Text("What "+Where(f.Machine.Host())+" offers couldn't be read.").Style(kit.Grow, s.FontSize(12), s.TextColor(kit.Red))
+					ui.Text("What "+Where(f.Machine.Host())+" offers couldn't be read: "+f.Machine.Err()).Style(kit.Grow, s.FontSize(12), s.TextColor(kit.Red), s.MaxLines(3)).TooltipTruncated().Selectable()
 				} else {
 					ui.Column().Style(kit.Grow).Children(func() { loading(f.Machine) })
 				}

@@ -167,6 +167,7 @@ func (f *feature) here() {
 			})
 			f.mac()
 		})
+		m.Stale()
 		f.setup(m)
 	})
 }

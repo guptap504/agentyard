@@ -307,6 +307,12 @@ func (d *adding) form() {
 		return "How this app and agents address it: an agent there is name@" + or(d.wanted(), "machine") + "."
 	}}.Show(func() {
 		kit.TextField(d.name, "Name", "").OnSubmit(d.submit).Placeholder(func() string { return or(nameOf(d.target.Get()), "devbox") })
+		ui.Text(func() string {
+			if e := d.f.hosts.Err.Get(); e != "" {
+				return "The machines you have couldn't be read, so a name that's taken shows only as it's added: " + e
+			}
+			return ""
+		}).Style(s.FontSize(12), s.TextColor(kit.Amber)).Selectable().Hidden(func() bool { return d.f.hosts.Err.Get() == "" })
 	})
 	kit.Field{Label: "Key file", Icon: icon.Credentials, Hint: "Only if ssh doesn't find the key by itself. Where the file is, not what's in it."}.Show(func() {
 		kit.TextField(d.key, "Key file", "optional: ~/.ssh/id_ed25519").OnSubmit(d.submit).Style(kit.Mono)

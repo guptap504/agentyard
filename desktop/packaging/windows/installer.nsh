@@ -164,8 +164,19 @@ Var fresh     ; the installer's: "1" when no agentyard is installed
     RMDir /r "$APPDATA\agentyard"
   ${EndIf}
   SetOutPath "$TEMP"
-  RMDir /r "$INSTDIR"
-  ${If} $INSTDIR == "${OWN}\app"
-    RMDir /r "${OWN}"
+  StrCpy $1 0
+  ${Do} ; a virus scanner may hold a file for a moment
+    RMDir /r "$INSTDIR"
+    ${If} $INSTDIR == "${OWN}\app"
+      RMDir /r "${OWN}"
+    ${EndIf}
+    ${IfNot} ${FileExists} "$INSTDIR\*.*"
+      ${ExitDo}
+    ${EndIf}
+    Sleep 500
+    IntOp $1 $1 + 1
+  ${LoopUntil} $1 >= 20
+  ${If} ${FileExists} "$INSTDIR\*.*"
+    MessageBox MB_ICONEXCLAMATION|MB_OK "Another program has some of agentyard's files open. They are left in $INSTDIR, and you can delete that folder later." /SD IDOK
   ${EndIf}
 !macroend

@@ -99,6 +99,12 @@ try {
     $helper = Start-Helper; $started += $helper
   }
   if ($Agent) { Start-Agent }
+  # A file that can't be replaced: the setup gives up, and changes nothing.
+  $was = (Get-ChildItem $app -Recurse -File).Count
+  $f = [IO.File]::Open("$app\ghostty-vt.dll", 'Open', 'Read', 'None')
+  $p = Start-Process $Setup -ArgumentList '/S' -Wait -PassThru
+  $f.Close()
+  Check 'a setup that cannot replace a file leaves the app whole' ($p.ExitCode -ne 0 -and (Version) -eq $first -and @(Get-ChildItem $app -Recurse -File | Where-Object { $_.FullName -notmatch '\\\.[^\\]*\.old-' }).Count -eq $was)
   # Over itself, as someone who runs the setup again.
   Run-Setup $Setup
   Check 'installed again over itself, with it running' ((Version) -eq $first -and -not $helper.HasExited -and (Path-Count) -eq 1)

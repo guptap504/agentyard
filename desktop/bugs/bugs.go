@@ -39,9 +39,10 @@ type Log struct {
 	dir, version string
 	now          func() time.Time
 
-	mu    sync.Mutex
-	sites map[uint64]*site // by the stack: a panic at every frame is one line
-	seed  maphash.Seed
+	mu     sync.Mutex
+	sites  map[uint64]*site // by the stack: a panic at every frame is one line
+	seed   maphash.Seed
+	failed bool // the last wasn't written
 }
 
 type site struct {
@@ -54,12 +55,33 @@ func Open(dir, version string) *Log {
 	return &Log{dir: dir, version: version, now: time.Now, sites: map[uint64]*site{}, seed: maphash.MakeSeed()}
 }
 
-// File is where it is, for people.
+// File is where it is, for people: "" if there's none, or the last bug
+// couldn't be written there.
 func (l *Log) File() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.failed {
+		return ""
+	}
+	return l.file()
+}
+
+func (l *Log) file() string {
 	if l.dir == "" {
 		return ""
 	}
 	return filepath.Join(l.dir, "bugs.log")
+}
+
+// open opens a file of the log's for writing. What isn't a file goes first: a
+// pipe would hold up the app, and a link have it write elsewhere.
+func open(file string, flags int) (*os.File, error) {
+	if fi, err := os.Lstat(file); err == nil && !fi.Mode().IsRegular() {
+		if err := os.Remove(file); err != nil {
+			return nil, err
+		}
+	}
+	return os.OpenFile(file, os.O_WRONLY|os.O_CREATE|flags, 0o600)
 }
 
 // Note writes a panic down: part is what it broke, and where it was caught.
@@ -105,19 +127,21 @@ func (l *Log) write(text string, more int) {
 	if more > 0 {
 		text += fmt.Sprintf("(%d more like the last one of this place)\n", more)
 	}
-	file := l.File()
+	file := l.file()
+	l.failed = true
 	if os.MkdirAll(l.dir, 0o700) != nil {
 		return
 	}
 	if fi, err := os.Stat(file); err == nil && fi.Size() > maxFile {
 		_ = os.Rename(file, filepath.Join(l.dir, "bugs.old.log"))
 	}
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	f, err := open(file, os.O_APPEND)
 	if err != nil {
 		return
 	}
 	defer f.Close()
-	_, _ = f.WriteString(text + "\n")
+	_, err = f.WriteString(text + "\n")
+	l.failed = err != nil
 }
 
 // Text is a panic in full, for the log and to copy.
@@ -138,7 +162,9 @@ func (l *Log) Fatal() string {
 	}
 	file := filepath.Join(l.dir, "crash.log")
 	last := ""
-	if f, err := os.Open(file); err == nil {
+	if fi, err := os.Lstat(file); err != nil || !fi.Mode().IsRegular() {
+		// none
+	} else if f, err := os.Open(file); err == nil {
 		b, _ := io.ReadAll(io.LimitReader(f, maxCrash))
 		f.Close()
 		if last = strings.ToValidUTF8(strings.TrimSpace(string(b)), "?"); last != "" {
@@ -150,7 +176,7 @@ func (l *Log) Fatal() string {
 	if os.MkdirAll(l.dir, 0o700) != nil {
 		return last
 	}
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	f, err := open(file, os.O_TRUNC)
 	if err != nil {
 		return last
 	}

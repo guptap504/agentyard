@@ -143,3 +143,34 @@ func TestLimits(t *testing.T) {
 		t.Error("no folder has some")
 	}
 }
+
+// Only the store's own files are ever deleted: not another's in its folder,
+// nor those of a folder that a link in its place leads to.
+func TestOthersFilesStay(t *testing.T) {
+	dir, mine := t.TempDir(), t.TempDir()
+	x := filepath.Join(mine, "thesis.txt")
+	os.WriteFile(x, []byte("mine"), 0o600)
+	if err := os.Symlink(mine, filepath.Join(dir, "recovery")); err != nil {
+		t.Skip(err)
+	}
+	s := Open(dir)
+	if len(s.Left()) != 0 {
+		t.Error("something was left")
+	}
+	d := s.Draft()
+	d.Put(text("a"))
+	d.Flush()
+	other := filepath.Join(dir, "recovery", "notes.json")
+	os.WriteFile(other, []byte("mine too"), 0o600)
+	if left := Open(dir).Left(); len(left) != 1 || string(left[0].Text) != "a" {
+		t.Errorf("%d left", len(left))
+	}
+	for _, f := range []string{x, other} {
+		if _, err := os.Stat(f); err != nil {
+			t.Error(err)
+		}
+	}
+	if es, _ := os.ReadDir(mine); len(es) != 1 {
+		t.Errorf("%d files through the link", len(es))
+	}
+}

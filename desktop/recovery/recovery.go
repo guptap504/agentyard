@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -60,6 +61,10 @@ var limits = Limits{Soon: time.Second, Late: 5 * time.Second, File: 16 << 20, To
 
 const suffix = ".json"
 
+// ours are the names of the files here (rand.Text's), and atomicfile's before
+// they have it.
+var ours = regexp.MustCompile(`^([A-Z2-7]{26}\.json|\.[A-Z2-7]{26}\.json\.tmp-[0-9a-f]+)$`)
+
 // Store is the folder. Only one app has it: the app runs once per folder.
 type Store struct {
 	dir string
@@ -92,12 +97,16 @@ func (s *Store) Left() []Copy {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Another program's folder, by a link, isn't one to delete in or write to.
+	if fi, err := os.Lstat(s.dir); err == nil && !fi.IsDir() {
+		_ = os.Rename(s.dir, s.dir+".old")
+	}
 	entries, _ := os.ReadDir(s.dir)
 	var out []Copy
 	for _, e := range entries {
 		id, ok := strings.CutSuffix(e.Name(), suffix)
 		info, err := e.Info()
-		if err != nil || !info.Mode().IsRegular() {
+		if err != nil || !info.Mode().IsRegular() || !ours.MatchString(e.Name()) {
 			continue
 		}
 		var c Copy

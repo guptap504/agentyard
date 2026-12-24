@@ -77,6 +77,8 @@ type Status struct {
 	// resolves it (the repo's url.insteadOf included).
 	Remote  string `json:"remote,omitempty"`
 	PushURL string `json:"push_url,omitempty"`
+	// PushTo is the branch there that a push writes: remote/branch.
+	PushTo string `json:"push_to,omitempty"`
 	// Op is a git operation left in progress: merge, rebase, cherry-pick,
 	// revert or bisect.
 	Op        string   `json:"op,omitempty"`
@@ -227,7 +229,11 @@ func (r *Repo) Status(ctx context.Context) (Status, error) {
 	}
 	st.Remote = r.pushRemote(ctx, st.Branch)
 	if st.Remote != "" {
-		st.PushURL, _ = r.git(ctx, nil, "remote", "get-url", "--push", st.Remote)
+		st.PushURL, _ = r.git(ctx, nil, "remote", "get-url", "--push", "--all", st.Remote)
+		st.PushURL = strings.ReplaceAll(st.PushURL, "\n", " and ") // a push goes to each
+		if st.Branch != "" {
+			st.PushTo = st.Remote + "/" + r.pushBranch(ctx, st)
+		}
 	}
 	return st, nil
 }
@@ -753,9 +759,30 @@ func (r *Repo) Pull(ctx context.Context) error {
 	})
 }
 
-// Push pushes the branch, setting its upstream on remote when it has
-// none, with your login.
-func (r *Repo) Push(ctx context.Context) error {
+// pushBranch is the branch of st.Remote that a push writes: the one of the
+// same name, as git's push.default simple and current have it, or the
+// upstream when your own config says so.
+func (r *Repo) pushBranch(ctx context.Context, st Status) string {
+	mode := gitsafe.Trusted(ctx, `^push\.default$`)
+	if len(mode) > 0 && (strings.HasSuffix(mode[len(mode)-1], "=upstream") || strings.HasSuffix(mode[len(mode)-1], "=tracking")) {
+		from, _ := r.git(ctx, nil, "config", "--get", "branch."+st.Branch+".remote")
+		merge, _ := r.git(ctx, nil, "config", "--get", "branch."+st.Branch+".merge")
+		if b, ok := strings.CutPrefix(merge, "refs/heads/"); ok && from == st.Remote {
+			return b
+		}
+	}
+	return st.Branch
+}
+
+// ErrPushChanged: where a push goes isn't where the user was told.
+var ErrPushChanged = errors.New("where it would push to changed since you were asked, so nothing was pushed: look again")
+
+// Push pushes the branch, setting its upstream on remote when it has none,
+// with your login. It pushes that branch alone, to PushTo: the repo's config
+// could have a plain git push write or delete others (remote.*.push, mirror).
+// to and url are the status' PushTo and PushURL that the user agreed to, ""
+// when nobody was asked: the agent may have changed them since.
+func (r *Repo) Push(ctx context.Context, to, url string) error {
 	return r.write(ctx, 3*time.Minute, func(ctx context.Context) error {
 		if err := r.refuseConnect(ctx); err != nil {
 			return err
@@ -764,17 +791,18 @@ func (r *Repo) Push(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if st.Branch == "" {
+		switch {
+		case st.Branch == "":
 			return errors.New("HEAD isn't on a branch: switch to one to push it")
+		case st.Remote == "":
+			return errors.New("the repo has no remote to push to")
+		case strings.HasPrefix(st.Remote, "-"):
+			return fmt.Errorf("%q isn't a remote's name", st.Remote)
+		case to != "" && to != st.PushTo || url != "" && url != st.PushURL:
+			return ErrPushChanged
 		}
-		args := []string{"push", "--quiet", "--no-verify"}
-		if st.Upstream == "" {
-			if st.Remote == "" {
-				return errors.New("the repo has no remote to push to")
-			}
-			args = append(args, st.Remote, "HEAD:refs/heads/"+st.Branch)
-		}
-		if _, err = r.gitOut(ctx, yourLogin(ctx), []string{gitsafe.Sync}, args...); err != nil || st.Upstream != "" {
+		dest := "refs/heads/" + strings.TrimPrefix(st.PushTo, st.Remote+"/")
+		if _, err = r.gitOut(ctx, yourLogin(ctx), []string{gitsafe.Sync}, "push", "--quiet", "--no-verify", st.Remote, "refs/heads/"+st.Branch+":"+dest); err != nil || st.Upstream != "" {
 			return err
 		}
 		return r.setUpstream(ctx, st.Branch, st.Remote)

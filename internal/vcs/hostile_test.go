@@ -156,7 +156,7 @@ func TestHostileRepos(t *testing.T) {
 				{"switch back", func() error { return r.Switch(ctx, "main", false) }},
 				{"fetch", func() error { return r.Fetch(ctx) }},
 				{"pull", func() error { return r.Pull(ctx) }},
-				{"push", func() error { return r.Push(ctx) }},
+				{"push", func() error { return r.Push(ctx, "", "") }},
 				{"rollback", func() error { _, err := checkpoint.Git{}.Restore(ctx, dir, "t-1"); return err }},
 			} {
 				err := op.do()
@@ -318,6 +318,60 @@ func TestRepoElsewhere(t *testing.T) {
 		}
 		if st, err := r.Status(ctx); err != nil || st.Branch != "side" || len(st.Files) != 0 {
 			t.Errorf("status = %+v, %v", st, err)
+		}
+	})
+}
+
+// Push does what the user was told: that branch, to that place.
+func TestPushOnlyWhatWasSaid(t *testing.T) {
+	you(t)
+	ctx := context.Background()
+	fresh := func(t *testing.T) (dir, bare string, r *Repo) {
+		bare = filepath.Join(t.TempDir(), "up.git")
+		run(t, t.TempDir(), "init", "-q", "--bare", "-b", "main", bare)
+		dir = repo(t)
+		run(t, dir, "remote", "add", "origin", bare)
+		run(t, dir, "push", "-q", "-u", "origin", "main", "main:release")
+		run(t, dir, "branch", "-q", "secret")
+		write(t, filepath.Join(dir, "a.txt"), "new\n")
+		run(t, dir, "commit", "-qam", "new")
+		return dir, bare, open(t, dir)
+	}
+	refs := func(t *testing.T, bare string) string {
+		return run(t, bare, "for-each-ref", "--format=%(refname) %(subject)")
+	}
+	const want = "refs/heads/main new\nrefs/heads/release base"
+	for name, cfg := range map[string][2]string{
+		"refspecs":      {"remote.origin.push", "+refs/heads/main:refs/heads/release"},
+		"a deletion":    {"remote.origin.push", ":refs/heads/release"},
+		"every branch":  {"push.default", "matching"},
+		"a mirror":      {"remote.origin.mirror", "true"},
+		"the upstream":  {"branch.main.merge", "refs/heads/release"},
+		"another place": {"branch.main.pushRemote", "elsewhere"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, bare, r := fresh(t)
+			run(t, dir, "remote", "add", "elsewhere", bare+"-no")
+			was, _ := r.Status(ctx)
+			run(t, dir, "config", cfg[0], cfg[1])
+			err := r.Push(ctx, was.PushTo, was.PushURL)
+			if name == "another place" {
+				if err == nil || !strings.Contains(err.Error(), "changed since") {
+					t.Errorf("pushed elsewhere: %v", err)
+				}
+				return
+			}
+			if got := refs(t, bare); err != nil || got != want {
+				t.Errorf("%v; the remote has:\n%s", err, got)
+			}
+		})
+	}
+	t.Run("a second address", func(t *testing.T) {
+		dir, bare, r := fresh(t)
+		run(t, dir, "remote", "set-url", "--push", "origin", bare)
+		run(t, dir, "remote", "set-url", "--push", "--add", "origin", bare+"2")
+		if st, _ := r.Status(ctx); st.PushURL != bare+" and "+bare+"2" || st.PushTo != "origin/main" {
+			t.Errorf("status names %q, %q", st.PushURL, st.PushTo)
 		}
 	})
 }

@@ -127,11 +127,11 @@ func TestFailureKeepsTheMessage(t *testing.T) {
 func TestBranchesAndSync(t *testing.T) {
 	r := open(t, git(func(g *control.GitStatus) {
 		g.Behind = 2
-		g.PushURL = "https://me:token@example.com/acme/web.git"
+		g.PushURL = "https://me:token@example.com/acme/web.git and https://me:token@example.org/b"
 	}))
 	asked := answer(r, 0)
 	r.Click("Push")
-	if q := (*asked)[0]; q.Message != "Push login-form to origin/login-form?" || q.Detail != "To https://example.com/acme/web.git, with your own git login on this computer." {
+	if q := (*asked)[0]; q.Message != "Push login-form to origin/login-form?" || q.Detail != "To https://example.com/acme/web.git and https://example.org/b, with your own git login on this computer." {
 		t.Errorf("asked %+v", q)
 	}
 	r.Has("Pushed login-form")

@@ -189,7 +189,8 @@ var (
 
 // harmless are the keys of a repo's own config that git may see: the ones
 // that say how the repo is stored, how its files are written and where its
-// branches go. None names a command, a file to read, or another work tree.
+// branches go. None names a command, a file to read, another work tree, or
+// what else a push writes.
 func harmless(k Key) bool {
 	in := func(names ...string) bool { return slices.Contains(names, k.Name) }
 	switch k.Section {
@@ -202,13 +203,11 @@ func harmless(k Key) bool {
 	case "branch":
 		return in("remote", "pushremote", "merge", "rebase", "autosetupmerge", "autosetuprebase")
 	case "remote":
-		return in("url", "pushurl", "fetch", "push", "tagopt", "prune", "prunetags", "pushdefault", "skipdefaultupdate", "skipfetchall", "mirror")
+		return in("url", "pushurl", "fetch", "tagopt", "prune", "prunetags", "pushdefault", "skipdefaultupdate", "skipfetchall")
 	case "url":
 		return in("insteadof", "pushinsteadof")
 	case "pull":
-		return in("rebase", "ff", "octopus", "twohead")
-	case "push":
-		return in("default", "autosetupremote", "followtags", "useforceifincludes")
+		return in("rebase", "ff")
 	case "fetch":
 		return in("prune", "prunetags", "fsckobjects", "unpacklimit", "all")
 	case "merge":

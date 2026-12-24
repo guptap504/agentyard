@@ -421,3 +421,23 @@ func TestManyFiles(t *testing.T) {
 	r.Scroll(ui.Point{X: at.X + 20, Y: at.Y}, 0, 110)
 	clean(t, r, "the files")
 }
+
+// The merge's words and buttons leave room for the two texts.
+func TestMergeInALowWindow(t *testing.T) {
+	dir := t.TempDir()
+	left(dir, "web", "mine \u202e\n", "README.md")
+	r := uitest.New(t, uitest.Options{StateDir: dir, Width: 900, Height: 460, Before: func(r *uitest.Rig) {
+		r.Daemon.Update(func(m *coretest.Mesh) { m.Files["web"]["README.md"] = "theirs \u202e\n" })
+	}})
+	r.Settle()
+	r.Click("Restore")
+	r.Settle()
+	r.Has("Save the merge")
+	clean(t, r, "at 900×460")
+	at, _ := r.Find("theirs: on disk now")
+	if room := 460 - at.Y - at.H; room < 150 {
+		t.Errorf("%.0f left for the texts", room)
+	}
+	r.Resize(760, 460)
+	clean(t, r, "at 760×460")
+}

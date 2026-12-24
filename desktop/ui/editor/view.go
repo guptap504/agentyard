@@ -430,7 +430,7 @@ func takeTheirs(bar ui.Element, h *editor.DiffHunkActions) {
 
 func (x *session) merge(d *doc, m *editor.DiffState) {
 	kit.Strip(kit.Warn, func() {
-		ui.Column().Style(kit.Grow).Children(func() {
+		ui.Column().Style(kit.Grow, s.Basis(320)).Children(func() {
 			ui.Text(code.Short(d.path) + " changed on disk while you were editing it.").Style(s.FontWeight(s.Medium))
 			ui.Text("Theirs (on disk) is on the left, yours on the right: take their changes, edit yours, then save.")
 			ui.Show(func() bool { return d.hidden.Get() > 0 }, func() {
@@ -440,10 +440,12 @@ func (x *session) merge(d *doc, m *editor.DiffState) {
 				ui.Text("Theirs has characters that don't show by themselves (control or text direction ones).").Style(s.FontWeight(s.Medium))
 			}
 		})
-		kit.Button(kit.Outline, kit.XS, nil, "Keep theirs", d.keepTheirs).Disabled(d.saving)
-		kit.Button(kit.Outline, kit.XS, nil, "Keep yours", d.keepMine).Disabled(d.saving)
-		kit.Button(kit.Default, kit.XS, nil, "Save the merge", d.save).Disabled(d.saving)
-	})
+		ui.Row().Style(kit.Row, s.Gap(12), s.NoShrink(true)).Children(func() {
+			kit.Button(kit.Outline, kit.XS, nil, "Keep theirs", d.keepTheirs).Disabled(d.saving)
+			kit.Button(kit.Outline, kit.XS, nil, "Keep yours", d.keepMine).Disabled(d.saving)
+			kit.Button(kit.Default, kit.XS, nil, "Save the merge", d.save).Disabled(d.saving)
+		})
+	}).Style(s.Wrap(true)) // the buttons below the text in a narrow window
 	ui.Row().Style(kit.Wide, s.NoShrink(true), s.FontSize(11), kit.Muted).Children(func() {
 		side := s.Of(kit.One, s.Grow(1), s.Basis(0), s.Padding(4, 12))
 		ui.Text("theirs: on disk now").Style(side, s.BorderWidth(0, 1, 0, 0), s.BorderColor(kit.Hairline))

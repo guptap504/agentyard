@@ -116,7 +116,7 @@ func (sh *Shell) agentHeader(addr string) {
 	ui.Row().Style(kit.Row, s.NoShrink(true), s.Gap(4)).Children(func() {
 		for _, f := range a.Features {
 			if f.AgentTools != nil {
-				a.Part(bugs.Part(f.Name), app.RoomLine, func() { f.AgentTools(addr) })
+				a.Part(bugs.Part(f.Name), app.RoomIcons, func() { f.AgentTools(addr) })
 			}
 		}
 		more := kit.IconButton(kit.SM, icon.MoreHorizontal, "Agent actions", "", func() {})

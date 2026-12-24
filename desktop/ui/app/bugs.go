@@ -183,6 +183,7 @@ const (
 	RoomFill    Room = iota // a whole pane or view
 	RoomSection             // as high as it needs, among others
 	RoomLine                // a bar's height, and maybe little width
+	RoomIcons               // among a bar's buttons: no words, but in a tooltip
 	RoomCorner              // over something, at its top right
 )
 
@@ -233,10 +234,15 @@ func (a *App) fallback(name string, room Room, err error, again func()) {
 	default:
 		box := ui.Row().Role(ui.RoleAlert).Style(kit.Row, s.Gap(4), s.Padding(2, 4, 2, 8), s.Radius(8), s.FontSize(12), s.MinWidth(0), s.Shrink(1), kit.BadLook).Children(func() {
 			ui.Icon(icon.TriangleAlert).Style(kit.I14)
-			ui.Text(name+" hit a bug").Style(kit.One, s.Shrink(1)).Tooltip(crash.Line(value) + "\n" + a.where())
+			if room != RoomIcons {
+				ui.Text(name+" hit a bug").Style(kit.One, s.Shrink(1)).Tooltip(crash.Line(value) + "\n" + a.where())
+			}
 			kit.IconButton(kit.XS, icon.RotateCw, "Try again", "", again)
 			kit.IconButton(kit.XS, icon.Copy, "Copy details", "", copied)
 		})
+		if room == RoomIcons {
+			box.Label(name+" hit a bug").Tooltip(name+" hit a bug: "+crash.Line(value)+"\n"+a.where()).Style(s.NoShrink(true), s.Padding(0, 2, 0, 6))
+		}
 		if room == RoomCorner {
 			box.Style(s.Position(s.Absolute), s.Top(8), s.Right(8))
 		}

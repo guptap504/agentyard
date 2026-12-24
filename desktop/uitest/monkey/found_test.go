@@ -252,3 +252,19 @@ func TestLongSearchInMessages(t *testing.T) {
 	r.Advance(time.Second)
 	clean(t, r, "Messages")
 }
+
+// What broke among the buttons of an agent's header leaves the others there.
+func TestBrokenToolsInANarrowHeader(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Width: 760, Height: 460, TitleBar: uitest.MacBar, CatchBugs: true, StateDir: t.TempDir(), Features: func(_ *app.App, all []app.Feature) []app.Feature {
+		for i := range all {
+			if all[i].AgentTools != nil {
+				all[i].AgentTools = func(string) { panic(planted) }
+			}
+		}
+		return all
+	}})
+	r.Go("web")
+	r.Settle()
+	r.Has("Try again")
+	clean(t, r, "the header")
+}

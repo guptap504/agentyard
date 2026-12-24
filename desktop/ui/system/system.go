@@ -82,8 +82,17 @@ func shortcuts(a *app.App) {
 		})
 	}
 	ui.Row().Style(kit.Wide, s.Align(s.Start), s.Gap(32)).Children(func() {
-		col(all[:(len(all)+1)/2])
-		col(all[(len(all)+1)/2:])
+		// Halves as even as the groups allow.
+		total, left, at := 0, 0, 0
+		for _, g := range all {
+			total += len(g.Items) + 1
+		}
+		for at < len(all) && 2*left+len(all[at].Items)+1 <= total {
+			left += len(all[at].Items) + 1
+			at++
+		}
+		col(all[:at])
+		col(all[at:])
 	})
 }
 

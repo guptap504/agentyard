@@ -20,6 +20,9 @@
 package agent
 
 import (
+	"strings"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
@@ -43,7 +46,7 @@ func New(a *app.App) app.Feature {
 			var out []app.Command
 			if v := a.View.Peek(); v.Agent != "" {
 				for _, c := range actions(a, v.Agent) {
-					c.ID, c.Group, c.Title = c.ID+":"+v.Agent, v.Agent, c.Title+" "+v.Agent
+					c.ID, c.Group, c.Title = c.ID+":"+v.Agent, v.Agent, strings.TrimSuffix(c.Title, "…")+" "+v.Agent
 					out = append(out, c)
 				}
 			}
@@ -67,7 +70,9 @@ func New(a *app.App) app.Feature {
 func page(a *app.App, agent string) {
 	kit.Placeholder("agent", "The page of an agent that isn't running will be here.")
 	ui.Show(func() bool { x := a.Agent(agent); return x != nil && !x.Running }, func() {
-		kit.Button(kit.Default, kit.MD, icon.Play, "Start "+agent, func() { a.Open(agent) }).AutoFocus()
+		ui.Row().Style(kit.Row, kit.Wide, s.Justify(s.Center), s.PaddingBottom(48)).Children(func() {
+			kit.Button(kit.Default, kit.MD, icon.Play, "Start "+agent, func() { a.Open(agent) }).AutoFocus()
+		})
 	})
 }
 

@@ -9,6 +9,9 @@ package kit
 
 import (
 	"embed"
+	"image"
+	"image/color"
+	"image/png"
 	"log"
 	"sync"
 
@@ -170,25 +173,60 @@ var termLight = [21]string{"#ffffff", "#24292f", "#24292f", "#ffffff", "#c8d7f0"
 	"#57606a", "#a4261f", "#17672b", "#735200", "#0848a8", "#722e95", "#085e6e", "#8c959f"}
 
 // Art shows an illustration (yard, resting, messages, activity, peers,
-// machines), size wide.
+// machines), size wide. They're drawn for the dark theme; in the light one
+// they're inverted with the hue turned back, so that their orange stays.
 func Art(name string, size float32) ui.Element {
-	return ui.Image(art(name)).Style(Square(size), s.NoShrink(true)).AccessHidden(true)
+	return ui.Column().Style(Square(size), s.NoShrink(true)).AccessHidden(true).Children(func() {
+		c := ui.Current()
+		ui.DynamicOn(func() bool { return c.Theme().Dark }, func(dark bool) {
+			ui.Image(art(name, dark)).Style(Square(size))
+		})
+	})
+}
+
+type artKey struct {
+	name string
+	dark bool
 }
 
 var arts sync.Map
 
-func art(name string) *ui.Bitmap {
-	if b, ok := arts.Load(name); ok {
+func art(name string, dark bool) *ui.Bitmap {
+	k := artKey{name, dark}
+	if b, ok := arts.Load(k); ok {
 		return b.(*ui.Bitmap)
 	}
-	data, err := files.ReadFile("art/" + name + ".png")
+	f, err := files.Open("art/" + name + ".png")
 	if err != nil {
 		panic(err) // a name that isn't one of ours
 	}
-	b, err := ui.DecodeBitmap(data)
+	defer f.Close()
+	img, err := png.Decode(f)
 	if err != nil {
 		panic(err)
 	}
-	arts.Store(name, b)
+	if !dark {
+		img = inverted(img)
+	}
+	b := ui.NewBitmap(img)
+	arts.Store(k, b)
 	return b
+}
+
+// inverted is CSS's invert(1) hue-rotate(180deg).
+func inverted(src image.Image) image.Image {
+	r := src.Bounds()
+	out := image.NewNRGBA(r)
+	to := func(v float64) uint8 { return uint8(min(255, max(0, v+0.5))) }
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			c := color.NRGBAModel.Convert(src.At(x, y)).(color.NRGBA)
+			r, g, b := 255-float64(c.R), 255-float64(c.G), 255-float64(c.B)
+			out.SetNRGBA(x, y, color.NRGBA{A: c.A,
+				R: to(-0.574*r + 1.430*g + 0.144*b),
+				G: to(0.426*r + 0.430*g + 0.144*b),
+				B: to(0.426*r + 1.430*g - 0.856*b)})
+		}
+	}
+	return out
 }

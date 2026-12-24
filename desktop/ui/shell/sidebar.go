@@ -50,10 +50,9 @@ func (sh *Shell) sidebar(bar ui.Reader[ui.TitleBar]) {
 					}
 					return out
 				}, func(h string) string { return h }, sh.group)
-				ui.Spacer()
-				sh.item(icon.AddMachine, "Add a machine…", "Set up another machine over ssh, as you there (no root)", func() { a.AddMachine.Set(&app.AddMachine{}) })
 			})
 			ui.Column().Style(kit.Wide, s.NoShrink(true), s.Gap(4), s.PaddingTop(8)).Children(func() {
+				sh.item(icon.AddMachine, "Add a machine…", "Set up another machine over ssh, as you there (no root)", func() { a.AddMachine.Set(&app.AddMachine{}) })
 				for _, f := range a.Features {
 					if f.SidebarFoot != nil {
 						f.SidebarFoot()

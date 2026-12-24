@@ -73,7 +73,7 @@ func SetPref[T any](c *Core, key string, v T) {
 	c.prefs.values[key] = b
 	c.prefs.mu.Unlock()
 	if !same && c.prefs.file != "" {
-		go c.prefs.save()
+		c.prefs.save() // at once: the app may quit next
 	}
 }
 

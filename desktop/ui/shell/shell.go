@@ -56,8 +56,9 @@ func (sh *Shell) View() {
 	a.Attach(c)
 	ui.OnCleanup(func() { a.Attach(nil) })
 	c.SetThemes(kit.Light, kit.Dark)
-	a.Dark.Set(c.Theme().Dark)
-	ui.Watch(func() bool { return c.Theme().Dark }, func(on, _ bool) { a.Dark.Set(on) })
+	dark := func() bool { return c.Theme().Dark }
+	ui.Watch(dark, func(on, _ bool) { a.Dark.Set(on) })
+	a.Post(func() { a.Dark.Set(ui.Untrack(dark)) }) // a view's body writes no signal
 	// The window's material shows behind the sidebar alone, where there is
 	// one (macOS, Windows 11).
 	vibrant := c.Vibrancy()
@@ -86,11 +87,13 @@ func (sh *Shell) View() {
 		}
 	}
 	sh.palette()
-	switcher.Pick(switcher.Options{
+	pick := switcher.Pick(switcher.Options{
 		Mesh: a.Snap.Get, Windows: func(agent string) []windowT { return a.Tabs(agent).Windows },
 		Here: func() string { return a.View.Get().Agent }, Choose: a.Go,
 		Footer: func() { ui.Text(a.Keys.Label(keys.Palette) + " commands") },
-	}).Dialog(a.Switcher)
+	})
+	pick.Key = sh.pickKey
+	pick.Dialog(a.Switcher)
 	kit.Toaster(func(id string) (string, func()) {
 		x := a.SecondOf(id)
 		return x.Label, x.Run
@@ -103,7 +106,7 @@ func (sh *Shell) main() {
 	a := sh.a
 	shown := func() tab { return shownTab(a.View.Get(), a.Tabs(a.View.Get().Agent)) }
 	ui.WatchFunc(func() []tab { return sh.wanted(shown()) }, func(now, _ []tab) { sh.keep(now) }, slices.Equal)
-	sh.keep(ui.Untrack(func() []tab { return sh.wanted(shown()) }))
+	a.Post(func() { sh.keep(ui.Untrack(func() []tab { return sh.wanted(shown()) })) })
 
 	dark := func() bool { return a.Dark.Get() || a.TermDark.Get() }
 	ui.Watch(dark, func(on, _ bool) {
@@ -215,9 +218,9 @@ func (sh *Shell) sidebarToggle(bar ui.Reader[ui.TitleBar]) {
 	a := sh.a
 	at := func() s.Attr {
 		if a.Sidebar.Get() {
-			return s.Left(sidebarWidth - 36)
+			return s.X(sidebarWidth - 36)
 		}
-		return s.Left(barStart(bar.Get()))
+		return s.X(barStart(bar.Get()))
 	}
 	ui.Dynamic(func() {
 		label := "Show the sidebar"
@@ -225,7 +228,7 @@ func (sh *Shell) sidebarToggle(bar ui.Reader[ui.TitleBar]) {
 			label = "Hide the sidebar"
 		}
 		kit.IconButton(kit.SM, icon.PanelLeft, label, a.Keys.Label(keys.ToggleSidebar), a.ToggleSidebar).
-			Style(s.Position(s.Absolute), s.Top((barHeight-28)/2), s.Dynamic(at))
+			Style(s.Position(s.Absolute), s.Left(0), s.Top((barHeight-28)/2), ui.Animate(slide), s.Dynamic(at))
 	})
 }
 

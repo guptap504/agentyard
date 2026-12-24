@@ -20,12 +20,20 @@ type Host struct {
 	a   *app.App
 	sh  *Shell
 	win atomic.Pointer[mygo.Window]
-	// Hidden: never show a window (a run for tests).
-	Hidden bool
+	// Quiet never takes the keyboard from the app the user is in: for the
+	// end-to-end tests' build.
+	Quiet bool
 }
 
 // Window is the main window, nil while it's closed.
 func (h *Host) Window() *mygo.Window { return h.win.Load() }
+
+// Reopen makes the window again if it was closed (a click on the Dock icon).
+func (h *Host) Reopen() {
+	if h.win.Load() == nil {
+		h.open()
+	}
+}
 
 // Wake runs what was posted to the app, on the main thread.
 func (h *Host) Wake() {
@@ -41,6 +49,9 @@ func (h *Host) ToFront() {
 	w := h.win.Load()
 	if w == nil {
 		h.open()
+		return
+	}
+	if h.Quiet {
 		return
 	}
 	if w.IsMinimized() {
@@ -92,8 +103,12 @@ func (h *Host) theme(t string) {
 }
 
 func (h *Host) open() {
+	min := 760
+	if runtime.GOOS != "darwin" {
+		min = 900 // the header has the window's buttons beside its own
+	}
 	w := mygo.NewWindow(mygo.WindowOptions{
-		Title: "agentyard", Width: 1320, Height: 840, MinWidth: 760, MinHeight: 460, StateKey: "main", Hidden: h.Hidden,
+		Title: "agentyard", Width: 1320, Height: 840, MinWidth: min, MinHeight: 460, StateKey: "main", Hidden: h.Quiet, DisableFocus: h.Quiet,
 		TitleBarStyle: mygo.TitleBarHiddenInset, TitleBarHeight: barHeight, Vibrancy: mygo.VibrancySidebar, BackgroundColor: "light-dark(#ffffff, #0b0b0e)", // until the first frame
 
 		Content: ui.View(func() {
@@ -102,6 +117,9 @@ func (h *Host) open() {
 		}),
 	})
 	h.win.Store(w)
+	if h.Quiet {
+		w.ShowInactive()
+	}
 	front := func() { h.a.Core.SetFront(w.IsFocused() && w.IsVisible()) }
 	w.OnFocus(func() { h.a.Core.SetFront(true) })
 	w.OnBlur(func() { h.a.Core.SetFront(false) })
@@ -164,7 +182,7 @@ func (h *Host) menu() *mygo.Menu {
 			// Not the Quit role, whose Ctrl+Q a shell would lose.
 			{Label: "Quit (agents keep running)", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }}}}
 	}
-	window := &mygo.MenuItem{Role: mygo.RoleWindow}
+	window := &mygo.MenuItem{Role: mygo.RoleWindowMenu}
 	help := []*mygo.MenuItem{item("Keyboard Shortcuts", keys.Shortcuts)}
 	if !mac {
 		// The stock Window menu binds Ctrl+W, which deletes a word in every
@@ -184,7 +202,7 @@ func (h *Host) menu() *mygo.Menu {
 			item("New Shell", keys.NewShell), item("Close Tab", keys.CloseWindow), item("Find", keys.Find), item("Add a Project…", keys.AddProject), sep(),
 			item("Agents", keys.ViewHome), item("Messages", keys.ViewMessages), item("Activity", keys.ViewActivity), item("Peers", keys.ViewPeers), item("Machines", keys.ViewMachines)}},
 		window,
-		{Label: "Help", Submenu: help},
+		{Label: "Help", Role: mygo.RoleHelp, Submenu: help},
 	})
 }
 

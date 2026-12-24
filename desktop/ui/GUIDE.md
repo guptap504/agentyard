@@ -1,0 +1,71 @@
+# Building a feature
+
+Read your package's doc comment first: what it must provide, and the React files it replaces. Keep today's words and behaviour. Then `core/core.go`, `ui/app/feature.go` and `ui/kit`.
+
+## A feature
+- One package, one constructor, `New(a *app.App) app.Feature`, listed in `ui/features`. Edit only your package. Features never import each other: they reach each other through the request signals in `app.App` (`AddProject`, `AgentSettings`, `HostSheet`…). A dialog opens on its signal and sets it back as it closes.
+- If `core`, `kit`, `app` or `shell` lacks something, add it there small, with a test; others use those files too.
+- Forms shared by `add` and `agent` go in `ui/forms`, which `add`'s author makes.
+
+## State and calls
+- Read state in a binding (`func() string { return a.Snap.Get()… }`, `app.OfAgent(a, addr, …)`, `a.Tabs(addr)`); in handlers use `Peek`, `PeekAgent`, `PeekTabs`.
+- `core` blocks: never call it in a view or handler. `a.Act("Stopping web", func() error {…})` shows a failure as a toast. `a.NewCall()` has `Busy` and `Err` for a form (`kit.BusyButton`, `kit.ErrorBox`). `app.NewLoad(a, fetch)` is a value read off the main thread. `app.Go` is what they're made of; from a goroutine of your own use `a.Post`.
+- Core's events: `app.On(a, func(e core.TaskHeld) {…})` in `Start`.
+- An error shows where the user acted. Say what failed and what to do. No harness names: ask `core.Machine`. Isolation and the login's source are always shown.
+
+## Dialogs, commands, keys
+- Forms: `kit.Dialog{…}.Show(open)` or `.Sheet(open)`. `Keep` guards what's typed.
+- Destructive: `a.Confirm(app.Confirm{Title, Body, Action, Danger: true, Run})`, the system's dialog; Cancel is the default.
+- Palette: `Feature.Commands`, with stable IDs. Menus: `Feature.AgentMenu`, `el.ContextMenu(kit.Menu(items))`.
+- App shortcuts are in `ui/keys` (both platforms, never Ctrl+letter off macOS: shells need them). Do one with `Feature.Keys` or a pane's `Do`. List your own keys in `Sheet`. Whatever takes keys (editor, web view) calls `a.Key(mods, key)` first.
+- Notifications are the shell's, for blocked, failed and held tasks only. The rest is in Activity.
+
+## Native first
+Use MyGo's own plugins and `docs/ui` components before writing one; name a new plugin in your report. Use native APIs through `a.Sys` (`native.System`), so that tests use its fake:
+- Pickers, save and confirmations are the system's; menus too. No tray icon, no start at login. One global shortcut only, the launcher's.
+- Links: `a.OpenLink`, http and https only. Any other scheme only from constants in our code.
+- Never `OpenPath`, `LaunchApp` or `LaunchExecutable` on a path from an agent's project: it could run a program. Reveal it in its folder instead.
+- `a.Sys` works on this machine only. For an agent elsewhere hide Reveal and the like (`app.Host(x.Card) != ""`); don't guess a local path.
+- Trash only where today's app deletes. No `mygo.Secrets`: logins and keys stay with the daemon and each harness.
+- Mac permissions: Screen Recording and Accessibility only, guided by `core.GuideMac` on the user's click.
+- Markdown from agents loads no remote images; its links go through `a.OpenLink`.
+- Nothing runs while idle: no timers or animations that go on (`TestIdleDrawsNothing`).
+
+## Examples to start from
+In `$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)/examples`; don't rewrite what works.
+- shell: `vibrancy` (hidden title bar, sidebar material, sliding), done.
+- editor: `code-editor` (DiffBase for change marks, DiffState split and unified, Markdown live preview, soft wrap, status bar), `text-buffer` (large files).
+- messages: `markdown-chat` (`markdown.Stream`, a list that follows its end only while the end shows).
+- canvas: `embed-webview` (menus and dialogs over a web view).
+- launcher: `launcher` (a panel that hides instead of closing, except when quitting).
+
+Don't copy: `launcher`'s tray icon and accessory policy; `terminal`'s shell (ours attaches to Rex); `mygo.NewDocuments` from `documents` (it reads and writes local files, ours go through the daemon); DiffState's `HunkActions` in the git pane, unless it stays within today's rule (writes only while the agent is idle, under the git lock).
+
+## Test
+```go
+r := uitest.New(t)                 // the whole app on a fake daemon and system
+r.Go("api")                        // coretest.Sample: lead web api docs billing mobile infra@devbox etl@devbox
+r.Click("Restart")
+r.Called("Restart api")            // what the daemon was asked
+r.Press(keys.Palette); r.Has("Keyboard shortcuts")
+r.Shots("restart")                 // AGENTYARD_SHOTS=<folder>: light and dark. Look at them.
+```
+- Put tests in `package <name>_test`. `r.Daemon.Fail("Stop", err)`, `.Hold("Add")`, `.Update(func(m) …)` then `r.Refresh()`; `r.Sys` has what was asked, opened and notified.
+- Tests open nothing real: no dialog, notification, browser, shortcut or sleep hold.
+- `uitest.New` fails a test that reads a signal outside a binding or writes one while a view is made.
+- `make desktop-check` before you commit. `make desktop-run` for the real app on its own mesh. `go build -tags e2e` adds MyGo's automation plugin (`MYGO_AUTOMATION=<socket>`), and a window that never takes focus.
+
+## MyGo pitfalls
+- A view function runs once. What changes is a `func()` value, `ui.Show`, `ui.For`, `ui.DynamicOn` (made again when its key changes) or `s.Dynamic`. Elements can't be made in handlers.
+- Never write a signal in a view's body, `NewMemo` or `Effect`: use `ui.Watch`, a handler or `a.Post`.
+- `For` keys: a row is kept while its key is the same, so read what changes in bindings, or put it in the key.
+- `ui.NewSignal` skips equal values; a slice or map needs `ui.NewSignalFunc(v, nil)` (always tells) or an equality.
+- `Placeholder`, `Label` and `Style` return `ui.Element`: call them as statements to keep a `*ui.TextInputElement`.
+- An empty `ui.Text` still takes a line and its gap; use `ui.Show`.
+- A modal dialog holds the window's shortcuts; give its panel `OnKey` if one must work there.
+- A native menu's accelerator runs before a text field sees the key: `keys.Map.Accelerator` is "" for those a field keeps.
+- `Hidden` keeps contents alive (terminals, editors); `Show` frees them.
+- Contents under a shrinking row need `MinWidth(0)`, or they push the rest out.
+- `Dialog.*` blocks, and the updater's callbacks are on the main thread: neither belongs in a view.
+- The automation plugin's screenshots leave out the sidebar's material; `screencapture -l <window>` has it.
+- On macOS a menu item's `Badge` is part of its title: the automation tool finds only items without one.

@@ -157,7 +157,7 @@ func Toaster(second func(id string) (label string, run func())) {
 		case "error":
 			ui.Icon(icon.OctagonX).Style(I16, s.TextColor(s.Palette.Danger), s.Margin(1, 0, 0, 0))
 		case "warning":
-			ui.Icon(icon.TriangleAlert).Style(I16, s.TextColor(Amber), s.Margin(1, 0, 0, 0))
+			ui.Icon(icon.TriangleAlert).Style(I16, s.TextColor(Amber), s.AlignSelf(s.Start), s.Margin(1, 0, 0, 0))
 		case "success":
 			ui.Icon(icon.CircleCheck).Style(I16, s.TextColor(Green), s.Margin(1, 0, 0, 0))
 		}

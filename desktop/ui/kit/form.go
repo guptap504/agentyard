@@ -253,7 +253,7 @@ func Segments(v *ui.Signal[string], label string, opts []Option) ui.Element {
 				ui.Text(o.Label)
 			})
 		}
-	}).Label(label).Style(Row, s.Gap(0), s.Padding(3), s.Radius(10), s.Background(Accent))
+	}).Label(label).Style(Row, s.AlignSelf(s.Start), s.Gap(0), s.Padding(3), s.Radius(10), s.Background(Accent))
 }
 
 // Tabs are the pages of a dialog or a sheet: a row of names, and the page

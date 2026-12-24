@@ -50,12 +50,11 @@ func body(a *app.App) {
 				{Value: string(core.AwakeAlways), Label: "Always while agentyard is open"},
 			}
 		})
-		ui.Text(func() string {
-			if why := a.Awake.Get().Reason; why != "" {
-				return "Awake now: " + why + "."
+		ui.DynamicOn(func() string { return a.Awake.Get().Reason }, func(why string) {
+			if why != "" {
+				ui.Text("Awake now: " + why + ".").Style(kit.Small)
 			}
-			return ""
-		}).Style(kit.Small)
+		})
 	})
 	kit.Section(icon.Update, "Updates", "", func() {
 		set := func(f func(check, download *bool)) {

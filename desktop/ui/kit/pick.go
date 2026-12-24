@@ -21,6 +21,9 @@ type Pick struct {
 	// Chosen runs as one is chosen, before its Run: it closes the dialog.
 	Chosen func()
 	Footer func()
+	// Key sees each key first: a dialog keeps the window's shortcuts from
+	// what's under it, and the one that opened this closes it.
+	Key func(mods ui.Modifiers, key ui.Key) bool
 }
 
 // PickGroup is a titled part of the list.
@@ -131,6 +134,9 @@ func (p Pick) Dialog(open *ui.Signal[bool]) {
 	ui.DialogBase(open, func(back, panel ui.Element) {
 		back.Style(s.Background(s.Hex("#0000001a")), s.Justify(s.Start), s.Align(s.Center), s.PaddingTop(120))
 		panel.Label(p.Label).Style(popLook, s.Radius(14), s.Width(512), s.MaxWidth(s.Percent(94)), s.MaxHeight(420), s.Padding(4), s.Gap(4))
+		if p.Key != nil {
+			panel.OnKey(func(e ui.KeyEvent) bool { return p.Key(e.Mods, e.Key) })
+		}
 		p.Show(q)
 	})
 }

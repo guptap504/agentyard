@@ -21,7 +21,13 @@ func (sh *Shell) palette() {
 			ui.Text("↵ run")
 			ui.Spacer()
 			ui.Text(sh.a.Keys.Label(keys.Agents) + " agents and windows")
-		}}.Dialog(sh.a.Palette)
+		}, Key: sh.pickKey}.Dialog(sh.a.Palette)
+}
+
+// pickKey has the palette's and the switcher's keys work in each other.
+func (sh *Shell) pickKey(mods ui.Modifiers, key ui.Key) bool {
+	act := sh.a.Keys.ActionOf(mods, key)
+	return (act == keys.Palette || act == keys.Agents) && sh.a.Key(mods, key)
 }
 
 func (sh *Shell) found(q string) []kit.PickGroup {

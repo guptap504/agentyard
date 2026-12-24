@@ -21,14 +21,17 @@ import (
 // side, and moves the window.
 func (sh *Shell) header(bar ui.Reader[ui.TitleBar]) {
 	a := sh.a
-	ui.Row().Style(kit.Row, kit.Wide, s.Height(barHeight), s.NoShrink(true), s.Gap(4), s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline), s.Dynamic(func() s.Attr {
-		b := bar.Get()
-		left := float32(12)
-		if !a.Sidebar.Get() {
-			left = barStart(b) + 28 + 8
-		}
-		return s.Of(s.PaddingLeft(left), s.PaddingRight(max(8, b.Right+4)))
+	ui.Row().Style(kit.Row, kit.Wide, s.Height(barHeight), s.NoShrink(true), s.Gap(4), s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline), s.PaddingLeft(8), s.Dynamic(func() s.Attr {
+		return s.PaddingRight(max(8, bar.Get().Right+4))
 	})).DragWindow().Children(func() {
+		// The room of the window's buttons and the sidebar's, while the
+		// sidebar is away; it widens as that slides out.
+		ui.Box().Style(s.NoShrink(true), ui.Animate(slide), s.Dynamic(func() s.Attr {
+			if a.Sidebar.Get() {
+				return s.Width(0)
+			}
+			return s.Width(barStart(bar.Get()) + 28 - 4)
+		}))
 		ui.DynamicOn(a.View.Get, func(v app.View) {
 			if v.Kind == app.Agent {
 				sh.agentHeader(v.Agent)
@@ -41,7 +44,7 @@ func (sh *Shell) header(bar ui.Reader[ui.TitleBar]) {
 				case sc.Header != nil:
 					ui.Row().Style(kit.Row, kit.Grow, s.Gap(8)).Children(sc.Header)
 				default:
-					ui.Text(sc.Title).Role(ui.RoleHeading).Style(kit.One, kit.Grow, s.FontSize(14), s.FontWeight(s.Medium))
+					ui.Text(sc.Title).Role(ui.RoleHeading).Style(kit.One, kit.Grow, s.FontSize(14), s.FontWeight(s.Semibold))
 				}
 			}
 		})
@@ -53,6 +56,7 @@ func (sh *Shell) header(bar ui.Reader[ui.TitleBar]) {
 func (sh *Shell) views() {
 	a := sh.a
 	ui.Row().Role(ui.RoleNavigation).Label("Views").Style(kit.Row, s.NoShrink(true), s.Gap(2)).Children(func() {
+		ui.Box().Style(s.Width(1), s.Height(20), s.Margin(0, 4), s.Background(kit.Hairline))
 		for _, v := range []struct {
 			kind       app.Kind
 			icon       *ui.SVG
@@ -90,9 +94,9 @@ func (sh *Shell) agentHeader(addr string) {
 	a := sh.a
 	name := app.OfAgent(a, addr, func(x *core.Agent) string { return x.Name })
 	st := app.OfAgent(a, addr, func(x *core.Agent) state.State { return x.State })
-	ui.Row().Style(kit.Row, s.Gap(8), s.Shrink(1), s.MinWidth(60), s.PaddingRight(8)).Children(func() {
+	ui.Row().Style(kit.Row, s.Gap(8), s.Shrink(4), s.MinWidth(48), s.Padding(3, 8, 3, 4), s.Overflow(s.Clip)).Children(func() {
 		app.StateDot(8, st)
-		ui.Text(name).Role(ui.RoleHeading).Style(kit.One, s.FontSize(14), s.FontWeight(s.Medium))
+		ui.Text(name).Role(ui.RoleHeading).Style(kit.One, s.FontSize(14), s.FontWeight(s.Semibold))
 		app.StateText(st).Style(s.FontSize(12))
 	})
 	ui.Row().Style(kit.Row, kit.Grow, s.Gap(2)).Children(func() {
@@ -116,7 +120,6 @@ func (sh *Shell) agentHeader(addr string) {
 		}
 		more := kit.IconButton(kit.SM, icon.MoreHorizontal, "Agent actions", "", func() {})
 		more.Menu(kit.Menu(func() []kit.MenuItem { return append(sh.paneMenu(addr), a.AgentMenu(addr)...) }))
-		ui.Box().Style(s.Width(1), s.Height(20), s.Margin(0, 4), s.Background(kit.Hairline))
 	})
 }
 
@@ -200,7 +203,7 @@ func (sh *Shell) tabs(addr string) {
 			a.CloseTab(addr, ts[i])
 		}
 	})
-	tabs.List.Label("Windows").Style(kit.Row, s.Shrink(1), s.MinWidth(0), s.Gap(2), s.Overflow(s.ScrollX)).Scrollbars(false).Children(func() {
+	tabs.List.Label("Windows").Style(kit.Row, s.Shrink(1), s.MinWidth(72), s.Gap(2), s.Overflow(s.ScrollX)).Scrollbars(false).Children(func() {
 		ui.For(func() []string {
 			var ids []string
 			for _, t := range list() {

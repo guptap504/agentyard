@@ -410,9 +410,9 @@ func planAuth(in harness.Input) authPlan {
 		return pl
 	}
 	m, ok := pickLogin(logins, pl.prov.ID)
-	if !ok && pl.prov.ID == freeProvider && listed && (lerr == nil || harness.IsMissing(lerr)) {
+	if (!ok || m.Fields["unusable"] != nil) && pl.prov.ID == freeProvider && harness.OptionalFor(optional, in.Model) && listed && (lerr == nil || harness.IsMissing(lerr)) {
 		pl.mode = harness.AuthLogin
-		pl.note = "this machine's OpenCode has no " + pl.prov.Label + " login: OpenCode's free models work without one; for the others sign in with opencode auth login on this machine, or inside the agent (/connect in its window)"
+		pl.note = "this machine's OpenCode has no " + pl.prov.Label + " login an agent can reuse: OpenCode's free models work without one; for the others sign in with opencode auth login on this machine, or inside the agent (/connect in its window)"
 		return pl
 	}
 	if listed && lerr == nil {
@@ -457,6 +457,10 @@ const (
 	freeProvider = "opencode"
 	freeHost     = "opencode.ai"
 )
+
+// optional: which of the provider's models are free is OpenCode's to say.
+// (Go's, opencode-go/, need its plan.)
+var optional = []string{freeProvider + "/"}
 
 // TokenFile is the projected host login's token, under <home>/secrets:
 // one per provider (account), <TokenFile>.<provider>.

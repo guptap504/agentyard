@@ -551,7 +551,7 @@ func (p *project) review(file func() string) {
 				}
 				ui.Text(name)
 			})
-			forms.Fact("Login", func() { ui.Text(forms.Upper(forms.LoginSource(m, p.set.Harness, p.set.Auth))) })
+			forms.Fact("Login", func() { ui.Text(forms.Upper(forms.LoginSource(m, p.set.Harness, p.set.Model, p.set.Auth))) })
 			forms.Fact("Toolchains", func() {
 				switch {
 				case iso == "none":

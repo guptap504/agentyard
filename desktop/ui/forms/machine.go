@@ -22,6 +22,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // Here is this computer in a sentence.
@@ -168,10 +169,15 @@ func IsolationName(m core.Machine, id string) string {
 
 // NeedsLogin says that the machine has no login to reuse and none was
 // chosen, so the form asks rather than guesses. (One whose login another
-// machine forwards has one.)
-func NeedsLogin(m core.Machine, harness, auth string, loaded bool) bool {
+// machine forwards has one, and a model that may need none asks at the start
+// if it does.)
+func NeedsLogin(m core.Machine, harness, model, auth string, loaded bool) bool {
 	l := LoginOf(m, harness)
-	return loaded && auth == "" && l != nil && l.Known && !l.Here && !l.Forwarding
+	return loaded && auth == "" && !mayNeedNone(l, model) && l != nil && l.Known && !l.Here && !l.Forwarding
+}
+
+func mayNeedNone(l *core.Login, model string) bool {
+	return l != nil && harness.OptionalFor(l.Optional, strings.TrimSpace(model))
 }
 
 // Upgrades are the sandboxes that a step of an administrator's would make
@@ -200,7 +206,7 @@ func CantRun(m core.Machine, harness, isolation string) string {
 }
 
 // LoginSource says in a few words where an agent's login comes from.
-func LoginSource(m core.Machine, harness, auth string) string {
+func LoginSource(m core.Machine, harness, model, auth string) string {
 	l, on := LoginOf(m, harness), "this computer"
 	if m.Host != "" {
 		on = m.Host
@@ -209,6 +215,9 @@ func LoginSource(m core.Machine, harness, auth string) string {
 	case "", "reuse":
 		if l != nil && l.Forwarding {
 			return "short-lived tokens from " + l.ForwardFrom
+		}
+		if l != nil && l.Known && !l.Here && mayNeedNone(l, model) {
+			return "none, for the models that need none"
 		}
 		return "the login already on " + on
 	case "forward":

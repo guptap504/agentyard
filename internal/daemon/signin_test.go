@@ -527,6 +527,83 @@ func TestLoginNeedEverywhere(t *testing.T) {
 	t.Logf("%d combinations", n)
 }
 
+// A harness some of whose models need no login: with none on the machine an
+// agent on one starts signed out, at every isolation and with reuse asked
+// for by name, and isn't said to wait at a sign-in screen. Only a model the
+// harness says it can't use as it is, or another provider's, is asked about.
+func TestOptionalLogin(t *testing.T) {
+	h := newSignHome(t, "projects: {}\n")
+	tested := 0
+	for _, a := range harness.All() {
+		host := a.Auth().Host
+		if host == nil || len(host.Optional) == 0 {
+			continue
+		}
+		tested++
+		name, pre := a.Info().Name, host.Optional[0]
+		for _, m := range []string{"other/x", strings.TrimSuffix(pre, "/") + "-more/x"} {
+			if host.NoLogin(m) {
+				t.Errorf("%s: %s needs no login", name, m)
+			}
+		}
+		list := "#!/bin/sh\ncase \"$1\" in --version) echo 99.0.0;; *) echo " + pre + "free-one;; esac\n"
+		if err := os.WriteFile(filepath.Join(h.bin, a.Info().Binary), []byte(list), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, iso := range []string{spec.IsolationNone, spec.IsolationVM, spec.IsolationGVisor, spec.IsolationContainer} {
+			for _, auth := range []string{"", fmt.Sprintf(", auth: { %s: { mode: reuse } }", name)} {
+				for model, asks := range map[string]bool{"": false, pre + "free-one": false, pre + "paid-one": true, "groq/x": true} {
+					at := fmt.Sprintf("%s, %s, model %q%s", name, iso, model, auth)
+					set := ""
+					if model != "" {
+						set = ", model: " + model
+					}
+					m, err := config.ParseMesh("mesh.yaml", []byte(fmt.Sprintf("projects:\n  p: { path: %s/one, harness: %s, isolation: %s%s%s }\n", h.user, name, iso, set, auth)), h.user)
+					if err != nil {
+						t.Fatal(at, err)
+					}
+					s, err := spec.Resolve(m, "p")
+					if err != nil {
+						t.Fatal(at, err)
+					}
+					p, err := spec.PlanSpawn(s, spec.Env{Dir: h.home, TZ: "UTC", UserHome: h.user, HostExe: "/x/agentyard",
+						OwnLoginOf: func(string) bool { return false }, HostLogins: creds.HostLoginsOf(h.d.srcs),
+						Container: &spec.ContainerEnv{Engine: "/x/docker"}, GVisor: &spec.GVisorEnv{Runsc: "/x/runsc", Root: "/x/r", Arch: "arm64"}})
+					if err != nil {
+						t.Fatal(at, err)
+					}
+					need := h.d.Login(t.Context(), s, p)
+					if (need != nil) != asks {
+						t.Errorf("%s: asked %v: %+v", at, need != nil, need)
+					}
+					if need != nil && (need.State != signin.Missing || need.AgentHow == "") {
+						t.Errorf("%s: %+v", at, need)
+					}
+					if !asks && (len(p.Credentials) != 0 || p.AuthMode != spec.AuthLogin) {
+						t.Errorf("%s: it would start with %s %+v", at, p.AuthMode, p.Credentials)
+					}
+					if h.d.AtSignIn(t.Context(), s, p) {
+						t.Errorf("%s: said to begin at a sign-in screen", at)
+					}
+				}
+			}
+		}
+		// Signing in stays there to choose, for the machine.
+		r := h.ask(t, control.SignInParams{Action: control.SignInLook, Harness: name})
+		if r.Need == nil || r.Need.State != signin.Missing {
+			t.Errorf("%s: no way to sign in from the settings: %+v", name, r.Need)
+		}
+		for _, l := range h.d.hostLogins(t.Context()) {
+			if l.Harness == name && (l.Here || len(l.Optional) == 0 || !strings.Contains(l.Detail, host.Text.Optional)) {
+				t.Errorf("%s: %+v", name, l)
+			}
+		}
+	}
+	if tested == 0 {
+		t.Error("no harness was tried")
+	}
+}
+
 // An unisolated harness that uses this account's own login has one in the
 // Keychain: it's seen to be there, and never read.
 func TestOwnItemIsntRead(t *testing.T) {

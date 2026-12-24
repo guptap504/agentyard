@@ -48,7 +48,7 @@ func (d *Daemon) hostLogins(ctx context.Context) []control.HarnessLogin {
 }
 
 func loginOf(ctx context.Context, a harness.Adapter, h *harness.HostLogin, src creds.Source) control.HarnessLogin {
-	l := control.HarnessLogin{Harness: a.Info().Name}
+	l := control.HarnessLogin{Harness: a.Info().Name, Optional: h.Optional}
 	describe := func(m creds.Meta) string {
 		s := h.Text.Reusing
 		if h.Describe != nil {
@@ -103,5 +103,9 @@ func noLogin(a harness.Adapter, err error) (detail, more string) {
 	case err != nil && !errors.Is(err, creds.ErrNoLogin): // it may be there
 		return "its " + a.Info().Short + " login couldn't be read", more
 	}
-	return "no " + a.Info().Short + " login to reuse yet", more
+	detail = "no " + a.Info().Short + " login to reuse yet"
+	if t := a.Auth().Host.Text.Optional; t != "" {
+		detail += ": " + t
+	}
+	return detail, more
 }

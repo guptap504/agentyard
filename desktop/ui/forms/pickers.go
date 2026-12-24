@@ -241,7 +241,7 @@ func (f *Form) login(key bool) {
 	m := f.Machine
 	// The cards: "" and reuse are one, and none is chosen while it asks.
 	choice := ui.NewSignal("")
-	asks := func() bool { return NeedsLogin(m.Get(), f.Harness.Get(), f.Auth.Get(), m.Loaded()) }
+	asks := func() bool { return NeedsLogin(m.Get(), f.Harness.Get(), f.Model.Get(), f.Auth.Get(), m.Loaded()) }
 	ui.Watch(func() string {
 		switch v := f.Auth.Get(); {
 		case asks():
@@ -308,6 +308,8 @@ func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
 	if l != nil && l.Known && !l.Here {
 		if l.Forwarding {
 			reuse.detail = "The short-lived token " + l.ForwardFrom + " forwards to " + Where(m.Host) + ", as every agent there gets it."
+		} else if len(l.Optional) > 0 {
+			reuse.detail = "There's none to reuse yet, and it starts at once on a model that needs none. For any other, a start asks you to sign in there first."
 		} else {
 			reuse.badge, reuse.detail = "", "There's none to reuse yet: a start asks you to sign in there first, then every agent that reuses it has it."
 		}
@@ -394,6 +396,8 @@ func LoginStatus(m core.Machine, harness string) {
 			kit.Note(kit.Neutral, icon.CircleHelp, "", text)
 		case l.Forwarding:
 			kit.Note(kit.Info, icon.Send, "", text)
+		case len(l.Optional) > 0:
+			kit.Note(kit.Neutral, icon.CircleHelp, "", text)
 		default:
 			kit.Note(kit.Warn, icon.AlertTriangle, "", text)
 		}

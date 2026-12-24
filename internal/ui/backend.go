@@ -270,6 +270,7 @@ type Login struct {
 	// (auth: forward), for a machine with no login of its own.
 	CanForward  bool
 	ForwardFrom string
+	Optional    []string // harness.HostLogin.Optional: the models that may need none
 }
 
 // Choice is one option of a dropdown.

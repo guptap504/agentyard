@@ -724,6 +724,21 @@ type HostLogin struct {
 	// Own reports whether an agent's state dir holds a login made in its
 	// window (nil: this harness keeps none there).
 	Own func(stateDir string) bool
+	// Optional begins the names of the models that may need no login at all
+	// ("provider/"); an agent whose model isn't set then needs none either.
+	// With no login for such an agent, Configure plans AuthLogin with no
+	// credential: it starts signed out, and nothing is asked first, unless
+	// the harness (Info.ListModels) says that the model isn't one it can use
+	// as it is. nil: every model needs one.
+	Optional []string
+}
+
+// NoLogin reports whether an agent on model ("": not set) may need no login.
+func (h *HostLogin) NoLogin(model string) bool { return OptionalFor(h.Optional, model) }
+
+// OptionalFor is NoLogin, from HostLogin.Optional as another machine told it.
+func OptionalFor(optional []string, model string) bool {
+	return len(optional) > 0 && (model == "" || slices.ContainsFunc(optional, func(p string) bool { return strings.HasPrefix(model, p) }))
 }
 
 // HostEnv is the host as a HostLogin.Find reads it: the user's own
@@ -779,7 +794,10 @@ func (l Login) GoString() string { return l.String() }
 // printed as is, %s filled where it says.
 type LoginText struct {
 	Reusing string // "reusing the host … login"
-	Renew   string // how the token is renewed
+	// Optional is what works with no login (HostLogin.Optional), after
+	// "no … login to reuse yet: ".
+	Optional string
+	Renew    string // how the token is renewed
 	// Forwarded is a forwarded token's (%s the machine), RenewVia its
 	// renewal (%s the machine).
 	Forwarded, RenewVia string

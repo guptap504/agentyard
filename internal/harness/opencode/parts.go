@@ -50,6 +50,7 @@ func (Adapter) Auth() harness.Auth {
 			SignIn:      signIn,
 			InAgent:     inAgent,
 			Own:         ownLogin,
+			Optional:    optional,
 			RefreshFor:  []string{harness.AuthReuse},
 			Token:       TokenFile,
 			File:        LoginFile,
@@ -60,6 +61,7 @@ func (Adapter) Auth() harness.Auth {
 			Describe:    Describe,
 			Margin:      Margin,
 			Text: harness.LoginText{
+				Optional: "its free models work without one",
 				Reusing:  "reusing the host OpenCode's login",
 				Renew:    "renewed whenever you use opencode on the host",
 				Stale:    "it expires soon and the host's OpenCode hasn't renewed it: use opencode on the host once (it renews its sign-ins as it runs), or set an api_key",

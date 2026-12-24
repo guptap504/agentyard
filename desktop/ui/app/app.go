@@ -74,6 +74,7 @@ type App struct {
 	AddMachine      *ui.Signal[*AddMachine]    // machines
 	HostSheet       *ui.Signal[string]         // machines: a linked machine's settings, by its name
 	AgentSettings   *ui.Signal[*AgentSettings] // agent
+	OpenFile        *ui.Signal[*OpenFile]      // editor: a file to show in an agent's editor
 	StopAgentyard   *ui.Signal[bool]           // system
 	Shortcuts       *ui.Signal[bool]           // system
 	Settings        *ui.Signal[bool]           // settings: the app's own
@@ -113,6 +114,13 @@ type AgentSettings struct {
 	Port  int
 }
 
+// OpenFile opens a file of an agent's project in its editor, at a line (from
+// 1, 0 none). Path is relative to the project's folder, with forward slashes.
+type OpenFile struct {
+	Agent, Path string
+	Line        int
+}
+
 // LauncherPrefs is the launcher's shortcut, the one key the app takes in
 // other apps too.
 type LauncherPrefs struct {
@@ -139,7 +147,8 @@ func New(o Options) *App {
 		Snap: always(c.Now()), Loaded: ui.NewSignal(false), Progress: always[[]progress.Event](nil),
 		View: ui.NewSignal(View{Kind: Home}), agents: always(map[string]Open{}), Task: ui.NewSignal(""),
 		Dark: ui.NewSignal(false), Theme: ui.NewSignal(c.Theme()), TermDark: ui.NewSignal(core.Pref(c, "terminal-dark", false)),
-		Sidebar: ui.NewSignal(core.Pref(c, "sidebar", true)), Awake: ui.NewSignal(core.AwakeChanged{Mode: c.KeepAwakeMode(), Reason: c.Awake()}),
+		OpenFile: ui.NewSignal[*OpenFile](nil),
+		Sidebar:  ui.NewSignal(core.Pref(c, "sidebar", true)), Awake: ui.NewSignal(core.AwakeChanged{Mode: c.KeepAwakeMode(), Reason: c.Awake()}),
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(core.Pref(c, "launcher", LauncherPrefs{On: true, Keys: "Alt+Shift+Space"})),
 		AddProject: ui.NewSignal[*AddProject](nil), AddOrchestrator: ui.NewSignal(false), AddMachine: ui.NewSignal[*AddMachine](nil),
 		HostSheet: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), StopAgentyard: ui.NewSignal(false),

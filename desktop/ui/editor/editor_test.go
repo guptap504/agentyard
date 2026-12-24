@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
+	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/vcs"
 )
 
@@ -144,6 +145,7 @@ func TestReload(t *testing.T) {
 	r.Sys.FolderChanged()
 	r.Settle()
 	r.Has("README.md was deleted on disk. Saving writes it again.")
+	r.Hasnt("saved")
 	r.Shots("editor-deleted")
 	save(r)
 	r.Hasnt("was deleted on disk")
@@ -437,4 +439,74 @@ func TestIdle(t *testing.T) {
 	if reads(r, func() { r.Advance(5 * time.Second) }) {
 		t.Error("it reads with nothing happening")
 	}
+}
+
+// A path clicked in a terminal opens at its line, in the project only.
+func TestOpenFileAtALine(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Before: func(r *uitest.Rig) {
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			m.Files["web"]["src/long.md"] = strings.Repeat("a line\n", 500)
+		})
+	}})
+	ask := func(p string, line int) {
+		t.Helper()
+		r.App.ShowPane("web", app.Editor) // as App.openPath does
+		r.App.OpenFile.Set(&app.OpenFile{Agent: "web", Path: p, Line: line})
+		r.Settle()
+		if r.App.OpenFile.Peek() != nil {
+			t.Error("the request wasn't taken")
+		}
+	}
+	ask("./src/long.md", 300)
+	r.Has("Ln 300, Col 1")
+	r.Shots("editor-at-line")
+	r.Click("Changes")
+	r.Click("src/App.tsx, modified")
+	ask("src/long.md", 7) // open already, under a diff
+	r.Has("Ln 7, Col 1")
+	r.Hasnt("unstaged change")
+	ask("src/long.md", 99999)
+	r.Has("Ln 501, Col 1")
+	ask("src/long.md", 0) // stays where it was
+	r.Has("Ln 501, Col 1")
+	for _, p := range []string{"../../etc/passwd", "/etc/passwd", "no/such.go", "src", "", "a\u202eb.go"} {
+		ask(p, 3)
+		r.Has("Not opened")
+		r.Hasnt("Ln 501, Col 1")
+	}
+	r.Has("[U+202E]")
+	// One for another agent isn't this editor's.
+	r.App.OpenFile.Set(&app.OpenFile{Agent: "docs", Path: "README.md"})
+	r.Settle()
+	if r.App.OpenFile.Peek() == nil {
+		t.Error("another agent's request was taken")
+	}
+}
+
+// The pane reads its files once the daemon is there, with nothing changed.
+func TestDaemonComesUp(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Before: func(r *uitest.Rig) {
+		r.Daemon.Fail("FileList", errors.New("the daemon isn't running"))
+		r.Daemon.Update(func(m *coretest.Mesh) { m.Snap.Daemon = nil })
+	}})
+	r.App.ShowPane("web", app.Editor)
+	r.Until("why", func() bool { return r.HasText("the daemon isn't running") })
+	r.Daemon.Fail("FileList", nil)
+	r.Daemon.Update(func(m *coretest.Mesh) { m.Snap.Daemon = &control.DaemonInfo{PID: 1} })
+	r.Refresh()
+	r.Until("the files", func() bool { return r.HasText("README.md") })
+}
+
+// The tree goes by keyboard alone: into a folder, onto a file, open.
+func TestTreeByKeyboard(t *testing.T) {
+	r := open(t, uitest.Options{})
+	for _, k := range []ui.Key{ui.KeyHome, ui.KeyDown, ui.KeyDown, ui.KeyDown, ui.KeyDown, ui.KeyRight} { // src
+		r.Key(0, k)
+		r.Settle()
+	}
+	r.Has("App.tsx")
+	r.Key(0, ui.KeyEnd)
+	r.Key(0, ui.KeyEnter)
+	r.Settle()
+	r.Has("package.json", "Ln 1, Col 1")
 }

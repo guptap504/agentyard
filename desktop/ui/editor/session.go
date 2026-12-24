@@ -33,7 +33,14 @@ type session struct {
 	checking, checkAgain bool
 	listing, listAgain   bool
 	treeFocus            func()
+	line                 fileLine
 	take                 bool // the file takes the keyboard as it's made
+}
+
+// fileLine is a line (from 1) to go to in a file that's being opened.
+type fileLine struct {
+	path string
+	line int
 }
 
 type refusal struct{ path, why string }
@@ -298,8 +305,26 @@ func (x *session) changed() {
 
 // ---- files
 
+// openAt opens a file at a line (from 1, 0 none). The path came from what a
+// program printed: the daemon keeps it inside the project, and says why when
+// it isn't a file there.
+func (x *session) openAt(p string, line int) {
+	if p != "" {
+		p = path.Clean(p)
+	}
+	if p == "" || p == "." {
+		x.refuse("/", "That's the project's folder, not a file in it.")
+		return
+	}
+	x.line = fileLine{p, line}
+	x.openFile(p)
+}
+
 // openFile puts a file on screen, reading it unless it's open.
 func (x *session) openFile(p string) {
+	if x.line.path != p {
+		x.line = fileLine{}
+	}
 	x.e.git.CloseDiff(x.agent)
 	x.chosen.Set(p)
 	if d := x.find(p); d != nil {
@@ -331,6 +356,11 @@ func (x *session) refuse(p, why string) { x.refused.Set(refusal{p, code.Text(why
 func (x *session) show(d *doc) {
 	x.refused.Set(refusal{})
 	x.active.Set(slices.Index(x.docs.Peek(), d))
+	if l := x.line; l.path == d.path && l.line > 0 {
+		d.preview.Set(false)
+		d.st.GoTo(editor.Pos{Line: min(l.line, d.st.Buffer.Snapshot().LineCount()) - 1})
+	}
+	x.line = fileLine{}
 	d.look()
 	d.takeKeys()
 }

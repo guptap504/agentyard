@@ -36,6 +36,19 @@ func (x *session) view() {
 			ui.OnCleanup(x.a.Core.WatchProject(x.agent, func() { x.a.Post(x.changed) }))
 		}
 	})
+	// Nothing in the project changes as the daemon comes back, but what
+	// couldn't be read without it now can.
+	ui.Watch(func() bool { sn := x.a.Snap.Get(); return sn.Daemon != nil && sn.Error == "" }, func(up, was bool) {
+		if up && !was && ui.Untrack(x.onScreen) {
+			x.changed()
+		}
+	})
+	ui.Watch(x.a.OpenFile.Get, func(f, _ *app.OpenFile) {
+		if f != nil && f.Agent == x.agent {
+			x.a.OpenFile.Set(nil)
+			x.openAt(f.Path, f.Line)
+		}
+	})
 	// Whether git may write follows the agent's turns, which change no file.
 	ui.Watch(func() string {
 		if c := x.a.Agent(x.agent); c != nil && x.onScreen() {
@@ -623,6 +636,8 @@ func (x *session) status() {
 					return "changed on disk too"
 				case d.dirty.Get():
 					return "unsaved"
+				case d.gone.Get():
+					return "deleted on disk"
 				}
 				return "saved"
 			}).Style(s.NoShrink(true))

@@ -1,0 +1,271 @@
+// Package keys is the app's shortcuts: one table says what a key press does,
+// what a terminal, an editor or a page must not see, and how each shortcut
+// reads in menus and hints on this platform. On macOS they're ⌘ chords;
+// elsewhere Ctrl+Shift ones (plain Ctrl+letters belong to the program in the
+// terminal).
+package keys
+
+import (
+	"runtime"
+	"strconv"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// Action is something a key does.
+type Action string
+
+const (
+	Palette       Action = "palette"
+	Agents        Action = "agents"
+	Shortcuts     Action = "shortcuts"
+	Settings      Action = "settings"
+	Attention     Action = "attention"
+	NextAgent     Action = "next-agent"
+	PrevAgent     Action = "prev-agent"
+	NextWindow    Action = "next-window"
+	PrevWindow    Action = "prev-window"
+	NewShell      Action = "new-shell"
+	CloseWindow   Action = "close-window"
+	Find          Action = "find"
+	Back          Action = "back"
+	ToggleSidebar Action = "toggle-sidebar"
+	AddProject    Action = "add-project"
+	ViewHome      Action = "view-home"
+	ViewMessages  Action = "view-messages"
+	ViewActivity  Action = "view-activity"
+	ViewPeers     Action = "view-peers"
+	ViewMachines  Action = "view-machines"
+	// Window0 to window-8 are WindowAt(0) to WindowAt(8).
+	Window0 Action = "window-0"
+)
+
+// WindowAt is the shortcut of a tab by its place, 0 to 8.
+func WindowAt(i int) Action { return Action("window-" + strconv.Itoa(i)) }
+
+// Place is a WindowAt action's place, or -1.
+func (a Action) Place() int {
+	if len(a) == len(Window0) && a[:7] == Window0[:7] {
+		return int(a[7] - '0')
+	}
+	return -1
+}
+
+type chord struct {
+	action Action
+	shift  bool // ⌘⇧ on macOS; elsewhere every chord is Ctrl+Shift
+	key    ui.Key
+	name   string // as it's written; an accelerator's name for it is accel
+	accel  string
+}
+
+// table is every shortcut. The first chord of an action is the one shown.
+var table = func() []chord {
+	t := []chord{
+		{Palette, false, ui.KeyK, "K", "K"},
+		{Agents, false, ui.KeyL, "L", "L"},
+		{Shortcuts, false, ui.KeySlash, "/", "/"},
+		{Settings, false, ui.KeyComma, ",", ","},
+		{Attention, false, ui.KeyJ, "J", "J"},
+		{NextAgent, false, ui.KeyDown, "↓", "Down"},
+		{PrevAgent, false, ui.KeyUp, "↑", "Up"},
+		{NextWindow, false, ui.KeyRight, "→", "Right"},
+		{PrevWindow, false, ui.KeyLeft, "←", "Left"},
+		{NewShell, false, ui.KeyT, "T", "T"},
+		{CloseWindow, false, ui.KeyW, "W", "W"},
+		{Find, false, ui.KeyF, "F", "F"},
+		{ToggleSidebar, false, ui.KeyB, "B", "B"},
+		{AddProject, false, ui.KeyN, "N", "N"},
+		{ViewHome, true, ui.KeyA, "A", "A"},
+		{ViewMessages, true, ui.KeyM, "M", "M"},
+		{ViewActivity, true, ui.KeyE, "E", "E"},
+		{ViewPeers, true, ui.KeyP, "P", "P"},
+		{ViewMachines, true, ui.KeyH, "H", "H"},
+	}
+	for i := range 9 {
+		n := strconv.Itoa(i + 1)
+		t = append(t, chord{WindowAt(i), false, ui.Key1 + ui.Key(i), n, n})
+	}
+	return t
+}()
+
+// back is ⌘⌫ on macOS, and elsewhere Ctrl+Shift+` as Ctrl+Shift+Backspace
+// is taken on some desktops (it works where it isn't).
+func (m Map) chords() []chord {
+	if m.Mac {
+		return append(table[:len(table):len(table)], chord{Back, false, ui.KeyBackspace, "⌫", "Backspace"})
+	}
+	return append(table[:len(table):len(table)], chord{Back, false, ui.KeyBackquote, "`", "`"}, chord{Back, false, ui.KeyBackspace, "Backspace", "Backspace"})
+}
+
+// Map is the table on one platform.
+type Map struct{ Mac bool }
+
+// Here is this platform's.
+var Here = Map{Mac: runtime.GOOS == "darwin"}
+
+func (m Map) mods(c chord) ui.Modifiers {
+	switch {
+	case !m.Mac:
+		return ui.Ctrl | ui.Shift
+	case c.shift:
+		return ui.Super | ui.Shift
+	}
+	return ui.Super
+}
+
+// ActionOf is what a key press asks the app for, "" when it isn't the app's.
+func (m Map) ActionOf(mods ui.Modifiers, key ui.Key) Action {
+	for _, c := range m.chords() {
+		if c.key == key && m.mods(c) == mods {
+			return c.action
+		}
+	}
+	return ""
+}
+
+// Each runs fn for every chord.
+func (m Map) Each(fn func(a Action, mods ui.Modifiers, key ui.Key)) {
+	for _, c := range m.chords() {
+		fn(c.action, m.mods(c), c.key)
+	}
+}
+
+func (m Map) find(a Action) (chord, bool) {
+	for _, c := range m.chords() {
+		if c.action == a {
+			return c, true
+		}
+	}
+	return chord{}, false
+}
+
+// Of is an action's chord, for kit.MenuItem; key 0 if it has none.
+func (m Map) Of(a Action) (ui.Modifiers, ui.Key) {
+	c, ok := m.find(a)
+	if !ok {
+		return 0, 0
+	}
+	return m.mods(c), c.key
+}
+
+// Label is how a shortcut reads in menus and hints: ⌘K, Ctrl+Shift+K.
+func (m Map) Label(a Action) string {
+	c, ok := m.find(a)
+	switch {
+	case !ok:
+		return ""
+	case !m.Mac:
+		return "Ctrl+Shift+" + c.name
+	case c.shift:
+		return "⌘⇧" + c.name
+	}
+	return "⌘" + c.name
+}
+
+// Mod writes one of a form's or an editor's own keys: ⌘S, Ctrl+S.
+func (m Map) Mod(key string) string {
+	if m.Mac {
+		return "⌘" + key
+	}
+	return "Ctrl+" + key
+}
+
+// Accelerator is an action's key for the window's menu, "" for one the menu
+// mustn't take: a menu's keys go before what has the keyboard, and these a
+// text field or the editor may keep.
+func (m Map) Accelerator(a Action) string {
+	c, ok := m.find(a)
+	if !ok || TextKeeps(a) || m.EditorKeeps(a) {
+		return ""
+	}
+	switch {
+	case !m.Mac:
+		return "Ctrl+Shift+" + c.accel
+	case c.shift:
+		return "Cmd+Shift+" + c.accel
+	}
+	return "Cmd+" + c.accel
+}
+
+// TextKeeps says that a text field keeps an app key while it has the
+// keyboard: the arrows move or select there, and ⌘⌫ deletes the line.
+func TextKeeps(a Action) bool {
+	switch a {
+	case NextAgent, PrevAgent, NextWindow, PrevWindow, Back:
+		return true
+	}
+	return false
+}
+
+// EditorKeeps says it of the code editor: on macOS ⌘F is its own find and
+// ⌘/ comments the line, and the arrows and ⌘⌫ are a text field's.
+func (m Map) EditorKeeps(a Action) bool {
+	return TextKeeps(a) || m.Mac && (a == Find || a == Shortcuts)
+}
+
+// ProgramGets says whether a terminal's program sees a key: never the app's,
+// and on macOS no ⌘ key (copy, paste and quit are the menu's).
+func (m Map) ProgramGets(mods ui.Modifiers, key ui.Key) bool {
+	return m.ActionOf(mods, key) == "" && !(m.Mac && mods&ui.Super != 0)
+}
+
+// Group is a part of the shortcuts sheet.
+type Group struct {
+	Title string
+	Items []Item
+}
+
+// Item is a line of it: its keys as they're written (none: a remark).
+type Item struct {
+	Keys []string
+	Text string
+}
+
+// Sheet is every key the app has. Features add theirs with
+// app.Feature.Sheet.
+func (m Map) Sheet() []Group {
+	k := func(as ...Action) []string {
+		out := make([]string, len(as))
+		for i, a := range as {
+			out[i] = m.Label(a)
+		}
+		return out
+	}
+	return []Group{
+		{"Go to", []Item{
+			{k(Agents), "An agent (type to find one of its windows too)"},
+			{k(Palette), "Commands: this agent's actions, views, add a project or machine"},
+			{k(Attention), "The next agent that needs you"},
+			{k(NextAgent, PrevAgent), "Next, previous agent"},
+			{k(Back), "Back to the agent or page you were on before (not between an agent's tabs)"},
+			{k(ToggleSidebar), "Show or hide the sidebar"},
+		}},
+		{"Views", []Item{
+			{k(ViewHome), "Agents"},
+			{k(ViewMessages), "Messages"},
+			{k(ViewActivity), "Activity"},
+			{k(ViewPeers), "Peers"},
+			{k(ViewMachines), "Machines"},
+			{nil, "A view's key again goes back to Agents"},
+		}},
+		{"Windows", []Item{
+			{[]string{m.Label(Window0) + "–9"}, "A window of this agent, by its place"},
+			{k(NextWindow, PrevWindow), "Next, previous tab: the agent, its canvas and editor (once opened), its shells"},
+			{k(NewShell), "A new shell where the agent runs"},
+			{k(CloseWindow), "Close the shell, the canvas (its drawing stays), or the editor's file (the agent's own window stays)"},
+			{k(Find), "Find in the window, its history too (Enter, Shift+Enter: next, previous); in the editor, find and replace"},
+			{[]string{map[bool]string{true: "⌘-click", false: "Ctrl-click"}[m.Mac]}, "Open a link in the browser"},
+		}},
+		{"Canvas and editor", []Item{
+			{nil, "Open or close them from the agent's ⋯ menu, or " + m.Label(Palette) + " (Canvas: show/hide, Editor: show/hide)"},
+			{nil, "The canvas opens by itself when the agent draws on it"},
+		}},
+		{"Agents", []Item{
+			{[]string{"Enter"}, "Start a stopped agent, on its page"},
+			{k(AddProject), "Add a project"},
+			{k(Settings), "The app's settings"},
+			{k(Shortcuts), "This list"},
+		}},
+	}
+}

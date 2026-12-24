@@ -548,3 +548,23 @@ func TestStageEverything(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// What a helper of yours leaves running (ssh's shared connection, a credential
+// cache) keeps git's stderr open: git is done all the same, and did its work.
+func TestHelperLeftRunning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the filter is sh")
+	}
+	you(t, "[filter \"lfs\"]\n\tclean = \"(sleep 8 >/dev/null </dev/null &); cat\"\n\tsmudge = cat")
+	dir := repo(t)
+	write(t, filepath.Join(dir, ".gitattributes"), "a.txt filter=lfs\n")
+	write(t, filepath.Join(dir, "a.txt"), "A\n")
+	start := time.Now()
+	nothing(t, open(t, dir).Stage(context.Background(), []string{"a.txt"}))
+	if d := time.Since(start); d > 7*time.Second {
+		t.Errorf("it waited %v for it", d)
+	}
+	if got := run(t, dir, "show", ":a.txt"); got != "A" {
+		t.Errorf("staged %q", got)
+	}
+}

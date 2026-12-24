@@ -3,6 +3,7 @@ package editor
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -27,8 +28,13 @@ func (d *doc) keep() {
 		return
 	}
 	at, agent, path, disk := d.st.Buffer.Snapshot(), d.x.agent, d.path, d.disk
+	merging := d.clash.Peek() != nil
 	d.copy.Put(func() recovery.Copy {
-		return recovery.Copy{Agent: agent, Path: path, Base: recovery.Hash(disk), Text: []byte(raw(at))}
+		base := "" // still to be merged: no text on disk is the one it was made to
+		if !merging {
+			base = recovery.Hash(disk)
+		}
+		return recovery.Copy{Agent: agent, Path: path, Base: base, Text: []byte(raw(at))}
 	})
 }
 
@@ -63,6 +69,7 @@ const (
 	differs  = "The file changed on disk since: you'll see both, and choose."
 	deleted  = "The file was deleted since: saving writes it again."
 	noAgent  = "This agent isn't in the mesh now. You can copy the text."
+	cantRead = "The file can't be opened now."
 	openElse = "The file is open with other changes of yours. Save or close it first."
 )
 
@@ -77,6 +84,10 @@ func (e *Editor) offer() {
 	var out []*lost
 	for _, c := range e.a.Recovery.Left() {
 		out = append(out, &lost{Copy: c, state: ui.NewSignal(""), err: ui.NewSignal("")})
+	}
+	if n := len(e.a.Recovery.Damaged); n > 0 {
+		e.a.Toast(ui.Toast{ID: "damaged", Type: "warning", Title: "The safety copies of unsaved changes to " + files(n) + " are damaged",
+			Description: "They can't be brought back. What's left of them is kept for 30 days in " + filepath.Dir(e.a.Recovery.Damaged[0]) + ".", Timeout: -1})
 	}
 	if len(out) > 0 {
 		e.left.Set(out)
@@ -109,6 +120,7 @@ func (e *Editor) compare() {
 		}, func(state string, err error) {
 			if err != nil {
 				l.asked = false // away, or no text any more: Restore says
+				l.state.Set(cantRead)
 				return
 			}
 			l.state.Set(state)
@@ -189,6 +201,7 @@ func (x *session) recover(c recovery.Copy, exists bool, f control.FileContent) e
 	d.follow()
 	if d.dirty.Peek() && exists && recovery.Hash(f.Content) != c.Base {
 		d.clashes(found{d: d, text: f.Content, stat: f.Stat})
+		d.keep()
 	}
 	x.opening.Set("")
 	x.show(d)

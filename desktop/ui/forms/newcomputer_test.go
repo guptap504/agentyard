@@ -20,7 +20,7 @@ func fresh(t *testing.T, change func(*coretest.Mesh)) *uitest.Rig {
 
 func TestNewComputer(t *testing.T) {
 	r := fresh(t, nil)
-	r.Has("No agents yet", "run in isolation: smolvm microVM", "Logins agents here can reuse", "Nothing is copied out of them")
+	r.Has("No projects yet.", "run in isolation: smolvm microVM", "Logins agents here can reuse", "Nothing is copied out of them")
 	r.Shots("new")
 	r.Click("Use another machine…")
 	r.Has("SSH host")

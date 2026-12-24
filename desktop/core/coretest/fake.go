@@ -189,6 +189,13 @@ func (f *Fake) Snapshot(ctx context.Context) ui.Snapshot {
 	s := f.Snap
 	s.At, s.Err = time.Now(), err
 	s.Cards, s.Tasks = slices.Clone(s.Cards), slices.Clone(s.Tasks)
+	for i := range s.Tasks { // the daemon's list has only the start of each; Task has all of it
+		if m := []rune(strings.Join(strings.Fields(s.Tasks[i].Message), " ")); len(m) > 80 {
+			s.Tasks[i].Message = string(m[:79]) + "…"
+		} else {
+			s.Tasks[i].Message = string(m)
+		}
+	}
 	if f.gone {
 		s.Daemon = nil
 	}
@@ -637,8 +644,8 @@ func (f *Fake) Forget(ctx context.Context, ids []string) (removed, kept []string
 func (f *Fake) Send(ctx context.Context, to, message string) (wire.Task, error) {
 	var t wire.Task
 	err := f.do(ctx, "Send", to+" "+message, func(m *Mesh) error {
-		t = wire.Task{TaskID: fmt.Sprintf("t-%d", 100+len(m.Snap.Tasks)), Status: "submitted", From: "you", To: to, Message: message, Created: time.Now().UTC().Format(time.RFC3339)}
-		m.Snap.Tasks = append([]wire.Task{t}, m.Snap.Tasks...)
+		t = wire.Task{TaskID: fmt.Sprintf("t-%d", 100+len(m.Snap.Tasks)), Status: "submitted", From: "the user", To: to, Message: message, Created: time.Now().UTC().Format(time.RFC3339)}
+		m.Snap.Tasks = append(slices.Clone(m.Snap.Tasks), t)
 		return nil
 	})
 	return t, err

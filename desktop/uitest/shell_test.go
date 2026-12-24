@@ -232,9 +232,10 @@ func TestSwitcher(t *testing.T) {
 	r.Settle()
 	r.Key(0, ui.KeyEnter)
 	r.Settle()
-	if v := r.App.View.Peek(); v.Kind != app.Messages || r.App.Task.Peek() != "t-15" {
-		t.Errorf("a task went to %+v, task %q", v, r.App.Task.Peek())
+	if v := r.App.View.Peek(); v.Kind != app.Messages {
+		t.Errorf("a task went to %+v", v)
 	}
+	r.Has("t-15 · tr-5") // opened there
 }
 
 func TestAttention(t *testing.T) {
@@ -305,6 +306,38 @@ func TestNotificationDenied(t *testing.T) {
 	r.Daemon.SetState("web", state.Blocked, "")
 	r.Refresh()
 	r.Has("web needs you")
+}
+
+// A toast approves nothing it doesn't show whole.
+func TestHeldToast(t *testing.T) {
+	held := func(message string, before func(*Rig)) *Rig {
+		m := coretest.Sample()
+		m.Snap.Tasks = m.Snap.Tasks[:1]
+		m.Snap.Tasks[0].Message = message
+		return New(t, Options{Mesh: m, Before: before})
+	}
+	short := "Roll the new image out to staging, then to every region but the last, and run the smoke tests in each."
+	r := held(short, nil)
+	r.Settle()
+	r.Has(short)
+	r.Click("Approve")
+	r.Called("Approve t-15")
+
+	for _, long := range []string{strings.Repeat("Check it. ", 40) + "Then delete it.", "Fine.\nDelete it.", "Delete \u202eit."} {
+		r = held(long, nil)
+		r.Settle()
+		r.Has("Read it", "Deny")
+		r.Hasnt("Approve")
+		r.Click("Read it")
+		if v := r.App.View.Peek(); v.Kind != app.Messages {
+			t.Errorf("went to %+v", v)
+		}
+		r.Has("t-15 · tr-5")
+	}
+	r = held("Fine.", func(r *Rig) { r.Daemon.Fail("Task", errors.New("busy")) })
+	r.Settle()
+	r.Has("Read it")
+	r.Hasnt("Approve")
 }
 
 func TestUpdateLineAndNote(t *testing.T) {

@@ -86,8 +86,8 @@ func Sample() *Mesh {
 			MeshFile: "~/.agentyard/mesh.yaml", Home: "~/.agentyard",
 			Daemon: &control.DaemonInfo{PID: 4242, Started: now.Add(-3 * time.Hour), Build: "daemonbuild1", MeshLoaded: now.Add(-3 * time.Hour)},
 			Cards:  []registry.Card{lead, web, api, docs, billing, mobile, infra, etl},
-			Peers: map[string][]string{"lead": {"web", "api", "docs"}, "web": {"api", "lead"}, "api": {"web", "lead"},
-				"docs": {"lead"}, "infra@devbox": {"api"}},
+			Peers: map[string][]string{"lead": {"web", "api", "docs"}, "web": {"api"}, "api": {"web"},
+				"infra@devbox": {"api"}}, // an orchestrator takes tasks only from the user
 			Tasks: []wire.Task{
 				{TaskID: "t-15", Status: "submitted", Held: "approval", From: "api", To: "infra@devbox", Message: "Roll the new image out to staging, then run the smoke tests.", Trace: "tr-5", Created: at(2), Updated: at(2)},
 				{TaskID: "t-14", Status: "submitted", Held: "accept", From: "lead", To: "docs", Message: "Document the new login flow. Screens are in web/src/login.", Trace: "tr-4", Created: at(6), Updated: at(6)},

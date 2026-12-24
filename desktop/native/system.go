@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"path"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/plugins/updater"
+	mygoui "github.com/egoist/mygo/ui"
 )
 
 // New is this machine's system. Dialogs show on the window parent gives (a
@@ -173,9 +175,53 @@ func (system) OnUpdateInstalled(fn func()) (off func()) { return updater.OnInsta
 func (system) RolledBack() string                       { return mygo.Updater.RolledBack() }
 func (system) Relaunch()                                { mygo.App.Relaunch() }
 
-func (system) GlobalShortcut(keys string, fn func()) (off func(), err error) {
-	if err := mygo.GlobalShortcut.Register(keys, fn); err != nil {
+// Quiet registers no system-wide shortcut and has no panel take the keyboard:
+// for the end-to-end tests' build. Set it before the app runs.
+var Quiet bool
+
+func (system) GlobalShortcut(keys string, fn func(), bound func(keys string)) (off func(), err error) {
+	if Quiet {
+		return func() {}, nil
+	}
+	if err := mygo.GlobalShortcut.RegisterWith(keys, mygo.GlobalShortcutOptions{Description: "Find an agent", OnKeys: bound}, fn); err != nil {
 		return func() {}, err
 	}
 	return func() { mygo.GlobalShortcut.Unregister(keys) }, nil
 }
+
+type panel struct{ w *mygo.Window }
+
+func (s system) NewPanel(o PanelOptions) Panel {
+	w := mygo.NewWindow(mygo.WindowOptions{Title: o.Title, Width: o.Width, Height: o.Height, Panel: true, Hidden: true, Frameless: true,
+		Transparent: true, Vibrancy: mygo.VibrancyPopover, CornerRadius: 14, DisableResize: true, Content: mygoui.View(o.View)})
+	w.OnClose(func(e *mygo.CloseEvent) {
+		if !e.Quitting { // kept open then, it would cancel the quit
+			e.PreventDefault()
+			w.Hide()
+		}
+	})
+	w.OnBlur(w.Hide)
+	w.OnHide(o.OnHide)
+	// Off macOS the app ends with its main window; a hidden panel would keep
+	// it running with nothing on screen.
+	if main := s.parent(); main != nil && runtime.GOOS != "darwin" {
+		main.OnClosed(w.Destroy)
+	}
+	return panel{w}
+}
+
+func (p panel) Show() {
+	if Quiet {
+		p.w.ShowInactive()
+		return
+	}
+	// A third of the way down, as such panels are. (Under Wayland the desktop
+	// places it, on the display in use.)
+	d := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
+	w, h := p.w.Size()
+	p.w.SetPosition(d.WorkArea.X+(d.WorkArea.Width-w)/2, d.WorkArea.Y+(d.WorkArea.Height-h)/3)
+	p.w.Show()
+}
+
+func (p panel) Hide()         { p.w.Hide() }
+func (p panel) Visible() bool { return p.w.IsVisible() }

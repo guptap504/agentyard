@@ -187,7 +187,7 @@ func ErrorBox(text func() string) {
 			return
 		}
 		ui.Row().Role(ui.RoleAlert).Style(s.Align(s.Start), Wide, s.Gap(8), s.Padding(10), s.FontSize(14), s.BorderWidth(1), s.Radius(10), noteTone[Bad]).Children(func() {
-			ui.Icon(icon.AlertCircle).Style(I16, s.Margin(2, 0, 0, 0))
+			ui.Icon(icon.AlertCircle).Style(I16, s.AlignSelf(s.Start), s.Margin(2, 0, 0, 0))
 			ui.Text(msg).Style(Grow).Selectable()
 			c := ui.Current()
 			IconButton(XS, icon.Copy, "Copy the error", "", func() { c.WriteClipboard(msg) })
@@ -229,7 +229,11 @@ func Card(fn func()) ui.Element {
 func Empty(art, title, body string, actions ...func()) ui.Element {
 	return ui.Column().Style(s.Grow(1), Wide, s.Align(s.Center), s.Justify(s.Center), s.Gap(16), s.Padding(24)).Children(func() {
 		if art != "" {
-			Art(art, 128)
+			w := float32(128)
+			if name := art; name == "activity" || name == "peers" || name == "machines" { // twice as wide as high
+				w = 224
+			}
+			Art(art, w)
 		}
 		ui.Column().Style(s.Align(s.Center), s.Gap(8), s.MaxWidth(384), s.TextAlign(s.Center)).Children(func() {
 			ui.Text(title).Style(s.FontSize(14), s.FontWeight(s.Medium))

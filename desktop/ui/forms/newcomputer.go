@@ -13,65 +13,78 @@ import (
 
 // NewComputer is what the app shows before there are agents: how far setting
 // this computer up is, what contains the agents here and what would do it
-// better, which logins they can reuse, and how to begin.
-func NewComputer(a *app.App) {
-	m := NewMachine(a)
-	Now(func() { m.At("") })
-	m.Follow()
+// better, which logins they can reuse, and how to begin. m is this computer,
+// read and followed by the caller.
+func NewComputer(a *app.App, m *Machine) {
 	// The daemon's first start sets the computer up: then it has more.
 	ui.Watch(func() bool { return a.Snap.Get().Daemon != nil }, func(on, was bool) {
 		if on && !was {
 			m.Reload()
 		}
 	})
-	ui.Column().Style(kit.Wide, s.Align(s.Center)).Children(func() {
-		ui.Column().Style(kit.Wide, s.MaxWidth(640), s.Gap(16), s.Padding(24)).Children(func() {
-			ui.Column().Style(kit.Wide, s.Align(s.Center), s.Gap(8), s.TextAlign(s.Center)).Children(func() {
-				kit.Art("yard", 128)
-				ui.Text("No agents yet").Role(ui.RoleHeading).Style(s.FontSize(16), s.FontWeight(s.Medium))
-				ui.Text("Give agentyard a project's folder and it gets an agent of its own: it works there, isolated from the rest of your files where this computer can do that, and can ask the other agents for help.").Style(s.FontSize(14), kit.Muted, s.TextAlign(s.Center))
-				ui.Row().Style(kit.Row, s.Gap(8), s.Padding(4, 0)).Children(func() {
-					kit.Button(kit.Default, kit.MD, icon.AddProject, "Choose a folder…", func() { a.AddProject.Set(&app.AddProject{}) })
-					kit.Button(kit.Outline, kit.MD, icon.AddMachine, "Use another machine…", func() { a.AddMachine.Set(&app.AddMachine{}) })
-				})
-			})
-			ui.Dynamic(func() {
-				switch v := a.Snap.Get(); {
-				case v.DaemonStarting:
-					ui.Column().Style(box, s.Gap(8), s.Padding(12)).Children(func() {
-						ui.Text("Setting "+Here()+" up").Role(ui.RoleStatus).Style(s.FontSize(14), s.FontWeight(s.Medium))
-						ui.Dynamic(func() {
-							if l := SetupSteps(a); len(l) > 0 {
-								l.Show(true)
-							} else {
-								ui.Text(cmpOr(Upper(v.DaemonSetup), "Starting the daemon…")).Style(kit.Small)
-							}
-						})
-						ui.Text("The first start downloads what runs the agents. You can add a project meanwhile.").Style(kit.Small)
-					})
-				case v.DaemonStartError != "":
-					kit.ErrorBox(func() string { return "agentyard's daemon didn't start: " + v.DaemonStartError })
-					kit.BusyButton(kit.Outline, kit.SM, icon.RefreshCw, "Set up again", a.Setup.Busy, a.CheckAgain)
+	ui.Column().Style(kit.Wide, s.Gap(16)).Children(func() {
+		ui.Column().Style(kit.Wide, s.Align(s.Center), s.Gap(8), s.Padding(16, 0), s.TextAlign(s.Center)).Children(func() {
+			kit.Art("yard", 128)
+			ui.Text("Give agentyard a project's folder and it gets an agent of its own: it works there, isolated from the rest of your files where this computer can do that, and can ask the other agents for help.").Style(s.FontSize(14), kit.Muted, s.TextAlign(s.Center))
+			ui.Row().Style(kit.Row, s.Wrap(true), s.Justify(s.Center), s.Gap(8), s.Padding(4, 0)).Children(func() {
+				kit.Button(kit.Default, kit.MD, icon.AddProject, "Choose a folder…", func() { a.AddProject.Set(&app.AddProject{}) })
+				type link struct {
+					host string
+					up   bool
 				}
-			})
-			ui.Show(m.Loaded, func() {
-				Containment(a, m)
-				ui.Dynamic(func() {
-					v := m.Get()
-					if len(v.Logins) == 0 {
-						return
+				ui.For(func() []link {
+					var out []link
+					for _, l := range a.Snap.Get().Links {
+						if l.Dials {
+							out = append(out, link{l.Host, l.Up})
+						}
 					}
-					ui.Column().Style(kit.Wide, s.Gap(8)).Children(func() {
-						ui.Text("Logins agents here can reuse").Style(s.FontSize(14), s.FontWeight(s.Medium))
-						Logins(v)
-						ui.Text("Nothing is copied out of them. An agent can also use an API key, or log in once in its own window.").Style(kit.Small)
-					})
+					return out
+				}, func(l link) link { return l }, func(l link) {
+					b := kit.Button(kit.Outline, kit.MD, icon.Machine, "On "+l.host, func() { a.AddProject.Set(&app.AddProject{Host: l.host}) }).Disabled(!l.up)
+					if !l.up {
+						b.Tooltip(l.host + " isn't linked")
+					}
 				})
-			}, func() {
-				ui.Show(func() bool { return m.Err() != "" }, func() {
-					kit.ErrorBox(func() string { return "What " + Here() + " offers couldn't be read: " + m.Err() })
-				}, func() { loading(m) })
+				kit.Button(kit.Outline, kit.MD, icon.AddMachine, "Use another machine…", func() { a.AddMachine.Set(&app.AddMachine{}) })
 			})
+		})
+		ui.Dynamic(func() {
+			switch v := a.Snap.Get(); {
+			case v.DaemonStarting:
+				ui.Column().Style(box, s.Gap(8), s.Padding(12)).Children(func() {
+					ui.Text("Setting "+Here()+" up").Role(ui.RoleStatus).Style(s.FontSize(14), s.FontWeight(s.Medium))
+					ui.Dynamic(func() {
+						if l := SetupSteps(a); len(l) > 0 {
+							l.Show(true)
+						} else {
+							ui.Text(cmpOr(Upper(v.DaemonSetup), "Starting the daemon…")).Style(kit.Small)
+						}
+					})
+					ui.Text("The first start downloads what runs the agents. You can add a project meanwhile.").Style(kit.Small)
+				})
+			case v.DaemonStartError != "":
+				kit.ErrorBox(func() string { return "agentyard's daemon didn't start: " + v.DaemonStartError })
+				kit.BusyButton(kit.Outline, kit.SM, icon.RefreshCw, "Set up again", a.Setup.Busy, a.CheckAgain)
+			}
+		})
+		ui.Show(m.Loaded, func() {
+			Containment(a, m)
+			ui.Dynamic(func() {
+				v := m.Get()
+				if len(v.Logins) == 0 {
+					return
+				}
+				ui.Column().Style(kit.Wide, s.Gap(8)).Children(func() {
+					ui.Text("Logins agents here can reuse").Style(s.FontSize(14), s.FontWeight(s.Medium))
+					Logins(v)
+					ui.Text("Nothing is copied out of them. An agent can also use an API key, or log in once in its own window.").Style(kit.Small)
+				})
+			})
+		}, func() {
+			ui.Show(func() bool { return m.Err() != "" }, func() {
+				kit.ErrorBox(func() string { return "What " + Here() + " offers couldn't be read: " + m.Err() })
+			}, func() { loading(m) })
 		})
 	})
 }

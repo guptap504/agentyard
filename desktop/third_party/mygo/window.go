@@ -19,6 +19,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/egoist/mygo/internal/caught"
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/surface"
 )
@@ -2559,7 +2560,7 @@ func (h *windowHandler) MenuItemClicked(id int) {
 func (h *windowHandler) ThumbButtonClicked(id int) {
 	if h.w.native != nil && id >= 0 && id < len(h.w.thumbBar) {
 		if b := &h.w.thumbBar[id]; b.Click != nil {
-			b.Click(b, h.w)
+			caught.Do(func() { b.Click(b, h.w) }) // (agentyard)
 		}
 	}
 }

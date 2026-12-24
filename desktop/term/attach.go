@@ -10,6 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
+	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/rexattach"
 )
 
@@ -92,7 +95,8 @@ func (t *Terminal) run(ctx context.Context) {
 	var gone time.Time // since when Rex hasn't had the window
 	for ctx.Err() == nil {
 		start := time.Now()
-		res, err := t.attach(ctx)
+		var res rexattach.Result
+		err := crash.Do(func() (err error) { res, err = t.attach(ctx); return err })
 		if ctx.Err() != nil {
 			return
 		}
@@ -195,7 +199,17 @@ func (t *Terminal) attach(ctx context.Context) (rexattach.Result, error) {
 		t.in = nil
 		t.mu.Unlock()
 	}()
-	return t.o.Attach(ctx, rexattach.Options{
+	// What the plugin does with the output runs here, on the attach's
+	// goroutines. If it panics the attach ends, for run to try again: Rex
+	// sends the whole screen anew then.
+	ctx, fail := context.WithCancelCause(ctx)
+	defer fail(nil)
+	guard := func(fn func()) {
+		if p := ui.Catch(fn); p != nil {
+			fail(&crash.Error{Value: p.Value, Stack: p.Stack})
+		}
+	}
+	res, err := t.o.Attach(ctx, rexattach.Options{
 		Addr: tg.Addr, SessionID: tg.SessionID, Session: tg.Session, Window: tg.Window,
 		NoDetach: true, Version: t.o.Version, Typed: t.o.Typed,
 		// What it showed stays until the next first screen, which replaces it.
@@ -216,30 +230,53 @@ func (t *Terminal) attach(ctx context.Context) (rexattach.Result, error) {
 			if len(b) == 0 {
 				return
 			}
-			t.term.Feed(b)
-			t.drawn(b)
-			live()
+			guard(func() {
+				t.term.Feed(b)
+				t.drawn(b)
+			})
+			if ctx.Err() == nil {
+				live()
+			}
 		}),
-		Snapshot: func(b []byte) (bool, error) {
-			was := t.term.Viewport()
-			if err := t.term.Restore(b); err != nil {
-				return false, err
+		Snapshot: func(b []byte) (alt bool, err error) {
+			guard(func() { alt, err = t.restore(b) })
+			if err == nil {
+				err = context.Cause(ctx)
 			}
-			t.letGo()
-			now := t.term.Viewport()
-			if !was.AtBottom && !was.Alt && !now.Alt { // still at what was being read
-				t.term.ScrollToRow(now.Total - (was.Total - was.Top))
+			if err == nil {
+				live()
 			}
-			live()
-			return now.Alt, nil
+			return alt, err
 		},
 		Resize: func(cols, rows int) {
-			if c, r := t.term.Size(); c != cols || r != rows {
-				t.hold()
-				t.term.Resize(cols, rows)
-			}
+			guard(func() {
+				if c, r := t.term.Size(); c != cols || r != rows {
+					t.hold()
+					t.term.Resize(cols, rows)
+				}
+			})
 		},
 	})
+	var broke *crash.Error
+	if errors.As(context.Cause(ctx), &broke) {
+		return rexattach.Result{}, broke
+	}
+	return res, err
+}
+
+// restore takes a snapshot of the window, and says whether it shows the
+// alternate screen.
+func (t *Terminal) restore(b []byte) (bool, error) {
+	was := t.term.Viewport()
+	if err := t.term.Restore(b); err != nil {
+		return false, err
+	}
+	t.letGo()
+	now := t.term.Viewport()
+	if !was.AtBottom && !was.Alt && !now.Alt { // still at what was being read
+		t.term.ScrollToRow(now.Total - (was.Total - was.Top))
+	}
+	return now.Alt, nil
 }
 
 type writer func([]byte)
@@ -257,7 +294,7 @@ func (t *Terminal) hold() {
 	t.holding = true
 	t.term.Hold(true)
 	if t.holdCap == nil {
-		t.holdCap = time.AfterFunc(redrawWait, t.letGo)
+		t.holdCap = crash.AfterFunc(redrawWait, t.letGo)
 	} else {
 		t.holdCap.Reset(redrawWait)
 	}
@@ -271,7 +308,7 @@ func (t *Terminal) drawn(b []byte) {
 		return
 	}
 	if t.holdQuiet == nil {
-		t.holdQuiet = time.AfterFunc(redrawQuiet, t.letGo)
+		t.holdQuiet = crash.AfterFunc(redrawQuiet, t.letGo)
 	} else {
 		t.holdQuiet.Reset(redrawQuiet)
 	}

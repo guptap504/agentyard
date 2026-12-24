@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/internal/accelerator"
+	"github.com/egoist/mygo/internal/caught"
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/transfer"
 )
@@ -930,7 +931,9 @@ func (g *GlobalShortcutModule) RegisterWith(acc string, opts GlobalShortcutOptio
 		g.onKeys[id] = opts.OnKeys
 	}
 	g.mu.Unlock()
-	if err := onMainValue(func() error { return backend().RegisterHotkey(id, acc, platform.HotkeyOptions{Name: opts.ID, Description: opts.Description}) }); err != nil {
+	if err := onMainValue(func() error {
+		return backend().RegisterHotkey(id, acc, platform.HotkeyOptions{Name: opts.ID, Description: opts.Description})
+	}); err != nil {
 		g.mu.Lock()
 		if g.byKey[key] == id {
 			delete(g.byKey, key)
@@ -1007,7 +1010,7 @@ func (g *GlobalShortcutModule) pressed(id int) {
 	fn := g.byID[id]
 	g.mu.Unlock()
 	if fn != nil {
-		fn()
+		caught.Do(fn) // (agentyard)
 	}
 }
 
@@ -1031,7 +1034,7 @@ func (g *GlobalShortcutModule) bound(id int, keys string) {
 	}
 	g.mu.Unlock()
 	if fn != nil && (!heard || last != keys) {
-		fn(keys)
+		caught.Do(func() { fn(keys) }) // (agentyard)
 	}
 }
 
@@ -1063,7 +1066,7 @@ type TrayOptions struct {
 	// rate whose unit changes ("60K", then "1.3M"). Otherwise only its
 	// digits share a width.
 	MonospacedTitle bool
-	ToolTip string
+	ToolTip         string
 	// Removable allows the user to remove the icon from the menu bar by
 	// dragging it out while holding ⌘ (macOS). Removal hides the icon
 	// without quitting the app (Visible becomes false and OnVisibleChange

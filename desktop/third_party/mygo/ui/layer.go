@@ -198,7 +198,14 @@ func (c *Context) pushLayer(l *layer, fn func(root Element)) {
 	e.wake()
 	l.owner = reactive.NewRoot()
 	root := Element{c: c, id: l.root, gen: e.n(l.root).gen}
+	made := false
+	defer func() {
+		if !made { // fn panicked: no one would close it (agentyard)
+			e.popLayer(l)
+		}
+	}()
 	l.owner.Run(func() { c.in(l.root, 0, func() { fn(root) }) })
+	made = true
 	if l.panel == 0 && l.flags&layerFill == 0 {
 		l.panel = l.root
 	}
@@ -372,7 +379,7 @@ func (e *engine) layersDirty() bool {
 		return true
 	}
 	for _, l := range e.layers {
-		if !l.waits && e.n(l.root).dirty&workBits != 0 {
+		if !l.waits && !l.rests() && e.n(l.root).dirty&workBits != 0 {
 			return true
 		}
 	}
@@ -715,7 +722,7 @@ func (e *engine) needsLayout() bool {
 		return true
 	}
 	for _, l := range e.layers {
-		if l.open && l.root != 0 && layoutDirty(e.n(l.root)) {
+		if l.open && l.root != 0 && !l.rests() && layoutDirty(e.n(l.root)) {
 			return true
 		}
 	}

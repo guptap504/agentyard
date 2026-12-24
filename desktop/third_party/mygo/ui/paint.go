@@ -47,7 +47,7 @@ func (e *engine) corner() float32 {
 // painted where it was, copies what it painted in the last scene; the
 // others paint anew. The renderers then draw only where the scenes differ.
 func (e *engine) paint() {
-	e.painting = true
+	e.painting, e.painting0 = true, true // painting0 (agentyard)
 	defer e.markPainted()
 	cur, prev := e.cur, e.prev
 	s := e.scale
@@ -192,7 +192,7 @@ func (e *engine) paint() {
 	// frame paints, which an idle window may not do for long. A layer of
 	// an element that left, as large as the window, goes with it.
 	prev.Reset(0, 0, scene.Color{})
-	e.painter = Painter{}
+	e.painter, e.painting0 = Painter{}, false
 }
 
 // Painter paints an element: what the engine paints of its style and
@@ -857,7 +857,7 @@ func (p *Painter) paintSelf(id nodeID, x, y float32, childPrev, start [3]int32, 
 	if xe != nil && xe.draw != nil {
 		p.at = id
 		from, spilled := len(p.s.Ops), e.spilled()
-		xe.draw(p, box)
+		e.runs(id, func() { xe.draw(p, box) }) // (agentyard)
 		p.drawnInk(id, box, from, spilled, true)
 	}
 	if n.kind == kindText {
@@ -868,7 +868,7 @@ func (p *Painter) paintSelf(id nodeID, x, y float32, childPrev, start [3]int32, 
 		if xe != nil && xe.drawOver != nil {
 			p.at = id
 			from, spilled := len(p.s.Ops), e.spilled()
-			xe.drawOver(p, box)
+			e.runs(id, func() { xe.drawOver(p, box) }) // (agentyard)
 			p.drawnInk(id, box, from, spilled, xe.draw == nil)
 		}
 		if xe != nil && xe.rules != nil && xe.rules.debug {
@@ -956,7 +956,7 @@ func (p *Painter) paintSelf(id nodeID, x, y float32, childPrev, start [3]int32, 
 	if xe != nil && xe.drawOver != nil {
 		p.at = id
 		from, spilled := len(p.s.Ops), e.spilled()
-		xe.drawOver(p, box)
+		e.runs(id, func() { xe.drawOver(p, box) }) // (agentyard)
 		p.drawnInk(id, box, from, spilled, xe.draw == nil)
 	}
 	if xe != nil && xe.rules != nil && xe.rules.debug {

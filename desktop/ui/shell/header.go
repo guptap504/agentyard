@@ -7,6 +7,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/bugs"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
@@ -34,7 +35,7 @@ func (sh *Shell) header(bar ui.Reader[ui.TitleBar]) {
 		}))
 		ui.DynamicOn(a.View.Get, func(v app.View) {
 			if v.Kind == app.Agent {
-				sh.agentHeader(v.Agent)
+				a.Part("The agent's header", app.RoomLine, func() { sh.agentHeader(v.Agent) })
 				return
 			}
 			for _, f := range a.Features {
@@ -42,7 +43,7 @@ func (sh *Shell) header(bar ui.Reader[ui.TitleBar]) {
 				switch {
 				case !ok:
 				case sc.Header != nil:
-					ui.Row().Style(kit.Row, kit.Grow, s.Gap(8)).Children(sc.Header)
+					ui.Row().Style(kit.Row, kit.Grow, s.Gap(8)).Children(func() { a.Part(bugs.Part(f.Name), app.RoomLine, sc.Header) })
 				default:
 					ui.Text(sc.Title).Role(ui.RoleHeading).Style(kit.One, kit.Grow, s.FontSize(14), s.FontWeight(s.Semibold))
 				}
@@ -115,7 +116,7 @@ func (sh *Shell) agentHeader(addr string) {
 	ui.Row().Style(kit.Row, s.NoShrink(true), s.Gap(4)).Children(func() {
 		for _, f := range a.Features {
 			if f.AgentTools != nil {
-				f.AgentTools(addr)
+				a.Part(bugs.Part(f.Name), app.RoomLine, func() { f.AgentTools(addr) })
 			}
 		}
 		more := kit.IconButton(kit.SM, icon.MoreHorizontal, "Agent actions", "", func() {})

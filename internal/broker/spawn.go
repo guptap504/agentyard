@@ -722,7 +722,7 @@ func (b *Broker) onServerEvent(ev driver.Event) {
 				a.relaunch = true // relaunch claude --continue (P1)
 				a.op = progress.OpRecover
 				b.exited(a)
-				b.note(a.addr, progress.OpRecover, progress.StepRecover, "Rex restarted, which ended the harness (the VM kept running): relaunching it to continue its conversation", nil)
+				b.note(a.addr, progress.OpRecover, progress.StepRecover, "Rex restarted, which ended the harness: relaunching it to continue its conversation", nil)
 				kicks = append(kicks, a)
 			}
 		}

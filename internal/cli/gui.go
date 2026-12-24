@@ -114,7 +114,7 @@ func (g *GUI) Open(ctx context.Context, agent string) (Target, error) {
 	for i, w := range wins {
 		raw[i] = rexattach.Window{ID: w.ID, Label: w.Label}
 	}
-	t.Agent = resolveWindow(raw, "", res.Windows)
+	t.Agent = ownWindow(raw, res)
 	return t, nil
 }
 

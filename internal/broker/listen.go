@@ -121,19 +121,22 @@ func (b *Broker) closeListeners() {
 const (
 	maxConns = 128
 	maxCalls = 200
+	// maxLines is the bytes of an agent's messages that are being read, or
+	// whose calls wait: four of the longest.
+	maxLines = 4 * wire.DefaultMaxLine
 )
 
 var helloWait = 30 * time.Second
 
 func (b *Broker) serveAgent(ctx context.Context, addr string, ln net.Listener) {
-	limit := accept.Limit{Max: maxConns}
+	limit, lines := accept.Limit{Max: maxConns}, wire.NewBudget(maxLines)
 	for {
 		c, err := accept.Next(ln)
 		if err != nil {
 			return
 		}
 		if c, ok := limit.Take(c); ok {
-			go b.ServeConn(ctx, addr, c)
+			go b.serveConn(ctx, addr, c, lines)
 		}
 	}
 }
@@ -143,10 +146,17 @@ func (b *Broker) serveAgent(ctx context.Context, addr string, ln net.Listener) {
 // cancel notification or the connection closing ends the call's wait, but
 // never the task.
 func (b *Broker) ServeConn(ctx context.Context, addr string, c net.Conn) {
+	b.serveConn(ctx, addr, c, wire.NewBudget(maxLines))
+}
+
+// serveConn is ServeConn with the budget of all of addr's connections.
+func (b *Broker) serveConn(ctx context.Context, addr string, c net.Conn, lines *wire.Budget) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { <-ctx.Done(); c.Close() }()
 	r, w := wire.NewReader(c), wire.NewWriter(c)
+	r.Share(lines)
+	defer r.Release()
 
 	hush := time.AfterFunc(helloWait, func() { c.Close() })
 	first, err := r.Next()
@@ -215,7 +225,7 @@ func (b *Broker) ServeConn(ctx context.Context, addr string, c net.Conn) {
 			callCtx, stop := context.WithCancel(ctx)
 			key := string(m.ID)
 			mu.Lock()
-			full := running >= maxCalls
+			full := running >= maxCalls || !lines.Take(len(m.Params))
 			if !full {
 				running++
 				calls[key] = stop
@@ -232,6 +242,7 @@ func (b *Broker) ServeConn(ctx context.Context, addr string, c net.Conn) {
 					running--
 					delete(calls, key)
 					mu.Unlock()
+					lines.Give(len(m.Params))
 					stop()
 				}()
 				progress := func(p wire.ProgressParams) {

@@ -703,9 +703,13 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	if !toolsChanged && !pyChanged {
 		return nil
 	}
-	var want []string // a Python change alone: what the folder has, as before
-	if toolsChanged {
-		want = s.Toolchains
+	want := s.Toolchains
+	if !toolsChanged {
+		// A Python change alone keeps the toolchains it has: what's in the
+		// folder now is the agent's, and would bring its hosts along.
+		if want = had; !slices.Contains(had, "python") {
+			want = append(slices.Clone(had), "python")
+		}
 	}
 	return b.retool(agent, want, s.Python)
 }
@@ -768,7 +772,11 @@ func (b *uiBackend) Remove(ctx context.Context, agent string) error {
 		if err := b.env.stopForRemove(ctx, agent); err != nil {
 			return err
 		}
-		return config.RemoveOrchestrator(b.meshFile(), b.env.UserHome, agent)
+		err := config.RemoveOrchestrator(b.meshFile(), b.env.UserHome, agent)
+		if err == nil {
+			b.env.stopRemoved(ctx, agent)
+		}
+		return err
 	}
 	if a, err := config.ParseAddress(agent); err == nil && a.Host != "" {
 		agent = a.Name
@@ -786,6 +794,9 @@ func (b *uiBackend) Remove(ctx context.Context, agent string) error {
 		}
 	}
 	_, err = config.RemoveProject(b.meshFile(), b.env.UserHome, agent)
+	if err == nil && p != nil && p.Host == "" {
+		b.env.stopRemoved(ctx, agent)
+	}
 	return err
 }
 

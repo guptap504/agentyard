@@ -271,6 +271,9 @@ func runRemove(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
+	if local {
+		env.stopRemoved(ctx, name)
+	}
 	if len(refs) > 0 {
 		fmt.Fprintf(env.Stdout, "removed %s (also from %s)\n", name, strings.Join(refs, ", "))
 	} else {
@@ -311,7 +314,7 @@ func (env Env) stopForRemove(ctx context.Context, name string) error {
 		return err
 	}
 	if running == "" {
-		return nil
+		return nil // starting again, it's stopped once it's out (stopRemoved)
 	}
 	if lc, ok := src.(lifecycler); ok && src != nil {
 		if err := lc.Stop(ctx, name); err != nil {
@@ -328,6 +331,19 @@ func (env Env) stopForRemove(ctx context.Context, name string) error {
 	}
 	fmt.Fprintf(env.Stdout, "%s: stopped\n", name)
 	return nil
+}
+
+// stopRemoved stops name's agent once more, its entry gone from mesh.yaml:
+// a restart or a start may have come since stopForRemove, or been halfway,
+// and a removed project's agent runs until it's stopped.
+func (env Env) stopRemoved(ctx context.Context, name string) {
+	src, err := env.Dial(ctx, env.dir())
+	if err != nil {
+		return
+	}
+	if lc, ok := src.(lifecycler); ok {
+		_ = lc.Stop(ctx, name) // refused once the daemon has forgotten it: nothing runs
+	}
 }
 
 // agentVM is the VM of this home's agent name (spec.AgentVM).

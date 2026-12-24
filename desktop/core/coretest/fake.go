@@ -50,6 +50,7 @@ type Mesh struct {
 	Tabs        map[string]wire.TabState
 	Files       map[string]map[string]string // agent → path → text
 	Git         map[string]control.GitStatus
+	GitDid      []control.GitDoParams // the writes asked for
 	Canvas      map[string]control.CanvasScene
 	Settings    map[string]ui.Settings
 	Machines    map[string]ui.Machine // "" is this one
@@ -540,6 +541,7 @@ func (f *Fake) GitDiff(ctx context.Context, agent, p, orig string, staged bool) 
 func (f *Fake) GitDo(ctx context.Context, agent string, p control.GitDoParams) (control.GitStatus, error) {
 	var g control.GitStatus
 	err := f.do(ctx, "GitDo", strings.TrimSpace(agent+" "+p.Op+" "+strings.Join(p.Paths, " ")+p.Branch+p.Message), func(m *Mesh) error {
+		m.GitDid = append(m.GitDid, p)
 		if g = m.git(agent); !g.Writable {
 			return errors.New(g.Why)
 		}

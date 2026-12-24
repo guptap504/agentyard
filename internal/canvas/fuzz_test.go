@@ -135,3 +135,25 @@ func TestLinkOfAnotherType(t *testing.T) {
 		t.Errorf("kept %v", s.Elements[0]["link"])
 	}
 }
+
+// One element that Excalidraw can't draw, or that is so far away that the
+// view shows nothing, isn't let near the rest.
+func TestSanitizeMalformed(t *testing.T) {
+	s, err := Parse([]byte(`{"type":"excalidraw","elements":[
+		{"id":"bent","type":"arrow","x":0,"y":0,"points":[[0,0],["x"]]},
+		{"id":"bound","type":"arrow","x":0,"y":0,"points":[[0,0],[1,1]],"startBinding":{"elementId":"a","focus":"x"}},
+		{"id":"huge","type":"rectangle","x":-1e300,"y":0,"width":1e300,"height":1},
+		{"id":"words","type":"rectangle","x":"1","y":0},
+		{"id":"drawn","type":"freedraw","x":0,"y":0,"points":[[0,0],[1.5,2]],"pressures":[0.5]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Apply(Ops{Mermaid: "graph TD\n a[A]-->b[B]"}, time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	n := len(s.Elements)
+	notes := s.Sanitize()
+	if len(notes) != 4 || len(s.Elements) != n-4 || slices.ContainsFunc(s.Elements, func(e Element) bool { return slices.Contains([]string{"bent", "bound", "huge", "words"}, e.ID()) }) {
+		t.Errorf("%d of %d left; %q", len(s.Elements), n, notes)
+	}
+}

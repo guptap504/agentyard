@@ -461,3 +461,23 @@ func TestStartDaemonWaitsForAHeldDaemon(t *testing.T) {
 		t.Errorf("err %v, spawned %d alongside a starting daemon", err, spawned)
 	}
 }
+
+// An agent that looks stopped as its project is removed may be starting
+// again (a restart's two halves): it's stopped once it's out of mesh.yaml,
+// not left running in no list.
+func TestRemoveStopsItOnceItsOut(t *testing.T) {
+	f := newFixture(t)
+	d, _ := serveLife(t, f)
+	if code := f.run("-S", "unix:///tmp/rx.sock", "up"); code != 0 {
+		t.Fatalf("up: %d %s", code, f.err)
+	}
+	d.set("backend", state.Stopped)
+	if code := f.run("remove", "backend"); code != 0 {
+		t.Fatalf("remove: %d %s", code, f.err)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !slices.Contains(d.calls, "stop backend") {
+		t.Errorf("the daemon was asked for %q", d.calls)
+	}
+}

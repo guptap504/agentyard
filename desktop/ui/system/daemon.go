@@ -98,9 +98,15 @@ func (d *daemon) foot() {
 		}
 		return ""
 	}
-	box(func() bool { return meshError() != "" }, kit.Bad, "mesh.yaml didn't load", func() {
+	repoError := func() bool { x := snap().Daemon; return x != nil && x.RepoError }
+	box(func() bool { return meshError() != "" && !repoError() }, kit.Bad, "mesh.yaml didn't load", func() {
 		text(meshError, 8)
 		ui.Text("The daemon keeps using the last good version.").Style(s.Opacity(0.7))
+	})
+	// An agent can write its project's .agentyard.yaml: don't send the user to theirs.
+	box(func() bool { return meshError() != "" && repoError() }, kit.Warn, "An agent's settings didn't load", func() {
+		text(meshError, 8)
+		ui.Text("Your mesh.yaml is fine: a project's own .agentyard.yaml may not be.").Style(s.Opacity(0.7))
 	})
 	box(func() bool { return snap().DaemonStartError != "" }, kit.Bad, "The daemon didn't start", func() {
 		text(func() string {

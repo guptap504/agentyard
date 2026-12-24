@@ -57,10 +57,9 @@ type GitDoParams struct {
 	Amend   bool     `json:"amend,omitempty"`
 	Branch  string   `json:"branch,omitempty"`
 	Create  bool     `json:"create,omitempty"`
-	// A push's PushTo and PushURL as the user saw them: anything else isn't
-	// pushed to.
-	PushTo  string `json:"push_to,omitempty"`
-	PushURL string `json:"push_url,omitempty"`
+	// Seen is what the user saw as they asked: the write is refused when
+	// the repo is another by now. An older daemon ignores it.
+	Seen *vcs.Seen `json:"seen,omitempty"`
 }
 
 // GitStatus is the repo, and whether the pane may write to it now (Why,

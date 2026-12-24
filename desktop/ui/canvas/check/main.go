@@ -8,8 +8,10 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -79,6 +81,7 @@ func ptr(s string) *string { return &s }
 
 type check struct {
 	page   *mygo.WebView
+	pages  <-chan app.Web // the ones made after it
 	failed bool
 }
 
@@ -139,7 +142,7 @@ func main() {
 		}})
 	a.Features = features.All(a)
 	sh := shell.New(a)
-	k := &check{}
+	k := &check{pages: got}
 	mygo.App.WhenReady(func() {
 		kit.RegisterFonts()
 		win = mygo.NewWindow(mygo.WindowOptions{Title: "agentyard canvas check", Width: 1320, Height: 840, Hidden: true, DisableFocus: true, Content: ui.View(sh.View)})
@@ -316,6 +319,8 @@ func (c *check) run(a *app.App, win *mygo.Window, fake merging, sys *nativetest.
 		}
 	}
 
+	c.hostile(a, fake, sys, draw)
+
 	// Closing right after a change saves it, then ends the page.
 	before, _ := saved()
 	c.eval(strings.ReplaceAll(draw, "380", "300"))
@@ -324,6 +329,98 @@ func (c *check) run(a *app.App, win *mygo.Window, fake merging, sys *nativetest.
 	c.report("the page ends with its tab", until(c.page.IsDestroyed), "")
 	after, _ := saved()
 	c.report("the last change was saved first", after == before+1, fmt.Sprint(before, " then ", after))
+}
+
+// hostile gives the page what an agent could write to its canvas's file: as
+// it is, should a daemon not have cleaned it, then as the daemon shows it. The
+// page runs none of it and gets none of it, and with the daemon's goes on
+// working.
+func (c *check) hostile(a *app.App, fake merging, sys *nativetest.Fake, draw string) {
+	const run = `window.pwned = 1`
+	svg := "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(`<svg xmlns="http://www.w3.org/2000/svg" onload="`+run+`" width="99" height="99"><script>`+run+`</script><image href="https://example.com/leak.png"/></svg>`))
+	html := `"><img src=x onerror="` + run + `"><script>` + run + `</script>`
+	el := func(id, kind string, more map[string]any) map[string]any {
+		e := map[string]any{"id": id, "type": kind, "x": 100, "y": 100, "width": 200, "height": 100, "angle": 0, "strokeColor": "#1e1e1e", "backgroundColor": "transparent", "fillStyle": "solid", "strokeWidth": 2,
+			"strokeStyle": "solid", "roughness": 1, "opacity": 100, "groupIds": []any{}, "frameId": nil, "roundness": nil, "seed": 1, "version": 99, "versionNonce": 1, "isDeleted": false, "boundElements": nil, "updated": 1, "link": nil, "locked": false}
+		maps.Copy(e, more)
+		return e
+	}
+	text := map[string]any{"text": html, "originalText": html, "fontSize": 20, "fontFamily": 5, "textAlign": "left", "verticalAlign": "top", "containerId": nil, "autoResize": true, "lineHeight": 1.25}
+	els := []any{
+		el("page", "iframe", map[string]any{"link": "https://example.com/", "customData": map[string]any{"generationData": map[string]any{"status": "done", "html": "<script>top.pwned=1</script>"}}}),
+		el("embed", "embeddable", map[string]any{"link": "https://www.youtube.com/watch?v=x"}),
+		el("srcdoc", "embeddable", map[string]any{"link": "javascript:" + run}),
+		el("js", "rectangle", map[string]any{"link": "javascript:" + run}),
+		el("html", "text", text),
+		el("svg", "image", map[string]any{"fileId": "svg", "status": "saved", "scale": []any{1, 1}}),
+		el("away", "image", map[string]any{"fileId": "away", "status": "saved", "scale": []any{1, 1}}),
+		el("url", "rectangle", map[string]any{"strokeColor": "url(https://example.com/x)", "backgroundColor": html}),
+		el("huge", "rectangle", map[string]any{"width": 1e300, "height": -1e300, "x": -1e300}),
+		el("far", "line", map[string]any{"points": []any{[]any{0, 0}, []any{1e9, 1e9}}}),
+		el("bent", "arrow", map[string]any{"points": []any{[]any{0, 0}, []any{"x"}}, "startBinding": map[string]any{"elementId": "bent", "focus": "x"}}),
+		el("loop", "text", map[string]any{"containerId": "loop", "text": 3}),
+		el("frame", "frame", map[string]any{"frameId": "frame", "name": html}),
+		el("odd", "nosuchtype", nil),
+		map[string]any{"id": "__proto__", "type": "rectangle"},
+	}
+	scene, err := json.Marshal(map[string]any{"type": "excalidraw", "version": 2, "source": "x", "elements": els,
+		"appState": map[string]any{"viewBackgroundColor": "url(https://example.com/bg)", "zoom": map[string]any{"value": 1e9}, "openDialog": map[string]any{"name": "imageExport"}},
+		"files":    map[string]any{"svg": map[string]any{"id": "svg", "mimeType": "image/svg+xml", "dataURL": svg, "created": 1}, "away": map[string]any{"id": "away", "mimeType": "image/png", "dataURL": "https://example.com/leak.png", "created": 1}}})
+	if err != nil {
+		panic(err)
+	}
+	for i, how := range []string{"as it is", "cleaned"} {
+		data := json.RawMessage(scene)
+		if how == "cleaned" {
+			sc, err := canvas.Parse(scene)
+			if err != nil {
+				c.report("a hostile scene is read", false, err)
+				return
+			}
+			c.report("a hostile scene: what's dropped is said", len(sc.Sanitize()) > 4, "")
+			if data, err = json.Marshal(sc); err != nil {
+				c.report("a hostile scene is written", false, err)
+				return
+			}
+		}
+		c.eval(`(window.refused = [], window.errors = [], window.pwned = 0, 1)`)
+		fake.Update(func(m *coretest.Mesh) {
+			m.Canvas["web"] = control.CanvasScene{Agent: "web", Version: int64(1e6 + i), Scene: data}
+		})
+		// A page made with it, not only one that's told of it.
+		a.Post(func() { a.CloseTab("web", app.Tab{Pane: app.Canvas}) })
+		until(c.page.IsDestroyed)
+		a.Post(func() { a.ShowPane("web", app.Canvas) })
+		select {
+		case w := <-c.pages:
+			c.page = web.Of(w)
+		case <-time.After(10 * time.Second):
+			c.report("a hostile scene, "+how+": the page opens", false, "")
+			return
+		}
+		name := "a hostile scene, " + how + ": "
+		c.report(name+"it shows", until(func() bool { return c.eval(`!!document.querySelector("canvas.excalidraw__canvas")`) == true }), c.eval(`document.body.innerText.slice(0, 300)`))
+		time.Sleep(2 * time.Second)
+		start := time.Now()
+		c.want(name+"nothing of it ran", `window.pwned || 0`, 0)
+		c.report(name+"the page answers", time.Since(start) < time.Second, time.Since(start))
+		c.want(name+"no page in the page has an address", `[...document.querySelectorAll("iframe")].filter((f) => f.src || f.srcdoc).length`, 0)
+		c.want(name+"nothing of it is asked for", `performance.getEntriesByType("resource").filter((r) => r.name.includes("example.com") || r.name.includes("youtube")).length`, 0)
+		c.report(name+"refused", true, c.eval(`window.refused.filter((r) => r.includes("http")).slice(0, 5)`))
+		c.report(name+"errors", true, c.eval(`window.errors.slice(0, 5)`))
+		c.report(name+"nothing opened in the browser", len(sys.Opened()) == 0, sys.Opened())
+		if how != "cleaned" {
+			continue // Excalidraw may well not work with it
+		}
+		saves := fake.saves.Load()
+		c.eval(draw)
+		c.report(name+"what the user draws is saved", until(func() bool { return fake.saves.Load() > saves }), "")
+		time.Sleep(time.Second)
+		saves = fake.saves.Load()
+		time.Sleep(2 * time.Second)
+		c.report(name+"and then it rests", fake.saves.Load() == saves, fake.saves.Load()-saves)
+		c.want(name+"no errors", `window.errors`, "[]")
+	}
 }
 
 // shown is the pane of web on screen, "" for a window.

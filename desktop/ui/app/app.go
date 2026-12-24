@@ -324,11 +324,13 @@ func (a *App) Pending() int {
 // The shell calls it.
 func (a *App) Attach(c *ui.Context) {
 	a.ctx = c
-	if c != nil {
-		for _, t := range a.toasts {
-			c.AddToast(t)
-		}
+	if ts := a.toasts; c != nil && len(ts) > 0 {
 		a.toasts = nil
+		a.Post(func() { // not as its view is made
+			for _, t := range ts {
+				a.Toast(t)
+			}
+		})
 	}
 }
 

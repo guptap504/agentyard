@@ -269,7 +269,7 @@ func (a *Application) prepareQuit() bool {
 	if a.quitting {
 		return false
 	}
-	before := &QuitEvent{}
+	before := &QuitEvent{Relaunching: a.relaunch} // (agentyard)
 	fire1(&a.onBeforeQuit, before)
 	if before.prevented {
 		fire(&a.onQuitCanceled)

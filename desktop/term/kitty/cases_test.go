@@ -390,12 +390,23 @@ func init() {
 		h.tt.SetScale(2)
 		h.tt.Frame()
 		h.tt.Frame()
+		// The screen has the new cells at once; the program's side is told
+		// from a goroutine (the plugin's tellConn), as a kernel tells a
+		// real one with SIGWINCH. One that draws for the cells it knew gets
+		// what it asked for: pictures of half the size.
+		cw, ch := h.cw, h.ch
+		h.wait("the program to be told the cells' new size", func() bool {
+			if h.settled != nil {
+				h.settled()
+			}
+			h.wire.mu.Lock()
+			defer h.wire.mu.Unlock()
+			h.cw, h.ch = h.wire.cw, h.wire.ch
+			return h.cw != cw && h.ch != ch
+		})
 		if h.rex != nil {
 			h.settle()
 		}
-		h.wire.mu.Lock()
-		h.cw, h.ch = h.wire.cw, h.wire.ch
-		h.wire.mu.Unlock()
 		h.calibrate()
 		h.Send(h.put(1, 2, 1, 3, 2, red, ""))
 		h.mustBox(red, 2, 1, 3, 2, "3×2 cells")

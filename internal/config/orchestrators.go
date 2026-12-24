@@ -17,6 +17,7 @@ type OrchestratorEntry struct {
 	Isolation    string
 	Description  string
 	Instructions string
+	Auth         map[string]HarnessAuth // by harness, as Update.Auth
 }
 
 // SetOrchestrator adds orchestrator name, or updates it: its coordinates
@@ -52,6 +53,9 @@ func SetOrchestrator(path, home, name string, e OrchestratorEntry) error {
 			if kv[1] != "" {
 				setMapValue(entry, kv[0], scalar(kv[1]))
 			}
+		}
+		if len(e.Auth) > 0 {
+			setAuth(entry, e.Auth)
 		}
 		return nil
 	})

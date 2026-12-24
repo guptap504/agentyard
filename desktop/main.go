@@ -66,7 +66,11 @@ func run() error {
 	mygo.App.OnSecondInstance(func([]string, string) { host.ToFront() })
 	mygo.App.OnNotificationClick(func(id string) { a.Post(func() { a.Go(shell.TargetOf(id)) }) })
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-		if !e.SessionEnding && !a.MayQuit(mygo.App.Quit) { // no time to ask as the system shuts down
+		again := mygo.App.Quit
+		if e.Relaunching { // into an update
+			again = func() { mygo.App.Relaunch() }
+		}
+		if !e.SessionEnding && !a.MayQuit(again) { // no time to ask as the system shuts down
 			e.PreventDefault()
 		}
 	})

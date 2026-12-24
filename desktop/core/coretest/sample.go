@@ -76,8 +76,12 @@ func Sample() *Mesh {
 			m.Default = "gvisor"
 		}
 		m.Logins = nil
+		detail := "signed in"
+		if host != "" {
+			detail = "no login of its own yet"
+		}
 		for _, h := range m.Harnesses {
-			m.Logins = append(m.Logins, ui.Login{Harness: h.ID, Here: host == "", Known: true, Detail: "signed in", CanForward: host != ""})
+			m.Logins = append(m.Logins, ui.Login{Harness: h.ID, Here: host == "", Known: true, Detail: detail, CanForward: host != ""})
 		}
 		return m
 	}
@@ -86,8 +90,8 @@ func Sample() *Mesh {
 			MeshFile: "~/.agentyard/mesh.yaml", Home: "~/.agentyard",
 			Daemon: &control.DaemonInfo{PID: 4242, Started: now.Add(-3 * time.Hour), Build: "daemonbuild1", MeshLoaded: now.Add(-3 * time.Hour)},
 			Cards:  []registry.Card{lead, web, api, docs, billing, mobile, infra, etl},
-			Peers: map[string][]string{"lead": {"web", "api", "docs"}, "web": {"api", "lead"}, "api": {"web", "lead"},
-				"docs": {"lead"}, "infra@devbox": {"api"}},
+			Peers: map[string][]string{"lead": {"web", "api", "docs"}, "web": {"api"}, "api": {"web"},
+				"infra@devbox": {"api"}}, // an orchestrator takes tasks only from the user
 			Tasks: []wire.Task{
 				{TaskID: "t-15", Status: "submitted", Held: "approval", From: "api", To: "infra@devbox", Message: "Roll the new image out to staging, then run the smoke tests.", Trace: "tr-5", Created: at(2), Updated: at(2)},
 				{TaskID: "t-14", Status: "submitted", Held: "accept", From: "lead", To: "docs", Message: "Document the new login flow. Screens are in web/src/login.", Trace: "tr-4", Created: at(6), Updated: at(6)},
@@ -129,8 +133,9 @@ func Sample() *Mesh {
 			Files: []vcs.File{{Path: "src/login/Login.tsx", Index: "A", Work: " "}, {Path: "src/App.tsx", Index: " ", Work: "M"}, {Path: "src/login/Login.css", Index: " ", Work: "?"}}}}},
 		Canvas: map[string]control.CanvasScene{"web": {Agent: "web", Version: 3, Scene: json.RawMessage(`{"type":"excalidraw","version":2,"elements":[],"files":{}}`)}},
 		Settings: map[string]ui.Settings{
-			"web":  {Harness: harness, Model: "opus", Description: "Vite and React front end", Isolation: "none", Auth: "reuse", Toolchains: []string{"node"}, Layers: []string{"node@24"}},
-			"docs": {Harness: harness, Inbound: "ask", Isolation: "vm", Auth: "reuse"},
+			"web":          {Harness: harness, Model: "opus", Description: "Vite and React front end", Isolation: "none", Auth: "reuse", Toolchains: []string{"node"}, Layers: []string{"node@24"}},
+			"docs":         {Harness: harness, Inbound: "ask", Isolation: "vm", Auth: "reuse"},
+			"infra@devbox": {Host: "devbox"},
 		},
 		Machines: map[string]ui.Machine{"": machine("", "macOS on arm64", "darwin"), "devbox": machine("devbox", "Ubuntu 26.04 on amd64", "linux")},
 		Hosts:    []ui.Host{{Name: "devbox", Target: "me@devbox.example.com", Agents: []string{"infra@devbox", "etl@devbox"}}},

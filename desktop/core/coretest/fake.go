@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/detect"
 	"github.com/guptap504/agentyard/internal/macperm"
@@ -59,6 +60,10 @@ type Mesh struct {
 	SetupNeeded bool
 	Models      []ui.Choice
 	Folders     map[string]ui.Dirs // by path
+	HostSteps   []progress.Event   // what AddHost reports, before it waits where Hold says
+	// Recheck, unless nil, is what setting this machine up again changes,
+	// and says.
+	Recheck func(m *Mesh) string
 }
 
 var (
@@ -184,6 +189,13 @@ func (f *Fake) Snapshot(ctx context.Context) ui.Snapshot {
 	s := f.Snap
 	s.At, s.Err = time.Now(), err
 	s.Cards, s.Tasks = slices.Clone(s.Cards), slices.Clone(s.Tasks)
+	for i := range s.Tasks { // the daemon's list has only the start of each; Task has all of it
+		if m := []rune(strings.Join(strings.Fields(s.Tasks[i].Message), " ")); len(m) > 80 {
+			s.Tasks[i].Message = string(m[:79]) + "…"
+		} else {
+			s.Tasks[i].Message = string(m)
+		}
+	}
 	if f.gone {
 		s.Daemon = nil
 	}
@@ -290,7 +302,20 @@ func (f *Fake) RestartDaemon(ctx context.Context) (string, error) {
 }
 
 func (f *Fake) Recheck(ctx context.Context) (string, error) {
-	return "nothing changed", f.do(ctx, "Recheck", "", nil)
+	rep := progress.From(ctx)
+	rep.Start("smolvm", "checking smolvm", nil)
+	said := "Nothing changed."
+	err := f.do(ctx, "Recheck", "", func(m *Mesh) error {
+		if m.Recheck != nil {
+			said = m.Recheck(m)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	rep.OK("smolvm", "smolvm is ready", nil)
+	return said, nil
 }
 
 func (f *Fake) Look(context.Context, string, string, int) (ui.Look, error) {
@@ -619,8 +644,8 @@ func (f *Fake) Forget(ctx context.Context, ids []string) (removed, kept []string
 func (f *Fake) Send(ctx context.Context, to, message string) (wire.Task, error) {
 	var t wire.Task
 	err := f.do(ctx, "Send", to+" "+message, func(m *Mesh) error {
-		t = wire.Task{TaskID: fmt.Sprintf("t-%d", 100+len(m.Snap.Tasks)), Status: "submitted", From: "you", To: to, Message: message, Created: time.Now().UTC().Format(time.RFC3339)}
-		m.Snap.Tasks = append([]wire.Task{t}, m.Snap.Tasks...)
+		t = wire.Task{TaskID: fmt.Sprintf("t-%d", 100+len(m.Snap.Tasks)), Status: "submitted", From: "the user", To: to, Message: message, Created: time.Now().UTC().Format(time.RFC3339)}
+		m.Snap.Tasks = append(slices.Clone(m.Snap.Tasks), t)
 		return nil
 	})
 	return t, err
@@ -636,7 +661,14 @@ func (f *Fake) PlanAdd(ctx context.Context, r ui.AddRequest) (ui.AddPlan, error)
 		return ui.AddPlan{}, errors.New("choose a folder")
 	}
 	if r.Name == "" {
-		r.Name = path.Base(strings.ReplaceAll(r.Path, `\`, "/"))
+		r.Name = config.SanitizeName(path.Base(strings.ReplaceAll(r.Path, `\`, "/")))
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.Snap.Cards {
+		if c.Name == r.Name && (c.Host == nil && r.Host == "" || c.Host != nil && *c.Host == r.Host) {
+			return ui.AddPlan{}, fmt.Errorf("%s is already an agent's name", r.Name)
+		}
 	}
 	return ui.AddPlan{Request: r, Dir: r.Path, Name: r.Name, Found: []string{"Go 1.27"}, Egress: []string{"proxy.golang.org"},
 		YAML: "projects:\n  " + r.Name + ":\n    path: " + r.Path + "\n"}, nil
@@ -664,14 +696,21 @@ func (f *Fake) Dirs(ctx context.Context, host, p string) (ui.Dirs, error) {
 func (f *Fake) Add(ctx context.Context, p ui.AddPlan) error {
 	return f.do(ctx, "Add", p.Name, func(m *Mesh) error {
 		dir := p.Dir
-		m.Snap.Cards = append(slices.Clone(m.Snap.Cards), registry.Card{Address: p.Name, Name: p.Name, Kind: "project",
-			State: state.Stopped, Harness: p.Request.Harness, Lifecycle: "resident", Inbound: "auto", Path: &dir})
+		c := registry.Card{Address: p.Name, Name: p.Name, Kind: "project",
+			State: state.Stopped, Harness: p.Request.Harness, Lifecycle: "resident", Inbound: "auto", Path: &dir}
+		if host := p.Request.Host; host != "" {
+			c.Address, c.Host = p.Name+"@"+host, &host
+		}
+		m.Snap.Cards = append(slices.Clone(m.Snap.Cards), c)
+		m.Settings[c.Address] = ui.Settings{Host: p.Request.Host, Harness: p.Request.Harness, Model: p.Request.Model, Isolation: p.Request.Isolation,
+			Auth: p.Request.Auth, Egress: p.Egress, Toolchains: p.Request.Toolchains, Python: p.Request.Python}
 		return nil
 	})
 }
 
 func (f *Fake) AddOrchestrator(ctx context.Context, r ui.OrchestratorRequest) error {
 	return f.do(ctx, "AddOrchestrator", r.Name, func(m *Mesh) error {
+		m.Settings[r.Name] = ui.Settings{Description: r.Description, Harness: r.Harness, Model: r.Model, Isolation: r.Isolation, Auth: r.Auth, APIKey: r.APIKey}
 		m.Snap.Cards = append(slices.Clone(m.Snap.Cards), registry.Card{Address: r.Name, Name: r.Name, Kind: "orchestrator",
 			State: state.Idle, Harness: r.Harness, Lifecycle: "resident", Inbound: "auto", Description: &r.Description})
 		return nil
@@ -771,7 +810,24 @@ func (f *Fake) Models(ctx context.Context, host, harness string) ([]ui.Choice, e
 }
 
 func (f *Fake) ForwardLogin(host string, on bool) error {
-	return f.do(context.Background(), "ForwardLogin", fmt.Sprint(host, " ", on), nil)
+	return f.do(context.Background(), "ForwardLogin", fmt.Sprint(host, " ", on), func(m *Mesh) error {
+		m.Hosts = slices.Clone(m.Hosts)
+		for i := range m.Hosts {
+			if m.Hosts[i].Name == host {
+				m.Hosts[i].ForwardLogin = on
+			}
+		}
+		if v, ok := m.Machines[host]; ok {
+			v.Logins = slices.Clone(v.Logins)
+			for i := range v.Logins {
+				if v.Logins[i].Harness == v.DefaultHarness {
+					v.Logins[i].Forwarding, v.Logins[i].ForwardFrom = on, "studio"
+				}
+			}
+			m.Machines[host] = v
+		}
+		return nil
+	})
 }
 
 func (f *Fake) Hosts() ([]ui.Host, error) {
@@ -787,6 +843,12 @@ func (f *Fake) SSHTargets() []ui.SSHTarget { return f.Targets }
 
 func (f *Fake) AddHost(ctx context.Context, r ui.HostRequest, step func(progress.Event)) (ui.Machine, error) {
 	step(progress.Event{Time: time.Now(), Agent: r.Name, Op: progress.OpSetup, Step: "connect", Status: progress.Start, Msg: "connecting to " + r.Target})
+	f.mu.Lock()
+	more := slices.Clone(f.HostSteps)
+	f.mu.Unlock()
+	for _, e := range more {
+		step(e)
+	}
 	var out ui.Machine
 	err := f.do(ctx, "AddHost", r.Name, func(m *Mesh) error {
 		m.Hosts = append(slices.Clone(m.Hosts), ui.Host{Name: r.Name, Target: r.Target, SSHArgs: r.SSHArgs})

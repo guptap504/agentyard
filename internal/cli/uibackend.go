@@ -751,9 +751,21 @@ func (b *uiBackend) AddOrchestrator(ctx context.Context, req ui.OrchestratorRequ
 	if m, err := config.LoadMesh(b.meshFile(), b.env.UserHome); err == nil && m.Orchestrator(req.Name) != nil {
 		return fmt.Errorf("there's an orchestrator %s already", req.Name)
 	}
+	ha, err := harnessAuth(req.Auth, req.APIKey)
+	if err != nil {
+		return err
+	}
+	var auth map[string]config.HarnessAuth
+	if req.Auth != "" {
+		harness := req.Harness
+		if harness == "" {
+			harness = loginHarness().Info().Name // the default
+		}
+		auth = map[string]config.HarnessAuth{harness: ha}
+	}
 	_ = config.RegisterHome(b.env.UserHome, b.env.dir())
-	err := config.SetOrchestrator(b.meshFile(), b.env.UserHome, req.Name, config.OrchestratorEntry{
-		Coordinates: req.Coordinates, Harness: req.Harness, Model: req.Model, Isolation: req.Isolation, Description: req.Description,
+	err = config.SetOrchestrator(b.meshFile(), b.env.UserHome, req.Name, config.OrchestratorEntry{
+		Coordinates: req.Coordinates, Harness: req.Harness, Model: req.Model, Isolation: req.Isolation, Description: req.Description, Auth: auth,
 	})
 	if err != nil {
 		return err
@@ -781,11 +793,14 @@ func (b *uiBackend) RestartDaemon(ctx context.Context) (string, error) {
 // Recheck runs setup again, which finds what an admin step changed (a
 // group, the AppArmor profile, Podman), restarts the daemon so its agents
 // get it, and says what changed. Running agents keep their sandbox until
-// their next start.
+// their next start. Its steps go to ctx's Reporter (progress.With), if any.
 func (b *uiBackend) Recheck(ctx context.Context) (string, error) {
 	dir := b.env.dir()
 	before, _ := setup.Load(dir)
-	rep := progress.NewReporter(progress.SinkFunc(func(progress.Event) {}), "setup", progress.OpSetup, nil)
+	rep := progress.From(ctx)
+	if rep == nil {
+		rep = progress.NewReporter(progress.SinkFunc(func(progress.Event) {}), "setup", progress.OpSetup, nil)
+	}
 	m, err := setup.Ensure(ctx, setup.Options{Home: dir, User: b.env.UserHome}, rep)
 	if err != nil {
 		return "", fmt.Errorf("setting this machine up again: %w", err)

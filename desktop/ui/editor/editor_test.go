@@ -303,6 +303,31 @@ func TestAgentRemoved(t *testing.T) {
 	}
 }
 
+// Removing an agent says which of its files aren't saved; only a removal the
+// user agreed to forgets them.
+func TestRemovingAsks(t *testing.T) {
+	r := open(t, uitest.Options{}, "README.md")
+	r.Type("mine ")
+	remove := func() {
+		r.Choose("web", "Remove from the mesh…")
+		r.Settle()
+	}
+	asked := answer(r, 1)
+	remove()
+	if q := *asked; len(q) != 1 || q[0].Buttons[0] != "Discard and remove" || !strings.HasPrefix(q[0].Detail, "Your changes to README.md aren't saved, and removing it forgets them.") {
+		t.Fatalf("asked %+v", q)
+	}
+	if len(r.App.Unsaved("web")) != 1 {
+		t.Error("a removal that wasn't agreed to forgot the text")
+	}
+	answer(r, 0)
+	remove()
+	r.Called("Remove web")
+	if got := r.App.Unsaved("web"); len(got) != 0 || !r.App.MayQuit(nil) {
+		t.Errorf("still unsaved after the removal: %q", got)
+	}
+}
+
 // The project is watched only while the tab shows.
 func TestWatchesWhileShown(t *testing.T) {
 	r := open(t, uitest.Options{}, "README.md")

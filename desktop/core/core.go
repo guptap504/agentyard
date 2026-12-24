@@ -247,18 +247,14 @@ func (c *Core) autostart() {
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, limit)
 	defer cancel()
-	ctx = progress.With(ctx, progress.NewReporter(progress.SinkFunc(func(e progress.Event) {
-		// The steps (and a download's bytes, as they arrive) go out as
-		// Progress; a new step also in the snapshot.
-		c.emit(Progress{e})
-		if e.Tick() {
-			return
-		}
+	// The steps (and a download's bytes, as they arrive) go out as
+	// Progress; a new step also in the snapshot.
+	ctx = progress.With(ctx, c.setupReporter(func(msg string) {
 		c.mu.Lock()
-		c.daemonSetup = e.Msg
+		c.daemonSetup = msg
 		c.mu.Unlock()
 		c.forceRefresh()
-	}), SetupAgent, progress.OpSetup, nil))
+	}))
 	_, err := c.gui.EnsureDaemon(ctx)
 	if err == nil {
 		c.matchDaemon(ctx)

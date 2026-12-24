@@ -247,7 +247,8 @@ type Login struct {
 	Known   bool // Here was checked: false while the daemon that checks it isn't running
 	// Forwarding: this machine forwards its login there (a host only).
 	Forwarding bool
-	Detail     string // "Keychain login, expires 02:35", or why there's none
+	Detail     string // "Keychain login, expires 02:35", or that there's none and how to get one
+	More       string // with none: where it was looked for (paths, errors)
 	// CanForward: a short-lived token can come from ForwardFrom instead
 	// (auth: forward), for a machine with no login of its own.
 	CanForward  bool
@@ -319,6 +320,7 @@ type OrchestratorRequest struct {
 	Name, Description         string
 	Coordinates               []string // project addresses
 	Harness, Model, Isolation string   // "" = the mesh's defaults
+	Auth, APIKey              string   // as in Settings
 }
 
 // AddPlan is a worked-out add: what will be written.

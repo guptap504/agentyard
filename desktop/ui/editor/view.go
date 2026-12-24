@@ -593,7 +593,7 @@ func (x *session) menu() {
 			sub := kit.MenuItem{Text: g.title, Disabled: off}
 			for _, it := range g.items {
 				m, k := code.KeyOf(x.a.Keys, it.cmd)
-				sub.Items = append(sub.Items, kit.MenuItem{Text: it.text, Mods: m, Key: k, Disabled: off, Run: func() { x.run(it.cmd) }})
+				sub.Items = append(sub.Items, kit.MenuItem{Text: it.text, Mods: m, Key: k, Disabled: off || it.cmd == editor.Undo && !d.st.Buffer.CanUndo() || it.cmd == editor.Redo && !d.st.Buffer.CanRedo(), Run: func() { x.run(it.cmd) }})
 			}
 			items = append(items, sub)
 		}

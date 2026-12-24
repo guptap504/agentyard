@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -193,14 +194,24 @@ func (x *session) run(cmd editor.Command) {
 	d.preview.Set(false)
 	opens := cmd == editor.Find || cmd == editor.FindReplace || cmd == editor.GoToLine // a bar, which takes the keyboard
 	x.later(func() {
-		run := d.st.Run
-		if c := d.clash.Peek(); c != nil {
-			run = c.merge.Run
-		}
 		if !opens {
 			x.focus()
 		}
-		run(cmd)
+		if c := d.clash.Peek(); c != nil {
+			c.merge.Run(cmd)
+			return
+		}
+		type now struct {
+			text        uint64
+			sel, folded string
+		}
+		at := func() now {
+			return now{d.st.Buffer.Version(), fmt.Sprint(d.st.Selections()), fmt.Sprint(d.st.Folded())}
+		}
+		was := at()
+		if d.st.Run(cmd); !opens && at() == was {
+			x.a.Hint(titleOf(cmd)+": nothing to do here", "")
+		}
 	})
 }
 

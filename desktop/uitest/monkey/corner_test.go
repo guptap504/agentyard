@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
@@ -213,4 +214,34 @@ func TestShotsOfToasts(t *testing.T) {
 	r.Resize(800, 480)
 	r.Advance(time.Second)
 	r.Shots("toasts-low")
+}
+
+// So does an editor's command.
+func TestEditorCommandsSayWhyNot(t *testing.T) {
+	r := rig(t, 1280, 800, func(m *coretest.Mesh) { m.Files["web"]["one.txt"] = "one line\n" })
+	r.Go("web")
+	r.App.ShowPane("web", app.Editor)
+	r.App.OpenFile.Set(&app.OpenFile{Agent: "web", Path: "one.txt", Line: 1})
+	r.Settle()
+	choose := func(item ...string) {
+		t.Helper()
+		r.Click("Editor commands")
+		if err := r.ChooseMenuItem(item...); err != nil {
+			t.Fatal(err)
+		}
+		r.Advance(time.Second)
+	}
+	r.Click("Editor commands")
+	if err := r.ChooseMenuItem("Edit", "Undo"); err == nil {
+		t.Error("there's nothing to undo, and Undo can be chosen")
+	}
+	r.CloseMenu()
+	choose("Folding", "Fold")
+	r.Advance(time.Second)
+	r.Has("Fold: nothing to do here")
+	r.App.CloseToast("hint")
+	choose("Lines", "Copy the line down")
+	r.Advance(time.Second)
+	r.Hasnt("nothing to do here")
+	choose("Edit", "Undo")
 }

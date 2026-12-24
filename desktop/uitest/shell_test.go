@@ -141,9 +141,26 @@ func TestPanesOpenAsTabs(t *testing.T) {
 	command("Canvas: hide")
 	r.Hasnt("The canvas of web will be here.")
 	command("Editor: show")
-	r.Has("The files of web will be here.", "The git changes of web will be here.")
+	r.Has("Open a file from the folder on the left.", "README.md", "Changes")
 	r.Click("Close Editor")
-	r.Hasnt("The files of web will be here.")
+	r.Hasnt("Open a file from the folder on the left.")
+}
+
+// A tab takes the keyboard as it comes on screen, and never back from where
+// the user puts it next.
+func TestFocusStaysWhereTheUserPutsIt(t *testing.T) {
+	r := New(t)
+	r.Go("web")
+	if !r.Focused("Terminal") {
+		t.Fatal("the terminal didn't get the keyboard")
+	}
+	if err := r.Focus("Peers"); err != nil {
+		t.Fatal(err)
+	}
+	r.Settle()
+	if !r.Focused("Peers") {
+		t.Error("the terminal took the keyboard back")
+	}
 }
 
 // The app's keys come before a terminal's program, on each platform; the

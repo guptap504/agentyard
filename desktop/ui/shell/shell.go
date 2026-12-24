@@ -115,14 +115,23 @@ func (sh *Shell) main() {
 		}
 	})
 	focus := func(t tab) {
-		// After the frame that shows it; not from under a dialog.
+		// After the frame that shows it, once: AfterFrame runs after every
+		// frame, and later ones would take the keyboard back from where the
+		// user put it. Not from under a dialog.
+		done := false
 		ui.AfterFrame(func() {
+			if done {
+				return
+			}
 			if c := a.Window(); c == nil || c.FocusInOverlay() || t != ui.Untrack(shown) {
+				done = true
 				return
 			}
 			if term := sh.terms[t]; term != nil {
+				done = true
 				term.Focus()
 			} else if p := a.PaneOf(t.pane); t.pane != "" && p != nil && p.Focus != nil {
+				done = true
 				p.Focus(t.agent)
 			}
 		})

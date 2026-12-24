@@ -105,8 +105,9 @@ const guestBinary = GuestMount + "/agentyard"
 
 // Smolfile renders the build machine's Smolfile. buildDir holds init.sh;
 // it's mounted by absolute path, because a relative Smolfile volume
-// resolves against the caller's CWD (P5). cpus and memory are left to
-// smolvm: they're create-time settings of each instance.
+// resolves against the caller's CWD (P5). cpus are left
+// to smolvm and memory is the create's (buildMemory): both are settings of
+// each instance, not of the template.
 func (s *Spec) Smolfile(buildDir string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# agentyard template %s: toolchain only, no secrets, no logins.\n", s.TemplateHash())

@@ -49,9 +49,9 @@ func newAgyHarness(t *testing.T, blockedAt string, opts ...option) *harness {
 			h.mu.Unlock()
 			last := l.Argv[len(l.Argv)-1]
 			h.clk.AfterFunc(800*time.Millisecond, func() {
-				if blockedAt == "flash" { // 1.6.x: blocked/auth, then idle 7 ms later
+				if blockedAt == "flash" { // 1.6.x: blocked/auth, then idle once its login is renewed
 					h.rex.StatusOf(c.block, "antigravity", "blocked", "auth", "")
-					h.clk.AfterFunc(7*time.Millisecond, func() { h.rex.StatusOf(c.block, "antigravity", "idle", "", "") })
+					h.clk.AfterFunc(2*time.Second, func() { h.rex.StatusOf(c.block, "antigravity", "idle", "", "") })
 					return
 				}
 				if blockedAt != "" {
@@ -156,12 +156,18 @@ func TestAgySignInScreen(t *testing.T) {
 	}
 }
 
-// agy 1.6 shows blocked/auth for a few milliseconds at every start before
-// idle: that's no sign-in screen, and the agent is never reported blocked.
+// agy 1.6 shows blocked/auth at every start before idle, for as
+// long as renewing its login takes: that's no sign-in screen, and the agent is never reported blocked.
 func TestAgyStartFlashIsNotBlocked(t *testing.T) {
 	var log eventLog
 	h := newAgyHarness(t, "flash", withEvents(&log))
-	h.up("frontend")
+	if err := h.b.Up("frontend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(6 * time.Second)
+	if st := h.state("frontend"); st != state.Idle {
+		t.Fatalf("frontend %s", st)
+	}
 	for _, e := range log.take("frontend") {
 		if e.Status == progress.Fail || strings.Contains(e.Msg, "sign-in") || strings.Contains(e.Msg, "blocked") {
 			t.Errorf("start flash reported: %s %s %q", e.Step, e.Status, e.Msg)

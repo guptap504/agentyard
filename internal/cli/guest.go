@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/guest"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/relay"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/userns"
@@ -138,7 +139,7 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		rw := relay.Stdio{Reader: in, WriteCloser: nopWriteCloser{env.Stdout}, OnClose: in.Close}
 		run := func() error { return relay.Guest(ctx, rw, sock, fmt.Sprintf("127.0.0.1:%d", port), nil) }
 		if portsOnly {
-			run = func() error { return relay.GuestPorts(ctx, rw, nil) }
+			run = func() error { return relay.GuestPorts(ctx, rw, harness.GuestAnswerAddr, nil) }
 		}
 		if err := run(); err != nil {
 			fmt.Fprintf(env.Stderr, "agentyard guest relay: %v\n", err)

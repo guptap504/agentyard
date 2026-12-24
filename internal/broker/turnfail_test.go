@@ -1,0 +1,127 @@
+package broker
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	hn "github.com/guptap504/agentyard/internal/harness"
+	_ "github.com/guptap504/agentyard/internal/harness/all"
+	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/wire"
+)
+
+// refusedTurns is what each harness says when its service refuses a turn:
+// its hook's event and input, and what its window says then.
+var refusedTurns = map[string][]struct{ event, input, status string }{
+	"claude":   {{"StopFailure", `{"error":"$WHY"}`, "idle"}},
+	"copilot":  {{"errorOccurred", `{"error":{"message":"$WHY","name":"Error"}}`, "error"}, {"agentStop", `{"stopReason":"error","error":{"message":"$WHY"}}`, "error"}},
+	"opencode": {{"session.execution.failed", `{"error":"$WHY"}`, "idle"}},
+	"pi":       {{"agent_settled", `{"outcome":"error","error":"$WHY"}`, "idle"}},
+	"codex":    {{"PostModelRequest", `{"session_id":"s","thread_id":"s","status":"failed","error":"$WHY"}`, "idle"}},
+	"agy":      {{"Stop", `{"terminationReason":"ERROR","error":"$WHY"}`, "idle"}},
+}
+
+// A task whose turn the harness's service refuses (no quota or money, a
+// rate limit, a login it won't take) ends as failed with the harness's own
+// reason, for every harness; it doesn't stay open.
+func TestRefusedTurnFailsItsTask(t *testing.T) {
+	for _, name := range hn.Names() {
+		a, _ := hn.Get(name)
+		cases := refusedTurns[name]
+		if len(cases) == 0 {
+			t.Errorf("%s: no refused turn is known: add what it says", name)
+		}
+		for _, why := range []string{"401 the login was refused", "402 You have no quota", "429 usage limit reached"} {
+			for _, c := range cases {
+				t.Run(name+"/"+c.event+"/"+why[:3], func(t *testing.T) {
+					var log eventLog
+					h := newHarness(t, withEvents(&log))
+					h.up("frontend")
+					cl := h.up("backend")
+					id := sendNoWait(h, "frontend", "backend", "do it")
+					h.advance(2 * time.Second)
+					ev, input, evs := a.Events().Translate(c.event, json.RawMessage(strings.ReplaceAll(c.input, "$WHY", why)))
+					if _, err := h.b.Hook("backend", wire.HookParams{Event: ev, Input: input, Events: evs}, h.clk.Now()); err != nil {
+						t.Fatal(err)
+					}
+					h.rex.Status(cl.block, c.status, "")
+					h.advance(time.Second)
+					if tk := h.mustCall("frontend", wire.MethodGetTask, map[string]any{"task_id": id}); tk["status"] == wire.TaskFailed {
+						t.Errorf("failed at once, with no time for a retry: %v", tk)
+					}
+					h.advance(5 * time.Second)
+					tk := h.mustCall("frontend", wire.MethodGetTask, map[string]any{"task_id": id})
+					if e, _ := tk["error"].(string); tk["status"] != wire.TaskFailed || !strings.Contains(e, why) {
+						t.Errorf("task = %v", tk)
+					}
+				})
+			}
+		}
+	}
+}
+
+// A harness that goes on by itself after an error keeps its task.
+func TestRetriedTurnKeepsItsTask(t *testing.T) {
+	h := newHarness(t)
+	h.up("frontend")
+	c := h.up("backend")
+	id := sendNoWait(h, "frontend", "backend", "do it")
+	h.advance(2 * time.Second)
+	h.rex.Status(c.block, "error", "")
+	h.advance(2 * time.Second)
+	h.rex.Status(c.block, "working", "")
+	h.advance(10 * time.Second)
+	if tk := h.mustCall("frontend", wire.MethodGetTask, map[string]any{"task_id": id}); tk["status"] == wire.TaskFailed {
+		t.Errorf("task = %v", tk)
+	}
+}
+
+// A blocking sender hears of the refusal at once.
+func TestRefusedTurnAnswersAWaitingSender(t *testing.T) {
+	h := newHarness(t)
+	h.up("frontend")
+	c := h.up("backend")
+	p := h.callAsync("frontend", wire.MethodSendTask, map[string]any{"peer": "backend", "message": "do it", "wait": true})
+	p.waitStarted(t)
+	h.advance(3 * time.Second)
+	h.hookAt("backend", "StopFailure", map[string]any{"error": "rate_limit"})
+	h.rex.Status(c.block, "idle", "")
+	h.advance(5 * time.Second)
+	if res := p.result(t); res["status"] != wire.TaskFailed || !strings.Contains(res["error"].(string), "rate_limit") {
+		t.Errorf("the sender got %v", res)
+	}
+}
+
+// Only the VM of an agent whose harness has a credential to answer with
+// gets the daemon's answers: not another agent's, not one that signs in
+// itself, not one outside a VM.
+func TestAnsweredCredential(t *testing.T) {
+	h := newHarness(t, withMesh(`
+projects:
+  key:   { path: $ROOT/frontend, harness: copilot, isolation: vm, auth: { copilot: { api_key: "env:K" } } }
+  login: { path: $ROOT/backend, harness: copilot, isolation: vm, auth: { copilot: { mode: login } } }
+  other: { path: $ROOT/infra, harness: claude, isolation: vm, auth: { claude: { api_key: "env:K" } } }
+  bare:  { path: $ROOT, harness: copilot, isolation: none, auth: { copilot: { api_key: "env:K" } } }
+`))
+	vm := func(name string) string {
+		s, err := spec.Resolve(h.mesh, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.VMName()
+	}
+	name, file, ok := h.b.AnsweredCredential(vm("key"))
+	if !ok || name != "copilot" || !strings.HasPrefix(file, h.dir) || !strings.Contains(file, "key") {
+		t.Errorf("key: %s %s %v", name, file, ok)
+	}
+	for _, n := range []string{"login", "other", "bare"} {
+		if _, file, ok := h.b.AnsweredCredential(vm(n)); ok {
+			t.Errorf("%s is answered for, with %s", n, file)
+		}
+	}
+	if _, _, ok := h.b.AnsweredCredential("nobody-agent"); ok {
+		t.Error("a VM of no agent is answered for")
+	}
+}

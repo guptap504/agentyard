@@ -21,8 +21,13 @@
 //     for a forward the user opens, without a published port.
 //
 // A smolvm VM has its socket, egress and published ports from smolvm
-// itself, so its relay carries only ports and port <n> (GuestPorts, over
-// `smolvm machine exec -i`).
+// itself, so its relay carries only ports, port <n> and answer (GuestPorts,
+// over `smolvm machine exec -i`):
+//
+//   - answer: a request to harness.GuestAnswerURL, on the guest's loopback,
+//     which the daemon answers for a harness whose service the VM can't
+//     reach itself (harness.Auth.GuestAnswers). An agent with none gets a
+//     closed connection.
 //
 // Each stream starts with one line naming what it is for.
 package relay
@@ -54,6 +59,7 @@ const (
 	KindPort   = "port"
 	KindSSH    = "ssh"
 	KindPorts  = "ports"
+	KindAnswer = "answer"
 )
 
 // portsEvery is how often the guest looks at what listens (a scan of
@@ -118,14 +124,40 @@ func Guest(ctx context.Context, rw io.ReadWriteCloser, sock, proxy string, log *
 	return serveGuest(ctx, sess, log)
 }
 
-// GuestPorts is a VM's end of its relay: only what listens inside, and
-// the host's connections to it.
-func GuestPorts(ctx context.Context, rw io.ReadWriteCloser, log *slog.Logger) error {
+// answerEvery is how often GuestPorts tries again for its answer address,
+// while another process (the relay it replaces, ending) holds it.
+var answerEvery = 200 * time.Millisecond
+
+// GuestPorts is a VM's end of its relay: what listens inside, the host's
+// connections to it, and what the daemon answers itself, on answer (an
+// address on loopback).
+func GuestPorts(ctx context.Context, rw io.ReadWriteCloser, answer string, log *slog.Logger) error {
 	sess, err := yamux.Client(rw, config(log))
 	if err != nil {
 		return err
 	}
 	defer sess.Close()
+	ln, err := net.Listen("tcp", answer)
+	if err == nil {
+		defer ln.Close()
+		go forward(ln, sess, KindAnswer)
+	} else {
+		// The ports news doesn't wait for it.
+		go func() {
+			for {
+				select {
+				case <-sess.CloseChan():
+					return
+				case <-time.After(answerEvery):
+				}
+				if ln, err := net.Listen("tcp", answer); err == nil {
+					go func() { <-sess.CloseChan(); ln.Close() }()
+					forward(ln, sess, KindAnswer)
+					return
+				}
+			}
+		}()
+	}
 	return serveGuest(ctx, sess, log)
 }
 
@@ -224,6 +256,12 @@ type Host struct {
 	// OnPorts takes the guest's news of what listens inside (nil: none
 	// wanted).
 	OnPorts func([]driver.ListenPort)
+	// Answer serves one connection to the guest's answer address (nil:
+	// this agent has none, and it's closed).
+	Answer func(net.Conn)
+	// Up is called when the guest's news stream opens: what the guest end
+	// listens on is listening by then.
+	Up func()
 	// Session is told how to dial a port inside once the session is up,
 	// and nil once it ends.
 	Session func(dial func(port int) (net.Conn, error))
@@ -319,8 +357,17 @@ func (h Host) Serve(ctx context.Context, rw io.ReadWriteCloser) error {
 				splice(st, c)
 			case KindEgress:
 				h.Egress(st)
+			case KindAnswer:
+				if h.Answer == nil {
+					st.Close()
+					return
+				}
+				h.Answer(st)
 			case KindPorts:
 				defer st.Close()
+				if h.Up != nil {
+					h.Up()
+				}
 				dec := json.NewDecoder(st)
 				for {
 					var ps []driver.ListenPort

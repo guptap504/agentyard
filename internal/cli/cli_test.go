@@ -406,6 +406,27 @@ func mustMesh(t *testing.T, f *fixture) *config.Mesh {
 	return m
 }
 
+// add --isolation none has no sandbox to describe: no template to build,
+// and the permissions the agent really has on the host.
+func TestAddUnisolated(t *testing.T) {
+	f := newFixture(t)
+	os.MkdirAll(filepath.Join(f.home, "code", "bare"), 0o755)
+	if code := f.run("add", "~/code/bare", "--isolation", "none"); code != 0 {
+		t.Fatal(f.err)
+	}
+	out := f.out.String()
+	s, err := spec.Resolve(mustMesh(t, f), "bare")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "permissions " + spec.HostPermissions(s) + ","; !strings.Contains(out, want) || strings.Contains(out, "permissions skip") {
+		t.Errorf("add output lacks %q:\n%s", want, out)
+	}
+	if !strings.Contains(out, "  sandbox   none (isolation: none): the agent runs as you") || strings.Contains(out, "template") {
+		t.Errorf("add output:\n%s", out)
+	}
+}
+
 // add with no repo spec says so, and names the next command.
 func TestAddNoSpec(t *testing.T) {
 	f := newFixture(t)

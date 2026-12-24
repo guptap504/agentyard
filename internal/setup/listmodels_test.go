@@ -54,3 +54,19 @@ func TestListModels(t *testing.T) {
 		t.Errorf("%s's known models, without its default: %+v %v", def, ms, err)
 	}
 }
+
+// A harness that neither lists its models nor has any agentyard knows of
+// is an error that says so, not an empty list "from" it.
+func TestListModelsNone(t *testing.T) {
+	for _, name := range harness.Names() {
+		a, _ := harness.Get(name)
+		in := a.Info()
+		if in.ListModels != nil {
+			continue
+		}
+		ms, err := ListModels(context.Background(), Options{Home: t.TempDir(), User: t.TempDir()}, name)
+		if known := slices.ContainsFunc(in.Models, func(m harness.Model) bool { return m.ID != "" }); known != (len(ms) > 0) || known != (err == nil) {
+			t.Errorf("%s: %v %v", name, ms, err)
+		}
+	}
+}

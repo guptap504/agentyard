@@ -38,6 +38,16 @@ func (f *fakeCreds) Ensure(context.Context, *spec.Spec, *spec.Plan) error { f.n+
 
 func setup(t *testing.T, mesh, repoSpec string) (*spec.Spec, *spec.Plan, string) {
 	t.Helper()
+	s, home := resolve(t, mesh, repoSpec)
+	p, err := spec.PlanSpawn(s, spec.Env{Dir: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, p, home
+}
+
+func resolve(t *testing.T, mesh, repoSpec string) (*spec.Spec, string) {
+	t.Helper()
 	home, proj := t.TempDir(), t.TempDir()
 	if repoSpec != "" {
 		os.WriteFile(filepath.Join(proj, config.SpecFileName), []byte(repoSpec), 0o644)
@@ -50,11 +60,7 @@ func setup(t *testing.T, mesh, repoSpec string) (*spec.Spec, *spec.Plan, string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := spec.PlanSpawn(s, spec.Env{Dir: home})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s, p, home
+	return s, home
 }
 
 func readJSON(t *testing.T, path string) map[string]any {
@@ -386,6 +392,48 @@ func TestUnisolatedKeyNeedsNoApproval(t *testing.T) {
 	for _, f := range c.Files {
 		if strings.Contains(f.Content, "apiKeyHelper") {
 			t.Errorf("a sign-in got a key helper: %s", f.Content)
+		}
+	}
+}
+
+// agentyard's a2a tools don't ask in any mode: an agent whose Claude asks
+// before shell commands still replies to a task unattended. Its tools that
+// run something (agentyard_open_tab) aren't among them, nor is the rest of
+// the server.
+func TestMessageToolsAllowed(t *testing.T) {
+	want := []string{"a2a_list_peers", "a2a_send_task", "a2a_get_task", "a2a_check_inbox", "a2a_reply", "a2a_cancel_task"}
+	for i := range want {
+		want[i] = "mcp__agentyard__" + want[i]
+	}
+	for _, c := range []struct {
+		mesh, repo, file string
+		want             []string
+	}{
+		{mesh: ", harness: claude, isolation: none", file: "host/settings.json", want: want},
+		{mesh: ", harness: claude, isolation: vm, permissions: default", file: "claude/settings.json", want: want},
+		{mesh: ", harness: claude, isolation: vm, permissions: { allow: [\"Bash(go test:*)\"] }", file: "claude/settings.json", want: append(slices.Clone(want), "Bash(go test:*)")},
+	} {
+		s, home := resolve(t, c.mesh, c.repo)
+		p, err := spec.PlanSpawn(s, spec.Env{Dir: home, HostExe: "/x/agentyard"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(s.StateDir(home), filepath.FromSlash(c.file))
+		i := slices.IndexFunc(p.Render, func(f spec.RenderedFile) bool { return f.Path == path })
+		if i < 0 {
+			t.Fatalf("%s: the plan renders no %s", c.mesh, path)
+		}
+		var st struct {
+			Permissions struct {
+				Mode  string   `json:"defaultMode"`
+				Allow []string `json:"allow"`
+			} `json:"permissions"`
+		}
+		if err := json.Unmarshal([]byte(p.Render[i].Content), &st); err != nil {
+			t.Fatal(err)
+		}
+		if st.Permissions.Mode != "default" || !slices.Equal(st.Permissions.Allow, c.want) {
+			t.Errorf("%s: %+v", c.mesh, st.Permissions)
 		}
 	}
 }

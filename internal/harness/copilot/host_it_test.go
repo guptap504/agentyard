@@ -490,10 +490,7 @@ func newFront(t *testing.T, model string) *front {
 	cert, _ := x509.ParseCertificate(der)
 	f := &front{pool: x509.NewCertPool()}
 	f.pool.AddCert(cert)
-	mu, _ := url.Parse(model)
-	toModel := httputil.NewSingleHostReverseProxy(mu)
-	dec, _ := zstd.NewReader(nil)
-	t.Cleanup(dec.Close)
+	api := copilotAPI(model)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.Host)
 		if err != nil {
@@ -514,9 +511,34 @@ func newFront(t *testing.T, model string) *front {
 			js(map[string]any{"customizations": []any{}})
 		case host == copilot.GitHubAPI:
 			http.NotFound(w, r)
+		default:
+			api.ServeHTTP(w, r)
+		}
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	f.addr = srv.Listener.Addr().String()
+	f.client = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: f.pool},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, f.addr)
+		}}}
+	return f
+}
+
+// copilotAPI is the Copilot API's stand-in: the mock model at model for
+// chats (Copilot's zstd bodies unpacked), and its catalog.
+func copilotAPI(model string) http.Handler {
+	mu, _ := url.Parse(model)
+	toModel := httputil.NewSingleHostReverseProxy(mu)
+	dec, _ := zstd.NewReader(nil)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		js := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
+		switch p := r.URL.Path; {
 		case strings.HasSuffix(p, "/chat/completions"):
-			body, _ := io.ReadAll(r.Body)
-			if r.Header.Get("Content-Encoding") == "zstd" {
+			body, err := io.ReadAll(r.Body)
+			if err == nil && r.Header.Get("Content-Encoding") == "zstd" {
 				if body, err = dec.DecodeAll(body, nil); err != nil {
 					http.Error(w, "bad zstd", http.StatusBadRequest)
 					return
@@ -536,17 +558,7 @@ func newFront(t *testing.T, model string) *front {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
-	srv.StartTLS()
-	t.Cleanup(srv.Close)
-	f.addr = srv.Listener.Addr().String()
-	f.client = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: f.pool},
-		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, f.addr)
-		}}}
-	return f
+	})
 }
 
 // account is copilot_internal/user's answer for an individual plan (the

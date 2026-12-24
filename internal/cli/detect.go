@@ -171,6 +171,9 @@ func (tp toolPlan) entry(name, by string) config.Entry {
 	return e
 }
 
+// found reports whether detection found any toolchain.
+func (tp toolPlan) found() bool { return len(tp.Proposal.Findings) > 0 || len(tp.Covered) > 0 }
+
 // write prints the plan as indented "key  value" lines (line is add's
 // line printer).
 func (tp toolPlan) write(line func(key, value string), name string) {
@@ -178,7 +181,7 @@ func (tp toolPlan) write(line func(key, value string), name string) {
 	case tp.Skipped != "":
 		line("toolchain", tp.Skipped+": detection skipped")
 		return
-	case len(tp.Proposal.Findings) == 0 && len(tp.Covered) == 0:
+	case !tp.found():
 		line("toolchain", "none detected: the template has git, curl, ripgrep, jq, vim, make, a C compiler and python3 (add toolchain init for more)")
 		return
 	}

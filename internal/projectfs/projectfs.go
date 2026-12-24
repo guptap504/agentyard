@@ -188,6 +188,9 @@ func (f *FS) resolve(rel string) (real, shown string, err error) {
 		return "", "", err
 	}
 	shown = path.Join(parts...)
+	if parts, err = f.onDisk(parts); err != nil {
+		return "", "", err
+	}
 	full := filepath.Join(append([]string{f.root}, parts...)...)
 	// The deepest part that exists, resolved; the rest is appended as is
 	// (it doesn't exist, so it holds no symlink).
@@ -218,6 +221,47 @@ func (f *FS) resolve(rel string) (real, shown string, err error) {
 		return "", "", err
 	}
 	return out, shown, nil
+}
+
+// onDisk puts back names that aren't UTF-8 (Linux has them): JSON has no such
+// bytes, so the app was given U+FFFD for each. Two that look the same are
+// refused, so neither is taken for the other.
+func (f *FS) onDisk(parts []string) ([]string, error) {
+	at := f.root
+	for i, p := range parts {
+		if strings.ContainsRune(p, utf8.RuneError) {
+			if _, err := os.Lstat(filepath.Join(at, p)); err != nil {
+				in, err := filepath.EvalSymlinks(at)
+				if err != nil || !within(f.root, in) {
+					return parts, nil // what follows says it
+				}
+				des, err := os.ReadDir(in)
+				if err != nil {
+					return parts, nil
+				}
+				found := shownAs(des, p)
+				if len(found) > 1 {
+					return nil, fmt.Errorf("%d names show as %s: they aren't UTF-8. Use a terminal for them", len(found), path.Join(parts[:i+1]...))
+				}
+				if len(found) == 1 {
+					parts = slices.Clone(parts)
+					parts[i] = found[0]
+				}
+			}
+		}
+		at = filepath.Join(at, parts[i])
+	}
+	return parts, nil
+}
+
+// shownAs are the names that aren't UTF-8 which JSON makes name of.
+func shownAs[E interface{ Name() string }](des []E, name string) (out []string) {
+	for _, de := range des {
+		if n := de.Name(); !utf8.ValidString(n) && string([]rune(n)) == name {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // unwrapPath is an fs error without the path (which may be outside).

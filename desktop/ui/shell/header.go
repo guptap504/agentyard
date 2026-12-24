@@ -246,6 +246,11 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts) ui.Element {
 	el := tabs.Tab().Group().Label(title).Style(tabLook, s.Position(s.Relative))
 	if !own {
 		el.Style(s.PaddingRight(6))
+		el.OnPointer(func(e ui.PointerEvent) {
+			if e.Kind == ui.PointerRelease && e.Button == 2 { // a middle click, as in a browser
+				a.CloseTab(addr, t)
+			}
+		})
 	}
 	el.Children(func() {
 		ic := icon.Shell

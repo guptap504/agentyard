@@ -135,6 +135,14 @@ body,
     height: 100%;
     overflow: hidden;
 }
+/* macOS: the window's backdrop is frosted, in the sidebar material
+   (main.go). The desktop sidebar, and the page behind it, let it show;
+   the main pane (bg-background) and the narrow window's sidebar sheet,
+   which lies over the terminal, stay opaque. */
+html[data-platform="mac"] body,
+html[data-platform="mac"] [data-slot="sidebar-inner"] {
+    background-color: transparent;
+}
 body {
     -webkit-user-select: none;
     user-select: none;

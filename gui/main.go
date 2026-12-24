@@ -62,6 +62,13 @@ func main() {
 			InvisibleTitleBarHeight: 38,
 			TitleBar:                application.MacTitleBarHiddenInset,
 			Appearance:              macAppearance(theme),
+			// A frosted sidebar, as native apps have: the window's backdrop
+			// is the sidebar material, and the page lets it show behind the
+			// sidebar only (index.css, data-platform="mac"); the main pane
+			// paints its own background. The frost follows the appearance
+			// SetTheme gives the window.
+			Backdrop:            application.MacBackdropTranslucent,
+			TranslucentMaterial: application.NSVisualEffectMaterialSidebar,
 		},
 	})
 	watchTitleBar(win)

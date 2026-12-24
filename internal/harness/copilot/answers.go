@@ -27,6 +27,35 @@ var hopHeaders = []string{"Connection", "Keep-Alive", "Proxy-Authenticate", "Pro
 // Copilot agent's requests reach with the real token (Answers).
 var Paths = []string{"/copilot_internal", "/copilot"}
 
+// GuestPaths are the paths of api.github.com Copilot reads about the
+// account and its policies (1.0.129), each a GET. A VM's agent reaches
+// these and no others with the real token: copilot_internal also has
+// paths that change the account (a sign-up) or answer with a credential.
+var GuestPaths = []string{
+	"/copilot_internal/user",
+	"/copilot_internal/managed_settings",
+	"/copilot_internal/team_customizations",
+	"/copilot_internal/content_exclusion",
+	"/copilot/mcp_registry",
+}
+
+func guestAnswers() []harness.Answer {
+	var out []harness.Answer
+	for _, p := range GuestPaths {
+		out = append(out, harness.Answer{Host: GitHubAPI, Path: p, Serve: serveGuest})
+	}
+	return out
+}
+
+// serveGuest is ServeGitHub for reads alone.
+func serveGuest(w http.ResponseWriter, r *http.Request, secret []byte, client *http.Client) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "agentyard: only GET here", http.StatusMethodNotAllowed)
+		return
+	}
+	ServeGitHub(w, r, secret, client)
+}
+
 // ServeGitHub passes a request the agent's Copilot made, with its
 // placeholder, to AnswerHost under one of Paths on to api.github.com, as
 // it is (any method, its headers and body) but with the real token, and

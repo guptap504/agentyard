@@ -245,8 +245,8 @@ func (Adapter) Status() harness.Status {
 		OSCApp:        "antigravity",
 		ReadyByStatus: true,
 		BlocksAlone:   true,
-		StartFlash:    1500 * time.Millisecond, // 1.6.x: blocked/auth about 7 ms before idle, at every start with an API key
-		Process:       "antigravity",           // the template's agy wrapper execs /opt/agy/antigravity
+		StartFlash:    6 * time.Second, // 1.6.x: blocked/auth before idle, about 7 ms with an API key and 1 to 3 s while it renews a Google login
+		Process:       "antigravity",   // the template's agy wrapper execs /opt/agy/antigravity
 		Text: harness.StatusText{
 			WaitingFor:      "its first status",
 			FirstRun:        "agy is up but waiting for you: on this account it's usually its sign-in or first-run screens, answered once in its window",

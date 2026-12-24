@@ -261,13 +261,15 @@ func addedSummary(env Env, name, dir string, tp *toolPlan, wrote bool, peered []
 			s, _ = spec.Hold(m, s, nil, s.Isolation == config.IsolationNone || unisolated(env))
 		}
 	}
+	// No sandbox: this agent's own setting, or the machine has none.
+	none := unisolated(env) || s != nil && s.Isolation == spec.IsolationNone
 	if s != nil {
 		model := "the harness's default model"
 		if s.Model != "" {
 			model = "model " + s.Model
 		}
 		perm := s.Permissions.Mode
-		if unisolated(env) {
+		if none {
 			perm = spec.HostPermissions(s)
 		}
 		if perm == config.PermAllow {
@@ -275,7 +277,9 @@ func addedSummary(env Env, name, dir string, tp *toolPlan, wrote bool, peered []
 		}
 		line("agent", fmt.Sprintf("%s, %s, permissions %s, lifecycle %s", s.Harness, model, perm, s.Lifecycle))
 	}
-	if tp != nil {
+	if tp != nil && none && tp.Skipped == "" && !tp.found() {
+		line("toolchain", "none detected: the agent has this machine's own tools")
+	} else if tp != nil {
 		tp.write(line, name)
 		file := short(config.MeshFile(env.dir()))
 		switch {
@@ -303,7 +307,9 @@ func addedSummary(env Env, name, dir string, tp *toolPlan, wrote bool, peered []
 	if !inGitRepo(dir) {
 		line("git", paint("\x1b[33m", "not a git repository: checkpoints, rollback and land need git (run git init in it to enable them)"))
 	}
-	if s != nil && unisolated(env) {
+	if s != nil && s.Isolation == spec.IsolationNone {
+		line("sandbox", paint("\x1b[33m", "none (isolation: none): the agent runs as you, with this machine's tools, and can read and change everything your account can"))
+	} else if s != nil && none {
 		line("sandbox", paint("\x1b[33m", "none on this machine: the agent runs as you, with this machine's tools, and can read and change everything your account can (agentyard setup --check says why)"))
 	} else if s != nil {
 		cost := "about a minute"

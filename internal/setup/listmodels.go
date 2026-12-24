@@ -34,6 +34,9 @@ func ListModels(ctx context.Context, o Options, name string) ([]harness.Model, e
 				ms = append(ms, m)
 			}
 		}
+		if len(ms) == 0 {
+			return nil, fmt.Errorf("%s has no command that lists its models: pick one in its own window once it runs, or type a model ID", in.Label)
+		}
 		return ms, nil
 	}
 	bin, err := HostBinary(o, name)

@@ -183,6 +183,67 @@ func TestASecondGuestLeavesTheSocket(t *testing.T) {
 	}
 }
 
+// What a harness in a VM asks of its own loopback reaches the daemon
+// through the relay; with nobody to answer on the host, it's closed.
+func TestRelayAnswers(t *testing.T) {
+	old := watchPorts
+	watched := make(chan struct{}, 2)
+	watchPorts = func(ctx context.Context, _ time.Duration, _ int, _ func([]driver.ListenPort)) error {
+		<-ctx.Done()
+		watched <- struct{}{}
+		return ctx.Err()
+	}
+	run := func(answer func(net.Conn)) (addr string, up chan struct{}, stop func()) {
+		ctx, cancel := context.WithCancel(t.Context())
+		addr = fmt.Sprintf("127.0.0.1:%d", freePort(t))
+		up = make(chan struct{})
+		a, b := net.Pipe()
+		done := make(chan struct{}, 2)
+		go func() { GuestPorts(ctx, a, addr, nil); done <- struct{}{} }()
+		h := Host{Answer: answer, Up: func() { close(up) }, OnPorts: func([]driver.ListenPort) {}}
+		go func() { h.Serve(ctx, b); done <- struct{}{} }()
+		return addr, up, func() { cancel(); a.Close(); b.Close(); <-done; <-done }
+	}
+	addr, up, stop := run(func(c net.Conn) {
+		defer c.Close()
+		l, _ := bufio.NewReader(c).ReadString('\n')
+		io.WriteString(c, "daemon: "+l)
+	})
+	select {
+	case <-up:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the relay never said it's up")
+	}
+	// Up means it listens: no retry here.
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatalf("up, but not listening: %v", err)
+	}
+	c.Close()
+	if got := ask(t, "tcp", addr, "GET /x"); got != "daemon: GET /x\n" {
+		t.Errorf("answer: %q", got)
+	}
+	stop()
+	addr, _, stop = run(nil)
+	c = nil
+	for i := 0; c == nil && i < 100; i++ {
+		time.Sleep(20 * time.Millisecond)
+		c, _ = net.Dial("tcp", addr)
+	}
+	if c == nil {
+		t.Fatal("not listening")
+	}
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	if b, err := io.ReadAll(c); len(b) != 0 || err != nil && strings.Contains(err.Error(), "timeout") {
+		t.Errorf("nobody answers, but got %q %v", b, err)
+	}
+	c.Close()
+	stop()
+	<-watched
+	<-watched
+	watchPorts = old
+}
+
 // A VM's relay (GuestPorts) carries only the guest's news of what listens
 // inside, as it changes, and the host's own connections to any of those
 // ports: a real TCP server "in the sandbox", dialled with no published
@@ -213,7 +274,7 @@ func TestRelayPorts(t *testing.T) {
 	ctx := t.Context()
 	a, b := net.Pipe()
 	guestDone := make(chan struct{})
-	go func() { GuestPorts(ctx, a, nil); close(guestDone) }()
+	go func() { GuestPorts(ctx, a, "127.0.0.1:0", nil); close(guestDone) }()
 	got := make(chan []driver.ListenPort, 4)
 	dials := make(chan func(int) (net.Conn, error), 4)
 	h := Host{OnPorts: func(ps []driver.ListenPort) { got <- ps }, Session: func(d func(int) (net.Conn, error)) { dials <- d }}

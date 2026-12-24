@@ -99,8 +99,10 @@ func (Adapter) Auth() harness.Auth {
 		SwapHosts: append(append([]string{}, APIHosts...), AnswerHost),
 		Pick:      AuthMode,
 		// Copilot's paths of GitHub's API, passed through (ServeGitHub).
-		Answers:  answers(),
-		Endpoint: checkEndpoint,
+		Answers: answers(),
+		// What a VM's Copilot reads there, and only that.
+		GuestAnswers: guestAnswers(),
+		Endpoint:     checkEndpoint,
 		Host: &harness.HostLogin{
 			Token:    TokenFile,
 			Keychain: harness.Keychain{Service: KeychainService},

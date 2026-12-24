@@ -222,6 +222,9 @@ func loginState(stateDir string) loginKind {
 //	PreToolUse         → ToolStart
 //	PostToolUse        → ToolEnd (none fires for a failed or timed-out MCP call)
 //	PermissionRequest  → PermissionAsked (an approval dialog is up)
+//	PostModelRequest   → RequestFailed with its error, when it failed (one
+//	                     per attempt; a turn Codex gives up on fires no
+//	                     Stop, and its title goes idle)
 //	Stop               → TurnEnd (idle)
 //	Interrupt          → Interrupted (Esc; no Stop follows)
 //	SessionEnd         → SessionEnd
@@ -244,6 +247,10 @@ type hookInput struct {
 	Reason    string `json:"reason"`
 	Prompt    string `json:"prompt"`
 	ToolName  string `json:"tool_name"`
+	// PostModelRequest's: ThreadID differs from SessionID in a subagent.
+	ThreadID string `json:"thread_id"`
+	Status   string `json:"status"`
+	Error    string `json:"error"`
 }
 
 // userExits are SessionEnd reasons that mean the user quit.
@@ -276,6 +283,14 @@ func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []ha
 		ev.Kind = harness.ToolEnd
 	case "PermissionRequest":
 		ev.Kind = harness.PermissionAsked
+	case "PostModelRequest":
+		ev.Subagent = in.ThreadID != "" && in.SessionID != "" && in.ThreadID != in.SessionID
+		if in.Status == "failed" {
+			ev.Kind, ev.Error = harness.RequestFailed, in.Error
+			if ev.Error == "" {
+				ev.Error = "a model request failed"
+			}
+		}
 	case "Stop":
 		ev.Kind = harness.TurnEnd
 	case "Interrupt":

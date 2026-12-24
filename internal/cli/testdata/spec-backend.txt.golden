@@ -44,7 +44,8 @@ spawn plan (what starting this agent from stopped would run)
      write ~/.agentyard/templates/build/d96ec92137f0/init.sh  (toolchain install: base packages, spec init, MCP packages (claude 2.1.351 is a layer))
      $ smolvm machine create \
          --name agentyard-build-d96ec92137f0 \
-         --smolfile $HOME/.agentyard/templates/build/d96ec92137f0/Smolfile
+         --smolfile $HOME/.agentyard/templates/build/d96ec92137f0/Smolfile \
+         --mem 4096
      $ smolvm machine start --name agentyard-build-d96ec92137f0
      $ smolvm machine stop --name agentyard-build-d96ec92137f0
      $ smolvm machine update --name agentyard-build-d96ec92137f0 --no-net
@@ -59,6 +60,7 @@ spawn plan (what starting this agent from stopped would run)
          --from $HOME/.agentyard/templates/d96ec92137f0.smolmachine \
          -u root \
          -v $HOME/.agentyard/layers/.fill-claude-2.1.351-arm64-b122f105:/out \
+         --mem 4096 \
          -v $HOME/.agentyard/layers:/opt/layers:ro \
          --allow-host claude.ai \
          --allow-host downloads.claude.ai

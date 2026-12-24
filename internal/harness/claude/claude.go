@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 func init() { harness.Register(Adapter{}) }
@@ -114,7 +115,7 @@ func (Adapter) Info() harness.Info {
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
 		Permissions: harness.PermissionText{
-			Default: "Claude Code's default mode: it asks before a shell command or a file edit; reads don't ask",
+			Default: "Claude Code's default mode: it asks before a shell command or a file edit; reads and agentyard's messages to other agents don't ask",
 			Allow:   "the default mode, with the allow list as permissions.allow: those run without asking",
 			Skip:    "bypassPermissions: it asks for nothing",
 		},
@@ -470,9 +471,24 @@ func settingsWith(in harness.Input, exe string, env map[string]string) (string, 
 		// default answer is "No, exit", comes up before SessionStart.
 		settings["skipDangerousModePermissionPrompt"] = true
 	case harness.PermAllow:
-		perms["allow"] = in.Permissions.Allow
+		perms["allow"] = append(messageTools(in.Agentyard.Name), in.Permissions.Allow...)
+	default:
+		perms["allow"] = messageTools(in.Agentyard.Name)
 	}
 	return marshal(settings)
+}
+
+// messageTools are agentyard's a2a tools as Claude's permission rules name
+// them. They're allowed in every mode, as the other harnesses' are: with
+// Claude's own default it asked before each one, so an agent given a task
+// sat waiting for a click before it could even reply. agentyard's other
+// tools still ask: agentyard_open_tab runs a command.
+func messageTools(server string) []string {
+	var out []string
+	for _, t := range []string{wire.MethodListPeers, wire.MethodSendTask, wire.MethodGetTask, wire.MethodCheckInbox, wire.MethodReply, wire.MethodCancelTask} {
+		out = append(out, "mcp__"+server+"__"+t)
+	}
+	return out
 }
 
 func hookCommand(exe, event string) string { return exe + " guest hook " + event }

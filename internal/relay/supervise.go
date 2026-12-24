@@ -29,6 +29,7 @@ type Supervisor struct {
 	// guest relay --proxy-port N`, as root.
 	Cmd func(ctx context.Context, cfg spec.Relay) *exec.Cmd
 	// Probe succeeds once the guest end listens (its socket answers).
+	// nil: it's up when its news stream opens (Host.Up).
 	Probe func(ctx context.Context, cfg spec.Relay) error
 	// Running reports whether the sandbox still runs.
 	Running func(ctx context.Context, name string) bool
@@ -39,7 +40,10 @@ type Supervisor struct {
 	// OnPorts takes a sandbox's news of what listens inside it, and none
 	// once its relay ends for good (it stopped). nil: not wanted.
 	OnPorts func(name string, ports []driver.ListenPort)
-	Log     *slog.Logger
+	// Answer serves a connection to a sandbox's answer address (nil: none
+	// is).
+	Answer func(name string, c net.Conn)
+	Log    *slog.Logger
 	// Ctx bounds the relays (the daemon's lifetime).
 	Ctx context.Context
 
@@ -81,6 +85,9 @@ func (s *Supervisor) Dial(ctx context.Context, name string, port int) (net.Conn,
 		}
 	}
 }
+
+// Done is closed once the relay has ended for good.
+func (p *Proc) Done() <-chan struct{} { return p.done }
 
 // Wait returns once the relay is up, or with why it isn't.
 func (p *Proc) Wait(ctx context.Context, name string, d time.Duration) error {
@@ -219,13 +226,19 @@ func (s *Supervisor) once(ctx context.Context, r *Proc, name string, cfg spec.Re
 	if s.OnPorts != nil {
 		h.OnPorts = func(ps []driver.ListenPort) { s.OnPorts(name, ps) }
 	}
+	if s.Answer != nil {
+		h.Answer = func(c net.Conn) { s.Answer(name, c) }
+	}
+	if s.Probe == nil {
+		h.Up = up
+	}
 	if cfg.SSHSocket != "" {
 		h.SSH = func() (net.Conn, error) { return net.Dial("unix", cfg.SSHSocket) }
 	}
 	served := make(chan error, 1)
 	go func() { served <- h.Serve(ctx, Stdio{Reader: stdout, WriteCloser: stdin}) }()
 	go func() {
-		for i := 0; i < 100 && ctx.Err() == nil; i++ {
+		for i := 0; s.Probe != nil && i < 100 && ctx.Err() == nil; i++ {
 			pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			err := s.Probe(pctx, cfg)
 			cancel()

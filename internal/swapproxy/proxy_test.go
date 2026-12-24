@@ -403,3 +403,59 @@ func TestServeConnAllowlist(t *testing.T) {
 		t.Error("an empty allowlist let a connection out")
 	}
 }
+
+// Each request's outcome is in the log (an error's at info), without its
+// query or credential: how a user sees what the proxy refused, or passed
+// back from upstream.
+func TestLogsOutcome(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(secret, []byte("real-logged-secret"), 0o600)
+	up, roots := upstream(t)
+	logs := &logBuf{}
+	p := startLog(t, t.Context(), t.TempDir(), up, roots, logs)
+	ph, err := p.BindRoutes("login", "", secret, []Route{{Host: acctHost, Paths: []string{"/ok"}}, {Host: wsHost}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := client(t, p, roots)
+	for path, want := range map[string]int{"/ok?q=private": 200, "/elsewhere": 403} {
+		req, _ := http.NewRequest("GET", "https://"+acctHost+path, nil)
+		req.Header.Set("Authorization", "Bearer "+ph)
+		res, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		if res.StatusCode != want {
+			t.Errorf("%s: %d, want %d", path, res.StatusCode, want)
+		}
+	}
+	ws, _, err := dialWS(t, c, "wss://"+wsHost+"/ws", http.Header{"Authorization": {"Bearer " + ph}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.CloseNow()
+	has := func(parts ...string) bool {
+		for _, l := range strings.Split(logs.String(), "\n") {
+			ok := strings.Contains(l, "swap proxy: request")
+			for _, p := range parts {
+				ok = ok && strings.Contains(l, p)
+			}
+			if ok {
+				return true
+			}
+		}
+		return false
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !has("path=/ws", "status=101") && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond) // logged once the socket ends
+	}
+	if !has("path=/ok", "status=200", "level=DEBUG") || !has("path=/elsewhere", "status=403", "level=INFO") || !has("path=/ws", "status=101") {
+		t.Errorf("log:\n%s", logs.String())
+	}
+	if l := logs.String(); strings.Contains(l, "real-logged") || strings.Contains(l, ph) || strings.Contains(l, "private") {
+		t.Errorf("the log holds what it shouldn't:\n%s", l)
+	}
+}

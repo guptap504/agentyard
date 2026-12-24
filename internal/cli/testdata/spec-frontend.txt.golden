@@ -47,7 +47,7 @@ spawn plan (what starting this agent from stopped would run)
          --smolfile $HOME/.agentyard/templates/build/f353c3eb5ebf/Smolfile
      $ smolvm machine start --name agentyard-build-f353c3eb5ebf
      $ smolvm machine stop --name agentyard-build-f353c3eb5ebf
-     $ smolvm machine update --name agentyard-build-f353c3eb5ebf --outbound-localhost-only
+     $ smolvm machine update --name agentyard-build-f353c3eb5ebf --no-net
      $ smolvm pack create \
          --from-vm agentyard-build-f353c3eb5ebf \
          -o $HOME/.agentyard/templates/f353c3eb5ebf

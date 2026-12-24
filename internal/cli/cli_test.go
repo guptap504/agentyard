@@ -23,6 +23,7 @@ import (
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/template"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -53,6 +54,9 @@ func newFixture(t *testing.T) *fixture {
 	copyFile(t, "testdata/backend.agentyard.yaml", filepath.Join(home, "code/backend/.agentyard.yaml"))
 	copyFile(t, "testdata/frontend.agentyard.yaml", filepath.Join(home, "code/frontend/.agentyard.yaml"))
 	copyFile(t, "testdata/mesh.yaml", filepath.Join(home, ".agentyard/mesh.yaml"))
+	// A command that reaches a real smolvm (one on PATH) works in a data
+	// dir of its own, never the user's.
+	t.Setenv("SMOLVM_DATA_DIR", filepath.Join(home, "smolvm"))
 	f := &fixture{home: home, out: &bytes.Buffer{}, err: &bytes.Buffer{}}
 	f.env = Env{
 		Stdout:   f.out,
@@ -565,6 +569,7 @@ func (f *fixture) seedCached(t *testing.T, s *spec.Spec) {
 	tpl := s.TemplatePath(dir)
 	os.MkdirAll(filepath.Dir(tpl), 0o755)
 	os.WriteFile(tpl, []byte("pack"), 0o644)
+	os.WriteFile(template.ClosedMark(tpl), []byte("no-net\n"), 0o644)
 	tools, err := s.ToolLayers()
 	if err != nil {
 		t.Fatal(err)

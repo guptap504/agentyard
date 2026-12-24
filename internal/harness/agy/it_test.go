@@ -387,9 +387,10 @@ func itAgyTemplate(t *testing.T, p spec.TemplatePlan, tarDir string) {
 	sm("machine", "start", "--name", build)
 	sm("machine", "exec", "--name", build, "-u", "root", "--", "sh", "-euc", script)
 	sm("machine", "stop", "--name", build)
-	sm("machine", "update", "--name", build, "--outbound-localhost-only")
+	sm("machine", "update", "--name", build, "--no-net")
 	os.MkdirAll(filepath.Dir(p.Path), 0o700)
 	sm("pack", "create", "--from-vm", build, "-o", strings.TrimSuffix(p.Path, ".smolmachine"))
+	os.WriteFile(template.ClosedMark(p.Path), []byte("no-net\n"), 0o644) // packed closed: a cached template
 	sm("machine", "delete", "--name", build, "-f")
 }
 

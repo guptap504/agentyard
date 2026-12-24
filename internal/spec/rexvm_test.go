@@ -142,7 +142,7 @@ func TestTemplateClosedByDefault(t *testing.T) {
 		t.Errorf("build steps = %s", got)
 	}
 	upd := p.Template.Build[3].String()
-	if upd != "smolvm machine update --name agentyard-build-"+p.Template.Hash+" --outbound-localhost-only" {
+	if upd != "smolvm machine update --name agentyard-build-"+p.Template.Hash+" --no-net" {
 		t.Errorf("update step = %s", upd)
 	}
 }

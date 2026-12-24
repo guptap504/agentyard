@@ -219,7 +219,7 @@
             "update",
             "--name",
             "agentyard-build-d96ec92137f0",
-            "--outbound-localhost-only"
+            "--no-net"
           ]
         },
         {

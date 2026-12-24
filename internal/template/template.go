@@ -114,7 +114,26 @@ func haveFile(t spec.TemplatePlan) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return fi.Mode().IsRegular() && fi.Size() > 0, nil
+	if !fi.Mode().IsRegular() || fi.Size() == 0 {
+		return false, nil
+	}
+	if t.Image == "" && strings.HasSuffix(t.Path, ".smolmachine") {
+		if _, err := os.Stat(ClosedMark(t.Path)); err != nil {
+			return false, nil // packed by an older agentyard: built again
+		}
+	}
+	return true, nil
+}
+
+// ClosedMark is the file a build writes beside a pack it made closed, with
+// machine update --no-net. An older agentyard packed templates with
+// --outbound-localhost-only, a policy that reaches the host, and smolvm
+// 1.45 refuses to make a machine from such a pack. A pack without the
+// mark is built again, at the same path: the machines made from the old
+// one keep running, as they never read it again.
+func ClosedMark(path string) string {
+	dir, base := filepath.Split(path)
+	return filepath.Join(dir, "."+strings.TrimSuffix(base, ".smolmachine")+".closed")
 }
 
 // Build writes t.Files and runs t.Build, packing into a temp dir that is
@@ -358,6 +377,9 @@ func (b *Builder) build(ctx context.Context, t spec.TemplatePlan) error {
 		return fmt.Errorf("template %s: pack wrote no %s", t.Hash, filepath.Base(built))
 	}
 	if err := os.Rename(built, t.Path); err != nil {
+		return err
+	}
+	if err := atomicfile.Write(ClosedMark(t.Path), []byte("no-net\n"), 0o644); err != nil {
 		return err
 	}
 	os.RemoveAll(t.BuildDir)            // just the Smolfile and init.sh, kept on failure

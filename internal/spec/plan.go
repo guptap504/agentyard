@@ -409,8 +409,9 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 			// Closed by default: a pack carries its build VM's egress policy
 			// (P8), so an instance missing its egress flags gets no network
 			// instead of the open internet. Every instance's --allow-host
-			// replaces it.
-			{Argv: []string{"smolvm", "machine", "update", "--name", buildVM, "--outbound-localhost-only"}},
+			// replaces it. No network at all, not localhost only: smolvm
+			// 1.45 won't pack a policy that reaches the host.
+			{Argv: []string{"smolvm", "machine", "update", "--name", buildVM, "--no-net"}},
 			{Argv: []string{"smolvm", "pack", "create", "--from-vm", buildVM, "-o", strings.TrimSuffix(tplPath, ".smolmachine")}},
 			{Argv: []string{"smolvm", "machine", "delete", "--name", buildVM, "-f"}},
 		},

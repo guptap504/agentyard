@@ -36,7 +36,7 @@ import (
 // The pins: what this agentyard was tested against. A new pin is a new
 // install (the old one stays until agentyard clean).
 const (
-	SmolvmVersion = "1.42.0"
+	SmolvmVersion = "1.45.1"
 	RexVersion    = "1.0.1"
 )
 
@@ -50,11 +50,11 @@ type asset struct {
 // smolvmAssets are smolvm's release tarballs, by GOOS/GOARCH (the SHA-256s
 // from the release's checksums.sha256).
 var smolvmAssets = map[string]asset{
-	"darwin/arm64": {smolvmURL("darwin-arm64"), "7f9a4cb5ef230aa05b48f8740dc6082350c7bcf40ddf997e8cd0f4fbf2f41c53", 48261152},
-	"linux/arm64":  {smolvmURL("linux-arm64"), "c251ee8121fc8c9c74f0e80527c53e3632e84ac299589835b3d15638fa8e7bb1", 57005968},
-	"linux/amd64":  {smolvmURL("linux-x86_64"), "e22af1f25fd09c83f6c93e45d747fe853a2428c6d30abbbd071eac984ea40ee6", 59672214},
+	"darwin/arm64": {smolvmURL("darwin-arm64"), "585f411a30c39bbaa7bc918608050307a1116cf80fb8ad06f21056b61d6c047e", 48354783},
+	"linux/arm64":  {smolvmURL("linux-arm64"), "f8f453c5aebadf64f65b533ff0657cae81c5dcf41e998ee852d9720c2763491b", 57156069},
+	"linux/amd64":  {smolvmURL("linux-x86_64"), "358ec05f60c112beecfa13fa715eaedb638c5f9c2556b18f9c1f417e84d76999", 59833021},
 	// A zip: smolvm.exe with its DLLs, guest root and disk templates.
-	"windows/amd64": {smolvmURL("windows-x86_64"), "280747dfd376a5641d785933bfe118f73ed5dc423229ce65cdc742b17f29a435", 47815534},
+	"windows/amd64": {smolvmURL("windows-x86_64"), "03cc2dc909a471e875d47ddf52301106056577dad9406b57f2bf20ec55ff2855", 47884520},
 }
 
 func smolvmURL(platform string) string {

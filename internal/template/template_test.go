@@ -100,10 +100,11 @@ func TestBuild(t *testing.T) {
 			t.Errorf("packed in place: %s", c)
 		}
 	}
-	// Temp dirs and the build dir are gone; only the template and its lock remain.
+	// Temp dirs and the build dir are gone; only the template, its closed
+	// mark and its lock remain.
 	entries, _ := os.ReadDir(filepath.Dir(tp.Path))
 	for _, e := range entries {
-		if e.Name() != filepath.Base(tp.Path) && e.Name() != "."+tp.Hash+".lock" {
+		if e.Name() != filepath.Base(tp.Path) && e.Name() != "."+tp.Hash+".lock" && e.Name() != filepath.Base(ClosedMark(tp.Path)) {
 			t.Errorf("left behind: %s", e.Name())
 		}
 	}
@@ -195,3 +196,29 @@ func TestLockHonoursContext(t *testing.T) {
 // Layer keys name the guest's architecture: pin it, so expected output is
 // the same on every host.
 func init() { layer.GuestArch = func() string { return "arm64" } }
+
+// A pack an older agentyard made (packed --outbound-localhost-only, which
+// smolvm 1.45 won't make a machine from) has no closed mark: it isn't a
+// cached template, and a build makes it again, in its place.
+func TestAnOldPackIsBuiltAgain(t *testing.T) {
+	ctx := context.Background()
+	vm := &fakeVM{}
+	b := &Builder{VM: vm}
+	tp := plan(t)
+	os.MkdirAll(filepath.Dir(tp.Path), 0o755)
+	if err := os.WriteFile(tp.Path, []byte("old pack"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := b.Have(ctx, tp); ok {
+		t.Fatal("a pack with no closed mark counts as cached")
+	}
+	if err := b.Build(ctx, tp); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(tp.Path); string(got) != "pack" {
+		t.Errorf("the template is %q, not the new pack", got)
+	}
+	if ok, _ := b.Have(ctx, tp); !ok {
+		t.Error("no template after the build")
+	}
+}

@@ -212,7 +212,10 @@ try {
   if ($server) { Stop-Job $server; Remove-Job $server -Force }
   if ($Agent) { (Agents) -split ' ' -ne '' | ForEach-Object { Stop-Process -Id $_ -ErrorAction SilentlyContinue } }
   Start-Sleep 1
-  Remove-Item -Recurse -Force $own, $ownWeb -ErrorAction SilentlyContinue # none was there before
+  # None was there before. A daemon notes its home in .agentyard\homes.
+  Remove-Item -Recurse -Force $own, $ownWeb -ErrorAction SilentlyContinue
+  Remove-Item "$env:USERPROFILE\.agentyard\homes" -ErrorAction SilentlyContinue
+  if (-not (Get-ChildItem "$env:USERPROFILE\.agentyard" -Force -ErrorAction SilentlyContinue)) { Remove-Item "$env:USERPROFILE\.agentyard" -ErrorAction SilentlyContinue }
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
 if ($script:failed) { "$script:failed failed"; exit 1 }

@@ -230,8 +230,54 @@ const (
 	maxFileBytes    = 4 << 20   // an image, as its data URL
 )
 
-// Sanitize makes a scene the guest wrote safe to show: it drops links
-// that aren't http(s) or mailto, embedded pages (they'd load whatever the
+// farthest is how far from the middle an element shows: Excalidraw fits its
+// view to all of them, and at 1e300 nothing drawn is anywhere.
+const farthest = 1e7
+
+// malformed says whether Excalidraw stops working with e: it takes an
+// element's numbers and points for what they should be.
+func malformed(e Element) bool {
+	near := func(v any) bool {
+		n, ok := v.(float64)
+		return ok && math.Abs(n) <= farthest
+	}
+	for _, k := range []string{"x", "y", "width", "height", "angle", "fontSize", "strokeWidth"} {
+		if v, ok := e[k]; ok && v != nil && !near(v) {
+			return true
+		}
+	}
+	if ps, ok := e["points"]; ok && ps != nil {
+		list, ok := ps.([]any)
+		if !ok {
+			return true
+		}
+		for _, p := range list {
+			// A freehand line's may have a pressure.
+			if xy, ok := p.([]any); !ok || len(xy) < 2 || slices.ContainsFunc(xy, func(v any) bool { return !near(v) }) {
+				return true
+			}
+		}
+	}
+	for _, k := range []string{"startBinding", "endBinding"} {
+		b, ok := e[k]
+		if !ok || b == nil {
+			continue
+		}
+		m, ok := b.(map[string]any)
+		if !ok {
+			return true
+		}
+		for _, n := range []string{"focus", "gap"} {
+			if v, ok := m[n]; ok && v != nil && !near(v) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Sanitize makes a scene the guest wrote safe to show: it drops elements
+// that Excalidraw can't draw, links that aren't http(s) or mailto, embedded pages (they'd load whatever the
 // agent names), image files that aren't plain raster data URLs, and
 // elements and files past the size limits. It returns what it dropped,
 // for a note. What it drops is only left out of what the app is shown:
@@ -239,8 +285,14 @@ const (
 func (s *Scene) Sanitize() []string {
 	var notes []string
 	s.Elements = slices.DeleteFunc(s.Elements, func(e Element) bool {
-		if data, err := json.Marshal(e); err != nil || len(data) > maxElementBytes {
+		data, err := json.Marshal(e)
+		if err != nil || len(data) > maxElementBytes {
 			notes = append(notes, "the element "+e.ID()+" (too big)")
+			return true
+		}
+		var plain Element // as the app reads it, whatever Go types e has
+		if json.Unmarshal(data, &plain) != nil || malformed(plain) {
+			notes = append(notes, "the element "+e.ID()+" (malformed)")
 			return true
 		}
 		return false

@@ -134,11 +134,15 @@ func (a *App) AfterDialogs(t ui.Toast, run func()) func() {
 // DialogsClosed does what waits for it, up to what opens the next dialog. The
 // shell calls it as the last one closes.
 func (a *App) DialogsClosed() {
-	for len(a.waiting) > 0 && !a.dialogOpen() {
-		w := a.waiting[0]
-		a.waiting = a.waiting[1:]
-		a.CloseToast(w.toast)
-		w.run()
+	if len(a.waiting) == 0 || a.dialogOpen() {
+		return
+	}
+	w := a.waiting[0]
+	a.waiting = a.waiting[1:]
+	a.CloseToast(w.toast)
+	w.run()
+	if a.ctx != nil { // the next once it shows whether that opened one
+		a.ctx.After(50*time.Millisecond, a.DialogsClosed)
 	}
 }
 

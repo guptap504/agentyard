@@ -364,7 +364,8 @@ func (m *Machine) StartLate(now time.Time) bool {
 //  5. No OSC record → the hook state alone.
 //  6. Hook and OSC agree → that state. Agreeing pairs: equal states;
 //     waiting with OSC idle or working (Claude shows "N tasks still
-//     running" as working while it waits); error with OSC idle or error.
+//     running" as working while it waits); error with OSC idle or error;
+//     idle with OSC error (Claude's idle note, a minute after a refusal).
 //     OSC blocked for want of a login goes with error (Claude after a 401),
 //     and past the window makes idle hooks blocked.
 //  7. They disagree, but the newer of the two changed less than
@@ -475,7 +476,7 @@ func agree(h, o State) (State, bool) {
 		return h, true
 	case h == Waiting && (o == Idle || o == Working):
 		return Waiting, true
-	case h == Error && (o == Idle || o == Error):
+	case h == Error && (o == Idle || o == Error), h == Idle && o == Error:
 		return Error, true
 	}
 	return "", false

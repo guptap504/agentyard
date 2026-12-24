@@ -523,16 +523,17 @@ var heldEnds = 5 * time.Second
 // heldDaemon is daemon.Held: the tests replace it.
 var heldDaemon = daemon.Held
 
-// waitHeldDaemon waits, up to 20 s, while a daemon holds dir's lock
-// without answering; answered says it answered meanwhile.
+// waitHeldDaemon waits, up to startWait, while a daemon holds dir's lock
+// without answering (another command may have started it just now);
+// answered says it answered meanwhile.
 func waitHeldDaemon(ctx context.Context, dir string, dial func(context.Context, string) (registry.Source, error)) (answered bool, err error) {
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(startWait)
 	for heldDaemon(dir) {
 		if _, err := dial(ctx, dir); err == nil {
 			return true, nil
 		}
 		if time.Now().After(deadline) {
-			return false, fmt.Errorf("a daemon holds %s but hasn't answered for 20 s: see %s", daemon.PIDFile(dir), daemon.LogFile(dir))
+			return false, fmt.Errorf("a daemon holds %s but hasn't answered for %v: see %s", daemon.PIDFile(dir), startWait, daemon.LogFile(dir))
 		}
 		select {
 		case <-ctx.Done():

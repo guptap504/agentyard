@@ -505,7 +505,17 @@ func (b *Broker) adoptStatus(a *agent, rex driver.Rex, blk driver.Block) {
 		return
 	}
 	b.mu.Lock()
-	found := false
+	inTitle := statusOf(a.spec).Title != nil
+	b.mu.Unlock()
+	title := ""
+	if inTitle {
+		title, _ = rex.Title(b.ctx, blk.SessionID, blk.ID)
+	}
+	b.mu.Lock()
+	found := inTitle && b.applyTitle(a, title, b.clk.Now())
+	if found {
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, "its window title says "+a.titleState+" (until its next hook)", map[string]any{"osc": a.titleState})
+	}
 	for _, st := range recs {
 		if ownStatus(a.spec, st) {
 			b.applyOSC(a, st, b.clk.Now())

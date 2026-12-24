@@ -187,3 +187,26 @@ func TestAnthropicErrorTurn(t *testing.T) {
 		t.Fatalf("error body %v", m)
 	}
 }
+
+// A request that continues a thread says only what's new, as pi's do.
+func TestAnthropicContinuedThread(t *testing.T) {
+	s := New(Script{Turns: []Turn{Say("hi").On("hello"), Call("a2a_send_task", map[string]any{"peer": "b"}).On("ask"), Say("sent").On("ask")}})
+	defer s.Close()
+	next := func(prev any, m map[string]any) map[string]any {
+		return map[string]any{"model": "m", "max_tokens": 9, "messages": []any{m}, "thread": map[string]any{"type": "continue", "previous_message_id": prev}}
+	}
+	url := s.URL() + "/v1/messages"
+	first := readJSON(t, post(t, url, claudeHeaders, claudeRequest(false, userBlocks("hello"))), 200)
+	call := readJSON(t, post(t, url, claudeHeaders, next(first["id"], userBlocks("ask"))), 200)
+	if at(call, "content", 0, "name") != "mcp__agentyard__a2a_send_task" {
+		t.Fatalf("no call: %v", call)
+	}
+	res := map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": at(call, "content", 0, "id"), "content": "ok"}}}
+	if done := readJSON(t, post(t, url, claudeHeaders, next(call["id"], res)), 200); at(done, "content", 0, "text") != "sent" {
+		t.Errorf("after the call: %v", done)
+	}
+	if r := lastRequest(t, s); len(r.ToolResults) != 1 || r.ToolResults[0].Name != "mcp__agentyard__a2a_send_task" || len(r.Tools) != 2 {
+		t.Errorf("results %+v, tools %v", r.ToolResults, r.Tools)
+	}
+	readJSON(t, post(t, url, claudeHeaders, next("msg_nope", userBlocks("ask"))), 400)
+}

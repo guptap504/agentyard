@@ -121,6 +121,7 @@ try {
       $l.Start()
       while ($true) {
         $c = $l.GetContext()
+        if ($c.Request.Url.LocalPath -eq '/stop') { $c.Response.Close(); return }
         $f = Join-Path $dir ([IO.Path]::GetFileName($c.Request.Url.LocalPath))
         Add-Content "$dir.log" ([IO.Path]::GetFileName($f))
         try {
@@ -217,7 +218,11 @@ try {
   Check 'uninstalled: unsaved text stays' ((Wait-For { -not (Test-Path $root) } 90) -and (Test-Path "$own\recovery\x.json"))
 } finally {
   foreach ($p in $started) { if (-not $p.HasExited) { Stop-Process $p -ErrorAction SilentlyContinue } }
-  if ($server) { Stop-Job $server; Remove-Job $server -Force }
+  if ($server) {
+    # Stop-Job alone may wait forever for a server that waits for a request.
+    try { Invoke-WebRequest 'http://127.0.0.1:8765/stop' -UseBasicParsing -TimeoutSec 5 | Out-Null } catch { }
+    [void](Wait-Job $server -Timeout 5); Stop-Job $server; Remove-Job $server -Force
+  }
   if ($Agent) { (Agents) -split ' ' -ne '' | ForEach-Object { Stop-Process -Id $_ -ErrorAction SilentlyContinue } }
   Start-Sleep 1
   # None was there before. A daemon notes its home in .agentyard\homes.

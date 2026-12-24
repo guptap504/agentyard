@@ -80,8 +80,11 @@ func (e entry) mine() bool { return e.scope == "system" || e.scope == "global" }
 // Listing it only reads files: it runs nothing. The names are the agent's, so
 // they are split here, on NULs, and never by a regexp or at a space: a driver
 // may be named with a no-break space, a = or bytes that aren't UTF-8.
-func entries(ctx context.Context, dir string) ([]entry, error) {
-	cmd := proc.CommandContext(ctx, "git", "-C", dir, "config", "--null", "--show-scope", "--list")
+func entries(ctx context.Context, dir string) ([]entry, error) { return list(ctx, dir) }
+
+// list is entries, or those of one place (--file, with no includes followed).
+func list(ctx context.Context, dir string, from ...string) ([]entry, error) {
+	cmd := proc.CommandContext(ctx, "git", append([]string{"-C", dir, "config", "--null", "--show-scope", "--list"}, from...)...)
 	cmd.Env = append(gitenv.Environ(), "LC_ALL=C")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -217,9 +220,7 @@ func Feed(ctx context.Context, dir string, stdin io.Reader, env, extra []string,
 			return nil, err
 		}
 		defer v.close()
-		if where = v.env; v.tmp != "" { // nothing of the repo's config is left but what's harmless
-			es = slices.DeleteFunc(es, func(e entry) bool { return !e.mine() })
-		}
+		where, es = v.env, v.es
 	}
 	cs, err := off(es)
 	if err != nil {

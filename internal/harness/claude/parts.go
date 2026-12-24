@@ -136,6 +136,8 @@ type hookInput struct {
 	Prompt           string            `json:"prompt"`
 	ToolName         string            `json:"tool_name"`
 	Error            string            `json:"error"`
+	// LastMessage: a StopFailure's is the error as Claude shows it.
+	LastMessage string `json:"last_assistant_message"`
 }
 
 // Translate is the P3 event map for Claude Code 2.1.351 (spike P3, "Event
@@ -186,6 +188,13 @@ func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []ha
 		ev.Kind = harness.Interrupted // Esc, Ctrl-C, deny and Esc at a dialog fire this, never Stop
 	case "StopFailure":
 		ev.Kind, ev.Error = harness.Error, in.Error
+		switch { // "API Error: 402 …" says more than "unknown"
+		case in.LastMessage == "":
+		case in.Error == "" || in.Error == "unknown":
+			ev.Error = in.LastMessage
+		default:
+			ev.Error += ": " + in.LastMessage
+		}
 	case "PreCompact", "PostCompact":
 		ev.Kind, ev.Manual, ev.Done = harness.Compact, in.Trigger == "manual", event == "PostCompact"
 	case "SessionEnd":

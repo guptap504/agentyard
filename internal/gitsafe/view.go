@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,13 +23,19 @@ import (
 // starts (Git LFS, which runs what lfs.extension.* names) sees the same.
 //
 // Without links (Windows, by default) git reads the repo's own config, with
-// the commands in it turned off by name.
+// the commands in it turned off by name, and the files it's read from are kept
+// from changing until git is done (hold).
 type view struct {
-	tmp string // "" without one
-	env []string
+	tmp  string // "" without one
+	env  []string
+	es   []entry // the config git sees that isn't ours
+	held []io.Closer
 }
 
 func (v *view) close() {
+	for _, c := range v.held {
+		c.Close()
+	}
 	if v.tmp != "" {
 		os.RemoveAll(v.tmp) // the links, not what they lead to
 	}
@@ -41,14 +48,14 @@ var ErrElsewhere = errors.New("the project's .git points at another repo, so age
 func look(ctx context.Context, dir string, es []entry) (*view, error) {
 	top := topOf(dir)
 	if top == "" { // no repo, and none that appears in the meantime
-		return &view{env: []string{"GIT_DIR=" + os.DevNull}}, nil
+		return &view{env: []string{"GIT_DIR=" + os.DevNull}, es: es}, nil
 	}
 	cmd := proc.CommandContext(ctx, "git", "-C", top, "rev-parse", "--absolute-git-dir", "--git-common-dir")
 	cmd.Env = gitenv.Environ()
 	out, err := cmd.Output()
 	at := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")
 	if err != nil || len(at) != 2 {
-		return &view{env: []string{"GIT_DIR=" + os.DevNull}}, nil // a .git that isn't one
+		return &view{env: []string{"GIT_DIR=" + os.DevNull}, es: es}, nil // a .git that isn't one
 	}
 	gitDir, common := filepath.FromSlash(strings.TrimSpace(at[0])), filepath.FromSlash(strings.TrimSpace(at[1]))
 	if !filepath.IsAbs(common) {
@@ -64,12 +71,14 @@ func look(ctx context.Context, dir string, es []entry) (*view, error) {
 	}
 	if err := fill(tmp, common, es); err != nil {
 		os.RemoveAll(tmp)
-		if errors.Is(err, errNoLinks) {
-			return v, nil
+		if !errors.Is(err, errNoLinks) {
+			return nil, err
 		}
-		return nil, err
+		return hold(ctx, v, top, gitDir, common, es)
 	}
 	v.tmp = tmp
+	// Nothing of the repo's config is left but what's harmless.
+	v.es = slices.DeleteFunc(slices.Clone(es), func(e entry) bool { return !e.mine() })
 	v.env = append(v.env, "GIT_COMMON_DIR="+tmp)
 	return v, nil
 }

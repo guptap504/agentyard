@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -119,6 +121,21 @@ func TestUninstallList(t *testing.T) {
 	env, out, _ = uninstallEnv(t, nil)
 	env.StartDaemon = func(context.Context, string, string) error { t.Error("started a daemon"); return nil }
 	if code := runUninstall(context.Background(), []string{"--list"}, env); code != exitOK || out.Len() != 0 {
+		t.Errorf("%d %q", code, out.String())
+	}
+}
+
+// A daemon that was killed leaves its agents running, and the uninstaller
+// ends them: it asks first, though nothing can say what they do.
+func TestUninstallListWithoutADaemon(t *testing.T) {
+	env, out, _ := uninstallEnv(t, nil)
+	if err := os.WriteFile(filepath.Join(env.dir(), "mesh.yaml"), []byte("version: 1\nprojects:\n  api: { path: "+strconv.Quote(t.TempDir())+", isolation: vm }\n  web: { path: "+strconv.Quote(t.TempDir())+", isolation: vm }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env.Machines = func(context.Context) ([]driver.Machine, error) {
+		return []driver.Machine{{Name: "api-agent", Exists: true, Running: true, Labels: map[string]string{spec.LabelAgent: "api"}}}, nil
+	}
+	if code := runUninstall(context.Background(), []string{"--list"}, env); code != exitOK || !strings.HasPrefix(out.String(), "api (it may:") || strings.Contains(out.String(), "web") {
 		t.Errorf("%d %q", code, out.String())
 	}
 }

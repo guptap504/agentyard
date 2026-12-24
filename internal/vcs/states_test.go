@@ -125,7 +125,7 @@ func contents(d string) map[string]string {
 		if err == nil && e.Type().IsRegular() {
 			b, _ := os.ReadFile(p)
 			rel, _ := filepath.Rel(d, p)
-			m[rel] = string(b)
+			m[filepath.ToSlash(rel)] = string(b)
 		}
 		return nil
 	})

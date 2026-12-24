@@ -536,7 +536,7 @@ func runHostForward(env Env, args []string) error {
 	if args[1] == "on" {
 		fmt.Fprintf(env.Stdout, "%s may now ask this machine for short-lived Claude access tokens (never the refresh token) while they're linked\n", args[0])
 	} else {
-		fmt.Fprintf(env.Stdout, "%s no longer gets this machine's Claude login\n", args[0])
+		fmt.Fprintf(env.Stdout, "%s gets no new tokens of this machine's Claude login; one it already has works there until it expires\n", args[0])
 	}
 	return nil
 }

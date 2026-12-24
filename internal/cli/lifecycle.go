@@ -496,7 +496,7 @@ func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile 
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- wait() }()
-	deadline := time.After(20 * time.Second)
+	deadline := time.After(startWait)
 	for {
 		if _, err := dial(ctx, dir); err == nil {
 			return nil
@@ -505,13 +505,17 @@ func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile 
 		case err := <-exited:
 			return fmt.Errorf("it exited (%v): %s", err, exitReason(daemon.LogFile(dir), from, 3))
 		case <-deadline:
-			return fmt.Errorf("no answer after 20 s: see %s", daemon.LogFile(dir))
+			return fmt.Errorf("no answer after %v: see %s", startWait, daemon.LogFile(dir))
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
 }
+
+// startWait is how long a daemon that was started, and runs, has to answer:
+// a busy laptop took 24 s.
+var startWait = 45 * time.Second
 
 // heldEnds is how long a daemon without a socket has to end by itself.
 var heldEnds = 5 * time.Second

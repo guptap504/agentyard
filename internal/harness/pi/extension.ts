@@ -18,6 +18,7 @@ const ALLOW: string[] = __ALLOW__;
 // Tools that only read: never asked about.
 const READS = new Set(["read", "grep", "find", "ls"]);
 const HOOK_MS = 5000; // a hook run that takes longer is killed
+const START_MS = 30000; // session_start's: a busy machine is slowest then, and nothing else says it
 const BRIEF_MS = 3000; // how long a prompt waits for the brief
 
 function sleep(ms: number): Promise<void> {
@@ -86,7 +87,7 @@ export default function agentyard(pi: any) {
               child.kill();
             } catch {}
             finish();
-          }, HOOK_MS);
+          }, event === "session_start" ? START_MS : HOOK_MS);
           timer.unref?.();
           child.stdout?.on("data", (d: any) => {
             out += d;

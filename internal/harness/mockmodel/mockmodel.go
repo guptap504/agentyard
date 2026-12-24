@@ -205,6 +205,7 @@ type Server struct {
 	reqs    []*Request
 	changed chan struct{}
 	conns   map[net.Conn]struct{} // hijacked WebSocket connections
+	threads map[string]*conv      // Anthropic: the conversation up to each message, for thread.continue
 }
 
 // New starts a server on 127.0.0.1 and an ephemeral port. It panics if it
@@ -238,6 +239,7 @@ func Listen(addr string, script Script) (*Server, error) {
 		used:    make([]bool, len(script.Turns)),
 		changed: make(chan struct{}),
 		conns:   map[net.Conn]struct{}{},
+		threads: map[string]*conv{},
 	}
 	host, port, _ := net.SplitHostPort(ln.Addr().String())
 	if ip := net.ParseIP(host); ip == nil || ip.IsUnspecified() {
@@ -499,8 +501,9 @@ type conv struct {
 	stream bool
 	tools  []tool
 	msgs   []msg
-	schema map[string]any // a JSON schema the reply must fit, if the request asks for one
-	usage  bool           // Chat: stream_options.include_usage
+	schema map[string]any    // a JSON schema the reply must fit, if the request asks for one
+	usage  bool              // Chat: stream_options.include_usage
+	names  map[string]string // Anthropic: the tool of each call, by its id
 }
 
 type tool struct {
@@ -785,7 +788,7 @@ func (s *Server) serveModel(w http.ResponseWriter, r *http.Request, api string) 
 	var c *conv
 	switch api {
 	case APIAnthropic:
-		c, err = parseAnthropic(body)
+		c, err = s.parseAnthropic(body)
 	case APIResponses:
 		c, _, err = parseResponses(body, nil)
 	case APIChat:

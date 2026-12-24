@@ -36,10 +36,10 @@ func newCodexHarness(t *testing.T, opts ...option) *harness {
 		c.launches++
 		h.mu.Unlock()
 		h.clk.AfterFunc(800*time.Millisecond, func() {
-			h.rex.Title(c.block, "frontend")
+			h.rex.SetTitle(c.block, "frontend")
 			// Its MCP servers starting: a spinner with no thread, no status.
-			h.clk.AfterFunc(100*time.Millisecond, func() { h.rex.Title(c.block, "⠙ frontend") })
-			h.clk.AfterFunc(200*time.Millisecond, func() { h.rex.Title(c.block, "frontend") })
+			h.clk.AfterFunc(100*time.Millisecond, func() { h.rex.SetTitle(c.block, "⠙ frontend") })
+			h.clk.AfterFunc(200*time.Millisecond, func() { h.rex.SetTitle(c.block, "frontend") })
 		})
 	}
 	return h
@@ -64,26 +64,46 @@ func TestCodexStatusFromTitle(t *testing.T) {
 	if st := h.state("frontend"); st != state.Idle {
 		t.Errorf("claude-code OSC moved Codex to %s", st)
 	}
-	h.rex.Title(fe.block, "⠋ task | frontend")
+	h.rex.SetTitle(fe.block, "⠋ task | frontend")
 	h.advance(10 * time.Millisecond)
 	if st := h.state("frontend"); st != state.Working {
 		t.Errorf("spinner → %s", st)
 	}
-	h.rex.Title(fe.block, "⠙ task | frontend")
+	h.rex.SetTitle(fe.block, "⠙ task | frontend")
 	h.advance(10 * time.Millisecond)
-	h.rex.Title(fe.block, "[ ! ] Action Required | task | frontend")
+	h.rex.SetTitle(fe.block, "[ ! ] Action Required | task | frontend")
 	h.advance(10 * time.Millisecond)
 	if st := h.state("frontend"); st != state.Blocked {
 		t.Errorf("action required → %s", st)
 	}
-	h.rex.Title(fe.block, "⠹ task | frontend")
+	h.rex.SetTitle(fe.block, "⠹ task | frontend")
 	h.advance(10 * time.Millisecond)
 	if st := h.state("frontend"); st != state.Working {
 		t.Errorf("answered → %s", st)
 	}
-	h.rex.Title(fe.block, "frontend")
+	h.rex.SetTitle(fe.block, "frontend")
 	h.advance(3 * time.Second)
 	if st := h.state("frontend"); st != state.Idle {
 		t.Errorf("done → %s", st)
+	}
+}
+
+// A daemon that starts again reads Codex's title: Codex writes no status
+// record, and an agent that's unknown would get no task until its next hook.
+func TestCodexTitleReadAtAdoption(t *testing.T) {
+	for title, want := range map[string]state.State{
+		"frontend":          state.Idle,
+		"⠋ task | frontend": state.Working,
+		"[ ! ] Action Required | task | frontend": state.Blocked,
+		"": state.Unknown,
+	} {
+		h := newCodexHarness(t, withStore())
+		fe := h.up("frontend")
+		h.rex.SetTitle(fe.block, title)
+		h.restartBroker()
+		h.advance(3 * time.Second)
+		if st := h.state("frontend"); st != want {
+			t.Errorf("%q: %s, want %s", title, st, want)
+		}
 	}
 }

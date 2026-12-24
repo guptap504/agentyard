@@ -227,7 +227,7 @@ func TestStrangerAtTheSocket(t *testing.T) {
 	for says, want := range map[string]string{
 		"HTTP/1.1 400 Bad Request\r\n\r\n":             "isn't an agentyard daemon",
 		`{"jsonrpc":"2.0","id":1,"result":[1]}` + "\n": "isn't one this version knows",
-		"": "stopped, or restarted, before it answered",
+		"": "stopped, or is restarting",
 	} {
 		dir, err := os.MkdirTemp("", "ay")
 		if err != nil {
@@ -254,6 +254,10 @@ func TestStrangerAtTheSocket(t *testing.T) {
 		}
 		if _, err := c.Status(t.Context()); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v", says, err)
+		}
+		// Only what does something asks whether it was done.
+		if err := c.Stop(t.Context(), "web"); says == "" && (err == nil || !strings.Contains(err.Error(), "before it answered: see whether that was done")) {
+			t.Errorf("stop: %v", err)
 		}
 	}
 }

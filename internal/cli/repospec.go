@@ -166,7 +166,7 @@ func (env Env) askRepoNow(ctx context.Context, ra repoAsker, r spec.RepoReview, 
 			if verb == "" {
 				fmt.Fprintf(w, "%s Allow it? [yes/no] ", n)
 			} else {
-				fmt.Fprintf(w, "%s allow and %s, %s without, or cancel? [allow/without/cancel] ", n, verb, verb)
+				fmt.Fprintf(w, "%s Allow it and %s, %s without it, or cancel? [allow/without/cancel] ", n, verb, verb)
 			}
 			line, rerr := readLine(env.Stdin)
 			a, allow := strings.ToLower(strings.TrimSpace(line)), false

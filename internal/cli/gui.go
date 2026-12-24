@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
+	"github.com/guptap504/agentyard/internal/daemon"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/rexattach"
 	"github.com/guptap504/agentyard/internal/setup"
@@ -59,6 +61,14 @@ func (g *GUI) EnsureDaemon(ctx context.Context) (started bool, err error) {
 		return false, fmt.Errorf("starting the daemon: %w", err)
 	}
 	return true, nil
+}
+
+// DaemonDied reports whether the daemon ended without tidying up: it runs no
+// more, and its pid file is still there. One stopped takes it away.
+func (g *GUI) DaemonDied() bool {
+	env := g.b.env
+	_, err := os.Stat(daemon.PIDFile(env.dir()))
+	return err == nil && !daemon.Held(env.dir())
 }
 
 // Target is where an agent's terminals are: its Rex session, and its

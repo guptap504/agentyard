@@ -1,7 +1,9 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -105,10 +107,14 @@ func (c *Core) refresh(force bool) Snapshot {
 		Update: c.Update(),
 	}
 	if raw.Err != nil {
-		if c.keepLast(raw.Err.Error(), force) {
+		if c.keepLast(force, func(s *Snapshot) { s.Error = raw.Err.Error() }) {
 			return c.Now()
 		}
 		snap.Error = raw.Err.Error()
+	} else if raw.Daemon == nil && c.revive() {
+		if c.keepLast(force, func(s *Snapshot) { s.Error, s.Daemon, s.DaemonStarting = "", nil, true }) {
+			return c.Now()
+		}
 	}
 	if b := c.replacedBy(); b != "" && raw.Daemon != nil && raw.Daemon.Build == b {
 		snap.DaemonOlder, snap.Relaunch = false, true
@@ -162,18 +168,53 @@ func (c *Core) refresh(force bool) Snapshot {
 	return snap
 }
 
+// revive starts the daemon again after it died (a crash, a kill), and reports
+// whether that's under way. One that keeps dying isn't started for ever.
+func (c *Core) revive() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.reviving {
+		return true
+	}
+	if c.snap.Daemon == nil || c.daemonStarting || c.stopping.Load() || !c.gui.DaemonDied() {
+		return false
+	}
+	now := time.Now()
+	c.revived = slices.DeleteFunc(c.revived, func(t time.Time) bool { return now.Sub(t) > 10*time.Minute })
+	if len(c.revived) >= 3 {
+		c.daemonStartErr = "it stopped by itself three times in ten minutes"
+		return false
+	}
+	c.revived = append(c.revived, now)
+	c.reviving = true
+	go func() {
+		ctx, cancel := context.WithTimeout(c.ctx, time.Minute)
+		defer cancel()
+		_, err := c.gui.EnsureDaemon(ctx)
+		c.mu.Lock()
+		c.reviving, c.daemonStartErr = false, ""
+		if err != nil && c.ctx.Err() == nil {
+			c.daemonStartErr = err.Error()
+		}
+		c.mu.Unlock()
+		c.forceRefresh()
+	}()
+	return true
+}
+
 // keepLast has the last snapshot that said what agents there are stand, with
-// why there's no newer one: a mesh.yaml with a typo, or a daemon that doesn't
-// answer, says nothing of them, and their terminals and editors aren't
-// closed over it. false: there's none yet.
-func (c *Core) keepLast(why string, force bool) bool {
+// a change that says why there's no newer one: a mesh.yaml with a typo, or a
+// daemon that doesn't answer, says nothing of them, and their terminals and
+// editors aren't closed over it. false: there's none yet.
+func (c *Core) keepLast(force bool, change func(*Snapshot)) bool {
 	c.mu.Lock()
 	if len(c.snap.Agents) == 0 {
 		c.mu.Unlock()
 		return false
 	}
 	snap := c.snap
-	snap.Error, snap.Update = why, c.Update()
+	change(&snap)
+	snap.Update = c.Update()
 	key := keyOf(snap)
 	changed := force || key != c.snapKey
 	c.snap, c.snapKey = snap, key

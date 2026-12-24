@@ -617,3 +617,23 @@ func TestSnapshotFailsForAWhile(t *testing.T) {
 		t.Errorf("%d notifications", n)
 	}
 }
+
+// A daemon that died is started again, with the agents left on screen; one
+// that keeps dying is let be, and said.
+func TestDaemonDies(t *testing.T) {
+	r := start(t)
+	before := r.Snapshot()
+	for i := range 3 {
+		release := r.daemon.Hold("EnsureDaemon")
+		r.daemon.Die()
+		if s := r.Snapshot(); !s.DaemonStarting || s.Daemon != nil || len(s.Agents) != len(before.Agents) || s.Agents[0].State != before.Agents[0].State {
+			t.Errorf("death %d: %+v", i, s)
+		}
+		release()
+		wait(t, "the daemon", func() bool { return r.Now().Daemon != nil })
+	}
+	r.daemon.Die()
+	if s := r.Snapshot(); s.DaemonStarting || s.DaemonStartError == "" {
+		t.Errorf("the fourth: %+v", s)
+	}
+}

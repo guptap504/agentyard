@@ -40,6 +40,7 @@ type Fake struct {
 	delay  map[string]chan struct{}
 	shells int
 	gone   bool // Down: no daemon
+	died   bool // Kill: no daemon either
 }
 
 // Mesh is what the fake holds.
@@ -196,7 +197,7 @@ func (f *Fake) Snapshot(ctx context.Context) ui.Snapshot {
 			s.Tasks[i].Message = string(m)
 		}
 	}
-	if f.gone {
+	if f.gone || f.died {
 		s.Daemon = nil
 	}
 	return s
@@ -875,14 +876,27 @@ func (f *Fake) SetupNeeded() bool {
 	return f.Mesh.SetupNeeded
 }
 
+// Die ends the daemon as a crash does.
+func (f *Fake) Die() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.died = true
+}
+
+func (f *Fake) DaemonDied() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.died
+}
+
 func (f *Fake) EnsureDaemon(ctx context.Context) (bool, error) {
 	if err := f.begin(ctx, "EnsureDaemon"); err != nil {
 		return false, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	was := f.gone
-	f.gone = false
+	was := f.gone || f.died
+	f.gone, f.died = false, false
 	return was, nil
 }
 

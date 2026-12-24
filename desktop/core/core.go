@@ -37,6 +37,9 @@ type Sessions interface {
 	// SetupNeeded: the first daemon start sets this machine up first.
 	SetupNeeded() bool
 	EnsureDaemon(ctx context.Context) (started bool, err error)
+	// DaemonDied: none runs, and the last didn't end by itself or by being
+	// asked to.
+	DaemonDied() bool
 	Open(ctx context.Context, agent string) (cli.Target, error)
 	Windows(ctx context.Context, t cli.Target) ([]ui.Window, error)
 	CloseWindow(ctx context.Context, t cli.Target, window string) error
@@ -97,6 +100,9 @@ type Core struct {
 	daemonStarting bool
 	daemonStartErr string
 	daemonSetup    string // setup's current step, while it runs first
+	// The daemon's start after it died (revive), and when those were.
+	reviving bool
+	revived  []time.Time
 	// stopping is set while StopAgentyard runs: nothing asked for then may
 	// start a daemon (an agent still shown as running, say).
 	stopping atomic.Bool

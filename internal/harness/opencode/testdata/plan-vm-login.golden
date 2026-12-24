@@ -59,6 +59,7 @@ const LOGIN = "/state/opencode/config/agentyard-login.json"
 const DB = "/state/opencode/data/opencode/opencode.db"
 const LABEL = "agentyard"
 const METHOD = "agentyard-host-login"
+const MODEL = ""
 
 --- /ay/state/web/opencode/config/AGENTS.md (owned; the spec's instructions (the repo's own AGENTS.md is still read))
 Be brief.

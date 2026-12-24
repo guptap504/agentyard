@@ -21,6 +21,7 @@ import (
 	"github.com/guptap504/agentyard/internal/harness/mockmodel"
 	"github.com/guptap504/agentyard/internal/harness/opencode"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/screen"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -96,8 +97,9 @@ func TestITOpencodeHostAsks(t *testing.T) {
 	t.Cleanup(func() { aud.Close() })
 	rd := rex.New(rex.WithServer(rx))
 	hh := hostdrv.Harness{
-		Creds: &creds.Projector{Home: home, Getenv: os.Getenv},
-		Swap:  func(context.Context) (hostdrv.Swapper, error) { return stubSwap{home}, nil },
+		Creds:  &creds.Projector{Home: home, Getenv: os.Getenv},
+		Config: &render.Renderer{Home: home},
+		Swap:   func(context.Context) (hostdrv.Swapper, error) { return stubSwap{home}, nil },
 	}
 	b, err := broker.New(broker.Config{
 		Dir: home, Mesh: mesh, TZ: "UTC", Rex: rd, Audit: aud, Checkpoints: noCheckpoints{},

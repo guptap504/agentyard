@@ -813,10 +813,6 @@ func needsLogin(specs []*spec.Spec, home string) []string {
 // once (§11 decision 6). It never refreshes the host login itself.
 func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, a harness.Adapter) {
 	name := a.Info().Name
-	margin := r.Margin
-	if margin == 0 {
-		margin = 30 * time.Minute
-	}
 	for {
 		st, err := r.Check(ctx)
 		notice := ""
@@ -856,11 +852,7 @@ func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, a harness.Adap
 			}
 			d.SetNotice(combined)
 		}
-		wait := 5 * time.Minute
-		if err == nil && !st.Stale && !st.Expires.IsZero() {
-			wait = max(time.Until(st.Expires)-margin, time.Minute)
-		}
-		t := time.NewTimer(wait)
+		t := time.NewTimer(r.Next(st, err))
 		select {
 		case <-ctx.Done():
 			t.Stop()

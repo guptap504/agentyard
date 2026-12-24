@@ -219,13 +219,13 @@ func TestPlugin(t *testing.T) {
 		`'/o/it'\''s/agentyard'`:      `["/o/it's/agentyard","guest","hook","--harness","opencode"]`,
 		"C:/Users/me/agentyard.exe":   `["C:/Users/me/agentyard.exe","guest","hook","--harness","opencode"]`,
 	} {
-		js, err := Plugin(exe, "/state/opencode/"+LoginRel, "/state/opencode/data/opencode/opencode.db")
+		js, err := Plugin(exe, "/state/opencode/"+LoginRel, "/state/opencode/data/opencode/opencode.db", "a/b")
 		if err != nil || !strings.Contains(js, "const HOOK = "+want+"\n") || !strings.Contains(js, `const SESSION = "`+SessionID+`"`) ||
 			!strings.Contains(js, `const LOGIN = "/state/opencode/config/agentyard-login.json"`) || !strings.Contains(js, `const LABEL = "agentyard"`) || strings.Contains(js, "__") {
 			t.Errorf("%s: %v\n%.400s", exe, err, js)
 		}
 	}
-	js, _ := Plugin("agentyard", "l", "d")
+	js, _ := Plugin("agentyard", "l", "d", "a/b")
 	for _, ev := range PluginEvents {
 		if !strings.Contains(js, `"`+ev+`"`) {
 			t.Errorf("the plugin never reports %s", ev)

@@ -626,7 +626,7 @@ func render(in harness.Input, host string, pl authPlan) ([]harness.File, error) 
 	if in.Isolation == harness.IsolationNone {
 		home = host
 	}
-	plugin, err := Plugin(in.HookExe, joinHome(in, home, LoginRel), joinHome(in, home, "data/opencode/opencode.db"))
+	plugin, err := Plugin(in.HookExe, joinHome(in, home, LoginRel), joinHome(in, home, "data/opencode/opencode.db"), ModelID(in.Model))
 	if err != nil {
 		return nil, err
 	}

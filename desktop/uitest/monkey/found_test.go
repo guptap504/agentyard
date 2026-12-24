@@ -33,6 +33,21 @@ func clean(t *testing.T, r *uitest.Rig, when string) {
 	}
 }
 
+// So has a host given to an agent, and its button to remove it stays.
+func TestLongChip(t *testing.T) {
+	r := rig(t, 900, 840, nil)
+	r.Click("Add a project")
+	r.Click("Access")
+	r.Fill("Allowed hosts", long)
+	r.Key(0, ui.KeyEnter)
+	r.Settle()
+	x, ok := r.Find("Remove " + long)
+	if !ok || x.X+x.W > 900 {
+		t.Errorf("the button to remove it is at %v", x)
+	}
+	clean(t, r, "Access")
+}
+
 // A list longer than its drop-down scrolls: every choice can be reached.
 func TestLongSelectScrolls(t *testing.T) {
 	r := rig(t, 900, 460, func(m *coretest.Mesh) { *m = *meshes["states"]() })

@@ -354,9 +354,9 @@ func (c Chips) Show() ui.Element {
 			return s.BorderColor(Input)
 		})).Children(func() {
 			ui.For(c.Values, func(x string) string { return x }, func(x string) {
-				ui.Row().Style(Row, s.Gap(4), s.Padding(2, 6), s.Radius(8), s.Background(Accent), Mono, s.FontSize(12)).Children(func() {
-					ui.Text(x)
-					ui.ButtonBase().Label("Remove "+x).OnClick(func() { drop(x) }).Style(Muted, s.Radius(4), s.Hover(s.TextColor(s.Palette.Text))).
+				ui.Row().Style(Row, s.Gap(4), s.MaxWidth(s.Fill), s.Padding(2, 6), s.Radius(8), s.Background(Accent), Mono, s.FontSize(12)).Children(func() {
+					ui.Text(x).Style(One).TooltipTruncated()
+					ui.ButtonBase().Label("Remove "+x).OnClick(func() { drop(x) }).Style(Muted, s.NoShrink(true), s.Radius(4), s.Hover(s.TextColor(s.Palette.Text))).
 						Children(func() { ui.Icon(icon.X).Style(I12) })
 				})
 			})

@@ -220,3 +220,23 @@ func TestTooltipUnderThePalette(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// Three toasts that say much are taller than a low window: they scroll, and
+// the newest is in sight.
+func TestToastsInALowWindow(t *testing.T) {
+	for _, on := range []string{"Agents", "Messages"} {
+		r := rig(t, 760, 460, nil)
+		r.Click(on)
+		for _, x := range []string{"first", "second", "third"} {
+			r.App.Toast(ui.Toast{ID: x, Type: "error", Title: x + " went wrong", Description: strings.Repeat("the reason, at length, ", 30), Timeout: -1, Action: "Do " + x})
+			r.Settle()
+			r.Advance(time.Second)
+			clean(t, r, on)
+			r.Click("Do " + x) // on screen
+			r.App.Toast(ui.Toast{ID: x, Type: "error", Title: x + " went wrong", Description: strings.Repeat("the reason, at length, ", 30), Timeout: -1, Action: "Do " + x})
+			r.Settle()
+			r.Advance(time.Second)
+		}
+		clean(t, r, on)
+	}
+}

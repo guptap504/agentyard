@@ -77,24 +77,26 @@ func place(window float32, open []*panel) (width float32, beside bool) {
 func Toaster(second func(id string) (label string, run func()), foot func() float32) {
 	size := ui.Current().Size()
 	ui.ToastViewportBase(func(v ui.Element) {
-		v.Style(s.Position(s.Absolute), s.Gap(8), s.Dynamic(func() s.Attr {
+		// More than fit scroll, the newest in sight.
+		v.Style(s.Position(s.Absolute), s.Gap(8), s.Overflow(s.Scroll), s.Dynamic(func() s.Attr {
 			open := panels.Get()
 			w, beside := place(size.Get().Width, open)
+			all := s.Of(s.Width(w), s.MaxHeight(size.Get().Height-2*toastEdge))
 			switch {
 			case len(open) == 0:
-				return s.Of(s.Width(w), s.Bottom(toastEdge+foot()), s.Right(toastEdge))
+				return s.Of(all, s.MaxHeight(size.Get().Height-2*toastEdge-foot()), s.Bottom(toastEdge+foot()), s.Right(toastEdge))
 			case beside:
-				return s.Of(s.Width(w), s.Bottom(toastEdge), s.Left(toastEdge))
+				return s.Of(all, s.Bottom(toastEdge), s.Left(toastEdge))
 			}
-			return s.Of(s.Width(w), s.Top(toastEdge), s.Left(toastEdge))
-		}))
+			return s.Of(all, s.Top(toastEdge), s.Left(toastEdge))
+		})).FollowEnd()
 	}, func(t ui.ToastParts) {
 		label, run := second(t.ID)
 		t.Root.Hidden(func() bool {
 			_, beside := place(size.Get().Width, panels.Get())
 			return label != "" && (!beside || foot() > 0 && t.Type != "error")
 		})
-		t.Root.Style(Row, s.Align(s.Start), popLook, Wide, s.Gap(8), s.Padding(12), s.FontSize(13),
+		t.Root.Style(Row, s.Align(s.Start), popLook, Wide, s.NoShrink(true), s.Gap(8), s.Padding(12), s.FontSize(13),
 			ui.Animate(enter), s.Enter(s.Opacity(0), s.Y(12)), s.Exit(s.Opacity(0)))
 		switch t.Type {
 		case "error":

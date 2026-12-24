@@ -559,3 +559,20 @@ func TestOwnItemIsntRead(t *testing.T) {
 		t.Errorf("with one: %+v", n)
 	}
 }
+
+// A login that's there and was refused is asked about when asked again,
+// and only then.
+func TestRefusedLoginIsAskedAbout(t *testing.T) {
+	h := newSignHome(t, "projects: { one: { path: $U/one, harness: codex, isolation: vm } }\n")
+	os.MkdirAll(filepath.Join(h.user, ".codex"), 0o700)
+	os.WriteFile(filepath.Join(h.user, ".codex", "auth.json"), []byte(codexLogin(time.Now().Add(240*time.Hour))), 0o600)
+	p := control.SignInParams{Action: "look", Harness: "codex"}
+	if n := h.ask(t, p).Need; n != nil {
+		t.Fatalf("a good login: %+v", n)
+	}
+	p.Again = true
+	n := h.ask(t, p).Need
+	if n == nil || n.State != signin.Refused || !n.CanHere() || !strings.Contains(n.Title(), "was refused") {
+		t.Fatalf("refused: %+v", n)
+	}
+}

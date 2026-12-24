@@ -13,8 +13,12 @@ func signIn(harness.HostEnv) harness.SignIn {
 	return s
 }
 
-func inAgent(string, string) harness.AgentSignIn {
-	return harness.AgentSignIn{How: "Type /login in its window and choose the provider."}
+func inAgent(isolation, _ string) harness.AgentSignIn {
+	how := "Type /login in its window and choose the provider."
+	if isolation != harness.IsolationNone {
+		how += " Its sandbox reaches Claude's and ChatGPT's sign-in: any other provider's hosts go in its egress first."
+	}
+	return harness.AgentSignIn{How: how}
 }
 
 func ownLogin(stateDir string) bool { return authState(stateDir) == authOwn }

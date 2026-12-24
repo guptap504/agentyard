@@ -12,8 +12,12 @@ func signIn(harness.HostEnv) harness.SignIn {
 	return harness.SignIn{Args: []string{"auth", "login"}, Adds: true, Then: "Choose the provider your agent's model is from, then follow it."}
 }
 
-func inAgent(string, string) harness.AgentSignIn {
-	return harness.AgentSignIn{How: "Type /connect in its window and choose the provider. OpenCode's free models need no login: they work at once."}
+func inAgent(isolation, _ string) harness.AgentSignIn {
+	how := "Type /connect in its window and choose the provider. OpenCode's free models need no login: they work at once."
+	if isolation != harness.IsolationNone {
+		how += " Its sandbox reaches only the provider of its model: any other's hosts go in its egress first."
+	}
+	return harness.AgentSignIn{How: how}
 }
 
 // ownLogin: the agent's own database holds a login that agentyard's plugin

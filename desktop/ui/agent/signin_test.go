@@ -288,3 +288,33 @@ func TestSignInFromSettings(t *testing.T) {
 	r.Hasnt(title)
 	r.Has("Isolation & login")
 }
+
+// Residents that lack the same login ask about it once: cancelled, none of
+// that harness starts.
+func TestResidentsAskOnce(t *testing.T) {
+	r := uitest.New(t)
+	n := 0
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.Needs = map[string]*signin.Need{}
+		for i := range m.Snap.Cards {
+			c := &m.Snap.Cards[i]
+			if c.Host == nil && c.Lifecycle == "resident" && (c.State == state.Stopped || c.State == state.Error) {
+				c.Harness = "codex"
+				m.Needs[c.Address] = needs(c.Address)
+				n++
+			}
+		}
+	})
+	r.Refresh()
+	if n < 2 {
+		t.Fatalf("the sample has %d to start", n)
+	}
+	r.App.StartResidents()
+	r.Settle()
+	r.Has(title)
+	r.Click("Cancel")
+	r.Hasnt(title)
+	if got := calls(r, "Start", "Open"); got != "" {
+		t.Errorf("started: %s", got)
+	}
+}

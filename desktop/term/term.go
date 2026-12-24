@@ -26,7 +26,7 @@
 // (SetShown). Off screen a terminal goes on following its program.
 //
 // Methods are safe from any goroutine but View and Focus, which are the
-// main thread's. AppKey, OnLink, OnPath, OnFind, OnZoom and ContextMenu are
+// main thread's. AppKey, OnLink, OnPath, OnFind, OnCopy, OnZoom and ContextMenu are
 // called on the main thread; OnTitle, OnState, OnBell and OnNotify one at a
 // time from a goroutine of the terminal: change signals there with
 // ui.Context.Post.
@@ -104,6 +104,9 @@ type Options struct {
 	OnBell  func()
 	// OnNotify gets a desktop notification a program asks for.
 	OnNotify func(title, body string)
+	// OnCopy tells that a program put text on the clipboard (OSC 52), as
+	// only the terminal on screen can. Reads are never answered.
+	OnCopy func()
 	// OnZoom gets the wheel with ⌘ (Ctrl elsewhere): steps up or down, for
 	// the app to change every terminal's size (SetFontSize).
 	OnZoom func(steps int)
@@ -133,6 +136,7 @@ type Terminal struct {
 	mu         sync.Mutex
 	shown      bool
 	views      int
+	hidden     bool // SetShown said so: a view alone doesn't show it
 	theme      *rexattach.Theme
 	size       gridSize
 	settle     *time.Timer
@@ -177,6 +181,13 @@ func New(o Options) (*Terminal, error) {
 			return true
 		},
 	}
+	if o.OnCopy != nil {
+		opts.OnCopy = func(_ string, by terminal.CopySource) {
+			if by == terminal.CopyProgram {
+				o.OnCopy()
+			}
+		}
+	}
 	if o.OnFind != nil {
 		opts.OnSearch = func(s terminal.SearchStatus) {
 			o.OnFind(Find{Query: s.Text, Active: s.Selected, Count: s.Total, Searching: s.Searching})
@@ -208,19 +219,27 @@ func (t *Terminal) View() ui.Element {
 func (t *Terminal) viewed(n int) {
 	t.mu.Lock()
 	t.views += n
-	on := t.views > 0
+	on := t.views > 0 && !t.hidden
 	t.mu.Unlock()
-	t.SetShown(on)
+	t.show(on)
 }
 
 // Focus gives the terminal's view the keyboard.
 func (t *Terminal) Focus() { t.el.Focus() }
 
 // SetShown says whether the terminal is on screen, for an app that hides
-// its view without taking it away. On screen it holds its window, sizes
+// its view without taking it away; a view made while it's hidden doesn't
+// show it. On screen it holds its window, sizes
 // it, and lets programs write the clipboard (OSC 52); one that Ended or is
 // waiting to try again does so now.
 func (t *Terminal) SetShown(on bool) {
+	t.mu.Lock()
+	t.hidden = !on
+	t.mu.Unlock()
+	t.show(on)
+}
+
+func (t *Terminal) show(on bool) {
 	t.mu.Lock()
 	if t.shown == on || t.closed {
 		t.mu.Unlock()

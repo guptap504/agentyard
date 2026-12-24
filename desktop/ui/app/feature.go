@@ -115,48 +115,6 @@ func (a *App) AgentMenu(agent string) []kit.MenuItem {
 	return out
 }
 
-// Terminal is one window of an agent on screen (desktop/term makes them).
-// Its methods run on the main thread.
-type Terminal interface {
-	// View makes the terminal in the view, filling its parent. It's called
-	// again if the main window is made anew.
-	View()
-	Focus()
-	// Find opens the terminal's own find; Find it isn't while a feature's
-	// AgentOver draws one.
-	Find()
-	SetTheme(kit.TermColors)
-	Close()
-}
-
-// TerminalOptions is what a terminal is made with.
-type TerminalOptions struct {
-	Attach func() (core.Attach, error) // off the main thread; again to reattach
-	Theme  kit.TermColors
-	Font   string
-	Size   float32
-	// Key sees each key first: true means the app took it (App.Key).
-	Key func(mods ui.Modifiers, key ui.Key) bool
-	// OnTitle, OnLink and OnEnd may come from any goroutine.
-	OnTitle func(title string)
-	OnLink  func(url string)
-	OnEnd   func(err error)
-}
-
-// NewTerminal makes the terminal of an agent's window.
-func (a *App) NewTerminal(agent, window string) Terminal {
-	return a.opts.Terminal(TerminalOptions{
-		Attach: func() (core.Attach, error) { return a.Core.Attach(agent, window) },
-		Theme:  kit.Terminal(a.TermIsDark()), Font: kit.MonoFamily, Size: 13,
-		Key:    func(m ui.Modifiers, k ui.Key) bool { return a.Key(m, k) },
-		OnLink: func(url string) { a.Post(func() { a.OpenLink(url) }) },
-		OnEnd:  func(error) { a.Post(func() { a.Ended(agent, window) }) },
-	})
-}
-
-// TermIsDark says whether terminals are dark now.
-func (a *App) TermIsDark() bool { return a.Dark.Peek() || a.TermDark.Peek() }
-
 // OpenLink opens a link from an agent's text in the browser: http and https
 // only (core.OpenURL).
 func (a *App) OpenLink(url string) {

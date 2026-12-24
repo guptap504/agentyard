@@ -25,7 +25,9 @@ const (
 type Shell struct {
 	a     *app.App
 	live  *ui.Signal[[]tab] // the tabs made: they stay, hidden, while others show
-	terms map[tab]app.Terminal
+	terms map[tab]*app.Term
+	last  map[tab]int // when each terminal last showed, by turns
+	turn  int
 	note  notifier
 }
 
@@ -37,7 +39,7 @@ type tab struct {
 
 // New is the shell of an app with its features.
 func New(a *app.App) *Shell {
-	sh := &Shell{a: a, live: ui.NewSignalFunc[[]tab](nil, slices.Equal), terms: map[tab]app.Terminal{}}
+	sh := &Shell{a: a, live: ui.NewSignalFunc[[]tab](nil, slices.Equal), terms: map[tab]*app.Term{}, last: map[tab]int{}}
 	sh.note.start(a)
 	return sh
 }
@@ -48,6 +50,7 @@ func (sh *Shell) Close() {
 		term.Close()
 		delete(sh.terms, t)
 	}
+	sh.a.Term.Set(nil)
 }
 
 // View is the window's content.
@@ -105,13 +108,19 @@ func (sh *Shell) View() {
 func (sh *Shell) main() {
 	a := sh.a
 	shown := func() tab { return shownTab(a.View.Get(), a.Tabs(a.View.Get().Agent)) }
-	ui.WatchFunc(func() []tab { return sh.wanted(shown()) }, func(now, _ []tab) { sh.keep(now) }, slices.Equal)
-	a.Post(func() { sh.keep(ui.Untrack(func() []tab { return sh.wanted(shown()) })) })
+	ui.WatchFunc(func() []tab { return sh.wanted(shown()) }, func(now, _ []tab) { sh.keep(now, ui.Untrack(shown)) }, slices.Equal)
+	ui.Watch(shown, func(t, _ tab) { sh.show(t) })
+	a.Post(func() { sh.keep(ui.Untrack(func() []tab { return sh.wanted(shown()) }), ui.Untrack(shown)) })
 
 	dark := func() bool { return a.Dark.Get() || a.TermDark.Get() }
 	ui.Watch(dark, func(on, _ bool) {
 		for _, t := range sh.terms {
-			t.SetTheme(kit.Terminal(on))
+			t.SetDark(on)
+		}
+	})
+	ui.Watch(a.TermSize.Get, func(n, _ float32) {
+		for _, t := range sh.terms {
+			t.SetSize(n)
 		}
 	})
 	focus := func(t tab) {
@@ -193,11 +202,31 @@ func (sh *Shell) wanted(shown tab) []tab {
 	return out
 }
 
-func (sh *Shell) keep(now []tab) {
+// maxTerms is how many terminals are kept. One let go attaches again, with
+// its history, when it's shown next.
+const maxTerms = 8
+
+func (sh *Shell) keep(now []tab, shown tab) {
+	n := 0
+	for _, t := range now {
+		if t.pane == "" {
+			n++
+		}
+	}
+	for ; n > maxTerms; n-- {
+		old := -1
+		for i, t := range now {
+			if t.pane == "" && t != shown && (old < 0 || sh.last[t] < sh.last[now[old]]) {
+				old = i
+			}
+		}
+		now = slices.Delete(slices.Clone(now), old, old+1)
+	}
 	for t, term := range sh.terms {
 		if !slices.Contains(now, t) {
 			term.Close()
 			delete(sh.terms, t)
+			delete(sh.last, t)
 		}
 	}
 	for _, t := range now {
@@ -205,11 +234,28 @@ func (sh *Shell) keep(now []tab) {
 			sh.terms[t] = sh.a.NewTerminal(t.agent, t.id)
 		}
 	}
+	sh.show(shown)
 	sh.live.Set(now)
 }
 
-// Term is the terminal on screen, or nil: a feature's find bar searches it.
-func (sh *Shell) Term() app.Terminal {
+// show has the terminal on screen hold its window, and the others not.
+func (sh *Shell) show(shown tab) {
+	for t, term := range sh.terms {
+		if t != shown {
+			term.SetShown(false)
+		}
+	}
+	term := sh.terms[shown]
+	if term != nil {
+		sh.turn++
+		sh.last[shown] = sh.turn
+		term.SetShown(true)
+	}
+	sh.a.Term.Set(term)
+}
+
+// Term is the terminal on screen, or nil.
+func (sh *Shell) Term() *app.Term {
 	v := sh.a.View.Peek()
 	return sh.terms[shownTab(v, sh.a.PeekTabs(v.Agent))]
 }

@@ -398,12 +398,14 @@ func (a *App) ShowTab(agent string, t Tab) {
 	}
 }
 
-// MoveTab moves an agent's tab to another place.
+// MoveTab moves an agent's tab to another place, among those in the header.
 func (a *App) MoveTab(agent string, from, to int) {
 	a.set(agent, func(o *Open) {
 		var ids []string
 		for _, t := range o.Tabs() {
-			ids = append(ids, t.ID)
+			if t.ID != "" {
+				ids = append(ids, t.ID)
+			}
 		}
 		if from < 0 || from >= len(ids) || to < 0 || to >= len(ids) {
 			return

@@ -39,7 +39,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/guptap504/agentyard/internal/gitenv"
 	"github.com/guptap504/agentyard/internal/gitsafe"
+	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/projectfs"
 )
 
@@ -200,7 +202,7 @@ func (r *Repo) Status(ctx context.Context) (Status, error) {
 	}
 	st := Status{Repo: true}
 	out, err := r.gitOut(ctx, trustedFilters(ctx), []string{"GIT_OPTIONAL_LOCKS=0"},
-		"--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--", ".")
+		"--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--ignore-submodules=dirty", "--", ".")
 	if err != nil {
 		return Status{}, err
 	}
@@ -468,22 +470,19 @@ func (r *Repo) write(ctx context.Context, timeout time.Duration, f func(ctx cont
 // yours doesn't: gitsafe turns them off, so a file one applies to would
 // be stored or written raw.
 func (r *Repo) untrustedFilters(ctx context.Context) map[string]bool {
-	re := `^filter\..+\.(clean|smudge|process)$`
-	names := func(args []string) map[string]bool {
+	names := func(yours bool) map[string]bool {
 		m := map[string]bool{}
-		for i := 1; i < len(args); i += 2 {
-			k, _, _ := strings.Cut(args[i], "=")
-			m[k[len("filter."):strings.LastIndex(k, ".")]] = true
+		ks, _ := gitsafe.Keys(ctx, r.dir, yours) // a config git can't read fails the write too
+		for _, k := range ks {
+			if k.Section == "filter" && k.Sub != "" && slices.Contains([]string{"clean", "smudge", "process"}, k.Name) {
+				m[k.Sub] = true
+			}
 		}
 		return m
 	}
-	trusted := names(gitsafe.Trusted(ctx, re))
-	out, _ := r.git(ctx, nil, "config", "--name-only", "--get-regexp", re)
-	bad := map[string]bool{}
-	for k := range strings.FieldsSeq(out) {
-		if n := k[len("filter."):strings.LastIndex(k, ".")]; !trusted[n] {
-			bad[n] = true
-		}
+	bad := names(false)
+	for n := range names(true) {
+		delete(bad, n)
 	}
 	return bad
 }
@@ -531,8 +530,31 @@ func (r *Repo) Stage(ctx context.Context, paths []string) error {
 		if err := r.refuseFiltered(ctx, ps); err != nil {
 			return err
 		}
-		_, err := r.git(ctx, trustedFilters(ctx), append([]string{"add", "-A", "--"}, ps...)...)
-		return err
+		// git add runs git status in a submodule, with that one's config,
+		// which nobody read; update-index only takes its HEAD. Folders are
+		// add's all the same: update-index takes files.
+		var files, dirs []string
+		for _, p := range ps {
+			full := filepath.Join(r.dir, filepath.FromSlash(p))
+			if fi, err := os.Lstat(full); err == nil && fi.IsDir() {
+				if _, err := os.Lstat(filepath.Join(full, ".git")); err != nil {
+					dirs = append(dirs, p)
+					continue
+				}
+			}
+			files = append(files, p)
+		}
+		mine := trustedFilters(ctx)
+		if len(files) > 0 {
+			if _, err := r.git(ctx, mine, append([]string{"update-index", "--add", "--remove", "--replace", "--"}, files...)...); err != nil {
+				return err
+			}
+		}
+		if len(dirs) > 0 {
+			_, err := r.git(ctx, mine, append([]string{"add", "-A", "--"}, dirs...)...)
+			return err
+		}
+		return nil
 	})
 }
 
@@ -670,19 +692,31 @@ func (r *Repo) Switch(ctx context.Context, branch string, create bool) error {
 	})
 }
 
-// connectKeys are config keys that decide where fetch, pull and push
-// connect and with what: set by the repo itself, your login could go
-// where it says (a proxy, a rewritten URL, a helper of its own).
-const connectKeys = `^(http\..*|https\..*|credential\..*|url\..*|protocol\..*|core\.(sshcommand|askpass|gitproxy)|remote\..*\.(uploadpack|receivepack|vcs|proxy|proxyauthmethod))$`
+// connects says whether a config key decides where fetch, pull and push
+// connect and with what: set by the repo itself, your login could go where
+// it says (a proxy, a rewritten URL, a helper of its own).
+func connects(k gitsafe.Key) bool {
+	switch k.Section {
+	case "http", "https", "credential", "url", "protocol":
+		return true
+	case "core":
+		return slices.Contains([]string{"sshcommand", "askpass", "gitproxy"}, k.Name)
+	case "remote":
+		return slices.Contains([]string{"uploadpack", "receivepack", "vcs", "proxy", "proxyauthmethod"}, k.Name)
+	}
+	return false
+}
 
 // refuseConnect refuses sync when the repo's own config (not yours) sets
-// a connectKeys key.
+// such a key.
 func (r *Repo) refuseConnect(ctx context.Context) error {
-	out, _ := r.git(ctx, nil, "config", "--show-scope", "--name-only", "--get-regexp", connectKeys)
-	for line := range strings.SplitSeq(out, "\n") {
-		scope, key, ok := strings.Cut(line, "\t")
-		if ok && (scope == "local" || scope == "worktree") {
-			return fmt.Errorf("the repo's own config sets %s, which decides where git connects, so agentyard won't use your login with it: sync from a terminal there", key)
+	ks, err := gitsafe.Keys(ctx, r.dir, false)
+	if err != nil {
+		return friendly(err)
+	}
+	for _, k := range ks {
+		if connects(k) {
+			return fmt.Errorf("the repo's own config sets %s, which decides where git connects, so agentyard won't use your login with it: sync from a terminal there", k.Full)
 		}
 	}
 	return nil
@@ -699,7 +733,7 @@ func (r *Repo) Fetch(ctx context.Context) error {
 		if err := r.refuseConnect(ctx); err != nil {
 			return err
 		}
-		_, err := r.git(ctx, yourLogin(ctx), "fetch", "--quiet")
+		_, err := r.gitOut(ctx, yourLogin(ctx), []string{gitsafe.Sync}, "fetch", "--quiet")
 		return err
 	})
 }
@@ -714,7 +748,7 @@ func (r *Repo) Pull(ctx context.Context) error {
 		if err := r.refuseFilteredRepo(ctx); err != nil {
 			return err
 		}
-		_, err := r.git(ctx, yourLogin(ctx), "pull", "--quiet", "--no-edit")
+		_, err := r.gitOut(ctx, yourLogin(ctx), []string{gitsafe.Sync}, "pull", "--quiet", "--no-edit")
 		return err
 	})
 }
@@ -738,11 +772,26 @@ func (r *Repo) Push(ctx context.Context) error {
 			if st.Remote == "" {
 				return errors.New("the repo has no remote to push to")
 			}
-			args = append(args, "-u", st.Remote, "HEAD:refs/heads/"+st.Branch)
+			args = append(args, st.Remote, "HEAD:refs/heads/"+st.Branch)
 		}
-		_, err = r.git(ctx, yourLogin(ctx), args...)
-		return err
+		if _, err = r.gitOut(ctx, yourLogin(ctx), []string{gitsafe.Sync}, args...); err != nil || st.Upstream != "" {
+			return err
+		}
+		return r.setUpstream(ctx, st.Branch, st.Remote)
 	})
+}
+
+// setUpstream is push -u's last step, in the repo's own config: the git that
+// pushed saw a copy (gitsafe). git config runs nothing.
+func (r *Repo) setUpstream(ctx context.Context, branch, remote string) error {
+	for _, kv := range [][2]string{{"remote", remote}, {"merge", "refs/heads/" + branch}} {
+		cmd := proc.CommandContext(ctx, "git", "-C", r.dir, "config", "--local", "--replace-all", "branch."+branch+"."+kv[0], kv[1])
+		cmd.Env = gitenv.Environ()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("pushed, but its upstream isn't set: %s", firstLine(string(out)))
+		}
+	}
+	return nil
 }
 
 // Unlock removes the repo's index.lock, left by a git that crashed. Only

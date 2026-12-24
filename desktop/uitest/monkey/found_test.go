@@ -379,3 +379,13 @@ func TestPalettesInALowWindow(t *testing.T) {
 		}
 	}
 }
+
+// A daemon that can't be read says why, however long, over the messages and
+// what's written to an agent.
+func TestLongErrorInMessages(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Width: 760, Height: 460, TitleBar: uitest.MacBar})
+	r.Daemon.Fail("Snapshot", errors.New(strings.Repeat("a very long reason ", 60)))
+	r.Refresh()
+	r.Click("Messages")
+	clean(t, r, "Messages")
+}

@@ -223,7 +223,7 @@ func (v *view) body() {
 	none := func() bool { return a.Loaded.Get() && len(v.tasks.Get().by) == 0 }
 	ui.Column().Style(kit.Fill).Children(func() {
 		ui.Show(func() bool { return a.Snap.Get().Error != "" }, func() {
-			ui.Column().Style(kit.Wide, s.NoShrink(true), s.Padding(12, 24, 0, 24)).Children(func() { kit.ErrorBox(func() string { return a.Snap.Get().Error }) })
+			ui.ScrollView().Style(kit.Wide, s.NoShrink(true), s.MaxHeight(s.Percent(35)), s.Padding(12, 24, 0, 24)).Children(func() { kit.ErrorBox(func() string { return a.Snap.Get().Error }) })
 		})
 		ui.Column().Style(kit.Wide, s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Show(func() bool { return len(v.tasks.Get().items) > 0 }, v.rows, func() {

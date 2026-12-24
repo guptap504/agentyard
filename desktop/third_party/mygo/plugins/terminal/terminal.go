@@ -40,6 +40,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/internal/caught"
 	"github.com/egoist/mygo/plugins/terminal/internal/pty"
 	"github.com/egoist/mygo/plugins/terminal/internal/vt"
 	"github.com/egoist/mygo/transfer"
@@ -615,7 +616,7 @@ type Terminal struct {
 	painterGen int
 
 	// mu guards the emulator, which the reader changes and frames read.
-	mu      sync.Mutex
+	mu      caught.Mutex // (agentyard)
 	term    *vt.Terminal
 	size    gridSize
 	asked   gridSize // what the view last asked Conn for, with ResizeByConn
@@ -643,7 +644,7 @@ type Terminal struct {
 	// that a PrependHistory found the scrollback at its limit, which stops
 	// OnNearTop.
 	prep        *prepending
-	pmu         sync.Mutex
+	pmu         caught.Mutex // (agentyard)
 	rebuilt     bool
 	historyFull bool
 	// mirrors are the terminal's Mirrors, each of which passes on what
@@ -680,14 +681,14 @@ type Terminal struct {
 	srcErr  error
 	// connMu guards the size and the theme Conn is told, from a goroutine
 	// at a time, and those it was told.
-	connMu               sync.Mutex
+	connMu               caught.Mutex // (agentyard)
 	connSize, connSent   gridSize
 	connTheme, themeSent *Theme
 	connBusy             bool
 
 	// rmu guards what frames draw from: the render state, which a
 	// program's synchronized update (mode 2026) holds.
-	rmu       sync.Mutex
+	rmu       caught.Mutex // (agentyard)
 	rs        *vt.RenderState
 	rsStale   bool // rs needs a full copy (mu and rmu; see shareDirty)
 	held      bool
@@ -978,7 +979,11 @@ func (t *Terminal) restore(snapshot []byte) (title string, err error) {
 // run reads the output and writes the input of the program, or Conn.
 func (t *Terminal) run() {
 	go t.read()
-	go t.in.run(t.src)
+	go func() {
+		if caught.Do(func() { t.in.run(t.src) }) != nil {
+			t.closeSrc() // (agentyard) no key would arrive: the reader ends it
+		}
+	}()
 }
 
 // start starts the program of launch, which the caller took, in a
@@ -1084,13 +1089,15 @@ func (t *Terminal) read() {
 	for {
 		n, err := t.src.Read(buf)
 		if n > 0 {
-			t.write(buf[:n])
+			if caught.Do(func() { t.write(buf[:n]) }) != nil {
+				break // (agentyard) the screen isn't the program's any more: as if it had hung up
+			}
 		}
 		if err != nil {
 			break
 		}
 	}
-	t.ended()
+	caught.Do(t.ended) // (agentyard)
 }
 
 // write processes output, then runs the callbacks of what it did.
@@ -1858,7 +1865,7 @@ func unhex(c byte) (byte, bool) {
 // goroutine of its own: a program that does not read its input must not
 // block the reader, which answers its queries.
 type inputQueue struct {
-	mu     sync.Mutex
+	mu     caught.Mutex // (agentyard)
 	cond   *sync.Cond
 	queue  []queued
 	closed bool

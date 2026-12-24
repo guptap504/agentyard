@@ -17,7 +17,7 @@ import (
 //     and a question, which has buttons of its own and waits in Messages too,
 //     doesn't show until it closes.
 //   - Over a page with buttons at its foot, above those; its questions
-//     wait in it.
+//     wait in it. (An error with a second button, as Try again, is none.)
 
 const (
 	toastWidth = 356
@@ -92,7 +92,7 @@ func Toaster(second func(id string) (label string, run func()), foot func() floa
 		label, run := second(t.ID)
 		t.Root.Hidden(func() bool {
 			_, beside := place(size.Get().Width, panels.Get())
-			return label != "" && (!beside || foot() > 0)
+			return label != "" && (!beside || foot() > 0 && t.Type != "error")
 		})
 		t.Root.Style(Row, s.Align(s.Start), popLook, Wide, s.Gap(8), s.Padding(12), s.FontSize(13),
 			ui.Animate(enter), s.Enter(s.Opacity(0), s.Y(12)), s.Exit(s.Opacity(0)))

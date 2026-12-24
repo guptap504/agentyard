@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/internal/caught"
 	"github.com/egoist/mygo/internal/i18nlink"
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/reactive"
@@ -190,6 +191,7 @@ type engine struct {
 	// (Wrap), grid what grids lay out with, made by the first.
 	linesBuf []flexLine
 	grid     *gridState
+	panics   // (agentyard)
 	// windowing is the virtual container placing its rows, 0 for none.
 	windowing nodeID
 	// placeShown has the Placers that place what shows of their elements
@@ -1061,7 +1063,20 @@ func (e *engine) frame(now time.Time) {
 		e.sweepStyles()
 	}
 	e.inFrame, e.ahead = true, false
+	was, start, whole := e.layState(), caught.Start(), false // (agentyard)
 	defer func() {
+		if caught.On() { // (agentyard)
+			if !whole {
+				if v := recover(); v != nil {
+					p := caught.Recovered(v, start)
+					e.inFrame = false
+					e.frameBroke(p, was)
+				}
+			} else if e.broken = 0; len(e.blamed) > 0 {
+				e.inFrame = false
+				e.takeBlame()
+			}
+		}
 		// The next frame, if this one left something to do.
 		e.inFrame, e.asked, e.counted = false, false, false
 		if e.closing {
@@ -1119,6 +1134,7 @@ func (e *engine) frame(now time.Time) {
 		// DisableAnimations lasts until the next frame, this one.
 		e.instant = false
 		e.themeFades = e.themeFades[:0]
+		whole = true // (agentyard)
 		return
 	}
 	e.fstats.lap(phaseAnimate)
@@ -1133,6 +1149,7 @@ func (e *engine) frame(now time.Time) {
 	e.restack = false
 	e.layout()
 	if e.closing {
+		whole = true // (agentyard)
 		return
 	}
 	if e.tracks != nil {
@@ -1182,6 +1199,7 @@ func (e *engine) frame(now time.Time) {
 	}
 	e.paint()
 	if e.closing {
+		whole = true // (agentyard)
 		return
 	}
 	e.fstats.lap(phasePaint)
@@ -1226,6 +1244,7 @@ func (e *engine) frame(now time.Time) {
 		e.insp.frameEnd()
 	}
 	e.fstats.end(e)
+	whole = true // (agentyard)
 }
 
 // focusGone tells what follows the focus that the node holding it went
@@ -1528,6 +1547,10 @@ func (c *Context) enter() func() {
 // handle runs an event handler of the window: with its context current,
 // untracked, its changes batched.
 func (e *engine) handle(fn func()) {
+	if caught.On() { // (agentyard)
+		e.handleCaught(fn)
+		return
+	}
 	defer e.ctx.enter()()
 	handle(fn)
 }

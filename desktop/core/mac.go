@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/desktop/native"
+	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/macperm"
 )
 
@@ -57,7 +58,7 @@ func (c *Core) GuideMac(ctx context.Context, p native.Permission) (Guided, error
 	defer cancel()
 	defer context.AfterFunc(c.ctx, cancel)()
 	watched := make(chan struct{})
-	go func() { // the daemon's answer ends the guide
+	crash.Go(func() { // the daemon's answer ends the guide
 		defer close(watched)
 		for {
 			select {
@@ -70,7 +71,7 @@ func (c *Core) GuideMac(ctx context.Context, p native.Permission) (Guided, error
 				return
 			}
 		}
-	}()
+	})
 	own, err := c.sys.GuidePermission(ctx, p, st.App, st.Name)
 	ended := ctx.Err() != nil
 	cancel()

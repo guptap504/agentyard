@@ -224,7 +224,7 @@ func Table[T any, K comparable, V ListValue[T]](items V, key func(T) K, columns 
 		t.rowsW = func() float32 { return rows.v.w }
 		rows.v.laidRow = func(r *vrow[T, K]) {
 			if s := t.strips[r.node]; s != nil && s.follows() && s.s != t.side.sx {
-				e.x(r.node).virt.layout(false)
+				e.runs(r.node, func() { e.x(r.node).virt.layout(false) }) // (agentyard)
 			}
 		}
 		rows.v.dropped = func(r *vrow[T, K]) { delete(t.strips, r.node) }

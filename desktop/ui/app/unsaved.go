@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/native"
 )
 
@@ -84,4 +85,13 @@ func (a *App) MayQuit(quit func()) bool {
 		}
 	})
 	return false
+}
+
+// Quitting has the features finish before the app quits (Feature.Quit).
+func (a *App) Quitting(ending bool) {
+	for _, f := range a.Features {
+		if f.Quit != nil {
+			ui.Catch(func() { f.Quit(ending) })
+		}
+	}
 }

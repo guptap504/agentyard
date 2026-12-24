@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo/internal/caught"
 	"github.com/egoist/mygo/internal/reactive"
 )
 
@@ -158,7 +159,9 @@ func (ls *frameLoops) run(now time.Time) {
 			}
 			d := max(now.Sub(l.last), 0)
 			l.last = now
-			if !l.fn(Frame{Now: now, Delta: d}) {
+			more := false
+			caught.Do(func() { more = l.fn(Frame{Now: now, Delta: d}) }) // (agentyard)
+			if !more {
 				l.Stop()
 			}
 		}

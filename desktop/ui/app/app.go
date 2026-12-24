@@ -10,10 +10,13 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/bugs"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/native"
+	"github.com/guptap504/agentyard/desktop/recovery"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -35,6 +38,12 @@ type Options struct {
 	ToFront func()
 	// Quit quits the app; agents keep running.
 	Quit func()
+	// Bugs is where panics are written down; nil keeps none.
+	Bugs *bugs.Log
+	// Recovery keeps the editors' unsaved text; nil keeps none.
+	Recovery *recovery.Store
+	// OnBroken hears of each part that shows its fallback, for tests.
+	OnBroken func(part string, p *ui.PanicError)
 }
 
 // App is the app's state and what features do with it. Read a signal with
@@ -93,6 +102,10 @@ type App struct {
 	Setup *Call
 	SetUp *ui.Signal[SetUp]
 
+	// Recovered opens what the last run of the app left unsaved.
+	Recovered *ui.Signal[bool]
+	Recovery  *recovery.Store
+
 	Features []Feature
 
 	ctx     *ui.Context // the main window's; nil while it's closed
@@ -103,6 +116,8 @@ type App struct {
 	seconds map[string]Second
 	seq     map[string]int  // each agent's latest list of windows asked for
 	due     map[string]bool // its windows or tab states are to be read again soon
+
+	bugs catching // bugs.go
 
 	asking, mayQuit bool // MayQuit's: its question is open; it was answered with yes
 	offs            []func()
@@ -183,6 +198,13 @@ func New(o Options) *App {
 		HostSheet: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), StopAgentyard: ui.NewSignal(false),
 		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false),
 		seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
+	}
+	a.Recovered, a.Recovery = ui.NewSignal(false), o.Recovery
+	if a.Recovery == nil {
+		a.Recovery = recovery.Open("")
+	}
+	if a.bugs = (catching{log: o.Bugs, told: map[string]time.Time{}}); o.Bugs == nil {
+		a.bugs.log = bugs.Open("", c.Info().Version)
 	}
 	a.Setup, a.SetUp = a.NewCall(), ui.NewSignal(SetUp{})
 	for agent, panes := range core.Pref(c, "panes", map[string][]Pane{}) {
@@ -284,7 +306,7 @@ func (a *App) Drain() {
 			return
 		}
 		for _, fn := range q {
-			fn()
+			ui.Catch(fn) // the others go on
 		}
 	}
 }

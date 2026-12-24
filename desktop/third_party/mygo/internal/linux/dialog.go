@@ -110,7 +110,7 @@ func parentWindow(pw platform.Window) ptr {
 // await runs an asynchronous dialog: start begins it with a cancellable
 // and the async call's data, and finish takes its result. The main loop
 // runs until it is done; Quit cancels it.
-func (b *Backend) awaitDialog(start func(cancellable, data ptr), finish func(res ptr)) {
+func (b *Backend) awaitDialog(parent ptr, start func(cancellable, data ptr), finish func(res ptr)) {
 	cancellable := gCancellableNew()
 	defer gObjectUnref(cancellable)
 	done := false
@@ -119,7 +119,7 @@ func (b *Backend) awaitDialog(start func(cancellable, data ptr), finish func(res
 		done = true
 	})
 	start(cancellable, id)
-	b.runModal(func() bool { return done }, func() { gCancellableCancel(cancellable) })
+	b.runModalOver(parent, func() bool { return done }, func() { gCancellableCancel(cancellable) })
 }
 
 // fileDialog returns a GtkFileDialog with the options shared by opening
@@ -229,7 +229,7 @@ func (d dialogs) ShowOpenDialog(parent platform.Window, o *platform.OpenDialogOp
 		start, finish = gtkFileDialogOpenMultiple, gtkFileDialogOpenMultipleFinish
 	}
 	var paths []string
-	d.b.awaitDialog(func(cancellable, data ptr) {
+	d.b.awaitDialog(parentWindow(parent), func(cancellable, data ptr) {
 		start(dlg, parentWindow(parent), cancellable, cbAsyncReady, data)
 	}, func(res ptr) {
 		var gerr ptr
@@ -255,7 +255,7 @@ func (d dialogs) ShowSaveDialog(parent platform.Window, o *platform.SaveDialogOp
 	dlg := fileDialog(title, o.ButtonLabel, o.DefaultPath, o.Filters, true)
 	defer gObjectUnref(dlg)
 	path := ""
-	d.b.awaitDialog(func(cancellable, data ptr) {
+	d.b.awaitDialog(parentWindow(parent), func(cancellable, data ptr) {
 		gtkFileDialogSave(dlg, parentWindow(parent), cancellable, cbAsyncReady, data)
 	}, func(res ptr) {
 		var gerr ptr

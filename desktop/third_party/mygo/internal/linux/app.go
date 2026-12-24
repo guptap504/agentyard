@@ -206,14 +206,30 @@ func (b *Backend) Quit() {
 }
 
 // modal is a dialog the app waits on (runModal), which Quit dismisses.
-type modal struct{ dismiss func() }
+type modal struct {
+	dismiss func()
+	parent  ptr // the window it is over, whose end dismisses it too, or 0
+}
+
+// dismissOver dismisses what the app waits on over the window win, about to
+// be destroyed: GTK's file dialogs crash when they are after.
+func (b *Backend) dismissOver(win ptr) {
+	for _, m := range b.modals {
+		if m.parent == win && win != 0 {
+			m.dismiss()
+		}
+	}
+}
 
 // runModal runs the main loop until done reports that a dialog was
 // answered: GTK 4's dialogs answer asynchronously, and the platform's
 // dialogs return their answer. Quit calls dismiss, which must answer the
 // dialog.
-func (b *Backend) runModal(done func() bool, dismiss func()) {
-	b.modals = append(b.modals, modal{dismiss})
+func (b *Backend) runModal(done func() bool, dismiss func()) { b.runModalOver(0, done, dismiss) }
+
+// runModalOver is runModal for a dialog of the window parent.
+func (b *Backend) runModalOver(parent ptr, done func() bool, dismiss func()) {
+	b.modals = append(b.modals, modal{dismiss, parent})
 	defer func() { b.modals = b.modals[:len(b.modals)-1] }()
 	for !done() {
 		gMainContextIteration(0, true)

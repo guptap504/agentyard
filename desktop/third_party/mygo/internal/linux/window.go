@@ -1748,6 +1748,7 @@ func (w *window) Close() {
 		w.closePopover()
 		return
 	}
+	w.b.dismissOver(w.win)
 	gtkWindowDestroy(w.win)
 }
 
@@ -1936,7 +1937,10 @@ func initWindowCallbacks() {
 	b := func() *Backend { return theBackend }
 	cbCloseRequest = purego.NewCallback(func(win, data ptr) bool {
 		if w := b().window(data); w != nil {
-			return !w.h.ShouldClose()
+			if !w.h.ShouldClose() {
+				return true
+			}
+			w.b.dismissOver(w.win)
 		}
 		return false
 	})

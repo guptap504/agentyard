@@ -210,7 +210,7 @@ func SetupCommand(os string) string {
 
 // CheckAgain is the button that sets this computer up again.
 func CheckAgain(a *app.App) ui.Element {
-	return kit.BusyButton(kit.Outline, kit.XS, icon.RefreshCw, "Check again", a.Setup.Busy, a.CheckAgain)
+	return kit.BusyButton(kit.Outline, kit.XS, icon.RefreshCw, "Check again", a.Setup.Busy, a.CheckAgain).Style(s.AlignSelf(s.Start))
 }
 
 // CheckAgainStatus is how that goes, and what it said.

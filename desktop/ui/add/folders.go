@@ -80,7 +80,7 @@ func browser(a *app.App, host func() string, path *ui.Signal[string]) {
 				for _, x := range d.Dirs {
 					dir := join(d.Path, x.Name)
 					ui.Row().Style(kit.Row, kit.Wide, s.Radius(8), s.Hover(s.Background(kit.AccentHalf))).Children(func() {
-						ui.ButtonBase().Label("Open "+x.Name).OnClick(func() { read(dir) }).Style(kit.Row, kit.Grow, s.Gap(8), s.Padding(6, 8), s.Radius(8), s.FontSize(14)).Children(func() {
+						ui.ButtonBase().Label("Open "+x.Name).OnClick(func() { read(dir) }).Style(kit.Row, kit.Grow, s.Justify(s.Start), s.Gap(8), s.Padding(6, 8), s.Radius(8), s.FontSize(14)).Children(func() {
 							if x.Git {
 								ui.Icon(icon.FolderGit2).Style(kit.I16, s.TextColor(kit.Green))
 							} else {

@@ -48,6 +48,10 @@ type Rig struct {
 
 // Options change what New makes.
 type Options struct {
+	// Core, unless nil, is used in place of one on a fake mesh: a real one
+	// (core.NewHost), for a test against a real daemon. Nothing of Daemon
+	// and Sys applies then.
+	Core          *core.Core
 	Mesh          *coretest.Mesh // coretest.Sample's by default
 	Width, Height float32        // 1320×840 by default, as the window
 	Keys          keys.Map       // this platform's by default
@@ -90,7 +94,9 @@ func New(t testing.TB, opts ...Options) *Rig {
 		o.Before(r)
 	}
 	quit := func() { r.Quits++ }
-	r.Core = core.New(core.Options{Backend: r.Daemon, Sessions: r.Daemon, System: r.Sys, CLIPath: "agentyard", CLIBuild: "app", Version: o.Version, StateDir: o.StateDir, Quit: quit})
+	if r.Core = o.Core; r.Core == nil {
+		r.Core = core.New(core.Options{Backend: r.Daemon, Sessions: r.Daemon, System: r.Sys, CLIPath: "agentyard", CLIBuild: "app", Version: o.Version, StateDir: o.StateDir, Quit: quit})
+	}
 	r.App = app.New(app.Options{Core: r.Core, Keys: o.Keys, Quit: quit, ToFront: func() { r.Fronts++ },
 		Terminal: func(to app.TerminalOptions) app.Terminal {
 			x := &Term{Options: to, Theme: ui.NewSignal(to.Theme), Text: "$ "}

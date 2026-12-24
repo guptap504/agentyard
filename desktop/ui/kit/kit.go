@@ -148,7 +148,7 @@ func Note(t Tone, ic *ui.SVG, title, body string, more ...func()) ui.Element {
 	}
 	return el.Children(func() {
 		if ic != nil {
-			ui.Icon(ic).Style(I16)
+			ui.Icon(ic).Style(I16, s.AlignSelf(s.Start), s.Margin(2, 0, 0, 0))
 		}
 		ui.Column().Style(Grow, s.Gap(4)).Children(func() {
 			if title != "" {

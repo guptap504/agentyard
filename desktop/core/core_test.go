@@ -540,3 +540,22 @@ func TestWatchProject(t *testing.T) {
 	wait(t, "polls and new tries", func() bool { return p.get() > 3 && len(r.sys.Watched()) > 2 })
 	stop()
 }
+
+// Setting this machine up again tells its steps, as the daemon's first start
+// does.
+func TestRecheckTellsItsSteps(t *testing.T) {
+	r := start(t)
+	said, err := r.Recheck()
+	if err != nil || said != "Nothing changed." {
+		t.Fatalf("%q, %v", said, err)
+	}
+	wait(t, "the steps", func() bool {
+		n := 0
+		for _, e := range events[Progress](r) {
+			if e.Agent == SetupAgent && e.Step == "smolvm" {
+				n++
+			}
+		}
+		return n == 2
+	})
+}

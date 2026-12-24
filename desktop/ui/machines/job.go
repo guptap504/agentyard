@@ -141,6 +141,8 @@ func (f *feature) jobCard(j *job) {
 						return or(what, j.err.Get())
 					case j.state.Get() == stopped:
 						return "Steps already done are skipped when it runs again."
+					case j.state.Get() == done:
+						return "This computer links to it."
 					case len(l) == 0:
 						return "Connecting to " + j.target + "…"
 					}

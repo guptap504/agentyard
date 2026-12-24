@@ -596,7 +596,7 @@ func (t *tipState) show(id nodeID, link int, pointer bool) {
 			style.FontSize(e.themeOf(id).FontSize-1),
 			style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.2)}), t.style,
 		).Role(RoleTooltip)
-		Text(t.text)
+		Text(t.text).Style(style.MaxLines(12)) // else a long one runs off the window (agentyard)
 	})
 }
 

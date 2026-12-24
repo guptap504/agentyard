@@ -658,9 +658,13 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	if !toolsChanged && !pyChanged {
 		return nil
 	}
-	var want []string // a Python change alone: what the folder has, as before
-	if toolsChanged {
-		want = s.Toolchains
+	want := s.Toolchains
+	if !toolsChanged {
+		// A Python change alone keeps the toolchains it has: what's in the
+		// folder now is the agent's, and would bring its hosts along.
+		if want = had; !slices.Contains(had, "python") {
+			want = append(slices.Clone(had), "python")
+		}
 	}
 	return b.retool(agent, want, s.Python)
 }

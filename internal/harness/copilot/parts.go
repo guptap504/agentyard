@@ -289,13 +289,18 @@ func errText(raw json.RawMessage) string {
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
+		if strings.HasPrefix(s, "{") && json.Valid([]byte(s)) {
+			return errText(json.RawMessage(s)) // the service's answer as it came
+		}
 		return s
 	}
 	var o struct {
-		Message string `json:"message"`
+		Message json.RawMessage `json:"message"`
 	}
-	if json.Unmarshal(raw, &o) == nil && o.Message != "" {
-		return o.Message
+	if json.Unmarshal(raw, &o) == nil {
+		if m := errText(o.Message); m != "" {
+			return m
+		}
 	}
 	return string(raw)
 }
@@ -391,6 +396,7 @@ func (Adapter) Status() harness.Status {
 	return harness.Status{
 		OSCApp:        Name,
 		ReadyByStatus: true,
+		BlocksAlone:   true, // not every dialog fires a hook: its offer of another model when it's rate limited doesn't
 		Process:       "copilot",
 		Text: harness.StatusText{
 			WaitingFor:      "its first status",

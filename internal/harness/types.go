@@ -874,8 +874,8 @@ type Status struct {
 	// ReadyByStatus: no hook fires at launch, so its first status stands
 	// for SessionStart.
 	ReadyByStatus bool
-	// BlocksAlone: it has no blocking hook, so its own status alone says
-	// blocked.
+	// BlocksAlone: it has no blocking hook, or not for every dialog, so its
+	// own status alone says blocked.
 	BlocksAlone bool
 	// StartFlash: while it starts, its blocked status counts only if no
 	// other status follows within this long (agy 1.6 shows blocked/auth

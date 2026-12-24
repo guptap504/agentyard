@@ -223,7 +223,7 @@ func (v *view) body() {
 	none := func() bool { return a.Loaded.Get() && len(v.tasks.Get().by) == 0 }
 	ui.Column().Style(kit.Fill).Children(func() {
 		ui.Show(func() bool { return a.Snap.Get().Error != "" }, func() {
-			ui.Column().Style(kit.Wide, s.NoShrink(true), s.Padding(12, 24, 0, 24)).Children(func() { kit.ErrorBox(func() string { return a.Snap.Get().Error }) })
+			ui.ScrollView().Style(kit.Wide, s.NoShrink(true), s.MaxHeight(s.Percent(35)), s.Padding(12, 24, 0, 24)).Children(func() { kit.ErrorBox(func() string { return a.Snap.Get().Error }) })
 		})
 		ui.Column().Style(kit.Wide, s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Show(func() bool { return len(v.tasks.Get().items) > 0 }, v.rows, func() {
@@ -241,7 +241,7 @@ func (v *view) body() {
 							return ""
 						}
 						return "No message matches “" + v.search.Get() + "”."
-					}).Style(s.FontSize(14), kit.Muted, kit.Wide, s.TextAlign(s.Center), s.Padding(24))
+					}).Style(s.FontSize(14), kit.Muted, kit.Wide, s.TextAlign(s.Center), s.Padding(24), s.MaxLines(5))
 				})
 			})
 		})
@@ -350,8 +350,11 @@ func (v *view) compose() {
 		}
 		return first
 	}
-	ui.Watch(want, func(to, _ string) { a.Post(func() { v.to.Set(to) }) })
-	a.Post(func() { v.to.Set(ui.Untrack(want)) })
+	// As it is by then: two choices waiting, each set in turn, would each ask
+	// for the other again, without end.
+	set := func() { v.to.Set(ui.Untrack(want)) }
+	ui.Watch(want, func(string, string) { a.Post(set) })
+	a.Post(set)
 
 	can := func() bool { return v.to.Get() != "" && strings.TrimSpace(v.draft.Get()) != "" && !v.send.Busy.Get() }
 	send := func() {

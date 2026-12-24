@@ -1,0 +1,457 @@
+package monkey
+
+// What the monkey found, kept.
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core/coretest"
+	"github.com/guptap504/agentyard/desktop/recovery"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/desktop/uitest"
+	"github.com/guptap504/agentyard/internal/state"
+)
+
+var long = strings.Repeat("W", 300)
+
+func rig(t *testing.T, w, h float32, change func(m *coretest.Mesh)) *uitest.Rig {
+	m := coretest.Sample()
+	m.Snap.Tasks = nil // no toasts over what's looked at
+	if change != nil {
+		change(m)
+	}
+	return uitest.New(t, uitest.Options{Mesh: m, Width: w, Height: h})
+}
+
+// clean fails if anything on screen is cut off, or over something else.
+func clean(t *testing.T, r *uitest.Rig, when string) {
+	t.Helper()
+	r.Settle()
+	r.Advance(time.Second)
+	for _, p := range look(r.Tester).problems() {
+		t.Errorf("%s: %s", when, p)
+	}
+}
+
+// The smallest window has room for each page's header.
+func TestHeadersFitNarrowWindows(t *testing.T) {
+	for _, width := range []float32{920, 900, 860, 800, 760} { // Linux's and Windows' may be made narrower
+		r := rig(t, width, 460, func(m *coretest.Mesh) { *m = *meshes["many"](); m.Snap.Tasks = nil })
+		r.Click("Activity")
+		clean(t, r, "Activity")
+		r.Click("Agent")
+		r.Click("a-very-long-name-of-forty-characters-100")
+		clean(t, r, "Activity of one")
+		for _, agent := range []string{"web", "infra@devbox", "agent-10", "a-very-long-name-of-forty-characters-100"} {
+			r.Go(agent)
+			clean(t, r, agent)
+		}
+	}
+}
+
+// A page with nothing on it scrolls in a low window.
+func TestEmptyPagesInALowWindow(t *testing.T) {
+	for _, mesh := range []string{"none", "one"} {
+		r := rig(t, 900, 460, func(m *coretest.Mesh) { *m = *meshes[mesh](); m.Snap.Tasks = nil })
+		for _, page := range []string{"Messages", "Activity", "Peers", "Machines"} {
+			r.Click(page)
+			clean(t, r, page)
+		}
+	}
+}
+
+// A machine's error has any length and no space to break at.
+func TestLongMachineError(t *testing.T) {
+	r := rig(t, 900, 840, nil)
+	r.Daemon.Fail("Machine", errors.New(long))
+	r.Daemon.Fail("MacPermissions", errors.New(long))
+	r.App.Show(app.View{Kind: app.Machines})
+	clean(t, r, "Machines")
+}
+
+// So has a host given to an agent, and its button to remove it stays.
+func TestLongChip(t *testing.T) {
+	r := rig(t, 900, 840, nil)
+	r.Click("Add a project")
+	r.Click("Access")
+	r.Fill("Allowed hosts", long)
+	r.Key(0, ui.KeyEnter)
+	r.Settle()
+	x, ok := r.Find("Remove " + long)
+	if !ok || x.X+x.W > 900 {
+		t.Errorf("the button to remove it is at %v", x)
+	}
+	clean(t, r, "Access")
+}
+
+// What changed since an agent started stays a few lines.
+func TestLongChanges(t *testing.T) {
+	r := rig(t, 900, 460, func(m *coretest.Mesh) {
+		for i := range m.Snap.Cards {
+			if c := &m.Snap.Cards[i]; c.Address == "web" {
+				c.Stale, c.Changes, c.NewVM = new(true), []string{strings.Repeat(long+" ", 8)}, strings.Repeat(long+" ", 8)
+			}
+		}
+	})
+	r.Go("web")
+	clean(t, r, "the agent")
+}
+
+// A list longer than its drop-down scrolls: every choice can be reached.
+func TestLongSelectScrolls(t *testing.T) {
+	r := rig(t, 900, 460, func(m *coretest.Mesh) { *m = *meshes["states"]() })
+	r.Click("Activity")
+	r.Click("Agent")
+	r.Key(0, ui.KeyEnd)
+	r.Advance(time.Second)
+	for _, b := range look(r.Tester).boxes {
+		if b.Role == ui.RoleOption && b.Focused && b.Shown.H < b.Rect.H-1 {
+			t.Errorf("the last choice, %s, shows %v of %v", b.Name, b.Shown, b.Rect)
+		}
+	}
+}
+
+// What a mesh change puts on screen under a dialog leaves the keyboard in
+// the dialog, wherever that is in it.
+func TestKeyboardStaysInADialog(t *testing.T) {
+	for _, press := range []string{"", "Check"} {
+		r := rig(t, 1320, 840, nil)
+		r.Go("web")
+		r.Click("Add a project")
+		if press != "" {
+			r.Click(press)
+		}
+		for _, st := range []state.State{state.Stopped, state.Idle, state.Stopped} {
+			r.Daemon.SetState("web", st, "")
+			r.Refresh()
+			r.Settle()
+			if p := look(r.Tester).focus(); p != "" {
+				t.Errorf("web %s, after %q: %s", st, press, p)
+			}
+		}
+	}
+}
+
+// Toasts stay off the message box, whose Send they would take the press of.
+func TestToastsLeaveSend(t *testing.T) {
+	for _, z := range sizes {
+		r := uitest.New(t, uitest.Options{Width: z[0], Height: z[1]})
+		r.App.Toast(ui.Toast{Type: "error", Title: strings.Repeat("a\n", 100), Description: long, Timeout: -1})
+		r.Click("Messages")
+		r.Fill("New message", "hello")
+		r.Settle()
+		r.Advance(time.Second)
+		r.Click("Send") // fails under something else
+		r.Settle()
+		if !slices.ContainsFunc(r.Daemon.Calls(), func(c string) bool { return strings.HasPrefix(c, "Send ") }) {
+			t.Errorf("at %v nothing was sent: %v", z, r.Daemon.Calls())
+		}
+		clean(t, r, "Messages")
+		r.Click("Agents")
+		r.Settle()
+		r.Has("lead → docs: accept this task?")
+	}
+}
+
+// A state a newer daemon has, wider than its place.
+func TestLongStateInTheHeader(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Width: 900, Height: 460, TitleBar: uitest.WindowsBar})
+	r.Go("web")
+	r.Daemon.SetState("web", "of a newer version", "")
+	r.Refresh()
+	clean(t, r, "the agent")
+}
+
+// An agent's description has any length and no space to break at.
+func TestLongDescription(t *testing.T) {
+	r := rig(t, 900, 840, func(m *coretest.Mesh) {
+		for i := range m.Snap.Cards {
+			if c := &m.Snap.Cards[i]; c.Address == "billing" {
+				c.Description, c.Path = ptr(strings.Repeat(long, 5)), ptr("/"+long)
+			}
+		}
+	})
+	r.Go("billing")
+	clean(t, r, "the agent")
+}
+
+// A diff's buttons are on screen in the smallest window.
+func TestDiffButtonsInANarrowWindow(t *testing.T) {
+	r := rig(t, 760, 460, nil)
+	r.Go("web")
+	r.App.ShowPane("web", app.Editor)
+	r.Settle()
+	r.Click("Changes")
+	for _, f := range []string{"src/App.tsx, modified", "src/login/Login.tsx, added"} { // one to stage, one to unstage
+		r.Click(f)
+		clean(t, r, "the diff of "+f)
+		r.Click("Close the diff")
+	}
+}
+
+// The editor with no file open scrolls, too, under a strip of changes.
+func TestEditorWithoutAFileInALowWindow(t *testing.T) {
+	r := rig(t, 760, 460, func(m *coretest.Mesh) {
+		for i := range m.Snap.Cards {
+			if c := &m.Snap.Cards[i]; c.Address == "web" {
+				c.Stale, c.Changes, c.NewVM = new(true), []string{strings.Repeat(long+" ", 8)}, long
+			}
+		}
+	})
+	r.Go("web")
+	r.App.ShowPane("web", app.Editor)
+	clean(t, r, "the editor")
+}
+
+// Why an agent needs you is cut short in the list of agents.
+func TestLongReasonInTheSwitcher(t *testing.T) {
+	r := rig(t, 760, 460, nil)
+	r.Daemon.SetState("web", state.Blocked, strings.Repeat("long words that wrap ", 400))
+	r.Refresh()
+	r.Press(keys.Agents)
+	clean(t, r, "the agents")
+}
+
+// The tooltip of what the pointer rests on doesn't come up over a palette
+// opened by its keys, while the palette is being made.
+func TestTooltipUnderThePalette(t *testing.T) {
+	steps := []Step{{Do: "double", What: "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW…"}, {Do: "press", What: "Add a project on devbox"}, {Do: "press", What: "Next agent that needs you"}, {Do: "key", N: 4}}
+	if _, err := play(startOf(110137), t.TempDir(), steps, nil); err != nil {
+		t.Error(err)
+	}
+}
+
+// Three toasts that say much are taller than a low window: they scroll, and
+// the newest is in sight.
+func TestToastsInALowWindow(t *testing.T) {
+	for _, on := range []string{"Agents", "Messages"} {
+		r := rig(t, 760, 460, nil)
+		r.Click(on)
+		for _, x := range []string{"first", "second", "third"} {
+			r.App.Toast(ui.Toast{ID: x, Type: "error", Title: x + " went wrong", Description: strings.Repeat("the reason, at length, ", 30), Timeout: -1, Action: "Do " + x})
+			r.Settle()
+			r.Advance(time.Second)
+			clean(t, r, on)
+			r.Click("Do " + x) // on screen
+			r.App.Toast(ui.Toast{ID: x, Type: "error", Title: x + " went wrong", Description: strings.Repeat("the reason, at length, ", 30), Timeout: -1, Action: "Do " + x})
+			r.Settle()
+			r.Advance(time.Second)
+		}
+		clean(t, r, on)
+	}
+}
+
+// Any text can be pasted into a search.
+func TestLongSearchInMessages(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Width: 900, Height: 460, TitleBar: uitest.WindowsBar})
+	r.Click("Messages")
+	r.Focus("Search messages")
+	r.Type(strings.Repeat("no such text ", 500))
+	r.Advance(time.Second)
+	clean(t, r, "Messages")
+}
+
+// What broke among the buttons of an agent's header leaves the others there.
+func TestBrokenToolsInANarrowHeader(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Width: 760, Height: 460, TitleBar: uitest.MacBar, CatchBugs: true, StateDir: t.TempDir(), Features: func(_ *app.App, all []app.Feature) []app.Feature {
+		for i := range all {
+			if all[i].AgentTools != nil {
+				all[i].AgentTools = func(string) { panic(planted) }
+			}
+		}
+		return all
+	}})
+	r.Go("web")
+	r.Settle()
+	r.Has("Try again")
+	clean(t, r, "the header")
+}
+
+// An editor's foot in a narrow window, far into a file with
+// characters that hide.
+func TestEditorFootInANarrowWindow(t *testing.T) {
+	r := rig(t, 760, 460, func(m *coretest.Mesh) {
+		m.Files["web"]["src/"+strings.Repeat("name", 30)+".md"] = strings.Repeat("some\u202e text in it\n", 20000)
+	})
+	r.Go("web")
+	r.App.ShowPane("web", app.Editor)
+	r.App.OpenFile.Set(&app.OpenFile{Agent: "web", Path: "src/" + strings.Repeat("name", 30) + ".md", Line: 19999})
+	r.Settle()
+	m, k := selectAll()
+	r.Key(m, k)
+	r.Settle()
+	r.Has("Ln 20001, Col 1 · 340000 selected")
+	clean(t, r, "the editor")
+}
+
+// A project's folder has any length and no space to break at.
+func TestLongFolderInReview(t *testing.T) {
+	r := rig(t, 760, 460, nil)
+	r.Click("Add a project")
+	r.Fill("Folder", "/tmp/"+strings.Repeat("W", 200))
+	r.Settle()
+	r.Click("Check")
+	r.Settle()
+	r.Has("Isolation")
+	clean(t, r, "what it writes")
+}
+
+// Restoring one of several files leaves the keyboard in the dialog, not in
+// the file under it, which would get what's typed.
+func TestRestoreLeavesTheKeyboard(t *testing.T) {
+	dir := t.TempDir()
+	left(dir, "web", "mine\n", "README.md", "src/App.tsx")
+	r := uitest.New(t, uitest.Options{StateDir: dir})
+	r.Settle()
+	r.Has("Restore unsaved changes?")
+	r.Click("Restore")
+	r.Settle()
+	r.Advance(time.Second)
+	r.Has("Restore unsaved changes?") // the other
+	clean(t, r, "the dialog")
+	if p := look(r.Tester).focus(); p != "" {
+		t.Error(p)
+	}
+	r.Click("Restore")
+	r.Settle()
+	r.Advance(time.Second)
+	r.Hasnt("Restore unsaved changes?")
+	clean(t, r, "the editor")
+	if v := look(r.Tester); !slices.ContainsFunc(v.boxes, func(b ui.TestBox) bool { return b.Focused && b.Field }) {
+		t.Error("no file has the keyboard")
+	}
+}
+
+// left puts copies of unsaved text where the last run would have.
+func left(dir, agent, text string, paths ...string) {
+	st := recovery.Open(dir)
+	for _, p := range paths {
+		d := st.Draft()
+		d.Put(func() recovery.Copy {
+			return recovery.Copy{Agent: agent, Path: p, Base: recovery.Hash(""), Text: []byte(text)}
+		})
+		d.Flush()
+	}
+}
+
+// A copy's agent may have any name: it may be from another mesh.
+func TestLongAgentInRestore(t *testing.T) {
+	dir := t.TempDir()
+	left(dir, long, "mine\n", "README.md")
+	r := uitest.New(t, uitest.Options{StateDir: dir, Width: 760, Height: 460})
+	r.Settle()
+	r.Has("Restore unsaved changes?")
+	clean(t, r, "the dialog")
+}
+
+// Find takes what's selected, which in a file needn't be text.
+func TestFindWhatIsNoText(t *testing.T) {
+	dir := t.TempDir()
+	left(dir, "web", "\xed\xa0\x80", "README.md")
+	r := uitest.New(t, uitest.Options{StateDir: dir})
+	r.Settle()
+	r.Click("Restore")
+	r.Settle()
+	r.Advance(time.Second)
+	m, k := selectAll()
+	r.Key(m, k)
+	r.Press(keys.Find)
+	r.Settle()
+	r.Key(0, ui.KeyEscape)
+	r.Settle()
+}
+
+// The lists of agents and commands end above a low window's edge.
+func TestPalettesInALowWindow(t *testing.T) {
+	for _, height := range []float32{460, 528, 540} {
+		r := rig(t, 1320, height, func(m *coretest.Mesh) { *m = *meshes["many"](); m.Snap.Tasks = nil })
+		for _, act := range []keys.Action{keys.Agents, keys.Palette} {
+			r.Press(act)
+			clean(t, r, string(act))
+			r.Key(0, ui.KeyEscape)
+			r.Settle()
+		}
+	}
+}
+
+// A daemon that can't be read says why, however long, over the messages and
+// what's written to an agent.
+func TestLongErrorInMessages(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Width: 760, Height: 460, TitleBar: uitest.MacBar})
+	r.Daemon.Fail("Snapshot", errors.New(strings.Repeat("a very long reason ", 60)))
+	r.Refresh()
+	r.Click("Messages")
+	clean(t, r, "Messages")
+}
+
+// The tooltip of a text cut short is cut short too, where the window ends.
+func TestLongTooltip(t *testing.T) {
+	r := rig(t, 760, 460, nil)
+	r.App.Toast(ui.Toast{Type: "error", Title: "It failed", Description: strings.Repeat("a very long reason ", 100), Timeout: -1})
+	r.Settle()
+	r.Advance(time.Second)
+	if err := r.Hover(strings.Repeat("a very long reason ", 100)); err != nil {
+		t.Fatal(err)
+	}
+	r.Advance(2 * time.Second)
+	if v := look(r.Tester); len(v.layers) < 2 {
+		t.Fatal("no tooltip shows")
+	}
+	clean(t, r, "the tooltip")
+}
+
+// Files scrolled out of the editor's list don't show over its tabs.
+func TestManyFiles(t *testing.T) {
+	r := rig(t, 900, 460, func(m *coretest.Mesh) {
+		for i := range 300 {
+			m.Files["web"][fmt.Sprintf("f%03d.txt", i)] = "x\n"
+		}
+	})
+	r.Go("web")
+	r.App.ShowPane("web", app.Editor)
+	r.Settle()
+	at, _ := r.Find("f003.txt")
+	r.Scroll(ui.Point{X: at.X + 20, Y: at.Y}, 0, 110)
+	clean(t, r, "the files")
+}
+
+// The merge's words and buttons leave room for the two texts.
+func TestMergeInALowWindow(t *testing.T) {
+	dir := t.TempDir()
+	left(dir, "web", "mine \u202e\n", "README.md")
+	r := uitest.New(t, uitest.Options{StateDir: dir, Width: 900, Height: 460, Before: func(r *uitest.Rig) {
+		r.Daemon.Update(func(m *coretest.Mesh) { m.Files["web"]["README.md"] = "theirs \u202e\n" })
+	}})
+	r.Settle()
+	r.Click("Restore")
+	r.Settle()
+	r.Has("Save the merge")
+	clean(t, r, "at 900×460")
+	at, _ := r.Find("theirs: on disk now")
+	if room := 460 - at.Y - at.H; room < 150 {
+		t.Errorf("%.0f left for the texts", room)
+	}
+	r.Resize(760, 460)
+	clean(t, r, "at 760×460")
+}
+
+// A machine set up says so, with its buttons, whatever its name's length.
+func TestLongMachineSetUp(t *testing.T) {
+	r := rig(t, 760, 460, nil)
+	r.App.AddMachine.Set(&app.AddMachine{})
+	r.Settle()
+	r.Fill("SSH host", strings.ToLower(long))
+	r.Click("Set it up")
+	r.Settle()
+	r.Has("Done")
+	clean(t, r, "set up")
+	r.Click("Done")
+	r.Hasnt("Done")
+}

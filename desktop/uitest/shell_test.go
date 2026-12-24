@@ -58,6 +58,27 @@ func TestSidebarHidesAndRemembers(t *testing.T) {
 	}
 }
 
+// The window may change its size while the sidebar slides.
+func TestSidebarSlidesThroughAResize(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		r := New(t)
+		if on {
+			r.Press(keys.ToggleSidebar)
+			r.Advance(time.Second)
+		}
+		r.Tester.Click(map[bool]string{false: "Hide the sidebar", true: "Show the sidebar"}[on])
+		r.Frame()
+		r.Frame()
+		r.Resize(900, 600)
+		r.Advance(time.Second)
+		at := rect(t, r, "5 of 8 running · 3 need you").X
+		r.Resize(900, 601) // laid out anew, at rest
+		if want := rect(t, r, "5 of 8 running · 3 need you").X; at != want {
+			t.Errorf("sidebar %v: what's beside it is at %v, not %v", on, at, want)
+		}
+	}
+}
+
 // The window's own buttons cover nothing, on either side.
 func TestTitleBarRoom(t *testing.T) {
 	for name, bar := range map[string]ui.TitleBar{"mac": MacBar, "windows": WindowsBar} {

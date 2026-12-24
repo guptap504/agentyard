@@ -11,6 +11,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/code"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/vcs"
 )
@@ -369,10 +370,11 @@ func (x *session) show(d *doc) {
 	d.takeKeys()
 }
 
-// takeKeys gives a file the keyboard once it's on screen as it is now.
+// takeKeys gives a file the keyboard once it's on screen as it is now, unless
+// a dialog has it (one of several files restored).
 func (d *doc) takeKeys() {
 	d.x.later(func() {
-		if ui.Untrack(d.x.onScreen) && d.x.peekShown() == d {
+		if ui.Untrack(d.x.onScreen) && d.x.peekShown() == d && !kit.DialogOpen() {
 			d.x.focus()
 		}
 	})

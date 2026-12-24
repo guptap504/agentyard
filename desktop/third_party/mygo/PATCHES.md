@@ -26,6 +26,11 @@
 | A layer that breaks | A dialog whose contents panicked as it opened stayed, modal and empty, for good: it closes now. With `OnPanic` set, a layer hidden with an `Errored`'s content isn't laid out, and one on its way out that panics goes at once | `ui`: `layer.go` (`pushLayer`, `layersDirty`, `needsLayout`), `layout.go`, `onpanic.go` (`rests`, `throw`) | the first: MyGo closes it itself; the rest: with `OnPanic` |
 | A program that runs in the previous version (Windows) | An `agentyard.exe` from before the last update refused the next one | `updater_rollback.go` | an update installs while one runs in `.mygo-previous` |
 | A version undone is remembered (all) | With the app's folder read-only or full, a version that was rolled back was offered again, and nobody was told | `updater_rollback.go` | the mark has a second place |
+| Resizing mid-slide | A window resized while the sidebar slid left what's beside it where the slide had been, over the sidebar | `ui/layout.go` | `TestSidebarSlidesThroughAResize` passes without it |
+| Tooltips under a dialog | The tooltip of what the pointer rested on came up as a palette opened over it by its keys, over the palette | `ui/tooltip.go` | `TestTooltipUnderThePalette` passes without it |
+| Find of what isn't UTF-8 | It panicked, with such text selected in a file | `ui/editor/find.go` | `TestFindWhatIsNoText` passes without it |
+| Long tooltips | One of a long text cut short (`TooltipTruncated`) ran off the window | `ui/tooltip.go` | `TestLongTooltip` passes without it |
+| `Boxes`, `PressAt`, `MenuPaths` | The monkey (`desktop/uitest/monkey`) presses everything there is, and checks what covers or cuts what | `ui/tester_agentyard.go`, a new file | MyGo's tester tells as much |
 
 `agentyard_test.go`, `ui/agentyard_test.go`, `apptest/agentyard_test.go`, `cmd/mygo/agentyard_test.go`, `internal/update/agentyard_test.go`,`plugins/terminal/agentyard_test.go` and `internal/library/library_test.go` test them; the kitty cases are in `desktop/term/kitty`.
 

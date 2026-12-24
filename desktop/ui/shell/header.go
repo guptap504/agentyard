@@ -98,9 +98,9 @@ func (sh *Shell) agentHeader(addr string) {
 	ui.Row().Style(kit.Row, s.Gap(8), s.Shrink(4), s.MinWidth(48), s.Padding(3, 8, 3, 4), s.Overflow(s.Clip)).Children(func() {
 		app.StateDot(8, st)
 		ui.Text(name).Role(ui.RoleHeading).Style(kit.One, s.FontSize(14), s.FontWeight(s.Semibold))
-		app.StateText(st).Style(s.FontSize(12))
+		app.StateText(st).Style(kit.One, s.NoShrink(false), s.FontSize(12)).TooltipTruncated()
 	})
-	ui.Row().Style(kit.Row, kit.Grow, s.Gap(2)).Children(func() {
+	ui.Row().Style(kit.Row, kit.Grow, s.MinWidth(102), s.Gap(2)).Children(func() {
 		sh.tabs(addr)
 		ui.Show(func() bool { x := a.Agent(addr); return x != nil && x.Running && a.Tabs(addr).Windows != nil }, func() {
 			where := ""
@@ -116,7 +116,7 @@ func (sh *Shell) agentHeader(addr string) {
 	ui.Row().Style(kit.Row, s.NoShrink(true), s.Gap(4)).Children(func() {
 		for _, f := range a.Features {
 			if f.AgentTools != nil {
-				a.Part(bugs.Part(f.Name), app.RoomLine, func() { f.AgentTools(addr) })
+				a.Part(bugs.Part(f.Name), app.RoomIcons, func() { f.AgentTools(addr) })
 			}
 		}
 		more := kit.IconButton(kit.SM, icon.MoreHorizontal, "Agent actions", "", func() {})

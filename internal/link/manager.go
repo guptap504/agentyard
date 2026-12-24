@@ -537,7 +537,14 @@ func (m *Manager) onHello(s *session, msg *wire.Message) {
 	}
 	s.setPeer(p.name, h.HostID)
 	s.hello.Store(true)
-	superseded := m.current(p) != nil
+	old := m.current(p)
+	superseded := old != nil
+	if superseded {
+		// Before the answer: the dialer closes its old session once it
+		// has it, and that mustn't read here as the link going down.
+		why := fmt.Errorf("superseded by a newer session with %s", p.name)
+		old.replaced.Store(&why)
+	}
 	s.respond(msg.ID, HelloResult{Proto: Proto, HostID: m.hostID, Incarnation: m.incarnation, Name: self, Superseded: superseded, Build: m.o.Build})
 	m.register(p, s, h.HostID, h.Incarnation, h.Name, h.Build)
 }
@@ -587,7 +594,7 @@ func (m *Manager) register(p *peer, s *session, hostID, inc, theirName string, b
 
 func (m *Manager) unregister(p *peer, s *session) {
 	m.mu.Lock()
-	was := p.cur == s
+	was := p.cur == s && s.replaced.Load() == nil // a replaced one's successor is on its way (register)
 	if was {
 		p.cur, p.since = nil, time.Now()
 		if err := s.err(); err != nil {

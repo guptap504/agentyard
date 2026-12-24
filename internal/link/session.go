@@ -55,6 +55,11 @@ type session struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	cause     error
+	// replaced, once set, is why the session is ending: a newer one from
+	// the same host has said hello. It's set before that hello is
+	// answered, so however this one ends from then on (the other end may
+	// close it first, once it has the answer), it ends for that reason.
+	replaced atomic.Pointer[error]
 
 	lastRecv atomic.Int64
 	bytesIn  atomic.Int64
@@ -114,6 +119,9 @@ func (s *session) closed() bool {
 // close ends the session; every pending call gets ErrClosed.
 func (s *session) close(cause error) {
 	s.closeOnce.Do(func() {
+		if r := s.replaced.Load(); r != nil {
+			cause = *r
+		}
 		s.cause = cause
 		close(s.done)
 		if s.closer != nil {

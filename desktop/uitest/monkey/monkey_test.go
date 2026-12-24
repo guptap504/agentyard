@@ -519,7 +519,7 @@ func (w *world) calm() error {
 		return nil // agentyard stopped, or is about to: the app quits
 	}
 	// A toast says something over a sheet, and its button may open one more.
-	if n := v.modals(); n > 2 {
+	if n := v.modals(); n > 2 && !w.Bugs { // each part that broke has a Try again, which opens its own
 		return fmt.Errorf("%d dialogs over each other", n)
 	}
 	// Nothing keeps the user: Escape closes what's open, and then the

@@ -12,6 +12,23 @@ agentyard's desktop app drawn natively with [MyGo](https://github.com/egoist/myg
 - `ui/<feature>/`: one package per feature, listed in `ui/features`. They import `core`, `app` and `kit`, never each other.
 - `uitest/`: the whole app headless, on a fake daemon and system.
 - `term/`: the terminal on Ghostty, and its attach to a Rex window.
+- `packaging/`, `mygo.json`: the installers and updates, below.
 - `third_party/mygo/`: MyGo with our patches (its PATCHES.md).
 
 Start with `ui/GUIDE.md`. `make desktop-run` runs the app on a mesh of its own; `make desktop-check` vets, tests and builds it for each platform.
+
+## Installers and updates
+
+```sh
+cd desktop
+go run ./packaging build -version 0.9.0 -platform darwin/arm64   # or all
+```
+
+leaves the installers in `dist/release` (macOS needs a Mac, Windows `makensis`). With `AGENTYARD_SIGNING_KEY`, a base64 ed25519 seed, it signs the updates too; `.github/workflows/release.yml` does so for a tag `v<version>` and publishes the release.
+
+- The app reads `update-<platform>.json` of the repository's latest release, and takes only what the release key signed. Every other release there (the terminal's libraries) must be a pre-release, so that the latest is always the app's. Checking for pre-releases sees tags `v<number>…` alone.
+- The app's program is `agentyard-gui` and the command `agentyard` beside it, at the paths the Wails app had: the daemon, agents and people's PATH use them.
+- An update leaves the daemon and agents running; the new app's first start replaces the daemon. A version that ends before its window shows is undone at the next start.
+- macOS: without a Developer ID the signature is ad hoc, new with each version, so macOS asks again for Screen Recording and Accessibility after each update. `AGENTYARD_CODESIGN_IDENTITY` signs with a certificate instead; one that stays the same keeps them.
+- Windows: `packaging/windows/test.ps1` tests the setup and updates on a real PC, with what `test-build.sh` makes.
+- Linux: the AppImage installs itself in `~/.local/share/agentyard/app` and runs from there.

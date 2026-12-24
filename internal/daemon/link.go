@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/sshagent"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,6 +22,7 @@ import (
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/lasting"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
@@ -86,13 +86,11 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 	d.links.Store(mgr)
 	d.Broker.SetRemote(linkRemote{mgr})
 	sock := link.SocketPath(d.o.Dir)
-	_ = os.Remove(sock) // ours: we hold the pid lock
-	ln, err := net.Listen("unix", sock)
+	ln, err := lasting.Unix(sock) // ours: we hold the pid lock
 	if err != nil {
 		d.log.Error("links: the link socket: " + err.Error())
 		return func() {}
 	}
-	_ = os.Chmod(sock, 0o600)
 	lctx, cancel := context.WithCancel(ctx)
 	go mgr.Serve(lctx, ln)
 	go mgr.Run(lctx)

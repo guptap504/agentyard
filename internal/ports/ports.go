@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/lasting"
 )
 
 // ErrUnsupported: Scan reads only Linux's /proc.
@@ -66,6 +67,7 @@ func Listen(preferred int) (net.Listener, error) {
 // Serve accepts on ln until it's closed, and joins each connection with
 // one dial makes. A failed dial closes the connection.
 func Serve(ln net.Listener, dial func(context.Context) (net.Conn, error)) {
+	ln = lasting.Keep(ln)
 	for {
 		c, err := ln.Accept()
 		if err != nil {

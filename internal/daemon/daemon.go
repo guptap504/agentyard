@@ -17,7 +17,6 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"net"
 	"net/http"
 	"os"
 	"os/user"
@@ -44,6 +43,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/flock"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/lasting"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/logx"
 	"github.com/guptap504/agentyard/internal/macperm"
@@ -474,12 +474,10 @@ func Run(ctx context.Context, o Options) error {
 	defer stopLog()
 
 	sock := control.SocketPath(o.Dir)
-	_ = os.Remove(sock) // ours: we hold the pid lock
-	ln, err := net.Listen("unix", sock)
+	ln, err := lasting.Unix(sock) // ours: we hold the pid lock
 	if err != nil {
 		return fmt.Errorf("control socket: %w", err)
 	}
-	_ = os.Chmod(sock, 0o600)
 	defer os.Remove(sock)
 	go control.Serve(ctx, ln, d)
 	defer d.startLinks(ctx, db)() // hosts: in mesh.yaml (link.go)

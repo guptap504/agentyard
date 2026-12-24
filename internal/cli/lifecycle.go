@@ -678,6 +678,14 @@ func (env Env) restartDaemon(ctx context.Context) (int, error) {
 			}
 		}
 	}
+	if pid == 0 && heldDaemon(env.dir()) { // it runs, and its socket is gone
+		b, _ := os.ReadFile(daemon.PIDFile(env.dir()))
+		if pid, _ = strconv.Atoi(strings.TrimSpace(string(b))); pid > 0 {
+			if err := terminate(pid); err != nil {
+				return 0, fmt.Errorf("stopping the daemon (pid %d): %w", pid, err)
+			}
+		}
+	}
 	if env.StartDaemon == nil {
 		return pid, errors.New("this agentyard can't start a daemon")
 	}

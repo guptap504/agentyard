@@ -249,3 +249,37 @@ func TestEncodedSize(t *testing.T) {
 		t.Error("TooLarge's edge")
 	}
 }
+
+// Replacing a file in one step needs no leave of the file's own mode: a
+// read-only one is refused all the same.
+func TestWriteReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "f")
+	os.WriteFile(p, []byte("mine"), 0o444)
+	t.Cleanup(func() { os.Chmod(p, 0o644) })
+	f, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write("f", []byte("other"), nil); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Errorf("wrote a read-only file: %v", err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "mine" {
+		t.Errorf("it has %q", b)
+	}
+}
+
+// A file that wasn't there, and is by now, isn't written over.
+func TestWriteWhereNothingWas(t *testing.T) {
+	dir := t.TempDir()
+	f, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write("f", []byte("one"), &Stat{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write("f", []byte("two"), &Stat{}); !errors.Is(err, ErrConflict) {
+		t.Errorf("a second one: %v", err)
+	}
+}

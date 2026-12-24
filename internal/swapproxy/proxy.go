@@ -47,6 +47,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/accept"
 	"github.com/guptap504/agentyard/internal/atomicfile"
 )
 
@@ -225,7 +226,7 @@ func Start(ctx context.Context, o Options) (*Proxy, error) {
 	}()
 	go func() {
 		for {
-			c, err := ln.Accept()
+			c, err := accept.Next(ln)
 			if err != nil {
 				return
 			}

@@ -17,6 +17,7 @@
 | F10 (Windows) | F10 opened the window's menu after the program took it, and the menu ate the next key | `internal/windows/surface.go` | F10, then a letter, reach a program |
 | Dead keys (Windows) | An AltGr dead key sent ESC and the base key before it composed | `internal/windows/surface.go`, `internal/platform/surface.go`, `ui/textinput.go` | AltGr+dead key, then a letter, gives one character |
 | First launch (Linux) | With no shader cache the first frame compiled a pipeline on the main thread: 14 s of a frozen window on Intel. It compiles in the background now, while windows draw on the CPU | `internal/gpu/vulkan/dmabuf.go` | a first launch with cold caches doesn't freeze |
+| A page's keyboard | A page (the canvas) that had the keyboard kept it under a dialog over it: the palette took no letter, and not Escape. The keyboard now follows the focus, there and back | `ui/webview.go`, `ui/tester_platform.go`, `internal/platform/surface.go`, `internal/{linux,darwin,windows,fake}/webview*.go` | the test in `apptest/agentyard_test.go` passes without it |
 | `executable` | MyGo names the app's program after the app; ours is `agentyard-gui`, as `agentyard` beside it is the command | `cmd/mygo`: `config.go`, `build.go`, `bundle.go`, `updates.go`, `resources.go`, `winres.go`, `installps1.go`; `docs/configuration.md` | MyGo has such an option |
 | `customCloseApp`, `customUnCloseApp` | The Windows installer ended every program of the app's folder, the daemon and agents' too | `cmd/mygo/nsis.go`, `docs/distribution.md` | MyGo has such hooks |
 | `Updater.JudgeStart` | An update that fails before `App.Run` was never undone | `updater.go`, `docs/updates.md` | MyGo judges a start before `main` |
@@ -30,7 +31,7 @@
 | Long tooltips | One of a long text cut short (`TooltipTruncated`) ran off the window | `ui/tooltip.go` | `TestLongTooltip` passes without it |
 | `Boxes`, `PressAt`, `MenuPaths` | The monkey (`desktop/uitest/monkey`) presses everything there is, and checks what covers or cuts what | `ui/tester_agentyard.go`, a new file | MyGo's tester tells as much |
 
-`agentyard_test.go`, `ui/agentyard_test.go`, `cmd/mygo/agentyard_test.go`, `internal/update/agentyard_test.go`,`plugins/terminal/agentyard_test.go` and `internal/library/library_test.go` test them; the kitty cases are in `desktop/term/kitty`.
+`agentyard_test.go`, `ui/agentyard_test.go`, `apptest/agentyard_test.go`, `cmd/mygo/agentyard_test.go`, `internal/update/agentyard_test.go`,`plugins/terminal/agentyard_test.go` and `internal/library/library_test.go` test them; the kitty cases are in `desktop/term/kitty`.
 
 ### Left out
 

@@ -10,6 +10,7 @@
 package changes
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"path"
@@ -29,13 +30,14 @@ import (
 type Changes struct {
 	a       *app.App
 	repos   map[string]*repo
-	unified *ui.Signal[bool] // diffs show one text over the other
+	drafts  map[string]string // commit messages of closed editors
+	unified *ui.Signal[bool]  // diffs show one text over the other
 	wrap    *ui.Signal[bool]
 }
 
 // New is the pane.
 func New(a *app.App) *Changes {
-	return &Changes{a: a, repos: map[string]*repo{},
+	return &Changes{a: a, repos: map[string]*repo{}, drafts: map[string]string{},
 		unified: ui.NewSignal(core.Pref(a.Core, "diff-unified", false)), wrap: ui.NewSignal(core.Pref(a.Core, "diff-wrap", false))}
 }
 
@@ -73,7 +75,7 @@ func (c *Changes) repo(agent string) *repo {
 	if r != nil {
 		return r
 	}
-	r = &repo{c: c, a: c.a, agent: agent, busy: ui.NewSignal(""), sel: ui.NewSignal(selection{}), message: ui.NewSignal(""), amend: ui.NewSignal(false),
+	r = &repo{c: c, a: c.a, agent: agent, busy: ui.NewSignal(""), sel: ui.NewSignal(selection{}), message: ui.NewSignal(c.drafts[agent]), amend: ui.NewSignal(false),
 		naming: ui.NewSignal(false), name: ui.NewSignal(""), closed: ui.NewSet[string]()}
 	r.status = app.NewLoad(c.a, func() (control.GitStatus, error) {
 		began := time.Now()
@@ -135,8 +137,17 @@ func (c *Changes) Find(agent string) {
 	}
 }
 
-// Forget drops what's kept of an agent, as its editor closes.
-func (c *Changes) Forget(agent string) { delete(c.repos, agent) }
+// Forget drops what's kept of an agent, as its editor closes: all but a
+// commit message being written, which nobody asked about.
+func (c *Changes) Forget(agent string) {
+	delete(c.drafts, agent)
+	if r := c.repos[agent]; r != nil {
+		if m := r.message.Peek(); strings.TrimSpace(m) != "" {
+			c.drafts[agent] = m
+		}
+		delete(c.repos, agent)
+	}
+}
 
 // Count is how many files changed. It follows the repo.
 func (c *Changes) Count(agent string) int {
@@ -221,12 +232,13 @@ func paths(fs []vcs.File, orig bool) []string {
 }
 
 func (r *repo) discard(fs ...vcs.File) {
-	untracked := 0
+	seen := &vcs.Seen{Discard: true}
 	for _, f := range fs {
 		if f.Work == "?" {
-			untracked++
+			seen.Untracked = append(seen.Untracked, f.Path)
 		}
 	}
+	untracked := len(seen.Untracked)
 	title, body := fmt.Sprintf("Discard %d files' changes?", len(fs)), "Unstaged changes go back to what's staged or committed. This can't be undone."
 	if len(fs) == 1 {
 		title = "Discard the changes to " + code.Short(path.Base(fs[0].Path)) + "?"
@@ -242,22 +254,32 @@ func (r *repo) discard(fs ...vcs.File) {
 		body = fmt.Sprintf("%d untracked files are deleted. ", untracked) + body
 	}
 	r.a.Confirm(app.Confirm{Title: title, Body: body, Action: "Discard", Danger: true, Run: func() {
-		r.do(control.GitDoParams{Op: control.GitDiscard, Paths: paths(fs, false)}, "")
+		r.do(control.GitDoParams{Op: control.GitDiscard, Paths: paths(fs, false), Seen: seen}, "")
 	}})
 }
 
 // commitOff says whether there is nothing to commit, or no message.
 func (r *repo) commitOff() bool {
-	_, staged, _ := sections(r.status.Value.Get())
 	amend, message := r.amend.Get(), r.message.Get()
-	return !r.can() || !amend && (len(staged) == 0 || strings.TrimSpace(message) == "")
+	return !r.can() || !amend && (!committable(r.status.Value.Get()) || strings.TrimSpace(message) == "")
+}
+
+// committable says whether there is something to commit: what's staged, or a
+// merge whose conflicts all went our way, which leaves nothing staged.
+func committable(st control.GitStatus) bool {
+	conflicts, staged, _ := sections(st)
+	return len(staged) > 0 || st.Op == "merge" && len(conflicts) == 0
 }
 
 func (r *repo) commit() {
 	if ui.Untrack(r.commitOff) {
 		return
 	}
-	p := control.GitDoParams{Op: control.GitCommit, Message: r.message.Peek(), Amend: r.amend.Peek()}
+	st := r.status.Value.Peek()
+	p := control.GitDoParams{Op: control.GitCommit, Message: r.message.Peek(), Amend: r.amend.Peek(), Seen: &vcs.Seen{Branch: st.Branch}}
+	if p.Amend || st.Branch == "" {
+		p.Seen.Head = st.Head
+	}
 	r.do(p, "", func() {
 		if r.message.Peek() == p.Message {
 			r.message.Set("")
@@ -276,21 +298,23 @@ func (r *repo) where() string {
 
 func (r *repo) push() {
 	st := r.status.Value.Peek()
-	to := st.Upstream
-	if to == "" {
-		to = st.Remote + "/" + st.Branch
-	}
+	to := cmp.Or(st.PushTo, st.Upstream, st.Remote+"/"+st.Branch) // a machine's older agentyard has no PushTo
 	address := st.PushURL
 	if address == "" {
 		address = st.Remote
 	}
 	r.a.Confirm(app.Confirm{Title: "Push " + code.Short(st.Branch) + " to " + code.Short(to) + "?",
 		Body:   "To " + code.Short(noLogin(address)) + ", with your own git login " + r.where() + ".",
-		Action: "Push", Run: func() { r.do(control.GitDoParams{Op: control.GitPush}, "Pushed "+code.Short(st.Branch)) }})
+		Action: "Push", Run: func() {
+			r.do(control.GitDoParams{Op: control.GitPush, Seen: &vcs.Seen{Branch: st.Branch, PushTo: st.PushTo, PushURL: st.PushURL}}, "Pushed "+code.Short(st.Branch))
+		}})
 }
 
 // noLogin is a remote's address without the token some have in it.
 func noLogin(raw string) string {
+	if a, b, ok := strings.Cut(raw, " and "); ok { // a remote may have more than one
+		return noLogin(a) + " and " + noLogin(b)
+	}
 	if u, err := url.Parse(raw); err == nil && u.User != nil && u.Scheme != "ssh" {
 		u.User = nil
 		return u.String()

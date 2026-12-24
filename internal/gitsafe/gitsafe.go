@@ -7,9 +7,17 @@ package gitsafe
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
+	"runtime"
+	"slices"
 	"strings"
+	"syscall"
+	"time"
+	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/gitenv"
 	"github.com/guptap504/agentyard/internal/proc"
@@ -17,7 +25,7 @@ import (
 
 // An agent can write its project's .git (it commits there), so the repo's
 // config is the agent's to set. Keys that name a command would then run
-// that command on the host when agentyard runs git there: Args turns them
+// that command on the host when agentyard runs git there: off turns them
 // all off for agentyard's own git calls (command-line -c wins over every
 // config file).
 //
@@ -34,6 +42,14 @@ var fixedOverrides = []string{
 	"core.editor=true",
 	"core.askPass=",
 	"core.alternateRefsCommand=",
+	"core.gitProxy=",
+	"gc.auto=0", // it would run gc.recentObjectsHook
+	"maintenance.auto=false",
+	"submodule.recurse=false", // a submodule has a config of its own, which nobody read
+	"fetch.recurseSubmodules=false",
+	"push.recurseSubmodules=no",
+	"status.submoduleSummary=false",
+	"diff.ignoreSubmodules=dirty",
 	"credential.helper=",
 	"diff.external=",
 	"gpg.program=",
@@ -45,41 +61,124 @@ var fixedOverrides = []string{
 	"core.trustctime=false",
 }
 
-// commandKeys are the per-driver keys that run a command: filter.<x>.clean
-// and friends.
-const commandKeys = `^(filter|diff|merge)\..+\.(clean|smudge|process|textconv|command|driver)$`
+// Key is a git config key, split: Name and Section lower-case, Sub as it's
+// written ("" when there is none).
+type Key struct{ Section, Sub, Name, Full string }
 
-// Args is the -c arguments for a git run in dir.
-func Args(ctx context.Context, dir string) []string {
+// entry is one value of a key, and the scope it's from.
+type entry struct {
+	Key
+	scope, value string
+	bare         bool // the key alone, which git takes for true
+}
+
+// mine says whether e is from your config (the system's, your global one),
+// not the repo's.
+func (e entry) mine() bool { return e.scope == "system" || e.scope == "global" }
+
+// entries is the config git reads in dir, in its order, includes followed.
+// Listing it only reads files: it runs nothing. The names are the agent's, so
+// they are split here, on NULs, and never by a regexp or at a space: a driver
+// may be named with a no-break space, a = or bytes that aren't UTF-8.
+func entries(ctx context.Context, dir string) ([]entry, error) {
+	cmd := proc.CommandContext(ctx, "git", "-C", dir, "config", "--null", "--show-scope", "--list")
+	cmd.Env = append(gitenv.Environ(), "LC_ALL=C")
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil { // the .git/config is a named pipe, say
+			err = ctx.Err()
+		}
+		return nil, &Error{Args: []string{"config", "--list"}, Err: err, Stderr: strings.TrimSpace(errb.String())}
+	}
+	var es []entry
+	f := strings.Split(out.String(), "\x00")
+	for i := 0; i+1 < len(f); i += 2 {
+		k, v, ok := strings.Cut(f[i+1], "\n")
+		first, last := strings.IndexByte(k, '.'), strings.LastIndexByte(k, '.')
+		if first < 0 {
+			continue
+		}
+		e := entry{Key: Key{Section: strings.ToLower(k[:first]), Name: strings.ToLower(k[last+1:]), Full: k}, scope: f[i], value: v, bare: !ok}
+		if last > first {
+			e.Sub = k[first+1 : last]
+		}
+		es = append(es, e)
+	}
+	return es, nil
+}
+
+// Keys are the config keys set in dir, each once: yours (the system's and
+// your global config's) or the repo's own.
+func Keys(ctx context.Context, dir string, yours bool) ([]Key, error) {
+	es, err := entries(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	var ks []Key
+	for _, e := range es {
+		if e.mine() == yours && !slices.Contains(ks, e.Key) {
+			ks = append(ks, e.Key)
+		}
+	}
+	return ks, nil
+}
+
+// off is the overrides that keep k from naming a command git runs, nil when
+// it names none. fixedOverrides has those without a name in them.
+func (k Key) off() []string {
+	if k.Sub == "" {
+		return nil
+	}
+	at := k.Section + "." + k.Sub
+	switch k.Section + "." + k.Name {
+	case "filter.clean", "filter.smudge", "filter.process":
+		return []string{k.Full + "=", at + ".required=false"}
+	case "diff.textconv", "diff.command", "merge.driver", "gpg.program", "gpg.defaultkeycommand", "credential.helper":
+		return []string{k.Full + "="}
+	case "hook.command", "hook.event": // git 2.54's hooks in config, which core.hooksPath leaves on
+		return []string{at + ".enabled=false"}
+	}
+	return nil
+}
+
+// off is the -c arguments that turn off every command es names, or an error
+// when it names one that no -c can.
+func off(es []entry) ([]string, error) {
 	var args []string
 	for _, kv := range fixedOverrides {
 		args = append(args, "-c", kv)
 	}
-	// git config only reads files (includes too): it runs nothing.
-	cmd := proc.CommandContext(ctx, "git", "-C", dir, "config", "--name-only", "--get-regexp", commandKeys)
-	cmd.Env = gitenv.Environ()
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	_ = cmd.Run() // exit 1: no such keys
 	seen := map[string]bool{}
-	for k := range strings.FieldsSeq(out.String()) {
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
-		args = append(args, "-c", k+"=")
-		if strings.HasPrefix(k, "filter.") {
-			name := k[:strings.LastIndex(k, ".")]
-			if !seen[name+".required"] {
-				seen[name+".required"] = true
-				args = append(args, "-c", name+".required=false")
+	for _, e := range es {
+		for _, kv := range e.off() {
+			// -c ends the key at the first =, and a name that isn't UTF-8
+			// doesn't reach git unchanged everywhere.
+			if strings.Contains(e.Sub, "=") || !utf8.ValidString(e.Sub) {
+				return nil, fmt.Errorf("the config names a command as %q, which agentyard can't turn off, so it runs no git here: take it out of the config", e.Full)
+			}
+			if !seen[kv] {
+				seen[kv] = true
+				args = append(args, "-c", kv)
 			}
 		}
 	}
-	return args
+	return args, nil
 }
 
-// Run runs git in dir with Args, its environment cleaned of what points
+// noTransport refuses every way to another repo, whatever protocol.allow the
+// repo's config has: a repo can say that its missing objects are fetched as
+// they're needed (a partial clone), from a remote that is a command (ext::).
+// Sync puts back the ones that aren't commands, and LocalOnly this machine's
+// files, for agentyard's own clones and bundles.
+const (
+	noTransport = "GIT_ALLOW_PROTOCOL=none"
+	LocalOnly   = "GIT_ALLOW_PROTOCOL=file"
+	Sync        = "GIT_ALLOW_PROTOCOL=http:https:ssh:git:file"
+)
+
+// Run runs git in dir with the overrides (off) and the repo's config as view
+// left it, its environment cleaned of what points
 // git at another repo (gitenv) and with no terminal prompts, plus env. It
 // returns stdout, trimmed; an error carries stderr.
 func Run(ctx context.Context, dir string, env []string, args ...string) (string, error) {
@@ -87,15 +186,64 @@ func Run(ctx context.Context, dir string, env []string, args ...string) (string,
 	return strings.TrimSpace(string(out)), err
 }
 
-// Output is Run with stdout untrimmed, and extra -c arguments after Args
-// (they win over Args: the user's own config, see Trusted).
+// longest is how long a git may take whose caller set no end: one waits for
+// good on a .gitignore (or index, or HEAD) that is a named pipe.
+var longest = 10 * time.Minute
+
+// Output is Run with stdout untrimmed, and extra -c arguments after ours
+// (they win: the user's own config, see Trusted).
 func Output(ctx context.Context, dir string, env, extra []string, args ...string) ([]byte, error) {
-	full := append(append(append([]string{"-C", dir}, Args(ctx, dir)...), extra...), args...)
+	return Feed(ctx, dir, nil, env, extra, args...)
+}
+
+// stopWait is how long a git that was told to stop has to do so.
+const stopWait = 3 * time.Second
+
+// Feed is Output with stdin.
+func Feed(ctx context.Context, dir string, stdin io.Reader, env, extra []string, args ...string) ([]byte, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, longest)
+		defer cancel()
+	}
+	es, err := entries(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	var where []string
+	if args[0] != "clone" { // it makes a repo, and reads none's config
+		v, err := look(ctx, dir, es)
+		if err != nil {
+			return nil, err
+		}
+		defer v.close()
+		if where = v.env; v.tmp != "" { // nothing of the repo's config is left but what's harmless
+			es = slices.DeleteFunc(es, func(e entry) bool { return !e.mine() })
+		}
+	}
+	cs, err := off(es)
+	if err != nil {
+		return nil, err
+	}
+	full := append(append(append([]string{"-C", dir}, cs...), extra...), args...)
 	cmd := proc.CommandContext(ctx, "git", full...)
-	cmd.Env = append(append(gitenv.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
+	// C: callers read what git says.
+	cmd.Env = append(append(gitenv.Environ(), "GIT_TERMINAL_PROMPT=0", noTransport, "GIT_NO_LAZY_FETCH=1", "LC_ALL=C"), append(where, env...)...)
+	cmd.Stdin = stdin
+	// Killed outright, git leaves its lock files, and what it started (ssh)
+	// holds our pipes: asked to end it removes the first and stops the second.
+	if runtime.GOOS != "windows" {
+		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	}
+	cmd.WaitDelay = stopWait
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
+	// Git is done, and what it left behind (ssh's shared connection, a
+	// credential cache) still has our pipes: that's no failure.
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		msg := strings.TrimSpace(errb.String())
 		if msg == "" {
 			msg = strings.TrimSpace(out.String())
@@ -121,9 +269,9 @@ func (e *Error) Unwrap() error { return e.Err }
 // Trusted is -c arguments that put back the values of the keys matching
 // re (a git config regexp) from your own config: the system's and your
 // global one, which no agent writes (an unisolated agent is you). Given
-// after Args, they win over it and over the repo's own config: for a
-// multi-valued key (credential.helper), the empty value Args gives resets
-// the list first. A key you don't set stays as Args has it.
+// as extra, they win over our overrides and the repo's own config: for a
+// multi-valued key (credential.helper), the empty value of ours resets
+// the list first. A key you don't set stays as we have it.
 func Trusted(ctx context.Context, re string) []string {
 	var args []string
 	for _, scope := range []string{"--system", "--global"} {

@@ -169,6 +169,14 @@ type ViewSurface interface {
 	EmbedView(view uintptr) (WebView, error)
 }
 
+// KeyboardSurface is a Surface that takes the keyboard back from a web view
+// under it (agentyard), as the content moves the focus out of the page.
+type KeyboardSurface interface {
+	// TakeKeyboard gives the surface the keyboard if a web view under it
+	// has it, and reports whether one had.
+	TakeKeyboard() bool
+}
+
 // GlassSurface is a Surface that draws the system's glass under its
 // content, as macOS 26's NSGlassEffectView does, where the content leaves a
 // hole.

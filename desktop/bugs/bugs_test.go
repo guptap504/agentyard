@@ -67,8 +67,8 @@ func TestFatal(t *testing.T) {
 	if s := l.Fatal(); s != "" {
 		t.Fatalf("first: %q", s)
 	}
-	os.WriteFile(filepath.Join(dir, "crash.log"), []byte("fatal error: concurrent map writes\n"), 0o600)
-	if s := l.Fatal(); !strings.Contains(s, "concurrent map") {
+	os.WriteFile(filepath.Join(dir, "crash.log"), []byte("fatal error: concurrent map writes\n\x1b]52;c;eA==\a\u202e\n"), 0o600)
+	if s := l.Fatal(); !strings.Contains(s, "concurrent map") || strings.ContainsAny(s, "\x1b\a\u202e") {
 		t.Fatalf("second: %q", s)
 	}
 	if s := l.Fatal(); s != "" {

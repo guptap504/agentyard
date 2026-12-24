@@ -21,6 +21,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/container"
 	"github.com/guptap504/agentyard/internal/driver/gvisor"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/plaintext"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/setup"
@@ -342,6 +343,9 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 		}
 		return fmt.Errorf("%s runs on another host; build it there", pos[0])
 	}
+	if specs, err = env.approvedSpecs(ctx, m, names); err != nil {
+		return err
+	}
 	r, err := pf.renderer(env, names, false)
 	if err != nil {
 		return err
@@ -354,6 +358,9 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 			continue
 		}
 		rep := progress.NewReporter(progress.SinkFunc(r.Event), s.Address(), progress.OpBuild, nil)
+		if len(s.Held) > 0 {
+			rep.Warn(progress.StepSpec, "built without what its "+config.SpecFileName+" asks for, which you haven't allowed (agentyard approve "+s.Address()+"): "+plaintext.Visible(strings.Join(s.Held, "; ")), map[string]any{"held": s.Held})
+		}
 		penv := spec.Env{Dir: env.dir(), TZ: env.TZ}
 		hostIsolation(env, &penv)
 		p, err := spec.PlanSpawn(s, penv)

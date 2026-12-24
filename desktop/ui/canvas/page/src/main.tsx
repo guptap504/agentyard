@@ -55,8 +55,29 @@ function drawing(a: ExcalidrawImperativeAPI): boolean {
   return s.cursorButton === "down" || !!s.newElement || !!s.multiElement || !!s.editingTextElement || !!s.editingLinearElement;
 }
 
+// restore makes elements Excalidraw's own. An agent may have written one it
+// can't read: that one is left out, and the file keeps it, as a save says
+// nothing of it.
 function restore(elements: readonly unknown[]) {
-  return restoreElements(elements as any, null, { refreshDimensions: true, repairBindings: true });
+  const all = (els: readonly unknown[]) => restoreElements(els as any, null, { refreshDimensions: true, repairBindings: true });
+  // The daemon makes rectangles of embedded pages: should one come all the
+  // same, it isn't shown.
+  elements = elements.filter((e) => !["iframe", "embeddable"].includes((e as any)?.type));
+  try {
+    return all(elements);
+  } catch {
+    return all(
+      elements.filter((e) => {
+        try {
+          all([e]);
+          return true;
+        } catch (err) {
+          console.error("canvas: an element can't be read", (e as any)?.id, err);
+          return false;
+        }
+      }),
+    );
+  }
 }
 
 function Canvas() {

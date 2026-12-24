@@ -62,6 +62,12 @@ func TestLine(t *testing.T) {
 	if s := Line("a\nb\x1b" + strings.Repeat("x", 400)); len([]rune(s)) != 300 || strings.ContainsAny(s, "\n\x1b") {
 		t.Errorf("%q", s)
 	}
+	if s := Line("a\u202eb\u200b\u009b31m\xff"); s != "a b  31m?" {
+		t.Errorf("%q", s)
+	}
+	if s := Line(strings.Repeat("\u0301", 50<<20)); len([]rune(s)) != 300 {
+		t.Errorf("%d characters", len([]rune(s)))
+	}
 	if s := Line(bad{}); !strings.Contains(s, "PANIC=String method: no") {
 		t.Errorf("%q", s)
 	}

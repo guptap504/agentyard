@@ -211,6 +211,15 @@ func TestHidden(t *testing.T) {
 	if copies != 2 {
 		t.Errorf("told of %d copies, want the two made on screen", copies)
 	}
+	// On screen, but with the app behind another.
+	r.SetFront(false)
+	f.program(copyIt("one") + "from behind")
+	r.wait("the output", func() bool { return strings.Contains(r.Text(), "from behind") })
+	r.SetFront(true)
+	r.frame()
+	if got := r.tt.Clipboard(); got != "three" || copies != 2 {
+		t.Errorf("a copy made behind another app reached the clipboard: %q", got)
+	}
 }
 
 // An app that keeps its view, hidden, says so with SetShown; the view made
@@ -332,10 +341,21 @@ func TestClipboardKeys(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		mods = ui.Cmd
 	} else {
+		// With nothing selected it's the program's: a key of its own for one
+		// that has the kitty keyboard protocol, and nothing for others, which
+		// it must not interrupt as Ctrl+C.
 		r.tt.Key(mods, ui.KeyC)
-		if got := r.quiet(); got == "" {
-			t.Error("Ctrl+Shift+C with nothing selected didn't reach the program")
+		if got := r.quiet(); got != "" {
+			t.Errorf("Ctrl+Shift+C with nothing selected sent %q", got)
 		}
+		f.program("\x1b[>1u")
+		r.frame()
+		r.tt.Key(mods, ui.KeyC)
+		if got := r.quiet(); got != "\x1b[99;6u" {
+			t.Errorf("Ctrl+Shift+C with the kitty keyboard protocol sent %q", got)
+		}
+		f.program("\x1b[<u")
+		r.frame()
 	}
 	for range 2 { // the word
 		r.tt.Press(ui.Point{X: 20, Y: 12}, 0)

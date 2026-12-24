@@ -130,6 +130,11 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 		b.mu.Unlock()
 		return nil, toolErr("message is empty: say what you need %s to do", p.Peer)
 	}
+	if why := b.noRoom(caller, len(p.Message)); why != "" {
+		b.mu.Unlock()
+		b.audit(audit.Entry{Kind: "guardrail", Agent: caller, Detail: map[string]any{"limit": "room", "to": p.Peer}})
+		return nil, toolErr("refused: %s", why)
+	}
 	// Trace stamping: from the sender's current task, never from the agent.
 	trace, hop := "", 1
 	if parent := b.tasks[from.current]; parent != nil && parent.open() {
@@ -511,6 +516,9 @@ func (b *Broker) reply(caller string, p wire.ReplyParams) (any, error) {
 	if strings.TrimSpace(p.Summary) == "" {
 		return nil, toolErr("summary is empty: say what you did, so %s can act on it", t.From)
 	}
+	if len(p.Summary)+artifactBytes(p.Artifacts) > maxMessage {
+		return nil, toolErr("the reply is longer than 1 MB: put the text in a file and say where it is")
+	}
 	if res, held := b.holdWorkerReply(caller, t, p); held {
 		return res, nil // sent once its commits have landed (worker.go)
 	}
@@ -678,11 +686,11 @@ func (b *Broker) Deny(taskID string) error {
 	}
 	if t.Admin != nil {
 		if a := b.agents[t.From]; a != nil && t.Admin.Method == methodApproveRepo {
-			a.deniedRepo = &repoOK{Layer: t.Admin.Repo} // not asked again for this version
+			a.deniedRepo = &repoNo{Asks: t.Admin.Asks} // not asked again for this
 		}
 		b.audit(audit.Entry{Kind: "denied", Agent: t.From, Task: t.ID, Trace: t.Trace})
 		b.taskEvent(t.From, t, progress.StepTaskApproval, progress.Fail, fmt.Sprintf("%s from %s: denied by you; %s is told", t.ID, t.From, t.From), map[string]any{"approved": false}, 0)
-		b.failTask(t, "the user denied it: don't do it another way, and don't ask again unless they tell you to")
+		b.failTask(t, deniedAdmin)
 		b.persistLocked()
 		return nil
 	}

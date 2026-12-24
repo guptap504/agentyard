@@ -9,6 +9,7 @@ import (
 	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/ui"
 )
 
@@ -44,6 +45,30 @@ func (c *Core) Restart(agent string) error {
 	defer c.forceRefresh()
 	c.forget(agent)
 	return c.b.Restart(c.ctx, agent)
+}
+
+// RepoSpec is what a project's own .agentyard.yaml asks for beyond what the
+// user allowed. No start applies any of it before RepoAnswer.
+func (c *Core) RepoSpec(agent string, restart bool) (RepoReview, error) {
+	if c.stopping.Load() {
+		return RepoReview{}, ErrStopping
+	}
+	ctx, cancel := c.call(time.Minute)
+	defer cancel()
+	return c.b.RepoSpec(ctx, agent, restart)
+}
+
+// RepoAnswer is the user's yes or no to what they were shown of it. If the
+// file asks for anything else by now nothing is allowed: the answer says
+// Changed, with what it asks for now.
+func (c *Core) RepoAnswer(agent string, allow bool, shown RepoReview) (RepoReview, error) {
+	if c.stopping.Load() {
+		return RepoReview{}, ErrStopping
+	}
+	defer c.forceRefresh()
+	ctx, cancel := c.call(time.Minute)
+	defer cancel()
+	return c.b.RepoAnswer(ctx, agent, allow, spec.AskIDs(shown.Changes))
 }
 
 // Remove takes the project out of the mesh (its agent stopped first).

@@ -278,6 +278,14 @@ func (sh *Shell) show(shown tab) {
 	sh.a.Term.Set(term)
 }
 
+// SetFront says whether the window shows and is the one in front.
+func (sh *Shell) SetFront(on bool) {
+	sh.a.Core.SetFront(on)
+	for _, t := range sh.terms {
+		t.SetFront(on)
+	}
+}
+
 // Term is the terminal on screen, or nil.
 func (sh *Shell) Term() *app.Term {
 	v := sh.a.View.Peek()

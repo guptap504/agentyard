@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"errors"
+	"os"
 	"path"
 	"runtime"
 	"time"
@@ -53,6 +54,8 @@ func (s system) Ask(q Question) (int, error) {
 }
 
 func (s system) PickFolder(title, dir string) (string, error) {
+	home, _ := os.UserHomeDir()
+	dir = startFolder(runtime.GOOS, dir, home)
 	ps, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: s.parent(), Title: title, Message: title, DefaultPath: dir, Directory: true, CreateDirectories: true})
 	if err != nil || len(ps) == 0 {
 		return "", err
@@ -225,3 +228,12 @@ func (p panel) Show() {
 
 func (p panel) Hide()         { p.w.Hide() }
 func (p panel) Visible() bool { return p.w.IsVisible() }
+
+// startFolder is where the folder picker starts: with none given, GTK's
+// shows recent files, which has no folder to pick.
+func startFolder(goos, dir, home string) string {
+	if dir == "" && goos == "linux" {
+		return home
+	}
+	return dir
+}

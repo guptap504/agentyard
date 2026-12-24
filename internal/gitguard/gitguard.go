@@ -34,6 +34,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/projectfs"
 )
 
 // State is one snapshot of a project folder's .git.
@@ -136,7 +137,7 @@ func SnapshotWith(ctx context.Context, dir string, o Options) (*State, error) {
 		return s, nil
 	}
 	common := gitDir
-	if raw, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil {
+	if raw, err := projectfs.ReadSmallAt(filepath.Join(gitDir, "commondir"), 64<<10); err == nil {
 		s.CommonDir = strings.TrimSpace(string(raw))
 		common = resolve(gitDir, s.CommonDir, o.Home)
 	}
@@ -255,13 +256,18 @@ func (r *reader) configFile(path string, depth int) {
 		return
 	}
 	r.seen[path] = true
-	if _, err := os.Stat(path); err != nil {
+	fi, err := os.Stat(path)
+	if err != nil {
 		return // git skips a missing include too
 	}
 	show := r.show(path)
+	if !fi.Mode().IsRegular() { // git would wait for a named pipe
+		r.s.Config = append(r.s.Config, Entry{Key: "(unreadable)", Value: "not a regular file", File: show})
+		r.note("%s: not a regular file", show)
+		return
+	}
 	id, idOK := idOf(path)
 	kvs, hit := r.o.Cache.getConfig(path, id)
-	var err error
 	if !hit || !idOK {
 		kvs, err = r.list(path)
 		if err == nil && idOK {
@@ -418,14 +424,7 @@ func resolve(base, p, home string) string {
 	return filepath.Join(base, p)
 }
 
-func readSmall(p string) ([]byte, error) {
-	f, err := os.Open(p)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, 64<<10))
-}
+func readSmall(p string) ([]byte, error) { return projectfs.ReadSmallAt(p, 64<<10) }
 
 // hash is hashFile through the cache.
 func (r *reader) hash(p string) string {
@@ -442,7 +441,7 @@ func (r *reader) hash(p string) string {
 
 // hashFile is a file's sha256 (of its first 64 MiB: hooks are small).
 func hashFile(p string) string {
-	f, err := os.Open(p)
+	f, err := projectfs.OpenRegular(p)
 	if err != nil {
 		return ""
 	}

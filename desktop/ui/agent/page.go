@@ -63,7 +63,10 @@ func (v *view) page(agent string) {
 						kit.Art("resting", 96).Style(s.Margin(0, 0, 24, 0))
 					})
 					v.who(agent)
-					ui.Show(func() bool { return !busy() }, func() { v.whyNot(agent) })
+					ui.Show(func() bool { return !busy() }, func() {
+						v.whyNot(agent)
+						v.heldNote(agent)
+					})
 					ui.DynamicOn(now, func(p phase) {
 						if p == starting || p == opening {
 							return
@@ -217,6 +220,7 @@ func elsewhere(x *core.Agent) string {
 // the same VM; a new VM only when its template or VM settings changed, which
 // ends what runs in it, so that's spelt out.
 func (v *view) strip(agent string) {
+	v.heldStrip(agent)
 	type change struct{ what, vm, harness string }
 	ui.DynamicOn(app.OfAgent(v.a, agent, func(x *core.Agent) change {
 		if x.Stale == nil || !*x.Stale || !x.Running {
@@ -320,7 +324,7 @@ func (v *view) steps(all func() []progress.Event, live func() bool) {
 			ui.Column().Role(ui.RoleListItem).Style(kit.Wide, s.Gap(4)).Children(func() {
 				ui.Row().Style(kit.Wide, s.Align(s.Start), s.Gap(8), kit.Mono).Children(func() {
 					ui.Text(mark).Style(s.Width(12), s.NoShrink(true), s.TextAlign(s.Center), look)
-					ui.Text(l.Msg).Style(kit.Grow, words).Selectable()
+					ui.Text(kit.Calm(l.Msg)).Style(kit.Grow, words).Selectable()
 					if l.Elapsed > 0 {
 						ui.Text(took(l.Elapsed)).Style(kit.Muted, s.NoShrink(true), s.SingleLine(true))
 					}

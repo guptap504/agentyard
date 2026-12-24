@@ -108,6 +108,10 @@ func (s *Scene) Apply(ops Ops, now time.Time) (Result, error) {
 		}
 		r.Notes = append(r.Notes, m.Notes...)
 	}
+	// Before they're laid out: that takes a while for many.
+	if n := len(add) + len(ops.Update) + len(ops.Delete); n > MaxElements {
+		return r, fmt.Errorf("%d shapes to add, change or delete, more than the %d elements a canvas may have", n, MaxElements)
+	}
 	// A shape added without a type is an arrow if it joins two, else a box.
 	add = slices.Clone(add)
 	for i := range add {
@@ -162,7 +166,8 @@ type editor struct {
 	s      *Scene
 	now    int64
 	lastID string
-	fixed  map[int]bool // while laying out: the shapes in add that have their places
+	ids    map[string]int // known
+	fixed  map[int]bool   // while laying out: the shapes in add that have their places
 }
 
 // touch marks e changed.
@@ -229,6 +234,9 @@ func bind(o Element, id, kind string) {
 
 // base is a new element with Excalidraw's defaults.
 func (ed *editor) base(id, typ string, x, y, w, h float64) Element {
+	if ids := ed.known(); ids[id] == 0 {
+		ids[id] = 1
+	}
 	return Element{
 		"id": id, "type": typ, "x": x, "y": y, "width": w, "height": h, "angle": 0.0,
 		"strokeColor": "#1e1e1e", "backgroundColor": "transparent", "fillStyle": "solid",
@@ -322,19 +330,28 @@ func (ed *editor) insertAfter(after, e Element) {
 	ed.s.Elements = slices.Insert(ed.s.Elements, i+1, e)
 }
 
+// known has every id there is, or was during this write, with the last number
+// that freeID gave after it.
+func (ed *editor) known() map[string]int {
+	if ed.ids == nil {
+		ed.ids = make(map[string]int, len(ed.s.Elements))
+		for _, e := range ed.s.Elements {
+			ed.ids[e.ID()] = 1
+		}
+	}
+	return ed.ids
+}
+
 // freeID is want, or want-2, want-3… if it's taken (by any element,
 // deleted ones included: Excalidraw never reuses an id).
 func (ed *editor) freeID(want string) string {
-	ids := ed.s.byID()
-	if _, taken := ids[want]; !taken {
-		return want
+	ids := ed.known()
+	id := want
+	for ids[id] > 0 {
+		ids[want]++
+		id = want + "-" + strconv.Itoa(ids[want])
 	}
-	for n := 2; ; n++ {
-		id := want + "-" + strconv.Itoa(n)
-		if _, taken := ids[id]; !taken {
-			return id
-		}
-	}
+	return id
 }
 
 func (ed *editor) add(sh Shape, i int) error {
@@ -350,9 +367,11 @@ func (ed *editor) add(sh Shape, i int) error {
 	// A deleted id may be used again: the new element starts past the
 	// tombstone's version, so it wins over it in every merge.
 	var past int64
-	if old, ok := ed.s.byID()[sh.ID]; ok {
-		past = old.Version()
-		ed.s.Elements = slices.DeleteFunc(ed.s.Elements, func(e Element) bool { return e.ID() == sh.ID })
+	if ed.known()[sh.ID] > 0 {
+		if old, ok := ed.s.byID()[sh.ID]; ok {
+			past = old.Version()
+			ed.s.Elements = slices.DeleteFunc(ed.s.Elements, func(e Element) bool { return e.ID() == sh.ID })
+		}
 	}
 	defer func() {
 		if e, ok := ed.s.Get(sh.ID); ok && past > 0 {

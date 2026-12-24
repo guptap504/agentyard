@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
+	"github.com/guptap504/agentyard/internal/accept"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -113,13 +115,29 @@ func (b *Broker) closeListeners() {
 	}
 }
 
+// An agent's socket takes a connection for its MCP server and one for each
+// hook that runs: these are the most at a time, how long one may stay quiet
+// at first, and the most calls one may have waiting.
+const (
+	maxConns = 128
+	maxCalls = 200
+	// maxLines is the bytes of an agent's messages that are being read, or
+	// whose calls wait: four of the longest.
+	maxLines = 4 * wire.DefaultMaxLine
+)
+
+var helloWait = 30 * time.Second
+
 func (b *Broker) serveAgent(ctx context.Context, addr string, ln net.Listener) {
+	limit, lines := accept.Limit{Max: maxConns}, wire.NewBudget(maxLines)
 	for {
-		c, err := ln.Accept()
+		c, err := accept.Next(ln)
 		if err != nil {
 			return
 		}
-		go b.ServeConn(ctx, addr, c)
+		if c, ok := limit.Take(c); ok {
+			go b.serveConn(ctx, addr, c, lines)
+		}
 	}
 }
 
@@ -128,12 +146,21 @@ func (b *Broker) serveAgent(ctx context.Context, addr string, ln net.Listener) {
 // cancel notification or the connection closing ends the call's wait, but
 // never the task.
 func (b *Broker) ServeConn(ctx context.Context, addr string, c net.Conn) {
+	b.serveConn(ctx, addr, c, wire.NewBudget(maxLines))
+}
+
+// serveConn is ServeConn with the budget of all of addr's connections.
+func (b *Broker) serveConn(ctx context.Context, addr string, c net.Conn, lines *wire.Budget) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { <-ctx.Done(); c.Close() }()
 	r, w := wire.NewReader(c), wire.NewWriter(c)
+	r.Share(lines)
+	defer r.Release()
 
+	hush := time.AfterFunc(helloWait, func() { c.Close() })
 	first, err := r.Next()
+	hush.Stop()
 	if err != nil {
 		return
 	}
@@ -154,6 +181,7 @@ func (b *Broker) ServeConn(ctx context.Context, addr string, c net.Conn) {
 
 	var mu sync.Mutex
 	calls := map[string]context.CancelFunc{}
+	running := 0 // an id may be used twice
 	for {
 		m, err := r.Next()
 		var le *wire.LineError
@@ -197,13 +225,24 @@ func (b *Broker) ServeConn(ctx context.Context, addr string, c net.Conn) {
 			callCtx, stop := context.WithCancel(ctx)
 			key := string(m.ID)
 			mu.Lock()
-			calls[key] = stop
+			full := running >= maxCalls || !lines.Take(len(m.Params))
+			if !full {
+				running++
+				calls[key] = stop
+			}
 			mu.Unlock()
+			if full {
+				stop()
+				w.Send(wire.NewError(m.ID, &wire.Error{Code: wire.CodeToolError, Message: "too many calls at once: wait for some to return"}))
+				continue
+			}
 			go func(m *wire.Message) {
 				defer func() {
 					mu.Lock()
+					running--
 					delete(calls, key)
 					mu.Unlock()
+					lines.Give(len(m.Params))
 					stop()
 				}()
 				progress := func(p wire.ProgressParams) {

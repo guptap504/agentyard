@@ -39,6 +39,10 @@ type Rex struct {
 	OnWrite func(block, data string)
 	// OnLaunch is called after a new agent block starts.
 	OnLaunch func(l Launch)
+	// OnAnswer, unless nil, is called as NewSession or NewWindow is about to
+	// answer, its window made and its program running: an error is the
+	// answer, as when the command that asked is killed.
+	OnAnswer func(ctx context.Context) error
 	// OnClose is called as CloseBlock closes a block, before it's gone:
 	// what its program does as its terminal goes (a hook, say).
 	OnClose func(block string)
@@ -126,7 +130,7 @@ func (r *Rex) FindSession(_ context.Context, label string) (string, bool, error)
 }
 
 // NewSession runs `rex new <label> --window <w> --json -- …`.
-func (r *Rex) NewSession(_ context.Context, argv []string) (driver.Block, error) {
+func (r *Rex) NewSession(ctx context.Context, argv []string) (driver.Block, error) {
 	if len(argv) < 3 || argv[0] != "rex" || argv[1] != "new" {
 		return driver.Block{}, fmt.Errorf("fake rex: not a rex new argv: %q", argv)
 	}
@@ -145,11 +149,11 @@ func (r *Rex) NewSession(_ context.Context, argv []string) (driver.Block, error)
 		fn(ev)
 	}
 	r.launched(b, argv)
-	return b, nil
+	return r.answer(ctx, b)
 }
 
 // NewWindow runs `rex window new -s <label> <window> --json -- …`.
-func (r *Rex) NewWindow(_ context.Context, argv []string) (driver.Block, error) {
+func (r *Rex) NewWindow(ctx context.Context, argv []string) (driver.Block, error) {
 	label := flagValue(argv, "-s")
 	r.mu.Lock()
 	s := r.byLabel(label)
@@ -162,6 +166,15 @@ func (r *Rex) NewWindow(_ context.Context, argv []string) (driver.Block, error) 
 	r.emitWindow(b.ID, driver.EventWindowCreated)
 	r.emit(b.ID, driver.Event{Kind: driver.EventBlockCreated})
 	r.launched(b, argv)
+	return r.answer(ctx, b)
+}
+
+func (r *Rex) answer(ctx context.Context, b driver.Block) (driver.Block, error) {
+	if r.OnAnswer != nil {
+		if err := r.OnAnswer(ctx); err != nil {
+			return driver.Block{}, err
+		}
+	}
 	return b, nil
 }
 

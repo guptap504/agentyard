@@ -31,7 +31,7 @@ func (h *Host) Window() *mygo.Window { return h.win.Load() }
 
 // Reopen makes the window again if it was closed (a click on the Dock icon).
 func (h *Host) Reopen() {
-	if h.win.Load() == nil {
+	if h.a != nil && h.win.Load() == nil {
 		h.open()
 	}
 }
@@ -42,12 +42,21 @@ func (h *Host) Wake() {
 		w.Update(h.a.Drain)
 		return
 	}
-	go mygo.RunOnMain(func() { h.a.Drain() })
+	go mygo.RunOnMain(func() {
+		if h.a != nil { // else Ready's window runs it
+			h.a.Drain()
+		}
+	})
 }
 
 // ToFront shows the main window in front, making it again if it was closed.
+// Before Ready there is none to show, and Ready opens one: a second start
+// can come that early.
 func (h *Host) ToFront() {
 	w := h.win.Load()
+	if h.a == nil {
+		return
+	}
 	if w == nil {
 		h.open()
 		return
@@ -122,9 +131,9 @@ func (h *Host) open() {
 	if h.Quiet {
 		w.ShowInactive()
 	}
-	front := func() { h.a.Core.SetFront(w.IsFocused() && w.IsVisible()) }
-	w.OnFocus(func() { h.a.Core.SetFront(true) })
-	w.OnBlur(func() { h.a.Core.SetFront(false) })
+	front := func() { h.sh.SetFront(w.IsFocused() && w.IsVisible()) }
+	w.OnFocus(func() { h.sh.SetFront(true) })
+	w.OnBlur(func() { h.sh.SetFront(false) })
 	w.OnHide(front)
 	w.OnMinimize(front)
 	if runtime.GOOS != "darwin" { // closing it quits
@@ -136,7 +145,7 @@ func (h *Host) open() {
 	}
 	w.OnClosed(func() {
 		h.win.CompareAndSwap(w, nil)
-		h.a.Core.SetFront(false)
+		h.sh.SetFront(false)
 	})
 }
 
@@ -211,8 +220,19 @@ func (h *Host) menu() *mygo.Menu {
 			item("New Shell", keys.NewShell), item("Close Tab", keys.CloseWindow), item("Find", keys.Find), item("Add a Project…", keys.AddProject), sep(),
 			item("Agents", keys.ViewHome), item("Messages", keys.ViewMessages), item("Activity", keys.ViewActivity), item("Peers", keys.ViewPeers), item("Machines", keys.ViewMachines)}},
 		window,
-		{Label: "Help", Role: mygo.RoleHelp, Submenu: help},
+		helpMenu(mac, help),
 	})
+}
+
+// helpMenu has the Help role, with macOS's search field, only there: MyGo
+// leaves an item of a macOS role out of the other menu bars, which took the
+// updates and About with it.
+func helpMenu(mac bool, items []*mygo.MenuItem) *mygo.MenuItem {
+	m := &mygo.MenuItem{Label: "Help", Submenu: items}
+	if mac {
+		m.Role = mygo.RoleHelp
+	}
+	return m
 }
 
 // About is the About box of Windows and Linux; macOS has its own panel.

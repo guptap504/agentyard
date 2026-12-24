@@ -394,10 +394,10 @@ func TestLongErrorInMessages(t *testing.T) {
 // The tooltip of a text cut short is cut short too, where the window ends.
 func TestLongTooltip(t *testing.T) {
 	r := rig(t, 760, 460, nil)
-	r.App.Toast(ui.Toast{Type: "error", Title: "It failed", Description: strings.Repeat("a very long reason ", 120), Timeout: -1})
+	r.App.Toast(ui.Toast{Type: "error", Title: "It failed", Description: strings.Repeat("a very long reason ", 100), Timeout: -1})
 	r.Settle()
 	r.Advance(time.Second)
-	if err := r.Hover(strings.Repeat("a very long reason ", 120)); err != nil {
+	if err := r.Hover(strings.Repeat("a very long reason ", 100)); err != nil {
 		t.Fatal(err)
 	}
 	r.Advance(2 * time.Second)

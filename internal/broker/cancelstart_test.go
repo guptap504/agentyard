@@ -211,3 +211,96 @@ func TestStopAfterAStartWonTheRace(t *testing.T) {
 		t.Errorf("later: %s", st)
 	}
 }
+
+// A stop as Rex makes the agent's window: the window is closed again. (The
+// command that made it was killed, so nobody knew of the window, and the
+// harness ran on in it.)
+func TestStopAsTheWindowIsMade(t *testing.T) {
+	for _, tabs := range []bool{false, true} { // in a new session, and in one with a shell left
+		h := newHarness(t)
+		if tabs {
+			h.up("backend")
+			if _, err := h.rex.UserTab("backend", true); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.b.Stop("backend"); err != nil {
+				t.Fatal(err)
+			}
+			h.advance(5 * time.Second)
+		}
+		asked := false
+		h.rex.OnAnswer = func(ctx context.Context) error {
+			if !asked {
+				asked = true
+				if err := h.b.Stop("backend"); err != nil {
+					t.Error(err)
+				}
+			}
+			return ctx.Err()
+		}
+		if err := h.b.Up("backend"); err != nil {
+			t.Fatal(err)
+		}
+		h.advance(5 * time.Minute)
+		if !asked {
+			t.Fatal("it never launched")
+		}
+		if st := h.state("backend"); st != state.Stopped {
+			t.Errorf("tabs %v: after the stop: %s", tabs, st)
+		}
+		ls := h.rex.Launches()
+		if _, up := h.rex.BlockArgv(ls[len(ls)-1].Block.ID); up {
+			t.Errorf("tabs %v: the window that was being made is still there", tabs)
+		}
+	}
+}
+
+// A stop, or the project's removal, while a restart is stopping the
+// harness: it stays stopped. (The restart started it again, a removed
+// project's agent too.)
+func TestStopWhileARestartStops(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		do   func(h *harness)
+		up   bool
+	}{
+		{"stop", func(h *harness) { _ = h.b.Stop("backend") }, false},
+		{"removed", func(h *harness) {
+			h.b.SetMesh(parseMesh(t, h.root, "version: 1\nprojects:\n  frontend: { path: $ROOT/frontend }\n"))
+		}, false},
+		{"stop, then start", func(h *harness) { _ = h.b.Stop("backend"); _ = h.b.Up("backend") }, true},
+	} {
+		h := newHarness(t)
+		h.up("backend")
+		n := h.launchesOf("backend-agent")
+		h.rex.OnClose = func(string) {
+			h.rex.OnClose = nil
+			tc.do(h)
+		}
+		if err := h.b.Restart("backend"); err != nil {
+			t.Fatal(err)
+		}
+		h.advance(5 * time.Minute)
+		if again := h.launchesOf("backend-agent") > n; again != tc.up {
+			t.Errorf("%s: started again: %v, want %v", tc.name, again, tc.up)
+		}
+	}
+}
+
+// A project removed while its agent starts: the start is cancelled. (It
+// ran on, in no list, until its machine restarted.)
+func TestRemovedWhileStarting(t *testing.T) {
+	h := newHarness(t)
+	release, over := building(h, func() {
+		if err := h.b.Up("backend"); err != nil {
+			t.Fatal(err)
+		}
+	}, false)
+	defer release()
+	h.b.SetMesh(parseMesh(t, h.root, "version: 1\nprojects:\n  frontend: { path: $ROOT/frontend }\n"))
+	wait(t, over)
+	h.advance(5 * time.Minute)
+	if n := h.launchesOf("backend-agent"); n != 0 {
+		t.Errorf("backend launched %d times", n)
+	}
+}

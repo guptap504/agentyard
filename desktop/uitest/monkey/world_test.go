@@ -24,6 +24,7 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	aui "github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/vcs"
@@ -151,6 +152,21 @@ var meshes = map[string]func() *coretest.Mesh{
 	"no daemon": func() *coretest.Mesh {
 		m := coretest.Sample()
 		m.Snap.Daemon = nil
+		return m
+	},
+	"asks": func() *coretest.Mesh { // what projects' own files ask for, before a start
+		m := coretest.Sample()
+		some := []spec.RepoChange{
+			{Key: "egress", Name: "Host it may reach", New: "db.example.com", Widens: true, Why: "it can send anything there"},
+			{Key: "model", Name: "Model", Old: "opus", New: "sonnet"},
+		}
+		all := slices.Clone(some)
+		for i, x := range hostile {
+			all = append(all, spec.RepoChange{Key: "egress", Name: x, Old: x, New: fmt.Sprint(i, x), Widens: i%2 == 0, Why: x})
+		}
+		m.Asks = map[string][]spec.RepoChange{"web": some, "billing": all[:12], "docs": all, "mobile": some}
+		m.PlanAsks = map[string][]spec.RepoChange{"~/code/web": some, "web": all}
+		m.Refused = map[string]bool{"mobile": true}
 		return m
 	},
 	"older daemon": func() *coretest.Mesh {

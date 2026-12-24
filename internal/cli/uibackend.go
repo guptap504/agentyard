@@ -247,11 +247,48 @@ func (b *uiBackend) lc(ctx context.Context) (lifecycler, registry.Source, error)
 }
 
 func (b *uiBackend) Start(ctx context.Context, agents []string) (map[string]string, error) {
-	lc, _, err := b.lc(ctx)
+	lc, src, err := b.lc(ctx)
 	if err != nil {
 		return nil, err
 	}
+	names := agents
+	if len(names) == 0 {
+		if names, err = b.env.residents(); err != nil {
+			return nil, err
+		}
+	}
+	if err := b.env.checkOlder(ctx, src, false, names...); err != nil {
+		return nil, err
+	}
 	return lc.Up(ctx, agents)
+}
+
+func (b *uiBackend) RepoSpec(ctx context.Context, agent string, restart bool) (spec.RepoReview, error) {
+	_, src, err := b.lc(ctx)
+	if err != nil {
+		return spec.RepoReview{}, err
+	}
+	r, err := b.env.repoReview(ctx, src, agent, restart)
+	if errors.Is(err, errOlderRepo) && !restart && running(ctx, src, agent) {
+		return spec.RepoReview{Agent: agent, Running: true, Older: true}, nil
+	}
+	return r, err
+}
+
+func (b *uiBackend) RepoAnswer(ctx context.Context, agent string, allow bool, shown []string) (spec.RepoReview, error) {
+	_, src, err := b.lc(ctx)
+	if err != nil {
+		return spec.RepoReview{}, err
+	}
+	ra, ok := src.(repoAsker)
+	if !ok {
+		return spec.RepoReview{}, errOlderRepo
+	}
+	r, err := ra.RepoAnswer(ctx, control.RepoAnswerParams{Agent: agent, Allow: allow, Shown: shown})
+	if err != nil && strings.Contains(err.Error(), "unknown method") {
+		err = errOlderRepo
+	}
+	return r, err
 }
 
 func (b *uiBackend) Stop(ctx context.Context, agent string) error {
@@ -263,8 +300,11 @@ func (b *uiBackend) Stop(ctx context.Context, agent string) error {
 }
 
 func (b *uiBackend) Restart(ctx context.Context, agent string) error {
-	lc, _, err := b.lc(ctx)
+	lc, src, err := b.lc(ctx)
 	if err != nil {
+		return err
+	}
+	if err := b.env.checkOlder(ctx, src, true, agent); err != nil {
 		return err
 	}
 	return lc.Restart(ctx, agent)
@@ -474,8 +514,13 @@ func (b *uiBackend) PlanAdd(ctx context.Context, req ui.AddRequest) (ui.AddPlan,
 			out.Note = "The detected install commands are for debian:trixie and this project's image is " + tp.Image + ", so none are written: add them under Setup."
 		}
 	}
+	out.Repo = &spec.RepoReview{Agent: p.Name}
 	if rs, err := config.LoadRepoSpec(p.Dir, b.env.UserHome); err == nil && rs != nil {
-		out.Note = strings.TrimSpace(out.Note + " The folder's own " + rs.File + " applies too; settings here override it.")
+		out.Note = strings.TrimSpace(out.Note + " The folder has a " + config.SpecFileName + " of its own; settings here override it.")
+		if out.Repo.Changes, err = b.env.addAsks(p, rs); err != nil {
+			return ui.AddPlan{}, err
+		}
+		out.Repo.File, out.Repo.TooMuch = rs.File, spec.TooMuch(out.Repo.Changes)
 	}
 	out.YAML, err = config.EntryText(b.env.UserHome, p.Name, p.Dir, p.Entry)
 	return out, err
@@ -658,9 +703,13 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	if !toolsChanged && !pyChanged {
 		return nil
 	}
-	var want []string // a Python change alone: what the folder has, as before
-	if toolsChanged {
-		want = s.Toolchains
+	want := s.Toolchains
+	if !toolsChanged {
+		// A Python change alone keeps the toolchains it has: what's in the
+		// folder now is the agent's, and would bring its hosts along.
+		if want = had; !slices.Contains(had, "python") {
+			want = append(slices.Clone(had), "python")
+		}
 	}
 	return b.retool(agent, want, s.Python)
 }
@@ -723,7 +772,11 @@ func (b *uiBackend) Remove(ctx context.Context, agent string) error {
 		if err := b.env.stopForRemove(ctx, agent); err != nil {
 			return err
 		}
-		return config.RemoveOrchestrator(b.meshFile(), b.env.UserHome, agent)
+		err := config.RemoveOrchestrator(b.meshFile(), b.env.UserHome, agent)
+		if err == nil {
+			b.env.stopRemoved(ctx, agent)
+		}
+		return err
 	}
 	if a, err := config.ParseAddress(agent); err == nil && a.Host != "" {
 		agent = a.Name
@@ -741,6 +794,9 @@ func (b *uiBackend) Remove(ctx context.Context, agent string) error {
 		}
 	}
 	_, err = config.RemoveProject(b.meshFile(), b.env.UserHome, agent)
+	if err == nil && p != nil && p.Host == "" {
+		b.env.stopRemoved(ctx, agent)
+	}
 	return err
 }
 

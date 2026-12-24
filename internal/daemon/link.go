@@ -26,6 +26,7 @@ import (
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -277,6 +278,9 @@ func (d *Daemon) TaskDetail(id string) (wire.Task, error) {
 // opens the session there, on that host's Rex server.
 func (d *Daemon) openRemote(ctx context.Context, host, name string) (control.OpenResult, error) {
 	var res control.OpenResult
+	if err := d.upRemote(ctx, host, name); err != nil {
+		return res, err
+	}
 	if err := d.control(ctx, host, "open", control.AgentParams{Agent: name}, &res); err != nil {
 		return res, err
 	}
@@ -287,7 +291,56 @@ func (d *Daemon) openRemote(ctx context.Context, host, name string) (control.Ope
 	return res, nil
 }
 
+// upRemote starts name on host if it's stopped, before a call that would
+// start it there: said as an agent's, since an agentyard from before
+// repo_spec takes a start of its user's as a yes to all the repo spec asks
+// for. Here the user says yes with RepoAnswer only.
+func (d *Daemon) upRemote(ctx context.Context, host, name string) error {
+	return d.control(ctx, host, "up", control.AgentsParams{Agents: []string{name}, By: control.ByAgent}, &control.AgentsResult{})
+}
+
+// RepoSpec is what agent's repo spec asks for beyond what the user
+// approved: here, or as its own host's daemon says.
+func (d *Daemon) RepoSpec(ctx context.Context, agent string) (spec.RepoReview, error) {
+	return d.repoAsk(ctx, control.MethodRepoSpec, control.RepoAnswerParams{Agent: agent})
+}
+
+// RepoAnswer is the user's yes or no to it.
+func (d *Daemon) RepoAnswer(ctx context.Context, p control.RepoAnswerParams) (spec.RepoReview, error) {
+	return d.repoAsk(ctx, control.MethodRepoAnswer, p)
+}
+
+func (d *Daemon) repoAsk(ctx context.Context, method string, p control.RepoAnswerParams) (spec.RepoReview, error) {
+	addr := p.Agent
+	host, name, ok := d.remoteAgent(addr)
+	switch {
+	case !ok && method == control.MethodRepoSpec:
+		return d.Broker.RepoReview(addr)
+	case !ok:
+		d.log.Info("the user answers what "+addr+"'s repo spec asks for", "agent", addr, "allow", p.Allow)
+		r, err := d.Broker.AnswerRepo(addr, p.Allow, p.Shown)
+		d.ensureLogins(d.local()) // it may be another harness's now
+		return r, err
+	}
+	p.Agent = name
+	var r spec.RepoReview
+	err := d.control(ctx, host, method, p, &r)
+	if err != nil && strings.Contains(err.Error(), "unknown control method") {
+		if method == control.MethodRepoSpec {
+			return spec.RepoReview{Agent: addr, Older: true}, nil
+		}
+		return r, fmt.Errorf("%s's agentyard is older than this one and can't take your answer: update it in Machines (or agentyard host add %s again)", host, host)
+	}
+	r.Agent = addr
+	return r, err
+}
+
 func (d *Daemon) tabsRemote(ctx context.Context, host string, p control.TabsParams, out any) error {
+	if p.Action == control.TabOpen {
+		if err := d.upRemote(ctx, host, p.Agent); err != nil {
+			return err
+		}
+	}
 	err := d.control(ctx, host, "tabs", p, out)
 	if err != nil && strings.Contains(err.Error(), "unknown control method") {
 		return fmt.Errorf("%s's agentyard is older than this one, so its tabs can't be reached from here: update it in Machines (or agentyard host add %s again)", host, host)
@@ -298,6 +351,11 @@ func (d *Daemon) tabsRemote(ctx context.Context, host string, p control.TabsPara
 func (d *Daemon) shellRemote(ctx context.Context, host, name string, p control.ShellParams) (control.ShellResult, error) {
 	var res control.ShellResult
 	p.Agent = name
+	if !p.Host { // its shell there needs no agent
+		if err := d.upRemote(ctx, host, name); err != nil {
+			return res, err
+		}
+	}
 	if err := d.control(ctx, host, "shell", p, &res); err != nil {
 		return res, err
 	}
@@ -475,6 +533,19 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		}
 		res, err := l.d.Up(ctx, ap.Agents)
 		return control.AgentsResult{Agents: res}, err
+	case control.MethodRepoSpec, control.MethodRepoAnswer:
+		var rp control.RepoAnswerParams
+		if err := json.Unmarshal(p.Params, &rp); err != nil {
+			return nil, err
+		}
+		if strings.Contains(rp.Agent, "@") {
+			return nil, errors.New("a repo spec asked about from another host is one of this one's agents'")
+		}
+		if p.Method == control.MethodRepoSpec {
+			return l.d.RepoSpec(ctx, rp.Agent)
+		}
+		l.d.log.Info("links: "+host+"'s user answers what "+rp.Agent+"'s repo spec asks for", "host", host, "allow", rp.Allow)
+		return l.d.RepoAnswer(ctx, rp)
 	case "send":
 		var sp control.SendParams
 		if err := json.Unmarshal(p.Params, &sp); err != nil {
@@ -563,7 +634,7 @@ func (l *linkLocal) Cards(host string, owner bool) []link.Card {
 	for _, c := range l.d.Broker.CardsFor(host, owner) {
 		lc := link.Card{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
-			State: string(c.State), StateReason: string(c.Reason), StartError: c.StartError, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
+			State: string(c.State), StateReason: string(c.Reason), StartError: c.StartError, Held: c.Held, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
 		if c.Inbox != nil {
 			lc.Inbox = &link.Inbox{Queued: c.Inbox.Queued, AwaitingAccept: c.Inbox.AwaitingAccept, AwaitingApproval: c.Inbox.AwaitingApproval}
 		}
@@ -583,7 +654,7 @@ func (l *linkLocal) PeerCards(host string, cards []link.Card) {
 	for _, c := range cards {
 		rc := broker.RemoteCard{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
-			State: state.State(c.State), Reason: state.Reason(c.StateReason), StartError: c.StartError, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
+			State: state.State(c.State), Reason: state.Reason(c.StateReason), StartError: c.StartError, Held: c.Held, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
 		if c.Inbox != nil {
 			rc.Inbox = &registry.Inbox{Queued: c.Inbox.Queued, AwaitingAccept: c.Inbox.AwaitingAccept, AwaitingApproval: c.Inbox.AwaitingApproval}
 		}

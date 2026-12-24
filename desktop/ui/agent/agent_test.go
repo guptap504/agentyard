@@ -206,6 +206,28 @@ func TestCopyNote(t *testing.T) {
 	r.Hasnt("api copied to the clipboard")
 }
 
+// A link's text on the screen may name another place than it goes to; and an
+// app behind another doesn't write what the user copied there.
+func TestLinkAndFront(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("api")
+	x := r.Showing()
+	x.Options.OnHover("https://evil.example/\u202e" + strings.Repeat("a", 5000))
+	r.Settle()
+	r.Has("https://evil.example/‹U+202E›" + strings.Repeat("a", 278) + "…")
+	x.Options.OnHover("")
+	r.Settle()
+	r.Hasnt("https://evil.example/‹U+202E›" + strings.Repeat("a", 278) + "…")
+	r.Shell.SetFront(false)
+	if x.Front || r.Core.Front() {
+		t.Error("its terminal thinks that the app is in front")
+	}
+	r.Shell.SetFront(true)
+	if !x.Front {
+		t.Error("its terminal thinks that the app is behind")
+	}
+}
+
 func TestPorts(t *testing.T) {
 	r := uitest.New(t)
 	r.Go("infra@devbox")

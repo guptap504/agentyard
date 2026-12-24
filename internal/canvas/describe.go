@@ -92,11 +92,16 @@ func labelOf(s *Scene, e Element) string {
 	return ""
 }
 
+// bounds is the box around els. One too far away to be shown doesn't count:
+// what's drawn next to it would be as far.
 func bounds(els []Element) (minX, minY, maxX, maxY float64, ok bool) {
 	minX, minY, maxX, maxY = math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
 	for _, e := range els {
 		x, y := e.num("x"), e.num("y")
 		w, h := e.num("width"), e.num("height")
+		if max(math.Abs(x), math.Abs(y), math.Abs(w), math.Abs(h)) > farthest {
+			continue
+		}
 		if e.Type() == "arrow" || e.Type() == "line" || e.Type() == "freedraw" {
 			for _, p := range points(e) {
 				minX, minY, maxX, maxY = min(minX, x+p[0]), min(minY, y+p[1]), max(maxX, x+p[0]), max(maxY, y+p[1])
@@ -230,8 +235,54 @@ const (
 	maxFileBytes    = 4 << 20   // an image, as its data URL
 )
 
-// Sanitize makes a scene the guest wrote safe to show: it drops links
-// that aren't http(s) or mailto, embedded pages (they'd load whatever the
+// farthest is how far from the middle an element shows: Excalidraw fits its
+// view to all of them, and at 1e300 nothing drawn is anywhere.
+const farthest = 1e7
+
+// malformed says whether Excalidraw stops working with e: it takes an
+// element's numbers and points for what they should be.
+func malformed(e Element) bool {
+	near := func(v any) bool {
+		n, ok := v.(float64)
+		return ok && math.Abs(n) <= farthest
+	}
+	for _, k := range []string{"x", "y", "width", "height", "angle", "fontSize", "strokeWidth"} {
+		if v, ok := e[k]; ok && v != nil && !near(v) {
+			return true
+		}
+	}
+	if ps, ok := e["points"]; ok && ps != nil {
+		list, ok := ps.([]any)
+		if !ok {
+			return true
+		}
+		for _, p := range list {
+			// A freehand line's may have a pressure.
+			if xy, ok := p.([]any); !ok || len(xy) < 2 || slices.ContainsFunc(xy, func(v any) bool { return !near(v) }) {
+				return true
+			}
+		}
+	}
+	for _, k := range []string{"startBinding", "endBinding"} {
+		b, ok := e[k]
+		if !ok || b == nil {
+			continue
+		}
+		m, ok := b.(map[string]any)
+		if !ok {
+			return true
+		}
+		for _, n := range []string{"focus", "gap"} {
+			if v, ok := m[n]; ok && v != nil && !near(v) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Sanitize makes a scene the guest wrote safe to show: it drops elements
+// that Excalidraw can't draw, links that aren't http(s) or mailto, embedded pages (they'd load whatever the
 // agent names), image files that aren't plain raster data URLs, and
 // elements and files past the size limits. It returns what it dropped,
 // for a note. What it drops is only left out of what the app is shown:
@@ -239,14 +290,21 @@ const (
 func (s *Scene) Sanitize() []string {
 	var notes []string
 	s.Elements = slices.DeleteFunc(s.Elements, func(e Element) bool {
-		if data, err := json.Marshal(e); err != nil || len(data) > maxElementBytes {
+		data, err := json.Marshal(e)
+		if err != nil || len(data) > maxElementBytes {
 			notes = append(notes, "the element "+e.ID()+" (too big)")
+			return true
+		}
+		var plain Element // as the app reads it, whatever Go types e has
+		if json.Unmarshal(data, &plain) != nil || malformed(plain) {
+			notes = append(notes, "the element "+e.ID()+" (malformed)")
 			return true
 		}
 		return false
 	})
 	for _, e := range s.Elements {
-		if l := e.str("link"); l != "" && !safeLink(l) {
+		l, isText := e["link"].(string)
+		if e["link"] != nil && (!isText || l != "" && !safeLink(l)) {
 			e["link"] = nil
 			notes = append(notes, "a link on "+e.ID())
 		}
@@ -256,6 +314,7 @@ func (s *Scene) Sanitize() []string {
 			notes = append(notes, "the embedded page "+e.ID())
 		}
 	}
+	dropped := map[string]bool{}
 	for id, f := range s.Files {
 		m, _ := f.(map[string]any)
 		mime, _ := m["mimeType"].(string)
@@ -271,8 +330,19 @@ func (s *Scene) Sanitize() []string {
 		}
 		if !ok {
 			delete(s.Files, id)
+			dropped[id] = true
 			notes = append(notes, "the file "+id)
 		}
+	}
+	// Pictures whose file was refused when it was saved.
+	n := 0
+	for _, e := range s.Elements {
+		if id := e.str("fileId"); e.Type() == "image" && !e.Deleted() && id != "" && s.Files[id] == nil && !dropped[id] {
+			n++
+		}
+	}
+	if n > 0 {
+		notes = append(notes, fmt.Sprintf("%d picture(s) that aren't kept (only PNG, JPEG, WebP and GIF are, up to 3 MB each)", n))
 	}
 	return notes
 }

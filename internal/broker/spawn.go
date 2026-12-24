@@ -56,6 +56,9 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 	return nil
 }
 
+// launchWithin is how long Rex has to make an agent's window.
+const launchWithin = 30 * time.Second
+
 // startFailed prefixes a failed start's agent.failure.
 const startFailed = "start failed: "
 
@@ -473,11 +476,19 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 	if b.cfg.LaunchArgv != nil {
 		launch = b.cfg.LaunchArgv(launch)
 	}
-	if exists {
-		blk, err = rex.NewWindow(ctx, launch)
-	} else {
-		blk, err = rex.NewSession(ctx, launch)
+	if err = ctx.Err(); err != nil {
+		return
 	}
+	// A stop doesn't cut this short: the window may be made by then, and
+	// only its answer says which to close again (afterCancel). Without it
+	// the harness ran on, stopped as far as anyone could see.
+	lctx, done := context.WithTimeout(context.WithoutCancel(ctx), launchWithin)
+	if exists {
+		blk, err = rex.NewWindow(lctx, launch)
+	} else {
+		blk, err = rex.NewSession(lctx, launch)
+	}
+	done()
 	if err != nil {
 		return
 	}

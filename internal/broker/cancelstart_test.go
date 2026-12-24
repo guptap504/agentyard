@@ -211,3 +211,46 @@ func TestStopAfterAStartWonTheRace(t *testing.T) {
 		t.Errorf("later: %s", st)
 	}
 }
+
+// A stop as Rex makes the agent's window: the window is closed again. (The
+// command that made it was killed, so nobody knew of the window, and the
+// harness ran on in it.)
+func TestStopAsTheWindowIsMade(t *testing.T) {
+	for _, tabs := range []bool{false, true} { // in a new session, and in one with a shell left
+		h := newHarness(t)
+		if tabs {
+			h.up("backend")
+			if _, err := h.rex.UserTab("backend", true); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.b.Stop("backend"); err != nil {
+				t.Fatal(err)
+			}
+			h.advance(5 * time.Second)
+		}
+		asked := false
+		h.rex.OnAnswer = func(ctx context.Context) error {
+			if !asked {
+				asked = true
+				if err := h.b.Stop("backend"); err != nil {
+					t.Error(err)
+				}
+			}
+			return ctx.Err()
+		}
+		if err := h.b.Up("backend"); err != nil {
+			t.Fatal(err)
+		}
+		h.advance(5 * time.Minute)
+		if !asked {
+			t.Fatal("it never launched")
+		}
+		if st := h.state("backend"); st != state.Stopped {
+			t.Errorf("tabs %v: after the stop: %s", tabs, st)
+		}
+		ls := h.rex.Launches()
+		if _, up := h.rex.BlockArgv(ls[len(ls)-1].Block.ID); up {
+			t.Errorf("tabs %v: the window that was being made is still there", tabs)
+		}
+	}
+}

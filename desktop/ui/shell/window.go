@@ -18,9 +18,10 @@ import (
 // test can't draw. main makes one, before the app's state, which needs its
 // Wake and ToFront.
 type Host struct {
-	a   *app.App
-	sh  *Shell
-	win atomic.Pointer[mygo.Window]
+	a       *app.App
+	sh      *Shell
+	win     atomic.Pointer[mygo.Window]
+	opening bool // a window is being made; the main thread's
 	// Quiet never takes the keyboard from the app the user is in: for the
 	// end-to-end tests' build.
 	Quiet bool
@@ -46,7 +47,13 @@ func (h *Host) Wake() {
 }
 
 // ToFront shows the main window in front, making it again if it was closed.
-func (h *Host) ToFront() {
+// The app started again calls it on a goroutine, maybe as this one starts.
+func (h *Host) ToFront() { mygo.RunOnMain(h.toFront) }
+
+func (h *Host) toFront() {
+	if h.a == nil {
+		return // Ready is about to open it
+	}
 	w := h.win.Load()
 	if w == nil {
 		h.open()
@@ -115,6 +122,11 @@ func firstSize(area mygo.Rectangle) (width, height int) {
 }
 
 func (h *Host) open() {
+	if h.opening || h.win.Load() != nil {
+		return
+	}
+	h.opening = true // making a window may run what waits for the main thread
+	defer func() { h.opening = false }()
 	least := 760
 	if runtime.GOOS != "darwin" {
 		least = 900 // the header has the window's buttons beside its own

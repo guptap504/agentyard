@@ -211,6 +211,13 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 		return
 	}
 	if p.Isolation == spec.IsolationNone {
+		if s.Kind == spec.KindProject {
+			// Else the harness's own start fails on it, without saying so.
+			if fi, serr := os.Stat(s.Path); serr != nil || !fi.IsDir() {
+				err = fmt.Errorf("its project folder %s is missing", config.AbbrevPath(s.Path, b.cfg.UserHome))
+				return
+			}
+		}
 		// No sandbox here: nothing to build or start, and nothing contains
 		// the agent. Each start says so.
 		rep.Skip(progress.StepTemplate, "no template: without isolation the agent uses this machine's own tools", nil)

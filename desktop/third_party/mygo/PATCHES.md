@@ -1,0 +1,69 @@
+# agentyard's copy of MyGo
+
+[MyGo](https://github.com/egoist/mygo) v1.0.0-beta.15 (MIT, `LICENSE`), the parts `keep.txt` lists, with the patches below. Our lines say `(agentyard)`; every patch as a diff: `./import.sh v1.0.0-beta.15 -diff`. The app and `go tool mygo` both build from here.
+
+`keep.txt` keeps the packages the app uses, the terminal's tests, and the CLI with its packaging and update code. One line there adds a package or plugin back; run `import.sh` as in "A new version".
+
+## The patches
+
+| | Why | Where | Drop it when |
+|---|---|---|---|
+| Restore | Rex starts an attach with a Ghostty snapshot, which has the images, scrollback and modes that a repaint as text lacks. Adds `Restore`, `EncodeSnapshot` (for tests) | `plugins/terminal`: `terminal.go`, `internal/vt/{agentyard,terminal,lib}.go` | MyGo restores snapshots |
+| Animations, relative images | libghostty-vt leaves an animation's clock to its host; an image relative to a placeholder cell wasn't drawn | `plugins/terminal`: `images.go`, `view.go`, `internal/vt/agentyard.go` | the kitty cases `animation` and `relative` pass without it |
+| Same z | Of two images at one z, the lower id is below, by the protocol | `plugins/terminal/images.go` | the case `the same z` passes without it |
+| `NoReplies` | Rex answers programs' queries; a second answer would reach the program as typed. It covers every query we know, so there is no filter of the bytes | `plugins/terminal`: `terminal.go`, `paste.go` | MyGo has such an option |
+| `Hold`, `SetNoClipboardWrite`, `KittyKeyboardFlags` | The view waits for the redraw of a resize; a hidden terminal writes no clipboard; Shift+Enter depends on the keyboard protocol | `plugins/terminal/terminal.go` | MyGo has them |
+| The library | A newer libghostty-vt (below); found beside the app only, never downloaded by it, refused when its hash isn't the manifest's | `plugins/terminal`: `mygo-plugin.json`, `library.go`, `internal/library`, `docs/plugins/terminal.md` | MyGo ships a Ghostty with the functions of `internal/vt/agentyard.go` (the hash check is worth keeping) |
+| F10 (Windows) | F10 opened the window's menu after the program took it, and the menu ate the next key | `internal/windows/surface.go` | F10, then a letter, reach a program |
+| Dead keys (Windows) | An AltGr dead key sent ESC and the base key before it composed | `internal/windows/surface.go`, `internal/platform/surface.go`, `ui/textinput.go` | AltGr+dead key, then a letter, gives one character |
+| First launch (Linux) | With no shader cache the first frame compiled a pipeline on the main thread: 14 s of a frozen window on Intel. It compiles in the background now, while windows draw on the CPU | `internal/gpu/vulkan/dmabuf.go` | a first launch with cold caches doesn't freeze |
+
+`plugins/terminal/agentyard_test.go` and `internal/library/library_test.go` test them; the kitty cases are in `desktop/term/kitty`.
+
+### Left out
+
+- What is Ghostty's or Rex's to fix, below: patching Ghostty means a fork of it.
+- Windows' win32 keyboard mode after a restore: the snapshot doesn't have it, and keys fall back to the usual encoding.
+- The rest of Linux's pipelines: MyGo compiles most in the background already, and none of them stopped a window in our runs.
+
+### What stays wrong
+
+The list in `desktop/term/kitty/cases_test.go`: Ghostty has no `f=8`, `f=16` and `e=` queries (protocol 0.50), stretches an image given both `c` and `r`, and leaves a deleted parent's children; Rex takes only PNG from files (`t=f`). MyGo opens no file a program names, and that must stay: through Rex, its server opens them, on the machine it runs on.
+
+## libghostty-vt
+
+Ghostty commit `22f100c6367045bb5fc86172f837047dee2f7670` (main, MIT), built on a Mac with Zig 0.17.0 by `desktop/term/natives`, which holds the commands, Zig's hashes and the commit:
+
+    cd desktop && go run ./term/natives -record -target all -assets DIR
+
+| | SHA-256 |
+|---|---|
+| darwin-amd64 | `9a65e8883e7a2c436091e6437015bd5e777b215ad8b61126f6cf50f5cd046502` |
+| darwin-arm64 | `3b8f1b9bd634ae4a45d6855ce6bad74699c96cad3f0306999033ac90dcecd125` |
+| linux-amd64 | `5ba5c5db6c081524062664763a8354e1f62e14e637e0a3e5a951ddf2ffc33edd` |
+| linux-arm64 | `b533637d5214e3fec5617131809b7967d989436fbfe40ea2a117b241c1b31171` |
+| windows-amd64 | `6494eb65a5f7be8c59da3d77ef1658a6b94e47e29c771dca4ddb069b2a4a9b55` |
+
+A macOS library also has a hash without its signature (`unsigned`), as signing the app changes the file. There is no Windows arm64 build.
+
+Two builds of the same source differ in a few bytes, so a build is recorded once and its files are published: DIR's go to the release `libghostty-vt-22f100c63670` of guptap504/agentyard, which the manifest names. `mygo build` and `go run ./term/natives` download them from there and check them; `-from DIR` does without the release. The tests need the library in the cache: run `go run ./term/natives` first.
+
+## A new version
+
+1. Save the patches: `./import.sh v1.0.0-beta.15 -diff > /tmp/patches.diff`.
+2. `./import.sh vNEW` puts the new version here, without them. Commit it on its own.
+3. `git apply -p2 --directory=desktop/third_party/mygo --reject /tmp/patches.diff`, from the repo's root; leave out what the table says can go.
+4. If the new version binds a newer Ghostty (`source` in its `mygo-plugin.json`), set `commit` and Zig's version in `desktop/term/natives`, build with `-record`, and publish.
+5. `go test ./plugins/terminal/...` here, `go test ./term/...` in `desktop`, and the checks below.
+
+## To check by hand
+
+Windows, in a terminal on a Rex window running a program that prints its keys (`cat -v` in WSL or over SSH):
+
+- F10, then `a`: `^[[21~a`, and no menu.
+- A layout with AltGr dead keys (Spanish: AltGr+4, then `n`): `ñ` alone; and a plain dead key.
+- Ctrl+Shift+C and V, Shift+Insert, Ctrl+C with and without a selection; ⏺ and ✔ in the text's color; Nerd Font icons.
+- An agent on a Rex on Windows (`npipe`): resize the window; the prompt stays in place. A reconnect after `wsl --shutdown` or sleep.
+- `go test ./term/...` with a rex on PATH.
+
+Linux, with cold caches (move `~/.cache/mesa_shader_cache*` and `~/.cache/mygo/vulkan` away): start the app with `MYGO_FRAME_STATS=all`; it must take keys at once, and no frame may last over 200 ms. Then open a second window, and start again with the caches warm. `go test ./term/...` with a rex on PATH.

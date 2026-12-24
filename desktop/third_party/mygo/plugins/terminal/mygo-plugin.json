@@ -1,0 +1,37 @@
+{
+  "libraries": [
+    {
+      "name": "libghostty-vt",
+      "source": "https://github.com/ghostty-org/ghostty/tree/22f100c6367045bb5fc86172f837047dee2f7670",
+      "files": {
+        "darwin-amd64": {
+          "name": "libghostty-vt.dylib",
+          "sha256": "9a65e8883e7a2c436091e6437015bd5e777b215ad8b61126f6cf50f5cd046502",
+          "url": "https://github.com/guptap504/agentyard/releases/download/libghostty-vt-22f100c63670/libghostty-vt-darwin-amd64.dylib",
+          "unsigned": "2c54200ab3973273665509becbad1547a65536147ada62456e2664d0487f7da2"
+        },
+        "darwin-arm64": {
+          "name": "libghostty-vt.dylib",
+          "sha256": "3b8f1b9bd634ae4a45d6855ce6bad74699c96cad3f0306999033ac90dcecd125",
+          "url": "https://github.com/guptap504/agentyard/releases/download/libghostty-vt-22f100c63670/libghostty-vt-darwin-arm64.dylib",
+          "unsigned": "161751cea2316b8863b9629b6b3960f0b57f9cf9ab20d65ce250e8e87b855978"
+        },
+        "linux-amd64": {
+          "name": "libghostty-vt.so",
+          "sha256": "5ba5c5db6c081524062664763a8354e1f62e14e637e0a3e5a951ddf2ffc33edd",
+          "url": "https://github.com/guptap504/agentyard/releases/download/libghostty-vt-22f100c63670/libghostty-vt-linux-amd64.so"
+        },
+        "linux-arm64": {
+          "name": "libghostty-vt.so",
+          "sha256": "b533637d5214e3fec5617131809b7967d989436fbfe40ea2a117b241c1b31171",
+          "url": "https://github.com/guptap504/agentyard/releases/download/libghostty-vt-22f100c63670/libghostty-vt-linux-arm64.so"
+        },
+        "windows-amd64": {
+          "name": "ghostty-vt.dll",
+          "sha256": "6494eb65a5f7be8c59da3d77ef1658a6b94e47e29c771dca4ddb069b2a4a9b55",
+          "url": "https://github.com/guptap504/agentyard/releases/download/libghostty-vt-22f100c63670/libghostty-vt-windows-amd64.dll"
+        }
+      }
+    }
+  ]
+}

@@ -64,8 +64,9 @@ type Options struct {
 	// input go on. Holding the block is what tells agentyard a person is
 	// at the pane, so a GUI that keeps terminals alive while they're off
 	// screen lets go of those (inbound: auto unless active). It starts
-	// held.
-	Own <-chan bool
+	// held, unless Unheld.
+	Own    <-chan bool
+	Unheld bool
 
 	In      io.Reader                          // the user's keys (a terminal in raw mode)
 	Out     io.Writer                          // the user's terminal
@@ -78,6 +79,24 @@ type Options struct {
 	// Typed, when set, sees what's typed into the block, the detach and
 	// prefix keys taken out (a Typing reports it to the daemon).
 	Typed func(b []byte)
+
+	// Snapshot and Resize are for a terminal on Ghostty's own library
+	// (desktop/term). Both are called in order with what Out is written,
+	// from the goroutine that writes it.
+	//
+	// Snapshot takes the Ghostty snapshot the stream begins with, the first
+	// time and whenever the stream starts over: the whole terminal, with
+	// its scrollback, modes and images, in place of what the terminal
+	// showed. It reports whether the program is on the alternate screen.
+	// On an error the screen is painted as VT instead, as without Snapshot.
+	Snapshot func(snap []byte) (alt bool, err error)
+	// Resize says the block's grid took a size: what's written next was
+	// laid out at it.
+	Resize func(cols, rows int)
+	// Keep leaves Out as it is when the attach ends, its modes and its
+	// alternate screen too, for a caller that attaches again: what shows
+	// stays until the next first screen.
+	Keep bool
 }
 
 // Theme is a terminal's default colors, as hex #RRGGBB.
@@ -92,6 +111,7 @@ type Result struct {
 	Detached bool   // the user pressed the detach key
 	Reason   string // for people: "detached", "the program exited (code 0)", …
 	Action   string // the bound action the user chose after the prefix
+	Closed   bool   // the program exited or its terminal closed: there's nothing to attach to again
 }
 
 // Attach shows the block's terminal in Out and types In into it until the
@@ -118,16 +138,20 @@ func Attach(ctx context.Context, o Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	a := &attacher{o: o, ep: ep, ct: ct, sid: sid, bid: bid, held: !o.ReadOnly}
-	if !o.ReadOnly {
+	a := &attacher{o: o, ep: ep, ct: ct, sid: sid, bid: bid, held: !o.ReadOnly && !o.Unheld}
+	if a.held {
 		if err := ct.call(ctx, "session.own_block", map[string]any{"session_id": sid, "block_ids": []string{bid}, "mode": "take"}, nil); err != nil {
 			return Result{}, err
 		}
+	}
+	if !o.ReadOnly {
 		defer func() {
 			c, stop := context.WithTimeout(context.Background(), 2*time.Second)
 			ct.call(c, "session.disown_block", map[string]any{"session_id": sid, "block_ids": []string{bid}}, nil)
 			stop()
 		}()
+	}
+	if a.held {
 		a.resize(ctx)
 		a.theme(ctx)
 	}
@@ -203,17 +227,22 @@ func pickBlock(view json.RawMessage, w string) (string, error) {
 	for _, x := range v.Windows {
 		if (w == "" && x.ID == v.Active) || (w != "" && (x.Label == w || x.ID == w)) {
 			if x.Focused == "" {
-				return "", fmt.Errorf("window %q has no focused block", x.Label)
+				return "", GoneError(fmt.Sprintf("window %q has no focused block", x.Label))
 			}
 			return x.Focused, nil
 		}
 		labels = append(labels, x.Label)
 	}
 	if w == "" {
-		return "", errors.New("the session has no active window")
+		return "", GoneError("the session has no active window")
 	}
-	return "", fmt.Errorf("the session has no window %q (it has %v)", w, labels)
+	return "", GoneError(fmt.Sprintf("the session has no window %q (it has %v)", w, labels))
 }
+
+// GoneError says that Rex has no such session or window (now).
+type GoneError string
+
+func (e GoneError) Error() string { return string(e) }
 
 type attacher struct {
 	o        Options
@@ -290,16 +319,30 @@ func (a *attacher) open(ctx context.Context, first bool) error {
 	a.f = newMsgFilter(s.nonce)
 	sctx, stop := context.WithTimeout(ctx, 15*time.Second)
 	defer stop()
-	var pre, held []byte
+	var pre, snap, held []byte
+	var size json.RawMessage
 	for {
 		b, err := s.read(sctx)
 		if err != nil {
 			return fmt.Errorf("reading the terminal snapshot: %w", err)
 		}
 		pre = append(pre, b...)
-		if rest, ok := skipSnapshot(pre, s.nonce); ok {
-			held = rest
+		var ok bool
+		if snap, size, held, ok = splitSnapshot(pre, s.nonce); ok {
 			break
+		}
+	}
+	a.resizedTo(size)
+	if a.o.Snapshot != nil {
+		if alt, err := a.o.Snapshot(snap); err == nil {
+			a.modes = screenModes{alt: alt}
+			a.media = ttyfilter.Filter{}
+			if !first {
+				a.reopens++
+			}
+			a.painted = true
+			a.emit(held)
+			return nil
 		}
 	}
 	hist := a.o.History
@@ -367,21 +410,42 @@ type end struct {
 func (a *attacher) emit(b []byte) *end {
 	out, msgs := a.f.feed(b)
 	a.modes.see(out)
+	if a.o.Resize != nil {
+		at := 0
+		for _, m := range msgs {
+			a.write(a.media.Append(nil, out[at:m.at]))
+			at = m.at
+			a.resizedTo(m.json)
+		}
+		out = out[at:]
+	}
 	a.write(a.media.Append(nil, out))
 	for _, m := range msgs {
 		var mm struct {
 			Type     string `json:"type"`
 			ExitCode *int   `json:"exit_code"`
 		}
-		if json.Unmarshal(m, &mm) == nil && mm.Type == "child_exited" {
+		if json.Unmarshal(m.json, &mm) == nil && mm.Type == "child_exited" {
 			r := "the program exited"
 			if mm.ExitCode != nil {
 				r = fmt.Sprintf("the program exited (code %d)", *mm.ExitCode)
 			}
-			return &end{res: Result{Reason: r}}
+			return &end{res: Result{Reason: r, Closed: true}}
 		}
 	}
 	return nil
+}
+
+// resizedTo tells Resize of the size a Rex message gives the grid.
+func (a *attacher) resizedTo(m json.RawMessage) {
+	var r struct {
+		Type string `json:"type"`
+		Cols int    `json:"cols"`
+		Rows int    `json:"rows"`
+	}
+	if a.o.Resize != nil && json.Unmarshal(m, &r) == nil && r.Type == "resize" && r.Cols > 0 && r.Rows > 0 {
+		a.o.Resize(r.Cols, r.Rows)
+	}
 }
 
 func (a *attacher) run(ctx context.Context) (Result, error) {
@@ -393,7 +457,7 @@ func (a *attacher) run(ctx context.Context) (Result, error) {
 			select {
 			case ev := <-a.ct.events:
 				if ev.Name == "block_closed" && blockClosed(ev.Raw, a.bid) {
-					done <- end{res: Result{Reason: "the terminal closed"}}
+					done <- end{res: Result{Reason: "the terminal closed", Closed: true}}
 					return
 				}
 			case <-a.ct.done:
@@ -468,7 +532,7 @@ func (a *attacher) streamLoop(ctx context.Context) end {
 		case 1000:
 			return end{res: Result{Reason: "the terminal stream ended"}}
 		case blockClosedStatus:
-			return end{res: Result{Reason: "the terminal closed"}}
+			return end{res: Result{Reason: "the terminal closed", Closed: true}}
 		case 1013: // more output piled up than Rex could keep: start over
 			if err := a.open(ctx, false); err != nil {
 				return end{err: err}
@@ -617,12 +681,12 @@ func (a *attacher) send(ctx context.Context, b []byte) error {
 func (a *attacher) restore() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.restored || !a.painted {
+	if a.restored || !a.painted || a.o.Keep {
 		a.restored = true
 		return
 	}
 	a.restored = true
-	s := resetModes
+	s := ResetModes
 	if a.modes.alt {
 		s += "\x1b[?1049l"
 	}

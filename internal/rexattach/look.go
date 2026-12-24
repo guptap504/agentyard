@@ -148,7 +148,7 @@ func findSession(ctx context.Context, ct *control, label string) (string, error)
 			return s.ID, nil
 		}
 	}
-	return "", fmt.Errorf("Rex has no session %q", label)
+	return "", GoneError(fmt.Sprintf("Rex has no session %q", label))
 }
 
 // parseWindows reads session.view's windows, at the top level or under

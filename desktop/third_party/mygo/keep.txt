@@ -1,0 +1,28 @@
+# What import.sh keeps of MyGo: these packages, and those they import, on
+# macOS, Windows and Linux. One line adds a package or a plugin back. After
+# "tests", a package keeps its tests and testdata too; after "docs", its page
+# of docs/plugins. A line of docs/ is a page.
+.
+ui
+ui/command
+ui/editor
+ui/markdown
+ui/netimage
+ui/golden
+apptest
+plugins/terminal tests docs
+plugins/permissionflow docs
+plugins/automation docs
+plugins/automation/cmd/mygo-automation
+plugins/loading docs
+plugins/updater docs
+# go tool mygo build, and what it puts in apps.
+cmd/mygo
+native
+locales/ja
+locales/zh-Hans
+locales/zh-Hant
+docs/updates.md
+docs/configuration.md
+docs/distribution.md
+docs/github-actions.md

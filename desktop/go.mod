@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/egoist/mygo v1.0.0-beta.15
 	github.com/guptap504/agentyard v0.0.0
+	golang.org/x/term v0.49.0
 )
 
 require (
@@ -21,6 +22,7 @@ require (
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/cloudflare/circl v1.6.2 // indirect
 	github.com/coder/websocket v1.8.14 // indirect
+	github.com/creack/pty v1.1.24 // indirect
 	github.com/docker/cli v29.7.2+incompatible // indirect
 	github.com/docker/docker-credential-helpers v0.9.3 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
@@ -54,7 +56,6 @@ require (
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
-	golang.org/x/term v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	modernc.org/libc v1.80.1 // indirect
@@ -64,3 +65,5 @@ require (
 )
 
 replace github.com/guptap504/agentyard => ../
+
+replace github.com/egoist/mygo => ./third_party/mygo

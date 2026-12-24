@@ -324,7 +324,16 @@ func (a *App) open(agent, window string) {
 	}
 	a.mayStart(agent, false, func() { a.openNow(agent, window) }, func(err error) {
 		a.set(agent, func(o *Open) { o.Error = err.Error() })
+		a.cantOpen(agent, err)
 	})
+}
+
+// cantOpen says why agent can't be opened where its page, which does, is under
+// its editor or canvas.
+func (a *App) cantOpen(agent string, err error) {
+	if a.PeekTabs(agent).Pane != "" && a.View.Peek() == (View{Agent, agent}) {
+		a.Fail("Opening "+agent, err)
+	}
 }
 
 // mayStart runs then once the user has answered what agent's repo spec asks
@@ -379,9 +388,8 @@ func (a *App) openWith(agent, window string, open func(string) (core.Opened, err
 		})
 		if err == nil {
 			a.readTabs(agent)
-		} else if a.PeekTabs(agent).Pane != "" && a.View.Peek() == (View{Agent, agent}) {
-			// The agent's page says it, and the editor or canvas is over it.
-			a.Fail("Opening "+agent, err)
+		} else if !errors.Is(err, core.ErrNotRunning) {
+			a.cantOpen(agent, err)
 		}
 	})
 }

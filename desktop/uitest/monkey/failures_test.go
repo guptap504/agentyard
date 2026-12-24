@@ -139,18 +139,21 @@ func TestHomeSaysMachineFailed(t *testing.T) {
 
 // An agent that can't be started says so over its editor, too.
 func TestOpenFailsUnderEditor(t *testing.T) {
-	r := rig(t, 1320, 840, nil)
-	r.Daemon.Fail("Open", errors.New("the disk is on fire"))
-	r.Go("billing")
-	r.App.ShowPane("billing", app.Editor)
-	r.Settle()
-	r.Press(keys.Palette)
-	r.Settle()
-	r.Type("Start billing")
-	r.Settle()
-	r.Key(0, ui.KeyEnter)
-	r.Settle()
-	r.Called("Open billing")
-	r.Has("Opening billing failed", "the disk is on fire")
-	clean(t, r, "the editor")
+	for _, method := range []string{"Open", "RepoSpec"} {
+		t.Run(method, func(t *testing.T) {
+			r := rig(t, 1320, 840, nil)
+			r.Daemon.Fail(method, errors.New("the disk is on fire"))
+			r.Go("billing")
+			r.App.ShowPane("billing", app.Editor)
+			r.Settle()
+			r.Press(keys.Palette)
+			r.Settle()
+			r.Type("Start billing")
+			r.Settle()
+			r.Key(0, ui.KeyEnter)
+			r.Settle()
+			r.Has("Opening billing failed", "the disk is on fire")
+			clean(t, r, "the editor")
+		})
+	}
 }

@@ -95,6 +95,9 @@ type Live struct {
 	Changes []string `json:"changes,omitempty"`
 	NewVM   string   `json:"new_vm,omitempty"`
 	Held    []string `json:"held,omitempty"`
+	// As is set with Held: what it starts (or runs) as without that, which
+	// a reader of its repo spec can't tell.
+	As *RunsAs `json:"as,omitempty"`
 	// Remote is what an agent's own host says about it, for an agent on
 	// another host: its host resolves its spec, so it knows best.
 	Remote *RemoteInfo `json:"remote,omitempty"`
@@ -204,6 +207,9 @@ func workerCards(specs []*spec.Spec, live map[string]Live) []Card {
 				c.Harness, c.Model, c.Inbound, c.RexSession = s.Harness, ptr(s.Model), s.Inbound, s.RexSession()
 			}
 		}
+		if as := live[w.Project].As; as != nil {
+			c.Harness, c.Model = as.Harness, ptr(as.Model)
+		}
 		desc := "worker for task " + w.Task
 		if w.From != "" {
 			desc += " from " + w.From
@@ -243,6 +249,12 @@ func (c Card) Agent() AgentCard {
 	}
 }
 
+// RunsAs is an agent's harness and model ("" its harness's own default).
+type RunsAs struct {
+	Harness string `json:"harness"`
+	Model   string `json:"model,omitempty"`
+}
+
 // WithLive returns the card with the daemon's live state applied.
 func (c Card) WithLive(l Live) Card {
 	if l.State != "" {
@@ -252,6 +264,9 @@ func (c Card) WithLive(l Live) Card {
 	c.StateReason = ptr(string(l.StateReason))
 	c.StartError = l.StartError
 	c.Changes, c.NewVM, c.Held = l.Changes, l.NewVM, l.Held
+	if l.As != nil {
+		c.Harness, c.Model = l.As.Harness, ptr(l.As.Model)
+	}
 	if r := l.Remote; r != nil {
 		if r.Description != "" {
 			c.Description = ptr(r.Description)

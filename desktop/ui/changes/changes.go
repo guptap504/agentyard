@@ -30,7 +30,7 @@ type Changes struct {
 	a       *app.App
 	repos   map[string]*repo
 	drafts  map[string]string // commit messages of closed editors
-	unified *ui.Signal[bool] // diffs show one text over the other
+	unified *ui.Signal[bool]  // diffs show one text over the other
 	wrap    *ui.Signal[bool]
 }
 

@@ -234,7 +234,9 @@ func (r *repo) head() {
 				return "Pull: the branch has no upstream"
 			}
 			return "Pull from " + code.Name(st.Upstream)
-		}, func() { r.do(control.GitDoParams{Op: control.GitPull, Seen: &vcs.Seen{Branch: r.status.Value.Peek().Branch}}, "Pulled") })
+		}, func() {
+			r.do(control.GitDoParams{Op: control.GitPull, Seen: &vcs.Seen{Branch: r.status.Value.Peek().Branch}}, "Pulled")
+		})
 		sync(control.GitPush, "Push", icon.ArrowUp, func(st control.GitStatus) bool { return st.Remote == "" || st.Branch == "" }, func(st control.GitStatus) string {
 			switch {
 			case st.Remote == "":

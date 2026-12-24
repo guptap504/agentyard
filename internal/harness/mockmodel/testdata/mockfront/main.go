@@ -123,7 +123,7 @@ func script(name string, peers []string) mockmodel.Script {
 		}
 	}
 	for range 5 {
-		for n := 1; n <= 100; n++ {
+		for n := 400; n > 0; n-- { // the last one asked: a refused one before it is still in the conversation
 			id := fmt.Sprintf("t-%d", n)
 			t = append(t, mockmodel.Call("a2a_reply", args(map[string]any{"task_id": id, "summary": "done " + id})).On("task "+id+"]"), mockmodel.Say("replied "+id).On("task "+id+"]"))
 		}

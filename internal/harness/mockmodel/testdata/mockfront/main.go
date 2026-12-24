@@ -212,7 +212,7 @@ func (f *front) serve(w http.ResponseWriter, r *http.Request, key string) {
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(v)
 	}
-	if strings.HasSuffix(r.URL.Path, "/api/hello") { // Claude's look at the network
+	if strings.HasSuffix(r.URL.Path, "/hello") { // Claude's look at the network
 		js(200, map[string]any{"message": "hello"})
 		return
 	}

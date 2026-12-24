@@ -18,7 +18,7 @@ var pluginJS string
 // word) as the command it runs for each event, login the login file it
 // signs OpenCode in with (LoginRel) and db the agent's own database, both
 // as OpenCode sees them.
-func Plugin(exe, login, db, model string) (string, error) {
+func Plugin(exe, login, db, model, unopened string) (string, error) {
 	argv := append(shellWords(exe), "guest", "hook", "--harness", Name)
 	h, err := json.Marshal(argv)
 	if err != nil {
@@ -27,7 +27,8 @@ func Plugin(exe, login, db, model string) (string, error) {
 	lj, _ := json.Marshal(login)
 	dj, _ := json.Marshal(db)
 	return strings.NewReplacer("__HOOK__", string(h), "__LOGIN__", string(lj), "__DB__", string(dj),
-		"__LABEL__", strconvQuote(LoginLabel), "__METHOD__", strconvQuote(loginMethod), "__MODEL__", strconvQuote(model)).Replace(pluginJS), nil
+		"__LABEL__", strconvQuote(LoginLabel), "__METHOD__", strconvQuote(loginMethod), "__MODEL__", strconvQuote(model),
+		"__UNOPENED__", strconvQuote(unopened), "__UNOPENED_USER__", strconvQuote(harness.UnopenedUser), "__FREE__", strconvQuote(freeProvider), "__FREE_HOST__", strconvQuote(freeHost)).Replace(pluginJS), nil
 }
 
 func strconvQuote(s string) string { b, _ := json.Marshal(s); return string(b) }

@@ -125,3 +125,26 @@ projects:
 		t.Error("a VM of no agent is answered for")
 	}
 }
+
+// A VM's agent gets past the opening of TLS only to the hosts its harness
+// says must not be opened: none for most, and none for a VM of no agent.
+func TestUnopenedHosts(t *testing.T) {
+	h := newHarness(t, withMesh(`
+projects:
+  free:  { path: $ROOT/frontend, harness: opencode, isolation: vm, auth: { opencode: { mode: login } } }
+  other: { path: $ROOT/infra, harness: claude, isolation: vm, auth: { claude: { api_key: "env:K" } } }
+  bare:  { path: $ROOT, harness: opencode, isolation: none }
+`))
+	for n, want := range map[string]string{"free": "opencode.ai", "other": "", "bare": ""} {
+		s, err := spec.Resolve(h.mesh, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(h.b.UnopenedHosts(s.VMName()), " "); got != want {
+			t.Errorf("%s: %q, want %q", n, got, want)
+		}
+	}
+	if got := h.b.UnopenedHosts("nobody-agent"); got != nil {
+		t.Errorf("a VM of no agent: %q", got)
+	}
+}

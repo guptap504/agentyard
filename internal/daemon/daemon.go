@@ -327,6 +327,12 @@ func Run(ctx context.Context, o Options) error {
 		}
 		return d.Broker.AnsweredCredential(vm)
 	})
+	answers.Unopened = func(vm string) []string {
+		if d.Broker == nil {
+			return nil
+		}
+		return d.Broker.UnopenedHosts(vm)
+	}
 	bcfg := broker.Config{
 		Dir: o.Dir, Mesh: mesh, TZ: o.TZ, Options: o.Broker,
 		// Each running VM gets a ports relay (what listens in it, and
@@ -1326,7 +1332,8 @@ func (d *Daemon) swapProxy(context.Context) (hostdrv.Swapper, error) {
 	if d.swap != nil {
 		return d.swap, nil
 	}
-	p, err := swapproxy.Start(d.ctx, swapproxy.Options{Dir: filepath.Join(d.o.Dir, "runtime", "swap"), Hosts: spec.SwapHosts(), Log: d.log})
+	p, err := swapproxy.Start(d.ctx, swapproxy.Options{Dir: filepath.Join(d.o.Dir, "runtime", "swap"), Hosts: spec.SwapHosts(), Log: d.log,
+		UnopenedUser: harness.UnopenedUser, Unopened: spec.UnopenedHosts()})
 	if err != nil {
 		return nil, err
 	}

@@ -45,6 +45,7 @@ func (Adapter) Auth() harness.Auth {
 		Modes:     []string{harness.AuthReuse, harness.AuthAPIKey, harness.AuthLogin},
 		Default:   harness.AuthReuse,
 		SwapHosts: allHosts(),
+		Unopened:  []string{freeHost},
 		Host: &harness.HostLogin{
 			RefreshFor:  []string{harness.AuthReuse},
 			Token:       TokenFile,
@@ -62,7 +63,7 @@ func (Adapter) Auth() harness.Auth {
 				NoReuse:     "%w; or set auth: { opencode: { api_key: keychain:<service> } }, or { mode: login } to sign in inside the agent",
 				NoSource:    "%w: no OpenCode source configured",
 				FileHint:    " (sign in with opencode auth login on this machine)",
-				Login:       "login mode: nothing projected; sign in once in the agent's window (/connect in OpenCode), and the login is kept in its state dir",
+				Login:       "login mode: nothing projected; OpenCode's free models need no login, and for the others sign in once in the agent's window (/connect in OpenCode): the login is kept in its state dir",
 				NoHostLogin: "no OpenCode login to reuse here (%s): sign in once in the agent's window (/connect), or set an api_key",
 				Notice:      "a host OpenCode sign-in agents reuse expires at %s and the host's OpenCode hasn't renewed it: use opencode on the host once, or set an api_key",
 			},

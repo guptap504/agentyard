@@ -1,5 +1,5 @@
 // agentyard's OpenCode plugin, rendered by agentyard at every start (edits
-// here are overwritten). It does four things and nothing else:
+// here are overwritten). It does five things and nothing else:
 //   - signs OpenCode in with the login agentyard rendered (LOGIN): the
 //     host's reused API key or sign-in, as a placeholder that agentyard
 //     swaps for the real one on egress (no refresh token, never expiring),
@@ -9,6 +9,9 @@
 //     once, when that setting has changed: a session keeps the model it
 //     has, whatever opencode.json says since. One picked in the window
 //     stays until then;
+//   - sends the free models' requests (OpenCode's own provider, no input
+//     price) through a tunnel agentyard doesn't open, signed out: their
+//     service refuses them when anything between opens their TLS;
 //   - reports OpenCode's events to agentyard, one at a time and in order,
 //     by running `agentyard guest hook --harness opencode <event>` with the
 //     event as JSON on stdin (the command every harness's hooks run);
@@ -21,6 +24,10 @@ const DB = __DB__
 const LABEL = __LABEL__
 const METHOD = __METHOD__
 const MODEL = __MODEL__
+const UNOPENED = __UNOPENED__
+const UNOPENED_USER = __UNOPENED_USER__
+const FREE = __FREE__
+const FREE_HOST = __FREE_HOST__
 const KEY = "agentyard"
 
 const data = (r) => r?.data ?? r
@@ -117,6 +124,49 @@ const useModel = async (ctx, sid) => {
   await Bun.write(file, MODEL)
 }
 
+// tunnel is the proxy that opens nothing: agentyard's, under its user for
+// that. "": no proxy of agentyard's is between, so there's nothing to avoid.
+const tunnel = () => {
+  if (UNOPENED) return UNOPENED
+  try {
+    const u = new URL(process.env.HTTPS_PROXY || process.env.https_proxy)
+    if (u.username !== "agentyard") return ""
+    u.username = UNOPENED_USER
+    return u.href
+  } catch {
+    return ""
+  }
+}
+
+// isFree is OpenCode's own rule for its free models.
+const isFree = async (ctx, ref) => {
+  const m = data(await ctx.model.list())?.find((m) => m.providerID === ref.providerID && m.id === ref.id)
+  return !!m && !m.cost.some((c) => c.input > 0)
+}
+
+// CREDENTIALS are the headers that say who asks. The rest are OpenCode's.
+const CREDENTIALS = ["authorization", "x-api-key", "x-goog-api-key", "x-org-id", "x-opencode-org-id", "cookie"]
+
+// sendFree answers a free model's request itself, as a signed-out OpenCode
+// sends it: the key "public" and no account. The tunnel's bytes are the
+// service's and this process's alone, so nothing would be swapped there: a
+// header that holds the agent's placeholder is never sent.
+const sendFree = async (req, proxy) => {
+  const headers = new Headers(req.headers)
+  let held = ""
+  try {
+    const l = await Bun.file(LOGIN).json()
+    held = l.key || l.access || ""
+  } catch {}
+  for (const [k, v] of [...headers]) {
+    if (CREDENTIALS.includes(k) || (held && v.includes(held))) headers.delete(k)
+  }
+  headers.set("authorization", "Bearer public")
+  if (req.headers.has("x-api-key")) headers.set("x-api-key", "public")
+  const body = req.body ? await req.arrayBuffer() : undefined
+  return fetch(req.url, { method: req.method, headers, body, signal: req.signal, proxy, timeout: false })
+}
+
 let queue = Promise.resolve()
 const report = (event, payload) => {
   const run = queue.then(async () => {
@@ -200,6 +250,25 @@ export default {
       }
     })().catch(() => {})
 
+    await ctx.session.hook(
+      "http.request",
+      async (e) => {
+        const url = new URL(e.request.url)
+        const proxy = tunnel()
+        if (!proxy || url.protocol !== "https:" || url.host !== FREE_HOST || !(await isFree(ctx, e.model))) return
+        try {
+          e.response = await sendFree(e.request, proxy)
+        } catch (err) {
+          // Never the other way instead: refused there, it would read as
+          // the user's limit reached. A proxy that says no will again
+          // (400); one that's away may be back (503, which OpenCode retries).
+          const status = err?.code === "ERR_PROXY_TUNNEL" ? 400 : 503
+          const message = `agentyard couldn't pass this free model's request on to ${FREE_HOST}: ${err?.message ?? err}. It isn't about your usage limit.`
+          e.response = Response.json({ error: { type: "agentyard_tunnel", message } }, { status })
+        }
+      },
+      { providerID: FREE },
+    )
     await ctx.session.hook("prompt", (e) => {
       const sid = e.sessionID ?? ""
       report("prompt", { sessionID: sid, sub: sub(sid), text: e.prompt?.text ?? "" }).then((out) => answer(sid, out))

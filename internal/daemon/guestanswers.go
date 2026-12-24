@@ -28,6 +28,12 @@ type GuestAnswers struct {
 	credential func(vm string) (harnessName, file string, ok bool)
 	conns      chan net.Conn
 	done       <-chan struct{}
+	// Unopened are the hosts the harness in a VM may CONNECT to here, for
+	// traffic that must not be opened (harness.Auth.Unopened): smolvm opens
+	// TLS for every host it swaps a credential in for. Dial (nil: directly)
+	// reaches them. Both are set before the first connection.
+	Unopened func(vm string) []string
+	Dial     swapproxy.DialFunc
 }
 
 var _ smolvm.Answers = (*GuestAnswers)(nil)
@@ -72,7 +78,34 @@ func directClient() *http.Client {
 // Wanted implements smolvm.Answers.
 func (g *GuestAnswers) Wanted(vm string) bool {
 	_, _, ok := g.credential(vm)
-	return ok
+	return ok || len(g.unopened(vm)) > 0
+}
+
+func (g *GuestAnswers) unopened(vm string) []string {
+	if g.Unopened == nil {
+		return nil
+	}
+	return g.Unopened(vm)
+}
+
+// tunnel is a CONNECT: to one of the harness's unopened hosts only.
+func (g *GuestAnswers) tunnel(w http.ResponseWriter, r *http.Request, vm string) {
+	host, port, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		http.Error(w, "agentyard: bad request", http.StatusBadRequest)
+		return
+	}
+	c, rw, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		http.Error(w, "agentyard: bad request", http.StatusInternalServerError)
+		return
+	}
+	if rw.Reader.Buffered() > 0 { // a client speaks only once it's answered
+		c.Close()
+		return
+	}
+	_ = c.SetDeadline(time.Time{})
+	swapproxy.Tunnel(c, strings.ToLower(host), port, g.unopened(vm), g.Dial, g.log.With("vm", vm))
 }
 
 // Serve implements smolvm.Answers.
@@ -90,6 +123,10 @@ func (g *GuestAnswers) Serve(vm string, c net.Conn) {
 
 func (g *GuestAnswers) serve(w http.ResponseWriter, r *http.Request) {
 	vm := r.Context().Value(vmKey{}).(string)
+	if r.Method == http.MethodConnect {
+		g.tunnel(w, r, vm)
+		return
+	}
 	sw := swapproxy.NewStatusWriter(w)
 	defer func(method, path string) {
 		// given_up: the harness ended the request itself, so whatever

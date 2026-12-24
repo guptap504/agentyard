@@ -228,6 +228,12 @@ func (b *Broker) checkReady(a *agent, l stateView) {
 	}
 	if l.st == state.Starting && !a.lateWarned && a.m.StartLate(b.clk.Now()) && a.block.ID != "" {
 		a.lateWarned = true
+		now := b.clk.Now()
+		if st, since := a.m.Status(); st != "" && b.upByStatus(a, statusOf(a.spec), now) {
+			b.startedByStatus(a, string(st), a.m.OSCKind(), since, now)
+			b.kick(a) // its state is another now
+			return
+		}
 		b.launchLate(a, rep) // a warning: it may still come up
 		return
 	}

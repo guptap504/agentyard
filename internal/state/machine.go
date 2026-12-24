@@ -527,3 +527,6 @@ func (m *Machine) Msg() string { return m.oscMsg }
 // OSCKind is the kind of Claude's last blocked status (permission,
 // question, auth), or "".
 func (m *Machine) OSCKind() string { return m.oscKind }
+
+// Status is the harness's own last status and since when, or "".
+func (m *Machine) Status() (State, time.Time) { return m.osc, m.oscSince }

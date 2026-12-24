@@ -209,14 +209,28 @@ func (b *Broker) applyTitle(a *agent, title string, now time.Time) bool {
 // applyStatus is applyOSC once a status counts. Callers hold mu.
 func (b *Broker) applyStatus(a *agent, hs hn.Status, st driver.ProgramStatus, now time.Time) {
 	a.heldOSC = nil
-	if hs.ReadyByStatus && a.m.Starting() && st.State != "clear" {
-		// Just before the status, so the status is the newer word (a
-		// sign-in screen is blocked, not idle).
-		a.m.Apply(state.Event{Event: hn.Event{Kind: hn.SessionStart, Name: "SessionStart", Source: "osc"}, At: now.Add(-time.Nanosecond)})
-		b.sessionStarted(a, "osc", "", now)
-		b.audit(audit.Entry{At: now, Kind: "hook", Agent: a.addr, Detail: map[string]any{"event": "SessionStart", "source": "osc", "osc": st.State, "kind": st.Kind}})
+	if st.State != "clear" && (hs.ReadyByStatus && a.m.Starting() || b.upByStatus(a, hs, now)) {
+		b.startedByStatus(a, st.State, st.Kind, now, now)
 	}
 	a.m.Apply(state.OSC{State: st.State, Kind: st.Kind, Msg: st.Msg, At: now, BlocksAlone: hs.BlocksAlone})
+}
+
+// upByStatus reports whether a start that's late may go by the harness's
+// own status: its hook at launch got lost (pi's extension ends one that a
+// busy machine is slow with), and a status that says when a dialog is up
+// tells an input box from a first-run screen. Callers hold mu.
+func (b *Broker) upByStatus(a *agent, hs hn.Status, now time.Time) bool {
+	return hs.BlocksAlone && a.m.Starting() && (a.m.StartLate(now) || a.m.Reason(now) == state.ReasonStartTimeout)
+}
+
+// startedByStatus has the harness's status, since when it says so, stand for
+// SessionStart. Callers hold mu.
+func (b *Broker) startedByStatus(a *agent, st, kind string, since, now time.Time) {
+	// Just before the status, so the status is the newer word (a sign-in
+	// screen is blocked, not idle).
+	a.m.Apply(state.Event{Event: hn.Event{Kind: hn.SessionStart, Name: "SessionStart", Source: "osc"}, At: since.Add(-time.Nanosecond)})
+	b.sessionStarted(a, "osc", "", now)
+	b.audit(audit.Entry{At: now, Kind: "hook", Agent: a.addr, Detail: map[string]any{"event": "SessionStart", "source": "osc", "osc": st, "kind": kind}})
 }
 
 // harnessBrief is brief in the harness's terms (its adapter's Brief: agy

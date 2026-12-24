@@ -153,7 +153,7 @@ type Panels interface {
 // PanelOptions are a panel's.
 type PanelOptions struct {
 	Title         string
-	Width, Height int
+	Width, Height int    // Height is the most it takes
 	View          func() // its contents, made once
 	OnHide        func() // it hid, whoever hid it
 }
@@ -167,4 +167,6 @@ type Panel interface {
 	Show()
 	Hide()
 	Visible() bool
+	// SetHeight makes it as high as its contents, its top where it is.
+	SetHeight(h int)
 }

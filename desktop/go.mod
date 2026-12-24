@@ -5,6 +5,7 @@ go 1.27.3
 require (
 	github.com/egoist/mygo v1.0.0-beta.15
 	github.com/guptap504/agentyard v0.0.0
+	golang.org/x/term v0.49.0
 )
 
 require (

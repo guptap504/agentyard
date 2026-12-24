@@ -180,6 +180,11 @@ const reasonDaemonDown = state.Reason("daemon_down")
 // runs, or that has no VM of its own while Rex runs, is unknown (daemon_down). Without smolvm, every agent is unknown.
 func (env Env) offlineLive(ctx context.Context, specs []*spec.Spec) map[string]registry.Live {
 	out := map[string]registry.Live{}
+	for _, s := range specs {
+		if !s.Local() { // only a daemon links to its machine
+			out[s.Address()] = registry.Live{State: state.Unknown, StateReason: state.ReasonLinkDown}
+		}
+	}
 	if env.Machines == nil {
 		return out
 	}

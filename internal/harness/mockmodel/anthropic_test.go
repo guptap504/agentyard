@@ -210,3 +210,16 @@ func TestAnthropicSearchesForAToolNotDeclared(t *testing.T) {
 		t.Errorf("then called %q", got)
 	}
 }
+
+// A prompt after a refused one isn't refused for it, though the request
+// has both.
+func TestRefusedOnlyWhenAskedLast(t *testing.T) {
+	s := New(Script{Turns: []Turn{{Match: "refuse", Status: 401}, {Match: "refuse", Status: 401}, Say("pong").On("ping")}})
+	defer s.Close()
+	url := s.URL() + "/v1/messages"
+	readJSON(t, post(t, url, claudeHeaders, claudeRequest(false, userBlocks("refuse this"))), 401)
+	out := readJSON(t, post(t, url, claudeHeaders, claudeRequest(false, userBlocks("refuse this"), userBlocks("ping"))), 200)
+	if at(out, "content", 0, "text") != "pong" {
+		t.Errorf("answered %v", out)
+	}
+}

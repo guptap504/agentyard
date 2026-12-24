@@ -56,6 +56,8 @@ import (
 var hosts = []string{
 	"api.anthropic.com", "api.openai.com", "chatgpt.com", "api.github.com", ".githubcopilot.com",
 	"generativelanguage.googleapis.com", "api.groq.com", "openrouter.ai",
+	// Where a refused sign-in is renewed, which fails here.
+	"platform.claude.com", "console.anthropic.com", "claude.ai", "auth.openai.com", "oauth2.googleapis.com",
 }
 
 func played(host string) bool {
@@ -74,60 +76,66 @@ func main() {
 	if err != nil || *dir == "" || net.ParseIP(*ip).To4() == nil {
 		log.Fatal("-dir, -ip and -keys are needed: ", err)
 	}
-	f := &front{names: map[string]string{}}
+	f := &front{names: map[string]string{}, models: map[string]*httputil.ReverseProxy{}}
 	for l := range strings.Lines(string(b)) {
 		if name, v, ok := strings.Cut(strings.TrimSpace(l), " "); ok {
 			f.names[v] = name
 		}
 	}
-	mm, err := mockmodel.Listen("127.0.0.1:0", script(strings.FieldsFunc(*peers, func(r rune) bool { return r == ',' })))
-	if err != nil {
-		log.Fatal(err)
+	for _, name := range f.names { // a model each: one's turns aren't another's
+		mm, err := mockmodel.Listen("127.0.0.1:0", script(name, strings.FieldsFunc(*peers, func(r rune) bool { return r == ',' })))
+		if err != nil {
+			log.Fatal(err)
+		}
+		mu, _ := url.Parse(mm.URL())
+		to := httputil.NewSingleHostReverseProxy(mu)
+		to.FlushInterval = -1
+		f.models[name] = to
+		go f.asked(name, mm, *dir)
 	}
-	f.mm = mm
-	mu, _ := url.Parse(mm.URL())
-	f.model = httputil.NewSingleHostReverseProxy(mu)
-	f.model.FlushInterval = -1
 	if f.out, err = os.OpenFile(filepath.Join(*dir, "log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err != nil {
 		log.Fatal(err)
 	}
 	certs := authority(*dir)
-	go f.asked(*dir)
 	go names(net.ParseIP(*ip).To4(), *upstream)
 	srv := &http.Server{Addr: ":443", Handler: f, TLSConfig: &tls.Config{GetCertificate: certs, NextProtos: []string{"http/1.1"}}, TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}}
 	log.Fatal(srv.ListenAndServeTLS("", ""))
 }
 
-func script(peers []string) mockmodel.Script {
+func script(name string, peers []string) mockmodel.Script {
+	args := func(a map[string]any) map[string]any {
+		if name == "agy" { // it adds this to every tool, and wants it; others refuse it
+			a["toolSummary"] = "mock"
+		}
+		return a
+	}
 	var t []mockmodel.Turn
-	for range 20 {
+	for range 60 {
 		for _, s := range []int{401, 402, 403, 429, 500} {
 			t = append(t, mockmodel.Turn{Status: s, Text: fmt.Sprintf("mockfront refuses with %d", s), Match: fmt.Sprintf("refuse-%d", s)})
 		}
 	}
 	for range 20 {
-		// agy adds a toolSummary to every tool, and wants it.
 		t = append(t, mockmodel.Say("pong one").On("ping-one"),
-			mockmodel.Call("a2a_list_peers", map[string]any{"toolSummary": "peers"}).On("peers-please"), mockmodel.Say("peers listed").On("peers-please"))
+			mockmodel.Call("a2a_list_peers", args(map[string]any{})).On("peers-please"), mockmodel.Say("peers listed").On("peers-please"))
 		for _, p := range peers {
-			t = append(t, mockmodel.Call("a2a_send_task", map[string]any{"toolSummary": "ask", "peer": p, "message": "hello from a peer", "wait": true}).On("ask-"+p), mockmodel.Say("asked "+p).On("ask-"+p))
+			t = append(t, mockmodel.Call("a2a_send_task", args(map[string]any{"peer": p, "message": "hello from a peer", "wait": true})).On("ask-"+p), mockmodel.Say("asked "+p).On("ask-"+p))
 		}
 	}
 	for range 5 {
 		for n := 1; n <= 100; n++ {
 			id := fmt.Sprintf("t-%d", n)
-			t = append(t, mockmodel.Call("a2a_reply", map[string]any{"toolSummary": "reply", "task_id": id, "summary": "done " + id}).On("task "+id+"]"), mockmodel.Say("replied "+id).On("task "+id+"]"))
+			t = append(t, mockmodel.Call("a2a_reply", args(map[string]any{"task_id": id, "summary": "done " + id})).On("task "+id+"]"), mockmodel.Say("replied "+id).On("task "+id+"]"))
 		}
 	}
 	return mockmodel.Script{Turns: t, Default: mockmodel.Say("mock reply"), WebSocket: true, Models: []string{"claude-sonnet-4-5", "gpt-5.5", "gemini-3-pro"}}
 }
 
 type front struct {
-	names map[string]string // key → its name
-	mm    *mockmodel.Server
-	model *httputil.ReverseProxy
-	mu    sync.Mutex
-	out   *os.File
+	names  map[string]string                 // key → its name
+	models map[string]*httputil.ReverseProxy // by the key's name
+	mu     sync.Mutex
+	out    *os.File
 }
 
 type status struct {
@@ -152,11 +160,11 @@ func (f *front) line(at time.Time, format string, a ...any) {
 	fmt.Fprintf(f.out, "%s "+format+"\n", append([]any{at.Format("15:04:05")}, a...)...)
 }
 
-// asked logs what the model was asked, each request on a WebSocket too,
-// and with dir keeps the last request's body there.
-func (f *front) asked(dir string) {
-	for seen := 0; ; time.Sleep(100 * time.Millisecond) {
-		for _, q := range f.mm.Requests()[seen:] {
+// asked logs what a login's model was asked, each request on a WebSocket
+// too, and keeps the last request's body in dir.
+func (f *front) asked(name string, mm *mockmodel.Server, dir string) {
+	for seen := 0; ; time.Sleep(200 * time.Millisecond) {
+		for _, q := range mm.Requests()[seen:] {
 			if time.Since(q.Time) < 500*time.Millisecond {
 				break // its turn may not be picked yet
 			}
@@ -164,20 +172,12 @@ func (f *front) asked(dir string) {
 			if q.Turn == mockmodel.TurnNone {
 				continue
 			}
-			key := "WRONG"
-			for v, n := range f.names {
-				if q.Auth.Is(v) {
-					key = n
-				}
-			}
 			results := ""
 			for _, t := range q.ToolResults {
-				results += fmt.Sprintf(" result=%q", tail(t.Content, 400))
+				results += fmt.Sprintf(" result=%q", tail(t.Content, 900))
 			}
-			f.line(q.Time, "MODEL key=%s api=%s turn=%d tools=%d called=%s asked=%q%s", key, q.API, q.Turn, len(q.Tools), q.ToolCalled, tail(q.UserText, 90), results)
-			if dir != "" {
-				_ = os.WriteFile(filepath.Join(dir, "body."+key), q.Body, 0o600)
-			}
+			f.line(q.Time, "MODEL key=%s api=%s turn=%d tools=%d called=%s asked=%q%s", name, q.API, q.Turn, len(q.Tools), q.ToolCalled, tail(q.UserText, 90), results)
+			_ = os.WriteFile(filepath.Join(dir, "body."+name), q.Body, 0o600)
 		}
 	}
 }
@@ -235,6 +235,8 @@ func (f *front) serve(w http.ResponseWriter, r *http.Request, key string) {
 		js(200, map[string]any{})
 	case copilot && p == "/models":
 		js(200, models())
+	case copilot && p == "/meta":
+		js(200, map[string]any{"models": models()})
 	case copilot && strings.HasSuffix(p, "/enabled"):
 		js(200, map[string]any{"enabled": false})
 	default:
@@ -250,7 +252,7 @@ func (f *front) serve(w http.ResponseWriter, r *http.Request, key string) {
 			r.Header.Del("Content-Encoding")
 			r.Header.Set("Content-Length", fmt.Sprint(len(b)))
 		}
-		f.model.ServeHTTP(w, r)
+		f.models[key].ServeHTTP(w, r)
 	}
 }
 

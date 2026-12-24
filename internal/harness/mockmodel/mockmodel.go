@@ -651,7 +651,7 @@ func (s *Server) pick(c *conv, rec *Request) plan {
 	} else {
 		s.mu.Lock()
 		for i, tt := range s.script.Turns {
-			if !s.used[i] && (tt.Match == "" || strings.Contains(ut, tt.Match)) {
+			if !s.used[i] && (tt.Match == "" || strings.Contains(ut, tt.Match)) && (tt.Status == 0 || s.asksLast(ut, tt.Match)) {
 				s.used[i] = true
 				t, idx = tt, i
 				break
@@ -712,6 +712,14 @@ func (s *Server) pick(c *conv, rec *Request) plan {
 		r.ToolCalled = called
 	})
 	return p
+}
+
+// asksLast reports whether no other turn's Match comes after match's last
+// place in the user's text. A refused prompt has no answer, so its text
+// stays in the turn of the prompts after it, which aren't refused for it.
+func (s *Server) asksLast(text, match string) bool {
+	rest := text[strings.LastIndex(text, match)+len(match):]
+	return !slices.ContainsFunc(s.script.Turns, func(t Turn) bool { return t.Match != "" && strings.Contains(rest, t.Match) })
 }
 
 // sample makes a value that fits a JSON schema, for structured side requests.

@@ -9,7 +9,7 @@ import {
   ContextMenuShortcut,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { Svc, isMac, type Agent } from "@/lib/api";
+import { Svc, type Agent } from "@/lib/api";
 import { act } from "@/lib/act";
 import { label } from "@/lib/keys";
 import { getState, newShell, openAgent, restartAgent, set, show } from "@/lib/store";
@@ -115,7 +115,6 @@ export function agentActions(a: Agent, menu = false): (ActionItem | "-")[] {
   }
   out.push("-");
   out.push({ text: "Settings…", icon: <Settings2 />, run: () => set({ settingsFor: name }) });
-  if (!menu && isMac && a.running && local)
   out.push({
     text: "Remove from the mesh…",
     icon: <Trash2 />,
@@ -123,7 +122,7 @@ export function agentActions(a: Agent, menu = false): (ActionItem | "-")[] {
     run: () =>
       confirmAction({
         title: `Remove ${name}?`,
-        body: `Its agent stops and its entry leaves ${local ? "mesh.yaml" : `${a.host}'s mesh.yaml (and this computer's list)`}. The project folder${a.path ? " (" + a.path + ")" : ""} stays, and so do the agent's VM and saved state (history, logins): adding the folder again picks them up, and agentyard remove --purge deletes them.`,
+        body: `Its agent stops and its entry leaves ${local ? "mesh.yaml" : `${a.host}'s mesh.yaml (and this computer's list)`}. The project folder${a.path ? " (" + a.path + ")" : ""} stays, and so does what agentyard keeps for the agent: its saved state (history, logins) and its sandbox, if it has one. Adding the folder again picks them up; agentyard remove --purge deletes them.`,
         action: "Remove",
         danger: true,
         run: () => act("Removing " + name, () => Svc.Remove(name), () => name + " removed"),

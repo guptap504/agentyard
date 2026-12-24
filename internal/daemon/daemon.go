@@ -213,12 +213,22 @@ func Run(ctx context.Context, o Options) error {
 		return fmt.Errorf("guest binary: %w", err)
 	}
 
-	db, err := audit.Open(AuditFile(o.Dir))
+	db, aside, err := audit.OpenOrSetAside(AuditFile(o.Dir))
 	if err != nil {
 		return err
 	}
 	defer db.Close()
+	if aside != "" {
+		lg.Error("the log and the tasks were in a damaged database: set it aside and began a new one", "damaged", aside)
+	}
 	q := audit.NewQueue(db)
+	q.OnError(func(err error) {
+		if err != nil {
+			lg.Error("can't write the log and the tasks' state: trying again until it goes", "error", err.Error())
+		} else {
+			lg.Info("writing the log and the tasks' state again")
+		}
+	})
 	defer q.Close()
 
 	vm := smolvm.New(o.Dir)

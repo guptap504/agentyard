@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,9 +36,12 @@ import (
 type uiBackend struct {
 	env Env
 
-	mu      sync.Mutex
+	logMu   sync.Mutex // apart from mu: a query can wait for the database
 	db      *audit.Log
+	dbIs    os.FileInfo
 	printer *logPrinter
+
+	mu      sync.Mutex
 	offline map[string]registry.Live // the last offline read, and when
 	offAt   time.Time
 	// For Look, from the last snapshot: each agent's spec, and the
@@ -110,8 +114,8 @@ func newUIBackend(env Env) *uiBackend {
 }
 
 func (b *uiBackend) close() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.logMu.Lock()
+	defer b.logMu.Unlock()
 	if b.db != nil {
 		b.db.Close()
 	}
@@ -141,6 +145,10 @@ func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 		return s
 	}
 	s.Warnings = append(s.Warnings, m.Warnings...)
+	if aside, _ := filepath.Glob(daemon.AuditFile(env.dir()) + audit.Damaged + "*[0-9]"); len(aside) > 0 {
+		last := aside[len(aside)-1]
+		s.Warnings = append(s.Warnings, fmt.Sprintf("agentyard's database was damaged, so its log and tasks began anew; the damaged one is %s: delete it once you don't need it", config.AbbrevPath(last, env.UserHome)))
+	}
 	specs, err := spec.ResolveAll(m)
 	if err != nil {
 		s.Err = err
@@ -244,18 +252,23 @@ func (b *uiBackend) Events(ctx context.Context) (<-chan progress.Event, error) {
 }
 
 func (b *uiBackend) Log(ctx context.Context, after int64, limit int) ([]ui.LogLine, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.logMu.Lock()
+	defer b.logMu.Unlock()
+	path := daemon.AuditFile(b.env.dir())
+	is, err := os.Stat(path)
+	if err != nil {
+		return nil, nil // no log yet
+	}
+	if b.db != nil && !os.SameFile(is, b.dbIs) { // a new one began (audit.OpenOrSetAside)
+		b.db.Close()
+		b.db, after = nil, 0
+	}
 	if b.db == nil {
-		path := daemon.AuditFile(b.env.dir())
-		if _, err := os.Stat(path); err != nil {
-			return nil, nil // no log yet
-		}
 		db, err := audit.Open(path)
 		if err != nil {
 			return nil, err
 		}
-		b.db = db
+		b.db, b.dbIs = db, is
 	}
 	es, err := b.db.Query(ctx, audit.Filter{After: after})
 	if err != nil {

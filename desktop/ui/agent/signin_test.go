@@ -240,3 +240,40 @@ func TestOwnLoginIsAskedOnce(t *testing.T) {
 		t.Errorf("%s", got)
 	}
 }
+
+func TestRefusedLoginIsSignedInAgain(t *testing.T) {
+	r := lacking(t, nil)
+	r.Daemon.Update(func(m *coretest.Mesh) { m.Needs = nil })
+	r.Daemon.SetState("api", state.Blocked, string(state.ReasonLoginRefused))
+	r.Refresh()
+	r.Go("api")
+	r.Has("The login api reuses was refused.")
+	r.Shots("signin-refused")
+	r.Click("Sign in again…")
+	r.Has("was refused", "Agents that reuse it can't start without it.")
+	r.Hasnt("Sign in for this agent only") // it's the machine's
+}
+
+// The machines' and forms' logins ask over the sheet or dialog they're in.
+func TestSignInFromSettings(t *testing.T) {
+	r := lacking(t, nil)
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		x := m.Machines[""]
+		for i := range x.Logins {
+			x.Logins[i].Here, x.Logins[i].Known, x.Logins[i].Detail = false, true, "no login"
+			m.Needs[x.Logins[i].Harness] = m.Needs["codex"]
+		}
+		m.Machines[""] = x
+	})
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "billing"})
+	r.Settle()
+	r.Click("Isolation & login")
+	r.Click("Sign in on this Mac…")
+	r.Has(title)
+	r.Shots("signin-over-settings")
+	time.Sleep(750 * time.Millisecond)
+	r.Settle()
+	r.Click("Cancel")
+	r.Hasnt(title)
+	r.Has("Isolation & login")
+}

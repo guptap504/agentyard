@@ -238,7 +238,7 @@ func (b *Broker) checkReady(a *agent, l stateView) {
 	if ok && a.lateWarned {
 		msg += " (its start was late)"
 	}
-	if t := statusOf(a.spec).Text; !ok && l.st == state.Blocked && (l.why == state.ReasonSignIn || a.m.OSCKind() == "auth") {
+	if t := statusOf(a.spec).Text; !ok && l.st == state.Blocked && (l.why == state.ReasonSignIn || l.why == state.ReasonLoginRefused || a.m.OSCKind() == "auth") {
 		// It's at its sign-in screen: as its start said (Config.AtSignIn),
 		// or its own status does (agy's, P9).
 		msg, hint = "blocked: it's at its sign-in screen", "agentyard open "+a.addr+" and sign in once"

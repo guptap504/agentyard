@@ -420,6 +420,8 @@ func (f *Fake) SignIn(ctx context.Context, p control.SignInParams) (control.Sign
 		if n := m.Needs[key]; n != nil {
 			c := *n
 			r.Need = &c
+		} else if p.Again {
+			r.Need = &signin.Need{Harness: p.Harness, Label: p.Harness, State: signin.Refused, OS: "darwin", Host: p.Host, Command: p.Harness + " login"}
 		}
 	case control.SignInSeen:
 		r.Seen = m.Seen

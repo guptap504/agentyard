@@ -483,6 +483,9 @@ type SignInParams struct {
 	Harness string `json:"harness,omitempty"`
 	Host    string `json:"host,omitempty"`
 	Pick    string `json:"pick,omitempty"`
+	// Again: the user says that the login there was refused, so a look says
+	// that when nothing else is wrong with it.
+	Again bool `json:"again,omitempty"`
 	// Remote: the user is at another machine, so no browser of this one
 	// helps them. The daemon asked sets it for a request over the link.
 	Remote bool `json:"remote,omitempty"`

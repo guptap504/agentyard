@@ -570,6 +570,9 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 	if a.atSignIn && a.block.ID != "" && !a.spawning && (st == state.Starting || st == state.Error && why == state.ReasonStartTimeout) {
 		st, why, startErr = state.Blocked, state.ReasonSignIn, "" // up, and waiting for the user to sign in
 	}
+	if st == state.Blocked && why == state.ReasonNone && !a.atSignIn && !a.ownLogin && a.m.OSCKind() == "auth" {
+		why = state.ReasonLoginRefused
+	}
 	l := registry.Live{State: st, StateReason: why, Inbox: a.inbox(), StartError: startErr, OwnLogin: a.ownLogin && st != state.Stopped}
 	if stale, known := a.stale(); st != state.Stopped && known {
 		l.Stale = &stale

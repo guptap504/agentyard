@@ -83,7 +83,7 @@ func (n *Need) Title() string {
 	case Ending:
 		return "The " + n.Label + " login on " + n.Where() + " is about to expire"
 	case Refused:
-		return n.Label + " refused the login on " + n.Where()
+		return "The " + n.Label + " login on " + n.Where() + " was refused"
 	case Unusable:
 		return "The " + n.Label + " login on " + n.Where() + " can't be reused"
 	}

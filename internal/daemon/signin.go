@@ -325,6 +325,13 @@ func (d *Daemon) signIn(ctx context.Context, p control.SignInParams) (control.Si
 	case control.SignInLook:
 		if p.Agent == "" {
 			r.Need = d.harnessNeed(ctx, a, p.Remote)
+			if r.Need == nil && p.Again {
+				r.Need = &signin.Need{Harness: name, Label: labelOf(a), State: signin.Refused, OS: runtime.GOOS}
+				if d.own[name] != nil {
+					r.Need.Detail = d.foundText(ctx, a)
+				}
+				d.howTo(a, r.Need, p.Remote)
+			}
 		}
 		d.signins.mu.Lock()
 		if run := d.signins.run[name]; run != nil {

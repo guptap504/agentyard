@@ -320,6 +320,14 @@ func writeAgents(w io.Writer, st control.Status) {
 	}
 	tw.Flush()
 	for _, n := range names {
+		switch l := st.Live[n]; {
+		case l.StateReason == state.ReasonSignIn:
+			fmt.Fprintf(w, "\n%s: it's at its sign-in screen: agentyard open %s, and sign in once (that login is for %s alone, no other agent gets it)\n", n, n, n)
+		case l.StateReason == state.ReasonLoginRefused:
+			fmt.Fprintf(w, "\n%s: the login it reuses was refused: sign in again on the machine that has it, then agentyard restart %s\n", n, n)
+		case l.OwnLogin:
+			fmt.Fprintf(w, "\n%s: it was signed in to in its window, and no other agent gets that login; to keep it for %s alone, set its auth to { mode: login } in mesh.yaml\n", n, n)
+		}
 		if l := st.Live[n]; l.State == state.Error && l.StateReason == state.ReasonNone && l.StartError != "" {
 			fmt.Fprintf(w, "\n%s: its last turn failed: %s (agentyard open %s)\n", n, l.StartError, n)
 		} else if l.StartError != "" {

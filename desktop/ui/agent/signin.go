@@ -249,9 +249,9 @@ func (v *view) loginStrip(agent string) {
 		core.SetPref(a.Core, "own-login", m)
 		hid.Set(on)
 	}
-	type what struct{ asks, own bool }
+	type what struct{ asks, refused, own bool }
 	is := app.OfAgent(a, agent, func(x *core.Agent) what {
-		return what{x.Running && reasonOf(x) == state.ReasonSignIn, x.Running && x.OwnLogin}
+		return what{x.Running && reasonOf(x) == state.ReasonSignIn, x.Running && reasonOf(x) == state.ReasonLoginRefused, x.Running && x.OwnLogin}
 	})
 	ui.Watch(func() bool { return is().own }, func(own, _ bool) {
 		if !own && a.PeekAgent(agent) != nil && a.PeekAgent(agent).Running {
@@ -272,6 +272,14 @@ func (v *view) loginStrip(agent string) {
 					ui.Text(x.Name+" waits for you to sign in, in its window below.").Style(s.FontWeight(s.Medium), kit.Wide)
 					ui.Text("That login is for this agent alone: no other agent gets it.").Style(s.Opacity(0.8))
 				})
+			})
+		case w.refused:
+			kit.Strip(kit.Warn, func() {
+				ui.Column().Style(kit.Grow, s.Gap(2)).Children(func() {
+					ui.Text("The login "+x.Name+" reuses was refused.").Style(s.FontWeight(s.Medium), kit.Wide)
+					ui.Text("Sign in again on the machine that has it, for every agent that reuses it. One made in the window below is for this agent alone.").Style(s.Opacity(0.8))
+				})
+				kit.Button(kit.Outline, kit.XS, nil, "Sign in again…", func() { a.SignInAgain(x.Harness, app.Host(x.Card), func() { a.Restart(agent) }) })
 			})
 		case w.own:
 			kit.Strip(kit.Info, func() {

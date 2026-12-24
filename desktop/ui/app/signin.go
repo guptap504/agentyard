@@ -22,6 +22,7 @@ var SignInEvery = 1500 * time.Millisecond
 type SignIn struct {
 	Agent string // "": a machine's login by itself, for no agent
 	host  string // of a login by itself
+	again bool   // it's there, and was refused
 	Need  *ui.Signal[core.SignInNeed]
 	Pick  *ui.Signal[string] // the provider, when there's one to choose
 	// Run is the sign-in under way or over, nil before it; Term its terminal.
@@ -35,9 +36,9 @@ type SignIn struct {
 	Fresh *ui.Signal[bool]
 
 	a    *App
-	n    int // of the poll that counts
+	n    int     // of the poll that counts
 	seen *string // LoginSeen's last
-	bad  int // how often in a row it couldn't be followed
+	bad  int     // how often in a row it couldn't be followed
 	then func(start bool)
 }
 
@@ -46,7 +47,7 @@ func (a *App) askLogin(agent string, restart bool, then func(bool, error)) {
 		then(true, nil)
 		return
 	}
-	Go(a, func() (*core.SignInNeed, error) { return a.Core.LoginNeed(agent, "", "") }, func(n *core.SignInNeed, err error) {
+	Go(a, func() (*core.SignInNeed, error) { return a.Core.LoginNeed(agent, "", "", false) }, func(n *core.SignInNeed, err error) {
 		if n == nil || err != nil { // or it can't be told: the start says what's wrong
 			then(true, nil)
 			return
@@ -58,10 +59,16 @@ func (a *App) askLogin(agent string, restart bool, then func(bool, error)) {
 // SignInFor asks about the login agent starts with, then starts it.
 func (a *App) SignInFor(agent string) { a.ShowAgent(agent); a.Open(agent) }
 
-// SignInTo asks about a harness's own login on a machine ("" this one),
-// whether or not there's one; then runs once a sign-in made one.
-func (a *App) SignInTo(harness, host string, then func()) {
-	Go(a, func() (*core.SignInNeed, error) { return a.Core.LoginNeed("", harness, host) }, func(n *core.SignInNeed, err error) {
+// SignInTo asks about a harness's own login on a machine ("" this one); then
+// runs once there's one.
+func (a *App) SignInTo(harness, host string, then func()) { a.signInTo(harness, host, false, then) }
+
+// SignInAgain is SignInTo for a login that was refused, or that the user
+// wants another in place of.
+func (a *App) SignInAgain(harness, host string, then func()) { a.signInTo(harness, host, true, then) }
+
+func (a *App) signInTo(harness, host string, again bool, then func()) {
+	Go(a, func() (*core.SignInNeed, error) { return a.Core.LoginNeed("", harness, host, again) }, func(n *core.SignInNeed, err error) {
 		switch {
 		case err != nil:
 			a.Fail("Looking for the login", err)
@@ -69,11 +76,13 @@ func (a *App) SignInTo(harness, host string, then func()) {
 			a.Hint("There's a login already", "Agents reuse it.")
 			then()
 		default:
-			a.showSignIn(a.newSignIn("", host, *n, func(ok bool) {
+			q := a.newSignIn("", host, *n, func(ok bool) {
 				if ok {
 					then()
 				}
-			}))
+			})
+			q.again = again
+			a.showSignIn(q)
 		}
 	})
 }
@@ -124,7 +133,7 @@ func (q *SignIn) watch() {
 			q.seen = &seen
 		}
 		if err == nil && was != nil && seen != *was {
-			q.look(false)
+			q.look(false, false)
 			return
 		}
 		q.every(q.watch)
@@ -132,16 +141,16 @@ func (q *SignIn) watch() {
 }
 
 // LookAgain looks for the login now.
-func (q *SignIn) LookAgain() { q.look(true) }
+func (q *SignIn) LookAgain() { q.look(true, q.again) }
 
-func (q *SignIn) look(asked bool) {
+func (q *SignIn) look(asked, again bool) {
 	a, was := q.a, q.Need.Peek()
 	var n *core.SignInNeed
 	work := func() (err error) {
 		if q.Agent != "" {
-			n, err = a.Core.LoginNeed(q.Agent, "", "")
+			n, err = a.Core.LoginNeed(q.Agent, "", "", false)
 		} else {
-			n, err = a.Core.LoginNeed("", was.Harness, q.host)
+			n, err = a.Core.LoginNeed("", was.Harness, q.host, again)
 		}
 		return err
 	}
@@ -247,7 +256,7 @@ func (q *SignIn) found(what string) {
 func (q *SignIn) Again() {
 	q.stop()
 	q.Said.Set("")
-	q.look(false)
+	q.look(false, q.again)
 }
 
 // Failed says that the sign-in on screen ended without a login.
@@ -308,7 +317,7 @@ func (q *SignIn) end(ok bool) {
 	a.signNext = a.signNext[1:]
 	if ok && next.Need.Peek().Harness == q.Need.Peek().Harness { // the same login may do for it too
 		a.SignIn.Set(next)
-		next.look(false)
+		next.look(false, false)
 		return
 	}
 	a.Fresh(next.Fresh)

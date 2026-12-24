@@ -47,6 +47,9 @@ const (
 	ReasonNoLogin     Reason = "no_login"      // start_failed, for want of a login of its harness
 	// blocked: it's up, at its harness's sign-in screen.
 	ReasonSignIn Reason = "sign_in"
+	// blocked: its harness asks to sign in though it was given a login to
+	// reuse, so its service turned that one away.
+	ReasonLoginRefused Reason = "login_refused"
 	// unknown, for an agent on another host (§7): the link to its host is
 	// down, or up but that host doesn't share the agent with this one.
 	ReasonLinkDown  Reason = "link_down"

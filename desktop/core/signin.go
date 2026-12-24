@@ -23,9 +23,10 @@ func (c *Core) signIn(limit time.Duration, p control.SignInParams) (control.Sign
 }
 
 // LoginNeed is what's wrong with the login an agent would start with (nil:
-// nothing), or, with agent "", a harness's own on a machine ("" this one).
-func (c *Core) LoginNeed(agent, harness, host string) (*SignInNeed, error) {
-	r, err := c.signIn(time.Minute, control.SignInParams{Action: control.SignInLook, Agent: agent, Harness: harness, Host: host})
+// nothing), or, with agent "", a harness's own on a machine ("" this one);
+// again: it was refused, whatever it looks like.
+func (c *Core) LoginNeed(agent, harness, host string, again bool) (*SignInNeed, error) {
+	r, err := c.signIn(time.Minute, control.SignInParams{Action: control.SignInLook, Agent: agent, Harness: harness, Host: host, Again: again})
 	return r.Need, err
 }
 

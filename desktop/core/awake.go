@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/state"
 )
 
@@ -31,7 +32,7 @@ type Clock interface {
 type realClock struct{}
 
 func (realClock) AfterFunc(d time.Duration, fn func()) func() {
-	t := time.AfterFunc(d, fn)
+	t := crash.AfterFunc(d, fn)
 	return func() { t.Stop() }
 }
 
@@ -98,8 +99,15 @@ func (c *Core) closeAwake() {
 
 // changeAwake makes a change, and what's held follow it.
 func (c *Core) changeAwake(change func(*awake)) {
+	if e, changed := c.awakeNow(change); changed {
+		c.emit(e)
+	}
+}
+
+func (c *Core) awakeNow(change func(*awake)) (e AwakeChanged, changed bool) {
 	a := &c.awake
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	reason, mode := a.reason, a.mode
 	change(a)
 	want := ""
@@ -135,12 +143,7 @@ func (c *Core) changeAwake(change func(*awake)) {
 			a.release, a.reason = c.sys.KeepAwake(want), want
 		}
 	}
-	changed := a.reason != reason || a.mode != mode
-	e := AwakeChanged{Mode: a.mode, Reason: a.reason}
-	a.mu.Unlock()
-	if changed {
-		c.emit(e)
-	}
+	return AwakeChanged{Mode: a.mode, Reason: a.reason}, a.reason != reason || a.mode != mode
 }
 
 func (a *awake) endLinger() {

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/crash"
 )
 
 // WatchProject calls changed whenever something in the agent's project may
@@ -36,9 +38,9 @@ func (c *Core) WatchProject(agent string, changed func()) (stop func()) {
 	case a != nil && a.Path == nil:
 		return cancel
 	case a != nil && a.Host == nil: // the agent's own word, not whether such a path is here
-		go c.watchFolder(ctx, expandHome(*a.Path), changed)
+		go crash.Keep(ctx, func() { c.watchFolder(ctx, expandHome(*a.Path), changed) })
 	default:
-		go c.pollFolder(ctx, 0, changed)
+		go crash.Keep(ctx, func() { c.pollFolder(ctx, 0, changed) })
 	}
 	return cancel
 }
@@ -54,7 +56,11 @@ func (c *Core) watchFolder(ctx context.Context, dir string, changed func()) {
 				do()
 			}
 		}
-		go c.pollFolder(ctx, 0, changed)
+		// Ends with this, which may be begun again.
+		var stop context.CancelFunc
+		ctx, stop = context.WithCancel(ctx)
+		defer stop()
+		go crash.Keep(ctx, func() { c.pollFolder(ctx, 0, changed) })
 	}
 	for ctx.Err() == nil {
 		_ = c.sys.WatchFolder(ctx, dir, changed)

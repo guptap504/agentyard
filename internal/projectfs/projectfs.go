@@ -380,7 +380,9 @@ func (f *FS) Read(rel string) (File, error) {
 // Write replaces a file's content, keeping its mode (a new file is
 // 0644, in a folder that must exist). With base set (Exists), the file
 // must still have base's size and mtime, else ErrConflict: it changed on
-// disk since the editor read it.
+// disk since the editor read it. With one that didn't exist, it still
+// mustn't. A file its owner may not write isn't written: replacing it in
+// one step would pass over that.
 func (f *FS) Write(rel string, content []byte, base *Stat) (Stat, error) {
 	real, shown, err := f.resolve(rel)
 	if err != nil {
@@ -402,8 +404,11 @@ func (f *FS) Write(rel string, content []byte, base *Stat) (Stat, error) {
 			return Stat{}, fmt.Errorf("%s isn't a regular file", shown)
 		}
 		mode = fi.Mode().Perm()
-		if base != nil && base.Exists && (fi.Size() != base.Size || !fi.ModTime().Equal(base.Mtime)) {
+		if base != nil && (!base.Exists || fi.Size() != base.Size || !fi.ModTime().Equal(base.Mtime)) {
 			return statOf(shown, fi), ErrConflict
+		}
+		if mode&0o200 == 0 {
+			return Stat{}, fmt.Errorf("%s is read-only: make it writable first", shown)
 		}
 	case errors.Is(err, fs.ErrNotExist):
 		if base != nil && base.Exists {

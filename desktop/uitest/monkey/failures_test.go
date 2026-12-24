@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/uitest"
 )
 
 // What can't be read says so where it's missed, with the reason.
@@ -100,4 +101,24 @@ func TestBlockedGoesThere(t *testing.T) {
 	if at := keyboard(r); !strings.Contains(at, "Where the API key is kept") {
 		t.Errorf("the keyboard is on %s", at)
 	}
+}
+
+// The restore dialog says why it can't tell what a file is like now, and
+// doesn't go on "comparing" beside what kept the file from being restored.
+func TestRestoreSaysWhy(t *testing.T) {
+	dir := t.TempDir()
+	left(dir, "web", "mine\n", "README.md")
+	r := uitest.New(t, uitest.Options{StateDir: dir, Width: 1280, Height: 800, Before: func(r *uitest.Rig) {
+		r.Daemon.Fail("FileStat", errors.New("the disk is away"))
+	}})
+	r.Settle()
+	r.Has("The file can't be read now: the disk is away")
+	r.Click("Restore")
+	r.Settle()
+	r.Has("Not restored: the disk is away")
+	r.Hasnt("Comparing with the file", "can't be read now")
+	r.Daemon.Fail("FileStat", nil)
+	r.Click("Restore")
+	r.Settle()
+	r.Has("unsaved")
 }

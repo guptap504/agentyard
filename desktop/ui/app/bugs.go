@@ -256,6 +256,13 @@ func (a *App) Overlay(name string, content func(), open ...Request) {
 	on := ui.NewSignal(true)
 	var tries []time.Time
 	var back []func()
+	off := false // it broke too often; what's asked of it tries again
+	ui.Watch(func() bool { return slices.ContainsFunc(open, func(r Request) bool { return r.Asked() }) }, func(asked, _ bool) {
+		if asked && off {
+			off = false
+			on.Set(true)
+		}
+	})
 	ui.Errored(func(err error, again func()) {
 		part := bugs.Part(name)
 		value, stack := a.broke(part, err)
@@ -269,12 +276,14 @@ func (a *App) Overlay(name string, content func(), open ...Request) {
 				back = nil // else it's what broke just before, and closed them
 			}
 			for _, r := range open {
-				if fn := r(); fn != nil {
+				if fn := r.Take(); fn != nil {
 					back = append(back, fn)
 				}
 			}
-			on.Set(len(tries) < 3) // else it breaks as it's made, or opens by itself
+			off = len(tries) >= 3 // it breaks as it's made, or opens by itself
+			on.Set(!off)
 			a.bugToast(part+" hit a bug and closed", "The rest of agentyard goes on.", part, value, stack, func() {
+				off = false
 				on.Set(true)
 				for _, fn := range back {
 					fn()
@@ -284,21 +293,24 @@ func (a *App) Overlay(name string, content func(), open ...Request) {
 	}, func() { ui.Show(on, content) })
 }
 
-// Request is a signal something opens on: it closes it, and returns what
-// opens it again, nil if it wasn't open.
-type Request func() (again func())
+// Request is a signal something opens on.
+type Request struct {
+	Asked func() bool // that it's to be open; follows the signal
+	// Take closes it, and returns what opens it again, nil if it wasn't open.
+	Take func() (again func())
+}
 
 // Asked is the Request of a signal.
 func Asked[T comparable](v *ui.Signal[T]) Request {
-	return func() func() {
-		var zero T
+	var zero T
+	return Request{func() bool { return v.Get() != zero }, func() func() {
 		was := v.Peek()
 		if was == zero {
 			return nil
 		}
 		v.Set(zero)
 		return func() { v.Set(was) }
-	}
+	}}
 }
 
 // Requests are what the dialogs of a feature open on (App's requests).

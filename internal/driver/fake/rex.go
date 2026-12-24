@@ -87,9 +87,10 @@ type fakeBlock struct {
 	writes      []string
 	output      []string                        // what Text reads (SetOutput); nil: the screen Capture draws
 	status      map[string]driver.ProgramStatus // OSC 7501 records by app
-	ports       []driver.ListenPort             // what its programs listen on (Listen)
-	foreground  string                          // the program in front (Foreground); "" its own
-	dir, local  string                          // Dir's answers (SetDir)
+	title       string
+	ports       []driver.ListenPort // what its programs listen on (Listen)
+	foreground  string              // the program in front (Foreground); "" its own
+	dir, local  string              // Dir's answers (SetDir)
 }
 
 // NewRex returns an empty Rex server.
@@ -507,9 +508,14 @@ func (r *Rex) StatusOf(block, app, state, kind, msg string) {
 	r.emit(block, driver.Event{Kind: driver.EventProgramStatus, Status: st})
 }
 
-// Title changes the block's window title (OSC 0/2), as a harness that
+// SetTitle changes the block's window title (OSC 0/2), as a harness that
 // shows its status there does.
-func (r *Rex) Title(block, title string) {
+func (r *Rex) SetTitle(block, title string) {
+	r.mu.Lock()
+	if b := r.blocks[block]; b != nil {
+		b.title = title
+	}
+	r.mu.Unlock()
 	r.emit(block, driver.Event{Kind: driver.EventTitle, Title: title})
 }
 
@@ -538,6 +544,16 @@ func (r *Rex) keepStatus(block string, st driver.ProgramStatus) {
 		}
 		b.status[st.App] = st
 	}
+}
+
+// Title is the block's window title as last set.
+func (r *Rex) Title(_ context.Context, _, block string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if b := r.blocks[block]; b != nil {
+		return b.title, nil
+	}
+	return "", driver.ErrNoBlock
 }
 
 // ProgramStatus is the block's records as last written.

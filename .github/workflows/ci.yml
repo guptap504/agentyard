@@ -91,7 +91,7 @@ jobs:
       - name: Wails CLI
         working-directory: gui
         shell: bash
-        run: GOBIN="$PWD/.bin" go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+        run: GOBIN="$PWD/.bin" go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 
       - name: Bindings
         working-directory: gui

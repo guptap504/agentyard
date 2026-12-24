@@ -34,7 +34,7 @@
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.2.7",
     "@lezer/highlight": "^1.2.5",
-    "@wailsio/runtime": "3.1.0",
+    "@wailsio/runtime": "3.2.0",
     "@wterm/core": "0.6.1",
     "@wterm/dom": "0.6.1",
     "@wterm/ghostty": "0.6.1",

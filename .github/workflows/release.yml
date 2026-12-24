@@ -54,7 +54,7 @@ jobs:
 
       - name: Frontend
         run: |
-          (cd gui && GOBIN="$PWD/.bin" go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 && ./.bin/wails3 generate bindings -clean=true -ts -i)
+          (cd gui && GOBIN="$PWD/.bin" go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 && ./.bin/wails3 generate bindings -clean=true -ts -i)
           (cd gui/frontend && npm ci --no-audit --no-fund && npm run build)
 
       - name: Build

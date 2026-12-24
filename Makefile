@@ -31,7 +31,10 @@ bin/windows-%/agentyard.exe: FORCE
 # and the guest binary in Resources (the daemon mounts it into every VM),
 # with the Windows build Add a machine copies to a Windows PC;
 # elsewhere bin/agentyard-gui, which finds bin/agentyard beside it.
-WAILS := gui/.bin/wails3
+# The wails3 CLI, at the version gui/go.mod's Wails is: a stamp per
+# version, so a checkout that had an older one installs it again.
+WAILS_VERSION := v3.2.0
+WAILS := gui/.bin/.wails3-$(WAILS_VERSION)
 GUI_APP := bin/agentyard.app
 gui: host linux windows $(WAILS)
 	cd gui && .bin/wails3 generate bindings -clean=true -ts -i >/dev/null
@@ -49,7 +52,8 @@ ifeq ($(shell uname -s),Darwin)
 endif
 
 $(WAILS):
-	cd gui && GOBIN=$(CURDIR)/gui/.bin go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+	cd gui && GOBIN=$(CURDIR)/gui/.bin go install github.com/wailsapp/wails/v3/cmd/wails3@$(WAILS_VERSION)
+	rm -f gui/.bin/.wails3-* && touch $@
 
 vet:
 	go vet ./...

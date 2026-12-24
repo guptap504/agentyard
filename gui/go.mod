@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/guptap504/agentyard v0.0.0
-	github.com/wailsapp/wails/v3 v3.1.0
+	github.com/wailsapp/wails/v3 v3.2.0
 )
 
 require (
@@ -23,14 +23,14 @@ require (
 	github.com/docker/cli v29.7.2+incompatible // indirect
 	github.com/docker/docker-credential-helpers v0.9.3 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/ebitengine/purego v0.11.1 // indirect
+	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/google/go-containerregistry v0.22.1 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/hashicorp/yamux v0.1.2 // indirect
-	github.com/klauspost/compress v1.19.2 // indirect
+	github.com/klauspost/compress v1.20.2 // indirect
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mattn/go-runewidth v0.0.31 // indirect
@@ -63,4 +63,4 @@ require (
 
 replace github.com/guptap504/agentyard => ../
 
-replace github.com/wailsapp/wails/v3 => github.com/guptap504/wails/v3 v3.1.1-0.20261222063911-a2d7a8b38d13
+replace github.com/wailsapp/wails/v3 => github.com/guptap504/wails/v3 v3.2.0-nightly.20261216.0.20261224042736-8edd6bea659b

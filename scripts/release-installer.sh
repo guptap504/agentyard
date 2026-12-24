@@ -73,6 +73,18 @@ appimage() {
   install -m 755 gui/build/linux/appimage/AppRun "$dir/AppRun"
   cp gui/build/appicon.png "$dir/agentyard.png"
   ln -s agentyard.png "$dir/.DirIcon"
+  # The hicolor set too, so a desktop that installs the AppImage's icon
+  # (appimaged, AppImageLauncher, Gear Lever) has one for every size
+  # instead of scaling the 1024px PNG. wails3 makes only the PNGs here:
+  # the empty Windows and Mac outputs keep it off the tracked icons.
+  gui/.bin/wails3 generate icons -input gui/build/appicon.png -windowsfilename "" -macfilename "" -linuxoutputdir "$work/icons"
+  local png size
+  for png in "$work"/icons/*x*.png; do
+    size=$(basename "$png" .png)
+    mkdir -p "$dir/usr/share/icons/hicolor/$size/apps"
+    cp "$png" "$dir/usr/share/icons/hicolor/$size/apps/agentyard.png"
+  done
+  [ -f "$dir/usr/share/icons/hicolor/512x512/apps/agentyard.png" ] || { echo "no hicolor icons from wails3" >&2; exit 1; }
   cat > "$dir/agentyard.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application

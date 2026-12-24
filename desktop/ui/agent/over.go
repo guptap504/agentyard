@@ -1,0 +1,198 @@
+package agent
+
+import (
+	"fmt"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/icon"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
+)
+
+// finder is the find bar's state. The text stays for the next time.
+type finder struct {
+	open  *ui.Signal[bool]
+	text  *ui.Signal[string]
+	again *ui.Signal[int] // ⌘F while it's open: back to its field
+}
+
+func (f *finder) show(a *app.App) bool {
+	t := a.Term.Peek()
+	if t == nil {
+		return false
+	}
+	if f.open.Peek() {
+		f.again.Set(f.again.Peek() + 1)
+		return true
+	}
+	f.open.Set(true)
+	return true
+}
+
+// follow closes the bar as another terminal shows: its matches were this
+// one's.
+func (f *finder) follow(a *app.App) {
+	ui.Watch(a.Term.Get, func(_, was *app.Term) {
+		if was != nil && f.open.Peek() {
+			was.Find("")
+		}
+		f.open.Set(false)
+	})
+}
+
+func (f *finder) close(t *app.Term) {
+	f.open.Set(false)
+	t.Find("")
+	t.Focus()
+}
+
+var floating = s.Of(s.Position(s.Absolute), kit.Row, s.Background(kit.Popover), s.BorderWidth(1), s.BorderColor(kit.Ring), s.Radius(8), s.FontSize(12),
+	s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.2)}))
+
+// over is what lies on the terminal on screen: the find bar, how its
+// connection is when it isn't there, and that a program in it copied.
+func (v *view) over(agent string) {
+	a := v.a
+	ui.DynamicOn(a.Term.Get, func(t *app.Term) {
+		if t == nil {
+			return
+		}
+		ui.Show(v.find.open, func() { v.find.bar(a, t) })
+		v.connection(t)
+		copied(a, t)
+	})
+}
+
+// bar searches the terminal: Enter goes to the next match, toward older
+// output, Shift+Enter back, Esc closes it.
+func (f *finder) bar(a *app.App, t *app.Term) {
+	ui.Row().Role(ui.RoleSearch).Label("Find in the terminal").Style(floating, s.Top(10), s.Right(18), s.Gap(2), s.Padding(4)).OnKey(func(e ui.KeyEvent) bool {
+		switch {
+		case e.Key == ui.KeyEscape:
+			f.close(t)
+		case e.Key == ui.KeyEnter && e.Mods == ui.Shift:
+			t.FindPrevious()
+		case e.Key == ui.KeyEnter && e.Mods == 0:
+			t.FindNext()
+		default:
+			return false
+		}
+		return true
+	}).Children(func() {
+		in := ui.TextInput(f.text)
+		in.Label("Find").Placeholder("Find").Style(s.Width(200), s.Height(26), s.Padding(0, 6), s.Radius(5), s.FontSize(12), s.BorderWidth(1), s.BorderColor(kit.Input), s.Background(kit.InputFill),
+			s.PlaceholderColor(s.Palette.TextMuted), s.Focused(s.BorderColor(kit.InputRing)))
+		focus := func() {
+			in.Focus()
+			in.SetTextSelection(0, len([]rune(f.text.Peek())))
+		}
+		in.AutoFocus()
+		changed(f.again.Get, func(int) { focus() })
+		ui.Watch(f.text.Get, func(q, _ string) { t.Find(q) })
+		ui.Text(func() string { return count(f.text.Get(), t.Found.Get()) }).Role(ui.RoleStatus).
+			Style(s.MinWidth(68), s.Padding(0, 6), kit.Muted, s.TextAlign(s.End), s.SingleLine(true))
+		kit.IconButton(kit.XS, icon.ArrowUp, "Next match, older", "Enter", t.FindNext).KeepFocus()
+		kit.IconButton(kit.XS, icon.ArrowDown, "Previous match, newer", "Shift+Enter", t.FindPrevious).KeepFocus()
+		kit.IconButton(kit.XS, icon.X, "Close find", "Esc", func() { f.close(t) })
+	})
+}
+
+func count(q string, f app.TermFind) string {
+	switch {
+	case q == "" || f.Query != q:
+		return ""
+	case f.Count > 0 && f.Searching:
+		return fmt.Sprintf("%d of %d…", f.Active, f.Count)
+	case f.Count > 0:
+		return fmt.Sprintf("%d of %d", f.Active, f.Count)
+	case f.Searching:
+		return "Searching…"
+	}
+	return "No matches"
+}
+
+// lostFor is how long a connection may be away before it's said: most are
+// back at once.
+const lostFor = 700 * time.Millisecond
+
+// connection says that what shows is old: the terminal lost its window and
+// tries again by itself, or the window is over.
+func (v *view) connection(t *app.Term) {
+	c, lost := ui.Current(), ui.NewSignal(false)
+	cancel := func() {}
+	look := func(st app.TermState) {
+		cancel()
+		cancel = func() {}
+		switch st {
+		case app.TermRetrying:
+			if !lost.Peek() {
+				cancel = c.After(lostFor, func() { lost.Set(true) })
+			}
+		case app.TermLive:
+			lost.Set(false)
+		}
+	}
+	state := func() app.TermState { return t.Status.Get().State }
+	ui.Watch(state, func(now, _ app.TermState) { look(now) })
+	ui.OnCleanup(func() { cancel() })
+	ui.DynamicOn(func() string {
+		switch {
+		case state() == app.TermEnded:
+			return "ended"
+		case lost.Get():
+			return "lost"
+		}
+		return ""
+	}, func(what string) {
+		if what == "" {
+			return
+		}
+		say, ask := "Lost the connection to this window. Trying again…", "Try now"
+		if what == "ended" {
+			say, ask = "This window's connection ended.", "Open it again"
+		}
+		ui.Row().Role(ui.RoleStatus).Label(say).Style(floating, s.Bottom(12), s.Left(12), s.Gap(8), s.Padding(6, 6, 6, 10), s.MaxWidth(s.Percent(80))).Children(func() {
+			ui.Icon(icon.Unplug).Style(kit.I14, s.TextColor(kit.Amber))
+			ui.Column().Style(s.Shrink(1), s.MinWidth(0)).Children(func() {
+				ui.Text(say)
+				why := func() string { return t.Status.Get().Why }
+				ui.Show(func() bool { return why() != "" }, func() { ui.Text(why).Style(kit.Muted, s.MaxLines(2)).Selectable() })
+			})
+			kit.Button(kit.Outline, kit.XS, icon.RefreshCw, ask, func() {
+				t.Retry()
+				t.Focus()
+			})
+		})
+	})
+}
+
+// copiedFor is how long the note of a copy stays.
+const copiedFor = 2500 * time.Millisecond
+
+// copied says that a program in the terminal put text on the clipboard. It
+// may, so that copying from an agent works; the user should know that what
+// they copied before is gone.
+func copied(a *app.App, t *app.Term) {
+	c, on := ui.Current(), ui.NewSignal(false)
+	cancel := func() {}
+	changed(t.Copies.Get, func(int) {
+		cancel()
+		on.Set(true)
+		cancel = c.After(copiedFor, func() { on.Set(false) })
+	})
+	ui.OnCleanup(func() { cancel() })
+	who := "A program in " + t.Agent
+	for _, w := range a.PeekTabs(t.Agent).Windows {
+		if w.ID == t.Window && w.Agent {
+			who = t.Agent
+		}
+	}
+	ui.Show(on, func() {
+		ui.Row().Role(ui.RoleStatus).Label(who+" copied to the clipboard").PassThrough(true).Style(floating, s.Bottom(12), s.Left(12), s.Gap(6), s.Padding(6, 10), kit.Muted).Children(func() {
+			ui.Icon(icon.Copy).Style(kit.I12)
+			ui.Text(who + " copied to the clipboard")
+		})
+	})
+}

@@ -22,6 +22,10 @@ type Dialog struct {
 	// Body scrolls when it's taller than the window; Footer, the buttons,
 	// doesn't. Either may be nil. Body starts anew each time it opens.
 	Body, Footer func()
+	// Heading draws the title's place instead, for one that changes, and
+	// Pinned what stays between the body and the footer, as an error does.
+	// Either may be nil; Title still names the dialog.
+	Heading, Pinned func()
 }
 
 var enter = &ui.Transition{Animation: ui.Animation{Duration: 100 * ms}, Opacity: true, Pose: true}
@@ -71,6 +75,10 @@ func (d Dialog) guard(open *ui.Signal[bool]) {
 func (d Dialog) inside(open *ui.Signal[bool]) {
 	ui.Row().Style(Wide, s.NoShrink(true), s.Align(s.Start), s.Gap(8), s.Padding(16, 12, 12, 16)).Children(func() {
 		ui.Column().Style(Grow, s.Gap(6)).Children(func() {
+			if d.Heading != nil {
+				d.Heading()
+				return
+			}
 			ui.Text(d.Title).Style(s.FontSize(16), s.FontWeight(s.Medium), s.LineHeight(1.2))
 			if d.Description != "" {
 				ui.Text(d.Description).Style(s.FontSize(14), Muted)
@@ -83,6 +91,9 @@ func (d Dialog) inside(open *ui.Signal[bool]) {
 		ui.ScrollView().Style(s.Shrink(1), s.Grow(1), Wide, s.MinHeight(0)).Children(func() {
 			ui.Column().Style(Wide, s.Gap(16), s.Padding(0, 16, 16, 16)).Children(d.Body)
 		})
+	}
+	if d.Pinned != nil {
+		d.Pinned()
 	}
 	if d.Footer != nil {
 		ui.Row().Style(Row, Wide, s.NoShrink(true), s.Justify(s.End), s.Gap(8), s.Padding(12, 16), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border), s.Background(AccentHalf)).Children(d.Footer)
@@ -145,11 +156,17 @@ func fillMenu(m *ui.Menu, items []MenuItem) {
 }
 
 // Toaster shows the window's toasts (app.Toast adds them) at the bottom
-// right, over everything. second gives the one with an ID a second button,
+// right, over everything, or at the left while left says so, as a sheet at
+// the right has its buttons there. second gives the one with an ID a second button,
 // "" for none.
-func Toaster(second func(id string) (label string, run func())) {
+func Toaster(left func() bool, second func(id string) (label string, run func())) {
 	ui.ToastViewportBase(func(v ui.Element) {
-		v.Style(s.Position(s.Absolute), s.Bottom(16), s.Right(16), s.Gap(8), s.Width(356))
+		v.Style(s.Position(s.Absolute), s.Bottom(16), s.Gap(8), s.Width(356), s.Dynamic(func() s.Attr {
+			if left() {
+				return s.Left(16)
+			}
+			return s.Right(16)
+		}))
 	}, func(t ui.ToastParts) {
 		t.Root.Style(Row, s.Align(s.Start), popLook, Wide, s.Gap(8), s.Padding(12), s.FontSize(13),
 			ui.Animate(enter), s.Enter(s.Opacity(0), s.Y(12)), s.Exit(s.Opacity(0)))

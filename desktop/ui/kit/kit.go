@@ -57,6 +57,16 @@ func Button(v Variant, sz Size, ic *ui.SVG, label string, fn func()) ui.Element 
 	})
 }
 
+// KeyButton is a Button that says the key which presses it.
+func KeyButton(v Variant, sz Size, ic *ui.SVG, label, key string, fn func()) ui.Element {
+	return ui.ButtonBase().Style(btnBase, btnSize[sz], btnLook[v]).Label(label).OnClick(fn).Children(func() {
+		ui.Icon(ic).Style(btnIcon[sz])
+		ui.Text(label)
+		ui.Text(key).Style(s.FontSize(12), s.Padding(0, 4), s.MinWidth(20), s.TextAlign(s.Center), s.Radius(6), s.LineHeight(20.0/12),
+			s.Background(ld("#fafafa26", "#17171726")))
+	})
+}
+
 // BusyButton shows a spinner and takes no clicks while busy is true.
 func BusyButton(v Variant, sz Size, ic *ui.SVG, label string, busy *ui.Signal[bool], fn func()) ui.Element {
 	return ui.ButtonBase().Style(btnBase, btnSize[sz], btnLook[v]).Label(label).OnClick(fn).Disabled(busy).Busy(busy).Children(func() {
@@ -148,7 +158,7 @@ func Note(t Tone, ic *ui.SVG, title, body string, more ...func()) ui.Element {
 	}
 	return el.Children(func() {
 		if ic != nil {
-			ui.Icon(ic).Style(I16)
+			ui.Icon(ic).Style(I16, s.AlignSelf(s.Start), s.Margin(1, 0, 0, 0))
 		}
 		ui.Column().Style(Grow, s.Gap(4)).Children(func() {
 			if title != "" {

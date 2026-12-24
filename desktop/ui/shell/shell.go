@@ -97,7 +97,7 @@ func (sh *Shell) View() {
 	})
 	pick.Key = sh.pickKey
 	pick.Dialog(a.Switcher)
-	kit.Toaster(func(id string) (string, func()) {
+	kit.Toaster(func() bool { return a.AgentSettings.Get() != nil || a.HostSheet.Get() != "" }, func(id string) (string, func()) {
 		x := a.SecondOf(id)
 		return x.Label, x.Run
 	})
@@ -124,15 +124,19 @@ func (sh *Shell) main() {
 		}
 	})
 	focus := func(t tab) {
-		// After the frame that shows it; not from under a dialog.
+		// After the frame that shows it, once: what the user then focuses,
+		// as the find field, keeps the keyboard. Not from under a dialog.
+		done := false
 		ui.AfterFrame(func() {
-			if c := a.Window(); c == nil || c.FocusInOverlay() || t != ui.Untrack(shown) {
+			if c := a.Window(); done || c == nil || c.FocusInOverlay() || t != ui.Untrack(shown) {
 				return
 			}
 			if term := sh.terms[t]; term != nil {
 				term.Focus()
+				done = true
 			} else if p := a.PaneOf(t.pane); t.pane != "" && p != nil && p.Focus != nil {
 				p.Focus(t.agent)
+				done = true
 			}
 		})
 	}

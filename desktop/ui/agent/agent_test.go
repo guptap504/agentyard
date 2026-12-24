@@ -1,0 +1,366 @@
+package agent_test
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/core/coretest"
+	"github.com/guptap504/agentyard/desktop/native"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/desktop/uitest"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
+)
+
+func card(m *coretest.Mesh, agent string) *registry.Card {
+	for i := range m.Snap.Cards {
+		if m.Snap.Cards[i].Address == agent {
+			return &m.Snap.Cards[i]
+		}
+	}
+	panic("no " + agent)
+}
+
+// until draws until text shows, with a call held.
+func until(r *uitest.Rig, text string) {
+	r.T.Helper()
+	for range 2000 {
+		if r.App.Drain(); r.HasText(text) {
+			return
+		}
+		r.Frame()
+		time.Sleep(time.Millisecond)
+	}
+	r.T.Fatalf("no %q: %q", text, r.Texts())
+}
+
+func answer(r *uitest.Rig, i int) { r.Sys.Answer = func(native.Question) int { return i } }
+
+func TestStoppedPageStarts(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("billing")
+	r.Has("Start billing", "~/code/billing")
+	r.Shots("page-stopped")
+	r.Key(0, ui.KeyEnter) // the button has the focus
+	r.Settle()
+	r.Called("Open billing")
+}
+
+func TestFailedPageSaysWhy(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("mobile")
+	r.Has("the folder ~/code/mobile isn't there", "Start mobile")
+	r.Shots("page-failed")
+}
+
+func TestStartingShowsSteps(t *testing.T) {
+	r := uitest.New(t)
+	release := r.Daemon.Hold("Open")
+	defer release()
+	r.Daemon.SetState("billing", state.Starting, "")
+	r.Refresh()
+	now := time.Now()
+	say := func(e progress.Event) {
+		e.Agent, e.Op, e.Time = "billing", progress.OpUp, now
+		r.Daemon.Push(e)
+	}
+	say(progress.Event{Step: "vm", Status: progress.OK, Msg: "an older start's step"})
+	say(progress.Event{Step: progress.StepSpec, Status: progress.OK, Msg: "spec resolved", Elapsed: 12 * time.Millisecond})
+	say(progress.Event{Step: "image", Status: progress.Start, Msg: "pull the base image"})
+	say(progress.Event{Step: "image", Status: progress.Info, Msg: "pull the base image", Bytes: &progress.Bytes{Done: 10 << 20, Total: 40 << 20}})
+	r.App.ShowAgent("billing")
+	until(r, "Pull the base image")
+	r.Has("Starting…", "spec resolved", "12 ms")
+	r.Hasnt("an older start's step", "Start billing")
+	r.Shots("page-starting")
+	say(progress.Event{Step: "image", Status: progress.OK, Msg: "base image ready", Elapsed: 3 * time.Second})
+	until(r, "base image ready")
+	r.Hasnt("Pull the base image")
+}
+
+func TestUnreachableHost(t *testing.T) {
+	r := uitest.New(t)
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		c, why := card(m, "etl@devbox"), "link_down"
+		c.State, c.StateReason = state.Unknown, &why
+	})
+	r.Refresh()
+	r.Go("etl@devbox")
+	r.Has("etl runs on devbox: it starts there, and its terminal comes here over ssh. devbox isn't connected right now, so its state isn't known; starting it connects.")
+	r.Shots("page-unreachable")
+}
+
+func TestDaemonNotUp(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("billing")
+	show := func(why, setup string) {
+		m := r.App.Snap.Peek()
+		m.Daemon, m.DaemonStartError, m.DaemonSetup = nil, why, setup
+		r.App.Snap.Set(m)
+		r.Frame()
+	}
+	show("port 7777 is taken", "")
+	r.Has("agentyard's daemon didn't start", "port 7777 is taken")
+	show("", "downloading the VM")
+	r.Has("Setting up this computer first", "downloading the VM")
+}
+
+func TestPendingChanges(t *testing.T) {
+	r := uitest.New(t)
+	stale := true
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		c := card(m, "api")
+		c.Stale, c.Changes = &stale, []string{"model", "egress"}
+	})
+	r.Refresh()
+	r.Go("api")
+	r.Has("Changed since it started:", "model, egress")
+	r.Shots("strip-restart")
+	r.Daemon.Update(func(m *coretest.Mesh) { card(m, "api").NewVM = "its ports changed" })
+	r.Refresh()
+	r.Shots("strip-new-vm")
+	answer(r, 1)
+	r.Click("Restart with a new VM…")
+	if r.Daemon.Called("Restart api") {
+		t.Fatal("restarted without a yes")
+	}
+	answer(r, 0)
+	r.Click("Restart with a new VM…")
+	r.Called("Restart api")
+}
+
+func TestFindBar(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("api")
+	x := r.Showing()
+	r.Press(keys.Find)
+	r.Type("err")
+	r.Settle()
+	x.Options.OnFind(app.TermFind{Query: "err", Active: 2, Count: 5})
+	r.Settle()
+	r.Has("2 of 5")
+	r.Shots("find")
+	r.Key(0, ui.KeyEnter)
+	r.Key(ui.Shift, ui.KeyEnter)
+	r.Settle()
+	if n := len(x.Finds); n < 3 || x.Finds[n-2] != "next" || x.Finds[n-1] != "previous" || x.Finds[n-3] != "err" {
+		t.Errorf("searched %q", x.Finds)
+	}
+	r.Key(0, ui.KeyEscape)
+	r.Settle()
+	r.Hasnt("2 of 5")
+	if x.Finds[len(x.Finds)-1] != "" {
+		t.Error("closing the bar left its matches")
+	}
+	if r.Key(0, ui.KeyA); !x.Got(0, ui.KeyA) {
+		t.Error("the terminal didn't get the keyboard back")
+	}
+	// Another terminal starts with the bar closed.
+	r.Press(keys.Find)
+	r.Go("docs")
+	if _, ok := r.Find("Find in the terminal"); ok {
+		t.Error("the bar followed to another agent")
+	}
+}
+
+func TestConnectionNote(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("api")
+	x := r.Showing()
+	const lost = "Lost the connection to this window. Trying again…"
+	x.Options.OnState(app.TermStatus{State: app.TermRetrying, Why: "connection refused"})
+	r.Settle()
+	r.Hasnt(lost) // most are back at once
+	r.Advance(time.Second)
+	r.Has(lost, "connection refused")
+	r.Shots("lost")
+	r.Click("Try now")
+	if x.Retries != 1 {
+		t.Errorf("%d retries", x.Retries)
+	}
+	x.Options.OnState(app.TermStatus{State: app.TermLive})
+	r.Settle()
+	r.Hasnt(lost)
+	x.Options.OnState(app.TermStatus{State: app.TermEnded})
+	r.Settle()
+	r.Has("This window's connection ended.", "Open it again")
+}
+
+func TestCopyNote(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("api")
+	x := r.Showing()
+	x.Options.OnCopy()
+	r.Settle()
+	r.Has("api copied to the clipboard")
+	r.Shots("copied")
+	r.Advance(4 * time.Second)
+	r.Hasnt("api copied to the clipboard")
+}
+
+func TestPorts(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("infra@devbox")
+	r.Shots("page-open")
+	r.Click("Open infra")
+	r.Click("Ports")
+	r.Has("8080", "python3", "in its sandbox on devbox", "only inside: forward it, or add it to its ports")
+	r.Shots("ports")
+	r.Click("Forward")
+	r.Called("Forward infra@devbox 8080 true")
+	r.Click("Add it to the agent's ports setting: published for good after a restart")
+	r.Has("Port 8080 is added to Ports, under Access")
+	r.Shots("settings-port")
+}
+
+func TestPortWords(t *testing.T) {
+	r := uitest.New(t)
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		ts := m.Tabs["web"]
+		ts.Ports = []wire.Port{
+			{Port: 1, Reach: "forward", Forward: &wire.Forward{Error: "taken"}},
+			{Port: 2, Reach: "forward", Forward: &wire.Forward{Local: 9002, Auto: true}, URL: "http://localhost:9002"},
+			{Port: 3, Address: "10.0.0.1", Reach: "none"},
+		}
+		m.Tabs["web"] = ts
+	})
+	r.Go("web")
+	r.Click("Ports")
+	r.Has("forward failed: taken", "forwarded to localhost:9002, by itself", "bound to 10.0.0.1: a forward can't reach it", "Retry")
+}
+
+func TestMenu(t *testing.T) {
+	r := uitest.New(t)
+	answer(r, 0)
+	r.Choose("infra", "Remove from the mesh…")
+	r.Called("Remove infra@devbox")
+	r.Choose("api", "Stop")
+	r.Called("Stop api")
+	r.Choose("api", "Settings…")
+	if at := r.App.AgentSettings.Peek(); at == nil || at.Agent != "api" {
+		t.Errorf("settings of %+v", at)
+	}
+}
+
+func TestSettingsSave(t *testing.T) {
+	r := uitest.New(t)
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "web"})
+	r.Settle()
+	r.Has("Who it is", "How it takes work", "No isolation")
+	r.Advance(time.Second)
+	r.Shots("settings-agent")
+	for _, x := range []struct{ tab, want string }{{"Isolation & login", "How the agent signs in to its model, whatever its isolation."}, {"Access", "These apply only in a sandbox"},
+		{"Tools & MCP", "MCP servers"}, {"Advanced", "Template setup"}} {
+		r.Click(x.tab)
+		r.Has(x.want)
+		r.Shots("settings-" + strings.Fields(strings.ToLower(x.tab))[0])
+	}
+	r.Click("Save")
+	r.Called("SaveSettings web")
+	if r.App.AgentSettings.Peek() != nil {
+		t.Error("the sheet stayed open")
+	}
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		st := m.Settings["web"]
+		if st.Model != "opus" || st.Isolation != "none" || !slices.Equal(st.Toolchains, []string{"node"}) || st.Auth != "reuse" {
+			t.Errorf("an untouched save wrote %+v", st)
+		}
+	})
+}
+
+func TestSettingsSandboxed(t *testing.T) {
+	r := uitest.New(t)
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		st := m.Settings["docs"]
+		st.Mounts = []core.Mount{{Path: "~/.ssh", At: "/data", Writable: true}}
+		st.SSHKeys, st.SSHHosts = []string{"SHA256:gone"}, []string{"github.com", "example.com"}
+		st.MCP = []core.MCPServer{{Name: "github", Command: []string{"npx", "a b"}, Env: map[string]string{"TOKEN": "x"}}}
+		st.Ports, st.Egress, st.Reads = []string{"8080"}, []string{"github.com"}, []string{"web"}
+		st.Warnings = []string{"its login can't be used in a sandbox"}
+		st.Permissions, st.Allow, st.Toolchains = "allow", []string{"Read"}, []string{"python"}
+		m.Settings["docs"] = st
+		m.SSH.Known = map[string]bool{"github.com": true, "example.com": false}
+	})
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "docs"})
+	r.Settle()
+	r.Advance(time.Second)
+	r.Has("Before it starts", "its login can't be used in a sandbox")
+	r.Click("Access")
+	r.Has("~/.ssh holds credentials", "Writable folders are your own files", "agentyard doesn't know example.com's host key")
+	r.Shots("sandboxed-access")
+	r.Click("Tools & MCP")
+	r.Has("Environment variable", "Allowed tools")
+	r.Shots("sandboxed-tools")
+	r.Click("Advanced")
+	r.Has("Python")
+	r.Shots("sandboxed-advanced")
+	r.Click("Save")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		st := m.Settings["docs"]
+		if len(st.MCP) != 1 || !slices.Equal(st.MCP[0].Command, []string{"npx", "a b"}) || st.MCP[0].Env["TOKEN"] != "x" || len(st.Mounts) != 1 || !st.Mounts[0].Writable {
+			t.Errorf("saved %+v", st)
+		}
+	})
+}
+
+// A machine with no login to reuse makes the user choose one.
+func TestSettingsAsksForLogin(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Width: 1320, Height: 1700})
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		x := m.Machines["devbox"]
+		x.Logins = slices.Clone(x.Logins)
+		for i := range x.Logins {
+			x.Logins[i].Detail = "no login on devbox"
+		}
+		m.Machines["devbox"] = x
+		m.Settings["infra@devbox"] = core.Settings{Host: "devbox"}
+	})
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "infra@devbox"})
+	r.Settle()
+	r.Advance(time.Second)
+	r.Has("Choose how it logs in first.")
+	r.Click("Choose how it logs in first.")
+	r.Has("No login to reuse was found on devbox: choose how this agent logs in.")
+	r.Shots("asks-login")
+	r.Click("API key")
+	r.Has("Say where its API key is kept first.")
+	r.Click("Where the API key is kept")
+	r.Type("env:FAKE_KEY")
+	r.Settle()
+	r.Click("Save")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		if st := m.Settings["infra@devbox"]; st.Auth != "api_key" || st.APIKey != "env:FAKE_KEY" {
+			t.Errorf("saved %+v", st)
+		}
+	})
+}
+
+func TestSettingsErrors(t *testing.T) {
+	r := uitest.New(t)
+	r.Daemon.Fail("SaveSettings", errors.New("mesh.yaml: line 3 is wrong"))
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "web"})
+	r.Settle()
+	r.Click("Save")
+	r.Has("mesh.yaml: line 3 is wrong", "Save")
+	r.App.AgentSettings.Set(nil)
+	r.Settle()
+	r.Daemon.Update(func(m *coretest.Mesh) { m.Settings["etl@devbox"] = core.Settings{Remote: true, Host: "devbox"} })
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "etl@devbox"})
+	r.Settle()
+	r.Has("etl@devbox runs on devbox, which isn't linked now")
+	r.Hasnt("Save")
+	r.App.AgentSettings.Set(nil)
+	r.Settle()
+	r.Daemon.Fail("Settings", errors.New("lead is an orchestrator: change its projects in Peers"))
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "lead"})
+	r.Settle()
+	r.Has("lead is an orchestrator", "Change its projects in Peers.")
+}

@@ -151,7 +151,7 @@ func portsDaemon(t *testing.T, meshText string, vm driver.VM) *Daemon {
 	if err := os.WriteFile(path, []byte(meshText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	stamp, _ := stampOf(path)
+	stamp, _, _ := stampOf(path)
 	m, err := config.LoadMesh(path, "/home/me")
 	if err != nil {
 		t.Fatal(err)

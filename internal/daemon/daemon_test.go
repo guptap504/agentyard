@@ -217,7 +217,7 @@ func fakeDaemonRex(t *testing.T, meshText string, rex *fake.Rex) (*Daemon, strin
 	if err := os.WriteFile(path, []byte(meshText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	stamp, _ := stampOf(path)
+	stamp, _, _ := stampOf(path)
 	m, err := config.LoadMesh(path, "/home/me")
 	if err != nil {
 		t.Fatal(err)
@@ -309,5 +309,43 @@ func TestReloadMesh(t *testing.T) {
 	}
 	if msg := d.shutdownMsg(); msg != "shutting down after agentyard down: every agent is stopped" {
 		t.Errorf("shutdown msg after down = %q", msg)
+	}
+}
+
+// A mesh.yaml that's gone, empty or unreadable for a moment, as while an
+// editor writes it, takes no agent out of the mesh.
+func TestReloadMeshGone(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "backend"), 0o755)
+	one := "projects:\n  backend: { path: " + root + "/backend }\n"
+	d, path := fakeDaemon(t, one)
+	still := func(when string) {
+		t.Helper()
+		d.ReloadConfig()
+		if len(d.Broker.Mesh().Projects) != 1 || !d.Broker.Has("backend") {
+			t.Fatalf("%s: backend is gone", when)
+		}
+	}
+	os.Remove(path)
+	still("removed")
+	os.Mkdir(path, 0o700)
+	still("a folder")
+	if e := d.Info().MeshError; e == "" {
+		t.Error("a folder: no error in status")
+	}
+	os.Remove(path)
+	rewrite(t, path, "")
+	still("empty")
+	rewrite(t, path, one+"# back\n")
+	still("back")
+	if e := d.Info().MeshError; e != "" {
+		t.Errorf("back: %s", e)
+	}
+	os.Remove(path)
+	still("removed again")
+	d.meshGone = time.Now().Add(-goneAfter)
+	d.ReloadConfig()
+	if len(d.Broker.Mesh().Projects) != 0 {
+		t.Error("removed for good: backend is still in the mesh")
 	}
 }

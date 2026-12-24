@@ -151,6 +151,7 @@ type Daemon struct {
 	meshMu     sync.Mutex
 	meshStamp  fileStamp
 	meshErr    string
+	meshGone   time.Time // when it was first seen missing or empty
 	meshLoaded time.Time
 	refreshed  time.Time // the last Broker.Refresh (repo specs)
 
@@ -186,7 +187,7 @@ func Run(ctx context.Context, o Options) error {
 	defer unlock()
 
 	meshFile := config.MeshFile(o.Dir)
-	stamp, _ := stampOf(meshFile)
+	stamp, _, _ := stampOf(meshFile)
 	mesh, err := config.LoadMesh(meshFile, o.UserHome)
 	if err != nil {
 		return err

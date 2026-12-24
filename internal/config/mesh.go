@@ -18,6 +18,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/guptap504/agentyard/internal/atomicfile"
 )
 
 // Mesh is a parsed, validated mesh.yaml.
@@ -107,9 +109,13 @@ type Orchestrator struct {
 	Line        int
 }
 
+// ReadMeshFile reads the mesh.yaml at path, unless it's a folder, a pipe or
+// far too large to be one.
+func ReadMeshFile(path string) ([]byte, error) { return atomicfile.ReadSmall(path, 16<<20) }
+
 // LoadMesh reads and validates a mesh.yaml. A missing file is an empty mesh.
 func LoadMesh(path, home string) (*Mesh, error) {
-	data, err := os.ReadFile(path)
+	data, err := ReadMeshFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return &Mesh{File: AbbrevPath(path, home), Home: home, Dir: meshDir(path), Version: 1, Guardrails: DefaultGuardrails, MaxWorkers: DefaultMaxWorkers, Peers: map[string][]string{}}, nil
 	}

@@ -68,7 +68,7 @@ func lockMeshFile(path string) (func(), error) {
 
 // replaceMesh writes out over path if it still holds was (nil: no file).
 func replaceMesh(path string, was, out []byte) error {
-	now, err := os.ReadFile(path)
+	now, err := ReadMeshFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -81,7 +81,7 @@ func replaceMesh(path string, was, out []byte) error {
 // readMesh reads the mesh file: data to edit (a missing file is an empty
 // mesh), and was, for replaceMesh.
 func readMesh(path string) (data, was []byte, err error) {
-	was, err = os.ReadFile(path)
+	was, err = ReadMeshFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return []byte("version: 1\n"), nil, nil
 	}

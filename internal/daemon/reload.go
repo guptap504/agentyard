@@ -30,16 +30,19 @@ type fileStamp struct {
 	sum     [sha256.Size]byte
 }
 
-func stampOf(path string) (fileStamp, []byte) {
-	data, err := os.ReadFile(path)
+func stampOf(path string) (fileStamp, []byte, error) {
+	data, err := config.ReadMeshFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fileStamp{missing: true}, nil
+		return fileStamp{missing: true}, nil, nil
 	}
-	fi, serr := os.Stat(path)
-	if err != nil || serr != nil {
-		return fileStamp{}, nil
+	if err != nil {
+		return fileStamp{}, nil, err
 	}
-	return fileStamp{mod: fi.ModTime(), size: fi.Size(), sum: sha256.Sum256(data)}, data
+	fi, err := os.Stat(path)
+	if err != nil {
+		return fileStamp{}, nil, err
+	}
+	return fileStamp{mod: fi.ModTime(), size: fi.Size(), sum: sha256.Sum256(data)}, data, nil
 }
 
 // unchanged reports, from a stat only, whether the file is as stamped.
@@ -57,6 +60,10 @@ func (s fileStamp) unchanged(path string) bool {
 const (
 	meshEvery    = 2 * time.Second
 	refreshEvery = 2 * time.Second
+	// A mesh.yaml that's gone or empty is taken at its word after this
+	// long: some editors remove or empty a file before they write it, and
+	// an agent out of the mesh loses its tasks and tabs.
+	goneAfter = 5 * time.Second
 )
 
 // watchMesh reloads mesh.yaml when it changes, until ctx ends.
@@ -89,13 +96,26 @@ func (d *Daemon) ReloadConfig() {
 		}
 		return
 	}
-	stamp, data := stampOf(path)
+	stamp, data, err := stampOf(path)
+	if err != nil {
+		d.badMesh(err)
+		return
+	}
+	if len(bytes.TrimSpace(data)) == 0 && len(d.Broker.Mesh().Names()) > 0 {
+		if d.meshGone.IsZero() {
+			d.meshGone = time.Now()
+			d.log.Warn("mesh.yaml is missing or empty; the daemon keeps running the last good version for now")
+		}
+		if time.Since(d.meshGone) < goneAfter {
+			return
+		}
+	}
+	d.meshGone = time.Time{}
 	if stamp.sum == d.meshStamp.sum && stamp.missing == d.meshStamp.missing {
 		d.meshStamp = stamp // touched, not changed
 		return
 	}
 	var m *config.Mesh
-	var err error
 	if stamp.missing {
 		m, err = config.LoadMesh(path, d.o.UserHome)
 	} else {
@@ -103,10 +123,7 @@ func (d *Daemon) ReloadConfig() {
 	}
 	if err != nil {
 		d.meshStamp = stamp // don't parse the same bad file again
-		if msg := err.Error(); msg != d.meshErr {
-			d.meshErr = msg
-			d.log.Warn("mesh.yaml changed but doesn't load; the daemon keeps running the last good version", "error", msg)
-		}
+		d.badMesh(err)
 		return
 	}
 	d.meshStamp, d.meshErr, d.meshLoaded, d.refreshed = stamp, "", time.Now(), time.Now()
@@ -117,6 +134,14 @@ func (d *Daemon) ReloadConfig() {
 	d.log.Info("mesh.yaml reloaded", "added", ch.Added, "removed", ch.Removed, "stale", ch.Stale, "errors", ch.Errors)
 	if specs, err := spec.ResolveAll(m); err == nil {
 		d.ensureLogins(specs)
+	}
+}
+
+// badMesh notes why mesh.yaml doesn't load now. Callers hold meshMu.
+func (d *Daemon) badMesh(err error) {
+	if msg := err.Error(); msg != d.meshErr {
+		d.meshErr = msg
+		d.log.Warn("mesh.yaml changed but doesn't load; the daemon keeps running the last good version", "error", msg)
 	}
 }
 

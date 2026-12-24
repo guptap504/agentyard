@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -85,7 +84,7 @@ func editPeers(path, home, a, b string, oneWay, add bool) (ch []PeerChange, err 
 }
 
 func editPeersLocked(path, home, a, b string, oneWay, add bool) ([]PeerChange, error) {
-	data, err := os.ReadFile(path)
+	data, err := ReadMeshFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("no mesh yet (%s doesn't exist): agentyard add <path> first", AbbrevPath(path, home))
 	}

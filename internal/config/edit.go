@@ -159,7 +159,7 @@ func addProjectEntry(path, home, name, dir string, e Entry) error {
 		}
 		return insertSectionText(data, "projects", fragment)
 	}
-	data, err := os.ReadFile(path)
+	data, err := ReadMeshFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		data = []byte("version: 1\nprojects:\n")
 		out, ok := projectLine(data, len(data), "  ", name, shown)

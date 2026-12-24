@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
 )
 
@@ -121,4 +122,16 @@ func TestRestoreSaysWhy(t *testing.T) {
 	r.Click("Restore")
 	r.Settle()
 	r.Has("unsaved")
+}
+
+// Home reads what this computer has to isolate agents with, and says when it
+// can't.
+func TestHomeSaysMachineFailed(t *testing.T) {
+	r := rig(t, 1320, 840, nil)
+	r.App.Show(app.View{Kind: app.Peers})
+	r.Settle()
+	r.Daemon.Fail("Machine", errors.New("the disk is on fire"))
+	r.Press(keys.ViewHome)
+	r.Settle()
+	r.Has("couldn't be read: the disk is on fire")
 }

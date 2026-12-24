@@ -43,6 +43,12 @@ func view(a *app.App) {
 				})
 				kit.ErrorBox(func() string { return a.Snap.Get().Error })
 				ui.Show(empty, func() { forms.NewComputer(a, machine) })
+				kit.ErrorBox(func() string {
+					if empty() || machine.Err() == "" { // NewComputer says it itself
+						return ""
+					}
+					return "What isolates agents on " + forms.Here() + " couldn't be read: " + machine.Err()
+				})
 				needYou(a)
 				ui.For(func() []string { return hosts(a.Snap.Get()) }, func(h string) string { return h }, func(h string) { group(a, h) })
 				ui.Show(func() bool {

@@ -136,7 +136,7 @@ func agentItem(mesh core.Snapshot, x core.Agent, here string, choose func(app.Ta
 func words(x core.Agent) string {
 	d := ""
 	if x.Description != nil {
-		d = *x.Description
+		d = kit.Calm(*x.Description)
 	}
 	return strings.Join([]string{x.Name, app.Host(x.Card), string(x.State), string(x.Kind), d}, " ")
 }

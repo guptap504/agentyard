@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/guptap504/agentyard/internal/gitsafe"
 )
 
 // An ephemeral project's workers (PLAN.md §2, spike P10) each
@@ -66,7 +68,7 @@ func CloneWorker(ctx context.Context, dir, dst, branch, base, guest string) (obj
 		// mode), so its git must not commit modes.
 		args = append(args, "-c", "core.filemode=false")
 	}
-	if _, err := git(ctx, dir, nil, append(args, "--", dir, dst)...); err != nil {
+	if _, err := git(ctx, dir, []string{gitsafe.LocalOnly}, append(args, "--", dir, dst)...); err != nil {
 		os.RemoveAll(dst)
 		return "", err
 	}
@@ -149,7 +151,7 @@ func LandBundle(ctx context.Context, dir, bundle, branch string) (string, error)
 	}
 	// The objects come from the worker: check them as a fetch from a
 	// stranger would, and run no maintenance in the user's repo.
-	if _, err := git(ctx, dir, nil, "-c", "transfer.fsckObjects=true", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+	if _, err := git(ctx, dir, []string{gitsafe.LocalOnly}, "-c", "transfer.fsckObjects=true", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
 		"fetch", "-q", "--no-tags", "--no-write-fetch-head", "--", bundle, ref+":"+ref); err != nil {
 		return "", err
 	}

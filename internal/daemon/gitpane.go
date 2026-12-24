@@ -145,7 +145,7 @@ func (d *Daemon) GitDo(ctx context.Context, p control.GitDoParams) (control.GitS
 	case control.GitPull:
 		err = r.Pull(ctx)
 	case control.GitPush:
-		err = r.Push(ctx)
+		err = r.Push(ctx, p.PushTo, p.PushURL)
 	case control.GitUnlock:
 		err = r.Unlock(ctx)
 	default:

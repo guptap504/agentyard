@@ -235,3 +235,27 @@ func TestRestoreFails(t *testing.T) {
 		t.Error("the copy is gone")
 	}
 }
+
+// The agent swaps the file after the offer said that it's as it was, and
+// again once it's restored: neither goes unseen, nor over what's there.
+func TestRestoreSwapped(t *testing.T) {
+	dir := left(t, mine("# mine\n"))
+	r := uitest.New(t, uitest.Options{StateDir: dir})
+	r.Until("the offer", func() bool { return r.HasText("The file is as it was.") })
+	swap := func(text string) {
+		r.Daemon.Update(func(m *coretest.Mesh) { m.Files["web"][readme] = text })
+	}
+	swap("# first swap\n")
+	r.Click("Restore")
+	r.Advance(time.Second)
+	r.Has("README.md changed on disk", "yours: what you'll save")
+	swap("# second swap\n")
+	r.Click("Keep yours")
+	r.Advance(time.Second)
+	if got := disk(r, "web", readme); got != "# second swap\n" {
+		t.Errorf("wrote %q over a change that wasn't shown", got)
+	}
+	if len(kept(t, dir)) != 1 {
+		t.Error("the copy is gone, and nothing was saved")
+	}
+}

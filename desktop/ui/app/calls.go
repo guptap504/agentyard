@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/native"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/crash"
 )
 
@@ -59,11 +60,20 @@ func (a *App) Fail(what string, err error) {
 // takes its place. Types: "error", "warning", "success". Use it for what
 // has no place on screen, not to say that a click worked.
 func (a *App) Toast(t ui.Toast) {
+	// An agent's words may be in it, or git's about its files.
+	t.Title, t.Description = kit.Calm(cut(t.Title, 300)), kit.Calm(cut(t.Description, 2000))
 	if a.ctx == nil {
 		a.toasts = append(a.toasts, t) // until there is a window
 		return
 	}
 	a.ctx.AddToast(t)
+}
+
+func cut(text string, n int) string {
+	if r := []rune(text); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return text
 }
 
 // ToastAsk is Toast with a second button beside its action, for a question

@@ -10,6 +10,7 @@
 package changes
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"path"
@@ -276,21 +277,23 @@ func (r *repo) where() string {
 
 func (r *repo) push() {
 	st := r.status.Value.Peek()
-	to := st.Upstream
-	if to == "" {
-		to = st.Remote + "/" + st.Branch
-	}
+	to := cmp.Or(st.PushTo, st.Upstream, st.Remote+"/"+st.Branch) // a machine's older agentyard has no PushTo
 	address := st.PushURL
 	if address == "" {
 		address = st.Remote
 	}
 	r.a.Confirm(app.Confirm{Title: "Push " + code.Short(st.Branch) + " to " + code.Short(to) + "?",
 		Body:   "To " + code.Short(noLogin(address)) + ", with your own git login " + r.where() + ".",
-		Action: "Push", Run: func() { r.do(control.GitDoParams{Op: control.GitPush}, "Pushed "+code.Short(st.Branch)) }})
+		Action: "Push", Run: func() {
+			r.do(control.GitDoParams{Op: control.GitPush, PushTo: st.PushTo, PushURL: st.PushURL}, "Pushed "+code.Short(st.Branch))
+		}})
 }
 
 // noLogin is a remote's address without the token some have in it.
 func noLogin(raw string) string {
+	if a, b, ok := strings.Cut(raw, " and "); ok { // a remote may have more than one
+		return noLogin(a) + " and " + noLogin(b)
+	}
 	if u, err := url.Parse(raw); err == nil && u.User != nil && u.Scheme != "ssh" {
 		u.User = nil
 		return u.String()

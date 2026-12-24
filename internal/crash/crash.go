@@ -11,8 +11,10 @@ import (
 	"context"
 	"fmt"
 	"runtime/debug"
+	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 // Error is a panic: what it was with, and the stack where it happened.
@@ -31,9 +33,10 @@ func (e *Error) Unwrap() error {
 
 // Line is what a panic was with, in one line of at most 300 characters.
 func Line(v any) string {
-	r := []rune(fmt.Sprint(v)) // which takes a panic of its String
+	text := fmt.Sprint(v) // which takes a panic of its String
+	r := []rune(Plain(text[:min(len(text), 4*301)]))
 	for i, c := range r {
-		if c < ' ' || c == 0x7f {
+		if c == '\n' || c == '\t' {
 			r[i] = ' '
 		}
 	}
@@ -41,6 +44,17 @@ func Line(v any) string {
 		r = append(r[:299], '…')
 	}
 	return string(r)
+}
+
+// Plain is text without what a terminal would act on, or what turns the text
+// around it round: an agent's bytes may be in what a panic was with.
+func Plain(text string) string {
+	return strings.Map(func(c rune) rune {
+		if c != '\n' && c != '\t' && unicode.In(c, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return ' '
+		}
+		return c
+	}, strings.ToValidUTF8(text, "?"))
 }
 
 var handler atomic.Pointer[func(*Error, bool)]

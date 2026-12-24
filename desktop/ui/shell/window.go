@@ -146,9 +146,9 @@ func (h *Host) open() {
 	if h.Quiet {
 		w.ShowInactive()
 	}
-	front := func() { h.a.Core.SetFront(w.IsFocused() && w.IsVisible()) }
-	w.OnFocus(func() { h.a.Core.SetFront(true) })
-	w.OnBlur(func() { h.a.Core.SetFront(false) })
+	front := func() { h.sh.SetFront(w.IsFocused() && w.IsVisible()) }
+	w.OnFocus(func() { h.sh.SetFront(true) })
+	w.OnBlur(func() { h.sh.SetFront(false) })
 	w.OnHide(front)
 	w.OnMinimize(front)
 	if runtime.GOOS != "darwin" { // closing it quits
@@ -160,7 +160,7 @@ func (h *Host) open() {
 	}
 	w.OnClosed(func() {
 		h.win.CompareAndSwap(w, nil)
-		h.a.Core.SetFront(false)
+		h.sh.SetFront(false)
 	})
 }
 

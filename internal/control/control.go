@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/guptap504/agentyard/internal/accept"
 	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/sshagent"
 	"io"
@@ -481,7 +482,7 @@ type Daemon interface {
 func Serve(ctx context.Context, ln net.Listener, d Daemon) {
 	go func() { <-ctx.Done(); ln.Close() }()
 	for {
-		c, err := ln.Accept()
+		c, err := accept.Next(ln)
 		if err != nil {
 			return
 		}

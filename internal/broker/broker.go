@@ -255,6 +255,7 @@ func New(cfg Config) (*Broker, error) {
 		}
 		a := &agent{addr: s.Address(), spec: s, m: state.New(), tabs: map[string]string{}}
 		a.setWant(s, b.wantOf(s))
+		a.specErr = s.RepoErr
 		a.okRepo = &repoOK{Layer: s.Repo} // until Start loads the approved one
 		b.agents[s.Address()] = a
 	}

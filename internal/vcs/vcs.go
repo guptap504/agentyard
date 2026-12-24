@@ -39,7 +39,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/guptap504/agentyard/internal/gitenv"
 	"github.com/guptap504/agentyard/internal/gitsafe"
+	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/projectfs"
 )
 
@@ -75,6 +77,8 @@ type Status struct {
 	// resolves it (the repo's url.insteadOf included).
 	Remote  string `json:"remote,omitempty"`
 	PushURL string `json:"push_url,omitempty"`
+	// PushTo is the branch there that a push writes: remote/branch.
+	PushTo string `json:"push_to,omitempty"`
 	// Op is a git operation left in progress: merge, rebase, cherry-pick,
 	// revert or bisect.
 	Op        string   `json:"op,omitempty"`
@@ -200,7 +204,7 @@ func (r *Repo) Status(ctx context.Context) (Status, error) {
 	}
 	st := Status{Repo: true}
 	out, err := r.gitOut(ctx, trustedFilters(ctx), []string{"GIT_OPTIONAL_LOCKS=0"},
-		"--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--", ".")
+		"--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--ignore-submodules=dirty", "--", ".")
 	if err != nil {
 		return Status{}, err
 	}
@@ -225,7 +229,11 @@ func (r *Repo) Status(ctx context.Context) (Status, error) {
 	}
 	st.Remote = r.pushRemote(ctx, st.Branch)
 	if st.Remote != "" {
-		st.PushURL, _ = r.git(ctx, nil, "remote", "get-url", "--push", st.Remote)
+		st.PushURL, _ = r.git(ctx, nil, "remote", "get-url", "--push", "--all", st.Remote)
+		st.PushURL = strings.ReplaceAll(st.PushURL, "\n", " and ") // a push goes to each
+		if st.Branch != "" {
+			st.PushTo = st.Remote + "/" + r.pushBranch(ctx, st)
+		}
 	}
 	return st, nil
 }
@@ -468,22 +476,19 @@ func (r *Repo) write(ctx context.Context, timeout time.Duration, f func(ctx cont
 // yours doesn't: gitsafe turns them off, so a file one applies to would
 // be stored or written raw.
 func (r *Repo) untrustedFilters(ctx context.Context) map[string]bool {
-	re := `^filter\..+\.(clean|smudge|process)$`
-	names := func(args []string) map[string]bool {
+	names := func(yours bool) map[string]bool {
 		m := map[string]bool{}
-		for i := 1; i < len(args); i += 2 {
-			k, _, _ := strings.Cut(args[i], "=")
-			m[k[len("filter."):strings.LastIndex(k, ".")]] = true
+		ks, _ := gitsafe.Keys(ctx, r.dir, yours) // a config git can't read fails the write too
+		for _, k := range ks {
+			if k.Section == "filter" && k.Sub != "" && slices.Contains([]string{"clean", "smudge", "process"}, k.Name) {
+				m[k.Sub] = true
+			}
 		}
 		return m
 	}
-	trusted := names(gitsafe.Trusted(ctx, re))
-	out, _ := r.git(ctx, nil, "config", "--name-only", "--get-regexp", re)
-	bad := map[string]bool{}
-	for k := range strings.FieldsSeq(out) {
-		if n := k[len("filter."):strings.LastIndex(k, ".")]; !trusted[n] {
-			bad[n] = true
-		}
+	bad := names(false)
+	for n := range names(true) {
+		delete(bad, n)
 	}
 	return bad
 }
@@ -531,8 +536,31 @@ func (r *Repo) Stage(ctx context.Context, paths []string) error {
 		if err := r.refuseFiltered(ctx, ps); err != nil {
 			return err
 		}
-		_, err := r.git(ctx, trustedFilters(ctx), append([]string{"add", "-A", "--"}, ps...)...)
-		return err
+		// git add runs git status in a submodule, with that one's config,
+		// which nobody read; update-index only takes its HEAD. Folders are
+		// add's all the same: update-index takes files.
+		var files, dirs []string
+		for _, p := range ps {
+			full := filepath.Join(r.dir, filepath.FromSlash(p))
+			if fi, err := os.Lstat(full); err == nil && fi.IsDir() {
+				if _, err := os.Lstat(filepath.Join(full, ".git")); err != nil {
+					dirs = append(dirs, p)
+					continue
+				}
+			}
+			files = append(files, p)
+		}
+		mine := trustedFilters(ctx)
+		if len(files) > 0 {
+			if _, err := r.git(ctx, mine, append([]string{"update-index", "--add", "--remove", "--replace", "--"}, files...)...); err != nil {
+				return err
+			}
+		}
+		if len(dirs) > 0 {
+			_, err := r.git(ctx, mine, append([]string{"add", "-A", "--"}, dirs...)...)
+			return err
+		}
+		return nil
 	})
 }
 
@@ -670,19 +698,31 @@ func (r *Repo) Switch(ctx context.Context, branch string, create bool) error {
 	})
 }
 
-// connectKeys are config keys that decide where fetch, pull and push
-// connect and with what: set by the repo itself, your login could go
-// where it says (a proxy, a rewritten URL, a helper of its own).
-const connectKeys = `^(http\..*|https\..*|credential\..*|url\..*|protocol\..*|core\.(sshcommand|askpass|gitproxy)|remote\..*\.(uploadpack|receivepack|vcs|proxy|proxyauthmethod))$`
+// connects says whether a config key decides where fetch, pull and push
+// connect and with what: set by the repo itself, your login could go where
+// it says (a proxy, a rewritten URL, a helper of its own).
+func connects(k gitsafe.Key) bool {
+	switch k.Section {
+	case "http", "https", "credential", "url", "protocol":
+		return true
+	case "core":
+		return slices.Contains([]string{"sshcommand", "askpass", "gitproxy"}, k.Name)
+	case "remote":
+		return slices.Contains([]string{"uploadpack", "receivepack", "vcs", "proxy", "proxyauthmethod"}, k.Name)
+	}
+	return false
+}
 
 // refuseConnect refuses sync when the repo's own config (not yours) sets
-// a connectKeys key.
+// such a key.
 func (r *Repo) refuseConnect(ctx context.Context) error {
-	out, _ := r.git(ctx, nil, "config", "--show-scope", "--name-only", "--get-regexp", connectKeys)
-	for line := range strings.SplitSeq(out, "\n") {
-		scope, key, ok := strings.Cut(line, "\t")
-		if ok && (scope == "local" || scope == "worktree") {
-			return fmt.Errorf("the repo's own config sets %s, which decides where git connects, so agentyard won't use your login with it: sync from a terminal there", key)
+	ks, err := gitsafe.Keys(ctx, r.dir, false)
+	if err != nil {
+		return friendly(err)
+	}
+	for _, k := range ks {
+		if connects(k) {
+			return fmt.Errorf("the repo's own config sets %s, which decides where git connects, so agentyard won't use your login with it: sync from a terminal there", k.Full)
 		}
 	}
 	return nil
@@ -699,7 +739,7 @@ func (r *Repo) Fetch(ctx context.Context) error {
 		if err := r.refuseConnect(ctx); err != nil {
 			return err
 		}
-		_, err := r.git(ctx, yourLogin(ctx), "fetch", "--quiet")
+		_, err := r.gitOut(ctx, yourLogin(ctx), []string{gitsafe.Sync}, "fetch", "--quiet")
 		return err
 	})
 }
@@ -714,14 +754,35 @@ func (r *Repo) Pull(ctx context.Context) error {
 		if err := r.refuseFilteredRepo(ctx); err != nil {
 			return err
 		}
-		_, err := r.git(ctx, yourLogin(ctx), "pull", "--quiet", "--no-edit")
+		_, err := r.gitOut(ctx, yourLogin(ctx), []string{gitsafe.Sync}, "pull", "--quiet", "--no-edit")
 		return err
 	})
 }
 
-// Push pushes the branch, setting its upstream on remote when it has
-// none, with your login.
-func (r *Repo) Push(ctx context.Context) error {
+// pushBranch is the branch of st.Remote that a push writes: the one of the
+// same name, as git's push.default simple and current have it, or the
+// upstream when your own config says so.
+func (r *Repo) pushBranch(ctx context.Context, st Status) string {
+	mode := gitsafe.Trusted(ctx, `^push\.default$`)
+	if len(mode) > 0 && (strings.HasSuffix(mode[len(mode)-1], "=upstream") || strings.HasSuffix(mode[len(mode)-1], "=tracking")) {
+		from, _ := r.git(ctx, nil, "config", "--get", "branch."+st.Branch+".remote")
+		merge, _ := r.git(ctx, nil, "config", "--get", "branch."+st.Branch+".merge")
+		if b, ok := strings.CutPrefix(merge, "refs/heads/"); ok && from == st.Remote {
+			return b
+		}
+	}
+	return st.Branch
+}
+
+// ErrPushChanged: where a push goes isn't where the user was told.
+var ErrPushChanged = errors.New("where it would push to changed since you were asked, so nothing was pushed: look again")
+
+// Push pushes the branch, setting its upstream on remote when it has none,
+// with your login. It pushes that branch alone, to PushTo: the repo's config
+// could have a plain git push write or delete others (remote.*.push, mirror).
+// to and url are the status' PushTo and PushURL that the user agreed to, ""
+// when nobody was asked: the agent may have changed them since.
+func (r *Repo) Push(ctx context.Context, to, url string) error {
 	return r.write(ctx, 3*time.Minute, func(ctx context.Context) error {
 		if err := r.refuseConnect(ctx); err != nil {
 			return err
@@ -730,19 +791,35 @@ func (r *Repo) Push(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if st.Branch == "" {
+		switch {
+		case st.Branch == "":
 			return errors.New("HEAD isn't on a branch: switch to one to push it")
+		case st.Remote == "":
+			return errors.New("the repo has no remote to push to")
+		case strings.HasPrefix(st.Remote, "-"):
+			return fmt.Errorf("%q isn't a remote's name", st.Remote)
+		case to != "" && to != st.PushTo || url != "" && url != st.PushURL:
+			return ErrPushChanged
 		}
-		args := []string{"push", "--quiet", "--no-verify"}
-		if st.Upstream == "" {
-			if st.Remote == "" {
-				return errors.New("the repo has no remote to push to")
-			}
-			args = append(args, "-u", st.Remote, "HEAD:refs/heads/"+st.Branch)
+		dest := "refs/heads/" + strings.TrimPrefix(st.PushTo, st.Remote+"/")
+		if _, err = r.gitOut(ctx, yourLogin(ctx), []string{gitsafe.Sync}, "push", "--quiet", "--no-verify", st.Remote, "refs/heads/"+st.Branch+":"+dest); err != nil || st.Upstream != "" {
+			return err
 		}
-		_, err = r.git(ctx, yourLogin(ctx), args...)
-		return err
+		return r.setUpstream(ctx, st.Branch, st.Remote)
 	})
+}
+
+// setUpstream is push -u's last step, in the repo's own config: the git that
+// pushed saw a copy (gitsafe). git config runs nothing.
+func (r *Repo) setUpstream(ctx context.Context, branch, remote string) error {
+	for _, kv := range [][2]string{{"remote", remote}, {"merge", "refs/heads/" + branch}} {
+		cmd := proc.CommandContext(ctx, "git", "-C", r.dir, "config", "--local", "--replace-all", "branch."+branch+"."+kv[0], kv[1])
+		cmd.Env = gitenv.Environ()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("pushed, but its upstream isn't set: %s", firstLine(string(out)))
+		}
+	}
+	return nil
 }
 
 // Unlock removes the repo's index.lock, left by a git that crashed. Only

@@ -246,7 +246,8 @@ func (s *Scene) Sanitize() []string {
 		return false
 	})
 	for _, e := range s.Elements {
-		if l := e.str("link"); l != "" && !safeLink(l) {
+		l, isText := e["link"].(string)
+		if e["link"] != nil && (!isText || l != "" && !safeLink(l)) {
 			e["link"] = nil
 			notes = append(notes, "a link on "+e.ID())
 		}

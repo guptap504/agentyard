@@ -249,7 +249,7 @@ func (f *FS) List(rel string) (List, error) {
 		return List{}, err
 	}
 	defer root.Close()
-	d, err := root.Open(real)
+	d, err := root.OpenFile(real, os.O_RDONLY|nonblock, 0)
 	if err != nil {
 		return List{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
 	}
@@ -340,7 +340,7 @@ func (f *FS) Read(rel string) (File, error) {
 		return File{}, err
 	}
 	defer root.Close()
-	fh, err := root.Open(real)
+	fh, err := root.OpenFile(real, os.O_RDONLY|nonblock, 0) // an agent's named pipe isn't waited for
 	if err != nil {
 		return File{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
 	}

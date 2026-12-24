@@ -319,7 +319,7 @@ func (v *view) steps(all func() []progress.Event, live func() bool) {
 			ui.Column().Role(ui.RoleListItem).Style(kit.Wide, s.Gap(4)).Children(func() {
 				ui.Row().Style(kit.Wide, s.Align(s.Start), s.Gap(8), kit.Mono).Children(func() {
 					ui.Text(mark).Style(s.Width(12), s.NoShrink(true), s.TextAlign(s.Center), look)
-					ui.Text(l.Msg).Style(kit.Grow, words).Selectable()
+					ui.Text(kit.Calm(l.Msg)).Style(kit.Grow, words).Selectable()
 					if l.Elapsed > 0 {
 						ui.Text(took(l.Elapsed)).Style(kit.Muted, s.NoShrink(true), s.SingleLine(true))
 					}

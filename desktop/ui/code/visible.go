@@ -16,21 +16,9 @@ import (
 // it is.
 
 // hidden says that a character doesn't show by itself, or changes how others
-// do. Tabs and line ends aren't.
+// do. Those that emoji are made with aren't: files are full of them.
 func hidden(r rune) bool {
-	switch {
-	case r == '\t' || r == '\n' || r == '\r':
-		return false
-	case r < 0x20, r >= 0x7f && r <= 0x9f:
-		return true
-	case r < 0xad:
-		return false
-	}
-	switch r {
-	case 0xad, 0x61c, 0x180e, 0x200b, 0x200e, 0x200f, 0x2028, 0x2029, 0x3164, 0xfeff, 0xffa0:
-		return true
-	}
-	return r >= 0x202a && r <= 0x202e || r >= 0x2060 && r <= 0x206f || r >= 0xfff9 && r <= 0xfffc || r >= 0xe0000 && r <= 0xe007f
+	return r >= 0x7f && r != '\u200d' && r != '\ufe0e' && r != '\ufe0f' && kit.Hidden(r) || r < 0x20 && kit.Hidden(r)
 }
 
 func shown(r rune) string { return fmt.Sprintf("[U+%04X]", r) }

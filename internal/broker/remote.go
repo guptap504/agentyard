@@ -359,6 +359,9 @@ func (b *Broker) RemoteTask(from string, rt RemoteTask) (id, status string, err 
 	case strings.TrimSpace(rt.Message) == "":
 		return refuse("empty", "the message is empty")
 	}
+	if why := b.noRoom(sender, len(rt.Message)); why != "" {
+		return refuse("room", "refused: %s", why)
+	}
 	g := b.mesh().Guardrails
 	count := max(b.traces[rt.Trace], rt.TraceTasks-1)
 	switch {

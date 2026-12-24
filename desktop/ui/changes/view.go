@@ -1,6 +1,7 @@
 package changes
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"slices"
@@ -239,10 +240,8 @@ func (r *repo) head() {
 			switch {
 			case st.Remote == "":
 				return "Push: the repo has no remote"
-			case st.Upstream != "":
-				return "Push to " + code.Name(st.Upstream)
 			}
-			return "Push to " + code.Name(st.Remote)
+			return "Push to " + code.Name(cmp.Or(st.PushTo, st.Upstream, st.Remote))
 		}, r.push)
 	})
 }

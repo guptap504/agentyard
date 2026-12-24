@@ -191,7 +191,9 @@
             "--name",
             "agentyard-build-d96ec92137f0",
             "--smolfile",
-            "$HOME/.agentyard/templates/build/d96ec92137f0/Smolfile"
+            "$HOME/.agentyard/templates/build/d96ec92137f0/Smolfile",
+            "--mem",
+            "4096"
           ]
         },
         {
@@ -275,6 +277,8 @@
                 "root",
                 "-v",
                 "$HOME/.agentyard/layers/.fill-claude-2.1.351-arm64-b122f105:/out",
+                "--mem",
+                "4096",
                 "-v",
                 "$HOME/.agentyard/layers:/opt/layers:ro",
                 "--allow-host",

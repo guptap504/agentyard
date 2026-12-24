@@ -187,8 +187,24 @@ const LayerVMPrefix = "agentyard-layer-"
 // names can't hold dots, so the version's become dashes.
 func LayerVMName(key string) string { return LayerVMPrefix + strings.ReplaceAll(key, ".", "-") }
 
+// minBuildMemory (MiB) is the least a template or layer is built with: an
+// agent may run in less than installing its tools takes.
+const minBuildMemory = 1024
+
+// buildMemory is the create flags for a build machine's memory: the
+// agent's own when its spec sets one, so its build takes no more of the
+// host than it will (none: smolvm's default). It isn't in the template's
+// hash.
+func buildMemory(s *Spec) []string {
+	mem := cmp.Or(s.Resources.Memory, DefaultMemory)
+	if mem <= 0 {
+		return nil
+	}
+	return []string{"--mem", fmt.Sprint(max(mem, minBuildMemory))}
+}
+
 // layerPlans plans the fills of ls from the template at tpl.
-func layerPlans(home, prefix, tpl string, ls []toollayer.Layer) []LayerPlan {
+func layerPlans(home, prefix, tpl string, mem []string, ls []toollayer.Layer) []LayerPlan {
 	dir := filepath.Join(home, toollayer.Dir)
 	byRef := map[string]toollayer.Layer{}
 	for _, l := range ls {
@@ -203,6 +219,7 @@ func layerPlans(home, prefix, tpl string, ls []toollayer.Layer) []LayerPlan {
 		vm := prefix + LayerVMName(l.Key())
 		staging := filepath.Join(dir, ".fill-"+l.Key())
 		create := []string{"smolvm", "machine", "create", "--name", vm, "--from", tpl, "-u", "root", "-v", staging + ":/out"}
+		create = append(create, mem...)
 		if !l.Fixed {
 			// A fixed layer installs at its own /opt/layers path.
 			create = append(create, "-v", dir+":"+toollayer.Mount+":ro")
@@ -317,6 +334,9 @@ type Credential struct {
 	// Warn is what the start warns about this binding: in a VM, that
 	// smolvm can't keep it to Paths.
 	Warn string `json:"warn,omitempty"`
+	// Answered: the daemon answers the harness's requests on the VM's
+	// loopback with it (harness.Credential.Answered).
+	Answered bool `json:"answered,omitempty"`
 }
 
 // HeaderFile is where a Header credential's header value is kept, beside
@@ -404,7 +424,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 			{Path: filepath.Join(buildDir, "init.sh"), Purpose: initPurpose(s), Content: initSh},
 		},
 		Build: []Cmd{
-			{Argv: []string{"smolvm", "machine", "create", "--name", buildVM, "--smolfile", filepath.Join(buildDir, "Smolfile")}},
+			{Argv: append([]string{"smolvm", "machine", "create", "--name", buildVM, "--smolfile", filepath.Join(buildDir, "Smolfile")}, buildMemory(s)...)},
 			{Argv: []string{"smolvm", "machine", "start", "--name", buildVM}},
 			{Argv: []string{"smolvm", "machine", "stop", "--name", buildVM}},
 			// Closed by default: a pack carries its build VM's egress policy
@@ -422,7 +442,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.Template.Layers = layerPlans(env.Dir, s.VMPrefix, tplPath, tools)
+	p.Template.Layers = layerPlans(env.Dir, s.VMPrefix, tplPath, buildMemory(s), tools)
 
 	// 2. The harness's config (§6 credentials: reuse the host login
 	// unless mesh.yaml names a key).

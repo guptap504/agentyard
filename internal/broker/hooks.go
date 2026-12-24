@@ -58,6 +58,12 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 		if e.Subagent { // subagent events never change the main session
 			continue
 		}
+		switch {
+		case e.Kind == hn.PromptSubmitted || e.Kind == hn.SessionStart:
+			a.harnessErr = ""
+		case e.Error != "" && e.Kind != hn.ToolEnd: // a tool's failure is the model's to deal with
+			a.harnessErr = oneLine(clean(e.Error), 300)
+		}
 		switch e.Kind {
 		case hn.PromptSubmitted:
 			b.confirmed(a, e.Prompt)

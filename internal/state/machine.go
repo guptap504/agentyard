@@ -138,6 +138,7 @@ type Machine struct {
 	lastEvent string
 	bg        int
 	sessionID string
+	failedAt  time.Time // the turn's last word is a failed model request
 
 	osc       State // mapped OSC class; "" when there is no record
 	oscSince  time.Time
@@ -198,8 +199,16 @@ func (m *Machine) applyEvent(e harness.Event, at time.Time) {
 	m.seenHook, m.phase, m.exited = true, "", false
 	m.lastEvent = e.Name
 
+	if e.Kind == harness.RequestFailed && m.hook != Working {
+		return // no turn is on: a request beside one
+	}
+	if e.Kind != harness.Other {
+		m.failedAt = time.Time{}
+	}
 	next := State("")
 	switch e.Kind {
+	case harness.RequestFailed:
+		m.failedAt = at // it may ask again; idle now is a failed turn
 	case harness.SessionStart:
 		if e.SessionID != "" {
 			m.sessionID = e.SessionID // changes on /clear
@@ -331,7 +340,11 @@ func (m *Machine) StartLate(now time.Time) bool {
 //     dialog fires no hook); or the hook says blocked and OSC says working →
 //     working (after an approval no hook fires until the tool finishes);
 //     or the hooks say blocked while the status still says working, as
-//     Claude's does for about 6 s after a prompt opens → blocked.
+//     Claude's does for about 6 s after a prompt opens → blocked; or the
+//     status says error, the newest word there is → error (Copilot's turn
+//     that its service refused fires no hook that ends it).
+//     Also → error: the turn's last word is a failed model request and
+//     the status went idle (Codex fires no hook when it gives a turn up).
 //  9. Any other disagreement → unknown (hold).
 func (m *Machine) State(now time.Time) State {
 	s, _ := m.eval(now)
@@ -380,6 +393,9 @@ func (m *Machine) combine(now time.Time) State {
 		return s
 	}
 	oscNewer := m.oscSince.After(m.hookSince)
+	if !m.failedAt.IsZero() && h == Working && o == Idle && (m.oscSince.After(m.failedAt) || now.Sub(m.failedAt) >= SettleWindow) {
+		return Error // its last request failed, and it stopped asking
+	}
 	if now.Sub(m.lastChange()) < SettleWindow {
 		if oscNewer {
 			return o
@@ -392,6 +408,8 @@ func (m *Machine) combine(now time.Time) State {
 			return Idle
 		case h == Blocked && o == Working:
 			return Working
+		case o == Error:
+			return Error
 		}
 	}
 	if m.oscBlocks && o == Blocked && (h == Working || h == Waiting || h == Idle) && !m.hookSince.After(m.oscSince) {

@@ -497,6 +497,9 @@ func (b *Broker) publish() {
 	now := b.clk.Now()
 	for _, a := range b.agentList() {
 		l := b.liveOf(a, now)
+		if b.turnFailed(a, l, now) {
+			l = b.liveOf(a, now) // its task closed
+		}
 		starting := a.ready != nil || a.spawning // its start reports these changes
 		if a.ready != nil {
 			task := ""
@@ -547,6 +550,9 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 		case st == state.Error && why == state.ReasonStartTimeout:
 			startErr = "no SessionStart; its window shows: " + a.launchErr
 		}
+	}
+	if st == state.Error && why == state.ReasonNone && startErr == "" {
+		startErr = a.harnessErr
 	}
 	l := registry.Live{State: st, StateReason: why, Inbox: a.inbox(), StartError: startErr}
 	if stale, known := a.stale(); st != state.Stopped && known {

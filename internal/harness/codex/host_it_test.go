@@ -119,6 +119,8 @@ func TestITCodexHost(t *testing.T) {
 	}
 	mm := mockmodel.New(mockmodel.Script{
 		Turns: []mockmodel.Turn{
+			// A quota answer: over the WebSocket Codex doesn't ask again.
+			mockmodel.Turn{Status: 429, Text: "You have hit the mock usage limit"}.On("refuse-please"),
 			mockmodel.Say("pong one").On("ping-one"),
 			mockmodel.Call("a2a_reply", map[string]any{"task_id": "t-1", "summary": "done from codex"}).On("task-please"),
 			mockmodel.Say("replied").On("task-please"),
@@ -350,6 +352,29 @@ peers:
 	}
 	waitState(state.Idle, 60*time.Second)
 
+	// 3b. A task whose turn the service refuses fails, and says why.
+	seen = nil
+	if tk := call(lead, wire.MethodSendTask, wire.SendTaskParams{Peer: name, Message: "refuse-please", Wait: &no}); tk.TaskID != "t-2" {
+		t.Fatalf("send_task = %+v", tk)
+	}
+	deadline = time.Now().Add(120 * time.Second)
+	for {
+		tk := call(lead, wire.MethodGetTask, wire.TaskIDParams{TaskID: "t-2"})
+		if tk.Status == wire.TaskFailed {
+			t.Logf("refused: %+v", tk)
+			if !strings.Contains(tk.Error, "429") {
+				t.Errorf("t-2 doesn't say why: %+v", tk)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			dump()
+			t.Fatalf("t-2 %+v (states %v); screen:\n%s", tk, seen, screen())
+		}
+		live()
+		time.Sleep(250 * time.Millisecond)
+	}
+
 	// 4. An a2a tool call reaches the broker, and its result the model.
 	typeIn("peers-please")
 	r := modelSaw("a2a_list_peers' result", 60*time.Second, func(r mockmodel.Request) bool {
@@ -372,7 +397,7 @@ peers:
 		time.Sleep(time.Second)
 	}
 	var task string
-	for _, tk := range []string{"t-2", "t-3"} {
+	for _, tk := range []string{"t-3", "t-4"} {
 		if g := call(lead, wire.MethodGetTask, wire.TaskIDParams{TaskID: tk}); g.TaskID != "" && g.Status != wire.TaskCompleted {
 			task = tk
 		}

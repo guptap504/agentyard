@@ -453,6 +453,9 @@ type Credential struct {
 	// (<Token>.<Account>), so agents on one machine may each reuse a
 	// different one. "": the harness's one host login.
 	Account string
+	// Answered, in a VM: the daemon answers the harness's GuestAnswers
+	// with it.
+	Answered bool
 }
 
 // --- Render ---
@@ -583,11 +586,25 @@ type Auth struct {
 	// agents it serves (a dev container, gVisor, none), so the harness's
 	// credential never goes there as it is.
 	Answers []Answer
+	// GuestAnswers are the requests the daemon answers for an agent in a
+	// VM, whose traffic smolvm carries, not the swap proxy: the harness is
+	// pointed at GuestAnswerURL, on the VM's own loopback, and the daemon's
+	// relay into the VM brings them here. Served only to a VM whose agent
+	// has a credential marked Answered, with that credential; Host is
+	// what the harness would have asked. Anything else there is refused.
+	GuestAnswers []Answer
 	// Endpoint checks an API endpoint auth.<harness>.endpoint names (a
 	// plan's own, where the harness can't look it up itself); nil: the
 	// harness takes none.
 	Endpoint func(url string) error
 }
+
+// GuestAnswerAddr is where a VM's relay listens, on the VM's loopback, for
+// what the daemon answers (Auth.GuestAnswers); GuestAnswerURL is its URL.
+const (
+	GuestAnswerAddr = "127.0.0.1:47392"
+	GuestAnswerURL  = "http://" + GuestAnswerAddr
+)
 
 // Answer is one host and path (and everything under it) the swap proxy
 // answers itself, for requests carrying a placeholder of this harness's
@@ -781,6 +798,10 @@ const (
 	Interrupted EventKind = "interrupted"
 	SessionEnd  EventKind = "session_end"
 	Error       EventKind = "error" // the turn failed
+	// RequestFailed: a request to the model failed (Error says why), and
+	// the harness may ask again. For one that says nothing when it gives
+	// up: idle after it, with no other event, is a failed turn.
+	RequestFailed EventKind = "request_failed"
 	// Other changes no state, but proves the harness is running.
 	Other EventKind = "other"
 )
@@ -858,7 +879,7 @@ type Status struct {
 	BlocksAlone bool
 	// StartFlash: while it starts, its blocked status counts only if no
 	// other status follows within this long (agy 1.6 shows blocked/auth
-	// for a few milliseconds before idle at every start).
+	// before idle at every start, for as long as its login takes).
 	StartFlash time.Duration
 	// StartTimeout is how long it may take from launch to SessionStart
 	// before its start is reported late (0: state.StartTimeout). A late

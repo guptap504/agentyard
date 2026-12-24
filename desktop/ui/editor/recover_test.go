@@ -282,7 +282,7 @@ func TestRestoreTwice(t *testing.T) {
 // damaged copy is told of.
 func TestRestoreUnreadable(t *testing.T) {
 	dir := left(t, mine("# mine\n"))
-	if err := os.WriteFile(filepath.Join(dir, "recovery", "cut.json"), []byte(`{"agent":"web","path":"x","text":"QUJD`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "recovery", strings.Repeat("C", 26)+".json"), []byte(`{"agent":"web","path":"x","text":"QUJD`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r := uitest.New(t, uitest.Options{StateDir: dir, Before: func(r *uitest.Rig) {
@@ -296,12 +296,14 @@ func TestRestoreUnreadable(t *testing.T) {
 // The warning that there's no safety copy goes once there is one.
 func TestNoCopyWarningGoes(t *testing.T) {
 	dir := t.TempDir()
-	// A file where the folder goes: nothing can be written.
+	r := open(t, uitest.Options{StateDir: dir}, readme)
+	// A file where the folder goes: nothing can be written. (One there as the
+	// app starts is moved aside.)
 	at := filepath.Join(dir, "recovery")
+	_ = os.Remove(at)
 	if err := os.WriteFile(at, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r := open(t, uitest.Options{StateDir: dir}, readme)
 	warned := func() bool { return r.HasText("have no safety copy") }
 	r.Type("a")
 	r.Until("the warning", warned)

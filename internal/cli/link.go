@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 
+	"github.com/guptap504/agentyard/internal/daemon"
 	"github.com/guptap504/agentyard/internal/link"
 )
 
@@ -30,6 +32,9 @@ func runLink(ctx context.Context, args []string, env Env) (int, error) {
 	var start func(context.Context) error
 	if *autostart && env.StartDaemon != nil {
 		start = func(ctx context.Context) error {
+			if daemon.WasStopped(dir) {
+				return errors.New("agentyard was stopped on that machine (agentyard down, or Stop in its app): agentyard daemon restart there, or opening its app, starts it")
+			}
 			if *home != "" {
 				os.Setenv("AGENTYARD_HOME", dir) // the daemon it spawns reads it
 			}

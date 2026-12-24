@@ -203,6 +203,16 @@ func (sh *Shell) agent(addr string) {
 		}
 		return x.Address
 	}))
+	// ⌘↓, the launcher and a notification may show one that's out of sight.
+	ui.Watch(func() bool { return a.View.Get() == (app.View{Kind: app.Agent, Agent: addr}) }, func(on, _ bool) {
+		if on {
+			ui.AfterFrame(func() {
+				if row.Valid() {
+					row.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
+				}
+			})
+		}
+	})
 }
 
 // foot is what the app itself has to say, under the features' parts: a

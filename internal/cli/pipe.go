@@ -6,10 +6,23 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/npipe"
 )
+
+// dialSocket connects to a Unix socket's path, a Windows named pipe
+// (npipe://…) or a TCP server (host:port).
+func dialSocket(ctx context.Context, addr string) (net.Conn, error) {
+	switch p, isPipe := npipe.Path(addr); {
+	case isPipe:
+		return npipe.Dial(ctx, p)
+	case filepath.IsAbs(addr) || strings.HasPrefix(addr, "/"):
+		return (&net.Dialer{}).DialContext(ctx, "unix", addr)
+	}
+	return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+}
 
 // runPipe is `agentyard pipe <socket>`: this process's stdin and stdout
 // as one connection to a unix socket here (or a Windows named pipe,
@@ -20,16 +33,7 @@ func runPipe(ctx context.Context, args []string) error {
 	if len(args) != 1 || args[0] == "" {
 		return usagef("usage: agentyard pipe <socket>\n\nAnother machine's app runs it over ssh; you don't run it yourself.")
 	}
-	var c net.Conn
-	var err error
-	switch p, isPipe := npipe.Path(args[0]); {
-	case isPipe:
-		c, err = npipe.Dial(ctx, p)
-	case strings.HasPrefix(args[0], "/"):
-		c, err = (&net.Dialer{}).DialContext(ctx, "unix", args[0])
-	default:
-		c, err = (&net.Dialer{}).DialContext(ctx, "tcp", args[0])
-	}
+	c, err := dialSocket(ctx, args[0])
 	if err != nil {
 		return err
 	}

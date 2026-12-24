@@ -109,6 +109,9 @@ func (c *Core) PlanAdd(req AddRequest) (AddPlan, error) {
 	}
 	tok := "p" + strconv.FormatInt(c.next.Add(1), 10)
 	c.mu.Lock()
+	if len(c.plans) > 50 { // looked at and left
+		clear(c.plans)
+	}
 	c.plans[tok] = p
 	c.mu.Unlock()
 	return AddPlan{Token: tok, AddPlan: p}, nil
@@ -118,13 +121,18 @@ func (c *Core) PlanAdd(req AddRequest) (AddPlan, error) {
 func (c *Core) Add(token string) error {
 	c.mu.Lock()
 	p, ok := c.plans[token]
-	delete(c.plans, token)
 	c.mu.Unlock()
 	if !ok {
 		return errors.New("that plan is gone: work it out again")
 	}
 	defer c.forceRefresh()
-	return c.b.Add(c.ctx, p)
+	if err := c.b.Add(c.ctx, p); err != nil {
+		return err // the plan stays, to try again
+	}
+	c.mu.Lock()
+	delete(c.plans, token)
+	c.mu.Unlock()
+	return nil
 }
 
 // AddOrchestrator adds an orchestrator and starts it.

@@ -64,6 +64,14 @@ func Register(a Adapter) {
 	adapters[n] = a
 }
 
+// Registered is how many adapters there are: what's worked out from all of
+// them holds while it's the same.
+func Registered() int {
+	mu.RLock()
+	defer mu.RUnlock()
+	return len(adapters)
+}
+
 // Get is the adapter of the harness named name.
 func Get(name string) (Adapter, bool) {
 	mu.RLock()

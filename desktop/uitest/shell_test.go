@@ -16,6 +16,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/shell"
 	"github.com/guptap504/agentyard/internal/state"
+	uib "github.com/guptap504/agentyard/internal/ui"
 )
 
 var mac, other = keys.Map{Mac: true}, keys.Map{}
@@ -679,6 +680,45 @@ func TestAbout(t *testing.T) {
 	r.Settle()
 	if q := r.Sys.Asked(); len(q) != 1 || !strings.Contains(q[0].Detail, "MIT License") {
 		t.Errorf("asked %v", q)
+	}
+}
+
+// The agent was started again behind the app's back (Rex restarted): its new
+// window takes the old one's place, with no page asking to open it.
+func TestAgentHasANewWindow(t *testing.T) {
+	r := New(t)
+	r.Go("api")
+	r.Daemon.Update(func(m *coretest.Mesh) { m.Windows["api"] = []uib.Window{{ID: "w-new", Label: "api"}} })
+	r.Click("New shell, where api runs")
+	r.Until("the new window", func() bool {
+		ws := r.App.PeekTabs("api").Windows
+		return len(ws) == 2 && ws[0].ID == "w-new" && ws[0].Agent
+	})
+}
+
+// An agent shown some other way than by its row has its row in sight.
+func TestSidebarFollows(t *testing.T) {
+	r := New(t, Options{Width: 1000, Height: 360})
+	foot := rect(t, r, "Add a machine…").Y
+	row := func(name string) float32 {
+		x, ok := r.AccessByRole(ui.RoleButton, name)
+		if !ok {
+			t.Fatalf("no row for %s", name)
+		}
+		return x.Bounds.Y
+	}
+	if y := row("etl"); y < foot {
+		t.Fatalf("etl at %v is in sight already (the foot is at %v)", y, foot)
+	}
+	r.App.ShowAgent("etl@devbox")
+	r.Settle()
+	if y := row("etl"); y >= foot {
+		t.Errorf("etl's row at %v is under the foot at %v", y, foot)
+	}
+	r.App.ShowAgent("lead")
+	r.Settle()
+	if y := row("lead"); y < 40 {
+		t.Errorf("lead's row at %v is above the list", y)
 	}
 }
 

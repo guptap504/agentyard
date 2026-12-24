@@ -1,10 +1,14 @@
 package broker
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,7 +22,8 @@ import (
 
 // Store keeps the broker's state across restarts (PLAN "Broker rules":
 // tasks, traces, id counters and block ids live in the audit database).
-// Put must not block on I/O: the broker calls it under its lock.
+// Put must not block on I/O: the broker calls it under its lock. A nil
+// value deletes the key.
 type Store interface {
 	Put(key string, value []byte)
 	Load(prefix string) (map[string][]byte, error)
@@ -100,6 +105,10 @@ type agentRecord struct {
 	// DeniedRepo what they said no to.
 	ApprovedRepo *repoOK `json:"approved_repo,omitempty"`
 	DeniedRepo   *repoNo `json:"denied_repo,omitempty"`
+	// Last is what its hooks said last, written by Close alone and taken out
+	// as the next daemon starts: one that was killed leaves none, as it may
+	// have heard more than it wrote.
+	Last *state.Last `json:"last,omitempty"`
 }
 
 // pausedRecord is what agentyard pause holds.
@@ -151,7 +160,10 @@ func (b *Broker) persistLocked() {
 	put(keyCounters, countersRecord{Task: b.nTask, Trace: b.nTrace})
 	put(keyPaused, pausedRecord{All: b.pausedAll, Traces: b.pausedList()})
 	for _, t := range b.tasks {
-		put(keyTask+t.ID, t.record())
+		if r := t.record(); b.savedTasks[t.ID] != r { // most haven't changed, of what may be thousands
+			b.savedTasks[t.ID] = r
+			put(keyTask+t.ID, r)
+		}
 	}
 	for _, a := range b.agents {
 		rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
@@ -162,6 +174,9 @@ func (b *Broker) persistLocked() {
 		}
 		if a.worker != nil {
 			rec.Worker = a.worker.record()
+		}
+		if b.closed && a.block.ID != "" {
+			rec.Last = a.m.Last()
 		}
 		put(keyAgent+a.addr, rec)
 	}
@@ -198,6 +213,9 @@ func (b *Broker) load() (map[string]agentRecord, error) {
 				b.pausedTraces[tr] = true
 			}
 		case strings.HasPrefix(k, keyTask):
+			if len(v) == 0 {
+				continue
+			}
 			var r taskRecord
 			if err := json.Unmarshal(v, &r); err != nil {
 				return nil, fmt.Errorf("%s: %w", k, err)
@@ -220,17 +238,65 @@ func (b *Broker) load() (map[string]agentRecord, error) {
 				return nil, fmt.Errorf("%s: %w", k, err)
 			}
 			recs[strings.TrimPrefix(k, keyAgent)] = r
+			if r.Last != nil { // it holds for this start only
+				r.Last = nil
+				if raw, err := json.Marshal(r); err == nil {
+					b.saved[k] = string(raw)
+					b.cfg.Store.Put(k, raw)
+				}
+			}
 		}
 	}
 	return recs, nil
 }
+
+// noHookMissed reports whether the agent's hooks all reached a daemon: one
+// that doesn't goes to the spool in its state dir, and that's empty. The
+// first hook makes the file.
+func (b *Broker) noHookMissed(a *agent) bool {
+	spool := filepath.Join(a.spec.StateDir(b.cfg.Dir), wire.SpoolName)
+	fi, err := os.Lstat(spool)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() != 0 {
+		return false
+	}
+	late, err := os.ReadDir(spool + wire.SpoolLate)
+	return (err == nil || errors.Is(err, fs.ErrNotExist)) && len(late) == 0
+}
+
+// machineTimeout is how long a sandbox may take to be found while the daemon
+// starts, which answers nobody until every agent is matched.
+var machineTimeout = 5 * time.Second
+
+// machineAtStart is s's sandbox as its driver tells it. A driver that hung
+// for one agent isn't asked for the next. Called without the lock, by Start.
+func (b *Broker) machineAtStart(s *spec.Spec) (driver.Machine, error) {
+	vm := b.vmOf(s)
+	if b.hung[vm] {
+		return driver.Machine{}, errSandboxHangs
+	}
+	ctx, cancel := context.WithTimeout(b.ctx, machineTimeout)
+	defer cancel()
+	m, err := vm.Machine(ctx, vmName(s))
+	if err != nil && ctx.Err() != nil && b.ctx.Err() == nil {
+		if b.hung == nil {
+			b.hung = map[driver.VM]bool{}
+		}
+		b.hung[vm] = true
+		return m, errSandboxHangs
+	}
+	return m, err
+}
+
+var errSandboxHangs = errors.New("what runs its sandbox doesn't answer")
 
 // reconcile matches one agent's persisted record with what's running now.
 // Called without the lock.
 //   - its block is from an older Rex instance (Rex restarted): the block is
 //     a plain shell now; close it and relaunch with --continue.
 //   - its block is alive under this instance: adopt it and follow its
-//     session; the agent stays unknown (broker_restart) until a hook.
+//     session; the agent is what its last hook said, if the daemon before
+//     ended in order and no hook came since, else unknown (broker_restart)
+//     until its status or a hook says.
 //   - it had a block that's gone (exited, closed, or its VM stopped) while
 //     the daemon was down: stopped, as if a person stopped it ("Stops and
 //     restarts"). The task it was working on fails back; nothing restarts
@@ -243,18 +309,22 @@ func (b *Broker) load() (map[string]agentRecord, error) {
 // paths, so another home's VM never matches).
 func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	ctx := b.ctx
-	m, err := b.vmOf(a.spec).Machine(ctx, vmName(a.spec))
-	if err != nil {
-		_, perr := spec.PlanSpawn(a.spec, b.planEnv())
-		if perr == nil {
-			return fmt.Errorf("broker: %s: %w", a.addr, err)
-		}
-		// It can't run here (no engine, a blocked sandbox), so it has no
-		// machine: it's stopped, and its start says why.
-		b.note(a.addr, progress.OpRecover, progress.StepRecover, "it can't run on this machine, so it's stopped: "+perr.Error(), nil)
-		m = driver.Machine{Name: vmName(a.spec)}
-	}
 	blk := rec.Block
+	m, err := b.machineAtStart(a.spec)
+	if err != nil {
+		if _, perr := spec.PlanSpawn(a.spec, b.planEnv()); perr != nil {
+			// It can't run here (no engine, a blocked sandbox), so it has no
+			// machine: it's stopped, and its start says why.
+			b.note(a.addr, progress.OpRecover, progress.StepRecover, "it can't run on this machine, so it's stopped: "+perr.Error(), nil)
+			m = driver.Machine{Name: vmName(a.spec)}
+		} else {
+			// What runs sandboxes is broken or hangs. That's no reason to
+			// keep every agent from running: Rex knows whether this one's
+			// window is there, and nothing is swept without its labels.
+			b.note(a.addr, progress.OpRecover, progress.StepRecover, "can't tell whether its sandbox runs, so only its window counts: "+err.Error(), nil)
+			m = driver.Machine{Name: vmName(a.spec), Exists: blk.ID != "", Running: blk.ID != ""}
+		}
+	}
 	if b.unisolated(a.spec) {
 		// No VM: the host always "runs", so only a recorded block says the
 		// agent might, and nothing is swept.
@@ -410,6 +480,13 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 			}
 		}
 		b.watch(a, blk.SessionID)
+		if rec.Last != nil && b.noHookMissed(a) {
+			b.mu.Lock()
+			a.m.Restore(*rec.Last)
+			b.note(a.addr, progress.OpRecover, progress.StepRecover, "its last hook said "+string(rec.Last.State)+", and it has sent none since", map[string]any{"state": rec.Last.State})
+			b.mu.Unlock()
+			b.kick(a)
+		}
 		b.adoptStatus(a, rex, blk)
 	}
 	if sweep {

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -164,6 +166,94 @@ func TestDaemonOlder(t *testing.T) {
 	} {
 		if got := c.d.Older(c.mine); got != c.want {
 			t.Errorf("%+v.Older(%q) = %v", c.d, c.mine, got)
+		}
+	}
+}
+
+// A daemon that takes connections and answers nothing is said to be stuck,
+// whatever is asked of it; one busy with a long request isn't.
+func TestStuckDaemon(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ay") // short enough for a socket's path
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	l, err := net.Listen("unix", SocketPath(dir))
+	if err != nil {
+		t.Skip(err)
+	}
+	defer l.Close()
+	var answers atomic.Bool
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				m, err := wire.NewReader(conn).Next()
+				if err != nil || !answers.Load() {
+					time.Sleep(3 * time.Second)
+					return
+				}
+				if m.Method != MethodStatus {
+					time.Sleep(400 * time.Millisecond)
+				}
+				r, _ := wire.NewResult(m.ID, struct{}{})
+				wire.NewWriter(conn).Send(r)
+			}()
+		}
+	}()
+	c, err := Dial(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.answerIn, c.probeEvery = 100*time.Millisecond, 20*time.Millisecond
+	if _, err := c.Status(context.Background()); !errors.Is(err, ErrStuck) {
+		t.Errorf("status: %v", err)
+	}
+	if err := c.Stop(context.Background(), "web"); !errors.Is(err, ErrStuck) {
+		t.Errorf("stop: %v", err)
+	}
+	answers.Store(true)
+	if err := c.Stop(context.Background(), "web"); err != nil {
+		t.Errorf("a long one: %v", err)
+	}
+}
+
+// What isn't a daemon at its socket is told as that, not as bad JSON.
+func TestStrangerAtTheSocket(t *testing.T) {
+	for says, want := range map[string]string{
+		"HTTP/1.1 400 Bad Request\r\n\r\n":             "isn't an agentyard daemon",
+		`{"jsonrpc":"2.0","id":1,"result":[1]}` + "\n": "isn't one this version knows",
+		"": "stopped, or restarted, before it answered",
+	} {
+		dir, err := os.MkdirTemp("", "ay")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(dir)
+		l, err := net.Listen("unix", SocketPath(dir))
+		if err != nil {
+			t.Skip(err)
+		}
+		defer l.Close()
+		go func() {
+			for {
+				conn, err := l.Accept()
+				if err != nil {
+					return
+				}
+				go func() { wire.NewReader(conn).Next(); conn.Write([]byte(says)); conn.Close() }()
+			}
+		}()
+		c, err := Dial(t.Context(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Status(t.Context()); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", says, err)
 		}
 	}
 }

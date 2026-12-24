@@ -3,6 +3,7 @@ package broker
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -199,10 +200,13 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 	var all []resolved
 	oks := map[string]*repoOK{}
 	b.mu.Lock()
-	pre := maps.Clone(b.preOK)
 	for addr, a := range b.agents {
 		oks[addr] = a.okRepo
+		if a.okRepo != nil || a.deniedRepo != nil || a.spawned != nil {
+			delete(b.preOK, addr) // answered since, or it ran on what it found
+		}
 	}
+	pre := maps.Clone(b.preOK)
 	b.mu.Unlock()
 	// hold is the spec a start would run: of the repo's, what's approved.
 	hold := func(addr string, s *spec.Spec, err error) (*spec.Spec, error) {
@@ -218,8 +222,12 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		return hs, err
 	}
 	for _, p := range m.Projects {
-		s, err := spec.Resolve(m, p.Address().String())
-		s, err = hold(p.Address().String(), s, err)
+		s, err := spec.ResolveAnyway(m, p.Address().String())
+		if err == nil && s.RepoErr != "" {
+			err = errors.New(s.RepoErr)
+		} else {
+			s, err = hold(p.Address().String(), s, err)
+		}
 		all = append(all, resolved{p.Address().String(), s, err})
 	}
 	for _, o := range m.Orchestrators {
@@ -248,6 +256,14 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 				ch.Errors = append(ch.Errors, r.addr+": "+r.err.Error())
 			}
 			b.specErrs[r.addr] = r.err.Error()
+			if a == nil && r.s != nil && r.s.Local() {
+				// Known all the same, so that starting it says what's wrong.
+				a = &agent{addr: r.addr, spec: r.s, m: state.New(), tabs: map[string]string{}}
+				a.m.Apply(state.ChildExited{At: now})
+				b.agents[r.addr] = a
+				ch.Added = append(ch.Added, r.addr)
+				b.audit(audit.Entry{Kind: "agent_added", Agent: r.addr})
+			}
 			if a != nil {
 				a.specErr = r.err.Error()
 				specs = append(specs, a.policy())
@@ -267,6 +283,10 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 			b.agents[r.addr] = a
 			ch.Added = append(ch.Added, r.addr)
 			b.audit(audit.Entry{Kind: "agent_added", Agent: r.addr})
+		}
+		if ok := oks[r.addr]; a.okRepo == nil && ok != nil { // its file was broken as it was added
+			a.okRepo = ok
+			delete(b.preOK, r.addr)
 		}
 		wasStale, _ := a.stale()
 		a.setWant(r.s, prints[r.addr])

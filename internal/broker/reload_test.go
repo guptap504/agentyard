@@ -281,3 +281,30 @@ func TestReloadAuditsLinksAndSettings(t *testing.T) {
 		t.Errorf("a reload with no change audited again (%d)", n)
 	}
 }
+
+// A broken .agentyard.yaml, which its agent can write, is that agent's
+// problem alone: a daemon still starts, and a project added with one is
+// known, so that starting it says what's wrong.
+func TestBrokenRepoSpec(t *testing.T) {
+	h := newHarness(t)
+	bad := func(p string) {
+		gitRepo(t, filepath.Join(h.root, p))
+		os.WriteFile(filepath.Join(h.root, p, ".agentyard.yaml"), []byte("agent: [\n"), 0o644)
+	}
+	bad("docs")
+	m := parseMesh(t, h.root, meshWith("  docs: { path: $ROOT/docs }\n", ""))
+	if ch := h.b.SetMesh(m); !slices.Equal(ch.Added, []string{"docs"}) || len(ch.Errors) != 1 {
+		t.Errorf("change = %+v", ch)
+	}
+	if !h.b.Has("docs") || !h.b.Has("backend") || h.b.SpecErrors()["docs"] == "" {
+		t.Errorf("docs %v, backend %v, errors %v", h.b.Has("docs"), h.b.Has("backend"), h.b.SpecErrors())
+	}
+	b, err := New(Config{Dir: t.TempDir(), Mesh: m, VM: h.vm, Rex: h.rex, Templates: h.tpl, Harness: h.hn})
+	if err != nil {
+		t.Fatal("a new broker:", err)
+	}
+	defer b.Close()
+	if !b.Has("docs") || !b.Has("backend") || b.SpecErrors()["docs"] == "" {
+		t.Errorf("a new broker: docs %v, backend %v, errors %v", b.Has("docs"), b.Has("backend"), b.SpecErrors())
+	}
+}

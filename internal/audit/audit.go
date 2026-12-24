@@ -13,12 +13,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // registers the "sqlite" driver
+	"modernc.org/sqlite" // registers the "sqlite" driver
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // Entry is one audited event.
@@ -68,6 +71,52 @@ func Open(path string) (*Log, error) {
 		return nil, fmt.Errorf("audit: %s: %w", path, err)
 	}
 	return &Log{db: db}, nil
+}
+
+// OpenOrSetAside is Open for the daemon, which must start: a database that's
+// damaged is set aside, under the name it returns, and a new one begun.
+func OpenOrSetAside(path string) (l *Log, aside string, err error) {
+	if l, err = Open(path); err == nil {
+		var n sql.NullInt64
+		// All of the state is read, as the broker is about to.
+		if err = l.db.QueryRow("SELECT (SELECT sum(length(value)) FROM kv) + (SELECT max(id) FROM events)").Scan(&n); err == nil {
+			return l, "", nil
+		}
+		l.Close()
+	}
+	if c := code(err); c != sqlite3.SQLITE_CORRUPT && c != sqlite3.SQLITE_NOTADB {
+		return nil, "", err
+	}
+	aside = path + Damaged + time.Now().Format("20060102-150405")
+	if rerr := os.Rename(path, aside); rerr != nil {
+		return nil, "", fmt.Errorf("%w; setting it aside: %w", err, rerr)
+	}
+	for _, x := range []string{"-wal", "-shm"} { // what's in them is of the old one
+		_ = os.Rename(path+x, aside+x)
+	}
+	l, err = Open(path)
+	return l, aside, err
+}
+
+// Damaged is between a damaged database's name and when it was set aside.
+const Damaged = ".damaged-"
+
+// code is err's SQLite code (0: it isn't SQLite's).
+func code(err error) int {
+	if e, ok := errors.AsType[*sqlite.Error](err); ok {
+		return e.Code() & 0xff
+	}
+	return 0
+}
+
+// passing reports whether a write that failed so may do later: another
+// program has the database, or the disk is full.
+func passing(err error) bool {
+	switch code(err) {
+	case sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_FULL, sqlite3.SQLITE_CANTOPEN:
+		return true
+	}
+	return false
 }
 
 // Close closes the database.
@@ -147,8 +196,14 @@ func (l *Log) Query(ctx context.Context, f Filter) ([]Entry, error) {
 	return out, rows.Err()
 }
 
-// Put stores value under key, replacing any earlier value.
+// Put stores value under key, replacing any earlier value; nil deletes it.
 func (l *Log) Put(key string, value []byte) error {
+	if value == nil {
+		if _, err := l.db.Exec(`DELETE FROM kv WHERE key = ?`, key); err != nil {
+			return fmt.Errorf("audit: delete %s: %w", key, err)
+		}
+		return nil
+	}
 	_, err := l.db.Exec(`INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
 	if err != nil {
 		return fmt.Errorf("audit: put %s: %w", key, err)

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/base64"
+	"path"
 	"strings"
 	"unicode/utf16"
 
@@ -37,17 +38,23 @@ type remoteOS interface {
 	agentyard(args ...string) string
 }
 
-// unixRemote is a Linux or macOS machine: ~/.agentyard/bin/agentyard,
-// which is its agents' guest build too.
-type unixRemote struct{}
+// unixRemote is a Linux or macOS machine: ~/.agentyard/bin/agentyard. A
+// Linux one's is its agents' guest build too; a Mac's daemon needs that
+// beside it (linux-<arch>/agentyard) and doesn't start without.
+type unixRemote struct{ mac string } // a Mac's GOARCH
 
-func (unixRemote) bin() string   { return remoteBin }
-func (unixRemote) guest() string { return "" }
+func (unixRemote) bin() string { return remoteBin }
+func (u unixRemote) guest() string {
+	if u.mac == "" {
+		return ""
+	}
+	return "~/.agentyard/bin/linux-" + u.mac + "/agentyard"
+}
 func (unixRemote) sum(p string) string {
 	return "sha256sum " + p + " 2>/dev/null || shasum -a 256 " + p + " 2>/dev/null"
 }
 func (unixRemote) write(p string) string {
-	return "mkdir -p ~/.agentyard/bin && cat > " + p + ".new && chmod 755 " + p + ".new && mv -f " + p + ".new " + p +
+	return "mkdir -p " + path.Dir(p) + " && cat > " + p + ".new && chmod 755 " + p + ".new && mv -f " + p + ".new " + p +
 		" && { sha256sum " + p + " 2>/dev/null || shasum -a 256 " + p + "; }"
 }
 func (unixRemote) upload(string) string     { return "" }

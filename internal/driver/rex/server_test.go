@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -431,5 +432,28 @@ func TestOwnStopOfAStoppedServer(t *testing.T) {
 	r.set(func(r *serverRunner) { r.up, r.failStop = true, true })
 	if err := o.Stop(ctx, true); err == nil {
 		t.Error("a failed stop of a server that still runs said nothing")
+	}
+}
+
+// Several that find the server hung at once end it and start it once.
+func TestOwnEnsureAtOnce(t *testing.T) {
+	home := ownHome(t)
+	os.MkdirAll(rexhome.StateDir(home), 0o700)
+	r := &serverRunner{}
+	o := New(WithRunner(r), WithServer(rexhome.Addr(home))).Own(home)
+	os.WriteFile(rexhome.InfoFile(home), []byte(`{"pid":4242}`), 0o600)
+	now := time.Unix(1000, 0)
+	o.now = func() time.Time { return now }
+	o.downAt = now.Add(-time.Minute)
+	o.alive, o.ours = func(int) bool { return true }, func(int, string) bool { return true }
+	var kills atomic.Int32
+	o.kill = func(int) error { kills.Add(1); time.Sleep(30 * time.Millisecond); return nil }
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() { o.Ensure(context.Background()) })
+	}
+	wg.Wait()
+	if kills.Load() != 1 || r.nStarts() != 1 {
+		t.Errorf("ended %d times, started %d", kills.Load(), r.nStarts())
 	}
 }

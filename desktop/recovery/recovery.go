@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -53,7 +54,7 @@ type Limits struct {
 	File       int           // a text's bytes
 	Total      int64         // all of the files'
 	Count      int
-	Age        time.Duration
+	Age        time.Duration // of a damaged one, before it's deleted
 }
 
 var limits = Limits{Soon: time.Second, Late: 5 * time.Second, File: 16 << 20, Total: 128 << 20, Count: 200, Age: 30 * 24 * time.Hour}
@@ -64,6 +65,10 @@ const suffix = ".json"
 // was full or failed, changed by someone, or a later version's. It stays a
 // while, for what's in it.
 const damaged = ".damaged"
+
+// ours are the names of the files here (rand.Text's), damaged ones too, and atomicfile's before
+// they have it.
+var ours = regexp.MustCompile(`^([A-Z2-7]{26}\.(json|damaged)|\.[A-Z2-7]{26}\.json\.tmp-[0-9a-f]+)$`)
 
 // Store is the folder. Only one app has it: the app runs once per folder.
 type Store struct {
@@ -91,21 +96,26 @@ func Open(dir string) *Store {
 
 func (s *Store) file(id string) string { return filepath.Join(s.dir, id+suffix) }
 
-// Left reads what an earlier run of the app left, the newest first. Those too
-// old go, and the oldest beyond the limits; what can't be read is put
-// aside (Damaged). Call it before the first Draft.
+// Left reads what an earlier run of the app left, the newest first. All of
+// it, however old, and beyond the limits too: only the user gives up text
+// they wrote (write keeps to the limits). What can't be read is put aside
+// (Damaged). Call it before the first Draft.
 func (s *Store) Left() []Copy {
 	if s.dir == "" {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Another program's folder, by a link, isn't one to delete in or write to.
+	if fi, err := os.Lstat(s.dir); err == nil && !fi.IsDir() {
+		_ = os.Rename(s.dir, s.dir+".old")
+	}
 	entries, _ := os.ReadDir(s.dir)
 	var out []Copy
 	for _, e := range entries {
 		id, ok := strings.CutSuffix(e.Name(), suffix)
 		info, err := e.Info()
-		if err != nil || !info.Mode().IsRegular() {
+		if err != nil || !info.Mode().IsRegular() || !ours.MatchString(e.Name()) {
 			continue
 		}
 		var c Copy
@@ -126,7 +136,7 @@ func (s *Store) Left() []Copy {
 			}
 			continue
 		}
-		if !ok || time.Since(c.At) > s.Age { // a write that was cut off, too
+		if !ok { // a write that was cut off, or damaged and old
 			os.Remove(filepath.Join(s.dir, e.Name()))
 			continue
 		}
@@ -134,15 +144,7 @@ func (s *Store) Left() []Copy {
 		out = append(out, c)
 	}
 	slices.SortFunc(out, func(a, b Copy) int { return b.At.Compare(a.At) })
-	total := int64(0)
-	for i, c := range out {
-		if total += c.Size; i >= s.Count || total > s.Total {
-			for _, x := range out[i:] {
-				os.Remove(s.file(x.ID))
-			}
-			out = out[:i]
-			break
-		}
+	for _, c := range out {
 		s.sizes[c.ID] = c.Size
 	}
 	return out

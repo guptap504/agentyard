@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/daemon"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/rexattach"
 	"github.com/guptap504/agentyard/internal/setup"
@@ -61,6 +64,17 @@ func (g *GUI) EnsureDaemon(ctx context.Context) (started bool, err error) {
 	return true, nil
 }
 
+// DaemonDied reports whether the daemon ended without tidying up: it runs no
+// more, and its pid file is still there. One stopped takes it away.
+func (g *GUI) DaemonDied() bool {
+	env := g.b.env
+	if daemon.Held(env.dir()) { // first: what an ending daemon leaves is there once it's gone
+		return false
+	}
+	_, err := os.Stat(daemon.PIDFile(env.dir()))
+	return err == nil && !daemon.WasStopped(env.dir())
+}
+
 // Target is where an agent's terminals are: its Rex session, and its
 // windows, the agent's own first.
 type Target struct {
@@ -87,6 +101,41 @@ func (g *GUI) Open(ctx context.Context, agent string) (Target, error) {
 	if err != nil {
 		return Target{}, err
 	}
+	return g.opened(ctx, src, agent, res)
+}
+
+// ErrNotRunning is OpenRunning's answer when there's nothing to open.
+var ErrNotRunning = errors.New("it isn't running")
+
+// OpenRunning is Open for what opens by itself, with nobody asking: it
+// starts neither the agent nor a daemon. Someone may have stopped them a
+// moment ago.
+func (g *GUI) OpenRunning(ctx context.Context, agent string) (Target, error) {
+	src, err := g.b.env.Dial(ctx, g.b.env.dir())
+	if errors.Is(err, registry.ErrNoDaemon) {
+		return Target{}, ErrNotRunning
+	}
+	if err != nil {
+		return Target{}, err
+	}
+	open, ok := src.(control.RunningOpener)
+	if !ok {
+		return Target{}, errors.New("this daemon can't open agents")
+	}
+	if err := g.b.env.checkOlder(ctx, src, false, agent); err != nil {
+		return Target{}, err
+	}
+	res, err := open.OpenRunning(ctx, agent)
+	if err != nil {
+		return Target{}, err
+	}
+	if res.NotRunning {
+		return Target{}, ErrNotRunning
+	}
+	return g.opened(ctx, src, agent, res)
+}
+
+func (g *GUI) opened(ctx context.Context, src registry.Source, agent string, res control.OpenResult) (Target, error) {
 	addr := res.RexServer
 	if res.RemoteHost != "" {
 		// Its machine opened it on its own Rex server: reach that over ssh.

@@ -142,7 +142,7 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 	}
 	name := req.Name
 	for _, p := range m.Projects {
-		if p.Host == "" && p.Path == dir {
+		if p.Host == "" && config.SameFolder(p.Path, dir) {
 			return addPlan{}, fmt.Errorf("%s is already project %s's folder, and a folder has one agent: open %s, or agentyard remove %s first to add it again", config.AbbrevPath(dir, env.UserHome), p.Name, p.Name, p.Name)
 		}
 	}
@@ -215,17 +215,13 @@ func (env Env) addAsks(p addPlan, rs *config.RepoSpec) ([]spec.RepoChange, error
 // applyAdd writes a planned add to mesh.yaml and peers it, returning the
 // agents it was peered with.
 func (env Env) applyAdd(plan addPlan) ([]string, error) {
-	if err := config.AddProjectEntry(config.MeshFile(env.dir()), env.UserHome, plan.Name, plan.Dir, plan.Entry); err != nil {
+	if fi, err := os.Stat(plan.Dir); err != nil || !fi.IsDir() { // gone since it was planned
+		return nil, fmt.Errorf("the folder %s isn't there any more: nothing was added", config.AbbrevPath(plan.Dir, env.UserHome))
+	}
+	if err := config.AddPeeredProject(config.MeshFile(env.dir()), env.UserHome, plan.Name, plan.Dir, plan.Entry, plan.Peers); err != nil {
 		return nil, err
 	}
-	var peered []string
-	for _, p := range plan.Peers {
-		if _, err := config.Peer(config.MeshFile(env.dir()), env.UserHome, plan.Name, p, false); err != nil {
-			return peered, fmt.Errorf("added %s, but peering it with %s failed: %w", plan.Name, p, err)
-		}
-		peered = append(peered, p)
-	}
-	return peered, nil
+	return plan.Peers, nil
 }
 
 // addedSummary says what add did and what happens next: the repo spec (or

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // maxSpool caps the spool. Past it, new hooks are dropped: a broker that is
@@ -38,7 +40,7 @@ var errSpoolBusy = errors.New("spool: another hook holds the lock")
 // of them while the broker is away, on a slow machine): each one a file of
 // its own, so none is lost or torn. The next hook that holds the lock moves
 // them to the back of the spool, oldest first.
-func lateDir(path string) string { return path + ".late" }
+func lateDir(path string) string { return path + wire.SpoolLate }
 
 // spoolLate keeps one hook in lateDir: written under a temporary name and
 // renamed, so a reader never sees half of it.

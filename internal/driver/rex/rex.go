@@ -41,6 +41,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/proc"
@@ -837,6 +838,8 @@ func (r execRunner) Run(ctx context.Context, args []string, stdin []byte) ([]byt
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.Env = cleanEnv()
+	// Ended with ctx also when something rex started holds its output open.
+	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
 		e := &Error{Args: args, Stderr: stderr.String(), Err: err}
 		if m := codeRe.FindStringSubmatch(e.Stderr); m != nil {

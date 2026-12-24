@@ -220,6 +220,9 @@ type DaemonInfo struct {
 	Reused    map[string][]string `json:"reused,omitempty"`
 	Notice    string              `json:"notice,omitempty"`     // e.g. "run claude on the host once" (§11 decision 6)
 	LastError string              `json:"last_error,omitempty"` // the last credentials check error
+	// StoreError is why the log and the tasks' state can't be written now
+	// (the disk is full): what's new is only in the daemon's memory.
+	StoreError string `json:"store_error,omitempty"`
 	// MeshError is why the last edit of mesh.yaml (or a repo's
 	// .agentyard.yaml) didn't load: the daemon runs on the last good one.
 	MeshError string `json:"mesh_error,omitempty"`
@@ -259,6 +262,9 @@ type AgentParams struct {
 	// of the agent's repo spec. None does by now, but an agentyard from
 	// before repo_spec takes one without it as a yes. Between daemons only.
 	By string `json:"by,omitempty"`
+	// Running, for open: only if the agent runs. An older daemon takes no
+	// notice, and starts one that's stopped.
+	Running bool `json:"running,omitempty"`
 }
 
 // AgentsParams names agents; none means the default set. By: see
@@ -303,6 +309,8 @@ type OpenResult struct {
 	// label. "" from an older daemon.
 	AgentWindow string `json:"agent_window,omitempty"`
 	Started     bool   `json:"started"` // this open started the agent (it was stopped)
+	// NotRunning: it was to be opened only if it ran, and it doesn't.
+	NotRunning bool `json:"not_running,omitempty"`
 	// RexServer is the server the session is on (rex -S address): the
 	// daemon's, under rex: vm the VM's (unix://…/rex/<project>.sock), or
 	// the one an older agentyard started it on. "" from an older daemon:
@@ -342,6 +350,12 @@ type Lifecycle interface {
 	Restart(ctx context.Context, agent string) error
 	Open(ctx context.Context, agent string) (OpenResult, error)
 	Shutdown()
+}
+
+// RunningOpener is what a daemon that opens an agent without ever starting
+// it adds.
+type RunningOpener interface {
+	OpenRunning(ctx context.Context, agent string) (OpenResult, error)
 }
 
 // Progress is what a daemon that streams progress events adds.
@@ -807,6 +821,9 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		case MethodRestart:
 			return struct{}{}, lc.Restart(ctx, p.Agent)
 		}
+		if ro, ok := d.(RunningOpener); ok && p.Running {
+			return ro.OpenRunning(ctx, p.Agent)
+		}
 		return lc.Open(ctx, p.Agent)
 	case MethodShutdown:
 		lc.Shutdown()
@@ -820,12 +837,14 @@ type Client struct {
 	dir string
 	mu  sync.Mutex
 	n   int
+
+	answerIn, probeEvery time.Duration
 }
 
 // Dial checks that a daemon answers on dir's control socket. It returns
 // registry.ErrNoDaemon when none does.
 func Dial(ctx context.Context, dir string) (*Client, error) {
-	c := &Client{dir: dir}
+	c := &Client{dir: dir, answerIn: answerIn, probeEvery: probeEvery}
 	conn, err := c.conn(ctx)
 	if err != nil {
 		return nil, err
@@ -843,8 +862,46 @@ func (c *Client) conn(ctx context.Context) (net.Conn, error) {
 	return conn, nil
 }
 
-// call runs one request on its own connection.
+// ErrStuck is a daemon that takes connections and answers none: frozen, or
+// hung.
+var ErrStuck = errors.New("the agentyard daemon runs but doesn't answer: agentyard daemon restart (agents keep running)")
+
+// ErrStranger is a socket where something else than a daemon answers.
+var ErrStranger = errors.New("something that isn't an agentyard daemon answers at its socket")
+
+// A daemon answers status at once. One that doesn't in answerIn is stuck;
+// a longer request asks for it every probeEvery.
+const answerIn, probeEvery = 8 * time.Second, 10 * time.Second
+
+// call runs one request on its own connection. It ends with ErrStuck, however
+// long the request may take, when the daemon stops answering.
 func (c *Client) call(ctx context.Context, method string, params, result any) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	if method == MethodStatus {
+		defer time.AfterFunc(c.answerIn, func() { cancel(ErrStuck) }).Stop()
+	} else {
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(c.probeEvery):
+				}
+				if _, err := c.Status(ctx); errors.Is(err, ErrStuck) {
+					cancel(ErrStuck)
+				}
+			}
+		}()
+	}
+	err := c.request(ctx, method, params, result)
+	if err != nil && ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	return err
+}
+
+func (c *Client) request(ctx context.Context, method string, params, result any) error {
 	conn, err := c.conn(ctx)
 	if err != nil {
 		return err
@@ -870,6 +927,9 @@ func (c *Client) call(ctx context.Context, method string, params, result any) er
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if _, ok := errors.AsType[*wire.LineError](err); ok {
+				return fmt.Errorf("%w (%s)", ErrStranger, SocketPath(c.dir))
+			}
 			return fmt.Errorf("the daemon stopped, or restarted, before it answered: see whether that was done before you do it again (%s: %w)", method, err)
 		}
 		if !m.IsResponse() {
@@ -881,7 +941,10 @@ func (c *Client) call(ctx context.Context, method string, params, result any) er
 		if result == nil {
 			return nil
 		}
-		return m.DecodeResult(result)
+		if err := m.DecodeResult(result); err != nil {
+			return fmt.Errorf("the agentyard daemon's answer to %s isn't one this version knows: agentyard daemon restart (%w)", method, err)
+		}
+		return nil
 	}
 }
 
@@ -1005,6 +1068,13 @@ func (c *Client) Restart(ctx context.Context, agent string) error {
 func (c *Client) Open(ctx context.Context, agent string) (OpenResult, error) {
 	var r OpenResult
 	err := c.call(ctx, MethodOpen, AgentParams{Agent: agent}, &r)
+	return r, err
+}
+
+// OpenRunning is Open that starts nothing (OpenResult.NotRunning).
+func (c *Client) OpenRunning(ctx context.Context, agent string) (OpenResult, error) {
+	var r OpenResult
+	err := c.call(ctx, MethodOpen, AgentParams{Agent: agent, Running: true}, &r)
 	return r, err
 }
 

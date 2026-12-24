@@ -249,3 +249,11 @@ type PingResult struct {
 	Agent      string `json:"agent"`
 	HostRecvNs int64  `json:"host_recv_ns"`
 }
+
+// SpoolName is the file in an agent's state dir where its hooks wait that no
+// daemon took, and SpoolLate what ends the name of the folder beside it for
+// those that couldn't wait for the file.
+const (
+	SpoolName = "agentyard-spool.jsonl"
+	SpoolLate = ".late"
+)

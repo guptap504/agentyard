@@ -104,9 +104,13 @@ peers: { frontend: [backend], backend: [frontend] }
 	}
 	defer b.Close()
 	quit := make(chan struct{})
-	d := &Daemon{Broker: b, quit: func() { close(quit) }, started: time.Now(), log: slog.New(slog.DiscardHandler)}
+	d := &Daemon{Broker: b, quit: func() { close(quit) }, started: time.Now(), log: slog.New(slog.DiscardHandler), o: Options{Dir: t.TempDir()}}
 	ctx := context.Background()
 
+	// Following an agent starts none; asking for one does.
+	if r, err := d.OpenRunning(ctx, "frontend"); err != nil || !r.NotRunning || d.stateOf(ctx, "frontend") != state.Stopped {
+		t.Fatalf("OpenRunning of a stopped agent: %+v, %v", r, err)
+	}
 	res, err := d.Up(ctx, nil)
 	if err != nil || len(res) != 1 || res["backend"] != "starting" {
 		t.Fatalf("up = %v, %v", res, err)
@@ -117,6 +121,12 @@ peers: { frontend: [backend], backend: [frontend] }
 	}
 	if _, err := d.Up(ctx, []string{"nope"}); err == nil {
 		t.Error("up of an unknown agent: no error")
+	}
+	if r, err := d.OpenRunning(ctx, "backend"); err != nil || r.NotRunning || r.SessionID == "" {
+		t.Errorf("OpenRunning of a running agent: %+v, %v", r, err)
+	}
+	if WasStopped(d.o.Dir) {
+		t.Error("stopped before down")
 	}
 	res, err = d.Down(ctx)
 	if err != nil || res["backend"] != "stopped" || res["frontend"] != "stopped already" {
@@ -129,6 +139,9 @@ peers: { frontend: [backend], backend: [frontend] }
 	}
 	if st := d.stateOf(ctx, "backend"); st != state.Stopped {
 		t.Errorf("backend after down: %s", st)
+	}
+	if !WasStopped(d.o.Dir) || !AllStopped(d.o.Dir) {
+		t.Error("down isn't remembered: an app would take the daemon as crashed")
 	}
 }
 
@@ -217,7 +230,7 @@ func fakeDaemonRex(t *testing.T, meshText string, rex *fake.Rex) (*Daemon, strin
 	if err := os.WriteFile(path, []byte(meshText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	stamp, _ := stampOf(path)
+	stamp, _, _ := stampOf(path)
 	m, err := config.LoadMesh(path, "/home/me")
 	if err != nil {
 		t.Fatal(err)
@@ -320,5 +333,48 @@ func TestReloadMesh(t *testing.T) {
 	}
 	if msg := d.shutdownMsg(); msg != "shutting down after agentyard down: every agent is stopped" {
 		t.Errorf("shutdown msg after down = %q", msg)
+	}
+}
+
+// A mesh.yaml that's gone, empty or unreadable for a moment, as while an
+// editor writes it, takes no agent out of the mesh.
+func TestReloadMeshGone(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "backend"), 0o755)
+	one := "projects:\n  backend: { path: " + root + "/backend }\n"
+	d, path := fakeDaemon(t, one)
+	still := func(when string) {
+		t.Helper()
+		d.ReloadConfig()
+		if len(d.Broker.Mesh().Projects) != 1 || !d.Broker.Has("backend") {
+			t.Fatalf("%s: backend is gone", when)
+		}
+	}
+	os.Remove(path)
+	still("removed")
+	os.Mkdir(path, 0o700)
+	still("a folder")
+	if e := d.Info().MeshError; e == "" {
+		t.Error("a folder: no error in status")
+	}
+	os.Remove(path)
+	rewrite(t, path, "")
+	still("empty")
+	rewrite(t, path, one)
+	still("back, as it was")
+	if e := d.Info().MeshError; e != "" {
+		t.Errorf("back, as it was: %s", e)
+	}
+	rewrite(t, path, one+"# back\n")
+	still("back")
+	if e := d.Info().MeshError; e != "" {
+		t.Errorf("back: %s", e)
+	}
+	os.Remove(path)
+	still("removed again")
+	d.meshGone = time.Now().Add(-goneAfter)
+	d.ReloadConfig()
+	if len(d.Broker.Mesh().Projects) != 0 {
+		t.Error("removed for good: backend is still in the mesh")
 	}
 }

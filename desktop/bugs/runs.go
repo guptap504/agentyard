@@ -23,7 +23,10 @@ func (l *Log) Began(crashed bool) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	b, _ := os.ReadFile(l.runs())
+	var b []byte
+	if fi, err := os.Lstat(l.runs()); err == nil && fi.Mode().IsRegular() { // open replaces another kind
+		b, _ = os.ReadFile(l.runs())
+	}
 	if len(b) > maxRuns {
 		b = b[len(b)-maxRuns/2:]
 		b = b[bytes.IndexByte(b, '\n')+1:]
@@ -58,7 +61,7 @@ func (l *Log) run(what string) {
 	if os.MkdirAll(l.dir, 0o700) != nil {
 		return
 	}
-	f, err := os.OpenFile(l.runs(), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	f, err := open(l.runs(), os.O_APPEND)
 	if err != nil {
 		return
 	}

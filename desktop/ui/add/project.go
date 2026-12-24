@@ -243,7 +243,9 @@ func (p *project) write(allow bool) {
 		if len(extras(set)) > 0 {
 			var cur core.Settings
 			if cur, saved = a.Core.Settings(name); saved == nil {
-				saved = a.Core.SaveSettings(name, merged(cur, set))
+				was, next := cur, merged(cur, set)
+				next.Was = &was
+				saved = a.Core.SaveSettings(name, next)
 			}
 		}
 		if saved == nil && asksNew(plan) {
@@ -276,7 +278,7 @@ func (p *project) write(allow bool) {
 			a.Open(name) // its page shows the start, step by step
 		default:
 			a.Act("Starting "+name, func() error { _, err := a.Core.Start(name); return err }, func() {
-				a.ToastGo(ui.Toast{ID: "add:" + name, Type: "success", Title: "Added and started " + name, Action: "Show", OnAction: func() { a.ShowAgent(name) }})
+				a.ToastGo(ui.Toast{ID: "add:" + name, Type: "success", Title: "Added " + name + ": it's starting", Action: "Show", OnAction: func() { a.ShowAgent(name) }})
 			})
 		}
 	})
@@ -404,6 +406,9 @@ func (p *project) follow() {
 		}
 		timer = time.AfterFunc(250*time.Millisecond, func() { p.a.Post(p.look) })
 	})
+	// What a check said, or will say, is of the folder and name it was asked
+	// about.
+	ui.Watch(func() string { return p.path.Get() + "\x00" + p.name.Get() }, func(_, _ string) { p.check.Reset() })
 	auto := []string(nil)
 	ui.Watch(func() string { return strings.Join(slices.Sorted(maps.Keys(p.found.Value.Get())), ",") }, func(keys, _ string) {
 		if p.touched {

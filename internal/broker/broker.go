@@ -172,25 +172,29 @@ type Config struct {
 type Broker struct {
 	cfg Config
 	clk clock.Clock
-	ctx context.Context             // ends at Close; driver calls use it
-	cur atomic.Pointer[config.Mesh] // the current mesh (SetMesh)
+	ctx context.Context // ends at Close; driver calls use it
+	// helloWait is the constant's, less in a test.
+	helloWait time.Duration
+	cur       atomic.Pointer[config.Mesh] // the current mesh (SetMesh)
 
-	mu      sync.Mutex
-	cancel  context.CancelFunc
-	agents  map[string]*agent // local agents by address
-	byBlock map[string]*agent
-	specs   []*spec.Spec // every agent in the mesh, remote ones too
-	tasks   map[string]*Task
-	traces  map[string]int // trace id → tasks in it
-	nTask   int
-	nTrace  int
-	live    map[string]registry.Live // last published
-	subs    map[int]func(string, registry.Live)
-	nSub    int
-	closed  bool
-	stopRex func()
-	notice  string            // a mesh-wide notice badge (SetNotice)
-	saved   map[string]string // what the Store holds, to write only changes
+	mu         sync.Mutex
+	cancel     context.CancelFunc
+	agents     map[string]*agent // local agents by address
+	byBlock    map[string]*agent
+	specs      []*spec.Spec // every agent in the mesh, remote ones too
+	tasks      map[string]*Task
+	traces     map[string]int // trace id → tasks in it
+	nTask      int
+	nTrace     int
+	live       map[string]registry.Live // last published
+	subs       map[int]func(string, registry.Live)
+	nSub       int
+	closed     bool
+	stopRex    func()
+	notice     string            // a mesh-wide notice badge (SetNotice)
+	saved      map[string]string // what the Store holds, to write only changes
+	savedTasks map[string]taskRecord
+	hung       map[driver.VM]bool // what didn't answer while the daemon started: Start's alone
 	// specErrs: agents whose spec didn't resolve at the last SetMesh, so
 	// each error is reported once.
 	specErrs map[string]string
@@ -236,10 +240,10 @@ func New(cfg Config) (*Broker, error) {
 	cfg.Options.defaults()
 	ctx, cancel := context.WithCancel(context.Background())
 	b := &Broker{
-		cfg: cfg, clk: cfg.Clock, ctx: ctx, cancel: cancel,
+		cfg: cfg, clk: cfg.Clock, ctx: ctx, cancel: cancel, helloWait: helloWait,
 		agents: map[string]*agent{}, byBlock: map[string]*agent{}, tasks: map[string]*Task{},
 		traces: map[string]int{}, live: map[string]registry.Live{}, subs: map[int]func(string, registry.Live){},
-		saved: map[string]string{}, specErrs: map[string]string{}, pausedTraces: map[string]bool{},
+		saved: map[string]string{}, savedTasks: map[string]taskRecord{}, specErrs: map[string]string{}, pausedTraces: map[string]bool{},
 		asks: map[string]int{}, preOK: map[string][]string{},
 	}
 	if b.cfg.Resolve == nil {
@@ -262,7 +266,9 @@ func New(cfg Config) (*Broker, error) {
 		}
 		a := &agent{addr: s.Address(), spec: s, m: state.New(), tabs: map[string]string{}}
 		a.setWant(s, b.wantOf(s))
-		a.specErr = s.RepoErr
+		if s.RepoErr != "" {
+			a.specErr, b.specErrs[s.Address()] = s.RepoErr, s.RepoErr
+		}
 		b.agents[s.Address()] = a
 	}
 	// What listens in a sandbox, from its relay (tabstate.go).
@@ -351,8 +357,8 @@ func (b *Broker) Close() {
 		b.mu.Unlock()
 		return
 	}
+	b.closed = true // no hook is taken from here on
 	b.persistLocked()
-	b.closed = true
 	stop := b.stopRex
 	var watches []func()
 	for _, a := range b.agents {

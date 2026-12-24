@@ -155,7 +155,7 @@ func (s *session) run(h func(*session, *wire.Message)) error {
 				// ("Welcome to…"); `link --stdio`'s leading newline ends a
 				// banner's partial line, so the hello survives it.
 				if s.badLn.Add(1) > 1000 {
-					s.close(errors.New("too many bad lines"))
+					s.close(fmt.Errorf("%w after too many bad lines", ErrClosed))
 					return s.err()
 				}
 				if len(le.ID) > 0 && s.hello.Load() {

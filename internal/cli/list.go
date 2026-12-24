@@ -13,6 +13,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -176,9 +177,14 @@ const reasonDaemonDown = state.Reason("daemon_down")
 
 // offlineLive is live state without a daemon, from one `smolvm machine
 // ls`: a local agent with no VM, or a stopped one, is stopped; one whose VM
-// runs is unknown (daemon_down). Without smolvm, every agent is unknown.
+// runs, or that has no VM of its own while Rex runs, is unknown (daemon_down). Without smolvm, every agent is unknown.
 func (env Env) offlineLive(ctx context.Context, specs []*spec.Spec) map[string]registry.Live {
 	out := map[string]registry.Live{}
+	for _, s := range specs {
+		if !s.Local() { // only a daemon links to its machine
+			out[s.Address()] = registry.Live{State: state.Unknown, StateReason: state.ReasonLinkDown}
+		}
+	}
 	if env.Machines == nil {
 		return out
 	}
@@ -198,6 +204,20 @@ func (env Env) offlineLive(ctx context.Context, specs []*spec.Spec) map[string]r
 		}
 		byName[m.Name] = m
 	}
+	// Agents without a VM are processes of agentyard's own Rex server's,
+	// which only `agentyard down` ends.
+	rexUp := false
+	if conn, err := dialSocket(ctx, strings.TrimPrefix(env.rexAddr(), "unix://")); err == nil {
+		conn.Close()
+		rexUp = true
+	}
+	noVM := func(s *spec.Spec) bool {
+		if s.Isolation != "" {
+			return s.Isolation != spec.IsolationVM
+		}
+		m, ok := setup.Load(env.dir())
+		return ok && m.Sandbox != setup.SandboxSmolvm
+	}
 	for _, s := range specs {
 		if !s.Local() {
 			continue
@@ -206,7 +226,7 @@ func (env Env) offlineLive(ctx context.Context, specs []*spec.Spec) map[string]r
 		if !ok {
 			m, ok = byName[s.VMName()]
 		}
-		if ok && m.Running {
+		if ok && m.Running || !ok && rexUp && noVM(s) {
 			out[s.Address()] = registry.Live{State: state.Unknown, StateReason: reasonDaemonDown}
 		} else {
 			out[s.Address()] = registry.Live{State: state.Stopped}

@@ -66,7 +66,7 @@ func TestBlockedGoesThere(t *testing.T) {
 	for _, x := range []struct {
 		tab, field, bad, good, why string
 	}{
-		{"Advanced", "Memory", "much", "", "Its CPUs or memory aren't a number."},
+		{"Advanced", "Memory", "much", "", "Its CPUs or memory need a look."},
 		{"Agent", "Model", "a b", "", "Its model ID has a space in it."},
 	} {
 		r.Click(x.tab)

@@ -618,6 +618,45 @@ func TestRecheckTellsItsSteps(t *testing.T) {
 	})
 }
 
+// A mesh that can't be read for a while (a typo in mesh.yaml, a daemon that
+// doesn't answer) takes no agent off the screen, and isn't news of any.
+func TestSnapshotFailsForAWhile(t *testing.T) {
+	r := start(t)
+	before := r.Snapshot()
+	r.daemon.Fail("Snapshot", errors.New("mesh.yaml:1: no"))
+	s := r.Snapshot()
+	if s.Error != "mesh.yaml:1: no" || len(s.Agents) != len(before.Agents) || s.Daemon == nil {
+		t.Errorf("%d agents, daemon %v, error %q", len(s.Agents), s.Daemon, s.Error)
+	}
+	r.daemon.Fail("Snapshot", nil)
+	if s = r.Snapshot(); s.Error != "" || len(s.Agents) != len(before.Agents) {
+		t.Errorf("after: %d agents, error %q", len(s.Agents), s.Error)
+	}
+	if n := len(events[AgentFailed](r)) + len(events[AgentBlocked](r)); n != 0 {
+		t.Errorf("%d notifications", n)
+	}
+}
+
+// A daemon that died is started again, with the agents left on screen; one
+// that keeps dying is let be, and said.
+func TestDaemonDies(t *testing.T) {
+	r := start(t)
+	before := r.Snapshot()
+	for i := range 3 {
+		release := r.daemon.Hold("EnsureDaemon")
+		r.daemon.Die()
+		if s := r.Snapshot(); !s.DaemonStarting || s.Daemon != nil || len(s.Agents) != len(before.Agents) || s.Agents[0].State != before.Agents[0].State {
+			t.Errorf("death %d: %+v", i, s)
+		}
+		release()
+		wait(t, "the daemon", func() bool { return r.Now().Daemon != nil })
+	}
+	r.daemon.Die()
+	if s := r.Snapshot(); s.DaemonStarting || s.DaemonStartError == "" {
+		t.Errorf("the fourth: %+v", s)
+	}
+}
+
 // A byte order mark isn't in the text, and stays the file's.
 func TestByteOrderMark(t *testing.T) {
 	r := start(t)

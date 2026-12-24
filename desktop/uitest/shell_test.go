@@ -2,6 +2,7 @@ package uitest
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -258,9 +259,10 @@ func TestSwitcher(t *testing.T) {
 	r.Settle()
 	r.Key(0, ui.KeyEnter)
 	r.Settle()
-	if v := r.App.View.Peek(); v.Kind != app.Messages || r.App.Task.Peek() != "t-15" {
-		t.Errorf("a task went to %+v, task %q", v, r.App.Task.Peek())
+	if v := r.App.View.Peek(); v.Kind != app.Messages {
+		t.Errorf("a task went to %+v", v)
 	}
+	r.Has("t-15 · tr-5") // opened there
 }
 
 func TestAttention(t *testing.T) {
@@ -331,6 +333,38 @@ func TestNotificationDenied(t *testing.T) {
 	r.Daemon.SetState("web", state.Blocked, "")
 	r.Refresh()
 	r.Has("web needs you")
+}
+
+// A toast approves nothing it doesn't show whole.
+func TestHeldToast(t *testing.T) {
+	held := func(message string, before func(*Rig)) *Rig {
+		m := coretest.Sample()
+		m.Snap.Tasks = m.Snap.Tasks[:1]
+		m.Snap.Tasks[0].Message = message
+		return New(t, Options{Mesh: m, Before: before})
+	}
+	short := "Roll the new image out to staging, then to every region but the last, and run the smoke tests in each."
+	r := held(short, nil)
+	r.Settle()
+	r.Has(short)
+	r.Click("Approve")
+	r.Called("Approve t-15")
+
+	for _, long := range []string{strings.Repeat("Check it. ", 40) + "Then delete it.", "Fine.\nDelete it.", "Delete \u202eit."} {
+		r = held(long, nil)
+		r.Settle()
+		r.Has("Read it", "Deny")
+		r.Hasnt("Approve")
+		r.Click("Read it")
+		if v := r.App.View.Peek(); v.Kind != app.Messages {
+			t.Errorf("went to %+v", v)
+		}
+		r.Has("t-15 · tr-5")
+	}
+	r = held("Fine.", func(r *Rig) { r.Daemon.Fail("Task", errors.New("busy")) })
+	r.Settle()
+	r.Has("Read it")
+	r.Hasnt("Approve")
 }
 
 func TestUpdateLineAndNote(t *testing.T) {
@@ -413,6 +447,111 @@ func TestIdleDrawsNothing(t *testing.T) {
 	r.Advance(time.Second)
 	if r.Animating() {
 		t.Error("the app draws while nothing happens")
+	}
+}
+
+// The shell gives a terminal the keyboard once: what the user focuses then
+// keeps it, frame after frame.
+func TestTerminalLeavesFocus(t *testing.T) {
+	r := New(t)
+	r.Go("api")
+	r.Press(keys.Find)
+	for range 5 {
+		r.Frame()
+	}
+	r.Type("abc")
+	r.Settle()
+	if f := r.Showing().Finds; len(f) == 0 || f[len(f)-1] != "abc" {
+		t.Errorf("searched %q", f)
+	}
+}
+
+// Only the terminal on screen holds its window, and at most eight are kept.
+func TestTerminalsKept(t *testing.T) {
+	r := New(t)
+	r.Go("api")
+	for range 11 {
+		r.Press(keys.NewShell)
+	}
+	open, shown := 0, 0
+	for _, x := range r.Terms {
+		if !x.Closed {
+			open++
+			if x.Shown {
+				shown++
+			}
+		}
+	}
+	if len(r.Terms) != 12 || open != 8 || shown != 1 || !r.Showing().Shown {
+		t.Errorf("%d made, %d open, %d shown", len(r.Terms), open, shown)
+	}
+}
+
+func TestTextZoom(t *testing.T) {
+	dir := t.TempDir()
+	r := New(t, Options{StateDir: dir})
+	r.Go("api")
+	r.App.ZoomTerm(2)
+	r.Settle()
+	if n := r.Showing().Size; n != app.TermSize+2 {
+		t.Errorf("size %v", n)
+	}
+	r.App.ZoomTerm(-100)
+	if n := r.App.TermSize.Peek(); n != 7 {
+		t.Errorf("the smallest is %v", n)
+	}
+	if again := New(t, Options{StateDir: dir}); again.App.TermSize.Peek() != 7 {
+		t.Error("the size is forgotten")
+	}
+	r.App.ZoomTerm(0)
+	if n := r.App.TermSize.Peek(); n != app.TermSize {
+		t.Errorf("the usual is %v", n)
+	}
+}
+
+// What toasts ask is never over the buttons of an open dialog or sheet, and
+// comes back as it closes.
+func TestToastsLeaveADialogsButtons(t *testing.T) {
+	for _, width := range []float32{1320, 1000, 760} {
+		r := New(t, Options{Width: width, Height: 840})
+		r.Settle()
+		r.Has("api → infra@devbox: approve this task?")
+		for what, open := range map[string]func(on bool){
+			"dialog": func(on bool) {
+				if r.App.AddProject.Set(nil); on {
+					r.App.AddProject.Set(&app.AddProject{})
+				}
+			},
+			"sheet": func(on bool) {
+				if r.App.AgentSettings.Set(nil); on {
+					r.App.AgentSettings.Set(&app.AgentSettings{Agent: "web"})
+				}
+			},
+		} {
+			open(true)
+			r.Settle()
+			r.Advance(time.Second)
+			if what == "dialog" {
+				r.Shots(fmt.Sprintf("toasts-%.0f", width))
+			}
+			room := width == 1320 || width == 1000 && what == "sheet"
+			cancel, ok := r.AccessByRole(ui.RoleButton, "Cancel")
+			if !ok {
+				t.Fatalf("%s: no Cancel", what)
+			}
+			if _, asks := r.AccessNamed("Approve"); asks != room {
+				t.Errorf("%v wide, %s: the question shows: %v", width, what, asks)
+			}
+			for _, x := range r.AccessAll() {
+				if x.Name == "Dismiss" && x.Bounds.Y+x.Bounds.H > cancel.Bounds.Y-60 && x.Bounds.X+x.Bounds.W > cancel.Bounds.X {
+					t.Errorf("%v wide, %s: a toast is over the buttons", width, what)
+				}
+			}
+			open(false)
+			r.Settle()
+			r.Advance(time.Second)
+		}
+		r.Has("lead → docs: accept this task?")
 	}
 }
 

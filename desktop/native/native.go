@@ -69,6 +69,7 @@ type System interface {
 	Mac
 	Updates
 	Shortcuts
+	Panels
 }
 
 // Question is a message dialog.
@@ -135,6 +136,35 @@ type Updates interface {
 // Shortcuts are the system-wide keys. The app has one, the launcher's.
 type Shortcuts interface {
 	// GlobalShortcut runs fn, on the UI goroutine, whenever keys such as
-	// "Alt+Shift+Space" are pressed in any app. It fails when they're taken.
-	GlobalShortcut(keys string, fn func()) (off func(), err error)
+	// "Alt+Shift+Space" are pressed in any app. It fails when they're taken
+	// (macOS doesn't tell: both apps get the key). Under Wayland the desktop
+	// binds them, asking the user: bound, on the UI goroutine, then hears the
+	// keys it gave, "" for none. Elsewhere bound isn't called.
+	GlobalShortcut(keys string, fn func(), bound func(keys string)) (off func(), err error)
+}
+
+// Panels are windows over every app.
+type Panels interface {
+	// NewPanel makes a panel, hidden. Call it, and the panel's methods, on
+	// the UI goroutine.
+	NewPanel(PanelOptions) Panel
+}
+
+// PanelOptions are a panel's.
+type PanelOptions struct {
+	Title         string
+	Width, Height int
+	View          func() // its contents, made once
+	OnHide        func() // it hid, whoever hid it
+}
+
+// Panel is a window that floats over every app, also one in full screen, and
+// takes the keyboard while the app the user is in stays the active one. It
+// hides, and doesn't close, on Escape, on the window's close key and when the
+// user goes elsewhere; it never keeps the app from quitting.
+type Panel interface {
+	// Show shows it on the display with the pointer.
+	Show()
+	Hide()
+	Visible() bool
 }

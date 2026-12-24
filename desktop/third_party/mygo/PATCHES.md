@@ -20,6 +20,7 @@
 | `executable` | MyGo names the app's program after the app; ours is `agentyard-gui`, as `agentyard` beside it is the command | `cmd/mygo`: `config.go`, `build.go`, `bundle.go`, `updates.go`, `resources.go`, `winres.go`, `installps1.go`; `docs/configuration.md` | MyGo has such an option |
 | `customCloseApp`, `customUnCloseApp` | The Windows installer ended every program of the app's folder, the daemon and agents' too | `cmd/mygo/nsis.go`, `docs/distribution.md` | MyGo has such hooks |
 | `Updater.JudgeStart` | An update that fails before `App.Run` was never undone | `updater.go`, `docs/updates.md` | MyGo judges a start before `main` |
+| `QuitEvent.Relaunching` | "Relaunch Now" after an update, held back to ask about unsaved files, then only quit | `events.go`, `app.go` | MyGo says so |
 | A program that runs in the previous version (Windows) | An `agentyard.exe` from before the last update refused the next one | `updater_rollback.go` | an update installs while one runs in `.mygo-previous` |
 
 `agentyard_test.go`, `cmd/mygo/agentyard_test.go`, `internal/update/agentyard_test.go`,`plugins/terminal/agentyard_test.go` and `internal/library/library_test.go` test them; the kitty cases are in `desktop/term/kitty`.

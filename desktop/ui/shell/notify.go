@@ -9,6 +9,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -89,29 +90,50 @@ func (n *notifier) held(t wire.Task) {
 	if approval {
 		q = ": approve this task?"
 	}
-	what := t.Summary
-	if what == "" {
-		what = t.Message
-	}
-	if r := []rune(what); len(r) > 160 {
-		what = string(r[:160]) + "…"
-	}
 	title := t.From + " → " + t.To + q
-	toast := func() {
-		x := ui.Toast{ID: id, Title: title, Description: what, Timeout: 30 * time.Second}
-		if approval {
-			x.Action, x.OnAction = "Approve", func() { a.Act("Approving", func() error { return a.Core.Approve(t.TaskID) }) }
-			a.ToastAsk(x, "Deny", func() { a.Act("Denying", func() error { return a.Core.Deny(t.TaskID) }) })
-			return
+	// The list has only a message's start. A toast approves nothing the user
+	// couldn't read: with more than fits in it, it goes to Messages.
+	toast := func(full wire.Task, err error) {
+		if !n.tasks[t.TaskID] {
+			return // settled meanwhile
 		}
-		x.Action, x.OnAction = "Accept", func() { a.Act("Accepting", func() error { return a.Core.Accept(t.TaskID) }) }
-		a.ToastAsk(x, "Later", func() { a.Act("Deferring", func() error { return a.Core.Defer(t.TaskID) }) })
+		x := ui.Toast{ID: id, Title: title, Description: cut(t.Message), Timeout: 30 * time.Second}
+		whole := err == nil && fits(full.Message)
+		if whole {
+			x.Description = full.Message
+		}
+		yes, fn, no, not := "Accept", a.Core.Accept, "Later", a.Core.Defer
+		doing, undoing := "Accepting", "Deferring"
+		if approval {
+			yes, fn, no, not = "Approve", a.Core.Approve, "Deny", a.Core.Deny
+			doing, undoing = "Approving", "Denying"
+		}
+		x.Action, x.OnAction = yes, func() { a.Act(doing, func() error { return fn(t.TaskID) }) }
+		if !whole {
+			x.Action, x.OnAction = "Read it", func() { a.Go(TargetOf(id)) }
+		}
+		a.ToastAsk(x, no, func() { a.Act(undoing, func() error { return not(t.TaskID) }) })
 	}
+	ask := func() { app.Go(a, func() (wire.Task, error) { return a.Core.Task(t.TaskID) }, toast) }
 	if a.Core.Front() {
-		toast()
+		ask()
 		return
 	}
-	n.system(native.Notification{ID: id, Group: t.To, Title: title, Body: what}, toast)
+	n.system(native.Notification{ID: id, Group: t.To, Title: title, Body: cut(t.Message)}, ask)
+}
+
+const toastText = 160
+
+func cut(text string) string {
+	if r := []rune(text); len(r) > toastText {
+		return string(r[:toastText]) + "…"
+	}
+	return text
+}
+
+// fits is whether a toast can show all of a message, as it is.
+func fits(text string) bool {
+	return len([]rune(text)) <= toastText && !strings.Contains(text, "\n") && kit.Visible(text) == text
 }
 
 // settled takes away what no longer needs the user.

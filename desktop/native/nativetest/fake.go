@@ -4,6 +4,8 @@ package nativetest
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -27,6 +29,8 @@ type Fake struct {
 	noCheck, download               bool
 	checks                          int
 	shortcuts                       map[string]func()
+	bound                           func(string)
+	panels                          []*Panel
 	beeps                           int
 	relaunched                      int
 
@@ -45,7 +49,8 @@ type Fake struct {
 
 	Undone      string // RolledBack's, once
 	WatchErr    error
-	ShortcutErr error // GlobalShortcut's
+	ShortcutErr error    // GlobalShortcut's
+	Taken       []string // the shortcuts another app has
 }
 
 var _ native.System = (*Fake)(nil)
@@ -235,16 +240,19 @@ func (f *Fake) Relaunch() {
 	f.relaunched++
 }
 
-func (f *Fake) GlobalShortcut(keys string, fn func()) (off func(), err error) {
+func (f *Fake) GlobalShortcut(keys string, fn func(), bound func(string)) (off func(), err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.ShortcutErr != nil {
 		return func() {}, f.ShortcutErr
 	}
+	if slices.Contains(f.Taken, keys) {
+		return func() {}, errors.New("the shortcut is taken")
+	}
 	if f.shortcuts == nil {
 		f.shortcuts = map[string]func(){}
 	}
-	f.shortcuts[keys] = fn
+	f.shortcuts[keys], f.bound = fn, bound
 	return func() {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -262,6 +270,45 @@ func (f *Fake) Press(keys string) bool {
 	}
 	fn()
 	return true
+}
+
+// Shortcuts are the system-wide ones held now.
+func (f *Fake) Shortcuts() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Sorted(maps.Keys(f.shortcuts))
+}
+
+// Bind is a Wayland desktop saying which keys the last shortcut got.
+func (f *Fake) Bind(keys string) { locked(f, &f.bound)(keys) }
+
+// Panel is a panel that isn't there: draw its Options.View with a ui.Tester.
+type Panel struct {
+	Options native.PanelOptions
+	Shows   int
+	visible bool
+}
+
+// Panels are those made so far.
+func (f *Fake) Panels() []*Panel { return slices.Clone(locked(f, &f.panels)) }
+
+func (f *Fake) NewPanel(o native.PanelOptions) native.Panel {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := &Panel{Options: o}
+	f.panels = append(f.panels, p)
+	return p
+}
+
+func (p *Panel) Show()         { p.visible = true; p.Shows++ }
+func (p *Panel) Visible() bool { return p.visible }
+
+// Hide is the app's, and what the user going elsewhere does.
+func (p *Panel) Hide() {
+	if p.visible {
+		p.visible = false
+		p.Options.OnHide()
+	}
 }
 
 // listeners are the functions some event runs.

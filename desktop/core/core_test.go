@@ -522,6 +522,10 @@ func TestWatchProject(t *testing.T) {
 		t.Error("a change in the folder wasn't said")
 	}
 	stop()
+	r.sys.FolderChanged() // before the watch has ended
+	if c.get() != 2 {
+		t.Error("a change was said after the stop")
+	}
 
 	// On another machine: never this machine's folder, even one that's here.
 	var far counter
@@ -574,4 +578,23 @@ func TestWatchProject(t *testing.T) {
 	stop = r.WatchProject("web", p.add)
 	wait(t, "polls and new tries", func() bool { return p.get() > 3 && len(r.sys.Watched()) > 2 })
 	stop()
+}
+
+// Setting this machine up again tells its steps, as the daemon's first start
+// does.
+func TestRecheckTellsItsSteps(t *testing.T) {
+	r := start(t)
+	said, err := r.Recheck()
+	if err != nil || said != "Nothing changed." {
+		t.Fatalf("%q, %v", said, err)
+	}
+	wait(t, "the steps", func() bool {
+		n := 0
+		for _, e := range events[Progress](r) {
+			if e.Agent == SetupAgent && e.Step == "smolvm" {
+				n++
+			}
+		}
+		return n == 2
+	})
 }

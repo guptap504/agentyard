@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -44,6 +45,13 @@ func TestHostLoginsForEveryHarness(t *testing.T) {
 	got = loginOf(ctx, cp, cp.Auth().Host, fakeLogin{err: fmt.Errorf("%w: nothing in the Keychain", creds.ErrNoLogin)})
 	if got.Here || !strings.Contains(got.Detail, "no Copilot login") || !strings.Contains(got.Detail, "in its window") {
 		t.Errorf("copilot with none: %+v", got)
+	}
+	if got.More != "nothing in the Keychain" || strings.Contains(got.Detail, "Keychain") {
+		t.Errorf("where it looked isn't apart: %+v", got)
+	}
+	got = loginOf(ctx, cp, cp.Auth().Host, fakeLogin{err: errors.New("exit status 44")})
+	if got.Here || strings.Contains(got.Detail, "44") || got.More != "exit status 44" {
+		t.Errorf("copilot that can't be read: %+v", got)
 	}
 
 	got = loginOf(ctx, oc, oc.Auth().Host, fakeAccounts{ms: []creds.Meta{{AuthMethod: "opencode", TokenType: "api"}, {AuthMethod: "anthropic", TokenType: "oauth"}}})

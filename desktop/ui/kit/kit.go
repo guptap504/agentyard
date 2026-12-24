@@ -57,6 +57,16 @@ func Button(v Variant, sz Size, ic *ui.SVG, label string, fn func()) ui.Element 
 	})
 }
 
+// KeyButton is a Button that says the key which presses it.
+func KeyButton(v Variant, sz Size, ic *ui.SVG, label, key string, fn func()) ui.Element {
+	return ui.ButtonBase().Style(btnBase, btnSize[sz], btnLook[v]).Label(label).OnClick(fn).Children(func() {
+		ui.Icon(ic).Style(btnIcon[sz])
+		ui.Text(label)
+		ui.Text(key).Style(s.FontSize(12), s.Padding(0, 4), s.MinWidth(20), s.TextAlign(s.Center), s.Radius(6), s.LineHeight(20.0/12),
+			s.Background(ld("#fafafa26", "#17171726")))
+	})
+}
+
 // BusyButton shows a spinner and takes no clicks while busy is true.
 func BusyButton(v Variant, sz Size, ic *ui.SVG, label string, busy *ui.Signal[bool], fn func()) ui.Element {
 	return ui.ButtonBase().Style(btnBase, btnSize[sz], btnLook[v]).Label(label).OnClick(fn).Disabled(busy).Busy(busy).Children(func() {
@@ -148,7 +158,7 @@ func Note(t Tone, ic *ui.SVG, title, body string, more ...func()) ui.Element {
 	}
 	return el.Children(func() {
 		if ic != nil {
-			ui.Icon(ic).Style(I16)
+			ui.Icon(ic).Style(I16, s.AlignSelf(s.Start), s.Margin(1, 0, 0, 0))
 		}
 		ui.Column().Style(Grow, s.Gap(4)).Children(func() {
 			if title != "" {
@@ -177,7 +187,7 @@ func ErrorBox(text func() string) {
 			return
 		}
 		ui.Row().Role(ui.RoleAlert).Style(s.Align(s.Start), Wide, s.Gap(8), s.Padding(10), s.FontSize(14), s.BorderWidth(1), s.Radius(10), noteTone[Bad]).Children(func() {
-			ui.Icon(icon.AlertCircle).Style(I16, s.Margin(2, 0, 0, 0))
+			ui.Icon(icon.AlertCircle).Style(I16, s.AlignSelf(s.Start), s.Margin(2, 0, 0, 0))
 			ui.Text(msg).Style(Grow).Selectable()
 			c := ui.Current()
 			IconButton(XS, icon.Copy, "Copy the error", "", func() { c.WriteClipboard(msg) })
@@ -219,7 +229,11 @@ func Card(fn func()) ui.Element {
 func Empty(art, title, body string, actions ...func()) ui.Element {
 	return ui.Column().Style(s.Grow(1), Wide, s.Align(s.Center), s.Justify(s.Center), s.Gap(16), s.Padding(24)).Children(func() {
 		if art != "" {
-			Art(art, 128)
+			w := float32(128)
+			if name := art; name == "activity" || name == "peers" || name == "machines" { // twice as wide as high
+				w = 224
+			}
+			Art(art, w)
 		}
 		ui.Column().Style(s.Align(s.Center), s.Gap(8), s.MaxWidth(384), s.TextAlign(s.Center)).Children(func() {
 			ui.Text(title).Style(s.FontSize(14), s.FontWeight(s.Medium))

@@ -71,6 +71,7 @@ func New(a *app.App, git Side) app.Feature {
 			MayClose: e.mayClose,
 		}},
 		Unsaved:  e.unsaved,
+		Discard:  e.discard,
 		Commands: e.commands,
 		Sheet:    e.sheet,
 	}
@@ -106,6 +107,13 @@ func (e *Editor) took(snap core.Snapshot) {
 		if snap.Agent(agent) == nil && len(x.unsaved()) == 0 {
 			e.forget(agent)
 		}
+	}
+}
+
+// discard forgets the unsaved text of an agent that the user removed.
+func (e *Editor) discard(agent string) {
+	if x := e.sessions[agent]; x != nil && len(x.unsaved()) > 0 {
+		e.forget(agent)
 	}
 }
 

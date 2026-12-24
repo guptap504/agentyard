@@ -1,0 +1,245 @@
+package machines_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core/coretest"
+	"github.com/guptap504/agentyard/desktop/native"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/forms"
+	"github.com/guptap504/agentyard/desktop/uitest"
+	"github.com/guptap504/agentyard/internal/progress"
+)
+
+func rig(t *testing.T, change ...func(*coretest.Mesh)) *uitest.Rig {
+	m := coretest.Sample()
+	m.Snap.Tasks = nil
+	for _, fn := range change {
+		fn(m)
+	}
+	r := uitest.New(t, uitest.Options{Mesh: m, Width: 1320, Height: 1600})
+	r.App.Show(app.View{Kind: app.Machines})
+	r.Settle()
+	return r
+}
+
+func link(r *uitest.Rig, fn func(m *coretest.Mesh)) {
+	r.Daemon.Update(fn)
+	r.Refresh()
+}
+
+func TestList(t *testing.T) {
+	r := rig(t)
+	r.Has("This computer", "daemon running", "macOS on arm64", "me@devbox.example.com", "linked · 18 ms", "Ubuntu 26.04 on amd64",
+		"infra@devbox", "smolvm microVM needs one administrator's step", "None yet: open its isolation and login")
+	r.Shots("machines")
+	r.Click("smolvm microVM needs one administrator's step")
+	r.Has("sudo usermod -aG kvm $USER", "agentyard never runs an administrator's command itself.")
+	r.Click("Show infra@devbox")
+	if v := r.App.View.Peek(); v.Agent != "infra@devbox" {
+		t.Errorf("shows %+v", v)
+	}
+}
+
+// What a machine's state is and, when ssh failed, why and what to do.
+func TestTrouble(t *testing.T) {
+	r := rig(t)
+	for err, want := range map[string][]string{
+		"me@devbox.example.com: Permission denied (publickey).":                 {"didn't let you in", "ssh agent", "ssh -o BatchMode=yes me@devbox.example.com hostname"},
+		"ssh: connect to host devbox port 22: Connection refused":               {"takes no ssh connections"},
+		"ssh: Could not resolve hostname devbox: nodename nor":                  {"that this computer can find", "VPN"},
+		"ssh: connect to host devbox port 22: Operation timed out":              {"doesn't answer"},
+		"REMOTE HOST IDENTIFICATION HAS CHANGED! Host key verification failed.": {"its host key changed", "If you don't know why, don't connect."},
+		"Host key verification failed.":                                         {"doesn't know me@devbox.example.com yet"},
+		"bash: agentyard: command not found":                                    {"agentyard isn't on me@devbox.example.com any more"},
+		"something nobody has seen":                                             {"something nobody has seen"},
+	} {
+		link(r, func(m *coretest.Mesh) { m.Snap.Links[0].Up, m.Snap.Links[0].LastError = false, err })
+		r.Has(append(want, "not linked since", err)...)
+		if strings.Contains(err, "publickey") {
+			r.Shots("machines-trouble")
+		}
+	}
+	if !r.Off("Add a project there: devbox") {
+		t.Error("a project can be added on a machine that isn't linked")
+	}
+	link(r, func(m *coretest.Mesh) { m.Snap.Links = nil })
+	r.Has("linking…")
+}
+
+func TestOutdated(t *testing.T) {
+	r := rig(t)
+	link(r, func(m *coretest.Mesh) { m.Snap.Links[0].Outdated, m.Snap.Links[0].Outbox = true, 2 })
+	r.Has("devbox runs an older agentyard (0.8.5) than this app", "its agents keep running", "2 messages to deliver when it's linked")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.HostSteps = []progress.Event{{Step: "copy", Status: progress.Start, Msg: "copying agentyard"}}
+	})
+	release := r.Daemon.Hold("AddHost")
+	if err := r.Tester.Click("Update devbox"); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		r.App.Drain()
+		r.Frame()
+	}
+	r.Has("Updating devbox", "so far", "You can close this")
+	release()
+	r.Until("the update", func() bool { return r.HasText("devbox is up to date") })
+	r.Called("AddHost devbox")
+	r.Hasnt("Add a project on devbox, ")
+	r.Click("Done")
+	r.Hasnt("devbox is up to date")
+}
+
+func TestAdd(t *testing.T) {
+	r := rig(t)
+	r.Click("Add a machine")
+	r.Has("What it does there, as you", "Set up as your user there, never as root.")
+	if !r.Off("Set it up") {
+		t.Error("it can be set up with no host")
+	}
+	r.Fill("SSH host", "me@new box")
+	r.Has("An ssh host has no spaces")
+	r.Fill("SSH host", "me@web.example.com")
+	r.Has("web is already an agent's name here")
+	r.Fill("Name", "local")
+	r.Has("local means this computer")
+	r.Fill("Name", "devbox")
+	r.Has("devbox is another machine here already")
+	r.Fill("Name", "")
+	r.Click("Use buildbox")
+	r.Has("name@buildbox")
+	r.Shots("machine-add")
+	r.Daemon.Fail("AddHost", errors.New("ssh buildbox: Permission denied (publickey)"))
+	r.Click("Set it up")
+	r.Has("buildbox isn't set up", "buildbox didn't let you in", "Permission denied (publickey)")
+	r.Shots("machine-failed")
+	r.Click("Back")
+	r.Has("SSH host", "name@buildbox")
+	r.Daemon.Fail("AddHost", nil)
+	r.Click("Set it up")
+	r.Has("buildbox is set up", "Isolation", "Logins")
+	r.Shots("machine-done")
+	r.Click("Add a project on buildbox")
+	if q := r.App.AddProject.Peek(); q == nil || q.Host != "buildbox" {
+		t.Errorf("asks for %+v", q)
+	}
+}
+
+// Closing the dialog leaves a setup running; Stop ends it, and says how to
+// carry on.
+func TestLeaveAndStop(t *testing.T) {
+	r := rig(t)
+	frames := func() {
+		for range 5 {
+			r.App.Drain()
+			r.Frame()
+		}
+	}
+	start := func() func() {
+		r.App.AddMachine.Set(&app.AddMachine{Target: "buildbox"})
+		r.Settle()
+		release := r.Daemon.Hold("AddHost")
+		if err := r.Tester.Click("Set it up"); err != nil {
+			t.Fatal(err)
+		}
+		frames()
+		return release
+	}
+	click := func(label string) {
+		t.Helper()
+		if err := r.Tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		frames()
+	}
+	release := start()
+	click("Continue in the background")
+	r.Frame()
+	if r.App.AddMachine.Peek() != nil {
+		t.Fatal("still open")
+	}
+	r.Has("Setting up buildbox")
+	r.Shots("machine-background")
+	click("Show the setup of buildbox")
+	r.Has("You can close this")
+	click("Continue in the background")
+	release()
+	r.Until("the setup", func() bool { return r.HasText("buildbox is set up") })
+	r.Click("Dismiss the setup of buildbox")
+
+	release = start()
+	click("Stop")
+	r.Until("it to stop", func() bool { return r.HasText("Stopped: buildbox isn't finished") })
+	r.Has("steps already done are skipped")
+	release()
+	r.Click("Try again")
+	r.Has("buildbox is set up")
+}
+
+func TestRemove(t *testing.T) {
+	r := rig(t)
+	r.Sys.Answer = func(q native.Question) int { return q.Cancel }
+	r.Click("Remove devbox")
+	if q := r.Sys.Asked(); len(q) != 1 || !strings.Contains(q[0].Detail, "Nothing changes on devbox") {
+		t.Fatalf("asked %+v", q)
+	}
+	if r.Daemon.Called("RemoveHost devbox") {
+		t.Fatal("removed without a yes")
+	}
+	r.Sys.Answer = func(native.Question) int { return 0 }
+	r.Click("Remove devbox")
+	r.Called("RemoveHost devbox")
+	r.Has("No other machines yet")
+	r.Shots("machines-none")
+}
+
+func TestSheet(t *testing.T) {
+	r := rig(t)
+	r.Click("Isolation and login: devbox")
+	r.Has("devbox · Ubuntu 26.04 on amd64", "its default", "How should its agents sign in?", "never the refresh token")
+	r.Shots("machine-sheet")
+	r.Click("Short-lived tokens from " + forms.Here())
+	r.Called("ForwardLogin devbox true")
+	r.Hasnt("How should its agents sign in?")
+	r.Daemon.Fail("ForwardLogin", errors.New("mesh.yaml is read-only"))
+	r.Click("Log in on that machine")
+	r.Has("mesh.yaml is read-only")
+	r.Key(0, ui.KeyEscape)
+	r.Settle()
+	r.Has("Short-lived tokens from this computer")
+	r.Daemon.Fail("Machine", errors.New("devbox isn't linked"))
+	r.App.HostSheet.Set("devbox")
+	r.Settle()
+	r.Has("devbox isn't linked", "Ask again")
+}
+
+// The guide to a permission starts on the user's click, and only then.
+func TestMacPermissions(t *testing.T) {
+	guided := 0
+	r := uitest.New(t, uitest.Options{Width: 1320, Height: 1600})
+	r.Daemon.Update(func(m *coretest.Mesh) { m.Snap.Tasks = nil })
+	r.Sys.Guide = func(context.Context, native.Permission, string, string) (bool, error) { guided++; return true, nil }
+	r.App.Show(app.View{Kind: app.Machines})
+	r.Settle()
+	r.Click("Screen Recording: off for agents without isolation")
+	r.Has("Example Terminal", "can see your screen or control your Mac")
+	if guided != 0 {
+		t.Fatal("the guide started by itself")
+	}
+	r.Shots("machines-mac")
+	r.Click("Turn on Screen Recording")
+	if guided != 1 {
+		t.Errorf("the guide ran %d times", guided)
+	}
+	// This app has it but the agents' app doesn't: by hand.
+	r.Has("click +, choose Example Terminal")
+	r.Click("Copy path")
+	r.Daemon.Update(func(m *coretest.Mesh) { m.Mac.ScreenRecording = true })
+	r.Click("Check the permissions again")
+	r.Has("on for agents without isolation (via Example Terminal)")
+}

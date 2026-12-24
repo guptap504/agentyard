@@ -1,0 +1,317 @@
+package add_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core/coretest"
+	"github.com/guptap504/agentyard/desktop/native"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/forms"
+	"github.com/guptap504/agentyard/desktop/uitest"
+	uib "github.com/guptap504/agentyard/internal/ui"
+)
+
+// rig is the sample mesh with no questions over the dialogs, in a window tall
+// enough for all of them.
+func rig(t *testing.T, change ...func(*coretest.Mesh)) *uitest.Rig {
+	m := coretest.Sample()
+	m.Snap.Tasks = nil
+	for _, fn := range change {
+		fn(m)
+	}
+	return uitest.New(t, uitest.Options{Mesh: m, Width: 1320, Height: 2400})
+}
+
+func settings(r *uitest.Rig, agent string) (v uib.Settings) {
+	r.Daemon.Update(func(m *coretest.Mesh) { v = m.Settings[agent] })
+	return v
+}
+
+func TestAddHere(t *testing.T) {
+	r := rig(t)
+	r.Sys.Folder = "/code/My Shop"
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Has("Isolation: smolvm microVM (automatic)", "Login: the login already on this computer", "Nothing in the folder changes")
+	if !r.Off("Check") {
+		t.Error("Check with no folder")
+	}
+	r.Click("Choose…")
+	r.Has("Left empty, it's my-shop, from the folder")
+	r.Until("the folder's toolchain", func() bool { return r.HasText("in go.mod") })
+	r.Shots("add-project")
+	r.Fill("Description", "Sells things")
+	r.Click("Check")
+	r.Has("Add my-shop?", "/code/My Shop", "smolvm microVM (automatic)", "The login already on this computer", "Go 1.27", "Description", "It adds this to ~/.agentyard/mesh.yaml, then the settings under Also")
+	if len(r.Daemon.Calls()) != 0 {
+		t.Errorf("Check wrote something: %q", r.Daemon.Calls())
+	}
+	r.Shots("add-review")
+	r.Click("Add and start my-shop")
+	r.Called("Add my-shop", "SaveSettings my-shop")
+	r.Hasnt("Add my-shop?")
+	if v := r.App.View.Peek(); v.Agent != "my-shop" {
+		t.Errorf("shows %+v", v)
+	}
+	if v := settings(r, "my-shop"); v.Description != "Sells things" || len(v.Egress) != 1 || len(v.Toolchains) != 1 {
+		t.Errorf("settings %+v", v)
+	}
+}
+
+// A name is unique on its machine, isn't a machine's, and a folder has one
+// agent: said before anything is asked.
+func TestProblems(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/web/")
+	r.Has("It's web's folder already, and a folder has one agent.", "web is already an agent: give this one another name, such as web-2.")
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	r.Hasnt("already an agent", "folder already")
+	for name, want := range map[string]string{"devbox": "devbox is a machine's name", "Shop": "Lowercase letters, digits and dashes", "api": "api is already an agent"} {
+		r.Fill("Name", name)
+		r.Has(want)
+		if !r.Off("Check") {
+			t.Errorf("Check with the name %s", name)
+		}
+	}
+	// etl is devbox's: here the name is free.
+	r.Fill("Name", "etl")
+	r.Hasnt("already an agent")
+	r.Daemon.Fail("PlanAdd", errors.New("~/code/new isn't a folder"))
+	r.Click("Check")
+	r.Has("~/code/new isn't a folder", "Add a project")
+}
+
+// A machine with no login asks how the agent logs in; none is guessed.
+func TestAsksForALogin(t *testing.T) {
+	r := rig(t, func(m *coretest.Mesh) {
+		v := m.Machines[""]
+		for i := range v.Logins {
+			v.Logins[i].Here, v.Logins[i].Detail = false, "not signed in"
+		}
+	})
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	r.Has("Login: none found, choose one", "Choose how it logs in first.")
+	if !r.Off("Check") {
+		t.Error("Check with no login")
+	}
+	r.Click("Choose how it logs in first.")
+	r.Has("No login to reuse was found on ")
+	r.Shots("add-login")
+	r.Click("API key")
+	r.Has("Say where its API key is kept first.", "Say where the key is kept")
+	// The key itself is taken out as it comes, and isn't on screen.
+	r.Fill("Where the API key is kept", "sk-fake-0123456789abcdef0123456789")
+	r.Has("so it wasn't kept")
+	r.Hasnt("sk-fake", "0123456789")
+	r.Fill("Where the API key is kept", "env:FAKE_KEY")
+	r.Hasnt("so it wasn't kept", "Say where its API key is kept first.")
+	r.Click("Check")
+	r.Has("Where its API key is")
+	r.Click("Add and start new")
+	if v := settings(r, "new"); v.Auth != "api_key" || v.APIKey != "env:FAKE_KEY" {
+		t.Errorf("settings %+v", v)
+	}
+}
+
+// With no sandbox, the form says plainly that the agent runs as the user.
+func TestNoIsolation(t *testing.T) {
+	r := rig(t, noSandbox)
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	r.Has("Isolation: No isolation (automatic)", "With no isolation it uses its machine's own tools")
+	r.Click("Change")
+	r.Has("Automatic means no isolation here", "The agent runs as you", "Unavailable: the download failed.")
+	r.Shots("add-none")
+	r.Click("Check")
+	r.Has("Automatic means no isolation here", "Its machine's own (no isolation)")
+}
+
+func noSandbox(m *coretest.Mesh) {
+	v := m.Machines[""]
+	v.Sandboxes[0].Available, v.Sandboxes[0].Why, v.Default = false, "the download failed", "none"
+	m.Machines[""] = v
+}
+
+// On another machine the folder is browsed through its daemon, and nothing
+// of this one's: the system's picker and disk stay out of it.
+func TestAddThere(t *testing.T) {
+	r := rig(t, func(m *coretest.Mesh) {
+		m.Folders = map[string]uib.Dirs{
+			"~":      {Path: "~", Parent: "/home", Dirs: []uib.Dir{{Name: "shop", Git: true}, {Name: "src"}}},
+			"~/src":  {Path: "~/src", Parent: "~", Dirs: []uib.Dir{}},
+			"~/shop": {Path: "~/shop", Parent: "~", Git: true},
+		}
+	})
+	r.Click("Add a project on devbox")
+	r.Has("The folder is on devbox", "goes in devbox's mesh.yaml")
+	r.Hasnt("Choose…")
+	r.Click("Browse…")
+	r.Has("shop", "This is the whole home folder")
+	r.Shots("add-browse")
+	r.Click("Open src")
+	r.Has("No folders in here.", "devbox:~/src")
+	r.Click("Up a folder")
+	r.Daemon.Fail("Dirs", errors.New("permission denied"))
+	r.Click("Open src")
+	r.Has("Couldn't open ~/src: permission denied")
+	r.Daemon.Fail("Dirs", nil)
+	r.Click("Choose shop")
+	r.Has("Left empty, it's shop")
+	r.Hasnt("folder already")
+	// infra runs there: its name is taken there.
+	r.Fill("Name", "infra")
+	r.Has("infra is already an agent on devbox")
+	r.Fill("Name", "")
+	// It has no login, so the form asks; a forwarded token will do.
+	r.Click("Choose how it logs in first.")
+	r.Click("Short-lived token from " + forms.Here())
+	r.Click("Check")
+	r.Click("Add and start shop")
+	r.Called("Add shop")
+	if v := settings(r, "shop@devbox"); v.Auth != "forward" || v.Host != "devbox" {
+		t.Errorf("settings %+v", v)
+	}
+}
+
+// A key typed for another machine's agent isn't sent there.
+func TestNoKeyLeaves(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{Host: "devbox"})
+	r.Settle()
+	r.Click("Tools & MCP")
+	r.Click("Add a server")
+	r.Fill("Server name", "github")
+	r.Fill("Command", "npx server")
+	r.Click("Environment variable")
+	r.Fill("Variable name", "GITHUB_TOKEN")
+	r.Fill("Value", "fake-token-value")
+	r.Has("those never go to another machine")
+	r.Hasnt("fake-token-value")
+	r.Shots("add-mcp-key")
+	r.Click("Agent")
+	r.Fill("Folder", "~/shop")
+	if !r.Off("Check") {
+		t.Error("it can be checked")
+	}
+}
+
+// Closing while it's being added lets it finish; the view stays.
+func TestCloseWhileAdding(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	r.Click("Check")
+	release := r.Daemon.Hold("Add")
+	if err := r.Tester.Click("Add and start new"); err != nil {
+		t.Fatal(err)
+	}
+	r.Frame()
+	r.Has("You can close this")
+	if err := r.Tester.Click("Close"); err != nil {
+		t.Fatal(err)
+	}
+	r.Frame()
+	release()
+	r.Until("it to start", func() bool { return r.Daemon.Called("Start new") })
+	r.Settle()
+	r.Has("Added and started new")
+	if r.App.View.Peek().Agent != "" {
+		t.Error("it took the view")
+	}
+	if len(r.Sys.Asked()) != 0 {
+		t.Error("it asked before closing")
+	}
+}
+
+// What was chosen isn't lost by a slip; and an add whose settings didn't
+// save says so and doesn't start.
+func TestDiscardAndHalfSaved(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	r.Fill("Description", "x")
+	r.Sys.Answer = func(q native.Question) int { return q.Cancel }
+	r.Key(0, ui.KeyEscape)
+	r.Settle()
+	r.Has("Add a project", "Description")
+	if q := r.Sys.Asked(); len(q) != 1 || q[0].Message != "Discard this project's settings?" {
+		t.Fatalf("asked %+v", q)
+	}
+	r.Daemon.Fail("SaveSettings", errors.New("the disk is full"))
+	r.Click("Check")
+	r.Click("Add and start new")
+	r.Has("Added new, but its other settings weren't saved", "the disk is full")
+	if r.Daemon.Called("Start new") {
+		t.Error("started without its settings")
+	}
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	if in, _ := r.AccessByRole(ui.RoleTextField, "Folder"); in.Value != "" {
+		t.Errorf("the next one starts with %q", in.Value)
+	}
+	r.Key(0, ui.KeyEscape)
+	r.Settle()
+	if len(r.Sys.Asked()) != 1 || r.App.AddProject.Peek() != nil {
+		t.Error("an empty form should just close")
+	}
+}
+
+// The model comes from the harness, asked where it runs.
+func TestModels(t *testing.T) {
+	r := rig(t, func(m *coretest.Mesh) { m.Models = []uib.Choice{{ID: "big-1", Label: "Big"}} })
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Click("Ask it")
+	r.Has("1 model listed by ")
+	r.Daemon.Fail("Models", errors.New("not signed in"))
+	r.Click("Ask again")
+	r.Has(": not signed in")
+	r.Fill("Model", "a b")
+	r.Has("A model ID has no spaces.")
+}
+
+func TestOrchestrator(t *testing.T) {
+	r := rig(t)
+	r.App.AddOrchestrator.Set(true)
+	r.Settle()
+	r.Has("Add an orchestrator", "It gets no copy of their folders", "Its own Linux kernel", "Log in once in its window")
+	r.Hasnt("It runs as you, with everything you can reach.")
+	r.Shots("orchestrator")
+	r.Click("infra@devbox")
+	r.Click("Add and start")
+	r.Called("AddOrchestrator lead-2")
+	if r.App.View.Peek().Agent != "lead-2" {
+		t.Errorf("shows %+v", r.App.View.Peek())
+	}
+}
+
+func TestOrchestratorProblems(t *testing.T) {
+	r := rig(t, noSandbox)
+	r.App.AddOrchestrator.Set(true)
+	r.Settle()
+	r.Has("No sandbox on this computer yet", "has no sandbox for it yet.")
+	if !r.Off("Add and start") {
+		t.Error("it can be added")
+	}
+	r.Fill("Name", "x y")
+	r.Has("Lowercase letters")
+}
+
+// Without projects there is nothing to coordinate.
+func TestOrchestratorAlone(t *testing.T) {
+	r := rig(t, func(m *coretest.Mesh) { m.Snap.Cards = nil })
+	r.App.AddOrchestrator.Set(true)
+	r.Settle()
+	r.Has("Add a project first", "Pick at least one project for it.")
+}

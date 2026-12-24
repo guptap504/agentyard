@@ -1,17 +1,322 @@
-// Package peers is the Peers view: which agent may send tasks to which.
-//
-// STUB. It must provide the view app.Peers. It replaces views/Peers.tsx.
-// Snapshot.Peers has the links; core.Peer and core.Unpeer change them, both
-// ways or one.
+// Package peers is the Peers view: which agent may send tasks to which, one
+// row per agent with the agents it's linked to. It grows with the links there
+// are, not with every pair there could be.
 package peers
 
 import (
+	"cmp"
+	"slices"
+	"strings"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // New is the feature.
 func New(a *app.App) app.Feature {
 	return app.Feature{Name: "peers", Screens: map[app.Kind]app.Screen{app.Peers: {Title: "Peers",
-		Body: func() { kit.Placeholder("peers", "Who may message whom will be here.") }}}}
+		Header: func() {
+			ui.Text("Peers").Role(ui.RoleHeading).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.SingleLine(true), s.NoShrink(true))
+			ui.Text("who may send tasks to whom").Style(kit.One, kit.Grow, kit.Small)
+		},
+		Body: func() { view(a) }}}}
+}
+
+// way is a pair's link seen from one of them, me, toward the other: out (I
+// may send it tasks), in (it may send me tasks), both or none.
+type way int
+
+const (
+	none way = 0
+	out  way = 1
+	in   way = 2
+	both     = out | in
+)
+
+type link struct {
+	peer string
+	way  way
+}
+
+// mesh is what the view shows, worked out once per snapshot.
+type mesh struct {
+	core.Snapshot
+	links map[string][]link
+	pairs int
+}
+
+func read(m core.Snapshot) mesh {
+	x := mesh{m, map[string][]link{}, 0}
+	known := map[string]map[string]way{}
+	for _, a := range app.Listed(m) {
+		known[a.Address] = map[string]way{}
+	}
+	for a, bs := range m.Peers {
+		for _, b := range bs {
+			if a != b && known[a] != nil && known[b] != nil {
+				known[a][b] |= out
+				known[b][a] |= in
+			}
+		}
+	}
+	for a, by := range known {
+		for b, w := range by {
+			x.links[a] = append(x.links[a], link{b, w})
+			x.pairs++
+		}
+		rank := func(w way) int { return [...]int{3, 1, 2, 0}[w] }
+		slices.SortFunc(x.links[a], func(p, q link) int {
+			return cmp.Or(rank(p.way)-rank(q.way), strings.Compare(p.peer, q.peer))
+		})
+	}
+	x.pairs /= 2
+	return x
+}
+
+func name(m *core.Snapshot, addr string) string {
+	if x := m.Agent(addr); x != nil {
+		return x.Name
+	}
+	return addr
+}
+
+func orchestrator(m *core.Snapshot, addr string) bool {
+	x := m.Agent(addr)
+	return x != nil && x.Kind == "orchestrator"
+}
+
+// say is what a link means, in words.
+func say(m *core.Snapshot, a, b string, w way) string {
+	x, y := name(m, a), name(m, b)
+	switch w {
+	case out:
+		return x + " may send " + y + " tasks"
+	case in:
+		return y + " may send " + x + " tasks"
+	case both:
+		return x + " and " + y + " may send each other tasks"
+	}
+	return x + " and " + y + " can't send each other tasks"
+}
+
+// set moves a pair from what it is to want: a call for each direction that
+// changes, those that go first.
+func set(a *app.App, x, y string, from, want way) {
+	if from == want {
+		return
+	}
+	m := a.Snap.Peek()
+	what := "Linking " + name(&m, x) + " and " + name(&m, y)
+	if want == none {
+		what = "Unlinking " + name(&m, x) + " and " + name(&m, y)
+	}
+	a.Act(what, func() error {
+		for _, d := range []struct {
+			way  way
+			a, b string
+		}{{out, x, y}, {in, y, x}} {
+			if from&d.way == want&d.way {
+				continue
+			}
+			call := a.Core.Unpeer
+			if want&d.way != 0 {
+				call = a.Core.Peer
+			}
+			if err := call(d.a, d.b, true); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func view(a *app.App) {
+	q := ui.NewSignal("")
+	m := ui.NewMemoFunc(func() mesh { return read(a.Snap.Get()) }, func(mesh, mesh) bool { return false })
+	all := func() []core.Agent { return app.Listed(m.Get().Snapshot) }
+	enough := func() bool { return len(all()) >= 2 }
+	// shown are the agents of a machine that match, or are linked to one
+	// that does.
+	shown := func(host string) []string {
+		x, f := m.Get(), strings.ToLower(strings.TrimSpace(q.Get()))
+		var got []string
+		for _, y := range app.Listed(x.Snapshot) {
+			if app.Host(y.Card) == host && (strings.Contains(strings.ToLower(y.Address), f) ||
+				slices.ContainsFunc(x.links[y.Address], func(l link) bool { return strings.Contains(strings.ToLower(l.peer), f) })) {
+				got = append(got, y.Address)
+			}
+		}
+		return got
+	}
+	hosts := func(all bool) []string {
+		var got []string
+		for _, g := range app.Groups(m.Get().Snapshot) {
+			if len(g.Agents) > 0 && (all || len(shown(g.Host)) > 0) {
+				got = append(got, g.Host)
+			}
+		}
+		return got
+	}
+	kit.Scroll(func() {
+		ui.Show(func() bool { return a.Loaded.Get() && !enough() }, func() {
+			kit.Empty("peers", "Peers need two agents", "Add another project; then choose here which agents may ask which for help.")
+		})
+		ui.Show(enough, func() {
+			ui.Column().Style(kit.Wide, s.Align(s.Center), s.Padding(24)).Children(func() {
+				ui.Column().Style(kit.Wide, s.MaxWidth(720), s.Gap(24)).Children(func() {
+					ui.Row().Style(kit.Wide, s.Align(s.Start), s.Gap(16)).Children(func() {
+						ui.Column().Style(kit.Grow, s.Gap(6)).Children(func() {
+							ui.Text("An agent can send tasks only to the agents it's linked to. Link two with + Link; click a link to change its direction or remove it. It's written to mesh.yaml and applies at once.").Style(s.FontSize(14), kit.Muted)
+							ui.Row().Style(kit.Row, s.Wrap(true), s.GapX(12), s.GapY(4), kit.Small).Children(func() {
+								ui.Text(func() string {
+									x := m.Get()
+									return kit.Plural(x.pairs, "link") + " among " + kit.Plural(len(all()), "agent")
+								})
+								for _, l := range []struct {
+									w    way
+									text string
+								}{{both, "both ways"}, {out, "sends to"}, {in, "takes tasks from"}} {
+									ui.Row().Style(kit.Row, s.Gap(4)).Children(func() {
+										ui.Icon(glyph(l.w)).Style(kit.I12)
+										ui.Text(l.text)
+									})
+								}
+							})
+						})
+						ui.Show(func() bool { return len(all()) > 6 || q.Get() != "" }, func() {
+							ui.Column().Style(s.Width(208), s.NoShrink(true)).Children(func() { kit.SearchField(q, "Filter agents", "Filter agents") })
+						})
+					})
+					ui.Show(func() bool { return len(hosts(false)) == 0 }, func() {
+						ui.Text(func() string { return "No agent matches “" + q.Get() + "”." }).Style(s.FontSize(14), kit.Muted)
+					})
+					ui.For(func() []string { return hosts(false) }, func(h string) string { return h }, func(host string) {
+						label, ic := host, icon.Machine
+						if host == "" {
+							label, ic = "This computer", icon.ThisComputer
+						}
+						ui.Column().Role(ui.RoleGroup).Label("Peers on "+label).Style(kit.Wide, s.Gap(8)).Children(func() {
+							ui.Show(func() bool { return len(hosts(true)) > 1 }, func() {
+								ui.Row().Style(kit.Row, s.Gap(6), kit.Small, s.FontWeight(s.Medium)).Children(func() {
+									ui.Icon(ic).Style(kit.I14)
+									ui.Text(label).Role(ui.RoleHeading)
+								})
+							})
+							ui.Column().Style(kit.Wide, s.Radius(14), s.BorderWidth(1), s.BorderColor(kit.Hairline)).Dividers(s.Rule{Width: 1, Color: kit.Hairline}).Children(func() {
+								ui.For(func() []string { return shown(host) }, func(x string) string { return x }, func(x string) { row(a, m, x) })
+							})
+						})
+					})
+				})
+			})
+		})
+	})
+}
+
+func glyph(w way) *ui.SVG {
+	return map[way]*ui.SVG{both: icon.ArrowLeftRight, out: icon.ArrowRight, in: icon.ArrowLeft}[w]
+}
+
+var chipLook = s.Of(kit.Row, s.Height(28), s.MaxWidth(224), s.Gap(6), s.Padding(0, 8), s.Radius(8), s.FontSize(12))
+
+// row is an agent, its links, and + Link for more.
+func row(a *app.App, m *ui.Memo[mesh], addr string) {
+	ui.Row().Role(ui.RoleGroup).Label("Links of "+addr).Style(kit.Wide, s.Align(s.Start), s.Gap(16), s.Padding(10, 16)).Children(func() {
+		ui.Row().Style(kit.Row, s.Width(176), s.Shrink(1), s.MinWidth(80), s.Height(28), s.AlignSelf(s.Start), s.Gap(8)).Tooltip(addr).Children(func() {
+			app.StateDot(8, app.OfAgent(a, addr, func(x *core.Agent) state.State { return x.State }))
+			ui.Text(app.OfAgent(a, addr, func(x *core.Agent) string { return x.Name })).Style(kit.One, s.FontSize(14), s.FontWeight(s.Medium))
+		})
+		ui.Row().Style(kit.Row, kit.Grow, s.Wrap(true), s.Gap(6)).Children(func() {
+			links := func() []link { return m.Get().links[addr] }
+			ui.Show(func() bool { return len(links()) == 0 }, func() { ui.Text("No peers").Style(kit.Small, s.PaddingRight(4)) })
+			ui.For(links, func(l link) link { return l }, func(l link) { chip(a, addr, l) })
+			add(a, m, addr)
+		})
+	})
+}
+
+// chip is a link: its direction and the peer. Its menu changes it.
+func chip(a *app.App, me string, l link) {
+	m := a.Snap.Peek()
+	look := s.Of(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(kit.AccentHalf), s.Hover(s.Background(kit.Accent)))
+	if l.way == both {
+		look = s.Of(s.BorderWidth(1), s.BorderColor(s.Hex("#10b98166")), s.Background(s.Hex("#10b9811a")), s.TextColor(kit.Green), s.Hover(s.Background(s.Hex("#10b98133"))))
+	}
+	ui.ButtonBase().Label(say(&m, me, l.peer, l.way)).Style(chipLook, look).Tooltip(say(&m, me, l.peer, l.way)).
+		Menu(kit.Menu(func() []kit.MenuItem { return options(a, me, l) })).Children(func() {
+		ui.Icon(glyph(l.way)).Style(kit.I14)
+		ui.Text(name(&m, l.peer)).Style(kit.One)
+		if x := m.Agent(l.peer); x != nil && app.Host(x.Card) != "" {
+			ui.Text("@"+app.Host(x.Card)).Style(s.FontSize(10), kit.Muted, s.SingleLine(true), s.NoShrink(true))
+		}
+	})
+}
+
+func options(a *app.App, me string, l link) []kit.MenuItem {
+	m := a.Snap.Peek()
+	x, y := name(&m, me), name(&m, l.peer)
+	item := func(w way, text string) kit.MenuItem {
+		return kit.MenuItem{Text: text, Checked: l.way == w, Run: func() { set(a, me, l.peer, l.way, w) }}
+	}
+	items := []kit.MenuItem{item(both, "Both ways"), item(out, "Only "+x+" sends "+y+" tasks"), item(in, "Only "+y+" sends "+x+" tasks")}
+	// An orchestrator takes tasks only from the user: its links go from it.
+	coordinates := " tasks, and may start and stop it"
+	if orchestrator(&m, me) {
+		items = []kit.MenuItem{item(out, x+" coordinates "+y+": sends it"+coordinates)}
+	} else if orchestrator(&m, l.peer) {
+		items = []kit.MenuItem{item(in, y+" coordinates "+x+": sends it"+coordinates)}
+	}
+	return append(items, kit.MenuItem{}, kit.MenuItem{Text: "Unlink", Danger: true, Run: func() { set(a, me, l.peer, l.way, none) }})
+}
+
+// add links an agent with others, both ways (a chip changes that). Its list
+// stays open, to add several in a row.
+func add(a *app.App, m *ui.Memo[mesh], me string) {
+	others := func() []core.Agent {
+		x := m.Get()
+		return slices.DeleteFunc(app.Listed(x.Snapshot), func(y core.Agent) bool {
+			return y.Address == me || slices.ContainsFunc(x.links[me], func(l link) bool { return l.peer == y.Address }) ||
+				orchestrator(&x.Snapshot, me) && y.Kind == "orchestrator" // two of them can't be linked
+		})
+	}
+	ui.Show(func() bool { return len(others()) > 0 }, func() {
+		who := app.OfAgent(a, me, func(x *core.Agent) string { return x.Name })
+		open, q := ui.NewSignal(false), ui.NewSignal("")
+		ui.Watch(open.Get, func(bool, bool) { q.Set("") })
+		b := kit.Button(kit.Ghost, kit.XS, icon.Plus, "Link", func() { open.Set(!open.Peek()) }).Label("Link "+me+" with another agent").Style(s.Height(28), kit.Muted)
+		kit.Popup(b, open, 288, func() {
+			kit.Pick{Label: "Link " + ui.Untrack(who) + " with", Placeholder: "Link " + ui.Untrack(who) + " with…", Empty: "No agent matches.", Groups: func(find string) []kit.PickGroup {
+				var groups []kit.PickGroup
+				at := map[string]int{}
+				for _, y := range kit.Ranked(others(), find, func(y core.Agent) string { return y.Address }) {
+					host := app.Host(y.Card)
+					i, ok := at[host]
+					if !ok {
+						i = len(groups)
+						at[host] = i
+						groups = append(groups, kit.PickGroup{Title: cmp.Or(host, "This computer")})
+					}
+					groups[i].Items = append(groups[i].Items, kit.PickItem{ID: y.Address, Title: y.Name, Badge: host, DotKey: string(y.State),
+						Dot: func() { app.StateDot(8, func() state.State { return y.State }) },
+						Run: func() {
+							m := a.Snap.Peek()
+							want := both
+							if orchestrator(&m, me) {
+								want = out
+							} else if orchestrator(&m, y.Address) {
+								want = in
+							}
+							set(a, me, y.Address, none, want)
+							a.Post(func() { q.Set("") }) // choosing put the agent's name there
+						}})
+				}
+				return groups
+			}}.Show(q)
+		})
+	})
 }

@@ -20,9 +20,16 @@ import (
 // for now), is taken to have changed every few seconds while the app is in
 // front, as is one here whose .git is elsewhere (a worktree, a folder of a
 // bigger repo): commits there show in no file of it. An agent without a
-// project (an orchestrator) never calls. It returns at once.
+// project (an orchestrator) never calls. It returns at once. No call begins
+// after stop.
 func (c *Core) WatchProject(agent string, changed func()) (stop func()) {
 	ctx, cancel := context.WithCancel(c.ctx)
+	do := changed
+	changed = func() {
+		if ctx.Err() == nil { // the watch takes a moment to end
+			do()
+		}
+	}
 	snap := c.Now()
 	a := snap.Agent(agent)
 	switch {

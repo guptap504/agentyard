@@ -71,30 +71,30 @@ func loginOf(ctx context.Context, a harness.Adapter, h *harness.HostLogin, src c
 			l.Here, l.Detail = true, "reused: "+strings.Join(each, "; ")
 			return l
 		case err == nil, errors.Is(err, creds.ErrNoLogin):
-			l.Detail = noLogin(a, err)
+			l.Detail, l.More = noLogin(a, err)
 			return l
 		case !errors.Is(err, creds.ErrNoAccounts):
-			l.Detail = err.Error()
+			l.Detail, l.More = noLogin(a, err)
 			return l
 		}
 	}
 	lg, err := src.Login(ctx)
 	if err != nil {
-		l.Detail = noLogin(a, err)
+		l.Detail, l.More = noLogin(a, err)
 		return l
 	}
 	l.Here, l.Detail = true, "reused: "+describe(lg.Meta)
 	return l
 }
 
-// noLogin says there's no login to reuse, and how the agent gets one.
-func noLogin(a harness.Adapter, err error) string {
-	s := "no " + a.Info().Short + " login to reuse yet"
-	if err != nil && !errors.Is(err, creds.ErrNoLogin) {
-		return s + ": " + err.Error()
-	}
+// noLogin says there's no login to reuse and how the agent gets one, and
+// apart from it where it was looked for.
+func noLogin(a harness.Adapter, err error) (detail, more string) {
 	if err != nil && err.Error() != creds.ErrNoLogin.Error() {
-		s += " (" + strings.TrimPrefix(err.Error(), creds.ErrNoLogin.Error()+": ") + ")"
+		more = strings.TrimPrefix(err.Error(), creds.ErrNoLogin.Error()+": ")
 	}
-	return s + ": sign in with " + a.Info().Binary + " on that machine, or the agent signs in once in its window"
+	if err != nil && !errors.Is(err, creds.ErrNoLogin) { // it may be there
+		return "its " + a.Info().Short + " login couldn't be read", more
+	}
+	return "no " + a.Info().Short + " login to reuse yet: sign in with " + a.Info().Binary + " there, or the agent signs in once in its window", more
 }

@@ -51,6 +51,10 @@ type Rig struct {
 
 // Options change what New makes.
 type Options struct {
+	// Core, unless nil, is used in place of one on a fake mesh: a real one
+	// (core.NewHost), for a test against a real daemon. Nothing of Daemon
+	// and Sys applies then.
+	Core          *core.Core
 	Mesh          *coretest.Mesh // coretest.Sample's by default
 	Width, Height float32        // 1320×840 by default, as the window
 	Keys          keys.Map       // this platform's by default
@@ -59,6 +63,9 @@ type Options struct {
 	StateDir      string         // where preferences are kept; none by default
 	Version       string         // the app's, 1.0.0 by default
 	NoWebView     bool           // the computer has none
+	// Terminal makes the terminals, unless nil, in place of the fake ones
+	// (which Terms and Showing are).
+	Terminal func(app.TerminalOptions) app.Terminal
 	// Before changes the fakes before the app starts.
 	Before func(*Rig)
 }
@@ -94,10 +101,15 @@ func New(t testing.TB, opts ...Options) *Rig {
 		o.Before(r)
 	}
 	quit := func() { r.Quits++ }
-	r.Core = core.New(core.Options{Backend: r.Daemon, Sessions: r.Daemon, System: r.Sys, CLIPath: "agentyard", CLIBuild: "app", Version: o.Version, StateDir: o.StateDir, Quit: quit})
+	if r.Core = o.Core; r.Core == nil {
+		r.Core = core.New(core.Options{Backend: r.Daemon, Sessions: r.Daemon, System: r.Sys, CLIPath: "agentyard", CLIBuild: "app", Version: o.Version, StateDir: o.StateDir, Quit: quit})
+	}
 	r.App = app.New(app.Options{Core: r.Core, Keys: o.Keys, Quit: quit, ToFront: func() { r.Fronts++ },
 		Terminal: func(to app.TerminalOptions) app.Terminal {
-			x := &Term{Options: to, Theme: ui.NewSignal(to.Theme), Text: "$ "}
+			if o.Terminal != nil {
+				return o.Terminal(to)
+			}
+			x := &Term{Options: to, Theme: ui.NewSignal(kit.Terminal(to.Dark)), Size: to.Size, Text: "$ "}
 			r.Terms = append(r.Terms, x)
 			return x
 		},
@@ -183,6 +195,32 @@ func (r *Rig) Click(label string) {
 		r.T.Fatalf("%v; on screen: %s", err, strings.Join(r.Texts(), " | "))
 	}
 	r.Settle()
+}
+
+// Fill clicks a text field by its label and replaces what's in it. A field
+// may share its label with the row it's in.
+func (r *Rig) Fill(label, text string) {
+	r.T.Helper()
+	in, ok := r.AccessByRole(ui.RoleTextField, label)
+	if !ok {
+		in, ok = r.AccessByRole(ui.RoleComboBox, label)
+	}
+	if !ok {
+		r.T.Fatalf("no text field %q; on screen: %s", label, strings.Join(r.Texts(), " | "))
+	}
+	r.ClickAt(ui.Point{X: in.Bounds.X + in.Bounds.W/2, Y: in.Bounds.Y + in.Bounds.H/2})
+	r.Key(0, ui.KeyEnd)
+	for range in.Value {
+		r.Key(0, ui.KeyBackspace)
+	}
+	r.Type(text)
+	r.Settle()
+}
+
+// Off says that a button is there and can't be clicked.
+func (r *Rig) Off(label string) bool {
+	b, ok := r.AccessByRole(ui.RoleButton, label)
+	return ok && b.Disabled
 }
 
 // Choose right-clicks what has the label and picks a menu item.
@@ -279,7 +317,10 @@ type Term struct {
 	Theme   *ui.Signal[kit.TermColors]
 	Text    string
 	Keys    []ui.KeyShortcut // those the program got
-	Finds   int
+	Size    float32
+	Shown   bool     // it's the tab on screen
+	Finds   []string // what was searched, and "next", "previous"
+	Retries int
 	Closed  bool
 	el      ui.Element
 }
@@ -287,15 +328,15 @@ type Term struct {
 // Showing is the terminal on screen.
 func (r *Rig) Showing() *Term {
 	r.T.Helper()
-	t, _ := r.Shell.Term().(*Term)
+	t := r.Shell.Term()
 	if t == nil {
 		r.T.Fatal("no terminal on screen")
 	}
-	return t
+	return t.Terminal.(*Term)
 }
 
 func (t *Term) View() {
-	t.el = ui.Column().Label("Terminal").Focusable().Style(kit.Fill, s.Padding(12), s.Dynamic(func() s.Attr { return s.Background(t.Theme.Get().Background) })).
+	t.el = ui.Column().Label("Terminal").Focusable().ContextMenu(kit.Menu(t.Options.Menu)).Style(kit.Fill, s.Padding(12), s.Dynamic(func() s.Attr { return s.Background(t.Theme.Get().Background) })).
 		OnKey(func(e ui.KeyEvent) bool {
 			if !t.Options.Key(e.Mods, e.Key) {
 				t.Keys = append(t.Keys, ui.KeyShortcut{Mods: e.Mods, Key: e.Key})
@@ -306,10 +347,15 @@ func (t *Term) View() {
 	})
 }
 
-func (t *Term) Focus()                    { t.el.Focus() }
-func (t *Term) Find()                     { t.Finds++ }
-func (t *Term) SetTheme(c kit.TermColors) { t.Theme.Set(c) }
-func (t *Term) Close()                    { t.Closed = true }
+func (t *Term) Focus()               { t.el.Focus() }
+func (t *Term) SetShown(on bool)     { t.Shown = on }
+func (t *Term) SetDark(on bool)      { t.Theme.Set(kit.Terminal(on)) }
+func (t *Term) SetSize(size float32) { t.Size = size }
+func (t *Term) Find(q string)        { t.Finds = append(t.Finds, q) }
+func (t *Term) FindNext()            { t.Finds = append(t.Finds, "next") }
+func (t *Term) FindPrevious()        { t.Finds = append(t.Finds, "previous") }
+func (t *Term) Retry()               { t.Retries++ }
+func (t *Term) Close()               { t.Closed = true }
 
 // Got says whether the program in the terminal got a key.
 func (t *Term) Got(mods ui.Modifiers, key ui.Key) bool {

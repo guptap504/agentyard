@@ -1,21 +1,11 @@
 // Package add adds projects and orchestrators.
 //
-// STUB. It must provide dialogs on App.AddProject and App.AddOrchestrator, and
-// their commands. It replaces AddProject.tsx, AddOrchestrator.tsx,
-// FolderBrowser.tsx, Toolchains.tsx, Mounts.tsx, McpServers.tsx,
-// SettingsTabs.tsx and setup.tsx.
-//
-//   - A folder of this computer is picked with the system's picker
-//     (App.Sys.PickFolder, in a Call); one of another machine is browsed with
-//     core.Dirs. core.Toolchains says what the folder needs.
-//   - core.PlanAdd says what adding does; core.Add takes the plan's token.
-//   - What a machine and its harnesses offer is core.Machine, core.Models;
-//     core.Fallback until that's read. No harness is named here. Isolation and
-//     the login's source are always shown, and chosen by the user where the
-//     machine asks (Machine.Asks).
-//   - The pieces an agent's settings share with this form (isolation, login,
-//     model, mounts, toolchains, MCP servers) belong in ui/forms, which this
-//     package's author makes and package agent uses.
+//   - A folder of this computer is picked with the system's picker; one of
+//     another machine is browsed through the daemon (folders.go). A path of
+//     another machine is never looked for here.
+//   - What a machine offers, the isolation, the login and every other setting
+//     are package forms'.
+//   - Check says what adding writes; nothing is written before Add.
 package add
 
 import (
@@ -23,23 +13,36 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
-	"github.com/guptap504/agentyard/desktop/ui/kit"
 )
 
 // New is the feature.
 func New(a *app.App) app.Feature {
+	p, o := newProject(a), newOrchestrator(a)
 	return app.Feature{
 		Name: "add",
 		Overlay: func() {
-			open := ui.NewSignal(false)
-			ui.Watch(func() bool { return a.AddProject.Get() != nil }, func(on, _ bool) { open.Set(on) })
-			ui.Watch(open.Get, func(on, _ bool) {
-				if !on {
-					a.AddProject.Set(nil)
+			ui.Watch(a.AddProject.Get, func(to, _ *app.AddProject) {
+				if to != nil {
+					p.reset(to.Host)
+				}
+				p.open.Set(to != nil)
+			})
+			ui.Watch(p.open.Get, func(on, was bool) {
+				if was && !on && a.AddProject.Peek() != nil {
+					ui.AfterFrame(func() { // unless it asked, and stays
+						if !p.open.Peek() {
+							a.AddProject.Set(nil)
+						}
+					})
 				}
 			})
-			kit.Dialog{Title: "Add a project", Body: func() { kit.Placeholder("add", "Adding a project will be here.") }}.Show(open)
-			kit.Dialog{Title: "Add an orchestrator", Body: func() { kit.Placeholder("add", "Adding an orchestrator will be here.") }}.Show(a.AddOrchestrator)
+			p.dialog()
+			ui.Watch(a.AddOrchestrator.Get, func(on, _ bool) {
+				if on {
+					o.reset()
+				}
+			})
+			o.dialog()
 		},
 		Commands: func() []app.Command {
 			return []app.Command{

@@ -40,6 +40,10 @@ type QuitEvent struct {
 	// process may end once the quit listeners return, so they must do
 	// their work synchronously (see Application.OnBeforeQuit).
 	SessionEnding bool
+	// Relaunching is true when Application.Relaunch quits the app
+	// (agentyard): one who cancels it to ask first then relaunches, not
+	// only quits.
+	Relaunching bool
 }
 
 // NavigateEvent is passed to Page.OnWillNavigate listeners. Preventing it

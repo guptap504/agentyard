@@ -107,9 +107,11 @@ func TestRestore(t *testing.T) {
 	run := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@x"}, args...)...)
-		out, err := cmd.CombinedOutput()
+		var errb strings.Builder
+		cmd.Stderr = &errb
+		out, err := cmd.Output()
 		if err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
+			t.Fatalf("git %v: %v %s", args, err, errb.String())
 		}
 		return strings.TrimSpace(string(out))
 	}

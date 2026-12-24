@@ -306,14 +306,7 @@ func TestLongFolderInReview(t *testing.T) {
 // the file under it, which would get what's typed.
 func TestRestoreLeavesTheKeyboard(t *testing.T) {
 	dir := t.TempDir()
-	st := recovery.Open(dir)
-	for _, p := range []string{"README.md", "src/App.tsx"} {
-		d := st.Draft()
-		d.Put(func() recovery.Copy {
-			return recovery.Copy{Agent: "web", Path: p, Base: recovery.Hash(""), Text: []byte("mine\n")}
-		})
-		d.Flush()
-	}
+	left(dir, "web", "mine\n", "README.md", "src/App.tsx")
 	r := uitest.New(t, uitest.Options{StateDir: dir})
 	r.Settle()
 	r.Has("Restore unsaved changes?")
@@ -333,4 +326,26 @@ func TestRestoreLeavesTheKeyboard(t *testing.T) {
 	if v := look(r.Tester); !slices.ContainsFunc(v.boxes, func(b ui.TestBox) bool { return b.Focused && b.Field }) {
 		t.Error("no file has the keyboard")
 	}
+}
+
+// left puts copies of unsaved text where the last run would have.
+func left(dir, agent, text string, paths ...string) {
+	st := recovery.Open(dir)
+	for _, p := range paths {
+		d := st.Draft()
+		d.Put(func() recovery.Copy {
+			return recovery.Copy{Agent: agent, Path: p, Base: recovery.Hash(""), Text: []byte(text)}
+		})
+		d.Flush()
+	}
+}
+
+// A copy's agent may have any name: it may be from another mesh.
+func TestLongAgentInRestore(t *testing.T) {
+	dir := t.TempDir()
+	left(dir, long, "mine\n", "README.md")
+	r := uitest.New(t, uitest.Options{StateDir: dir, Width: 760, Height: 460})
+	r.Settle()
+	r.Has("Restore unsaved changes?")
+	clean(t, r, "the dialog")
 }

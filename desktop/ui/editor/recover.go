@@ -267,7 +267,8 @@ func (e *Editor) row(l *lost) {
 	ui.Column().Role(ui.RoleGroup).Label(name).Style(kit.Wide, s.Gap(4), s.Padding(10, 12), s.Radius(10), s.BorderWidth(1), s.BorderColor(kit.Ring)).Children(func() {
 		ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
 			ui.Text(name).Style(kit.One, kit.Grow, s.FontWeight(500)).Tooltip(code.Text(l.Path))
-			ui.Text(l.Agent+" · "+kit.Stamp(l.At, time.Now())).Style(kit.Small, s.NoShrink(true))
+			ui.Text(l.Agent).Style(kit.Small, kit.One).TooltipTruncated()
+			ui.Text("· "+kit.Stamp(l.At, time.Now())).Style(kit.Small, s.NoShrink(true))
 		})
 		ui.Text(func() string {
 			if !app.CanEdit(e.a.Agent(l.Agent)) {

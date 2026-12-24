@@ -154,9 +154,29 @@ Var fresh     ; the installer's: "1" when no agentyard is installed
     ; The harnesses agentyard installed for unisolated agents.
     RMDir /r "$PROFILE\.local\share\agentyard"
   ${EndIf}
+  ; The app's own state: its window, preferences, logs and WebView2 data.
+  ; Unsaved text it kept in a crash stays, unless the data goes too: someone
+  ; who installs agentyard again gets it back.
+  RMDir /r "$LOCALAPPDATA\agentyard\WebView2"
+  RMDir "$LOCALAPPDATA\agentyard"
+  ${If} $purge != ""
+  ${OrIfNot} ${FileExists} "$APPDATA\agentyard\recovery\*.json"
+    RMDir /r "$APPDATA\agentyard"
+  ${EndIf}
   SetOutPath "$TEMP"
-  RMDir /r "$INSTDIR"
-  ${If} $INSTDIR == "${OWN}\app"
-    RMDir /r "${OWN}"
+  StrCpy $1 0
+  ${Do} ; a virus scanner may hold a file for a moment
+    RMDir /r "$INSTDIR"
+    ${If} $INSTDIR == "${OWN}\app"
+      RMDir /r "${OWN}"
+    ${EndIf}
+    ${IfNot} ${FileExists} "$INSTDIR\*.*"
+      ${ExitDo}
+    ${EndIf}
+    Sleep 500
+    IntOp $1 $1 + 1
+  ${LoopUntil} $1 >= 20
+  ${If} ${FileExists} "$INSTDIR\*.*"
+    MessageBox MB_ICONEXCLAMATION|MB_OK "Another program has some of agentyard's files open. They are left in $INSTDIR, and you can delete that folder later." /SD IDOK
   ${EndIf}
 !macroend

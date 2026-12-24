@@ -94,6 +94,7 @@ func (o orchAdmin) RemoveProject(ctx context.Context, agent string, purge bool) 
 	if _, err := config.RemoveProject(config.MeshFile(env.dir()), env.UserHome, agent); err != nil {
 		return err
 	}
+	env.stopRemoved(ctx, agent)
 	return env.removeLeftovers(ctx, agent, hash, true)
 }
 

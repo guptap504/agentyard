@@ -56,6 +56,9 @@ type Card struct {
 	// only restarts the harness.
 	Changes []string `json:"changes,omitempty"`
 	NewVM   string   `json:"new_vm,omitempty"`
+	// Held is what its repo spec asks for that it starts (or runs) without
+	// until the user allows it, in short words: "egress +evil.example".
+	Held []string `json:"held,omitempty"`
 }
 
 // Inbox counts messages waiting for an agent.
@@ -88,9 +91,10 @@ type Live struct {
 	// StartError is why the last start failed, while the agent waits for
 	// that to be fixed (state error, reason start_failed or no_disk_space).
 	StartError string `json:"start_error,omitempty"`
-	// Changes and NewVM: see Card.
+	// Changes, NewVM and Held: see Card.
 	Changes []string `json:"changes,omitempty"`
 	NewVM   string   `json:"new_vm,omitempty"`
+	Held    []string `json:"held,omitempty"`
 	// Remote is what an agent's own host says about it, for an agent on
 	// another host: its host resolves its spec, so it knows best.
 	Remote *RemoteInfo `json:"remote,omitempty"`
@@ -247,7 +251,7 @@ func (c Card) WithLive(l Live) Card {
 	c.Stale, c.Inbox, c.Task, c.Trace, c.UpdatedAt = l.Stale, l.Inbox, l.Task, l.Trace, l.UpdatedAt
 	c.StateReason = ptr(string(l.StateReason))
 	c.StartError = l.StartError
-	c.Changes, c.NewVM = l.Changes, l.NewVM
+	c.Changes, c.NewVM, c.Held = l.Changes, l.NewVM, l.Held
 	if r := l.Remote; r != nil {
 		if r.Description != "" {
 			c.Description = ptr(r.Description)

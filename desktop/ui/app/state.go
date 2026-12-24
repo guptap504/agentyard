@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
@@ -51,11 +52,14 @@ type Open struct {
 	Panes   []Pane        // the panes open, remembered across starts
 	Pane    Pane          // the pane on screen instead of the window, "" none
 	Opening bool          // its session is being opened, which may start it
+	asking  bool          // whether it may start is being asked (Ask)
 	Error   string        // why opening it failed
 	State   wire.TabState // its tabs' programs, progress, bells and ports
 	Unsaved int           // files open in its editor with unsaved changes
 	bells   map[string]int
 	order   []string // the tabs as the user moved them
+
+	restarting bool // by Restart: another click asks nothing
 }
 
 // Shown is the tab on screen: a Tab's ID.
@@ -67,6 +71,12 @@ func (o Open) Shown() string {
 		return ""
 	}
 	return o.Active
+}
+
+// Named are the tabs that show in the header: all but the page of an agent
+// that isn't running.
+func (o Open) Named() []Tab {
+	return slices.DeleteFunc(o.Tabs(), func(t Tab) bool { return t.ID == "" })
 }
 
 // Info is what's known of a window's tab.
@@ -241,6 +251,8 @@ type Target struct {
 	Agent  string
 	Window string // one of the agent's windows, "" the one it was on
 	Task   string // a held task, in Messages
+	// Messages is all of them.
+	Messages bool
 }
 
 // Go goes to a target, with the main window in front, made again if it was
@@ -249,6 +261,8 @@ func (a *App) Go(t Target) {
 	switch {
 	case t.Task != "":
 		a.Task.Set(t.Task)
+		a.Show(View{Kind: Messages})
+	case t.Messages:
 		a.Show(View{Kind: Messages})
 	case t.Window != "":
 		a.ShowWindow(t.Agent, t.Window)
@@ -299,6 +313,34 @@ func (a *App) Attention() {
 func (a *App) Open(agent string) { a.open(agent, "") }
 
 func (a *App) open(agent, window string) {
+	if o := a.PeekTabs(agent); o.Opening || o.asking {
+		return
+	}
+	if x := a.PeekAgent(agent); x != nil && x.Running {
+		a.openNow(agent, window) // it starts nothing
+		return
+	}
+	a.mayStart(agent, false, func() { a.openNow(agent, window) }, func(err error) {
+		a.set(agent, func(o *Open) { o.Error = err.Error() })
+	})
+}
+
+// mayStart runs then once the user has answered what agent's repo spec asks
+// for, if it asks for anything new, unless they cancel.
+func (a *App) mayStart(agent string, restart bool, then func(), failed func(error)) {
+	a.set(agent, func(o *Open) { o.asking, o.Error = true, "" })
+	a.Ask(agent, restart, func(start bool, err error) {
+		a.set(agent, func(o *Open) { o.asking = false })
+		switch {
+		case err != nil:
+			failed(err)
+		case start:
+			then()
+		}
+	})
+}
+
+func (a *App) openNow(agent, window string) {
 	if a.PeekTabs(agent).Opening {
 		return
 	}
@@ -340,11 +382,21 @@ func (a *App) forget(agent string) {
 
 // Restart restarts an agent and opens its session again if it was open.
 func (a *App) Restart(agent string) {
+	if o := a.PeekTabs(agent); o.asking || o.restarting {
+		return
+	}
+	a.mayStart(agent, true, func() { a.restart(agent) }, func(err error) { a.Fail("Restarting "+agent, err) })
+}
+
+func (a *App) restart(agent string) {
+	if a.PeekTabs(agent).restarting {
+		return
+	}
 	was := a.PeekTabs(agent).Windows != nil
 	a.forget(agent)
-	a.set(agent, func(o *Open) { o.Opening, o.Error = true, "" })
+	a.set(agent, func(o *Open) { o.Opening, o.restarting, o.Error = true, true, "" })
 	Go(a, func() (struct{}, error) { return struct{}{}, a.Core.Restart(agent) }, func(_ struct{}, err error) {
-		a.set(agent, func(o *Open) { o.Opening = false })
+		a.set(agent, func(o *Open) { o.Opening, o.restarting = false, false })
 		if err != nil {
 			a.Fail("Restarting "+agent, err)
 		} else if was && a.View.Peek() == (View{Agent, agent}) {
@@ -398,11 +450,11 @@ func (a *App) ShowTab(agent string, t Tab) {
 	}
 }
 
-// MoveTab moves an agent's tab to another place.
+// MoveTab moves an agent's tab to another place among the Named ones.
 func (a *App) MoveTab(agent string, from, to int) {
 	a.set(agent, func(o *Open) {
 		var ids []string
-		for _, t := range o.Tabs() {
+		for _, t := range o.Named() {
 			ids = append(ids, t.ID)
 		}
 		if from < 0 || from >= len(ids) || to < 0 || to >= len(ids) {
@@ -445,6 +497,17 @@ func (a *App) WindowAt(i int) {
 // agent's session first.
 func (a *App) NewShell(agent string) {
 	a.ShowAgent(agent)
+	if x := a.PeekAgent(agent); x != nil && !x.Running {
+		if a.PeekTabs(agent).asking {
+			return
+		}
+		a.mayStart(agent, false, func() { a.newShell(agent) }, func(err error) { a.Fail("Opening a shell in "+agent, err) })
+		return
+	}
+	a.newShell(agent)
+}
+
+func (a *App) newShell(agent string) {
 	Go(a, func() (core.Window, error) {
 		if a.Core != nil && !slices.Contains(a.Core.OpenAgents(), agent) {
 			if _, err := a.Core.Open(agent); err != nil {
@@ -701,7 +764,7 @@ func Groups(s core.Snapshot) []Group {
 // unset one.
 func Subtitle(s core.Snapshot, x core.Agent, model string) string {
 	if x.Description != nil && *x.Description != "" {
-		return *x.Description
+		return kit.Calm(cut(*x.Description, 500))
 	}
 	if x.Kind == "orchestrator" {
 		if of := s.Peers[x.Address]; len(of) > 0 {
@@ -721,6 +784,7 @@ var rexName = regexp.MustCompile(`^Window [0-9a-f]{8}$`)
 // WindowTitle is a tab's name: the agent's own keeps its name; a shell's is
 // what runs in front of it, unless someone named it.
 func WindowTitle(w core.Window, harness string, info wire.TabInfo) string {
+	w.Label, info.Program = kit.Visible(cut(w.Label, 100)), kit.Visible(cut(info.Program, 100)) // programs choose them
 	switch {
 	case w.Agent && w.Label != "":
 		return w.Label

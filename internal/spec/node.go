@@ -1,16 +1,17 @@
 package spec
 
 import (
+	"errors"
 	"fmt"
-	"os"
+	"io/fs"
 	"path"
 	"path/filepath"
 	"strings"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/detect"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/projectfs"
 )
 
 // nodeCommands are the commands that run on Node: an MCP server started
@@ -110,9 +111,9 @@ func (s *Spec) projectNodeServers() []nodeServer {
 	}
 	var out []nodeServer
 	for _, f := range a.Context().ProjectMCP {
-		b, err := atomicfile.ReadSmall(filepath.Join(s.Path, filepath.FromSlash(f.Rel)), 4<<20)
+		b, err := projectfs.ReadSmall(s.Path, f.Rel, 4<<20)
 		if err != nil {
-			if !os.IsNotExist(err) {
+			if !errors.Is(err, fs.ErrNotExist) {
 				s.Warnings = append(s.Warnings, fmt.Sprintf("couldn't read the project's %s: %v", f.Rel, err))
 			}
 			continue

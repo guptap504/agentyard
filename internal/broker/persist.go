@@ -99,9 +99,9 @@ type agentRecord struct {
 	// Worker: an ephemeral project's worker (worker.go).
 	Worker *workerRecord `json:"worker,omitempty"`
 	// ApprovedRepo is its repo spec as the user approved it (repohold.go);
-	// DeniedRepo one they denied.
+	// DeniedRepo what they said no to.
 	ApprovedRepo *repoOK `json:"approved_repo,omitempty"`
-	DeniedRepo   *repoOK `json:"denied_repo,omitempty"`
+	DeniedRepo   *repoNo `json:"denied_repo,omitempty"`
 }
 
 // pausedRecord is what agentyard pause holds.

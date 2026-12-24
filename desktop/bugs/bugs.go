@@ -167,7 +167,7 @@ func (l *Log) Fatal() string {
 	} else if f, err := os.Open(file); err == nil {
 		b, _ := io.ReadAll(io.LimitReader(f, maxCrash))
 		f.Close()
-		if last = strings.ToValidUTF8(strings.TrimSpace(string(b)), "?"); last != "" {
+		if last = crash.Plain(strings.TrimSpace(string(b))); last != "" {
 			l.mu.Lock()
 			l.write(fmt.Sprintf("%s  ended the app the last time\n%s\n", l.now().Format("2006-01-02 15:04:05 -0700"), last), 0)
 			l.mu.Unlock()

@@ -7,12 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/detect"
 	"github.com/guptap504/agentyard/internal/layer"
+	"github.com/guptap504/agentyard/internal/plaintext"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 )
@@ -198,6 +198,20 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 	return addPlan{Dir: dir, Name: name, Tool: tp, Entry: entry, Peers: req.Peers}, nil
 }
 
+// addAsks is what the folder's own repo spec asks for beyond your defaults
+// and the entry being written: none of it applies until you allow it.
+func (env Env) addAsks(p addPlan, rs *config.RepoSpec) ([]spec.RepoChange, error) {
+	m, err := env.loadMesh()
+	if err != nil {
+		return nil, err
+	}
+	str := func(v string) config.Opt[string] { return config.Opt[string]{V: v, Set: v != ""} }
+	all := func(v []string) config.Opt[[]string] { return config.Opt[[]string]{V: v, Set: len(v) > 0} }
+	e := p.Entry
+	entry := &config.Layer{Harness: str(e.Harness), Model: str(e.Model), Isolation: str(e.Isolation), Init: all(e.Init), ToolLayers: all(e.Layers), Egress: all(e.Egress)}
+	return spec.HoldFolder(m, &rs.Layer, entry, !env.addIsolated(addRequest{Isolation: e.Isolation}, m)).Changes, nil
+}
+
 // applyAdd writes a planned add to mesh.yaml and peers it, returning the
 // agents it was peered with.
 func (env Env) applyAdd(plan addPlan) ([]string, error) {
@@ -250,7 +264,9 @@ func addedSummary(env Env, name, dir string, tp *toolPlan, wrote bool, peered []
 	}
 	var s *spec.Spec
 	if m, err := config.LoadMesh(config.MeshFile(env.dir()), env.UserHome); err == nil {
-		s, _ = spec.Resolve(m, name)
+		if s, _ = spec.Resolve(m, name); s != nil { // of the repo's, none until you allow it
+			s, _ = spec.Hold(m, s, nil, s.Isolation == config.IsolationNone || unisolated(env))
+		}
 	}
 	if s != nil {
 		model := "the harness's default model"
@@ -276,8 +292,17 @@ func addedSummary(env Env, name, dir string, tp *toolPlan, wrote bool, peered []
 			line("", fmt.Sprintf("not written: agentyard detect %s --apply writes it anyway", name))
 		}
 	}
-	if rs != nil {
-		printRequests(line, rs.Layer)
+	if s != nil {
+		for i, h := range s.Held {
+			if i == 20 {
+				line("", fmt.Sprintf("and %d more", len(s.Held)-i))
+				break
+			}
+			line("asks", plaintext.Visible(h))
+		}
+		if len(s.Held) > 0 {
+			line("", "the first start shows this in full, and applies it only if you allow it")
+		}
 	}
 	if len(peered) > 0 {
 		line("peers", strings.Join(peered, ", ")+" (both ways)")
@@ -314,30 +339,6 @@ func inGitRepo(dir string) bool {
 		if filepath.Dir(d) == d {
 			return false
 		}
-	}
-}
-
-// printRequests shows what the repo asks for on top of your defaults, so
-// you see it before the agent's first spawn (PLAN.md §8 "Spec rules").
-func printRequests(line func(key, value string), l config.Layer) {
-	if l.Egress.Set && len(l.Egress.V) > 0 {
-		line("egress", "the repo asks for "+strings.Join(l.Egress.V, ", "))
-	}
-	if l.MCP.Set && len(l.MCP.V) > 0 {
-		names := make([]string, 0, len(l.MCP.V))
-		for name := range l.MCP.V {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for i, name := range names {
-			srv := l.MCP.V[name]
-			what := srv.URL
-			if what == "" {
-				what = strings.Join(srv.Command, " ")
-			}
-			names[i] = name + " (" + what + ")"
-		}
-		line("mcp", "the repo asks for "+strings.Join(names, "; "))
 	}
 }
 

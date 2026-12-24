@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/guptap504/agentyard/internal/attachui"
+	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/rexattach"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -183,6 +184,17 @@ func TestResolveWindow(t *testing.T) {
 		}
 		if got := resolveWindow(wins, tc[0], labels); got != tc[2] {
 			t.Errorf("resolveWindow(%q, %v) = %q, want %q", tc[0], labels, got, tc[2])
+		}
+	}
+}
+
+// Another window with the agent's label, a tab the user named or one left
+// behind, isn't the agent's.
+func TestOwnWindow(t *testing.T) {
+	wins := []rexattach.Window{{ID: "w1", Label: "agent"}, {ID: "w2", Label: "agent"}}
+	for _, tc := range [][2]string{{"w2", "w2"}, {"gone", "w1"}, {"", "w1"}} {
+		if got := ownWindow(wins, control.OpenResult{Windows: []string{"agent"}, AgentWindow: tc[0]}); got != tc[1] {
+			t.Errorf("own window with %q from the daemon: %q, want %q", tc[0], got, tc[1])
 		}
 	}
 }

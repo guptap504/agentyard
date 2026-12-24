@@ -4,10 +4,11 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/projectfs"
 )
 
 // RepoSpec is a project's checked-in agent spec, <project>/.agentyard.yaml.
@@ -17,22 +18,27 @@ type RepoSpec struct {
 	Warnings []string
 }
 
-// repoSpecMax is the largest .agentyard.yaml read.
-const repoSpecMax = 1 << 20
+// maxRepoErr is the most that is said of what's wrong with a repo spec: the
+// agent words it, and it shows wherever the daemon's state does.
+const maxRepoErr = 1500
 
 // LoadRepoSpec reads dir/.agentyard.yaml. A missing file is not an error:
 // it returns (nil, nil). home is used only to shorten the file name in
 // messages.
 func LoadRepoSpec(dir, home string) (*RepoSpec, error) {
 	path := filepath.Join(dir, SpecFileName)
-	data, err := atomicfile.ReadSmall(path, repoSpecMax)
+	data, err := projectfs.ReadSmall(dir, SpecFileName, 1<<20)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return ParseRepoSpec(AbbrevPath(path, home), data)
+	rs, err := ParseRepoSpec(AbbrevPath(path, home), data)
+	if err != nil && len(err.Error()) > maxRepoErr { // a key may be as long as the file
+		err = errors.New(strings.ToValidUTF8(err.Error()[:maxRepoErr], "") + "…")
+	}
+	return rs, err
 }
 
 var repoSections = map[string]string{

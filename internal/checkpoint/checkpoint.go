@@ -80,8 +80,25 @@ func snapshot(ctx context.Context, dir string) (tree, head string, err error) {
 			return "", "", err
 		}
 	}
-	if _, err := git(ctx, dir, env, "add", "-A", "--", "."); err != nil {
+	// git add runs git status in each submodule, with that one's own config,
+	// which the agent writes and nobody read: update-index takes its HEAD only.
+	index, err := git(ctx, dir, env, "ls-files", "-s", "-z", "--", ".")
+	if err != nil {
 		return "", "", err
+	}
+	add, subs := []string{"add", "-A", "--", "."}, []string{"update-index", "--remove", "--replace", "--"}
+	for e := range strings.SplitSeq(index, "\x00") {
+		if at, p, ok := strings.Cut(e, "\t"); ok && strings.HasPrefix(at, "160000 ") {
+			add, subs = append(add, ":(exclude,literal)"+p), append(subs, p)
+		}
+	}
+	if _, err := git(ctx, dir, env, add...); err != nil {
+		return "", "", err
+	}
+	if len(subs) > 4 {
+		if _, err := git(ctx, dir, env, subs...); err != nil {
+			return "", "", err
+		}
 	}
 	tree, err = git(ctx, dir, env, "write-tree")
 	return tree, head, err
@@ -173,7 +190,7 @@ func (Git) Preview(ctx context.Context, dir, task string) (Preview, error) {
 		return p, err
 	}
 	p.Files = len(lines(names))
-	status, err := git(ctx, dir, nil, "status", "--porcelain")
+	status, err := git(ctx, dir, nil, "status", "--porcelain", "--ignore-submodules=dirty")
 	if err != nil {
 		return p, err
 	}

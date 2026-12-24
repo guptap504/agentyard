@@ -347,6 +347,17 @@ var fields = []field{
 	{"tabs", meshOnly, enumField(tabModes, func(l *Layer) *Opt[string] { return &l.Tabs })},
 }
 
+// RepoKeys are the keys a repo's .agentyard.yaml may set.
+func RepoKeys() []string {
+	var out []string
+	for _, f := range fields {
+		if f.section != meshOnly && f.section != entryOnly {
+			out = append(out, f.key)
+		}
+	}
+	return out
+}
+
 func fieldByKey(key string) *field {
 	for i := range fields {
 		if fields[i].key == key {

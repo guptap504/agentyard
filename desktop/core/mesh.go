@@ -12,6 +12,7 @@ import (
 	"github.com/guptap504/agentyard/internal/cli"
 	"github.com/guptap504/agentyard/internal/detect"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/sshagent"
 	"github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -32,6 +33,8 @@ type (
 	Dirs                = ui.Dirs
 	Dir                 = ui.Dir
 	AddRequest          = ui.AddRequest
+	RepoReview          = spec.RepoReview
+	RepoChange          = spec.RepoChange
 	OrchestratorRequest = ui.OrchestratorRequest
 	SSHStatus           = sshagent.Status
 	Toolchain           = detect.Found

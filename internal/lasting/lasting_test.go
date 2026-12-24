@@ -57,22 +57,3 @@ func TestSocketFileDeleted(t *testing.T) {
 		t.Error("closed, its file is still there")
 	}
 }
-
-type flaky struct {
-	net.Listener
-	fails int
-}
-
-func (f *flaky) Accept() (net.Conn, error) {
-	if f.fails--; f.fails >= 0 {
-		return nil, errors.New("too many open files")
-	}
-	a, _ := net.Pipe()
-	return a, nil
-}
-
-func TestAcceptFailsForAMoment(t *testing.T) {
-	if c, err := Keep(&flaky{fails: 2}).Accept(); err != nil || c == nil {
-		t.Error(err)
-	}
-}

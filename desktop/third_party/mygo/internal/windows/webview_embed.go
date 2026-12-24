@@ -310,6 +310,17 @@ func (w *window) TabInto(back bool) {
 	comCall(w.controller, ctlMoveFocus, reason)
 }
 
+// TakeKeyboard implements platform.KeyboardSurface (agentyard).
+func (s *surface) TakeKeyboard() bool {
+	for _, v := range s.w.webViews {
+		if !v.closed && v.focused {
+			procSetFocus.Call(s.hwnd)
+			return true
+		}
+	}
+	return false
+}
+
 // tabOut gives the content the keyboard back as Tab leaves the page of the
 // web view w past its last element, or Shift+Tab past its first.
 func (w *window) tabOut(back bool) {

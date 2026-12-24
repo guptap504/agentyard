@@ -103,16 +103,20 @@ type Spec struct {
 	// with the sorted MCP slice.
 	EntrySources map[string][]Source `json:"entry_sources"`
 	Warnings     []string            `json:"warnings"`
-	// Broken is why the repo spec doesn't load (ResolveAll): the rest is
-	// without it, for showing the agent. Resolve, which starts one, fails.
-	Broken    string            `json:"broken,omitempty"`
-	ReadPaths map[string]string `json:"-"` // read or coordinated project → its local folder
+	ReadPaths    map[string]string   `json:"-"` // read or coordinated project → its local folder
+	// RepoErr is why the repo's .agentyard.yaml can't be used, in a spec made
+	// without it (ResolveAll).
+	RepoErr string `json:"-"`
 	// Repo is the repo's .agentyard.yaml as read (nil: there is none). It
 	// is what the user approves when they approve its settings (hold.go).
 	Repo *config.Layer `json:"-"`
 	// Held is what the repo spec asks for that this spec leaves out until
-	// the user approves it (ResolveHeld), in words: "egress +evil.example".
+	// the user approves it (Hold), in short words: "egress +evil.example".
 	Held []string `json:"held,omitempty"`
+	// Hold is all of how the repo spec was held (nil: it wasn't).
+	Hold *RepoHold `json:"-"`
+
+	repoWarnings []string // what Repo's reading warned of
 }
 
 // NamedMCP is one agent-level MCP server.
@@ -335,6 +339,12 @@ func layerName(ref string) string { n, _, _ := strings.Cut(ref, "@"); return str
 // local project it reads the repo's .agentyard.yaml; a missing project
 // folder is a warning, not an error, so `list` keeps working.
 func Resolve(m *config.Mesh, nameOrAddr string) (*Spec, error) {
+	return resolve(m, nameOrAddr, nil, true)
+}
+
+// resolveOnly is Resolve from mesh.yaml alone, the project's own
+// .agentyard.yaml left unread.
+func resolveOnly(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 	return resolve(m, nameOrAddr, nil, false)
 }
 
@@ -358,9 +368,8 @@ func dropHostWindows(l *config.Layer) []string {
 }
 
 // resolve is Resolve, with the repo spec held to what the user approved
-// when hold is set (ResolveHeld). With broken, a repo spec that doesn't load
-// is left out and said in Spec.Broken; else it's the error.
-func resolve(m *config.Mesh, nameOrAddr string, hold *held, broken bool) (*Spec, error) {
+// when hold is set (Hold).
+func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec, error) {
 	a, err := config.ParseAddress(nameOrAddr)
 	if err != nil {
 		return nil, err
@@ -373,22 +382,29 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, broken bool) (*Spec,
 		s.Kind, s.Host, s.Path = KindProject, p.Host, p.Path
 		var repo *config.Layer
 		if p.Host == "" {
-			if fi, err := os.Stat(p.Path); err != nil || !fi.IsDir() {
-				s.Warnings = append(s.Warnings, fmt.Sprintf("project folder %s is missing", config.AbbrevPath(p.Path, m.Home)))
-			} else if rs, err := config.LoadRepoSpec(p.Path, m.Home); err != nil && !broken {
+			if hold != nil { // as it was read then
+				repo, s.SpecFile, s.repoWarnings = hold.from.Repo, hold.from.SpecFile, hold.from.repoWarnings
+				s.Warnings = append(s.Warnings, s.repoWarnings...)
+			} else if fi, err := os.Stat(p.Path); err != nil || !fi.IsDir() {
+				s.repoWarnings = []string{fmt.Sprintf("project folder %s is missing", config.AbbrevPath(p.Path, m.Home))}
+				s.Warnings = append(s.Warnings, s.repoWarnings...)
+			} else if !useRepo {
+				s.SpecFile = config.AbbrevPath(filepath.Join(p.Path, config.SpecFileName), m.Home)
+			} else if rs, err := config.LoadRepoSpec(p.Path, m.Home); err != nil {
 				return nil, err
-			} else if err != nil {
-				s.Broken = err.Error()
-				s.Warnings = append(s.Warnings, s.Name+" can't start until this is fixed: "+s.Broken)
 			} else if rs != nil {
 				repo, s.SpecFile = &rs.Layer, rs.File
-				s.Warnings = append(s.Warnings, rs.Warnings...)
-				s.Warnings = append(s.Warnings, dropHostWindows(repo)...)
+				s.repoWarnings = append(slices.Clone(rs.Warnings), dropHostWindows(repo)...)
+				s.Warnings = append(s.Warnings, s.repoWarnings...)
 			}
 		}
 		s.Repo = repo
 		if hold != nil {
-			repo, s.Held = hold.apply(repo, &p.Overrides, []*config.Layer{&m.Defaults, &builtin})
+			h := HoldRepo(repo, hold.ok, &p.Overrides, []*config.Layer{&m.Defaults, &builtin}, hold.host)
+			repo, s.Hold = h.Layer, &h
+			for _, c := range Asks(h.Changes) {
+				s.Held = append(s.Held, c.Short())
+			}
 		}
 		layers = []layer{{FromMesh, &p.Overrides}, {FromRepo, repo}, {FromDefaults, &m.Defaults}, {FromBuiltin, &builtin}}
 		s.Peers = m.PeersOf(s.Address())
@@ -549,20 +565,30 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, broken bool) (*Spec,
 	return s, nil
 }
 
-// ResolveBroken is Resolve, but for a repo spec that doesn't load: that one
-// is left out, with why in Spec.Broken.
-func ResolveBroken(m *config.Mesh, nameOrAddr string) (*Spec, error) {
-	return resolve(m, nameOrAddr, nil, true)
+// ResolveAnyway is Resolve, but for a project whose .agentyard.yaml can't be
+// used: that's resolved without it, and says so (RepoErr). It's for showing
+// the agent; its own start (Resolve) fails until the file is right, and
+// nothing about what the file asks for, or what was approved of it, can be
+// read from this.
+func ResolveAnyway(m *config.Mesh, nameOrAddr string) (*Spec, error) {
+	s, err := Resolve(m, nameOrAddr)
+	if err != nil {
+		if t, terr := resolveOnly(m, nameOrAddr); terr == nil && t.Kind == KindProject && t.Local() {
+			t.RepoErr = err.Error()
+			t.Warnings = append(t.Warnings, fmt.Sprintf("%s: its %s can't be used: %v", t.Name, config.SpecFileName, err))
+			return t, nil
+		}
+	}
+	return s, err
 }
 
 // ResolveAll resolves every agent in the mesh, in mesh order (projects,
-// then orchestrators). A repo spec that doesn't load is its own agent's
-// problem (Spec.Broken): the agent can write that file, and the others
-// aren't lost over it.
+// then orchestrators), a project as ResolveAnyway: its agent can write its
+// .agentyard.yaml, and mustn't stop the daemon or every other agent with it.
 func ResolveAll(m *config.Mesh) ([]*Spec, error) {
 	var out []*Spec
 	for _, p := range m.Projects {
-		s, err := ResolveBroken(m, p.Address().String())
+		s, err := ResolveAnyway(m, p.Address().String())
 		if err != nil {
 			return nil, err
 		}

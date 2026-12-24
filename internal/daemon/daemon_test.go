@@ -282,8 +282,8 @@ func TestReloadMesh(t *testing.T) {
 
 	rewrite(t, path, "projects:\n  backend: { path: "+root+"/backend, modle: x }\n")
 	d.ReloadConfig()
-	if e := d.Info().MeshError; !strings.Contains(e, "modle") {
-		t.Errorf("status mesh error = %q", e)
+	if i := d.Info(); !strings.Contains(i.MeshError, "modle") || i.RepoError {
+		t.Errorf("status mesh error = %q, of a repo %v", i.MeshError, i.RepoError)
 	}
 	if _, err := d.specOf("nope"); err == nil || !strings.Contains(err.Error(), "the last edit of mesh.yaml didn't load") {
 		t.Errorf("specOf with a bad mesh: %v", err)
@@ -296,6 +296,17 @@ func TestReloadMesh(t *testing.T) {
 	if e := d.Info().MeshError; e != "" {
 		t.Errorf("mesh error after the fix = %q", e)
 	}
+	// A project's own file is its agent's to write: it isn't mesh.yaml's fault.
+	own := filepath.Join(root, "backend", ".agentyard.yaml")
+	rewrite(t, own, "nosuchkey: 1\n")
+	rewrite(t, path, one+"# again\n")
+	d.ReloadConfig()
+	if i := d.Info(); !strings.Contains(i.MeshError, "nosuchkey") || !i.RepoError {
+		t.Errorf("a bad .agentyard.yaml: %q, of a repo %v", i.MeshError, i.RepoError)
+	}
+	os.Remove(own)
+	rewrite(t, path, one)
+	d.ReloadConfig()
 	// docs left the mesh but still runs: stop and down still reach it.
 	if _, err := d.specOf("docs"); err == nil || !strings.Contains(err.Error(), "was removed") {
 		t.Errorf("specOf a removed running agent: %v", err)

@@ -90,6 +90,9 @@ func (g *GUI) Open(ctx context.Context, agent string) (Target, error) {
 	if err != nil {
 		return Target{}, err
 	}
+	if err := g.b.env.checkOlder(ctx, src, false, agent); err != nil {
+		return Target{}, err
+	}
 	res, err := lc.Open(ctx, agent)
 	if err != nil {
 		return Target{}, err
@@ -121,7 +124,7 @@ func (g *GUI) Open(ctx context.Context, agent string) (Target, error) {
 	for i, w := range wins {
 		raw[i] = rexattach.Window{ID: w.ID, Label: w.Label}
 	}
-	t.Agent = resolveWindow(raw, "", res.Windows)
+	t.Agent = ownWindow(raw, res)
 	return t, nil
 }
 

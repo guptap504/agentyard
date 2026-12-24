@@ -420,6 +420,25 @@ func TestInstalledNotRelaunched(t *testing.T) {
 	}
 }
 
+// A second start says so once another version's files are in place, as
+// after opening a newer AppImage while the app runs.
+func TestStartedAgain(t *testing.T) {
+	defer func(f func(string) string) { buildOf = f }(buildOf)
+	build := ""
+	buildOf = func(string) string { return build }
+	r := start(t)
+	run(t, r)
+	for _, build = range []string{"", "app"} {
+		if r.StartedAgain(); r.Now().Update.Installed {
+			t.Errorf("build %q: installed", build)
+		}
+	}
+	build = "next"
+	if r.StartedAgain(); !r.Now().Update.Installed {
+		t.Error("not installed")
+	}
+}
+
 // Where the update waits until the app quits (macOS), nothing changes but
 // that it's installed.
 func TestInstalledStaged(t *testing.T) {
@@ -636,4 +655,33 @@ func TestDaemonDies(t *testing.T) {
 	if s := r.Snapshot(); s.DaemonStarting || s.DaemonStartError == "" {
 		t.Errorf("the fourth: %+v", s)
 	}
+}
+
+// A byte order mark isn't in the text, and stays the file's.
+func TestByteOrderMark(t *testing.T) {
+	r := start(t)
+	r.daemon.Update(func(m *coretest.Mesh) {
+		m.Files = map[string]map[string]string{"web": {"a.cs": "\ufeffone\r\n", "b.txt": "\ufeffx"}}
+	})
+	f, err := r.FileRead("web", "a.cs")
+	if err != nil || f.Content != "one\r\n" {
+		t.Fatalf("read %q, %v", f.Content, err)
+	}
+	if w, err := r.FileWrite("web", "a.cs", "zero\r\none\r\n", &f.Stat); err != nil || w.Conflict {
+		t.Fatalf("%+v, %v", w, err)
+	}
+	r.daemon.Update(func(m *coretest.Mesh) {
+		if got := m.Files["web"]["a.cs"]; got != "\ufeffzero\r\none\r\n" {
+			t.Errorf("wrote %q", got)
+		}
+		m.Files["web"]["a.cs"] = "none"
+	})
+	// Another program took it out.
+	f, _ = r.FileRead("web", "a.cs")
+	r.FileWrite("web", "a.cs", "none now", &f.Stat)
+	r.daemon.Update(func(m *coretest.Mesh) {
+		if got := m.Files["web"]["a.cs"]; got != "none now" {
+			t.Errorf("wrote %q", got)
+		}
+	})
 }

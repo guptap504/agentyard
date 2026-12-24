@@ -227,7 +227,7 @@ func TestStrangerAtTheSocket(t *testing.T) {
 	for says, want := range map[string]string{
 		"HTTP/1.1 400 Bad Request\r\n\r\n":             "isn't an agentyard daemon",
 		`{"jsonrpc":"2.0","id":1,"result":[1]}` + "\n": "isn't one this version knows",
-		"": "ended before it answered",
+		"": "stopped, or restarted, before it answered",
 	} {
 		dir, err := os.MkdirTemp("", "ay")
 		if err != nil {

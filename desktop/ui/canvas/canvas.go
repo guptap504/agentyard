@@ -288,7 +288,12 @@ func (x *canvas) handler() http.Handler {
 func (x *canvas) answer(w http.ResponseWriter, sc control.CanvasScene, err error) {
 	if err != nil {
 		text := err.Error()
-		x.a.Post(func() { x.err.Set(text) })
+		x.a.Post(func() {
+			x.err.Set(text)
+			if x.closed { // its last save: nowhere else says so
+				x.a.Fail("Saving "+x.agent+"'s canvas", err)
+			}
+		})
 		http.Error(w, text, http.StatusInternalServerError)
 		return
 	}

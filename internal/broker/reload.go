@@ -198,10 +198,35 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		err  error
 	}
 	var all []resolved
+	oks := map[string]*repoOK{}
+	b.mu.Lock()
+	for addr, a := range b.agents {
+		oks[addr] = a.okRepo
+		if a.okRepo != nil || a.deniedRepo != nil || a.spawned != nil {
+			delete(b.preOK, addr) // answered since, or it ran on what it found
+		}
+	}
+	pre := maps.Clone(b.preOK)
+	b.mu.Unlock()
+	// hold is the spec a start would run: of the repo's, what's approved.
+	hold := func(addr string, s *spec.Spec, err error) (*spec.Spec, error) {
+		if err != nil {
+			return nil, err
+		}
+		hs, err := b.holdTo(m, s, oks[addr])
+		if asks := pre[addr]; err == nil && asks != nil && oks[addr] == nil && hs.Hold != nil && covers(asks, spec.AskIDs(hs.Hold.Changes)) {
+			// Approved with an orchestrator's adding it.
+			oks[addr] = &repoOK{Layer: hs.Hold.Yes, Dir: s.Path}
+			hs, err = b.holdTo(m, s, oks[addr])
+		}
+		return hs, err
+	}
 	for _, p := range m.Projects {
-		s, err := spec.ResolveBroken(m, p.Address().String())
-		if err == nil && s.Broken != "" {
-			err = errors.New(s.Broken)
+		s, err := spec.ResolveAnyway(m, p.Address().String())
+		if err == nil && s.RepoErr != "" {
+			err = errors.New(s.RepoErr)
+		} else {
+			s, err = hold(p.Address().String(), s, err)
 		}
 		all = append(all, resolved{p.Address().String(), s, err})
 	}
@@ -233,7 +258,7 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 			b.specErrs[r.addr] = r.err.Error()
 			if a == nil && r.s != nil && r.s.Local() {
 				// Known all the same, so that starting it says what's wrong.
-				a = &agent{addr: r.addr, spec: r.s, m: state.New(), tabs: map[string]string{}, okRepo: &repoOK{}}
+				a = &agent{addr: r.addr, spec: r.s, m: state.New(), tabs: map[string]string{}}
 				a.m.Apply(state.ChildExited{At: now})
 				b.agents[r.addr] = a
 				ch.Added = append(ch.Added, r.addr)
@@ -253,16 +278,15 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		if a == nil {
 			a = &agent{addr: r.addr, spec: r.s, m: state.New(), tabs: map[string]string{}}
 			a.m.Apply(state.ChildExited{At: now}) // new: nothing runs it yet
-			// Its repo spec as it is when it joins the mesh (as the user saw it
-			// adding it), or as they approved an orchestrator's adding it.
-			a.okRepo = &repoOK{Layer: r.s.Repo}
-			if ok := b.preOK[r.addr]; ok != nil {
-				a.okRepo = ok
-				delete(b.preOK, r.addr)
-			}
+			a.okRepo = oks[r.addr]
+			delete(b.preOK, r.addr)
 			b.agents[r.addr] = a
 			ch.Added = append(ch.Added, r.addr)
 			b.audit(audit.Entry{Kind: "agent_added", Agent: r.addr})
+		}
+		if ok := oks[r.addr]; a.okRepo == nil && ok != nil { // its file was broken as it was added
+			a.okRepo = ok
+			delete(b.preOK, r.addr)
 		}
 		wasStale, _ := a.stale()
 		a.setWant(r.s, prints[r.addr])
@@ -316,6 +340,12 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 	}
 	b.pruneLocked()
 	b.persistLocked()
+	var cancel []string // removed while they start: they aren't started again
+	for _, addr := range ch.Removed {
+		if a := b.agents[addr]; a != nil && a.spawnCancel != nil {
+			cancel = append(cancel, addr)
+		}
+	}
 	var socks [][2]string
 	for _, addr := range ch.Added {
 		if a := b.agents[addr]; a != nil {
@@ -323,6 +353,9 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		}
 	}
 	b.mu.Unlock()
+	for _, addr := range cancel {
+		_ = b.stopIf(addr, "removed", func(a *agent) bool { return a.removed && a.spawnCancel != nil })
+	}
 	for _, s := range socks {
 		if err := b.listenAgent(s[0], s[1], true); err != nil {
 			b.mu.Lock()

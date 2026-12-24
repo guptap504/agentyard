@@ -438,7 +438,7 @@ func TestSyncRefusesTheRepoConnecting(t *testing.T) {
 		run(t, dir, "remote", "add", "origin", filepath.Join(t.TempDir(), "r.git"))
 		run(t, dir, "config", kv[0], kv[1])
 		r := open(t, dir)
-		for name, f := range map[string]func(context.Context) error{"fetch": r.Fetch, "pull": r.Pull, "push": r.Push} {
+		for name, f := range map[string]func(context.Context) error{"fetch": r.Fetch, "pull": r.Pull, "push": func(ctx context.Context) error { return r.Push(ctx) }} {
 			if err := f(ctx); err == nil || !strings.Contains(err.Error(), "the repo's own config sets") {
 				t.Errorf("%s with %s set: %v", name, kv[0], err)
 			}

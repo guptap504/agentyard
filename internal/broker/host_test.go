@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 // withHost is a machine with no sandbox: agents run on the host as ada.
@@ -83,5 +85,25 @@ func TestIsolationNoneIsPerAgent(t *testing.T) {
 	h.up("frontend")
 	if c := h.vm.Calls(); len(c) == 0 {
 		t.Error("frontend didn't get its VM")
+	}
+}
+
+// Its folder gone, a start says that, not what the harness's program makes of
+// a folder that isn't there.
+func TestHostAgentFolderGone(t *testing.T) {
+	h := newHarness(t, withHost())
+	if err := os.RemoveAll(filepath.Join(h.root, "backend")); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.b.Up("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(time.Minute)
+	if n := len(h.rex.Launches()); n != 0 {
+		t.Errorf("%d launches", n)
+	}
+	live, _ := h.b.Live(t.Context())
+	if l := live["backend"]; l.State != state.Error || l.StateReason != state.ReasonStartFailed || !strings.Contains(l.StartError, "isn't there: bring it back") {
+		t.Errorf("%+v", l)
 	}
 }

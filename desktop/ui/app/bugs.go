@@ -143,6 +143,9 @@ func (a *App) bugToast(title, text, part string, value any, stack []byte, again 
 	if again == nil {
 		key := title + crash.Line(value)
 		last := a.bugs.told[key]
+		if len(a.bugs.told) > 200 { // an agent may word them
+			clear(a.bugs.told)
+		}
 		if a.bugs.told[key] = time.Now(); time.Since(last) < time.Second {
 			return // a pointer moving over what's broken, say
 		}
@@ -303,7 +306,7 @@ func (a *App) Requests(feature string) []Request {
 	case "machines":
 		return []Request{Asked(a.AddMachine), Asked(a.HostSheet)}
 	case "agent":
-		return []Request{Asked(a.AgentSettings)}
+		return []Request{Asked(a.AgentSettings), Asked(a.RepoSpec)}
 	case "system":
 		return []Request{Asked(a.StopAgentyard), Asked(a.Shortcuts)}
 	case "settings":

@@ -222,9 +222,16 @@ func (f *FS) resolve(rel string) (real, shown string, err error) {
 
 // unwrapPath is an fs error without the path (which may be outside).
 func unwrapPath(err error) error {
+	if errors.Is(err, atomicfile.ErrInUse) {
+		return atomicfile.ErrInUse
+	}
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
 		return pe.Err
+	}
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		return le.Err
 	}
 	return err
 }
@@ -242,7 +249,7 @@ func (f *FS) List(rel string) (List, error) {
 		return List{}, err
 	}
 	defer root.Close()
-	d, err := root.Open(real)
+	d, err := root.OpenFile(real, os.O_RDONLY|nonblock, 0)
 	if err != nil {
 		return List{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
 	}
@@ -333,7 +340,11 @@ func (f *FS) Read(rel string) (File, error) {
 		return File{}, err
 	}
 	defer root.Close()
-	fh, err := root.Open(real)
+	// Opening a named pipe would wait for its writer, for ever.
+	if fi, err := root.Stat(real); err == nil && !fi.IsDir() && !fi.Mode().IsRegular() {
+		return File{}, fmt.Errorf("%s isn't a regular file", shown)
+	}
+	fh, err := root.OpenFile(real, os.O_RDONLY|nonblock, 0) // it may have become one since
 	if err != nil {
 		return File{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
 	}
@@ -376,7 +387,9 @@ func (f *FS) Read(rel string) (File, error) {
 // Write replaces a file's content, keeping its mode (a new file is
 // 0644, in a folder that must exist). With base set (Exists), the file
 // must still have base's size and mtime, else ErrConflict: it changed on
-// disk since the editor read it.
+// disk since the editor read it. With one that didn't exist, it still
+// mustn't. A file its owner may not write isn't written: replacing it in
+// one step would pass over that.
 func (f *FS) Write(rel string, content []byte, base *Stat) (Stat, error) {
 	real, shown, err := f.resolve(rel)
 	if err != nil {
@@ -398,8 +411,11 @@ func (f *FS) Write(rel string, content []byte, base *Stat) (Stat, error) {
 			return Stat{}, fmt.Errorf("%s isn't a regular file", shown)
 		}
 		mode = fi.Mode().Perm()
-		if base != nil && base.Exists && (fi.Size() != base.Size || !fi.ModTime().Equal(base.Mtime)) {
+		if base != nil && (!base.Exists || fi.Size() != base.Size || !fi.ModTime().Equal(base.Mtime)) {
 			return statOf(shown, fi), ErrConflict
+		}
+		if mode&0o200 == 0 {
+			return Stat{}, fmt.Errorf("%s is read-only: make it writable first", shown)
 		}
 	case errors.Is(err, fs.ErrNotExist):
 		if base != nil && base.Exists {

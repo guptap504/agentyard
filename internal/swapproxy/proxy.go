@@ -47,8 +47,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/accept"
 	"github.com/guptap504/agentyard/internal/atomicfile"
-	"github.com/guptap504/agentyard/internal/lasting"
 )
 
 // Binding is one credential the proxy swaps in.
@@ -225,9 +225,8 @@ func Start(ctx context.Context, o Options) (*Proxy, error) {
 		srv.Close()
 	}()
 	go func() {
-		ln := lasting.Keep(ln)
 		for {
-			c, err := ln.Accept()
+			c, err := accept.Next(ln)
 			if err != nil {
 				return
 			}

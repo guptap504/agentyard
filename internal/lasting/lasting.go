@@ -1,6 +1,6 @@
-// Package lasting has listeners that outlast what ends an ordinary one: an
-// Accept that fails for the moment (no file descriptor left), and a Unix
-// socket's file deleted under it, after which nobody could reach it.
+// Package lasting has Unix listeners that outlast their socket's file being
+// deleted, after which nobody could reach an ordinary one. An Accept that
+// fails for the moment is package accept's.
 package lasting
 
 import (
@@ -24,11 +24,6 @@ func Unix(path string) (net.Listener, error) {
 	l := &listener{ln: ln, path: path, closed: make(chan struct{})}
 	go l.watch()
 	return l, nil
-}
-
-// Keep is ln, with an Accept that fails only once it's closed.
-func Keep(ln net.Listener) net.Listener {
-	return &listener{ln: ln, closed: make(chan struct{})}
 }
 
 func listen(path string) (net.Listener, error) {
@@ -70,13 +65,7 @@ func (l *listener) Accept() (net.Conn, error) {
 		if l.now() != ln {
 			continue // its file went, and it's another now
 		}
-		if errors.Is(err, net.ErrClosed) {
-			return nil, err
-		}
-		select {
-		case <-l.closed:
-		case <-time.After(100 * time.Millisecond):
-		}
+		return nil, err
 	}
 }
 

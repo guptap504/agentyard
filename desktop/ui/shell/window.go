@@ -18,9 +18,10 @@ import (
 // test can't draw. main makes one, before the app's state, which needs its
 // Wake and ToFront.
 type Host struct {
-	a   *app.App
-	sh  *Shell
-	win atomic.Pointer[mygo.Window]
+	a       *app.App
+	sh      *Shell
+	win     atomic.Pointer[mygo.Window]
+	opening bool // a window is being made; the main thread's
 	// Quiet never takes the keyboard from the app the user is in: for the
 	// end-to-end tests' build.
 	Quiet bool
@@ -31,7 +32,7 @@ func (h *Host) Window() *mygo.Window { return h.win.Load() }
 
 // Reopen makes the window again if it was closed (a click on the Dock icon).
 func (h *Host) Reopen() {
-	if h.win.Load() == nil {
+	if h.a != nil && h.win.Load() == nil {
 		h.open()
 	}
 }
@@ -42,11 +43,22 @@ func (h *Host) Wake() {
 		w.Update(h.a.Drain)
 		return
 	}
-	go mygo.RunOnMain(func() { h.a.Drain() })
+	go mygo.RunOnMain(func() {
+		if h.a != nil { // else Ready's window runs it
+			h.a.Drain()
+		}
+	})
 }
 
 // ToFront shows the main window in front, making it again if it was closed.
-func (h *Host) ToFront() {
+// The app started again calls it on a goroutine, maybe before Ready: there is
+// none to show then, and Ready opens one.
+func (h *Host) ToFront() { mygo.RunOnMain(h.toFront) }
+
+func (h *Host) toFront() {
+	if h.a == nil {
+		return
+	}
 	w := h.win.Load()
 	if w == nil {
 		h.open()
@@ -103,13 +115,30 @@ func (h *Host) theme(t string) {
 	}
 }
 
-func (h *Host) open() {
-	min := 760
-	if runtime.GOOS != "darwin" {
-		min = 900 // the header has the window's buttons beside its own
+// firstSize is a new window's, within what the screen has left beside its
+// taskbar: a laptop at 125% or 150% has less than the size we'd like, and
+// Windows would put the title bar above its top.
+func firstSize(area mygo.Rectangle) (width, height int) {
+	width, height = 1320, 840
+	if area.Width > 0 && area.Height > 0 {
+		width, height = min(width, area.Width), min(height, area.Height)
 	}
+	return width, height
+}
+
+func (h *Host) open() {
+	if h.opening || h.win.Load() != nil {
+		return
+	}
+	h.opening = true // making a window may run what waits for the main thread
+	defer func() { h.opening = false }()
+	least := 760
+	if runtime.GOOS != "darwin" {
+		least = 900 // the header has the window's buttons beside its own
+	}
+	width, height := firstSize(mygo.Screen.PrimaryDisplay().WorkArea)
 	w := mygo.NewWindow(mygo.WindowOptions{
-		Title: "agentyard", Width: 1320, Height: 840, MinWidth: min, MinHeight: 460, StateKey: "main", Hidden: h.Quiet, DisableFocus: h.Quiet,
+		Title: "agentyard", Width: width, Height: height, MinWidth: least, MinHeight: 460, StateKey: "main", Hidden: h.Quiet, DisableFocus: h.Quiet,
 		TitleBarStyle: mygo.TitleBarHiddenInset, TitleBarHeight: barHeight, Vibrancy: mygo.VibrancySidebar, BackgroundColor: "light-dark(#ffffff, #0b0b0e)", // until the first frame
 
 		Content: ui.View(func() {
@@ -122,9 +151,9 @@ func (h *Host) open() {
 	if h.Quiet {
 		w.ShowInactive()
 	}
-	front := func() { h.a.Core.SetFront(w.IsFocused() && w.IsVisible()) }
-	w.OnFocus(func() { h.a.Core.SetFront(true) })
-	w.OnBlur(func() { h.a.Core.SetFront(false) })
+	front := func() { h.sh.SetFront(w.IsFocused() && w.IsVisible()) }
+	w.OnFocus(func() { h.sh.SetFront(true) })
+	w.OnBlur(func() { h.sh.SetFront(false) })
 	w.OnHide(front)
 	w.OnMinimize(front)
 	if runtime.GOOS != "darwin" { // closing it quits
@@ -136,7 +165,7 @@ func (h *Host) open() {
 	}
 	w.OnClosed(func() {
 		h.win.CompareAndSwap(w, nil)
-		h.a.Core.SetFront(false)
+		h.sh.SetFront(false)
 	})
 }
 
@@ -211,8 +240,19 @@ func (h *Host) menu() *mygo.Menu {
 			item("New Shell", keys.NewShell), item("Close Tab", keys.CloseWindow), item("Find", keys.Find), item("Add a Project…", keys.AddProject), sep(),
 			item("Agents", keys.ViewHome), item("Messages", keys.ViewMessages), item("Activity", keys.ViewActivity), item("Peers", keys.ViewPeers), item("Machines", keys.ViewMachines)}},
 		window,
-		{Label: "Help", Role: mygo.RoleHelp, Submenu: help},
+		helpMenu(mac, help),
 	})
+}
+
+// helpMenu has the Help role, with macOS's search field, only there: MyGo
+// leaves an item of a macOS role out of the other menu bars, which took the
+// updates and About with it.
+func helpMenu(mac bool, items []*mygo.MenuItem) *mygo.MenuItem {
+	m := &mygo.MenuItem{Label: "Help", Submenu: items}
+	if mac {
+		m.Role = mygo.RoleHelp
+	}
+	return m
 }
 
 // About is the About box of Windows and Linux; macOS has its own panel.

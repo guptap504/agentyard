@@ -129,6 +129,22 @@ func runUp(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
+	names := pos
+	if len(names) == 0 {
+		if names, err = env.residents(); err != nil {
+			return err
+		}
+	}
+	start, err := env.askRepos(ctx, src, names)
+	if err != nil {
+		return err
+	}
+	if len(start) < len(names) { // you cancelled some
+		if len(start) == 0 {
+			return cancelled(strings.Join(names, ", "), "started")
+		}
+		pos = start
+	}
 	// Subscribe before asking, so the first events can't be missed.
 	var st *control.EventStream
 	if !*noWait {
@@ -277,6 +293,12 @@ func runRestart(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
+	switch start, err := env.askRepo(ctx, src, agent, true); {
+	case err != nil:
+		return err
+	case !start:
+		return cancelled(agent, "restarted")
+	}
 	var st *control.EventStream
 	if !*noWait {
 		st, err = subscribe(ctx, src, pos)
@@ -362,6 +384,12 @@ func runOpen(ctx context.Context, args []string, env Env) error {
 // it's stopped. When the daemon streams progress, the start's steps show
 // as they happen (r is then the renderer; nil without a stream).
 func openAgent(ctx context.Context, env Env, lc lifecycler, src registry.Source, agent string, pf progressFlags) (control.OpenResult, *progress.Renderer, error) {
+	switch start, err := env.askRepo(ctx, src, agent, false); {
+	case err != nil:
+		return control.OpenResult{}, nil, err
+	case !start:
+		return control.OpenResult{}, nil, cancelled(agent, "started")
+	}
 	pos := []string{agent}
 	st, err := subscribe(ctx, src, pos)
 	if errors.Is(err, progress.ErrUnsupported) {

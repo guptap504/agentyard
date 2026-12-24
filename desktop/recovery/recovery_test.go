@@ -116,6 +116,21 @@ func TestLimits(t *testing.T) {
 	if len(failed) != 1 || strings.Contains(failed[0], "secret") {
 		t.Errorf("told %q", failed)
 	}
+	again := 0
+	s.Failed = func(_, _ string, err error) {
+		if err == nil {
+			again++
+		}
+	}
+	for range 2 {
+		big.Put(text("small now"))
+		big.Flush()
+	}
+	if again != 1 {
+		t.Errorf("told %d times that it's kept again", again)
+	}
+	big.Drop()
+	s.Failed = func(_, _ string, err error) { failed = append(failed, err.Error()) }
 	for range 3 {
 		d := s.Draft()
 		d.Put(text("x"))
@@ -132,12 +147,16 @@ func TestLimits(t *testing.T) {
 	os.WriteFile(s.file(rand.Text()), []byte(`{"agent":"web","path":"b","at":"2020-01-01T00:00:00Z","text":""}`), 0o600)
 
 	n := Open(dir)
-	if x := n.Left(); len(x) != 2 || files(t, dir) != 2 {
-		t.Errorf("%d left, %d files", len(x), files(t, dir))
+	// What was cut off is put aside, not deleted, and told of once.
+	if x := n.Left(); len(x) != 2 || files(t, dir) != 3 || len(n.Damaged) != 1 {
+		t.Errorf("%d left, %d files, damaged %q", len(x), files(t, dir), n.Damaged)
+	}
+	if b, _ := os.ReadFile(n.Damaged[0]); string(b) != `{"agent":"web","pa` {
+		t.Errorf("put aside: %q", b)
 	}
 	n = Open(dir)
 	n.Count = 1
-	if x := n.Left(); len(x) != 1 || files(t, dir) != 1 {
+	if x := n.Left(); len(x) != 1 || files(t, dir) != 2 || len(n.Damaged) != 0 {
 		t.Errorf("%d left, %d files", len(x), files(t, dir))
 	}
 	if Open("").Left() != nil {

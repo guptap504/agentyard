@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/guptap504/agentyard/internal/accept"
 	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/sshagent"
 	"io"
@@ -24,6 +25,7 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/rexhome"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -48,17 +50,19 @@ const (
 	MethodManage  = "manage"  // ManageParams → the host's answer (a HostManager daemon only)
 
 	// Lifecycle (a Lifecycle daemon only).
-	MethodUp       = "up"       // AgentsParams → AgentsResult (empty: every resident agent)
-	MethodDown     = "down"     // → AgentsResult; then the daemon exits
-	MethodStop     = "stop"     // AgentParams → {}
-	MethodRestart  = "restart"  // AgentParams → {}
-	MethodOpen     = "open"     // AgentParams → OpenResult
-	MethodShutdown = "shutdown" // → {}; the daemon exits, agents keep running
-	MethodReset    = "reset"    // AgentParams → ResetResult (a Resetter daemon only)
-	MethodShell    = "shell"    // ShellParams → ShellResult (a Sheller daemon only)
-	MethodMachine  = "machine"  // MachineParams → MachineInfo (a Describer daemon only)
-	MethodModels   = "models"   // ModelsParams → ModelsResult (a ModelLister daemon only)
-	MethodTabs     = "tabs"     // TabsParams → wire.TabsResult (read) or wire.Tab (open, close) (a Tabber daemon only)
+	MethodUp         = "up"          // AgentsParams → AgentsResult (empty: every resident agent)
+	MethodDown       = "down"        // → AgentsResult; then the daemon exits
+	MethodStop       = "stop"        // AgentParams → {}
+	MethodRestart    = "restart"     // AgentParams → {}
+	MethodOpen       = "open"        // AgentParams → OpenResult
+	MethodShutdown   = "shutdown"    // → {}; the daemon exits, agents keep running
+	MethodReset      = "reset"       // AgentParams → ResetResult (a Resetter daemon only)
+	MethodShell      = "shell"       // ShellParams → ShellResult (a Sheller daemon only)
+	MethodMachine    = "machine"     // MachineParams → MachineInfo (a Describer daemon only)
+	MethodModels     = "models"      // ModelsParams → ModelsResult (a ModelLister daemon only)
+	MethodRepoSpec   = "repo_spec"   // AgentParams → spec.RepoReview (a RepoAsker daemon only)
+	MethodRepoAnswer = "repo_answer" // RepoAnswerParams → spec.RepoReview (a RepoAsker daemon only)
+	MethodTabs       = "tabs"        // TabsParams → wire.TabsResult (read) or wire.Tab (open, close) (a Tabber daemon only)
 )
 
 // SocketPath is the daemon's control socket.
@@ -219,6 +223,9 @@ type DaemonInfo struct {
 	// MeshError is why the last edit of mesh.yaml (or a repo's
 	// .agentyard.yaml) didn't load: the daemon runs on the last good one.
 	MeshError string `json:"mesh_error,omitempty"`
+	// RepoError says that MeshError is about agents' settings alone:
+	// mesh.yaml itself loaded.
+	RepoError bool `json:"repo_error,omitempty"`
 	// MeshLoaded is when the daemon last loaded mesh.yaml.
 	MeshLoaded time.Time `json:"mesh_loaded,omitzero"`
 	// A2A is the A2A HTTP endpoint (nil: off, or an older daemon).
@@ -248,9 +255,9 @@ type A2AInfo struct {
 // AgentParams names one agent.
 type AgentParams struct {
 	Agent string `json:"agent"`
-	// By is "agent" when an agent asked for this start or restart (another
-	// machine's orchestrator, say), not the user: then the agent's repo
-	// spec stays as the user approved it. Between daemons only.
+	// By is "agent" for a start or restart that isn't to approve anything
+	// of the agent's repo spec. None does by now, but an agentyard from
+	// before repo_spec takes one without it as a yes. Between daemons only.
 	By string `json:"by,omitempty"`
 }
 
@@ -292,7 +299,10 @@ type OpenResult struct {
 	Session   string   `json:"session"`    // label
 	SessionID string   `json:"session_id"` // Rex ID
 	Windows   []string `json:"windows"`    // window labels, agent first
-	Started   bool     `json:"started"`    // this open started the agent (it was stopped)
+	// AgentWindow is the agent's own window (Rex ID): another may have its
+	// label. "" from an older daemon.
+	AgentWindow string `json:"agent_window,omitempty"`
+	Started     bool   `json:"started"` // this open started the agent (it was stopped)
 	// RexServer is the server the session is on (rex -S address): the
 	// daemon's, under rex: vm the VM's (unix://…/rex/<project>.sock), or
 	// the one an older agentyard started it on. "" from an older daemon:
@@ -425,6 +435,23 @@ type HarnessLogin struct {
 	More string `json:"more,omitempty"`
 }
 
+// RepoAsker is a daemon that starts nothing a project's repo spec
+// (.agentyard.yaml) asks for beyond what you approved, says what that is,
+// and takes your answer to it. No other call approves any of it.
+type RepoAsker interface {
+	RepoSpec(ctx context.Context, agent string) (spec.RepoReview, error)
+	RepoAnswer(ctx context.Context, p RepoAnswerParams) (spec.RepoReview, error)
+}
+
+// RepoAnswerParams is your answer to what an agent's repo spec asks for:
+// Shown is what you were shown of it (spec.AskIDs). If the file asks for
+// anything else by now nothing changes, and the result says Changed.
+type RepoAnswerParams struct {
+	Agent string   `json:"agent"`
+	Allow bool     `json:"allow"`
+	Shown []string `json:"shown"`
+}
+
 // ModelLister is a daemon that asks a harness on a machine which models it
 // can use: this one, or a linked host it dials (asked over the link).
 type ModelLister interface {
@@ -481,7 +508,7 @@ type Daemon interface {
 func Serve(ctx context.Context, ln net.Listener, d Daemon) {
 	go func() { <-ctx.Done(); ln.Close() }()
 	for {
-		c, err := ln.Accept()
+		c, err := accept.Next(ln)
 		if err != nil {
 			return
 		}
@@ -730,6 +757,19 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 			return nil, err
 		}
 		return de.Machine(ctx, p)
+	case MethodRepoSpec, MethodRepoAnswer:
+		ra, ok := d.(RepoAsker)
+		if !ok {
+			return nil, fmt.Errorf("unknown method %s", m.Method)
+		}
+		var p RepoAnswerParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		if m.Method == MethodRepoSpec {
+			return ra.RepoSpec(ctx, p.Agent)
+		}
+		return ra.RepoAnswer(ctx, p)
 	case MethodModels:
 		ml, ok := d.(ModelLister)
 		if !ok {
@@ -873,10 +913,7 @@ func (c *Client) request(ctx context.Context, method string, params, result any)
 			if _, ok := errors.AsType[*wire.LineError](err); ok {
 				return fmt.Errorf("%w (%s)", ErrStranger, SocketPath(c.dir))
 			}
-			if errors.Is(err, io.EOF) {
-				return fmt.Errorf("the agentyard daemon ended before it answered: try again, or agentyard daemon restart (%s: %w)", method, err)
-			}
-			return fmt.Errorf("control: %s: %w", method, err)
+			return fmt.Errorf("the daemon stopped, or restarted, before it answered: see whether that was done before you do it again (%s: %w)", method, err)
 		}
 		if !m.IsResponse() {
 			continue
@@ -1014,6 +1051,21 @@ func (c *Client) Restart(ctx context.Context, agent string) error {
 func (c *Client) Open(ctx context.Context, agent string) (OpenResult, error) {
 	var r OpenResult
 	err := c.call(ctx, MethodOpen, AgentParams{Agent: agent}, &r)
+	return r, err
+}
+
+// RepoSpec is what agent's repo spec asks for beyond what you approved. An
+// older daemon says "unknown method repo_spec".
+func (c *Client) RepoSpec(ctx context.Context, agent string) (spec.RepoReview, error) {
+	var r spec.RepoReview
+	err := c.call(ctx, MethodRepoSpec, AgentParams{Agent: agent}, &r)
+	return r, err
+}
+
+// RepoAnswer is your yes or no to it.
+func (c *Client) RepoAnswer(ctx context.Context, p RepoAnswerParams) (spec.RepoReview, error) {
+	var r spec.RepoReview
+	err := c.call(ctx, MethodRepoAnswer, p, &r)
 	return r, err
 }
 

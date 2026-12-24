@@ -295,6 +295,9 @@ func writeAgents(w io.Writer, st control.Status) {
 		if st.Lifecycles[n] == "ephemeral" && l.State == state.Stopped {
 			s = "ephemeral: a worker per task"
 		}
+		if len(l.Held) > 0 {
+			s += " (without what its " + config.SpecFileName + " asks for: agentyard approve " + n + ")"
+		}
 		switch l.State { // other hosts' agents too: the subscription is the account's
 		case state.Working, state.Waiting, state.Blocked, state.Starting:
 			active++
@@ -381,7 +384,19 @@ type deferrer interface {
 // runHandOver is `agentyard accept|defer|approve|deny <task>`.
 func runHandOver(ctx context.Context, cmd string, args []string, env Env) error {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		if cmd == "approve" {
+			return usagef("usage: agentyard approve <task>, or <project> for what its %s asks for", config.SpecFileName)
+		}
 		return usagef("usage: agentyard %s <task>", cmd)
+	}
+	if cmd == "approve" {
+		if m, err := env.loadMesh(); err == nil && m.CheckAgent(args[0]) == nil {
+			_, src, err := env.daemon(ctx)
+			if err != nil {
+				return err
+			}
+			return env.approveRepo(ctx, src, args[0])
+		}
 	}
 	src, err := env.Dial(ctx, env.dir())
 	if err != nil {
@@ -390,6 +405,11 @@ func runHandOver(ctx context.Context, cmd string, args []string, env Env) error 
 	c, ok := src.(controller)
 	if !ok {
 		return fmt.Errorf("%s: this daemon can't do that", cmd)
+	}
+	if cmd == "approve" {
+		if yes, err := env.showTask(ctx, src, args[0]); err != nil || !yes {
+			return err
+		}
 	}
 	f := map[string]func(context.Context, string) error{"accept": c.Accept, "approve": c.Approve, "deny": c.Deny}[cmd]
 	if cmd == "defer" {

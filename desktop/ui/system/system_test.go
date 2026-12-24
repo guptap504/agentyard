@@ -58,6 +58,12 @@ func TestDaemonsTroubles(t *testing.T) {
 	r.Refresh()
 	r.Has("The daemon is another version of agentyard", "mesh.yaml didn't load", "line 12: unknown field \"harnes\"", "The daemon keeps using the last good version.")
 	r.Shots("system-troubles")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.Snap.Daemon.MeshError, m.Snap.Daemon.RepoError = "web: .agentyard.yaml: unknown field \"x\" (it runs on its last good spec)", true
+	})
+	r.Refresh()
+	r.Has("An agent's settings didn't load", "unknown field \"x\"")
+	r.Hasnt("mesh.yaml didn't load")
 	r.Daemon.Fail("RestartDaemon", errors.New("the old one doesn't answer"))
 	r.Click("Restart the daemon")
 	r.Has("the old one doesn't answer")

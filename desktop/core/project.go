@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
@@ -22,14 +23,41 @@ func (c *Core) FileList(agent, path string) (control.FileList, error) {
 
 // FileRead reads a text file of the agent's project (up to 2 MB, no NUL
 // bytes, UTF-8).
+//
+// A UTF-8 byte order mark, as many Windows programs put first in a file, is
+// left out, and FileWrite puts it back: in an editor's text it's a character
+// that nothing shows, which text typed at the top would come before.
 func (c *Core) FileRead(agent, path string) (control.FileContent, error) {
-	return c.b.FileRead(c.ctx, agent, path)
+	f, err := c.b.FileRead(c.ctx, agent, path)
+	if err == nil {
+		var marked bool
+		f.Content, marked = strings.CutPrefix(f.Content, byteOrderMark)
+		c.mu.Lock()
+		if marked {
+			if c.marked == nil {
+				c.marked = map[[2]string]bool{}
+			}
+			c.marked[[2]string{agent, path}] = true
+		} else {
+			delete(c.marked, [2]string{agent, path})
+		}
+		c.mu.Unlock()
+	}
+	return f, err
 }
+
+const byteOrderMark = "\ufeff"
 
 // FileWrite saves a file of the agent's project. With base (its stat when
 // it was read), a file that changed on disk since isn't written: the
 // answer says conflict, with the file's stat now.
 func (c *Core) FileWrite(agent, path, content string, base *control.FileStat) (control.FileWritten, error) {
+	c.mu.Lock()
+	marked := c.marked[[2]string{agent, path}]
+	c.mu.Unlock()
+	if marked {
+		content = byteOrderMark + strings.TrimPrefix(content, byteOrderMark)
+	}
 	return c.b.FileWrite(c.ctx, agent, path, content, base)
 }
 

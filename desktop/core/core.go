@@ -90,6 +90,7 @@ type Core struct {
 	mu      sync.Mutex
 	targets map[string]cli.Target // open agents' sessions, by agent
 	plans   map[string]ui.AddPlan
+	marked  map[[2]string]bool // the files (agent, path) read with a byte order mark
 	snap    Snapshot
 	snapKey string
 	states  map[string]state.State // each agent's last state

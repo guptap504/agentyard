@@ -21,8 +21,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/layer"
+	"github.com/guptap504/agentyard/internal/projectfs"
 )
 
 // Pinned versions for toolchains whose project files don't name an exact
@@ -406,7 +406,7 @@ func (s scanner) has(name string) bool {
 }
 
 func (s scanner) read(name string) string {
-	b, err := atomicfile.ReadSmall(filepath.Join(s.dir, name), 4<<20)
+	b, err := projectfs.ReadSmall(s.dir, filepath.ToSlash(name), 4<<20)
 	if err != nil {
 		return ""
 	}
@@ -426,7 +426,7 @@ func (s scanner) firstLine(name string) string {
 
 func toolVersions(dir string) map[string]string {
 	out := map[string]string{}
-	b, err := atomicfile.ReadSmall(filepath.Join(dir, ".tool-versions"), 4<<20)
+	b, err := projectfs.ReadSmall(dir, ".tool-versions", 1<<20)
 	if err != nil {
 		return out
 	}

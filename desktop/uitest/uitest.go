@@ -107,7 +107,8 @@ func New(t testing.TB, opts ...Options) *Rig {
 	if o.Before != nil {
 		o.Before(r)
 	}
-	quit := func() { r.Quits++ }
+	// Core quits from a goroutine of its own.
+	quit := func() { r.App.Post(func() { r.Quits++ }) }
 	if r.Core = o.Core; r.Core == nil {
 		r.Core = core.New(core.Options{Backend: r.Daemon, Sessions: r.Daemon, System: r.Sys, CLIPath: "agentyard", CLIBuild: "app", Version: o.Version, StateDir: o.StateDir, Quit: quit})
 	}
@@ -335,6 +336,7 @@ type Term struct {
 	Text    string
 	Keys    []ui.KeyShortcut // those the program got
 	Size    float32
+	Front   bool     // the app is in front
 	Shown   bool     // it's the tab on screen
 	Finds   []string // what was searched, and "next", "previous"
 	Retries int
@@ -366,6 +368,7 @@ func (t *Term) View() {
 
 func (t *Term) Focus()               { t.el.Focus() }
 func (t *Term) SetShown(on bool)     { t.Shown = on }
+func (t *Term) SetFront(on bool)     { t.Front = on }
 func (t *Term) SetDark(on bool)      { t.Theme.Set(kit.Terminal(on)) }
 func (t *Term) SetSize(size float32) { t.Size = size }
 func (t *Term) Find(q string)        { t.Finds = append(t.Finds, q) }

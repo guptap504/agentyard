@@ -127,11 +127,11 @@ func TestFailureKeepsTheMessage(t *testing.T) {
 func TestBranchesAndSync(t *testing.T) {
 	r := open(t, git(func(g *control.GitStatus) {
 		g.Behind = 2
-		g.PushURL = "https://me:token@example.com/acme/web.git"
+		g.PushURL = "https://me:token@example.com/acme/web.git and https://me:token@example.org/b"
 	}))
 	asked := answer(r, 0)
 	r.Click("Push")
-	if q := (*asked)[0]; q.Message != "Push login-form to origin/login-form?" || q.Detail != "To https://example.com/acme/web.git, with your own git login on this computer." {
+	if q := (*asked)[0]; q.Message != "Push login-form to origin/login-form?" || q.Detail != "To https://example.com/acme/web.git and https://example.org/b, with your own git login on this computer." {
 		t.Errorf("asked %+v", q)
 	}
 	r.Has("Pushed login-form")
@@ -261,4 +261,75 @@ func TestAgentElsewhere(t *testing.T) {
 	if q := (*asked)[0]; q.Message != "Push main to origin/main?" || q.Detail != "To git@example.com:a/b, with your own git login on devbox." {
 		t.Errorf("asked %+v", q)
 	}
+}
+
+// While the app's own write is under way, the repo's lock is that write's:
+// it isn't said to be another git's.
+func TestLockOfItsOwnWrite(t *testing.T) {
+	r := open(t, git(func(g *control.GitStatus) { g.Locked = true }))
+	r.Has("it has an index.lock")
+	release := r.Daemon.Hold("GitDo")
+	if err := r.Tester.Click("Stage them all"); err != nil {
+		t.Fatal(err)
+	}
+	r.Frame()
+	r.Frame()
+	r.Hasnt("it has an index.lock")
+	release()
+	r.Until("the write's end", func() bool { return r.HasText("it has an index.lock") })
+}
+
+// A merge whose conflicts all went our way leaves nothing staged, and still
+// has to be committed.
+func TestCommitMergeWithNothingStaged(t *testing.T) {
+	r := open(t, git(func(g *control.GitStatus) { g.Files, g.Op = nil, "merge" }))
+	if err := r.Focus("Commit message"); err != nil {
+		t.Fatal(err)
+	}
+	r.Type("Merge")
+	r.Settle()
+	r.Click("Commit")
+	r.Called("GitDo web commit Merge")
+}
+
+// The daemon is told what the user saw as they asked.
+func TestWritesSayWhatWasSeen(t *testing.T) {
+	r := open(t, git(func(g *control.GitStatus) {
+		g.PushURL = "https://example.com/web.git"
+		g.Files = append(g.Files, vcs.File{Path: "new.txt", Index: " ", Work: "?"})
+	}))
+	answer(r, 0)
+	seen := func() *vcs.Seen {
+		var s *vcs.Seen
+		r.Daemon.Update(func(m *coretest.Mesh) { s = m.GitDid[len(m.GitDid)-1].Seen })
+		return s
+	}
+	r.Click("Push")
+	if s := seen(); s == nil || s.Branch != "login-form" || s.PushURL != "https://example.com/web.git" {
+		t.Errorf("a push: %+v", s)
+	}
+	r.Click("Discard them all…")
+	if s := seen(); s == nil || !s.Discard || !slices.Contains(s.Untracked, "new.txt") || slices.Contains(s.Untracked, "src/App.tsx") {
+		t.Errorf("a discard: %+v", s)
+	}
+	r.Click("Amend")
+	r.Click("Amend the commit")
+	if s := seen(); s == nil || s.Head == "" {
+		t.Errorf("an amend: %+v", s)
+	}
+}
+
+func TestClosingTheEditorKeepsTheMessage(t *testing.T) {
+	r := open(t)
+	if err := r.Focus("Commit message"); err != nil {
+		t.Fatal(err)
+	}
+	r.Type("Half a message")
+	r.Settle()
+	r.App.CloseTab("web", app.Tab{Pane: app.Editor})
+	r.Settle()
+	r.App.ShowPane("web", app.Editor)
+	r.Settle()
+	r.Click("Changes")
+	r.Has("Half a message")
 }

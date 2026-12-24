@@ -918,3 +918,26 @@ func TestSpawnWithoutItsFolder(t *testing.T) {
 	}
 	h.up("backend")
 }
+
+// A start that installs smolvm runs the plan that names it, so the agent
+// isn't changed since it started (seen on Linux: every first agent was).
+func TestVMToolBeforeThePlan(t *testing.T) {
+	was := spec.SmolvmBin()
+	defer spec.SetSmolvmBin(was)
+	h := newHarness(t, func(_ *harness, c *Config) {
+		c.VMTool = func(context.Context, *progress.Reporter) error {
+			spec.SetSmolvmBin("/home/you/.agentyard/runtime/smolvm-1/smolvm")
+			return nil
+		}
+	})
+	h.up("backend")
+	h.b.mu.Lock()
+	a := h.b.agents["backend"]
+	h.b.mu.Unlock()
+	now := h.b.printOf(a.spec)
+	h.b.mu.Lock()
+	defer h.b.mu.Unlock()
+	if a.spawnPrint == "" || a.spawnPrint != now {
+		t.Errorf("started from %q, now %q", a.spawnPrint, now)
+	}
+}

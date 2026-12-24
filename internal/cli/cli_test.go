@@ -220,7 +220,7 @@ func TestListEdgeCases(t *testing.T) {
 
 	f = newFixture(t)
 	os.WriteFile(filepath.Join(f.home, "code/backend/.agentyard.yaml"), []byte("peers: [x]\n"), 0o600)
-	if code := f.run("list"); code != 0 || !strings.Contains(f.out.String(), "frontend") || !strings.Contains(f.err.String(), "~/code/backend/.agentyard.yaml:1:1: spec: unknown key \"peers\"") {
+	if code := f.run("list"); code != 0 || !strings.Contains(f.out.String(), "backend") || !strings.Contains(f.err.String(), "~/code/backend/.agentyard.yaml:1:1: spec: unknown key \"peers\"") {
 		t.Errorf("bad repo spec: exit %d, stderr %q", code, f.err)
 	}
 
@@ -351,7 +351,7 @@ func TestAddRemove(t *testing.T) {
 	os.MkdirAll(filepath.Join(f.home, "code", "api"), 0o755)
 	copyFile(t, "testdata/backend.agentyard.yaml", filepath.Join(f.home, "code", "api", ".agentyard.yaml"))
 	// A cached template: the first start takes seconds.
-	s, err := spec.Resolve(mustMesh(t, f), "backend")
+	s, err := spec.ResolveHeld(mustMesh(t, f), "backend", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,8 +363,15 @@ func TestAddRemove(t *testing.T) {
 		"  spec      ~/code/api/.agentyard.yaml\n" +
 		"  agent     claude, model opus, permissions skip, lifecycle on-demand\n" +
 		"  toolchain the repo's .agentyard.yaml sets its toolchain: detection skipped\n" +
-		"  egress    the repo asks for proxy.golang.org, sum.golang.org, mcp.linear.app\n" +
-		"  mcp       the repo asks for linear (https://mcp.linear.app/mcp); postgres (npx -y @modelcontextprotocol/server-postgres postgresql://localhost/dev)\n" +
+		"  asks      MCP server linear (new: https://mcp.linear.app/mcp)\n" +
+		"  asks      MCP server postgres (new: runs npx -y @modelcontextprotocol/server-postgres postgresql://localhost/dev)\n" +
+		"  asks      setup command `apk add go postgresql-client`\n" +
+		"  asks      MCP packages (none) → @modelcontextprotocol/server-postgres\n" +
+		"  asks      cpus (none) → 4\n" +
+		"  asks      memory (none) → 4096\n" +
+		"  asks      egress +sum.golang.org\n" +
+		"  asks      egress +mcp.linear.app\n" +
+		"            the first start shows this in full, and applies it only if you allow it\n" +
 		"  git       not a git repository: checkpoints, rollback and land need git (run git init in it to enable them)\n" +
 		"  template  " + s.TemplateHash() + " is cached: the first start takes seconds\n" +
 		"next: agentyard open api\n"; f.out.String() != want {

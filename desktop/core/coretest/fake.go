@@ -22,6 +22,7 @@ import (
 	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/sshagent"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/ui"
@@ -50,6 +51,7 @@ type Mesh struct {
 	Tabs        map[string]wire.TabState
 	Files       map[string]map[string]string // agent → path → text
 	Git         map[string]control.GitStatus
+	GitDid      []control.GitDoParams // the writes asked for
 	Canvas      map[string]control.CanvasScene
 	Settings    map[string]ui.Settings
 	Machines    map[string]ui.Machine // "" is this one
@@ -65,6 +67,11 @@ type Mesh struct {
 	// Recheck, unless nil, is what setting this machine up again changes,
 	// and says.
 	Recheck func(m *Mesh) string
+	// Asks is what each agent's repo spec asks for now. PlanAsks is what a
+	// folder's does, by its path.
+	Asks     map[string][]spec.RepoChange
+	PlanAsks map[string][]spec.RepoChange
+	Refused  map[string]bool
 }
 
 var (
@@ -199,6 +206,11 @@ func (f *Fake) Snapshot(ctx context.Context) ui.Snapshot {
 	s := f.Snap
 	s.At, s.Err = time.Now(), err
 	s.Cards, s.Tasks = slices.Clone(s.Cards), slices.Clone(s.Tasks)
+	for i, c := range s.Cards {
+		for _, x := range spec.Asks(f.Asks[c.Address]) {
+			s.Cards[i].Held = append(s.Cards[i].Held, x.Short())
+		}
+	}
 	for i := range s.Tasks { // the daemon's list has only the start of each; Task has all of it
 		if m := []rune(strings.Join(strings.Fields(s.Tasks[i].Message), " ")); len(m) > 80 {
 			s.Tasks[i].Message = string(m[:79]) + "…"
@@ -283,6 +295,52 @@ func (f *Fake) Start(ctx context.Context, agents []string) (map[string]string, e
 
 func (f *Fake) Stop(ctx context.Context, agent string) error {
 	return f.do(ctx, "Stop", agent, func(m *Mesh) error { return m.set(agent, state.Stopped) })
+}
+
+// RepoSpec answers as the daemon does. It isn't one of Calls: every start
+// asks.
+func (f *Fake) RepoSpec(ctx context.Context, agent string, restart bool) (spec.RepoReview, error) {
+	if err := f.begin(ctx, "RepoSpec"); err != nil {
+		return spec.RepoReview{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.review(agent), nil
+}
+
+func (m *Mesh) review(agent string) spec.RepoReview {
+	r := spec.RepoReview{Agent: agent, Changes: m.Asks[agent], File: "~/code/" + agent + "/.agentyard.yaml"}
+	r.TooMuch, r.Refused = spec.TooMuch(r.Changes), m.Refused[agent] && len(r.Asks()) > 0
+	if c := m.card(agent); c != nil {
+		r.Running = c.State != state.Stopped && c.State != state.Error
+	}
+	return r
+}
+
+func (f *Fake) RepoAnswer(ctx context.Context, agent string, allow bool, shown []string) (spec.RepoReview, error) {
+	var r spec.RepoReview
+	err := f.do(ctx, "RepoAnswer", fmt.Sprint(agent, " ", allow), func(m *Mesh) error {
+		if m.card(agent) == nil {
+			return fmt.Errorf("no agent %q", agent)
+		}
+		r = m.review(agent)
+		for _, id := range spec.AskIDs(r.Changes) {
+			if !slices.Contains(shown, id) {
+				r.Changed = true
+				return nil
+			}
+		}
+		if allow {
+			delete(m.Asks, agent)
+		} else {
+			if m.Refused == nil {
+				m.Refused = map[string]bool{}
+			}
+			m.Refused[agent] = true
+		}
+		return nil
+	})
+	return r, err
 }
 
 func (f *Fake) Restart(ctx context.Context, agent string) error {
@@ -484,6 +542,7 @@ func (f *Fake) GitDiff(ctx context.Context, agent, p, orig string, staged bool) 
 func (f *Fake) GitDo(ctx context.Context, agent string, p control.GitDoParams) (control.GitStatus, error) {
 	var g control.GitStatus
 	err := f.do(ctx, "GitDo", strings.TrimSpace(agent+" "+p.Op+" "+strings.Join(p.Paths, " ")+p.Branch+p.Message), func(m *Mesh) error {
+		m.GitDid = append(m.GitDid, p)
 		if g = m.git(agent); !g.Writable {
 			return errors.New(g.Why)
 		}
@@ -680,7 +739,8 @@ func (f *Fake) PlanAdd(ctx context.Context, r ui.AddRequest) (ui.AddPlan, error)
 			return ui.AddPlan{}, fmt.Errorf("%s is already an agent's name", r.Name)
 		}
 	}
-	return ui.AddPlan{Request: r, Dir: r.Path, Name: r.Name, Found: []string{"Go 1.27"}, Egress: []string{"proxy.golang.org"},
+	repo := &spec.RepoReview{Agent: r.Name, File: r.Path + "/.agentyard.yaml", Changes: f.PlanAsks[r.Path], TooMuch: spec.TooMuch(f.PlanAsks[r.Path])}
+	return ui.AddPlan{Repo: repo, Request: r, Dir: r.Path, Name: r.Name, Found: []string{"Go 1.27"}, Egress: []string{"proxy.golang.org"},
 		YAML: "projects:\n  " + r.Name + ":\n    path: " + r.Path + "\n"}, nil
 }
 
@@ -712,6 +772,12 @@ func (f *Fake) Add(ctx context.Context, p ui.AddPlan) error {
 			c.Address, c.Host = p.Name+"@"+host, &host
 		}
 		m.Snap.Cards = append(slices.Clone(m.Snap.Cards), c)
+		if x := m.PlanAsks[p.Dir]; x != nil {
+			if m.Asks == nil {
+				m.Asks = map[string][]spec.RepoChange{}
+			}
+			m.Asks[c.Address] = x
+		}
 		m.Settings[c.Address] = ui.Settings{Host: p.Request.Host, Harness: p.Request.Harness, Model: p.Request.Model, Isolation: p.Request.Isolation,
 			Auth: p.Request.Auth, Egress: p.Egress, Toolchains: p.Request.Toolchains, Python: p.Request.Python}
 		return nil

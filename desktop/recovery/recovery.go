@@ -61,17 +61,25 @@ var limits = Limits{Soon: time.Second, Late: 5 * time.Second, File: 16 << 20, To
 
 const suffix = ".json"
 
-// ours are the names of the files here (rand.Text's), and atomicfile's before
+// damaged ends the name of a file that was a copy: cut short by a disk that
+// was full or failed, changed by someone, or a later version's. It stays a
+// while, for what's in it.
+const damaged = ".damaged"
+
+// ours are the names of the files here (rand.Text's), damaged ones too, and atomicfile's before
 // they have it.
-var ours = regexp.MustCompile(`^([A-Z2-7]{26}\.json|\.[A-Z2-7]{26}\.json\.tmp-[0-9a-f]+)$`)
+var ours = regexp.MustCompile(`^([A-Z2-7]{26}\.(json|damaged)|\.[A-Z2-7]{26}\.json\.tmp-[0-9a-f]+)$`)
 
 // Store is the folder. Only one app has it: the app runs once per folder.
 type Store struct {
 	dir string
 	Limits
 	// Failed hears that a copy of an agent's file couldn't be written, on any
-	// goroutine; nil hears nothing. Set it before the first Draft.
+	// goroutine, and with a nil error once it could again; nil hears nothing. Set it before the first Draft.
 	Failed func(agent, path string, err error)
+
+	// Damaged are the files Left found that hold no copy it can read.
+	Damaged []string
 
 	mu    sync.Mutex
 	sizes map[string]int64 // the files there, by ID
@@ -89,8 +97,8 @@ func Open(dir string) *Store {
 func (s *Store) file(id string) string { return filepath.Join(s.dir, id+suffix) }
 
 // Left reads what an earlier run of the app left, the newest first. Those too
-// old go, and the oldest beyond the limits; so does what can't be read. Call
-// it before the first Draft.
+// old go, and the oldest beyond the limits; what can't be read is put
+// aside (Damaged). Call it before the first Draft.
 func (s *Store) Left() []Copy {
 	if s.dir == "" {
 		return nil
@@ -116,6 +124,16 @@ func (s *Store) Left() []Copy {
 				continue // it may be readable the next time
 			}
 			ok = json.Unmarshal(b, &c) == nil && c.Agent != "" && c.Path != ""
+		}
+		if strings.HasSuffix(e.Name(), damaged) && time.Since(info.ModTime()) < s.Age {
+			continue
+		}
+		if name, was := strings.CutSuffix(e.Name(), suffix); was && !ok && info.Size() > 0 {
+			to := filepath.Join(s.dir, name+damaged)
+			if os.Rename(filepath.Join(s.dir, e.Name()), to) == nil {
+				s.Damaged = append(s.Damaged, to)
+			}
+			continue
 		}
 		if !ok || time.Since(c.At) > s.Age { // a write that was cut off, too
 			os.Remove(filepath.Join(s.dir, e.Name()))
@@ -251,7 +269,7 @@ func (d *Draft) Flush() {
 	c.At = time.Now()
 	err := d.s.write(id, c)
 	d.mu.Lock()
-	tell := err != nil && !d.told
+	tell := (err != nil) != d.told
 	d.told = err != nil
 	d.mu.Unlock()
 	if tell && d.s.Failed != nil {

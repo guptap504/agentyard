@@ -24,6 +24,9 @@ type Terminal interface {
 	// window and gives it its size, which is also how the daemon knows that
 	// the user is at it.
 	SetShown(on bool)
+	// SetFront says whether the app is in front; behind, programs in it don't
+	// write the clipboard.
+	SetFront(on bool)
 	SetDark(on bool)
 	SetSize(size float32)
 	// Find highlights a text in the history and the screen, the newest match
@@ -80,7 +83,9 @@ type TerminalOptions struct {
 	OnPath func(path, dir string)
 	// OnCopy tells that a program put text on the clipboard.
 	OnCopy func()
-	OnZoom func(steps int)
+	// OnHover gets the link under the pointer, "" once there is none.
+	OnHover func(link string)
+	OnZoom  func(steps int)
 	// Menu is what the app adds to its context menu.
 	Menu func() []kit.MenuItem
 }
@@ -91,12 +96,13 @@ type Term struct {
 	Agent, Window string
 	Status        *ui.Signal[TermStatus]
 	Found         *ui.Signal[TermFind]
-	Copies        *ui.Signal[int] // how often a program in it wrote the clipboard
+	Link          *ui.Signal[string] // the one under the pointer
+	Copies        *ui.Signal[int]    // how often a program in it wrote the clipboard
 }
 
 // NewTerminal makes the terminal of an agent's window.
 func (a *App) NewTerminal(agent, window string) *Term {
-	t := &Term{Agent: agent, Window: window, Status: ui.NewSignal(TermStatus{}), Found: ui.NewSignal(TermFind{}), Copies: ui.NewSignal(0)}
+	t := &Term{Agent: agent, Window: window, Status: ui.NewSignal(TermStatus{}), Found: ui.NewSignal(TermFind{}), Copies: ui.NewSignal(0), Link: ui.NewSignal("")}
 	t.Terminal = a.opts.Terminal(TerminalOptions{
 		Attach: func() (core.Attach, error) { return a.Core.Attach(agent, window) },
 		Dark:   a.TermIsDark(), Size: a.TermSize.Peek(),
@@ -109,13 +115,15 @@ func (a *App) NewTerminal(agent, window string) *Term {
 				}
 			})
 		},
-		OnFind: t.Found.Set,
-		OnLink: a.OpenLink,
-		OnPath: func(path, dir string) { a.openPath(agent, path, dir) },
-		OnCopy: func() { t.Copies.Set(t.Copies.Peek() + 1) },
-		OnZoom: a.ZoomTerm,
-		Menu:   func() []kit.MenuItem { return a.termMenu(agent, window) },
+		OnFind:  t.Found.Set,
+		OnLink:  a.OpenLink,
+		OnPath:  func(path, dir string) { a.openPath(agent, path, dir) },
+		OnCopy:  func() { t.Copies.Set(t.Copies.Peek() + 1) },
+		OnHover: t.Link.Set,
+		OnZoom:  a.ZoomTerm,
+		Menu:    func() []kit.MenuItem { return a.termMenu(agent, window) },
 	})
+	t.SetFront(a.Core.Front())
 	return t
 }
 
@@ -185,6 +193,9 @@ func (a *App) openPath(agent, path, dir string) {
 
 var lineSuffix = regexp.MustCompile(`^(.*?):(\d+)(?::\d+)?:?$`)
 
+// homes are the usual places of a home folder.
+var homes = regexp.MustCompile(`^(?:/home/[^/]+|/Users/[^/]+|/root|[A-Za-z]:/Users/[^/]+)/`)
+
 // projectFile is a printed path, with a :line:column suffix or not, as one
 // relative to the project's folder, or "" when it's outside it. dir is the
 // program's folder ("" unknown: the project's), project the folder on its
@@ -215,10 +226,8 @@ func projectFile(p, dir, project, home string) (rel string, line int) {
 		if home != "" {
 			roots = append(roots, pathpkg.Join(home, rest))
 		} else { // another machine: the home folder is one of the usual ones
-			for _, h := range []string{`/home/[^/]+`, `/Users/[^/]+`, `/root`, `[A-Za-z]:/Users/[^/]+`} {
-				if m := regexp.MustCompile(`^` + h + `/` + regexp.QuoteMeta(rest) + `/`).FindString(p + "/"); m != "" {
-					roots = append(roots, strings.TrimSuffix(m, "/"))
-				}
+			if h := homes.FindString(p); h != "" && strings.HasPrefix(p[len(h):]+"/", rest+"/") {
+				roots = append(roots, h+rest)
 			}
 		}
 	}

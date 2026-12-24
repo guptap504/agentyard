@@ -420,6 +420,25 @@ func TestInstalledNotRelaunched(t *testing.T) {
 	}
 }
 
+// A second start says so once another version's files are in place, as
+// after opening a newer AppImage while the app runs.
+func TestStartedAgain(t *testing.T) {
+	defer func(f func(string) string) { buildOf = f }(buildOf)
+	build := ""
+	buildOf = func(string) string { return build }
+	r := start(t)
+	run(t, r)
+	for _, build = range []string{"", "app"} {
+		if r.StartedAgain(); r.Now().Update.Installed {
+			t.Errorf("build %q: installed", build)
+		}
+	}
+	build = "next"
+	if r.StartedAgain(); !r.Now().Update.Installed {
+		t.Error("not installed")
+	}
+}
+
 // Where the update waits until the app quits (macOS), nothing changes but
 // that it's installed.
 func TestInstalledStaged(t *testing.T) {

@@ -156,6 +156,40 @@ func TestPanesOpenAsTabs(t *testing.T) {
 	r.Hasnt("Open a file from the folder on the left.")
 }
 
+// The page of an agent that isn't running has no tab of its own, and takes
+// no place among those there are: the right one is checked, chosen and
+// closed.
+func TestPaneTabsWithoutWindows(t *testing.T) {
+	r := New(t)
+	r.Go("billing")
+	r.App.ShowPane("billing", app.Canvas)
+	r.App.ShowPane("billing", app.Editor)
+	r.Settle()
+	checked := func(want string) {
+		t.Helper()
+		for _, x := range []string{"Canvas", "Editor"} {
+			if on := r.Checked(x); on != (x == want) {
+				t.Errorf("with %q on screen, %s is checked: %v", want, x, on)
+			}
+		}
+	}
+	checked("Editor")
+	r.Click("Canvas")
+	checked("Canvas")
+	if got := r.App.PeekTabs("billing").Pane; got != app.Canvas {
+		t.Errorf("Canvas shows %q", got)
+	}
+	r.App.ShowTab("billing", app.Tab{})
+	r.Settle()
+	checked("")
+	r.App.MoveTab("billing", 0, 1)
+	r.Settle()
+	r.Click("Close Editor")
+	checked("")
+	r.Has("Close Canvas")
+	r.Hasnt("Close Editor")
+}
+
 // A tab takes the keyboard as it comes on screen, and never back from where
 // the user puts it next.
 func TestFocusStaysWhereTheUserPutsIt(t *testing.T) {
@@ -423,6 +457,11 @@ func TestUpdateLineAndNote(t *testing.T) {
 	if r.Sys.UpdateChecks() != 1 {
 		t.Errorf("the updater's window opened %d times", r.Sys.UpdateChecks())
 	}
+	// Installed, with the updater's window closed or behind.
+	r.Sys.InstallUpdate()
+	r.Until("the line", func() bool { return r.HasText("Restart the app to finish updating") })
+	r.Hasnt("is available")
+	r.Shots("sidebar-update-installed")
 }
 
 func TestSettingsAndAwake(t *testing.T) {
@@ -620,4 +659,29 @@ func TestAbout(t *testing.T) {
 	if q := r.Sys.Asked(); len(q) != 1 || !strings.Contains(q[0].Detail, "MIT License") {
 		t.Errorf("asked %v", q)
 	}
+}
+
+// A double click on Restart restarts once, with no error about the second.
+func TestRestartTwice(t *testing.T) {
+	r := New(t)
+	r.App.ShowAgent("web")
+	r.Settle()
+	release := r.Daemon.Hold("Restart")
+	r.App.Restart("web")
+	r.App.Restart("web")
+	r.Frame()
+	release()
+	r.Settle()
+	r.App.Restart("web") // once it's done, it may again
+	r.Settle()
+	n := 0
+	for _, c := range r.Daemon.Calls() {
+		if c == "Restart web" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("restarted %d times", n)
+	}
+	r.Hasnt("failed")
 }

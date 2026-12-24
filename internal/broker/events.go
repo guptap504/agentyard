@@ -87,7 +87,7 @@ func (b *Broker) noteHold(a *agent, d *delivery, act action, why string, st stat
 			if a.harnessErr != "" {
 				msg += " (" + a.harnessErr + ")"
 			}
-			msg += "; it's typed in once a prompt of yours goes through in its window (agentyard open " + a.addr + ")"
+			msg += "; it's typed in a minute after that, or once a prompt of yours goes through in its window (agentyard open " + a.addr + ")"
 		case state.Stopped:
 			if f := a.startBlocked(); f != nil {
 				msg += "; it can't start: " + f.short

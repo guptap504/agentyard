@@ -17,6 +17,11 @@ const SettleWindow = 250 * time.Millisecond
 // starting its own turn 26 ms after a Stop that listed no background tasks.
 const StableIdleFor = 2 * time.Second
 
+// ErrorFor is how long an agent stays in error after a failed turn: then it's
+// idle at its prompt, and what waits for it is typed in. As Claude has it
+// (its idle_prompt), for every harness.
+const ErrorFor = time.Minute
+
 // Start timers (PLAN.md §8 "Start timers are the broker's"): from Spawned,
 // a SessionStart should arrive within the harness's start timeout
 // (Spawned.Within; StartTimeout by default) or the start is late (a
@@ -381,6 +386,8 @@ func (m *Machine) StartLate(now time.Time) bool {
 //     the status went idle (Codex fires no hook when it gives a turn up).
 //     The other way round, idle hooks after a status that says error: the
 //     last turn's failure, still shown → idle.
+//     Any error with nothing new for ErrorFor → idle: the harness is at its
+//     prompt (Claude says so with a hook then, the others with nothing).
 //  9. Any other disagreement → unknown (hold).
 func (m *Machine) State(now time.Time) State {
 	s, _ := m.eval(now)
@@ -414,6 +421,9 @@ func (m *Machine) eval(now time.Time) (State, Reason) {
 		return Stopped, ReasonNone
 	}
 	s := m.combine(now)
+	if s == Error && m.overIt(now) {
+		return Idle, ReasonNone
+	}
 	if s == Unknown {
 		return Unknown, ReasonSignalsDisagree
 	}
@@ -473,6 +483,14 @@ func (m *Machine) combine(now time.Time) State {
 	return Unknown
 }
 
+// overIt: a turn failed ErrorFor ago and the harness has been at its prompt
+// since. The next task may work, or fails with its own reason; held until
+// somebody types in the window, it would wait for good.
+func (m *Machine) overIt(now time.Time) bool {
+	failed := m.hook == Error || m.hook == Working && !m.failedAt.IsZero()
+	return failed && (m.osc == "" || m.osc == Idle || m.osc == Error) && now.Sub(m.lastChange()) >= ErrorFor
+}
+
 func agree(h, o State) (State, bool) {
 	switch {
 	case h == o:
@@ -503,7 +521,7 @@ func (m *Machine) StableIdle(now time.Time) bool {
 	if m.State(now) != Idle || m.bg != 0 {
 		return false
 	}
-	if m.hook != Idle && !(!m.seenHook && m.osc == Idle) {
+	if m.hook != Idle && !(!m.seenHook && m.osc == Idle) && !m.overIt(now) {
 		return false
 	}
 	if m.osc != "" && m.osc != Idle && m.osc != Error { // an error it has got over (State)

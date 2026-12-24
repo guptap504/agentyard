@@ -144,6 +144,9 @@ func TestStateRules(t *testing.T) {
 		{"a refused login is the turn's failure", []step{start, {10, osc("working")}, prompt(15), {1000, hk("StopFailure", `{"error":"authentication_failed"}`)}, {1015, oscAuth}}, 5000, Error},
 		{"a refused login, idle a while: sign in", []step{start, prompt(15), {1000, hk("StopFailure", `{"error":"authentication_failed"}`)}, {1015, oscAuth}, {61000, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 65000, Blocked},
 		{"a refused turn, idle a while: its status still says so", []step{start, prompt(15), {1000, hk("StopFailure", `{"error":"unknown"}`)}, {1015, osc("error")}, {61000, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 65000, Idle},
+		{"a refused turn, a minute later: at its prompt", []step{start, {5, osc("working")}, prompt(15), {1000, hk("StopFailure", `{}`)}, {1015, osc("idle")}}, 61100, Idle},
+		{"a refused turn, not yet a minute", []step{start, {5, osc("working")}, prompt(15), {1000, hk("StopFailure", `{}`)}, {1015, osc("idle")}}, 60000, Error},
+		{"its status says error while it works", []step{start, prompt(10), {3000, osc("error")}}, 90000, Error},
 		{"signed in again", []step{start, prompt(15), {1000, hk("StopFailure", `{"error":"authentication_failed"}`)}, {1015, oscAuth}, {61000, hk("Notification", `{"notification_type":"idle_prompt"}`)}, {70000, osc("idle")}}, 75000, Idle},
 		{"Esc on a dialog: no hook, OSC idle", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}, {25, osc("blocked")}, {3000, osc("idle")}}, 3300, Idle},
 		{"status error mid-turn with no hook", []step{start, {5, osc("working")}, prompt(10), {3000, osc("error")}}, 9000, Error},
@@ -230,6 +233,7 @@ func TestStableIdle(t *testing.T) {
 		{"Stop then OSC still working past the window", []step{start, {5, osc("working")}, prompt(10), stopped(1000)}, 5000, false},
 		{"error is not idle", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}}, 10000, false},
 		{"idle a while after an error its status keeps", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {25, osc("error")}, {60000, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 63000, true},
+		{"over an error of a minute ago", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {25, osc("idle")}}, 61000, true},
 		{"unknown after restart", with(step{4000, restart}), 10000, false},
 		// adopted after a restart, Claude's status read then: it stands for the hooks
 		{"adopted idle, 2 s later", with(step{4000, restart}, step{4010, osc("idle")}), 6010, true},

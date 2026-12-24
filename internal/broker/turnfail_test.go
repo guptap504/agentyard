@@ -78,6 +78,28 @@ func TestRetriedTurnKeepsItsTask(t *testing.T) {
 	}
 }
 
+// One refusal doesn't hold what comes after it for good: a minute later the
+// next task is typed in, with nobody at the window.
+func TestNextTaskAfterARefusedTurn(t *testing.T) {
+	h := newHarness(t)
+	h.up("frontend")
+	c := h.up("backend")
+	sendNoWait(h, "frontend", "backend", "do it")
+	h.advance(3 * time.Second)
+	h.hookAt("backend", "StopFailure", map[string]any{"error": "rate_limit"})
+	h.rex.Status(c.block, "idle", "")
+	h.advance(5 * time.Second)
+	sendNoWait(h, "frontend", "backend", "the next one")
+	h.advance(30 * time.Second)
+	if n := len(h.pastes("backend")); n != 1 {
+		t.Fatalf("typed %d times half a minute after the error", n)
+	}
+	h.advance(40 * time.Second)
+	if p := h.pastes("backend"); len(p) != 2 || !strings.Contains(p[1], "the next one") {
+		t.Errorf("typed: %q", p)
+	}
+}
+
 // A blocking sender hears of the refusal at once.
 func TestRefusedTurnAnswersAWaitingSender(t *testing.T) {
 	h := newHarness(t)

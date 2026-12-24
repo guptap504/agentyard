@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -202,6 +203,9 @@ func (n *attachNav) run(ctx context.Context, at attachui.Spot, shell bool) (atta
 			}
 		}
 		wins := n.windows(ctx, res)
+		if at.Window == "" {
+			at.Window = ownWindow(wins, res)
+		}
 		at.Window = resolveWindow(wins, at.Window, res.Windows)
 		label, idx := at.Window, 0
 		for i, w := range wins {
@@ -224,7 +228,7 @@ func (n *attachNav) run(ctx context.Context, at attachui.Spot, shell bool) (atta
 			title = "agentyard: " + note + " · " + strings.TrimPrefix(title, "agentyard: ")
 			note = ""
 		}
-		own := at.Window == resolveWindow(wins, "", res.Windows) // the agent's own window
+		own := at.Window == ownWindow(wins, res) // the agent's own window
 		r, err := n.attachOnce(ctx, at.Agent, res, at.Window, own, title, !first)
 		if err != nil && !first && !retried {
 			// The agent may have restarted since its session was read:
@@ -296,6 +300,15 @@ func (n *attachNav) attachOnce(ctx context.Context, agent string, res control.Op
 		o.Typed = ty.Keys
 	}
 	return attach(ctx, o)
+}
+
+// ownWindow is the agent's own window: the one the daemon started it in,
+// whatever else in the session has its label.
+func ownWindow(wins []rexattach.Window, res control.OpenResult) string {
+	if slices.ContainsFunc(wins, func(w rexattach.Window) bool { return w.ID == res.AgentWindow }) {
+		return res.AgentWindow
+	}
+	return resolveWindow(wins, "", res.Windows)
 }
 
 // resolveWindow is the window to attach to, by ID: the one asked for (by

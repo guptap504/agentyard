@@ -80,6 +80,12 @@ type App struct {
 	Palette         *ui.Signal[bool]           // the shell
 	Switcher        *ui.Signal[bool]           // the shell
 
+	// Setup is this computer being set up again (CheckAgain): one at a time,
+	// whichever form asked, and it goes on when that closes. SetUp is what
+	// the last one changed, after which what a machine offers is read again.
+	Setup *Call
+	SetUp *ui.Signal[SetUp]
+
 	Features []Feature
 
 	ctx     *ui.Context // the main window's; nil while it's closed
@@ -109,6 +115,23 @@ type AddMachine struct {
 type AgentSettings struct {
 	Agent string
 	Port  int
+}
+
+// SetUp is the outcome of App.CheckAgain: how many have ended well, and what
+// the last one said it changed.
+type SetUp struct {
+	Times int
+	Said  string
+}
+
+// CheckAgain sets this computer up again, as after an administrator ran a
+// command, and restarts the daemon. It may take minutes (it downloads what's
+// missing); its steps are in Progress, with core.SetupAgent.
+func (a *App) CheckAgain() {
+	said := ""
+	a.Setup.Run(func() (err error) { said, err = a.Core.Recheck(); return err }, func() {
+		a.SetUp.Set(SetUp{a.SetUp.Peek().Times + 1, said})
+	})
 }
 
 // LauncherPrefs is the launcher's shortcut, the one key the app takes in
@@ -144,6 +167,7 @@ func New(o Options) *App {
 		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false),
 		seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
 	}
+	a.Setup, a.SetUp = a.NewCall(), ui.NewSignal(SetUp{})
 	for agent, panes := range core.Pref(c, "panes", map[string][]Pane{}) {
 		a.agents.Peek()[agent] = Open{Panes: panes}
 	}

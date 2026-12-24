@@ -28,11 +28,11 @@ func TestOrchestratorEdits(t *testing.T) {
 	if err := SetOrchestrator(path, home, "a", OrchestratorEntry{Coordinates: []string{"b"}}); err == nil || !strings.Contains(err.Error(), "already a project's name") {
 		t.Errorf("a project's name: %v", err)
 	}
-	if err := SetOrchestrator(path, home, "lead", OrchestratorEntry{Coordinates: []string{"a", "b"}, Model: "opus", Description: "Plans the release."}); err != nil {
+	if err := SetOrchestrator(path, home, "lead", OrchestratorEntry{Coordinates: []string{"a", "b"}, Model: "opus", Description: "Plans the release.", Auth: map[string]HarnessAuth{"pi": {Mode: "login"}}}); err != nil {
 		t.Fatal(err)
 	}
 	o := load().Orchestrator("lead")
-	if o == nil || !slices.Equal(o.Coordinates, []string{"a", "b"}) || o.Overrides.Model.V != "opus" {
+	if o == nil || !slices.Equal(o.Coordinates, []string{"a", "b"}) || o.Overrides.Model.V != "opus" || o.Overrides.Auth.V["pi"].Mode != "login" {
 		t.Fatalf("lead = %+v", o)
 	}
 	// Linking it both ways is its way: c joins its coordinates.

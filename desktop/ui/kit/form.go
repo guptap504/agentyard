@@ -50,6 +50,8 @@ type Field struct {
 	Label string
 	Icon  *ui.SVG
 	Hint  string
+	// HintOf, when set, is shown instead of Hint, and follows what it reads.
+	HintOf func() string
 	// Error is what's wrong with what was given ("" nothing), and Why why
 	// the field doesn't apply now, which dims it. Both may be nil.
 	Error, Why func() string
@@ -81,6 +83,10 @@ func (f Field) Show(control func()) ui.Element {
 					ui.Text(why()).Style(s.FontSize(12), s.TextColor(Amber))
 				case wrong() != "":
 					ui.Text(wrong()).Role(ui.RoleAlert).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+				case f.HintOf != nil:
+					if h := f.HintOf(); h != "" {
+						ui.Text(h).Style(s.FontSize(12), Muted)
+					}
 				case f.Hint != "":
 					ui.Text(f.Hint).Style(s.FontSize(12), Muted)
 				}
@@ -263,7 +269,9 @@ type Tab struct {
 	Icon  *ui.SVG
 	// Mark shows a dot on the tab while it's true: it needs an answer.
 	Mark func() bool
-	View func()
+	// Count, unless nil or 0, shows after the name.
+	Count func() int
+	View  func()
 }
 
 // Tabs shows them; at is the one chosen.
@@ -278,6 +286,11 @@ func Tabs(at *ui.Signal[int], label string, tabs []Tab) ui.Element {
 						ui.Icon(x.Icon).Style(I14)
 					}
 					ui.Text(x.Label)
+					if x.Count != nil {
+						ui.Show(func() bool { return x.Count() > 0 }, func() {
+							ui.Text(func() string { return "(" + itoa(x.Count()) + ")" })
+						})
+					}
 					if x.Mark != nil {
 						ui.Show(x.Mark, func() { Dot(6, Amber).Label("needs an answer") })
 					}

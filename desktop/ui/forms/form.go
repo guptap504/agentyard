@@ -1,0 +1,1091 @@
+package forms
+
+import (
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/icon"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/detect"
+)
+
+// The tabs of a form.
+const (
+	TabAgent = iota
+	TabIsolation
+	TabAccess
+	TabTools
+	TabAdvanced
+)
+
+// Form is an agent's settings while they're edited, a new agent's or one
+// that exists. "" is a setting left out, so the project's .agentyard.yaml or
+// the mesh's defaults apply.
+type Form struct {
+	a *app.App
+	// Machine is the one the agent is on; Tab the page shown.
+	Machine *Machine
+	Tab     *ui.Signal[int]
+
+	Harness, Model, Description, Instructions *ui.Signal[string]
+	Lifecycle, Inbound, IdleTimeout, Approval *ui.Signal[string]
+	CPUs, Memory, Permissions, Isolation      *ui.Signal[string]
+	Auth, APIKey, Python, Init                *ui.Signal[string]
+	Egress, Reads, SSHKeys, SSHHosts, Ports   *ui.Signal[[]string]
+	Allow, Toolchains                         *ui.Signal[[]string]
+	useSSH, hasTools, tookKey                 *ui.Signal[bool]
+	mounts                                    *ui.Signal[[]*mount]
+	servers                                   *ui.Signal[[]*server]
+	models                                    *app.Load[[]core.Choice]
+	modelsOf                                  *ui.Signal[[2]string]
+	ssh                                       *app.Load[core.SSHStatus]
+	agent                                     *ui.Signal[string] // its address, "" a new one's
+	from                                      core.Settings      // as opened, for what isn't edited here
+	was                                       core.Settings      // as opened, to know what changed
+	layers                                    *ui.Signal[[]string]
+}
+
+// New makes an empty form; Open fills it. Make one with the feature: its
+// signals outlive the dialog.
+func New(a *app.App) *Form {
+	text := func() *ui.Signal[string] { return ui.NewSignal("") }
+	list := func() *ui.Signal[[]string] { return ui.NewSignalFunc([]string(nil), nil) }
+	return &Form{
+		a: a, Machine: NewMachine(a), Tab: ui.NewSignal(0),
+		Harness: text(), Model: text(), Description: text(), Instructions: text(),
+		Lifecycle: text(), Inbound: text(), IdleTimeout: text(), Approval: text(),
+		CPUs: text(), Memory: text(), Permissions: text(), Isolation: text(),
+		Auth: text(), APIKey: text(), Python: text(), Init: text(),
+		Egress: list(), Reads: list(), SSHKeys: list(), SSHHosts: list(), Ports: list(),
+		Allow: list(), Toolchains: list(), layers: list(),
+		useSSH: ui.NewSignal(false), hasTools: ui.NewSignal(false), tookKey: ui.NewSignal(false),
+		mounts: ui.NewSignalFunc([]*mount(nil), nil), servers: ui.NewSignalFunc([]*server(nil), nil),
+		models:   app.NewLoad(a, func() ([]core.Choice, error) { return nil, nil }),
+		modelsOf: ui.NewSignal([2]string{}),
+		ssh:      app.NewLoad(a, func() (core.SSHStatus, error) { return core.SSHStatus{}, nil }),
+		agent:    text(),
+	}
+}
+
+// Open fills the form with an agent's settings, on the first tab. agent is
+// its address, "" for a new one; host its machine, "" this one, which is
+// asked anew what it offers.
+func (f *Form) Open(agent, host string, v core.Settings) {
+	f.agent.Set(agent)
+	f.Tab.Set(TabAgent)
+	f.Machine.At(host)
+	f.from = v
+	f.Harness.Set(v.Harness)
+	f.Model.Set(v.Model)
+	f.Description.Set(v.Description)
+	f.Instructions.Set(v.Instructions)
+	f.Lifecycle.Set(v.Lifecycle)
+	f.Inbound.Set(v.Inbound)
+	f.IdleTimeout.Set(v.IdleTimeout)
+	f.Approval.Set(v.Approval)
+	f.CPUs.Set(v.CPUs)
+	f.Memory.Set(v.Memory)
+	f.Permissions.Set(v.Permissions)
+	f.Isolation.Set(v.Isolation)
+	f.Auth.Set(v.Auth)
+	f.tookKey.Set(RawKey(v.APIKey))
+	if f.tookKey.Peek() {
+		v.APIKey = ""
+	}
+	f.APIKey.Set(v.APIKey)
+	f.Python.Set(v.Python)
+	f.Init.Set(strings.Join(v.Init, "\n"))
+	f.Egress.Set(slices.Clone(v.Egress))
+	f.Reads.Set(slices.Clone(v.Reads))
+	f.SSHKeys.Set(slices.Clone(v.SSHKeys))
+	f.SSHHosts.Set(slices.Clone(v.SSHHosts))
+	f.useSSH.Set(len(v.SSHKeys) > 0)
+	f.Ports.Set(slices.Clone(v.Ports))
+	f.Allow.Set(slices.Clone(v.Allow))
+	f.hasTools.Set(v.Toolchains != nil)
+	f.Toolchains.Set(slices.Clone(v.Toolchains))
+	f.layers.Set(slices.Clone(v.Layers))
+	var ms []*mount
+	for _, x := range v.Mounts {
+		ms = append(ms, newMount(x))
+	}
+	f.mounts.Set(ms)
+	var ss []*server
+	for _, x := range v.MCP {
+		ss = append(ss, newServer(x))
+	}
+	f.servers.Set(ss)
+	f.was = f.Settings()
+}
+
+// Move takes a new agent's form to another machine, and drops what belonged
+// to the last one: its folders, keys and projects.
+func (f *Form) Move(host string) {
+	if f.Machine.host.Peek() == host {
+		return
+	}
+	f.Machine.At(host)
+	f.from.Host = host
+	f.Reads.Set(nil)
+	f.mounts.Set(nil)
+	f.SSHKeys.Set(nil)
+	f.useSSH.Set(false)
+}
+
+// Settings are what the form says now, in a handler.
+func (f *Form) Settings() core.Settings {
+	trim := func(x *ui.Signal[string]) string { return strings.TrimSpace(x.Peek()) }
+	v := f.from
+	v.Harness, v.Model, v.Description = f.Harness.Peek(), trim(f.Model), trim(f.Description)
+	v.Instructions = f.Instructions.Peek()
+	v.Lifecycle, v.Inbound = f.Lifecycle.Peek(), f.Inbound.Peek()
+	v.IdleTimeout, v.Approval = trim(f.IdleTimeout), f.Approval.Peek()
+	v.CPUs, v.Memory = trim(f.CPUs), trim(f.Memory)
+	v.Permissions, v.Isolation = f.Permissions.Peek(), f.Isolation.Peek()
+	v.Auth, v.APIKey, v.Python = f.Auth.Peek(), "", f.Python.Peek()
+	if v.Auth == "api_key" {
+		v.APIKey = trim(f.APIKey)
+	}
+	v.Init = nil
+	for l := range strings.Lines(f.Init.Peek()) {
+		if l = strings.TrimSpace(l); l != "" {
+			v.Init = append(v.Init, l)
+		}
+	}
+	v.Egress, v.Reads, v.Ports = slices.Clone(f.Egress.Peek()), slices.Clone(f.Reads.Peek()), slices.Clone(f.Ports.Peek())
+	v.SSHKeys, v.SSHHosts = nil, slices.Clone(f.SSHHosts.Peek())
+	if f.useSSH.Peek() {
+		v.SSHKeys = slices.Clone(f.SSHKeys.Peek())
+	}
+	v.Allow = slices.Clone(f.Allow.Peek())
+	v.Toolchains = nil
+	if f.hasTools.Peek() {
+		v.Toolchains = append([]string{}, f.Toolchains.Peek()...)
+	}
+	v.Mounts, v.MCP = nil, nil
+	for _, m := range f.mounts.Peek() {
+		v.Mounts = append(v.Mounts, m.value())
+	}
+	for _, x := range f.servers.Peek() {
+		v.MCP = append(v.MCP, x.value())
+	}
+	return v
+}
+
+// Changed says that something differs from what was opened, in a handler.
+func (f *Form) Changed() bool { return !reflect.DeepEqual(f.Settings(), f.was) }
+
+// problem is the first thing that keeps the form from being saved, and the
+// tab it's on. It's followed.
+func (f *Form) problem() (int, string) {
+	m := f.Machine.Get()
+	if NeedsLogin(m, f.Harness.Get(), f.Auth.Get(), f.Machine.Loaded()) {
+		return TabIsolation, "Choose how it logs in first."
+	}
+	if f.keyProblem() != "" {
+		return TabIsolation, "Say where its API key is kept first."
+	}
+	trim := func(x *ui.Signal[string]) string { return strings.TrimSpace(x.Get()) }
+	switch {
+	case strings.ContainsAny(trim(f.Model), " \t"):
+		return TabAgent, "Its model ID has a space in it."
+	case f.Lifecycle.Get() != "resident" && durationProblem(trim(f.IdleTimeout)) != "":
+		return TabAgent, "Its idle timeout isn't a duration such as 45m."
+	}
+	for i, x := range f.mounts.Get() {
+		if why := f.mountProblem(i, x); why != "" {
+			return TabAccess, "One of its folders needs a look."
+		}
+	}
+	for _, x := range f.servers.Get() {
+		if why := f.serverProblem(x); why != "" {
+			return TabTools, "One of its MCP servers needs a look."
+		}
+	}
+	if cpusProblem(trim(f.CPUs)) != "" || memoryProblem(trim(f.Memory)) != "" {
+		return TabAdvanced, "Its CPUs or memory aren't a number."
+	}
+	return 0, ""
+}
+
+// Blocked is why the form can't be saved yet, or "".
+func (f *Form) Blocked() string { _, why := f.problem(); return why }
+
+// Ready says, in a handler, that the form can be saved; when it can't it
+// shows the tab that needs an answer.
+func (f *Form) Ready() bool {
+	type at struct {
+		tab int
+		why string
+	}
+	p := ui.Untrack(func() at { t, why := f.problem(); return at{t, why} })
+	if p.why != "" {
+		f.Tab.Set(p.tab)
+	}
+	return p.why == ""
+}
+
+// BlockedNote says in a footer why the form can't be saved; a click shows
+// where.
+func (f *Form) BlockedNote() {
+	ui.Row().Style(kit.Row, kit.Grow).Children(func() {
+		ui.Dynamic(func() {
+			why := f.Blocked()
+			if why == "" {
+				return
+			}
+			ui.ButtonBase().Label(why).OnClick(func() { f.Ready() }).Style(kit.Row, s.Gap(6), s.FontSize(12), s.TextColor(kit.Amber), s.Radius(4), s.Hover(s.Underline(true))).Children(func() {
+				ui.Icon(icon.AlertTriangle).Style(kit.I14)
+				ui.Text(why)
+			})
+		})
+	})
+}
+
+// Options change what Tabs shows.
+type Options struct {
+	Lead func() // first on the first tab: a new agent's folder and name
+}
+
+// Tabs shows every setting. Call it once, in a view.
+func (f *Form) Tabs(o Options) {
+	f.Machine.Follow()
+	attention := func() bool {
+		return f.keyProblem() != "" || NeedsLogin(f.Machine.Get(), f.Harness.Get(), f.Auth.Get(), f.Machine.Loaded())
+	}
+	at := func(tab int, also func() bool) func() bool {
+		return func() bool { t, why := f.problem(); return why != "" && t == tab || also != nil && also() }
+	}
+	page := func(fn func()) func() {
+		return func() { ui.Column().Style(kit.Wide, s.Gap(24)).Children(fn) }
+	}
+	kit.Tabs(f.Tab, "Settings", []kit.Tab{
+		{Label: "Agent", Icon: icon.Agent, Mark: at(TabAgent, nil), View: page(func() {
+			if o.Lead != nil {
+				o.Lead()
+			}
+			f.agentTab()
+		})},
+		{Label: "Isolation & login", Icon: icon.Isolation, Mark: at(TabIsolation, attention), View: page(f.IsolationAndLogin)},
+		{Label: "Access", Icon: icon.Network, Mark: at(TabAccess, nil), View: page(f.accessTab)},
+		{Label: "Tools & MCP", Icon: icon.Wrench, Mark: at(TabTools, nil), Count: func() int { return len(f.servers.Get()) }, View: page(f.toolsTab)},
+		{Label: "Advanced", Icon: icon.SlidersHorizontal, Mark: at(TabAdvanced, nil), View: page(func() { f.advancedTab() })},
+	})
+}
+
+// Who are the two fields of who the agent is, for a form without Tabs.
+func (f *Form) Who() { f.harness(); f.model() }
+
+// IsolationAndLogin are the two choices every form shows: what contains the
+// agent and where its login comes from.
+func (f *Form) IsolationAndLogin() {
+	f.bounds("What contains the agent. It takes effect on its next start.", "", false)
+}
+
+// Contained is IsolationAndLogin for an agent that always has a sandbox: why
+// says so. folder is what the sandbox gets in place of "its project folder".
+func (f *Form) Contained(why, folder string) { f.bounds(why, folder, true) }
+
+func (f *Form) bounds(hint, folder string, contained bool) {
+	section(icon.Isolation, "Isolation", hint, nil, func() { f.isolation(folder, contained) })
+	section(icon.Credentials, "Login", "How the agent signs in to its model, whatever its isolation.", func() bool {
+		return NeedsLogin(f.Machine.Get(), f.Harness.Get(), f.Auth.Get(), f.Machine.Loaded())
+	}, func() { f.login(true) })
+}
+
+// Summary says in a line how the agent runs and logs in, with the way to
+// change it.
+func (f *Form) Summary() {
+	ui.Row().Role(ui.RoleGroup).Label("How it runs").Style(box, kit.Row, s.Gap(12), s.Padding(8, 12)).Children(func() {
+		ui.Dynamic(func() {
+			if !f.Machine.Loaded() {
+				if f.Machine.Err() != "" {
+					ui.Text("What "+Where(f.Machine.Host())+" offers couldn't be read.").Style(kit.Grow, s.FontSize(12), s.TextColor(kit.Red))
+				} else {
+					ui.Column().Style(kit.Grow).Children(func() { loading(f.Machine) })
+				}
+				return
+			}
+			m := f.Machine.Get()
+			iso := IsolationOf(m, f.Isolation.Get())
+			colour := s.Palette.TextMuted
+			if iso == "none" {
+				colour = kit.Amber
+			}
+			name := IsolationName(m, iso)
+			if f.Isolation.Get() == "" {
+				name += " (automatic)"
+			}
+			login, warn := "Login: "+LoginSource(m, f.Harness.Get(), f.Auth.Get()), s.Palette.TextMuted
+			if NeedsLogin(m, f.Harness.Get(), f.Auth.Get(), true) {
+				login, warn = "Login: none found, choose one", kit.Amber
+			}
+			ui.Column().Style(kit.Grow, s.Gap(4)).Children(func() {
+				line(IsolationIcon(iso), colour, "Isolation: "+name)
+				line(icon.Credentials, warn, login)
+			})
+		})
+		kit.Button(kit.Outline, kit.SM, nil, "Change", func() { f.Tab.Set(TabIsolation) })
+	})
+}
+
+// ---- the agent
+
+func pick(first string, more ...kit.Option) func() []kit.Option {
+	out := append([]kit.Option{{Label: "Default", Detail: first, Icon: icon.Sparkles}}, more...)
+	return func() []kit.Option { return out }
+}
+
+// noWorkers says why a sandbox can't give each task a fresh copy, "" when it
+// can.
+func noWorkers(iso string) string {
+	switch iso {
+	case "gvisor":
+		return "a gVisor sandbox can't: each task's fresh clone needs a microVM"
+	case "devcontainer":
+		return "a dev container can't: each task's fresh clone needs a microVM"
+	}
+	return ""
+}
+
+// iso is the isolation the agent gets, followed.
+func (f *Form) iso() string { return IsolationOf(f.Machine.Get(), f.Isolation.Get()) }
+
+// only says that a setting needs a sandbox, when the agent has none.
+func (f *Form) only(why string) func() string {
+	return func() string {
+		if f.iso() == "none" {
+			return why
+		}
+		return ""
+	}
+}
+
+func (f *Form) agentTab() {
+	kit.Section(icon.Agent, "Who it is", "", func() {
+		f.Who()
+		kit.Field{Label: "Description", Icon: icon.FileText, Hint: "Shown to other agents in their peer list, so they know what to ask it."}.Show(func() {
+			kit.TextField(f.Description, "Description", "what this project is")
+		})
+		kit.Field{Label: "Instructions", Icon: icon.MessageSquareText, Hint: "Extra system-prompt text for its work in the mesh. The repo's own instructions are still read as usual."}.Show(func() {
+			kit.TextArea(f.Instructions, "Instructions", "e.g. Run make test before you reply.", 3)
+		})
+	})
+	kit.Section(icon.Messages, "How it takes work", "", func() {
+		kit.Field{Label: "Runs", Icon: icon.Power, Error: func() string {
+			if why := noWorkers(f.iso()); why != "" && f.Lifecycle.Get() == "ephemeral" {
+				return "Ephemeral: " + why + ". Pick another, or a microVM."
+			}
+			return ""
+		}}.Show(func() {
+			kit.Select(f.Lifecycle, "Runs", func() []kit.Option {
+				return pick("the project's or mesh's setting, else on demand",
+					kit.Option{Value: "resident", Label: "Resident", Detail: "starts with agentyard and keeps running", Icon: icon.Power},
+					kit.Option{Value: "on-demand", Label: "On demand", Detail: "starts when a task arrives; stops after its idle timeout", Icon: icon.Zap},
+					kit.Option{Value: "ephemeral", Label: "Ephemeral", Detail: "a fresh VM and clone for each task, thrown away after (VM only)", Icon: icon.Worker, Disabled: noWorkers(f.iso())},
+				)()
+			})
+		})
+		ui.Show(func() bool { return f.Lifecycle.Get() != "resident" }, func() {
+			f.typed(f.IdleTimeout, "Idle timeout", icon.Timer, "Default: the mesh's setting, else it isn't stopped", "Stop it after this long with nothing to do. Type another, e.g. 90m.", durationProblem, nil,
+				kit.Option{Value: "15m", Label: "15 minutes"}, kit.Option{Value: "30m", Label: "30 minutes"}, kit.Option{Value: "1h", Label: "1 hour"}, kit.Option{Value: "4h", Label: "4 hours"})
+		})
+		kit.Field{Label: "New tasks", Icon: icon.Task}.Show(func() {
+			kit.Select(f.Inbound, "New tasks", pick("the mesh's setting, else automatic",
+				kit.Option{Value: "auto", Label: "Automatic", Detail: "tasks are typed in, unless you're using its window", Icon: icon.Send},
+				kit.Option{Value: "ask", Label: "Ask me", Detail: "while you're at its window, a task waits for you to accept it", Icon: icon.Hand},
+				kit.Option{Value: "queue", Label: "Queue", Detail: "tasks wait until you've left its window", Icon: icon.ListOrdered}))
+		})
+		kit.Field{Label: "Approval", Icon: icon.Approval}.Show(func() {
+			kit.Select(f.Approval, "Approval", pick("the mesh's setting, else no approval",
+				kit.Option{Value: "false", Label: "No approval", Detail: "tasks sent to it go straight in", Icon: icon.Zap},
+				kit.Option{Value: "true", Label: "Approve each task", Detail: "every task sent to it waits for you in Messages", Icon: icon.Approval}))
+		})
+	})
+}
+
+// typed is a field with suggestions that takes other values.
+func (f *Form) typed(v *ui.Signal[string], label string, ic *ui.SVG, empty, hint string, check func(string) string, why func() string, opts ...kit.Option) {
+	kit.Field{Label: label, Icon: ic, Hint: hint, Why: why, Error: func() string { return check(strings.TrimSpace(v.Get())) }}.Show(func() {
+		kit.Combo(v, label, empty, func() []kit.Option { return opts })
+	})
+}
+
+// ---- access
+
+var hostsOffered = []string{"github.com", "registry.npmjs.org", "proxy.golang.org", "sum.golang.org", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "index.crates.io"}
+
+func (f *Form) accessTab() {
+	const vmOnly = "Only in a sandbox."
+	ui.Show(func() bool { return f.iso() == "none" }, func() {
+		kit.Note(kit.Warn, icon.AlertTriangle, "These apply only in a sandbox",
+			"With no isolation the agent reaches whatever your account can: any host, any folder, any port. They're kept for when it runs isolated again.")
+	})
+	kit.Field{Label: "Network", Icon: icon.Globe, Why: f.only(vmOnly), Hint: "Hosts it may reach, besides its model's API, the project's own list and what detection found."}.Show(func() {
+		kit.Chips{Values: f.Egress, Label: "Allowed hosts", Placeholder: "type a host, then Enter", Suggestions: func() []string { return hostsOffered }, Check: hostProblem}.Show()
+	})
+	kit.Field{Label: "Reads", Icon: icon.FolderSymlink, Why: f.only(vmOnly), Hint: "Other projects mounted read-only at /peers/<name>, to read their code without asking them. Its own folder is /workspace."}.Show(func() {
+		ui.Show(func() bool { return len(f.others())+len(f.Reads.Get()) > 0 }, func() { kit.PickChips(f.Reads, "Reads", f.others) }, func() {
+			ui.Text(func() string { return "No other projects on " + Where(f.Machine.Host()) + " yet." }).Style(kit.Muted, s.FontSize(14), s.Padding(6, 0))
+		})
+	})
+	kit.Field{Label: "Folders", Icon: icon.FolderTree, Why: f.only("With no isolation it already reaches your folders at their own paths."), HintOf: func() string {
+		what := map[string]string{"gvisor": "sandbox", "devcontainer": "container"}[f.iso()]
+		return "Folders of " + Where(f.Machine.Host()) + " it can use, at the path you choose inside the sandbox. Read-only unless you make one writable. A change applies at its next start, which recreates its " + cmpOr(what, "VM") + "."
+	}}.Show(f.folders)
+	kit.Field{Label: "SSH", Icon: icon.KeyRound, Why: f.only("With no isolation it uses your SSH keys and settings directly."), Hint: "Lets it push and pull with git over SSH, using keys from your SSH agent without copying them in."}.Show(f.sshAccess)
+	kit.Field{Label: "Ports", Icon: icon.SquareTerminal, Why: f.only(vmOnly), HintOf: func() string {
+		return "Forwarded from " + Where(f.Machine.Host()) + " into the sandbox: 8080, or host:guest such as 5433:5432."
+	}}.Show(func() {
+		kit.Chips{Values: f.Ports, Label: "Ports", Placeholder: "8080 or 5433:5432", Check: portProblem}.Show()
+	})
+}
+
+// others are the projects on the agent's machine but itself, followed.
+func (f *Form) others() []string {
+	var out []string
+	for _, c := range f.a.Snap.Get().Agents {
+		if c.Kind == "project" && app.Host(c.Card) == f.Machine.Host() && c.Address != f.agent.Get() {
+			out = append(out, c.Name)
+		}
+	}
+	return out
+}
+
+// ---- tools
+
+var rulesOffered = []string{"Read", "Edit", "Write", "Grep", "Glob", "WebFetch", "Bash(git status:*)", "Bash(git diff:*)"}
+
+func (f *Form) toolsTab() {
+	kit.Section(icon.Wrench, "Permissions", "Whether it asks before using a tool. The repo's own settings for its agent apply as well.", func() {
+		kit.Field{Label: "Tool use", Icon: icon.Hand}.Show(func() {
+			kit.Select(f.Permissions, "Tool use", func() []kit.Option {
+				d := kit.Option{Label: "Default: allow every tool", Detail: "the sandbox, its network allowlist and the checkpoints are the boundary", Icon: icon.Sparkles}
+				if f.iso() == "none" {
+					d.Label, d.Detail = "Default: ask", "with no isolation it asks before each tool use"
+				}
+				return []kit.Option{d,
+					{Value: "skip", Label: "Allow every tool", Detail: "no prompts at all", Icon: icon.ShieldAlert},
+					{Value: "default", Label: "Ask for each tool", Detail: "it asks you before each tool use, in its window", Icon: icon.Hand},
+					{Value: "allow", Label: "Ask, except for some", Detail: "it asks, except for the tools you list", Icon: icon.ListChecks}}
+			})
+		})
+		ui.Show(func() bool { return f.iso() == "none" && f.Permissions.Get() == "skip" }, func() {
+			kit.Note(kit.Bad, icon.ShieldAlert, "It won't ask before anything", "With no isolation, it can run any command as you, without asking.")
+		})
+		ui.Show(func() bool { return f.Permissions.Get() == "allow" }, func() {
+			kit.Field{Label: "Allowed tools", Icon: icon.ListChecks, Hint: "Permission rules as its agent writes them, such as Bash(go test:*), Read, Edit or mcp__github. Enter adds one."}.Show(func() {
+				kit.Chips{Values: f.Allow, Label: "Allowed tools", Placeholder: "Bash(go test:*)", Spaces: true, Suggestions: func() []string { return rulesOffered }}.Show()
+			})
+		})
+	})
+	kit.Section(icon.Plug, "MCP servers", "", func() {
+		ui.Text(func() string {
+			t := "On top of the repo's own .mcp.json; agentyard's own (messages to peers) is always there. "
+			if f.iso() == "none" {
+				return t + "A command runs on " + Where(f.Machine.Host()) + ", as you."
+			}
+			return t + "A command runs inside the sandbox and a URL is reached from it, so allow what they need under Access, Network."
+		}).Style(kit.Small)
+		f.mcp()
+	})
+}
+
+// ---- advanced
+
+func cpusProblem(t string) string   { return numberProblem("A whole number.")(t) }
+func memoryProblem(t string) string { return numberProblem("Memory in MiB, e.g. 6144.")(t) }
+
+func (f *Form) advancedTab() {
+	limits := func() string {
+		switch f.iso() {
+		case "none":
+			return "Only in a VM."
+		case "gvisor":
+			return "Not enforced in gVisor."
+		}
+		return ""
+	}
+	ui.Dynamic(func() {
+		switch f.iso() {
+		case "none":
+			kit.Note(kit.Warn, icon.AlertTriangle, "These apply only in a VM",
+				"With no isolation the agent runs straight on its machine, with its own tools and all its CPUs and memory. They're kept for when it runs in a VM again.")
+		case "gvisor":
+			kit.Note(kit.Warn, icon.AlertTriangle, "CPUs and memory aren't enforced in a gVisor sandbox",
+				"A rootless gVisor sandbox gets no cgroup of its own, so CPU and memory limits aren't enforced. They're kept for when it runs in a VM.")
+		}
+	})
+	kit.Section(icon.Gauge, "VM resources", "Set when its VM is created.", func() {
+		f.typed(f.CPUs, "CPUs", icon.Cpu, "Default: the VM's", "", cpusProblem, limits,
+			kit.Option{Value: "1", Label: "1 CPU"}, kit.Option{Value: "2", Label: "2 CPUs"}, kit.Option{Value: "4", Label: "4 CPUs"}, kit.Option{Value: "8", Label: "8 CPUs"})
+		f.typed(f.Memory, "Memory", icon.MemoryStick, "Default: the VM's", "In MiB.", memoryProblem, limits,
+			kit.Option{Value: "2048", Label: "2 GiB"}, kit.Option{Value: "4096", Label: "4 GiB"}, kit.Option{Value: "8192", Label: "8 GiB"}, kit.Option{Value: "16384", Label: "16 GiB"})
+	})
+	ui.Show(f.hasTools.Get, func() {
+		kit.Section(icon.Layers, "Toolchains", "What its sandbox gets, on top of git, curl, make and a C compiler. Saving another choice re-plans its tool layers and setup; its template rebuilds at the next start.", func() {
+			f.ToolchainPicker("Only in a sandbox.", nil)
+			ui.Show(func() bool { return len(f.layers.Get()) > 0 }, func() {
+				kit.Field{Label: "Layers", Icon: icon.Layers, Hint: "Shared and read-only: filled once, used by every agent that lists them."}.Show(func() {
+					ui.Row().Style(kit.Row, s.Wrap(true), s.Gap(4), s.Padding(4, 0, 0, 0)).Children(func() {
+						ui.For(f.layers, func(x string) string { return x }, func(x string) { kit.Badge(kit.Neutral, x) })
+					})
+				})
+			})
+		})
+	})
+	kit.Section(icon.Hourglass, "Template setup", "", func() {
+		kit.Field{Label: "Setup", Icon: icon.Clock, Why: f.only("Only in a VM."), Hint: "Shell commands run once, as root, when its template is built (debian:trixie). One per line."}.Show(func() {
+			kit.TextArea(f.Init, "Setup", "apt-get install -y postgresql-client", 4).Style(kit.Mono, s.FontSize(12))
+		})
+	})
+}
+
+var toolchainDetail = map[string]string{
+	"go": "go.mod's version, else the latest", "node": "with the project's npm, pnpm, yarn or bun", "python": "uv, pyenv or conda: choose below",
+	"rust": "rustup, cargo, clippy, rustfmt", "ruby": "Debian's, with bundler", "java": "JDK 21, Maven for a pom.xml", "cmake": "CMake for C and C++",
+}
+
+// ToolchainPicker chooses Toolchains, and Python's environment. off says why
+// they don't apply with no isolation; found, unless nil, is what the folder's
+// files call for, by key with the file that says so. A new agent's form shows
+// it with the folder.
+func (f *Form) ToolchainPicker(off string, found func() map[string]string) {
+	kit.Field{Label: "Toolchains", Icon: icon.PackageSearch, Why: f.only(off)}.Show(func() {
+		ui.Box().Role(ui.RoleGroup).Label("Toolchains").Style(threeColumns).Children(func() {
+			for _, t := range detect.Toolchains {
+				f.toolchain(t, func() string {
+					if found == nil {
+						return ""
+					}
+					return found()[t.Key]
+				})
+			}
+		})
+	})
+	ui.Show(func() bool { return slices.Contains(f.Toolchains.Get(), "python") }, func() {
+		kit.Field{Label: "Python", Icon: icon.Boxes, Why: f.only(off), Hint: "Where its Python comes from. Changing it swaps its layers."}.Show(func() {
+			kit.Select(f.Python, "Python environment", func() []kit.Option {
+				return []kit.Option{{Label: "Automatic", Detail: "conda for an environment.yml, else uv", Icon: icon.Sparkles},
+					{Value: "uv", Label: "uv", Detail: "a standalone CPython at the project's version, and uv for venvs and installs", Icon: icon.Zap},
+					{Value: "pyenv", Label: "pyenv", Detail: "CPython built by pyenv, which .python-version files steer", Icon: icon.Layers},
+					{Value: "conda", Label: "conda", Detail: "Miniforge (conda and mamba, conda-forge); environments go in the agent's home", Icon: icon.Boxes}}
+			})
+		})
+	})
+}
+
+func (f *Form) toolchain(t detect.Toolchain, from func() string) {
+	on := ui.NewSignal(slices.Contains(f.Toolchains.Peek(), t.Key))
+	ui.Watch(func() bool { return slices.Contains(f.Toolchains.Get(), t.Key) }, func(v, _ bool) { on.Set(v) })
+	ui.Watch(on.Get, func(v, _ bool) {
+		have := f.Toolchains.Peek()
+		if v == slices.Contains(have, t.Key) {
+			return
+		}
+		rest := slices.DeleteFunc(slices.Clone(have), func(k string) bool { return k == t.Key })
+		if v {
+			rest = append(rest, t.Key)
+		}
+		f.Toolchains.Set(rest)
+	})
+	ui.Column().Style(box, s.Gap(4), s.Padding(8, 10), s.Dynamic(func() s.Attr {
+		if on.Get() {
+			return chosen
+		}
+		return s.Of()
+	})).Children(func() {
+		kit.Checkbox(on, t.Title, toolchainDetail[t.Key])
+		ui.Dynamic(func() {
+			if file := from(); file != "" {
+				ui.Row().Style(s.PaddingLeft(24)).Children(func() { kit.Badge(kit.Good, "in "+file) })
+			}
+		})
+	})
+}
+
+// ToolchainNames are toolchains for people: "Go, Python".
+func ToolchainNames(keys []string) string {
+	var out []string
+	for _, k := range keys {
+		name := k
+		for _, t := range detect.Toolchains {
+			if t.Key == k {
+				name = t.Title
+			}
+		}
+		out = append(out, name)
+	}
+	return cmpOr(strings.Join(out, ", "), "none")
+}
+
+// ---- shared folders
+
+type mount struct {
+	path, at *ui.Signal[string]
+	writable *ui.Signal[bool]
+}
+
+func newMount(m core.Mount) *mount {
+	return &mount{ui.NewSignal(m.Path), ui.NewSignal(m.At), ui.NewSignal(m.Writable)}
+}
+
+func (m *mount) value() core.Mount {
+	return core.Mount{Path: strings.TrimSpace(m.path.Peek()), At: strings.TrimSpace(m.at.Peek()), Writable: m.writable.Peek()}
+}
+
+func (f *Form) mountProblem(i int, m *mount) string {
+	p, at := strings.TrimSpace(m.path.Get()), strings.TrimSpace(m.at.Get())
+	if p == "" {
+		return "Say which folder."
+	}
+	if at == "" {
+		return "Say where it appears in the sandbox, such as /data."
+	}
+	if why := config.MountAtProblem(at); why != "" {
+		return "At " + at + ": " + why + "."
+	}
+	for j, x := range f.mounts.Get() {
+		if j != i && strings.TrimSpace(x.at.Get()) == at {
+			return "At " + at + ": another folder is there."
+		}
+	}
+	return ""
+}
+
+// secretFolders hold logins and keys.
+var secretFolders = []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".netrc", ".config/gh", ".config/gcloud", "Library/Keychains"}
+
+func holdsSecrets(p string) bool {
+	p = "/" + strings.Trim(strings.ReplaceAll(p, `\`, "/"), "/") + "/"
+	return slices.ContainsFunc(secretFolders, func(x string) bool { return strings.Contains(p, "/"+x+"/") })
+}
+
+// Base is a folder's name, of a path on any system.
+func Base(p string) string {
+	p = strings.TrimRight(strings.TrimSpace(p), `/\`)
+	return p[strings.LastIndexAny(p, `/\`)+1:]
+}
+
+func (f *Form) folders() {
+	local := func() bool { return f.Machine.Host() == "" }
+	choose := func(m *mount) {
+		app.Go(f.a, func() (string, error) { return f.a.Sys.PickFolder("A folder to share with the agent", "") }, func(p string, err error) {
+			if err != nil {
+				f.a.Fail("Choosing a folder", err)
+			}
+			if p == "" {
+				return
+			}
+			if m == nil {
+				m = newMount(core.Mount{})
+				f.mounts.Set(append(slices.Clone(f.mounts.Peek()), m))
+			}
+			m.path.Set(p)
+			if m.at.Peek() == "" {
+				m.at.Set("/mnt/" + cmpOr(strings.TrimPrefix(Base(p), "."), "data"))
+			}
+		})
+	}
+	ui.Show(func() bool { return len(f.mounts.Get()) == 0 }, func() {
+		none(icon.FolderPlus, "None yet: it sees only its own project, and the projects it reads.")
+	})
+	ui.For(f.mounts, func(m *mount) *mount { return m }, func(m *mount) {
+		ui.Column().Role(ui.RoleGroup).Label("A shared folder").Style(box, s.Gap(4), s.Padding(8)).Children(func() {
+			ui.Row().Style(kit.Row, kit.Wide, s.Gap(6)).Children(func() {
+				ui.Column().Style(kit.Grow).Children(func() {
+					in := kit.TextField(m.path, "Folder to share", "")
+					in.Placeholder(func() string {
+						if local() {
+							return "~/data"
+						}
+						return "a folder on " + f.Machine.Host()
+					}).Style(kit.Mono, s.FontSize(12))
+				})
+				ui.Show(local, func() { kit.IconButton(kit.SM, icon.FolderOpen, "Choose the folder", "", func() { choose(m) }) })
+				ui.Icon(icon.ArrowRight).Style(kit.I14, kit.Muted)
+				ui.Column().Style(s.Width(140), s.NoShrink(true)).Children(func() {
+					kit.TextField(m.at, "Where it appears in the sandbox", "/data").Style(kit.Mono, s.FontSize(12))
+				})
+				ui.Column().Style(s.Width(96), s.NoShrink(true)).Children(func() { kit.Checkbox(m.writable, "Writable", "") })
+				kit.IconButton(kit.SM, icon.Trash2, "Remove the folder", "", func() {
+					f.mounts.Set(slices.DeleteFunc(slices.Clone(f.mounts.Peek()), func(x *mount) bool { return x == m }))
+				})
+			})
+			wrong(func() string { return f.mountProblem(slices.Index(f.mounts.Get(), m), m) })
+		})
+	})
+	ui.Row().Style(kit.Row, s.Gap(8)).Children(func() {
+		ui.Show(local, func() { kit.Button(kit.Outline, kit.SM, icon.FolderOpen, "Choose a folder…", func() { choose(nil) }) })
+		add := func() { f.mounts.Set(append(slices.Clone(f.mounts.Peek()), newMount(core.Mount{}))) }
+		ui.Show(local, func() { kit.Button(kit.Ghost, kit.SM, icon.Plus, "Type a path", add) }, func() { kit.Button(kit.Outline, kit.SM, icon.Plus, "Add a folder", add) })
+	})
+	ui.Dynamic(func() {
+		var secret []string
+		writable := false
+		for _, m := range f.mounts.Get() {
+			if p := m.path.Get(); holdsSecrets(p) {
+				secret = append(secret, p)
+			}
+			writable = m.writable.Get() || writable
+		}
+		if len(secret) > 0 {
+			verb := " holds"
+			if len(secret) > 1 {
+				verb = " hold"
+			}
+			kit.Note(kit.Bad, icon.KeyRound, strings.Join(secret, ", ")+verb+" credentials",
+				"The agent can read every key and token in it, and send them anywhere its network allows. agentyard keeps its own logins out of sandboxes; this hands yours in.")
+		}
+		if writable {
+			kit.Note(kit.Warn, icon.PenLine, "Writable folders are your own files",
+				"The agent can change or delete what's in them. They're outside its project, so git and its checkpoints don't cover them.")
+		}
+	})
+}
+
+// none is a list with nothing in it yet.
+func none(ic *ui.SVG, text string) {
+	ui.Column().Style(box, s.Align(s.Center), s.Gap(4), s.Padding(16), kit.Small).Children(func() {
+		ui.Icon(ic).Style(s.Size(20, 20))
+		ui.Text(text).Style(s.TextAlign(s.Center))
+	})
+}
+
+// wrong shows a problem under what has it.
+func wrong(text func() string) {
+	ui.Show(func() bool { return text() != "" }, func() {
+		ui.Text(text).Role(ui.RoleAlert).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+	})
+}
+
+// ---- MCP servers
+
+type server struct {
+	name, kind, cmd, url *ui.Signal[string]
+	env                  *ui.Signal[[]*variable]
+	from                 core.MCPServer // as opened
+}
+
+type variable struct{ name, value *ui.Signal[string] }
+
+func newServer(x core.MCPServer) *server {
+	v := &server{name: ui.NewSignal(x.Name), kind: ui.NewSignal("command"), cmd: ui.NewSignal(joinArgs(x.Command)), url: ui.NewSignal(x.URL), from: x}
+	if x.URL != "" {
+		v.kind.Set("url")
+	}
+	var env []*variable
+	for _, k := range slices.Sorted(maps.Keys(x.Env)) {
+		env = append(env, &variable{ui.NewSignal(k), ui.NewSignal(x.Env[k])})
+	}
+	v.env = ui.NewSignalFunc(env, nil)
+	return v
+}
+
+func (x *server) value() core.MCPServer {
+	v := core.MCPServer{Name: strings.TrimSpace(x.name.Peek())}
+	if x.kind.Peek() == "url" {
+		v.URL = strings.TrimSpace(x.url.Peek())
+	} else if cmd := x.cmd.Peek(); cmd == joinArgs(x.from.Command) {
+		v.Command = x.from.Command
+	} else {
+		v.Command = splitArgs(cmd)
+	}
+	for _, e := range x.env.Peek() {
+		if k := strings.TrimSpace(e.name.Peek()); k != "" {
+			if v.Env == nil {
+				v.Env = map[string]string{}
+			}
+			v.Env[k] = e.value.Peek()
+		}
+	}
+	return v
+}
+
+// secret says that the server's own text has a key in it that wasn't there
+// before.
+func (x *server) secret() bool {
+	if x.kind.Get() == "url" {
+		if t := x.url.Get(); t != x.from.URL && secretText(t) {
+			return true
+		}
+	} else if t := x.cmd.Get(); t != joinArgs(x.from.Command) && secretText(t) {
+		return true
+	}
+	return slices.ContainsFunc(x.env.Get(), func(e *variable) bool {
+		k, v := e.name.Get(), e.value.Get()
+		old, had := x.from.Env[strings.TrimSpace(k)]
+		return (!had || old != v) && hidden(k, v)
+	})
+}
+
+// hidden says that a variable's value is a key, which no field shows.
+func hidden(name, value string) bool {
+	return secretVar(name, value) || !strings.HasPrefix(value, "$") && secretText(value)
+}
+
+func (f *Form) serverProblem(x *server) string {
+	name := strings.TrimSpace(x.name.Get())
+	switch {
+	case name == "":
+		return "Give it a name."
+	case x.kind.Get() == "url" && strings.TrimSpace(x.url.Get()) == "":
+		return "Say which URL it's at."
+	case x.kind.Get() != "url" && len(splitArgs(x.cmd.Get())) == 0:
+		return "Say which command runs it."
+	case slices.ContainsFunc(f.servers.Get(), func(y *server) bool { return y != x && strings.TrimSpace(y.name.Get()) == name }):
+		return "Another server has this name."
+	case f.Machine.Host() != "" && x.secret():
+		return "That looks like a key itself, and those never go to another machine. Leave it out here, and set it on that machine yourself."
+	}
+	return ""
+}
+
+func (f *Form) mcp() {
+	ui.Show(func() bool { return len(f.servers.Get()) == 0 }, func() {
+		none(icon.Plug, "No servers of its own yet: the repo's .mcp.json and agentyard's own still apply.")
+	})
+	ui.For(f.servers, func(x *server) *server { return x }, f.server)
+	kit.Button(kit.Outline, kit.SM, icon.Plus, "Add a server", func() {
+		f.servers.Set(append(slices.Clone(f.servers.Peek()), newServer(core.MCPServer{})))
+	}).Style(s.AlignSelf(s.Start))
+}
+
+func (f *Form) server(x *server) {
+	ui.Column().Role(ui.RoleGroup).Label("An MCP server").Style(box, s.Gap(10), s.Padding(12)).Children(func() {
+		ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
+			ui.Icon(icon.Plug).Style(kit.I16, kit.Muted)
+			ui.Column().Style(kit.Grow).Children(func() { kit.TextField(x.name, "Server name", "name, e.g. github") })
+			kit.Segments(x.kind, "Command or URL", []kit.Option{{Value: "command", Label: "Command", Icon: icon.SquareTerminal}, {Value: "url", Label: "URL", Icon: icon.Globe}})
+			kit.IconButton(kit.SM, icon.Trash2, "Remove this server", "", func() {
+				f.servers.Set(slices.DeleteFunc(slices.Clone(f.servers.Peek()), func(y *server) bool { return y == x }))
+			})
+		})
+		ui.Show(func() bool { return x.kind.Get() == "url" }, func() {
+			kit.TextField(x.url, "URL", "https://mcp.example.com/mcp").Password(func() bool { return secretText(x.url.Get()) }).Style(kit.Mono, s.FontSize(12))
+		}, func() {
+			kit.TextField(x.cmd, "Command", "npx -y @modelcontextprotocol/server-github").Password(func() bool { return secretText(x.cmd.Get()) }).Style(kit.Mono, s.FontSize(12))
+		})
+		ui.For(x.env, func(e *variable) *variable { return e }, func(e *variable) {
+			ui.Row().Style(kit.Row, kit.Wide, s.Gap(6)).Children(func() {
+				ui.Column().Style(s.Width(160), s.NoShrink(true)).Children(func() {
+					kit.TextField(e.name, "Variable name", "NAME").Style(kit.Mono, s.FontSize(12))
+				})
+				ui.Text("=").Style(kit.Muted)
+				ui.Column().Style(kit.Grow).Children(func() {
+					kit.TextField(e.value, "Value", "value").Password(func() bool { return hidden(e.name.Get(), e.value.Get()) }).Style(kit.Mono, s.FontSize(12))
+				})
+				kit.IconButton(kit.XS, icon.X, "Remove this variable", "", func() {
+					x.env.Set(slices.DeleteFunc(slices.Clone(x.env.Peek()), func(y *variable) bool { return y == e }))
+				})
+			})
+		})
+		kit.Button(kit.Ghost, kit.XS, icon.Plus, "Environment variable", func() {
+			x.env.Set(append(slices.Clone(x.env.Peek()), &variable{ui.NewSignal(""), ui.NewSignal("")}))
+		}).Style(s.AlignSelf(s.Start))
+		ui.Show(func() bool { return len(x.env.Get()) > 0 }, func() {
+			ui.Text(func() string {
+				if f.iso() == "none" {
+					return "As the server sees them, on " + Where(f.Machine.Host()) + "."
+				}
+				return "As the server sees them, in the sandbox."
+			}).Style(kit.Small)
+		})
+		ui.Show(func() bool { return f.Machine.Host() == "" && x.secret() }, func() {
+			kit.Note(kit.Warn, icon.KeyRound, "This key goes into mesh.yaml as it is", "Anyone who can read that file can read the key.")
+		})
+		wrong(func() string { return f.serverProblem(x) })
+	})
+}
+
+// splitArgs splits a command line on spaces, but for "quoted" or 'quoted'
+// ones.
+func splitArgs(t string) []string {
+	var out []string
+	var cur strings.Builder
+	var quote rune
+	word := false
+	for _, r := range t {
+		switch {
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote != 0:
+			cur.WriteRune(r)
+		case r == '"' || r == '\'':
+			quote, word = r, true
+		case r == ' ' || r == '\t' || r == '\n':
+			if word {
+				out = append(out, cur.String())
+			}
+			cur.Reset()
+			word = false
+		default:
+			cur.WriteRune(r)
+			word = true
+		}
+	}
+	if word {
+		out = append(out, cur.String())
+	}
+	return out
+}
+
+// joinArgs writes a command so that splitArgs reads it back.
+func joinArgs(args []string) string {
+	var out []string
+	for _, a := range args {
+		switch {
+		case a != "" && !strings.ContainsAny(a, " \t\n\"'"):
+			out = append(out, a)
+		case !strings.Contains(a, `"`):
+			out = append(out, `"`+a+`"`)
+		default: // "it's \"so\"": quoted in pieces
+			out = append(out, `"`+strings.ReplaceAll(a, `"`, `"'"'"`)+`"`)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// ---- SSH
+
+func (f *Form) sshAccess() {
+	m := f.Machine
+	host := m.Host
+	reload := func() {
+		h, hosts := m.host.Peek(), slices.Clone(f.SSHHosts.Peek())
+		f.ssh.Fetch(func() (core.SSHStatus, error) {
+			st, err := f.a.Core.SSHStatus(h, hosts)
+			if st == nil {
+				return core.SSHStatus{}, err
+			}
+			return *st, err
+		})
+	}
+	kit.Switch(f.useSSH, "Use my SSH keys, for git over SSH", "")
+	ui.Watch(func() string {
+		if !f.useSSH.Get() {
+			return ""
+		}
+		return "on " + host() + " " + strings.Join(f.SSHHosts.Get(), ",")
+	}, func(on, was string) {
+		if on == "" {
+			return
+		}
+		if was == "" && len(f.SSHHosts.Peek()) == 0 && len(f.SSHKeys.Peek()) == 0 {
+			f.SSHHosts.Set([]string{"github.com"})
+			return // it comes here again
+		}
+		reload()
+	})
+	ui.Show(f.useSSH, func() {
+		ui.Dynamic(func() {
+			kit.Note(kit.Info, icon.ShieldCheck, "", "Your private keys stay on "+Where(host())+". agentyard signs the logins it makes, with the keys you pick and only to the servers below, while it runs. Each use shows in Activity.")
+		})
+		ui.Dynamic(func() {
+			if e := f.ssh.Err.Get(); e != "" {
+				kit.Note(kit.Warn, icon.TriangleAlert, "Couldn't ask about SSH", Upper(e))
+				return
+			}
+			if f.ssh.Ready.Get() {
+				f.sshKeys(f.ssh.Value.Get(), Where(host()), m.Get().OS)
+			}
+		})
+		ui.Column().Style(kit.Wide, s.Gap(4)).Children(func() {
+			ui.Text("Servers it may log in to").Style(kit.Small)
+			kit.Chips{Values: f.SSHHosts, Label: "SSH servers", Placeholder: "a server, such as github.com",
+				Suggestions: func() []string { return []string{"github.com", "gitlab.com", "bitbucket.org"} }, Check: hostProblem}.Show()
+		})
+		ui.Dynamic(func() {
+			st, hosts := f.ssh.Value.Get(), f.SSHHosts.Get()
+			if !f.ssh.Ready.Get() || len(hosts) == 0 {
+				return
+			}
+			var unknown []string
+			for _, h := range hosts {
+				if known, ok := st.Known[h]; ok && !known {
+					unknown = append(unknown, h)
+				}
+			}
+			if len(unknown) == 0 {
+				line(icon.Check, s.Palette.TextMuted, "Host keys known for "+strings.Join(hosts, ", "))
+				return
+			}
+			kit.Note(kit.Warn, icon.TriangleAlert, "agentyard doesn't know "+strings.Join(unknown, ", ")+"'s host key",
+				"So it can't check it's talking to the real server. Connect once from "+Where(host())+", and accept the key if it's right:",
+				func() { kit.CodeBox("ssh -T git@" + unknown[0]) })
+		})
+		kit.BusyButton(kit.Ghost, kit.SM, icon.RefreshCw, "Check SSH again", f.ssh.Busy, reload).Style(s.AlignSelf(s.Start))
+	})
+}
+
+func (f *Form) sshKeys(st core.SSHStatus, where, os string) {
+	add := "ssh-add ~/.ssh/id_ed25519"
+	switch os {
+	case "darwin":
+		add = "ssh-add --apple-use-keychain ~/.ssh/id_ed25519"
+	case "windows":
+		add = `ssh-add $env:USERPROFILE\.ssh\id_ed25519`
+	}
+	switch {
+	case st.Agent == "" && os == "windows":
+		kit.Note(kit.Warn, icon.TriangleAlert, "No SSH agent on "+where, "Windows' OpenSSH agent isn't running. Starting it is an administrator's step, in a PowerShell opened with Run as administrator:", func() {
+			kit.CodeBox("Get-Service ssh-agent | Set-Service -StartupType Automatic -PassThru | Start-Service")
+			ui.Text("Then add your key:")
+			kit.CodeBox(add)
+		})
+	case st.Agent == "":
+		kit.Note(kit.Warn, icon.TriangleAlert, "No SSH agent on "+where, "Your account has no SSH agent running. Start one, add your key, then check again.")
+	case st.Error != "":
+		kit.Note(kit.Warn, icon.TriangleAlert, "The SSH agent didn't answer", st.Error)
+	case len(st.Keys) == 0:
+		kit.Note(kit.Warn, icon.KeyRound, "Your SSH agent has no keys", "Add the key you use for git, then check again:", func() { kit.CodeBox(add) })
+	}
+	if len(st.Keys) > 0 {
+		ui.Column().Role(ui.RoleGroup).Label("Keys it may use").Style(box, s.Gap(8), s.Padding(10)).Children(func() {
+			for _, k := range st.Keys {
+				on := ui.NewSignal(slices.Contains(ui.Untrack(f.SSHKeys.Get), k.Fingerprint))
+				ui.Watch(on.Get, func(v, _ bool) {
+					have := f.SSHKeys.Peek()
+					if v == slices.Contains(have, k.Fingerprint) {
+						return
+					}
+					rest := slices.DeleteFunc(slices.Clone(have), func(x string) bool { return x == k.Fingerprint })
+					if v {
+						rest = append(rest, k.Fingerprint)
+					}
+					f.SSHKeys.Set(rest)
+				})
+				kit.Checkbox(on, cmpOr(k.Comment, "(no comment)"), strings.TrimPrefix(k.Type, "ssh-")+" · "+k.Fingerprint)
+			}
+		})
+	}
+	ui.Dynamic(func() {
+		gone := slices.DeleteFunc(slices.Clone(f.SSHKeys.Get()), func(x string) bool {
+			for _, k := range st.Keys {
+				if k.Fingerprint == x {
+					return true
+				}
+			}
+			return false
+		})
+		if len(gone) == 0 {
+			return
+		}
+		title, it := "Keys it may use aren't in your SSH agent now", "them"
+		if len(gone) == 1 {
+			title, it = "A key it may use isn't in your SSH agent now", "it"
+		}
+		kit.Note(kit.Warn, icon.TriangleAlert, title, strings.Join(gone, ", ")+". It can't use "+it+" until you add "+it+" again.", func() {
+			LinkButton("Forget "+it, func() {
+				f.SSHKeys.Set(slices.DeleteFunc(slices.Clone(f.SSHKeys.Peek()), func(x string) bool { return slices.Contains(gone, x) }))
+			})
+		})
+	})
+}

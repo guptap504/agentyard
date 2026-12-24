@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/rexattach"
 	"github.com/guptap504/agentyard/internal/ui"
 )
@@ -89,10 +90,22 @@ func (c *Core) RestartDaemon() (string, error) {
 }
 
 // Recheck sets this machine up again after an admin step and restarts the
-// daemon; the answer says what changed.
+// daemon; the answer says what changed. It may download what's missing: its
+// steps go out as Progress, with Agent SetupAgent.
 func (c *Core) Recheck() (string, error) {
 	defer c.forceRefresh()
-	return c.b.Recheck(c.ctx)
+	return c.b.Recheck(progress.With(c.ctx, c.setupReporter(nil)))
+}
+
+// setupReporter gives setup's steps out as Progress; step, unless nil, gets
+// each new one, but for a download's ticks.
+func (c *Core) setupReporter(step func(msg string)) *progress.Reporter {
+	return progress.NewReporter(progress.SinkFunc(func(e progress.Event) {
+		c.emit(Progress{e})
+		if step != nil && !e.Tick() {
+			step(e.Msg)
+		}
+	}), SetupAgent, progress.OpSetup, nil)
 }
 
 // ---- windows

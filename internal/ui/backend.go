@@ -319,6 +319,7 @@ type OrchestratorRequest struct {
 	Name, Description         string
 	Coordinates               []string // project addresses
 	Harness, Model, Isolation string   // "" = the mesh's defaults
+	Auth, APIKey              string   // as in Settings
 }
 
 // AddPlan is a worked-out add: what will be written.

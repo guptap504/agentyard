@@ -1,0 +1,456 @@
+package forms
+
+import (
+	"strings"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/icon"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
+)
+
+// IsolationIcon is an isolation level's icon.
+func IsolationIcon(id string) *ui.SVG {
+	switch id {
+	case "vm":
+		return icon.MicroVM
+	case "gvisor":
+		return icon.GVisor
+	case "devcontainer":
+		return icon.DevContainer
+	case "none":
+		return icon.Unisolated
+	}
+	return icon.Isolation
+}
+
+// Isolation chooses what contains the agent: Automatic (the machine's best),
+// or one of its sandboxes. Those it doesn't have say why, with the
+// administrator's step that would give them. folder says what a sandbox gets
+// in place of "its project folder", for an agent that has none; contained
+// leaves out running without a sandbox.
+func (f *Form) isolation(folder string, contained bool) {
+	m := f.Machine
+	ui.Show(m.Loaded, func() {
+		ui.Dynamic(func() {
+			v := m.Get()
+			last := ", else no isolation"
+			if contained {
+				last = ""
+			}
+			ui.RadioGroup(func() {
+				card{icon: icon.Wand2, label: "Automatic", badge: IsolationName(v, v.Default),
+					detail: "The strongest " + Where(v.Host) + " has: a smolvm microVM, else a gVisor sandbox" + last + ". Your mesh defaults can choose another; a repo's .agentyard.yaml can't."}.show(f.Isolation)
+				for _, b := range v.Sandboxes {
+					if contained && !b.Isolated {
+						continue
+					}
+					sandboxCard(b, folder).show(f.Isolation)
+				}
+			}).Label("Isolation").Style(twoColumns)
+		})
+		ui.Dynamic(func() {
+			v, iso := m.Get(), f.Isolation.Get()
+			at := IsolationOf(v, iso)
+			if at == "none" && !contained {
+				NoIsolation(v, f.Harness.Get(), iso == "")
+			}
+			for _, b := range v.Sandboxes {
+				if b.ID == at && b.Available && b.Warning != "" {
+					kit.Note(kit.Warn, icon.AlertTriangle, b.Label+" here works a little differently", b.Warning)
+				}
+			}
+			if why := CantRun(v, f.Harness.Get(), iso); why != "" {
+				kit.Note(kit.Warn, icon.AlertTriangle, "It can't start like this", why+" Choose another isolation, or another agent on the first tab.")
+			}
+		})
+		AdminSteps(f.a, m, false)
+	}, func() { f.waiting() })
+}
+
+// waiting is a machine that hasn't answered, or couldn't.
+func (f *Form) waiting() {
+	ui.Show(func() bool { return f.Machine.Err() == "" }, func() { loading(f.Machine) }, func() {
+		kit.ErrorBox(func() string {
+			return "What " + Where(f.Machine.Host()) + " offers couldn't be read: " + f.Machine.Err()
+		})
+		kit.Button(kit.Outline, kit.SM, icon.RefreshCw, "Ask again", f.Machine.Reload)
+	})
+}
+
+func sandboxCard(b core.Sandbox, folder string) card {
+	c := card{value: b.ID, icon: IsolationIcon(b.ID), label: b.Label, detail: b.Detail, off: !b.Available, warn: !b.Isolated}
+	if folder != "" {
+		c.detail = strings.ReplaceAll(c.detail, "its project folder", folder)
+	}
+	if !b.Available {
+		c.detail = "Unavailable: " + cmpOr(strings.TrimSuffix(b.Why, "."), "not on this machine") + "."
+		if b.Upgrade != nil {
+			c.detail += " One administrator's command makes it available: see below."
+		}
+	} else if b.Warning != "" {
+		c.warning = "Differs here: choose it to see how."
+	}
+	return c
+}
+
+// NoIsolation says what an agent with no sandbox can do. automatic: nobody
+// chose that, the machine has no sandbox.
+func NoIsolation(m core.Machine, harness string, automatic bool) {
+	title := "No isolation"
+	if automatic {
+		title = "Automatic means no isolation here"
+	}
+	kit.Note(kit.Warn, icon.AlertTriangle, title,
+		"The agent runs as you: it can read and change everything your account can, on that machine and anywhere your account reaches.",
+		func() {
+			asks := strings.TrimSuffix(cmpOr(AsksOf(m, harness), "Its harness asks before it uses tools"), ".")
+			ui.Text(asks + ", unless its permissions are set to skip.").Style(s.Opacity(0.9))
+			if automatic && len(Upgrades(m, false)) > 0 {
+				ui.Text("An administrator's command below would isolate it.").Style(s.FontWeight(s.Medium))
+			}
+		})
+}
+
+// AdminSteps says, for each sandbox that an administrator could make
+// available on the machine, the command for them to run and what follows.
+// agentyard never runs it. defaults leaves out what Automatic never picks.
+func AdminSteps(a *app.App, m *Machine, defaults bool) {
+	ui.Dynamic(func() {
+		v := m.Get()
+		all := Upgrades(v, defaults)
+		for i, b := range all {
+			title := "How to get " + b.Label + " on " + Where(v.Host)
+			if i == 0 {
+				if len(all) > 1 {
+					title += " (the strongest)"
+				}
+				kit.Note(kit.Info, icon.CircleHelp, title, "", func() { adminStep(a, v, b) })
+				continue
+			}
+			open := ui.NewSignal(false)
+			co := ui.CollapsibleBase(open)
+			co.Trigger.Label("Or: "+title).Style(box, kit.Row, s.Gap(8), s.Padding(10), s.FontSize(14), s.Hover(s.Background(kit.AccentHalf))).Children(func() {
+				ui.Icon(icon.CircleHelp).Style(kit.I16, s.TextColor(kit.Sky))
+				ui.Text("Or: "+title).Style(kit.Grow, s.FontWeight(s.Medium))
+				ui.Text(func() string {
+					if open.Get() {
+						return "hide"
+					}
+					return "show the command"
+				}).Style(kit.Small)
+			})
+			co.Panel(func(p ui.Element) {
+				p.Style(kit.Wide, s.Gap(4), s.Padding(0, 10, 4, 34), s.FontSize(12))
+				adminStep(a, v, b)
+			})
+		}
+	})
+	// The answer outlives the steps: once they worked there are none.
+	ui.Show(func() bool { return m.Host() == "" }, func() { CheckAgainStatus(a) })
+}
+
+// adminStep is one: why, the command, and what comes after.
+func adminStep(a *app.App, m core.Machine, b core.Sandbox) {
+	u, n, win := b.Upgrade, 0, m.OS == "windows"
+	step := func(text string) {
+		n++
+		ui.Text(string(rune('0'+n)) + ". " + text).Style(s.FontWeight(s.Medium))
+	}
+	why := ""
+	if b.Why != "" {
+		why = Upper(strings.TrimSuffix(b.Why, ".")) + ". "
+	}
+	if u.Gives != "" {
+		why += "This gives " + strings.TrimSuffix(u.Gives, ".") + "."
+	}
+	if why != "" {
+		ui.Text(why).Style(s.Opacity(0.9)).Selectable()
+	}
+	prompt := ""
+	if win {
+		prompt = ", in a Command Prompt opened with Run as administrator"
+	}
+	step("Someone with administrator rights runs this once on " + Where(m.Host) + prompt + ":")
+	kit.CodeBox(u.Command)
+	if u.Relogin {
+		again := ""
+		if m.Host != "" {
+			again = " (a new ssh session to " + m.Host + ")"
+		}
+		step("Log out and back in" + again + ": the group only applies from the next login.")
+	}
+	if u.Restart {
+		step("Restart " + Where(m.Host) + ": it takes effect after a restart.")
+	}
+	if m.Host != "" {
+		prompt = ""
+		if win {
+			prompt = " (a Command Prompt, not as administrator)"
+		}
+		step("Then, on " + m.Host + prompt + ", set it up again and restart its daemon:")
+		kit.CodeBox(SetupCommand(m.OS))
+	} else {
+		step("Then set " + Here() + " up again. It restarts the daemon; running agents keep going.")
+		CheckAgain(a)
+	}
+	ui.Text("agentyard never runs an administrator's command itself.").Style(s.Opacity(0.75))
+}
+
+// SetupCommand sets another machine up again, typed there.
+func SetupCommand(os string) string {
+	bin := "~/.agentyard/bin/agentyard"
+	if os == "windows" {
+		bin = `%USERPROFILE%\.agentyard\bin\agentyard.exe`
+	}
+	return bin + " setup && " + bin + " daemon restart"
+}
+
+// CheckAgain is the button that sets this computer up again.
+func CheckAgain(a *app.App) ui.Element {
+	return kit.BusyButton(kit.Outline, kit.XS, icon.RefreshCw, "Check again", a.Setup.Busy, a.CheckAgain)
+}
+
+// CheckAgainStatus is how that goes, and what it said.
+func CheckAgainStatus(a *app.App) {
+	ui.Dynamic(func() {
+		switch {
+		case a.Setup.Busy.Get():
+			ui.Column().Style(box, s.Gap(8), s.Padding(10)).Children(func() {
+				ui.Text("Setting "+Here()+" up again").Role(ui.RoleStatus).Style(s.FontSize(14), s.FontWeight(s.Medium))
+				ui.Dynamic(func() { SetupSteps(a).Show(true) })
+				ui.Text("You can close this: it goes on while agentyard runs.").Style(kit.Small)
+			})
+		case a.Setup.Err.Get() != "":
+			kit.ErrorBox(func() string { return "Couldn't set " + Here() + " up again: " + a.Setup.Err.Get() })
+		case a.SetUp.Get().Said != "":
+			kit.Note(kit.Info, icon.Info, "", Upper(a.SetUp.Get().Said))
+		}
+	})
+}
+
+// ---- login
+
+// login chooses how the agent signs in to its model. key offers an API key's
+// place too.
+func (f *Form) login(key bool) {
+	m := f.Machine
+	// The cards: "" and reuse are one, and none is chosen while it asks.
+	choice := ui.NewSignal("")
+	asks := func() bool { return NeedsLogin(m.Get(), f.Harness.Get(), f.Auth.Get(), m.Loaded()) }
+	ui.Watch(func() string {
+		switch v := f.Auth.Get(); {
+		case asks():
+			return ""
+		case v == "":
+			return "reuse"
+		default:
+			return v
+		}
+	}, func(v, _ string) { choice.Set(v) })
+	ui.Watch(choice.Get, func(v, _ string) {
+		if v == "" || v == "reuse" && f.Auth.Peek() == "" && !ui.Untrack(asks) {
+			return // Default stays unset
+		}
+		f.Auth.Set(v)
+	})
+	ui.Show(m.Loaded, func() {
+		ui.Dynamic(func() { LoginStatus(m.Get(), f.Harness.Get()) })
+		ui.Show(asks, func() {
+			ui.Row().Style(kit.Row, s.Gap(6), s.TextColor(kit.Amber)).Children(func() {
+				ui.Icon(icon.AlertTriangle).Style(kit.I16)
+				ui.Text(func() string {
+					return "No login to reuse was found on " + Where(m.Host()) + ": choose how this agent logs in."
+				}).Style(kit.Grow, s.FontSize(14), s.FontWeight(s.Medium))
+			})
+		})
+		sandboxed := ui.NewMemo(func() bool { return IsolationOf(m.Get(), f.Isolation.Get()) != "none" })
+		ui.Dynamic(func() {
+			cards := loginCards(m.Get(), f.Harness.Get(), sandboxed.Get(), key)
+			ui.RadioGroup(func() {
+				for _, c := range cards {
+					c.off = c.off && ui.Untrack(f.Auth.Get) != c.value
+					c.show(choice)
+				}
+			}).Label("Login").Style(kit.Wide, s.Gap(6))
+		})
+		if key {
+			ui.Show(func() bool { return f.Auth.Get() == "api_key" }, f.apiKey)
+		}
+	}, func() { f.waiting() })
+}
+
+func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
+	l := LoginOf(m, harness)
+	from := Here()
+	if l != nil && l.ForwardFrom != "" {
+		from = l.ForwardFrom
+	}
+	its := "this machine's"
+	if m.Host != "" {
+		its = "its"
+	}
+	reuse := card{row: true, value: "reuse", icon: icon.Repeat, label: "Reuse " + its + " login", badge: "default",
+		detail: "The login already on the machine it runs on. Nothing is copied."}
+	if l != nil && l.Known && !l.Here {
+		if l.Forwarding {
+			reuse.detail = "The short-lived token " + l.ForwardFrom + " forwards to " + Where(m.Host) + ", as every agent there gets it."
+		} else {
+			reuse.badge, reuse.detail = "", "There's none to reuse yet: it would fail until you log in on that machine."
+		}
+	}
+	forward := card{row: true, value: "forward", icon: icon.Send, label: "Short-lived token from " + from,
+		detail: "Only the access token, never the refresh token. Stored on that machine, it works while " + from + " is connected and expires within hours."}
+	if l == nil || !l.CanForward {
+		forward.off = true
+		forward.warning = "Not needed here: " + Here() + " is where forwarded tokens come from."
+		if m.Host != "" {
+			forward.warning = "Not available: " + from + " has no login of this agent's to forward."
+		}
+	}
+	own := card{row: true, value: "login", icon: icon.Login, label: "Log in once in its window",
+		detail: "It shows the harness's own login the first time; that login stays with the agent for later starts."}
+	if sandboxed && !m.SandboxLogin[HarnessOf(m, harness)] {
+		own.off = true
+		own.warning = "Not yet in a sandbox: " + HarnessName(m, harness) + "'s own login is kept only without isolation. Reuse a login, forward one, or use an API key."
+	}
+	out := []card{reuse, forward, own}
+	if key {
+		out = append(out, card{row: true, value: "api_key", icon: icon.Credentials, label: "API key",
+			detail: "Billed to an API key of its model's provider, read from where you keep it each start."})
+	}
+	return out
+}
+
+// apiKey is where the API key is kept: never the key. One typed or pasted is
+// taken out at once.
+func (f *Form) apiKey() {
+	ui.Column().Style(kit.Wide, s.Gap(4)).Children(func() {
+		in := kit.TextField(f.APIKey, "Where the API key is kept", "keychain:my-api-key")
+		in.Style(kit.Mono, s.FontSize(12)).Invalid(func() bool { return f.keyProblem() != "" })
+		ui.Watch(f.APIKey.Get, func(v, _ string) {
+			if RawKey(v) {
+				f.APIKey.Set("")
+				f.tookKey.Set(true)
+			} else if v != "" {
+				f.tookKey.Set(false)
+			}
+		})
+		ui.Dynamic(func() {
+			why := f.keyProblem()
+			switch {
+			case f.tookKey.Get():
+				ui.Text("That looked like the key itself, so it wasn't kept. Store it in your keychain, an environment variable or a file, and write here where that is.").Role(ui.RoleAlert).
+					Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+			case why != "":
+				ui.Text(why).Role(ui.RoleAlert).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+			default:
+				ui.Text("Where the key is kept on " + Where(f.Machine.Host()) + ": keychain:<service>, env:<VAR> or file:<path>. The key itself never goes here or in mesh.yaml.").Style(kit.Small)
+			}
+		})
+	})
+}
+
+func (f *Form) keyProblem() string {
+	if f.Auth.Get() != "api_key" {
+		return ""
+	}
+	return KeyProblem(f.APIKey.Get())
+}
+
+// LoginStatus is a harness's login on the machine, in a line.
+func LoginStatus(m core.Machine, harness string) {
+	l := LoginOf(m, harness)
+	name := HarnessName(m, harness)
+	if l == nil {
+		line(icon.CircleHelp, s.Palette.TextMuted, "agentyard doesn't check "+name+"'s login on "+Where(m.Host)+".")
+		return
+	}
+	text := cmpOr(l.Detail, "no login yet")
+	if l.Here {
+		text = cmpOr(l.Detail, "a login agents reuse")
+	}
+	text = name + ": " + text
+	switch {
+	case l.Here:
+		kit.Note(kit.Good, icon.CheckCircle2, "", text)
+	case !l.Known:
+		kit.Note(kit.Neutral, icon.CircleHelp, "", text)
+	case l.Forwarding:
+		kit.Note(kit.Info, icon.Send, "", text)
+	default:
+		kit.Note(kit.Warn, icon.AlertTriangle, "", text)
+	}
+}
+
+// ---- the harness and its model
+
+func (f *Form) harness() {
+	kit.Field{Label: "Agent", Icon: icon.Harness, Error: func() string {
+		if !f.Machine.Loaded() {
+			return ""
+		}
+		return CantRun(f.Machine.Get(), f.Harness.Get(), f.Isolation.Get())
+	}}.Show(func() {
+		kit.Select(f.Harness, "Agent", func() []kit.Option {
+			m := f.Machine.Get()
+			out := []kit.Option{{Label: "Default", Detail: "the project's or mesh's choice, else " + HarnessName(m, ""), Icon: icon.Sparkles}}
+			for _, h := range m.Harnesses {
+				o := kit.Option{Value: h.ID, Label: h.Label, Detail: h.Detail, Icon: icon.Harness}
+				if !h.Available && h.ID != f.Harness.Get() {
+					o.Disabled = cmpOr(h.Why, "not on this machine")
+				}
+				out = append(out, o)
+			}
+			return out
+		})
+	})
+}
+
+// model takes any ID; its harness can say which it may use, asked where it
+// runs and with the login there.
+func (f *Form) model() {
+	name := func() string { return HarnessName(f.Machine.Get(), f.Harness.Get()) }
+	kit.Field{Label: "Model", Icon: icon.Brain, Error: func() string {
+		if strings.ContainsAny(strings.TrimSpace(f.Model.Get()), " \t") {
+			return "A model ID has no spaces."
+		}
+		if e := f.models.Err.Get(); e != "" && f.asked() {
+			return "Couldn't ask " + name() + ": " + e
+		}
+		return ""
+	}, HintOf: func() string {
+		if f.models.Ready.Get() && f.asked() {
+			return kit.Plural(len(f.models.Value.Get()), "model") + " listed by " + name() + " on " + Where(f.Machine.Host()) + ", with its login there. Any other ID works too."
+		}
+		return "Empty is its own default. Type a model ID, or ask it which it can use with its login."
+	}}.Show(func() {
+		ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
+			ui.Column().Style(kit.Grow).Children(func() {
+				kit.Combo(f.Model, "Model", "Its own default", func() []kit.Option {
+					var out []kit.Option
+					if !f.asked() {
+						return nil
+					}
+					for _, c := range f.models.Value.Get() {
+						out = append(out, kit.Option{Value: c.ID, Label: c.Label, Detail: c.Detail})
+					}
+					return out
+				})
+			})
+			kit.BusyButton(kit.Outline, kit.MD, icon.ListPlus, "Ask it", f.models.Busy, func() {
+				host, h := f.Machine.host.Peek(), HarnessOf(ui.Untrack(f.Machine.Get), f.Harness.Peek())
+				f.modelsOf.Set([2]string{host, h})
+				f.models.Fetch(func() ([]core.Choice, error) { return f.a.Core.Models(host, h) })
+			})
+		})
+	})
+}
+
+// asked says that the models listed are those of the machine and the harness
+// chosen now.
+func (f *Form) asked() bool {
+	return f.modelsOf.Get() == [2]string{f.Machine.Host(), HarnessOf(f.Machine.Get(), f.Harness.Get())}
+}

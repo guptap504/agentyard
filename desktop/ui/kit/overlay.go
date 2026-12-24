@@ -14,7 +14,11 @@ import (
 // app.Confirm, the system's.
 type Dialog struct {
 	Title, Description string
+	Icon               *ui.SVG // before the title
 	Width              float32 // 440 unless set
+	// TitleOf and DescriptionOf, when set, are shown instead of Title (which
+	// still names the dialog) and Description, and follow what they read.
+	TitleOf, DescriptionOf func() string
 	// Keep says that it must not close now, as while it has unsaved work
 	// or something is under way; it may ask first and close it later. Nil
 	// closes it.
@@ -71,8 +75,20 @@ func (d Dialog) guard(open *ui.Signal[bool]) {
 func (d Dialog) inside(open *ui.Signal[bool]) {
 	ui.Row().Style(Wide, s.NoShrink(true), s.Align(s.Start), s.Gap(8), s.Padding(16, 12, 12, 16)).Children(func() {
 		ui.Column().Style(Grow, s.Gap(6)).Children(func() {
-			ui.Text(d.Title).Style(s.FontSize(16), s.FontWeight(s.Medium), s.LineHeight(1.2))
-			if d.Description != "" {
+			ui.Row().Style(Row, Wide, s.Gap(8)).Children(func() {
+				if d.Icon != nil {
+					ui.Icon(d.Icon).Style(I16, Muted)
+				}
+				look := s.Of(Grow, s.FontSize(16), s.FontWeight(s.Medium), s.LineHeight(1.2))
+				if d.TitleOf != nil {
+					ui.Text(d.TitleOf).Style(look)
+				} else {
+					ui.Text(d.Title).Style(look)
+				}
+			})
+			if d.DescriptionOf != nil {
+				ui.Text(d.DescriptionOf).Style(s.FontSize(14), Muted)
+			} else if d.Description != "" {
 				ui.Text(d.Description).Style(s.FontSize(14), Muted)
 			}
 		})

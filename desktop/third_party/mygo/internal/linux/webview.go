@@ -328,6 +328,15 @@ func (w *window) focusedWebView() *window {
 	return nil
 }
 
+// TakeKeyboard implements platform.KeyboardSurface (agentyard).
+func (s *surface) TakeKeyboard() bool {
+	if s.w.closed || s.w.focusedWebView() == nil {
+		return false
+	}
+	gtkWidgetGrabFocus(s.area)
+	return true
+}
+
 // TabInto gives the web view the keyboard. The Tab that moved it there
 // goes to the page next, as WebKit sends on the keys a page leaves
 // (gdk_display_put_event): the page, which let go of the element it had,

@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
+	"github.com/guptap504/agentyard/desktop/recovery"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
@@ -299,4 +300,37 @@ func TestLongFolderInReview(t *testing.T) {
 	r.Settle()
 	r.Has("Isolation")
 	clean(t, r, "what it writes")
+}
+
+// Restoring one of several files leaves the keyboard in the dialog, not in
+// the file under it, which would get what's typed.
+func TestRestoreLeavesTheKeyboard(t *testing.T) {
+	dir := t.TempDir()
+	st := recovery.Open(dir)
+	for _, p := range []string{"README.md", "src/App.tsx"} {
+		d := st.Draft()
+		d.Put(func() recovery.Copy {
+			return recovery.Copy{Agent: "web", Path: p, Base: recovery.Hash(""), Text: []byte("mine\n")}
+		})
+		d.Flush()
+	}
+	r := uitest.New(t, uitest.Options{StateDir: dir})
+	r.Settle()
+	r.Has("Restore unsaved changes?")
+	r.Click("Restore")
+	r.Settle()
+	r.Advance(time.Second)
+	r.Has("Restore unsaved changes?") // the other
+	clean(t, r, "the dialog")
+	if p := look(r.Tester).focus(); p != "" {
+		t.Error(p)
+	}
+	r.Click("Restore")
+	r.Settle()
+	r.Advance(time.Second)
+	r.Hasnt("Restore unsaved changes?")
+	clean(t, r, "the editor")
+	if v := look(r.Tester); !slices.ContainsFunc(v.boxes, func(b ui.TestBox) bool { return b.Focused && b.Field }) {
+		t.Error("no file has the keyboard")
+	}
 }

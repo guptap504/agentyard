@@ -166,7 +166,7 @@ func Select(v *ui.Signal[string], label string, opts func() []Option) ui.Element
 	})
 	sel.Popup(func(panel ui.Element) {
 		panel.Style(popLook, s.Padding(4), s.MinWidth(288), s.MaxHeight(360))
-		for _, o := range opts() {
+		for _, o := range ui.Untrack(opts) { // as they are when it opens
 			sel.Item(o.Value).Label(o.Label).Disabled(o.Disabled != "").Style(optionLook, s.Focused(s.Background(Accent))).
 				Children(func() { optionBody(o, func() bool { return v.Get() == o.Value }) })
 		}

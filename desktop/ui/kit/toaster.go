@@ -88,9 +88,10 @@ func place(window float32, open []*panel) (width float32, beside bool) {
 var toastHeight = ui.NewSignal(float32(0))
 
 // ToastRoom is the height at the window's bottom that toasts take, for a page
-// to leave free. It follows them.
+// to leave free: none under a dialog, where they're whole in a low window too
+// and nothing of the page can be pressed. It follows them.
 func ToastRoom() float32 {
-	if h := toastHeight.Get(); h > 0 {
+	if h := toastHeight.Get(); h > 0 && len(panels.Get()) == 0 {
 		return h + toastEdge
 	}
 	return 0

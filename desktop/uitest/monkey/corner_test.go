@@ -1,6 +1,7 @@
 package monkey
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/desktop/uitest"
 )
 
@@ -244,4 +246,48 @@ func TestEditorCommandsSayWhyNot(t *testing.T) {
 	r.Advance(time.Second)
 	r.Hasnt("nothing to do here")
 	choose("Edit", "Undo")
+}
+
+// Two buttons that wait open their dialogs one after the other.
+func TestTwoToastsWait(t *testing.T) {
+	r := rig(t, 1280, 800, nil)
+	r.App.Settings.Set(true)
+	r.App.ToastGo(ui.Toast{ID: "x", Title: "One", Action: "Show one", Timeout: -1, OnAction: func() {
+		r.App.Post(func() { r.App.AddMachine.Set(&app.AddMachine{}) }) // as one that is made anew
+	}})
+	r.App.ToastGo(ui.Toast{ID: "y", Title: "Two", Action: "Show two", Timeout: -1, OnAction: func() { r.App.AddProject.Set(&app.AddProject{}) }})
+	r.Settle()
+	r.Click("Show one")
+	r.Click("Show two")
+	r.Settle()
+	r.App.Settings.Set(false)
+	one := func(what string, open func() bool) {
+		t.Helper()
+		r.Until(what, open)
+		r.Advance(time.Second)
+		r.Settle()
+		if n := look(r.Tester).modals(); n != 1 {
+			t.Errorf("%s: %d dialogs", what, n)
+		}
+	}
+	one("the first", func() bool { return r.App.AddMachine.Peek() != nil })
+	r.App.AddMachine.Set(nil)
+	one("the second", func() bool { return r.App.AddProject.Peek() != nil })
+}
+
+// Toasts beside a sheet are whole in a low window, and the page under it isn't
+// squeezed for them.
+func TestSheetInALowWindow(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Mesh: meshes["hostile"](), Width: 900, Height: 460})
+	r.Go("api") // with a strip of long changes over its editor
+	r.App.ShowPane("api", app.Editor)
+	for i := range 4 {
+		r.App.Toast(ui.Toast{ID: fmt.Sprint(i), Title: "Something", Description: strings.Repeat("happened ", 20), Timeout: -1})
+	}
+	r.App.HostSheet.Set("devbox")
+	r.Settle()
+	clean(t, r, "the sheet")
+	if n := ui.Untrack(kit.ToastRoom); n != 0 {
+		t.Errorf("the page leaves %.0f to them", n)
+	}
 }

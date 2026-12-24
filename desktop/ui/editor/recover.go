@@ -25,6 +25,7 @@ import (
 func (d *doc) keep() {
 	if !d.dirty.Peek() {
 		d.copy.Drop()
+		d.x.a.CloseToast(noCopy(d.x.agent, d.path))
 		return
 	}
 	at, agent, path, disk := d.st.Buffer.Snapshot(), d.x.agent, d.path, d.disk
@@ -37,6 +38,9 @@ func (d *doc) keep() {
 		return recovery.Copy{Agent: agent, Path: path, Base: base, Text: []byte(raw(at))}
 	})
 }
+
+// noCopy is the ID of the warning that a file's text isn't kept.
+func noCopy(agent, path string) string { return "recovery:" + agent + ":" + path }
 
 // quit drops the copies, for the user agreed that they may go or there are
 // none; as the system shuts down (ending) nobody was asked, and they're
@@ -77,7 +81,11 @@ const (
 func (e *Editor) offer() {
 	e.a.Recovery.Failed = func(agent, path string, err error) {
 		e.a.Post(func() {
-			e.a.Toast(ui.Toast{ID: "recovery", Type: "warning", Title: "Unsaved changes to " + code.Short(path) + " (" + agent + ") have no safety copy",
+			if err == nil {
+				e.a.CloseToast(noCopy(agent, path))
+				return
+			}
+			e.a.Toast(ui.Toast{ID: noCopy(agent, path), Type: "warning", Title: "Unsaved changes to " + code.Short(path) + " (" + agent + ") have no safety copy",
 				Description: "Save them soon: they'd be lost if agentyard stopped. " + code.Error(err).Error(), Timeout: -1})
 		})
 	}

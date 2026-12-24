@@ -249,3 +249,22 @@ func TestRestoreUnreadable(t *testing.T) {
 	r.Hasnt("Comparing with the file…")
 	r.Has("The safety copies of unsaved changes to 1 file are damaged")
 }
+
+// The warning that there's no safety copy goes once there is one.
+func TestNoCopyWarningGoes(t *testing.T) {
+	dir := t.TempDir()
+	// A file where the folder goes: nothing can be written.
+	at := filepath.Join(dir, "recovery")
+	if err := os.WriteFile(at, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := open(t, uitest.Options{StateDir: dir}, readme)
+	warned := func() bool { return r.HasText("have no safety copy") }
+	r.Type("a")
+	r.Until("the warning", warned)
+	if err := os.Remove(at); err != nil {
+		t.Fatal(err)
+	}
+	r.Type("b")
+	r.Until("it to go", func() bool { return !warned() })
+}

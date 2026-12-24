@@ -115,6 +115,21 @@ func TestLimits(t *testing.T) {
 	if len(failed) != 1 || strings.Contains(failed[0], "secret") {
 		t.Errorf("told %q", failed)
 	}
+	again := 0
+	s.Failed = func(_, _ string, err error) {
+		if err == nil {
+			again++
+		}
+	}
+	for range 2 {
+		big.Put(text("small now"))
+		big.Flush()
+	}
+	if again != 1 {
+		t.Errorf("told %d times that it's kept again", again)
+	}
+	big.Drop()
+	s.Failed = func(_, _ string, err error) { failed = append(failed, err.Error()) }
 	for range 3 {
 		d := s.Draft()
 		d.Put(text("x"))

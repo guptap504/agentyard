@@ -105,7 +105,14 @@ func (f *fakeRex) attach(ctx context.Context, o rexattach.Options) (rexattach.Re
 			}
 		}
 	}()
-	defer func() { f.mu.Lock(); f.o = nil; f.mu.Unlock() }()
+	defer func() {
+		f.mu.Lock()
+		f.o = nil
+		f.mu.Unlock()
+		if !o.Keep {
+			o.Out.Write([]byte(rexattach.ResetModes))
+		}
+	}()
 	for {
 		select {
 		case <-o.Resized:

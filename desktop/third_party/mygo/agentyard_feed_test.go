@@ -135,7 +135,9 @@ func (f testFeed) Open(ctx context.Context, url string) (io.ReadCloser, error) {
 // written in the app's folder; what stands in the way of the mark isn't
 // touched.
 func TestRolledBackWithoutAFolder(t *testing.T) {
-	defer func(f func() (string, error), g func(string) bool) { rolledBackFile, startRestored = f, g }(rolledBackFile, startRestored)
+	defer func(f func() (string, error), g func(string) bool, h func() string) {
+		rolledBackFile, startRestored, rolledBackBeside = f, g, h
+	}(rolledBackFile, startRestored, rolledBackBeside)
 	startRestored = func(string) bool { return true }
 	dir := t.TempDir()
 	block := filepath.Join(dir, "file")
@@ -144,6 +146,8 @@ func TestRolledBackWithoutAFolder(t *testing.T) {
 		rolledBackFile = func() (string, error) { return mark, nil }
 		target := filepath.Join(t.TempDir(), "agentyard.app")
 		prev := previousDir(target)
+		rolledBackBeside = func() string { return prev + ".undone" }
+		os.MkdirAll(filepath.Dir(prev), 0o755)
 		// What each version is told by; a folder of files off macOS.
 		put := func(at, text string) {
 			os.MkdirAll(at, 0o755)
@@ -164,7 +168,16 @@ func TestRolledBackWithoutAFolder(t *testing.T) {
 		if b, _ := os.ReadFile(filepath.Join(target, "version")); string(b) != "old" {
 			t.Errorf("%s: %q is there", name, b)
 		}
-		if rolledBackOnce() != "" || skipsUpdate("2.0.0") {
+		if !skipsUpdate("2.0.0") || skipsUpdate("2.0.1") {
+			t.Errorf("%s: the version that was undone is offered again, or a newer one isn't", name)
+		}
+		if a, b := rolledBackOnce(), rolledBackOnce(); a != "2.0.0" || b != "" {
+			t.Errorf("%s: told of %q, then %q", name, a, b)
+		}
+		// Nowhere to write at all: it's undone all the same.
+		rolledBackBeside = func() string { return "" }
+		rememberRolledBack("3.0.0")
+		if skipsUpdate("3.0.0") {
 			t.Errorf("%s: remembered", name)
 		}
 	}

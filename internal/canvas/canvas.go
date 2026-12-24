@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"slices"
@@ -96,20 +97,23 @@ func New() *Scene {
 		AppState: map[string]any{"viewBackgroundColor": "#ffffff", "gridSize": nil}, Files: map[string]any{}}
 }
 
+// ErrBroken is a canvas file that holds no scene.
+var ErrBroken = errors.New("the canvas's file is broken")
+
 // Parse reads a .excalidraw file's contents.
 func Parse(data []byte) (*Scene, error) {
 	if len(data) > MaxBytes {
-		return nil, fmt.Errorf("the canvas is %d bytes, more than the %d it may be", len(data), MaxBytes)
+		return nil, fmt.Errorf("%w: %d bytes, more than the %d it may be", ErrBroken, len(data), MaxBytes)
 	}
 	s := New()
 	if err := json.Unmarshal(data, s); err != nil {
-		return nil, fmt.Errorf("the canvas isn't an Excalidraw scene: %v", err)
+		return nil, fmt.Errorf("%w, it isn't an Excalidraw scene: %v", ErrBroken, err)
 	}
 	if s.Type != "excalidraw" {
-		return nil, fmt.Errorf("the canvas isn't an Excalidraw scene (type %q)", s.Type)
+		return nil, fmt.Errorf("%w, it isn't an Excalidraw scene (type %q)", ErrBroken, s.Type)
 	}
 	if len(s.Elements) > MaxElements {
-		return nil, fmt.Errorf("the canvas has %d elements, more than the %d it may have", len(s.Elements), MaxElements)
+		return nil, fmt.Errorf("%w: %d elements, more than the %d it may have", ErrBroken, len(s.Elements), MaxElements)
 	}
 	s.Elements = slices.DeleteFunc(s.Elements, func(e Element) bool { return e == nil || e.ID() == "" })
 	if s.Elements == nil {
@@ -241,7 +245,7 @@ func Load(dir string) (*Scene, error) {
 
 func read(root *os.Root) (*Scene, error) {
 	if fi, err := root.Lstat(File); err == nil && fi.Mode().IsRegular() && fi.Size() > MaxBytes {
-		return nil, fmt.Errorf("the canvas is %d bytes, more than the %d it may be", fi.Size(), MaxBytes)
+		return nil, fmt.Errorf("%w: %d bytes, more than the %d it may be", ErrBroken, fi.Size(), MaxBytes)
 	}
 	data, ok, err := atomicfile.ReadRegular(root, File)
 	if err != nil {
@@ -305,12 +309,22 @@ func Update(dir string, fn func(*Scene) error) (*Scene, error) {
 	}
 	defer flock.Unlock(lf)
 	s, err := read(root)
+	if errors.Is(err, ErrBroken) {
+		// Nobody can draw on it again: put it aside, whole, so that what's
+		// drawn now is kept too.
+		aside := fmt.Sprintf("canvas-broken-%s.excalidraw", time.Now().UTC().Format("20060102-150405.000"))
+		if err := root.Rename(File, aside); err != nil {
+			return nil, err
+		}
+		s, err = New(), nil
+	}
 	if err != nil {
 		return nil, err
 	}
 	if err := fn(s); err != nil {
 		return nil, err
 	}
+	s.fit()
 	if len(s.Elements) > MaxElements {
 		return nil, fmt.Errorf("the canvas would have %d elements, more than the %d it may have", len(s.Elements), MaxElements)
 	}
@@ -318,10 +332,46 @@ func Update(dir string, fn func(*Scene) error) (*Scene, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(data) > MaxBytes && s.prune(time.Time{}) {
+		if data, err = s.Marshal(); err != nil {
+			return nil, err
+		}
+	}
 	if len(data) > MaxBytes {
 		return nil, fmt.Errorf("the canvas would be %d bytes, more than the %d it may be", len(data), MaxBytes)
 	}
 	return s, atomicfile.WriteIn(root, File, data, 0o600)
+}
+
+// keepDeleted is how long a deleted element stays for sure, as Excalidraw
+// keeps it.
+const keepDeleted = 24 * time.Hour
+
+// fit makes room in a scene with too many elements: the deleted ones go,
+// the old first. Without it a canvas drawn on for long enough took no
+// change any more, and erasing only added to it.
+func (s *Scene) fit() {
+	if len(s.Elements) > MaxElements {
+		s.prune(time.Now().Add(-keepDeleted))
+	}
+	if len(s.Elements) > MaxElements {
+		s.prune(time.Time{})
+	}
+}
+
+// prune forgets the elements deleted before then (zero: every deleted one)
+// and the pictures nothing shows any more. It says whether it did any.
+func (s *Scene) prune(then time.Time) bool {
+	n, files := len(s.Elements), len(s.Files)
+	s.Elements = slices.DeleteFunc(s.Elements, func(e Element) bool {
+		return e.Deleted() && (then.IsZero() || int64(e.num("updated")) < then.UnixMilli())
+	})
+	used := map[string]bool{}
+	for _, e := range s.Elements {
+		used[e.str("fileId")] = true
+	}
+	maps.DeleteFunc(s.Files, func(id string, _ any) bool { return !used[id] })
+	return len(s.Elements) < n || len(s.Files) < files
 }
 
 func openRoot(dir string) (*os.Root, error) {

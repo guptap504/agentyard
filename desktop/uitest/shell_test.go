@@ -1,0 +1,391 @@
+package uitest
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/core/coretest"
+	"github.com/guptap504/agentyard/desktop/native"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/desktop/ui/shell"
+	"github.com/guptap504/agentyard/internal/state"
+)
+
+var mac, other = keys.Map{Mac: true}, keys.Map{}
+
+func rect(t *testing.T, r *Rig, label string) ui.Rect {
+	t.Helper()
+	x, ok := r.Find(label)
+	if !ok {
+		t.Fatalf("no %q on screen: %s", label, strings.Join(r.Texts(), " | "))
+	}
+	return x
+}
+
+func TestSidebarListsAgentsByMachine(t *testing.T) {
+	r := New(t)
+	r.Has("agentyard", "This computer", "devbox", "lead", "web", "api", "docs", "billing", "mobile", "infra", "etl", "Add a machine…", "need you", "daemon running")
+	if this, that := rect(t, r, "api").Y, rect(t, r, "infra").Y; this > that {
+		t.Errorf("api (this computer) at %v is under infra (devbox) at %v", this, that)
+	}
+	r.Shots("home")
+	r.Click("api")
+	if v := r.App.View.Peek(); v != (app.View{Kind: app.Agent, Agent: "api"}) {
+		t.Fatalf("a click on api showed %+v", v)
+	}
+	r.Shots("agent")
+}
+
+func TestSidebarHidesAndRemembers(t *testing.T) {
+	dir := t.TempDir()
+	r := New(t, Options{StateDir: dir})
+	r.Press(keys.ToggleSidebar)
+	r.Advance(time.Second)
+	if b := rect(t, r, "Show the sidebar"); b.X < MacBar.Left {
+		t.Errorf("the toggle at %v is under the window's buttons", b.X)
+	}
+	r.Shots("no-sidebar")
+	if again := New(t, Options{StateDir: dir}); again.App.Sidebar.Peek() {
+		t.Error("the sidebar is back after a restart")
+	}
+}
+
+// The window's own buttons cover nothing, on either side.
+func TestTitleBarRoom(t *testing.T) {
+	for name, bar := range map[string]ui.TitleBar{"mac": MacBar, "windows": WindowsBar} {
+		w := float32(760)
+		if name == "windows" {
+			w = 900
+		}
+		r := New(t, Options{TitleBar: bar, Width: w, Height: 460})
+		r.Go("web")
+		if m := rect(t, r, "Machines"); m.X+m.W > w-bar.Right {
+			t.Errorf("%s: Machines ends at %v, under the window's buttons", name, m.X+m.W)
+		}
+		if m := rect(t, r, "Agent actions"); m.X+m.W > w-bar.Right || m.W < 20 {
+			t.Errorf("%s: Agent actions at %+v", name, m)
+		}
+		if name == "mac" {
+			if a := rect(t, r, "agentyard"); a.X < bar.Left {
+				t.Errorf("the title at %v is under the window's buttons", a.X)
+			}
+		}
+		if !r.DragRegionAt(ui.Point{X: 230, Y: 3}) {
+			t.Errorf("%s: the sidebar's top doesn't move the window", name)
+		}
+		if m := rect(t, r, "Windows"); m.W < 72 {
+			t.Errorf("%s: %v for the tabs", name, m.W)
+		}
+		r.Shots("small-" + name)
+	}
+}
+
+func TestTabs(t *testing.T) {
+	r := New(t)
+	r.Go("web")
+	if len(r.Terms) != 1 {
+		t.Fatalf("%d terminals, want the agent's own window's alone", len(r.Terms))
+	}
+	own := r.Showing()
+	r.Press(keys.WindowAt(1))
+	sh := r.Showing()
+	if sh == own || own.Closed {
+		t.Fatal("the second window didn't get a terminal of its own")
+	}
+	r.Press(keys.WindowAt(0))
+	if r.Showing() != own || len(r.Terms) != 2 {
+		t.Fatal("going back made another terminal")
+	}
+	r.Press(keys.NewShell)
+	if len(r.Terms) != 3 {
+		t.Fatalf("%d terminals after a new shell", len(r.Terms))
+	}
+	third := r.Showing()
+	r.Shots("tabs")
+	r.Press(keys.CloseWindow)
+	if !third.Closed {
+		t.Error("closing the shell kept its terminal")
+	}
+	// Its own window doesn't close.
+	r.Press(keys.WindowAt(0))
+	r.Press(keys.CloseWindow)
+	r.Has("That's the agent's own window")
+	if own.Closed {
+		t.Error("the agent's own window was closed")
+	}
+	// An agent's terminals stay while another agent shows.
+	r.Go("api")
+	if own.Closed || sh.Closed {
+		t.Error("going to another agent closed web's terminals")
+	}
+}
+
+func TestPanesOpenAsTabs(t *testing.T) {
+	r := New(t)
+	r.Go("web")
+	command := func(title string) {
+		r.Press(keys.Palette)
+		r.Type(title)
+		r.Settle()
+		r.Key(0, ui.KeyEnter)
+		r.Settle()
+	}
+	command("Canvas: show")
+	r.Has("The canvas of web will be here.")
+	command("Canvas: hide")
+	r.Hasnt("The canvas of web will be here.")
+	command("Editor: show")
+	r.Has("The files of web will be here.", "The git changes of web will be here.")
+	r.Click("Close Editor")
+	r.Hasnt("The files of web will be here.")
+}
+
+// The app's keys come before a terminal's program, on each platform; the
+// program gets the rest.
+func TestShortcutsWinOverATerminal(t *testing.T) {
+	for name, m := range map[string]keys.Map{"mac": mac, "other": other} {
+		t.Run(name, func(t *testing.T) {
+			r := New(t, Options{Keys: m})
+			r.Go("web")
+			if !r.Focused("Terminal") {
+				t.Fatal("the terminal didn't get the keyboard")
+			}
+			term := r.Showing()
+			r.Key(ui.Ctrl, ui.KeyC)
+			r.Key(ui.Ctrl, ui.KeyW)
+			if !term.Got(ui.Ctrl, ui.KeyC) || !term.Got(ui.Ctrl, ui.KeyW) {
+				t.Errorf("the program lost Ctrl+C or Ctrl+W: got %v", term.Keys)
+			}
+			n := len(term.Keys)
+			r.Press(keys.Palette)
+			if !r.App.Palette.Peek() {
+				t.Error("the palette's key did nothing")
+			}
+			r.Press(keys.Agents)
+			if r.App.Palette.Peek() || !r.App.Switcher.Peek() {
+				t.Error("the switcher's key didn't take over from the palette")
+			}
+			r.Key(0, ui.KeyEscape)
+			r.Settle()
+			if len(term.Keys) != n {
+				t.Errorf("the program got the app's keys: %v", term.Keys[n:])
+			}
+			if !r.Focused("Terminal") {
+				t.Error("the terminal didn't get the keyboard back")
+			}
+		})
+	}
+}
+
+func TestPalette(t *testing.T) {
+	r := New(t)
+	r.Go("web")
+	r.Press(keys.Palette)
+	r.Has("Restart web", "Canvas: show", "Keyboard shortcuts", "Theme: follow the system (current)")
+	r.Shots("palette")
+	r.Type("theme dark")
+	r.Settle()
+	r.Hasnt("Restart web")
+	r.Key(0, ui.KeyEnter)
+	r.Settle()
+	if r.App.Palette.Peek() || r.App.Theme.Peek() != "dark" {
+		t.Errorf("open %v, theme %q", r.App.Palette.Peek(), r.App.Theme.Peek())
+	}
+	// It starts empty again.
+	r.Press(keys.Palette)
+	r.Has("Restart web", "Theme: dark (current)")
+}
+
+func TestSwitcher(t *testing.T) {
+	r := New(t)
+	r.Go("web")
+	r.Press(keys.Agents)
+	r.Has("Needs you", "Running", "Not running", "here", "approve?")
+	r.Shots("switcher")
+	r.Type("bill")
+	r.Settle()
+	r.Hasnt("Needs you")
+	r.Key(0, ui.KeyEnter)
+	r.Settle()
+	if v := r.App.View.Peek(); v.Agent != "billing" {
+		t.Errorf("went to %+v", v)
+	}
+	// Down and Up move through the list while the field has the keyboard.
+	r.Press(keys.Agents)
+	first := app.NeedYou(r.App.Snap.Peek())
+	r.Key(0, ui.KeyDown)
+	r.Key(0, ui.KeyUp)
+	r.Key(0, ui.KeyEnter)
+	r.Settle()
+	if v := r.App.View.Peek(); len(first) == 0 || v.Agent == "billing" {
+		t.Errorf("Enter on the first row stayed on %+v", v)
+	}
+	// A held task goes to Messages.
+	r.Press(keys.Agents)
+	r.Type("t-15")
+	r.Settle()
+	r.Key(0, ui.KeyEnter)
+	r.Settle()
+	if v := r.App.View.Peek(); v.Kind != app.Messages || r.App.Task.Peek() != "t-15" {
+		t.Errorf("a task went to %+v, task %q", v, r.App.Task.Peek())
+	}
+}
+
+func TestAttention(t *testing.T) {
+	r := New(t)
+	r.Press(keys.Attention)
+	v := r.App.View.Peek()
+	if x := r.App.PeekAgent(v.Agent); x == nil || x.Attention == "" {
+		t.Fatalf("went to %+v", v)
+	}
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.Snap.Tasks = nil
+		for i := range m.Snap.Cards {
+			m.Snap.Cards[i].Inbox = nil
+		}
+	})
+	for _, x := range app.NeedYou(r.App.Snap.Peek()) {
+		r.Daemon.SetState(x.Address, state.Idle, "")
+	}
+	r.Refresh()
+	if n := app.NeedYou(r.App.Snap.Peek()); len(n) > 0 {
+		t.Fatalf("still need the user: %v", n)
+	}
+	r.Press(keys.Attention)
+	r.Has("Nobody needs you right now")
+}
+
+func ids(ns []native.Notification) []string {
+	var out []string
+	for _, n := range ns {
+		out = append(out, n.ID)
+	}
+	return out
+}
+
+// Only what needs the user is told: in front as a toast, behind as a
+// notification, which goes once that's settled.
+func TestNotifications(t *testing.T) {
+	r := New(t)
+	r.Go("lead")
+	r.Daemon.SetState("web", state.Blocked, "")
+	r.Refresh()
+	r.Has("web needs you")
+	if n := r.Sys.Notifications(); len(n) > 0 {
+		t.Fatalf("a notification with the app in front: %v", n)
+	}
+	r.Shots("toast")
+	r.Core.SetFront(false)
+	r.Daemon.SetState("docs", state.Error, "")
+	r.Refresh()
+	if got := ids(r.Sys.Notifications()); !slices.Contains(got, "agent:docs") {
+		t.Fatalf("notifications %v, want docs'", got)
+	}
+	r.Hasnt("docs failed")
+	r.Daemon.SetState("docs", state.Working, "")
+	r.Refresh()
+	if got := ids(r.Sys.Notifications()); slices.Contains(got, "agent:docs") {
+		t.Error("docs' notification stays once it works again")
+	}
+	if to := shell.TargetOf("task:t-15"); to.Task != "t-15" {
+		t.Errorf("a task's click goes to %+v", to)
+	}
+}
+
+// Where the system shows none (denied, or not packaged), the toast does.
+func TestNotificationDenied(t *testing.T) {
+	r := New(t, Options{Before: func(r *Rig) { r.Sys.NotifyErr = native.ErrDenied }})
+	r.Core.SetFront(false)
+	r.Daemon.SetState("web", state.Blocked, "")
+	r.Refresh()
+	r.Has("web needs you")
+}
+
+func TestUpdateLineAndNote(t *testing.T) {
+	r := New(t)
+	r.Hasnt("is available")
+	r.Sys.FindUpdate("1.1.0", time.Now())
+	r.Settle()
+	r.Has("agentyard 1.1.0 is available")
+	r.Shots("sidebar-update")
+	r.Click("agentyard 1.1.0 is available")
+	if r.Sys.UpdateChecks() != 1 {
+		t.Errorf("the updater's window opened %d times", r.Sys.UpdateChecks())
+	}
+}
+
+func TestSettingsAndAwake(t *testing.T) {
+	r := New(t)
+	r.Hasnt("Keeping this computer awake")
+	r.Press(keys.Settings)
+	r.Has("Appearance", "Keep this computer awake", "closing the lid", "Updates", "Launcher")
+	r.Shots("settings")
+	r.Key(0, ui.KeyEscape)
+	r.Settle()
+	r.Core.SetKeepAwake(core.AwakeAlways)
+	r.Settle()
+	r.Has("Keeping this computer awake")
+	if len(r.Sys.Holds()) != 1 {
+		t.Errorf("holds %v", r.Sys.Holds())
+	}
+	r.Shots("awake")
+	r.Click("Keeping this computer awake")
+	if !r.App.Settings.Peek() {
+		t.Error("the line didn't open the setting")
+	}
+}
+
+func TestShortcutsSheet(t *testing.T) {
+	r := New(t)
+	r.Press(keys.Shortcuts)
+	r.Has("Keyboard shortcuts", "They work in a terminal too")
+	r.Shots("shortcuts")
+}
+
+func TestErrorsShow(t *testing.T) {
+	r := New(t)
+	r.Go("web")
+	r.Daemon.Fail("Stop", errors.New("the daemon is busy"))
+	r.Choose("web", "Stop")
+	r.Has("the daemon is busy")
+}
+
+// The window can close and open again: the terminals go on.
+func TestWindowAgain(t *testing.T) {
+	r := New(t)
+	r.Go("web")
+	term := r.Showing()
+	r.Tester.Close()
+	r.Core.SetFront(false)
+	if r.App.Window() != nil {
+		t.Fatal("the app still has a window")
+	}
+	r.App.Go(app.Target{Agent: "api"})
+	if r.Fronts == 0 {
+		t.Error("Go didn't ask for the window")
+	}
+	r.Tester = ui.NewTester(r.Shell.View, 1320, 840)
+	r.Settle()
+	if term.Closed || r.App.View.Peek().Agent != "api" {
+		t.Errorf("closed %v, on %+v", term.Closed, r.App.View.Peek())
+	}
+	r.Go("web")
+	if r.Showing() != term {
+		t.Error("web's window has another terminal")
+	}
+}
+
+func TestIdleDrawsNothing(t *testing.T) {
+	r := New(t)
+	r.Go("api")
+	r.Advance(time.Second)
+	if r.Animating() {
+		t.Error("the app draws while nothing happens")
+	}
+}

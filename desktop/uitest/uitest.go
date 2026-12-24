@@ -1,0 +1,305 @@
+// Package uitest runs the whole app without a window: MyGo's headless
+// tester, a fake daemon with a lifelike mesh (core/coretest) and a fake
+// system (native/nativetest). Nothing real opens: no dialog, notification,
+// browser, terminal or shortcut.
+//
+//	r := uitest.New(t)
+//	r.Go("api")                       // as a click in the sidebar
+//	r.Click("Restart")
+//	r.Daemon.Called("Restart api")
+//	r.Press(keys.Palette)             // the app's shortcut on this platform
+//	r.Shots("restart")                // light and dark, with AGENTYARD_SHOTS
+package uitest
+
+import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/core/coretest"
+	"github.com/guptap504/agentyard/desktop/native/nativetest"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/features"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/desktop/ui/shell"
+)
+
+// Rig is an app under test.
+type Rig struct {
+	*ui.Tester
+	T      testing.TB
+	App    *app.App
+	Core   *core.Core
+	Shell  *shell.Shell
+	Daemon *coretest.Fake
+	Sys    *nativetest.Fake
+	Terms  []*Term // every terminal made
+	Fronts int     // how often the window was brought to the front
+	Quits  int
+}
+
+// Options change what New makes.
+type Options struct {
+	Mesh          *coretest.Mesh // coretest.Sample's by default
+	Width, Height float32        // 1320×840 by default, as the window
+	Keys          keys.Map       // this platform's by default
+	TitleBar      ui.TitleBar    // macOS's by default
+	Empty         bool           // don't wait for the first snapshot
+	StateDir      string         // where preferences are kept; none by default
+	Version       string         // the app's, 1.0.0 by default
+	// Before changes the fakes before the app starts.
+	Before func(*Rig)
+}
+
+// MacBar and WindowsBar are the room the window's buttons take.
+var (
+	MacBar     = ui.TitleBar{Height: 44, Left: 78, Bottom: 44}
+	WindowsBar = ui.TitleBar{Height: 44, Right: 138, Bottom: 44}
+)
+
+// New is a running app with its first snapshot on screen.
+func New(t testing.TB, opts ...Options) *Rig {
+	t.Helper()
+	var o Options
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	if o.Mesh == nil {
+		o.Mesh = coretest.Sample()
+	}
+	if o.Width == 0 {
+		o.Width, o.Height = 1320, 840
+	}
+	if o.TitleBar == (ui.TitleBar{}) {
+		o.TitleBar = MacBar
+	}
+	if o.Version == "" {
+		o.Version = "1.0.0"
+	}
+	kit.RegisterFonts()
+	r := &Rig{T: t, Daemon: coretest.Of(o.Mesh), Sys: &nativetest.Fake{}}
+	if o.Before != nil {
+		o.Before(r)
+	}
+	quit := func() { r.Quits++ }
+	r.Core = core.New(core.Options{Backend: r.Daemon, Sessions: r.Daemon, System: r.Sys, CLIPath: "agentyard", CLIBuild: "app", Version: o.Version, StateDir: o.StateDir, Quit: quit})
+	r.App = app.New(app.Options{Core: r.Core, Keys: o.Keys, Quit: quit, ToFront: func() { r.Fronts++ },
+		Terminal: func(to app.TerminalOptions) app.Terminal {
+			x := &Term{Options: to, Theme: ui.NewSignal(to.Theme), Text: "$ "}
+			r.Terms = append(r.Terms, x)
+			return x
+		}})
+	r.App.Features = features.All(r.App)
+	r.Shell = shell.New(r.App)
+	r.Core.SetFront(true)
+	r.App.Start()
+	r.Core.Run()
+	r.Tester = ui.NewTester(r.Shell.View, o.Width, o.Height)
+	r.SetTitleBar(o.TitleBar)
+	t.Cleanup(func() {
+		// What MyGo only logs: a signal read where nothing follows it, or
+		// written while a view is made.
+		for _, x := range slices.Concat(r.Untracked(), r.OwnedWrites(), r.StoreWrites()) {
+			t.Error(x)
+		}
+		r.Core.Close()
+		r.App.Close()
+		r.Shell.Close()
+		r.Tester.Close()
+	})
+	if !o.Empty {
+		r.Until("the first snapshot", r.App.Loaded.Peek)
+	}
+	return r
+}
+
+// Settle runs what's under way until nothing is, and draws. Calls held with
+// Daemon.Hold don't end: use Frame or Until with those.
+func (r *Rig) Settle() {
+	r.T.Helper()
+	quiet := 0
+	for end := time.Now().Add(5 * time.Second); quiet < 3; {
+		if time.Now().After(end) {
+			r.T.Fatalf("still %d calls under way after 5 s", r.App.Pending())
+		}
+		if r.App.Pending() == 0 {
+			quiet++
+		} else {
+			quiet = 0
+			time.Sleep(time.Millisecond)
+		}
+		r.App.Drain()
+		r.Frame()
+	}
+}
+
+// Until draws until ok.
+func (r *Rig) Until(what string, ok func() bool) {
+	r.T.Helper()
+	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			r.T.Fatalf("waited 5 s for %s; on screen: %s", what, strings.Join(r.Texts(), " | "))
+		}
+		r.App.Drain()
+		r.Frame()
+	}
+	r.Settle()
+}
+
+// Refresh has the app read the mesh again, as after Daemon.Update.
+func (r *Rig) Refresh() {
+	r.T.Helper()
+	got := false
+	off := core.On(r.Core, func(core.SnapshotChanged) { r.App.Post(func() { got = true }) })
+	defer off()
+	r.Core.Wake()
+	r.Until("a new snapshot", func() bool { return got })
+}
+
+// Click clicks what has the text or label, and settles.
+func (r *Rig) Click(label string) {
+	r.T.Helper()
+	if err := r.Tester.Click(label); err != nil {
+		r.T.Fatalf("%v; on screen: %s", err, strings.Join(r.Texts(), " | "))
+	}
+	r.Settle()
+}
+
+// Choose right-clicks what has the label and picks a menu item.
+func (r *Rig) Choose(label string, item ...string) {
+	r.T.Helper()
+	if err := r.RightClick(label); err != nil {
+		r.T.Fatal(err)
+	}
+	if err := r.ChooseMenuItem(item...); err != nil {
+		r.T.Fatal(err)
+	}
+	r.Settle()
+}
+
+// Press presses an action's shortcut.
+func (r *Rig) Press(act keys.Action) {
+	r.T.Helper()
+	mods, key := r.App.Keys.Of(act)
+	if key == ui.KeyUnknown {
+		r.T.Fatalf("%s has no shortcut", act)
+	}
+	r.Key(mods, key)
+	r.Settle()
+}
+
+// Go shows an agent.
+func (r *Rig) Go(agent string) {
+	r.T.Helper()
+	r.App.ShowAgent(agent)
+	r.Settle()
+}
+
+// Has fails the test unless each text is on screen.
+func (r *Rig) Has(texts ...string) {
+	r.T.Helper()
+	for _, x := range texts {
+		if !r.HasText(x) {
+			r.T.Errorf("no %q on screen: %s", x, strings.Join(r.Texts(), " | "))
+		}
+	}
+}
+
+// Hasnt fails the test if one of the texts is on screen.
+func (r *Rig) Hasnt(texts ...string) {
+	r.T.Helper()
+	for _, x := range texts {
+		if r.HasText(x) {
+			r.T.Errorf("%q is on screen", x)
+		}
+	}
+}
+
+// Called fails the test unless the daemon was asked for each call.
+func (r *Rig) Called(calls ...string) {
+	r.T.Helper()
+	for _, c := range calls {
+		if !r.Daemon.Called(c) {
+			r.T.Errorf("the daemon wasn't asked for %q, but for %q", c, r.Daemon.Calls())
+		}
+	}
+}
+
+// Shots writes the window as <name>-light.png and <name>-dark.png into
+// $AGENTYARD_SHOTS, and does nothing without it. Look at them: a test can't
+// tell that something looks wrong.
+func (r *Rig) Shots(name string) {
+	r.T.Helper()
+	dir := os.Getenv("AGENTYARD_SHOTS")
+	if dir == "" {
+		return
+	}
+	r.SetScale(2)
+	defer r.SetScale(1)
+	for _, dark := range []bool{false, true} {
+		r.SetDark(dark)
+		r.Advance(400 * time.Millisecond) // transitions
+		p := filepath.Join(dir, name+map[bool]string{false: "-light.png", true: "-dark.png"}[dark])
+		f, err := os.Create(p)
+		if err == nil {
+			err = png.Encode(f, r.Image())
+			f.Close()
+		}
+		if err != nil {
+			r.T.Fatal(err)
+		}
+	}
+	r.SetDark(false)
+}
+
+// Term is a terminal that shows Text and keeps what's done to it. It hands
+// the app each key first, as the real one does, and keeps the others.
+type Term struct {
+	Options app.TerminalOptions
+	Theme   *ui.Signal[kit.TermColors]
+	Text    string
+	Keys    []ui.KeyShortcut // those the program got
+	Finds   int
+	Closed  bool
+	el      ui.Element
+}
+
+// Showing is the terminal on screen.
+func (r *Rig) Showing() *Term {
+	r.T.Helper()
+	t, _ := r.Shell.Term().(*Term)
+	if t == nil {
+		r.T.Fatal("no terminal on screen")
+	}
+	return t
+}
+
+func (t *Term) View() {
+	t.el = ui.Column().Label("Terminal").Focusable().Style(kit.Fill, s.Padding(12), s.Dynamic(func() s.Attr { return s.Background(t.Theme.Get().Background) })).
+		OnKey(func(e ui.KeyEvent) bool {
+			if !t.Options.Key(e.Mods, e.Key) {
+				t.Keys = append(t.Keys, ui.KeyShortcut{Mods: e.Mods, Key: e.Key})
+			}
+			return true
+		}).Children(func() {
+		ui.Text(t.Text).Style(kit.Mono, s.FontSize(13), s.Dynamic(func() s.Attr { return s.TextColor(t.Theme.Get().Foreground) }))
+	})
+}
+
+func (t *Term) Focus()                    { t.el.Focus() }
+func (t *Term) Find()                     { t.Finds++ }
+func (t *Term) SetTheme(c kit.TermColors) { t.Theme.Set(c) }
+func (t *Term) Close()                    { t.Closed = true }
+
+// Got says whether the program in the terminal got a key.
+func (t *Term) Got(mods ui.Modifiers, key ui.Key) bool {
+	return slices.Contains(t.Keys, ui.KeyShortcut{Mods: mods, Key: key})
+}

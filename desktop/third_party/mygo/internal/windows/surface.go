@@ -56,6 +56,7 @@ const (
 	wmKeyDown            = 0x0100
 	wmKeyUp              = 0x0101
 	wmChar               = 0x0102
+	wmDeadChar           = 0x0103
 	wmSysKeyDown         = 0x0104
 	wmSysKeyUp           = 0x0105
 	wmSysChar            = 0x0106
@@ -1362,7 +1363,9 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		}
 		// Alt+F4, Alt+Space and F10 keep working, and Alt the menu bar, unless
 		// the content took it as a key of its own, or records the keys.
-		return 0, m == wmKeyDown || rawTaken || s.capture
+		// F10 on its own the content took opens no menu, which would eat
+		// the next key (agentyard).
+		return 0, m == wmKeyDown || rawTaken || s.capture || s.keyTaken && wp == 0x79 /* VK_F10 */ && modifiers&platform.ModAlt == 0
 	case wmKeyUp, wmSysKeyUp:
 		modifiers := mods()
 		if modifierKey(wp) {
@@ -1398,6 +1401,10 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			procSendMessageW.Call(s.w.hwnd, wmSysCommand, scKeyMenu, wp)
 			return 0, true
 		}
+	case wmDeadChar:
+		// The key composes with the next one: it is no key of its own
+		// (agentyard).
+		s.send(platform.SurfaceEvent{Kind: platform.TextComposition, DeadKey: true})
 	case wmChar:
 		if s.menuRan || s.acted {
 			return 0, true

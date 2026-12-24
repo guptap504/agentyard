@@ -821,6 +821,9 @@ type SurfaceEvent struct {
 	Handled *bool
 	Text    string
 	Caret   int
+	// DeadKey marks a TextComposition of no text that tells of a dead key
+	// (Windows): a terminal's, which sends no key for it (agentyard).
+	DeadKey bool
 	// Replace makes TextInput replace, and TextComposition compose over,
 	// the runes From to To of the last TextInputState.Text, instead of the
 	// selection.

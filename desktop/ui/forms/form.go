@@ -51,6 +51,7 @@ type Form struct {
 	from                                      core.Settings      // as opened, for what isn't edited here
 	was                                       core.Settings      // as opened, to know what changed
 	layers                                    *ui.Signal[[]string]
+	loginAt                                   ui.Element // the Login part, as last built
 }
 
 // New makes an empty form; Open fills it. Make one with the feature: its
@@ -270,6 +271,13 @@ func (f *Form) Ready() bool {
 	p := ui.Untrack(func() at { t, why := f.problem(); return at{t, why} })
 	if p.why != "" {
 		f.Tab.Set(p.tab)
+		if p.tab == TabIsolation { // what's asked there is under the isolations, out of sight
+			ui.AfterFrame(func() {
+				if f.loginAt.Valid() {
+					f.loginAt.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Start})
+				}
+			})
+		}
 	}
 	return p.why == ""
 }
@@ -337,7 +345,7 @@ func (f *Form) Contained(why, folder string) { f.bounds(why, folder, true) }
 
 func (f *Form) bounds(hint, folder string, contained bool) {
 	section(icon.Isolation, "Isolation", hint, nil, func() { f.isolation(folder, contained) })
-	section(icon.Credentials, "Login", "How the agent signs in to its model, whatever its isolation.", func() bool {
+	f.loginAt = section(icon.Credentials, "Login", "How the agent signs in to its model, whatever its isolation.", func() bool {
 		return NeedsLogin(f.Machine.Get(), f.Harness.Get(), f.Auth.Get(), f.Machine.Loaded())
 	}, func() { f.login(true) })
 }

@@ -347,3 +347,31 @@ func TestCheckErrorIsOfItsFolder(t *testing.T) {
 	r.Click("Check")
 	r.Has("Add shop?")
 }
+
+// What the button asks for is under the isolations: it's brought into sight,
+// on that tab already too.
+func TestAskedForInSight(t *testing.T) {
+	m := coretest.Sample()
+	for i := range m.Machines[""].Logins {
+		m.Machines[""].Logins[i].Here = false
+	}
+	r := uitest.New(t, uitest.Options{Mesh: m, Width: 1000, Height: 560})
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	for range 2 {
+		r.Click("Choose how it logs in first.")
+		if login, check := find(t, r, "Reuse this machine's login"), find(t, r, "Check"); login.Y+login.H > check.Y {
+			t.Errorf("what it asks for, at %v, is under the foot at %v", login.Y, check.Y)
+		}
+	}
+}
+
+func find(t *testing.T, r *uitest.Rig, label string) ui.Rect {
+	t.Helper()
+	x, ok := r.Find(label)
+	if !ok {
+		t.Fatalf("no %q on screen", label)
+	}
+	return x
+}

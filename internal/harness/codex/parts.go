@@ -300,7 +300,7 @@ func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []ha
 				ev.Error = "a model request failed"
 			}
 			if loginRefused(ev.Error) {
-				ev.Error += ": " + Refused
+				ev.Error = strings.TrimSuffix(ev.Error, ".") + ": " + Refused
 			}
 		}
 	case "Stop":

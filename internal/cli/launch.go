@@ -66,8 +66,13 @@ func runLaunch(args []string, env Env) int {
 	}
 	cmd := proc.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, os.Stdin, os.Stdout, os.Stderr
-	// Ctrl+C reaches the whole console: it's the program's to handle.
-	signal.Ignore(os.Interrupt)
+	// Ctrl+C and Ctrl+Break reach the whole console, this process too: they
+	// are the program's to handle, and this one outlives them. Not
+	// signal.Ignore: on Windows that only takes Go's handler away, so
+	// Windows' own ends this process, and Rex closes the tab with it. The
+	// channel is never read (a full one drops the signal), and the program
+	// inherits nothing: it gets both keys as if started directly.
+	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
 	if err := cmd.Run(); err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {

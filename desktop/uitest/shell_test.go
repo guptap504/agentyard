@@ -137,9 +137,9 @@ func TestPanesOpenAsTabs(t *testing.T) {
 		r.Settle()
 	}
 	command("Canvas: show")
-	r.Has("The canvas of web will be here.")
+	r.Has("Close Canvas")
 	command("Canvas: hide")
-	r.Hasnt("The canvas of web will be here.")
+	r.Hasnt("Close Canvas")
 	command("Editor: show")
 	r.Has("The files of web will be here.", "The git changes of web will be here.")
 	r.Click("Close Editor")

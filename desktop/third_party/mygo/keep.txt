@@ -16,6 +16,8 @@ plugins/automation docs
 plugins/automation/cmd/mygo-automation
 plugins/loading docs
 plugins/updater docs
+# The canvas's page: a scheme of its own (desktop/web).
+protocol
 # go tool mygo build, and what it puts in apps.
 cmd/mygo
 native

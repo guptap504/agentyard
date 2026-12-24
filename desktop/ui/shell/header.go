@@ -173,17 +173,19 @@ func (sh *Shell) paneMenu(addr string) []kit.MenuItem {
 // scroll sideways when there's no room.
 func (sh *Shell) tabs(addr string) {
 	a := sh.a
-	list := func() []app.Tab { return a.Tabs(addr).Tabs() }
-	peek := func() []app.Tab { return a.PeekTabs(addr).Tabs() }
-	place := func(id string, ts []app.Tab) int {
-		return slices.IndexFunc(ts, func(t app.Tab) bool { return t.ID == id })
+	// The page of an agent that isn't running has no tab: with it on screen
+	// none is checked (-1).
+	list := func() []app.Tab { return a.Tabs(addr).Named() }
+	peek := func() []app.Tab { return a.PeekTabs(addr).Named() }
+	at := func() int {
+		o := a.Tabs(addr)
+		return slices.IndexFunc(o.Named(), func(t app.Tab) bool { return t.ID == o.Shown() })
 	}
-	at := func() int { o := a.Tabs(addr); return max(0, place(o.Shown(), o.Tabs())) }
 	sel := ui.NewSignal(ui.Untrack(at))
 	els := map[string]ui.Element{}
 	ui.Watch(at, func(i, _ int) {
 		sel.Set(i)
-		if ts := peek(); i < len(ts) {
+		if ts := peek(); i >= 0 && i < len(ts) {
 			ui.AfterFrame(func() {
 				if el := els[ts[i].ID]; el.Valid() {
 					el.ScrollIntoView(ui.ScrollIntoViewOptions{})
@@ -192,7 +194,7 @@ func (sh *Shell) tabs(addr string) {
 		}
 	})
 	ui.Watch(sel.Get, func(i, _ int) {
-		if ts := peek(); i < len(ts) && i != ui.Untrack(at) {
+		if ts := peek(); i >= 0 && i < len(ts) && i != ui.Untrack(at) {
 			a.ShowTab(addr, ts[i])
 		}
 	})
@@ -207,9 +209,7 @@ func (sh *Shell) tabs(addr string) {
 		ui.For(func() []string {
 			var ids []string
 			for _, t := range list() {
-				if t.ID != "" { // the page of an agent that isn't running has no tab
-					ids = append(ids, t.ID)
-				}
+				ids = append(ids, t.ID)
 			}
 			return ids
 		}, func(id string) string { return id }, func(id string) {

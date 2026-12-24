@@ -156,6 +156,40 @@ func TestPanesOpenAsTabs(t *testing.T) {
 	r.Hasnt("Open a file from the folder on the left.")
 }
 
+// The page of an agent that isn't running has no tab of its own, and takes
+// no place among those there are: the right one is checked, chosen and
+// closed.
+func TestPaneTabsWithoutWindows(t *testing.T) {
+	r := New(t)
+	r.Go("billing")
+	r.App.ShowPane("billing", app.Canvas)
+	r.App.ShowPane("billing", app.Editor)
+	r.Settle()
+	checked := func(want string) {
+		t.Helper()
+		for _, x := range []string{"Canvas", "Editor"} {
+			if on := r.Checked(x); on != (x == want) {
+				t.Errorf("with %q on screen, %s is checked: %v", want, x, on)
+			}
+		}
+	}
+	checked("Editor")
+	r.Click("Canvas")
+	checked("Canvas")
+	if got := r.App.PeekTabs("billing").Pane; got != app.Canvas {
+		t.Errorf("Canvas shows %q", got)
+	}
+	r.App.ShowTab("billing", app.Tab{})
+	r.Settle()
+	checked("")
+	r.App.MoveTab("billing", 0, 1)
+	r.Settle()
+	r.Click("Close Editor")
+	checked("")
+	r.Has("Close Canvas")
+	r.Hasnt("Close Editor")
+}
+
 // A tab takes the keyboard as it comes on screen, and never back from where
 // the user puts it next.
 func TestFocusStaysWhereTheUserPutsIt(t *testing.T) {

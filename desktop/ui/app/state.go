@@ -69,6 +69,12 @@ func (o Open) Shown() string {
 	return o.Active
 }
 
+// Named are the tabs that show in the header: all but the page of an agent
+// that isn't running.
+func (o Open) Named() []Tab {
+	return slices.DeleteFunc(o.Tabs(), func(t Tab) bool { return t.ID == "" })
+}
+
 // Info is what's known of a window's tab.
 func (o Open) Info(window string) wire.TabInfo {
 	for _, t := range o.State.Tabs {
@@ -398,11 +404,11 @@ func (a *App) ShowTab(agent string, t Tab) {
 	}
 }
 
-// MoveTab moves an agent's tab to another place.
+// MoveTab moves an agent's tab to another place among the Named ones.
 func (a *App) MoveTab(agent string, from, to int) {
 	a.set(agent, func(o *Open) {
 		var ids []string
-		for _, t := range o.Tabs() {
+		for _, t := range o.Named() {
 			ids = append(ids, t.ID)
 		}
 		if from < 0 || from >= len(ids) || to < 0 || to >= len(ids) {

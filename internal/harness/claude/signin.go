@@ -15,5 +15,5 @@ func inAgent(isolation, _ string) harness.AgentSignIn {
 	if isolation == harness.IsolationNone {
 		return harness.AgentSignIn{Why: "Without isolation, Claude Code uses this account's own login, so a sign-in in its window is for the whole computer"}
 	}
-	return harness.AgentSignIn{Why: "agentyard can't keep a Claude Code sign-in made in a sandbox yet"}
+	return harness.AgentSignIn{Why: "A Claude Code sign-in made in a sandbox can't be kept yet"}
 }

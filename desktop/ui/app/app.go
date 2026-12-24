@@ -90,6 +90,7 @@ type App struct {
 	HostSheet       *ui.Signal[string]         // machines: a linked machine's settings, by its name
 	AgentSettings   *ui.Signal[*AgentSettings] // agent
 	RepoSpec        *ui.Signal[*RepoAsk]       // agent: what a project asks for before it starts; Ask and Look set it
+	SignIn          *ui.Signal[*SignIn]        // agent: a login that's missing; Ask, SignInTo and SignInFor set it
 	OpenFile        *ui.Signal[*OpenFile]      // editor: a file to show in an agent's editor
 	StopAgentyard   *ui.Signal[bool]           // system
 	Shortcuts       *ui.Signal[bool]           // system
@@ -123,8 +124,10 @@ type App struct {
 
 	bugs catching // bugs.go
 
-	askNext []*RepoAsk // questions behind RepoSpec's
-	waiting []*waiting // what toasts' buttons do once no dialog is open
+	askNext  []*RepoAsk // questions behind RepoSpec's
+	signNext []*SignIn  // and behind SignIn's
+	noLogin  string     // the harness whose missing login the user last cancelled at
+	waiting  []*waiting // what toasts' buttons do once no dialog is open
 
 	asking, mayQuit bool // MayQuit's: its question is open; it was answered with yes
 	offs            []func()
@@ -202,7 +205,7 @@ func New(o Options) *App {
 		Sidebar: ui.NewSignal(core.Pref(c, "sidebar", true)), Awake: ui.NewSignal(core.AwakeChanged{Mode: c.KeepAwakeMode(), Reason: c.Awake()}),
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(core.Pref(c, "launcher", LauncherPrefs{On: true, Keys: "Alt+Shift+Space"})),
 		AddProject: ui.NewSignal[*AddProject](nil), AddOrchestrator: ui.NewSignal(false), AddMachine: ui.NewSignal[*AddMachine](nil),
-		HostSheet: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), RepoSpec: ui.NewSignal[*RepoAsk](nil), StopAgentyard: ui.NewSignal(false),
+		HostSheet: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false),
 		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false),
 		ToView: func() {}, seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
 	}

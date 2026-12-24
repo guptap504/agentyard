@@ -65,6 +65,7 @@ func (v *view) page(agent string) {
 					v.who(agent)
 					ui.Show(func() bool { return !busy() }, func() {
 						v.whyNot(agent)
+						v.loginNote(agent)
 						v.heldNote(agent)
 					})
 					ui.DynamicOn(now, func(p phase) {
@@ -152,7 +153,7 @@ func (v *view) whyNot(agent string) {
 		}
 		text(app.OfAgent(a, agent, func(x *core.Agent) string {
 			switch {
-			case x.State != state.Error:
+			case x.State != state.Error, reasonOf(x) == state.ReasonNoLogin: // loginNote says it
 				return ""
 			case x.StartError != "":
 				return x.StartError
@@ -163,7 +164,7 @@ func (v *view) whyNot(agent string) {
 		}))
 		text(func() string {
 			o, x := a.Tabs(agent), a.Agent(agent)
-			if x != nil && x.State == state.Error && x.StartError == o.Error {
+			if x != nil && x.State == state.Error && (x.StartError == o.Error || reasonOf(x) == state.ReasonNoLogin) {
 				return "" // said above
 			}
 			return o.Error
@@ -221,6 +222,7 @@ func elsewhere(x *core.Agent) string {
 // ends what runs in it, so that's spelt out.
 func (v *view) strip(agent string) {
 	v.heldStrip(agent)
+	v.loginStrip(agent)
 	type change struct{ what, vm, harness string }
 	ui.DynamicOn(app.OfAgent(v.a, agent, func(x *core.Agent) change {
 		if x.Stale == nil || !*x.Stale || !x.Running {

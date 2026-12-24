@@ -78,7 +78,7 @@ func NewComputer(a *app.App, m *Machine) {
 				}
 				ui.Column().Style(kit.Wide, s.Gap(8)).Children(func() {
 					ui.Text("Logins agents here can reuse").Style(s.FontSize(14), s.FontWeight(s.Medium))
-					Logins(v)
+					Logins(a, m, v)
 					ui.Text("Nothing is copied out of them. An agent can also use an API key, or log in once in its own window.").Style(kit.Small)
 				})
 			})
@@ -90,8 +90,9 @@ func NewComputer(a *app.App, m *Machine) {
 	})
 }
 
-// Logins says for each harness whether the machine has a login to reuse.
-func Logins(m core.Machine) {
+// Logins says for each harness whether the machine, m as v, has a login to
+// reuse, and signs in there to one that has none.
+func Logins(a *app.App, at *Machine, m core.Machine) {
 	ui.Column().Role(ui.RoleList).Label("Logins").Style(kit.Wide, s.Gap(6)).Children(func() {
 		for _, l := range m.Logins {
 			ic, colour := icon.MinusCircle, s.Palette.TextMuted
@@ -105,7 +106,12 @@ func Logins(m core.Machine) {
 				ic, colour, text = icon.Send, kit.Sky, "short-lived tokens from "+l.ForwardFrom
 			}
 			row := ui.Row().Role(ui.RoleListItem).Style(kit.Wide)
-			row.Children(func() { line(ic, colour, HarnessName(m, l.Harness)+": "+text) })
+			row.Children(func() {
+				ui.Row().Style(kit.Row, kit.Grow, s.MinWidth(0)).Children(func() { line(ic, colour, HarnessName(m, l.Harness)+": "+text) })
+				if l.Known && !l.Here && !l.Forwarding {
+					kit.Button(kit.Ghost, kit.XS, icon.Login, "Sign in…", func() { a.SignInTo(l.Harness, m.Host, at.Reload) }).Label("Sign in to " + HarnessName(m, l.Harness))
+				}
+			})
 			if tip := strings.TrimSpace(l.Detail + "\n" + l.More); !l.Here && tip != "" { // where it looked, for each place
 				kit.Tip(row, tip, "")
 			}

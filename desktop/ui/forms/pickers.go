@@ -259,12 +259,17 @@ func (f *Form) login(key bool) {
 		f.Auth.Set(v)
 	})
 	ui.Show(m.Loaded, func() {
-		ui.Dynamic(func() { LoginStatus(m.Get(), f.Harness.Get()) })
+		ui.Dynamic(func() {
+			LoginStatus(m.Get(), f.Harness.Get())
+			if l := LoginOf(m.Get(), f.Harness.Get()); l != nil && l.Known && !l.Here && !l.Forwarding {
+				kit.Button(kit.Outline, kit.SM, icon.Login, "Sign in on "+Where(m.Host())+"…", func() { m.a.SignInTo(l.Harness, m.host.Peek(), m.Reload) }).Style(s.AlignSelf(s.Start))
+			}
+		})
 		ui.Show(asks, func() {
 			ui.Row().Style(kit.Row, s.Gap(6), s.TextColor(kit.Amber)).Children(func() {
 				ui.Icon(icon.AlertTriangle).Style(kit.I16)
 				ui.Text(func() string {
-					return "No login to reuse was found on " + Where(m.Host()) + ": choose how this agent logs in."
+					return "No login to reuse was found on " + Where(m.Host()) + ": sign in there, or choose how this agent logs in."
 				}).Style(kit.Grow, s.FontSize(14), s.FontWeight(s.Medium))
 			})
 		})
@@ -304,7 +309,7 @@ func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
 		if l.Forwarding {
 			reuse.detail = "The short-lived token " + l.ForwardFrom + " forwards to " + Where(m.Host) + ", as every agent there gets it."
 		} else {
-			reuse.badge, reuse.detail = "", "There's none to reuse yet: it would fail until you log in on that machine."
+			reuse.badge, reuse.detail = "", "There's none to reuse yet: a start asks you to sign in there first, then every agent that reuses it has it."
 		}
 	}
 	forward := card{row: true, value: "forward", icon: icon.Send, label: "Short-lived token from " + from,
@@ -317,7 +322,7 @@ func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
 		}
 	}
 	own := card{row: true, value: "login", icon: icon.Login, label: "Log in once in its window",
-		detail: "It shows the harness's own login the first time; that login stays with the agent for later starts."}
+		detail: "It shows the harness's own login the first time; that login stays with this agent for later starts, and no other agent gets it."}
 	if sandboxed && !m.SandboxLogin[HarnessOf(m, harness)] {
 		own.off = true
 		own.warning = "Not yet in a sandbox: " + HarnessName(m, harness) + "'s own login is kept only without isolation. Reuse a login, forward one, or use an API key."

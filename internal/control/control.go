@@ -471,6 +471,7 @@ const (
 	SignInInstall = "install" // its harness's program, if it's missing
 	SignInStart   = "start"   // run it, or join the one that runs
 	SignInStatus  = "status"  // follow it: one nobody follows is ended after a while
+	SignInSeen    = "seen"    // what the places it looks in are like, for telling that one changed
 	SignInEnd     = "end"     // end it
 )
 
@@ -492,6 +493,9 @@ type SignInParams struct {
 type SignInResult struct {
 	Need *signin.Need `json:"need,omitempty"`
 	Run  *SignInRun   `json:"run,omitempty"`
+	// Seen changes as something is written where the login is looked for
+	// (SignInSeen; "" can't be told).
+	Seen string `json:"seen,omitempty"`
 }
 
 // SignInRun is a harness's sign-in in a terminal: a session of its own on

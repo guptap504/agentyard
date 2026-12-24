@@ -82,6 +82,7 @@ func New(a *app.App) app.Feature {
 			v.find.follow(a)
 			v.settings()
 			v.repoSpec()
+			v.signIn()
 		},
 		Keys: map[keys.Action]func() bool{keys.Find: func() bool { return v.find.show(a) }},
 		Start: func() {

@@ -58,9 +58,10 @@ type opener interface {
 
 // signIns are the sign-ins under way, one per harness.
 type signIns struct {
-	start sync.Mutex
-	mu    sync.Mutex
-	run   map[string]*signInRun
+	start  sync.Mutex
+	mu     sync.Mutex
+	run    map[string]*signInRun
+	places map[string][]harness.Place // where each harness's login was last looked for
 }
 
 type signInRun struct {
@@ -166,6 +167,7 @@ func (d *Daemon) needOf(ctx context.Context, a harness.Adapter, src creds.Source
 		n.State, n.Detail = signin.Unusable, err.Error()
 	case creds.IsMissing(err):
 		n.Places = harness.PlacesOf(err)
+		d.sought(n.Harness, n.Places)
 	default:
 		return nil, err // there, and unreadable now: the start says why
 	}
@@ -174,6 +176,16 @@ func (d *Daemon) needOf(ctx context.Context, a harness.Adapter, src creds.Source
 	}
 	d.howTo(a, n, remote)
 	return n, nil
+}
+
+// sought keeps where a harness's login was looked for (SignInSeen).
+func (d *Daemon) sought(name string, ps []harness.Place) {
+	d.signins.mu.Lock()
+	defer d.signins.mu.Unlock()
+	if d.signins.places == nil {
+		d.signins.places = map[string][]harness.Place{}
+	}
+	d.signins.places[name] = ps
 }
 
 // howTo fills in how the user signs in to a on this machine.
@@ -321,6 +333,12 @@ func (d *Daemon) signIn(ctx context.Context, p control.SignInParams) (control.Si
 		}
 		d.signins.mu.Unlock()
 		return r, nil
+	case control.SignInSeen:
+		d.signins.mu.Lock()
+		ps := d.signins.places[name]
+		d.signins.mu.Unlock()
+		r.Seen, _ = d.placesNow(ctx, ps)
+		return r, nil
 	case control.SignInInstall:
 		_, err := d.signInProgram(ctx, a)
 		return r, err
@@ -363,6 +381,7 @@ func (d *Daemon) harnessNeed(ctx context.Context, a harness.Adapter, remote bool
 		}
 		if err == nil || creds.IsMissing(err) {
 			n := &signin.Need{Harness: a.Info().Name, Label: labelOf(a), State: signin.Missing, OS: runtime.GOOS, Places: harness.PlacesOf(err)}
+			d.sought(n.Harness, n.Places)
 			d.howTo(a, n, remote)
 			return n
 		}
@@ -676,15 +695,13 @@ func (d *Daemon) watchLogins(ctx context.Context) {
 		next = now.Add(waitSeldom)
 		for _, w := range ws {
 			// A look at the places raises no dialog; the login itself is
-			// read only once one of them changed.
-			seen, can := d.placesNow(ctx, w.Need.Places)
-			if can && seen == looked[w.Agent] {
-				continue
-			}
-			first := looked[w.Agent] == ""
+			// read only once one of them changed, and now and then for
+			// those that can't be told from outside.
+			seen, all := d.placesNow(ctx, w.Need.Places)
+			was, before := looked[w.Agent]
 			looked[w.Agent] = seen
-			if can && first && i%10 != 0 && now.Sub(began[w.Agent]) < waitEvery {
-				continue // the start has just looked
+			if before && seen == was && ((all && !w.Need.Forward) || i%10 != 0) {
+				continue
 			}
 			if d.ready(ctx, w) {
 				d.loginChanged()
@@ -695,12 +712,10 @@ func (d *Daemon) watchLogins(ctx context.Context) {
 }
 
 // placesNow is what the places look like from outside, never what's in
-// them; false when they can't all be told so.
+// them; false when one can't be told so.
 func (d *Daemon) placesNow(ctx context.Context, ps []harness.Place) (string, bool) {
-	if len(ps) == 0 {
-		return "", false
-	}
 	var b strings.Builder
+	all, held := len(ps) > 0, false
 	for _, p := range ps {
 		switch {
 		case p.Kind == harness.PlaceFile:
@@ -711,19 +726,19 @@ func (d *Daemon) placesNow(ctx context.Context, ps []harness.Place) (string, boo
 					b.WriteString("-;")
 				}
 			}
-			if fi, err := os.Stat(p.Name); err == nil && fi.IsDir() {
-				return "", false
-			}
 		case p.Kind == harness.PlaceItem && runtime.GOOS == "darwin":
 			at, there, _ := creds.ItemWritten(ctx, d.o.Run, p.Name)
+			held = held || there
 			fmt.Fprintf(&b, "%v %v;", there, at)
 		case p.Kind == harness.PlaceEnv:
 			fmt.Fprintf(&b, "%v;", d.hostEnv.Getenv(p.Name) != "")
 		default:
-			return "", false
+			all = false
 		}
 	}
-	return b.String(), true
+	// An item that's there and couldn't be read: reading it again by itself
+	// would have macOS ask the user each time.
+	return b.String(), all || held
 }
 
 // ownLogins says which running agents hold a login made in their window

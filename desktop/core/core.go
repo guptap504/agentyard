@@ -26,6 +26,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/state"
@@ -45,6 +46,7 @@ type Sessions interface {
 	// OpenRunning starts nothing: cli.ErrNotRunning.
 	OpenRunning(ctx context.Context, agent string) (cli.Target, error)
 	Windows(ctx context.Context, t cli.Target) ([]ui.Window, error)
+	SignInTarget(ctx context.Context, r control.SignInRun) (cli.Target, error)
 	CloseWindow(ctx context.Context, t cli.Target, window string) error
 	Shell(ctx context.Context, agent string) (string, error)
 	Close()

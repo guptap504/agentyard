@@ -127,6 +127,26 @@ func (a *App) NewTerminal(agent, window string) *Term {
 	return t
 }
 
+// SignInTerminal makes the terminal of a harness's sign-in. No agent has it:
+// it's in no list of windows, and what's typed there is told to nobody.
+func (a *App) SignInTerminal(run core.SignInRun) *Term {
+	t := &Term{Window: run.Window, Status: ui.NewSignal(TermStatus{}), Found: ui.NewSignal(TermFind{}), Copies: ui.NewSignal(0), Link: ui.NewSignal("")}
+	t.Terminal = a.opts.Terminal(TerminalOptions{
+		Attach: func() (core.Attach, error) { return a.Core.SignInAttach(run) },
+		Dark:   a.TermIsDark(), Size: a.TermSize.Peek(),
+		Key:     func(ui.Modifiers, ui.Key) bool { return false },
+		OnState: func(s TermStatus) { a.Post(func() { t.Status.Set(s) }) },
+		OnFind:  t.Found.Set,
+		OnLink:  a.OpenLink,
+		OnPath:  func(string, string) {},
+		OnCopy:  func() { t.Copies.Set(t.Copies.Peek() + 1) },
+		OnHover: t.Link.Set,
+		OnZoom:  a.ZoomTerm,
+	})
+	t.SetFront(a.Core.Front())
+	return t
+}
+
 // TermIsDark says whether terminals are dark now.
 func (a *App) TermIsDark() bool { return a.Dark.Peek() || a.TermDark.Peek() }
 

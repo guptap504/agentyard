@@ -22,6 +22,7 @@ import (
 	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/sshagent"
 	"github.com/guptap504/agentyard/internal/state"
@@ -76,6 +77,12 @@ type Mesh struct {
 	Asks     map[string][]spec.RepoChange
 	PlanAsks map[string][]spec.RepoChange
 	Refused  map[string]bool
+	// Needs is what an agent's login lacks, by its address, or a harness's
+	// own on a machine, by "harness" or "harness@host". SignIns are those
+	// under way, by the latter; a test says how they go.
+	Needs   map[string]*signin.Need
+	SignIns map[string]*control.SignInRun
+	Seen    string // where logins are, as last written (SignInSeen)
 }
 
 var (
@@ -373,6 +380,74 @@ func (f *Fake) RepoAnswer(ctx context.Context, agent string, allow bool, shown [
 		return nil
 	})
 	return r, err
+}
+
+func (f *Fake) SignIn(ctx context.Context, p control.SignInParams) (control.SignInResult, error) {
+	var r control.SignInResult
+	key := p.Harness
+	if p.Host != "" {
+		key += "@" + p.Host
+	}
+	switch p.Action {
+	case control.SignInStart, control.SignInEnd:
+		err := f.do(ctx, "SignIn", strings.TrimSpace(p.Action+" "+key+" "+p.Pick), func(m *Mesh) error {
+			if p.Action == control.SignInEnd {
+				delete(m.SignIns, key)
+				return nil
+			}
+			if m.SignIns == nil {
+				m.SignIns = map[string]*control.SignInRun{}
+			}
+			if m.SignIns[key] == nil {
+				m.SignIns[key] = &control.SignInRun{Harness: p.Harness, Label: p.Harness, Host: p.Host, SessionID: "s-" + key, Window: "w-" + key, Then: "Finish in the browser it opens."}
+			}
+			c := *m.SignIns[key]
+			r.Run = &c
+			return nil
+		})
+		return r, err
+	}
+	if err := f.begin(ctx, "SignIn"); err != nil { // not one of Calls: every start looks
+		return r, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch m := f.Mesh; p.Action {
+	case control.SignInLook:
+		if p.Agent != "" {
+			key = p.Agent
+		}
+		if n := m.Needs[key]; n != nil {
+			c := *n
+			r.Need = &c
+		}
+	case control.SignInSeen:
+		r.Seen = m.Seen
+	case control.SignInStatus:
+		run := m.SignIns[key]
+		if run == nil {
+			return r, errors.New("that sign-in isn't running any more")
+		}
+		c := *run
+		r.Run = &c
+	}
+	return r, nil
+}
+
+func (f *Fake) OwnLogin(agent, harness string) error {
+	return f.do(context.Background(), "OwnLogin", agent+" "+harness, func(m *Mesh) error {
+		c := m.card(agent)
+		if c == nil {
+			return fmt.Errorf("no agent %q", agent)
+		}
+		c.OwnLogin = false
+		delete(m.Needs, agent)
+		return nil
+	})
+}
+
+func (f *Fake) SignInTarget(ctx context.Context, r control.SignInRun) (cli.Target, error) {
+	return cli.Target{Addr: "fake", SessionID: r.SessionID, Agent: r.Window}, f.begin(ctx, "SignInTarget")
 }
 
 func (f *Fake) Restart(ctx context.Context, agent string) error {

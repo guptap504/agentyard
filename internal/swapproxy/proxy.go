@@ -94,7 +94,11 @@ func (b Binding) allows(host, p string) bool {
 	return slices.ContainsFunc(ps, func(pat string) bool { return under(p, pat) })
 }
 
-// under says whether p is pat or below it, p being a clean path.
+// Under says whether p is pat or below it, p being a clean path (one with
+// "..", "." or "//" isn't).
+func Under(p, pat string) bool { return under(p, pat) }
+
+// under is Under.
 func under(p, pat string) bool {
 	if !clean(p) {
 		return false
@@ -704,6 +708,17 @@ func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
 	}
 	p.rp.ServeHTTP(w, r)
 }
+
+// StatusWriter is a response that notes the status it got, for a log.
+type StatusWriter struct{ statusWriter }
+
+// NewStatusWriter wraps w.
+func NewStatusWriter(w http.ResponseWriter) *StatusWriter {
+	return &StatusWriter{statusWriter{ResponseWriter: w}}
+}
+
+// Status is the status written so far (0: none yet).
+func (w *StatusWriter) Status() int { return w.status }
 
 // statusWriter notes the status a request got.
 type statusWriter struct {

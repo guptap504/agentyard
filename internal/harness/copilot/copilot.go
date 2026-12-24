@@ -37,8 +37,11 @@
 // from the host with the token (answers.go), and nothing else; so the
 // proxy never intercepts api.github.com, and the agent's own tools (gh,
 // Go programs that ignore SSL_CERT_FILE) reach it untouched. In a VM
-// api.github.com is closed, and Copilot is told its API endpoint instead
-// (looked up on the host, or auth.copilot.endpoint).
+// api.github.com is closed, and Copilot, which won't sign in without
+// asking it about the account, asks the VM's own loopback instead
+// (APIURLEnv): the daemon's relay brings that to GuestPaths, the few
+// read-only paths Copilot needs, answered from the host with the token.
+// Its API endpoint is looked up on the host (or auth.copilot.endpoint).
 package copilot
 
 import (
@@ -153,6 +156,13 @@ const (
 	GHHostEnv = "COPILOT_GH_HOST"
 	// loginHost runs the sign-in (the OAuth device flow).
 	loginHost = "github.com"
+	// APIURLEnv is the URL Copilot calls where it would call
+	// https://api.github.com; plain http is taken. It isn't in Copilot's
+	// documentation: the documented setting, GHHostEnv, takes a host name
+	// and always speaks https to it, which a VM's loopback can't answer
+	// without the VM trusting a CA of the daemon's. TestITCopilotSignIn
+	// fails on a Copilot that no longer reads it.
+	APIURLEnv = "COPILOT_DEBUG_GITHUB_API_URL"
 )
 
 // APIHosts get the GitHub token, swapped in on egress: the Copilot API
@@ -247,7 +257,7 @@ func (Adapter) Info() harness.Info {
 		},
 		Tokens: []string{Name, ".copilot", "copilot-cli", ConfigEnv, CacheEnv, TokenEnv, vmTokenEnv, "COPILOT_AUTO_UPDATE", "COPILOT_TELEMETRY_DISABLED",
 			"COPILOT_SYSTEM_PROXY", "COPILOT_MULTIPLEXER", "COPILOT_API_URL", "COPILOT_PROVIDER_BASE_URL", EnvLoginFile, APIIndividual, apiBusiness, apiEnterprise, apiGeneric,
-			"githubcopilot.com", "copilot_internal", TokenFile, KeyFile, VMToken, GuestCache, "copilotUrl", GHHostEnv, GHHost},
+			"githubcopilot.com", "copilot_internal", TokenFile, KeyFile, VMToken, GuestCache, "copilotUrl", GHHostEnv, GHHost, APIURLEnv},
 	}
 }
 
@@ -301,8 +311,9 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 
 // vmAuth: in a VM smolvm sets the whole Authorization header on requests
 // to the Copilot API, from a file creds writes (Credential.Header), and
-// Copilot holds a fake token. api.github.com stays closed, so the token
-// never goes there; Copilot is told its API endpoint instead (render.go).
+// Copilot holds a fake token. api.github.com stays closed; what
+// Copilot reads there about the account the daemon answers
+// (GuestAnswers), and it's told its API endpoint (render.go).
 func vmAuth(in harness.Input, c *harness.Config) {
 	var cr harness.Credential
 	switch c.AuthMode {
@@ -318,9 +329,11 @@ func vmAuth(in harness.Input, c *harness.Config) {
 	}
 	cr.Env, cr.Binding, cr.Hosts = vmTokenEnv, "copilot", APIHosts
 	cr.Header, cr.HeaderFormat = "Authorization", "Bearer %s"
-	cr.InVM = "nothing secret: " + TokenEnv + " is a fake; smolvm sets the Authorization header with the token on requests to " + strings.Join(APIHosts, ", ") + " (api.github.com is closed)"
+	cr.InVM = "nothing secret: " + TokenEnv + " is a fake; smolvm sets the Authorization header with the token on requests to " + strings.Join(APIHosts, ", ") +
+		"; api.github.com is closed, and the daemon answers what Copilot reads there about the account"
+	cr.Answered = true
 	c.Credentials = []harness.Credential{cr}
-	c.Env = append(c.Env, TokenEnv+"="+VMToken)
+	c.Env = append(c.Env, TokenEnv+"="+VMToken, APIURLEnv+"="+harness.GuestAnswerURL)
 	c.Egress = APIHosts
 }
 
@@ -440,8 +453,8 @@ func render(in harness.Input, cfg, mode string) ([]harness.File, error) {
 		purpose += ", model " + in.Model
 	}
 	if in.Isolation == harness.IsolationVM && mode != harness.AuthLogin {
-		// api.github.com is closed in a VM: Copilot can't ask it for its
-		// endpoint. mesh.yaml's auth.copilot.endpoint names it, or the
+		// A VM's Copilot reaches the Copilot API itself, at the account's
+		// own endpoint. mesh.yaml's auth.copilot.endpoint names it, or the
 		// host's lookup of its login replaces the default at spawn (an
 		// API key has none: the individual plan's, unless it's named).
 		switch {

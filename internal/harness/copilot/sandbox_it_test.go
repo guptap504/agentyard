@@ -2,12 +2,14 @@ package copilot_test
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -80,10 +82,11 @@ func TestITMockServe(t *testing.T) {
 	if addr == "" {
 		t.Skip("only inside a Copilot IT sandbox")
 	}
-	mm, err := mockmodel.Listen(addr, itScript(os.Getenv("AGENTYARD_IT_MOCK_LEAD")))
+	mm, err := mockmodel.Listen("127.0.0.1:0", itScript(os.Getenv("AGENTYARD_IT_MOCK_LEAD")))
 	if err != nil {
 		t.Fatal(err)
 	}
+	go http.ListenAndServe(addr, copilotAPI(mm.URL()))
 	f, err := os.OpenFile(os.Getenv("AGENTYARD_IT_MOCK_LOG"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
@@ -108,18 +111,20 @@ func TestITMockServe(t *testing.T) {
 //
 //   - devcontainer: the whole subscription path, as TestITCopilotHost,
 //     through the container's relay and a real swap proxy to a local front;
-//   - vm: Copilot's own provider (BYOK) pointed at the mock model running
-//     in the VM, since a VM's egress goes to the real Copilot API.
+//   - vm: the same sign-in, through the VM's relay to the daemon's answers
+//     and a fake GitHub here; the Copilot API is the mock running in the
+//     VM, since a VM's egress goes to the real one.
 //
 // Each checks start → ready, a typed prompt → working → idle with the
 // brief in the model's request, an a2a call, and a held a2a_send_task.
 // AGENTYARD_IT=1, AGENTYARD_IT_EXE (agentyard for this machine), rex,
-// and smolvm or docker with the devcontainer CLI (AGENTYARD_IT_NODE and
+// smolvm (on macOS too: AGENTYARD_IT_GUEST_EXE and AGENTYARD_IT_GUEST_MOCK
+// are then agentyard and this test binary for Linux) or docker with the devcontainer CLI (AGENTYARD_IT_NODE and
 // AGENTYARD_IT_DEVCONTAINER) are needed. It removes what it made.
 func TestITCopilotSandbox(t *testing.T) {
 	iso := os.Getenv("AGENTYARD_IT_COPILOT_ISO")
 	exe := os.Getenv("AGENTYARD_IT_EXE")
-	if os.Getenv("AGENTYARD_IT") != "1" || iso == "" || exe == "" || runtime.GOOS != "linux" {
+	if os.Getenv("AGENTYARD_IT") != "1" || iso == "" || exe == "" || runtime.GOOS != "linux" && (iso != spec.IsolationVM || os.Getenv("AGENTYARD_IT_GUEST_EXE") == "") {
 		t.Skip("AGENTYARD_IT=1, AGENTYARD_IT_COPILOT_ISO (vm, devcontainer or gvisor) and AGENTYARD_IT_EXE run it, on Linux")
 	}
 	if _, err := exec.LookPath("rex"); err != nil {
@@ -142,9 +147,9 @@ func TestITCopilotSandbox(t *testing.T) {
 	os.MkdirAll(ws2, 0o755)
 	guest := filepath.Join(home, "guest")
 	os.MkdirAll(guest, 0o755)
-	copyFile(t, exe, filepath.Join(guest, "agentyard"))
 	self, _ := os.Executable()
-	copyFile(t, self, filepath.Join(guest, "copilot-mock"))
+	copyFile(t, cmp.Or(os.Getenv("AGENTYARD_IT_GUEST_EXE"), exe), filepath.Join(guest, "agentyard"))
+	copyFile(t, cmp.Or(os.Getenv("AGENTYARD_IT_GUEST_MOCK"), self), filepath.Join(guest, "copilot-mock"))
 
 	fr := newFront(t, "http://127.0.0.1:9") // the swap proxy's isolations: replaced below
 	var mm *mockmodel.Server
@@ -171,7 +176,7 @@ func TestITCopilotSandbox(t *testing.T) {
 	}
 
 	mesh, err := config.ParseMesh("mesh.yaml", []byte(fmt.Sprintf(`projects:
-  %s: { path: %s, harness: copilot, isolation: %s, permissions: skip, model: claude-sonnet-4.6, auth: { copilot: { mode: reuse } } }
+  %s: { path: %s, harness: copilot, isolation: %s, memory: 2048, permissions: skip, model: claude-sonnet-4.6, auth: { copilot: { mode: reuse } } }
   %s: { path: %s, isolation: none, approval_required: true }
 peers:
   %s: [%s]
@@ -206,12 +211,14 @@ peers:
 			}
 		}),
 	}
+	var b *broker.Broker
 	var sandboxSh func(script string) ([]byte, error) // a script in the sandbox, as its root
 	switch iso {
 	case spec.IsolationVM:
 		vm := smolvm.New(home)
 		t.Cleanup(func() { vm.Delete(context.Background(), s.VMName()) })
-		cfg.VM, cfg.Templates = vm, &template.Builder{VM: vm}
+		answers := daemon.NewGuestAnswers(ctx, slog.New(slog.NewTextHandler(t.Output(), nil)), fr.client, func(vm string) (string, string, bool) { return b.AnsweredCredential(vm) })
+		cfg.VM, cfg.Templates = &smolvm.Ports{CLI: vm, Ctx: ctx, Answers: answers}, &template.Builder{VM: vm}
 		cfg.Harness = &render.Renderer{VM: vm, Home: home, Creds: proj}
 		cfg.LaunchArgv = withMock(lead)
 	case spec.IsolationContainer:
@@ -251,7 +258,7 @@ peers:
 	default:
 		t.Fatalf("AGENTYARD_IT_COPILOT_ISO=%s: vm, devcontainer or gvisor", iso)
 	}
-	b, err := broker.New(cfg)
+	b, err = broker.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +300,9 @@ peers:
 	scenario(t, b, rd, name, lead, 20*time.Second, requests, func() string { return fr.log() })
 
 	if iso != spec.IsolationVM {
-		fr.check(t, "")
+		if !fr.saw(copilot.GitHubAPI, "/copilot_internal/user") {
+			t.Errorf("no sign-in reached GitHub:\n%s", fr.log())
+		}
 		// Nothing in the sandbox holds the token: only the placeholder.
 		out, err := sandboxSh(`grep -rlas ` + fakeReal + ` /state /home /etc /tmp /run 2>/dev/null | wc -l; for f in /proc/[0-9]*/environ; do tr '\0' '\n' < "$f"; done 2>/dev/null | grep -c '^` + copilot.TokenEnv + `=gho_smph'`)
 		t.Logf("token in sandbox files / placeholder envs: %s", strings.Fields(string(out)))
@@ -348,8 +357,22 @@ peers:
 		}
 	}
 	if iso == spec.IsolationVM {
-		vm := cfg.VM.(*smolvm.CLI)
-		out, err := vm.Output(ctx, s.VMName(), smolvm.ExecOpts{User: "root"}, []string{"sh", "-c",
+		// It signed in with GitHub (the fake one), through the daemon.
+		if !fr.saw(copilot.GitHubAPI, "/copilot_internal/user") {
+			t.Errorf("no sign-in reached GitHub:\n%s", fr.log())
+		}
+		vm := cfg.VM.(*smolvm.Ports)
+		ds, err := vm.Denials(ctx, s.VMName())
+		if err != nil {
+			t.Error(err)
+		}
+		for _, d := range ds {
+			t.Logf("refused by the VM's egress policy: %s %s", d.Operation, d.Dest)
+			if strings.HasPrefix(d.Dest, copilot.GitHubAPI) {
+				t.Errorf("Copilot asked %s itself", d.Dest)
+			}
+		}
+		out, err := vm.CLI.Output(ctx, s.VMName(), smolvm.ExecOpts{User: "root"}, []string{"sh", "-c",
 			`grep -rlas ` + fakeReal + ` /state /home /etc /tmp /run 2>/dev/null | wc -l; for f in /proc/[0-9]*/environ; do tr '\0' '\n' < "$f"; done 2>/dev/null | grep -c '^` + copilot.TokenEnv + `=` + copilot.VMToken + `'`})
 		t.Logf("token in guest files / fake token envs: %s", strings.Fields(string(out)))
 		if f := strings.Fields(string(out)); err != nil || len(f) != 2 || f[0] != "0" || f[1] == "0" {
@@ -358,8 +381,8 @@ peers:
 	}
 }
 
-// withMock starts the mock model in the VM before Copilot and points
-// Copilot's own provider at it (no GitHub at all).
+// withMock starts the mock Copilot API in the VM before Copilot, and points
+// Copilot at it as its account's endpoint. Its sign-in is untouched.
 func withMock(lead string) func([]string) []string {
 	return func(argv []string) []string {
 		i := slices.Index(argv, "copilot")
@@ -368,7 +391,7 @@ func withMock(lead string) func([]string) []string {
 		}
 		sh := `(AGENTYARD_IT_MOCK_SERVE=127.0.0.1:18089 AGENTYARD_IT_MOCK_LOG=/state/mock.jsonl AGENTYARD_IT_MOCK_LEAD=` + lead +
 			` nohup /opt/agentyard/copilot-mock -test.run '^TestITMockServe$' -test.timeout 0 >>/state/mock.out 2>&1 &); sleep 0.5; ` +
-			`COPILOT_PROVIDER_BASE_URL=http://127.0.0.1:18089/v1 COPILOT_PROVIDER_API_KEY=it-not-a-key COPILOT_OFFLINE=true exec "$0" "$@"`
+			`sed -i 's#"copilotUrl": *"[^"]*"#"copilotUrl": "http://127.0.0.1:18089"#' /state/copilot/settings.json; exec "$0" "$@"`
 		return append(append(slices.Clone(argv[:i]), "sh", "-c", sh), argv[i:]...)
 	}
 }

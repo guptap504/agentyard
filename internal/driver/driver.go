@@ -70,6 +70,14 @@ type SandboxPorts interface {
 	DialPort(ctx context.Context, vm string, port int) (net.Conn, error)
 }
 
+// RelayWaiter is a VM driver whose relay a harness may need from its first
+// request (harness.Auth.GuestAnswers).
+type RelayWaiter interface {
+	// WaitRelay returns once the running sandbox's relay is up, at once if
+	// its harness doesn't need it.
+	WaitRelay(ctx context.Context, name string) error
+}
+
 // RootExec is a VM that runs the broker's own commands as root
 // (smolvm's): a staged worker workspace's chown.
 type RootExec interface {

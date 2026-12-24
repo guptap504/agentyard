@@ -334,6 +334,9 @@ type Credential struct {
 	// Warn is what the start warns about this binding: in a VM, that
 	// smolvm can't keep it to Paths.
 	Warn string `json:"warn,omitempty"`
+	// Answered: the daemon answers the harness's requests on the VM's
+	// loopback with it (harness.Credential.Answered).
+	Answered bool `json:"answered,omitempty"`
 }
 
 // HeaderFile is where a Header credential's header value is kept, beside

@@ -171,6 +171,30 @@ func (b *Broker) OnSandboxPorts(vm string, ports []driver.ListenPort) {
 	}
 }
 
+// AnsweredCredential is the harness of the agent in VM vm, and the file of
+// the credential the daemon answers its requests with
+// (harness.Credential.Answered); ok is false for any other agent's VM.
+func (b *Broker) AnsweredCredential(vm string) (name, file string, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, a := range b.agentList() {
+		if a.spec == nil || a.spec.VMName() != vm || !b.inVM(a.spec) {
+			continue
+		}
+		p, err := spec.PlanSpawn(a.spec, b.planEnv())
+		if err != nil {
+			return "", "", false
+		}
+		for _, c := range p.Credentials {
+			if c.Answered {
+				return a.spec.Harness, c.File, true
+			}
+		}
+		return "", "", false
+	}
+	return "", "", false
+}
+
 // seedTabs reads a session's tabs' ports and programs once (after the
 // daemon started, or a session it now follows): the events say only what
 // changes. Called without the lock.

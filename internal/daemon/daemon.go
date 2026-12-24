@@ -283,11 +283,18 @@ func Run(ctx context.Context, o Options) error {
 	d = &Daemon{macApp: macApp, own: own, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
 	// The one writer of every harness's config (its adapter merges).
 	writer := &render.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Sources: srcs}}
+	// What a VM's harness asks of a host it can't reach (guestanswers.go).
+	answers := NewGuestAnswers(ctx, lg, nil, func(vm string) (string, string, bool) {
+		if d.Broker == nil {
+			return "", "", false
+		}
+		return d.Broker.AnsweredCredential(vm)
+	})
 	bcfg := broker.Config{
 		Dir: o.Dir, Mesh: mesh, TZ: o.TZ, Options: o.Broker,
 		// Each running VM gets a ports relay (what listens in it, and
 		// forwards into it).
-		VM: &smolvm.Ports{CLI: vm, Log: lg, Ctx: ctx}, Rex: rexDrv, Templates: &template.Builder{VM: vm, Disk: check},
+		VM: &smolvm.Ports{CLI: vm, Log: lg, Ctx: ctx, Answers: answers}, Rex: rexDrv, Templates: &template.Builder{VM: vm, Disk: check},
 		// rex: vm: each such agent's own Rex server, in its VM.
 		VMRex:   func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
 		Harness: writer,
@@ -1279,7 +1286,7 @@ func (d *Daemon) swapProxy(context.Context) (hostdrv.Swapper, error) {
 // reach the harness's service.
 func ServeAnswers(p *swapproxy.Proxy, home string, client *http.Client) error {
 	if client == nil {
-		client = &http.Client{Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true}, Timeout: time.Minute}
+		client = directClient()
 	}
 	for _, a := range harness.All() {
 		auth := a.Auth()

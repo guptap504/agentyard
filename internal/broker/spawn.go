@@ -387,6 +387,12 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			hosts := egress(create)
 			rep.Info(progress.StepVM, egressMsg(hosts), map[string]any{"egress": hosts})
 		}
+		if w, ok := vmd.(driver.RelayWaiter); ok {
+			// Its harness asks the daemon through the relay as it starts.
+			if err = w.WaitRelay(ctx, name); err != nil {
+				return
+			}
+		}
 	}
 	if s.RexInVM() {
 		if err = b.connectVMRex(ctx, a, p, rep); err != nil {

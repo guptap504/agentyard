@@ -335,8 +335,13 @@ func shown(a *app.App) app.Pane {
 
 type none struct{}
 
-func (none) View()                   { ui.Column().Focusable() }
-func (none) Focus()                  {}
-func (none) Find()                   {}
-func (none) Close()                  {}
-func (none) SetTheme(kit.TermColors) {}
+func (none) View()           { ui.Column().Focusable() }
+func (none) Focus()          {}
+func (none) SetShown(bool)   {}
+func (none) SetDark(bool)    {}
+func (none) SetSize(float32) {}
+func (none) Find(string)     {}
+func (none) FindNext()       {}
+func (none) FindPrevious()   {}
+func (none) Retry()          {}
+func (none) Close()          {}

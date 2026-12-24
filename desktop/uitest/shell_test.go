@@ -412,6 +412,11 @@ func TestUpdateLineAndNote(t *testing.T) {
 	if r.Sys.UpdateChecks() != 1 {
 		t.Errorf("the updater's window opened %d times", r.Sys.UpdateChecks())
 	}
+	// Installed, with the updater's window closed or behind.
+	r.Sys.InstallUpdate()
+	r.Until("the line", func() bool { return r.HasText("Restart the app to finish updating") })
+	r.Hasnt("is available")
+	r.Shots("sidebar-update-installed")
 }
 
 func TestSettingsAndAwake(t *testing.T) {

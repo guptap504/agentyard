@@ -217,12 +217,18 @@ func (sh *Shell) foot() {
 			line(icon.Coffee, "Keeping this computer awake", why+". The display may still turn off.", func() { a.Settings.Set(true) })
 		}
 	})
-	ui.DynamicOn(func() string { return a.Update.Get().Available }, func(v string) {
+	ui.DynamicOn(func() string {
+		if u := a.Update.Get(); !u.Installed {
+			return u.Available
+		}
+		return ""
+	}, func(v string) {
 		if v != "" {
 			line(icon.Update, "agentyard "+v+" is available", "See what's new and install it", a.Core.CheckForUpdates)
 		}
 	})
-	ui.DynamicOn(func() bool { return a.Snap.Get().Relaunch }, func(on bool) {
+	// The updater's window, which offers it too, may be closed or behind.
+	ui.DynamicOn(func() bool { return a.Snap.Get().Relaunch || a.Update.Get().Installed }, func(on bool) {
 		if on {
 			line(icon.RotateCw, "Restart the app to finish updating", "Agents keep running", func() {
 				if a.MayQuit(a.Sys.Relaunch) {

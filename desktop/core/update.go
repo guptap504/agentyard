@@ -121,6 +121,15 @@ func (c *Core) updateInstalled() {
 	c.forceRefresh()
 }
 
+// StartedAgain follows a second start of the app, which only brings this one
+// to the front: a newer AppImage, or a package manager's update, may have put
+// another version in this one's place first. Read off the main thread.
+func (c *Core) StartedAgain() {
+	if b := buildOf(c.opts.CLIPath); b != "" && b != c.opts.CLIBuild {
+		c.updateInstalled()
+	}
+}
+
 // replacedBy is the build of the agentyard command that took the place of
 // this app's, "" while it's still the app's own.
 func (c *Core) replacedBy() string {

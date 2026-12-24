@@ -68,7 +68,10 @@ func run() error {
 	defer a.Close()
 
 	mygo.Use(native.UpdaterPlugin())
-	mygo.App.OnSecondInstance(func([]string, string) { host.ToFront() })
+	mygo.App.OnSecondInstance(func([]string, string) {
+		host.ToFront()
+		go c.StartedAgain()
+	})
 	mygo.App.OnNotificationClick(func(id string) { a.Post(func() { a.Go(shell.TargetOf(id)) }) })
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		again := mygo.App.Quit

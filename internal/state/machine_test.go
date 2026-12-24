@@ -38,6 +38,9 @@ func run(steps []step) *Machine {
 	return m
 }
 
+// oscAuth is a harness's own status that asks for a sign-in.
+func oscAuth(at time.Time) Signal { return OSC{State: "blocked", Kind: "auth", At: at} }
+
 var (
 	start   = step{0, hk("SessionStart", `{"source":"startup","session_id":"s1"}`)}
 	prompt  = func(ms int) step { return step{ms, hk("UserPromptSubmit", `{}`)} }
@@ -137,6 +140,10 @@ func TestStateRules(t *testing.T) {
 		{"OSC working without a hook, past window", []step{start, {10, osc("working")}}, 300, Unknown},
 		{"Stop before OSC done, within window", []step{start, {10, osc("working")}, prompt(15), stopped(1000)}, 1005, Idle},
 		{"Stop then OSC done", []step{start, {10, osc("working")}, prompt(15), stopped(1000), {1010, osc("done")}}, 5000, Idle},
+		// Claude 2.1.351 refused with a 401: its status asks for a login 15 ms later
+		{"a refused login is the turn's failure", []step{start, {10, osc("working")}, prompt(15), {1000, hk("StopFailure", `{"error":"authentication_failed"}`)}, {1015, oscAuth}}, 5000, Error},
+		{"a refused login, idle a while: sign in", []step{start, prompt(15), {1000, hk("StopFailure", `{"error":"authentication_failed"}`)}, {1015, oscAuth}, {61000, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 65000, Blocked},
+		{"signed in again", []step{start, prompt(15), {1000, hk("StopFailure", `{"error":"authentication_failed"}`)}, {1015, oscAuth}, {61000, hk("Notification", `{"notification_type":"idle_prompt"}`)}, {70000, osc("idle")}}, 75000, Idle},
 		{"Esc on a dialog: no hook, OSC idle", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}, {25, osc("blocked")}, {3000, osc("idle")}}, 3300, Idle},
 		{"status error mid-turn with no hook", []step{start, {5, osc("working")}, prompt(10), {3000, osc("error")}}, 9000, Error},
 		{"status error with no prompt hook at all", []step{start, {5, osc("idle")}, {3000, osc("error")}}, 9000, Error},

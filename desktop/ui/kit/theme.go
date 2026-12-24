@@ -176,10 +176,12 @@ var termLight = [21]string{"#ffffff", "#24292f", "#24292f", "#ffffff", "#c8d7f0"
 // machines), size wide. They're drawn for the dark theme; in the light one
 // they're inverted with the hue turned back, so that their orange stays.
 func Art(name string, size float32) ui.Element {
-	return ui.Column().Style(Square(size), s.NoShrink(true)).AccessHidden(true).Children(func() {
+	w, h := art(name, true).Size()
+	fit := s.Of(s.Width(size), s.Height(size*float32(h)/float32(w)))
+	return ui.Column().Style(fit, s.NoShrink(true)).AccessHidden(true).Children(func() {
 		c := ui.Current()
 		ui.DynamicOn(func() bool { return c.Theme().Dark }, func(dark bool) {
-			ui.Image(art(name, dark)).Style(Square(size))
+			ui.Image(art(name, dark)).Style(fit)
 		})
 	})
 }

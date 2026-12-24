@@ -1,0 +1,66 @@
+package home_test
+
+import (
+	"testing"
+
+	"github.com/guptap504/agentyard/desktop/core/coretest"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/uitest"
+	"github.com/guptap504/agentyard/internal/gitguard"
+	"github.com/guptap504/agentyard/internal/ui"
+)
+
+func TestOverview(t *testing.T) {
+	m := coretest.Sample()
+	m.Snap.Warnings = []string{"mesh.yaml: projects.old has no folder"}
+	m.Snap.Git = []gitguard.Warning{{Agent: "web", Summary: "core.fsmonitor set", Fingerprint: "f"}}
+	r := uitest.New(t, uitest.Options{Mesh: m, Width: 1320, Height: 1500})
+	r.Has("5 of 8 running · 3 need you", "Needs you", "blocked: permission prompt", "This computer", "devbox", "Vite and React front end",
+		"Start the resident agents", "Worth knowing", "mesh.yaml: projects.old has no folder", "agentyard git review web", "all shortcuts")
+	r.Hasnt("run without isolation")
+	r.Shots("home")
+	r.Click("Start the resident agents")
+	r.Called("Start")
+	r.Click("api needs you")
+	if v := r.App.View.Peek(); v.Agent != "api" {
+		t.Errorf("went to %+v", v)
+	}
+	r.App.Show(app.View{Kind: app.Home})
+	r.Settle()
+	r.Click("Open web")
+	if v := r.App.View.Peek(); v.Agent != "web" {
+		t.Errorf("went to %+v", v)
+	}
+}
+
+func TestNoProjects(t *testing.T) {
+	m := coretest.Sample()
+	m.Snap.Cards = nil
+	r := uitest.New(t, uitest.Options{Mesh: m, Width: 1320, Height: 1500})
+	r.Has("No projects yet.", "in its own smolvm microvm, with your login reused")
+	r.Shots("home-empty")
+	r.Click("On devbox")
+	if p := r.App.AddProject.Peek(); p == nil || p.Host != "devbox" {
+		t.Errorf("asked to add %+v", p)
+	}
+}
+
+func TestWithoutIsolation(t *testing.T) {
+	m := coretest.Sample()
+	here := m.Machines[""]
+	here.Default = "none"
+	here.Sandboxes = []ui.Sandbox{
+		{ID: "vm", Label: "smolvm microVM", Why: "you can't use /dev/kvm yet", Upgrade: &ui.Upgrade{Command: "sudo usermod -aG kvm $USER", Gives: "microVMs", Relogin: true}},
+		{ID: "gvisor", Label: "gVisor", Why: "it isn't installed", Upgrade: &ui.Upgrade{Command: "sudo install-runsc"}},
+		{ID: "none", Label: "No isolation", Available: true},
+	}
+	m.Machines[""] = here
+	r := uitest.New(t, uitest.Options{Mesh: m, Width: 1320, Height: 1500})
+	r.Has("Agents on this machine run without isolation", "you can't use /dev/kvm yet", "sudo usermod -aG kvm $USER", "Log out and back in", "Or: how to get gVisor")
+	r.Hasnt("sudo install-runsc")
+	r.Click("Or: how to get gVisor")
+	r.Has("sudo install-runsc")
+	r.Shots("home-unisolated")
+	r.Click("Check again")
+	r.Called("Recheck")
+}

@@ -437,3 +437,17 @@ func TestMessageToolsAllowed(t *testing.T) {
 		}
 	}
 }
+
+// StopFailure's inputs as Claude Code 2.1.351 sent them.
+func TestAFailedTurnSaysWhy(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"hook_event_name":"StopFailure","error":"unknown","last_assistant_message":"API Error: 402 Payment required"}`:                 "API Error: 402 Payment required",
+		`{"hook_event_name":"StopFailure","error":"authentication_failed","last_assistant_message":"Login expired · Please run /login"}`: "authentication_failed: Login expired · Please run /login",
+		`{"hook_event_name":"StopFailure","error":"rate_limit"}`:                                                                         "rate_limit",
+	} {
+		_, _, evs := claude.Translate("", json.RawMessage(in))
+		if len(evs) != 1 || evs[0].Error != want {
+			t.Errorf("%s: %+v, want %q", in, evs, want)
+		}
+	}
+}

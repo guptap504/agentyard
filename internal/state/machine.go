@@ -379,6 +379,8 @@ func (m *Machine) StartLate(now time.Time) bool {
 //     that its service refused fires no hook that ends it).
 //     Also → error: the turn's last word is a failed model request and
 //     the status went idle (Codex fires no hook when it gives a turn up).
+//     The other way round, idle hooks after a status that says error: the
+//     last turn's failure, still shown → idle.
 //  9. Any other disagreement → unknown (hold).
 func (m *Machine) State(now time.Time) State {
 	s, _ := m.eval(now)
@@ -456,6 +458,9 @@ func (m *Machine) combine(now time.Time) State {
 			return Error
 		}
 	}
+	if h == Idle && o == Error && !oscNewer {
+		return Idle // Claude's status keeps its last turn's failure, and it's at its prompt again
+	}
 	if m.oscBlocks && o == Blocked && (h == Working || h == Waiting || h == Idle) && !m.hookSince.After(m.oscSince) {
 		return Blocked // agy: a dialog fires no hook, so its status is the only word
 	}
@@ -501,7 +506,7 @@ func (m *Machine) StableIdle(now time.Time) bool {
 	if m.hook != Idle && !(!m.seenHook && m.osc == Idle) {
 		return false
 	}
-	if m.osc != "" && m.osc != Idle {
+	if m.osc != "" && m.osc != Idle && m.osc != Error { // an error it has got over (State)
 		return false
 	}
 	last := m.lastChange()

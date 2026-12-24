@@ -135,6 +135,19 @@ type hookInput struct {
 	Prompt           string            `json:"prompt"`
 	ToolName         string            `json:"tool_name"`
 	Error            string            `json:"error"`
+	LastMessage      string            `json:"last_assistant_message"`
+}
+
+// failure is why a turn failed: Claude's kind of error (which is "unknown"
+// for many: a 402) and what its window says of it.
+func (in hookInput) failure() string {
+	switch {
+	case in.LastMessage == "":
+		return in.Error
+	case in.Error == "" || in.Error == "unknown":
+		return in.LastMessage
+	}
+	return in.Error + ": " + in.LastMessage
 }
 
 // Translate is the P3 event map for Claude Code 2.1.351 (spike P3, "Event
@@ -184,7 +197,7 @@ func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []ha
 	case "Interrupt":
 		ev.Kind = harness.Interrupted // Esc, Ctrl-C, deny and Esc at a dialog fire this, never Stop
 	case "StopFailure":
-		ev.Kind, ev.Error = harness.Error, in.Error
+		ev.Kind, ev.Error = harness.Error, in.failure()
 	case "PreCompact", "PostCompact":
 		ev.Kind, ev.Manual, ev.Done = harness.Compact, in.Trigger == "manual", event == "PostCompact"
 	case "SessionEnd":

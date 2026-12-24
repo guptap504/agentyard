@@ -152,3 +152,12 @@ func TestToastsLeaveSend(t *testing.T) {
 		r.Has("lead → docs: accept this task?")
 	}
 }
+
+// A state a newer daemon has, wider than its place.
+func TestLongStateInTheHeader(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Width: 900, Height: 460, TitleBar: uitest.WindowsBar})
+	r.Go("web")
+	r.Daemon.SetState("web", "of a newer version", "")
+	r.Refresh()
+	clean(t, r, "the agent")
+}

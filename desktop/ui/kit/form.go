@@ -161,12 +161,12 @@ func Select(v *ui.Signal[string], label string, opts func() []Option) ui.Element
 				if o.Icon != nil {
 					ui.Icon(o.Icon).Style(I16, Muted)
 				}
-				ui.Text(o.Label).Style(One, s.NoShrink(true))
+				ui.Text(o.Label).Style(One).TooltipTruncated()
 				d := ""
 				if o.Value == "" { // the unset choice says what it stands for
 					d = o.Detail
 				}
-				ui.Text(d).Style(One, Grow, Small)
+				ui.Text(d).Style(One, Grow, Small, s.Shrink(16)) // before the label does
 			}
 		})
 		ui.Icon(icon.ChevronsUpDown).Style(I14, Muted)

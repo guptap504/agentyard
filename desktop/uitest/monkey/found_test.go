@@ -44,6 +44,9 @@ func TestHeadersFitNarrowWindows(t *testing.T) {
 		r := rig(t, width, 460, func(m *coretest.Mesh) { *m = *meshes["many"](); m.Snap.Tasks = nil })
 		r.Click("Activity")
 		clean(t, r, "Activity")
+		r.Click("Agent")
+		r.Click("a-very-long-name-of-forty-characters-100")
+		clean(t, r, "Activity of one")
 		for _, agent := range []string{"web", "infra@devbox", "agent-10", "a-very-long-name-of-forty-characters-100"} {
 			r.Go(agent)
 			clean(t, r, agent)

@@ -705,9 +705,9 @@ func VMExec(vm, tz, workdir string, argv []string) []string {
 	}
 	out = append(out, "--name", vm, "--")
 	if len(argv) == 0 {
-		return append(out, LoginShell...)
+		return sandboxWindow(append(out, LoginShell...))
 	}
-	return append(out, argv...)
+	return sandboxWindow(append(out, argv...))
 }
 
 // smolvmBin is the smolvm an agent's Rex windows run (SetSmolvmBin).

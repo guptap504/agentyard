@@ -48,9 +48,9 @@ func GVisorExec(g *GVisorEnv, name, tz, workdir string, argv []string) []string 
 	out := append(append(RunscGlobal(g), "exec", "--cwd", workdir), guestEnv("--env", tz)...)
 	if len(argv) == 0 {
 		out = append(out, "--env", ReportDir, name)
-		return append(out, LoginShell...)
+		return sandboxWindow(append(out, LoginShell...))
 	}
-	return append(append(out, name), argv...)
+	return sandboxWindow(append(append(out, name), argv...))
 }
 
 // gvisorUnsupported says what a gVisor sandbox can't do yet, "" if it can

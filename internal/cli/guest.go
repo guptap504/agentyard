@@ -34,6 +34,10 @@ var guestUsage = withHarnesses(`Usage (inside an agent VM; the harness runs thes
                                 start a harness (on Windows, any unisolated agent's window): its
                                 variables and folder, with --login-env the environment the
                                 login shell sets up there, then CMD or a shell
+  agentyard guest window -- CMD...
+                                (on the host) a sandboxed agent's Rex window: CMD in a terminal of
+                                its own, its output without the image commands that would have
+                                Rex open files on this machine
   agentyard guest uninstall [--list] [--purge] [--timeout D]
                                 (on the host: Windows' uninstaller and upgrades) stop the app,
                                 every agent, the daemon and agentyard's own Rex server cleanly,
@@ -90,6 +94,8 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		return exitOK
 	case "launch":
 		return runLaunch(args[1:], env)
+	case "window":
+		return runWindow(args[1:], env)
 	case "end":
 		if len(args) != 2 {
 			fmt.Fprint(env.Stderr, guestUsage)

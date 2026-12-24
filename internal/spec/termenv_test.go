@@ -16,6 +16,10 @@ func TestTermEnvEverywhere(t *testing.T) {
 		"gvisor":    GVisorExec(g, "sb", "UTC", "", nil),
 		"container": ContainerExec("docker", "c", "UTC", "", nil),
 	} {
+		// Its output passes the filter on the host, before Rex.
+		if !slices.Equal(argv[:4], []string{HostLauncher, "guest", "window", "--"}) {
+			t.Errorf("%s: %q isn't run through guest window", name, argv)
+		}
 		for _, kv := range TermEnv("UTC") {
 			if !slices.Contains(argv, kv) {
 				t.Errorf("%s: no %s in %q", name, kv, argv)

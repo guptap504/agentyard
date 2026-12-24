@@ -25,12 +25,12 @@ func TestOpenTabRunsInTheLoginShell(t *testing.T) {
 		build bool   // the template is built first (a container's or gVisor's)
 		head  string // what the window's command starts with
 	}{
-		{"vm", func() []option { return nil }, false, "smolvm machine exec -it -u agent"},
+		{"vm", func() []option { return nil }, false, sandboxWindow + "smolvm machine exec -it -u agent"},
 		{"container", func() []option {
 			return []option{withContainers(fake.NewVM(), fake.NewTemplates(), &fake.Harness{}),
 				withMesh(strings.Replace(testMesh, "backend:  { path: $ROOT/backend", "backend:  { isolation: devcontainer, path: $ROOT/backend", 1))}
-		}, true, "/usr/bin/docker exec -it -u agent"},
-		{"gvisor", func() []option { return []option{withGVisor(fake.NewVM(), fake.NewTemplates(), &fake.Harness{}, true)} }, true, "/opt/runsc --root /opt/state --rootless exec"},
+		}, true, sandboxWindow + "/usr/bin/docker exec -it -u agent"},
+		{"gvisor", func() []option { return []option{withGVisor(fake.NewVM(), fake.NewTemplates(), &fake.Harness{}, true)} }, true, sandboxWindow + "/opt/runsc --root /opt/state --rootless exec"},
 		{"host", func() []option { return []option{withHost()} }, false, "sh -c"},
 	}
 	for _, c := range cases {

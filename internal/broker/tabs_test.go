@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -29,9 +30,18 @@ func backendWith(keys string) option {
 	return withMesh(strings.Replace(testMesh, `description: "Go stdlib`, keys+`, description: "Go stdlib`, 1))
 }
 
+// sandboxWindow is what a sandboxed agent's windows start with: the filter
+// their output passes on the host (not on Windows yet).
+var sandboxWindow = func() string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	return "agentyard guest window -- "
+}()
+
 func isVMShell(argv []string, vm string) bool {
 	j := strings.Join(argv, " ")
-	return strings.HasPrefix(j, "smolvm machine exec -it -u agent -w /workspace") && strings.HasSuffix(j, "--name "+vm+" -- "+strings.Join(spec.LoginShell, " "))
+	return strings.HasPrefix(j, sandboxWindow+"smolvm machine exec -it -u agent -w /workspace") && strings.HasSuffix(j, "--name "+vm+" -- "+strings.Join(spec.LoginShell, " "))
 }
 
 // A plain tab a person opens in the agent's session (Rex.app's new tab:
@@ -298,7 +308,7 @@ func TestSpecWindows(t *testing.T) {
 		j := strings.Join(c, " ")
 		// A command runs in the sandbox's login shell, printed first.
 		cmd, shell := strings.Join(spec.LoginCommand([]string{"nvim", "."}), " "), strings.Join(spec.LoginShell, " ")
-		if !strings.HasPrefix(j, "smolvm machine exec -it -u agent -w /workspace") || !(strings.HasSuffix(j, "-- "+cmd) || strings.HasSuffix(j, "-- "+shell)) {
+		if !strings.HasPrefix(j, sandboxWindow+"smolvm machine exec -it -u agent -w /workspace") || !(strings.HasSuffix(j, "-- "+cmd) || strings.HasSuffix(j, "-- "+shell)) {
 			t.Errorf("vm window %q", j)
 		}
 	}

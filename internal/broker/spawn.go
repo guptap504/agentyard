@@ -47,8 +47,8 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 	}
 	if a.m.State(b.clk.Now()) == state.Stopped && !a.spawning {
 		b.startedBy(a)
-		a.relaunch = true
-		a.forgetFailure() // a person asked: try now, whatever failed before
+		a.relaunch, a.exiting = true, false // a /exit is over once it's stopped
+		a.forgetFailure()                   // a person asked: try now, whatever failed before
 		a.vmReset, a.freshTried = false, false
 		a.op, a.rep = op, progress.NewReporter(b.sink(), addr, op, b.clk.Now)
 		b.kick(a)

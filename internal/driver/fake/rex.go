@@ -39,6 +39,9 @@ type Rex struct {
 	OnWrite func(block, data string)
 	// OnLaunch is called after a new agent block starts.
 	OnLaunch func(l Launch)
+	// OnClose is called as CloseBlock closes a block, before it's gone:
+	// what its program does as its terminal goes (a hook, say).
+	OnClose func(block string)
 }
 
 // Launch is one NewSession or NewWindow.
@@ -598,7 +601,11 @@ func (r *Rex) CloseByUser(block string) {
 func (r *Rex) CloseBlock(_ context.Context, _, block string) error {
 	r.mu.Lock()
 	r.closes = append(r.closes, block)
+	onClose := r.OnClose
 	r.mu.Unlock()
+	if onClose != nil {
+		onClose(block)
+	}
 	r.CloseByUser(block)
 	return nil
 }

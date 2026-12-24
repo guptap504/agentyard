@@ -78,7 +78,10 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 		case hn.SessionEnd:
 			a.turn = nil
 			// /exit: a child_exited 0 follows, and it's a stop, not a crash.
-			a.exiting = e.UserExit
+			// Only from the window the agent has: a restart's close of the
+			// old one has the harness say so too (Copilot), and that
+			// window is gone already; its exit would hold every start.
+			a.exiting = e.UserExit && a.block.ID != ""
 		case hn.SessionStart:
 			b.sessionStarted(a, e.Source, p.TTY, at)
 			res.Stdout = b.harnessBrief(a)

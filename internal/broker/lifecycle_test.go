@@ -167,6 +167,29 @@ func TestRestart(t *testing.T) {
 	}
 }
 
+// A restart closes the harness's window, and the harness may say, as the
+// window goes, that its session ended as a user's exit (Copilot does):
+// that SessionEnd is the old window's, and the restart, and any start
+// after it, goes on. It held the agent stopped for good, its task queued.
+func TestRestartLateUserExit(t *testing.T) {
+	h := newHarness(t)
+	working(h)
+	before := len(h.rex.Launches())
+	h.rex.OnClose = func(string) { h.hookAt("backend", "SessionEnd", map[string]any{"reason": "prompt_input_exit"}) }
+	if err := h.b.Restart("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.rex.OnClose = nil
+	h.advance(3 * time.Second)
+	if len(h.rex.Launches()) != before+1 {
+		t.Fatalf("launches %d, want %d: state %s", len(h.rex.Launches()), before+1, h.state("backend"))
+	}
+	l := h.rex.Launches()[len(h.rex.Launches())-1]
+	if !strings.HasPrefix(l.Argv[len(l.Argv)-1], "[a2a · from frontend · task t-1]") {
+		t.Errorf("relaunch = %q", l.Argv)
+	}
+}
+
 func TestDown(t *testing.T) {
 	h := newHarness(t)
 	h.up("frontend")

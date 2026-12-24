@@ -349,3 +349,20 @@ func TestLongAgentInRestore(t *testing.T) {
 	r.Has("Restore unsaved changes?")
 	clean(t, r, "the dialog")
 }
+
+// Find takes what's selected, which in a file needn't be text.
+func TestFindWhatIsNoText(t *testing.T) {
+	dir := t.TempDir()
+	left(dir, "web", "\xed\xa0\x80", "README.md")
+	r := uitest.New(t, uitest.Options{StateDir: dir})
+	r.Settle()
+	r.Click("Restore")
+	r.Settle()
+	r.Advance(time.Second)
+	m, k := selectAll()
+	r.Key(m, k)
+	r.Press(keys.Find)
+	r.Settle()
+	r.Key(0, ui.KeyEscape)
+	r.Settle()
+}

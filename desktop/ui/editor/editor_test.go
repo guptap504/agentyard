@@ -131,7 +131,7 @@ func TestFilesStay(t *testing.T) {
 
 func TestReload(t *testing.T) {
 	r := open(t, uitest.Options{}, "README.md")
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" { // to the end
 		r.Key(ui.Cmd, ui.KeyDown)
 	} else {
 		r.Key(ui.Ctrl, ui.KeyEnd)

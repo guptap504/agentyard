@@ -332,18 +332,21 @@ func TestClipboardKeys(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		mods = ui.Cmd
 	} else {
+		// With nothing selected it's the program's: a key of its own for one
+		// that has the kitty keyboard protocol, and nothing for others, which
+		// it must not interrupt as Ctrl+C.
 		r.tt.Key(mods, ui.KeyC)
-		// A copy that missed its selection mustn't interrupt an agent; a
-		// program that asked to be told such keys is.
 		if got := r.quiet(); got != "" {
 			t.Errorf("Ctrl+Shift+C with nothing selected sent %q", got)
 		}
 		f.program("\x1b[>1u")
+		r.frame()
 		r.tt.Key(mods, ui.KeyC)
 		if got := r.quiet(); got != "\x1b[99;6u" {
-			t.Errorf("Ctrl+Shift+C with nothing selected sent %q in the kitty protocol", got)
+			t.Errorf("Ctrl+Shift+C with the kitty keyboard protocol sent %q", got)
 		}
 		f.program("\x1b[<u")
+		r.frame()
 	}
 	for range 2 { // the word
 		r.tt.Press(ui.Point{X: 20, Y: 12}, 0)

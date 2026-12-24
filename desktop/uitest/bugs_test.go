@@ -145,7 +145,7 @@ func TestPartsBreakAlone(t *testing.T) {
 		"strip":    {func(r *Rig) { r.Go("api") }, "The peers view hit a bug"},
 		"tools":    {func(r *Rig) { r.Go("api") }, "The peers view hit a bug"},
 		"over":     {func(r *Rig) { r.Go("api") }, "The peers view hit a bug"},
-		"foot":     {func(*Rig) {}, "The peers view hit a bug and stopped."},
+		"foot":     {func(*Rig) {}, "The peers view hit a bug"},
 		"settings": {func(r *Rig) { r.App.Settings.Set(true) }, "This section hit a bug and stopped."},
 	}
 	for name, p := range places {
@@ -178,6 +178,9 @@ func TestPartsBreakAlone(t *testing.T) {
 				}
 				if s := b.log(t); strings.Count(s, "\npanic(") != 1 || !strings.Contains(s, "broken at "+where) {
 					t.Errorf("log:\n%s", s)
+				}
+				if how == "draw" {
+					r.Shots("bug-" + name)
 				}
 				r.App.Settings.Set(false)
 				r.App.Palette.Set(true) // the rest works

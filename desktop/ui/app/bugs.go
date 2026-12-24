@@ -233,7 +233,7 @@ func (a *App) fallback(name string, room Room, err error, again func()) {
 	default:
 		box := ui.Row().Role(ui.RoleAlert).Style(kit.Row, s.Gap(4), s.Padding(2, 4, 2, 8), s.Radius(8), s.FontSize(12), s.MinWidth(0), s.Shrink(1), kit.BadLook).Children(func() {
 			ui.Icon(icon.TriangleAlert).Style(kit.I14)
-			ui.Text(name+" hit a bug").Style(kit.One, s.Shrink(1)).Tooltip(crash.Line(value))
+			ui.Text(name+" hit a bug").Style(kit.One, s.Shrink(1)).Tooltip(crash.Line(value) + "\n" + a.where())
 			kit.IconButton(kit.XS, icon.RotateCw, "Try again", "", again)
 			kit.IconButton(kit.XS, icon.Copy, "Copy details", "", copied)
 		})

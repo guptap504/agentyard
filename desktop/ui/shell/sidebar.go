@@ -58,7 +58,7 @@ func (sh *Shell) sidebar(bar ui.Reader[ui.TitleBar]) {
 				sh.item(icon.AddMachine, "Add a machine…", "Set up another machine over ssh, as you there (no root)", func() { a.AddMachine.Set(&app.AddMachine{}) })
 				for _, f := range a.Features {
 					if f.SidebarFoot != nil {
-						a.Part(bugs.Part(f.Name), app.RoomSection, f.SidebarFoot)
+						a.Part(bugs.Part(f.Name), app.RoomLine, f.SidebarFoot)
 					}
 				}
 				a.Part("This part of the sidebar", app.RoomSection, sh.foot)

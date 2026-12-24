@@ -1,0 +1,80 @@
+// Command agentyard-desktop is agentyard's desktop app: every agent in a
+// sidebar, each one's windows as tabs, and the mesh around them.
+//
+// It's a client like the CLI. It drives the daemon through package core, and
+// closing it stops nothing: agents and the daemon run on.
+package main
+
+import (
+	"fmt"
+	"os"
+	"runtime"
+
+	"github.com/egoist/mygo"
+	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/native"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/features"
+	"github.com/guptap504/agentyard/desktop/ui/shell"
+	"github.com/guptap504/agentyard/internal/cli"
+)
+
+// quiet is set by the end-to-end tests' build (e2e.go).
+var quiet bool
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "agentyard:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	mygo.App.SetName("agentyard")
+	mygo.App.SetVersion(cli.Version)
+	// Another folder for the app's own state (window, preferences, the
+	// updater's), for a second copy beside the installed app. The mesh's is
+	// AGENTYARD_HOME.
+	if dir := os.Getenv("AGENTYARD_APP_DIR"); dir != "" {
+		mygo.App.SetPath(mygo.PathUserData, dir)
+	}
+	if !mygo.App.RequestSingleInstanceLock() {
+		return nil // the running one comes to the front
+	}
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return err
+	}
+	host := &shell.Host{Quiet: quiet}
+	c, err := core.NewHost(native.New(host.Window), dir, func() { mygo.App.Quit() })
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	a := app.New(app.Options{Core: c, Terminal: newTerminal, Wake: host.Wake, ToFront: host.ToFront, Quit: func() { mygo.App.Quit() }})
+	a.Features = features.All(a)
+	sh := shell.New(a)
+	defer sh.Close()
+	defer a.Close()
+
+	mygo.Use(native.UpdaterPlugin())
+	mygo.App.OnSecondInstance(func([]string, string) { host.ToFront() })
+	mygo.App.OnNotificationClick(func(id string) { a.Post(func() { a.Go(shell.TargetOf(id)) }) })
+	if runtime.GOOS == "darwin" {
+		// As Mac apps do, it stays without a window: the Dock icon, a
+		// notification and the launcher bring one back. Elsewhere nothing
+		// would show that it still runs.
+		mygo.App.OnWindowAllClosed(func() {})
+		mygo.App.OnActivate(func(visible bool) {
+			if !visible {
+				host.Reopen()
+			}
+		})
+	}
+	mygo.App.WhenReady(func() {
+		host.Ready(a, sh)
+		a.Start()
+		c.Run()
+	})
+	return mygo.App.Run()
+}

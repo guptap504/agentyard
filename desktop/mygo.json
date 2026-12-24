@@ -1,0 +1,30 @@
+{
+  "name": "agentyard",
+  "executable": "agentyard-gui",
+  "identifier": "dev.agentyard.app",
+  "icon": "packaging/icon.png",
+  "copyright": "© 2026 Prashant Gupta",
+  "publisher": "Prashant Gupta",
+  "license": "MIT",
+  "updates": {
+    "publicKey": "9BeKHl4ZhS9SVnuhJpkIJMTTHWqXpLDZn1NttVHAQA4=",
+    "github": "guptap504/agentyard",
+    "changelog": "dist/CHANGELOG.md"
+  },
+  "macos": {
+    "signCommand": "go run ./packaging sign %1",
+    "infoPlist": {
+      "CFBundleGetInfoString": "agentyard: coding agents in their own sandboxes, working together",
+      "LSApplicationCategoryType": "public.app-category.developer-tools"
+    }
+  },
+  "windows": {
+    "installDirName": "app",
+    "installerInclude": "packaging/windows/installer.nsh"
+  },
+  "linux": {
+    "comment": "Coding agents in their own sandboxes, linked across machines",
+    "categories": ["Development"],
+    "formats": ["appimage"]
+  }
+}

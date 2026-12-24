@@ -3,6 +3,7 @@ module github.com/guptap504/agentyard/desktop
 go 1.27.5
 
 require (
+	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v1.0.0-beta.15
 	github.com/guptap504/agentyard v0.0.0
 	golang.org/x/term v0.49.0
@@ -11,6 +12,7 @@ require (
 require (
 	charm.land/lipgloss/v2 v2.1.1 // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
+	github.com/ProtonMail/go-crypto v1.4.1 // indirect
 	github.com/a2aproject/a2a-go/v2 v2.9.0 // indirect
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect
 	github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94 // indirect
@@ -26,7 +28,6 @@ require (
 	github.com/docker/cli v29.7.2+incompatible // indirect
 	github.com/docker/docker-credential-helpers v0.9.3 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/ebitengine/purego v0.11.1 // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/google/go-containerregistry v0.22.1 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
@@ -49,6 +50,7 @@ require (
 	github.com/ulikunitz/xz v0.5.18 // indirect
 	github.com/xo/terminfo v1.0.0 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
+	go.digitalxero.dev/rpm v0.3.4 // indirect
 	go.yaml.in/yaml/v3 v3.0.4 // indirect
 	golang.org/x/crypto v0.57.0 // indirect
 	golang.org/x/image v0.46.0 // indirect
@@ -67,3 +69,5 @@ require (
 replace github.com/guptap504/agentyard => ../
 
 replace github.com/egoist/mygo => ./third_party/mygo
+
+tool github.com/egoist/mygo/cmd/mygo

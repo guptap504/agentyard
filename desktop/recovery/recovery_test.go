@@ -140,7 +140,7 @@ func TestLimits(t *testing.T) {
 		t.Errorf("%d files, told %q", files(t, dir), failed)
 	}
 
-	// Old ones go, those cut off, and the oldest of too many.
+	// Old ones stay, for only the user gives them up; those cut off don't.
 
 	os.WriteFile(s.file(rand.Text()), []byte(`{"agent":"web","pa`), 0o600)
 	os.WriteFile(filepath.Join(dir, "recovery", "."+rand.Text()+".json.tmp-0a1b"), []byte("half"), 0o600)
@@ -148,7 +148,7 @@ func TestLimits(t *testing.T) {
 
 	n := Open(dir)
 	// What was cut off is put aside, not deleted, and told of once.
-	if x := n.Left(); len(x) != 2 || files(t, dir) != 3 || len(n.Damaged) != 1 {
+	if x := n.Left(); len(x) != 3 || files(t, dir) != 4 || x[2].Path != "b" || len(n.Damaged) != 1 {
 		t.Errorf("%d left, %d files, damaged %q", len(x), files(t, dir), n.Damaged)
 	}
 	if b, _ := os.ReadFile(n.Damaged[0]); string(b) != `{"agent":"web","pa` {
@@ -156,7 +156,7 @@ func TestLimits(t *testing.T) {
 	}
 	n = Open(dir)
 	n.Count = 1
-	if x := n.Left(); len(x) != 1 || files(t, dir) != 2 || len(n.Damaged) != 0 {
+	if x := n.Left(); len(x) != 3 || files(t, dir) != 4 || len(n.Damaged) != 0 {
 		t.Errorf("%d left, %d files", len(x), files(t, dir))
 	}
 	if Open("").Left() != nil {

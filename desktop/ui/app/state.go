@@ -58,6 +58,8 @@ type Open struct {
 	Unsaved int           // files open in its editor with unsaved changes
 	bells   map[string]int
 	order   []string // the tabs as the user moved them
+
+	restarting bool // by Restart: another click asks nothing
 }
 
 // Shown is the tab on screen: a Tab's ID.
@@ -69,6 +71,12 @@ func (o Open) Shown() string {
 		return ""
 	}
 	return o.Active
+}
+
+// Named are the tabs that show in the header: all but the page of an agent
+// that isn't running.
+func (o Open) Named() []Tab {
+	return slices.DeleteFunc(o.Tabs(), func(t Tab) bool { return t.ID == "" })
 }
 
 // Info is what's known of a window's tab.
@@ -374,18 +382,21 @@ func (a *App) forget(agent string) {
 
 // Restart restarts an agent and opens its session again if it was open.
 func (a *App) Restart(agent string) {
-	if a.PeekTabs(agent).asking {
+	if o := a.PeekTabs(agent); o.asking || o.restarting {
 		return
 	}
 	a.mayStart(agent, true, func() { a.restart(agent) }, func(err error) { a.Fail("Restarting "+agent, err) })
 }
 
 func (a *App) restart(agent string) {
+	if a.PeekTabs(agent).restarting {
+		return
+	}
 	was := a.PeekTabs(agent).Windows != nil
 	a.forget(agent)
-	a.set(agent, func(o *Open) { o.Opening, o.Error = true, "" })
+	a.set(agent, func(o *Open) { o.Opening, o.restarting, o.Error = true, true, "" })
 	Go(a, func() (struct{}, error) { return struct{}{}, a.Core.Restart(agent) }, func(_ struct{}, err error) {
-		a.set(agent, func(o *Open) { o.Opening = false })
+		a.set(agent, func(o *Open) { o.Opening, o.restarting = false, false })
 		if err != nil {
 			a.Fail("Restarting "+agent, err)
 		} else if was && a.View.Peek() == (View{Agent, agent}) {
@@ -439,11 +450,11 @@ func (a *App) ShowTab(agent string, t Tab) {
 	}
 }
 
-// MoveTab moves an agent's tab to another place.
+// MoveTab moves an agent's tab to another place among the Named ones.
 func (a *App) MoveTab(agent string, from, to int) {
 	a.set(agent, func(o *Open) {
 		var ids []string
-		for _, t := range o.Tabs() {
+		for _, t := range o.Named() {
 			ids = append(ids, t.ID)
 		}
 		if from < 0 || from >= len(ids) || to < 0 || to >= len(ids) {

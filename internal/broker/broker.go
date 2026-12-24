@@ -606,6 +606,12 @@ func (b *Broker) isolationOf(s *spec.Spec) string {
 	return ""
 }
 
+// inVM reports whether s runs in a microVM.
+func (b *Broker) inVM(s *spec.Spec) bool {
+	iso, err := s.IsolationOn(b.planEnv())
+	return err == nil && iso != spec.IsolationNone && iso != spec.IsolationContainer && iso != spec.IsolationGVisor
+}
+
 // inContainer reports whether s runs in a dev container.
 func (b *Broker) inContainer(s *spec.Spec) bool { return b.isolationOf(s) == spec.IsolationContainer }
 

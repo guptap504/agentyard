@@ -532,6 +532,9 @@ func (r *Repo) Stage(ctx context.Context, paths []string) error {
 	if err != nil {
 		return err
 	}
+	if ps, err = r.onDisk(ctx, ps); err != nil {
+		return err
+	}
 	return r.write(ctx, time.Minute, func(ctx context.Context) error {
 		if err := r.refuseFiltered(ctx, ps); err != nil {
 			return err
@@ -571,6 +574,9 @@ func (r *Repo) Unstage(ctx context.Context, paths []string) error {
 	if err != nil {
 		return err
 	}
+	if ps, err = r.onDisk(ctx, ps); err != nil {
+		return err
+	}
 	return r.write(ctx, time.Minute, func(ctx context.Context) error {
 		if _, err := r.git(ctx, nil, "rev-parse", "--verify", "-q", "HEAD"); err != nil {
 			_, err := r.git(ctx, nil, append([]string{"rm", "--cached", "-r", "-q", "--"}, ps...)...)
@@ -586,6 +592,9 @@ func (r *Repo) Unstage(ctx context.Context, paths []string) error {
 func (r *Repo) Discard(ctx context.Context, paths []string) error {
 	ps, err := cleanAll(paths)
 	if err != nil {
+		return err
+	}
+	if ps, err = r.onDisk(ctx, ps); err != nil {
 		return err
 	}
 	return r.write(ctx, time.Minute, func(ctx context.Context) error {

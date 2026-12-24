@@ -67,6 +67,18 @@ func (s *Surface) WebViews() []*WebView {
 	return list
 }
 
+// TakeKeyboard implements platform.KeyboardSurface (agentyard).
+func (s *Surface) TakeKeyboard() bool {
+	had := false
+	for _, v := range s.WebViews() {
+		v.mu.Lock()
+		had = had || v.Focused
+		v.Focused = false
+		v.mu.Unlock()
+	}
+	return had
+}
+
 // Placements counts the PlaceWebViews calls.
 func (s *Surface) Placements() int {
 	s.mu.Lock()

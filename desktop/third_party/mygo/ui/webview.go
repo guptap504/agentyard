@@ -129,6 +129,14 @@ type webHost interface {
 	embedView(h uintptr, gone func()) platform.WebView
 	// placeWebViews shows the web views where the last frame shows them.
 	placeWebViews(list []platform.WebViewPlacement)
+	// takeKeyboard gives the content the keyboard if a web view of the
+	// window has it, and reports whether one had (agentyard).
+	takeKeyboard() bool
+}
+
+func (h *windowHost) takeKeyboard() bool {
+	s, ok := h.conn.Surface.(platform.KeyboardSurface)
+	return ok && s.TakeKeyboard()
 }
 
 func (h *windowHost) webViewOf(v NativeWebView) platform.WebView { return v.SurfaceWebView(h.conn) }
@@ -162,6 +170,10 @@ type webViews struct {
 	// placed is what the window was last told.
 	placed []platform.WebViewPlacement
 	shown  []*webElem
+	// paged is set while a page that has the keyboard moves the focus to
+	// its element, and took once a page let go of the keyboard for
+	// something else (focusMoved, agentyard).
+	paged, took bool
 }
 
 // webElem is an element showing a web view.
@@ -212,7 +224,46 @@ func (e *engine) webs() *webViews {
 	e.on(platform.WebViewPress, w.press)
 	e.on(platform.WebViewKey, w.key)
 	e.on(platform.WebViewTabOut, w.tabOut)
+	e.focusMoved = append(e.focusMoved, w.focusMoved)
 	return w
+}
+
+// focusMoved has the keyboard follow the focus (agentyard): a page that has
+// it lets go when something else takes the focus, as a dialog over it does,
+// and gets it back when the focus comes back to its element. Without this
+// the page went on taking the keys, Escape too. A page that took it by a
+// press or a key has it already (paged). It's posted: the platform's own
+// focus events come at once, and the engine is in the middle of moving it.
+func (w *webViews) focusMoved(_, id nodeID) {
+	e := w.e
+	if id == 0 || w.paged {
+		return
+	}
+	e.host.post(func() {
+		h, ok := e.host.(webHost)
+		if !ok || e.closed || e.focused != id {
+			return
+		}
+		if x := e.ext[id]; x != nil {
+			if we, ok := x.widget.(*webElem); ok {
+				if n := w.native(we); n != nil && w.took {
+					w.took = false
+					n.Focus()
+				}
+				return
+			}
+		}
+		if h.takeKeyboard() {
+			w.took = true
+		}
+	})
+}
+
+// pageFocus moves the focus to the element of a page that has the keyboard.
+func (w *webViews) pageFocus(id nodeID) {
+	w.paged, w.took = true, false
+	w.e.setFocus(id, false)
+	w.paged = false
 }
 
 // show makes the element id show v.
@@ -516,7 +567,7 @@ func (w *webViews) press(ev platform.SurfaceEvent) bool {
 	for id := e.hit(p); id != 0; id = e.n(id).parent {
 		if x := e.ext[id]; x != nil {
 			if _, ok := x.widget.(*webElem); ok {
-				e.setFocus(id, false)
+				w.pageFocus(id)
 				return false
 			}
 		}
@@ -537,7 +588,7 @@ func (w *webViews) key(ev platform.SurfaceEvent) bool {
 		return false // no element shows it now
 	}
 	e := w.e
-	e.setFocus(we.id, false)
+	w.pageFocus(we.id)
 	return e.key(KeyEvent{Key: Key(ev.Key), Code: KeyCode(ev.Code), Mods: Modifiers(ev.Mods), Repeat: ev.Repeat})
 }
 
@@ -549,7 +600,7 @@ func (w *webViews) tabOut(ev platform.SurfaceEvent) bool {
 		return false
 	}
 	e := w.e
-	e.setFocus(we.id, false)
+	w.pageFocus(we.id)
 	e.moveFocus(ev.Mods&platform.ModShift != 0)
 	return false
 }

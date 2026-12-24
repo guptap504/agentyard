@@ -107,7 +107,8 @@ func New(t testing.TB, opts ...Options) *Rig {
 	if o.Before != nil {
 		o.Before(r)
 	}
-	quit := func() { r.Quits++ }
+	// Core quits from a goroutine of its own.
+	quit := func() { r.App.Post(func() { r.Quits++ }) }
 	if r.Core = o.Core; r.Core == nil {
 		r.Core = core.New(core.Options{Backend: r.Daemon, Sessions: r.Daemon, System: r.Sys, CLIPath: "agentyard", CLIBuild: "app", Version: o.Version, StateDir: o.StateDir, Quit: quit})
 	}

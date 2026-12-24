@@ -1,12 +1,19 @@
 name: Release
 
-# A tag v<semver> (v0.2.0) builds every platform and publishes a GitHub
-# Release with a manifest (latest.json) signed by the release key, which
-# the app's self-updater checks.
+# A tag v<semver> (v0.9.0) builds every platform's installer and signed
+# update (desktop/packaging, with MyGo) and publishes them as a GitHub
+# Release, which is a draft until all of it is up. The installed apps read
+# update-<platform>.json of the latest release, and take only what the
+# release key signed.
+#
+# Any other release in this repository, as the terminal's libraries
+# (libghostty-vt-…), must be a pre-release: apps look for updates at
+# releases/latest, which must stay the app's.
 on:
   push:
     tags: ['v*.*.*']
-  # Run by hand, it only builds (a dry run): nothing is signed or published.
+  # Run by hand, it only builds and tests the installers (a dry run): it
+  # reads no key, and signs and publishes nothing.
   workflow_dispatch:
     inputs:
       version:
@@ -16,137 +23,165 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # The tag, or what was typed: only ever read as "$TAG".
+  TAG: ${{ github.event_name == 'push' && github.ref_name || format('v{0}', inputs.version) }}
+
 jobs:
   build:
-    name: Build (${{ matrix.os }}-${{ matrix.arch }})
+    name: Build (${{ matrix.name }})
     strategy:
       fail-fast: true
       matrix:
         include:
-          - { runner: macos-latest, os: darwin, arch: arm64 }
-          - { runner: macos-latest, os: darwin, arch: amd64 }
-          - { runner: ubuntu-latest, os: linux, arch: amd64 }
-          - { runner: ubuntu-24.04-arm, os: linux, arch: arm64 }
-          - { runner: windows-latest, os: windows, arch: amd64 }
+          # hdiutil and codesign need a Mac; the rest builds anywhere.
+          - { runner: macos-latest, name: macos, platforms: 'darwin/arm64,darwin/amd64' }
+          - { runner: ubuntu-latest, name: linux-windows, platforms: 'linux/amd64,linux/arm64,windows/amd64' }
     runs-on: ${{ matrix.runner }}
-    defaults:
-      run:
-        shell: bash
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            gui/go.sum
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: desktop/go.mod
+          cache: false # a release builds from nothing another run left
+
+      - name: Check the version
+        run: cd desktop && go run ./packaging check-version "$TAG"
+
+      # The canvas's web page, the one thing here that Node builds. It goes
+      # before the step with the release key: npm's packages never see it.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: gui/frontend/package-lock.json
 
-      - name: Linux libraries (GTK 4, WebKitGTK 6)
-        if: matrix.os == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
-
-      - name: Frontend
+      - name: Canvas page
         run: |
-          (cd gui && GOBIN="$PWD/.bin" go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 && ./.bin/wails3 generate bindings -clean=true -ts -i)
-          (cd gui/frontend && npm ci --no-audit --no-fund && npm run build)
+          page=desktop/ui/canvas/page
+          if [ ! -f "$page/package.json" ]; then echo "no page yet"; exit 0; fi
+          cd "$page" && npm ci --no-audit --no-fund && npm run build
 
-      - name: Build
+      - name: NSIS (the Windows installer)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y nsis
+
+      - name: Build and sign
+        if: github.event_name == 'push'
         env:
-          VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
-        run: scripts/release-build.sh "${VERSION#v}" ${{ matrix.os }} ${{ matrix.arch }}
+          AGENTYARD_SIGNING_KEY: ${{ secrets.AGENTYARD_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }} # reads the versions before, for deltas
+          PLATFORMS: ${{ matrix.platforms }}
+        run: cd desktop && go run ./packaging build -signed -version "$TAG" -platform "$PLATFORMS"
 
-      # The zip is what the self-updater installs; the installer is for
-      # the first install (a dmg on macOS, an NSIS setup.exe on Windows,
-      # an AppImage on Linux).
-      - name: Installer
+      - name: Build (dry run)
+        if: github.event_name != 'push'
         env:
-          VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
-        run: scripts/release-installer.sh "${VERSION#v}" ${{ matrix.os }} ${{ matrix.arch }}
+          PLATFORMS: ${{ matrix.platforms }}
+        run: cd desktop && go run ./packaging build -version "$TAG" -platform "$PLATFORMS"
 
-      # On this throwaway runner: the setup installs, and the uninstaller
-      # leaves nothing of the app behind, its window's WebView2 data too
-      # (%APPDATA%\agentyard-gui.exe, made here as the app would).
-      - name: Installer round trip
-        if: matrix.os == 'windows'
-        shell: pwsh
-        run: |
-          $setup = Get-Item dist/agentyard-windows-${{ matrix.arch }}-setup.exe
-          Start-Process $setup.FullName -ArgumentList '/S' -Wait
-          $dir = "$env:LOCALAPPDATA\Programs\agentyard"
-          if (-not (Test-Path "$dir\app\agentyard.exe")) { throw "not installed in $dir" }
-          $web = "$env:APPDATA\agentyard-gui.exe"
-          New-Item -ItemType Directory -Force "$web\EBWebView" | Out-Null
-          Set-Content "$web\EBWebView\Local State" '{}'
-          Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
-          # The uninstaller runs on from a copy of itself: wait for it.
-          for ($i = 0; $i -lt 60 -and ((Test-Path $dir) -or (Test-Path $web)); $i++) { Start-Sleep 1 }
-          if (Test-Path $dir) { throw "$dir is left" }
-          if (Test-Path $web) { throw "$web is left" }
-          if (Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\agentyard' -ErrorAction SilentlyContinue) { throw "the Apps entry is left" }
-          "installed and uninstalled cleanly"
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: agentyard-${{ matrix.os }}-${{ matrix.arch }}
-          path: dist/agentyard-${{ matrix.os }}-${{ matrix.arch }}*
+          name: release-${{ matrix.name }}
+          path: desktop/dist/release/*
           if-no-files-found: error
+          compression-level: 0
+
+  # On a throwaway runner: the setup installs over the last Wails version
+  # with a program of it running, again over itself, and uninstalls whole.
+  windows:
+    name: Windows setup
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-linux-windows
+          path: new
+
+      - name: Install, over 0.8.5 too, and uninstall
+        run: |
+          curl -fsSL -o old.exe "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.8.5/agentyard-windows-amd64-setup.exe"
+          powershell -NoProfile -ExecutionPolicy Bypass -File desktop/packaging/windows/test.ps1 -Setup new/agentyard-windows-amd64-setup.exe
+          powershell -NoProfile -ExecutionPolicy Bypass -File desktop/packaging/windows/test.ps1 -Setup new/agentyard-windows-amd64-setup.exe -Old old.exe
 
   publish:
     name: Publish
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, windows]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: go.mod
+          go-version-file: desktop/go.mod
+          cache: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          path: dist
+          path: release
           merge-multiple: true
+
+      # Every platform's files, of this version, signed with the key that
+      # apps check. Writes SHA256SUMS.
+      - name: Check the release
+        run: cd desktop && go run ./packaging check-release "$TAG" ../release
 
       - name: Notes
         run: |
-          prev=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$TAG^" 2>/dev/null || true)
           {
-            echo "## agentyard ${GITHUB_REF_NAME#v}"
+            echo "## agentyard ${TAG#v}"
             echo
             # Hand-written notes for this version (breaking changes, behaviour
             # changes) come first, then every commit since the last tag.
-            if [ -f ".github/release-notes/$GITHUB_REF_NAME.md" ]; then
-              cat ".github/release-notes/$GITHUB_REF_NAME.md"
+            if [ -f ".github/release-notes/$TAG.md" ]; then
+              cat ".github/release-notes/$TAG.md"
               echo
               echo "### Commits"
               echo
             fi
-            if [ -n "$prev" ]; then git log --format='- %s' "$prev..$GITHUB_REF_NAME"; else git log --format='- %s' -30 "$GITHUB_REF_NAME"; fi
-          } > dist/notes.md
+            if [ -n "$prev" ]; then git log --format='- %s' "$prev..$TAG"; else git log --format='- %s' -30 "$TAG"; fi
+          } > notes.md
 
-      - name: Manifest, signed
-        env:
-          AGENTYARD_SIGNING_KEY: ${{ secrets.AGENTYARD_SIGNING_KEY }}
+      # A draft of an earlier try of this tag goes; a published release stays,
+      # and stops this.
+      - name: Draft, with every file
         run: |
-          go run ./tools/release manifest "${GITHUB_REF_NAME#v}" dist/notes.md dist/agentyard-*.zip > dist/latest.json
-          go run ./tools/release sign dist/latest.json
+          case $(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true) in
+          true) gh release delete "$TAG" --yes ;;
+          false) echo "$TAG is published already" >&2; exit 1 ;;
+          esac
+          gh release create "$TAG" --verify-tag --draft --title "agentyard ${TAG#v}" --notes-file notes.md release/*
 
-      - name: Release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Publish
         run: |
-          gh release create "$GITHUB_REF_NAME" --title "agentyard ${GITHUB_REF_NAME#v}" --notes-file dist/notes.md \
-            $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease) \
-            dist/agentyard-*.zip dist/agentyard-*.dmg dist/agentyard-*-setup.exe dist/agentyard-*.AppImage dist/latest.json dist/latest.json.sig
+          want=$(ls release | sort)
+          have=$(gh release view "$TAG" --json assets --jq '.assets[] | select(.state == "uploaded") | .name' | sort)
+          if [ "$want" != "$have" ]; then diff <(echo "$want") <(echo "$have"); exit 1; fi
+          if [[ "$TAG" == *-* ]]; then
+            gh release edit "$TAG" --draft=false --prerelease --latest=false
+          else
+            gh release edit "$TAG" --draft=false --latest
+          fi

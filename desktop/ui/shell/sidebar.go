@@ -224,7 +224,11 @@ func (sh *Shell) foot() {
 	})
 	ui.DynamicOn(func() bool { return a.Snap.Get().Relaunch }, func(on bool) {
 		if on {
-			line(icon.RotateCw, "Restart the app to finish updating", "Agents keep running", a.Sys.Relaunch)
+			line(icon.RotateCw, "Restart the app to finish updating", "Agents keep running", func() {
+				if a.MayQuit(a.Sys.Relaunch) {
+					a.Sys.Relaunch()
+				}
+			})
 		}
 	})
 }

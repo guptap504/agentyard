@@ -503,7 +503,7 @@ func (a *App) savePanes() {
 }
 
 // SetUnsaved is the editor's: how many of an agent's open files have
-// unsaved changes. The tab shows it, and quitting asks.
+// unsaved changes, which the tab shows. (Quitting asks Feature.Unsaved.)
 func (a *App) SetUnsaved(agent string, n int) {
 	if a.PeekTabs(agent).Unsaved != n {
 		a.set(agent, func(o *Open) { o.Unsaved = n })

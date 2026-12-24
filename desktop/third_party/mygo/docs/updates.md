@@ -363,7 +363,9 @@ func checkForUpdates(ctx context.Context) {
   written where `PathUserData` is as `App.Run` starts: an app that moves
   it with `App.SetPath` does so before `Run`, or the file is not found
   there and that version may be offered again. An app without windows,
-  as one of the menu bar's, calls `ConfirmStart` once it is up. The
+  as one of the menu bar's, calls `ConfirmStart` once it is up. An app whose
+  `main` does much before `App.Run` calls `Updater.JudgeStart` (agentyard)
+  first, or a version that fails before `Run` is never undone. The
   previous version waits in `.mygo-previous` in the app's folder, or
   beside the bundle on macOS (`.My App.app.previous`) or the AppImage on
   Linux (`.my-app.AppImage.previous`); the uninstallers

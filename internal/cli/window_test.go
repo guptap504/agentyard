@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"golang.org/x/term"
 )
 
 // startWindow runs `agentyard guest window -- sh -c script` (this test
@@ -44,6 +45,12 @@ func (s *windowOut) wait(t *testing.T, want string) {
 		}
 	}
 	t.Fatalf("no %q in %q", want, s.String())
+}
+
+// probeOutput sets the terminal up for openProbe, and writes to it.
+func probeOutput() func(string) {
+	term.MakeRaw(0)
+	return func(s string) { os.Stdout.WriteString(s) }
 }
 
 func TestWindow(t *testing.T) {

@@ -125,6 +125,13 @@ func (h *Host) open() {
 	w.OnBlur(func() { h.a.Core.SetFront(false) })
 	w.OnHide(front)
 	w.OnMinimize(front)
+	if runtime.GOOS != "darwin" { // closing it quits
+		w.OnClose(func(e *mygo.CloseEvent) {
+			if !e.Quitting && !h.a.MayQuit(mygo.App.Quit) {
+				e.PreventDefault()
+			}
+		})
+	}
 	w.OnClosed(func() {
 		h.win.CompareAndSwap(w, nil)
 		h.a.Core.SetFront(false)

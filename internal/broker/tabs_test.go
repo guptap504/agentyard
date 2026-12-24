@@ -3,7 +3,6 @@ package broker
 import (
 	"context"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -31,13 +30,8 @@ func backendWith(keys string) option {
 }
 
 // sandboxWindow is what a sandboxed agent's windows start with: the filter
-// their output passes on the host (not on Windows yet).
-var sandboxWindow = func() string {
-	if runtime.GOOS == "windows" {
-		return ""
-	}
-	return "agentyard guest window -- "
-}()
+// their output passes on the host.
+const sandboxWindow = "agentyard guest window -- "
 
 func isVMShell(argv []string, vm string) bool {
 	j := strings.Join(argv, " ")

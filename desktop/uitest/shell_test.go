@@ -141,9 +141,26 @@ func TestPanesOpenAsTabs(t *testing.T) {
 	command("Canvas: hide")
 	r.Hasnt("Close Canvas")
 	command("Editor: show")
-	r.Has("The files of web will be here.", "The git changes of web will be here.")
+	r.Has("Open a file from the folder on the left.", "README.md", "Changes")
 	r.Click("Close Editor")
-	r.Hasnt("The files of web will be here.")
+	r.Hasnt("Open a file from the folder on the left.")
+}
+
+// A tab takes the keyboard as it comes on screen, and never back from where
+// the user puts it next.
+func TestFocusStaysWhereTheUserPutsIt(t *testing.T) {
+	r := New(t)
+	r.Go("web")
+	if !r.Focused("Terminal") {
+		t.Fatal("the terminal didn't get the keyboard")
+	}
+	if err := r.Focus("Peers"); err != nil {
+		t.Fatal(err)
+	}
+	r.Settle()
+	if !r.Focused("Peers") {
+		t.Error("the terminal took the keyboard back")
+	}
 }
 
 // The app's keys come before a terminal's program, on each platform; the
@@ -388,4 +405,17 @@ func TestIdleDrawsNothing(t *testing.T) {
 	if r.Animating() {
 		t.Error("the app draws while nothing happens")
 	}
+}
+
+// The first start after an update says so, and one after an update that
+// didn't start says that it was undone.
+func TestUpdateNote(t *testing.T) {
+	dir := t.TempDir()
+	New(t, Options{StateDir: dir, Version: "1.0.0"}).Hasnt("agentyard is now 1.0.0")
+	r := New(t, Options{StateDir: dir, Version: "1.1.0"})
+	r.Has("agentyard is now 1.1.0", "Updated from 1.0.0.")
+	New(t, Options{StateDir: dir, Version: "1.1.0"}).Hasnt("agentyard is now 1.1.0")
+	r = New(t, Options{StateDir: dir, Version: "1.1.0", Before: func(r *Rig) { r.Sys.Undone = "1.2.0" }})
+	r.Has("agentyard 1.2.0 didn't start", "It was undone: this is 1.1.0 again.")
+	r.Shots("update-undone")
 }

@@ -209,6 +209,18 @@ func (u *UpdaterModule) RolledBack() string { return rolledBackOnce() }
 // calls it once it is up.
 func (u *UpdaterModule) ConfirmStart() { proveStart() }
 
+// JudgeStart (agentyard) judges this start now, as App.Run does: a first
+// start of an update that ended before it proved itself is undone here, and
+// the previous version opened. An app whose main does much before Run calls
+// it first, once its version and its PathUserData are set: a version that
+// fails before Run would never be judged otherwise.
+func (u *UpdaterModule) JudgeStart() {
+	if updatedStart != nil {
+		updatedStart()
+		updatedStart = nil
+	}
+}
+
 // feedSource is the update feed that mygo.config.ts configures, the URL of
 // a manifest or a feed that update.ResolveFeed resolves.
 type feedSource string
@@ -450,7 +462,7 @@ func installUpdate(ctx context.Context, get update.Getter, m update.Manifest, ke
 	unpacked := filepath.Join(work, "app")
 	swap := func(dir, target string) error {
 		prev := previousDir(target)
-		if err := os.RemoveAll(prev); err != nil {
+		if err := clearPrevious(prev, target); err != nil {
 			return err
 		}
 		if err := swapFiles(dir, target, prev); err != nil {

@@ -37,6 +37,7 @@ const methodApproveRepo = "agentyard/approve_repo_spec"
 // nil: none of it).
 type repoOK struct {
 	Layer *config.Layer `json:"layer"`
+	Dir   string        `json:"dir,omitempty"` // the project's folder: another's file is another file
 }
 
 // repoNo is what a repo spec asked for (spec.RepoChange.ID) when the user
@@ -117,7 +118,7 @@ func (b *Broker) holdTo(m *config.Mesh, s *spec.Spec, ok *repoOK) (*spec.Spec, e
 		return s, nil
 	}
 	var l *config.Layer
-	if ok != nil {
+	if ok != nil && (ok.Dir == "" || ok.Dir == s.Path) {
 		l = ok.Layer
 	}
 	hs, err := spec.Hold(m, s, l, b.unisolated(s))
@@ -134,7 +135,7 @@ func (b *Broker) repoStarted(a *agent, s *spec.Spec, ok *repoOK) {
 	user := a.userStart && a.worker == nil
 	a.userStart = false
 	if user && s != nil && s.Hold != nil && a.okRepo == ok { // else it was approved meanwhile
-		a.okRepo = &repoOK{Layer: s.Hold.Now}
+		a.okRepo = &repoOK{Layer: s.Hold.Now, Dir: s.Path}
 	}
 }
 
@@ -223,6 +224,7 @@ func (b *Broker) reviewOf(a *agent, hs *spec.Spec) spec.RepoReview {
 	r := spec.RepoReview{Agent: a.addr, Running: !b.stoppedNow(a, b.clk.Now())}
 	if hs.Hold != nil {
 		r.File, r.Changes, r.TooMuch = specFile(hs), hs.Hold.Changes, spec.TooMuch(hs.Hold.Changes)
+		r.Applies = hs.Hold.Layer
 		r.Refused = a.deniedRepo.covers(spec.AskIDs(r.Changes))
 	}
 	return r
@@ -237,8 +239,8 @@ func (b *Broker) repoNow(addr string) (a *agent, hs *spec.Spec, ok *repoOK, err 
 	if a == nil {
 		return nil, nil, nil, fmt.Errorf("no local agent %s", addr)
 	}
-	if a.worker != nil {
-		return nil, nil, nil, fmt.Errorf("%s is a worker: its project's repo spec is what it runs on", addr)
+	if a.worker != nil { // its project's repo spec is what it runs on
+		return a, &spec.Spec{}, nil, nil
 	}
 	s, err := b.cfg.Resolve(addr)
 	if err != nil {
@@ -294,6 +296,11 @@ func (b *Broker) answerRepo(addr string, allow bool, shown []string, by *Task) (
 		if !r.Changed && len(asks) > 0 {
 			b.Refresh() // what a start would run is another spec now
 			b.publish()
+			b.mu.Lock()
+			if stale, known := a.stale(); known && stale {
+				r.NewVM = a.newVM()
+			}
+			b.mu.Unlock()
 		}
 		return r, nil
 	}
@@ -305,7 +312,7 @@ func (b *Broker) answeredLocked(a *agent, hs *spec.Spec, allow bool, by *Task) {
 		t = nil
 	}
 	if allow {
-		a.okRepo, a.deniedRepo = &repoOK{Layer: hs.Hold.Yes}, nil
+		a.okRepo, a.deniedRepo = &repoOK{Layer: hs.Hold.Yes, Dir: hs.Path}, nil
 		b.audit(audit.Entry{Kind: "repo_spec_approved", Agent: a.addr, Detail: map[string]any{"approved": hs.Held}})
 		b.note(a.addr, progress.OpState, progress.StepState, "you allowed what its "+specFile(hs)+" asks for: "+strings.Join(hs.Held, "; ")+". It applies from its next start or restart", map[string]any{"change": "repo_spec", "approved": hs.Held})
 		if t != nil {

@@ -318,7 +318,9 @@ func (d *Daemon) repoAsk(ctx context.Context, method string, p control.RepoAnswe
 		return d.Broker.RepoReview(addr)
 	case !ok:
 		d.log.Info("the user answers what "+addr+"'s repo spec asks for", "agent", addr, "allow", p.Allow)
-		return d.Broker.AnswerRepo(addr, p.Allow, p.Shown)
+		r, err := d.Broker.AnswerRepo(addr, p.Allow, p.Shown)
+		d.ensureLogins(d.local()) // it may be another harness's now
+		return r, err
 	}
 	p.Agent = name
 	var r spec.RepoReview

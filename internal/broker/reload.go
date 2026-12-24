@@ -212,7 +212,7 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		hs, err := b.holdTo(m, s, oks[addr])
 		if asks := pre[addr]; err == nil && asks != nil && oks[addr] == nil && hs.Hold != nil && covers(asks, spec.AskIDs(hs.Hold.Changes)) {
 			// Approved with an orchestrator's adding it.
-			oks[addr] = &repoOK{Layer: hs.Hold.Yes}
+			oks[addr] = &repoOK{Layer: hs.Hold.Yes, Dir: s.Path}
 			hs, err = b.holdTo(m, s, oks[addr])
 		}
 		return hs, err

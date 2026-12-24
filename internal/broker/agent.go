@@ -372,6 +372,7 @@ func (t *Task) view() wire.Task {
 	return wire.Task{
 		TaskID: t.ID, Status: t.Status, From: t.From, To: t.To, Message: t.Message,
 		Summary: t.Summary, Artifacts: t.Artifact, Error: t.Error, Trace: t.Trace, Hop: t.Hop,
+		RepoAsks: t.Admin != nil && len(t.Admin.Asks) > 0,
 	}
 }
 

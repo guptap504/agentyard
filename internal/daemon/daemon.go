@@ -194,8 +194,7 @@ func Run(ctx context.Context, o Options) error {
 	for _, w := range mesh.Warnings {
 		lg.Warn("mesh.yaml: " + w)
 	}
-	specs, err := spec.ResolveAll(mesh)
-	if err != nil {
+	if _, err := spec.ResolveAll(mesh); err != nil {
 		return err
 	}
 	// smolvm and Rex, as the user: usually done by whatever started us
@@ -495,7 +494,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	d.mu.Unlock()
 	if o.Drivers == nil {
-		d.ensureLogins(specs)
+		d.ensureLogins(d.local())
 	}
 	// Agents that kept running through a restart (the daemon adopts them)
 	// may hold placeholders: the proxy that swaps them in must be up now,

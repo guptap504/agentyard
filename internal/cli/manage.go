@@ -266,6 +266,11 @@ func (b *uiBackend) planAddOn(ctx context.Context, req ui.AddRequest) (ui.AddPla
 	if err := b.manage(ctx, req.Host, managePlanAdd, req, &plan); err != nil {
 		return ui.AddPlan{}, err
 	}
+	if plan.Repo == nil && strings.Contains(plan.Note, config.SpecFileName) {
+		// That agentyard is from before a repo spec was asked about: the new
+		// agent's first start there takes all of it.
+		return ui.AddPlan{}, fmt.Errorf("%s on %s has a %s, and %s's agentyard is too old to say what it asks for before it applies: update it in Machines first", req.Path, req.Host, config.SpecFileName, req.Host)
+	}
 	tok, _ := plan.Opaque.(string)
 	plan.Opaque = remotePlan{Host: req.Host, Token: tok}
 	plan.Request = req

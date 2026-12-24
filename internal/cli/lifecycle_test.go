@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/guptap504/agentyard/internal/checkpoint"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 )
 
@@ -33,6 +35,40 @@ type lifeDaemon struct {
 	// a real Rex server).
 	sessions map[string]string
 	rex      string // the Rex server Info reports ("": unix:///tmp/rx.sock)
+	// asks is what each agent's repo spec asks for (repospec_test.go).
+	asks map[string]*spec.RepoReview
+	next *spec.RepoReview // what the file asks for by the time of the first answer
+}
+
+func (d *lifeDaemon) RepoSpec(_ context.Context, a string) (spec.RepoReview, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if r := d.asks[a]; r != nil {
+		return *r, nil
+	}
+	return spec.RepoReview{Agent: a}, nil
+}
+
+func (d *lifeDaemon) RepoAnswer(_ context.Context, p control.RepoAnswerParams) (spec.RepoReview, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	r := d.asks[p.Agent]
+	if d.next != nil {
+		r, d.next = d.next, nil
+		d.asks[p.Agent] = r
+	}
+	if !slices.Equal(p.Shown, spec.AskIDs(r.Changes)) {
+		out := *r
+		out.Changed = true
+		return out, nil
+	}
+	d.calls = append(d.calls, fmt.Sprintf("answer %s %v", p.Agent, p.Allow))
+	if p.Allow {
+		d.asks[p.Agent] = nil
+	} else {
+		r.Refused = true
+	}
+	return spec.RepoReview{Agent: p.Agent}, nil
 }
 
 func (d *lifeDaemon) Live(ctx context.Context) (map[string]registry.Live, error) {

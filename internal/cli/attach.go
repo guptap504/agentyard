@@ -330,6 +330,9 @@ func (n *attachNav) openShell(ctx context.Context, agent string) (string, error)
 	if !ok {
 		return "", errors.New("this daemon can't open shells; restart it (agentyard down, then agentyard up)")
 	}
+	if err := n.env.checkOlder(ctx, n.src, false, agent); err != nil {
+		return "", err
+	}
 	res, err := sh.Shell(ctx, control.ShellParams{Agent: agent, NoFocus: true})
 	if err != nil {
 		return "", fmt.Errorf("a shell in %s: %w", agent, err)

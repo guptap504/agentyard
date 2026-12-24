@@ -588,6 +588,12 @@ type RepoReview struct {
 	// it was shown, so nothing was approved. The rest is as it is now.
 	Changed bool `json:"changed,omitempty"`
 	Running bool `json:"running,omitempty"` // the agent runs (or starts)
+	// Applies is the repo spec as a start would apply it now (nil: there's
+	// none).
+	Applies *config.Layer `json:"applies,omitempty"`
+	// NewVM, in what an answer gives: why its next restart needs a new VM
+	// ("": it doesn't).
+	NewVM string `json:"new_vm,omitempty"`
 	// Older: that machine's agentyard is older and doesn't say; nothing new
 	// applies there from here.
 	Older bool `json:"older,omitempty"`

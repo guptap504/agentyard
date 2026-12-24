@@ -47,10 +47,10 @@ func Load() error {
 //   - the one among the app's resources (mygo.PathResources), where `mygo
 //     build` and `mygo dev` put it, signed with the app on macOS;
 //   - the one next to the executable;
-//   - the one in the user's cache, where the CLI downloads it
-//     (<cache>/mygo/natives/<sha256>/), which programs that are not
-//     packaged apps, as under `go run` and `go test`, download there when
-//     it is missing, checking its SHA-256.
+//   - the one in the user's cache (<cache>/mygo/natives/<sha256>/), for
+//     programs that are not packaged apps, as under `go run` and `go test`:
+//     agentyard's desktop/term/natives and the CLI put it there.
 //
-// Packaged apps never download it: build them with the CLI.
+// One that is not the manifest's (its SHA-256; on macOS, whatever its
+// signature) is refused, and none is downloaded here (agentyard).
 func LibraryPath() (string, error) { return library.Find(natives) }

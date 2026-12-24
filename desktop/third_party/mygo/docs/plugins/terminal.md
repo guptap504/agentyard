@@ -915,10 +915,10 @@ apps it builds, among their resources, as
 signs it with the app, and a universal app gets both architectures in one
 file.
 
-A program not built by the CLI, as under `go run` and `go test`, downloads
-the library once into the user's cache (`<cache>/mygo/natives/`), where
-the CLI keeps those it downloads, and checks its SHA-256. Packaged apps
-never download it. `terminal.LibraryPath` returns the library a program
+A program not built by the CLI, as under `go run` and `go test`, finds the
+library in the user's cache (`<cache>/mygo/natives/`), where the CLI and
+agentyard's `desktop/term/natives` put it. A library with another SHA-256
+is refused, and programs never download one (agentyard's patch). `terminal.LibraryPath` returns the library a program
 loads, and `$MYGO_GHOSTTY_VT` names another library.
 
 <!-- repository-only:start -->

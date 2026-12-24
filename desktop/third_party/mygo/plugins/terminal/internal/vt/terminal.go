@@ -177,6 +177,15 @@ func NewTerminal(cols, rows int, effects Effects) (*Terminal, error) {
 	t.id = terminals.next
 	terminals.m[t.id] = t
 	terminals.Unlock()
+	t.hook()
+	// Images of the Kitty graphics protocol are refused until SetImageLimit
+	// takes them, so that programs fall back to something else.
+	t.SetImageLimit(0)
+	return t, nil
+}
+
+// hook gives the library the terminal's callbacks.
+func (t *Terminal) hook() {
 	t.setValue(optUserdata, t.id)
 	t.setValue(optWritePTY, cbWritePTY)
 	t.setValue(optBell, cbBell)
@@ -190,10 +199,6 @@ func NewTerminal(cols, rows int, effects Effects) (*Terminal, error) {
 	t.setValue(optDeviceAttributes, cbDeviceAttributes)
 	t.setValue(optDesktopNotification, cbDesktopNotification)
 	t.setValue(optProgressReport, cbProgressReport)
-	// Images of the Kitty graphics protocol are refused until SetImageLimit
-	// takes them, so that programs fall back to something else.
-	t.SetImageLimit(0)
-	return t, nil
 }
 
 // set sets an option to a pointer to its value. The pointer is converted

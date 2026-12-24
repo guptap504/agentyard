@@ -321,8 +321,12 @@ type view struct {
 	shapeKey []byte
 	// images are the placements of images that show, and bitmaps their
 	// images' (readImages).
-	images  []shownImage
-	bitmaps map[uint32]*cachedImage
+	images []shownImage
+	// newBitmap tells that the last refresh made an image's bitmap anew;
+	// animTimer is when an animation's next frame is due.
+	newBitmap bool
+	animTimer func()
+	bitmaps   map[uint32]*cachedImage
 	// virtual are the virtual placements, by their images' ids, which
 	// placeholder cells show.
 	virtual map[uint32][]virtualImage
@@ -470,7 +474,7 @@ func (v *view) resetPointer() {
 
 // stopTimers stops what the view waits on.
 func (v *view) stopTimers() {
-	for _, stop := range []*func(){&v.blinkTimer, &v.holdTimer, &v.tickTimer, &v.searchTimer} {
+	for _, stop := range []*func(){&v.blinkTimer, &v.holdTimer, &v.tickTimer, &v.searchTimer, &v.animTimer} {
 		if *stop != nil {
 			(*stop)()
 			*stop = nil
@@ -742,6 +746,12 @@ func (v *view) update(now time.Time, all bool) {
 	}
 	held := t.held
 	if !held {
+		ms := uint64(now.UnixMilli())
+		if next, playing := t.term.TickAnimations(ms); playing {
+			v.after(&v.animTimer, time.Duration(max(int64(next)-int64(ms), 8))*time.Millisecond)
+		} else {
+			v.cancel(&v.animTimer)
+		}
 		t.stateForUpdate().BeginUpdate(t.term)
 	}
 	v.scrollbar = t.term.Scrollbar()
@@ -750,7 +760,7 @@ func (v *view) update(now time.Time, all bool) {
 	oldMatches := append(v.shownMatches[:0], v.matches...)
 	v.matches, v.matchBuf = t.viewportMatches(v.matches, v.matchBuf, tc, tr)
 	if !held {
-		v.readImages(t.term)
+		v.readImages(t.term, t.rs)
 	}
 	reportSelection := !held && t.opts.OnSelectionChange != nil
 	above := v.pull > 0 && v.beginAbove(t.term)
@@ -884,7 +894,7 @@ func (v *view) update(now time.Time, all bool) {
 		v.shownHover = v.hoverSpans
 	}
 	if nv := len(v.virtual); !slices.Equal(v.shownImages, v.images) || nv > 0 || v.shownVirtual > 0 {
-		if !slices.Equal(v.shownImages, v.images) || nv != v.shownVirtual || nv > 0 && v.moved != nil {
+		if !slices.Equal(v.shownImages, v.images) || nv != v.shownVirtual || nv > 0 && (v.moved != nil || v.newBitmap) {
 			for y := range v.lines {
 				repaint(y)
 			}

@@ -1,21 +1,17 @@
 // Package library finds libghostty-vt for the terminal plugin: next to
-// the app, in the user's cache, or downloaded there, as mygo-plugin.json
-// names it.
+// the app or in the user's cache, as mygo-plugin.json names it.
 package library
 
 import (
-	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
-	fetch "github.com/egoist/mygo/internal/download"
 )
 
 // nativeLibraries is the format of mygo-plugin.json.
@@ -30,6 +26,8 @@ type nativeFile struct {
 	Name   string `json:"name"`
 	URL    string `json:"url"`
 	SHA256 string `json:"sha256"`
+	// Unsigned is a macOS library's Unsigned hash.
+	Unsigned string `json:"unsigned"`
 }
 
 // library returns the build of libghostty-vt for this platform that the
@@ -52,65 +50,63 @@ func library(manifest []byte) (nativeFile, error) {
 // the first of:
 //
 //   - the file $MYGO_GHOSTTY_VT names;
-//   - the one among the app's resources (mygo.PathResources), where `mygo
-//     build` and `mygo dev` put it, signed with the app on macOS;
+//   - the one among the app's resources (mygo.PathResources);
 //   - the one next to the executable;
-//   - the one in the user's cache, where the CLI downloads it
-//     (<cache>/mygo/natives/<sha256>/), which programs that are not
-//     packaged apps, as under `go run` and `go test`, download there when
-//     it is missing, checking its SHA-256.
+//   - the one in the user's cache (<cache>/mygo/natives/<sha256>/), where
+//     agentyard's desktop/term/natives and `mygo build` put it, for
+//     programs that are not packaged apps.
 //
-// Packaged apps never download it: build them with the CLI.
+// Wherever it is, a file that is not the manifest's is refused, and nothing
+// is downloaded here (agentyard).
 func Find(manifest []byte) (string, error) {
-	if p := os.Getenv("MYGO_GHOSTTY_VT"); p != "" {
-		return p, nil
-	}
 	f, err := library(manifest)
 	if err != nil {
 		return "", err
 	}
-	if runtime.GOOS == "android" {
-		// On Android, native libraries are packaged into jniLibs/<abi>/ and
-		// resolved directly by soname through the dynamic linker.
-		return f.Name, nil
+	if p := os.Getenv("MYGO_GHOSTTY_VT"); p != "" {
+		return p, check(p, f)
 	}
 	var dirs []string
 	if dir, err := mygo.App.Path(mygo.PathResources); err == nil {
 		dirs = append(dirs, dir)
 	}
 	if exe, err := os.Executable(); err == nil {
-		exeDir := filepath.Dir(exe)
-		if runtime.GOOS == "ios" {
-			// App Store builds ship dynamic libraries wrapped as .framework
-			// bundles inside Frameworks/ (e.g. Frameworks/libghostty-vt.framework/libghostty-vt).
-			stem := strings.TrimSuffix(f.Name, ".dylib")
-			fwBin := filepath.Join(exeDir, "Frameworks", stem+".framework", stem)
-			if _, err := os.Stat(fwBin); err == nil {
-				return fwBin, nil
-			}
-		}
-		dirs = append(dirs, exeDir)
+		dirs = append(dirs, filepath.Dir(exe))
 	}
-	cached, err := cachePath(f)
-	if err == nil {
-		dirs = append(dirs, filepath.Dir(cached))
+	packaged := mygo.App.IsPackaged()
+	if !packaged {
+		if cached, err := cachePath(f); err == nil {
+			dirs = append(dirs, filepath.Dir(cached))
+		}
 	}
 	for _, dir := range dirs {
 		p := filepath.Join(dir, f.Name)
 		if _, err := os.Stat(p); err == nil {
-			return p, nil
+			return p, check(p, f)
 		}
 	}
-	if mygo.App.IsPackaged() {
-		return "", fmt.Errorf("terminal: %s is missing from the app: build it with mygo build", f.Name)
+	if packaged {
+		return "", fmt.Errorf("terminal: %s is missing from the app", f.Name)
 	}
-	if cached == "" {
-		return "", err
+	return "", fmt.Errorf("terminal: no %s: in agentyard's desktop folder, run go run ./term/natives", f.Name)
+}
+
+// check reports how the library at path is not f. macOS's may carry another
+// signature, which signing an app gives it.
+func check(path string, f nativeFile) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("terminal: %w", err)
 	}
-	if err := download(f, cached); err != nil {
-		return "", err
+	if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) == f.SHA256 {
+		return nil
 	}
-	return cached, nil
+	if f.Unsigned != "" {
+		if sum, err := Unsigned(b, runtime.GOARCH); err == nil && sum == f.Unsigned {
+			return nil
+		}
+	}
+	return fmt.Errorf("terminal: %s is not the library this app was built with: refused", path)
 }
 
 // cachePath returns where the CLI and this package keep a downloaded
@@ -121,19 +117,4 @@ func cachePath(f nativeFile) (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, "mygo", "natives", f.SHA256, f.Name), nil
-}
-
-// download downloads f to path, checking its SHA-256, once among the
-// processes that need it at the same time.
-func download(f nativeFile, path string) error {
-	if f.URL == "" || f.SHA256 == "" {
-		return fmt.Errorf("terminal: no download of %s for %s/%s", f.Name, runtime.GOOS, runtime.GOARCH)
-	}
-	log.Printf("terminal: downloading %s into %s", f.URL, filepath.Dir(path))
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	if err := fetch.Cached(ctx, fetch.File{URL: f.URL, SHA256: f.SHA256}, path); err != nil {
-		return fmt.Errorf("terminal: downloading %s: %w", f.Name, err)
-	}
-	return nil
 }

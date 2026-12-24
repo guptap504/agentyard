@@ -163,6 +163,16 @@ var symbols = []struct {
 	{"ghostty_search_feed", &fnSearchFeed},
 	{"ghostty_search_tick", &fnSearchTick},
 	{"ghostty_terminal_point_from_grid_ref", &fnPointFromGridRef},
+	// agentyard.go
+	{"ghostty_kitty_graphics_animation_tick", &fnAnimationTick},
+	{"ghostty_render_state_image_iterator_new", &fnImageIterNew},
+	{"ghostty_render_state_image_iterator_free", &fnImageIterFree},
+	{"ghostty_render_state_image_iterator_next", &fnImageIterNext},
+	{"ghostty_render_state_image_get", &fnImageIterGet},
+	{"ghostty_snapshot_decoder_new_buf", &fnSnapshotNewBuf},
+	{"ghostty_snapshot_decoder_free", &fnSnapshotFree},
+	{"ghostty_snapshot_decoder_decode", &fnSnapshotDecode},
+	{"ghostty_snapshot_encode_buf", &fnSnapshotEncode},
 }
 
 // Load loads the library at path. Only the first call loads one: later

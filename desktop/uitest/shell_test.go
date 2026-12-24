@@ -138,9 +138,18 @@ func TestPanesOpenAsTabs(t *testing.T) {
 		r.Settle()
 	}
 	command("Canvas: show")
-	r.Has("The canvas of web will be here.")
+	r.Has("Close Canvas")
 	command("Canvas: hide")
-	r.Hasnt("The canvas of web will be here.")
+	r.Hasnt("Close Canvas")
+
+	// A middle click closes a tab, as in a browser.
+	command("Canvas: show")
+	tab := rect(t, r, "Close Canvas")
+	at := ui.Point{X: tab.X - 12, Y: tab.Y + tab.H/2}
+	r.PressButton(at, 2, 1)
+	r.ReleaseButton(at, 2)
+	r.Settle()
+	r.Hasnt("Close Canvas")
 	command("Editor: show")
 	r.Has("Open a file from the folder on the left.", "README.md", "Changes")
 	r.Click("Close Editor")
@@ -557,4 +566,13 @@ func TestUpdateNote(t *testing.T) {
 	r = New(t, Options{StateDir: dir, Version: "1.1.0", Before: func(r *Rig) { r.Sys.Undone = "1.2.0" }})
 	r.Has("agentyard 1.2.0 didn't start", "It was undone: this is 1.1.0 again.")
 	r.Shots("update-undone")
+}
+
+func TestAbout(t *testing.T) {
+	r := New(t)
+	shell.About(r.App)
+	r.Settle()
+	if q := r.Sys.Asked(); len(q) != 1 || !strings.Contains(q[0].Detail, "MIT License") {
+		t.Errorf("asked %v", q)
+	}
 }

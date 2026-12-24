@@ -16,6 +16,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/features"
 	"github.com/guptap504/agentyard/desktop/ui/shell"
+	"github.com/guptap504/agentyard/desktop/web"
 	"github.com/guptap504/agentyard/internal/cli"
 )
 
@@ -56,7 +57,11 @@ func run() error {
 		return err
 	}
 	defer c.Close()
-	a := app.New(app.Options{Core: c, Terminal: newTerminal, Wake: host.Wake, ToFront: host.ToFront, Quit: func() { mygo.App.Quit() }})
+	pages, err := web.Maker(host.Window)
+	if err != nil {
+		return err
+	}
+	a := app.New(app.Options{Core: c, Terminal: newTerminal, Web: pages, Wake: host.Wake, ToFront: host.ToFront, Quit: func() { mygo.App.Quit() }})
 	a.Features = features.All(a)
 	sh := shell.New(a)
 	defer sh.Close()

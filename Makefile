@@ -6,7 +6,7 @@
 VERSION ?= $(shell date -u +%Y%m%d)-dev
 LDFLAGS := -X github.com/guptap504/agentyard/internal/cli.Version=$(VERSION)
 
-.PHONY: all host guest linux windows gui desktop desktop-run desktop-down desktop-check test vet it e2e e2e-down clean FORCE
+.PHONY: all host guest linux windows gui desktop desktop-run desktop-down desktop-check canvas canvas-check test vet it e2e e2e-down clean FORCE
 
 all: host guest
 
@@ -52,13 +52,13 @@ ifeq ($(shell uname -s),Darwin)
 endif
 
 # The desktop app on MyGo (desktop/), which will replace gui/: its own Go
-# module, no cgo and no Node. bin/agentyard-desktop finds bin/agentyard beside
-# it. desktop-run runs it on a mesh of its own in DESK_HOME, apart from
+# module, no cgo, and Node (npm) only for the canvas's page (canvas, below).
+# bin/agentyard-desktop finds bin/agentyard beside it. desktop-run runs it on a mesh of its own in DESK_HOME, apart from
 # ~/.agentyard; stop that mesh's daemon with `make desktop-down`.
 # On macOS notifications need the packaged app: until there's one, toasts show.
 DESK_HOME ?= $(HOME)/.cache/agentyard-desktop-dev
 DESK_ENV = AGENTYARD_HOME=$(DESK_HOME)/mesh SMOLVM_DATA_DIR=$(DESK_HOME)/smolvm AGENTYARD_APP_DIR=$(DESK_HOME)/app AGENTYARD_BIN=$(CURDIR)/bin/agentyard
-desktop: host guest
+desktop: host guest canvas
 	cd desktop && CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o ../bin/agentyard-desktop .
 
 desktop-run: desktop
@@ -68,9 +68,22 @@ desktop-run: desktop
 desktop-down:
 	$(DESK_ENV) bin/agentyard down
 
+# The canvas's page: Excalidraw, built into desktop/ui/canvas/built, which the
+# app embeds. Without it the app builds too, and its canvas says so.
+CANVAS := desktop/ui/canvas
+canvas: $(CANVAS)/built/canvas.html
+$(CANVAS)/built/canvas.html: $(wildcard $(CANVAS)/page/src/*) $(addprefix $(CANVAS)/page/,build.mjs canvas.html package.json package-lock.json tsconfig.json)
+	cd $(CANVAS)/page && npm ci --no-audit --no-fund && npm run build
+	touch $@
+
+# The canvas in this system's real web view, on a fake daemon. Its window
+# takes no focus.
+canvas-check: canvas
+	cd desktop && go run -tags e2e ./ui/canvas/check
+
 # Vet, tests, and a build for each platform (Windows without a console).
-desktop-check:
-	cd desktop && go vet ./... && go vet -tags e2e . && go test ./...
+desktop-check: canvas
+	cd desktop && go vet ./... && go vet -tags e2e . ./ui/canvas/check && go test ./...
 	cd desktop && for t in darwin/arm64 linux/amd64 windows/amd64; do \
 	  CGO_ENABLED=0 GOOS=$${t%/*} GOARCH=$${t#*/} go build -o /dev/null ./... && \
 	  CGO_ENABLED=0 GOOS=$${t%/*} GOARCH=$${t#*/} go vet . ./ui/shell ./native && echo "$$t ok" || exit 1; done

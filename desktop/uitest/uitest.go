@@ -13,6 +13,8 @@ package uitest
 
 import (
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,6 +44,7 @@ type Rig struct {
 	Daemon *coretest.Fake
 	Sys    *nativetest.Fake
 	Terms  []*Term // every terminal made
+	Webs   []*Web  // every web page made
 	Fronts int     // how often the window was brought to the front
 	Quits  int
 }
@@ -59,6 +62,7 @@ type Options struct {
 	Empty         bool           // don't wait for the first snapshot
 	StateDir      string         // where preferences are kept; none by default
 	Version       string         // the app's, 1.0.0 by default
+	NoWebView     bool           // the computer has none
 	// Terminal makes the terminals, unless nil, in place of the fake ones
 	// (which Terms and Showing are).
 	Terminal func(app.TerminalOptions) app.Terminal
@@ -108,6 +112,14 @@ func New(t testing.TB, opts ...Options) *Rig {
 			x := &Term{Options: to, Theme: ui.NewSignal(kit.Terminal(to.Dark)), Size: to.Size, Text: "$ "}
 			r.Terms = append(r.Terms, x)
 			return x
+		},
+		Web: func(wo app.WebOptions) (app.Web, error) {
+			if o.NoWebView {
+				return nil, app.ErrNoWebView
+			}
+			x := &Web{Options: wo}
+			r.Webs = append(r.Webs, x)
+			return x, nil
 		}})
 	r.App.Features = features.All(r.App)
 	r.Shell = shell.New(r.App)
@@ -348,4 +360,34 @@ func (t *Term) Close()               { t.Closed = true }
 // Got says whether the program in the terminal got a key.
 func (t *Term) Got(mods ui.Modifiers, key ui.Key) bool {
 	return slices.Contains(t.Keys, ui.KeyShortcut{Mods: mods, Key: key})
+}
+
+// Web is a web page that never runs: it keeps what the app sends it, and Post
+// asks the app as its script would.
+type Web struct {
+	Options app.WebOptions
+	Sent    []Sent
+	Focuses int
+	Closed  bool
+	view    ui.TestWebView
+}
+
+// Sent is a message the app sent a page.
+type Sent struct {
+	Name  string
+	Value any
+}
+
+func (w *Web) View() {
+	ui.WebView(&w.view).Style(s.Grow(1), kit.Wide, s.MinHeight(0)).Label("Web page")
+}
+func (w *Web) Focus()                      { w.Focuses++ }
+func (w *Web) Send(name string, value any) { w.Sent = append(w.Sent, Sent{name, value}) }
+func (w *Web) Close()                      { w.Closed = true }
+
+// Post asks the app something as the page, and gives its answer.
+func (w *Web) Post(path, body string) (status int, answer string) {
+	rec := httptest.NewRecorder()
+	w.Options.Handle.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+	return rec.Code, rec.Body.String()
 }

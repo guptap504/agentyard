@@ -70,16 +70,16 @@ func (sh *Shell) commands() []app.Command {
 		}
 	}
 	add("shortcuts", "Keyboard shortcuts", "keys help", icon.Keyboard, keys.Shortcuts, nil)
-	add("agents", "Go to an agent…", "switch window", icon.Agent, keys.Agents, nil)
-	add("messages", "Messages", "tasks inbox a2a", icon.Messages, keys.ViewMessages, func() { a.Show(app.View{Kind: app.Messages}) })
-	add("activity", "Activity", "log audit network", icon.Activity, keys.ViewActivity, func() { a.Show(app.View{Kind: app.Activity}) })
+	add("agents", "Go to an agent…", "switch window list", icon.Agent, keys.Agents, nil)
+	add("messages", "Messages", "tasks approvals inbox a2a", icon.Messages, keys.ViewMessages, func() { a.Show(app.View{Kind: app.Messages}) })
+	add("activity", "Activity", "events log progress audit network", icon.Activity, keys.ViewActivity, func() { a.Show(app.View{Kind: app.Activity}) })
 	add("peers", "Peers", "who may message whom", icon.Peers, keys.ViewPeers, func() { a.Show(app.View{Kind: app.Peers}) })
 	add("machines", "Machines", "hosts ssh remote", icon.Machine, keys.ViewMachines, func() { a.Show(app.View{Kind: app.Machines}) })
 	side := "Show the sidebar"
 	if a.Sidebar.Peek() {
 		side = "Hide the sidebar"
 	}
-	add("sidebar", side, "toggle", icon.PanelLeft, keys.ToggleSidebar, nil)
+	add("sidebar", side, "toggle agents list panel", icon.PanelLeft, keys.ToggleSidebar, nil)
 	add("settings", "Settings…", "preferences options", icon.SlidersHorizontal, keys.Settings, nil)
 	for _, t := range []struct {
 		v, name string
@@ -88,12 +88,12 @@ func (sh *Shell) commands() []app.Command {
 		if a.Theme.Peek() == t.v {
 			t.name += " (current)"
 		}
-		add("theme:"+t.v, t.name, "appearance mode", t.icon, "", func() { a.SetTheme(t.v) })
+		add("theme:"+t.v, t.name, "appearance mode colors colours auto", t.icon, "", func() { a.SetTheme(t.v) })
 	}
 	if a.TermDark.Peek() {
-		add("term-dark", "Terminal: follow the theme", "appearance dark light", icon.SquareTerminal, "", func() { a.SetTermDark(false) })
+		add("term-dark", "Terminal: follow the theme", "appearance dark light colors colours", icon.SquareTerminal, "", func() { a.SetTermDark(false) })
 	} else {
-		add("term-dark", "Terminal: keep dark in light mode", "appearance", icon.SquareTerminal, "", func() { a.SetTermDark(true) })
+		add("term-dark", "Terminal: keep dark in light mode", "appearance theme colors colours follow", icon.SquareTerminal, "", func() { a.SetTermDark(true) })
 	}
 	for _, m := range AwakeModes {
 		title := "Keep this computer awake: " + m.Name
@@ -106,7 +106,7 @@ func (sh *Shell) commands() []app.Command {
 	if v := a.Update.Peek().Available; v != "" {
 		up = "Update to agentyard " + v + "…"
 	}
-	add("update", up, "upgrade version new release", icon.Update, "", a.Core.CheckForUpdates)
+	add("update", up, "update upgrade version new release install", icon.Update, "", a.Core.CheckForUpdates)
 	return out
 }
 

@@ -25,6 +25,8 @@ type Options struct {
 	Keys keys.Map // this platform's unless set (tests)
 	// Terminal makes a window's terminal.
 	Terminal func(TerminalOptions) Terminal
+	// Web makes a page in a web view (NewWeb).
+	Web func(WebOptions) (Web, error)
 	// Wake asks the main thread to run App.Drain, from any goroutine.
 	Wake func()
 	// ToFront shows the main window in front, making it again if it was

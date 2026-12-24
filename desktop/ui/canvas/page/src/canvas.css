@@ -1,0 +1,16 @@
+/* The page under Excalidraw, in the app's theme until it paints. */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+html {
+  color-scheme: dark;
+  background: #121212;
+}
+html.light {
+  color-scheme: light;
+  background: #fff;
+}

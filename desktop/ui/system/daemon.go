@@ -1,0 +1,291 @@
+package system
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/icon"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/progress"
+)
+
+// daemon is the daemon's part of the app: how it is, what's wrong with it,
+// and what can be done about it.
+type daemon struct {
+	a       *app.App
+	restart *app.Call
+	resume  *app.Call
+	setup   *ui.Signal[setup]
+	rate    progress.Rate
+	step    string // the one rate counts
+
+	// Stopping everything (stop.go).
+	phase *ui.Signal[phase]
+	why   *ui.Signal[string]
+	lines *ui.Signal[[]string]
+	asked bool // the user let unsaved files go
+}
+
+// setup is the step this machine's first setup is on. done is below 0 for
+// one that says no numbers.
+type setup struct {
+	msg, line string
+	done      float64
+}
+
+func newDaemon(a *app.App) *daemon {
+	return &daemon{a: a, restart: a.NewCall(), resume: a.NewCall(), setup: ui.NewSignal(setup{}),
+		phase: ui.NewSignal(asking), why: ui.NewSignal(""), lines: ui.NewSignalFunc[[]string](nil, nil)}
+}
+
+func (d *daemon) setupStep(e core.Progress) {
+	if e.Agent != core.SetupAgent || e.Op != progress.OpSetup || e.Status != progress.Start && !e.Tick() {
+		return
+	}
+	st := setup{msg: upper(e.Msg), done: -1}
+	if e.Bytes != nil {
+		if d.step != e.Step {
+			d.step, d.rate = e.Step, progress.Rate{}
+		}
+		st.line = progress.BytesLine(*e.Bytes, d.rate.Add(e.Time, e.Bytes.Done))
+		if e.Bytes.Total > 0 {
+			st.done = min(1, float64(e.Bytes.Done)/float64(e.Bytes.Total))
+		}
+	}
+	d.setup.Set(st)
+}
+
+// again restarts the daemon, or starts it, from a box that shows its error.
+func (d *daemon) again() {
+	d.restart.Run(func() error { _, err := d.a.Core.RestartDaemon(); return err }, nil)
+}
+
+// foot is the sidebar's: a box for each thing that's wrong, setup's progress,
+// and the daemon's line, whose menu does the rest.
+func (d *daemon) foot() {
+	a := d.a
+	snap := a.Snap.Get
+	box := func(when func() bool, tone kit.Tone, title string, body func()) {
+		ui.Show(when, func() {
+			ui.Column().Style(kit.Wide, s.Padding(0, 4, 4, 4)).Children(func() { kit.Note(tone, nil, title, "", body) })
+		})
+	}
+	text := func(get func() string, lines int) {
+		kit.Tip(ui.Text(get).Style(s.Opacity(0.9), s.MaxLines(lines)).Selectable(), "", "")
+	}
+	button := func(label string) {
+		kit.BusyButton(kit.Outline, kit.XS, icon.RotateCw, label, d.restart.Busy, d.again).Style(s.AlignSelf(s.Start), s.Margin(4, 0, 0, 0))
+	}
+
+	box(func() bool { return snap().DaemonOlder }, kit.Warn, "The daemon is an older agentyard", func() {
+		ui.Text("It may not understand what this app writes. Restarting it keeps agents running.").Style(s.Opacity(0.9))
+		ui.DynamicOn(d.restart.Err.Get, func(why string) {
+			if why != "" {
+				ui.Text(why).Role(ui.RoleAlert).Style(s.TextColor(kit.Red), s.MaxLines(6)).Selectable()
+			}
+		})
+		button("Restart the daemon")
+	})
+	meshError := func() string {
+		if x := snap().Daemon; x != nil {
+			return x.MeshError
+		}
+		return ""
+	}
+	box(func() bool { return meshError() != "" }, kit.Bad, "mesh.yaml didn't load", func() {
+		text(meshError, 8)
+		ui.Text("The daemon keeps using the last good version.").Style(s.Opacity(0.7))
+	})
+	box(func() bool { return snap().DaemonStartError != "" }, kit.Bad, "The daemon didn't start", func() {
+		text(func() string {
+			if e := d.restart.Err.Get(); e != "" {
+				return e
+			}
+			return snap().DaemonStartError
+		}, 12)
+		button("Try again")
+	})
+	other := func() string {
+		if m := snap(); m.DaemonStartError == "" && !m.DaemonStarting {
+			return m.Error
+		}
+		return ""
+	}
+	ui.Show(func() bool { return other() != "" }, func() {
+		ui.Text(other).Role(ui.RoleAlert).Style(kit.Wide, s.Padding(0, 8, 4, 8), s.FontSize(12), s.TextColor(kit.Red), s.MaxLines(8)).Selectable()
+	})
+	ui.Show(func() bool { return snap().DaemonStarting && d.setup.Get().msg != "" }, func() {
+		ui.Column().Style(kit.Wide, s.Padding(0, 8, 4, 8), s.Gap(4), s.FontSize(12)).Children(func() {
+			ui.Text(func() string {
+				if st := d.setup.Get(); st.line == "" {
+					return "Setting up: " + st.msg
+				} else {
+					return st.msg
+				}
+			}).Style(s.MaxLines(2))
+			kit.Progress("Setting up this computer", func() float64 { return d.setup.Get().done })
+			ui.Show(func() bool { return d.setup.Get().line != "" }, func() {
+				ui.Text(func() string { return d.setup.Get().line }).Style(kit.Small)
+			})
+		})
+	})
+	ui.Show(func() bool { return paused(snap()) }, func() {
+		ui.Column().Style(kit.Wide, s.Padding(0, 4, 4, 4)).Children(func() {
+			ui.Column().Style(kit.Wide, s.Padding(4, 4, 4, 8), s.Radius(8), s.FontSize(12), s.Background(s.Hex("#0ea5e926")), s.TextColor(kit.Sky)).Children(func() {
+				ui.Row().Style(kit.Row, kit.Wide, s.Gap(6)).Children(func() {
+					ui.Icon(icon.Pause).Style(kit.I14)
+					ui.Text("Delivery paused").Style(kit.One, kit.Grow)
+					kit.BusyButton(kit.Ghost, kit.XS, nil, "Resume", d.resume.Busy, func() {
+						d.resume.Run(func() error { _, err := a.Core.Resume(""); return err }, nil)
+					})
+				})
+				ui.DynamicOn(d.resume.Err.Get, func(why string) {
+					if why != "" {
+						ui.Text(why).Role(ui.RoleAlert).Style(s.TextColor(kit.Red), s.MaxLines(4)).Selectable()
+					}
+				})
+			})
+		})
+	})
+
+	now := func() string { return daemonLine(snap(), time.Now()) }
+	ui.ButtonBase().Label(now).Style(kit.Row, kit.Wide, s.Justify(s.Start), s.Gap(8), s.Padding(5, 8), s.Radius(8), kit.Small, s.Hover(s.Background(kit.SidebarAccent), s.TextColor(s.Palette.Text))).
+		Menu(kit.Menu(d.menu)).Children(func() {
+		ui.Row().Style(kit.Square(14), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Show(func() bool { return snap().DaemonStarting }, func() { kit.Spinner(12) }, func() {
+				ui.Box().Style(kit.Square(6), s.Radius(3), s.Dynamic(func() s.Attr {
+					if snap().Daemon != nil {
+						return s.Background(kit.Green)
+					}
+					return s.Background(s.Palette.TextMuted)
+				}))
+			})
+		})
+		ui.Text(now).Style(kit.One)
+	})
+}
+
+func paused(m core.Snapshot) bool { return m.Paused != nil && m.Paused.All }
+
+// daemonLine is the daemon's line.
+func daemonLine(m core.Snapshot, now time.Time) string {
+	switch {
+	case m.Daemon != nil:
+		return "daemon running · up " + since(m.Daemon.Started, now)
+	case m.DaemonStarting && m.DaemonSetup != "":
+		return "setting up: " + m.DaemonSetup
+	case m.DaemonStarting:
+		return "starting the daemon…"
+	}
+	return "daemon not running"
+}
+
+func since(t, now time.Time) string {
+	if t.IsZero() {
+		return "?"
+	}
+	d := max(0, now.Sub(t).Seconds())
+	n := func(per float64, unit string) string { return fmt.Sprintf("%.0f %s", math.Round(d/per), unit) }
+	switch {
+	case d < 90:
+		return n(1, "s")
+	case d < 90*60:
+		return n(60, "min")
+	case d < 36*3600:
+		return n(3600, "h")
+	}
+	return n(24*3600, "d")
+}
+
+func upper(x string) string {
+	if x == "" {
+		return x
+	}
+	return strings.ToUpper(x[:1]) + x[1:]
+}
+
+// ---- what can be done
+
+func (d *daemon) act(what string, work func() error) func() {
+	return func() { d.a.Act(what, work) }
+}
+
+func (d *daemon) start() func() {
+	// An agent that fails says so in its own place.
+	return d.act("Starting the resident agents", func() error { _, err := d.a.Core.Start(); return err })
+}
+
+func (d *daemon) pause() func() {
+	return d.act("Pausing delivery", func() error { _, err := d.a.Core.Pause(""); return err })
+}
+
+func (d *daemon) resumeAll() func() {
+	return d.act("Resuming delivery", func() error { _, err := d.a.Core.Resume(""); return err })
+}
+
+func (d *daemon) restartAll() func() {
+	return d.act("Restarting the daemon", func() error { _, err := d.a.Core.RestartDaemon(); return err })
+}
+
+func (d *daemon) askStop() { d.a.StopAgentyard.Set(true) }
+
+// update is the updates' item: what it does and says follows the updater.
+func (d *daemon) update() kit.MenuItem {
+	up := kit.MenuItem{Text: "Check for updates…", Run: d.a.Core.CheckForUpdates}
+	if v := d.a.Update.Peek().Available; v != "" {
+		up.Text = "Update to agentyard " + v + "…"
+	}
+	return up
+}
+
+func (d *daemon) menu() []kit.MenuItem {
+	a := d.a
+	m := a.Snap.Peek()
+	var out []kit.MenuItem
+	if m.Daemon == nil {
+		out = append(out, kit.MenuItem{Text: "Start the resident agents", Run: d.start()})
+	} else {
+		if paused(m) {
+			out = append(out, kit.MenuItem{Text: "Resume all delivery", Run: d.resumeAll()})
+		} else {
+			out = append(out, kit.MenuItem{Text: "Pause all delivery", Run: d.pause()})
+		}
+		out = append(out, kit.MenuItem{Text: "Restart the daemon (agents keep running)", Run: d.restartAll()}, kit.MenuItem{},
+			d.update(), kit.MenuItem{}, kit.MenuItem{Text: "Stop agentyard…", Danger: true, Run: d.askStop})
+	}
+	look := []kit.MenuItem{}
+	for _, t := range [][2]string{{"system", "System"}, {"light", "Light"}, {"dark", "Dark"}} {
+		look = append(look, kit.MenuItem{Text: t[1], Checked: a.Theme.Peek() == t[0], Run: func() { a.SetTheme(t[0]) }})
+	}
+	dark := a.TermDark.Peek()
+	look = append(look, kit.MenuItem{}, kit.MenuItem{Text: "Dark terminal in light mode", Checked: dark, Run: func() { a.SetTermDark(!dark) }})
+	return append(out, kit.MenuItem{}, kit.MenuItem{Text: "Appearance", Items: look})
+}
+
+func (d *daemon) commands() []app.Command {
+	m := d.a.Snap.Peek()
+	var out []app.Command
+	add := func(id, title, words string, ic *ui.SVG, run func()) {
+		out = append(out, app.Command{ID: id, Group: "agentyard", Title: title, Words: words, Icon: ic, Run: run})
+	}
+	for i := range m.Agents {
+		if x := &m.Agents[i]; x.Host == nil && x.Lifecycle == "resident" && !x.Running {
+			add("start-residents", "Start the resident agents", "up all", icon.Play, d.start())
+			break
+		}
+	}
+	if paused(m) {
+		add("resume", "Resume all delivery", "unpause messages", icon.Play, d.resumeAll())
+	} else {
+		add("pause", "Pause all delivery", "messages hold", icon.Pause, d.pause())
+	}
+	add("restart-daemon", "Restart the daemon", "agents keep running", icon.RotateCw, d.restartAll())
+	add("stop", "Stop agentyard…", "down daemon rex vms everything shut down quit", icon.Power, d.askStop)
+	return out
+}

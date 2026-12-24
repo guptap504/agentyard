@@ -1,62 +1,36 @@
-// Package system is agentyard itself: its daemon, stopping it, setting this
-// computer up.
+// Package system is agentyard itself, on this machine: its daemon at the
+// sidebar's foot, stopping everything (stop.go), and the shortcuts sheet.
 //
-// STUB but for the shortcuts sheet. It must provide:
-//   - SidebarFoot: whether the daemon runs, what's wrong with it (an older one
-//     with its restart, mesh.yaml that didn't load, a start that failed), setup's
-//     progress on the first start, delivery paused, and its menu.
-//     (DaemonStatus.tsx, Download.tsx)
-//   - Overlay: Stop agentyard… on App.StopAgentyard: what stops, then
-//     core.StopAgentyard with its core.Stopping lines. (StopAgentyard.tsx)
-//   - Commands: start the resident agents, pause and resume all delivery,
-//     restart the daemon, stop agentyard. (Palette.tsx)
-//
-// Already built elsewhere: updates (MyGo's updater has its window; settings and
-// the sidebar's line are the shell's), notifications (shell/notify.go), keeping
-// awake.
+// The rest of it is elsewhere: updates and keeping awake in package shell and
+// settings, macOS's permissions in package machines.
 package system
 
 import (
+	"slices"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
-	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 )
 
 // New is the feature.
 func New(a *app.App) app.Feature {
+	d := newDaemon(a)
 	return app.Feature{
-		Name: "system",
-		SidebarFoot: func() {
-			ui.Row().Style(kit.Row, s.Gap(8), s.Padding(5, 8), kit.Small).Children(func() {
-				ui.Box().Style(kit.Square(6), s.Radius(3), s.Margin(0, 4), s.NoShrink(true), s.Dynamic(func() s.Attr {
-					if a.Snap.Get().Daemon != nil {
-						return s.Background(kit.Green)
-					}
-					return s.Background(s.Palette.TextMuted)
-				}))
-				ui.Text(func() string {
-					switch m := a.Snap.Get(); {
-					case m.Daemon != nil:
-						return "daemon running"
-					case m.DaemonStarting:
-						return "starting the daemon…"
-					case m.DaemonStartError != "":
-						return "the daemon didn't start"
-					}
-					return "daemon not running"
-				}).Style(kit.One)
-			})
-		},
+		Name:        "system",
+		SidebarFoot: d.foot,
 		Overlay: func() {
-			kit.Dialog{Title: "Stop agentyard", Body: func() { kit.Placeholder("system", "Stopping agentyard will be here.") }}.Show(a.StopAgentyard)
+			d.stop()
 			kit.Dialog{Title: "Keyboard shortcuts", Description: "They work in a terminal too: the app takes them before the program does.", Width: 768,
 				Body: func() { shortcuts(a) }}.Show(a.Shortcuts)
 		},
-		Commands: func() []app.Command {
-			return []app.Command{{ID: "stop", Group: "agentyard", Title: "Stop agentyard…", Words: "quit down shut", Icon: icon.Power, Run: func() { a.StopAgentyard.Set(true) }}}
+		Commands: d.commands,
+		Start: func() {
+			app.On(a, d.setupStep)
+			app.On(a, func(e core.Stopping) { d.lines.Set(append(slices.Clone(d.lines.Peek()), e.Line)) })
 		},
 	}
 }

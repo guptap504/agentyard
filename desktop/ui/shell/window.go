@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
@@ -195,7 +196,7 @@ func (h *Host) menu() *mygo.Menu {
 		// The stock Window menu binds Ctrl+W, which deletes a word in every
 		// shell: this one binds nothing.
 		window = &mygo.MenuItem{Label: "Window", Submenu: []*mygo.MenuItem{{Role: mygo.RoleMinimize}, {Role: mygo.RoleZoom}}}
-		help = append(help, updater.MenuItem(), sep(), &mygo.MenuItem{Label: "About agentyard", Click: h.run(func() { a.Settings.Set(true) })})
+		help = append(help, updater.MenuItem(), sep(), &mygo.MenuItem{Label: "About agentyard", Click: h.run(func() { About(a) })})
 	}
 	return mygo.NewMenu([]*mygo.MenuItem{
 		first,
@@ -211,6 +212,13 @@ func (h *Host) menu() *mygo.Menu {
 		window,
 		{Label: "Help", Role: mygo.RoleHelp, Submenu: help},
 	})
+}
+
+// About is the About box of Windows and Linux; macOS has its own panel.
+func About(a *app.App) {
+	q := native.Question{Message: "agentyard " + a.Core.Info().Version, Buttons: []string{"OK"}, Destructive: -1, Detail: "Coding agents in their own sandboxes, working together.\n\n" +
+		"© 2026 Prashant Gupta · MIT License\nhttps://prashgu.pt/agentyard"}
+	app.Go(a, func() (int, error) { return a.Sys.Ask(q) }, func(int, error) {})
 }
 
 func upper(s string) string { return string(s[0]-'a'+'A') + s[1:] }

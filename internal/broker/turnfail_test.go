@@ -9,6 +9,7 @@ import (
 	hn "github.com/guptap504/agentyard/internal/harness"
 	_ "github.com/guptap504/agentyard/internal/harness/all"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -61,6 +62,38 @@ func TestRefusedTurnFailsItsTask(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// Copilot asks, after a 429, whether to go on with another model: no hook
+// says so, only its status. It's blocked then, not unknown.
+func TestCopilotAsksAfterARateLimit(t *testing.T) {
+	h := newHarness(t, withMesh(`
+projects:
+  backend: { path: $ROOT/backend, harness: copilot }
+`))
+	if err := h.b.Up("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(time.Second)
+	block := h.rex.Launches()[0].Block.ID
+	status := func(st, kind string, d time.Duration) {
+		h.rex.StatusOf(block, "copilot", st, kind, "")
+		h.advance(d)
+	}
+	status("idle", "", 3*time.Second)
+	a, _ := hn.Get("copilot")
+	ev, input, evs := a.Events().Translate("userPromptSubmitted", json.RawMessage(`{"prompt":"do it"}`))
+	if _, err := h.b.Hook("backend", wire.HookParams{Event: ev, Input: input, Events: evs}, h.clk.Now()); err != nil {
+		t.Fatal(err)
+	}
+	status("working", "", 50*time.Second)
+	if st := h.state("backend"); st != state.Working {
+		t.Fatalf("in a turn: %s", st)
+	}
+	status("blocked", "question", 10*time.Second)
+	if st := h.state("backend"); st != state.Blocked {
+		t.Errorf("while it asks: %s, want blocked", st)
 	}
 }
 

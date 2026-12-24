@@ -1,0 +1,732 @@
+package app
+
+import (
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
+)
+
+// Kind is one of the app's views.
+type Kind string
+
+const (
+	Home     Kind = "home"
+	Agent    Kind = "agent"
+	Messages Kind = "messages"
+	Activity Kind = "activity"
+	Peers    Kind = "peers"
+	Machines Kind = "machines"
+)
+
+// View is what's on screen: a view, and with Kind Agent, whose.
+type View struct {
+	Kind  Kind
+	Agent string
+}
+
+// Pane is one of an agent's tabs that isn't a window: closing it only hides
+// it.
+type Pane string
+
+const (
+	Canvas Pane = "canvas"
+	Editor Pane = "editor"
+)
+
+// Panes are all of them, in the tabs' order.
+var Panes = []Pane{Canvas, Editor}
+
+// Open is the state of an agent's tabs.
+type Open struct {
+	Windows []core.Window // its session's, nil while it isn't open here
+	Active  string        // the window on screen
+	Panes   []Pane        // the panes open, remembered across starts
+	Pane    Pane          // the pane on screen instead of the window, "" none
+	Opening bool          // its session is being opened, which may start it
+	Error   string        // why opening it failed
+	State   wire.TabState // its tabs' programs, progress, bells and ports
+	Unsaved int           // files open in its editor with unsaved changes
+	bells   map[string]int
+	order   []string // the tabs as the user moved them
+}
+
+// Shown is the tab on screen: a Tab's ID.
+func (o Open) Shown() string {
+	switch {
+	case o.Pane != "":
+		return paneID(o.Pane)
+	case len(o.Windows) == 0:
+		return ""
+	}
+	return o.Active
+}
+
+// Info is what's known of a window's tab.
+func (o Open) Info(window string) wire.TabInfo {
+	for _, t := range o.State.Tabs {
+		if t.Window == window {
+			return t
+		}
+	}
+	return wire.TabInfo{Window: window}
+}
+
+// Bell says that a window rang since the user last looked at it.
+func (o Open) Bell(window string) bool {
+	seen, ok := o.bells[window]
+	return ok && o.Info(window).Bells > seen && window != o.Shown()
+}
+
+// Tab is one of an agent's tabs.
+type Tab struct {
+	ID     string // a window's ID, "pane:canvas", or "" for the page of an agent that isn't running
+	Window *core.Window
+	Pane   Pane
+}
+
+func paneID(p Pane) string { return "pane:" + string(p) }
+
+// Tabs are its tabs in the header's order: its own window, its open panes,
+// its shells, unless the user moved them.
+func (o Open) Tabs() []Tab {
+	var out []Tab
+	panes := func() {
+		for _, p := range Panes {
+			if slices.Contains(o.Panes, p) {
+				out = append(out, Tab{ID: paneID(p), Pane: p})
+			}
+		}
+	}
+	own := slices.IndexFunc(o.Windows, func(w core.Window) bool { return w.Agent })
+	if own < 0 {
+		if len(o.Windows) == 0 {
+			out = append(out, Tab{})
+		}
+		panes()
+	}
+	for i, w := range o.Windows {
+		out = append(out, Tab{ID: w.ID, Window: &w})
+		if i == own {
+			panes()
+		}
+	}
+	if o.order != nil {
+		at := func(t Tab) int {
+			if i := slices.Index(o.order, t.ID); i >= 0 {
+				return i
+			}
+			return len(o.order)
+		}
+		slices.SortStableFunc(out, func(x, y Tab) int { return at(x) - at(y) })
+	}
+	return out
+}
+
+// set changes the state of an agent's tabs.
+func (a *App) set(agent string, fn func(*Open)) {
+	m := maps.Clone(a.agents.Peek())
+	o := m[agent]
+	fn(&o)
+	m[agent] = o
+	a.agents.Set(m)
+}
+
+// ---- what core says
+
+func (a *App) took(s core.Snapshot) {
+	a.Snap.Set(s)
+	a.Loaded.Set(true)
+	for agent, o := range a.agents.Peek() {
+		if x := s.Agent(agent); o.Windows != nil && (x == nil || !x.Running) && !o.Opening {
+			a.forget(agent)
+		}
+	}
+	// The agent on screen was removed: home. (Not while the mesh can't be
+	// read, when no agent is listed.)
+	v := a.View.Peek()
+	if v.Kind != Agent || s.Error != "" {
+		return
+	}
+	x := s.Agent(v.Agent)
+	if x == nil {
+		a.View.Set(View{Kind: Home})
+		a.Core.Viewing("")
+		return
+	}
+	a.openRunning(x)
+}
+
+// openRunning opens the session of a local agent on screen that runs. (One
+// of another machine waits for the user: opening it connects.)
+func (a *App) openRunning(x *core.Agent) {
+	if o := a.PeekTabs(x.Address); x.Running && o.Windows == nil && !o.Opening && o.Error == "" && x.Host == nil {
+		a.Open(x.Address)
+	}
+}
+
+const maxProgress = 600
+
+// step keeps a step of the daemon's: a download's tick takes the place of
+// the one before.
+func (a *App) step(e progress.Event) {
+	all := slices.Clone(a.Progress.Peek())
+	replaced := false
+	if e.Tick() {
+		for i := len(all) - 1; i >= 0; i-- {
+			if all[i].Agent == e.Agent {
+				if replaced = all[i].Step == e.Step && all[i].Tick(); replaced {
+					all[i] = e
+				}
+				break
+			}
+		}
+	}
+	if !replaced {
+		all = append(all, e)
+	}
+	if n := len(all) - maxProgress; n > 0 {
+		all = all[n:]
+	}
+	a.Progress.Set(all)
+	// The agent drew on its canvas: its tab opens, and what's on screen
+	// stays there.
+	if e.Op == progress.OpCanvas && e.Agent != "" {
+		a.openPane(e.Agent, Canvas)
+	}
+}
+
+// ---- going places
+
+// Show goes to a view.
+func (a *App) Show(v View) {
+	a.leave(v)
+	a.View.Set(v)
+	a.Core.Viewing(v.Agent)
+	if x := a.PeekAgent(v.Agent); x != nil {
+		a.seen(v.Agent)
+		a.openRunning(x)
+	}
+}
+
+// ShowAgent goes to an agent, on the tab it was on.
+func (a *App) ShowAgent(agent string) { a.Show(View{Agent, agent}) }
+
+// leave keeps the view on screen as the one to go back to: moving between
+// one agent's tabs isn't leaving it.
+func (a *App) leave(to View) {
+	if v := a.View.Peek(); v != to {
+		a.last = v
+	}
+}
+
+// Back goes to the agent or view before.
+func (a *App) Back() {
+	if a.last == (View{}) || a.last.Kind == Agent && a.PeekAgent(a.last.Agent) == nil {
+		return
+	}
+	a.Show(a.last)
+}
+
+// Target is a place in the app that something outside its window goes to: a
+// notification, the Dock's menu, the launcher.
+type Target struct {
+	Agent  string
+	Window string // one of the agent's windows, "" the one it was on
+	Task   string // a held task, in Messages
+}
+
+// Go goes to a target, with the main window in front, made again if it was
+// closed.
+func (a *App) Go(t Target) {
+	switch {
+	case t.Task != "":
+		a.Task.Set(t.Task)
+		a.Show(View{Kind: Messages})
+	case t.Window != "":
+		a.ShowWindow(t.Agent, t.Window)
+	case t.Agent != "" && a.PeekAgent(t.Agent) != nil:
+		a.ShowAgent(t.Agent)
+	}
+	if a.opts.ToFront != nil {
+		a.opts.ToFront()
+	}
+}
+
+// Listed are the agents in the sidebar's order.
+func Listed(s core.Snapshot) []core.Agent {
+	var out []core.Agent
+	for _, g := range Groups(s) {
+		out = append(out, g.Agents...)
+	}
+	return out
+}
+
+// Step goes to the next (1) or previous (-1) agent of the sidebar.
+func (a *App) Step(by int) {
+	list := Listed(a.Snap.Peek())
+	if len(list) == 0 {
+		return
+	}
+	at := slices.IndexFunc(list, func(x core.Agent) bool { return x.Address == a.View.Peek().Agent })
+	if at < 0 && by < 0 {
+		at = 0
+	}
+	a.ShowAgent(list[(at+by+len(list))%len(list)].Address)
+}
+
+// Attention goes to the next agent that needs the user, after the one on
+// screen.
+func (a *App) Attention() {
+	need := NeedYou(a.Snap.Peek())
+	if len(need) == 0 {
+		return
+	}
+	at := slices.IndexFunc(need, func(x core.Agent) bool { return x.Address == a.View.Peek().Agent })
+	a.ShowAgent(need[(at+1)%len(need)].Address)
+}
+
+// ---- an agent's session
+
+// Open opens an agent's session, starting the agent if it's stopped.
+func (a *App) Open(agent string) { a.open(agent, "") }
+
+func (a *App) open(agent, window string) {
+	if a.PeekTabs(agent).Opening {
+		return
+	}
+	a.set(agent, func(o *Open) { o.Opening, o.Error = true, "" })
+	Go(a, func() (core.Opened, error) { return a.Core.Open(agent) }, func(t core.Opened, err error) {
+		a.set(agent, func(o *Open) {
+			o.Opening = false
+			if err != nil {
+				o.Error = err.Error()
+				return
+			}
+			o.Windows = t.Windows
+			has := func(id string) bool {
+				return slices.ContainsFunc(t.Windows, func(w core.Window) bool { return w.ID == id })
+			}
+			switch {
+			case window != "" && has(window):
+				o.Active = window
+			case !has(o.Active):
+				o.Active = t.Agent
+			}
+			if !has(o.Active) && len(t.Windows) > 0 {
+				o.Active = t.Windows[0].ID
+			}
+		})
+		if err == nil {
+			a.readTabs(agent)
+		}
+	})
+}
+
+// forget lets go of an agent's windows: it stopped, or restarts.
+func (a *App) forget(agent string) {
+	a.seq[agent]++
+	a.set(agent, func(o *Open) {
+		o.Windows, o.Active, o.State, o.bells, o.order = nil, "", wire.TabState{}, nil, nil
+	})
+}
+
+// Restart restarts an agent and opens its session again if it was open.
+func (a *App) Restart(agent string) {
+	was := a.PeekTabs(agent).Windows != nil
+	a.forget(agent)
+	a.set(agent, func(o *Open) { o.Opening, o.Error = true, "" })
+	Go(a, func() (struct{}, error) { return struct{}{}, a.Core.Restart(agent) }, func(_ struct{}, err error) {
+		a.set(agent, func(o *Open) { o.Opening = false })
+		if err != nil {
+			a.Fail("Restarting "+agent, err)
+		} else if was && a.View.Peek() == (View{Agent, agent}) {
+			a.Open(agent)
+		}
+	})
+}
+
+// ShowWindow puts a window of an agent on screen, opening its session first
+// if need be.
+func (a *App) ShowWindow(agent, window string) {
+	if a.PeekTabs(agent).Windows == nil {
+		a.leave(View{Agent, agent})
+		a.set(agent, func(o *Open) { o.Pane = "" })
+		a.View.Set(View{Agent, agent})
+		a.Core.Viewing(agent)
+		a.open(agent, window)
+		return
+	}
+	a.set(agent, func(o *Open) { o.Active, o.Pane = window, "" })
+	a.Show(View{Agent, agent})
+}
+
+// ShowPane opens an agent's canvas or editor and puts it on screen.
+func (a *App) ShowPane(agent string, p Pane) {
+	if p == Editor && !CanEdit(a.PeekAgent(agent)) {
+		return
+	}
+	a.openPane(agent, p)
+	a.set(agent, func(o *Open) { o.Pane = p })
+	a.Show(View{Agent, agent})
+}
+
+func (a *App) openPane(agent string, p Pane) {
+	if !slices.Contains(a.PeekTabs(agent).Panes, p) {
+		a.set(agent, func(o *Open) { o.Panes = append(slices.Clone(o.Panes), p) })
+		a.savePanes()
+	}
+}
+
+// ShowTab puts one of an agent's tabs on screen.
+func (a *App) ShowTab(agent string, t Tab) {
+	switch {
+	case t.Pane != "":
+		a.ShowPane(agent, t.Pane)
+	case t.Window != nil:
+		a.ShowWindow(agent, t.ID)
+	default:
+		a.set(agent, func(o *Open) { o.Pane = "" })
+		a.Show(View{Agent, agent})
+	}
+}
+
+// MoveTab moves an agent's tab to another place.
+func (a *App) MoveTab(agent string, from, to int) {
+	a.set(agent, func(o *Open) {
+		var ids []string
+		for _, t := range o.Tabs() {
+			ids = append(ids, t.ID)
+		}
+		if from < 0 || from >= len(ids) || to < 0 || to >= len(ids) {
+			return
+		}
+		id := ids[from]
+		o.order = slices.Insert(slices.Delete(ids, from, from+1), to, id)
+	})
+}
+
+// StepTab goes to the next (1) or previous (-1) tab of the agent on screen.
+func (a *App) StepTab(by int) {
+	agent := a.View.Peek().Agent
+	o := a.PeekTabs(agent)
+	tabs := o.Tabs()
+	at := slices.IndexFunc(tabs, func(t Tab) bool { return t.ID == o.Shown() })
+	if agent == "" || at < 0 || len(tabs) < 2 {
+		return
+	}
+	a.ShowTab(agent, tabs[(at+by+len(tabs))%len(tabs)])
+}
+
+// WindowAt puts the window at a place on screen, from 0; canvas and editor
+// don't count.
+func (a *App) WindowAt(i int) {
+	agent := a.View.Peek().Agent
+	for _, t := range a.PeekTabs(agent).Tabs() {
+		if t.Window == nil {
+			continue
+		}
+		if i == 0 {
+			a.ShowWindow(agent, t.ID)
+			return
+		}
+		i--
+	}
+}
+
+// NewShell opens a shell where an agent runs and shows it, opening the
+// agent's session first.
+func (a *App) NewShell(agent string) {
+	a.ShowAgent(agent)
+	Go(a, func() (core.Window, error) {
+		if a.Core != nil && !slices.Contains(a.Core.OpenAgents(), agent) {
+			if _, err := a.Core.Open(agent); err != nil {
+				return core.Window{}, err
+			}
+		}
+		return a.Core.NewShell(agent)
+	}, func(w core.Window, err error) {
+		if err != nil {
+			a.Fail("Opening a shell in "+agent, err)
+			return
+		}
+		a.list(agent, func() { a.ShowWindow(agent, w.ID) })
+	})
+}
+
+// CloseTab closes a tab: a shell ends, a pane hides (the editor asks first
+// if files aren't saved). An agent's own window stays.
+func (a *App) CloseTab(agent string, t Tab) {
+	if t.Pane != "" {
+		if f := a.pane(t.Pane); f != nil && f.MayClose != nil {
+			f.MayClose(agent, func() { a.hidePane(agent, t.Pane) })
+			return
+		}
+		a.hidePane(agent, t.Pane)
+		return
+	}
+	if t.Window == nil || t.Window.Agent {
+		return
+	}
+	name := t.Window.Label
+	if name == "" {
+		name = "the shell"
+	}
+	a.Act("Closing "+name, func() error { return a.Core.CloseWindow(agent, t.ID) }, func() { a.list(agent, nil) })
+}
+
+func (a *App) hidePane(agent string, p Pane) {
+	a.set(agent, func(o *Open) {
+		o.Panes = slices.DeleteFunc(slices.Clone(o.Panes), func(x Pane) bool { return x == p })
+		if o.Pane == p {
+			o.Pane = ""
+		}
+	})
+	a.savePanes()
+}
+
+func (a *App) savePanes() {
+	all := map[string][]Pane{}
+	for agent, o := range a.agents.Peek() {
+		if len(o.Panes) > 0 {
+			all[agent] = o.Panes
+		}
+	}
+	core.SetPref(a.Core, "panes", all)
+}
+
+// SetUnsaved is the editor's: how many of an agent's open files have
+// unsaved changes. The tab shows it, and quitting asks.
+func (a *App) SetUnsaved(agent string, n int) {
+	if a.PeekTabs(agent).Unsaved != n {
+		a.set(agent, func(o *Open) { o.Unsaved = n })
+	}
+}
+
+// Ended says that the program of a window ended or the window closed
+// (Terminal's OnEnd): its tab goes if the window did.
+func (a *App) Ended(agent, window string) { a.list(agent, nil) }
+
+// ---- windows and tab states, read again as core says they changed
+
+// settle is how long a burst of changes is waited out.
+const settle = 80 * time.Millisecond
+
+func (a *App) soon(what, agent string, read func(string)) {
+	key := what + agent
+	if a.PeekTabs(agent).Windows == nil || a.due[key] {
+		return
+	}
+	a.due[key] = true
+	a.after(settle, func() {
+		delete(a.due, key)
+		read(agent)
+	})
+}
+
+func (a *App) relist(agent string) {
+	a.list(agent, func() { a.readTabs(agent) })
+}
+
+// list reads an open agent's windows again; only the latest list asked for
+// counts, so that a slow one can't undo a newer one. A new window isn't
+// shown; one on screen that's gone gives way to the one before it.
+func (a *App) list(agent string, then func()) {
+	before := a.PeekTabs(agent)
+	a.seq[agent]++
+	n := a.seq[agent]
+	Go(a, func() ([]core.Window, error) { return a.Core.Windows(agent) }, func(ws []core.Window, err error) {
+		if err != nil || n != a.seq[agent] || a.PeekTabs(agent).Windows == nil && before.Windows != nil {
+			return
+		}
+		a.set(agent, func(o *Open) {
+			i := slices.IndexFunc(o.Windows, func(w core.Window) bool { return w.ID == o.Active })
+			o.Windows = ws
+			if len(ws) > 0 && !slices.ContainsFunc(ws, func(w core.Window) bool { return w.ID == o.Active }) {
+				o.Active = ws[min(max(0, i-1), len(ws)-1)].ID
+			}
+		})
+		if then != nil {
+			then()
+		}
+	})
+}
+
+func (a *App) readTabs(agent string) {
+	Go(a, func() (wire.TabState, error) { return a.Core.TabState(agent) }, func(ts wire.TabState, err error) {
+		if err == nil { // else an older daemon, or it went: the tabs show as they are
+			a.SetTabState(agent, ts)
+		}
+	})
+}
+
+// SetTabState keeps an agent's tab states, as Core.Forward and Unforward
+// answer with too. Bells rung before the app first saw a tab count as seen.
+func (a *App) SetTabState(agent string, ts wire.TabState) {
+	if a.PeekTabs(agent).Windows == nil {
+		return
+	}
+	a.set(agent, func(o *Open) {
+		o.State, o.bells = ts, maps.Clone(o.bells)
+		if o.bells == nil {
+			o.bells = map[string]int{}
+		}
+		for _, t := range ts.Tabs {
+			if _, ok := o.bells[t.Window]; !ok {
+				o.bells[t.Window] = t.Bells
+			}
+		}
+	})
+	if a.View.Peek().Agent == agent {
+		a.seen(agent)
+	}
+}
+
+// seen marks the bells of the tab on screen as seen.
+func (a *App) seen(agent string) {
+	o := a.PeekTabs(agent)
+	w := o.Shown()
+	if n, ok := o.bells[w]; !ok || n >= o.Info(w).Bells {
+		return
+	}
+	a.set(agent, func(o *Open) {
+		o.bells = maps.Clone(o.bells)
+		o.bells[w] = o.Info(w).Bells
+	})
+}
+
+// ---- words for agents
+
+// Tone is how an agent's state looks.
+type Tone int
+
+const (
+	ToneUnknown Tone = iota
+	ToneIdle
+	ToneWorking
+	ToneBlocked
+	ToneStarting
+	ToneError
+	ToneStopped
+)
+
+// ToneOf is an agent state's tone.
+func ToneOf(s state.State) Tone {
+	switch s {
+	case state.Blocked:
+		return ToneBlocked
+	case state.Working, state.Waiting: // background work will start a turn by itself
+		return ToneWorking
+	case state.Idle:
+		return ToneIdle
+	case state.Starting, state.Building:
+		return ToneStarting
+	case state.Error:
+		return ToneError
+	case state.Stopped:
+		return ToneStopped
+	}
+	return ToneUnknown
+}
+
+// Host is the machine an agent is on, "" this one.
+func Host(c registry.Card) string {
+	if c.Host == nil {
+		return ""
+	}
+	return *c.Host
+}
+
+// Waiting is how many messages an agent has waiting, and whether any waits
+// for the user.
+func Waiting(c registry.Card) (n int, asks bool) {
+	if i := c.Inbox; i != nil {
+		return i.Queued + i.AwaitingAccept + i.AwaitingApproval, i.AwaitingAccept+i.AwaitingApproval > 0
+	}
+	return 0, false
+}
+
+// NeedYou are the agents that need the user, in the sidebar's order.
+func NeedYou(s core.Snapshot) []core.Agent {
+	return slices.DeleteFunc(Listed(s), func(x core.Agent) bool { return x.Attention == "" })
+}
+
+// CanEdit says whether an agent has a folder for the editor: a project's,
+// not an orchestrator's or a worker's.
+func CanEdit(x *core.Agent) bool {
+	return x != nil && x.Kind == "project" && x.Path != nil && *x.Path != ""
+}
+
+// Group is a machine's agents.
+type Group struct {
+	Host   string // "" this computer
+	Agents []core.Agent
+}
+
+// Groups are the agents by machine: this one first, linked ones by name,
+// also those with no agents. Workers are left out: they live in their
+// project's session.
+func Groups(s core.Snapshot) []Group {
+	by := map[string][]core.Agent{"": nil}
+	for _, l := range s.Links {
+		by[l.Host] = nil
+	}
+	for _, x := range s.Agents {
+		if x.Kind != "worker" {
+			by[Host(x.Card)] = append(by[Host(x.Card)], x)
+		}
+	}
+	var out []Group
+	for _, h := range slices.Sorted(maps.Keys(by)) {
+		out = append(out, Group{h, by[h]})
+	}
+	return out
+}
+
+// Subtitle is the line under an agent's name: its description, or for an
+// orchestrator what it coordinates, or how it runs; model stands for an
+// unset one.
+func Subtitle(s core.Snapshot, x core.Agent, model string) string {
+	if x.Description != nil && *x.Description != "" {
+		return *x.Description
+	}
+	if x.Kind == "orchestrator" {
+		if of := s.Peers[x.Address]; len(of) > 0 {
+			return "orchestrator · coordinates " + strings.Join(of, ", ")
+		}
+		return "orchestrator · coordinates no projects yet"
+	}
+	if x.Model != nil && *x.Model != "" {
+		model = *x.Model
+	}
+	parts := slices.DeleteFunc([]string{x.Harness, model, x.Lifecycle}, func(p string) bool { return p == "" })
+	return strings.Join(parts, " · ")
+}
+
+var rexName = regexp.MustCompile(`^Window [0-9a-f]{8}$`)
+
+// WindowTitle is a tab's name: the agent's own keeps its name; a shell's is
+// what runs in front of it, unless someone named it.
+func WindowTitle(w core.Window, harness string, info wire.TabInfo) string {
+	switch {
+	case w.Agent && w.Label != "":
+		return w.Label
+	case w.Agent:
+		return harness
+	case w.Label == "" || w.Label == "shell" || w.Label == "mac" || rexName.MatchString(w.Label): // nobody's name for it
+		if info.Program != "" {
+			return info.Program
+		}
+	}
+	if w.Label == "" {
+		return "shell"
+	}
+	return w.Label
+}

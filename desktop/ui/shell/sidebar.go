@@ -1,0 +1,231 @@
+package shell
+
+import (
+	"strconv"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/icon"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/state"
+)
+
+type windowT = core.Window
+
+var (
+	// The sidebar slides out to the left: its clip narrows as it moves by
+	// its width.
+	slide    = &ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond}, Size: true, Pose: true}
+	sideClip = s.Of(s.Direction(s.Horizontal), s.Width(sidebarWidth), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip), ui.Animate(slide))
+	sideBox  = s.Of(s.Width(sidebarWidth), s.NoShrink(true), s.Height(s.Fill), s.Padding(0, 8, 8, 8), ui.Animate(slide))
+	menuItem = s.Of(kit.Row, kit.Wide, s.Height(36), s.NoShrink(true), s.Padding(0, 8), s.Gap(8), s.Radius(8), s.FontSize(14), s.Hover(s.Background(kit.SidebarAccent)))
+	smallAct = s.Of(s.Size(20, 20), s.Radius(6), s.Hover(s.Background(kit.SidebarAccent)))
+)
+
+func (sh *Shell) sidebar(bar ui.Reader[ui.TitleBar]) {
+	a := sh.a
+	hidden := func() bool { return !a.Sidebar.Get() }
+	ui.Row().Style(s.Dynamic(func() s.Attr {
+		if hidden() {
+			return s.Of(sideClip, s.Width(0))
+		}
+		return sideClip
+	})).AccessHidden(hidden).IgnoreInput(hidden).Children(func() {
+		ui.Column().Role(ui.RoleNavigation).Label("Agents").Style(s.Dynamic(func() s.Attr {
+			if hidden() {
+				return s.Of(sideBox, s.X(-sidebarWidth))
+			}
+			return sideBox
+		})).Children(func() {
+			sh.sidebarTop(bar)
+			kit.Scroll(func() {
+				ui.For(func() []string {
+					var out []string
+					for _, g := range app.Groups(a.Snap.Get()) {
+						out = append(out, g.Host)
+					}
+					return out
+				}, func(h string) string { return h }, sh.group)
+				ui.Spacer()
+				sh.item(icon.AddMachine, "Add a machine…", "Set up another machine over ssh, as you there (no root)", func() { a.AddMachine.Set(&app.AddMachine{}) })
+			})
+			ui.Column().Style(kit.Wide, s.NoShrink(true), s.Gap(4), s.PaddingTop(8)).Children(func() {
+				for _, f := range a.Features {
+					if f.SidebarFoot != nil {
+						f.SidebarFoot()
+					}
+				}
+				sh.foot()
+			})
+		})
+	})
+	ui.Show(a.Sidebar, func() { ui.Box().Style(s.Width(1), s.NoShrink(true), s.Height(s.Fill), s.Background(kit.Hairline)) })
+}
+
+// sidebarTop is the app's name, after the window's buttons, and who needs
+// the user; under it where the buttons take the room (macOS).
+func (sh *Shell) sidebarTop(bar ui.Reader[ui.TitleBar]) {
+	a := sh.a
+	need := func() int { return len(app.NeedYou(a.Snap.Get())) }
+	crowded := func() bool { return bar.Get().Left > 0 }
+	pill := func() {
+		kit.Tip(ui.ButtonBase().Label("Next agent that needs you").Style(s.Padding(2, 8), s.Radius(999), s.Background(kit.Pill), s.TextColor(kit.Black), s.FontSize(12), s.FontWeight(s.Medium), s.NoShrink(true)).
+			OnClick(a.Attention).Children(func() {
+			ui.Text(func() string {
+				if n := need(); n != 1 {
+					return strconv.Itoa(n) + " need you"
+				}
+				return "1 needs you"
+			}).Style(s.SingleLine(true))
+		}), "Go to the next agent that needs you", a.Keys.Label(keys.Attention))
+	}
+	ui.Row().Style(kit.Row, kit.Wide, s.Height(barHeight), s.NoShrink(true), s.PaddingRight(36), s.Dynamic(func() s.Attr { return s.PaddingLeft(max(8, bar.Get().Left+4)) })).DragWindow().Children(func() {
+		ui.ButtonBase().Label("Agents").OnClick(func() { a.Show(app.View{Kind: app.Home}) }).Style(s.Radius(4)).Children(func() {
+			ui.Text("agentyard").Style(s.FontSize(14), s.FontWeight(s.Semibold), s.LetterSpacing(-0.2), s.SingleLine(true))
+		})
+		ui.Spacer()
+		ui.Show(func() bool { return need() > 0 && !crowded() }, pill)
+	})
+	ui.Show(func() bool { return need() > 0 && crowded() }, func() {
+		ui.Row().Style(kit.Row, s.Padding(0, 8, 6, 8), s.NoShrink(true)).Children(pill)
+	})
+}
+
+func (sh *Shell) item(ic *ui.SVG, text, tip string, fn func()) {
+	kit.Tip(ui.ButtonBase().Label(text).Style(menuItem, s.Justify(s.Start), kit.Muted).OnClick(fn).Children(func() {
+		ui.Icon(ic).Style(kit.I16)
+		ui.Text(text).Style(kit.One)
+	}), tip, "")
+}
+
+func (sh *Shell) small(ic *ui.SVG, label, chord string, fn func()) {
+	kit.IconButton(kit.XS, ic, label, chord, fn).Style(smallAct)
+}
+
+// group is a machine: its name with what can be done there, and its agents.
+func (sh *Shell) group(host string) {
+	a := sh.a
+	list := func() []string {
+		for _, g := range app.Groups(a.Snap.Get()) {
+			if g.Host == host {
+				out := make([]string, len(g.Agents))
+				for i, x := range g.Agents {
+					out[i] = x.Address
+				}
+				return out
+			}
+		}
+		return nil
+	}
+	ui.Column().Role(ui.RoleGroup).Label(orThis(host)).Style(kit.Wide, s.NoShrink(true), s.PaddingBottom(8)).Children(func() {
+		ui.Row().Style(kit.Row, kit.Wide, s.Height(32), s.Padding(0, 4, 0, 8), s.Gap(6), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(kit.Muted70)).Children(func() {
+			ic := icon.ThisComputer
+			if host != "" {
+				ic = icon.Machine
+			}
+			ui.Icon(ic).Style(kit.I14)
+			ui.Text(orThis(host)).Style(kit.One, kit.Grow)
+			ui.Dynamic(func() {
+				for _, l := range a.Snap.Get().Links {
+					if l.Host == host && l.Outdated {
+						kit.IconButton(kit.XS, icon.TriangleAlert, host+" runs another agentyard than this app: Machines → Update", "", func() { a.Show(app.View{Kind: app.Machines}) }).
+							Style(smallAct, s.TextColor(kit.Amber))
+					}
+				}
+			})
+			if host == "" {
+				sh.small(icon.Lead, "Add an orchestrator: an agent that coordinates and manages your projects", "", func() { a.AddOrchestrator.Set(true) })
+				sh.small(icon.Plus, "Add a project", a.Keys.Label(keys.AddProject), func() { a.AddProject.Set(&app.AddProject{}) })
+			} else {
+				sh.small(icon.Settings2, host+": isolation and login", "", func() { a.HostSheet.Set(host) })
+				sh.small(icon.Plus, "Add a project on "+host, "", func() { a.AddProject.Set(&app.AddProject{Host: host}) })
+			}
+		})
+		ui.For(list, func(x string) string { return x }, sh.agent)
+		ui.Show(func() bool { return a.Loaded.Get() && len(list()) == 0 }, func() {
+			tip := "Add a project folder: its agent runs here"
+			if host != "" {
+				tip = "Add a project folder on " + host + ": its agent runs there"
+			}
+			sh.item(icon.AddProject, "Add a project…", tip, func() { a.AddProject.Set(&app.AddProject{Host: host}) })
+		})
+	})
+}
+
+func orThis(host string) string {
+	if host == "" {
+		return "This computer"
+	}
+	return host
+}
+
+// agent is an agent's row.
+func (sh *Shell) agent(addr string) {
+	a := sh.a
+	st := app.OfAgent(a, addr, func(x *core.Agent) state.State { return x.State })
+	row := ui.ButtonBase().Label(app.OfAgent(a, addr, func(x *core.Agent) string { return x.Name })).
+		Description(app.OfAgent(a, addr, func(x *core.Agent) string { return string(x.State) })).
+		Style(menuItem, s.Justify(s.Start), s.Dynamic(func() s.Attr {
+			if a.View.Get() == (app.View{Kind: app.Agent, Agent: addr}) {
+				return s.Of(s.Background(kit.SidebarAccent), s.FontWeight(s.Medium))
+			}
+			return s.Attr{}
+		})).OnClick(func() { a.ShowAgent(addr) }).ContextMenu(kit.Menu(func() []kit.MenuItem { return a.AgentMenu(addr) })).Children(func() {
+		app.StateDot(8, st)
+		ui.Text(app.OfAgent(a, addr, func(x *core.Agent) string { return x.Name })).Style(kit.One)
+		ui.Show(app.OfAgent(a, addr, func(x *core.Agent) bool { return x.Unseen }), func() {
+			kit.Dot(6, kit.Violet).Label("Finished since you last looked").Tooltip("Finished since you last looked")
+		})
+		ui.Spacer()
+		type inbox struct {
+			n    int
+			asks bool
+		}
+		ui.DynamicOn(app.OfAgent(a, addr, func(x *core.Agent) inbox { n, asks := app.Waiting(x.Card); return inbox{n, asks} }), func(i inbox) {
+			if i.n > 0 {
+				kit.Count(strconv.Itoa(i.n), i.asks).Tooltip(kit.Plural(i.n, "message") + " waiting")
+			}
+		})
+		app.StateText(st).Style(s.FontSize(11), s.FontWeight(s.Regular))
+	})
+	row.Tooltip(app.OfAgent(a, addr, func(x *core.Agent) string {
+		switch {
+		case x.Attention != "":
+			return x.Attention
+		case x.Path != nil:
+			return *x.Path
+		}
+		return x.Address
+	}))
+}
+
+// foot is what the app itself has to say, under the features' parts: a
+// newer version, and that it keeps the computer awake.
+func (sh *Shell) foot() {
+	a := sh.a
+	line := func(ic *ui.SVG, text, tip string, fn func()) {
+		kit.Tip(ui.ButtonBase().Label(text).Style(kit.Row, kit.Wide, s.Justify(s.Start), s.Gap(8), s.Padding(5, 8), s.Radius(8), kit.Small, s.Hover(s.Background(kit.SidebarAccent), s.TextColor(s.Palette.Text))).OnClick(fn).Children(func() {
+			ui.Icon(ic).Style(kit.I14)
+			ui.Text(text).Style(kit.One)
+		}), tip, "")
+	}
+	ui.DynamicOn(func() string { return a.Awake.Get().Reason }, func(why string) {
+		if why != "" {
+			line(icon.Coffee, "Keeping this computer awake", why+". The display may still turn off.", func() { a.Settings.Set(true) })
+		}
+	})
+	ui.DynamicOn(func() string { return a.Update.Get().Available }, func(v string) {
+		if v != "" {
+			line(icon.Update, "agentyard "+v+" is available", "See what's new and install it", a.Core.CheckForUpdates)
+		}
+	})
+	ui.DynamicOn(func() bool { return a.Snap.Get().Relaunch }, func(on bool) {
+		if on {
+			line(icon.RotateCw, "Restart the app to finish updating", "Agents keep running", a.Sys.Relaunch)
+		}
+	})
+}

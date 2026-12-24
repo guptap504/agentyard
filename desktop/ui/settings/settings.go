@@ -1,0 +1,133 @@
+// Package settings is the app's own settings (Settings…, ⌘,): how it looks,
+// keeping the computer awake, its updates, the launcher's shortcut. What
+// concerns an agent, a machine or the daemon is with those features.
+package settings
+
+import (
+	"errors"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/icon"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
+)
+
+// New is the feature.
+func New(a *app.App) app.Feature {
+	return app.Feature{Name: "settings", Overlay: func() {
+		kit.Dialog{Title: "Settings", Width: 560, Body: func() { body(a) }}.Show(a.Settings)
+	}}
+}
+
+// bind is a signal for a control: it follows get, and set hears the user.
+func bind[T comparable](get func() T, set func(T)) *ui.Signal[T] {
+	v := ui.NewSignal(ui.Untrack(get))
+	ui.Watch(get, func(now, _ T) { v.Set(now) })
+	ui.Watch(v.Get, func(now, _ T) {
+		if now != ui.Untrack(get) {
+			set(now)
+		}
+	})
+	return v
+}
+
+func body(a *app.App) {
+	kit.Section(icon.SunMoon, "Appearance", "", func() {
+		kit.Field{Label: "Theme"}.Show(func() {
+			kit.Segments(bind(a.Theme.Get, a.SetTheme), "Theme", []kit.Option{
+				{Value: "system", Label: "System", Icon: icon.Monitor}, {Value: "light", Label: "Light", Icon: icon.Sun}, {Value: "dark", Label: "Dark", Icon: icon.Moon}})
+		})
+		kit.Switch(bind(a.TermDark.Get, a.SetTermDark), "Dark terminal in light mode", "")
+	})
+	kit.Section(icon.Coffee, "Keep this computer awake", "So that agents go on while you're away. The display may still turn off, and closing the lid can still put the computer to sleep.", func() {
+		mode := bind(func() string { return string(a.Awake.Get().Mode) }, func(m string) { a.Core.SetKeepAwake(core.KeepAwake(m)) })
+		kit.Select(mode, "Keep this computer awake", func() []kit.Option {
+			return []kit.Option{
+				{Value: string(core.AwakeOff), Label: "Off"},
+				{Value: string(core.AwakeWorking), Label: "While agents are working", Detail: "On any machine, and 2 minutes after the last one stops. One that's blocked or idle doesn't count."},
+				{Value: string(core.AwakeAlways), Label: "Always while agentyard is open"},
+			}
+		})
+		ui.Text(func() string {
+			if why := a.Awake.Get().Reason; why != "" {
+				return "Awake now: " + why + "."
+			}
+			return ""
+		}).Style(kit.Small)
+	})
+	kit.Section(icon.Update, "Updates", "", func() {
+		set := func(f func(check, download *bool)) {
+			u := a.Update.Peek()
+			f(&u.AutoCheck, &u.AutoDownload)
+			a.Core.SetAutoUpdate(u.AutoCheck, u.AutoDownload)
+		}
+		kit.Switch(bind(func() bool { return a.Update.Get().AutoCheck }, func(on bool) { set(func(c, _ *bool) { *c = on }) }),
+			"Check for updates by itself", "A few times a day")
+		kit.Switch(bind(func() bool { return a.Update.Get().AutoDownload }, func(on bool) { set(func(_, d *bool) { *d = on }) }),
+			"Install them without asking", "They run once the app restarts; agents keep running")
+		ui.Row().Style(kit.Row, kit.Wide).Children(func() {
+			ui.Text(func() string { return line(a.Update.Get(), time.Now()) }).Style(kit.Small, kit.Grow)
+			kit.Button(kit.Outline, kit.SM, nil, "Check for updates…", a.Core.CheckForUpdates)
+		})
+	})
+	kit.Section(icon.Zap, "Launcher", "A key that finds an agent from any app, while agentyard runs.", func() {
+		on := bind(func() bool { return a.Launcher.Get().On }, func(on bool) { p := a.Launcher.Peek(); p.On = on; a.SetLauncher(p) })
+		kit.Switch(on, "Use the launcher", "")
+		kit.Field{Label: "Shortcut", Why: func() string {
+			if on.Get() {
+				return ""
+			}
+			return "The launcher is off."
+		}, Error: a.LauncherError.Get}.Show(func() {
+			rec := ui.ShortcutRecorder(bind(func() ui.KeyShortcut {
+				k, _ := ui.ParseKeyShortcut(a.Launcher.Get().Keys)
+				return k
+			}, func(k ui.KeyShortcut) {
+				p := a.Launcher.Peek()
+				if k.IsZero() {
+					p.On = false // it keeps the shortcut for when it's back on
+				} else {
+					p.Keys = k.Accelerator()
+				}
+				a.SetLauncher(p)
+			}))
+			rec.Validate(func(k ui.KeyShortcut) error {
+				if a.Keys.ActionOf(k.Mods, k.Key) != "" {
+					return errors.New("agentyard uses it in its own window")
+				}
+				return nil
+			}).OnRecording(a.Recording.Set)
+			rec.Label("The launcher's shortcut")
+		})
+	})
+	for _, f := range a.Features {
+		if f.Settings != nil {
+			f.Settings()
+		}
+	}
+}
+
+// line says where the updater is.
+func line(u core.UpdateInfo, now time.Time) string {
+	s := "This is agentyard " + u.Current
+	switch {
+	case u.Installed:
+		return s + "; a newer one runs once the app restarts."
+	case u.Available != "":
+		return s + "; " + u.Available + " is available."
+	case u.Checked.IsZero():
+		return s + "."
+	}
+	d := now.Sub(u.Checked)
+	switch {
+	case d < 2*time.Minute:
+		return s + ", the latest as of now."
+	case d < 2*time.Hour:
+		return s + ", the latest " + kit.Plural(int(d/time.Minute), "minute") + " ago."
+	case d < 48*time.Hour:
+		return s + ", the latest " + kit.Plural(int(d/time.Hour), "hour") + " ago."
+	}
+	return s + ", the latest on " + u.Checked.Format("2 January") + "."
+}

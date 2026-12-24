@@ -1,0 +1,214 @@
+package shell
+
+import (
+	"runtime"
+	"sync/atomic"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
+)
+
+// Host is the app's window and menus on MyGo, all this package has that a
+// test can't draw. main makes one, before the app's state, which needs its
+// Wake and ToFront.
+type Host struct {
+	a   *app.App
+	sh  *Shell
+	win atomic.Pointer[mygo.Window]
+	// Hidden: never show a window (a run for tests).
+	Hidden bool
+}
+
+// Window is the main window, nil while it's closed.
+func (h *Host) Window() *mygo.Window { return h.win.Load() }
+
+// Wake runs what was posted to the app, on the main thread.
+func (h *Host) Wake() {
+	if w := h.win.Load(); w != nil {
+		w.Update(h.a.Drain)
+		return
+	}
+	go mygo.RunOnMain(func() { h.a.Drain() })
+}
+
+// ToFront shows the main window in front, making it again if it was closed.
+func (h *Host) ToFront() {
+	w := h.win.Load()
+	if w == nil {
+		h.open()
+		return
+	}
+	if w.IsMinimized() {
+		w.Restore()
+	}
+	w.Show()
+	w.Focus()
+}
+
+// Ready puts up the menus and the window; call it from App.WhenReady.
+func (h *Host) Ready(a *app.App, sh *Shell) {
+	h.a, h.sh = a, sh
+	kit.RegisterFonts()
+	h.theme(a.Theme.Peek())
+	mygo.App.SetMenu(h.menu())
+	dock := func() { mygo.App.Dock.SetMenu(h.dock()) } // built as the agents change (macOS)
+	if runtime.GOOS == "darwin" {
+		dock()
+		last := ""
+		app.On(a, func(e core.SnapshotChanged) {
+			key := ""
+			for _, x := range app.NeedYou(e.Snapshot) {
+				key += x.Address + "\x00" + x.Attention + "\x00"
+			}
+			for _, x := range app.Listed(e.Snapshot) {
+				if x.Running {
+					key += x.Address + "\x00"
+				}
+			}
+			if key != last {
+				last = key
+				dock()
+			}
+		})
+	}
+	h.open()
+}
+
+// theme has the whole app, title bars and menus included, follow a choice.
+func (h *Host) theme(t string) {
+	switch t {
+	case "light":
+		mygo.Theme.SetSource(mygo.ThemeLight)
+	case "dark":
+		mygo.Theme.SetSource(mygo.ThemeDark)
+	default:
+		mygo.Theme.SetSource(mygo.ThemeSystem)
+	}
+}
+
+func (h *Host) open() {
+	w := mygo.NewWindow(mygo.WindowOptions{
+		Title: "agentyard", Width: 1320, Height: 840, MinWidth: 760, MinHeight: 460, StateKey: "main", Hidden: h.Hidden,
+		TitleBarStyle: mygo.TitleBarHiddenInset, TitleBarHeight: barHeight, Vibrancy: mygo.VibrancySidebar, BackgroundColor: "light-dark(#ffffff, #0b0b0e)", // until the first frame
+
+		Content: ui.View(func() {
+			ui.Watch(h.a.Theme.Get, func(t, _ string) { h.theme(t) })
+			h.sh.View()
+		}),
+	})
+	h.win.Store(w)
+	front := func() { h.a.Core.SetFront(w.IsFocused() && w.IsVisible()) }
+	w.OnFocus(func() { h.a.Core.SetFront(true) })
+	w.OnBlur(func() { h.a.Core.SetFront(false) })
+	w.OnHide(front)
+	w.OnMinimize(front)
+	w.OnClosed(func() {
+		h.win.CompareAndSwap(w, nil)
+		h.a.Core.SetFront(false)
+	})
+}
+
+// do has a menu's item do an action, in the window.
+func (h *Host) do(act keys.Action) func(*mygo.MenuItem, *mygo.Window) {
+	return h.run(func() { h.a.Do(act) })
+}
+
+func (h *Host) run(fn func()) func(*mygo.MenuItem, *mygo.Window) {
+	return func(*mygo.MenuItem, *mygo.Window) {
+		if h.win.Load() == nil {
+			h.open()
+		}
+		h.a.Post(fn)
+	}
+}
+
+// menu is the app's menu bar (behind Alt or F10 on Windows and Linux, where
+// the title bar takes its place).
+func (h *Host) menu() *mygo.Menu {
+	a, mac := h.a, runtime.GOOS == "darwin"
+	item := func(label string, act keys.Action) *mygo.MenuItem {
+		it := &mygo.MenuItem{Label: label, Accelerator: a.Keys.Accelerator(act), Click: h.do(act)}
+		if it.Accelerator == "" {
+			it.Badge = a.Keys.Label(act) // the window takes the key itself, after a text field
+		}
+		return it
+	}
+	sep := mygo.Separator
+	stop := &mygo.MenuItem{Label: "Stop agentyard…", Click: h.run(func() { a.StopAgentyard.Set(true) })}
+	settings := item("Settings…", keys.Settings)
+
+	modes := make([]*mygo.MenuItem, len(AwakeModes))
+	for i, m := range AwakeModes {
+		modes[i] = &mygo.MenuItem{Label: upper(m.Name), Type: mygo.MenuItemRadio, Checked: a.Awake.Peek().Mode == m.Mode,
+			Click: func(*mygo.MenuItem, *mygo.Window) { a.Core.SetKeepAwake(m.Mode) }}
+	}
+	app.On(a, func(e core.AwakeChanged) {
+		for i, m := range AwakeModes {
+			modes[i].SetChecked(e.Mode == m.Mode)
+		}
+	})
+	awake := &mygo.MenuItem{Label: "Keep This Computer Awake", Submenu: modes}
+
+	var first *mygo.MenuItem
+	if mac {
+		first = &mygo.MenuItem{Label: "agentyard", Submenu: []*mygo.MenuItem{
+			{Role: mygo.RoleAbout}, updater.MenuItem(), sep(), settings, awake, sep(), {Role: mygo.RoleServices}, sep(),
+			{Role: mygo.RoleHide}, {Role: mygo.RoleHideOthers}, {Role: mygo.RoleUnhide}, sep(), stop, {Role: mygo.RoleQuit}}}
+	} else {
+		first = &mygo.MenuItem{Label: "File", Submenu: []*mygo.MenuItem{settings, awake, sep(), stop, sep(),
+			// Not the Quit role, whose Ctrl+Q a shell would lose.
+			{Label: "Quit (agents keep running)", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }}}}
+	}
+	window := &mygo.MenuItem{Role: mygo.RoleWindow}
+	help := []*mygo.MenuItem{item("Keyboard Shortcuts", keys.Shortcuts)}
+	if !mac {
+		// The stock Window menu binds Ctrl+W, which deletes a word in every
+		// shell: this one binds nothing.
+		window = &mygo.MenuItem{Label: "Window", Submenu: []*mygo.MenuItem{{Role: mygo.RoleMinimize}, {Role: mygo.RoleZoom}}}
+		help = append(help, updater.MenuItem(), sep(), &mygo.MenuItem{Label: "About agentyard", Click: h.run(func() { a.Settings.Set(true) })})
+	}
+	return mygo.NewMenu([]*mygo.MenuItem{
+		first,
+		{Role: mygo.RoleEditMenu},
+		{Label: "View", Submenu: []*mygo.MenuItem{
+			item("Show or Hide the Sidebar", keys.ToggleSidebar), sep(),
+			{Role: mygo.RoleResetZoom}, {Role: mygo.RoleZoomIn}, {Role: mygo.RoleZoomOut}, sep(), {Role: mygo.RoleToggleFullScreen}}},
+		{Label: "Go", Submenu: []*mygo.MenuItem{
+			item("Go to Agent…", keys.Agents), item("Commands…", keys.Palette), item("Next Agent Needing You", keys.Attention), sep(),
+			item("Next Agent", keys.NextAgent), item("Previous Agent", keys.PrevAgent), item("Next Window", keys.NextWindow), item("Previous Window", keys.PrevWindow), item("Back", keys.Back), sep(),
+			item("New Shell", keys.NewShell), item("Close Tab", keys.CloseWindow), item("Find", keys.Find), item("Add a Project…", keys.AddProject), sep(),
+			item("Agents", keys.ViewHome), item("Messages", keys.ViewMessages), item("Activity", keys.ViewActivity), item("Peers", keys.ViewPeers), item("Machines", keys.ViewMachines)}},
+		window,
+		{Label: "Help", Submenu: help},
+	})
+}
+
+func upper(s string) string { return string(s[0]-'a'+'A') + s[1:] }
+
+// dock is the Dock icon's menu: who needs the user, then who runs.
+func (h *Host) dock() *mygo.Menu {
+	s := h.a.Snap.Peek()
+	var items []*mygo.MenuItem
+	add := func(x core.Agent, note string) {
+		items = append(items, &mygo.MenuItem{Label: x.Address + note, Click: func(*mygo.MenuItem, *mygo.Window) {
+			h.a.Post(func() { h.a.Go(app.Target{Agent: x.Address}) })
+		}})
+	}
+	for _, x := range app.NeedYou(s) {
+		add(x, ": "+x.Attention)
+	}
+	if len(items) > 0 {
+		items = append(items, mygo.Separator())
+	}
+	for _, x := range app.Listed(s) {
+		if x.Running && x.Attention == "" {
+			add(x, "")
+		}
+	}
+	return mygo.NewMenu(items)
+}

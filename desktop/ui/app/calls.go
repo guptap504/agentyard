@@ -1,0 +1,239 @@
+package app
+
+import (
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/native"
+)
+
+// Every call to core that may take time runs off the main thread, through
+// one of these:
+//
+//	a.Act("Stopping web", func() error { return a.Core.Stop("web") })   // a click: only a failure says anything
+//	call := a.NewCall()                                                // a form: its own busy state and error
+//	res := app.NewLoad(a, func() (T, error) { … })                      // something shown: its value, error, busy
+
+// Go runs work off the main thread, then done on it with what it gave.
+func Go[T any](a *App, work func() (T, error), done func(T, error)) {
+	a.pending.Add(1)
+	go func() {
+		v, err := work()
+		a.Post(func() {
+			done(v, err)
+		})
+		a.pending.Add(-1)
+	}()
+}
+
+// Act runs work for a click on something with no place of its own for an
+// error: a failure shows as a toast, "<what> failed", until it's closed.
+// then, on the main thread, follows a success.
+func (a *App) Act(what string, work func() error, then ...func()) {
+	Go(a, func() (struct{}, error) { return struct{}{}, work() }, func(_ struct{}, err error) {
+		if err != nil {
+			a.Fail(what, err)
+			return
+		}
+		a.CloseToast("act:" + what)
+		for _, fn := range then {
+			fn()
+		}
+	})
+}
+
+// Fail shows that something failed.
+func (a *App) Fail(what string, err error) {
+	c := a.ctx
+	a.Toast(ui.Toast{ID: "act:" + what, Type: "error", Title: what + " failed", Description: err.Error(), Timeout: -1, Action: "Copy",
+		OnAction: func() {
+			if c != nil {
+				c.WriteClipboard(what + " failed: " + err.Error())
+			}
+		}})
+}
+
+// Toast shows a message at the window's corner; one with the ID of another
+// takes its place. Types: "error", "warning", "success". Use it for what
+// has no place on screen, not to say that a click worked.
+func (a *App) Toast(t ui.Toast) {
+	if a.ctx == nil {
+		a.toasts = append(a.toasts, t) // until there is a window
+		return
+	}
+	a.ctx.AddToast(t)
+}
+
+// ToastAsk is Toast with a second button beside its action, for a question
+// that can wait. t needs an ID.
+func (a *App) ToastAsk(t ui.Toast, second string, fn func()) {
+	a.seconds[t.ID] = Second{second, fn}
+	a.Toast(t)
+}
+
+// Second is a toast's second button.
+type Second struct {
+	Label string
+	Run   func()
+}
+
+// SecondOf is that of the toast with an ID, for the shell, which draws them.
+func (a *App) SecondOf(id string) Second { return a.seconds[id] }
+
+// CloseToast takes a toast away.
+func (a *App) CloseToast(id string) {
+	if a.ctx != nil {
+		a.ctx.CloseToast(id)
+	}
+}
+
+// Call is an operation of a form or a dialog: whether it's under way, and
+// what went wrong the last time, which the form shows in its place.
+type Call struct {
+	a    *App
+	n    int
+	Busy *ui.Signal[bool]
+	Err  *ui.Signal[string]
+}
+
+func (a *App) NewCall() *Call {
+	return &Call{a: a, Busy: ui.NewSignal(false), Err: ui.NewSignal("")}
+}
+
+// Run starts work unless it's already under way; then follows a success, on
+// the main thread.
+func (c *Call) Run(work func() error, then func()) {
+	if c.Busy.Peek() {
+		return
+	}
+	c.n++
+	n := c.n
+	c.Busy.Set(true)
+	c.Err.Set("")
+	Go(c.a, func() (struct{}, error) { return struct{}{}, work() }, func(_ struct{}, err error) {
+		if n != c.n {
+			return
+		}
+		c.Busy.Set(false)
+		if err != nil {
+			c.Err.Set(err.Error())
+		} else if then != nil {
+			then()
+		}
+	})
+}
+
+// Reset forgets the call under way and the last error, as a dialog opens
+// anew.
+func (c *Call) Reset() {
+	c.n++
+	c.Busy.Set(false)
+	c.Err.Set("")
+}
+
+// Load is something read from core and shown. The last value stays while a
+// new one is read, and when that fails.
+type Load[T any] struct {
+	a     *App
+	fetch func() (T, error)
+	n     int
+	again bool
+	// Value is the last one read; Ready is false until the first.
+	Value *ui.Signal[T]
+	Ready *ui.Signal[bool]
+	Busy  *ui.Signal[bool]
+	Err   *ui.Signal[string]
+}
+
+// NewLoad makes one; nothing is read before the first Reload.
+func NewLoad[T any](a *App, fetch func() (T, error)) *Load[T] {
+	var zero T
+	return &Load[T]{a: a, fetch: fetch, Value: always(zero), Ready: ui.NewSignal(false), Busy: ui.NewSignal(false), Err: ui.NewSignal("")}
+}
+
+// Reload reads it again. While a read is under way, one more follows it,
+// however often it's asked for.
+func (l *Load[T]) Reload() {
+	if l.Busy.Peek() {
+		l.again = true
+		return
+	}
+	l.Busy.Set(true)
+	n := l.n
+	Go(l.a, l.fetch, func(v T, err error) {
+		if n != l.n {
+			return
+		}
+		l.Busy.Set(false)
+		if err != nil {
+			l.Err.Set(err.Error())
+		} else {
+			l.Err.Set("")
+			l.Value.Set(v)
+			l.Ready.Set(true)
+		}
+		if l.again {
+			l.again = false
+			l.Reload()
+		}
+	})
+}
+
+// Set changes the value, as with the state a change answers with; a read
+// under way, which may be older, is dropped.
+func (l *Load[T]) Set(v T) {
+	l.drop()
+	l.Value.Set(v)
+	l.Ready.Set(true)
+}
+
+// Fetch changes what is read, forgets the value, and reads the new one.
+func (l *Load[T]) Fetch(fetch func() (T, error)) {
+	var zero T
+	l.drop()
+	l.fetch = fetch
+	l.Err.Set("")
+	l.Value.Set(zero)
+	l.Ready.Set(false)
+	l.Reload()
+}
+
+func (l *Load[T]) drop() {
+	l.n++
+	l.again = false
+	l.Busy.Set(false)
+}
+
+// Confirm asks a question that needs a yes, with the system's dialog, and
+// then runs yes on the main thread. The button that has the keyboard is the
+// safe one.
+type Confirm struct {
+	Title, Body string
+	Action      string // the button that does it: "Remove", never "OK"
+	Danger      bool   // it takes something away
+	Run         func()
+}
+
+// Confirm shows it.
+func (a *App) Confirm(q Confirm) {
+	n := native.Question{Message: q.Title, Detail: q.Body, Buttons: []string{q.Action, "Cancel"}, Cancel: 1, Destructive: -1, Warning: q.Danger}
+	if q.Danger {
+		n.Destructive = 0
+	}
+	Go(a, func() (int, error) { return a.Sys.Ask(n) }, func(i int, err error) {
+		if err != nil {
+			a.Fail(q.Action, err)
+		} else if i == 0 {
+			q.Run()
+		}
+	})
+}
+
+// after runs fn on the main thread after d, whether a window is there or not.
+func (a *App) after(d time.Duration, fn func()) {
+	a.pending.Add(1)
+	time.AfterFunc(d, func() {
+		a.Post(fn)
+		a.pending.Add(-1)
+	})
+}

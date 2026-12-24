@@ -1,0 +1,234 @@
+// Package shell is the app's window: its sidebar, headers and tabs, the
+// views and dialogs the features plug in, the palette, toasts, notifications
+// and menus. It draws app.App's state and has little of its own.
+package shell
+
+import (
+	"slices"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/icon"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/desktop/ui/switcher"
+)
+
+const (
+	barHeight    = 44
+	sidebarWidth = 256
+)
+
+// Shell draws an app. It outlives the window, as terminals do: View makes
+// the window's content, again if the window is opened anew.
+type Shell struct {
+	a     *app.App
+	live  *ui.Signal[[]tab] // the tabs made: they stay, hidden, while others show
+	terms map[tab]app.Terminal
+	note  notifier
+}
+
+// tab is one of an agent's tabs that has a view: a window or a pane.
+type tab struct {
+	agent, id string
+	pane      app.Pane
+}
+
+// New is the shell of an app with its features.
+func New(a *app.App) *Shell {
+	sh := &Shell{a: a, live: ui.NewSignalFunc[[]tab](nil, slices.Equal), terms: map[tab]app.Terminal{}}
+	sh.note.start(a)
+	return sh
+}
+
+// Close lets go of the terminals; the agents' windows go on.
+func (sh *Shell) Close() {
+	for t, term := range sh.terms {
+		term.Close()
+		delete(sh.terms, t)
+	}
+}
+
+// View is the window's content.
+func (sh *Shell) View() {
+	a, c := sh.a, ui.Current()
+	a.Attach(c)
+	ui.OnCleanup(func() { a.Attach(nil) })
+	c.SetThemes(kit.Light, kit.Dark)
+	a.Dark.Set(c.Theme().Dark)
+	ui.Watch(func() bool { return c.Theme().Dark }, func(on, _ bool) { a.Dark.Set(on) })
+	// The window's material shows behind the sidebar alone, where there is
+	// one (macOS, Windows 11).
+	vibrant := c.Vibrancy()
+	c.Root().Style(s.Dynamic(func() s.Attr {
+		if vibrant.Get() {
+			return s.Background(s.Transparent)
+		}
+		return s.Background(kit.Sidebar)
+	}))
+	a.Keys.Each(func(act keys.Action, mods ui.Modifiers, key ui.Key) {
+		ui.Shortcut(mods, key, func() { a.Do(act) })
+	})
+	bar := c.TitleBar()
+	ui.Row().Style(kit.Fill, s.Align(s.Stretch)).Children(func() {
+		sh.sidebar(bar)
+		ui.Column().Style(kit.Grow, s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
+			sh.header(bar)
+			sh.main()
+		})
+	})
+	sh.sidebarToggle(bar)
+
+	for _, f := range a.Features {
+		if f.Overlay != nil {
+			f.Overlay()
+		}
+	}
+	sh.palette()
+	switcher.Pick(switcher.Options{
+		Mesh: a.Snap.Get, Windows: func(agent string) []windowT { return a.Tabs(agent).Windows },
+		Here: func() string { return a.View.Get().Agent }, Choose: a.Go,
+		Footer: func() { ui.Text(a.Keys.Label(keys.Palette) + " commands") },
+	}).Dialog(a.Switcher)
+	kit.Toaster(func(id string) (string, func()) {
+		x := a.SecondOf(id)
+		return x.Label, x.Run
+	})
+}
+
+// main is what's under the header: the tabs made, of which the one on
+// screen shows, and the view otherwise.
+func (sh *Shell) main() {
+	a := sh.a
+	shown := func() tab { return shownTab(a.View.Get(), a.Tabs(a.View.Get().Agent)) }
+	ui.WatchFunc(func() []tab { return sh.wanted(shown()) }, func(now, _ []tab) { sh.keep(now) }, slices.Equal)
+	sh.keep(ui.Untrack(func() []tab { return sh.wanted(shown()) }))
+
+	dark := func() bool { return a.Dark.Get() || a.TermDark.Get() }
+	ui.Watch(dark, func(on, _ bool) {
+		for _, t := range sh.terms {
+			t.SetTheme(kit.Terminal(on))
+		}
+	})
+	focus := func(t tab) {
+		// After the frame that shows it; not from under a dialog.
+		ui.AfterFrame(func() {
+			if c := a.Window(); c == nil || c.FocusInOverlay() || t != ui.Untrack(shown) {
+				return
+			}
+			if term := sh.terms[t]; term != nil {
+				term.Focus()
+			} else if p := a.PaneOf(t.pane); t.pane != "" && p != nil && p.Focus != nil {
+				p.Focus(t.agent)
+			}
+		})
+	}
+	ui.Watch(shown, func(t, _ tab) { focus(t) })
+	focus(ui.Untrack(shown))
+
+	agent := func(show func(app.Feature) func(string)) {
+		ui.DynamicOn(func() string { return a.View.Get().Agent }, func(name string) {
+			for _, f := range a.Features {
+				if fn := show(f); fn != nil && name != "" {
+					fn(name)
+				}
+			}
+		})
+	}
+	agent(func(f app.Feature) func(string) { return f.AgentStrip })
+	ui.ZStack().Style(s.Grow(1), kit.Wide, s.MinHeight(0)).Children(func() {
+		ui.For(sh.live, func(t tab) tab { return t }, func(t tab) {
+			ui.Column().Style(kit.Fill).Hidden(func() bool { return shown() != t }).Children(func() {
+				if t.pane != "" {
+					if p := a.PaneOf(t.pane); p != nil {
+						p.View(t.agent)
+					}
+					return
+				}
+				if term := sh.terms[t]; term != nil {
+					term.View()
+				}
+			})
+		})
+		// The agent's page, or another view.
+		ui.Column().Style(kit.Fill).Hidden(func() bool { return shown().id != "" }).Children(func() {
+			ui.DynamicOn(a.View.Get, func(v app.View) {
+				for _, f := range a.Features {
+					if v.Kind == app.Agent && f.AgentPage != nil {
+						f.AgentPage(v.Agent)
+					} else if sc, ok := f.Screens[v.Kind]; ok && v.Kind != app.Agent {
+						sc.Body()
+					}
+				}
+			})
+		})
+		ui.Show(func() bool { t := shown(); return t.id != "" && t.pane == "" }, func() {
+			agent(func(f app.Feature) func(string) { return f.AgentOver })
+		})
+	})
+}
+
+// shownTab is the tab on screen, with no id when that's a page or a view.
+func shownTab(v app.View, o app.Open) tab {
+	if v.Kind != app.Agent {
+		return tab{}
+	}
+	return tab{v.Agent, o.Shown(), o.Pane}
+}
+
+// wanted are the tabs to have made: those there that still exist, and the
+// one on screen.
+func (sh *Shell) wanted(shown tab) []tab {
+	out := slices.DeleteFunc(slices.Clone(sh.live.Peek()), func(t tab) bool {
+		o := sh.a.Tabs(t.agent)
+		return !slices.ContainsFunc(o.Tabs(), func(x app.Tab) bool { return x.ID == t.id })
+	})
+	if shown.id != "" && !slices.Contains(out, shown) {
+		out = append(out, shown)
+	}
+	return out
+}
+
+func (sh *Shell) keep(now []tab) {
+	for t, term := range sh.terms {
+		if !slices.Contains(now, t) {
+			term.Close()
+			delete(sh.terms, t)
+		}
+	}
+	for _, t := range now {
+		if t.pane == "" && sh.terms[t] == nil {
+			sh.terms[t] = sh.a.NewTerminal(t.agent, t.id)
+		}
+	}
+	sh.live.Set(now)
+}
+
+// Term is the terminal on screen, or nil: a feature's find bar searches it.
+func (sh *Shell) Term() app.Terminal {
+	v := sh.a.View.Peek()
+	return sh.terms[shownTab(v, sh.a.PeekTabs(v.Agent))]
+}
+
+func (sh *Shell) sidebarToggle(bar ui.Reader[ui.TitleBar]) {
+	a := sh.a
+	at := func() s.Attr {
+		if a.Sidebar.Get() {
+			return s.Left(sidebarWidth - 36)
+		}
+		return s.Left(barStart(bar.Get()))
+	}
+	ui.Dynamic(func() {
+		label := "Show the sidebar"
+		if a.Sidebar.Get() {
+			label = "Hide the sidebar"
+		}
+		kit.IconButton(kit.SM, icon.PanelLeft, label, a.Keys.Label(keys.ToggleSidebar), a.ToggleSidebar).
+			Style(s.Position(s.Absolute), s.Top((barHeight-28)/2), s.Dynamic(at))
+	})
+}
+
+// barStart is where the header may start: after the window's own buttons
+// where they're on the left.
+func barStart(b ui.TitleBar) float32 { return max(8, b.Left+8) }

@@ -78,7 +78,7 @@ func TestHarnessNamesStayInAdapters(t *testing.T) {
 			switch {
 			case path == root:
 				return nil
-			case strings.HasPrefix(name, ".") || name == "node_modules" || name == "testdata" || name == "vendor" || name == "bindings" || name == "dist":
+			case strings.HasPrefix(name, ".") || name == "node_modules" || name == "testdata" || name == "vendor" || name == "third_party" || name == "bindings" || name == "dist":
 				return filepath.SkipDir
 			case rel == "skeleton": // the historical prototype, its own module
 				return filepath.SkipDir

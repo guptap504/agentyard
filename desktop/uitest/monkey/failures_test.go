@@ -2,6 +2,7 @@ package monkey
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/guptap504/agentyard/desktop/ui/app"
@@ -51,4 +52,52 @@ func TestFailuresSayWhy(t *testing.T) {
 		}
 		r.Advance(2e9)
 	}, nil)
+}
+
+// What keeps settings from being saved gets the keyboard, and comes into view,
+// however often it's asked for and also on the tab that shows.
+func TestBlockedGoesThere(t *testing.T) {
+	r := rig(t, 900, 460, nil)
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "api"})
+	r.Settle()
+	for _, x := range []struct {
+		tab, field, bad, good, why string
+	}{
+		{"Advanced", "Memory", "much", "", "Its CPUs or memory aren't a number."},
+		{"Agent", "Model", "a b", "", "Its model ID has a space in it."},
+	} {
+		r.Click(x.tab)
+		r.Fill(x.field, x.bad)
+		r.Settle()
+		for _, from := range []string{x.tab, "Tools & MCP"} {
+			r.Click(from)
+			r.Click(x.why)
+			r.Settle()
+			if at := keyboard(r); !strings.Contains(at, x.field) {
+				t.Errorf("from %s, %q leaves the keyboard on %s", from, x.why, at)
+			}
+			clean(t, r, x.why)
+		}
+		r.Fill(x.field, x.good)
+	}
+	r.Click("Access")
+	r.Resize(1280, 1000)
+	r.Settle()
+	r.Click("Type a path")
+	r.Fill("Where it appears in the sandbox", "relative")
+	r.Settle()
+	r.Click("One of its folders needs a look.")
+	r.Settle()
+	if at := keyboard(r); !strings.Contains(at, "Folder to share") {
+		t.Errorf("the keyboard is on %s", at)
+	}
+	r.Click("Remove the folder")
+	r.Click("Isolation & login")
+	r.Click("API key")
+	r.Settle()
+	r.Click("Say where its API key is kept first.")
+	r.Settle()
+	if at := keyboard(r); !strings.Contains(at, "Where the API key is kept") {
+		t.Errorf("the keyboard is on %s", at)
+	}
 }

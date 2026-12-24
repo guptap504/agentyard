@@ -1,10 +1,14 @@
 // agentyard's OpenCode plugin, rendered by agentyard at every start (edits
-// here are overwritten). It does three things and nothing else:
+// here are overwritten). It does four things and nothing else:
 //   - signs OpenCode in with the login agentyard rendered (LOGIN): the
 //     host's reused API key or sign-in, as a placeholder that agentyard
 //     swaps for the real one on egress (no refresh token, never expiring),
 //     stored through OpenCode's own sign-in API so it's used exactly as
 //     the host's; with no such file it removes agentyard's login;
+//   - moves the agent's session to the model its settings name (MODEL),
+//     once, when that setting has changed: a session keeps the model it
+//     has, whatever opencode.json says since. One picked in the window
+//     stays until then;
 //   - reports OpenCode's events to agentyard, one at a time and in order,
 //     by running `agentyard guest hook --harness opencode <event>` with the
 //     event as JSON on stdin (the command every harness's hooks run);
@@ -17,6 +21,7 @@ const LOGIN = __LOGIN__
 const DB = __DB__
 const LABEL = __LABEL__
 const METHOD = __METHOD__
+const MODEL = __MODEL__
 const KEY = "agentyard"
 
 const data = (r) => r?.data ?? r
@@ -91,6 +96,21 @@ const signIn = async (ctx) => {
   return "ok"
 }
 
+// useModel gives the session MODEL if the setting isn't the one it was
+// last started with (kept beside LOGIN). Best effort: with no session yet
+// its first prompt takes the config's.
+const useModel = async (ctx) => {
+  const file = Bun.file(LOGIN + ".model")
+  const last = (await file.exists()) ? await file.text() : null
+  if (last === MODEL) return
+  const slash = MODEL.indexOf("/")
+  if (last !== null && slash > 0) {
+    const model = { providerID: MODEL.slice(0, slash), id: MODEL.slice(slash + 1) }
+    await ctx.session.switchModel({ sessionID: SESSION, model }).catch(() => {})
+  }
+  await Bun.write(file, MODEL)
+}
+
 let queue = Promise.resolve()
 const report = (event, payload) => {
   const run = queue.then(async () => {
@@ -137,6 +157,7 @@ export default {
     // Signed in before anything else: the first prompt's turn needs it.
     const login = await signIn(ctx).catch((e) => "failed: " + String(e?.message ?? e))
     const reused = login === "ok"
+    await useModel(ctx).catch(() => {})
     report("start", { sessionID: SESSION, directory: ctx.location?.directory ?? "", login }).then((out) => answer(SESSION, out))
 
     ;(async () => {

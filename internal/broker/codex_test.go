@@ -87,3 +87,28 @@ func TestCodexStatusFromTitle(t *testing.T) {
 		t.Errorf("done → %s", st)
 	}
 }
+
+// A daemon that was killed knows no last hook: the next one reads the title
+// as it stands, and a task is typed in with nobody at the window.
+func TestCodexAdoptedByItsTitle(t *testing.T) {
+	h := newCodexHarness(t, withStore())
+	h.up("backend")
+	fe := h.up("frontend")
+	h.restartBroker()
+	h.advance(3 * time.Second)
+	if st := h.state("frontend"); st != state.Idle {
+		t.Errorf("adopted: %s", st)
+	}
+	h.stop("backend", 0)
+	sendNoWait(h, "backend", "frontend", "do it")
+	h.advance(5 * time.Second)
+	if n := len(h.pastes("frontend")); n != 1 {
+		t.Errorf("typed %d times", n)
+	}
+	h.rex.Title(fe.block, "⠋ task | frontend")
+	h.restartBroker()
+	h.advance(3 * time.Second)
+	if st := h.state("frontend"); st != state.Working {
+		t.Errorf("adopted at work: %s", st)
+	}
+}

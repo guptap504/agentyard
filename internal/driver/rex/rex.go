@@ -604,6 +604,14 @@ func (d *Driver) ProgramStatus(ctx context.Context, sessionID, block string) ([]
 	return recs, nil
 }
 
+func (d *Driver) WindowTitle(ctx context.Context, sessionID, block string) (string, error) {
+	var out struct {
+		Title string `json:"title"`
+	}
+	err := d.blockCall(ctx, sessionID, block, "title", nil, &out)
+	return out.Title, err
+}
+
 func (d *Driver) Capture(ctx context.Context, block string) (driver.Capture, error) {
 	session, err := d.sessionOf(ctx, block)
 	if err != nil {

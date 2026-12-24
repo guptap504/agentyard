@@ -500,6 +500,22 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 // whether it's idle, working or blocked until one does (§3 rule 3). If it
 // can't be read the agent stays unknown until its next hook or status.
 func (b *Broker) adoptStatus(a *agent, rex driver.Rex, blk driver.Block) {
+	if statusOf(a.spec).Title != nil { // its status is its window's title
+		title, err := rex.WindowTitle(b.ctx, blk.SessionID, blk.ID)
+		if err != nil {
+			return
+		}
+		b.mu.Lock()
+		found := b.applyTitle(a, title, b.clk.Now())
+		if found {
+			b.note(a.addr, progress.OpRecover, progress.StepRecover, "its window title says "+a.titleState+" (until its next hook)", map[string]any{"osc": a.titleState})
+		}
+		b.mu.Unlock()
+		if found {
+			b.kick(a)
+		}
+		return
+	}
 	recs, err := rex.ProgramStatus(b.ctx, blk.SessionID, blk.ID)
 	if err != nil {
 		return

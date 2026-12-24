@@ -338,6 +338,7 @@ type none struct{}
 func (none) View()           { ui.Column().Focusable() }
 func (none) Focus()          {}
 func (none) SetShown(bool)   {}
+func (none) SetFront(bool)   {}
 func (none) SetDark(bool)    {}
 func (none) SetSize(float32) {}
 func (none) Find(string)     {}

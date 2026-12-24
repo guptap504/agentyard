@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -62,7 +63,24 @@ func (v *view) over(agent string) {
 		ui.Show(v.find.open, func() { v.find.bar(a, t) })
 		v.connection(t)
 		copied(a, t)
+		ui.DynamicOn(t.Link.Get, func(link string) {
+			if link == "" {
+				return
+			}
+			ui.Row().Role(ui.RoleStatus).Label("Link").PassThrough(true).Style(floating, s.Bottom(12), s.Right(18), s.Padding(4, 8), s.MaxWidth(s.Percent(80)), kit.Muted).Children(func() {
+				ui.Text(place(link)).Style(kit.One)
+			})
+		})
 	})
+}
+
+// place is a link for the note of where it goes, whatever its text on the
+// screen says: from its start, where its host is, with nothing hidden.
+func place(link string) string {
+	if r := []rune(link); len(r) > 300 {
+		link = string(r[:300]) + "…"
+	}
+	return strings.Join(strings.Fields(kit.Visible(link)), " ")
 }
 
 // bar searches the terminal: Enter goes to the next match, toward older

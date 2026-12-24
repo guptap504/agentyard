@@ -107,6 +107,9 @@ type Options struct {
 	// OnCopy tells that a program put text on the clipboard (OSC 52), as
 	// only the terminal on screen can. Reads are never answered.
 	OnCopy func()
+	// OnHover gets the link under the pointer while one is, "" then: a
+	// program can give a link a text that says another place.
+	OnHover func(link string)
 	// OnZoom gets the wheel with ⌘ (Ctrl elsewhere): steps up or down, for
 	// the app to change every terminal's size (SetFontSize).
 	OnZoom func(steps int)
@@ -137,6 +140,7 @@ type Terminal struct {
 	shown      bool
 	views      int
 	hidden     bool // SetShown said so: a view alone doesn't show it
+	behind     bool // SetFront said so
 	theme      *rexattach.Theme
 	size       gridSize
 	settle     *time.Timer
@@ -180,6 +184,9 @@ func New(o Options) (*Terminal, error) {
 			}
 			return true
 		},
+	}
+	if o.OnHover != nil {
+		opts.OnHoverLink = func(link string, _ bool, _ ui.Rect) { o.OnHover(link) }
 	}
 	if o.OnCopy != nil {
 		opts.OnCopy = func(_ string, by terminal.CopySource) {
@@ -239,6 +246,17 @@ func (t *Terminal) SetShown(on bool) {
 	t.show(on)
 }
 
+// SetFront says whether the app is the one in front (it is, until this says
+// otherwise). Behind, programs don't write the clipboard: the user copied
+// something elsewhere, and doesn't see the note that it's gone.
+func (t *Terminal) SetFront(on bool) {
+	t.mu.Lock()
+	t.behind = !on
+	copies := on && t.shown
+	t.mu.Unlock()
+	t.term.SetNoClipboardWrite(!copies)
+}
+
 func (t *Terminal) show(on bool) {
 	t.mu.Lock()
 	if t.shown == on || t.closed {
@@ -247,8 +265,9 @@ func (t *Terminal) show(on bool) {
 	}
 	t.shown = on
 	latest(t.own, on)
+	copies := on && !t.behind
 	t.mu.Unlock()
-	t.term.SetNoClipboardWrite(!on)
+	t.term.SetNoClipboardWrite(!copies)
 	if on {
 		t.Retry()
 	}

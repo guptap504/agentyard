@@ -34,7 +34,7 @@ func attachTerminal(o app.TerminalOptions, attach func(context.Context, rexattac
 			return term.Target{Addr: at.Addr, SessionID: at.SessionID, Session: at.Session, Window: at.Window}, nil
 		},
 		Version: cli.Version, Dark: o.Dark, FontSize: o.Size, Typed: w.typed,
-		AppKey: o.Key, OnLink: o.OnLink, OnPath: o.OnPath, OnTitle: o.OnTitle, OnCopy: o.OnCopy, OnZoom: o.OnZoom,
+		AppKey: o.Key, OnLink: o.OnLink, OnPath: o.OnPath, OnTitle: o.OnTitle, OnCopy: o.OnCopy, OnHover: o.OnHover, OnZoom: o.OnZoom,
 		OnState: func(s term.State, why string) {
 			if o.OnState != nil {
 				o.OnState(app.TermStatus{State: states[s], Why: why})
@@ -120,6 +120,7 @@ func (t *noTerminal) View() {
 }
 func (t *noTerminal) Focus()          { t.el.Focus() }
 func (t *noTerminal) SetShown(bool)   {}
+func (t *noTerminal) SetFront(bool)   {}
 func (t *noTerminal) SetDark(bool)    {}
 func (t *noTerminal) SetSize(float32) {}
 func (t *noTerminal) Find(string)     {}

@@ -71,7 +71,7 @@ func (v *view) header() {
 			out = append(out, kit.Option{Value: x.Address, Label: x.Address})
 		}
 		return out
-	}).Style(s.Width(200), s.Height(28), s.FontSize(12))
+	}).Style(s.Width(200), s.MinWidth(80), s.Height(28), s.FontSize(12))
 }
 
 func (v *view) body() {

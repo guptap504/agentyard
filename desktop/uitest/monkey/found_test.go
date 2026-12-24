@@ -33,6 +33,19 @@ func clean(t *testing.T, r *uitest.Rig, when string) {
 	}
 }
 
+// The smallest window has room for each page's header.
+func TestHeadersFitNarrowWindows(t *testing.T) {
+	for _, width := range []float32{920, 900, 860, 800, 760} { // Linux's and Windows' may be made narrower
+		r := rig(t, width, 460, func(m *coretest.Mesh) { *m = *meshes["many"](); m.Snap.Tasks = nil })
+		r.Click("Activity")
+		clean(t, r, "Activity")
+		for _, agent := range []string{"web", "infra@devbox", "agent-10", "a-very-long-name-of-forty-characters-100"} {
+			r.Go(agent)
+			clean(t, r, agent)
+		}
+	}
+}
+
 // So has a host given to an agent, and its button to remove it stays.
 func TestLongChip(t *testing.T) {
 	r := rig(t, 900, 840, nil)

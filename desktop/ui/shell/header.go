@@ -99,7 +99,7 @@ func (sh *Shell) agentHeader(addr string) {
 		ui.Text(name).Role(ui.RoleHeading).Style(kit.One, s.FontSize(14), s.FontWeight(s.Semibold))
 		app.StateText(st).Style(s.FontSize(12))
 	})
-	ui.Row().Style(kit.Row, kit.Grow, s.Gap(2)).Children(func() {
+	ui.Row().Style(kit.Row, kit.Grow, s.MinWidth(102), s.Gap(2)).Children(func() {
 		sh.tabs(addr)
 		ui.Show(func() bool { x := a.Agent(addr); return x != nil && x.Running && a.Tabs(addr).Windows != nil }, func() {
 			where := ""

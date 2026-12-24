@@ -217,6 +217,9 @@ func LoginSource(m core.Machine, harness, auth string) string {
 var (
 	keyPrefix = regexp.MustCompile(`(?i)(^|[^a-z0-9])(sk-[a-z0-9_-]{16}|sk_live_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|xox[abeprs]-|AKIA[0-9A-Z]{12}|AIza[0-9A-Za-z_-]{20}|hf_[a-z0-9]{16}|npm_[a-z0-9]{16}|eyJ[a-z0-9_-]{16})`)
 	keyName   = regexp.MustCompile(`(?i)(^|_)(api_?key|key|token|secret|password|passwd|pat|credentials?)$`)
+	// keyInText is a key given in a command or a URL: "Bearer x", "--api-key
+	// x", "TOKEN=x", "?token=x". One that starts with $ is a variable's name.
+	keyInText = regexp.MustCompile(`(?i)(\bbearer\s+|(^|\s)--?[\w-]*(key|token|secret|password)[=\s]+|(^|[\s?&"'])\w*(key|token|secret|password)=)["']?[^\s$"'{<-][^\s"']{5,}`)
 	reference = regexp.MustCompile(`^(keychain|env|file):.+`)
 )
 
@@ -251,7 +254,7 @@ func secretVar(name, value string) bool {
 
 // secretText says that a command or a URL has a key in it.
 func secretText(text string) bool {
-	if keyPrefix.MatchString(text) {
+	if keyPrefix.MatchString(text) || keyInText.MatchString(text) {
 		return true
 	}
 	u, err := url.Parse(strings.TrimSpace(text))

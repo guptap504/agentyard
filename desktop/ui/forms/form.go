@@ -4,6 +4,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -171,12 +172,24 @@ func (f *Form) Settings() core.Settings {
 	}
 	v.Mounts, v.MCP = nil, nil
 	for _, m := range f.mounts.Peek() {
-		v.Mounts = append(v.Mounts, m.value())
+		if x := m.value(); x.Path != "" || x.At != "" { // a row nothing was typed in isn't one
+			v.Mounts = append(v.Mounts, x)
+		}
 	}
 	for _, x := range f.servers.Peek() {
 		v.MCP = append(v.MCP, x.value())
 	}
 	return v
+}
+
+// AddPort adds a port to publish, unsaved, unless it's there, and shows the
+// tab it's on.
+func (f *Form) AddPort(port int) {
+	p := strconv.Itoa(port)
+	if !slices.ContainsFunc(f.Ports.Peek(), func(x string) bool { return x == p || strings.HasSuffix(x, ":"+p) }) {
+		f.Ports.Set(append(slices.Clone(f.Ports.Peek()), p))
+	}
+	f.Tab.Set(TabAccess)
 }
 
 // Changed says that something differs from what was opened, in a handler.
@@ -199,9 +212,11 @@ func (f *Form) problem() (int, string) {
 	case f.Lifecycle.Get() != "resident" && durationProblem(trim(f.IdleTimeout)) != "":
 		return TabAgent, "Its idle timeout isn't a duration such as 45m."
 	}
-	for i, x := range f.mounts.Get() {
-		if why := f.mountProblem(i, x); why != "" {
-			return TabAccess, "One of its folders needs a look."
+	if f.iso() != "none" { // unused without a sandbox, and kept
+		for i, x := range f.mounts.Get() {
+			if why := f.mountProblem(i, x); why != "" {
+				return TabAccess, "One of its folders needs a look."
+			}
 		}
 	}
 	for _, x := range f.servers.Get() {
@@ -358,6 +373,26 @@ func noWorkers(iso string) string {
 // iso is the isolation the agent gets, followed.
 func (f *Form) iso() string { return IsolationOf(f.Machine.Get(), f.Isolation.Get()) }
 
+// IsolationBadge says it beside the agent's name; nothing until the machine
+// has answered.
+func (f *Form) IsolationBadge() {
+	ui.Dynamic(func() {
+		if !f.Machine.Loaded() {
+			return
+		}
+		tone := kit.Neutral
+		if f.iso() == "none" {
+			tone = kit.Warn
+		}
+		kit.Badge(tone, IsolationName(f.Machine.Get(), f.iso()))
+	})
+}
+
+// Box is what a start makes anew for the agent: a VM, a container, a sandbox.
+func (f *Form) Box() string {
+	return cmpOr(map[string]string{"gvisor": "sandbox", "devcontainer": "container"}[f.iso()], "VM")
+}
+
 // only says that a setting needs a sandbox, when the agent has none.
 func (f *Form) only(why string) func() string {
 	return func() string {
@@ -414,7 +449,9 @@ func (f *Form) agentTab() {
 // typed is a field with suggestions that takes other values.
 func (f *Form) typed(v *ui.Signal[string], label string, ic *ui.SVG, empty, hint string, check func(string) string, why func() string, opts ...kit.Option) {
 	kit.Field{Label: label, Icon: ic, Hint: hint, Why: why, Error: func() string { return check(strings.TrimSpace(v.Get())) }}.Show(func() {
-		kit.Combo(v, label, empty, func() []kit.Option { return opts })
+		kit.Combo(v, label, empty, func() []kit.Option {
+			return append([]kit.Option{{Label: "Default", Detail: strings.TrimPrefix(empty, "Default: "), Icon: icon.Sparkles}}, opts...)
+		})
 	})
 }
 
@@ -437,8 +474,7 @@ func (f *Form) accessTab() {
 		})
 	})
 	kit.Field{Label: "Folders", Icon: icon.FolderTree, Why: f.only("With no isolation it already reaches your folders at their own paths."), HintOf: func() string {
-		what := map[string]string{"gvisor": "sandbox", "devcontainer": "container"}[f.iso()]
-		return "Folders of " + Where(f.Machine.Host()) + " it can use, at the path you choose inside the sandbox. Read-only unless you make one writable. A change applies at its next start, which recreates its " + cmpOr(what, "VM") + "."
+		return "Folders of " + Where(f.Machine.Host()) + " it can use, at the path you choose inside the sandbox. Read-only unless you make one writable. A change applies at its next start, which recreates its " + f.Box() + "."
 	}}.Show(f.folders)
 	kit.Field{Label: "SSH", Icon: icon.KeyRound, Why: f.only("With no isolation it uses your SSH keys and settings directly."), Hint: "Lets it push and pull with git over SSH, using keys from your SSH agent without copying them in."}.Show(f.sshAccess)
 	kit.Field{Label: "Ports", Icon: icon.SquareTerminal, Why: f.only(vmOnly), HintOf: func() string {
@@ -464,7 +500,14 @@ func (f *Form) others() []string {
 var rulesOffered = []string{"Read", "Edit", "Write", "Grep", "Glob", "WebFetch", "Bash(git status:*)", "Bash(git diff:*)"}
 
 func (f *Form) toolsTab() {
-	kit.Section(icon.Wrench, "Permissions", "Whether it asks before using a tool. The repo's own settings for its agent apply as well.", func() {
+	kit.Section(icon.Wrench, "Permissions", "", func() {
+		ui.Text(func() string {
+			t := "Whether it asks before using a tool."
+			if file := f.Machine.Get().ProjectSettings; file != "" {
+				t += " The repo's own " + file + " applies as well."
+			}
+			return t
+		}).Style(kit.Small)
 		kit.Field{Label: "Tool use", Icon: icon.Hand}.Show(func() {
 			kit.Select(f.Permissions, "Tool use", func() []kit.Option {
 				d := kit.Option{Label: "Default: allow every tool", Detail: "the sandbox, its network allowlist and the checkpoints are the boundary", Icon: icon.Sparkles}
@@ -643,6 +686,9 @@ func (m *mount) value() core.Mount {
 
 func (f *Form) mountProblem(i int, m *mount) string {
 	p, at := strings.TrimSpace(m.path.Get()), strings.TrimSpace(m.at.Get())
+	if p == "" && at == "" {
+		return ""
+	}
 	if p == "" {
 		return "Say which folder."
 	}
@@ -770,20 +816,44 @@ func wrong(text func() string) {
 
 type server struct {
 	name, kind, cmd, url *ui.Signal[string]
+	maskCmd, maskURL     *ui.Signal[bool]
 	env                  *ui.Signal[[]*variable]
 	from                 core.MCPServer // as opened
 }
 
-type variable struct{ name, value *ui.Signal[string] }
+// variable is of a server's environment. masked: its value was a key at some
+// time, so the field stays masked however the name or the value is edited.
+type variable struct {
+	name, value *ui.Signal[string]
+	masked      *ui.Signal[bool]
+}
+
+func newVariable(name, value string) *variable {
+	return &variable{ui.NewSignal(name), ui.NewSignal(value), ui.NewSignal(hidden(name, value))}
+}
+
+// mask makes a field's mask, and keeps it on until the field is empty.
+func mask(on *ui.Signal[bool], text *ui.Signal[string], secret func() bool) func() bool {
+	ui.Watch(func() [2]bool { return [2]bool{secret(), text.Get() == ""} }, func(now, _ [2]bool) {
+		switch {
+		case now[0]:
+			on.Set(true)
+		case now[1]:
+			on.Set(false)
+		}
+	})
+	return func() bool { return on.Get() || secret() }
+}
 
 func newServer(x core.MCPServer) *server {
-	v := &server{name: ui.NewSignal(x.Name), kind: ui.NewSignal("command"), cmd: ui.NewSignal(joinArgs(x.Command)), url: ui.NewSignal(x.URL), from: x}
+	v := &server{name: ui.NewSignal(x.Name), kind: ui.NewSignal("command"), cmd: ui.NewSignal(joinArgs(x.Command)), url: ui.NewSignal(x.URL), from: x,
+		maskCmd: ui.NewSignal(false), maskURL: ui.NewSignal(false)}
 	if x.URL != "" {
 		v.kind.Set("url")
 	}
 	var env []*variable
 	for _, k := range slices.Sorted(maps.Keys(x.Env)) {
-		env = append(env, &variable{ui.NewSignal(k), ui.NewSignal(x.Env[k])})
+		env = append(env, newVariable(k, x.Env[k]))
 	}
 	v.env = ui.NewSignalFunc(env, nil)
 	return v
@@ -869,9 +939,9 @@ func (f *Form) server(x *server) {
 			})
 		})
 		ui.Show(func() bool { return x.kind.Get() == "url" }, func() {
-			kit.TextField(x.url, "URL", "https://mcp.example.com/mcp").Password(func() bool { return secretText(x.url.Get()) }).Style(kit.Mono, s.FontSize(12))
+			kit.TextField(x.url, "URL", "https://mcp.example.com/mcp").Password(mask(x.maskURL, x.url, func() bool { return secretText(x.url.Get()) })).Style(kit.Mono, s.FontSize(12))
 		}, func() {
-			kit.TextField(x.cmd, "Command", "npx -y @modelcontextprotocol/server-github").Password(func() bool { return secretText(x.cmd.Get()) }).Style(kit.Mono, s.FontSize(12))
+			kit.TextField(x.cmd, "Command", "npx -y @modelcontextprotocol/server-github").Password(mask(x.maskCmd, x.cmd, func() bool { return secretText(x.cmd.Get()) })).Style(kit.Mono, s.FontSize(12))
 		})
 		ui.For(x.env, func(e *variable) *variable { return e }, func(e *variable) {
 			ui.Row().Style(kit.Row, kit.Wide, s.Gap(6)).Children(func() {
@@ -880,7 +950,7 @@ func (f *Form) server(x *server) {
 				})
 				ui.Text("=").Style(kit.Muted)
 				ui.Column().Style(kit.Grow).Children(func() {
-					kit.TextField(e.value, "Value", "value").Password(func() bool { return hidden(e.name.Get(), e.value.Get()) }).Style(kit.Mono, s.FontSize(12))
+					kit.TextField(e.value, "Value", "value").Password(mask(e.masked, e.value, func() bool { return hidden(e.name.Get(), e.value.Get()) })).Style(kit.Mono, s.FontSize(12))
 				})
 				kit.IconButton(kit.XS, icon.X, "Remove this variable", "", func() {
 					x.env.Set(slices.DeleteFunc(slices.Clone(x.env.Peek()), func(y *variable) bool { return y == e }))
@@ -888,7 +958,7 @@ func (f *Form) server(x *server) {
 			})
 		})
 		kit.Button(kit.Ghost, kit.XS, icon.Plus, "Environment variable", func() {
-			x.env.Set(append(slices.Clone(x.env.Peek()), &variable{ui.NewSignal(""), ui.NewSignal("")}))
+			x.env.Set(append(slices.Clone(x.env.Peek()), newVariable("", "")))
 		}).Style(s.AlignSelf(s.Start))
 		ui.Show(func() bool { return len(x.env.Get()) > 0 }, func() {
 			ui.Text(func() string {
@@ -905,15 +975,19 @@ func (f *Form) server(x *server) {
 	})
 }
 
-// splitArgs splits a command line on spaces, but for "quoted" or 'quoted'
-// ones.
-func splitArgs(t string) []string {
+// splitArgs splits a command line on spaces, keeping 'quoted' words and
+// "quoted" ones whole; in the latter \" and \\ are a quote and a backslash.
+func splitArgs(line string) []string {
 	var out []string
 	var cur strings.Builder
-	var quote rune
-	word := false
-	for _, r := range t {
+	quote, word := rune(0), false
+	rs := []rune(line)
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
 		switch {
+		case quote == '"' && r == '\\' && i+1 < len(rs) && (rs[i+1] == '"' || rs[i+1] == '\\'):
+			i++
+			cur.WriteRune(rs[i])
 		case quote != 0 && r == quote:
 			quote = 0
 		case quote != 0:
@@ -923,9 +997,9 @@ func splitArgs(t string) []string {
 		case r == ' ' || r == '\t' || r == '\n':
 			if word {
 				out = append(out, cur.String())
+				cur.Reset()
+				word = false
 			}
-			cur.Reset()
-			word = false
 		default:
 			cur.WriteRune(r)
 			word = true
@@ -937,17 +1011,17 @@ func splitArgs(t string) []string {
 	return out
 }
 
-// joinArgs writes a command so that splitArgs reads it back.
+// joinArgs writes words as a line that splitArgs splits into them.
 func joinArgs(args []string) string {
-	var out []string
-	for _, a := range args {
+	out := make([]string, len(args))
+	for i, a := range args {
 		switch {
 		case a != "" && !strings.ContainsAny(a, " \t\n\"'"):
-			out = append(out, a)
-		case !strings.Contains(a, `"`):
-			out = append(out, `"`+a+`"`)
-		default: // "it's \"so\"": quoted in pieces
-			out = append(out, `"`+strings.ReplaceAll(a, `"`, `"'"'"`)+`"`)
+			out[i] = a
+		case !strings.Contains(a, "'"):
+			out[i] = "'" + a + "'"
+		default:
+			out[i] = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(a) + `"`
 		}
 	}
 	return strings.Join(out, " ")
@@ -1025,6 +1099,17 @@ func (f *Form) sshAccess() {
 	})
 }
 
+func keyType(t string) string {
+	t = strings.TrimPrefix(t, "ssh-")
+	if n, ok := strings.CutPrefix(t, "ecdsa-sha2-nistp"); ok {
+		t = "ecdsa " + n
+	}
+	if n, ok := strings.CutPrefix(t, "sk-"); ok {
+		t = "security key " + n
+	}
+	return t
+}
+
 func (f *Form) sshKeys(st core.SSHStatus, where, os string) {
 	add := "ssh-add ~/.ssh/id_ed25519"
 	switch os {
@@ -1062,7 +1147,7 @@ func (f *Form) sshKeys(st core.SSHStatus, where, os string) {
 					}
 					f.SSHKeys.Set(rest)
 				})
-				kit.Checkbox(on, cmpOr(k.Comment, "(no comment)"), strings.TrimPrefix(k.Type, "ssh-")+" · "+k.Fingerprint)
+				kit.Checkbox(on, cmpOr(k.Comment, "(no comment)"), keyType(k.Type)+" · "+k.Fingerprint)
 			}
 		})
 	}

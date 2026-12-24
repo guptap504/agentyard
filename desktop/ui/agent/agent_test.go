@@ -364,3 +364,86 @@ func TestSettingsErrors(t *testing.T) {
 	r.Settle()
 	r.Has("lead is an orchestrator", "Change its projects in Peers.")
 }
+
+// A key in an agent's settings is never on screen; one that's there already
+// can be kept or removed, and a new one doesn't go to another machine.
+func TestSettingsSecrets(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Width: 1320, Height: 1700})
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.Snap.Tasks = nil
+		m.Settings["infra@devbox"] = core.Settings{Host: "devbox", Auth: "api_key", APIKey: "sk-fake-0123456789abcdef0123456789",
+			MCP: []core.MCPServer{{Name: "github", Command: []string{"npx", "server"}, Env: map[string]string{"GITHUB_TOKEN": "old-fake-value"}},
+				{Name: "web", URL: "https://mcp.example.com/mcp?token=fake-in-url"}}}
+	})
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "infra@devbox"})
+	r.Settle()
+	unseen := func() {
+		t.Helper()
+		r.Hasnt("sk-fake", "old-fake-value", "fake-in-url", "new-fake-value")
+		for _, x := range r.AccessAll() {
+			for _, k := range []string{"sk-fake", "old-fake-value", "fake-in-url", "new-fake-value"} {
+				if strings.Contains(x.Value, k) {
+					t.Errorf("%s tells %s", x.Name, k)
+				}
+			}
+		}
+	}
+	r.Click("Isolation & login")
+	r.Has("so it wasn't kept")
+	unseen()
+	r.Fill("Where the API key is kept", "env:FAKE_KEY")
+	r.Click("Tools & MCP")
+	unseen()
+	r.Shots("settings-secrets")
+	// Renamed, the value stays masked.
+	r.Fill("Variable name", "OTHER")
+	unseen()
+	r.Fill("Variable name", "GITHUB_TOKEN")
+	r.Fill("Value", "new-fake-value")
+	unseen()
+	r.Has("those never go to another machine")
+	if !r.Off("Save") {
+		t.Error("a new key can be saved to another machine")
+	}
+	r.Click("Remove this server")
+	r.Click("Save")
+	st := core.Settings{}
+	r.Daemon.Update(func(m *coretest.Mesh) { st = m.Settings["infra@devbox"] })
+	if len(st.MCP) != 1 || st.MCP[0].URL != "https://mcp.example.com/mcp?token=fake-in-url" || st.APIKey != "env:FAKE_KEY" {
+		t.Errorf("saved %d servers", len(st.MCP))
+	}
+}
+
+// With no isolation folders aren't used: they're kept, and don't keep the
+// form from being saved. An empty row isn't a folder.
+func TestSettingsFolders(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Width: 1320, Height: 1700})
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.Snap.Tasks = nil
+		st := m.Settings["web"]
+		st.Mounts = []core.Mount{{Path: "~/data", At: "/workspace"}}
+		m.Settings["web"] = st
+	})
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "web"})
+	r.Settle()
+	if r.Off("Save") {
+		t.Error("a folder it doesn't use keeps it from being saved")
+	}
+	r.Click("Isolation & login")
+	r.Click("Automatic")
+	if !r.Off("Save") {
+		t.Error("a folder can't be there in a sandbox")
+	}
+	r.Click("Access")
+	r.Fill("Where it appears in the sandbox", "/data")
+	r.Click("Type a path")
+	if r.Off("Save") {
+		t.Error("an empty row keeps it from being saved")
+	}
+	r.Click("Save")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		if got := m.Settings["web"].Mounts; len(got) != 1 || got[0].At != "/data" {
+			t.Errorf("saved %+v", got)
+		}
+	})
+}

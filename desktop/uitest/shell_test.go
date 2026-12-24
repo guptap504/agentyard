@@ -2,6 +2,7 @@ package uitest
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -479,5 +480,51 @@ func TestTextZoom(t *testing.T) {
 	r.App.ZoomTerm(0)
 	if n := r.App.TermSize.Peek(); n != app.TermSize {
 		t.Errorf("the usual is %v", n)
+	}
+}
+
+// What toasts ask is never over the buttons of an open dialog or sheet, and
+// comes back as it closes.
+func TestToastsLeaveADialogsButtons(t *testing.T) {
+	for _, width := range []float32{1320, 1000, 760} {
+		r := New(t, Options{Width: width, Height: 840})
+		r.Settle()
+		r.Has("api → infra@devbox: approve this task?")
+		for what, open := range map[string]func(on bool){
+			"dialog": func(on bool) {
+				if r.App.AddProject.Set(nil); on {
+					r.App.AddProject.Set(&app.AddProject{})
+				}
+			},
+			"sheet": func(on bool) {
+				if r.App.AgentSettings.Set(nil); on {
+					r.App.AgentSettings.Set(&app.AgentSettings{Agent: "web"})
+				}
+			},
+		} {
+			open(true)
+			r.Settle()
+			r.Advance(time.Second)
+			if what == "dialog" {
+				r.Shots(fmt.Sprintf("toasts-%.0f", width))
+			}
+			room := width == 1320 || width == 1000 && what == "sheet"
+			cancel, ok := r.AccessByRole(ui.RoleButton, "Cancel")
+			if !ok {
+				t.Fatalf("%s: no Cancel", what)
+			}
+			if _, asks := r.AccessNamed("Approve"); asks != room {
+				t.Errorf("%v wide, %s: the question shows: %v", width, what, asks)
+			}
+			for _, x := range r.AccessAll() {
+				if x.Name == "Dismiss" && x.Bounds.Y+x.Bounds.H > cancel.Bounds.Y-60 && x.Bounds.X+x.Bounds.W > cancel.Bounds.X {
+					t.Errorf("%v wide, %s: a toast is over the buttons", width, what)
+				}
+			}
+			open(false)
+			r.Settle()
+			r.Advance(time.Second)
+		}
+		r.Has("lead → docs: accept this task?")
 	}
 }

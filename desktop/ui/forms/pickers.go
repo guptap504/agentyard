@@ -409,10 +409,11 @@ func (f *Form) harness() {
 	})
 }
 
-// model takes any ID; its harness can say which it may use, asked where it
-// runs and with the login there.
+// model takes any ID. Its harness says which it may use only when told to:
+// that takes a moment, where the agent runs and with the login there.
 func (f *Form) model() {
 	name := func() string { return HarnessName(f.Machine.Get(), f.Harness.Get()) }
+	listed := func() bool { return f.models.Ready.Get() && f.models.Err.Get() == "" && f.asked() }
 	kit.Field{Label: "Model", Icon: icon.Brain, Error: func() string {
 		if strings.ContainsAny(strings.TrimSpace(f.Model.Get()), " \t") {
 			return "A model ID has no spaces."
@@ -422,28 +423,41 @@ func (f *Form) model() {
 		}
 		return ""
 	}, HintOf: func() string {
-		if f.models.Ready.Get() && f.asked() {
+		if listed() {
 			return kit.Plural(len(f.models.Value.Get()), "model") + " listed by " + name() + " on " + Where(f.Machine.Host()) + ", with its login there. Any other ID works too."
 		}
-		return "Empty is its own default. Type a model ID, or ask it which it can use with its login."
+		return "Its own default, unless you type a model ID. Ask " + name() + " which it can use with its login on " + Where(f.Machine.Host()) + "."
 	}}.Show(func() {
 		ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
 			ui.Column().Style(kit.Grow).Children(func() {
 				kit.Combo(f.Model, "Model", "Its own default", func() []kit.Option {
-					var out []kit.Option
-					if !f.asked() {
-						return nil
-					}
-					for _, c := range f.models.Value.Get() {
-						out = append(out, kit.Option{Value: c.ID, Label: c.Label, Detail: c.Detail})
+					out := []kit.Option{{Label: "Default", Detail: name() + "'s own default", Icon: icon.Sparkles}}
+					if f.asked() {
+						for _, c := range f.models.Value.Get() {
+							out = append(out, kit.Option{Value: c.ID, Label: c.Label, Detail: c.Detail})
+						}
 					}
 					return out
 				})
 			})
-			kit.BusyButton(kit.Outline, kit.MD, icon.ListPlus, "Ask it", f.models.Busy, func() {
-				host, h := f.Machine.host.Peek(), HarnessOf(ui.Untrack(f.Machine.Get), f.Harness.Peek())
-				f.modelsOf.Set([2]string{host, h})
-				f.models.Fetch(func() ([]core.Choice, error) { return f.a.Core.Models(host, h) })
+			ui.DynamicOn(func() string {
+				switch {
+				case f.models.Busy.Get():
+					return "Asking…"
+				case listed():
+					return "Ask again"
+				}
+				return "Ask it"
+			}, func(label string) {
+				ic := icon.ListPlus
+				if label == "Ask again" {
+					ic = icon.RotateCw
+				}
+				kit.BusyButton(kit.Outline, kit.MD, ic, label, f.models.Busy, func() {
+					host, h := f.Machine.host.Peek(), HarnessOf(ui.Untrack(f.Machine.Get), f.Harness.Peek())
+					f.modelsOf.Set([2]string{host, h})
+					f.models.Fetch(func() ([]core.Choice, error) { return f.a.Core.Models(host, h) })
+				})
 			})
 		})
 	})

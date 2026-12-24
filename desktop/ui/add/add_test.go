@@ -275,7 +275,7 @@ func TestModels(t *testing.T) {
 	r.Click("Ask it")
 	r.Has("1 model listed by ")
 	r.Daemon.Fail("Models", errors.New("not signed in"))
-	r.Click("Ask it")
+	r.Click("Ask again")
 	r.Has(": not signed in")
 	r.Fill("Model", "a b")
 	r.Has("A model ID has no spaces.")

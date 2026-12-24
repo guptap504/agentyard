@@ -930,6 +930,9 @@ func (c *Client) request(ctx context.Context, method string, params, result any)
 			if _, ok := errors.AsType[*wire.LineError](err); ok {
 				return fmt.Errorf("%w (%s)", ErrStranger, SocketPath(c.dir))
 			}
+			if method == "status" { // asked all the time, and nothing is done by it
+				return fmt.Errorf("the daemon stopped, or is restarting (%w)", err)
+			}
 			return fmt.Errorf("the daemon stopped, or restarted, before it answered: see whether that was done before you do it again (%s: %w)", method, err)
 		}
 		if !m.IsResponse() {

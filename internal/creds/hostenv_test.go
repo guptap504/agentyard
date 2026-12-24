@@ -196,6 +196,40 @@ func TestStaticKeyReReadAndActivitySaysWhere(t *testing.T) {
 	}
 }
 
+// The user signs in to another account, whose token doesn't outlast the
+// one projected: an agent's start takes it, though the old one hasn't
+// expired. (Seen with Codex: its start went on with the old account's
+// token, refused with 401, for days.)
+func TestStartTakesTheLoginTheHostHasNow(t *testing.T) {
+	home := t.TempDir()
+	tok, exp := "fake-oauth-old-0123", time.Now().Add(8*time.Hour)
+	var fail error
+	src := SourceFunc(func(context.Context) (Login, error) {
+		return Login{AccessToken: tok, Meta: Meta{ExpiresAt: exp.UnixMilli(), From: "a file"}}, fail
+	})
+	st := Store{Harness: "fake", Token: filepath.Join(home, "secrets", "fake-token"), Meta: filepath.Join(home, "secrets", "fake-token.meta.json")}
+	check := func(reread bool, want string) {
+		t.Helper()
+		s, err := (&Refresher{Source: src, Store: &st, Reread: reread}).Check(context.Background())
+		if err != nil || s.Expires.IsZero() {
+			t.Errorf("%+v, %v", s, err)
+		}
+		if b, _ := os.ReadFile(st.Token); string(b) != want {
+			t.Errorf("the agent has %q, want %q", b, want)
+		}
+	}
+	check(true, "fake-oauth-old-0123")
+	tok, exp = "fake-oauth-new-0123", exp.Add(-time.Hour)
+	check(false, "fake-oauth-old-0123")
+	check(true, "fake-oauth-new-0123")
+	// One about to expire doesn't replace one that lasts.
+	tok, exp = "fake-oauth-stale-0123", time.Now().Add(time.Minute)
+	check(true, "fake-oauth-new-0123")
+	// The host can't be read (a locked keychain): the one it has lasts.
+	fail = errors.New("the keychain is locked")
+	check(true, "fake-oauth-new-0123")
+}
+
 func TestReuseMessageNamesKindAndPlace(t *testing.T) {
 	var evs []progress.Event
 	rep := progress.NewReporter(progress.SinkFunc(func(e progress.Event) { evs = append(evs, e) }), "a", progress.OpUp, nil)

@@ -174,7 +174,7 @@ func (pr *Projector) reuse(ctx context.Context, a harness.Adapter, c spec.Creden
 		return fmt.Errorf(t.NoSource, ErrNoLogin)
 	}
 	r := RefresherFor(a, src, pr.Home)
-	r.Now = pr.Now
+	r.Now, r.Reread = pr.Now, true
 	if c.Account != "" {
 		st := StoreFor(pr.Home, a, c.Account)
 		r.Store, r.Accounts = &st, false

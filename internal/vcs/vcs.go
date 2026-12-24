@@ -28,10 +28,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -99,6 +102,47 @@ type Diff struct {
 type Repo struct {
 	dir string
 	fs  *projectfs.FS
+	// May, if set, is asked before each write, once the writes before it
+	// are done: an error refuses it.
+	May func(ctx context.Context) error
+	// Seen, if set, is what the user saw as they asked for the write.
+	Seen *Seen
+}
+
+// Seen is what a write goes by, as the user saw it: a repo that's no longer
+// so isn't written to. What's empty isn't compared.
+type Seen struct {
+	Branch  string `json:"branch,omitempty"`
+	Head    string `json:"head,omitempty"`     // Status.Head
+	PushURL string `json:"push_url,omitempty"` // Status.PushURL
+	// Untracked are the files of a discard that the user was told are
+	// deleted (nil: not said).
+	Untracked []string `json:"untracked,omitempty"`
+	Discard   bool     `json:"discard,omitempty"` // Untracked is told, if only that there are none
+}
+
+// check compares it with the repo now.
+func (n *Seen) check(ctx context.Context, r *Repo) error {
+	if n == nil {
+		return nil
+	}
+	if n.Branch != "" {
+		if b, _ := r.git(ctx, nil, "symbolic-ref", "-q", "HEAD"); b != "refs/heads/"+n.Branch {
+			return fmt.Errorf("the repo is no longer on %s: look at it again first", n.Branch)
+		}
+	}
+	if n.Head != "" {
+		if h, _ := r.git(ctx, nil, "rev-parse", "-q", "--verify", "HEAD"); !strings.HasPrefix(h, n.Head) {
+			return errors.New("the last commit is another one now: look at it again first")
+		}
+	}
+	if n.PushURL != "" {
+		branch, _ := r.git(ctx, nil, "symbolic-ref", "-q", "HEAD")
+		if u, _ := r.git(ctx, nil, "remote", "get-url", "--push", r.pushRemote(ctx, strings.TrimPrefix(branch, "refs/heads/"))); u != n.PushURL {
+			return errors.New("pushes go to another address now: look at it again first")
+		}
+	}
+	return nil
 }
 
 // One pane write at a time per folder (two clicks, two windows).
@@ -148,6 +192,16 @@ func (r *Repo) gitOut(ctx context.Context, extra, env []string, args ...string) 
 	return out, friendly(err)
 }
 
+// gitPaths runs git with paths on its stdin, as many as there are: a command
+// line holds only so many (32 KB on Windows). args end in what reads them.
+func (r *Repo) gitPaths(ctx context.Context, extra, paths []string, args ...string) ([]byte, error) {
+	out, err := gitsafe.Feed(ctx, r.dir, strings.NewReader(strings.Join(paths, "\x00")+"\x00"), []string{"GIT_LITERAL_PATHSPECS=1"}, extra, args...)
+	return out, friendly(err)
+}
+
+// fromStdin has a command take its pathspecs from stdin.
+var fromStdin = []string{"--pathspec-from-file=-", "--pathspec-file-nul"}
+
 // friendly turns git's refusal for a lock into ErrLocked, and keeps
 // what git said otherwise.
 func friendly(err error) error {
@@ -156,10 +210,25 @@ func friendly(err error) error {
 		return err
 	}
 	msg := ge.Stderr
+	switch {
+	case errors.Is(ge.Err, context.DeadlineExceeded):
+		return errors.New("git took too long, and was stopped" + after(msg))
+	case errors.Is(ge.Err, context.Canceled):
+		return errors.New("git was stopped" + after(msg))
+	case msg == "":
+		return fmt.Errorf("git: %w", ge.Err)
+	}
 	if strings.Contains(msg, ".lock': File exists") || strings.Contains(msg, ".lock\": File exists") {
 		return fmt.Errorf("%w: %s", ErrLocked, firstLine(msg))
 	}
 	return errors.New(strings.TrimPrefix(msg, "fatal: "))
+}
+
+func after(msg string) string {
+	if msg == "" {
+		return ""
+	}
+	return ": " + msg
 }
 
 func firstLine(s string) string {
@@ -168,20 +237,18 @@ func firstLine(s string) string {
 }
 
 // prefix is the folder's path in its repo ("sub/" or ""), or ok false
-// if the folder isn't in a work tree.
-func (r *Repo) prefix(ctx context.Context) (string, bool) {
-	out, err := r.git(ctx, nil, "rev-parse", "--is-inside-work-tree", "--show-prefix")
+// if the folder isn't in a work tree. A git that can't say is an error: it's
+// missing, the config is broken, or the folder is someone else's.
+func (r *Repo) prefix(ctx context.Context) (pre string, ok bool, err error) {
+	out, err := r.gitOut(ctx, nil, nil, "rev-parse", "--is-inside-work-tree", "--show-prefix")
 	if err != nil {
-		return "", false
+		if strings.Contains(err.Error(), "not a git repository") {
+			err = nil
+		}
+		return "", false, err
 	}
-	lines := strings.Split(out, "\n")
-	if len(lines) == 0 || lines[0] != "true" {
-		return "", false
-	}
-	if len(lines) > 1 {
-		return lines[1], true
-	}
-	return "", true
+	in, pre, _ := strings.Cut(string(out), "\n")
+	return strings.TrimSuffix(pre, "\n"), in == "true", nil // the folder's name may have a newline
 }
 
 func (r *Repo) gitDir(ctx context.Context) string {
@@ -194,9 +261,9 @@ func (r *Repo) gitDir(ctx context.Context) string {
 func (r *Repo) Status(ctx context.Context) (Status, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	pre, ok := r.prefix(ctx)
+	pre, ok, err := r.prefix(ctx)
 	if !ok {
-		return Status{}, nil
+		return Status{}, err
 	}
 	st := Status{Repo: true}
 	out, err := r.gitOut(ctx, trustedFilters(ctx), []string{"GIT_OPTIONAL_LOCKS=0"},
@@ -220,7 +287,7 @@ func (r *Repo) Status(ctx context.Context) (Status, error) {
 			st.Locked = true
 		}
 	}
-	if b, err := r.git(ctx, nil, "for-each-ref", "--count=200", "--format=%(refname:short)", "refs/heads"); err == nil && b != "" {
+	if b, err := r.git(ctx, nil, "for-each-ref", "--count=200", "--format=%(refname:lstrip=2)", "refs/heads"); err == nil && b != "" {
 		st.Branches = strings.Split(b, "\n")
 	}
 	st.Remote = r.pushRemote(ctx, st.Branch)
@@ -346,7 +413,7 @@ func (r *Repo) pushRemote(ctx context.Context, branch string) string {
 // clean checks a path from the app: relative to the folder, inside it,
 // forward slashes.
 func clean(p string) (string, error) {
-	if p == "" || strings.ContainsRune(p, 0) || strings.Contains(p, `\`) || path.IsAbs(p) || filepath.IsAbs(p) {
+	if p == "" || strings.ContainsRune(p, 0) || runtime.GOOS == "windows" && strings.Contains(p, `\`) || path.IsAbs(p) || filepath.IsAbs(p) {
 		return "", fmt.Errorf("%q isn't a path in the project's folder", p)
 	}
 	c := path.Clean(p)
@@ -393,6 +460,17 @@ func (r *Repo) blob(ctx context.Context, spec string) (content []byte, tooBig bo
 
 func binary(b []byte) bool { return bytes.IndexByte(b[:min(len(b), 8000)], 0) >= 0 }
 
+// link is where p leads, if it's a symlink itself.
+func (r *Repo) link(p string) (string, bool) {
+	root, err := os.OpenRoot(r.dir)
+	if err != nil {
+		return "", false
+	}
+	defer root.Close()
+	to, err := root.Readlink(filepath.FromSlash(p))
+	return filepath.ToSlash(to), err == nil
+}
+
 // Diff is p's staged change (HEAD to the index; orig: a rename's old
 // path) or its unstaged one (the index to the file; HEAD's for a file
 // with a conflict, whose index has no single version).
@@ -415,13 +493,20 @@ func (r *Repo) Diff(ctx context.Context, p, orig string, staged bool) (Diff, err
 	if staged {
 		a, aBig = r.blob(ctx, "HEAD:./"+from)
 		b, bBig = r.blob(ctx, ":./"+p)
+		if in, _ := r.git(ctx, nil, "ls-files", "--stage", "--", p); strings.HasPrefix(in, "160000 ") {
+			d.Note = "it's a git repo of its own (a submodule)"
+			return d, nil
+		}
 	} else {
 		a, aBig = r.blob(ctx, ":./"+p)
 		if a == nil && !aBig {
 			a, aBig = r.blob(ctx, "HEAD:./"+p) // a conflict: no stage 0
 		}
 		st, err := r.fs.Stat(p)
+		link, isLink := r.link(p)
 		switch {
+		case isLink:
+			b = []byte(link) // as git has it: where it leads, never what's there
 		case err != nil || !st.Exists:
 		case st.Size > MaxDiff:
 			bBig = true
@@ -461,6 +546,14 @@ func (r *Repo) write(ctx context.Context, timeout time.Duration, f func(ctx cont
 	defer l.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if r.May != nil { // now: the write before it may have taken long
+		if err := r.May(ctx); err != nil {
+			return err
+		}
+	}
+	if err := r.Seen.check(ctx, r); err != nil {
+		return err
+	}
 	return f(ctx)
 }
 
@@ -495,7 +588,7 @@ func (r *Repo) refuseFiltered(ctx context.Context, paths []string) error {
 	if len(bad) == 0 {
 		return nil
 	}
-	out, err := r.gitOut(ctx, nil, nil, append([]string{"check-attr", "-z", "filter", "--"}, paths...)...)
+	out, err := r.gitPaths(ctx, nil, paths, "check-attr", "-z", "--stdin", "filter")
 	if err != nil {
 		return err
 	}
@@ -531,7 +624,7 @@ func (r *Repo) Stage(ctx context.Context, paths []string) error {
 		if err := r.refuseFiltered(ctx, ps); err != nil {
 			return err
 		}
-		_, err := r.git(ctx, trustedFilters(ctx), append([]string{"add", "-A", "--"}, ps...)...)
+		_, err := r.gitPaths(ctx, trustedFilters(ctx), ps, append([]string{"add", "-A"}, fromStdin...)...)
 		return err
 	})
 }
@@ -545,45 +638,58 @@ func (r *Repo) Unstage(ctx context.Context, paths []string) error {
 	}
 	return r.write(ctx, time.Minute, func(ctx context.Context) error {
 		if _, err := r.git(ctx, nil, "rev-parse", "--verify", "-q", "HEAD"); err != nil {
-			_, err := r.git(ctx, nil, append([]string{"rm", "--cached", "-r", "-q", "--"}, ps...)...)
+			// -f: a file changed since it was staged too. --cached leaves it as it is.
+			_, err := r.gitPaths(ctx, nil, ps, append([]string{"rm", "--cached", "-r", "-q", "-f"}, fromStdin...)...)
 			return err
 		}
-		_, err := r.git(ctx, nil, append([]string{"restore", "--staged", "--"}, ps...)...)
+		_, err := r.gitPaths(ctx, nil, ps, append([]string{"restore", "--staged"}, fromStdin...)...)
 		return err
 	})
 }
 
 // Discard throws paths' unstaged changes away: a tracked file goes back
-// to the index's version, an untracked one is deleted.
+// to the index's version, an untracked one is deleted. Nothing else is:
+// where git would make room for a file by deleting others, it's refused.
 func (r *Repo) Discard(ctx context.Context, paths []string) error {
 	ps, err := cleanAll(paths)
 	if err != nil {
 		return err
 	}
 	return r.write(ctx, time.Minute, func(ctx context.Context) error {
-		out, err := r.gitOut(ctx, nil, nil, append([]string{"ls-files", "-z", "--others", "--exclude-standard", "--"}, ps...)...)
+		out, err := r.gitOut(ctx, nil, nil, "ls-files", "-z", "--stage", "--", ".")
 		if err != nil {
 			return err
 		}
-		pre, _ := r.prefix(ctx)
-		untracked := map[string]bool{}
-		for p := range strings.SplitSeq(string(out), "\x00") {
-			if p != "" {
-				untracked[strings.TrimPrefix(p, pre)] = true
+		module := map[string]bool{} // the tracked ones, and whether each is a submodule
+		for rec := range strings.SplitSeq(string(out), "\x00") {
+			if meta, p, ok := strings.Cut(rec, "\t"); ok {
+				module[p] = strings.HasPrefix(meta, "160000 ")
 			}
+		}
+		if out, err = r.gitOut(ctx, nil, nil, "ls-files", "-z", "--others", "--exclude-standard", "--", "."); err != nil {
+			return err
+		}
+		others := map[string]bool{}
+		for p := range strings.SplitSeq(string(out), "\x00") {
+			others[p] = true
 		}
 		var tracked []string
+		untracked := map[string]bool{}
 		for _, p := range ps {
-			if !untracked[p] {
+			sub, ok := module[p]
+			switch {
+			case sub:
+				return fmt.Errorf("%s is a submodule, a repo of its own: do this in a terminal there", p)
+			case ok:
 				tracked = append(tracked, p)
-			}
-		}
-		if len(tracked) > 0 {
-			if err := r.refuseFiltered(ctx, tracked); err != nil {
-				return err
-			}
-			if _, err := r.git(ctx, trustedFilters(ctx), append([]string{"restore", "--worktree", "--"}, tracked...)...); err != nil {
-				return err
+			case others[p+"/"]:
+				return fmt.Errorf("%s is a git repo of its own, so it isn't deleted here", p)
+			case others[p] && r.Seen != nil && r.Seen.Discard && !slices.Contains(r.Seen.Untracked, p):
+				return fmt.Errorf("%s is untracked now, and git has no copy of it: look at it again first", p)
+			case others[p]:
+				untracked[p] = true
+			default:
+				return fmt.Errorf("%s isn't an untracked file any more, nor one git has", p)
 			}
 		}
 		root, err := os.OpenRoot(r.dir)
@@ -591,15 +697,75 @@ func (r *Repo) Discard(ctx context.Context, paths []string) error {
 			return err
 		}
 		defer root.Close()
+		var first []string // untracked files in a tracked one's place
+		for _, p := range tracked {
+			in, err := inPlaceOf(root, p)
+			if err != nil {
+				return err
+			}
+			for _, q := range in {
+				if !untracked[q] {
+					return fmt.Errorf("%s is in the place of %s, and would be deleted: move it away first", q, p)
+				}
+				if !slices.Contains(first, q) {
+					first = append(first, q)
+				}
+			}
+		}
+		if err := r.refuseFiltered(ctx, tracked); err != nil {
+			return err
+		}
+		remove := func(p string) error {
+			delete(untracked, p)
+			if err := root.Remove(filepath.FromSlash(p)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			return nil
+		}
+		for _, p := range first {
+			if err := remove(p); err != nil {
+				return err
+			}
+		}
+		if len(tracked) > 0 {
+			if _, err := r.gitPaths(ctx, trustedFilters(ctx), tracked, append([]string{"restore", "--worktree"}, fromStdin...)...); err != nil {
+				return err
+			}
+		}
 		for _, p := range ps {
 			if untracked[p] {
-				if err := root.Remove(filepath.FromSlash(p)); err != nil {
+				if err := remove(p); err != nil {
 					return err
 				}
 			}
 		}
 		return nil
 	})
+}
+
+// inPlaceOf are the files that git would delete to write p: what's in a
+// folder of its name, or a file or a symlink where a folder around it was.
+func inPlaceOf(root *os.Root, p string) ([]string, error) {
+	for i := range len(p) {
+		if p[i] != '/' {
+			continue
+		}
+		if fi, err := root.Lstat(filepath.FromSlash(p[:i])); err == nil && !fi.IsDir() {
+			return []string{p[:i]}, nil
+		}
+	}
+	fi, err := root.Lstat(filepath.FromSlash(p))
+	if err != nil || !fi.IsDir() {
+		return nil, nil
+	}
+	var out []string
+	err = fs.WalkDir(root.FS(), p, func(q string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			out = append(out, q)
+		}
+		return err
+	})
+	return out, err
 }
 
 // ErrNoIdentity: your git config has no name or email to commit with.
@@ -639,11 +805,13 @@ func (r *Repo) Commit(ctx context.Context, message string, amend bool) error {
 				args = append(args, "--no-edit")
 			}
 		}
-		if message != "" {
-			args = append(args, "-m", message)
+		var in io.Reader
+		if message != "" { // on stdin: it may be longer than a command line
+			args = append(args, "--cleanup=whitespace", "-F", "-")
+			in = strings.NewReader(message)
 		}
-		_, err := r.gitOut(ctx, append(trustedFilters(ctx), extra...), env, args...)
-		return err
+		_, err := gitsafe.Feed(ctx, r.dir, in, env, append(trustedFilters(ctx), extra...), args...)
+		return friendly(err)
 	})
 }
 
@@ -661,7 +829,8 @@ func (r *Repo) Switch(ctx context.Context, branch string, create bool) error {
 		if err := r.refuseFilteredRepo(ctx); err != nil {
 			return err
 		}
-		args := []string{"switch", "--no-guess", branch}
+		// An ignored file (.env) that the branch has too isn't written over.
+		args := []string{"switch", "--no-guess", "--no-overwrite-ignore", branch}
 		if create {
 			args = []string{"switch", "-c", branch}
 		}

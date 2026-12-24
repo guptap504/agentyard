@@ -114,7 +114,7 @@ type notice struct {
 func ToastCloses(id string) {
 	if n := atToast; n != nil && n.id == id {
 		atToast = nil
-		ui.Current().Post(n.back) // once it's gone
+		n.back()
 	}
 }
 
@@ -142,7 +142,8 @@ func AtToast() bool { return atToast != nil }
 // says that questions are on the page already. back takes the keyboard from a
 // toast that has it as it goes.
 func Toaster(second func(id string) (label string, run func()), quiet func() bool, back func()) {
-	size := ui.Current().Size()
+	c := ui.Current()
+	size := c.Size()
 	// beside: there's room for whole toasts.
 	beside := func() bool { _, ok := place(size.Get().Width, panels.Get()); return ok }
 	low := func() bool { return len(panels.Get()) == 0 && size.Get().Height < toastLow }
@@ -191,7 +192,7 @@ func Toaster(second func(id string) (label string, run func()), quiet func() boo
 		case "success":
 			ui.Icon(icon.CircleCheck).Style(I16, s.TextColor(Green), at)
 		}
-		n := &notice{id: t.ID, back: back}
+		n := &notice{id: t.ID, back: func() { c.Post(back) }} // once it's gone
 		ui.Column().Style(Grow, s.Dynamic(func() s.Attr {
 			if low() {
 				return s.Of(Row, s.Gap(8))

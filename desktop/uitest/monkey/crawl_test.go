@@ -378,7 +378,7 @@ func (c *crawl) failing(x todo) {
 		slices.Sort(made)
 		v := look(w.Tester)
 		if !slices.ContainsFunc(v.boxes, func(b ui.TestBox) bool {
-			return strings.Contains(b.Name+b.Text+b.Value+b.Tip, broken) || strings.Contains(b.Text, "couldn't be read")
+			return strings.Contains(b.Name+b.Text+b.Value+b.Tip, broken)
 		}) {
 			c.quiet = append(c.quiet, fmt.Sprintf("%s: %v", x.key, made))
 		}

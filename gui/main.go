@@ -47,17 +47,21 @@ func main() {
 	svc.onUpdate = updateMenu
 	svc.run()
 
+	// The theme the page last had (appearance.go), so the window doesn't
+	// open dark and then turn light, or the other way.
+	theme := savedTheme()
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "agentyard",
 		Width:            1320,
 		Height:           840,
 		MinWidth:         760,
 		MinHeight:        460,
-		BackgroundColour: application.NewRGB(11, 11, 14),
+		BackgroundColour: windowBackground(themeIsDark(theme, app.Env.IsDarkMode())),
 		URL:              "/",
 		Mac: application.MacWindow{
 			InvisibleTitleBarHeight: 38,
 			TitleBar:                application.MacTitleBarHiddenInset,
+			Appearance:              macAppearance(theme),
 		},
 	})
 	watchTitleBar(win)

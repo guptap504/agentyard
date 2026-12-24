@@ -8,7 +8,14 @@
          sandboxed iframe, with an opaque origin and no Wails runtime. -->
     <style>
       html, body, #root { margin: 0; height: 100%; overflow: hidden; }
+      html { background: #121212; color-scheme: dark; }
+      html.light { background: #ffffff; color-scheme: light; }
     </style>
+    <script>
+      // The app's theme, until Excalidraw paints (the app names it in the
+      // frame's URL, and main.tsx keeps the class in step).
+      if (location.hash === "#light") document.documentElement.classList.add("light");
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -30,11 +30,11 @@ export function UpdateStatus() {
     );
   if (u?.state !== "ready") return null;
   return (
-    <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-amber-100">
+    <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-amber-800 dark:text-amber-100">
       <div className="mb-1 flex items-center gap-1 font-medium">
-        <UpdateIcon className="size-3.5 text-amber-400" /> agentyard {u.latest} is ready
+        <UpdateIcon className="size-3.5 text-amber-700 dark:text-amber-400" /> agentyard {u.latest} is ready
       </div>
-      <p className="mb-2 text-amber-100/75">
+      <p className="mb-2 text-amber-800/75 dark:text-amber-100/75">
         {u.notes ? firstLine(u.notes) : "Downloaded and checked."} The app restarts; agents keep running.
       </p>
       <Button size="xs" onClick={restartToUpdate}>

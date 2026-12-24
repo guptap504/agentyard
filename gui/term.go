@@ -17,6 +17,8 @@ import (
 type term struct {
 	id, agent, window string
 	emit              func(string, any)
+	theme             *rexattach.Theme      // the colors the frontend draws it in (termtheme.go)
+	retheme           chan *rexattach.Theme // new ones, when the app's theme changes
 	// typing reports your keys to the daemon, for the agent's own window
 	// only (nil for a shell's): how it knows you're at the pane.
 	typing *rexattach.Typing
@@ -37,9 +39,9 @@ type term struct {
 
 const maxFrame = 256 << 10 // coalesce output up to this many bytes per frame
 
-func newTerm(id, agent, window string, cols, rows int, emit func(string, any)) *term {
+func newTerm(id, agent, window string, cols, rows int, theme *rexattach.Theme, emit func(string, any)) *term {
 	return &term{
-		id: id, agent: agent, window: window, emit: emit,
+		id: id, agent: agent, window: window, emit: emit, theme: theme, retheme: make(chan *rexattach.Theme, 1),
 		out: make(chan []byte, 4096), conn: make(chan *application.StreamConn, 1),
 		resized: make(chan struct{}, 1), own: make(chan bool, 1), done: make(chan struct{}), cols: cols, rows: rows,
 	}
@@ -98,6 +100,22 @@ func (t *term) shown(on bool) {
 	}
 }
 
+// setTheme gives Rex the colors the terminal is drawn in now: the latest
+// replaces one not yet taken.
+func (t *term) setTheme(th *rexattach.Theme) {
+	for {
+		select {
+		case t.retheme <- th:
+			return
+		default:
+		}
+		select {
+		case <-t.retheme:
+		default:
+		}
+	}
+}
+
 // input types b into the window, in order (one Attach reads the pipe).
 func (t *term) input(b []byte) {
 	t.inMu.Lock()
@@ -122,7 +140,7 @@ func (t *term) start(tg cli.Target) {
 			// and the copy it had; as many lines as the widget keeps.
 			Replace: true, History: rexattach.History,
 			Version: cli.Version, In: inR, Out: t, Size: t.size, CellSize: t.cellSize, Resized: t.resized, Own: t.own,
-			Theme: termTheme, // Rex answers color queries from it (termtheme.go)
+			Theme: t.theme, Retheme: t.retheme, // Rex answers color queries from it (termtheme.go)
 		})
 		reason := res.Reason
 		if err != nil && ctx.Err() == nil {

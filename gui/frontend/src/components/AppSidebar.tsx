@@ -112,7 +112,7 @@ export function AppSidebar() {
                     render={
                       <button
                         aria-label={`${g.host} runs another agentyard`}
-                        className="text-amber-500 hover:text-amber-400"
+                        className="text-amber-600 hover:text-amber-700 dark:text-amber-500 dark:hover:text-amber-400"
                         onClick={() => show({ kind: "machines" })}
                       />
                     }
@@ -196,7 +196,7 @@ function AgentItem({ a, active }: { a: Agent; active: boolean }) {
         >
           <span className={cn("size-2 shrink-0 rounded-full", dot[t])} />
           <span className="truncate">{a.name}</span>
-          {a.unseen && <span className="size-1.5 shrink-0 rounded-full bg-violet-400" title="Finished since you last looked" />}
+          {a.unseen && <span className="size-1.5 shrink-0 rounded-full bg-violet-600 dark:bg-violet-400" title="Finished since you last looked" />}
           {n > 0 && (
             <span
               className={cn(

@@ -99,7 +99,7 @@ export function Peers() {
             <Empty>
               <EmptyHeader>
                 <EmptyMedia>
-                  <img src={peersArt} alt="" width={224} height={112} />
+                  <img src={peersArt} alt="" width={224} height={112} className="illustration" />
                 </EmptyMedia>
                 <EmptyTitle>Peers need two agents</EmptyTitle>
                 <EmptyDescription>Add another project; then choose here which agents may ask which for help.</EmptyDescription>
@@ -228,7 +228,7 @@ function LinkChip({ me, peer, link, onSet }: { me: Agent; peer: Agent; link: Lin
             title={tip}
             className={cn(
               "flex h-7 max-w-56 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors",
-              link === "both" ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20" : "border-border bg-muted/40 text-foreground hover:bg-muted",
+              link === "both" ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/20" : "border-border bg-muted/40 text-foreground hover:bg-muted",
             )}
           />
         }
@@ -251,7 +251,7 @@ function LinkChip({ me, peer, link, onSet }: { me: Agent; peer: Agent; link: Lin
           >
             <o.icon className="size-4 shrink-0 text-muted-foreground" />
             <span className="flex-1">{o.label}</span>
-            {link === o.v && <Check className="size-4 text-emerald-400" />}
+            {link === o.v && <Check className="size-4 text-emerald-700 dark:text-emerald-400" />}
           </button>
         ))}
         <div className="my-1 h-px bg-border" />
@@ -260,7 +260,7 @@ function LinkChip({ me, peer, link, onSet }: { me: Agent; peer: Agent; link: Lin
             setOpen(false);
             onSet("none");
           }}
-          className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-red-300 hover:bg-red-500/10"
+          className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-red-700 dark:text-red-300 hover:bg-red-500/10"
         >
           <Unlink className="size-4 shrink-0" /> Unlink
         </button>

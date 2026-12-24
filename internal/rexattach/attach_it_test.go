@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -475,5 +476,66 @@ time.sleep(30)
 		if i := strings.Index(got, want); i < 0 || da < i {
 			t.Errorf("answer %q missing or after DA1's in %q", want, got)
 		}
+	}
+}
+
+// With Options.Retheme, new colors reach Rex mid-attach (the app switching
+// light and dark): a program that asks again gets the new ones.
+func TestITAttachRetheme(t *testing.T) {
+	r := startRex(t)
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3 to ask for colors in raw mode")
+	}
+	probe := `import os, sys, termios, tty, select, time
+fd = 0
+for n in range(2):
+    print("ready%d" % n, flush=True)
+    sys.stdin.readline()
+    old = termios.tcgetattr(fd); tty.setraw(fd)
+    os.write(1, b"\x1b]11;?\x1b\\\x1b[c")
+    got, t0 = b"", time.time()
+    while b"c" not in got.split(b"\x1b[?")[-1] and time.time() - t0 < 3:
+        if select.select([fd], [], [], 0.1)[0]:
+            got += os.read(fd, 4096)
+    termios.tcsetattr(fd, termios.TCSADRAIN, old)
+    print("got%d %s end%d" % (n, got.hex(), n), flush=True)
+time.sleep(30)
+`
+	r.run("new", "rt", "--shell", "none", "--", py, "-c", probe)
+	re := make(chan *Theme, 1)
+	s := attachTo(t, r, "rt", func(o *Options) {
+		o.Theme = &Theme{Background: "#0b0b0e", Foreground: "#d8dae0", Cursor: "#e6e6e6", Scheme: "dark"}
+		o.Retheme = re
+	})
+	answer := func(n int) string {
+		scr := s.scr.String()
+		i, j := strings.Index(scr, fmt.Sprintf("got%d ", n)), strings.Index(scr, fmt.Sprintf(" end%d", n))
+		raw, err := hex.DecodeString(scr[i+5 : j])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	s.scr.wait(t, "ready0")
+	s.type_(t, "go\r")
+	s.scr.wait(t, " end0")
+	if got := answer(0); !strings.Contains(got, "\x1b]11;rgb:0b0b/0b0b/0e0e") {
+		t.Fatalf("first answer %q: want the dark background", got)
+	}
+	re <- &Theme{Background: "#ffffff", Foreground: "#24292f", Cursor: "#24292f", Scheme: "light"}
+	s.scr.wait(t, "ready1")
+	// The attach's loop takes the colors and gives them to Rex (one call):
+	// once it has taken them, give that call a moment before asking.
+	for deadline := time.Now().Add(5 * time.Second); len(re) > 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the attach never took the new colors")
+		}
+	}
+	time.Sleep(300 * time.Millisecond)
+	s.type_(t, "go\r")
+	s.scr.wait(t, " end1")
+	if got := answer(1); !strings.Contains(got, "\x1b]11;rgb:ffff/ffff/ffff") {
+		t.Errorf("answer after the change %q: want the light background", got)
 	}
 }

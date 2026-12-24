@@ -8,6 +8,7 @@ import { Clipboard, Stream } from "@wailsio/runtime";
 import { Svc } from "../lib/api";
 import { TermWidget, type AppKeyFilter } from "./widget";
 import { FindBar } from "./find";
+import { onTheme, termIsDark, termPalette } from "../lib/theme";
 
 const MAX_PANES = 8;
 // SETTLE is how long the terminal area must keep a size before the
@@ -39,6 +40,7 @@ export class TermHost {
   private settle = 0;
   private frame = 0; // show()'s fit and focus, on the next frame
   private findBar: FindBar;
+  private offTheme: () => void;
 
   constructor(
     private root: HTMLElement,
@@ -51,6 +53,23 @@ export class TermHost {
     });
     this.ro.observe(root);
     this.findBar = new FindBar(root, () => this.shown?.widget ?? null);
+    this.paintRoot();
+    // A theme change recolors every terminal at once, and Rex answers
+    // programs' color queries from the new colors (lib/theme.ts tells it).
+    this.offTheme = onTheme(() => {
+      this.paintRoot();
+      for (const p of this.panes.values()) p.widget.setColors(termPalette());
+    });
+  }
+
+  // paintRoot gives the terminal area the terminals' background (it shows
+  // while a pane settles its size) and their scheme, for the find bar and
+  // the scrollbars.
+  private paintRoot() {
+    const scheme = termIsDark() ? "dark" : "light";
+    this.root.style.background = termPalette().background;
+    this.root.style.colorScheme = scheme;
+    this.root.dataset.scheme = scheme;
   }
 
   // find opens the find bar on the terminal on screen.
@@ -132,6 +151,7 @@ export class TermHost {
 
   dispose() {
     this.findBar.dispose();
+    this.offTheme();
     for (const p of [...this.panes.values()]) this.close(p);
     clearTimeout(this.settle);
     cancelAnimationFrame(this.frame);
@@ -186,7 +206,7 @@ export class TermHost {
     const { cols, rows } = p.widget.size();
     let id: string;
     try {
-      id = await Svc.OpenTerm(p.agent, p.window, cols, rows);
+      id = await Svc.OpenTerm(p.agent, p.window, cols, rows, !termIsDark());
     } catch (e) {
       p.attaching = false;
       if (p.closed) return;

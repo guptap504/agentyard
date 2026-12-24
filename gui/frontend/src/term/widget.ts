@@ -12,7 +12,7 @@ import { WTerm } from "@wterm/dom";
 import { GhosttyCore } from "@wterm/ghostty";
 import "@wterm/dom/css";
 import { Browser, Clipboard } from "@wailsio/runtime";
-import themeJSON from "./theme.json";
+import { termPalette, type Palette } from "../lib/theme";
 import { Placeholders, type Line } from "./placeholders";
 import { WheelReporter } from "./wheel";
 
@@ -36,11 +36,10 @@ const symbols = new FontFace("agentyard-symbols", "url(/fonts/symbols)", {
 document.fonts.add(symbols);
 symbols.load().catch(() => {}); // no Nerd Font installed: icons stay as boxes, as in any terminal without one
 
-// The terminal stays dark in both app themes: Claude Code draws dark
-// highlight bars whatever the terminal says, so a light terminal looks
-// patchy. theme.json is also what the app gives Rex (gui/term.go), which
-// answers programs' color queries from it.
-export const theme: Record<string, string> = themeJSON;
+// The colors are the theme's (lib/theme.ts: theme.json dark, or
+// theme-light.json), set again when it changes (setColors). The same
+// files are what the app gives Rex (gui/termtheme.go), which answers
+// programs' color queries from them.
 const ANSI = [
   "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
   "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
@@ -165,6 +164,7 @@ export class TermWidget {
   private fitHeight = 0; // the box's height at the last fit
   private placeholders = new Placeholders(); // kitty's Unicode image placeholders
   private disposed = false;
+  private colors: Palette = termPalette();
 
   constructor(private isAppKey: AppKeyFilter) {}
 
@@ -174,11 +174,7 @@ export class TermWidget {
     s.setProperty("--term-font-family", FONT);
     s.setProperty("--term-font-size", "13px");
     s.setProperty("--term-line-height", "1.15");
-    s.setProperty("--term-bg", theme.background);
-    s.setProperty("--term-fg", theme.foreground);
-    s.setProperty("--term-cursor", theme.cursor);
-    s.setProperty("--term-selection-bg", theme.selectionBackground);
-    ANSI.forEach((k, i) => s.setProperty(`--term-color-${i}`, theme[k]));
+    this.paintColors();
     // Caught on the way down, before wterm's own handlers.
     el.addEventListener("keydown", (e) => this.onKey(e), true);
     el.addEventListener(
@@ -223,14 +219,9 @@ export class TermWidget {
       term.destroy();
       return core.dispose();
     }
-    term.setThemeColors({
-      foreground: hex(theme.foreground),
-      background: hex(theme.background),
-      cursor: hex(theme.cursor),
-      palette: ANSI.map((k) => hex(theme[k])),
-    });
     this.core = core;
     this.term = term;
+    this.paintColors();
     this.fit();
     for (const { b, done } of this.pending.splice(0)) {
       term.write(b);
@@ -525,7 +516,7 @@ export class TermWidget {
         const rr = row++;
         lines.push({ el: e as HTMLElement, key: "s" + rr, cols: core.getCols(), cell: (c) => core.getCell(rr, c) });
       }
-      this.placeholders.update(core, grid, lines, t._charWidth ?? 0, t._rowHeight ?? 0, this.cellSize(), theme.background);
+      this.placeholders.update(core, grid, lines, t._charWidth ?? 0, t._rowHeight ?? 0, this.cellSize(), this.colors.background);
     } catch (e) {
       console.error("image placeholders", e);
     }
@@ -636,6 +627,31 @@ export class TermWidget {
 
   size() {
     return { cols: this.term?.cols ?? 80, rows: this.term?.rows ?? 24 };
+  }
+
+  // setColors changes the terminal's colors, on screen at once: what's
+  // drawn in the default colors and the 16 named ones (a program's own
+  // RGB colors stay as it drew them).
+  setColors(p: Palette) {
+    this.colors = p;
+    this.paintColors(); // and wterm paints again
+  }
+
+  private paintColors() {
+    const p = this.colors;
+    const s = this.el?.style;
+    if (!s) return;
+    s.setProperty("--term-bg", p.background);
+    s.setProperty("--term-fg", p.foreground);
+    s.setProperty("--term-cursor", p.cursor);
+    s.setProperty("--term-selection-bg", p.selectionBackground);
+    ANSI.forEach((k, i) => s.setProperty(`--term-color-${i}`, p[k]));
+    this.term?.setThemeColors({
+      foreground: hex(p.foreground),
+      background: hex(p.background),
+      cursor: hex(p.cursor),
+      palette: ANSI.map((k) => hex(p[k])),
+    });
   }
 
   // whenReady resolves once the terminal is up (its core loaded, its font

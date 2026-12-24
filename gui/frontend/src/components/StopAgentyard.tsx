@@ -96,7 +96,7 @@ export function StopAgentyard() {
               <p className="text-muted-foreground">No agent runs on this machine.</p>
             )}
             {failing.length > 0 && (
-              <p className="text-amber-300">
+              <p className="text-amber-700 dark:text-amber-300">
                 {failing.length === 1 ? "1 open task fails" : `${failing.length} open tasks fail`} back to its sender as
                 “stopped by user”: {failing.map((t) => `${t.task_id} (to ${t.to})`).join(", ")}.
               </p>

@@ -61,7 +61,7 @@ function Live({ only }: { only: string }) {
       <Empty className="flex-1">
         <EmptyHeader>
           <EmptyMedia>
-            <img src={activityArt} alt="" width={224} height={112} />
+            <img src={activityArt} alt="" width={224} height={112} className="illustration" />
           </EmptyMedia>
           <EmptyTitle>Nothing yet</EmptyTitle>
           <EmptyDescription>The daemon's steps show here as they happen: agents starting, templates building, messages delivered, recovery.</EmptyDescription>
@@ -84,16 +84,16 @@ function EventRow({ e }: { e: ProgressEvent }) {
   return (
     <li className="flex gap-3 leading-5">
       <span className="shrink-0 text-muted-foreground/70 tabular-nums">{clock(e.time)}</span>
-      <span className="w-24 shrink-0 truncate text-sky-300">{e.agent}</span>
+      <span className="w-24 shrink-0 truncate text-sky-700 dark:text-sky-300">{e.agent}</span>
       <span
         className={cn(
           "w-3 shrink-0 text-center",
-          e.status === "ok" ? "text-emerald-400" : e.status === "fail" ? "text-red-400" : e.status === "start" ? "text-sky-400" : "text-muted-foreground",
+          e.status === "ok" ? "text-emerald-700 dark:text-emerald-400" : e.status === "fail" ? "text-red-700 dark:text-red-400" : e.status === "start" ? "text-sky-700 dark:text-sky-400" : "text-muted-foreground",
         )}
       >
         {e.status === "ok" ? "✓" : e.status === "fail" ? "✗" : e.status === "start" ? "›" : "·"}
       </span>
-      <span className={cn("min-w-0 break-words", e.status === "fail" && "text-red-300")}>{e.msg}</span>
+      <span className={cn("min-w-0 break-words", e.status === "fail" && "text-red-700 dark:text-red-300")}>{e.msg}</span>
     </li>
   );
 }
@@ -133,13 +133,13 @@ function Log({ only }: { only: string }) {
   const shown = useMemo(() => [...lines].reverse().filter((l) => !only || l.agent === only || l.who.includes(only)), [lines, only]);
   return (
     <ScrollArea className="min-h-0 flex-1">
-      {err && <p className="p-4 text-xs text-red-300">{err}</p>}
+      {err && <p className="p-4 text-xs text-red-700 dark:text-red-300">{err}</p>}
       <table className="w-full text-xs">
         <tbody>
           {shown.map((l) => (
             <tr key={l.id} className="border-b border-border/30 align-top">
               <td className="py-1.5 pr-3 pl-4 whitespace-nowrap text-muted-foreground tabular-nums">{stamp(l.at)}</td>
-              <td className="py-1.5 pr-3 whitespace-nowrap text-sky-300">{l.who}</td>
+              <td className="py-1.5 pr-3 whitespace-nowrap text-sky-700 dark:text-sky-300">{l.who}</td>
               <td className="py-1.5 pr-4">
                 {l.what}
                 {l.task && <span className="ml-2 font-mono text-[10px] text-muted-foreground/70">{l.task}</span>}

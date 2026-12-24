@@ -75,7 +75,7 @@ export function AgentHeader({ name }: { name: string }) {
                   >
                     {w.agent ? <AgentWindowIcon className="size-3.5" /> : <ShellIcon className="size-3.5" />}
                     {title(w)}
-                    {bell && <span aria-label="rang its bell" className="size-1.5 rounded-full bg-sky-400" />}
+                    {bell && <span aria-label="rang its bell" className="size-1.5 rounded-full bg-sky-600 dark:bg-sky-400" />}
                     {tabPorts.length > 0 && <span className="font-mono text-[10px] text-muted-foreground/80">:{tabPorts[0]}{tabPorts.length > 1 ? "+" : ""}</span>}
                     {i < 9 && <span className="text-[10px] text-muted-foreground/70">{label(`window-${i}` as Action)}</span>}
                   </TooltipTrigger>
@@ -188,7 +188,7 @@ export function PendingChanges({ name }: { name: string }) {
     <div
       className={cn(
         "flex shrink-0 items-center gap-3 border-b px-3 py-1.5 text-xs",
-        vm ? "border-amber-500/30 bg-amber-500/10 text-amber-100" : "border-sky-500/20 bg-sky-500/10 text-sky-100",
+        vm ? "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-100" : "border-sky-500/20 bg-sky-500/10 text-sky-800 dark:text-sky-100",
       )}
     >
       <span className="min-w-0 flex-1">
@@ -227,7 +227,7 @@ export function NotRunning({ name }: { name: string }) {
   return (
     <div className="flex h-full justify-center overflow-y-auto p-10">
       <div className="my-auto w-full max-w-xl text-center">
-        {!starting && a.state !== "error" && <img src={resting} alt="" width={96} height={96} className="mx-auto mb-6" />}
+        {!starting && a.state !== "error" && <img src={resting} alt="" width={96} height={96} className="illustration mx-auto mb-6" />}
         <div className="mb-1 flex items-center justify-center gap-2">
           <span className={cn("size-2.5 rounded-full", dot[tone(a)])} />
           <h2 className="text-lg font-semibold">{a.name}</h2>
@@ -238,12 +238,12 @@ export function NotRunning({ name }: { name: string }) {
         </p>
 
         {a.state === "error" && (a.start_error || a.state_reason) && !starting && (
-          <div className="mb-4 rounded-md border border-red-500/40 bg-red-500/10 p-3 text-left text-sm whitespace-pre-wrap text-red-200 select-text">
+          <div className="mb-4 rounded-md border border-red-500/40 bg-red-500/10 p-3 text-left text-sm whitespace-pre-wrap text-red-800 dark:text-red-200 select-text">
             {a.start_error || a.state_reason}
           </div>
         )}
         {err && !starting && (
-          <div className="mb-4 rounded-md border border-red-500/40 bg-red-500/10 p-3 text-left text-sm whitespace-pre-wrap text-red-200">{err}</div>
+          <div className="mb-4 rounded-md border border-red-500/40 bg-red-500/10 p-3 text-left text-sm whitespace-pre-wrap text-red-800 dark:text-red-200">{err}</div>
         )}
 
         {!starting && (
@@ -310,12 +310,12 @@ export function Steps({ steps, live = false }: { steps: ProgressEvent[]; live?: 
               <span
                 className={cn(
                   "w-3 shrink-0 text-center",
-                  e.status === "ok" ? "text-emerald-400" : e.status === "fail" ? "text-red-400" : e.status === "start" ? "text-sky-400" : "text-muted-foreground",
+                  e.status === "ok" ? "text-emerald-700 dark:text-emerald-400" : e.status === "fail" ? "text-red-700 dark:text-red-400" : e.status === "start" ? "text-sky-700 dark:text-sky-400" : "text-muted-foreground",
                 )}
               >
                 {e.status === "ok" ? "✓" : e.status === "fail" ? "✗" : e.status === "start" ? "›" : "·"}
               </span>
-              <span className={cn("min-w-0 break-words", e.status === "fail" && "text-red-300")}>{e.msg}</span>
+              <span className={cn("min-w-0 break-words", e.status === "fail" && "text-red-700 dark:text-red-300")}>{e.msg}</span>
               {e.elapsed_ms > 0 && <span className="ml-auto shrink-0 text-muted-foreground">{fmtMs(e.elapsed_ms)}</span>}
             </div>
             {live && e === last && e.status === "start" && <Progress value={null} aria-label={e.msg} className="mt-1 pl-5" />}

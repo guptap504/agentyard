@@ -174,7 +174,7 @@ function extensions(agent: string, path: string, lang: Extension, crlf: boolean)
     // Before basicSetup's keymaps: ⌘S (Ctrl+S elsewhere) is ours.
     keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (void save(agent, path), true) }, indentWithTab]),
     basicSetup,
-    editorTheme,
+    editorTheme(),
     lang,
     crlf ? EditorState.lineSeparator.of("\r\n") : [],
   ];
@@ -528,7 +528,7 @@ function Tree({ s, path, depth }: { s: Session; path: string; depth: number }) {
   }
   if (dir.error) {
     return (
-      <div className="py-1 pr-2 text-red-300" style={pad}>
+      <div className="py-1 pr-2 text-red-700 dark:text-red-300" style={pad}>
         {dir.error}
       </div>
     );
@@ -552,7 +552,7 @@ function Tree({ s, path, depth }: { s: Session; path: string; depth: number }) {
             <Fragment key={e.name}>
               <button className={row} style={{ paddingLeft: 4 + depth * 12 }} onClick={() => toggleDir(s, p)} title={p}>
                 {open ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
-                {open ? <FolderOpen className="size-3.5 shrink-0 text-sky-300/80" /> : <Folder className="size-3.5 shrink-0 text-sky-300/80" />}
+                {open ? <FolderOpen className="size-3.5 shrink-0 text-sky-700/80 dark:text-sky-300/80" /> : <Folder className="size-3.5 shrink-0 text-sky-700/80 dark:text-sky-300/80" />}
                 <span className="truncate">{e.name}</span>
                 {e.link && <Link className="size-3 shrink-0 opacity-60" />}
               </button>
@@ -573,7 +573,7 @@ function Tree({ s, path, depth }: { s: Session; path: string; depth: number }) {
             <File className="size-3.5 shrink-0 opacity-70" />
             <span className="truncate">{e.name}</span>
             {e.link && <Link className="size-3 shrink-0 opacity-60" />}
-            {d?.dirty && <span aria-label="unsaved" className="ml-auto size-1.5 shrink-0 rounded-full bg-amber-300" />}
+            {d?.dirty && <span aria-label="unsaved" className="ml-auto size-1.5 shrink-0 rounded-full bg-amber-600 dark:bg-amber-300" />}
           </button>
         );
       })}
@@ -599,7 +599,7 @@ function FileTabs({ s }: { s: Session }) {
         >
           <button className="flex h-full items-center gap-1.5" title={d.path} onClick={() => ((s.active = d.path), (s.refused = undefined), (s.diff = undefined), bump(s))} onAuxClick={(e) => e.button === 1 && closeDoc(s, d.path)}>
             {tabName(s, d.path)}
-            {d.conflict && <TriangleExclamationPoint className="size-3 text-amber-300" />}
+            {d.conflict && <TriangleExclamationPoint className="size-3 text-amber-700 dark:text-amber-300" />}
           </button>
           <button
             aria-label={`Close ${d.path}`}
@@ -609,7 +609,7 @@ function FileTabs({ s }: { s: Session }) {
           >
             {d.dirty ? (
               <>
-                <span aria-label="unsaved" className="size-2 rounded-full bg-amber-300 group-hover/ftab:hidden" />
+                <span aria-label="unsaved" className="size-2 rounded-full bg-amber-600 dark:bg-amber-300 group-hover/ftab:hidden" />
                 <X className="hidden size-3 group-hover/ftab:block" />
               </>
             ) : (
@@ -627,9 +627,9 @@ function Banner({ s, d }: { s: Session; d: Doc }) {
     <div
       className={cn(
         "flex shrink-0 items-center gap-3 border-b px-3 py-1.5 text-xs",
-        tone === "amber" && "border-amber-500/30 bg-amber-500/10 text-amber-100",
-        tone === "red" && "border-red-500/30 bg-red-500/10 text-red-100",
-        tone === "sky" && "border-sky-500/20 bg-sky-500/10 text-sky-100",
+        tone === "amber" && "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-100",
+        tone === "red" && "border-red-500/30 bg-red-500/10 text-red-800 dark:text-red-100",
+        tone === "sky" && "border-sky-500/20 bg-sky-500/10 text-sky-800 dark:text-sky-100",
       )}
       data-editor-banner={tone}
     >
@@ -682,13 +682,13 @@ function Merge({ s, d }: { s: Session; d: Doc }) {
           parent,
           revertControls: "a-to-b",
           collapseUnchanged: { margin: 3, minSize: 6 },
-          a: { doc: c.theirs, extensions: [lineNumbers(), editorTheme, d.langExt, EditorState.readOnly.of(true), EditorView.editable.of(false)] },
+          a: { doc: c.theirs, extensions: [lineNumbers(), editorTheme(), d.langExt, EditorState.readOnly.of(true), EditorView.editable.of(false)] },
           b: {
             doc: c.mine,
             extensions: [
               keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (void resolve(s, d, merged.get(d) ?? c.mine), true) }]),
               basicSetup,
-              editorTheme,
+              editorTheme(),
               d.langExt,
               EditorView.updateListener.of((u) => u.docChanged && merged.set(d, u.state.doc.toString())),
             ],
@@ -709,7 +709,7 @@ function Merge({ s, d }: { s: Session; d: Doc }) {
         <div className="flex-1 border-r border-border/60 px-3 py-1">theirs: on disk now</div>
         <div className="flex-1 px-3 py-1">yours: what you'll save</div>
       </div>
-      {err && <div className="p-3 text-xs text-red-300">{err}</div>}
+      {err && <div className="p-3 text-xs text-red-700 dark:text-red-300">{err}</div>}
       <div ref={ref} className="editor-merge min-h-0 flex-1 overflow-auto" data-editor-merge />
     </div>
   );
@@ -719,7 +719,7 @@ function Empty({ s }: { s: Session }) {
   if (s.refused) {
     return (
       <div className="flex h-full items-center justify-center p-10" data-editor-refused>
-        <div className="max-w-md rounded-md border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100 select-text">
+        <div className="max-w-md rounded-md border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-100 select-text">
           <div className="mb-1 flex items-center gap-2 font-medium">
             <TriangleExclamationPoint className="size-4" /> Not opened
           </div>

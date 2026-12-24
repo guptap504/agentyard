@@ -1,11 +1,15 @@
 import {
   FileCode,
   Keyboard,
+  Monitor,
+  Moon,
   PenTool,
   Pause,
   Play,
   Power,
   RotateCw,
+  SquareTerminal,
+  Sun,
 } from "lucide-react";
 import { ActivityIcon, AddMachineIcon, AddProjectIcon, AgentIcon, LeadIcon, MachineIcon, MessagesIcon, PeersIcon, UpdateIcon } from "@/components/icons";
 import {
@@ -20,6 +24,7 @@ import {
 } from "@/components/ui/command";
 import { Svc } from "@/lib/api";
 import { act } from "@/lib/act";
+import { choices, setTermDark, setTheme, useTheme } from "@/lib/theme";
 import { label } from "@/lib/keys";
 import { agents, canEdit, getState, paneOpen, set, setSidebar, show, useStore } from "@/lib/store";
 import { PanelLeft } from "lucide-react";
@@ -46,6 +51,7 @@ export function Palette() {
       : undefined;
   const canvasOpen = useStore((s) => !!here && paneOpen(here.address, "canvas", s));
   const editorOpen = useStore((s) => !!here && paneOpen(here.address, "editor", s));
+  const look = useTheme();
 
   const close = () => {
     set({ palette: false });
@@ -137,6 +143,15 @@ export function Palette() {
             </CommandItem>
             <CommandItem value="hide show toggle sidebar agents list panel" onSelect={run(() => setSidebar(!getState().sidebar))}>
               <PanelLeft /> {sidebarShown ? "Hide the sidebar" : "Show the sidebar"} <CommandShortcut>{label("toggle-sidebar")}</CommandShortcut>
+            </CommandItem>
+            {choices.map((c) => (
+              <CommandItem key={c.value} value={`theme ${c.value} appearance mode colors colours ${c.value === "system" ? "auto os" : ""}`} onSelect={run(() => setTheme(c.value))}>
+                {c.value === "system" ? <Monitor /> : c.value === "light" ? <Sun /> : <Moon />} Theme: {c.label.toLowerCase()}
+                {look.choice === c.value && <CommandShortcut>current</CommandShortcut>}
+              </CommandItem>
+            ))}
+            <CommandItem value="terminal dark light theme appearance colors colours keep follow" onSelect={run(() => setTermDark(!look.termDark))}>
+              <SquareTerminal /> {look.termDark ? "Terminal: follow the theme" : "Terminal: keep dark in light mode"}
             </CommandItem>
             <CommandItem value="add a machine host remote ssh devbox" onSelect={run(() => set({ machineAdd: {} }))}>
               <AddMachineIcon /> Add a machine…

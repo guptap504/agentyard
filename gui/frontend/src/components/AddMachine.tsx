@@ -245,7 +245,7 @@ export function AddMachine() {
             {phase === "done" && machine && (
               <div className="space-y-6 border-t pt-4">
                 <p className="flex items-center gap-2 text-sm font-medium">
-                  <Check className="size-4 text-emerald-500" /> {finalName} is set up ({machine.platform}), and this computer links to it.
+                  <Check className="size-4 text-emerald-600 dark:text-emerald-500" /> {finalName} is set up ({machine.platform}), and this computer links to it.
                 </p>
                 <MachineBody
                   host={finalName}
@@ -306,13 +306,13 @@ function StepIcon({ status, live }: { status: string; live: boolean }) {
   const c = "mt-0.5 size-4 shrink-0";
   switch (status) {
     case "start":
-      return live ? <Loader2 className={cn(c, "animate-spin text-sky-500")} /> : <CircleDashed className={cn(c, "text-muted-foreground")} />;
+      return live ? <Loader2 className={cn(c, "animate-spin text-sky-600 dark:text-sky-500")} /> : <CircleDashed className={cn(c, "text-muted-foreground")} />;
     case "ok":
-      return <Check className={cn(c, "text-emerald-500")} />;
+      return <Check className={cn(c, "text-emerald-600 dark:text-emerald-500")} />;
     case "fail":
-      return <CircleAlert className={cn(c, "text-red-500")} />;
+      return <CircleAlert className={cn(c, "text-red-600 dark:text-red-500")} />;
     case "warn":
-      return <TriangleAlert className={cn(c, "text-amber-500")} />;
+      return <TriangleAlert className={cn(c, "text-amber-600 dark:text-amber-500")} />;
     case "skip":
       return <MinusCircle className={cn(c, "text-muted-foreground")} />;
     default:

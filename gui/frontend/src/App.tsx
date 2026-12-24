@@ -95,7 +95,7 @@ export default function App() {
       <Boundary name="stop agentyard">
         <StopAgentyard />
       </Boundary>
-      <Toaster position="bottom-right" theme="dark" richColors closeButton />
+      <Toaster position="bottom-right" richColors closeButton />
     </TooltipProvider>
   );
 }

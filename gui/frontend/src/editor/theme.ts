@@ -1,10 +1,17 @@
 // The editor's look: the app's own colours (its CSS variables, so it
 // can't drift from the rest of the app), and the terminal's palette for
-// the syntax, so code reads the same here as in a shell.
-import { EditorView } from "@codemirror/view";
+// the syntax, so code reads the same here as in a shell. Both are CSS
+// variables the theme sets (lib/theme.ts: --ansi-* is the palette for the
+// app's light or dark), so a theme change restyles every editor at once;
+// only CodeMirror's own light or dark base is reconfigured.
+import { Compartment, type Extension } from "@codemirror/state";
+import { EditorView, ViewPlugin } from "@codemirror/view";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
-import term from "@/term/theme.json";
+import { isDark, onTheme } from "@/lib/theme";
+
+// term is the palette, by its names in term/theme.json.
+const term = new Proxy({} as Record<string, string>, { get: (_, k) => `var(--ansi-${String(k)})` });
 
 const chrome = EditorView.theme(
   {
@@ -64,7 +71,6 @@ const chrome = EditorView.theme(
     "&.cm-merge-a .cm-changedLineGutter": { background: term.red },
     "&.cm-merge-b .cm-changedLineGutter": { background: term.green },
   },
-  { dark: true },
 );
 
 const syntax = HighlightStyle.define(
@@ -89,7 +95,24 @@ const syntax = HighlightStyle.define(
     { tag: [t.self, t.special(t.variableName)], color: term.red },
     { tag: t.escape, color: term.cyan },
   ],
-  { themeType: "dark" },
 );
 
-export const editorTheme = [chrome, syntaxHighlighting(syntax)];
+// The views open now, for a theme change. A file's state is kept while
+// another is shown (Editor.tsx), so one shown again after a change is
+// brought up to date then.
+const scheme = new Compartment();
+const views = new Set<EditorView>();
+const rescheme = (v: EditorView) => {
+  if (v.state.facet(EditorView.darkTheme) !== isDark()) v.dispatch({ effects: scheme.reconfigure(EditorView.darkTheme.of(isDark())) });
+};
+const track = ViewPlugin.define((v) => {
+  views.add(v);
+  queueMicrotask(() => views.has(v) && rescheme(v)); // not while the view is being set up
+  return { destroy: () => void views.delete(v) };
+});
+onTheme(() => views.forEach(rescheme));
+
+// editorTheme is an editor's look, in the theme now.
+export function editorTheme(): Extension {
+  return [chrome, syntaxHighlighting(syntax), scheme.of(EditorView.darkTheme.of(isDark())), track];
+}

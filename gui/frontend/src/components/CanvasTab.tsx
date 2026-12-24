@@ -56,7 +56,7 @@ function PaneTab({ name, pane }: { name: string; pane: Pane }) {
         >
           <Icon className="size-3.5" />
           {text}
-          {unsaved > 0 && <span aria-label="unsaved changes" className="size-1.5 rounded-full bg-amber-300" />}
+          {unsaved > 0 && <span aria-label="unsaved changes" className="size-1.5 rounded-full bg-amber-600 dark:bg-amber-300" />}
         </TooltipTrigger>
         <TooltipContent>
           {tip(a.name)}

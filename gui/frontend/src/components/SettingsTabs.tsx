@@ -137,7 +137,7 @@ export function SettingsTabs({ st, up, init, setInit, machine, loaded, machineEr
         </TabsTrigger>
         <TabsTrigger value="isolation">
           <IsolationIcon /> Isolation & login
-          {attention && <span className="size-1.5 rounded-full bg-amber-400" aria-label="needs an answer" />}
+          {attention && <span className="size-1.5 rounded-full bg-amber-600 dark:bg-amber-400" aria-label="needs an answer" />}
         </TabsTrigger>
         <TabsTrigger value="access">
           <Network /> Access

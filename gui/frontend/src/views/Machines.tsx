@@ -80,7 +80,7 @@ export function Machines() {
               <Empty className="border border-dashed">
                 <EmptyHeader>
                   <EmptyMedia>
-                    <img src={machinesArt} alt="" width={224} height={112} />
+                    <img src={machinesArt} alt="" width={224} height={112} className="illustration" />
                   </EmptyMedia>
                   <EmptyTitle>No other machines yet</EmptyTitle>
                   <EmptyDescription>
@@ -165,7 +165,7 @@ function HostCard({ h, onRemove }: { h: Host; onRemove: () => void }) {
       {link && !link.up && link.last_error && <p className="mb-2 text-xs break-words text-red-700 select-text dark:text-red-300">{link.last_error}</p>}
       {outdated && (
         <div className="mb-3 flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-100">
-          <TriangleAlert className="mt-px size-3.5 shrink-0 text-amber-500" />
+          <TriangleAlert className="mt-px size-3.5 shrink-0 text-amber-600 dark:text-amber-500" />
           <span className="min-w-0 flex-1">
             {outdatedText(link!, mine)}. Something new here may not work there until it's updated
             {h.target ? ": Update copies this app's build and restarts its daemon; its agents keep running." : ` (it links in by itself: install this build on ${h.name}).`}
@@ -254,7 +254,7 @@ function SetupFact({ m, onChecked }: { m: Machine; onChecked?: () => void }) {
           delay={150}
           className="inline-flex items-center gap-1.5 rounded-md text-left text-sm text-amber-700 decoration-dotted underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring dark:text-amber-300"
         >
-          <TriangleAlert className="size-3.5 shrink-0 text-amber-500" />
+          <TriangleAlert className="size-3.5 shrink-0 text-amber-600 dark:text-amber-500" />
           {steps[0].label} needs one admin step{steps.length > 1 ? ` (or ${steps.length - 1} other choice${steps.length > 2 ? "s" : ""})` : ""}
           <ChevronDown className="size-3 shrink-0 opacity-60" />
         </PopoverTrigger>

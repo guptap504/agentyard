@@ -93,6 +93,9 @@ export default function CanvasView({ name }: { name: string }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [err, setErr] = useState("");
   const [notes, setNotes] = useState<string[]>([]);
+  // The frame paints the theme from its first frame on (canvas.html): set
+  // once, as a new src would load it again; init and theme messages after.
+  const [src] = useState(() => `/canvas.html#${theme()}`);
 
   useEffect(() => {
     const frame = ref.current;
@@ -150,13 +153,13 @@ export default function CanvasView({ name }: { name: string }) {
   return (
     <div className="absolute inset-0 flex flex-col">
       {(err || notes.length > 0) && (
-        <div className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs text-amber-100">
+        <div className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs text-amber-800 dark:text-amber-100">
           {err ? `The canvas: ${err}` : `Left out to keep the app safe: ${notes.join(", ")}.`}
         </div>
       )}
       <iframe
         ref={ref}
-        src="/canvas.html"
+        src={src}
         title={`${name}'s canvas`}
         // Scripts, and nothing else: an opaque origin, so no way to the
         // app's page, its storage or the Wails runtime; no popups, forms,

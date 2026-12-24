@@ -5,6 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>agentyard</title>
     <script>
+      // The theme, before the first paint (lib/theme.ts keeps it after):
+      // what you chose on this machine, else the system's.
+      (function () {
+        var v = localStorage.getItem("agentyard.theme");
+        var dark = v === "dark" || (v !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+      })();
+    </script>
+    <script>
       // A double-click on the top bar, on macOS: Wails's handler, which
       // ignores the Fill setting, must not see it. Listeners on one target
       // run in the order added, and this one is added before the page's

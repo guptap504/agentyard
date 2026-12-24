@@ -52,6 +52,10 @@ type Options struct {
 	// which stops waiting at DA1's answer, gets them from no round trip to
 	// the user's terminal.
 	Theme *Theme
+	// Retheme, when set, sends new colors whenever the user's terminal
+	// changes them (the app switching light and dark): Rex gets them at
+	// once while the attach holds the block, and when it takes it back.
+	Retheme <-chan *Theme
 
 	// Own, when set, says whether the attach holds the block: true takes
 	// it (and sets its size again), false lets it go while output and
@@ -112,7 +116,7 @@ func Attach(ctx context.Context, o Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	a := &attacher{o: o, ep: ep, ct: ct, sid: sid, bid: bid}
+	a := &attacher{o: o, ep: ep, ct: ct, sid: sid, bid: bid, held: !o.ReadOnly}
 	if !o.ReadOnly {
 		if err := ct.call(ctx, "session.own_block", map[string]any{"session_id": sid, "block_ids": []string{bid}, "mode": "take"}, nil); err != nil {
 			return Result{}, err
@@ -214,6 +218,7 @@ type attacher struct {
 	ep          endpoint
 	ct          *control
 	sid, bid    string
+	held        bool // the attach holds the block (Own)
 	s           *stream
 	f           *msgFilter
 	modes       screenModes
@@ -396,7 +401,13 @@ func (a *attacher) run(ctx context.Context) (Result, error) {
 		case <-a.o.Resized:
 			a.resize(ctx)
 		case own := <-a.o.Own:
+			a.held = own
 			a.own(ctx, own)
+		case th := <-a.o.Retheme:
+			a.o.Theme = th
+			if a.held {
+				a.theme(ctx)
+			}
 		case e := <-done:
 			return e.res, e.err
 		case <-ctx.Done():

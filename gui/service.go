@@ -834,13 +834,34 @@ func (s *Service) forget(agent string) {
 // OpenTerm attaches to one of an open agent's windows and returns the
 // terminal's ID. Its output flows on the "term" stream once the frontend
 // sends {"id": …} on it, and the frontend's input flows back the same way.
-func (s *Service) OpenTerm(agent, window string, cols, rows int) (string, error) {
+// light says the frontend draws it in the light colors: Rex answers
+// programs' color queries from those then.
+// ThemeTerms gives every open terminal's Rex the colors it's drawn in now,
+// light or dark, so programs that ask (bat, delta, neovim) get the new
+// ones after the app's theme changes (lib/theme.ts).
+func (s *Service) ThemeTerms(light bool) {
+	th := termTheme
+	if light {
+		th = termThemeLight
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.terms {
+		t.setTheme(th)
+	}
+}
+
+func (s *Service) OpenTerm(agent, window string, cols, rows int, light bool) (string, error) {
 	tg, err := s.target(agent)
 	if err != nil {
 		return "", err
 	}
 	id := "t" + strconv.FormatInt(s.next.Add(1), 10)
-	t := newTerm(id, agent, window, cols, rows, s.emit)
+	theme := termTheme
+	if light {
+		theme = termThemeLight
+	}
+	t := newTerm(id, agent, window, cols, rows, theme, s.emit)
 	if window == tg.Agent {
 		// The agent's own window: your keys there tell the daemon you're
 		// at it (no screen is read).

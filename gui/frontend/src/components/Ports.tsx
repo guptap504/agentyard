@@ -69,7 +69,7 @@ export function PortsButton({ name }: { name: string }) {
           render={
             <PopoverTrigger
               render={
-                <Button variant="ghost" size="sm" aria-label="Ports" className={cn("h-7 gap-1 px-2 text-xs text-muted-foreground", failed && "text-red-400")} />
+                <Button variant="ghost" size="sm" aria-label="Ports" className={cn("h-7 gap-1 px-2 text-xs text-muted-foreground", failed && "text-red-700 dark:text-red-400")} />
               }
             />
           }
@@ -136,7 +136,7 @@ function PortRow({
           {p.process && <span className="truncate text-xs text-muted-foreground">{p.process}</span>}
           <span className="truncate text-[11px] text-muted-foreground/70">{where(p, iso, host)}</span>
         </div>
-        <div className={cn("truncate text-[11px]", f?.error ? "text-red-400" : "text-muted-foreground")} title={status}>
+        <div className={cn("truncate text-[11px]", f?.error ? "text-red-700 dark:text-red-400" : "text-muted-foreground")} title={status}>
           {status}
         </div>
       </div>

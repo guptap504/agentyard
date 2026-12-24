@@ -82,7 +82,7 @@ export function MachineBody({ host, m, onForwarded }: { host: string; m: Machine
         <ul className="grid gap-1.5">
           {(m.sandboxes ?? []).map((s) => (
             <li key={s.id} className={cn("flex items-start gap-2 rounded-lg border px-3 py-2 text-sm", !s.available && "opacity-60")}>
-              {s.available ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-500" /> : <CircleHelp className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
+              {s.available ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-500" /> : <CircleHelp className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
               <span>
                 <span className="font-medium">{s.label}</span>
                 {m.default === s.id && <span className="ml-1.5 rounded bg-muted px-1 text-xs text-muted-foreground">its default</span>}
@@ -98,7 +98,7 @@ export function MachineBody({ host, m, onForwarded }: { host: string; m: Machine
       <Section icon={CredentialsIcon} title="Claude login" attention={ask} hint="How agents there sign in, whatever their isolation.">
         {login?.here ? (
           <p className="flex items-center gap-2 text-sm">
-            <CheckCircle2 className="size-4 text-emerald-500" /> {host} has its own Claude login, and agents there reuse it.
+            <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-500" /> {host} has its own Claude login, and agents there reuse it.
           </p>
         ) : (
           <>

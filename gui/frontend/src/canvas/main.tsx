@@ -62,7 +62,9 @@ interface SceneFile {
 function Canvas() {
   const api = useRef<ExcalidrawImperativeAPI | null>(null);
   const [initial, setInitial] = useState<{ elements: ReturnType<typeof restoreElements>; files?: BinaryFiles; bg?: string } | null>(null);
-  const [theme, setTheme] = useState<Theme>("dark");
+  const [theme, setTheme] = useState<Theme>(location.hash === "#light" ? "light" : "dark");
+  // The page under Excalidraw, in its theme too (canvas.html).
+  useEffect(() => void document.documentElement.classList.toggle("light", theme === "light"), [theme]);
   // The scene's version when it last matched the file: a change past it
   // is saved.
   const synced = useRef(-1);

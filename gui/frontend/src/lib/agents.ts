@@ -26,21 +26,21 @@ export function tone(a: Agent): Tone {
 
 // dot is the Tailwind classes of an agent's state dot.
 export const dot: Record<Tone, string> = {
-  blocked: "bg-amber-400 shadow-[0_0_0_3px] shadow-amber-400/20 animate-pulse",
-  working: "bg-emerald-400 shadow-[0_0_0_3px] shadow-emerald-400/20",
-  idle: "bg-zinc-400",
-  starting: "bg-sky-400 animate-pulse",
+  blocked: "bg-amber-600 dark:bg-amber-400 shadow-[0_0_0_3px] shadow-amber-400/20 animate-pulse",
+  working: "bg-emerald-600 dark:bg-emerald-400 shadow-[0_0_0_3px] shadow-emerald-400/20",
+  idle: "bg-zinc-500 dark:bg-zinc-400",
+  starting: "bg-sky-600 dark:bg-sky-400 animate-pulse",
   error: "bg-red-500",
   stopped: "border border-zinc-500 bg-transparent",
   unknown: "bg-zinc-600",
 };
 
 export const toneText: Record<Tone, string> = {
-  blocked: "text-amber-400",
-  working: "text-emerald-400",
+  blocked: "text-amber-700 dark:text-amber-400",
+  working: "text-emerald-700 dark:text-emerald-400",
   idle: "text-muted-foreground",
-  starting: "text-sky-400",
-  error: "text-red-400",
+  starting: "text-sky-700 dark:text-sky-400",
+  error: "text-red-700 dark:text-red-400",
   stopped: "text-muted-foreground",
   unknown: "text-muted-foreground",
 };

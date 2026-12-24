@@ -148,23 +148,23 @@ const dirName = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/"))
 // letter is how a change shows: git's letter, U for untracked as VS Code
 // has it, ! for a conflict.
 function letter(f: GitFile, side: "index" | "work"): { ch: string; tone: string; word: string } {
-  if (f.conflict) return { ch: "!", tone: "text-red-300", word: "a merge conflict" };
+  if (f.conflict) return { ch: "!", tone: "text-red-700 dark:text-red-300", word: "a merge conflict" };
   const c = side === "index" ? f.index : f.work;
   switch (c) {
     case "?":
-      return { ch: "U", tone: "text-emerald-300", word: "untracked" };
+      return { ch: "U", tone: "text-emerald-700 dark:text-emerald-300", word: "untracked" };
     case "A":
-      return { ch: "A", tone: "text-emerald-300", word: "added" };
+      return { ch: "A", tone: "text-emerald-700 dark:text-emerald-300", word: "added" };
     case "D":
-      return { ch: "D", tone: "text-red-300", word: "deleted" };
+      return { ch: "D", tone: "text-red-700 dark:text-red-300", word: "deleted" };
     case "R":
-      return { ch: "R", tone: "text-sky-300", word: f.orig ? `renamed from ${f.orig}` : "renamed" };
+      return { ch: "R", tone: "text-sky-700 dark:text-sky-300", word: f.orig ? `renamed from ${f.orig}` : "renamed" };
     case "C":
-      return { ch: "C", tone: "text-sky-300", word: "copied" };
+      return { ch: "C", tone: "text-sky-700 dark:text-sky-300", word: "copied" };
     case "T":
-      return { ch: "T", tone: "text-amber-300", word: "type changed" };
+      return { ch: "T", tone: "text-amber-700 dark:text-amber-300", word: "type changed" };
     default:
-      return { ch: "M", tone: "text-amber-300", word: "modified" };
+      return { ch: "M", tone: "text-amber-700 dark:text-amber-300", word: "modified" };
   }
 }
 
@@ -182,7 +182,7 @@ export function ChangesPanel({ agent, diff, onDiff, onOpen }: { agent: string; d
       </div>
     );
   }
-  if (g.err && !st) return <div className="px-3 py-2 text-xs text-red-300 select-text">{g.err}</div>;
+  if (g.err && !st) return <div className="px-3 py-2 text-xs text-red-700 dark:text-red-300 select-text">{g.err}</div>;
   if (!st?.repo) {
     return <div className="px-3 py-2 text-xs text-muted-foreground">This folder isn't in a git repository.</div>;
   }
@@ -399,7 +399,7 @@ export function ChangesPanel({ agent, diff, onDiff, onOpen }: { agent: string; d
         )}
         {st.truncated && <div className="px-3 py-1 text-muted-foreground">… and more: only the first 5000 changed files are listed.</div>}
       </div>
-      {g.err && <div className="shrink-0 border-t border-border/60 px-3 py-1 text-red-300 select-text">{g.err}</div>}
+      {g.err && <div className="shrink-0 border-t border-border/60 px-3 py-1 text-red-700 dark:text-red-300 select-text">{g.err}</div>}
     </div>
   );
 }
@@ -409,7 +409,7 @@ function Note({ tone, children }: { tone: "amber" | "sky"; children: React.React
     <div
       className={cn(
         "flex shrink-0 gap-1.5 border-b px-3 py-1.5",
-        tone === "amber" ? "border-amber-500/30 bg-amber-500/10 text-amber-100" : "border-sky-500/20 bg-sky-500/10 text-sky-100",
+        tone === "amber" ? "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-100" : "border-sky-500/20 bg-sky-500/10 text-sky-800 dark:text-sky-100",
       )}
     >
       {children}
@@ -510,7 +510,7 @@ export function DiffView({ agent, sel, onClose, onOpen }: { agent: string; sel: 
     if (!parent || !d || d.binary || d.note) return;
     let mv: { destroy(): void } | null = null;
     let live = true;
-    const ro = [lineNumbers(), editorTheme, lang, EditorState.readOnly.of(true), EditorView.editable.of(false)];
+    const ro = [lineNumbers(), editorTheme(), lang, EditorState.readOnly.of(true), EditorView.editable.of(false)];
     import("@codemirror/merge").then(
       ({ MergeView }) => {
         if (!live) return;
@@ -562,7 +562,7 @@ export function DiffView({ agent, sel, onClose, onOpen }: { agent: string; sel: 
         <div className="flex-1 border-r border-border/60 px-3 py-1">{before}</div>
         <div className="flex-1 px-3 py-1">{after}</div>
       </div>
-      {err && <div className="p-3 text-xs text-red-300 select-text">{err}</div>}
+      {err && <div className="p-3 text-xs text-red-700 dark:text-red-300 select-text">{err}</div>}
       {!f && d && <div className="px-3 py-1.5 text-xs text-muted-foreground">It's no longer changed{sel.staged ? " in what's staged" : ""}.</div>}
       {d?.binary && <div className="p-6 text-center text-sm text-muted-foreground">It's a binary file, so the diff isn't shown.</div>}
       {d?.note && <div className="p-6 text-center text-sm text-muted-foreground">The diff isn't shown: {d.note}.</div>}

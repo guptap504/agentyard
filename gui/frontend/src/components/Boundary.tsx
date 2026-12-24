@@ -19,7 +19,7 @@ export class Boundary extends Component<{ children: ReactNode; name: string }, {
     if (!this.state.err) return this.props.children;
     return (
       <div className="m-6 max-w-xl rounded-lg border border-red-500/40 bg-red-500/5 p-4 text-sm">
-        <p className="font-medium text-red-300">The {this.props.name} hit a bug and stopped.</p>
+        <p className="font-medium text-red-700 dark:text-red-300">The {this.props.name} hit a bug and stopped.</p>
         <pre className="mt-2 text-xs whitespace-pre-wrap text-muted-foreground">{this.state.err.message}</pre>
         <Button size="sm" variant="outline" className="mt-3" onClick={() => this.setState({ err: null })}>
           Try again

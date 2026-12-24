@@ -67,7 +67,7 @@ export function Messages() {
             <Button
               size="xs"
               variant="ghost"
-              className="text-red-300"
+              className="text-red-700 dark:text-red-300"
               onClick={() =>
                 confirmAction({
                   title: "Kill every open task?",
@@ -91,7 +91,7 @@ export function Messages() {
             <Empty>
               <EmptyHeader>
                 <EmptyMedia>
-                  <img src={messagesArt} alt="" width={128} height={128} />
+                  <img src={messagesArt} alt="" width={128} height={128} className="illustration" />
                 </EmptyMedia>
                 <EmptyTitle>No messages yet</EmptyTitle>
                 <EmptyDescription>
@@ -202,7 +202,7 @@ function Compose() {
 function Section(p: { title: string; count: number; tone?: "amber"; children: React.ReactNode }) {
   return (
     <section>
-      <h2 className={cn("mb-3 text-xs font-medium tracking-wide uppercase", p.tone === "amber" ? "text-amber-300" : "text-muted-foreground")}>
+      <h2 className={cn("mb-3 text-xs font-medium tracking-wide uppercase", p.tone === "amber" ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground")}>
         {p.title} <span className="tabular-nums">· {p.count}</span>
       </h2>
       <div className="space-y-2">{p.children}</div>
@@ -211,12 +211,12 @@ function Section(p: { title: string; count: number; tone?: "amber"; children: Re
 }
 
 const statusTone: Record<string, string> = {
-  submitted: "bg-sky-500/15 text-sky-300",
-  awaiting_approval: "bg-amber-500/15 text-amber-300",
-  working: "bg-emerald-500/15 text-emerald-300",
-  completed: "bg-zinc-500/15 text-zinc-300",
-  canceled: "bg-zinc-500/15 text-zinc-400",
-  failed: "bg-red-500/15 text-red-300",
+  submitted: "bg-sky-500/15 text-sky-700 dark:text-sky-300",
+  awaiting_approval: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+  working: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+  completed: "bg-zinc-500/15 text-zinc-700 dark:text-zinc-300",
+  canceled: "bg-zinc-500/15 text-zinc-600 dark:text-zinc-400",
+  failed: "bg-red-500/15 text-red-700 dark:text-red-300",
 };
 
 const heldWords: Record<string, string> = {
@@ -307,21 +307,21 @@ function TaskRow({ t, paused, open, onToggle }: { t: Task; paused: boolean; open
 
       {open && (
         <div className="space-y-3 border-t border-border/60 px-3 pt-2 pb-3">
-          {loadErr && <p className="text-xs text-red-300">{loadErr}</p>}
+          {loadErr && <p className="text-xs text-red-700 dark:text-red-300">{loadErr}</p>}
           <Block label="Message" when={t.created}>
             <p className="text-sm whitespace-pre-wrap text-foreground/90 select-text">{d.message}</p>
           </Block>
           {reply && (
             <Block label="Reply" when={t.updated} tone="ok">
               <p className="text-sm whitespace-pre-wrap select-text">{d.summary}</p>
-              {d.artifacts?.breaking && <p className="mt-1.5 text-sm text-red-300 select-text">Breaking: {d.artifacts.breaking}</p>}
-              {d.artifacts?.deviations && <p className="mt-1.5 text-sm text-amber-300 select-text">Done differently: {d.artifacts.deviations}</p>}
+              {d.artifacts?.breaking && <p className="mt-1.5 text-sm text-red-700 dark:text-red-300 select-text">Breaking: {d.artifacts.breaking}</p>}
+              {d.artifacts?.deviations && <p className="mt-1.5 text-sm text-amber-700 dark:text-amber-300 select-text">Done differently: {d.artifacts.deviations}</p>}
               <Artifacts t={d} />
             </Block>
           )}
           {d.error && (
             <Block label={t.status === "canceled" ? "Cancelled" : "Failed"} when={t.updated} tone="bad">
-              <p className="text-sm text-red-300 select-text">{d.error}</p>
+              <p className="text-sm text-red-700 dark:text-red-300 select-text">{d.error}</p>
             </Block>
           )}
           {!finished && !t.held && <p className="text-xs text-muted-foreground">{d.peer_state || "No reply yet."}</p>}
@@ -336,7 +336,7 @@ function Block(p: { label: string; when?: string; tone?: "ok" | "bad"; children:
   return (
     <div className={cn("border-l-2 pl-2.5", p.tone === "ok" ? "border-emerald-500/50" : p.tone === "bad" ? "border-red-500/50" : "border-border")}>
       <div className="mb-0.5 flex items-center gap-2 text-[11px] tracking-wide text-muted-foreground uppercase">
-        <span className={cn(p.tone === "ok" && "text-emerald-300")}>{p.label}</span>
+        <span className={cn(p.tone === "ok" && "text-emerald-700 dark:text-emerald-300")}>{p.label}</span>
         {p.when && <span className="normal-case tracking-normal">{fullTime(p.when)}</span>}
       </div>
       {p.children}
@@ -404,7 +404,7 @@ function Actions({ t, paused, finished }: { t: Task; paused: boolean; finished: 
           <Button
             size="xs"
             variant="ghost"
-            className="text-red-300"
+            className="text-red-700 dark:text-red-300"
             onClick={() =>
               confirmAction({
                 title: "Kill this trace?",

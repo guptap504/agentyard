@@ -1,6 +1,18 @@
-import { AlertTriangle, Loader2, Pause, Play, Power, RotateCw } from "lucide-react";
+import { AlertTriangle, Loader2, Monitor, Moon, Pause, Play, Power, RotateCw, SquareTerminal, Sun, SunMoon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
 import { Svc, type ProgressEvent } from "@/lib/api";
 import { isTick } from "@/lib/download";
@@ -11,6 +23,7 @@ import { cn } from "@/lib/utils";
 import { stopAgentyard } from "./StopAgentyard";
 import { UpdateStatus, restartToUpdate, updateLine } from "./UpdateStatus";
 import { UpdateIcon } from "@/components/icons";
+import { choices, setTermDark, setTheme, useTheme, type ThemeChoice } from "@/lib/theme";
 
 // DaemonStatus is the sidebar's footer: whether the daemon runs, what's
 // wrong with it, and what you can do about it.
@@ -25,33 +38,33 @@ export function DaemonStatus() {
     <div className="flex flex-col gap-2 px-1 pb-1 text-xs">
       <UpdateStatus />
       {snap?.daemon_older && (
-        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-amber-200">
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-amber-800 dark:text-amber-200">
           <div className="mb-1 flex items-center gap-1 font-medium">
             <AlertTriangle className="size-3.5" /> The daemon is an older agentyard
           </div>
-          <p className="mb-2 text-amber-200/80">It may not understand what this app writes. Restarting it keeps agents running.</p>
+          <p className="mb-2 text-amber-800/80 dark:text-amber-200/80">It may not understand what this app writes. Restarting it keeps agents running.</p>
           <Button size="xs" variant="outline" onClick={() => act("Restarting the daemon", () => Svc.RestartDaemon(), (m) => m)}>
             <RotateCw /> Restart the daemon
           </Button>
         </div>
       )}
       {d?.mesh_error && (
-        <div className="rounded-md border border-red-500/40 bg-red-500/10 p-2 text-red-200" title={d.mesh_error}>
+        <div className="rounded-md border border-red-500/40 bg-red-500/10 p-2 text-red-800 dark:text-red-200" title={d.mesh_error}>
           <div className="mb-1 font-medium">mesh.yaml didn't load</div>
-          <p className="line-clamp-4 break-words text-red-200/80">{d.mesh_error}</p>
-          <p className="mt-1 text-red-200/60">The daemon keeps using the last good version.</p>
+          <p className="line-clamp-4 break-words text-red-800/80 dark:text-red-200/80">{d.mesh_error}</p>
+          <p className="mt-1 text-red-800/60 dark:text-red-200/60">The daemon keeps using the last good version.</p>
         </div>
       )}
       {snap?.daemon_start_error && (
-        <div className="rounded-md border border-red-500/40 bg-red-500/10 p-2 text-red-200">
+        <div className="rounded-md border border-red-500/40 bg-red-500/10 p-2 text-red-800 dark:text-red-200">
           <div className="mb-1 font-medium">The daemon didn't start</div>
-          <p className="mb-2 line-clamp-6 break-words text-red-200/80 select-text">{snap.daemon_start_error}</p>
+          <p className="mb-2 line-clamp-6 break-words text-red-800/80 dark:text-red-200/80 select-text">{snap.daemon_start_error}</p>
           <Button size="xs" variant="outline" onClick={() => act("Starting the daemon", () => Svc.RestartDaemon(), (m) => m)}>
             <RotateCw /> Try again
           </Button>
         </div>
       )}
-      {snap?.error && !snap.daemon_start_error && !snap.daemon_starting && <p className="break-words text-red-300">{snap.error}</p>}
+      {snap?.error && !snap.daemon_start_error && !snap.daemon_starting && <p className="break-words text-red-700 dark:text-red-300">{snap.error}</p>}
       {snap?.daemon_starting && setupStep && (
         <div className="rounded-md border border-border/60 bg-sidebar-accent/40 p-2">
           {isTick(setupStep) ? (
@@ -64,7 +77,7 @@ export function DaemonStatus() {
         </div>
       )}
       {pausedAll && (
-        <div className="flex items-center gap-1.5 rounded-md bg-sky-500/15 px-2 py-1 text-sky-200">
+        <div className="flex items-center gap-1.5 rounded-md bg-sky-500/15 px-2 py-1 text-sky-800 dark:text-sky-200">
           <Pause className="size-3.5" /> Delivery paused
           <Button size="xs" variant="ghost" className="ml-auto h-5" onClick={() => act("Resuming delivery", () => Svc.Resume(""), () => "delivery resumed")}>
             Resume
@@ -80,7 +93,7 @@ export function DaemonStatus() {
           {snap?.daemon_starting ? (
             <Loader2 className="size-3 animate-spin text-muted-foreground" />
           ) : (
-            <span className={cn("size-1.5 rounded-full", d ? "bg-emerald-400" : "bg-zinc-500")} />
+            <span className={cn("size-1.5 rounded-full", d ? "bg-emerald-600 dark:bg-emerald-400" : "bg-zinc-500")} />
           )}
           <span className="text-muted-foreground">
             {d ? `daemon running · up ${since(d.started)}` : snap?.daemon_starting ? (snap.daemon_setup ? `setting up: ${snap.daemon_setup}` : "starting the daemon…") : "daemon not running"}
@@ -125,9 +138,37 @@ export function DaemonStatus() {
               </DropdownMenuItem>
             </>
           )}
+          <DropdownMenuSeparator />
+          <AppearanceMenu />
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
+  );
+}
+
+// AppearanceMenu is the theme, on this machine (lib/theme.ts); ⌘K has it
+// too.
+function AppearanceMenu() {
+  const look = useTheme();
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>
+        <SunMoon /> Appearance
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="w-60">
+        <DropdownMenuRadioGroup value={look.choice} onValueChange={(v) => setTheme(v as ThemeChoice)}>
+          {choices.map((c) => (
+            <DropdownMenuRadioItem key={c.value} value={c.value}>
+              {c.value === "system" ? <Monitor /> : c.value === "light" ? <Sun /> : <Moon />} {c.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuCheckboxItem checked={look.termDark} onCheckedChange={(on) => setTermDark(on)}>
+          <SquareTerminal /> Dark terminal in light mode
+        </DropdownMenuCheckboxItem>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   );
 }
 

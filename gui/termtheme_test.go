@@ -11,4 +11,11 @@ func TestTermTheme(t *testing.T) {
 	if len(th.Palette) != 16 || th.Palette[1] != "1=#f2777a" || th.Palette[15] != "15=#ffffff" {
 		t.Errorf("palette %q", th.Palette)
 	}
+	lt := termThemeLight
+	if lt.Background != "#ffffff" || lt.Foreground == "" || lt.Cursor == "" || lt.Scheme != "light" {
+		t.Errorf("light theme %+v", lt)
+	}
+	if len(lt.Palette) != 16 {
+		t.Errorf("light palette %q", lt.Palette)
+	}
 }

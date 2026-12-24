@@ -133,7 +133,7 @@ export function CodeBox({ code }: { code: string }) {
     <div className="flex items-center gap-2 rounded-md border border-border/60 bg-background/70 py-1 pr-1 pl-2.5 text-foreground">
       <code className="min-w-0 flex-1 font-mono text-xs whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{code}</code>
       <Button type="button" variant="ghost" size="xs" aria-label="Copy the command" title="Copy the command" onClick={copy}>
-        {copied ? <Check className="text-emerald-500" /> : <Copy />}
+        {copied ? <Check className="text-emerald-600 dark:text-emerald-500" /> : <Copy />}
         {copied ? "Copied" : "Copy"}
       </Button>
     </div>

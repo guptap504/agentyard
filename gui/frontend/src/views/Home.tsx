@@ -44,7 +44,7 @@ export function Home() {
         {list.length === 0 && (
           <div className="flex flex-1 items-center">
             <div className="w-full rounded-xl border border-dashed border-border p-8 text-center">
-              <img src={yard} alt="" width={128} height={128} className="mx-auto mb-4" />
+              <img src={yard} alt="" width={128} height={128} className="illustration mx-auto mb-4" />
               <p className="mb-4 text-sm text-muted-foreground">
                 Add a project folder: agentyard gives it a coding agent{loaded && machine.default !== "none" ? ` in its own ${sandboxLabel(machine, machine.default).toLowerCase()}` : ""}, with your login reused.
               </p>
@@ -64,7 +64,7 @@ export function Home() {
 
         {need.length > 0 && (
           <section className="space-y-2">
-            <h2 className="text-xs font-medium tracking-wide text-amber-300 uppercase">Needs you</h2>
+            <h2 className="text-xs font-medium tracking-wide text-amber-700 dark:text-amber-300 uppercase">Needs you</h2>
             {need.map((a) => (
               <button
                 key={a.address}
@@ -73,7 +73,7 @@ export function Home() {
               >
                 <span className={cn("size-2 rounded-full", dot[tone(a)])} />
                 <span className="font-medium">{a.name}</span>
-                <span className="text-sm text-amber-200/90">{a.attention}</span>
+                <span className="text-sm text-amber-800/90 dark:text-amber-200/90">{a.attention}</span>
               </button>
             ))}
           </section>
@@ -92,7 +92,7 @@ export function Home() {
                   <div className="flex items-center gap-2">
                     <span className={cn("size-2 rounded-full", dot[tone(a)])} />
                     <span className="font-medium">{a.name}</span>
-                    {a.unseen && <span className="size-1.5 rounded-full bg-violet-400" title="Finished since you last looked" />}
+                    {a.unseen && <span className="size-1.5 rounded-full bg-violet-600 dark:bg-violet-400" title="Finished since you last looked" />}
                     <span className={cn("ml-auto text-xs", toneText[tone(a)])}>{status(a)}</span>
                   </div>
                   <p className="mt-1 truncate text-xs text-muted-foreground">
@@ -127,7 +127,7 @@ export function Home() {
             <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Worth knowing</h2>
             {git.map((g) => (
               <div key={g.agent + g.fingerprint} className="flex gap-2 rounded-lg border border-amber-500/30 p-3 text-sm">
-                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-300" />
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300" />
                 <div>
                   <span className="font-medium">{g.agent}</span>: its .git changed ({g.summary}). Review it with{" "}
                   <code className="text-xs">agentyard git review {g.agent}</code>.

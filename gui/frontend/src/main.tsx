@@ -5,11 +5,11 @@ import "./index.css";
 import App from "./App";
 import { Svc, isMac } from "./lib/api";
 import { watchTitleBar } from "./lib/titlebar";
+// The theme (index.html applied it before the first paint).
+import "./lib/theme";
 
 if (import.meta.env.MODE !== "production") import("./debug");
 
-// Dark by default: the terminal is dark either way (see term/widget.ts).
-document.documentElement.classList.add("dark");
 // The platform, for index.html's double-click on the top bar.
 document.documentElement.dataset.platform = isMac ? "mac" : "other";
 // A double-click on the top bar (index.html catches it): what macOS's

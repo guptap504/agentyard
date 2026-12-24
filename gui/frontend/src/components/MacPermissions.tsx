@@ -73,7 +73,7 @@ export function MacPermissions() {
             delay={150}
             className="inline-flex items-center gap-1.5 rounded-md text-left text-sm text-muted-foreground decoration-dotted underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {allOn ? <ShieldCheck className="size-3.5 shrink-0 text-emerald-500" /> : <ShieldAlert className="size-3.5 shrink-0 text-amber-500" />}
+            {allOn ? <ShieldCheck className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-500" /> : <ShieldAlert className="size-3.5 shrink-0 text-amber-600 dark:text-amber-500" />}
             {summary}
             <ChevronDown className="size-3 shrink-0 opacity-60" />
           </PopoverTrigger>
@@ -106,7 +106,7 @@ export function MacPermissions() {
                 terminal app; then add that app to each list.
               </p>
             )}
-            {(err || p?.error) && <p className="text-xs text-red-300 select-text">{err || p?.error}</p>}
+            {(err || p?.error) && <p className="text-xs text-red-700 dark:text-red-300 select-text">{err || p?.error}</p>}
             {p?.app && (
               <div className="space-y-2">
                 <div className="flex items-center gap-2 text-sm text-foreground">
@@ -130,11 +130,11 @@ export function MacPermissions() {
                       , for {l.what}: click +, choose {name} (or drag it in from Finder), and switch it on.{" "}
                       {p.checked &&
                         (p[l.key] ? (
-                          <span className="inline-flex items-center gap-0.5 text-emerald-400">
+                          <span className="inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-400">
                             <Check className="size-3" /> on
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-0.5 text-amber-400">
+                          <span className="inline-flex items-center gap-0.5 text-amber-700 dark:text-amber-400">
                             <X className="size-3" /> off
                           </span>
                         ))}

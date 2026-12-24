@@ -69,7 +69,7 @@ export function FolderBrowser({ host, value, onPick }: { host: string; value: st
             {d?.dirs?.map((x) => (
               <li key={x.name} className="group flex items-center rounded-md hover:bg-muted/60">
                 <button type="button" className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-sm" onClick={() => setAt(join(x.name))} title="Open it">
-                  {x.git ? <FolderGit2 className="size-4 shrink-0 text-emerald-500" /> : <Folder className="size-4 shrink-0 text-muted-foreground" />}
+                  {x.git ? <FolderGit2 className="size-4 shrink-0 text-emerald-600 dark:text-emerald-500" /> : <Folder className="size-4 shrink-0 text-muted-foreground" />}
                   <span className="truncate">{x.name}</span>
                   {x.git && <span className="rounded bg-emerald-500/15 px-1 text-[10px] text-emerald-700 dark:text-emerald-300">git</span>}
                   <ChevronRight className="ml-auto size-3.5 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100" />

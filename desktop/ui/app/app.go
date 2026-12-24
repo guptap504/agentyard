@@ -10,8 +10,10 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/bugs"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
@@ -34,6 +36,10 @@ type Options struct {
 	ToFront func()
 	// Quit quits the app; agents keep running.
 	Quit func()
+	// Bugs is where panics are written down; nil keeps none.
+	Bugs *bugs.Log
+	// OnBroken hears of each part that shows its fallback, for tests.
+	OnBroken func(part string, p *ui.PanicError)
 }
 
 // App is the app's state and what features do with it. Read a signal with
@@ -102,6 +108,8 @@ type App struct {
 	seconds map[string]Second
 	seq     map[string]int  // each agent's latest list of windows asked for
 	due     map[string]bool // its windows or tab states are to be read again soon
+
+	bugs catching // bugs.go
 
 	asking, mayQuit bool // MayQuit's: its question is open; it was answered with yes
 	offs            []func()
@@ -182,6 +190,9 @@ func New(o Options) *App {
 		HostSheet: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), StopAgentyard: ui.NewSignal(false),
 		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false),
 		seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
+	}
+	if a.bugs = (catching{log: o.Bugs, told: map[string]time.Time{}}); o.Bugs == nil {
+		a.bugs.log = bugs.Open("", c.Info().Version)
 	}
 	a.Setup, a.SetUp = a.NewCall(), ui.NewSignal(SetUp{})
 	for agent, panes := range core.Pref(c, "panes", map[string][]Pane{}) {
@@ -283,7 +294,7 @@ func (a *App) Drain() {
 			return
 		}
 		for _, fn := range q {
-			fn()
+			ui.Catch(fn) // the others go on
 		}
 	}
 }

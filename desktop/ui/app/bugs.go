@@ -1,0 +1,310 @@
+package app
+
+import (
+	"slices"
+	"sync"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/bugs"
+	"github.com/guptap504/agentyard/desktop/ui/icon"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/crash"
+)
+
+// A bug in one part ends that part, not the app:
+//
+//   - A part that breaks as it's made, follows its signals or draws shows its
+//     fallback in its place (Part), or closes with a toast (Overlay).
+//   - A handler, a shortcut, a menu's item, what's posted or a timer ends
+//     there, with a toast; so does a goroutine (package crash), and Go's and
+//     the Calls' get the panic as their error.
+//
+// All of them go to bugs.log. CatchBugs turns the last two on once the window
+// has drawn: a version that breaks before that ends, for the updater to put
+// the old one back.
+
+// catching is what App keeps of all that.
+type catching struct {
+	log *bugs.Log
+
+	mu     sync.Mutex
+	recent []*panicked // the last few, the newest last
+
+	on   bool                 // main thread, as all below
+	told map[string]time.Time // when each was last heard of
+}
+
+// panicked is a panic the app heard of, known by its stack.
+type panicked struct {
+	stack  *byte
+	placed bool // a part's fallback says so
+}
+
+// CatchBugs has the app go on after a panic, from now until it closes.
+func (a *App) CatchBugs() {
+	a.bugs.on = true
+	crash.Handle(func(e *crash.Error, told bool) { a.caught(e.Value, e.Stack, told) })
+	ui.OnPanic(func(p *ui.PanicError) { a.caught(p.Value, p.Stack, false) })
+	a.offs = append(a.offs, func() { crash.Handle(nil); ui.OnPanic(nil) })
+}
+
+// caught hears of a panic, on any goroutine and in the middle of anything.
+func (a *App) caught(value any, stack []byte, told bool) {
+	part := bugs.PartOf(stack)
+	a.bugs.log.Note(part, value, stack)
+	p := a.bugs.hear(stack)
+	if told {
+		return
+	}
+	a.Post(func() {
+		if !a.bugs.isPlaced(p) {
+			a.bugToast(part+" hit a bug", "The rest of agentyard goes on, but what was just asked for may not have been done.", part, value, stack, nil)
+		}
+	})
+}
+
+func (c *catching) hear(stack []byte) *panicked {
+	p := &panicked{}
+	if len(stack) > 0 {
+		p.stack = &stack[0]
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.recent = append(c.recent, p); len(c.recent) > 16 {
+		c.recent = slices.Delete(c.recent, 0, 1)
+	}
+	return p
+}
+
+func (c *catching) isPlaced(p *panicked) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return p.placed
+}
+
+// place says that a part shows this one, and whether it was heard of before.
+func (c *catching) place(stack []byte) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, p := range c.recent {
+		if len(stack) > 0 && p.stack == &stack[0] {
+			p.placed = true
+			return true
+		}
+	}
+	return false
+}
+
+// broke takes an error a part broke on, and says it in one line.
+func (a *App) broke(part string, err error) (value any, stack []byte) {
+	p, ok := err.(*ui.PanicError)
+	if !ok { // a fetch's
+		return err, nil
+	}
+	if a.opts.OnBroken != nil {
+		a.opts.OnBroken(part, p)
+	}
+	if !a.bugs.place(p.Stack) {
+		a.bugs.log.Note(part, p.Value, p.Stack)
+	}
+	return p.Value, p.Stack
+}
+
+// details is what Copy details copies.
+func (a *App) copyDetails(part string, value any, stack []byte) {
+	a.copyText(bugs.Text(a.Core.Info().Version, part, value, stack, time.Now()))
+}
+
+func (a *App) copyText(text string) {
+	if a.ctx != nil {
+		a.ctx.WriteClipboard(text)
+		return
+	}
+	a.Sys.Copy(text) // from the launcher, the window closed
+}
+
+// where says where the log is.
+func (a *App) where() string {
+	if f := a.bugs.log.File(); f != "" {
+		return "It's written down in " + f + " and sent nowhere."
+	}
+	return ""
+}
+
+// bugToast tells of a bug with no place on screen. again, unless nil, tries
+// what broke anew.
+func (a *App) bugToast(title, text, part string, value any, stack []byte, again func()) {
+	id := "bug:" + title
+	if again == nil {
+		key := title + crash.Line(value)
+		last := a.bugs.told[key]
+		if a.bugs.told[key] = time.Now(); time.Since(last) < time.Second {
+			return // a pointer moving over what's broken, say
+		}
+	}
+	t := ui.Toast{ID: id, Type: "error", Title: title, Description: text + "\n" + crash.Line(value) + "\n" + a.where(), Timeout: -1,
+		Action: "Copy details", OnAction: func() { a.copyDetails(part, value, stack) }}
+	if again == nil {
+		delete(a.seconds, id)
+		a.Toast(t)
+		return
+	}
+	a.ToastAsk(t, "Try again", again)
+}
+
+// LastCrash tells of what ended the app the last time, as the runtime wrote
+// it down (bugs.Log.Fatal).
+func (a *App) LastCrash(trace string) {
+	if trace == "" {
+		return
+	}
+	a.Toast(ui.Toast{ID: "crashed", Type: "warning", Title: "agentyard stopped the last time because of a bug", Description: "Agents went on. " + a.where(), Timeout: -1,
+		Action: "Copy details", OnAction: func() {
+			a.copyText("agentyard " + a.Core.Info().Version + "\n" + trace)
+		}})
+}
+
+// Guard runs fn, a part of something shared by several (one feature's
+// commands in the palette): if it panics the others go on, and a toast tells.
+func Guard[T any](fn func() T) (v T) {
+	ui.Catch(func() { v = fn() })
+	return v
+}
+
+// Room is the place a part has, for what's shown there when it breaks.
+type Room int
+
+const (
+	RoomFill    Room = iota // a whole pane or view
+	RoomSection             // as high as it needs, among others
+	RoomLine                // a bar's height, and maybe little width
+	RoomCorner              // over something, at its top right
+)
+
+// Part makes content, and if it hits a bug says so in its place: which part
+// (name, as "The editor"), with Try again, which makes it anew, and Copy
+// details. What's around it goes on.
+func (a *App) Part(name string, room Room, content func()) {
+	ui.Errored(func(err error, again func()) { a.fallback(name, room, err, again) }, content)
+}
+
+// Whole is Part for a window's whole contents. As the app starts it lets the
+// panic end the app.
+func (a *App) Whole(content func()) {
+	ui.Errored(func(err error, again func()) {
+		if !a.bugs.on {
+			a.broke("The window", err)
+			panic(err)
+		}
+		ui.Row().Style(kit.Wide, s.Height(44), s.NoShrink(true)).DragWindow()
+		a.fallback("The window", RoomFill, err, again)
+	}, content)
+}
+
+func (a *App) fallback(name string, room Room, err error, again func()) {
+	value, stack := a.broke(name, err)
+	title := name + " hit a bug and stopped."
+	copied := func() { a.copyDetails(name, value, stack) }
+	note := func() ui.Element {
+		return kit.Note(kit.Bad, icon.TriangleAlert, title, crash.Line(value), func() {
+			if w := a.where(); w != "" {
+				ui.Text(w).Style(s.Opacity(0.9)).Selectable()
+			}
+			ui.Row().Style(kit.Row, s.Gap(6), s.PaddingTop(4), s.Wrap(true)).Children(func() {
+				kit.Button(kit.Outline, kit.SM, icon.RotateCw, "Try again", again)
+				kit.Button(kit.Ghost, kit.SM, icon.Copy, "Copy details", copied)
+			})
+		})
+	}
+	switch room {
+	case RoomFill:
+		ui.ScrollView().Style(kit.Fill, s.MinHeight(0)).Children(func() {
+			ui.Column().Style(kit.Wide, s.Align(s.Center), s.Padding(24)).Children(func() {
+				note().Style(s.MaxWidth(560))
+			})
+		})
+	case RoomSection:
+		note()
+	default:
+		box := ui.Row().Role(ui.RoleAlert).Style(kit.Row, s.Gap(4), s.Padding(2, 4, 2, 8), s.Radius(8), s.FontSize(12), s.MinWidth(0), s.Shrink(1), kit.BadLook).Children(func() {
+			ui.Icon(icon.TriangleAlert).Style(kit.I14)
+			ui.Text(name+" hit a bug").Style(kit.One, s.Shrink(1)).Tooltip(crash.Line(value))
+			kit.IconButton(kit.XS, icon.RotateCw, "Try again", "", again)
+			kit.IconButton(kit.XS, icon.Copy, "Copy details", "", copied)
+		})
+		if room == RoomCorner {
+			box.Style(s.Position(s.Absolute), s.Top(8), s.Right(8))
+		}
+	}
+}
+
+// Overlay makes dialogs, which have no place for a fallback: one that breaks
+// closes, with a toast that opens it again. name is the feature's, and open
+// what it opens on.
+func (a *App) Overlay(name string, content func(), open ...Request) {
+	on := ui.NewSignal(true)
+	var tries []time.Time
+	var back []func()
+	ui.Errored(func(err error, again func()) {
+		part := bugs.Part(name)
+		value, stack := a.broke(part, err)
+		a.Post(func() {
+			// What it made goes first, with what would keep a dialog open.
+			on.Set(false)
+			again()
+			now := time.Now()
+			tries = append(slices.DeleteFunc(tries, func(t time.Time) bool { return now.Sub(t) > 10*time.Second }), now)
+			if len(tries) == 1 {
+				back = nil // else it's what broke just before, and closed them
+			}
+			for _, r := range open {
+				if fn := r(); fn != nil {
+					back = append(back, fn)
+				}
+			}
+			on.Set(len(tries) < 3) // else it breaks as it's made, or opens by itself
+			a.bugToast(part+" hit a bug and closed", "The rest of agentyard goes on.", part, value, stack, func() {
+				on.Set(true)
+				for _, fn := range back {
+					fn()
+				}
+			})
+		})
+	}, func() { ui.Show(on, content) })
+}
+
+// Request is a signal something opens on: it closes it, and returns what
+// opens it again, nil if it wasn't open.
+type Request func() (again func())
+
+// Asked is the Request of a signal.
+func Asked[T comparable](v *ui.Signal[T]) Request {
+	return func() func() {
+		var zero T
+		was := v.Peek()
+		if was == zero {
+			return nil
+		}
+		v.Set(zero)
+		return func() { v.Set(was) }
+	}
+}
+
+// Requests are what the dialogs of a feature open on (App's requests).
+func (a *App) Requests(feature string) []Request {
+	switch feature {
+	case "add":
+		return []Request{Asked(a.AddProject), Asked(a.AddOrchestrator)}
+	case "machines":
+		return []Request{Asked(a.AddMachine), Asked(a.HostSheet)}
+	case "agent":
+		return []Request{Asked(a.AgentSettings)}
+	case "system":
+		return []Request{Asked(a.StopAgentyard), Asked(a.Shortcuts)}
+	case "settings":
+		return []Request{Asked(a.Settings)}
+	}
+	return nil
+}

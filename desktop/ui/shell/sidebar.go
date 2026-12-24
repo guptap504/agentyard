@@ -6,6 +6,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/bugs"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
@@ -49,16 +50,18 @@ func (sh *Shell) sidebar(bar ui.Reader[ui.TitleBar]) {
 						out = append(out, g.Host)
 					}
 					return out
-				}, func(h string) string { return h }, sh.group)
+				}, func(h string) string { return h }, func(h string) {
+					a.Part("This part of the sidebar", app.RoomSection, func() { sh.group(h) })
+				})
 			})
 			ui.Column().Style(kit.Wide, s.NoShrink(true), s.Gap(4), s.PaddingTop(8)).Children(func() {
 				sh.item(icon.AddMachine, "Add a machine…", "Set up another machine over ssh, as you there (no root)", func() { a.AddMachine.Set(&app.AddMachine{}) })
 				for _, f := range a.Features {
 					if f.SidebarFoot != nil {
-						f.SidebarFoot()
+						a.Part(bugs.Part(f.Name), app.RoomSection, f.SidebarFoot)
 					}
 				}
-				sh.foot()
+				a.Part("This part of the sidebar", app.RoomSection, sh.foot)
 			})
 		})
 	})

@@ -111,7 +111,7 @@ func (a *App) AgentMenu(agent string) []kit.MenuItem {
 		if f.AgentMenu == nil {
 			continue
 		}
-		if items := f.AgentMenu(agent); len(items) > 0 {
+		if items := Guard(func() []kit.MenuItem { return f.AgentMenu(agent) }); len(items) > 0 {
 			if len(out) > 0 {
 				out = append(out, kit.MenuItem{})
 			}

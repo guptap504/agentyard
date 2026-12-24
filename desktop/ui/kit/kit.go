@@ -174,6 +174,9 @@ func Note(t Tone, ic *ui.SVG, title, body string, more ...func()) ui.Element {
 	})
 }
 
+// BadLook is a Bad note's, for one that is a single line.
+var BadLook = s.Of(s.BorderWidth(1), noteTone[Bad])
+
 // Strip is a notice across a view, under its header.
 func Strip(t Tone, fn func()) ui.Element {
 	return ui.Row().Style(Row, Wide, s.NoShrink(true), s.Gap(12), s.Padding(6, 12), s.FontSize(12), s.BorderWidth(0, 0, 1, 0), noteTone[t]).Children(fn)

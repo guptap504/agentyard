@@ -184,9 +184,9 @@ try {
     }
     Check '9.0.3 does not start, and 9.0.2 is put back' ((Version) -eq '9.0.2')
     $is = { @(Get-CimInstance Win32_Process -Filter "Name='agentyard-gui.exe'" | Where-Object { $_.ExecutablePath -eq "$app\agentyard-gui.exe" }) }
-    Check 'which opens' (Wait-For { (& $is).Count -eq 1 } 20)
+    Check 'which opens' (Wait-For { @(& $is).Count -eq 1 } 20)
     Start-Sleep 25 # and it looks for updates again
-    Check "9.0.3 isn't tried again" ((Version) -eq '9.0.2' -and (& $is).Count -eq 1)
+    Check "9.0.3 isn't tried again" ((Version) -eq '9.0.2' -and @(& $is).Count -eq 1)
     Check-Agent 'through that'
     & $is | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
     Start-Sleep 1

@@ -829,7 +829,7 @@ func (c *Client) call(ctx context.Context, method string, params, result any) er
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return fmt.Errorf("control: %s: %w", method, err)
+			return fmt.Errorf("the daemon stopped, or restarted, before it answered: see whether that was done before you do it again (%s: %w)", method, err)
 		}
 		if !m.IsResponse() {
 			continue

@@ -24,7 +24,7 @@ import (
 func All(a *app.App) []app.Feature {
 	return []app.Feature{
 		agent.New(a),
-		editor.New(a, changes.View(a)),
+		editor.New(a, changes.New(a)),
 		canvas.New(a),
 		add.New(a),
 		machines.New(a),

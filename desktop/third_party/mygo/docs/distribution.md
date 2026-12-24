@@ -720,6 +720,12 @@ on uninstall:
 !macroend
 ```
 
+`customCloseApp` and `customUnCloseApp` (agentyard) run in place of the
+installer's own closing of the app, which ends every program that runs from
+its folder, in the install before the files are copied and first in the
+uninstall: for an app with a helper that must go on through an upgrade, or
+be stopped in order. They make sure that no file to be replaced is in use.
+
 The macros run in silent installs and uninstalls (`/S`) too, as
 [`install.ps1`](#install-scripts-for-macos-and-windows) runs the installer:
 `IfSilent` tells them apart, and a message box needs `/SD` to answer

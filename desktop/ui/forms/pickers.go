@@ -373,15 +373,21 @@ func LoginStatus(m core.Machine, harness string) {
 		text = cmpOr(l.Detail, "a login agents reuse")
 	}
 	text = name + ": " + text
-	switch {
-	case l.Here:
-		kit.Note(kit.Good, icon.CheckCircle2, "", text)
-	case !l.Known:
-		kit.Note(kit.Neutral, icon.CircleHelp, "", text)
-	case l.Forwarding:
-		kit.Note(kit.Info, icon.Send, "", text)
-	default:
-		kit.Note(kit.Warn, icon.AlertTriangle, "", text)
+	note := ui.Column().Style(kit.Wide)
+	note.Children(func() {
+		switch {
+		case l.Here:
+			kit.Note(kit.Good, icon.CheckCircle2, "", text)
+		case !l.Known:
+			kit.Note(kit.Neutral, icon.CircleHelp, "", text)
+		case l.Forwarding:
+			kit.Note(kit.Info, icon.Send, "", text)
+		default:
+			kit.Note(kit.Warn, icon.AlertTriangle, "", text)
+		}
+	})
+	if l.More != "" {
+		kit.Tip(note, l.More, "")
 	}
 }
 

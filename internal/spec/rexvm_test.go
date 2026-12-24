@@ -19,7 +19,7 @@ func TestMain(m *testing.M) {
 	HostRexVersion = func() string { return "1.0.1" } // never run the host's rex in unit tests
 	// The tests check the Unix forms of host agents' commands, on every
 	// OS; TestHostPlanOnWindows sets windows for the Windows ones.
-	hostOS, FilterWindows = "linux", true
+	hostOS = "linux"
 	DefaultMemory, AgentOwns, WorkerObjectsAt, WorkerStaged = 0, "", "", false // as on macOS and Linux; TestWindowsVMPlanValues has Windows'
 	os.Exit(m.Run())
 }

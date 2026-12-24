@@ -38,6 +38,11 @@ func run() error {
 	if dir := os.Getenv("AGENTYARD_APP_DIR"); dir != "" {
 		mygo.App.SetPath(mygo.PathUserData, dir)
 	}
+	if ran, err := runInstalled(); ran || err != nil {
+		return err
+	}
+	// Now, not in App.Run: a version that fails before it is undone too.
+	mygo.Updater.JudgeStart()
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil // the running one comes to the front
 	}
@@ -60,6 +65,15 @@ func run() error {
 	mygo.Use(native.UpdaterPlugin())
 	mygo.App.OnSecondInstance(func([]string, string) { host.ToFront() })
 	mygo.App.OnNotificationClick(func(id string) { a.Post(func() { a.Go(shell.TargetOf(id)) }) })
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		again := mygo.App.Quit
+		if e.Relaunching { // into an update
+			again = func() { mygo.App.Relaunch() }
+		}
+		if !e.SessionEnding && !a.MayQuit(again) { // no time to ask as the system shuts down
+			e.PreventDefault()
+		}
+	})
 	if runtime.GOOS == "darwin" {
 		// As Mac apps do, it stays without a window: the Dock icon, a
 		// notification and the launcher bring one back. Elsewhere nothing

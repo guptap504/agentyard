@@ -150,12 +150,19 @@ func (v *view) remove(agent string) {
 	if x.Path != nil && *x.Path != "" {
 		folder = " (" + *x.Path + ")"
 	}
+	action, lost := "Remove", ""
+	if names := v.a.Unsaved(agent); len(names) > 0 {
+		action = "Discard and remove"
+		lost = "Your changes to " + app.Files(names) + " aren't saved, and removing it forgets them.\n\n"
+	}
 	v.a.Confirm(app.Confirm{
 		Title: "Remove " + agent + "?",
-		Body: "Its agent stops and its entry leaves " + where + ". The project folder" + folder + " stays, and so does what agentyard keeps for the agent: " +
+		Body: lost + "Its agent stops and its entry leaves " + where + ". The project folder" + folder + " stays, and so does what agentyard keeps for the agent: " +
 			"its saved state (history, logins) and its sandbox, if it has one. Adding the folder again picks them up; agentyard remove --purge deletes them.",
-		Action: "Remove", Danger: true,
-		Run: func() { v.a.Act("Removing "+agent, func() error { return v.a.Core.Remove(agent) }) },
+		Action: action, Danger: true,
+		Run: func() {
+			v.a.Act("Removing "+agent, func() error { return v.a.Core.Remove(agent) }, func() { v.a.Discard(agent) })
+		},
 	})
 }
 

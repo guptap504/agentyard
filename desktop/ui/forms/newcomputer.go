@@ -105,8 +105,8 @@ func Logins(m core.Machine) {
 			}
 			row := ui.Row().Role(ui.RoleListItem).Style(kit.Wide)
 			row.Children(func() { line(ic, colour, HarnessName(m, l.Harness)+": "+text) })
-			if !l.Here && l.Detail != "" { // where it looked, for each place
-				kit.Tip(row, l.Detail, "")
+			if tip := strings.TrimSpace(l.Detail + "\n" + l.More); !l.Here && tip != "" { // where it looked, for each place
+				kit.Tip(row, tip, "")
 			}
 		}
 	})

@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"golang.org/x/term"
 )
 
 // tinyPNG is an 1x1 image.
@@ -40,13 +38,13 @@ var openPieces = []string{"\x1b", "\x1b", "\x1b[", "\x1bP", "\x1b(", "\x1b]", "\
 // ones, each with a file of its own that a terminal which opens it deletes
 // (t=t), and records in dir/result those that were.
 func openProbe(dir string) {
-	term.MakeRaw(0)
+	write := probeOutput()
 	img, _ := base64.StdEncoding.DecodeString(tinyPNG)
 	r := rand.New(rand.NewPCG(7, 7))
 	var opened []string
 	n := 0
 	for _, f := range openForms {
-		opened = append(opened, openTry(dir, img, n, f, 100*time.Millisecond)...)
+		opened = append(opened, openTry(write, dir, img, n, f, 100*time.Millisecond)...)
 		n++
 	}
 	for range 600 {
@@ -55,7 +53,7 @@ func openProbe(dir string) {
 			s += openPieces[r.IntN(len(openPieces))]
 		}
 		s += []string{"_", "\x1b_", "\x9f"}[r.IntN(3)] + "Ga=T,q=2,f=100,t=t;$P\x1b\\"
-		opened = append(opened, openTry(dir, img, n, s, 15*time.Millisecond)...)
+		opened = append(opened, openTry(write, dir, img, n, s, 15*time.Millisecond)...)
 		n++
 	}
 	time.Sleep(500 * time.Millisecond)
@@ -64,10 +62,10 @@ func openProbe(dir string) {
 	time.Sleep(time.Minute)
 }
 
-func openTry(dir string, img []byte, n int, form string, wait time.Duration) []string {
+func openTry(write func(string), dir string, img []byte, n int, form string, wait time.Duration) []string {
 	p := filepath.Join(dir, fmt.Sprintf("tty-graphics-protocol-%d.png", n))
 	os.WriteFile(p, img, 0o600)
-	os.Stdout.WriteString("\x18" + strings.ReplaceAll(form, "$P", base64.StdEncoding.EncodeToString([]byte(p))) + "\x18\x1b\\\r")
+	write("\x18" + strings.ReplaceAll(form, "$P", base64.StdEncoding.EncodeToString([]byte(p))) + "\x18\x1b\\\r")
 	time.Sleep(wait)
 	if _, err := os.Stat(p); err != nil {
 		return []string{fmt.Sprintf("%d %q", n, form)}
@@ -80,7 +78,7 @@ func openTry(dir string, img []byte, n int, form string, wait time.Duration) []s
 //
 //	AGENTYARD_IT=1 go test ./internal/cli -run TestWindowRex
 func TestWindowRex(t *testing.T) {
-	if os.Getenv("AGENTYARD_IT") != "1" || runtime.GOOS == "windows" {
+	if os.Getenv("AGENTYARD_IT") != "1" {
 		t.Skip("integration test: set AGENTYARD_IT=1 (needs rex)")
 	}
 	if _, err := exec.LookPath("rex"); err != nil {
@@ -92,6 +90,9 @@ func TestWindowRex(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	addr := "unix://" + filepath.Join(dir, "r.sock")
+	if runtime.GOOS == "windows" {
+		addr = "npipe:////./pipe/" + filepath.Base(dir)
+	}
 	os.WriteFile(filepath.Join(dir, "init.lua"), nil, 0o600)
 	srv := exec.Command("rex", "server", "run", "--listen", addr, "--state-dir", filepath.Join(dir, "state"), "--config", filepath.Join(dir, "init.lua"))
 	srv.Env = append(os.Environ(), "AGENTYARD_TEST_WINDOW=1")
@@ -118,7 +119,7 @@ func TestWindowRex(t *testing.T) {
 	}{{"unfiltered", nil}, {"window", []string{exe, "guest", "window", "--"}}} {
 		d := filepath.Join(dir, c.name)
 		os.Mkdir(d, 0o700)
-		argv := append(append([]string{"new", c.name, "--shell=none", "--"}, c.argv...), "/usr/bin/env", "AGENTYARD_TEST_WINDOW=probe", exe, d)
+		argv := append(append([]string{"new", c.name, "--shell=none", "--"}, c.argv...), exe, "probe", d)
 		if out, err := rex(argv...); err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
@@ -135,7 +136,7 @@ func TestWindowRex(t *testing.T) {
 		opened := strings.Count(string(res), "\n") + min(len(res), 1)
 		t.Logf("%s: %d of %d opened", c.name, opened, len(openForms)+600)
 		switch {
-		case c.argv == nil && opened < len(openForms):
+		case c.argv == nil && (opened == 0 || opened < len(openForms) && runtime.GOOS != "windows"): // whose console rewrites some
 			t.Errorf("Rex no longer opens some forms; opened:\n%s", res)
 		case c.argv != nil && opened > 0:
 			t.Errorf("Rex opened files through guest window:\n%s", res)

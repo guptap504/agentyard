@@ -100,7 +100,9 @@ type App struct {
 	seconds map[string]Second
 	seq     map[string]int  // each agent's latest list of windows asked for
 	due     map[string]bool // its windows or tab states are to be read again soon
-	offs    []func()
+
+	asking, mayQuit bool // MayQuit's: its question is open; it was answered with yes
+	offs            []func()
 }
 
 // AddProject opens the add dialog on a machine ("" this one).

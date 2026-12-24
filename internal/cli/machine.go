@@ -84,6 +84,9 @@ func (b *uiBackend) Machine(ctx context.Context, host string) (ui.Machine, error
 	if src, err := b.src(ctx); err == nil {
 		if mc, ok := src.(machiner); ok {
 			if mi, err := mc.Machine(ctx, ""); err == nil {
+				if l := defaultLogin(mi.Logins); l != nil && !m.Logins[0].Here && man.Sandbox != setup.SandboxNone { // it looked just now
+					m.Logins[0] = *l
+				}
 				m.Logins = append(m.Logins, otherLogins(mi.Logins)...)
 			}
 		}
@@ -98,10 +101,21 @@ func otherLogins(ls []control.HarnessLogin) []ui.Login {
 	var out []ui.Login
 	for _, l := range ls {
 		if l.Harness != loginHarness().Info().Name {
-			out = append(out, ui.Login{Harness: l.Harness, Known: true, Here: l.Here, Detail: l.Detail})
+			out = append(out, ui.Login{Harness: l.Harness, Known: true, Here: l.Here, Detail: l.Detail, More: l.More})
 		}
 	}
 	return out
+}
+
+// defaultLogin is the daemon's answer for the default harness, nil without
+// one.
+func defaultLogin(ls []control.HarnessLogin) *ui.Login {
+	for _, l := range ls {
+		if l.Harness == loginHarness().Info().Name {
+			return &ui.Login{Harness: l.Harness, Known: true, Here: l.Here, Detail: l.Detail, More: l.More}
+		}
+	}
+	return nil
 }
 
 // modelLister is a daemon connection that asks harnesses for models.
@@ -272,9 +286,9 @@ func (b *uiBackend) hostLogin(ctx context.Context, man setup.Manifest) ui.Login 
 	case !snap.Daemon.Login.IsZero():
 		l.Here, l.Detail = true, "your Claude login on this Mac, reused; token "+creds.ExpiryText(snap.Daemon.Login, time.Now())
 	case snap.Daemon.LastError != "":
-		l.Detail = "no Claude login to reuse: " + snap.Daemon.LastError + " (run " + a.Info().Binary + " once and log in)"
+		l.Detail, l.More = "no Claude login to reuse yet: sign in with "+a.Info().Binary+" here, or the agent signs in once in its window", snap.Daemon.LastError
 	default:
-		l.Here, l.Detail = true, "your Claude login on this machine, reused"
+		l.Known, l.Detail = false, "not checked yet: the daemon looks for your Claude login when an agent first needs it"
 	}
 	return l
 }

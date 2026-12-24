@@ -1,43 +1,235 @@
-// Package editor is an agent's editor tab: the project's file tree, files open
-// as tabs, the code editor.
+// Package editor is an agent's editor tab: its project's files beside the
+// open ones, with the git changes pane (package changes) in the same place.
 //
-// STUB. It must provide the pane app.Editor (View, Focus, Do for Find and
-// CloseWindow, MayClose asking when files aren't saved) and call
-// App.SetUnsaved. It replaces EditorTab.tsx and editor/Editor.tsx, commands.ts,
-// languages.ts and theme.ts.
+// Every read and write goes through the daemon, which keeps paths inside the
+// project's folder; the agent needn't run. Agents write what's shown here:
+// names and texts have their hidden characters shown (package code), and
+// nothing opens or runs a project's file.
 //
-//   - Files through core only: FileList, FileRead, FileWrite (with the stat it
-//     read, so that a file changed on disk is a conflict, shown as a merge),
-//     FileStat. core.WatchProject says when to look again.
-//   - Start from MyGo's examples/code-editor (change marks, Markdown preview,
-//     soft wrap, status bar) and examples/text-buffer (large files), and the
-//     spike's workspace.go, whose theme is theme.go here.
-//   - Its keys: hand every key to App.Key first, but for those
-//     keys.Map.EditorKeeps. Sheet lists its own.
-//   - The changes side is package changes', beside this one: the shell joins
-//     them (Side), as features don't import each other.
+// Open files live in memory, by agent, while the app runs: other tabs, other
+// agents and closing the window keep them, with their undo history. Closing
+// the editor's tab forgets them, after asking when some aren't saved.
 package editor
 
 import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/code"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
-	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/internal/control"
 )
 
-// Side is what the editor shows beside its files, as package changes makes
-// it: the git changes of an agent, with a way to open a file. main hands it
-// over.
-type Side func(agent string, open func(path string))
+// Side is the git changes pane (changes.New): features don't import each
+// other. What reads something follows it.
+type Side interface {
+	// Panel is what's beside the files; open opens a file here.
+	Panel(agent string, open func(path string))
+	// View is the diff over the files, of the file Diff names ("" none).
+	View(agent string, open func(path string))
+	Diff(agent string) string
+	CloseDiff(agent string)
+	Find(agent string)
+	// Status is the repo, once it was read; Count how many files changed.
+	Status(agent string) (st control.GitStatus, ok bool)
+	Count(agent string) int
+	// Refresh reads it again; Changed does as something changed on disk.
+	Refresh(agent string)
+	Changed(agent string)
+	// Forget drops what's kept, as the editor closes.
+	Forget(agent string)
+}
 
-// New is the feature. changes may be nil.
-func New(a *app.App, changes Side) app.Feature {
-	return app.Feature{Name: "editor", Panes: map[app.Pane]app.PaneOf{app.Editor: {
-		Title: "Editor", Words: "files code edit", Icon: icon.FileCode,
-		View: func(agent string) {
-			kit.Placeholder("editor", "The files of "+agent+" will be here.")
-			if changes != nil {
-				changes(agent, func(string) {})
+// Editor is the feature's state.
+type Editor struct {
+	a        *app.App
+	git      Side
+	sessions map[string]*session
+	wrap     *ui.Signal[bool]
+	side     *ui.Signal[float32] // the width of the files' column
+	bindings []editor.Binding
+}
+
+// New is the feature.
+func New(a *app.App, git Side) app.Feature {
+	e := &Editor{a: a, git: git, sessions: map[string]*session{}, wrap: ui.NewSignal(core.Pref(a.Core, "editor-wrap", false)),
+		side: ui.NewSignal(core.Pref(a.Core, "editor-side", float32(sideWidth))), bindings: code.Bindings(a.Keys)}
+	app.On(a, func(ev core.SnapshotChanged) { e.took(ev.Snapshot) })
+	return app.Feature{
+		Name: "editor",
+		Panes: map[app.Pane]app.PaneOf{app.Editor: {
+			Title: "Editor", Words: "files code edit git diff changes commit", Icon: icon.FileCode,
+			View:     func(agent string) { e.session(agent).view() },
+			Focus:    func(agent string) { e.session(agent).focus() },
+			Do:       func(agent string, act keys.Action) bool { return e.session(agent).do(act) },
+			MayClose: e.mayClose,
+		}},
+		Unsaved:  e.unsaved,
+		Discard:  e.discard,
+		Commands: e.commands,
+		Sheet:    e.sheet,
+	}
+}
+
+func (e *Editor) session(agent string) *session {
+	x := e.sessions[agent]
+	if x == nil {
+		x = newSession(e, agent)
+		e.sessions[agent] = x
+	}
+	return x
+}
+
+// unsaved are the files with changes that aren't saved.
+func (e *Editor) unsaved() map[string][]string {
+	out := map[string][]string{}
+	for agent, x := range e.sessions {
+		if names := x.unsaved(); len(names) > 0 {
+			out[agent] = names
+		}
+	}
+	return out
+}
+
+// took forgets the files of an agent that was removed, but for text that
+// would be lost: that stays, and quitting asks about it.
+func (e *Editor) took(snap core.Snapshot) {
+	if snap.Error != "" { // no agent is listed while the mesh can't be read
+		return
+	}
+	for agent, x := range e.sessions {
+		if snap.Agent(agent) == nil && len(x.unsaved()) == 0 {
+			e.forget(agent)
+		}
+	}
+}
+
+// discard forgets the unsaved text of an agent that the user removed.
+func (e *Editor) discard(agent string) {
+	if x := e.sessions[agent]; x != nil && len(x.unsaved()) > 0 {
+		e.forget(agent)
+	}
+}
+
+func (e *Editor) forget(agent string) {
+	delete(e.sessions, agent)
+	e.git.Forget(agent)
+	e.a.SetUnsaved(agent, 0)
+}
+
+// mayClose closes the tab, asking first when files aren't saved: closing
+// forgets them.
+func (e *Editor) mayClose(agent string, shut func()) {
+	done := func() {
+		shut()
+		e.forget(agent)
+	}
+	names := e.session(agent).unsaved()
+	if len(names) == 0 {
+		done()
+		return
+	}
+	what := names[0]
+	if len(names) > 1 {
+		what = fmt.Sprintf("%d files", len(names))
+	}
+	const most = 8
+	if n := len(names) - most; n > 1 {
+		names = append(names[:most:most], fmt.Sprintf("%d more", n))
+	}
+	e.a.Confirm(app.Confirm{Title: "Close the editor without saving " + what + "?",
+		Body:   "Your changes to " + strings.Join(names, ", ") + " aren't saved, and closing the editor forgets them.",
+		Action: "Discard and close", Danger: true, Run: done})
+}
+
+func (e *Editor) setWrap(on bool) {
+	e.wrap.Set(on)
+	core.SetPref(e.a.Core, "editor-wrap", on)
+	for _, x := range e.sessions {
+		for _, d := range x.docs.Peek() {
+			d.st.SoftWrap = on
+			d.st.Refresh()
+		}
+	}
+}
+
+// commands are the palette's, while an editor is on screen.
+func (e *Editor) commands() []app.Command {
+	v := e.a.View.Peek()
+	if v.Kind != app.Agent || e.a.PeekTabs(v.Agent).Pane != app.Editor {
+		return nil
+	}
+	x := e.session(v.Agent)
+	var out []app.Command
+	add := func(id, title, words string, ic *ui.SVG, run func()) {
+		out = append(out, app.Command{ID: "editor:" + id, Group: v.Agent, Title: title, Words: "editor " + words, Icon: ic, Run: run})
+	}
+	if d := x.peekShown(); d != nil {
+		name := code.Short(d.path)
+		if d.dirty.Peek() {
+			add("save", "Save "+name, "write file", icon.Save, x.saveShown)
+		}
+		add("line", "Go to line", "jump number", icon.FileText, func() { x.run(editor.GoToLine) })
+		add("wrap", "Wrap long lines: "+map[bool]string{true: "off", false: "on"}[e.wrap.Peek()], "soft", icon.FileText, func() { e.setWrap(!e.wrap.Peek()) })
+		if d.markdown() {
+			add("preview", map[bool]string{true: "Edit the Markdown", false: "Preview the Markdown"}[d.preview.Peek()], "md read", icon.FileText, x.togglePreview)
+		}
+	}
+	add("files", "Show the project's files", "tree folder", icon.Files, func() { x.side.Set(0) })
+	add("changes", "Show the git changes", "commit stage branch", icon.GitBranch, func() { x.side.Set(1) })
+	return out
+}
+
+// sheet is the editor's keys in the shortcuts sheet.
+func (e *Editor) sheet() []keys.Group {
+	var out []keys.Group
+	for _, g := range menu {
+		items := []keys.Item{}
+		for _, it := range g.items {
+			if k := e.key(it.cmd); k != "" {
+				items = append(items, keys.Item{Keys: []string{k}, Text: it.text})
 			}
-		},
-	}}}
+		}
+		if g.title == "Edit" {
+			items = slices.Insert(items, 0, keys.Item{Keys: []string{e.a.Keys.Mod("S")}, Text: "Save the file"},
+				keys.Item{Keys: []string{e.a.Keys.Label(keys.CloseWindow)}, Text: "Close the file, or with none the editor"})
+		}
+		out = append(out, keys.Group{Title: "Editor: " + strings.ToLower(g.title), Items: items})
+	}
+	return out
+}
+
+func (e *Editor) key(cmd editor.Command) string {
+	mods, key := code.KeyOf(e.a.Keys, cmd)
+	if key == ui.KeyUnknown {
+		return ""
+	}
+	return ui.ShortcutText(mods, key)
+}
+
+type command struct {
+	text string
+	cmd  editor.Command
+}
+
+// menu are the commands the file's menu lists, with their keys.
+var menu = []struct {
+	title string
+	items []command
+}{
+	{"Edit", []command{{"Undo", editor.Undo}, {"Redo", editor.Redo}, {"Comment the line", editor.ToggleComment}, {"Block comment", editor.ToggleBlockComment},
+		{"Indent more", editor.Indent}, {"Indent less", editor.Outdent}}},
+	{"Find", []command{{"Find and replace", editor.FindReplace}, {"Next match", editor.FindNext}, {"Previous match", editor.FindPrevious},
+		{"Add the next match to the selection", editor.SelectNext}, {"Select every match", editor.SelectAllMatches}, {"Go to line", editor.GoToLine},
+		{"Go to the matching bracket", editor.MoveToBracket}}},
+	{"Lines", []command{{"Move the line up", editor.MoveLinesUp}, {"Move the line down", editor.MoveLinesDown}, {"Copy the line up", editor.DuplicateLinesUp},
+		{"Copy the line down", editor.DuplicateLinesDown}, {"Delete the line", editor.DeleteLine}, {"Select the line", editor.SelectLine},
+		{"Add a cursor above", editor.AddCursorAbove}, {"Add a cursor below", editor.AddCursorBelow}}},
+	{"Folding", []command{{"Fold", editor.Fold}, {"Unfold", editor.Unfold}, {"Fold everything", editor.FoldAll}, {"Unfold everything", editor.UnfoldAll}}},
 }

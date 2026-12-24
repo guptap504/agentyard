@@ -173,22 +173,13 @@ func ShellExec(s *Spec, isolation, vm, tz, workdir string, argv []string) []stri
 	return VMExec(vm, tz, workdir, argv)
 }
 
-// FilterWindows says sandboxed agents' windows go through agentyard guest
-// window, which has no Windows form yet (tests set it).
-var FilterWindows = runtime.GOOS != "windows"
-
 // sandboxWindow is a sandboxed agent's window: argv (its sandbox's exec),
 // run on the host through `agentyard guest window`, which keeps from Rex
 // the image commands that name a file. Rex opens those on this machine, not
 // in the sandbox: they'd tell the agent which files are here, and one kind
-// deletes the file. Not on Windows (FilterWindows): there argv runs as it
-// is, and that boundary is open. An unisolated
-// agent's windows don't go through it: its programs can open the files
-// themselves.
+// deletes the file. An unisolated agent's windows don't go through it: its
+// programs can open the files themselves.
 func sandboxWindow(argv []string) []string {
-	if !FilterWindows {
-		return argv
-	}
 	return append([]string{HostLauncher, "guest", "window", "--"}, argv...)
 }
 

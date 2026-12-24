@@ -46,7 +46,7 @@ func installPS1(c *Config) string {
 	data := map[string]string{
 		"Title":      title,
 		"Name":       c.windowsName(),
-		"Exe":        c.executableName() + ".exe",
+		"Exe":        c.programName("windows") + ".exe",
 		"Folder":     c.installDirName(),
 		"Setup":      installerPrefix(c),
 		"Identifier": c.Identifier,

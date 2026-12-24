@@ -420,6 +420,8 @@ type HarnessLogin struct {
 	Harness string `json:"harness"`
 	Here    bool   `json:"here"`
 	Detail  string `json:"detail,omitempty"`
+	// More, with no login, is where it was looked for: paths and errors.
+	More string `json:"more,omitempty"`
 }
 
 // ModelLister is a daemon that asks a harness on a machine which models it

@@ -40,13 +40,21 @@ func (n *notifier) start(a *app.App) {
 	})
 	app.On(a, func(e core.TaskHeld) { n.held(e.Task) })
 	app.On(a, func(e core.SnapshotChanged) { n.settled(e.Snapshot) })
-	// One note after an update, or after one that was undone.
-	switch u := a.Core.Update(); {
-	case u.RolledBack != "":
-		a.Toast(ui.Toast{ID: "update", Type: "warning", Title: "agentyard " + u.RolledBack + " didn't start", Description: "It was undone: this is " + u.Current + " again.", Timeout: -1, OnClose: a.Core.DismissUpdateNote})
-	case u.Updated != "":
+	// One note after an update, or after one that was undone: the core knows
+	// once it runs, which is after this.
+	shown := false
+	app.On(a, func(e core.UpdateChanged) {
+		u := e.Update
+		if shown || u.RolledBack == "" && u.Updated == "" {
+			return
+		}
+		shown = true
+		if u.RolledBack != "" {
+			a.Toast(ui.Toast{ID: "update", Type: "warning", Title: "agentyard " + u.RolledBack + " didn't start", Description: "It was undone: this is " + u.Current + " again.", Timeout: -1, OnClose: a.Core.DismissUpdateNote})
+			return
+		}
 		a.Toast(ui.Toast{ID: "update", Type: "success", Title: "agentyard is now " + u.Current, Description: "Updated from " + u.Updated + ".", Timeout: 15 * time.Second, OnClose: a.Core.DismissUpdateNote})
-	}
+	})
 }
 
 func (n *notifier) tell(id, agent string, t ui.Toast) {

@@ -46,6 +46,12 @@ type Feature struct {
 	// Settings adds a section to the app's settings.
 	Settings func()
 
+	// Unsaved names the files with changes that aren't saved, by agent;
+	// quitting asks about them (App.MayQuit).
+	Unsaved func() map[string][]string
+	// Discard forgets them for an agent, once the user said they may go.
+	Discard func(agent string)
+
 	// Start runs once, as the app starts, window or not.
 	Start func()
 }

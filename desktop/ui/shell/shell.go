@@ -124,19 +124,27 @@ func (sh *Shell) main() {
 		}
 	})
 	focus := func(t tab) {
-		// After the frame that shows it, once: what the user then focuses,
-		// as the find field, keeps the keyboard. Not from under a dialog.
+		// After the frame that shows it, once: AfterFrame runs after every
+		// frame, and later ones would take the keyboard back from where the
+		// user put it. Under a dialog it waits until that has closed.
 		done := false
 		ui.AfterFrame(func() {
-			if c := a.Window(); done || c == nil || c.FocusInOverlay() || t != ui.Untrack(shown) {
+			if done {
+				return
+			}
+			if t != ui.Untrack(shown) {
+				done = true
+				return
+			}
+			if c := a.Window(); c == nil || c.FocusInOverlay() {
 				return
 			}
 			if term := sh.terms[t]; term != nil {
+				done = true
 				term.Focus()
-				done = true
 			} else if p := a.PaneOf(t.pane); t.pane != "" && p != nil && p.Focus != nil {
-				p.Focus(t.agent)
 				done = true
+				p.Focus(t.agent)
 			}
 		})
 	}

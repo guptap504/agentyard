@@ -59,6 +59,9 @@ type Options struct {
 	Empty         bool           // don't wait for the first snapshot
 	StateDir      string         // where preferences are kept; none by default
 	Version       string         // the app's, 1.0.0 by default
+	// Terminal makes the terminals, unless nil, in place of the fake ones
+	// (which Terms and Showing are).
+	Terminal func(app.TerminalOptions) app.Terminal
 	// Before changes the fakes before the app starts.
 	Before func(*Rig)
 }
@@ -99,6 +102,9 @@ func New(t testing.TB, opts ...Options) *Rig {
 	}
 	r.App = app.New(app.Options{Core: r.Core, Keys: o.Keys, Quit: quit, ToFront: func() { r.Fronts++ },
 		Terminal: func(to app.TerminalOptions) app.Terminal {
+			if o.Terminal != nil {
+				return o.Terminal(to)
+			}
 			x := &Term{Options: to, Theme: ui.NewSignal(kit.Terminal(to.Dark)), Size: to.Size, Text: "$ "}
 			r.Terms = append(r.Terms, x)
 			return x

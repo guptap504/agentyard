@@ -1,8 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -10,7 +12,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/rexattach"
 )
 
@@ -18,11 +22,12 @@ import (
 type fakeWindow struct {
 	attaches atomic.Int32
 	drop     chan error
+	text     string // what the program prints, "$ " by default
 }
 
 func (f *fakeWindow) attach(ctx context.Context, o rexattach.Options) (rexattach.Result, error) {
 	o.Resize(80, 24)
-	o.Out.Write([]byte("$ "))
+	o.Out.Write([]byte(cmp.Or(f.text, "$ ")))
 	f.attaches.Add(1)
 	go func() {
 		b := make([]byte, 256)
@@ -117,4 +122,39 @@ func TestNoLibrary(t *testing.T) {
 	if all := strings.Join(tt.Texts(), " "); !strings.Contains(all, "The terminal can't start") || !strings.Contains(all, "agentyard open") {
 		t.Error(all)
 	}
+}
+
+// A path a program printed, clicked in a real terminal, opens in the agent's
+// editor at its line.
+func TestClickedPathOpens(t *testing.T) {
+	f := &fakeWindow{drop: make(chan error), text: "\x1b[H\x1b[2Jin src/long.md:300:2 x"}
+	r := uitest.New(t, uitest.Options{
+		Terminal: func(o app.TerminalOptions) app.Terminal { return attachTerminal(o, f.attach) },
+		Before: func(r *uitest.Rig) {
+			r.Daemon.Update(func(m *coretest.Mesh) { m.Files["web"]["src/long.md"] = strings.Repeat("a line\n", 500) })
+		},
+	})
+	r.Go("web")
+	if n, bad := r.Shell.Term().Terminal.(*noTerminal); bad {
+		t.Skip("no terminal library here (go run ./term/natives): ", n.err)
+	}
+	mod := ui.Ctrl
+	if runtime.GOOS == "darwin" {
+		mod = ui.Cmd
+	}
+	at, ok := r.AccessNamed("Terminal")
+	if !ok {
+		t.Fatal("no terminal on screen")
+	}
+	p := ui.Point{X: at.Bounds.X + 80, Y: at.Bounds.Y + 16}
+	r.Until("the file at its line", func() bool {
+		r.HoldModifiers(mod)
+		r.MoveTo(p)
+		r.Frame()
+		r.Tester.Press(p, mod)
+		r.Release(p)
+		r.HoldModifiers(0)
+		r.Frame()
+		return r.HasText("Ln 300, Col 1")
+	})
 }

@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -529,6 +531,39 @@ func TestWatchProject(t *testing.T) {
 		t.Errorf("watched %q", r.sys.Watched())
 	}
 	r.WatchProject("lead", func() { t.Error("an orchestrator has no project") })()
+
+	// Its repo's HEAD and index are elsewhere: polled beside the watch.
+	repo := t.TempDir()
+	in := filepath.Join(repo, "pkg", "web")
+	tree := filepath.Join(t.TempDir(), "tree")
+	none := t.TempDir()
+	for _, d := range []string{in, tree, filepath.Join(repo, ".git")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(tree, ".git"), []byte("gitdir: elsewhere\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string]bool{repo: false, none: false, in: true, tree: true} {
+		if got := gitElsewhere(dir); got != want {
+			t.Errorf("git elsewhere for %s: %v", dir, got)
+		}
+	}
+	r = start(t)
+	r.every.watchPoll = time.Millisecond
+	r.daemon.Update(func(m *coretest.Mesh) {
+		for i := range m.Snap.Cards {
+			if m.Snap.Cards[i].Address == "web" {
+				m.Snap.Cards[i].Path = &in
+			}
+		}
+	})
+	r.Snapshot()
+	var e counter
+	stop = r.WatchProject("web", e.add)
+	wait(t, "polls beside the watch", func() bool { return e.get() > 5 && len(r.sys.Watched()) == 1 })
+	stop()
 
 	// It can't be watched: polled, and the watch tried again.
 	r = start(t)

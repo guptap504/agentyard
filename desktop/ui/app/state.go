@@ -56,6 +56,8 @@ type Open struct {
 	Unsaved int           // files open in its editor with unsaved changes
 	bells   map[string]int
 	order   []string // the tabs as the user moved them
+
+	restarting bool // by Restart: another click asks nothing
 }
 
 // Shown is the tab on screen: a Tab's ID.
@@ -346,11 +348,14 @@ func (a *App) forget(agent string) {
 
 // Restart restarts an agent and opens its session again if it was open.
 func (a *App) Restart(agent string) {
+	if a.PeekTabs(agent).restarting {
+		return
+	}
 	was := a.PeekTabs(agent).Windows != nil
 	a.forget(agent)
-	a.set(agent, func(o *Open) { o.Opening, o.Error = true, "" })
+	a.set(agent, func(o *Open) { o.Opening, o.restarting, o.Error = true, true, "" })
 	Go(a, func() (struct{}, error) { return struct{}{}, a.Core.Restart(agent) }, func(_ struct{}, err error) {
-		a.set(agent, func(o *Open) { o.Opening = false })
+		a.set(agent, func(o *Open) { o.Opening, o.restarting = false, false })
 		if err != nil {
 			a.Fail("Restarting "+agent, err)
 		} else if was && a.View.Peek() == (View{Agent, agent}) {

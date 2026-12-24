@@ -615,3 +615,28 @@ func TestAbout(t *testing.T) {
 		t.Errorf("asked %v", q)
 	}
 }
+
+// A double click on Restart restarts once, with no error about the second.
+func TestRestartTwice(t *testing.T) {
+	r := New(t)
+	r.App.ShowAgent("web")
+	r.Settle()
+	release := r.Daemon.Hold("Restart")
+	r.App.Restart("web")
+	r.App.Restart("web")
+	r.Frame()
+	release()
+	r.Settle()
+	r.App.Restart("web") // once it's done, it may again
+	r.Settle()
+	n := 0
+	for _, c := range r.Daemon.Calls() {
+		if c == "Restart web" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("restarted %d times", n)
+	}
+	r.Hasnt("failed")
+}

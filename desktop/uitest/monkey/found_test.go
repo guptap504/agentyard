@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -65,6 +66,7 @@ func TestEmptyPagesInALowWindow(t *testing.T) {
 func TestLongMachineError(t *testing.T) {
 	r := rig(t, 900, 840, nil)
 	r.Daemon.Fail("Machine", errors.New(long))
+	r.Daemon.Fail("MacPermissions", errors.New(long))
 	r.App.Show(app.View{Kind: app.Machines})
 	clean(t, r, "Machines")
 }
@@ -199,4 +201,22 @@ func TestEditorWithoutAFileInALowWindow(t *testing.T) {
 	r.Go("web")
 	r.App.ShowPane("web", app.Editor)
 	clean(t, r, "the editor")
+}
+
+// Why an agent needs you is cut short in the list of agents.
+func TestLongReasonInTheSwitcher(t *testing.T) {
+	r := rig(t, 760, 460, nil)
+	r.Daemon.SetState("web", state.Blocked, strings.Repeat("long words that wrap ", 400))
+	r.Refresh()
+	r.Press(keys.Agents)
+	clean(t, r, "the agents")
+}
+
+// The tooltip of what the pointer rests on doesn't come up over a palette
+// opened by its keys, while the palette is being made.
+func TestTooltipUnderThePalette(t *testing.T) {
+	steps := []Step{{Do: "double", What: "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW…"}, {Do: "press", What: "Add a project on devbox"}, {Do: "press", What: "Next agent that needs you"}, {Do: "key", N: 4}}
+	if _, err := play(startOf(110137), t.TempDir(), steps, nil); err != nil {
+		t.Error(err)
+	}
 }

@@ -43,7 +43,7 @@ func (f *feature) mac() {
 		forms.Fact("Permissions", func() {
 			ui.Dynamic(func() {
 				if e := load.Err.Get(); e != "" {
-					ui.Text("Screen Recording and Accessibility couldn't be read: " + e).Style(s.TextColor(kit.Red)).Selectable()
+					ui.Text("Screen Recording and Accessibility couldn't be read: "+e).Style(kit.Wide, s.TextColor(kit.Red)).Selectable()
 				}
 				p := load.Value.Get()
 				if p == nil {

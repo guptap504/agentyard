@@ -112,7 +112,7 @@ func (p Pick) Show(q *ui.Signal[string]) {
 				}
 				ui.Text(r.Detail).Style(One, Grow, Small)
 				if r.Hint != "" {
-					ui.Text(r.Hint).Style(Small, s.SingleLine(true), s.NoShrink(true))
+					ui.Text(r.Hint).Style(Small, One, s.NoShrink(true), s.MaxWidth(240))
 				}
 			})
 		})

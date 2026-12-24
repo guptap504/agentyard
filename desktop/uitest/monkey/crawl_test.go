@@ -63,7 +63,9 @@ func (c *crawl) fail(kind string, path []Step, format string, args ...any) {
 var agents = regexp.MustCompile(`\b(lead|web|api|docs|billing|mobile|infra|etl|s[0-9]+|agent-[0-9]+|a-very-long-name[-a-z0-9]*)(@devbox)?\b`)
 
 // general leaves out what tells one agent or number from another.
-func general(s string) string { return numbers.ReplaceAllString(agents.ReplaceAllString(s, "AGENT"), "#") }
+func general(s string) string {
+	return numbers.ReplaceAllString(agents.ReplaceAllString(s, "AGENT"), "#")
+}
 
 // screen says where in the app it is.
 func screen(w *world, v view) string {

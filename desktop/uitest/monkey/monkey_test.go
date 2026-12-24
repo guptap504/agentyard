@@ -531,8 +531,10 @@ func (w *world) calm() error {
 	if p := look(w.Tester).focus(); p != "" {
 		return errors.New("in the palette: " + p)
 	}
-	w.Key(0, ui.KeyEscape)
-	w.Advance(300 * time.Millisecond)
+	for range 2 { // the first may close the tooltip of the row the pointer rests on
+		w.Key(0, ui.KeyEscape)
+		w.Advance(300 * time.Millisecond)
+	}
 	if w.App.Palette.Peek() {
 		return errors.New("Escape doesn't close the palette")
 	}

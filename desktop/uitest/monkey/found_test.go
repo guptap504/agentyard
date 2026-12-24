@@ -366,3 +366,16 @@ func TestFindWhatIsNoText(t *testing.T) {
 	r.Key(0, ui.KeyEscape)
 	r.Settle()
 }
+
+// The lists of agents and commands end above a low window's edge.
+func TestPalettesInALowWindow(t *testing.T) {
+	for _, height := range []float32{460, 528, 540} {
+		r := rig(t, 1320, height, func(m *coretest.Mesh) { *m = *meshes["many"](); m.Snap.Tasks = nil })
+		for _, act := range []keys.Action{keys.Agents, keys.Palette} {
+			r.Press(act)
+			clean(t, r, string(act))
+			r.Key(0, ui.KeyEscape)
+			r.Settle()
+		}
+	}
+}

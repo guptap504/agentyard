@@ -131,9 +131,12 @@ func (p Pick) Dialog(open *ui.Signal[bool]) {
 	q := ui.NewSignal("")
 	ui.Watch(open.Get, func(bool, bool) { q.Set("") })
 	p.Chosen = func() { open.Set(false) }
+	const top = 120
+	size := ui.Current().Size()
 	ui.DialogBase(open, func(back, panel ui.Element) {
-		back.Style(s.Background(s.Hex("#0000001a")), s.Justify(s.Start), s.Align(s.Center), s.PaddingTop(120))
-		panel.Label(p.Label).Style(popLook, s.Radius(14), s.Width(512), s.MaxWidth(s.Percent(94)), s.MaxHeight(420), s.Padding(4), s.Gap(4))
+		back.Style(s.Background(s.Hex("#0000001a")), s.Justify(s.Start), s.Align(s.Center), s.PaddingTop(top))
+		panel.Label(p.Label).Style(popLook, s.Radius(14), s.Width(512), s.MaxWidth(s.Percent(94)), s.Padding(4), s.Gap(4),
+			s.Dynamic(func() s.Attr { return s.MaxHeight(min(420, size.Get().Height-top-12)) }))
 		if p.Key != nil {
 			panel.OnKey(func(e ui.KeyEvent) bool { return p.Key(e.Mods, e.Key) })
 		}

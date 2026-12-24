@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/sshagent"
 	"io"
 	"net"
@@ -1169,11 +1170,19 @@ func (c *Client) EventsReplay(ctx context.Context, agents []string, since time.D
 	ended := make(chan struct{})
 	s.stop = context.AfterFunc(ctx, func() { conn.Close() })
 	acked := make(chan error, 1)
-	go func() {
+	crash.Go(func() {
 		defer close(events)
 		defer close(ended)
-		r := wire.NewReader(conn)
 		subscribed := false
+		defer func() {
+			if !subscribed {
+				select {
+				case acked <- errors.New("control: events: they broke off"):
+				default: // it said why
+				}
+			}
+		}()
+		r := wire.NewReader(conn)
 		for {
 			m, err := r.Next()
 			if err != nil {
@@ -1215,7 +1224,7 @@ func (c *Client) EventsReplay(ctx context.Context, agents []string, since time.D
 				}
 			}
 		}
-	}()
+	})
 	select {
 	case err := <-acked:
 		if err != nil {

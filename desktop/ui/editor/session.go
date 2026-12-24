@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"github.com/guptap504/agentyard/desktop/recovery"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/code"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
@@ -72,7 +73,8 @@ type doc struct {
 
 	git   string // git's version, as DiffBase has it
 	looks int
-	el    ui.Element // the editor on screen
+	el    ui.Element      // the editor on screen
+	copy  *recovery.Draft // of what isn't saved
 }
 
 // clash is a change on disk to a file with changes of the user's.
@@ -379,7 +381,8 @@ func (x *session) newDoc(p string, f control.FileContent) *doc {
 	b := editor.NewBuffer(f.Content)
 	b.SetLanguage(l)
 	d := &doc{x: x, path: p, lang: lang, disk: f.Content, base: f.Stat, dirty: ui.NewSignal(false), edits: ui.NewSignal(0), saving: ui.NewSignal(false),
-		gone: ui.NewSignal(false), problem: ui.NewSignal(""), clash: ui.NewSignal[*clash](nil), hidden: ui.NewSignal(0), preview: ui.NewSignal(false)}
+		gone: ui.NewSignal(false), problem: ui.NewSignal(""), clash: ui.NewSignal[*clash](nil), hidden: ui.NewSignal(0), preview: ui.NewSignal(false),
+		copy: x.a.Recovery.Draft()}
 	d.st = &editor.State{Buffer: b, Font: code.Font, LineHeight: code.LineHeight, Theme: code.Theme(x.a.Dark.Peek()), SoftWrap: x.e.wrap.Peek(),
 		Bindings: x.e.bindings, ChangeColumn: true, Label: code.Name(p), OnInput: d.input}
 	d.marks()
@@ -415,6 +418,7 @@ func (d *doc) marks() {
 func (d *doc) follow() {
 	d.dirty.Set(d.st.Buffer.Modified())
 	d.x.count()
+	d.keep()
 }
 
 // look shows git's version again, as marks of changes in the gutter.
@@ -744,5 +748,6 @@ func (x *session) drop(d *doc) {
 	x.docs.Set(slices.Delete(slices.Clone(ds), i, i+1))
 	x.active.Set(max(0, at))
 	x.count()
+	d.copy.Drop()
 	x.later(x.focus)
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/rexattach"
 	"github.com/guptap504/agentyard/internal/ui"
@@ -69,7 +70,7 @@ func (c *Core) StopAgentyard() error {
 		return err
 	}
 	c.emit(Stopping{"agentyard stopped"})
-	time.AfterFunc(700*time.Millisecond, c.opts.Quit)
+	crash.AfterFunc(700*time.Millisecond, c.opts.Quit)
 	return nil
 }
 

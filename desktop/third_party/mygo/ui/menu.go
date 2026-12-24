@@ -882,8 +882,8 @@ type drawnMenu struct {
 	subOf       int
 	// subAt is the item whose submenu shows, -1 for none, which its row
 	// reads expanded by; name is a submenu's, its item's label.
-	subAt   *Signal[int]
-	name    string
+	subAt *Signal[int]
+	name  string
 	// trigger is the menu button a root menu opened from, which names
 	// it when it has no name of its own, as ARIA's menu button pattern.
 	trigger nodeID

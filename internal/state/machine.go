@@ -56,10 +56,10 @@ const (
 	ReasonNotShared Reason = "not_shared"
 )
 
-// StartFailed reports whether r is a failed start's: the agent is shown
-// as error but nothing runs it, as if stopped.
+// StartFailed reports whether r, of an agent in error, is a failed start's:
+// nothing runs it, as if stopped.
 func (r Reason) StartFailed() bool {
-	return r == ReasonStartFailed || r == ReasonNoDiskSpace || r == ReasonNoLogin
+	return r == ReasonStartFailed || r == ReasonNoDiskSpace || r == ReasonNoLogin || r == ReasonLoginRefused
 }
 
 // Signal is one input to a Machine. Every signal carries the host time it

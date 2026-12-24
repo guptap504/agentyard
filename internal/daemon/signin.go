@@ -770,7 +770,7 @@ func (d *Daemon) ownLogins() {
 			continue
 		}
 		l := live[s.Address()]
-		on := l.State != "" && l.State != state.Stopped && !l.StateReason.StartFailed() && s.Auth.Mode == spec.AuthReuse && a.Auth().Host.Own(s.StateDir(d.o.Dir))
+		on := l.State != "" && l.State != state.Stopped && !(l.State == state.Error && l.StateReason.StartFailed()) && s.Auth.Mode == spec.AuthReuse && a.Auth().Host.Own(s.StateDir(d.o.Dir))
 		d.Broker.SetOwnLogin(s.Address(), on)
 	}
 }

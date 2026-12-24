@@ -108,6 +108,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	// cancels it (cancelStart), and the driver calls end with it.
 	ctx, cancel := context.WithCancel(b.ctx)
 	a.spawnCancel, a.cancelSpawn = cancel, ""
+	a.startPrint = a.wantPrint
 	b.mu.Unlock()
 
 	blk, built, created, s, p, ok, err := b.start(ctx, a, d, recover, rep)

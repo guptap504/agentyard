@@ -330,6 +330,8 @@ func writeAgents(w io.Writer, st control.Status) {
 		}
 		if l := st.Live[n]; l.State == state.Error && l.StateReason == state.ReasonNone && l.StartError != "" {
 			fmt.Fprintf(w, "\n%s: its last turn failed: %s (agentyard open %s)\n", n, l.StartError, n)
+		} else if l.StartError != "" && l.StateReason == state.ReasonLoginRefused {
+			fmt.Fprintf(w, "  %s\n", l.StartError)
 		} else if l.StartError != "" {
 			fmt.Fprintf(w, "\n%s: start failed, not retried until that's fixed (agentyard up %s tries now): %s\n", n, n, l.StartError)
 		}

@@ -58,6 +58,7 @@ func (Adapter) Auth() harness.Auth {
 			SignIn:     signIn,
 			InAgent:    inAgent,
 			Own:        ownLogin,
+			Refused:    refused,
 			RefreshFor: []string{harness.AuthReuse},
 			Token:      TokenFile,
 			File:       LoginFile,

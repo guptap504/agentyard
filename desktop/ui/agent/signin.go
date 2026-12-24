@@ -211,8 +211,27 @@ func signInFooter(q *app.SignIn) {
 	})
 }
 
-// loginNote is on the page of an agent whose start waits for a login.
+// loginNote is on the page of an agent whose start waits for a login, or
+// ended because its login was refused.
 func (v *view) loginNote(agent string) {
+	ui.DynamicOn(app.OfAgent(v.a, agent, func(x *core.Agent) string {
+		if x.State != state.Error || reasonOf(x) != state.ReasonLoginRefused {
+			return ""
+		}
+		return x.StartError
+	}), func(why string) {
+		x := v.a.PeekAgent(agent)
+		if why == "" || x == nil {
+			return
+		}
+		ui.Column().Style(kit.Wide, s.Margin(0, 0, 16, 0)).Children(func() {
+			kit.Note(kit.Warn, icon.Login, "The login "+x.Name+" reuses was refused", kit.Visible(forms.Upper(why)), func() {
+				kit.Button(kit.Outline, kit.XS, nil, "Sign in again…", func() {
+					v.a.SignInAgain(x.Harness, app.Host(x.Card), func() { v.a.Restart(agent) })
+				}).Style(s.AlignSelf(s.Start), s.Margin(4, 0, 0, 0))
+			})
+		})
+	})
 	ui.DynamicOn(app.OfAgent(v.a, agent, func(x *core.Agent) string {
 		if x.State != state.Error || reasonOf(x) != state.ReasonNoLogin {
 			return ""
@@ -295,4 +314,10 @@ func (v *view) loginStrip(agent string) {
 			})
 		}
 	})
+}
+
+// ofLogin: what holds x is its login, which loginNote says.
+func ofLogin(x *core.Agent) bool {
+	r := reasonOf(x)
+	return r == state.ReasonNoLogin || r == state.ReasonLoginRefused
 }

@@ -105,10 +105,9 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 	if step == "" {
 		step = progress.StepSpec
 	}
-	f := &startFail{msg: err.Error(), step: step, print: a.wantPrint, specErr: a.specErr, checked: now}
+	f := &startFail{msg: err.Error(), step: step, print: a.startPrint, specErr: a.specErr, checked: now}
 	f.permanent, f.reason = classify(step, err)
 	if p != nil {
-		f.print = planPrint(p)
 		if strings.HasPrefix(step, progress.StepTemplate) {
 			t := p.Template
 			f.template = &t
@@ -186,6 +185,17 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 		b.taskEvent(a.addr, t, progress.StepTaskQueued, progress.Info, fmt.Sprintf("%s from %s waits: %s can't start: %s", t.ID, t.From, a.addr, f.short),
 			map[string]any{"reason": string(f.reason), progress.DetailState: string(state.Error), "retry": !f.permanent, progress.DetailHint: f.hint}, 0)
 	}
+}
+
+// loginRefused reports whether the agent's launch ended because the login
+// it reuses was refused. Callers hold mu.
+func (a *agent) loginRefused() bool {
+	ad := adapterOf(a.spec)
+	if ad == nil || a.ownLogin || a.spec.Auth.Mode == spec.AuthLogin {
+		return false
+	}
+	h := ad.Auth().Host
+	return h != nil && h.Refused != nil && h.Refused(a.launchErr)
 }
 
 // startOK forgets a failed start once one succeeds. Callers hold mu.

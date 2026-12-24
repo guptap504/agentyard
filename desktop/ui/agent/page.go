@@ -153,7 +153,7 @@ func (v *view) whyNot(agent string) {
 		}
 		text(app.OfAgent(a, agent, func(x *core.Agent) string {
 			switch {
-			case x.State != state.Error, reasonOf(x) == state.ReasonNoLogin: // loginNote says it
+			case x.State != state.Error, ofLogin(x): // loginNote says it
 				return ""
 			case x.StartError != "":
 				return x.StartError
@@ -164,7 +164,7 @@ func (v *view) whyNot(agent string) {
 		}))
 		text(func() string {
 			o, x := a.Tabs(agent), a.Agent(agent)
-			if x != nil && x.State == state.Error && (x.StartError == o.Error || reasonOf(x) == state.ReasonNoLogin) {
+			if x != nil && x.State == state.Error && (x.StartError == o.Error || ofLogin(x)) {
 				return "" // said above
 			}
 			return o.Error

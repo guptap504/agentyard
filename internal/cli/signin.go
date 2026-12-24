@@ -57,7 +57,7 @@ func (env Env) askLogin(ctx context.Context, src registry.Source, agent string, 
 	}
 	if live, err := src.Live(ctx); err == nil && !restart {
 		switch l := live[agent]; {
-		case l.State == "", l.State == state.Stopped, l.StateReason.StartFailed():
+		case l.State == "", l.State == state.Stopped, l.State == state.Error && l.StateReason.StartFailed():
 		default:
 			return true, nil // it runs: nothing starts
 		}
@@ -126,7 +126,7 @@ func (env Env) askLogin(ctx context.Context, src registry.Source, agent string, 
 		case (a == "h" || a == "here") && n.CanHere():
 			err := env.signInNow(ctx, src, agent, n)
 			if ctx.Err() != nil {
-				return false, ctx.Err()
+				return false, nil // Ctrl-C there: nothing starts
 			}
 			next := look()
 			switch {

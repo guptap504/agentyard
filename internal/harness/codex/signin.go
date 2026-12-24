@@ -2,6 +2,7 @@ package codex
 
 import (
 	"path/filepath"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 
@@ -33,6 +34,14 @@ func inAgent(isolation, _ string) harness.AgentSignIn {
 		return harness.AgentSignIn{How: "Sign in on the screen Codex shows in its window."}
 	}
 	return harness.AgentSignIn{How: "Choose the device code on the screen Codex shows in its window: the browser can't reach into its sandbox."}
+}
+
+// refused: Codex asks for its account before anything else, and ends when
+// that's refused: "Error: account/read failed: … unauthorized (401)". The
+// window's lines may be cut anywhere.
+func refused(text string) bool {
+	t := strings.ToLower(strings.Join(strings.Fields(text), ""))
+	return strings.Contains(t, "account/readfailed") && (strings.Contains(t, "unauthorized") || strings.Contains(t, "(401)"))
 }
 
 func ownLogin(stateDir string) bool { return loginState(stateDir) == loginSandbox }

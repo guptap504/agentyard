@@ -704,6 +704,9 @@ type HostLogin struct {
 	// InAgent is a login made in one agent's own window instead, under an
 	// isolation on a host OS.
 	InAgent func(isolation, goos string) AgentSignIn
+	// Refused reports whether text, a failed launch's window, says that the
+	// login was refused (nil: it never ends for that).
+	Refused func(text string) bool
 	// Own reports whether an agent's state dir holds a login made in its
 	// window (nil: this harness keeps none there).
 	Own func(stateDir string) bool

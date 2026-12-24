@@ -560,6 +560,9 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 		switch {
 		case st == state.Stopped: // its harness died at launch: nothing starts it until asked
 			st, why, startErr = state.Error, state.ReasonStartFailed, "the harness exited at launch: "+a.launchErr
+			if a.loginRefused() {
+				why = state.ReasonLoginRefused
+			}
 		case st == state.Error && why == state.ReasonStartTimeout:
 			startErr = "no SessionStart; its window shows: " + a.launchErr
 		}

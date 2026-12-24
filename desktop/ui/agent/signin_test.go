@@ -252,6 +252,17 @@ func TestRefusedLoginIsSignedInAgain(t *testing.T) {
 	r.Click("Sign in again…")
 	r.Has("was refused", "Agents that reuse it can't start without it.")
 	r.Hasnt("Sign in for this agent only") // it's the machine's
+	r.Click("Cancel")
+
+	// And one that ended at launch for it.
+	r.Daemon.SetState("billing", state.Error, string(state.ReasonLoginRefused))
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		card(m, "billing").StartError = "the harness exited at launch: unauthorized (401)"
+	})
+	r.Refresh()
+	r.Go("billing")
+	r.Has("The login billing reuses was refused", "The harness exited at launch: unauthorized (401)", "Sign in again…")
+	r.Shots("signin-refused-launch")
 }
 
 // The machines' and forms' logins ask over the sheet or dialog they're in.

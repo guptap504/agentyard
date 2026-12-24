@@ -125,7 +125,7 @@ func ContainerExec(engine, name, tz, workdir string, argv []string) []string {
 	}
 	out = append(out, guestEnv("-e", tz)...)
 	if len(argv) == 0 {
-		out = append(out, "-e", "SHELL=/bin/bash", "-e", ReportDir, name)
+		out = append(out, "-e", ReportDir, name)
 		return append(out, LoginShell...)
 	}
 	return append(append(out, name), argv...)

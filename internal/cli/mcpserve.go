@@ -261,7 +261,8 @@ func hostTools(b *uiBackend) []hostTool {
 			}),
 		def(wire.MethodOpenTab, "Open a tab in an agent's session",
 			"Open a tab in an agent's session, in its sandbox and folder, as the app's + does: a login shell, or command (a dev server, a watcher, "+
-				"a long build). It starts the agent if it's stopped. Read it with agentyard_read_tab.",
+				"a long build). The command runs in the login shell, and the tab first prints it, as `$ npm run dev`, so the user knows what the "+
+				"new tab is running: don't add an echo of your own. It starts the agent if it's stopped. Read it with agentyard_read_tab.",
 			obj(map[string]any{
 				"agent":   str("The agent's address."),
 				"command": strs(`What to run, as argv: ["npm", "run", "dev"]. A shell line: ["sh", "-c", "make 2>&1 | tee build.log"]. Default: a login shell.`),

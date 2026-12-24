@@ -275,7 +275,7 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 		// After a Rex restart: the shell it was, where it was (savedtabs.go).
 		if t, ok := saved.tabOf(windowOf(rex, b, session, block)); ok {
 			w, _ := b.reopenSpec(a.spec, false, t, nil)
-			argv, ran = b.shellExec(a.spec, vm, tz, firstOf(w.Dir, workdir), w.Command), t.Command
+			argv, ran = b.tabExec(a.spec, vm, tz, firstOf(w.Dir, workdir), w), t.Command
 		}
 	}
 	start := b.clk.Now()
@@ -336,12 +336,16 @@ func (b *Broker) restoreTabs(a *agent, session string) {
 
 // WindowSpec is one window to open in a project's session.
 type WindowSpec struct {
-	Label   string
-	Command []string // empty: a login shell
-	Host    bool     // on the Mac, in the project folder
-	Focus   bool     // make it the active window
-	By      string   // the agent that asked for it (agentyard_open_tab), "" for a person
-	Dir     string   // where it starts: "" the project folder (in a sandbox, its workspace)
+	Label string
+	// Command is what it runs, empty for a login shell. A person's or an
+	// agent's runs in the account's login shell, printed first
+	// (spec.LoginCommand); agentyard's own (Raw) runs as it is.
+	Command []string
+	Raw     bool
+	Host    bool   // on the Mac, in the project folder
+	Focus   bool   // make it the active window
+	By      string // the agent that asked for it (agentyard_open_tab), "" for a person
+	Dir     string // where it starts: "" the project folder (in a sandbox, its workspace)
 }
 
 // Opened is a window agentyard opened.
@@ -395,14 +399,20 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 	host := b.unisolated(s)
 	var argv []string
 	switch {
+	case w.Host && w.Raw:
+		argv = w.Command
 	case w.Host:
+		argv = spec.HostTab("", w.Command) // no command: Rex's own login shell
+	case s.RexInVM() && w.Raw:
 		argv = w.Command
 	case s.RexInVM():
-		argv = w.Command // a plain tab of the in-VM server is a VM login shell already
-	case host && w.Dir != "":
+		argv = spec.LoginCommand(w.Command) // a plain tab of the in-VM server is a VM login shell already
+	case host && w.Dir != "" && w.Raw:
 		argv = spec.HostExec(w.Dir, w.Command)
+	case host && w.Dir != "":
+		argv = spec.HostTab(w.Dir, w.Command)
 	default:
-		argv = b.shellExec(s, vm, tz, firstOf(w.Dir, s.Workdir()), w.Command)
+		argv = b.tabExec(s, vm, tz, firstOf(w.Dir, s.Workdir()), w)
 	}
 	exists := blk.SessionID != ""
 	if !exists {
@@ -423,6 +433,9 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 		flags = append(flags, "--cwd", b.cfg.UserHome) // an orchestrator has no folder: your home
 	case !w.Host:
 		flags = append(flags, "--cwd", s.Workdir())
+	}
+	if w.By != "" && len(w.Command) > 0 && !w.Raw {
+		flags = append(flags, "--keep-open") // what an agent's command printed stays, to read, until it closes the tab
 	}
 	if len(argv) > 0 {
 		flags = append(append(flags, "--"), argv...)

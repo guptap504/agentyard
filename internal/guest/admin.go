@@ -187,8 +187,12 @@ func tabTools(def func(name, title, desc string, schema map[string]any, readOnly
 			}), true, false),
 		def(wire.MethodOpenTab, "Open a tab",
 			"Open a tab in "+whose+" session, in the same sandbox and folder as the agent: a login shell, or command (a dev server, a watcher, a long "+
-				"build), so it runs beside the agent and keeps running. The user sees it as a tab in agentyard. Read its output with agentyard_read_tab; "+
-				"what ran stays readable after it exits, until agentyard_close_tab.",
+				"build), so it runs beside the agent and keeps running. The command runs in the login shell, with its profile (PATH, nvm and so on). "+
+				"The user sees it as a tab in agentyard. The tab first prints the command it runs, as `$ npm run dev`, so the user knows what the new "+
+				"tab is running: don't add an echo of your own. Read its output with agentyard_read_tab; what ran stays readable after it exits, "+
+				"until agentyard_close_tab. When you open a tab that runs a command, start a background monitor on it at once, if you can run one, "+
+				"that reads it with agentyard_read_tab: then you see its errors, and when it ends, without the user telling you. Otherwise read it "+
+				"yourself later.",
 			with(map[string]any{
 				"command": arr(`What to run, as argv: ["npm", "run", "dev"]. A shell line: ["sh", "-c", "make 2>&1 | tee build.log"]. Default: a login shell.`),
 				"label":   str("The tab's name. Default: the command's name, or shell."),

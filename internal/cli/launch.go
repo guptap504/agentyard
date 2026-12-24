@@ -18,8 +18,8 @@ import (
 )
 
 // runLaunch is `agentyard guest launch [--cd DIR] [--env-file F] [--env
-// K=V]… [--login-env --report F [--keep NAME]…] [--replace PIDFILE] --
-// [argv…]`: how a
+// K=V]… [--login-env --report F [--keep NAME]…] [--replace PIDFILE]
+// [--echo LINE] -- [argv…]`: how a
 // harness starts (and, on Windows, which has no env or sh, an unisolated
 // agent's every window). It sets the terminal's variables and vars; with
 // --login-env, takes the environment the account's login shell ends up
@@ -30,8 +30,9 @@ import (
 // shell when there's none. With --replace (a sandbox's harness), the
 // harness the last launch with that pidfile started is ended first, with
 // everything it started, if it still runs (the daemon's guest end has
-// usually done it already). Not for people: the daemon
-// writes these command lines.
+// usually done it already). With --echo, it prints "$ LINE" first (a
+// Windows tab's command, so the tab says what runs in it). Not for
+// people: the daemon writes these command lines.
 func runLaunch(args []string, env Env) int {
 	f, err := launchFlags(args)
 	dir, file, vars, argv := f.dir, f.file, f.vars, f.argv
@@ -56,6 +57,9 @@ func runLaunch(args []string, env Env) int {
 		fmt.Fprintln(env.Stderr, "agentyard guest launch:", err)
 		return 2
 	}
+	if f.echo != "" {
+		fmt.Fprintln(env.Stdout, "$ "+f.echo)
+	}
 	if err := execLaunch(dir, argv); err != errNoExec {
 		fmt.Fprintf(env.Stderr, "agentyard guest launch: %v\n", err)
 		return 127
@@ -76,9 +80,9 @@ func runLaunch(args []string, env Env) int {
 }
 
 type launchOpts struct {
-	dir, file, report, replace string
-	vars, keep, argv           []string
-	login                      bool
+	dir, file, report, replace, echo string
+	vars, keep, argv                 []string
+	login                            bool
 }
 
 func launchFlags(args []string) (launchOpts, error) {
@@ -105,6 +109,8 @@ func launchFlags(args []string) (launchOpts, error) {
 			o.report = v
 		case "--replace":
 			o.replace = v
+		case "--echo":
+			o.echo = v
 		case "--keep":
 			o.keep = append(o.keep, strings.Split(v, ",")...)
 		case "--env":

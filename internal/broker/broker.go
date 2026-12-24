@@ -646,6 +646,20 @@ func (b *Broker) shellExec(s *spec.Spec, vm, tz, workdir string, argv []string) 
 	return spec.ShellExec(s, b.isolationOf(s), vm, tz, workdir, argv)
 }
 
+// tabExec is shellExec for a window's command: one a person or an agent
+// gave runs in the account's login shell where the window runs, printed
+// first (spec.LoginCommand; on this machine spec.HostTab, which knows
+// Windows); agentyard's own (w.Raw) runs as it is.
+func (b *Broker) tabExec(s *spec.Spec, vm, tz, workdir string, w WindowSpec) []string {
+	switch {
+	case w.Raw || len(w.Command) == 0:
+		return b.shellExec(s, vm, tz, workdir, w.Command)
+	case b.isolationOf(s) == spec.IsolationNone:
+		return spec.HostTab(s.Path, w.Command)
+	}
+	return b.shellExec(s, vm, tz, workdir, spec.LoginCommand(w.Command))
+}
+
 // harnessOf renders p's harness config.
 func (b *Broker) harnessOf(p *spec.Plan) driver.Harness {
 	if (p.Isolation == spec.IsolationContainer || p.Isolation == spec.IsolationGVisor) && b.cfg.ContainerHarness != nil {

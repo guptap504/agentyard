@@ -142,16 +142,26 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 	return p, nil
 }
 
-// HostExec runs argv in dir on the host (no argv: a login shell there),
-// for an unisolated agent's window and shells.
+// HostExec runs argv in dir on the host (no argv: the account's login
+// shell there, LoginShell), for an unisolated agent's window and shells.
 func HostExec(dir string, argv []string) []string {
 	if hostOS == "windows" {
 		return launchArgs(nil, "", dir, "", nil, argv) // no argv: PowerShell there
 	}
 	if len(argv) == 0 {
-		return []string{"sh", "-c", hostPrelude + `cd "$1" && exec "${SHELL:-/bin/sh}" -l`, "agentyard-shell", dir}
+		argv = LoginShell
 	}
 	return append([]string{"sh", "-c", hostPrelude + `cd "$1" && shift && exec "$@"`, "agentyard-agent", dir}, argv...)
+}
+
+// guestLaunchEcho is agentyard guest launch running argv in dir after
+// printing line ("$ line"): a Windows tab's command.
+func guestLaunchEcho(exe, dir, line string, argv []string) []string {
+	out := []string{exe, "guest", "launch"}
+	if dir != "" {
+		out = append(out, "--cd", dir)
+	}
+	return append(append(out, "--echo", line, "--"), argv...)
 }
 
 // ShellExec is how a window runs argv for this agent: in its VM, or on the

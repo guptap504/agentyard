@@ -31,7 +31,7 @@ func backendWith(keys string) option {
 
 func isVMShell(argv []string, vm string) bool {
 	j := strings.Join(argv, " ")
-	return strings.HasPrefix(j, "smolvm machine exec -it -u agent -w /workspace") && strings.Contains(j, "--name "+vm+" -- /bin/bash -l")
+	return strings.HasPrefix(j, "smolvm machine exec -it -u agent -w /workspace") && strings.HasSuffix(j, "--name "+vm+" -- "+strings.Join(spec.LoginShell, " "))
 }
 
 // A plain tab a person opens in the agent's session (Rex.app's new tab:
@@ -296,7 +296,9 @@ func TestSpecWindows(t *testing.T) {
 	}
 	for _, c := range vmCmds {
 		j := strings.Join(c, " ")
-		if !strings.HasPrefix(j, "smolvm machine exec -it -u agent -w /workspace") || !(strings.HasSuffix(j, "-- nvim .") || strings.HasSuffix(j, "-- /bin/bash -l")) {
+		// A command runs in the sandbox's login shell, printed first.
+		cmd, shell := strings.Join(spec.LoginCommand([]string{"nvim", "."}), " "), strings.Join(spec.LoginShell, " ")
+		if !strings.HasPrefix(j, "smolvm machine exec -it -u agent -w /workspace") || !(strings.HasSuffix(j, "-- "+cmd) || strings.HasSuffix(j, "-- "+shell)) {
 			t.Errorf("vm window %q", j)
 		}
 	}

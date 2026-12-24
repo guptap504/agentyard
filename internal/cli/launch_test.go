@@ -13,8 +13,12 @@ func TestLaunchFlags(t *testing.T) {
 		!slices.Equal(o.vars, []string{"A=1", "B=x=y"}) || !slices.Equal(o.argv, []string{"claude", "--model", "x"}) {
 		t.Errorf("%+v %v", o, err)
 	}
-	if o, err := launchFlags([]string{"--cd", "/p", "--"}); err != nil || len(o.argv) != 0 || o.login {
+	if o, err := launchFlags([]string{"--cd", "/p", "--"}); err != nil || len(o.argv) != 0 || o.login || o.echo != "" {
 		t.Errorf("a shell: %+v %v", o, err)
+	}
+	// A Windows tab's command, printed first.
+	if o, err := launchFlags([]string{"--cd", `C:\p`, "--echo", "npm run 'dev x'", "--", "npm", "run", "dev x"}); err != nil || o.echo != "npm run 'dev x'" || !slices.Equal(o.argv, []string{"npm", "run", "dev x"}) {
+		t.Errorf("echo: %+v %v", o, err)
 	}
 	for _, bad := range [][]string{{"--cd"}, {"--env", "nope", "--"}, {"--what", "x", "--"}} {
 		if _, err := launchFlags(bad); err == nil {

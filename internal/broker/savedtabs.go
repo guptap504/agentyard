@@ -333,6 +333,7 @@ func (b *Broker) reopenSpec(s *spec.Spec, host bool, t savedTab, specWins []conf
 		return w, ""
 	}
 	note := "agentyard: this tab ran " + t.Command + " before " + s.Name + " stopped; it isn't run again on its own"
+	w.Raw = true // agentyard's own shell, which says so
 	switch {
 	case !w.Host && !host: // in the sandbox, whose shell is bash, set up as its plain shells are
 		w.Command = []string{"/bin/sh", "-c", `printf '%s\n' "$1"; export SHELL=/bin/bash PROMPT_COMMAND="$2"; exec /bin/bash -l`, "agentyard-tab", note,

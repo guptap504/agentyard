@@ -89,7 +89,7 @@ func TestTabsReopened(t *testing.T) {
 		t.Errorf("the Mac tab was reopened, not kept: %+v", ws[3])
 	}
 	logsArgv, _ := h.rex.BlockArgv(ws[1].Blocks[0])
-	if j := strings.Join(logsArgv, " "); !strings.Contains(j, "-w /workspace/api") || !strings.Contains(j, "/bin/bash -l") {
+	if j := strings.Join(logsArgv, " "); !strings.Contains(j, "-w /workspace/api") || !strings.HasSuffix(j, strings.Join(spec.LoginShell, " ")) {
 		t.Errorf("logs reopened as %q", j)
 	}
 	devArgv, _ := h.rex.BlockArgv(ws[2].Blocks[0])

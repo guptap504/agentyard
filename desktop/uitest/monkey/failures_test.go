@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
@@ -134,4 +135,22 @@ func TestHomeSaysMachineFailed(t *testing.T) {
 	r.Press(keys.ViewHome)
 	r.Settle()
 	r.Has("couldn't be read: the disk is on fire")
+}
+
+// An agent that can't be started says so over its editor, too.
+func TestOpenFailsUnderEditor(t *testing.T) {
+	r := rig(t, 1320, 840, nil)
+	r.Daemon.Fail("Open", errors.New("the disk is on fire"))
+	r.Go("billing")
+	r.App.ShowPane("billing", app.Editor)
+	r.Settle()
+	r.Press(keys.Palette)
+	r.Settle()
+	r.Type("Start billing")
+	r.Settle()
+	r.Key(0, ui.KeyEnter)
+	r.Settle()
+	r.Called("Open billing")
+	r.Has("Opening billing failed", "the disk is on fire")
+	clean(t, r, "the editor")
 }

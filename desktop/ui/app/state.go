@@ -369,6 +369,9 @@ func (a *App) openNow(agent, window string) {
 		})
 		if err == nil {
 			a.readTabs(agent)
+		} else if a.PeekTabs(agent).Pane != "" && a.View.Peek() == (View{Agent, agent}) {
+			// The agent's page says it, and the editor or canvas is over it.
+			a.Fail("Opening "+agent, err)
 		}
 	})
 }

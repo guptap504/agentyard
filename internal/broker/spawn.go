@@ -186,6 +186,14 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			return
 		}
 	}
+	if b.cfg.VMTool != nil && b.inVM(s) {
+		// smolvm too: the plan names the program, and one made before the
+		// first start installed it wasn't the next one's, so the agent
+		// showed as changed since it started.
+		if err = b.cfg.VMTool(ctx, rep); err != nil {
+			return
+		}
+	}
 	has := spec.HasConversation(s.StateDir(b.cfg.Dir), s.Workdir())
 	if p, err = spec.PlanSpawn(s, b.planEnvWith(func(e *spec.Env) { e.HasConversation = has; e.GitObjects = b.gitObjectsOf(a) })); err != nil {
 		return
@@ -237,13 +245,6 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 		if p.Isolation == spec.IsolationGVisor && b.cfg.GVisor == nil {
 			err = errors.New("isolation: gvisor: this daemon has no gVisor driver")
 			return
-		}
-		if p.Isolation != spec.IsolationContainer && p.Isolation != spec.IsolationGVisor && b.cfg.VMTool != nil {
-			// In a microVM (the plan's "", or vm): smolvm before the
-			// template, whose build runs it too.
-			if err = b.cfg.VMTool(ctx, rep); err != nil {
-				return
-			}
 		}
 		var have bool
 		have, err = tpls.Have(ctx, p.Template)

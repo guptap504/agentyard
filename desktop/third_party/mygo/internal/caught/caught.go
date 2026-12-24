@@ -30,16 +30,14 @@ func Set(fn func(Panic)) {
 func On() bool { return hook.Load() != nil }
 
 // Do runs fn. With a hook, a panic of fn ends there: the hook hears of it
-// and Do returns it. Without one Do is fn(), and the panic goes on with its
-// stack whole.
+// and Do returns it. Without one the panic goes on with its stack
+// whole.
 func Do(fn func()) (p *Panic) {
-	h := hook.Load()
-	if h == nil {
-		fn()
-		return nil
-	}
 	start := seq.Load()
 	defer func() {
+		if !On() { // now, not as fn began: it may run for long
+			return
+		}
 		// nil too as the goroutine ends (runtime.Goexit), which goes on.
 		if v := recover(); v != nil {
 			r := Recovered(v, start)

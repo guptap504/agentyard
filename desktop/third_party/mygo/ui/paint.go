@@ -857,7 +857,7 @@ func (p *Painter) paintSelf(id nodeID, x, y float32, childPrev, start [3]int32, 
 	if xe != nil && xe.draw != nil {
 		p.at = id
 		from, spilled := len(p.s.Ops), e.spilled()
-		xe.draw(p, box)
+		e.runs(id, func() { xe.draw(p, box) }) // (agentyard)
 		p.drawnInk(id, box, from, spilled, true)
 	}
 	if n.kind == kindText {
@@ -868,7 +868,7 @@ func (p *Painter) paintSelf(id nodeID, x, y float32, childPrev, start [3]int32, 
 		if xe != nil && xe.drawOver != nil {
 			p.at = id
 			from, spilled := len(p.s.Ops), e.spilled()
-			xe.drawOver(p, box)
+			e.runs(id, func() { xe.drawOver(p, box) }) // (agentyard)
 			p.drawnInk(id, box, from, spilled, xe.draw == nil)
 		}
 		if xe != nil && xe.rules != nil && xe.rules.debug {
@@ -956,7 +956,7 @@ func (p *Painter) paintSelf(id nodeID, x, y float32, childPrev, start [3]int32, 
 	if xe != nil && xe.drawOver != nil {
 		p.at = id
 		from, spilled := len(p.s.Ops), e.spilled()
-		xe.drawOver(p, box)
+		e.runs(id, func() { xe.drawOver(p, box) }) // (agentyard)
 		p.drawnInk(id, box, from, spilled, xe.draw == nil)
 	}
 	if xe != nil && xe.rules != nil && xe.rules.debug {

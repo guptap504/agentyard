@@ -73,8 +73,8 @@ type blame struct {
 
 // panics are what the engine keeps of the panics caught.
 type panics struct {
-	// running is the element whose code runs in the layout: a Measure
-	// function, a Placer, a list making a row. 0 for none.
+	// running is the element whose code runs in the layout or the paint: a
+	// Measure or Draw function, a Placer, a list making a row. 0 for none.
 	running nodeID
 	// painting0 says that a paint is under way, or was as a panic broke it
 	// off: painting itself ends with it.
@@ -189,6 +189,10 @@ func (e *engine) frameBroke(p caught.Panic, was layState) {
 	}
 }
 
+// rests reports whether l is hidden and so doesn't lay out: it may be with
+// what broke, by its layout.
+func (l *layer) rests() bool { return l.muted && caught.On() }
+
 // takeBlame shows the fallbacks of the Erroreds around what panicked in the
 // layout, once the frame is over.
 func (e *engine) takeBlame() {
@@ -199,19 +203,26 @@ func (e *engine) takeBlame() {
 	}
 }
 
-// throw gives err to the innermost Errored around id whose content shows,
-// from inside a layer to those around what opened it, or to the outermost
+// throw gives err to the innermost Errored around id, from inside a layer to those around what opened it, or to the outermost
 // where nothing says which. It reports whether there was one.
 func (e *engine) throw(id nodeID, err error) bool {
 	var to *reactive.Owner
 	for id != 0 && to == nil {
-		if b := e.bounds[id]; b != nil && e.n(id).flags&flagHidden == 0 {
+		if b := e.bounds[id]; b != nil {
+			if e.n(id).flags&flagHidden != 0 {
+				return true // its fallback shows already
+			}
 			to = b
 			break
 		}
 		up := e.n(id).parent
 		if up == 0 {
 			for _, l := range e.layers {
+				if l.root == id && l.ghost {
+					// On its way out, by its Exit, and no one's any more.
+					e.dropGhost(id)
+					return true
+				}
 				if l.root == id && e.alive(l.from, l.fromGen) {
 					up = l.from
 				}

@@ -317,3 +317,94 @@ func TestCaughtMutex(t *testing.T) {
 	leave <- true
 	<-leave
 }
+
+// A dialog that breaks goes at once or by its Exit, and holds nothing,
+// however it broke.
+func TestOnPanicDialog(t *testing.T) {
+	for _, how := range []string{"making", "making later", "measure", "draw", "binding", "measure, and it stays"} {
+		how, stays := strings.CutSuffix(how, ", and it stays")
+		t.Run(how, func(t *testing.T) {
+			heard := hearPanics(t)
+			open, on, bad := NewSignal(false), NewSignal(true), NewSignal(false)
+			broke := 0
+			var retry func()
+			tt := NewTester(func() {
+				ButtonBase().Label("behind").OnClick(func() {}).Children(func() { Text("behind") })
+				Errored(func(err error, again func()) {
+					broke++
+					if stays { // the content is hidden, its dialog open
+						retry = again
+						return
+					}
+					Post := Current().Post
+					Post(func() { on.Set(false); again(); open.Set(false); on.Set(true) })
+				}, func() {
+					Show(on, func() {
+						DialogBase(open, func(back, panel Element) {
+							panel.Style(style.Exit(style.Opacity(0)), Animate(&Transition{Animation: Animation{Duration: 100 * time.Millisecond}, Opacity: true}))
+							Text("dialog")
+							if how == "making" {
+								panic("made")
+							}
+							Show(bad, func() {
+								if how == "making later" {
+									panic("made")
+								}
+							})
+							Text(func() string {
+								if bad.Get() && how == "binding" {
+									panic("bound")
+								}
+								return "text"
+							})
+							Row().Style(style.Dynamic(func() style.Attr {
+								return style.PaddingLeft(map[bool]float32{true: 1}[bad.Get()])
+							})).Measure(func(w, h float32) (float32, float32) {
+								if how == "measure" && bad.Peek() {
+									panic("measured")
+								}
+								return 10, 10
+							})
+							Row().Style(style.Size(10, 10), style.Dynamic(func() style.Attr {
+								return style.PaddingLeft(map[bool]float32{true: 1}[bad.Get()])
+							})).Draw(func(*Painter, Rect) {
+								if how == "draw" && bad.Peek() {
+									panic("drawn")
+								}
+							})
+						})
+					})
+				})
+			}, 300, 200)
+			defer tt.Close()
+			open.Set(true)
+			tt.Frame()
+			tt.Advance(time.Second)
+			bad.Set(true)
+			for range 5 {
+				tt.Frame()
+			}
+			tt.Advance(time.Second)
+			if showsText(tt, "dialog") {
+				t.Error("it's still there")
+			}
+			if err := tt.Click("behind"); err != nil {
+				t.Error(err)
+			}
+			if broke != 1 || len(*heard) > 2 {
+				t.Errorf("the fallback was made %d times, %d panics heard of", broke, len(*heard))
+			}
+			if stays {
+				if tt.e.dirty() {
+					t.Error("it draws for ever")
+				}
+				bad.Set(false)
+				retry()
+				tt.Frame()
+				if !showsText(tt, "dialog") {
+					t.Error("it isn't back")
+				}
+			}
+		})
+	}
+}

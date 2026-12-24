@@ -75,6 +75,9 @@ rounds:
 		if l.ghost || !l.open {
 			continue
 		}
+		if l.rests() {
+			continue // hidden with what broke, maybe by its layout (agentyard)
+		}
 		var saved Stats
 		if inspectorBuilt {
 			saved = e.stats

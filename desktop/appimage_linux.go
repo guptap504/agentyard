@@ -44,8 +44,7 @@ func runInstalled() (bool, error) {
 	}
 	dest := filepath.Join(data, "agentyard", "app")
 	if err := install(filepath.Dir(exe), dest); err != nil {
-		say("Not installed in " + dest + ": " + err.Error())
-		return false, err
+		return false, fmt.Errorf("not installed in %s: %w", dest, err) // main says it
 	}
 	if err := integrate(data, dest); err != nil {
 		fmt.Fprintln(os.Stderr, "agentyard: the app menu:", err)
@@ -62,7 +61,6 @@ func runInstalled() (bool, error) {
 	to := filepath.Join(dest, filepath.Base(exe))
 	err = syscall.Exec(to, append([]string{to}, os.Args[1:]...), env)
 	err = fmt.Errorf("%s can't be started: %w (is its disk mounted noexec?)", to, err)
-	say(err.Error())
 	return false, err
 }
 

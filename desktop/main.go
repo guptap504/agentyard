@@ -30,6 +30,9 @@ var quiet bool
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "agentyard:", err)
+		if !quiet { // started from a launcher, nobody sees the line above
+			say("agentyard can't start: " + err.Error())
+		}
 		os.Exit(1)
 	}
 }

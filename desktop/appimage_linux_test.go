@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -139,6 +140,30 @@ func TestSay(t *testing.T) {
 	t.Setenv("PATH", dir)
 	say("needs GTK")
 	if got := read(t, filepath.Join(dir, "kdialog.said")); got != "needs GTK\n" {
+		t.Errorf("said %q", got)
+	}
+}
+
+// A start that fails before there's a window (here the app's folder can't
+// be made) is said to a person who has no terminal to read it in.
+func TestFailedStartIsSaid(t *testing.T) {
+	if os.Getenv("AGENTYARD_TEST_MAIN") != "" {
+		main()
+		return
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	for name, text := range map[string]string{"file": "", "notify-send": "#!/bin/sh\necho \"$2\" > \"$0.said\"\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := exec.Command(os.Args[0], "-test.run=^TestFailedStartIsSaid$")
+	c.Env = append(os.Environ(), "AGENTYARD_TEST_MAIN=1", "PATH="+dir, "AGENTYARD_APP_DIR="+filepath.Join(file, "app"))
+	if err := c.Run(); err == nil {
+		t.Error("it started")
+	}
+	if got := read(t, filepath.Join(dir, "notify-send.said")); !strings.HasPrefix(got, "agentyard can't start: ") {
 		t.Errorf("said %q", got)
 	}
 }

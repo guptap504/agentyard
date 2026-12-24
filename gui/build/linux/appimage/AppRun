@@ -53,4 +53,45 @@ if [ -z "$have" ] || { [ "$mine" != "$have" ] && [ "$(printf '%s\n%s\n' "$mine" 
   mv "$tmp" "$dest"
   rm -rf "$tmp.old"
 fi
+
+# The app menu and app search: a desktop entry for the copy in $dest (the
+# one the self-updater keeps current, so the entry outlives this AppImage),
+# with the AppImage's hicolor icons, all in the user's own data dir.
+# Written again only when it differs, so a launch costs a compare. A
+# failure here never stops the app from starting.
+share=${XDG_DATA_HOME:-$HOME/.local/share}
+entry() {
+  # Exec's quoting (the Desktop Entry spec): the path in double quotes,
+  # with ", `, $ and \ escaped.
+  q=$(printf '%s' "$dest/agentyard-gui" | sed 's/[\\"`$]/\\&/g')
+  cat <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=agentyard
+Comment=Coding agents in their own sandboxes, linked across machines
+Exec="$q" %u
+TryExec=$dest/agentyard-gui
+Icon=agentyard
+Categories=Development;
+Terminal=false
+StartupWMClass=agentyard-gui
+DESKTOP
+}
+integrate() {
+  for png in "$here"/usr/share/icons/hicolor/*/apps/agentyard.png; do
+    [ -f "$png" ] || continue
+    size=$(basename "$(dirname "$(dirname "$png")")")
+    to=$share/icons/hicolor/$size/apps/agentyard.png
+    cmp -s "$png" "$to" 2>/dev/null || { mkdir -p "$(dirname "$to")" && cp "$png" "$to.new" && mv -f "$to.new" "$to"; }
+  done
+  apps=$share/applications
+  want=$(entry)
+  if [ "$want" != "$(cat "$apps/agentyard.desktop" 2>/dev/null)" ]; then
+    mkdir -p "$apps"
+    printf '%s\n' "$want" > "$apps/agentyard.desktop.new" && mv -f "$apps/agentyard.desktop.new" "$apps/agentyard.desktop"
+    if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q "$apps" || true; fi
+  fi
+}
+integrate 2>/dev/null || true
+
 exec "$dest/agentyard-gui" "$@"

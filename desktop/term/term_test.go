@@ -165,7 +165,8 @@ func TestEnds(t *testing.T) {
 func TestHidden(t *testing.T) {
 	quick(t)
 	f := newFake(t)
-	r := start(t, f, nil)
+	copies := 0
+	r := start(t, f, func(o *Options) { o.OnCopy = func() { copies++ } })
 	r.live()
 	copyIt := func(s string) string {
 		return "\x1b]52;c;" + map[string]string{"one": "b25l", "two": "dHdv", "three": "dGhyZWU="}[s] + "\x1b\\"
@@ -207,6 +208,30 @@ func TestHidden(t *testing.T) {
 	}
 	f.program(copyIt("three"))
 	r.wait("a copy on screen", func() bool { return r.tt.Clipboard() == "three" })
+	if copies != 2 {
+		t.Errorf("told of %d copies, want the two made on screen", copies)
+	}
+}
+
+// An app that keeps its view, hidden, says so with SetShown; the view made
+// anew, as for a window opened again, doesn't take the window back.
+func TestHiddenView(t *testing.T) {
+	f := newFake(t)
+	r := start(t, f, nil)
+	r.live()
+	held := func() []bool { return get(f, func() []bool { return slices.Clone(f.held) }) }
+	r.SetShown(false)
+	r.wait("the window let go", func() bool { return slices.Equal(held(), []bool{true, false}) })
+	r.show.Set(false)
+	r.frame()
+	r.show.Set(true)
+	r.frame()
+	time.Sleep(50 * time.Millisecond)
+	if h := held(); len(h) != 2 {
+		t.Errorf("a hidden view held the window: %v", h)
+	}
+	r.SetShown(true)
+	r.wait("the window held again", func() bool { return slices.Equal(held(), []bool{true, false, true}) })
 }
 
 func TestResizeSettles(t *testing.T) {

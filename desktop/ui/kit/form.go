@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -269,7 +270,7 @@ type Tab struct {
 	Icon  *ui.SVG
 	// Mark shows a dot on the tab while it's true: it needs an answer.
 	Mark func() bool
-	// Count, unless nil or 0, shows after the name.
+	// Count shows a number after the label, unless it's 0; it may be nil.
 	Count func() int
 	View  func()
 }
@@ -288,7 +289,7 @@ func Tabs(at *ui.Signal[int], label string, tabs []Tab) ui.Element {
 					ui.Text(x.Label)
 					if x.Count != nil {
 						ui.Show(func() bool { return x.Count() > 0 }, func() {
-							ui.Text(func() string { return "(" + itoa(x.Count()) + ")" })
+							ui.Text(func() string { return fmt.Sprintf("(%d)", x.Count()) })
 						})
 					}
 					if x.Mark != nil {

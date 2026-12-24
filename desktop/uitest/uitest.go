@@ -99,7 +99,7 @@ func New(t testing.TB, opts ...Options) *Rig {
 	}
 	r.App = app.New(app.Options{Core: r.Core, Keys: o.Keys, Quit: quit, ToFront: func() { r.Fronts++ },
 		Terminal: func(to app.TerminalOptions) app.Terminal {
-			x := &Term{Options: to, Theme: ui.NewSignal(to.Theme), Text: "$ "}
+			x := &Term{Options: to, Theme: ui.NewSignal(kit.Terminal(to.Dark)), Size: to.Size, Text: "$ "}
 			r.Terms = append(r.Terms, x)
 			return x
 		}})
@@ -299,7 +299,10 @@ type Term struct {
 	Theme   *ui.Signal[kit.TermColors]
 	Text    string
 	Keys    []ui.KeyShortcut // those the program got
-	Finds   int
+	Size    float32
+	Shown   bool     // it's the tab on screen
+	Finds   []string // what was searched, and "next", "previous"
+	Retries int
 	Closed  bool
 	el      ui.Element
 }
@@ -307,15 +310,15 @@ type Term struct {
 // Showing is the terminal on screen.
 func (r *Rig) Showing() *Term {
 	r.T.Helper()
-	t, _ := r.Shell.Term().(*Term)
+	t := r.Shell.Term()
 	if t == nil {
 		r.T.Fatal("no terminal on screen")
 	}
-	return t
+	return t.Terminal.(*Term)
 }
 
 func (t *Term) View() {
-	t.el = ui.Column().Label("Terminal").Focusable().Style(kit.Fill, s.Padding(12), s.Dynamic(func() s.Attr { return s.Background(t.Theme.Get().Background) })).
+	t.el = ui.Column().Label("Terminal").Focusable().ContextMenu(kit.Menu(t.Options.Menu)).Style(kit.Fill, s.Padding(12), s.Dynamic(func() s.Attr { return s.Background(t.Theme.Get().Background) })).
 		OnKey(func(e ui.KeyEvent) bool {
 			if !t.Options.Key(e.Mods, e.Key) {
 				t.Keys = append(t.Keys, ui.KeyShortcut{Mods: e.Mods, Key: e.Key})
@@ -326,10 +329,15 @@ func (t *Term) View() {
 	})
 }
 
-func (t *Term) Focus()                    { t.el.Focus() }
-func (t *Term) Find()                     { t.Finds++ }
-func (t *Term) SetTheme(c kit.TermColors) { t.Theme.Set(c) }
-func (t *Term) Close()                    { t.Closed = true }
+func (t *Term) Focus()               { t.el.Focus() }
+func (t *Term) SetShown(on bool)     { t.Shown = on }
+func (t *Term) SetDark(on bool)      { t.Theme.Set(kit.Terminal(on)) }
+func (t *Term) SetSize(size float32) { t.Size = size }
+func (t *Term) Find(q string)        { t.Finds = append(t.Finds, q) }
+func (t *Term) FindNext()            { t.Finds = append(t.Finds, "next") }
+func (t *Term) FindPrevious()        { t.Finds = append(t.Finds, "previous") }
+func (t *Term) Retry()               { t.Retries++ }
+func (t *Term) Close()               { t.Closed = true }
 
 // Got says whether the program in the terminal got a key.
 func (t *Term) Got(mods ui.Modifiers, key ui.Key) bool {

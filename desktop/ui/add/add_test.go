@@ -257,7 +257,9 @@ func TestDiscardAndHalfSaved(t *testing.T) {
 	}
 	r.App.AddProject.Set(&app.AddProject{})
 	r.Settle()
-	r.Hasnt("~/code/new")
+	if in, _ := r.AccessByRole(ui.RoleTextField, "Folder"); in.Value != "" {
+		t.Errorf("the next one starts with %q", in.Value)
+	}
 	r.Key(0, ui.KeyEscape)
 	r.Settle()
 	if len(r.Sys.Asked()) != 1 || r.App.AddProject.Peek() != nil {

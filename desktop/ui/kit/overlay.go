@@ -26,6 +26,10 @@ type Dialog struct {
 	// Body scrolls when it's taller than the window; Footer, the buttons,
 	// doesn't. Either may be nil. Body starts anew each time it opens.
 	Body, Footer func()
+	// Heading draws the title's place instead, for one that changes, and
+	// Pinned what stays between the body and the footer, as an error does.
+	// Either may be nil; Title still names the dialog.
+	Heading, Pinned func()
 }
 
 var enter = &ui.Transition{Animation: ui.Animation{Duration: 100 * ms}, Opacity: true, Pose: true}
@@ -34,12 +38,13 @@ var enter = &ui.Transition{Animation: ui.Animation{Duration: 100 * ms}, Opacity:
 // view (not inside a Show that open turns on).
 func (d Dialog) Show(open *ui.Signal[bool]) {
 	d.guard(open)
+	w := d.Width
+	if w == 0 {
+		w = 440
+	}
+	track(open, w, false)
 	ui.DialogBase(open, func(back, panel ui.Element) {
 		back.Style(s.Background(s.Hex("#0000001a")), s.Align(s.Center), s.Justify(s.Center), ui.Animate(enter), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)))
-		w := d.Width
-		if w == 0 {
-			w = 440
-		}
 		panel.Label(d.Title).Style(popLook, s.Radius(14), s.Width(w), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(90)), s.Overflow(s.Clip),
 			ui.Animate(enter), s.Enter(s.Opacity(0), s.Scale(0.97)), s.Exit(s.Opacity(0), s.Scale(0.97)))
 		d.inside(open)
@@ -49,12 +54,13 @@ func (d Dialog) Show(open *ui.Signal[bool]) {
 // Sheet shows the dialog as a sheet at the window's right edge.
 func (d Dialog) Sheet(open *ui.Signal[bool]) {
 	d.guard(open)
+	w := d.Width
+	if w == 0 {
+		w = 520
+	}
+	track(open, w, true)
 	ui.DialogBase(open, func(back, panel ui.Element) {
 		back.Style(s.Background(s.Hex("#0000001a")), s.Direction(s.Horizontal), s.Align(s.Stretch), s.Justify(s.End), ui.Animate(enter), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)))
-		w := d.Width
-		if w == 0 {
-			w = 520
-		}
 		panel.Label(d.Title).Style(s.Background(Popover), s.BorderWidth(0, 0, 0, 1), s.BorderColor(Ring), popShadow, s.FontSize(14), s.Width(w), s.MaxWidth(s.Percent(94)), s.Height(s.Fill),
 			ui.Animate(enter), s.Enter(s.Opacity(0), s.X(40)), s.Exit(s.Opacity(0), s.X(40)))
 		d.inside(open)
@@ -75,6 +81,10 @@ func (d Dialog) guard(open *ui.Signal[bool]) {
 func (d Dialog) inside(open *ui.Signal[bool]) {
 	ui.Row().Style(Wide, s.NoShrink(true), s.Align(s.Start), s.Gap(8), s.Padding(16, 12, 12, 16)).Children(func() {
 		ui.Column().Style(Grow, s.Gap(6)).Children(func() {
+			if d.Heading != nil {
+				d.Heading()
+				return
+			}
 			ui.Row().Style(Row, Wide, s.Gap(8)).Children(func() {
 				if d.Icon != nil {
 					ui.Icon(d.Icon).Style(I16, Muted)
@@ -99,6 +109,9 @@ func (d Dialog) inside(open *ui.Signal[bool]) {
 		ui.ScrollView().Style(s.Shrink(1), s.Grow(1), Wide, s.MinHeight(0)).Children(func() {
 			ui.Column().Style(Wide, s.Gap(16), s.Padding(0, 16, 16, 16)).Children(d.Body)
 		})
+	}
+	if d.Pinned != nil {
+		d.Pinned()
 	}
 	if d.Footer != nil {
 		ui.Row().Style(Row, Wide, s.NoShrink(true), s.Justify(s.End), s.Gap(8), s.Padding(12, 16), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border), s.Background(AccentHalf)).Children(d.Footer)
@@ -158,45 +171,6 @@ func fillMenu(m *ui.Menu, items []MenuItem) {
 		}
 		x.Disabled(it.Disabled)
 	}
-}
-
-// Toaster shows the window's toasts (app.Toast adds them) at the bottom
-// right, over everything. second gives the one with an ID a second button,
-// "" for none.
-func Toaster(second func(id string) (label string, run func())) {
-	ui.ToastViewportBase(func(v ui.Element) {
-		v.Style(s.Position(s.Absolute), s.Bottom(16), s.Right(16), s.Gap(8), s.Width(356))
-	}, func(t ui.ToastParts) {
-		t.Root.Style(Row, s.Align(s.Start), popLook, Wide, s.Gap(8), s.Padding(12), s.FontSize(13),
-			ui.Animate(enter), s.Enter(s.Opacity(0), s.Y(12)), s.Exit(s.Opacity(0)))
-		switch t.Type {
-		case "error":
-			ui.Icon(icon.OctagonX).Style(I16, s.TextColor(s.Palette.Danger), s.Margin(1, 0, 0, 0))
-		case "warning":
-			ui.Icon(icon.TriangleAlert).Style(I16, s.TextColor(Amber), s.AlignSelf(s.Start), s.Margin(1, 0, 0, 0))
-		case "success":
-			ui.Icon(icon.CircleCheck).Style(I16, s.TextColor(Green), s.Margin(1, 0, 0, 0))
-		}
-		ui.Column().Style(Grow, s.Gap(2)).Children(func() {
-			ui.Text(t.Title).Style(s.FontWeight(s.Medium))
-			if t.Description != "" {
-				ui.Text(t.Description).Style(s.FontSize(13), Muted, s.MaxLines(8)).Selectable()
-			}
-			if t.Action != "" {
-				ui.Row().Style(Row, s.Gap(6), s.PaddingTop(6)).Children(func() {
-					t.ActionButton().Label(t.Action).Style(btnBase, btnSize[XS], btnLook[Default]).Children(func() { ui.Text(t.Action) })
-					if label, run := second(t.ID); label != "" {
-						Button(Outline, XS, nil, label, func() {
-							t.Dismiss()
-							run()
-						})
-					}
-				})
-			}
-		})
-		t.CloseButton().Label("Dismiss").Style(btnBase, s.Size(20, 20), s.Radius(6), Muted, s.Hover(s.Background(Accent))).
-			Children(func() { ui.Icon(icon.X).Style(I12) })
-	})
 }
 
 // Match scores how text matches what was typed, letters in order: higher is

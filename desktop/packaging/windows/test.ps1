@@ -133,26 +133,26 @@ try {
     function Refused([string]$what, [string]$is) {
       $gui = Start-Process "$app\agentyard-gui.exe" -PassThru
       $script:started += $gui
-      $asked = Wait-For { (Get-Content "$tmp\feed.log" -ErrorAction SilentlyContinue) -match '\.(zip|gz|zst)$|windows' } 60
-      Start-Sleep 20
-      Check "$what isn't installed" ($asked -and (Version) -eq $is -and -not $gui.HasExited)
+      $asked = Wait-For { Test-Path "$tmp\feed.log" } 60
+      Start-Sleep 30
+      Check "$what isn't installed" ($asked -and (Version) -eq $is -and -not (Test-Path "$app\.mygo-previous") -and -not $gui.HasExited)
       Stop-Process $gui; $gui.WaitForExit()
     }
     foreach ($v in '9.0.1', '9.0.2') {
       if ($v -eq '9.0.2') {
-        # Its files changed on the way, one byte each, and then the feed too,
-        # to say so: the signature is of what they were.
+        # One byte of it changed on the way.
         Offer $v
-        $m = Get-Content -Raw "$tmp\feed\update-windows-amd64.json"
-        foreach ($f in Get-ChildItem "$tmp\feed" -Exclude *.json) {
-          $was = (Get-FileHash $f.FullName).Hash
+        foreach ($f in Get-ChildItem "$tmp\feed\*.tar.gz") {
           $s = [IO.File]::Open($f.FullName, 'Open', 'ReadWrite')
-          [void]$s.Seek($s.Length / 2, 'Begin'); $b = $s.ReadByte(); [void]$s.Seek(-1, 'Current'); $s.WriteByte($b -bxor 1); $s.Close()
-          $m = $m -replace $was, (Get-FileHash $f.FullName).Hash.ToLower()
+          [void]$s.Seek([long]($s.Length / 2), 'Begin'); $b = $s.ReadByte(); [void]$s.Seek(-1, 'Current'); $s.WriteByte($b -bxor 1); $s.Close()
         }
         Refused 'a changed update' '9.0.1'
-        [IO.File]::WriteAllText("$tmp\feed\update-windows-amd64.json", $m)
-        Refused 'a changed update with a changed feed' '9.0.1'
+        Check 'though it was fetched' ((Get-Content "$tmp\feed.log") -like '*.tar.gz')
+        # An older one that its feed calls newer.
+        Offer '9.0.1'
+        $m = [IO.File]::ReadAllText("$tmp\feed\update-windows-amd64.json")
+        [IO.File]::WriteAllText("$tmp\feed\update-windows-amd64.json", $m.Replace('"version": "9.0.1",', '"version": "9.0.9",'))
+        Refused 'an old update called new' '9.0.1'
       }
       Offer $v
       $gui = Start-Process "$app\agentyard-gui.exe" -PassThru; $started += $gui

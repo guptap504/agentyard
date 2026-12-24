@@ -1,0 +1,48 @@
+package monkey
+
+// What the monkey found, kept.
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core/coretest"
+	"github.com/guptap504/agentyard/desktop/uitest"
+)
+
+var long = strings.Repeat("W", 300)
+
+func rig(t *testing.T, w, h float32, change func(m *coretest.Mesh)) *uitest.Rig {
+	m := coretest.Sample()
+	m.Snap.Tasks = nil // no toasts over what's looked at
+	if change != nil {
+		change(m)
+	}
+	return uitest.New(t, uitest.Options{Mesh: m, Width: w, Height: h})
+}
+
+// clean fails if anything on screen is cut off, or over something else.
+func clean(t *testing.T, r *uitest.Rig, when string) {
+	t.Helper()
+	r.Settle()
+	r.Advance(time.Second)
+	for _, p := range look(r.Tester).problems() {
+		t.Errorf("%s: %s", when, p)
+	}
+}
+
+// A list longer than its drop-down scrolls: every choice can be reached.
+func TestLongSelectScrolls(t *testing.T) {
+	r := rig(t, 900, 460, func(m *coretest.Mesh) { *m = *meshes["states"]() })
+	r.Click("Activity")
+	r.Click("Agent")
+	r.Key(0, ui.KeyEnd)
+	r.Advance(time.Second)
+	for _, b := range look(r.Tester).boxes {
+		if b.Role == ui.RoleOption && b.Focused && b.Shown.H < b.Rect.H-1 {
+			t.Errorf("the last choice, %s, shows %v of %v", b.Name, b.Shown, b.Rect)
+		}
+	}
+}

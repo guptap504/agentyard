@@ -172,7 +172,7 @@ func Select(v *ui.Signal[string], label string, opts func() []Option) ui.Element
 		ui.Icon(icon.ChevronsUpDown).Style(I14, Muted)
 	})
 	sel.Popup(func(panel ui.Element) {
-		panel.Style(popLook, s.Padding(4), s.MinWidth(288), s.MaxHeight(360))
+		panel.Style(popLook, s.Padding(4), s.MinWidth(288), s.MaxHeight(360), s.Overflow(s.Scroll))
 		for _, o := range ui.Untrack(opts) { // as they are when it opens
 			sel.Item(o.Value).Label(o.Label).Disabled(o.Disabled != "").Style(optionLook, s.Focused(s.Background(Accent))).
 				Children(func() { optionBody(o, func() bool { return v.Get() == o.Value }) })
@@ -186,7 +186,7 @@ func Combo(v *ui.Signal[string], label, placeholder string, opts func() []Option
 	cb := ui.ComboboxBase(v)
 	cb.Input.Label(label).Placeholder(placeholder).Style(inputStyle)
 	cb.Popup(func(panel ui.Element) {
-		panel.Style(popLook, s.Padding(4), s.MaxHeight(280))
+		panel.Style(popLook, s.Padding(4), s.MaxHeight(280), s.Overflow(s.Scroll))
 		ui.For(func() []Option {
 			var out []Option
 			for _, o := range opts() {

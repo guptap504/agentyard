@@ -121,7 +121,7 @@ func (d Dialog) inside(open *ui.Signal[bool]) {
 // Popup shows a panel beside anchor while open is true, under its end.
 func Popup(anchor ui.Element, open *ui.Signal[bool], width float32, fn func()) {
 	ui.PopoverBase(anchor, open, func(panel ui.Element) {
-		panel.Style(popLook, s.Padding(10), s.Gap(10), s.Width(width), s.MaxHeight(480))
+		panel.Style(popLook, s.Padding(10), s.Gap(10), s.Width(width), s.MaxHeight(480), s.Overflow(s.Scroll))
 		fn()
 	}, ui.Placement{Align: s.End, Offset: 4})
 }

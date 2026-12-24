@@ -104,6 +104,9 @@ func (Adapter) Auth() harness.Auth {
 		GuestAnswers: guestAnswers(),
 		Endpoint:     checkEndpoint,
 		Host: &harness.HostLogin{
+			SignIn:   signIn,
+			InAgent:  inAgent,
+			Own:      ownLogin,
 			Token:    TokenFile,
 			Keychain: harness.Keychain{Service: KeychainService},
 			File:     LoginFile,
@@ -123,7 +126,6 @@ func (Adapter) Auth() harness.Auth {
 				KeychainHint: " (sign in with copilot on the host, or gh auth login)",
 				FileHint:     " (sign in with copilot on the host, or gh auth login)",
 				Login:        "login mode: nothing projected; sign in once in the agent's pane (/login, the device flow), and the login is kept in its state dir",
-				NoHostLogin:  "no Copilot login to reuse here (%s): sign in once in the agent's window with /login",
 				Notice:       "the host Copilot login was not found at %s",
 			},
 			Detail: map[string]any{"harness": Name},

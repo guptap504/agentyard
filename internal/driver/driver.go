@@ -125,6 +125,7 @@ type Proc struct {
 	// of its own: a plain new tab or split, as Rex's "new tab" opens.
 	Shell  bool
 	Exited bool
+	Code   int // its exit code, once Exited
 }
 
 // Window is one window of a session, with its blocks.

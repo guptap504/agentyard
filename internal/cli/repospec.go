@@ -214,12 +214,11 @@ func readLine(r io.Reader) (string, error) {
 	}
 }
 
-// askRepos asks about each of agents before a start; it returns those to
-// start.
-func (env Env) askRepos(ctx context.Context, src registry.Source, agents []string) ([]string, error) {
+// askStarts is askStart for each of agents; it returns those to start.
+func (env Env) askStarts(ctx context.Context, src registry.Source, agents []string) ([]string, error) {
 	var out []string
 	for _, a := range agents {
-		start, err := env.askRepo(ctx, src, a, false)
+		start, err := env.askStart(ctx, src, a, false)
 		if err != nil {
 			return nil, err
 		}

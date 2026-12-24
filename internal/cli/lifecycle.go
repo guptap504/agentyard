@@ -135,7 +135,7 @@ func runUp(ctx context.Context, args []string, env Env) error {
 			return err
 		}
 	}
-	start, err := env.askRepos(ctx, src, names)
+	start, err := env.askStarts(ctx, src, names)
 	if err != nil {
 		return err
 	}
@@ -297,7 +297,7 @@ func runRestart(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	switch start, err := env.askRepo(ctx, src, agent, true); {
+	switch start, err := env.askStart(ctx, src, agent, true); {
 	case err != nil:
 		return err
 	case !start:
@@ -388,7 +388,7 @@ func runOpen(ctx context.Context, args []string, env Env) error {
 // it's stopped. When the daemon streams progress, the start's steps show
 // as they happen (r is then the renderer; nil without a stream).
 func openAgent(ctx context.Context, env Env, lc lifecycler, src registry.Source, agent string, pf progressFlags) (control.OpenResult, *progress.Renderer, error) {
-	switch start, err := env.askRepo(ctx, src, agent, false); {
+	switch start, err := env.askStart(ctx, src, agent, false); {
 	case err != nil:
 		return control.OpenResult{}, nil, err
 	case !start:

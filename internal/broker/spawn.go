@@ -16,6 +16,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver"
 	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -230,6 +231,18 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 		sdetail["changed"] = ch
 	}
 	rep.OK(progress.StepSpec, msg, sdetail)
+	// The login it starts with, before anything is built or cloned for it.
+	if b.cfg.Login != nil {
+		if n := b.cfg.Login(ctx, s, p); n != nil {
+			rep.Begin(progress.StepCreds)
+			err = &signin.Error{Need: n, Home: b.cfg.UserHome}
+			return
+		}
+	}
+	atSignIn := b.cfg.AtSignIn != nil && b.cfg.AtSignIn(ctx, s, p)
+	b.mu.Lock()
+	a.atSignIn = atSignIn
+	b.mu.Unlock()
 	// A worker's clone of the project (worker.go).
 	if p, err = b.workerWorkspace(ctx, a, s, p, rep); err != nil {
 		return

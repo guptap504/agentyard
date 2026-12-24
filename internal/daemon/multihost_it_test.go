@@ -408,6 +408,12 @@ type testDaemon struct {
 // agents, until the test ends.
 func startTestDaemon(t *testing.T, ctx context.Context, tmp, home string, lo LinkOptions) *testDaemon {
 	t.Helper()
+	return startTestDaemonWith(t, ctx, tmp, home, lo, func(*Options) {}, fake.NewRex())
+}
+
+// startTestDaemonWith is startTestDaemon with set's changes to its options.
+func startTestDaemonWith(t *testing.T, ctx context.Context, tmp, home string, lo LinkOptions, set func(*Options), rex *fake.Rex) *testDaemon {
+	t.Helper()
 	guest := filepath.Join(tmp, "guest-agentyard")
 	os.WriteFile(guest, []byte("#!/bin/sh\n"), 0o755)
 	m, err := config.LoadMesh(config.MeshFile(home), tmp)
@@ -424,7 +430,6 @@ func startTestDaemon(t *testing.T, ctx context.Context, tmp, home string, lo Lin
 			tpl.Build(context.Background(), spec.TemplatePlan{Hash: s.TemplateHash()})
 		}
 	}
-	rex := fake.NewRex()
 	td := &testDaemon{log: &syncBuffer{}}
 	ready := make(chan *Daemon, 1)
 	td.agents = &autoAgents{t: t, ctx: ctx, rex: rex, blocks: map[string]string{}, hold: map[string]bool{}, held: map[string][]chan struct{}{}, prompts: map[string][]string{}}
@@ -433,13 +438,15 @@ func startTestDaemon(t *testing.T, ctx context.Context, tmp, home string, lo Lin
 	dctx, dcancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(dctx, Options{
+		o := Options{
 			Dir: home, UserHome: tmp, GuestBinary: guest, Log: td.log, Getenv: testGetenv(home),
 			Drivers: &Drivers{VM: fake.NewVM(), Rex: rex, Templates: tpl, Harness: &fake.Harness{}},
 			Link:    lo,
 			Manage:  testManage,
 			Started: func(d *Daemon) { ready <- d },
-		})
+		}
+		set(&o)
+		done <- Run(dctx, o)
 	}()
 	select {
 	case td.d = <-ready:

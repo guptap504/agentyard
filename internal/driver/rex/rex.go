@@ -879,6 +879,9 @@ func (d *Driver) Process(ctx context.Context, sessionID, block string) (driver.P
 		return driver.Proc{}, err
 	}
 	out := driver.Proc{Exited: p.LastExit != nil}
+	if p.LastExit != nil {
+		out.Code = p.LastExit.Code
+	}
 	if c := p.Child; c != nil && c.Name != "" {
 		out.Started, out.Program = true, c.Name
 		out.Shell = c.Name == "login" || strings.HasPrefix(c.Argv0, "-")

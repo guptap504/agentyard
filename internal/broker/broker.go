@@ -33,6 +33,7 @@ import (
 	harnesses "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -100,6 +101,12 @@ type Config struct {
 	// before its start (nil: it's there): a sandboxed machine has none
 	// until an agent sets isolation: none.
 	HostTool func(ctx context.Context, harness string, rep *progress.Reporter) error
+	// Login says what's wrong with the login an agent is about to start
+	// with (nil: nothing). It's asked once, before any driver, whatever the
+	// agent's isolation. AtSignIn says whether what p starts begins at its
+	// harness's own sign-in screen.
+	Login    func(ctx context.Context, s *spec.Spec, p *spec.Plan) *signin.Need
+	AtSignIn func(ctx context.Context, s *spec.Spec, p *spec.Plan) bool
 	// VMTool gets smolvm onto this machine before an agent's first start
 	// in a microVM (setup leaves it out until one does); nil: it's there.
 	VMTool func(ctx context.Context, rep *progress.Reporter) error
@@ -560,7 +567,10 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 	if st == state.Error && why == state.ReasonNone && startErr == "" {
 		startErr = a.harnessErr
 	}
-	l := registry.Live{State: st, StateReason: why, Inbox: a.inbox(), StartError: startErr}
+	if a.atSignIn && a.block.ID != "" && !a.spawning && (st == state.Starting || st == state.Error && why == state.ReasonStartTimeout) {
+		st, why, startErr = state.Blocked, state.ReasonSignIn, "" // up, and waiting for the user to sign in
+	}
+	l := registry.Live{State: st, StateReason: why, Inbox: a.inbox(), StartError: startErr, OwnLogin: a.ownLogin && st != state.Stopped}
 	if stale, known := a.stale(); st != state.Stopped && known {
 		l.Stale = &stale
 		if stale {
@@ -583,7 +593,7 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 func sameLive(a, b registry.Live) bool {
 	eq := func(x, y *string) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
 	eqb := func(x, y *bool) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
-	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && eqb(a.Stale, b.Stale) && slices.Equal(a.Held, b.Held) && (a.As == nil) == (b.As == nil) && (a.As == nil || *a.As == *b.As) &&
+	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && a.OwnLogin == b.OwnLogin && eqb(a.Stale, b.Stale) && slices.Equal(a.Held, b.Held) && (a.As == nil) == (b.As == nil) && (a.As == nil || *a.As == *b.As) &&
 		*a.Inbox == *b.Inbox && eq(a.Task, b.Task) && eq(a.Trace, b.Trace) && workerSame(a.Worker, b.Worker)
 }
 

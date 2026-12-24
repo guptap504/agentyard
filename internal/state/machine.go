@@ -44,6 +44,9 @@ const (
 	// (the spec, the template, free space, or agentyard up/open/restart).
 	ReasonStartFailed Reason = "start_failed"
 	ReasonNoDiskSpace Reason = "no_disk_space" // start_failed, for want of disk space
+	ReasonNoLogin     Reason = "no_login"      // start_failed, for want of a login of its harness
+	// blocked: it's up, at its harness's sign-in screen.
+	ReasonSignIn Reason = "sign_in"
 	// unknown, for an agent on another host (§7): the link to its host is
 	// down, or up but that host doesn't share the agent with this one.
 	ReasonLinkDown  Reason = "link_down"
@@ -52,7 +55,9 @@ const (
 
 // StartFailed reports whether r is a failed start's: the agent is shown
 // as error but nothing runs it, as if stopped.
-func (r Reason) StartFailed() bool { return r == ReasonStartFailed || r == ReasonNoDiskSpace }
+func (r Reason) StartFailed() bool {
+	return r == ReasonStartFailed || r == ReasonNoDiskSpace || r == ReasonNoLogin
+}
 
 // Signal is one input to a Machine. Every signal carries the host time it
 // was received (guest clocks drift, so the host timestamps).

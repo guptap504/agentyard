@@ -25,6 +25,7 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/rexhome"
+	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -61,6 +62,7 @@ const (
 	MethodMachine    = "machine"     // MachineParams → MachineInfo (a Describer daemon only)
 	MethodModels     = "models"      // ModelsParams → ModelsResult (a ModelLister daemon only)
 	MethodRepoSpec   = "repo_spec"   // AgentParams → spec.RepoReview (a RepoAsker daemon only)
+	MethodSignIn     = "signin"      // SignInParams → SignInResult (a SignInner daemon only)
 	MethodRepoAnswer = "repo_answer" // RepoAnswerParams → spec.RepoReview (a RepoAsker daemon only)
 	MethodTabs       = "tabs"        // TabsParams → wire.TabsResult (read) or wire.Tab (open, close) (a Tabber daemon only)
 )
@@ -457,6 +459,63 @@ type RepoAsker interface {
 	RepoAnswer(ctx context.Context, p RepoAnswerParams) (spec.RepoReview, error)
 }
 
+// SignInner is a daemon that says what's wrong with the login an agent
+// would start with, and runs its harness's own sign-in for the user.
+type SignInner interface {
+	SignIn(ctx context.Context, p SignInParams) (SignInResult, error)
+}
+
+// SignInParams.Action.
+const (
+	SignInLook    = "look"    // what's wrong, and the sign-in that runs now
+	SignInInstall = "install" // its harness's program, if it's missing
+	SignInStart   = "start"   // run it, or join the one that runs
+	SignInStatus  = "status"  // follow it: one nobody follows is ended after a while
+	SignInEnd     = "end"     // end it
+)
+
+// SignInParams names the agent the login is for, or a harness by itself,
+// on Host (empty: this machine). Pick is the choice of signin.Need.Pick.
+type SignInParams struct {
+	Action  string `json:"action"`
+	Agent   string `json:"agent,omitempty"`
+	Harness string `json:"harness,omitempty"`
+	Host    string `json:"host,omitempty"`
+	Pick    string `json:"pick,omitempty"`
+	// Remote: the user is at another machine, so no browser of this one
+	// helps them. The daemon asked sets it for a request over the link.
+	Remote bool `json:"remote,omitempty"`
+}
+
+// SignInResult is what's wrong with the login (Need nil: nothing), and the
+// sign-in under way (Run nil: none).
+type SignInResult struct {
+	Need *signin.Need `json:"need,omitempty"`
+	Run  *SignInRun   `json:"run,omitempty"`
+}
+
+// SignInRun is a harness's sign-in in a terminal: a session of its own on
+// the machine's Rex server. Never anything of the login.
+type SignInRun struct {
+	Harness string `json:"harness"`
+	Label   string `json:"label"`
+	Host    string `json:"host,omitempty"` // the machine it runs on ("": the one asked)
+	Command string `json:"command"`
+	Then    string `json:"then,omitempty"`
+
+	RexServer string `json:"rex_server,omitempty"`
+	Session   string `json:"session"`
+	SessionID string `json:"session_id"`
+	Window    string `json:"window"`
+
+	// Exited: it's over. Found is the login that's there now, in words;
+	// without it the program ended (with Code) and left none.
+	Exited  bool      `json:"exited,omitempty"`
+	Code    int       `json:"code,omitempty"`
+	Found   string    `json:"found,omitempty"`
+	EndedAt time.Time `json:"ended_at,omitzero"`
+}
+
 // RepoAnswerParams is your answer to what an agent's repo spec asks for:
 // Shown is what you were shown of it (spec.AskIDs). If the file asks for
 // anything else by now nothing changes, and the result says Changed.
@@ -771,6 +830,17 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 			return nil, err
 		}
 		return de.Machine(ctx, p)
+	case MethodSignIn:
+		si, ok := d.(SignInner)
+		if !ok {
+			return nil, fmt.Errorf("unknown method %s", m.Method)
+		}
+		var p SignInParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		p.Remote = false
+		return si.SignIn(ctx, p)
 	case MethodRepoSpec, MethodRepoAnswer:
 		ra, ok := d.(RepoAsker)
 		if !ok {
@@ -1075,6 +1145,14 @@ func (c *Client) Open(ctx context.Context, agent string) (OpenResult, error) {
 func (c *Client) OpenRunning(ctx context.Context, agent string) (OpenResult, error) {
 	var r OpenResult
 	err := c.call(ctx, MethodOpen, AgentParams{Agent: agent, Running: true}, &r)
+	return r, err
+}
+
+// SignIn looks at, starts, follows or ends a harness's sign-in. An older
+// daemon says "unknown method signin".
+func (c *Client) SignIn(ctx context.Context, p SignInParams) (SignInResult, error) {
+	var r SignInResult
+	err := c.call(ctx, MethodSignIn, p, &r)
 	return r, err
 }
 

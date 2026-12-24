@@ -335,6 +335,21 @@ func (b *uiBackend) RepoAnswer(ctx context.Context, agent string, allow bool, sh
 	return r, err
 }
 
+func (b *uiBackend) SignIn(ctx context.Context, p control.SignInParams) (control.SignInResult, error) {
+	_, src, err := b.lc(ctx)
+	if err != nil {
+		return control.SignInResult{}, err
+	}
+	return signInOf(ctx, src, p)
+}
+
+func (b *uiBackend) OwnLogin(agent, harness string) error {
+	if host, name, ok := b.remoteEntry(agent); ok {
+		return b.manage(context.Background(), host, manageOwnLogin, ownLoginParams{Agent: name, Harness: harness}, nil)
+	}
+	return config.SetAuth(b.meshFile(), b.env.UserHome, agent, harness, config.HarnessAuth{Mode: spec.AuthLogin})
+}
+
 func (b *uiBackend) Stop(ctx context.Context, agent string) error {
 	if _, err := b.env.Dial(ctx, b.env.dir()); errors.Is(err, registry.ErrNoDaemon) && daemon.AllStopped(b.env.dir()) {
 		return nil // agentyard down stopped it: no daemon starts for this

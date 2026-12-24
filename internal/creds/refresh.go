@@ -35,6 +35,7 @@ type Status struct {
 	// Kind and From are what the projected login is and where on the
 	// host it was found (Meta.Kind, Meta.From).
 	Kind, From string
+	item       bool // it's in a Keychain item (Meta.Item)
 	// Account is the account this status is of, for a harness with one
 	// host login per account ("": its one login, or several accounts'
 	// combined: the earliest expiry, stale if any is).
@@ -92,7 +93,13 @@ func (r *Refresher) margin() time.Duration {
 // was written since it was projected, or is gone: the host harness
 // refreshed it, or the user signed in again, maybe to another account, or
 // out (which ends the old token whatever its expiry says).
-func signedInAgain(st Store, m Meta) bool {
+func signedInAgain(ctx context.Context, st Store, m Meta) bool {
+	if m.Via == "" && m.Item != "" {
+		at, there, err := itemWritten(ctx, m.Item)
+		ours, oerr := os.Stat(st.Token)
+		// Its time has whole seconds.
+		return err == nil && oerr == nil && (!there || !at.Before(ours.ModTime().Truncate(time.Second)))
+	}
 	if m.Via != "" || !filepath.IsAbs(m.From) {
 		return false // another machine's, or not a file: looking may ask the user
 	}
@@ -115,7 +122,7 @@ func (r *Refresher) Next(st Status, err error) time.Duration {
 		return 5 * time.Minute
 	}
 	wait := max(st.Expires.Sub(r.now())-r.margin(), time.Minute)
-	if st.Via == "" && filepath.IsAbs(st.From) {
+	if st.Via == "" && (filepath.IsAbs(st.From) || st.item) {
 		wait = min(wait, fileLoginEvery)
 	}
 	return wait
@@ -133,8 +140,8 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	st := Status{Expires: cur.Expires(), LoginEnds: cur.LoginEnds(), Via: cur.Via, Kind: cur.Kind, From: cur.From}
-	again := ok && signedInAgain(r.store(), cur)
+	st := Status{Expires: cur.Expires(), LoginEnds: cur.LoginEnds(), Via: cur.Via, Kind: cur.Kind, From: cur.From, item: cur.Item != ""}
+	again := ok && signedInAgain(ctx, r.store(), cur)
 	if !ok || again || cur.ExpiresAt == 0 || cur.Expires().Sub(now) < r.margin() {
 		l, err := r.Source.Login(ctx)
 		if err != nil && again && !errors.Is(err, ErrNoLogin) && cur.Expires().Sub(now) >= r.margin() {
@@ -151,7 +158,7 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 			if err != nil {
 				return st, err
 			}
-			st = Status{Expires: m.Expires(), LoginEnds: m.LoginEnds(), Refreshed: true, Via: m.Via, Kind: m.Kind, From: m.From}
+			st = Status{Expires: m.Expires(), LoginEnds: m.LoginEnds(), Refreshed: true, Via: m.Via, Kind: m.Kind, From: m.From, item: m.Item != ""}
 		}
 		st.Stale = !st.Expires.IsZero() && st.Expires.Sub(now) < r.margin()
 	}

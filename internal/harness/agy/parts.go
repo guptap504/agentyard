@@ -55,6 +55,9 @@ func (Adapter) Auth() harness.Auth {
 		SwapHosts: append([]string{APIKeyHost}, ReuseHosts...),
 		Pick:      AuthMode,
 		Host: &harness.HostLogin{
+			SignIn:     signIn,
+			InAgent:    inAgent,
+			Own:        ownLogin,
 			RefreshFor: []string{harness.AuthReuse},
 			Token:      TokenFile,
 			Keychain:   harness.Keychain{Service: KeychainService, Account: KeychainAccount},
@@ -74,7 +77,6 @@ func (Adapter) Auth() harness.Auth {
 				NoSource:       "%w: no agy source configured",
 				KeychainHint:   " (log in with agy on the host)",
 				Login:          "login mode: nothing projected; log in once in the agent's pane (agy shows its sign-in screen), and the login is kept in its state dir",
-				NoHostLogin:    "no agy login to reuse here (%s): agy shows its sign-in screen in its window; sign in once there",
 				Notice:         "the host agy login expires at %s and nothing has refreshed it: run agy on the host once, or set an api_key for always-on agy agents",
 			},
 			Detail: map[string]any{"harness": Name},

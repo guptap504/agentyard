@@ -32,11 +32,18 @@ const (
 	manageRemove       = "remove"        // agentParams → {}
 	manageSettings     = "settings"      // agentParams → ui.Settings
 	manageSaveSettings = "save_settings" // saveParams → {}
+	manageOwnLogin     = "own_login"     // ownLoginParams → {}
 )
 
 type saveParams struct {
 	Agent    string      `json:"agent"`
 	Settings ui.Settings `json:"settings"`
+}
+
+// ownLoginParams has Agent sign in to Harness itself, for it alone.
+type ownLoginParams struct {
+	Agent   string `json:"agent"`
+	Harness string `json:"harness"`
 }
 
 type pathParams struct {
@@ -150,6 +157,15 @@ func (m *manager) handle(ctx context.Context, method string, params json.RawMess
 			return nil, err
 		}
 		return struct{}{}, m.b.SaveSettings(p.Agent, p.Settings)
+	case manageOwnLogin:
+		var p ownLoginParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := m.ownAgent(p.Agent); err != nil {
+			return nil, err
+		}
+		return struct{}{}, m.b.OwnLogin(p.Agent, p.Harness)
 	}
 	return nil, fmt.Errorf("unknown request %q (this machine's agentyard may be older: update it in Machines)", method)
 }

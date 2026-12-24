@@ -98,6 +98,8 @@ type agent struct {
 	sessionAt  time.Time
 
 	retryAfter time.Time  // after a failed start, don't try again before this
+	atSignIn   bool       // what was started begins at its harness's sign-in screen (Config.AtSignIn)
+	ownLogin   bool       // registry.Live.OwnLogin (SetOwnLogin)
 	startFail  *startFail // why the last start failed (startfail.go); nil after a success
 	pumping    bool
 	again      bool

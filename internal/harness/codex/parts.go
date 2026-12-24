@@ -55,6 +55,9 @@ func (Adapter) Auth() harness.Auth {
 		SwapHosts: []string{ChatGPTHost, APIHost},
 		Pick:      AuthMode,
 		Host: &harness.HostLogin{
+			SignIn:     signIn,
+			InAgent:    inAgent,
+			Own:        ownLogin,
 			RefreshFor: []string{harness.AuthReuse},
 			Token:      TokenFile,
 			File:       LoginFile,
@@ -72,7 +75,6 @@ func (Adapter) Auth() harness.Auth {
 				NoSource:       "%w: no Codex login source configured",
 				FileHint:       " (sign in with codex on this machine once)",
 				Login:          "login mode: nothing projected; sign in once in the agent's pane (Codex shows its sign-in screen; choose the device code in a sandbox), and the login is kept in its state dir",
-				NoHostLogin:    "no Codex login to reuse here (%s): Codex shows its sign-in screen in its window; sign in once there",
 				Notice:         "the host Codex login expires at %s and nothing has refreshed it: run codex on the host once, or set an api_key for always-on Codex agents",
 			},
 			Detail: map[string]any{"harness": Name},

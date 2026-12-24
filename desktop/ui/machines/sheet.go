@@ -57,6 +57,7 @@ func (f *feature) sheet() {
 // the end of adding one.
 func (f *feature) machine(m *forms.Machine) {
 	ui.Column().Style(kit.Wide, s.Gap(24)).Children(func() {
+		m.Stale()
 		kit.Section(icon.Isolation, "Isolation", "What an agent there can run in, the strongest first. Each agent's settings choose one; Automatic takes the best there is.", func() {
 			ui.Dynamic(func() {
 				v := m.Get()

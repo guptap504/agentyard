@@ -596,7 +596,7 @@ func (f *Form) advancedTab() {
 	})
 	ui.Show(f.hasTools.Get, func() {
 		kit.Section(icon.Layers, "Toolchains", "What its sandbox gets, on top of git, curl, make and a C compiler. Saving another choice re-plans its tool layers and setup; its template rebuilds at the next start.", func() {
-			f.ToolchainPicker("Only in a sandbox.", nil)
+			f.ToolchainPicker("Only in a sandbox.", nil, nil)
 			ui.Show(func() bool { return len(f.layers.Get()) > 0 }, func() {
 				kit.Field{Label: "Layers", Icon: icon.Layers, Hint: "Shared and read-only: filled once, used by every agent that lists them."}.Show(func() {
 					ui.Row().Style(kit.Row, s.Wrap(true), s.Gap(4), s.Padding(4, 0, 0, 0)).Children(func() {
@@ -620,9 +620,10 @@ var toolchainDetail = map[string]string{
 
 // ToolchainPicker chooses Toolchains, and Python's environment. off says why
 // they don't apply with no isolation; found, unless nil, is what the folder's
-// files call for, by key with the file that says so. A new agent's form shows
+// files call for, by key with the file that says so, and unread why they
+// couldn't be read. A new agent's form shows
 // it with the folder.
-func (f *Form) ToolchainPicker(off string, found func() map[string]string) {
+func (f *Form) ToolchainPicker(off string, found func() map[string]string, unread func() string) {
 	kit.Field{Label: "Toolchains", Icon: icon.PackageSearch, Why: f.only(off)}.Show(func() {
 		ui.Box().Role(ui.RoleGroup).Label("Toolchains").Style(threeColumns).Children(func() {
 			for _, t := range detect.Toolchains {
@@ -634,6 +635,13 @@ func (f *Form) ToolchainPicker(off string, found func() map[string]string) {
 				})
 			}
 		})
+		if unread != nil {
+			ui.Dynamic(func() {
+				if e := unread(); e != "" {
+					ui.Text("What the folder's files call for couldn't be read, so choose here: "+e).Style(s.FontSize(12), s.TextColor(kit.Amber)).Selectable()
+				}
+			})
+		}
 	})
 	ui.Show(func() bool { return slices.Contains(f.Toolchains.Get(), "python") }, func() {
 		kit.Field{Label: "Python", Icon: icon.Boxes, Why: f.only(off), Hint: "Where its Python comes from. Changing it swaps its layers."}.Show(func() {

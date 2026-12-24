@@ -465,7 +465,7 @@ func (p *project) lead() {
 				kit.PickChips(p.peers, "Peers", p.others)
 			})
 		})
-		p.form.ToolchainPicker("With no isolation it uses its machine's own tools: there's no template to give them to.", p.found.Value.Get)
+		p.form.ToolchainPicker("With no isolation it uses its machine's own tools: there's no template to give them to.", p.found.Value.Get, p.found.Err.Get)
 	})
 }
 

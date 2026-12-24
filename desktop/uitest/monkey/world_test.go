@@ -189,6 +189,25 @@ var meshes = map[string]func() *coretest.Mesh{
 		m.SetupNeeded, m.Snap.Daemon, m.Snap.Cards = true, nil, nil
 		return m
 	},
+	"updated": func() *coretest.Mesh { // the next version's daemon runs: open puts its command in place
+		m := coretest.Sample()
+		d := *m.Snap.Daemon
+		d.Build = nextBuild
+		m.Snap.Daemon = &d
+		return m
+	},
+	"steps": func() *coretest.Mesh { // an administrator's step would isolate agents here
+		m := coretest.Sample()
+		here := m.Machines[""]
+		here.Default = "none"
+		here.Sandboxes = []aui.Sandbox{
+			{ID: "vm", Label: "smolvm microVM", Why: "you can't use /dev/kvm yet", Upgrade: &aui.Upgrade{Command: "sudo usermod -aG kvm $USER", Gives: "microVMs", Relogin: true}},
+			{ID: "gvisor", Label: "gVisor", Why: "it isn't installed", Upgrade: &aui.Upgrade{Command: "sudo install-runsc"}},
+			{ID: "none", Label: "No isolation", Available: true},
+		}
+		m.Machines[""] = here
+		return m
+	},
 	"paused": func() *coretest.Mesh {
 		m := coretest.Sample()
 		m.Snap.Paused = &control.PauseInfo{All: true}

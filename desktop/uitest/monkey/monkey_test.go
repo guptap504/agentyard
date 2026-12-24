@@ -2,6 +2,8 @@ package monkey
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -108,7 +110,7 @@ func open(s Start, dir string) *world {
 	}
 	r := rand.New(rand.NewPCG(s.Seed, 2))
 	leave(dir, s.Lost, r)
-	w.Rig = uitest.New(w.t, uitest.Options{CatchBugs: s.Bugs, Features: w.buggy, Mesh: meshes[s.Mesh](), Width: s.Width, Height: s.Height, Keys: keyMap(s.Mac), TitleBar: bar, NoWebView: s.NoWeb, StateDir: dir, Empty: true,
+	w.Rig = uitest.New(w.t, uitest.Options{CatchBugs: s.Bugs, Features: w.buggy, Mesh: meshes[s.Mesh](), Width: s.Width, Height: s.Height, Keys: keyMap(s.Mac), TitleBar: bar, NoWebView: s.NoWeb, StateDir: dir, Empty: true, CLIPath: nextCommand(s.Mesh, dir),
 		Before: func(r2 *uitest.Rig) {
 			r2.Daemon.Gate = w.g.wait
 			f := r2.Sys
@@ -132,8 +134,30 @@ func open(s Start, dir string) *world {
 		}})
 	w.answer.Store(9) // cancel
 	w.SetDark(s.Dark)
+	if s.Mesh == "updated" {
+		w.Sys.InstallUpdate()
+	}
 	return w
 }
+
+// nextCommand is the agentyard command an update put in place, for the mesh
+// that has one, and nextBuild its build.
+func nextCommand(mesh, dir string) string {
+	if mesh != "updated" {
+		return ""
+	}
+	p := filepath.Join(dir, "agentyard-next")
+	_ = os.MkdirAll(dir, 0o700)
+	_ = os.WriteFile(p, []byte(nextText), 0o600)
+	return p
+}
+
+const nextText = "the next version"
+
+var nextBuild = func() string {
+	h := sha256.Sum256([]byte(nextText))
+	return hex.EncodeToString(h[:])[:12]
+}()
 
 func selectAll() (ui.Modifiers, ui.Key) {
 	if runtime.GOOS == "darwin" {

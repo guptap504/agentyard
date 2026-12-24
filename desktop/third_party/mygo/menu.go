@@ -9,6 +9,7 @@ import (
 	"sync"
 	"weak"
 
+	"github.com/egoist/mygo/internal/caught"
 	"github.com/egoist/mygo/internal/platform"
 )
 
@@ -685,7 +686,7 @@ func menuItemClicked(uid int, win *Window) {
 		if win != nil {
 			win = win.top()
 		}
-		it.Click(it, win)
+		caught.Do(func() { it.Click(it, win) }) // (agentyard)
 	}
 }
 

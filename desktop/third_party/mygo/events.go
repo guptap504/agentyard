@@ -2,6 +2,8 @@ package mygo
 
 import (
 	"sync"
+
+	"github.com/egoist/mygo/internal/caught"
 )
 
 // Preventable is embedded in events whose default action listeners can
@@ -150,13 +152,13 @@ func (l *listeners[F]) clear() {
 // fire calls listeners of an event without arguments.
 func fire(l *listeners[func()]) {
 	for _, fn := range l.snapshot() {
-		fn()
+		caught.Do(fn) // (agentyard)
 	}
 }
 
 // fire1 calls listeners of an event with one argument.
 func fire1[A any](l *listeners[func(A)], a A) {
 	for _, fn := range l.snapshot() {
-		fn(a)
+		caught.Do(func() { fn(a) }) // (agentyard)
 	}
 }

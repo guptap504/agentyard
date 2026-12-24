@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/crash"
 )
 
 // Typing reports what you type into an agent's own window to the daemon
@@ -34,7 +36,7 @@ func NewTyping(report func(ended bool), every time.Duration) *Typing {
 		every = 250 * time.Millisecond
 	}
 	t := &Typing{report: report, every: every, wake: make(chan struct{}, 1), done: make(chan struct{})}
-	go t.run()
+	crash.Go(t.run)
 	return t
 }
 

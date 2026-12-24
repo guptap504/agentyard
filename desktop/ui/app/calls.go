@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/crash"
 )
 
 // Every call to core that may take time runs off the main thread, through
@@ -19,7 +20,8 @@ import (
 func Go[T any](a *App, work func() (T, error), done func(T, error)) {
 	a.pending.Add(1)
 	go func() {
-		v, err := work()
+		var v T
+		err := crash.Do(func() (err error) { v, err = work(); return err })
 		a.Post(func() {
 			done(v, err)
 		})

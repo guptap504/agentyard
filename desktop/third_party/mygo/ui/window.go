@@ -131,9 +131,11 @@ func (v *Content) AttachContent(conn *surface.Conn) {
 	h.e = e
 	conn.Event = h.event
 	conn.ThemeChanged = func() {
-		h.uiFont()
-		h.preferences()
-		e.systemTheme()
+		e.guard(func() { // (agentyard)
+			h.uiFont()
+			h.preferences()
+			e.systemTheme()
+		})
 	}
 	conn.Changed = func() {
 		h.direction()
@@ -141,16 +143,16 @@ func (v *Content) AttachContent(conn *surface.Conn) {
 	}
 	conn.Handle = e.handle
 	conn.LocaleChanged = func() {
-		e.setLanguage(h.locale())
+		e.guard(func() { e.setLanguage(h.locale()) }) // (agentyard)
 		if fn := e.localeChanged; fn != nil {
 			e.handle(fn)
 		}
 		if fn := e.regionChanged; fn != nil {
-			fn()
+			e.guard(fn) // (agentyard)
 		}
 		h.direction()
 	}
-	conn.ActiveChanged = h.activeChanged
+	conn.ActiveChanged = func() { e.guard(h.activeChanged) } // (agentyard)
 	conn.Capture = h.capture
 	conn.Detach = h.detach
 	if enableAccessibility != nil {
@@ -702,7 +704,11 @@ func (h *windowHost) event(ev platform.SurfaceEvent) bool {
 			h.requestFrame()
 		}
 	}
-	took := e.event(ev)
+	took := false
+	if !e.guard(func() { took = e.event(ev) }) { // (agentyard)
+		// What it was in the middle of ends with it: a press, a drag.
+		e.guard(func() { e.handle(e.endPress) })
+	}
 	return took
 }
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/buildid"
+	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/update"
 )
 
@@ -86,8 +87,8 @@ func (c *Core) updateStart() {
 	c.readUpdater()
 	c.emit(UpdateChanged{c.Update()}) // whatever readUpdater found
 	offChange := c.sys.OnUpdateChange(c.readUpdater)
-	offInstalled := c.sys.OnUpdateInstalled(func() { go c.updateInstalled() })
-	context.AfterFunc(c.ctx, func() { offChange(); offInstalled() })
+	offInstalled := c.sys.OnUpdateInstalled(func() { crash.Go(c.updateInstalled) })
+	context.AfterFunc(c.ctx, func() { crash.Run(offChange); crash.Run(offInstalled) })
 }
 
 func (c *Core) readUpdater() {

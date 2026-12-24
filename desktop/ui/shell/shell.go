@@ -5,9 +5,11 @@ package shell
 
 import (
 	"slices"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/bugs"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
@@ -53,11 +55,23 @@ func (sh *Shell) Close() {
 	sh.a.Term.Set(nil)
 }
 
-// View is the window's content.
+// View is the window's content. Each part of it that a feature draws, or that
+// has much in it, breaks alone (app.Part).
 func (sh *Shell) View() {
 	a, c := sh.a, ui.Current()
 	a.Attach(c)
 	ui.OnCleanup(func() { a.Attach(nil) })
+	a.Whole(sh.window)
+	a.Part("The messages in the corner", app.RoomCorner, func() {
+		kit.Toaster(func(id string) (string, func()) {
+			x := a.SecondOf(id)
+			return x.Label, x.Run
+		})
+	})
+}
+
+func (sh *Shell) window() {
+	a, c := sh.a, ui.Current()
 	c.SetThemes(kit.Light, kit.Dark)
 	dark := func() bool { return c.Theme().Dark }
 	ui.Watch(dark, func(on, _ bool) { a.Dark.Set(on) })
@@ -76,20 +90,26 @@ func (sh *Shell) View() {
 	})
 	bar := c.TitleBar()
 	ui.Row().Style(kit.Fill, s.Align(s.Stretch)).Children(func() {
-		sh.sidebar(bar)
+		a.Part("The sidebar", app.RoomSection, func() { sh.sidebar(bar) })
 		ui.Column().Style(kit.Grow, s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
-			sh.header(bar)
-			sh.main()
+			a.Part("The window's header", app.RoomLine, func() { sh.header(bar) })
+			a.Part("The view", app.RoomFill, sh.main)
 		})
 	})
 	sh.sidebarToggle(bar)
 
 	for _, f := range a.Features {
 		if f.Overlay != nil {
-			f.Overlay()
+			a.Overlay(f.Name, f.Overlay, a.Requests(f.Name)...)
 		}
 	}
-	sh.palette()
+	a.Overlay("palette", sh.palette, app.Asked(a.Palette))
+	a.Overlay("switcher", sh.switcher, app.Asked(a.Switcher))
+}
+
+// switcher is every agent and window, over the window.
+func (sh *Shell) switcher() {
+	a := sh.a
 	pick := switcher.Pick(switcher.Options{
 		Mesh: a.Snap.Get, Windows: func(agent string) []windowT { return a.Tabs(agent).Windows },
 		Here: func() string { return a.View.Get().Agent }, Choose: a.Go,
@@ -97,10 +117,6 @@ func (sh *Shell) View() {
 	})
 	pick.Key = sh.pickKey
 	pick.Dialog(a.Switcher)
-	kit.Toaster(func(id string) (string, func()) {
-		x := a.SecondOf(id)
-		return x.Label, x.Run
-	})
 }
 
 // main is what's under the header: the tabs made, of which the one on
@@ -151,28 +167,30 @@ func (sh *Shell) main() {
 	ui.Watch(shown, func(t, _ tab) { focus(t) })
 	focus(ui.Untrack(shown))
 
-	agent := func(show func(app.Feature) func(string)) {
+	agent := func(room app.Room, show func(app.Feature) func(string)) {
 		ui.DynamicOn(func() string { return a.View.Get().Agent }, func(name string) {
 			for _, f := range a.Features {
 				if fn := show(f); fn != nil && name != "" {
-					fn(name)
+					a.Part(bugs.Part(f.Name), room, func() { fn(name) })
 				}
 			}
 		})
 	}
-	agent(func(f app.Feature) func(string) { return f.AgentStrip })
+	agent(app.RoomLine, func(f app.Feature) func(string) { return f.AgentStrip })
 	ui.ZStack().Style(s.Grow(1), kit.Wide, s.MinHeight(0)).Children(func() {
 		ui.For(sh.live, func(t tab) tab { return t }, func(t tab) {
 			ui.Column().Style(kit.Fill).Hidden(func() bool { return shown() != t }).Children(func() {
 				if t.pane != "" {
 					if p := a.PaneOf(t.pane); p != nil {
-						p.View(t.agent)
+						a.Part("The "+strings.ToLower(p.Title), app.RoomFill, func() { p.View(t.agent) })
 					}
 					return
 				}
-				if term := sh.terms[t]; term != nil {
-					term.View()
-				}
+				a.Part("The terminal", app.RoomFill, func() {
+					if term := sh.terms[t]; term != nil {
+						term.View()
+					}
+				})
 			})
 		})
 		// The agent's page, or another view.
@@ -180,15 +198,15 @@ func (sh *Shell) main() {
 			ui.DynamicOn(a.View.Get, func(v app.View) {
 				for _, f := range a.Features {
 					if v.Kind == app.Agent && f.AgentPage != nil {
-						f.AgentPage(v.Agent)
+						a.Part("The agent's page", app.RoomFill, func() { f.AgentPage(v.Agent) })
 					} else if sc, ok := f.Screens[v.Kind]; ok && v.Kind != app.Agent {
-						sc.Body()
+						a.Part(bugs.Part(f.Name), app.RoomFill, sc.Body)
 					}
 				}
 			})
 		})
 		ui.Show(func() bool { t := shown(); return t.id != "" && t.pane == "" }, func() {
-			agent(func(f app.Feature) func(string) { return f.AgentOver })
+			agent(app.RoomCorner, func(f app.Feature) func(string) { return f.AgentOver })
 		})
 	})
 }

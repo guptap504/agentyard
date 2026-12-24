@@ -46,6 +46,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/rexattach"
 )
 
@@ -207,7 +208,11 @@ func New(o Options) (*Terminal, error) {
 	t.term = term
 	ctx, cancel := context.WithCancel(context.Background())
 	t.cancel = cancel
-	go t.run(ctx)
+	go func() {
+		if !crash.Run(func() { t.run(ctx) }) {
+			t.setState(Ended, "agentyard hit a bug")
+		}
+	}()
 	return t, nil
 }
 

@@ -152,6 +152,7 @@ func (l *launcher) view() {
 		}
 		return s.Background(kit.Popover)
 	}))
+	ui.Shortcut(0, ui.KeyEscape, func() { l.panel.Hide() }) // with nothing in it that has the keyboard
 	ui.Show(l.open, func() {
 		q := ui.NewSignal("")
 		ui.Column().Style(kit.Fill, s.Padding(8), s.Gap(4), s.FontSize(14)).OnKey(func(e ui.KeyEvent) bool {
@@ -165,16 +166,21 @@ func (l *launcher) view() {
 			}
 			return true
 		}).Children(func() {
-			switcher.Pick(switcher.Options{
-				Mesh:    a.Snap.Get,
-				Windows: func(agent string) []core.Window { return a.Tabs(agent).Windows },
-				// The panel first: the app the user was in has the keyboard
-				// back before the main window takes it.
-				Choose: func(t app.Target) { l.panel.Hide(); a.Go(t) },
-				Footer: func() { ui.Text("esc close") },
-			}).Show(q)
+			a.Part("The launcher", app.RoomFill, func() { l.pick(q) })
 		})
 	})
+}
+
+func (l *launcher) pick(q *ui.Signal[string]) {
+	a := l.a
+	switcher.Pick(switcher.Options{
+		Mesh:    a.Snap.Get,
+		Windows: func(agent string) []core.Window { return a.Tabs(agent).Windows },
+		// The panel first: the app the user was in has the keyboard back
+		// before the main window takes it.
+		Choose: func(t app.Target) { l.panel.Hide(); a.Go(t) },
+		Footer: func() { ui.Text("esc close") },
+	}).Show(q)
 }
 
 // label writes an accelerator as menus do: ⌥⇧Space.

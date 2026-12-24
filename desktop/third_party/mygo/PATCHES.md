@@ -23,6 +23,7 @@
 | `QuitEvent.Relaunching` | "Relaunch Now" after an update, held back to ask about unsaved files, then only quit | `events.go`, `app.go` | MyGo says so |
 | A program that runs in the previous version (Windows) | An `agentyard.exe` from before the last update refused the next one | `updater_rollback.go` | an update installs while one runs in `.mygo-previous` |
 | Resizing mid-slide | A window resized while the sidebar slid left what's beside it where the slide had been, over the sidebar | `ui/layout.go` | `TestSidebarSlidesThroughAResize` passes without it |
+| Tooltips under a dialog | The tooltip of what the pointer rested on came up as a palette opened over it by its keys, over the palette | `ui/tooltip.go` | `TestTooltipUnderThePalette` passes without it |
 | `Boxes`, `PressAt`, `MenuPaths` | The monkey (`desktop/uitest/monkey`) presses everything there is, and checks what covers or cuts what | `ui/tester_agentyard.go`, a new file | MyGo's tester tells as much |
 
 `agentyard_test.go`, `cmd/mygo/agentyard_test.go`, `internal/update/agentyard_test.go`,`plugins/terminal/agentyard_test.go` and `internal/library/library_test.go` test them; the kitty cases are in `desktop/term/kitty`.

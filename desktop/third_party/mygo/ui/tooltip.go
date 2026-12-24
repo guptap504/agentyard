@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/internal/text"
@@ -401,6 +402,20 @@ func (t *tipState) update() {
 	var focus nodeID
 	if ok, k := t.tipped(e.focused, true); ok && e.focusVisible && e.n(e.focused).flags&flagDisabled == 0 {
 		focus, focusLink = e.focused, k
+	}
+	// What a dialog that opened covers has no tip, though the pointer rests
+	// there still: it would show over the dialog.
+	// (agentyard)
+	if i := e.topModal(); i >= 0 {
+		over := func(id nodeID) bool {
+			return slices.ContainsFunc(e.layers[i:], func(l *layer) bool { return e.within(id, l.root) })
+		}
+		if hover != 0 && !over(hover) {
+			hover, hoverLink = 0, -1
+		}
+		if focus != 0 && !over(focus) {
+			focus, focusLink = 0, -1
+		}
 	}
 	if hover != t.hover {
 		t.hover, t.hoverSince = hover, now

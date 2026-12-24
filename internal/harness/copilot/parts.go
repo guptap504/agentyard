@@ -98,8 +98,9 @@ func (Adapter) Auth() harness.Auth {
 		Modes:     []string{harness.AuthReuse, harness.AuthAPIKey, harness.AuthLogin},
 		SwapHosts: append(append([]string{}, APIHosts...), AnswerHost),
 		Pick:      AuthMode,
-		Answers:   []harness.Answer{{Host: AnswerHost, Path: "/copilot_internal", Serve: ServeInternal}},
-		Endpoint:  checkEndpoint,
+		// Copilot's paths of GitHub's API, passed through (ServeGitHub).
+		Answers:  answers(),
+		Endpoint: checkEndpoint,
 		Host: &harness.HostLogin{
 			Token:    TokenFile,
 			Keychain: harness.Keychain{Service: KeychainService},
@@ -478,4 +479,13 @@ func parseMCP(b []byte) ([]harness.MCPServer, error) { return harness.ParseMCPSe
 
 func (Adapter) UI() harness.UI {
 	return harness.UI{SandboxLogin: true, ProjectSettings: ".github/copilot/settings.json"}
+}
+
+// answers passes AnswerHost's Copilot paths through to GitHub.
+func answers() []harness.Answer {
+	var out []harness.Answer
+	for _, p := range Paths {
+		out = append(out, harness.Answer{Host: AnswerHost, Path: p, Serve: ServeGitHub})
+	}
+	return out
 }

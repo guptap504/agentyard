@@ -372,38 +372,63 @@ func TestConfiguredEndpoint(t *testing.T) {
 	}
 }
 
-// ServeInternal makes the agent's copilot_internal request on the host
-// with the real token, and only reads.
-func TestServeInternal(t *testing.T) {
+// ServeGitHub passes the agent's request under Copilot's paths through
+// to GitHub as it is, with the real token in place of the placeholder;
+// only Copilot's paths are routed to it.
+func TestServeGitHub(t *testing.T) {
 	const real = "gho_REALtoken0123456789"
-	var gotAuth, gotPath string
+	var got *http.Request
+	var gotBody string
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth, gotPath = r.Header.Get("Authorization"), r.URL.RequestURI()
+		b, _ := io.ReadAll(r.Body)
+		got, gotBody = r.Clone(context.Background()), string(b)
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"endpoints":{"api":"https://api.individual.githubcopilot.com"},"copilot_plan":"individual","echo":"`+r.Header.Get("Authorization")+`"}`)
+		w.Header().Set("X-Github-Request-Id", "abc")
+		io.WriteString(w, `{"endpoints":{"api":"https://api.individual.githubcopilot.com"},"copilot_plan":"individual"}`)
 	}))
 	defer gh.Close()
 	old := copilot.GitHubURL
 	copilot.GitHubURL = gh.URL
 	defer func() { copilot.GitHubURL = old }()
 
-	req := httptest.NewRequest("GET", "https://api.github.com/copilot_internal/user?x=1", nil)
-	req.Header.Set("Authorization", "Bearer gho_smphplaceholder")
-	w := httptest.NewRecorder()
-	copilot.ServeInternal(w, req, []byte(real), gh.Client())
-	if w.Code != 200 || gotAuth != "Bearer "+real || gotPath != "/copilot_internal/user?x=1" || strings.Contains(w.Body.String(), real) || !strings.Contains(w.Body.String(), "individual") {
-		t.Errorf("%d %q auth %q path %q", w.Code, w.Body, gotAuth, gotPath)
+	for _, method := range []string{"GET", "POST"} {
+		req := httptest.NewRequest(method, "https://"+copilot.AnswerHost+"/copilot/mcp_registry?x=1", strings.NewReader("hi"))
+		req.Header.Set("Authorization", "Bearer gho_smphplaceholder")
+		req.Header.Set("Proxy-Authorization", "Basic c2Vzc2lvbg==")
+		req.Header.Set("X-Custom", "kept")
+		w := httptest.NewRecorder()
+		copilot.ServeGitHub(w, req, []byte(real), gh.Client())
+		if w.Code != 200 || got.Method != method || got.Header.Get("Authorization") != "Bearer "+real || got.URL.RequestURI() != "/copilot/mcp_registry?x=1" ||
+			gotBody != "hi" || got.Header.Get("X-Custom") != "kept" || got.Header.Get("Proxy-Authorization") != "" {
+			t.Errorf("%s: %d auth %q uri %q body %q headers %v", method, w.Code, got.Header.Get("Authorization"), got.URL.RequestURI(), gotBody, got.Header)
+		}
+		if w.Header().Get("X-Github-Request-Id") != "abc" || !strings.Contains(w.Body.String(), "individual") {
+			t.Errorf("%s answer: %v %q", method, w.Header(), w.Body)
+		}
 	}
-	w = httptest.NewRecorder()
-	copilot.ServeInternal(w, httptest.NewRequest("POST", "https://api.github.com/copilot_internal/user", nil), []byte(real), gh.Client())
-	if w.Code != 403 {
-		t.Errorf("a write: %d", w.Code)
+	// "token" stays the scheme Copilot used.
+	req := httptest.NewRequest("GET", "https://"+copilot.AnswerHost+"/copilot_internal/user", nil)
+	req.Header.Set("Authorization", "token gho_smphplaceholder")
+	copilot.ServeGitHub(httptest.NewRecorder(), req, []byte(real), gh.Client())
+	if got.Header.Get("Authorization") != "token "+real {
+		t.Errorf("scheme: %q", got.Header.Get("Authorization"))
+	}
+	// Only Copilot's paths of api.github.com are routed here.
+	var paths []string
+	for _, a := range (copilot.Adapter{}).Auth().Answers {
+		if a.Host != copilot.AnswerHost {
+			t.Errorf("answer for %s", a.Host)
+		}
+		paths = append(paths, a.Path)
+	}
+	if !slices.Equal(paths, []string{"/copilot_internal", "/copilot"}) {
+		t.Errorf("answered paths %q", paths)
 	}
 
 	// Lookup: the account's endpoint and plan.
 	copilot.LookupClient = gh.Client()
 	m, err := copilot.Lookup(context.Background(), real)
-	if err != nil || m.API != "https://api.individual.githubcopilot.com" || m.SubscriptionType != "individual" || gotAuth != "Bearer "+real {
+	if err != nil || m.API != "https://api.individual.githubcopilot.com" || m.SubscriptionType != "individual" || got.Header.Get("Authorization") != "Bearer "+real {
 		t.Errorf("lookup %+v %v", m, err)
 	}
 }

@@ -31,8 +31,9 @@
 // Copilot API hosts alone, and api.github.com never gets it from the
 // agent. Where the daemon's swap proxy carries the agent's traffic (a dev
 // container, gVisor, none) Copilot is pointed at a GitHub host of its own
-// (COPILOT_GH_HOST, which only Copilot reads), whose copilot_internal the
-// proxy answers itself (answers.go), calling GitHub from the host; so the
+// (COPILOT_GH_HOST, which only Copilot reads), whose Copilot paths
+// (copilot_internal/…, copilot/…) the proxy passes through to GitHub
+// from the host with the token (answers.go), and nothing else; so the
 // proxy never intercepts api.github.com, and the agent's own tools (gh,
 // Go programs that ignore SSL_CERT_FILE) reach it untouched. In a VM
 // api.github.com is closed, and Copilot is told its API endpoint instead
@@ -143,8 +144,8 @@ const (
 	// terminates TLS only for Copilot. Copilot then calls api.<GHHost>
 	// where it would call api.github.com (AnswerHost).
 	GHHost = "copilot.agentyard.invalid"
-	// AnswerHost is where that Copilot asks for copilot_internal, and the
-	// proxy answers.
+	// AnswerHost is where that Copilot calls GitHub's API; the proxy
+	// passes its Copilot paths (Paths) through to api.github.com.
 	AnswerHost = "api." + GHHost
 	// GHHostEnv names Copilot's GitHub host (GitHub Enterprise's
 	// setting; Copilot reads it ahead of GH_HOST, and gh never does).
@@ -323,8 +324,8 @@ func vmAuth(in harness.Input, c *harness.Config) {
 }
 
 // proxyAuth: in a dev container or gVisor the daemon's swap proxy swaps
-// the token in on the Copilot API hosts, and answers copilot_internal
-// itself on Copilot's own GitHub host (answers.go); Copilot holds a
+// the token in on the Copilot API hosts, and passes Copilot's paths of
+// its own GitHub host through to GitHub (answers.go); Copilot holds a
 // placeholder. Its own sign-in (login) is GitHub's, as it is.
 func proxyAuth(in harness.Input, c *harness.Config) {
 	cr, ok := proxyCredential(in, c.AuthMode)
@@ -336,7 +337,7 @@ func proxyAuth(in harness.Input, c *harness.Config) {
 	c.Env = append(c.Env, GHHostEnv+"="+GHHost)
 	cr.InEnvFile = true
 	cr.InVM = "a placeholder (" + TokenEnv + "); the daemon's swap proxy swaps in the token on requests to " + strings.Join(APIHosts, ", ") +
-		", and answers copilot_internal itself (Copilot asks " + AnswerHost + " for it, not api.github.com)"
+		", and passes GitHub's Copilot paths through to api.github.com with it (Copilot asks " + AnswerHost + "; nothing else of GitHub's gets the token)"
 	c.Credentials = []harness.Credential{cr}
 }
 
@@ -351,7 +352,7 @@ func hostAuth(in harness.Input, c *harness.Config) {
 		return
 	}
 	cr.InVM = "nothing secret: " + TokenEnv + " is a placeholder the daemon's swap proxy replaces on requests to " + strings.Join(APIHosts, ", ") +
-		"; the proxy answers copilot_internal itself (Copilot asks " + AnswerHost + " for it, so api.github.com is never intercepted)"
+		"; the proxy passes GitHub's Copilot paths through to api.github.com with the token (Copilot asks " + AnswerHost + ", so api.github.com is never intercepted, and nothing else of GitHub's gets the token)"
 	c.Credentials = []harness.Credential{cr}
 	c.Env = append(c.Env, GHHostEnv+"="+GHHost)
 	c.HostUnset = []string{"GH_TOKEN", "GITHUB_TOKEN"}

@@ -1,13 +1,13 @@
 package copilot
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,37 +18,33 @@ import (
 // replaces it).
 var GitHubURL = "https://" + GitHubAPI
 
-// forwardHeaders are the request headers an answer passes on to GitHub.
-var forwardHeaders = []string{"Accept", "User-Agent", "X-Github-Api-Version", "Copilot-Integration-Id", "Editor-Version",
-	"Editor-Plugin-Version", "If-None-Match", "X-Request-Id"}
+// hopHeaders belong to one connection, not the request: a pass-through
+// never forwards them (RFC 9110 §7.6.1), nor the agent's proxy login.
+var hopHeaders = []string{"Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Proxy-Connection",
+	"Te", "Trailer", "Transfer-Encoding", "Upgrade", "Host"}
 
-// answerHeaders are the response headers it passes back.
-var answerHeaders = []string{"Content-Type", "Etag", "Cache-Control", "X-Github-Request-Id", "Retry-After", "X-Ratelimit-Remaining", "X-Ratelimit-Reset"}
+// Paths are GitHub's Copilot paths: the only part of api.github.com a
+// Copilot agent's requests reach with the real token (Answers).
+var Paths = []string{"/copilot_internal", "/copilot"}
 
-// maxAnswer bounds an answer's body (they're small JSON documents).
-const maxAnswer = 4 << 20
-
-// ServeInternal answers a request for copilot_internal/… (the account,
-// its plan's endpoints, its managed settings) that the agent's Copilot
-// made with its placeholder, to AnswerHost: the daemon makes the same
-// request to api.github.com with the real token, on the host, and
-// answers with GitHub's answer. The token never leaves the host but to GitHub, and the
-// agent can ask GitHub nothing else with it: only reads under
-// copilot_internal.
-func ServeInternal(w http.ResponseWriter, r *http.Request, secret []byte, client *http.Client) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		http.Error(w, "agentyard: only reads of copilot_internal are answered", http.StatusForbidden)
-		return
-	}
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, GitHubURL+r.URL.EscapedPath()+query(r), nil)
+// ServeGitHub passes a request the agent's Copilot made, with its
+// placeholder, to AnswerHost under one of Paths on to api.github.com, as
+// it is (any method, its headers and body) but with the real token, and
+// passes GitHub's answer back as it is. The daemon makes it, on the
+// host: the token never reaches the agent, and it reaches GitHub only
+// for Copilot's paths (the proxy routes nothing else here), so it can't
+// push, read a repository or change the account. Which endpoints those
+// paths hold is GitHub's business: agentyard keeps no list of them.
+func ServeGitHub(w http.ResponseWriter, r *http.Request, secret []byte, client *http.Client) {
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, GitHubURL+r.URL.EscapedPath()+query(r), r.Body)
 	if err != nil {
 		http.Error(w, "agentyard: bad request", http.StatusBadRequest)
 		return
 	}
-	for _, h := range forwardHeaders {
-		if v := r.Header.Values(h); len(v) > 0 {
-			req.Header[http.CanonicalHeaderKey(h)] = v
-		}
+	req.ContentLength = r.ContentLength
+	req.Header = r.Header.Clone()
+	for _, h := range hopHeaders {
+		req.Header.Del(h)
 	}
 	scheme := "Bearer"
 	if s, _, ok := strings.Cut(r.Header.Get("Authorization"), " "); ok && strings.EqualFold(s, "token") {
@@ -61,20 +57,27 @@ func ServeInternal(w http.ResponseWriter, r *http.Request, secret []byte, client
 		return
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
-	if err != nil {
-		http.Error(w, "agentyard: GitHub's answer was cut short", http.StatusBadGateway)
-		return
-	}
-	// GitHub never echoes the token, but if it did, it stays here.
-	body = bytes.ReplaceAll(body, secret, []byte("[redacted]"))
-	for _, h := range answerHeaders {
-		if v := res.Header.Values(h); len(v) > 0 {
-			w.Header()[http.CanonicalHeaderKey(h)] = v
+	for k, v := range res.Header {
+		if !slices.ContainsFunc(hopHeaders, func(h string) bool { return strings.EqualFold(h, k) }) {
+			w.Header()[k] = v
 		}
 	}
 	w.WriteHeader(res.StatusCode)
-	w.Write(body)
+	// Streamed, so a long answer (an event stream) flows as GitHub sends it.
+	rc := http.NewResponseController(w)
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := res.Body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			_ = rc.Flush()
+		}
+		if err != nil {
+			return
+		}
+	}
 }
 
 func query(r *http.Request) string {

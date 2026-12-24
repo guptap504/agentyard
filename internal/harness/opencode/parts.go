@@ -221,7 +221,7 @@ func (Adapter) Status() harness.Status {
 			WaitingFor:      "its plugin's start event",
 			FirstRun:        "OpenCode is up but waiting for you: usually a sign-in (/connect) or a dialog, answered once in its window",
 			FirstRunHint:    "agentyard attach %s and finish it there; the agent is ready as soon as OpenCode shows its input box",
-			ResumeHint:      "opencode --session <id> (the agent's own is " + SessionID + "), or /sessions in its window",
+			ResumeHint:      "opencode --session <id>, or /sessions in its window",
 			Asks:            "OpenCode asks before shell commands and edits",
 			NoLoginHint:     "sign in to the model's provider in OpenCode on the host, with a key or an account (opencode auth login; agentyard reuses it), set auth: { opencode: { api_key: keychain:<service> } }, or sign in inside the agent (/connect)",
 			AuthBlocked:     "blocked: OpenCode has no login for its provider yet",

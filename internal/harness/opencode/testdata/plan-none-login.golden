@@ -1,8 +1,8 @@
 home: {Host:/ay/state/web/opencode Guest:/ay/state/web/opencode Env:OPENCODE_CONFIG_DIR=/ay/state/web/opencode/config}
 auth: login ()
 continues: false
-argv: ["/ay/runtime/bin/opencode" "--standalone" "--session" "ses_agentyard" "--prompt" "<envelope>"]
-continue: ["--session" "ses_agentyard"]
+argv: ["/ay/runtime/bin/opencode" "--standalone" "--continue" "--prompt" "<envelope>"]
+continue: ["--continue"]
 keep: ["OPENCODE_CONFIG_DIR" "XDG_DATA_HOME" "XDG_STATE_HOME" "XDG_CACHE_HOME" "OPENCODE_DISABLE_AUTOUPDATE" "OPENCODE_DISABLE_CLAUDE_CODE" "AGENTYARD_OPENCODE_TOKEN" "ANTHROPIC_API_KEY" "OPENAI_API_KEY" "OPENCODE_API_KEY" "XAI_API_KEY" "GOOGLE_GENERATIVE_AI_API_KEY" "OPENROUTER_API_KEY" "GROQ_API_KEY" "MISTRAL_API_KEY" "DEEPSEEK_API_KEY" "TOGETHER_AI_API_KEY" "FIREWORKS_API_KEY" "CEREBRAS_API_KEY" "MOONSHOT_API_KEY" "COHERE_API_KEY" "DEEPINFRA_API_KEY"]
 env: ["AGENTYARD_HARNESS=opencode" "OPENCODE_DISABLE_AUTOUPDATE=1" "OPENCODE_DISABLE_CLAUDE_CODE=1" "OPENCODE_CONFIG_DIR=/ay/state/web/opencode/config" "XDG_DATA_HOME=/ay/state/web/opencode/data" "XDG_STATE_HOME=/ay/state/web/opencode/state" "XDG_CACHE_HOME=/ay/state/web/opencode/cache"]
 egress: []
@@ -80,7 +80,6 @@ egress: []
 
 --- /ay/state/web/opencode/config/plugins/agentyard.js (replace; agentyard's plugin: reports OpenCode's events (13) to agentyard and puts the brief in the session's instructions)
 const HOOK = ["/opt/agent yard/agentyard","guest","hook","--harness","opencode"]
-const SESSION = "ses_agentyard"
 const LOGIN = "/ay/state/web/opencode/config/agentyard-login.json"
 const DB = "/ay/state/web/opencode/data/opencode/opencode.db"
 const LABEL = "agentyard"

@@ -25,6 +25,10 @@ var (
 	box = s.Of(kit.Wide, s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(10))
 )
 
+// Now runs fn as a view is made, which may start a read; the view's own body
+// may write no signal.
+func Now(fn func()) { ui.Watch(func() bool { return true }, func(bool, bool) { fn() }) }
+
 // Upper is t with a capital first.
 func Upper(t string) string {
 	r, n := utf8.DecodeRuneInString(t)
@@ -312,4 +316,10 @@ func numberProblem(why string) func(string) string {
 		}
 		return ""
 	}
+}
+
+// RadioCard is a choice of a ui.RadioGroup, the full width: v is the group's.
+func RadioCard(v *ui.Signal[string], value string, ic *ui.SVG, label, detail string, off func() bool) {
+	c := card{value: value, icon: ic, label: label, detail: detail, row: true}
+	ui.Column().Style(kit.Wide).Disabled(off).Children(func() { c.show(v) })
 }

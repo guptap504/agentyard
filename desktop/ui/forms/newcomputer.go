@@ -1,0 +1,134 @@
+package forms
+
+import (
+	"strings"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/icon"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
+)
+
+// NewComputer is what the app shows before there are agents: how far setting
+// this computer up is, what contains the agents here and what would do it
+// better, which logins they can reuse, and how to begin.
+func NewComputer(a *app.App) {
+	m := NewMachine(a)
+	Now(func() { m.At("") })
+	m.Follow()
+	// The daemon's first start sets the computer up: then it has more.
+	ui.Watch(func() bool { return a.Snap.Get().Daemon != nil }, func(on, was bool) {
+		if on && !was {
+			m.Reload()
+		}
+	})
+	ui.Column().Style(kit.Wide, s.Align(s.Center)).Children(func() {
+		ui.Column().Style(kit.Wide, s.MaxWidth(640), s.Gap(16), s.Padding(24)).Children(func() {
+			ui.Column().Style(kit.Wide, s.Align(s.Center), s.Gap(8), s.TextAlign(s.Center)).Children(func() {
+				kit.Art("yard", 128)
+				ui.Text("No agents yet").Role(ui.RoleHeading).Style(s.FontSize(16), s.FontWeight(s.Medium))
+				ui.Text("Give agentyard a project's folder and it gets an agent of its own: it works there, in its own sandbox, and can ask the other agents for help.").Style(s.FontSize(14), kit.Muted, s.TextAlign(s.Center))
+				ui.Row().Style(kit.Row, s.Gap(8), s.Padding(4, 0)).Children(func() {
+					kit.Button(kit.Default, kit.MD, icon.AddProject, "Choose a folder…", func() { a.AddProject.Set(&app.AddProject{}) })
+					kit.Button(kit.Outline, kit.MD, icon.AddMachine, "Use another machine…", func() { a.AddMachine.Set(&app.AddMachine{}) })
+				})
+			})
+			ui.Dynamic(func() {
+				switch v := a.Snap.Get(); {
+				case v.DaemonStarting:
+					ui.Column().Style(box, s.Gap(8), s.Padding(12)).Children(func() {
+						ui.Text("Setting "+Here()+" up").Role(ui.RoleStatus).Style(s.FontSize(14), s.FontWeight(s.Medium))
+						ui.Dynamic(func() {
+							if l := SetupSteps(a); len(l) > 0 {
+								l.Show(true)
+							} else {
+								ui.Text(cmpOr(Upper(v.DaemonSetup), "Starting the daemon…")).Style(kit.Small)
+							}
+						})
+						ui.Text("The first start downloads what runs the agents. You can add a project meanwhile.").Style(kit.Small)
+					})
+				case v.DaemonStartError != "":
+					kit.ErrorBox(func() string { return "agentyard's daemon didn't start: " + v.DaemonStartError })
+					kit.BusyButton(kit.Outline, kit.SM, icon.RefreshCw, "Set up again", a.Setup.Busy, a.CheckAgain)
+				}
+			})
+			ui.Show(m.Loaded, func() {
+				Containment(a, m)
+				ui.Dynamic(func() {
+					v := m.Get()
+					if len(v.Logins) == 0 {
+						return
+					}
+					ui.Column().Style(kit.Wide, s.Gap(8)).Children(func() {
+						ui.Text("Logins agents here can reuse").Style(s.FontSize(14), s.FontWeight(s.Medium))
+						Logins(v)
+						ui.Text("Nothing is copied out of them. An agent can also use an API key, or log in once in its own window.").Style(kit.Small)
+					})
+				})
+			}, func() {
+				ui.Show(func() bool { return m.Err() != "" }, func() {
+					kit.ErrorBox(func() string { return "What " + Here() + " offers couldn't be read: " + m.Err() })
+				}, func() { loading(m) })
+			})
+		})
+	})
+}
+
+// Logins says for each harness whether the machine has a login to reuse.
+func Logins(m core.Machine) {
+	ui.Column().Role(ui.RoleList).Label("Logins").Style(kit.Wide, s.Gap(6)).Children(func() {
+		for _, l := range m.Logins {
+			ic, colour := icon.MinusCircle, s.Palette.TextMuted
+			text := cmpOr(l.Detail, "no login yet")
+			switch {
+			case l.Here:
+				ic, colour, text = icon.CheckCircle2, kit.Green, cmpOr(l.Detail, "a login agents reuse")
+			case !l.Known:
+				ic, text = icon.CircleHelp, cmpOr(l.Detail, "not known")
+			case l.Forwarding:
+				ic, colour, text = icon.Send, kit.Sky, "short-lived tokens from "+l.ForwardFrom
+			}
+			line(ic, colour, HarnessName(m, l.Harness)+": "+text)
+		}
+	})
+}
+
+// Containment says what contains agents on a machine by default, plainly
+// when nothing does, and how to get something stronger.
+func Containment(a *app.App, m *Machine) {
+	ui.Dynamic(func() {
+		v := m.Get()
+		if v.Default == "none" {
+			kit.Note(kit.Warn, icon.Unisolated, "Agents on "+Where(v.Host)+" run with no isolation",
+				"Nothing here can contain them yet, so an agent runs as you: it can read and change everything your account can.")
+		} else if v.Default != "" {
+			kit.Note(kit.Good, IsolationIcon(v.Default), "Agents on "+Where(v.Host)+" run in isolation: "+IsolationName(v, v.Default),
+				"Each sees its own project folder and reaches only the hosts you allow. Any one of them can be set otherwise.")
+		}
+		if why := Missing(v); why != "" {
+			kit.Note(kit.Warn, icon.TriangleAlert, IsolationName(v, "vm")+" isn't usable on "+Where(v.Host), Upper(why)+".", func() {
+				if v.Host == "" {
+					ui.Text("Setting " + Here() + " up again downloads what's missing and checks it. It restarts the daemon; running agents keep going.")
+					CheckAgain(a)
+				} else {
+					ui.Text("On " + v.Host + ", this sets it up again:")
+					kit.CodeBox(SetupCommand(v.OS))
+				}
+			})
+		}
+	})
+	AdminSteps(a, m, true)
+}
+
+// Missing is why a machine has no microVMs when no administrator's step
+// would give them: a download that failed, a processor it isn't built for.
+func Missing(m core.Machine) string {
+	for _, b := range m.Sandboxes {
+		if b.ID == "vm" && !b.Available && b.Upgrade == nil {
+			return cmpOr(strings.TrimSuffix(b.Why, "."), "it isn't installed")
+		}
+	}
+	return ""
+}

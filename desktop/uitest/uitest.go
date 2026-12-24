@@ -173,6 +173,32 @@ func (r *Rig) Click(label string) {
 	r.Settle()
 }
 
+// Fill clicks a text field by its label and replaces what's in it. A field
+// may share its label with the row it's in.
+func (r *Rig) Fill(label, text string) {
+	r.T.Helper()
+	in, ok := r.AccessByRole(ui.RoleTextField, label)
+	if !ok {
+		in, ok = r.AccessByRole(ui.RoleComboBox, label)
+	}
+	if !ok {
+		r.T.Fatalf("no text field %q; on screen: %s", label, strings.Join(r.Texts(), " | "))
+	}
+	r.ClickAt(ui.Point{X: in.Bounds.X + in.Bounds.W/2, Y: in.Bounds.Y + in.Bounds.H/2})
+	r.Key(0, ui.KeyEnd)
+	for range in.Value {
+		r.Key(0, ui.KeyBackspace)
+	}
+	r.Type(text)
+	r.Settle()
+}
+
+// Off says that a button is there and can't be clicked.
+func (r *Rig) Off(label string) bool {
+	b, ok := r.AccessByRole(ui.RoleButton, label)
+	return ok && b.Disabled
+}
+
 // Choose right-clicks what has the label and picks a menu item.
 func (r *Rig) Choose(label string, item ...string) {
 	r.T.Helper()

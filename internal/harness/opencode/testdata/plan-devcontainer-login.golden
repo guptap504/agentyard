@@ -1,8 +1,8 @@
 home: {Host:/ay/state/web/opencode Guest:/state/opencode Env:OPENCODE_CONFIG_DIR=/state/opencode/config}
 auth: login ()
 continues: false
-argv: ["opencode" "--standalone" "--auto" "--session" "ses_agentyard" "--prompt" "<envelope>"]
-continue: ["--session" "ses_agentyard"]
+argv: ["opencode" "--standalone" "--auto" "--continue" "--prompt" "<envelope>"]
+continue: ["--continue"]
 keep: []
 env: ["AGENTYARD_HARNESS=opencode" "OPENCODE_DISABLE_AUTOUPDATE=1" "OPENCODE_DISABLE_CLAUDE_CODE=1"]
 egress: ["api.anthropic.com" "models.dev" "opencode.ai"]
@@ -54,7 +54,6 @@ egress: ["api.anthropic.com" "models.dev" "opencode.ai"]
 
 --- /ay/state/web/opencode/config/plugins/agentyard.js (replace; agentyard's plugin: reports OpenCode's events (13) to agentyard and puts the brief in the session's instructions)
 const HOOK = ["agentyard","guest","hook","--harness","opencode"]
-const SESSION = "ses_agentyard"
 const LOGIN = "/state/opencode/config/agentyard-login.json"
 const DB = "/state/opencode/data/opencode/opencode.db"
 const LABEL = "agentyard"

@@ -51,7 +51,7 @@ func TestOpencodeInAVM(t *testing.T) {
 	}
 	argv := p.Rex.NewSession.Argv
 	i := slices.Index(argv, "opencode")
-	if i < 0 || !slices.Equal(argv[i:], []string{"opencode", "--standalone", "--auto", "--session", opencode.SessionID, "--prompt", EnvelopeArg}) {
+	if i < 0 || !slices.Equal(argv[i:], []string{"opencode", "--standalone", "--auto", "--continue", "--prompt", EnvelopeArg}) {
 		t.Errorf("launch %v", argv)
 	}
 	if c := opencodeFile(t, p, opencode.ConfigFile).Content; !strings.Contains(c, `"model": "anthropic/claude-opus-5-5"`) || !strings.Contains(c, `"codemode": false`) {
@@ -126,7 +126,7 @@ func TestOpencodeUnisolated(t *testing.T) {
 	home := filepath.Join(s.StateDir(dir), "opencode")
 	argv := p.Rex.NewSession.Argv
 	i := slices.Index(argv, exe)
-	if i < 0 || !slices.Equal(argv[i:], []string{exe, "--standalone", "--session", opencode.SessionID, "--prompt", EnvelopeArg}) {
+	if i < 0 || !slices.Equal(argv[i:], []string{exe, "--standalone", "--continue", "--prompt", EnvelopeArg}) {
 		t.Errorf("launch %v", argv)
 	}
 	joined := strings.Join(argv, " ")

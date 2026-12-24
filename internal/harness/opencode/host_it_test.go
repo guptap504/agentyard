@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -336,6 +337,22 @@ peers:
 			t.Errorf("%s: asked model %q (%v); screen:\n%s", prompt, r.Model, err, screen())
 		}
 		waitState(state.Idle, 60*time.Second)
+	}
+
+	// Every request carries the one conversation's id, also after the
+	// restarts, and it's one OpenCode made, not one every agent shares.
+	own := regexp.MustCompile(`^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$`)
+	ids := map[string]bool{}
+	for _, r := range mm.Requests() {
+		if len(r.Tools) > 0 {
+			ids[r.Header.Get("X-Opencode-Session")] = true
+		}
+	}
+	for id := range ids {
+		if len(ids) != 1 || !own.MatchString(id) {
+			t.Errorf("session ids sent: %v, not one OpenCode made", ids)
+			break
+		}
 	}
 
 	// What the model saw.

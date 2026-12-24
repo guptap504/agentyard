@@ -84,6 +84,7 @@ func (c *Core) updateStart() {
 	c.upd.mu.Unlock()
 	SetPref(c, lastVersion, now)
 	c.readUpdater()
+	c.emit(UpdateChanged{c.Update()}) // whatever readUpdater found
 	offChange := c.sys.OnUpdateChange(c.readUpdater)
 	offInstalled := c.sys.OnUpdateInstalled(func() { go c.updateInstalled() })
 	context.AfterFunc(c.ctx, func() { offChange(); offInstalled() })

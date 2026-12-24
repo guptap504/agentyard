@@ -389,3 +389,16 @@ func TestIdleDrawsNothing(t *testing.T) {
 		t.Error("the app draws while nothing happens")
 	}
 }
+
+// The first start after an update says so, and one after an update that
+// didn't start says that it was undone.
+func TestUpdateNote(t *testing.T) {
+	dir := t.TempDir()
+	New(t, Options{StateDir: dir, Version: "1.0.0"}).Hasnt("agentyard is now 1.0.0")
+	r := New(t, Options{StateDir: dir, Version: "1.1.0"})
+	r.Has("agentyard is now 1.1.0", "Updated from 1.0.0.")
+	New(t, Options{StateDir: dir, Version: "1.1.0"}).Hasnt("agentyard is now 1.1.0")
+	r = New(t, Options{StateDir: dir, Version: "1.1.0", Before: func(r *Rig) { r.Sys.Undone = "1.2.0" }})
+	r.Has("agentyard 1.2.0 didn't start", "It was undone: this is 1.1.0 again.")
+	r.Shots("update-undone")
+}

@@ -598,3 +598,22 @@ func TestRecheckTellsItsSteps(t *testing.T) {
 		return n == 2
 	})
 }
+
+// A mesh that can't be read for a while (a typo in mesh.yaml, a daemon that
+// doesn't answer) takes no agent off the screen, and isn't news of any.
+func TestSnapshotFailsForAWhile(t *testing.T) {
+	r := start(t)
+	before := r.Snapshot()
+	r.daemon.Fail("Snapshot", errors.New("mesh.yaml:1: no"))
+	s := r.Snapshot()
+	if s.Error != "mesh.yaml:1: no" || len(s.Agents) != len(before.Agents) || s.Daemon == nil {
+		t.Errorf("%d agents, daemon %v, error %q", len(s.Agents), s.Daemon, s.Error)
+	}
+	r.daemon.Fail("Snapshot", nil)
+	if s = r.Snapshot(); s.Error != "" || len(s.Agents) != len(before.Agents) {
+		t.Errorf("after: %d agents, error %q", len(s.Agents), s.Error)
+	}
+	if n := len(events[AgentFailed](r)) + len(events[AgentBlocked](r)); n != 0 {
+		t.Errorf("%d notifications", n)
+	}
+}

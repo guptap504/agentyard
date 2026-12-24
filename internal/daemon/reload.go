@@ -113,6 +113,9 @@ func (d *Daemon) ReloadConfig() {
 	d.meshGone = time.Time{}
 	if stamp.sum == d.meshStamp.sum && stamp.missing == d.meshStamp.missing {
 		d.meshStamp = stamp // touched, not changed
+		if !d.meshBad {
+			d.meshErr = "" // it couldn't be read for a while
+		}
 		return
 	}
 	var m *config.Mesh
@@ -122,11 +125,11 @@ func (d *Daemon) ReloadConfig() {
 		m, err = config.ParseMeshAt(path, bytes.Clone(data), d.o.UserHome)
 	}
 	if err != nil {
-		d.meshStamp = stamp // don't parse the same bad file again
+		d.meshStamp, d.meshBad = stamp, true // don't parse the same bad file again
 		d.badMesh(err)
 		return
 	}
-	d.meshStamp, d.meshErr, d.meshLoaded, d.refreshed = stamp, "", time.Now(), time.Now()
+	d.meshStamp, d.meshBad, d.meshErr, d.meshLoaded, d.refreshed = stamp, false, "", time.Now(), time.Now()
 	for _, w := range m.Warnings {
 		d.log.Warn("mesh.yaml: " + w)
 	}

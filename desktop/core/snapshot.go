@@ -105,6 +105,9 @@ func (c *Core) refresh(force bool) Snapshot {
 		Update: c.Update(),
 	}
 	if raw.Err != nil {
+		if c.keepLast(raw.Err.Error(), force) {
+			return c.Now()
+		}
 		snap.Error = raw.Err.Error()
 	}
 	if b := c.replacedBy(); b != "" && raw.Daemon != nil && raw.Daemon.Build == b {
@@ -157,6 +160,28 @@ func (c *Core) refresh(force bool) Snapshot {
 		c.emit(e)
 	}
 	return snap
+}
+
+// keepLast has the last snapshot that said what agents there are stand, with
+// why there's no newer one: a mesh.yaml with a typo, or a daemon that doesn't
+// answer, says nothing of them, and their terminals and editors aren't
+// closed over it. false: there's none yet.
+func (c *Core) keepLast(why string, force bool) bool {
+	c.mu.Lock()
+	if len(c.snap.Agents) == 0 {
+		c.mu.Unlock()
+		return false
+	}
+	snap := c.snap
+	snap.Error, snap.Update = why, c.Update()
+	key := keyOf(snap)
+	changed := force || key != c.snapKey
+	c.snap, c.snapKey = snap, key
+	c.mu.Unlock()
+	if changed {
+		c.emit(SnapshotChanged{snap})
+	}
+	return true
 }
 
 // keyOf is all of a snapshot but the time it was read.

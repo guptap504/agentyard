@@ -150,6 +150,7 @@ type Daemon struct {
 	// mesh.yaml as last loaded (reload.go).
 	meshMu     sync.Mutex
 	meshStamp  fileStamp
+	meshBad    bool // the file meshStamp is of doesn't parse
 	meshErr    string
 	meshGone   time.Time // when it was first seen missing or empty
 	meshLoaded time.Time

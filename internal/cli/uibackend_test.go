@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/control"
@@ -255,5 +256,34 @@ func TestAddOrchestratorTwice(t *testing.T) {
 	}
 	if added != 1 {
 		t.Errorf("added %d times", added)
+	}
+}
+
+// mesh.yaml gone for a moment, as an editor saving it does, isn't a mesh of
+// no agents.
+func TestSnapshotMeshGone(t *testing.T) {
+	f := newFixture(t)
+	b := newUIBackend(f.env)
+	path := filepath.Join(f.home, ".agentyard/mesh.yaml")
+	good := []byte("version: 1\nprojects:\n  backend: { path: ~/code/backend }\n")
+	os.WriteFile(path, good, 0o600)
+	if s := b.Snapshot(context.Background()); s.Err != nil || len(s.Cards) != 1 {
+		t.Fatal(s.Err, s.Cards)
+	}
+	os.WriteFile(path, nil, 0o600)
+	if s := b.Snapshot(context.Background()); s.Err == nil {
+		t.Error("empty: no error")
+	}
+	os.Remove(path)
+	if s := b.Snapshot(context.Background()); s.Err == nil {
+		t.Error("missing: no error")
+	}
+	b.goneAt = time.Now().Add(-time.Minute)
+	if s := b.Snapshot(context.Background()); s.Err != nil || len(s.Cards) != 0 {
+		t.Error("gone for good:", s.Err)
+	}
+	os.WriteFile(path, good, 0o600)
+	if s := b.Snapshot(context.Background()); s.Err != nil || len(s.Cards) != 1 {
+		t.Error("back:", s.Err)
 	}
 }

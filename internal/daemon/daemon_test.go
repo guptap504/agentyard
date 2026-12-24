@@ -336,6 +336,11 @@ func TestReloadMeshGone(t *testing.T) {
 	os.Remove(path)
 	rewrite(t, path, "")
 	still("empty")
+	rewrite(t, path, one)
+	still("back, as it was")
+	if e := d.Info().MeshError; e != "" {
+		t.Errorf("back, as it was: %s", e)
+	}
 	rewrite(t, path, one+"# back\n")
 	still("back")
 	if e := d.Info().MeshError; e != "" {

@@ -64,6 +64,8 @@ func count(loaded bool, m core.Snapshot) string {
 	switch {
 	case !loaded:
 		return "Reading the mesh…"
+	case len(m.Agents) == 0 && m.Error != "":
+		return "The mesh can't be read."
 	case len(m.Agents) == 0:
 		return "No projects yet."
 	}

@@ -51,6 +51,9 @@ type uiBackend struct {
 	// installs caches the hash of each build host add would copy (by path,
 	// size and time): links are checked against it on every snapshot.
 	installs map[string]install
+	// For meshGone: the last mesh.yaml read had agents; when it went.
+	hadAgents bool
+	goneAt    time.Time
 }
 
 type install struct {
@@ -133,6 +136,10 @@ func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 		s.Err = err
 		return s
 	}
+	if err := b.meshGone(m); err != nil {
+		s.Err = err
+		return s
+	}
 	s.Warnings = append(s.Warnings, m.Warnings...)
 	specs, err := spec.ResolveAll(m)
 	if err != nil {
@@ -197,6 +204,30 @@ func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 	}
 	b.mu.Unlock()
 	return s
+}
+
+// meshGone is an error while a mesh.yaml that had agents is missing or empty:
+// for a few seconds, as some editors make it so before they write it. The
+// daemon waits as long (daemon.ReloadConfig).
+func (b *uiBackend) meshGone(m *config.Mesh) error {
+	blank := false
+	if len(m.Names()) == 0 {
+		data, err := config.ReadMeshFile(b.meshFile())
+		blank = err != nil || strings.TrimSpace(string(data)) == ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case !blank:
+		b.hadAgents, b.goneAt = len(m.Names()) > 0, time.Time{}
+	case !b.hadAgents:
+	case b.goneAt.IsZero():
+		b.goneAt = time.Now()
+		fallthrough
+	case time.Since(b.goneAt) < 5*time.Second:
+		return fmt.Errorf("%s is missing or empty", config.AbbrevPath(b.meshFile(), b.env.UserHome))
+	}
+	return nil
 }
 
 func (b *uiBackend) Events(ctx context.Context) (<-chan progress.Event, error) {

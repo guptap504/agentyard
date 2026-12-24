@@ -382,6 +382,21 @@ func (w *window) top() *window {
 	return w
 }
 
+// TakeKeyboard implements platform.KeyboardSurface (agentyard).
+func (s *surface) TakeKeyboard() (had bool) {
+	withPool(func() {
+		for _, v := range s.w.webViews {
+			if !v.closed && v.hasKeyboard() {
+				had = true
+			}
+		}
+		if had {
+			send(s.w.win, "makeFirstResponder:", uintptr(s.view))
+		}
+	})
+	return had
+}
+
 // hasKeyboard reports whether the web view, or a view in it, is the first
 // responder of its window.
 func (w *window) hasKeyboard() bool {

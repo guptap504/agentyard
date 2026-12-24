@@ -187,6 +187,8 @@ func (v view) focus() string {
 		return "the keyboard is under a dialog, on " + v.where(at)
 	case v.boxes[at].Disabled:
 		return "the keyboard is on something disabled, " + v.where(at)
+	case v.boxes[at].Layer > 0 && !v.layers[v.boxes[at].Layer-1].Modal:
+		return "" // a drop-down goes with its field, also out of a window made smaller
 	case v.boxes[at].Shown.Empty() && (v.boxes[at].LostX > 1 || v.boxes[at].LostY > 1): // and scrolling doesn't show it
 		return "the keyboard is on something out of sight, " + v.where(at)
 	}

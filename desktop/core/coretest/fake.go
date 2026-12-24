@@ -752,6 +752,9 @@ func (f *Fake) SaveSettings(agent string, s ui.Settings) error {
 func (f *Fake) Peer(a, b string, oneWay bool) error {
 	return f.do(context.Background(), "Peer", a+" "+b, func(m *Mesh) error {
 		p := maps.Clone(m.Snap.Peers)
+		if p == nil {
+			p = map[string][]string{}
+		}
 		p[a] = append(slices.Clone(p[a]), b)
 		if !oneWay {
 			p[b] = append(slices.Clone(p[b]), a)

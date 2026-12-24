@@ -588,6 +588,10 @@ func guard(fn func() error) (err error) {
 func play(s Start, dir string, steps []Step, more func(w *world, i int) (Step, bool)) (done []Step, err error) {
 	before := runtime.NumGoroutine()
 	var w *world
+	// What never comes back can't be shrunk or gone on from.
+	at := Step{Do: "open"}
+	late := time.AfterFunc(time.Minute, func() { panic(fmt.Sprintf("%v: the app hangs, at %v", s, at)) })
+	defer late.Stop()
 	err = guard(func() error {
 		w = open(s, dir)
 		for i := 0; ; i++ {
@@ -601,7 +605,8 @@ func play(s Start, dir string, steps []Step, more func(w *world, i int) (Step, b
 			} else {
 				break
 			}
-			done = append(done, x)
+			done, at = append(done, x), x
+			late.Reset(time.Minute)
 			if x.Do == "calm" {
 				if err := w.calm(); err != nil {
 					return err

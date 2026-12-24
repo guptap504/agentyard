@@ -161,3 +161,16 @@ func TestLongStateInTheHeader(t *testing.T) {
 	r.Refresh()
 	clean(t, r, "the agent")
 }
+
+// An agent's description has any length and no space to break at.
+func TestLongDescription(t *testing.T) {
+	r := rig(t, 900, 840, func(m *coretest.Mesh) {
+		for i := range m.Snap.Cards {
+			if c := &m.Snap.Cards[i]; c.Address == "billing" {
+				c.Description, c.Path = ptr(strings.Repeat(long, 5)), ptr("/"+long)
+			}
+		}
+	})
+	r.Go("billing")
+	clean(t, r, "the agent")
+}

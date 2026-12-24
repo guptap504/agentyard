@@ -124,7 +124,7 @@ func (v *view) who(agent string) {
 	})
 	ui.Text(app.OfAgent(a, agent, func(x *core.Agent) string {
 		return app.Subtitle(a.Snap.Get(), *x, "the harness's default model")
-	})).Style(s.FontSize(14), kit.Muted, s.TextAlign(s.Center))
+	})).Style(kit.Wide, s.MaxLines(6), s.FontSize(14), kit.Muted, s.TextAlign(s.Center)).TooltipTruncated()
 	path := app.OfAgent(a, agent, func(x *core.Agent) string {
 		if x.Path == nil {
 			return ""
@@ -132,7 +132,7 @@ func (v *view) who(agent string) {
 		return *x.Path
 	})
 	ui.Show(func() bool { return path() != "" }, func() {
-		ui.Text(path).Style(kit.Mono, s.FontSize(12), kit.Muted, s.TextAlign(s.Center)).Selectable()
+		ui.Text(path).Style(kit.Wide, kit.Mono, s.FontSize(12), kit.Muted, s.TextAlign(s.Center)).Selectable()
 	})
 	ui.Box().Style(s.Height(24))
 }

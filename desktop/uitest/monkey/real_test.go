@@ -21,7 +21,8 @@ import (
 // The monkey against the real app and daemon, over the automation socket of
 // an end-to-end build (go build -tags e2e) that runs with
 // AGENTYARD_E2E_DESKTOP=fake, a home of its own, and stand-ins for whatever
-// it mustn't reach: security, launchctl, ssh, claude. AGENTYARD_E2E_ANSWER is
+// it mustn't reach: security, launchctl, ssh, claude, and the network (an
+// orchestrator needs a VM, and the app fetches smolvm for it). AGENTYARD_E2E_ANSWER is
 // the file it answers the app's questions with (desktop/e2e.go).
 //
 //	AGENTYARD_MONKEY_APP=/path/a.sock AGENTYARD_MONKEY=5m go test ./uitest/monkey -run Real -v
@@ -29,7 +30,7 @@ import (
 // It can't shrink what it finds, as an app and a daemon don't start over: it
 // says the last steps.
 
-var realAvoid = flag.String("avoid", `(?i)quit|stop agentyard|install|download|set it up|set up|update|log ?in|permission|system settings|screen recording|accessibility`, "what the real app's monkey leaves alone: regular expression of labels")
+var realAvoid = flag.String("avoid", `(?i)quit|stop agentyard|orchestrator|install|download|set it up|set up|update|log ?in|permission|system settings|screen recording|accessibility`, "what the real app's monkey leaves alone: regular expression of labels")
 
 type node struct {
 	ID, Parent string

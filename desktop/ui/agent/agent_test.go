@@ -391,6 +391,7 @@ func TestSettingsSecrets(t *testing.T) {
 	r.Click("Isolation & login")
 	r.Has("so it wasn't kept")
 	unseen()
+	r.Shots("settings-login")
 	r.Fill("Where the API key is kept", "env:FAKE_KEY")
 	r.Click("Tools & MCP")
 	unseen()

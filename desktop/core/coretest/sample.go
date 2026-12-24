@@ -76,8 +76,12 @@ func Sample() *Mesh {
 			m.Default = "gvisor"
 		}
 		m.Logins = nil
+		detail := "signed in"
+		if host != "" {
+			detail = "no login of its own yet"
+		}
 		for _, h := range m.Harnesses {
-			m.Logins = append(m.Logins, ui.Login{Harness: h.ID, Here: host == "", Known: true, Detail: "signed in", CanForward: host != ""})
+			m.Logins = append(m.Logins, ui.Login{Harness: h.ID, Here: host == "", Known: true, Detail: detail, CanForward: host != ""})
 		}
 		return m
 	}
@@ -129,8 +133,9 @@ func Sample() *Mesh {
 			Files: []vcs.File{{Path: "src/login/Login.tsx", Index: "A", Work: " "}, {Path: "src/App.tsx", Index: " ", Work: "M"}, {Path: "src/login/Login.css", Index: " ", Work: "?"}}}}},
 		Canvas: map[string]control.CanvasScene{"web": {Agent: "web", Version: 3, Scene: json.RawMessage(`{"type":"excalidraw","version":2,"elements":[],"files":{}}`)}},
 		Settings: map[string]ui.Settings{
-			"web":  {Harness: harness, Model: "opus", Description: "Vite and React front end", Isolation: "none", Auth: "reuse", Toolchains: []string{"node"}, Layers: []string{"node@24"}},
-			"docs": {Harness: harness, Inbound: "ask", Isolation: "vm", Auth: "reuse"},
+			"web":          {Harness: harness, Model: "opus", Description: "Vite and React front end", Isolation: "none", Auth: "reuse", Toolchains: []string{"node"}, Layers: []string{"node@24"}},
+			"docs":         {Harness: harness, Inbound: "ask", Isolation: "vm", Auth: "reuse"},
+			"infra@devbox": {Host: "devbox"},
 		},
 		Machines: map[string]ui.Machine{"": machine("", "macOS on arm64", "darwin"), "devbox": machine("devbox", "Ubuntu 26.04 on amd64", "linux")},
 		Hosts:    []ui.Host{{Name: "devbox", Target: "me@devbox.example.com", Agents: []string{"infra@devbox", "etl@devbox"}}},

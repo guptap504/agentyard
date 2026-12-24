@@ -82,6 +82,19 @@ func TestLongChip(t *testing.T) {
 	clean(t, r, "Access")
 }
 
+// What changed since an agent started stays a few lines.
+func TestLongChanges(t *testing.T) {
+	r := rig(t, 900, 460, func(m *coretest.Mesh) {
+		for i := range m.Snap.Cards {
+			if c := &m.Snap.Cards[i]; c.Address == "web" {
+				c.Stale, c.Changes, c.NewVM = new(true), []string{strings.Repeat(long+" ", 8)}, strings.Repeat(long+" ", 8)
+			}
+		}
+	})
+	r.Go("web")
+	clean(t, r, "the agent")
+}
+
 // A list longer than its drop-down scrolls: every choice can be reached.
 func TestLongSelectScrolls(t *testing.T) {
 	r := rig(t, 900, 460, func(m *coretest.Mesh) { *m = *meshes["states"]() })

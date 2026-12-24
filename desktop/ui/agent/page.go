@@ -240,9 +240,9 @@ func (v *view) strip(agent string) {
 			ui.Column().Style(kit.Grow, s.Gap(2)).Children(func() {
 				ui.Row().Style(kit.Row, s.Gap(4), s.Align(s.Start), kit.Wide).Children(func() {
 					ui.Text("Changed since it started:").Style(s.FontWeight(s.Medium), s.NoShrink(true))
-					ui.Text(c.what).Style(kit.Mono, kit.Grow)
+					ui.Text(c.what).Style(kit.Mono, kit.Grow, s.MaxLines(3)).TooltipTruncated()
 				})
-				ui.Text(then).Style(s.Opacity(0.8))
+				ui.Text(then).Style(s.Opacity(0.8), s.MaxLines(4)).TooltipTruncated()
 			})
 			kit.Button(kit.Outline, kit.XS, icon.RotateCw, button, func() { v.restart(agent) })
 		})

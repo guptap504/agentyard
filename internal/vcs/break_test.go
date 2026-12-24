@@ -330,3 +330,29 @@ func TestBrokenConfig(t *testing.T) {
 		t.Errorf("a plain folder: %+v %v", st, err)
 	}
 }
+
+// A pull doesn't write over a file git doesn't know, an ignored one either.
+func TestPullKeepsIgnoredFiles(t *testing.T) {
+	you(t)
+	src := repo(t)
+	d := filepath.Join(t.TempDir(), "clone")
+	run(t, src, "clone", "-q", src, d)
+	write(t, filepath.Join(d, ".git", "info", "exclude"), ".env\nlogs\n")
+	write(t, filepath.Join(src, ".env"), "theirs\n")
+	write(t, filepath.Join(src, "logs", "in"), "theirs\n")
+	run(t, src, "add", ".")
+	run(t, src, "commit", "-qm", "more")
+	write(t, filepath.Join(d, ".env"), "yours\n")
+	write(t, filepath.Join(d, "logs"), "yours\n")
+	err := open(t, d).Pull(t.Context())
+	has(t, err, "aren't in git: .env, logs.")
+	if text(t, filepath.Join(d, ".env")) != "yours\n" || text(t, filepath.Join(d, "logs")) != "yours\n" {
+		t.Error("written over")
+	}
+	os.Remove(filepath.Join(d, ".env"))
+	os.Remove(filepath.Join(d, "logs"))
+	nothing(t, open(t, d).Pull(t.Context()))
+	if text(t, filepath.Join(d, ".env")) != "theirs\n" {
+		t.Error("not pulled")
+	}
+}

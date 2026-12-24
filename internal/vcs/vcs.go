@@ -830,6 +830,11 @@ func (r *Repo) Switch(ctx context.Context, branch string, create bool) error {
 			return err
 		}
 		// An ignored file (.env) that the branch has too isn't written over.
+		if !create {
+			if err := r.keepUnknown(ctx, "HEAD", "refs/heads/"+branch); err != nil {
+				return err
+			}
+		}
 		args := []string{"switch", "--no-guess", "--no-overwrite-ignore", branch}
 		if create {
 			args = []string{"switch", "-c", branch}
@@ -883,9 +888,76 @@ func (r *Repo) Pull(ctx context.Context) error {
 		if err := r.refuseFilteredRepo(ctx); err != nil {
 			return err
 		}
+		if up, err := r.git(ctx, nil, "rev-parse", "--symbolic-full-name", "@{upstream}"); err == nil {
+			// See first what comes: git pull has no --no-overwrite-ignore.
+			if _, err := r.git(ctx, yourLogin(ctx), "fetch", "--quiet"); err != nil {
+				return err
+			}
+			if err := r.keepUnknown(ctx, "", up); err != nil {
+				return err
+			}
+		}
 		_, err := r.git(ctx, yourLogin(ctx), "pull", "--quiet", "--no-edit")
 		return err
 	})
+}
+
+// keepUnknown refuses to go from one commit to another (from "": to merge it
+// in) when that brings a file where the folder has one git doesn't know.
+// Git writes over such a file without a word when it's ignored (.env), and
+// in a sparse checkout any.
+func (r *Repo) keepUnknown(ctx context.Context, from, to string) error {
+	top, err := r.gitOut(ctx, nil, nil, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return err
+	}
+	dir := strings.TrimSuffix(string(top), "\n")
+	span := []string{from, to}
+	if from == "" {
+		span = []string{"HEAD..." + to}
+	}
+	out, err := r.gitOut(ctx, nil, nil, append([]string{"diff", "--name-only", "--no-renames", "--diff-filter=A", "-z"}, span...)...)
+	if err != nil {
+		return nil // no commits yet, or none in common: git's own checks are left
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var there []string
+	for p := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		for q := p; q != "." && q != ""; q = path.Dir(q) { // or a file where its folder goes
+			if fi, err := root.Lstat(filepath.FromSlash(q)); err == nil {
+				if (q == p || !fi.IsDir()) && !slices.Contains(there, q) {
+					there = append(there, q)
+				}
+				break
+			}
+		}
+	}
+	args := []string{"ls-files", "--others", "-z"}
+	if s, _ := r.git(ctx, nil, "config", "--type=bool", "core.sparseCheckout"); s != "true" {
+		args = append(args, "--ignored", "--exclude-standard")
+	}
+	var lost []string
+	for some := range slices.Chunk(there, 50) {
+		out, err := gitsafe.Output(ctx, dir, []string{"GIT_LITERAL_PATHSPECS=1"}, nil, append(append(slices.Clone(args), "--"), some...)...)
+		if err != nil {
+			return friendly(err)
+		}
+		if s := strings.TrimSuffix(string(out), "\x00"); s != "" {
+			lost = append(lost, strings.Split(s, "\x00")...)
+		}
+	}
+	if len(lost) == 0 {
+		return nil
+	}
+	more := ""
+	if n := len(lost) - 5; n > 0 {
+		lost, more = lost[:5], fmt.Sprintf(" and %d more", n)
+	}
+	return fmt.Errorf("this would write over files that aren't in git: %s%s. Move or delete them first", strings.Join(lost, ", "), more)
 }
 
 // Push pushes the branch, setting its upstream on remote when it has

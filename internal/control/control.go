@@ -220,6 +220,9 @@ type DaemonInfo struct {
 	// MeshError is why the last edit of mesh.yaml (or a repo's
 	// .agentyard.yaml) didn't load: the daemon runs on the last good one.
 	MeshError string `json:"mesh_error,omitempty"`
+	// RepoError says that MeshError is about agents' settings alone:
+	// mesh.yaml itself loaded.
+	RepoError bool `json:"repo_error,omitempty"`
 	// MeshLoaded is when the daemon last loaded mesh.yaml.
 	MeshLoaded time.Time `json:"mesh_loaded,omitzero"`
 	// A2A is the A2A HTTP endpoint (nil: off, or an older daemon).

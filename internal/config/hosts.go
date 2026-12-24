@@ -3,8 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"slices"
 	"strings"
 
@@ -17,13 +15,14 @@ import (
 // its line can be found; otherwise the file is left alone and an error
 // says to edit it.
 func SetHost(path, home string, h Host) error {
+	return lockedEdit(path, func() error { return setHost(path, home, h) })
+}
+
+func setHost(path, home string, h Host) error {
 	if err := ValidName(h.Name); err != nil {
 		return err
 	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		data, err = []byte("version: 1\n"), nil
-	}
+	data, was, err := readMesh(path)
 	if err != nil {
 		return err
 	}
@@ -55,7 +54,7 @@ func SetHost(path, home string, h Host) error {
 	if _, err := ParseMesh(file, out, home); err != nil {
 		return fmt.Errorf("the edited config would be invalid, so %s was not changed:\n%w", file, err)
 	}
-	return WriteFileAtomic(path, out)
+	return replaceMesh(path, was, out)
 }
 
 // hostLine is "<name>: { url: …, agentyard: … }\n", or "<name>: {}\n" for
@@ -260,13 +259,14 @@ func removeFromSeqFunc(n *yaml.Node, match func(string) bool) bool {
 // mesh.yaml there: "<name>: { host: <host> }" under projects:, so this
 // machine shows it and can reach it as name@host.
 func AddRemoteProject(path, home, name, host string) error {
+	return lockedEdit(path, func() error { return addRemoteProject(path, home, name, host) })
+}
+
+func addRemoteProject(path, home, name, host string) error {
 	if err := ValidName(name); err != nil {
 		return err
 	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		data, err = []byte("version: 1\n"), nil
-	}
+	data, was, err := readMesh(path)
 	if err != nil {
 		return err
 	}
@@ -296,5 +296,5 @@ func AddRemoteProject(path, home, name, host string) error {
 	if _, err := ParseMesh(file, out, home); err != nil {
 		return fmt.Errorf("the edited config would be invalid, so %s was not changed:\n%w", file, err)
 	}
-	return WriteFileAtomic(path, out)
+	return replaceMesh(path, was, out)
 }

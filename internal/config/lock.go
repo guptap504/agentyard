@@ -1,0 +1,95 @@
+package config
+
+import (
+	"bytes"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/flock"
+)
+
+// Every edit of mesh.yaml reads it, works out the new text and replaces
+// it. Two at once (the app and the command line, two windows, an
+// orchestrator) would each write what they read plus their own change, and
+// the second would undo the first. So an edit holds a lock on
+// .mesh.yaml.lock beside it, and one that finds the file changed as it's
+// about to write (your editor takes no lock) starts over from the new text.
+
+// lockWait is how long an edit waits for another to end.
+const lockWait = 10 * time.Second
+
+var meshEdits sync.Mutex // this process's edits: flock is per open file
+
+// errMeshChanged: the file isn't what the edit read any more.
+var errMeshChanged = errors.New("mesh.yaml changed as it was being edited: try again")
+
+// lockedEdit runs fn, which reads path, edits it and writes it with
+// replaceMesh, under the lock, again while the file changes under it.
+func lockedEdit(path string, fn func() error) error {
+	meshEdits.Lock()
+	defer meshEdits.Unlock()
+	unlock, err := lockMeshFile(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	for try := 0; ; try++ {
+		if err = fn(); !errors.Is(err, errMeshChanged) || try == 20 {
+			return err
+		}
+	}
+}
+
+func lockMeshFile(path string) (func(), error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "."+filepath.Base(path)+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return func() {}, nil // a folder that can't be written: the write says so better
+	}
+	for end := time.Now().Add(lockWait); ; time.Sleep(10 * time.Millisecond) {
+		switch err := flock.TryLock(f); {
+		case err == nil:
+			return func() { _ = flock.Unlock(f); f.Close() }, nil
+		case !errors.Is(err, flock.ErrBusy):
+			return func() { f.Close() }, nil // no locks on this file system
+		case time.Now().After(end):
+			f.Close()
+			return nil, errors.New("another agentyard is editing mesh.yaml and hasn't finished: try again")
+		}
+	}
+}
+
+// replaceMesh writes out over path if it still holds was (nil: no file).
+func replaceMesh(path string, was, out []byte) error {
+	now, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if (err == nil) != (was != nil) || !bytes.Equal(now, was) {
+		return errMeshChanged
+	}
+	return WriteFileAtomic(path, out)
+}
+
+// readMesh reads the mesh file: data to edit (a missing file is an empty
+// mesh), and was, for replaceMesh.
+func readMesh(path string) (data, was []byte, err error) {
+	was, err = os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return []byte("version: 1\n"), nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if was == nil {
+		was = []byte{}
+	}
+	return was, was, nil
+}

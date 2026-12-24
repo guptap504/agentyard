@@ -76,7 +76,15 @@ func orchestratorLink(path, home, a, b string, oneWay, add bool) (ch []PeerChang
 	return []PeerChange{{From: orch, To: to, Changed: changed}}, true, nil
 }
 
-func editPeers(path, home, a, b string, oneWay, add bool) ([]PeerChange, error) {
+func editPeers(path, home, a, b string, oneWay, add bool) (ch []PeerChange, err error) {
+	err = lockedEdit(path, func() error {
+		ch, err = editPeersLocked(path, home, a, b, oneWay, add)
+		return err
+	})
+	return ch, err
+}
+
+func editPeersLocked(path, home, a, b string, oneWay, add bool) ([]PeerChange, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("no mesh yet (%s doesn't exist): agentyard add <path> first", AbbrevPath(path, home))
@@ -84,7 +92,7 @@ func editPeers(path, home, a, b string, oneWay, add bool) ([]PeerChange, error) 
 	if err != nil {
 		return nil, err
 	}
-	file := AbbrevPath(path, home)
+	was, file := data, AbbrevPath(path, home)
 	m, err := ParseMeshAt(path, data, home)
 	if err != nil {
 		return nil, fmt.Errorf("%w\n(fix %s before editing it with agentyard)", err, file)
@@ -135,7 +143,7 @@ func editPeers(path, home, a, b string, oneWay, add bool) ([]PeerChange, error) 
 	}
 	for _, c := range changes {
 		if c.Changed {
-			return changes, WriteFileAtomic(path, data)
+			return changes, replaceMesh(path, was, data)
 		}
 	}
 	return changes, nil
@@ -257,7 +265,17 @@ func editPeersNode(file, home string, data []byte, from string, list []string) (
 		}
 		if v := mapValue(peers, from); v != nil && resolve(v).Kind == yaml.SequenceNode {
 			seq := resolve(v)
-			seq.Content = seqNode(list, 0).Content
+			old := seq.Content // the items that stay keep their comments
+			seq.Content = nil
+			for _, it := range seqNode(list, 0).Content {
+				for _, o := range old {
+					if resolve(o).Value == it.Value {
+						it = o
+						break
+					}
+				}
+				seq.Content = append(seq.Content, it)
+			}
 			return nil
 		}
 		setMapValue(peers, from, seqNode(list, yaml.FlowStyle))

@@ -124,6 +124,10 @@ func entryText(name string, entry *yaml.Node) (string, error) {
 // empty Entry it writes the one-line "<name>: { path: … }"; otherwise a
 // block entry, inserted as text the same way.
 func AddProjectEntry(path, home, name, dir string, e Entry) error {
+	return lockedEdit(path, func() error { return addProjectEntry(path, home, name, dir, e) })
+}
+
+func addProjectEntry(path, home, name, dir string, e Entry) error {
 	if err := ValidName(name); err != nil {
 		return err
 	}
@@ -163,7 +167,7 @@ func AddProjectEntry(path, home, name, dir string, e Entry) error {
 			out, ok = insertText(data, len(data), "  ", fragment)
 		}
 		if ok {
-			return WriteFileAtomic(path, out)
+			return replaceMesh(path, nil, out)
 		}
 	}
 	if err == nil {
@@ -174,12 +178,12 @@ func AddProjectEntry(path, home, name, dir string, e Entry) error {
 			}
 			if out, ok := insert(data); ok {
 				if _, err := ParseMesh(file, out, home); err == nil {
-					return WriteFileAtomic(path, out)
+					return replaceMesh(path, data, out)
 				}
 			}
 		}
 	}
-	return editMesh(path, home, func(m *Mesh, root *yaml.Node) error {
+	return editMeshLocked(path, home, func(m *Mesh, root *yaml.Node) error {
 		if err := check(m); err != nil {
 			return err
 		}
@@ -245,6 +249,12 @@ func insertSectionText(data []byte, section, fragment string) ([]byte, bool) {
 	end := len(lines)            // insert after this many lines
 	if next > 0 {
 		end = next - 1
+	}
+	for i := sec.Content[0].Line; i < end; i++ {
+		// "..." or "---" ends the document: what follows it isn't read.
+		if l := strings.TrimRight(lines[i], " \t\r\n"); l == "..." || l == "---" || strings.HasPrefix(l, "--- ") || strings.HasPrefix(l, "... ") {
+			end = i
+		}
 	}
 	// Blank lines and unindented comments just before the next key belong
 	// to that key, not to this section.
@@ -338,10 +348,12 @@ func RemoveProject(path, home, name string) ([]string, error) {
 // editMesh loads the mesh file, refuses to edit an invalid one, applies fn
 // to its node tree, validates the result and writes it atomically.
 func editMesh(path, home string, fn func(m *Mesh, root *yaml.Node) error) error {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		data, err = []byte("version: 1\n"), nil
-	}
+	return lockedEdit(path, func() error { return editMeshLocked(path, home, fn) })
+}
+
+// editMeshLocked is editMesh inside a lockedEdit.
+func editMeshLocked(path, home string, fn func(m *Mesh, root *yaml.Node) error) error {
+	data, was, err := readMesh(path)
 	if err != nil {
 		return err
 	}
@@ -368,7 +380,7 @@ func editMesh(path, home string, fn func(m *Mesh, root *yaml.Node) error) error 
 	if _, err := ParseMesh(file, out, home); err != nil {
 		return fmt.Errorf("the edited config would be invalid, so %s was not changed:\n%w", file, err)
 	}
-	return WriteFileAtomic(path, out)
+	return replaceMesh(path, was, out)
 }
 
 // encodeDoc writes a node tree back out with two-space indentation.

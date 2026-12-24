@@ -95,7 +95,7 @@ func newDiskFixture(t *testing.T) *diskFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := spec.Resolve(m, "backend")
+	s, err := spec.ResolveHeld(m, "backend", nil) // no daemon says its repo spec is approved
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +321,7 @@ func TestRemoveLeftovers(t *testing.T) {
 	if want := "infra: stopped\nremoved infra (also from orchestrator.lead.coordinates, peers.backend)\n" +
 		"left behind: VM infra-agent (0.7 GB), state dir ~/.agentyard/state/infra (3 MB: its logins and conversation history)\n" +
 		"agentyard clean removes them later (0.7 GB); agentyard remove --purge deletes them at once\n" +
-		"kept: template " + h + " (used by frontend, lead)\n"; f.out.String() != want {
+		"kept: template " + h + " (used by backend, frontend, lead)\n"; f.out.String() != want {
 		t.Errorf("remove:\n%s\nwant:\n%s", f.out, want)
 	}
 

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/guptap504/agentyard/internal/setup"
@@ -17,6 +18,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/gvisor"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/layer"
+	"github.com/guptap504/agentyard/internal/plaintext"
 	"github.com/guptap504/agentyard/internal/spec"
 )
 
@@ -53,6 +55,17 @@ func runSpec(args []string, env Env) error {
 	s, err := spec.Resolve(m, pos[0])
 	if err != nil {
 		return err
+	}
+	// With a daemon to say what you allowed: what its repo spec asks for
+	// beyond that, which this shows as written.
+	if env.Dial != nil {
+		src, _ := env.Dial(context.Background(), env.dir())
+		if ra, ok := src.(repoAsker); ok {
+			r, _ := ra.RepoSpec(context.Background(), s.Address())
+			for _, c := range r.Asks() {
+				s.Held = append(s.Held, c.Short())
+			}
+		}
 	}
 	out := specOutput{
 		Spec:     s,
@@ -223,7 +236,10 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 	kv.line("rex", s.Rex)
 	kv.line("tabs", s.Tabs)
 
-	warns := s.Warnings
+	warns := slices.Clone(s.Warnings)
+	for _, h := range s.Held {
+		warns = append(warns, "waits for you to allow it (agentyard approve "+s.Address()+"): "+plaintext.Visible(h))
+	}
 	if o.Plan != nil {
 		warns = append(slices.Clip(warns), o.Plan.Warnings...)
 	}

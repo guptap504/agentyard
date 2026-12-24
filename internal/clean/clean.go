@@ -247,15 +247,28 @@ func meshAgents(m *config.Mesh) agents {
 			a.broken = append(a.broken, addr)
 			continue
 		}
-		h := s.TemplateHash()
-		a.uses[h] = append(a.uses[h], s.Name)
 		tools, err := s.ToolLayers()
 		if err != nil {
 			a.broken = append(a.broken, addr)
 			continue
 		}
-		for _, l := range tools {
-			a.layers[l.Key()] = append(a.layers[l.Key()], s.Name)
+		use := func(s *spec.Spec, tools []layer.Layer) {
+			if h := s.TemplateHash(); !slices.Contains(a.uses[h], s.Name) {
+				a.uses[h] = append(a.uses[h], s.Name)
+			}
+			for _, l := range tools {
+				if !slices.Contains(a.layers[l.Key()], s.Name) {
+					a.layers[l.Key()] = append(a.layers[l.Key()], s.Name)
+				}
+			}
+		}
+		use(s, tools)
+		// And without what its repo spec asks for, as it starts until the
+		// user allows that.
+		if hs, err := spec.Hold(m, s, nil, s.Isolation == spec.IsolationNone); err == nil {
+			if tools, err := hs.ToolLayers(); err == nil {
+				use(hs, tools)
+			}
 		}
 	}
 	return a

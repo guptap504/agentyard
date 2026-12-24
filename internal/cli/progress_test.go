@@ -267,6 +267,14 @@ func (d *brokerDaemon) SubscribeEvents(a []string) (<-chan progress.Event, func(
 	return d.hub.Subscribe(a)
 }
 func (d *brokerDaemon) Info() control.DaemonInfo { return control.DaemonInfo{Build: buildid.ID()} }
+func (d *brokerDaemon) RepoSpec(_ context.Context, a string) (spec.RepoReview, error) {
+	return d.Broker.RepoReview(a)
+}
+
+func (d *brokerDaemon) RepoAnswer(_ context.Context, p control.RepoAnswerParams) (spec.RepoReview, error) {
+	return d.Broker.AnswerRepo(p.Agent, p.Allow, p.Shown)
+}
+
 func (d *brokerDaemon) Up(ctx context.Context, agents []string) (map[string]string, error) {
 	live, _ := d.Live(ctx)
 	out := map[string]string{}
@@ -399,12 +407,12 @@ func stripANSI(s string) string {
 // smolvm at all.
 func TestBuildCached(t *testing.T) {
 	f := newFixture(t)
-	s, err := spec.Resolve(mustMesh(t, f), "backend")
+	s, err := spec.ResolveHeld(mustMesh(t, f), "backend", nil) // no daemon says its repo spec is approved
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.seedCached(t, s)
-	if code := f.run("build", "backend"); code != 0 || f.out.String() != "backend  ✓ template  template "+s.TemplateHash()+" and its layer (Claude Code 2.1.351) are cached: nothing to build\n" {
+	if code := f.run("build", "backend"); code != 0 || !strings.Contains(f.out.String(), "built without what its .agentyard.yaml asks for") || !strings.HasSuffix(f.out.String(), "\nbackend  ✓ template  template "+s.TemplateHash()+" and its layer (Claude Code 2.1.351) are cached: nothing to build\n") {
 		t.Errorf("build: %d %q %q", code, f.out, f.err)
 	}
 	if code := f.run("build", "--json", "backend"); code != 0 || !strings.Contains(f.out.String(), `"op":"build","step":"template","status":"ok"`) {

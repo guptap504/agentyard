@@ -226,10 +226,7 @@ func (d *daemon) act(what string, work func() error) func() {
 	return func() { d.a.Act(what, work) }
 }
 
-func (d *daemon) start() func() {
-	// An agent that fails says so in its own place.
-	return d.act("Starting the resident agents", func() error { _, err := d.a.Core.Start(); return err })
-}
+func (d *daemon) start() func() { return d.a.StartResidents }
 
 func (d *daemon) pause() func() {
 	return d.act("Pausing delivery", func() error { _, err := d.a.Core.Pause(""); return err })

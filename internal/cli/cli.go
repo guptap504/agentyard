@@ -126,6 +126,7 @@ Tasks
   log [-f] [--trace T] …             the audit log (agentyard log -h)
   accept <task> / defer <task>       hand a held message to its agent now, or once nobody is at its pane
   approve <task> / deny <task>       let a task through to an approval_required agent, or refuse it
+  approve <project>                  see what its .agentyard.yaml asks for, and allow it or not
   rollback <agent> <task> [--yes]    show what undoing a task would remove; --yes restores the checkpoint
   git review|accept <project>        what the agent changed in .git that could run a command on your Mac; accept it
   events [--json] [agents…]          stream the daemon's live progress (starts, builds, recovery)

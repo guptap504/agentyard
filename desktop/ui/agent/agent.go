@@ -81,6 +81,7 @@ func New(a *app.App) app.Feature {
 		Overlay: func() {
 			v.find.follow(a)
 			v.settings()
+			v.repoSpec()
 		},
 		Keys: map[keys.Action]func() bool{keys.Find: func() bool { return v.find.show(a) }},
 		Start: func() {
@@ -96,10 +97,14 @@ func (v *view) actions(agent string) []app.Command {
 	if x == nil {
 		return nil
 	}
-	more := []app.Command{
+	var more []app.Command
+	if len(x.Held) > 0 {
+		more = append(more, app.Command{ID: "asks", Title: "Review what it asks for…", Words: "agentyard.yaml allow approve permissions", Icon: icon.ShieldAlert, Run: func() { a.Look(agent) }})
+	}
+	more = append(more, []app.Command{
 		{ID: "settings", Title: "Settings…", Icon: icon.Settings2, Run: func() { a.AgentSettings.Set(&app.AgentSettings{Agent: agent}) }},
 		{ID: "remove", Title: "Remove from the mesh…", Words: "delete", Icon: icon.Trash2, Run: func() { v.remove(agent) }},
-	}
+	}...)
 	if !x.Running {
 		return append([]app.Command{{ID: "start", Title: "Start", Icon: icon.Play, Run: func() {
 			a.ShowAgent(agent)
@@ -130,12 +135,7 @@ func (v *view) restart(agent string) {
 		v.a.Restart(agent)
 		return
 	}
-	v.a.Confirm(app.Confirm{
-		Title: "Restart " + agent + " with a new VM?",
-		Body: "Applying its changes needs a new VM, because " + x.NewVM + ". Its shells close and everything running in the VM stops; " +
-			"anything installed in it outside /workspace is lost. The agent comes back with its conversation.",
-		Action: "Restart with a new VM", Danger: true, Run: func() { v.a.Restart(agent) },
-	})
+	v.a.ConfirmNewVM(agent, x.NewVM, func() { v.a.Restart(agent) })
 }
 
 func (v *view) remove(agent string) {

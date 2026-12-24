@@ -180,11 +180,12 @@ type agent struct {
 	worker *workerState
 
 	// The repo spec (repohold.go): okRepo is the version the user approved
-	// (nil: none recorded yet), deniedRepo one they denied. userStart:
-	// the start Up or Restart began is the user's, so it applies the repo
-	// spec as it is.
+	// (nil: none of any), deniedRepo what they said no to, toldRepo the
+	// changes last told. userStart: the start Up or Restart began is the
+	// user's.
 	okRepo     *repoOK
-	deniedRepo *repoOK
+	deniedRepo *repoNo
+	toldRepo   string
 	userStart  bool
 }
 
@@ -371,6 +372,7 @@ func (t *Task) view() wire.Task {
 	return wire.Task{
 		TaskID: t.ID, Status: t.Status, From: t.From, To: t.To, Message: t.Message,
 		Summary: t.Summary, Artifacts: t.Artifact, Error: t.Error, Trace: t.Trace, Hop: t.Hop,
+		RepoAsks: t.Admin != nil && len(t.Admin.Asks) > 0,
 	}
 }
 

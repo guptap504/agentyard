@@ -81,7 +81,8 @@ type RemoteCard struct {
 	RexSession       string
 	State            state.State
 	Reason           state.Reason
-	StartError       string // why its last start failed (to the owner only)
+	StartError       string   // why its last start failed (to the owner only)
+	Held             []string // what its repo spec asks for without a yes (to the owner only)
 	Stale            *bool
 	Inbox            *registry.Inbox
 	Task             string
@@ -635,7 +636,7 @@ func (b *Broker) CardsFor(host string, all bool) []RemoteCard {
 			rc.Reason = state.Reason(*c.StateReason)
 		}
 		if all { // its owner: what it needs to fix; peers get the reason
-			rc.StartError = c.StartError
+			rc.StartError, rc.Held = c.StartError, c.Held
 		}
 		if c.Trace != nil {
 			rc.Trace = *c.Trace
@@ -673,7 +674,7 @@ func (b *Broker) remoteLivesLocked(now time.Time) []liveChange {
 		if b.rs != nil && b.rs.up[s.Host] {
 			l.StateReason = state.ReasonNotShared
 			if c, ok := b.rs.cards[s.Host][s.Name]; ok {
-				l = registry.Live{State: c.State, StateReason: c.Reason, StartError: c.StartError, Stale: c.Stale, Inbox: c.Inbox, UpdatedAt: c.UpdatedAt,
+				l = registry.Live{State: c.State, StateReason: c.Reason, StartError: c.StartError, Held: c.Held, Stale: c.Stale, Inbox: c.Inbox, UpdatedAt: c.UpdatedAt,
 					Remote: &registry.RemoteInfo{Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 						Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession}}
 				if l.Inbox == nil {

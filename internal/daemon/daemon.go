@@ -194,8 +194,7 @@ func Run(ctx context.Context, o Options) error {
 	for _, w := range mesh.Warnings {
 		lg.Warn("mesh.yaml: " + w)
 	}
-	specs, err := spec.ResolveAll(mesh)
-	if err != nil {
+	if _, err := spec.ResolveAll(mesh); err != nil {
 		return err
 	}
 	// smolvm and Rex, as the user: usually done by whatever started us
@@ -495,7 +494,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	d.mu.Unlock()
 	if o.Drivers == nil {
-		d.ensureLogins(specs)
+		d.ensureLogins(d.local())
 	}
 	// Agents that kept running through a restart (the daemon adopts them)
 	// may hold placeholders: the proxy that swaps them in must be up now,
@@ -970,13 +969,11 @@ func (d *Daemon) Up(ctx context.Context, agents []string) (map[string]string, er
 	}
 	for host, names := range byHost {
 		var res control.AgentsResult
-		by := ""
 		for _, n := range names {
-			if d.Broker.TakeAgentAsk(n + "@" + host) {
-				by = control.ByAgent // an agent's: its repo spec stays as approved there
-			}
+			d.Broker.TakeAgentAsk(n + "@" + host)
 		}
-		if err := d.control(ctx, host, "up", control.AgentsParams{Agents: names, By: by}, &res); err != nil {
+		// Whoever asks, no start approves its repo spec (upRemote).
+		if err := d.control(ctx, host, "up", control.AgentsParams{Agents: names, By: control.ByAgent}, &res); err != nil {
 			return out, err
 		}
 		for n, v := range res.Agents {
@@ -1047,10 +1044,8 @@ func (d *Daemon) Stop(ctx context.Context, agent string) error {
 
 func (d *Daemon) Restart(ctx context.Context, agent string) error {
 	if host, name, ok := d.remoteAgent(agent); ok {
-		p := control.AgentParams{Agent: name}
-		if d.Broker.TakeAgentAsk(agent) {
-			p.By = control.ByAgent // an agent's: its repo spec stays as approved there
-		}
+		d.Broker.TakeAgentAsk(agent)
+		p := control.AgentParams{Agent: name, By: control.ByAgent} // whoever asks, no restart approves its repo spec (upRemote)
 		return d.control(ctx, host, "restart", p, &struct{}{})
 	}
 	if _, err := d.specOf(agent); err != nil {

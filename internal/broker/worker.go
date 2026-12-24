@@ -304,35 +304,31 @@ func (b *Broker) resolveFor(a *agent) (*spec.Spec, error) {
 	return s, err
 }
 
-// resolveStart is resolveFor, and what of the repo spec a user's start
-// applies that wasn't approved before (repohold.go).
-func (b *Broker) resolveStart(a *agent) (*spec.Spec, []string, error) {
+// resolveStart is resolveFor, and what was approved of its repo spec, which
+// it's held to (repohold.go).
+func (b *Broker) resolveStart(a *agent) (*spec.Spec, *repoOK, error) {
 	b.mu.Lock()
-	ws := a.worker
-	project, task := "", ""
+	ws, owner, addr := a.worker, b.ownerOf(a), a.addr
+	task := ""
 	if ws != nil {
-		project, task = ws.project, ws.task
+		addr, task = ws.project, ws.task
 	}
-	user, owner := a.userStart, b.ownerOf(a)
 	b.mu.Unlock()
-	if ws == nil {
-		s, err := b.cfg.Resolve(a.addr)
-		if err != nil {
-			return nil, nil, err
-		}
-		return b.holdRepo(owner, s, user)
-	}
-	ps, err := b.cfg.Resolve(project)
+	s, err := b.cfg.Resolve(addr)
 	if err != nil {
 		return nil, nil, err
 	}
-	if ps, _, err = b.holdRepo(owner, ps, false); err != nil {
-		return nil, nil, err
+	if owner == nil && s.Repo != nil {
+		return nil, nil, fmt.Errorf("%s isn't in the mesh any more", addr)
+	}
+	ps, ok, err := b.holdRepo(b.mesh(), owner, s)
+	if err != nil || ws == nil {
+		return ps, ok, err
 	}
 	if ps.Ephemeral == nil { // no longer ephemeral: the task still runs as it was dispatched
 		ps.Ephemeral = &config.Ephemeral{MaxParallel: config.DefaultMaxParallel, Base: config.BaseHead}
 	}
-	return ps.ForTask(task), nil, nil
+	return ps.ForTask(task), ok, nil
 }
 
 // gitObjectsOf is the object store a worker's clone borrows ("" for any

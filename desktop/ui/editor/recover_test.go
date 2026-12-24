@@ -147,6 +147,25 @@ func TestRestoreChangedOnDisk(t *testing.T) {
 	}
 }
 
+// A conflict nobody settled is one still after the app ends a second time.
+func TestRestoreClashTwice(t *testing.T) {
+	dir := left(t, mine("# mine\n"))
+	theirs := func(r *uitest.Rig) {
+		r.Daemon.Update(func(m *coretest.Mesh) { m.Files["web"][readme] = "# theirs\n" })
+	}
+	r := uitest.New(t, uitest.Options{StateDir: dir, Before: theirs})
+	r.Until("the offer", func() bool { return r.HasText("changed on disk since") })
+	r.Click("Restore")
+	r.Advance(time.Second)
+	r.App.Quitting(true)
+	x := kept(t, dir)
+	if len(x) != 1 || x[0].Base != recovery.Hash(old()) {
+		t.Fatalf("left %d, or made to another text", len(x))
+	}
+	r = uitest.New(t, uitest.Options{StateDir: dir, Before: theirs})
+	r.Until("the offer", func() bool { return r.HasText("changed on disk since") })
+}
+
 func TestRestoreOthers(t *testing.T) {
 	gone, nowhere, same, remote := mine("# mine\n"), mine("nowhere"), mine(old()), mine("remote")
 	gone.Path, nowhere.Agent = "gone.txt", "nobody"

@@ -26,9 +26,12 @@ func (d *doc) keep() {
 		d.copy.Drop()
 		return
 	}
-	at, agent, path, disk := d.st.Buffer.Snapshot(), d.x.agent, d.path, d.disk
+	at, agent, path, disk, base := d.st.Buffer.Snapshot(), d.x.agent, d.path, d.disk, d.from
 	d.copy.Put(func() recovery.Copy {
-		return recovery.Copy{Agent: agent, Path: path, Base: recovery.Hash(disk), Text: []byte(raw(at))}
+		if base == "" {
+			base = recovery.Hash(disk)
+		}
+		return recovery.Copy{Agent: agent, Path: path, Base: base, Text: []byte(raw(at))}
 	})
 }
 
@@ -185,6 +188,9 @@ func (x *session) recover(c recovery.Copy, exists bool, f control.FileContent) e
 	}
 	d.gone.Set(!exists)
 	d.marks()
+	if exists && recovery.Hash(f.Content) != c.Base {
+		d.from = c.Base
+	}
 	d.copy.Adopt(c.ID) // now: on the way there the text may have been the disk's
 	d.follow()
 	if d.dirty.Peek() && exists && recovery.Hash(f.Content) != c.Base {

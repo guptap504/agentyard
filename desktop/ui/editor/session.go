@@ -67,6 +67,7 @@ type doc struct {
 	gone    *ui.Signal[bool]   // deleted on disk: saving writes it again
 	problem *ui.Signal[string] // it can't be read any more (too large, binary)
 	stat    control.FileStat   // and its stat then
+	from    string             // the Hash of what the changes were made to, if it isn't disk's and only that is known (recover)
 	clash   *ui.Signal[*clash]
 	hidden  *ui.Signal[int] // characters that don't show by themselves
 	preview *ui.Signal[bool]
@@ -505,7 +506,7 @@ func (d *doc) saved(at editor.Snapshot, text string, stat control.FileStat) {
 		d.takeKeys()
 	}
 	d.st.Buffer.MarkSavedAt(at)
-	d.disk, d.base = text, stat
+	d.disk, d.base, d.from = text, stat, ""
 	d.gone.Set(false)
 	d.problem.Set("")
 	d.clash.Set(nil)
@@ -692,8 +693,8 @@ func (d *doc) found(f found) {
 		d.problem.Set(f.problem)
 		d.clash.Set(nil)
 	case !f.read: // as last seen
-	case f.text == d.disk: // touched, or changed back
-		d.base = f.stat
+	case d.from == "" && f.text == d.disk || d.from == recovery.Hash(f.text): // touched, or changed back
+		d.disk, d.base, d.from = f.text, f.stat, ""
 		d.problem.Set("")
 		d.clash.Set(nil)
 	case !b.Modified():

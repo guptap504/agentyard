@@ -107,7 +107,7 @@ func (e *engine) window(id nodeID) {
 	if n.dirty&dirtyWindow != 0 {
 		n.dirty &^= dirtyWindow
 		if x := e.ext[id]; x != nil && x.virt != nil && n.laid {
-			x.virt.layout(false)
+			e.runs(id, func() { x.virt.layout(false) }) // (agentyard)
 			if r, ok := x.virt.(rowsOwner); ok && r.empty() != r.laidEmpty() {
 				// Its other children show, or hide, as it empties or
 				// fills (arrangeListExtras).
@@ -139,7 +139,7 @@ func (e *engine) nextKid(c, p nodeID) nodeID { return e.flowFrom(e.after(c, p), 
 // firstKidCommit and nextKidCommit walk id's children in the flow while
 // committing a layout, clearing layout dirty bits on any groups traversed
 // so single-dirty-child tracking starts clean on subsequent frames.
-func (e *engine) firstKidCommit(p nodeID) nodeID { return e.flowFrom(e.n(p).first, p, true) }
+func (e *engine) firstKidCommit(p nodeID) nodeID   { return e.flowFrom(e.n(p).first, p, true) }
 func (e *engine) nextKidCommit(c, p nodeID) nodeID { return e.flowFrom(e.after(c, p), p, true) }
 
 func (e *engine) flowFrom(c, p nodeID, commit bool) nodeID {
@@ -392,7 +392,7 @@ func (e *engine) arrange(id nodeID, w, h float32) {
 		v := e.ext[id].virt
 		prevWI, prevHI := e.layWIndep, e.layHIndep
 		e.layWIndep, e.layHIndep = false, false
-		v.layout(true)
+		e.runs(id, func() { v.layout(true) }) // (agentyard)
 		if r, ok := v.(rowsOwner); ok {
 			e.arrangeListExtras(id, w, h, r)
 		}

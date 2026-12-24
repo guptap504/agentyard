@@ -28,7 +28,11 @@ func (f measureFunc) measureContent(maxW, maxH float32) (float32, float32) { ret
 // changes. An element measured so has no other widget.
 func (el Element) Measure(fn func(maxW, maxH float32) (w, h float32)) Element {
 	if id := el.node(); id != 0 {
-		el.c.e.x(id).widget = measureFunc(fn)
+		el.c.e.x(id).widget = measureFunc(func(maxW, maxH float32) (w, h float32) { // (agentyard)
+			e := el.c.e
+			e.runs(id, func() { w, h = fn(maxW, maxH) })
+			return w, h
+		})
 		el.c.e.mark(id, dirtyLayout|dirtyPaint)
 	}
 	return el

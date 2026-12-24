@@ -2,6 +2,7 @@ package mygo
 
 import (
 	"errors"
+	"github.com/egoist/mygo/internal/caught"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,5 +43,30 @@ func TestClearPrevious(t *testing.T) {
 	entries, _ := os.ReadDir(target)
 	if len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), ".helper.exe.old-") || !isUpdateLeftover(entries[0].Name(), os.Getpid()) {
 		t.Errorf("left: %v", entries)
+	}
+}
+
+// A listener that panics ends there where the app hears of panics: the next
+// ones run, and a menu's item and a posted function likewise.
+func TestPanicsCaught(t *testing.T) {
+	var got []any
+	caught.Set(func(p caught.Panic) { got = append(got, p.Value) })
+	defer caught.Set(nil)
+	n := 0
+	var l listeners[func()]
+	l.add(func() { panic("fire") }, false)
+	l.add(func() { n++ }, true)
+	fire(&l)
+	var l1 listeners[func(int)]
+	l1.add(func(int) { panic("fire1") }, false)
+	l1.add(func(i int) { n += i }, false)
+	fire1(&l1, 10)
+	q := mainLoop{queue: []func(){func() { panic("post") }}}
+	q.drain()
+	it := &MenuItem{Label: "bad", Click: func(*MenuItem, *Window) { panic("menu") }}
+	NewMenu([]*MenuItem{it})
+	menuItemClicked(it.uid, nil)
+	if n != 11 || len(got) != 4 {
+		t.Errorf("n is %d, heard %v", n, got)
 	}
 }

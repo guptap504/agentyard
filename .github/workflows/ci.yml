@@ -63,6 +63,43 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -o bin/linux-$a/agentyard ./cmd/agentyard
           done
 
+  # The MyGo app (desktop/), the next release's. It needs no C compiler, and
+  # its tests no display.
+  desktop:
+    name: MyGo app (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CGO_ENABLED: 0
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+
+      - name: gofmt
+        if: runner.os == 'Linux'
+        run: |
+          out=$(gofmt -l $(git ls-files 'desktop/*.go' ':!desktop/third_party'))
+          if [ -n "$out" ]; then echo "not gofmt'd:"; echo "$out"; exit 1; fi
+
+      - name: Vet
+        working-directory: desktop
+        run: go vet ./... && go vet -tags e2e .
+
+      - name: Test
+        working-directory: desktop
+        run: go test -count=1 ./...
+
+      - name: Test our patches to MyGo's packaging and updates
+        working-directory: desktop/third_party/mygo
+        run: go test -count=1 . ./cmd/mygo ./internal/update
+
   app:
     name: Desktop app (${{ matrix.os }})
     strategy:

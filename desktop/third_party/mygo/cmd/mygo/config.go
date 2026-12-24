@@ -37,6 +37,10 @@ type Config struct {
 	// letters, digits and hyphens (default: the name as slugify makes it,
 	// as my-app of "My App" and yun-yin-le of "云音乐").
 	Slug string `json:"slug"`
+	// Executable (agentyard) names the app's program on every platform,
+	// without .exe, in place of the name or the slug: for an app that ships a
+	// command of its own name beside it.
+	Executable string `json:"executable"`
 	// Identifier is the reverse-DNS bundle identifier.
 	Identifier string `json:"identifier"`
 	Version    string `json:"version"`
@@ -717,6 +721,12 @@ func (c *Config) validate() error {
 			return fmt.Errorf("i18n.dir %q is not a directory of the project: the catalogs are a Go package of their own, as locales", c.I18n.Dir)
 		}
 	}
+	if c.Executable != "" && (strings.HasPrefix(c.Executable, ".") || checkFolderName(c.Executable) != nil) {
+		return fmt.Errorf("executable: %q is not the name of a program", c.Executable)
+	}
+	if c.Executable != "" && c.Executable != c.slug() && (c.Linux.builds("deb") || c.Linux.builds("rpm") || c.Linux.builds("pkgbuild")) {
+		return errors.New("executable: the packages of linux.formats run a program named as the slug; keep appimage alone, or leave executable out")
+	}
 	if err := c.validateMobile(); err != nil {
 		return err
 	}
@@ -1024,6 +1034,19 @@ func (c *Config) executableName() string {
 		return name
 	}
 	return "app"
+}
+
+// programName is the name of the app's program (agentyard), without .exe:
+// Executable, else what goos names it after, the slug on Linux and the name
+// elsewhere.
+func (c *Config) programName(goos string) string {
+	switch {
+	case c.Executable != "":
+		return c.Executable
+	case goos == "linux":
+		return c.slug()
+	}
+	return c.executableName()
 }
 
 // windowsName returns the name Windows shows the app by: windows.displayName,

@@ -225,9 +225,7 @@ BrandingText " "
 ` + nsisOwnFolder(c, uninstallKey) + nsisCloseApp(c) + `
 Section
   Call OwnFolder
-  Push "$INSTDIR"
-  Call CloseApp
-  SetOutPath "$INSTDIR"
+` + nsisClose("", include != "") + `  SetOutPath "$INSTDIR"
 ` + files + `  WriteUninstaller "$INSTDIR\Uninstall.exe"
 ` + nsisRenamedShortcuts(c) + `  CreateShortCut "$SMPROGRAMS\` + shortcut + `" "$INSTDIR\` + nsisEscape(exe) + `"
 ` + nsisUninstallEntry(c, uninstallKey, exe) + register + install + notify + `SectionEnd
@@ -260,9 +258,7 @@ Function un.DeleteShortcut
 FunctionEnd
 
 Section "Uninstall"
-  Push "$INSTDIR"
-  Call un.CloseApp
-` + uninstallBefore + `  Push "$SMPROGRAMS\` + shortcut + `"
+` + nsisClose("un.", include != "") + `` + uninstallBefore + `  Push "$SMPROGRAMS\` + shortcut + `"
   Call un.DeleteShortcut
   Push "$DESKTOP\` + shortcut + `"
   Call un.DeleteShortcut
@@ -272,6 +268,29 @@ Section "Uninstall"
   RMDir /r "$INSTDIR"
 SectionEnd
 `, nil
+}
+
+// nsisClose returns the commands that quit the app before its files change,
+// CloseApp with prefix, or (agentyard) the customCloseApp and
+// customUnCloseApp macros of windows.installerInclude in its place: an app
+// whose folder has programs that must go on, or be stopped in order, knows
+// how to close itself.
+func nsisClose(prefix string, hooks bool) string {
+	call := `  Push "$INSTDIR"
+  Call ` + prefix + `CloseApp
+`
+	if !hooks {
+		return call
+	}
+	macro := "customCloseApp"
+	if prefix != "" {
+		macro = "customUnCloseApp"
+	}
+	return `  !ifmacrodef ` + macro + `
+    !insertmacro ` + macro + `
+  !else
+  ` + strings.ReplaceAll(call, "\n  C", "\n    C") + `  !endif
+`
 }
 
 // nsisHooks returns the commands that let windows.installerInclude, a

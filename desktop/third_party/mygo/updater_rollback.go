@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo/internal/update"
 )
@@ -107,6 +108,32 @@ func copyAppImageFile(src, dst string) error {
 	}
 	return os.Chmod(dst, mode)
 }
+
+// clearPrevious removes prev, the version that an earlier update of the app
+// at target left (agentyard). On Windows one of its programs may still run,
+// as a helper that outlives the app, and its file can't be deleted, only
+// moved: it goes to the names that cleanUpdateLeftovers deletes at a later
+// launch, so that it doesn't stop this update.
+func clearPrevious(prev, target string) error {
+	err := removePrevious(prev)
+	if err == nil {
+		return nil
+	}
+	entries, rerr := os.ReadDir(prev)
+	if rerr != nil {
+		return err
+	}
+	for i, e := range entries {
+		aside := filepath.Join(target, "."+e.Name()+".old-"+strconv.FormatInt(time.Now().Unix()+int64(i), 10))
+		if os.Rename(filepath.Join(prev, e.Name()), aside) != nil {
+			return err
+		}
+	}
+	return os.RemoveAll(prev)
+}
+
+// removePrevious is os.RemoveAll, which tests replace.
+var removePrevious = os.RemoveAll
 
 // markPrevious marks the version kept in prev, from, as the one that
 // version replaced.
@@ -247,6 +274,10 @@ func confirmUpdate(target, version string) {
 		}
 		aside := prev + ".old-" + strconv.Itoa(os.Getpid())
 		if err := os.Rename(prev, aside); err != nil {
+			// The mark first (agentyard): a program that still runs there
+			// keeps the rest on Windows, and a mark left would have the next
+			// start put it back.
+			_ = os.Remove(filepath.Join(prev, "update"))
 			_ = os.RemoveAll(prev)
 		} else {
 			deletingPrevious.Go(func() {

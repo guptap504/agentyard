@@ -38,6 +38,11 @@ func run() error {
 	if dir := os.Getenv("AGENTYARD_APP_DIR"); dir != "" {
 		mygo.App.SetPath(mygo.PathUserData, dir)
 	}
+	if ran, err := runInstalled(); ran || err != nil {
+		return err
+	}
+	// Now, not in App.Run: a version that fails before it is undone too.
+	mygo.Updater.JudgeStart()
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil // the running one comes to the front
 	}

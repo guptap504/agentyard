@@ -325,7 +325,7 @@ func buildPlatform(c *Config, goos, goarch string, opts buildOptions) ([]string,
 		return nil, err
 	}
 	defer func() { c.native = nil }()
-	name := c.executableName()
+	name := c.programName(goos)
 	var artifacts []string
 	switch goos {
 	case "darwin":
@@ -410,11 +410,11 @@ func buildPlatform(c *Config, goos, goarch string, opts buildOptions) ([]string,
 		}
 		artifacts = append(artifacts, exe)
 	default:
-		exe := filepath.Join(stage, c.slug())
+		exe := filepath.Join(stage, name)
 		if err := compile(goarch, exe); err != nil {
 			return nil, err
 		}
-		files, err := writeLinuxDesktop(c, stage, c.slug())
+		files, err := writeLinuxDesktop(c, stage, name)
 		if err != nil {
 			return nil, err
 		}
@@ -471,7 +471,7 @@ func buildPlatform(c *Config, goos, goarch string, opts buildOptions) ([]string,
 	// install.sh installs on Linux, and with updates on macOS; install.ps1
 	// runs the Windows installer of the latest version, so a build without
 	// one has none.
-	if goos == "linux" || goos == "darwin" && c.Updates != nil {
+	if goos == "linux" && c.Executable == "" || goos == "darwin" && c.Updates != nil {
 		script, err := writeInstallScript(c, stage)
 		if err != nil {
 			return nil, err
@@ -544,7 +544,7 @@ func writeLinuxPackages(c *Config, stage, target, goarch string, installed []str
 	var appImage string
 	if _, ok := appImageArch[goarch]; ok && c.Linux.builds("appimage") {
 		var err error
-		if appImage, err = writeAppImage(c, stage, c.slug(), goarch, installed); err != nil {
+		if appImage, err = writeAppImage(c, stage, c.programName("linux"), goarch, installed); err != nil {
 			return nil, err
 		}
 		written = append(written, appImage)

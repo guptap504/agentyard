@@ -1,0 +1,14 @@
+The linux-amd64 and linux-arm64 folders hold agentyard's command for Linux,
+built for that architecture, whatever this download is for, and
+windows-amd64 holds its command for Windows on x86_64:
+
+- Agents' VMs run Linux on this computer's own architecture, and mount
+  its build at /opt/agentyard.
+- "Add a machine" (agentyard host add) copies a Linux machine's own
+  architecture's build to it, an x86_64 server or an arm64 one alike,
+  and the Windows build (with the x86_64 Linux one for its VMs) to a
+  Windows PC.
+
+A Linux download leaves out its own architecture's folder, and a Windows
+x86_64 one the windows-amd64 folder: its agentyard command is that build
+already.

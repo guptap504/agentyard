@@ -457,6 +457,9 @@ func hostAuth(in harness.Input, c *harness.Config) {
 	c.AuthNote = "this account's own agy login, read from the OS keyring in place (nothing copied); with none, agy asks you to sign in once in its window"
 	if in.Auth.Mode == harness.AuthLogin {
 		c.AuthMode, c.AuthNote = harness.AuthLogin, "agy's own login: sign in once in the agent's window"
+		// In its state dir, not the OS keyring, which every agy of this
+		// account's reads.
+		c.Env = append(c.Env, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1")
 	}
 }
 

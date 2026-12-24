@@ -61,7 +61,7 @@ var providerEnv = map[string][]string{
 // sends a key: a bearer on the provider's API host.
 var oauthAsKey = []string{"openai", "openrouter"}
 
-var errNotReusable = errors.New("the host pi login can't be reused")
+var errNotReusable = harness.NotReusable("the host pi login can't be reused")
 
 // provider is a provider agentyard can swap a key in for (nil: none).
 func provider(id string) *Provider {
@@ -120,16 +120,45 @@ func FindLogin(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 	if st.Provider != "" {
 		order = append([]string{st.Provider}, providerOrder...)
 	}
+	// One agentyard can't give an agent is passed over for the next it can;
+	// with no other, it's what the error is about.
+	var cant error
 	for _, id := range order {
 		if !has(id) {
 			continue
 		}
+		var l harness.Login
+		var err error
 		if raw, ok := stored[id]; ok {
-			return fromEntry(ctx, h, id, raw, authPath)
+			l, err = fromEntry(ctx, h, id, raw, authPath)
+		} else {
+			l, err = fromEnv(h, id)
 		}
-		return fromEnv(h, id)
+		if !errors.Is(err, errNotReusable) {
+			return l, err
+		}
+		if cant == nil {
+			cant = err
+		}
 	}
-	return harness.Login{}, fmt.Errorf("%w: pi has no login on this machine (%s, or a provider's key in your login shell): pi auth login anthropic", harness.ErrNoLogin, authPath)
+	if cant != nil {
+		return harness.Login{}, cant
+	}
+	return harness.Login{}, harness.Nowhere(fmt.Errorf("%w: pi has no login on this machine (%s, or a provider's key in your login shell): pi auth login anthropic", harness.ErrNoLogin, authPath),
+		append([]harness.Place{harness.FilePlace(authPath)}, harness.EnvPlaces(keyEnvs()...)...)...)
+}
+
+// keyEnvs are the variables a provider's key is looked for in.
+func keyEnvs() []string {
+	var out []string
+	for _, id := range providerOrder {
+		for _, k := range envOf(id) {
+			if !slices.Contains(out, k) {
+				out = append(out, k)
+			}
+		}
+	}
+	return out
 }
 
 func notReusable(id, why string) error {

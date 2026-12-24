@@ -522,6 +522,8 @@ type LoginMeta struct {
 	// Env is the variable it came from, when the user's environment holds
 	// it (the harness then doesn't read it from a store of its own).
 	Env string `json:"agentyard_env,omitempty"`
+	// Item is the macOS Keychain item it's in, by service.
+	Item string `json:"agentyard_item,omitempty"`
 	// Fields are other non-secret fields of the login that the agent's
 	// own copy needs, as its adapter picks them (an OpenCode sign-in's
 	// method and metadata): never a token, a key or a refresh token.
@@ -696,6 +698,18 @@ type HostLogin struct {
 	// fields ("reusing the host OpenCode's GitHub Copilot sign-in"), for
 	// the start's progress and status; nil: Text.Reusing. Never a secret.
 	Describe func(m LoginMeta) string
+	// SignIn is how the user makes this login with the harness's own
+	// program (nil: agentyard can't run it).
+	SignIn func(h HostEnv) SignIn
+	// InAgent is a login made in one agent's own window instead, under an
+	// isolation on a host OS.
+	InAgent func(isolation, goos string) AgentSignIn
+	// Refused reports whether text, a failed launch's window, says that the
+	// login was refused (nil: it never ends for that).
+	Refused func(text string) bool
+	// Own reports whether an agent's state dir holds a login made in its
+	// window (nil: this harness keeps none there).
+	Own func(stateDir string) bool
 }
 
 // HostEnv is the host as a HostLogin.Find reads it: the user's own
@@ -767,9 +781,6 @@ type LoginText struct {
 	NoReuse string
 	// Login is an agent that logs in itself (login mode).
 	Login string
-	// NoHostLogin is an unisolated agent's with no login to reuse or
-	// forward (%s the error): it asks for its own.
-	NoHostLogin string
 	// Notice is the daemon's notice for a stale login (%s the time), and
 	// NoticeEnds for a login ending (%s the time).
 	Notice, NoticeEnds string

@@ -69,6 +69,19 @@ func SetOrchestrator(path, home, name string, e OrchestratorEntry) error {
 	})
 }
 
+// SetAuth sets how name (a project here, or an orchestrator) signs in to
+// harness, and nothing else of its entry.
+func SetAuth(path, home, name, harness string, a HarnessAuth) error {
+	m, err := LoadMesh(path, home)
+	if err != nil {
+		return err
+	}
+	if m.Orchestrator(name) == nil {
+		return UpdateProject(path, home, name, ProjectUpdate{Auth: map[string]HarnessAuth{harness: a}})
+	}
+	return SetOrchestrator(path, home, name, OrchestratorEntry{Auth: map[string]HarnessAuth{harness: a}})
+}
+
 // RemoveOrchestrator takes orchestrator name out of the mesh file.
 func RemoveOrchestrator(path, home, name string) error {
 	return editMesh(path, home, func(m *Mesh, root *yaml.Node) error {

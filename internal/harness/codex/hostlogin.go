@@ -36,7 +36,7 @@ const (
 
 // ErrNotReusable says the host Codex's login is one agentyard can't swap
 // in for an agent (it says which, and what to use instead).
-var errNotReusable = errors.New("the host Codex login can't be reused")
+var errNotReusable = harness.NotReusable("the host Codex login can't be reused")
 
 // hostConfig is what config.toml says about the login.
 type hostConfig struct {
@@ -89,7 +89,7 @@ func FindLogin(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 	file := func() (harness.Login, error) {
 		b, err := h.ReadFile(auth)
 		if err != nil {
-			return harness.Login{}, fmt.Errorf("%w: no %s (sign in with codex on this machine once)", harness.ErrNoLogin, auth)
+			return harness.Login{}, harness.Nowhere(fmt.Errorf("%w: no %s (sign in with codex on this machine once)", harness.ErrNoLogin, auth), harness.FilePlace(auth))
 		}
 		defer clear(b)
 		l, err := parseFound(b, cfg.Forced)
@@ -116,10 +116,15 @@ func FindLogin(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 	case "keyring":
 		return keyring()
 	case "auto":
-		if l, err := keyring(); err == nil {
+		l, kerr := keyring()
+		if kerr == nil {
 			return l, nil
 		}
-		return file()
+		l, err := file()
+		if err != nil && harness.IsMissing(err) {
+			err = harness.Nowhere(err, harness.PlacesOf(errors.Join(kerr, err))...)
+		}
+		return l, err
 	case "ephemeral":
 		return harness.Login{}, fmt.Errorf("%w: the host Codex keeps its login in memory only (cli_auth_credentials_store = \"ephemeral\")", harness.ErrNoLogin)
 	}

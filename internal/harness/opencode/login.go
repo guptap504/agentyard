@@ -92,7 +92,7 @@ func readStore(path string) ([]hostCred, string, error) {
 	path = dataDir(path)
 	fi, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, path, fmt.Errorf("%w: no %s (add a login with opencode auth login on this machine)", harness.ErrNoLogin, path)
+		return nil, path, harness.Nowhere(fmt.Errorf("%w: no %s (add a login with opencode auth login on this machine)", harness.ErrNoLogin, path), harness.FilePlace(path))
 	}
 	if err != nil {
 		return nil, path, fmt.Errorf("reading the host's OpenCode logins: %v", err)
@@ -117,7 +117,8 @@ func readStore(path string) ([]hostCred, string, error) {
 		c, err := readLegacy(legacy)
 		return c, legacy, err
 	}
-	return nil, path, fmt.Errorf("%w: the host's OpenCode keeps no logins in %s (neither %s nor %s): add one with opencode auth login", harness.ErrNoLogin, path, dbName, legacyName)
+	return nil, path, harness.Nowhere(fmt.Errorf("%w: the host's OpenCode keeps no logins in %s (neither %s nor %s): add one with opencode auth login", harness.ErrNoLogin, path, dbName, legacyName),
+		harness.FilePlace(db), harness.FilePlace(legacy))
 }
 
 var errNoTable = errors.New("no credential table")
@@ -349,12 +350,18 @@ func ReadAccount(path, account string) (harness.Login, error) {
 			continue
 		}
 		if why := c.usable(); why != "" {
-			return harness.Login{}, fmt.Errorf("%w: the host's OpenCode has a %s, which the agent can't use: %s", harness.ErrNoLogin, c.kindText(), why)
+			return harness.Login{}, harness.Nowhere(fmt.Errorf("%w: the host's OpenCode has a %s, which the agent can't use: %s", harness.ErrNoLogin, c.kindText(), why),
+				harness.Place{Kind: harness.PlaceFile, Name: store, Note: "it has a " + c.kindText() + ", which agents can't use: " + why})
 		}
 		return harness.Login{AccessToken: c.token, LoginMeta: c.meta()}, nil
 	}
 	p, _ := providerByID(account)
-	return harness.Login{}, fmt.Errorf("%w: the host's OpenCode (%s) has no %s login; %s", harness.ErrNoLogin, store, p.Label, haveText(cs))
+	note := ""
+	if len(cs) > 0 {
+		note = "no " + p.Label + " login; " + haveText(cs)
+	}
+	return harness.Login{}, harness.Nowhere(fmt.Errorf("%w: the host's OpenCode (%s) has no %s login; %s", harness.ErrNoLogin, store, p.Label, haveText(cs)),
+		harness.Place{Kind: harness.PlaceFile, Name: store, Note: note})
 }
 
 // haveText says what logins the host has, for a message ("it has a

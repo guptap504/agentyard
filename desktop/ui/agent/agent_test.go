@@ -350,7 +350,7 @@ func TestSettingsAsksForLogin(t *testing.T) {
 	r.Advance(time.Second)
 	r.Has("Choose how it logs in first.")
 	r.Click("Choose how it logs in first.")
-	r.Has("No login to reuse was found on devbox: choose how this agent logs in.")
+	r.Has("No login to reuse was found on devbox: sign in there, or choose how this agent logs in.")
 	r.Shots("asks-login")
 	r.Click("API key")
 	r.Has("Say where its API key is kept first.")

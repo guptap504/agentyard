@@ -3,12 +3,14 @@ package broker
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -47,6 +49,8 @@ type startFail struct {
 	template *spec.TemplatePlan // a build failed: the template existing now retries
 	room     func() bool        // free space is back
 	freed    func() bool        // a same-named VM that wasn't ours is gone (D2)
+	login    *spec.Plan         // no login: Retry, once the daemon finds one (WaitingLogin)
+	need     *signin.Need       // … and what's wrong
 	checked  time.Time
 }
 
@@ -62,6 +66,9 @@ var transientMarks = []string{"busy", "locked", "timed out", "timeout", "deadlin
 func classify(step string, err error) (permanent bool, reason state.Reason) {
 	if disk.IsNoSpace(err) {
 		return true, state.ReasonNoDiskSpace
+	}
+	if _, ok := errors.AsType[*signin.Error](err); ok {
+		return true, state.ReasonNoLogin // until there is one
 	}
 	if errors.Is(err, spec.ErrNeedsSandbox) || errors.Is(err, spec.ErrTooManyFolders) {
 		return true, state.ReasonStartFailed // its spec or this machine must change first
@@ -98,10 +105,9 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 	if step == "" {
 		step = progress.StepSpec
 	}
-	f := &startFail{msg: err.Error(), step: step, print: a.wantPrint, specErr: a.specErr, checked: now}
+	f := &startFail{msg: err.Error(), step: step, print: a.startPrint, specErr: a.specErr, checked: now}
 	f.permanent, f.reason = classify(step, err)
 	if p != nil {
-		f.print = planPrint(p)
 		if strings.HasPrefix(step, progress.StepTemplate) {
 			t := p.Template
 			f.template = &t
@@ -114,8 +120,14 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 	f.hint = failHint(s, step, a.addr, err)
 	var ns *disk.ErrNoSpace
 	var fe *foreignVMError
+	var nl *signin.Error
 	detail := map[string]any{}
 	switch {
+	case errors.As(err, &nl):
+		f.login, f.need = p, nl.Need
+		f.hint = nl.Need.Hint(a.addr)
+		f.short = "it needs a login: " + nl.Need.Title()
+		detail["no_login"] = nl.Need.Harness
 	case errors.As(err, &fe):
 		f.freed = b.vmFreed(fe.vm)
 		f.hint = fe.fix + "; " + a.addr + " starts by itself once that VM is gone"
@@ -175,6 +187,17 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 	}
 }
 
+// loginRefused reports whether the agent's launch ended because the login
+// it reuses was refused. Callers hold mu.
+func (a *agent) loginRefused() bool {
+	ad := adapterOf(a.spec)
+	if ad == nil || a.ownLogin || a.spec.Auth.Mode == spec.AuthLogin {
+		return false
+	}
+	h := ad.Auth().Host
+	return h != nil && h.Refused != nil && h.Refused(a.launchErr)
+}
+
 // startOK forgets a failed start once one succeeds. Callers hold mu.
 func (a *agent) startOK() { a.startFail = nil }
 
@@ -228,6 +251,67 @@ func (b *Broker) mayStart(a *agent, now time.Time) bool {
 	return true
 }
 
+// Waiting is an agent whose start waits for a login of its harness.
+type Waiting struct {
+	Agent string
+	Spec  *spec.Spec
+	Plan  *spec.Plan
+	Need  *signin.Need
+}
+
+// WaitingLogin are the agents whose start waits for a login.
+func (b *Broker) WaitingLogin() []Waiting {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []Waiting
+	for _, a := range b.agents {
+		if f := a.startBlocked(); f != nil && f.login != nil && !a.spawning && !a.removed {
+			s := a.spec
+			if s == nil {
+				s = b.specOf(a.addr)
+			}
+			out = append(out, Waiting{a.addr, s, f.login, f.need})
+		}
+	}
+	slices.SortFunc(out, func(x, y Waiting) int { return strings.Compare(x.Agent, y.Agent) })
+	return out
+}
+
+// LoginFound lets the agents named start again, whose login is there now:
+// those whose start still waits, as the user asked for it.
+func (b *Broker) LoginFound(agents []string, what string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, addr := range agents {
+		a := b.agents[addr]
+		if a == nil || a.spawning {
+			continue
+		}
+		if f := a.startBlocked(); f == nil || f.login == nil {
+			continue
+		}
+		a.forgetFailure()
+		b.note(addr, progress.OpRecover, progress.StepRecover, "there's a login now ("+what+"): it starts", map[string]any{"why": "login"})
+		b.audit(audit.Entry{Kind: "spawn_unblocked", Agent: addr, Detail: map[string]any{"why": "login"}})
+		b.kick(a)
+	}
+}
+
+// SetOwnLogin says whether agent holds a login made in its own window
+// while it's set to reuse its machine's (registry.Live.OwnLogin).
+func (b *Broker) SetOwnLogin(agent string, on bool) {
+	b.mu.Lock()
+	a := b.agents[agent]
+	changed := a != nil && a.ownLogin != on
+	if changed {
+		a.ownLogin = on
+	}
+	b.mu.Unlock()
+	if changed {
+		b.publish()
+	}
+}
+
 // startNote is what a waiting sender's progress says about a target whose
 // start failed ("" if none did). Callers hold mu.
 func (a *agent) startNote(now time.Time) string {
@@ -268,3 +352,6 @@ func waitText(d time.Duration) string {
 	}
 	return fmt.Sprintf("%dm%02ds", m, s)
 }
+
+// PlanOf is the plan a start of s would have now.
+func (b *Broker) PlanOf(s *spec.Spec) (*spec.Plan, error) { return spec.PlanSpawn(s, b.planEnv()) }

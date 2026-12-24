@@ -93,6 +93,12 @@ type Options struct {
 	// harness adapters (tests run two daemons on fakes this way). The host
 	// logins are then never read or refreshed.
 	Drivers *Drivers
+	// CheckLogins has a daemon on Drivers look for each agent's login before
+	// it starts, as the real one does.
+	CheckLogins bool
+	// Run runs the host commands that read logins, such as macOS's security
+	// (nil: creds.HostRunner).
+	Run creds.Runner
 	// Broker sets the broker's timings (zero: its defaults).
 	Broker broker.Options
 	// Link tunes the links to other hosts (link.go; zero: the defaults).
@@ -163,9 +169,13 @@ type Daemon struct {
 	swap         *swapproxy.Proxy
 	macApp       string                  // the app macOS judges agents by (macperm.App at start)
 	own          map[string]creds.Source // per harness: this machine's own login, which Login forwards (never a forwarded one)
-	hostLogin    loginCache              // hostLogins, for a minute
-	unisolated   bool                    // no sandbox: agents run on the host as the user (setup.SandboxNone)
-	refreshing   map[string]bool         // per harness: its login refresh loop runs
+	srcs         map[string]creds.Source // own, then a forwarded one: what agents reuse
+	hostEnv      *creds.Host
+	loginCheck   *creds.HostLoginCheck
+	signins      signIns
+	hostLogin    loginCache      // hostLogins, for a minute
+	unisolated   bool            // no sandbox: agents run on the host as the user (setup.SandboxNone)
+	refreshing   map[string]bool // per harness: its login refresh loop runs
 	startRefresh func(harness string)
 
 	// mesh.yaml as last loaded (reload.go).
@@ -285,13 +295,16 @@ func Run(ctx context.Context, o Options) error {
 			userEnv = creds.LoginShellEnv(func(ctx context.Context) (map[string]string, error) { return loginShellEnv(ctx, o.UserHome) }, time.Minute)
 		}
 	}
-	host := &creds.Host{OS: runtime.GOOS, HomeDir: o.UserHome, Env: userEnv}
+	if o.Run == nil {
+		o.Run = creds.HostRunner
+	}
+	host := &creds.Host{OS: runtime.GOOS, HomeDir: o.UserHome, Env: userEnv, Run: o.Run}
 	for _, a := range harness.All() {
 		h, name := a.Auth().Host, a.Info().Name
 		if h == nil {
 			continue
 		}
-		own[name] = creds.OwnOn(h, o.Getenv, creds.HostRunner, host)
+		own[name] = creds.OwnOn(h, o.Getenv, o.Run, host)
 		srcs[name] = own[name]
 		if a.Auth().Forward {
 			srcs[name] = creds.Fallback{own[name], creds.SourceFunc(func(ctx context.Context) (creds.Login, error) { return d.forwardedLogin(ctx, name) })}
@@ -299,8 +312,10 @@ func Run(ctx context.Context, o Options) error {
 	}
 	// A harness's default auth may depend on a fresh host login (agy's:
 	// reuse when it is, else login).
+	var loginCheck *creds.HostLoginCheck
 	if o.Drivers == nil {
 		check := &creds.HostLoginCheck{Sources: srcs, Home: o.Dir}
+		loginCheck = check
 		spec.SetHostLogin(check.Fresh)
 		// What each host login is (a sign-in or a key, and where it was
 		// found), so a plan gives the agent the matching placeholder.
@@ -317,7 +332,7 @@ func Run(ctx context.Context, o Options) error {
 	if sup != nil {
 		sup.App = macApp
 	}
-	d = &Daemon{storeErr: &storeErr, macApp: macApp, own: own, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
+	d = &Daemon{storeErr: &storeErr, macApp: macApp, own: own, srcs: srcs, hostEnv: host, loginCheck: loginCheck, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
 	// The one writer of every harness's config (its adapter merges).
 	writer := &render.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Sources: srcs}}
 	// What a VM's harness asks of a host it can't reach (guestanswers.go).
@@ -379,6 +394,9 @@ func Run(ctx context.Context, o Options) error {
 		}
 		_, err := os.Stat(filepath.Join(o.UserHome, filepath.FromSlash(h.File)))
 		return err == nil
+	}
+	if o.Drivers == nil || o.CheckLogins {
+		bcfg.Login, bcfg.AtSignIn = d.Login, d.AtSignIn
 	}
 	bcfg.HostHarness = hostdrv.Harness{
 		Creds:     &creds.Projector{Home: o.Dir, Sources: srcs},
@@ -554,6 +572,10 @@ func Run(ctx context.Context, o Options) error {
 		}
 	}
 	go d.watchMesh(ctx)
+	if o.Drivers == nil || o.CheckLogins {
+		go d.oldSignIns(ctx)
+		go d.watchLogins(ctx)
+	}
 	lg.Info("running", "pid", os.Getpid(), "home", o.Dir, "rex", rexAddr, "agents", len(d.local()))
 	<-ctx.Done()
 	lg.Info(d.shutdownMsg())

@@ -35,7 +35,7 @@ func link(r *uitest.Rig, fn func(m *coretest.Mesh)) {
 func TestList(t *testing.T) {
 	r := rig(t)
 	r.Has("This computer", "daemon running", "macOS on arm64", "me@devbox.example.com", "linked · 18 ms", "Ubuntu 26.04 on amd64",
-		"infra@devbox", "smolvm microVM needs one administrator's step", "None yet: open its isolation and login")
+		"infra@devbox", "smolvm microVM needs one administrator's step", "None yet: open its isolation and login to sign in")
 	r.Shots("machines")
 	r.Click("smolvm microVM needs one administrator's step")
 	r.Has("sudo usermod -aG kvm $USER", "agentyard never runs an administrator's command itself.")

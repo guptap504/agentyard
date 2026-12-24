@@ -11,6 +11,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -238,5 +239,48 @@ func TestStartFailStop(t *testing.T) {
 	}
 	if st := h.state("backend"); st != state.Error {
 		t.Errorf("after the task's start failed: %s", st)
+	}
+}
+
+// A start that waits for a login is tried once, though the plan it was
+// made from isn't the one its spec comes to now (its git objects, a
+// program installed on the way): that looped four times a second.
+func TestWaitsForLoginOnce(t *testing.T) {
+	var asked atomic.Int64
+	var there atomic.Bool
+	h := newHarness(t, func(_ *harness, c *Config) {
+		c.Login = func(context.Context, *spec.Spec, *spec.Plan) *signin.Need {
+			if asked.Add(1); there.Load() {
+				return nil
+			}
+			return &signin.Need{Harness: "claude", Label: "Claude Code", State: signin.Missing}
+		}
+	})
+	h.b.mu.Lock()
+	h.b.agents["backend"].wantPrint = "as before"
+	h.b.mu.Unlock()
+	if err := h.b.Up("backend"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "it waits", func() bool {
+		h.advance(100 * time.Millisecond)
+		l, _ := h.b.Live(context.Background())
+		return l["backend"].StateReason == state.ReasonNoLogin
+	})
+	for range 40 {
+		h.advance(250 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
+	}
+	if n := asked.Load(); n != 1 {
+		t.Errorf("tried %d times", n)
+	}
+	if w := h.b.WaitingLogin(); len(w) != 1 || w[0].Agent != "backend" {
+		t.Fatalf("waiting: %+v", w)
+	}
+	there.Store(true)
+	h.b.LoginFound([]string{"backend", "frontend"}, "test")
+	eventually(t, "it starts", func() bool { h.advance(200 * time.Millisecond); return h.state("backend") == state.Idle })
+	if s := h.state("frontend"); s != state.Stopped {
+		t.Errorf("frontend, which nobody started, is %s", s)
 	}
 }

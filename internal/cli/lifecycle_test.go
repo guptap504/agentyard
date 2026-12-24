@@ -22,6 +22,7 @@ import (
 	"github.com/guptap504/agentyard/internal/checkpoint"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -42,6 +43,7 @@ type lifeDaemon struct {
 	// asks is what each agent's repo spec asks for (repospec_test.go).
 	asks map[string]*spec.RepoReview
 	next *spec.RepoReview // what the file asks for by the time of the first answer
+	need *signin.Need     // what backend lacks to start with (signin_test.go)
 }
 
 func (d *lifeDaemon) RepoSpec(_ context.Context, a string) (spec.RepoReview, error) {

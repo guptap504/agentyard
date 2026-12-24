@@ -48,7 +48,7 @@ var cloudKeys = []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "C
 var cloudName = map[string]string{"CLAUDE_CODE_USE_BEDROCK": "Amazon Bedrock", "CLAUDE_CODE_USE_VERTEX": "Google Vertex AI", "CLAUDE_CODE_USE_FOUNDRY": "Microsoft Foundry"}
 
 // errNotReusable is a host login agentyard can't swap in for an agent.
-var errNotReusable = errors.New("the host Claude login can't be reused")
+var errNotReusable = harness.NotReusable("the host Claude login can't be reused")
 
 // ManagedSettings is Claude Code's managed settings file per OS.
 var ManagedSettings = map[string]string{
@@ -161,10 +161,16 @@ func FindLogin(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 			return harness.Login{}, fmt.Errorf("%w: the host Claude Code signs in with an Anthropic profile (%s in %s), which agentyard doesn't reuse: set auth: { claude: { api_key: <ref> } }, or log in to claude on the host with /login", errNotReusable, k, from)
 		}
 	}
-	if l, err := c.consoleKey(ctx); err == nil || !harness.IsMissing(err) {
-		return l, err
+	l, kerr := c.consoleKey(ctx)
+	if kerr == nil || !harness.IsMissing(kerr) {
+		return l, kerr
 	}
-	return c.signIn(ctx)
+	l, err := c.signIn(ctx)
+	if err != nil && harness.IsMissing(err) {
+		// Its text stays the sign-in's; the places are all of them.
+		return l, harness.Nowhere(err, append(harness.PlacesOf(errors.Join(err, kerr)), harness.EnvPlaces(envKeys...)...)...)
+	}
+	return l, err
 }
 
 // keychain is a Keychain item of Claude's: its service with the config
@@ -192,9 +198,12 @@ func (c *claudeHost) secret(ctx context.Context, it harness.SecretItem) ([]byte,
 // Keychain on macOS, else (or when that failed) primaryApiKey in its
 // global config.
 func (c *claudeHost) consoleKey(ctx context.Context) (harness.Login, error) {
+	var places []harness.Place
 	if c.h.GOOS() == "darwin" {
 		it := c.keychain("Claude Code")
-		if b, err := c.secret(ctx, it); err == nil && len(bytes.TrimSpace(b)) > 0 {
+		b, err := c.secret(ctx, it)
+		places = harness.PlacesOf(err)
+		if err == nil && len(bytes.TrimSpace(b)) > 0 {
 			defer clear(b)
 			return harness.Login{AccessToken: string(bytes.TrimSpace(b)), LoginMeta: harness.LoginMeta{Kind: harness.KindAPIKey, From: "the Console login's key in the macOS Keychain, " + it.Service}}, nil
 		}
@@ -204,7 +213,8 @@ func (c *claudeHost) consoleKey(ctx context.Context) (harness.Login, error) {
 	if c.suffix != "" {
 		cfgDir = c.dir
 	}
-	for _, f := range []string{filepath.Join(c.dir, ".config.json"), filepath.Join(cfgDir, ClaudeJSON)} {
+	global := filepath.Join(cfgDir, ClaudeJSON)
+	for _, f := range []string{filepath.Join(c.dir, ".config.json"), global} {
 		b, err := c.h.ReadFile(f)
 		if err != nil {
 			continue
@@ -219,7 +229,7 @@ func (c *claudeHost) consoleKey(ctx context.Context) (harness.Login, error) {
 		}
 		break // the first that exists is Claude's
 	}
-	return harness.Login{}, fmt.Errorf("%w: no Console API key", harness.ErrNoLogin)
+	return harness.Login{}, harness.Nowhere(fmt.Errorf("%w: no Console API key", harness.ErrNoLogin), append(places, harness.FilePlace(global))...)
 }
 
 // signIn is the claude.ai sign-in: the Keychain item on macOS (then the
@@ -253,7 +263,7 @@ func (c *claudeHost) signIn(ctx context.Context) (harness.Login, error) {
 	f := filepath.Join(c.dir, CredentialsFile)
 	b, err := c.h.ReadFile(f)
 	if err != nil {
-		errs = append(errs, fmt.Errorf("%w: no %s (log in with claude once on this machine)", harness.ErrNoLogin, f))
+		errs = append(errs, harness.Nowhere(fmt.Errorf("%w: no %s (log in with claude once on this machine)", harness.ErrNoLogin, f), harness.FilePlace(f)))
 		return harness.Login{}, errors.Join(errs...)
 	}
 	defer clear(b)

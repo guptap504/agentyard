@@ -35,10 +35,17 @@ type RepoAsk struct {
 }
 
 // Ask runs then(true) if agent may start now: at once if its repo spec asks
-// for nothing new, or for what the user said no to; else once they answered.
+// for nothing new, or for what the user said no to, and it has a login to
+// start with; else once they answered.
 // An error means that nothing may start.
 func (a *App) Ask(agent string, restart bool, then func(start bool, err error)) {
-	a.ask(agent, restart, false, then)
+	a.ask(agent, restart, false, func(start bool, err error) {
+		if !start || err != nil {
+			then(start, err)
+			return
+		}
+		a.askLogin(agent, restart, then)
+	})
 }
 
 // Look shows what agent's repo spec asks for, also what the user said no to;
@@ -177,6 +184,10 @@ func (a *App) StartResidents() {
 	var next func(i int)
 	next = func(i int) {
 		if i < len(names) {
+			if x := a.PeekAgent(names[i]); x != nil && a.noLogin == x.Harness {
+				next(i + 1) // cancelled for the one before: the question is the same
+				return
+			}
 			a.Ask(names[i], false, func(ok bool, err error) {
 				if err != nil {
 					a.Fail(what, err)
@@ -198,5 +209,6 @@ func (a *App) StartResidents() {
 		}
 		a.Act(what, func() error { _, err := a.Core.Start(these...); return err })
 	}
+	a.noLogin = ""
 	next(0)
 }

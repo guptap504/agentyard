@@ -104,6 +104,17 @@ func AttachSSHArgs(h config.Host, agent, window string, readOnly bool, detachKey
 	return append(args, "--", target, strings.Join(cmd, " ")), nil
 }
 
+// RunSSHArgs is the ssh command line that runs command, as h's shell
+// reads it, on a terminal here (ssh -t): a sign-in there.
+func RunSSHArgs(h config.Host, command string) ([]string, error) {
+	args, err := AttachSSHArgs(h, "x", "", false, "")
+	if err != nil {
+		return nil, err
+	}
+	args[len(args)-1] = command
+	return args, nil
+}
+
 // TunnelSSHArgs is the ssh command line that forwards local, a unix
 // socket here, to remote on the host: its Rex server's socket (or
 // host:port), so the app can show that host's terminals. No command runs

@@ -51,7 +51,7 @@ func runShell(ctx context.Context, args []string, env Env) error {
 		return errors.New("this daemon can't open shells; restart it (agentyard down, then agentyard up)")
 	}
 	if !*host { // a Mac shell starts no agent
-		switch start, err := env.askRepo(ctx, src, agent, false); {
+		switch start, err := env.askStart(ctx, src, agent, false); {
 		case err != nil:
 			return err
 		case !start:

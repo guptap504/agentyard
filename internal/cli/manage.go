@@ -118,14 +118,16 @@ func (m *manager) handle(ctx context.Context, method string, params json.RawMess
 		}
 		m.mu.Lock()
 		pa, ok := m.plans[p.Token]
-		delete(m.plans, p.Token)
 		m.mu.Unlock()
 		if !ok {
 			return nil, errors.New("that plan is gone: work it out again")
 		}
 		if err := m.b.Add(ctx, pa.plan); err != nil {
-			return nil, err
+			return nil, err // the plan stays, to try again
 		}
+		m.mu.Lock()
+		delete(m.plans, p.Token)
+		m.mu.Unlock()
 		return nameResult{Name: pa.plan.Name}, nil
 	case manageRemove, manageSettings:
 		var p agentParams

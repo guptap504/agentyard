@@ -315,3 +315,19 @@ func TestOrchestratorAlone(t *testing.T) {
 	r.Settle()
 	r.Has("Add a project first", "Pick at least one project for it.")
 }
+
+// Adding that fails says why, and pressing it again tries again.
+func TestAddAgainAfterAFailure(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "/code/shop")
+	r.Click("Check")
+	r.Daemon.Fail("Add", errors.New("no space left on device"))
+	r.Click("Add and start shop")
+	r.Has("no space left on device")
+	r.Daemon.Fail("Add", nil)
+	r.Click("Add and start shop")
+	r.Called("Add shop")
+	r.Hasnt("plan is gone", "Add shop?")
+}

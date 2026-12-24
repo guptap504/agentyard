@@ -57,10 +57,15 @@ type Start struct {
 	Mac, Dark     bool
 	Width, Height float32
 	NoWeb         bool
+	// Bugs has parts of the app panic (bugs_test.go) while the app catches
+	// that, as it does for its user, and Lost has it find that many copies of
+	// unsaved text from the last time.
+	Bugs bool
+	Lost int
 }
 
 func (s Start) String() string {
-	return fmt.Sprintf("seed %d: mesh %q, mac %v, dark %v, %.0f×%.0f, no web view %v", s.Seed, s.Mesh, s.Mac, s.Dark, s.Width, s.Height, s.NoWeb)
+	return fmt.Sprintf("seed %d: mesh %q, mac %v, dark %v, %.0f×%.0f, no web view %v, bugs %v, lost %d", s.Seed, s.Mesh, s.Mac, s.Dark, s.Width, s.Height, s.NoWeb, s.Bugs, s.Lost)
 }
 
 // The smallest window there is, the usual one and a large screen's.
@@ -79,6 +84,7 @@ func startOf(seed uint64) Start {
 	s := Start{Seed: seed, Mesh: names[r.IntN(len(names))], Mac: r.IntN(2) == 0, Dark: r.IntN(2) == 0, NoWeb: r.IntN(8) == 0}
 	z := sizes[r.IntN(len(sizes))]
 	s.Width, s.Height = max(z[0], least(s.Mac)), z[1]
+	s.Bugs, s.Lost = r.IntN(4) == 0, max(0, r.IntN(12)-8)
 	return s
 }
 
@@ -90,16 +96,19 @@ type world struct {
 	g      *gate
 	answer atomic.Int64 // what the system's questions are answered with
 	quits  int
+	bug    *ui.Signal[string] // where the app breaks now
+	log    string             // bugs.log
 }
 
 func open(s Start, dir string) *world {
-	w := &world{Start: s, t: &probe{}, g: &gate{}}
+	w := &world{Start: s, t: &probe{}, g: &gate{}, bug: ui.NewSignal(""), log: filepath.Join(dir, "bugs.log")}
 	bar := uitest.WindowsBar
 	if s.Mac {
 		bar = uitest.MacBar
 	}
 	r := rand.New(rand.NewPCG(s.Seed, 2))
-	w.Rig = uitest.New(w.t, uitest.Options{Mesh: meshes[s.Mesh](), Width: s.Width, Height: s.Height, Keys: keyMap(s.Mac), TitleBar: bar, NoWebView: s.NoWeb, StateDir: dir, Empty: true,
+	leave(dir, s.Lost, r)
+	w.Rig = uitest.New(w.t, uitest.Options{CatchBugs: s.Bugs, Features: w.buggy, Mesh: meshes[s.Mesh](), Width: s.Width, Height: s.Height, Keys: keyMap(s.Mac), TitleBar: bar, NoWebView: s.NoWeb, StateDir: dir, Empty: true,
 		Before: func(r2 *uitest.Rig) {
 			r2.Daemon.Gate = w.g.wait
 			f := r2.Sys
@@ -225,6 +234,9 @@ var plain = []ui.Key{ui.KeyTab, ui.KeyEnter, ui.KeySpace, ui.KeyEscape, ui.KeyUp
 
 // next is what the monkey does next.
 func next(r *rand.Rand, w *world, v view) Step {
+	if w.Bugs && r.IntN(8) == 0 {
+		return Step{Do: "bug", What: places[r.IntN(len(places))]}
+	}
 	pickOne := func(s []string) string { return s[r.IntN(len(s))] }
 	switch n := r.IntN(100); {
 	case n < 34:
@@ -377,6 +389,8 @@ func (w *world) do(s Step) bool {
 		w.Core.Wake()
 	case "event":
 		w.Daemon.Push(event(rand.New(rand.NewPCG(uint64(s.N), 4))))
+	case "bug":
+		w.bug.Set(s.What)
 	case "fail":
 		w.Daemon.Fail(s.What, errs[s.N%len(errs)])
 	case "works again":
@@ -482,6 +496,9 @@ func (w *world) steady() error {
 	for _, x := range slices.Concat(w.Untracked(), w.OwnedWrites(), w.StoreWrites()) {
 		return errors.New("a signal is read or written where it isn't followed: " + x)
 	}
+	if w.Bugs {
+		return w.ownBugs()
+	}
 	return nil
 }
 
@@ -508,6 +525,7 @@ func (w *world) calm() error {
 	// Nothing keeps the user: Escape closes what's open, and then the
 	// palette's keys work.
 	w.answer.Store(0) // unsaved changes may go
+	w.bug.Set("")
 	for range 6 {
 		if look(w.Tester).modal() == 0 {
 			break

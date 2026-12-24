@@ -508,7 +508,7 @@ func (r *repo) diffView(sel selection, open func(string)) {
 	ui.OnCleanup(func() { r.shown = nil })
 	line := s.Of(s.Padding(6, 12), small, kit.Muted)
 	ui.Column().Style(kit.Fill).Role(ui.RoleGroup).Label("Diff of " + code.Name(sel.Path)).Children(func() {
-		ui.Row().Style(kit.Row, kit.Wide, s.Height(32), s.NoShrink(true), s.Gap(8), s.Padding(0, 4, 0, 12), small, s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline)).Children(func() {
+		ui.Row().Style(kit.Row, kit.Wide, s.Height(32), s.NoShrink(true), s.Gap(4), s.Padding(0, 4, 0, 12), small, s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline)).Children(func() {
 			kit.Tip(ui.Text(code.Name(sel.Path)).Style(kit.One, kit.Mono), code.Short(sel.Path), "")
 			ui.Text(func() string {
 				switch f := file(); {

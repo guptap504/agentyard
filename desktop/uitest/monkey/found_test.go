@@ -184,9 +184,11 @@ func TestDiffButtonsInANarrowWindow(t *testing.T) {
 	r.App.ShowPane("web", app.Editor)
 	r.Settle()
 	r.Click("Changes")
-	r.Click("src/App.tsx, modified")
-	clean(t, r, "the diff")
-	r.Click("Close the diff")
+	for _, f := range []string{"src/App.tsx, modified", "src/login/Login.tsx, added"} { // one to stage, one to unstage
+		r.Click(f)
+		clean(t, r, "the diff of "+f)
+		r.Click("Close the diff")
+	}
 }
 
 // The editor with no file open scrolls, too, under a strip of changes.

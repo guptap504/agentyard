@@ -36,7 +36,7 @@ func TestScanGo(t *testing.T) {
 			t.Errorf("%q: %+v", tc.mod, fs)
 			continue
 		}
-		if want := "curl -fsSL https://go.dev/dl/go" + tc.want + ".linux-arm64.tar.gz | tar -C /usr/local -xz"; fs[0].Init[0] != want {
+		if want := "curl -fsSL https://go.dev/dl/go" + tc.want + ".linux-$(dpkg --print-architecture).tar.gz | tar -C /usr/local -xz"; fs[0].Init[0] != want {
 			t.Errorf("init = %q", fs[0].Init[0])
 		}
 	}
@@ -73,7 +73,7 @@ func TestScanNode(t *testing.T) {
 		{"yarn berry", map[string]string{"package.json": `{"packageManager":"yarn@4.5.1"}`, "yarn.lock": "__metadata:\n  version: 8\n"},
 			[]string{"Node 26.15.1", "yarn 4.5.1"}, nil, []string{"registry.npmjs.org", "registry.yarnpkg.com"}, []string{"node@26.15.1", "yarn@4.5.1"}},
 		{"bun", map[string]string{"package.json": `{}`, "bun.lock": "{}"},
-			[]string{"Node 26.15.1", "bun 1.4.5"}, []string{AptPrefix + "unzip", "bun-v1.4.5/bun-linux-aarch64.zip"}, []string{"registry.npmjs.org"}, []string{"node@26.15.1"}},
+			[]string{"Node 26.15.1", "bun 1.4.5"}, []string{AptPrefix + "unzip", "bun-v1.4.5/bun-linux-$(uname -m | sed s/x86_64/x64-baseline/).zip"}, []string{"registry.npmjs.org"}, []string{"node@26.15.1"}},
 	} {
 		fs := Scan(project(t, tc.files))
 		var titles []string

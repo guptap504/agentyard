@@ -8,6 +8,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 
 	"github.com/egoist/mygo"
@@ -41,6 +42,11 @@ func run() error {
 	// AGENTYARD_HOME.
 	if dir := os.Getenv("AGENTYARD_APP_DIR"); dir != "" {
 		mygo.App.SetPath(mygo.PathUserData, dir)
+		logs := filepath.Join(dir, "logs")
+		if err := os.MkdirAll(logs, 0o700); err != nil {
+			return err
+		}
+		mygo.App.SetPath(mygo.PathLogs, logs)
 	}
 	if ran, err := runInstalled(); ran || err != nil {
 		return err

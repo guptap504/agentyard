@@ -16,6 +16,8 @@ import (
 //   - Without room beside it (a narrow window), at the top, over its title;
 //     and a question, which has buttons of its own and waits in Messages too,
 //     doesn't show until it closes.
+//   - Over a page with buttons at its foot, above those; its questions
+//     wait in it.
 
 const (
 	toastWidth = 356
@@ -70,8 +72,9 @@ func place(window float32, open []*panel) (width float32, beside bool) {
 }
 
 // Toaster shows the window's toasts (app.Toast adds them). second gives the
-// one with an ID a second button, "" for none: that one is a question.
-func Toaster(second func(id string) (label string, run func())) {
+// one with an ID a second button, "" for none: that one is a question. foot
+// is the height at the window's bottom to leave free now.
+func Toaster(second func(id string) (label string, run func()), foot func() float32) {
 	size := ui.Current().Size()
 	ui.ToastViewportBase(func(v ui.Element) {
 		v.Style(s.Position(s.Absolute), s.Gap(8), s.Dynamic(func() s.Attr {
@@ -79,7 +82,7 @@ func Toaster(second func(id string) (label string, run func())) {
 			w, beside := place(size.Get().Width, open)
 			switch {
 			case len(open) == 0:
-				return s.Of(s.Width(w), s.Bottom(toastEdge), s.Right(toastEdge))
+				return s.Of(s.Width(w), s.Bottom(toastEdge+foot()), s.Right(toastEdge))
 			case beside:
 				return s.Of(s.Width(w), s.Bottom(toastEdge), s.Left(toastEdge))
 			}
@@ -89,7 +92,7 @@ func Toaster(second func(id string) (label string, run func())) {
 		label, run := second(t.ID)
 		t.Root.Hidden(func() bool {
 			_, beside := place(size.Get().Width, panels.Get())
-			return label != "" && !beside
+			return label != "" && (!beside || foot() > 0)
 		})
 		t.Root.Style(Row, s.Align(s.Start), popLook, Wide, s.Gap(8), s.Padding(12), s.FontSize(13),
 			ui.Animate(enter), s.Enter(s.Opacity(0), s.Y(12)), s.Exit(s.Opacity(0)))
@@ -102,9 +105,9 @@ func Toaster(second func(id string) (label string, run func())) {
 			ui.Icon(icon.CircleCheck).Style(I16, s.TextColor(Green), s.AlignSelf(s.Start), s.Margin(1, 0, 0, 0))
 		}
 		ui.Column().Style(Grow, s.Gap(2)).Children(func() {
-			ui.Text(t.Title).Style(s.FontWeight(s.Medium))
+			ui.Text(t.Title).Style(s.FontWeight(s.Medium), s.MaxLines(4)).TooltipTruncated()
 			if t.Description != "" {
-				ui.Text(t.Description).Style(s.FontSize(13), Muted, s.MaxLines(8)).Selectable()
+				ui.Text(t.Description).Style(s.FontSize(13), Muted, s.MaxLines(8)).TooltipTruncated().Selectable()
 			}
 			if t.Action != "" {
 				ui.Row().Style(Row, s.Gap(6), s.PaddingTop(6)).Children(func() {

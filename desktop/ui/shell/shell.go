@@ -100,6 +100,11 @@ func (sh *Shell) View() {
 	kit.Toaster(func(id string) (string, func()) {
 		x := a.SecondOf(id)
 		return x.Label, x.Run
+	}, func() float32 {
+		if a.View.Get().Kind == app.Messages {
+			return 176 // its message box, with Send
+		}
+		return 0
 	})
 }
 

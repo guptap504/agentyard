@@ -4,6 +4,7 @@ package monkey
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -128,5 +129,26 @@ func TestKeyboardStaysInADialog(t *testing.T) {
 				t.Errorf("web %s, after %q: %s", st, press, p)
 			}
 		}
+	}
+}
+
+// Toasts stay off the message box, whose Send they would take the press of.
+func TestToastsLeaveSend(t *testing.T) {
+	for _, z := range sizes {
+		r := uitest.New(t, uitest.Options{Width: z[0], Height: z[1]})
+		r.App.Toast(ui.Toast{Type: "error", Title: strings.Repeat("a\n", 100), Description: long, Timeout: -1})
+		r.Click("Messages")
+		r.Fill("New message", "hello")
+		r.Settle()
+		r.Advance(time.Second)
+		r.Click("Send") // fails under something else
+		r.Settle()
+		if !slices.ContainsFunc(r.Daemon.Calls(), func(c string) bool { return strings.HasPrefix(c, "Send ") }) {
+			t.Errorf("at %v nothing was sent: %v", z, r.Daemon.Calls())
+		}
+		clean(t, r, "Messages")
+		r.Click("Agents")
+		r.Settle()
+		r.Has("lead → docs: accept this task?")
 	}
 }

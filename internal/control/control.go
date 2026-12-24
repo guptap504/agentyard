@@ -1191,6 +1191,7 @@ func (c *Client) EventsReplay(ctx context.Context, agents []string, since time.D
 	crash.Go(func() {
 		defer close(events)
 		defer close(ended)
+		defer s.Close() // the daemon went away: nobody else may
 		subscribed := false
 		defer func() {
 			if !subscribed {

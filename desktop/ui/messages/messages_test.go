@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/app"
@@ -357,4 +358,27 @@ func TestTenThousand(t *testing.T) {
 	})
 	r.Focus("Search messages")
 	slowest("a letter in the search", 150*time.Millisecond, func(i int) { r.Type(string("message 99"[i%10])); r.Frame() })
+}
+
+// Whom to send to changes twice before the app gets to it, as when an agent
+// goes and is back in one frame: it settles, and the window goes on.
+func TestRecipientChangesTwice(t *testing.T) {
+	r := open(t)
+	late := time.AfterFunc(10*time.Second, func() { panic("the app hangs: it goes from one agent to the other for ever") })
+	defer late.Stop()
+	without := func(gone ...string) {
+		r.App.Post(func() {
+			m := r.App.Snap.Peek()
+			m.Agents = slices.DeleteFunc(slices.Clone(m.Agents), func(x core.Agent) bool { return slices.Contains(gone, x.Address) })
+			r.App.Snap.Set(m)
+		})
+	}
+	all := r.App.Snap.Peek()
+	without("lead")
+	r.App.Post(func() { r.App.Snap.Set(all) }) // it's back
+	r.App.Drain()
+	r.Settle()
+	if x, _ := r.AccessNamed("New message"); !strings.Contains(x.Placeholder, "What should lead do?") {
+		t.Errorf("the message goes to another: %q", x.Placeholder)
+	}
 }

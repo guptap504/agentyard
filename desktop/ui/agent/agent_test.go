@@ -385,6 +385,13 @@ func TestSettingsErrors(t *testing.T) {
 	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "lead"})
 	r.Settle()
 	r.Has("lead is an orchestrator", "Change its projects in Peers.")
+	r.App.AgentSettings.Set(nil)
+	r.Settle()
+	r.Daemon.Fail("Settings", errors.New("the daemon didn't answer")) // that is an error
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "lead"})
+	r.Settle()
+	r.Has("the daemon didn't answer")
+	r.Hasnt("lead is an orchestrator")
 }
 
 // A key in an agent's settings is never on screen; one that's there already

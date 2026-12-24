@@ -328,7 +328,11 @@ func (f *finder) scan(ed *editor, text, lower string, base int, found func(m dif
 			return
 		}
 	case !(f.caseSens || isASCII(f.query)):
-		re = regexp.MustCompile("(?i)" + regexp.QuoteMeta(f.query))
+		var err error
+		if re, err = regexp.Compile("(?i)" + regexp.QuoteMeta(f.query)); err != nil {
+			f.err = err // it isn't UTF-8: what's selected in a file may not be (agentyard)
+			return
+		}
 	case !f.caseSens && isASCII(f.query) && lower == "":
 		// The shown ranges slice the lowered text.
 		lower = asciiLower(text)

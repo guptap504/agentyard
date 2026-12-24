@@ -428,7 +428,7 @@ func (d *adding) footer() {
 			kit.Button(kit.Default, kit.MD, nil, "Try again", func() { d.job.Set(d.f.run(j.name, j.target, j.args, j.update)) })
 		case done:
 			if !j.update {
-				kit.Button(kit.Outline, kit.MD, icon.AddProject, "Add a project on "+j.name, func() {
+				kit.LongButton(kit.Outline, kit.MD, icon.AddProject, "Add a project on "+j.name, func() {
 					shut()
 					d.f.a.AddProject.Set(&app.AddProject{Host: j.name})
 				})

@@ -41,6 +41,10 @@ type Fake struct {
 	delay  map[string]chan struct{}
 	shells int
 	gone   bool // Down: no daemon
+
+	// Gate, unless nil, is asked before each call is answered, and may wait
+	// or fail it. Set it before the app starts.
+	Gate func(ctx context.Context, method string) error
 }
 
 // Mesh is what the fake holds.
@@ -105,6 +109,13 @@ func (f *Fake) SetState(agent string, s state.State, reason string) {
 			}
 		}
 	})
+}
+
+// Gone says whether a daemon runs, as after agentyard down.
+func (f *Fake) Gone(on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gone = on
 }
 
 // Fail has a method ("Start", "FileWrite"…) answer err from now on (nil: as
@@ -177,6 +188,11 @@ func (f *Fake) begin(ctx context.Context, method string) error {
 		case <-ch:
 		case <-ctx.Done():
 			return ctx.Err()
+		}
+	}
+	if f.Gate != nil {
+		if err := f.Gate(ctx, method); err != nil {
+			return err
 		}
 	}
 	return err
@@ -811,6 +827,9 @@ func (f *Fake) SaveSettings(agent string, s ui.Settings) error {
 func (f *Fake) Peer(a, b string, oneWay bool) error {
 	return f.do(context.Background(), "Peer", a+" "+b, func(m *Mesh) error {
 		p := maps.Clone(m.Snap.Peers)
+		if p == nil {
+			p = map[string][]string{}
+		}
 		p[a] = append(slices.Clone(p[a]), b)
 		if !oneWay {
 			p[b] = append(slices.Clone(p[b]), a)

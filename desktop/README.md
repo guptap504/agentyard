@@ -10,7 +10,7 @@ agentyard's desktop app drawn natively with [MyGo](https://github.com/egoist/myg
 - `ui/shell/`: the window, sidebar, tabs, palette, notifications and menus.
 - `ui/switcher/`: the list to go to an agent, for ⌘L and the launcher.
 - `ui/<feature>/`: one package per feature, listed in `ui/features`. They import `core`, `app` and `kit`, never each other.
-- `uitest/`: the whole app headless, on a fake daemon and system.
+- `uitest/`: the whole app headless, on a fake daemon and system. `uitest/monkey` tries to break it: random steps from a seed (`AGENTYARD_MONKEY=10m go test ./uitest/monkey -run 'Monkey$' -v`; `-seed N` replays one), everything there is to press on every screen (`AGENTYARD_CRAWL=30m … -run Crawl`), and the real app and daemon (`-run Real`, see `real_test.go`).
 - `web/`: a page of the app's own in a web view, shut in. Only the canvas is one: `ui/canvas/page/` (Excalidraw, built by Node with `make canvas`) goes into `ui/canvas/built/`, which the app embeds; `make canvas-check` runs it in the real web view.
 - `term/`: the terminal on Ghostty, and its attach to a Rex window.
 - `packaging/`, `mygo.json`: the installers and updates, below.

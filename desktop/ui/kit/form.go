@@ -161,18 +161,18 @@ func Select(v *ui.Signal[string], label string, opts func() []Option) ui.Element
 				if o.Icon != nil {
 					ui.Icon(o.Icon).Style(I16, Muted)
 				}
-				ui.Text(o.Label).Style(One, s.NoShrink(true))
+				ui.Text(o.Label).Style(One).TooltipTruncated()
 				d := ""
 				if o.Value == "" { // the unset choice says what it stands for
 					d = o.Detail
 				}
-				ui.Text(d).Style(One, Grow, Small)
+				ui.Text(d).Style(One, Grow, Small, s.Shrink(16)) // before the label does
 			}
 		})
 		ui.Icon(icon.ChevronsUpDown).Style(I14, Muted)
 	})
 	sel.Popup(func(panel ui.Element) {
-		panel.Style(popLook, s.Padding(4), s.MinWidth(288), s.MaxHeight(360))
+		panel.Style(popLook, s.Padding(4), s.MinWidth(288), s.MaxHeight(360), s.Overflow(s.Scroll))
 		for _, o := range ui.Untrack(opts) { // as they are when it opens
 			sel.Item(o.Value).Label(o.Label).Disabled(o.Disabled != "").Style(optionLook, s.Focused(s.Background(Accent))).
 				Children(func() { optionBody(o, func() bool { return v.Get() == o.Value }) })
@@ -186,7 +186,7 @@ func Combo(v *ui.Signal[string], label, placeholder string, opts func() []Option
 	cb := ui.ComboboxBase(v)
 	cb.Input.Label(label).Placeholder(placeholder).Style(inputStyle)
 	cb.Popup(func(panel ui.Element) {
-		panel.Style(popLook, s.Padding(4), s.MaxHeight(280))
+		panel.Style(popLook, s.Padding(4), s.MaxHeight(280), s.Overflow(s.Scroll))
 		ui.For(func() []Option {
 			var out []Option
 			for _, o := range opts() {
@@ -354,9 +354,9 @@ func (c Chips) Show() ui.Element {
 			return s.BorderColor(Input)
 		})).Children(func() {
 			ui.For(c.Values, func(x string) string { return x }, func(x string) {
-				ui.Row().Style(Row, s.Gap(4), s.Padding(2, 6), s.Radius(8), s.Background(Accent), Mono, s.FontSize(12)).Children(func() {
-					ui.Text(x)
-					ui.ButtonBase().Label("Remove "+x).OnClick(func() { drop(x) }).Style(Muted, s.Radius(4), s.Hover(s.TextColor(s.Palette.Text))).
+				ui.Row().Style(Row, s.Gap(4), s.MaxWidth(s.Fill), s.Padding(2, 6), s.Radius(8), s.Background(Accent), Mono, s.FontSize(12)).Children(func() {
+					ui.Text(x).Style(One).TooltipTruncated()
+					ui.ButtonBase().Label("Remove "+x).OnClick(func() { drop(x) }).Style(Muted, s.NoShrink(true), s.Radius(4), s.Hover(s.TextColor(s.Palette.Text))).
 						Children(func() { ui.Icon(icon.X).Style(I12) })
 				})
 			})

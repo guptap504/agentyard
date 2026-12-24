@@ -66,10 +66,8 @@ jobs:
           node-version: 22
 
       - name: Canvas page
-        run: |
-          page=desktop/ui/canvas/page
-          if [ ! -f "$page/package.json" ]; then echo "no page yet"; exit 0; fi
-          cd "$page" && npm ci --no-audit --no-fund && npm run build
+        working-directory: desktop/ui/canvas/page
+        run: npm ci --no-audit --no-fund && npm run build
 
       - name: NSIS (the Windows installer)
         if: runner.os == 'Linux'

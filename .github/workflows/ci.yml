@@ -88,9 +88,20 @@ jobs:
           out=$(gofmt -l $(git ls-files 'desktop/*.go' ':!desktop/third_party'))
           if [ -n "$out" ]; then echo "not gofmt'd:"; echo "$out"; exit 1; fi
 
+      # The canvas's page, the one thing here that Node builds.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/ui/canvas/page/package-lock.json
+
+      - name: Canvas page
+        working-directory: desktop/ui/canvas/page
+        run: npm ci --no-audit --no-fund && npm run build
+
       - name: Vet
         working-directory: desktop
-        run: go vet ./... && go vet -tags e2e .
+        run: go vet ./... && go vet -tags e2e . ./ui/canvas/check
 
       - name: Test
         working-directory: desktop

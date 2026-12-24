@@ -242,8 +242,18 @@ func (b *Broker) dropEmptySession(addr, session string, errs *[]error, parts *[]
 // unless the spec now needs a new one (its template or its create args
 // changed: keepVM). Then the VM is stopped, and the start recreates it.
 // Only stop and idle_timeout otherwise stop a VM.
+//
+// A spec it couldn't start from (a .agentyard.yaml that can't be read)
+// stops nothing: the agent stays as it is, and the error says why.
 func (b *Broker) Restart(addr string) error {
 	b.mu.Lock()
+	if a := b.agents[addr]; a != nil && !a.removed && b.workerRefusal(a) == nil {
+		b.mu.Unlock()
+		if _, err := b.resolveFor(a); err != nil {
+			return fmt.Errorf("%s wasn't restarted, and is as it was: %w", addr, err)
+		}
+		b.mu.Lock()
+	}
 	a := b.agents[addr]
 	if a == nil {
 		b.mu.Unlock()

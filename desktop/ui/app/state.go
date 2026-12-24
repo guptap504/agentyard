@@ -414,15 +414,18 @@ func (a *App) restart(agent string) {
 	if a.PeekTabs(agent).restarting {
 		return
 	}
-	was := a.PeekTabs(agent).Windows != nil
+	was, active := a.PeekTabs(agent).Windows != nil, a.PeekTabs(agent).Active
 	a.forget(agent)
 	a.set(agent, func(o *Open) { o.Opening, o.restarting, o.Error = true, true, "" })
 	Go(a, func() (struct{}, error) { return struct{}{}, a.Core.Restart(agent) }, func(_ struct{}, err error) {
 		a.set(agent, func(o *Open) { o.Opening, o.restarting = false, false })
 		if err != nil {
 			a.Fail("Restarting "+agent, err)
-		} else if was && a.View.Peek() == (View{Agent, agent}) {
-			a.openRun(agent, "") // it was just started, or was stopped since
+		} else {
+			active = "" // its window is a new one
+		}
+		if was && a.View.Peek() == (View{Agent, agent}) {
+			a.openRun(agent, active) // it was just started, was stopped since, or runs on as it was
 		}
 	})
 }

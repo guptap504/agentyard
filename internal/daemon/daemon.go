@@ -134,6 +134,8 @@ type Daemon struct {
 	quit       context.CancelFunc
 	ctx        context.Context // the daemon's; ends at shutdown
 
+	storeErr *atomic.Pointer[string] // why the log and the tasks can't be written now (nil: they can)
+
 	mu           sync.Mutex
 	logins       map[string]time.Time // per harness: the projected host login's expiry
 	notice       string               // every harness's notice, joined
@@ -221,10 +223,14 @@ func Run(ctx context.Context, o Options) error {
 		lg.Error("the log and the tasks were in a damaged database: set it aside and began a new one", "damaged", aside)
 	}
 	q := audit.NewQueue(db)
+	var storeErr atomic.Pointer[string]
 	q.OnError(func(err error) {
 		if err != nil {
+			why := err.Error()
+			storeErr.Store(&why)
 			lg.Error("can't write the log and the tasks' state: trying again until it goes", "error", err.Error())
 		} else {
+			storeErr.Store(nil)
 			lg.Info("writing the log and the tasks' state again")
 		}
 	})
@@ -291,7 +297,7 @@ func Run(ctx context.Context, o Options) error {
 	if sup != nil {
 		sup.App = macApp
 	}
-	d = &Daemon{macApp: macApp, own: own, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
+	d = &Daemon{storeErr: &storeErr, macApp: macApp, own: own, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
 	// The one writer of every harness's config (its adapter merges).
 	writer := &render.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Sources: srcs}}
 	bcfg := broker.Config{
@@ -932,7 +938,17 @@ func (d *Daemon) Info() control.DaemonInfo {
 	rexInfo := d.RexInfo()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return control.DaemonInfo{PID: os.Getpid(), Started: d.started, Rex: d.rexAddr, RexServer: rexInfo, Login: d.logins[harness.DefaultName()], Logins: d.otherLogins(), Reused: d.reused(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, RepoError: meshErr != "" && !ofMesh, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
+	return control.DaemonInfo{PID: os.Getpid(), StoreError: d.storeError(), Started: d.started, Rex: d.rexAddr, RexServer: rexInfo, Login: d.logins[harness.DefaultName()], Logins: d.otherLogins(), Reused: d.reused(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, RepoError: meshErr != "" && !ofMesh, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
+}
+
+func (d *Daemon) storeError() string {
+	if d.storeErr == nil {
+		return ""
+	}
+	if why := d.storeErr.Load(); why != nil {
+		return *why
+	}
+	return ""
 }
 
 // ResetAgent forgets the agent's tasks before `agentyard reset` wipes its

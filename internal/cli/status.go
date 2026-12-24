@@ -205,6 +205,9 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage, home string) {
 			fmt.Fprintf(w, "config: %s (the daemon keeps using the last good config)\n", d.MeshError)
 		}
 		writeA2ALine(w, d.A2A)
+		if d.StoreError != "" {
+			fmt.Fprintf(w, "log and tasks: can't be saved now (%s): the daemon keeps them in memory and tries again; don't restart it before they are\n", d.StoreError)
+		}
 		if d.LastError != "" {
 			fmt.Fprintf(w, "credentials: %s\n", d.LastError)
 		}

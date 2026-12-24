@@ -220,6 +220,9 @@ type DaemonInfo struct {
 	Reused    map[string][]string `json:"reused,omitempty"`
 	Notice    string              `json:"notice,omitempty"`     // e.g. "run claude on the host once" (§11 decision 6)
 	LastError string              `json:"last_error,omitempty"` // the last credentials check error
+	// StoreError is why the log and the tasks' state can't be written now
+	// (the disk is full): what's new is only in the daemon's memory.
+	StoreError string `json:"store_error,omitempty"`
 	// MeshError is why the last edit of mesh.yaml (or a repo's
 	// .agentyard.yaml) didn't load: the daemon runs on the last good one.
 	MeshError string `json:"mesh_error,omitempty"`

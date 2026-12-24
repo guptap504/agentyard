@@ -108,6 +108,16 @@ func (d *daemon) foot() {
 		text(meshError, 8)
 		ui.Text("Your mesh.yaml is fine: a project's own .agentyard.yaml may not be.").Style(s.Opacity(0.7))
 	})
+	storeError := func() string {
+		if x := snap().Daemon; x != nil {
+			return x.StoreError
+		}
+		return ""
+	}
+	box(func() bool { return storeError() != "" }, kit.Bad, "Tasks and the log can't be saved", func() {
+		text(storeError, 6)
+		ui.Text("The daemon keeps them in memory and tries again. Make room on the disk, and don't restart the daemon before this goes.").Style(s.Opacity(0.7))
+	})
 	box(func() bool { return snap().DaemonStartError != "" }, kit.Bad, "The daemon didn't start", func() {
 		text(func() string {
 			if e := d.restart.Err.Get(); e != "" {

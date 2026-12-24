@@ -157,6 +157,17 @@ func TestHostAdd(t *testing.T) {
 	if h := m.Host("devbox"); h == nil || !h.ForwardLogin || strings.Join(h.SSHArgs, "|") != "-i|~/.ssh/dev box" || h.URL != "ssh://me@devbox" {
 		t.Errorf("host after the second add: %+v", h)
 	}
+	// An update of agentyard there, as anybody types it: it stays on.
+	env.Stdout = io.Discard
+	if err := runHost(context.Background(), []string{"add", "devbox", "me@devbox"}, env); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := config.LoadMesh(config.MeshFile(home), env.UserHome); !m.Host("devbox").ForwardLogin {
+		t.Error("an update turned forward_login off")
+	}
+	if _, err := addHost(context.Background(), env, req, nil); err != nil {
+		t.Fatal(err)
+	}
 	var out bytes.Buffer
 	env.Stdout = &out
 	if err := runHostForward(env, []string{"devbox", "off"}); err != nil {

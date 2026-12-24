@@ -441,3 +441,17 @@ func TestMergeInALowWindow(t *testing.T) {
 	r.Resize(760, 460)
 	clean(t, r, "at 760×460")
 }
+
+// A machine set up says so, with its buttons, whatever its name's length.
+func TestLongMachineSetUp(t *testing.T) {
+	r := rig(t, 760, 460, nil)
+	r.App.AddMachine.Set(&app.AddMachine{})
+	r.Settle()
+	r.Fill("SSH host", strings.ToLower(long))
+	r.Click("Set it up")
+	r.Settle()
+	r.Has("Done")
+	clean(t, r, "set up")
+	r.Click("Done")
+	r.Hasnt("Done")
+}

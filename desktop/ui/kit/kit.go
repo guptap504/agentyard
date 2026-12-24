@@ -57,6 +57,15 @@ func Button(v Variant, sz Size, ic *ui.SVG, label string, fn func()) ui.Element 
 	})
 }
 
+// LongButton is a Button for a label of any length, with a name in it: it's
+// cut short, its whole text as the tooltip, where there's no room.
+func LongButton(v Variant, sz Size, ic *ui.SVG, label string, fn func()) ui.Element {
+	return ui.ButtonBase().Style(btnBase, btnSize[sz], btnLook[v], s.NoShrink(false), s.MinWidth(0)).Label(label).OnClick(fn).Children(func() {
+		ui.Icon(ic).Style(btnIcon[sz])
+		ui.Text(label).Style(One).TooltipTruncated()
+	})
+}
+
 // KeyButton is a Button that says the key which presses it.
 func KeyButton(v Variant, sz Size, ic *ui.SVG, label, key string, fn func()) ui.Element {
 	return ui.ButtonBase().Style(btnBase, btnSize[sz], btnLook[v]).Label(label).OnClick(fn).Children(func() {

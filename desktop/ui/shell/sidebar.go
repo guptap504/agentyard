@@ -53,8 +53,8 @@ func (sh *Shell) sidebar(bar ui.Reader[ui.TitleBar]) {
 				}, func(h string) string { return h }, func(h string) {
 					a.Part("This part of the sidebar", app.RoomSection, func() { sh.group(h) })
 				})
-			})
-			ui.Column().Style(kit.Wide, s.NoShrink(true), s.Gap(4), s.PaddingTop(8)).Children(func() {
+			}).Style(s.Shrink(1e4), s.MinHeight(36)) // before the foot does
+			ui.ScrollView().Style(kit.Wide, s.Shrink(1), s.MinHeight(0), s.Gap(4), s.PaddingTop(8)).Children(func() {
 				sh.item(icon.AddMachine, "Add a machine…", "Set up another machine over ssh, as you there (no root)", func() { a.AddMachine.Set(&app.AddMachine{}) })
 				for _, f := range a.Features {
 					if f.SidebarFoot != nil {

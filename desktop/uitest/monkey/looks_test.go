@@ -5,9 +5,12 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/desktop/uitest"
+	"github.com/guptap504/agentyard/internal/control"
 )
 
 // A long folder gives way to the tab beside it.
@@ -120,4 +123,30 @@ func TestDropDownStaysInWindow(t *testing.T) {
 			t.Errorf("scrolled %.0f: the list is at %v", dy, b)
 		}
 	}
+}
+
+// All the sidebar's foot can say at once, in the lowest window: it scrolls,
+// and the agents keep a row.
+func TestSidebarFootInALowWindow(t *testing.T) {
+	dir := t.TempDir()
+	left(dir, "web", "lost", "README.md")
+	r := uitest.New(t, uitest.Options{Mesh: meshes["older daemon"](), Width: 760, Height: 460, StateDir: dir, TitleBar: uitest.MacBar})
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		d := *m.Snap.Daemon
+		d.MeshError = strings.Repeat("line 12: did not find expected key. ", 20)
+		m.Snap.Daemon, m.Snap.Paused = &d, &control.PauseInfo{All: true}
+		m.Snap.Warnings = []string{strings.Repeat("mesh.yaml has a problem. ", 8)}
+	})
+	r.App.Awake.Set(core.AwakeChanged{Reason: "web works"})
+	r.Settle()
+	r.Key(0, ui.KeyEscape) // the restore dialog
+	r.Settle()
+	for i := range 3 {
+		if i == 1 {
+			r.Sys.InstallUpdate()
+			r.Until("installed", func() bool { return r.App.Update.Peek().Installed })
+		}
+		clean(t, r, "the foot")
+	}
+	r.Shots("foot")
 }

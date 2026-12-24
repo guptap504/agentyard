@@ -1,0 +1,153 @@
+package coretest
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/macperm"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/sshagent"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/ui"
+	"github.com/guptap504/agentyard/internal/vcs"
+	"github.com/guptap504/agentyard/internal/wire"
+)
+
+func ptr[T any](v T) *T { return &v }
+
+// Sample is a mesh with agents in every state, on this machine and another,
+// and a bit of everything they do.
+//
+//	lead        orchestrator, idle
+//	web         working, with a shell and a dev server on :5173
+//	api         blocked at a permission prompt
+//	docs        idle, one task waiting for your accept
+//	billing     stopped
+//	mobile      error: its last start failed
+//	infra@devbox  on another machine, idle, one task waiting for approval
+//	etl@devbox    on another machine, stopped
+func Sample() *Mesh {
+	harness := cli.FallbackMachine().DefaultHarness
+	card := func(name, host string, s state.State, desc string) registry.Card {
+		c := registry.Card{Address: name, Name: name, Kind: "project", State: s, Harness: harness, Lifecycle: "resident",
+			Inbound: "auto", RexSession: name, Path: ptr("~/code/" + name), Inbox: &registry.Inbox{}}
+		if desc != "" {
+			c.Description = &desc
+		}
+		if host != "" {
+			c.Address, c.Host = name+"@"+host, &host
+		}
+		return c
+	}
+	lead := card("lead", "", state.Idle, "Plans the release and hands out the work")
+	lead.Kind, lead.Path = "orchestrator", nil
+	web := card("web", "", state.Working, "Vite and React front end")
+	web.Model, web.Task, web.Trace = ptr("opus"), ptr("t-12"), ptr("tr-4")
+	api := card("api", "", state.Blocked, "HTTP API in Go")
+	api.StateReason = ptr("permission prompt")
+	docs := card("docs", "", state.Idle, "User guide")
+	docs.Inbound, docs.Inbox = "ask", &registry.Inbox{AwaitingAccept: 1}
+	billing := card("billing", "", state.Stopped, "")
+	mobile := card("mobile", "", state.Error, "iOS and Android app")
+	mobile.StateReason, mobile.StartError = ptr("start_failed"), "the folder ~/code/mobile isn't there"
+	infra := card("infra", "devbox", state.Idle, "Terraform and deploys")
+	infra.ApprovalRequired, infra.Inbox = true, &registry.Inbox{AwaitingApproval: 1}
+	etl := card("etl", "devbox", state.Stopped, "")
+
+	at := func(min int) string {
+		return time.Now().Add(-time.Duration(min) * time.Minute).UTC().Format(time.RFC3339)
+	}
+	now := time.Now()
+	machine := func(host, platform, os string) ui.Machine {
+		m := cli.FallbackMachine()
+		m.Host, m.Platform, m.OS = host, platform, os
+		m.Sandboxes = []ui.Sandbox{
+			{ID: "vm", Label: "smolvm microVM", Detail: "Its own Linux kernel in a small VM.", Available: true, Isolated: true},
+			{ID: "devcontainer", Label: "Dev container", Detail: "The folder's devcontainer.json.", Why: "the folder has no devcontainer.json", Isolated: true},
+			{ID: "none", Label: "No isolation", Detail: "It runs as you, with everything you can reach.", Available: true},
+		}
+		m.Default = "vm"
+		if os == "linux" {
+			m.Sandboxes[0].Available, m.Sandboxes[0].Why = false, "you can't use /dev/kvm yet"
+			m.Sandboxes[0].Upgrade = &ui.Upgrade{Command: "sudo usermod -aG kvm $USER", Then: "log in again, then check again", Gives: "microVMs", Relogin: true}
+			m.Sandboxes = append(m.Sandboxes[:1:1], append([]ui.Sandbox{{ID: "gvisor", Label: "gVisor", Detail: "A kernel in user space.", Available: true, Isolated: true}}, m.Sandboxes[1:]...)...)
+			m.Default = "gvisor"
+		}
+		m.Logins = nil
+		for _, h := range m.Harnesses {
+			m.Logins = append(m.Logins, ui.Login{Harness: h.ID, Here: host == "", Known: true, Detail: "signed in", CanForward: host != ""})
+		}
+		return m
+	}
+	return &Mesh{
+		Snap: ui.Snapshot{
+			MeshFile: "~/.agentyard/mesh.yaml", Home: "~/.agentyard",
+			Daemon: &control.DaemonInfo{PID: 4242, Started: now.Add(-3 * time.Hour), Build: "daemonbuild1", MeshLoaded: now.Add(-3 * time.Hour)},
+			Cards:  []registry.Card{lead, web, api, docs, billing, mobile, infra, etl},
+			Peers: map[string][]string{"lead": {"web", "api", "docs"}, "web": {"api", "lead"}, "api": {"web", "lead"},
+				"docs": {"lead"}, "infra@devbox": {"api"}},
+			Tasks: []wire.Task{
+				{TaskID: "t-15", Status: "submitted", Held: "approval", From: "api", To: "infra@devbox", Message: "Roll the new image out to staging, then run the smoke tests.", Trace: "tr-5", Created: at(2), Updated: at(2)},
+				{TaskID: "t-14", Status: "submitted", Held: "accept", From: "lead", To: "docs", Message: "Document the new login flow. Screens are in web/src/login.", Trace: "tr-4", Created: at(6), Updated: at(6)},
+				{TaskID: "t-12", Status: "working", From: "lead", To: "web", Message: "Add the login form: email, password, and the error states.", Trace: "tr-4", PeerState: "working", ElapsedS: 540, Created: at(9), Updated: at(1)},
+				{TaskID: "t-11", Status: "completed", From: "web", To: "api", Message: "Which status does /login give for a wrong password?", Summary: "401 with {\"error\":\"credentials\"}.", Trace: "tr-4", ElapsedS: 48, Created: at(31), Updated: at(30)},
+				{TaskID: "t-9", Status: "failed", From: "lead", To: "mobile", Message: "Bump the SDK.", Error: "mobile didn't start: its folder isn't there", Trace: "tr-3", Created: at(95), Updated: at(94)},
+			},
+			Links: []control.LinkInfo{{Host: "devbox", URL: "ssh://devbox", Dials: true, Up: true, Since: now.Add(-2 * time.Hour), Direction: "dialed", RTTMs: 18, Platform: "linux/amd64", Version: "0.8.5", Build: "devboxbuild1"}},
+		},
+		Windows: map[string][]ui.Window{
+			"lead":         {{ID: "w-lead", Label: "lead", Active: true}},
+			"web":          {{ID: "w-web", Label: "web", Active: true}, {ID: "sh-web", Label: "npm run dev"}},
+			"api":          {{ID: "w-api", Label: "api", Active: true}},
+			"docs":         {{ID: "w-docs", Label: "docs", Active: true}},
+			"infra@devbox": {{ID: "w-infra", Label: "infra", Active: true}},
+		},
+		Tabs: map[string]wire.TabState{
+			"web": {Agent: "web", Running: true, Isolation: "none",
+				Tabs:  []wire.TabInfo{{Window: "w-web", Progress: &wire.TabProgress{State: "set", Percent: 40}}, {Window: "sh-web", Program: "vite", Bells: 1, Ports: []int{5173}}},
+				Ports: []wire.Port{{Port: 5173, Address: "127.0.0.1", Process: "vite", Window: "sh-web", URL: "http://localhost:5173", Reach: "local"}}},
+			"infra@devbox": {Agent: "infra@devbox", Running: true, Isolation: "gvisor", Host: "devbox",
+				Tabs:  []wire.TabInfo{{Window: "w-infra"}},
+				Ports: []wire.Port{{Port: 8080, Address: "0.0.0.0", Process: "python3", Sandbox: true, Reach: "forward"}}},
+		},
+		Files: map[string]map[string]string{"web": {
+			"README.md":                "# web\n\nThe front end.\n\n- `npm run dev` starts it\n",
+			"package.json":             "{\n  \"name\": \"web\",\n  \"scripts\": { \"dev\": \"vite\" }\n}\n",
+			"src/main.tsx":             "import { App } from \"./App\";\n\nrender(<App />);\n",
+			"src/App.tsx":              "export function App() {\n  return <Login />;\n}\n",
+			"src/login/Login.tsx":      "export function Login() {\n  return <form />;\n}\n",
+			"src/login/Login.css":      "form {\n  display: grid;\n}\n",
+			"public/robots.txt":        "User-agent: *\nDisallow:\n",
+			"scripts/deploy.sh":        "#!/bin/sh\nset -e\nnpm run build\n",
+			"docs/architecture.md":     "# Architecture\n\nOne page, no server.\n",
+			".github/workflows/ci.yml": "on: push\n",
+		}},
+		Git: map[string]control.GitStatus{"web": {Status: vcs.Status{Repo: true, Branch: "login-form", Head: "3f2a91c", Upstream: "origin/login-form", Ahead: 1, Behind: 0,
+			Remote: "origin", PushURL: "https://example.com/acme/web.git", Branches: []string{"login-form", "main"},
+			Files: []vcs.File{{Path: "src/login/Login.tsx", Index: "A", Work: " "}, {Path: "src/App.tsx", Index: " ", Work: "M"}, {Path: "src/login/Login.css", Index: " ", Work: "?"}}}}},
+		Canvas: map[string]control.CanvasScene{"web": {Agent: "web", Version: 3, Scene: json.RawMessage(`{"type":"excalidraw","version":2,"elements":[],"files":{}}`)}},
+		Settings: map[string]ui.Settings{
+			"web":  {Harness: harness, Model: "opus", Description: "Vite and React front end", Isolation: "none", Auth: "reuse", Toolchains: []string{"node"}, Layers: []string{"node@24"}},
+			"docs": {Harness: harness, Inbound: "ask", Isolation: "vm", Auth: "reuse"},
+		},
+		Machines: map[string]ui.Machine{"": machine("", "macOS on arm64", "darwin"), "devbox": machine("devbox", "Ubuntu 26.04 on amd64", "linux")},
+		Hosts:    []ui.Host{{Name: "devbox", Target: "me@devbox.example.com", Agents: []string{"infra@devbox", "etl@devbox"}}},
+		Targets:  []ui.SSHTarget{{Alias: "devbox", HostName: "devbox.example.com", User: "me", Host: "devbox"}, {Alias: "buildbox", HostName: "10.0.0.7", User: "me"}},
+		Lines: []ui.LogLine{
+			{ID: 1, At: now.Add(-3 * time.Hour), Kind: "daemon", What: "the daemon started"},
+			{ID: 2, At: now.Add(-31 * time.Minute), Kind: "task", Agent: "api", Task: "t-11", Trace: "tr-4", Who: "web → api", What: "task created (51 bytes)"},
+			{ID: 3, At: now.Add(-30 * time.Minute), Kind: "task", Agent: "api", Task: "t-11", Trace: "tr-4", Who: "api → web", What: "replied in 48 s"},
+			{ID: 4, At: now.Add(-9 * time.Minute), Kind: "task", Agent: "web", Task: "t-12", Trace: "tr-4", Who: "lead → web", What: "task created (57 bytes)"},
+			{ID: 5, At: now.Add(-4 * time.Minute), Kind: "state", Agent: "api", Who: "api", What: "blocked: permission prompt"},
+		},
+		Mac:    &macperm.Status{App: "/Applications/Example Terminal.app", Name: "Example Terminal", Rex: true, Checked: true, Accessibility: true},
+		SSH:    sshagent.Status{Agent: "ssh-agent", Keys: []sshagent.Key{{Fingerprint: "SHA256:k3yk3yk3yk3yk3yk3yk3yk3yk3yk3yk3yk3yk3yk3y0", Type: "ssh-ed25519", Comment: "me@laptop"}}, Known: map[string]bool{"github.com": true}},
+		Models: []ui.Choice{{ID: "opus", Label: "Opus", Available: true}, {ID: "sonnet", Label: "Sonnet", Available: true}},
+		Folders: map[string]ui.Dirs{
+			"~":      {Path: "~", Parent: "/home", Dirs: []ui.Dir{{Name: "code"}, {Name: "notes"}}},
+			"~/code": {Path: "~/code", Parent: "~", Dirs: []ui.Dir{{Name: "api", Git: true}, {Name: "billing", Git: true}, {Name: "web", Git: true}}},
+		},
+	}
+}

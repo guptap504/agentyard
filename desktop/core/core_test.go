@@ -1,0 +1,542 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/guptap504/agentyard/desktop/core/coretest"
+	"github.com/guptap504/agentyard/desktop/native"
+	"github.com/guptap504/agentyard/desktop/native/nativetest"
+	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/state"
+)
+
+var _ Sessions = (*cli.GUI)(nil)
+
+type rig struct {
+	*Core
+	daemon *coretest.Fake
+	sys    *nativetest.Fake
+	mu     sync.Mutex
+	got    []Event
+}
+
+// start is an app on a fake daemon and system; it isn't running yet.
+func start(t *testing.T, change ...func(*Options)) *rig {
+	t.Helper()
+	r := &rig{daemon: coretest.New(), sys: &nativetest.Fake{}}
+	o := Options{Backend: r.daemon, Sessions: r.daemon, System: r.sys, CLIPath: "agentyard", CLIBuild: "app", Version: "1.0.0"}
+	for _, f := range change {
+		f(&o)
+	}
+	r.Core = New(o)
+	r.Subscribe(func(e Event) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.got = append(r.got, e)
+	})
+	t.Cleanup(r.Close)
+	return r
+}
+
+func events[E Event](r *rig) []E {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []E
+	for _, e := range r.got {
+		if e, ok := e.(E); ok {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func wait(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("waited for " + what)
+		}
+	}
+}
+
+// While StopAgentyard runs, what's asked of an agent (one may still show as
+// running) is refused: each would start a daemon again.
+func TestNothingStartsADaemonWhileStopping(t *testing.T) {
+	quit := make(chan struct{})
+	r := start(t, func(o *Options) { o.Quit = func() { close(quit) } })
+	release := r.daemon.Hold("Down")
+	done := make(chan error, 1)
+	go func() { done <- r.StopAgentyard() }()
+	wait(t, "down", func() bool { return r.daemon.Called("Down") })
+	for what, err := range map[string]error{
+		"open":        second(r.Open("web")),
+		"shell":       second(r.NewShell("web")),
+		"start":       second(r.Start()),
+		"stop":        r.Stop("web"),
+		"restart":     r.Restart("web"),
+		"second stop": r.StopAgentyard(),
+	} {
+		if !errors.Is(err, ErrStopping) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := r.daemon.Calls(); len(got) != 1 {
+		t.Errorf("reached the daemon while it stopped: %q", got)
+	}
+	if l := events[Stopping](r); len(l) < 3 || l[len(l)-1].Line != "agentyard stopped" {
+		t.Errorf("lines %v", l)
+	}
+	<-quit
+}
+
+func second[T any](_ T, err error) error { return err }
+
+// A failed stop leaves the app usable.
+func TestStopAgentyardFails(t *testing.T) {
+	r := start(t)
+	r.daemon.Fail("Down", errors.New("no"))
+	if r.StopAgentyard() == nil {
+		t.Fatal("no error")
+	}
+	if _, err := r.Open("web"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func cues(r *rig) (out []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, e := range r.got {
+		switch e := e.(type) {
+		case WindowsChanged:
+			out = append(out, "windows "+e.Agent)
+		case TabStateChanged:
+			out = append(out, "tabs "+e.Agent)
+		case Progress:
+			out = append(out, "progress "+e.Step)
+		}
+	}
+	return out
+}
+
+// The daemon's cues that tabs or ports changed go out as such, only for an
+// agent open here and never as progress; a new subscription (the daemon
+// restarted) sends one of each for every open agent.
+func TestCues(t *testing.T) {
+	r := start(t)
+	r.every.eventsRetry = time.Millisecond
+	for _, a := range []string{"web", "api"} {
+		if _, err := r.Open(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan struct{})
+	go func() { r.followProgress(); close(done) }()
+	wait(t, "a subscription", func() bool { return r.daemon.Listeners() == 1 })
+	for _, e := range []progress.Event{
+		{Agent: "web", Op: progress.OpTabs, Step: progress.StepTabsChanged},
+		{Agent: "docs", Op: progress.OpTabs, Step: progress.StepTabsChanged},
+		{Agent: "web", Op: progress.OpTabs, Step: progress.StepTabState},
+		{Agent: "web", Op: progress.OpPorts, Step: progress.StepPortsChanged},
+		{Agent: "docs", Op: progress.OpPorts, Step: progress.StepPortsChanged},
+		{Agent: "web", Op: progress.OpTabs, Step: progress.StepTabs},
+	} {
+		r.daemon.Push(e)
+	}
+	want := []string{"windows api", "windows web", "tabs api", "tabs web", "windows web", "tabs web", "progress tabs"}
+	wait(t, "the cues", func() bool { return len(cues(r)) >= len(want) })
+	if got := cues(r); !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	r.Close()
+	<-done
+}
+
+func TestSnapshotEvents(t *testing.T) {
+	r := start(t)
+	r.Snapshot()
+	if n := len(events[SnapshotChanged](r)); n != 1 {
+		t.Fatalf("%d snapshots pushed", n)
+	}
+	if h := events[TaskHeld](r); len(h) != 2 {
+		t.Errorf("held %v", h) // the sample's two, once
+	}
+	r.Snapshot()
+	if n := len(events[SnapshotChanged](r)); n != 1 {
+		t.Error("an unchanged mesh was pushed again")
+	}
+	if len(events[AgentBlocked](r))+len(events[AgentFailed](r)) != 0 {
+		t.Error("what was so at the start isn't news")
+	}
+	r.daemon.SetState("web", state.Blocked, "question")
+	r.daemon.SetState("docs", state.Error, "start_timeout")
+	s := r.Snapshot()
+	if b := events[AgentBlocked](r); len(b) != 1 || b[0].Agent != "web" {
+		t.Errorf("blocked %v", b)
+	}
+	if f := events[AgentFailed](r); len(f) != 1 || f[0] != (AgentFailed{"docs", "start timeout"}) {
+		t.Errorf("failed %v", f)
+	}
+	if a := s.Agent("web").Attention; a != "blocked: question" {
+		t.Errorf("attention %q", a)
+	}
+	if len(events[TaskHeld](r)) != 2 {
+		t.Error("a held task was announced twice")
+	}
+}
+
+// An agent that finishes while you look elsewhere is marked until you look.
+func TestUnseen(t *testing.T) {
+	r := start(t)
+	r.Snapshot()
+	r.Viewing("docs")
+	r.daemon.SetState("web", state.Idle, "")
+	if s := r.Snapshot(); !s.Agent("web").Unseen {
+		t.Fatal("web isn't marked")
+	}
+	r.Viewing("web")
+	if s := r.Now(); s.Agent("web").Unseen {
+		t.Error("web is still marked while you look at it")
+	}
+	r.daemon.SetState("web", state.Working, "")
+	r.Snapshot()
+	r.daemon.SetState("web", state.Idle, "")
+	if s := r.Snapshot(); s.Agent("web").Unseen {
+		t.Error("marked though you watched")
+	}
+}
+
+func TestSubscribe(t *testing.T) {
+	r := start(t)
+	n := 0
+	off := On(r.Core, func(TaskHeld) { n++ })
+	r.emit(TaskHeld{})
+	r.emit(Stopping{})
+	off()
+	r.emit(TaskHeld{})
+	if n != 1 {
+		t.Errorf("heard %d", n)
+	}
+}
+
+func TestURLs(t *testing.T) {
+	for raw, ok := range map[string]bool{
+		"http://localhost:5173": true, "http://127.0.0.1:8080/x": true, "http://[::1]:3000": true,
+		"http://10.0.0.5:5173": false, "file:///etc/passwd": false, "http://localhost": false,
+		"http://me@localhost:80": false, "javascript:alert(1)": false,
+	} {
+		if loopbackURL(raw) != ok {
+			t.Errorf("port %s: %v", raw, !ok)
+		}
+	}
+	r := start(t)
+	for raw, ok := range map[string]bool{
+		"https://example.com/x": true, "http://example.com": true, "https:///x": false, "file:///etc/passwd": false,
+		"x-apple.systempreferences:x": false, "javascript:alert(1)": false, "mailto:a@example.com": false, "/tmp/x": false, "": false,
+	} {
+		if err := r.OpenURL(raw); (err == nil) != ok {
+			t.Errorf("link %q: %v", raw, err)
+		}
+	}
+	if len(r.sys.Opened()) != 2 {
+		t.Errorf("opened %q", r.sys.Opened())
+	}
+}
+
+func TestOpenAndAttach(t *testing.T) {
+	r := start(t)
+	if _, err := r.Attach("web", "w-web"); err == nil {
+		t.Error("attached to an agent that isn't open")
+	}
+	o, err := r.Open("web")
+	if err != nil || len(o.Windows) != 2 || !o.Windows[0].Agent {
+		t.Fatalf("%+v %v", o, err)
+	}
+	own, _ := r.Attach("web", o.Agent)
+	sh, _ := r.Attach("web", "sh-web")
+	if !own.Own || own.Typing == nil || sh.Own || sh.Typing != nil {
+		t.Errorf("own %+v shell %+v", own, sh)
+	}
+	own.Typing.Close()
+	w, err := r.NewShell("web")
+	if err != nil || w.ID == "" {
+		t.Fatal(err)
+	}
+	if err := r.CloseWindow("web", w.ID); err != nil {
+		t.Error(err)
+	}
+	if err := r.Stop("web"); err != nil {
+		t.Error(err)
+	}
+	if _, err := r.Windows("web"); err == nil {
+		t.Error("a stopped agent is still open")
+	}
+}
+
+func TestPrefs(t *testing.T) {
+	dir := t.TempDir()
+	r := start(t, func(o *Options) { o.StateDir = dir })
+	if Pref(r.Core, "sidebar", true) != true {
+		t.Error("the default")
+	}
+	SetPref(r.Core, "sidebar", false)
+	r.SetTheme("dark")
+	r.SetTheme("pink")
+	wait(t, "the file", func() bool {
+		again := start(t, func(o *Options) { o.StateDir = dir })
+		return !Pref(again.Core, "sidebar", true) && again.Theme() == "dark"
+	})
+}
+
+// ---- updates and the daemon
+
+func daemon(r *rig, build string, older bool) {
+	r.daemon.Update(func(m *coretest.Mesh) {
+		d := *m.Snap.Daemon
+		d.Build = build
+		m.Snap.Daemon, m.Snap.DaemonOlder = &d, older
+	})
+}
+
+func run(t *testing.T, r *rig) {
+	t.Helper()
+	r.Run()
+	<-r.started
+}
+
+func restarts(r *rig) (n int) {
+	for _, c := range r.daemon.Calls() {
+		if c == "RestartDaemon" {
+			n++
+		}
+	}
+	return n
+}
+
+// The first start of a new version replaces the older daemon, once, and says
+// so once; the next start of the same version leaves another's daemon alone.
+func TestFirstStartOfAVersion(t *testing.T) {
+	dir := t.TempDir()
+	v := func(v string) *rig {
+		r := start(t, func(o *Options) { o.StateDir, o.Version = dir, v })
+		daemon(r, "other", true)
+		run(t, r)
+		return r
+	}
+	r := v("1.0.0") // the first of all: the daemon may be the earlier app's
+	if restarts(r) != 1 || r.Update().Updated != "" {
+		t.Errorf("first: %d restarts, %+v", restarts(r), r.Update())
+	}
+	saved(t, dir, "1.0.0")
+	r = v("1.1.0")
+	if restarts(r) != 1 || r.Update().Updated != "1.0.0" {
+		t.Errorf("updated: %d restarts, %+v", restarts(r), r.Update())
+	}
+	r.DismissUpdateNote()
+	if r.Update().Updated != "" {
+		t.Error("the note stays")
+	}
+	saved(t, dir, "1.1.0")
+	r = v("1.1.0")
+	if restarts(r) != 0 || r.Update().Updated != "" {
+		t.Errorf("again: %d restarts, %+v", restarts(r), r.Update())
+	}
+	if !r.Snapshot().DaemonOlder {
+		t.Error("the snapshot doesn't say the daemon is another build")
+	}
+}
+
+// saved waits for the last version to be on disk.
+func saved(t *testing.T, dir, v string) {
+	t.Helper()
+	wait(t, "the last version kept", func() bool {
+		return Pref(New(Options{StateDir: dir}), lastVersion, "") == v
+	})
+}
+
+// After an update that was undone, the newer version's daemon is replaced
+// with the app's own, and a failure shows.
+func TestUndoneUpdate(t *testing.T) {
+	r := start(t)
+	SetPref(r.Core, lastVersion, "1.0.0")
+	r.sys.Undone = "1.1.0"
+	daemon(r, "newer", true)
+	r.daemon.Fail("RestartDaemon", errors.New("it won't go"))
+	run(t, r)
+	if u := r.Update(); restarts(r) != 1 || u.RolledBack != "1.1.0" || u.Updated != "" {
+		t.Errorf("%d restarts, %+v", restarts(r), u)
+	}
+}
+
+// Once an update has put the next version's agentyard in place, a daemon
+// that stops comes back as the next version's, under this app. It's kept,
+// the app asks for its own restart, and nothing restarts the daemon again.
+func TestInstalledNotRelaunched(t *testing.T) {
+	defer func(f func(string) string) { buildOf = f }(buildOf)
+	buildOf = func(string) string { return "next" }
+	r := start(t)
+	SetPref(r.Core, lastVersion, "1.0.0")
+	daemon(r, "app", false)
+	run(t, r)
+	r.sys.InstallUpdate()
+	wait(t, "installed", func() bool { return r.Now().Update.Installed })
+	if s := r.Snapshot(); s.Relaunch || s.DaemonOlder {
+		t.Errorf("the app's own daemon still runs: %v %v", s.Relaunch, s.DaemonOlder)
+	}
+	// The daemon stopped, and an agent's start brought up the next one's.
+	daemon(r, "next", true)
+	s := r.Snapshot()
+	if !s.Relaunch || s.DaemonOlder {
+		t.Errorf("relaunch %v, daemon older %v", s.Relaunch, s.DaemonOlder)
+	}
+	if _, err := r.RestartDaemon(); !errors.Is(err, ErrRelaunch) {
+		t.Errorf("restart: %v", err)
+	}
+	if _, err := r.Open("web"); err != nil {
+		t.Error("the app no longer works:", err)
+	}
+	if restarts(r) != 0 {
+		t.Error("the daemon was restarted")
+	}
+	// The app restarts as the next version: its own daemon runs already.
+	n := start(t, func(o *Options) { o.Version, o.CLIBuild = "1.1.0", "next" })
+	SetPref(n.Core, lastVersion, "1.0.0")
+	daemon(n, "next", false)
+	run(t, n)
+	if restarts(n) != 0 {
+		t.Error("the next version restarted its own daemon")
+	}
+}
+
+// Where the update waits until the app quits (macOS), nothing changes but
+// that it's installed.
+func TestInstalledStaged(t *testing.T) {
+	defer func(f func(string) string) { buildOf = f }(buildOf)
+	buildOf = func(string) string { return "app" }
+	r := start(t)
+	run(t, r)
+	r.sys.InstallUpdate()
+	wait(t, "installed", func() bool { return r.Now().Update.Installed })
+	if _, err := r.RestartDaemon(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestUpdaterState(t *testing.T) {
+	r := start(t)
+	run(t, r)
+	r.sys.FindUpdate("1.2.0", time.Now())
+	if u := r.Update(); u.Available != "1.2.0" || !u.AutoCheck || u.AutoDownload {
+		t.Errorf("%+v", u)
+	}
+	r.SetAutoUpdate(false, true)
+	if u := r.Update(); u.AutoCheck || !u.AutoDownload {
+		t.Errorf("%+v", u)
+	}
+}
+
+// ---- macOS permissions
+
+func TestGuideMac(t *testing.T) {
+	ctx := context.Background()
+
+	// The daemon's answer ends the guide, which is for the agents' app.
+	r := start(t)
+	r.every.macPoll = time.Millisecond
+	var app, name string
+	r.sys.Guide = func(ctx context.Context, p native.Permission, a, n string) (bool, error) {
+		app, name = a, n
+		r.daemon.Update(func(m *coretest.Mesh) { m.Mac.ScreenRecording = true })
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	g, err := r.GuideMac(ctx, native.ScreenRecording)
+	if err != nil || !g.Granted || app != "/Applications/Example Terminal.app" || name != "Example Terminal" {
+		t.Errorf("%+v %v for %q %q", g, err, app, name)
+	}
+
+	// Granted already: no guide.
+	r.sys.Guide = func(context.Context, native.Permission, string, string) (bool, error) {
+		t.Error("a guide for what's granted")
+		return false, nil
+	}
+	if g, err := r.GuideMac(ctx, native.Accessibility); err != nil || !g.Granted {
+		t.Errorf("%+v %v", g, err)
+	}
+
+	// This app has it, the agents' doesn't: by hand.
+	r = start(t)
+	r.sys.Guide = func(context.Context, native.Permission, string, string) (bool, error) { return true, nil }
+	g, err = r.GuideMac(ctx, native.ScreenRecording)
+	if err != nil || g.Granted || !g.Manual || !slices.Equal(r.sys.Settings, []native.Permission{native.ScreenRecording}) {
+		t.Errorf("%+v %v, pages %v", g, err, r.sys.Settings)
+	}
+
+	// The user closed it.
+	r.sys.Guide = func(context.Context, native.Permission, string, string) (bool, error) { return false, nil }
+	if g, err := r.GuideMac(ctx, native.ScreenRecording); err != nil || g.Granted || g.Manual {
+		t.Errorf("%+v %v", g, err)
+	}
+
+	// No app known, and not a Mac.
+	r.daemon.Update(func(m *coretest.Mesh) { m.Mac.App = "" })
+	if _, err := r.GuideMac(ctx, native.ScreenRecording); !errors.Is(err, ErrNoApp) {
+		t.Error(err)
+	}
+	r.daemon.Update(func(m *coretest.Mesh) { m.Mac = nil })
+	if _, err := r.GuideMac(ctx, native.ScreenRecording); !errors.Is(err, errors.ErrUnsupported) {
+		t.Error(err)
+	}
+}
+
+// ---- watching a project
+
+type counter struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (c *counter) add()     { c.mu.Lock(); c.n++; c.mu.Unlock() }
+func (c *counter) get() int { c.mu.Lock(); defer c.mu.Unlock(); return c.n }
+
+func TestWatchProject(t *testing.T) {
+	r := start(t)
+	r.Snapshot()
+	var c counter
+	stop := r.WatchProject("web", c.add)
+	wait(t, "the first call", func() bool { return c.get() == 1 })
+	r.sys.FolderChanged()
+	if c.get() != 2 {
+		t.Error("a change in the folder wasn't said")
+	}
+	stop()
+
+	// On another machine: never this machine's folder, even one that's here.
+	var far counter
+	defer r.WatchProject("infra@devbox", far.add)()
+	wait(t, "a poll", func() bool { return far.get() == 1 })
+	if len(r.sys.Watched()) != 1 {
+		t.Errorf("watched %q", r.sys.Watched())
+	}
+	r.WatchProject("lead", func() { t.Error("an orchestrator has no project") })()
+
+	// It can't be watched: polled, and the watch tried again.
+	r = start(t)
+	r.every.watchPoll, r.every.watchRetry = time.Millisecond, 5*time.Millisecond
+	r.Snapshot()
+	r.sys.WatchErr = errors.New("too many files")
+	var p counter
+	stop = r.WatchProject("web", p.add)
+	wait(t, "polls and new tries", func() bool { return p.get() > 3 && len(r.sys.Watched()) > 2 })
+	stop()
+}

@@ -1,0 +1,202 @@
+package core
+
+// The mesh's own things: tasks, adding projects, settings, peers and other
+// machines. The request and answer types are internal/ui's, by the names
+// below, so features needn't import it beside a package called ui.
+
+import (
+	"context"
+	"errors"
+	"strconv"
+
+	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/detect"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/sshagent"
+	"github.com/guptap504/agentyard/internal/ui"
+	"github.com/guptap504/agentyard/internal/wire"
+)
+
+type (
+	LogLine             = ui.LogLine
+	Settings            = ui.Settings
+	Mount               = ui.Mount
+	MCPServer           = ui.MCPServer
+	Machine             = ui.Machine
+	Sandbox             = ui.Sandbox
+	Upgrade             = ui.Upgrade
+	Login               = ui.Login
+	Choice              = ui.Choice
+	Host                = ui.Host
+	SSHTarget           = ui.SSHTarget
+	Dirs                = ui.Dirs
+	Dir                 = ui.Dir
+	AddRequest          = ui.AddRequest
+	OrchestratorRequest = ui.OrchestratorRequest
+	SSHStatus           = sshagent.Status
+	Toolchain           = detect.Found
+	Task                = wire.Task
+)
+
+// Log is audit entries after id (0: the latest limit), oldest first.
+func (c *Core) Log(after int64, limit int) ([]LogLine, error) { return c.b.Log(c.ctx, after, limit) }
+
+// ---- tasks and emergencies (trace "" = every trace)
+
+func (c *Core) Accept(task string) error  { defer c.forceRefresh(); return c.b.Accept(c.ctx, task) }
+func (c *Core) Defer(task string) error   { defer c.forceRefresh(); return c.b.Defer(c.ctx, task) }
+func (c *Core) Approve(task string) error { defer c.forceRefresh(); return c.b.Approve(c.ctx, task) }
+func (c *Core) Deny(task string) error    { defer c.forceRefresh(); return c.b.Deny(c.ctx, task) }
+
+func (c *Core) Pause(trace string) ([]string, error) {
+	defer c.forceRefresh()
+	return c.b.Pause(c.ctx, trace)
+}
+
+func (c *Core) Resume(trace string) ([]string, error) {
+	defer c.forceRefresh()
+	return c.b.Resume(c.ctx, trace)
+}
+
+func (c *Core) Kill(trace string) ([]string, error) {
+	defer c.forceRefresh()
+	return c.b.Kill(c.ctx, trace)
+}
+
+// Task is one task in full: its whole message and reply.
+func (c *Core) Task(id string) (Task, error) { return c.b.Task(c.ctx, id) }
+
+// Forget removes finished tasks from Messages (none: every finished one);
+// kept says why some stayed.
+func (c *Core) Forget(ids ...string) (removed, kept []string, err error) {
+	defer c.forceRefresh()
+	return c.b.Forget(c.ctx, ids)
+}
+
+// Send gives a running agent a task from you; its reply shows in Messages.
+func (c *Core) Send(to, message string) (Task, error) {
+	defer c.forceRefresh()
+	return c.b.Send(c.ctx, to, message)
+}
+
+// ---- adding and setting up
+
+// Toolchains are the ones a folder's files show it uses (go.mod: Go…), on a
+// machine ("" = this one).
+func (c *Core) Toolchains(host, path string) ([]Toolchain, error) {
+	return c.b.Toolchains(c.ctx, host, path)
+}
+
+// Dirs are a folder's subfolders on a machine ("" = this one; path "" = the
+// home folder), to pick a project folder there.
+func (c *Core) Dirs(host, path string) (Dirs, error) { return c.b.Dirs(c.ctx, host, path) }
+
+// AddPlan is what adding a project will write. Token names it for Add.
+type AddPlan struct {
+	Token string
+	ui.AddPlan
+}
+
+// PlanAdd works out what adding a folder writes (detecting its toolchain).
+// It writes nothing; Add(plan.Token) does.
+func (c *Core) PlanAdd(req AddRequest) (AddPlan, error) {
+	p, err := c.b.PlanAdd(c.ctx, req)
+	if err != nil {
+		return AddPlan{}, err
+	}
+	tok := "p" + strconv.FormatInt(c.next.Add(1), 10)
+	c.mu.Lock()
+	c.plans[tok] = p
+	c.mu.Unlock()
+	return AddPlan{Token: tok, AddPlan: p}, nil
+}
+
+// Add writes a planned project into mesh.yaml.
+func (c *Core) Add(token string) error {
+	c.mu.Lock()
+	p, ok := c.plans[token]
+	delete(c.plans, token)
+	c.mu.Unlock()
+	if !ok {
+		return errors.New("that plan is gone: work it out again")
+	}
+	defer c.forceRefresh()
+	return c.b.Add(c.ctx, p)
+}
+
+// AddOrchestrator adds an orchestrator and starts it.
+func (c *Core) AddOrchestrator(req OrchestratorRequest) error {
+	defer c.forceRefresh()
+	return c.b.AddOrchestrator(c.ctx, req)
+}
+
+// Machine is what a machine offers an agent ("" = this one): isolation
+// levels, logins, harnesses and models, for the setup forms.
+func (c *Core) Machine(host string) (Machine, error) { return c.b.Machine(c.ctx, host) }
+
+// Models asks harness on host ("" = this machine) which models it can use
+// now, with the login there: the model picker's last choice.
+func (c *Core) Models(host, harness string) ([]Choice, error) {
+	return c.b.Models(c.ctx, host, harness)
+}
+
+// Fallback is what the forms offer while (or if) a machine can't say, from
+// memory.
+func (c *Core) Fallback() Machine { return cli.FallbackMachine() }
+
+// ForwardLogin lets a host with no login of its own borrow short-lived
+// access tokens of this machine's login, or stops it.
+func (c *Core) ForwardLogin(host string, on bool) error { return c.b.ForwardLogin(host, on) }
+
+func (c *Core) Settings(agent string) (Settings, error) { return c.b.Settings(agent) }
+
+func (c *Core) SaveSettings(agent string, s Settings) error {
+	defer c.forceRefresh()
+	return c.b.SaveSettings(agent, s)
+}
+
+// SSHStatus is host's ("" this machine's) SSH agent and its keys, and
+// whether hosts have known host keys: for an agent's SSH setting.
+func (c *Core) SSHStatus(host string, hosts []string) (*SSHStatus, error) {
+	return c.b.SSHStatus(c.ctx, host, hosts)
+}
+
+// Peer lets a and b message each other (oneWay: only a → b).
+func (c *Core) Peer(a, b string, oneWay bool) error {
+	defer c.forceRefresh()
+	return c.b.Peer(a, b, oneWay)
+}
+
+func (c *Core) Unpeer(a, b string, oneWay bool) error {
+	defer c.forceRefresh()
+	return c.b.Unpeer(a, b, oneWay)
+}
+
+// ---- machines
+
+// Hosts are the other machines in mesh.yaml.
+func (c *Core) Hosts() ([]Host, error) { return c.b.Hosts() }
+
+// SSHTargets are the Host aliases in ~/.ssh/config, to choose from.
+func (c *Core) SSHTargets() []SSHTarget { return c.b.SSHTargets() }
+
+// AddHost sets up another machine over ssh, as the user there, and adds it
+// to mesh.yaml (agentyard host add); again for one that's there updates it.
+// Each step goes out as HostProgress as it happens. Ending ctx stops it.
+func (c *Core) AddHost(ctx context.Context, name, target string, sshArgs []string) (Machine, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(c.ctx, cancel)() // the app closing stops it too
+	m, err := c.b.AddHost(ctx, ui.HostRequest{Name: name, Target: target, SSHArgs: sshArgs}, func(e progress.Event) {
+		c.emit(HostProgress{name, e})
+	})
+	c.forceRefresh()
+	return m, err
+}
+
+// RemoveHost takes a machine out of mesh.yaml, with what names its agents
+// here, and returns those places. Nothing changes on the machine.
+func (c *Core) RemoveHost(name string) ([]string, error) {
+	defer c.forceRefresh()
+	return c.b.RemoveHost(name)
+}

@@ -1,0 +1,126 @@
+package core
+
+// What a project has: its files, git and canvas, through the daemon and
+// never read here, so a project on a linked machine opens the same way,
+// over the daemon's link. Paths are relative to the project's folder, with
+// forward slashes on every OS; the daemon keeps them inside it.
+
+import (
+	"errors"
+	"net/url"
+	"strconv"
+
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/wire"
+)
+
+// FileList lists a folder of the agent's project ("" = the folder itself).
+func (c *Core) FileList(agent, path string) (control.FileList, error) {
+	return c.b.FileList(c.ctx, agent, path)
+}
+
+// FileRead reads a text file of the agent's project (up to 2 MB, no NUL
+// bytes, UTF-8).
+func (c *Core) FileRead(agent, path string) (control.FileContent, error) {
+	return c.b.FileRead(c.ctx, agent, path)
+}
+
+// FileWrite saves a file of the agent's project. With base (its stat when
+// it was read), a file that changed on disk since isn't written: the
+// answer says conflict, with the file's stat now.
+func (c *Core) FileWrite(agent, path, content string, base *control.FileStat) (control.FileWritten, error) {
+	return c.b.FileWrite(c.ctx, agent, path, content, base)
+}
+
+// FileStat is a file's size and mtime, for watching it.
+func (c *Core) FileStat(agent, path string) (control.FileStat, error) {
+	return c.b.FileStat(c.ctx, agent, path)
+}
+
+// GitStatus is the agent's project's repo for the git pane: its branch,
+// changes, and whether it may be changed now (not while the agent works).
+func (c *Core) GitStatus(agent string) (control.GitStatus, error) {
+	return c.b.GitStatus(c.ctx, agent)
+}
+
+// GitDiff is one file's change: staged (HEAD to the index) or not (the
+// index to the file); orig is a staged rename's old path.
+func (c *Core) GitDiff(agent, path, orig string, staged bool) (control.GitDiff, error) {
+	return c.b.GitDiff(c.ctx, agent, path, orig, staged)
+}
+
+// GitDo is one of the git pane's writes (op: stage, unstage, discard,
+// commit, switch, fetch, pull, push, unlock); it returns the repo after.
+func (c *Core) GitDo(agent string, p control.GitDoParams) (control.GitStatus, error) {
+	return c.b.GitDo(c.ctx, agent, p)
+}
+
+// CanvasLoad reads an agent's canvas (an empty one if it has none yet), made
+// safe to show: deleted elements included, so a merge keeps deletions. An
+// agent's change to it comes as a Progress with op progress.OpCanvas.
+func (c *Core) CanvasLoad(agent string) (control.CanvasScene, error) {
+	return c.b.CanvasLoad(c.ctx, agent)
+}
+
+// CanvasSave merges the page's elements (JSON, deleted ones included) and
+// its new files (JSON by file id, or "") into the agent's canvas, and
+// returns the canvas as merged: it has the agent's changes too.
+func (c *Core) CanvasSave(agent, elements, files string) (control.CanvasScene, error) {
+	return c.b.CanvasSave(c.ctx, agent, elements, files)
+}
+
+// ---- tabs and ports
+
+// TabState is what shows on the agent's tabs (the program in front,
+// progress, bells) and the ports its programs listen on.
+func (c *Core) TabState(agent string) (wire.TabState, error) { return c.b.TabState(c.ctx, agent) }
+
+// Forward forwards one of the agent's ports to this machine's 127.0.0.1:
+// your click. It's remembered until you close it.
+func (c *Core) Forward(agent string, port int) (wire.TabState, error) {
+	return c.b.Forward(c.ctx, agent, port, true)
+}
+
+// Unforward closes this machine's forward to one of the agent's ports.
+func (c *Core) Unforward(agent string, port int) (wire.TabState, error) {
+	return c.b.Forward(c.ctx, agent, port, false)
+}
+
+// SetAutoForward writes defaults.forward_ports: auto (true) or ask.
+func (c *Core) SetAutoForward(auto bool) error {
+	mode := config.ForwardAsk
+	if auto {
+		mode = config.ForwardAuto
+	}
+	return c.b.SetForwardPorts(c.ctx, mode)
+}
+
+// OpenPort opens a port's URL in the browser: only this machine's loopback
+// (what TabState gives), never another address a sandbox named.
+func (c *Core) OpenPort(raw string) error {
+	if !loopbackURL(raw) {
+		return errors.New("only a localhost URL opens from a port")
+	}
+	return c.sys.OpenExternal(raw)
+}
+
+func loopbackURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+		return false
+	}
+	switch u.Hostname() {
+	case "localhost", "127.0.0.1", "::1":
+	default:
+		return false
+	}
+	p, err := strconv.Atoi(u.Port())
+	return err == nil && p > 0 && p < 65536
+}
+
+// webURL is a link that may leave the app.
+func webURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
+}

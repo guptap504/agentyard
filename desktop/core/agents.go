@@ -1,0 +1,242 @@
+package core
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/ui"
+)
+
+// ErrStopping is what an agent's start, stop, restart or opening answers
+// while StopAgentyard runs (each would start a daemon again).
+var ErrStopping = errors.New("agentyard is stopping")
+
+// Start starts agents (none: every resident one), the daemon first if need
+// be. It returns each agent's outcome.
+func (c *Core) Start(agents ...string) (map[string]string, error) {
+	if c.stopping.Load() {
+		return nil, ErrStopping
+	}
+	defer c.forceRefresh()
+	return c.b.Start(c.ctx, agents)
+}
+
+// Stop stops an agent; its windows end.
+func (c *Core) Stop(agent string) error {
+	if c.stopping.Load() {
+		return ErrStopping
+	}
+	defer c.forceRefresh()
+	c.forget(agent)
+	return c.b.Stop(c.ctx, agent)
+}
+
+// Restart restarts an agent; Open it again after.
+func (c *Core) Restart(agent string) error {
+	if c.stopping.Load() {
+		return ErrStopping
+	}
+	defer c.forceRefresh()
+	c.forget(agent)
+	return c.b.Restart(c.ctx, agent)
+}
+
+// Remove takes the project out of the mesh (its agent stopped first).
+func (c *Core) Remove(agent string) error {
+	defer c.forceRefresh()
+	c.forget(agent)
+	return c.b.Remove(c.ctx, agent)
+}
+
+// StopAgentyard is the app's Stop agentyard…: every local agent with its
+// VM or sandbox, the daemon and agentyard's own Rex server (as agentyard
+// down), each step a Stopping event, then the app quits. Agents on other
+// machines keep running.
+func (c *Core) StopAgentyard() error {
+	if !c.stopping.CompareAndSwap(false, true) {
+		return ErrStopping
+	}
+	c.mu.Lock()
+	c.targets = map[string]cli.Target{}
+	c.mu.Unlock()
+	if err := c.b.Down(c.ctx, func(l string) { c.emit(Stopping{l}) }); err != nil {
+		c.stopping.Store(false)
+		c.forceRefresh()
+		return err
+	}
+	c.emit(Stopping{"agentyard stopped"})
+	time.AfterFunc(700*time.Millisecond, c.opts.Quit)
+	return nil
+}
+
+// RestartDaemon replaces the daemon with this agentyard's build; agents
+// keep running. Once an update replaced that build it's ErrRelaunch.
+func (c *Core) RestartDaemon() (string, error) {
+	if c.replacedBy() != "" {
+		return "", ErrRelaunch
+	}
+	defer c.forceRefresh()
+	msg, err := c.b.RestartDaemon(c.ctx)
+	if err == nil {
+		c.mu.Lock()
+		c.daemonStartErr = ""
+		c.mu.Unlock()
+	}
+	return msg, err
+}
+
+// Recheck sets this machine up again after an admin step and restarts the
+// daemon; the answer says what changed.
+func (c *Core) Recheck() (string, error) {
+	defer c.forceRefresh()
+	return c.b.Recheck(c.ctx)
+}
+
+// ---- windows
+
+// Window is one of an agent's windows: a tab.
+type Window struct {
+	ID     string
+	Label  string
+	Active bool
+	Agent  bool // the agent's own window (its harness)
+}
+
+// Opened is an open agent's windows, its own first.
+type Opened struct {
+	Agent   string // its own window's ID
+	Windows []Window
+	Started bool // opening it started the agent
+}
+
+// Open opens an agent's session, starting the agent if it's stopped
+// (Progress says how that goes), and lists its windows.
+func (c *Core) Open(agent string) (Opened, error) {
+	if c.stopping.Load() {
+		return Opened{}, ErrStopping
+	}
+	ctx, cancel := c.call(15 * time.Minute)
+	defer cancel()
+	t, err := c.gui.Open(ctx, agent)
+	if err != nil {
+		return Opened{}, err
+	}
+	c.mu.Lock()
+	c.targets[agent] = t
+	c.mu.Unlock()
+	kick(c.wake)
+	return Opened{Agent: t.Agent, Windows: windowsOf(t.Windows, t.Agent), Started: t.Started}, nil
+}
+
+// CloseWindow closes one of an open agent's windows (not the agent's own).
+func (c *Core) CloseWindow(agent, window string) error {
+	t, err := c.target(agent)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := c.call(10 * time.Second)
+	defer cancel()
+	return c.gui.CloseWindow(ctx, t, window)
+}
+
+// Windows lists an open agent's windows again.
+func (c *Core) Windows(agent string) ([]Window, error) {
+	t, err := c.target(agent)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := c.call(10 * time.Second)
+	defer cancel()
+	ws, err := c.gui.Windows(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	return windowsOf(ws, t.Agent), nil
+}
+
+// windowsOf lists the windows as tabs, the agent's own first: a restart
+// gives the agent a new window, which Rex puts last.
+func windowsOf(ws []ui.Window, agentWin string) []Window {
+	out := make([]Window, 0, len(ws))
+	for _, w := range ws {
+		win := Window{ID: w.ID, Label: w.Label, Active: w.Active, Agent: w.ID == agentWin}
+		if win.Agent {
+			out = append([]Window{win}, out...)
+		} else {
+			out = append(out, win)
+		}
+	}
+	return out
+}
+
+// NewShell opens a shell where the agent runs and returns its window.
+func (c *Core) NewShell(agent string) (Window, error) {
+	if c.stopping.Load() {
+		return Window{}, ErrStopping
+	}
+	ctx, cancel := c.call(time.Minute)
+	defer cancel()
+	id, err := c.gui.Shell(ctx, agent)
+	if err != nil {
+		return Window{}, err
+	}
+	if ws, err := c.Windows(agent); err == nil {
+		for _, w := range ws {
+			if w.ID == id {
+				return w, nil
+			}
+		}
+	}
+	return Window{ID: id, Label: "shell"}, nil
+}
+
+// Attach is where one window's terminal is: what rexattach.Attach takes.
+type Attach struct {
+	Agent, Window            string
+	Addr, SessionID, Session string
+	Own                      bool // the agent's own window
+	Version                  string
+	// Typing, for the agent's own window only (else nil), is told each key
+	// you type there: it's how the daemon knows you're at it, without
+	// reading the screen. Close it with the terminal.
+	Typing *rexattach.Typing
+}
+
+// Attach says where an open agent's window is, for a terminal on it, from
+// memory.
+func (c *Core) Attach(agent, window string) (Attach, error) {
+	t, err := c.target(agent)
+	if err != nil {
+		return Attach{}, err
+	}
+	a := Attach{Agent: agent, Window: window, Addr: t.Addr, SessionID: t.SessionID, Session: t.Session, Own: window == t.Agent, Version: cli.Version}
+	if a.Own {
+		a.Typing = rexattach.NewTyping(func(ended bool) {
+			ctx, cancel := c.call(5 * time.Second)
+			defer cancel()
+			_ = c.b.Keys(ctx, agent, ended)
+		}, 0)
+	}
+	return a, nil
+}
+
+func (c *Core) target(agent string) (cli.Target, error) {
+	c.mu.Lock()
+	t, ok := c.targets[agent]
+	c.mu.Unlock()
+	if !ok {
+		return t, fmt.Errorf("%s isn't open", agent)
+	}
+	return t, nil
+}
+
+// forget drops an agent's session (it's stopping): its terminals end by
+// themselves when the windows close.
+func (c *Core) forget(agent string) {
+	c.mu.Lock()
+	delete(c.targets, agent)
+	c.mu.Unlock()
+}

@@ -1,0 +1,201 @@
+package core
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/gitguard"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/ui"
+	"github.com/guptap504/agentyard/internal/wire"
+)
+
+// Snapshot is the mesh and the daemon's live view of it.
+type Snapshot struct {
+	At          time.Time
+	MeshFile    string
+	Home        string
+	Error       string // why the mesh or the daemon couldn't be read
+	Warnings    []string
+	Daemon      *control.DaemonInfo // nil: no daemon runs
+	DaemonOlder bool                // the daemon is another build than this app's: offer RestartDaemon
+	// Relaunch: an update replaced the agentyard command, and the daemon is
+	// the next version's already: offer to restart the app (System().Relaunch).
+	Relaunch bool
+	// DaemonStarting: the app is starting the daemon (it does when it opens
+	// and none runs); DaemonStartError: why that failed.
+	DaemonStarting   bool
+	DaemonStartError string
+	// DaemonSetup: what setting up this machine is doing now, before the
+	// daemon's first start (downloading smolvm or Rex).
+	DaemonSetup string
+	Agents      []Agent
+	Peers       map[string][]string // who each agent may message
+	Tasks       []wire.Task
+	Paused      *control.PauseInfo
+	Links       []control.LinkInfo
+	Git         []gitguard.Warning
+	Update      UpdateInfo // the app's self-updater
+}
+
+// Agent is one agent: its card, plus what the app adds.
+type Agent struct {
+	registry.Card
+	Running bool // has a session to show
+	// Unseen: it finished (working → idle) while you weren't looking at it.
+	Unseen bool
+	// Attention says why it needs you ("" = it doesn't): blocked, or
+	// tasks waiting for your accept or approval.
+	Attention string
+}
+
+// Agent is the agent at an address, or nil.
+func (s *Snapshot) Agent(address string) *Agent {
+	for i := range s.Agents {
+		if s.Agents[i].Address == address {
+			return &s.Agents[i]
+		}
+	}
+	return nil
+}
+
+// Snapshot reads the mesh now (SnapshotChanged brings it whenever it
+// changes).
+func (c *Core) Snapshot() Snapshot { return c.refresh(false) }
+
+// Now is the last snapshot read, from memory.
+func (c *Core) Now() Snapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.snap
+}
+
+func (c *Core) pollSnapshots() {
+	for c.ctx.Err() == nil {
+		c.refresh(false)
+		every := c.every.pollBehind
+		if c.front.Load() {
+			every = c.every.pollFront
+		}
+		c.sleep(every, c.wake)
+	}
+}
+
+func (c *Core) forceRefresh() { c.refresh(true) }
+
+// refresh reads the mesh, works out what changed since the last read (for
+// unseen markers and notifications) and pushes it if anything did, or if
+// force is set.
+func (c *Core) refresh(force bool) Snapshot {
+	c.refreshing.Lock()
+	defer c.refreshing.Unlock()
+	ctx, cancel := c.call(10 * time.Second)
+	defer cancel()
+	raw := c.b.Snapshot(ctx)
+	if c.ctx.Err() != nil {
+		return c.Now() // closing: what it read is of a cancelled call
+	}
+	snap := Snapshot{
+		At: raw.At, MeshFile: raw.MeshFile, Home: raw.Home, Warnings: raw.Warnings, Daemon: raw.Daemon,
+		DaemonOlder: raw.DaemonOlder, Peers: raw.Peers, Tasks: raw.Tasks, Paused: raw.Paused, Links: raw.Links, Git: raw.Git,
+		Update: c.Update(),
+	}
+	if raw.Err != nil {
+		snap.Error = raw.Err.Error()
+	}
+	if b := c.replacedBy(); b != "" && raw.Daemon != nil && raw.Daemon.Build == b {
+		snap.DaemonOlder, snap.Relaunch = false, true
+	}
+	var events []Event
+	c.mu.Lock()
+	if raw.Daemon == nil {
+		snap.DaemonStarting, snap.DaemonStartError = c.daemonStarting, c.daemonStartErr
+		if snap.DaemonStarting {
+			snap.DaemonSetup = c.daemonSetup
+		}
+	}
+	for _, card := range raw.Cards {
+		prev, seen := c.states[card.Address]
+		c.states[card.Address] = card.State
+		if seen && (prev == state.Working || prev == state.Waiting) && card.State == state.Idle && card.Address != c.viewing {
+			c.unseen[card.Address] = true // marked in the sidebar; not a notification
+		}
+		if seen && prev != state.Error && card.State == state.Error {
+			why := card.StartError
+			if why == "" && card.StateReason != nil {
+				why = strings.ReplaceAll(*card.StateReason, "_", " ")
+			}
+			events = append(events, AgentFailed{card.Address, why})
+		}
+		if seen && prev != state.Blocked && card.State == state.Blocked {
+			events = append(events, AgentBlocked{card.Address})
+		}
+		if card.State == state.Working {
+			delete(c.unseen, card.Address)
+		}
+		snap.Agents = append(snap.Agents, Agent{Card: card, Running: ui.Running(card), Unseen: c.unseen[card.Address], Attention: attention(card)})
+	}
+	for _, t := range raw.Tasks {
+		if t.Held != "" && !c.held[t.TaskID] {
+			c.held[t.TaskID] = true
+			events = append(events, TaskHeld{t})
+		}
+	}
+	key := keyOf(snap)
+	changed := force || key != c.snapKey
+	c.snap, c.snapKey = snap, key
+	c.mu.Unlock()
+	c.agentsWorking(snap)
+	if changed {
+		c.emit(SnapshotChanged{snap})
+	}
+	for _, e := range events {
+		c.emit(e)
+	}
+	return snap
+}
+
+// keyOf is all of a snapshot but the time it was read.
+func keyOf(s Snapshot) string {
+	s.At = time.Time{}
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+// attention is why an agent needs you, or "".
+func attention(c registry.Card) string {
+	n := 0
+	if c.Inbox != nil {
+		n = c.Inbox.AwaitingAccept + c.Inbox.AwaitingApproval
+	}
+	switch {
+	case c.State == state.Blocked:
+		r := "blocked"
+		if c.StateReason != nil {
+			r += ": " + *c.StateReason
+		}
+		return r
+	case n == 1:
+		return "a task waits for you"
+	case n > 1:
+		return strconv.Itoa(n) + " tasks wait for you"
+	}
+	return ""
+}
+
+// Viewing says which agent is on screen ("" = none): its unseen marker
+// clears, and it doesn't get one while you watch it.
+func (c *Core) Viewing(agent string) {
+	c.mu.Lock()
+	c.viewing = agent
+	changed := c.unseen[agent]
+	delete(c.unseen, agent)
+	c.mu.Unlock()
+	if changed {
+		c.forceRefresh()
+	}
+}

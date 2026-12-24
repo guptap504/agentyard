@@ -1,0 +1,886 @@
+// Package coretest is a daemon for tests: a mesh in memory with realistic
+// agents, tasks, files and machines, that behaves as the real one does as far
+// as the app sees it. It's a core.Core's Backend and Sessions both.
+package coretest
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/detect"
+	"github.com/guptap504/agentyard/internal/macperm"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/sshagent"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/ui"
+	"github.com/guptap504/agentyard/internal/vcs"
+	"github.com/guptap504/agentyard/internal/wire"
+)
+
+// Fake is the daemon. Change what it holds in Update; the app sees it at its
+// next read, or at once after Core.Wake.
+type Fake struct {
+	mu sync.Mutex
+	*Mesh
+	calls  []string
+	subs   map[chan progress.Event]bool
+	fail   map[string]error
+	delay  map[string]chan struct{}
+	shells int
+	gone   bool // Down: no daemon
+}
+
+// Mesh is what the fake holds.
+type Mesh struct {
+	Snap        ui.Snapshot
+	Windows     map[string][]ui.Window
+	Tabs        map[string]wire.TabState
+	Files       map[string]map[string]string // agent → path → text
+	Git         map[string]control.GitStatus
+	Canvas      map[string]control.CanvasScene
+	Settings    map[string]ui.Settings
+	Machines    map[string]ui.Machine // "" is this one
+	Hosts       []ui.Host
+	Targets     []ui.SSHTarget
+	Lines       []ui.LogLine
+	Mac         *macperm.Status
+	SSH         sshagent.Status
+	SetupNeeded bool
+	Models      []ui.Choice
+	Folders     map[string]ui.Dirs // by path
+}
+
+var (
+	_ ui.Backend = (*Fake)(nil)
+)
+
+// New is a daemon with Sample's mesh.
+func New() *Fake { return Of(Sample()) }
+
+// Of is a daemon with that mesh.
+func Of(m *Mesh) *Fake {
+	return &Fake{Mesh: m, subs: map[chan progress.Event]bool{}, fail: map[string]error{}, delay: map[string]chan struct{}{}}
+}
+
+// Update changes what the daemon holds.
+func (f *Fake) Update(fn func(m *Mesh)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn(f.Mesh)
+}
+
+// SetState changes an agent's state.
+func (f *Fake) SetState(agent string, s state.State, reason string) {
+	f.Update(func(m *Mesh) {
+		for i := range m.Snap.Cards {
+			c := &m.Snap.Cards[i]
+			if c.Address == agent {
+				c.State, c.StateReason = s, nil
+				if reason != "" {
+					c.StateReason = &reason
+				}
+			}
+		}
+	})
+}
+
+// Fail has a method ("Start", "FileWrite"…) answer err from now on (nil: as
+// usual).
+func (f *Fake) Fail(method string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail[method] = err
+}
+
+// Hold has a method wait, as a slow machine does, until release.
+func (f *Fake) Hold(method string) (release func()) {
+	ch := make(chan struct{})
+	f.mu.Lock()
+	f.delay[method] = ch
+	f.mu.Unlock()
+	return sync.OnceFunc(func() {
+		f.mu.Lock()
+		delete(f.delay, method)
+		f.mu.Unlock()
+		close(ch)
+	})
+}
+
+// Calls are the calls that change something, as "Start web", in order.
+func (f *Fake) Calls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
+
+// Called is whether Calls has call.
+func (f *Fake) Called(call string) bool { return slices.Contains(f.Calls(), call) }
+
+// Send pushes a progress event to whoever listens.
+func (f *Fake) Push(e progress.Event) {
+	if e.Time.IsZero() {
+		e.Time = time.Now()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for ch := range f.subs {
+		ch <- e
+	}
+}
+
+// Listeners are how many listen to Push.
+func (f *Fake) Listeners() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.subs)
+}
+
+// begin waits where Hold says, and gives Fail's error.
+func (f *Fake) begin(ctx context.Context, method string) error {
+	f.mu.Lock()
+	ch, err := f.delay[method], f.fail[method]
+	f.mu.Unlock()
+	if ch != nil {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return err
+}
+
+// do is a call that changes something.
+func (f *Fake) do(ctx context.Context, method, what string, fn func(m *Mesh) error) error {
+	f.mu.Lock()
+	f.calls = append(f.calls, strings.TrimSpace(method+" "+what))
+	f.mu.Unlock()
+	if err := f.begin(ctx, method); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(f.Mesh)
+}
+
+func (f *Fake) Snapshot(ctx context.Context) ui.Snapshot {
+	err := f.begin(ctx, "Snapshot")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := f.Snap
+	s.At, s.Err = time.Now(), err
+	s.Cards, s.Tasks = slices.Clone(s.Cards), slices.Clone(s.Tasks)
+	if f.gone {
+		s.Daemon = nil
+	}
+	return s
+}
+
+func (f *Fake) Events(ctx context.Context) (<-chan progress.Event, error) {
+	if err := f.begin(ctx, "Events"); err != nil {
+		return nil, err
+	}
+	ch := make(chan progress.Event, 1000)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.subs[ch] = true
+	context.AfterFunc(ctx, func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		delete(f.subs, ch)
+		close(ch)
+	})
+	return ch, nil
+}
+
+func (f *Fake) Log(ctx context.Context, after int64, limit int) ([]ui.LogLine, error) {
+	if err := f.begin(ctx, "Log"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := slices.DeleteFunc(slices.Clone(f.Lines), func(l ui.LogLine) bool { return l.ID <= after })
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, nil
+}
+
+func (m *Mesh) card(agent string) *registry.Card {
+	for i := range m.Snap.Cards {
+		if m.Snap.Cards[i].Address == agent {
+			return &m.Snap.Cards[i]
+		}
+	}
+	return nil
+}
+
+func (m *Mesh) set(agent string, s state.State) error {
+	c := m.card(agent)
+	if c == nil {
+		return fmt.Errorf("no agent %q", agent)
+	}
+	c.State, c.StateReason, c.StartError = s, nil, ""
+	return nil
+}
+
+func (f *Fake) Start(ctx context.Context, agents []string) (map[string]string, error) {
+	out := map[string]string{}
+	err := f.do(ctx, "Start", strings.Join(agents, " "), func(m *Mesh) error {
+		if len(agents) == 0 {
+			for _, c := range m.Snap.Cards {
+				if c.Lifecycle == "resident" && c.Host == nil && c.State == state.Stopped {
+					agents = append(agents, c.Address)
+				}
+			}
+		}
+		for _, a := range agents {
+			if err := m.set(a, state.Idle); err != nil {
+				return err
+			}
+			out[a] = "started"
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (f *Fake) Stop(ctx context.Context, agent string) error {
+	return f.do(ctx, "Stop", agent, func(m *Mesh) error { return m.set(agent, state.Stopped) })
+}
+
+func (f *Fake) Restart(ctx context.Context, agent string) error {
+	return f.do(ctx, "Restart", agent, func(m *Mesh) error { return m.set(agent, state.Idle) })
+}
+
+func (f *Fake) Down(ctx context.Context, say func(string)) error {
+	return f.do(ctx, "Down", "", func(m *Mesh) error {
+		for _, c := range m.Snap.Cards {
+			if c.Host == nil && c.State != state.Stopped {
+				say("stopped " + c.Address)
+				_ = m.set(c.Address, state.Stopped)
+			}
+		}
+		say("stopped the daemon")
+		f.gone = true
+		return nil
+	})
+}
+
+func (f *Fake) RestartDaemon(ctx context.Context) (string, error) {
+	err := f.do(ctx, "RestartDaemon", "", func(m *Mesh) error {
+		m.Snap.DaemonOlder, f.gone = false, false
+		return nil
+	})
+	return "restarted the daemon; agents kept running", err
+}
+
+func (f *Fake) Recheck(ctx context.Context) (string, error) {
+	return "nothing changed", f.do(ctx, "Recheck", "", nil)
+}
+
+func (f *Fake) Look(context.Context, string, string, int) (ui.Look, error) {
+	return ui.Look{}, errors.New("the app has no preview")
+}
+
+// ---- the project
+
+func (f *Fake) CanvasLoad(ctx context.Context, agent string) (control.CanvasScene, error) {
+	if err := f.begin(ctx, "CanvasLoad"); err != nil {
+		return control.CanvasScene{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if sc, ok := f.Canvas[agent]; ok {
+		return sc, nil
+	}
+	return control.CanvasScene{Agent: agent, Scene: json.RawMessage(`{"type":"excalidraw","version":2,"elements":[],"files":{}}`)}, nil
+}
+
+func (f *Fake) CanvasSave(ctx context.Context, agent, elements, files string) (control.CanvasScene, error) {
+	var sc control.CanvasScene
+	err := f.do(ctx, "CanvasSave", agent, func(m *Mesh) error {
+		if files == "" {
+			files = "{}"
+		}
+		sc = control.CanvasScene{Agent: agent, Version: m.Canvas[agent].Version + 1,
+			Scene: json.RawMessage(`{"type":"excalidraw","version":2,"elements":` + elements + `,"files":` + files + `}`)}
+		m.Canvas[agent] = sc
+		return nil
+	})
+	return sc, err
+}
+
+func (f *Fake) FileList(ctx context.Context, agent, dir string) (control.FileList, error) {
+	if err := f.begin(ctx, "FileList"); err != nil {
+		return control.FileList{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	l, seen := control.FileList{Path: dir}, map[string]bool{}
+	for p, text := range f.Files[agent] {
+		rest := p
+		if dir != "" {
+			var ok bool
+			if rest, ok = strings.CutPrefix(p, dir+"/"); !ok {
+				continue
+			}
+		}
+		name, _, sub := strings.Cut(rest, "/")
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		e := control.FileEntry{Name: name, Dir: sub}
+		if !sub {
+			e.Size = int64(len(text))
+		}
+		l.Entries = append(l.Entries, e)
+	}
+	if dir != "" && len(l.Entries) == 0 {
+		return l, fmt.Errorf("%s: no such folder", dir)
+	}
+	slices.SortFunc(l.Entries, func(a, b control.FileEntry) int {
+		if a.Dir != b.Dir {
+			if a.Dir {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return l, nil
+}
+
+// changed is every fake file's mtime, unless FileWrite wrote it since.
+var changed = time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+
+func (m *Mesh) stat(agent, p string) control.FileStat {
+	text, ok := m.Files[agent][p]
+	st := control.FileStat{Path: p, Exists: ok, Size: int64(len(text))}
+	if ok {
+		st.Mtime = changed.Add(time.Duration(len(text)) * time.Second) // another length, another time
+	}
+	return st
+}
+
+func (f *Fake) FileRead(ctx context.Context, agent, p string) (control.FileContent, error) {
+	if err := f.begin(ctx, "FileRead"); err != nil {
+		return control.FileContent{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	text, ok := f.Files[agent][p]
+	if !ok {
+		return control.FileContent{}, fmt.Errorf("%s: no such file", p)
+	}
+	return control.FileContent{Stat: f.stat(agent, p), Content: text}, nil
+}
+
+func (f *Fake) FileWrite(ctx context.Context, agent, p, content string, base *control.FileStat) (control.FileWritten, error) {
+	var w control.FileWritten
+	err := f.do(ctx, "FileWrite", agent+" "+p, func(m *Mesh) error {
+		if now := m.stat(agent, p); base != nil && (now.Exists != base.Exists || !now.Mtime.Equal(base.Mtime) || now.Size != base.Size) {
+			w = control.FileWritten{FileStat: now, Conflict: true}
+			return nil
+		}
+		if m.Files[agent] == nil {
+			m.Files[agent] = map[string]string{}
+		}
+		m.Files[agent][p] = content
+		w.FileStat = m.stat(agent, p)
+		return nil
+	})
+	return w, err
+}
+
+func (f *Fake) FileStat(ctx context.Context, agent, p string) (control.FileStat, error) {
+	if err := f.begin(ctx, "FileStat"); err != nil {
+		return control.FileStat{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stat(agent, p), nil
+}
+
+func (f *Fake) GitStatus(ctx context.Context, agent string) (control.GitStatus, error) {
+	if err := f.begin(ctx, "GitStatus"); err != nil {
+		return control.GitStatus{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.git(agent), nil
+}
+
+func (m *Mesh) git(agent string) control.GitStatus {
+	g := m.Git[agent]
+	g.Files = slices.Clone(g.Files)
+	g.Writable, g.Why = true, ""
+	if c := m.card(agent); c != nil && (c.State == state.Working || c.State == state.Blocked) {
+		g.Writable, g.Why = false, agent+" is "+string(c.State)
+	}
+	return g
+}
+
+func (f *Fake) GitDiff(ctx context.Context, agent, p, orig string, staged bool) (control.GitDiff, error) {
+	if err := f.begin(ctx, "GitDiff"); err != nil {
+		return control.GitDiff{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := f.Files[agent][p]
+	return control.GitDiff{Path: p, Original: strings.Replace(now, "\n", "\n// before\n", 1), Modified: now}, nil
+}
+
+func (f *Fake) GitDo(ctx context.Context, agent string, p control.GitDoParams) (control.GitStatus, error) {
+	var g control.GitStatus
+	err := f.do(ctx, "GitDo", strings.TrimSpace(agent+" "+p.Op+" "+strings.Join(p.Paths, " ")+p.Branch+p.Message), func(m *Mesh) error {
+		if g = m.git(agent); !g.Writable {
+			return errors.New(g.Why)
+		}
+		in := func(path string) bool { return len(p.Paths) == 0 || slices.Contains(p.Paths, path) }
+		for i := range g.Files {
+			x := &g.Files[i]
+			switch {
+			case p.Op == control.GitStage && in(x.Path) && x.Work != " ":
+				x.Index, x.Work = strings.Replace(x.Work, "?", "A", 1), " "
+			case p.Op == control.GitUnstage && in(x.Path) && x.Index != " ":
+				x.Index, x.Work = " ", strings.Replace(x.Index, "A", "?", 1)
+			case p.Op == control.GitDiscard && in(x.Path):
+				x.Work = " "
+			case p.Op == control.GitCommit:
+				x.Index = " "
+			}
+		}
+		g.Files = slices.DeleteFunc(g.Files, func(x vcs.File) bool { return x.Index == " " && x.Work == " " })
+		switch p.Op {
+		case control.GitCommit:
+			g.Ahead++
+		case control.GitPush:
+			g.Ahead = 0
+		case control.GitPull:
+			g.Behind = 0
+		case control.GitSwitch:
+			if p.Create {
+				g.Branches = append(slices.Clone(g.Branches), p.Branch)
+			}
+			g.Branch = p.Branch
+		}
+		m.Git[agent] = g
+		return nil
+	})
+	return g, err
+}
+
+func (f *Fake) Keys(ctx context.Context, agent string, ended bool) error { return nil }
+
+func (f *Fake) TabState(ctx context.Context, agent string) (wire.TabState, error) {
+	if err := f.begin(ctx, "TabState"); err != nil {
+		return wire.TabState{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Tabs[agent], nil
+}
+
+func (f *Fake) Forward(ctx context.Context, agent string, port int, open bool) (wire.TabState, error) {
+	var t wire.TabState
+	err := f.do(ctx, "Forward", fmt.Sprintf("%s %d %v", agent, port, open), func(m *Mesh) error {
+		t = m.Tabs[agent]
+		t.Ports = slices.Clone(t.Ports)
+		for i := range t.Ports {
+			if p := &t.Ports[i]; p.Port == port {
+				p.Forward, p.URL = nil, ""
+				if open {
+					p.Forward, p.URL = &wire.Forward{Local: port, Via: "ssh"}, fmt.Sprintf("http://localhost:%d", port)
+				}
+			}
+		}
+		m.Tabs[agent] = t
+		return nil
+	})
+	return t, err
+}
+
+func (f *Fake) SetForwardPorts(ctx context.Context, mode string) error {
+	return f.do(ctx, "SetForwardPorts", mode, func(m *Mesh) error {
+		for a, t := range m.Tabs {
+			t.AutoForward = mode == "auto"
+			m.Tabs[a] = t
+		}
+		return nil
+	})
+}
+
+// ---- tasks
+
+func (f *Fake) task(ctx context.Context, method, id string, fn func(t *wire.Task)) error {
+	return f.do(ctx, method, id, func(m *Mesh) error {
+		for i := range m.Snap.Tasks {
+			if t := &m.Snap.Tasks[i]; t.TaskID == id {
+				held := t.Held
+				fn(t)
+				if c := m.card(t.To); held != "" && t.Held == "" && c != nil && c.Inbox != nil {
+					in := *c.Inbox
+					if held == "approval" {
+						in.AwaitingApproval--
+					} else {
+						in.AwaitingAccept--
+					}
+					c.Inbox = &in
+				}
+				return nil
+			}
+		}
+		return fmt.Errorf("no task %s", id)
+	})
+}
+
+func deliver(t *wire.Task) { t.Held, t.Status = "", "working" }
+
+func (f *Fake) Accept(ctx context.Context, id string) error {
+	return f.task(ctx, "Accept", id, deliver)
+}
+func (f *Fake) Approve(ctx context.Context, id string) error {
+	return f.task(ctx, "Approve", id, deliver)
+}
+func (f *Fake) Defer(ctx context.Context, id string) error {
+	return f.task(ctx, "Defer", id, func(t *wire.Task) { t.Held = "deferred" })
+}
+func (f *Fake) Deny(ctx context.Context, id string) error {
+	return f.task(ctx, "Deny", id, func(t *wire.Task) { t.Held, t.Status, t.Error = "", "failed", "you denied it" })
+}
+
+func (f *Fake) Pause(ctx context.Context, trace string) ([]string, error) {
+	return nil, f.do(ctx, "Pause", trace, func(m *Mesh) error {
+		if trace == "" {
+			m.Snap.Paused = &control.PauseInfo{All: true}
+		} else {
+			m.Snap.Paused = &control.PauseInfo{Traces: []string{trace}}
+		}
+		return nil
+	})
+}
+
+func (f *Fake) Resume(ctx context.Context, trace string) ([]string, error) {
+	return nil, f.do(ctx, "Resume", trace, func(m *Mesh) error { m.Snap.Paused = nil; return nil })
+}
+
+func (f *Fake) Kill(ctx context.Context, trace string) ([]string, error) {
+	return nil, f.do(ctx, "Kill", trace, nil)
+}
+
+func (f *Fake) Task(ctx context.Context, id string) (wire.Task, error) {
+	if err := f.begin(ctx, "Task"); err != nil {
+		return wire.Task{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, t := range f.Snap.Tasks {
+		if t.TaskID == id {
+			return t, nil
+		}
+	}
+	return wire.Task{}, fmt.Errorf("no task %s", id)
+}
+
+func (f *Fake) Forget(ctx context.Context, ids []string) (removed, kept []string, err error) {
+	err = f.do(ctx, "Forget", strings.Join(ids, " "), func(m *Mesh) error {
+		m.Snap.Tasks = slices.DeleteFunc(slices.Clone(m.Snap.Tasks), func(t wire.Task) bool {
+			done := t.Status == "completed" || t.Status == "failed" || t.Status == "canceled"
+			if done && (len(ids) == 0 || slices.Contains(ids, t.TaskID)) {
+				removed = append(removed, t.TaskID)
+				return true
+			}
+			if slices.Contains(ids, t.TaskID) {
+				kept = append(kept, t.TaskID+" is still "+t.Status)
+			}
+			return false
+		})
+		return nil
+	})
+	return removed, kept, err
+}
+
+func (f *Fake) Send(ctx context.Context, to, message string) (wire.Task, error) {
+	var t wire.Task
+	err := f.do(ctx, "Send", to+" "+message, func(m *Mesh) error {
+		t = wire.Task{TaskID: fmt.Sprintf("t-%d", 100+len(m.Snap.Tasks)), Status: "submitted", From: "you", To: to, Message: message, Created: time.Now().UTC().Format(time.RFC3339)}
+		m.Snap.Tasks = append([]wire.Task{t}, m.Snap.Tasks...)
+		return nil
+	})
+	return t, err
+}
+
+// ---- config
+
+func (f *Fake) PlanAdd(ctx context.Context, r ui.AddRequest) (ui.AddPlan, error) {
+	if err := f.begin(ctx, "PlanAdd"); err != nil {
+		return ui.AddPlan{}, err
+	}
+	if r.Path == "" {
+		return ui.AddPlan{}, errors.New("choose a folder")
+	}
+	if r.Name == "" {
+		r.Name = path.Base(strings.ReplaceAll(r.Path, `\`, "/"))
+	}
+	return ui.AddPlan{Request: r, Dir: r.Path, Name: r.Name, Found: []string{"Go 1.27"}, Egress: []string{"proxy.golang.org"},
+		YAML: "projects:\n  " + r.Name + ":\n    path: " + r.Path + "\n"}, nil
+}
+
+func (f *Fake) Toolchains(ctx context.Context, host, p string) ([]detect.Found, error) {
+	return []detect.Found{{Key: "go", From: "go.mod"}}, f.begin(ctx, "Toolchains")
+}
+
+func (f *Fake) Dirs(ctx context.Context, host, p string) (ui.Dirs, error) {
+	if err := f.begin(ctx, "Dirs"); err != nil {
+		return ui.Dirs{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if p == "" {
+		p = "~"
+	}
+	if d, ok := f.Folders[p]; ok {
+		return d, nil
+	}
+	return ui.Dirs{Path: p, Parent: path.Dir(p)}, nil
+}
+
+func (f *Fake) Add(ctx context.Context, p ui.AddPlan) error {
+	return f.do(ctx, "Add", p.Name, func(m *Mesh) error {
+		dir := p.Dir
+		m.Snap.Cards = append(slices.Clone(m.Snap.Cards), registry.Card{Address: p.Name, Name: p.Name, Kind: "project",
+			State: state.Stopped, Harness: p.Request.Harness, Lifecycle: "resident", Inbound: "auto", Path: &dir})
+		return nil
+	})
+}
+
+func (f *Fake) AddOrchestrator(ctx context.Context, r ui.OrchestratorRequest) error {
+	return f.do(ctx, "AddOrchestrator", r.Name, func(m *Mesh) error {
+		m.Snap.Cards = append(slices.Clone(m.Snap.Cards), registry.Card{Address: r.Name, Name: r.Name, Kind: "orchestrator",
+			State: state.Idle, Harness: r.Harness, Lifecycle: "resident", Inbound: "auto", Description: &r.Description})
+		return nil
+	})
+}
+
+func (f *Fake) Settings(agent string) (ui.Settings, error) {
+	if err := f.begin(context.Background(), "Settings"); err != nil {
+		return ui.Settings{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Mesh.Settings[agent], nil
+}
+
+func (f *Fake) SaveSettings(agent string, s ui.Settings) error {
+	return f.do(context.Background(), "SaveSettings", agent, func(m *Mesh) error {
+		m.Settings[agent] = s
+		return nil
+	})
+}
+
+func (f *Fake) Peer(a, b string, oneWay bool) error {
+	return f.do(context.Background(), "Peer", a+" "+b, func(m *Mesh) error {
+		p := maps.Clone(m.Snap.Peers)
+		p[a] = append(slices.Clone(p[a]), b)
+		if !oneWay {
+			p[b] = append(slices.Clone(p[b]), a)
+		}
+		m.Snap.Peers = p
+		return nil
+	})
+}
+
+func (f *Fake) Unpeer(a, b string, oneWay bool) error {
+	return f.do(context.Background(), "Unpeer", a+" "+b, func(m *Mesh) error {
+		p := maps.Clone(m.Snap.Peers)
+		p[a] = slices.DeleteFunc(slices.Clone(p[a]), func(x string) bool { return x == b })
+		if !oneWay {
+			p[b] = slices.DeleteFunc(slices.Clone(p[b]), func(x string) bool { return x == a })
+		}
+		m.Snap.Peers = p
+		return nil
+	})
+}
+
+func (f *Fake) Remove(ctx context.Context, agent string) error {
+	return f.do(ctx, "Remove", agent, func(m *Mesh) error {
+		m.Snap.Cards = slices.DeleteFunc(slices.Clone(m.Snap.Cards), func(c registry.Card) bool { return c.Address == agent })
+		return nil
+	})
+}
+
+func (f *Fake) MacPermissions(ctx context.Context) (*macperm.Status, error) {
+	if err := f.begin(ctx, "MacPermissions"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Mac == nil {
+		return nil, nil
+	}
+	st := *f.Mac
+	return &st, nil
+}
+
+func (f *Fake) SSHStatus(ctx context.Context, host string, hosts []string) (*sshagent.Status, error) {
+	if err := f.begin(ctx, "SSHStatus"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st := f.SSH
+	return &st, nil
+}
+
+func (f *Fake) Machine(ctx context.Context, host string) (ui.Machine, error) {
+	if err := f.begin(ctx, "Machine"); err != nil {
+		return ui.Machine{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, ok := f.Machines[host]
+	if !ok {
+		return m, fmt.Errorf("no machine %q", host)
+	}
+	return m, nil
+}
+
+func (f *Fake) Models(ctx context.Context, host, harness string) ([]ui.Choice, error) {
+	if err := f.begin(ctx, "Models"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Mesh.Models, nil
+}
+
+func (f *Fake) ForwardLogin(host string, on bool) error {
+	return f.do(context.Background(), "ForwardLogin", fmt.Sprint(host, " ", on), nil)
+}
+
+func (f *Fake) Hosts() ([]ui.Host, error) {
+	if err := f.begin(context.Background(), "Hosts"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.Mesh.Hosts), nil
+}
+
+func (f *Fake) SSHTargets() []ui.SSHTarget { return f.Targets }
+
+func (f *Fake) AddHost(ctx context.Context, r ui.HostRequest, step func(progress.Event)) (ui.Machine, error) {
+	step(progress.Event{Time: time.Now(), Agent: r.Name, Op: progress.OpSetup, Step: "connect", Status: progress.Start, Msg: "connecting to " + r.Target})
+	var out ui.Machine
+	err := f.do(ctx, "AddHost", r.Name, func(m *Mesh) error {
+		m.Hosts = append(slices.Clone(m.Hosts), ui.Host{Name: r.Name, Target: r.Target, SSHArgs: r.SSHArgs})
+		out = m.Machines[""]
+		out.Host = r.Name
+		m.Machines[r.Name] = out
+		return nil
+	})
+	return out, err
+}
+
+func (f *Fake) RemoveHost(name string) ([]string, error) {
+	return nil, f.do(context.Background(), "RemoveHost", name, func(m *Mesh) error {
+		m.Hosts = slices.DeleteFunc(slices.Clone(m.Hosts), func(h ui.Host) bool { return h.Name == name })
+		return nil
+	})
+}
+
+// ---- sessions (cli.GUI's side)
+
+func (f *Fake) SetupNeeded() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Mesh.SetupNeeded
+}
+
+func (f *Fake) EnsureDaemon(ctx context.Context) (bool, error) {
+	if err := f.begin(ctx, "EnsureDaemon"); err != nil {
+		return false, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	was := f.gone
+	f.gone = false
+	return was, nil
+}
+
+func (f *Fake) target(agent string) cli.Target {
+	t := cli.Target{Addr: "fake", SessionID: "s-" + agent, Session: agent, Windows: slices.Clone(f.Mesh.Windows[agent])}
+	if len(t.Windows) > 0 {
+		t.Agent = t.Windows[0].ID
+	}
+	return t
+}
+
+func (f *Fake) Open(ctx context.Context, agent string) (cli.Target, error) {
+	var t cli.Target
+	err := f.do(ctx, "Open", agent, func(m *Mesh) error {
+		c := m.card(agent)
+		if c == nil {
+			return fmt.Errorf("no agent %q", agent)
+		}
+		started := c.State == state.Stopped
+		if started {
+			c.State = state.Idle
+		}
+		if len(m.Windows[agent]) == 0 {
+			m.Windows[agent] = []ui.Window{{ID: "w-" + agent, Label: agent, Active: true}}
+		}
+		t = f.target(agent)
+		t.Started = started
+		return nil
+	})
+	return t, err
+}
+
+func (f *Fake) Windows(ctx context.Context, t cli.Target) ([]ui.Window, error) {
+	if err := f.begin(ctx, "Windows"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.Mesh.Windows[t.Session]), nil
+}
+
+func (f *Fake) CloseWindow(ctx context.Context, t cli.Target, window string) error {
+	return f.do(ctx, "CloseWindow", t.Session+" "+window, func(m *Mesh) error {
+		if window == t.Agent {
+			return errors.New("that's the agent's own window: stop the agent instead")
+		}
+		m.Windows[t.Session] = slices.DeleteFunc(slices.Clone(m.Windows[t.Session]), func(w ui.Window) bool { return w.ID == window })
+		return nil
+	})
+}
+
+func (f *Fake) Shell(ctx context.Context, agent string) (string, error) {
+	var id string
+	err := f.do(ctx, "Shell", agent, func(m *Mesh) error {
+		f.shells++
+		id = fmt.Sprintf("sh-%d", f.shells)
+		m.Windows[agent] = append(slices.Clone(m.Windows[agent]), ui.Window{ID: id, Label: "shell"})
+		return nil
+	})
+	return id, err
+}
+
+func (f *Fake) Close() {}

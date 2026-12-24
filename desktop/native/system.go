@@ -1,0 +1,181 @@
+package native
+
+import (
+	"context"
+	"errors"
+	"path"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/permissionflow"
+	"github.com/egoist/mygo/plugins/updater"
+)
+
+// New is this machine's system. Dialogs show on the window parent gives (a
+// sheet on macOS), if it gives one.
+func New(parent func() *mygo.Window) System {
+	if parent == nil {
+		parent = func() *mygo.Window { return nil }
+	}
+	return system{parent}
+}
+
+type system struct{ parent func() *mygo.Window }
+
+func (system) OpenExternal(url string) error { return mygo.Shell.OpenExternal(url) }
+func (system) Reveal(path string) error      { return mygo.Shell.RevealItem(path) }
+func (system) FileIcon(path string, size int) ([]byte, error) {
+	return mygo.Shell.FileIcon(path, size)
+}
+func (system) TypeIcon(ext string, size int) ([]byte, error) { return mygo.Shell.TypeIcon(ext, size) }
+func (system) Copy(text string)                              { mygo.Clipboard.WriteText(text) }
+func (system) Clipboard() string                             { return mygo.Clipboard.ReadText() }
+func (system) Beep()                                         { mygo.Shell.Beep() }
+
+func (s system) Ask(q Question) (int, error) {
+	o := mygo.MessageOptions{Parent: s.parent(), Message: q.Message, Detail: q.Detail, Buttons: q.Buttons,
+		DefaultButton: q.Cancel, CancelButton: q.Cancel}
+	if q.Warning {
+		o.Type = mygo.MessageWarning
+	}
+	if q.Destructive >= 0 {
+		o.DestructiveButtons = []int{q.Destructive}
+	} else if len(q.Buttons) == 2 {
+		o.DefaultButton = 1 - q.Cancel // nothing to lose: Enter goes on
+	}
+	r, err := mygo.Dialog.Message(o)
+	if err != nil || r.Button < 0 {
+		return q.Cancel, err
+	}
+	return r.Button, nil
+}
+
+func (s system) PickFolder(title, dir string) (string, error) {
+	ps, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: s.parent(), Title: title, Message: title, DefaultPath: dir, Directory: true, CreateDirectories: true})
+	if err != nil || len(ps) == 0 {
+		return "", err
+	}
+	return ps[0], nil
+}
+
+func (s system) PickFiles(title, dir string, multiple bool) ([]string, error) {
+	return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: s.parent(), Title: title, Message: title, DefaultPath: dir, Multiple: multiple})
+}
+
+func (s system) SaveAs(title, path string) (string, error) {
+	return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: s.parent(), Title: title, DefaultPath: path})
+}
+
+func (system) Notify(n Notification) error {
+	if !mygo.NotificationsSupported() {
+		return ErrDenied
+	}
+	err := notification(n).Show()
+	if errors.Is(err, mygo.ErrNotificationsDenied) {
+		return ErrDenied
+	}
+	return err
+}
+
+func (system) CloseNotification(id string) {
+	if mygo.NotificationsSupported() {
+		notification(Notification{ID: id}).Close()
+	}
+}
+
+func notification(n Notification) *mygo.Notification {
+	return mygo.NewNotification(mygo.NotificationOptions{ID: n.ID, Group: n.Group, Title: n.Title, Body: n.Body})
+}
+
+func (system) OnWake(fn func()) (off func()) {
+	a := mygo.Power.OnResume(fn)
+	b := mygo.Network.OnChanged(func(s mygo.NetworkStatus) {
+		if s.Online {
+			fn()
+		}
+	})
+	return func() { a(); b() }
+}
+
+func (system) KeepAwake(reason string) (release func()) { return mygo.Power.KeepAwake(reason, false) }
+
+func (system) WatchFolder(ctx context.Context, dir string, changed func()) error {
+	w, err := mygo.WatchFiles(ctx, dir, mygo.FileWatchOptions{Recursive: true, HintsOnly: true, Debounce: 150 * time.Millisecond, MaxDelay: time.Second, Ignore: bulky})
+	if err != nil {
+		return err
+	}
+	defer w.Close()
+	changed()
+	for {
+		if _, err := w.Next(ctx); err != nil {
+			if werr := w.Err(); werr != nil {
+				return werr
+			}
+			return err
+		}
+		changed()
+	}
+}
+
+// bulky are the folders whose changes nobody waits for.
+func bulky(p string, dir bool) bool {
+	if !dir {
+		return false
+	}
+	switch path.Base(p) {
+	case "node_modules", ".venv", "__pycache__":
+		return true
+	case "objects", "lfs", "logs":
+		return path.Base(path.Dir(p)) == ".git"
+	}
+	return false
+}
+
+var permissions = map[Permission]permissionflow.Permission{
+	ScreenRecording: permissionflow.ScreenRecording,
+	Accessibility:   permissionflow.Accessibility,
+}
+
+func (system) GuidePermission(ctx context.Context, p Permission, app, name string) (bool, error) {
+	q, ok := permissions[p]
+	if !ok {
+		return false, errors.ErrUnsupported
+	}
+	st, err := permissionflow.Guide(ctx, q, permissionflow.GuideOptions{App: app, Name: name})
+	return st == permissionflow.Granted, err
+}
+
+func (system) OpenPrivacySettings(p Permission) error {
+	q, ok := permissions[p]
+	if !ok {
+		return errors.ErrUnsupported
+	}
+	return permissionflow.OpenSettings(q)
+}
+
+// UpdaterPlugin is the updater, for mygo.Use before the app runs.
+func UpdaterPlugin() mygo.Plugin {
+	return updater.New(updater.Options{Interval: 6 * time.Hour, OfferRelaunch: true})
+}
+
+func (system) CheckForUpdates()           { updater.CheckForUpdates() }
+func (system) AvailableUpdate() string    { return updater.AvailableVersion() }
+func (system) LastUpdateCheck() time.Time { return updater.LastCheck() }
+func (system) AutoUpdate() (check, download bool) {
+	return updater.AutomaticChecks(), updater.AutomaticDownloads()
+}
+func (system) SetAutoUpdate(check, download bool) {
+	updater.SetAutomaticChecks(check)
+	updater.SetAutomaticDownloads(download)
+}
+func (system) OnUpdateChange(fn func()) (off func())    { return updater.OnChange(fn) }
+func (system) OnUpdateInstalled(fn func()) (off func()) { return updater.OnInstalled(fn) }
+func (system) RolledBack() string                       { return mygo.Updater.RolledBack() }
+func (system) Relaunch()                                { mygo.App.Relaunch() }
+
+func (system) GlobalShortcut(keys string, fn func()) (off func(), err error) {
+	if err := mygo.GlobalShortcut.Register(keys, fn); err != nil {
+		return func() {}, err
+	}
+	return func() { mygo.GlobalShortcut.Unregister(keys) }, nil
+}

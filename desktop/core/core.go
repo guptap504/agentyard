@@ -1,0 +1,299 @@
+// Package core is agentyard's desktop app without its screen: the mesh as
+// it is now, the agents and their windows, tasks, settings, machines,
+// files, git, canvas, ports, updates and Mac permissions. It reuses
+// internal/cli's and internal/ui's backend, as the CLI does.
+//
+// Every method here may block (the daemon, ssh, a download), so none may be
+// called on the UI goroutine: features call them through desktop/ui/app's
+// Do, Load and Go. The exceptions say "from memory".
+//
+// What happens by itself comes as typed events (events.go).
+//
+// The structs it returns are shared with other callers: don't change them.
+package core
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/guptap504/agentyard/desktop/native"
+	"github.com/guptap504/agentyard/internal/buildid"
+	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/ui"
+)
+
+// Sessions is what the app's terminals need of the backend: *cli.GUI, or a
+// test's.
+type Sessions interface {
+	// SetupNeeded: the first daemon start sets this machine up first.
+	SetupNeeded() bool
+	EnsureDaemon(ctx context.Context) (started bool, err error)
+	Open(ctx context.Context, agent string) (cli.Target, error)
+	Windows(ctx context.Context, t cli.Target) ([]ui.Window, error)
+	CloseWindow(ctx context.Context, t cli.Target, window string) error
+	Shell(ctx context.Context, agent string) (string, error)
+	Close()
+}
+
+// Options make a Core.
+type Options struct {
+	Backend  ui.Backend
+	Sessions Sessions
+	System   native.System
+	CLIPath  string // the agentyard binary the app drives
+	CLIBuild string
+	// Version is this app's ("": the one it was built as).
+	Version string
+	// StateDir is where the app keeps its own choices (prefs.go).
+	StateDir string
+	// Quit ends the app, once agentyard stopped. It's called off the UI
+	// goroutine.
+	Quit func()
+	// Clock is the time awake.go waits by (nil: the real one).
+	Clock Clock
+}
+
+// Core is the app. New makes one, Run starts it.
+type Core struct {
+	opts   Options
+	b      ui.Backend
+	gui    Sessions
+	sys    native.System
+	ctx    context.Context
+	cancel context.CancelFunc
+	next   atomic.Int64
+	subs   subscribers
+	prefs  prefs
+	wake   chan struct{} // the poll and the event stream try again now
+	retry  chan struct{}
+	front  atomic.Bool
+
+	clock Clock
+	every timing
+	awake awake
+
+	refreshing sync.Mutex // one read of the mesh at a time, so events keep their order
+
+	mu      sync.Mutex
+	targets map[string]cli.Target // open agents' sessions, by agent
+	plans   map[string]ui.AddPlan
+	snap    Snapshot
+	snapKey string
+	states  map[string]state.State // each agent's last state
+	unseen  map[string]bool
+	held    map[string]bool // tasks already announced as held
+	viewing string          // the agent on screen
+
+	// The daemon's start at launch (autostart): under way, or why it failed.
+	daemonStarting bool
+	daemonStartErr string
+	daemonSetup    string // setup's current step, while it runs first
+	// stopping is set while StopAgentyard runs: nothing asked for then may
+	// start a daemon (an agent still shown as running, say).
+	stopping atomic.Bool
+
+	upd     updater
+	started chan struct{} // closed when the launch's daemon start is done
+}
+
+// timing is how often the app looks (tests change it before Run).
+type timing struct {
+	pollFront, pollBehind time.Duration // the mesh, with the app in front, and behind
+	eventsRetry           time.Duration // subscribing again to the daemon's events
+	macPoll               time.Duration // the daemon's answer, while a permission guide shows
+	// A project's folder is taken to have changed every watchPoll where
+	// nothing can watch it, and a watch is tried again after watchRetry.
+	watchPoll, watchRetry time.Duration
+}
+
+// New is an app that has read nothing yet: Run starts it.
+func New(o Options) *Core {
+	ctx, cancel := context.WithCancel(context.Background())
+	if o.Quit == nil {
+		o.Quit = func() {}
+	}
+	if o.Version == "" {
+		o.Version = cli.Version
+	}
+	c := &Core{
+		opts: o, b: o.Backend, gui: o.Sessions, sys: o.System, ctx: ctx, cancel: cancel,
+		targets: map[string]cli.Target{}, plans: map[string]ui.AddPlan{},
+		states: map[string]state.State{}, unseen: map[string]bool{}, held: map[string]bool{},
+		wake: make(chan struct{}, 1), retry: make(chan struct{}, 1), started: make(chan struct{}),
+	}
+	c.every = timing{time.Second, 3 * time.Second, 2 * time.Second, 2 * time.Second, 2500 * time.Millisecond, time.Minute}
+	c.front.Store(true)
+	c.prefs.open(o.StateDir)
+	c.awake.mode = Pref(c, "keep-awake", AwakeOff)
+	if c.clock = o.Clock; c.clock == nil {
+		c.clock = realClock{}
+	}
+	c.upd.info.Current = o.Version
+	return c
+}
+
+// NewHost is this machine's app: the agentyard beside it and its home
+// ($AGENTYARD_HOME, else ~/.agentyard).
+func NewHost(sys native.System, stateDir string, quit func()) (*Core, error) {
+	path, err := findCLI()
+	if err != nil {
+		return nil, err
+	}
+	build := buildid.Of(path)
+	g := cli.NewGUI(cli.HostEnv(path, os.Stdin, os.Stdout, os.Stderr), build)
+	return New(Options{Backend: g.Backend(), Sessions: g, System: sys, CLIPath: path, CLIBuild: build,
+		StateDir: stateDir, Quit: quit}), nil
+}
+
+// findCLI is the agentyard binary the app drives (it starts the daemon with
+// it): $AGENTYARD_BIN, else the one shipped beside the app's own binary (in
+// the .app, Contents/MacOS), else the repo's bin/ in development, else
+// agentyard on PATH.
+func findCLI() (string, error) {
+	if p := os.Getenv("AGENTYARD_BIN"); p != "" {
+		return p, nil
+	}
+	name := "agentyard"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		for _, p := range []string{filepath.Join(dir, name), filepath.Join(dir, "..", "..", "bin", name)} {
+			if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+				return filepath.Abs(p)
+			}
+		}
+	}
+	if p, err := exec.LookPath(name); err == nil {
+		return p, nil
+	}
+	return "", errors.New("can't find the agentyard command: install it, or set AGENTYARD_BIN to its path")
+}
+
+// Run starts the daemon if none runs, and what pushes the events. It
+// returns at once. The system has to be up (mygo.App.WhenReady).
+func (c *Core) Run() {
+	c.updateStart()
+	c.changeAwake(func(*awake) {}) // "always" holds from the start
+	off := c.sys.OnWake(c.Wake)
+	context.AfterFunc(c.ctx, off)
+	go c.autostart()
+	go c.pollSnapshots()
+	go c.followProgress()
+}
+
+// Close ends the app's side of everything. It stops no agent and no daemon.
+func (c *Core) Close() {
+	c.cancel()
+	c.closeAwake()
+	if c.gui != nil {
+		c.gui.Close()
+	}
+}
+
+// Context ends with the app.
+func (c *Core) Context() context.Context { return c.ctx }
+
+// System is the operating system the app runs on.
+func (c *Core) System() native.System { return c.sys }
+
+// Wake looks at everything again now: the machine woke up, its network came
+// back, or the app came to the front. It returns at once.
+func (c *Core) Wake() {
+	kick(c.wake)
+	kick(c.retry)
+}
+
+func kick(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+// SetFront says whether the app's window shows and is in front: behind, the
+// mesh is read less often, so an app out of sight costs next to nothing. It
+// answers from memory.
+func (c *Core) SetFront(on bool) {
+	if !c.front.Swap(on) && on {
+		c.Wake()
+	}
+}
+
+// Front is what SetFront last said.
+func (c *Core) Front() bool { return c.front.Load() }
+
+// autostart starts the daemon when the app opens and none runs, as the CLI
+// does for any command that needs one. The daemon starts no agents by
+// itself; it takes back the ones still running.
+func (c *Core) autostart() {
+	defer close(c.started)
+	c.mu.Lock()
+	c.daemonStarting, c.daemonStartErr = true, ""
+	c.mu.Unlock()
+	limit := time.Minute
+	if c.gui.SetupNeeded() {
+		limit = 15 * time.Minute // the first start downloads smolvm and Rex
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, limit)
+	defer cancel()
+	ctx = progress.With(ctx, progress.NewReporter(progress.SinkFunc(func(e progress.Event) {
+		// The steps (and a download's bytes, as they arrive) go out as
+		// Progress; a new step also in the snapshot.
+		c.emit(Progress{e})
+		if e.Tick() {
+			return
+		}
+		c.mu.Lock()
+		c.daemonSetup = e.Msg
+		c.mu.Unlock()
+		c.forceRefresh()
+	}), SetupAgent, progress.OpSetup, nil))
+	_, err := c.gui.EnsureDaemon(ctx)
+	if err == nil {
+		c.matchDaemon(ctx)
+	}
+	c.mu.Lock()
+	c.daemonStarting, c.daemonSetup = false, ""
+	if err != nil && c.ctx.Err() == nil {
+		c.daemonStartErr = err.Error()
+	}
+	c.mu.Unlock()
+	c.forceRefresh()
+}
+
+// SetupAgent is the Agent of the Progress events of this machine's own
+// setup, before the daemon's first start.
+const SetupAgent = "setup"
+
+// Info is about the app and the agentyard it drives.
+type Info struct {
+	Version  string
+	CLI      string // the agentyard binary the app drives
+	CLIBuild string // its build ID
+	OS       string // darwin, linux, windows
+}
+
+// Info answers from memory.
+func (c *Core) Info() Info {
+	return Info{Version: c.opts.Version, CLI: c.opts.CLIPath, CLIBuild: c.opts.CLIBuild, OS: runtime.GOOS}
+}
+
+// OpenURL opens a link in the user's browser: http and https alone, since
+// agents write links too.
+func (c *Core) OpenURL(raw string) error {
+	if !webURL(raw) {
+		return errors.New("only an http or https link opens in the browser")
+	}
+	return c.sys.OpenExternal(raw)
+}

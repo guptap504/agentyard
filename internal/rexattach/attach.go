@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/ttyfilter"
 )
 
@@ -448,26 +449,36 @@ func (a *attacher) resizedTo(m json.RawMessage) {
 	}
 }
 
+// eventLoop waits for the block to close.
+func (a *attacher) eventLoop(ctx context.Context) end {
+	for {
+		select {
+		case ev := <-a.ct.events:
+			if ev.Name == "block_closed" && blockClosed(ev.Raw, a.bid) {
+				return end{res: Result{Reason: "the terminal closed", Closed: true}}
+			}
+		case <-a.ct.done:
+			return end{err: errors.New("lost the connection to Rex")}
+		case <-ctx.Done():
+			return end{Result{Reason: "interrupted"}, ctx.Err()}
+		}
+	}
+}
+
 func (a *attacher) run(ctx context.Context) (Result, error) {
 	done := make(chan end, 4)
-	go func() { done <- a.streamLoop(ctx) }()
-	go func() { done <- a.inputLoop(ctx) }()
-	go func() {
-		for {
-			select {
-			case ev := <-a.ct.events:
-				if ev.Name == "block_closed" && blockClosed(ev.Raw, a.bid) {
-					done <- end{res: Result{Reason: "the terminal closed", Closed: true}}
-					return
-				}
-			case <-a.ct.done:
-				done <- end{err: errors.New("lost the connection to Rex")}
-				return
-			case <-ctx.Done():
-				return
+	loop := func(fn func(context.Context) end) {
+		go func() {
+			var e end
+			if err := crash.Do(func() error { e = fn(ctx); return nil }); err != nil {
+				e = end{err: err}
 			}
-		}
-	}()
+			done <- e
+		}()
+	}
+	loop(a.streamLoop)
+	loop(a.inputLoop)
+	loop(a.eventLoop)
 	for {
 		select {
 		case <-a.o.Resized:

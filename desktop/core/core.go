@@ -26,6 +26,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/ui"
@@ -187,10 +188,10 @@ func (c *Core) Run() {
 	c.updateStart()
 	c.changeAwake(func(*awake) {}) // "always" holds from the start
 	off := c.sys.OnWake(c.Wake)
-	context.AfterFunc(c.ctx, off)
-	go c.autostart()
-	go c.pollSnapshots()
-	go c.followProgress()
+	context.AfterFunc(c.ctx, func() { crash.Run(off) })
+	crash.Go(c.autostart)
+	go crash.Keep(c.ctx, c.pollSnapshots)
+	go crash.Keep(c.ctx, c.followProgress)
 }
 
 // Close ends the app's side of everything. It stops no agent and no daemon.
@@ -256,10 +257,13 @@ func (c *Core) autostart() {
 		c.mu.Unlock()
 		c.forceRefresh()
 	}))
-	_, err := c.gui.EnsureDaemon(ctx)
-	if err == nil {
-		c.matchDaemon(ctx)
-	}
+	err := crash.Do(func() error {
+		_, err := c.gui.EnsureDaemon(ctx)
+		if err == nil {
+			c.matchDaemon(ctx)
+		}
+		return err
+	})
 	c.mu.Lock()
 	c.daemonStarting, c.daemonSetup = false, ""
 	if err != nil && c.ctx.Err() == nil {

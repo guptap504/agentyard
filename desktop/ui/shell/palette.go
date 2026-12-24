@@ -66,7 +66,7 @@ func (sh *Shell) commands() []app.Command {
 	}
 	for _, f := range a.Features {
 		if f.Commands != nil {
-			out = append(out, f.Commands()...)
+			out = append(out, app.Guard(f.Commands)...)
 		}
 	}
 	add("shortcuts", "Keyboard shortcuts", "keys help", icon.Keyboard, keys.Shortcuts, nil)

@@ -142,6 +142,7 @@ func (h *Host) open() {
 		}),
 	})
 	h.win.Store(w)
+	w.OnReadyToShow(h.a.CatchBugs)
 	if h.Quiet {
 		w.ShowInactive()
 	}

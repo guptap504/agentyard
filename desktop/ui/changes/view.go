@@ -518,7 +518,7 @@ func (r *repo) diffView(sel selection, open func(string)) {
 					return "conflict"
 				}
 				return "unstaged change"
-			}).Style(kit.Muted, s.NoShrink(true))
+			}).Style(kit.One, kit.Muted, s.Shrink(8)).TooltipTruncated() // before the buttons do
 			ui.DynamicOn(state.Get, func(d *editor.DiffState) {
 				if d == nil {
 					return
@@ -529,7 +529,7 @@ func (r *repo) diffView(sel selection, open func(string)) {
 					}
 					added, deleted := d.Stats()
 					return fmt.Sprintf("+%d −%d", added, deleted)
-				}).Style(kit.Muted, s.NoShrink(true))
+				}).Style(kit.One, kit.Muted, s.Shrink(8)).TooltipTruncated()
 			})
 			ui.Spacer()
 			ui.DynamicOn(state.Get, func(d *editor.DiffState) {

@@ -174,3 +174,15 @@ func TestLongDescription(t *testing.T) {
 	r.Go("billing")
 	clean(t, r, "the agent")
 }
+
+// A diff's buttons are on screen in the smallest window.
+func TestDiffButtonsInANarrowWindow(t *testing.T) {
+	r := rig(t, 760, 460, nil)
+	r.Go("web")
+	r.App.ShowPane("web", app.Editor)
+	r.Settle()
+	r.Click("Changes")
+	r.Click("src/App.tsx, modified")
+	clean(t, r, "the diff")
+	r.Click("Close the diff")
+}

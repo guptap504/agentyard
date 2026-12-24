@@ -174,7 +174,7 @@ func (m *Machine) Last() *Last {
 	if !m.seenHook || m.exited || m.phase != "" {
 		return nil
 	}
-	if m.hook == Working && !m.failedAt.IsZero() && m.osc == Idle {
+	if m.hook == Working && (!m.failedAt.IsZero() && m.osc == Idle || m.osc == Error && m.oscSince.After(m.hookSince)) {
 		return &Last{Error, m.lastChange(), m.lastEvent, m.bg, m.sessionID} // its turn failed, with no hook to end it
 	}
 	switch m.hook {
@@ -490,7 +490,7 @@ func (m *Machine) combine(now time.Time) State {
 // since. The next task may work, or fails with its own reason; held until
 // somebody types in the window, it would wait for good.
 func (m *Machine) overIt(now time.Time) bool {
-	failed := m.hook == Error || m.hook == Working && !m.failedAt.IsZero()
+	failed := m.hook == Error || m.hook == Working && (!m.failedAt.IsZero() || m.osc == Error && m.oscSince.After(m.hookSince)) // Copilot: only its status says so
 	return failed && (m.osc == "" || m.osc == Idle || m.osc == Error) && now.Sub(m.lastChange()) >= ErrorFor
 }
 

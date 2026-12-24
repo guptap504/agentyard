@@ -429,6 +429,9 @@ func (m *Manager) dialOnce(ctx context.Context, p *peer) (time.Duration, error) 
 		} else {
 			why = conn.Why()
 		}
+		if n := s.badLn.Load(); why == "" && n > 0 && errors.Is(err, ErrClosed) {
+			why = fmt.Sprintf("%s answers, but not as agentyard does (%d lines of something else): does its shell's startup file print or start something? ssh there with the command true prints nothing when it's right", p.name, n)
+		}
 		var we *wire.Error
 		switch {
 		case errors.As(err, &we):

@@ -297,6 +297,9 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 			}
 		}
 	}
+	if goos == "darwin" {
+		rem = unixRemote{mac: arch}
+	}
 	if err != nil && !ok {
 		hint := "ssh " + req.Target + " must work without a password prompt (a key or your ssh agent); ~/.ssh/config applies"
 		if errors.As(err, &none) {

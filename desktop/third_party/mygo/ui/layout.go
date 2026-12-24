@@ -922,6 +922,12 @@ func (e *engine) sizing(c nodeID, cs *cstyle, row bool) (float32, bool) {
 	if e.n(c).flags&flagMoving == 0 || cs.growIn(row) != 0 {
 		return 0, false
 	}
+	if e.resized || e.reduceMotion || e.instant || e.n(c).flags&flagExiting != 0 {
+		// sized ends the transition there, at the size it goes to: placed
+		// by the size on the way, what is beside it would stay there.
+		// (agentyard)
+		return 0, false
+	}
 	m := e.ext[c].motion
 	if m.tracks[propSize] == nil || m.match != nil {
 		return 0, false

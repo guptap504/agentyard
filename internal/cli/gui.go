@@ -167,6 +167,26 @@ func (g *GUI) opened(ctx context.Context, src registry.Source, agent string, res
 	return t, nil
 }
 
+// SignInTarget is where a sign-in's terminal is: here, or on the machine it
+// runs on, over ssh.
+func (g *GUI) SignInTarget(ctx context.Context, r control.SignInRun) (Target, error) {
+	addr := r.RexServer
+	if r.Host != "" {
+		m, err := g.b.env.loadMesh()
+		if err != nil {
+			return Target{}, err
+		}
+		h := m.Host(r.Host)
+		if h == nil || !h.Dials() {
+			return Target{}, fmt.Errorf("mesh.yaml has no ssh url for %s", r.Host)
+		}
+		if addr, err = g.tunnels.rexTunnel(ctx, g.b.env, *h, r.RexServer); err != nil {
+			return Target{}, err
+		}
+	}
+	return Target{Addr: addr, SessionID: r.SessionID, Session: r.Session, Agent: r.Window}, nil
+}
+
 // CloseWindow closes one of the session's windows, a shell's or another
 // tab's, ending what runs in it. The agent's own window isn't one: closing
 // it would stop the agent (agentyard stop does that, saying so).

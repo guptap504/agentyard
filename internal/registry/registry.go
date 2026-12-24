@@ -59,6 +59,8 @@ type Card struct {
 	// Held is what its repo spec asks for that it starts (or runs) without
 	// until the user allows it, in short words: "egress +evil.example".
 	Held []string `json:"held,omitempty"`
+	// OwnLogin: see Live.
+	OwnLogin bool `json:"own_login,omitempty"`
 }
 
 // Inbox counts messages waiting for an agent.
@@ -93,6 +95,9 @@ type Live struct {
 	// or, for one that's up (state error, no reason), what its harness said
 	// went wrong in its last turn, such as a limit reached.
 	StartError string `json:"start_error,omitempty"`
+	// OwnLogin: it's set to reuse its machine's login, and somebody signed
+	// in inside its window, so it holds one of its own.
+	OwnLogin bool `json:"own_login,omitempty"`
 	// Changes, NewVM and Held: see Card.
 	Changes []string `json:"changes,omitempty"`
 	NewVM   string   `json:"new_vm,omitempty"`
@@ -265,7 +270,7 @@ func (c Card) WithLive(l Live) Card {
 	c.Stale, c.Inbox, c.Task, c.Trace, c.UpdatedAt = l.Stale, l.Inbox, l.Task, l.Trace, l.UpdatedAt
 	c.StateReason = ptr(string(l.StateReason))
 	c.StartError = l.StartError
-	c.Changes, c.NewVM, c.Held = l.Changes, l.NewVM, l.Held
+	c.Changes, c.NewVM, c.Held, c.OwnLogin = l.Changes, l.NewVM, l.Held, l.OwnLogin
 	if l.As != nil {
 		c.Harness, c.Model = l.As.Harness, ptr(l.As.Model)
 	}

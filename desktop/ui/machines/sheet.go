@@ -141,7 +141,7 @@ func (f *feature) logins(m *forms.Machine) {
 			choice.Set(ui.Untrack(now))
 		}
 	})
-	ui.Dynamic(func() { forms.Logins(m.Get()) })
+	ui.Dynamic(func() { forms.Logins(a, m, m.Get()) })
 	ui.Dynamic(func() {
 		v := m.Get()
 		l := forms.LoginOf(v, "")

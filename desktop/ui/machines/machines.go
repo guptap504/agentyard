@@ -303,7 +303,7 @@ func (f *feature) host(h core.Host) {
 							}
 						}
 						if len(have) == 0 {
-							ui.Text("None yet: open its isolation and login").Style(s.TextColor(kit.Amber))
+							ui.Text("None yet: open its isolation and login to sign in").Style(s.TextColor(kit.Amber))
 						} else {
 							ui.Text("Its own, for " + strings.Join(have, ", "))
 						}

@@ -215,7 +215,7 @@ func (d *Daemon) control(ctx context.Context, host, method string, params, resul
 		return err
 	}
 	switch method {
-	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodKeys, control.MethodGitStatus, control.MethodGitDiff:
+	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodKeys, control.MethodGitStatus, control.MethodGitDiff, control.MethodSignIn:
 		// On every tab's change; an open file's stat, every second or two;
 		// and your keys, a few times a second while you type.
 		d.log.Debug("links: asking "+host+" to "+method, "host", host)
@@ -533,6 +533,19 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		}
 		res, err := l.d.Up(ctx, ap.Agents)
 		return control.AgentsResult{Agents: res}, err
+	case control.MethodSignIn:
+		var sp control.SignInParams
+		if err := json.Unmarshal(p.Params, &sp); err != nil {
+			return nil, err
+		}
+		if strings.Contains(sp.Agent, "@") || sp.Host != "" {
+			return nil, errors.New("a sign-in asked for from another host is on this one")
+		}
+		sp.Remote = true
+		if sp.Action == control.SignInStart {
+			l.d.log.Info("links: "+host+"'s user signs in here", "host", host, "harness", sp.Harness, "agent", sp.Agent)
+		}
+		return l.d.signIn(ctx, sp)
 	case control.MethodRepoSpec, control.MethodRepoAnswer:
 		var rp control.RepoAnswerParams
 		if err := json.Unmarshal(p.Params, &rp); err != nil {
@@ -634,7 +647,7 @@ func (l *linkLocal) Cards(host string, owner bool) []link.Card {
 	for _, c := range l.d.Broker.CardsFor(host, owner) {
 		lc := link.Card{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
-			State: string(c.State), StateReason: string(c.Reason), StartError: c.StartError, Held: c.Held, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
+			State: string(c.State), StateReason: string(c.Reason), StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
 		if c.Inbox != nil {
 			lc.Inbox = &link.Inbox{Queued: c.Inbox.Queued, AwaitingAccept: c.Inbox.AwaitingAccept, AwaitingApproval: c.Inbox.AwaitingApproval}
 		}
@@ -654,7 +667,7 @@ func (l *linkLocal) PeerCards(host string, cards []link.Card) {
 	for _, c := range cards {
 		rc := broker.RemoteCard{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
-			State: state.State(c.State), Reason: state.Reason(c.StateReason), StartError: c.StartError, Held: c.Held, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
+			State: state.State(c.State), Reason: state.Reason(c.StateReason), StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
 		if c.Inbox != nil {
 			rc.Inbox = &registry.Inbox{Queued: c.Inbox.Queued, AwaitingAccept: c.Inbox.AwaitingAccept, AwaitingApproval: c.Inbox.AwaitingApproval}
 		}

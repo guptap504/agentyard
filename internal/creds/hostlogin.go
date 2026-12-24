@@ -151,3 +151,10 @@ func ProjectedMeta(home string) func(harness string) (Meta, bool) {
 		return m, ok && err == nil
 	}
 }
+
+// Forget has the next Fresh and Meta look again: the user signed in.
+func (c *HostLoginCheck) Forget() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.seen, c.metas = nil, nil
+}

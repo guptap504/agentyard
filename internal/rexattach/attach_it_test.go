@@ -207,7 +207,7 @@ func TestITAttachShell(t *testing.T) {
 	if o := r.owner("sh"); o != "" {
 		t.Errorf("detached, but the block is still owned by %s", o)
 	}
-	if !strings.HasSuffix(s.scr.String(), "\x1b[23;0t\r\n") || !strings.Contains(s.scr.String(), resetModes) {
+	if !strings.HasSuffix(s.scr.String(), "\x1b[23;0t\r\n") || !strings.Contains(s.scr.String(), ResetModes) {
 		t.Errorf("terminal not restored: tail %q", tail(s.scr.String()))
 	}
 	// the program keeps running

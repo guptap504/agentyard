@@ -28,8 +28,14 @@ func newMsgFilter(nonce uint64) *msgFilter {
 	return &msgFilter{marker: []byte("\x1b_rex1;" + strconv.FormatUint(nonce, 10) + ";")}
 }
 
-// feed returns the program's bytes in b and the Rex messages' JSON.
-func (f *msgFilter) feed(b []byte) (out []byte, msgs []json.RawMessage) {
+// rexMsg is a Rex message's JSON, and where in the program's bytes it came.
+type rexMsg struct {
+	json json.RawMessage
+	at   int
+}
+
+// feed returns the program's bytes in b and the Rex messages between them.
+func (f *msgFilter) feed(b []byte) (out []byte, msgs []rexMsg) {
 	buf := b
 	if len(f.pend) > 0 {
 		buf = append(f.pend, b...)
@@ -56,7 +62,7 @@ func (f *msgFilter) feed(b []byte) (out []byte, msgs []json.RawMessage) {
 			f.pend = append([]byte(nil), buf[i:]...)
 			return out, msgs
 		}
-		msgs = append(msgs, append(json.RawMessage(nil), before...))
+		msgs = append(msgs, rexMsg{json: append(json.RawMessage(nil), before...), at: len(out)})
 		buf = after
 	}
 }
@@ -72,20 +78,17 @@ func partialSuffix(b, m []byte) int {
 	return 0
 }
 
-// skipSnapshot finds the end of the Ghostty snapshot the stream starts
-// with: it ends where the first Rex message (a resize) begins. It returns
-// the bytes after that message, and ok once it has seen it whole.
-func skipSnapshot(pre []byte, nonce uint64) (rest []byte, ok bool) {
+// splitSnapshot cuts the stream's start into the Ghostty snapshot, the
+// first Rex message (a resize), which ends it, and the bytes after that
+// message. It is ok once it has seen the message whole.
+func splitSnapshot(pre []byte, nonce uint64) (snap []byte, first json.RawMessage, rest []byte, ok bool) {
 	m := newMsgFilter(nonce).marker
-	i := bytes.Index(pre, m)
-	if i < 0 {
-		return nil, false
+	snap, after, ok := bytes.Cut(pre, m)
+	if !ok {
+		return nil, nil, nil, false
 	}
-	j := bytes.Index(pre[i:], stringTerminator)
-	if j < 0 {
-		return nil, false
-	}
-	return pre[i+j+len(stringTerminator):], true
+	first, rest, ok = bytes.Cut(after, stringTerminator)
+	return snap, first, rest, ok
 }
 
 // screenModes tracks the alternate screen from the program's output, so
@@ -115,10 +118,10 @@ func (m *screenModes) see(b []byte) {
 	}
 }
 
-// resetModes turns off what a program may have left on in the user's
+// ResetModes turns off what a program may have left on in the user's
 // terminal: kitty keyboard flags, mouse reporting, bracketed paste, focus
 // events, a hidden cursor, a style, modifyOtherKeys.
-const resetModes = "\x1b[<99u" +
+const ResetModes = "\x1b[<99u" +
 	"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l" +
 	"\x1b[?2004l\x1b[?1004l\x1b[?2026l" +
 	"\x1b[?25h\x1b[0m\x1b[>4;0m"

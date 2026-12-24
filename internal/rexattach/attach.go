@@ -76,6 +76,24 @@ type Options struct {
 	// Typed, when set, sees what's typed into the block, the detach and
 	// prefix keys taken out (a Typing reports it to the daemon).
 	Typed func(b []byte)
+
+	// Snapshot and Resize are for a terminal on Ghostty's own library
+	// (desktop/term). Both are called in order with what Out is written,
+	// from the goroutine that writes it.
+	//
+	// Snapshot takes the Ghostty snapshot the stream begins with, the first
+	// time and whenever the stream starts over: the whole terminal, with
+	// its scrollback, modes and images, in place of what the terminal
+	// showed. It reports whether the program is on the alternate screen.
+	// On an error the screen is painted as VT instead, as without Snapshot.
+	Snapshot func(snap []byte) (alt bool, err error)
+	// Resize says the block's grid took a size: what's written next was
+	// laid out at it.
+	Resize func(cols, rows int)
+	// Keep leaves Out as it is when the attach ends, its modes and its
+	// alternate screen too, for a caller that attaches again: what shows
+	// stays until the next first screen.
+	Keep bool
 }
 
 // Theme is a terminal's default colors, as hex #RRGGBB.
@@ -283,16 +301,29 @@ func (a *attacher) open(ctx context.Context, first bool) error {
 	a.f = newMsgFilter(s.nonce)
 	sctx, stop := context.WithTimeout(ctx, 15*time.Second)
 	defer stop()
-	var pre, held []byte
+	var pre, snap, held []byte
+	var size json.RawMessage
 	for {
 		b, err := s.read(sctx)
 		if err != nil {
 			return fmt.Errorf("reading the terminal snapshot: %w", err)
 		}
 		pre = append(pre, b...)
-		if rest, ok := skipSnapshot(pre, s.nonce); ok {
-			held = rest
+		var ok bool
+		if snap, size, held, ok = splitSnapshot(pre, s.nonce); ok {
 			break
+		}
+	}
+	a.resizedTo(size)
+	if a.o.Snapshot != nil {
+		if alt, err := a.o.Snapshot(snap); err == nil {
+			a.modes = screenModes{alt: alt}
+			if !first {
+				a.reopens++
+			}
+			a.painted = true
+			a.emit(held)
+			return nil
 		}
 	}
 	hist := a.o.History
@@ -359,13 +390,22 @@ type end struct {
 func (a *attacher) emit(b []byte) *end {
 	out, msgs := a.f.feed(b)
 	a.modes.see(out)
+	if a.o.Resize != nil {
+		at := 0
+		for _, m := range msgs {
+			a.write(out[at:m.at])
+			at = m.at
+			a.resizedTo(m.json)
+		}
+		out = out[at:]
+	}
 	a.write(out)
 	for _, m := range msgs {
 		var mm struct {
 			Type     string `json:"type"`
 			ExitCode *int   `json:"exit_code"`
 		}
-		if json.Unmarshal(m, &mm) == nil && mm.Type == "child_exited" {
+		if json.Unmarshal(m.json, &mm) == nil && mm.Type == "child_exited" {
 			r := "the program exited"
 			if mm.ExitCode != nil {
 				r = fmt.Sprintf("the program exited (code %d)", *mm.ExitCode)
@@ -374,6 +414,18 @@ func (a *attacher) emit(b []byte) *end {
 		}
 	}
 	return nil
+}
+
+// resizedTo tells Resize of the size a Rex message gives the grid.
+func (a *attacher) resizedTo(m json.RawMessage) {
+	var r struct {
+		Type string `json:"type"`
+		Cols int    `json:"cols"`
+		Rows int    `json:"rows"`
+	}
+	if a.o.Resize != nil && json.Unmarshal(m, &r) == nil && r.Type == "resize" && r.Cols > 0 && r.Rows > 0 {
+		a.o.Resize(r.Cols, r.Rows)
+	}
 }
 
 func (a *attacher) run(ctx context.Context) (Result, error) {
@@ -609,12 +661,12 @@ func (a *attacher) send(ctx context.Context, b []byte) error {
 func (a *attacher) restore() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.restored || !a.painted {
+	if a.restored || !a.painted || a.o.Keep {
 		a.restored = true
 		return
 	}
 	a.restored = true
-	s := resetModes
+	s := ResetModes
 	if a.modes.alt {
 		s += "\x1b[?1049l"
 	}

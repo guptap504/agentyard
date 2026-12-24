@@ -24,7 +24,7 @@ func TestFilterSplitsAcrossChunks(t *testing.T) {
 			o, m := f.feed([]byte(stream[i:min(i+size, len(stream))]))
 			out.Write(o)
 			for _, x := range m {
-				msgs = append(msgs, string(x))
+				msgs = append(msgs, string(x.json))
 			}
 		}
 		out.Write(f.pend)
@@ -49,11 +49,11 @@ func TestFilterGivesUpOnRunaway(t *testing.T) {
 func TestSkipSnapshot(t *testing.T) {
 	pre := "GHOSTSNP\x01\x00\x01\x00\x99\x03" + "\x1b_rex1;9" + // a look-alike with the wrong nonce
 		msg(`{"type":"resize"}`) + "after"
-	rest, ok := skipSnapshot([]byte(pre), testNonce)
-	if !ok || string(rest) != "after" {
-		t.Fatalf("skipSnapshot = %q, %v", rest, ok)
+	snap, first, rest, ok := splitSnapshot([]byte(pre), testNonce)
+	if !ok || string(rest) != "after" || string(first) != `{"type":"resize"}` || !strings.HasSuffix(string(snap), "\x1b_rex1;9") {
+		t.Fatalf("splitSnapshot = %q, %q, %q, %v", snap, first, rest, ok)
 	}
-	if _, ok := skipSnapshot([]byte("GHOSTSNP"+"\x1b_rex1;16884510659592646199;{\"ty"), testNonce); ok {
+	if _, _, _, ok := splitSnapshot([]byte("GHOSTSNP"+"\x1b_rex1;16884510659592646199;{\"ty"), testNonce); ok {
 		t.Fatal("a message cut short ended the snapshot")
 	}
 }

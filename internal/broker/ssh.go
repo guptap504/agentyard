@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/guptap504/agentyard/internal/accept"
 	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -25,12 +26,15 @@ func (b *Broker) serveSSH(addr string, ln net.Listener) {
 		Policy: func() *sshagent.Policy { return b.sshPolicy(addr) },
 		Log:    func(u sshagent.Use) { b.sshUsed(addr, u) },
 	}
+	limit := accept.Limit{Max: maxConns}
 	for {
-		c, err := ln.Accept()
+		c, err := accept.Next(ln)
 		if err != nil {
 			return
 		}
-		go srv.Serve(c)
+		if c, ok := limit.Take(c); ok {
+			go srv.Serve(c)
+		}
 	}
 }
 

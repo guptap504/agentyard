@@ -30,6 +30,20 @@ func AddProject(path, home, name, dir string) error {
 	return AddProjectEntry(path, home, name, dir, Entry{})
 }
 
+// SameFolder says whether two paths of this machine are one folder: written
+// the same, or by another case or a symlink.
+func SameFolder(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	x, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	y, err := os.Stat(b)
+	return err == nil && os.SameFile(x, y)
+}
+
 // Entry is what AddProjectEntry writes into a new project's entry besides
 // its path: list keys that add to the repo spec's (PLAN.md §8 "Spec
 // rules"), each with an optional comment ("# …" lines above the key, a
@@ -139,7 +153,7 @@ func addProjectEntry(path, home, name, dir string, e Entry) error {
 			return errors.New(why)
 		}
 		for _, p := range m.Projects {
-			if p.Host == "" && p.Path == dir {
+			if p.Host == "" && SameFolder(p.Path, dir) {
 				return fmt.Errorf("%s is already registered as %s", AbbrevPath(dir, home), p.Name)
 			}
 		}

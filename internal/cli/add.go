@@ -142,7 +142,7 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 	}
 	name := req.Name
 	for _, p := range m.Projects {
-		if p.Host == "" && p.Path == dir {
+		if p.Host == "" && config.SameFolder(p.Path, dir) {
 			return addPlan{}, fmt.Errorf("%s is already project %s's folder, and a folder has one agent: open %s, or agentyard remove %s first to add it again", config.AbbrevPath(dir, env.UserHome), p.Name, p.Name, p.Name)
 		}
 	}

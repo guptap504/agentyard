@@ -179,3 +179,23 @@ func TestInsertProjectLine(t *testing.T) {
 		t.Errorf("~ must be quoted (bare ~ is YAML null): %s", got)
 	}
 }
+
+// A folder has one agent, by whatever path it's added.
+func TestAddFolderTwice(t *testing.T) {
+	dir := t.TempDir()
+	f, web := filepath.Join(dir, "mesh.yaml"), filepath.Join(dir, "web")
+	link, inside := filepath.Join(dir, "link"), filepath.Join(web, "sub")
+	os.MkdirAll(inside, 0o700)
+	if err := os.Symlink(web, link); err != nil {
+		t.Skip(err)
+	}
+	if err := AddProject(f, "/h", "web", web); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddProject(f, "/h", "again", link); err == nil || !strings.Contains(err.Error(), "already registered as web") {
+		t.Errorf("by a link: %v", err)
+	}
+	if err := AddProject(f, "/h", "sub", inside); err != nil {
+		t.Errorf("a folder in it is another one: %v", err)
+	}
+}

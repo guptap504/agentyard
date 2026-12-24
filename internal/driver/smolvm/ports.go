@@ -35,6 +35,9 @@ type Ports struct {
 	once   sync.Once
 	relays *relay.Supervisor
 	news   relay.PortsNews
+
+	mu      sync.Mutex
+	watched map[string]*relay.Proc // the relay each VM's denials are watched with
 }
 
 // Answers serves harnesses' requests to harness.GuestAnswerURL, by VM.
@@ -76,8 +79,21 @@ func (p *Ports) sup() *relay.Supervisor {
 	return p.relays
 }
 
-// ensure starts vm's relay if it has none.
-func (p *Ports) ensure(vm string) *relay.Proc { return p.sup().Ensure(vm, vm) }
+// ensure starts vm's relay if it has none, and with it the log of what its
+// egress policy refuses.
+func (p *Ports) ensure(vm string) *relay.Proc {
+	r := p.sup().Ensure(vm, vm)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.watched[vm] != r {
+		if p.watched == nil {
+			p.watched = map[string]*relay.Proc{}
+		}
+		p.watched[vm] = r
+		go p.watchDenials(p.Ctx, vm, r.Done())
+	}
+	return r
+}
 
 func (p *Ports) answer() func(string, net.Conn) {
 	if p.Answers == nil {

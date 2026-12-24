@@ -224,7 +224,7 @@ func TestCloseWhileAdding(t *testing.T) {
 	release()
 	r.Until("it to start", func() bool { return r.Daemon.Called("Start new") })
 	r.Settle()
-	r.Has("Added and started new")
+	r.Has("Added new: it's starting")
 	if r.App.View.Peek().Agent != "" {
 		t.Error("it took the view")
 	}
@@ -330,4 +330,20 @@ func TestAddAgainAfterAFailure(t *testing.T) {
 	r.Click("Add and start shop")
 	r.Called("Add shop")
 	r.Hasnt("plan is gone", "Add shop?")
+}
+
+// What a check said of one folder isn't left on screen for the next.
+func TestCheckErrorIsOfItsFolder(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "/code/nope")
+	r.Daemon.Fail("PlanAdd", errors.New("no folder at /code/nope"))
+	r.Click("Check")
+	r.Has("no folder at /code/nope")
+	r.Daemon.Fail("PlanAdd", nil)
+	r.Fill("Folder", "/code/shop")
+	r.Hasnt("no folder at /code/nope")
+	r.Click("Check")
+	r.Has("Add shop?")
 }

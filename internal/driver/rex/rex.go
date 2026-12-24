@@ -255,6 +255,16 @@ func (d *Driver) sessions(ctx context.Context) (sessionList, error) {
 	return l, err
 }
 
+// Labels are the labels of the server's sessions.
+func (d *Driver) Labels(ctx context.Context) ([]string, error) {
+	l, err := d.sessions(ctx)
+	var out []string
+	for _, s := range l.Sessions {
+		out = append(out, s.Label)
+	}
+	return out, err
+}
+
 // FindSession looks a session up by label. Labels aren't unique in Rex: two
 // sessions with the label are an error, since `rex window new -s <label>`
 // couldn't pick one either.

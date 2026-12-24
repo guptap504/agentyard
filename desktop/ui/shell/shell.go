@@ -73,6 +73,17 @@ func (sh *Shell) View() {
 			return 0
 		})
 	})
+	idle := func() { a.Post(a.DialogsClosed) }
+	kit.OnDialogs(func(open bool) {
+		if !open {
+			idle()
+		}
+	})
+	ui.Watch(func() bool { return a.Palette.Get() || a.Switcher.Get() }, func(open, _ bool) {
+		if !open {
+			idle()
+		}
+	})
 }
 
 func (sh *Shell) window() {

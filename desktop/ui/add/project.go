@@ -269,14 +269,14 @@ func (p *project) write(allow bool) {
 		switch {
 		case saved != nil:
 			// Not started without them: they may be what keeps it in.
-			a.Toast(ui.Toast{ID: "add:" + name, Type: "error", Title: "Added " + name + ", but its other settings weren't saved",
+			a.ToastGo(ui.Toast{ID: "add:" + name, Type: "error", Title: "Added " + name + ", but its other settings weren't saved",
 				Description: saved.Error() + " It hasn't been started: set them in its settings first.", Timeout: -1, Action: "Settings",
 				OnAction: func() { a.AgentSettings.Set(&app.AgentSettings{Agent: name}) }})
 		case showing:
 			a.Open(name) // its page shows the start, step by step
 		default:
 			a.Act("Starting "+name, func() error { _, err := a.Core.Start(name); return err }, func() {
-				a.Toast(ui.Toast{ID: "add:" + name, Type: "success", Title: "Added and started " + name, Action: "Show", OnAction: func() { a.ShowAgent(name) }})
+				a.ToastGo(ui.Toast{ID: "add:" + name, Type: "success", Title: "Added and started " + name, Action: "Show", OnAction: func() { a.ShowAgent(name) }})
 			})
 		}
 	})

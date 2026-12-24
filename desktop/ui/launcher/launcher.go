@@ -85,7 +85,7 @@ func (l *launcher) follow() {
 		if a.Settings.Peek() {
 			return // it shows there
 		}
-		a.Toast(ui.Toast{ID: "launcher", Type: "warning", Title: "The launcher has no shortcut", Description: why + ".", Action: "Settings", OnAction: func() { a.Settings.Set(true) }})
+		a.ToastGo(ui.Toast{ID: "launcher", Type: "warning", Title: "The launcher has no shortcut", Description: why + ".", Action: "Settings", OnAction: func() { a.Settings.Set(true) }})
 		return
 	}
 	if l.keys == "" { // let go for the recording

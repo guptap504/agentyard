@@ -38,6 +38,12 @@ var panels = ui.NewSignalFunc([]*panel(nil), nil)
 // binding.
 func DialogOpen() bool { return len(panels.Peek()) > 0 }
 
+// OnDialogs runs fn as the first Dialog or sheet opens and as the last closes.
+// Call it in a view.
+func OnDialogs(fn func(open bool)) {
+	ui.Watch(func() bool { return len(panels.Get()) > 0 }, func(open, _ bool) { fn(open) })
+}
+
 // track keeps panels as open changes, in the view the dialog is made in.
 func track(open *ui.Signal[bool], width float32, sheet bool) {
 	p := &panel{width, sheet}

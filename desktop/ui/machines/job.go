@@ -103,14 +103,14 @@ func (f *feature) run(name, target string, args []string, update bool) *job {
 			j.state.Set(failed)
 			if !showing {
 				what, _ := explain(err.Error(), target)
-				f.a.Toast(ui.Toast{ID: "machine:" + name, Type: "error", Title: ui.Untrack(j.title), Description: or(what, err.Error()), Timeout: -1, Action: "Show", OnAction: show})
+				f.a.ToastGo(ui.Toast{ID: "machine:" + name, Type: "error", Title: ui.Untrack(j.title), Description: or(what, err.Error()), Timeout: -1, Action: "Show", OnAction: show})
 			}
 		default:
 			m.Host = name
 			j.machine.Set(m)
 			j.state.Set(done)
 			if !showing {
-				f.a.Toast(ui.Toast{ID: "machine:" + name, Type: "success", Title: ui.Untrack(j.title), Action: "Show", OnAction: show})
+				f.a.ToastGo(ui.Toast{ID: "machine:" + name, Type: "success", Title: ui.Untrack(j.title), Action: "Show", OnAction: show})
 			}
 		}
 	})

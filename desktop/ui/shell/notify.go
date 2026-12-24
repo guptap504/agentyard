@@ -84,7 +84,7 @@ func (n *notifier) tell(id, agent string, t ui.Toast) {
 			return // the user is looking at it
 		}
 		t.ID, t.Action, t.OnAction = id, "Show", func() { a.Go(TargetOf(id)) }
-		a.Toast(t)
+		a.ToastGo(t)
 	}
 	if a.Core.Front() {
 		toast()
@@ -111,7 +111,7 @@ func (n *notifier) held(t wire.Task) {
 			x := ui.Toast{Type: "warning", Title: "Many tasks wait for you", Description: "Messages has them all. The next ones aren't announced until some are settled.", Timeout: 30 * time.Second}
 			toast := func() {
 				x.ID, x.Action, x.OnAction = manyID, "Show", func() { a.Go(TargetOf(manyID)) }
-				a.Toast(x)
+				a.ToastGo(x)
 			}
 			if a.Core.Front() {
 				toast()
@@ -146,7 +146,7 @@ func (n *notifier) held(t wire.Task) {
 		}
 		x.Action, x.OnAction = yes, func() { a.Act(doing, func() error { return fn(t.TaskID) }) }
 		if !whole {
-			x.Action, x.OnAction = "Read it", func() { a.Go(TargetOf(id)) }
+			x.Action, x.OnAction = "Read it", a.AfterDialogs(x, func() { a.Go(TargetOf(id)) })
 		}
 		a.ToastAsk(x, no, func() { a.Act(undoing, func() error { return not(t.TaskID) }) })
 	}

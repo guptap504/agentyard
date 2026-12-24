@@ -60,6 +60,11 @@ func run() error {
 	mygo.Use(native.UpdaterPlugin())
 	mygo.App.OnSecondInstance(func([]string, string) { host.ToFront() })
 	mygo.App.OnNotificationClick(func(id string) { a.Post(func() { a.Go(shell.TargetOf(id)) }) })
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		if !e.SessionEnding && !a.MayQuit(mygo.App.Quit) { // no time to ask as the system shuts down
+			e.PreventDefault()
+		}
+	})
 	if runtime.GOOS == "darwin" {
 		// As Mac apps do, it stays without a window: the Dock icon, a
 		// notification and the launcher bring one back. Elsewhere nothing

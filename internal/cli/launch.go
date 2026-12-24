@@ -185,7 +185,7 @@ func launchEnv(file string, vars []string) error {
 		os.Setenv("TERM", "xterm-256color")
 	}
 	os.Setenv("COLORTERM", "truecolor")
-	for k, v := range map[string]string{"TERM_PROGRAM": "rex", "LANG": "C.UTF-8"} {
+	for k, v := range map[string]string{"TERM_PROGRAM": "rex", "LANG": "C.UTF-8", "SNACKS_KITTY": "1"} {
 		if os.Getenv(k) == "" {
 			os.Setenv(k, v)
 		}

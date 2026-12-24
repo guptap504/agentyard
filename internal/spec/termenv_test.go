@@ -27,7 +27,7 @@ func TestTermEnvEverywhere(t *testing.T) {
 		t.Skip("no sh here to run the host prelude with")
 	}
 	sh := func(env []string) string {
-		argv := HostExec("/", []string{"sh", "-c", `echo "$TERM|$COLORTERM|$TERM_PROGRAM|$LANG"`})
+		argv := HostExec("/", []string{"sh", "-c", `echo "$TERM|$COLORTERM|$TERM_PROGRAM|$SNACKS_KITTY|$LANG"`})
 		c := exec.Command(argv[0], argv[1:]...)
 		c.Env = env
 		out, err := c.Output()
@@ -36,10 +36,10 @@ func TestTermEnvEverywhere(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	if got := sh([]string{"PATH=/usr/bin:/bin"}); got != "xterm-256color|truecolor|rex|C.UTF-8" {
+	if got := sh([]string{"PATH=/usr/bin:/bin"}); got != "xterm-256color|truecolor|rex|1|C.UTF-8" {
 		t.Errorf("bare host env: %s", got)
 	}
-	if got := sh([]string{"PATH=/usr/bin:/bin", "TERM=xterm-kitty", "TERM_PROGRAM=rex2", "LANG=en_US.UTF-8"}); got != "xterm-kitty|truecolor|rex2|en_US.UTF-8" {
+	if got := sh([]string{"PATH=/usr/bin:/bin", "TERM=xterm-kitty", "TERM_PROGRAM=rex2", "SNACKS_KITTY=0", "LANG=en_US.UTF-8"}); got != "xterm-kitty|truecolor|rex2|0|en_US.UTF-8" {
 		t.Errorf("host env kept: %s", got)
 	}
 }

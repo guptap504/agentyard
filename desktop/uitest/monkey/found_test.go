@@ -242,3 +242,13 @@ func TestToastsInALowWindow(t *testing.T) {
 		clean(t, r, on)
 	}
 }
+
+// Any text can be pasted into a search.
+func TestLongSearchInMessages(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Width: 900, Height: 460, TitleBar: uitest.WindowsBar})
+	r.Click("Messages")
+	r.Focus("Search messages")
+	r.Type(strings.Repeat("no such text ", 500))
+	r.Advance(time.Second)
+	clean(t, r, "Messages")
+}

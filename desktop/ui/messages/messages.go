@@ -241,7 +241,7 @@ func (v *view) body() {
 							return ""
 						}
 						return "No message matches “" + v.search.Get() + "”."
-					}).Style(s.FontSize(14), kit.Muted, kit.Wide, s.TextAlign(s.Center), s.Padding(24))
+					}).Style(s.FontSize(14), kit.Muted, kit.Wide, s.TextAlign(s.Center), s.Padding(24), s.MaxLines(5))
 				})
 			})
 		})

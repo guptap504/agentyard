@@ -526,3 +526,36 @@ func TestLoginNeedEverywhere(t *testing.T) {
 	}
 	t.Logf("%d combinations", n)
 }
+
+// An unisolated harness that uses this account's own login has one in the
+// Keychain: it's seen to be there, and never read.
+func TestOwnItemIsntRead(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS's Keychain")
+	}
+	h := newSignHome(t, "projects: { one: { path: $U/one, isolation: none } }\n")
+	s, err := h.d.specOf("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := h.d.Broker.PlanOf(s)
+	if err != nil || p.AuthMode != harness.AuthHost {
+		t.Fatalf("%+v, %v", p, err)
+	}
+	if n := h.d.Login(context.Background(), s, p); n == nil || n.State != signin.Missing || len(n.Places) < 4 {
+		t.Fatalf("with none: %+v", n)
+	}
+	a, _ := harness.Get(s.Harness)
+	h.d.hostEnv.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if slices.Contains(args, "-w") {
+			t.Errorf("read: %v", args)
+		}
+		if slices.Contains(args, a.Auth().Host.Keychain.Service) {
+			return []byte(`    "mdat"<timedate>=0x3230  "20261225010101Z\000"`), nil
+		}
+		return noItem(ctx, name)
+	}
+	if n := h.d.Login(context.Background(), s, p); n != nil {
+		t.Errorf("with one: %+v", n)
+	}
+}

@@ -106,7 +106,7 @@ func (d *Daemon) agentNeed(ctx context.Context, s *spec.Spec, p *spec.Plan, remo
 	src, probe := d.srcs[s.Harness], false
 	switch {
 	case p.AuthMode == harness.AuthHost:
-		src, probe = d.probes[s.Harness], true
+		src, probe = d.here(a), true
 	case reuses:
 	case p.AuthMode == spec.AuthLogin && s.Auth.Default && h.Own != nil && !h.Own(state) && h.Accounts == nil:
 		// Nobody chose this: its harness's default is the machine's login
@@ -245,11 +245,23 @@ func (d *Daemon) AtSignIn(ctx context.Context, s *spec.Spec, p *spec.Plan) bool 
 	if own := a.Auth().Host.Own; own != nil {
 		return !own(s.StateDir(d.o.Dir))
 	}
-	if d.probes[s.Harness] == nil || p.Isolation != spec.IsolationNone {
+	if p.Isolation != spec.IsolationNone {
 		return false
 	}
-	_, err := d.probes[s.Harness].Login(ctx)
+	_, err := d.here(a).Login(ctx)
 	return err != nil && creds.IsMissing(err)
+}
+
+// here is a source that says only whether a has a login on this machine
+// for its own use, and gives nothing of it.
+func (d *Daemon) here(a harness.Adapter) creds.Source {
+	h := a.Auth().Host
+	return creds.SourceFunc(func(ctx context.Context) (creds.Login, error) {
+		if h.EnvFile != "" && d.o.Getenv != nil && d.o.Getenv(h.EnvFile) != "" {
+			return creds.Login{}, nil
+		}
+		return creds.Login{}, creds.Here(ctx, h, d.o.Getenv, d.hostEnv)
+	})
 }
 
 // SignIn looks at, starts, follows or ends a sign-in, on this machine or
@@ -522,7 +534,7 @@ func (d *Daemon) followSignIn(ctx context.Context, a harness.Adapter, rd opener,
 			}
 			over(found, 0)
 			d.closeSignIn(run)
-			d.retryWaiting(ctx)
+			d.retryWaiting(d.ctx) // whoever ends this one meanwhile
 			return
 		}
 		if gone || p.Exited {

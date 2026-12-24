@@ -170,7 +170,6 @@ type Daemon struct {
 	macApp       string                  // the app macOS judges agents by (macperm.App at start)
 	own          map[string]creds.Source // per harness: this machine's own login, which Login forwards (never a forwarded one)
 	srcs         map[string]creds.Source // own, then a forwarded one: what agents reuse
-	probes       map[string]creds.Source // own, unread: for a harness that uses it itself
 	hostEnv      *creds.Host
 	loginCheck   *creds.HostLoginCheck
 	signins      signIns
@@ -288,7 +287,7 @@ func Run(ctx context.Context, o Options) error {
 	// macOS, its login file elsewhere), then, for one that forwards, when
 	// it has none, a short-lived token forwarded by a machine you work on
 	// that dials this one and allows it (hosts.<this>.forward_login there).
-	own, srcs, probes := map[string]creds.Source{}, map[string]creds.Source{}, map[string]creds.Source{}
+	own, srcs := map[string]creds.Source{}, map[string]creds.Source{}
 	userEnv := o.UserEnv
 	if userEnv == nil {
 		userEnv = o.Getenv
@@ -307,9 +306,6 @@ func Run(ctx context.Context, o Options) error {
 		}
 		own[name] = creds.OwnOn(h, o.Getenv, o.Run, host)
 		srcs[name] = own[name]
-		if h.EnvFile == "" || o.Getenv(h.EnvFile) == "" {
-			probes[name] = creds.OwnOn(&harness.HostLogin{Find: h.Find, Keychain: h.Keychain, File: h.File}, o.Getenv, o.Run, creds.Probe{Host: host})
-		}
 		if a.Auth().Forward {
 			srcs[name] = creds.Fallback{own[name], creds.SourceFunc(func(ctx context.Context) (creds.Login, error) { return d.forwardedLogin(ctx, name) })}
 		}
@@ -336,7 +332,7 @@ func Run(ctx context.Context, o Options) error {
 	if sup != nil {
 		sup.App = macApp
 	}
-	d = &Daemon{storeErr: &storeErr, macApp: macApp, own: own, srcs: srcs, probes: probes, hostEnv: host, loginCheck: loginCheck, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
+	d = &Daemon{storeErr: &storeErr, macApp: macApp, own: own, srcs: srcs, hostEnv: host, loginCheck: loginCheck, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
 	// The one writer of every harness's config (its adapter merges).
 	writer := &render.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Sources: srcs}}
 	// What a VM's harness asks of a host it can't reach (guestanswers.go).

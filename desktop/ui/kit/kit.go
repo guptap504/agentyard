@@ -225,9 +225,14 @@ func Card(fn func()) ui.Element {
 }
 
 // Empty is what a view shows with nothing in it: an illustration (Art's
-// names, "" for none), a title, a text, and what to do about it.
+// names, "" for none), a title, a text, and what to do about it. It scrolls
+// where there's too little room.
 func Empty(art, title, body string, actions ...func()) ui.Element {
-	return ui.Column().Style(s.Grow(1), Wide, s.Align(s.Center), s.Justify(s.Center), s.Gap(16), s.Padding(24)).Children(func() {
+	return Scroll(func() { empty(art, title, body, actions) })
+}
+
+func empty(art, title, body string, actions []func()) {
+	ui.Column().Style(s.MinHeight(s.Fill), Wide, s.Align(s.Center), s.Justify(s.Center), s.Gap(16), s.Padding(24)).Children(func() {
 		if art != "" {
 			w := float32(128)
 			if name := art; name == "activity" || name == "peers" || name == "machines" { // twice as wide as high

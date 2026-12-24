@@ -46,6 +46,17 @@ func TestHeadersFitNarrowWindows(t *testing.T) {
 	}
 }
 
+// A page with nothing on it scrolls in a low window.
+func TestEmptyPagesInALowWindow(t *testing.T) {
+	for _, mesh := range []string{"none", "one"} {
+		r := rig(t, 900, 460, func(m *coretest.Mesh) { *m = *meshes[mesh](); m.Snap.Tasks = nil })
+		for _, page := range []string{"Messages", "Activity", "Peers", "Machines"} {
+			r.Click(page)
+			clean(t, r, page)
+		}
+	}
+}
+
 // So has a host given to an agent, and its button to remove it stays.
 func TestLongChip(t *testing.T) {
 	r := rig(t, 900, 840, nil)

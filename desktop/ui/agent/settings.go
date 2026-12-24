@@ -139,7 +139,7 @@ func (x *sheet) body() {
 			// An orchestrator has no entry of its own: what core says is
 			// where its settings are, not that something broke.
 			why := x.read.Err.Peek()
-			if g := x.a.PeekAgent(x.agent); g != nil && g.Kind == "orchestrator" {
+			if g := x.a.PeekAgent(x.agent); g != nil && g.Kind == "orchestrator" && orchestratorSays.MatchString(why) {
 				kit.Note(kit.Info, icon.SlidersHorizontal, x.agent+" is an orchestrator", upper(orchestratorSays.ReplaceAllString(why, ""))+".")
 				return
 			}

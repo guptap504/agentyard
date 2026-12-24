@@ -2,11 +2,15 @@ package broker
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -410,5 +414,67 @@ func TestAdoptedWithoutStatus(t *testing.T) {
 	live, _ := h.b.Live(t.Context())
 	if l := live["backend"]; l.State != state.Unknown || l.StateReason != state.ReasonBrokerRestart {
 		t.Errorf("after restart = %s (%s)", l.State, l.StateReason)
+	}
+}
+
+// An adopted agent with no status of its own is what its last hook said, if
+// the daemon before ended in order and no hook came since.
+func TestAdoptedAsItsLastHookSaid(t *testing.T) {
+	spool := func(h *harness) string {
+		dir := h.b.agents["backend"].spec.StateDir(h.cfg.Dir)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(dir, wire.SpoolName)
+	}
+	write := func(p, s string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		before, between func(h *harness)
+		want            state.State
+	}{
+		"idle":                          {nil, nil, state.Idle},
+		"working":                       {func(h *harness) { h.submit("backend", "go on") }, nil, state.Working},
+		"blocked may be answered since": {func(h *harness) { h.hookAt("backend", "PermissionRequest", nil) }, nil, state.Unknown},
+		"a hook waits":                  {nil, func(h *harness) { write(spool(h), "{}\n") }, state.Unknown},
+		"a late hook waits":             {nil, func(h *harness) { write(filepath.Join(spool(h)+wire.SpoolLate, "1.jsonl"), "{}\n") }, state.Unknown},
+		"no spool to go by":             {nil, func(h *harness) { os.Remove(spool(h)) }, state.Unknown},
+		"killed":                        {nil, func(h *harness) { h.b.mu.Lock(); h.b.closed = true; h.b.mu.Unlock() }, state.Unknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, withStore())
+			be := h.up("backend")
+			write(spool(h), "")
+			if c.before != nil {
+				c.before(h)
+			}
+			h.rex.ClearStatus(be.block)
+			if c.between != nil {
+				c.between(h)
+			}
+			old := h.b
+			h.restartBroker()
+			live, _ := h.b.Live(t.Context())
+			if l := live["backend"]; l.State != c.want {
+				t.Errorf("after the restart: %s (%s), want %s", l.State, l.StateReason, c.want)
+			}
+			// What the old daemon hears as it ends is left to the new one.
+			if _, err := old.Hook("backend", wire.HookParams{Event: "Stop"}, h.clk.Now()); !errors.Is(err, errClosed) {
+				t.Errorf("a hook after the end: %v", err)
+			}
+			// It holds for one start only: this one may be killed.
+			h.cfg.Store.(*audit.Queue).Flush()
+			rows, _ := h.cfg.Store.Load(keyAgent + "backend")
+			if s := string(rows[keyAgent+"backend"]); s == "" || strings.Contains(s, `"last"`) {
+				t.Errorf("kept: %s", s)
+			}
+		})
 	}
 }

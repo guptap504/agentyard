@@ -211,6 +211,9 @@ func (b *Broker) serveConn(ctx context.Context, addr string, c net.Conn, lines *
 				continue
 			}
 			res, err := b.Hook(addr, p, at)
+			if errors.Is(err, errClosed) {
+				return // unanswered, so the guest keeps it for the next daemon
+			}
 			if err != nil {
 				w.Send(wire.NewError(m.ID, &wire.Error{Code: wire.CodeInternal, Message: err.Error()}))
 				continue

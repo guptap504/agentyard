@@ -355,8 +355,8 @@ func (b *Broker) Close() {
 		b.mu.Unlock()
 		return
 	}
+	b.closed = true // no hook is taken from here on
 	b.persistLocked()
-	b.closed = true
 	stop := b.stopRex
 	var watches []func()
 	for _, a := range b.agents {

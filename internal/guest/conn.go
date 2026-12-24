@@ -29,7 +29,7 @@ import (
 const (
 	DefaultSock  = "/run/agentyard.sock"
 	DefaultState = "/state"
-	SpoolName    = "agentyard-spool.jsonl"
+	SpoolName    = wire.SpoolName
 )
 
 // errNotSent: the request never reached the broker (dial, hello or the

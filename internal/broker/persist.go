@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -102,6 +105,10 @@ type agentRecord struct {
 	// DeniedRepo what they said no to.
 	ApprovedRepo *repoOK `json:"approved_repo,omitempty"`
 	DeniedRepo   *repoNo `json:"denied_repo,omitempty"`
+	// Last is what its hooks said last, written by Close alone and taken out
+	// as the next daemon starts: one that was killed leaves none, as it may
+	// have heard more than it wrote.
+	Last *state.Last `json:"last,omitempty"`
 }
 
 // pausedRecord is what agentyard pause holds.
@@ -168,6 +175,9 @@ func (b *Broker) persistLocked() {
 		if a.worker != nil {
 			rec.Worker = a.worker.record()
 		}
+		if b.closed && a.block.ID != "" {
+			rec.Last = a.m.Last()
+		}
 		put(keyAgent+a.addr, rec)
 	}
 }
@@ -228,9 +238,29 @@ func (b *Broker) load() (map[string]agentRecord, error) {
 				return nil, fmt.Errorf("%s: %w", k, err)
 			}
 			recs[strings.TrimPrefix(k, keyAgent)] = r
+			if r.Last != nil { // it holds for this start only
+				r.Last = nil
+				if raw, err := json.Marshal(r); err == nil {
+					b.saved[k] = string(raw)
+					b.cfg.Store.Put(k, raw)
+				}
+			}
 		}
 	}
 	return recs, nil
+}
+
+// noHookMissed reports whether the agent's hooks all reached a daemon: one
+// that doesn't goes to the spool in its state dir, and that's empty. The
+// first hook makes the file.
+func (b *Broker) noHookMissed(a *agent) bool {
+	spool := filepath.Join(a.spec.StateDir(b.cfg.Dir), wire.SpoolName)
+	fi, err := os.Lstat(spool)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() != 0 {
+		return false
+	}
+	late, err := os.ReadDir(spool + wire.SpoolLate)
+	return (err == nil || errors.Is(err, fs.ErrNotExist)) && len(late) == 0
 }
 
 // machineTimeout is how long a sandbox may take to be found while the daemon
@@ -264,7 +294,9 @@ var errSandboxHangs = errors.New("what runs its sandbox doesn't answer")
 //   - its block is from an older Rex instance (Rex restarted): the block is
 //     a plain shell now; close it and relaunch with --continue.
 //   - its block is alive under this instance: adopt it and follow its
-//     session; the agent stays unknown (broker_restart) until a hook.
+//     session; the agent is what its last hook said, if the daemon before
+//     ended in order and no hook came since, else unknown (broker_restart)
+//     until its status or a hook says.
 //   - it had a block that's gone (exited, closed, or its VM stopped) while
 //     the daemon was down: stopped, as if a person stopped it ("Stops and
 //     restarts"). The task it was working on fails back; nothing restarts
@@ -448,6 +480,13 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 			}
 		}
 		b.watch(a, blk.SessionID)
+		if rec.Last != nil && b.noHookMissed(a) {
+			b.mu.Lock()
+			a.m.Restore(*rec.Last)
+			b.note(a.addr, progress.OpRecover, progress.StepRecover, "its last hook said "+string(rec.Last.State)+", and it has sent none since", map[string]any{"state": rec.Last.State})
+			b.mu.Unlock()
+			b.kick(a)
+		}
 		b.adoptStatus(a, rex, blk)
 	}
 	if sweep {

@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"errors"
 	"fmt"
 	"github.com/guptap504/agentyard/internal/config"
 	"slices"
@@ -16,12 +17,19 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
+// errClosed: the daemon is ending, and has written down what it heard.
+var errClosed = errors.New("the daemon is ending")
+
 // Hook applies one hook from an agent's socket, received at at (the host
 // timestamps every hook; guest clocks drift). Replayed hooks from the
 // guest spool arrive in order and are applied the same way. The result is
 // the ack; for SessionStart it carries the brief.
 func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookResult, error) {
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return wire.HookResult{}, errClosed
+	}
 	a := b.agents[addr]
 	if a == nil {
 		b.mu.Unlock()

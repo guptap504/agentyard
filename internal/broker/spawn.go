@@ -172,6 +172,20 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 	if s, applied, err = b.resolveStart(a); err != nil {
 		return
 	}
+	if s.Kind == spec.KindProject {
+		if fi, serr := os.Stat(s.Path); serr != nil || !fi.IsDir() {
+			at := config.AbbrevPath(s.Path, b.cfg.UserHome)
+			switch {
+			case serr == nil:
+				err = fmt.Errorf("its project folder %s is a file now", at)
+			case errors.Is(serr, os.ErrNotExist):
+				err = fmt.Errorf("its project folder %s isn't there: bring it back, or change path: in mesh.yaml", at)
+			default:
+				err = fmt.Errorf("its project folder %s can't be read: %w", at, serr)
+			}
+			return
+		}
+	}
 	if len(s.Held) > 0 {
 		b.mu.Lock()
 		owner := b.ownerOf(a)

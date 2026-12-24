@@ -287,3 +287,25 @@ func TestSnapshotMeshGone(t *testing.T) {
 		t.Error("back:", s.Err)
 	}
 }
+
+// A folder that went away between the check and the add isn't added.
+func TestAddFolderGone(t *testing.T) {
+	f := newFixture(t)
+	b := newUIBackend(f.env)
+	dir := filepath.Join(t.TempDir(), "new")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := b.PlanAdd(t.Context(), ui.AddRequest{Path: dir, Name: "new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(dir)
+	before, _ := os.ReadFile(b.meshFile())
+	if err := b.Add(t.Context(), plan); err == nil || !strings.Contains(err.Error(), "isn't there any more") {
+		t.Errorf("added: %v", err)
+	}
+	if after, _ := os.ReadFile(b.meshFile()); string(after) != string(before) {
+		t.Error("mesh.yaml changed")
+	}
+}

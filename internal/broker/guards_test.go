@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -894,4 +895,26 @@ func TestSpawnGetsSmolvmFirst(t *testing.T) {
 	if l := live["infra"]; l.State != state.Error || !strings.Contains(l.StartError, "no network for the smolvm download") {
 		t.Errorf("infra: %s %q", l.State, l.StartError)
 	}
+}
+
+// An agent whose project folder is gone says that, at once, and starts once
+// it's back.
+func TestSpawnWithoutItsFolder(t *testing.T) {
+	h := newHarness(t)
+	dir := filepath.Join(h.root, "backend")
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.b.Up("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(3 * time.Second)
+	live, _ := h.b.Live(context.Background())
+	if l := live["backend"]; l.State != state.Error || !strings.Contains(l.StartError, "isn't there: bring it back") {
+		t.Errorf("backend: %s %s %q", l.State, l.StateReason, l.StartError)
+	}
+	if err := os.Rename(dir+".away", dir); err != nil {
+		t.Fatal(err)
+	}
+	h.up("backend")
 }

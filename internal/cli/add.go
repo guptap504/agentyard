@@ -201,6 +201,9 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 // applyAdd writes a planned add to mesh.yaml and peers it, returning the
 // agents it was peered with.
 func (env Env) applyAdd(plan addPlan) ([]string, error) {
+	if fi, err := os.Stat(plan.Dir); err != nil || !fi.IsDir() { // gone since it was planned
+		return nil, fmt.Errorf("the folder %s isn't there any more: nothing was added", config.AbbrevPath(plan.Dir, env.UserHome))
+	}
 	if err := config.AddProjectEntry(config.MeshFile(env.dir()), env.UserHome, plan.Name, plan.Dir, plan.Entry); err != nil {
 		return nil, err
 	}

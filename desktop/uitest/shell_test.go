@@ -590,3 +590,29 @@ func TestAgentHasANewWindow(t *testing.T) {
 		return len(ws) == 2 && ws[0].ID == "w-new" && ws[0].Agent
 	})
 }
+
+// An agent shown some other way than by its row has its row in sight.
+func TestSidebarFollows(t *testing.T) {
+	r := New(t, Options{Width: 1000, Height: 360})
+	foot := rect(t, r, "Add a machine…").Y
+	row := func(name string) float32 {
+		x, ok := r.AccessByRole(ui.RoleButton, name)
+		if !ok {
+			t.Fatalf("no row for %s", name)
+		}
+		return x.Bounds.Y
+	}
+	if y := row("etl"); y < foot {
+		t.Fatalf("etl at %v is in sight already (the foot is at %v)", y, foot)
+	}
+	r.App.ShowAgent("etl@devbox")
+	r.Settle()
+	if y := row("etl"); y >= foot {
+		t.Errorf("etl's row at %v is under the foot at %v", y, foot)
+	}
+	r.App.ShowAgent("lead")
+	r.Settle()
+	if y := row("lead"); y < 40 {
+		t.Errorf("lead's row at %v is above the list", y)
+	}
+}

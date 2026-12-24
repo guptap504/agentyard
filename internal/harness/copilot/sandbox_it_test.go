@@ -300,9 +300,7 @@ peers:
 	scenario(t, b, rd, name, lead, 20*time.Second, requests, func() string { return fr.log() })
 
 	if iso != spec.IsolationVM {
-		if !fr.saw(copilot.GitHubAPI, "/copilot_internal/user") {
-			t.Errorf("no sign-in reached GitHub:\n%s", fr.log())
-		}
+		fr.check(t, "")
 		// Nothing in the sandbox holds the token: only the placeholder.
 		out, err := sandboxSh(`grep -rlas ` + fakeReal + ` /state /home /etc /tmp /run 2>/dev/null | wc -l; for f in /proc/[0-9]*/environ; do tr '\0' '\n' < "$f"; done 2>/dev/null | grep -c '^` + copilot.TokenEnv + `=gho_smph'`)
 		t.Logf("token in sandbox files / placeholder envs: %s", strings.Fields(string(out)))

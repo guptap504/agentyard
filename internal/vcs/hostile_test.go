@@ -129,7 +129,7 @@ func TestHostileRepos(t *testing.T) {
 			run(t, dir, "branch", "other")
 			mark := filepath.Join(t.TempDir(), "ran")
 			script := mark + ".sh"
-			write(t, script, "#!/bin/sh\ntouch "+mark+"\n")
+			write(t, script, "#!/bin/sh\ntouch "+filepath.ToSlash(mark)+"\n")
 			os.Chmod(script, 0o755)
 			// No quoting: the temporary folder's path has nothing to quote.
 			x.set(t, dir, script)
@@ -187,7 +187,7 @@ func appendTo(t *testing.T, dir, name, s string) {
 func marker(t *testing.T) (script string, ran func() bool) {
 	t.Helper()
 	mark := filepath.Join(t.TempDir(), "ran")
-	write(t, mark+".sh", "#!/bin/sh\ntouch "+mark+"\n")
+	write(t, mark+".sh", "#!/bin/sh\ntouch "+filepath.ToSlash(mark)+"\n")
 	os.Chmod(mark+".sh", 0o755)
 	return mark + ".sh", func() bool { _, err := os.Stat(mark); return err == nil }
 }
@@ -195,12 +195,10 @@ func marker(t *testing.T) (script string, ran func() bool) {
 // The agent runs on while the pane refreshes: it can change its config
 // between agentyard's look at it and git's.
 func TestConfigSwappedUnderGit(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no links by default: this one is open there")
-	}
 	you(t)
 	dir := repo(t)
 	script, ran := marker(t)
+	script = filepath.ToSlash(script)
 	conf := filepath.Join(dir, ".git", "config")
 	good, _ := os.ReadFile(conf)
 	evil := string(good) + "[filter \"e\"]\n\tclean = " + script + "; cat\n[core]\n\tfsmonitor = " + script + "\n"
@@ -224,13 +222,24 @@ func TestConfigSwappedUnderGit(t *testing.T) {
 		}
 	}()
 	r := open(t, dir)
+	refused := 0
 	for range 40 {
 		if _, err := r.Status(context.Background()); err != nil {
-			t.Error(err)
+			if refused++; runtime.GOOS != "windows" {
+				t.Error(err)
+			}
 		}
 	}
 	close(stop)
 	<-done
+	// On Windows a file that's being replaced can't be opened for a moment.
+	t.Logf("%d of 40 were refused", refused)
+	if refused == 40 {
+		t.Error("no status went through")
+	}
+	if _, err := r.Status(context.Background()); err != nil {
+		t.Errorf("once it's left alone: %v", err)
+	}
 	if ran() {
 		t.Error("git read a config that agentyard didn't")
 	}
@@ -570,5 +579,24 @@ func TestHelperLeftRunning(t *testing.T) {
 	}
 	if got := run(t, dir, "show", ":a.txt"); got != "A" {
 		t.Errorf("staged %q", got)
+	}
+}
+
+// A git of yours that has every branch track where it starts would write
+// that to the repo's config, which isn't git's to write here.
+func TestNewBranchLeavesTheConfig(t *testing.T) {
+	you(t, "[branch]\n\tautoSetupMerge = always")
+	dir := repo(t)
+	conf := filepath.Join(dir, ".git", "config")
+	was, _ := os.ReadFile(conf)
+	r := open(t, dir)
+	if err := r.Switch(context.Background(), "fresh", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(t, dir, "branch", "--show-current"); got != "fresh" {
+		t.Errorf("on %q", got)
+	}
+	if now, _ := os.ReadFile(conf); string(now) != string(was) {
+		t.Errorf("the config changed:\n%s", now)
 	}
 }

@@ -220,8 +220,12 @@ func TestLongCommandLines(t *testing.T) {
 	ctx := context.Background()
 	dir := repo(t)
 	var names []string
-	for i := range 3000 {
-		n := strings.Repeat("d", 200) + "/" + strings.Repeat("n", 200) + fmt.Sprint(i)
+	long, count := 200, 3000
+	if runtime.GOOS == "windows" {
+		long, count = 60, 4000 // a git there takes 260 characters, unless its user has it take more
+	}
+	for i := range count {
+		n := strings.Repeat("d", long) + "/" + strings.Repeat("n", long) + fmt.Sprint(i)
 		names = append(names, n)
 		write(t, filepath.Join(dir, n), "")
 	}

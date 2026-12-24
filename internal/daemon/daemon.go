@@ -142,6 +142,7 @@ type Daemon struct {
 	swap         *swapproxy.Proxy
 	macApp       string                  // the app macOS judges agents by (macperm.App at start)
 	own          map[string]creds.Source // per harness: this machine's own login, which Login forwards (never a forwarded one)
+	hostLogin    loginCache              // hostLogins, for a minute
 	unisolated   bool                    // no sandbox: agents run on the host as the user (setup.SandboxNone)
 	refreshing   map[string]bool         // per harness: its login refresh loop runs
 	startRefresh func(harness string)

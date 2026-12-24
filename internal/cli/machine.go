@@ -80,7 +80,28 @@ func (b *uiBackend) Machine(ctx context.Context, host string) (ui.Machine, error
 			man = m
 		}
 	}
-	return machineOf(runtime.GOOS, runtime.GOARCH, man, b.hostLogin(ctx, man), "this machine hasn't been set up yet (agentyard setup)"), nil
+	m := machineOf(runtime.GOOS, runtime.GOARCH, man, b.hostLogin(ctx, man), "this machine hasn't been set up yet (agentyard setup)")
+	if src, err := b.src(ctx); err == nil {
+		if mc, ok := src.(machiner); ok {
+			if mi, err := mc.Machine(ctx, ""); err == nil {
+				m.Logins = append(m.Logins, otherLogins(mi.Logins)...)
+			}
+		}
+	}
+	return m, nil
+}
+
+// otherLogins are the daemon's answers for the harnesses besides the
+// default one, whose login the forms already show (and a machine
+// forwards).
+func otherLogins(ls []control.HarnessLogin) []ui.Login {
+	var out []ui.Login
+	for _, l := range ls {
+		if l.Harness != loginHarness().Info().Name {
+			out = append(out, ui.Login{Harness: l.Harness, Known: true, Here: l.Here, Detail: l.Detail})
+		}
+	}
+	return out
 }
 
 // modelLister is a daemon connection that asks harnesses for models.
@@ -148,7 +169,9 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 	if len(mi.Manifest) > 0 {
 		_ = json.Unmarshal(mi.Manifest, &man)
 	}
-	return remoteMachineOf(host, b.selfName(), mi.OS, mi.Arch, man, mi.ClaudeLogin, mi.ForwardLogin, b.selfCanForward(ctx)), nil
+	m := remoteMachineOf(host, b.selfName(), mi.OS, mi.Arch, man, mi.ClaudeLogin, mi.ForwardLogin, b.selfCanForward(ctx))
+	m.Logins = append(m.Logins, otherLogins(mi.Logins)...)
+	return m, nil
 }
 
 // selfCanForward: this machine has a Claude login to forward short-lived

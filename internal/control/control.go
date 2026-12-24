@@ -403,12 +403,23 @@ type MachineInfo struct {
 	// ForwardLogin: this machine forwards its Claude login to that host
 	// (hosts.<host>.forward_login here); for a host only.
 	ForwardLogin bool `json:"forward_login,omitempty"`
+	// Logins say, for every harness whose host login agents reuse,
+	// whether the machine has one (nil from a daemon without them).
+	Logins []HarnessLogin `json:"logins,omitempty"`
 	// MacPerms is macOS's Screen Recording and Accessibility for agents
 	// without isolation, asked for with MachineParams.MacPerms.
 	MacPerms *macperm.Status `json:"mac_perms,omitempty"`
 	// SSH is the machine's SSH agent and keys, asked for with
 	// MachineParams.SSH.
 	SSH *sshagent.Status `json:"ssh,omitempty"`
+}
+
+// HarnessLogin is whether a machine has a harness's own login that its
+// agents reuse, and what it is (never a secret).
+type HarnessLogin struct {
+	Harness string `json:"harness"`
+	Here    bool   `json:"here"`
+	Detail  string `json:"detail,omitempty"`
 }
 
 // ModelLister is a daemon that asks a harness on a machine which models it

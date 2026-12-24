@@ -675,6 +675,7 @@ func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.
 	if b, err := os.ReadFile(filepath.Join(d.o.Dir, "runtime", "manifest.json")); err == nil && json.Valid(b) {
 		mi.Manifest = b
 	}
+	mi.Logins = d.hostLogins(ctx)
 	// The login a linked machine could forward (the default harness's).
 	if src := d.own[harness.DefaultName()]; src != nil {
 		if lg, err := src.Login(ctx); err == nil {

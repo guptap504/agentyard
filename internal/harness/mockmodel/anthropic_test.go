@@ -187,3 +187,26 @@ func TestAnthropicErrorTurn(t *testing.T) {
 		t.Fatalf("error body %v", m)
 	}
 }
+
+// Claude Code leaves an MCP server's tools out until the model searches
+// for them: so does the mock, and the turn is kept for when it has them.
+func TestAnthropicSearchesForAToolNotDeclared(t *testing.T) {
+	s := New(Script{Turns: []Turn{Call("a2a_list_peers", nil).On("peers-please"), Say("listed").On("peers-please")}})
+	defer s.Close()
+	ask := userBlocks("peers-please")
+	req := func(tool string, msgs ...any) map[string]any {
+		return map[string]any{"model": "m", "max_tokens": 9, "messages": msgs, "tools": []any{map[string]any{"name": "ToolSearch", "input_schema": map[string]any{}}, map[string]any{"name": tool, "input_schema": map[string]any{}}}}
+	}
+	called := func(body any) string {
+		readJSON(t, post(t, s.URL()+"/v1/messages", claudeHeaders, body), 200)
+		return lastRequest(t, s).ToolCalled
+	}
+	if got := called(req("Read", ask)); got != "ToolSearch" {
+		t.Fatalf("called %q first", got)
+	}
+	found := []any{ask, map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "a", "name": "ToolSearch", "input": map[string]any{}}}},
+		map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "a", "content": "found"}}}}
+	if got := called(req("mcp__agentyard__a2a_list_peers", found...)); got != "mcp__agentyard__a2a_list_peers" {
+		t.Errorf("then called %q", got)
+	}
+}

@@ -201,6 +201,7 @@ type gate struct {
 	mu    sync.Mutex
 	hold  map[string]bool
 	calls []*call
+	asked map[string]int // how often each method was called
 }
 
 type call struct {
@@ -210,6 +211,10 @@ type call struct {
 
 func (g *gate) wait(ctx context.Context, method string) error {
 	g.mu.Lock()
+	if g.asked == nil {
+		g.asked = map[string]int{}
+	}
+	g.asked[method]++
 	if !g.hold[method] {
 		g.mu.Unlock()
 		return nil

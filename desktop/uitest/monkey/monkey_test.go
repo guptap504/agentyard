@@ -126,6 +126,13 @@ func open(s Start, dir string) *world {
 	return w
 }
 
+func selectAll() (ui.Modifiers, ui.Key) {
+	if runtime.GOOS == "darwin" {
+		return ui.Super, ui.KeyA
+	}
+	return ui.Ctrl, ui.KeyA
+}
+
 func keyMap(mac bool) keys.Map { return keys.Map{Mac: mac} }
 
 // pump lets what's under way go on for a moment, without waiting for it.
@@ -189,7 +196,7 @@ func canMenu(b ui.TestBox) bool   { return b.Menu }
 func canScroll(b ui.TestBox) bool { return b.Scrolls }
 func canField(b ui.TestBox) bool  { return b.Field }
 
-var kinds = map[string]func(ui.TestBox) bool{"press": takes, "double": takes, "hover": takes, "middle": takes, "drag": takes, "cancel": takes, "type into": canField, "menu": canMenu, "scroll": canScroll}
+var kinds = map[string]func(ui.TestBox) bool{"press": takes, "double": takes, "hover": takes, "middle": takes, "drag": takes, "cancel": takes, "type into": canField, "fill": canField, "menu": canMenu, "scroll": canScroll}
 
 // pick is a step on an element on screen.
 func (v view) pick(r *rand.Rand, do string) Step {
@@ -285,7 +292,7 @@ func next(r *rand.Rand, w *world, v view) Step {
 	case n < 99:
 		return Step{Do: "terminal", N: r.IntN(9), What: pickOne(hostile)}
 	}
-	return Step{Do: []string{"advance", "window", "page", "go"}[r.IntN(4)], N: r.IntN(64)}
+	return Step{Do: []string{"advance", "window", "page", "go", "pane"}[r.IntN(5)], N: r.IntN(64)}
 }
 
 // do does a step, and says whether there was something to do it to.
@@ -336,6 +343,10 @@ func (w *world) do(s Step) bool {
 		} else if w.SystemMenu() != nil {
 			w.CloseMenu()
 		}
+	case "fill":
+		w.ClickAt(mid)
+		w.Key(selectAll())
+		w.Type("web")
 	case "type into":
 		w.ClickAt(mid)
 		w.Type(s.What)
@@ -425,6 +436,8 @@ func (w *world) do(s Step) bool {
 			w.g.open()
 		}
 		x.Post(q[0], q[1])
+	case "pane":
+		w.App.ShowPane([]string{"web", "api"}[s.N/2%2], []app.Pane{app.Editor, app.Canvas}[s.N%2])
 	case "go":
 		w.App.Go([]app.Target{{Agent: "web"}, {Agent: "gone"}, {Task: "t-15"}, {Task: "t-gone"}, {Agent: "web", Window: "sh-web"}, {Agent: "web", Window: "gone"}, {}}[s.N%7])
 	}

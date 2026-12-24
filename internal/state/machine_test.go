@@ -24,6 +24,7 @@ func hk(event, input string) func(time.Time) Signal {
 func osc(s string) func(time.Time) Signal {
 	return func(t time.Time) Signal { return OSC{State: s, At: t} }
 }
+func oscAuth(t time.Time) Signal  { return OSC{State: "blocked", Kind: "auth", At: t} }
 func answered(t time.Time) Signal { return Answered{At: t} }
 func exited(t time.Time) Signal   { return ChildExited{At: t} }
 func spawned(t time.Time) Signal  { return Spawned{At: t} }
@@ -158,6 +159,10 @@ func TestStateRules(t *testing.T) {
 		{"waiting agrees with OSC done", []step{start, prompt(10), {20, hk("Stop", `{"background_tasks":[{}]}`)}, {30, osc("done")}}, 5000, Waiting},
 		{"error agrees with OSC done", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {30, osc("done")}}, 5000, Error},
 		{"error agrees with OSC error", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {30, osc("error")}}, 5000, Error},
+		{"login refused: error agrees with OSC blocked (auth)", []step{start, prompt(10), {15, osc("working")}, {20, oscAuth}, {300, hk("StopFailure", `{"error":"authentication_failed"}`)}}, 5000, Error},
+		{"login refused, a minute on", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {30, oscAuth}, {60000, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 65000, Blocked},
+		{"login mended", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {30, oscAuth}, prompt(60000), {60010, osc("working")}}, 65000, Working},
+		{"error, then a question → hold", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {30, osc("blocked")}}, 5000, Unknown},
 		{"SessionEnd wins over OSC", []step{start, {5, osc("working")}, {10, hk("SessionEnd", `{"reason":"prompt_input_exit"}`)}}, 5000, Stopped},
 		{"OSC clear: hook alone again", []step{start, {5, osc("working")}, {10, osc("clear")}}, 5000, Idle},
 		{"OSC idle agrees at start", []step{start, {50, osc("idle")}}, 5000, Idle},

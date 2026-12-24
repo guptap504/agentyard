@@ -13,9 +13,10 @@ import (
 )
 
 // refusedTurns is what each harness says when its service refuses a turn:
-// its hook's event and input, and what its window says then.
+// its hook's event and input, and what its window says then (a state, and
+// the kind of a blocked one).
 var refusedTurns = map[string][]struct{ event, input, status string }{
-	"claude":   {{"StopFailure", `{"error":"$WHY"}`, "idle"}},
+	"claude":   {{"StopFailure", `{"error":"$WHY"}`, "idle"}, {"StopFailure", `{"error":"$WHY"}`, "blocked auth"}},
 	"copilot":  {{"errorOccurred", `{"error":{"message":"$WHY","name":"Error"}}`, "error"}, {"agentStop", `{"stopReason":"error","error":{"message":"$WHY"}}`, "error"}},
 	"opencode": {{"session.execution.failed", `{"error":"$WHY"}`, "idle"}},
 	"pi":       {{"agent_settled", `{"outcome":"error","error":"$WHY"}`, "idle"}},
@@ -35,7 +36,7 @@ func TestRefusedTurnFailsItsTask(t *testing.T) {
 		}
 		for _, why := range []string{"401 the login was refused", "402 You have no quota", "429 usage limit reached"} {
 			for _, c := range cases {
-				t.Run(name+"/"+c.event+"/"+why[:3], func(t *testing.T) {
+				t.Run(name+"/"+c.event+"/"+c.status+"/"+why[:3], func(t *testing.T) {
 					var log eventLog
 					h := newHarness(t, withEvents(&log))
 					h.up("frontend")
@@ -46,7 +47,8 @@ func TestRefusedTurnFailsItsTask(t *testing.T) {
 					if _, err := h.b.Hook("backend", wire.HookParams{Event: ev, Input: input, Events: evs}, h.clk.Now()); err != nil {
 						t.Fatal(err)
 					}
-					h.rex.Status(cl.block, c.status, "")
+					st, kind, _ := strings.Cut(c.status, " ")
+					h.rex.StatusOf(cl.block, hn.Default().Status().OSCApp, st, kind, "")
 					h.advance(time.Second)
 					if tk := h.mustCall("frontend", wire.MethodGetTask, map[string]any{"task_id": id}); tk["status"] == wire.TaskFailed {
 						t.Errorf("failed at once, with no time for a retry: %v", tk)

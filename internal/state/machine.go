@@ -365,6 +365,8 @@ func (m *Machine) StartLate(now time.Time) bool {
 //  6. Hook and OSC agree → that state. Agreeing pairs: equal states;
 //     waiting with OSC idle or working (Claude shows "N tasks still
 //     running" as working while it waits); error with OSC idle or error.
+//     OSC blocked for want of a login goes with error (Claude after a 401),
+//     and past the window makes idle hooks blocked.
 //  7. They disagree, but the newer of the two changed less than
 //     SettleWindow ago → the newer signal's state (turn-boundary race).
 //  8. Past the window, the OSC change is newer than the hook change, and:
@@ -423,6 +425,17 @@ func (m *Machine) combine(now time.Time) State {
 	}
 	if s, ok := agree(h, o); ok {
 		return s
+	}
+	if o == Blocked && m.oscKind == "auth" {
+		// The service refused its login (Claude after a 401): its turn is
+		// over, and a minute on, as its hooks take it for idle, it still
+		// waits for you.
+		switch {
+		case h == Error:
+			return Error
+		case h == Idle && now.Sub(m.lastChange()) >= SettleWindow:
+			return Blocked
+		}
 	}
 	oscNewer := m.oscSince.After(m.hookSince)
 	if !m.failedAt.IsZero() && h == Working && o == Idle && (m.oscSince.After(m.failedAt) || now.Sub(m.failedAt) >= SettleWindow) {

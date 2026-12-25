@@ -2,12 +2,20 @@ package matrix
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 )
 
 var systemPath = os.Getenv("SystemRoot") + `\System32;` + os.Getenv("SystemRoot") + `;` + os.Getenv("SystemRoot") + `\System32\WindowsPowerShell\v1.0;` + os.Getenv("SystemRoot") + `\System32\OpenSSH;` + gitPath()
 
-func gitPath() string { return os.Getenv("ProgramFiles") + `\Git\cmd` }
+// gitPath is the git the test was started with (a portable one, where none is
+// installed), else the usual one.
+func gitPath() string {
+	if p, err := exec.LookPath("git"); err == nil {
+		return filepath.Dir(p)
+	}
+	return os.Getenv("ProgramFiles") + `\Git\cmd`
+}
 
 func systemEnv(e map[string]string, home string) {
 	for _, k := range []string{"SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "OS", "PSModulePath"} {

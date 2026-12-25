@@ -157,8 +157,9 @@ cp -L "$HOME/.local/bin/claude" "$L/bin/claude"
 			Hosts: []string{"claude.ai", "downloads.claude.ai"},
 		},
 		Host: &harness.HostInstall{
-			Version:   Version,
-			Script:    `s=$(curl -fsSL https://claude.ai/install.sh) && printf '%s\n' "$s" | bash -s -- "$1"`, // not curl | bash: a failed download would count as done
+			Version: Version,
+			// Not curl | bash: that succeeds when curl fails, and hides why.
+			Script:    `s=$(curl -fsSL https://claude.ai/install.sh) && printf '%s\n' "$s" | bash -s -- "$1"`,
 			WinScript: `& ([scriptblock]::Create((irm https://claude.ai/install.ps1))) `,
 			Via:       "Anthropic's installer (claude.ai/install.sh)",
 			WinVia:    "Anthropic's installer (claude.ai/install.ps1)",

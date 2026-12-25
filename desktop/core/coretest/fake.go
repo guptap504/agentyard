@@ -1233,6 +1233,10 @@ func (f *Fake) Reach(ctx context.Context, t cli.Target) (cli.Target, error) {
 	return t, f.do(ctx, "Reach", t.Session, func(*Mesh) error { return nil })
 }
 
+func (f *Fake) CheckWay(ctx context.Context, t cli.Target) error {
+	return f.do(ctx, "CheckWay", t.Session, func(*Mesh) error { return nil })
+}
+
 func (f *Fake) CloseWindow(ctx context.Context, t cli.Target, window string) error {
 	return f.do(ctx, "CloseWindow", t.Session+" "+window, func(m *Mesh) error {
 		if window == t.Agent {

@@ -702,7 +702,7 @@ func TestTerminalsWayIsLookedAt(t *testing.T) {
 	looks := func() int {
 		n := 0
 		for _, c := range r.daemon.Calls() {
-			if strings.HasPrefix(c, "Reach") {
+			if strings.HasPrefix(c, "CheckWay") {
 				n++
 			}
 		}
@@ -711,6 +711,7 @@ func TestTerminalsWayIsLookedAt(t *testing.T) {
 	up(true)
 	up(false) // no terminal is open there
 	up(true)
+	back := func() int { return len(events[HostBack](r)) }
 	if _, err := r.Open("infra@devbox"); err != nil {
 		t.Fatal(err)
 	}
@@ -720,12 +721,23 @@ func TestTerminalsWayIsLookedAt(t *testing.T) {
 	done := func() bool { r.Core.mu.Lock(); defer r.Core.mu.Unlock(); return len(r.Core.looking) == 0 }
 	up(false)
 	wait(t, "a look as it goes down", func() bool { return looks() == 1 && done() })
+	if back() != 0 {
+		t.Error("back as it goes down")
+	}
 	up(false)
 	up(true)
-	wait(t, "a look as it's back", func() bool { return looks() == 2 && done() })
+	wait(t, "a look as it's back", func() bool { return looks() == 2 && done() && back() == 1 })
 	up(true)
 	time.Sleep(20 * time.Millisecond)
 	if n := looks(); n != 2 {
 		t.Errorf("%d looks", n)
 	}
+	// It's back while the look for its going down still waits for it: that
+	// isn't missed.
+	release := r.daemon.Hold("CheckWay")
+	up(false)
+	wait(t, "a look that hangs", func() bool { return looks() == 3 })
+	up(true)
+	release()
+	wait(t, "another look, and back", func() bool { return looks() == 4 && done() && back() == 2 })
 }

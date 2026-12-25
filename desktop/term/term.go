@@ -38,6 +38,7 @@ package term
 import (
 	"context"
 	"errors"
+	"io"
 	"runtime"
 	"sync"
 	"time"
@@ -103,6 +104,9 @@ type Options struct {
 	OnState func(s State, reason string)
 	OnFind  func(f Find)
 	OnBell  func()
+	// OnUnsent tells, once the window shows (again), that keys typed before
+	// didn't get to it, and again when it's too late to Resend them.
+	OnUnsent func(Unsent)
 	// OnNotify gets a desktop notification a program asks for.
 	OnNotify func(title, body string)
 	// OnCopy tells that a program put text on the clipboard (OSC 52), as
@@ -147,6 +151,8 @@ type Terminal struct {
 	settle     *time.Timer
 	state      State
 	in         func([]byte) // types into the window; nil while none shows
+	typist     io.Writer    // the last one it was, for typeEarly
+	unsent     unsent
 	title      string
 	holding    bool // the view waits for a resize's redraw (hold)
 	holdCap    *time.Timer
@@ -389,6 +395,9 @@ func (t *Terminal) setState(s State, reason string) {
 	t.mu.Lock()
 	changed := s != t.state || s == Retrying
 	t.state = s
+	if s == Ended {
+		t.unsent = unsent{} // there's nothing to type into
+	}
 	closed := t.closed
 	t.mu.Unlock()
 	if changed && !closed && t.o.OnState != nil {

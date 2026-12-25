@@ -80,6 +80,11 @@ type Options struct {
 	// Typed, when set, sees what's typed into the block, the detach and
 	// prefix keys taken out (a Typing reports it to the daemon).
 	Typed func(b []byte)
+	// Unsent, when set, gets what was typed and Rex hadn't confirmed when the
+	// attach ended, in order: the connection was gone, or the attach is being
+	// closed. The first of it may have arrived. It may be called a moment
+	// after Attach has returned, from another goroutine.
+	Unsent func(b []byte)
 
 	// Snapshot and Resize are for a terminal on Ghostty's own library
 	// (desktop/term). Both are called in order with what Out is written,
@@ -164,6 +169,7 @@ func Attach(ctx context.Context, o Options) (Result, error) {
 	if testHookPainted != nil {
 		testHookPainted(a)
 	}
+	defer a.unsent()
 	return a.run(ctx)
 }
 
@@ -266,6 +272,9 @@ type attacher struct {
 	resumes     int          // dropped streams resumed (tests)
 	reopens     int          // streams started over and repainted (tests)
 	sent        func([]byte) // tests: what would be typed into the block
+	typing      sync.Mutex   // flying, over
+	flying      []byte       // typed, and not confirmed yet
+	over        bool         // the attach has ended
 }
 
 func (a *attacher) write(b []byte) {
@@ -684,7 +693,37 @@ func (a *attacher) send(ctx context.Context, b []byte) error {
 		a.sent(b)
 		return nil
 	}
-	return a.ct.blockCall(ctx, "com.superlogical.terminal.write", a.sid, a.bid, map[string]string{"data": string(b)}, nil)
+	a.typing.Lock()
+	over := a.over
+	if !over {
+		a.flying = append([]byte(nil), b...)
+	}
+	a.typing.Unlock()
+	if over {
+		if a.o.Unsent != nil {
+			a.o.Unsent(b)
+		}
+		return errors.New("the attach has ended")
+	}
+	err := a.ct.blockCall(ctx, "com.superlogical.terminal.write", a.sid, a.bid, map[string]string{"data": string(b)}, nil)
+	if err == nil {
+		a.typing.Lock()
+		a.flying = nil
+		a.typing.Unlock()
+	}
+	return err
+}
+
+// unsent hands over what was typed and not confirmed (Options.Unsent), and
+// has send do so from here on.
+func (a *attacher) unsent() {
+	a.typing.Lock()
+	b := a.flying
+	a.flying, a.over = nil, true
+	a.typing.Unlock()
+	if len(b) > 0 && a.o.Unsent != nil {
+		a.o.Unsent(b)
+	}
 }
 
 // restore leaves the user's terminal as attach found it: modes off, the

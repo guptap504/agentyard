@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // far is another machine the test uses, reached by the ssh first on the
@@ -24,6 +25,7 @@ import (
 // has there, its daemon and its agents are out of reach.
 type far struct {
 	w     *world
+	win   bool // a Windows machine: this computer, in a home of its own (winReach)
 	set   sshSettings
 	home  string                       // the folder there that's this computer's (~/.agentyard-<id>)
 	back  *exec.Cmd                    // the way from there to the stand-in for the providers
@@ -36,6 +38,7 @@ type sshSettings struct {
 	SSH    string            // the real one; "" runs the command on this computer
 	Target string            // the only machine it goes to, by the test's name for it
 	Host   string            // what the real ssh calls it
+	Config string            // the real ssh's config file; "" for the user's
 	Agent  string            // the ssh agent's socket, for the real ssh alone
 	Dir    string            // the home of all that runs there
 	Env    map[string]string // more for it
@@ -158,6 +161,14 @@ func parseSSH(args []string) (opts []string, target, command string, forwards []
 	return opts, target, strings.Join(args[i+1:], " "), forwards, noCommand, nil
 }
 
+// with is options for the real ssh.
+func (s sshSettings) with(opts []string) []string {
+	if s.Config == "" {
+		return opts
+	}
+	return append([]string{"-F", s.Config}, opts...)
+}
+
 // inside says that a forward's far end is in the throwaway home or a port
 // of that machine's own loopback.
 func (s sshSettings) inside(forward string) bool {
@@ -188,6 +199,9 @@ func sshStub(args []string) int {
 	}
 	if err := json.Unmarshal(b, &s); err != nil {
 		return no(err)
+	}
+	if scp := strings.TrimSuffix(filepath.Base(self), ".exe") == "scp"; isWindows && s.SSH == "" && s.Target != "" && args[0] != "-V" {
+		return winFar(s, filepath.Dir(self), scp, args)
 	}
 	if len(args) == 1 && args[0] == "-V" {
 		fmt.Fprintln(os.Stderr, "OpenSSH_9.9 (the test's)")
@@ -222,9 +236,9 @@ func sshStub(args []string) int {
 	case s.SSH == "":
 		cmd = exec.Command("/bin/sh", "-c", s.line(command))
 	case noCommand:
-		cmd = exec.Command(s.SSH, append(opts, "--", s.Host)...)
+		cmd = exec.Command(s.SSH, append(s.with(opts), "--", s.Host)...)
 	default:
-		cmd = exec.Command(s.SSH, append(opts, "--", s.Host, s.line(command))...)
+		cmd = exec.Command(s.SSH, append(s.with(opts), "--", s.Host, s.line(command))...)
 	}
 	if s.Agent != "" {
 		cmd.Env = append(os.Environ(), "SSH_AUTH_SOCK="+s.Agent)
@@ -234,6 +248,10 @@ func sshStub(args []string) int {
 		return no(err)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if isWindows { // through this one: ssh ends when whoever started it kills this
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = struct{ io.Reader }{os.Stdin}, struct{ io.Writer }{os.Stdout}, struct{ io.Writer }{os.Stderr}
+		cmd.WaitDelay = time.Second // its input may stay open
+	}
 	if err := cmd.Start(); err != nil {
 		return no(err)
 	}
@@ -244,7 +262,7 @@ func sshStub(args []string) int {
 			_ = cmd.Process.Signal(g)
 		}
 	}()
-	if err := cmd.Wait(); err != nil {
+	if err := cmd.Wait(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		if e, ok := errors.AsType[*exec.ExitError](err); ok && e.ExitCode() >= 0 {
 			return e.ExitCode()
 		}

@@ -55,7 +55,7 @@ func (w *world) project(c cell) (dir string, had map[string]string, err error) {
 	if name == "" {
 		name = c.Name
 	}
-	if c.Host != "" {
+	if c.Host != "" && !w.far.win {
 		dir = w.far.in("w", name)
 		if err := w.far.project(dir, name); err != nil {
 			return "", nil, err
@@ -63,6 +63,9 @@ func (w *world) project(c cell) (dir string, had map[string]string, err error) {
 		return dir, w.far.contents(dir), nil
 	}
 	dir = w.in("w", name)
+	if c.Host != "" {
+		dir = filepath.Join(w.far.set.Dir, "w", name)
+	}
 	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
 		return "", nil, err
 	}
@@ -211,7 +214,7 @@ func (w *world) isolationAndLogin(c cell, dialog string) error {
 }
 
 func (w *world) keyFile(c cell) string {
-	if c.Host != "" {
+	if c.Host != "" && !w.far.win {
 		return w.far.in("p", "key."+c.Harness)
 	}
 	return w.in("p", "key."+c.Harness)

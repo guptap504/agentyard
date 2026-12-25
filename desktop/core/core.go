@@ -48,6 +48,9 @@ type Sessions interface {
 	Windows(ctx context.Context, t cli.Target) ([]ui.Window, error)
 	// Reach makes the way to another machine again, if it's gone.
 	Reach(ctx context.Context, t cli.Target) (cli.Target, error)
+	// CheckWay does so when the machine's link went down or came back: one
+	// that doesn't answer is ended, with the terminals on it.
+	CheckWay(ctx context.Context, t cli.Target) error
 	SignInTarget(ctx context.Context, r control.SignInRun) (cli.Target, error)
 	CloseWindow(ctx context.Context, t cli.Target, window string) error
 	Shell(ctx context.Context, agent string) (string, error)
@@ -96,7 +99,7 @@ type Core struct {
 
 	mu      sync.Mutex
 	targets map[string]cli.Target // open agents' sessions, by agent
-	looking map[string]bool       // the hosts whose terminals' way is looked at (lookAtWays)
+	looking map[string]bool       // the hosts whose terminals' way is looked at, and whether they're up by now (lookAtWays)
 	plans   map[string]ui.AddPlan
 	marked  map[[2]string]bool // the files (agent, path) read with a byte order mark
 	snap    Snapshot

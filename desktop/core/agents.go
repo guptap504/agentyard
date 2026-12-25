@@ -332,7 +332,9 @@ func (c *Core) Attach(agent, window string) (Attach, error) {
 // lookAtWays sees to the terminals on a machine whose link went down or came
 // back. They have a connection of their own, whose ssh takes up to a minute
 // to notice that the network under it is gone: till then a window looks live
-// and swallows what's typed. One that doesn't answer is made again.
+// and swallows what's typed. One that doesn't answer is made again, and once
+// the machine is back its terminals needn't wait for their next try
+// (HostBack).
 func (c *Core) lookAtWays(links []control.LinkInfo) {
 	for _, l := range links {
 		was, known := c.linkUp[l.Host]
@@ -341,23 +343,42 @@ func (c *Core) lookAtWays(links []control.LinkInfo) {
 			continue
 		}
 		c.mu.Lock()
-		if !c.looking[l.Host] {
-			for agent, t := range c.targets {
-				if strings.HasSuffix(agent, "@"+l.Host) {
-					c.looking[l.Host] = true
-					crash.Go(func() {
-						ctx, cancel := c.call(20 * time.Second)
-						defer cancel()
-						_, _ = c.gui.Reach(ctx, t) // its terminals say how it goes
-						c.mu.Lock()
-						defer c.mu.Unlock()
-						delete(c.looking, l.Host)
-					})
-					break
-				}
+		if _, on := c.looking[l.Host]; on {
+			c.looking[l.Host] = l.Up // and it's looked at once more
+			c.mu.Unlock()
+			continue
+		}
+		for agent, t := range c.targets {
+			if strings.HasSuffix(agent, "@"+l.Host) {
+				c.looking[l.Host] = l.Up
+				crash.Go(func() { c.lookAtWay(l.Host, t) })
+				break
 			}
 		}
 		c.mu.Unlock()
+	}
+}
+
+func (c *Core) lookAtWay(host string, t cli.Target) {
+	for {
+		c.mu.Lock()
+		up := c.looking[host]
+		c.mu.Unlock()
+		ctx, cancel := c.call(20 * time.Second)
+		_ = c.gui.CheckWay(ctx, t) // its terminals say how it goes
+		cancel()
+		if up {
+			c.emit(HostBack{host})
+		}
+		c.mu.Lock()
+		same := c.looking[host] == up
+		if same {
+			delete(c.looking, host)
+		}
+		c.mu.Unlock()
+		if same || c.ctx.Err() != nil {
+			return
+		}
 	}
 }
 

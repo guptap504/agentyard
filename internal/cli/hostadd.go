@@ -516,11 +516,19 @@ func (f *far) copyAgentyard(env Env, name string, rep *progress.Reporter) error 
 		rep.Fail(stepCopy, "", err, "", nil)
 		return err
 	}
+	var copies [][2]string
 	bin, err := binaryFor(env.Exe, f.goos, f.arch)
-	if err != nil {
+	var none noBuild
+	if err == nil {
+		copies = append(copies, [2]string{bin, f.rem.bin()})
+	} else if errors.As(err, &none) {
+		// Unless the user put this version there, as the error says to.
+		if v, _ := f.out(f.rem.agentyard("version")); !lineIs(v, "agentyard "+Version) {
+			return fail(fmt.Errorf("%w: put agentyard %s for it at %s on that machine, then add it again", err, Version, f.rem.bin()))
+		}
+	} else {
 		return fail(err)
 	}
-	copies := [][2]string{{bin, f.rem.bin()}}
 	if g := f.rem.guest(); g != "" {
 		gb, err := binaryFor(env.Exe, "linux", f.arch)
 		if err != nil {
@@ -634,6 +642,16 @@ func lineWith(s, want string) bool {
 	return false
 }
 
+// lineIs reports whether a line of s is want.
+func lineIs(s, want string) bool {
+	for l := range strings.Lines(s) {
+		if strings.TrimSpace(l) == want {
+			return true
+		}
+	}
+	return false
+}
+
 // platformOf reads `uname -sm`, the last line of what it's given.
 func platformOf(uname string) (goos, arch string, ok bool) {
 	f := strings.Fields(lastLine(uname))
@@ -659,6 +677,13 @@ func platformOf(uname string) (goos, arch string, ok bool) {
 	return goos, arch, true
 }
 
+// noBuild: no agentyard carries a build for that kind of machine.
+type noBuild struct{ platform string }
+
+func (e noBuild) Error() string {
+	return "this agentyard has no build for " + e.platform + " to copy there"
+}
+
 // binaryFor finds this build of agentyard for goos/arch: exe (the CLI;
 // "" = this executable) when it matches, else linux-<arch>/agentyard
 // beside it (bin/ of a build) or in the app bundle's Resources.
@@ -674,7 +699,7 @@ func binaryFor(exe, goos, arch string) (string, error) {
 	}
 	name := map[string]string{"linux": "agentyard", "windows": "agentyard.exe"}[goos]
 	if name == "" {
-		return "", fmt.Errorf("this agentyard can't set up a %s machine: copy a %s build there yourself", platformName(goos, arch), platformName(goos, arch))
+		return "", noBuild{platformName(goos, arch)}
 	}
 	dir := filepath.Dir(exe)
 	sub := goos + "-" + arch

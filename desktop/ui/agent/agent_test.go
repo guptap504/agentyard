@@ -458,6 +458,70 @@ func TestConnectionNote(t *testing.T) {
 	r.Has("This window's connection ended.", "Open it again")
 }
 
+// Keys that got lost with the connection are told once it's back, and typed
+// again only if the user says so.
+func TestUnsentNote(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("api")
+	x := r.Showing()
+	const three, one = "The last 3 keys you typed may not have arrived: this window wasn't connected", "The last key you typed may not have arrived: this window wasn't connected"
+	tell := func(n int, again bool) {
+		x.Options.OnUnsent(app.TermUnsent{Keys: n, Again: again})
+		r.Settle()
+	}
+	x.Options.OnState(app.TermStatus{State: app.TermLive})
+	tell(3, true)
+	r.Has(three, "Type them again")
+	r.Shots("unsent")
+	r.Click("Type them again")
+	r.Hasnt(three)
+	tell(3, true)
+	r.Advance(time.Minute)
+	r.Click("Dismiss")
+	r.Hasnt(three)
+	if !slices.Equal(x.Resends, []bool{true, false}) {
+		t.Errorf("resends %v", x.Resends)
+	}
+	tell(1, true)
+	r.Has(one, "Type them again")
+	x.Options.OnState(app.TermStatus{State: app.TermRetrying, Why: "gone"})
+	r.Settle()
+	r.Hasnt(one) // there's nothing to type into
+	x.Options.OnState(app.TermStatus{State: app.TermLive})
+	tell(1, false) // typed on
+	r.Has(one)
+	r.Hasnt("Type them again")
+	r.Advance(11 * time.Second)
+	r.Hasnt(one)
+}
+
+// Another machine is back: its terminals try at once, and no others.
+func TestHostBackRetries(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("api")
+	here := r.Showing()
+	r.Go("infra@devbox")
+	r.Click("Open infra")
+	there := r.Showing()
+	up := func(on bool) {
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			m.Snap.Links = slices.Clone(m.Snap.Links)
+			for i := range m.Snap.Links {
+				m.Snap.Links[i].Up = on
+			}
+		})
+		r.Refresh()
+	}
+	up(false)
+	r.Settle()
+	n := there.Retries
+	up(true)
+	r.Until("a try", func() bool { return there.Retries == n+1 })
+	if here.Retries != 0 {
+		t.Errorf("%d tries of this machine's", here.Retries)
+	}
+}
+
 func TestCopyNote(t *testing.T) {
 	r := uitest.New(t)
 	r.Go("api")

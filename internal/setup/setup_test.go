@@ -509,6 +509,9 @@ func TestWindowsSetup(t *testing.T) {
 	if !m.said(progress.OK, StepSandbox, "Windows Hypervisor Platform") || !m.said(progress.Skip, StepContainer, "not supported on Windows yet") {
 		t.Errorf("events %+v", m.events)
 	}
+	if c := man.Container; c == nil || c.Fix != "" { // least of all "in a microVM", where that may not run either
+		t.Errorf("dev containers: %+v", c)
+	}
 	t.Setenv("PATH", "/usr/bin")
 	usePath("windows", m.o.Home)
 	usePath("windows", m.o.Home)

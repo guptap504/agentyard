@@ -17,6 +17,7 @@ import (
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/rexhome"
+	"github.com/guptap504/agentyard/internal/setup"
 )
 
 // What's true outside the app: agentyard's own commands, its files, the
@@ -89,19 +90,24 @@ func (w *world) mesh() (*config.Mesh, error) {
 	return config.LoadMesh(w.in("m", "mesh.yaml"), w.in("h"))
 }
 
-func (w *world) rex() *rex.Driver {
-	o := []rex.Option{rex.WithServer(rexhome.Addr(w.in("m"))), rex.WithAutostart(false)}
-	if own := w.in("m", "runtime", "bin", exe("rex")); exists(own) { // agentyard's, on a computer that had none
-		o = append(o, rex.WithBinary(own))
+func (w *world) rex() *rex.Driver { return rexAt(w.in("m")) }
+
+// rexAt is the Rex server of the agentyard whose home is at.
+func rexAt(at string) *rex.Driver {
+	o := []rex.Option{rex.WithServer(rexhome.Addr(at)), rex.WithAutostart(false)}
+	if m, ok := setup.Load(at); ok && m.Rex != nil { // agentyard's, on a computer that had none
+		o = append(o, rex.WithBinary(m.Rex.Path))
 	}
 	return rex.New(o...)
 }
 
 // screen is what's in an agent's first terminal, read from Rex.
-func (w *world) screen(session string) (string, error) {
+func (w *world) screen(session string) (string, error) { return screenAt(w.in("m"), session) }
+
+func screenAt(at, session string) (string, error) {
 	ctx, done := context.WithTimeout(context.Background(), 20*time.Second)
 	defer done()
-	r := w.rex()
+	r := rexAt(at)
 	id, ok, err := r.FindSession(ctx, session)
 	if err != nil || !ok {
 		return "", errors.Join(err, errors.New("no Rex session "+session))

@@ -1,0 +1,66 @@
+package shell_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/desktop/uitest"
+)
+
+// ⌘P finds a file of the project on screen by its name and opens it in the
+// editor, on this computer or another.
+func TestGoToAFile(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("web")
+	r.Press(keys.GoFile)
+	r.Settle()
+	r.Has("Go to a file", "Files")
+	r.Shots("go-file")
+	r.Type("readme")
+	r.Settle()
+	r.Key(0, ui.KeyEnter)
+	r.Settle()
+	if r.App.Files.Peek() || r.App.PeekTabs("web").Pane != app.Editor {
+		t.Fatalf("open %v, pane %q", r.App.Files.Peek(), r.App.PeekTabs("web").Pane)
+	}
+	r.Has("README.md")
+	r.Press(keys.GoFile)
+	r.Settle()
+	r.Has("Opened from here")
+	r.Type("zzzzzz")
+	r.Settle()
+	r.Has("No file matches.")
+	// The other lists take over from it, and it from them.
+	r.Press(keys.Palette)
+	r.Settle()
+	if r.App.Files.Peek() || !r.App.Palette.Peek() {
+		t.Error("the palette's key in it")
+	}
+	r.Press(keys.GoFile)
+	r.Settle()
+	if !r.App.Files.Peek() || r.App.Palette.Peek() {
+		t.Error("its key in the palette")
+	}
+	r.Press(keys.GoFile)
+	r.Settle()
+	if r.App.Files.Peek() {
+		t.Error("its key again doesn't close it")
+	}
+}
+
+func TestGoToAFileThatCantBeListed(t *testing.T) {
+	r := uitest.New(t)
+	r.Press(keys.GoFile) // on no agent's page
+	r.Settle()
+	if r.App.Files.Peek() {
+		t.Error("it opened with no agent on screen")
+	}
+	r.Daemon.Fail("FileNames", errors.New("devbox isn't linked"))
+	r.Go("web")
+	r.Press(keys.GoFile)
+	r.Settle()
+	r.Has("The files couldn't be listed: devbox isn't linked")
+}

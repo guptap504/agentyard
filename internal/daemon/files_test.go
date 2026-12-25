@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,9 @@ func testFilesOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon, repo 
 			t.Errorf("a stale write %+v: %+v %v", p, w, err)
 		}
 		os.WriteFile(filepath.Join(repo, "y", "notes.md"), []byte("# y\n"), 0o640)
+	}
+	if l, err := a.FileNames(ctx, control.FileParams{Agent: "y@b"}); err != nil || !slices.Contains(l.Files, "notes.md") || l.More {
+		t.Errorf("names: %+v %v", l, err)
 	}
 	// Out of y's folder, over the link: x's folder is beside it.
 	for _, path := range []string{"../x/secret", filepath.Join(repo, "x", "secret")} {

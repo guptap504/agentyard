@@ -82,6 +82,9 @@ type Backend interface {
 	FileRead(ctx context.Context, agent, path string) (control.FileContent, error)
 	FileWrite(ctx context.Context, agent, path, content string, base *control.FileStat) (control.FileWritten, error)
 	FileStat(ctx context.Context, agent, path string) (control.FileStat, error)
+	// FileNames is every file of a project, less what git ignores, to go
+	// to one by its name.
+	FileNames(ctx context.Context, agent string) (control.FileNames, error)
 	// GitStatus, GitDiff and GitDo are the git pane's: a project's repo,
 	// through the daemon (git on the machine its folder is on, over the
 	// link for another), never git in its sandbox. GitDo is one write

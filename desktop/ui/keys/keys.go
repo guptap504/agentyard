@@ -18,6 +18,7 @@ type Action string
 const (
 	Palette       Action = "palette"
 	Agents        Action = "agents"
+	GoFile        Action = "go-file"
 	Shortcuts     Action = "shortcuts"
 	Settings      Action = "settings"
 	Attention     Action = "attention"
@@ -91,13 +92,17 @@ var table = func() []chord {
 	return t
 }()
 
+// The file finder is ⌘P on macOS, as in editors, and elsewhere Ctrl+Shift+G
+// (go): there Ctrl+P belongs to the program in the terminal, and
+// Ctrl+Shift+P is Peers.
+//
 // back is ⌘⌫ on macOS, and elsewhere Ctrl+Shift+` as Ctrl+Shift+Backspace
 // is taken on some desktops (it works where it isn't).
 func (m Map) chords() []chord {
 	if m.Mac {
-		return append(table[:len(table):len(table)], chord{Back, false, ui.KeyBackspace, "⌫", "Backspace"})
+		return append(table[:len(table):len(table)], chord{Back, false, ui.KeyBackspace, "⌫", "Backspace"}, chord{GoFile, false, ui.KeyP, "P", "P"})
 	}
-	return append(table[:len(table):len(table)], chord{Back, false, ui.KeyBackquote, "`", "`"}, chord{Back, false, ui.KeyBackspace, "Backspace", "Backspace"})
+	return append(table[:len(table):len(table)], chord{Back, false, ui.KeyBackquote, "`", "`"}, chord{Back, false, ui.KeyBackspace, "Backspace", "Backspace"}, chord{GoFile, false, ui.KeyG, "G", "G"})
 }
 
 // Map is the table on one platform.
@@ -237,6 +242,7 @@ func (m Map) Sheet() []Group {
 	return []Group{
 		{"Go to", []Item{
 			{k(Agents), "An agent (type to find one of its windows too)"},
+			{k(GoFile), "A file of this agent's project, by its name (name:12 for a line)"},
 			{k(Palette), "Commands: this agent's actions, views, add a project or machine"},
 			{k(Attention), "The next agent that needs you"},
 			{k(Notices), "The messages in the window's corner: again for the one before, Tab for their buttons, Esc closes one"},

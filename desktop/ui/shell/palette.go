@@ -27,7 +27,7 @@ func (sh *Shell) palette() {
 // pickKey has the palette's and the switcher's keys work in each other.
 func (sh *Shell) pickKey(mods ui.Modifiers, key ui.Key) bool {
 	act := sh.a.Keys.ActionOf(mods, key)
-	return (act == keys.Palette || act == keys.Agents) && sh.a.Key(mods, key)
+	return (act == keys.Palette || act == keys.Agents || act == keys.GoFile) && sh.a.Key(mods, key)
 }
 
 func (sh *Shell) found(q string) []kit.PickGroup {
@@ -56,6 +56,9 @@ func (sh *Shell) commands() []app.Command {
 	}
 	// The agent on screen first: its features' commands, and its panes.
 	if v := a.View.Peek(); v.Kind == app.Agent {
+		if app.CanEdit(a.PeekAgent(v.Agent)) {
+			out = append(out, app.Command{ID: "go-file", Group: v.Agent, Title: "Go to a file…", Words: "open find search name editor", Icon: icon.FileText, Action: keys.GoFile, Run: func() { a.Do(keys.GoFile) }})
+		}
 		for _, p := range sh.panes(v.Agent) {
 			title := p.Title + ": show"
 			if p.open {

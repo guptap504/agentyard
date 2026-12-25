@@ -132,6 +132,7 @@ func (x *session) sideView() {
 			})
 			ui.Spacer()
 			ui.Show(func() bool { return x.side.Get() == 0 }, func() {
+				kit.IconButton(kit.XS, icon.Search, "Go to a file by its name", x.a.Keys.Label(keys.GoFile), func() { x.a.Do(keys.GoFile) })
 				kit.IconButton(kit.XS, icon.RefreshCw, "List the folders again", "", x.relist)
 			})
 		})

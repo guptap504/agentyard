@@ -111,9 +111,11 @@ type waiting struct {
 	run, drop func()
 }
 
-func (a *App) dialogOpen() bool {
-	return kit.DialogOpen() || a.Palette.Peek() || a.Switcher.Peek()
-}
+func (a *App) dialogOpen() bool { return kit.DialogOpen() || ui.Untrack(a.Picking) }
+
+// Picking says that one of the lists over the window is open: commands,
+// agents or files. In a view it follows them.
+func (a *App) Picking() bool { return a.Palette.Get() || a.Switcher.Get() || a.Files.Get() }
 
 // AfterDialogs is run for a button of t, as ToastGo has it.
 func (a *App) AfterDialogs(t ui.Toast, run func()) func() {

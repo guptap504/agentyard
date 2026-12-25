@@ -588,6 +588,15 @@ func (f *Fake) FileList(ctx context.Context, agent, dir string) (control.FileLis
 	return l, nil
 }
 
+func (f *Fake) FileNames(ctx context.Context, agent string) (control.FileNames, error) {
+	if err := f.begin(ctx, "FileNames"); err != nil {
+		return control.FileNames{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return control.FileNames{Files: slices.Sorted(maps.Keys(f.Files[agent]))}, nil
+}
+
 // changed is every fake file's mtime, unless FileWrite wrote it since.
 var changed = time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
 

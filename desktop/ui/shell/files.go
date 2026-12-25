@@ -1,0 +1,154 @@
+package shell
+
+import (
+	"path"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/code"
+	"github.com/guptap504/agentyard/desktop/ui/icon"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/desktop/ui/switcher"
+)
+
+// files is a project's files to go through by name: the last one's, read
+// again each time it's opened and shown as it was meanwhile.
+type files struct {
+	agent string
+	all   *switcher.Files // nil: not read yet
+	more  bool
+	err   string
+	last  []string // opened from here, the latest first
+}
+
+// shownFiles is how many are listed: a longer list is searched further.
+const shownFiles = 100
+
+// goFile is ⌘P: a file of the project of the agent on screen, by its name.
+func (sh *Shell) goFile() {
+	a := sh.a
+	turn := ui.NewSignal(0) // sh.files changed
+	changed := func() { turn.Set(turn.Peek() + 1) }
+	sh.files = &files{}
+	read := func() {
+		agent := a.View.Peek().Agent
+		if sh.files.agent != agent {
+			sh.files = &files{agent: agent}
+		}
+		x := sh.files
+		x.err = ""
+		changed()
+		type got struct {
+			all  *switcher.Files
+			more bool
+		}
+		app.Go(a, func() (got, error) {
+			l, err := a.Core.FileNames(agent)
+			return got{switcher.NewFiles(l.Files), l.More}, err
+		}, func(g got, err error) {
+			if err != nil {
+				x.err = err.Error()
+			} else {
+				x.all, x.more = g.all, g.more
+			}
+			changed()
+		})
+	}
+	ui.Watch(a.Files.Get, func(open, _ bool) {
+		if open {
+			read()
+		}
+	})
+	// The list is asked for twice as it changes: found once.
+	var was struct {
+		q    string
+		turn int
+		out  []kit.PickGroup
+	}
+	pick := kit.Pick{Label: "Go to a file", PlaceholderOf: func() string { return "Go to a file in " + a.View.Get().Agent + "…" }, Key: sh.pickKey,
+		Groups: func(q string) []kit.PickGroup {
+			if n := turn.Get(); was.turn != n || was.q != q || was.out == nil {
+				was.q, was.turn, was.out = q, n, sh.fileGroups(q)
+			}
+			return was.out
+		},
+		EmptyOf: func() string {
+			turn.Get()
+			switch x := sh.files; {
+			case x.err != "":
+				return "The files couldn't be listed: " + x.err
+			case x.all == nil:
+				return "Listing the project's files…"
+			case x.all.Len() == 0:
+				return "There are no files in this project yet."
+			}
+			return "No file matches."
+		},
+		Footer: func() {
+			ui.Text("↵ open")
+			ui.Text("name:12 opens it at line 12")
+			ui.Spacer()
+			ui.Text(func() string {
+				turn.Get()
+				switch x := sh.files; {
+				case x.all == nil:
+					return ""
+				case x.more:
+					return "only the first " + kit.Thousands(x.all.Len()) + " files"
+				case x.all.Len() == 1:
+					return "1 file"
+				default:
+					return kit.Thousands(x.all.Len()) + " files"
+				}
+			})
+		}}
+	pick.Dialog(a.Files)
+}
+
+func (sh *Shell) fileGroups(q string) []kit.PickGroup {
+	x := sh.files
+	if x.all == nil {
+		return []kit.PickGroup{}
+	}
+	name, line := switcher.Line(q)
+	item := func(id, p string) kit.PickItem {
+		dir := path.Dir(p)
+		if dir == "." {
+			dir = ""
+		}
+		return kit.PickItem{ID: id + p, Title: code.Name(path.Base(p)), Detail: code.Name(dir), Icon: icon.FileText, Run: func() { sh.openFile(x, p, line) }}
+	}
+	out := []kit.PickGroup{}
+	if strings.TrimSpace(q) == "" && len(x.last) > 0 {
+		g := kit.PickGroup{Title: "Opened from here"}
+		for _, p := range x.last {
+			g.Items = append(g.Items, item("last:", p))
+		}
+		out = append(out, g)
+	}
+	g := kit.PickGroup{Title: "Files"}
+	for _, p := range x.all.Find(name, shownFiles) {
+		g.Items = append(g.Items, item("file:", p))
+	}
+	if len(g.Items) > 0 {
+		out = append(out, g)
+	}
+	return out
+}
+
+func (sh *Shell) openFile(x *files, p string, line int) {
+	x.last = append([]string{p}, without(x.last, p)...)
+	x.last = x.last[:min(len(x.last), 5)]
+	sh.a.ShowPane(x.agent, app.Editor)
+	sh.a.OpenFile.Set(&app.OpenFile{Agent: x.agent, Path: p, Line: line})
+}
+
+func without(xs []string, not string) (out []string) {
+	for _, x := range xs {
+		if x != not {
+			out = append(out, x)
+		}
+	}
+	return out
+}

@@ -21,7 +21,7 @@ func TestRemoteEdges(t *testing.T) {
 	if target == "" {
 		t.Skip("AGENTYARD_MATRIX_FAR isn't set")
 	}
-	c := cell{Name: "e01", Harness: harness.DefaultName(), Isolation: "none", Login: "api_key", Host: farHost}
+	c := cell{Name: "e01", Harness: harness.DefaultName(), Isolation: "none", Login: "reuse", Host: farHost}
 	w := farWorld(t, target, []cell{c})
 	if w == nil {
 		return
@@ -123,17 +123,31 @@ func TestRemoteEdges(t *testing.T) {
 		if n == 0 {
 			return "", errors.New("there was no connection to cut")
 		}
-		// It says that it failed, or goes on by itself: then nothing's to do.
-		if n, err := w.find(want{Role: "dialog", Label: dialog}, time.Second); err == nil {
-			said += " | the form is still there: " + tail(w.texts(), 300)
-			_ = n
-			w.clear()
+		if err := w.until(time.Minute, "the link back", func() (bool, string) { return w.linked(), "it's down" }); err != nil {
+			return said, err
 		}
-		listed := w.until(time.Minute, "it's listed", func() (bool, string) { return w.inList(c.addr()), "it isn't" })
-		if listed != nil {
-			said += " | it wasn't added; added again"
-			if err := errors.Join(w.form(c, dir), w.add(c)); err != nil {
+		again := want{Role: "button", Label: "Add and start " + c.Name, In: dialog}
+		if w.has(again) {
+			said += " | the form is still there, and adds it again"
+			if err := w.click(again); err != nil {
 				return said, err
+			}
+		}
+		if err := w.until(time.Minute, "it's listed", func() (bool, string) { return w.inList(c.addr()), "it isn't: " + w.said() }); err != nil {
+			return said, err
+		}
+		w.clear()
+		if err := w.show(c.addr()); err != nil {
+			return said, err
+		}
+		// Its page says so, and has it opened again: started, if it isn't.
+		for _, does := range []string{"Open ", "Start "} {
+			if w.has(button(does + c.Name)) {
+				said += " | its page: " + w.said()
+				if err := w.click(button(does + c.Name)); err != nil {
+					return said, err
+				}
+				break
 			}
 		}
 		note, err := w.ready(c, 5*time.Minute)
@@ -143,7 +157,11 @@ func TestRemoteEdges(t *testing.T) {
 	e.do("mesh.yaml", false, func() (string, error) { return "", w.inMesh(c, dir) })
 	e.do("hello", false, func() (string, error) { return w.hello(c) })
 	e.do("link", true, func() (string, error) {
-		return "", errors.Join(w.link(c.addr(), mate), w.far.allow(mate, c.Name))
+		note, err := "", w.link(c.addr(), mate)
+		if err != nil { // a click as the list opens may miss it
+			note, err = "twice: "+err.Error(), w.link(c.addr(), mate)
+		}
+		return note, errors.Join(err, w.far.allow(mate, c.Name))
 	})
 	for _, hang := range []bool{false, true} {
 		what := "cut while a task runs"
@@ -177,10 +195,14 @@ func TestRemoteEdges(t *testing.T) {
 		if err := w.addMachine(farHost, "far"); err != nil {
 			return "", err
 		}
-		if err := w.until(time.Minute, "its agent listed again", func() (bool, string) { return w.inList(c.addr()), "it isn't" }); err != nil {
+		if err := w.listThere(c, dir); err != nil {
 			return "", err
 		}
-		return w.ready(c, time.Minute)
+		note, err := w.ready(c, time.Minute)
+		if err != nil {
+			return note, err
+		}
+		return note, errors.Join(w.show(c.addr()), w.click(button("Open "+c.Name)))
 	})
 	e.do("hello again", false, func() (string, error) { return w.hello(c) })
 	e.do("remove", false, func() (string, error) { return "", w.remove(c, dir) })
@@ -192,6 +214,13 @@ func TestRemoteEdges(t *testing.T) {
 	})
 	r.do("remove the machine", false, func() (string, error) { return "", w.removeMachine(farHost) })
 	t.Log("\n" + table([]row{r.row}) + "\n" + table([]row{e.row}))
+}
+
+// listThere has the form list a project that's on the machine already.
+func (w *world) listThere(c cell, dir string) error {
+	return errors.Join(w.form(c, dir), w.click(want{Role: "button", Label: "Check", In: dialog}),
+		w.click(want{Role: "button", Label: "List " + c.addr() + " here", In: dialog}),
+		w.until(time.Minute, "its agent listed again", func() (bool, string) { return w.inList(c.addr()), "it isn't: " + w.said() }))
 }
 
 // whyNot is what the form says of each isolation the cell's machine lacks.
@@ -308,4 +337,83 @@ func or(a, b string) string {
 		return b
 	}
 	return a
+}
+
+// TestRemoteCuts adds agents on a machine and cuts the connection a little
+// later into it each time: whatever the machine has afterwards is what's
+// shown here, and one that isn't there can be added.
+func TestRemoteCuts(t *testing.T) {
+	target := os.Getenv("AGENTYARD_MATRIX_FAR")
+	if target == "" {
+		t.Skip("AGENTYARD_MATRIX_FAR isn't set")
+	}
+	var cells []cell
+	for _, n := range names("k", 12) {
+		cells = append(cells, cell{Name: n, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key", Host: farHost})
+	}
+	w := farWorld(t, target, cells)
+	if w == nil {
+		return
+	}
+	if err := w.addMachine(farHost, "far"); err != nil {
+		t.Fatal(err)
+	}
+	step := 4 * time.Millisecond
+	if w.far.set.SSH != "" {
+		step = 40 * time.Millisecond // a real round trip
+	}
+	for i, c := range cells {
+		dir, _, err := w.project(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(w.form(c, dir), w.click(want{Role: "button", Label: "Check", In: dialog})); err != nil {
+			t.Fatal(err)
+		}
+		add, err := w.find(want{Role: "button", Label: "Add and start " + c.Name, In: dialog}, 30*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.c.Input(map[string]any{"type": "click", "x": add.Bounds.X + add.Bounds.Width/2, "y": add.Bounds.Y + add.Bounds.Height/2, "clicks": 1}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Duration(i) * step)
+		n := w.far.cut(false)
+		time.Sleep(3 * time.Second)
+		said := tail(w.said(), 300)
+		w.far.mend()
+		err = w.until(45*time.Second, "the same here as there", func() (bool, string) {
+			b, err := w.far.run("cat ~/.agentyard/mesh.yaml", "")
+			there, here := strings.Contains(b, "\n  "+c.Name+":"), w.inList(c.addr())
+			linked := w.linked()
+			return err == nil && linked && there == here, fmt.Sprintf("there: %v, here: %v, linked: %v", there, here, linked)
+		})
+		t.Logf("%s: cut %v after the click (%d): said %q; listed %v; %v", c.Name, time.Duration(i)*step, n, said, w.inList(c.addr()), err)
+		if err != nil {
+			t.Error(c.Name, ": ", err)
+			w.picture(c.Name)
+		}
+		w.clear()
+		_ = w.stopFar(c)
+	}
+}
+
+// linked says whether the daemon's link to the machine is up.
+func (w *world) linked() bool {
+	s, err := w.status()
+	if err != nil {
+		return false
+	}
+	for _, l := range s.Links {
+		if l.Host == farHost {
+			return l.Up
+		}
+	}
+	return false
+}
+
+// stopFar stops an agent on the machine, which else goes on starting.
+func (w *world) stopFar(c cell) error {
+	_, err := w.far.run(farAy+" stop "+c.Name, "")
+	return err
 }

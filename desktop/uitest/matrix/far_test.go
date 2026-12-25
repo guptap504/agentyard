@@ -322,7 +322,7 @@ func (f *far) cut(hang bool) int {
 	}
 	n := 0
 	for _, p := range all {
-		if theirs[p.Parent] && strings.Contains(p.Command, " BatchMode=yes") {
+		if theirs[p.Parent] && (strings.Contains(p.Command, " BatchMode=yes") || f.set.SSH == "" && (strings.Contains(p.Command, "base64 -d") || strings.Contains(p.Command, f.set.Dir+"/.agentyard/bin/"))) {
 			if x, err := os.FindProcess(p.PID); err == nil && x.Signal(g) == nil {
 				n++
 			}

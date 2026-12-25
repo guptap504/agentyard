@@ -471,7 +471,7 @@ func (f *far) noSlice() error {
 		return nil
 	}
 	c := exec.Command(f.set.SSH, "-T", "-o", "BatchMode=yes", "--", f.set.Host, `/bin/sh -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user stop `+slice+`; systemctl --user revert `+slice+` 2>/dev/null >&2; systemctl --user list-units --state=active --plain --no-legend `+slice+`; ls -d $XDG_RUNTIME_DIR/systemd/user.control/`+slice+`.d 2>/dev/null; true'`)
-	out, err := c.CombinedOutput()
+	out, err := c.Output()
 	if err == nil && len(strings.TrimSpace(string(out))) > 0 {
 		err = errors.New(string(out))
 	}

@@ -231,6 +231,8 @@ func TestAddThere(t *testing.T) {
 	r.Fill("Name", "")
 	// It has no login, so the form asks; a forwarded token will do.
 	r.Click("Choose how it logs in first.")
+	// The machine gets none until that's turned on for it.
+	r.Has(forms.Here()+" doesn't forward to devbox yet", "Isolation and login")
 	r.Click("Short-lived token from " + forms.Here())
 	r.Click("Check")
 	r.Click("Add and start shop")

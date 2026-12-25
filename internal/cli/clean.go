@@ -267,6 +267,11 @@ func runRemove(ctx context.Context, args []string, env Env) error {
 			return err
 		}
 	}
+	if *purge && m.Project(name) == nil { // removed before, without --purge
+		if left, err := env.removeLeftovers(ctx, name, "", true); left || err != nil {
+			return err
+		}
+	}
 	refs, err := config.RemoveProject(config.MeshFile(env.dir()), env.UserHome, name)
 	if err != nil {
 		return err
@@ -282,7 +287,8 @@ func runRemove(ctx context.Context, args []string, env Env) error {
 	if !local {
 		return nil
 	}
-	return env.removeLeftovers(ctx, name, hash, *purge)
+	_, err = env.removeLeftovers(ctx, name, hash, *purge)
+	return err
 }
 
 // stopForRemove makes sure name's agent isn't running: it stops it
@@ -352,15 +358,16 @@ func (env Env) agentVM(name string) string {
 }
 
 // removeLeftovers deletes (purge) or lists what a removed agent leaves:
-// its VM, its state dir and its template if nothing else uses it.
-func (env Env) removeLeftovers(ctx context.Context, name, hash string, purge bool) error {
+// its VM, its state dir and its template if nothing else uses it. any says
+// whether there was something.
+func (env Env) removeLeftovers(ctx context.Context, name, hash string, purge bool) (any bool, err error) {
 	m, err := env.loadMesh()
 	if err != nil {
-		return err
+		return false, err
 	}
 	p, err := clean.Make(ctx, env.cleanInputs(m, false))
 	if err != nil {
-		return err
+		return false, err
 	}
 	stateDir := filepath.Join(env.dir(), "state", name)
 	vm := env.agentVM(name)
@@ -388,6 +395,7 @@ func (env Env) removeLeftovers(ctx context.Context, name, hash string, purge boo
 		return false
 	}
 	q := p.Only(mine)
+	any = len(q.Remove) > 0
 	var kept []string
 	for _, l := range [][]disk.Item{p.Kept, p.NotOurs} {
 		for _, it := range l {
@@ -412,7 +420,7 @@ func (env Env) removeLeftovers(ctx context.Context, name, hash string, purge boo
 		for _, k := range kept {
 			fmt.Fprintf(env.Stdout, "kept: %s\n", k)
 		}
-		return nil
+		return any, nil
 	}
 	r := q.Do(ctx)
 	for _, it := range r.Removed {
@@ -436,7 +444,7 @@ func (env Env) removeLeftovers(ctx context.Context, name, hash string, purge boo
 		for _, f := range r.Failed {
 			msgs = append(msgs, fmt.Sprintf("%s %s: %s", kindWord(f.Kind), f.Name, f.Error))
 		}
-		return fmt.Errorf("couldn't delete %s", strings.Join(msgs, "; "))
+		return any, fmt.Errorf("couldn't delete %s", strings.Join(msgs, "; "))
 	}
-	return nil
+	return any, nil
 }

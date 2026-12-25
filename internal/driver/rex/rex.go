@@ -904,7 +904,7 @@ func (d *Driver) Process(ctx context.Context, sessionID, block string) (driver.P
 		out.Code = p.LastExit.Code
 	}
 	if c := p.Child; c != nil && c.Name != "" {
-		out.Started, out.Program = true, c.Name
+		out.Started, out.Program, out.PID = true, c.Name, c.PID
 		out.Shell = c.Name == "login" || strings.HasPrefix(c.Argv0, "-")
 	}
 	if f := p.Foreground; f != nil {

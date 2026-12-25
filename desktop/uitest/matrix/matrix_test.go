@@ -50,6 +50,38 @@ func TestNoIsolation(t *testing.T) {
 	t.Log("\n" + table(rows))
 }
 
+// TestMicroVM is every harness once and every login mode once in a microVM,
+// one VM at a time. The first start of each builds its template: about 1 GB
+// under the test's folder, deleted after it.
+func TestMicroVM(t *testing.T) {
+	cells := []cell{{Login: "reuse"}, {Login: "api_key"}, {Login: "login"}, {Login: "api_key", NoLogin: true}}
+	w := newWorld(t, append([]string{mate}, names("v", len(harness.Names()))...))
+	w.vms = true
+	w.open()
+	if err := w.start(cell{Name: mate, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key"}); err != nil {
+		t.Fatal(err)
+	}
+	only := strings.Fields(os.Getenv("AGENTYARD_MATRIX_ONLY"))
+	var rows []row
+	for i, h := range harness.Names() {
+		c := cells[i%len(cells)]
+		c.Name, c.Harness, c.Isolation, c.Memory, c.Peers, c.Model = names("v", i+1)[i], h, "vm", "2048", []string{mate}, w.about[h].Model
+		if len(only) > 0 && !slices.Contains(only, h) && !slices.Contains(only, h+"/"+c.kind()) {
+			continue
+		}
+		rows = append(rows, w.try(c))
+	}
+	t.Log("\n" + table(rows))
+}
+
+func names(letter string, n int) []string {
+	var out []string
+	for i := range n {
+		out = append(out, fmt.Sprintf("%s%02d", letter, i+1))
+	}
+	return out
+}
+
 func (r row) first() string {
 	if len(r.Did) == 0 {
 		return ""

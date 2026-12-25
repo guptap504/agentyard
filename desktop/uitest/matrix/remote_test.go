@@ -9,7 +9,9 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +43,11 @@ func TestRemote(t *testing.T) {
 			cells = append(cells, c)
 		}
 	}
-	w := newWorld(t, []string{mate})
+	names := []string{mate}
+	for _, c := range cells {
+		names = append(names, c.addr())
+	}
+	w := newWorld(t, names)
 	if err := w.reach(target); err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +68,9 @@ func TestRemote(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.open()
+	if err := w.start(cell{Name: mate, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key"}); err != nil {
+		t.Fatal(err)
+	}
 	var rows []row
 	r := &ran{w: w, row: row{cell: cell{Name: "machine", Host: host}}}
 	r.do("add the machine", true, func() (string, error) { return "", w.addMachine(host, "far") })
@@ -288,9 +297,52 @@ func (f *far) card(name string) (registry.Card, error) {
 	return findCard(out, name)
 }
 
+// allow has the machine take tasks from an agent of this computer: both ends
+// check (PLAN.md), and the app writes only its own.
+func (f *far) allow(from, to string) error {
+	b, err := f.run("cat ~/.agentyard/mesh.yaml", "")
+	if err != nil {
+		return err
+	}
+	m := selfName.FindStringSubmatch(b)
+	if m == nil {
+		return errors.New("its mesh.yaml doesn't name this computer:\n" + b)
+	}
+	if !strings.Contains(b, "\n  "+from+":") {
+		b = strings.Replace(b, "\nprojects:\n", "\nprojects:\n  "+from+": { host: "+m[1]+" }\n", 1)
+		if err := f.put(f.in(".agentyard", "mesh.yaml"), b); err != nil {
+			return err
+		}
+	}
+	out, err := f.run(farAy+" peer "+from+"@"+m[1]+" "+to+" --one-way", "")
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, out)
+	}
+	return nil
+}
+
+// selfName is what the machine calls this computer: its first host.
+var selfName = regexp.MustCompile(`(?m)^hosts:\s*\n\s+([\w.-]+):`)
+
 // screen is an agent's window, from the Rex server there.
 func (f *far) screen(session string) (string, error) {
-	return f.run(`R=~/.agentyard/runtime/bin/rex; [ -x "$R" ] || R=$(command -v rex); "$R" -S "unix://$HOME/.agentyard/rex/_server.sock" --autostart=false capture -s `+quote(session), "")
+	out, err := f.run(`R=~/.agentyard/runtime/bin/rex; [ -x "$R" ] || R=$(command -v rex); "$R" -S "unix://$HOME/.agentyard/rex/_server.sock" --autostart=false capture -s `+quote(session), "")
+	return plain(out), err
+}
+
+var (
+	gap    = regexp.MustCompile(`\x1b\[(\d*)C`)
+	escape = regexp.MustCompile(`\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[()].|.)`)
+)
+
+// plain is a captured screen as text: Rex writes a gap as a step to the
+// right.
+func plain(s string) string {
+	s = gap.ReplaceAllStringFunc(s, func(m string) string {
+		n, _ := strconv.Atoi(gap.FindStringSubmatch(m)[1])
+		return strings.Repeat(" ", max(n, 1))
+	})
+	return escape.ReplaceAllString(s, "")
 }
 
 // of is the agent's processes there: "pid command", a line each. Those

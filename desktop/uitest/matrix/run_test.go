@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // row is what became of a cell: a word for each thing checked.
@@ -36,6 +38,7 @@ func (r *ran) do(what string, needed bool, fn func() (string, error)) {
 	if r.bad {
 		return
 	}
+	r.w.s.mark(r.row.title() + ": " + what)
 	note, err := fn()
 	r.row.Did = append(r.row.Did, did{What: what, Err: err, Note: note})
 	if err != nil {
@@ -72,7 +75,16 @@ func (w *world) palette(name, title string) error {
 	if err := w.show(name); err != nil {
 		return err
 	}
-	if err := w.c.Key("CmdOrCtrl+K"); err != nil {
+	return w.palettePick(title)
+}
+
+// palettePick picks a command of the palette.
+func (w *world) palettePick(title string) error {
+	keys := "Ctrl+Shift+K" // plain Ctrl+K is the terminal's
+	if goos == "darwin" {
+		keys = "Cmd+K"
+	}
+	if err := w.c.Key(keys); err != nil {
 		return err
 	}
 	if _, err := w.find(want{Role: "listItem", Label: title}, 10*time.Second); err != nil {
@@ -87,6 +99,7 @@ func (w *world) palette(name, title string) error {
 
 // show puts an agent's page on screen, by its line in the sidebar.
 func (w *world) show(name string) error {
+	name, _, _ = strings.Cut(name, "@") // its line is under its machine's name
 	if w.has(want{Role: "heading", Label: name}) {
 		return nil
 	}
@@ -129,6 +142,10 @@ func (w *world) ready(c cell, long time.Duration) (string, error) {
 	err := w.until(long, c.addr()+" ready", func() (bool, string) {
 		card, err := w.card(c.addr())
 		if err != nil {
+			if t := w.texts(); strings.Contains(t, "daemon didn't start") {
+				failed = errors.New("the app says that the daemon didn't start: " + tail(t, 500))
+				return true, ""
+			}
 			return false, err.Error()
 		}
 		now := string(card.State)
@@ -218,14 +235,21 @@ func (w *world) hello(c cell) (string, error) {
 	if err := w.types(c.addr(), "ping-one", "Enter"); err != nil {
 		return "", err
 	}
+	note, start := "", time.Now()
 	err := w.until(90*time.Second, "an answer to ping-one", func() (bool, string) {
 		s, err := w.screenOf(c)
 		if err != nil {
 			return false, err.Error()
 		}
+		// A harness that isn't quite ready may refuse a prompt and leave it in
+		// its box: a person presses Enter again.
+		if note == "" && time.Since(start) > 8*time.Second && strings.Contains(s, "ping-one") && w.askedModel(from, "ping-one") == "" {
+			note = "Enter had to be pressed twice"
+			_ = w.types(c.addr(), "", "Enter")
+		}
 		return strings.Contains(s, "pong one"), tail(s, 500) + "; providers were asked:\n" + tail(w.log(from), 800)
 	})
-	return "", err
+	return note, err
 }
 
 // askedModel is the stand-in's first line, since from, of a question with
@@ -273,6 +297,11 @@ func (w *world) try(c cell) row {
 		w.t.Fatal(err)
 	}
 	marker := w.in("h", ".has-"+c.Harness)
+	first := 5 * time.Minute
+	if c.Isolation == "vm" {
+		first = 25 * time.Minute // its template is built
+		marker = w.in("m", ".has-vm-"+c.Harness)
+	}
 	if c.Host != "" {
 		marker = w.in("t", ".far-has-"+c.Harness)
 	}
@@ -281,7 +310,10 @@ func (w *world) try(c cell) row {
 		defer w.pass.Store(false)
 	}
 	addr := c.addr()
-	if c.Login == "login" {
+	if c.Login == "forward" && c.Harness == harness.DefaultName() { // the one whose login can be
+		r.do("turn forwarding on", true, func() (string, error) { return "", w.forwarding(c.Host) })
+	}
+	if c.Login == "login" || c.Login == "forward" {
 		if why := w.cantLogin(c); why != "" {
 			r.row.Did = append(r.row.Did, did{What: "add", Skip: true, Note: "the form doesn't offer it: " + why})
 			return r.row
@@ -332,7 +364,7 @@ func (w *world) try(c cell) row {
 	if c.Login == "login" {
 		r.do("start", true, func() (string, error) { return w.signsIn(c) })
 	} else {
-		r.do("start", true, func() (string, error) { return w.ready(c, 5*time.Minute) })
+		r.do("start", true, func() (string, error) { return w.ready(c, first) })
 	}
 	if !r.bad {
 		_ = os.WriteFile(marker, nil, 0o600)
@@ -379,7 +411,15 @@ func (w *world) try(c cell) row {
 		}
 		return "model " + model + ", login " + key, err
 	})
-	if slices.Contains(c.Peers, mate) {
+	if c.Host != "" && c.Login != "login" { // the form links none across machines
+		talk("link", func() (string, error) {
+			if err := w.link(c.addr(), mate); err != nil {
+				return "", err
+			}
+			return "the machine's own yes, which the app can't give, was written there by hand", w.far.allow(mate, c.Name)
+		})
+	}
+	if slices.Contains(c.Peers, mate) || c.Host != "" {
 		talk("task", func() (string, error) { return w.task(c) })
 	}
 	r.do("stop", false, func() (string, error) {
@@ -518,7 +558,7 @@ func (w *world) remove(c cell, dir string) error {
 	if b, _ := os.ReadFile(w.in("m", "mesh.yaml")); strings.Contains(string(b), c.Name+":") {
 		return errors.New("mesh.yaml still has it")
 	}
-	if err := w.gone(want{Role: "button", Label: c.addr(), In: "Agents"}, 10*time.Second); err != nil {
+	if err := w.gone(want{Role: "button", Label: c.Name, In: "Agents"}, 10*time.Second); err != nil {
 		return err
 	}
 	if err := w.noProcess(c, dir); err != nil {
@@ -528,6 +568,51 @@ func (w *world) remove(c cell, dir string) error {
 }
 
 const mate = "mate"
+
+// forwarding turns this computer's short-lived tokens on for a machine, on
+// its sheet. That offers them once the machine has no login of its own,
+// which its daemon looks for once a minute.
+func (w *world) forwarding(host string) error {
+	if err := w.click(want{Role: "button", Label: "Machines", In: "Views"}); err != nil {
+		return err
+	}
+	var err error
+	for end := time.Now().Add(75 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Second) {
+		if err = w.click(want{Role: "button", Label: "Isolation and login: " + host}); err != nil {
+			return err
+		}
+		if err = w.click(want{Role: "radio", Label: "Short-lived tokens from …"}); err == nil {
+			break
+		}
+		w.clear()
+	}
+	if err != nil {
+		return err
+	}
+	err = w.until(20*time.Second, "forward_login in mesh.yaml", func() (bool, string) {
+		b, _ := os.ReadFile(w.in("m", "mesh.yaml"))
+		return strings.Contains(string(b), "forward_login: true"), string(b)
+	})
+	w.clear()
+	return err
+}
+
+// link links two agents on the Peers page, by clicks.
+func (w *world) link(a, b string) error {
+	if err := w.click(want{Role: "button", Label: "Peers", In: "Views"}); err != nil {
+		return err
+	}
+	if err := w.click(want{Role: "button", Label: "Link " + a + " with another agent"}); err != nil {
+		return err
+	}
+	if err := w.click(want{Role: "listItem", Label: b}); err != nil {
+		return err
+	}
+	an, _, _ := strings.Cut(a, "@")
+	_, err := w.find(want{Role: "menuButton", Label: an + " and " + b + " may send each other tasks"}, 15*time.Second)
+	w.clear()
+	return err
+}
 
 // task has the mate ask the cell's agent, which answers through agentyard.
 func (w *world) task(c cell) (string, error) {
@@ -539,7 +624,7 @@ func (w *world) task(c cell) (string, error) {
 	for _, t := range s.Tasks {
 		had[t.TaskID] = true
 	}
-	if err := w.types(mate, "ask-"+c.Name, "Enter"); err != nil {
+	if err := w.types(mate, "ask-"+c.addr(), "Enter"); err != nil {
 		return "", err
 	}
 	id := ""
@@ -549,7 +634,7 @@ func (w *world) task(c cell) (string, error) {
 			return false, err.Error()
 		}
 		for _, t := range s.Tasks {
-			if !had[t.TaskID] && strings.HasPrefix(t.To, c.Name) {
+			if !had[t.TaskID] && t.To == c.addr() {
 				id = t.TaskID
 				return t.Status == "completed", fmt.Sprintf("%s is %s", t.TaskID, t.Status)
 			}

@@ -90,7 +90,11 @@ func (w *world) mesh() (*config.Mesh, error) {
 }
 
 func (w *world) rex() *rex.Driver {
-	return rex.New(rex.WithServer(rexhome.Addr(w.in("m"))), rex.WithAutostart(false))
+	o := []rex.Option{rex.WithServer(rexhome.Addr(w.in("m"))), rex.WithAutostart(false)}
+	if own := w.in("m", "runtime", "bin", exe("rex")); exists(own) { // agentyard's, on a computer that had none
+		o = append(o, rex.WithBinary(own))
+	}
+	return rex.New(o...)
 }
 
 // screen is what's in an agent's first terminal, read from Rex.
@@ -164,4 +168,9 @@ func (w *world) logAt() int {
 		return 0
 	}
 	return int(i.Size())
+}
+
+func exists(at string) bool {
+	_, err := os.Stat(at)
+	return err == nil
 }

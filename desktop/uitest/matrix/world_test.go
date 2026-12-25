@@ -36,17 +36,20 @@ type world struct {
 	front *front.Front
 	at    string      // the stand-in's address
 	pass  atomic.Bool // hosts to download from may be reached
+	vms   bool        // a VM was asked for
 	about map[string]about
 	c     *auto.Client
 	cmd   *exec.Cmd
 	exit  chan error
-	far   *far // another machine, nil for none
+	s     *sampler                  // nil: nothing is measured
+	seen  map[string]map[int]string // an agent's processes, by PID: when each started
+	far   *far                      // another machine, nil for none
 }
 
 // downloads are the hosts that agentyard fetches programs from, open only
 // while a harness is installed. No model is asked there.
 var downloads = []string{"claude.ai", "downloads.claude.ai", "storage.googleapis.com", "github.com", "objects.githubusercontent.com",
-	"release-assets.githubusercontent.com", "registry.npmjs.org", "nodejs.org", "pkgs.superlogical.com", "blob.superlogical.com"}
+	"release-assets.githubusercontent.com", "registry.npmjs.org", "nodejs.org", "pkgs.superlogical.com", "dl.superlogical.com", "blob.superlogical.com"}
 
 // about is what the test knows of a harness (testdata/logins/<name>).
 type about struct {
@@ -99,11 +102,11 @@ func newWorld(t *testing.T, names []string) *world {
 	if home, _ := os.UserHomeDir(); dir == home || strings.Contains(filepath.ToSlash(dir)+"/", "/.agentyard/") {
 		t.Fatalf("%s is the user's own", dir)
 	}
-	w := &world{t: t, dir: dir, bin: bin, app: app, about: map[string]about{}}
+	w := &world{t: t, dir: dir, bin: bin, app: app, about: map[string]about{}, seen: map[string]map[int]string{}}
 	if out, err := w.command(bin, "status", "--json").Output(); err == nil && strings.Contains(string(out), `"daemon_running":true`) {
 		t.Fatal("a daemon of an earlier run is still there: ", w.in("m"))
 	}
-	for _, d := range []string{"m", "a", "t", "w", "p"} {
+	for _, d := range []string{"m", "v", "a", "t", "w", "p"} {
 		if err := removeAll(w.in(d)); err != nil {
 			t.Fatal(err)
 		}
@@ -139,7 +142,7 @@ func newWorld(t *testing.T, names []string) *world {
 	}
 	w.stubs()
 
-	w.front = &front.Front{Dir: w.in("p"), Keys: keys, Peers: names, Pass: func(host string) bool { return w.pass.Load() && slices.Contains(downloads, host) }}
+	w.front = &front.Front{Dir: w.in("p"), Keys: keys, Peers: names, Placeholder: w.secretOf, Pass: func(host string) bool { return w.pass.Load() && slices.Contains(downloads, host) }}
 	if err := w.front.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -297,6 +300,7 @@ func (w *world) open() {
 		if c, err := auto.Dial(w.in("a.sock")); err == nil {
 			w.c = c
 			if _, err := c.Tree(); err == nil {
+				w.sampled()
 				return
 			}
 			c.Close()
@@ -311,10 +315,17 @@ func (w *world) open() {
 // end stops what the test started: the app, then the agents, the daemon and
 // its Rex server.
 func (w *world) end() {
+	quit := false
 	if w.c != nil {
+		if err := w.stopAll(); err != nil {
+			w.t.Errorf("Stop agentyard… by clicks: %v", err)
+		} else {
+			quit = true
+			w.t.Log("Stop agentyard… by clicks: ok, the app quit")
+		}
 		w.c.Close()
 	}
-	if w.cmd != nil && w.cmd.Process != nil {
+	if !quit && w.cmd != nil && w.cmd.Process != nil {
 		_ = w.cmd.Process.Signal(os.Interrupt)
 		select {
 		case <-w.exit:
@@ -323,11 +334,55 @@ func (w *world) end() {
 			<-w.exit
 		}
 	}
-	if out, err := w.ay("down"); err != nil {
-		w.t.Errorf("agentyard down: %v %s", err, out)
+	if !quit {
+		if out, err := w.ay("down"); err != nil {
+			w.t.Errorf("agentyard down: %v %s", err, out)
+		}
+	}
+	if quit { // by itself, before anything else here tidies up
+		w.nothingRuns()
 	}
 	if w.far != nil {
 		w.far.end()
+	}
+}
+
+// stopAll is "Stop agentyard…" as a person does it: the app quits after it.
+func (w *world) stopAll() error {
+	w.clear()
+	if err := w.palettePick("Stop agentyard…"); err != nil {
+		return err
+	}
+	if err := w.click(want{Role: "button", Label: "Stop agentyard", In: "Stop agentyard?"}); err != nil {
+		return err
+	}
+	select {
+	case <-w.exit:
+		return nil
+	case <-time.After(2 * time.Minute):
+		return errors.New("the app is still there after 2 minutes: " + w.said())
+	}
+}
+
+// nothingRuns fails the test for a program of the test's folder that's still
+// there after the app stopped agentyard: a daemon, Rex, an agent, a VM or an
+// ssh tunnel.
+func (w *world) nothingRuns() {
+	err := w.until(15*time.Second, "nothing of agentyard's left running", func() (bool, string) {
+		all, err := procs()
+		if err != nil {
+			return false, err.Error()
+		}
+		var left []string
+		for _, p := range all {
+			if p.PID != os.Getpid() && p.Parent != os.Getpid() && (strings.Contains(p.Command, w.in("m")) || strings.Contains(p.Command, w.in("v"))) {
+				left = append(left, fmt.Sprintf("%d %s", p.PID, w.safe(p.Command, 160)))
+			}
+		}
+		return len(left) == 0, strings.Join(left, "; ")
+	})
+	if err != nil {
+		w.t.Error("after Stop agentyard…: ", err)
 	}
 }
 

@@ -1,6 +1,7 @@
 package matrix
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -22,6 +23,15 @@ func (w *world) of(c cell) ([]proc, error) {
 		return nil, err
 	}
 	mine := map[int]bool{}
+	// Rex knows its windows' programs, also one whose environment is hidden.
+	// Any seen once is the agent's for as long as it lives: once it's stopped
+	// there's no window to ask.
+	inRex, seen := w.inRex(c.Name), w.seen[c.Name]
+	for _, p := range all {
+		if inRex[p.PID] || seen[p.PID] != "" && seen[p.PID] == p.Start {
+			mine[p.PID] = true
+		}
+	}
 	st := w.state(c)
 	for _, p := range all {
 		for _, end := range []string{" ", string(os.PathSeparator), "\""} {
@@ -42,9 +52,34 @@ func (w *world) of(c cell) ([]proc, error) {
 	for _, p := range all {
 		if mine[p.PID] {
 			out = append(out, p)
+			if w.seen[c.Name] == nil {
+				w.seen[c.Name] = map[int]string{}
+			}
+			w.seen[c.Name][p.PID] = p.Start
 		}
 	}
 	return out, nil
+}
+
+// inRex is the PIDs of the programs in an agent's windows, none if it has no
+// session.
+func (w *world) inRex(session string) map[int]bool {
+	ctx, done := context.WithTimeout(context.Background(), 20*time.Second)
+	defer done()
+	r, out := w.rex(), map[int]bool{}
+	id, ok, err := r.FindSession(ctx, session)
+	if err != nil || !ok {
+		return out
+	}
+	wins, _ := r.Layout(ctx, id)
+	for _, x := range wins {
+		for _, b := range x.Blocks {
+			if p, err := r.Process(ctx, id, b); err == nil && p.PID > 0 {
+				out[p.PID] = true
+			}
+		}
+	}
+	return out
 }
 
 func (w *world) pids(c cell, dir string) ([]int, error) {
@@ -170,7 +205,7 @@ func (w *world) isolated(c cell, dir string) (string, error) {
 			return "", errors.Join(err, errNotYet)
 		}
 		for _, l := range ls {
-			if f := strings.Fields(strings.ReplaceAll(l, "WITH A KEY ", "")); len(f) > 1 && strings.Contains(strings.ToLower(f[1]), c.Harness) {
+			if f := strings.Fields(strings.ReplaceAll(l, "WITH A KEY ", "")); len(f) > 1 && strings.Contains(strings.ToLower(strings.ReplaceAll(f[1], w.far.set.Dir, "")), c.Harness) {
 				return fmt.Sprintf("%d processes, %s on the machine", len(ls), filepath.Base(f[1])), nil
 			}
 		}
@@ -183,7 +218,7 @@ func (w *world) isolated(c cell, dir string) (string, error) {
 	if c.Isolation == "none" {
 		for _, p := range ps {
 			prog, _, _ := strings.Cut(p.Command, " ")
-			if strings.Contains(strings.ToLower(prog), c.Harness) {
+			if strings.Contains(strings.ToLower(strings.ReplaceAll(prog, w.dir, "")), c.Harness) {
 				return fmt.Sprintf("%d processes, %s on this computer", len(ps), filepath.Base(prog)), nil
 			}
 		}
@@ -193,7 +228,7 @@ func (w *world) isolated(c cell, dir string) (string, error) {
 		}
 		return "", fmt.Errorf("no process of %s's: %s", c.Harness, strings.Join(s, "; "))
 	}
-	return "", errNotYet
+	return w.vmRuns(c)
 }
 
 var errNotYet = errors.New("checking a sandbox isn't written yet")
@@ -223,7 +258,23 @@ func (w *world) noKey(c cell) (string, error) {
 		return "", err
 	}
 	var bad []string
+	if c.Isolation == "vm" {
+		all, err := w.inVM(c, `cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | tr '\0' '\n'; find /state /home /root /run /tmp /etc -xdev -type f -size -2000k -exec cat {} + 2>/dev/null; true`)
+		if err != nil {
+			return "", err
+		}
+		if len(all) < 1000 {
+			return "", fmt.Errorf("only %d bytes read in the VM", len(all))
+		}
+		if k := w.hasKey(all); k != "" {
+			bad = append(bad, "the VM has "+k+" in a file or a process")
+		}
+	}
+	var hidden []string
 	for _, p := range ps {
+		if p.Hidden {
+			hidden = append(hidden, strconv.Itoa(p.PID))
+		}
 		if k := w.hasKey(p.Env); k != "" {
 			bad = append(bad, fmt.Sprintf("process %d was started with %s", p.PID, k))
 		}
@@ -232,7 +283,14 @@ func (w *world) noKey(c cell) (string, error) {
 	if len(bad) > 0 {
 		return "", errors.New(strings.Join(bad, "; "))
 	}
-	return fmt.Sprintf("%d processes, its state folder", len(ps)), nil
+	note := fmt.Sprintf("%d processes, its state folder", len(ps))
+	if c.Isolation == "vm" {
+		note += ", the VM's processes and files"
+	}
+	if len(hidden) > 0 {
+		note += "; NOT the environment of " + strings.Join(hidden, ", ") + ", which can't be read"
+	}
+	return note, nil
 }
 
 // leftovers is what's still there of an agent that was removed, but for the
@@ -249,6 +307,19 @@ func (w *world) leftovers(c cell) error {
 	for _, f := range []string{c.Name + ".sock", c.Name + ".ssh.sock"} {
 		if _, err := os.Lstat(w.in("m", "agents", f)); err == nil {
 			left = append(left, "agents/"+f)
+		}
+	}
+	// The dialog says that the sandbox is kept: stopped, until it's purged.
+	if x, err := w.vm(c); err != nil {
+		left = append(left, err.Error())
+	} else if x.State == "running" {
+		left = append(left, "its VM runs")
+	} else if x.Name != "" {
+		if out, err := w.ay("remove", c.Name, "--purge"); err != nil {
+			left = append(left, fmt.Sprintf("--purge: %v %s", err, out))
+		}
+		if x, err := w.vm(c); err != nil || x.Name != "" {
+			left = append(left, fmt.Sprintf("its VM %s after --purge %v", x.Name, err))
 		}
 	}
 	if _, err := w.screen(c.Name); err == nil {

@@ -73,7 +73,7 @@ func (s sshSettings) script(command string) string {
 	q := func(v string) string { return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'" }
 	fmt.Fprintf(&b, "umask 077\nreal=$HOME\nexport MATRIX_REAL=$HOME\nD=%s\n", q(s.Dir))
 	b.WriteString("[ \"$D\" != \"$real\" ] || { echo 'matrix: the throwaway home is the real one' >&2; exit 97; }\n")
-	b.WriteString("mkdir -p \"$D/.run\" \"$D/.tmp\" || exit 97\nunset SSH_AUTH_SOCK REX_SERVER REX_BLOCK AGENTYARD_AGENT AGENTYARD_SOCK\n")
+	b.WriteString("mkdir -p \"$D/.run\" \"$D/.tmp\" || exit 97\nunset SSH_AUTH_SOCK REX_SERVER REX_BLOCK AGENTYARD_AGENT AGENTYARD_SOCK AGENTYARD_APP_DIR AGENTYARD_BIN AGENTYARD_E2E_ANSWER AGENTYARD_E2E_DESKTOP AGENTYARD_E2E_MEMORY MYGO_AUTOMATION\n")
 	keys := make([]string, 0, len(env))
 	for k := range env {
 		keys = append(keys, k)

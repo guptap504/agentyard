@@ -21,6 +21,7 @@ type cell struct {
 	Model   string
 	Runs    string // the entry of the form's list: "Resident"; "" for the default
 	Peers   []string
+	Memory  string // of its VM, in MiB
 	Host    string // the machine it's on, "" for this one
 }
 
@@ -175,7 +176,13 @@ func (w *world) form(c cell, dir string) error {
 			return err
 		}
 	}
-	return w.isolationAndLogin(c, dialog)
+	if err := w.isolationAndLogin(c, dialog); err != nil || c.Memory == "" {
+		return err
+	}
+	if err := w.click(in("tab", "Advanced")); err != nil {
+		return err
+	}
+	return w.fill(in("comboBox", "Memory"), c.Memory)
 }
 
 // isolationAndLogin does the tab of that name, in the add form or an

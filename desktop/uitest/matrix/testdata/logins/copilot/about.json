@@ -1,1 +1,1 @@
-{"key": "gho_FAKEmatrixLogin00000000000copilot00", "api": "github_pat_FAKEmatrixKey000000000000copilot", "model": "gpt-4.1", "silent_on": "darwin", "why": "it uses macOS's older TLS library, which can't work while the test keeps it from the Keychain (os_darwin_test.go)"}
+{"key": "gho_FAKEmatrixLogin00000000000copilot00", "api": "github_pat_FAKEmatrixKey000000000000copilot", "model": "claude-haiku-4.5", "silent_on": "darwin", "why": "it uses macOS's older TLS library, which can't work while the test keeps it from the Keychain (os_darwin_test.go)"}

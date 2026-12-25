@@ -184,7 +184,7 @@ func (a *App) StartResidents() {
 			names = append(names, x.Address)
 		}
 	}
-	const what = "Starting the resident agents"
+	const what = "Starting the always-on agents"
 	var next func(i int)
 	next = func(i int) {
 		if i < len(names) {

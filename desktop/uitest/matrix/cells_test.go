@@ -18,7 +18,7 @@ type cell struct {
 	// NoLogin: the computer has no login of the harness when it's added.
 	NoLogin bool
 	Model   string
-	Runs    string // the entry of the form's list: "Resident"; "" for the default
+	Runs    string // the entry of the form's list: "Always on"; "" for the default
 	Peers   []string
 	Memory  string // of its VM, in MiB
 	Host    string // the machine it's on, "" for this one

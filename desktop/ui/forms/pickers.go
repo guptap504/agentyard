@@ -108,7 +108,7 @@ func NoIsolation(m core.Machine, harness string, automatic bool) {
 	kit.Note(kit.Warn, icon.AlertTriangle, title,
 		"The agent runs as you: it can read and change everything your account can, on that machine and anywhere your account reaches.",
 		func() {
-			asks := strings.TrimSuffix(cmpOr(AsksOf(m, harness), "Its harness asks before it uses tools"), ".")
+			asks := strings.TrimSuffix(cmpOr(AsksOf(m, harness), "It asks before it uses tools"), ".")
 			ui.Text(asks + ", unless its permissions are set to skip.").Style(s.Opacity(0.9))
 			if automatic && len(Upgrades(m, false)) > 0 {
 				ui.Text("An administrator's command below would isolate it.").Style(s.FontWeight(s.Medium))
@@ -326,7 +326,7 @@ func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
 		forward.warning = from + " doesn't forward to " + m.Host + " yet, so the agent can't start with it: turn that on for " + m.Host + " in Machines, under Isolation and login."
 	}
 	own := card{row: true, value: "login", icon: icon.Login, label: "Log in once in its window",
-		detail: "It shows the harness's own login the first time; that login stays with this agent for later starts, and no other agent gets it."}
+		detail: "It asks you to sign in the first time; that login stays with this agent for later starts, and no other agent gets it."}
 	if sandboxed && !m.SandboxLogin[HarnessOf(m, harness)] {
 		own.off = true
 		own.warning = "Not yet in a sandbox: " + HarnessName(m, harness) + "'s own login is kept only without isolation. Reuse a login, forward one, or use an API key."

@@ -224,7 +224,7 @@ func remoteMachineOf(host, self, goos, arch string, man setup.Manifest, hasLogin
 	if man.Sandbox == setup.SandboxNone {
 		for i := range m.Sandboxes {
 			if m.Sandboxes[i].ID == config.IsolationNone {
-				m.Sandboxes[i].Detail = "the agent's harness runs on " + host + " as your account there: it can read and change everything that account can, so it asks before it uses tools"
+				m.Sandboxes[i].Detail = "the agent runs on " + host + " as your account there: it can read and change everything that account can, so it asks before it uses tools"
 			}
 		}
 	}
@@ -257,7 +257,7 @@ func machineOf(goos, arch string, man setup.Manifest, login ui.Login, unset stri
 	}
 	gv := gvisorSandbox(goos, man.GVisor, unset)
 	none := ui.Sandbox{ID: config.IsolationNone, Label: "No isolation", Available: true,
-		Detail: "the agent's harness runs on this machine as you: it can read and change everything your account can, so it asks before it uses tools"}
+		Detail: "the agent runs on this machine as you: it can read and change everything your account can, so it asks before it uses tools"}
 	m.Sandboxes = []ui.Sandbox{vm, gv, devcontainerSandbox(goos, man.Container, unset), none}
 	m.Default = config.IsolationNone
 	switch {

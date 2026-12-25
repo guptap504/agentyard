@@ -286,7 +286,7 @@ func (d *daemon) menu() []kit.MenuItem {
 	m := a.Snap.Peek()
 	var out []kit.MenuItem
 	if m.Daemon == nil {
-		out = append(out, kit.MenuItem{Text: "Start the resident agents", Run: d.start()})
+		out = append(out, kit.MenuItem{Text: "Start the always-on agents", Run: d.start()})
 	} else {
 		if paused(m) {
 			out = append(out, kit.MenuItem{Text: "Resume all delivery", Run: d.resumeAll()})
@@ -313,7 +313,7 @@ func (d *daemon) commands() []app.Command {
 	}
 	for i := range m.Agents {
 		if x := &m.Agents[i]; x.Host == nil && x.Lifecycle == "resident" && !x.Running {
-			add("start-residents", "Start the resident agents", "up all", icon.Play, d.start())
+			add("start-residents", "Start the always-on agents", "up all resident", icon.Play, d.start())
 			break
 		}
 	}

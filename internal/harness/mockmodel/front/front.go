@@ -78,6 +78,8 @@ type Front struct {
 	Peers []string
 	// Pass, when set, is which hosts the proxy tunnels to, played or not.
 	Pass func(host string) bool
+	// Before, when set, gets every request first: it may keep one waiting.
+	Before func(*http.Request)
 
 	models map[string]*httputil.ReverseProxy // by the key's name
 	certs  func(*tls.ClientHelloInfo) (*tls.Certificate, error)
@@ -245,6 +247,9 @@ func (s *status) WriteHeader(c int)           { s.code = c; s.ResponseWriter.Wri
 func (s *status) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 func (f *Front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if f.Before != nil {
+		f.Before(r)
+	}
 	st := &status{ResponseWriter: w, code: 200}
 	key := f.key(r)
 	start := time.Now()

@@ -200,9 +200,22 @@ func (s *sampler) summary() string {
 // parts is what each part of agentyard uses. The CPU of a process that ended
 // isn't counted any more, so a part's can fall.
 func (w *world) parts() ([]line, error) {
-	all, err := procs()
+	is, _, err := w.whose()
 	if err != nil {
 		return nil, err
+	}
+	var pids []int
+	for pid := range is {
+		pids = append(pids, pid)
+	}
+	return sumUp(is, pids)
+}
+
+// whose says of each process of this run what it's part of, by its PID.
+func (w *world) whose() (map[int]string, []proc, error) {
+	all, err := procs()
+	if err != nil {
+		return nil, nil, err
 	}
 	is, app := map[int]string{}, 0
 	if w.cmd != nil && w.cmd.Process != nil {
@@ -246,10 +259,10 @@ func (w *world) parts() ([]line, error) {
 			}
 		}
 	}
-	var pids []int
-	for pid := range is {
-		pids = append(pids, pid)
-	}
+	return is, all, nil
+}
+
+func sumUp(is map[int]string, pids []int) ([]line, error) {
 	uses, err := usesOf(pids)
 	if err != nil {
 		return nil, err

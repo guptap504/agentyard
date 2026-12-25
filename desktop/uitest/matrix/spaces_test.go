@@ -472,8 +472,11 @@ func (w *world) cutRemoval(after time.Duration) (string, error) {
 // shared are the files of the account that no setting keeps a harness from:
 // skills for every harness; a folder of OpenCode's that it takes for the
 // project's, as for one below the home folder it is; and what holds nothing of
-// anybody's: Rex's and Copilot's ids of the machine, and Claude's cache.
-var shared = regexp.MustCompile(`^\./(\.agents/|\.opencode/|\.local/state/(rex|gh)/|Library/Application Support/Microsoft/DeveloperTools/|\.cache/Microsoft/DeveloperTools/|(Library/Caches|\.cache)/claude-cli-nodejs/)`)
+// anybody's: Rex's and Copilot's ids of the machine, and Claude's cache. And
+// agy's settings, which agentyard itself reads again and again on Linux to say
+// in its forms whether the owner has a login (they name the kind; the key isn't
+// there, so it keeps looking).
+var shared = regexp.MustCompile(`^\./(\.gemini/antigravity-cli/settings\.json$|\.agents/|\.opencode/|\.local/state/(rex|gh)/|Library/Application Support/Microsoft/DeveloperTools/|\.cache/Microsoft/DeveloperTools/|(Library/Caches|\.cache)/claude-cli-nodejs/)`)
 
 // TestSpacesApart is an agent of each harness, without isolation, on an
 // account whose owner uses every one of them, with logins, settings, hooks and

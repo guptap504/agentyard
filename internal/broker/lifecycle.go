@@ -128,6 +128,14 @@ func (b *Broker) finishStop(addr, vm, session string) error {
 	if !host { // an unisolated agent has no VM to stop
 		ran, err = b.stopVM(a.spec, vm)
 	}
+	if a != nil {
+		if was, lerr := b.stopLeft(a, a.spec); lerr != nil {
+			errs = append(errs, lerr)
+			parts = append(parts, "couldn't stop the sandbox it ran in: "+lerr.Error())
+		} else if was != "" {
+			parts = append(parts, "stopped "+was)
+		}
+	}
 	switch {
 	case host:
 	case err != nil:
@@ -363,6 +371,10 @@ func (b *Broker) keepVM(a *agent, vm string, restartVM bool) (keep bool, why str
 	if err != nil {
 		return false, "its spec doesn't resolve (" + err.Error() + ")"
 	}
+	was, werr := a.spec.IsolationOn(b.planEnv())
+	if iso, err := s.IsolationOn(b.planEnv()); err == nil && werr == nil && iso != was {
+		return false, "its settings ask for another isolation now" // whose plan has no labels to compare, or another driver's
+	}
 	has := spec.HasConversation(s.StateDir(b.cfg.Dir), s.Workdir())
 	p, err := spec.PlanSpawn(s, b.planEnvWith(func(e *spec.Env) { e.HasConversation = has; e.GitObjects = b.gitObjectsOf(a) }))
 	if err != nil {
@@ -383,6 +395,49 @@ func (b *Broker) stopVM(s *spec.Spec, name string) (ran bool, err error) {
 		return false, err
 	}
 	return true, vm.Stop(b.ctx, name)
+}
+
+// stopLeft stops the sandbox a's last start ran in when s, its spec by now
+// (after a daemon restart there's no other), asks for another kind, whose
+// driver doesn't know of it, and says what it stopped ("" if nothing).
+// Called without the lock.
+func (b *Broker) stopLeft(a *agent, s *spec.Spec) (what string, err error) {
+	b.mu.Lock()
+	was := a.ranIn
+	if was == "" && a.createdAs != "" {
+		was = spec.IsolationVM // the record of an agentyard that only kept its label
+	}
+	b.mu.Unlock()
+	if was == "" || s == nil {
+		return "", nil
+	}
+	if now, err := s.IsolationOn(b.planEnv()); err == nil && now == was {
+		return "", nil // its own driver sees to it
+	}
+	var vmd driver.VM
+	switch was {
+	case spec.IsolationVM:
+		vmd, what = b.cfg.VM, "the VM "
+	case spec.IsolationContainer:
+		vmd, what = b.cfg.Container, "the dev container "
+	case spec.IsolationGVisor:
+		vmd, what = b.cfg.GVisor, "the gVisor sandbox "
+	}
+	if vmd == nil {
+		return "", nil
+	}
+	name := vmName(s)
+	m, err := vmd.Machine(b.ctx, name)
+	if err != nil {
+		return "", fmt.Errorf("%s%s: %w", what, name, err)
+	}
+	if !m.Exists || !m.Running || b.foreignVM(m) != nil {
+		return "", nil
+	}
+	if err := vmd.Stop(b.ctx, name); err != nil {
+		return "", fmt.Errorf("%s%s: %w", what, name, err)
+	}
+	return what + name + ", which its settings don't use any more", nil
 }
 
 // userStopped records that a person stopped the agent: agentyard stop, its

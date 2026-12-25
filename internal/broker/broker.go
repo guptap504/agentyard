@@ -170,10 +170,11 @@ type Config struct {
 
 // Broker is one host's daemon core.
 type Broker struct {
-	cfg Config
-	clk clock.Clock
-	ctx context.Context             // ends at Close; driver calls use it
-	cur atomic.Pointer[config.Mesh] // the current mesh (SetMesh)
+	cfg  Config
+	clk  clock.Clock
+	ctx  context.Context             // ends at Close; driver calls use it
+	cur  atomic.Pointer[config.Mesh] // the current mesh (SetMesh)
+	hush time.Duration               // helloWait, but in a test
 
 	mu         sync.Mutex
 	cancel     context.CancelFunc
@@ -242,7 +243,7 @@ func New(cfg Config) (*Broker, error) {
 		agents: map[string]*agent{}, byBlock: map[string]*agent{}, tasks: map[string]*Task{},
 		traces: map[string]int{}, live: map[string]registry.Live{}, subs: map[int]func(string, registry.Live){},
 		saved: map[string]string{}, savedTasks: map[string]taskRecord{}, specErrs: map[string]string{}, pausedTraces: map[string]bool{},
-		asks: map[string]int{}, preOK: map[string][]string{},
+		hush: helloWait, asks: map[string]int{}, preOK: map[string][]string{},
 	}
 	if b.cfg.Resolve == nil {
 		b.cfg.Resolve = func(addr string) (*spec.Spec, error) { return spec.Resolve(b.mesh(), addr) }

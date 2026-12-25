@@ -20,8 +20,6 @@ import (
 // An agent that opens connections and says nothing holds only so many of the
 // daemon's file descriptors, and not for long.
 func TestIdleConnections(t *testing.T) {
-	defer func(d time.Duration) { helloWait = d }(helloWait)
-	helloWait = 300 * time.Millisecond
 	dir, err := os.MkdirTemp("/tmp", "ay") // a socket's path is short
 	if err != nil {
 		t.Fatal(err)
@@ -34,6 +32,7 @@ func TestIdleConnections(t *testing.T) {
 	}
 	defer ln.Close()
 	h := newHarness(t)
+	h.b.hush = 300 * time.Millisecond
 	go h.b.serveAgent(t.Context(), "frontend", ln)
 	var cs []net.Conn
 	for i := 0; i < maxConns+20; i++ {

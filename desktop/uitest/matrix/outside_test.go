@@ -329,7 +329,7 @@ func (w *world) leftovers(c cell) error {
 		}
 	}
 	if c.Isolation == "gvisor" {
-		if x, err := w.sandbox(c.Name); err != nil || x == "running" {
+		if x, err := w.sandbox(c.Name); err != nil || x.Status == "running" {
 			left = append(left, fmt.Sprintf("its sandbox is %q %v", x, err))
 		}
 	}

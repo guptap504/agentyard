@@ -161,7 +161,7 @@ func TestGVisorSettings(t *testing.T) {
 		return w.again(c, dir, long)
 	}
 	gone := func() error {
-		if x, err := w.sandbox(c.Name); err != nil || x == "running" {
+		if x, err := w.sandbox(c.Name); err != nil || x.Status == "running" {
 			return fmt.Errorf("the gVisor sandbox it had is %q %v", x, err)
 		}
 		return nil
@@ -223,31 +223,36 @@ func (w *world) runsc(args ...string) (string, error) {
 	return out.String(), nil
 }
 
-// sandbox is the state of an agent's gVisor sandbox, "" if it has none.
-func (w *world) sandbox(name string) (string, error) {
+type sandbox struct{ ID, Status string }
+
+// sandbox is an agent's gVisor sandbox as runsc lists it, none if it has none.
+func (w *world) sandbox(name string) (sandbox, error) {
 	out, err := w.runsc("list", "--format=json")
 	if err != nil {
-		return "", err
+		return sandbox{}, err
 	}
-	var all []struct{ ID, Status string }
+	var all []sandbox
 	if err := json.Unmarshal([]byte(out), &all); err != nil {
-		return "", fmt.Errorf("%w: %s", err, tail(out, 300))
+		return sandbox{}, fmt.Errorf("%w: %s", err, tail(out, 300))
 	}
 	for _, x := range all {
 		if strings.Contains(x.ID, "-"+name+"-") {
-			return x.Status, nil
+			return x, nil
 		}
 	}
-	return "", nil
+	return sandbox{}, nil
 }
 
 // inSandbox runs a sh script as root in an agent's gVisor sandbox.
 func (w *world) inSandbox(c cell, script string) (string, error) {
-	boxes, _ := filepath.Glob(w.in("m", "runtime", "gvisor", "sandboxes", "*-"+c.Name+"-*"))
-	if len(boxes) != 1 {
-		return "", fmt.Errorf("%s has %d sandboxes", c.Name, len(boxes))
+	x, err := w.sandbox(c.Name)
+	if err != nil {
+		return "", err
 	}
-	return w.runsc("exec", filepath.Base(boxes[0]), "/bin/sh", "-c", script)
+	if x.Status != "running" {
+		return "", fmt.Errorf("its sandbox %q is %q", x.ID, x.Status)
+	}
+	return w.runsc("exec", x.ID, "/bin/sh", "-c", script)
 }
 
 // sandboxRuns checks that the harness runs in gVisor's kernel, with no

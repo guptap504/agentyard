@@ -136,6 +136,16 @@ func AllStopped(dir string) bool {
 	return err == nil && string(b) == allStopped
 }
 
+// NeverRan says that no daemon has run in dir: there is nothing to stop.
+func NeverRan(dir string) bool {
+	for _, f := range []string{AuditFile(dir), PIDFile(dir)} { // a daemon's first files
+		if _, err := os.Lstat(f); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}
+
 const allStopped = "agentyard down: every agent stopped\n"
 
 // LogFile is where an autostarted daemon logs.

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -69,6 +70,11 @@ func Pull(ctx context.Context, image, arch, dir string, log func(string)) error 
 	rc := mutate.Extract(img)
 	defer rc.Close()
 	n, skipped, err := extract(ctx, tar.NewReader(rc), root)
+	if err == nil {
+		// A layer that couldn't be had ends the archive like any other end;
+		// its error comes after it.
+		_, err = io.Copy(io.Discard, rc)
+	}
 	if err != nil {
 		return fmt.Errorf("unpacking %s: %w", image, err)
 	}
@@ -111,6 +117,7 @@ func extract(ctx context.Context, tr *tar.Reader, root *os.Root) (n, skipped int
 	type dirMode struct {
 		p string
 		m fs.FileMode
+		t time.Time
 	}
 	var dirs []dirMode
 	for {
@@ -149,7 +156,7 @@ func extract(ctx context.Context, tr *tar.Reader, root *os.Root) (n, skipped int
 			if err := root.MkdirAll(p, 0o755); err != nil {
 				return n, skipped, err
 			}
-			dirs = append(dirs, dirMode{p, mode | 0o700}) // stays ours to change and delete
+			dirs = append(dirs, dirMode{p, mode | 0o700, h.ModTime}) // stays ours to change and delete
 		case tar.TypeReg:
 			_ = root.Remove(p)
 			f, err := root.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -164,6 +171,11 @@ func extract(ctx context.Context, tr *tar.Reader, root *os.Root) (n, skipped int
 				return n, skipped, err
 			}
 			if err := root.Chmod(p, mode|0o200); err != nil {
+				return n, skipped, err
+			}
+			// apt asks the mirror for package lists newer than the image's:
+			// as new as this pull, they'd be used however old they are.
+			if err := root.Chtimes(p, h.ModTime, h.ModTime); err != nil {
 				return n, skipped, err
 			}
 		case tar.TypeSymlink:
@@ -183,6 +195,7 @@ func extract(ctx context.Context, tr *tar.Reader, root *os.Root) (n, skipped int
 		n++
 	}
 	for _, dir := range slices.Backward(dirs) {
+		_ = root.Chtimes(dir.p, dir.t, dir.t)
 		_ = root.Chmod(dir.p, dir.m)
 	}
 	return n, skipped, nil

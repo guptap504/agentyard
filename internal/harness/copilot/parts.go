@@ -398,7 +398,8 @@ func (Adapter) Status() harness.Status {
 	return harness.Status{
 		OSCApp:        Name,
 		ReadyByStatus: true,
-		BlocksAlone:   true, // its offer of another model after a 429 fires no event; its status says blocked
+		QueuesFor:     20 * time.Second, // for the account's managed policy; 1.0.129 gives up on GitHub after 12 s
+		BlocksAlone:   true,             // its offer of another model after a 429 fires no event; its status says blocked
 		Process:       "copilot",
 		Text: harness.StatusText{
 			WaitingFor:      "its first status",

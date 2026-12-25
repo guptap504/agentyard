@@ -272,7 +272,7 @@ func (w *world) asksAs(c cell) (string, error) {
 // port serves a word on a port in the agent's VM and asks for it here.
 func (w *world) port(c cell, host, guest int, open bool) error {
 	if open {
-		if _, err := w.inVM(c, fmt.Sprintf(`cd /tmp && echo from-the-vm > word && (command -v python3 >/dev/null && (setsid python3 -m http.server %[1]d >/dev/null 2>&1 &) || (setsid perl -MIO::Socket::INET -e '$s=IO::Socket::INET->new(LocalPort=>%[1]d,Listen=>5,ReuseAddr=>1) or die $!; while($c=$s->accept){my $x=<$c>; print $c "HTTP/1.0 200 OK\r\n\r\nfrom-the-vm\n"; close $c}' >/dev/null 2>&1 &)); sleep 1`, guest)); err != nil {
+		if _, err := w.inBox(c, fmt.Sprintf(`cd /tmp && echo from-the-vm > word && (command -v python3 >/dev/null && (setsid python3 -m http.server %[1]d >/dev/null 2>&1 &) || (setsid perl -MIO::Socket::INET -e '$s=IO::Socket::INET->new(LocalPort=>%[1]d,Listen=>5,ReuseAddr=>1) or die $!; while($c=$s->accept){my $x=<$c>; print $c "HTTP/1.0 200 OK\r\n\r\nfrom-the-vm\n"; close $c}' >/dev/null 2>&1 &)); sleep 1`, guest)); err != nil {
 			return err
 		}
 	}

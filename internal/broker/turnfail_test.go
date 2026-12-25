@@ -97,6 +97,43 @@ projects:
 	}
 }
 
+// Copilot takes a prompt while it still waits for its account's policy, and
+// submits it only then (up to 12 s, where GitHub doesn't answer): the task
+// isn't lost meanwhile, and isn't typed a second time. Later on, one that
+// isn't confirmed is typed again after a few seconds, as anywhere.
+func TestCopilotKeepsAPromptWhileItLoads(t *testing.T) {
+	h := newHarness(t, withMesh(`
+projects:
+  frontend: { path: $ROOT/frontend }
+  backend: { path: $ROOT/backend, harness: copilot }
+peers:
+  frontend: [backend]
+`))
+	h.up("frontend")
+	if err := h.b.Up("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(time.Second)
+	ls := h.rex.Launches()
+	block := ls[len(ls)-1].Block.ID
+	h.rex.StatusOf(block, "copilot", "idle", "", "")
+	typed := func() (n int) {
+		for _, w := range h.rex.Writes(block) {
+			n += strings.Count(w, "do it")
+		}
+		return
+	}
+	sendNoWait(h, "frontend", "backend", "do it")
+	h.advance(14 * time.Second)
+	if n := typed(); n != 1 {
+		t.Fatalf("typed %d times while Copilot loads, want once", n)
+	}
+	h.advance(15 * time.Second)
+	if n := typed(); n != 2 {
+		t.Errorf("never confirmed: typed %d times, want a second try", n)
+	}
+}
+
 // A harness that goes on by itself after an error keeps its task.
 func TestRetriedTurnKeepsItsTask(t *testing.T) {
 	h := newHarness(t)

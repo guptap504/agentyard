@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/testpath"
 )
@@ -63,6 +64,29 @@ func TestExtractStaysInTheRootfs(t *testing.T) {
 		_, _, _ = extract(context.Background(), tarOf(t, evil, map[string]string{"esc/pwned": "x", "up/pwned": "x", "../outside/pwned": "x"}), root)
 		if _, err := os.Stat(filepath.Join(outside, "pwned")); err == nil {
 			t.Fatalf("%v wrote outside the rootfs", evil)
+		}
+	}
+}
+
+// Files and folders keep their times: apt compares the image's package lists
+// with the mirror's by them, and took an image's stale ones for new.
+func TestExtractKeepsTimes(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	at := time.Date(2026, 12, 17, 20, 14, 57, 0, time.UTC)
+	if _, _, err := extract(context.Background(), tarOf(t, []tar.Header{
+		{Name: "lists/", Typeflag: tar.TypeDir, Mode: 0o755, ModTime: at},
+		{Name: "lists/InRelease", Typeflag: tar.TypeReg, Mode: 0o444, ModTime: at},
+	}, map[string]string{"lists/InRelease": "Suite: trixie\n"}), root); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"lists", "lists/InRelease"} {
+		if fi, err := os.Stat(filepath.Join(dir, p)); err != nil || !fi.ModTime().Equal(at) {
+			t.Errorf("%s: %v %v, want %v", p, fi.ModTime(), err, at)
 		}
 	}
 }

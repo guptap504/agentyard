@@ -50,11 +50,15 @@ func (c *conn) Read([]byte) (int, error) {
 	return 0, os.ErrClosed
 }
 
-// Write types p into the window. While none shows, keys go nowhere: typed
-// blind, they would come later, into who knows what.
+// Write types p into the window. While it has gone off, keys go nowhere: typed
+// blind, they would come later, into who knows what. Those from before it first
+// shows are kept for it (early).
 func (c *conn) Write(p []byte) (int, error) {
 	c.t.mu.Lock()
 	in := c.t.in
+	if c.t.early.take(p, in != nil) {
+		in = nil
+	}
 	c.t.mu.Unlock()
 	if in != nil {
 		in(p)
@@ -172,6 +176,7 @@ func (t *Terminal) attach(ctx context.Context) (rexattach.Result, error) {
 	defer inR.Close()
 	t.mu.Lock()
 	t.attachedOK = false
+	t.early.goesTo(tg)
 	shown, theme := t.shown, t.theme
 	select { // what the attach starts with
 	case <-t.own:
@@ -188,6 +193,9 @@ func (t *Terminal) attach(ctx context.Context) (rexattach.Result, error) {
 		t.attachedOK = true
 		if first {
 			t.in = func(b []byte) { inW.Write(b) }
+			if t.early.ready() {
+				crash.Go(func() { t.typeEarly(inW) })
+			}
 		}
 		t.mu.Unlock()
 		if first {

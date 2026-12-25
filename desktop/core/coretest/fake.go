@@ -950,6 +950,10 @@ func (f *Fake) Peer(a, b string, oneWay bool) error {
 	})
 }
 
+func (f *Fake) AllowLinks(ctx context.Context, host, self string, links [][2]string) error {
+	return f.do(ctx, "AllowLinks", fmt.Sprint(host, " ", self, " ", links), func(*Mesh) error { return nil })
+}
+
 func (f *Fake) Unpeer(a, b string, oneWay bool) error {
 	return f.do(context.Background(), "Unpeer", a+" "+b, func(m *Mesh) error {
 		p := maps.Clone(m.Snap.Peers)
@@ -1172,7 +1176,9 @@ func (f *Fake) Windows(ctx context.Context, t cli.Target) ([]ui.Window, error) {
 	return slices.Clone(f.Mesh.Windows[t.Session]), nil
 }
 
-func (f *Fake) Reach(ctx context.Context, t cli.Target) (cli.Target, error) { return t, nil }
+func (f *Fake) Reach(ctx context.Context, t cli.Target) (cli.Target, error) {
+	return t, f.do(ctx, "Reach", t.Session, func(*Mesh) error { return nil })
+}
 
 func (f *Fake) CloseWindow(ctx context.Context, t cli.Target, window string) error {
 	return f.do(ctx, "CloseWindow", t.Session+" "+window, func(m *Mesh) error {

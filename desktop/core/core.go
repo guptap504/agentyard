@@ -91,10 +91,12 @@ type Core struct {
 	every timing
 	awake awake
 
-	refreshing sync.Mutex // one read of the mesh at a time, so events keep their order
+	refreshing sync.Mutex      // one read of the mesh at a time, so events keep their order
+	linkUp     map[string]bool // by host, as last read; guarded by refreshing
 
 	mu      sync.Mutex
 	targets map[string]cli.Target // open agents' sessions, by agent
+	looking map[string]bool       // the hosts whose terminals' way is looked at (lookAtWays)
 	plans   map[string]ui.AddPlan
 	marked  map[[2]string]bool // the files (agent, path) read with a byte order mark
 	snap    Snapshot
@@ -141,7 +143,7 @@ func New(o Options) *Core {
 	}
 	c := &Core{
 		opts: o, b: o.Backend, gui: o.Sessions, sys: o.System, ctx: ctx, cancel: cancel,
-		targets: map[string]cli.Target{}, plans: map[string]ui.AddPlan{},
+		targets: map[string]cli.Target{}, looking: map[string]bool{}, linkUp: map[string]bool{}, plans: map[string]ui.AddPlan{},
 		states: map[string]state.State{}, unseen: map[string]bool{}, held: map[string]bool{},
 		wake: make(chan struct{}, 1), retry: make(chan struct{}, 1), started: make(chan struct{}),
 	}

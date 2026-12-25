@@ -137,7 +137,8 @@ const lostFor = 700 * time.Millisecond
 
 // connection says that nothing shows yet, which takes a while on another
 // machine, or that what shows is old: the terminal lost its window and tries
-// again by itself, or the window is over. What's typed then goes nowhere.
+// again by itself, or the window is over. What's typed then goes nowhere, but
+// for text in the first seconds, which waits for the window.
 func (v *view) connection(t *app.Term) {
 	c, lost, slow := ui.Current(), ui.NewSignal(false), ui.NewSignal(false)
 	cancel := func() {}

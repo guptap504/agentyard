@@ -153,6 +153,7 @@ type Terminal struct {
 	holdQuiet  *time.Timer
 	closed     bool
 	attachedOK bool // this attach showed its screen
+	early      early
 }
 
 type gridSize struct{ cols, rows, cellW, cellH int }

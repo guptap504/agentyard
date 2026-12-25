@@ -144,7 +144,9 @@ func TestRemoteEdges(t *testing.T) {
 		for _, does := range []string{"Open ", "Start "} {
 			if w.has(button(does + c.Name)) {
 				said += " | its page: " + w.said()
-				if err := w.click(button(does + c.Name)); err != nil {
+				// Gone by now, the app has opened it itself, as it does once
+				// the link is back.
+				if err := w.click(button(does + c.Name)); err != nil && w.has(button(does+c.Name)) {
 					return said, err
 				}
 				break

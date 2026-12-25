@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/rexattach"
@@ -325,6 +327,38 @@ func (c *Core) Attach(agent, window string) (Attach, error) {
 		}, 0)
 	}
 	return a, nil
+}
+
+// lookAtWays sees to the terminals on a machine whose link went down or came
+// back. They have a connection of their own, whose ssh takes up to a minute
+// to notice that the network under it is gone: till then a window looks live
+// and swallows what's typed. One that doesn't answer is made again.
+func (c *Core) lookAtWays(links []control.LinkInfo) {
+	for _, l := range links {
+		was, known := c.linkUp[l.Host]
+		c.linkUp[l.Host] = l.Up
+		if !known || was == l.Up {
+			continue
+		}
+		c.mu.Lock()
+		if !c.looking[l.Host] {
+			for agent, t := range c.targets {
+				if strings.HasSuffix(agent, "@"+l.Host) {
+					c.looking[l.Host] = true
+					crash.Go(func() {
+						ctx, cancel := c.call(20 * time.Second)
+						defer cancel()
+						_, _ = c.gui.Reach(ctx, t) // its terminals say how it goes
+						c.mu.Lock()
+						defer c.mu.Unlock()
+						delete(c.looking, l.Host)
+					})
+					break
+				}
+			}
+		}
+		c.mu.Unlock()
+	}
 }
 
 func (c *Core) target(agent string) (cli.Target, error) {

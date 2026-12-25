@@ -130,6 +130,10 @@ type Backend interface {
 	SaveSettings(agent string, s Settings) error
 	Peer(a, b string, oneWay bool) error
 	Unpeer(a, b string, oneWay bool) error
+	// AllowLinks writes in host's mesh.yaml that it allows links, each from
+	// an address here to another: a task between two machines needs both
+	// to. self is this machine's name there.
+	AllowLinks(ctx context.Context, host, self string, links [][2]string) error
 	// Remove stops an agent, closes its terminals and takes it out of the
 	// mesh; purge also deletes its sandbox and saved state, never its
 	// folder. Removal says what that is, before it.

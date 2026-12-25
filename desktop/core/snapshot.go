@@ -122,6 +122,7 @@ func (c *Core) refresh(force bool) Snapshot {
 	}
 	snap, events, changed := c.took(snap, raw, force)
 	c.agentsWorking(snap)
+	c.lookAtWays(raw.Links)
 	if changed {
 		c.emit(SnapshotChanged{snap})
 	}

@@ -107,6 +107,7 @@ func TestKeyboardToToasts(t *testing.T) {
 	r := rig(t, 1280, 800, nil)
 	r.Go("web")
 	r.Settle()
+	r.Advance(time.Second) // its note that it connects is there
 	here := keyboard(r)
 	did := ""
 	for _, x := range []string{"one", "two"} {

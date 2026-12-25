@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/cli"
 	"github.com/guptap504/agentyard/internal/detect"
@@ -184,6 +185,15 @@ func (c *Core) Peer(a, b string, oneWay bool) error {
 func (c *Core) Unpeer(a, b string, oneWay bool) error {
 	defer c.forceRefresh()
 	return c.b.Unpeer(a, b, oneWay)
+}
+
+// AllowLinks has another machine allow links between its agents and this
+// one's, which it knows as self.
+func (c *Core) AllowLinks(host, self string, links [][2]string) error {
+	defer c.forceRefresh()
+	ctx, cancel := c.call(time.Minute)
+	defer cancel()
+	return c.b.AllowLinks(ctx, host, self, links)
 }
 
 // ---- machines

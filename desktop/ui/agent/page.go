@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -339,30 +340,56 @@ func (v *view) steps(all func() []progress.Event, live func() bool) {
 					}
 				})
 				if l.bar {
-					ui.Row().Style(kit.Wide, s.PaddingLeft(20)).Children(func() { kit.Progress(l.Msg, func() float64 { return -1 }) })
+					ui.Row().Style(kit.Wide, s.PaddingLeft(20)).Children(func() { kit.Progress(plain(l.Event), func() float64 { return -1 }) })
 				}
 			})
 		})
 	})
 }
 
-// plain says a template's build step in words for the user: the command it
-// runs is what the log has.
+// plain says a start's step in words for the user: hashes, layers and the
+// commands it runs are what the log has.
 func plain(e progress.Event) string {
-	if e.Step != progress.StepTemplateStep {
-		return e.Msg
-	}
 	msg := e.Msg
-	for _, w := range [][2]string{
-		{"machine create", "make a microVM"}, {"machine start (runs init)", "install the agent and its tools"}, {"machine stop", "stop it"},
-		{"machine update", "write its settings"}, {"pack create", "save it for every later start"}, {"machine delete", "clean up"},
-	} {
-		if at, ok := strings.CutSuffix(msg, w[0]); ok {
-			return at + w[1]
+	switch e.Step {
+	case progress.StepSpec:
+		msg = theHash.ReplaceAllString(msg, "")
+	case progress.StepTemplate:
+		for _, w := range templateWords {
+			msg = w.re.ReplaceAllString(msg, w.to)
+		}
+	case progress.StepTemplateStep:
+		msg = strings.TrimPrefix(msg, "layer ")
+		for _, w := range [][2]string{
+			{"machine create", "make a microVM"}, {"machine start (runs init)", "install the agent and its tools"}, {"machine stop", "stop it"},
+			{"machine update", "write its settings"}, {"pack create", "save it for every later start"}, {"machine delete", "clean up"},
+		} {
+			if at, ok := strings.CutSuffix(msg, w[0]); ok {
+				return at + w[1]
+			}
 		}
 	}
 	return msg
 }
+
+var (
+	theHash       = regexp.MustCompile(`, template [0-9a-f]{12}$`)
+	templateWords = []struct {
+		re *regexp.Regexp
+		to string
+	}{
+		{regexp.MustCompile(`^building template [0-9a-f]{12}: it isn't there yet`), "making its sandbox"},
+		{regexp.MustCompile(`^template [0-9a-f]{12} is cached; filling `), "installing "},
+		{regexp.MustCompile(`^filling layer (.*) \([^ ]*\) from `), "$1 comes from "},
+		{regexp.MustCompile(`^built template [0-9a-f]{12}`), "its sandbox is made"},
+		{regexp.MustCompile(`^filled `), "installed "},
+		{regexp.MustCompile(`^template [0-9a-f]{12} is cached`), "its sandbox is ready"},
+		{regexp.MustCompile(`^no template: `), ""},
+		{regexp.MustCompile(`^waiting for another build of template [0-9a-f]{12} to finish`), "another agent's start makes the same sandbox: waiting for it"},
+		{regexp.MustCompile(`^another build made template [0-9a-f]{12} meanwhile`), "another agent's start made it meanwhile"},
+		{regexp.MustCompile(`^waiting for another fill of layer (.*) to finish`), "another agent's start installs $1: waiting for it"},
+	}
+)
 
 // clock counts how long the step under way takes.
 func (v *view) clock(e progress.Event) {

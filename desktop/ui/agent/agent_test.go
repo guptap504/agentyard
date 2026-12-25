@@ -114,6 +114,31 @@ func TestStartingShowsABuild(t *testing.T) {
 	r.Shots("page-building")
 }
 
+// A start's steps have no hashes and layers in them: those are for the log.
+func TestStepsInPlainWords(t *testing.T) {
+	r := uitest.New(t)
+	release := r.Daemon.Hold("Open")
+	defer release()
+	r.Daemon.SetState("billing", state.Building, "")
+	r.Refresh()
+	for _, e := range []progress.Event{
+		{Step: progress.StepSpec, Status: progress.OK, Msg: "codex, model gpt-5.5, permissions skip, template 125317d7b5f0"},
+		{Step: progress.StepTemplate, Status: progress.Start, Msg: "template 125317d7b5f0 is cached; filling Codex CLI 0.179.0 (once each: seconds plus the download)"},
+		{Step: progress.StepTemplate, Status: progress.Info, Msg: "filling layer Codex CLI 0.179.0 (codex-0.179.0-amd64-b032a329) from github.com, objects.githubusercontent.com"},
+		{Step: progress.StepTemplateStep, Status: progress.Start, Msg: "layer codex 3/4 install Codex CLI 0.179.0"},
+	} {
+		e.Agent, e.Op, e.Time = "billing", progress.OpUp, time.Now()
+		r.Daemon.Push(e)
+	}
+	r.App.ShowAgent("billing")
+	until(r, "codex 3/4 install Codex CLI 0.179.0")
+	r.Has("codex, model gpt-5.5, permissions skip", "installing Codex CLI 0.179.0 (once each: seconds plus the download)",
+		"Codex CLI 0.179.0 comes from github.com, objects.githubusercontent.com")
+	r.Hasnt("125317d7b5f0")
+	r.Hasnt("layer")
+	r.Shots("page-installing")
+}
+
 func TestUnreachableHost(t *testing.T) {
 	r := uitest.New(t)
 	r.Daemon.Update(func(m *coretest.Mesh) {

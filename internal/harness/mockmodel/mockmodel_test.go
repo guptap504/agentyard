@@ -262,3 +262,21 @@ func TestTurnHelpers(t *testing.T) {
 		t.Fatalf("words %q", got)
 	}
 }
+
+// Claude Code drops a tool call, and its result, whose id is in its
+// conversation already: one that it continues with another server than the one
+// that began it.
+func TestIDsAreOneServersOwn(t *testing.T) {
+	seen := map[string]bool{}
+	for range 3 {
+		s := New(Script{})
+		for range 3 {
+			id := s.id("toolu")
+			if seen[id] || len(id) > 64 {
+				t.Errorf("id %s", id)
+			}
+			seen[id] = true
+		}
+		s.Close()
+	}
+}

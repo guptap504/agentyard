@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/daemon"
 	"github.com/guptap504/agentyard/internal/link"
 )
@@ -32,6 +33,9 @@ func runLink(ctx context.Context, args []string, env Env) (int, error) {
 	var start func(context.Context) error
 	if *autostart && env.StartDaemon != nil {
 		start = func(ctx context.Context) error {
+			if s, err := config.ReadSpace(dir); err == nil && s.Leaving {
+				return config.ErrLeaving
+			}
 			if daemon.WasStopped(dir) {
 				return errors.New("agentyard was stopped on that machine (agentyard down, or Stop in its app): agentyard daemon restart there, or opening its app, starts it")
 			}

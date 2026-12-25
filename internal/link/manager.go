@@ -1,6 +1,7 @@
 package link
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -67,6 +68,7 @@ type Local interface {
 // Options configure a Manager. Zero durations take the defaults.
 type Options struct {
 	Self  func() string        // this host's name in the mesh (self:)
+	ID    func() string        // this computer's id (config.ID); nil or "": not said
 	Hosts func() []config.Host // hosts: as mesh.yaml says now
 	Store *Store
 	Local Local
@@ -106,6 +108,9 @@ func (o *Options) defaults() {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
+	if o.ID == nil {
+		o.ID = func() string { return "" }
+	}
 	if o.Self == nil {
 		o.Self = func() string { return "host" }
 	}
@@ -143,6 +148,7 @@ type peer struct {
 	since    time.Time // when cur came up (or the link last went down)
 	hostID   string
 	inc      string
+	computer string // its id, from the last hello it said one in
 	lastErr  string
 	errAt    time.Time
 	sessions int
@@ -225,7 +231,8 @@ func (m *Manager) sync(ctx context.Context) {
 	}
 	for name, p := range m.peers {
 		h, ok := want[name]
-		if ok && h.URL == p.cfg.URL && slices.Equal(h.SSHArgs, p.cfg.SSHArgs) && h.Agentyard == p.cfg.Agentyard && h.Home == p.cfg.Home && h.NoAutostart == p.cfg.NoAutostart {
+		if ok && h.URL == p.cfg.URL && slices.Equal(h.SSHArgs, p.cfg.SSHArgs) && h.Agentyard == p.cfg.Agentyard && h.Home == p.cfg.Home && h.NoAutostart == p.cfg.NoAutostart && h.As == p.cfg.As {
+			p.cfg = h
 			continue
 		}
 		if p.stop != nil {
@@ -388,7 +395,7 @@ func (m *Manager) dialOnce(ctx context.Context, p *peer) (time.Duration, error) 
 		}
 		m.handle(s, msg)
 	})
-	hello := Hello{Proto: Proto, MinProto: MinProto, HostID: m.hostID, Incarnation: m.incarnation, Name: m.o.Self(), As: p.name, Build: m.o.Build}
+	hello := Hello{Proto: Proto, MinProto: MinProto, HostID: m.hostID, Incarnation: m.incarnation, Name: cmp.Or(cfg.As, m.o.Self()), As: p.name, Computer: m.o.ID(), Build: m.o.Build}
 	res := make(chan error, 1)
 	s.callAsync(MethodHello, hello, func(msg *wire.Message, err error) {
 		if err != nil {
@@ -544,7 +551,11 @@ func (m *Manager) onHello(s *session, msg *wire.Message) {
 		refuse(CodeRefused, "that's this agentyard home: a host can't link to itself")
 		return
 	}
-	p := m.peer(h.Name)
+	p, other := m.dialer(h)
+	if other {
+		refuse(CodeRefused, "%s knows another computer as %q: add this machine again (Machines, or agentyard host add) and it gives yours a name of its own", self, h.Name)
+		return
+	}
 	if p == nil {
 		refuse(CodeUnknownHost, "%s has no host named %q in its mesh.yaml: add `%s: {}` under hosts: there (or set self: on the dialing host to the name %s knows it by)", self, h.Name, h.Name, self)
 		return
@@ -559,8 +570,37 @@ func (m *Manager) onHello(s *session, msg *wire.Message) {
 		why := fmt.Errorf("superseded by a newer session with %s", p.name)
 		old.replaced.Store(&why)
 	}
+	if h.Computer != "" {
+		m.mu.Lock()
+		p.computer = h.Computer
+		m.mu.Unlock()
+	}
 	s.respond(msg.ID, HelloResult{Proto: Proto, HostID: m.hostID, Incarnation: m.incarnation, Name: self, Superseded: superseded, Build: m.o.Build})
 	m.register(p, s, h.HostID, h.Incarnation, h.Name, h.Build)
+}
+
+// dialer is the host a hello is from: by its computer's id, else by its
+// name. other: that name is another computer's here, one with another id or
+// one that's linked now. (By name alone the two would throw each other's
+// links out in turns: the newest hello wins.)
+func (m *Manager) dialer(h Hello) (p *peer, other bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if h.Computer != "" {
+		for _, p := range m.peers {
+			if p.cfg.ID == h.Computer {
+				return p, false
+			}
+		}
+	}
+	p = m.peers[h.Name]
+	if p == nil || h.Computer == "" {
+		return p, false
+	}
+	if p.cfg.ID != "" {
+		return p, true
+	}
+	return p, p.cur != nil && p.computer != "" && p.computer != h.Computer
 }
 
 // register makes s the host's current session (the newest hello wins),

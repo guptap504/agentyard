@@ -16,6 +16,18 @@ import (
 // cmd.exe (or PowerShell, if that's its default shell) on Windows, where
 // every step is a PowerShell script, encoded, so no shell quotes it.
 type remoteOS interface {
+	// home is agentyard's home there, as hosts.<name>.home has it.
+	home() string
+	// in is the same machine with dir, a folder of the account's home, as
+	// agentyard's home there.
+	in(dir string) remoteOS
+	// look says what agentyard's home there is: "none", "there" (with its
+	// program and its space's file), "rest" (without) or "link" (something
+	// else has its name).
+	look() string
+	// wipe deletes agentyard's home there, a space whose own removal is
+	// done (space remove), and never through a link.
+	wipe() string
 	// bin is where agentyard goes there, and guest where its Linux build
 	// for agents' VMs goes ("" when bin is that build already).
 	bin() string
@@ -40,17 +52,32 @@ type remoteOS interface {
 	agentyard(args ...string) string
 }
 
-// unixRemote is a Linux or macOS machine: ~/.agentyard/bin/agentyard. A
+// unixRemote is a Linux or macOS machine: agentyard is ~/<dir>/bin/agentyard. A
 // Linux one's is its agents' guest build too; a Mac's daemon needs that
 // beside it (linux-<arch>/agentyard) and doesn't start without.
-type unixRemote struct{ mac string } // a Mac's GOARCH
+type unixRemote struct {
+	mac string // a Mac's GOARCH
+	dir string // ".agentyard", or a space's (config.SpaceName)
+}
 
-func (unixRemote) bin() string { return remoteBin }
+func (u unixRemote) home() string           { return "~/" + u.dir }
+func (u unixRemote) in(dir string) remoteOS { u.dir = dir; return u }
+func (u unixRemote) bin() string            { return u.home() + "/bin/agentyard" }
+
+// sh runs a script that has no single quotes in it, whatever shell the
+// account has.
+func (unixRemote) sh(script string) string { return "sh -c '" + script + "'" }
+func (u unixRemote) look() string {
+	return u.sh(`d="$HOME/` + u.dir + `"; if [ -L "$d" ]; then echo link; elif [ ! -e "$d" ]; then echo none; elif [ ! -d "$d" ]; then echo link; elif [ -f "$d/space.json" ] && [ -x "$d/bin/agentyard" ]; then echo there; else echo rest; fi`)
+}
+func (u unixRemote) wipe() string {
+	return u.sh(`d="$HOME/` + u.dir + `"; if [ -L "$d" ]; then echo "it is a link" >&2; exit 4; fi; [ -d "$d" ] || exit 0; chmod -R u+w "$d" 2>/dev/null; rm -rf "$d"; [ ! -e "$d" ]`)
+}
 func (u unixRemote) guest() string {
 	if u.mac == "" {
 		return ""
 	}
-	return "~/.agentyard/bin/linux-" + u.mac + "/agentyard"
+	return u.home() + "/bin/linux-" + u.mac + "/agentyard"
 }
 func (unixRemote) sum(p string) string {
 	return "sha256sum " + p + " 2>/dev/null || shasum -a 256 " + p + " 2>/dev/null"
@@ -68,27 +95,50 @@ func (unixRemote) write(p, sum string) string {
 }
 func (unixRemote) upload(string) string     { return "" }
 func (unixRemote) mkdir(string) string      { return "true" }
-func (unixRemote) cat(rel string) string    { return "cat ~/.agentyard/" + rel }
+func (u unixRemote) cat(rel string) string  { return "cat " + u.home() + "/" + rel }
 func (unixRemote) exists(rel string) string { return "test -f ~/" + rel }
-func (unixRemote) agentyard(args ...string) string {
-	return remoteBin + " " + strings.Join(args, " ")
+func (u unixRemote) agentyard(args ...string) string {
+	return u.bin() + " " + strings.Join(args, " ")
 }
 
-// winRemote is a Windows machine whose home folder is home (C:\Users\me):
-// %USERPROFILE%\.agentyard\bin\agentyard.exe, with the Linux build its
+// winRemote is a Windows machine whose home folder is user (C:\Users\me):
+// %USERPROFILE%\<dir>\bin\agentyard.exe, with the Linux build its
 // agents' VMs run beside it (linux-<arch>\agentyard, where the daemon
 // looks).
-type winRemote struct{ home, arch string }
+type winRemote struct{ user, arch, dir string }
 
-func (w winRemote) bin() string { return w.home + `\.agentyard\bin\agentyard.exe` }
+func (w winRemote) home() string           { return w.user + `\` + w.dir }
+func (w winRemote) in(dir string) remoteOS { w.dir = dir; return w }
+func (w winRemote) bin() string            { return w.home() + `\bin\agentyard.exe` }
 func (w winRemote) guest() string {
-	return w.home + `\.agentyard\bin\linux-` + w.arch + `\agentyard`
+	return w.home() + `\bin\linux-` + w.arch + `\agentyard`
+}
+
+// winLook sets $d to the folder and $i to it as it is, not where it leads.
+func (w winRemote) winLook() string {
+	return `$ErrorActionPreference='Stop'; $d = ` + psString(w.home()) + `
+$i = Get-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue
+$link = $i -and (($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $i.PSIsContainer)
+`
+}
+func (w winRemote) look() string {
+	return powershell(w.winLook() + `if ($link) { 'link' } elseif (-not $i) { 'none' } elseif ((Test-Path -LiteralPath "$d\space.json") -and (Test-Path -LiteralPath "$d\bin\agentyard.exe")) { 'there' } else { 'rest' }`)
+}
+func (w winRemote) wipe() string {
+	// Its programs may take a moment to let go of their files. Little is
+	// left by now, and Delete goes through no junction.
+	return powershell(w.winLook() + `if ($link) { [Console]::Error.WriteLine('it is a link'); exit 4 }
+for ($n = 0; $n -lt 40 -and (Test-Path -LiteralPath $d); $n++) {
+  if ($n) { Start-Sleep -Milliseconds 250 }
+  try { [IO.Directory]::Delete($d, $true) } catch { }
+}
+if (Test-Path -LiteralPath $d) { [Console]::Error.WriteLine('some of its files are in use'); exit 5 }`)
 }
 func (winRemote) sum(p string) string {
 	return powershell(`$ErrorActionPreference='Stop'; (Get-FileHash -Algorithm SHA256 -LiteralPath ` + psString(p) + `).Hash.ToLower()`)
 }
 func (w winRemote) upload(p string) string {
-	rel := strings.TrimPrefix(p, w.home+`\`)
+	rel := strings.TrimPrefix(p, w.user+`\`)
 	return strings.ReplaceAll(rel, `\`, "/") + ".new"
 }
 func (winRemote) mkdir(p string) string {
@@ -106,10 +156,10 @@ Rename-Item -LiteralPath "$p.new" -NewName (Split-Path $p -Leaf)
 (Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash.ToLower()`)
 }
 func (w winRemote) cat(rel string) string {
-	return powershell(`$ErrorActionPreference='Stop'; Get-Content -Raw -LiteralPath ` + psString(w.home+`\.agentyard\`+strings.ReplaceAll(rel, "/", `\`)))
+	return powershell(`$ErrorActionPreference='Stop'; Get-Content -Raw -LiteralPath ` + psString(w.home()+`\`+strings.ReplaceAll(rel, "/", `\`)))
 }
 func (w winRemote) exists(rel string) string {
-	return powershell(`if (-not (Test-Path -LiteralPath ` + psString(w.home+`\`+strings.ReplaceAll(rel, "/", `\`)) + `)) { exit 1 }`)
+	return powershell(`if (-not (Test-Path -LiteralPath ` + psString(w.user+`\`+strings.ReplaceAll(rel, "/", `\`)) + `)) { exit 1 }`)
 }
 func (w winRemote) agentyard(args ...string) string {
 	return link.WindowsWord(w.bin()) + " " + strings.Join(args, " ")

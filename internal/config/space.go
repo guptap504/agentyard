@@ -396,3 +396,47 @@ func (h Host) RemoteSpaceID() string {
 	}
 	return strings.TrimPrefix(p, spacePrefix)
 }
+
+// SpaceSeen is a space on an account, as another agentyard there sees it:
+// whose it is and when it was last in use, never what's in it.
+type SpaceSeen struct {
+	ID    string    `json:"id"`
+	Names []string  `json:"names"` // of the computers that use it
+	Used  time.Time `json:"used"`
+	// Linked: a computer is linked to it now. Leaving: it's being removed.
+	Linked  bool `json:"linked,omitempty"`
+	Leaving bool `json:"leaving,omitempty"`
+}
+
+// SeeSpaces lists the spaces in userHome besides the one in except, the last
+// used first.
+func SeeSpaces(userHome, except string, now time.Time) []SpaceSeen {
+	out := []SpaceSeen{}
+	for _, d := range SpaceDirs(userHome) {
+		s, err := ReadSpace(d)
+		if err != nil || filepath.Base(d) == filepath.Base(except) {
+			continue
+		}
+		at, linked := LastUsed(d, now)
+		out = append(out, SpaceSeen{ID: s.ID, Names: s.Names(), Used: at, Linked: linked, Leaving: s.Leaving})
+	}
+	slices.SortStableFunc(out, func(a, b SpaceSeen) int { return b.Used.Compare(a.Used) })
+	return out
+}
+
+// HasOwnHome reports whether the account has an agentyard of its owner's.
+func HasOwnHome(userHome string) bool {
+	_, err := os.Lstat(filepath.Join(userHome, ".agentyard", "mesh.yaml"))
+	return err == nil
+}
+
+// LeaveSpace takes the computer id out of the space dir is, which stays, and
+// returns the names of those that still use it.
+func LeaveSpace(dir, id string) ([]string, error) {
+	s, err := ReadSpace(dir)
+	if err != nil {
+		return nil, err
+	}
+	s.Computers = slices.DeleteFunc(s.Computers, func(c SpaceComputer) bool { return c.ID == id })
+	return s.Names(), WriteSpace(dir, s)
+}

@@ -285,6 +285,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		err = runSetup(ctx, rest, env)
 	case "host":
 		err = runHost(ctx, rest, env)
+	case "space": // a space's own side of host add and host remove (space.go)
+		err = runSpace(ctx, rest, env)
 	case "service":
 		err = runService(ctx, rest, env)
 	default:

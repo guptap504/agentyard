@@ -31,12 +31,8 @@ const (
 	stepCopy   = "copy"
 	stepMesh   = "mesh"
 	stepDaemon = "daemon"
+	stepSpace  = "space"
 )
-
-// remoteBin is where host add puts agentyard on the other machine: the
-// user's own agentyard home, like VS Code Remote's server, never a system
-// path.
-const remoteBin = "~/.agentyard/bin/agentyard"
 
 // scpRun copies a file here to dst (host:path) with scp's args (tests
 // replace it).
@@ -152,27 +148,26 @@ func lastLine(s string) string {
 
 // runHost is `agentyard host add <name> <ssh-target>`.
 func runHost(ctx context.Context, args []string, env Env) error {
-	if len(args) == 2 && args[0] == "allow" {
-		// What host add runs on the other machine: accept links from the
-		// machine that set it up (hosts.<name>: {} there).
-		if err := config.SetHost(config.MeshFile(env.dir()), env.UserHome, config.Host{Name: args[1]}); err != nil {
-			return err
-		}
-		fmt.Fprintf(env.Stdout, "%s may link to this machine now\n", args[1])
-		return nil
+	if len(args) > 0 && (args[0] == "allow" || args[0] == "disallow") {
+		return runHostAllow(env, args[0], args[1:])
+	}
+	if len(args) > 0 && args[0] == "remove" {
+		return runHostRemove(ctx, args[1:], env)
 	}
 	if len(args) > 0 && args[0] == "forward" {
 		return runHostForward(env, args[1:])
 	}
 	if len(args) == 0 || args[0] != "add" {
-		return usagef("usage: agentyard host add <name> <ssh-target> [--ssh-arg ARG]… [--forward-login yes|no], or agentyard host forward <name> on|off")
+		return usagef("usage: agentyard host add <name> <ssh-target> [--ssh-arg ARG]… [--forward-login yes|no], agentyard host remove <name>, or agentyard host forward <name> on|off")
 	}
 	fs := newFlagSet("host add", "host add <name> <ssh-target> [--ssh-arg ARG]…", env)
 	var pf progressFlags
 	pf.register(fs)
 	var sshArgs stringList
 	fs.Var(&sshArgs, "ssh-arg", "an extra ssh argument, such as -i ~/.ssh/devbox (repeatable); your ~/.ssh/config applies anyway")
-	forward := fs.String("forward-login", "", "yes: agents there use this machine's logins and API keys for the harnesses it has none of its own of (Claude, Codex, Copilot, …), never a refresh token; no: they don't. Unset: asked for a new host")
+	forward := fs.String("forward-login", "", "yes: agents there use this machine's logins and API keys (Claude, Codex, Copilot, …), never a refresh token; no: they don't. Unset: yes for a new host (asked with --its-agentyard)")
+	its := fs.Bool("its-agentyard", false, "use the agentyard that's on that machine already, ~/.agentyard: your own other computer, with the same agents on both. Without it yours has a folder of its own there")
+	space := fs.String("space", "", "use the folder ~/.agentyard-<ID> that another computer of yours made there (its ID); mine: this computer's own")
 	pos, err := parseFlags(fs, args[1:])
 	if err != nil {
 		return flagErr(err)
@@ -190,13 +185,27 @@ func runHost(ctx context.Context, args []string, env Env) error {
 	default:
 		return usagef("--forward-login is yes or no")
 	}
-	req := hostAddRequest{Name: pos[0], Target: pos[1], SSHArgs: sshArgs}
+	req := hostAddRequest{Name: pos[0], Target: pos[1], SSHArgs: sshArgs, Space: *space}
+	switch {
+	case *its && *space != "":
+		return usagef("--its-agentyard and --space are two different folders: choose one")
+	case *its:
+		req.Space = ownAgentyard
+	case *space == "mine":
+		if req.Space, err = config.ID(env.dir()); err != nil {
+			return err
+		}
+	case *space != "" && !config.ValidID(*space):
+		return usagef("--space takes the six letters and digits behind .agentyard-, or mine")
+	}
 	req.Forward = func(res hostAddResult) bool {
 		switch {
 		case *forward != "":
 			return *forward == "yes"
 		case res.Forward:
 			return true // on already: this updates the host
+		case !res.Known && res.Space != "":
+			return true // the machine's own logins aren't yours
 		case res.Known || !env.IsTTY || pf.json || env.Stdin == nil:
 			return false
 		}
@@ -220,7 +229,18 @@ func runHost(ctx context.Context, args []string, env Env) error {
 				fmt.Fprintf(env.Stdout, "For %s, an admin there runs once:\n\n    %s\n\nthen %s.\n", u.Gives, u.Command, u.Then)
 			}
 		}
+		if res.Space != "" {
+			fmt.Fprintf(env.Stdout, "Everything of yours there is in %s; agentyard host remove %s deletes it.\n", res.Home, res.Name)
+		}
+		for _, o := range res.Others {
+			fmt.Fprintf(env.Stdout, "Also there: %s, the folder of %s. If that's your own other computer, agentyard host add %s %s --space %s uses it instead.\n",
+				config.SpaceName(o.ID), strings.Join(o.Names, ", "), res.Name, pos[1], o.ID)
+		}
 		switch {
+		case res.Forward && res.Space != "":
+			fmt.Fprintf(env.Stdout, "Agents there use this machine's logins, not that one's (agentyard host forward %s off stops it).\n", res.Name)
+		case res.Space != "":
+			fmt.Fprintf(env.Stdout, "Agents there have no login yet: agentyard host forward %s on has them use this machine's, or each signs in in its window.\n", res.Name)
 		case res.Forward:
 			fmt.Fprintf(env.Stdout, "Agents there use this machine's logins where %s has none of its own (agentyard host forward %s off stops it).\n", res.Name, res.Name)
 		case res.ClaudeLogin:
@@ -236,26 +256,46 @@ func runHost(ctx context.Context, args []string, env Env) error {
 type hostAddRequest struct {
 	Name, Target string
 	SSHArgs      []string
+	// Space is where agentyard goes there: "" this computer's own space
+	// (config.Space), or for a host that's in mesh.yaml the one it has;
+	// ownAgentyard; or the id of another space there.
+	Space string
 	// Forward decides, once the login check ran, whether this machine
 	// forwards its logins to the host (hosts.<name>.forward_login).
-	// The result's Forward is what it is now. nil: it stays so.
+	// The result's Forward is what it is now. nil: it stays so, and a new
+	// host with a space gets them: its agents use no others by themselves.
 	Forward func(hostAddResult) bool
 }
+
+// ownAgentyard is hostAddRequest.Space for the agentyard of the account's
+// owner, ~/.agentyard: one person's two computers with the same agents.
+const ownAgentyard = "own"
 
 // hostAddResult is what host add found on the other machine.
 type hostAddResult struct {
 	Name        string
 	OS, Arch    string // GOOS and GOARCH
 	Manifest    setup.Manifest
-	ClaudeLogin bool // ~/.claude/.credentials.json exists there
+	ClaudeLogin bool // ~/.claude/.credentials.json exists there, and is ours to use
 	Forward     bool // forward_login was set
 	Known       bool // it was in mesh.yaml already: this updates it
+	Home        string
+	// Space is its id ("": the account's own agentyard), Others the other
+	// spaces there, Owner whether the account has an agentyard of its own.
+	Space  string
+	Others []config.SpaceSeen
+	Owner  bool
+	// Listed are agents that were there already, now listed here.
+	Listed []string
 }
 
 // addHost sets up another machine for agentyard over ssh, as its user and
 // never as root: it copies this agentyard (the build for that machine's
-// OS and CPU) into ~/.agentyard/bin there, runs agentyard setup there, and
+// OS and CPU) into a folder there, runs agentyard setup there, and
 // adds the host to mesh.yaml. Running it again updates the binary.
+//
+// The folder is ~/.agentyard-<id>, this computer's own space: what's in
+// ~/.agentyard there, its owner's, is neither read nor changed.
 func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Reporter) (hostAddResult, error) {
 	res := hostAddResult{Name: req.Name}
 	if err := config.ValidName(req.Name); err != nil {
@@ -267,8 +307,13 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 		strings.HasPrefix(req.Target, "-") || ok && (user == "" || strings.HasPrefix(host, "-")) || strings.ContainsAny(req.Target, " \t'\"`$;&|<>(){}*?!\\#") {
 		return res, fmt.Errorf("%q isn't an ssh target: write user@host, or a Host alias from ~/.ssh/config", req.Target)
 	}
+	if req.Space != "" && req.Space != ownAgentyard && !config.ValidID(req.Space) {
+		return res, fmt.Errorf("%q isn't the id of a folder there (%s…)", req.Space, config.SpaceName(""))
+	}
+	meshFile := config.MeshFile(env.dir())
 	// Said before anything is changed over there, not after.
-	switch m, err := config.LoadMesh(config.MeshFile(env.dir()), env.UserHome); {
+	var was *config.Host
+	switch m, err := config.LoadMesh(meshFile, env.UserHome); {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		return res, err
@@ -281,81 +326,205 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 		if u := m.Host(req.Name).URL; u != "" {
 			at = "at " + strings.TrimPrefix(u, "ssh://")
 		}
-		return res, fmt.Errorf("%s is another machine here already (%s): give this one another name, or, if %s has moved, set url: ssh://%s in hosts.%s in %s and run this again", req.Name, at, req.Name, req.Target, req.Name, config.AbbrevPath(config.MeshFile(env.dir()), env.UserHome))
+		return res, fmt.Errorf("%s is another machine here already (%s): give this one another name, or, if %s has moved, set url: ssh://%s in hosts.%s in %s and run this again", req.Name, at, req.Name, req.Target, req.Name, config.AbbrevPath(meshFile, env.UserHome))
+	default:
+		was = m.Host(req.Name)
 	}
-	base := append([]string{"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}, req.SSHArgs...)
-	started := ctx
-	runIn := func(ctx context.Context, cmd string, stdin io.Reader, stdout io.Writer) error {
-		err := sshRun(ctx, append(append([]string{}, base...), "--", req.Target, cmd), stdin, stdout)
-		if started.Err() != nil {
-			return hostStopped{started.Err()}
-		}
-		return err
+	me, err := config.ID(env.dir())
+	if err != nil {
+		return res, fmt.Errorf("this computer's id: %w", err)
 	}
-	run := func(cmd string, stdin io.Reader, stdout io.Writer) error { return runIn(ctx, cmd, stdin, stdout) }
-	out := func(cmd string) (string, error) {
-		ctx, stop := context.WithCancelCause(ctx)
-		defer stop(nil)
-		defer time.AfterFunc(answerTimeout, func() { stop(noAnswer("it didn't answer in " + progress.Short(answerTimeout))) }).Stop()
-		b := answer{over: func() { stop(noAnswer("it answered with far more than was asked")) }}
-		err := runIn(ctx, cmd, nil, &b)
-		if why := context.Cause(ctx); why != nil && started.Err() == nil {
-			return "", why
+	// Which folder there. An update never changes it by itself.
+	switch {
+	case req.Space == ownAgentyard:
+	case req.Space != "":
+		res.Space = req.Space
+	case was != nil:
+		res.Space = was.RemoteSpaceID()
+	default:
+		res.Space = me
+	}
+	moves := was != nil && res.Space != was.RemoteSpaceID()
+	if moves {
+		if as := env.agentsOn(req.Name); len(as) > 0 {
+			return res, fmt.Errorf("%s has agents in the folder this computer uses there now (%s): remove the machine and add it again to use another", req.Name, strings.Join(as, ", "))
 		}
-		return strings.TrimSpace(string(b.b)), err
 	}
 
-	// 1. Reach it, and learn its OS and CPU (uname, else Windows').
-	rep.Start(stepSSH, "connecting to "+req.Target+" over ssh", nil)
-	var rem remoteOS = unixRemote{}
-	uname, err := out("uname -sm")
-	goos, arch, ok := platformOf(uname)
-	var none noAnswer
-	if !ok && !errors.Is(err, errHostKeyChanged) && !errors.As(err, &none) {
-		if w, werr := out(probeWindows); werr == nil {
-			if a, home, isWin := windowsOf(w); isWin {
-				goos, arch, ok, err = "windows", a, true, nil
-				rem = winRemote{home: home, arch: a}
+	// 1. Reach it, and learn its OS and CPU.
+	f := newFar(ctx, req.Target, req.SSHArgs)
+	if err := f.reach(rep); err != nil {
+		return res, err
+	}
+	res.OS, res.Arch = f.goos, f.arch
+	before := f.rem
+	if was != nil && was.RemoteSpaceID() != "" {
+		before = f.rem.in(config.SpaceName(was.RemoteSpaceID()))
+	}
+	if res.Space != "" {
+		f.rem = f.rem.in(config.SpaceName(res.Space))
+	}
+	res.Home = f.rem.home()
+	if res.Space != "" {
+		is, err := f.look()
+		switch {
+		case err != nil:
+			rep.Fail(stepCopy, "", err, "", nil)
+			return res, fmt.Errorf("looking at %s on %s: %w", res.Home, req.Name, err)
+		case is == "link":
+			err := fmt.Errorf("%s on %s is a link or a file, not a folder of agentyard's: agentyard doesn't touch it. Move it away first", res.Home, req.Name)
+			rep.Fail(stepCopy, "", err, "", nil)
+			return res, err
+		case is != "there" && res.Space != me && (was == nil || moves):
+			err := fmt.Errorf("there's no %s on %s any more", res.Home, req.Name)
+			rep.Fail(stepCopy, "", err, "", nil)
+			return res, err
+		}
+	}
+
+	// 2. This agentyard, built for it, into its bin there (and on
+	// Windows, the Linux build its agents' VMs run, beside it).
+	if err := f.copyAgentyard(env, req.Name, rep); err != nil {
+		return res, err
+	}
+	if res.Space != "" {
+		if err := f.join(env, &res, me, res.Space != me && (was == nil || moves), rep); err != nil {
+			return res, err
+		}
+	}
+
+	// 3. agentyard setup there, as its user: its steps show here.
+	if err := f.stream(rep, req.Name, "setup", "--json"); err != nil {
+		return res, fmt.Errorf("agentyard setup on %s: %w", req.Name, err)
+	}
+	manifest, err := f.out(f.rem.cat("runtime/manifest.json"))
+	if err != nil || json.Unmarshal([]byte(manifest[max(0, strings.IndexByte(manifest, '{')):]), &res.Manifest) != nil {
+		return res, fmt.Errorf("agentyard setup on %s left no manifest (%v)", req.Name, err)
+	}
+	if res.Space == "" { // else it's the owner's, and no agent of ours uses it by itself
+		_, err = f.out(f.rem.exists(loginHarness().UI().LoginFile))
+		res.ClaudeLogin = err == nil
+	}
+
+	// An update: a daemon there still runs the build before it, which knows
+	// nothing of what this one asks of it. Its agents keep running.
+	rep.Start(stepDaemon, "checking the daemon on "+req.Name, nil)
+	if told, err := f.out(f.rem.agentyard("daemon", "restart", "--if-older")); err != nil {
+		rep.Warn(stepDaemon, "couldn't restart the daemon on "+req.Name+": "+err.Error()+" (ssh "+req.Target+" '"+f.rem.agentyard("daemon", "restart")+"' does it)", nil)
+	} else {
+		rep.OK(stepDaemon, req.Name+": "+oneLineOf(lastLine(told)), nil)
+	}
+
+	// 4. Each side's mesh.yaml: there, this machine may link in (under the
+	// name it gives itself, or another if that's taken there); here, the
+	// host to dial.
+	self := "this machine"
+	if m, err := config.LoadMesh(meshFile, env.UserHome); err == nil {
+		self = m.SelfName()
+	}
+	if err := config.ValidName(self); err != nil {
+		return res, fmt.Errorf("this machine's name %q can't be a host name there: set self: in mesh.yaml", self)
+	}
+	allow := []string{"host", "allow", self, "--id", me}
+	if was != nil && !moves {
+		allow = append(allow, "--known")
+	}
+	var ok hostAllowed
+	if err := f.ask(&ok, allow...); err != nil {
+		rep.Fail(stepMesh, "", err, "", nil)
+		return res, fmt.Errorf("letting %s accept links from %s: %w", req.Name, self, err)
+	}
+	if config.ValidName(ok.As) != nil {
+		return res, fmt.Errorf("%s calls this machine %q, which isn't a name", req.Name, oneLineOf(ok.As))
+	}
+	h := config.Host{Name: req.Name, URL: "ssh://" + req.Target, Agentyard: f.rem.bin(), SSHArgs: req.SSHArgs}
+	if was != nil { // an update: what host add doesn't ask about stays
+		h.Home, h.NoAutostart, h.ID, res.Forward, res.Known = was.Home, was.NoAutostart, was.ID, was.ForwardLogin, true
+	}
+	switch {
+	case res.Space != "":
+		h.Home = res.Home
+	case moves:
+		h.Home = ""
+	}
+	if ok.As != self {
+		h.As = ok.As
+	}
+	switch {
+	case req.Forward != nil:
+		res.Forward = req.Forward(res)
+	case res.Space != "" && !res.Known:
+		res.Forward = true
+	}
+	h.ForwardLogin = res.Forward
+	if err := config.SetHost(meshFile, env.UserHome, h); err != nil {
+		rep.Fail(stepMesh, "", err, "", nil)
+		return res, err
+	}
+	if was == nil || moves {
+		for _, a := range ok.Agents {
+			if config.AddRemoteProject(meshFile, env.UserHome, a, req.Name) == nil { // not one whose name is taken here
+				res.Listed = append(res.Listed, a)
 			}
 		}
 	}
-	if goos == "darwin" {
-		rem = unixRemote{mac: arch}
+	msg := "added hosts." + req.Name + " to " + config.AbbrevPath(meshFile, env.UserHome) + ", and " + ok.As + " to " + req.Name + "'s: the daemon links to it"
+	if len(res.Listed) > 0 {
+		msg += ". Its agents are listed here: " + strings.Join(res.Listed, ", ")
 	}
-	if err != nil && !ok {
-		hint := "ssh " + req.Target + " must work without a password prompt (a key or your ssh agent); ~/.ssh/config applies"
-		if errors.As(err, &none) {
-			hint = "ssh " + req.Target + " uname -sm in a terminal shows what it answers"
-		} else if errors.Is(err, errHostKeyChanged) {
-			hint = "find out why before you go on; ssh " + req.Target + " in a terminal says which line of known_hosts is meant"
-		} else if strings.Contains(err.Error(), "Host key verification failed") {
-			hint = "ssh " + req.Target + " once in a terminal, and confirm its host key there"
-		}
-		rep.Fail(stepSSH, "", err, hint, nil)
-		return res, fmt.Errorf("ssh %s: %w", req.Target, err)
-	}
-	if !ok {
-		uname = or(oneLineOf(uname), "something unnamed")
-		rep.Fail(stepSSH, "", fmt.Errorf("%s runs %s, which agentyard doesn't support yet", req.Target, uname), "", nil)
-		return res, fmt.Errorf("%s runs %s, which agentyard doesn't support yet (Linux, macOS and Windows on arm64 or x86_64)", req.Target, uname)
-	}
-	res.OS, res.Arch = goos, arch
-	rep.OK(stepSSH, "reached "+req.Target+": "+platformName(goos, arch), map[string]any{"os": goos, "arch": arch})
+	rep.OK(stepMesh, msg, nil)
+	env.forgetLeft(req.Target, res.Space)
 
-	// 2. This agentyard, built for it, into ~/.agentyard/bin there (and on
-	// Windows, the Linux build its agents' VMs run, beside it).
-	rep.Start(stepCopy, "copying agentyard to "+rem.bin()+" on "+req.Name, nil)
-	bin, err := binaryFor(env.Exe, goos, arch)
-	if err != nil {
-		rep.Fail(stepCopy, "", err, "", nil)
-		return res, err
+	// The folder it had until now: no agent listed here is in it.
+	switch f.rem = before; {
+	case !moves:
+	case was.RemoteSpaceID() == "":
+		_ = f.run(f.rem.agentyard("host", "disallow", "--id", me), nil, io.Discard)
+	default:
+		if err := f.stream(rep, req.Name, "space", "remove", "--for", me); err == nil {
+			_ = f.run(f.rem.wipe(), nil, io.Discard)
+		}
 	}
-	copies := [][2]string{{bin, rem.bin()}}
-	if g := rem.guest(); g != "" {
-		gb, err := binaryFor(env.Exe, "linux", arch)
+	return res, nil
+}
+
+// hostAllowed is what host allow answers.
+type hostAllowed struct {
+	As     string   `json:"as"`     // what it calls the machine
+	Agents []string `json:"agents"` // that it has
+}
+
+// agentsOn are the agents listed here that run on host.
+func (env Env) agentsOn(host string) []string {
+	m, err := config.LoadMesh(config.MeshFile(env.dir()), env.UserHome)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, p := range m.Projects {
+		if p.Host == host {
+			out = append(out, p.Name)
+		}
+	}
+	return out
+}
+
+// copyAgentyard puts this agentyard, built for it, on the machine.
+func (f *far) copyAgentyard(env Env, name string, rep *progress.Reporter) error {
+	rep.Start(stepCopy, "copying agentyard to "+f.rem.bin()+" on "+name, nil)
+	fail := func(err error) error {
+		rep.Fail(stepCopy, "", err, "", nil)
+		return err
+	}
+	bin, err := binaryFor(env.Exe, f.goos, f.arch)
+	if err != nil {
+		return fail(err)
+	}
+	copies := [][2]string{{bin, f.rem.bin()}}
+	if g := f.rem.guest(); g != "" {
+		gb, err := binaryFor(env.Exe, "linux", f.arch)
 		if err != nil {
-			rep.Fail(stepCopy, "", err, "", nil)
-			return res, err
+			return fail(err)
 		}
 		copies = append(copies, [2]string{gb, g})
 	}
@@ -363,106 +532,95 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	for _, c := range copies {
 		data, err := os.ReadFile(c[0])
 		if err != nil {
-			return res, err
+			return fail(err)
 		}
 		sum := sha256.Sum256(data)
 		want := hex.EncodeToString(sum[:])
-		if have, _ := out(rem.sum(c[1])); lineWith(have, want) {
+		if have, _ := f.out(f.rem.sum(c[1])); lineWith(have, want) {
 			continue
 		}
 		var got said
 		var stdin io.Reader = bytes.NewReader(data)
-		if up := rem.upload(c[1]); up != "" {
+		if up := f.rem.upload(c[1]); up != "" {
 			stdin = nil
-			err := run(rem.mkdir(c[1]), nil, io.Discard)
+			err := f.run(f.rem.mkdir(c[1]), nil, io.Discard)
 			if err == nil {
-				err = scpRun(ctx, scpArgs(base), c[0], req.Target+":"+up)
+				err = scpRun(f.started, scpArgs(f.base), c[0], f.target+":"+up)
 			}
 			if err != nil {
 				rep.Fail(stepCopy, "", err, "", nil)
-				return res, fmt.Errorf("copying agentyard to %s: %w", req.Name, err)
+				return fmt.Errorf("copying agentyard to %s: %w", name, err)
 			}
 		}
-		if err := run(rem.write(c[1], want), stdin, &got); err != nil {
+		if err := f.run(f.rem.write(c[1], want), stdin, &got); err != nil {
 			rep.Fail(stepCopy, "", err, "", nil)
-			return res, fmt.Errorf("copying agentyard to %s: %w", req.Name, err)
+			return fmt.Errorf("copying agentyard to %s: %w", name, err)
 		}
 		if !lineWith(string(got), want) {
-			err := fmt.Errorf("the copy on %s doesn't match (sha256 %q, want %s)", req.Name, oneLineOf(lastLine(string(got))), want[:12])
-			rep.Fail(stepCopy, "", err, "", nil)
-			return res, err
+			return fail(fmt.Errorf("the copy on %s doesn't match (sha256 %q, want %s)", name, oneLineOf(lastLine(string(got))), want[:12]))
 		}
 		copied = append(copied, fmt.Sprintf("%s (%d MB)", c[1], len(data)>>20))
 	}
 	if len(copied) == 0 {
-		rep.OK(stepCopy, "agentyard on "+req.Name+" is already this build", nil)
+		rep.OK(stepCopy, "agentyard on "+name+" is already this build", nil)
 	} else {
-		rep.OK(stepCopy, "copied agentyard to "+strings.Join(copied, " and ")+" on "+req.Name+"; checksums match", nil)
+		rep.OK(stepCopy, "copied agentyard to "+strings.Join(copied, " and ")+" on "+name+"; checksums match", nil)
 	}
+	return nil
+}
 
-	// 3. agentyard setup there, as its user: its steps show here.
-	pr, pw := io.Pipe()
-	done := make(chan error, 1)
-	go func() { done <- run(rem.agentyard("setup", "--json"), nil, pw); pw.Close() }()
-	sc := bufio.NewScanner(pr)
+// join makes the space there ours to use, once a removal that was cut has
+// been finished. exists: only one that's there.
+func (f *far) join(env Env, res *hostAddResult, me string, exists bool, rep *progress.Reporter) error {
+	args := []string{"space", "join", "--for", me, "--name", word(computerName())}
+	if exists {
+		args = append(args, "--exists")
+	}
+	var j spaceJoined
+	err := f.ask(&j, args...)
+	if err != nil && strings.Contains(err.Error(), config.ErrLeaving.Error()) && !exists {
+		rep.Info(stepSpace, "an earlier removal of "+res.Home+" there didn't finish: finishing it", nil)
+		if err := f.removeSpace(res.Name, me, rep); err != nil {
+			return err
+		}
+		if err := f.copyAgentyard(env, res.Name, rep); err != nil {
+			return err
+		}
+		err = f.ask(&j, args...)
+	}
+	if err != nil {
+		rep.Fail(stepSpace, "", err, "", nil)
+		return fmt.Errorf("%s on %s: %w", res.Home, res.Name, err)
+	}
+	res.Others, res.Owner = j.Others, j.Owner
+	switch {
+	case j.New && j.Owner:
+		rep.OK(stepSpace, "everything of yours there goes in "+res.Home+"; the agentyard that's on "+res.Name+" already isn't touched", nil)
+	case j.New:
+		rep.OK(stepSpace, "everything of yours there goes in "+res.Home, nil)
+	default:
+		msg := "uses " + res.Home + ", which was there"
+		if len(j.Agents) > 0 {
+			msg += " with " + strings.Join(j.Agents, ", ")
+		}
+		rep.OK(stepSpace, msg, nil)
+	}
+	return nil
+}
+
+// relayEvents passes the progress events a machine's agentyard prints on to rep.
+func relayEvents(r io.Reader, name string, rep *progress.Reporter) {
+	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
 		var e progress.Event
 		if json.Unmarshal(sc.Bytes(), &e) != nil || e.Step == "" {
 			continue
 		}
-		e.Agent = req.Name
+		e.Agent = name
 		rep.Relay(e)
 	}
-	io.Copy(io.Discard, pr)
-	if err := <-done; err != nil {
-		return res, fmt.Errorf("agentyard setup on %s: %w", req.Name, err)
-	}
-	manifest, err := out(rem.cat("runtime/manifest.json"))
-	if err != nil || json.Unmarshal([]byte(manifest[max(0, strings.IndexByte(manifest, '{')):]), &res.Manifest) != nil {
-		return res, fmt.Errorf("agentyard setup on %s left no manifest (%v)", req.Name, err)
-	}
-	_, err = out(rem.exists(loginHarness().UI().LoginFile))
-	res.ClaudeLogin = err == nil
-
-	// An update: a daemon there still runs the build before it, which knows
-	// nothing of what this one asks of it. Its agents keep running.
-	rep.Start(stepDaemon, "checking the daemon on "+req.Name, nil)
-	if told, err := out(rem.agentyard("daemon", "restart", "--if-older")); err != nil {
-		rep.Warn(stepDaemon, "couldn't restart the daemon on "+req.Name+": "+err.Error()+" (ssh "+req.Target+" '"+rem.agentyard("daemon", "restart")+"' does it)", nil)
-	} else {
-		rep.OK(stepDaemon, req.Name+": "+oneLineOf(lastLine(told)), nil)
-	}
-
-	// 4. Each side's mesh.yaml: there, this machine may link in (under the
-	// name it gives itself); here, the host to dial.
-	self := "this machine"
-	if m, err := config.LoadMesh(config.MeshFile(env.dir()), env.UserHome); err == nil {
-		self = m.SelfName()
-	}
-	if err := config.ValidName(self); err != nil {
-		return res, fmt.Errorf("this machine's name %q can't be a host name there: set self: in mesh.yaml", self)
-	}
-	if err := run(rem.agentyard("host", "allow", self), nil, io.Discard); err != nil {
-		rep.Fail(stepMesh, "", err, "", nil)
-		return res, fmt.Errorf("letting %s accept links from %s: %w", req.Name, self, err)
-	}
-	h := config.Host{Name: req.Name, URL: "ssh://" + req.Target, Agentyard: rem.bin(), SSHArgs: req.SSHArgs}
-	if m, err := config.LoadMesh(config.MeshFile(env.dir()), env.UserHome); err == nil {
-		if was := m.Host(req.Name); was != nil { // an update: what host add doesn't ask about stays
-			h.Home, h.NoAutostart, res.Forward, res.Known = was.Home, was.NoAutostart, was.ForwardLogin, true
-		}
-	}
-	if req.Forward != nil {
-		res.Forward = req.Forward(res)
-	}
-	h.ForwardLogin = res.Forward
-	if err := config.SetHost(config.MeshFile(env.dir()), env.UserHome, h); err != nil {
-		rep.Fail(stepMesh, "", err, "", nil)
-		return res, err
-	}
-	rep.OK(stepMesh, "added hosts."+req.Name+" to "+config.AbbrevPath(config.MeshFile(env.dir()), env.UserHome)+", and "+self+" to "+req.Name+"'s: the daemon links to it", nil)
-	return res, nil
+	io.Copy(io.Discard, r)
 }
 
 // lineWith reports whether a line of s starts with want: the shell there
@@ -529,6 +687,44 @@ func binaryFor(exe, goos, arch string) (string, error) {
 		}
 	}
 	return "", errors.New("no " + sub + " build of agentyard beside " + exe + " (make " + goos + " builds it)")
+}
+
+// runHostAllow is what host add and host remove run on the other machine:
+// whether the computer that asks may link to it (hosts.<name> there).
+func runHostAllow(env Env, what string, args []string) error {
+	fs := newFlagSet("host "+what, "host "+what+" [name] --id ID", env)
+	id := fs.String("id", "", "that computer's id")
+	known := fs.Bool("known", false, "it linked as name before")
+	pos, err := parseFlags(fs, args)
+	if err != nil {
+		return flagErr(err)
+	}
+	mesh := config.MeshFile(env.dir())
+	if what == "disallow" {
+		m, err := config.LoadMesh(mesh, env.UserHome)
+		if err != nil {
+			return err
+		}
+		for _, h := range m.Hosts {
+			if *id != "" && h.ID == *id && h.URL == "" {
+				_, err := config.RemoveHost(mesh, env.UserHome, h.Name)
+				return err
+			}
+		}
+		return nil
+	}
+	if len(pos) != 1 || *id != "" && !config.ValidID(*id) {
+		return usagef("usage: agentyard host allow <name> [--id ID]")
+	}
+	as, err := config.AllowHost(mesh, env.UserHome, pos[0], *id, *known)
+	if err != nil {
+		return err
+	}
+	if *id != "" {
+		return json.NewEncoder(env.Stdout).Encode(hostAllowed{As: as, Agents: env.localAgents()})
+	}
+	fmt.Fprintf(env.Stdout, "%s may link to this machine now\n", as)
+	return nil
 }
 
 // runHostForward turns forward_login on or off for a host in mesh.yaml.

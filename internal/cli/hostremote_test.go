@@ -24,7 +24,7 @@ func TestCopyThatIsCut(t *testing.T) {
 	s := sha256.Sum256([]byte(whole))
 	want := hex.EncodeToString(s[:])
 	copying := func() (io.WriteCloser, *exec.Cmd) {
-		c := exec.Command("/bin/sh", "-c", unixRemote{}.write(remoteBin, want))
+		c := exec.Command("/bin/sh", "-c", unixRemote{dir: ownDir}.write(remoteBin, want))
 		c.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
 		in, err := c.StdinPipe()
 		if err != nil {

@@ -64,6 +64,21 @@ type LinkOptions struct {
 	Dial       link.DialFunc // default ssh
 }
 
+// markUsed notes in a space's folder that a computer linked, or that the last
+// one left, for whoever looks at the spaces there.
+func (d *Daemon) markUsed(now bool) {
+	if !d.space() {
+		return
+	}
+	linked := slices.ContainsFunc(d.Links(), func(l control.LinkInfo) bool { return l.Up })
+	if !linked && !now {
+		return
+	}
+	if err := config.MarkUsed(d.o.Dir, linked); err != nil {
+		d.log.Debug("noting that this folder is in use", "error", err.Error())
+	}
+}
+
 // startLinks runs the links while the daemon runs, and returns their stop.
 // A failure is logged, and the daemon runs on without links.
 func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
@@ -74,7 +89,14 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 	}
 	lo := d.o.Link
 	mgr, err := link.New(link.Options{
-		Self:  func() string { return d.Broker.Mesh().SelfName() },
+		Self: func() string { return d.Broker.Mesh().SelfName() },
+		ID: func() string {
+			id, err := config.ID(d.o.Dir)
+			if err != nil {
+				d.log.Warn("this computer's id", "error", err.Error())
+			}
+			return id
+		},
 		Hosts: func() []config.Host { return d.Broker.Mesh().Hosts },
 		Store: st, Local: &linkLocal{d: d}, Log: d.log, Dial: lo.Dial,
 		Build:     link.Build{ID: buildid.ID(), Version: d.o.Version, Platform: runtime.GOOS + "/" + runtime.GOARCH},
@@ -139,6 +161,20 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 			}
 		}
 	}()
+	if d.space() {
+		go func() {
+			t := time.NewTicker(config.UseEvery)
+			defer t.Stop()
+			for {
+				select {
+				case <-lctx.Done():
+					return
+				case <-t.C:
+					d.markUsed(false)
+				}
+			}
+		}()
+	}
 	if hosts := d.Broker.Mesh().Hosts; len(hosts) > 0 {
 		var names []string
 		for _, h := range hosts {
@@ -693,6 +729,7 @@ func (l *linkLocal) PeerCards(host string, cards []link.Card) {
 
 func (l *linkLocal) LinkChanged(host string, up bool) {
 	l.d.Broker.RemoteLinkChanged(host, up)
+	l.d.markUsed(up)
 	if up {
 		l.d.lookAtForwarded() // it may have what agents here wait for
 	}

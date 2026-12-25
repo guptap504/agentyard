@@ -158,3 +158,41 @@ func TestWebSocketPathRefused(t *testing.T) {
 		t.Errorf("a path the binding doesn't cover: %v %v", err, res)
 	}
 }
+
+// A socket that's open when its login is taken away is closed; one whose
+// login only changed stays.
+func TestWebSocketEndsWithItsLogin(t *testing.T) {
+	defer func(d time.Duration) { lookEvery = d }(lookEvery)
+	lookEvery = 20 * time.Millisecond
+	secret := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(secret, []byte("real-ws-secret-1"), 0o600)
+	up, roots := upstream(t)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	p := startLog(t, ctx, t.TempDir(), up, roots, &logBuf{})
+	ph, err := p.Bind("ws-login", "", secret, []string{wsHost})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, _, err := dialWS(t, client(t, p, roots), "wss://"+wsHost+"/ws", http.Header{"Authorization": {"Bearer " + ph}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	readWS(t, ws)
+	os.WriteFile(secret, []byte("real-ws-secret-2"), 0o600)
+	time.Sleep(5 * lookEvery)
+	if err := ws.Write(t.Context(), websocket.MessageText, []byte("a")); err != nil {
+		t.Fatal(err)
+	}
+	if _, b := readWS(t, ws); string(b) != "echo:a" {
+		t.Errorf("after a change: %q", b)
+	}
+	if err := os.Remove(secret); err != nil {
+		t.Fatal(err)
+	}
+	rctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, _, err := ws.Read(rctx); err == nil || rctx.Err() != nil {
+		t.Errorf("still open without its login: %v", err)
+	}
+}

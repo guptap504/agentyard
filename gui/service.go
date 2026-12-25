@@ -600,8 +600,8 @@ func (s *Service) Fallback() Machine {
 	return machineOf(cli.FallbackMachine())
 }
 
-// ForwardLogin lets a host with no Claude login borrow short-lived access
-// tokens of this machine's login, or stops it.
+// ForwardLogin has agents on a host use this machine's logins where it has
+// none of its own, or stops it.
 func (s *Service) ForwardLogin(host string, on bool) error {
 	return s.b.ForwardLogin(host, on)
 }

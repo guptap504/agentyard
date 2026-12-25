@@ -69,9 +69,9 @@ type Host struct {
 	// NoAutostart: the link doesn't start a daemon on the host when none
 	// runs (use it when a systemd unit owns the daemon there).
 	NoAutostart bool
-	// ForwardLogin: when the host has no Claude login of its own, this
-	// machine answers its request with a short-lived access token of its
-	// own login, never the refresh token (forward_login: true).
+	// ForwardLogin: agents on the host use this machine's logins, for the
+	// harnesses it has none of its own of, never a refresh token
+	// (forward_login: true).
 	ForwardLogin bool
 	Line         int
 }

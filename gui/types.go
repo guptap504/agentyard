@@ -199,9 +199,8 @@ type Settings struct {
 
 	// Isolation: "" (the best this machine has) | vm | gvisor | devcontainer | none.
 	Isolation string `json:"isolation"`
-	// Auth: "" (reuse this machine's login) | reuse | forward (a
-	// short-lived token from the machine you work on, never its refresh
-	// token) | login (its own, made once in its window) | api_key (APIKey
+	// Auth: "" (reuse this machine's login) | reuse | forward (the login
+	// of the machine you work on, never its refresh token) | login (its own, made once in its window) | api_key (APIKey
 	// is where the key is kept, such as keychain:anthropic-key).
 	Auth   string `json:"auth"`
 	APIKey string `json:"api_key"`

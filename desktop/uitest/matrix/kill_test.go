@@ -163,9 +163,12 @@ func TestHardKill(t *testing.T) {
 			if _, err := w.hello(x); err != nil {
 				return "", err
 			}
-			if n := pings.Load(); n < 2 {
+			// It may be at an answer still, and take this up after it.
+			if err := w.until(time.Minute, x.Name+" asked with what was said before the kill", func() (bool, string) {
 				sc, _ := w.screenOf(x)
-				return "", fmt.Errorf("%s was asked without what was said before the kill (ping-one %d times); its window: %s", x.Name, n, tail(sc, 900))
+				return pings.Load() >= 2, fmt.Sprintf("ping-one %d times; its window: %s", pings.Load(), tail(sc, 900))
+			}); err != nil {
+				return "", err
 			}
 		}
 		return "", nil

@@ -72,3 +72,26 @@ func TestStoppedOnPurposeStaysStopped(t *testing.T) {
 		t.Errorf("down after one cut short: %d starts", starts)
 	}
 }
+
+// down where no daemon has ever run starts none: it would set the machine up
+// (download Rex) only to stop what isn't there.
+func TestDownWhereNoneRan(t *testing.T) {
+	f := newFixture(t)
+	starts := 0
+	f.env.StartDaemon = func(context.Context, string, string) error {
+		starts++
+		return errors.New("started one")
+	}
+	for _, x := range []string{daemon.AuditFile(f.env.dir()), daemon.PIDFile(f.env.dir())} {
+		_ = os.Remove(x)
+	}
+	if code := f.run("down"); code != 0 || starts != 0 || !strings.Contains(f.out.String(), "stopped already") {
+		t.Errorf("down: exit %d, %d starts: %q %q", code, starts, f.out.String(), f.err.String())
+	}
+	if err := os.WriteFile(daemon.AuditFile(f.env.dir()), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if f.run("down"); starts != 1 {
+		t.Errorf("down where one ran and is gone: %d starts", starts)
+	}
+}

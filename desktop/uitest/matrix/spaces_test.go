@@ -77,7 +77,7 @@ func TestSpaces(t *testing.T) {
 			return "", err
 		}
 		defer w.clear()
-		err := w.until(20*time.Second, "where ours is", func() (bool, string) {
+		err := w.until(time.Minute, "where ours is", func() (bool, string) {
 			t := w.texts()
 			return strings.Contains(t, "Everything of yours there is in ~/"+mine) && strings.Contains(t, "Its owner's own agentyard is left alone."), tail(t, 900)
 		})

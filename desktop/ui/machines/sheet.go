@@ -29,6 +29,13 @@ func (f *feature) sheet() {
 			a.HostSheet.Set("")
 		}
 	})
+	// Asked before it was linked, as right after adding it: once it is, it's
+	// asked again by itself.
+	ui.Watch(func() bool { l, ok := f.link(m.Host()); return ok && l.Up }, func(up, _ bool) {
+		if up && open.Peek() && m.Err() != "" {
+			m.Reload()
+		}
+	})
 	name := func() string { return m.Host() }
 	kit.Dialog{Title: "Machine", Icon: icon.Machine, Width: 560, TitleOf: func() string {
 		if p := m.Get().Platform; p != "" {

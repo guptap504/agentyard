@@ -39,7 +39,7 @@ func TestApartLeavesTheOwnersInstructions(t *testing.T) {
 		if err := json.Unmarshal([]byte(c.Files[i].Content), &s); err != nil {
 			t.Fatal(err)
 		}
-		if got := slices.Contains(s.Excludes, filepath.ToSlash(home)+"/.claude/CLAUDE.md"); got != apart || (s.Links == "disable") != apart {
+		if got := slices.Contains(s.Excludes, filepath.ToSlash(home)+"/.claude/CLAUDE.md"); got != apart || s.Links != "disable" {
 			t.Errorf("apart %v: %+v", apart, s)
 		}
 	}

@@ -282,7 +282,7 @@ func (Adapter) host(in harness.Input) (harness.Config, error) {
 	dir := filepath.Join(in.StateDir, "host")
 	settingsFile := filepath.Join(dir, "settings.json")
 	mcpFile := filepath.Join(dir, "mcp.json")
-	settings, err := settingsWith(in, in.HookExe, nil)
+	settings, err := settingsWith(in, in.HookExe, nil, noLinks)
 	if err != nil {
 		return harness.Config{}, err
 	}
@@ -333,9 +333,7 @@ func (a Adapter) apart(in harness.Input) (harness.Config, error) {
 	in.Workdir = in.Project
 	settings, err := settingsWith(in, in.HookExe, nil, map[string]any{
 		"claudeMdExcludes": ownersMemory(in),
-		// It would put an app that opens links in the account's ~/Applications.
-		"disableDeepLinkRegistration": "disable",
-	})
+	}, noLinks)
 	if err != nil {
 		return harness.Config{}, err
 	}
@@ -521,6 +519,12 @@ func permissionMode(p harness.Permissions) string {
 	}
 	return "default"
 }
+
+// noLinks keeps a Claude on the account from making itself the program that
+// opens claude-cli:// links (an app in ~/Applications, a .desktop file, a
+// registry key on Windows): there's one per account, it names the program
+// that made it, and it's for the Claude the user starts themselves.
+var noLinks = map[string]any{"disableDeepLinkRegistration": "disable"}
 
 // settingsWith renders the settings with hooks that run exe's guest hook,
 // env (nil: none) and more settings.

@@ -417,10 +417,12 @@ func (w *world) try(c cell) row {
 			if err := w.link(c.addr(), mate); err != nil {
 				return "", err
 			}
-			if err := w.far.allow(mate, c.Name); err != nil {
+			both := c.Name + " and " + mate + " may send each other tasks"
+			one := mate + " may send " + c.Name + " tasks; " + c.Host + " doesn't allow the other way yet"
+			if err := errors.Join(w.far.allow(mate, c.Name, "--one-way"), w.linked(one)); err != nil {
 				return "", err
 			}
-			return "not allowed there at first, and it said what to write; allowed once that was written there by hand", w.linked(c.addr(), mate)
+			return "not allowed there at first, and it said what to write; then one way, then both, as that was written there by hand", errors.Join(w.far.allow(mate, c.Name), w.linked(both))
 		})
 	}
 	if slices.Contains(c.Peers, mate) || c.Host != "" {
@@ -533,6 +535,18 @@ func (w *world) signsIn(c cell, long time.Duration) (string, error) {
 	time.Sleep(3 * time.Second)
 	if l := w.log(from); strings.Contains(l, "key="+c.Harness+"\n") || strings.Contains(l, "key="+c.Harness+" ") {
 		return "", errors.New("it used this computer's login, not one of its own")
+	}
+	if how := w.about[c.Harness].How; how != "" {
+		if err := w.show(c.addr()); err != nil {
+			return "", err
+		}
+		if err := w.until(30*time.Second, "the app saying how to sign in", func() (bool, string) {
+			t := w.texts()
+			return strings.Contains(t, c.Name+" isn't signed in yet") && strings.Contains(t, how), tail(t, 600)
+		}); err != nil {
+			return "", err
+		}
+		seen += "; the app says: " + how
 	}
 	return "its window says " + seen, nil
 }
@@ -668,14 +682,16 @@ func (w *world) link(a, b string) error {
 	return err
 }
 
-// linked waits until the Peers page shows that a link with another
-// machine's agent holds on both.
-func (w *world) linked(a, b string) error {
-	if err := w.click(want{Role: "button", Label: "Peers", In: "Views"}); err != nil {
+// linked waits until the Peers page says so of a link.
+func (w *world) linked(says string) error {
+	if n, err := w.find(want{Role: "button", Label: "Peers", In: "Views"}, 10*time.Second); err != nil {
 		return err
+	} else if !n.Is("checked") { // another click would leave it
+		if err := w.click(want{Role: "button", Label: "Peers", In: "Views"}); err != nil {
+			return err
+		}
 	}
-	an, _, _ := strings.Cut(a, "@")
-	_, err := w.find(want{Role: "menuButton", Label: an + " and " + b + " may send each other tasks"}, 30*time.Second)
+	_, err := w.find(want{Role: "menuButton", Label: says}, 30*time.Second)
 	return err
 }
 

@@ -283,10 +283,16 @@ func TestOnlyTheChangedTabIsRead(t *testing.T) {
 	}
 	h.advance(tabReadFor)
 	h.rex.Foreground(tabs[0], "make")
-	h.advance(2 * time.Second)
-	h.b.mu.Lock()
-	saved := h.b.agents["backend"].saved.Tabs
-	h.b.mu.Unlock()
+	var saved []savedTab
+	for range 50 { // Rex's events come when they come
+		h.advance(1100 * time.Millisecond)
+		h.b.mu.Lock()
+		saved = h.b.agents["backend"].saved.Tabs
+		h.b.mu.Unlock()
+		if saved[1].Command != "" {
+			break
+		}
+	}
 	for i, want := range []string{"/b", "/quiet", "/a"} {
 		if got := saved[i+1]; got.Dir != want || (i == 0) != (got.Command == "make") {
 			t.Errorf("tab %d: %+v", i, got)

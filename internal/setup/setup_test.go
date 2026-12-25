@@ -363,7 +363,7 @@ func TestEnsureOnALinuxHostWithoutKVM(t *testing.T) {
 	if target, _ := filepath.EvalSymlinks(filepath.Join(BinDir(m.o.Home), "rex")); !strings.HasSuffix(filepath.ToSlash(target), "runtime/rex-"+RexVersion+"/rex") {
 		t.Errorf("runtime/bin/rex → %q", target)
 	}
-	if Needed(m.o.Home) {
+	if _, ok := m.o.load(); !ok { // not Needed: this machine may have a KVM
 		t.Error("still needed after Ensure")
 	}
 	// Again: nothing downloaded.

@@ -62,6 +62,23 @@ func TestFailedPageSaysWhy(t *testing.T) {
 	r.Shots("page-failed")
 }
 
+// Opening it says why it failed and what to do: the reason isn't there twice.
+func TestAFailedOpenSaysItOnce(t *testing.T) {
+	const why = "the VM needs 1024 MB of memory, and this machine has 700 MB free"
+	r := uitest.New(t)
+	r.Daemon.Fail("Open", errors.New("mobile: start failed: "+why+" (it isn't retried until that's fixed: stop something there)"))
+	r.Daemon.Update(func(m *coretest.Mesh) { card(m, "mobile").StartError = why })
+	r.Refresh()
+	r.Go("mobile")
+	r.Has(why)
+	r.Click("Start mobile")
+	until(r, "stop something there")
+	if n := strings.Count(strings.Join(r.Texts(), "\n"), why); n != 1 {
+		t.Errorf("it's said %d times: %q", n, r.Texts())
+	}
+	r.Shots("page-open-failed")
+}
+
 func TestStartingShowsSteps(t *testing.T) {
 	r := uitest.New(t)
 	release := r.Daemon.Hold("Open")

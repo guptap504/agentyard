@@ -146,7 +146,7 @@ func TestStartFailNoMemory(t *testing.T) {
 	h.b.Up("backend")
 	h.advance(5 * time.Second)
 	live, _ := h.b.Live(context.Background())
-	if l := live["backend"]; l.State != state.Error || !strings.Contains(l.StartError, "1024 MB of memory, and this machine has 700 MB free of 3794 MB") {
+	if l := live["backend"]; l.State != state.Error || strings.Contains(l.StartError, "template "+s.TemplateHash()) || !strings.Contains(l.StartError, "1024 MB of memory, and this machine has 700 MB free of 3794 MB") {
 		t.Fatalf("backend: %+v", l)
 	}
 	fail := find(t, log.takeAll("backend"), progress.StepTemplate, progress.Fail)

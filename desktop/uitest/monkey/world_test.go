@@ -265,7 +265,7 @@ func meshNames() []string {
 }
 
 // methods are the daemon's calls that can fail or be slow.
-var methods = []string{"Snapshot", "Events", "Log", "Start", "Stop", "Restart", "Down", "RestartDaemon", "Recheck", "CanvasLoad", "CanvasSave", "FileList", "FileRead", "FileWrite", "FileStat",
+var methods = []string{"Snapshot", "Events", "Log", "FileNames", "Start", "Stop", "Restart", "Down", "RestartDaemon", "Recheck", "CanvasLoad", "CanvasSave", "FileList", "FileRead", "FileWrite", "FileStat",
 	"GitStatus", "GitDiff", "GitDo", "TabState", "Forward", "SetForwardPorts", "Accept", "Approve", "Defer", "Deny", "Pause", "Resume", "Kill", "Task", "Forget", "Send", "PlanAdd", "Toolchains", "Dirs",
 	"Add", "AddOrchestrator", "Settings", "SaveSettings", "Peer", "Unpeer", "Remove", "Removal", "MacPermissions", "SSHStatus", "Machine", "Models", "ForwardLogin", "Hosts", "AddHost", "RemoveHost", "EnsureDaemon",
 	"Open", "Windows", "CloseWindow", "Shell", "RepoSpec", "RepoAnswer", "OpenRunning", "SignIn", "SignInTarget", "OwnLogin"}

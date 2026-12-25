@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -60,4 +61,13 @@ func Long(text string, styles ...s.Attr) {
 			ui.Text(x).Selectable().Style(append([]s.Attr{Wide}, styles...)...)
 		}
 	})
+}
+
+// Thousands writes a count with commas: 100,000.
+func Thousands(n int) string {
+	t := strconv.Itoa(n)
+	for i := len(t) - 3; i > 0; i -= 3 {
+		t = t[:i] + "," + t[i:]
+	}
+	return t
 }

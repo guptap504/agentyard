@@ -69,3 +69,15 @@ func FuzzVisible(f *testing.F) {
 		}
 	})
 }
+
+// A command is found by its title as it's written.
+func TestMatchPunctuation(t *testing.T) {
+	for _, q := range []string{"editor: show", "editor show", "Editor : Show the changes…"} {
+		if n := Match(q, "Editor: Show the changes… shop"); n < 1000 {
+			t.Errorf("%q: %d", q, n)
+		}
+	}
+	if Match("web shell", "Editor") >= 0 {
+		t.Error("anything matches")
+	}
+}

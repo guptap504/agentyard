@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -112,6 +113,23 @@ func (sh *Shell) agentHeader(addr string) {
 			kit.IconButton(kit.SM, icon.Plus, "New shell"+where, a.Keys.Label(keys.NewShell), func() { a.NewShell(addr) })
 		})
 		ui.Spacer()
+	})
+	// The panes that aren't open, in sight: a menu hides them from who
+	// doesn't know them. In a narrow window they give way to the tabs, each
+	// whole: one without room wraps to a line that doesn't show, the first
+	// too, after an empty box.
+	ui.Row().Style(kit.Row, s.Shrink(100), s.MinWidth(0), s.Height(28), s.Wrap(true), s.AlignContent(s.Start), s.Gap(4), s.Overflow(s.Clip)).Children(func() {
+		ui.Box().Style(s.Width(0), s.Height(28))
+		ui.DynamicOn(func() string {
+			a.Agent(addr) // what it can have
+			return fmt.Sprint(a.Tabs(addr).Panes)
+		}, func(string) {
+			for _, p := range sh.panes(addr) {
+				if !p.open {
+					kit.IconButton(kit.SM, p.Icon, "Open the "+strings.ToLower(p.Title)+": "+p.About, "", p.toggle)
+				}
+			}
+		})
 	})
 	ui.Row().Style(kit.Row, s.NoShrink(true), s.Gap(4)).Children(func() {
 		for _, f := range a.Features {
@@ -247,12 +265,16 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts) ui.Element {
 	el := tabs.Tab().Group().Label(title).Style(tabLook, s.Position(s.Relative))
 	if !own {
 		el.Style(s.PaddingRight(6))
-		el.OnPointer(func(e ui.PointerEvent) {
-			if e.Kind == ui.PointerRelease && e.Button == 2 { // a middle click, as in a browser
-				a.CloseTab(addr, t)
-			}
-		})
 	}
+	el.OnPointer(func(e ui.PointerEvent) {
+		switch {
+		case e.Kind != ui.PointerRelease:
+		case e.Button == 2 && !own: // a middle click, as in a browser
+			a.CloseTab(addr, t)
+		case e.Button == 0 && ui.Untrack(func() string { return a.Tabs(addr).Shown() }) == id:
+			ui.AfterFrame(func() { a.ToView() }) // it's on screen already: what's typed next is for it
+		}
+	})
 	el.Children(func() {
 		ic := icon.Shell
 		if own {
@@ -304,7 +326,7 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts) ui.Element {
 		i := info()
 		name, harness := addr, ""
 		if x := a.Agent(addr); x != nil {
-			name, harness = x.Name, x.Harness
+			name, harness = x.Name, app.HarnessName(x.Harness)
 		}
 		parts := []string{"a shell where " + name + " runs"}
 		if own {

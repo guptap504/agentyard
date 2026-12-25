@@ -2,6 +2,7 @@ package forms
 
 import (
 	"strconv"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -11,6 +12,22 @@ import (
 
 // maxTold is how many of the changes that need no yes are listed.
 const maxTold = 30
+
+// ChangeWords is a change as spec.RepoChange.Short and an agent's Changes
+// have it, without mesh.yaml's word for which hosts it may reach.
+func ChangeWords(c string) string {
+	rest, ok := strings.CutPrefix(c, "egress")
+	if !ok {
+		return c
+	}
+	if h, ok := strings.CutPrefix(rest, " +"); ok {
+		return "network access to " + h
+	}
+	if h, ok := strings.CutPrefix(rest, " -"); ok {
+		return "no network access to " + h
+	}
+	return "network" + rest
+}
 
 // RepoChanges shows what a project's .agentyard.yaml changes: what waits for
 // the user's yes first, whole, old beside new, then what applies anyway. Its

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/guptap504/agentyard/internal/projectfs"
+	"github.com/guptap504/agentyard/internal/vcs"
 )
 
 // The app's editor: a project's files, by a path relative to its folder
@@ -18,6 +19,7 @@ const (
 	MethodFileRead  = "file_read"  // FileParams → FileContent
 	MethodFileWrite = "file_write" // FileWriteParams → FileWritten
 	MethodFileStat  = "file_stat"  // FileParams → FileStat
+	MethodFileNames = "file_names" // FileParams → FileNames, Path unused
 )
 
 // FileParams names a project's file or folder: the agent (a name, or an
@@ -50,6 +52,7 @@ type (
 	FileList    = projectfs.List
 	FileStat    = projectfs.Stat
 	FileContent = projectfs.File
+	FileNames   = vcs.Names
 )
 
 // Filer is a daemon that reads and writes its projects' files, and a
@@ -59,6 +62,7 @@ type Filer interface {
 	FileRead(ctx context.Context, p FileParams) (FileContent, error)
 	FileWrite(ctx context.Context, p FileWriteParams) (FileWritten, error)
 	FileStat(ctx context.Context, p FileParams) (FileStat, error)
+	FileNames(ctx context.Context, p FileParams) (FileNames, error)
 }
 
 func handleFiles(ctx context.Context, d Daemon, method string, decode func(any) error) (any, error) {
@@ -82,6 +86,8 @@ func handleFiles(ctx context.Context, d Daemon, method string, decode func(any) 
 		return f.FileList(ctx, p)
 	case MethodFileRead:
 		return f.FileRead(ctx, p)
+	case MethodFileNames:
+		return f.FileNames(ctx, p)
 	}
 	return f.FileStat(ctx, p)
 }
@@ -112,5 +118,12 @@ func (c *Client) FileWrite(ctx context.Context, p FileWriteParams) (FileWritten,
 func (c *Client) FileStat(ctx context.Context, p FileParams) (FileStat, error) {
 	var r FileStat
 	err := c.call(ctx, MethodFileStat, p, &r)
+	return r, err
+}
+
+// FileNames is every file of a project, to go to one by its name.
+func (c *Client) FileNames(ctx context.Context, p FileParams) (FileNames, error) {
+	var r FileNames
+	err := c.call(ctx, MethodFileNames, p, &r)
 	return r, err
 }

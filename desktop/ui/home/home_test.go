@@ -18,10 +18,10 @@ func TestOverview(t *testing.T) {
 	m.Snap.Git = []gitguard.Warning{{Agent: "web", Summary: "core.fsmonitor set", Fingerprint: "f"}}
 	r := uitest.New(t, uitest.Options{Mesh: m, Width: 1320, Height: 1500})
 	r.Has("5 of 8 running · 3 need you", "Needs you", "blocked: permission prompt", "This computer", "devbox", "Vite and React front end",
-		"Start the resident agents", "Worth knowing", "mesh.yaml: projects.old has no folder", "agentyard git review web", "all shortcuts")
+		"Start the always-on agents", "Worth knowing", "mesh.yaml: projects.old has no folder", "agentyard git review web", "all shortcuts")
 	r.Hasnt("no isolation")
 	r.Shots("home")
-	r.Click("Start the resident agents")
+	r.Click("Start the always-on agents")
 	r.Called("Start")
 	r.Click("api needs you")
 	if v := r.App.View.Peek(); v.Agent != "api" {

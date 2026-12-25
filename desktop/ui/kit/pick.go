@@ -14,7 +14,9 @@ import (
 // go through the list. (MyGo's ui/command has no groups and no row height.)
 type Pick struct {
 	Label, Placeholder string
-	Empty              string // when nothing matches
+	Empty              string        // when nothing matches
+	EmptyOf            func() string // instead, for one that changes
+	PlaceholderOf      func() string // read as it opens
 	// Groups are what's shown for a search, best first; it follows the
 	// signals it reads.
 	Groups func(search string) []PickGroup
@@ -73,10 +75,14 @@ func (p Pick) Show(q *ui.Signal[string]) {
 	}
 	// Choosing sets the field to the item's value: it's cleared at once.
 	var cb *ui.ComboboxParts
+	placeholder := p.Placeholder
+	if p.PlaceholderOf != nil {
+		placeholder = ui.Untrack(p.PlaceholderOf)
+	}
 	ui.Row().Style(Row, Wide, s.Height(36), s.NoShrink(true), s.Gap(8), s.Padding(0, 8), s.Radius(10), s.Background(AccentHalf)).Children(func() {
 		ui.Icon(icon.Search).Style(I16, Muted)
 		cb = ui.ComboboxBase(q)
-		cb.Input.Label(p.Label).Placeholder(p.Placeholder).Style(bareInput).Focus()
+		cb.Input.Label(p.Label).Placeholder(placeholder).Style(bareInput).Focus()
 	})
 	cb.Inline(func(list ui.Element) {
 		list.Label(p.Label).Style(Wide, s.Shrink(1), s.MinHeight(0), s.Overflow(s.Scroll))
@@ -117,7 +123,11 @@ func (p Pick) Show(q *ui.Signal[string]) {
 			})
 		})
 		ui.Show(func() bool { return len(rows()) == 0 }, func() {
-			ui.Text(p.Empty).Style(s.Padding(24), Wide, s.TextAlign(s.Center), s.FontSize(14))
+			empty := p.EmptyOf
+			if empty == nil {
+				empty = func() string { return p.Empty }
+			}
+			ui.Text(empty).Style(s.Padding(24), Wide, s.TextAlign(s.Center), s.FontSize(14))
 		})
 	})
 	if p.Footer != nil {

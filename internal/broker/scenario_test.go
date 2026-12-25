@@ -363,3 +363,30 @@ func decodeB64(s string) (string, error) {
 	err := json.Unmarshal([]byte(`"`+s+`"`), &out)
 	return string(out), err
 }
+
+// A harness that ends with nothing to do and nobody stopping it says so,
+// until it's started again or stopped by someone.
+func TestEndedByItself(t *testing.T) {
+	h := newHarness(t)
+	be := h.up("backend")
+	reason := func() state.Reason {
+		live, _ := h.b.Live(t.Context())
+		return live["backend"].StateReason
+	}
+	h.rex.Exit(be.block)
+	h.advance(3 * time.Second)
+	if st, why := h.state("backend"), reason(); st != state.Stopped || why != state.ReasonEnded {
+		t.Errorf("after its exit: %s %q", st, why)
+	}
+	h.up("backend")
+	if why := reason(); why != "" {
+		t.Errorf("up again: %q", why)
+	}
+	if err := h.b.Stop("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(3 * time.Second)
+	if st, why := h.state("backend"), reason(); st != state.Stopped || why != "" {
+		t.Errorf("stopped: %s %q", st, why)
+	}
+}

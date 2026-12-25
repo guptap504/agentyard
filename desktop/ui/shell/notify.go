@@ -55,6 +55,12 @@ func (n *notifier) start(a *app.App) {
 		}
 		n.tell("agent:"+e.Agent, e.Agent, ui.Toast{Type: "error", Title: e.Agent + " failed", Description: why, Timeout: -1})
 	})
+	// Looking at the agent is what the toast asks for.
+	ui.Watch(a.View.Get, func(v, _ app.View) {
+		if v.Kind == app.Agent {
+			a.CloseToast("agent:" + v.Agent)
+		}
+	})
 	app.On(a, func(e core.TaskHeld) { n.held(e.Task) })
 	app.On(a, func(e core.SnapshotChanged) { n.settled(e.Snapshot) })
 	// One note after an update, or after one that was undone: the core knows

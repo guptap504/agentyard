@@ -27,7 +27,7 @@ func NewComputer(a *app.App, m *Machine) {
 			kit.Art("yard", 128)
 			ui.Text("Give agentyard a project's folder and it gets an agent of its own: it works there, isolated from the rest of your files where this computer can do that, and can ask the other agents for help.").Style(s.FontSize(14), kit.Muted, s.TextAlign(s.Center))
 			ui.Row().Style(kit.Row, s.Wrap(true), s.Justify(s.Center), s.Gap(8), s.Padding(4, 0)).Children(func() {
-				kit.Button(kit.Default, kit.MD, icon.AddProject, "Choose a folder…", func() { a.AddProject.Set(&app.AddProject{}) })
+				kit.Button(kit.Default, kit.MD, icon.AddProject, "Choose a folder…", func() { a.AddProject.Set(&app.AddProject{Pick: true}) })
 				type link struct {
 					host string
 					up   bool
@@ -104,6 +104,8 @@ func Logins(a *app.App, at *Machine, m core.Machine) {
 				ic, text = icon.CircleHelp, cmpOr(l.Detail, "not known")
 			case l.Forwarding:
 				ic, colour, text = icon.Send, kit.Sky, cmpOr(l.Detail, "uses "+l.ForwardFrom+"'s login")
+			case len(l.Optional) > 0:
+				text = "no login yet; its free models work without one"
 			}
 			row := ui.Row().Role(ui.RoleListItem).Style(kit.Wide)
 			row.Children(func() {

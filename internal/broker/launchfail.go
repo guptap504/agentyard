@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,10 +37,18 @@ const staleExecMark = "run interactive: File exists"
 // line that mentions an error (else the last few lines), joined.
 func launchReason(lines []string) string {
 	var kept []string
+	menu := 0 // lines up to the last menu's keys
 	for _, l := range lines {
-		if l = strings.TrimSpace(l); l != "" {
+		switch l = strings.TrimSpace(l); {
+		case l == "":
+		case keyHint(l):
+			menu = len(kept)
+		default:
 			kept = append(kept, l)
 		}
+	}
+	if menu < len(kept) {
+		kept = kept[menu:] // what it said after the menu
 	}
 	from := max(0, len(kept)-3)
 	for i, l := range kept {
@@ -54,6 +63,13 @@ func launchReason(lines []string) string {
 		s = s[:maxLaunchErr] + "…"
 	}
 	return s
+}
+
+// keyHint says that a line tells what the keys of a menu do, which its
+// program's end leaves over its last words.
+func keyHint(line string) bool {
+	low := strings.ToLower(line)
+	return strings.Contains(low, "esc to ") || strings.Contains(low, "to navigate") || strings.HasPrefix(low, "enter to ") || strings.HasPrefix(low, "press enter")
 }
 
 // preSession reports whether the agent's harness was launched but hasn't
@@ -109,15 +125,16 @@ func exitWords(code int) string {
 }
 
 // readLaunch reads a dead (or stuck) launch's window: the reason it shows,
-// and whether its process has exited, with which code. It runs without mu.
-func (b *Broker) readLaunch(rex driver.Rex, blk driver.Block) (reason string, exited bool, code int, ok bool) {
+// whether it asks something there, and whether its process has exited, with which code. It runs without mu.
+func (b *Broker) readLaunch(rex driver.Rex, blk driver.Block) (reason string, asks, exited bool, code int, ok bool) {
 	ctx, cancel := context.WithTimeout(b.ctx, launchCaptureFor)
 	defer cancel()
 	c, err := rex.Capture(ctx, blk.ID)
 	if err != nil {
-		return "", false, 0, false
+		return "", false, false, 0, false
 	}
-	return launchReason(screen.Text(c.VT, 0)), c.Exited, c.Code, true
+	lines := screen.Text(c.VT, 0)
+	return launchReason(lines), !c.Exited && slices.ContainsFunc(lines, keyHint), c.Exited, c.Code, true
 }
 
 // launchExited handles a child_exited with code before SessionStart: the window is
@@ -127,7 +144,7 @@ func (b *Broker) launchExited(a *agent, code int) {
 	blk, rex := a.block, b.rexOf(a)
 	b.mu.Unlock()
 	go func() {
-		reason, _, _, _ := b.readLaunch(rex, blk)
+		reason, _, _, _, _ := b.readLaunch(rex, blk)
 		b.mu.Lock()
 		if a.block.ID != blk.ID { // handled meanwhile (stop, restart, Rex restart)
 			b.mu.Unlock()
@@ -147,7 +164,7 @@ func (b *Broker) launchExited(a *agent, code int) {
 func (b *Broker) launchTimedOut(a *agent, rep *progress.Reporter, msg, hint string, detail map[string]any) {
 	blk, rex := a.block, b.rexOf(a)
 	go func() {
-		reason, exited, code, ok := b.readLaunch(rex, blk)
+		reason, asks, exited, code, ok := b.readLaunch(rex, blk)
 		b.mu.Lock()
 		if a.block.ID != blk.ID || !ok {
 			b.mu.Unlock()
@@ -162,8 +179,8 @@ func (b *Broker) launchTimedOut(a *agent, rep *progress.Reporter, msg, hint stri
 			b.kick(a)
 			return
 		}
-		a.launchErr = reason
-		host := b.unisolated(a.spec)
+		a.launchErr, a.asks = reason, asks
+		host := b.unisolated(a.spec) || asks
 		b.mu.Unlock()
 		b.publish()
 		if host {
@@ -196,7 +213,7 @@ func (b *Broker) launchLate(a *agent, rep *progress.Reporter) {
 	}
 	host := b.unisolated(a.spec)
 	go func() {
-		reason, exited, code, ok := b.readLaunch(rex, blk)
+		reason, asks, exited, code, ok := b.readLaunch(rex, blk)
 		b.mu.Lock()
 		if a.block.ID != blk.ID || a.ready != rep {
 			b.mu.Unlock()
@@ -207,6 +224,13 @@ func (b *Broker) launchLate(a *agent, rep *progress.Reporter) {
 			b.mu.Unlock()
 			b.closeLaunch(rex, closeIt)
 			b.kick(a)
+			return
+		}
+		if ok && asks {
+			a.asks = true
+			b.mu.Unlock()
+			b.publish()
+			b.kick(a) // its start's outcome is this
 			return
 		}
 		b.mu.Unlock()

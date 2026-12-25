@@ -128,7 +128,7 @@ func (b *Broker) sessionStarted(a *agent, source, tty string, at time.Time) {
 	if tty != "" {
 		a.tty = tty
 	}
-	a.exiting, a.launchErr, a.vmReset, a.launchFails = false, "", false, 0
+	a.exiting, a.launchErr, a.asks, a.vmReset, a.launchFails = false, "", false, false, 0
 	a.fresh, a.freshTried, a.upAt = false, false, at
 	b.loginEnvNote(a)
 	if a.ready != nil {

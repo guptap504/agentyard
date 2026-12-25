@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/clock"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
@@ -83,6 +84,9 @@ type agent struct {
 	// stoppedByUser: a person stopped it (agentyard stop, closing its window,
 	// /exit). Only Up, Restart or a new task starts it again; replies wait.
 	stoppedByUser bool
+	// ended: its harness was up and ended with nobody stopping it, and
+	// nothing starts it again by itself (state.ReasonEnded).
+	ended bool
 
 	// Progress: op is why the next spawn happens (set by Up, Restart and
 	// the recovery paths; kept across retries); rep, if set, is the
@@ -180,9 +184,12 @@ type agent struct {
 	// before SessionStart (the last lines, such as smolvm's error), until
 	// the next start or SessionStart. vmReset says this start already
 	// restarted the VM once to get past a broken exec.
-	launchErr   string
-	cutShort    bool   // the daemon before this one ended while it was starting it; until its next start
-	launchExit  string // how it ended, after "exited": " (code 1)"; "" if it didn't, or that isn't known
+	launchErr  string
+	cutShort   bool   // the daemon before this one ended while it was starting it; until its next start
+	launchExit string // how it ended, after "exited": " (code 1)"; "" if it didn't, or that isn't known
+	// asks: it was launched, and a question of its own is on its window
+	// before it's up: a first run's, or its update's (state.ReasonAsks).
+	asks        bool
 	vmReset     bool
 	launchFails int  // launches in a row that died before SessionStart
 	continued   bool // the last launch passed --continue
@@ -230,7 +237,7 @@ func (a *agent) setWant(s *spec.Spec, w wanted) {
 // ("" if its VM can stay: only the harness restarts). It's only known for
 // an agent this daemon (or one that recorded it) started.
 func (a *agent) newVM() string {
-	if a.wantVM.template == "" || a.spawned == nil {
+	if a.wantVM.template == "" || a.spawned == nil || a.ranIn == config.IsolationNone { // there's none to replace
 		return ""
 	}
 	if a.createdAs == "" {

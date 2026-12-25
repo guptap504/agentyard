@@ -18,7 +18,6 @@ import (
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/recovery"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
-	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -97,6 +96,7 @@ type App struct {
 	Settings        *ui.Signal[bool]           // settings: the app's own
 	Palette         *ui.Signal[bool]           // the shell
 	Switcher        *ui.Signal[bool]           // the shell
+	Files           *ui.Signal[bool]           // the shell: the files of the agent on screen, by name
 
 	// Setup is this computer being set up again (CheckAgain): one at a time,
 	// whichever form asked, and it goes on when that closes. SetUp is what
@@ -134,7 +134,10 @@ type App struct {
 }
 
 // AddProject opens the add dialog on a machine ("" this one).
-type AddProject struct{ Host string }
+type AddProject struct {
+	Host string
+	Pick bool // with the system's folder picker over it, here
+}
 
 // AddMachine opens the add-a-machine dialog with what to fill in. Update:
 // set up again a machine that's there.
@@ -206,7 +209,7 @@ func New(o Options) *App {
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(core.Pref(c, "launcher", LauncherPrefs{On: true, Keys: "Alt+Shift+Space"})),
 		AddProject: ui.NewSignal[*AddProject](nil), AddOrchestrator: ui.NewSignal(false), AddMachine: ui.NewSignal[*AddMachine](nil),
 		HostSheet: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false),
-		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false),
+		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false),
 		ToView: func() {}, seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
 	}
 	a.Recovered, a.Recovery = ui.NewSignal(false), o.Recovery
@@ -365,7 +368,7 @@ func (a *App) TakeFocus(still, take func() bool) {
 		case done:
 		case !still():
 			done = true
-		case a.ctx != nil && !a.ctx.FocusInOverlay() && !kit.DialogOpen() && !a.Palette.Peek() && !a.Switcher.Peek():
+		case a.ctx != nil && !a.ctx.FocusInOverlay() && !a.dialogOpen():
 			done = take()
 		}
 	})

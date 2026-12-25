@@ -54,7 +54,7 @@ func view(a *app.App) {
 				ui.Show(func() bool {
 					return slices.ContainsFunc(a.Snap.Get().Agents, func(x core.Agent) bool { return x.Lifecycle == "resident" && !x.Running })
 				}, func() {
-					kit.Button(kit.Outline, kit.MD, icon.Play, "Start the resident agents", a.StartResidents).Style(s.AlignSelf(s.Start))
+					kit.Button(kit.Outline, kit.MD, icon.Play, "Start the always-on agents", a.StartResidents).Style(s.AlignSelf(s.Start))
 				})
 				ui.Show(func() bool { return !empty() && machine.Loaded() && machine.Get().Default == "none" }, func() { forms.Containment(a, machine) })
 				worthKnowing(a)
@@ -67,7 +67,7 @@ func view(a *app.App) {
 func count(loaded bool, m core.Snapshot) string {
 	switch {
 	case !loaded:
-		return "Reading the mesh…"
+		return "Reading your projects…"
 	case len(m.Agents) == 0 && m.Error != "":
 		return "The mesh can't be read."
 	case len(m.Agents) == 0:

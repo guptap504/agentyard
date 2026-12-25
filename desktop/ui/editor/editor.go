@@ -67,7 +67,7 @@ func New(a *app.App, git Side) app.Feature {
 	return app.Feature{
 		Name: "editor",
 		Panes: map[app.Pane]app.PaneOf{app.Editor: {
-			Title: "Editor", Words: "files code edit git diff changes commit", Icon: icon.FileCode,
+			Title: "Editor", About: "its files, what changed, and commits", Words: "files code edit git diff changes commit", Icon: icon.FileCode,
 			View:     func(agent string) { e.session(agent).view() },
 			Focus:    func(agent string) { e.session(agent).focus() },
 			Do:       func(agent string, act keys.Action) bool { return e.session(agent).do(act) },

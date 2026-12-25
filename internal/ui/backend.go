@@ -50,6 +50,9 @@ type Backend interface {
 	// OwnLogin has agent sign in to harness itself, in its window, from its
 	// next start: auth.<harness>.mode login in its mesh.yaml.
 	OwnLogin(agent, harness string) error
+	// MoveFolder says where agent's project folder is now, after it was moved
+	// (path: in mesh.yaml). For this machine's agents.
+	MoveFolder(agent, dir string) error
 	// Down is agentyard's whole stop (agentyard down): every local agent
 	// with its VM or sandbox, the daemon, agentyard's own Rex server. say
 	// gets a line for each thing stopped.
@@ -79,6 +82,9 @@ type Backend interface {
 	FileRead(ctx context.Context, agent, path string) (control.FileContent, error)
 	FileWrite(ctx context.Context, agent, path, content string, base *control.FileStat) (control.FileWritten, error)
 	FileStat(ctx context.Context, agent, path string) (control.FileStat, error)
+	// FileNames is every file of a project, less what git ignores, to go
+	// to one by its name.
+	FileNames(ctx context.Context, agent string) (control.FileNames, error)
 	// GitStatus, GitDiff and GitDo are the git pane's: a project's repo,
 	// through the daemon (git on the machine its folder is on, over the
 	// link for another), never git in its sandbox. GitDo is one write
@@ -163,7 +169,7 @@ type Backend interface {
 
 	// Other machines (hosts: in mesh.yaml).
 	Hosts() ([]Host, error)
-	// SSHTargets are the Host aliases in ~/.ssh/config, to choose from.
+	// SSHTargets are the servers named in ~/.ssh/config, to choose from.
 	SSHTargets() []SSHTarget
 	// AddHost is agentyard host add: over ssh, as the user there, it puts
 	// this agentyard there, runs setup and adds the host to both machines'
@@ -186,13 +192,11 @@ type Host struct {
 	Agents       []string // the entries here that run there (name@host)
 }
 
-// SSHTarget is a Host alias from ~/.ssh/config.
+// SSHTarget is a server's name in ~/.ssh/config; nothing else in there is
+// passed on.
 type SSHTarget struct {
-	Alias    string
-	HostName string // "" = the alias itself
-	User     string
-	Port     string
-	Host     string // the mesh.yaml host it's already added as, if any
+	Alias string
+	Host  string // the mesh.yaml host it's already added as, if any
 }
 
 // Dirs is one folder's subfolders.

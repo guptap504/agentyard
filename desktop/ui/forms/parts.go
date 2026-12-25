@@ -30,8 +30,14 @@ var (
 // may write no signal.
 func Now(fn func()) { ui.Watch(ui.NewSignal(true).Get, func(bool, bool) { fn() }) }
 
-// Upper is t with a capital first.
+// Upper is t with a capital first, unless it begins with a name that's
+// written without one.
 func Upper(t string) string {
+	for _, name := range []string{"macOS", "smolvm", "agentyard", "gVisor"} {
+		if strings.HasPrefix(t, name) {
+			return t
+		}
+	}
 	r, n := utf8.DecodeRuneInString(t)
 	if n == 0 {
 		return t

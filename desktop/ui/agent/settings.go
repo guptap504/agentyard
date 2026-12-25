@@ -114,7 +114,7 @@ func (x *sheet) heading() {
 		if host := x.was.Host; host != "" {
 			file = host + "'s mesh.yaml"
 		}
-		ui.Text("Its own keys in "+file+`. "Default" leaves a key unset, so the project's .agentyard.yaml or your mesh defaults apply.`).Style(s.FontSize(14), kit.Muted)
+		ui.Text("What's at Default follows the project's .agentyard.yaml and your own defaults. The rest is kept in "+file+".").Style(s.FontSize(14), kit.Muted)
 	})
 }
 

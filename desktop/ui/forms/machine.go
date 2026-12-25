@@ -183,13 +183,20 @@ func IsolationName(m core.Machine, id string) string {
 	return id
 }
 
-// NeedsLogin says that the machine has no login to reuse and none was
+// NeedsLogin says that another machine has no login to reuse and none was
 // chosen, so the form asks rather than guesses. (One whose login another
 // machine forwards has one, and a model that may need none asks at the start
-// if it does.)
+// if it does.) On this computer the start asks: see SignsIn.
 func NeedsLogin(m core.Machine, harness, model, auth string, loaded bool) bool {
 	l := LoginOf(m, harness)
-	return loaded && auth == "" && !mayNeedNone(l, model) && l != nil && l.Known && !l.Here && !l.Forwarding
+	return loaded && m.Host != "" && auth == "" && !mayNeedNone(l, model) && l != nil && l.Known && !l.Here && !l.Forwarding
+}
+
+// SignsIn says that the agent reuses this computer's login and there's none
+// yet: its start opens the harness's own sign-in, and goes on after it.
+func SignsIn(m core.Machine, harness, model, auth string) bool {
+	l := LoginOf(m, harness)
+	return m.Host == "" && (auth == "" || auth == "reuse") && !mayNeedNone(l, model) && l != nil && l.Known && !l.Here
 }
 
 func mayNeedNone(l *core.Login, model string) bool {
@@ -234,6 +241,9 @@ func LoginSource(m core.Machine, harness, model, auth string) string {
 		}
 		if l != nil && l.Known && !l.Here && mayNeedNone(l, model) {
 			return "none, for the models that need none"
+		}
+		if SignsIn(m, harness, model, auth) {
+			return "none yet, you sign in to " + HarnessName(m, harness) + " as it starts"
 		}
 		return "the login already on " + on
 	case "forward":

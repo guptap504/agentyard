@@ -50,11 +50,18 @@ const (
 	ReasonStartFailed Reason = "start_failed"
 	ReasonNoDiskSpace Reason = "no_disk_space" // start_failed, for want of disk space
 	ReasonNoLogin     Reason = "no_login"      // start_failed, for want of a login of its harness
+	ReasonNoFolder    Reason = "no_folder"     // start_failed: its project's folder was moved or deleted
 	// blocked: it's up, at its harness's sign-in screen.
 	ReasonSignIn Reason = "sign_in"
+	// blocked: it was launched, and asks something in its window before it's
+	// up: its first run's questions, a folder's trust, an update.
+	ReasonAsks Reason = "asks"
 	// blocked: its harness asks to sign in though it was given a login to
 	// reuse, so its service turned that one away.
 	ReasonLoginRefused Reason = "login_refused"
+	// stopped: nobody stopped it; its harness ended, was quit in its window or
+	// was killed.
+	ReasonEnded Reason = "ended"
 	// unknown, for an agent on another host (§7): the link to its host is
 	// down, or up but that host doesn't share the agent with this one.
 	ReasonLinkDown  Reason = "link_down"
@@ -64,7 +71,7 @@ const (
 // StartFailed reports whether r, of an agent in error, is a failed start's:
 // nothing runs it, as if stopped.
 func (r Reason) StartFailed() bool {
-	return r == ReasonStartFailed || r == ReasonNoDiskSpace || r == ReasonNoLogin || r == ReasonLoginRefused
+	return r == ReasonStartFailed || r == ReasonNoDiskSpace || r == ReasonNoLogin || r == ReasonLoginRefused || r == ReasonNoFolder
 }
 
 // Signal is one input to a Machine. Every signal carries the host time it
@@ -494,6 +501,8 @@ func (m *Machine) combine(now time.Time) State {
 			return Working
 		case o == Error:
 			return Error
+		case h == Idle && o == Working:
+			return Working // no hook tells of it: a shell command typed at its prompt, a compaction
 		}
 	}
 	if h == Idle && o == Error && !oscNewer {

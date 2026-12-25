@@ -459,6 +459,17 @@ func (f *Fake) OwnLogin(agent, harness string) error {
 	})
 }
 
+func (f *Fake) MoveFolder(agent, dir string) error {
+	return f.do(context.Background(), "MoveFolder", agent+" "+dir, func(m *Mesh) error {
+		c := m.card(agent)
+		if c == nil {
+			return fmt.Errorf("no agent %q", agent)
+		}
+		c.Path, c.State, c.StateReason, c.StartError = &dir, state.Stopped, nil, ""
+		return nil
+	})
+}
+
 func (f *Fake) SignInTarget(ctx context.Context, r control.SignInRun) (cli.Target, error) {
 	return cli.Target{Addr: "fake", SessionID: r.SessionID, Agent: r.Window}, f.begin(ctx, "SignInTarget")
 }
@@ -577,6 +588,15 @@ func (f *Fake) FileList(ctx context.Context, agent, dir string) (control.FileLis
 		return strings.Compare(a.Name, b.Name)
 	})
 	return l, nil
+}
+
+func (f *Fake) FileNames(ctx context.Context, agent string) (control.FileNames, error) {
+	if err := f.begin(ctx, "FileNames"); err != nil {
+		return control.FileNames{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return control.FileNames{Files: slices.Sorted(maps.Keys(f.Files[agent]))}, nil
 }
 
 // changed is every fake file's mtime, unless FileWrite wrote it since.

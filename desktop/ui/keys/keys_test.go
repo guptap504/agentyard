@@ -21,6 +21,11 @@ func TestKeys(t *testing.T) {
 		{mac, ui.Super | ui.Shift, ui.KeyA, ViewHome},
 		{mac, ui.Super, ui.KeyBackspace, Back},
 		{mac, ui.Ctrl, ui.KeyK, ""},
+		{mac, ui.Super, ui.KeyP, GoFile},
+		{mac, ui.Ctrl, ui.KeyP, ""},
+		{pc, ui.Ctrl | ui.Shift, ui.KeyG, GoFile},
+		{pc, ui.Ctrl | ui.Shift, ui.KeyP, ViewPeers},
+		{pc, ui.Ctrl, ui.KeyP, ""}, // the line before, in every shell
 		{pc, ui.Ctrl | ui.Shift, ui.KeyK, Palette},
 		{pc, ui.Ctrl | ui.Shift, ui.KeyA, ViewHome},
 		{pc, ui.Ctrl | ui.Shift, ui.KeyBackquote, Back},

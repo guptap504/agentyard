@@ -74,6 +74,7 @@ type Screen struct {
 // first shown, and stays, hidden, while other tabs show, until it's closed.
 type PaneOf struct {
 	Title string // "Canvas"
+	About string // what it's for, in a tooltip: "a whiteboard you and the agent draw on"
 	Words string // others that find it in the palette
 	Icon  *ui.SVG
 	View  func(agent string)
@@ -173,10 +174,25 @@ func (a *App) Do(act keys.Action) {
 	switch act {
 	case keys.Palette:
 		a.Switcher.Set(false)
+		a.Files.Set(false)
 		a.Palette.Set(!a.Palette.Peek())
 	case keys.Agents:
 		a.Palette.Set(false)
+		a.Files.Set(false)
 		a.Switcher.Set(!a.Switcher.Peek())
+	case keys.GoFile:
+		switch x := a.PeekAgent(v.Agent); {
+		case a.Files.Peek():
+			a.Files.Set(false)
+		case v.Kind != Agent || x == nil:
+			a.Hint(noAgent, "Files are found in the project of the one on screen.")
+		case !CanEdit(x):
+			a.Hint(v.Agent+" has no project folder", "")
+		default:
+			a.Palette.Set(false)
+			a.Switcher.Set(false)
+			a.Files.Set(true)
+		}
 	case keys.Shortcuts:
 		a.Shortcuts.Set(true)
 	case keys.Settings:

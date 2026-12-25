@@ -1,11 +1,8 @@
 package cli
 
 import (
-	"bufio"
 	"context"
-	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/config"
@@ -61,7 +58,10 @@ func (b *uiBackend) RemoveHost(name string) ([]string, error) {
 }
 
 func (b *uiBackend) SSHTargets() []ui.SSHTarget {
-	out := sshTargets(filepath.Join(b.env.UserHome, ".ssh"))
+	out := []ui.SSHTarget{}
+	for _, n := range sshNames(filepath.Join(b.env.UserHome, ".ssh")) {
+		out = append(out, ui.SSHTarget{Alias: n})
+	}
 	if m, err := config.LoadMesh(config.MeshFile(b.env.dir()), b.env.UserHome); err == nil {
 		for i := range out {
 			for _, h := range m.Hosts {
@@ -72,107 +72,4 @@ func (b *uiBackend) SSHTargets() []ui.SSHTarget {
 		}
 	}
 	return out
-}
-
-// sshTargets reads the Host aliases of ~/.ssh/config (dir is ~/.ssh) and
-// the files it includes, in order: the ones without wildcards, with the
-// HostName, User and Port each sets first.
-func sshTargets(dir string) []ui.SSHTarget {
-	var out []ui.SSHTarget
-	at := map[string]int{}
-	var read func(path string, depth int)
-	read = func(path string, depth int) {
-		f, err := os.Open(path)
-		if err != nil || depth > 4 {
-			return
-		}
-		defer f.Close()
-		var cur []string // the aliases the lines apply to
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
-			key, val := sshLine(sc.Text())
-			switch key {
-			case "":
-			case "host":
-				cur = cur[:0]
-				for a := range strings.FieldsSeq(val) {
-					if strings.ContainsAny(a, "*?!") {
-						continue
-					}
-					if _, ok := at[a]; !ok {
-						at[a] = len(out)
-						out = append(out, ui.SSHTarget{Alias: a})
-					}
-					cur = append(cur, a)
-				}
-			case "match":
-				cur = cur[:0]
-			case "include":
-				for pat := range strings.FieldsSeq(val) {
-					if strings.HasPrefix(pat, "~/") {
-						pat = filepath.Join(filepath.Dir(dir), pat[2:])
-					} else if !filepath.IsAbs(pat) {
-						pat = filepath.Join(dir, pat)
-					}
-					files, _ := filepath.Glob(pat)
-					slices.Sort(files)
-					for _, p := range files {
-						read(p, depth+1)
-					}
-				}
-			case "hostname", "user", "port":
-				for _, a := range cur {
-					t := &out[at[a]]
-					switch {
-					case key == "hostname" && t.HostName == "":
-						t.HostName = val
-					case key == "user" && t.User == "":
-						t.User = val
-					case key == "port" && t.Port == "":
-						t.Port = val
-					}
-				}
-			}
-		}
-	}
-	read(filepath.Join(dir, "config"), 0)
-	// A git host's entry (User git, or github.com and the like) is for
-	// pushing, not a machine to run agents on.
-	out = slices.DeleteFunc(out, gitHost)
-	if out == nil {
-		out = []ui.SSHTarget{}
-	}
-	return out
-}
-
-// gitHost reports whether t is a git forge's ssh entry.
-func gitHost(t ui.SSHTarget) bool {
-	if t.User == "git" {
-		return true
-	}
-	for _, n := range []string{t.Alias, t.HostName} {
-		n = strings.ToLower(n)
-		for _, forge := range []string{"github.com", "gitlab.com", "bitbucket.org", "codeberg.org", "ssh.dev.azure.com", "vs-ssh.visualstudio.com", "git.sr.ht"} {
-			if n == forge || strings.HasSuffix(n, "."+forge) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// sshLine is one ssh_config line's keyword (lower case) and value: "key
-// value" or "key=value", "" for a blank line or a comment.
-func sshLine(line string) (string, string) {
-	line = strings.TrimSpace(line)
-	if line == "" || line[0] == '#' {
-		return "", ""
-	}
-	i := strings.IndexAny(line, " \t=")
-	if i < 0 {
-		return strings.ToLower(line), ""
-	}
-	val := strings.TrimSpace(line[i:])
-	val = strings.TrimSpace(strings.TrimPrefix(val, "="))
-	return strings.ToLower(line[:i]), strings.Trim(val, `"`)
 }

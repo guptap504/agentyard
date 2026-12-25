@@ -126,7 +126,7 @@ func TestRemoteEdges(t *testing.T) {
 		if err := w.until(time.Minute, "the link back", func() (bool, string) { return w.linkUp(), "it's down" }); err != nil {
 			return said, err
 		}
-		again := want{Role: "button", Label: "Add and start " + c.Name, In: dialog}
+		again := want{Role: "button", Label: "Add and start", In: dialog}
 		if w.has(again) {
 			said += " | the form is still there, and adds it again"
 			if err := w.click(again); err != nil {
@@ -220,7 +220,7 @@ func TestRemoteEdges(t *testing.T) {
 
 // listThere has the form list a project that's on the machine already.
 func (w *world) listThere(c cell, dir string) error {
-	return errors.Join(w.form(c, dir), w.click(want{Role: "button", Label: "Check", In: dialog}),
+	return errors.Join(w.form(c, dir), w.click(want{Role: "button", Label: "Add and start", In: dialog}),
 		w.click(want{Role: "button", Label: "List " + c.addr() + " here", In: dialog}),
 		w.until(time.Minute, "its agent listed again", func() (bool, string) { return w.inList(c.addr()), "it isn't: " + w.said() }))
 }
@@ -369,7 +369,7 @@ func TestRemoteCuts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := errors.Join(w.form(c, dir), w.click(want{Role: "button", Label: "Check", In: dialog})); err != nil {
+		if err := errors.Join(w.form(c, dir), w.click(want{Role: "button", Label: "Review", In: dialog})); err != nil {
 			t.Fatal(err)
 		}
 		add, err := w.find(want{Role: "button", Label: "Add and start " + c.Name, In: dialog}, 30*time.Second)

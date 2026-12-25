@@ -15,6 +15,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
+	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
@@ -207,20 +208,154 @@ func TestDaemonNotUp(t *testing.T) {
 	r.Has("Setting up this computer first", "downloading the VM")
 }
 
+// A project whose folder is gone is told so once, and where it is now can be
+// said there: it starts with that.
+func TestFolderGone(t *testing.T) {
+	r := uitest.New(t)
+	why := "its project folder isn't there: ~/code/billing was moved or deleted. Bring it back, or say where it is now (path: in mesh.yaml)"
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		c := card(m, "billing")
+		reason := string(state.ReasonNoFolder)
+		c.State, c.StateReason, c.StartError = state.Error, &reason, why
+	})
+	r.Refresh()
+	r.Go("billing")
+	r.Has("billing's folder isn't there any more", "say where it is now")
+	r.Shots("folder-gone")
+	r.Hasnt(why, "mesh.yaml", "Start billing")
+	r.Key(0, ui.KeyEnter) // the main button is "Choose where it is now…"; and picks none
+	r.Settle()
+	if r.Daemon.Called("MoveFolder") {
+		t.Fatal("moved to nothing")
+	}
+	r.Sys.Folder = "/Users/me/new/billing"
+	r.Click("Choose where it is now…")
+	r.Called("MoveFolder billing /Users/me/new/billing", "Open billing")
+	r.Hasnt("folder isn't there any more")
+}
+
+// It was brought back: there's nothing to choose, and Start is there again.
+func TestFolderBack(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("etl@devbox")
+	r.Has("Start etl")
+	r.Daemon.SetState("etl@devbox", state.Error, string(state.ReasonNoFolder))
+	r.Refresh()
+	r.Has("moved, renamed or deleted on devbox", "Remove etl…")
+	r.Hasnt("Start etl", "Choose where it is now…") // on another machine there's no picking one
+	r.Daemon.SetState("etl@devbox", state.Stopped, "")
+	r.Refresh()
+	r.Has("Start etl")
+	r.Hasnt("moved, renamed or deleted")
+}
+
+// An agent that ended by itself says so, and what it did is a click away.
+func TestEnded(t *testing.T) {
+	r := uitest.New(t)
+	r.Daemon.Push(progress.Event{Time: time.Now(), Agent: "billing", Op: progress.OpUp, Step: progress.StepSpec, Status: progress.OK, Msg: "spec resolved"})
+	r.Go("billing")
+	until(r, "Since it last started")
+	r.Hasnt("ended by itself", "spec resolved")
+	r.Daemon.SetState("billing", state.Stopped, string(state.ReasonEnded))
+	r.Refresh()
+	r.Has("ended by itself", "it goes on with its conversation when you start it")
+	r.Shots("ended")
+	r.Click("Show the steps")
+	r.Has("spec resolved")
+	r.Click("Hide the steps")
+	r.Hasnt("spec resolved")
+}
+
+// A full disk is said with what's free and needed, not with paths.
+func TestDiskFull(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("billing")
+	fail := func(why string) {
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			c := card(m, "billing")
+			reason := string(state.ReasonNoDiskSpace)
+			c.State, c.StateReason, c.StartError = state.Error, &reason, why
+		})
+		r.Refresh()
+	}
+	of := &disk.ErrNoSpace{What: "build template 0123", Path: "/Users/me/.agentyard", Free: 8e8, Need: 3e9}
+	fail("template 0123: " + of.Error())
+	r.Has("Not enough disk space on this Mac", "0.8 GB is free and billing needs about 3.0 GB to start.")
+	r.Hasnt("/Users/me/.agentyard", "agentyard clean")
+	r.Shots("disk-full")
+	of.Frees = 2e9
+	fail("template 0123: " + of.Error())
+	r.Has("agentyard itself has 2.0 GB that nothing uses")
+	fail("No space left on device (os error 28)") // a program's
+	r.Has("No space left on device")
+}
+
+// The page tells one failure, the last; a command to type isn't for it.
+func TestOneError(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("billing")
+	r.Daemon.Fail("Open", errors.New("billing: start failed: couldn't reach x.test: is this computer's network up? (it tries again in 30s; agentyard log --agent billing)"))
+	r.Click("Start billing")
+	r.Has("couldn't reach x.test", "(it tries again in 30s)")
+	r.Hasnt("agentyard log")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		c := card(m, "billing")
+		reason := string(state.ReasonStartFailed)
+		c.State, c.StateReason, c.StartError = state.Error, &reason, "init ended with 1"
+	})
+	r.Refresh()
+	r.Has("init ended with 1")
+	r.Hasnt("couldn't reach x.test")
+}
+
+// A harness that ended as it started is called by its name, and the steps it
+// took, which say the same, are folded away.
+func TestEndedAsItStarted(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("billing")
+	r.Daemon.Push(progress.Event{Time: time.Now(), Agent: "billing", Op: progress.OpUp, Step: progress.StepSpec, Status: progress.OK, Msg: "spec resolved"})
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		c := card(m, "billing")
+		reason := string(state.ReasonStartFailed)
+		c.State, c.StateReason, c.StartError = state.Error, &reason, "the harness exited at launch: this folder isn't trusted."
+	})
+	r.Refresh()
+	until(r, "Show the steps")
+	r.Has("Claude Code ended as it started: this folder isn't trusted.", "Start billing")
+	r.Hasnt("spec resolved")
+}
+
 func TestPendingChanges(t *testing.T) {
 	r := uitest.New(t)
 	stale := true
 	r.Daemon.Update(func(m *coretest.Mesh) {
 		c := card(m, "api")
-		c.Stale, c.Changes = &stale, []string{"model", "egress"}
+		c.Stale, c.Changes = &stale, []string{"model", "egress +a.example"}
 	})
 	r.Refresh()
 	r.Go("api")
-	r.Has("Changed since it started:", "model, egress")
+	r.Has("Changed since it started:", "model, network access to a.example", "goes on with its conversation, and the other tabs stay open")
 	r.Shots("strip-restart")
 	r.Daemon.Update(func(m *coretest.Mesh) { card(m, "api").NewVM = "its ports changed" })
 	r.Refresh()
 	r.Shots("strip-new-vm")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		c := card(m, "api")
+		c.NewVM, c.Changes = "", []string{"harness claude → codex", "template 0123456789ab → 0123456789ac"}
+	})
+	r.Refresh()
+	r.Has("harness claude → codex", "starts in the other one's place, with a conversation of its own")
+	r.Hasnt("0123456789ab", "VM")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		card(m, "api").Changes = []string{"isolation (default) → none", "model haiku → sonnet"}
+	})
+	r.Refresh()
+	r.Has("moves there with a new conversation")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		c := card(m, "api")
+		c.NewVM, c.Changes = "its ports changed", []string{"ports"}
+	})
+	r.Refresh()
 	answer(r, 1)
 	r.Click("Restart with a new VM…")
 	if r.Daemon.Called("Restart api") {
@@ -390,7 +525,7 @@ func TestPortWords(t *testing.T) {
 
 func TestMenu(t *testing.T) {
 	r := uitest.New(t)
-	r.Choose("infra", "Remove from the mesh…")
+	r.Choose("infra", "Remove from agentyard…")
 	r.Click("Remove")
 	r.Called("Remove infra@devbox")
 	r.Choose("api", "Stop")
@@ -412,7 +547,7 @@ func TestRemove(t *testing.T) {
 			"api": {Terminals: wire.Terminals{Open: 1}, Purge: &core.Purge{Bytes: 12_000_000, State: true}},
 		}
 	})
-	const ask, purge = "Remove from the mesh…", "Also delete its VM and history, 1.8 GB. This can't be undone."
+	const ask, purge = "Remove from agentyard…", "Also delete its VM and history, 1.8 GB. This can't be undone."
 	r.Choose("web", ask)
 	r.Until("what goes with it", func() bool { return r.HasText("Its 3 open terminals are closed, with what runs in them: node, vim.") })
 	r.Has("Remove web?", purge, "agentyard remove --purge deletes them.", "the template that no other agent uses. Never the project folder.")

@@ -296,11 +296,16 @@ func (d *adding) dialog() {
 func (d *adding) form() {
 	kit.Field{Label: "SSH host", Icon: icon.Terminal, Error: d.targetProblem, Hint: "Your ~/.ssh/config and ssh agent apply. It has to log in without a password prompt."}.Show(func() {
 		kit.TextField(d.target, "SSH host", "devbox, or me@devbox.example.com").OnSubmit(d.submit).AutoFocus().Style(kit.Mono)
-		ui.Show(func() bool { return len(d.known.Value.Get()) > 0 }, func() {
+		ui.Show(func() bool { return len(d.offered()) > 0 }, func() {
 			ui.Row().Role(ui.RoleGroup).Label("From ~/.ssh/config").Style(kit.Row, s.Wrap(true), s.Gap(6)).Children(func() {
-				ui.For(d.known.Value, func(t core.SSHTarget) string { return t.Alias }, d.alias)
+				ui.For(d.offered, func(t core.SSHTarget) string { return t.Alias }, d.alias)
 			})
-			ui.Text("From ~/.ssh/config.").Style(kit.Small, s.FontSize(11))
+			ui.Text(func() string {
+				if n := len(d.known.Value.Get()); n > mostOffered {
+					return "Servers named in ~/.ssh/config: " + kit.Thousands(n) + ", type to find one."
+				}
+				return "Servers named in ~/.ssh/config."
+			}).Style(kit.Small, s.FontSize(11))
 		})
 	})
 	kit.Field{Label: "Name", Icon: icon.Tag, Error: d.nameProblem, HintOf: func() string {
@@ -332,20 +337,27 @@ func (d *adding) form() {
 	})
 }
 
+// mostOffered is how many of them show at once.
+const mostOffered = 12
+
+// offered are the servers to choose from: with many, those like what's typed.
+func (d *adding) offered() []core.SSHTarget {
+	all := d.known.Value.Get()
+	if len(all) <= mostOffered {
+		return all
+	}
+	q := strings.TrimSpace(d.target.Get())
+	if i := slices.IndexFunc(all, func(t core.SSHTarget) bool { return t.Alias == q }); i >= 0 { // chosen: it and others stay in sight
+		return slices.Concat(all[i:i+1], all[:i], all[i+1:])[:mostOffered]
+	}
+	all = kit.Ranked(all, q, func(t core.SSHTarget) string { return t.Alias })
+	return all[:min(len(all), mostOffered)]
+}
+
 func (d *adding) alias(t core.SSHTarget) {
-	detail := t.HostName
-	if t.User != "" {
-		detail = t.User + "@" + detail
-	}
-	if t.Port != "" {
-		detail += ":" + t.Port
-	}
-	tip := t.Alias
-	if detail != "" {
-		tip += ": " + detail
-	}
+	tip := "ssh connects as ~/.ssh/config says"
 	if t.Host != "" {
-		detail, tip = "added", "Already added, as "+t.Host
+		tip = "Already added, as " + t.Host
 	}
 	b := ui.ButtonBase().Label("Use "+t.Alias).Disabled(t.Host != "").Checked(func() bool { return d.target.Get() == t.Alias }).OnClick(func() {
 		d.target.Set(t.Alias)
@@ -354,8 +366,8 @@ func (d *adding) alias(t core.SSHTarget) {
 		s.Hover(s.Background(kit.AccentHalf)), s.Checked(s.BorderColor(s.Hex("#0ea5e999")), s.Background(s.Hex("#0ea5e91a")))).Children(func() {
 		ui.Icon(icon.Machine).Style(kit.I12, kit.Muted)
 		ui.Text(t.Alias).Style(kit.Mono, s.FontWeight(s.Medium))
-		if detail != "" {
-			ui.Text(detail).Style(kit.One, kit.Muted, s.MaxWidth(180))
+		if t.Host != "" {
+			ui.Text("added").Style(kit.One, kit.Muted)
 		}
 	})
 	kit.Tip(b, tip, "")

@@ -66,6 +66,12 @@ func (c *Core) OwnLogin(agent, harness string) error {
 	return c.b.OwnLogin(agent, harness)
 }
 
+// MoveFolder says where agent's project folder is now, after it was moved.
+func (c *Core) MoveFolder(agent, dir string) error {
+	defer c.forceRefresh()
+	return c.b.MoveFolder(agent, dir)
+}
+
 // SignInAttach says where a sign-in's terminal is. Nobody's keys are told
 // to anyone: it's no agent's.
 func (c *Core) SignInAttach(r SignInRun) (Attach, error) {

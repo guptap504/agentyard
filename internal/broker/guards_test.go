@@ -910,7 +910,7 @@ func TestSpawnWithoutItsFolder(t *testing.T) {
 	}
 	h.advance(3 * time.Second)
 	live, _ := h.b.Live(context.Background())
-	if l := live["backend"]; l.State != state.Error || !strings.Contains(l.StartError, "isn't there: bring it back") {
+	if l := live["backend"]; l.State != state.Error || !strings.Contains(l.StartError, "was moved or deleted. Bring it back") {
 		t.Errorf("backend: %s %s %q", l.State, l.StateReason, l.StartError)
 	}
 	if err := os.Rename(dir+".away", dir); err != nil {

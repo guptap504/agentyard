@@ -58,9 +58,9 @@ func TestEdges(t *testing.T) {
 			}); err != nil {
 				return "", err
 			}
-			n, err := w.find(want{Role: "button", Label: "Check", In: dialog}, time.Second)
+			n, err := w.find(want{Role: "button", Label: "Add and start", In: dialog}, time.Second)
 			if err == nil && !n.Is("disabled") {
-				err = errors.New("Check can be pressed all the same")
+				err = errors.New("it can be added all the same")
 			}
 			return strings.Join(says, "; "), err
 		}
@@ -135,7 +135,7 @@ func (w *world) repoSpec(h string) row {
 		if err := w.form(c, dir); err != nil {
 			return "", err
 		}
-		if err := w.click(want{Role: "button", Label: "Check", In: dialog}); err != nil {
+		if err := w.click(want{Role: "button", Label: "Add and start", In: dialog}); err != nil {
 			return "", err
 		}
 		return "", w.until(20*time.Second, "what's wrong with it", func() (bool, string) {
@@ -148,7 +148,7 @@ func (w *world) repoSpec(h string) row {
 		if err := w.form(c, dir); err != nil {
 			return "", err
 		}
-		if err := w.click(want{Role: "button", Label: "Check", In: dialog}); err != nil {
+		if err := w.click(want{Role: "button", Label: "Add and start", In: dialog}); err != nil {
 			return "", err
 		}
 		if err := w.until(20*time.Second, "what it asks for", func() (bool, string) {

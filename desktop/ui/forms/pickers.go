@@ -43,7 +43,7 @@ func (f *Form) isolation(folder string, contained bool) {
 			}
 			ui.RadioGroup(func() {
 				card{icon: icon.Wand2, label: "Automatic", badge: IsolationName(v, v.Default),
-					detail: "The strongest " + Where(v.Host) + " has: a smolvm microVM, else a gVisor sandbox" + last + ". Your mesh defaults can choose another; a repo's .agentyard.yaml can't."}.show(f.Isolation)
+					detail: "The strongest " + Where(v.Host) + " has: a smolvm microVM, else a gVisor sandbox" + last + ". Your own defaults can choose another; a repo's .agentyard.yaml can't."}.show(f.Isolation)
 				for _, b := range v.Sandboxes {
 					if contained && !b.Isolated {
 						continue
@@ -108,7 +108,7 @@ func NoIsolation(m core.Machine, harness string, automatic bool) {
 	kit.Note(kit.Warn, icon.AlertTriangle, title,
 		"The agent runs as you: it can read and change everything your account can, on that machine and anywhere your account reaches.",
 		func() {
-			asks := strings.TrimSuffix(cmpOr(AsksOf(m, harness), "Its harness asks before it uses tools"), ".")
+			asks := strings.TrimSuffix(cmpOr(AsksOf(m, harness), "It asks before it uses tools"), ".")
 			ui.Text(asks + ", unless its permissions are set to skip.").Style(s.Opacity(0.9))
 			if automatic && len(Upgrades(m, false)) > 0 {
 				ui.Text("An administrator's command below would isolate it.").Style(s.FontWeight(s.Medium))
@@ -351,7 +351,7 @@ func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
 		forward.warning = from + " doesn't forward to " + m.Host + " yet, so the agent can't start with it: turn that on above, or for " + m.Host + " in Machines, under Isolation and login."
 	}
 	own := card{row: true, value: "login", icon: icon.Login, label: "Log in once in its window",
-		detail: "It shows the harness's own login the first time; that login stays with this agent for later starts, and no other agent gets it."}
+		detail: "It asks you to sign in the first time; that login stays with this agent for later starts, and no other agent gets it."}
 	if sandboxed && !m.SandboxLogin[HarnessOf(m, harness)] {
 		own.off = true
 		own.warning = "Not yet in a sandbox: " + HarnessName(m, harness) + "'s own login is kept only without isolation. Reuse a login, forward one, or use an API key."
@@ -489,7 +489,7 @@ func (f *Form) harness() {
 	}}.Show(func() {
 		kit.Select(f.Harness, "Agent", func() []kit.Option {
 			m := f.Machine.Get()
-			out := []kit.Option{{Label: "Default", Detail: "the project's or mesh's choice, else " + HarnessName(m, ""), Icon: icon.Sparkles}}
+			out := []kit.Option{{Label: "Default", Detail: HarnessName(m, "") + ", unless the project or your defaults say otherwise", Icon: icon.Sparkles}}
 			for _, h := range m.Harnesses {
 				o := kit.Option{Value: h.ID, Label: h.Label, Detail: h.Detail, Icon: icon.Harness}
 				if !h.Available && h.ID != f.Harness.Get() {

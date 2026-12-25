@@ -182,14 +182,14 @@ func TestRestoreOthers(t *testing.T) {
 	r.Until("the offer", func() bool {
 		return r.HasText("was deleted since") && r.HasText("has these changes already") && r.HasText("The file is as it was.")
 	})
-	r.Has("isn't in the mesh now", "infra@devbox")
+	r.Has("isn't in agentyard now", "infra@devbox")
 	r.Shots("recover-many")
 	r.Click("Restore all")
 	r.Advance(time.Second)
 	if a, b := r.App.Unsaved("web"), r.App.Unsaved("infra@devbox"); len(a) != 1 || a[0] != "gone.txt" || len(b) != 1 {
 		t.Errorf("unsaved %q %q", a, b)
 	}
-	r.Has("Not restored: This agent isn't in the mesh now.")
+	r.Has("Not restored: This agent isn't in agentyard now.")
 	r.Click("Copy text")
 	if r.Clipboard() != "nowhere" {
 		t.Errorf("copied %q", r.Clipboard())

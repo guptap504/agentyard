@@ -3,6 +3,7 @@ package add
 import (
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,12 +29,16 @@ type project struct {
 	path, name *ui.Signal[string]
 	peers      *ui.Signal[[]string]
 	found      *app.Load[map[string]string]
-	touched    bool // the toolchains are the user's own, no longer the folder's
+	suggested  string // the harness the form chose by itself
+	touched    bool   // the toolchains are the user's own, no longer the folder's
 	plan       *ui.Signal[core.AddPlan]
 	fresh      *ui.Signal[bool] // plan came on screen this moment
 	req        core.AddRequest  // plan's
 	set        core.Settings    // the form's, as of plan
 	check      *app.Call
+	adding     *ui.Signal[bool] // check is Add's, which goes on if there's nothing to ask
+	tried      core.AddPlan     // the last one whose adding failed: the same form takes it again, as it may have been added
+	stopped    bool             // the review came up by itself: something in it is to be answered
 	job        *job
 	run        int    // counts openings: an answer for an earlier one is late
 	shut       func() // closes the dialog without asking
@@ -44,7 +49,7 @@ func newProject(a *app.App) *project {
 	home, _ := os.UserHomeDir()
 	return &project{a: a, open: ui.NewSignal(false), form: forms.New(a), path: ui.NewSignal(""), name: ui.NewSignal(""),
 		peers: ui.NewSignalFunc([]string(nil), nil), plan: ui.NewSignalFunc(core.AddPlan{}, nil), fresh: ui.NewSignal(false),
-		found: app.NewLoad(a, func() (map[string]string, error) { return nil, nil }), check: a.NewCall(), job: newJob(), userHome: home}
+		found: app.NewLoad(a, func() (map[string]string, error) { return nil, nil }), check: a.NewCall(), adding: ui.NewSignal(false), job: newJob(), userHome: home}
 }
 
 // job is one writing of a project, which outlives the dialog it began in.
@@ -61,8 +66,9 @@ func (p *project) reset(host string) {
 	p.path.Set("")
 	p.name.Set("")
 	p.peers.Set(nil)
-	p.touched = false
+	p.touched, p.suggested = false, ""
 	p.plan.Set(core.AddPlan{})
+	p.tried = core.AddPlan{}
 	p.check.Reset()
 	p.job = newJob() // one still adding goes on by itself
 	p.form.Open("", host, core.Settings{Host: host})
@@ -90,6 +96,10 @@ func (p *project) move(host string) {
 	if ui.Untrack(p.form.Machine.Host) == host {
 		return
 	}
+	if p.suggested != "" && p.form.Harness.Peek() == p.suggested { // of this computer's logins
+		p.form.Suggest("")
+	}
+	p.suggested = ""
 	p.form.Move(host)
 	p.form.Isolation.Set("")
 	p.path.Set("")
@@ -171,7 +181,7 @@ func (p *project) same(dir, host string) string {
 	return dir
 }
 
-// blocked is why Check can't go on yet, on the first tab; the form's own
+// blocked is why it can't be added yet, on the first tab; the form's own
 // problems are shown by it.
 func (p *project) blocked() string {
 	if strings.TrimSpace(p.path.Get()) == "" {
@@ -185,9 +195,17 @@ func (p *project) blocked() string {
 
 func (p *project) planned() bool { return p.plan.Get().Token != "" }
 
-func (p *project) submit() {
+// submit adds it, unless the folder asks for something the user hasn't seen:
+// then that comes up first.
+func (p *project) submit() { p.plannedFor(true) }
+
+// plannedFor works out what adding writes, and adds it or shows it.
+func (p *project) plannedFor(add bool) {
+	if p.job.busy.Peek() || p.check.Busy.Peek() {
+		return
+	}
 	if p.plan.Peek().Token != "" {
-		p.write(false)
+		p.write(p.plan.Peek(), false)
 		return
 	}
 	if ui.Untrack(p.blocked) != "" {
@@ -209,17 +227,29 @@ func (p *project) submit() {
 	if slices.Contains(r.Toolchains, "python") {
 		r.Python = v.Python
 	}
+	if add && p.tried.Token != "" && reflect.DeepEqual(r, p.req) && reflect.DeepEqual(v, p.set) {
+		p.write(p.tried, false)
+		return
+	}
 	run := p.run
+	p.adding.Set(add)
+	p.job.err.Set("")
 	var got core.AddPlan
 	p.check.Run(func() (err error) { got, err = p.a.Core.PlanAdd(r); return err }, func() {
-		if run == p.run {
-			if got.Already != "" { // its own there stay
-				v = core.Settings{}
-			}
-			p.req, p.set = r, v
-			p.plan.Set(got)
-			p.a.Fresh(p.fresh)
+		if run != p.run || !p.open.Peek() { // closed meanwhile: nothing is added
+			return
 		}
+		if got.Already != "" { // its own there stay
+			v = core.Settings{}
+		}
+		p.req, p.set = r, v
+		if add && got.Already == "" && !asksNew(got) && got.RepoErr == "" && (got.Repo == nil || got.Repo.TooMuch == "") {
+			p.write(got, false)
+			return
+		}
+		p.stopped = add
+		p.plan.Set(got)
+		p.a.Fresh(p.fresh)
 	})
 }
 
@@ -227,8 +257,8 @@ func (p *project) submit() {
 // closes; then a message says how it ended, and the view stays as it is.
 // allow: the user says yes to what the review showed that the folder's own
 // .agentyard.yaml asks for.
-func (p *project) write(allow bool) {
-	a, run, plan, set, j := p.a, p.run, p.plan.Peek(), p.set, p.job
+func (p *project) write(plan core.AddPlan, allow bool) {
+	a, run, set, j := p.a, p.run, p.set, p.job
 	if j.busy.Peek() {
 		return
 	}
@@ -262,6 +292,7 @@ func (p *project) write(allow bool) {
 		showing := run == p.run && p.open.Peek()
 		switch {
 		case err != nil && showing:
+			p.tried = plan
 			j.err.Set(err.Error())
 			return
 		case err != nil:
@@ -386,9 +417,17 @@ func (p *project) dialog() {
 		}
 		return "Add a project"
 	}, DescriptionOf: func() string {
-		return "Nothing in the folder changes; the entry goes in " + file() + ". \"Default\" leaves a setting out, so the project's .agentyard.yaml or your mesh defaults apply."
+		if p.planned() {
+			if p.stopped && asksNew(p.plan.Get()) {
+				return "Its folder asks for more than your defaults allow. Nothing is added until you answer."
+			}
+			return "Nothing in the folder changes. All of it can be changed later in the agent's settings."
+		}
+		return "Its folder is all it needs: the rest has defaults, and can be changed later. Nothing in the folder changes."
 	}, Body: func() {
-		ui.Show(p.planned, func() { p.review(file) }, func() { p.form.Tabs(forms.Options{Lead: p.lead}) })
+		ui.Show(p.planned, func() { p.review(file) }, func() {
+			p.form.Tabs(forms.Options{Lead: p.lead, Peers: p.peersField, Tools: p.tools, Set: p.chosen, Asks: func() bool { return p.found.Err.Get() != "" }})
+		})
 		p.follow()
 	}, Footer: p.footer}.Show(p.open)
 }
@@ -396,6 +435,7 @@ func (p *project) dialog() {
 // follow keeps the toolchains ticked at what the folder has, until they're
 // chosen by hand.
 func (p *project) follow() {
+	p.suggest()
 	last := p.path.Peek()
 	timer := (*time.Timer)(nil)
 	ui.OnCleanup(func() {
@@ -415,7 +455,7 @@ func (p *project) follow() {
 	})
 	// What a check said, or will say, is of the folder and name it was asked
 	// about.
-	ui.Watch(func() string { return p.path.Get() + "\x00" + p.name.Get() }, func(_, _ string) { p.check.Reset() })
+	ui.Watch(func() string { return p.path.Get() + "\x00" + p.name.Get() }, func(_, _ string) { p.check.Reset(); p.job.err.Set("") })
 	auto := []string(nil)
 	ui.Watch(func() string { return strings.Join(slices.Sorted(maps.Keys(p.found.Value.Get())), ",") }, func(keys, _ string) {
 		if p.touched {
@@ -471,13 +511,66 @@ func (p *project) lead() {
 				return "the folder's name"
 			})
 		})
+		p.form.PickHarness()
 		p.form.Summary()
-		ui.Show(func() bool { return p.host() == "" && len(p.others()) > 0 }, func() {
-			kit.Field{Label: "Peers", Icon: icon.Peers, Hint: "It and these may message each other, both ways. Change it later in Peers."}.Show(func() {
-				kit.PickChips(p.peers, "Peers", p.others)
-			})
+	})
+}
+
+func (p *project) peersField() {
+	ui.Show(func() bool { return p.host() == "" && len(p.others()) > 0 }, func() {
+		kit.Field{Label: "Peers", Icon: icon.Peers, Hint: "It and these may message each other, both ways. Change it later in Peers."}.Show(func() {
+			kit.PickChips(p.peers, "Peers", p.others)
 		})
-		p.form.ToolchainPicker("With no isolation it uses its machine's own tools: there's no template to give them to.", p.found.Value.Get, p.found.Err.Get)
+	})
+}
+
+// chosen says what's set among the peers and tools: "Go, from go.mod".
+func (p *project) chosen() []string {
+	var out []string
+	if to := p.peers.Get(); len(to) > 0 && p.host() == "" {
+		out = append(out, "messages "+strings.Join(to, ", "))
+	}
+	if forms.IsolationOf(p.form.Machine.Get(), p.form.Isolation.Get()) == "none" {
+		return out // it uses its machine's own
+	}
+	found := p.found.Value.Get()
+	for _, k := range slices.Sorted(slices.Values(p.form.Toolchains.Get())) {
+		name := forms.ToolchainNames([]string{k})
+		if from := found[k]; from != "" {
+			name += ", from " + from
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+// tools are the languages its sandbox gets: ticked by what the folder has.
+func (p *project) tools() {
+	kit.Section(icon.PackageSearch, "Tools in its sandbox", "Ticked by what the folder's files call for.", func() {
+		p.form.ToolchainPicker("With no isolation it uses its machine's own tools.", p.found.Value.Get, p.found.Err.Get)
+	})
+}
+
+// suggest has the form start with a harness this computer is signed in to,
+// when the default one has no login here and it hasn't been chosen.
+func (p *project) suggest() {
+	ui.Watch(func() string {
+		m := p.form.Machine.Get()
+		if !p.form.Machine.Loaded() || m.Host != "" {
+			return ""
+		}
+		var run []string
+		for _, x := range app.Listed(p.a.Snap.Get()) {
+			if app.Host(x.Card) == "" {
+				run = append(run, x.Harness)
+			}
+		}
+		return forms.SignedIn(m, run...)
+	}, func(h, _ string) {
+		if h != "" && p.form.Harness.Peek() == "" && ui.Untrack(p.host) == "" {
+			p.suggested = h
+			p.form.Suggest(h)
+		}
 	})
 }
 
@@ -640,17 +733,25 @@ func (p *project) footer() {
 					return ""
 				}).Style(kit.Grow, kit.Small)
 				if plan := p.plan.Peek(); asksNew(plan) {
-					kit.Button(kit.Outline, kit.MD, nil, "Add without what it asks for", func() { p.write(false) }).Disabled(j.busy)
-					kit.BusyButton(kit.Default, kit.MD, nil, "Allow, add and start", j.busy, func() { p.write(true) }).Disabled(func() bool { return j.busy.Get() || p.fresh.Get() })
+					kit.Button(kit.Outline, kit.MD, nil, "Add without what it asks for", func() { p.write(plan, false) }).Disabled(j.busy)
+					kit.BusyButton(kit.Default, kit.MD, nil, "Allow, add and start", j.busy, func() { p.write(plan, true) }).Disabled(func() bool { return j.busy.Get() || p.fresh.Get() })
 				} else if plan.Already != "" {
 					kit.BusyButton(kit.Default, kit.MD, nil, "List "+plan.Name+"@"+p.req.Host+" here", j.busy, p.submit)
 				} else {
 					kit.BusyButton(kit.Default, kit.MD, nil, "Add and start "+plan.Name, j.busy, p.submit)
 				}
 			}, func() {
-				ui.Show(func() bool { return p.blocked() == "" }, p.form.BlockedNote, func() { ui.Box().Style(kit.Grow) })
+				ui.Show(j.busy, func() {
+					ui.Text("You can close this: it's added and started all the same.").Style(kit.Grow, kit.Small)
+				}, func() {
+					ui.Show(func() bool { return p.blocked() == "" }, p.form.BlockedNote, func() { ui.Box().Style(kit.Grow) })
+				})
 				kit.Button(kit.Ghost, kit.MD, nil, "Cancel", func() { p.open.Set(false) })
-				kit.BusyButton(kit.Default, kit.MD, nil, "Check", p.check.Busy, p.submit).Disabled(func() bool { return p.check.Busy.Get() || p.blocked() != "" || p.form.Blocked() != "" })
+				off := func() bool { return j.busy.Get() || p.check.Busy.Get() || p.blocked() != "" || p.form.Blocked() != "" }
+				kit.Tip(kit.Button(kit.Outline, kit.MD, nil, "Review", func() { p.plannedFor(false) }).Disabled(off), "See what it adds, before it does", "")
+				busy := ui.NewSignal(false)
+				ui.Watch(func() bool { return j.busy.Get() || p.check.Busy.Get() && p.adding.Get() }, func(on, _ bool) { busy.Set(on) })
+				kit.BusyButton(kit.Default, kit.MD, nil, "Add and start", busy, p.submit).Disabled(off)
 			})
 		})
 	})

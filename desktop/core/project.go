@@ -66,6 +66,12 @@ func (c *Core) FileStat(agent, path string) (control.FileStat, error) {
 	return c.b.FileStat(c.ctx, agent, path)
 }
 
+// FileNames is every file of the agent's project by its path in the folder,
+// less what git ignores.
+func (c *Core) FileNames(agent string) (control.FileNames, error) {
+	return c.b.FileNames(c.ctx, agent)
+}
+
 // GitStatus is the agent's project's repo for the git pane: its branch,
 // changes, and whether it may be changed now (not while the agent works).
 func (c *Core) GitStatus(agent string) (control.GitStatus, error) {

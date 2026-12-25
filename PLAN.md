@@ -236,6 +236,7 @@ Rules for combining them:
 - If they agree, use that state.
 - If the hook says working or blocked but Claude reports idle after the hook's time, the agent is idle.
 - If the hook says blocked and Claude's status still says working from before it (the 6 s lag), the agent is blocked.
+- Its status says working with no hook to tell of it (a shell command typed with `!`, a compaction): it's working, until its status says otherwise. Nothing is typed then either.
 - On any other disagreement, hold.
 - `starting` is set by the broker between spawn and SessionStart.
 - `waiting` is idle at the prompt with background tasks running (a `Stop` with non-empty `background_tasks`). It's shown separately because the agent will start a turn by itself.

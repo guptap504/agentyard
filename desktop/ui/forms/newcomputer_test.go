@@ -67,3 +67,14 @@ func TestNoSmolvm(t *testing.T) {
 	r.Click("Check again")
 	r.Until("the setup", func() bool { return r.HasText("run in isolation: smolvm microVM") })
 }
+
+// A harness whose free models need no login says so where it has none.
+func TestNoLoginNeeded(t *testing.T) {
+	r := fresh(t, func(m *coretest.Mesh) {
+		v := m.Machines[""]
+		v.Logins = []ui.Login{{Harness: "opencode", Known: true, Optional: []string{"opencode/"}}, {Harness: "codex", Known: true}}
+		m.Machines[""] = v
+	})
+	r.Has("OpenCode: no login yet; its free models work without one", "Codex CLI: no login yet")
+	r.Hasnt("Codex CLI: no login yet; its")
+}

@@ -119,7 +119,7 @@ func left(x *core.Agent) string {
 	if n := len(x.Held); n != 1 {
 		return "its .agentyard.yaml asks for " + strconv.Itoa(n) + " things you haven't allowed"
 	}
-	return "its .agentyard.yaml asks for something you haven't allowed: " + kit.Visible(x.Held[0])
+	return "its .agentyard.yaml asks for something you haven't allowed: " + kit.Visible(forms.ChangeWords(x.Held[0]))
 }
 
 // heldNote is on the page of an agent that isn't running.

@@ -18,6 +18,7 @@ import (
 // default applies again. Values are validated by the mesh parser, so a bad
 // one (lifecycle: sometimes, idle_timeout: 30) is refused with its error.
 type ProjectUpdate struct {
+	Path        *string // path: of the project's folder, on this machine
 	Harness     *string // harness: one of Harnesses()
 	Model       *string // model:
 	Description *string // description: (the agent card's)
@@ -312,6 +313,9 @@ func (u ProjectUpdate) apply(entry *yaml.Node) bool {
 		default:
 			changed = setSeq(entry, key, *v, style) || changed
 		}
+	}
+	if u.Path != nil && *u.Path != "" {
+		str("path", u.Path)
 	}
 	str("harness", u.Harness)
 	str("model", u.Model)

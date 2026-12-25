@@ -140,7 +140,7 @@ func Sample() *Mesh {
 		},
 		Machines: map[string]ui.Machine{"": machine("", "macOS on arm64", "darwin"), "devbox": machine("devbox", "Ubuntu 26.04 on amd64", "linux")},
 		Hosts:    []ui.Host{{Name: "devbox", Target: "me@devbox.example.com", Agents: []string{"infra@devbox", "etl@devbox"}}},
-		Targets:  []ui.SSHTarget{{Alias: "devbox", HostName: "devbox.example.com", User: "me", Host: "devbox"}, {Alias: "buildbox", HostName: "10.0.0.7", User: "me"}},
+		Targets:  []ui.SSHTarget{{Alias: "devbox", Host: "devbox"}, {Alias: "buildbox"}},
 		Lines: []ui.LogLine{
 			{ID: 1, At: now.Add(-3 * time.Hour), Kind: "daemon", What: "the daemon started"},
 			{ID: 2, At: now.Add(-31 * time.Minute), Kind: "task", Agent: "api", Task: "t-11", Trace: "tr-4", Who: "web → api", What: "task created (51 bytes)"},

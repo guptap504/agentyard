@@ -151,6 +151,12 @@ func TestHardKill(t *testing.T) {
 			return false, "it's gone"
 		})
 	})
+	r.do("its answer", false, func() (string, error) { // the asker waited for it when it was killed
+		return "", w.until(time.Minute, "the answer told to "+mate, func() (bool, string) {
+			sc, _ := w.screenOf(m)
+			return w.askedModel(0, "done "+id) != "", tail(sc, 600)
+		})
+	})
 	r.do("history", false, func() (string, error) {
 		for _, x := range []cell{m, c} {
 			pings.Store(0)

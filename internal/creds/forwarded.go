@@ -124,7 +124,10 @@ func DropForwarded(home string, drop func(ForwardedCopy) bool) ([]ForwardedCopy,
 			continue
 		}
 		var failed bool
-		for _, p := range []string{c.store.Token, c.store.Token + headerSuffix, c.store.Meta} {
+		if err := emptyHeader(c.store.Token); err != nil {
+			errs, failed = append(errs, err), true
+		}
+		for _, p := range []string{c.store.Token, c.store.Meta} {
 			if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				errs, failed = append(errs, err), true
 			}
@@ -136,18 +139,43 @@ func DropForwarded(home string, drop func(ForwardedCopy) bool) ([]ForwardedCopy,
 	return gone, errors.Join(errs...)
 }
 
+// noSecret stands in a header file for a secret that was deleted, so that the
+// next one goes to the same place: the VM that has the file runs on, and only
+// an agent's start knows its format (writeHeader).
+const noSecret = "agentyard-has-none-now"
+
+// emptyHeader takes the secret in file out of the header file beside it.
+func emptyHeader(file string) error {
+	head, err := os.ReadFile(file + headerSuffix)
+	defer clear(head)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	old, oerr := os.ReadFile(file)
+	defer clear(old)
+	secret := strings.TrimSpace(string(old))
+	if strings.Contains(string(head), noSecret) {
+		return nil
+	}
+	if err != nil || oerr != nil || secret == "" || !strings.Contains(string(head), secret) {
+		return os.Remove(file + headerSuffix)
+	}
+	return atomicfile.Write(file+headerSuffix, []byte(strings.Replace(string(head), secret, noSecret, 1)), 0o600)
+}
+
 // rewriteHeader has the header file beside a secret's (writeHeader) hold the
 // new one, which is about to replace what's in file.
 func rewriteHeader(file, secret string) error {
-	old, err := os.ReadFile(file)
+	old, _ := os.ReadFile(file)
 	defer clear(old)
-	if err != nil || len(old) == 0 || string(old) == secret {
-		return nil
+	was := strings.TrimSpace(string(old))
+	if was == "" {
+		was = noSecret // it was deleted (emptyHeader)
 	}
 	head, err := os.ReadFile(file + headerSuffix)
 	defer clear(head)
-	if err != nil || !strings.Contains(string(head), strings.TrimSpace(string(old))) {
+	if err != nil || was == strings.TrimSpace(secret) || !strings.Contains(string(head), was) {
 		return nil
 	}
-	return atomicfile.Write(file+headerSuffix, []byte(strings.Replace(string(head), strings.TrimSpace(string(old)), secret, 1)), 0o600)
+	return atomicfile.Write(file+headerSuffix, []byte(strings.Replace(string(head), was, strings.TrimSpace(secret), 1)), 0o600)
 }

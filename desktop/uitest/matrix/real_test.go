@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	realHello   = "TestRealHello"
-	realHomeVar = "AGENTYARD_MATRIX_REAL_HOME"
-	realGHVar   = "AGENTYARD_MATRIX_REAL_GH"
+	realHello    = "TestRealHello"
+	realHelloVar = "AGENTYARD_MATRIX_REAL_HELLO"
+	realHomeVar  = "AGENTYARD_MATRIX_REAL_HOME"
+	realGHVar    = "AGENTYARD_MATRIX_REAL_GH"
 )
 
 // TestRealHello is the one test here that uses the user's own logins and
@@ -32,13 +33,19 @@ const (
 // this test's programs can't write to. The machine gets what agentyard sends
 // it (an access token or a key, never a refresh token) in its throwaway home,
 // which is deleted at the end, also after a failure. A login that's only a
-// variable of the user's shell isn't seen.
+// variable of the user's shell isn't seen. What it says and pictures
+// (<dir>/shots) stay on this computer, and may show the account's name.
+//
+// AGENTYARD_MATRIX_REAL_HELLO=dry is its rehearsal: the same steps with
+// made-up logins in a home of the test's own and the stand-in for the
+// providers, so nothing of the user's is read and nobody is asked.
 func TestRealHello(t *testing.T) {
-	if os.Getenv("AGENTYARD_MATRIX_REAL_HELLO") != "1" {
-		t.Skip("AGENTYARD_MATRIX_REAL_HELLO isn't 1: it asks the real providers with your own logins")
+	how := os.Getenv(realHelloVar)
+	if how != "1" && how != "dry" {
+		t.Skip(realHelloVar + " isn't 1: it asks the real providers with your own logins")
 	}
 	target := os.Getenv("AGENTYARD_MATRIX_FAR")
-	if runtime.GOOS != "darwin" || target == "" || target == "stand-in" {
+	if runtime.GOOS != "darwin" || target == "" || target == "stand-in" && how != "dry" {
 		t.Skip("it needs a Mac, and AGENTYARD_MATRIX_FAR a real machine")
 	}
 	var cells []cell
@@ -85,7 +92,7 @@ func (w *world) asksReally(c cell) row {
 	none := false
 	r.do("this computer's login", true, func() (string, error) {
 		err := w.standsIn(c)
-		if err != nil && strings.Contains(err.Error(), "login there or on ") {
+		if err != nil && strings.Contains(err.Error(), harnessLabel(c.Harness)+": no login yet") {
 			none = true
 			return "this computer has none", nil
 		}
@@ -99,17 +106,19 @@ func (w *world) asksReally(c cell) row {
 	})
 	r.do("start", true, func() (string, error) { return w.ready(c, 5*time.Minute) })
 	r.do("a real answer", false, func() (string, error) {
+		had, _ := w.screenOf(c)
+		answered := func(s string) bool { return strings.Count(s, "42") > strings.Count(had, "42") }
 		if err := w.types(c.addr(), "Reply with only the number that is 19 plus 23.", "Enter"); err != nil {
 			return "", err
 		}
 		start, again := time.Now(), false
 		err := w.until(2*time.Minute, "the answer", func() (bool, string) {
 			s, err := w.screenOf(c)
-			if !again && time.Since(start) > 20*time.Second && !strings.Contains(s, "42") {
+			if !again && time.Since(start) > 20*time.Second && !answered(s) {
 				again = true
 				_ = w.types(c.addr(), "", "Enter")
 			}
-			return err == nil && strings.Contains(s, "42"), tail(s, 700)
+			return err == nil && answered(s), tail(s, 700)
 		})
 		return time.Since(start).Round(time.Second).String(), err
 	})
@@ -139,9 +148,13 @@ func (w *world) realLogins() {
 			w.t.Error(err)
 		}
 	})
-	home, err := os.UserHomeDir()
-	if err != nil {
-		w.t.Fatal(err)
+	home := w.realHome()
+	for _, h := range harness.Names() {
+		if w.dry {
+			if err := putLogin(home, h, w.about[h].Key, true); err != nil {
+				w.t.Fatal(err)
+			}
+		}
 	}
 	for _, at := range linked {
 		to, from := filepath.Join(home, at), w.in("h", at)
@@ -173,12 +186,28 @@ func (w *world) unlink() error {
 	return errors.Join(errs...)
 }
 
-// realEnv is where the stubs find what they read.
-func (w *world) realEnv() map[string]string {
-	if !w.real {
-		return nil
+// realHome is where the user's logins are.
+func (w *world) realHome() string {
+	if w.dry {
+		at := w.in("user")
+		if err := os.MkdirAll(at, 0o700); err != nil {
+			w.t.Fatal(err)
+		}
+		return at
 	}
-	home, _ := os.UserHomeDir()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return home
+}
+
+// realEnv is where the stubs find what they read; none in a rehearsal.
+func (w *world) realEnv() map[string]string {
+	if !w.real || w.dry {
+		return map[string]string{}
+	}
+	home := w.realHome()
 	gh, _ := exec.LookPath("gh")
 	return map[string]string{realHomeVar: home, realGHVar: gh}
 }

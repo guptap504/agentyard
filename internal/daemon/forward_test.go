@@ -456,13 +456,29 @@ func TestForwardedAgainWhileAgentsRun(t *testing.T) {
 		}
 	}
 	had := len(creds.ForwardedCopies(l.homeB))
+	// As the start of an agent in a microVM writes it: the VM keeps the file.
+	cp, _ := harness.Get("copilot")
+	token := creds.StoreOf(l.homeB, cp).Token
+	b, err := os.ReadFile(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := strings.TrimSpace(string(b))
+	if err := os.WriteFile(token+".header", []byte("Bearer "+secret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	header := func() string { b, _ := os.ReadFile(token + ".header"); return string(b) }
 	time.Sleep(200 * time.Millisecond)
 	l.mesh(l.homeA, "forward_login: true", "forward_login: false")
 	l.reload(l.a)
 	l.gone("turned off")
+	waitUntil(t, "no login in the header", 5*time.Second, func() bool { return header() != "" && !strings.Contains(header(), secret) })
 	l.mesh(l.homeA, "forward_login: false", "forward_login: true")
 	l.reload(l.a)
 	waitUntil(t, "the copies again", 10*time.Second, func() bool { return len(creds.ForwardedCopies(l.homeB)) == had && had == 3 })
+	if header() != "Bearer "+secret {
+		t.Error("the running VM's header hasn't the login again")
+	}
 }
 
 // An answer that was on its way as it was turned off isn't kept.

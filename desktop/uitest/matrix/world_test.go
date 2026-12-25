@@ -47,6 +47,7 @@ type world struct {
 	dirs  map[string]string         // folders that aren't in dir by their name: another machine's
 	ended atomic.Value              // the login (its key's name) providers refuse as ended
 	real  bool                      // TestRealHello: the user's own logins and the real providers
+	dry   bool                      // its rehearsal: made-up ones in a home of its own, and the stand-in
 }
 
 // downloads are the hosts that agentyard fetches programs from, open only
@@ -112,7 +113,7 @@ func newWorld(t *testing.T, names []string) *world {
 	if home, _ := os.UserHomeDir(); dir == home || strings.Contains(filepath.ToSlash(dir)+"/", "/.agentyard/") {
 		t.Fatalf("%s is the user's own", dir)
 	}
-	w := &world{t: t, dir: dir, bin: bin, app: app, about: map[string]about{}, seen: map[string]map[int]string{}, real: t.Name() == realHello}
+	w := &world{t: t, dir: dir, bin: bin, app: app, about: map[string]about{}, seen: map[string]map[int]string{}, real: t.Name() == realHello, dry: os.Getenv(realHelloVar) == "dry"}
 	if out, err := w.command(bin, "status", "--json").Output(); err == nil && strings.Contains(string(out), `"daemon_running":true`) {
 		t.Fatal("a daemon of an earlier run is still there: ", w.in("m"))
 	}
@@ -449,7 +450,7 @@ func (w *world) trust() map[string]string {
 // providers is what has programs meet the stand-in: agentyard's own proxy,
 // and whatever doesn't go through that, which it refuses unless it plays it.
 func (w *world) providers() map[string]string {
-	if w.real {
+	if w.real && !w.dry {
 		return map[string]string{}
 	}
 	e := w.trust()

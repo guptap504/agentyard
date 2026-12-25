@@ -18,6 +18,3 @@ func startDetached(cmd *exec.Cmd) (*exec.Cmd, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return cmd, cmd.Start()
 }
-
-// terminate asks pid to stop (SIGTERM: a daemon shuts down cleanly).
-func terminate(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }

@@ -37,12 +37,3 @@ func startDetached(cmd *exec.Cmd) (*exec.Cmd, error) {
 	in.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags}
 	return in, in.Start()
 }
-
-// terminate stops pid. Windows has no SIGTERM: the process ends at once.
-func terminate(pid int) error {
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return err
-	}
-	return p.Kill()
-}

@@ -3,6 +3,7 @@ package matrix
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -31,6 +32,11 @@ func (w *world) fence(argv []string) []string {
 	}
 	if os.Getenv("AGENTYARD_MATRIX_NET") == "" {
 		p = append(p, `(deny network-outbound (remote ip))`, `(allow network-outbound (remote ip "localhost:*"))`)
+	}
+	if w.vms { // a template is fetched and built by smolvm; its agents' VMs have no way out (internal/daemon/e2e.go)
+		// The smolvm agentyard installs in the test's own folder, and what it
+		// runs; its HOME is the test's too.
+		p = append(p, `(allow process-exec (regex #"^`+regexp.QuoteMeta(w.in("m", "runtime"))+`/smolvm-[^/]+/") (with no-sandbox))`)
 	}
 	if w.far != nil && w.far.set.SSH != "" { // the user's ssh, for the test's own ssh alone
 		p = append(p, `(allow process-exec (literal "`+w.far.set.SSH+`") (with no-sandbox))`)

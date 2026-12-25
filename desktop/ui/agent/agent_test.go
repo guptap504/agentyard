@@ -284,8 +284,8 @@ func TestPortWords(t *testing.T) {
 
 func TestMenu(t *testing.T) {
 	r := uitest.New(t)
-	answer(r, 0)
 	r.Choose("infra", "Remove from the mesh…")
+	r.Click("Remove")
 	r.Called("Remove infra@devbox")
 	r.Choose("api", "Stop")
 	r.Called("Stop api")
@@ -293,6 +293,55 @@ func TestMenu(t *testing.T) {
 	if at := r.App.AgentSettings.Peek(); at == nil || at.Agent != "api" {
 		t.Errorf("settings of %+v", at)
 	}
+}
+
+// Removing an agent says which terminals close with it and offers to delete
+// what agentyard keeps of it, unticked, with its size; with nothing open and
+// nothing kept it says nothing of either.
+func TestRemove(t *testing.T) {
+	r := uitest.New(t)
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.Removals = map[string]core.Removal{
+			"web": {Terminals: wire.Terminals{Open: 3, Programs: []string{"node", "vim"}}, Purge: &core.Purge{Bytes: 1_800_000_000, Sandbox: "VM", State: true, Template: true}},
+			"api": {Terminals: wire.Terminals{Open: 1}, Purge: &core.Purge{Bytes: 12_000_000, State: true}},
+		}
+	})
+	const ask, purge = "Remove from the mesh…", "Also delete its VM and history, 1.8 GB. This can't be undone."
+	r.Choose("web", ask)
+	r.Until("what goes with it", func() bool { return r.HasText("Its 3 open terminals are closed, with what runs in them: node, vim.") })
+	r.Has("Remove web?", purge, "agentyard remove --purge deletes them.", "the template that no other agent uses. Never the project folder.")
+	r.Shots("agent-remove")
+	r.Click("Cancel")
+	if got := r.Daemon.Calls(); len(got) != 0 {
+		t.Fatalf("cancelled, it called %q", got)
+	}
+
+	r.Choose("api", ask)
+	r.Until("what goes with it", func() bool { return r.HasText("Its open terminal is closed, with what runs in it.") })
+	r.Has("Also delete its history, 12 MB. This can't be undone.")
+	r.Click("Remove")
+	r.Called("Remove api")
+
+	// Ticked, it says so everywhere; the choice isn't kept for the next.
+	r.Choose("web", ask)
+	r.Until("the choice", func() bool { return r.HasText(purge) })
+	r.Click(purge)
+	r.Has("stays: nothing in it is deleted.")
+	r.Hasnt("agentyard remove --purge")
+	r.Click("Remove and delete")
+	r.Called("Remove web purge")
+
+	r.Choose("infra", ask)
+	r.Settle()
+	r.Has("Remove infra@devbox?", "agentyard remove --purge on devbox deletes them.")
+	r.Hasnt("open terminal", "Also delete")
+	r.Click("Cancel")
+
+	r.Daemon.Fail("Removal", errors.New("the link to devbox is down"))
+	r.Choose("infra", ask)
+	r.Until("why it isn't known", func() bool {
+		return r.HasText("What it has open and keeps can't be told: the link to devbox is down")
+	})
 }
 
 func TestSettingsSave(t *testing.T) {

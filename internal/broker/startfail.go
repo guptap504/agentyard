@@ -298,13 +298,14 @@ func (b *Broker) LoginFound(agents []string, what string) {
 }
 
 // SetOwnLogin says whether agent holds a login made in its own window
-// while it's set to reuse its machine's (registry.Live.OwnLogin).
-func (b *Broker) SetOwnLogin(agent string, on bool) {
+// while it's set to reuse its machine's (registry.Live.OwnLogin), and how to
+// sign in to one that lacks its own ("" for any other: Live.SignIn).
+func (b *Broker) SetOwnLogin(agent string, on bool, signIn string) {
 	b.mu.Lock()
 	a := b.agents[agent]
-	changed := a != nil && a.ownLogin != on
+	changed := a != nil && (a.ownLogin != on || a.signIn != signIn)
 	if changed {
-		a.ownLogin = on
+		a.ownLogin, a.signIn = on, signIn
 	}
 	b.mu.Unlock()
 	if changed {

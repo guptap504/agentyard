@@ -308,6 +308,7 @@ func (b *Broker) Start() error {
 	recs, err := b.load()
 	if err == nil {
 		b.restoreWorkers(recs)
+		b.restoreRemoved(recs)
 		b.takeLast(recs)
 		b.matching = true
 	}
@@ -346,6 +347,13 @@ func (b *Broker) Start() error {
 	}
 	b.mu.Unlock()
 	for _, a := range agents {
+		if a.removed { // not there yet as the others' sockets were opened
+			if err := b.listenAgent(a.addr, a.spec.Name, true); err != nil {
+				b.mu.Lock()
+				b.audit(audit.Entry{Kind: "listen_failed", Agent: a.addr, Detail: map[string]any{"error": err.Error()}})
+				b.mu.Unlock()
+			}
+		}
 		if err := b.reconcile(a, recs[a.addr], instance); err != nil {
 			return err
 		}
@@ -355,6 +363,7 @@ func (b *Broker) Start() error {
 	b.requeue()
 	b.requeuedWorkers()
 	b.matching = false
+	b.pruneLocked() // one that mesh.yaml has no more, whose window went meanwhile
 	b.persistLocked()
 	b.mu.Unlock()
 	b.clk.AfterFunc(b.cfg.Options.PollEvery, b.tick)
@@ -590,6 +599,9 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 		why = state.ReasonLoginRefused
 	}
 	l := registry.Live{State: st, StateReason: why, Inbox: a.inbox(), StartError: startErr, OwnLogin: a.ownLogin && st != state.Stopped}
+	if st != state.Stopped {
+		l.SignIn = a.signIn
+	}
 	if stale, known := a.stale(); st != state.Stopped && known {
 		l.Stale = &stale
 		if stale {
@@ -612,7 +624,7 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 func sameLive(a, b registry.Live) bool {
 	eq := func(x, y *string) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
 	eqb := func(x, y *bool) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
-	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && a.OwnLogin == b.OwnLogin && eqb(a.Stale, b.Stale) && slices.Equal(a.Held, b.Held) && (a.As == nil) == (b.As == nil) && (a.As == nil || *a.As == *b.As) &&
+	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && a.OwnLogin == b.OwnLogin && a.SignIn == b.SignIn && eqb(a.Stale, b.Stale) && slices.Equal(a.Held, b.Held) && (a.As == nil) == (b.As == nil) && (a.As == nil || *a.As == *b.As) &&
 		*a.Inbox == *b.Inbox && eq(a.Task, b.Task) && eq(a.Trace, b.Trace) && workerSame(a.Worker, b.Worker)
 }
 
@@ -654,6 +666,9 @@ func (b *Broker) inVM(s *spec.Spec) bool {
 	iso, err := s.IsolationOn(b.planEnv())
 	return err == nil && iso != spec.IsolationNone && iso != spec.IsolationContainer && iso != spec.IsolationGVisor
 }
+
+// IsolationOf is isolationOf, for the daemon.
+func (b *Broker) IsolationOf(s *spec.Spec) string { return b.isolationOf(s) }
 
 // inContainer reports whether s runs in a dev container.
 func (b *Broker) inContainer(s *spec.Spec) bool { return b.isolationOf(s) == spec.IsolationContainer }

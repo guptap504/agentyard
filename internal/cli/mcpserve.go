@@ -340,7 +340,7 @@ func hostTools(b *uiBackend) []hostTool {
 				return "added orchestrator " + p.Name, err
 			}),
 		def("agentyard_remove_project", "Remove a project",
-			"Take a project or orchestrator out of agentyard: its agent stops and takes no more tasks. Its VM, logins and history are kept, "+
+			"Take a project or orchestrator out of agentyard: its agent stops and takes no more tasks, and the terminals open in its session close. Its VM, logins and history are kept, "+
 				"so adding it again carries on; purge deletes them too, and can't be undone. Its folder is never touched.",
 			obj(map[string]any{"agent": str("The agent's address."), "purge": boolean("Also delete its VM, logins and conversation history.")}, "agent"),
 			"destructive", func(ctx context.Context, args json.RawMessage) (any, error) {

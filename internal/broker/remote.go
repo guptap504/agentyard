@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -84,6 +85,7 @@ type RemoteCard struct {
 	StartError       string   // why its last start failed (to the owner only)
 	Held             []string // what its repo spec asks for without a yes (to the owner only)
 	OwnLogin         bool     // registry.Live.OwnLogin (to the owner only)
+	SignIn           string   // registry.Live.SignIn (to the owner only)
 	Stale            *bool
 	Inbox            *registry.Inbox
 	Task             string
@@ -91,6 +93,55 @@ type RemoteCard struct {
 	TaskOriginID     string
 	Trace            string
 	UpdatedAt        *time.Time
+	Peers            *RemotePeers // nil: its host's agentyard is older, and doesn't say
+}
+
+// RemotePeers is whom an agent may exchange tasks with by its own host's
+// mesh.yaml: From and To are the other host's agents, Here its own host's
+// that it may send tasks to (for the owner only: nil).
+type RemotePeers struct {
+	From, To, Here []string
+	Owner          bool // Here is told, if it's empty too
+}
+
+// peersFor is what this host's agent addr may exchange with host's, by
+// this mesh.yaml: what RemoteTask and a delegation check.
+func peersFor(m *config.Mesh, addr, host string, owner bool) *RemotePeers {
+	p := &RemotePeers{From: []string{}, To: []string{}, Owner: owner}
+	for from, to := range m.Peers {
+		a, err := config.ParseAddress(from)
+		if err != nil || a.Host != host || !slices.Contains(to, addr) {
+			continue
+		}
+		if x := m.Project(a.Name); x != nil && x.Host == host {
+			p.From = append(p.From, a.Name)
+		}
+	}
+	for _, to := range m.PeersOf(addr) {
+		switch a, err := config.ParseAddress(to); {
+		case err != nil:
+		case a.Host == host:
+			p.To = append(p.To, a.Name)
+		case a.Host == "" && owner:
+			p.Here = append(p.Here, a.Name)
+		}
+	}
+	slices.Sort(p.From)
+	slices.Sort(p.To)
+	slices.Sort(p.Here)
+	return p
+}
+
+// allowsOf is a card's peers with this side's names for them.
+func allowsOf(p *RemotePeers, host string) *registry.Allows {
+	if p == nil {
+		return nil
+	}
+	out := &registry.Allows{From: append([]string{}, p.From...), To: append([]string{}, p.To...), All: p.Owner}
+	for _, n := range p.Here {
+		out.To = append(out.To, config.Address{Name: n, Host: host}.String())
+	}
+	return out
 }
 
 // remoteState is the broker's view of its links. Guarded by Broker.mu.
@@ -623,7 +674,8 @@ func (b *Broker) CardsFor(host string, all bool) []RemoteCard {
 			continue
 		}
 		rc := RemoteCard{Name: c.Name, Kind: string(c.Kind), Harness: c.Harness, Lifecycle: c.Lifecycle, Inbound: c.Inbound,
-			ApprovalRequired: c.ApprovalRequired, RexSession: c.RexSession, State: c.State, Stale: c.Stale, Inbox: c.Inbox, UpdatedAt: c.UpdatedAt}
+			ApprovalRequired: c.ApprovalRequired, RexSession: c.RexSession, State: c.State, Stale: c.Stale, Inbox: c.Inbox, UpdatedAt: c.UpdatedAt,
+			Peers: peersFor(m, c.Address, host, all)}
 		if c.Description != nil {
 			rc.Description = *c.Description
 		}
@@ -637,7 +689,7 @@ func (b *Broker) CardsFor(host string, all bool) []RemoteCard {
 			rc.Reason = state.Reason(*c.StateReason)
 		}
 		if all { // its owner: what it needs to fix; peers get the reason
-			rc.StartError, rc.Held, rc.OwnLogin = c.StartError, c.Held, c.OwnLogin
+			rc.StartError, rc.Held, rc.OwnLogin, rc.SignIn = c.StartError, c.Held, c.OwnLogin, c.SignIn
 		}
 		if c.Trace != nil {
 			rc.Trace = *c.Trace
@@ -674,8 +726,11 @@ func (b *Broker) remoteLivesLocked(now time.Time) []liveChange {
 		l := registry.Live{State: state.Unknown, StateReason: state.ReasonLinkDown, Inbox: &registry.Inbox{}}
 		if b.rs != nil && b.rs.up[s.Host] {
 			l.StateReason = state.ReasonNotShared
+			if b.rs.cards[s.Host] != nil { // it said which it shares: an agent that one of ours may message is
+				l.Allows = &registry.Allows{From: []string{}, To: []string{}, ToUnknown: true}
+			}
 			if c, ok := b.rs.cards[s.Host][s.Name]; ok {
-				l = registry.Live{State: c.State, StateReason: c.Reason, StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, Stale: c.Stale, Inbox: c.Inbox, UpdatedAt: c.UpdatedAt,
+				l = registry.Live{Allows: allowsOf(c.Peers, s.Host), State: c.State, StateReason: c.Reason, StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, Stale: c.Stale, Inbox: c.Inbox, UpdatedAt: c.UpdatedAt,
 					Remote: &registry.RemoteInfo{Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 						Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession}}
 				if l.Inbox == nil {
@@ -698,7 +753,7 @@ func (b *Broker) remoteLivesLocked(now time.Time) []liveChange {
 			}
 		}
 		old, seen := b.live[addr]
-		if seen && sameLive(old, l) && sameRemote(old.Remote, l.Remote) && sameTime(old.UpdatedAt, l.UpdatedAt) {
+		if seen && sameLive(old, l) && sameRemote(old.Remote, l.Remote) && reflect.DeepEqual(old.Allows, l.Allows) && sameTime(old.UpdatedAt, l.UpdatedAt) {
 			continue
 		}
 		if l.UpdatedAt == nil {

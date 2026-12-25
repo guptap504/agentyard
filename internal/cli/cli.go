@@ -120,7 +120,7 @@ Agents
   ports [agents…] [--json]           the ports agents' programs listen on, and this machine's forwards to them
   detect <project> [--apply]         re-run toolchain detection and show (or write) what changed
   unpeer <a> <b> [--one-way]         take back what peer allowed
-  remove <project> [--purge]         stop its agent and unregister the project (--purge also deletes its VM and state)
+  remove <project> [--purge]         stop its agent, close its terminals and unregister the project (--purge also deletes its VM and state)
 
 Tasks
   log [-f] [--trace T] …             the audit log (agentyard log -h)

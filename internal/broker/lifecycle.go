@@ -207,6 +207,7 @@ func (b *Broker) finishStop(addr, vm, session string) error {
 // dropEmptySession destroys the agent's Rex session if the stop left it
 // with no windows (B4). Only windows count, whoever's: a session holding
 // only VM or host tabs is not empty. It says whether it removed it.
+// One that's being removed has its own terminals closed first (StopAndClose).
 // Called without the lock.
 func (b *Broker) dropEmptySession(addr, session string, errs *[]error, parts *[]string) bool {
 	b.mu.Lock()
@@ -218,10 +219,15 @@ func (b *Broker) dropEmptySession(addr, session string, errs *[]error, parts *[]
 	label, window, keep, inVM := a.spec.RexSession(), a.spec.RexWindow(), a.deadLaunch.ID, a.vmRex != nil
 	// A start may have begun since: its window is in this session.
 	busy := a.spawning || (a.block.ID != "" && a.block.SessionID == session)
+	all := a.closeAll
+	a.closeAll = false
 	rex := b.rexOf(a)
 	b.mu.Unlock()
 	if busy {
 		return false
+	}
+	if all {
+		b.closeTerminals(a, errs, parts)
 	}
 	if session == "" && !inVM { // its start failed, under an earlier daemon
 		session, _, _ = rex.FindSession(b.ctx, label)

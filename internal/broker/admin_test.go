@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/guptap504/agentyard/internal/testpath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,7 @@ type fakeAdmin struct {
 	mu   sync.Mutex
 	did  []string
 	fail error
+	open wire.Terminals
 }
 
 func (f *fakeAdmin) log(format string, args ...any) error {
@@ -47,6 +49,7 @@ func (f *fakeAdmin) AddProject(_ context.Context, p wire.AddProjectParams) (stri
 func (f *fakeAdmin) RemoveProject(_ context.Context, a string, purge bool) error {
 	return f.log("remove %s purge=%v", a, purge)
 }
+func (f *fakeAdmin) Terminals(context.Context, string) (wire.Terminals, error) { return f.open, nil }
 func (f *fakeAdmin) Settings(_ context.Context, a string) (json.RawMessage, error) {
 	return json.RawMessage(`{"model":null}`), f.log("settings %s", a)
 }
@@ -198,6 +201,36 @@ func TestAdminSelf(t *testing.T) {
 	h.up("backend")
 	if r := h.mustCall("lead", wire.MethodReadTab, map[string]any{"agent": "backend"}); len(tabs(r)) != 1 {
 		t.Errorf("lead reading backend = %v", r)
+	}
+}
+
+// Removing a project closes its terminals: with one of the user's open, it's
+// theirs to approve; with only tabs that agents opened, it isn't.
+func TestAdminRemoveClosesTerminals(t *testing.T) {
+	f := &fakeAdmin{open: wire.Terminals{Open: 3, ByAgents: 1, Programs: []string{"vim"}}}
+	h := newHarness(t, withAdmin(f), withStore())
+	h.up("lead")
+	h.stop("lead", 0)
+	call := map[string]any{"agent": "infra", "reason": "done with it"}
+	r := h.mustCall("lead", wire.MethodRemoveProject, call)
+	id, _ := r["task_id"].(string)
+	if r["status"] != wire.TaskAwaitingApproval || len(f.calls()) != 0 {
+		t.Fatalf("remove = %v, Admin %v", r, f.calls())
+	}
+	if td, err := h.b.TaskDetail(id); err != nil || !strings.Contains(td.Message, "closes your 2 open terminals there (running vim)") {
+		t.Fatalf("held task = %+v, %v", td, err)
+	}
+	if err := h.b.Approve(id); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return slices.Equal(f.calls(), []string{"remove infra purge=false"}) })
+
+	f = &fakeAdmin{open: wire.Terminals{Open: 1, ByAgents: 1}}
+	h = newHarness(t, withAdmin(f))
+	h.up("lead")
+	h.stop("lead", 0)
+	if h.mustCall("lead", wire.MethodRemoveProject, call); !slices.Equal(f.calls(), []string{"remove infra purge=false"}) {
+		t.Errorf("Admin %v", f.calls())
 	}
 }
 

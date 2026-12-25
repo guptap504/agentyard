@@ -104,7 +104,7 @@ func adminTools() []toolDef {
 				"reason":      str(reasonDesc),
 			}, "path", "reason"), false, false),
 		def(wire.MethodRemoveProject, "Remove an agentyard project",
-			"Take a project out of agentyard: its agent stops and takes no more tasks. Its VM, logins and history are kept, so adding it again "+
+			"Take a project out of agentyard: its agent stops and takes no more tasks, and the terminals open in its session close (any the user opened: this waits for their approval). Its VM, logins and history are kept, so adding it again "+
 				"carries on; purge deletes them too, and waits for the user's approval. Its folder is never touched.",
 			obj(map[string]any{
 				"agent":  str("The project's agent, as agentyard_status gives it."),

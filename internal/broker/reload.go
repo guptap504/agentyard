@@ -377,12 +377,17 @@ func (b *Broker) stoppedNow(a *agent, now time.Time) bool {
 func (b *Broker) pruneLocked() {
 	now := b.clk.Now()
 	for addr, a := range b.agents {
-		if !a.removed || !b.stoppedNow(a, now) {
+		if !a.removed || a.closeAll || !b.stoppedNow(a, now) {
 			continue
 		}
 		for _, t := range b.sortedTasks() {
 			if t.To == addr && t.open() {
 				b.failTask(t, addr+" was removed from mesh.yaml")
+			}
+		}
+		for _, f := range []func(){a.stopWatch, a.stopVMWatch, a.stopOtherWatch} {
+			if f != nil {
+				go f() // its session may be there still, with a worker's window in it
 			}
 		}
 		delete(b.agents, addr)

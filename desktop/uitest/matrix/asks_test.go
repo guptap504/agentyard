@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
 )
 
@@ -80,8 +81,13 @@ func (w *world) asks(t *testing.T, c cell) row {
 			if err != nil {
 				return false, err.Error()
 			}
-			if card.State == state.Unknown {
-				t.Errorf("%s: unknown while it starts", c.Harness)
+			switch why := reason(card); {
+			case card.State != state.Unknown:
+			case why == state.ReasonLinkDown || why == state.ReasonNotShared:
+				t.Logf("%s: %s", c.Harness, why)
+			default:
+				s, _ := w.screenOf(c)
+				t.Errorf("%s: unknown (%s) while it starts; its window: %s", c.Harness, why, tail(s, 300))
 			}
 			if card.State != state.Idle {
 				up = time.Time{}
@@ -97,6 +103,9 @@ func (w *world) asks(t *testing.T, c cell) row {
 		return r.row
 	}
 	if question == "" {
+		if w.about[c.Harness].SilentOn == goos && w.far.set.SSH == "" {
+			return r.row
+		}
 		r.do("asks nothing", false, func() (string, error) { return w.hello(c) })
 		return r.row
 	}
@@ -176,4 +185,11 @@ func (w *world) asks(t *testing.T, c cell) row {
 	})
 	r.do("hello", false, func() (string, error) { return w.hello(c) })
 	return r.row
+}
+
+func reason(c registry.Card) state.Reason {
+	if c.StateReason == nil {
+		return ""
+	}
+	return state.Reason(*c.StateReason)
 }

@@ -66,7 +66,7 @@ func (w *world) secretOf(placeholder string) string {
 	if !ok {
 		return ""
 	}
-	b, _ := os.ReadFile(w.in("m", "e2e-credentials"))
+	b, _ := os.ReadFile(w.in("m", "e2e-vm"))
 	files, secret := map[string]string{}, ""
 	for l := range strings.Lines(string(b)) {
 		flag, v, _ := strings.Cut(strings.TrimSpace(l), " ")

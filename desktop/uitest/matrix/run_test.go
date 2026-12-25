@@ -372,7 +372,7 @@ func (w *world) try(c cell) row {
 	}
 	r.do("process", false, func() (string, error) { return w.isolated(c, dir) })
 	r.do("no raw key", false, func() (string, error) { return w.noKey(c) })
-	silent := about.SilentOn == goos && c.Host == ""
+	silent := about.SilentOn == goos && c.Host == "" && c.Isolation != "vm"
 	talk := func(what string, fn func() (string, error)) {
 		if c.Login == "login" {
 			return // it isn't signed in

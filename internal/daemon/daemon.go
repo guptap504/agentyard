@@ -1290,6 +1290,10 @@ func (d *Daemon) OpenRunning(ctx context.Context, agent string) (control.OpenRes
 	return d.open(ctx, agent, false)
 }
 
+// openLimit is how long an open waits for a start, not counting the building
+// of a template.
+var openLimit = 5 * time.Minute
+
 func (d *Daemon) open(ctx context.Context, agent string, start bool) (control.OpenResult, error) {
 	if host, name, ok := d.remoteAgent(agent); ok {
 		return d.openRemote(ctx, host, name, start) // its host's daemon opens it there (link.go)
@@ -1311,9 +1315,13 @@ func (d *Daemon) open(ctx context.Context, agent string, start bool) (control.Op
 		d.log.Info("open: starting it", "agent", agent)
 		started = true
 	}
-	// A cold start may build the template first (about a minute).
-	deadline := time.Now().Add(5 * time.Minute)
+	deadline := time.Now().Add(openLimit)
 	for {
+		if d.stateOf(ctx, agent) == state.Building {
+			// A template takes as long as the machine and its network need, and
+			// shows its steps meanwhile; the limit is for what comes after it.
+			deadline = time.Now().Add(openLimit)
+		}
 		if blk, ok := d.AgentBlock(agent); ok && blk.ID != "" {
 			// The spec's windows: the ones the session lacks.
 			wins, err := d.Broker.OpenWindows(agent)
@@ -1338,7 +1346,7 @@ func (d *Daemon) open(ctx context.Context, agent string, start bool) (control.Op
 			return control.OpenResult{NotRunning: true}, nil
 		}
 		if time.Now().After(deadline) {
-			return control.OpenResult{}, errors.New(agent + " didn't start within 5 minutes; see agentyard log --agent " + agent)
+			return control.OpenResult{}, fmt.Errorf("%s didn't start within %.0f minutes; see agentyard log --agent %s", agent, openLimit.Minutes(), agent)
 		}
 		select {
 		case <-ctx.Done():

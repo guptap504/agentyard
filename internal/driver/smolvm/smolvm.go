@@ -109,6 +109,11 @@ type CLI struct {
 // macOS, the first create from a template) and its own disk.
 const CreateNeeds = 1 * disk.GB
 
+// TestHook, set only by a test's build of the daemon (internal/daemon/e2e.go),
+// changes what smolvm is run with, so that VMs reach its stand-in for the
+// model providers and nothing else.
+var TestHook func(args, env []string) (newArgs, newEnv []string)
+
 // New returns a CLI for the smolvm on PATH.
 func New(home string) *CLI { return &CLI{Home: home} }
 
@@ -207,8 +212,12 @@ func (c *CLI) invoke(ctx context.Context, nargs int, args []string, stdin []byte
 
 func (c *CLI) exec(ctx context.Context, args []string, stdin []byte) ([]byte, []byte, int, error) {
 	args, dir := socketArgs(runtime.GOOS, args)
+	var env []string // nil: this process's
+	if TestHook != nil {
+		args, env = TestHook(args, os.Environ())
+	}
 	cmd := proc.CommandContext(ctx, c.bin(), args...)
-	cmd.Dir = dir
+	cmd.Dir, cmd.Env = dir, env
 	// A cancelled call (a stop during a start) kills smolvm; this bounds
 	// the wait for its output pipes after that, which a VM it started may
 	// still hold, so the cancel can't hang here.

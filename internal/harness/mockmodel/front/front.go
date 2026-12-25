@@ -70,6 +70,10 @@ type Front struct {
 	Dir string
 	// Keys are the logins' fake keys, with a name each.
 	Keys map[string]string
+	// Placeholder, if set, is the secret that a VM's placeholder stands for,
+	// "" if it knows of none: smolvm swaps it only on a VM's direct way to a
+	// provider, not on its way here.
+	Placeholder func(string) string
 	// Peers are the agents that "ask-<peer>" sends a task to.
 	Peers []string
 	// Pass, when set, is which hosts the proxy tunnels to, played or not.
@@ -298,6 +302,11 @@ func (f *Front) key(r *http.Request) string {
 		if n, ok := f.Keys[v]; ok {
 			return n
 		}
+		if f.Placeholder != nil {
+			if n, ok := f.Keys[f.Placeholder(v)]; ok {
+				return n
+			}
+		}
 		return "WRONG"
 	}
 	return "none"
@@ -306,6 +315,7 @@ func (f *Front) key(r *http.Request) string {
 func (f *Front) serve(w http.ResponseWriter, r *http.Request, key string) {
 	js := func(code int, v any) {
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-GitHub-Request-Id", "MOCK:1") // Copilot takes a 404 without it for a firewall's
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(v)
 	}
@@ -371,9 +381,9 @@ func account() map[string]any {
 // models is the Copilot API's catalog.
 func models() map[string]any {
 	var data []any
-	for id, vendor := range map[string]string{"gpt-4.1": "Azure OpenAI", "claude-sonnet-4.6": "Anthropic"} {
+	for id, vendor := range map[string]string{"claude-haiku-4.5": "Anthropic", "claude-sonnet-4.6": "Anthropic"} {
 		data = append(data, map[string]any{
-			"id": id, "name": id, "object": "model", "vendor": vendor, "version": id, "model_picker_enabled": true, "is_chat_default": id == "gpt-4.1",
+			"id": id, "name": id, "object": "model", "vendor": vendor, "version": id, "model_picker_enabled": true, "is_chat_default": id == "claude-sonnet-4.6",
 			"policy": map[string]any{"state": "enabled", "terms": ""}, "supported_endpoints": []string{"/chat/completions"},
 			"capabilities": map[string]any{"family": id, "type": "chat", "object": "model_capabilities", "tokenizer": "o200k_base",
 				"limits":   map[string]any{"max_context_window_tokens": 128000, "max_output_tokens": 16000, "max_prompt_tokens": 100000},

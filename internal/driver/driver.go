@@ -116,6 +116,7 @@ type Block struct {
 type Proc struct {
 	Started bool   // its program is known; false while it is still starting
 	Program string // the block's own program: login (a plain tab on macOS), smolvm, nvim, …
+	PID     int    // that program's; 0 if not known
 	// Foreground is the program in front, labelled as ListenPort.Process
 	// is ("" if none or unknown); ForegroundSelf says it's the block's
 	// own program (Program), so nothing else runs in front.

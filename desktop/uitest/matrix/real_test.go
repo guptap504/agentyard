@@ -26,7 +26,10 @@ const (
 // asks the real providers: one short question to each harness on another
 // machine, which has no login and uses this computer's. It's off unless
 // AGENTYARD_MATRIX_REAL_HELLO=1, runs only on a Mac, and takes TestRemote's
-// variables; AGENTYARD_MATRIX_ONLY names the harnesses.
+// variables; AGENTYARD_MATRIX_ONLY names the harnesses, and
+// AGENTYARD_MATRIX_REAL_MODELS a model for some ("<harness>=<model> ..."):
+// without one a harness may choose a free model, which needs no login and so
+// says nothing about it.
 //
 // The logins are read where they are and never copied here: the Keychain and
 // gh through a stub that only reads, the harnesses' folders through links that
@@ -52,7 +55,13 @@ func TestRealHello(t *testing.T) {
 	only := strings.Fields(os.Getenv("AGENTYARD_MATRIX_ONLY"))
 	for i, h := range harness.Names() {
 		if len(only) == 0 || slices.Contains(only, h) {
-			cells = append(cells, cell{Name: fmt.Sprintf("h%02d", i+1), Harness: h, Isolation: "none", Login: "forward", Host: farHost})
+			c := cell{Name: fmt.Sprintf("h%02d", i+1), Harness: h, Isolation: "none", Login: "forward", Host: farHost}
+			for _, m := range strings.Fields(os.Getenv("AGENTYARD_MATRIX_REAL_MODELS")) {
+				if of, model, _ := strings.Cut(m, "="); of == h {
+					c.Model = model
+				}
+			}
+			cells = append(cells, c)
 		}
 	}
 	w := farWorld(t, target, cells)
@@ -85,6 +94,9 @@ func TestRealHello(t *testing.T) {
 // asksReally adds an agent, asks it one question and removes it.
 func (w *world) asksReally(c cell) row {
 	r := &ran{w: w, row: row{cell: c}}
+	if w.dry {
+		c.Model = w.about[c.Harness].Model
+	}
 	dir, _, err := w.project(c)
 	if err != nil {
 		w.t.Fatal(err)

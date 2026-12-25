@@ -24,7 +24,8 @@ import (
 type far struct {
 	w    *world
 	set  sshSettings
-	back *exec.Cmd // the way from there to the stand-in for the providers
+	back *exec.Cmd                    // the way from there to the stand-in for the providers
+	seen map[string]map[string]string // an agent's processes there, by PID: when each started
 }
 
 // sshSettings are in ssh.json beside the stand-in ssh.

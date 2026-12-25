@@ -142,7 +142,7 @@ func (w *world) removeMachine(name string) error {
 // to the stand-in for the providers.
 func (w *world) reach(target string) error {
 	dir := os.Getenv("AGENTYARD_MATRIX_FAR_DIR")
-	f := &far{w: w, set: sshSettings{Target: "far", Dir: dir, Memory: os.Getenv("AGENTYARD_MATRIX_FAR_MEMORY"), CPU: os.Getenv("AGENTYARD_MATRIX_FAR_CPU")}}
+	f := &far{w: w, seen: map[string]map[string]string{}, set: sshSettings{Target: "far", Dir: dir, Memory: os.Getenv("AGENTYARD_MATRIX_FAR_MEMORY"), CPU: os.Getenv("AGENTYARD_MATRIX_FAR_CPU")}}
 	if target == "stand-in" {
 		if dir == "" {
 			f.set.Dir = w.in("matrix-far")
@@ -346,26 +346,48 @@ func plain(s string) string {
 }
 
 // of is the agent's processes there: "pid command", a line each. Those
-// started with one of the test's keys say so.
+// started with one of the test's keys say so. A harness that hides its
+// environment (Codex on Linux) is found as the parent of agentyard's helper
+// in it, and any seen once, by PID and start time, for as long as it lives.
 func (f *far) of(name string) ([]string, error) {
+	var had []string
+	for pid, start := range f.seen[name] {
+		had = append(had, pid+" "+start)
+	}
 	out, err := f.run(`S="AGENTYARD_STATE=$HOME/.agentyard/state/`+name+`"
+start() { LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //;s/ $//'; }
 if [ -d /proc/self ]; then
-	for d in /proc/[0-9]*; do
-		tr '\0' '\n' < $d/environ 2>/dev/null | grep -qxF "$S" || continue
-		k=; tr '\0' '\n' < $d/environ 2>/dev/null | grep -qFf ~/p/patterns && k="WITH A KEY "
-		echo "${d#/proc/} $k$(tr '\0' ' ' < $d/cmdline)"
-	done
+	P=$(for d in /proc/[0-9]*; do tr '\0' '\n' < $d/environ 2>/dev/null | grep -qxF "$S" && echo "${d#/proc/}"; done)
 else
-	ps -axEww -o pid=,command= | grep -F "$S " | grep -v grep | while read -r l; do
-		k=; printf '%s' "$l" | grep -qFf ~/p/patterns && k="WITH A KEY "
-		echo "${l%% *} $k$(printf '%s' "$l" | cut -d' ' -f2-4)"
-	done
-fi`, "")
+	P=$(ps -axEww -o pid=,command= | grep -F "$S " | grep -v grep | while read -r l; do echo "${l%% *}"; done)
+fi
+for p in $P; do
+	case "$(ps -ww -o command= -p $p)" in *"guest mcp"*) P="$P $(ps -o ppid= -p $p)";; esac
+done
+while read -r p s; do [ -n "$p" ] && [ "$(start $p)" = "$s" ] && P="$P $p"; done
+for p in $(printf '%s\n' $P | sort -un); do
+	c=$(ps -ww -o command= -p $p) || continue
+	case "$c" in *"rex server run"*|*"agentyard daemon"*) continue;; esac
+	k=
+	if [ -d /proc/self ]; then
+		tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -qFf ~/p/patterns && k="WITH A KEY "
+	else
+		ps -Eww -o command= -p $p | grep -qFf ~/p/patterns && k="WITH A KEY "
+	fi
+	echo "$p|$(start $p)|$k$(printf '%s' "$c" | cut -d' ' -f1-3)"
+done`, strings.Join(had, "\n")+"\n")
 	var ls []string
 	for l := range strings.Lines(out) {
-		if l = strings.TrimSpace(l); l != "" {
-			ls = append(ls, l)
+		pid, rest, ok := strings.Cut(strings.TrimSpace(l), "|")
+		start, command, ok2 := strings.Cut(rest, "|")
+		if !ok || !ok2 {
+			continue
 		}
+		if f.seen[name] == nil {
+			f.seen[name] = map[string]string{}
+		}
+		f.seen[name][pid] = start
+		ls = append(ls, pid+" "+command)
 	}
 	return ls, err
 }

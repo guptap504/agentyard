@@ -881,40 +881,44 @@ func (b *uiBackend) Unpeer(a, c string, oneWay bool) error {
 	return err
 }
 
-func (b *uiBackend) Remove(ctx context.Context, agent string) error {
-	m, err := config.LoadMesh(b.meshFile(), b.env.UserHome)
+// Removal says what removing an agent takes with it: asked of its own
+// machine.
+func (b *uiBackend) Removal(ctx context.Context, agent string) (ui.Removal, error) {
+	if host, name, ok := b.remoteEntry(agent); ok {
+		var r ui.Removal
+		err := b.manage(ctx, host, manageRemoval, agentParams{Agent: name}, &r)
+		return r, err
+	}
+	var r ui.Removal
+	src, err := b.env.Dial(ctx, b.env.dir())
+	if err == nil {
+		r.Terminals, _, err = terminals(ctx, src, agent, false)
+	} else if errors.Is(err, registry.ErrNoDaemon) {
+		err = nil
+	}
 	if err != nil {
-		return err
+		return r, err
 	}
-	if m.Orchestrator(agent) != nil {
-		if err := b.env.stopForRemove(ctx, agent); err != nil {
-			return err
-		}
-		err := config.RemoveOrchestrator(b.meshFile(), b.env.UserHome, agent)
-		if err == nil {
-			b.env.stopRemoved(ctx, agent)
-		}
-		return err
+	r.Purge, err = b.env.purgeOf(ctx, agent)
+	return r, err
+}
+
+// Remove takes an agent out of the mesh, stopped and with its terminals
+// closed first; purge also deletes its sandbox and state. Another
+// machine's is removed there, and from this one's list.
+func (b *uiBackend) Remove(ctx context.Context, agent string, purge bool) error {
+	host, name, ok := b.remoteEntry(agent)
+	if !ok {
+		return b.env.removeAgent(ctx, agent, purge)
 	}
-	if a, err := config.ParseAddress(agent); err == nil && a.Host != "" {
-		agent = a.Name
+	method := manageRemove
+	if purge {
+		method = managePurge // an older agentyard there refuses it, rather than only removing
 	}
-	p := m.Project(agent)
-	switch {
-	case p != nil && p.Host == "":
-		if err := b.env.stopForRemove(ctx, agent); err != nil {
-			return err
-		}
-	case p != nil:
-		// Its machine stops it and takes it out of its own mesh.yaml.
-		if err := b.manage(ctx, p.Host, manageRemove, agentParams{Agent: p.Name}, nil); err != nil {
-			return fmt.Errorf("removing %s on %s: %w", p.Name, p.Host, err)
-		}
+	if err := b.manage(ctx, host, method, agentParams{Agent: name}, nil); err != nil {
+		return fmt.Errorf("removing %s on %s: %w", name, host, err)
 	}
-	_, err = config.RemoveProject(b.meshFile(), b.env.UserHome, agent)
-	if err == nil && p != nil && p.Host == "" {
-		b.env.stopRemoved(ctx, agent)
-	}
+	_, err := config.RemoveProject(b.meshFile(), b.env.UserHome, name)
 	return err
 }
 

@@ -258,6 +258,14 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 		err = fmt.Errorf("%s's project folder is the home folder (path: %s): its sandbox would get everything in it (ssh keys, agentyard's own secrets and control socket, every other project), which undoes its isolation. Set path: to the project's own folder; or, for an agent that works on this machine as you, isolation: none", s.Name, config.AbbrevPath(s.Path, b.cfg.UserHome))
 		return
 	}
+	if was, lerr := b.stopLeft(a, s); lerr != nil {
+		rep.Info(progress.StepVM, "couldn't stop the sandbox it ran in before ("+lerr.Error()+"); starting it anyway", nil)
+	} else if was != "" {
+		rep.Info(progress.StepVM, "stopped "+was, nil)
+	}
+	b.mu.Lock()
+	a.ranIn, _ = s.IsolationOn(b.planEnv())
+	b.mu.Unlock()
 	if p.Isolation == spec.IsolationNone {
 		// No sandbox here: nothing to build or start, and nothing contains
 		// the agent. Each start says so.

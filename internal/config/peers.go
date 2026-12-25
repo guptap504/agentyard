@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -414,4 +415,48 @@ func equalStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// AllowThere is what another machine's mesh.yaml must say for it to allow
+// links with this one's agents, by lines: a task between two machines
+// needs both to. self is this machine's name there; each link is from an
+// address to another, one of them on host.
+func AllowThere(self, host string, links ...[2]string) string {
+	there := func(addr string) string {
+		a, err := ParseAddress(addr)
+		switch {
+		case err != nil:
+			return addr
+		case a.Host == host:
+			return a.Name
+		case a.Host == "":
+			return Address{Name: a.Name, Host: self}.String()
+		}
+		return addr
+	}
+	var ours, froms []string
+	to := map[string][]string{}
+	for _, l := range links {
+		for _, addr := range l {
+			if a, err := ParseAddress(addr); err == nil && a.Host == "" && !slices.Contains(ours, a.Name) {
+				ours = append(ours, a.Name)
+			}
+		}
+		from := there(l[0])
+		if to[from] == nil {
+			froms = append(froms, from)
+		}
+		to[from] = append(to[from], there(l[1]))
+	}
+	for i, n := range ours {
+		ours[i] = n + ": { host: " + self + " }"
+	}
+	for i, f := range froms {
+		froms[i] = f + ": [" + strings.Join(to[f], ", ") + "]"
+	}
+	var out []string
+	if len(ours) > 0 {
+		out = append(out, "projects: { "+strings.Join(ours, ", ")+" }")
+	}
+	return strings.Join(append(out, "peers: { "+strings.Join(froms, ", ")+" }"), "\n")
 }

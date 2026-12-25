@@ -152,7 +152,7 @@ func TestProjectOnAnotherMachine(t *testing.T) {
 		t.Error("settings of an agent that isn't there")
 	}
 
-	if err := b.Remove(ctx, "api@devbox"); err != nil {
+	if err := b.Remove(ctx, "api@devbox", false); err != nil {
 		t.Fatal(err)
 	}
 	rm, _ = config.LoadMesh(config.MeshFile(rhome), ruser)

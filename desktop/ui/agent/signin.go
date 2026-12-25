@@ -271,9 +271,12 @@ func (v *view) loginStrip(agent string) {
 		core.SetPref(a.Core, "own-login", m)
 		hid.Set(on)
 	}
-	type what struct{ asks, refused, own bool }
+	type what struct {
+		asks, refused, own bool
+		signIn             string
+	}
 	is := app.OfAgent(a, agent, func(x *core.Agent) what {
-		return what{x.Running && reasonOf(x) == state.ReasonSignIn, x.Running && reasonOf(x) == state.ReasonLoginRefused, x.Running && x.OwnLogin}
+		return what{x.Running && reasonOf(x) == state.ReasonSignIn, x.Running && reasonOf(x) == state.ReasonLoginRefused, x.Running && x.OwnLogin, x.SignIn}
 	})
 	ui.Watch(func() bool { return is().own }, func(own, _ bool) {
 		if !own && a.PeekAgent(agent) != nil && a.PeekAgent(agent).Running {
@@ -288,10 +291,17 @@ func (v *view) loginStrip(agent string) {
 		x := a.PeekAgent(agent)
 		switch {
 		case x == nil:
-		case w.asks:
+		case w.asks, x.Running && w.signIn != "":
+			said := " waits for you to sign in, in its window below."
+			if !w.asks {
+				said = " isn't signed in yet: do that before you ask it anything."
+			}
 			kit.Strip(kit.Info, func() {
 				ui.Column().Style(kit.Grow, s.Gap(2)).Children(func() {
-					ui.Text(x.Name+" waits for you to sign in, in its window below.").Style(s.FontWeight(s.Medium), kit.Wide)
+					ui.Text(x.Name+said).Style(s.FontWeight(s.Medium), kit.Wide)
+					if w.signIn != "" {
+						ui.Text(w.signIn).Style(kit.Wide)
+					}
 					ui.Text("That login is for this agent alone: no other agent gets it.").Style(s.Opacity(0.8))
 				})
 			})

@@ -317,20 +317,16 @@ func TestRemovingAsks(t *testing.T) {
 		r.Choose("web", "Remove from the mesh…")
 		r.Settle()
 	}
-	asked := answer(r, 1)
 	remove()
-	if q := *asked; len(q) != 1 || q[0].Buttons[0] != "Discard and remove" || !strings.HasPrefix(q[0].Detail, "Your changes to README.md aren't saved, and removing it forgets them.") {
-		t.Fatalf("asked %+v", q)
-	}
+	r.Has("Your changes to README.md aren't saved, and removing it forgets them.", "Discard and remove")
+	r.Click("Cancel")
 	if len(r.App.Unsaved("web")) != 1 {
 		t.Error("a removal that wasn't agreed to forgot the text")
 	}
-	answer(r, 0)
 	remove()
+	r.Click("Discard and remove")
 	r.Called("Remove web")
-	if got := r.App.Unsaved("web"); len(got) != 0 || !r.App.MayQuit(nil) {
-		t.Errorf("still unsaved after the removal: %q", got)
-	}
+	r.Until("the text to go", func() bool { return len(r.App.Unsaved("web")) == 0 && r.App.MayQuit(nil) })
 }
 
 // The project is watched only while the tab shows.

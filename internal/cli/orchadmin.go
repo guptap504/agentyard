@@ -10,9 +10,7 @@ import (
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/broker"
-	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
-	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -72,31 +70,21 @@ func mustJSON(v any) json.RawMessage {
 }
 
 func (o orchAdmin) RemoveProject(ctx context.Context, agent string, purge bool) error {
-	if !purge {
-		return o.b.Remove(ctx, agent)
+	if purge {
+		m, err := o.b.env.loadMesh()
+		if err != nil {
+			return err
+		}
+		if p := m.Project(agent); p == nil || p.Host != "" {
+			return fmt.Errorf("only this machine's own projects can be purged from here: %s isn't one", agent)
+		}
 	}
-	env := o.b.env
-	m, err := env.loadMesh()
-	if err != nil {
-		return err
-	}
-	p := m.Project(agent)
-	if p == nil || p.Host != "" {
-		return fmt.Errorf("only this machine's own projects can be purged from here: %s isn't one", agent)
-	}
-	hash := ""
-	if s, err := spec.Resolve(m, agent); err == nil {
-		hash = s.TemplateHash()
-	}
-	if err := env.stopForRemove(ctx, agent); err != nil {
-		return err
-	}
-	if _, err := config.RemoveProject(config.MeshFile(env.dir()), env.UserHome, agent); err != nil {
-		return err
-	}
-	env.stopRemoved(ctx, agent)
-	_, err = env.removeLeftovers(ctx, agent, hash, true)
-	return err
+	return o.b.Remove(ctx, agent, purge)
+}
+
+func (o orchAdmin) Terminals(ctx context.Context, agent string) (wire.Terminals, error) {
+	r, err := o.b.Removal(ctx, agent)
+	return r.Terminals, err
 }
 
 // settingKey is a Settings field as an orchestrator names it, and

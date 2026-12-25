@@ -92,6 +92,18 @@ func trust(exe, hooksPath string) map[string]any {
 	return st
 }
 
+// keepModel are the newer models Codex's own catalogue (models.json) offers
+// in place of older ones, as Codex notes that its user has seen the offer:
+// it asks at the first start ("Try new model"), before it takes a task, and
+// the agent's model is what mesh.yaml says. Not the two it has dropped
+// (gpt-5.4 and gpt-5.4-mini), which it can't run any more.
+var keepModel = map[string]any{
+	"gpt-5.5":       "gpt-6-sol",
+	"gpt-5.6-sol":   "gpt-6-sol",
+	"gpt-5.6-terra": "gpt-6-sol",
+	"gpt-5.6-luna":  "gpt-6-luna",
+}
+
 // config is agentyard's keys in config.toml.
 func config(in harness.Input, home string) map[string]any {
 	approval, sandbox := "never", "danger-full-access"
@@ -113,7 +125,7 @@ func config(in harness.Input, home string) map[string]any {
 			"daemon_auto_start": false, "daemon_updates": false, "in_app_updates": false,
 			"plugins": false, "remote_plugin": false, "apps": false, "memories": false,
 		},
-		"notice": map[string]any{"hide_full_access_warning": true},
+		"notice": map[string]any{"hide_full_access_warning": true, "model_migrations": keepModel},
 		// show_tooltips only hides the startup tip: Codex 0.179 still
 		// fetches its announcement tip from raw.githubusercontent.com at
 		// every TUI start (tooltips::announcement::prewarm in
@@ -425,6 +437,16 @@ func mergeConfig(d harness.Dir, f *harness.File) error {
 	}
 	for _, k := range owned {
 		delete(cur, k)
+	}
+	// An offer of a newer Codex's, answered in its window, stays answered.
+	if n, ok := cur["notice"].(map[string]any); ok {
+		if seen, ok := n["model_migrations"].(map[string]any); ok {
+			if o, ok := ours["notice"].(map[string]any); ok {
+				if m, ok := o["model_migrations"].(map[string]any); ok {
+					merge(m, seen)
+				}
+			}
+		}
 	}
 	merge(cur, ours)
 	text, err := tomlText(cur)

@@ -787,7 +787,8 @@ func (d *Daemon) placesNow(ctx context.Context, ps []harness.Place) (string, boo
 }
 
 // ownLogins says which running agents hold a login made in their window
-// while they're set to reuse this machine's.
+// while they're set to reuse this machine's, and which lack the one of
+// their own they're set to have.
 func (d *Daemon) ownLogins() {
 	live, _ := d.Live(d.ctx)
 	for _, s := range d.local() {
@@ -795,9 +796,18 @@ func (d *Daemon) ownLogins() {
 		if !ok || a.Auth().Host == nil || a.Auth().Host.Own == nil {
 			continue
 		}
+		h := a.Auth().Host
 		l := live[s.Address()]
-		on := l.State != "" && l.State != state.Stopped && !(l.State == state.Error && l.StateReason.StartFailed()) && s.Auth.Mode == spec.AuthReuse && a.Auth().Host.Own(s.StateDir(d.o.Dir))
-		d.Broker.SetOwnLogin(s.Address(), on)
+		on, how := false, ""
+		if l.State != "" && l.State != state.Stopped && !(l.State == state.Error && l.StateReason.StartFailed()) {
+			switch own := h.Own(s.StateDir(d.o.Dir)); {
+			case s.Auth.Mode == spec.AuthReuse:
+				on = own
+			case s.Auth.Mode == spec.AuthLogin && !own && h.InAgent != nil && !h.NoLogin(s.Model):
+				how = h.InAgent(d.Broker.IsolationOf(s), runtime.GOOS).How
+			}
+		}
+		d.Broker.SetOwnLogin(s.Address(), on, how)
 	}
 }
 

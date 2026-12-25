@@ -325,6 +325,8 @@ func writeAgents(w io.Writer, st control.Status) {
 			fmt.Fprintf(w, "\n%s: it's at its sign-in screen: agentyard open %s, and sign in once (that login is for %s alone, no other agent gets it)\n", n, n, n)
 		case l.StateReason == state.ReasonLoginRefused:
 			fmt.Fprintf(w, "\n%s: the login it reuses was refused: sign in again on the machine that has it, then agentyard restart %s\n", n, n)
+		case l.SignIn != "":
+			fmt.Fprintf(w, "\n%s: it isn't signed in yet: agentyard open %s. %s (That login is for %s alone, no other agent gets it.)\n", n, n, l.SignIn, n)
 		case l.OwnLogin:
 			fmt.Fprintf(w, "\n%s: it was signed in to in its window, and no other agent gets that login; to keep it for %s alone, set its auth to { mode: login } in mesh.yaml\n", n, n)
 		}

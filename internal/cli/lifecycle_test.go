@@ -134,6 +134,9 @@ func (d *lifeDaemon) Down(context.Context) (map[string]string, error) {
 }
 
 func (d *lifeDaemon) Stop(_ context.Context, a string) error {
+	if a == "nobody" {
+		return errors.New("no agent nobody")
+	}
 	d.record("stop " + a)
 	d.set(a, state.Stopped)
 	return nil
@@ -636,5 +639,22 @@ func TestStartDaemonWaitsForASlowOne(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// agentyard stop reaches an agent mesh.yaml has no more, which runs until it's
+// stopped.
+func TestStopARemovedAgent(t *testing.T) {
+	f := newFixture(t)
+	serveLife(t, f)
+	if code := f.run("-S", "unix:///tmp/rx.sock", "up"); code != 0 {
+		t.Fatalf("up: %d %s", code, f.err)
+	}
+	// One that mesh.yaml has no more, which the daemon still runs, is stopped.
+	if code := f.run("stop", "gone"); code != 0 || !strings.HasPrefix(f.out.String(), "gone: stopped (mesh.yaml has it no more") {
+		t.Errorf("stop of a removed agent: %d %q %q", code, f.out, f.err)
+	}
+	if code := f.run("stop", "nobody"); code != 1 || !strings.Contains(f.err.String(), `no agent "nobody" (agents:`) {
+		t.Errorf("stop of nobody: %d %q", code, f.err)
 	}
 }

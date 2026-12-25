@@ -48,6 +48,18 @@ type TabProgress struct {
 	Percent int    `json:"percent"`
 }
 
+// Terminals are the terminals open in an agent's session besides the one
+// its harness runs in: the shells and commands people and agents opened.
+// Removing the agent closes them.
+type Terminals struct {
+	Open int `json:"open"`
+	// ByAgents counts those an agent opened (agentyard_open_tab).
+	ByAgents int `json:"by_agents,omitempty"`
+	// Programs are what runs in them besides their shells, where that's
+	// known, each once: a sandbox's own programs aren't told from outside.
+	Programs []string `json:"programs,omitempty"`
+}
+
 // Port is one TCP port the agent's programs listen on.
 type Port struct {
 	Port    int    `json:"port"`

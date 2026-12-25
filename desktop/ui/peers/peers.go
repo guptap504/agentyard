@@ -14,6 +14,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/state"
 )
 
@@ -41,7 +42,17 @@ const (
 type link struct {
 	peer string
 	way  way
+	// Of an agent on another machine: the directions its own mesh.yaml
+	// doesn't allow, and those it couldn't be asked about. A task needs both
+	// machines' leave.
+	refused, unknown way
+	host             string // that machine
+	self             string // what it knows this one as
+	offline          bool   // it can't be asked now
 }
+
+// open are the directions tasks go in now.
+func (l link) open() way { return l.way &^ (l.refused | l.unknown) }
 
 // mesh is what the view shows, worked out once per snapshot.
 type mesh struct {
@@ -86,9 +97,36 @@ func read(m core.Snapshot) mesh {
 			}
 		}
 	}
+	cards := map[string]*core.Agent{}
+	for i := range m.Agents {
+		cards[m.Agents[i].Address] = &m.Agents[i]
+	}
 	for a, by := range known {
 		for b, w := range by {
-			x.links[a] = append(x.links[a], link{b, w})
+			l := link{peer: b, way: w}
+			for _, d := range []struct {
+				way      way
+				from, to string
+			}{{out, a, b}, {in, b, a}} {
+				if w&d.way == 0 {
+					continue
+				}
+				switch leave(cards[d.from], cards[d.to]) {
+				case refused:
+					l.refused |= d.way
+				case unknown:
+					l.unknown |= d.way
+				}
+			}
+			if l.refused|l.unknown != 0 {
+				l.host, l.self = cmp.Or(app.Host(cards[b].Card), app.Host(cards[a].Card)), "this-computer"
+				for _, k := range m.Links {
+					if k.Host == l.host {
+						l.self, l.offline = cmp.Or(k.Self, l.self), !k.Up
+					}
+				}
+			}
+			x.links[a] = append(x.links[a], l)
 			x.pairs++
 		}
 		rank := func(w way) int { return [...]int{3, 1, 2, 0}[w] }
@@ -98,6 +136,38 @@ func read(m core.Snapshot) mesh {
 	}
 	x.pairs /= 2
 	return x
+}
+
+type answer int
+
+const (
+	allowed answer = iota
+	refused
+	unknown
+)
+
+// leave is whether the other machine lets from send to tasks, where one of
+// them is on another; what this one's mesh.yaml says is the link itself.
+func leave(from, to *core.Agent) answer {
+	yes := func(ok bool) answer {
+		if ok {
+			return allowed
+		}
+		return refused
+	}
+	there, here := app.Host(from.Card), app.Host(to.Card)
+	switch {
+	case there == "" && here == "":
+		return allowed
+	case there == "":
+		if to.Allows == nil {
+			return unknown
+		}
+		return yes(slices.Contains(to.Allows.From, from.Address))
+	case from.Allows == nil || from.Allows.ToUnknown, here != "" && (here != there || !from.Allows.All):
+		return unknown
+	}
+	return yes(slices.Contains(from.Allows.To, to.Address))
 }
 
 func name(m *core.Snapshot, addr string) string {
@@ -124,6 +194,54 @@ func say(m *core.Snapshot, a, b string, w way) string {
 		return x + " and " + y + " may send each other tasks"
 	}
 	return x + " and " + y + " can't send each other tasks"
+}
+
+// sayLink is what a link comes to, with what the other machine allows of it.
+func sayLink(m *core.Snapshot, me string, l link) string {
+	if l.refused|l.unknown == 0 {
+		return say(m, me, l.peer, l.way)
+	}
+	x, y := name(m, me), name(m, l.peer)
+	switch {
+	case l.refused == 0:
+		return x + " and " + y + " are linked here; whether " + l.host + " allows it isn't known"
+	case l.open() == none:
+		return x + " and " + y + " are linked here, but " + l.host + " doesn't allow it yet"
+	}
+	return say(m, me, l.peer, l.open()) + "; " + l.host + " doesn't allow the other way yet"
+}
+
+// needs is what a link still needs from the other machine: under the row of
+// this computer's agent, or of the first of two there.
+func needs(a *app.App, me string, l link) {
+	m := a.Snap.Peek()
+	mine, far := m.Agent(me), m.Agent(l.peer)
+	if l.refused|l.unknown == 0 || mine == nil || far == nil || app.Host(mine.Card) != "" && (app.Host(far.Card) == "" || me > l.peer) {
+		return
+	}
+	x, y := name(&m, me), name(&m, l.peer)
+	if l.refused == 0 {
+		why := l.host + "'s agentyard is older and doesn't say: update it in Machines."
+		if l.offline {
+			why = l.host + " can't be asked now."
+		}
+		kit.Note(kit.Neutral, icon.CircleHelp, "", "It isn't known whether "+l.host+" allows "+x+" and "+y+"'s link: "+why+" Tasks between them need its mesh.yaml to allow them too.")
+		return
+	}
+	now := "it refuses the tasks between " + x + " and " + y
+	if l.open() != none {
+		now = "only " + say(&m, me, l.peer, l.open())
+	}
+	var links [][2]string
+	if l.refused&out != 0 {
+		links = append(links, [2]string{me, l.peer})
+	}
+	if l.refused&in != 0 {
+		links = append(links, [2]string{l.peer, me})
+	}
+	kit.Note(kit.Warn, icon.TriangleAlert, "", l.host+" doesn't allow it yet: "+now+". Add to its mesh.yaml, there, what it doesn't have yet:", func() {
+		kit.CodeBox(config.AllowThere(l.self, l.host, links...))
+	})
 }
 
 // set moves a pair from what it is to want: a call for each direction that
@@ -193,7 +311,7 @@ func view(a *app.App) {
 				ui.Column().Style(kit.Wide, s.MaxWidth(720), s.Gap(24)).Children(func() {
 					ui.Row().Style(kit.Wide, s.Align(s.Start), s.Gap(16)).Children(func() {
 						ui.Column().Style(kit.Grow, s.Gap(6)).Children(func() {
-							ui.Text("An agent can send tasks only to the agents it's linked to. Link two with + Link; click a link to change its direction or remove it. It's written to mesh.yaml and applies at once.").Style(s.FontSize(14), kit.Muted)
+							ui.Text("An agent can send tasks only to the agents it's linked to. Link two with + Link; click a link to change its direction or remove it. It's written to this computer's mesh.yaml and applies at once; with an agent on another machine, that machine's mesh.yaml must allow it too.").Style(s.FontSize(14), kit.Muted)
 							ui.Row().Style(kit.Row, s.Wrap(true), s.GapX(12), s.GapY(4), kit.Small).Children(func() {
 								ui.Text(func() string {
 									x := m.Get()
@@ -258,6 +376,7 @@ func row(a *app.App, m *ui.Memo[mesh], addr string) {
 			ui.Show(func() bool { return len(links()) == 0 }, func() { ui.Text("No peers").Style(kit.Small, s.PaddingRight(4)) })
 			ui.For(links, func(l link) link { return l }, func(l link) { chip(a, addr, l) })
 			add(a, m, addr)
+			ui.For(links, func(l link) link { return l }, func(l link) { needs(a, addr, l) })
 		})
 	})
 }
@@ -269,8 +388,20 @@ func chip(a *app.App, me string, l link) {
 	if l.way == both {
 		look = s.Of(s.BorderWidth(1), s.BorderColor(s.Hex("#10b98166")), s.Background(s.Hex("#10b9811a")), s.TextColor(kit.Green), s.Hover(s.Background(s.Hex("#10b98133"))))
 	}
-	ui.ButtonBase().Label(say(&m, me, l.peer, l.way)).Style(chipLook, look).Tooltip(say(&m, me, l.peer, l.way)).
+	switch {
+	case l.refused != 0:
+		look = s.Of(s.BorderWidth(1), s.BorderColor(s.Hex("#f59e0b66")), s.Background(s.Hex("#f59e0b1a")), s.TextColor(kit.Amber), s.Hover(s.Background(s.Hex("#f59e0b33"))))
+	case l.unknown != 0:
+		look = s.Of(s.BorderWidth(1), s.BorderColor(s.Palette.Border), kit.Muted, s.Hover(s.Background(kit.Accent)))
+	}
+	ui.ButtonBase().Label(sayLink(&m, me, l)).Style(chipLook, look).Tooltip(sayLink(&m, me, l)).
 		Menu(kit.Menu(func() []kit.MenuItem { return options(a, me, l) })).Children(func() {
+		switch {
+		case l.refused != 0:
+			ui.Icon(icon.TriangleAlert).Style(kit.I14)
+		case l.unknown != 0:
+			ui.Icon(icon.CircleHelp).Style(kit.I14)
+		}
 		ui.Icon(glyph(l.way)).Style(kit.I14)
 		ui.Text(name(&m, l.peer)).Style(kit.One)
 		if x := m.Agent(l.peer); x != nil && app.Host(x.Card) != "" {

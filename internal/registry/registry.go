@@ -59,8 +59,27 @@ type Card struct {
 	// Held is what its repo spec asks for that it starts (or runs) without
 	// until the user allows it, in short words: "egress +evil.example".
 	Held []string `json:"held,omitempty"`
-	// OwnLogin: see Live.
-	OwnLogin bool `json:"own_login,omitempty"`
+	// OwnLogin and SignIn: see Live.
+	OwnLogin bool   `json:"own_login,omitempty"`
+	SignIn   string `json:"sign_in,omitempty"`
+	// Allows is which links of an agent on another machine that machine
+	// allows, by its own mesh.yaml: a task between two needs both sides'
+	// leave. Null: not known (its link is down, or its agentyard is older),
+	// and for this machine's own.
+	Allows *Allows `json:"allows,omitempty"`
+}
+
+// Allows is what the machine of a card's agent lets it exchange with this
+// one's agents, named as this machine names them.
+type Allows struct {
+	From []string `json:"from"` // these may send it tasks
+	To   []string `json:"to"`   // it may send these tasks
+	// All: To also has its own machine's agents. Without it, this machine
+	// is told only of what concerns its own.
+	All bool `json:"all,omitempty"`
+	// ToUnknown: that machine doesn't share this agent, so whom it may send
+	// tasks to isn't known, only that nobody here may send it any.
+	ToUnknown bool `json:"to_unknown,omitempty"`
 }
 
 // Inbox counts messages waiting for an agent.
@@ -98,6 +117,9 @@ type Live struct {
 	// OwnLogin: it's set to reuse its machine's login, and somebody signed
 	// in inside its window, so it holds one of its own.
 	OwnLogin bool `json:"own_login,omitempty"`
+	// SignIn: it runs with a login of its own to make, and none made yet:
+	// how, in its harness's words. Some show no sign-in screen of theirs.
+	SignIn string `json:"sign_in,omitempty"`
 	// Changes, NewVM and Held: see Card.
 	Changes []string `json:"changes,omitempty"`
 	NewVM   string   `json:"new_vm,omitempty"`
@@ -108,6 +130,8 @@ type Live struct {
 	// Remote is what an agent's own host says about it, for an agent on
 	// another host: its host resolves its spec, so it knows best.
 	Remote *RemoteInfo `json:"remote,omitempty"`
+	// Allows is the card's.
+	Allows *Allows `json:"allows,omitempty"`
 	// Worker is set for an ephemeral project's worker (project#task),
 	// which has no spec of its own: Build lists it after the mesh's agents.
 	Worker *WorkerInfo `json:"worker,omitempty"`
@@ -269,8 +293,8 @@ func (c Card) WithLive(l Live) Card {
 	}
 	c.Stale, c.Inbox, c.Task, c.Trace, c.UpdatedAt = l.Stale, l.Inbox, l.Task, l.Trace, l.UpdatedAt
 	c.StateReason = ptr(string(l.StateReason))
-	c.StartError = l.StartError
-	c.Changes, c.NewVM, c.Held, c.OwnLogin = l.Changes, l.NewVM, l.Held, l.OwnLogin
+	c.StartError, c.Allows = l.StartError, l.Allows
+	c.Changes, c.NewVM, c.Held, c.OwnLogin, c.SignIn = l.Changes, l.NewVM, l.Held, l.OwnLogin, l.SignIn
 	if l.As != nil {
 		c.Harness, c.Model = l.As.Harness, ptr(l.As.Model)
 	}

@@ -350,7 +350,7 @@ func (f *far) card(name string) (registry.Card, error) {
 
 // allow has the machine take tasks from an agent of this computer: both ends
 // check (PLAN.md), and the app writes only its own.
-func (f *far) allow(from, to string) error {
+func (f *far) allow(from, to string, flags ...string) error {
 	b, err := f.run("cat ~/.agentyard/mesh.yaml", "")
 	if err != nil {
 		return err
@@ -365,7 +365,7 @@ func (f *far) allow(from, to string) error {
 			return err
 		}
 	}
-	out, err := f.run(farAy+" peer "+from+"@"+m[1]+" "+to+" --one-way", "")
+	out, err := f.run(farAy+" peer "+from+"@"+m[1]+" "+to+" "+strings.Join(flags, " "), "")
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, out)
 	}

@@ -488,6 +488,9 @@ func (p *Plan) planContainers(ctx context.Context, eng Containers, ctrs []driver
 	for _, c := range ctrs {
 		agent := c.Labels[spec.LabelAgent]
 		it := disk.Item{Kind: kSandbox, Name: c.Name}
+		if kSandbox == KindSandbox {
+			it.Bytes = p.in.size(spec.GVisorDir(p.in.Home, c.Name))
+		}
 		switch {
 		case c.Labels[spec.LabelHome] != id:
 			it.Why = "made by another agentyard home"

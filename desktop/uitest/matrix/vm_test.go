@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -71,11 +72,10 @@ func (w *world) vm(c cell) (vm, error) {
 // (SMOL_PLACEHOLDER_<BINDING>_…), read from the file its machine was created
 // with (internal/daemon/e2e.go notes which), so that a wrong login or key is
 // noticed here. smolvm's own swap isn't tested by this.
-func (w *world) secretOf(placeholder string) string {
-	_, rest, ok := strings.Cut(placeholder, "SMOL_PLACEHOLDER_")
-	if !ok {
-		return ""
-	}
+//
+// For a binding that sets a header, whatever the VM sent is replaced.
+func (w *world) secretOf(host, placeholder string) string {
+	_, rest, held := strings.Cut(placeholder, "SMOL_PLACEHOLDER_")
 	b, _ := os.ReadFile(w.in("m", "e2e-vm"))
 	if w.far != nil && w.vms {
 		if s := w.far.secretOf(rest); s != "" {
@@ -96,7 +96,9 @@ func (w *world) secretOf(placeholder string) string {
 			}
 			return '_'
 		}, strings.ToUpper(name))
-		if env, _, _ := strings.Cut(of, "@"); strings.HasPrefix(rest, up+"_") {
+		env, to, _ := strings.Cut(of, "@")
+		hosts, _, sets := strings.Cut(to, ":set-header=")
+		if held && strings.HasPrefix(rest, up+"_") || sets && slices.Contains(strings.Split(hosts, ","), host) {
 			x, _ := os.ReadFile(files[env]) // the last one wins: the newest VM's
 			secret = strings.TrimSpace(string(x))
 		}

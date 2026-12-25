@@ -130,7 +130,11 @@ type Backend interface {
 	SaveSettings(agent string, s Settings) error
 	Peer(a, b string, oneWay bool) error
 	Unpeer(a, b string, oneWay bool) error
-	Remove(ctx context.Context, agent string) error
+	// Remove stops an agent, closes its terminals and takes it out of the
+	// mesh; purge also deletes its sandbox and saved state, never its
+	// folder. Removal says what that is, before it.
+	Remove(ctx context.Context, agent string, purge bool) error
+	Removal(ctx context.Context, agent string) (Removal, error)
 	// AddOrchestrator writes a new orchestrator into mesh.yaml and starts
 	// it.
 	AddOrchestrator(ctx context.Context, req OrchestratorRequest) error
@@ -436,3 +440,20 @@ type MCPServer struct {
 
 // ErrOlderSignIn is a daemon from before sign-ins.
 var ErrOlderSignIn = errors.New("the running daemon is older than this agentyard and can't sign in: restart it (agentyard daemon restart; agents keep running)")
+
+// Removal is what removing an agent takes with it.
+type Removal struct {
+	// Terminals are closed, with what runs in them.
+	Terminals wire.Terminals `json:"terminals"`
+	// Purge is what's deleted too if asked for (nil: agentyard keeps
+	// nothing of it).
+	Purge *Purge `json:"purge,omitempty"`
+}
+
+// Purge is what agentyard keeps of an agent besides its entry.
+type Purge struct {
+	Bytes    int64  `json:"bytes"`              // on disk, all of it
+	Sandbox  string `json:"sandbox,omitempty"`  // "VM", "gVisor sandbox", "dev container"; "": it has none
+	State    bool   `json:"state,omitempty"`    // its logins and conversation history
+	Template bool   `json:"template,omitempty"` // the template it's made from, which no other agent uses
+}

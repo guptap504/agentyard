@@ -123,7 +123,7 @@ func TestRemoteEdges(t *testing.T) {
 		if n == 0 {
 			return "", errors.New("there was no connection to cut")
 		}
-		if err := w.until(time.Minute, "the link back", func() (bool, string) { return w.linked(), "it's down" }); err != nil {
+		if err := w.until(time.Minute, "the link back", func() (bool, string) { return w.linkUp(), "it's down" }); err != nil {
 			return said, err
 		}
 		again := want{Role: "button", Label: "Add and start " + c.Name, In: dialog}
@@ -385,7 +385,7 @@ func TestRemoteCuts(t *testing.T) {
 		err = w.until(45*time.Second, "the same here as there", func() (bool, string) {
 			b, err := w.far.run("cat ~/.agentyard/mesh.yaml", "")
 			there, here := strings.Contains(b, "\n  "+c.Name+":"), w.inList(c.addr())
-			linked := w.linked()
+			linked := w.linkUp()
 			return err == nil && linked && there == here, fmt.Sprintf("there: %v, here: %v, linked: %v", there, here, linked)
 		})
 		t.Logf("%s: cut %v after the click (%d): said %q; listed %v; %v", c.Name, time.Duration(i)*step, n, said, w.inList(c.addr()), err)
@@ -398,8 +398,8 @@ func TestRemoteCuts(t *testing.T) {
 	}
 }
 
-// linked says whether the daemon's link to the machine is up.
-func (w *world) linked() bool {
+// linkUp says whether the daemon's link to the machine is up.
+func (w *world) linkUp() bool {
 	s, err := w.status()
 	if err != nil {
 		return false

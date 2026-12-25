@@ -34,6 +34,7 @@ type agent struct {
 	// whether applying it takes a new VM (newVM).
 	wantVM    wanted
 	spawned   *specSummary // what it was started from, to say what changed
+	ranIn     string       // the isolation of its last start ("" if not known): its spec may ask for another by now
 	createdAs string       // the agentyard.create label of the instance it started, for the startup sweep
 	// removed: its project left mesh.yaml while it ran. It runs on until
 	// stopped, gets no new tasks, and is forgotten once stopped.
@@ -101,6 +102,7 @@ type agent struct {
 	retryAfter time.Time  // after a failed start, don't try again before this
 	atSignIn   bool       // what was started begins at its harness's sign-in screen (Config.AtSignIn)
 	ownLogin   bool       // registry.Live.OwnLogin (SetOwnLogin)
+	signIn     string     // registry.Live.SignIn (SetOwnLogin)
 	startFail  *startFail // why the last start failed (startfail.go); nil after a success
 	pumping    bool
 	again      bool
@@ -187,6 +189,7 @@ type agent struct {
 	// because continuing the last one died at launch; freshTried: this
 	// start already tried that. Both clear at SessionStart.
 	fresh, freshTried bool
+	closeAll          bool                  // the next stop closes its terminals too: it's being removed (StopAndClose)
 	deadLaunch        driver.Block          // the window a dead launch left (its error on it): closed at the next start
 	heldOSC           *driver.ProgramStatus // a start's blocked status, held until nothing follows it (Status.StartFlash)
 	titleState        string                // the status the harness's window title last said (Status.Title)

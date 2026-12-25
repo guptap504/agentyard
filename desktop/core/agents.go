@@ -72,11 +72,21 @@ func (c *Core) RepoAnswer(agent string, allow bool, shown RepoReview) (RepoRevie
 	return c.b.RepoAnswer(ctx, agent, allow, spec.AskIDs(shown.Changes))
 }
 
-// Remove takes the project out of the mesh (its agent stopped first).
-func (c *Core) Remove(agent string) error {
+// Remove takes the project out of the mesh, its agent stopped and its
+// terminals closed first. purge also deletes its sandbox and saved state,
+// never its folder.
+func (c *Core) Remove(agent string, purge bool) error {
 	defer c.forceRefresh()
 	c.forget(agent)
-	return c.b.Remove(c.ctx, agent)
+	return c.b.Remove(c.ctx, agent, purge)
+}
+
+// Removal is what a Remove takes with it: the terminals it closes, and
+// what a purge would delete.
+func (c *Core) Removal(agent string) (Removal, error) {
+	ctx, cancel := c.call(time.Minute)
+	defer cancel()
+	return c.b.Removal(ctx, agent)
 }
 
 // StopAgentyard is the app's Stop agentyard…: every local agent with its

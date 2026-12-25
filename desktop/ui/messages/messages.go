@@ -166,11 +166,11 @@ func (v *view) bar(tight func() bool) {
 		})
 	})
 	ui.Show(has(open), func() {
-		button(icon.Zap, "Kill all", s.TextColor(kit.Red), func() {
-			a.Confirm(app.Confirm{Title: "Kill every open task?", Action: "Kill them", Danger: true,
-				Body: "Every open task in every trace is cancelled, and nothing more is typed for them. Agents keep running.",
+		button(icon.Zap, "Cancel all", s.TextColor(kit.Red), func() {
+			a.Confirm(app.Confirm{Title: "Cancel every open task?", Action: "Cancel them", Danger: true,
+				Body: "Nothing more is typed for them. The agents keep running.",
 				Run: func() {
-					a.Act("Killing every open task", func() error { _, err := a.Core.Kill(""); return err })
+					a.Act("Cancelling every open task", func() error { _, err := a.Core.Kill(""); return err })
 				}})
 		})
 	})
@@ -229,9 +229,9 @@ func (v *view) body() {
 			ui.Show(func() bool { return len(v.tasks.Get().items) > 0 }, v.rows, func() {
 				ui.Show(none, func() {
 					ui.DynamicOn(func() bool { return len(v.mine()) > 0 }, func(can bool) {
-						body := "Send one below, or peer agents in Peers: when one asks another for something (a2a_send_task), the task shows here, with who asked whom, what, and the reply."
+						body := "Give an agent a task below. Agents can also ask each other for help, if you let them in Peers: what they ask, and the replies, show here too."
 						if !can {
-							body = "Add a project on this computer to send it tasks from here (tasks of your own go to this computer's agents for now), or peer agents in Peers: when one asks another for something (a2a_send_task), the task shows here, with the reply."
+							body = "Add a project on this computer to give its agent tasks from here (your own go to this computer's agents for now). Agents can also ask each other for help, if you let them in Peers: what they ask, and the replies, show here too."
 						}
 						kit.Empty("messages", "No messages yet", body)
 					})

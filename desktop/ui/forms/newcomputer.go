@@ -104,6 +104,8 @@ func Logins(a *app.App, at *Machine, m core.Machine) {
 				ic, text = icon.CircleHelp, cmpOr(l.Detail, "not known")
 			case l.Forwarding:
 				ic, colour, text = icon.Send, kit.Sky, "short-lived tokens from "+l.ForwardFrom
+			case len(l.Optional) > 0:
+				text = "no login yet; its free models work without one"
 			}
 			row := ui.Row().Role(ui.RoleListItem).Style(kit.Wide)
 			row.Children(func() {

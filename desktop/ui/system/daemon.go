@@ -199,7 +199,7 @@ func (d *daemon) foot() {
 			})
 		})
 		ui.Text(now).Style(kit.One)
-	})
+	}).Tooltip("The daemon is the part of agentyard that runs your agents in the background, also while this window is closed. Click to pause, restart or stop it.")
 }
 
 func paused(m core.Snapshot) bool { return m.Paused != nil && m.Paused.All }

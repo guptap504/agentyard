@@ -57,8 +57,8 @@ func TestRemoval(t *testing.T) {
 		if err != nil {
 			return "", err
 		}
-		for _, x := range []string{"Its 2 open terminals are closed, with what runs in them: " + sleeper + ".", dir, "agentyard remove --purge deletes them"} {
-			if !strings.Contains(said, x) && !(isWindows && strings.Contains(strings.ToLower(said), strings.ToLower(x))) {
+		for _, x := range []string{"Its 2 open terminals are closed, with what runs in them" + sleeper + ".", dir, "agentyard remove --purge deletes them"} {
+			if !strings.Contains(said, x) {
 				return "", fmt.Errorf("the dialog doesn't say %q: %s", x, tail(said, 900))
 			}
 		}
@@ -83,7 +83,7 @@ func TestRemoval(t *testing.T) {
 	})
 	r.do("command line", false, func() (string, error) {
 		out, err := w.ay("remove", mate, "--purge")
-		if err != nil || !strings.Contains(out, "terminal") || !strings.Contains(strings.ToLower(out), sleeper) {
+		if err != nil || !strings.Contains(out, "terminal, with what ran in it") || !isWindows && !strings.Contains(out, "sleep") {
 			return "", fmt.Errorf("%v: %s", err, out)
 		}
 		if exists(w.state(m)) {
@@ -97,11 +97,12 @@ func TestRemoval(t *testing.T) {
 	t.Log("\n" + table([]row{r.row}))
 }
 
-// sleeper is a program that runs for as long as it's told. (PowerShell's
-// own sleep is no program.)
-var sleeper = map[bool]string{false: "sleep", true: "ping"}[isWindows]
+// sleeper is how the app names the program running in a shell. On Windows
+// Rex doesn't know it.
+var sleeper = map[bool]string{false: ": sleep", true: ""}[isWindows]
 
-// running opens one more shell of an agent and has the sleeper run in it.
+// running opens one more shell of an agent and has a program run in it
+// for so long. (PowerShell's own sleep is no program.)
 func (w *world) running(c cell, n, seconds int) error {
 	command := fmt.Sprintf("sleep %d", seconds)
 	args := command

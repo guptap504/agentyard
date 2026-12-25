@@ -90,7 +90,9 @@ func (b *uiBackend) Machine(ctx context.Context, host string) (ui.Machine, error
 	if src, err := b.src(ctx); err == nil {
 		if mc, ok := src.(machiner); ok {
 			if mi, err := mc.Machine(ctx, ""); err == nil {
-				if l := defaultLogin(mi.Logins); l != nil && !m.Logins[0].Here && man.Sandbox != setup.SandboxNone { // it looked just now
+				// It looked just now: hostLogin has what it had when an agent
+				// last needed the login, which may be gone since.
+				if l := defaultLogin(mi.Logins); l != nil && !(m.Logins[0].Here && l.Here) && man.Sandbox != setup.SandboxNone {
 					m.Logins[0] = *l
 				}
 				m.Logins = append(m.Logins, otherLogins(mi.Logins)...)

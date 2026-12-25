@@ -207,6 +207,12 @@ func OwnLogins(getenv func(string) string, goos, userHome string) func(harness s
 	}
 }
 
+// ViaText is a "reusing the host …" text for a login that another machine
+// forwards.
+func ViaText(text, via string) string {
+	return "using " + via + "'s " + strings.TrimPrefix(text, "reusing the host ") + ", forwarded (never a refresh token)"
+}
+
 // Reused says which of a's host logins are projected now, one line each:
 // which login it is (HostLogin.Describe: provider and kind; else its kind
 // and where on the host it was found, never a secret) and when its token
@@ -220,15 +226,12 @@ func Reused(home string, a harness.Adapter, now time.Time) []string {
 	describe := h.Describe
 	if describe == nil {
 		describe = func(m Meta) string {
-			if m.Kind == harness.KindOAuth && m.From == "" {
+			if m.Kind == harness.KindOAuth && m.From == "" && m.Via == "" {
 				return ""
 			}
 			line := "reusing the host " + a.Info().Label + "'s " + harness.KindText(m.Kind)
 			if m.From != "" {
 				line += " (" + m.From + ")"
-			}
-			if m.Via != "" {
-				line += ", forwarded by " + m.Via
 			}
 			return line
 		}
@@ -246,6 +249,9 @@ func Reused(home string, a harness.Adapter, now time.Time) []string {
 		line := describe(m)
 		if line == "" {
 			continue
+		}
+		if m.Via != "" {
+			line = ViaText(line, m.Via)
 		}
 		if !m.Expires().IsZero() {
 			line += ", token " + ExpiryText(m.Expires(), now)

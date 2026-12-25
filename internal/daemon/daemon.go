@@ -174,6 +174,7 @@ type Daemon struct {
 
 	mu           sync.Mutex
 	logins       map[string]time.Time // per harness: the projected host login's expiry
+	loginVia     string               // the machine the default harness's is forwarded from; mu
 	notice       string               // every harness's notice, joined
 	notices      map[string]string    // per harness: the login notice (§11 decision 6)
 	lastErr      string
@@ -593,6 +594,9 @@ func Run(ctx context.Context, o Options) error {
 	if o.Drivers == nil {
 		d.ensureLogins(d.local())
 	}
+	for _, c := range creds.ForwardedCopies(o.Dir) {
+		d.ensureRefreshFor(c.Harness, true)
+	}
 	// Agents that kept running through a restart (the daemon adopts them)
 	// may hold placeholders: the proxy that swaps them in must be up now,
 	// on its port from before, not at the next agent's start. Without it
@@ -890,6 +894,13 @@ func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, a harness.Adap
 		st, err := now.Check(ctx)
 		notice := ""
 		switch {
+		case st.Via != "" && errors.Is(err, creds.ErrNoLogin):
+			// Its computer is signed out: agents here go on with what they
+			// have until that ends.
+			d.log.Info("no new login from "+st.Via, "harness", name, "error", err.Error())
+			if err = nil; !st.Expires.IsZero() {
+				notice = creds.NoticeVia(a, st, time.Now())
+			}
 		case err != nil:
 			d.log.Warn("credentials check failed", "harness", name, "error", err.Error())
 		default:
@@ -913,6 +924,9 @@ func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, a harness.Adap
 			d.logins = map[string]time.Time{}
 		}
 		d.logins[name] = st.Expires
+		if name == harness.DefaultName() {
+			d.loginVia = st.Via
+		}
 		if err != nil {
 			d.lastErr = err.Error()
 		} else {
@@ -1034,7 +1048,7 @@ func (d *Daemon) Info() control.DaemonInfo {
 	rexInfo := d.RexInfo()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return control.DaemonInfo{PID: os.Getpid(), StoreError: d.storeError(), Started: d.started, Rex: d.rexAddr, RexServer: rexInfo, Login: d.logins[harness.DefaultName()], Logins: d.otherLogins(), Reused: d.reused(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, RepoError: meshErr != "" && !ofMesh, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
+	return control.DaemonInfo{PID: os.Getpid(), StoreError: d.storeError(), Started: d.started, Rex: d.rexAddr, RexServer: rexInfo, Login: d.logins[harness.DefaultName()], LoginVia: d.loginVia, Logins: d.otherLogins(), Reused: d.reused(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, RepoError: meshErr != "" && !ofMesh, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
 }
 
 func (d *Daemon) storeError() string {

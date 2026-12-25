@@ -186,6 +186,11 @@ func (d *Daemon) forwarded(a harness.Adapter) creds.Forwarded {
 			l.Meta = creds.Meta{ExpiresAt: r.ExpiresAt, Scopes: r.Scopes, SubscriptionType: r.SubscriptionType, RateLimitTier: r.RateLimitTier}
 		}
 		l.Via = from
+		// Its loop has it renewed, or here again once it's gone: also one
+		// that never ends, of a harness that looks at its own only at a start.
+		go d.ensureRefreshFor(name, true)
+		// Turned off while this was on its way, it would be kept only now.
+		time.AfterFunc(3*time.Second, func() { d.dropForwarded(d.notAllowed()) })
 		return l, nil, nil
 	}}
 }
@@ -368,13 +373,20 @@ func (d *Daemon) unusedForwarded() {
 	if len(d.Broker.SpecErrors()) > 0 || d.meshError() != "" {
 		return // who uses what isn't known now
 	}
+	off := d.notAllowed()
+	d.dropForwarded(func(c creds.ForwardedCopy) bool { return off(c) || !d.usesLogin(c.Harness) })
+}
+
+// notAllowed is which copies are of a computer that says it doesn't forward
+// its logins here.
+func (d *Daemon) notAllowed() func(creds.ForwardedCopy) bool {
 	d.fwd.mu.Lock()
 	from := maps.Clone(d.fwd.from)
 	d.fwd.mu.Unlock()
-	d.dropForwarded(func(c creds.ForwardedCopy) bool {
+	return func(c creds.ForwardedCopy) bool {
 		on, said := from[c.Via]
-		return said && !on || !d.usesLogin(c.Harness)
-	})
+		return said && !on
+	}
 }
 
 // usesLogin reports whether an agent here has a use for a login of harness:

@@ -242,7 +242,7 @@ func (pr *Projector) reuse(ctx context.Context, a harness.Adapter, c spec.Creden
 	switch {
 	case st.Via != "":
 		// "reusing the host …" is about a login of this machine's.
-		msg = "using " + st.Via + "'s " + strings.TrimPrefix(msg, "reusing the host ") + ", forwarded (never a refresh token)"
+		msg = ViaText(msg, st.Via)
 		renew = "renewed from " + st.Via + " while it's connected"
 		detail["kind"], detail["via"] = "forwarded_login", st.Via
 	case st.Refreshed:

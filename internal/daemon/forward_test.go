@@ -355,6 +355,10 @@ func TestForwardedLoginEndsDuringASession(t *testing.T) {
 		return l.b.d.notices["codex"]
 	}
 	waitUntil(t, "b to say so", 10*time.Second, func() bool { return strings.Contains(notice(), "forwarded by a") })
+	cx, _ := harness.Get("codex")
+	if said := strings.Join(creds.Reused(l.homeB, cx, time.Now()), "\n"); !strings.HasPrefix(said, "using a's Codex") {
+		t.Errorf("status says %q", said)
+	}
 	tok := l.codex(time.Now().Add(8 * time.Hour))
 	time.Sleep(3 * time.Second) // it has ended
 	l.link(true)
@@ -362,6 +366,37 @@ func TestForwardedLoginEndsDuringASession(t *testing.T) {
 	waitUntil(t, "the new one", 10*time.Second, func() bool {
 		b, _ := os.ReadFile(creds.StoreOf(l.homeB, a).Token)
 		return string(b) == tok && notice() == ""
+	})
+}
+
+// The user signs out on their computer: what's said there is that, not how
+// each place was looked at, and it goes on once they're signed in again.
+func TestForwardedLoginSignedOut(t *testing.T) {
+	l := newLender(t, true)
+	l.codex(time.Now().Add(3 * time.Second))
+	if _, err := l.use("codex"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(l.tmp, "user-a", "codex", "auth.json")); err != nil {
+		t.Fatal(err)
+	}
+	l.b.d.ensureRefreshFor("codex", true)
+	said := func() (string, string) {
+		l.b.d.mu.Lock()
+		defer l.b.d.mu.Unlock()
+		return l.b.d.notices["codex"], l.b.d.lastErr
+	}
+	waitUntil(t, "b to say so", 10*time.Second, func() bool {
+		notice, bad := said()
+		return strings.Contains(notice, "forwarded by a") && bad == ""
+	})
+	tok := l.codex(time.Now().Add(8 * time.Hour))
+	l.b.d.lookAtForwarded() // else within a minute
+	a, _ := harness.Get("codex")
+	waitUntil(t, "the new one", 20*time.Second, func() bool {
+		b, _ := os.ReadFile(creds.StoreOf(l.homeB, a).Token)
+		notice, _ := said()
+		return string(b) == tok && notice == ""
 	})
 }
 
@@ -414,7 +449,6 @@ func TestForwardedAgainWhileAgentsRun(t *testing.T) {
 		if _, err := l.use(h); err != nil {
 			t.Fatal(err)
 		}
-		l.b.d.ensureRefreshFor(h, true)
 	}
 	had := len(creds.ForwardedCopies(l.homeB))
 	time.Sleep(200 * time.Millisecond)
@@ -425,3 +459,24 @@ func TestForwardedAgainWhileAgentsRun(t *testing.T) {
 	l.reload(l.a)
 	waitUntil(t, "the copies again", 10*time.Second, func() bool { return len(creds.ForwardedCopies(l.homeB)) == had && had == 3 })
 }
+
+// An answer that was on its way as it was turned off isn't kept.
+func TestForwardedAsItsTurnedOff(t *testing.T) {
+	l := newLender(t, true)
+	a, _ := harness.Get("copilot")
+	lg, err := l.b.d.srcs["copilot"].Login(l.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.mesh(l.homeA, "forward_login: true", "forward_login: false")
+	l.reload(l.a)
+	waitUntil(t, "b to know", 10*time.Second, func() bool { return !l.b.d.forwards() })
+	if _, err := creds.ProjectTo(l.ctx, fixed{lg}, creds.StoreOf(l.homeB, a)); err != nil {
+		t.Fatal(err)
+	}
+	l.gone("turned off meanwhile")
+}
+
+type fixed struct{ l creds.Login }
+
+func (f fixed) Login(context.Context) (creds.Login, error) { return f.l, nil }

@@ -216,6 +216,8 @@ type DaemonInfo struct {
 	// still on another one (nil: an older daemon).
 	RexServer *rexhome.Info `json:"rex_server,omitempty"`
 	Login     time.Time     `json:"login_expires"` // the default harness's projected host login's expiry (zero if unknown)
+	// LoginVia is the machine that login is forwarded from ("": this one's).
+	LoginVia string `json:"login_via,omitempty"`
 	// Logins are the other harnesses' projected host logins' expiries.
 	Logins map[string]time.Time `json:"logins,omitempty"`
 	// Reused says, per harness with several host logins, which of them

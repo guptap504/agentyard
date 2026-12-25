@@ -318,6 +318,8 @@ func (b *uiBackend) hostLogin(ctx context.Context, man setup.Manifest) ui.Login 
 	switch {
 	case snap.Daemon == nil:
 		l.Known, l.Detail = false, "checked once the daemon runs"
+	case snap.Daemon.LoginVia != "":
+		l.Here, l.Detail = true, "uses "+snap.Daemon.LoginVia+"'s "+a.Info().Short+" login"
 	case !snap.Daemon.Login.IsZero():
 		l.Here, l.Detail = true, "your Claude login on this Mac, reused; token "+creds.ExpiryText(snap.Daemon.Login, time.Now())
 	case snap.Daemon.LastError != "":

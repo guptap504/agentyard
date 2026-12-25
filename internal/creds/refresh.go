@@ -125,6 +125,9 @@ const fileLoginEvery = time.Minute
 // expiry, every 5 minutes while it's stale or err is a failed check's,
 // and every minute at most for a login that is a file, for a new sign-in.
 func (r *Refresher) Next(st Status, err error) time.Duration {
+	if err == nil && st.Stale && st.Via != "" {
+		return time.Minute // its user may have signed in again there
+	}
 	if err != nil || st.Stale || st.Expires.IsZero() {
 		return 5 * time.Minute
 	}

@@ -74,6 +74,8 @@ type Front struct {
 	// place of a VM's placeholder, "" if it knows of none: smolvm does so only
 	// on a VM's direct way to a provider, not on its way here.
 	Placeholder func(host, placeholder string) string
+	// Ended says that a login has ended: its key is refused like a wrong one.
+	Ended func(name string) bool
 	// Peers are the agents that "ask-<peer>" sends a task to.
 	Peers []string
 	// Pass, when set, is which hosts the proxy tunnels to, played or not.
@@ -298,6 +300,9 @@ func (f *Front) key(r *http.Request) string {
 	for _, v := range []string{bearer, h.Get("X-Api-Key"), h.Get("X-Goog-Api-Key"), r.URL.Query().Get("key")} {
 		if v == "" {
 			continue
+		}
+		if f.Ended != nil && f.Ended(f.Keys[v]) {
+			return "WRONG"
 		}
 		if n, ok := f.Keys[v]; ok {
 			return n

@@ -691,6 +691,13 @@ func (s *Server) pick(c *conv, rec *Request) plan {
 					s.used[idx] = false
 					s.mu.Unlock()
 				}
+			} else if find := c.find("tool_search"); find != nil && find.kind == "tool_search" && !slices.ContainsFunc(c.toolResults(), func(r ToolResult) bool { return r.Name == "tool_search" }) {
+				tl, t.Args = *find, `{"query":"`+t.Tool+`","limit":4}` // Codex's
+				if idx >= 0 {
+					s.mu.Lock()
+					s.used[idx] = false
+					s.mu.Unlock()
+				}
 			}
 		}
 		args := t.Args
